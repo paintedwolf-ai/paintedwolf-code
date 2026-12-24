@@ -47,7 +47,7 @@ func TestWireSpillToolOutputWritesLineAddressableJSON(t *testing.T) {
 	dir := t.TempDir()
 	body := "[git#2]\n" + `{"files":[` + strings.Repeat(`{"path":"a.go"},`, 40) + `{"path":"z.go"}]}`
 	out := SpillWholeToolOutput(t.Context(), dir, Screened(body), 0)
-	if out.SpillPath == "" || !out.Truncated || out.OriginalBytes != len(body) || out.Preview != "" {
+	if out.SpillPath == "" || out.OriginalBytes != len(body) {
 		t.Fatalf("outcome = %+v", out)
 	}
 	if out.SpillPath != ToolOutputSpillRelPath(body) {
@@ -78,7 +78,7 @@ func TestPartialSpillCannotReplaceFullObservation(t *testing.T) {
 			t.Fatalf("whole retention accepted partial output: %+v", out)
 		}
 	}
-	partial := WireSpillToolOutput(t.Context(), dir, Screened(body), 80, 512)
+	partial := SpillToolOutput(t.Context(), dir, Screened(body), 512)
 	if !partial.SpillCapped || partial.SpillPath == "" || partial.SpillPath == full.SpillPath {
 		t.Fatalf("partial and full observations share an address: %+v", partial)
 	}

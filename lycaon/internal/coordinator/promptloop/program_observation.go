@@ -1,39 +1,12 @@
 package promptloop
 
 import (
-	"context"
-	"fmt"
 	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/pkg/api"
 )
-
-func (l *toolBatch) tagProgramObservation(ctx context.Context, sessionID, tool string, msg *api.Message) error {
-	if l.Tools.Deps.CommitProgramObservation != nil {
-		content := msg.ToolResult.Content
-		if strings.TrimSpace(content) == "" {
-			content = msg.Content
-		}
-		handle, err := l.Tools.Deps.CommitProgramObservation(ctx, sessionID, tool, msg.ToolResult.CommandProgram, content)
-		if err != nil {
-			return fmt.Errorf("record %s program observation: %w", tool, err)
-		}
-		if handle != "" {
-			msg.EvidenceHandles = append(msg.EvidenceHandles, handle)
-		}
-	}
-	tagProgramRow(msg)
-	return nil
-}
-
-// tagProgramRow leads a program's row with a tag for each of its handles.
-func tagProgramRow(msg *api.Message) {
-	msg.Content = prependEvidenceHandles(msg.Content, msg.EvidenceHandles)
-	msg.ToolResult.Content = prependEvidenceHandles(msg.ToolResult.Content, msg.EvidenceHandles)
-}
 
 func deliveryCoverage(deliveries []tools.SourceDeliveryTag) map[string]string {
 	coverage := make(map[string]string, len(deliveries))
@@ -51,32 +24,17 @@ func deliveryHandles(deliveries []tools.SourceDeliveryTag) []string {
 	return handles
 }
 
-// noteDeliveryCoverage keeps what each delivery covered until its row is tagged.
-func (st *promptLoopTurnState) noteDeliveryCoverage(deliveries []tools.SourceDeliveryTag) {
-	if st == nil || len(deliveries) == 0 {
-		return
+// noteDeliveryCoverage adds what each delivery covered to what the turn's
+// earlier ones did, and returns it all for a row's tags.
+func (st *promptLoopTurnState) noteDeliveryCoverage(deliveries []tools.SourceDeliveryTag) map[string]string {
+	if st == nil {
+		return deliveryCoverage(deliveries)
 	}
 	if st.deliveryCoverage == nil {
 		st.deliveryCoverage = make(map[string]string, len(deliveries))
 	}
 	maps.Copy(st.deliveryCoverage, deliveryCoverage(deliveries))
-}
-
-// stateDeliveryCoverage writes coverage into a tagged row's leading tags.
-func (st *promptLoopTurnState) stateDeliveryCoverage(msg *api.Message) {
-	if st != nil {
-		stateCoverage(msg, st.deliveryCoverage)
-	}
-}
-
-func stateCoverage(msg *api.Message, coverage map[string]string) {
-	if len(coverage) == 0 {
-		return
-	}
-	msg.Content = withTagCoverage(msg.Content, coverage)
-	if msg.ToolResult != nil {
-		msg.ToolResult.Content = withTagCoverage(msg.ToolResult.Content, coverage)
-	}
+	return st.deliveryCoverage
 }
 
 func withTagCoverage(content string, coverage map[string]string) string {

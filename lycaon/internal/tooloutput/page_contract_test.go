@@ -24,12 +24,13 @@ func TestPageCompactionWalksWholeInventory(t *testing.T) {
 		}
 		raw, err := json.Marshal(page)
 		testutil.FailErr(t, "marshal page", err)
-		spilled := WireSpillToolOutput(t.Context(), t.TempDir(), Screened(string(raw)), 1800, 0)
+		spilled := SpillToolOutput(t.Context(), t.TempDir(), Screened(string(raw)), 0)
 		if !spilled.RejectCode.IsZero() {
 			t.Fatalf("spill rejected: %s", spilled.RejectCode)
 		}
+		first, _ := FitWireJSON(InjectWireSpillPath(string(raw), spilled.SpillPath), 1800)
 		// A second, tighter projection must retain the same contiguous contract.
-		out, _ := FitWireJSON(spilled.Preview, 1200)
+		out, _ := FitWireJSON(first, 1200)
 		var got struct {
 			Groups []struct{ ID string }
 			Next   *int `json:"next_offset"`

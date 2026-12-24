@@ -80,23 +80,6 @@ func TestOutputDeliveryRefusalRetainsExecutionAndEvaluatesOnce(t *testing.T) {
 	}
 }
 
-func TestOutputSpillRefusalReturnsObservationWithoutClaimingASpill(t *testing.T) {
-	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Tools: ToolsDeps{
-			PolicyCode: stockPolicyCode,
-			DataDir:    t.TempDir(),
-		},
-	})
-	content := `{"truncated":true,"value":"` + strings.Repeat("x", 2048) + `"}`
-	got := loop.Tools.truncateToolResultForSessionWithMeta(t.Context(), "command", toolResultStorageProjection{content: content}, content, 128, 1024, &api.Session{ID: "session", ProjectID: "project"}, toolOutputFitMeta{})
-	if got.reject == nil || got.reject.Code != policycode.ToolOutputSpillCapExceeded {
-		t.Fatalf("spill observation = %+v", got)
-	}
-	if got.content != "" || got.limit.Spilled || !got.facts.PrimaryCode().IsZero() {
-		t.Fatalf("unadmitted spill claimed delivery before occurrence evaluation: %+v", got)
-	}
-}
-
 func TestGitDiffRetainsOriginalHunksBeforeClipping(t *testing.T) {
 	dir := t.TempDir()
 	diff := strings.Repeat("+observed before mutation\n", 1000)
@@ -166,11 +149,10 @@ func TestGitDiffSpillsOnlyScreenedHunks(t *testing.T) {
 	diff := strings.Repeat("+unchanged\n", 100) + "+" + storageBoundarySecret + "\n"
 	raw, err := git.MarshalDiffToolResponse(git.DiffToolResponse{MaxBytes: 100, Files: []git.DiffToolEntry{{Path: "secret.env", Diff: diff}}, FilesTotal: 1})
 	testutil.FailErr(t, "marshal sensitive diff", err)
-	projection := loop.Projection.projectToolResultForStorage(t.Context(), raw, nil)
 	sess := &api.Session{ID: "screened-git", ProjectID: testdbseed.DefaultProjectID}
-	got := loop.Tools.truncateToolResultForSessionWithMeta(t.Context(), "git_diff", projection, raw, 64000, 0, sess, toolOutputFitMeta{})
-	if got.reject != nil {
-		t.Fatalf("screened diff rejected: %+v", got.reject)
+	got := toolInvocation{content: raw}
+	if admitted := loop.Batch.admitToolOutput(t.Context(), sess, api.ToolCall{ID: "call-1", Name: "git_diff"}, &got); admitted.reject != nil {
+		t.Fatalf("screened diff rejected: %+v", admitted.reject)
 	}
 	exposure.Absent(t, got.content, storageBoundarySecret)
 	for _, rel := range tooloutput.SpillPaths(got.content) {

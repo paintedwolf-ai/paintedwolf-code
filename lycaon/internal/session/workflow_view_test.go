@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -146,6 +147,11 @@ func (r *recordingWorkflowView) TryResolveUserFeedback(ctx context.Context, sess
 
 func (r *recordingWorkflowView) StampAndAppendMessages(ctx context.Context, sessionID string, msgs ...api.Message) error {
 	r.record("StampAndAppendMessages")
+	return nil
+}
+
+func (r *recordingWorkflowView) StampAndAppendSettledResult(context.Context, string, []api.Message, func(*sql.Tx) error) error {
+	r.record("StampAndAppendSettledResult")
 	return nil
 }
 

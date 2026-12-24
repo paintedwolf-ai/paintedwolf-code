@@ -2,6 +2,7 @@ package surveyreceipt
 
 import (
 	"encoding/json"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
@@ -22,42 +23,83 @@ type SessionClamp struct {
 	KeptThroughLine int
 }
 
-// ClampSessionToolOutput trims survey JSON to maxBytes while preserving validity.
-func ClampSessionToolOutput(content string, maxBytes int) (SessionClamp, bool) {
-	content = strings.TrimSpace(content)
-	if maxBytes <= 0 || len(content) <= maxBytes {
-		return SessionClamp{Output: content}, false
-	}
+// ClampSessionToolOutput keeps the longest beginning of a survey page or a read
+// that fits accepts, as valid JSON with its own continuation. It reports false
+// when content is neither, or when no beginning of it fits.
+func ClampSessionToolOutput(content string, fits func(SessionClamp) bool) (SessionClamp, bool) {
 	var obj map[string]any
 	if err := json.Unmarshal([]byte(content), &obj); err != nil {
-		return SessionClamp{Output: content}, false
+		return SessionClamp{}, false
 	}
-	pageKey, page, ok := paginatedPage(obj)
-	if !ok || len(page) == 0 {
-		out, endLine, applied := clampReadContent(obj, maxBytes)
-		if !applied {
-			return SessionClamp{Output: content}, false
+	if key, page, ok := paginatedPage(obj); ok && len(page) > 0 {
+		whole := clampPage(obj, key, page, len(page))
+		if fits(whole) {
+			return whole, true
 		}
-		return SessionClamp{Output: out, Vars: hintVarsFromObject(obj), KeptThroughLine: endLine}, true
+		return longestFitting(0, len(page)-1, func(kept int) SessionClamp { return clampPage(obj, key, page, kept) }, fits)
 	}
-	originalLen := len(page)
-	offset := jsonvalue.Int(obj["offset"])
-	for {
-		obj[pageKey] = page
-		if len(page) < originalLen {
-			markPaginatedTruncated(obj, offset, len(page), originalLen)
-		}
-		out := marshalReceiptBytes(obj)
-		if len(out) <= maxBytes {
-			kept := len(page)
-			return SessionClamp{Output: string(out), Vars: hintVarsFromObject(obj), KeptEntries: &kept}, true
-		}
-		if len(page) == 0 {
-			break
-		}
-		page = page[:len(page)-1]
+	text, _ := obj["content"].(string)
+	lines := strings.Split(strings.TrimLeft(text, "\n"), "\n")
+	if text == "" || len(lines) < 2 {
+		return SessionClamp{}, false
 	}
-	return SessionClamp{Output: content}, false
+	return longestFitting(1, len(lines)-1, func(kept int) SessionClamp { return clampRead(obj, lines[:kept]) }, fits)
+}
+
+// longestFitting halves its way to the largest kept count whose view fits:
+// keeping more only adds bytes.
+func longestFitting(low, high int, view func(kept int) SessionClamp, fits func(SessionClamp) bool) (SessionClamp, bool) {
+	var best SessionClamp
+	found := false
+	for low <= high {
+		kept := low + (high-low)/2
+		if clamp := view(kept); fits(clamp) {
+			best, found, low = clamp, true, kept+1
+		} else {
+			high = kept - 1
+		}
+	}
+	return best, found
+}
+
+func clampPage(original map[string]any, key string, page []any, kept int) SessionClamp {
+	obj := cloneSurvey(original)
+	obj[key] = page[:kept]
+	if kept < len(page) {
+		markTruncated(obj)
+		obj["next_offset"] = jsonvalue.Int(obj["offset"]) + kept
+	}
+	out := string(marshalReceiptBytes(obj))
+	return SessionClamp{Output: out, Vars: hintVarsFromObject(obj), KeptEntries: &kept}
+}
+
+// clampRead keeps whole lines and reports the last line number among them.
+func clampRead(original map[string]any, lines []string) SessionClamp {
+	obj := cloneSurvey(original)
+	obj["content"] = strings.Join(lines, "\n")
+	markTruncated(obj)
+	endLine := 0
+	for i := len(lines) - 1; i >= 0 && endLine == 0; i-- {
+		if n, _, numbered := hostmarker.ParseNumberedLine(lines[i]); numbered && n > 0 {
+			endLine = n
+		}
+	}
+	if endLine > 0 {
+		obj["end_line"], obj["next_offset"] = endLine, endLine+1
+	} else {
+		delete(obj, "end_line")
+		delete(obj, "next_offset")
+	}
+	out := string(marshalReceiptBytes(obj))
+	return SessionClamp{Output: out, Vars: hintVarsFromObject(obj), KeptThroughLine: endLine}
+}
+
+func cloneSurvey(original map[string]any) map[string]any {
+	obj := maps.Clone(original)
+	if receipt, ok := obj["receipt"].(map[string]any); ok {
+		obj["receipt"] = maps.Clone(receipt)
+	}
+	return obj
 }
 
 func paginatedPage(obj map[string]any) (string, []any, bool) {
@@ -75,22 +117,17 @@ func paginatedPage(obj map[string]any) (string, []any, bool) {
 	return "", nil, false
 }
 
-func markPaginatedTruncated(obj map[string]any, offset, kept, originalLen int) {
-	if kept >= originalLen {
-		return
-	}
+func markTruncated(obj map[string]any) {
 	obj["truncated"] = true
-	next := offset + kept
-	obj["next_offset"] = next
 	prev, _ := obj["truncation_banner"].(string)
-	notice := policycode.ToolSurveyByteClamped
+	notice := policycode.ToolSurveyByteClamped.String()
 	if strings.TrimSpace(prev) == "" {
-		obj["truncation_banner"] = notice.String()
-	} else if !strings.Contains(prev, notice.String()) {
-		obj["truncation_banner"] = prev + "\n" + notice.String()
+		obj["truncation_banner"] = notice
+	} else if !strings.Contains(prev, notice) {
+		obj["truncation_banner"] = prev + "\n" + notice
 	}
-	if receiptRaw, ok := obj["receipt"].(map[string]any); ok {
-		receiptRaw["truncated"] = true
+	if receipt, ok := obj["receipt"].(map[string]any); ok {
+		receipt["truncated"] = true
 	}
 }
 
@@ -108,77 +145,6 @@ func marshalReceiptBytes(obj map[string]any) []byte {
 		}
 		receipt["bytes_returned"] = len(out)
 	}
-}
-
-func clampReadContent(obj map[string]any, maxBytes int) (string, int, bool) {
-	content, ok := obj["content"].(string)
-	if !ok || content == "" {
-		return "", 0, false
-	}
-	receiptOverhead := len(mustMarshal(obj)) - len(content)
-	budget := maxBytes - receiptOverhead - 64
-	if budget <= 0 {
-		return "", 0, false
-	}
-	if len(content) <= budget {
-		return "", 0, false
-	}
-	trimmed, endLine, ok := trimReadContentLines(content, budget)
-	if !ok {
-		return "", 0, false
-	}
-	obj["content"] = trimmed
-	obj["truncated"] = true
-	if endLine > 0 {
-		obj["end_line"] = endLine
-		obj["next_offset"] = endLine + 1
-	} else {
-		delete(obj, "end_line")
-		delete(obj, "next_offset")
-	}
-	if receiptRaw, ok := obj["receipt"].(map[string]any); ok {
-		receiptRaw["truncated"] = true
-	}
-	banner := policycode.ToolSurveyByteClamped.String()
-	if prev, _ := obj["truncation_banner"].(string); strings.TrimSpace(prev) != "" {
-		banner = prev + "\n" + banner
-	}
-	obj["truncation_banner"] = banner
-	out := marshalReceiptBytes(obj)
-	if len(out) <= maxBytes {
-		return string(out), endLine, true
-	}
-	return "", 0, false
-}
-
-// trimReadContentLines keeps whole numbered read lines within budget and
-// reports the last line number kept.
-func trimReadContentLines(content string, budget int) (trimmed string, endLine int, ok bool) {
-	if budget <= 0 || len(content) <= budget {
-		return "", 0, false
-	}
-	lines := strings.Split(content, "\n")
-	var b strings.Builder
-	for _, line := range lines {
-		if line == "" && b.Len() == 0 {
-			continue
-		}
-		chunk := line
-		if b.Len() > 0 {
-			chunk = "\n" + line
-		}
-		if b.Len()+len(chunk) > budget {
-			break
-		}
-		b.WriteString(chunk)
-		if n, _, numbered := hostmarker.ParseNumberedLine(line); numbered && n > 0 {
-			endLine = n
-		}
-	}
-	if b.Len() == 0 {
-		return "", 0, false
-	}
-	return b.String(), endLine, true
 }
 
 func hintVarsFromObject(obj map[string]any) map[string]any {

@@ -18,6 +18,12 @@ func FitWireJSON(content string, maxBytes int) (string, bool) {
 	if maxBytes <= 0 || len(content) <= maxBytes {
 		return content, false
 	}
+	return ShortenWireJSON(content, func(view string) bool { return len(view) <= maxBytes })
+}
+
+// ShortenWireJSON returns the longest view of content that fits accepts. It
+// reads content once and offers views from the longest to the shortest.
+func ShortenWireJSON(content string, fits func(view string) bool) (string, bool) {
 	prefix, body, suffix, ok := hostmarker.SplitToolJSONBody(content)
 	if !ok {
 		return content, false
@@ -28,7 +34,7 @@ func FitWireJSON(content string, maxBytes int) (string, bool) {
 	if decoder.Decode(&original) != nil {
 		return content, false
 	}
-	if out, fitted, declared := fitPageJSON(original, prefix, suffix, maxBytes); declared {
+	if out, fitted, declared := fitPageJSON(original, prefix, suffix, fits); declared {
 		if fitted {
 			return out, true
 		}
@@ -43,7 +49,7 @@ func FitWireJSON(content string, maxBytes int) (string, bool) {
 				return content, false
 			}
 			out := prefix + string(raw) + suffix
-			if len(out) <= maxBytes {
+			if fits(out) {
 				return out, true
 			}
 		}

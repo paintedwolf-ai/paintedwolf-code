@@ -2,6 +2,7 @@ package promptsource
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
@@ -30,25 +31,34 @@ type Projection struct {
 }
 
 func (m *Projection) Build() promptloop.ProjectionDeps {
-	appendMsgs := m.Transcript.Append
-	if m.Reviews != nil {
-		appendMsgs = func(ctx context.Context, sessionID string, msgs ...api.Message) error {
-			if err := m.Transcript.Append(ctx, sessionID, msgs...); err != nil {
-				return err
-			}
-			for _, msg := range msgs {
-				if err := m.Reviews.RecordReviewToolResult(ctx, sessionID, msg); err != nil {
-					return err
-				}
-			}
+	recordReview := func(ctx context.Context, sessionID string, msgs ...api.Message) error {
+		if m.Reviews == nil {
 			return nil
 		}
+		for _, msg := range msgs {
+			if err := m.Reviews.RecordReviewToolResult(ctx, sessionID, msg); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	deps := promptloop.ProjectionDeps{
 		Events:                  m.Events,
 		RedactMessageForStorage: m.Transcript.Redact,
-		AppendMessages:          appendMsgs,
-		Streams:                 m.Transcript.Streams,
+		AppendMessages: func(ctx context.Context, sessionID string, msgs ...api.Message) error {
+			if err := m.Transcript.Append(ctx, sessionID, msgs...); err != nil {
+				return err
+			}
+			return recordReview(ctx, sessionID, msgs...)
+		},
+		AppendSettledResult: func(ctx context.Context, sessionID string, msg api.Message, settle func(*sql.Tx) error) (api.Message, error) {
+			stored, err := m.Transcript.AppendSettledResult(ctx, sessionID, msg, settle)
+			if err != nil {
+				return msg, err
+			}
+			return stored, recordReview(ctx, sessionID, stored)
+		},
+		Streams: m.Transcript.Streams,
 	}
 	deps.OnToolReject = func(ctx context.Context, sessionID, toolCallID, code, content string, facts guidance.ToolResultFacts) {
 		if m != nil && m.Stash != nil {

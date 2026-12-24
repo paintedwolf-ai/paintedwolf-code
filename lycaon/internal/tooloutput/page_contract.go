@@ -14,7 +14,7 @@ type PageContract struct {
 	Revision   string `json:"revision"`
 }
 
-func fitPageJSON(original map[string]any, prefix, suffix string, maxBytes int) (string, bool, bool) {
+func fitPageJSON(original map[string]any, prefix, suffix string, fits func(string) bool) (string, bool, bool) {
 	raw, declared := original["page_contract"]
 	if !declared {
 		return "", false, false
@@ -31,8 +31,7 @@ func fitPageJSON(original map[string]any, prefix, suffix string, maxBytes int) (
 	if !ok || !offsetOK || err != nil || start < 0 || revision == "" {
 		return "", false, true
 	}
-	// A singleton keeps its identity even when its descriptive body needs a spill.
-	for count := len(page); count >= 1; count-- {
+	view := func(count int) (string, bool) {
 		for _, textBytes := range []int{1024, 256, 64, 0} {
 			projected := maps.Clone(original)
 			rows := make([]any, count)
@@ -51,13 +50,30 @@ func fitPageJSON(original map[string]any, prefix, suffix string, maxBytes int) (
 			}
 			raw, err := literaljson.Marshal(projected)
 			if err != nil {
-				return "", false, true
+				return "", false
 			}
-			out := prefix + string(raw) + suffix
-			if len(out) <= maxBytes {
-				return out, true, true
+			if out := prefix + string(raw) + suffix; fits(out) {
+				return out, true
 			}
 		}
+		return "", false
 	}
-	return "", false, true
+	if len(page) == 0 {
+		return "", false, true
+	}
+	if out, ok := view(len(page)); ok {
+		return out, true, true
+	}
+	// A singleton keeps its identity even when its descriptive body needs a
+	// spill. Entries only add bytes, so the longest prefix is found by halving.
+	best := ""
+	for low, high := 1, len(page)-1; low <= high; {
+		count := low + (high-low)/2
+		if out, ok := view(count); ok {
+			best, low = out, count+1
+		} else {
+			high = count - 1
+		}
+	}
+	return best, best != "", true
 }

@@ -481,10 +481,10 @@ func TestUTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	// 2. Drive production wiring (wiring.BuildForTestAt + real command tool + real
 	//    Anthropic wire adapter), retain EVERY physical send, wait for full
 	//    workload completion, and assert on the captured wire JSON that
-	//    multibyte UTF-8 tool output is bounded to <= 1536 bytes through the
+	//    multibyte UTF-8 tool output is bounded through the
 	//    very last byte of the truncation notice without splitting any rune,
 	//    and that full artifact recall from the spill file recovers the file.
-	const capBytes = 1536
+	const capBytes = 2 * settings.MinToolResultBytes
 	const toolUseID = "toolu_utf8_cap_1"
 	const startSentinel = "UTF8_START_狼🐺界"
 	const endSentinel = "UTF8_END_狼🐺界"
@@ -606,8 +606,8 @@ func TestUTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	workspaceDir := t.TempDir()
 	var sb strings.Builder
 	sb.WriteString(startSentinel + "\n")
-	for i := 0; i < 10; i++ {
-		sb.WriteString(strings.Repeat("狼🐺界", 40) + "\n") // 400 bytes per line * 10 = 4000+ bytes
+	for range 40 {
+		sb.WriteString(strings.Repeat("狼🐺界", 40) + "\n")
 	}
 	sb.WriteString(endSentinel + "\n")
 	expectedContent := sb.String()
@@ -689,21 +689,20 @@ func TestUTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 		Stdout string `json:"stdout"`
 	}
 	// Policy notes may follow the command envelope.
-	testutil.FailErr(t, "unmarshal recovered 1536-byte command spill JSON", json.NewDecoder(bytes.NewReader(recovered)).Decode(&recoveredCmd))
+	testutil.FailErr(t, "unmarshal recovered command spill JSON", json.NewDecoder(bytes.NewReader(recovered)).Decode(&recoveredCmd))
 	if recoveredCmd.Stdout != expectedContent {
-		t.Fatalf("1536-byte recalled spill stdout mismatch: got %d bytes, want exact %d bytes of utf8.txt", len(recoveredCmd.Stdout), len(expectedContent))
+		t.Fatalf("recalled spill stdout mismatch: got %d bytes, want exact %d bytes of utf8.txt", len(recoveredCmd.Stdout), len(expectedContent))
 	}
 	if !strings.Contains(recoveredCmd.Stdout, startSentinel) || !strings.Contains(recoveredCmd.Stdout, endSentinel) {
 		t.Fatalf("recalled spill missing full start/end sentinels (recovered len=%d)", len(recovered))
 	}
 
-	// 3. Also retain the tighter 1024-byte override scenario on the same real host:
-	//    demonstrate bounded truthful delivery (<= 1024 bytes, valid UTF-8) AND
-	//    prove no lost spill locator on refusal so the full artifact is recovered.
-	t.Run("tight_1024_byte_override_preserves_locator_and_recovery", func(t *testing.T) {
-		const tightCap = 1024
+	// 3. A saved limit below the smallest one applies as the smallest: the result
+	//    is delivered within it and still says where the whole output is.
+	t.Run("limit_below_the_smallest_applies_as_the_smallest", func(t *testing.T) {
+		const tightCap = settings.MinToolResultBytes
 		limTight := settings.DefaultSessionLimits()
-		limTight.MaxToolResultBytes = tightCap
+		limTight.MaxToolResultBytes = tightCap / 4
 		h.Sessions.Manager.Limits.SetDefaults(limTight)
 		h.Sessions.Manager.Limits.SetProvider(stubSettingsProvider{lim: limTight})
 
@@ -719,53 +718,53 @@ func TestUTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 			ProjectID:       sess.ProjectID,
 			WorkspaceRootID: sess.WorkspaceRootID,
 		}, sess.ProjectID)
-		testutil.FailErr(t, "create tight 1024 ask session", err)
+		testutil.FailErr(t, "create tight ask session", err)
 
-		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sessTight.ID, "Read utf8.txt under 1024-byte cap.")
-		testutil.FailErr(t, "submit tight 1024 prompt", err)
+		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sessTight.ID, "Read utf8.txt under the smallest limit.")
+		testutil.FailErr(t, "submit tight prompt", err)
 
 		awaitSessionSettled(t, ctx, h, sessTight.ID, "UTF8_DONE", nil)
 		mu.Lock()
 		tightSends := append([]capturedAnthropicSend(nil), captured...)
 		mu.Unlock()
 		if len(tightSends) < 2 {
-			t.Fatalf("expected at least 2 sends under 1024-byte cap, got %d", len(tightSends))
+			t.Fatalf("expected at least 2 sends under the smallest limit, got %d", len(tightSends))
 		}
 		_, matchedCmdTight, tightBlocks, okTight := extractAnthropicCommandToolPair(t, tightSends[1].RawBody)
 		if !okTight || len(tightBlocks) == 0 || !strings.Contains(matchedCmdTight, "utf8.txt") {
-			t.Fatalf("paired command tool_use/tool_result missing under 1024-byte cap")
+			t.Fatalf("paired command tool_use/tool_result missing under the smallest limit")
 		}
 		tightTotal, tightValidUTF8 := AggregateLogicalToolResultBytes(tightBlocks)
 		if !tightValidUTF8 {
-			t.Fatal("1024-byte wire tool_result contains invalid UTF-8")
+			t.Fatal("smallest-limit wire tool_result contains invalid UTF-8")
 		}
 		if tightTotal > tightCap {
-			t.Fatalf("1024-byte wire tool_result = %d bytes, exceeds cap %d", tightTotal, tightCap)
+			t.Fatalf("smallest-limit wire tool_result = %d bytes, exceeds cap %d", tightTotal, tightCap)
 		}
 		tightJoined := strings.Join(tightBlocks, "")
 		if !strings.Contains(tightJoined, "Code: TOOL_OUTPUT_TRUNCATED") {
-			t.Fatalf("1024-byte wire tool_result missing TOOL_OUTPUT_TRUNCATED notice: %q", tightJoined)
+			t.Fatalf("smallest-limit wire tool_result missing TOOL_OUTPUT_TRUNCATED notice: %q", tightJoined)
 		}
 		if strings.Contains(tightJoined, "TOOL_RESULT_TOO_LARGE") {
-			t.Fatalf("1024-byte wire tool_result unexpectedly refused instead of bounded delivery: %q", tightJoined)
+			t.Fatalf("smallest-limit wire tool_result unexpectedly refused instead of bounded delivery: %q", tightJoined)
 		}
 		tightSpillRel := extractSpillRelPath(tightJoined)
 		if tightSpillRel == "" {
-			t.Fatalf("1024-byte wire tool_result lost spill locator on truncation: %q", tightJoined)
+			t.Fatalf("smallest-limit wire tool_result lost spill locator on truncation: %q", tightJoined)
 		}
 		tightRawSpill, rErr := os.ReadFile(tooloutput.DiskPath(project.HostDataDir(hostDir, sessTight.ProjectID), tightSpillRel))
-		testutil.FailErr(t, "read 1024-byte spill artifact", rErr)
+		testutil.FailErr(t, "read smallest-limit spill artifact", rErr)
 		tightRecovered, dErr := zstdcodec.Decompress(tightRawSpill)
-		testutil.FailErr(t, "decompress 1024-byte spill artifact", dErr)
+		testutil.FailErr(t, "decompress smallest-limit spill artifact", dErr)
 		var tightRecoveredCmd struct {
 			Stdout string `json:"stdout"`
 		}
-		testutil.FailErr(t, "unmarshal recovered 1024-byte command spill JSON", json.NewDecoder(bytes.NewReader(tightRecovered)).Decode(&tightRecoveredCmd))
+		testutil.FailErr(t, "unmarshal recovered smallest-limit command spill JSON", json.NewDecoder(bytes.NewReader(tightRecovered)).Decode(&tightRecoveredCmd))
 		if tightRecoveredCmd.Stdout != expectedContent {
-			t.Fatalf("1024-byte recalled spill stdout mismatch: got %d bytes, want exact %d bytes of utf8.txt", len(tightRecoveredCmd.Stdout), len(expectedContent))
+			t.Fatalf("smallest-limit recalled spill stdout mismatch: got %d bytes, want exact %d bytes of utf8.txt", len(tightRecoveredCmd.Stdout), len(expectedContent))
 		}
 		if !strings.Contains(tightRecoveredCmd.Stdout, startSentinel) || !strings.Contains(tightRecoveredCmd.Stdout, endSentinel) {
-			t.Fatalf("1024-byte recalled spill missing full start/end sentinels (len=%d)", len(tightRecovered))
+			t.Fatalf("smallest-limit recalled spill missing full start/end sentinels (len=%d)", len(tightRecovered))
 		}
 	})
 }

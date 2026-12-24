@@ -31,10 +31,10 @@ func (l *toolBatch) settleUnattemptedCalls(
 			continue
 		}
 		reject := l.Tools.toolReject(policycode.ToolBatchNotRun, map[string]any{"tool": call.Name})
-		msg := l.Tools.toolRejectMessage(call.Name, call.ID, assistantID, call.Args, reject)
+		out := l.refuseToolCall(call, assistantID, reject)
+		out.toolArgs = call.Args
 		var err error
-		history, err = l.persistClassifiedToolOutcome(ctx, sessionID, sess, history,
-			toolCallOutcome{toolName: call.Name, toolArgs: call.Args, toolMsg: msg}, lastToolTS, st)
+		history, err = l.persistClassifiedToolOutcome(ctx, sessionID, sess, history, &out, lastToolTS, st)
 		if err != nil {
 			return history, turnTools, err
 		}
@@ -56,10 +56,11 @@ func (l *toolBatch) settleToolRow(
 	return append(turnTools, toolName)
 }
 
-// attachRejectReceipt binds the settled invocation to its own tool result.
-func attachRejectReceipt(out singleToolOutcome, receipt *api.InvocationReceipt) singleToolOutcome {
+// withReceipt binds the call's receipt to its own tool result.
+func (out toolCallOutcome) withReceipt(run toolInvocation) toolCallOutcome {
+	out.run = run
 	if out.toolMsg.ToolResult != nil {
-		out.toolMsg.ToolResult.Invocation = receipt
+		out.toolMsg.ToolResult.Invocation = run.receipt
 	}
 	return out
 }
@@ -103,7 +104,7 @@ func (l *toolBatch) settleToolResult(
 	if source := run.captures.sourceRun; source != nil {
 		run.sourceRevision, run.sourceRootDigest = source.SourceRevision, source.SourceRootDigest
 	}
-	return l.Tools.settleInvocation(ctx, run, status, evidenceKind, toolMsg.ID, ownerRef)
+	return l.Tools.planSettlement(run, status, evidenceKind, toolMsg.ID, ownerRef)
 }
 
 func (l *toolBatch) toolResultLimits(ctx context.Context, sess *api.Session) (int, int) {
@@ -138,15 +139,15 @@ func (l *toolBatch) preflightToolCall(
 }
 
 // refuseToolCall builds a structured refusal result.
-func (l *toolBatch) refuseToolCall(tc api.ToolCall, assistantMessageID string, reject *guidance.Refusal) singleToolOutcome {
-	return singleToolOutcome{
+func (l *toolBatch) refuseToolCall(tc api.ToolCall, assistantMessageID string, reject *guidance.Refusal) toolCallOutcome {
+	return toolCallOutcome{
 		toolName: tc.Name,
 		toolMsg:  l.Tools.toolRejectMessage(tc.Name, tc.ID, assistantMessageID, tc.Args, reject),
 	}
 }
 
-// settlePreInvokeReject closes an opened ledger row.
-func (l *toolBatch) settlePreInvokeReject(ctx context.Context, run toolInvocation) (toolInvocation, error) {
+// settlePreInvokeReject settles a call refused before it ran.
+func (l *toolBatch) settlePreInvokeReject(run toolInvocation) (toolInvocation, error) {
 	if run.receipt == nil || run.reject == nil {
 		return run, nil
 	}
@@ -154,7 +155,7 @@ func (l *toolBatch) settlePreInvokeReject(ctx context.Context, run toolInvocatio
 	if run.failure == nil {
 		run.failure = rejectionFailure(code.String(), "policy_rejection", invocationFailureOwner(run.contract, run.captures), run.reject.Facts.FeedbackFor(code).Details)
 	}
-	return l.Tools.settleInvocation(ctx, run, api.InvocationStatusRejected, "rejection", code.String(), run.captures.ownerRef)
+	return l.Tools.planSettlement(run, api.InvocationStatusRejected, "rejection", code.String(), run.captures.ownerRef)
 }
 
 // refusePreInvokeReject records refusal and repeat escalation.
@@ -165,7 +166,7 @@ func (l *toolBatch) refusePreInvokeReject(
 	tc api.ToolCall,
 	assistantMessageID string,
 	reject *guidance.Refusal,
-) singleToolOutcome {
+) toolCallOutcome {
 	code := reject.Code()
 	advance := l.Tools.overlayIntegrateRejectEndsToolLoop(ctx, sess, sessionID, code.String())
 	if !advance {
@@ -190,14 +191,14 @@ func (l *toolBatch) settleRejectedInvocation(
 	tc api.ToolCall,
 	assistantMessageID string,
 	run toolInvocation,
-) singleToolOutcome {
+) toolCallOutcome {
 	if run.failure == nil {
 		code := run.facts.PrimaryCode()
 		run.failure = rejectionFailure(code.String(), "host_rejection", invocationFailureOwner(run.contract, run.captures), run.facts.FeedbackFor(code).Details)
 	}
-	settled, err := l.Tools.settleInvocation(ctx, run, api.InvocationStatusRejected, "rejection", run.facts.PrimaryCode().String(), run.captures.ownerRef)
+	settled, err := l.Tools.planSettlement(run, api.InvocationStatusRejected, "rejection", run.facts.PrimaryCode().String(), run.captures.ownerRef)
 	if err != nil {
-		return l.settlementHostFault(tc, assistantMessageID, run, err)
+		return l.settlementHostFault(tc, assistantMessageID, settled, err)
 	}
 	return l.settleRejectedToolCall(ctx, sess, sessionID, tc, assistantMessageID, settled)
 }
@@ -210,7 +211,7 @@ func (l *toolBatch) settleRejectedToolCall(
 	tc api.ToolCall,
 	assistantMessageID string,
 	run toolInvocation,
-) singleToolOutcome {
+) toolCallOutcome {
 	rejectCode := run.facts.PrimaryCode()
 	advance := l.Tools.overlayIntegrateRejectEndsToolLoop(ctx, sess, sessionID, rejectCode.String())
 	// Host-managed failures do not count as caller repetition.
@@ -229,7 +230,7 @@ func (l *toolBatch) settleRejectedToolCall(
 	if l.Projection.Deps.OnToolReject != nil {
 		l.Projection.Deps.OnToolReject(ctx, sessionID, tc.ID, rejectCode.String(), run.content, run.facts)
 	}
-	out := singleToolOutcome{
+	out := toolCallOutcome{
 		toolName:          tc.Name,
 		toolMsg:           l.Tools.toolRejectMessage(tc.Name, tc.ID, assistantMessageID, tc.Args, run.asReject()),
 		breakToolLoop:     advance,
@@ -237,12 +238,9 @@ func (l *toolBatch) settleRejectedToolCall(
 	}
 	if run.captures.commandProgram != nil {
 		run.facts = run.facts.WithOutcome(api.ToolResultOutcomeRejected)
-		out.toolMsg = l.Tools.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, api.MessageOriginTool, &run)
+		out.toolMsg = l.Tools.composeToolResultMessage(ctx, sessionID, tc, assistantMessageID, api.MessageOriginTool, &run)
 	}
-	if out.toolMsg.ToolResult != nil {
-		out.toolMsg.ToolResult.Invocation = run.receipt
-	}
-	return out
+	return out.withReceipt(run)
 }
 
 // rejectForCallError projects pre-invocation errors as refusals.

@@ -207,6 +207,11 @@ func sessionWallClockTimeout(sec, defaultSec int) time.Duration {
 	return time.Duration(sec) * time.Second
 }
 
+// MinToolResultBytes is the smallest effective tool result limit. It leaves
+// room for any refusal with its handles and the call's receipt, so a result
+// can always be answered.
+const MinToolResultBytes = 4096
+
 // ApplyDerivedSessionLimits applies derived continuous-budget ceilings without
 // mutating stored preferences: zero uses the derived ceiling, and for
 // MaxToolResultBytes any positive configured override is capped at the derived
@@ -214,6 +219,9 @@ func sessionWallClockTimeout(sec, defaultSec int) time.Duration {
 func ApplyDerivedSessionLimits(lim SessionLimits, derived llm.SessionLimitFields) SessionLimits {
 	if lim.MaxToolResultBytes <= 0 || (derived.MaxToolResultBytes > 0 && lim.MaxToolResultBytes > derived.MaxToolResultBytes) {
 		lim.MaxToolResultBytes = derived.MaxToolResultBytes
+	}
+	if lim.MaxToolResultBytes > 0 {
+		lim.MaxToolResultBytes = max(lim.MaxToolResultBytes, MinToolResultBytes)
 	}
 	if lim.MaxCoordinatorLoopCycles <= 0 {
 		lim.MaxCoordinatorLoopCycles = derived.MaxCoordinatorLoopCycles

@@ -32,6 +32,7 @@ var producers = map[string]sink{
 	"raise":                   {"guidance.enrichAccumulator", 0, false},
 	"raiseRejection":          {"guidance.enrichAccumulator", 0, false},
 	"toolReject":              {"coordinator/promptloop.toolInvocations", 0, false},
+	"outputNotices":           {"coordinator/promptloop.toolInvocations", 1, false},
 	"WithFeedback":            {"guidance.ToolResultFacts", 0, false},
 	"WithInlineAdvisory":      {"guidance.ToolResultFacts", 0, false},
 	"EvidenceCheckMeta":       {"guidance.HintConfig", 0, false},

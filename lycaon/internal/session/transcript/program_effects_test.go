@@ -2,6 +2,8 @@ package transcript
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -70,7 +72,7 @@ func TestProgramEffectsJoinTheStoredResultOfTheirCall(t *testing.T) {
 	}
 }
 
-// A program can end before its call's result is stored; either way of storing
+// A program can end before its call's result is stored; every way of storing
 // the row applies the edits that waited for it.
 func TestProgramEffectsWaitForTheirResultRow(t *testing.T) {
 	for name, appendRow := range map[string]func(*Service, context.Context, string, api.Message) error{
@@ -79,6 +81,10 @@ func TestProgramEffectsWaitForTheirResultRow(t *testing.T) {
 		},
 		"plain append": func(svc *Service, ctx context.Context, id string, msg api.Message) error {
 			return svc.AppendPlain(ctx, id, msg)
+		},
+		"settled result": func(svc *Service, ctx context.Context, id string, msg api.Message) error {
+			_, err := svc.AppendSettledResult(ctx, id, msg, func(*sql.Tx) error { return nil })
+			return err
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -96,6 +102,56 @@ func TestProgramEffectsWaitForTheirResultRow(t *testing.T) {
 				t.Fatalf("still holding %+v", svc.programEffects.held)
 			}
 		})
+	}
+}
+
+// A result and its settlement are one write: whichever of them fails, neither
+// is stored and nothing that waited for the row takes it for stored.
+func TestResultAndItsSettlementAreOneWrite(t *testing.T) {
+	refusal := errors.New("the ledger refuses")
+	for name, tc := range map[string]struct {
+		rowID   string
+		settle  error
+		durable bool
+	}{
+		"both succeed":       {rowID: "row-c1", durable: true},
+		"settlement refused": {rowID: "row-c1", settle: refusal},
+		"row refused":        {rowID: "row-c0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			svc, sessionStore, sessionID := programEffectsFixture(t)
+			_, err := sessionStore.DB().ExecContext(ctx, `CREATE TABLE settlements (id TEXT)`)
+			testutil.FailErr(t, "create the ledger", err)
+			testutil.FailErr(t, "store an earlier result", svc.Append(ctx, sessionID, commandRow("c0")))
+			svc.AppendProgramEffects(ctx, sessionID, "c1", tools.ProgramEffects{FileEdits: []api.FileEditSnapshot{textEdit("late.go", "1", "2")}})
+			row := commandRow("c1")
+			row.ID = tc.rowID
+			saved, err := svc.AppendSettledResult(ctx, sessionID, row, func(tx *sql.Tx) error {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO settlements VALUES ('c1')`); err != nil {
+					return err
+				}
+				return tc.settle
+			})
+			if (err == nil) != tc.durable || (tc.settle != nil && !errors.Is(err, tc.settle)) {
+				t.Fatalf("append: %v", err)
+			}
+			var settled int
+			testutil.FailErr(t, "read the ledger", sessionStore.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM settlements`).Scan(&settled))
+			rows, err := sessionStore.Transcript.GetMessages(ctx, sessionID)
+			testutil.FailErr(t, "read the transcript", err)
+			if (settled == 1) != tc.durable || (len(rows) == 2) != tc.durable || (len(svc.programEffects.held) == 0) != tc.durable {
+				t.Fatalf("settled=%d rows=%d waiting=%d", settled, len(rows), len(svc.programEffects.held))
+			}
+			// The edit that waited raises the stored row's revision afterwards.
+			if tc.durable && (saved.ID != rows[1].ID || saved.Ord != rows[1].Ord || saved.Seq == 0) {
+				t.Fatalf("returned %+v, stored %+v", saved, rows[1])
+			}
+		})
+	}
+	svc, _, sessionID := programEffectsFixture(t)
+	if _, err := svc.AppendSettledResult(t.Context(), sessionID, commandRow("c1"), nil); err == nil {
+		t.Fatal("a result was stored without its settlement")
 	}
 }
 

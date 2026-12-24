@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	storepkg "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -102,6 +103,9 @@ func TestCappedToolResultLeavesNoSecretFragmentAnywhere(t *testing.T) {
 
 	var appended []api.Message
 	loop := NewPromptLoop(PromptLoopDeps{
+		Context: ContextDeps{Limits: func(context.Context, *api.Session) settings.SessionLimits {
+			return settings.SessionLimits{MaxToolResultBytes: maxBytes}
+		}},
 		Tools: ToolsDeps{
 			PolicyCode: stockPolicyCode,
 			DataDir:    dir,
@@ -128,34 +132,21 @@ func TestCappedToolResultLeavesNoSecretFragmentAnywhere(t *testing.T) {
 		t.Fatal("fixture no longer cuts through the credential")
 	}
 	rawArgs := map[string]any{"path": ".env"}
-	projection := loop.Projection.projectToolResultForStorage(context.Background(), rawContent, rawArgs)
-	projected := loop.Tools.truncateToolResultForSessionWithMeta(
-		context.Background(), "read", projection, rawContent, maxBytes, 0, sess,
-		toolOutputFitMeta{},
-	)
-	if !strings.Contains(projected.content, "Code: TOOL_OUTPUT_TRUNCATED") {
-		t.Fatalf("test does not exercise the inline cap: %q", projected.content[:min(len(projected.content), 200)])
-	}
-	assertNoSecretFragment(t, "model-visible tool result", projected.content)
-
 	toolMsg := api.Message{
-		ID:      "tool-cap-1",
-		Role:    api.MessageRoleTool,
-		Content: projected.content,
-		ToolResult: &api.ToolResult{
-			Tool:     "read",
-			Content:  projected.content,
-			ToolArgs: projection.args,
-			Outcome:  api.ToolResultOutcomeCompleted,
-		},
+		ID: "tool-cap-1", Role: api.MessageRoleTool, Content: rawContent,
+		ToolResult: &api.ToolResult{Tool: "read", ToolCallID: "call-1", Content: rawContent, ToolArgs: rawArgs, Outcome: api.ToolResultOutcomeCompleted},
 	}
 	last := time.Time{}
-	_, err = loop.Batch.persistClassifiedToolOutcome(
-		context.Background(), sess.ID, sess, nil, toolCallOutcome{
+	history, err := loop.Batch.persistClassifiedToolOutcome(
+		context.Background(), sess.ID, sess, nil, &toolCallOutcome{
 			toolName: "read", toolArgs: rawArgs, toolMsg: toolMsg,
 		}, &last, &promptLoopTurnState{},
 	)
 	testutil.FailErr(t, "commit capped tool result", err)
+	if !strings.Contains(history[0].Content, "Code: TOOL_OUTPUT_TRUNCATED") {
+		t.Fatalf("test does not exercise the inline cap: %q", history[0].Content[:min(len(history[0].Content), 200)])
+	}
+	assertNoSecretFragment(t, "model-visible tool result", history[0].Content)
 	for _, msg := range appended {
 		assertNoSecretFragment(t, "appended transcript row", msg.Content)
 		if msg.ToolResult != nil {
@@ -244,7 +235,7 @@ func TestProgramRefusalVisibilitySharesDirectClassificationBeforeAdmission(t *te
 					assertVisibility := func(want api.ToolResultUiVisibility) {
 						t.Helper()
 						run := toolInvocation{content: content, captures: toolCapturesFrom(out)}
-						msg := loop.Tools.composeToolResultMessage(t.Context(), nil, "session", call, "assistant", api.MessageOriginTool, &run)
+						msg := loop.Tools.composeToolResultMessage(t.Context(), "session", call, "assistant", api.MessageOriginTool, &run)
 						if msg.ToolResult.UiVisibility != want || msg.Content != content || len(msg.ToolResult.Codes) != 0 {
 							t.Fatalf("tool result = %+v, want visibility %s", msg.ToolResult, want)
 						}

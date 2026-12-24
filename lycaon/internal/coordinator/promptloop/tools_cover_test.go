@@ -6,61 +6,61 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestApplyToolResultSidecars_autoDesignatesCover(t *testing.T) {
-	store := visual.NewMemoryStore()
-	var gotProject, gotRoot, gotArt string
-	designated := 0
-	designate := func(_ context.Context, projectID, rootSessionID, artifactID string) error {
-		designated++
-		gotProject, gotRoot, gotArt = projectID, rootSessionID, artifactID
-		return nil
-	}
-	sess := &api.Session{ID: "root-1", ProjectID: "proj-1"}
-	call := api.ToolCall{ID: "call-1", Name: "capture_page"}
-	capture := &tools.VisualCapture{
-		Bytes: visual.TestPNG1x1Bytes(), Mime: "image/png", Source: api.VisualArtifactSourceCapture,
-		Caption: "board", Perceive: true, Projected: true,
-	}
-	var msg api.Message
-	for _, maxBytes := range []int{16, 4096} {
-		loop, _ := newFramingBoundaryPromptLoop(t, maxBytes)
-		loop.Tools.Context.Deps.RootSessionID = func(context.Context, string) string { return sess.ID }
-		loop.Tools.Deps.VisualStore = store
-		loop.Tools.Deps.DesignateProjectCover = designate
-		run := toolInvocation{content: `{"mime":"image/png"}`, captures: toolCaptures{visual: capture}}
-		_, refused := loop.Batch.fitToolOutputToProjectedWire(t.Context(), sess, sess.ID, call, "assistant", api.MessageOriginTool, tools.ToolContext{}, &run)
-		items, err := store.ListTree(t.Context(), sess.ID)
-		if err != nil || len(items) != 0 || designated != 0 || refused != (maxBytes == 16) {
-			t.Fatalf("fit cap=%d refused=%v artifacts=%d covers=%d err=%v", maxBytes, refused, len(items), designated, err)
-		}
-		if !refused {
-			msg = loop.Tools.composeToolResultMessage(t.Context(), sess, sess.ID, call, "assistant", api.MessageOriginTool, &run)
-		}
-	}
-	items, err := store.ListTree(t.Context(), sess.ID)
-	if err != nil || len(items) != 1 || msg.ToolResult == nil {
-		t.Fatalf("committed artifacts=%d result=%v err=%v", len(items), msg.ToolResult, err)
-	}
-	tr, content := msg.ToolResult, msg.Content
-	if designated != 1 {
-		t.Fatalf("designate calls = %d want 1", designated)
-	}
-	if gotProject != "proj-1" || gotRoot != "root-1" || gotArt == "" {
-		t.Fatalf("designate args project=%q root=%q art=%q", gotProject, gotRoot, gotArt)
-	}
-	if tr.Visual == nil || tr.Visual.ID != gotArt {
-		t.Fatalf("visual wire = %#v", tr.Visual)
-	}
-	if !strings.Contains(content, `"artifact_id":"`+gotArt+`"`) {
-		t.Fatalf("model-visible content missing artifact_id: %s", content)
-	}
-	if !strings.HasPrefix(content, `{"artifact_id":"`+gotArt+`"`) {
-		t.Fatalf("artifact_id must lead JSON for compaction survival: %s", content)
+// A delivered page capture becomes the project's cover once, under the ID the
+// stored row names; a capture that was refused, or annotates a measurement,
+// does not, and a cover that cannot be bound leaves the result as it is.
+func TestDeliveredCaptureBecomesTheCover(t *testing.T) {
+	for _, tc := range []struct {
+		name, tool, content string
+		bind                error
+		want                int
+	}{
+		{"capture", "capture_page", `{"mime":"image/png"}`, nil, 1},
+		{"bind fails", "capture_page", `{"mime":"image/png"}`, errors.New("cover bind failed"), 1},
+		{"measurement", "measure_page", `{"mime":"image/png"}`, nil, 0},
+		{"refused", "capture_page", `{"meta":{"` + strings.Repeat("k", 8<<10) + `":1}}`, nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := visual.NewMemoryStore()
+			var covers []string
+			harness := newRowHarness(t, settings.MinToolResultBytes, func(deps *PromptLoopDeps) {
+				deps.Tools.VisualStore = store
+				deps.Context.RootSessionID = func(context.Context, string) string { return "root-1" }
+				deps.Tools.DesignateProjectCover = func(_ context.Context, projectID, rootSessionID, artifactID string) error {
+					covers = append(covers, projectID+"/"+rootSessionID+"/"+artifactID)
+					return tc.bind
+				}
+			})
+			out := harness.outcome(t, tc.tool, tc.content, api.MessageOriginTool, toolCaptures{visual: &tools.VisualCapture{
+				Bytes: visual.TestPNG1x1Bytes(), Mime: "image/png", Source: api.VisualArtifactSourceCapture,
+				Caption: "board", Perceive: true, Projected: true,
+			}})
+			_, err := harness.commit(t, &out, false)
+			testutil.FailErr(t, "commit the capture", err)
+			items, err := store.ListTree(t.Context(), "root-1")
+			testutil.FailErr(t, "list the captures", err)
+			if len(items) != 1 || len(covers) != tc.want {
+				t.Fatalf("captures=%d covers=%v", len(items), covers)
+			}
+			row := harness.rows[0]
+			if tc.name == "refused" {
+				return
+			}
+			if row.ToolResult.Visual == nil || row.ToolResult.Outcome == api.ToolResultOutcomeRejected ||
+				!strings.HasPrefix(row.Content, "["+tc.tool+"#1]\n"+`{"artifact_id":"`+row.ToolResult.Visual.ID+`"`) {
+				t.Fatalf("the row does not lead with its artifact: %q", row.Content)
+			}
+			if tc.want == 1 && covers[0] != "row-project/root-1/"+row.ToolResult.Visual.ID {
+				t.Fatalf("cover = %q", covers[0])
+			}
+		})
 	}
 }
 
@@ -70,8 +70,6 @@ func TestApplyToolResultSidecars_stampsArtifactIDForAskUser(t *testing.T) {
 	content := applyToolResultSidecars(
 		context.Background(),
 		store,
-		nil,
-		"",
 		"root-stamp",
 		"root-stamp",
 		"render_view",
@@ -91,69 +89,5 @@ func TestApplyToolResultSidecars_stampsArtifactIDForAskUser(t *testing.T) {
 	}
 	if !strings.Contains(content, `"artifact_id":"`+tr.Visual.ID+`"`) {
 		t.Fatalf("content = %s want artifact_id %s", content, tr.Visual.ID)
-	}
-}
-
-func TestApplyToolResultSidecars_designateFailureIsBestEffort(t *testing.T) {
-	store := visual.NewMemoryStore()
-	designate := func(context.Context, string, string, string) error {
-		return errors.New("cover bind failed")
-	}
-	tr := &api.ToolResult{Content: `{"mime":"image/png"}`, ToolCallID: "call-3"}
-	_ = applyToolResultSidecars(
-		context.Background(),
-		store,
-		designate,
-		"proj-1",
-		"root-1",
-		"root-1",
-		"capture_page",
-		`{"mime":"image/png"}`,
-		tr,
-		toolCaptures{visual: &tools.VisualCapture{
-			Bytes:     visual.TestPNG1x1Bytes(),
-			Mime:      "image/png",
-			Source:    api.VisualArtifactSourceCapture,
-			Projected: true,
-		}},
-	)
-	if tr.Outcome == api.ToolResultOutcomeRejected {
-		t.Fatalf("cover failure must not reject tool: outcome=%q", tr.Outcome)
-	}
-	if tr.Visual == nil {
-		t.Fatal("visual still attached")
-	}
-}
-
-func TestApplyToolResultSidecars_measureAnnotateDoesNotDesignateCover(t *testing.T) {
-	store := visual.NewMemoryStore()
-	designated := 0
-	designate := func(context.Context, string, string, string) error {
-		designated++
-		return nil
-	}
-	tr := &api.ToolResult{Content: `{"mime":"image/png"}`, ToolCallID: "call-m"}
-	_ = applyToolResultSidecars(
-		context.Background(),
-		store,
-		designate,
-		"proj-1",
-		"root-1",
-		"root-1",
-		"measure_page",
-		`{"mime":"image/png"}`,
-		tr,
-		toolCaptures{visual: &tools.VisualCapture{
-			Bytes:     visual.TestPNG1x1Bytes(),
-			Mime:      "image/png",
-			Source:    api.VisualArtifactSourceCapture,
-			Projected: true,
-		}},
-	)
-	if designated != 0 {
-		t.Fatalf("measure_page annotate must not become cover: designate=%d", designated)
-	}
-	if tr.Visual == nil {
-		t.Fatal("visual still attached")
 	}
 }

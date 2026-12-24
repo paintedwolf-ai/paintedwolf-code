@@ -9707,7 +9707,7 @@ type SettingsLimitsPatch struct {
 	MaxIterations *int `json:"max_iterations,omitempty"`
 	// Iteration cap for coordinator overlay promote surface.
 	OverlayPromoteMaxIterations *int `json:"overlay_promote_max_iterations,omitempty"`
-	// Tool results larger than this are truncated before LLM history append. 0 uses the derived ceiling. A larger value is saved, but the ceiling still applies.
+	// Tool results larger than this are truncated before LLM history append. 0 uses the derived ceiling. A larger value is saved, but the ceiling still applies, and a smaller one is applied as 4096.
 	MaxToolResultBytes *int `json:"max_tool_result_bytes,omitempty"`
 	// When true (default), host may auto-prompt coordinator after worker legs.
 	CoordinatorLoop *bool `json:"coordinator_loop,omitempty"`
@@ -9738,7 +9738,7 @@ type SettingsLimitsResponse struct {
 	MaxIterations int `json:"max_iterations"`
 	// Iteration cap for coordinator overlay promote surface.
 	OverlayPromoteMaxIterations int `json:"overlay_promote_max_iterations"`
-	// Effective size above which tool results are truncated before LLM history append. The saved preference capped at the scope's derived ceiling; the ceiling itself when the preference is 0 or unset.
+	// Effective size above which tool results are truncated before LLM history append. The saved preference capped at the scope's derived ceiling; the ceiling itself when the preference is 0 or unset. Never below 4096.
 	MaxToolResultBytes int `json:"max_tool_result_bytes"`
 	// When true (default), host may auto-prompt coordinator after worker legs.
 	CoordinatorLoop *bool `json:"coordinator_loop,omitempty"`

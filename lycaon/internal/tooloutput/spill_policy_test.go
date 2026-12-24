@@ -10,7 +10,7 @@ func TestWireSpillRejectsStructuredJSONOverCap(t *testing.T) {
 	dir := t.TempDir()
 	cap := 1024
 	content := `{"results":[{"path":"a.go","content":"` + strings.Repeat("x", cap+100) + `"}]}`
-	out := WireSpillToolOutput(t.Context(), dir, Screened(content), 50, cap)
+	out := SpillToolOutput(t.Context(), dir, Screened(content), cap)
 	if out.RejectCode.String() != policycode.ToolOutputSpillCapExceeded.String() {
 		t.Fatalf("reject code=%q want %q", out.RejectCode, policycode.ToolOutputSpillCapExceeded)
 	}
@@ -23,7 +23,7 @@ func TestWireSpillCapsOpaqueOverCap(t *testing.T) {
 	dir := t.TempDir()
 	cap := 1024
 	content := strings.Repeat("z", cap+50)
-	out := WireSpillToolOutput(t.Context(), dir, Screened(content), 50, cap)
+	out := SpillToolOutput(t.Context(), dir, Screened(content), cap)
 	if !out.RejectCode.IsZero() {
 		t.Fatalf("unexpected reject %q", out.RejectCode)
 	}

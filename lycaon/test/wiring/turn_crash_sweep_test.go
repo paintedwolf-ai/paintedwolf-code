@@ -319,6 +319,7 @@ func checkCrashRun(t *testing.T, run, reference crashRun) {
 			t.Errorf("tool call %s has %d results", id, count)
 		}
 	}
+	checkReceiptsAndResults(t, run)
 	for _, attempt := range rowsOf(t, run.boot2, "turn_attempts") {
 		if attempt["status"] == "running" {
 			t.Errorf("turn attempt %v still running after boot", attempt["id"])
@@ -344,6 +345,28 @@ func checkCrashRun(t *testing.T, run, reference crashRun) {
 	}
 	if !promptSettledPrefix(run.prompt, reference.prompt) {
 		t.Errorf("prompt after recovery is not the uninterrupted prompt up to its settled point:\n got %+v\nwant prefix of %+v", run.prompt, reference.prompt)
+	}
+}
+
+// checkReceiptsAndResults holds that a call's receipt settles with its result:
+// a crash leaves the receipt running with no result or both, and boot closes
+// and answers every receipt that was left open.
+func checkReceiptsAndResults(t *testing.T, run crashRun) {
+	t.Helper()
+	for stage, dump := range map[string]storeDump{"crash": run.crashed, "first boot": run.boot1, "second boot": run.boot2} {
+		answered := map[any]bool{}
+		for _, msg := range rowsOf(t, dump, "messages") {
+			answered[msg["tool_result_call_id"]] = true
+		}
+		for _, receipt := range rowsOf(t, dump, "invocation_receipts") {
+			running := receipt["status"] == string(wire.InvocationStatusRunning)
+			if running && stage != "crash" {
+				t.Errorf("receipt %v is still running after the %s", receipt["id"], stage)
+			}
+			if running == answered[receipt["tool_call_id"]] {
+				t.Errorf("after the %s, receipt %v is %v and its call answered=%v", stage, receipt["id"], receipt["status"], !running)
+			}
+		}
 	}
 }
 

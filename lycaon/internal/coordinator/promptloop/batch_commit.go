@@ -2,74 +2,32 @@ package promptloop
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// persistClassifiedToolOutcome enriches one tool result and stores it.
+// persistClassifiedToolOutcome commits one tool result and adds it to history.
 func (l *toolBatch) persistClassifiedToolOutcome(
 	ctx context.Context,
 	sessionID string,
 	sess *api.Session,
 	history []api.Message,
-	out toolCallOutcome,
+	out *toolCallOutcome,
 	lastToolTS *time.Time,
 	st *promptLoopTurnState,
 ) ([]api.Message, error) {
-	ctx = context.WithoutCancel(ctx)
 	stampCommitOrderTS(&out.toolMsg, lastToolTS)
-	bindReviewResult(&out.toolMsg, st)
-	stored, transient := l.Projection.storageSafeMessage(ctx, out.toolMsg)
-	st.noteDeliveryCoverage(out.deliveries)
-	if err := l.enrichToolRow(ctx, sessionID, sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.spill, out.outputBanner, st); err != nil {
+	if err := l.commitToolOutcome(ctx, sessionID, sess, out, st); err != nil {
 		return history, err
 	}
-	history, err := l.Projection.appendStorageSafeMessages(ctx, sessionID, history, []api.Message{stored}, []*api.Message{transient}, st)
-	if err != nil {
-		return history, err
-	}
-	l.Projection.touchProgress(ctx, st)
-	return history, nil
-}
-
-// enrichToolRow mints a result's evidence and compacts its wire form before
-// the row is stored, so the result commits once and already tagged.
-func (l *toolBatch) enrichToolRow(
-	ctx context.Context,
-	sessionID string,
-	sess *api.Session,
-	toolName string,
-	args map[string]any,
-	stored *api.Message,
-	transient **api.Message,
-	handleEligible bool,
-	spill *spillHintBinding,
-	outputBanner string,
-	st *promptLoopTurnState,
-) error {
-	if err := l.tagToolHandleOnCommit(ctx, sessionID, sess, toolName, toolArgsForEnrich(*stored, args), stored, handleEligible, spill); err != nil {
-		return err
-	}
-	st.stateDeliveryCoverage(stored)
-	l.compactToolWireOnCommit(ctx, sess, toolName, stored)
-	if err := l.enforceCommittedToolWireCap(ctx, sess, toolName, stored, outputBanner); err != nil {
-		return err
-	}
-	if transient != nil && *transient != nil {
-		if err := l.enforceTransientToolWireCap(ctx, sess, toolName, stored, transient, outputBanner); err != nil {
-			return err
-		}
-	}
-	return nil
+	return foldStorageSafeMessages(history, out.persistedStored, out.persistedTransient, st), nil
 }
 
 func toolArgsForEnrich(msg api.Message, args map[string]any) map[string]any {
@@ -149,29 +107,17 @@ func (l *toolBatch) appendParallelOutcomeLocked(
 	commit *parallelBatchCommit,
 	out *toolCallOutcome,
 ) error {
-	ctx = context.WithoutCancel(ctx)
 	if out.index >= 0 && out.index < len(commit.reserved) {
 		out.toolMsg.CreatedAt = commit.reserved[out.index]
 	} else {
 		stampCommitOrderTS(&out.toolMsg, commit.lastToolTS)
 	}
-	bindReviewResult(&out.toolMsg, commit.st)
-	stored, transient := l.Projection.storageSafeMessage(ctx, out.toolMsg)
 	// Handles mint as calls finish, so a parallel batch numbers them in
 	// completion order; the result is never stored untagged.
-	commit.st.noteDeliveryCoverage(out.deliveries)
-	if err := l.enrichToolRow(ctx, commit.sessionID, commit.sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.spill, out.outputBanner, commit.st); err != nil {
+	if err := l.commitToolOutcome(ctx, commit.sessionID, commit.sess, out, commit.st); err != nil {
 		return err
 	}
-	rows, transients := []api.Message{stored}, []*api.Message{transient}
-	if err := l.Projection.persistStorageSafeMessages(ctx, commit.sessionID, rows); err != nil {
-		return err
-	}
-	l.Projection.touchProgress(ctx, commit.st)
-	out.committed = true
 	commit.stored = append(commit.stored, out)
-	out.persistedStored = rows
-	out.persistedTransient = transients
 	commit.turnTools = l.settleToolRow(ctx, commit.sess, commit.sessionID, out.toolName, commit.turnTools, commit.st)
 	if out.taskCommitted {
 		commit.taskEnqueuedThisTurn++
@@ -221,63 +167,6 @@ func stampCommitOrderTS(msg *api.Message, last *time.Time) {
 	msg.CreatedAt = now
 }
 
-// tagToolHandleOnCommit persists the evidence record and stamps the host handle on the tool result.
-func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, msg *api.Message, eligible bool, spill *spillHintBinding) error {
-	if msg == nil {
-		return nil
-	}
-	if msg.ToolResult != nil && msg.ToolResult.CommandProgram != nil {
-		return l.tagProgramObservation(ctx, sessionID, toolName, msg)
-	}
-	if !eligible {
-		return nil
-	}
-	content := msg.Content
-	if msg.ToolResult != nil && strings.TrimSpace(msg.ToolResult.Content) != "" {
-		content = msg.ToolResult.Content
-	}
-	handle := ""
-	patchedContent := content
-	commitInput := content
-	if spill != nil && spill.screenedContent != "" {
-		commitInput = spill.screenedContent
-	}
-	if l.Tools.Deps.CommitEvidenceToolResult != nil && sess != nil {
-		artifactID := ""
-		if msg.ToolResult != nil && msg.ToolResult.Visual != nil {
-			artifactID = msg.ToolResult.Visual.ID
-		}
-		var err error
-		handle, patchedContent, err = l.Tools.Deps.CommitEvidenceToolResult(ctx, sessionID, sess, toolName, args, commitInput, artifactID)
-		if err != nil {
-			return fmt.Errorf("record %s evidence: %w", toolName, err)
-		}
-	}
-	if spill == nil || spill.screenedContent == "" {
-		content = patchedContent
-	}
-	if handle == "" {
-		return nil
-	}
-	if spill != nil {
-		content = l.Tools.refreshSpillBannerForEvidenceHandle(ctx, sessionID, handle, content, spill)
-	}
-	// Re-stamp artifact_id after evidence rewrites the JSON.
-	if msg.ToolResult != nil && msg.ToolResult.Visual != nil {
-		content = visual.StampArtifactID(content, msg.ToolResult.Visual.ID)
-	}
-	msg.Content = guidance.PrependHandleTag(content, handle)
-	if msg.ToolResult != nil {
-		msg.ToolResult.Content = guidance.PrependHandleTag(content, handle)
-		if msg.ToolResult.Visual != nil {
-			msg.ToolResult.Visual.EvidenceHandle = handle
-		}
-		// Evidence handles do not change structured outcome fields.
-	}
-	msg.EvidenceHandles = append(append([]string(nil), msg.EvidenceHandles...), handle)
-	return nil
-}
-
 // stampDietFieldsOnCommit sets durable Message diet stamps from machine producers.
 func stampDietFieldsOnCommit(toolName string, msg *api.Message) {
 	if msg == nil {
@@ -299,25 +188,19 @@ func stampDietFieldsOnCommit(toolName string, msg *api.Message) {
 	}
 }
 
-// compactToolWireOnCommit compacts payloads after evidence handles are minted.
-func (l *toolBatch) compactToolWireOnCommit(ctx context.Context, sess *api.Session, toolName string, msg *api.Message) {
-	if l == nil || msg == nil || l.Tools.Deps.CompactToolWire == nil {
-		return
+// compactToolWireOnCommit compacts a tagged row and reports whether it did.
+func (l *toolBatch) compactToolWireOnCommit(ctx context.Context, sess *api.Session, toolName string, msg *api.Message) bool {
+	if l.Tools.Deps.CompactToolWire == nil {
+		return false
 	}
 	stampDietFieldsOnCommit(toolName, msg)
-	content := msg.Content
-	if msg.ToolResult != nil && strings.TrimSpace(msg.ToolResult.Content) != "" {
-		content = msg.ToolResult.Content
-	}
-	out, meta := l.Tools.Deps.CompactToolWire(ctx, sess, toolName, content, compaction.CompactToolWireOpts{
+	content, meta := l.Tools.Deps.CompactToolWire(ctx, sess, toolName, messageText(*msg), compaction.CompactToolWireOpts{
 		Diet:            msg.Diet,
-		EvidenceHandles: append([]string(nil), msg.EvidenceHandles...),
+		EvidenceHandles: slices.Clone(msg.EvidenceHandles),
 	})
-	msg.Content = out
-	if msg.ToolResult != nil {
-		msg.ToolResult.Content = out
-	}
+	*msg = withMessageText(*msg, content)
 	msg.CompactedChunk = meta
+	return meta != nil
 }
 
 // retrievalSourceLabel formats host-observed retrieval attribution.

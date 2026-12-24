@@ -60,6 +60,8 @@ type UnansweredReceipt struct {
 type Recorder interface {
 	Begin(context.Context, Start) (*api.InvocationReceipt, error)
 	Settle(context.Context, string, Settlement) (*api.InvocationReceipt, error)
+	// Record writes a settlement that Settled worked out, in the caller's transaction.
+	Record(context.Context, *sql.Tx, api.InvocationReceipt) error
 	ListSession(context.Context, string) ([]api.InvocationReceipt, error)
 	ListSessionPage(ctx context.Context, sessionID string, cursor string, limit int) (api.InvocationReceiptList, error)
 	InterruptRunning(context.Context) (int64, error)
@@ -117,6 +119,31 @@ func NewSQLRecorder(database db.Handle) *SQLRecorder {
 	return &SQLRecorder{database: database, queries: db.New(database)}
 }
 
+// Settled works out the terminal receipt of a begun call without writing it, so
+// a result can show the receipt that Record later stores with it. A settlement
+// the ledger cannot accept is a host fault: the receipt is that fault's and the
+// returned SettlementRefusedError carries it.
+func Settled(begun api.InvocationReceipt, in Settlement) (api.InvocationReceipt, error) {
+	if violation := validateSettlement(in); violation != nil {
+		receipt := settledReceipt(begun, hostFaultSettlement(in.Invoked))
+		return receipt, &SettlementRefusedError{ReceiptID: begun.ID, Receipt: &receipt, Violation: violation}
+	}
+	return settledReceipt(begun, in), nil
+}
+
+func settledReceipt(begun api.InvocationReceipt, in Settlement) api.InvocationReceipt {
+	// The ledger stores times as text, which keeps no monotonic reading.
+	settled := time.Now().UTC().Round(0)
+	receipt := begun
+	receipt.Status, receipt.Invoked = in.Status, in.Invoked
+	receipt.Evidence = api.InvocationEvidence{Kind: strings.TrimSpace(in.EvidenceKind), Ref: in.EvidenceRef, OwnerRef: in.OwnerRef}
+	receipt.Failure = storedFailure(in.Failure)
+	receipt.Isolation = storedIsolation(in.Isolation)
+	receipt.SourceRevision, receipt.SourceRootDigest, receipt.SourceVerdict = in.SourceRevision, in.SourceRootDigest, in.SourceVerdict
+	receipt.SettledAt = &settled
+	return receipt
+}
+
 // Settle records one terminal outcome exactly once. A settlement the ledger
 // cannot accept is a host fault: the receipt settles as one and the returned
 // SettlementRefusedError carries it.
@@ -124,18 +151,43 @@ func (r *SQLRecorder) Settle(ctx context.Context, id string, in Settlement) (*ap
 	if r == nil || r.database == nil || r.queries == nil {
 		return nil, fmt.Errorf("invocation recorder is not configured")
 	}
-	if violation := validateSettlement(in); violation != nil {
-		return nil, r.refuseSettlement(ctx, id, in.Invoked, violation)
+	var receipt api.InvocationReceipt
+	var refused *SettlementRefusedError
+	err := db.InTx(ctx, r.database, r.queries, nil, func(q *db.Queries, tx *sql.Tx) error {
+		row, err := q.GetInvocationReceipt(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return notRunning(id)
+		}
+		if err != nil {
+			return fmt.Errorf("load invocation receipt: %w", err)
+		}
+		begun, err := receiptFromRow(row)
+		if err != nil {
+			return err
+		}
+		if receipt, err = Settled(*begun, in); err != nil && !errors.As(err, &refused) {
+			return err
+		}
+		return r.Record(ctx, tx, receipt)
+	})
+	if refused != nil {
+		if err != nil {
+			refused.Receipt, refused.Violation = nil, errors.Join(refused.Violation, fmt.Errorf("record host fault: %w", err))
+		}
+		return nil, refused
 	}
-	receipt, err := r.writeSettlement(ctx, id, in)
-	if errors.Is(err, errReceiptNotRunning) {
-		return nil, &SettlementRefusedError{ReceiptID: id, Violation: err}
+	if err != nil {
+		return nil, err
 	}
-	return receipt, err
+	return &receipt, nil
 }
 
 // errReceiptNotRunning marks a second settlement of one receipt.
 var errReceiptNotRunning = errors.New("invocation receipt is not running")
+
+func notRunning(id string) error {
+	return &SettlementRefusedError{ReceiptID: id, Violation: fmt.Errorf("%w: %q", errReceiptNotRunning, id)}
+}
 
 func validateSettlement(in Settlement) error {
 	if !terminalStatus(in.Status) {
@@ -147,8 +199,8 @@ func validateSettlement(in Settlement) error {
 	if in.Status == api.InvocationStatusCompleted && in.Failure != nil {
 		return fmt.Errorf("completed invocation cannot carry failure")
 	}
-	if in.Status != api.InvocationStatusCompleted && in.Failure == nil {
-		return fmt.Errorf("non-completed invocation failure is required")
+	if in.Status != api.InvocationStatusCompleted && failureCode(in.Failure) == "" {
+		return fmt.Errorf("non-completed invocation failure code is required")
 	}
 	if err := validateIsolationSettlement(in); err != nil {
 		return err
@@ -159,46 +211,36 @@ func validateSettlement(in Settlement) error {
 	return nil
 }
 
-func (r *SQLRecorder) writeSettlement(ctx context.Context, id string, in Settlement) (*api.InvocationReceipt, error) {
-	settled := time.Now().UTC()
+// Record writes a worked-out settlement in the caller's transaction. A receipt
+// that is no longer running is refused.
+func (r *SQLRecorder) Record(ctx context.Context, tx *sql.Tx, receipt api.InvocationReceipt) error {
+	if r == nil || r.queries == nil || tx == nil {
+		return fmt.Errorf("invocation recorder is not configured")
+	}
+	if receipt.SettledAt == nil {
+		return fmt.Errorf("invocation receipt %q has no settlement", receipt.ID)
+	}
 	invoked := int64(0)
-	if in.Invoked {
+	if receipt.Invoked {
 		invoked = 1
 	}
-	tx, err := r.database.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("settle invocation receipt: begin transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	qtx := r.queries.WithTx(tx)
-	rows, err := qtx.SettleInvocationReceipt(ctx, db.SettleInvocationReceiptParams{
-		Status: string(in.Status), Invoked: invoked, EvidenceKind: in.EvidenceKind,
-		EvidenceRef: in.EvidenceRef, OwnerRef: in.OwnerRef,
-		FailureCode: failureCode(in.Failure), FailureClass: failureClass(in.Failure),
-		FailureRetryable: failureRetryable(in.Failure), FailureOwnerRef: failureOwnerRef(in.Failure),
-		IsolationCode: isolationCode(in.Isolation), IsolationDisposition: isolationDisposition(in.Isolation),
-		SourceRevision: in.SourceRevision, SourceRootDigest: in.SourceRootDigest,
-		SourceVerdict: in.SourceVerdict,
-		SettledAt:     nullableString(settled.Format(time.RFC3339Nano)), ID: id,
+	rows, err := r.queries.WithTx(tx).SettleInvocationReceipt(ctx, db.SettleInvocationReceiptParams{
+		Status: string(receipt.Status), Invoked: invoked, EvidenceKind: receipt.Evidence.Kind,
+		EvidenceRef: receipt.Evidence.Ref, OwnerRef: receipt.Evidence.OwnerRef,
+		FailureCode: failureCode(receipt.Failure), FailureClass: failureClass(receipt.Failure),
+		FailureRetryable: failureRetryable(receipt.Failure), FailureOwnerRef: failureOwnerRef(receipt.Failure),
+		IsolationCode: isolationCode(receipt.Isolation), IsolationDisposition: isolationDisposition(receipt.Isolation),
+		SourceRevision: receipt.SourceRevision, SourceRootDigest: receipt.SourceRootDigest,
+		SourceVerdict: receipt.SourceVerdict,
+		SettledAt:     nullableString(receipt.SettledAt.Format(time.RFC3339Nano)), ID: receipt.ID,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("settle invocation receipt: %w", err)
+		return fmt.Errorf("settle invocation receipt: %w", err)
 	}
 	if rows != 1 {
-		return nil, fmt.Errorf("%w: %q", errReceiptNotRunning, id)
+		return notRunning(receipt.ID)
 	}
-	row, err := qtx.GetInvocationReceipt(ctx, id)
-	if err != nil {
-		return nil, fmt.Errorf("load settled invocation receipt: %w", err)
-	}
-	receipt, err := receiptFromRow(row)
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("settle invocation receipt: commit: %w", err)
-	}
-	return receipt, nil
+	return nil
 }
 
 // ListSession returns receipts in invocation order.
@@ -511,6 +553,24 @@ func invocationIsolationFromRow(row db.InvocationReceipts) *api.InvocationIsolat
 	return &api.InvocationIsolation{
 		Code: row.IsolationCode, Disposition: row.IsolationDisposition,
 	}
+}
+
+// storedFailure is failure as the ledger keeps it: its columns, not its details.
+func storedFailure(failure *api.InvocationFailure) *api.InvocationFailure {
+	if failureCode(failure) == "" {
+		return nil
+	}
+	return &api.InvocationFailure{
+		Code: failureCode(failure), Class: failureClass(failure),
+		Retryable: failure.Retryable, OwnerRef: failureOwnerRef(failure),
+	}
+}
+
+func storedIsolation(boundary *api.InvocationIsolation) *api.InvocationIsolation {
+	if isolationCode(boundary) == "" {
+		return nil
+	}
+	return &api.InvocationIsolation{Code: isolationCode(boundary), Disposition: isolationDisposition(boundary)}
 }
 
 func nullableString(value string) sql.NullString {

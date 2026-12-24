@@ -2,6 +2,7 @@ package publication
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -16,6 +17,7 @@ type Sessions interface {
 
 type Transcript interface {
 	AppendMessages(ctx context.Context, id string, msgs ...api.Message) error
+	AppendMessagesWith(ctx context.Context, id string, mutate func(*sql.Tx) ([]api.Message, error)) error
 	AppendWorkerNotice(ctx context.Context, id string, msg api.Message, notice api.WorkerResultRef) (api.Message, error)
 	MessageEventsOutboxed() bool
 }
@@ -88,6 +90,20 @@ func (m *Messages) StampAndAppendMessages(ctx context.Context, sessionID string,
 		return err
 	}
 	return m.TranscriptStore.AppendMessages(ctx, sessionID, msgs...)
+}
+
+// StampAndAppendSettledResult stores one tool result as StampAndAppendMessages
+// does and settles its call in the same transaction.
+func (m *Messages) StampAndAppendSettledResult(ctx context.Context, sessionID string, result []api.Message, settle func(*sql.Tx) error) error {
+	if m == nil || (m.SessionStore == nil || m.TranscriptStore == nil) {
+		return fmt.Errorf("session store not configured")
+	}
+	if err := m.stampWorkflowRunID(ctx, sessionID, result); err != nil {
+		return err
+	}
+	return m.TranscriptStore.AppendMessagesWith(ctx, sessionID, func(tx *sql.Tx) ([]api.Message, error) {
+		return result, settle(tx)
+	})
 }
 
 // StampAndAppendWorkerNotice sets workflow_run_id on msg while a run is active

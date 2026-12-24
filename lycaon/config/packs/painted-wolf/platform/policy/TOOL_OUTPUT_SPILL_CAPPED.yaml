@@ -1,7 +1,7 @@
 emit: banner
 category: informational
 severity: info
-message: 'Only the first {{ paintedwolf.spill_bytes }} of {{ paintedwolf.original_bytes }} output bytes were retained.'
+message: 'Only the first {{ paintedwolf.spill_bytes }} of {{ paintedwolf.original_bytes }} output bytes were retained.{% if paintedwolf.output_path %} The retained output is at {{ paintedwolf.output_path }}.{% else %}{% if paintedwolf.spill_path %} The retained output is at {{ paintedwolf.spill_path }}.{% endif %}{% endif %}'
 what: '{% if paintedwolf.output_path %}The host saved the first {{ paintedwolf.retained_bytes }} of {{ paintedwolf.original_bytes }} output bytes (incomplete text prefix) to {{ paintedwolf.output_path }} at the {{ paintedwolf.cap }}-byte spill cap.{% else %}{% if paintedwolf.output_unavailable_reason %}Only the first {{ paintedwolf.spill_bytes }} of {{ paintedwolf.original_bytes }} output bytes were retained at the {{ paintedwolf.cap }}-byte spill cap, and the output view could not be materialized ({{ paintedwolf.output_unavailable_reason }}).{% else %}The host saved the first {{ paintedwolf.spill_bytes }} of {{ paintedwolf.original_bytes }} output bytes to {{ paintedwolf.spill_path }} at the {{ paintedwolf.cap }}-byte spill cap. Native utilities read that host path directly; an installed program cannot open it.{% endif %}{% endif %}'
 cause: Opaque output exceeded the on-disk spill budget; the omitted suffix was not retained.
 why: The original operation may already have completed. Truncated evidence does not authorize replaying it.

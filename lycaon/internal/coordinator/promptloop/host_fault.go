@@ -35,21 +35,20 @@ func (e *HostFaultError) NoticeHostFault() (tool string, callRan bool) { return 
 // settlementHostFault replaces a call's result with the host fault that kept
 // its outcome from the ledger. The owner's content is withheld: it has not
 // crossed the delivery policy that a recorded result crosses.
-func (l *toolBatch) settlementHostFault(tc api.ToolCall, assistantMessageID string, run toolInvocation, cause error) singleToolOutcome {
+func (l *toolBatch) settlementHostFault(tc api.ToolCall, assistantMessageID string, run toolInvocation, cause error) toolCallOutcome {
 	fault := &HostFaultError{Tool: tc.Name, CallRan: run.invoked, Cause: cause}
-	var receipt *api.InvocationReceipt
 	var refused *invocation.SettlementRefusedError
+	run.receipt = nil
 	if errors.As(cause, &refused) && refused.Receipt != nil {
-		receipt = refused.Receipt
-		fault.CallRan = receipt.Invoked
+		run.receipt = refused.Receipt
+		fault.CallRan = run.receipt.Invoked
 	}
 	reject := l.Tools.toolReject(policycode.InvocationSettlementRefused, map[string]any{"tool": tc.Name})
 	// The copy renders as a refusal; the call failed rather than being refused.
 	facts := reject.Facts
 	facts.Outcome = api.ToolResultOutcomeError
 	msg := l.Tools.toolResultMessage(tc.Name, tc.ID, assistantMessageID, tc.Args, reject.Body, facts)
-	msg.ToolResult.Invocation = receipt
-	return singleToolOutcome{toolName: tc.Name, toolMsg: msg, endTurn: fault}
+	return toolCallOutcome{toolName: tc.Name, toolMsg: msg, endTurn: fault}.withReceipt(run)
 }
 
 // batchHostFault joins the host faults of a concurrent batch's results.

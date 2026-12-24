@@ -10,6 +10,11 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+// clampTo clamps content to a byte count.
+func clampTo(content string, maxBytes int) (SessionClamp, bool) {
+	return ClampSessionToolOutput(content, func(clamp SessionClamp) bool { return len(clamp.Output) <= maxBytes })
+}
+
 func TestClampSessionToolOutputFindResults(t *testing.T) {
 	results := make([]map[string]any, 0, 50)
 	for i := 0; i < 120; i++ {
@@ -26,7 +31,7 @@ func TestClampSessionToolOutputFindResults(t *testing.T) {
 		"receipt":     New("find", "lycaon-den", 120, 0, false),
 	})
 	testutil.FailErr(t, "json.Marshal failed", err)
-	clamp, ok := ClampSessionToolOutput(string(payload), 8192)
+	clamp, ok := clampTo(string(payload), 8192)
 	if !ok {
 		t.Fatalf("expected clamp payload_len=%d", len(payload))
 	}
@@ -72,7 +77,7 @@ func TestClampSessionToolOutputReadContent(t *testing.T) {
 		"receipt":     New("read", "go.sum", 1, len(content), false),
 	})
 	testutil.FailErr(t, "json.Marshal failed", err)
-	clamp, ok := ClampSessionToolOutput(string(payload), 4096)
+	clamp, ok := clampTo(string(payload), 4096)
 	if !ok {
 		t.Fatal("expected read clamp")
 	}
@@ -115,7 +120,7 @@ func TestClampSessionToolOutputReadContentLineAware(t *testing.T) {
 		"receipt":     New("read", "big.go", 1, len(content), false),
 	})
 	testutil.FailErr(t, "json.Marshal failed", err)
-	clamp, ok := ClampSessionToolOutput(string(payload), 1200)
+	clamp, ok := clampTo(string(payload), 1200)
 	if !ok {
 		t.Fatal("expected read clamp")
 	}
@@ -137,14 +142,6 @@ func TestClampSessionToolOutputReadContentLineAware(t *testing.T) {
 	}
 }
 
-func TestClampSessionToolOutputNoOpWhenSmall(t *testing.T) {
-	in := `{"results":[],"offset":0,"receipt":{"tool":"find","paths_touched":0,"bytes_returned":10,"truncated":false,"scope_hash":"open"}}`
-	clamp, ok := ClampSessionToolOutput(in, 65536)
-	if ok || clamp.Output != in {
-		t.Fatalf("ClampSessionToolOutput() = (%+v, %v)", clamp, ok)
-	}
-}
-
 func TestSessionClampAdmitsFinalReceiptAndPreservesContinuation(t *testing.T) {
 	entries := []any{strings.Repeat("a", 130), strings.Repeat("b", 190), strings.Repeat("c", 250)}
 	payload, err := json.Marshal(map[string]any{
@@ -154,7 +151,7 @@ func TestSessionClampAdmitsFinalReceiptAndPreservesContinuation(t *testing.T) {
 	testutil.FailErr(t, "marshal survey receipt", err)
 	applied := 0
 	for budget := 100; budget < len(payload); budget++ {
-		clamp, ok := ClampSessionToolOutput(string(payload), budget)
+		clamp, ok := clampTo(string(payload), budget)
 		if !ok {
 			continue
 		}
@@ -191,7 +188,7 @@ func TestSessionClampUnnumberedContentDoesNotInventLineCoverage(t *testing.T) {
 		"offset":  20, "end_line": 49, "next_offset": 50,
 	})
 	testutil.FailErr(t, "marshal unnumbered content", err)
-	clamp, ok := ClampSessionToolOutput(string(payload), 600)
+	clamp, ok := clampTo(string(payload), 600)
 	if !ok {
 		t.Fatal("fixture did not exercise content projection")
 	}

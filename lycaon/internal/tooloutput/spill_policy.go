@@ -15,17 +15,14 @@ import (
 	"github.com/lycaon/lycaon/internal/bytebound"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/runeclamp"
 )
 
-// WireSpillOutcome is the host decision for inline preview vs on-disk spill.
+// WireSpillOutcome describes the retained copy of a tool result.
 type WireSpillOutcome struct {
-	Preview        string
 	SpillPath      string
 	RetainedSHA256 string
 	Representation string
 	Complete       bool
-	Truncated      bool
 	SpillCapped    bool
 	OriginalBytes  int
 	SpillBytes     int
@@ -71,33 +68,15 @@ func IsStructuredToolJSON(content string) bool {
 	return ok
 }
 
-// WireSpillToolOutput persists overflow at a content address.
-// JSON is indented for paging; opaque bytes stay exact.
-func WireSpillToolOutput(ctx context.Context, hostDataDir string, content ScreenedOutput, maxBytes, maxSpillBytes int) WireSpillOutcome {
+// SpillToolOutput retains a result that is too long for its row at a content
+// address. JSON is indented for paging; opaque text past the spill cap keeps
+// its beginning.
+func SpillToolOutput(ctx context.Context, hostDataDir string, content ScreenedOutput, maxSpillBytes int) WireSpillOutcome {
 	body := content.String()
-	out := WireSpillOutcome{Preview: body, OriginalBytes: len(body)}
-	if maxBytes <= 0 || len(body) <= maxBytes {
-		return out
-	}
-	out.Truncated = true
-	out.Preview = truncateInline(body, maxBytes)
-	out = writeSpill(ctx, out, hostDataDir, body, LineAddressableToolJSON(body), maxSpillBytes, false)
+	out := writeSpill(ctx, WireSpillOutcome{OriginalBytes: len(body)}, hostDataDir, body, LineAddressableToolJSON(body), maxSpillBytes, false)
 	if out.RejectCode.IsZero() && out.SpillPath == "" {
 		out.RejectCode = policycode.ToolOutputSpillUnavailable
 		out.RejectData = map[string]any{"bytes": len(body)}
-		out.Preview = ""
-	}
-	if out.SpillPath != "" && IsStructuredToolJSON(body) {
-		residue := InjectWireSpillPath(body, out.SpillPath)
-		if len(residue) <= maxBytes {
-			out.Preview = residue
-		} else if fitted, ok := FitWireJSON(residue, maxBytes); ok {
-			out.Preview = fitted
-		} else {
-			out.RejectCode = policycode.ToolResultTooLarge
-			out.RejectData = TooLargeRejectData(len(body), maxBytes, "structured_residue_overflow")
-			out.Preview = ""
-		}
 	}
 	return out
 }
@@ -107,31 +86,16 @@ func TooLargeRejectData(bytes, cap int, reason string) map[string]any {
 	return map[string]any{"bytes": bytes, "cap": cap, "reason": reason}
 }
 
-// WireSpillOverlayPromote keeps the compact preview and retains the screened result at a content address.
-func WireSpillOverlayPromote(ctx context.Context, hostDataDir string, full, inline ScreenedOutput, maxBytes, maxSpillBytes int) WireSpillOutcome {
-	body := full.String()
-	if maxBytes <= 0 || len(body) <= maxBytes {
-		return WireSpillOutcome{Preview: body, OriginalBytes: len(body)}
-	}
-	out := SpillWholeToolOutput(ctx, hostDataDir, full, maxSpillBytes)
-	preview := inline.String()
-	if len(preview) > maxBytes {
-		preview = truncateInline(preview, maxBytes)
-	}
-	out.Preview = preview
-	return out
-}
-
 // SpillWholeToolOutput persists a tool wire body in full, line-addressable.
 func SpillWholeToolOutput(ctx context.Context, hostDataDir string, content ScreenedOutput, maxSpillBytes int) WireSpillOutcome {
 	body := content.String()
-	return writeSpill(ctx, WireSpillOutcome{Truncated: true, OriginalBytes: len(body)}, hostDataDir, body, LineAddressableToolJSON(body), maxSpillBytes, true)
+	return writeSpill(ctx, WireSpillOutcome{OriginalBytes: len(body)}, hostDataDir, body, LineAddressableToolJSON(body), maxSpillBytes, true)
 }
 
 // SpillWholeRaw persists a screened text body in full, byte-exact.
 func SpillWholeRaw(ctx context.Context, hostDataDir string, content ScreenedOutput, maxSpillBytes int) WireSpillOutcome {
 	body := content.String()
-	return writeSpill(ctx, WireSpillOutcome{Truncated: true, OriginalBytes: len(body)}, hostDataDir, body, body, maxSpillBytes, true)
+	return writeSpill(ctx, WireSpillOutcome{OriginalBytes: len(body)}, hostDataDir, body, body, maxSpillBytes, true)
 }
 
 // LineAddressableToolJSON indents the JSON payload while preserving its envelope.
@@ -238,12 +202,4 @@ func spillPayloadForWrite(content string, maxSpillBytes int, requireWhole bool) 
 		return "", false, true
 	}
 	return CapSpillBytes(content, maxSpillBytes), true, false
-}
-
-func truncateInline(content string, maxBytes int) string {
-	const suffix = runeclamp.TruncatedSuffix
-	if maxBytes <= len(suffix) {
-		return runeclamp.CutBytes(content, maxBytes)
-	}
-	return runeclamp.CutBytes(content, maxBytes-len(suffix)) + suffix
 }

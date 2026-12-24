@@ -2,7 +2,7 @@ id: OVERLAY_PROMOTE_SPILL
 emit: banner
 category: informational
 severity: info
-message: '{% if paintedwolf.overlay_id %}The assessment of result `{{ paintedwolf.overlay_id }}`{% else %}This assessment{% endif %} is summarised here; the complete assessment is retained.'
+message: '{% if paintedwolf.overlay_id %}The assessment of result `{{ paintedwolf.overlay_id }}`{% else %}This assessment{% endif %} is summarised here; the complete assessment is retained.{% if paintedwolf.output_path %} The retained output is at {{ paintedwolf.output_path }}.{% else %}{% if paintedwolf.spill_path %} The retained output is at {{ paintedwolf.spill_path }}.{% endif %}{% endif %}'
 what: '{% if paintedwolf.overlay_id %}The assessment of result `{{ paintedwolf.overlay_id }}`{% else %}This assessment{% endif %} is summarised here; the complete assessment is retained.{% if paintedwolf.output_path %} Retained {{ paintedwolf.output_representation }} is at {{ paintedwolf.output_path }} ({{ paintedwolf.retained_bytes }} bytes).{% else %}{% if paintedwolf.spill_path %} Retained JSON is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes).{% else %} No spill file is available.{% endif %}{% endif %}'
 cause: Large results are summarised.
 why: This changes delivery only; an already completed promotion remains applied.
