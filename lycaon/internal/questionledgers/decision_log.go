@@ -166,6 +166,19 @@ func ClearOpenDecisionsForChildTx(ctx context.Context, tx *sql.Tx, childSessionI
 	if childSessionID == "" {
 		return nil
 	}
+	ids, err := openDecisionsOfChildTx(ctx, tx, childSessionID)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := RecordDecisionTransitionTx(ctx, tx, id, DecisionCleared, "", at); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func openDecisionsOfChildTx(ctx context.Context, tx *sql.Tx, childSessionID string) (ids []string, err error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT d.decision_id
 		FROM worker_decision_log d
@@ -179,29 +192,17 @@ func ClearOpenDecisionsForChildTx(ctx context.Context, tx *sql.Tx, childSessionI
 		childSessionID,
 	)
 	if err != nil {
-		return fmt.Errorf("list open decisions for child: %w", err)
+		return nil, fmt.Errorf("list open decisions for child: %w", err)
 	}
-	var ids []string
+	defer func() { err = errors.Join(err, rows.Close()) }()
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			_ = rows.Close()
-			return err
+			return nil, err
 		}
 		ids = append(ids, id)
 	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, id := range ids {
-		if err := RecordDecisionTransitionTx(ctx, tx, id, DecisionCleared, "", at); err != nil {
-			return err
-		}
-	}
-	return nil
+	return ids, rows.Err()
 }
 
 // decisionLogSelect reads each opened decision with its furthest transition
