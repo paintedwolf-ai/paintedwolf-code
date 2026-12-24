@@ -198,6 +198,17 @@ exec python3 -c 'import json, os, sys; print(json.dumps([dict(os.environ), sys.a
             self.assertEqual(environment["GOFLAGS"], f"{trim} -p=1")
             self.assertNotIn("PW_TEST_PACKAGE_WORKERS", environment)
             self.assertNotIn("PW_TEST_PACKAGE_STARTS", environment)
+            self.assertNotIn("PW_TEST_STAGE_STARTED_MONOTONIC", environment)
+        timed_starts = self.root / "starts-timed"
+        result, _ = self.run_wrapper(PW_TEST_PACKAGE_STARTS=str(timed_starts),
+                                     PW_TEST_STAGE_STARTED_MONOTONIC="0.0")
+        self.assertEqual(result.returncode, 0)
+        timed = json.loads(timed_starts.read_text())
+        self.assertEqual(timed["package"], "fixture/pkg")
+        self.assertIsInstance(timed["start_offset"], float)
+        self.assertGreaterEqual(timed["start_offset"], 0.0)
+        environment, _ = json.loads(result.stdout)
+        self.assertNotIn("PW_TEST_STAGE_STARTED_MONOTONIC", environment)
 
     def test_a_race_build_gets_a_scaled_memory_ceiling_the_binary_never_sees(self):
         ceiling = resources.budget("fixture/pkg")

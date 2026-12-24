@@ -7,6 +7,7 @@ it for processes it leaves behind.
 """
 
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -23,6 +24,7 @@ from ci_policy.resources import Monitor, budget, runtime_environment  # noqa: E4
 
 CONTROL_ENV = (go_scratch.POLICY, "PW_TEST_STAGE_EVENTS", "PW_TEST_RACE", "PW_TEST_SCRATCH_ROOT", "PW_TEST_MODULE_ROOT",
                "PW_TEST_STAGE_ID", "PW_TEST_BATCH_DIRECTORY", "PW_TEST_PACKAGE_WORKERS", "PW_TEST_PACKAGE_STARTS",
+               "PW_TEST_STAGE_STARTED_MONOTONIC",
                "PW_TEST_STAGE_CONTINUATION", "PW_TEST_STAGE_CONTINUE_STATE",
                "PW_TEST_NESTED_STAGE_EVENTS", "PW_TEST_NESTED_STAGE_RAW", "PW_TEST_NESTED_PACKAGE_STARTS",
                "PW_TEST_NESTED_PACKAGES")
@@ -197,6 +199,20 @@ def fork_observable():
     return sys.platform == "darwin"
 
 
+def start_offset(environment, started):
+    """Seconds since the single monotonic stage origin, or None when unavailable or invalid."""
+    raw = environment.get("PW_TEST_STAGE_STARTED_MONOTONIC")
+    if raw is None:
+        return None
+    try:
+        origin = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(origin) and math.isfinite(started) and started >= origin):
+        return None
+    return round(started - origin, 3)
+
+
 def emit(events, value):
     line = (json.dumps(value, separators=(",", ":")) + "\n").encode()
     descriptor = os.open(events, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
@@ -265,7 +281,11 @@ def main():
     with scratch as (binary_env, placement), tempfile.NamedTemporaryFile(
             prefix="package-child-", dir=environment["PW_TEST_SCRATCH_ROOT"]) as owner:
         if starts:
-            emit(starts, {"package": package, "workers": workers})
+            record = {"package": package, "workers": workers}
+            offset = start_offset(environment, started)
+            if offset is not None:
+                record["start_offset"] = offset
+            emit(starts, record)
         status, output, forked, resource_limit, leaked, memory = execute(
             binary, arguments, {**runtime_environment(binary_env, heap_limit), OWNER_ENV: entry.partition("=")[2]},
             owner, fork_observable(), settle, limit, report_at, cpu=cpu)

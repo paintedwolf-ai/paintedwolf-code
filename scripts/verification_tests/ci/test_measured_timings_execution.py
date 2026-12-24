@@ -1,5 +1,7 @@
 import copy
+import importlib.util
 import io
+import itertools
 import json
 from pathlib import Path
 import subprocess
@@ -8,7 +10,8 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from ci_policy import hosted_plan, hosted_schedule, timings
+from ci_policy import hosted_plan, hosted_schedule, timings, verification_report
+import verification_execute
 import verification_plan as planning
 from verification_tests.ci.fixture_plan import live
 
@@ -27,6 +30,20 @@ def events(root, batch, rows):
     path = root / "verification" / batch / "stage-001-events.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+
+def starts(root, batch, rows):
+    path = root / "verification" / batch / "stage-001-events.starts"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+
+def load_go_test_exec():
+    script = Path(__file__).resolve().parents[2] / "go-test-exec.py"
+    spec = importlib.util.spec_from_file_location("go_test_exec_under_test", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class MeasuredTimingsTests(unittest.TestCase):
@@ -276,6 +293,211 @@ class MeasuredTimingsTests(unittest.TestCase):
         order = [(hosted_schedule.PRIORITIES[row["priority"]], -row["minutes"])
                  for row in rows if row["priority"] != "compile"]
         self.assertEqual(order, sorted(order))
+
+    def test_launch_attribution_distinguishes_planned_observed_and_shuffled_completions(self):
+        # pkg/unmeasured is planned first, compiles slowly so it launches third, and runs longest.
+        planned = ["pkg/unmeasured", "pkg/slow", "pkg/fast"]
+        selected = sorted(planned)
+        weights = {"pkg/slow": 12.0, "pkg/fast": 1.5, "pkg/unused": 99.0}
+        completions = [
+            {"package": "pkg/unmeasured", "elapsed": 42.5},
+            {"package": "pkg/slow", "elapsed": 12.0},
+            {"package": "pkg/fast", "elapsed": 1.5},
+        ]
+        stage = {
+            "stage_id": "stage-001", "names": ["test:full"], "workers": 4,
+            "started_at": 1000.0, "finished_at": 1050.0, "started_monotonic": 500.0,
+            "packages": selected, "planned_packages": planned,
+        }
+        start_rows = [
+            {"packages": selected},
+            {"package": "pkg/fast", "workers": 1, "started_monotonic": 500.4},
+            {"package": "pkg/slow", "workers": 2, "started_monotonic": 501.1},
+            {"package": "pkg/unmeasured", "workers": 1, "started_monotonic": 506.25},
+        ]
+        run = {"lane": BEHAVIOR, "shard": "1/2", "status": "passed", "exit_code": 0,
+               "job_started_at": 990.0, "started_at": 1000.0, "finished_at": 1050.0}
+        for order in itertools.permutations(completions):
+            with self.subTest(order=[row["package"] for row in order]), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "ci").mkdir()
+                (root / "ci/package-weights.json").write_text(json.dumps(weights))
+                batch = root / "verification/a"
+                batch.mkdir(parents=True)
+                (batch / "stages.json").write_text(json.dumps([stage]))
+                starts(root, "a", start_rows)
+                events(root, "a", list(order))
+                timings.record(root, run)
+                measured = json.loads((root / "ci/timings.json").read_text())
+                self.assertEqual(measured["launch"], {
+                    "selected": 3, "measured": 2, "unmeasured": 1, "launched": 3,
+                    "largest": {
+                        "package": "pkg/unmeasured", "seconds": 42.5, "measured": False,
+                        "planned_rank": 1, "observed_rank": 3, "start_offset": 6.25,
+                    },
+                })
+                # Package timing artifact remains compatible with nightly merge.
+                merged = timings.merge([root / "ci/timings.json"])
+                self.assertEqual(merged["packages"], {"pkg/fast": 1.5, "pkg/slow": 12.0, "pkg/unmeasured": 42.5})
+
+    def test_missing_starts_and_offsets_stay_unavailable_never_zero(self):
+        planned = ["pkg/alpha", "pkg/beta"]
+        stage = {"stage_id": "stage-001", "names": ["test:full"], "workers": 4,
+                 "started_at": 100.0, "finished_at": 120.0, "started_monotonic": 200.0,
+                 "packages": planned, "planned_packages": planned}
+        run = {"lane": BEHAVIOR, "shard": "1/2", "status": "passed", "exit_code": 0,
+               "job_started_at": 90.0, "started_at": 100.0, "finished_at": 120.0}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "ci").mkdir()
+            (root / "ci/package-weights.json").write_text(json.dumps({"pkg/alpha": 3.0}))
+            batch = root / "verification/a"
+            batch.mkdir(parents=True)
+            (batch / "stages.json").write_text(json.dumps([stage]))
+            events(root, "a", [{"package": "pkg/beta", "elapsed": 9.0}, {"package": "pkg/alpha", "elapsed": 2.0}])
+            # Missing starts stream entirely: launched, observed_rank, and start_offset are None.
+            timings.record(root, run)
+            missing = json.loads((root / "ci/timings.json").read_text())["launch"]
+            self.assertIsNone(missing["launched"])
+            self.assertEqual(missing["largest"], {
+                "package": "pkg/beta", "seconds": 9.0, "measured": False,
+                "planned_rank": 2, "observed_rank": None, "start_offset": None,
+            })
+            # Present starts stream with missing/invalid offset vs legitimate exact 0.0 offset.
+            starts(root, "a", [
+                {"package": "pkg/alpha", "workers": 1, "start_offset": 0.0},
+                {"package": "pkg/beta", "workers": 1},
+            ])
+            timings.record(root, run)
+            no_offset = json.loads((root / "ci/timings.json").read_text())["launch"]
+            self.assertEqual(no_offset["launched"], 2)
+            self.assertEqual(no_offset["largest"]["observed_rank"], 2)
+            self.assertIsNone(no_offset["largest"]["start_offset"])
+            # Negative or boolean start_offset must also stay unavailable.
+            starts(root, "a", [
+                {"package": "pkg/beta", "workers": 1, "start_offset": -0.5},
+                {"package": "pkg/alpha", "workers": 1, "start_offset": True},
+            ])
+            timings.record(root, run)
+            bad_offset = json.loads((root / "ci/timings.json").read_text())["launch"]
+            self.assertIsNone(bad_offset["largest"]["start_offset"])
+            # Exact-origin launch (0.0) is recorded as 0.0, distinct from unavailable None.
+            starts(root, "a", [{"package": "pkg/beta", "workers": 1, "started_monotonic": 200.0}])
+            timings.record(root, run)
+            zero_offset = json.loads((root / "ci/timings.json").read_text())["launch"]
+            self.assertEqual(zero_offset["largest"]["start_offset"], 0.0)
+            self.assertIsInstance(zero_offset["largest"]["start_offset"], float)
+            # Planned order falls back to the resolved stage command when planned_packages is absent.
+            stage_from_command = {"stage_id": "stage-001", "names": ["test:full"], "workers": 4,
+                                  "started_at": 100.0, "finished_at": 120.0, "started_monotonic": 200.0,
+                                  "packages": ["pkg/alpha", "pkg/beta"],
+                                  "command": ["bash", "scripts/go-test-digest.sh", "--", "pkg/beta", "pkg/alpha", "-short"]}
+            (batch / "stages.json").write_text(json.dumps([stage_from_command]))
+            timings.record(root, run)
+            from_cmd = json.loads((root / "ci/timings.json").read_text())["launch"]
+            self.assertEqual(from_cmd["largest"]["planned_rank"], 1)
+
+    def test_equal_durations_and_no_launches_are_deterministic(self):
+        planned = ["pkg/b", "pkg/a"]
+        stage = {"stage_id": "stage-001", "names": ["test:full"], "workers": 4,
+                 "started_at": 100.0, "finished_at": 120.0, "started_monotonic": 50.0,
+                 "packages": ["pkg/a", "pkg/b"], "planned_packages": planned}
+        run = {"lane": BEHAVIOR, "shard": "1/2", "status": "passed", "exit_code": 0,
+               "job_started_at": 90.0, "started_at": 100.0, "finished_at": 120.0}
+        for completion_order in ([{"package": "pkg/b", "elapsed": 10.0}, {"package": "pkg/a", "elapsed": 10.0}],
+                                 [{"package": "pkg/a", "elapsed": 10.0}, {"package": "pkg/b", "elapsed": 10.0}]):
+            with self.subTest(order=[r["package"] for r in completion_order]), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "ci").mkdir()
+                batch = root / "verification/a"
+                batch.mkdir(parents=True)
+                (batch / "stages.json").write_text(json.dumps([stage]))
+                starts(root, "a", [
+                    {"package": "pkg/b", "workers": 1, "start_offset": 0.25},
+                    {"package": "pkg/a", "workers": 1, "start_offset": 1.75},
+                ])
+                events(root, "a", completion_order)
+                timings.record(root, run)
+                largest = json.loads((root / "ci/timings.json").read_text())["launch"]["largest"]
+                self.assertEqual(largest, {
+                    "package": "pkg/a", "seconds": 10.0, "measured": False,
+                    "planned_rank": 2, "observed_rank": 2, "start_offset": 1.75,
+                })
+        # No launches: empty starts stream and no completion events.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "ci").mkdir()
+            (root / "ci/package-weights.json").write_text(json.dumps({"pkg/a": 4.0}))
+            batch = root / "verification/a"
+            batch.mkdir(parents=True)
+            (batch / "stages.json").write_text(json.dumps([stage]))
+            starts(root, "a", [])
+            timings.record(root, run)
+            launch = json.loads((root / "ci/timings.json").read_text())["launch"]
+            self.assertEqual(launch, {"selected": 2, "measured": 1, "unmeasured": 1, "launched": 0, "largest": None})
+
+    def test_go_test_exec_start_offset_uses_single_monotonic_origin(self):
+        exec_mod = load_go_test_exec()
+        self.assertEqual(exec_mod.start_offset({"PW_TEST_STAGE_STARTED_MONOTONIC": "100.25"}, 104.0), 3.75)
+        self.assertEqual(exec_mod.start_offset({"PW_TEST_STAGE_STARTED_MONOTONIC": "100.25"}, 100.25), 0.0)
+        for env, started in (
+            ({}, 104.0),
+            ({"PW_TEST_STAGE_STARTED_MONOTONIC": "not-a-float"}, 104.0),
+            ({"PW_TEST_STAGE_STARTED_MONOTONIC": "nan"}, 104.0),
+            ({"PW_TEST_STAGE_STARTED_MONOTONIC": "inf"}, 104.0),
+            ({"PW_TEST_STAGE_STARTED_MONOTONIC": "105.0"}, 104.0),
+        ):
+            with self.subTest(env=env, started=started):
+                self.assertIsNone(exec_mod.start_offset(env, started))
+
+    def test_vf01_and_timing_reader_agree_on_membership_and_accounting(self):
+        all_packages = [f"pkg/{index:02d}" for index in range(12)]
+        weights = {
+            "pkg/00": 50.0, "pkg/01": 10.0, "pkg/02": 0.0, "pkg/03": 0,
+            "pkg/04": True, "pkg/05": False, "pkg/06": -1.0,
+            "pkg/07": float("nan"), "pkg/08": float("inf"), "pkg/09": "4.0", "pkg/10": None,
+            "pkg/unrelated": 25.0,
+        }
+        expected_known = verification_execute.measured_packages(all_packages, weights)
+        self.assertEqual(set(expected_known), {"pkg/00", "pkg/01", "pkg/02", "pkg/03"})
+        seen = []
+        total_measured = 0
+        total_unmeasured = 0
+        for shard_index in range(1, 4):
+            shard = f"{shard_index}/3"
+            selected = verification_execute.shard_packages(all_packages, shard, weights)
+            planned = verification_execute.package_order(selected, weights, sharded=True)
+            seen.extend(selected)
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "ci").mkdir()
+                (root / "ci/package-weights.json").write_text(json.dumps(weights, allow_nan=True))
+                batch = root / "verification/a"
+                batch.mkdir(parents=True)
+                stage = {"stage_id": "stage-001", "names": ["test:full"], "workers": 4,
+                         "started_at": 10.0, "finished_at": 20.0, "started_monotonic": 10.0,
+                         "packages": selected, "planned_packages": planned}
+                (batch / "stages.json").write_text(json.dumps([stage]))
+                starts(root, "a", [{"package": p, "workers": 1, "start_offset": float(i)} for i, p in enumerate(planned)])
+                events(root, "a", [{"package": p, "elapsed": 1.0} for p in selected])
+                run = {"lane": BEHAVIOR, "shard": shard, "status": "passed", "exit_code": 0,
+                       "job_started_at": 0.0, "started_at": 10.0, "finished_at": 20.0}
+                timings.record(root, run)
+                launch = json.loads((root / "ci/timings.json").read_text())["launch"]
+            shard_known = verification_execute.measured_packages(selected, weights)
+            self.assertEqual(launch["selected"], len(selected))
+            self.assertEqual(launch["measured"], len(shard_known))
+            self.assertEqual(launch["unmeasured"], len(selected) - len(shard_known))
+            self.assertEqual(launch["launched"], len(selected))
+            total_measured += launch["measured"]
+            total_unmeasured += launch["unmeasured"]
+            rendered = "\n".join(verification_report.launch_summary_lines(launch))
+            self.assertIn("#### Package launch", rendered)
+            self.assertIn(f"{launch['measured']} measured", rendered)
+            self.assertIn(f"{launch['unmeasured']} unmeasured", rendered)
+        self.assertEqual(sorted(seen), all_packages)
+        self.assertEqual(total_measured, len(expected_known))
+        self.assertEqual(total_unmeasured, len(all_packages) - len(expected_known))
 
 
 if __name__ == "__main__":

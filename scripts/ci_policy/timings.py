@@ -40,6 +40,13 @@ def valid_seconds(value, *, allow_zero=False):
     return type(value) in (int, float) and math.isfinite(value) and (value >= 0 if allow_zero else value > 0)
 
 
+def measured_packages(packages, durations):
+    """Finite nonnegative numeric observations for selected packages; missing or invalid values are unmeasured."""
+    observations = durations if isinstance(durations, dict) else {}
+    return {package: observations[package] for package in packages
+            if package in observations and valid_seconds(observations[package], allow_zero=True)}
+
+
 def slowest(tests):
     """The longest tests first; ties order by name so the file is stable."""
     ranked = sorted(tests, key=lambda row: (-row["seconds"], row["package"], row["test"]))
@@ -122,6 +129,150 @@ def package_timings(root, sharded):
     return {name: round(seconds, 3) for name, seconds in sorted(packages.items())}, costs
 
 
+def _read_weights(root):
+    path = root / "ci" / "package-weights.json"
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _planned_packages(stage):
+    if not isinstance(stage, dict):
+        return []
+    planned = stage.get("planned_packages")
+    if isinstance(planned, list):
+        return list(dict.fromkeys(p for p in planned if isinstance(p, str) and p))
+    command = stage.get("command")
+    if isinstance(command, list) and "--" in command:
+        tail = command[len(command) - command[::-1].index("--"):]
+        selected = set(stage["packages"]) if isinstance(stage.get("packages"), list) else None
+        tokens = [item for item in tail if isinstance(item, str) and item and not item.startswith("-")
+                  and (selected is None or item in selected)]
+        return list(dict.fromkeys(tokens))
+    return []
+
+
+def _stage_starts(path, stage):
+    """Observed binary launch rank (1-based) and relative start offset per package, or None if stream is missing."""
+    if not path.is_file():
+        return None
+    origin_mono = stage.get("started_monotonic") if isinstance(stage, dict) else None
+    launches = {}
+    rank = 0
+    for line in path.read_text(errors="replace").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        package = event.get("package")
+        if not isinstance(package, str) or not package or package in launches:
+            continue
+        rank += 1
+        offset = None
+        if valid_seconds(event.get("start_offset"), allow_zero=True):
+            offset = round(float(event["start_offset"]), 3)
+        elif (valid_seconds(event.get("started_monotonic"), allow_zero=True)
+              and valid_seconds(origin_mono, allow_zero=True)
+              and event["started_monotonic"] >= origin_mono):
+            offset = round(float(event["started_monotonic"] - origin_mono), 3)
+        launches[package] = {"observed_rank": rank, "start_offset": offset}
+    return launches
+
+
+def _stage_actuals(path):
+    """Actual elapsed seconds per completed package from a stage's events stream."""
+    if not path.is_file():
+        return {}
+    durations = {}
+    for line in path.read_text(errors="replace").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        name, elapsed = event.get("package"), event.get("elapsed")
+        if isinstance(name, str) and name and valid_seconds(elapsed, allow_zero=True):
+            durations[name] = durations.get(name, 0.0) + float(elapsed)
+    return {name: round(seconds, 3) for name, seconds in durations.items()}
+
+
+def launch_summary(root):
+    """Bounded package assignment, launch attribution, and largest actual package for this job."""
+    weights = _read_weights(root)
+    stage_rows = []
+    seen_streams = set()
+    for path in sorted((root / "verification").glob("*/stages.json")):
+        batch = path.parent
+        try:
+            stages = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(stages, list):
+            continue
+        for stage in stages:
+            if not isinstance(stage, dict):
+                continue
+            has_go = isinstance(stage.get("packages"), list) or isinstance(stage.get("planned_packages"), list)
+            planned = _planned_packages(stage)
+            raw_selected = stage.get("packages")
+            selected = (list(dict.fromkeys(p for p in raw_selected if isinstance(p, str) and p))
+                        if isinstance(raw_selected, list) else list(planned))
+            stage_id = stage.get("stage_id") if isinstance(stage.get("stage_id"), str) else ""
+            starts_path = (batch / f"{stage_id}-events.starts") if stage_id else None
+            events_path = (batch / f"{stage_id}-events.jsonl") if stage_id else None
+            if not has_go and not planned and not (starts_path and starts_path.is_file()):
+                continue
+            if starts_path is not None:
+                seen_streams.add(starts_path)
+            stage_rows.append((stage, selected, planned, starts_path, events_path))
+    for starts_path in sorted((root / "verification").glob("*/stage-*-events.starts")):
+        if starts_path in seen_streams:
+            continue
+        stage_rows.append(({}, [], [], starts_path, starts_path.with_suffix(".jsonl")))
+    if not stage_rows:
+        return None
+    selected_all = []
+    launched_all = set()
+    starts_complete = True
+    largest = None
+    for stage, selected, planned, starts_path, events_path in stage_rows:
+        planned_ranks = {name: index for index, name in enumerate(planned, start=1)}
+        launches = _stage_starts(starts_path, stage) if starts_path is not None else None
+        actuals = _stage_actuals(events_path) if events_path is not None else {}
+        if launches is None:
+            starts_complete = False
+        else:
+            launched_all.update(launches)
+        stage_selected = selected or (list(launches) if launches else list(actuals))
+        selected_all.extend(stage_selected)
+        for name, seconds in actuals.items():
+            candidate_key = (-seconds, name)
+            if largest is None or candidate_key < largest[0]:
+                observed = launches.get(name) if launches is not None else None
+                largest = (candidate_key, {
+                    "package": name,
+                    "seconds": seconds,
+                    "measured": name in measured_packages([name], weights),
+                    "planned_rank": planned_ranks.get(name),
+                    "observed_rank": observed["observed_rank"] if observed is not None else None,
+                    "start_offset": observed["start_offset"] if observed is not None else None,
+                })
+    unique_selected = list(dict.fromkeys(selected_all))
+    known = measured_packages(unique_selected, weights)
+    return {
+        "selected": len(unique_selected),
+        "measured": len(known),
+        "unmeasured": len(unique_selected) - len(known),
+        "launched": len(launched_all) if starts_complete else None,
+        "largest": largest[1] if largest is not None else None,
+    }
+
+
 def record(root, run):
     """Write lane, stage, package and test durations beside the job's receipts."""
     packages, costs = package_timings(root, run["shard"])
@@ -141,6 +292,9 @@ def record(root, run):
         measured["stages"] = stages
     if any("den:test" in stage["names"] for stage in stages):
         measured["vitest"] = vitest_durations(root)
+    launch = launch_summary(root)
+    if launch is not None:
+        measured["launch"] = launch
     (root / "ci" / "timings.json").write_text(json.dumps(measured, indent=2) + "\n")
 
 
