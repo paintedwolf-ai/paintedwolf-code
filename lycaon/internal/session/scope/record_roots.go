@@ -22,7 +22,7 @@ func (r recordRoots) HoldRoot(ctx context.Context, sessionID, rootID string) (re
 	if err != nil || sess == nil {
 		return nil, workspace.ErrUnavailable
 	}
-	assignment, ok := m.databaseAssignment(ctx, sess)
+	assignment, ok := m.databaseAssignment(ctx, sess, "")
 	if !ok {
 		return nil, workspace.ErrUnavailable
 	}
