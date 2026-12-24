@@ -17,25 +17,45 @@ import (
 // that do not exist yet.
 const maxReadRules = 4096
 
-// readRules grants reading and executing everywhere except where a
-// read-denied path would appear. An existing denied path is covered by its
-// placeholder mount, but a mount needs an existing mountpoint, so one that
-// does not exist yet is held by Landlock instead: each directory on the way to
-// it may only be listed, and every entry beside that way stays readable. A
-// denied path another process creates later is then visible by name but
-// unreadable, and so is anything else created after launch in those
-// directories. A denied path inside a write root keeps that root's grant; the
-// creation floors still refuse the sandbox making it.
+// readRules grants reading and executing everywhere except at read-denied
+// paths. A placeholder mount covers what a denied path held at launch, but
+// nothing covers what another program puts there later, so Landlock holds the
+// name: each directory on the way to it may only be listed, and every entry
+// beside that way, and the placeholder itself, stays readable. What appears at
+// a denied path later is then visible by name but unreadable, and so is
+// anything else created after launch in those directories. A denied path inside
+// a write root keeps that root's grant; the performer decides it at each open.
 func readRules(fs Filesystem) ([]landlockRule, error) {
 	var excluded []string
+	var placeholders []landlockRule
 	for _, hidden := range fs.Hidden {
 		hidden = filepath.Clean(hidden)
-		if _, err := os.Lstat(hidden); !errors.Is(err, os.ErrNotExist) || underAny(hidden, fs.WriteRoots) {
+		if underAny(hidden, fs.WriteRoots) {
 			continue
 		}
 		excluded = append(excluded, hidden)
+		if covered, err := coveredByPlaceholder(hidden); err != nil {
+			return nil, err
+		} else if covered {
+			placeholders = append(placeholders, landlockRule{path: hidden, access: landlockReadExecute})
+		}
 	}
-	return readRulesExcluding(excluded)
+	rules, err := readRulesExcluding(excluded)
+	return append(rules, placeholders...), err
+}
+
+// coveredByPlaceholder reports whether path is masked, and not something that
+// has replaced what was masked.
+func coveredByPlaceholder(path string) (bool, error) {
+	fd, err := unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ENOENT) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	return isPlaceholder(fd), nil
 }
 
 // readRulesExcluding grants read and execute beside exact paths without

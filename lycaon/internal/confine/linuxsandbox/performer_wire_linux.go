@@ -11,8 +11,9 @@ import (
 //
 //	op u8 | absolute u8 | dirs u8 | watched u8 | mode u32 | umask u32 |
 //	flags u64 | dev u64 | resolve u64 | notification u64 | caller u64 | thread u64 |
+//	self process u64 | self thread u64 |
 //	then path, new path and content, each a u32 length and its bytes.
-const pathCallHeader = 4 + 4 + 4 + 8*6
+const pathCallHeader = 4 + 4 + 4 + 8*8
 
 var callOps = []string{"", callOpen, callMkdir, callMknod, callSymlink, callLink, callRename, callUnlink, callTruncate, callListener, callSessionBind, callMetadata}
 
@@ -31,7 +32,7 @@ func encodePathCall(c pathCall) ([]byte, error) {
 	if !ok {
 		return nil, errors.New("unknown performer call")
 	}
-	if c.Dirs < 0 || c.Dirs > 2 || c.Caller < 0 || c.Thread < 0 {
+	if c.Dirs < 0 || c.Dirs > 2 || c.Caller < 0 || c.Thread < 0 || c.SelfProcess < 0 || c.SelfThread < 0 {
 		return nil, errors.New("invalid performer call")
 	}
 	buf := make([]byte, pathCallHeader, pathCallHeader+12+len(c.Path)+len(c.NewPath)+len(c.Content))
@@ -48,6 +49,8 @@ func encodePathCall(c pathCall) ([]byte, error) {
 	le.PutUint64(buf[36:], c.Notification)
 	le.PutUint64(buf[44:], uint64(c.Caller))
 	le.PutUint64(buf[52:], uint64(c.Thread))
+	le.PutUint64(buf[60:], uint64(c.SelfProcess))
+	le.PutUint64(buf[68:], uint64(c.SelfThread))
 	for _, s := range []string{c.Path, c.NewPath, c.Content} {
 		buf = le.AppendUint32(buf, uint32(len(s)))
 		buf = append(buf, s...)
@@ -78,11 +81,13 @@ func decodeFrame(buf []byte) (pathCall, error) {
 	c.Dev = le.Uint64(buf[20:])
 	c.Resolve = le.Uint64(buf[28:])
 	c.Notification = le.Uint64(buf[36:])
-	caller, thread := le.Uint64(buf[44:]), le.Uint64(buf[52:])
-	if caller > 1<<31 || thread > 1<<31 {
-		return c, errors.New("malformed performer call")
+	for i, id := range []*int{&c.Caller, &c.Thread, &c.SelfProcess, &c.SelfThread} {
+		value := le.Uint64(buf[44+8*i:])
+		if value > 1<<31 {
+			return c, errors.New("malformed performer call")
+		}
+		*id = int(value)
 	}
-	c.Caller, c.Thread = int(caller), int(thread)
 	rest := buf[pathCallHeader:]
 	var strs [3]string
 	for i := range strs {

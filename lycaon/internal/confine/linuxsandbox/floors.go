@@ -32,6 +32,8 @@ type creationFloors struct {
 	// sensitive holds, folded, every component name of a protected location
 	// and every protected basename.
 	sensitive map[string]bool
+	// unreadable are the read-floor locations decided when something is opened.
+	unreadable []string
 }
 
 func newCreationFloors(fs Filesystem) creationFloors {
@@ -39,7 +41,7 @@ func newCreationFloors(fs Filesystem) creationFloors {
 		writeRoots: append(append([]string(nil), fs.WriteRoots...), fs.Restored...),
 		writeFiles: fs.WriteFiles,
 		names:      fs.ReadOnlyNames, sensitive: map[string]bool{},
-		pinned: fs.PinnedAncestors,
+		pinned: fs.PinnedAncestors, unreadable: fs.readsDecidedAtOpen(),
 	}
 	f.protected = append(append(f.protected, fs.ReadOnly...), fs.Hidden...)
 	f.grants = append(append(append(f.grants, fs.Restored...), fs.WriteFiles...), fs.WriteRoots...)
@@ -181,4 +183,23 @@ func atOrUnderFold(path, root string) bool {
 		return false
 	}
 	return len(path) == len(root) || root == "/" || path[len(root)] == '/'
+}
+
+// readsDecidedAtOpen lists the hidden locations a write root's read grant
+// covers. A mask holds the object that was there at launch, but the floor holds
+// the name, whatever another program puts there while this one runs.
+func (fs Filesystem) readsDecidedAtOpen() []string {
+	var out []string
+	for _, hidden := range fs.Hidden {
+		if slices.ContainsFunc(fs.WriteRoots, func(root string) bool { return atOrUnderFold(hidden, root) }) {
+			out = append(out, hidden)
+		}
+	}
+	return out
+}
+
+// refusesRead reports whether the floors hold the content at path.
+func (f creationFloors) refusesRead(path string) bool {
+	path = filepath.Clean(strings.TrimSuffix(path, " (deleted)"))
+	return slices.ContainsFunc(f.unreadable, func(p string) bool { return atOrUnderFold(path, p) && !f.granted(path, p) })
 }

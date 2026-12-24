@@ -43,18 +43,12 @@ func TestReadRulesHoldAnAbsentDeniedPathByItsWay(t *testing.T) {
 	}
 }
 
-func TestReadRulesKeepTheWholeTreeWhenEveryDeniedPathExists(t *testing.T) {
-	present := t.TempDir()
-	rules, err := readRules(Filesystem{Hidden: []string{present}})
+// A denied path inside a write root keeps that root's grant.
+func TestReadRulesKeepTheWholeTreeForPathsInWriteRoots(t *testing.T) {
+	root := t.TempDir()
+	rules, err := readRules(Filesystem{Hidden: []string{filepath.Join(root, "absent")}, WriteRoots: []string{root}})
 	testutil.FailErr(t, "read rules", err)
 	if len(rules) != 1 || rules[0].path != "/" || rules[0].access != landlockReadExecute {
-		t.Fatalf("rules = %+v, want read and execute on /", rules)
-	}
-	// A denied path inside a write root keeps that root's grant.
-	root := t.TempDir()
-	rules, err = readRules(Filesystem{Hidden: []string{filepath.Join(root, "absent")}, WriteRoots: []string{root}})
-	testutil.FailErr(t, "read rules", err)
-	if len(rules) != 1 || rules[0].path != "/" {
 		t.Fatalf("rules = %+v, want only /", rules)
 	}
 }

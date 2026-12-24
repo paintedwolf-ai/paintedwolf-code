@@ -65,6 +65,9 @@ type pathCall struct {
 	Caller int `json:"caller,omitempty"`
 	// Thread is the calling thread; it is in one call at a time.
 	Thread int `json:"thread,omitempty"`
+	// SelfProcess and SelfThread are the caller as the sandbox numbers it.
+	SelfProcess int `json:"self_process,omitempty"`
+	SelfThread  int `json:"self_thread,omitempty"`
 	// Watched reports that a handle on the calling process follows the
 	// directories, for a call that may outlast it.
 	Watched bool `json:"watched,omitempty"`

@@ -94,14 +94,12 @@ func (s *supervisor) performPath(target *targetProcess, n seccompNotif) (int64, 
 	if errno != 0 {
 		return 0, errno, true
 	}
-	if call.Op == callOpen && call.Flags&openWriteFlags == 0 && !args.how {
-		return 0, unix.EINVAL, true
-	}
 	if !target.valid() {
 		return 0, unix.EINTR, true
 	}
 	// The performer executes the call inside the sandbox's filesystem view.
 	call.Notification, call.Caller, call.Thread = target.id, target.pid, int(n.PID)
+	call.SelfProcess, call.SelfThread = target.caller.nsPid, target.caller.nsTid
 	handles := dirs
 	if call.Op == callOpen && mayWait(call.Flags) {
 		call.Watched = true

@@ -91,7 +91,8 @@ func seccompArgLow(n uint32) uint32 { return seccompDataArg0 + 8*n }
 // seccompProgram mediates socket addresses and name creation, which the filter
 // cannot inspect. It refuses namespace escapes, unmediated socket families and
 // Fast Open. io_uring and clone3 receive ENOSYS so libraries use mediated calls.
-func seccompProgram() ([]bpf.RawInstruction, error) {
+// With reads, every open that yields content goes to the supervisor too.
+func seccompProgram(reads bool) ([]bpf.RawInstruction, error) {
 	kill := uint32(unix.SECCOMP_RET_KILL_PROCESS)
 	insts := []bpf.Instruction{
 		bpf.LoadAbsolute{Off: seccompDataArch, Size: 4},
@@ -184,6 +185,11 @@ func seccompProgram() ([]bpf.RawInstruction, error) {
 			bpf.RetConstant{Val: notify},
 		)
 	}
+	decided := bpf.JumpIf{Cond: bpf.JumpBitsSet, Val: openWriteFlags, SkipFalse: 1}
+	if reads {
+		// An O_PATH open yields no content; opening what it names is decided.
+		decided = bpf.JumpIf{Cond: bpf.JumpBitsSet, Val: unix.O_PATH, SkipTrue: 1}
+	}
 	for _, open := range []struct{ nr, flagsArg uint32 }{{unix.SYS_OPENAT, 2}, {legacyOpen, 1}} {
 		if open.nr == 0 {
 			continue
@@ -192,7 +198,7 @@ func seccompProgram() ([]bpf.RawInstruction, error) {
 			bpf.JumpIf{Cond: bpf.JumpEqual, Val: open.nr, SkipFalse: 5},
 			bpf.LoadAbsolute{Off: seccompArgLow(open.flagsArg), Size: 4},
 			bpf.JumpIf{Cond: bpf.JumpBitsSet, Val: oTmpfileBit, SkipTrue: 2},
-			bpf.JumpIf{Cond: bpf.JumpBitsSet, Val: openWriteFlags, SkipFalse: 1},
+			decided,
 			bpf.RetConstant{Val: notify},
 			bpf.RetConstant{Val: unix.SECCOMP_RET_ALLOW},
 		)
@@ -232,8 +238,8 @@ const socketTypeMask = 0xf
 
 // applySeccomp installs the filter on every thread of the process and returns
 // the descriptor its notifications arrive on.
-func applySeccomp() (int, error) {
-	raw, err := seccompProgram()
+func applySeccomp(reads bool) (int, error) {
+	raw, err := seccompProgram(reads)
 	if err != nil {
 		return -1, fmt.Errorf("seccomp assemble: %w", err)
 	}
