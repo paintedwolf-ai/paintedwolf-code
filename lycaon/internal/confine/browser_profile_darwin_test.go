@@ -9,7 +9,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
-	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // sandboxOperations are operations outside files and network that reach the
