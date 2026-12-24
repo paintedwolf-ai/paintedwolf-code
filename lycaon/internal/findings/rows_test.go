@@ -66,7 +66,7 @@ func (f *rowsFixture) commit(t *testing.T, requests ...recordrelations.WriteRequ
 func TestARowAndTheToolRecordOneFinding(t *testing.T) {
 	f := newRowsFixture(t)
 	appendFinding(t, f.store, rowSession, "coordinator", "seen", "a.go")
-	record, err := f.commit(t, finding(" seen ", "", " a.go "), finding("new", "why", "b.go"))
+	record, err := f.commit(t, finding(" seen ", "", " a.go "), finding("new", "", "b.go"))
 	testutil.FailErr(t, "commit", err)
 	if rows := record.CommitOutcome.Rows; len(rows) != 2 || rows[0].Changed || !rows[1].Changed {
 		t.Fatalf("results %+v", rows)

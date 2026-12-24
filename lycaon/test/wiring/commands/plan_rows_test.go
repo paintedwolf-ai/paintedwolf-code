@@ -21,7 +21,7 @@ const (
 	editsPlan  = `UPDATE plan SET state = 'done' WHERE id = 1; INSERT INTO plan(label) VALUES ('check the notes');
 INSERT INTO plan_checks(plan_id, kind, artifact_kind, artifact_identity, artifact_version, selector, expected)
 	SELECT id, 'suite', 'source_tree', 'tree', '1', './...', 'pass' FROM plan WHERE label = 'check the notes'; `
-	readsPlan = `SELECT p.id, p.state, c.decision, c.reason FROM plan p LEFT JOIN plan_checks c ON c.plan_id = p.id ORDER BY p.position`
+	readsPlan = `SELECT p.id, p.state, c.decision, c.reason FROM plan p LEFT JOIN plan_checks c ON c.plan_id = p.id ORDER BY p.id`
 )
 
 func recordsProgram(sql string) string { return `sqlite3 "$db/records.db" "` + sql + `"` }
