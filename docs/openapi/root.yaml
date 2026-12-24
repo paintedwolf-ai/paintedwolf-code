@@ -1655,8 +1655,6 @@ components:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerPromoteConflictTier
     WorkerPromoteResolutionAction:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerPromoteResolutionAction
-    WorkerPromoteHunkResolution:
-      $ref: components/schemas/worker.yaml#/components/schemas/WorkerPromoteHunkResolution
     WorkerReadyResolution:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerReadyResolution
     WorkerMergeHunk:

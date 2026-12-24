@@ -897,22 +897,6 @@ components:
       - keep_theirs
       - keep_ours
       - keep_both
-    WorkerPromoteHunkResolution:
-      type: object
-      required:
-      - start_line
-      - end_line
-      - content
-      additionalProperties: false
-      properties:
-        start_line:
-          type: integer
-          minimum: 1
-        end_line:
-          type: integer
-          minimum: 1
-        content:
-          type: string
     WorkerReadyResolution:
       type: object
       required:
