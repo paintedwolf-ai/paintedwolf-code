@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -78,7 +79,7 @@ type Service struct {
 	renderer        *oar.Renderer
 	kicks           *kick.KickEngine
 	anchors         *anchor.Bus
-	owed            *sql.DB
+	owed            db.Handle
 	presenters      map[owedresults.Kind]OwedPresenter
 	canResumeWait   func(sessionID string) bool
 }

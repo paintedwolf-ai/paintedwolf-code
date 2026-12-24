@@ -22,7 +22,7 @@ import (
 // but ends no wait and starts no turn.
 type owedJobs struct {
 	mu        sync.Mutex
-	readErr   error
+	failures  int // reads that fail before one succeeds
 	order     []string
 	accounted map[string]bool
 	resumed   []WaitDelivery
@@ -31,13 +31,14 @@ type owedJobs struct {
 func (j *owedJobs) install(f *queuedWaitFixture) {
 	j.accounted = map[string]bool{}
 	f.deps.WorkerName = func(_ context.Context, jobID string) string { return "worker-" + jobID }
-	f.deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return false, nil }
+	f.deps.ParentWorkerReading = busyParentReading
 	f.deps.JobOwed = func(context.Context, string, string) (bool, error) { return true, nil }
 	f.deps.OwedResults = func(context.Context, string) ([]OwedResult, error) {
 		j.mu.Lock()
 		defer j.mu.Unlock()
-		if j.readErr != nil {
-			return nil, j.readErr
+		if j.failures > 0 {
+			j.failures--
+			return nil, errors.New("store unavailable")
 		}
 		var owed []OwedResult
 		for _, id := range j.order {
@@ -78,11 +79,11 @@ func (j *owedJobs) wakes() []WaitDelivery {
 	return slices.Clone(j.resumed)
 }
 
-func (j *owedJobs) finish(t *testing.T, f *queuedWaitFixture, jobID string) error {
+func (j *owedJobs) finish(t *testing.T, f *queuedWaitFixture, jobID string) {
 	t.Helper()
 	j.set(func() { j.order = append(j.order, jobID) })
 	f.loop.Cycles.OnWorkerCycleTerminal(t.Context(), "session", jobID)
-	return f.loop.Owed.Ask(t.Context(), "session")
+	f.loop.Owed.Ask(t.Context(), "session")
 }
 
 func (f *queuedWaitFixture) parkForWorker(t *testing.T, call string) {
@@ -95,7 +96,7 @@ func (f *queuedWaitFixture) parkForWorker(t *testing.T, call string) {
 	})
 	testutil.FailErr(t, "arm wait", err)
 	f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "worker",
-		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost)
+		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
 }
 
 // A result the agent accounted for before its queued wake ran neither ends the
@@ -105,18 +106,18 @@ func TestAccountedResultLeavesTheNextWaitParked(t *testing.T) {
 	var jobs owedJobs
 	jobs.install(f)
 	finish := f.loop.Admission.BeginPromptExecution(t.Context(), "session")
-	testutil.FailErr(t, "finish the first worker", jobs.finish(t, f, "research"))
+	jobs.finish(t, f, "research")
 	jobs.set(func() { jobs.accounted["research"] = true })
 	f.parkForWorker(t, "wait-books")
 	f.loop.Waits.MarkWaitCalled("session")
-	if f.loop.Waits.OnTurnComplete(t.Context(), "session", false) != UserTurnContinues {
+	if f.loop.Waits.OnTurnComplete(t.Context(), "session", UserTurnFacts()) != UserTurnContinues {
 		t.Fatal("wait settled the visible turn")
 	}
 	f.drain(t, finish)
 	if got := jobs.wakes(); len(got) != 0 || f.prompts.Load() != 0 || !f.loop.Waits.IsSleeping("session") {
 		t.Fatalf("accounted result: wakes=%+v prompts=%d sleeping=%v", got, f.prompts.Load(), f.loop.Waits.IsSleeping("session"))
 	}
-	testutil.FailErr(t, "finish the awaited worker", jobs.finish(t, f, "books"))
+	jobs.finish(t, f, "books")
 	f.loop.Turns.WaitForAsyncTurns(t.Context())
 	got := jobs.wakes()
 	if len(got) != 1 || !slices.Equal(got[0].Condition.Handles, []string{"worker-books"}) {
@@ -138,7 +139,7 @@ func TestWaitsEndOnlyOnUnaccountedResults(t *testing.T) {
 			for step := range 18 {
 				switch rng.IntN(3) {
 				case 0:
-					testutil.FailErr(t, "finish a worker", jobs.finish(t, f, fmt.Sprintf("job-%d", finished)))
+					jobs.finish(t, f, fmt.Sprintf("job-%d", finished))
 					finished++
 				case 1:
 					jobs.set(func() {
@@ -150,7 +151,7 @@ func TestWaitsEndOnlyOnUnaccountedResults(t *testing.T) {
 				case 2:
 					if !parked {
 						f.parkForWorker(t, fmt.Sprintf("wait-%d", step))
-						testutil.FailErr(t, "ask after the wait", f.loop.Owed.Ask(t.Context(), "session"))
+						f.loop.Owed.Ask(t.Context(), "session")
 					}
 				}
 				f.loop.Turns.WaitForAsyncTurns(t.Context())
@@ -171,26 +172,18 @@ func TestWaitsEndOnlyOnUnaccountedResults(t *testing.T) {
 	}
 }
 
-// A failed read changes nothing: the wait stays parked and the next event asks
-// again.
-func TestFailedOwedReadLeavesTheWaitForTheNextEvent(t *testing.T) {
+// A read that fails neither ends the wait nor starts a turn, and the result it
+// hid ends the wait once, with no further event.
+func TestAFailedOwedReadIsAskedAgain(t *testing.T) {
 	f := newQueuedWaitFixture(t)
 	var jobs owedJobs
 	jobs.install(f)
 	f.parkForWorker(t, "wait-decision")
-	unavailable := errors.New("store unavailable")
-	jobs.set(func() { jobs.readErr = unavailable })
-	if err := jobs.finish(t, f, "asking"); !errors.Is(err, unavailable) {
-		t.Fatalf("ask = %v, want the read failure", err)
-	}
+	jobs.set(func() { jobs.failures = 2 })
+	jobs.finish(t, f, "asking")
+	testutil.WaitFor(t, "the wait ends after the read recovers", func() bool { return len(jobs.wakes()) > 0 })
 	f.loop.Turns.WaitForAsyncTurns(t.Context())
-	if got := jobs.wakes(); len(got) != 0 || f.prompts.Load() != 0 || !f.loop.Waits.IsSleeping("session") {
-		t.Fatalf("failed read: wakes=%+v prompts=%d sleeping=%v", got, f.prompts.Load(), f.loop.Waits.IsSleeping("session"))
-	}
-	jobs.set(func() { jobs.readErr = nil })
-	testutil.FailErr(t, "ask again", f.loop.Owed.Ask(t.Context(), "session"))
-	f.loop.Turns.WaitForAsyncTurns(t.Context())
-	if got := jobs.wakes(); len(got) != 1 {
-		t.Fatalf("wakes after the read recovered = %+v, want one", got)
+	if got := jobs.wakes(); len(got) != 1 || !slices.Equal(got[0].Condition.Handles, []string{"worker-asking"}) || f.prompts.Load() != 0 {
+		t.Fatalf("after two failed reads: wakes=%+v prompts=%d", got, f.prompts.Load())
 	}
 }

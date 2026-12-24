@@ -41,10 +41,10 @@ func seedSession(t *testing.T, store *db.Store, sessionID, parentID string) {
 	}
 }
 
-func seedWorkerJob(t *testing.T, store *db.Store, jobID, parentID, childID string) {
+func seedWorkerJob(t *testing.T, database db.DBTX, jobID, parentID, childID string) {
 	t.Helper()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := store.ExecContext(context.Background(), `
+	_, err := database.ExecContext(context.Background(), `
 		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
 		VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), 'implementer', '', '', 'running', ?)`,
 		jobID, testdbseed.DefaultProjectID, parentID, childID, now,
@@ -322,7 +322,7 @@ func TestEpochResetLowerOpaqueIDReusedSeqAndScopedRetention(t *testing.T) {
 		testutil.FailErr(t, "append pinned event", err)
 	}
 	// A completion still to be presented keeps the events of its task.
-	seedWorkerJobTx(t, tx, "job-unpresented", "coord-1")
+	seedWorkerJob(t, tx, "job-unpresented", "coord-1", "")
 	unpresented, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind: "worker_finished", TaskID: "job-unpresented", SourceRecordID: "unpresented-1", TaskOutcome: "succeeded",
 	})
