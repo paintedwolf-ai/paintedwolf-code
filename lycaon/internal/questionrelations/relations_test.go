@@ -419,6 +419,21 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSettleOnce(t *testi
 	if err != nil || len(tasks) != 1 || tasks[0].StartedSeq == nil || *tasks[0].StartedSeq != 1 || tasks[0].SettledSeq == nil || *tasks[0].SettledSeq != 4 {
 		t.Fatalf("job-1 watermarks = %+v, want started_seq=1 settled_seq=4", tasks)
 	}
+
+	// Whether a finished worker carries on is the host's to say. Without its
+	// answer the row is refused instead of saying no.
+	for name, guards := range map[string]questionrelations.GuardFacts{
+		"no fact": {},
+		"no answer for the job": {ResultCarriesOn: func(context.Context, *sql.Tx, []string) (map[string]bool, error) {
+			return map[string]bool{}, nil
+		}},
+	} {
+		rc := fullRC
+		rc.Guards = guards
+		if rows, err := questionrelations.ReadTasks(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "worker"}}); err == nil {
+			t.Fatalf("%s: finished worker = %+v, want an error", name, rows)
+		}
+	}
 	_ = rtx.Rollback()
 }
 
