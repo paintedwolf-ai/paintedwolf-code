@@ -107,6 +107,10 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (
 		if checkpointID != "" {
 			return keptChanges{checkpointID: checkpointID}, nil
 		}
+		if uses, err := workspace.BranchUsesCheckpoints(task.WorkspaceRoot); err == nil && uses && !workspace.IsMaterializedBranch(task.WorkspaceRoot) {
+			// A mounted view that is gone leaves what it never published to the recovery folder.
+			return keptChanges{}, nil
+		}
 	}
 	if _, status, _, err := b.resolveWriteCompletionTarget(ctx, task, api.WorkerResult{}); err != nil || status != api.WorkerMergeStatusPending {
 		return keptChanges{}, err
@@ -131,8 +135,12 @@ func (b *BranchService) KeepEndedChanges(ctx context.Context, root string) error
 		return err
 	}
 	kept, err := b.keepChanges(ctx, task)
-	if err != nil || kept.inWorkspace || (!kept.any() && !workspace.BranchHasView(root)) {
+	if err != nil || kept.inWorkspace {
 		return err
+	}
+	if !kept.any() && workspace.IsMaterializedBranch(root) && !workspace.BranchHasView(root) {
+		// Nothing could look for the changes.
+		return nil
 	}
 	changed, err := b.store.settleKeptChanges(ctx, jobID, kept.checkpointID)
 	if err == nil && changed {

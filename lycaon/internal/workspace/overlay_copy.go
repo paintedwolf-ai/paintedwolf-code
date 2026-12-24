@@ -37,7 +37,7 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 		return err
 	}
 	jobID := jobIDForBranch(root)
-	if !isMaterializedBranch(root) {
+	if !IsMaterializedBranch(root) {
 		// Settling a mounted view keeps the work that only its storage has.
 		if err := m.SettleBranchRuntime(ctx, jobID, root); err != nil {
 			return err

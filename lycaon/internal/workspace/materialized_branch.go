@@ -213,7 +213,8 @@ func (m *Manager) settleMaterializedRuntime(ctx context.Context, branchRoot stri
 	return nil
 }
 
-func isMaterializedBranch(branchRoot string) bool {
+// IsMaterializedBranch reports whether a branch is a copy of its sources and not a mounted view.
+func IsMaterializedBranch(branchRoot string) bool {
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
 	return err == nil && meta.PreparationKind == adapter.PreparationMaterialized
 }

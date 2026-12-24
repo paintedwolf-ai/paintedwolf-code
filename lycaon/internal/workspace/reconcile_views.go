@@ -262,7 +262,7 @@ func markBranchNeedsRebuild(root string) error {
 
 // EndBranchWriters stops the recorded writers of a branch's view and leaves the view held.
 func (m *Manager) EndBranchWriters(ctx context.Context, root string) error {
-	if m.recovery == nil || isMaterializedBranch(root) {
+	if m.recovery == nil || IsMaterializedBranch(root) {
 		return nil
 	}
 	owner := jobIDForBranch(root)
@@ -284,7 +284,7 @@ func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) e
 	if m.recovery == nil {
 		return nil
 	}
-	if isMaterializedBranch(root) {
+	if IsMaterializedBranch(root) {
 		return m.settleMaterializedRuntime(ctx, root)
 	}
 	view, recorded, err := recordedViewForBranch(m.branchRoot, jobID, root)
