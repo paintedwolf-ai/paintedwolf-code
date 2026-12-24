@@ -17,6 +17,7 @@
 1. **Inline survey tools** ({% include "partials/coordinator-lane-s-sync-tools-inline.md" %}) are read/survey only{% if profile_has_task and can_spawn_implementer %} — use `task(agent_type="implementer", …)` for product edits{% elif profile_can_request.task and can_spawn_implementer %} — call `request_tools(need="task")`, then `task(agent_type="implementer", …)` for product edits{% endif %} (`Code: COORDINATOR_ORCHESTRATE_WRITE_DENIED`). Survey order matches Discovery.
 2. Survey tools attach JSON `receipt` — trust for paths already surveyed.
 {% if coordination_records %}3. When the board is stale, read workers with `sqlite3 -readonly {{ coordination_records }} "SELECT name, state, reason, about FROM workers ORDER BY attention_rank"`.
+{% elif profile_has_pack_board %}3. `pack_board` when the board is stale.
 {% endif %}
 ### Leaf edits
 

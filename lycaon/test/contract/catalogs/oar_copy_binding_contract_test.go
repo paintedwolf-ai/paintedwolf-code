@@ -18,8 +18,9 @@ import (
 )
 
 // A diagnostic can identify missing evidence but only the frozen request can
-// make a read of the session records available to its reader. Where a repair
-// reads an observation, recall takes its place for a reader without the records.
+// make a read of the session records available to its reader. Where a tool
+// answers the same question, it takes the place of the query for a reader
+// without the records.
 func TestStockRecordRepairsFollowFrozenRequest(t *testing.T) {
 	t.Parallel()
 	root := contractcheck.RepoRoot(t)
@@ -30,27 +31,36 @@ func TestStockRecordRepairsFollowFrozenRequest(t *testing.T) {
 	rules, err := loader.LoadEffectivePolicyWithCatalog(extpackstest.StockCatalog(t))
 	contractcheck.FailErr(t, "load stock policy", err)
 	withheld := recordrelations.Reach{DeniedKinds: recordrelations.AllKinds()}
+	// The tool that answers what a relation answers; no tool lists the others.
+	stands := map[string]string{
+		string(recordrelations.ObservationLines): "recall",
+		string(recordrelations.Workers):          "pack_board",
+		string(recordrelations.WorkerRounds):     "pack_board",
+	}
+	tools := []string{"recall", "pack_board"}
+	everything := append([]string{toolreach.ProgramTool}, tools...)
 	readers := []struct {
-		name           string
-		reach          toolreach.Request
-		reads, recalls bool
+		name         string
+		reach        toolreach.Request
+		reads, stand bool
 	}{
-		{"records and recall", promptstest.RecordsReach(t, recordrelations.Reach{}, toolreach.ProgramTool, "recall"), true, false},
-		{"records without recall", promptstest.RecordsReach(t, recordrelations.Reach{}, toolreach.ProgramTool), true, false},
-		{"records withheld, recall", promptstest.RecordsReach(t, withheld, toolreach.ProgramTool, "recall"), false, true},
-		{"no command, recall", promptstest.StockToolReach(t, "read", "recall"), false, true},
+		{"records and tools", promptstest.RecordsReach(t, recordrelations.Reach{}, everything...), true, false},
+		{"records without the tools", promptstest.RecordsReach(t, recordrelations.Reach{}, toolreach.ProgramTool), true, false},
+		{"records withheld, tools", promptstest.RecordsReach(t, withheld, everything...), false, true},
+		{"no command, tools", promptstest.StockToolReach(t, append([]string{"read"}, tools...)...), false, true},
 		{"neither", promptstest.RecordsReach(t, withheld, toolreach.ProgramTool), false, false},
 	}
-	var checked, readsLines int
+	checked := map[string]int{}
 	for _, rule := range rules.All() {
-		if rule.NextSteps == nil || !slices.ContainsFunc(rule.NextSteps.Steps, func(s oar.NextStep) bool { return s.Record != "" }) {
+		if rule.NextSteps == nil {
 			continue
 		}
-		checked++
-		lines := slices.ContainsFunc(rule.NextSteps.Steps, func(s oar.NextStep) bool { return s.Record == string(recordrelations.ObservationLines) })
-		if lines {
-			readsLines++
+		at := slices.IndexFunc(rule.NextSteps.Steps, func(s oar.NextStep) bool { return s.Record != "" })
+		if at < 0 {
+			continue
 		}
+		tool := stands[rule.NextSteps.Steps[at].Record]
+		checked[tool]++
 		t.Run(rule.ID, func(t *testing.T) {
 			t.Parallel()
 			for _, reader := range readers {
@@ -67,15 +77,19 @@ func TestStockRecordRepairsFollowFrozenRequest(t *testing.T) {
 				if got != reader.reads {
 					t.Fatalf("%s: a record query offered = %t, want %t", reader.name, got, reader.reads)
 				}
-				recalls := slices.ContainsFunc(result.Calls, func(call toolreach.Call) bool { return call.Tool == "recall" })
-				if want := lines && reader.recalls; recalls != want {
-					t.Fatalf("%s: recall offered = %t, want %t", reader.name, recalls, want)
+				for _, other := range tools {
+					offered := slices.ContainsFunc(result.Calls, func(call toolreach.Call) bool { return call.Tool == other })
+					if want := other == tool && reader.stand; offered != want {
+						t.Fatalf("%s: %s offered = %t, want %t", reader.name, other, offered, want)
+					}
 				}
 			}
 		})
 	}
-	if checked == 0 || readsLines == 0 {
-		t.Fatal("no stock rule reads a record, or none reads an observation, in its next steps")
+	for _, tool := range tools {
+		if checked[tool] == 0 {
+			t.Fatalf("no stock rule reads a relation %s answers for", tool)
+		}
 	}
 }
 

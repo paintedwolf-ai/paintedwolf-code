@@ -508,7 +508,9 @@ func secretReplacementCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCa
 // the board marked truncated.
 func boardOrientationCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps, func(cr coordRep) bool { return cr.state.RootCount > 1 },
-		func(cr coordRep) string { return offers(cr.auth, "pack_board") })
+		func(cr coordRep) string {
+			return offers(cr.auth, "pack_board") + fmt.Sprint(cr.auth.Reader.Facts()["coordination_records"])
+		})
 	if len(reps) == 0 {
 		return nil, fmt.Errorf("no stock coordinator with two folders")
 	}

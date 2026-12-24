@@ -3,4 +3,8 @@ steps:
     columns: [worker_id, round, result_handle]
     where: {changed: "1"}
     say: "Find the result handle with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    or:
+      - tool: "pack_board"
+        complete: true
+        say: "Find the result handle on the roster with {% if load %}{{ load }}, then {% endif %}{{ call }}."
     otherwise: "Use the result handle from the worker's result notice."

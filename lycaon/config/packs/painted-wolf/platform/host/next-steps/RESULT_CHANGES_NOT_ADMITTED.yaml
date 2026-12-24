@@ -18,4 +18,7 @@ steps:
     record: "workers"
     columns: [name, state, reason, workspace_state]
     say: "Check the worker's state with {% if load %}{{ load }}, then {% endif %}{{ call }}; only a delivered result with changes can be previewed, landed, rejected or shelved."
+    or:
+      - tool: "pack_board"
+        say: "Check the worker's state and its latest result on the roster with {% if load %}{{ load }}, then {% endif %}{{ call }}; only a delivered result with changes can be previewed, landed, rejected or shelved."
     otherwise: "Only a delivered result with changes can be previewed, landed, rejected or shelved."

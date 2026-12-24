@@ -155,6 +155,37 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 		}
 	})
 
+	t.Run("standing_texts_name_the_tool_where_the_records_are_denied", func(t *testing.T) {
+		t.Parallel()
+		// The tool that answers what a relation of the session records answers.
+		answers := map[string]string{"workers": "pack_board", "workflows": "workflow_catalog_summaries", "secrets": "secret_list"}
+		named := map[string]bool{}
+		for _, denied := range states {
+			if denied.Excluded || !denied.RecordsDenied {
+				continue
+			}
+			allowed := denied
+			allowed.RecordsDenied = false
+			with, without := renderStandingForWitness(t, s, allowed, ""), renderStandingForWitness(t, s, denied, "")
+			if strings.Contains(without, "sqlite3 -readonly") {
+				t.Errorf("%s: a query of the records is named", denied.ID)
+			}
+			held := freezeCoord(t, denied).Reader.Held()
+			for relation, tool := range answers {
+				if !strings.Contains(with, "FROM "+relation+" ") && !strings.Contains(with, "FROM "+relation+`"`) || !held[tool] {
+					continue
+				}
+				named[tool] = true
+				if !slices.Contains(toolvocab.ToolsIn(s.Names, without), tool) {
+					t.Errorf("%s: %s is offered and not named in place of the records", denied.ID, tool)
+				}
+			}
+		}
+		if !named["pack_board"] || !named["secret_list"] {
+			t.Errorf("no state compared both a worker and a secret query: %v", named)
+		}
+	})
+
 	t.Run("temporary_storage_follows_session_scratch", func(t *testing.T) {
 		t.Parallel()
 		temp := func(ts hoststate.TempState) hoststate.CoordinatorState {

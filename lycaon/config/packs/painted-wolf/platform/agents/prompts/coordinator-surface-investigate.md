@@ -11,6 +11,8 @@ Product read/write on the project tree.
 
 {% if coordination_records %}When the board is stale, read workers with `sqlite3 -readonly {{ coordination_records }} "SELECT name, state, reason, about FROM workers ORDER BY attention_rank"`.
 
+{% elif profile_has_pack_board %}Read `pack_board` only when stale.
+
 {% endif %}{{ units.orientation }}
 
 {% elif can_spawn_web_research %}

@@ -465,9 +465,6 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, secretVarNaming)
 	}
 
-	tracker.ExpectZeroTemplateBranch("shared/units/secure-by-default-read@L1:C741:if", hoststate.ExpectedZeroFalse,
-		"a profile with the secret tools reads their records unless an approval rule denies the kind, and the matrix loads no such rule")
-
 	// Each step.when below is computed from the same toolreach.Request
 	// predicate Sequence verifies, so .reach == false cannot occur.
 	tracker.ExpectZeroRuleBranch("PROCESS_UNSUPPORTED", "steps[0].reach", hoststate.ExpectedZeroFalse,

@@ -3,4 +3,8 @@ steps:
     columns: [name, state, about]
     where: {state: "asking"}
     say: "Find which workers are asking with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    or:
+      - tool: "pack_board"
+        complete: true
+        say: "Find which workers are asking with {% if load %}{{ load }}, then {% endif %}{{ call }}."
     otherwise: "Answer only a worker that is asking a question."

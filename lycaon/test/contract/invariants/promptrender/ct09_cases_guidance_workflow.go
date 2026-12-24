@@ -275,7 +275,7 @@ func securityPhaseKickCases(ctx context.Context, e *guidanceCaseEnv) ([]guidance
 func workerRoundNoticeCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps, func(coordRep) bool { return true },
 		func(cr coordRep) string {
-			return offers(cr.auth, "wait", "worker_cancel") + fmt.Sprint(cr.auth.Reader.Facts()["coordination_records"])
+			return offers(cr.auth, "pack_board", "worker_history", "read_findings", "wait", "worker_cancel") + fmt.Sprint(cr.auth.Reader.Facts()["coordination_records"])
 		})
 	// Only a round in its tools can name them, so each reachable pair is one value.
 	inFlight := []struct {
@@ -283,7 +283,7 @@ func workerRoundNoticeCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 		named bool
 	}{{state: kick.RoundInFlightModelCall}, {state: kick.RoundInFlightQueued}, {state: kick.RoundInFlightTools}, {state: kick.RoundInFlightTools, named: true}}
 	knobs := []casegen.Knob{
-		repKnob([]string{"coordination_records", "profile_has_wait", "profile_has_worker_cancel"}, len(reps), func(i int) string { return reps[i].state.ID }),
+		repKnob([]string{"coordination_records", "profile_has_pack_board", "profile_has_worker_history", "profile_has_read_findings", "profile_has_wait", "profile_has_worker_cancel"}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("worker", []string{"worker"}, []string{"named", "unnamed"}),
 		indexKnob("round", []string{"round_ordinal"}, []string{"second", "none"}),
 		indexKnob("work", []string{"workflow_work_id"}, []string{"bound", "none"}),
