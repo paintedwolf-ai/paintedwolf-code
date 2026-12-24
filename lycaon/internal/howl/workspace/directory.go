@@ -196,7 +196,9 @@ func (d *Directory) transfer(ctx context.Context, db *sql.DB, load bool) (result
 			result = Unreadable(err)
 		}
 	}()
-	tx, err := conn.BeginTx(ctx, nil)
+	// A canceled transaction is rolled back by a goroutine of database/sql, which
+	// the detach can outrun. This one ends here; its statements can be canceled.
+	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		return err
 	}
