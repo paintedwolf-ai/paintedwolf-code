@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -84,16 +86,16 @@ func (w reviewWorld) run(t *testing.T, sql string) command.ProgramOutcome {
 	return callComposedProgram(t, w.f, `sqlite3 "$db/root.db" "`+sql+`"`)
 }
 
-// waiting tells whether a saved request has no proposal yet.
-func (w reviewWorld) waiting(t *testing.T) func() bool {
+// saved tells whether a request is saved in a state.
+func (w reviewWorld) saved(t *testing.T) func(workspace.ReviewState) bool {
 	t.Helper()
 	w.run(t, "CREATE TABLE kept(i)")
 	db, err := sql.Open("sqlite", "file:"+w.ledger+"?mode=ro")
 	testutil.FailErr(t, "open ledger", err)
 	t.Cleanup(func() { testutil.FailErr(t, "close ledger", db.Close()) })
-	return func() bool {
+	return func(state workspace.ReviewState) bool {
 		var count int
-		err := db.QueryRowContext(context.WithoutCancel(t.Context()), "SELECT count(*) FROM reviews WHERE state='pending'").Scan(&count)
+		err := db.QueryRowContext(context.WithoutCancel(t.Context()), "SELECT count(*) FROM reviews WHERE state=?", state).Scan(&count)
 		return err == nil && count > 0
 	}
 }
@@ -172,6 +174,70 @@ func asking(request string) func(*testing.T, reviewWorld) string {
 	return func(*testing.T, reviewWorld) string { return request }
 }
 
+// A person approves a rename while the chat asks for another name for the same
+// definition. The first cannot be published now and goes back, and the newer
+// one stays.
+func TestNewerProposalOutlivesARefusedPublication(t *testing.T) {
+	w := newReviewWorld(t, map[string]string{"source.go": reviewedSource})
+	ctx := sandbox.WithSessionID(t.Context(), w.f.Session)
+	profile, saved := w.f.defaultProfile, w.saved(t)
+	begin, publishing, asked, answered := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	approve, prepare := sync.OnceFunc(func() { close(begin) }), sync.OnceFunc(func() { close(publishing) })
+	var paused atomic.Bool
+	w.f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+		if saved(workspace.ReviewReady) && saved(workspace.ReviewPending) && paused.CompareAndSwap(false, true) {
+			approve()
+			<-publishing
+		}
+		return []sandbox.ToolProfile{profile}
+	})
+	var decided workspace.Review
+	var failure error
+	go func() {
+		defer close(answered)
+		defer prepare()
+		<-begin
+		tc := *w.latest
+		tc.Source.SourceMutations = w.mutations
+		tc.Identity.UserTurn = 1
+		stored, err := tc.Host.Databases.Reviews(w.entry.Key, databaseCacheBudget(t), nil)
+		if err != nil {
+			failure = err
+			return
+		}
+		items, err := stored.List(ctx)
+		if err != nil || len(items) != 2 {
+			failure = fmt.Errorf("proposals %+v: %w", items, err)
+			return
+		}
+		first := items[1]
+		reviews, err := toolhost.PersonDatabaseReviews(ctx, tc, w.entry, w.revisions, first.Intent.SnapshotID)
+		if err != nil {
+			failure = err
+			return
+		}
+		decided, failure = reviews.Decide(ctx, first.Intent.PlanID, first.Digest, true, func(context.Context, relation.Intent, relation.Preview, []string, func([]string) error) (int, bool, error) {
+			prepare()
+			<-asked
+			return 0, false, workspace.ErrBusy
+		})
+	}()
+	out := w.run(t, renaming("Callee", "First")(t, w)+";"+renaming("Callee", "Second")(t, w))
+	close(asked)
+	approve()
+	<-answered
+	if out.Status != 0 || !paused.Load() {
+		t.Fatalf("requests %+v refusal=%+v", out, out.Refusal)
+	}
+	if failure != nil || decided.State != workspace.ReviewCanceled {
+		t.Errorf("the person was answered %q, %v", decided.State, failure)
+	}
+	want := "canceled|\"Callee\" -> \"First\"\nready|\"Callee\" -> \"Second\"\n"
+	if got := w.run(t, "SELECT p.state,h.preview FROM catalog.edit_plans p JOIN catalog.edit_hunks h ON h.plan_id=p.plan_id AND h.ordinal=1 ORDER BY p.state"); got.Stdout != want {
+		t.Errorf("proposals %q refusal=%+v, want %q", got.Stdout, got.Refusal, want)
+	}
+}
+
 func unchanged(p workspace.Publish) workspace.Publish { return p }
 
 // reviewProducers holds what makes the host give each reason to a proposal.
@@ -235,10 +301,10 @@ var reviewProducers = map[relation.ReviewReason]struct {
 		request: renaming("Callee", "Next"), state: workspace.ReviewFailed,
 		// What the chat may read keeps changing while the proposal is made.
 		before: func(t *testing.T, w reviewWorld) {
-			profile, waiting, looked := w.f.defaultProfile, w.waiting(t), 0
+			profile, saved, looked := w.f.defaultProfile, w.saved(t), 0
 			w.f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
 				current := profile
-				if waiting() {
+				if saved(workspace.ReviewPending) {
 					looked++
 					current.ReadGlobs = []string{"**", fmt.Sprintf("other%d/**", looked)}
 				}
