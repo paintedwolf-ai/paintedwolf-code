@@ -3207,6 +3207,7 @@ export const WORKER_ROUND_NEXT_REFUSED = {
   RESULTS_WAITING: "results_waiting",
   RESULT_UNSEALED: "result_unsealed",
   WRITE_OVERLAP: "write_overlap",
+  COORDINATION_DENIED: "coordination_denied",
 } as const satisfies Record<string, WorkerRoundNextRefused>;
 
 export const WORKER_ROUND_STARTED_BY = {

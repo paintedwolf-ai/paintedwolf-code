@@ -656,6 +656,16 @@
       "emit": "guard:content_apply",
       "summary": "The user reviewed the proposed edit to `{{ paintedwolf.path }}` and rejected it at the edit-review checkpoint."
     },
+    "COORDINATION_RECORDS_DENIED": {
+      "category": "recoverable",
+      "emit": "guard:worker_coordination",
+      "summary": "{% if paintedwolf.worker %}Instructing worker {{ paintedwolf.worker }}{% else %}Starting a worker{% endif %} is refused because approval rule {% if paintedwolf.rule_id %}{{ paintedwolf.rule_id }}{% else %}records:coordination{% endif %}{% if paintedwolf.rule_scope %} ({{ paintedwolf.rule_scope }}){% endif %} denies {{ paintedwolf.records_kind }} records."
+    },
+    "COORDINATION_RECORDS_PROFILE_REQUIRED": {
+      "category": "recoverable",
+      "emit": "guard:worker_coordination",
+      "summary": "{% if paintedwolf.agent_type %}Agent {{ paintedwolf.agent_type }} uses profile {{ paintedwolf.records_profile }}{% else %}Profile {{ paintedwolf.records_profile }}{% endif %}, which omits {{ paintedwolf.records_kind }} records."
+    },
     "COORDINATOR_APPROVAL_SEAL_FAILED": {
       "category": "control-plane",
       "summary": "[host:coordinator-authz-seal-failed]\n\nThe previous turn did not start: the host could not record the effective approval grants (authorization context seal failed). Never run privileged tools without that record. Wait for host recovery. Tell the user the app could not record approvals and work has stopped until it recovers. Do not claim a restart will repair it or describe the store, logs, or approval machinery."

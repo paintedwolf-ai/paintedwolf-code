@@ -125,6 +125,8 @@ var (
 	CompleteLegReviewAssignmentMissing          = Code{"COMPLETE_LEG_REVIEW_ASSIGNMENT_MISSING", api.ToolResultUiVisibilityBenign}
 	CompleteLegStatusRequired                   = Code{"COMPLETE_LEG_STATUS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	ContentApplyRejected                        = Code{"CONTENT_APPLY_REJECTED", api.ToolResultUiVisibilityBenign}
+	CoordinationRecordsDenied                   = Code{"COORDINATION_RECORDS_DENIED", api.ToolResultUiVisibilityBenign}
+	CoordinationRecordsProfileRequired          = Code{"COORDINATION_RECORDS_PROFILE_REQUIRED", api.ToolResultUiVisibilityBenign}
 	CoordinatorApprovalSealFailed               = Code{"COORDINATOR_APPROVAL_SEAL_FAILED", api.ToolResultUiVisibilityNormal}
 	CoordinatorBatchAlreadyClosed               = Code{"COORDINATOR_BATCH_ALREADY_CLOSED", api.ToolResultUiVisibilityBenign}
 	CoordinatorBatchWrongPhase                  = Code{"COORDINATOR_BATCH_WRONG_PHASE", api.ToolResultUiVisibilityBenign}

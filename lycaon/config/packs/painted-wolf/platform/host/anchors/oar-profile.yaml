@@ -724,7 +724,7 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.records_kind
    type: string
-    diagnostic: true
+   diagnostic: true
  - name: paintedwolf.records_profile
    type: string
    diagnostic: true

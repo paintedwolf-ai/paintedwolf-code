@@ -135,6 +135,8 @@ var stock = map[string]Code{
 	"COMPLETE_LEG_REVIEW_ASSIGNMENT_MISSING":           {"COMPLETE_LEG_REVIEW_ASSIGNMENT_MISSING", api.ToolResultUiVisibilityBenign},
 	"COMPLETE_LEG_STATUS_REQUIRED":                     {"COMPLETE_LEG_STATUS_REQUIRED", api.ToolResultUiVisibilityBenign},
 	"CONTENT_APPLY_REJECTED":                           {"CONTENT_APPLY_REJECTED", api.ToolResultUiVisibilityBenign},
+	"COORDINATION_RECORDS_DENIED":                      {"COORDINATION_RECORDS_DENIED", api.ToolResultUiVisibilityBenign},
+	"COORDINATION_RECORDS_PROFILE_REQUIRED":            {"COORDINATION_RECORDS_PROFILE_REQUIRED", api.ToolResultUiVisibilityBenign},
 	"COORDINATOR_APPROVAL_SEAL_FAILED":                 {"COORDINATOR_APPROVAL_SEAL_FAILED", api.ToolResultUiVisibilityNormal},
 	"COORDINATOR_BATCH_ALREADY_CLOSED":                 {"COORDINATOR_BATCH_ALREADY_CLOSED", api.ToolResultUiVisibilityBenign},
 	"COORDINATOR_BATCH_WRONG_PHASE":                    {"COORDINATOR_BATCH_WRONG_PHASE", api.ToolResultUiVisibilityBenign},
