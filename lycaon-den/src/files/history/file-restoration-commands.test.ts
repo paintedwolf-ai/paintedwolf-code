@@ -133,10 +133,10 @@ describe("restoring lines in an open document", () => {
     resetFilesEditorHostForTests();
   });
 
-  async function open(content: string, readOnly = false) {
+  async function open(content: string, readOnly = false, original = saved) {
     const fixture = new DocumentFixture(content, { eol: "crlf", base_eol: "crlf" });
-    const replica = new DocumentReplica(fixture.snapshot(), () => stubClient({ syncEditorDocument: fixture.sync,
-      submitEditorDocumentUpdate: fixture.submit }), () => undefined, memoryDocumentOutbox());
+    const client = () => stubClient({ syncEditorDocument: fixture.sync, submitEditorDocumentUpdate: fixture.submit });
+    const replica = new DocumentReplica(fixture.snapshot(), client, () => undefined, memoryDocumentOutbox());
     await replica.initialize();
     const buffer = { ...loadedBuffer({ content }), encoding: "utf-8" as const };
     const host = document.createElement("div");
@@ -147,7 +147,7 @@ describe("restoring lines in an open document", () => {
     const { handlers } = beginFilesEditorAttach({ ...place, draft: content });
     completeFilesEditorAttach({ ...place, view, handlers });
     cleanups.push(async () => { view.destroy(); host.remove(); await replica.close(); });
-    applyEditorScopeDiff(view, { original: saved });
+    applyEditorScopeDiff(view, { original });
     const write = vi.fn(async () => ({ sha256: "written", size_bytes: 1 }));
     const { runEditorHunkReject } = createFileRestoration({
       projectId: () => project, client: () => stubClient({ replaceProjectSource: write }), sourceSessionId: () => undefined,
@@ -155,11 +155,13 @@ describe("restoring lines in an open document", () => {
       setRestoringVersion: vi.fn(), setSaveError: vi.fn(), returnToCurrent: vi.fn(), reloadBuffer: vi.fn(),
       refreshScopeMarks: async () => undefined,
     });
-    const restore = async () => {
-      const hunk = computeDiffHunks(saved, view.state.doc.toString()).find((h) => h.kind === "change" && h.afterStart < 4);
+    const restore = async (line?: string) => {
+      const lines = view.state.doc.toString().split("\n");
+      const hunk = computeDiffHunks(original, lines.join("\n")).find((h) => h.kind === "change" &&
+        (line === undefined || lines.slice(h.afterStart, h.afterEnd).includes(line)));
       await runEditorHunkReject(hunk);
     };
-    return { fixture, replica, view, write, restore };
+    return { fixture, replica, client, view, write, restore };
   }
 
   it.each(comparisons)("puts %s back, keeps the rest of the draft and leaves the file alone", async (_name, content, restored) => {
@@ -176,6 +178,29 @@ describe("restoring lines in an open document", () => {
     expect(write).not.toHaveBeenCalled();
     replica.stepHistory("undo");
     expect(view.state.doc.toString()).toBe(content.slice(0, from) + typed);
+  });
+
+  it("restores the last line of a file without a final line end", async () => {
+    const { view, write, restore } = await open("typed\nfirst\nLAST", false, "first\nlast");
+    await restore("LAST");
+    expect(view.state.doc.toString()).toBe("typed\nfirst\nlast");
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("reaches another view of the document and keeps what was typed there", async () => {
+    const { fixture, replica, client, restore } = await open("first\nSECOND\nthird\n");
+    const other = new DocumentReplica(fixture.snapshot(), client, () => undefined, memoryDocumentOutbox());
+    cleanups.push(() => other.close());
+    await other.initialize();
+    other.replaceLocal("first\nSECOND\nthird\ntyped elsewhere\n");
+    await restore();
+    await replica.flush();
+    await other.flush();
+    other.receive(fixture.snapshot());
+    replica.receive(fixture.snapshot());
+    const want = "first\nsecond\nthird\ntyped elsewhere\n";
+    expect(other.text.toString()).toBe(want);
+    expect(replica.text.toString()).toBe(want);
   });
 
   it("changes nothing in a document that cannot be edited", async () => {
