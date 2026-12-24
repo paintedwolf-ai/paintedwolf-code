@@ -161,9 +161,6 @@ func renderProfile(c Confinement) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if rules, _, err = rules.withNamedFiles(); err != nil {
-		return "", err
-	}
 	fs, err := compileFilesystemPlan(rules)
 	if err != nil {
 		return "", err
@@ -366,6 +363,11 @@ func compileFilesystemPlan(rules FilesystemRules) (linuxsandbox.Filesystem, erro
 		loaderFiles: map[string][]string{},
 	}
 	for _, rule := range rules.rules {
+		if slices.ContainsFunc(rule.matches, func(m fsMatch) bool { return m.files }) {
+			return linuxsandbox.Filesystem{}, &linuxsandbox.Unsupported{
+				Code: linuxsandbox.UnsupportedFilesystemRule, Detail: "files protected by name",
+			}
+		}
 		switch rule.op {
 		case opRead:
 			pc.readRule(rule)
