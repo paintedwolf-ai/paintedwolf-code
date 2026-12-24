@@ -9,14 +9,12 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools/native/search"
 )
 
 func TestReadtagsProgramEntryConcreteAndProjectTags(t *testing.T) {
-	cfgDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("HOME", cfgDir)
-
-	env := newPipeSemanticsEnv(t)
+	t.Parallel()
+	env, _ := newIndexedPipelineEnv(t, search.PlanModeAuto, 0, nil)
 	testutil.FailErr(t, "write tags", os.WriteFile(filepath.Join(env.Dir, "tags"), []byte(
 		"!_TAG_FILE_FORMAT\t2\t/extended/\n"+
 			"!_TAG_FILE_SORTED\t1\t/sorted/\n"+
@@ -66,11 +64,8 @@ func TestReadtagsProgramEntryConcreteAndProjectTags(t *testing.T) {
 }
 
 func TestReadtagsShellOutputRedirectionEnforcesDestinationAuthority(t *testing.T) {
-	cfgDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("HOME", cfgDir)
-
-	env := newPipeSemanticsEnv(t)
+	t.Parallel()
+	env, _ := newIndexedPipelineEnv(t, search.PlanModeAuto, 0, nil)
 	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(env.Dir, "src"), 0o755))
 	testutil.FailErr(t, "write go source", os.WriteFile(filepath.Join(env.Dir, "src", "search.go"), []byte(
 		"package src\n\ntype SearchSource struct{}\n\nfunc SearchHelper() {}\n",

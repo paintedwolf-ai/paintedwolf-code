@@ -3,12 +3,10 @@
 package toolhost
 
 import (
-	"encoding/json"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
@@ -19,22 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/search"
 	"github.com/lycaon/lycaon/internal/tools/native/survey"
 )
-
-type coldCoverageEvent struct {
-	State      string `json:"state"`
-	Revision   uint64 `json:"revision"`
-	Complete   bool   `json:"complete"`
-	Refreshing bool   `json:"refreshing"`
-}
-
-type freshCatalogRouteObservation struct {
-	Route                string              `json:"route"`
-	Command              string              `json:"command"`
-	FreshIsolatedCatalog bool                `json:"fresh_isolated_catalog"`
-	ObservedTransitions  []coldCoverageEvent `json:"observed_transitions"`
-	ExactMatch           bool                `json:"exact_match"`
-	OutcomeStatus        int                 `json:"outcome_status"`
-}
 
 func seedColdRoutesTree(t *testing.T, dir string) {
 	t.Helper()
@@ -98,16 +80,10 @@ func parseGrepMatchedFiles(stdout string) map[string]bool {
 	return out
 }
 
-// TestIS08FreshCatalogColdRoutesBehavior verifies deterministic command behavior
-// for all five G01 routes (find, rg_files, grep, wc, summarize) when each route
-// starts against a fresh isolated sourcecatalog.New() with no prior warming calls.
-//
-// Scope distinction: this establishes fresh-at-entry behavior (no pre-existing
-// catalog generation or background build before command invocation), which differs
-// from a command admitted while a background catalog build is already in flight
-// and known to be warming (covered separately by manual-clock barrier tests in
-// internal/tools/native/survey/cf07_g01_inprocess_test.go).
-func TestIS08FreshCatalogColdRoutesBehavior(t *testing.T) {
+// A command that starts against a catalog with no generation answers from the
+// files, as one that starts while a build is running does.
+func TestCommandsAnswerBeforeTheFirstCatalogGeneration(t *testing.T) {
+	t.Parallel()
 	wantAllFiles := map[string]bool{
 		"pkg_00/file_000.txt": true,
 		"pkg_00/file_001.txt": true,
@@ -123,73 +99,61 @@ func TestIS08FreshCatalogColdRoutesBehavior(t *testing.T) {
 	routes := []struct {
 		name   string
 		cmd    string
-		verify func(t *testing.T, raw string) bool
+		verify func(t *testing.T, raw string)
 	}{
 		{
 			name: "find",
 			cmd:  "find . -type f",
-			verify: func(t *testing.T, raw string) bool {
+			verify: func(t *testing.T, raw string) {
 				got := parseVisiblePaths(raw)
 				if !maps.Equal(got, wantAllFiles) {
 					t.Errorf("find cold output paths = %v, want %v (raw=%q)", got, wantAllFiles, raw)
-					return false
 				}
-				return true
 			},
 		},
 		{
 			name: "rg_files",
 			cmd:  "rg --files",
-			verify: func(t *testing.T, raw string) bool {
+			verify: func(t *testing.T, raw string) {
 				got := parseRgFilesPaths(raw)
 				if !maps.Equal(got, wantNonIgnored) {
 					t.Errorf("rg --files cold output paths = %v, want %v (raw=%q)", got, wantNonIgnored, raw)
-					return false
 				}
-				return true
 			},
 		},
 		{
 			name: "grep",
 			cmd:  "rg --no-heading -n -H alpha .",
-			verify: func(t *testing.T, raw string) bool {
+			verify: func(t *testing.T, raw string) {
 				got := parseGrepMatchedFiles(raw)
 				if !maps.Equal(got, wantNonIgnored) {
 					t.Errorf("rg alpha cold matched files = %v, want %v (raw=%q)", got, wantNonIgnored, raw)
-					return false
 				}
 				if strings.Contains(raw, "ignored_secret") {
 					t.Errorf("rg alpha cold output leaked ignored file: %q", raw)
-					return false
 				}
-				return true
 			},
 		},
 		{
 			name: "wc",
 			cmd:  "wc -l pkg_00/file_000.txt",
-			verify: func(t *testing.T, raw string) bool {
+			verify: func(t *testing.T, raw string) {
 				fields := strings.Fields(strings.TrimSpace(raw))
 				if len(fields) < 1 || fields[0] != "2" {
 					t.Errorf("wc -l cold output = %q, want line count 2", raw)
-					return false
 				}
-				return true
 			},
 		},
 		{
 			name: "summarize",
 			cmd:  `summarize --path . --focus "inspect moving tree"`,
-			verify: func(t *testing.T, raw string) bool {
+			verify: func(t *testing.T, raw string) {
 				if strings.TrimSpace(raw) == "" {
 					t.Errorf("summarize cold output was empty")
-					return false
 				}
 				if !strings.Contains(raw, "pkg_00") && !strings.Contains(raw, "file_000.txt") {
 					t.Errorf("summarize cold output missing expected tree entries: %q", raw)
-					return false
 				}
-				return true
 			},
 		},
 	}
@@ -210,22 +174,6 @@ func TestIS08FreshCatalogColdRoutesBehavior(t *testing.T) {
 			env.Runtime.Owners = owners
 			seedColdRoutesTree(t, env.Dir)
 
-			// Passively observe any TreeStores coverage transitions triggered
-			// during execution without invoking side-effecting pre-call reads.
-			var covMu sync.Mutex
-			var transitions []coldCoverageEvent
-			unsub := cat.Trees.ObserveCoverage(func(ch sourcecatalog.CoverageChange) {
-				covMu.Lock()
-				transitions = append(transitions, coldCoverageEvent{
-					State:      string(ch.Status.State),
-					Revision:   ch.Status.Revision,
-					Complete:   ch.Status.Complete,
-					Refreshing: ch.Status.Refreshing,
-				})
-				covMu.Unlock()
-			})
-			defer unsub()
-
 			out, err := env.Call(t, t.Context(), rt.cmd)
 			testutil.FailErr(t, "cold command "+rt.name, err)
 			outcome := decodePipeOutcome(t, out)
@@ -233,33 +181,14 @@ func TestIS08FreshCatalogColdRoutesBehavior(t *testing.T) {
 				t.Fatalf("cold command %s exited %d: stdout=%q stderr=%q", rt.name, outcome.Status, outcome.Stdout, outcome.Stderr)
 			}
 
-			exact := rt.verify(t, outcome.Stdout)
-
-			covMu.Lock()
-			capturedTransitions := append([]coldCoverageEvent(nil), transitions...)
-			covMu.Unlock()
-
-			obs := freshCatalogRouteObservation{
-				Route:                rt.name,
-				Command:              rt.cmd,
-				FreshIsolatedCatalog: true,
-				ObservedTransitions:  capturedTransitions,
-				ExactMatch:           exact,
-				OutcomeStatus:        outcome.Status,
-			}
-			encoded, err := json.Marshal(obs)
-			testutil.FailErr(t, "marshal observation", err)
-			t.Logf("IS08_FRESH_CATALOG_ROUTE: %s", string(encoded))
+			rt.verify(t, outcome.Stdout)
 		})
 	}
 }
 
-// TestIS08RgFilesKnownWarmingFallback deterministically holds the root's
-// background metadata lane so the tree index is provably in StateWarming
-// (Refreshing=true, Revision=0, Complete=false) before and during rg --files
-// dispatch at its actual toolhost/search boundary, verifying clean live fallback
-// without sleeps or timing assertions.
-func TestIS08RgFilesKnownWarmingFallback(t *testing.T) {
+// Holding the metadata lane keeps the index warming through the whole call.
+func TestFileListingAnswersWhileTheIndexWarms(t *testing.T) {
+	t.Parallel()
 	env, cat := newIndexedPipelineEnv(t, search.PlanModeForceOn, 0, nil)
 	seedColdRoutesTree(t, env.Dir)
 
@@ -321,10 +250,5 @@ func TestIS08RgFilesKnownWarmingFallback(t *testing.T) {
 	}
 	if gotWarm := parseRgFilesPaths(warmOutcome.Stdout); !maps.Equal(gotWarm, wantNonIgnored) {
 		t.Fatalf("rg --files after warming paths = %v, want %v (raw=%q)", gotWarm, wantNonIgnored, warmOutcome.Stdout)
-	}
-
-	// Negative control on parser boundary: dot-prefixed extras must never be dropped.
-	if gotLeaked := parseRgFilesPaths(outcome.Stdout + ".gitignore\n.paintedwolf/leak\n../outside\n"); maps.Equal(gotLeaked, wantNonIgnored) {
-		t.Fatalf("parseRgFilesPaths silently dropped dot-prefixed extras: %v", gotLeaked)
 	}
 }

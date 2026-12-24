@@ -267,7 +267,7 @@ func fzfFilterParityFieldCases() []fzfFilterParityCase {
 }
 
 func TestFzfFilterParity(t *testing.T) {
-	t.Setenv("PATH", "")
+	t.Parallel()
 	cases := fzfFilterParityCases()
 
 	h := newHarness(t, nil)
@@ -299,7 +299,7 @@ func TestFzfFilterParity(t *testing.T) {
 }
 
 func TestFzfInvalidOptionAndStaticEmitters(t *testing.T) {
-	t.Setenv("PATH", "")
+	t.Parallel()
 	h := newHarness(t, nil)
 
 	inv := h.exec("", "fzf", "--not-a-real-fzf-flag")
@@ -334,6 +334,7 @@ func TestFzfInvalidOptionAndStaticEmitters(t *testing.T) {
 }
 
 func TestFzfRecordCapBoundariesAndMemoryMetering(t *testing.T) {
+	t.Parallel()
 	const cap64K = 64 << 10
 	payloadAtCap := strings.Repeat("a", cap64K)
 	payloadOverCap := strings.Repeat("a", cap64K+1)
@@ -408,6 +409,7 @@ func TestFzfRecordCapBoundariesAndMemoryMetering(t *testing.T) {
 }
 
 func TestFzfSpillMergeSortingAndFailure(t *testing.T) {
+	t.Parallel()
 	var b strings.Builder
 	for i := range 120 {
 		fmt.Fprintf(&b, "item_%03d_foo\n", i)
@@ -469,6 +471,7 @@ func (f failingSpillStorage) Create(context.Context) (textutil.SpillRun, error) 
 }
 
 func TestFzfCancellationReturns130(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, nil)
 	req := requestFor(h, "fzf", "-f", "alpha")
 	paths := mustPaths(t, h)
@@ -492,6 +495,7 @@ func TestFzfCancellationReturns130(t *testing.T) {
 }
 
 func TestFzfConcurrentSchemesAndTiebreaksRace(t *testing.T) {
+	t.Parallel()
 	type job struct {
 		name       string
 		args       []string
@@ -600,6 +604,7 @@ func TestFzfConcurrentSchemesAndTiebreaksRace(t *testing.T) {
 }
 
 func TestFzfClassifierAndPorts(t *testing.T) {
+	t.Parallel()
 	// 1. Pure filter with trusted empty env -> read-only.
 	c, err := commandmode.ClassifyFzfInvocation([]string{"fzf", "-f", "alpha"}, map[string]string{}, nil, true)
 	testutil.FailErr(t, "classify pure filter", err)

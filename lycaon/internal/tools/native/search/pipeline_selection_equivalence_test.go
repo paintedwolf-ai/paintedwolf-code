@@ -17,11 +17,7 @@ import (
 )
 
 func TestRgFzfTypedPipelineAppliesTypeFiltersWithoutReadFilter(t *testing.T) {
-	cfgDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("XDG_DATA_HOME", cfgDir)
-	t.Setenv("HOME", cfgDir)
-
+	t.Parallel()
 	files := map[string]string{
 		"x.js":      "export const x = 1;\n",
 		"x_keep.js": "export const keep = 1;\n",
@@ -33,7 +29,7 @@ func TestRgFzfTypedPipelineAppliesTypeFiltersWithoutReadFilter(t *testing.T) {
 	h := newHarness(t, files)
 	repochangetest.Acquire(t)
 	repochangetest.Watch(t, h.root)
-	catalog := sourcecatalog.New()
+	catalog := sourcecatalog.NewIn(t.TempDir())
 	root := sourcecatalog.Root{ID: "r1", Path: h.root}
 	testutil.WaitFor(t, "warm tree index ready", func() bool {
 		reader, status, err := catalog.Trees.OpenIndex(t.Context(), h.tc.Identity.ProjectID, root, 0)
@@ -165,6 +161,7 @@ func TestRgFzfTypedPipelineAppliesTypeFiltersWithoutReadFilter(t *testing.T) {
 }
 
 func TestIndexedRgCandidateAdmitterAccountsLiveMetadataWork(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{
 		"live.js": "export const x = 1;\n",
 		"live.go": "package p\n",

@@ -20,9 +20,6 @@ func TestReadtagsProjectTagsPassiveWarmRevokedAndRescoped(t *testing.T) {
 		"extra/c.go":  "package extra\n\nfunc ExtraSym() {}\n",
 		".env":        "API_KEY=do-not-read\n",
 	})
-	cfgDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("HOME", cfgDir)
 
 	// Configure sandbox profiles with distinct ReadGlobs so CompileReadScope produces
 	// distinct AdmitsCacheKeys for initial, revoked, and re-scoped authority.
@@ -38,7 +35,7 @@ func TestReadtagsProjectTagsPassiveWarmRevokedAndRescoped(t *testing.T) {
 	h.boundary = boundary
 	h.owners.Revisions.Boundary = boundary
 
-	cat := sourcecatalog.New()
+	cat := sourcecatalog.NewIn(t.TempDir())
 	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
 	h.owners.Catalog = cat
 
@@ -146,8 +143,6 @@ func TestReadtagsPassiveCoverageAcrossReopen(t *testing.T) {
 		"src/b.go": "package p\nfunc SearchTwo() {}\n",
 	})
 	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	t.Setenv("HOME", dir)
 	repochangetest.Watch(t, h.root)
 	rootID := h.tc.Source.Roots[0].ID
 	declarationWalks := workcount.For("catalog_declaration_tree_walks")
@@ -169,7 +164,7 @@ func TestReadtagsPassiveCoverageAcrossReopen(t *testing.T) {
 	}
 	const exact = "SearchOne:a.go:2\n"
 	for _, expectedScans := range []int64{2, 0} {
-		cat := sourcecatalog.New()
+		cat := sourcecatalog.NewIn(dir)
 		h.owners.Catalog = cat
 		read(exact, 1, expectedScans, "SearchOne")
 		read(exact+"SearchTwo:src/b.go:2\n", 0, 0, "-p", "Search")
@@ -187,8 +182,6 @@ func TestReadtagsScopedReuseAlongsideCatalog(t *testing.T) {
 		".env":        "TOKEN=unreadable\n",
 	})
 	cfg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
-	t.Setenv("HOME", cfg)
 	tools := map[string]bool{"read": true, "grep": true, "find": true, "stat": true, "list_dir": true}
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
 		{ID: "one", Tools: tools, ReadGlobs: []string{".", "public/**"}},
@@ -196,7 +189,7 @@ func TestReadtagsScopedReuseAlongsideCatalog(t *testing.T) {
 	})
 	h.boundary = boundary
 	h.owners.Revisions.Boundary = boundary
-	cat := sourcecatalog.New()
+	cat := sourcecatalog.NewIn(cfg)
 	t.Cleanup(func() { testutil.FailErr(t, "close catalog", cat.Drain(context.Background())) })
 	h.owners.Catalog = cat
 	repochangetest.Watch(t, h.root)

@@ -21,6 +21,7 @@ import (
 )
 
 func TestReadtagsErrorPathsAndInputSelection(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{
 		"main.go": "package main\nfunc Hello() {}\n",
 	})
@@ -57,14 +58,12 @@ func TestReadtagsErrorPathsAndInputSelection(t *testing.T) {
 }
 
 func TestReadtagsProjectTagsAnswerLikeTheirWrittenFile(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{
 		"pkg/alpha.go": "package pkg\n\ntype SearchSource struct{}\n\nfunc BuildIndex() {}\n",
 		"pkg/beta.go":  "package pkg\n\nfunc BuildIndex() {}\n\nfunc Helper() {}\n",
 	})
-	cfgDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("HOME", cfgDir)
-	cat := sourcecatalog.New()
+	cat := sourcecatalog.NewIn(t.TempDir())
 	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
 	h.owners.Catalog = cat
 
@@ -132,6 +131,7 @@ func TestReadtagsProjectTagsAnswerLikeTheirWrittenFile(t *testing.T) {
 }
 
 func TestReadtagsProjectTagsOutsideAttachedCheckout(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{
 		"main.go": "package main\nfunc Main() {}\n",
 	})
@@ -156,7 +156,35 @@ func TestReadtagsProjectTagsOutsideAttachedCheckout(t *testing.T) {
 	}
 }
 
+// A term that only one side has is either taught and refused, or never taught.
+func TestEveryDeclaredReadtagsTermIsImplemented(t *testing.T) {
+	t.Parallel()
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "language catalog", err)
+	declared := map[string]bool{}
+	for _, command := range catalog.Commands {
+		if command.Name != "readtags" {
+			continue
+		}
+		for _, term := range command.Expressions.Terms {
+			for _, name := range term.Names {
+				declared[name] = true
+				// The evaluator reads & as the $ term of the second tag.
+				if _, ok := rtOperators[name]; !ok && name != "&" {
+					t.Errorf("%s has no implementation", name)
+				}
+			}
+		}
+	}
+	for name := range rtOperators {
+		if !declared[name] {
+			t.Errorf("%s is implemented but not declared", name)
+		}
+	}
+}
+
 func TestReadtagsExprBoundsAndCancellation(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{
 		"tags": "Alpha\ta.go\t10;\"\tkind:function\tline:10\nBeta\tb.go\t20;\"\tkind:variable\tline:20\n",
 	})
@@ -267,6 +295,7 @@ func (r *recordingSpillRun) Remove() error {
 }
 
 func TestReadtagsProgramMemoryAndSpillSort(t *testing.T) {
+	t.Parallel()
 	// Build 60 tags with duplicate keys to verify stable tie-preserving k-way spill merge.
 	var buf strings.Builder
 	buf.WriteString("!_TAG_FILE_FORMAT\t2\t/extended/\n!_TAG_FILE_SORTED\t0\t/unsorted/\n")
@@ -363,6 +392,7 @@ func TestReadtagsProgramMemoryAndSpillSort(t *testing.T) {
 }
 
 func TestReadtagsProjectTagsAboveUICaps(t *testing.T) {
+	t.Parallel()
 	// 55 files x 12 declarations = 660 declarations, exceeding symbolsearch.OutlineFileCap (48),
 	// symbolsearch.MaxLimit (200), and projectsource.DefinitionSearchHitCap (200).
 	const (
@@ -381,10 +411,7 @@ func TestReadtagsProjectTagsAboveUICaps(t *testing.T) {
 	}
 
 	h := newHarness(t, files)
-	cfgDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("HOME", cfgDir)
-	cat := sourcecatalog.New()
+	cat := sourcecatalog.NewIn(t.TempDir())
 	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
 	h.owners.Catalog = cat
 
@@ -431,6 +458,7 @@ func TestReadtagsProjectTagsAboveUICaps(t *testing.T) {
 }
 
 func TestReadtagsProgramMemoryFormatterExpansionAtAndOverLimit(t *testing.T) {
+	t.Parallel()
 	// A 4096-byte tag name expanded 8x via nested string-append produces 32 KiB
 	// plus live intermediates (16 KiB + 16 KiB) and final rendered output (32 KiB),
 	// well above the ~38 KiB file-load footprint.

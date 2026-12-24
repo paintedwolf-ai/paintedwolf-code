@@ -23,12 +23,9 @@ import (
 
 func newIndexedPipelineEnv(t *testing.T, mode search.PlanMode, streamBytes int64, onPlan func(commandprogram.TypedPipePlan)) (*pipeSemanticsEnv, *sourcecatalog.Catalog) {
 	t.Helper()
-	cfgDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("HOME", cfgDir)
 
 	env := newPipeSemanticsEnv(t)
-	cat := sourcecatalog.New()
+	cat := sourcecatalog.NewIn(t.TempDir())
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", cat.Drain(context.Background())) })
 
 	ownerTools := pipeSemanticsOwnerTools(env.Fixture)
@@ -62,6 +59,7 @@ func warmCatalogForEnv(t *testing.T, cat *sourcecatalog.Catalog, env *pipeSemant
 }
 
 func TestIndexedRgFzfPipelineParityAndPlanSelection(t *testing.T) {
+	t.Parallel()
 	var plansMu sync.Mutex
 	var plans []commandprogram.TypedPipePlan
 	recordPlan := func(p commandprogram.TypedPipePlan) {
@@ -197,6 +195,7 @@ func TestIndexedRgFzfPipelineParityAndPlanSelection(t *testing.T) {
 }
 
 func TestIndexedRgFzfLFFilenameFallbackAndNULFastPath(t *testing.T) {
+	t.Parallel()
 	var plansMu sync.Mutex
 	var plans []commandprogram.TypedPipePlan
 	recordPlan := func(p commandprogram.TypedPipePlan) {
@@ -259,6 +258,7 @@ func TestIndexedRgFzfLFFilenameFallbackAndNULFastPath(t *testing.T) {
 }
 
 func TestIndexedReadtagsFzfFieldPushdownAndParity(t *testing.T) {
+	t.Parallel()
 	var plansMu sync.Mutex
 	var plans []commandprogram.TypedPipePlan
 	recordPlan := func(p commandprogram.TypedPipePlan) {
@@ -316,6 +316,7 @@ func TestIndexedReadtagsFzfFieldPushdownAndParity(t *testing.T) {
 }
 
 func TestIndexedPipelineNoFalseNegativesUnicodeSmartCaseAndCustomDelimiter(t *testing.T) {
+	t.Parallel()
 	envOn, catOn := newIndexedPipelineEnv(t, search.PlanModeForceOn, 0, nil)
 	envOff, _ := newIndexedPipelineEnv(t, search.PlanModeForceOff, 0, nil)
 
@@ -365,6 +366,7 @@ func TestIndexedPipelineNoFalseNegativesUnicodeSmartCaseAndCustomDelimiter(t *te
 }
 
 func TestIndexedPipelineForcedQuotaCrossingEquivalenceA14(t *testing.T) {
+	t.Parallel()
 	// Force a low stream_throughput_bytes budget that is crossed ONLY by
 	// discarded producer records (while matched records are tiny), and verify
 	// both optimized pipeline shapes settle identically to generic execution.
@@ -414,6 +416,7 @@ func TestIndexedPipelineForcedQuotaCrossingEquivalenceA14(t *testing.T) {
 }
 
 func TestIndexedPipelineAutoModeSelection(t *testing.T) {
+	t.Parallel()
 	var plansMu sync.Mutex
 	var plans []commandprogram.TypedPipePlan
 	recordPlan := func(p commandprogram.TypedPipePlan) {
@@ -466,6 +469,7 @@ func TestIndexedPipelineAutoModeSelection(t *testing.T) {
 }
 
 func TestIndexedPipelineMixedSmartCaseOrientationsAndOverrides(t *testing.T) {
+	t.Parallel()
 	envOn, catOn := newIndexedPipelineEnv(t, search.PlanModeForceOn, 0, nil)
 	envOff, _ := newIndexedPipelineEnv(t, search.PlanModeForceOff, 0, nil)
 
@@ -504,16 +508,14 @@ func TestIndexedPipelineMixedSmartCaseOrientationsAndOverrides(t *testing.T) {
 }
 
 func TestIndexedReadtagsPreloadLateInvalidationCrossingLimit(t *testing.T) {
+	t.Parallel()
 	// Deterministically invalidate a non-candidate file right before preload
 	// Accept so the updated logical stream crosses stream_throughput_bytes,
 	// verifying pre-Accept revalidation declines before charging and falls back
 	// to reproduce the exact quota crossing.
-	cfgDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("HOME", cfgDir)
 
 	env := newPipeSemanticsEnv(t)
-	cat := sourcecatalog.New()
+	cat := sourcecatalog.NewIn(t.TempDir())
 
 	var plansMu sync.Mutex
 	var plans []commandprogram.TypedPipePlan

@@ -23,13 +23,11 @@ func (d *dirtyOverlayDocs) DirtyDocuments(_ context.Context, _ string, _ sourceb
 }
 
 func TestReadtagsProjectTagsCaseResidualColdWarmAndOverlay(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{
 		"main.go": "package main\nfunc Café() {}\nfunc café() {}\nfunc CafÉ() {}\nfunc Éclair() {}\nfunc éclair() {}\n",
 	})
-	cfgDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("HOME", cfgDir)
-	cat := sourcecatalog.New()
+	cat := sourcecatalog.NewIn(t.TempDir())
 	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
 	h.owners.Catalog = cat
 
@@ -98,6 +96,7 @@ func TestReadtagsProjectTagsCaseResidualColdWarmAndOverlay(t *testing.T) {
 
 // Case folding covers ASCII bytes only, also beside bytes that are no text.
 func TestReadtagsFoldsCaseInInvalidUTF8(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{
 		"unsorted.tags": "!_TAG_FILE_SORTED\t0\t//\n\xc3\x89clair\te.go\t1\n\xfffoo\tx1.go\t8\n\xffFoo\tx2.go\t9\n",
 		"sorted.tags":   "!_TAG_FILE_SORTED\t1\t//\n\xc3\x89clair\te.go\t1\n\xffFoo\tx2.go\t9\n\xfffoo\tx1.go\t8\n",

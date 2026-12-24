@@ -94,12 +94,8 @@ func setupRgFzfEquivalenceFixture(t *testing.T) *rgFzfEquivalenceFixture {
 		f.plansMu.Unlock()
 	}
 
-	t.Setenv("XDG_CONFIG_HOME", f.cfgOn)
-	t.Setenv("XDG_DATA_HOME", f.cfgOn)
-	t.Setenv("HOME", f.cfgOn)
-
 	f.envOn = newPipeSemanticsEnv(t)
-	f.catOn = sourcecatalog.New()
+	f.catOn = sourcecatalog.NewIn(f.cfgOn)
 	ownerToolsOn := pipeSemanticsOwnerTools(f.envOn.Fixture)
 	ownerToolsOn.catalog = f.catOn
 	ownerToolsOn.searchPlanMode = search.PlanModeForceOn
@@ -148,6 +144,7 @@ func setupRgFzfEquivalenceFixture(t *testing.T) *rgFzfEquivalenceFixture {
 }
 
 func TestIndexedRgFzfSelectionTypesGlobsDecoysAndUnknownKind(t *testing.T) {
+	t.Parallel()
 	f := setupRgFzfEquivalenceFixture(t)
 	cfgOn, envOn, envOff, catOn, recordPlan := f.cfgOn, f.envOn, f.envOff, f.catOn, f.recordPlan
 
@@ -304,6 +301,7 @@ func TestIndexedRgFzfSelectionTypesGlobsDecoysAndUnknownKind(t *testing.T) {
 }
 
 func TestIndexedReadtagsFzfAcceptNthOrdinalsAndWarmPruning(t *testing.T) {
+	t.Parallel()
 	var plansMu sync.Mutex
 	var plans []commandprogram.TypedPipePlan
 	recordPlan := func(p commandprogram.TypedPipePlan) {

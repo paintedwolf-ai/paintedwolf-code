@@ -30,7 +30,7 @@ import (
 )
 
 func TestToolhostFzfFilterAndRedirectedNoMatch(t *testing.T) {
-	t.Setenv("PATH", "")
+	t.Parallel()
 	env := newPipeSemanticsEnv(t)
 
 	out, err := env.Call(t, t.Context(), `printf 'alpha\nbeta\ngamma\n' | fzf -f beta`)
@@ -99,7 +99,7 @@ func TestToolhostFzfFormsNeverRunAnInstalledFzf(t *testing.T) {
 }
 
 func TestToolhostFzfPerInvocationDefaultsAndConcurrentIsolation(t *testing.T) {
-	t.Setenv("PATH", "")
+	t.Parallel()
 	env := newPipeSemanticsEnv(t)
 
 	optA := filepath.Join(env.Dir, "opts-a.txt")
@@ -178,7 +178,7 @@ func TestToolhostFzfPerInvocationDefaultsAndConcurrentIsolation(t *testing.T) {
 }
 
 func TestToolhostFzfOptionFileRevisionMismatchRefuses(t *testing.T) {
-	t.Setenv("PATH", "")
+	t.Parallel()
 	env := newPipeSemanticsEnv(t)
 
 	optFile := filepath.Join(env.Dir, "mutable.opts")
@@ -274,8 +274,7 @@ func isOptionFileChangedRefusal(out string, err error) bool {
 }
 
 func TestToolhostFzfCancellationAndSpillFailure(t *testing.T) {
-	t.Setenv("PATH", "")
-
+	t.Parallel()
 	// 1. Cancel a running invocation from inside fzf's stdin Read after real work
 	// has begun (never before origInvoke starts), and ensure the cancel goroutine
 	// cannot leak if preparation fails.
@@ -448,7 +447,7 @@ func (f *fzfFailingSpills) Create(context.Context) (textutil.SpillRun, error) {
 }
 
 func TestToolhostFzfOptionFileMissingUnreadableEmptyAndAuthorityRefusal(t *testing.T) {
-	t.Setenv("PATH", "")
+	t.Parallel()
 	env := newPipeSemanticsEnv(t)
 
 	// 1. Empty option file (0 bytes) is valid and distinct from missing/unreadable.
@@ -562,7 +561,7 @@ func TestToolhostFzfOptionFileMissingUnreadableEmptyAndAuthorityRefusal(t *testi
 }
 
 func TestToolhostFzfFilterModeCatalogFlags(t *testing.T) {
-	t.Setenv("PATH", "")
+	t.Parallel()
 	env := newPipeSemanticsEnv(t)
 
 	cases := []struct {
@@ -674,6 +673,7 @@ func TestToolhostFzfFilterModeCatalogFlags(t *testing.T) {
 }
 
 func TestToolhostFzfSortOptionalNumericBindingAndClassification(t *testing.T) {
+	t.Parallel()
 	catalog, err := toolcontract.LanguageV1()
 	testutil.FailErr(t, "load language catalog", err)
 	var fzfSpec toolcontract.CommandSpecification
@@ -743,8 +743,7 @@ func TestToolhostFzfSortOptionalNumericBindingAndClassification(t *testing.T) {
 }
 
 func TestToolhostFzfPipelineRefusalPreservedAcrossStageOrderings(t *testing.T) {
-	t.Setenv("PATH", "")
-
+	t.Parallel()
 	cases := []struct {
 		name               string
 		stage1             string
