@@ -1,5 +1,5 @@
-# Discovery copy for the fixed Portable Python image's distributions. This
-# file defines it; internal/pythoncatalog embeds and validates it at load.
+# Discovery copy for the fixed Portable Python image's distributions.
+# internal/pythoncatalog validates it at load.
 # summaries: task phrase per normalized distribution name.
 # guidance: help printed when a query names the distribution or its import;
 #   managed_request_guidance follows it when managed secret references apply.

@@ -325,7 +325,7 @@ func RenderTargetedHelp(manifest ImageManifest, query string, managedRequestHelp
 // guidanceForQuery returns the declared guidance of the matched distribution
 // the query names by distribution or import name.
 func guidanceForQuery(matched []DistributionRecord, q string) (distributionHelp, bool) {
-	guidance := mustDistributionGuidance().Guidance
+	guidance := mustHelpText().guidance.Guidance
 	for _, d := range matched {
 		help, ok := guidance[d.NormalizedName]
 		if ok && (q == d.NormalizedName || slices.Contains(d.Imports, q)) {

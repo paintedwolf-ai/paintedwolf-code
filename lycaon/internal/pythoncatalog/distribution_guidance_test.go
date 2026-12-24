@@ -9,7 +9,7 @@ import (
 // does not ship them, lists only shipped imports, and steps aside once the
 // manifest ships the name.
 func TestDeclaredSubstitutesFollowTheManifest(t *testing.T) {
-	guidance := mustDistributionGuidance()
+	guidance := mustHelpText().guidance
 	for _, entry := range guidance.Substitutes {
 		shipped := ImageManifest{}
 		for _, name := range entry.AvailableImports {

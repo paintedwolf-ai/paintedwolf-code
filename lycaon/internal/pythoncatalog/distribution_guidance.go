@@ -1,17 +1,11 @@
 package pythoncatalog
 
 import (
-	"bytes"
-	_ "embed"
 	"fmt"
 	"strings"
-	"sync"
 
-	"gopkg.in/yaml.v3"
+	"github.com/lycaon/lycaon/config"
 )
-
-//go:embed distribution_guidance.yaml
-var distributionGuidanceYAML []byte
 
 // substituteAbsence is how a substitute's diagnostic describes the missing name.
 type substituteAbsence string
@@ -40,7 +34,7 @@ type substitute struct {
 	ManagedRequestSuggestion string            `yaml:"managed_request_suggestion"`
 }
 
-// distributionGuidance is the discovery copy distribution_guidance.yaml declares.
+// distributionGuidance is the discovery text the pack declares per distribution.
 type distributionGuidance struct {
 	Summaries     map[string]string           `yaml:"summaries"`
 	Guidance      map[string]distributionHelp `yaml:"guidance"`
@@ -49,15 +43,9 @@ type distributionGuidance struct {
 	substituteFor map[string]int
 }
 
-var loadDistributionGuidance = sync.OnceValues(func() (distributionGuidance, error) {
-	return parseDistributionGuidance(distributionGuidanceYAML)
-})
-
 func parseDistributionGuidance(data []byte) (distributionGuidance, error) {
 	var out distributionGuidance
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&out); err != nil {
+	if err := config.DecodeYAML(data, &out); err != nil {
 		return distributionGuidance{}, fmt.Errorf("distribution guidance: %w", err)
 	}
 	for name, summary := range out.Summaries {
@@ -90,20 +78,10 @@ func parseDistributionGuidance(data []byte) (distributionGuidance, error) {
 	return out, nil
 }
 
-// mustDistributionGuidance returns the embedded guidance; it is validated by
-// the package tests, so a load failure is a build defect.
-func mustDistributionGuidance() distributionGuidance {
-	guidance, err := loadDistributionGuidance()
-	if err != nil {
-		panic(err)
-	}
-	return guidance
-}
-
 // diagnoseSubstitute reports a requested name the image does not ship that a
 // declared substitute covers.
 func diagnoseSubstitute(manifest ImageManifest, trimmed string, managedRequestHelp bool) (Diagnostic, bool) {
-	guidance := mustDistributionGuidance()
+	guidance := mustHelpText().guidance
 	lower := strings.ToLower(trimmed)
 	i, ok := guidance.substituteFor[lower]
 	if !ok {
