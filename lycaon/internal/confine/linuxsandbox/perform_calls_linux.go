@@ -398,6 +398,7 @@ func (f creationFloors) link(olddir, newdir int, call pathCall) pathResult {
 			if err != nil {
 				return errnoResult(err)
 			}
+			old.close()
 			old = resolved
 			if f.refuses(renameSource, old.path) {
 				return refusal(refusalCreate, old)
