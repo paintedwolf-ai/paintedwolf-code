@@ -309,27 +309,34 @@ class StageRuntimeTests(unittest.TestCase):
 
 
 class WaitAdvisoryTests(unittest.TestCase):
-    def test_wait_advisory_scanner_handles_split_lines_pressure_and_omits_unrecognizable_sentinels(self):
+    def test_wait_advisory_scanner_handles_split_lines_pressure_and_omits_identifier_shaped_secrets(self):
         from verification_lifecycle import wait_advisory
-        # Plain, non-secret-looking sentinel in dynamic step detail and subtest name.
-        sentinel = "quokka_mango_7419"
+        # Identifier-shaped single lowercase secret in step and subtest name must never pass through.
+        secret_word = "secretwordcanary"
         unsupported_payload = json.dumps({
             "type": "wait_advisory",
             "id": 3,
-            "test": f"TestSource/{sentinel}",
-            "step": f"waiting for {sentinel} in dynamic detail",
+            "test": f"TestSource/{secret_word}",
+            "step": secret_word,
         })
-        supported_payload = json.dumps({
+        idle_payload = json.dumps({
             "type": "wait_advisory",
             "id": 4,
-            "test": "TestSource",
+            "test": "TestSessionDrain",
+            "step": "session_idle_publication",
+        })
+        recovery_payload = json.dumps({
+            "type": "wait_advisory",
+            "id": 5,
+            "test": "TestSourceReopen",
             "step": "source_watch_recovery_after_resync",
         })
         stream = (
             b"normal output line\n"
             + b"x" * (wait_advisory.MAX_LINE_BYTES + 200) + b"\n"
             + b"\x16wait advisory: " + unsupported_payload.encode() + b"\r\n"
-            + b"wait advisory: " + supported_payload.encode() + b"\n"
+            + b"wait advisory: " + idle_payload.encode() + b"\n"
+            + b"wait advisory: " + recovery_payload.encode() + b"\n"
             + b"wait advisory: not-json\n"
         )
         for chunk_size in (1, 7, 64, len(stream)):
@@ -339,21 +346,22 @@ class WaitAdvisoryTests(unittest.TestCase):
                 for idx in range(0, len(stream), chunk_size):
                     found.extend(scanner.feed(stream[idx:idx + chunk_size]))
                 found.extend(scanner.finish())
-                self.assertEqual(len(found), 2)
-                first, second = found
-                self.assertEqual(first["wait_id"], 3)
-                self.assertEqual(first["test"], "TestSource")
-                self.assertEqual(first["step"], wait_advisory.UNSPECIFIED_STEP)
-                self.assertEqual(second["test"], "TestSource")
-                self.assertEqual(second["step"], "source_watch_recovery_after_resync")
+                self.assertEqual(len(found), 3)
+                first, second, third = found
+                self.assertEqual((first["wait_id"], first["test"], first["step"]),
+                                 (3, "TestSource", wait_advisory.UNSPECIFIED_STEP))
+                self.assertEqual((second["test"], second["step"]),
+                                 ("TestSessionDrain", "session_idle_publication"))
+                self.assertEqual((third["test"], third["step"]),
+                                 ("TestSourceReopen", "source_watch_recovery_after_resync"))
                 record = wait_advisory.build_record(first, stage="stage-001", package="fixture/source", workers=2)
                 progress_line = wait_advisory.format_progress_line(record)
-                self.assertNotIn(sentinel, json.dumps(record))
-                self.assertNotIn(sentinel, progress_line)
+                self.assertNotIn(secret_word, json.dumps(record))
+                self.assertNotIn(secret_word, progress_line)
 
         # Output pressure: flood of advisory lines is strictly capped.
         flood = wait_advisory.StreamScanner(max_records=4)
-        line = b'wait advisory: {"type":"wait_advisory","id":1,"test":"TestFlood","step":"polling"}\n'
+        line = b'wait advisory: {"type":"wait_advisory","id":1,"test":"TestFlood","step":"unspecified_wait"}\n'
         emitted = flood.feed(line * 20)
         self.assertEqual(len(emitted), 4)
 
@@ -364,7 +372,7 @@ class WaitAdvisoryTests(unittest.TestCase):
             batch_dir.mkdir()
             record = {
                 "type": "wait_advisory", "stage": "stage-001", "package": "fixture/session",
-                "workers": 2, "wait_id": 1, "test": "TestRecover", "step": "session_idle_disposition",
+                "workers": 2, "wait_id": 1, "test": "TestRecover", "step": "session_idle_publication",
                 "observed_at": NOW,
             }
             (batch_dir / "progress.json").write_text(json.dumps({

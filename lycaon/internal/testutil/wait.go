@@ -21,20 +21,48 @@ const (
 	healthSampleSecondsEnv      = "PW_TEST_HEALTH_SAMPLE_SECONDS"
 	waitAdvisoryPrefix          = "wait advisory: "
 	waitAdvisoryRecordType      = "wait_advisory"
-	unspecifiedWaitStep         = "unspecified_wait"
 	unknownWaitTest             = "unknown_test"
 	maxWaitTestIDBytes          = 120
-	maxWaitStepIDBytes          = 64
 	defaultHealthSampleInterval = 30 * time.Second
 	minHealthSampleInterval     = time.Millisecond
 )
 
-// TrackWait registers a logical wait on step until the returned function runs.
-// Use it around custom select or event-filter loops so advisory reporting and
-// terminal backstop diagnostics attribute the entire wait.
+// WaitPhase identifies a deliberate static wait boundary for early advisory reporting.
+// Ordinary free-form wait descriptions are used only for terminal SIGUSR1 diagnostics
+// and never become advisory phase identifiers.
+type WaitPhase string
+
+const (
+	WaitPhaseUnspecified                  WaitPhase = "unspecified_wait"
+	WaitPhaseSessionIdlePublication       WaitPhase = "session_idle_publication"
+	WaitPhaseSourceWatchRecoveryAfterSeed WaitPhase = "source_watch_recovery_after_resync"
+)
+
+var knownWaitPhases = map[WaitPhase]struct{}{
+	WaitPhaseUnspecified:                  {},
+	WaitPhaseSessionIdlePublication:       {},
+	WaitPhaseSourceWatchRecoveryAfterSeed: {},
+}
+
+func resolveWaitPhase(phase WaitPhase) WaitPhase {
+	if _, ok := knownWaitPhases[phase]; ok {
+		return phase
+	}
+	return WaitPhaseUnspecified
+}
+
+// TrackWait registers a logical wait on a free-form terminal description until the
+// returned function runs. Its advisory phase defaults to WaitPhaseUnspecified.
 func TrackWait(t testing.TB, step string) func() {
 	t.Helper()
 	return trackWait(t, step)
+}
+
+// TrackWaitPhase registers a logical wait with a free-form terminal description and
+// a deliberate fixed advisory phase. Unknown phases default to WaitPhaseUnspecified.
+func TrackWaitPhase(t testing.TB, step string, phase WaitPhase) func() {
+	t.Helper()
+	return pendingWaits.track(t.Name(), step, resolveWaitPhase(phase), true)
 }
 
 // WaitFor polls cond until it holds. Like every wait here it ends only with the test:
@@ -103,9 +131,10 @@ func AwaitClosed[T any](t testing.TB, step string, ch <-chan T) {
 }
 
 type pendingWaitEntry struct {
-	id   uint64
-	test string
-	step string
+	id    uint64
+	test  string
+	step  string
+	phase WaitPhase
 }
 
 type waitRegistry struct {
@@ -125,14 +154,14 @@ var pendingWaits = newWaitRegistry()
 
 // track lists a wait as pending until the returned function runs. It performs no
 // clock reads, goroutine spawns, timers, or IO so it stays safe inside synctest bubbles.
-func (r *waitRegistry) track(testName, step string, captureStderr bool) func() {
+func (r *waitRegistry) track(testName, step string, phase WaitPhase, captureStderr bool) func() {
 	r.Lock()
 	if captureStderr && r.out == nil {
 		r.out = os.Stderr
 	}
 	id := r.next
 	r.next++
-	r.entries[id] = pendingWaitEntry{id: id, test: testName, step: step}
+	r.entries[id] = pendingWaitEntry{id: id, test: testName, step: step, phase: resolveWaitPhase(phase)}
 	r.Unlock()
 	return func() {
 		r.Lock()
@@ -171,7 +200,7 @@ func (r *waitRegistry) output(fallback io.Writer) io.Writer {
 
 // trackWait lists a wait as pending until the returned function runs.
 func trackWait(t testing.TB, step string) func() {
-	return pendingWaits.track(t.Name(), step, true)
+	return pendingWaits.track(t.Name(), step, WaitPhaseUnspecified, true)
 }
 
 func pendingWaitsOutput(fallback io.Writer) io.Writer {
@@ -189,27 +218,6 @@ func writePendingWaits(w io.Writer) {
 	for _, entry := range entries {
 		fmt.Fprintf(w, "pending wait: %s: %s\n", entry.test, entry.step)
 	}
-}
-
-// isSafeWaitStep reports whether step is a bounded static identifier token
-// (lowercase ASCII letter followed by lowercase letters, digits, '_', '-', or '.').
-// Arbitrary prose, spaces, paths, or dynamic values are omitted rather than scrubbed.
-func isSafeWaitStep(step string) bool {
-	if len(step) == 0 || len(step) > maxWaitStepIDBytes {
-		return false
-	}
-	if step[0] < 'a' || step[0] > 'z' {
-		return false
-	}
-	for i := 1; i < len(step); i++ {
-		c := step[i]
-		isLower := c >= 'a' && c <= 'z'
-		isDigit := c >= '0' && c <= '9'
-		if !isLower && !isDigit && c != '_' && c != '-' && c != '.' {
-			return false
-		}
-	}
-	return true
 }
 
 // safeWaitTest returns the top-level Go test function identifier, omitting any
@@ -234,13 +242,6 @@ func safeWaitTest(raw string) string {
 	return base
 }
 
-func safeWaitStep(raw string) string {
-	if isSafeWaitStep(raw) {
-		return raw
-	}
-	return unspecifiedWaitStep
-}
-
 type waitAdvisoryRecord struct {
 	Type string `json:"type"`
 	ID   uint64 `json:"id"`
@@ -253,7 +254,7 @@ func formatWaitAdvisory(entry pendingWaitEntry) string {
 		Type: waitAdvisoryRecordType,
 		ID:   entry.id,
 		Test: safeWaitTest(entry.test),
-		Step: safeWaitStep(entry.step),
+		Step: string(resolveWaitPhase(entry.phase)),
 	})
 	if err != nil {
 		return ""

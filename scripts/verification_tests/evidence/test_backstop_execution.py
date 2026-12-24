@@ -164,20 +164,20 @@ func TestSessionDrainAndSourceRecoveryPhases(t *testing.T) {
 
 	go func() {
 		defer func() { done <- struct{}{} }()
-		defer testutil.TrackWait(t, "session_idle_publication")()
-		testutil.WaitFor(t, "session_idle_publication_release", func() bool {
+		defer testutil.TrackWaitPhase(t, "session idle disposition", testutil.WaitPhaseSessionIdlePublication)()
+		testutil.WaitFor(t, "secretwordcanary", func() bool {
 			_, err := os.Stat(release)
 			return err == nil
 		})
 	}()
 	go func() {
 		defer func() { done <- struct{}{} }()
-		defer testutil.TrackWait(t, "source_watch_recovery_after_resync")()
+		defer testutil.TrackWaitPhase(t, "source watch recovery", testutil.WaitPhaseSourceWatchRecoveryAfterSeed)()
 		if <-resyncCh != "initial_resync" {
 			return
 		}
 		close(resyncConsumed)
-		testutil.WaitFor(t, "source_watch_recovery_release", func() bool {
+		testutil.WaitFor(t, "source watch recovery release", func() bool {
 			_, err := os.Stat(release)
 			return err == nil
 		})
@@ -221,6 +221,7 @@ func TestSessionDrainAndSourceRecoveryPhases(t *testing.T) {
         self.assertEqual(run.wait(), 0, raw.read_text())
         log = raw.read_text()
         self.assertNotIn("SIGQUIT: quit", log)
+        self.assertNotIn("secretwordcanary", log)
         digest = subprocess.run([sys.executable, str(SCRIPTS / "test-digest.py"), "--name", "phases",
                                  "--process-rc", "0"], input=log, capture_output=True, text=True)
         self.assertEqual(digest.returncode, 0, digest.stdout + digest.stderr)
@@ -240,8 +241,8 @@ import (
 
 func TestEarlyRecovered(t *testing.T) {
 	release := os.Getenv("FIXTURE_EARLY_RELEASE")
-	defer testutil.TrackWait(t, "session_idle_publication")()
-	testutil.WaitFor(t, "early_release", func() bool {
+	defer testutil.TrackWaitPhase(t, "session idle disposition", testutil.WaitPhaseSessionIdlePublication)()
+	testutil.WaitFor(t, "early release", func() bool {
 		_, err := os.Stat(release)
 		return err == nil
 	})

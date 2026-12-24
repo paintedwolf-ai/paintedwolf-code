@@ -35,8 +35,8 @@ func TestWaitAdvisorySamplerEmitsOncePerRegistrationIdentityAndResetsOnReregistr
 	sampler := newWaitAdvisorySampler(reg, 10*time.Second, func() time.Time { return now })
 
 	var out bytes.Buffer
-	doneFirst := reg.track("TestSame", "session_idle_publication", false)
-	doneSecond := reg.track("TestSame", "session_idle_publication", false)
+	doneFirst := reg.track("TestSame", "session idle disposition", WaitPhaseSessionIdlePublication, false)
+	doneSecond := reg.track("TestSame", "session idle disposition", WaitPhaseSessionIdlePublication, false)
 
 	// Initial sample records firstSeen without emitting.
 	if n := sampler.sample(&out); n != 0 {
@@ -61,7 +61,7 @@ func TestWaitAdvisorySamplerEmitsOncePerRegistrationIdentityAndResetsOnReregistr
 	if records[0].ID == records[1].ID {
 		t.Fatalf("duplicate registration IDs: %+v", records)
 	}
-	if records[0].Type != waitAdvisoryRecordType || records[0].Step != "session_idle_publication" {
+	if records[0].Type != waitAdvisoryRecordType || records[0].Step != string(WaitPhaseSessionIdlePublication) {
 		t.Fatalf("unexpected first record: %+v", records[0])
 	}
 
@@ -82,7 +82,7 @@ func TestWaitAdvisorySamplerEmitsOncePerRegistrationIdentityAndResetsOnReregistr
 
 	// A new wait with the exact same label is a new episode.
 	out.Reset()
-	doneThird := reg.track("TestSame", "session_idle_publication", false)
+	doneThird := reg.track("TestSame", "session idle disposition", WaitPhaseSessionIdlePublication, false)
 	defer doneThird()
 	defer doneSecond()
 	if n := sampler.sample(&out); n != 0 {
@@ -105,7 +105,7 @@ type lockProbingWriter struct {
 
 func (w *lockProbingWriter) Write(p []byte) (int, error) {
 	// If sample() held the registry lock during IO, this would deadlock.
-	w.reg.track("TestConcurrent", "lock_probe", false)()
+	w.reg.track("TestConcurrent", "lock probe", WaitPhaseUnspecified, false)()
 	return w.buf.Write(p)
 }
 
@@ -113,7 +113,7 @@ func TestWaitAdvisorySamplerDoesNoIOUnderRegistryLock(t *testing.T) {
 	reg := newWaitRegistry()
 	now := time.Unix(2000, 0)
 	sampler := newWaitAdvisorySampler(reg, 5*time.Second, func() time.Time { return now })
-	done := reg.track("TestLockFree", "session_idle_publication", false)
+	done := reg.track("TestLockFree", "session idle disposition", WaitPhaseSessionIdlePublication, false)
 	defer done()
 
 	writer := &lockProbingWriter{reg: reg}
@@ -139,7 +139,7 @@ func TestWaitTrackingStaysOutsideSynctestBubbles(t *testing.T) {
 	go func() {
 		defer close(bubbleDone)
 		synctest.Test(t, func(t *testing.T) {
-			done := reg.track(t.Name(), "synctest_wait_boundary", false)
+			done := reg.track(t.Name(), "synctest wait boundary", WaitPhaseSourceWatchRecoveryAfterSeed, false)
 			defer done()
 			close(entered)
 			<-release
@@ -154,52 +154,47 @@ func TestWaitTrackingStaysOutsideSynctestBubbles(t *testing.T) {
 		t.Fatalf("emitted = %d, want 1", n)
 	}
 	records := parseAdvisoryLines(t, out.String())
-	if len(records) != 1 || records[0].Step != "synctest_wait_boundary" {
+	if len(records) != 1 || records[0].Step != string(WaitPhaseSourceWatchRecoveryAfterSeed) {
 		t.Fatalf("unexpected records from synctest bubble wait: %+v", records)
 	}
 	close(release)
 	<-bubbleDone
 }
 
-func TestWaitAdvisoryOmitsUnsupportedDetailAndUnrecognizableSentinels(t *testing.T) {
-	// An unrecognizable plain sentinel (not matching any secret or path format) placed in
-	// dynamic step text or a dynamic subtest name must never reach advisory output.
-	const sentinel = "quokka_mango_7419"
+func TestWaitAdvisoryOmitsIdentifierShapedSecretsAndFreeFormDescriptions(t *testing.T) {
+	// A single lowercase identifier-shaped secret in a free-form wait description,
+	// a dynamic subtest name, or an unregistered WaitPhase cast must never reach advisory output.
+	const secretWord = "secretwordcanary"
 
-	line := formatWaitAdvisory(pendingWaitEntry{
-		id:   7,
-		test: "TestParent/" + sentinel,
-		step: "waiting for " + sentinel + "\n--- FAIL: TestInjected",
+	freeForm := formatWaitAdvisory(pendingWaitEntry{
+		id:    7,
+		test:  "TestParent/" + secretWord,
+		step:  secretWord,
+		phase: WaitPhaseUnspecified,
 	})
-	if strings.Count(line, "\n") != 1 {
-		t.Fatalf("advisory must be a single line: %q", line)
-	}
-	if strings.Contains(line, sentinel) {
-		t.Fatalf("unrecognizable sentinel %q leaked in %q", sentinel, line)
-	}
-	if strings.Contains(line, "TestInjected") {
-		t.Fatalf("injected failure text leaked in %q", line)
-	}
-	records := parseAdvisoryLines(t, line)
-	if len(records) != 1 {
-		t.Fatalf("records = %d, want 1", len(records))
-	}
-	if records[0].Test != "TestParent" {
-		t.Fatalf("test = %q, want static top-level TestParent", records[0].Test)
-	}
-	if records[0].Step != unspecifiedWaitStep {
-		t.Fatalf("step = %q, want %q for unsupported detail", records[0].Step, unspecifiedWaitStep)
-	}
-
-	// Overlong step identifiers are also omitted rather than truncated into partial dynamic text.
-	overlong := formatWaitAdvisory(pendingWaitEntry{
-		id:   8,
-		test: "TestValid",
-		step: "step_" + strings.Repeat("a", maxWaitStepIDBytes),
+	castUnknown := formatWaitAdvisory(pendingWaitEntry{
+		id:    8,
+		test:  "TestParent/" + secretWord,
+		step:  secretWord,
+		phase: WaitPhase(secretWord),
 	})
-	overlongRecs := parseAdvisoryLines(t, overlong)
-	if len(overlongRecs) != 1 || overlongRecs[0].Step != unspecifiedWaitStep {
-		t.Fatalf("overlong step = %+v, want %q", overlongRecs, unspecifiedWaitStep)
+	for _, line := range []string{freeForm, castUnknown} {
+		if strings.Count(line, "\n") != 1 {
+			t.Fatalf("advisory must be a single line: %q", line)
+		}
+		if strings.Contains(line, secretWord) {
+			t.Fatalf("identifier-shaped secret %q leaked in %q", secretWord, line)
+		}
+		records := parseAdvisoryLines(t, line)
+		if len(records) != 1 {
+			t.Fatalf("records = %d, want 1", len(records))
+		}
+		if records[0].Test != "TestParent" {
+			t.Fatalf("test = %q, want static top-level TestParent", records[0].Test)
+		}
+		if records[0].Step != string(WaitPhaseUnspecified) {
+			t.Fatalf("step = %q, want %q", records[0].Step, WaitPhaseUnspecified)
+		}
 	}
 }
 
@@ -219,7 +214,7 @@ func TestWaitAdvisoryDistinguishesSessionIdleAndSourceRecoveryWithBusySiblingAnd
 			case <-siblingStop:
 				return
 			default:
-				reg.track("TestBusySibling", "short_sibling_step", false)()
+				reg.track("TestBusySibling", "short sibling step", WaitPhaseUnspecified, false)()
 			}
 		}
 	}()
@@ -230,7 +225,7 @@ func TestWaitAdvisoryDistinguishesSessionIdleAndSourceRecoveryWithBusySiblingAnd
 	idleDone := make(chan struct{})
 	go func() {
 		defer close(idleDone)
-		done := reg.track("TestSessionDrain", "session_idle_publication", false)
+		done := reg.track("TestSessionDrain", "session idle disposition", WaitPhaseSessionIdlePublication, false)
 		defer done()
 		close(idleEntered)
 		<-idleRelease
@@ -244,7 +239,7 @@ func TestWaitAdvisoryDistinguishesSessionIdleAndSourceRecoveryWithBusySiblingAnd
 	recoveryDone := make(chan struct{})
 	go func() {
 		defer close(recoveryDone)
-		done := reg.track("TestSourceReopen", "source_watch_recovery_after_resync", false)
+		done := reg.track("TestSourceReopen", "source watch recovery after resync", WaitPhaseSourceWatchRecoveryAfterSeed, false)
 		defer done()
 		if ev := <-resyncCh; ev != "initial_resync" {
 			return
@@ -253,13 +248,13 @@ func TestWaitAdvisoryDistinguishesSessionIdleAndSourceRecoveryWithBusySiblingAnd
 		<-recoveryRelease
 	}()
 
-	// Phase 3: Active polling wait.
+	// Phase 3: Ordinary free-form polling wait defaults to generic unspecified_wait.
 	pollEntered := make(chan struct{})
 	pollRelease := make(chan struct{})
 	pollDone := make(chan struct{})
 	go func() {
 		defer close(pollDone)
-		done := reg.track("TestPolling", "polling_recovery_state", false)
+		done := reg.track("TestPolling", "secretwordcanary", WaitPhaseUnspecified, false)
 		defer done()
 		close(pollEntered)
 		<-pollRelease
@@ -283,19 +278,22 @@ func TestWaitAdvisoryDistinguishesSessionIdleAndSourceRecoveryWithBusySiblingAnd
 	<-recoveryDone
 	<-pollDone
 
+	if strings.Contains(out.String(), "secretwordcanary") {
+		t.Fatalf("identifier-shaped free-form wait text leaked: %q", out.String())
+	}
 	records := parseAdvisoryLines(t, out.String())
 	got := map[string]string{}
 	for _, rec := range records {
 		got[rec.Test] = rec.Step
 	}
-	if got["TestSessionDrain"] != "session_idle_publication" {
+	if got["TestSessionDrain"] != string(WaitPhaseSessionIdlePublication) {
 		t.Fatalf("missing session idle publication advisory: %+v", records)
 	}
-	if got["TestSourceReopen"] != "source_watch_recovery_after_resync" {
+	if got["TestSourceReopen"] != string(WaitPhaseSourceWatchRecoveryAfterSeed) {
 		t.Fatalf("missing source recovery advisory: %+v", records)
 	}
-	if got["TestPolling"] != "polling_recovery_state" {
-		t.Fatalf("missing polling advisory: %+v", records)
+	if got["TestPolling"] != string(WaitPhaseUnspecified) {
+		t.Fatalf("ordinary free-form wait should default to unspecified_wait: %+v", records)
 	}
 	if _, blamed := got["TestBusySibling"]; blamed {
 		t.Fatalf("busy sibling was falsely attributed: %+v", records)

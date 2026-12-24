@@ -24,9 +24,13 @@ MAX_ADVISORIES_PER_BINARY = 64
 MAX_STAGE_ADVISORIES = 32
 MAX_STATUS_ADVISORIES = 16
 
-# Strict static identifier grammars; unsupported detail is omitted rather than scrubbed.
+# Closed set of deliberate fixed producer wait phases; free-form wait text never enters advisories.
+KNOWN_PHASES = frozenset({
+    UNSPECIFIED_STEP,
+    "session_idle_publication",
+    "source_watch_recovery_after_resync",
+})
 _TEST_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,119}$")
-_STEP_ID = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
 _STAGE_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 _PACKAGE_ID = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 
@@ -46,10 +50,8 @@ def safe_test_id(value):
 
 
 def safe_step_id(value):
-    """Return a bounded static wait-step identifier, or UNSPECIFIED_STEP for unsupported detail."""
-    if not isinstance(value, str):
-        return UNSPECIFIED_STEP
-    return value if _STEP_ID.fullmatch(value) else UNSPECIFIED_STEP
+    """Return a deliberate fixed producer phase identifier, or UNSPECIFIED_STEP."""
+    return value if isinstance(value, str) and value in KNOWN_PHASES else UNSPECIFIED_STEP
 
 
 def safe_stage_id(value):

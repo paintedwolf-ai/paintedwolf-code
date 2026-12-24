@@ -62,7 +62,7 @@ func TestRecoverOrphanedTurnsClearsStuckBusy(t *testing.T) {
 
 func awaitIdleDisposition(t *testing.T, ch <-chan api.EventEnvelope) api.SessionIdleDisposition {
 	t.Helper()
-	defer testutil.TrackWait(t, "session_idle_disposition")()
+	defer testutil.TrackWaitPhase(t, "session idle disposition", testutil.WaitPhaseSessionIdlePublication)()
 	disposition, err := readIdleDisposition(t.Context(), ch)
 	if err != nil {
 		t.Fatal(err)

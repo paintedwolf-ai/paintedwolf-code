@@ -254,9 +254,10 @@ import (
 )
 
 func TestFixture(t *testing.T) {
-	t.Run("quokka_mango_7419", func(t *testing.T) {
-		defer testutil.TrackWait(t, "session_idle_publication")()
-		testutil.WaitFor(t, "dynamic detail quokka_mango_7419", func() bool {
+	t.Run("secretwordcanary", func(t *testing.T) {
+		defer testutil.TrackWaitPhase(t, "session idle disposition", testutil.WaitPhaseSessionIdlePublication)()
+		defer testutil.TrackWaitPhase(t, "source watch recovery", testutil.WaitPhaseSourceWatchRecoveryAfterSeed)()
+		testutil.WaitFor(t, "secretwordcanary", func() bool {
 			_, err := os.Stat(os.Getenv("FIXTURE_RELEASE"))
 			return err == nil
 		})
@@ -278,7 +279,9 @@ func TestFixture(t *testing.T) {
                     continue
                 for item in entry.get("advisories", []):
                     if item.get("code") == "long_lived_wait":
-                        return status, entry, item
+                        steps = {w.get("step") for w in item.get("waits", [])}
+                        if {"session_idle_publication", "source_watch_recovery_after_resync"}.issubset(steps):
+                            return status, entry, item
             return None
 
         self.await_condition(lambda: observed_advisory() is not None, run)
@@ -287,18 +290,20 @@ func TestFixture(t *testing.T) {
         # Surfaced live before the stage finishes or writes a final receipt.
         self.assertFalse((directory / "stage-001.json").exists())
         waits = advisory["waits"]
-        self.assertTrue(any(
-            w["package"] == "fixture/good" and w["stage"] == "stage-001"
-            and w["test"] == "TestFixture" and w["step"] == "session_idle_publication"
-            and w["workers"] >= 1
-            for w in waits
-        ), waits)
+        for expected_phase in ("session_idle_publication", "source_watch_recovery_after_resync"):
+            self.assertTrue(any(
+                w["package"] == "fixture/good" and w["stage"] == "stage-001"
+                and w["test"] == "TestFixture" and w["step"] == expected_phase
+                and w["workers"] >= 1
+                for w in waits
+            ), waits)
         stage_progress = entry["progress"]["stages"]["stage-001"]["wait_advisories"]
         self.assertTrue(stage_progress)
         batch_log = (directory / "batch.log").read_text(errors="replace")
         self.assertIn("wait advisory: fixture/good TestFixture: session_idle_publication", batch_log)
-        # Unrecognizable sentinel from dynamic subtest and step detail never reaches status, logs, or artifacts.
-        sentinel = "quokka_mango_7419"
+        self.assertIn("wait advisory: fixture/good TestFixture: source_watch_recovery_after_resync", batch_log)
+        # Identifier-shaped secret in dynamic subtest and free-form wait description never reaches status, logs, or artifacts.
+        sentinel = "secretwordcanary"
         self.assertNotIn(sentinel, json.dumps(status))
         self.assertNotIn(sentinel, batch_log)
         self.assertNotIn(sentinel, (directory / "progress.json").read_text(errors="replace"))
