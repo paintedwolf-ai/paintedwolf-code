@@ -3,12 +3,14 @@ package workerruntime
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/branchretention"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -42,6 +44,11 @@ func (f *engineFixture) newLaneWorker() *laneWorker {
 		Lanes: workerlane.New(f.engine.Workspace, records), Records: records, State: workerlane.NewM14State(f.engine.Queue),
 	}
 	f.engine.Queue.Branches.SetWorkerLanes(lanes)
+	session.SetRoundCheckpoints(func(jobID string) (string, bool) {
+		round, ok, err := records.RoundByJob(ctx, jobID)
+		return round.CheckpointID, err == nil && ok && round.SettledAt != ""
+	})
+	f.t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	w, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
 		Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child",
@@ -80,13 +87,17 @@ func (f *engineFixture) merges(lanes *worker.WorkerLanes) *worker.MergeService {
 	}
 }
 
-// undecidedChange reads app.txt as a landing of the round's changes would.
-func (f *engineFixture) undecidedChange(jobID string) string {
+// land applies the round's changes to the project and reports what app.txt then holds.
+func (f *engineFixture) land(lanes *worker.WorkerLanes, round *api.WorkerTask) string {
 	f.t.Helper()
-	task, lease, _, err := f.engine.Queue.Branches.EnsureWorkerBranch(f.t.Context(), jobID)
-	testutil.FailErr(f.t, "open the round's changes", err)
-	defer lease.Release()
-	return f.readBranch(task.WorkspaceRoot, "app.txt")
+	landed, err := f.merges(lanes).PromoteOverlay(f.t.Context(), round.ParentSessionID, round.ID, api.PromoteOverlayInput{})
+	testutil.FailErr(f.t, "land the round's changes", err)
+	if landed.Status != api.WorkerMergeStatusMerged {
+		f.t.Fatalf("landing = %+v", landed)
+	}
+	got, err := os.ReadFile(filepath.Join(f.project, "app.txt"))
+	testutil.FailErr(f.t, "read the project", err)
+	return string(got)
 }
 
 func (f *engineFixture) openProject() {
@@ -144,39 +155,47 @@ func TestUndecidedChangesOutliveOpeningTheProject(t *testing.T) {
 			return round, w.lanes
 		},
 	}
+	decisions := map[string]func(*engineFixture, *worker.WorkerLanes, *api.WorkerTask){
+		"landed": func(f *engineFixture, lanes *worker.WorkerLanes, round *api.WorkerTask) {
+			if got := f.land(lanes, round); got != edit {
+				f.t.Fatalf("landed %q", got)
+			}
+		},
+		"rejected": func(f *engineFixture, lanes *worker.WorkerLanes, round *api.WorkerTask) {
+			_, err := f.merges(lanes).RejectOverlay(f.t.Context(), round.ParentSessionID, round.ID, "not wanted")
+			testutil.FailErr(f.t, "reject", err)
+		},
+	}
 	for ending := range endings {
 		for name, leave := range workspaces {
-			t.Run(ending+" in "+name, func(t *testing.T) {
-				f := newEngineFixture(t)
-				f.bindWorkspace(adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter()))
-				round, lanes := leave(f, ending)
+			for decision, decide := range decisions {
+				t.Run(ending+" in "+name+", then "+decision, func(t *testing.T) {
+					f := newEngineFixture(t)
+					f.bindWorkspace(adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter()))
+					round, lanes := leave(f, ending)
 
-				f.openProject()
-				if got := f.undecidedChange(round.ID); got != edit {
-					t.Fatalf("kept %q", got)
-				}
-
-				_, err := f.merges(lanes).RejectOverlay(t.Context(), round.ParentSessionID, round.ID, "not wanted")
-				testutil.FailErr(t, "decide", err)
-				f.openProject()
-				for _, left := range []string{round.WorkspaceRoot, enginepaths.MetaDirForBranchRoot(round.WorkspaceRoot)} {
-					if _, err := os.Lstat(left); !os.IsNotExist(err) {
-						t.Fatalf("%s is left after the decision: %v", left, err)
+					f.openProject()
+					decide(f, lanes, round)
+					f.openProject()
+					for _, left := range []string{round.WorkspaceRoot, enginepaths.MetaDirForBranchRoot(round.WorkspaceRoot)} {
+						if _, err := os.Lstat(left); !os.IsNotExist(err) {
+							t.Fatalf("%s is left after the decision: %v", left, err)
+						}
 					}
-				}
-			})
+				})
+			}
 		}
 		t.Run(ending+" gives up its space and is rebuilt", func(t *testing.T) {
 			f := newEngineFixture(t)
-			round, _ := workspaces["the round's own"](f, ending)
+			round, lanes := workspaces["the round's own"](f, ending)
 			_, err := branchretention.ReclaimSealed(t.Context(), f.engine.BranchRetentionDeps())
 			testutil.FailErr(t, "reclaim", err)
 			if workspace.BranchTreePresent(round.WorkspaceRoot) {
 				t.Fatal("the workspace still takes up space")
 			}
 			f.openProject()
-			if got := f.undecidedChange(round.ID); got != edit {
-				t.Fatalf("rebuilt %q", got)
+			if got := f.land(lanes, round); got != edit {
+				t.Fatalf("landed %q", got)
 			}
 		})
 	}
