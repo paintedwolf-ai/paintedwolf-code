@@ -265,16 +265,16 @@ func TestDatabaseRoutesNeverBlameTheRequestForAFailedRead(t *testing.T) {
 
 // lateFault breaks the worker store between two steps of one transfer.
 type lateFault struct {
-	*worker.TaskReads
 	workerresults.InvestigationAssignments
-	readTask, publish func()
+	listed, publish func()
 }
 
-func (f lateFault) ReadTask(ctx context.Context, id string) (*wire.WorkerTask, bool, error) {
-	if f.readTask != nil {
-		f.readTask()
+func (f lateFault) InvestigationTasks(ctx context.Context, project, parent string) ([]wire.WorkerTask, error) {
+	tasks, err := f.InvestigationAssignments.InvestigationTasks(ctx, project, parent)
+	if f.listed != nil {
+		f.listed()
 	}
-	return f.TaskReads.ReadTask(ctx, id)
+	return tasks, err
 }
 
 func (f lateFault) TransferInvestigation(ctx context.Context, task wire.WorkerTask, result string, from, to shell.Invocation, a workspace.Assignment) (shell.Result, error) {
@@ -287,7 +287,7 @@ func (f lateFault) TransferInvestigation(ctx context.Context, task wire.WorkerTa
 // The worker queue may fail after the transfer was reviewed. The copy did not
 // happen, and its answer still says that the host failed, not the request.
 func TestInvestigationTransferKeepsALateFailure(t *testing.T) {
-	for _, step := range []string{"read task", "publish"} {
+	for _, step := range []string{"listed", "publish"} {
 		for _, canceled := range []bool{false, true} {
 			e, requests := databaseRequests(t)
 			ctx, cancel := context.WithCancel(t.Context())
@@ -298,13 +298,13 @@ func TestInvestigationTransferKeepsALateFailure(t *testing.T) {
 				}
 				moveTable(t, e, "worker_jobs")
 			}
-			late := lateFault{TaskReads: e.tasks, InvestigationAssignments: e.investigations}
+			late := lateFault{InvestigationAssignments: e.investigations}
 			if step == "publish" {
 				late.publish = strike
 			} else {
-				late.readTask = strike
+				late.listed = strike
 			}
-			e.srv.Admin.SessionAdmin.Lifecycle.Sessions.Workers.Cards.SetInvestigations(late, late)
+			e.srv.Admin.SessionAdmin.Lifecycle.Sessions.Workers.Cards.SetInvestigations(late)
 			for _, request := range requests {
 				if request.name != "copy" {
 					continue
