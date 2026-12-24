@@ -12,8 +12,10 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/programtest"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourceeffect"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
@@ -208,6 +210,49 @@ func TestAMovedFolderKeepsOriginsWithoutBeingRead(t *testing.T) {
 		"repo/code.txt": "", "repo/keep/page.txt": "",
 		"moved/code.txt": repoURL, "moved/keep/page.txt": pageURL, "moved/keep/local.txt": "", "moved/keep/new.txt": repoURL,
 	})
+}
+
+// unsettledEffects fails after each file change is made.
+type unsettledEffects struct{ sourceeffect.Journal }
+
+type unsettledEffect struct{ sourceeffect.Pending }
+
+func (j unsettledEffects) PrepareEffect(ctx context.Context, plan sourceeffect.Plan) (sourceeffect.Pending, error) {
+	pending, err := j.Journal.PrepareEffect(ctx, plan)
+	return unsettledEffect{pending}, err
+}
+
+func (p unsettledEffect) Finish(ctx context.Context, err error) error {
+	return errors.Join(p.Pending.Finish(ctx, err), errors.New("the change was not recorded"))
+}
+
+// An operation that fails after its file is in place has given it an origin.
+func TestAFileThatIsThereHasItsOriginWhenTheOperationFails(t *testing.T) {
+	for source, want := range map[string]map[string]string{
+		`cp page.txt new.txt`:       {"page.txt": pageURL, "new.txt": pageURL},
+		`mv page.txt new.txt`:       {"page.txt": "", "new.txt": pageURL},
+		`cat page.txt > new.txt`:    {"new.txt": pageURL},
+		`cat local.txt > page.txt`:  {"page.txt": ""},
+		`cat page.txt >> local.txt`: {"local.txt": pageURL},
+	} {
+		t.Run(source, func(t *testing.T) {
+			f, journal, _, _ := composedMutationEntry(t)
+			for _, name := range []string{"page.txt", "local.txt"} {
+				testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(f.Dir, name), []byte("words of "+name+"\n"), 0o600))
+			}
+			recordOrigin(t, f, "page.txt", pageURL, false)
+			configure := f.Configure
+			f.Configure = func(tc *tools.ToolContext) {
+				configure(tc)
+				tc.Source.SourceMutations = unsettledEffects{journal}
+			}
+			raw, err := f.Call(t, t.Context(), source)
+			if err == nil && settledProgramOutcome(t, f, raw).Status == 0 {
+				t.Fatal("the operation did not fail")
+			}
+			assertFileOrigins(t, f, want)
+		})
+	}
 }
 
 type stoppedPublication struct{ command.ProgramProvenance }

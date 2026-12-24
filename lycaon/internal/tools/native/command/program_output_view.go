@@ -40,9 +40,11 @@ func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.Outpu
 	published, err := o.StagedOutput.Publish(ctx)
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.appends || err != nil { // After an error the file may hold either content.
+	switch {
+	case err != nil && published == commandprogram.OutputPublished{}: // The file keeps its content.
+	case o.appends:
 		o.run.provenance.origins.add(o.path, o.urls, false)
-	} else {
+	default:
 		o.run.provenance.origins.replace(o.path, o.urls, false)
 	}
 	return published, err

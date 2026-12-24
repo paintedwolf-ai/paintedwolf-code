@@ -300,11 +300,12 @@ func TestFinishOpTrackerRouting(t *testing.T) {
 
 type publishedOutput struct {
 	commandprogram.StagedOutput
-	err error
+	revision string
+	err      error
 }
 
 func (o publishedOutput) Publish(context.Context) (commandprogram.OutputPublished, error) {
-	return commandprogram.OutputPublished{}, o.err
+	return commandprogram.OutputPublished{PublishedRevision: o.revision}, o.err
 }
 
 // A redirect gives its file the origin of all that was written into it, also
@@ -313,10 +314,11 @@ func TestARedirectReplacesOrJoinsTheOriginOfItsFile(t *testing.T) {
 	const before, first, second = "https://ext.example/before", "https://ext.example/first", "https://ext.example/second"
 	failed := errors.New("not published")
 	for name, tc := range map[string]struct {
-		appends bool
-		err     error
-		writes  [][]string
-		want    []string
+		appends  bool
+		revision string
+		err      error
+		writes   [][]string
+		want     []string
 	}{
 		"nothing":            {want: nil},
 		"local content":      {writes: [][]string{nil}},
@@ -324,12 +326,13 @@ func TestARedirectReplacesOrJoinsTheOriginOfItsFile(t *testing.T) {
 		"two origins":        {writes: [][]string{{first}, {second}}, want: []string{first, second}},
 		"append nothing":     {appends: true, want: []string{before}},
 		"append":             {appends: true, writes: [][]string{{first}, nil}, want: []string{before, first}},
-		"not published":      {err: failed, writes: [][]string{{first}}, want: []string{before, first}},
+		"not published":      {err: failed, writes: [][]string{{first}}, want: []string{before}},
+		"published, failed":  {revision: "sha", err: failed, writes: [][]string{{first}}, want: []string{first}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			run := &programRun{}
 			run.provenance.origins.replace("out.txt", []string{before}, false)
-			redirect := &trackedStagedOutput{StagedOutput: publishedOutput{err: tc.err}, run: run, path: "out.txt", appends: tc.appends}
+			redirect := &trackedStagedOutput{StagedOutput: publishedOutput{revision: tc.revision, err: tc.err}, run: run, path: "out.txt", appends: tc.appends}
 			for _, urls := range tc.writes {
 				tracker := run.beginOpTracker()
 				tracker.addNetworkRead(urls)

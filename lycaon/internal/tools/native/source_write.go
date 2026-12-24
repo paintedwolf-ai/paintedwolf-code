@@ -119,7 +119,7 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 		delivery.Commit(ctx)
 		observeCommittedWorkerWrite(ctx, tctx, target.Abs, mutation.AfterSHA256, int64(len(after)))
 	}
-	return finishAgentMutation(ctx, tctx, mutation, journal, err)
+	return committedWriteError(result, finishAgentMutation(ctx, tctx, mutation, journal, err))
 }
 
 // newFileMode is a request's creation mode; zero leaves the ordinary mode.
@@ -700,5 +700,5 @@ func publishIndividualStreams(ctx context.Context, tc tools.ToolContext, streams
 // Commit publishes and settles one attributed stream.
 func (s *agentStreamStage) Commit(ctx context.Context, tc tools.ToolContext) (fseffect.Result, error) {
 	result, err := s.publish(ctx, tc)
-	return result, finishAgentMutation(ctx, tc, s.mutation, s.journal, err)
+	return result, committedWriteError(result, finishAgentMutation(ctx, tc, s.mutation, s.journal, err))
 }
