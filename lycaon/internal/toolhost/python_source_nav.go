@@ -60,47 +60,52 @@ func recordPythonSourceNavAreaReads(ctx context.Context, tc tools.ToolContext, r
 		if ctx.Err() != nil || checked >= sourcenav.MaxInvocationParseBytes {
 			break
 		}
-		checked += recordPythonAreaRead(ctx, tc, rootByID, nav, rec)
+		size, err := recordPythonAreaRead(ctx, tc, rootByID, nav, rec)
+		if err != nil {
+			break
+		}
+		checked += size
 	}
 }
 
 // recordPythonAreaRead records the lines of one read and returns how many bytes
-// it read to check them against the revision that Python was given.
+// it read to check them against the revision that Python was given. An error means
+// that nobody could say whether the agent may read the file.
 func recordPythonAreaRead(
 	ctx context.Context,
 	tc tools.ToolContext,
 	rootByID map[string]projectroot.RootRef,
 	nav *guidance.SourceNavObservation,
 	rec pythondocuments.DocumentReadRecord,
-) int {
+) (int, error) {
 	if rec.Target.Namespace != pythonruntime.NamespaceWorkspace {
-		return 0
+		return 0, nil
 	}
 	if rec.BytesDeliveredToGuest <= 0 || len(rec.DeliveredRanges) == 0 {
-		return 0
+		return 0, nil
 	}
 	if rec.UnsavedDraft || rec.Revision.Absent || rec.Revision.UnsavedDraft {
-		return 0
+		return 0, nil
 	}
 	expectedSHA := strings.TrimSpace(rec.Revision.DiskSHA256)
 	if expectedSHA == "" {
-		return 0
+		return 0, nil
 	}
 	root, ok := rootByID[rec.Target.RootID]
 	if !ok {
-		return 0
+		return 0, nil
 	}
 	rel := strings.TrimPrefix(filepath.ToSlash(rec.Target.RelPath), "/")
 	if rel == "" || rel == "." || strings.HasPrefix(rel, "../") || strings.Contains(rel, "/../") || hasHiddenPathComponent(rel) {
-		return 0
+		return 0, nil
 	}
 	rootDir, err := tools.CallerRootDir(tc, root)
 	if err != nil || strings.TrimSpace(rootDir) == "" {
-		return 0
+		return 0, nil
 	}
 	absPath := filepath.Join(rootDir, filepath.FromSlash(rel))
-	if tc.CheckPathPolicy(ctx, absPath, false) != nil {
-		return 0
+	if allowed, err := tc.ReadAllowed(ctx, absPath); !allowed {
+		return 0, err
 	}
 
 	viewID := strings.TrimSpace(rec.Target.Branch)
@@ -115,7 +120,7 @@ func recordPythonAreaRead(
 
 	content, verified := readVerifiedWorkspaceBytes(rootDir, rel, expectedSHA)
 	if !verified {
-		return 0
+		return 0, nil
 	}
 
 	viewRoot := filepath.Clean(rootDir)
@@ -143,7 +148,7 @@ func recordPythonAreaRead(
 			AllowRead:         allowRead,
 		})
 	}
-	return len(content)
+	return len(content), nil
 }
 
 func hasHiddenPathComponent(relSlash string) bool {

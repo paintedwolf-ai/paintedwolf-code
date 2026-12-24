@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // recordSourceNavReadDelivery captures typed read and area observations
@@ -90,7 +91,7 @@ type areaReadInput struct {
 	lastLine          int
 	captured          []byte
 	allowDiskMetadata bool
-	allowRead         func(ctx context.Context, absPath string, dir bool) bool
+	allowRead         tools.NameCheck
 }
 
 // recordObservedRead records the lines a call delivered from one revision. The
@@ -182,7 +183,7 @@ type ObservedAreaReadInput struct {
 	FirstLine, LastLine                         int
 	Captured                                    []byte
 	AllowDiskMetadata                           bool
-	AllowRead                                   func(ctx context.Context, absPath string, dir bool) bool
+	AllowRead                                   tools.NameCheck
 }
 
 // RecordObservedAreaRead records such a read, for instance one by a Python
