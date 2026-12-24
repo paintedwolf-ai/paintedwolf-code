@@ -79,7 +79,7 @@ func TestRecordsRefuseToWriteWithNoOutbox(t *testing.T) {
 	if _, err := records.Commit(t.Context(), recordFor(f, "art-unwired", []byte("bytes"))); !errors.Is(err, eventoutbox.ErrNotWired) {
 		t.Fatalf("Commit error = %v want ErrNotWired", err)
 	}
-	if _, err := records.SoftDelete(t.Context(), f.project, "art-unwired", "human_delete"); !errors.Is(err, eventoutbox.ErrNotWired) {
+	if _, _, err := records.SoftDelete(t.Context(), f.project, "art-unwired", "human_delete"); !errors.Is(err, eventoutbox.ErrNotWired) {
 		t.Fatalf("SoftDelete error = %v want ErrNotWired", err)
 	}
 }
