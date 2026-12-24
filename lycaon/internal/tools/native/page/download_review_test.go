@@ -126,6 +126,7 @@ func TestSavedDownloadsAreReviewedAtTheirFinalPath(t *testing.T) {
 		{name: "ordinary file when captures ask", files: []string{"report.txt"}, rules: askForCapture, asks: [][]string{{"."}}},
 		{name: "outside folder when captures ask", files: []string{"report.txt"}, outside: true, rules: askForCapture, asks: [][]string{{"."}}},
 		{name: "path rule for the file when captures ask", files: []string{"report.txt"}, rules: askForCapture + rule("path", "report.txt", "ask"), asks: [][]string{{"."}, {"report.txt"}}},
+		{name: "path rule for the folder and the file", files: []string{"report.txt"}, rules: rule("path", "**", "ask"), asks: [][]string{{"."}, {"report.txt"}}},
 		{name: "agent instructions when captures ask", files: []string{"AGENTS.md"}, rules: askForCapture, asks: [][]string{{"."}, {"AGENTS.md"}}},
 		{
 			name: "folder rule refuses one kind", files: []string{"run.sh", "report.txt"}, rules: rule("path", "saved/*.sh", "deny"),
