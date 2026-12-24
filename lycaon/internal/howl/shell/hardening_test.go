@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/hardening/hardeningtest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -161,7 +162,7 @@ func TestF1F2RegisteredRoutesHardeningAndIsolation(t *testing.T) {
 	}
 }
 
-func readerConnection(ctx context.Context, route hardening.RouteID, path string, broker Broker, budget Budget, good, want string) (*hardeningtest.LiveConnection, error) {
+func readerConnection(ctx context.Context, route hardening.RouteID, path string, broker Broker, budget relation.Budget, good, want string) (*hardeningtest.LiveConnection, error) {
 	r, err := OpenReader(ctx, Invocation{Args: []string{path}, Broker: broker, Budget: budget, OperationID: "hardening-" + string(route)})
 	if err != nil {
 		return nil, err

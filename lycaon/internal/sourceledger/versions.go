@@ -361,5 +361,6 @@ type historyRetentionPort interface {
 
 type historyComparisonsPort interface {
 	comparisonSide(ctx context.Context, projectID, versionID string) (ComparisonSide, error)
+	versionTextState(ctx context.Context, versionID string) (*TextState, error)
 	savedTextAttribution(ctx context.Context, projectID, versionID string, fallback AttributionResult) (AttributionResult, error)
 }
