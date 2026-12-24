@@ -100,6 +100,106 @@ describe("scoped settings projections", () => {
   });
 });
 
+/** One value of every setting, told apart by `mark`. */
+function everySetting(mark: string) {
+  const policy: ModelPolicy = {
+    coordinator: { provider_id: "local", model: mark },
+    lite: { provider_id: "local", model: mark },
+    agent_pool: { selection: "first", models: [] },
+  };
+  return {
+    providers: [{ id: mark }],
+    modelRuleWarnings: [{ key: mark, code: "invalid", message: mark }],
+    providerKinds: [{ kind: mark, label: mark }],
+    modelPolicy: policy,
+    effectiveModelPolicy: policy,
+    approvals: { scope: "global", rules: [], managed_rules: [], merged_from: [mark], approval_posture: "light", ai_rationale_enabled: true, never_ask: false },
+    limits: limitsFixture({ merged_from: [mark] }),
+    effectiveLimits: { projectId: mark, limits: limitsFixture({ merged_from: [mark] }) },
+    review: { scope: "global", review_paths: [], merged_from: [mark] },
+    pricing: { cost_tracking_enabled: true, sources: [], available_sources: [], cost_tracking_since_at: mark },
+    error: undefined,
+  } as unknown as Required<SettingsState>;
+}
+
+function settingsStores() {
+  const device = createSettingsStore();
+  return { device, a: createProjectSettingsStore("project-a", device), b: createProjectSettingsStore("project-b", device) };
+}
+
+describe("a loaded setting", () => {
+  const settings = (Object.keys(everySetting("")) as (keyof SettingsState)[]).filter((key) => key !== "error");
+
+  it.each(settings)("shows in the store that loaded it, and elsewhere only when the device holds it: %s", async (key) => {
+    const { device, a, b } = settingsStores();
+    const before = b.state[key];
+    const value = everySetting("loaded")[key];
+    await a.load({}, "panel", async () => ({ [key]: value }));
+    expect(a.state[key]).toBe(value);
+    expect(b.state[key]).toBe(device.state[key]);
+    expect([before, value]).toContain(b.state[key]);
+  });
+
+  it.each(["providers", "approvals", "edit-review", "budgets", "pricing"] as const)("shows everything a project page reads for %s", async (panel) => {
+    const { a } = settingsStores();
+    const host = everySetting("host");
+    await loadSettingsPanel(a, stubClient({
+      listProviders: vi.fn(async () => ({ providers: host.providers })),
+      listModelRuleWarnings: vi.fn(async () => host.modelRuleWarnings),
+      getModelPolicySettings: vi.fn(async () => host.modelPolicy),
+      getApprovalsSettings: vi.fn(async () => host.approvals),
+      getReviewSettings: vi.fn(async () => host.review),
+      getLimitsSettings: vi.fn(async () => host.limits),
+      getPricingSettings: vi.fn(async () => host.pricing),
+    }), panel);
+    const shown = {
+      providers: [a.state.providers, a.state.modelRuleWarnings, a.state.modelPolicy, a.state.effectiveModelPolicy],
+      approvals: [a.state.approvals],
+      "edit-review": [a.state.review],
+      budgets: [a.state.limits],
+      pricing: [a.state.pricing],
+    }[panel];
+    const expected = {
+      providers: [host.providers, host.modelRuleWarnings, host.modelPolicy, host.effectiveModelPolicy],
+      approvals: [host.approvals],
+      "edit-review": [host.review],
+      budgets: [host.limits],
+      pricing: [host.pricing],
+    }[panel];
+    expect(shown).toEqual(expected);
+  });
+
+  const stores = ["device", "a", "b"] as const;
+  const pairs = stores.flatMap((reader) => stores.map((changer) => ({ reader, changer })));
+
+  it.each(pairs)("never replaces a device setting changed while it was read: read by $reader, changed by $changer", async ({ reader, changer }) => {
+    const all = settingsStores();
+    let host = everySetting("before").limits;
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    const loading = all[reader].load({}, "budgets", async () => {
+      const limits = host;
+      await held;
+      return { limits };
+    });
+    await Promise.resolve();
+    host = everySetting("after").limits;
+    all[changer].actions.setLimits(host);
+    answer();
+    await loading;
+    for (const store of stores) expect(all[store].state.limits).toEqual(host);
+  });
+
+  it.each(pairs)("is not replaced by an older answer that another store remembers: read by $reader, then by $changer", async ({ reader, changer }) => {
+    const all = settingsStores();
+    const client = {};
+    await all[reader].load(client, "one panel", async () => ({ limits: everySetting("older").limits }));
+    await all[changer].load(client, "another panel", async () => ({ limits: everySetting("newer").limits }));
+    await all[reader].load(client, "one panel", async () => ({ limits: everySetting("newer").limits }));
+    for (const store of stores) expect(all[store].state.limits).toEqual(everySetting("newer").limits);
+  });
+});
+
 describe("settings invalidation", () => {
   it("debounces providers and model_policy refetch", async () => {
     vi.useFakeTimers();
