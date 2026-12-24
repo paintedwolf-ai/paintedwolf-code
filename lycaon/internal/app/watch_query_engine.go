@@ -15,7 +15,9 @@ import (
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -27,7 +29,7 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 	if b.storage.Database == nil {
 		return nil, nil
 	}
-	catalog := queryengine.NewRecordRelationsCatalog(queryengine.CatalogAdapterOptions{})
+	catalog := newWatchCatalog()
 	// Fail closed: missing secret-screening authority must NEVER permit unscreened retention.
 	screenFn := func(ctx context.Context, text string) (string, error) {
 		if b.security == nil || b.security.Matcher == nil {
@@ -47,8 +49,10 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 	arbiter := queryengine.NewSQLDeliveryArbiter(b.storage.Database, retained, func(env queryengine.DeliveryEnvelope) { ask(env.RecipientSessionID) })
 	arbiter.OnRelease(ask)
 
+	clock := watch.RealClock{}
 	evaluator := newAppWatchQueryEvaluator(appWatchEvaluatorConfig{
 		hostDB:      b.storage.Database,
+		clock:       clock,
 		catalog:     catalog,
 		open:        b.openWatchSource,
 		liveResolve: b.resolveLiveWatchRoute,
@@ -57,7 +61,7 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 	pump := &watchQueryPump{store: store, evaluator: evaluator, arbiter: arbiter, wake: make(chan struct{}, 1)}
 	engine := queryengine.NewEngine(queryengine.Config{
 		OnScheduled:       pump.signal,
-		Clock:             watch.RealClock{},
+		Clock:             clock,
 		Catalog:           catalog,
 		Evaluator:         evaluator,
 		KeyProvider:       &watchKeys{directory: b.storage.Directory},
@@ -107,6 +111,32 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 	b.watchQueries = pump
 
 	return engine, nil
+}
+
+// newWatchCatalog presents the record relations as watch sources.
+func newWatchCatalog() *queryengine.RecordRelationsCatalog {
+	return queryengine.NewRecordRelationsCatalog(queryengine.CatalogAdapterOptions{
+		Kinds: map[recordrelations.Name][]sqlshape.KindSpec{recordrelations.Events: eventKinds()},
+	})
+}
+
+// eventKinds lists the kinds of the event ledger with the columns that each
+// leaves empty.
+func eventKinds() []sqlshape.KindSpec {
+	var out []sqlshape.KindSpec
+	for kind, event := range questionledgers.EventKindSpecs() {
+		spec := sqlshape.KindSpec{Kind: kind}
+		for column, filled := range map[string]bool{
+			"task_id": event.HasTaskID, "requirement_id": event.HasRequirementID, "task_outcome": event.HasTaskOutcome,
+			"requirement_state": event.HasRequirementState, "reason": event.HasReason,
+		} {
+			if !filled {
+				spec.InapplicableColumns = append(spec.InapplicableColumns, column)
+			}
+		}
+		out = append(out, spec)
+	}
+	return out
 }
 
 // observedStoresForEvent lists the observed stores an event advances.

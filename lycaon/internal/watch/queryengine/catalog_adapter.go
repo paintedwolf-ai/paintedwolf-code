@@ -14,24 +14,18 @@ type CatalogAdapterOptions struct {
 	// Relations overrides recordrelations.All() when non-nil (useful for tests
 	// or custom catalog snapshots).
 	Relations []recordrelations.Relation
-	// KnownIDResolver resolves an id = ? bound parameter on a question relation
-	// to its kind (returns "", false if the ID does not exist -> target_unbound).
-	KnownIDResolver func(relation string, id sqlshape.ParamValue) (kind string, exists bool)
+	// Kinds adds the kinds of a relation whose vocabulary another module owns.
+	Kinds map[recordrelations.Name][]sqlshape.KindSpec
 	// TargetChecker validates a bound target for relations requiring named targets.
 	TargetChecker func(relation string, target sqlshape.ParamValue) sqlshape.TargetCheckResult
-	// CalendarDueChecker validates whether a calendar query has a due instant
-	// within the watch horizon.
-	CalendarDueChecker func(predicates []sqlshape.CalendarPredicate, horizonDays int) bool
 }
 
 // RecordRelationsCatalog adapts recordrelations into sqlshape.CatalogView
 // without duplicating SD22's relation readers.
 type RecordRelationsCatalog struct {
-	byName             map[string]sqlshape.RelationSpec
-	deliveryEffects    []sqlshape.DeliveryEffect
-	knownIDResolver    func(relation string, id sqlshape.ParamValue) (string, bool)
-	targetChecker      func(relation string, target sqlshape.ParamValue) sqlshape.TargetCheckResult
-	calendarDueChecker func(predicates []sqlshape.CalendarPredicate, horizonDays int) bool
+	byName          map[string]sqlshape.RelationSpec
+	deliveryEffects []sqlshape.DeliveryEffect
+	targetChecker   func(relation string, target sqlshape.ParamValue) sqlshape.TargetCheckResult
 }
 
 // HostStoreDatabase identifies the host's own store in revision inputs. Every
@@ -52,30 +46,27 @@ func NewRecordRelationsCatalog(opts CatalogAdapterOptions) *RecordRelationsCatal
 	var effects []sqlshape.DeliveryEffect
 	for _, r := range rels {
 		spec := relationToSpec(r)
+		for _, kind := range opts.Kinds[r.Name] {
+			if spec.Kinds == nil {
+				spec.QuestionRelation, spec.Kinds = true, map[string]sqlshape.KindSpec{}
+			}
+			spec.Kinds[kind.Kind] = kind
+		}
 		byName[strings.ToLower(string(r.Name))] = spec
 		if spec.NonWatchableReason == sqlshape.NonWatchableFeedsDelivery {
 			effects = append(effects, sqlshape.DeliveryEffect{Relation: string(r.Name)})
 		}
 	}
 	return &RecordRelationsCatalog{
-		byName:             byName,
-		deliveryEffects:    effects,
-		knownIDResolver:    opts.KnownIDResolver,
-		targetChecker:      opts.TargetChecker,
-		calendarDueChecker: opts.CalendarDueChecker,
+		byName:          byName,
+		deliveryEffects: effects,
+		targetChecker:   opts.TargetChecker,
 	}
 }
 
 func (c *RecordRelationsCatalog) LookupRelation(_, name string) (sqlshape.RelationSpec, bool) {
 	spec, ok := c.byName[strings.ToLower(name)]
 	return spec, ok
-}
-
-func (c *RecordRelationsCatalog) ResolveIDKind(relation string, id sqlshape.ParamValue) (string, bool) {
-	if c.knownIDResolver == nil {
-		return "", false
-	}
-	return c.knownIDResolver(relation, id)
 }
 
 func (c *RecordRelationsCatalog) CheckTarget(relation string, target sqlshape.ParamValue) sqlshape.TargetCheckResult {
@@ -88,13 +79,6 @@ func (c *RecordRelationsCatalog) CheckTarget(relation string, target sqlshape.Pa
 // DeliveryEffects returns what every delivery writes, whatever its destination.
 func (c *RecordRelationsCatalog) DeliveryEffects(string) []sqlshape.DeliveryEffect {
 	return c.deliveryEffects
-}
-
-func (c *RecordRelationsCatalog) HasCalendarDueInstant(predicates []sqlshape.CalendarPredicate, horizonDays int) bool {
-	if c.calendarDueChecker == nil {
-		return true
-	}
-	return c.calendarDueChecker(predicates, horizonDays)
 }
 
 func relationToSpec(r recordrelations.Relation) sqlshape.RelationSpec {
@@ -124,9 +108,10 @@ func relationToSpec(r recordrelations.Relation) sqlshape.RelationSpec {
 	spec.RevisionScope = sqlshape.RevisionScope(w.RevisionScope)
 	spec.OccurrenceKey = w.OccurrenceKey
 	spec.EpochColumn = w.Epoch
-	spec.SupportsSinceOpen = w.SinceOpen != nil
+	if open := w.SinceOpen; open != nil {
+		spec.SinceOpen = &sqlshape.SinceOpenSpec{EventKind: open.EventValue, StateKey: open.StateKey, StateRelation: string(open.StateRelation), OpenState: open.OpenState}
+	}
 	spec.CoalesceNewest = w.Coalesce == "newest"
-	spec.SubscriptionScoped = w.SubscriptionScoped
 	spec.SnapshotScoped = slices.Clone(w.SnapshotScoped)
 
 	for _, inp := range w.RevisionInputs {
@@ -135,11 +120,7 @@ func relationToSpec(r recordrelations.Relation) sqlshape.RelationSpec {
 			spec.Generated = true
 		}
 		if inp.Contract == recordrelations.WatchContractClock && inp.ClockColumn != "" {
-			spec.ClockColumns = append(spec.ClockColumns, sqlshape.ClockColumnSpec{
-				Column:              inp.ClockColumn,
-				Clock:               sqlshape.ClockKind(inp.ClockKind),
-				StoredInstantColumn: inp.StoredInstant,
-			})
+			spec.ClockColumns = append(spec.ClockColumns, sqlshape.ClockColumnSpec{Column: inp.ClockColumn})
 		}
 	}
 	for _, k := range w.Keys {
@@ -159,7 +140,6 @@ func relationToSpec(r recordrelations.Relation) sqlshape.RelationSpec {
 			}
 			spec.Kinds[ke.Kind] = sqlshape.KindSpec{
 				Kind:                ke.Kind,
-				Roles:               slices.Clone(ke.Roles),
 				RevisionInputs:      inputs,
 				InapplicableColumns: slices.Clone(ke.InapplicableColumns),
 			}

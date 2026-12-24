@@ -1,6 +1,9 @@
 package sqlshape
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // checkWhereClockUsage validates clock column comparisons (including OR branches)
 // and records every admitted ClockComparison for due-time calculation.
@@ -37,12 +40,10 @@ func checkWhereClockUsage(req AnalyzeRequest, where Expr, aliases map[string]str
 				return
 			}
 			out.ClockComparisons = append(out.ClockComparisons, ClockComparison{
-				Relation:            rel,
-				Column:              cspec.Column,
-				Op:                  op,
-				Value:               val,
-				Clock:               cspec.Clock,
-				StoredInstantColumn: cspec.StoredInstantColumn,
+				Relation: rel,
+				Column:   cspec.Column,
+				Op:       op,
+				Value:    val,
 			})
 			return
 		}
@@ -118,68 +119,41 @@ func checkTemporalFunc(fn FuncCallExpr, rc *refusalCollector) {
 	}
 }
 
-func checkBranchCalendar(req AnalyzeRequest, br *SelectBranch, specs map[string]RelationSpec, catalog CatalogView, out *Analysis, rc *refusalCollector) {
+// maxGeneratedTimes is how many times of day one calendar statement may name.
+const maxGeneratedTimes = 8
+
+// checkBranchCalendar admits an occurrence statement that names its times of
+// day and at most one zone. SQLite applies every other condition to the
+// generated rows.
+func checkBranchCalendar(req AnalyzeRequest, br *SelectBranch, aliases map[string]string, specs map[string]RelationSpec, out *Analysis, rc *refusalCollector) {
 	for _, tr := range branchTables(br) {
-		rel := strings.ToLower(tr.Name)
-		spec, ok := specs[rel]
-		if !ok || !spec.Generated {
+		rel := qualifiedReadKey(tr.Schema, tr.Name)
+		if !specs[rel].Generated {
 			continue
 		}
-		conjuncts := topLevelConjuncts(br.Where)
-		hasTimeEq := false
-		zoneValues := map[string]bool{}
-		var preds []CalendarPredicate
-		for _, c := range conjuncts {
-			bin, ok := c.(BinaryExpr)
-			if !ok {
-				continue
-			}
-			col, isCol := bin.Left.(ColumnRef)
-			other := bin.Right
-			op := bin.Op
-			if !isCol {
-				if rc2, ok2 := bin.Right.(ColumnRef); ok2 {
-					col = rc2
-					other = bin.Left
-					op = flipComparisonOp(op)
-					isCol = true
-				}
-			}
-			if !isCol {
-				continue
-			}
-			colName := strings.ToLower(col.Column)
-			val, valOK := resolveLiteralOrParam(other, req.Params)
-			if !valOK {
-				rc.add(Refusal{Reason: RefusalTimeShape, Relation: rel, Column: colName})
-				continue
-			}
-			if colName == "time" {
-				if op != "=" {
-					rc.add(Refusal{Reason: RefusalTimeShape, Relation: rel, Column: "time"})
-					continue
-				}
-				hasTimeEq = true
-			}
-			if colName == "zone" && op == "=" && val.Type == ParamText {
-				zoneValues[val.Text] = true
-			}
-			preds = append(preds, CalendarPredicate{Column: colName, Op: op, Value: val})
+		out.Generated = rel
+		if req.Mode != ModeOccurrence {
+			rc.add(Refusal{Reason: RefusalTimeShape, Relation: rel})
 		}
-		if !hasTimeEq {
+		times, zones := map[string]bool{}, map[string]bool{}
+		for _, c := range topLevelConjuncts(br.Where) {
+			for column, named := range map[string]map[string]bool{"time": times, "zone": zones} {
+				_, values, _ := matchColumnEqOrIn(c, tr.EffectiveName(), rel, column, aliases, specs, req.Params)
+				for _, value := range values {
+					named[value.Text] = true
+				}
+			}
+		}
+		if len(times) == 0 || len(times) > maxGeneratedTimes {
 			rc.add(Refusal{Reason: RefusalTimeShape, Relation: rel, Column: "time"})
 		}
-		if len(zoneValues) > 1 {
+		if len(zones) > 1 {
 			rc.add(Refusal{Reason: RefusalTimeShape, Relation: rel, Column: "zone"})
 		}
-		out.CalendarPredicates = append(out.CalendarPredicates, preds...)
-		if catalog != nil && hasTimeEq && len(zoneValues) <= 1 {
-			horizon := req.HorizonDays
-			if horizon <= 0 {
-				horizon = 400
-			}
-			if !catalog.HasCalendarDueInstant(preds, horizon) {
-				rc.add(Refusal{Reason: RefusalNeverDue, Relation: rel, HorizonDays: horizon})
+		for zone := range zones {
+			out.GeneratedZone = zone
+			if _, err := time.LoadLocation(zone); err != nil || zone == "" {
+				rc.add(Refusal{Reason: RefusalTimeShape, Relation: rel, Column: "zone"})
 			}
 		}
 	}

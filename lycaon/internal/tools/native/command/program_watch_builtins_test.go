@@ -62,10 +62,6 @@ func (s *stubWatchEval) ValidateBasis(_ context.Context, _ queryengine.RouteCont
 	return true, nil
 }
 
-func (s *stubWatchEval) CheckKnownKeys(_ context.Context, _ queryengine.RouteContext, _ sqlshape.AnalyzeRequest, _ *sqlshape.Analysis) (map[string]bool, error) {
-	return nil, nil
-}
-
 type stubWatchKey struct{}
 
 func (stubWatchKey) HostWatchKey(context.Context) ([]byte, error) {

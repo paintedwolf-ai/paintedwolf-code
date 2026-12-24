@@ -1,0 +1,248 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/questionledgers"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sqlshape"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/watch/queryengine"
+)
+
+// watchEngineFixture runs watches over the product's question and time readers
+// with a clock the test moves.
+type watchEngineFixture struct {
+	*watchReadFixture
+	engine *queryengine.Engine
+	fired  []queryengine.DeliveryEnvelope
+}
+
+func newWatchEngineFixture(t *testing.T) *watchEngineFixture {
+	t.Helper()
+	f := &watchEngineFixture{watchReadFixture: newWatchReadFixture(t, noReaders, recordrelations.Kinds()...)}
+	kinds := map[recordrelations.Kind]bool{}
+	for _, kind := range recordrelations.Kinds() {
+		kinds[kind] = true
+	}
+	newQuestionReadersBinder(f.store)(recordrelations.Reach{
+		Kinds: kinds, Topology: recordrelations.Topology{SessionID: f.route.SessionID, RootSessionID: f.route.SessionID},
+	}, f.tools.Host.RecordReaders)
+	f.engine = queryengine.NewEngine(queryengine.Config{
+		Clock: f.clock, Catalog: f.catalog, Evaluator: f.evaluator, KeyProvider: newAppWatchKeyProvider("token"),
+		OnDelivery: func(env queryengine.DeliveryEnvelope) error { f.fired = append(f.fired, env); return nil },
+	})
+	return f
+}
+
+func (f *watchEngineFixture) register(t *testing.T, in queryengine.RegisterInput) (queryengine.RegisterResult, *sqlshape.Refusal) {
+	t.Helper()
+	in.Route, in.Request.Database, in.Repeat = f.route, "$db/records.db", true
+	in.Handle = "watch#" + in.WatchID
+	result, refusal, err := f.engine.Register(t.Context(), in)
+	testutil.FailErr(t, "register "+in.Request.SQL, err)
+	return result, refusal
+}
+
+// stepTo moves the clock and runs everything that is due by then.
+func (f *watchEngineFixture) stepTo(ctx context.Context, at time.Time) {
+	f.clock.now = at
+	for range 10 {
+		next, ok := f.engine.NextStep()
+		if !ok || next.After(at) {
+			return
+		}
+		f.engine.StepDueDeadlines(ctx)
+		f.engine.StepScheduler(ctx)
+	}
+}
+
+func (f *watchEngineFixture) dueAt(t *testing.T, watchID string) time.Time {
+	t.Helper()
+	sub, ok := f.engine.Subscription(watchID)
+	if !ok || sub.DueAt == nil {
+		t.Fatalf("%s has no due time: %+v", watchID, sub)
+	}
+	return *sub.DueAt
+}
+
+// A repeating calendar watch fires once at each instant its statement names,
+// not before, across a change of the zone's offset. After downtime it reports
+// the newest and says how many it missed.
+func TestCalendarWatchFiresAtEachInstantItNames(t *testing.T) {
+	const zone = "America/New_York"
+	loc, err := time.LoadLocation(zone)
+	testutil.FailErr(t, "zone", err)
+	f := newWatchEngineFixture(t)
+	start := f.clock.now
+	var want []time.Time
+	for day := range 12 {
+		date := start.In(loc).AddDate(0, 0, day)
+		for _, hour := range []int{2, 17} {
+			if due := watch.ResolveLocalWallMinute(loc, date.Year(), date.Month(), date.Day(), hour, 30); due.After(start) {
+				want = append(want, due)
+			}
+		}
+	}
+	_, refusal := f.register(t, queryengine.RegisterInput{WatchID: "calendar", Request: sqlshape.AnalyzeRequest{
+		Mode: sqlshape.ModeOccurrence, SQL: "SELECT date, time, at FROM calendar WHERE time IN ('17:30', '02:30') AND zone = ?", Params: []sqlshape.ParamValue{sqlshape.TextParam(zone)},
+	}})
+	if refusal != nil || len(f.fired) != 0 {
+		t.Fatalf("registration: refusal %v, deliveries %+v", refusal, f.fired)
+	}
+	const steady = 12
+	for i, due := range want[:steady] {
+		if at := f.dueAt(t, "calendar"); !at.Equal(due) {
+			t.Fatalf("instant %d is due %v, want %v", i, at, due)
+		}
+		f.stepTo(t.Context(), due.Add(-time.Millisecond))
+		early := len(f.fired)
+		f.stepTo(t.Context(), due)
+		if early != i || len(f.fired) != i+1 {
+			t.Fatalf("instant %v: %d deliveries before it, %d at it, want %d and %d", due, early, len(f.fired), i, i+1)
+		}
+		if row := f.fired[i].Rows[0]; row.DueInstant == nil || !row.DueInstant.Equal(due) || f.fired[i].Missed != nil {
+			t.Fatalf("delivery %d = %+v, want the row due %v", i, f.fired[i], due)
+		}
+	}
+	missed := want[steady : steady+5]
+	f.stepTo(t.Context(), missed[4].Add(time.Hour))
+	last := f.fired[len(f.fired)-1]
+	if len(f.fired) != steady+1 || !last.Rows[0].DueInstant.Equal(missed[4]) || last.Missed == nil || last.Missed.Count != 4 || !last.Missed.First.Equal(missed[0]) {
+		t.Fatalf("after downtime: %d deliveries, last %+v", len(f.fired), last)
+	}
+}
+
+// A calendar watch that no future minute can satisfy, or none before it
+// expires, is refused when it is created.
+func TestCalendarWatchThatIsNeverDueIsRefused(t *testing.T) {
+	f := newWatchEngineFixture(t)
+	for name, tc := range map[string]struct {
+		where   string
+		expires time.Duration
+		refused bool
+	}{
+		"once a year":           {where: "time = '09:00' AND date = '2026-12-24'"},
+		"no such date":          {where: "time = '09:00' AND date = '2026-02-30'", refused: true},
+		"past date":             {where: "time = '09:00' AND date = '2026-03-05'", refused: true},
+		"no such time":          {where: "time = '9 o''clock'", refused: true},
+		"expires before it":     {where: "time = '09:00' AND zone = 'UTC'", expires: 2 * time.Hour, refused: true},
+		"expires after its day": {where: "time = '09:00' AND zone = 'UTC'", expires: 24 * time.Hour},
+	} {
+		in := queryengine.RegisterInput{WatchID: name, Request: sqlshape.AnalyzeRequest{Mode: sqlshape.ModeOccurrence, SQL: "SELECT date FROM calendar WHERE " + tc.where}}
+		if tc.expires > 0 {
+			in.ExpiresAt = f.clock.now.Add(tc.expires)
+		}
+		_, refusal := f.register(t, in)
+		if (refusal != nil) != tc.refused || refusal != nil && refusal.Reason != sqlshape.RefusalNeverDue {
+			t.Errorf("%s: refusal %v, want never_due %v", name, refusal, tc.refused)
+		}
+	}
+}
+
+// Elapsed time counts from registration and again from each fire.
+func TestElapsedWatchFiresAfterEachInterval(t *testing.T) {
+	f := newWatchEngineFixture(t)
+	start := f.clock.now
+	_, refusal := f.register(t, queryengine.RegisterInput{WatchID: "elapsed", Request: sqlshape.AnalyzeRequest{SQL: "SELECT ms FROM elapsed WHERE ms >= 90000"}})
+	if refusal != nil {
+		t.Fatalf("refused: %v", refusal)
+	}
+	for i := 1; i <= 4; i++ {
+		due := start.Add(time.Duration(i) * 90 * time.Second)
+		f.stepTo(t.Context(), due.Add(-time.Millisecond))
+		early := len(f.fired)
+		f.stepTo(t.Context(), due)
+		if early != i-1 || len(f.fired) != i {
+			t.Fatalf("interval %d: %d deliveries before its end, %d at its end", i, early, len(f.fired))
+		}
+	}
+}
+
+// A task's running time wakes a watch without any change in the store.
+func TestRunningTimeWakesAWatchOfOneTask(t *testing.T) {
+	f := newWatchEngineFixture(t)
+	job := f.seedWorker(t)
+	_, err := f.store.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'running', started_at = ?1 WHERE id = ?2`, f.clock.now.Add(-10*time.Second).Format(time.RFC3339Nano), job)
+	testutil.FailErr(t, "start worker", err)
+	result, refusal := f.register(t, queryengine.RegisterInput{WatchID: "slow", Request: sqlshape.AnalyzeRequest{
+		SQL: "SELECT id FROM tasks WHERE id = ? AND running_ms > 60000", Params: []sqlshape.ParamValue{sqlshape.TextParam(job)},
+	}})
+	if refusal != nil || !slices.Equal(result.Analysis.FixedKinds["tasks"], []string{"worker"}) {
+		t.Fatalf("refusal %v, analysis %+v", refusal, result.Analysis)
+	}
+	due := f.clock.now.Add(50*time.Second + time.Millisecond)
+	if at := f.dueAt(t, "slow"); !at.Equal(due) {
+		t.Fatalf("due %v, want %v", at, due)
+	}
+	f.stepTo(t.Context(), due)
+	if len(f.fired) != 1 || len(f.fired[0].Rows) != 1 {
+		t.Fatalf("deliveries %+v", f.fired)
+	}
+	if _, refusal := f.register(t, queryengine.RegisterInput{WatchID: "none", Request: sqlshape.AnalyzeRequest{SQL: "SELECT id FROM tasks WHERE id = 'absent'"}}); refusal == nil || refusal.Reason != sqlshape.RefusalTargetUnbound {
+		t.Fatalf("watch of an absent task: %v", refusal)
+	}
+}
+
+// A watch from the open occurrences delivers those still open and none that
+// were settled, whatever else its statement asks.
+func TestWatchFromOpenOccurrencesSkipsSettledOnes(t *testing.T) {
+	f := newWatchEngineFixture(t)
+	job := f.seedWorker(t)
+	open := []string{"d-1", "d-4"}
+	questions(t, f.store, func(tx *sql.Tx) error {
+		for i := range 5 {
+			if _, err := questionledgers.RecordDecisionOpenedTx(t.Context(), tx, questionledgers.DecisionOpenInput{
+				DecisionID: fmt.Sprintf("d-%d", i), ParentSessionID: f.route.SessionID, ChildSessionID: "child", JobID: job, Question: "which?", Round: 1, CreatedAt: f.clock.now,
+			}); err != nil {
+				return err
+			}
+		}
+		for settled, transition := range map[string]questionledgers.DecisionTransition{"d-0": questionledgers.DecisionAnswered, "d-2": questionledgers.DecisionCleared, "d-3": questionledgers.DecisionAnswered} {
+			if err := questionledgers.RecordDecisionTransitionTx(t.Context(), tx, settled, transition, `{}`, f.clock.now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	for where, want := range map[string][]string{
+		"kind = 'decision_opened'":                            open,
+		"kind = 'decision_opened' AND requirement_id = 'd-4'": {"d-4"},
+		"kind = 'decision_opened' AND requirement_id = 'd-0'": nil,
+	} {
+		f.fired = nil
+		_, refusal := f.register(t, queryengine.RegisterInput{WatchID: where, Request: sqlshape.AnalyzeRequest{
+			Mode: sqlshape.ModeOccurrence, Since: sqlshape.SinceOpen, SQL: "SELECT requirement_id, seq, epoch FROM events WHERE " + where,
+		}})
+		if refusal != nil {
+			t.Fatalf("%s refused: %v", where, refusal)
+		}
+		var got []string
+		for _, env := range f.fired {
+			for _, row := range env.Rows {
+				got = append(got, row.Values[0].Text)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: delivered %v, want %v", where, got, want)
+		}
+	}
+}
+
+// seedWorker gives the session one worker job.
+func (f *watchReadFixture) seedWorker(t *testing.T) string {
+	t.Helper()
+	testdbseed.InsertChildSession(t, f.store, "child", f.route.SessionID)
+	testdbseed.InsertWorkerJob(t, f.store, "job", "child")
+	_, err := f.store.ExecContext(t.Context(), `UPDATE worker_jobs SET project_id = ?1, parent_session_id = ?2 WHERE id = 'job'`, f.route.ProjectID, f.route.SessionID)
+	testutil.FailErr(t, "seed worker", err)
+	testdbseed.InsertWorkerRound(t, f.store, "job")
+	return "job"
+}

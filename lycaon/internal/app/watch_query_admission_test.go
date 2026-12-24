@@ -49,13 +49,24 @@ func admittedInputs(analysis *sqlshape.Analysis) map[revisionInput]bool {
 	return out
 }
 
+// needsQualifiers reports a relation whose rows a statement has to narrow, to a
+// kind or to times of day, before the host knows when they change.
+func needsQualifiers(t *testing.T, catalog sqlshape.CatalogView, relation recordrelations.Relation) bool {
+	t.Helper()
+	spec, ok := catalog.LookupRelation("main", string(relation.Name))
+	if !ok {
+		t.Fatalf("no watch contract for %s", relation.Name)
+	}
+	return spec.QuestionRelation || spec.Generated
+}
+
 // A deterministic statement is admitted exactly when every relation it names
 // can be watched, and it then watches the inputs of each, wherever they stand.
 func TestAdmissionWatchesEveryRelationOfTheStatement(t *testing.T) {
 	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds()...)
 	first := map[string]recordrelations.Relation{}
 	for _, relation := range subscribableRelations() {
-		if _, ok := first[f.operand(relation)]; !ok {
+		if _, ok := first[f.operand(relation)]; !ok && !needsQualifiers(t, f.catalog, relation) {
 			first[f.operand(relation)] = relation
 		}
 	}
@@ -70,6 +81,12 @@ func TestAdmissionWatchesEveryRelationOfTheStatement(t *testing.T) {
 			if reason := relation.Watch.UnwatchableReason; reason != "" {
 				if refusal == nil || string(refusal.CatalogReason) != string(reason) {
 					t.Errorf("%s, %s: refusal %+v, want %s", relation.Name, place, refusal, reason)
+				}
+				continue
+			}
+			if needsQualifiers(t, f.catalog, relation) {
+				if refusal == nil {
+					t.Errorf("%s, %s: admitted without a kind or a time", relation.Name, place)
 				}
 				continue
 			}

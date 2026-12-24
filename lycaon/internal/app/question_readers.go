@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/hostzone"
 	"github.com/lycaon/lycaon/internal/questionrelations"
@@ -23,8 +22,8 @@ type recordsReadTxDB interface {
 // recordSnapshot is what every question relation in one statement reads: one
 // state of the database at one time.
 type recordSnapshot struct {
-	tx  *sql.Tx
-	now time.Time
+	tx    *sql.Tx
+	clock questionrelations.Clock
 }
 
 func openRecordSnapshot(ctx context.Context, database recordsReadTxDB) (recordSnapshot, func(), error) {
@@ -33,7 +32,7 @@ func openRecordSnapshot(ctx context.Context, database recordsReadTxDB) (recordSn
 		if err != nil {
 			return recordSnapshot{}, nil, fmt.Errorf("begin records read tx: %w", err)
 		}
-		return recordSnapshot{tx: tx, now: time.Now()}, func() { _ = tx.Rollback() }, nil
+		return recordSnapshot{tx: tx, clock: questionrelations.ClockFrom(ctx)}, func() { _ = tx.Rollback() }, nil
 	})
 }
 
@@ -52,13 +51,12 @@ func newQuestionReadersBinder(database recordsReadTxDB) func(recordrelations.Rea
 			if err != nil {
 				return questionrelations.ReaderContext{}, err
 			}
+			clock := snapshot.clock
+			if clock.Zone == "" {
+				clock.Zone = zone
+			}
 			return questionrelations.ReaderContext{
-				Tx:          snapshot.tx,
-				Reach:       reach,
-				Guards:      guards,
-				Now:         func() time.Time { return snapshot.now },
-				DefaultZone: zone,
-				Release:     release,
+				Tx: snapshot.tx, Reach: reach, Guards: guards, Clock: clock, Release: release,
 			}, nil
 		})
 	}

@@ -3,6 +3,7 @@ package queryengine
 import (
 	"context"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -53,16 +54,10 @@ func (m *mockCatalog) LookupRelation(_, name string) (sqlshape.RelationSpec, boo
 	r, ok := m.rels[name]
 	return r, ok
 }
-func (m *mockCatalog) ResolveIDKind(_ string, _ sqlshape.ParamValue) (string, bool) {
-	return "worker", true
-}
 func (m *mockCatalog) CheckTarget(_ string, _ sqlshape.ParamValue) sqlshape.TargetCheckResult {
 	return sqlshape.TargetCheckResult{Permitted: true}
 }
 func (m *mockCatalog) DeliveryEffects(_ string) []sqlshape.DeliveryEffect { return nil }
-func (m *mockCatalog) HasCalendarDueInstant(_ []sqlshape.CalendarPredicate, _ int) bool {
-	return true
-}
 
 type mockEvaluator struct {
 	mu         sync.Mutex
@@ -109,10 +104,6 @@ func (m *mockEvaluator) ValidateBasis(_ context.Context, _ RouteContext, _ EvalS
 	defer m.mu.Unlock()
 	return m.validateOK, nil
 }
-func (m *mockEvaluator) CheckKnownKeys(_ context.Context, _ RouteContext, _ sqlshape.AnalyzeRequest, _ *sqlshape.Analysis) (map[string]bool, error) {
-	return nil, nil
-}
-
 func baseCatalog() *mockCatalog {
 	return &mockCatalog{
 		rels: map[string]sqlshape.RelationSpec{
@@ -145,7 +136,7 @@ func baseCatalog() *mockCatalog {
 				Kind:           sqlshape.RelationState,
 				RevisionScope:  sqlshape.ScopeSession,
 				Columns:        []string{"id", "quiet_ms", "ended_at"},
-				ClockColumns:   []sqlshape.ClockColumnSpec{{Column: "quiet_ms", Clock: sqlshape.ClockMonotonic, StoredInstantColumn: "last_write_mono"}},
+				ClockColumns:   []sqlshape.ClockColumnSpec{{Column: "quiet_ms"}},
 				RevisionInputs: []sqlshape.RevisionInput{{Store: "memory", Table: "bgprocess", Contract: sqlshape.ContractTransactional}},
 			},
 		},
@@ -190,7 +181,7 @@ func TestChangeModeBaselineAdvancesEvenWithoutFiring(t *testing.T) {
 		evalFn: func(_ RouteContext, _ *Subscription) (EvalSnapshot, error) {
 			pos := NewPositionVector()
 			pos.Entries[StoreKey{Store: "main", Table: "scan_findings"}] = rev
-			return EvalSnapshot{Columns: []string{"id", "severity"}, Rows: currentRows, Complete: true, Position: pos, WallClock: clk.Now(), MonoClock: clk.Mono()}, nil
+			return EvalSnapshot{Columns: []string{"id", "severity"}, Rows: currentRows, Complete: true, Position: pos, WallClock: clk.Now()}, nil
 		},
 	}
 
@@ -419,31 +410,43 @@ func TestCausalCycleDetectionThreeWatches(t *testing.T) {
 	}
 }
 
-func TestDueTimeORNestedMonotonicQuietMS(t *testing.T) {
+// Until the due time no comparison with a growing value changes its answer, and
+// at the due time one does.
+func TestDueTimeIsTheFirstChangeOfAComparison(t *testing.T) {
 	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
-	mono := 100 * time.Second
-	lastWrite := 90 * time.Second // 10s quiet so far; threshold is 30,000ms -> due in 20s!
-	due, ok := ComputeDueTime(
-		[]sqlshape.ClockComparison{{
-			Relation:            "process_details",
-			Column:              "quiet_ms",
-			Op:                  ">=",
-			Value:               sqlshape.IntParam(30_000),
-			Clock:               sqlshape.ClockMonotonic,
-			StoredInstantColumn: "last_write_mono",
-		}},
-		[]Row{{StoredMono: &lastWrite}},
-		nil,
-		now,
-		mono,
-		now,
-	)
-	if !ok {
-		t.Fatal("expected due time")
+	answer := func(op string, value int64, limit float64) bool {
+		switch op {
+		case "<":
+			return float64(value) < limit
+		case "<=":
+			return float64(value) <= limit
+		case ">":
+			return float64(value) > limit
+		default:
+			return float64(value) >= limit
+		}
 	}
-	want := now.Add(20 * time.Second)
-	if !due.Equal(want) {
-		t.Fatalf("due = %v, want %v", due, want)
+	values := []int64{0, 3, 7}
+	for _, op := range []string{"<", "<=", ">", ">="} {
+		for _, limit := range []float64{-1, 0, 2.5, 3, 7, 7.5, 9} {
+			var changes []int64
+			for _, value := range values {
+				for ms := int64(1); ms < 20; ms++ {
+					if answer(op, value+ms, limit) != answer(op, value, limit) {
+						changes = append(changes, ms)
+						break
+					}
+				}
+			}
+			snap := EvalSnapshot{WallClock: now}
+			for _, value := range values {
+				snap.ClockValues = append(snap.ClockValues, ClockValue{Relation: "elapsed", Column: "ms", Ms: value})
+			}
+			due, ok := ComputeDueTime([]sqlshape.ClockComparison{{Relation: "elapsed", Column: "ms", Op: op, Value: sqlshape.RealParam(limit)}}, snap)
+			if ok != (len(changes) > 0) || ok && !due.Equal(now.Add(time.Duration(slices.Min(changes))*time.Millisecond)) {
+				t.Errorf("ms %s %v: due %v (%v), changes after %v ms", op, limit, due, ok, changes)
+			}
+		}
 	}
 }
 

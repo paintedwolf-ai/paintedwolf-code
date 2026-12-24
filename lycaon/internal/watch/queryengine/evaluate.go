@@ -94,6 +94,10 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) ([]D
 		return nil, nil, nil
 	}
 
+	if refusal := neverDue(snap); refusal != nil {
+		return nil, refusal, nil
+	}
+
 	sub.Position = snap.Position.Clone()
 	sub.Complete = snap.Complete
 	sub.State = StateArmed
@@ -866,23 +870,10 @@ func (e *Engine) terminateLocked(sub *Subscription, reason TerminalReason) {
 }
 
 func (e *Engine) updateDueTime(sub *Subscription, snap EvalSnapshot) {
-	if !sub.Analysis.HasClockInput {
-		sub.DueAt = nil
-		return
+	sub.DueAt = nil
+	if dueAt, ok := ComputeDueTime(sub.Analysis.ClockComparisons, snap); ok {
+		sub.DueAt = &dueAt
 	}
-	dueAt, ok := ComputeDueTime(
-		sub.Analysis.ClockComparisons,
-		snap.ClockRows,
-		snap.NextGeneratedDue,
-		snap.WallClock,
-		snap.MonoClock,
-		sub.AnchorTime,
-	)
-	if !ok {
-		sub.DueAt = nil
-		return
-	}
-	sub.DueAt = &dueAt
 }
 
 // missedInstants counts the due instants of rows other than the delivered one's.
