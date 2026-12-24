@@ -321,9 +321,13 @@ func TestCredentialIndexEpochOnlyEventsSkipWalks(t *testing.T) {
 		publishToCredentialIndex(t, files, repochange.Event{ProjectDir: root, Kind: kind})
 		testutil.FailErr(t, "settle event", awaitCredentials(t.Context(), files))
 	}
-	notify(repochange.IndexChanged)
-	if got := passes(); got != 1 {
-		t.Fatalf("index change walked the root: passes=%d", got)
+	for _, kind := range repochangetest.Kinds() {
+		if !kind.LeavesTree() {
+			continue
+		}
+		if notify(kind); passes() != 1 {
+			t.Fatalf("event kind %d walked the root: passes=%d", kind, passes())
+		}
 	}
 	complete = true
 	notify(repochange.HeadMoved)

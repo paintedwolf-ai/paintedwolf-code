@@ -18,9 +18,14 @@ const (
 	// IndexChanged invalidates status without asserting a source or HEAD change.
 	IndexChanged
 	// RefsChanged means a tag or a remote branch changed, as after a fetch or a
-	// push. HEAD and the local branches are where they were.
+	// push. A local branch that moved with them raises HeadMoved of its own.
 	RefsChanged
+
+	kindEnd
 )
+
+// Valid reports whether k is one of the kinds above.
+func (k Kind) Valid() bool { return k > 0 && k < kindEnd }
 
 // LeavesTree reports a change inside the repository that no file in the working
 // tree and no reader of HEAD can see.

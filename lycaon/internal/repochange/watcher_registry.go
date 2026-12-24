@@ -36,6 +36,7 @@ type watcherRegistry struct {
 	maxDirs   int
 	// budget is process-wide: one descriptor pool for every worktree watcher.
 	budget         *descriptors.WatchRegistrations
+	repositories   *repositoryWatches
 	credConsumers  map[string]int
 	credRegGen     map[string]uint64
 	incarnationSeq uint64
@@ -80,8 +81,9 @@ func SeedExistingWatch(ctx context.Context, root string, directories []WatchDire
 // shares this one interval.
 const CoverageRevalidationInterval = 15 * time.Minute
 
-// WatchCoverage describes watcher completeness for one root.
-// Epoch equality is reliable only when Complete is true.
+// WatchCoverage describes watcher completeness for one root. An equal epoch
+// proves that no file changed only when Complete is true, and that no Git state
+// changed only when GitComplete is.
 type WatchCoverage struct {
 	Root     string
 	Watching bool
@@ -91,6 +93,9 @@ type WatchCoverage struct {
 	// PolicyUnwatched counts lazy boundary roots, not unknown missing registrations.
 	PolicyUnwatched int
 	Complete        bool
+	// GitComplete is false while a folder of the repository's refs, index or logs
+	// has no watch. CompareUnwatchedGit reports what changed there.
+	GitComplete bool
 	// Faulted means the platform stream reported an error; events since then
 	// may be missing.
 	Faulted bool
@@ -153,6 +158,24 @@ func (r *watcherRegistry) Coverage(root string) WatchCoverage {
 		return out
 	}
 	return w.coverage()
+}
+
+// CompareUnwatchedGit compares the Git files of root that have no watch and
+// reports what changed. A reader of Git state calls it when GitComplete is false.
+func CompareUnwatchedGit(ctx context.Context, root string) {
+	processWatchers().compareUnwatchedGit(ctx, root)
+}
+
+func (r *watcherRegistry) compareUnwatchedGit(ctx context.Context, root string) {
+	r.mu.Lock()
+	w := r.byDir[canonicalDir(root)]
+	r.mu.Unlock()
+	if w == nil {
+		return
+	}
+	if repository, ok := w.refs.watched(); ok {
+		repository.compareUnwatched(ctx)
+	}
 }
 
 // DirWatched reports whether one root-relative directory is watched.
@@ -242,7 +265,10 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 			return
 		}
 	}
-	w, err := newWorktreeWatcher(key, r.maxDirs, r.budget)
+	if r.repositories == nil {
+		r.repositories = newRepositoryWatches(r.maxDirs, r.budget, &r.work)
+	}
+	w, err := newWorktreeWatcher(key, r.maxDirs, r.budget, r.repositories)
 	if err != nil {
 		r.mu.Unlock()
 		if !errors.Is(err, descriptors.ErrCapacity) && !errors.Is(err, syscall.ENOSPC) {
@@ -251,7 +277,6 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 		return
 	}
 	w.startup.begin()
-	w.refs.work = &r.work
 	r.incarnationSeq++
 	w.incarnation = r.incarnationSeq
 	if r.credConsumers[key] > 0 {

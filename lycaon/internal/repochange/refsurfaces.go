@@ -15,7 +15,8 @@ import (
 var linkedCheckoutFiles = []string{"gitdir", "commondir", "HEAD", "locked"}
 
 // refSurfaces names the git files whose content decides HeadMoved, RefsChanged
-// and IndexChanged for one checkout.
+// and IndexChanged for one checkout. The index and the logs are the checkout's
+// own; all checkouts of the repository share the rest.
 type refSurfaces struct {
 	gitDir    string
 	commonDir string
@@ -23,15 +24,13 @@ type refSurfaces struct {
 
 func (s refSurfaces) index() string { return filepath.Join(s.gitDir, "index") }
 
-// single lists the files outside any folder of refs, logs or checkouts.
+// single lists the shared files outside any folder of refs or checkouts.
 func (s refSurfaces) single() []string {
-	return []string{
-		filepath.Join(s.gitDir, "HEAD"),
-		filepath.Join(s.gitDir, "packed-refs"),
-		filepath.Join(s.commonDir, "HEAD"),
-		filepath.Join(s.commonDir, "packed-refs"),
-	}
+	return []string{filepath.Join(s.commonDir, "HEAD"), filepath.Join(s.commonDir, "packed-refs")}
 }
+
+// own reports whether path is the checkout's own index or one of its logs.
+func (s refSurfaces) own(path string) bool { return path == s.index() || pathBeneath(s.logs(), path) }
 
 func (s refSurfaces) refs() string      { return filepath.Join(s.commonDir, "refs") }
 func (s refSurfaces) heads() string     { return filepath.Join(s.refs(), "heads") }
@@ -50,7 +49,7 @@ func (s refSurfaces) repeatsRefs(path string) bool {
 }
 
 // decides returns what a change of path, once it exists as a file, means, or
-// zero when files does not list it. A changed packed-refs can also mean
+// zero when neither ownFiles nor below lists it. A changed packed-refs can also mean
 // RefsChanged alone, which its content tells.
 func (s refSurfaces) decides(path string) Kind {
 	switch {
@@ -68,15 +67,20 @@ func (s refSurfaces) decides(path string) Kind {
 	return 0
 }
 
-// holdsFiles reports whether path is or may be a folder that holds such files.
-func (s refSurfaces) holdsFiles(path string) bool {
-	return path == s.checkouts() || filepath.Dir(path) == s.checkouts() ||
+// holdsRefs reports whether path is a folder of refs, or the one above them.
+func (s refSurfaces) holdsRefs(path string) bool {
+	return path == s.refs() ||
 		slices.ContainsFunc(s.refFolders(), func(folder string) bool { return pathWithin(folder, path) })
 }
 
+// holdsFiles reports whether path is or may be a folder of shared files.
+func (s refSurfaces) holdsFiles(path string) bool {
+	return path == s.checkouts() || filepath.Dir(path) == s.checkouts() || s.holdsRefs(path)
+}
+
 // read returns the state of one file that decides something.
-func (s refSurfaces) read(path string) refFileState {
-	raw, err := os.ReadFile(path)
+func (s refSurfaces) read(path string, readFile func(string) ([]byte, error)) refFileState {
+	raw, err := readFile(path)
 	if err != nil {
 		return refFileState{}
 	}
@@ -133,47 +137,59 @@ func digestOf(raw []byte) fileDigest {
 	return fileDigest{sum: sha256.Sum256(raw), exists: true}
 }
 
-// files lists the files that exist now and those a linked checkout may have.
-// folder, when set, receives each folder to register before it is listed.
-func (s refSurfaces) files(folder func(string)) []string {
-	files := append([]string{s.index()}, s.single()...)
-	for _, root := range append([]string{s.logs()}, s.refFolders()...) {
-		_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil || entry == nil {
-				return nil
-			}
-			switch {
-			case s.repeatsRefs(path):
-				return fs.SkipDir
-			case !entry.IsDir():
-				files = append(files, path)
-			case folder != nil && root != s.logs():
-				folder(path)
-			}
+// below lists the shared files under one folder that exist now, and those a
+// linked checkout may have. follow receives each folder before it is listed, so
+// a file that comes later raises an event.
+func (s refSurfaces) below(path string, follow func(string)) []string {
+	switch {
+	case path == s.commonDir:
+		follow(path)
+		return slices.Concat(s.single(), s.below(s.refs(), follow), s.below(s.checkouts(), follow))
+	case s.holdsRefs(path):
+		return s.refsBelow(path, follow)
+	case path == s.checkouts():
+		if !isFolder(path) {
 			return nil
-		})
-	}
-	if folder != nil {
-		if info, err := os.Stat(s.checkouts()); err == nil && info.IsDir() {
-			folder(s.checkouts())
 		}
-	}
-	entries, err := os.ReadDir(s.checkouts())
-	if err != nil {
+		follow(path)
+		entries, _ := os.ReadDir(path)
+		var files []string
+		for _, entry := range entries {
+			if entry.IsDir() {
+				files = append(files, s.below(filepath.Join(path, entry.Name()), follow)...)
+			}
+		}
+		return files
+	case filepath.Dir(path) == s.checkouts():
+		if !isFolder(path) {
+			return nil
+		}
+		follow(path)
+		var files []string
+		for _, name := range linkedCheckoutFiles {
+			files = append(files, filepath.Join(path, name))
+		}
 		return files
 	}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
+	return nil
+}
+
+func (s refSurfaces) refsBelow(folder string, follow func(string)) []string {
+	var files []string
+	_ = filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
+		switch {
+		case err != nil || entry == nil:
+			return nil
+		case entry.IsDir() && !s.holdsRefs(path):
+			return fs.SkipDir
+		case entry.IsDir():
+			follow(path)
+		// Git writes a ref under this name first and never keeps it.
+		case s.decides(path) != 0 && !strings.HasSuffix(path, ".lock"):
+			files = append(files, path)
 		}
-		admin := filepath.Join(s.checkouts(), entry.Name())
-		if folder != nil {
-			folder(admin)
-		}
-		for _, name := range linkedCheckoutFiles {
-			files = append(files, filepath.Join(admin, name))
-		}
-	}
+		return nil
+	})
 	return files
 }
 

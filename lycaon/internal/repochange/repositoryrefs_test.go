@@ -1,0 +1,319 @@
+package repochange
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workscope"
+)
+
+func (r *repositoryWatches) spentForTest() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	total := 0
+	for _, repository := range r.byFolder {
+		repository.mu.Lock()
+		for _, cost := range repository.folders {
+			total += cost
+		}
+		repository.mu.Unlock()
+	}
+	return total
+}
+
+// repositoryFixture watches repositories one folder at a time, on every
+// platform, and counts the files read.
+type repositoryFixture struct {
+	t       *testing.T
+	watches *repositoryWatches
+	work    workscope.Group
+
+	mu     sync.Mutex
+	reads  int
+	refuse func(folder string) bool
+	stream *folderStream
+}
+
+// folderStream refuses the folders its fixture names.
+type folderStream struct {
+	*errorTestWatcher
+	fixture *repositoryFixture
+}
+
+func (s *folderStream) Add(folder string) error {
+	s.fixture.mu.Lock()
+	defer s.fixture.mu.Unlock()
+	if s.fixture.refuse != nil && s.fixture.refuse(folder) {
+		return errors.New("registration refused")
+	}
+	return nil
+}
+
+func newRepositoryFixture(t *testing.T) *repositoryFixture {
+	t.Helper()
+	f := &repositoryFixture{t: t}
+	f.watches = newRepositoryWatches(descriptors.MaxWatchDirectories, nil, &f.work)
+	f.watches.recursive = false
+	f.watches.open = func(string) (PlatformWatcher, error) {
+		stream := &folderStream{errorTestWatcher: newScriptedWatcher(), fixture: f}
+		f.mu.Lock()
+		f.stream = stream
+		f.mu.Unlock()
+		return stream, nil
+	}
+	f.watches.readFile = func(path string) ([]byte, error) {
+		f.mu.Lock()
+		f.reads++
+		f.mu.Unlock()
+		return os.ReadFile(path)
+	}
+	return f
+}
+
+// refuseFolders replaces the folders no registration succeeds for.
+func (f *repositoryFixture) refuseFolders(refuse func(string) bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refuse = refuse
+}
+
+func (f *repositoryFixture) takeReads() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	reads := f.reads
+	f.reads = 0
+	return reads
+}
+
+func (f *repositoryFixture) checkout(root string) *refObserver {
+	f.t.Helper()
+	refs := &refObserver{root: root, repositories: f.watches, work: &f.work}
+	f.t.Cleanup(refs.close)
+	refs.arm()
+	return refs
+}
+
+// repository writes a main checkout with remote branches in as many folders,
+// and linked checkouts beside it.
+func (f *repositoryFixture) repository(t *testing.T, branches, linked int) (main string, checkouts []string) {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve folder", err)
+	main = filepath.Join(base, "main")
+	gitDir := filepath.Join(main, ".git")
+	files := map[string]string{
+		filepath.Join(gitDir, "HEAD"):                  "ref: refs/heads/main\n",
+		filepath.Join(gitDir, "index"):                 "index",
+		filepath.Join(gitDir, "logs", "HEAD"):          "commit: seed\n",
+		filepath.Join(gitDir, "refs", "heads", "main"): strings.Repeat("a", 40) + "\n",
+	}
+	for i := range branches {
+		files[filepath.Join(gitDir, "refs", "remotes", "origin", fmt.Sprintf("team-%d", i), "topic")] = strings.Repeat("b", 40) + "\n"
+	}
+	for i := range linked {
+		name := fmt.Sprintf("side-%d", i)
+		checkout, admin := filepath.Join(base, name), filepath.Join(gitDir, "worktrees", name)
+		files[filepath.Join(checkout, ".git")] = "gitdir: " + admin + "\n"
+		files[filepath.Join(admin, "gitdir")] = filepath.Join(checkout, ".git") + "\n"
+		files[filepath.Join(admin, "commondir")] = "../..\n"
+		files[filepath.Join(admin, "HEAD")] = "ref: refs/heads/main\n"
+		files[filepath.Join(admin, "index")] = "index"
+		files[filepath.Join(admin, "logs", "HEAD")] = "checkout: moving\n"
+		checkouts = append(checkouts, checkout)
+	}
+	for path, content := range files {
+		makeDir(t, filepath.Dir(path))
+		testutil.FailErr(t, "write "+path, os.WriteFile(path, []byte(content), 0o600))
+	}
+	return main, checkouts
+}
+
+// What a folder of refs or a linked checkout costs when it comes or goes
+// follows its own size, not the size of the repository.
+func TestAFolderThatComesOrGoesIsComparedAlone(t *testing.T) {
+	work := func(branches int) map[string]int {
+		f := newRepositoryFixture(t)
+		main, _ := f.repository(t, branches, 1)
+		refs := f.checkout(main)
+		f.takeReads()
+		reads := map[string]int{}
+		gitDir := filepath.Join(main, ".git")
+		for _, change := range []struct {
+			folder, file string
+			want         Kind
+		}{
+			{filepath.Join(gitDir, "refs", "remotes", "origin", "new"), "topic", RefsChanged},
+			{filepath.Join(gitDir, "refs", "heads", "new"), "topic", HeadMoved},
+			{filepath.Join(gitDir, "worktrees", "new"), "HEAD", HeadMoved},
+		} {
+			makeDir(t, change.folder)
+			testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(change.folder, change.file), []byte("new\n"), 0o600))
+			refs.repository.observe(t.Context(), fsnotify.Event{Name: change.folder, Op: fsnotify.Create})
+			if got := takeChange(refs); got != change.want {
+				t.Fatalf("new folder %s was reported as %d, want %d", change.folder, got, change.want)
+			}
+			reads["new "+change.folder[len(gitDir):]] = f.takeReads()
+			testutil.FailErr(t, "remove folder", os.RemoveAll(change.folder))
+			refs.repository.observe(t.Context(), fsnotify.Event{Name: change.folder, Op: fsnotify.Remove})
+			if got := takeChange(refs); got != change.want {
+				t.Fatalf("removed folder %s was reported as %d, want %d", change.folder, got, change.want)
+			}
+			reads["removed "+change.folder[len(gitDir):]] = f.takeReads()
+		}
+		return reads
+	}
+	few, many := work(1), work(60)
+	for change, reads := range few {
+		if reads == 0 || many[change] != reads {
+			t.Errorf("%s: %d reads beside one ref, %d beside sixty", change, reads, many[change])
+		}
+	}
+}
+
+// The refs of a repository are registered and read once, however many of its
+// checkouts are open, and every open checkout is told about them.
+func TestCheckoutsShareTheWatchOfTheirRepository(t *testing.T) {
+	const branches, budget = 40, 200
+	f := newRepositoryFixture(t)
+	f.watches.budget = descriptors.NewWatchRegistrations(budget)
+	main, linked := f.repository(t, branches, 3)
+	first := f.checkout(main)
+	alone := f.watches.spentForTest()
+	if f.takeReads() < branches {
+		t.Fatal("the first checkout did not read the refs")
+	}
+	open := make([]*refObserver, 0, len(linked))
+	for _, root := range linked {
+		open = append(open, f.checkout(root))
+	}
+	if reads := f.takeReads(); reads >= branches {
+		t.Errorf("three more checkouts read %d files; the %d refs were known", reads, branches)
+	}
+	// Each linked checkout adds the folder of its own log.
+	if spent := f.watches.spentForTest(); spent != alone+len(linked) {
+		t.Errorf("four checkouts hold %d registrations, one holds %d", spent, alone)
+	}
+	first.close()
+	branch := filepath.Join(main, ".git", "refs", "heads", "main")
+	testutil.FailErr(t, "move branch", os.WriteFile(branch, []byte("moved\n"), 0o600))
+	open[0].repository.observe(t.Context(), fsnotify.Event{Name: branch, Op: fsnotify.Write})
+	for i, refs := range open {
+		if takeChange(refs) != HeadMoved {
+			t.Errorf("checkout %d was not told about the moved branch", i)
+		}
+		refs.close()
+	}
+	if len(f.watches.byFolder) != 0 {
+		t.Error("the watch outlived its last checkout")
+	}
+	assertAvailableWatchBudget(t, f.watches.budget, budget)
+}
+
+// A folder without a watch makes the answer incomplete, and the next read of
+// Git state reports what changed there.
+func TestAFolderWithoutAWatchIsComparedAtTheNextRead(t *testing.T) {
+	const branches = 40
+	f := newRepositoryFixture(t)
+	main, _ := f.repository(t, branches, 0)
+	folder := filepath.Join(main, ".git", "refs", "remotes", "origin", "team-7")
+	f.refuseFolders(func(path string) bool { return path == folder })
+	refs := f.checkout(main)
+	if refs.complete() {
+		t.Fatal("a refused folder left the coverage complete")
+	}
+	f.takeReads()
+	for _, content := range []string{"one\n", "two\n"} {
+		testutil.FailErr(t, "move ref", os.WriteFile(filepath.Join(folder, "topic"), []byte(content), 0o600))
+		refs.repository.compareUnwatched(t.Context())
+		if got := takeChange(refs); got != RefsChanged {
+			t.Fatalf("a change in the refused folder was reported as %d", got)
+		}
+	}
+	if reads := f.takeReads(); reads != 2 {
+		t.Errorf("two comparisons of one refused file read %d files", reads)
+	}
+	f.refuseFolders(nil)
+	refs.repository.compareUnwatched(t.Context())
+	if !refs.complete() || takeChange(refs) != 0 {
+		t.Fatal("a folder that could be registered again did not complete the coverage")
+	}
+	f.takeReads()
+	refs.repository.compareUnwatched(t.Context())
+	if reads := f.takeReads(); reads != 0 {
+		t.Errorf("a complete watch read %d files", reads)
+	}
+}
+
+// A repository with more folders than the process may watch is incomplete.
+func TestARepositoryBeyondTheWatchBudgetIsIncomplete(t *testing.T) {
+	f := newRepositoryFixture(t)
+	f.watches.budget = descriptors.NewWatchRegistrations(12)
+	main, _ := f.repository(t, 40, 0)
+	if refs := f.checkout(main); refs.complete() {
+		t.Fatal("a repository that did not fit the budget was reported as watched")
+	}
+	if spent := f.watches.spentForTest(); spent > 12 {
+		t.Fatalf("spent %d of 12 registrations", spent)
+	}
+}
+
+// A failed stream is opened again at the next read, which reports what changed
+// in between.
+func TestAFailedRepositoryStreamIsReplacedAtTheNextRead(t *testing.T) {
+	f := newRepositoryFixture(t)
+	main, _ := f.repository(t, 1, 0)
+	refs := f.checkout(main)
+	failed := f.stream
+	failed.errors <- errors.New("stream failed")
+	failed.events <- fsnotify.Event{}
+	if refs.complete() {
+		t.Fatal("a failed stream left the coverage complete")
+	}
+	index := filepath.Join(main, ".git", "index")
+	branch := filepath.Join(main, ".git", "refs", "heads", "main")
+	testutil.FailErr(t, "write index", os.WriteFile(index, []byte("staged"), 0o600))
+	testutil.FailErr(t, "move branch", os.WriteFile(branch, []byte("moved\n"), 0o600))
+	refs.repository.compareUnwatched(t.Context())
+	if takeChange(refs) != HeadMoved || !refs.complete() || f.stream == failed {
+		t.Fatal("the next read did not replace the stream and report the moved branch")
+	}
+}
+
+// A Git folder that is replaced is followed again, whichever notice comes first.
+func TestAReplacedGitFolderIsFollowedAgain(t *testing.T) {
+	f := newRepositoryFixture(t)
+	main, _ := f.repository(t, 1, 0)
+	refs := f.checkout(main)
+	gitDir := filepath.Join(main, ".git")
+	head := filepath.Join(gitDir, "HEAD")
+	aside := filepath.Join(filepath.Dir(main), "aside")
+	for _, back := range []bool{false, true} {
+		replaced := f.stream
+		testutil.FailErr(t, "move Git folder", os.Rename(gitDir, aside))
+		if !back {
+			refs.repository.observe(t.Context(), fsnotify.Event{Name: gitDir, Op: fsnotify.Remove})
+		}
+		testutil.FailErr(t, "restore Git folder", os.Rename(aside, gitDir))
+		refs.arm()
+		if back {
+			refs.repository.observe(t.Context(), fsnotify.Event{Name: gitDir, Op: fsnotify.Remove})
+		}
+		takeChange(refs)
+		if f.stream == replaced || !refs.complete() {
+			t.Fatalf("restored before the notice %t: the new folder is not watched", back)
+		}
+		testutil.FailErr(t, "switch branch", os.WriteFile(head, fmt.Appendf(nil, "ref: refs/heads/%t\n", back), 0o600))
+		refs.repository.observe(t.Context(), fsnotify.Event{Name: head, Op: fsnotify.Write})
+		if takeChange(refs) != HeadMoved {
+			t.Fatalf("restored before the notice %t: a switched branch was not reported", back)
+		}
+	}
+}

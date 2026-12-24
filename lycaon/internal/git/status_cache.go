@@ -180,6 +180,9 @@ func (c *StatusCache) GetOrLoad(ctx context.Context, dir string, force bool) (Ca
 					return hit, nil
 				}
 			}
+			if coverage := repochange.Coverage(key); coverage.Watching && !coverage.GitComplete {
+				repochange.CompareUnwatchedGit(ctx, key)
+			}
 			c.mu.Lock()
 			generation := c.generations[key]
 			c.mu.Unlock()

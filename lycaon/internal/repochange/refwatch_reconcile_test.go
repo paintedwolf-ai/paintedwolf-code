@@ -15,13 +15,21 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workscope"
 )
 
-// gitWatchFixture is a repository root watched through a scripted platform stream.
+// gitWatchFixture is a root and its repository, each watched through a scripted
+// platform stream.
 type gitWatchFixture struct {
 	root, gitDir, branch string
 	platform             *errorTestWatcher
-	watcher              *worktreeWatcher
+	// git is the stream the repository opened last.
+	git     *errorTestWatcher
+	watcher *worktreeWatcher
+}
+
+func newScriptedWatcher() *errorTestWatcher {
+	return &errorTestWatcher{events: make(chan fsnotify.Event), errors: make(chan error), resync: make(chan struct{})}
 }
 
 func newGitWatchFixture(t *testing.T) *gitWatchFixture {
@@ -35,20 +43,27 @@ func newGitWatchFixture(t *testing.T) *gitWatchFixture {
 	testutil.FailErr(t, "make logs", os.MkdirAll(filepath.Join(f.gitDir, "logs"), 0o755))
 	testutil.FailErr(t, "write HEAD", os.WriteFile(filepath.Join(f.gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
 	testutil.FailErr(t, "write branch", os.WriteFile(f.branch, []byte(strings.Repeat("a", 40)+"\n"), 0o644))
-	f.platform = &errorTestWatcher{events: make(chan fsnotify.Event), errors: make(chan error), resync: make(chan struct{})}
+	f.platform = newScriptedWatcher()
+	var work workscope.Group
+	repositories := newRepositoryWatches(64, nil, &work)
+	repositories.open = func(string) (PlatformWatcher, error) {
+		f.git = newScriptedWatcher()
+		return f.git, nil
+	}
 	f.watcher = &worktreeWatcher{root: root, watcher: f.platform, done: make(chan struct{}), watched: map[string]int{root: 1},
-		recursive: true, refs: refObserver{root: root, physicalRoot: root}, scope: sourcescope.New(root, sourcescope.Options{})}
-	f.watcher.refs.arm(f.watcher.addMeasuredDir)
+		recursive: true, refs: refObserver{root: root, repositories: repositories, work: &work}, scope: sourcescope.New(root, sourcescope.Options{})}
+	f.watcher.refs.arm()
 	finished := make(chan struct{})
 	go func() { f.watcher.loop(t.Context(), nil); close(finished) }()
-	t.Cleanup(func() { close(f.watcher.done); <-finished })
+	t.Cleanup(func() { close(f.watcher.done); <-finished; f.watcher.refs.close() })
 	return f
 }
 
-// settle returns once the loop has handled every delivery sent before it, since
-// the loop takes one delivery at a time.
+// settle returns once both loops have handled every delivery sent before it,
+// since a loop takes one delivery at a time.
 func (f *gitWatchFixture) settle() {
 	f.platform.events <- fsnotify.Event{}
+	f.git.events <- fsnotify.Event{}
 }
 
 func (f *gitWatchFixture) headMoveScheduled() bool {
@@ -71,7 +86,7 @@ func TestIndexChurnSchedulesNoHeadMove(t *testing.T) {
 	for _, name := range []string{"index.lock", "index", "FETCH_HEAD"} {
 		path := filepath.Join(f.gitDir, name)
 		testutil.FailErr(t, "write "+name, os.WriteFile(path, []byte("x"), 0o644))
-		f.platform.events <- fsnotify.Event{Name: path, Op: fsnotify.Write}
+		f.git.events <- fsnotify.Event{Name: path, Op: fsnotify.Write}
 	}
 	f.settle()
 	testutil.Receive(t, "the index change invalidates status", indexed)
@@ -96,9 +111,9 @@ func TestRefsAreReconciledAfterADroppedEventWindow(t *testing.T) {
 		name string
 		end  func()
 	}{
-		{"resync", func() { f.platform.resync <- struct{}{} }},
-		{"overflow", func() { f.platform.errors <- fsnotify.ErrEventOverflow }},
-		{"stream error", func() { f.platform.errors <- errors.New("stream failed") }},
+		{"resync", func() { f.git.resync <- struct{}{} }},
+		{"overflow", func() { f.git.errors <- fsnotify.ErrEventOverflow }},
+		{"stream error", func() { f.git.errors <- errors.New("stream failed") }},
 	}
 	for i, gap := range gaps {
 		// The move's own events are the ones the window dropped.
@@ -182,16 +197,18 @@ func checkRefTrace(t *testing.T, name string, kind Kind, delivery string, replay
 		for range replays {
 			f.platform.events <- fsnotify.Event{Name: f.gitDir, Op: fsnotify.Create}
 		}
+		// A replay can open another repository stream; wait for it.
+		f.platform.events <- fsnotify.Event{}
 		event := fsnotify.Event{Name: path, Op: op}
 		switch delivery {
 		case "event":
-			f.platform.events <- event
+			f.git.events <- event
 		case "resync":
-			f.platform.resync <- struct{}{}
+			f.git.resync <- struct{}{}
 		case "overflow":
-			f.platform.errors <- fsnotify.ErrEventOverflow
+			f.git.errors <- fsnotify.ErrEventOverflow
 		case "error":
-			f.platform.errors <- errors.New("stream failed")
+			f.git.errors <- errors.New("stream failed")
 		}
 		for turn := range 2 {
 			f.settle()
@@ -202,7 +219,7 @@ func checkRefTrace(t *testing.T, name string, kind Kind, delivery string, replay
 			}
 			if turn == 0 {
 				// Even a late original event after recovery must be quiet.
-				f.platform.events <- event
+				f.git.events <- event
 			}
 		}
 	}
@@ -244,21 +261,18 @@ func TestNoticesOlderThanTheWatchReportNoGitChange(t *testing.T) {
 					reported = append(reported, replaying)
 				}
 			}))
-			refs := &refObserver{root: root, physicalRoot: root}
-			t.Cleanup(refs.close)
-			register := func(string) addOutcome { return addRegistered }
-			refs.arm(register)
-			if !refs.contains(filepath.Join(common, "refs", "heads", "main")) {
+			refs := newRepositoryFixture(t).checkout(root)
+			if _, ok := refs.repository.states[filepath.Join(common, "refs", "heads", "main")]; !ok {
 				t.Fatal("the repository's branches are not followed")
 			}
 			testutil.FailErr(t, "walk git folder", filepath.WalkDir(common, func(path string, _ os.DirEntry, err error) error {
-				if err != nil || !refs.contains(path) {
+				if err != nil {
 					return err
 				}
 				for _, name := range []string{path, path + ".lock"} {
 					replaying = name
-					refs.observe(t.Context(), fsnotify.Event{Name: name, Op: fsnotify.Create | fsnotify.Write | fsnotify.Remove}, register)
-					if takeHeadMove(refs) {
+					refs.repository.observe(t.Context(), fsnotify.Event{Name: name, Op: fsnotify.Create | fsnotify.Write | fsnotify.Remove})
+					if takeChange(refs) != 0 {
 						reported = append(reported, name)
 					}
 				}
@@ -281,10 +295,7 @@ func TestLinkedCheckoutChangesAreReported(t *testing.T) {
 	head := filepath.Join(admin, "HEAD")
 	makeDir(t, filepath.Join(gitDir, "refs", "heads"))
 	testutil.FailErr(t, "write HEAD", os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o600))
-	refs := &refObserver{root: root, physicalRoot: root}
-	t.Cleanup(refs.close)
-	register := func(string) addOutcome { return addRegistered }
-	refs.arm(register)
+	refs := newRepositoryFixture(t).checkout(root)
 	for _, step := range []struct {
 		name   string
 		change func() error
@@ -300,25 +311,26 @@ func TestLinkedCheckoutChangesAreReported(t *testing.T) {
 		{"removing", func() error { return os.RemoveAll(admin) }, fsnotify.Event{Name: admin, Op: fsnotify.Remove}},
 	} {
 		testutil.FailErr(t, step.name, step.change())
-		refs.observe(t.Context(), step.event, register)
-		if !takeHeadMove(refs) {
+		refs.repository.observe(t.Context(), step.event)
+		if takeChange(refs) != HeadMoved {
 			t.Errorf("%s the linked checkout was not reported", step.name)
 		}
 	}
 }
 
-// takeHeadMove reports whether a head move was scheduled, and withdraws it.
-func takeHeadMove(refs *refObserver) bool {
+// takeChange withdraws the scheduled event and returns its kind, or zero.
+func takeChange(refs *refObserver) Kind {
 	refs.mu.Lock()
 	defer refs.mu.Unlock()
 	if refs.timer == nil {
-		return false
+		return 0
 	}
 	if refs.timer.Stop() {
 		refs.finish()
 	}
+	kind := refs.moving
 	refs.timer, refs.finish, refs.moving = nil, nil, 0
-	return true
+	return kind
 }
 
 func makeDir(t *testing.T, path string) string {
@@ -357,7 +369,7 @@ func TestChangedRefsAreToldApart(t *testing.T) {
 					path := filepath.Join(f.gitDir, filepath.FromSlash(name))
 					testutil.FailErr(t, "make folder", os.MkdirAll(filepath.Dir(path), 0o755))
 					testutil.FailErr(t, "write "+name, os.WriteFile(path, []byte(content), 0o600))
-					f.platform.events <- fsnotify.Event{Name: path, Op: fsnotify.Create}
+					f.git.events <- fsnotify.Event{Name: path, Op: fsnotify.Create}
 				}
 				f.settle()
 				time.Sleep(2 * refNotifyDebounce)

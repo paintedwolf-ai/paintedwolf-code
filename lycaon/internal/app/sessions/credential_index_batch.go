@@ -383,8 +383,8 @@ func classifyContiguousEventLocked(
 ) (kind frozenBatchKind, cause credentialStepCause, reason credentialProducerReason, openingEpoch uint64) {
 	reason = producerReasonForEvent(ev)
 	switch ev.Kind {
-	case repochange.IndexChanged:
-		return frozenEpochOnly, causeIndexOnly, reason, ev.Opening.Epoch.Value
+	case repochange.IndexChanged, repochange.RefsChanged:
+		return frozenEpochOnly, causeOutsideTree, reason, ev.Opening.Epoch.Value
 	case repochange.HeadMoved:
 		if !isCredStream && cov.Complete && !root.coverageInvalid(cov, now) {
 			return frozenEpochOnly, causeHeadCovered, reason, ev.Opening.Epoch.Value
@@ -562,9 +562,6 @@ func (i *credentialIndex) credentialChanged(ctx context.Context, event repochang
 }
 
 func (i *credentialIndex) handleChanged(ctx context.Context, event repochange.Event, isCredStream bool) {
-	if event.Kind == repochange.RefsChanged {
-		return
-	}
 	var syncRecords []credentialStepRecord
 	i.mu.Lock()
 	now := i.now()

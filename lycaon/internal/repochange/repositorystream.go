@@ -1,0 +1,270 @@
+package repochange
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"maps"
+	"os"
+
+	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/observability"
+)
+
+func (r *repositoryRefs) openStream() {
+	stream, err := r.watches.open(r.surfaces.commonDir)
+	r.mu.Lock()
+	r.lost = err != nil
+	previous := r.releaseLocked()
+	var stop chan struct{}
+	if err == nil && !r.closed {
+		stop = make(chan struct{})
+		r.stream, r.stop = stream, stop
+		stream = nil
+	}
+	current := r.stream
+	r.mu.Unlock()
+	for _, unused := range []PlatformWatcher{previous, stream} {
+		if unused != nil {
+			_ = unused.Close()
+		}
+	}
+	if stop == nil {
+		return
+	}
+	ctx, finish, err := r.watches.work.Begin(context.Background())
+	if err != nil {
+		r.mu.Lock()
+		r.lost = true
+		r.mu.Unlock()
+		return
+	}
+	go func() {
+		defer finish()
+		r.loop(ctx, current, stop)
+	}()
+}
+
+// releaseLocked detaches the stream and returns what it cost.
+func (r *repositoryRefs) releaseLocked() PlatformWatcher {
+	stream := r.stream
+	if r.stop != nil {
+		close(r.stop)
+	}
+	r.stream, r.stop = nil, nil
+	for _, cost := range r.folders {
+		r.watches.budget.Give(cost)
+	}
+	clear(r.folders)
+	clear(r.refused)
+	return stream
+}
+
+func (r *repositoryRefs) loop(ctx context.Context, stream PlatformWatcher, stop <-chan struct{}) {
+	for {
+		select {
+		case <-stop:
+			return
+		case drained := <-r.drains:
+			open := r.drain(ctx, stream)
+			close(drained)
+			if !open {
+				return
+			}
+		case ev, ok := <-stream.EventChannel():
+			if !ok {
+				return
+			}
+			r.observe(ctx, ev)
+		case err, ok := <-stream.ErrorChannel():
+			if !ok {
+				return
+			}
+			r.failed(ctx, err)
+		case _, ok := <-stream.ResyncChannel():
+			if !ok {
+				return
+			}
+			r.compareAll(ctx)
+		}
+	}
+}
+
+// drain handles what the stream already delivered and reports whether it is
+// still open.
+func (r *repositoryRefs) drain(ctx context.Context, stream PlatformWatcher) bool {
+	for {
+		select {
+		case ev, ok := <-stream.EventChannel():
+			if !ok {
+				return false
+			}
+			r.observe(ctx, ev)
+		case err, ok := <-stream.ErrorChannel():
+			if !ok {
+				return false
+			}
+			r.failed(ctx, err)
+		case _, ok := <-stream.ResyncChannel():
+			if !ok {
+				return false
+			}
+			r.compareAll(ctx)
+		default:
+			return true
+		}
+	}
+}
+
+func (r *repositoryRefs) failed(ctx context.Context, err error) {
+	if !errors.Is(err, fsnotify.ErrEventOverflow) {
+		r.mu.Lock()
+		r.lost = true
+		r.mu.Unlock()
+	}
+	r.compareAll(ctx)
+}
+
+// settle returns once every change made before the call was compared. The
+// root's own barrier already ordered the kernel stream that all watches of a
+// nonrecursive platform share.
+func (r *repositoryRefs) settle(ctx context.Context) {
+	r.mu.Lock()
+	stream, stop := r.stream, r.stop
+	r.mu.Unlock()
+	if stream == nil {
+		return
+	}
+	if flusher, ok := stream.(flushingPlatformWatcher); ok && r.watches.recursive {
+		flusher.Flush(ctx)
+	}
+	drained := make(chan struct{})
+	select {
+	case r.drains <- drained:
+	case <-stop:
+		return
+	case <-ctx.Done():
+		return
+	}
+	select {
+	case <-drained:
+	case <-ctx.Done():
+	}
+}
+
+// followOwn registers the folders of a checkout's index and logs.
+func (r *repositoryRefs) followOwn(reader *refObserver) {
+	r.follow(reader.surfaces.gitDir)
+	if isFolder(reader.surfaces.logs()) {
+		r.follow(reader.surfaces.logs())
+	}
+}
+
+// follow registers one folder. One that exists and gets no watch is refused:
+// its files are compared at the next read of Git state.
+func (r *repositoryRefs) follow(folder string) {
+	if r.watches.recursive {
+		return
+	}
+	cost, affordable := folderCost(folder)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stream == nil {
+		return
+	}
+	previous, held := r.folders[folder]
+	if held {
+		cost = previous
+	} else {
+		affordable = affordable && len(r.folders) < r.watches.maxDirs && r.watches.budget.Take(cost)
+	}
+	if affordable && r.stream.Add(folder) == nil {
+		r.folders[folder] = cost
+		delete(r.refused, folder)
+		return
+	}
+	if held || affordable {
+		r.watches.budget.Give(cost)
+	}
+	delete(r.folders, folder)
+	if isFolder(folder) {
+		r.refused[folder] = struct{}{}
+	}
+}
+
+func folderCost(folder string) (int, bool) {
+	if !descriptors.WatchEntryDescriptors {
+		return descriptors.DirectoryCost(0), true
+	}
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return 0, false
+	}
+	cost := descriptors.DirectoryCost(len(entries))
+	return cost, cost <= descriptors.DirectoryCostCeiling()
+}
+
+// reprice follows the width of a folder where each entry costs a descriptor.
+func (r *repositoryRefs) reprice(folder string) {
+	cost, affordable := folderCost(folder)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	previous, held := r.folders[folder]
+	if !held {
+		return
+	}
+	if affordable && (cost <= previous || r.watches.budget.Take(cost-previous)) {
+		r.watches.budget.Give(previous - cost)
+		r.folders[folder] = cost
+		return
+	}
+	r.releaseFolderLocked(folder, previous)
+	r.refused[folder] = struct{}{}
+}
+
+// forget returns the watches of a folder that is gone and of all below it.
+func (r *repositoryRefs) forget(path string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for folder, cost := range r.folders {
+		if pathWithin(path, folder) {
+			r.releaseFolderLocked(folder, cost)
+		}
+	}
+	maps.DeleteFunc(r.refused, func(folder string, _ struct{}) bool { return pathWithin(path, folder) })
+}
+
+func (r *repositoryRefs) releaseFolderLocked(folder string, cost int) {
+	if r.stream != nil {
+		_ = r.stream.Remove(folder)
+	}
+	delete(r.folders, folder)
+	r.watches.budget.Give(cost)
+}
+
+func (r *repositoryRefs) dropGoneRefusals() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	maps.DeleteFunc(r.refused, func(folder string, _ struct{}) bool { return !isFolder(folder) })
+}
+
+func (r *repositoryRefs) complete() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !r.lost && len(r.refused) == 0
+}
+
+// report logs the first time part of the repository has no watch.
+func (r *repositoryRefs) report() {
+	r.mu.Lock()
+	incomplete := r.lost || len(r.refused) > 0
+	warn := incomplete && !r.reported
+	r.reported = incomplete
+	refused, lost := len(r.refused), r.lost
+	r.mu.Unlock()
+	if warn {
+		slog.Warn("part of a repository has no watch; it is compared when Git state is read",
+			"repository_hash", observability.OpaqueRootHash(r.surfaces.commonDir), "unwatched_dirs", refused, "stream_lost", lost)
+	}
+}

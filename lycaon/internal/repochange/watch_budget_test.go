@@ -54,6 +54,9 @@ func (r *watcherRegistry) spentForTest() int {
 	for _, w := range r.byDir {
 		total += w.spentForTest()
 	}
+	if r.repositories != nil {
+		total += r.repositories.spentForTest()
+	}
 	return total
 }
 
@@ -261,7 +264,7 @@ func TestWatcherSpendsShortBudgetOnShallowDirectories(t *testing.T) {
 	}
 
 	// The root contains .git, app, lib, and dep. Past that measured root and
-	// the empty .git ref surface, exactly three empty registrations fit.
+	// the empty .git folder, exactly three empty registrations fit.
 	reg := newBudgetedRegistry(descriptors.DirectoryCost(4) + descriptors.DirectoryCost(0) + 3)
 	t.Cleanup(reg.CloseAll)
 	reg.Ensure(t.Context(), root)

@@ -49,6 +49,9 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait
 		if status == SettleUnsettled {
 			return SettleUnsettled
 		}
+		if repository, ok := w.refs.watched(); ok {
+			repository.settle(settleCtx)
+		}
 	}
 	for _, d := range []*debouncer{r.debounce, r.credDebounce} {
 		for _, done := range d.expedite(key) {
@@ -144,7 +147,6 @@ func (w *worktreeWatcher) drainPending(ctx context.Context) SettleStatus {
 			}
 			w.bumpLossEpoch()
 			w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
-			w.refs.reconcile(ctx, w.addRefDir)
 		default:
 			return status
 		}

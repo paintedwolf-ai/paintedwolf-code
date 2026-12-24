@@ -82,7 +82,7 @@ func TestFSEventsMixedLossReachesWorktreeOnce(t *testing.T) {
 			seen.Add(1)
 		}
 	}))
-	downstream := &worktreeWatcher{root: root, watcher: w, refs: refObserver{root: root, physicalRoot: root}}
+	downstream := &worktreeWatcher{root: root, watcher: w, refs: refObserver{root: root}}
 	downstream.drainPending(t.Context())
 	if downstream.lossEpoch != 1 {
 		t.Fatalf("expected one credential loss, got %d", downstream.lossEpoch)

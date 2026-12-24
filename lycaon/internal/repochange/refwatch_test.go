@@ -208,3 +208,25 @@ func TestRefWatchReportsAFirstFetchAndANewTag(t *testing.T) {
 		}
 	}
 }
+
+// Deleting .git and cloning again in the same place keeps the watch.
+func TestRefWatchFollowsARepositoryThatWasReplaced(t *testing.T) {
+	t.Cleanup(func() { repochange.ResetDebouncerForTest(context.Background()) })
+	repochangetest.Acquire(t)
+	dir := t.TempDir()
+	seedBareGitLayout(t, dir)
+	root := canonicalTestDir(t, dir)
+	ensureLiveRoot(t, dir)
+	testutil.FailErr(t, "remove repository", os.RemoveAll(filepath.Join(dir, ".git")))
+	seedBareGitLayout(t, dir)
+	var changed atomic.Int32
+	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if ev.ProjectDir == root && ev.Kind == repochange.RefsChanged {
+			changed.Add(1)
+		}
+	}))
+	tag := filepath.Join(dir, ".git", "refs", "tags", "v1")
+	testutil.FailErr(t, "make tag folder", os.MkdirAll(filepath.Dir(tag), 0o755))
+	testutil.FailErr(t, "write tag", os.WriteFile(tag, []byte("cccccccccccccccccccccccccccccccccccccccc\n"), 0o644))
+	testutil.WaitFor(t, "the new repository's tag is reported", func() bool { return changed.Load() > 0 })
+}

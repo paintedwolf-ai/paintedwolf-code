@@ -40,6 +40,7 @@ const (
 	reasonTTLEvent        credentialProducerReason = "ttl_event"
 	reasonIndexOnly       credentialProducerReason = "index_only"
 	reasonHeadMoved       credentialProducerReason = "head_moved"
+	reasonRefsChanged     credentialProducerReason = "refs_changed"
 	reasonPublicationWait credentialProducerReason = "publication_wait"
 	reasonResync          credentialProducerReason = "resync"
 	reasonPendingOverflow credentialProducerReason = "pending_overflow"
@@ -104,7 +105,7 @@ const (
 	causeOverflow          credentialStepCause = "overflow"
 	causeCredentialDelta   credentialStepCause = "credential_delta"
 	causeWorktreeDelta     credentialStepCause = "worktree_delta"
-	causeIndexOnly         credentialStepCause = "index_only"
+	causeOutsideTree       credentialStepCause = "outside_tree"
 	causeHeadCovered       credentialStepCause = "head_covered"
 	causeResync            credentialStepCause = "resync"
 	causeOpeningSuppressed credentialStepCause = "opening_suppressed"
@@ -262,6 +263,8 @@ func producerReasonForEvent(ev repochange.Event) credentialProducerReason {
 		return reasonIndexOnly
 	case repochange.HeadMoved:
 		return reasonHeadMoved
+	case repochange.RefsChanged:
+		return reasonRefsChanged
 	case repochange.WorktreeChanged:
 		return worktreeProducerReason(ev)
 	}
