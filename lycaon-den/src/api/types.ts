@@ -12894,7 +12894,7 @@ export interface components {
             assertion?: string;
         };
         /**
-         * @description State of one checklist row. Derived by the host from the coordinator's markdown markers; the coordinator never writes these strings directly.
+         * @description State of one checklist row, derived by the host from the item's state in the coordinator's plan.
          * @enum {string}
          */
         ProgressState: "pending" | "done" | "na";

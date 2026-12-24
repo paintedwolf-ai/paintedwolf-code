@@ -45,7 +45,7 @@ func (p Preparer) Prepare(_ context.Context, _ recordcommits.Commit, requests []
 		if r.Relation != recordrelations.PlanChecks {
 			continue
 		}
-		raw, err := json.Marshal(prepared{TurnID: p.TurnID})
+		raw, err := json.Marshal(prepared(p))
 		if err != nil {
 			return nil, err
 		}

@@ -37,9 +37,6 @@ func SplitReturning(tokens []string) (Returning, bool) {
 	if tokens[into+2] == "." {
 		end += 2
 	}
-	if Fold(tokens[end]) == "as" {
-		end += 2
-	}
 	r := Returning{
 		Insert: strings.Join(tokens[:at], " "),
 		list:   strings.TrimSuffix(strings.Join(tokens[at+1:], " "), ";"),
@@ -53,7 +50,8 @@ func SplitReturning(tokens []string) (Returning, bool) {
 	return r, true
 }
 
-// Read is the query for the RETURNING list over the rows that rowids name.
+// Read is the query for the RETURNING list over the rows that rowids name. The
+// list knows the table by its name, not by an alias of the INSERT.
 func (r Returning) Read(rowids []string) string {
 	return "SELECT " + r.list + " FROM " + r.target + " WHERE rowid IN (" + strings.Join(rowids, ", ") + ") ORDER BY rowid"
 }
