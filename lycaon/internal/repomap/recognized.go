@@ -139,11 +139,13 @@ func (w *treeWalk) damage(node *gotreesitter.Node) callform.Damage {
 func fault(node *gotreesitter.Node) bool { return node.IsError() || node.IsMissing() }
 
 // signatureBroken looks from the name to the last parameter list before the
-// body. Without one, only a skipped word directly after the name counts: that
-// word can be the name. Skipped punctuation stands behind a whole name.
+// body. A skipped word directly behind them, or behind a name without them,
+// makes the text something else than the grammar found. Before a known body it
+// can only be a macro. Skipped punctuation takes nothing away.
 func signatureBroken(definition, name *gotreesitter.Node, w *treeWalk) bool {
 	end := definition.EndByte()
-	if start, _, ok := findBodySpan(w, definition); ok {
+	start, _, hasBody := findBodySpan(w, definition)
+	if hasBody {
 		end = uint32(start) //nolint:gosec // the start of a node is a uint32
 	}
 	var header []*gotreesitter.Node
@@ -165,8 +167,9 @@ func signatureBroken(definition, name *gotreesitter.Node, w *treeWalk) bool {
 	for node := name; node != nil && node != definition; node = node.Parent() {
 		collect(w.after(node))
 	}
-	if last < 0 {
-		return name != definition && len(header) > 0 && header[0].IsError() && holdsWord(header[0], w)
+	follows := last >= 0 && !hasBody || last < 0 && name != definition
+	if behind := last + 1; follows && behind < len(header) && header[behind].IsError() && holdsWord(header[behind], w) {
+		return true
 	}
 	return slices.ContainsFunc(header[:last+1], func(node *gotreesitter.Node) bool {
 		return unreadable(node) || isParameters(node, w) && listBroken(node, w)

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // TestSourceAPIColdToWarmDeclarationTransitionWithoutPrewarming exercises a real

@@ -205,6 +205,25 @@ func TestWatchedRowsExpireDuringCollection(t *testing.T) {
 	}
 }
 
+type stubCleanIndex struct {
+	instance uint64
+	revision uint64
+	files    []DiscoveredFile
+}
+
+func (s *stubCleanIndex) Instance() uint64 { return s.instance }
+func (s *stubCleanIndex) Revision() uint64 { return s.revision }
+func (s *stubCleanIndex) ValidateCoverage(ctx context.Context) (uint64, uint64, bool) {
+	if ctx.Err() != nil {
+		return 0, 0, false
+	}
+	return s.instance, s.revision, true
+}
+func (s *stubCleanIndex) DiscoverFiles(context.Context) ([]DiscoveredFile, error) {
+	return append([]DiscoveredFile(nil), s.files...), nil
+}
+func (s *stubCleanIndex) Close() error { return nil }
+
 type countedCatalog struct {
 	stubCleanIndex
 	discoveries int
