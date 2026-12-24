@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,9 +16,11 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/reporting"
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 // tool calls update_progress for the session's plan.
@@ -189,7 +192,28 @@ func TestItemsGivenUpLeaveRoomForNewOnes(t *testing.T) {
 	}
 }
 
-// Every text of a check has one limit, whichever way the check is declared.
+// statedLimit is the longest text that the update_progress schema shows the model
+// for a column of a check.
+func statedLimit(t *testing.T, column string) int {
+	t.Helper()
+	schemas, err := toolschema.LoadBundled()
+	testutil.FailErr(t, "load schemas", err)
+	path := []string{"objective", "predicate", column}
+	if part, ok := strings.CutPrefix(column, "artifact_"); ok {
+		path = []string{"objective", "artifact", part}
+	}
+	node := schemas.Tools[toolcontract.ToolUpdateProgress].Schema
+	for _, name := range path {
+		props, _ := node["properties"].(map[string]any)
+		node, _ = props[name].(map[string]any)
+	}
+	limit, err := strconv.Atoi(fmt.Sprint(node["maxLength"]))
+	testutil.FailErr(t, "read the limit of "+column, err)
+	return limit
+}
+
+// A text of a check may be as long as the model was told, in characters, whichever
+// way the check is declared.
 func TestACheckHasOneSetOfLimits(t *testing.T) {
 	checks, ok := recordrelations.Lookup(string(recordrelations.PlanChecks))
 	if !ok || checks.Write == nil {
@@ -203,8 +227,8 @@ func TestACheckHasOneSetOfLimits(t *testing.T) {
 		if spec.Authority != recordrelations.ColumnAgent || !spec.KeepsText() {
 			continue
 		}
-		bounded := false
-		for _, length := range []int{1, 128, 129, 512, 513, 2048, 2049} {
+		limit := statedLimit(t, column)
+		for _, length := range []int{1, limit, limit + 1} {
 			text := strings.Repeat("é", length)
 			if column == "expected" {
 				text = strings.Repeat("x", length)
@@ -228,18 +252,13 @@ func TestACheckHasOneSetOfLimits(t *testing.T) {
 					row[name] = v
 				}
 			}))
-			if (byTool == nil) != (byRows == nil) {
-				t.Errorf("%s of %d characters: the tool answers %v, the rows %v", column, length, byTool, byRows)
-			}
-			if byRows != nil {
-				bounded = true
-				if code(byTool) != policycode.ToolArgsInvalid || reason(byRows) != string(progress.WriteCheckInvalid) {
+			if length <= limit {
+				if byTool != nil || byRows != nil {
 					t.Errorf("%s of %d characters: the tool answers %v, the rows %v", column, length, byTool, byRows)
 				}
+			} else if code(byTool) != policycode.ToolArgsInvalid || reason(byRows) != string(progress.WriteCheckInvalid) {
+				t.Errorf("%s of %d characters: the tool answers %v, the rows %v", column, length, byTool, byRows)
 			}
-		}
-		if !bounded {
-			t.Errorf("%s has no limit", column)
 		}
 	}
 }
