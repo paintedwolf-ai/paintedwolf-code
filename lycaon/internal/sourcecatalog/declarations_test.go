@@ -1104,7 +1104,7 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 	files := make([]declindex.DiscoveredFile, 0, totalFiles)
 	for i := range totalFiles {
 		rel := fmt.Sprintf("d%03d/f%06d.go", i/100, i)
-		files = append(files, declindex.DiscoveredFile{Path: rel, RevisionKey: "rev1", ContentSHA256: "rev1-sha"})
+		files = append(files, declindex.DiscoveredFile{Path: rel, RevisionKey: "rev1"})
 		var name string
 		switch {
 		case i < 10:
