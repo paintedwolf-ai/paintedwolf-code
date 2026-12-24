@@ -189,7 +189,12 @@ type RefusalsFacts struct {
 	RefusedCredentialStorePaths []string
 	RefusedTerminalReadPaths    []string
 	RefusedTerminalWritePaths   []string
-	RefusedSocketPaths          []string
+	// RefusedProjectFolders are names project configuration is read through
+	// that nothing prepared elsewhere may take.
+	RefusedProjectFolders []string
+	// MadeProjectFolders are those the host then created, empty.
+	MadeProjectFolders []string
+	RefusedSocketPaths []string
 	// RefusedOwnSocketPaths are chat-owned sockets refused by raw path that are
 	// reachable by reference without review.
 	RefusedOwnSocketPaths       []string

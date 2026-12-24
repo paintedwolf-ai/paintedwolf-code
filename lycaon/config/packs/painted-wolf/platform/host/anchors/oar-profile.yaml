@@ -295,6 +295,12 @@ host_facts:
  - name: paintedwolf.refused_terminal_write_paths
    type: list<string>
    observation: Kernel-observed write paths whose floor no approval opens.
+ - name: paintedwolf.refused_project_folders
+   type: list<string>
+   observation: Names project skills or settings are read through where the sandbox refused what the invocation put there; empty when none.
+ - name: paintedwolf.made_project_folders
+   type: list<string>
+   observation: Those names where the invocation was refused a new folder and the host then created it, empty; empty when none.
  - name: paintedwolf.socket_path_references
    type: string
    observation: Bound endpoint reference syntax for the observed socket paths.

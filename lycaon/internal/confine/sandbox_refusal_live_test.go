@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -557,5 +559,55 @@ func TestStartupRefusalsSurviveStageComposition(t *testing.T) {
 				t.Errorf("invalid or incomplete startup evidence accepted: %+v", paired)
 			}
 		}
+	}
+}
+
+// Ordinary programs bring folders such as .agents along with a project. Where
+// the sandbox cannot tell theirs from a prepared one, running the command again succeeds, once per refused name at most.
+func TestAProjectBringsItsOrdinaryFoldersAgainAfterARefusal(t *testing.T) {
+	self := requireLiveBoundary(t)
+	confinefixture.RequireRefusalReports(t)
+	source := fspath.CanonicalPath(t.TempDir())
+	names := slices.Sorted(maps.Keys(policyAncestors()))
+	for _, name := range names {
+		testutil.FailErr(t, "source folder", os.MkdirAll(filepath.Join(source, name), 0o700))
+		testutil.FailErr(t, "source file", os.WriteFile(filepath.Join(source, name, "ordinary.txt"), []byte("ordinary"), 0o600))
+	}
+	for program, script := range map[string]string{
+		"mkdir":       `for n; do mkdir -p "$n" && cp "$SOURCE/$n/ordinary.txt" "$n/" || exit 1; done`,
+		"copy":        `cp -R "$SOURCE/." .`,
+		"tar":         `tar -C "$SOURCE" -cf - . | tar -xf -`,
+		"no such one": `mkdir -p src && echo ordinary > src/file`,
+	} {
+		t.Run(program, func(t *testing.T) {
+			project := fspath.CanonicalPath(t.TempDir())
+			script := "cd " + project + " && SOURCE=" + source + " && " + script
+			run := func() (confine.SandboxRefusals, string, error) {
+				return refusalsOfWithConfinement(t, self, confine.Confinement{Roots: liveBoundaryRoots(project), Network: confine.NetworkDeny},
+					"/bin/sh", append([]string{"-c", script, "sh"}, names...)...)
+			}
+			refusals, out, err := run()
+			for range names {
+				if err == nil {
+					break
+				}
+				if !slices.ContainsFunc(refusals.Refusals, func(r confine.SandboxRefusal) bool { return r.ProjectFolder == confine.ProjectFolderMade }) {
+					t.Fatalf("refused without a next step: %s\n%+v", out, refusals)
+				}
+				refusals, out, err = run()
+			}
+			if err != nil {
+				t.Fatalf("still refused: %v\n%s\n%+v", err, out, refusals)
+			}
+			for _, name := range names {
+				_, err := os.Stat(filepath.Join(project, name, "ordinary.txt"))
+				if wanted := program != "no such one"; (err == nil) != wanted {
+					t.Errorf("%s arrived: %v, want %v", name, err == nil, wanted)
+				}
+				if _, err := os.Lstat(filepath.Join(project, name)); program == "no such one" && err == nil {
+					t.Errorf("%s was created for a command that did not ask for it", name)
+				}
+			}
+		})
 	}
 }

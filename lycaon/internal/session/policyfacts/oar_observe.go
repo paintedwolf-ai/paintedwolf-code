@@ -166,6 +166,12 @@ func observeGitTransport(gc *oar.GuardContext, transports []confine.GitTransport
 // layer's recovery would request, including eligible exact protected files.
 func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusals) {
 	for _, refusal := range refusals.Refusals {
+		switch refusal.ProjectFolder {
+		case confine.ProjectFolderRefused:
+			gc.Refusals.RefusedProjectFolders = appendUnique(gc.Refusals.RefusedProjectFolders, refusal.Target)
+		case confine.ProjectFolderMade:
+			gc.Refusals.MadeProjectFolders = appendUnique(gc.Refusals.MadeProjectFolders, refusal.Target)
+		}
 		switch refusal.Recovery {
 		case confine.RecoverCredentialStore:
 			target := refusal.Target

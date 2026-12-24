@@ -50,6 +50,8 @@ func TestMixedRefusalsSeparateTerminalPathsFromRecoveryGrants(t *testing.T) {
 			{Operation: "file-write-data", Target: "/workspace/output.txt", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot, Grant: "/workspace"},
 			{Operation: "file-read-metadata", Target: "/state/store.db", Layer: confine.FloorReadControlPlane, Recovery: confine.RecoverNone},
 			{Operation: "file-write-create", Target: "/state/approvals.yaml", Layer: confine.FloorControlPlane, Recovery: confine.RecoverNone},
+			{Operation: "file-write-create", Target: "/workspace/.agents", Recovery: confine.RecoverNone, ProjectFolder: confine.ProjectFolderRefused},
+			{Operation: "file-write-create", Target: "/workspace/.paintedwolf", Recovery: confine.RecoverNone, CreatesDirectory: true, ProjectFolder: confine.ProjectFolderMade},
 		},
 	}})
 	for _, tc := range []struct {
@@ -60,6 +62,8 @@ func TestMixedRefusalsSeparateTerminalPathsFromRecoveryGrants(t *testing.T) {
 		{"write paths", gc.Refusals.RefusedWritePaths, []string{"/workspace/output.txt"}},
 		{"terminal reads", gc.Refusals.RefusedTerminalReadPaths, []string{"/state/store.db"}},
 		{"terminal writes", gc.Refusals.RefusedTerminalWritePaths, []string{"/state/approvals.yaml"}},
+		{"refused project folders", gc.Refusals.RefusedProjectFolders, []string{"/workspace/.agents"}},
+		{"made project folders", gc.Refusals.MadeProjectFolders, []string{"/workspace/.paintedwolf"}},
 		{"read grants", gc.Refusals.RefusedReadGrants, []string{"/credentials/token"}},
 		{"credential store paths", gc.Refusals.RefusedCredentialStorePaths, []string{"/Users/person/Library/Keychains/login.keychain-db"}},
 		{"write grants", gc.Refusals.RefusedWriteGrants, []string{"/workspace"}},
