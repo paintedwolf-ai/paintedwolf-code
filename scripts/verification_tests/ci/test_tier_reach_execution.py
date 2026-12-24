@@ -397,7 +397,7 @@ class TierReachTests(unittest.TestCase):
         path = 'printf "path=%s\\n" "$x" >> "$GITHUB_OUTPUT"'
         steps = [{"id": "off", "run": path, "if": "matrix.nix"}, {"id": "on", "run": path},
                  {"id": "never", "run": path, "if": False}, {"id": "program", "run": 'python3 plan.py >> "$GITHUB_OUTPUT"'},
-                 {"id": "outside", "uses": "owner/action@v1"}, {"id": "silent", "run": "true"},
+                 {"id": "outside", "uses": "owner/action@v1"}, {"id": "unseen", "run": "python3 plan.py"},
                  {"id": "local", "uses": "./.github/actions/setup-opengrep"}, {"id": "maybe", "run": path, "if": "inputs.other == 'x' && matrix.shell"}]
         values = Values({"lane": "race", "nix": False, "shell": True, "minutes": 5}, {"profile": "fast"}, "Linux", steps)
         for expression, expected in {
@@ -407,7 +407,7 @@ class TierReachTests(unittest.TestCase):
             "inputs.other == 'x'": None, "format('{0}/x', runner.temp)": None, "matrix.nix && format('it''s') || ''": "",
             "steps.off.outputs.path": "", "steps.on.outputs.path": None, "steps.maybe.outputs.path": None,
             "steps.on.outcome": None, "steps.never.outputs.path": "", "steps.program.outputs.any": None,
-            "steps.outside.outputs.any": None, "steps.local.outputs.artifact-directory": None,
+            "steps.outside.outputs.any": None, "steps.unseen.outputs.any": None, "steps.local.outputs.artifact-directory": None,
         }.items():
             with self.subTest(expression):
                 self.assertEqual(values.evaluate(expression), expected)
@@ -415,8 +415,7 @@ class TierReachTests(unittest.TestCase):
         self.assertIsNone(values.text("${{ matrix.lane }}-${{ github.sha }}"))
         self.assertEqual(values.environment({"env": {"ON": True, "OFF": False, "EMPTY": None, "COUNT": 3}}),
                          {"ON": "true", "OFF": "false", "EMPTY": "", "COUNT": "3"})
-        for broken in ("steps.onn.outputs.path", "steps.on.outputs.paht", "steps.silent.outputs.path",
-                       "steps.local.outputs.absent", "matrix.nix &&", "(matrix.nix", "matrix.nix matrix.shell", "matrix['nix']"):
+        for broken in ("steps.onn.outputs.path", "steps.on.outputs.paht", "steps.local.outputs.absent", "matrix.nix &&", "(matrix.nix", "matrix.nix matrix.shell", "matrix['nix']"):
             with self.subTest(broken), self.assertRaises(ValueError):
                 values.evaluate(broken)
 
