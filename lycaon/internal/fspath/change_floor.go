@@ -5,9 +5,15 @@ import "time"
 // measuredFileSystems lists the file systems on which a change floor holds,
 // with what was observed there. An entry on any other file system never
 // settles, so whatever depends on it is read again.
+//
+// Overlay is absent because a floor fails there: it grants a read lease while
+// a writable mapping of the file is live, and stores through that mapping leave
+// ctime alone.
 var measuredFileSystems = map[string]string{
 	"ext4":  "Linux 7.0: the first store through each new mapping moves ctime; a write after ctime passed the coarse clock always moves it",
 	"tmpfs": "Linux 7.0: as ext4",
+	"btrfs": "Linux 7.0: as ext4, also with compression and without copy-on-write",
+	"xfs":   "Linux 7.0: as ext4, except that swapping two files keeps both ctimes; the file number at each path changes instead",
 	"apfs":  "Darwin 27.2: a write always moves ctime; mapped stores move it when flushed or unmapped",
 }
 
