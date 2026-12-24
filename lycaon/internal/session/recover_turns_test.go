@@ -64,9 +64,7 @@ func awaitIdleDisposition(t *testing.T, ch <-chan api.EventEnvelope) api.Session
 	t.Helper()
 	defer testutil.TrackWaitPhase(t, "session idle disposition", testutil.WaitPhaseSessionIdlePublication)()
 	disposition, err := readIdleDisposition(t.Context(), ch)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "await idle disposition", err)
 	return disposition
 }
 
