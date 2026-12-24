@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import artifact_paths
 from artifact_paths import run_root
 from verification_lifecycle import run_lease
 
@@ -76,6 +77,15 @@ class OperationTempExecution(unittest.TestCase):
                 listener.bind(str(sock_path))
                 self.assertTrue(sock_path.is_socket())
         self.assertFalse(temp.parent.exists())
+
+    def test_a_mac_that_nobody_gave_a_temp_folder_leaves_room_for_a_tools_sockets(self):
+        default = "/private/var/folders/xx/0123456789abcdefghij0123456789/T"
+        with mock.patch.object(artifact_paths.sys, "platform", "darwin"), \
+                mock.patch.object(artifact_paths.os, "confstr", return_value=default):
+            root = run_root({"TMPDIR": default})
+            self.assertEqual(run_root({"TMPDIR": "/Volumes/tests"}).parent, Path("/Volumes/tests").resolve())
+        socket_path = root / "s.12345678" / "t" / "fixture-12345678" / "pgp-12345678" / "S.gpg-agent.browser"
+        self.assertLess(len(str(socket_path)), 104)
 
     def test_operation_environment_points_go_and_temp_into_the_run_and_keeps_the_host_temp(self):
         run = Path("/runs/stage.lease.x/tmp")
