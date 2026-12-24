@@ -3,6 +3,8 @@ package sourceapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"path"
 	"path/filepath"
 	"strings"
@@ -23,28 +25,12 @@ type workerWorkspaceProjection struct {
 	tree           []sourcetree.WorkerWorkspace
 	branchRoots    map[string]struct{}
 	familySessions map[string]struct{}
+	unavailable    bool
 }
 
-// workerDescriptorKey is the comparison tuple for chat-switch replacement.
-type workerDescriptorKey struct {
-	workspaceKey string
-	incarnation  string
-	state        wire.WorkerWorkspaceState
-}
-
-func workerDescriptorsEqual(a, b []wire.WorkerWorkspaceDescriptor) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if (workerDescriptorKey{a[i].WorkspaceKey, a[i].Incarnation, a[i].State}) !=
-			(workerDescriptorKey{b[i].WorkspaceKey, b[i].Incarnation, b[i].State}) {
-			return false
-		}
-	}
-	return true
-}
-
+// chatWorkerWorkspaces reads the workers of a chat for its tree. Workers that
+// cannot be read are part of the answer, since the rest of the tree does not
+// depend on them.
 func (s *Trees) chatWorkerWorkspaces(ctx context.Context, scope pagedview.Scope, chatID string, includeWorkers bool) (workerWorkspaceProjection, error) {
 	if !includeWorkers || strings.TrimSpace(chatID) == "" {
 		return workerWorkspaceProjection{}, nil
@@ -56,8 +42,12 @@ func (s *Trees) chatWorkerWorkspaces(ctx context.Context, scope pagedview.Scope,
 		return workerWorkspaceProjection{}, rejectedSourceIntent("chat_id must be a UUID.")
 	}
 	descriptors, err := s.Views.Workspace.WorkerWorkspaces.Descriptors(ctx, people.Person{ID: scope.Person}, scope.Project, chatID)
+	if ended := ctx.Err(); ended != nil {
+		return workerWorkspaceProjection{}, ended
+	}
 	if err != nil {
-		return workerWorkspaceProjection{}, err
+		slog.WarnContext(ctx, "Workers could not be read for Files", "chat", chatID, "error", err, "cause", errors.Unwrap(err))
+		return workerWorkspaceProjection{unavailable: true}, nil
 	}
 	out := workerWorkspaceProjection{
 		branchRoots:    make(map[string]struct{}, len(descriptors)),
@@ -120,9 +110,32 @@ func (r *treeWorkerResolver) ResolveLive(ctx context.Context, workspaceKey, expe
 	}, nil
 }
 
-// refreshTreeWorkers recomputes the view's worker workspace descriptors from
-// the selected chat family and updates the paged tree if anything changed.
-// Failures mark the view's worker section unavailable rather than failing silently.
+// showWorkers puts the workers of a chat into the tree and reports whether the
+// tree changed. Workers that could not be read mark their section unavailable:
+// those already shown for the same chat stay, those of another chat go.
+// The caller holds view.mu.
+func (view *sourceView) showWorkers(ctx context.Context, chatID string, workers workerWorkspaceProjection) bool {
+	nav := &view.navigation
+	changed := false
+	if !workers.unavailable || nav.treeIntent.ChatID != chatID {
+		replaced, err := nav.tree.ReplaceWorkerWorkspaces(ctx, workers.tree)
+		if err != nil {
+			slog.WarnContext(ctx, "Workers could not be shown in Files", "chat", chatID, "error", err)
+			workers.unavailable = true
+		} else {
+			changed = replaced
+			nav.workers, nav.workerBranchRoots, nav.workerFamilySessions = workers.details, workers.branchRoots, workers.familySessions
+		}
+	}
+	if nav.workersUnavailable != workers.unavailable {
+		nav.workersUnavailable = workers.unavailable
+		view.projectionRevision = uuid.NewString()
+		changed = true
+	}
+	return changed
+}
+
+// refreshTreeWorkers reads the selected chat's workers again and updates the tree.
 func (s *Trees) refreshTreeWorkers(ctx context.Context, view *sourceView) {
 	view.mu.Lock()
 	chatID := view.navigation.treeIntent.ChatID
@@ -136,9 +149,8 @@ func (s *Trees) refreshTreeWorkers(ctx context.Context, view *sourceView) {
 	if s.Views == nil || s.Views.Workspace == nil || s.Views.Workspace.WorkerWorkspaces == nil {
 		return
 	}
-	proj, err := s.chatWorkerWorkspaces(ctx, scope, chatID, true)
+	workers, err := s.chatWorkerWorkspaces(ctx, scope, chatID, true)
 	if err != nil {
-		s.markTreeWorkersUnavailable(view, chatID)
 		return
 	}
 	view.mu.Lock()
@@ -146,44 +158,10 @@ func (s *Trees) refreshTreeWorkers(ctx context.Context, view *sourceView) {
 		view.mu.Unlock()
 		return
 	}
-	tree := view.navigation.tree
-	changed, err := tree.ReplaceWorkerWorkspaces(ctx, proj.tree)
-	if err != nil {
-		view.mu.Unlock()
-		s.markTreeWorkersUnavailable(view, chatID)
-		return
-	}
-	clearedUnavailable := view.navigation.workersUnavailable
-	view.navigation.workers = proj.details
-	view.navigation.workerBranchRoots = proj.branchRoots
-	view.navigation.workerFamilySessions = proj.familySessions
-	view.navigation.workersUnavailable = false
-	if clearedUnavailable {
-		view.projectionRevision = uuid.NewString()
-	}
+	changed := view.showWorkers(ctx, chatID, workers)
 	view.mu.Unlock()
-
 	if changed {
-		s.retainSourceWork(view, tree.Prepare())
-		view.notifier.Notify(true)
-	} else if clearedUnavailable {
-		view.notifier.Notify(true)
-	}
-}
-
-func (s *Trees) markTreeWorkersUnavailable(view *sourceView, chatID string) {
-	view.mu.Lock()
-	if view.ctx.Err() != nil || view.navigation.treeIntent.ChatID != chatID {
-		view.mu.Unlock()
-		return
-	}
-	alreadyUnavailable := view.navigation.workersUnavailable
-	view.navigation.workersUnavailable = true
-	if !alreadyUnavailable {
-		view.projectionRevision = uuid.NewString()
-	}
-	view.mu.Unlock()
-	if !alreadyUnavailable && view.notifier != nil {
+		s.retainSourceWork(view, view.navigation.tree.Prepare())
 		view.notifier.Notify(true)
 	}
 }

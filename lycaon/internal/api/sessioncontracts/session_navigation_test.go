@@ -4,17 +4,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/lycaon/lycaon/internal/workeridentity"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
@@ -23,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -117,6 +121,29 @@ type navCountingBranches struct {
 func (c *navCountingBranches) EnsureWorkerBranch(ctx context.Context, jobID string) (*wire.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {
 	c.calls.Add(1)
 	return c.inner.EnsureWorkerBranch(ctx, jobID)
+}
+
+// placedBranch makes a branch for jobID on a volume of its own, in the on-disk
+// shapes the placement registry reads, and returns how to take the volume away.
+func placedBranch(t *testing.T, stateRoot, jobID string) (branch string, disconnect func()) {
+	t.Helper()
+	const id = "away"
+	projectKey := enginepaths.ProjectKey(stateRoot)
+	folder := filepath.Join(t.TempDir(), enginepaths.WorkerPlacementDirName(os.Getuid(), stateRoot))
+	branch = filepath.Join(enginepaths.WorkerBranchesRootUnder(folder), projectKey, jobID)
+	testutil.FailErr(t, "make placed branch", os.MkdirAll(branch, 0o700))
+	write := func(path string, value any) {
+		raw, err := json.Marshal(value)
+		testutil.FailErr(t, "encode placement", err)
+		testutil.FailErr(t, "write placement", os.WriteFile(path, raw, 0o600))
+	}
+	write(filepath.Join(folder, "placement.json"), map[string]any{"format_version": 1, "id": id, "state_key": projectKey})
+	write(filepath.Join(stateRoot, enginepaths.WorkerPlacementsFileName), workerplacement.Registry{
+		FormatVersion: 1,
+		Folders:       []workerplacement.Folder{{ID: id, Path: folder, VolumeRoot: filepath.Dir(folder), Kind: workerplacement.KindVolumeRoot}},
+		Branches:      map[string]string{workerplacement.BranchKey(projectKey, jobID): id},
+	})
+	return branch, func() { testutil.FailErr(t, "disconnect the volume", os.RemoveAll(folder)) }
 }
 
 func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) {
@@ -267,6 +294,29 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	testutil.FailErr(t, "resolve worker link", err)
 	if len(goneOut) != 1 || goneOut[0].Status != wire.NavigationUnavailable || goneOut[0].UnavailableReason != wire.NavigationUnavailableReasonWorkspaceGone {
 		t.Fatalf("gone worker navigation = %+v, want unavailable/workspace_gone", goneOut)
+	}
+
+	// A workspace on a volume that is not connected has no answer yet, so the link keeps the one it has.
+	awayJobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
+		AgentType: "implementer",
+		Prompt:    "a", Brief: "a", ProjectID: proj.ID, ParentSessionID: sess.ID,
+		WorkspacePath: primary,
+		Scope:         &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue placed worker", err)
+	awayBranch, disconnect := placedBranch(t, db.DataDir(database), awayJobID)
+	testutil.FailErr(t, "placed branch meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(awayBranch), workspace.JobMeta{
+		Roots:            []workspace.JobMetaRoot{{ID: rootID, Label: proj.Roots[0].Label, Path: primary, IsPrimary: true}},
+		SnapshotComplete: true,
+	}))
+	workertest.BindBranch(t, database, awayJobID, awayBranch)
+	disconnect()
+	awayRefs := []wire.NavigationReference{
+		{ID: "ref-away", Syntax: "link", Mention: "primary.go", ProjectID: proj.ID, RootID: rootID, Path: "primary.go", Explicit: true, Status: wire.NavigationPending},
+	}
+	awayOut, err := srv.Admin.SessionAdmin.Navigation.ResolveNavigationJob(t.Context(), owner, sess.ID, p, awayJobID, awayRefs)
+	if !errors.Is(err, workspace.ErrBranchVolumeUnavailable) || !reflect.DeepEqual(awayOut, awayRefs) {
+		t.Fatalf("link into an absent volume = %+v, %v", awayOut, err)
 	}
 
 	// 4. Shared-scope worker resolves against the project trunk with no worker_id or workspace_key.

@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/project"
@@ -87,7 +86,7 @@ func (s *Workspace) HandleOpenOutsideFile(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Workspace) trackOpenedOutsideFile(w http.ResponseWriter, r *http.Request, p *project.Project, chatID, rel string, file *os.File, location *sourceledger.ChatLocation) {
-	if scratch, _, ok := confine.SessionScratchOwner(file.Name()); ok && confine.PathAtOrUnder(fspath.CanonicalPath(file.Name()), enginepaths.ProgramTempUnder(scratch)) {
+	if s.isProgramTempPath(file.Name()) {
 		s.responses.InvalidField(w, "path", "is program temporary storage, which has no history")
 		return
 	}
@@ -125,10 +124,7 @@ func (s *Workspace) trackOpenedOutsideFile(w http.ResponseWriter, r *http.Reques
 	}
 	notifyChatLocationChange(r, p)
 	dto := chatLocationDTO(p, *location)
-	if _, err := s.labelScratch(r.Context(), chatID, &dto); err != nil {
-		s.responses.InternalError(w, r, err)
-		return
-	}
+	s.labelScratch(r.Context(), chatID, &dto)
 	httpio.WriteJSON(w, http.StatusOK, wire.OpenedOutsideFile{RootID: p.Outside.ID, Path: rel, FileID: tracked.FileID, Location: dto})
 }
 
@@ -202,10 +198,7 @@ func (s *Workspace) HandleUpdateSourceChatLocation(w http.ResponseWriter, r *htt
 		notifyChatLocationChange(r, p)
 	}
 	dto := chatLocationDTO(p, location)
-	if _, err := s.labelScratch(r.Context(), location.SessionID, &dto); err != nil {
-		s.responses.InternalError(w, r, err)
-		return
-	}
+	s.labelScratch(r.Context(), location.SessionID, &dto)
 	httpio.WriteJSON(w, http.StatusOK, dto)
 }
 

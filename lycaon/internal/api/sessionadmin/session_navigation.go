@@ -202,13 +202,11 @@ func (s *Navigation) resolveNavigationJob(
 				return unavailable(key, wire.NavigationUnavailableReasonWorkspaceCleared), nil
 			case workerworkspace.FaultGone:
 				return unavailable(key, wire.NavigationUnavailableReasonWorkspaceGone), nil
-			case workerworkspace.FaultVolumeUnavailable:
-				return unavailable(key, wire.NavigationUnavailableReasonVolumeUnavailable), nil
 			case workerworkspace.FaultReplaced:
 				return unavailable(key, ""), nil
 			case workerworkspace.FaultNotFound:
 				return unavailable("", ""), nil
-			case workerworkspace.FaultUnavailable:
+			case workerworkspace.FaultVolumeUnavailable, workerworkspace.FaultUnavailable:
 				return refs, err
 			}
 		}

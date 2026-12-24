@@ -3,6 +3,7 @@
 package sourceapi
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
 	dbquery "github.com/lycaon/lycaon/internal/db"
@@ -137,5 +139,16 @@ func TestOpenedOutsideFileStaysOutOfEngineState(t *testing.T) {
 		if detail.Label != filepath.Base(detail.Path) || detail.Access != nil || unnamed.roots[i].Hide != enginepaths.ProgramTempDirName {
 			t.Errorf("unnamed location = %+v, root = %+v", detail, unnamed.roots[i])
 		}
+	}
+	// Hiding it is stored, so it is not reported as failed.
+	hidden := true
+	hide := callSourceViewHandlerAs(t, ctx, func(w http.ResponseWriter, r *http.Request) {
+		chi.RouteContext(r.Context()).URLParams.Add("location_id", workerLocation.ID)
+		server.Workspace.HandleUpdateSourceChatLocation(w, r)
+	}, p.ID, "", wire.UpdateSourceChatLocationRequest{Hidden: &hidden})
+	var updated wire.SourceChatLocation
+	testutil.FailErr(t, "decode hidden location", json.Unmarshal(hide.Body.Bytes(), &updated))
+	if hide.Code != http.StatusOK || !updated.Hidden || updated.Label != filepath.Base(workerScratch) {
+		t.Errorf("hide an unnamed location: %d %s", hide.Code, hide.Body.String())
 	}
 }

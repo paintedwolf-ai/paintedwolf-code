@@ -31,7 +31,8 @@ export class FilesTreeSession extends SourceViewSession<"tree"> {
   protected override saveAcceptedIntent(state: SourceTreeView): Promise<void> {
     const projectRoots = new Set(state.roots.map(root => root.id));
     const disclosures = state.intent.disclosures?.filter(rule => !rule.address.workspace_key && projectRoots.has(rule.address.root_id)) ?? [];
-    if (state.intent.chat_id) {
+    // An unread worker list has no expansions to save; the saved ones wait for it.
+    if (state.intent.chat_id && !state.workers_unavailable) {
       const workerDisclosures = state.intent.disclosures?.filter(rule => Boolean(rule.address.workspace_key)) ?? [];
       saveWorkerTreeDisclosures(state.workspace_id, state.intent.chat_id, workerDisclosures);
     }

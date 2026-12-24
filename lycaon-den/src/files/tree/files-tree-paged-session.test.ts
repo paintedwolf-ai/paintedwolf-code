@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { createSourceViewsClient } from "../../api/source-views-client.ts";
 import type { SourceTreeCommand, SourceTreeFrame, SourceTreeView, SourceTreeViewCreate } from "../../api/types.ts";
-import { saveFilesTreeIntent } from "./files-tree-intent-state.ts";
+import { saveFilesTreeIntent, saveWorkerTreeDisclosures } from "./files-tree-intent-state.ts";
 import { FilesTreeSession } from "./files-tree-paged-session.ts";
 import { buildPagedTreeModel, UNKNOWN_SUBTREE_END } from "./files-tree-paged-model.ts";
 import { treeLayoutRange } from "./files-tree-sticky.ts";
@@ -83,12 +83,12 @@ it.each(["expand", "folder"])("recovers an expired view for %s commands", async 
   } finally { await session.close(); }
 });
 
-function scriptedHost(options: { command?: (path: string) => void } = {}) {
+function scriptedHost(options: { command?: (path: string) => void; state?: () => Partial<SourceTreeView> } = {}) {
   const views = new Map<string, SourceTreeView>();
   const patches: { path: string; body: { base_presentation_id?: string } }[] = [];
   let expired = "";
   const client = createSourceViewsClient(async <T>(path: string, init?: RequestInit): Promise<T> => {
-    const view = (id: string) => views.get(id)!;
+    const view = (id: string) => ({ ...views.get(id)!, ...options.state?.() });
     if (init?.method === "POST" && path.endsWith("/views")) {
       const request = JSON.parse(String(init.body)) as SourceTreeViewCreate;
       const created: SourceTreeView = { kind: "tree", id: `view-${views.size + 1}`, workspace_id: "workspace", roots: [], outside_locations: [], intent: request.intent,
@@ -114,6 +114,24 @@ function scriptedHost(options: { command?: (path: string) => void } = {}) {
   });
   return { client, patches, expire: (id: string) => { expired = id; }, creates: () => views.size };
 }
+
+it("keeps the saved worker expansions while the workers cannot be read", async () => {
+  let unavailable = true;
+  const chat = "00000000-0000-4000-8000-000000000001";
+  const host = scriptedHost({ state: () => ({ workers_unavailable: unavailable }) });
+  const session = new FilesTreeSession(host.client, "project", "workspace", undefined, { chat_id: chat, include_workers: true });
+  const toggle = () => session.command({ kind: "disclose", disclosures: [{ address: { root_id: "root", path: "src" }, open: true, recursive: false }] });
+  const save = vi.mocked(saveWorkerTreeDisclosures);
+  try {
+    await session.open();
+    save.mockClear();
+    await toggle();
+    expect(save).not.toHaveBeenCalled();
+    unavailable = false;
+    await toggle();
+    expect(save).toHaveBeenCalledWith("workspace", chat, []);
+  } finally { await session.close(); }
+});
 
 it("reads a replacement view even where the expired view's rows are still painted", async () => {
   const host = treeViewFixture();

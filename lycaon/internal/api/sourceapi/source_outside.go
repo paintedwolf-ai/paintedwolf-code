@@ -85,17 +85,12 @@ func (s *Trees) chatLocations(ctx context.Context, scope pagedview.Scope, p *pro
 		if s.Views.Workspace.isProgramTempPath(dto.Path) {
 			continue
 		}
-		// A location whose owner cannot be read keeps its folder name and hides
-		// its program temp; the other locations do not depend on it.
-		scratch, unread := s.Views.Workspace.labelScratch(ctx, chatID, &dto)
-		if unread != nil {
-			slog.WarnContext(ctx, "Scratch location was not named", "path", dto.Path, "error", unread)
-		}
-		if !scratch && unread == nil && s.LocationAccess != nil && dto.Available {
+		scratch, known := s.Views.Workspace.labelScratch(ctx, chatID, &dto)
+		if !scratch && known && s.LocationAccess != nil && dto.Available {
 			dto.Access = s.LocationAccess(chatID, p.ID, dto.Path, location.Kind == sourceledger.ChatLocationFile)
 		}
 		root := chatLocationRoot(dto, location.AnchorIdentity)
-		if scratch || unread != nil {
+		if scratch || !known {
 			root.Hide = enginepaths.ProgramTempDirName
 		}
 		if scratch {
@@ -116,12 +111,21 @@ func (s *Workspace) isProgramTempPath(abs string) bool {
 		return false
 	}
 	folder, _, ok := s.ScratchFolders.FolderForPath(abs)
-	return ok && confine.PathAtOrUnder(abs, enginepaths.ProgramTempUnder(folder))
+	return ok && confine.PathAtOrUnder(fspath.CanonicalPath(abs), enginepaths.ProgramTempUnder(folder))
 }
 
 // labelScratch names a chat's own scratch location "@scratch" and a worker's
 // by the worker's title, and reports the session's own write access there.
-func (s *Workspace) labelScratch(ctx context.Context, chatID string, dto *wire.SourceChatLocation) (bool, error) {
+// Without a readable session the location keeps its folder name and known is false.
+func (s *Workspace) labelScratch(ctx context.Context, chatID string, dto *wire.SourceChatLocation) (scratch, known bool) {
+	scratch, err := s.nameScratch(ctx, chatID, dto)
+	if err != nil {
+		slog.WarnContext(ctx, "Scratch location was not named", "path", dto.Path, "error", err)
+	}
+	return scratch, err == nil
+}
+
+func (s *Workspace) nameScratch(ctx context.Context, chatID string, dto *wire.SourceChatLocation) (bool, error) {
 	if s == nil {
 		return false, nil
 	}
@@ -188,15 +192,6 @@ func (s *Workspace) chatHasSession(ctx context.Context, chatID, sessionID string
 	return session.ParentSessionID == chatID, nil
 }
 
-// isOutsideProgramTempPath reports whether abs lies inside a session's program temp dir.
-func (s *Workspace) isOutsideProgramTempPath(abs string) bool {
-	if s.isProgramTempPath(abs) {
-		return true
-	}
-	scratch, _, ok := confine.SessionScratchOwner(abs)
-	return ok && confine.PathAtOrUnder(fspath.CanonicalPath(abs), enginepaths.ProgramTempUnder(scratch))
-}
-
 // admitOutsideNavigationLocation enforces the shared visible-location admission
 // rules for both file-ID-bound and location-only outside navigation references.
 // When locationID is non-empty, resolution is bound strictly to that stable
@@ -209,7 +204,7 @@ func (s *Workspace) admitOutsideNavigationLocation(ctx context.Context, p *proje
 		return sourceledger.ChatLocation{}, false, nil
 	}
 	abs := projectroot.OutsideAbs(rel)
-	if pathInsideAttached(p, abs) || s.isOutsideProgramTempPath(abs) {
+	if pathInsideAttached(p, abs) || s.isProgramTempPath(abs) {
 		return sourceledger.ChatLocation{}, false, nil
 	}
 	var (
