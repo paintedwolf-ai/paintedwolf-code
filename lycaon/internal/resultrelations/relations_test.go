@@ -121,6 +121,7 @@ func newHost(t *testing.T) *host {
 		Stored: session.StoredPaths,
 	})
 	promotion.SetJudge(h.merge.Judge)
+	promotion.SetCompose(h.merge.Compose)
 	h.source = resultrelations.Sources{
 		Snapshot: func(ctx context.Context) (*sql.Tx, func(), error) {
 			tx, err := h.db.BeginReadTx(ctx)

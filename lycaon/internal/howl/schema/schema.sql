@@ -129,3 +129,4 @@ CREATE TABLE records.included_results(workspace_id TEXT NOT NULL, result_ref TEX
 CREATE TABLE records.promotion_order(overlay_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, position INTEGER, order_kind TEXT, "after" TEXT, "before" TEXT, blocked_by TEXT, promotable INTEGER NOT NULL, reason TEXT);
 CREATE TABLE records.overlay_overlaps(root_id TEXT NOT NULL, path TEXT NOT NULL, overlay_count INTEGER NOT NULL, complete INTEGER NOT NULL, PRIMARY KEY(root_id,path));
 CREATE TABLE records.overlay_conflicts(overlay_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL, complete INTEGER NOT NULL, PRIMARY KEY(overlay_id,root_id,path));
+CREATE TABLE records.result_preview(preview_id TEXT NOT NULL, position INTEGER NOT NULL, overlay_id TEXT NOT NULL, lands INTEGER NOT NULL CHECK(lands IN (0,1)), root_id TEXT NOT NULL, path TEXT NOT NULL, change_kind TEXT NOT NULL, status TEXT NOT NULL, overlay_ids TEXT HIDDEN, expand_lineage INTEGER HIDDEN);

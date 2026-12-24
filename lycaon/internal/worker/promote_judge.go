@@ -31,8 +31,7 @@ func (e *TooManyFilesError) Error() string {
 // Judge says how each open result of a chat would merge now. It writes nothing,
 // waits for no landing and rebuilds no branch.
 func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.JudgeResult {
-	open := awaitingPromotion(of.Tasks, of.Shelved)
-	chat := ChatResults{SessionID: of.SessionID, Lineage: of.Lineage, open: &openResults{judging: true, read: true, tasks: open, sharedOnly: of.Files == promotionstate.SharedFiles}}
+	chat := judgedResults(of)
 	return func(ctx context.Context, task *api.WorkerTask) (overlayplan.Judgement, error) {
 		ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 		work, done, err := s.openWork(ctx, chat, task, func(files []string) ([]string, error) {
@@ -71,6 +70,13 @@ func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.Judge
 		}
 		return out, nil
 	}
+}
+
+// judgedResults is the chat's results for one answer that is not kept.
+func judgedResults(of promotionstate.OpenResults) ChatResults {
+	return ChatResults{SessionID: of.SessionID, Lineage: of.Lineage, open: &openResults{
+		judging: true, read: true, tasks: awaitingPromotion(of.Tasks, of.Shelved), sharedOnly: of.Files == promotionstate.SharedFiles,
+	}}
 }
 
 // Allowed reports whether an open result of the chat conflicts on a project

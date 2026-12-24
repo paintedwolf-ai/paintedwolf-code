@@ -298,6 +298,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	b.worker.merge = workerMergeSvc
 	b.execution.Host.Boundary.SetMergeReconcileAllowlister(workerMergeSvc)
 	b.sessions.Manager.Promotion.SetJudge(workerMergeSvc.Judge)
+	b.sessions.Manager.Promotion.SetCompose(workerMergeSvc.Compose)
 	if err := b.registerRecovery(bootrecovery.Entry{
 		// Reconcile database and worktree state under the lease after graph wiring.
 		Name: "worker-merge-applies", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,

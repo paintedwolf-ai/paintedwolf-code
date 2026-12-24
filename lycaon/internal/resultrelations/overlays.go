@@ -86,7 +86,10 @@ func rooted(roots []projectroot.RootRef, reported []string) (paths []overlayplan
 type planned struct {
 	overlayplan.Plan
 	sight
-	lineage *resultlineage.Lineage
+	chat
+	// tasks are the chat's jobs, and from is where the plan read their results.
+	tasks []api.WorkerTask
+	from  promotionstate.PlanSources
 }
 
 // gaps marks what the plan decided from results without a full list of files.
@@ -136,7 +139,7 @@ func (r reader) plan(ctx context.Context, files promotionstate.JudgedFiles) (pla
 	if unread != nil {
 		slog.WarnContext(ctx, "plan from reported paths", "session_id", c.coordinator, "error", unread)
 	}
-	return planned{Plan: plan, sight: seen, lineage: c.lineage}, nil
+	return planned{Plan: plan, sight: seen, chat: c, tasks: tasks, from: from}, nil
 }
 
 func (r reader) overlayOverlaps(ctx context.Context, _ recordrelations.Request) (out []recordrelations.OverlayOverlapsRow, gaps []recordrelations.Incomplete, err error) {

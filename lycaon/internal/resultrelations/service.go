@@ -26,10 +26,11 @@ type Tasks interface {
 	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 }
 
-// Promotion plans landings.
+// Promotion plans landings and tries them.
 type Promotion interface {
 	PlanSources() promotionstate.PlanSources
 	Plan(ctx context.Context, sessionID string, tasks []api.WorkerTask, from promotionstate.PlanSources, files promotionstate.JudgedFiles) (plan overlayplan.Plan, unread, err error)
+	Compose(ctx context.Context, sessionID string, tasks []api.WorkerTask, lineage *resultlineage.Lineage, from promotionstate.PlanSources, jobIDs []string) (promotionstate.Composed, error)
 }
 
 // Sources are the host services the relations read.
@@ -69,6 +70,7 @@ func Bind(readers *recordrelations.Readers, src Sources, top recordrelations.Top
 	readers.OverlayOverlaps = bound(r, reader.overlayOverlaps)
 	readers.PromotionOrder = bound(r, reader.promotionOrder)
 	readers.OverlayConflicts = bound(r, reader.overlayConflicts)
+	readers.ResultPreview = bound(r, reader.resultPreview)
 	readers.Workspaces = bound(r, reader.workspaces)
 	readers.WorkspaceOrigins = bound(r, reader.workspaceOrigins)
 	readers.IncludedResults = bound(r, reader.includedResults)

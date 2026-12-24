@@ -258,34 +258,34 @@ func (l *landings) alone(ctx context.Context, jobID string) (landedOn, error) {
 
 // land is on with a job's result landed on it too, which leaves on as it was.
 func (l *landings) land(ctx context.Context, on landedOn, jobID string) (landedOn, error) {
-	next, preview, err := l.try(ctx, on, jobID)
+	task := l.tasks[jobID]
+	if task == nil {
+		return on, fmt.Errorf("job %s has no open result", jobID)
+	}
+	changes, err := l.changes(ctx, task, "", on.landed)
+	if err != nil {
+		return on, err
+	}
+	if changes.obstacle != nil {
+		return on, fmt.Errorf("job %s carries %s: %w", jobID, changes.obstacle.Block, errDoesNotLand)
+	}
+	next, preview, err := l.add(ctx, on, task, changes)
 	if err == nil && len(preview.Conflicts) > 0 {
 		err = errDoesNotLand
 	}
 	return next, err
 }
 
-// try lands a job's result on on and returns how that went. With a conflict,
-// what it returns is on.
-func (l *landings) try(ctx context.Context, on landedOn, jobID string) (landedOn, *checkpoint.PromotionPreview, error) {
-	task := l.tasks[jobID]
-	if task == nil {
-		return on, nil, fmt.Errorf("job %s has no open result", jobID)
-	}
-	changes, err := l.changes(ctx, task, "", on.landed)
-	if err != nil {
-		return on, nil, err
-	}
-	if changes.obstacle != nil {
-		return on, nil, fmt.Errorf("job %s carries %s: %w", jobID, changes.obstacle.Block, errDoesNotLand)
-	}
+// add lands changes on on and returns how that went. With a conflict, what it
+// returns is on.
+func (l *landings) add(ctx context.Context, on landedOn, task *api.WorkerTask, changes resultChanges) (landedOn, *checkpoint.PromotionPreview, error) {
 	composed := on.on.Fork()
 	preview, err := composed.Add(changes.manifest, changes.contents)
 	if err != nil || len(preview.Conflicts) > 0 {
 		return on, preview, err
 	}
 	next := landedOn{
-		on: composed, landed: slices.Concat(on.landed, []string{jobID}, changes.carried),
+		on: composed, landed: slices.Concat(on.landed, []string{task.ID}, changes.carried),
 		changed: append(slices.Clone(on.changed), changes.manifest), writes: map[string]bool{},
 	}
 	next.near = beside(next.changed)

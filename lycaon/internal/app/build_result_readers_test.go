@@ -6,12 +6,15 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -145,6 +148,21 @@ func TestTheApplicationAnswersForAFinishedWorker(t *testing.T) {
 	testutil.FailErr(t, "read landing order", err)
 	if len(gaps) != 0 || len(order) != 1 || order[0].OverlayId != paths[0].OverlayId || order[0].Promotable != 1 {
 		t.Errorf("one result can land, and the order lists %+v, missing %+v", order, gaps)
+	}
+	records := openAppRecords(t, readers, nil)
+	// The same query with a result it takes from promotion_order.
+	for _, from := range []string{
+		"result_preview('" + paths[0].OverlayId + "')", "result_preview('[\"" + paths[0].OverlayId + "\"]', 1)",
+		"promotion_order AS o CROSS JOIN result_preview(o.overlay_id) AS p",
+	} {
+		got := queryRecords(t, records, "SELECT path, change_kind, status, lands FROM "+from)
+		if !slices.Equal(got, []string{"main.go|modified|clean|1"}) {
+			t.Errorf("%s = %v", from, got)
+		}
+	}
+	_, err = records.Execute("SELECT * FROM result_preview('nobody.1')", shell.Parameters{})
+	if refused, ok := shell.RecordsCodedReject(err); !ok || refused.RejectCode() != policycode.OverlayCompositionRefused {
+		t.Errorf("a result nobody has is refused with %v", err)
 	}
 	spaces, _, err := readers.Workspaces(ctx, recordrelations.Request{})
 	testutil.FailErr(t, "read workspaces", err)

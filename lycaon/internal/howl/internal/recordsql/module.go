@@ -421,7 +421,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			req.Equal[cols[col].Name] = vals[i]
 		}
 	}
-	// Table-valued arguments are text; optional (non-required) arguments also
+	// A table-valued argument has its column's type; optional (non-required) arguments also
 	// accept NULL (for example scan_comparison(new_scan_id, NULL) to select the
 	// default baseline). Any other value is a malformed argument.
 	requiredArgs := map[string]bool{}
@@ -433,7 +433,11 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			if v == nil && !requiredArgs[name] {
 				continue
 			}
-			if _, text := v.(string); !text {
+			_, matches := v.(string)
+			if t.rel.object.Columns[t.rel.object.Position(name)].Type == "INTEGER" {
+				_, matches = v.(int64)
+			}
+			if !matches {
 				return &recordrelations.FilterRequiredError{Relation: t.rel.catalog.Name, Column: name}
 			}
 		}

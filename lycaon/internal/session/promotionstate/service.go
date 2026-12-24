@@ -11,6 +11,7 @@ type Service struct {
 	mu          sync.Mutex
 	planSources PlanSources
 	judge       Judge
+	compose     Compose
 	storedPaths scopedstore.LRU[map[storedKey][]overlayplan.Path]
 }
 
