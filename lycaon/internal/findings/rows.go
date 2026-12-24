@@ -41,12 +41,15 @@ type preparedRow struct {
 	Note        Note   `json:"note"`
 }
 
-// Prepare checks each finding once, before the commit's transaction.
+// Prepare checks each finding once, before the commit's transaction. It checks
+// all of them, because each one counts for its author, and refuses the commit
+// with the first refusal.
 func (p RowPreparer) Prepare(ctx context.Context, _ recordcommits.Commit, requests []recordrelations.WriteRequest) ([]json.RawMessage, error) {
 	if p.RootSession == "" || p.Author == "" || p.Ground == nil {
 		return nil, errors.New("shared findings need a session, an author and the evidence of the author")
 	}
 	out := make([]json.RawMessage, len(requests))
+	var refused error
 	for i, r := range requests {
 		summary, _ := r.Values["summary"].(string)
 		body, _ := r.Values["body"].(string)
@@ -57,14 +60,20 @@ func (p RowPreparer) Prepare(ctx context.Context, _ recordcommits.Commit, reques
 		}
 		if err != nil {
 			var invalid *InvalidError
-			if errors.As(err, &invalid) {
-				err = &recordrelations.RequestRefusedError{Relation: r.Relation, Position: r.Position, Code: invalid.Code, Data: invalid.Data}
+			if !errors.As(err, &invalid) {
+				return nil, err
 			}
-			return nil, err
+			if refused == nil {
+				refused = &recordrelations.RequestRefusedError{Relation: r.Relation, Position: r.Position, Code: invalid.Code, Data: invalid.Data}
+			}
+			continue
 		}
 		if out[i], err = json.Marshal(preparedRow{RootSession: p.RootSession, Author: p.Author, Note: note}); err != nil {
 			return nil, err
 		}
+	}
+	if refused != nil {
+		return nil, refused
 	}
 	return out, nil
 }

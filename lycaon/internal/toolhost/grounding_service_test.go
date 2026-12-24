@@ -162,3 +162,48 @@ func TestAFindingRowNeedsAnObservedReferenceInEveryMode(t *testing.T) {
 		}
 	}
 }
+
+// A finding counts toward the breaker once, by row as by the tool and whether it
+// is refused or not. Mode off counts nothing.
+func TestAFindingRowCountsTowardTheBreakerAsTheToolsDo(t *testing.T) {
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "session-grounding"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: t.TempDir()}}},
+	}
+	seen := evidence.Ledger{
+		Handles: map[string]evidence.Record{"read#1": {
+			Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "src/handler.go",
+			Body: []string{"10\tfunc handle() {}"}, LineRanges: []evidence.LineRange{{Start: 10, End: 10}},
+		}},
+		ByPath: map[string][]string{"src/handler.go": {"read#1"}},
+	}
+	refs := []string{"src/unseen.go:10", "src/handler.go:10", "src/unseen.go:10", "src/unseen.go:11", "src/handler.go:10"}
+	for _, mode := range []grounding.Mode{grounding.ModeOff, grounding.ModeWarn, grounding.ModeBlock} {
+		for _, escalate := range []grounding.EscalateMode{grounding.EscalateFlag, grounding.EscalateBlock} {
+			service := func() *GroundingService {
+				return &GroundingService{
+					Config: grounding.GroundingConfig{
+						Write:          grounding.GroundingModeConfig{Mode: mode},
+						CircuitBreaker: grounding.CircuitBreakerConfig{MaxUngroundedWarnings: 9, MaxConsecutiveUngrounded: 2, EscalateMode: escalate},
+					},
+					State: grounding.NewStateStore(), Ledger: &stubEvidenceLedgerReader{ledger: seen},
+				}
+			}
+			tool, row := service(), service()
+			for i, ref := range refs {
+				_ = tool.AuditFinding(t.Context(), "The handler returns 404.", ref, tctx)
+				err := row.AuditFindingRow(t.Context(), "The handler returns 404.", ref, tctx)
+				want, got := tool.State.Get("session-grounding"), row.State.Get("session-grounding")
+				if got != want {
+					t.Errorf("%s %s, finding %d: the row counts %+v, the tool %+v", mode, escalate, i+1, got, want)
+				}
+				if reject := toolrejection.AsToolReject(err); reject != nil && reject.FindingBreakerBlocked != (want.Escalated && mode != grounding.ModeOff) {
+					t.Errorf("%s %s, finding %d: blocked by the breaker = %t", mode, escalate, i+1, reject.FindingBreakerBlocked)
+				}
+			}
+			if counted := row.State.Get("session-grounding").TotalWarnings > 0; counted == (mode == grounding.ModeOff) {
+				t.Errorf("%s: counted = %t", mode, counted)
+			}
+		}
+	}
+}

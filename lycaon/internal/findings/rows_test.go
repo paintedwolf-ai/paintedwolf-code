@@ -3,6 +3,7 @@ package findings_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -130,5 +131,27 @@ func TestFindingRowsNeedTheirAuthorities(t *testing.T) {
 				t.Fatal("a finding was taken")
 			}
 		})
+	}
+}
+
+// Each finding of a commit is audited once, those behind a refused one too, so
+// that a commit counts for its author as the same calls of the tool do.
+func TestEveryFindingOfACommitIsAuditedOnce(t *testing.T) {
+	f := newRowsFixture(t)
+	var audited []string
+	f.preparer.Ground = func(_ context.Context, n findings.Note) error {
+		audited = append(audited, n.Summary)
+		if n.Summary == "seen" {
+			return nil
+		}
+		return &findings.InvalidError{Code: policycode.FindingUngrounded, Data: map[string]any{"about": n.Summary}}
+	}
+	_, err := f.commit(t, finding("seen", "", "a.go"), finding("first", "", "b.go"), finding("second", "", "c.go"))
+	var refused *recordrelations.RequestRefusedError
+	if !errors.As(err, &refused) || refused.Data["about"] != "first" {
+		t.Fatalf("refused with %v, want the first refused finding", err)
+	}
+	if want := []string{"seen", "first", "second"}; !slices.Equal(audited, want) {
+		t.Fatalf("audited %v, want %v", audited, want)
 	}
 }
