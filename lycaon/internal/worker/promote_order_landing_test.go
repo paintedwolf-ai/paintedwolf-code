@@ -225,6 +225,16 @@ func TestPromotionOrderHoldsWhenTheResultsLand(t *testing.T) {
 			if len(order.PromoteAfter)+len(order.BlockedBy) > 0 || order.PromoteOrderNote == "" {
 				fail("an order that is not known must say so and name no result")
 			}
+			on := held
+			for _, rival := range pair {
+				if next, ok := lands(rival, on); ok {
+					on = next
+				}
+				if _, ok := s.land(t, task.ID, task, on); ok && !clean {
+					fail("it merges once the others landed in turn")
+					return
+				}
+			}
 		default:
 			fail("that order is not declared")
 		}

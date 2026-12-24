@@ -261,6 +261,14 @@ func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 			h.write(t, w, "main.go", "package main\n\nfunc broken( {\n")
 			return h.handle(t, w), ""
 		}},
+		"an earlier round that merges where the later one conflicts": {promotable: true, superseded: true, reason: overlayplan.ReasonSuperseded, arrange: func(t *testing.T, h *host) (string, string) {
+			w := h.hire(t, "one")
+			h.write(t, w, "own.go", "package own\n")
+			first := h.handle(t, w)
+			h.write(t, w, "main.go", "package main // one\n")
+			write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+			return first, h.handle(t, w)
+		}},
 		"earlier work that conflicts": {superseded: true, reason: overlayplan.NeedsResolution, arrange: func(t *testing.T, h *host) (string, string) {
 			w := h.hire(t, "one")
 			h.write(t, w, "main.go", "package main // one\n")
