@@ -408,4 +408,10 @@ func TestBuiltinParsing(t *testing.T) {
 	if err != nil || ref != nil || q.Kind != BuiltinQueryWait || len(q.Params) != 1 || q.Params[0].Type != sqlshape.ParamInteger {
 		t.Fatalf("ParseWaitArgs query: %+v ref=%+v err=%v", q, ref, err)
 	}
+
+	for on, valid := range map[string]bool{"added,became_empty": true, "adde": false} {
+		if _, _, err := ParseWaitArgs([]string{"--change", "--on", on, "$db/records.db", "SELECT 1"}, true); (err == nil) != valid {
+			t.Errorf("--on %s: %v", on, err)
+		}
+	}
 }

@@ -159,9 +159,13 @@ func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool
 			i++
 			for _, part := range strings.Split(args[i], ",") {
 				t := sqlshape.Transition(strings.TrimSpace(part))
-				if t != "" {
-					out.On = append(out.On, t)
+				if t == "" {
+					continue
 				}
+				if !t.Known() {
+					return ParsedBuiltin{}, nil, fmt.Errorf("invalid --on value %q", t)
+				}
+				out.On = append(out.On, t)
 			}
 		case "--key":
 			if i+1 >= len(args) {

@@ -305,13 +305,13 @@ func (p *EngineWatchPort) Subscribe(ctx context.Context, parsed queryengine.Pars
 			expiresAt = time.Now().UTC().Add(d)
 		} else if d, err := time.ParseDuration(parsed.Expires); err == nil && d > 0 {
 			expiresAt = time.Now().UTC().Add(d)
-		} else if t, err := time.Parse(time.RFC3339, parsed.Expires); err == nil {
+		} else if t, err := time.Parse(time.RFC3339, parsed.Expires); err == nil && t.After(time.Now()) {
 			expiresAt = t.UTC()
 		} else {
 			return WatchSubscribeResult{}, nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
 				"command": "subscribe",
 				"expires": parsed.Expires,
-				"reason":  "malformed --expires duration or RFC3339 timestamp",
+				"reason":  "--expires wants a duration or an RFC3339 timestamp in the future",
 			})
 		}
 	}

@@ -145,7 +145,8 @@ func (j *journey) boot() {
 }
 
 // steppedEvaluator reads the source as the application does: the revision
-// before the rows, and valid only while the revision stands.
+// before the rows, and valid only while the revision stands or can only have
+// added later rows.
 type steppedEvaluator struct{ j *journey }
 
 func (e steppedEvaluator) Authorize(context.Context, RouteContext, sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
@@ -173,8 +174,9 @@ func (steppedEvaluator) Close() error { return nil }
 func (e steppedEvaluator) Evaluate(_ context.Context, _ RouteContext, sub *Subscription) (EvalSnapshot, error) {
 	e.j.at("read the revision")
 	snap := EvalSnapshot{Columns: []string{"id"}, Complete: !e.j.incomplete, Position: e.j.position(), WallClock: e.j.clock.Now()}
-	e.j.at("read the rows")
 	after, owed := sub.OccurrencesToRead("epoch")
+	latest := int64(e.j.rows)
+	e.j.at("read the rows")
 	for id := 1; id <= e.j.rows; id++ {
 		row := Row{Values: []sqlshape.ParamValue{sqlshape.IntParam(int64(id))}, Persistable: true}
 		if e.j.wide > 0 {
@@ -193,14 +195,15 @@ func (e steppedEvaluator) Evaluate(_ context.Context, _ RouteContext, sub *Subsc
 		snap.Rows = append(snap.Rows, row)
 	}
 	if e.j.mode == sqlshape.ModeOccurrence {
-		snap.OccurrenceEpoch, snap.OldestRetainedSeq, snap.LatestOccurrenceSeq = "epoch", 1, int64(e.j.rows)
+		snap.OnlyLaterRows = true
+		snap.OccurrenceEpoch, snap.OldestRetainedSeq, snap.LatestOccurrenceSeq = "epoch", 1, latest
 	}
 	return snap, nil
 }
 
 func (e steppedEvaluator) ValidateBasis(_ context.Context, _ RouteContext, snap EvalSnapshot) (bool, error) {
 	e.j.at("validate")
-	return snap.Position.AtLeast(e.j.position()), nil
+	return snap.OnlyLaterRows || snap.Position.AtLeast(e.j.position()), nil
 }
 
 func (steppedEvaluator) CheckKnownKeys(context.Context, RouteContext, sqlshape.AnalyzeRequest, *sqlshape.Analysis) (map[string]bool, error) {

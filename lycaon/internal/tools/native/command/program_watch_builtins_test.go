@@ -238,8 +238,10 @@ func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
 	if _, err := wb.Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("wait", "-p", "done_var", "%1")}, commandprogram.Streams{}); err == nil {
 		t.Fatalf("expected wait -p to be rejected in host command program")
 	}
-	if _, err := sb.Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("subscribe", "--expires", "banana", "$db/records.db", "SELECT finding_id FROM scan_findings")}, commandprogram.Streams{}); err == nil {
-		t.Fatalf("expected malformed --expires to be rejected")
+	for _, expires := range []string{"banana", "2001-01-01T00:00:00Z"} {
+		if _, err := sb.Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("subscribe", "--expires", expires, "$db/records.db", "SELECT finding_id FROM scan_findings")}, commandprogram.Streams{}); err == nil {
+			t.Fatalf("--expires %s was accepted", expires)
+		}
 	}
 
 	out.Reset()

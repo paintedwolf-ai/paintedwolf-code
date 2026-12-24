@@ -210,7 +210,10 @@ type EvalSnapshot struct {
 	WallClock             time.Time
 	MonoClock             time.Duration
 	// Occurrence metadata at this snapshot.
-	OccurrenceEpoch     string
+	OccurrenceEpoch string
+	// OnlyLaterRows is true when a write during the read can only add later rows,
+	// so the snapshot stands although its source moved on.
+	OnlyLaterRows       bool
 	OldestRetainedSeq   int64
 	LatestOccurrenceSeq int64
 	HasMorePages        bool

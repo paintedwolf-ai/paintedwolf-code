@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/watch"
 )
@@ -32,6 +33,13 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) ([]D
 		var err error
 		snap, err = e.evaluator.Evaluate(ctx, sub.Route, sub)
 		if err != nil {
+			var denied *recordrelations.NotAvailableError
+			if errors.As(err, &denied) {
+				// Such as a read that a person has to approve each time.
+				return nil, &sqlshape.Refusal{
+					Reason: sqlshape.RefusalRelationNotWatchable, Relation: string(denied.Relation), CatalogReason: sqlshape.NonWatchableWithheld,
+				}, nil
+			}
 			if isAuthorityFailure(err) {
 				return nil, nil, err
 			}

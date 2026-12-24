@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -351,6 +352,8 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 	snap.Columns = columns
 	snap.HasMorePages = sub.Analysis.Mode == sqlshape.ModeOccurrence && len(rows) == queryengine.OccurrencePageSize
 	snap.Rows = watchRows(columns, rows, occurrence, reader.Untrusted(), !reader.CopyState().HasNonPersistable())
+	snap.OnlyLaterRows = sub.Analysis.Mode == sqlshape.ModeOccurrence &&
+		!slices.ContainsFunc(snap.Rows, func(r queryengine.Row) bool { return r.OccurrenceEpoch != snap.OccurrenceEpoch })
 	if snap.Complete = !reader.IncompleteEvidence(); !snap.Complete {
 		snap.IncompleteReason = "incomplete_evidence"
 	}
@@ -404,7 +407,8 @@ func watchRows(columns []string, rows [][]any, occurrence occurrenceSource, untr
 
 // ValidateBasis reports whether a snapshot still describes the recipient's
 // current authority, databases and source revisions. Record readers do not
-// share one host snapshot, so an advance during the read rejects it.
+// share one host snapshot, so an advance during the read rejects it unless it can
+// only have added later rows.
 func (e *appWatchQueryEvaluator) ValidateBasis(ctx context.Context, route queryengine.RouteContext, snap queryengine.EvalSnapshot) (bool, error) {
 	if snap.VisibilityFingerprint == "" || snap.VisibilityFingerprint != route.VisibilityFingerprint {
 		return false, nil
@@ -428,6 +432,9 @@ func (e *appWatchQueryEvaluator) ValidateBasis(ctx context.Context, route querye
 		if err != nil {
 			return false, err
 		}
+	}
+	if snap.OnlyLaterRows {
+		return true, nil
 	}
 	for key, read := range snap.Position.Entries {
 		current := e.observedRevision(key.Store, route.SessionID)

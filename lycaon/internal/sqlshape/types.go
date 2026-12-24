@@ -5,6 +5,7 @@ package sqlshape
 
 import (
 	"fmt"
+	"slices"
 )
 
 // Mode is one of the three subscription evaluation modes.
@@ -44,6 +45,9 @@ var allTransitions = []Transition{
 	TransitionBecameEmpty,
 	TransitionBecameNonEmpty,
 }
+
+// Known reports whether t is a transition that a watch can select.
+func (t Transition) Known() bool { return slices.Contains(allTransitions, t) }
 
 // defaultKeylessTransitions is the default set when --key is omitted in change mode.
 var defaultKeylessTransitions = []Transition{
