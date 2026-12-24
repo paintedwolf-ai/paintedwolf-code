@@ -533,9 +533,9 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
             env["PW_TEST_STAGE_PROGRESS"] = str(progress)
         if "*" in reservation.entry["locks"]:
             from verification_cache import Maintenance
-            Maintenance(queue, env).admitted()
+            Maintenance(queue, env).run()
         env.update(PW_TEST_EXECUTION_ROOT=str(queue.root), PW_TEST_EXECUTION_TICKET=lease.entry["ticket"])
-        readers = leases.enter_context(stage_cache(env, name, reservation.entry))
+        readers = leases.enter_context(stage_cache(env, name))
         # The child retains admission and its reservation if its supervisor is interrupted.
         fd = fcntl.fcntl(lease.file.fileno(), fcntl.F_DUPFD, 200) if os.name != "nt" else None
         if fd is not None:

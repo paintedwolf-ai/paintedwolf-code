@@ -14,18 +14,15 @@ import sys
 import time
 
 from artifact_paths import host_temp
-from verification_lifecycle.cache_lock import cache_lock, cache_root, trim_history
-from verification_resources import EXCLUSIVE, Reservation
+from verification_lifecycle.cache_lock import cache_root, eviction_lock, oldest_reader_started, record_trim
 
 GIB = 1024 ** 3
 SCAN_INTERVAL = 60
-# Go refreshes an entry's modification time when it uses one older than an hour, so only entries
-# unused for that long are candidates, and each is rechecked just before removal.
+# Go refreshes an entry's modification time when it looks up one that is an hour old. An entry a
+# build holds is therefore never older than one hour before that build started.
 RECENT_SECONDS = 3600
-# Go refreshes an entry's timestamp only once it is over an hour old, so a running build can hold
-# entries the age cutoff would evict; eviction therefore waits for every other operation to drain.
-MAINTENANCE = EXCLUSIVE
 ENTRY_NAME = re.compile(r"[0-9a-f]{64}-[ad]\Z")
+EVICTING = ".evicting"
 # Work directories of the go command and its linker.
 GO_TEMP_PREFIXES = ("go-build", "go-link-")
 # Go removes its work directory when a command exits, and no build goes this long without adding to it.
@@ -53,28 +50,28 @@ class Entry:
     modified: int
     size: int
     inode: int
-    directory: bool
 
 
 def allocated(info):
     return info.st_blocks * 512 if hasattr(info, "st_blocks") else info.st_size
 
 
-def cache_entries(root):
-    """Yield recognized entries without following links or visiting fuzz inputs."""
-    if not root.is_dir():
-        return
+def buckets(root):
+    """Yield Go's entry directories without following links or visiting fuzz inputs."""
     for bucket in range(256):
         directory = root / f"{bucket:02x}"
-        if directory.is_symlink() or not directory.is_dir():
-            continue
+        if not directory.is_symlink() and directory.is_dir():
+            yield directory
+
+
+def cache_entries(root):
+    for directory in buckets(root):
         for path in directory.iterdir():
             if not ENTRY_NAME.fullmatch(path.name):
                 continue
             try:
                 info = path.lstat()
-                is_directory = stat.S_ISDIR(info.st_mode)
-                if is_directory:
+                if stat.S_ISDIR(info.st_mode):
                     if not path.name.endswith("-d"):
                         continue
                     # Executable access refreshes the containing directory's mtime.
@@ -87,7 +84,7 @@ def cache_entries(root):
                     size = allocated(info)
                 else:
                     continue
-                yield Entry(path, info.st_mtime_ns, size, info.st_ino, is_directory)
+                yield Entry(path, info.st_mtime_ns, size, info.st_ino)
             except FileNotFoundError:
                 continue
 
@@ -97,39 +94,67 @@ def trim(root, budget, *, now=None, unused_seconds=None):
         return {"cache": str(root), "skipped": "unsupported platform", "removed_entries": 0, "reclaimed_bytes": 0}
     if not root.is_dir():
         return measurement(root, 0, budget)
-    with cache_lock(root, exclusive=True) as held:
-        now = time.time() if now is None else now
-        if held is None:
-            return {"cache": str(root), "skipped": "cache busy", "removed_entries": 0, "reclaimed_bytes": 0,
-                    **trim_history(root, now, busy=True)}
-        result = evict(root, budget, now, unused_seconds)
-        return {**result, **trim_history(root, now, busy=False)}
+    now = time.time() if now is None else now
+    with eviction_lock(root) as held:
+        if not held:
+            return {"cache": str(root), "skipped": "another trim is running", "removed_entries": 0,
+                    "reclaimed_bytes": 0}
+        result = evict(root, budget, now, oldest_reader_started(root, now) - RECENT_SECONDS, unused_seconds)
+        record_trim(root, now, result)
+        return result
 
 
-def evict(root, budget, now, unused_seconds):
+def delete(path):
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+
+
+def remove_unused(entry):
+    """Remove an entry unless a build looked it up after the scan.
+
+    The entry leaves its name before the last check, so a build that comes later misses it and
+    compiles, and one that came just before gets it back.
+    """
+    def unchanged(path):
+        current = path.lstat()
+        return (current.st_ino, current.st_mtime_ns) == (entry.inode, entry.modified)
+
+    if not unchanged(entry.path):
+        return False
+    aside = entry.path.with_name(entry.path.name + EVICTING)
+    entry.path.rename(aside)
+    if not unchanged(aside):
+        aside.rename(entry.path)
+        return False
+    delete(aside)
+    return True
+
+
+def evict(root, budget, now, needed_since, unused_seconds):
+    """Remove the oldest entries, but none that a running build can hold: those are newer than `needed_since`."""
+    for directory in buckets(root):
+        # Left by a trim that was killed.
+        for path in directory.glob("*" + EVICTING):
+            delete(path)
     entries = sorted(cache_entries(root), key=lambda entry: (entry.modified, str(entry.path)))
     before = remaining = sum(entry.size for entry in entries)
     removed = 0
     over_budget = before > budget.maximum
-    cutoff = (now - RECENT_SECONDS) * 1e9
     for entry in entries:
+        if entry.modified >= needed_since * 1e9:
+            break
         aged = unused_seconds is not None and entry.modified < (now - unused_seconds) * 1e9
-        pressure = over_budget and remaining > budget.target and entry.modified < cutoff
-        if not aged and not pressure:
-            continue
+        if not aged and not (over_budget and remaining > budget.target):
+            break
         try:
-            current = entry.path.lstat()
-            # Concurrent access can refresh or replace an entry during the scan.
-            if (current.st_ino, current.st_mtime_ns) != (entry.inode, entry.modified):
+            if not remove_unused(entry):
                 continue
-            if entry.directory:
-                shutil.rmtree(entry.path)
-            else:
-                entry.path.unlink()
-            remaining -= entry.size
-            removed += 1
         except FileNotFoundError:
             continue
+        remaining -= entry.size
+        removed += 1
     return {"cache": str(root), "before_bytes": before, "after_bytes": remaining,
             "removed_entries": removed, "reclaimed_bytes": before - remaining,
             "over_budget": remaining > budget.maximum}
@@ -143,7 +168,7 @@ def report(result, budget):
                f"reclaimed {result['reclaimed_bytes'] / GIB:.2f} GiB "
                f"({result['removed_entries']} entries); budget {budget.maximum / GIB:g} GiB; {result['cache']}")
     if result["over_budget"]:
-        message += "; still over budget: recently used entries are protected; retry at the next verification boundary"
+        message += "; still over budget: the rest was used in the last hour or can be in use by a running build"
     print(message, file=sys.stderr, flush=True)
 
 
@@ -216,7 +241,6 @@ class Maintenance:
         self.queue = queue
         self.environment = environment
         self.root = None
-        self.retry_at = 0.0
 
     def sweep_temp(self):
         """Sweep abandoned Go work directories at most once per TEMP_SCAN_INTERVAL across all runners."""
@@ -257,53 +281,26 @@ class Maintenance:
         except (OSError, ValueError, KeyError, TypeError):
             return True
 
-    def admitted(self):
-        """Trim under the caller's maintenance or exclusive admission; report failures separately."""
+    def run(self):
+        """Trim beside running builds; report failures separately from the caller's work."""
         self.sweep_temp()
         try:
             budget = self.configuration()
-            if not self.due(budget):
-                return
-            result = trim(self.root, budget)
-            self.record(result, budget)
+            if self.due(budget):
+                self.record(trim(self.root, budget), budget)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             print(f"go cache: automatic maintenance failed: {error}", file=sys.stderr, flush=True)
 
     def record(self, result, budget):
         report(result, budget)
-        # This queue only needs its scan cooldown and measurements. Trim history lives with the cache.
         state = {"checked_at": time.time(), "maximum_bytes": budget.maximum, "target_bytes": budget.target}
         if "skipped" not in result:
-            state.update((key, value) for key, value in result.items() if key != "last_trim_at")
+            state.update(result)
         with self.queue.locked():
             path = self.state_path(budget)
             temporary = path.with_suffix(".tmp")
             temporary.write_text(json.dumps(state))
             temporary.replace(path)
-
-    def scheduled(self, batch):
-        """Trim if admitted at once; otherwise skip and retry after SCAN_INTERVAL. Waiting could block on
-        capacity held by work that only finishing can free."""
-        self.sweep_temp()
-        if time.monotonic() < self.retry_at:
-            return
-        try:
-            budget = self.configuration()
-            if not self.due(budget):
-                return
-            # Read-only measurement can overlap active builds.
-            size = sum(entry.size for entry in cache_entries(self.root))
-            if size <= budget.maximum:
-                self.record(measurement(self.root, size, budget), budget)
-                return
-            with Reservation(self.queue, self.queue.lock_file, batch, "Go cache maintenance", MAINTENANCE,
-                             1) as reservation:
-                if reservation.try_acquire():
-                    self.admitted()
-                else:
-                    self.retry_at = time.monotonic() + SCAN_INTERVAL
-        except (OSError, ValueError, subprocess.SubprocessError) as error:
-            print(f"go cache: automatic maintenance failed: {error}", file=sys.stderr, flush=True)
 
 
 def main():

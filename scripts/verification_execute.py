@@ -372,7 +372,7 @@ class Executor:
             if "floor" in reservation.entry:
                 env = limited_git(env)
             env["PW_TEST_RESOURCE_FD"] = str(reservation.file.fileno())
-            readers = files.enter_context(stage_cache(env, reservation.entry["name"], reservation.entry))
+            readers = files.enter_context(stage_cache(env, reservation.entry["name"]))
             descriptors = (*self.custody, reservation.file.fileno(), *readers)
             if os.name != "nt":
                 temp, temp_lease = files.enter_context(operation_temp("stage"))
@@ -716,8 +716,6 @@ class Executor:
         if "started_at" in job["reservation"].entry:
             result["started_at"] = job["reservation"].entry["started_at"]
             result["workers"] = job["reservation"].entry["admitted_workers"]
-            if "cache_lock_wait" in job["reservation"].entry:
-                result["cache_lock_wait"] = job["reservation"].entry["cache_lock_wait"]
         for request, index, _, _ in job["needs"]:
             self.running[request["ticket"]].discard(index)
         print(log.read_text(errors="replace"), end="", flush=True)
@@ -884,7 +882,7 @@ class Executor:
         trimming = []
         def maintain():
             if not trimming or trimming[0].done():
-                trimming[:] = [trimmer.submit(self.cache_maintenance.scheduled, self.plan["batch"]["ticket"])]
+                trimming[:] = [trimmer.submit(self.cache_maintenance.run)]
         try:
             maintain()
             # Early package discovery keeps asynchronous stage dispatch from blocking.

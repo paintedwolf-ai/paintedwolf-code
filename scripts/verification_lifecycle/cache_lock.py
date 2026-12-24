@@ -6,11 +6,12 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import time
 
+from verification_lifecycle.custody import lease_holders
 from verification_state import read_state, write_json
 
 LOCK = ".paintedwolf-cache.lock"
+EVICTION_LOCK = ".paintedwolf-cache-eviction.lock"
 HISTORY = ".paintedwolf-cache-trim.json"
 
 
@@ -31,80 +32,86 @@ def cache_root(environment):
 
 
 @contextmanager
-def cache_lock(root, *, exclusive, timeline=None):
-    """A reader waits for an ongoing eviction. An evictor never waits for readers."""
+def eviction_lock(root):
+    """One eviction at a time. Builds neither take this lock nor wait for it."""
     import fcntl
-    with (root / LOCK).open("a+b") as lock:
-        started = time.time()
+    with (root / EVICTION_LOCK).open("a+b") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB if exclusive else fcntl.LOCK_SH)
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            if not exclusive:
-                raise
-            yield None
+            yield False
             return
-        if timeline is not None:
-            timeline["cache_lock_wait"] = {"started_at": started, "finished_at": time.time()}
-        # Close without unlocking. Descendants may still hold this file description.
-        yield (lock.fileno(),)
+        yield True
+
+
+def elapsed_seconds(text):
+    """Parse the [[days-]hours:]minutes:seconds that ps prints for a running time."""
+    days, _, clock = text.rpartition("-")
+    seconds = 0
+    for part in clock.split(":"):
+        seconds = seconds * 60 + int(part)
+    return int(days or 0) * 86400 + seconds
+
+
+def oldest_reader_started(root, now):
+    """When the longest-running process that holds the cache started, or `now` without one.
+
+    A stage's supervisor holds the cache for as long as the stage runs, so it is older than
+    every lookup of that stage.
+    """
+    try:
+        holders = lease_holders(root / LOCK)
+    except FileNotFoundError:
+        return now
+    if not holders:
+        return now
+    listing = subprocess.run(["ps", "-o", "etime=", "-p", ",".join(map(str, sorted(holders)))],
+                             text=True, capture_output=True, timeout=30)
+    # ps reports 1 when every listed process has exited.
+    if listing.returncode not in {0, 1}:
+        raise OSError(f"Could not read the running time of the Go cache's readers: {listing.stderr.strip()}")
+    ages = [elapsed_seconds(row) + 1 for row in listing.stdout.split()]
+    return now - max(ages, default=0)
 
 
 @contextmanager
-def stage_cache(environment, name, timeline=None):
-    """Task stages, including lint, can invoke Go even without a Go test recipe."""
+def stage_cache(environment, name):
+    """Hold the cache as a reader. Task stages, including lint, can invoke Go even without a Go test recipe."""
+    import fcntl
     root = None if os.name == "nt" or name == "gocache:trim" else cache_root(environment)
     if root is None:
         yield ()
         return
     root.mkdir(parents=True, exist_ok=True)
-    with cache_lock(root, exclusive=False, timeline=timeline) as descriptors:
-        yield descriptors
+    with (root / LOCK).open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        # Close without unlocking. Descendants may still hold this file description.
+        yield (lock.fileno(),)
 
 
-def trim_history(root, now, *, busy):
-    """Preserve a run of skipped attempts across queues and explicit maintenance."""
-    import fcntl
-    # A skipped trim cannot hold the eviction lock. Serialize only the small
-    # read/modify/write, independently of readers and the eviction scan.
-    with (root / (HISTORY + ".lock")).open("a+b") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        state = read_state(root / HISTORY)
-        if busy:
-            state.setdefault("skipped_since", now)
-            state["last_skipped_at"] = now
-            state["skip_count"] = state.get("skip_count", 0) + 1
-        else:
-            state = {"last_trim_at": now}
-        write_json(root / HISTORY, state)
-        return state
-
-
-def holder_pids(path):
-    try:
-        info = path.stat()
-        identity = f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino}"
-        rows = (line.split() for line in Path("/proc/locks").read_text().splitlines())
-        pids = {int(r[4]) for r in rows if len(r) >= 6 and r[1] == "FLOCK" and r[5] == identity and r[4].isdigit()}
-        if pids:
-            return sorted(pids)
-    except OSError:
-        pass
-    try:
-        result = subprocess.run(["lsof", "-nP", "-t", "--", str(path)], text=True, capture_output=True, timeout=2)
-        return sorted({int(line) for line in result.stdout.splitlines() if line.isdigit()})
-    except (OSError, subprocess.SubprocessError):
-        return []
+def record_trim(root, now, result):
+    """Remember across queues since when the cache stays over its budget."""
+    state = {"last_trim_at": now}
+    if result["over_budget"]:
+        state.update(over_budget_since=read_state(root / HISTORY).get("over_budget_since", now),
+                     bytes=result["after_bytes"])
+    write_json(root / HISTORY, state)
 
 
 def cache_advisories(environment, interval):
-    """Read the same cache as this host's stages, regardless of which queue attempted eviction."""
+    """Read the same cache as this host's stages, regardless of which queue trimmed it."""
     root = None if os.name == "nt" else cache_root(environment)
     if root is None:
         return
     state = read_state(root / HISTORY)
-    start, end = state.get("skipped_since"), state.get("last_skipped_at")
+    start, end = state.get("over_budget_since"), state.get("last_trim_at")
     if type(start) in (float, int) and type(end) in (float, int) and end - start >= 3 * interval:
-        yield {"code": "go_cache_busy", "cache": str(root), "holder_pids": holder_pids(root / LOCK),
-               "skipped_since": start, "last_skipped_at": end, "last_trim_at": state.get("last_trim_at"),
-               "skip_count": state["skip_count"],
-               "summary": f"Go cache trims have been skipped for {int(end - start)} seconds"}
+        try:
+            holders = sorted(lease_holders(root / LOCK))
+        except OSError:
+            holders = []
+        yield {"code": "go_cache_over_budget", "cache": str(root), "bytes": state["bytes"],
+               "over_budget_since": start, "last_trim_at": end,
+               "holder_pids": holders,
+               "summary": f"The Go cache has been over its budget for {int(end - start)} seconds; "
+                          "running builds may still need the rest"}
