@@ -82,16 +82,13 @@ func validateOverlayKinds(field string, kinds []recordrelations.Kind) error {
 	return nil
 }
 
-// TranslateReleasedSelectors expands each released selector (including globs
-// such as handoff_* and state_*) strictly against the frozen v1.0.2 tool
-// inventory using matchToolPattern, then maps each match through the single
-// authoritative catalog-closed mapping from ResolveReleasedToolOperations.
-// Neither newly added live contracts nor future retirements expand the frozen
-// wildcard set. Current live denials remain separate and are preserved.
+// TranslateReleasedSelectors returns the record operations that stand for the
+// v1.0.2 tools the selectors match. A glob matches the tools of that release
+// only, so later tools never widen it.
 //
 // unknown lists the selectors that name no released tool, no current tool and
-// no command. v1.0.2 loaded a profile with such a selector, so an installed
-// profile keeps it; a records overlay, which is new, refuses it.
+// no command. An installed profile keeps such a selector, as v1.0.2 did; a
+// records overlay refuses it.
 func TranslateReleasedSelectors(
 	selectors []string,
 	inventory []string,

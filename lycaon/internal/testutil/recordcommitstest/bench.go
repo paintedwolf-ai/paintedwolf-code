@@ -207,8 +207,9 @@ func (b *Bench) Mint(context.Context, string, string) (any, error) {
 // Readers serve what the services applied.
 func (b *Bench) Readers() *recordrelations.Readers {
 	return &recordrelations.Readers{
-		SharedFindings: recordrelations.CompleteReader(func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.SharedFindingsRow, error) {
-			rows, err := b.plain.QueryContext(ctx, `SELECT finding_id, summary, body, ref FROM bench_findings ORDER BY rowid`)
+		SharedFindings: recordrelations.CompleteReader(func(ctx context.Context, req recordrelations.Request) ([]recordrelations.SharedFindingsRow, error) {
+			id, _ := req.Equal["finding_id"].(string)
+			rows, err := b.plain.QueryContext(ctx, `SELECT finding_id, summary, body, ref FROM bench_findings WHERE ?1 = '' OR finding_id = ?1 ORDER BY rowid`, id)
 			if err != nil {
 				return nil, err
 			}

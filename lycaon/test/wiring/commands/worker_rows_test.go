@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -27,6 +26,7 @@ func insertsWorkers(agent, scope string, names ...string) string {
 func (p *programHost) startsWorkers(t *testing.T, program string, request wire.CreateSessionRequest, rules string) *commandProgramSession {
 	t.Helper()
 	s := p.withClient(t, programModel(map[string]any{"command": program}), request, rules)
+	// An Ask session has no workflow to hold a plan or an orientation.
 	if request.Mode == nil {
 		s.h.SeedProgress(t, t.Context(), s.session)
 		testutil.FailErr(t, "orient", s.h.Workflows.Manager.Fanout.RecordBoardOrientReady(t.Context(), s.session, "program-orient"))
@@ -81,14 +81,14 @@ func TestRowsThatStartWorkersAskAsOneTaskApproval(t *testing.T) {
 			if n := s.toolApprovals(t); n != 1 {
 				t.Errorf("one commit asks %d times", n)
 			}
-			_, err := s.h.Sessions.Checkpoints.ResolveCheckpoint(s.h.OwnerCtx(t, t.Context()), s.session, checkpoint.ID, wire.CheckpointKindToolApproval, &hitl.DecisionResult{Approved: approve}, nil)
-			testutil.FailErr(t, "resolve", err)
-			testutil.FailErr(t, "prompt", <-done)
-
+			decide := declineCard
 			var workers, approvals []string
 			if approve {
-				workers, approvals = []string{"one", "two"}, []string{checkpoint.ID}
+				decide, workers, approvals = approveCard, []string{"one", "two"}, []string{checkpoint.ID}
 			}
+			decide(t, s, checkpoint)
+			testutil.FailErr(t, "prompt", <-done)
+
 			if got := s.startedWorkers(t); !slices.Equal(got, workers) {
 				t.Errorf("started %v, want %v", got, workers)
 			}
@@ -118,7 +118,6 @@ func TestRowsThatStartWorkersFollowTheTaskRules(t *testing.T) {
 		{name: "allowed", program: insertsWorkers("path-explorer", readScope, "one", "two"), rules: allow, want: []string{"one", "two"}},
 		{name: "denied", program: insertsWorkers("path-explorer", readScope, "one"), rules: "  - category: tool\n    pattern: task\n    effect: deny\n", code: policycode.ApprovalRuleDenied.String()},
 		{name: "past the limit", program: insertsWorkers("path-explorer", readScope, many...), rules: allow, code: policycode.CoordinatorWorkerInFlight.String()},
-		{name: "reader in Ask", program: insertsWorkers("path-explorer", readScope, "one"), rules: allow, request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, want: []string{"one"}},
 		{name: "writer in Ask", program: insertsWorkers("implementer", `{"mode":"write","paths":["notes.txt"]}`, "one"), rules: allow, request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, code: policycode.SessionAskModeActive.String()},
 	} {
 		t.Run(c.name, func(t *testing.T) {

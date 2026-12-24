@@ -152,7 +152,7 @@ func (s *session) metadata(ctx context.Context, db, text string) error {
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
-	if err := s.execute(ctx, p, deps); err != nil {
+	if _, err := s.execute(ctx, p, deps); err != nil {
 		return err
 	}
 	if auto {

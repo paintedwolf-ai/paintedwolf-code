@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"modernc.org/sqlite/vtab"
 )
@@ -18,6 +19,9 @@ type stagedRow struct {
 	alias string
 	rowID int64
 	form  recordrelations.WriteFormKind
+	// copied says that a statement that wrote the row had read saved rows of its
+	// relation, so its text may be theirs.
+	copied bool
 	recordrelations.WriteRequest
 }
 
@@ -297,11 +301,15 @@ func (t *table) authorize(rel recordrelations.Relation, a recordrelations.WriteA
 	return dec.Operation, nil
 }
 
-// checkRequired enforces NOT NULL on the columns an agent writes.
+// checkRequired enforces NOT NULL on the columns an agent writes and names the
+// column that has no value.
 func (t *table) checkRequired(rel recordrelations.Relation, values map[string]any) error {
 	for _, col := range t.rel.object.Columns {
 		if !col.Hidden && col.Required && !rel.Write.IsHostColumn(col.Name) && values[col.Name] == nil {
-			return fmt.Errorf("NOT NULL constraint failed: %s.%s", t.rel.object.Name, col.Name)
+			return t.refuse(&recordrelations.RequestRefusedError{
+				Relation: rel.Name, Position: len(t.m.staging.mutations) + 1, Code: policycode.ToolArgsInvalid,
+				Data: map[string]any{"field": col.Name, "reason": "value_required"},
+			})
 		}
 	}
 	return nil
@@ -490,6 +498,7 @@ func (t *table) Update(oldRowid int64, cols []vtab.Value, newRowid *int64) error
 			return err
 		}
 		mut.Columns, mut.Values = merged, after
+		mut.copied = mut.copied || t.m.ReadSavedRows(t.rel.object.Name)
 		mut.WriteRequest = t.settledBy(mut.WriteRequest, op)
 		return nil
 	}
@@ -536,7 +545,7 @@ func (t *table) settledBy(r recordrelations.WriteRequest, op recordrelations.Wri
 }
 
 func (t *table) stage(rowID int64, r recordrelations.WriteRequest, form recordrelations.WriteFormKind) {
-	t.m.staging.mutations = append(t.m.staging.mutations, stagedRow{alias: t.alias, rowID: rowID, form: form, WriteRequest: r})
+	t.m.staging.mutations = append(t.m.staging.mutations, stagedRow{alias: t.alias, rowID: rowID, form: form, copied: t.m.ReadSavedRows(t.rel.object.Name), WriteRequest: r})
 }
 
 func (t *table) currentRowValues(rowID int64) (map[string]any, bool) {
@@ -600,6 +609,9 @@ func (t *table) overlayStagedRows(base []recordrelations.ReadRow) ([]recordrelat
 	for _, mut := range t.m.staging.mutations {
 		if mut.alias != t.alias || string(mut.Relation) != t.rel.object.Name {
 			continue
+		}
+		if mut.copied {
+			t.m.savedReadCount[strings.ToLower(t.rel.object.Name)]++
 		}
 		switch mut.Op {
 		case recordrelations.RequestInsert:
@@ -716,7 +728,7 @@ func copyAnySlice(in []any) []any {
 func cloneStaged(in []stagedRow) []stagedRow {
 	out := make([]stagedRow, len(in))
 	for i, r := range in {
-		out[i] = stagedRow{alias: r.alias, rowID: r.rowID, form: r.form, WriteRequest: r.Clone()}
+		out[i] = stagedRow{alias: r.alias, rowID: r.rowID, form: r.form, copied: r.copied, WriteRequest: r.Clone()}
 	}
 	return out
 }

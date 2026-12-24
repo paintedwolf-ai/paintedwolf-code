@@ -17,14 +17,17 @@ func TestAUsersTableIsNotTheRelationOfItsName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load catalog: %v", err)
 	}
-	// A saved database keeps the names of its own relations.
-	reserved := map[string]bool{}
-	roots, err := schema.Objects()
+	objects, err := schema.Objects()
 	if err != nil {
-		t.Fatalf("load root relations: %v", err)
+		t.Fatalf("load workspace schema: %v", err)
 	}
-	for _, o := range roots {
-		reserved[o.Name] = true
+	// A graph table comes before the relation of its name, and no user table can
+	// take its place.
+	graph := map[string]bool{}
+	for _, object := range objects {
+		if object.Kind == schema.Graph {
+			graph[object.Name] = true
+		}
 	}
 	var rels []recordrelations.Relation
 	for _, name := range catalog.Names() {
@@ -33,7 +36,7 @@ func TestAUsersTableIsNotTheRelationOfItsName(t *testing.T) {
 	}
 	readers := catalogAllFakeReaders(t, rels)
 	for _, rel := range rels {
-		if rel.Database != recordrelations.RecordsDatabase || reserved[string(rel.Name)] {
+		if rel.Database != recordrelations.RecordsDatabase || graph[string(rel.Name)] {
 			continue
 		}
 		t.Run(string(rel.Name), func(t *testing.T) {

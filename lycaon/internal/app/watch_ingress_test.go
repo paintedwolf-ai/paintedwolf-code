@@ -173,6 +173,7 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 		job, probe.owner.ProjectID, probe.owner.SessionID, child)
 	testutil.FailErr(t, "seed running worker", err)
 	testdbseed.InsertWorkerRound(t, built.DB, job)
+	testutil.FailErr(t, "bind child", built.Workers.Queue.SetChildSessionID(ctx, job, child))
 	receipt := probe.register(t, awaitstore.Condition{Kind: "worker_decision_needed"}, watch.Authority{})
 	if _, putErr := built.Sessions.Decisions.Put(ctx, api.WorkerDecisionRequest{
 		ChildSessionID: child, WorkerID: job, Question: "Choose an option", Options: []string{"continue", "stop"},

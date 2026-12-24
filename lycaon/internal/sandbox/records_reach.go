@@ -66,9 +66,8 @@ func ProfileReach(
 	var deniedKinds map[recordrelations.Kind]bool
 	for k, isDenied := range denied {
 		if isDenied {
-			// Under Decision 276, a coordination deny rule preserves an
-			// already-admitted worker's in-flight read and non-new-round write
-			// access while barring new rounds.
+			// A rule against coordination bars new rounds. A worker that already
+			// runs keeps reading its records and reporting its work.
 			if !(k == recordrelations.CoordinationKind && topology.IsWorker) {
 				delete(kinds, k)
 				delete(writeKinds, k)
