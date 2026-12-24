@@ -1,9 +1,9 @@
 package command
 
-// LimitSessionSpill gives one session a smaller output account than the catalog declares.
+import "github.com/lycaon/lycaon/internal/outputspace"
+
+// LimitSessionSpill gives one session a smaller output space than the catalog
+// declares, divided in the same proportions. Call it before the first command.
 func LimitSessionSpill(r *ProgramRuntime, sessionID string, maximum int64) {
-	account := r.sessionResources(sessionID)
-	account.mu.Lock()
-	defer account.mu.Unlock()
-	account.limit = maximum
+	r.sessionResources(sessionID).space = r.Recorder.OutputSpace(sessionID, outputspace.Limits{Total: maximum, Result: maximum / 4, Start: commandStartBytes})
 }

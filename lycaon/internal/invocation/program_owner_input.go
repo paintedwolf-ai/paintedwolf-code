@@ -20,8 +20,8 @@ func (p ProgramInputCapture) startReviewedOwner(ctx context.Context, recorder *S
 	if p.Outputs == nil || p.Outputs.recorder != recorder || recorder == nil || recorder.database == nil {
 		return fmt.Errorf("owner start requires the capture's invocation recorder")
 	}
-	_, err := p.retain(ctx, start.executionID, review, func(reference string, spill *tooloutput.StreamSpill, redacted bool) (*tooloutput.RetainedStreamBody, error) {
-		return spill.TransferBody(ctx, func(ctx context.Context, body tooloutput.RetainedStreamReference) error {
+	_, err := p.retain(ctx, start.executionID, review, func(reference string, spill *tooloutput.StreamSpill, redacted bool) error {
+		return spill.Attach(ctx, func(ctx context.Context, body tooloutput.RetainedStreamReference) error {
 			if body.InitiatingClaimID != start.executionID {
 				return fmt.Errorf("reviewed input provenance differs from owner execution")
 			}
@@ -35,11 +35,6 @@ func (p ProgramInputCapture) startReviewedOwner(ctx context.Context, recorder *S
 			})
 		})
 	}, func(reference string, body []byte, redacted bool) error {
-		p.Outputs.mu.Lock()
-		defer p.Outputs.mu.Unlock()
-		if !p.Outputs.ready || p.Outputs.release == nil {
-			return fmt.Errorf("program output recovery is incomplete")
-		}
 		return recorder.commitReviewedOwner(ctx, start, reference, func(tx *sql.Tx) error {
 			childID := start.executionID
 			if start.progress {

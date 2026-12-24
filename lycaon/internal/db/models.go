@@ -897,6 +897,8 @@ type InvocationProgramOutputs struct {
 	InlineDigest      string         `json:"inline_digest"`
 	InlineBody        []byte         `json:"inline_body"`
 	BlobID            sql.NullString `json:"blob_id"`
+	State             string         `json:"state"`
+	RetainedBytes     int64          `json:"retained_bytes"`
 }
 
 type InvocationProgramProgress struct {

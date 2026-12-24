@@ -5,37 +5,43 @@ import (
 	"io/fs"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
-const roomLimit = int64(8 << 20)
+const roomLimit = int64(16 << 20)
 
-// A session that prints several times what it may keep still runs its next
-// command, also after the engine restarted, and never keeps more than that.
+// A chat that prints several times what it may keep still runs its next command
+// and stores all of its output, also after the engine restarted. It never keeps
+// more than that, and says so when it is asked for what made room.
 func TestCommandOutputNeverBlocksTheNextCommand(t *testing.T) {
 	f := programtest.New(t, programtest.Options{})
 	command.LimitSessionSpill(f.Runtime, f.Session, roomLimit)
 	printed := int64(0)
+	var paths []string
 	for i := range 40 {
 		if i == 20 {
 			restartRuntime(f)
 			command.LimitSessionSpill(f.Runtime, f.Session, roomLimit)
 		}
+		beginModelStep(t, f, i+1)
 		// Every run prints different text, so no stored body is shared.
-		out, err := f.Call(t, t.Context(), fmt.Sprintf("external -- /usr/bin/seq %d %d", 1000000+i, 1100000+i))
+		out, err := f.Call(t, t.Context(), fmt.Sprintf("external -- /usr/bin/seq %d %d", 1000000+i, 1200000+i))
 		if err != nil {
 			t.Fatalf("command %d after %d printed bytes: %v", i, printed, err)
 		}
 		result := decodeOutcome(t, out)
-		if result.State != "completed" || result.Refusal != nil || result.OutputLimit != nil {
-			t.Fatalf("command %d after %d printed bytes: state=%s refusal=%+v limit=%+v", i, printed, result.State, result.Refusal, result.OutputLimit)
+		if result.State != "completed" || result.Refusal != nil || result.OutputLimit != nil || len(result.Outputs) != 1 || !result.Outputs[0].Complete {
+			t.Fatalf("command %d after %d printed bytes: state=%s refusal=%+v limit=%+v outputs=%+v", i, printed, result.State, result.Refusal, result.OutputLimit, result.Outputs)
 		}
-		for _, window := range result.Outputs {
-			printed += window.TotalBytes
-		}
+		printed += result.Outputs[0].TotalBytes
+		paths = append(paths, result.Outputs[0].OutputPath)
 		if held := treeBytes(t, f.Runtime.Blobs.Root) + treeBytes(t, f.OutputDir); held > roomLimit {
 			t.Errorf("command %d leaves %d bytes on disk, limit %d", i, held, roomLimit)
 		}
@@ -43,6 +49,30 @@ func TestCommandOutputNeverBlocksTheNextCommand(t *testing.T) {
 	if printed < 3*roomLimit {
 		t.Fatalf("printed only %d bytes", printed)
 	}
+
+	_, err := f.Call(t, t.Context(), fmt.Sprintf(`wc -c "%s"`, paths[len(paths)-2]))
+	testutil.FailErr(t, "read the output of the step before", err)
+	out, err := f.Call(t, t.Context(), fmt.Sprintf(`wc -c "%s"`, paths[0]))
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil {
+		reject = &toolrejection.ToolReject{}
+		if refusal := decodeOutcome(t, out).Refusal; refusal != nil {
+			reject.Code, reject.Data = policycode.Code(refusal.Code), refusal.Details
+		}
+	}
+	if reject.Code != policycode.SessionOutputUnavailable || reject.Data["output_released"] != true {
+		t.Fatalf("read of released output: %v %+v", err, reject)
+	}
+}
+
+func beginModelStep(t *testing.T, f *programtest.Fixture, ord int) {
+	t.Helper()
+	entry, now := fmt.Sprintf("step-%d", ord), timelayout.Format(time.Now().UTC())
+	_, err := f.Database.ExecContext(t.Context(), `INSERT INTO session_entries (id, session_id, ord, created_at) VALUES (?, ?, ?, ?)`, entry, f.Session, ord, now)
+	testutil.FailErr(t, "insert step entry", err)
+	_, err = f.Database.ExecContext(t.Context(), `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, seq, ord, ts, tool_calls_json)
+		VALUES (?, ?, ?, 'assistant', '', 'model', 'none', 'untrusted', ?, ?, ?, '[{}]')`, entry, entry, f.Session, ord, ord, now)
+	testutil.FailErr(t, "insert step message", err)
 }
 
 func restartRuntime(f *programtest.Fixture) {

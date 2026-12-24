@@ -2,6 +2,7 @@ package invocation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -65,7 +66,7 @@ func (p ProgramInputCapture) validateNativeScope(in toolcontract.OperationInvoca
 	return nil
 }
 
-func (p ProgramInputCapture) retain(ctx context.Context, execution string, review toolcontract.ReviewedOperationInputs, attach func(string, *tooloutput.StreamSpill, bool) (*tooloutput.RetainedStreamBody, error), inline func(string, []byte, bool) error) (string, error) {
+func (p ProgramInputCapture) retain(ctx context.Context, execution string, review toolcontract.ReviewedOperationInputs, attach func(string, *tooloutput.StreamSpill, bool) error, inline func(string, []byte, bool) error) (string, error) {
 	if p.Outputs == nil || p.Outputs.resources == nil || p.State == nil || p.Scope.SessionID != p.Outputs.sessionID || ctx == nil {
 		return "", fmt.Errorf("reviewed input capture requires invocation output lifetime")
 	}
@@ -106,39 +107,18 @@ func (p ProgramInputCapture) retain(ctx context.Context, execution string, revie
 	return reference, nil
 }
 
-func (r *ProgramOutputRetention) retainInput(ctx context.Context, execution, reference, canonical string, maximum int64, redacted bool, attach func(string, *tooloutput.StreamSpill, bool) (*tooloutput.RetainedStreamBody, error)) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !r.ready || r.release == nil {
-		return fmt.Errorf("program output recovery is incomplete")
-	}
-	// Charge ownership before storage; failed commits retain the body and leases.
-	release, err := r.resources.ReserveProgramState(ctx, 512+int64(len(execution)+len(reference))*2)
-	if err != nil {
-		return err
-	}
-	if release == nil {
-		return fmt.Errorf("input output-lifetime admission returned no lease")
-	}
+func (r *ProgramOutputRetention) retainInput(ctx context.Context, execution, reference, canonical string, maximum int64, redacted bool, attach func(string, *tooloutput.StreamSpill, bool) error) (err error) {
+	r.inputs.Lock()
+	defer r.inputs.Unlock()
 	spill, err := tooloutput.RetainScreenedStream(ctx, tooloutput.ScreenedReader(io.NopCloser(strings.NewReader(canonical))), tooloutput.StreamSpillOptions{Store: r.store, ClaimID: execution, MaximumBytes: maximum, Admission: r.resources, WorkingMemory: r.resources, RetainedState: r.resources})
-	if spill == nil {
-		release()
-		return err
-	}
-	entry := r.ownSpill(spill, release)
 	if err != nil {
 		return err
 	}
+	defer func() { err = errors.Join(err, spill.Close()) }()
 	if !spill.Complete {
 		return fmt.Errorf("screened operation input retention is incomplete: %w", spill.Failure)
 	}
-	body, err := attach(reference, spill, redacted)
-	if err != nil {
-		return err
-	}
-	entry.pending = nil
-	entry.body = body
-	return nil
+	return attach(reference, spill, redacted)
 }
 
 // PrepareChild commits screened expanded inputs with the dynamic receipt.
@@ -150,12 +130,12 @@ func (p ProgramInputCapture) PrepareChild(ctx context.Context, in toolcontract.P
 	if in.ArgumentsReference != "" || invocation.Kind != toolcontract.ProgramChildInvocation || invocation.Identity.ProgramID != p.ProgramID || invocation.SessionID != p.Scope.SessionID || invocation.Scope.ProjectID != p.Scope.ProjectID {
 		return "", fmt.Errorf("expanded child capture requires actual invocation scope and generated reference")
 	}
-	ref, err := p.retain(ctx, invocation.Identity.ExecutionID, in.ExpandedInputs, func(reference string, spill *tooloutput.StreamSpill, redacted bool) (*tooloutput.RetainedStreamBody, error) {
+	ref, err := p.retain(ctx, invocation.Identity.ExecutionID, in.ExpandedInputs, func(reference string, spill *tooloutput.StreamSpill, redacted bool) error {
 		in.ArgumentsReference = reference
 		return p.Outputs.recorder.prepareChildBody(ctx, in, spill, redacted)
 	}, func(reference string, body []byte, redacted bool) error {
 		in.ArgumentsReference = reference
-		return p.Outputs.prepareChildInline(ctx, in, body, redacted)
+		return p.Outputs.recorder.prepareChildInline(ctx, in, body, redacted)
 	})
 	if err == nil && in.StartOwner != nil {
 		notifyActivity(ctx, invocation.Identity.ProgramID, invocation.Identity.ExecutionID)

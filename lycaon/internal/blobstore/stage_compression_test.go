@@ -19,7 +19,7 @@ func TestPutContextCancellationAfterPlaintextDoesNotPublish(t *testing.T) {
 	root := t.TempDir()
 	source := &cancelAtEOF{Reader: bytes.NewReader(bytes.Repeat([]byte("fixture"), 10000)), cancel: cancel}
 	store := Store{Root: root, Dir: "fixture-output"}
-	blob, err := store.PutStream(ctx, "body.bin", source, bytebound.Materialization(1<<20), fixtureCodecMemory{})
+	blob, err := store.PutStream(ctx, "body.bin", source, bytebound.Materialization(1<<20), fixtureCodecMemory{}, nil)
 	if !errors.Is(err, context.Canceled) || blob.ID != "" {
 		t.Fatalf("canceled storage published: %+v %v", blob, err)
 	}
@@ -39,23 +39,57 @@ func TestPutContextCancellationAfterPlaintextDoesNotPublish(t *testing.T) {
 	}
 }
 
-func TestCanceledCompressionPreservesUnpublishedPlaintext(t *testing.T) {
-	tmp, err := os.CreateTemp(t.TempDir(), "fixture-*")
-	testutil.FailErr(t, "create stage", err)
-	defer tmp.Close()
-	want := []byte("fixture plaintext")
-	_, err = tmp.Write(want)
-	testutil.FailErr(t, "write stage", err)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if err := compressStagedFile(ctx, tmp); !errors.Is(err, context.Canceled) {
-		t.Fatalf("compression error=%v", err)
+// The room a stream needs while it is stored is the room it keeps afterwards,
+// and the caller hears it before the next bytes are read.
+func TestStoredStreamNeverLiesOnDiskUncompressed(t *testing.T) {
+	store := Store{Root: t.TempDir(), Dir: "fixture-output"}
+	const size = 8 << 20
+	var reported, largest int64
+	source := &observedReader{Reader: io.LimitReader(repeatedText{}, size), before: func() {
+		held := storeBytes(t, store.Root)
+		if held != reported {
+			t.Errorf("%d bytes lie on disk, %d were reported", held, reported)
+		}
+		largest = max(largest, held)
+	}}
+	blob, err := store.PutStream(t.Context(), "body.bin", source, bytebound.Materialization(size), fixtureCodecMemory{}, func(n int64) { reported = n })
+	testutil.FailErr(t, "store stream", err)
+	if blob.Size != size {
+		t.Fatalf("stored %d plain bytes, want %d", blob.Size, size)
 	}
-	got, err := os.ReadFile(tmp.Name())
-	testutil.FailErr(t, "read stage", err)
-	if !bytes.Equal(got, want) {
-		t.Fatal("canceled compression replaced plaintext")
+	if kept := storeBytes(t, store.Root); kept != reported || largest > kept {
+		t.Fatalf("kept %d bytes, reported %d, held up to %d while storing", kept, reported, largest)
 	}
+}
+
+type repeatedText struct{}
+
+func (repeatedText) Read(p []byte) (int, error) { return copy(p, "fixture line\n"), nil }
+
+type observedReader struct {
+	io.Reader
+	before func()
+}
+
+func (r *observedReader) Read(p []byte) (int, error) {
+	r.before()
+	return r.Reader.Read(p)
+}
+
+func storeBytes(t *testing.T, root string) int64 {
+	t.Helper()
+	var total int64
+	testutil.FailErr(t, "measure store", filepath.WalkDir(root, func(_ string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		info, err := entry.Info()
+		if err == nil {
+			total += info.Size()
+		}
+		return err
+	}))
+	return total
 }
 
 type cancelAtEOF struct {

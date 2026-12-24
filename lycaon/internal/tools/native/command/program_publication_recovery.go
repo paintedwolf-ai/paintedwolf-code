@@ -39,7 +39,7 @@ func (r *ProgramRuntime) recoverProgramPublication(ctx context.Context, key evid
 	if err != nil {
 		return err
 	}
-	outputs, err := r.sessionOutputs(ctx, key.SessionID)
+	outputs, err := r.sessionOutputs(ctx, key.SessionID, dir)
 	if err != nil {
 		return err
 	}

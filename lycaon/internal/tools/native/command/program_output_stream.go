@@ -49,9 +49,11 @@ func (r *ProgramRuntime) newProgramStreams(ctx context.Context, run *programRun)
 }
 
 // programSpillLimit is the catalog's bound on one retained program stream.
-func programSpillLimit(run *programRun) int64 {
+func programSpillLimit(run *programRun) int64 { return languageSpillLimit(run.catalog.Language) }
+
+func languageSpillLimit(language toolcontract.LanguageSpecification) int64 {
 	var maximum int64
-	for _, limit := range run.catalog.Language.Limits {
+	for _, limit := range language.Limits {
 		if limit.ID == "spill_bytes" {
 			maximum = limit.Maximum
 		}
@@ -92,7 +94,7 @@ func (s *programStream) writeLocatedWithOrigin(p []byte, hostOrigin bool) (int, 
 		limit := &commandprogram.StreamLimitError{Limit: "spill_bytes", Maximum: s.limit, Observed: s.size + int64(len(p))}
 		return 0, s.size, errors.Join(limit, &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": "spill_bytes", "resource_unit": "bytes", "maximum": limit.Maximum, "observed": limit.Observed}})
 	}
-	target := min(s.limit, ((s.size+int64(len(p))+(1<<20)-1)/(1<<20))*(1<<20))
+	target := min(s.limit, ((s.size+int64(len(p))+streamStepBytes-1)/streamStepBytes)*streamStepBytes)
 	if target > s.held {
 		release, err := s.admission.ReserveSpill(s.ctx, target-s.held)
 		if err != nil {

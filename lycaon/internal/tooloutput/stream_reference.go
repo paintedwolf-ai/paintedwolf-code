@@ -34,8 +34,7 @@ func (s *StreamSpill) releaseDisplay() {
 	}
 }
 
-// Close closes this display and its untransferred body. A body whose collection
-// is blocked retains its leases; retry Close after active/recovery refs settle.
+// Close closes this display and discards a text that was not attached.
 func (s *StreamSpill) Close() error {
 	s.mu.Lock()
 	s.closed = true
@@ -48,35 +47,34 @@ func (s *StreamSpill) Close() error {
 	return body.Close()
 }
 
-// TransferBody commits attachment before moving the SAME claim and body leases.
-// persist must durably store the exact reference before returning nil and must
-// not reenter this wrapper. On failure ownership remains here. Once persist
-// succeeds, cancellation cannot undo attachment; transfer completes regardless.
-// The receiver separately admits its durable record and reconstructs boot refs.
-func (s *StreamSpill) TransferBody(ctx context.Context, persist func(context.Context, RetainedStreamReference) error) (*RetainedStreamBody, error) {
+// Attach stores the exact reference in a durable record, which counts the text
+// from then on. persist must not reenter this wrapper. On failure the text stays
+// here; once persist succeeds, a cancellation cannot undo the attachment.
+func (s *StreamSpill) Attach(ctx context.Context, persist func(context.Context, RetainedStreamReference) error) error {
 	if ctx == nil || persist == nil {
-		return nil, fmt.Errorf("body transfer requires context and durable attachment")
+		return fmt.Errorf("attachment requires context and a durable record")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return err
 	}
 	if s.closed || s.body == nil || s.opening != 0 {
-		return nil, fmt.Errorf("stream wrapper cannot transfer body")
+		return fmt.Errorf("stream wrapper has no text to attach")
 	}
 	body := s.body
 	body.mu.Lock()
 	busy := body.active != 0 || body.closed || body.closing
 	body.mu.Unlock()
 	if busy {
-		return nil, fmt.Errorf("stream body still has active readers or is closing")
+		return fmt.Errorf("stream body still has active readers or is closing")
 	}
 	if err := persist(ctx, s.reference); err != nil {
-		return nil, err
+		return err
 	}
+	body.settle()
 	s.body = nil
 	s.closed = true
 	s.releaseDisplay()
-	return body, nil
+	return nil
 }
