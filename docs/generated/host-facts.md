@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 866 |
+| OAR host facts | 865 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 100 |
 | Reader fact families | 6 |
