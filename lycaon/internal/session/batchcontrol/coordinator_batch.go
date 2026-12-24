@@ -62,7 +62,7 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 		return
 	}
 	state := m.state.ForSession(ctx, sess)
-	if state.WorkerReadUnknown {
+	if state.WorkerReadUnknown || state.WorkflowUnread != nil {
 		return
 	}
 	seq := m.Sequence(state)

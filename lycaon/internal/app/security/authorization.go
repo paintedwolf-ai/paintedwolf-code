@@ -14,7 +14,7 @@ import (
 
 type MCPProviders interface{ EnabledProviderIDs() []string }
 
-func (b *Runtime) BuildAuthorization(moduleRoot string, profiles []sandbox.ToolProfile, perms *settings.ApprovalStore, gate func() hitl.ApprovalGate, metadata func() []tools.ToolMeta, access func(context.Context, *api.Session) sandbox.ToolAccess) error {
+func (b *Runtime) BuildAuthorization(moduleRoot string, profiles []sandbox.ToolProfile, perms *settings.ApprovalStore, gate func() hitl.ApprovalGate, metadata func() []tools.ToolMeta, access func(context.Context, *api.Session) (sandbox.ToolAccess, error)) error {
 	audit, err := authzcontext.LoadAuditConfig(moduleRoot)
 	if err != nil {
 		return fmt.Errorf("audit config: %w", err)

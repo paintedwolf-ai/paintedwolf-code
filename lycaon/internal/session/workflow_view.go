@@ -49,24 +49,22 @@ type WorkflowRuns interface {
 type WorkflowPolicy interface {
 	PolicySnapshot(context.Context, string) (toolpolicy.WorkflowSnapshot, error)
 	AssertSessionRunnable(ctx context.Context, sessionID string) error
-	CurrentPhase(ctx context.Context, sessionID string) string
-	ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) bool
-	ActivePhaseGuardState(ctx context.Context, sessionID string) workflowfacts.WorkflowPhaseGuardState
-	ActiveReviewVerdictPending(ctx context.Context, sessionID string) bool
+	CurrentPhase(ctx context.Context, sessionID string) (string, error)
+	ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) (bool, error)
+	ReportPhase(ctx context.Context, sessionID string) (workflowfacts.ReportPhase, error)
+	PendingObligations(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error)
+	ActiveReviewVerdictPending(ctx context.Context, sessionID string) (bool, error)
 	ActiveCloseoutGateState(ctx context.Context, sessionID string) (workflowfacts.WorkflowCloseoutGateState, error)
 	AssertSessionCompletion(context.Context, string) error
-	AllowedAgents(ctx context.Context, sessionID string) []string
-	ActiveManifest(ctx context.Context, sessionID string) (workflowfacts.ActiveWorkflowManifest, bool)
+	ActiveManifest(ctx context.Context, sessionID string) (workflowfacts.ActiveWorkflowManifest, error)
 	ResolvedRequest(ctx context.Context, sessionID string) (workflowfacts.ResolvedWorkflowRequest, error)
 	ScaffoldVarsForSession(ctx context.Context, sessionID string) (map[string]any, error)
-	ActivePhaseRequiresEvidence(ctx context.Context, sessionID, evidenceType string) bool
+	ActivePhaseRequiresEvidence(ctx context.Context, sessionID, evidenceType string) (bool, error)
 }
 
 type WorkflowAmbient interface {
-	ParallelTaskMaxWorkers(ctx context.Context, sessionID string) int
-	ParallelTaskMaxReadWorkers(ctx context.Context, sessionID string) int
-	ParallelTaskMaxWriteWorkers(ctx context.Context, sessionID string) int
-	PhaseTouchPaths(ctx context.Context, sessionID string) []string
+	ParallelTaskLimits(ctx context.Context, sessionID string) (workflowfacts.ParallelTaskLimits, error)
+	PhaseTouchPaths(ctx context.Context, sessionID string) ([]string, error)
 }
 
 type WorkflowBlueprints interface {
@@ -123,25 +121,25 @@ type WorkflowCleanup interface {
 
 // WorkerPhaseTouchPathsSource supplies manifest touch.paths for worker prompt inject.
 type WorkerPhaseTouchPathsSource interface {
-	PhaseTouchPaths(ctx context.Context, parentSessionID string) []string
+	PhaseTouchPaths(ctx context.Context, parentSessionID string) ([]string, error)
 }
 
 type workflowManifestAdapter struct {
 	policy WorkflowPolicy
 }
 
-func (a workflowManifestAdapter) ActiveManifest(ctx context.Context, sessionID string) (assembly.ActiveWorkflowManifest, bool) {
+func (a workflowManifestAdapter) ActiveManifest(ctx context.Context, sessionID string) (assembly.ActiveWorkflowManifest, error) {
 	if a.policy == nil {
-		return assembly.ActiveWorkflowManifest{}, false
+		return assembly.ActiveWorkflowManifest{}, nil
 	}
-	m, ok := a.policy.ActiveManifest(ctx, sessionID)
-	if !ok {
-		return assembly.ActiveWorkflowManifest{}, false
+	m, err := a.policy.ActiveManifest(ctx, sessionID)
+	if err != nil {
+		return assembly.ActiveWorkflowManifest{}, err
 	}
 	return assembly.ActiveWorkflowManifest{
 		CoordinatorProfile: m.CoordinatorProfile,
 		Archive:            m.Archive,
-	}, true
+	}, nil
 }
 
 // SetWorkflowDomains wires the workflow resources for prompts, tools, and messages.
@@ -218,14 +216,11 @@ func (m *Host) SetWorkflowDomains(v *WorkflowDomains) {
 	m.Workers.Results.SetWorkflowSource(v.Policy)
 	m.Runner.Transcript.SetPageReconciler(v.Recovery)
 	policy := v.Policy
-	m.Profiles.SetCoordinatorProfile(func(ctx context.Context, id string) string {
+	m.Profiles.SetCoordinatorProfile(func(ctx context.Context, id string) (string, error) {
 		if policy == nil {
-			return ""
+			return "", nil
 		}
-		manifest, ok := policy.ActiveManifest(ctx, id)
-		if !ok {
-			return ""
-		}
-		return manifest.CoordinatorProfile
+		manifest, err := policy.ActiveManifest(ctx, id)
+		return manifest.CoordinatorProfile, err
 	})
 }

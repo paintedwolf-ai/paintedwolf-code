@@ -36,7 +36,7 @@ func TestAuthorizationRuntimeSealsActualToolAndSpawnInventoryAndDetectsDrift(t *
 	})
 	err = runtime.BuildAuthorization("", []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"read": true}, DenyTools: []string{"blocked_*"}}}, nil, func() hitl.ApprovalGate { return nil }, func() []tools.ToolMeta {
 		return []tools.ToolMeta{{Name: "read"}, {Name: "mcp_fixture_query"}, {Name: "blocked_write"}}
-	}, func(context.Context, *api.Session) sandbox.ToolAccess { return sandbox.ToolAccessAll })
+	}, func(context.Context, *api.Session) (sandbox.ToolAccess, error) { return sandbox.ToolAccessAll, nil })
 	testutil.FailErr(t, "build runtime authorization", err)
 	runtime.BindMCPInventory(mcpInventoryFixture{})
 	for range 2 {

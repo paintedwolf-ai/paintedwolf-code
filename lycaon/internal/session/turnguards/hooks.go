@@ -48,8 +48,14 @@ func (m *Service) BeforeTool(
 		return "", blocked, err
 	}
 	implState := m.state.ForSession(ctx, sess)
+	if tool == "task" && implState.WorkflowUnread != nil {
+		return "", false, implState.WorkflowUnread
+	}
 	surfaceID := m.surface.PromptTurnSurfaceID(sess.ID)
-	progressState, currentProgress := m.progressPrerequisitesWithSnapshot(ctx, sess)
+	progressState, currentProgress, err := m.progressPrerequisitesWithSnapshot(ctx, sess)
+	if err != nil {
+		return "", false, err
+	}
 	root, reviewLoopActive := progressState.RootSessionID, progressState.ReviewLoopActive
 	closureBaseline, closureArmed := m.ProgressClosure.Baseline(root)
 	closureArmed = closureArmed && !m.accountsLatchedResult(ctx, sess, tool, args, closureBaseline)

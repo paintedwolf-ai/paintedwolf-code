@@ -60,7 +60,7 @@ func (m *Service) SetExternalObserver(observer func(context.Context, string, gat
 func (m *Service) SetCommandExternalHidden(fn func() bool) {
 	m.commandExternalHidden = fn
 }
-func (m *Service) SetCoordinatorProfile(resolve func(context.Context, string) string) {
+func (m *Service) SetCoordinatorProfile(resolve func(context.Context, string) (string, error)) {
 	m.coordinatorProfile = resolve
 }
 

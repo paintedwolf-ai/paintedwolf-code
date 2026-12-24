@@ -31,7 +31,7 @@ type Sealer struct {
 	Perms           *settings.ApprovalStore
 	ChatGrants      func(chatSessionID string) []hitl.ApprovalGrant
 	MCPInventory    func(ctx context.Context) MCPInventory
-	ToolAccess      func(ctx context.Context, sess *api.Session) sandbox.ToolAccess
+	ToolAccess      func(ctx context.Context, sess *api.Session) (sandbox.ToolAccess, error)
 	RegisteredTools func() []string
 	SpawnAllowlist  func(ctx context.Context, sess *api.Session) []string
 }
@@ -50,7 +50,10 @@ func (s *Sealer) Seal(ctx context.Context, sess *api.Session, profileID, workerJ
 	if s.Profiles != nil {
 		profile = s.Profiles[profileID]
 	}
-	profile = s.effectiveProfile(ctx, sess, profile)
+	profile, err := s.effectiveProfile(ctx, sess, profile)
+	if err != nil {
+		return fmt.Errorf("%w: tool access: %w", authzledger.ErrSealFailed, err)
+	}
 	perms := ApprovalConfigForSession(s.Perms, sess)
 	mcpInv := s.mcpInventory(ctx)
 	mcpInv.Tools = MCPToolsFromProfile(profile)
@@ -93,9 +96,16 @@ func (s *Sealer) chatGrants(chatSessionID string) []hitl.ApprovalGrant {
 	return out
 }
 
-func (s *Sealer) effectiveProfile(ctx context.Context, sess *api.Session, profile sandbox.ToolProfile) sandbox.ToolProfile {
-	if s == nil || s.ToolAccess == nil || s.ToolAccess(ctx, sess) != sandbox.ToolAccessAll || s.RegisteredTools == nil {
-		return profile
+func (s *Sealer) effectiveProfile(ctx context.Context, sess *api.Session, profile sandbox.ToolProfile) (sandbox.ToolProfile, error) {
+	if s == nil || s.ToolAccess == nil || s.RegisteredTools == nil {
+		return profile, nil
+	}
+	access, err := s.ToolAccess(ctx, sess)
+	if err != nil {
+		return sandbox.ToolProfile{}, err
+	}
+	if access != sandbox.ToolAccessAll {
+		return profile, nil
 	}
 	profile.Tools = make(map[string]bool)
 	for _, name := range s.RegisteredTools() {
@@ -104,7 +114,7 @@ func (s *Sealer) effectiveProfile(ctx context.Context, sess *api.Session, profil
 			profile.Tools[name] = true
 		}
 	}
-	return profile
+	return profile, nil
 }
 
 func (s *Sealer) mcpInventory(ctx context.Context) MCPInventory {

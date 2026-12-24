@@ -15,11 +15,10 @@ import (
 
 // WorkerCycleGuardDeps wires in-flight worker checks for coordinator task().
 type WorkerCycleGuardDeps struct {
-	Workers         workeroutcomes.CycleLedger
-	MaxWorkers      func(ctx context.Context, sessionID string) int
-	MaxReadWorkers  func(ctx context.Context, sessionID string) int
-	MaxWriteWorkers func(ctx context.Context, sessionID string) int
-	PhaseGuardState func(ctx context.Context, sessionID string) workflowfacts.WorkflowPhaseGuardState
+	Workers workeroutcomes.CycleLedger
+	Limits  func(ctx context.Context, sessionID string) (workflowfacts.ParallelTaskLimits, error)
+	// PendingObligations names the phase work that has to settle before dispatch.
+	PendingObligations func(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error)
 	// RepoKnownEmpty reports whether the session workspace is empty.
 	RepoKnownEmpty func(ctx context.Context, workspacePath string) bool
 }
@@ -36,12 +35,15 @@ func ObserveTaskDispatch(
 	if gc == nil || sess == nil || gc.Invocation.Tool != "task" {
 		return nil
 	}
-	if deps.PhaseGuardState != nil && surface.IsCoordinatorParent(sess) {
-		state := deps.PhaseGuardState(ctx, sess.ID)
-		if state.PhaseObligationPending {
+	if deps.PendingObligations != nil && surface.IsCoordinatorParent(sess) {
+		state, err := deps.PendingObligations(ctx, sess.ID)
+		if err != nil {
+			return err
+		}
+		if len(state.Kinds) > 0 {
 			gc.Session.Phase = state.Phase
 			gc.Workflow.PhaseObligationPending = true
-			gc.Workflow.PhaseObligationKinds = strings.Join(state.PendingObligationKinds, ", ")
+			gc.Workflow.PhaseObligationKinds = strings.Join(state.Kinds, ", ")
 			gc.PutRejectData(policycode.WorkflowObligationPending.String(), map[string]any{
 				"phase":                  state.Phase,
 				"phase_obligation_kinds": gc.Workflow.PhaseObligationKinds,
@@ -50,7 +52,10 @@ func ObserveTaskDispatch(
 		}
 	}
 	agentType, scope := identity.AgentType, identity.Scope
-	caps := parallelTaskCaps(ctx, deps, sess)
+	caps, err := parallelTaskCaps(ctx, deps, sess)
+	if err != nil {
+		return err
+	}
 	publishTaskScopeFacts(gc, scope, caps, agentType)
 	gc.Workers.ProfileMutationCapable = identity.MutationCapable
 	publishRepoEmptyReadOnlyFacts(ctx, deps, sess, agentType, gc)
@@ -184,18 +189,13 @@ func observeCoordinatorTaskScope(
 	gc.PutRejectData(code, data)
 }
 
-func parallelTaskCaps(ctx context.Context, deps WorkerCycleGuardDeps, sess *api.Session) ParallelTaskCaps {
-	maxTotal := 0
-	maxRead := 0
-	maxWrite := 0
-	if deps.MaxWorkers != nil && sess != nil {
-		maxTotal = deps.MaxWorkers(ctx, sess.ID)
+func parallelTaskCaps(ctx context.Context, deps WorkerCycleGuardDeps, sess *api.Session) (ParallelTaskCaps, error) {
+	var limits workflowfacts.ParallelTaskLimits
+	if deps.Limits != nil && sess != nil {
+		var err error
+		if limits, err = deps.Limits(ctx, sess.ID); err != nil {
+			return ParallelTaskCaps{}, err
+		}
 	}
-	if deps.MaxReadWorkers != nil && sess != nil {
-		maxRead = deps.MaxReadWorkers(ctx, sess.ID)
-	}
-	if deps.MaxWriteWorkers != nil && sess != nil {
-		maxWrite = deps.MaxWriteWorkers(ctx, sess.ID)
-	}
-	return ResolveParallelTaskCaps(maxTotal, maxRead, maxWrite)
+	return ResolveParallelTaskCaps(limits.Total, limits.Read, limits.Write), nil
 }

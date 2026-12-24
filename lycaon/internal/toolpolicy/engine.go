@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"log/slog"
 	"strings"
 	"sync"
 
@@ -42,7 +43,7 @@ type EngineDeps struct {
 	Rules            RuleEvaluator
 	Workflows        WorkflowSource
 	Postures         func(context.Context, *api.Session) (PostureRegistry, error)
-	ToolAccess       func(context.Context, *api.Session) sandbox.ToolAccess
+	ToolAccess       func(context.Context, *api.Session) (sandbox.ToolAccess, error)
 	RejectFormatter  *guidance.ToolRejectFormatter
 	BlockPlane       *toolfeedback.BlockPlane
 	PreInvoke        PreInvokeGuard
@@ -74,7 +75,12 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 	}
 	filter := platform.ToolFilter{ProfileID: profileID, SurfaceID: coordinatorSurfaceFromContext(ctx), PythonSession: toolcontract.SessionPythonSource(sess, pythonSource)}
 	if e.deps.ToolAccess != nil {
-		filter.ToolAccess = e.deps.ToolAccess(ctx, sess)
+		access, err := e.deps.ToolAccess(ctx, sess)
+		if err != nil {
+			slog.WarnContext(ctx, "Read workflow tool access; only the profile's tools are offered", "session_id", sess.ID, "error", err)
+			access = sandbox.ToolAccessProfile
+		}
+		filter.ToolAccess = access
 	}
 	if roots, ok := coordinatorTurnFrameProjectRootCount(ctx); ok {
 		filter.ProjectRootCount = roots

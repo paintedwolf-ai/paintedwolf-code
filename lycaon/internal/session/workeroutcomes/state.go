@@ -3,6 +3,7 @@ package workeroutcomes
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -524,7 +525,10 @@ func (m *State) CountsForSession(ctx context.Context, sess *api.Session) surface
 	}
 	state := m.readWorkerSessionState(ctx, sess, false).State
 	if m.workflows != nil {
-		if vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID); err == nil {
+		vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID)
+		if err != nil {
+			state.WorkflowUnread = fmt.Errorf("read workflow state: %w", err)
+		} else {
 			b := batch.Read(vars)
 			state.BatchPhase = b.Phase
 			state.BatchSeq = b.Seq
@@ -554,7 +558,10 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 	state := workerReading.State
 	reading, readErr := workerReading.Parent, workerReading.ParentErr
 	if m.workflows != nil {
-		if vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID); err == nil {
+		vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID)
+		if err != nil {
+			state.WorkflowUnread = fmt.Errorf("read workflow state: %w", err)
+		} else {
 			b := batch.Read(vars)
 			state.BatchPhase = b.Phase
 			state.BatchSeq = b.Seq

@@ -2,6 +2,7 @@ package batchcontrol
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -53,6 +54,19 @@ func (completedProgress) Snapshot(context.Context, string) (progress.Snapshot, e
 	return progress.Snapshot{
 		Rows: []progress.Row{{ID: "p1", State: progress.ProgressStateDone, Label: "work"}},
 	}, nil
+}
+
+// A batch whose phase cannot be read stays where it is until it can.
+func TestReconcileLeavesAnUnreadBatchAlone(t *testing.T) {
+	f := &reconcileFixture{t: t, state: surface.ImplementSessionState{WorkflowUnread: errors.New("run cannot be read")}}
+	s := New(f, f, f, f, f)
+	s.SetWorkflow(f)
+	s.SetProgress(completedProgress{})
+	s.SetLoop(f)
+	s.Reconcile(t.Context(), "session")
+	if len(f.events) != 0 || len(f.anchors) != 0 {
+		t.Fatalf("unread batch moved: %v %v", f.events, f.anchors)
+	}
 }
 
 func TestReconcileHonorsPendingOverlaysAndInFlightWorkers(t *testing.T) {

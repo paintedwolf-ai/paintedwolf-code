@@ -83,6 +83,8 @@ type ImplementSessionState struct {
 	// BatchPhase and BatchSeq mirror the host batch state.
 	BatchPhase string
 	BatchSeq   int
+	// WorkflowUnread is why BatchPhase, BatchSeq and PendingUserInput are not known.
+	WorkflowUnread error
 	// PendingUserInput blocks dispatch while human input is pending.
 	PendingUserInput bool
 	// WrapupGatesLoaded confirms the synthesis gates were computed.

@@ -41,14 +41,14 @@ func (r *recordingWorkflowView) AssertSessionRunnable(ctx context.Context, sessi
 	return nil
 }
 
-func (r *recordingWorkflowView) CurrentPhase(ctx context.Context, sessionID string) string {
+func (r *recordingWorkflowView) CurrentPhase(ctx context.Context, sessionID string) (string, error) {
 	r.record("CurrentPhase")
-	return "phase-a"
+	return "phase-a", nil
 }
 
-func (r *recordingWorkflowView) ActiveReviewVerdictPending(ctx context.Context, sessionID string) bool {
+func (r *recordingWorkflowView) ActiveReviewVerdictPending(ctx context.Context, sessionID string) (bool, error) {
 	r.record("ActiveReviewVerdictPending")
-	return false
+	return false, nil
 }
 
 func (r *recordingWorkflowView) ActiveCloseoutGateState(ctx context.Context, sessionID string) (workflowfacts.WorkflowCloseoutGateState, error) {
@@ -61,44 +61,34 @@ func (r *recordingWorkflowView) ResolvedRequest(ctx context.Context, sessionID s
 	return workflowfacts.ResolvedWorkflowRequest{}, nil
 }
 
-func (r *recordingWorkflowView) ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) bool {
+func (r *recordingWorkflowView) ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) (bool, error) {
 	r.record("ActivePhaseHasReviewLoop")
-	return false
+	return false, nil
 }
 
-func (r *recordingWorkflowView) ActivePhaseGuardState(ctx context.Context, sessionID string) workflowfacts.WorkflowPhaseGuardState {
-	r.record("ActivePhaseGuardState")
-	return workflowfacts.WorkflowPhaseGuardState{Phase: "phase-a"}
+func (r *recordingWorkflowView) ReportPhase(ctx context.Context, sessionID string) (workflowfacts.ReportPhase, error) {
+	r.record("ReportPhase")
+	return workflowfacts.ReportPhase{Phase: "phase-a"}, nil
 }
 
-func (r *recordingWorkflowView) AllowedAgents(ctx context.Context, sessionID string) []string {
-	r.record("AllowedAgents")
-	return []string{"coordinator"}
+func (r *recordingWorkflowView) PendingObligations(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error) {
+	r.record("PendingObligations")
+	return workflowfacts.PendingObligations{Phase: "phase-a"}, nil
 }
 
-func (r *recordingWorkflowView) ActiveManifest(ctx context.Context, sessionID string) (workflowfacts.ActiveWorkflowManifest, bool) {
+func (r *recordingWorkflowView) ActiveManifest(ctx context.Context, sessionID string) (workflowfacts.ActiveWorkflowManifest, error) {
 	r.record("ActiveManifest")
-	return workflowfacts.ActiveWorkflowManifest{Rules: []string{"manifest-rules.yaml"}, Archive: r.archive}, true
+	return workflowfacts.ActiveWorkflowManifest{Rules: []string{"manifest-rules.yaml"}, Archive: r.archive}, nil
 }
 
-func (r *recordingWorkflowView) ParallelTaskMaxWorkers(ctx context.Context, sessionID string) int {
-	r.record("ParallelTaskMaxWorkers")
-	return 0
+func (r *recordingWorkflowView) ParallelTaskLimits(ctx context.Context, sessionID string) (workflowfacts.ParallelTaskLimits, error) {
+	r.record("ParallelTaskLimits")
+	return workflowfacts.ParallelTaskLimits{}, nil
 }
 
-func (r *recordingWorkflowView) ParallelTaskMaxReadWorkers(ctx context.Context, sessionID string) int {
-	r.record("ParallelTaskMaxReadWorkers")
-	return 0
-}
-
-func (r *recordingWorkflowView) ParallelTaskMaxWriteWorkers(ctx context.Context, sessionID string) int {
-	r.record("ParallelTaskMaxWriteWorkers")
-	return 0
-}
-
-func (r *recordingWorkflowView) PhaseTouchPaths(ctx context.Context, sessionID string) []string {
+func (r *recordingWorkflowView) PhaseTouchPaths(ctx context.Context, sessionID string) ([]string, error) {
 	r.record("PhaseTouchPaths")
-	return nil
+	return nil, nil
 }
 
 func (r *recordingWorkflowView) ScaffoldVarsForSession(ctx context.Context, sessionID string) (map[string]any, error) {
@@ -111,9 +101,9 @@ func (r *recordingWorkflowView) ActivePlan(ctx context.Context, sessionID string
 	return "plan-1", "plan body", true
 }
 
-func (r *recordingWorkflowView) ActivePhaseRequiresEvidence(ctx context.Context, sessionID, evidenceType string) bool {
+func (r *recordingWorkflowView) ActivePhaseRequiresEvidence(ctx context.Context, sessionID, evidenceType string) (bool, error) {
 	r.record("ActivePhaseRequiresEvidence")
-	return false
+	return false, nil
 }
 
 func (r *recordingWorkflowView) ActiveBySession(ctx context.Context, sessionID string) (*api.WorkflowRun, error) {
