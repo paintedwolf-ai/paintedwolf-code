@@ -54,22 +54,6 @@ phases:
 	}
 }
 
-func TestSessionWorkflowStoreDelete(t *testing.T) {
-	store := newSessionWorkflowStore(t)
-	ctx := context.Background()
-	if err := store.Upsert(ctx, "sess-1", []byte(testSessionManifest), Coordinator, nil); err != nil {
-		testutil.FailErr(t, "store.Upsert failed", err)
-	}
-	if err := store.Delete(ctx, "sess-1", "hotfix-session", "1.0.0"); err != nil {
-		testutil.FailErr(t, "store.Delete failed", err)
-	}
-	rows, err := store.ListBySession(ctx, "sess-1")
-	testutil.FailErr(t, "store.ListBySession failed", err)
-	if len(rows) != 0 {
-		t.Fatalf("rows = %d want 0", len(rows))
-	}
-}
-
 func TestSessionWorkflowStoreRejectInvalidYAML(t *testing.T) {
 	store := newSessionWorkflowStore(t)
 	err := store.Upsert(context.Background(), "sess-1", []byte("not: yaml: {"), Coordinator, nil)

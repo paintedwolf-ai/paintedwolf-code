@@ -91,7 +91,7 @@ func TestPolicyFrameFitsAndNarrowWorkRecoversWithoutNewIntent(t *testing.T) {
 		return delivery, fitted
 	}
 	delivery, fitted := fit()
-	manifest := m.ManifestFor(fitted.Messages)
+	manifest := deliveredManifest(m, fitted.Messages)
 	var deferred agentpolicy.Revision
 	for _, revision := range delivery.Manifest.Files {
 		if strings.HasPrefix(revision.Path, "scope-") && !manifest.Covers(agentpolicy.Manifest{Files: []agentpolicy.Revision{revision}}) {
@@ -114,11 +114,11 @@ func TestPolicyFrameFitsAndNarrowWorkRecoversWithoutNewIntent(t *testing.T) {
 	testutil.FailErr(t, "publish remaining effect", os.WriteFile(filepath.Join(root.Path, target.Path), []byte("remaining effect"), 0o644))
 	var order []string
 	for _, message := range next.Messages {
-		for _, revision := range m.ManifestFor([]api.Message{message}).Files {
+		for _, revision := range deliveredManifest(m, []api.Message{message}).Files {
 			order = append(order, revision.Path)
 		}
 	}
-	if len(order) < 3 || order[0] != "AGENTS.md" || order[len(order)-1] != ".paintedwolf/AGENTS.md" || !m.ManifestFor(next.Messages).Covers(agentpolicy.Manifest{Files: []agentpolicy.Revision{deferred}}) {
+	if len(order) < 3 || order[0] != "AGENTS.md" || order[len(order)-1] != ".paintedwolf/AGENTS.md" || !deliveredManifest(m, next.Messages).Covers(agentpolicy.Manifest{Files: []agentpolicy.Revision{deferred}}) {
 		t.Fatalf("narrow chain lost its root/overlay precedence or leaf: %v", order)
 	}
 	if budget.calls > 6*maxObservedScopes {
@@ -160,7 +160,7 @@ func TestPolicyFitFreezesAuthenticationBeforeBudgetWork(t *testing.T) {
 			m.recordDeliveries([]api.Message{message}, [][]agentpolicy.Revision{{delivery.Manifest.Files[0]}}, nil)
 		}
 	}}
-	if len(m.ManifestFor(delivery.Messages).Files) == 0 {
+	if len(deliveredManifest(m, delivery.Messages).Files) == 0 {
 		t.Fatal("original delivery was not authenticated before fitting")
 	}
 	binding, err := m.PrepareBinding(t.Context(), sess, delivery.Messages)
@@ -175,7 +175,7 @@ func TestPolicyFitFreezesAuthenticationBeforeBudgetWork(t *testing.T) {
 			}
 		}
 	}
-	if retained == 0 || retained >= len(delivery.Messages) || len(m.ManifestFor(delivery.Messages).Files) != 0 {
+	if retained == 0 || retained >= len(delivery.Messages) || len(deliveredManifest(m, delivery.Messages).Files) != 0 {
 		t.Fatalf("frozen selection did not survive cache eviction: retained=%d", retained)
 	}
 	kept := map[string]bool{}
@@ -236,7 +236,7 @@ func TestFreshReachedRootCannotBeStarvedByTheActiveRoot(t *testing.T) {
 	target := agentpolicy.Target{RootID: second.ID, Path: "file.go", Mutation: true}
 	policyReject(t, check(t.Context(), []agentpolicy.Target{target}), "POLICY_CONTEXT_CHANGED")
 	next := fit()
-	manifest := m.ManifestFor(next.Messages)
+	manifest := deliveredManifest(m, next.Messages)
 	seen := map[string]int{}
 	for _, file := range manifest.Files {
 		seen[file.RootID]++

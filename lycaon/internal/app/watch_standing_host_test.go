@@ -437,7 +437,7 @@ func assertStandingWatchBarrier(t *testing.T, tc standingBarrierCase) {
 		observeStandingWatchEvent(ctx, b, engine, tracker, api.EventEnvelope{Topic: api.EventTopicCheckpoint, Data: cpPending})
 		sessIdle, _ := json.Marshal(api.SessionEvent{ID: run.SessionID, Status: api.SessionStatusIdle})
 		observeStandingWatchEvent(ctx, b, engine, tracker, api.EventEnvelope{Topic: api.EventTopicSession, Data: sessIdle})
-		_ = engine.MarkWaitingForOwner(ctx, run.SessionID)
+		_ = engine.MarkWaitingForOwnerByID(ctx, run.RunID, run.SessionID, "")
 		_ = engine.SettleRun(ctx, run.SessionID, watch.RunCompleted)
 
 		var afterStatus string

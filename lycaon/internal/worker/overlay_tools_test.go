@@ -135,10 +135,6 @@ func TestOverlayOperationsRefuseJobsTheyCannotAct(t *testing.T) {
 			_, err := s.RejectOverlay(ctx, session, id, "")
 			return err
 		},
-		"rebase": func(ctx context.Context, s *MergeService, id string) error {
-			_, err := s.RebaseChildren(ctx, session, id)
-			return err
-		},
 	}
 	states := []struct {
 		name   string

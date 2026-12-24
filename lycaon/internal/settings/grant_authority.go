@@ -725,13 +725,6 @@ func (g *RuleApprovalGate) ConsumeOnceGrant(key string, check func(hitl.Approval
 	return g.grants.consumeOnce(key, check)
 }
 
-func (g *RuleApprovalGate) RevokeOnceGrantByKey(key string) bool {
-	if g == nil || g.grants == nil {
-		return false
-	}
-	return g.grants.revokeOnceByKey(key)
-}
-
 func (g *RuleApprovalGate) ControlPlanePermit(identity confine.ControlPlaneInvocation, binding confine.ControlPlaneAccessBinding, actionDigest string) *confine.ControlPlanePermit {
 	if g == nil || g.grants == nil {
 		return nil

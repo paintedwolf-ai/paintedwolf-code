@@ -1247,8 +1247,8 @@ func TestWW07C27OwnWritesUnattendedRuns(t *testing.T) {
 	}
 	runChat1 := runs1[0].SessionID
 
-	// 2. Approvals wait for owner: MarkWaitingForOwner blocks RunNow until owner resumes.
-	testutil.FailErr(t, "mark waiting for owner", h.engine.MarkWaitingForOwner(ctx, runChat1))
+	// 2. Approvals wait for owner: waiting blocks RunNow until owner resumes.
+	testutil.FailErr(t, "mark waiting for owner", h.engine.MarkWaitingForOwnerByID(ctx, runs1[0].RunID, runChat1, ""))
 	runsWaiting, _, _ := h.engine.ListRuns(ctx, h.projectID, fileSW.WatchID, "", 10)
 	if runsWaiting[0].Status != RunWaitingForOwner {
 		t.Fatalf("expected waiting_for_owner, got %+v", runsWaiting)

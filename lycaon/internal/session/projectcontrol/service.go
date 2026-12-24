@@ -20,9 +20,6 @@ type Sessions interface {
 	UpdateSession(ctx context.Context, id string, fn func(*api.Session)) error
 }
 
-type TranscriptStore interface {
-	ReadSourceTurn(ctx context.Context, id string, number int) (messageview.SourceTurn, error)
-}
 type Projects interface {
 	Get(context.Context, string) (*project.Project, error)
 }
@@ -57,7 +54,6 @@ type OverlayPromoter interface {
 }
 type Service struct {
 	sessionStore              Sessions
-	transcriptStore           TranscriptStore
 	projects                  Projects
 	workers                   Workers
 	workerAbort               WorkerAbort
@@ -79,8 +75,8 @@ type Service struct {
 	names                     workercompletion.WorkerNames
 }
 
-func New(sessionStore Sessions, transcriptStore TranscriptStore, stops Stops, status Status, admission Admission, batch Batch, instructions Instructions, transcript Transcript) *Service {
-	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, stops: stops, status: status, admission: admission, batch: batch, instructions: instructions, transcript: transcript}
+func New(sessionStore Sessions, stops Stops, status Status, admission Admission, batch Batch, instructions Instructions, transcript Transcript) *Service {
+	return &Service{sessionStore: sessionStore, stops: stops, status: status, admission: admission, batch: batch, instructions: instructions, transcript: transcript}
 }
 func (s *Service) SetProjects(projects Projects) {
 	s.projects = projects

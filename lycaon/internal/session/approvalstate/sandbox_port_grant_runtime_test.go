@@ -71,7 +71,7 @@ func TestPortGrantRuntimeGuards(t *testing.T) {
 	if action, id := rt.Begin("chat", key, "call2"); action != SandboxAskJoin || id != "cp1" {
 		t.Fatalf("concurrent ask should join cp1, got %v %q", action, id)
 	}
-	rt.Finish("chat", key)
+	rt.FinishCheckpoint("chat", key, "cp1")
 	if action, _ := rt.Begin("chat", key, "call3"); action != SandboxAskMint {
 		t.Fatalf("settled key should mint, got %v", action)
 	}

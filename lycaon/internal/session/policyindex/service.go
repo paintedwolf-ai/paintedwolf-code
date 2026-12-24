@@ -30,15 +30,8 @@ type Roots interface {
 }
 
 type policyIndexBuild struct {
-	sessionID     string
 	workspacePath string
-	seq           uint64
-	callID        string
-	role          string
 	cancel        context.CancelFunc
-	done          chan struct{}
-	state         *governance.AgentsMDSessionState
-	err           error
 }
 
 type Service struct {
@@ -80,9 +73,7 @@ func (s *Service) Stop() {
 		s.lifeCancel()
 	}
 	for id, b := range s.inflight {
-		if b.cancel != nil {
-			b.cancel()
-		}
+		b.cancel()
 		delete(s.inflight, id)
 	}
 	s.buildMu.Unlock()
@@ -112,9 +103,7 @@ func (s *Service) Forget(sessionID string) {
 	}
 	s.buildMu.Lock()
 	if b := s.inflight[sessionID]; b != nil {
-		if b.cancel != nil {
-			b.cancel()
-		}
+		b.cancel()
 		delete(s.inflight, sessionID)
 	}
 	s.cache.Delete(sessionID)
@@ -137,49 +126,41 @@ func (m *Service) lifecycleCtxLocked() context.Context {
 	return m.lifeCtx
 }
 
-func (m *Service) startOrJoinBuild(ctx context.Context, sessionID, workspacePath string) (*policyIndexBuild, bool) {
-	caller := observability.CallIdentityFromContext(ctx)
+// scheduleWarm starts a background build unless the workspace's index is
+// published or already being built.
+func (m *Service) scheduleWarm(ctx context.Context, sessionID, workspacePath string) {
+	workspacePath = strings.TrimSpace(workspacePath)
+	if m == nil || strings.TrimSpace(sessionID) == "" || workspacePath == "" {
+		return
+	}
 	rootHash := observability.OpaqueRootHash(workspacePath)
 	m.buildMu.Lock()
+	defer m.buildMu.Unlock()
 	if m.closed {
-		m.buildMu.Unlock()
-		return finishedBuild(sessionID, workspacePath, &governance.AgentsMDSessionState{RootPath: workspacePath}, context.Canceled), false
+		return
+	}
+	if _, ok := m.publishedState(sessionID, workspacePath); ok {
+		return
 	}
 	if m.inflight == nil {
 		m.inflight = map[string]*policyIndexBuild{}
 	}
 	if existing := m.inflight[sessionID]; existing != nil {
 		if existing.workspacePath == workspacePath {
-			m.buildMu.Unlock()
-			return existing, true
+			return
 		}
 		// Supersede older root generation build at its cancelable boundary.
-		if existing.cancel != nil {
-			existing.cancel()
-		}
+		existing.cancel()
 		delete(m.inflight, sessionID)
-	}
-	// A build that published after the caller's unlocked check is joined.
-	if state, ok := m.publishedState(sessionID, workspacePath); ok {
-		m.buildMu.Unlock()
-		return finishedBuild(sessionID, workspacePath, state, nil), true
 	}
 	buildBase := observability.WithoutPrepProgressMonitor(context.WithoutCancel(ctx))
 	buildCtx, cancel := context.WithCancel(buildBase)
 	stopLife := context.AfterFunc(m.lifecycleCtxLocked(), cancel) //nolint:contextcheck // detached background build cancels on manager lifecycle close
-	b := &policyIndexBuild{
-		sessionID:     sessionID,
-		workspacePath: workspacePath,
-		seq:           m.buildSeq.Add(1),
-		callID:        caller.CallID,
-		role:          string(caller.Role),
-		cancel:        cancel,
-		done:          make(chan struct{}),
-	}
+	b := &policyIndexBuild{workspacePath: workspacePath, cancel: cancel}
+	jobSeq := m.buildSeq.Add(1)
 	m.inflight[sessionID] = b
 	// Register worker inside buildMu so Close cannot observe zero workers before Add.
 	m.bgWG.Add(1)
-	m.buildMu.Unlock()
 
 	go func() {
 		defer m.bgWG.Done()
@@ -188,61 +169,29 @@ func (m *Service) startOrJoinBuild(ctx context.Context, sessionID, workspacePath
 		spanCtx, buildSpan := observability.BeginBlockingPhase(buildCtx, observability.PhasePolicyIndexBuild, observability.PhaseOwner{}, nil,
 			"wait_mode", "owner",
 			"root_hash", rootHash,
-			"job_seq", b.seq,
+			"job_seq", jobSeq,
 		)
-		var (
-			index    []governance.ResolvedAgentsMD
-			buildErr error
-		)
-		if workspacePath != "" {
-			index, buildErr = m.listIndex(spanCtx, workspacePath)
-		}
+		index, buildErr := m.listIndex(spanCtx, workspacePath)
 		m.buildMu.Lock()
 		superseded := m.closed || m.inflight[sessionID] != b || buildCtx.Err() != nil
 		if superseded {
 			if buildErr == nil {
 				buildErr = context.Canceled
 			}
-			b.state = &governance.AgentsMDSessionState{RootPath: workspacePath}
-			b.err = buildErr
 		} else {
 			state, _ := m.cache.Load(sessionID)
 			if state == nil || state.RootPath != workspacePath {
 				state = &governance.AgentsMDSessionState{RootPath: workspacePath}
 			}
-			if buildErr == nil && workspacePath != "" {
+			if buildErr == nil {
 				state.SetIndex(index)
 			}
 			m.cache.Store(sessionID, state)
 			delete(m.inflight, sessionID)
-			b.state = state
-			b.err = buildErr
 		}
 		m.buildMu.Unlock()
 		buildSpan.End(buildErr)
-		close(b.done)
 	}()
-	return b, false
-}
-
-func finishedBuild(sessionID, workspacePath string, state *governance.AgentsMDSessionState, err error) *policyIndexBuild {
-	done := make(chan struct{})
-	close(done)
-	return &policyIndexBuild{sessionID: sessionID, workspacePath: workspacePath, done: done, state: state, err: err}
-}
-
-func (m *Service) scheduleWarm(ctx context.Context, sessionID, workspacePath string) {
-	if m == nil || strings.TrimSpace(sessionID) == "" {
-		return
-	}
-	workspacePath = strings.TrimSpace(workspacePath)
-	if workspacePath == "" {
-		return
-	}
-	if _, ok := m.publishedState(sessionID, workspacePath); ok {
-		return
-	}
-	_, _ = m.startOrJoinBuild(ctx, sessionID, workspacePath)
 }
 
 func (m *Service) publishedState(sessionID, workspacePath string) (*governance.AgentsMDSessionState, bool) {

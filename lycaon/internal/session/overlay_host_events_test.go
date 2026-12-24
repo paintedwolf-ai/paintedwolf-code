@@ -19,23 +19,14 @@ import (
 )
 
 type stubOverlayPromoter struct {
-	promoteOut api.WorkerMergeResult
 	rejectOut  api.OverlayRejectOutcome
-	promoteErr error
 	rejectErr  error
 }
 
-func (s *stubOverlayPromoter) PromoteOverlay(_ context.Context, _, _ string, _ api.PromoteOverlayInput) (api.WorkerMergeResult, error) {
-	return s.promoteOut, s.promoteErr
-}
 func (s *stubOverlayPromoter) RejectOverlay(_ context.Context, _, _, _ string) (api.OverlayRejectOutcome, error) {
 	return s.rejectOut, s.rejectErr
 }
-func (s *stubOverlayPromoter) RebaseChildren(_ context.Context, _, _ string) ([]api.OverlayRebaseOutcome, error) {
-	return nil, nil
-}
-
-func setupHostEventManager(t *testing.T, promoter OverlayPromoter) (*Host, string) {
+func setupHostEventManager(t *testing.T, promoter projectcontrol.OverlayPromoter) (*Host, string) {
 	t.Helper()
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	store := storetest.New(t, testdbseed.DefaultProjectID)
@@ -59,76 +50,6 @@ func transcriptContent(t *testing.T, mgr *Host, sessionID string) []string {
 		out = append(out, m.Content)
 	}
 	return out
-}
-
-func TestManagerPromoteOverlayAppendsHostEvent(t *testing.T) {
-	stub := &stubOverlayPromoter{
-		promoteOut: api.WorkerMergeResult{
-			OverlayPromotion: &api.OverlayPromotion{Files: []api.FileEditSnapshot{{Path: "shellsim/builtins.py", After: "merged"}}},
-			Mode:             "merge",
-			Status:           api.WorkerMergeStatusMerged,
-			Applied:          []string{"shellsim/builtins.py"},
-		},
-	}
-	mgr, sessionID := setupHostEventManager(t, stub)
-
-	out, err := mgr.ProjectControl.PromoteOverlay(context.Background(), sessionID, "ov-grep", api.PromoteOverlayInput{Detail: "hunks"})
-	if err != nil {
-		t.Fatalf("PromoteOverlay: %v", err)
-	}
-	if out.Status != api.WorkerMergeStatusMerged {
-		t.Fatalf("status=%q want merged", out.Status)
-	}
-	messages, err := mgr.Runner.Transcript.GetMessages(context.Background(), sessionID)
-	testutil.FailErr(t, "get promotion messages", err)
-	if len(messages) != 1 || messages[0].ToolResult.OverlayPromotion == nil || messages[0].ToolResult.OverlayPromotion.Files[0].After != "merged" {
-		t.Fatalf("promotion metadata missing from durable message: %#v", messages)
-	}
-	contents := transcriptContent(t, mgr, sessionID)
-	if len(contents) != 1 {
-		t.Fatalf("transcript len=%d want 1, got=%v", len(contents), contents)
-	}
-	if !strings.HasPrefix(contents[0], hostmarker.OverlayPromoteEventPrefix) {
-		t.Fatalf("transcript[0]=%q want prefix %q", contents[0], hostmarker.OverlayPromoteEventPrefix)
-	}
-	if !strings.Contains(contents[0], `"merge_status":"merged"`) {
-		t.Fatalf("transcript missing merged status payload: %q", contents[0])
-	}
-}
-
-func TestManagerPromoteOverlayAppendsRebaseConflictBanner(t *testing.T) {
-	stub := &stubOverlayPromoter{
-		promoteOut: api.WorkerMergeResult{
-			Mode:   "merge",
-			Status: api.WorkerMergeStatusMerged,
-			Rebased: []api.OverlayRebaseOutcome{
-				{
-					OverlayID: "ov-grep-followup",
-					Status:    api.WorkerMergeStatusRebasing,
-					Conflicts: []string{"shellsim/builtins.py"},
-				},
-			},
-		},
-	}
-	mgr, sessionID := setupHostEventManager(t, stub)
-
-	_, err := mgr.ProjectControl.PromoteOverlay(context.Background(), sessionID, "ov-grep", api.PromoteOverlayInput{Detail: "hunks"})
-	if err != nil {
-		t.Fatalf("PromoteOverlay: %v", err)
-	}
-	contents := transcriptContent(t, mgr, sessionID)
-	if len(contents) != 1 {
-		t.Fatalf("transcript len=%d want 1", len(contents))
-	}
-	if !strings.HasPrefix(contents[0], hostmarker.OverlayPromoteEventPrefix) {
-		t.Fatalf("transcript prefix missing: %q", contents[0])
-	}
-	if !strings.Contains(contents[0], "Code: OVERLAY_REBASE_CONFLICT") {
-		t.Fatalf("transcript missing OVERLAY_REBASE_CONFLICT banner; got=%q", contents[0])
-	}
-	if !strings.Contains(contents[0], "ov-grep-followup") {
-		t.Fatalf("transcript missing child overlay id in banner; got=%q", contents[0])
-	}
 }
 
 func TestManagerRejectOverlayAppendsHostEventAndParentRejectedBanner(t *testing.T) {
@@ -168,74 +89,14 @@ func TestManagerRejectOverlayAppendsHostEventAndParentRejectedBanner(t *testing.
 	}
 }
 
-func TestManagerOverlayResolutionRetriesProjectPromotion(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		resolve func(*Host, string) error
-	}{
-		{
-			name: "promote",
-			resolve: func(mgr *Host, sessionID string) error {
-				_, err := mgr.ProjectControl.PromoteOverlay(context.Background(), sessionID, "overlay-1", api.PromoteOverlayInput{})
-				return err
-			},
-		},
-		{
-			name: "reject",
-			resolve: func(mgr *Host, sessionID string) error {
-				_, err := mgr.ProjectControl.RejectOverlay(context.Background(), sessionID, "overlay-1", "not needed")
-				return err
-			},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-			st := storetest.New(t, "project-1")
-			sess, err := st.Sessions.Create(context.Background(), api.CreateSessionRequest{}, "project-1")
-			testutil.FailErr(t, "create session", err)
-			mgr := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
-			mgr.ProjectControl.SetOverlayPromoter(&stubOverlayPromoter{
-				promoteOut: api.WorkerMergeResult{JobID: "overlay-1", Status: api.WorkerMergeStatusMerged},
-				rejectOut:  api.OverlayRejectOutcome{OverlayID: "overlay-1"},
-			})
-			var retriedProjectID string
-			mgr.Admission.SetPromotion(func(_ context.Context, projectID string) {
-				retriedProjectID = projectID
-			})
-
-			testutil.FailErr(t, "resolve overlay", tc.resolve(mgr, sess.ID))
-			if retriedProjectID != "project-1" {
-				t.Fatalf("retried project = %q want project-1", retriedProjectID)
-			}
-		})
-	}
-}
-
-func TestManagerPromoteOverlayNoBannerWhenNoRebaseConflicts(t *testing.T) {
-	stub := &stubOverlayPromoter{
-		promoteOut: api.WorkerMergeResult{
-			Mode:   "merge",
-			Status: api.WorkerMergeStatusMerged,
-			Rebased: []api.OverlayRebaseOutcome{
-				{
-					OverlayID: "ov-grep-followup",
-					Status:    api.WorkerMergeStatusPending,
-				},
-			},
-		},
-	}
-	mgr, sessionID := setupHostEventManager(t, stub)
-
-	_, err := mgr.ProjectControl.PromoteOverlay(context.Background(), sessionID, "ov-grep", api.PromoteOverlayInput{Detail: "hunks"})
-	if err != nil {
-		t.Fatalf("PromoteOverlay: %v", err)
-	}
-	contents := transcriptContent(t, mgr, sessionID)
-	if len(contents) != 1 {
-		t.Fatalf("transcript len=%d want 1", len(contents))
-	}
-	if strings.Contains(contents[0], "OVERLAY_REBASE_CONFLICT") {
-		t.Fatalf("transcript should not include rebase conflict banner when no children conflicted: %q", contents[0])
+func TestRejectingAnOverlayRetriesProjectPromotion(t *testing.T) {
+	mgr, sessionID := setupHostEventManager(t, &stubOverlayPromoter{rejectOut: api.OverlayRejectOutcome{OverlayID: "overlay-1"}})
+	var retriedProjectID string
+	mgr.Admission.SetPromotion(func(_ context.Context, projectID string) { retriedProjectID = projectID })
+	_, err := mgr.ProjectControl.RejectOverlay(t.Context(), sessionID, "overlay-1", "not needed")
+	testutil.FailErr(t, "reject overlay", err)
+	if retriedProjectID != testdbseed.DefaultProjectID {
+		t.Fatalf("retried project = %q want %q", retriedProjectID, testdbseed.DefaultProjectID)
 	}
 }
 

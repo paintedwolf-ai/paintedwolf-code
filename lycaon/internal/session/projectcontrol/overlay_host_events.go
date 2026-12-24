@@ -22,7 +22,7 @@ func (m *Service) SetOverlayPromoter(p OverlayPromoter) {
 
 // RejectOverlay closes an overlay and records affected children.
 func (m *Service) RejectOverlay(ctx context.Context, sessionID, overlayID, reason string) (api.OverlayRejectOutcome, error) {
-	if m == nil || m.overlayPromoter == nil || (m.sessionStore == nil || m.transcriptStore == nil) {
+	if m == nil || m.overlayPromoter == nil || m.sessionStore == nil {
 		return api.OverlayRejectOutcome{}, nil
 	}
 	sessionID = strings.TrimSpace(sessionID)
@@ -77,8 +77,6 @@ func (m *Service) AppendHostEvent(ctx context.Context, sessionID, prefix string,
 		WorkflowRunID: m.instructions.ActiveWorkflowRunID(ctx, sessionID),
 		CreatedAt:     time.Now().UTC(),
 	}
-	if promotion, ok := payload.(api.WorkerMergeResult); ok && promotion.Status == api.WorkerMergeStatusMerged {
-		msg.ToolResult.OverlayPromotion = promotion.OverlayPromotion
-	}
+
 	return m.transcript.AppendPlain(ctx, sessionID, msg)
 }

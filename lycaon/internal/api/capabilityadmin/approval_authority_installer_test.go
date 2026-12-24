@@ -420,8 +420,7 @@ CREATE TABLE approval_operations (
 	listenRT.SetPortGrantsSource(gate.PortGrants, approvalstate.PortDirectionListen)
 	connRT := approvalstate.NewSandboxPortGrantRuntime()
 	connRT.SetPortGrantsSource(gate.PortGrants, approvalstate.PortDirectionConnect)
-	dipRT := approvalstate.NewDirectIPCapabilityRuntime()
-	dipRT.SetGrantStore(gate)
+	dipRT := approvalstate.NewDirectIPCapabilityRuntime(gate)
 	installer := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
 
 	for _, op := range oldOps {

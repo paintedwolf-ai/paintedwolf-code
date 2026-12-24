@@ -536,7 +536,7 @@ func TestWW06C20StopFenceSessionsInProcess(t *testing.T) {
 		}
 
 		// Human Stop during watch-triggered turn.
-		summary, err := store.FenceAndCancelSessions(t.Context(), []string{owner.SessionID})
+		summary, err := fenceAndCancel(t.Context(), store, []string{owner.SessionID})
 		testutil.FailErr(t, "stop during watch-triggered turn", err)
 		if summary.CanceledCount != 1 {
 			t.Fatalf("canceled count = %d, want 1", summary.CanceledCount)
@@ -621,7 +621,7 @@ func checkWW06StopWhileRootAndWorkerWatchesPark(t *testing.T, base time.Time) {
 	}
 
 	// Stop session tree during park.
-	summary, err := store.FenceAndCancelSessions(t.Context(), []string{owner.SessionID, childSess})
+	summary, err := fenceAndCancel(t.Context(), store, []string{owner.SessionID, childSess})
 	testutil.FailErr(t, "stop fence during park", err)
 	if summary.CanceledCount != 2 {
 		t.Fatalf("stop canceled count = %d, want 2 (%v)", summary.CanceledCount, summary.CanceledHandles)
@@ -819,8 +819,8 @@ func checkWW06SamplerConcurrencyAndRelease(t *testing.T, base time.Time) {
 	finalSubs := store.sampler.subscriberCountLocked()
 	finalGroups := len(store.sampler.groupsByID)
 	store.sampler.mu.Unlock()
-	if finalSubs != 0 || finalGroups != 0 || store.Heap().Len() != 0 {
-		t.Fatalf("resources leaked after cancel: subs=%d groups=%d heap=%d", finalSubs, finalGroups, store.Heap().Len())
+	if finalSubs != 0 || finalGroups != 0 || store.heap.Len() != 0 {
+		t.Fatalf("resources leaked after cancel: subs=%d groups=%d heap=%d", finalSubs, finalGroups, store.heap.Len())
 	}
 }
 
@@ -1589,7 +1589,7 @@ func (r ww06ReplayStep) expire(ctx context.Context, store *Store, clock *ww02Man
 }
 
 func (r ww06ReplayStep) interrupt(ctx context.Context, store *Store, sid string, sess *ww06RefSession, clearFence bool) *ww06Divergence {
-	if _, err := store.FenceAndCancelSessions(ctx, []string{sid}); err != nil {
+	if _, err := fenceAndCancel(ctx, store, []string{sid}); err != nil {
 		return &ww06Divergence{Seed: r.seed, Step: r.step, Reason: fmt.Sprintf("FenceAndCancelSessions error: %v", err), Choices: r.ops, SourceFacts: map[string]any{"session": sid}}
 	}
 	sess.Stopped = true

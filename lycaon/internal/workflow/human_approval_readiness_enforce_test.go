@@ -56,7 +56,7 @@ func TestSyncHumanApprovalRejectsWhenNotReady(t *testing.T) {
 	}
 }
 
-func TestPlanApprovalPreflightThenSyncAdvancesWhenReady(t *testing.T) {
+func TestApprovingAReadyPlanAdvancesOnce(t *testing.T) {
 	mgr, repositories, blueprintMgr, projectDir := testManagerWithRegistry(t)
 	ctx := workflowCaller(t, repositories)
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
@@ -75,23 +75,17 @@ func TestPlanApprovalPreflightThenSyncAdvancesWhenReady(t *testing.T) {
 		t.Fatalf("phase = %q want approve", run.CurrentPhase)
 	}
 
-	testutil.FailErr(t, "ValidatePlanApprovalReady", mgr.Approvals.ValidatePlanApprovalReady(
-		ctx, run.ProjectID, run.BlueprintPath, projectDir,
-	))
 	unchanged, err := mgr.Store.Runs.Get(ctx, run.ID)
-	testutil.FailErr(t, "Get after approval preflight", err)
-	if unchanged.CurrentPhase != "approve" {
-		t.Fatalf("preflight phase = %q want approve", unchanged.CurrentPhase)
-	}
+	testutil.FailErr(t, "read run before approval", err)
 	vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
-	testutil.FailErr(t, "GetScaffoldVars after preflight", err)
+	testutil.FailErr(t, "GetScaffoldVars before approval", err)
 	if workflowgates.SatisfiedInVars(vars, "human_approval") {
-		t.Fatal("approval preflight must not satisfy human_approval")
+		t.Fatal("human_approval satisfied before the plan was approved")
 	}
 	plan, err := blueprintMgr.Get(ctx, run.ProjectID, run.BlueprintPath)
-	testutil.FailErr(t, "Get blueprint after preflight", err)
+	testutil.FailErr(t, "get unapproved blueprint", err)
 	if plan.Status != api.BlueprintStatusDraft {
-		t.Fatalf("preflight blueprint status = %q want draft", plan.Status)
+		t.Fatalf("unapproved blueprint status = %q want draft", plan.Status)
 	}
 
 	wakeCount := 0

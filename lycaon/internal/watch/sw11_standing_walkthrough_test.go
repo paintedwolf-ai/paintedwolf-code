@@ -130,7 +130,7 @@ func TestSW11StandingWatchesEndToEndWalkthrough(t *testing.T) {
 	catchupSessionID := runsCatchup[0].SessionID
 
 	// 5. Hold catch-up run on an approval (waiting_for_owner) while Mon 09:00 arrives -> skipped_overlap.
-	testutil.FailErr(t, "mark waiting_for_owner", restartedEngine.MarkWaitingForOwner(ctx, catchupSessionID))
+	testutil.FailErr(t, "mark waiting_for_owner", restartedEngine.MarkWaitingForOwnerByID(ctx, runsCatchup[0].RunID, catchupSessionID, ""))
 	testutil.FailErr(t, "advance main oid during approval hold", os.WriteFile(
 		filepath.Join(h.rootDir, ".git", "refs", "heads", "main"),
 		[]byte("4444444444444444444444444444444444444444\n"),

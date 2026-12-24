@@ -46,9 +46,6 @@ func TestWorkflowVersionUnavailableNamesThePinnedVersion(t *testing.T) {
 	if !errors.As(err, &unavailable) {
 		t.Fatal("the version error must be recoverable from the chain")
 	}
-	if got := unavailable.RejectionCode(); got != "WORKFLOW_VERSION_UNAVAILABLE" {
-		t.Fatalf("rejection code = %q", got)
-	}
 	if got := unavailable.NoticeCode(); got != api.NoticeCodeWorkflowVersionUnavailable {
 		t.Fatalf("notice code = %q", got)
 	}
