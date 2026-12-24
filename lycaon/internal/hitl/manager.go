@@ -79,6 +79,17 @@ type NativePathTarget struct {
 	RecoveryLoss bool
 }
 
+// And joins a second change of the same file in one prepared action. A change
+// to the file includes staging it.
+func (t NativePathTarget) And(next NativePathTarget) NativePathTarget {
+	if next.Change != FileStaging {
+		t.Change = next.Change
+	}
+	t.Result += "\n" + next.Result
+	t.RecoveryLoss = t.RecoveryLoss || next.RecoveryLoss
+	return t
+}
+
 // ActionScope binds an action to its project and session context.
 type ActionScope struct {
 	ProjectID          string

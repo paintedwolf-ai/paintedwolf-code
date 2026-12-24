@@ -62,12 +62,17 @@ func (e *Boundary) fileChangeReviews(tool string, args map[string]any, tc tools.
 				Contained: hitl.ContainedForRequest(confReq),
 			},
 		}
-		files, policies := map[string]bool{}, map[string]bool{}
+		files, policies := map[string]int{}, map[string]bool{}
 		for _, change := range changes {
 			action.Mutations.RecoveryLoss = action.Mutations.RecoveryLoss || change.RecoveryLoss
 			for _, path := range []string{change.Path, change.FromPath} {
-				if path != "" && !files[path] {
-					files[path] = true
+				if path == "" {
+					continue
+				}
+				if at, seen := files[path]; seen {
+					action.Invocation.NativePathTargets[at] = action.Invocation.NativePathTargets[at].And(change.Target(path))
+				} else {
+					files[path] = len(action.Invocation.Files)
 					action.Invocation.Files = append(action.Invocation.Files, path)
 					action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, change.Target(path))
 					action.Invocation.ResolvedFiles = append(action.Invocation.ResolvedFiles, fspath.CanonicalPath(path))
