@@ -3,6 +3,7 @@ package progressclosure
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"slices"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // AcknowledgementRows applies the result_acknowledgements relation. A row
@@ -33,6 +35,7 @@ func (a *AcknowledgementRows) Validate(ctx context.Context, tx *sql.Tx, c record
 
 // Apply accounts for the results. One that was accounted for stays as it is.
 func (a *AcknowledgementRows) Apply(ctx context.Context, tx *sql.Tx, c recordcommits.Commit, requests []recordrelations.WriteRequest) ([]recordcommits.RowResult, error) {
+	actor := workerrecords.Actor{SessionID: c.SessionID, Role: workerrecords.RoleCoordinator, PrincipalID: c.Principal}
 	out := make([]recordcommits.RowResult, len(requests))
 	for i, r := range requests {
 		result, err := acknowledged(ctx, tx, c, r)
@@ -40,13 +43,21 @@ func (a *AcknowledgementRows) Apply(ctx context.Context, tx *sql.Tx, c recordcom
 			return nil, err
 		}
 		out[i] = recordcommits.RowResult{RowID: result.JobID, JobID: result.JobID}
-		if result.Accounted {
-			continue
+		if !result.Accounted {
+			if err := a.Closure.accounts.AccountJobsTx(ctx, tx, []string{result.JobID}); err != nil {
+				return nil, err
+			}
+			out[i].Changed, out[i].Outcome = true, string(progress.WriteAccounted)
 		}
-		if err := a.Closure.accounts.AccountJobsTx(ctx, tx, []string{result.JobID}); err != nil {
+		worker, err := a.Closure.stoppedWorker(ctx, actor, result.ResultID)
+		if err != nil {
 			return nil, err
 		}
-		out[i].Changed, out[i].Outcome = true, string(progress.WriteAccounted)
+		if worker != "" {
+			if out[i].Facts, err = json.Marshal(api.ResultWorkerState{Worker: worker, WorkerStoppedWithWorkLeft: true}); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return out, nil
 }

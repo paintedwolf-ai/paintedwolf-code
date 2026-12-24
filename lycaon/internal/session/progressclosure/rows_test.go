@@ -1,6 +1,8 @@
 package progressclosure_test
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -13,6 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func acknowledgement(task string) recordrelations.WriteRequest {
@@ -83,5 +87,40 @@ func TestAnUnknownResultRefusesTheWholeCommit(t *testing.T) {
 				t.Fatalf("refused commit left plan %+v, unaccounted %v", after.Rows, got)
 			}
 		})
+	}
+}
+
+// Accounting for a result says that its worker stopped with work left, by row as
+// by the tool, and accounts for nothing when that cannot be read.
+func TestAnAcknowledgementRowKeepsThatItsWorkerStopped(t *testing.T) {
+	f := newAckFixture(t)
+	f.seedRows(t, progress.RowSpec{Label: "Deliver"})
+	_, stopped := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
+	_, finished := f.seedWorkerResult(t, "session", "docs", "child-2", "job-2")
+	f.closure.Arm(t.Context(), "session", "job-1")
+	f.closure.Arm(t.Context(), "session", "job-2")
+
+	unreadable := errors.New("the worker cannot be read")
+	f.closure.SetStoppedWithWorkLeft(func(context.Context, workerrecords.Actor, string) (string, bool, error) { return "", false, unreadable })
+	if _, err := f.commitRows(t, "unread", acknowledgement("job-1")); !errors.Is(err, unreadable) {
+		t.Fatalf("acknowledged with an unreadable worker: %v", err)
+	}
+	if got := unaccountedHandles(f.closure, "session"); len(got) != 2 {
+		t.Fatalf("still unaccounted %v, want %s and %s", got, stopped, finished)
+	}
+
+	f.closure.SetStoppedWithWorkLeft(func(_ context.Context, actor workerrecords.Actor, handle string) (string, bool, error) {
+		if actor.SessionID != "session" || actor.Role != workerrecords.RoleCoordinator {
+			return "", false, fmt.Errorf("asked as %+v", actor)
+		}
+		return map[string]string{stopped: "fixer", finished: "docs"}[handle], handle == stopped, nil
+	})
+	record, err := f.commitRows(t, "both", acknowledgement("job-1"), acknowledgement("job-2"))
+	testutil.FailErr(t, "acknowledge", err)
+	rows := record.CommitOutcome.Rows
+	var state api.ResultWorkerState
+	testutil.FailErr(t, "decode the facts of the stopped worker's row", json.Unmarshal(rows[0].Facts, &state))
+	if want := (api.ResultWorkerState{Worker: "fixer", WorkerStoppedWithWorkLeft: true}); state != want || rows[1].Facts != nil {
+		t.Fatalf("rows state %+v and %s, want %+v and nothing", state, rows[1].Facts, want)
 	}
 }
