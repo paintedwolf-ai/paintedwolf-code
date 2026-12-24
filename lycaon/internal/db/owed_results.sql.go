@@ -75,7 +75,7 @@ SELECT owed.kind, owed.source_id, owed.attempt, owed.opened_at,
        ) AS INTEGER) AS outcome_handled
 FROM owed_results owed
 LEFT JOIN worker_rounds this_round
-  ON this_round.job_id = owed.source_id AND owed.kind IN ('worker_result', 'worker_question')
+  ON this_round.job_id = owed.source_id
 WHERE owed.session_id = ? AND owed.closed_at IS NULL
 ORDER BY owed.opened_at, owed.kind, owed.source_id, owed.attempt
 `
@@ -237,7 +237,7 @@ func (q *Queries) OpenOwedScanResults(ctx context.Context, arg OpenOwedScanResul
 const owedJobRecorded = `-- name: OwedJobRecorded :one
 SELECT CAST(EXISTS (
     SELECT 1 FROM owed_results
-    WHERE session_id = ?1 AND kind IN ('worker_result', 'worker_question') AND source_id = ?2
+    WHERE session_id = ?1 AND source_id = ?2
 ) AS INTEGER)
 `
 

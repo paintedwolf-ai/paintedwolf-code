@@ -240,6 +240,22 @@ func recoverOwedTurns(t *testing.T, fresh *loopwake.LoopEngine, r recoveredOwedR
 	}
 }
 
+// runningWorkflow is a session's workflow with nothing held.
+type runningWorkflow struct{}
+
+func (runningWorkflow) ActiveBySession(context.Context, string) (*api.WorkflowRun, error) {
+	return &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"}, nil
+}
+
+func (runningWorkflow) GetScaffoldVars(context.Context, string) (map[string]any, error) {
+	return map[string]any{}, nil
+}
+func (runningWorkflow) HumanApprovalAwaiting(context.Context, string) (bool, error) {
+	return false, nil
+}
+func (runningWorkflow) HostObligationHeld(context.Context, string) (bool, error) { return false, nil }
+func (runningWorkflow) HostObligationHoldKinds(context.Context, string) []string { return nil }
+
 func unaccountedRecoveryReading(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 	return workeroutcomes.ParentReading{
 		Known: true,
@@ -260,7 +276,7 @@ func TestFreshLoopRecoveryRetriesTransientLatestTurnState(t *testing.T) {
 	owed := seedOwedRecoveryResult(t, st, sess.ID)
 
 	turnStore := &flakyTurnStatusStore{
-		failCount: 2,
+		failCount: 4,
 		status:    store.TurnStatusComplete,
 		err:       errors.New("transient turn table busy"),
 	}
@@ -272,6 +288,7 @@ func TestFreshLoopRecoveryRetriesTransientLatestTurnState(t *testing.T) {
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading:  unaccountedRecoveryReading,
+		WorkflowSource:       &loopwake.WorkflowDomains{Runs: runningWorkflow{}, Approvals: runningWorkflow{}, Obligations: runningWorkflow{}},
 		RunPrompt: func(ctx context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts.Add(1)
 			return &promptresult.Result{}, owed.show(ctx, in.SessionID)
@@ -326,6 +343,7 @@ func TestFreshLoopRecoveryExhaustsPersistentLatestTurnStateIntoSettleBlocked(t *
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading:  unaccountedRecoveryReading,
+		WorkflowSource:       &loopwake.WorkflowDomains{Runs: runningWorkflow{}, Approvals: runningWorkflow{}, Obligations: runningWorkflow{}},
 		RunPrompt: func(ctx context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts.Add(1)
 			return &promptresult.Result{}, owed.show(ctx, in.SessionID)

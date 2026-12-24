@@ -21,7 +21,7 @@ func TestAWorkersPartsAreShownWithItsLastRound(t *testing.T) {
 		all, _ := owedCounts(t, h, session)
 		return all == parts+1
 	})
-	waitForOwedShown(t, h, session)
+	waitForOwedShown(t, h, session, owedWorker.last())
 
 	var messages, hostTurns int
 	testutil.FailErr(t, "count messages and turns", h.DB.QueryRowContext(t.Context(), `SELECT

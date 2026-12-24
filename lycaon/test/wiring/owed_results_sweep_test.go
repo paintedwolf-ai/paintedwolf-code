@@ -46,11 +46,30 @@ func owedScenarios() []owedScenario {
 // kill at another commit leaves the same facts as one at its neighbour.
 var owedTables = []string{"owed_results", "worker_jobs", "worker_outcome_deliveries", "code_scans", "process_runs", "command_completions", "wait_leases", "prompt_submissions", "turns", "session_entries"}
 
-func isOwedPoint(point string) bool {
+func writesTo(point string, tables ...string) bool {
 	return slices.ContainsFunc(strings.Fields(point), func(op string) bool {
 		table, _, _ := strings.Cut(op, ":")
-		return slices.Contains(owedTables, table)
+		return slices.Contains(tables, table)
 	})
+}
+
+// owedPoints are the commits between which a finish is on its way: from the
+// one before the session is owed it to the one after it was shown.
+func owedPoints(points []string) []string {
+	carrying := slices.DeleteFunc(points, func(point string) bool { return !writesTo(point, owedTables...) })
+	isRow := func(point string) bool { return writesTo(point, "owed_results") }
+	opened := slices.IndexFunc(carrying, isRow)
+	if opened < 0 {
+		return nil
+	}
+	shown := opened + 1 + slices.IndexFunc(carrying[opened+1:], isRow)
+	return carrying[max(opened-1, 0):min(shown+2, len(carrying))]
+}
+
+// killed is whether the sweep kills the scenario. What the session does decides
+// how a finish is shown; the kind of work decides only which write opens it.
+func (s owedScenario) killed() bool {
+	return s.kind == owedWorker || s.state == owedIdle && !s.another
 }
 
 // Killed at any commit that carries a finish to its session, whatever the
@@ -118,10 +137,11 @@ func TestFinishReachesItsSessionOnceAcrossKills(t *testing.T) {
 	var killed []*run
 	for _, r := range clean {
 		t.Run(r.scenario.String()+"/uninterrupted", func(t *testing.T) { check(t, r) })
-		for _, point := range readCommitPoints(t, r.dir) {
-			if isOwedPoint(point) {
-				killed = append(killed, &run{scenario: r.scenario, point: point})
-			}
+		if !r.scenario.killed() {
+			continue
+		}
+		for _, point := range owedPoints(readCommitPoints(t, r.dir)) {
+			killed = append(killed, &run{scenario: r.scenario, point: point})
 		}
 	}
 	all(killed)
@@ -134,7 +154,7 @@ func TestFinishReachesItsSessionOnceAcrossKills(t *testing.T) {
 	}
 	for _, scenario := range owedScenarios() {
 		// The finish and the message that shows it are at least two commits.
-		if reached[scenario.String()] < 2 {
+		if scenario.killed() && reached[scenario.String()] < 2 {
 			t.Errorf("%s was killed at %d commits", scenario, reached[scenario.String()])
 		}
 	}
@@ -173,9 +193,9 @@ func runOwedChild(t *testing.T, scenario owedScenario, dir, killAt string) {
 		model.turn.Open()
 	}
 	if scenario.state == owedWaiting {
-		waitForOwedShown(t, h, session)
+		waitForOwedShown(t, h, session, scenario.kind.last())
 	} else {
-		continueOwed(t, h, session)
+		continueOwed(t, h, session, scenario.kind.last())
 	}
 	tracer.armed.Store(false)
 	os.Exit(finishedExit)
@@ -192,7 +212,7 @@ func runOwedBootChild(t *testing.T, scenario owedScenario, dir string) {
 			h := BuildForTestAt(t, dir, model.options()...)
 			model.finishWork(t, h)
 			h.Start(t)
-			continueOwed(t, h, string(session))
+			continueOwed(t, h, string(session), scenario.kind.last())
 		})
 		writeCrashJSON(t, filepath.Join(dir, name), dumpStore(t, filepath.Join(dir, crashStore)))
 	}

@@ -63,12 +63,12 @@ func (e *roundsBarrierExecutor) AbortWorkerRuntime(ctx context.Context, task api
 	return nil
 }
 
-func roundsOpenQueue(t *testing.T, maxRunning int, extraSessions ...string) (*db.Store, *SQLQueue) {
+func roundsOpenQueue(t *testing.T, maxRunning int, children ...string) (*db.Store, *SQLQueue) {
 	t.Helper()
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "rounds-parent", testdbseed.DefaultProjectID)
-	for _, sess := range extraSessions {
-		testdbseed.InsertSession(t, database, sess, testdbseed.DefaultProjectID)
+	for _, child := range children {
+		testdbseed.InsertChildSession(t, database, child, "rounds-parent")
 	}
 	return database, NewSQLServices(database, maxRunning).Queue
 }

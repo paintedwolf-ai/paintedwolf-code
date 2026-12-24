@@ -694,7 +694,11 @@ WHERE status = 'running' AND origin = 'user';
 -- name: InterruptLostTurnSubmissions :exec
 UPDATE prompt_submissions
 SET status = 'interrupted', completed_at = ?, error = 'host stopped during prompt execution'
-WHERE status IN ('queued', 'running') AND origin = 'user' AND EXISTS (
+WHERE status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND origin = 'user' AND EXISTS (
     SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
     WHERE link.submission_id = prompt_submissions.id
       AND turn.status = 'interrupted' AND turn.stopped_by = 'app_loss'
@@ -705,7 +709,11 @@ WHERE status IN ('queued', 'running') AND origin = 'user' AND EXISTS (
 UPDATE prompt_submissions
 SET status = 'queued', claim_token = NULL, started_at = NULL,
     error = '', error_code = '', completed_at = NULL
-WHERE origin = 'loop_wake' AND status IN ('queued', 'running', 'interrupted') AND EXISTS (
+WHERE origin = 'loop_wake' AND (status = 'interrupted' OR status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+)) AND EXISTS (
     SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
     WHERE link.submission_id = prompt_submissions.id
       AND turn.origin = 'loop_wake' AND turn.status = 'recovering'

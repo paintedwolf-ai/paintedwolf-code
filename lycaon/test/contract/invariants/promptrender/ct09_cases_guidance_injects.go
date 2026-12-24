@@ -136,15 +136,21 @@ func workerRoundCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 	}
 	rounds := []struct {
 		label, workspace, prior string
+		startRejected           bool
 	}{
-		{"first", "", ""},
-		{"retained", "retained", ""},
-		{"retained-open", "retained", "open"},
-		{"retained-shelved", "retained", "shelved"},
-		{"retained-landed", "retained", "landed"},
-		{"refreshed", "refreshed", "landed"},
-		{"reset", "reset", "rejected"},
-		{"restarted", "restarted", ""},
+		{"first", "", "", false},
+		{"first-start-rejected", "", "", true},
+		{"retained", "retained", "", false},
+		{"retained-open", "retained", "open", false},
+		{"retained-open-start-rejected", "retained", "open", true},
+		{"retained-shelved", "retained", "shelved", false},
+		{"retained-landed", "retained", "landed", false},
+		{"refreshed", "refreshed", "landed", false},
+		{"refreshed-start-rejected", "refreshed", "landed", true},
+		{"reset", "reset", "rejected", false},
+		{"reset-start-rejected", "reset", "rejected", true},
+		{"restarted", "restarted", "", false},
+		{"restarted-start-rejected", "restarted", "", true},
 	}
 	roundLabels := make([]string, len(rounds))
 	for i, r := range rounds {
@@ -171,7 +177,7 @@ func workerRoundCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 		indexKnob("started_by", []string{"started_by"}, startedLabels),
 		indexKnob("brief", []string{"has_brief"}, []string{"brief", "none"}),
 		indexKnob("instructions", []string{"instruction_count"}, []string{"two", "none"}),
-		indexKnob("round", []string{"round", "workspace", "prior_change", "earlier_results"}, roundLabels),
+		indexKnob("round", []string{"round", "workspace", "prior_change", "start_rejected", "earlier_results"}, roundLabels),
 		indexKnob("bounds", []string{"results_ahead", "unhandled_results", "next_result_reaches_limit"}, boundLabels),
 		indexKnob("carried_subscriptions", []string{"carried_subscriptions"}, []string{"none", "one", "two"}),
 	}
@@ -186,6 +192,7 @@ func workerRoundCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 				StartedBy:        string(startedByValues[knobValue[int](knobs, set, "started_by")]),
 				Workspace:        r.workspace,
 				PriorChange:      r.prior,
+				StartRejected:    r.startRejected,
 				ResultsAhead:     b.resultsAhead,
 				UnhandledResults: b.unhandledResults,
 			}
