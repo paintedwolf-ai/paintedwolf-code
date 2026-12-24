@@ -30,6 +30,8 @@ type serviceCore struct {
 	docLocks      keyedLocks
 	onChange      func(context.Context, Change)
 	beforePublish func(context.Context, *Document, *Mutation)
+	// afterPublish can fail a write that is in place, as a failed folder sync does.
+	afterPublish func() error
 }
 
 type Service struct {

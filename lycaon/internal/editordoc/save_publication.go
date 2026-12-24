@@ -283,6 +283,9 @@ func (c savePublisher) publishMutation(ctx context.Context, p *project.Project, 
 	} else {
 		_, err = projectsource.ApplySourceWriteCAS(ctx, liveP, req)
 	}
+	if err == nil && c.s.afterPublish != nil {
+		err = c.s.afterPublish()
+	}
 	if err != nil {
 		// The write can fail after its bytes are in place.
 		if applied, readErr := c.s.publicationApplied(ctx, d, m); readErr == nil && applied {

@@ -2,6 +2,7 @@ package editordoc
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -111,5 +112,37 @@ func TestAStoppedSaveEndsAsIfItHadNotStopped(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A write can report a failure after its bytes are in place, for example when
+// the folder cannot be synced. The save then counts as made: it is recorded
+// once, with the text it replaced.
+func TestAWriteThatFailsAfterItLandedIsASave(t *testing.T) {
+	for name, replaced := range map[string]string{"new file": "", "existing file": "before\n"} {
+		t.Run(name, func(t *testing.T) {
+			f := newAgentFixture(t, map[string]string{"a.txt": "before\n"})
+			d := f.open(t, "a.txt")
+			if replaced == "" {
+				testutil.FailErr(t, "remove the file", os.Remove(filepath.Join(f.root, "a.txt")))
+				_, err := f.service.ObserveDisk(t.Context(), f.project, d.ID, "window")
+				testutil.FailErr(t, "observe the removal", err)
+				d, err = f.store.Get(t.Context(), d.ID)
+				testutil.FailErr(t, "read the document", err)
+			}
+			d, err := f.service.ReplaceSnapshot(t.Context(), d.ID, f.project.ID, SnapshotReplacement{
+				DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: d.Revision}, Content: "draft\n", EOL: "lf"})
+			testutil.FailErr(t, "type", err)
+			f.service.afterPublish = func() error { return errors.New("sync the folder") }
+
+			saved, err := f.service.Save(t.Context(), f.project, d.ID, "window", uuid.NewString(), "", 0, d.Revision)
+			testutil.FailErr(t, "save", err)
+			if disk := f.disk(t, "a.txt"); disk != "draft\n" || saved.Dirty || saved.Diverged || saved.Absent {
+				t.Fatalf("file %q, document %+v", disk, saved)
+			}
+			if len(f.recorder.records) != 1 || string(f.recorder.records[0].Before) != replaced || string(f.recorder.records[0].After) != "draft\n" {
+				t.Fatalf("history %+v, want %q replaced once", f.recorder.records, replaced)
+			}
+		})
 	}
 }
