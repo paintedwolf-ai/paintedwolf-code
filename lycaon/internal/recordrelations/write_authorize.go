@@ -388,6 +388,7 @@ func (r Reach) matchWriteOwner(rules []WriteOwnerRule, targetRow map[string]any)
 			fits = hasWID
 		case OwnerCoordinatorSession:
 			fits = !hasWID && !hasLID
+		case OwnerWorkerLeg, OwnerSelfSession:
 		}
 		if fits {
 			return rule, true

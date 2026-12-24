@@ -26,7 +26,7 @@ func TestEveryWorkerWritesItsOwnRows(t *testing.T) {
 		testutil.FailErr(t, "load session", err)
 		host, err := f.h.Sessions.Manager.ReaderFacts.HostFacts(f.ctx, sess)
 		testutil.FailErr(t, "host facts", err)
-		reader, err := prompts.NewReader(host, prompts.TurnProjection{ProfileID: profile, Offered: []string{"command"}})
+		reader, err := prompts.NewReader(host, prompts.TurnProjection{ProfileID: profile, Declared: true, Offered: []string{"command"}})
 		testutil.FailErr(t, "reader", err)
 		return reader.CanWriteRecordRelation(name, recordrelations.WriteFormInsert, columns...)
 	}
