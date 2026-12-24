@@ -53,6 +53,14 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 	if err != nil {
 		return nil, err
 	}
+	tasks, err := d.Workers.WorkerTasks(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	taskByID := make(map[string]api.WorkerTask, len(tasks))
+	for _, task := range tasks {
+		taskByID[task.ID] = task
+	}
 	recByID := make(map[string]workerrecords.Worker, len(recs))
 	recByChild := make(map[string]workerrecords.Worker, len(recs))
 	for _, rec := range recs {
@@ -131,12 +139,55 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			StartedAt:      startedAt,
 			UpdatedAt:      updatedAt,
 			EndedAt:        endedAt,
-			RowUntrusted:   about != "" || bw.ParkedReason != "",
+			RowUntrusted:   about != "" || bw.ParkedReason != "" || rec.StopReason != "",
 		}
+		workerAssignment(&row, rec, taskByID[bw.LatestJobID], taskByID)
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].WorkerId < out[j].WorkerId })
 	return out, nil
+}
+
+// workerAssignment fills the columns a worker is started and stopped by. latest
+// is its latest round's job, empty for a worker that has none.
+func workerAssignment(row *recordrelations.WorkersRow, rec workerrecords.Worker, latest api.WorkerTask, tasks map[string]api.WorkerTask) {
+	brief := rec.Charter
+	row.SharedContext, brief.SharedContext = strPtr(brief.SharedContext), ""
+	if brief.Goal != "" {
+		row.Brief = jsonPtr(brief)
+	}
+	row.Scope = jsonPtr(api.TaskScope{Mode: api.TaskScopeMode(rec.ScopeMode)})
+	if len(rec.Files) > 0 {
+		row.Files = jsonPtr(rec.Files)
+	}
+	row.WorkflowWorkId = strPtr(rec.WorkflowWorkID)
+	if rec.StopRequestedAt != "" {
+		row.Stop, row.StopReason = strPtr("requested"), strPtr(rec.StopReason)
+	}
+	if latest.ID == "" {
+		return
+	}
+	row.Scope = jsonPtr(latest.EffectiveScope())
+	if len(latest.Files) > 0 {
+		row.Files = jsonPtr(latest.Files)
+	}
+	var after []string
+	for _, id := range latest.AfterWorkers {
+		if name := tasks[id].WorkerName; name != "" {
+			after = append(after, name)
+		}
+	}
+	if len(after) > 0 {
+		row.AfterWorkers = jsonPtr(after)
+	}
+	row.ReviewOf = strPtr(latest.ReviewOf)
+	row.Outcome = strPtr("started")
+	if row.State == string(api.WorkerStateWaiting) {
+		row.Outcome = strPtr("queued")
+	}
+	if rec.NextRoundOrdinal > 1 {
+		row.Round = int64Ptr(rec.NextRoundOrdinal - 1)
+	}
 }
 
 // readerRole is the side of a worker's messages this invocation reads as.
