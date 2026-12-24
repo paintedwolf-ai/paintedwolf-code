@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -312,7 +313,7 @@ func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write
 		if err != nil {
 			return err
 		}
-		if settingsoverlay.IsRecoveryRelPath(scope) || settingsoverlay.HasRecoverySegment(actual) || settingsoverlay.IsRecoveryOnlyDir(actual) {
+		if settingsoverlay.IsRecoveryRelPath(scope) || settingsoverlay.HasRecoverySegment(actual) || settingsoverlay.IsRecoveryOnlyDir(actual) || confine.StagedFileClosed(actual) {
 			return &os.PathError{Op: "stat", Path: actual, Err: os.ErrNotExist}
 		}
 		if scope == "." || scope == "" {

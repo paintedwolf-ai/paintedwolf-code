@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,6 +18,8 @@ import (
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/api/sourceapi"
 	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -234,6 +238,38 @@ func TestSourceWorkspaceCarriesResolvedRoots(t *testing.T) {
 	}
 	if len(response.Roots) != 1 || response.Roots[0].ID != p.Roots[0].ID || filepath.Clean(response.Roots[0].Path) != filepath.Clean(p.Roots[0].Path) {
 		t.Fatalf("roots = %#v, want %q at %q", response.Roots, p.Roots[0].ID, p.Roots[0].Path)
+	}
+}
+
+func TestSourceWorkspaceNamesItsOwnKeptFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no notes of staged files are kept here")
+	}
+	data := t.TempDir()
+	srv := contractfixture.NewTestServer(t, func(deps *hostapi.Dependencies) { deps.Storage.DataDir = data })
+	mine, other, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	registry := srv.Sources.Workspace.ProjectRegistry
+	p, err := projecttest.CreateWithRoot(t.Context(), registry, mine)
+	testutil.FailErr(t, "create project", err)
+	_, err = projecttest.CreateWithRoot(t.Context(), registry, other)
+	testutil.FailErr(t, "create other project", err)
+
+	end, err := fseffect.KeepStagedNotes(enginepaths.StagedNotesUnder(data), data)
+	testutil.FailErr(t, "keep notes", err)
+	for _, folder := range []string{mine, other, outside} {
+		_, err := fseffect.HoldStaged(folder, "hidden", "notes")
+		testutil.FailErr(t, "note hidden entry", err)
+		testutil.FailErr(t, "fill hidden entry", os.MkdirAll(filepath.Join(folder, "hidden", "of another program"), 0o700))
+	}
+	testutil.FailErr(t, "end notes", end())
+
+	response := callJSON[wire.SourceWorkspace](t, srv, http.MethodGet, "/v1/projects/"+p.ID+"/source/workspace", nil, http.StatusOK)
+	want := []wire.KeptSourceFile{
+		{Path: filepath.Join(mine, "hidden"), TargetPath: filepath.Join(mine, "notes")},
+		{Path: filepath.Join(outside, "hidden"), TargetPath: filepath.Join(outside, "notes")},
+	}
+	if !slices.Equal(response.KeptFiles, want) {
+		t.Fatalf("kept files = %v, want %v", response.KeptFiles, want)
 	}
 }
 

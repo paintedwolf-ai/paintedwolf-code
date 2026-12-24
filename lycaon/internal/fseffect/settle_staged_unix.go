@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/fssync"
@@ -59,12 +60,17 @@ func (n *stagedNotes) close() error {
 	return errors.Join(err, n.lock.Unlock())
 }
 
+// settling keeps one call from taking the notes another one reads for a running engine's.
+var settling sync.Mutex
+
 // SettleStaged ends what engines that are gone left under hidden names. What
 // they wrote and did not publish is removed. Anything else goes back to its
 // name; if a newer file has that, it stays and is returned. It runs before
 // anything reads a project. A note whose folder is not there waits for a later
 // call.
 func SettleStaged(dir string) ([]KeptFile, error) {
+	settling.Lock()
+	defer settling.Unlock()
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -80,6 +86,7 @@ func SettleStaged(dir string) ([]KeptFile, error) {
 		found, settleErr := settleEngineNotes(filepath.Join(dir, entry.Name()))
 		kept, err = append(kept, found...), errors.Join(err, settleErr)
 	}
+	rememberKept(kept)
 	return kept, err
 }
 

@@ -180,6 +180,14 @@ func resolve(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, m
 // resolveUnderAdmittedRoots applies the per-path rules once the call's
 // attached roots are known to be admissible.
 func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string, op sandbox.PathOp) (Resolved, error) {
+	resolved, err := resolveAddressed(ctx, b, tctx, modelPath, op)
+	if err == nil && confine.StagedFileClosed(resolved.Abs) {
+		return Resolved{}, &os.PathError{Op: "stat", Path: modelPath, Err: os.ErrNotExist}
+	}
+	return resolved, err
+}
+
+func resolveAddressed(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string, op sandbox.PathOp) (Resolved, error) {
 	if op == sandbox.PathOpRead {
 		if hostResolved, ok, err := resolveHostDataRead(tctx, modelPath); ok || err != nil {
 			return hostResolved, err

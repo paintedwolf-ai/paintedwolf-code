@@ -3,8 +3,6 @@
 package fseffect
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -191,11 +189,7 @@ func stageHardLinkAt(srcParent *openedParent, srcStat *unix.Stat_t, dstParent *o
 		return "", stagingHold{}, fmt.Errorf("identify hard link parent: %w", err)
 	}
 	for range 64 {
-		var nonce [12]byte
-		if _, err := rand.Read(nonce[:]); err != nil {
-			return "", stagingHold{}, fmt.Errorf("randomize hard link: %w", err)
-		}
-		name := "." + dstParent.name + "." + hex.EncodeToString(nonce[:]) + ".tmp"
+		name := StagedName(dstParent.name)
 		held, err := holdStaging(dstParent.folder(), directory, name, dstParent.name, false)
 		if err != nil {
 			return "", stagingHold{}, err

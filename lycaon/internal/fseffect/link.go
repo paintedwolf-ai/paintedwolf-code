@@ -1,8 +1,6 @@
 package fseffect
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -90,11 +88,7 @@ func createLink(parent *os.Root, name string, req LinkRequest) error {
 }
 
 func replaceWithLink(parent *os.Root, folder, name string, req LinkRequest) error {
-	var random [12]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		return err
-	}
-	tmp := ".paintedwolf-link-" + hex.EncodeToString(random[:])
+	tmp := StagedName(name)
 	cover, err := HoldStaged(folder, tmp, name)
 	if err != nil {
 		return err

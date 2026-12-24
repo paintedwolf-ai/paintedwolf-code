@@ -1,10 +1,13 @@
 package fseffect
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 )
@@ -15,6 +18,38 @@ import (
 // until stagingRetention after it is gone, so observers that list or report
 // late can withhold exactly the entries this process created.
 const stagingRetention = 2 * time.Second
+
+// StagedName returns a new hidden name for content that is staged for target or
+// moved out of its way.
+func StagedName(target string) string {
+	var nonce [stagedNonceBytes]byte
+	_, _ = rand.Read(nonce[:]) // It never fails.
+	return "." + stagedStem(target) + "." + hex.EncodeToString(nonce[:]) + stagedSuffix
+}
+
+// StagedNamePattern matches every StagedName of target. literal turns a name
+// into a pattern.
+func StagedNamePattern(target string, literal func(string) string) string {
+	return literal("."+stagedStem(target)+".") + "[0-9a-f]+" + literal(stagedSuffix)
+}
+
+const (
+	stagedNonceBytes = 12
+	stagedSuffix     = ".tmp"
+	maxNameBytes     = 255
+)
+
+// stagedStem shortens a name that would leave no room for the rest.
+func stagedStem(target string) string {
+	room := maxNameBytes - len("..") - 2*stagedNonceBytes - len(stagedSuffix)
+	if len(target) <= room {
+		return target
+	}
+	for !utf8.RuneStart(target[room]) {
+		room--
+	}
+	return target[:room]
+}
 
 type stagingEntry struct {
 	directory string

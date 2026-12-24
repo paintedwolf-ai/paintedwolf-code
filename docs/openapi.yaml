@@ -38905,6 +38905,22 @@ components:
           x-go-pointer: true
           type: string
           format: date-time
+    KeptSourceFile:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - path
+        - target_path
+      properties:
+        path:
+          type: string
+          minLength: 1
+          description: Absolute path of the kept file.
+        target_path:
+          type: string
+          minLength: 1
+          description: Absolute path of the file it is a version of.
     SourceWorkspace:
       x-go-generate: true
       type: object
@@ -38939,6 +38955,12 @@ components:
           $ref: '#/components/schemas/SourceInventoryState'
           description: |
             The ledger's pass over the tree. Outside edits to tracked files reach history by path before it completes; untracked files enter history when the pass, or an open command window, admits them.
+        kept_files:
+          type: array
+          description: |
+            Versions of the project's files that another program saved while the host replaced them, and that the host could not put back because a newer file has the name. Omitted when there are none.
+          items:
+            $ref: '#/components/schemas/KeptSourceFile'
     OpenOutsideFileRequest:
       x-go-generate: true
       type: object

@@ -42,6 +42,13 @@ var stoppedWrites = map[string]func(t *testing.T, target string){
 		err := Link(LinkRequest{Location: PathLocation(target), Target: "elsewhere", Replace: true, BeforeCommit: func(Target) error { os.Exit(0); return nil }})
 		t.Fatalf("link was not stopped: %v", err)
 	},
+	"staged": func(t *testing.T, target string) {
+		folder, name := filepath.Dir(target), StagedName(filepath.Base(target))
+		_, err := HoldStaged(folder, name, filepath.Base(target))
+		testutil.FailErr(t, "cover staged file", err)
+		saveInPlace(t, filepath.Join(folder, name), "ours")
+		os.Exit(0)
+	},
 	"hard link": func(t *testing.T, target string) {
 		err := HardLink(HardLinkRequest{Source: PathLocation(target), Location: PathLocation(target), Replace: true, BeforeCommit: func(Target) error { os.Exit(0); return nil }})
 		t.Fatalf("hard link was not stopped: %v", err)
@@ -85,7 +92,9 @@ func TestSettleStagedAfterAStop(t *testing.T) {
 	}{
 		{name: "created", write: "replace", at: stageCreated, want: "before"},
 		{name: "written", write: "replace", at: stageWritten, want: "before"},
+		{name: "mode set", write: "replace", at: stageModeSet, want: "before"},
 		{name: "synchronized", write: "replace", at: stageFileSynced, want: "before"},
+		{name: "closed", write: "replace", at: stageFileClosed, want: "before"},
 		{name: "compared", write: "replace", at: stageValidated, want: "before"},
 		{name: "exchanged", write: "replace", at: stageExchanged, want: "before"},
 		{name: "another save came out", write: "replace", at: stageExchanged, save: true, want: "theirs"},
@@ -94,6 +103,9 @@ func TestSettleStagedAfterAStop(t *testing.T) {
 		{name: "ours edited meanwhile", write: "replace", at: stageExchanged, save: true, after: saveInPlace, want: "after", kept: true},
 		{name: "a newer save stands there", write: "replace", at: stageExchanged, save: true, after: saveByRename, want: "after", kept: true},
 		{name: "published", write: "replace", at: stageRenamed, want: "ours"},
+		{name: "folder synchronized", write: "replace", at: stageDirSynced, want: "ours"},
+		{name: "verified", write: "replace", at: stageVerified, want: "ours"},
+		{name: "staged by a caller", write: "staged", want: "before"},
 		{name: "removal", write: "remove", want: "before"},
 		{name: "removal and a newer save", write: "remove", after: saveByRename, want: "after", kept: true},
 		{name: "link", write: "link", want: "before"},

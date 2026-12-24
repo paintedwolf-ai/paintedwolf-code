@@ -3,9 +3,7 @@
 package fseffect
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -13,22 +11,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 
 	"golang.org/x/sys/unix"
 )
-
-var (
-	tempNonceSeed    [8]byte
-	tempNonceCounter atomic.Uint64
-)
-
-func init() {
-	_, _ = rand.Read(tempNonceSeed[:])
-}
 
 type fdWriter int
 
@@ -351,16 +339,8 @@ func createTempAt(parent *openedParent, mode os.FileMode) (string, int, stagingH
 	if err != nil {
 		return "", -1, stagingHold{}, fmt.Errorf("identify replacement parent: %w", err)
 	}
-	for attempt := range 64 {
-		var nonce [12]byte
-		if attempt == 0 {
-			copy(nonce[:8], tempNonceSeed[:])
-			//nolint:gosec // Wrapping 32-bit counter suffix is intentional for temp-name uniqueness.
-			binary.LittleEndian.PutUint32(nonce[8:], uint32(tempNonceCounter.Add(1)))
-		} else if _, err := rand.Read(nonce[:]); err != nil {
-			return "", -1, stagingHold{}, fmt.Errorf("randomize replacement: %w", err)
-		}
-		name := "." + parent.name + "." + hex.EncodeToString(nonce[:]) + ".tmp"
+	for range 64 {
+		name := StagedName(parent.name)
 		held, err := holdStaging(parent.folder(), directory, name, parent.name, false)
 		if err != nil {
 			return "", -1, stagingHold{}, err

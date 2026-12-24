@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 )
@@ -202,4 +203,30 @@ func openNotes(raw []byte) (map[uint64]stagedNote, map[uint64]writtenFile, error
 type KeptFile struct {
 	Path   string
 	Target string
+}
+
+// settledKept holds what the last settlement kept, by name.
+var settledKept atomic.Pointer[map[string][]KeptFile]
+
+func rememberKept(kept []KeptFile) {
+	byName := make(map[string][]KeptFile, len(kept))
+	for _, file := range kept {
+		name := filepath.Base(file.Path)
+		byName[name] = append(byName[name], file)
+	}
+	settledKept.Store(&byName)
+}
+
+// KeptTarget returns the file that a kept one is a version of.
+func KeptTarget(path string) (string, bool) {
+	byName := settledKept.Load()
+	if byName == nil {
+		return "", false
+	}
+	for _, file := range (*byName)[filepath.Base(path)] {
+		if fspath.CanonicalPath(filepath.Dir(file.Path)) == fspath.CanonicalPath(filepath.Dir(path)) {
+			return file.Target, true
+		}
+	}
+	return "", false
 }

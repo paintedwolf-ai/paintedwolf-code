@@ -45,6 +45,7 @@ import { listenHostEvent } from "./platform/windows/window-channel.ts";
 import { isIncludedProvider } from "./settings/providers/models-editor-model.ts";
 import { WhatsNewNotice } from "./components/home/WhatsNewNotice.tsx";
 import { mountUpdateNotice } from "./settings/system/mount-update-notice.ts";
+import { mountKeptFileNotices } from "./files/source/mount-kept-file-notices.ts";
 import { mountStandingWatchNotices } from "./watches/mount-standing-watch-notices.ts";
 import { EngineStartupStage } from "./components/EngineStartupStage.tsx";
 import { engineStartupState } from "./platform/connection/engine-startup.ts";
@@ -131,6 +132,12 @@ function App() {
       getClient: () =>
         appStore.state.sidecarStatus === "connected" ? getLycaonClient() : null,
     }));
+    const unmountKeptFileNotices = runWithOwner(owner, () => mountKeptFileNotices({
+      notices: noticeStore,
+      activeProjectId: () => shellStore.state.activeProjectId,
+      getClient: () =>
+        appStore.state.sidecarStatus === "connected" ? getLycaonClient() : null,
+    }));
     let stopped = false;
     let stopUpdateRecovery = () => {};
     const releaseUpdateRecovery = () => {
@@ -157,6 +164,7 @@ function App() {
       unmountNotifications();
       unmountUpdates();
       unmountWatchNotices();
+      unmountKeptFileNotices();
     };
     connectionBinding.signal.addEventListener("abort", releaseBackground, { once: true });
     return () => {

@@ -3,7 +3,6 @@
 package fseffect
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -355,11 +354,7 @@ func createWindowsTemp(parent *windowsParent) (string, *os.File, stagingHold, er
 		return "", nil, stagingHold{}, fmt.Errorf("identify replacement parent: %w", err)
 	}
 	for range 64 {
-		var nonce [12]byte
-		if _, err := rand.Read(nonce[:]); err != nil {
-			return "", nil, stagingHold{}, err
-		}
-		name := "." + parent.name + "." + hex.EncodeToString(nonce[:]) + ".tmp"
+		name := StagedName(parent.name)
 		held, err := holdStaging(parent.path, directory, name, parent.name, false)
 		if err != nil {
 			return "", nil, stagingHold{}, err

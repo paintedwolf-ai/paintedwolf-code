@@ -1,8 +1,6 @@
 package checkpoint
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -172,13 +170,9 @@ func syncTargetParent(root *targetRoot, rel string) error {
 
 // stagedBeside covers a new name next to rel. The caller retires it once the entry is gone.
 func stagedBeside(root *targetRoot, rel string) (string, fseffect.Staged, error) {
-	var random [16]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		return "", fseffect.Staged{}, err
-	}
-	name := ".checkpoint-" + hex.EncodeToString(random[:])
-	parent := filepath.Dir(rel)
-	staged, err := fseffect.HoldStaged(filepath.Join(root.Name(), parent), name, filepath.Base(rel))
+	parent, target := filepath.Dir(rel), filepath.Base(rel)
+	name := fseffect.StagedName(target)
+	staged, err := fseffect.HoldStaged(filepath.Join(root.Name(), parent), name, target)
 	return filepath.Join(parent, name), staged, err
 }
 

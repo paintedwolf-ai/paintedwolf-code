@@ -3,7 +3,6 @@
 package fseffect
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -151,11 +150,7 @@ func restoreStagedEntry(parentFD int, quarantine, name string) error {
 
 func unusedRemoveName(parent *openedParent) (string, error) {
 	for range 64 {
-		var nonce [12]byte
-		if _, err := rand.Read(nonce[:]); err != nil {
-			return "", fmt.Errorf("randomize removal: %w", err)
-		}
-		name := "." + parent.name + "." + hex.EncodeToString(nonce[:]) + ".remove"
+		name := StagedName(parent.name)
 		var st unix.Stat_t
 		err := unix.Fstatat(parent.fd, name, &st, unix.AT_SYMLINK_NOFOLLOW)
 		if errors.Is(err, unix.ENOENT) {
