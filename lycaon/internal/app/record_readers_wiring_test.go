@@ -215,7 +215,6 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 		t.Fatalf("authorized SQL workers = (%v, %v), want ([w-stable-1], nil)", workerRow, err)
 	}
 
-	// A stored rule that denies coordination closes orientation, and SQL refuses workers.
 	if err := approvals.PutGlobal(settings.ApprovalConfig{
 		Rules: []settings.ApprovalRule{{
 			Category: settings.ApprovalCategoryRecords,
