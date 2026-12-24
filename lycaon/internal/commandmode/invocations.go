@@ -60,7 +60,7 @@ func MutatingMixedModeInvocationsIn(corpus string) []string {
 	var out []string
 	for _, m := range backtickedSpan.FindAllStringSubmatch(corpus, -1) {
 		for _, seg := range splitBacktickedStatements(strings.TrimSpace(m[1])) {
-			words := tokenizeBacktickedWords(seg)
+			words := Words(seg)
 			if cmd := mutatingMixedModeCommand(ctx, words, 0); cmd != "" && !seen[cmd] {
 				seen[cmd] = true
 				out = append(out, cmd)
@@ -136,66 +136,18 @@ func resolveReadOnly(ctx context.Context, words []string) (BoundInvocation, bool
 
 func splitBacktickedStatements(span string) []string {
 	var out []string
-	var cur strings.Builder
-	var quote byte
-	for i := 0; i < len(span); i++ {
-		c := span[i]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-			}
-			cur.WriteByte(c)
-			continue
+	start := 0
+	cut := func(end int) {
+		if s := strings.TrimSpace(span[start:end]); s != "" {
+			out = append(out, s)
 		}
-		if c == '\'' || c == '"' {
-			quote = c
-			cur.WriteByte(c)
-			continue
-		}
-		if c == ';' || c == '|' || c == '&' {
-			if s := strings.TrimSpace(cur.String()); s != "" {
-				out = append(out, s)
-			}
-			cur.Reset()
-			continue
-		}
-		cur.WriteByte(c)
+		start = end + 1
 	}
-	if s := strings.TrimSpace(cur.String()); s != "" {
-		out = append(out, s)
-	}
+	ScanShell(span, func(at int, role ByteRole) {
+		if role == Plain && strings.IndexByte(";|&", span[at]) >= 0 {
+			cut(at)
+		}
+	})
+	cut(len(span))
 	return out
-}
-
-func tokenizeBacktickedWords(seg string) []string {
-	var words []string
-	var cur strings.Builder
-	var quote byte
-	flush := func() {
-		if cur.Len() > 0 {
-			words = append(words, cur.String())
-			cur.Reset()
-		}
-	}
-	for i := 0; i < len(seg); i++ {
-		c := seg[i]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-			} else {
-				cur.WriteByte(c)
-			}
-			continue
-		}
-		switch c {
-		case '\'', '"':
-			quote = c
-		case ' ', '\t':
-			flush()
-		default:
-			cur.WriteByte(c)
-		}
-	}
-	flush()
-	return words
 }

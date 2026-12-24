@@ -14,6 +14,7 @@ func TestResolveUncreditedCitationScopingAndReach(t *testing.T) {
 		Reason:       "aggregated",
 		RecordID:     "m2",
 		Database:     `"$db/records.db"`,
+		Query:        citedQuery,
 		ProgramID:    "prog-4",
 		Turn:         1,
 	})

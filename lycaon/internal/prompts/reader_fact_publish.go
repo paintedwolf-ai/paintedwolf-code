@@ -7,7 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -215,11 +215,7 @@ func publishCanReadFamily(
 	readable []string,
 	deps *factToolRecorder,
 ) error {
-	tables, err := schema.Tables()
-	if err != nil {
-		return err
-	}
-	for _, t := range tables {
+	for _, t := range recordrelations.QueryTables() {
 		can := deps.bool("can_read."+t.Name, slices.Contains(readable, t.Name), "command")
 		if err := PublishReaderFamilyMember(canReadPub, ReaderFamilyCanRead, t.Name, can); err != nil {
 			return err

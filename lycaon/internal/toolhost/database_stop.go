@@ -91,6 +91,10 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 				data["records_scope"] = denied.Scope
 			}
 			switch denied.Reason {
+			case recordrelations.OnlyCoordinatorRows:
+				data["records_only_coordinator"] = true
+			case recordrelations.OnlyReviewerRows:
+				data["records_only_reviewer"] = true
 			case recordrelations.ApprovalDenied:
 				data["records_approval_denied"] = true
 			case recordrelations.ApprovalUnanswered:

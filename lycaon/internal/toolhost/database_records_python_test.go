@@ -81,7 +81,7 @@ func newRecordsParityFixture(t *testing.T) (context.Context, *recordsParityFixtu
 
 	f, _, frame, _ := recordsFixture(t, []string{"root"})
 	out.boundary = f.Boundary
-	out.entry, err = frame.Lookup(workspace.RecordsName)
+	out.entry, err = frame.Lookup(recordrelations.RecordsName)
 	testutil.FailErr(t, "lookup records entry", err)
 
 	effects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/execution"
@@ -315,7 +316,7 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 	testutil.FailErr(t, "list root entries", err)
 	var names command.ProgramOutcome
 	testutil.FailErr(t, "list names", json.Unmarshal([]byte(rawList), &names))
-	if names.Status != 0 || !slices.Equal(strings.Fields(names.Stdout), []string{other.Name, workspace.RecordsName, primary.Name}) {
+	if names.Status != 0 || !slices.Equal(strings.Fields(names.Stdout), []string{other.Name, recordrelations.RecordsName, primary.Name}) {
 		t.Fatalf("listing %s", rawList)
 	}
 	checkIdentity := func() {

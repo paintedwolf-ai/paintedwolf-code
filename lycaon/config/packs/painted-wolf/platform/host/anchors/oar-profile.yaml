@@ -740,6 +740,12 @@ host_facts:
  - name: paintedwolf.records_kind
    type: string
    diagnostic: true
+ - name: paintedwolf.records_only_coordinator
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_only_reviewer
+   type: bool
+   diagnostic: true
  - name: paintedwolf.records_read
    type: list<string>
    diagnostic: true
