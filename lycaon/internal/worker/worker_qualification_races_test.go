@@ -218,9 +218,9 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	agents := orchestrationtest.Registry(t)
 	plan := plantest.New(t, plantest.Deps(records))
 	testutil.FailErr(t, "register task", worker.RegisterTaskTool(reg, worker.TaskToolDeps{
-		Queue: queue, Agents: agents, Workers: worker.DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan, ComposePrompt: worker.TestComposePrompt,
+		Queue: queue, Agents: agents, Workers: worker.DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan, ComposePrompt: worker.ComposeFixturePrompt,
 	}))
-	testutil.FailErr(t, "register worker tools", worker.RegisterWorkerTools(reg, worker.WorkerToolDeps{Ops: ops, Queue: queue, Tasks: queue.Reads(), Workers: worker.DefaultWorkersConfig(), Plan: plan, ComposePrompt: worker.TestComposePrompt}))
+	testutil.FailErr(t, "register worker tools", worker.RegisterWorkerTools(reg, worker.WorkerToolDeps{Ops: ops, Queue: queue, Tasks: queue.Reads(), Workers: worker.DefaultWorkersConfig(), Plan: plan, ComposePrompt: worker.ComposeFixturePrompt}))
 	testutil.FailErr(t, "register overlay tools", resultlanding.RegisterOverlayTools(reg, resultlanding.OverlayToolDeps{Merge: merge, Results: ops}))
 	testutil.FailErr(t, "register answer tool", worker.RegisterAnswerDecisionTool(reg, worker.AnswerDecisionToolDeps{Answer: answer, Workers: ops}))
 	testutil.FailErr(t, "register cancel tool", worker.RegisterWorkerCancelTool(reg, worker.CancelToolDeps{Cancel: cancel, Workers: ops}))

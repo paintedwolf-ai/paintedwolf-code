@@ -76,13 +76,13 @@ func NewWorkerToolsFixture(t *testing.T) *workerToolsFixture {
 		Release:    f.Queue.ReleaseAdmitted,
 		Cancel:     f.Queue.Cancel,
 	}
-	testutil.FailErr(t, "register", RegisterWorkerTools(f.reg, WorkerToolDeps{Ops: f.Ops, Queue: f.Queue, Tasks: f.Queue.reads, Plan: plantest.New(t, plantest.Deps(f.Records)), ComposePrompt: TestComposePrompt}))
+	testutil.FailErr(t, "register", RegisterWorkerTools(f.reg, WorkerToolDeps{Ops: f.Ops, Queue: f.Queue, Tasks: f.Queue.reads, Plan: plantest.New(t, plantest.Deps(f.Records)), ComposePrompt: ComposeFixturePrompt}))
 	return f
 }
 
 // deliver runs one round on jobID to a complete report.
 
-func TestComposePrompt(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+func ComposeFixturePrompt(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
 	if task != nil && task.Prompt != "" {
 		return task.Prompt, nil
 	}
@@ -456,7 +456,7 @@ func TestTaskStartsANamedWorker(t *testing.T) {
 	f := NewWorkerToolsFixture(t)
 	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
 		Queue: f.Queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.Records, Reviews: f.Ops,
-		Plan: plantest.New(t, plantest.Deps(f.Records)), ComposePrompt: TestComposePrompt,
+		Plan: plantest.New(t, plantest.Deps(f.Records)), ComposePrompt: ComposeFixturePrompt,
 	}))
 	args := map[string]any{"agent_type": "repo-researcher", "name": "scout", "scope": map[string]any{"mode": "read"},
 		"brief": map[string]any{"goal": "Map the parser", "done_when": []any{"Entry points listed"}}}
@@ -564,7 +564,7 @@ func TestReviewStartsAndReportsAnUnreadableSubjectWorker(t *testing.T) {
 	f := NewWorkerToolsFixture(t)
 	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
 		Queue: f.Queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.Records,
-		Reviews: unreadableStoppedWorker{f.Ops}, Plan: plantest.New(t, plantest.Deps(f.Records)), ComposePrompt: TestComposePrompt,
+		Reviews: unreadableStoppedWorker{f.Ops}, Plan: plantest.New(t, plantest.Deps(f.Records)), ComposePrompt: ComposeFixturePrompt,
 	}))
 	f.DeliverWith(t, "job-1", "cp-1")
 	out, err := f.run(t, "task", "review", map[string]any{"agent_type": "repo-researcher", "name": "checker", "scope": map[string]any{"mode": "read"},
@@ -589,7 +589,7 @@ func TestTaskStartsAReviewerOnASealedResult(t *testing.T) {
 	f.Ops.Accounted = func(_ string, jobs []string) { accounted = append(accounted, jobs...) }
 	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
 		Queue: f.Queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(),
-		WorkerRecords: f.Records, Reviews: f.Ops, Plan: plantest.New(t, plantest.Deps(f.Records)), ComposePrompt: TestComposePrompt,
+		WorkerRecords: f.Records, Reviews: f.Ops, Plan: plantest.New(t, plantest.Deps(f.Records)), ComposePrompt: ComposeFixturePrompt,
 	}))
 	review := func(call, handle string, extra map[string]any) error {
 		args := map[string]any{"agent_type": "repo-researcher", "name": "checker-" + call, "scope": map[string]any{"mode": "read"},

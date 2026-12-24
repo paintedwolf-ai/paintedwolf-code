@@ -94,7 +94,7 @@ type composedPromoteResult struct {
 }
 
 func (r resultReader) resolveComposedResult(ctx context.Context, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (composedPromoteResult, error) {
-	if s == nil || task == nil {
+	if task == nil {
 		return composedPromoteResult{}, nil
 	}
 	result, err := chat.openCheckpoint(task, roots, checkpointID)
@@ -122,7 +122,7 @@ func (r resultReader) resolveComposedResult(ctx context.Context, chat ChatResult
 }
 
 func (r resultReader) jobPromotePaths(ctx context.Context, chat ChatResults, task *api.WorkerTask, checkpointID string) ([]string, error) {
-	if s == nil || task == nil {
+	if task == nil {
 		return nil, nil
 	}
 	roots := r.taskRootRefs(ctx, task)

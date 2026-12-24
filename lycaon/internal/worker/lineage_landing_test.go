@@ -4,20 +4,26 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// modelJob is a job as the model knows it: who ran it and what it was built on.
-type modelJob struct {
+// landedJob is a job as the model knows it: who ran it and what it was built on.
+type landedJob struct {
 	id, worker string
 	builtOn    string
 	status     api.WorkerMergeStatus
@@ -29,7 +35,7 @@ type modelJob struct {
 type lineageHistory struct {
 	*retainedLaneFixture
 	rng     *rand.Rand
-	jobs    map[string]*modelJob
+	jobs    map[string]*landedJob
 	order   []string
 	workers map[string]string // name to worker id
 	base    map[string]string // name to the job its first round starts on
@@ -47,7 +53,7 @@ func newLineageHistory(t *testing.T, seed uint64) *lineageHistory {
 	f.lanes.Checkpoints = coordinator
 	return &lineageHistory{
 		retainedLaneFixture: f, rng: rand.New(rand.NewPCG(seed, 1)),
-		jobs: map[string]*modelJob{}, workers: map[string]string{}, base: map[string]string{},
+		jobs: map[string]*landedJob{}, workers: map[string]string{}, base: map[string]string{},
 		latest: map[string]string{}, running: map[string]*api.WorkerTask{}, project: map[string]string{"seed.txt": "seed"},
 	}
 }
@@ -95,7 +101,7 @@ func (h *lineageHistory) cleanPoint(jobID string) string {
 	return jobID
 }
 
-func (h *lineageHistory) finished(match func(*modelJob) bool) []string {
+func (h *lineageHistory) finished(match func(*landedJob) bool) []string {
 	var ids []string
 	for _, id := range h.order {
 		if job := h.jobs[id]; h.running[job.worker] == nil || h.latest[job.worker] != id {
@@ -108,7 +114,7 @@ func (h *lineageHistory) finished(match func(*modelJob) bool) []string {
 }
 
 func (h *lineageHistory) pending() []string {
-	return h.finished(func(j *modelJob) bool { return j.status == api.WorkerMergeStatusPending })
+	return h.finished(func(j *landedJob) bool { return j.status == api.WorkerMergeStatusPending })
 }
 
 func pick[T any](rng *rand.Rand, from []T) (T, bool) {
@@ -143,7 +149,7 @@ func (h *lineageHistory) start(t *testing.T, name string) {
 	if first {
 		tip, scope.BaseOverlayID = h.base[name], h.base[name]
 	}
-	job := &modelJob{id: id, worker: name, builtOn: h.cleanPoint(tip)}
+	job := &landedJob{id: id, worker: name, builtOn: h.cleanPoint(tip)}
 	h.note("start %s for %s on %q", id, name, job.builtOn)
 	_, err := h.queue.Enqueue(t.Context(), api.WorkerTask{
 		ID: id, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-" + name,
@@ -405,12 +411,12 @@ func (h *lineageHistory) step(t *testing.T) {
 			do(t, id)
 		}
 	}
-	open := h.finished(func(j *modelJob) bool { return j.status == api.WorkerMergeStatusPending && !j.shelved })
+	open := h.finished(func(j *landedJob) bool { return j.status == api.WorkerMergeStatusPending && !j.shelved })
 	switch roll := h.rng.IntN(20); {
 	case roll < 2 && len(h.workers) < 4 || len(h.workers) == 0:
 		base := ""
 		if h.rng.IntN(2) == 0 {
-			base, _ = pick(h.rng, h.finished(func(*modelJob) bool { return true }))
+			base, _ = pick(h.rng, h.finished(func(*landedJob) bool { return true }))
 		}
 		h.hire(t, base)
 	case roll < 7:
