@@ -26,7 +26,23 @@ type function struct {
 	decl   *ast.FuncDecl
 	params []*types.Var
 	values map[types.Object][]ast.Expr
-	calls  map[*ast.CallExpr][]*types.Func
+	// appended are the parts added to a text, in order.
+	appended map[types.Object][]ast.Expr
+	// scanned are the result columns read into a variable or its fields.
+	scanned map[types.Object][]scanned
+	// bound are the variables a call's results go to; returned are the
+	// expressions the function returns.
+	bound    map[*ast.CallExpr][]ast.Expr
+	returned []ast.Expr
+	calls    map[*ast.CallExpr][]*types.Func
+}
+
+// scanned is one destination of a Scan: the row it reads, the position of the
+// column, and the field it goes to.
+type scanned struct {
+	row    ast.Expr
+	column int
+	field  string
 }
 
 type site struct {
@@ -46,23 +62,32 @@ type scanner struct {
 	// loads are the functions that hand out a table's records.
 	loads map[string]map[*types.Func]bool
 	found map[string]string
+	// doors are the module's functions that run a statement they are handed.
+	doors map[*types.Func]door
+	runs  map[*ast.CallExpr][]executed
 }
 
 func scan(r *invariants.Run) (map[string]string, int) {
 	queries, err := statements(r.Tree(queriesDir, ".sql"))
 	r.Must(err)
-	columns, err := tableColumns(r.Text(invariants.SchemaPath))
-	r.Must(err)
+	columns := map[string]map[string]bool{}
+	createdTables(r.Text(invariants.SchemaPath), columns)
+	r.Expect(len(columns), "tables of the schema")
 	prog := callgraph.New(r.Types(), module)
 	s := &scanner{
 		fset: prog.Fset, queries: queries, columns: columns, funcs: map[*types.Func]*function{}, callers: map[*types.Func][]site{},
 		records: map[string]map[string]bool{}, loads: map[string]map[*types.Func]bool{}, found: map[string]string{},
+		doors: map[*types.Func]door{}, runs: map[*ast.CallExpr][]executed{},
 	}
 	for _, pkg := range prog.Scanned {
-		if pkg.Path == dbPackage || strings.HasPrefix(pkg.Path, module+"/internal/test") {
+		if strings.HasPrefix(pkg.Path, module+"/internal/test") {
 			continue
 		}
 		for i, file := range pkg.Syntax() {
+			// The generated methods are read from their queries.
+			if strings.HasSuffix(pkg.Files[i].Rel, ".sql.go") {
+				continue
+			}
 			for _, decl := range file.Decls {
 				if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
 					s.index(r, prog, pkg, pkg.Files[i], fn)
@@ -70,16 +95,23 @@ func scan(r *invariants.Run) (map[string]string, int) {
 			}
 		}
 	}
+	s.findDoors()
+	s.findDeclaredTables()
 	s.findRecords()
 	writes := 0
 	for _, fn := range s.order {
-		for call, targets := range fn.calls {
-			for _, target := range targets {
-				if st, ok := s.query(target); ok && st.table != "" {
-					writes++
-					if !st.guarded && !s.checkedBefore(fn, call, st.table) {
-						s.checkWrite(fn, call, target.Name(), st)
-					}
+		for call := range fn.calls {
+			for _, run := range s.executes(fn, call) {
+				if run.unread {
+					s.reportUnread(fn, call, run)
+					continue
+				}
+				if run.table == "" {
+					continue
+				}
+				writes++
+				if !s.refusesChanged(fn, call, run) && !s.checkedBefore(fn, call, run) {
+					s.checkWrite(fn, call, run)
 				}
 			}
 		}
@@ -87,18 +119,47 @@ func scan(r *invariants.Run) (map[string]string, int) {
 	return s.found, writes
 }
 
+// findDeclaredTables adds the tables that code declares for stores of its own.
+func (s *scanner) findDeclaredTables() {
+	for _, fn := range s.order {
+		for call := range fn.calls {
+			d, ok := s.doorOf(fn, call)
+			if !ok || d.text >= len(call.Args) {
+				continue
+			}
+			for _, text := range s.texts(fn, call.Args[d.text], map[types.Object]bool{}) {
+				declared := map[string]map[string]bool{}
+				createdTables(text, declared)
+				for table, columns := range declared {
+					if _, known := s.columns[table]; !known {
+						s.columns[table] = columns
+					}
+				}
+			}
+		}
+	}
+}
+
 func (s *scanner) index(r *invariants.Run, prog *callgraph.Program, pkg *invariants.TypedPackage, file *invariants.GoFile, decl *ast.FuncDecl) {
 	obj, ok := pkg.Info.Defs[decl.Name].(*types.Func)
 	if !ok {
 		r.Fatalf("%s: %s has no function object", file.Rel, decl.Name.Name)
 	}
-	fn := &function{obj: obj, rel: file.Rel, info: pkg.Info, decl: decl, values: map[types.Object][]ast.Expr{}, calls: map[*ast.CallExpr][]*types.Func{}}
+	fn := &function{obj: obj, rel: file.Rel, info: pkg.Info, decl: decl, values: map[types.Object][]ast.Expr{}, calls: map[*ast.CallExpr][]*types.Func{},
+		appended: map[types.Object][]ast.Expr{}, scanned: map[types.Object][]scanned{}, bound: map[*ast.CallExpr][]ast.Expr{}}
 	for i := range obj.Signature().Params().Len() {
 		fn.params = append(fn.params, obj.Signature().Params().At(i))
 	}
+	fn.returned = returnedBy(decl.Body)
 	ast.Inspect(decl.Body, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.AssignStmt:
+			if call, ok := ast.Unparen(n.Rhs[0]).(*ast.CallExpr); ok && len(n.Rhs) == 1 {
+				fn.bound[call] = n.Lhs
+			}
+			if n.Tok == token.ADD_ASSIGN {
+				fn.appendText(n.Lhs[0], n.Rhs[0])
+			}
 			for i, lhs := range n.Lhs {
 				rhs := n.Rhs[0]
 				if len(n.Rhs) == len(n.Lhs) {
@@ -124,21 +185,87 @@ func (s *scanner) index(r *invariants.Run, prog *callgraph.Program, pkg *invaria
 			for _, target := range targets {
 				s.callers[target] = append(s.callers[target], site{fn, n})
 			}
-			// A decoder fills what an argument points to.
-			for i, arg := range n.Args {
-				if ref, ok := ast.Unparen(arg).(*ast.UnaryExpr); ok && ref.Op == token.AND {
-					for j, other := range n.Args {
-						if j != i {
-							fn.assign(ref.X, other)
-						}
-					}
-				}
-			}
+			fn.indexArguments(n)
 		}
 		return true
 	})
 	s.funcs[obj] = fn
 	s.order = append(s.order, fn)
+}
+
+// returnedBy lists what a body returns first, without its function literals.
+func returnedBy(body *ast.BlockStmt) []ast.Expr {
+	var out []ast.Expr
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			if len(n.Results) > 0 {
+				out = append(out, n.Results[0])
+			}
+		}
+		return true
+	})
+	return out
+}
+
+func (fn *function) appendText(to, part ast.Expr) {
+	if id, ok := ast.Unparen(to).(*ast.Ident); ok {
+		if obj := fn.object(id); obj != nil {
+			fn.appended[obj] = append(fn.appended[obj], part)
+		}
+	}
+}
+
+// indexArguments records what a call puts into the variables it is given: a
+// row its columns, a text builder its parts, any other decoder what it reads.
+func (fn *function) indexArguments(call *ast.CallExpr) {
+	sel, _ := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if sel != nil && sel.Sel.Name == "WriteString" && len(call.Args) == 1 {
+		fn.appendText(sel.X, call.Args[0])
+	}
+	if len(call.Args) == 1 {
+		if inner, ok := ast.Unparen(call.Args[0]).(*ast.CallExpr); ok {
+			fn.bound[inner] = call.Args
+		}
+	}
+	row := sel != nil && sel.Sel.Name == "Scan"
+	for i, arg := range call.Args {
+		ref, ok := ast.Unparen(arg).(*ast.UnaryExpr)
+		if !ok || ref.Op != token.AND {
+			continue
+		}
+		if row {
+			fn.scanInto(ref.X, scanned{row: sel.X, column: i})
+			continue
+		}
+		for j, other := range call.Args {
+			if j != i {
+				fn.assign(ref.X, other)
+			}
+		}
+	}
+}
+
+func (fn *function) scanInto(to ast.Expr, from scanned) {
+	for {
+		switch x := ast.Unparen(to).(type) {
+		case *ast.SelectorExpr:
+			to, from.field = x.X, x.Sel.Name
+		case *ast.IndexExpr:
+			to = x.X
+		case *ast.StarExpr:
+			to = x.X
+		case *ast.Ident:
+			if obj := fn.object(x); obj != nil {
+				fn.scanned[obj] = append(fn.scanned[obj], from)
+			}
+			return
+		default:
+			return
+		}
+	}
 }
 
 func (fn *function) assign(to, value ast.Expr) {
@@ -252,10 +379,9 @@ func (s *scanner) findRecords() {
 		return out
 	}
 	for _, fn := range s.order {
-		for _, targets := range fn.calls {
-			for _, target := range targets {
-				st, _ := s.query(target)
-				for _, table := range st.reads {
+		for call := range fn.calls {
+			for _, run := range s.executes(fn, call) {
+				for _, table := range run.reads {
 					if handedOut := results(fn.obj); len(handedOut) > 0 && add(table, fn.obj) {
 						for _, typ := range handedOut {
 							s.records[table][typ] = true
@@ -312,243 +438,3 @@ func (s *scanner) carries(table string, typ types.Type) bool {
 	return false
 }
 
-// A handle names the transaction a query runs in: the *sql.Tx value or the
-// caller's transaction-bound Queries. Nil is no transaction.
-type handle = types.Object
-
-func (s *scanner) handleOf(fn *function, expr ast.Expr, seen map[types.Object]bool) handle {
-	switch x := ast.Unparen(expr).(type) {
-	case *ast.Ident:
-		obj := fn.object(x)
-		if obj == nil || isTx(obj.Type()) {
-			return obj
-		}
-		if !isQueries(obj.Type()) || seen[obj] {
-			return nil
-		}
-		seen[obj] = true
-		values := fn.values[obj]
-		if len(values) == 0 {
-			return obj
-		}
-		for _, value := range values {
-			if h := s.handleOf(fn, value, seen); h != nil {
-				return h
-			}
-		}
-	case *ast.SelectorExpr:
-		if obj := fn.info.Uses[x.Sel]; obj != nil && isTx(obj.Type()) {
-			return obj
-		}
-	case *ast.CallExpr:
-		for _, arg := range x.Args {
-			if isTx(fn.info.TypeOf(arg)) {
-				return s.handleOf(fn, arg, seen)
-			}
-		}
-	}
-	return nil
-}
-
-// callHandle is the transaction a call is handed, as its receiver or argument.
-func (s *scanner) callHandle(fn *function, call *ast.CallExpr) handle {
-	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && isQueries(fn.info.TypeOf(sel.X)) {
-		return s.handleOf(fn, sel.X, map[types.Object]bool{})
-	}
-	for _, arg := range call.Args {
-		if typ := fn.info.TypeOf(arg); isTx(typ) || isQueries(typ) {
-			return s.handleOf(fn, arg, map[types.Object]bool{})
-		}
-	}
-	return nil
-}
-
-// checkedBefore reports a guarded change of the same table that the
-// transaction makes before call and whose outcome the function reads.
-func (s *scanner) checkedBefore(fn *function, call *ast.CallExpr, table string) bool {
-	tx := s.callHandle(fn, call)
-	if tx == nil {
-		return false
-	}
-	for earlier, targets := range fn.calls {
-		if earlier.Pos() >= call.Pos() || s.callHandle(fn, earlier) != tx {
-			continue
-		}
-		for _, target := range targets {
-			if st, ok := s.query(target); ok && st.guarded && st.table == table && target.Signature().Results().Len() == 2 {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-type write struct {
-	at    string
-	query string
-	st    statement
-}
-
-func (s *scanner) checkWrite(fn *function, call *ast.CallExpr, query string, st statement) {
-	w := write{at: s.position(fn, call), query: query, st: st}
-	for _, arg := range call.Args {
-		arg = ast.Unparen(arg)
-		if lit := fn.literal(arg); lit != nil {
-			for _, elt := range lit.Elts {
-				if kv, ok := elt.(*ast.KeyValueExpr); ok {
-					if name, ok := kv.Key.(*ast.Ident); ok && st.writes(name.Name, s.columns[st.table]) {
-						s.follow(w, fn, kv.Value, s.callHandle(fn, call), map[types.Object]bool{}, map[visit]bool{})
-					}
-				}
-			}
-			continue
-		}
-		s.follow(w, fn, arg, s.callHandle(fn, call), map[types.Object]bool{}, map[visit]bool{})
-	}
-}
-
-// literal is the composite value of expr, also through one variable.
-func (fn *function) literal(expr ast.Expr) *ast.CompositeLit {
-	if ref, ok := expr.(*ast.UnaryExpr); ok && ref.Op == token.AND {
-		expr = ref.X
-	}
-	if id, ok := expr.(*ast.Ident); ok {
-		if values := fn.values[fn.object(id)]; len(values) == 1 {
-			expr = ast.Unparen(values[0])
-		}
-	}
-	lit, _ := expr.(*ast.CompositeLit)
-	return lit
-}
-
-type visit struct {
-	param types.Object
-	tx    handle
-}
-
-// follow walks a value back to the reads it comes from. tx is the
-// transaction of the write as fn names it; nil when fn cannot be in it.
-func (s *scanner) follow(w write, fn *function, expr ast.Expr, tx handle, seen map[types.Object]bool, lifted map[visit]bool) {
-	next := func(expr ast.Expr) { s.follow(w, fn, expr, tx, seen, lifted) }
-	switch x := ast.Unparen(expr).(type) {
-	case *ast.Ident:
-		obj := fn.object(x)
-		if obj == nil || seen[obj] {
-			return
-		}
-		seen[obj] = true
-		for _, value := range fn.values[obj] {
-			next(value)
-		}
-		for i, param := range fn.params {
-			if param == obj && s.carries(w.st.table, param.Type()) {
-				s.followCallers(w, fn, i, tx, lifted)
-			}
-		}
-	case *ast.SelectorExpr:
-		if w.st.leaves(x.Sel.Name, s.columns[w.st.table]) {
-			return
-		}
-		if lit := fn.literal(ast.Unparen(x.X)); lit != nil {
-			for _, elt := range lit.Elts {
-				if kv, ok := elt.(*ast.KeyValueExpr); ok {
-					if name, ok := kv.Key.(*ast.Ident); ok && name.Name == x.Sel.Name {
-						next(kv.Value)
-					}
-				}
-			}
-			return
-		}
-		if fn.info.Selections[x] != nil {
-			next(x.X)
-		}
-	case *ast.CallExpr:
-		s.followCall(w, fn, x, tx, next)
-	case *ast.CompositeLit:
-		for _, elt := range x.Elts {
-			if kv, ok := elt.(*ast.KeyValueExpr); ok {
-				elt = kv.Value
-			}
-			next(elt)
-		}
-	case *ast.UnaryExpr:
-		next(x.X)
-	case *ast.StarExpr:
-		next(x.X)
-	case *ast.IndexExpr:
-		next(x.X)
-	case *ast.SliceExpr:
-		next(x.X)
-	case *ast.TypeAssertExpr:
-		next(x.X)
-	case *ast.BinaryExpr:
-		switch x.Op {
-		case token.ADD, token.SUB, token.MUL, token.QUO, token.OR, token.AND:
-			next(x.X)
-			next(x.Y)
-		}
-	}
-}
-
-func (s *scanner) followCall(w write, fn *function, call *ast.CallExpr, tx handle, next func(ast.Expr)) {
-	for _, target := range fn.calls[call] {
-		if st, ok := s.query(target); ok {
-			if slices.Contains(st.reads, w.st.table) {
-				s.judge(w, fn, call, target, tx)
-			}
-			return
-		}
-		if s.loads[w.st.table][target] {
-			s.judge(w, fn, call, target, tx)
-			return
-		}
-	}
-	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && fn.info.Selections[sel] != nil {
-		next(sel.X)
-	}
-	for _, arg := range call.Args {
-		next(arg)
-	}
-}
-
-func (s *scanner) judge(w write, fn *function, call *ast.CallExpr, target *types.Func, tx handle) {
-	read := s.callHandle(fn, call)
-	if read != nil && read == tx {
-		return
-	}
-	key := fn.rel + ":" + fn.decl.Name.Name + " " + w.query
-	message := fmt.Sprintf("%s: %s reads %s through %s outside the transaction in which %s writes it back at %s; read and change the record in that transaction",
-		key, s.position(fn, call), w.st.table, target.Name(), w.query, w.at)
-	if known, ok := s.found[key]; !ok || message < known {
-		s.found[key] = message
-	}
-}
-
-// followCallers continues at every call that hands fn the record.
-func (s *scanner) followCallers(w write, fn *function, param int, tx handle, lifted map[visit]bool) {
-	at := visit{fn.params[param], tx}
-	if lifted[at] {
-		return
-	}
-	lifted[at] = true
-	txParam := -1
-	for i, p := range fn.params {
-		if tx != nil && types.Object(p) == tx {
-			txParam = i
-		}
-	}
-	for _, caller := range s.callers[fn.obj] {
-		if param >= len(caller.call.Args) {
-			continue
-		}
-		var outer handle
-		if txParam >= 0 && txParam < len(caller.call.Args) {
-			outer = s.handleOf(caller.in, caller.call.Args[txParam], map[types.Object]bool{})
-		}
-		s.follow(w, caller.in, caller.call.Args[param], outer, map[types.Object]bool{}, lifted)
-	}
-}
-
-func (s *scanner) position(fn *function, node ast.Node) string {
-	return fmt.Sprintf("%s:%d", fn.rel, s.fset.Position(node.Pos()).Line)
-}
