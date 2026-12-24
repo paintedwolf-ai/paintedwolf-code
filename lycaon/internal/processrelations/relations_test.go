@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -123,9 +124,113 @@ func TestOutputReportsALossOnlyToReadsThatAskedForIt(t *testing.T) {
 			t.Fatalf("row %+v does not hold its own bytes", row)
 		}
 	}
+	for _, row := range rows {
+		_, gaps, err := read(t.Context(), recordrelations.Request{Equal: map[string]any{"offset": row.Offset}})
+		if err != nil || len(gaps) > 0 {
+			t.Fatalf("retained row at %d: gaps = %+v, err = %v", row.Offset, gaps, err)
+		}
+		if _, gaps, err = read(t.Context(), recordrelations.Request{Above: map[string]int64{"seq": row.Seq - 1}}); err != nil || len(gaps) > 0 {
+			t.Fatalf("from the retained row %d on: gaps = %+v, err = %v", row.Seq, gaps, err)
+		}
+	}
+	if _, gaps, err = read(t.Context(), recordrelations.Request{Equal: map[string]any{"offset": head - 1}}); err != nil || lost(gaps, task) != 1 {
+		t.Fatalf("dropped row: gaps = %+v, err = %v", gaps, err)
+	}
 	_, gaps, err = read(t.Context(), recordrelations.Request{Equal: map[string]any{"epoch": "an earlier start"}})
 	if err != nil || lost(gaps, "an earlier start") == 0 {
 		t.Fatalf("another epoch: gaps = %+v, err = %v", gaps, err)
+	}
+}
+
+// Output held back until it can be screened is a gap of its own task alone, and
+// a reader that continues by number is told what it did not get of the others.
+func TestHeldOutputIsAGapOfItsOwnTask(t *testing.T) {
+	const secret = "sk-proj-0123456789abcdef0123456789abcdef"
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{Secret: secret, RuleID: secretmatch.ManagedRuleID, Title: secretmatch.ManagedRuleTitle,
+			Source: secretmatch.SourceRememberedMatch, NonDisclosable: true}}
+	})
+	f := newFixture(t, bgprocess.DefaultConfig())
+	f.jobs.Output.SetCaptureProjector(captureprojection.New(matcher, nil))
+	begun := "token " + secret[:20]
+	wrote, release := make(chan struct{}), make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	defer finish()
+	held, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID: "session", CommandLine: "serve", Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			_, err := io.WriteString(stdout, begun)
+			close(wrote)
+			<-release
+			return bgprocess.ProgramJobResult{}, err
+		},
+	})
+	testutil.FailErr(t, "start program", err)
+	<-wrote
+	other := f.run(t, "other\n")
+	settling := func(task string, count int) []recordrelations.Incomplete {
+		return []recordrelations.Incomplete{{Reason: recordrelations.ReasonSettling, Subject: task, Count: int64(count)}}
+	}
+	for _, tc := range []struct {
+		name string
+		req  recordrelations.Request
+		text string
+		gaps []recordrelations.Incomplete
+	}{
+		{"every task", recordrelations.Request{}, "other\n", settling(held, len(begun))},
+		{"the other task", recordrelations.Request{Equal: map[string]any{"task_id": other}}, "other\n", nil},
+		{"the other task by number", recordrelations.Request{Equal: map[string]any{"task_id": other}, Above: map[string]int64{"seq": 0}}, "other\n", nil},
+		{"every task by number", recordrelations.Request{Above: map[string]int64{"seq": 0}}, "", append(settling(held, len(begun)), settling(other, len("other\n"))...)},
+	} {
+		rows, gaps, err := f.readers("session").Output(t.Context(), tc.req)
+		testutil.FailErr(t, tc.name, err)
+		text := ""
+		for _, row := range rows {
+			text += row.Text
+		}
+		byTask := func(a, b recordrelations.Incomplete) int { return strings.Compare(a.Subject, b.Subject) }
+		slices.SortFunc(gaps, byTask)
+		slices.SortFunc(tc.gaps, byTask)
+		if text != tc.text || !slices.Equal(gaps, tc.gaps) {
+			t.Fatalf("%s: read %q with gaps %+v, want %q with %+v", tc.name, text, gaps, tc.text, tc.gaps)
+		}
+	}
+	finish()
+	_, _, err = f.jobs.Lifecycle.Wait(t.Context(), "session", held)
+	testutil.FailErr(t, "wait", err)
+	rows, gaps, err := f.readers("session").Output(t.Context(), recordrelations.Request{Above: map[string]int64{"seq": 0}})
+	if err != nil || len(rows) != 2 || len(gaps) != 0 {
+		t.Fatalf("after the end: rows = %+v, gaps = %+v, err = %v", rows, gaps, err)
+	}
+}
+
+// What the host saw of a job and had no room to keep is a gap of the relation
+// that would have named it.
+func TestOmittedObservationsAreGapsOfTheirRelation(t *testing.T) {
+	f := newFixture(t, bgprocess.DefaultConfig())
+	task, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID: "session", CommandLine: "make",
+		History: bgprocess.ProgramHistory{
+			Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true},
+			Network: []confine.EgressHost{{Host: "a.example", Port: 443, Attempts: 1}}, NetworkOmitted: 3,
+			Settled: confine.SandboxRefusals{Witness: confine.WitnessKernel, Omitted: 2},
+		},
+		Run: func(context.Context, io.Writer, io.Writer) (bgprocess.ProgramJobResult, error) {
+			return bgprocess.ProgramJobResult{}, nil
+		},
+	})
+	testutil.FailErr(t, "start program", err)
+	readers := f.readers("session")
+	hosts, unnamed, err := readers.Network(t.Context(), recordrelations.Request{})
+	if err != nil || len(hosts) != 1 || lost(unnamed, task) != 3 {
+		t.Fatalf("network = %+v, gaps = %+v, err = %v, want three connections missing", hosts, unnamed, err)
+	}
+	_, unnamed, err = readers.SandboxRefusals(t.Context(), recordrelations.Request{})
+	if err != nil || lost(unnamed, task) != 2 {
+		t.Fatalf("refusal gaps = %+v, err = %v, want two missing", unnamed, err)
+	}
+	if _, gaps, err := readers.Confinement(t.Context(), recordrelations.Request{}); err != nil || len(gaps) != 0 {
+		t.Fatalf("confinement gaps = %+v, err = %v, want none", gaps, err)
 	}
 }
 
@@ -146,8 +251,8 @@ func readRetainedAndForgotten(t *testing.T, recorded bool) {
 	if !recorded {
 		tx, err := f.database.BeginTx(t.Context(), nil)
 		testutil.FailErr(t, "begin", err)
-		_, err = tx.ExecContext(t.Context(), `CREATE TRIGGER refuse_ends BEFORE UPDATE OF phase ON process_runs
-			WHEN NEW.phase = 'ended' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+		_, err = tx.ExecContext(t.Context(), `CREATE TRIGGER refuse_ends BEFORE UPDATE OF outcome ON process_runs
+			WHEN NEW.outcome IS NOT NULL BEGIN SELECT RAISE(ABORT, 'refused'); END`)
 		testutil.FailErr(t, "refuse ends", err)
 		testutil.FailErr(t, "commit", tx.Commit())
 	}

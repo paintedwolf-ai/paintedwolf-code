@@ -32,17 +32,13 @@ func New(database db.Handle, incarnation string, screen ScreenCommand) *Store {
 func (s *Store) Start(ctx context.Context, start Start) (Run, error) {
 	ctx = context.WithoutCancel(ctx)
 	run := Run{Handle: start.Handle, Attempt: 1}
-	phase := PhaseStarting
-	if start.Running {
-		phase = PhaseRunning
-	}
 	command := s.screen(ctx, start)
 	err := db.InTx(ctx, s.database, db.New(s.database), nil, func(_ *db.Queries, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, backgrounded, command, started_at, phase)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, backgrounded, command, started_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		`, run.Handle, run.Attempt, start.SessionID, s.incarnation, start.Mode, start.Backgrounded,
-			command, timelayout.Format(start.StartedAt), phase); err != nil {
+			command, timelayout.Format(start.StartedAt)); err != nil {
 			return err
 		}
 		return questionledgers.RecordTaskStartedTx(ctx, tx, questionledgers.TaskKindProcess, run.Handle)
@@ -51,17 +47,6 @@ func (s *Store) Start(ctx context.Context, start Start) (Run, error) {
 		return Run{}, fmt.Errorf("record process start: %w", err)
 	}
 	return run, nil
-}
-
-func (s *Store) Running(ctx context.Context, run Run) error {
-	_, err := s.database.ExecContext(context.WithoutCancel(ctx), `
-		UPDATE process_runs SET phase = 'running'
-		WHERE handle = ? AND attempt = ? AND incarnation = ? AND phase = 'starting'
-	`, run.Handle, run.Attempt, s.incarnation)
-	if err != nil {
-		return fmt.Errorf("record running process: %w", err)
-	}
-	return nil
 }
 
 // recipient is the session that started a run and how the run reports to it.
@@ -83,7 +68,7 @@ func (s *Store) Background(ctx context.Context, run Run) error {
 		err := tx.QueryRowContext(ctx, `
 			UPDATE process_runs SET backgrounded = 1
 			WHERE handle = ? AND attempt = ? AND incarnation = ? AND backgrounded = 0
-			RETURNING session_id, backgrounded, ended_at, COALESCE(sub_state, ''), COALESCE(reason, ''), refusals
+			RETURNING session_id, backgrounded, ended_at, COALESCE(sub_state, ''), COALESCE(reason, ''), COALESCE(refusals, 0)
 		`, run.Handle, run.Attempt, s.incarnation).Scan(&to.session, &to.backgrounded, &endedAt, &end.SubState, &end.Reason, &end.UnshownRefusals)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && !endedAt.Valid) {
 			return nil
@@ -114,18 +99,23 @@ func (s *Store) end(ctx context.Context, run Run, end End, thisBoot bool) (bool,
 	if end.ExitCode != nil {
 		exitCode = sql.NullInt64{Int64: int64(*end.ExitCode), Valid: true}
 	}
+	at, refusals := sql.NullString{String: timelayout.Format(end.At), Valid: true}, sql.NullInt64{Int64: int64(end.Refusals), Valid: true}
+	if end.SubState == SubStateLost {
+		// At is when the app found the run lost.
+		at, refusals = sql.NullString{}, sql.NullInt64{}
+	}
 	wrote := false
 	err := db.InTx(ctx, s.database, db.New(s.database), nil, func(_ *db.Queries, tx *sql.Tx) error {
 		var to recipient
 		err := tx.QueryRowContext(ctx, `
 			UPDATE process_runs
-			SET phase = 'ended', ended_at = ?, outcome = ?, sub_state = ?, reason = ?, failure = ?, exit_code = ?, signal = ?, refusals = ?
-			WHERE handle = ? AND attempt = ? AND (incarnation = ?) = ? AND phase != 'ended'
+			SET ended_at = ?, outcome = ?, sub_state = ?, reason = ?, failure = ?, exit_code = ?, signal = ?, refusals = ?
+			WHERE handle = ? AND attempt = ? AND (incarnation = ?) = ? AND outcome IS NULL
 			RETURNING session_id, backgrounded
-		`, timelayout.Format(end.At), end.Outcome, end.SubState,
+		`, at, end.Outcome, end.SubState,
 			sql.NullString{String: string(end.Reason), Valid: end.Reason != ""},
 			sql.NullString{String: end.Failure, Valid: end.Failure != ""}, exitCode,
-			sql.NullString{String: end.Signal, Valid: end.Signal != ""}, end.Refusals,
+			sql.NullString{String: end.Signal, Valid: end.Signal != ""}, refusals,
 			run.Handle, run.Attempt, s.incarnation, thisBoot).Scan(&to.session, &to.backgrounded)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -153,8 +143,8 @@ func openOwed(ctx context.Context, tx *sql.Tx, to recipient, run Run, end End) e
 }
 
 // RecoverLost ends every attempt that an earlier boot left without a terminal
-// record. Its process may still be alive, so the record says lost, never
-// stopped.
+// record. Nobody saw it end and its process may still be alive, so the record
+// says lost and leaves the time of the end and the refusals unknown.
 func (s *Store) RecoverLost(ctx context.Context) error {
 	open, err := s.openInEarlierBoots(ctx)
 	if err != nil {
@@ -171,7 +161,7 @@ func (s *Store) RecoverLost(ctx context.Context) error {
 
 func (s *Store) openInEarlierBoots(ctx context.Context) ([]Run, error) {
 	rows, err := s.database.QueryContext(ctx, `
-		SELECT handle, attempt FROM process_runs WHERE incarnation != ? AND phase != 'ended' ORDER BY handle, attempt
+		SELECT handle, attempt FROM process_runs WHERE incarnation != ? AND outcome IS NULL ORDER BY handle, attempt
 	`, s.incarnation)
 	if err != nil {
 		return nil, err

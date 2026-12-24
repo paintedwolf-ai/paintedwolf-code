@@ -39,12 +39,14 @@ type Details struct {
 	Command     string
 	ExitCode    *int
 	Signal      string
-	// Refusals is nil for a running job whose host no longer tracks it.
+	// Refusals is nil when nobody counted them to the end: for a running job
+	// that no host tracks and for a lost one.
 	Refusals  *int
 	Reason    Reason
 	Failure   string
 	StartedAt time.Time
-	EndedAt   *time.Time
+	// EndedAt is nil also for a lost job, whose end nobody saw.
+	EndedAt *time.Time
 	// Quiet is nil before the program first writes and when no host knows.
 	Quiet *time.Duration
 }
@@ -61,7 +63,7 @@ const currentAttempts = `
 // names. live is what the host running the jobs knows.
 func Tasks(ctx context.Context, tx *sql.Tx, sessionID, handle string, live map[string]Live) ([]Task, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT handle, attempt, phase = 'ended', COALESCE(sub_state, ''), COALESCE(outcome, ''), COALESCE(reason, ''), started_at`+
+		SELECT handle, attempt, outcome IS NOT NULL, COALESCE(sub_state, ''), COALESCE(outcome, ''), COALESCE(reason, ''), started_at`+
 		currentAttempts, sessionID, handle, handle)
 	if err != nil {
 		return nil, fmt.Errorf("read process tasks: %w", err)
@@ -107,7 +109,7 @@ func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[str
 		var (
 			d         Details
 			exitCode  sql.NullInt64
-			recorded  int
+			recorded  sql.NullInt64
 			startedAt string
 			endedAt   sql.NullString
 			subState  SubState
@@ -132,8 +134,9 @@ func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[str
 		}
 		run, tracked := live[d.ID]
 		switch {
+		case subState == SubStateLost:
 		case endedAt.Valid:
-			d.Refusals = &recorded
+			d.Refusals = new(int(recorded.Int64))
 		case run.End != nil:
 			end := *run.End
 			d.ExitCode, d.Signal, d.Reason, d.Failure = end.ExitCode, end.Signal, end.Reason, end.Failure
@@ -151,6 +154,7 @@ func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[str
 }
 
 // EndedAttempt is one attempt's terminal record.
+// The time and the refusals of a lost attempt are zero, because nobody knows them.
 type EndedAttempt struct {
 	End
 	Mode    string
@@ -162,16 +166,16 @@ func ReadEnded(ctx context.Context, conn db.DBTX, handle string, attempt int) (E
 	var (
 		run      EndedAttempt
 		exitCode sql.NullInt64
-		endedAt  string
+		endedAt  sql.NullString
 	)
 	err := conn.QueryRowContext(ctx, `
 		SELECT mode, command, ended_at, sub_state, outcome, COALESCE(reason, ''), COALESCE(failure, ''),
-			exit_code, COALESCE(signal, ''), refusals
-		FROM process_runs WHERE handle = ? AND attempt = ? AND phase = 'ended'
+			exit_code, COALESCE(signal, ''), COALESCE(refusals, 0)
+		FROM process_runs WHERE handle = ? AND attempt = ? AND outcome IS NOT NULL
 	`, handle, attempt).Scan(&run.Mode, &run.Command, &endedAt, &run.SubState, &run.Outcome, &run.Reason, &run.Failure,
 		&exitCode, &run.Signal, &run.Refusals)
-	if err == nil {
-		run.At, err = db.ParseTime(endedAt)
+	if err == nil && endedAt.Valid {
+		run.At, err = db.ParseTime(endedAt.String)
 	}
 	if err != nil {
 		return EndedAttempt{}, fmt.Errorf("read end of %s attempt %d: %w", handle, attempt, err)

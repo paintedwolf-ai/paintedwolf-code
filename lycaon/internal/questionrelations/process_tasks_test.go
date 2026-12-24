@@ -80,7 +80,7 @@ func TestCommandsAreTasksBetweenTheirBounds(t *testing.T) {
 				}
 				handle := fmt.Sprintf("run-%02d", len(c.want))
 				run, err := runs.Start(t.Context(), processruns.Start{
-					Handle: handle, SessionID: "coord-1", Mode: "background", Command: "make", StartedAt: began, Running: true,
+					Handle: handle, SessionID: "coord-1", Mode: "background", Command: "make", StartedAt: began,
 				})
 				testutil.FailErr(t, "record start", err)
 				row := recordrelations.TasksRow{
@@ -108,7 +108,7 @@ func TestCommandsAreTasksBetweenTheirBounds(t *testing.T) {
 			}
 		}
 	}
-	_, err := runs.Start(t.Context(), processruns.Start{Handle: "elsewhere", SessionID: "coord-2", Mode: "background", Command: "make", StartedAt: began, Running: true})
+	_, err := runs.Start(t.Context(), processruns.Start{Handle: "elsewhere", SessionID: "coord-2", Mode: "background", Command: "make", StartedAt: began})
 	testutil.FailErr(t, "record another session's run", err)
 
 	both := []recordrelations.Kind{recordrelations.SessionKind, recordrelations.CoordinationKind}

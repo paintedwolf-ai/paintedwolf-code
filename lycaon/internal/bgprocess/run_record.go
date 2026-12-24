@@ -14,7 +14,7 @@ import (
 
 // admit records a job's start and then places it in the table, so no reader can
 // see a handle that has no record. A refusal before the record leaves none.
-func (r *Registry) admit(ctx context.Context, proc *Process, workDir string, underway bool, capacity func() error) error {
+func (r *Registry) admit(ctx context.Context, proc *Process, workDir string, capacity func() error) error {
 	r.jobs.mu.Lock()
 	err := r.jobs.refusalLocked(proc, workDir, capacity)
 	r.jobs.mu.Unlock()
@@ -24,7 +24,7 @@ func (r *Registry) admit(ctx context.Context, proc *Process, workDir string, und
 	proc.run, err = r.Output.runs.Start(ctx, processruns.Start{
 		Handle: proc.Handle, SessionID: proc.SessionID, RootSessionID: proc.RootSessionID, ProjectID: proc.ProjectID,
 		Mode: string(proc.mode), Command: hostcmd.CommandLine(proc.Stages),
-		StartedAt: proc.startedAt, Running: underway, Backgrounded: !proc.silent,
+		StartedAt: proc.startedAt, Backgrounded: !proc.silent,
 	})
 	if err != nil {
 		return err
@@ -88,9 +88,10 @@ func startFailureReason(stopped TerminationReason, cause error) processruns.Reas
 		return processruns.ReasonTimedOut
 	case errors.Is(cause, context.Canceled):
 		return processruns.ReasonStartCanceled
-	case errors.Is(cause, ErrBackgroundCapReached), errors.Is(cause, ErrAwaitedCapReached),
-		errors.Is(cause, ErrDuplicateRunning), errors.Is(cause, ErrCommandInFlight):
+	case errors.Is(cause, ErrBackgroundCapReached), errors.Is(cause, ErrAwaitedCapReached):
 		return processruns.ReasonCapacity
+	case errors.Is(cause, ErrDuplicateRunning), errors.Is(cause, ErrCommandInFlight):
+		return processruns.ReasonAlreadyRunning
 	default:
 		return processruns.ReasonLaunchFailed
 	}

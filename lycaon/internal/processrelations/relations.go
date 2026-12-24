@@ -30,9 +30,9 @@ type Source struct {
 func Bind(readers *recordrelations.Readers, s Source) {
 	readers.ProcessDetails = recordrelations.CompleteReader(s.processDetails)
 	readers.Output = s.output
-	readers.Network = confinementReader(s, networkRows)
-	readers.Confinement = confinementReader(s, confinementRow)
-	readers.SandboxRefusals = confinementReader(s, refusalRows)
+	readers.Network = confinementReader(s, networkRows, func(task bgprocess.TaskConfinement) int { return task.NetworkOmitted })
+	readers.Confinement = confinementReader(s, confinementRow, func(bgprocess.TaskConfinement) int { return 0 })
+	readers.SandboxRefusals = confinementReader(s, refusalRows, func(task bgprocess.TaskConfinement) int { return task.Report.SandboxRefusalsOmitted })
 }
 
 func (s Source) processDetails(ctx context.Context, _ recordrelations.Request) ([]recordrelations.ProcessDetailsRow, error) {
@@ -70,17 +70,14 @@ func (s Source) output(ctx context.Context, req recordrelations.Request) ([]reco
 		// Only the host start that wrote an epoch held it.
 		return nil, []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnrecordedHistory, Subject: epoch, Count: 1}}, nil
 	}
-	after := req.Above["end_offset"]
-	if start, bounded := req.Above["offset"]; bounded {
-		after = max(after, start+1)
+	if _, continued := req.Above["seq"]; continued {
+		got = got.ByNumber()
 	}
 	var gaps []recordrelations.Incomplete
 	retained := make([]string, len(got.Tasks))
 	for i, task := range got.Tasks {
 		retained[i] = task.ID
-		if task.Head > after {
-			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory, Subject: task.ID, Count: task.Head - after})
-		}
+		gaps = append(gaps, outputGaps(req, task)...)
 	}
 	rows := make([]recordrelations.OutputRow, len(got.Rows))
 	for i, row := range got.Rows {
@@ -91,6 +88,31 @@ func (s Source) output(ctx context.Context, req recordrelations.Request) ([]reco
 	}
 	gone, err := s.notRetained(ctx, req, retained)
 	return rows, append(gaps, gone...), err
+}
+
+// outputGaps counts the bytes of a task that the read asked for and did not
+// get: those the host has dropped and those it holds back until they can be
+// screened.
+func outputGaps(req recordrelations.Request, task bgprocess.OutputTask) []recordrelations.Incomplete {
+	first, last := req.Above["end_offset"], task.End
+	if start, bounded := req.Above["offset"]; bounded {
+		first = max(first, start+1)
+	}
+	if start, one := req.Equal["offset"].(int64); one {
+		first, last = max(first, start), min(last, start+1)
+	}
+	dropped := task.Head
+	if number, bounded := req.Above["seq"]; bounded && number >= int64(task.Evicted) { //nolint:gosec // A count of chunks fits.
+		dropped = 0
+	}
+	var gaps []recordrelations.Incomplete
+	if gone := min(dropped, last) - first; gone > 0 {
+		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory, Subject: task.ID, Count: gone})
+	}
+	if held := last - max(task.Held, first); held > 0 {
+		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: task.ID, Count: held})
+	}
+	return gaps
 }
 
 // notRetained counts the session's ended commands whose job this host no longer
@@ -120,20 +142,26 @@ func (s Source) notRetained(ctx context.Context, req recordrelations.Request, re
 	return []recordrelations.Incomplete{gone}, err
 }
 
-func confinementReader[R any](s Source, project func(bgprocess.TaskConfinement) []R) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+// confinementReader reads one relation of the retained jobs. omitted counts
+// what the host saw of a job and had no room to keep.
+func confinementReader[R any](s Source, project func(bgprocess.TaskConfinement) []R, omitted func(bgprocess.TaskConfinement) int) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
 	return func(ctx context.Context, req recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
 		tasks, err := s.Jobs.Output.Confinements(ctx, s.SessionID, pinned(req, "task_id")...)
 		if err != nil {
 			return nil, nil, err
 		}
 		var rows []R
+		var gaps []recordrelations.Incomplete
 		retained := make([]string, len(tasks))
 		for i, task := range tasks {
 			retained[i] = task.TaskID
 			rows = append(rows, project(task)...)
+			if count := omitted(task); count > 0 {
+				gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory, Subject: task.TaskID, Count: int64(count)})
+			}
 		}
 		gone, err := s.notRetained(ctx, req, retained)
-		return rows, gone, err
+		return rows, append(gaps, gone...), err
 	}
 }
 
