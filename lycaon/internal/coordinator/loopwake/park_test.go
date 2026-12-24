@@ -32,6 +32,8 @@ type parkFixture struct {
 	loop      *LoopEngine
 	store     *awaitstore.Store
 	database  *db.Store
+	// workerJobID makes the session's parked calls a worker's.
+	workerJobID string
 	resumed   chan WaitDelivery
 	mu        sync.Mutex
 	published []WaitLease
@@ -83,7 +85,7 @@ func (f *parkFixture) park(t *testing.T, programID, result string) *parkedCall {
 	t.Helper()
 	call := &parkedCall{out: &tools.ToolInvocationOut{}, interrupted: make(chan struct{}, 1)}
 	tctx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: parkSession, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-" + programID, Agent: orchestration.ProfileCoordinator},
+		Identity: tools.InvocationIdentity{SessionID: parkSession, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-" + programID, WorkerJobID: f.workerJobID, Agent: orchestration.ProfileCoordinator},
 		Effects:  tools.InvocationEffects{Out: call.out},
 	}
 	parked, err := ProgramParking{Subscriptions: f.loop.Subscriptions}.ParkProgram(t.Context(), tctx, tools.ProgramPark{

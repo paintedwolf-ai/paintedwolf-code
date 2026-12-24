@@ -178,6 +178,9 @@ type parkedEvent struct {
 	ctx       context.Context
 	interrupt bool
 	deliver   bool
+	// resume interrupts the program and resolves its lease, so the parked
+	// worker resumes with the program's partial result.
+	resume bool
 }
 
 // Settle resolves the lease on the program's end and starts the resume.
@@ -253,6 +256,9 @@ func (p *parkedProgram) finish(event parkedEvent) bool {
 		if event.interrupt {
 			cr.CancelSession(p.sessionID)
 		}
+	}
+	if event.resume {
+		event.winner = programWinner(p.programID, awaitstore.OutcomeInterrupted, p.interrupt(event.ctx))
 	}
 	if !event.interrupt {
 		won := false
@@ -367,6 +373,30 @@ func (l *WaitSubscriptions) interruptParkedProgram(ctx context.Context, sessionI
 	return value.(*parkedProgram).acceptEvent(parkedEvent{
 		ctx: context.WithoutCancel(ctx), interrupt: true, deliver: deliver,
 	})
+}
+
+// WakeParkedWorker ends a parked worker's wait when its round holds an
+// instruction it has not been shown, and reports whether it did. The sender
+// asks once the instruction is stored and the queue once the job is parked, so
+// whichever comes last finds the other.
+func (l *WaitSubscriptions) WakeParkedWorker(ctx context.Context, jobID string) (bool, error) {
+	if l == nil {
+		return false, nil
+	}
+	store := l.durableWaitStore()
+	lease, unread, err := store.WorkerWaitWithUnreadInstruction(ctx, jobID)
+	if err != nil || !unread {
+		return false, err
+	}
+	if _, parksProgram := leaseProgram(lease); parksProgram {
+		value, live := l.parkedPrograms.Load(lease.SessionID)
+		if !live {
+			// Restart recovery resolves the lease of a program the host lost.
+			return false, nil
+		}
+		return value.(*parkedProgram).acceptEvent(parkedEvent{ctx: context.WithoutCancel(ctx), resume: true}), nil
+	}
+	return l.resolveLease(ctx, store, lease, awaitstore.Condition{Kind: "instruction", Outcome: "received"})
 }
 
 func (l *WaitSubscriptions) interruptUnownedLeases(ctx context.Context, sessionID, status, cause string) {

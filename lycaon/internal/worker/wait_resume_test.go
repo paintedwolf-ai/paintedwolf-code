@@ -174,3 +174,33 @@ func TestSQLQueueCanceledWaitCannotResume(t *testing.T) {
 		t.Fatalf("canceled worker = %+v", task)
 	}
 }
+
+type parkingExecutor struct{}
+
+func (parkingExecutor) Execute(context.Context, api.WorkerTask, WorkerRunContext) (api.WorkerResult, error) {
+	return api.WorkerResult{Status: string(api.WorkerStatusWaiting), Response: "parked"}, nil
+}
+
+// The poller reports a parked job only once its parked state is stored, so
+// what it finds unread was not found by the instruction's sender.
+func TestPollerReportsAJobOnceItIsParked(t *testing.T) {
+	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
+	poller := NewLocalWorkerPoller(queue, parkingExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	reported := map[string]api.WorkerStatus{}
+	poller.Parked = func(_ context.Context, jobID string) error {
+		if task, ok := queue.Get(jobID); ok {
+			reported[jobID] = task.Status
+		}
+		return nil
+	}
+	jobID, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		Prompt: "wait", Brief: "Wait", AgentType: "implementer", ParentSessionID: "parent",
+		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue", err)
+	poller.claimAvailable(t.Context())
+	poller.inflight.Wait()
+	if len(reported) != 1 || reported[jobID] != api.WorkerStatusWaiting {
+		t.Fatalf("reported %v, want %s waiting", reported, jobID)
+	}
+}
