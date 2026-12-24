@@ -554,7 +554,7 @@ class MeasuredTimingsTests(unittest.TestCase):
             self.assertEqual(start_row["start_offset"], 15.0)
             self.assertEqual(event_row["elapsed"], 12.0)
 
-    def test_vf01_and_timing_reader_agree_on_membership_and_accounting(self):
+    def test_shard_planner_and_timing_reader_agree_on_membership_and_accounting(self):
         all_packages = [f"pkg/{index:02d}" for index in range(12)]
         weights = {
             "pkg/00": 50.0, "pkg/01": 10.0, "pkg/02": 0.0, "pkg/03": 0,
