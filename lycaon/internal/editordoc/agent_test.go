@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -484,6 +485,31 @@ func TestRetainedRevisionHasNoOtherFileThanItsSaveWrote(t *testing.T) {
 			testutil.FailErr(t, "the revision before the save", err)
 			if string(file.Bytes) != f.disk(t, "a.txt") {
 				t.Fatalf("read as %q", file.Bytes)
+			}
+		})
+	}
+}
+
+// Unsaved text stays readable, with one line ending, whatever became of the
+// file that held its mixed ones.
+func TestUnsavedTextHasAFileWhenItsOwnIsGoneOrTooLarge(t *testing.T) {
+	for name, replace := range map[string]func(path string) error{
+		"gone":      os.Remove,
+		"too large": func(path string) error { return os.Truncate(path, projectsource.SourceWriteMaxBytes+1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAgentFixture(t, map[string]string{"a.txt": "one\r\ntwo\nthree\r\n"})
+			opened := f.open(t, "a.txt")
+			_, err := f.service.ReplaceSnapshot(t.Context(), opened.ID, f.project.ID, SnapshotReplacement{
+				DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: opened.Revision},
+				Content:         "one\nTWO\nthree\n", EOL: opened.EOL, MixedEOL: opened.MixedEOL})
+			testutil.FailErr(t, "type", err)
+			testutil.FailErr(t, "replace the file", replace(filepath.Join(f.root, "a.txt")))
+			testutil.FailErr(t, "observe the file", f.service.ObserveExternal(t.Context(), f.project, nil))
+			file, err := f.service.DraftFile(t.Context(), f.project.ID, opened.ID, 0)
+			testutil.FailErr(t, "read the text", err)
+			if !(file.Document.Absent || file.Document.Diverged) || string(file.Bytes) != textfile.SerializeEOL("one\nTWO\nthree\n", opened.EOL) {
+				t.Fatalf("read %q of %+v", file.Bytes, file.Document)
 			}
 		})
 	}

@@ -330,31 +330,3 @@ func TestAnEditFollowsTheSaveOfTheTextItRead(t *testing.T) {
 		t.Fatalf("a.txt holds %q", got)
 	}
 }
-
-// Unsaved text stays readable, with one line ending, whatever became of the
-// file that held its mixed ones.
-func TestUnsavedTextIsReadWhenItsFileIsGoneOrTooLarge(t *testing.T) {
-	for name, replace := range map[string]func(path string) error{
-		"gone": os.Remove,
-		"too large": func(path string) error {
-			return os.WriteFile(path, []byte(strings.Repeat("a", 5<<20)), 0o644)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newRevisionFixture(t, map[string]string{"a.txt": "one\r\ntwo\nthree\r\n"})
-			f.personReplaces(t, "a.txt", "two", "TWO")
-			testutil.FailErr(t, "replace the file", replace(filepath.Join(f.root, "a.txt")))
-			doc, open, err := f.adapter.OpenDocument(t.Context(), f.project.ID, f.project.SourceBranch, f.rootID, "a.txt")
-			testutil.FailErr(t, "open", err)
-			if !open || doc.Text != "one\nTWO\nthree\n" || !(doc.Absent || doc.Diverged) {
-				t.Fatalf("open=%v document=%+v", open, doc)
-			}
-			captured, err := f.revisions.CaptureBytes(t.Context(), f.tctx, "a.txt", 1<<20)
-			testutil.FailErr(t, "read", err)
-			defer captured.Close()
-			if string(captured.Bytes) != "one\r\nTWO\r\nthree\r\n" {
-				t.Fatalf("read %q", captured.Bytes)
-			}
-		})
-	}
-}
