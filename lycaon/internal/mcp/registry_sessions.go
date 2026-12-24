@@ -113,19 +113,20 @@ func (r *ConnectionPool) connect(ctx context.Context, scope CallScope, ref sessi
 		stop()
 		return nil, false, err
 	}
+	made := &pooledSession{sess: sess, stop: stop, connectionFingerprint: fingerprint}
 
 	r.mu.Lock()
 	closed, withdrawn = r.closed, attempt.withdrawn
 	if !closed && !withdrawn {
-		r.sessions[ref] = &pooledSession{sess: sess, stop: stop, connectionFingerprint: fingerprint}
+		r.sessions[ref] = made
 		delete(r.Credentials.authRequired, entry.ID)
 	}
 	r.mu.Unlock()
 	if !closed && !withdrawn {
 		return sess, false, nil
 	}
-	_ = sess.Close()
-	stop()
+	_ = made.sess.Close()
+	made.stop()
 	if closed {
 		return nil, false, errPoolClosed
 	}
