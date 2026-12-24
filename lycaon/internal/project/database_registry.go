@@ -176,8 +176,6 @@ func (r *SQLRegistry) RestoreDatabaseNamespace(id, session, name string) {
 }
 
 func (r *SQLRegistry) ReleaseDatabaseNamespace(ctx context.Context, session string) error {
-	for _, id := range r.databases.projects(session) {
-		defer r.folders.acquire(id).Unlock()
-	}
+	defer r.folders.acquireAll(r.databases.projects(session))()
 	return r.databases.release(ctx, r.db, session)
 }
