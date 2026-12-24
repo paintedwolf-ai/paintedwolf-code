@@ -9,6 +9,8 @@ import { closeFilesBuffer, openFilesBuffer } from "./project-files-buffer-lifecy
 
 const EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
+const hasCode = (error: unknown, code: string) => error instanceof LycaonApiError && error.code === code;
+
 /** A file in a checkout other than the one a draft was opened from. */
 export type CheckoutDestination = { rootId: string; path: string; worktreeId?: string };
 
@@ -42,11 +44,17 @@ export async function saveDraftToCheckout(args: {
   try {
     path = (await write(draft.baseSha256)).path;
   } catch (error) {
-    if (!(error instanceof LycaonApiError && error.code === API_ERROR_CODE.SOURCE_NOT_FOUND)) throw error;
-    await client.createProjectSourceEntry(projectId, {
-      operation_id: crypto.randomUUID(), path: destination.path, kind: "file", root_id: destination.rootId,
-    }, sessionId, destination.worktreeId);
-    path = (await write(EMPTY_SHA256)).path;
+    if (!hasCode(error, API_ERROR_CODE.SOURCE_NOT_FOUND)) throw error;
+    let base = EMPTY_SHA256;
+    try {
+      await client.createProjectSourceEntry(projectId, {
+        operation_id: crypto.randomUUID(), path: destination.path, kind: "file", root_id: destination.rootId,
+      }, sessionId, destination.worktreeId);
+    } catch (appeared) {
+      if (!hasCode(appeared, API_ERROR_CODE.SOURCE_ALREADY_EXISTS)) throw appeared;
+      base = draft.baseSha256;
+    }
+    path = (await write(base)).path;
   }
   const state = projectFilesState(projectId);
   const buffer = state.byKey[args.key];

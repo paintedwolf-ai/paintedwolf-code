@@ -28,6 +28,7 @@ class Checkout {
   readonly replaced: string[] = [];
   /** Runs before the next write is judged. */
   before: (() => void) | undefined;
+  beforeCreate: (() => void) | undefined;
   constructor(public file: { text: string; sha: string } | null) {}
   private writes = 0;
 
@@ -40,7 +41,8 @@ class Checkout {
     };
   });
   create = vi.fn(async () => {
-    if (this.file) throw new LycaonApiError("exists", 409, "source_path_exists");
+    this.beforeCreate?.();
+    if (this.file) throw new LycaonApiError("exists", 409, "source_already_exists");
     this.file = { text: "", sha: EMPTY };
     return { root_id: "r1", path: "a.txt", kind: "file" as const };
   });
@@ -151,6 +153,15 @@ describe("saving an unavailable checkout's draft into a live one", () => {
     await merge.applyMerge(mergeApplyPayload(merge.mergeModel()!, "merged\n"));
     expect(checkout.replaced).toEqual([]);
     expect(merge.mergeModel()).toMatchObject({ mine: "merged\n", theirs: "one\nthird\n", theirsSha256: "third" });
+  });
+
+  it("reviews a file that appears while one is created", async () => {
+    const checkout = new Checkout(null);
+    checkout.beforeCreate = () => { checkout.file = { text: "one\nother\n", sha: "other" }; };
+    const { merge, save } = await unavailableDraft(checkout);
+    expect(await save()).toBeNull();
+    expect(checkout.replaced).toEqual([]);
+    expect(merge.mergeModel()).toMatchObject({ mine: draft, theirs: "one\nother\n" });
   });
 
   it("keeps the draft's line endings", async () => {
