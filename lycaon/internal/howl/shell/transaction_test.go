@@ -2,7 +2,6 @@ package shell
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"testing"
@@ -23,57 +22,6 @@ func stopAt(h *testHost, n int, stop func()) (reached func() bool) {
 		}
 	}
 	return func() bool { h.step = nil; return steps >= n }
-}
-
-// aliveOnce is a context that ends right after it was first asked.
-type aliveOnce struct {
-	context.Context
-	asked bool
-}
-
-func (a *aliveOnce) Err() error {
-	if a.asked {
-		return context.Canceled
-	}
-	a.asked = true
-	return nil
-}
-
-func (*aliveOnce) Done() <-chan struct{} {
-	ended := make(chan struct{})
-	close(ended)
-	return ended
-}
-
-// Once begun, a statement that changes the connection takes effect and says so,
-// whatever becomes of its context.
-func TestTransitionRunsToItsEnd(t *testing.T) {
-	h := graphHost(t)
-	r, err := OpenReader(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{mainPath}})
-	testutil.FailErr(t, "open reader", err)
-	defer r.Close()
-	store := r.s.store
-	for _, step := range []struct {
-		sql            string
-		open, attached bool
-	}{
-		{"ATTACH DATABASE ':memory:' AS more", false, true},
-		{"BEGIN", true, true},
-		{"SAVEPOINT a", true, true},
-		{"RELEASE a", true, true},
-		{"COMMIT", false, true},
-		{"SAVEPOINT a", true, true},
-		{"ROLLBACK", false, true},
-		{"DETACH DATABASE more", false, false},
-	} {
-		testutil.FailErr(t, step.sql, store.transition(&aliveOnce{Context: t.Context()}, step.sql))
-		if open, attached := !store.autocommit(), holds(t, store, "more"); open != step.open || attached != step.attached {
-			t.Fatalf("after %q: transaction %t, attached %t", step.sql, open, attached)
-		}
-		if err := store.transition(&aliveOnce{Context: t.Context(), asked: true}, "BEGIN"); !errors.Is(err, context.Canceled) {
-			t.Fatalf("statement of an ended context: %v", err)
-		}
-	}
 }
 
 // holds asks SQLite itself whether a database is attached.

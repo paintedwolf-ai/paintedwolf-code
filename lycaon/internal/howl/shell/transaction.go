@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 )
 
 type transaction struct {
@@ -24,24 +25,12 @@ type mark struct {
 	deps     proof
 }
 
-// transition runs a statement that changes the connection: its transaction or
-// its attached databases. Once it has begun it runs to its end: the driver
-// answers that the context ended even if the statement took effect, and the
-// host must know which.
-func (s *workspaceStore) transition(ctx context.Context, sql string, args ...any) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	_, err := s.c.ExecContext(context.WithoutCancel(ctx), sql, args...)
-	return err
-}
-
 // rollback ends an open transaction, also when the context has ended.
 func (s *workspaceStore) rollback(ctx context.Context) error {
 	if s.autocommit() {
 		return nil
 	}
-	return s.transition(context.WithoutCancel(ctx), "ROLLBACK")
+	return sqlconn.Change(context.WithoutCancel(ctx), s.c, "ROLLBACK")
 }
 
 // transact runs work in the program's transaction, or in one of its own that
@@ -55,7 +44,7 @@ func (s *session) transact(ctx context.Context, work func(own bool) error) (err 
 		}
 	}()
 	if own {
-		if err := s.store.transition(ctx, "BEGIN"); err != nil {
+		if err := sqlconn.Change(ctx, s.store.c, "BEGIN"); err != nil {
 			return err
 		}
 	}
@@ -98,7 +87,7 @@ func (s *session) admitWrite(ctx context.Context, p *admit.Plan, deps proof, own
 		return err
 	}
 	if own {
-		if err := s.store.transition(ctx, "COMMIT"); err != nil {
+		if err := sqlconn.Change(ctx, s.store.c, "COMMIT"); err != nil {
 			return err
 		}
 	}
@@ -106,7 +95,7 @@ func (s *session) admitWrite(ctx context.Context, p *admit.Plan, deps proof, own
 		return err
 	}
 	if own {
-		if err := s.store.transition(ctx, "BEGIN IMMEDIATE"); err != nil {
+		if err := sqlconn.Change(ctx, s.store.c, "BEGIN IMMEDIATE"); err != nil {
 			return err
 		}
 	}
@@ -139,7 +128,7 @@ func (tx *transaction) mark(deps proof) {
 
 func (s *session) finish(ctx context.Context, sql string) error {
 	if !s.store.tx.dirty {
-		if err := s.store.transition(ctx, sql); err != nil {
+		if err := sqlconn.Change(ctx, s.store.c, sql); err != nil {
 			return err
 		}
 		s.store.tx = transaction{}
@@ -171,7 +160,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	}
 	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
 	err = s.store.publish(ctx, ids, func() error {
-		err := s.store.transition(ctx, sql)
+		err := sqlconn.Change(ctx, s.store.c, sql)
 		if err == nil {
 			s.store.generations["main"] = commit.Generation
 			s.result.Commits = append(s.result.Commits, commit)
@@ -220,7 +209,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 			return s.finish(ctx, p.SQL)
 		}
 	}
-	if err := s.store.transition(ctx, p.SQL); err != nil {
+	if err := sqlconn.Change(ctx, s.store.c, p.SQL); err != nil {
 		return err
 	}
 	switch p.Control {
