@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -32,6 +33,7 @@ import (
 type laneWorker struct {
 	*engineFixture
 	records  *workerrecords.Store
+	lanes    *worker.WorkerLanes
 	coord    workerrecords.Actor
 	workerID string
 }
@@ -40,19 +42,31 @@ func newLaneWorker(t *testing.T) *laneWorker {
 	t.Helper()
 	f := newEngineFixture(t)
 	f.bindWorkspace(mountedSelector())
-	testdbseed.InsertSession(t, f.database, "coord", testdbseed.DefaultProjectID)
+	return f.newLaneWorker()
+}
+
+func (f *engineFixture) newLaneWorker() *laneWorker {
+	f.t.Helper()
+	ctx := f.t.Context()
+	testdbseed.InsertSession(f.t, f.database, "coord", testdbseed.DefaultProjectID)
 	now := timelayout.Format(time.Now().UTC())
-	_, err := f.database.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+	_, err := f.database.ExecContext(ctx, `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
 		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
-	testutil.FailErr(t, "insert child session", err)
+	testutil.FailErr(f.t, "insert child session", err)
 	records := workerrecords.New(f.database)
-	f.useRecords(records)
+	lanes := f.useRecords(records)
+	f.engine.LaneRoots = records.OpenLaneRoots
+	session.SetRoundCheckpoints(func(jobID string) (string, bool) {
+		round, ok, err := records.RoundByJob(ctx, jobID)
+		return round.CheckpointID, err == nil && ok && round.SettledAt != ""
+	})
+	f.t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
-	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
+	w, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
 		Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child",
 	})
-	testutil.FailErr(t, "create worker", err)
-	return &laneWorker{engineFixture: f, records: records, coord: coord, workerID: w.WorkerID}
+	testutil.FailErr(f.t, "create worker", err)
+	return &laneWorker{engineFixture: f, records: records, lanes: lanes, coord: coord, workerID: w.WorkerID}
 }
 
 func (w *laneWorker) admitRound(jobID string) string {
@@ -95,10 +109,12 @@ func (w *laneWorker) loseRecords() (restore func()) {
 }
 
 // useRecords gives the running engine the lanes that records name.
-func (f *engineFixture) useRecords(records *workerrecords.Store) {
-	f.engine.Queue.Branches.SetWorkerLanes(&worker.WorkerLanes{
+func (f *engineFixture) useRecords(records *workerrecords.Store) *worker.WorkerLanes {
+	lanes := &worker.WorkerLanes{
 		Lanes: workerlane.New(f.engine.Workspace, records), Records: records, State: workerlane.NewM14State(f.engine.Queue),
-	})
+	}
+	f.engine.Queue.Branches.SetWorkerLanes(lanes)
+	return lanes
 }
 
 // Records that cannot be read do not say that a workspace belongs to no worker, so a stop then
@@ -538,6 +554,11 @@ func TestARoundsChangesSurviveAFailedReadOfItsJob(t *testing.T) {
 					// Nothing names an ended round's workspace unless its result is pending.
 					if _, err := os.Lstat(task.WorkspaceRoot); err == nil && got.MergeStatus != api.WorkerMergeStatusPending {
 						t.Fatalf("the changes are only in a workspace of a round with merge status %q", got.MergeStatus)
+					}
+					_, err = f.engine.ReconcileWorkerSandboxes(t.Context(), []string{f.project})
+					testutil.FailErr(t, "clean up when the project opens", err)
+					if kept := f.keptChange(task, "app.txt"); kept != edit {
+						t.Fatalf("kept %q after the clean-up", kept)
 					}
 				})
 			}

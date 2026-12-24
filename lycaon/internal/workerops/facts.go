@@ -324,7 +324,7 @@ func (r Reader) readJob(ctx context.Context, jobID string) (api.WorkerTask, bool
 	if r.Jobs == nil {
 		return api.WorkerTask{}, false, nil
 	}
-	job, ok, err := r.Jobs.ReadTask(ctx, jobID)
+	job, ok, err := jobstate.Ended(r.Jobs.ReadTask(ctx, jobID))
 	if err != nil || !ok || job == nil {
 		return api.WorkerTask{}, false, err
 	}

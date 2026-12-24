@@ -249,8 +249,8 @@ type BranchJob struct {
 	// Branch names the job's branch directory: the job's own, or the lane
 	// of the worker whose round it ran.
 	Branch string
-	// Sealed reports a completed overlay whose changes are on record, so its
-	// tree can be reclaimed and rebuilt.
+	// Sealed reports an ended round whose undecided changes are on record, so
+	// its tree can be reclaimed and rebuilt.
 	Sealed bool
 }
 
@@ -260,7 +260,7 @@ func branchHasPublishedCheckpoint(branchRoot string) bool {
 }
 
 func branchJobSealed(status api.WorkerStatus, mergeStatus api.WorkerMergeStatus, overlayPath, branchRoot string) bool {
-	if status != api.WorkerStatusComplete || (strings.TrimSpace(overlayPath) == "" && !branchHasPublishedCheckpoint(branchRoot)) {
+	if !status.IsTerminal() || (strings.TrimSpace(overlayPath) == "" && !branchHasPublishedCheckpoint(branchRoot)) {
 		return false
 	}
 	switch mergeStatus {

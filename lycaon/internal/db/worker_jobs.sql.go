@@ -315,10 +315,10 @@ SET status = 'failed', result_json = ?1, error = ?2, failure_json = ?3,
     completed_at = COALESCE(completed_at, ?4),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
     merge_status = CASE WHEN CAST(?5 AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
-    workspace_relpath = CASE WHEN CAST(?5 AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
+    workspace_relpath = CASE WHEN CAST(?5 AS TEXT) != '' OR CAST(?6 AS INTEGER) != 0 THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
-WHERE id = ?6 AND status = 'running'
-  AND claim_token = ?7 AND cancel_requested_at IS NULL
+WHERE id = ?7 AND status = 'running'
+  AND claim_token = ?8 AND cancel_requested_at IS NULL
 `
 
 type FailWorkerJobParams struct {
@@ -327,6 +327,7 @@ type FailWorkerJobParams struct {
 	FailureJson    sql.NullString `json:"failure_json"`
 	CompletedAt    sql.NullString `json:"completed_at"`
 	KeptCheckpoint string         `json:"kept_checkpoint"`
+	KeepWorkspace  int64          `json:"keep_workspace"`
 	ID             string         `json:"id"`
 	ClaimToken     sql.NullString `json:"claim_token"`
 }
@@ -339,6 +340,7 @@ func (q *Queries) FailWorkerJob(ctx context.Context, arg FailWorkerJobParams) (i
 		arg.FailureJson,
 		arg.CompletedAt,
 		arg.KeptCheckpoint,
+		arg.KeepWorkspace,
 		arg.ID,
 		arg.ClaimToken,
 	)
@@ -938,7 +940,7 @@ func (q *Queries) ListBlockedWorkerPrerequisites(ctx context.Context) ([]ListBlo
 const listExpiredWorkerJobIDs = `-- name: ListExpiredWorkerJobIDs :many
 SELECT id FROM worker_jobs
 WHERE status = 'running' AND lease_expires_at IS NOT NULL
-  AND lease_expires_at < ?1
+  AND (julianday(lease_expires_at) IS NULL OR lease_expires_at < ?1)
 ORDER BY created_at, id
 `
 

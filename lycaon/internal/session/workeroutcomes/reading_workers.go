@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -103,7 +104,10 @@ func buildRecordWorkerReading(
 		if latestJob != nil {
 			wr.job = latestJob
 			wr.JobStatus = latestJob.Status
-			wr.ScopeMode = latestJob.EffectiveScope().Mode
+			// An ended job whose scope cannot be read leaves the worker's own.
+			if latestJob.Scope != nil {
+				wr.ScopeMode = latestJob.EffectiveScope().Mode
+			}
 			wr.Isolated = latestJob.EffectiveScope().IsWrite() && strings.TrimSpace(latestJob.WorkspaceRoot) != ""
 			wr.OutcomeStatus = outcomeStatusFromJob(*latestJob)
 		}
@@ -356,7 +360,7 @@ func readJob(ctx context.Context, req ReadParentRequest, jobID string) (*api.Wor
 	if req.Ledger == nil || jobID == "" {
 		return nil, nil
 	}
-	job, found, err := req.Ledger.ReadTask(ctx, jobID)
+	job, found, err := jobstate.Ended(req.Ledger.ReadTask(ctx, jobID))
 	if err != nil || !found {
 		return nil, err
 	}

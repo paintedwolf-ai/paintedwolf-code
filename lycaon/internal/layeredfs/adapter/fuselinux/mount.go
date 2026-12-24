@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,32 +40,41 @@ func (a *Adapter) preflightProbeChecks(ctx context.Context, probeCfg adapter.Pro
 	if a.cfg.HostOS != "linux" {
 		res.ReasonCode = adapter.ReasonUnsupportedPlatform
 		res.Diagnostic = fmt.Sprintf("fuselinux requires linux host, got %s", a.cfg.HostOS)
-		return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic}
+		return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic, Cause: adapter.ErrRefused}
 	}
 	if strings.EqualFold(strings.TrimSpace(probeCfg.ConfinementContext), string(adapter.ReasonConfinementUnavailable)) {
 		res.ReasonCode = adapter.ReasonConfinementUnavailable
 		res.Diagnostic = "required mount confinement context is unavailable"
-		return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic}
+		return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic, Cause: adapter.ErrRefused}
 	}
 	if a.cfg.ConfinementCheckFn == nil {
 		res.ReasonCode = adapter.ReasonConfinementUnavailable
 		res.Diagnostic = "no confinement check is configured, so direct backing denial cannot be established"
-		return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic}
+		return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic, Cause: adapter.ErrRefused}
 	}
 	if cErr := a.cfg.ConfinementCheckFn(ctx, probeCfg); cErr != nil {
 		res.ReasonCode, res.Diagnostic = adapter.ReasonConfinementUnavailable, cErr.Error()
 		return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic, Cause: cErr}
 	}
 	res.BackingDenialVerified = true
-	if err := checkFUSEDeviceAvailable(a.cfg.FuseDevicePath); err != nil {
-		res.ReasonCode = adapter.ReasonFUSEDeviceUnavailable
-		res.Diagnostic = fmt.Sprintf("FUSE device unavailable at %s: %v", a.cfg.FuseDevicePath, err)
-		return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic, Cause: err}
+	if err := a.checkMountTools("probe"); err != nil {
+		res.ReasonCode, res.Diagnostic = err.ReasonCode, err.Diagnostic
+		return err
 	}
-	if info, err := os.Stat(a.cfg.FusermountBin); err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
-		res.ReasonCode = adapter.ReasonFUSEHelperUnavailable
-		res.Diagnostic = fmt.Sprintf("fusermount3 helper unavailable at %s: %v", a.cfg.FusermountBin, err)
-		return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic, Cause: err}
+	return nil
+}
+
+// checkMountTools checks the FUSE device and the mount helper. Only one that is missing or not
+// executable is refused.
+func (a *Adapter) checkMountTools(op string) *adapter.AdapterError {
+	if err := checkFUSEDeviceAvailable(a.cfg.FuseDevicePath); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			err = errors.Join(adapter.ErrRefused, err)
+		}
+		return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: op, ReasonCode: adapter.ReasonFUSEDeviceUnavailable, Diagnostic: "FUSE device unavailable at " + a.cfg.FuseDevicePath, Cause: err}
+	}
+	if err := adapter.CheckMountHelper(a.cfg.FusermountBin); err != nil {
+		return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: op, ReasonCode: adapter.ReasonFUSEHelperUnavailable, Diagnostic: "fusermount3: " + err.Error(), Cause: err}
 	}
 	return nil
 }
@@ -76,10 +86,10 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 		return nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "prepare", ReasonCode: adapter.ReasonContextCanceled, Diagnostic: err.Error(), Cause: err}
 	}
 	if a.cfg.HostOS != "linux" {
-		return nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "prepare", ReasonCode: adapter.ReasonUnsupportedPlatform, Diagnostic: a.cfg.HostOS}
+		return nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "prepare", ReasonCode: adapter.ReasonUnsupportedPlatform, Diagnostic: a.cfg.HostOS, Cause: adapter.ErrRefused}
 	}
 	if strings.TrimSpace(req.ViewID) == "" || strings.TrimSpace(req.BackingDir) == "" || strings.TrimSpace(req.RuntimeDir) == "" {
-		return nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "prepare", ReasonCode: adapter.ReasonFUSEMountDenied, Diagnostic: "ViewID, BackingDir, and RuntimeDir are required"}
+		return nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "prepare", ReasonCode: adapter.ReasonFUSEMountDenied, Diagnostic: "ViewID, BackingDir, and RuntimeDir are required", Cause: adapter.ErrRefused}
 	}
 	narrowed, err := adapter.ValidateWorkspaceSelection(req.Grants, req.Selection)
 	if err != nil {
@@ -214,11 +224,8 @@ func (a *Adapter) mountSingleRoot(
 	backingDir string,
 	core *layeredfs.Core,
 ) (*rootMount, error) {
-	if err := checkFUSEDeviceAvailable(a.cfg.FuseDevicePath); err != nil {
-		return nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "prepare", ReasonCode: adapter.ReasonFUSEDeviceUnavailable, Diagnostic: err.Error(), Cause: err}
-	}
-	if info, err := os.Stat(a.cfg.FusermountBin); err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
-		return nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "prepare", ReasonCode: adapter.ReasonFUSEHelperUnavailable, Diagnostic: fmt.Sprintf("fusermount3 unavailable at %s: %v", a.cfg.FusermountBin, err), Cause: err}
+	if err := a.checkMountTools("prepare"); err != nil {
+		return nil, err
 	}
 	if a.cfg.MountHookForTest != nil {
 		if hErr := a.cfg.MountHookForTest(viewID, grant.RootID, mountDir); hErr != nil {
@@ -280,6 +287,7 @@ func (a *Adapter) mountSingleRoot(
 			Op:         "prepare",
 			ReasonCode: adapter.ReasonFUSEMountDenied,
 			Diagnostic: fmt.Sprintf("fusermount3 did not change st_dev on %s (parent=%d mounted=%d err=%v)", canonMount, parentDev, mountedDev, dErr),
+			Cause:      dErr,
 		}
 	}
 
@@ -342,7 +350,7 @@ func normalizeRootGrants(grants []adapter.RootGrant) ([]layeredfs.RootSpec, stri
 	var primaryRoot string
 	for i, g := range grants {
 		if strings.TrimSpace(g.RootID) == "" || strings.TrimSpace(g.SourcePath) == "" {
-			return nil, "", nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "prepare", ReasonCode: adapter.ReasonFUSEMountDenied, Diagnostic: "grant RootID and SourcePath are required"}
+			return nil, "", nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "prepare", ReasonCode: adapter.ReasonFUSEMountDenied, Diagnostic: "grant RootID and SourcePath are required", Cause: adapter.ErrRefused}
 		}
 		absTrunk, err := filepath.Abs(g.SourcePath)
 		if err != nil {
