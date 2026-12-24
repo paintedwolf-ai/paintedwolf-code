@@ -234,8 +234,8 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 		t.Fatalf("rowid alias insert = %+v, want COMMAND_DATABASE_HOST_OWNED", dec)
 	}
 
-	// Coordination deny preserves an already-admitted worker's non-new-round
-	// writes (Decision 276) while barring new-round operations.
+	// A rule against coordination bars new rounds, not the writes of a worker
+	// that already runs.
 	deniedWorker := worker
 	deniedWorker.DeniedKinds = map[Kind]bool{CoordinationKind: true}
 	if dec := deniedWorker.AuthorizeWrite(rel, WriteAttempt{
