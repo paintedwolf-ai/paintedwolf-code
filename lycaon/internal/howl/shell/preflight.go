@@ -24,13 +24,12 @@ type askGroup struct {
 }
 
 func (d *askDemand) add(records *recordsql.Module, p *admit.Plan) {
-	for obj := range p.Reads {
+	for obj, meta := range p.Records {
 		reach := records.Reach(strings.ToLower(obj.DB))
 		if reach == nil {
 			continue
 		}
-		meta, ok := recordrelations.Lookup(obj.Name)
-		if !ok || !reach.NeedsApproval(meta.Kind) {
+		if !reach.NeedsApproval(meta.Kind) {
 			continue
 		}
 		g := d.groups[reach]
