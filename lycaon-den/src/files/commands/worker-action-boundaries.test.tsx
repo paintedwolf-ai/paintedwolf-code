@@ -65,7 +65,7 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
 
     const performSave = vi.fn(async () => false);
     const runFileRevert = vi.fn(async () => undefined);
-    const runEditorHunkReject = vi.fn(async () => undefined);
+    const runEditorHunkReject = vi.fn();
     const handoffSelectionToChat = vi.fn();
     const openMarkSecretDialog = vi.fn();
     const buildEditorActionContext = vi.fn(() => null);

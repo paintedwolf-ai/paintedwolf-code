@@ -139,11 +139,11 @@ describe("restoring lines in an open document", () => {
       setRestoringVersion: vi.fn(), setSaveError: vi.fn(), returnToCurrent: vi.fn(), reloadBuffer: vi.fn(),
       refreshScopeMarks: async () => undefined,
     });
-    const restore = async (line?: string) => {
+    const restore = (line?: string) => {
       const lines = view.state.doc.toString().split("\n");
       const hunk = computeDiffHunks(original, lines.join("\n")).find((h) => h.kind === "change" &&
         (line === undefined || lines.slice(h.afterStart, h.afterEnd).includes(line)));
-      await runEditorHunkReject(hunk);
+      runEditorHunkReject(hunk);
     };
     return { fixture, replica, client, view, write, restore };
   }
@@ -153,7 +153,7 @@ describe("restoring lines in an open document", () => {
     const typed = "third\nfourth\nfifth\ntyped, not saved\n";
     const from = content.indexOf("third\n");
     view.dispatch({ changes: { from, to: content.length, insert: typed }, userEvent: "input.type" });
-    await restore();
+    restore();
     const want = restored.replace("third\n", typed);
     expect(view.state.doc.toString()).toBe(want);
     await replica.flush();
@@ -166,7 +166,7 @@ describe("restoring lines in an open document", () => {
 
   it("restores the last line of a file without a final line end", async () => {
     const { view, write, restore } = await open("typed\nfirst\nLAST", false, "first\nlast");
-    await restore("LAST");
+    restore("LAST");
     expect(view.state.doc.toString()).toBe("typed\nfirst\nlast");
     expect(write).not.toHaveBeenCalled();
   });
@@ -177,7 +177,7 @@ describe("restoring lines in an open document", () => {
     cleanups.push(() => other.close());
     await other.initialize();
     other.replaceLocal("first\nSECOND\nthird\ntyped elsewhere\n");
-    await restore();
+    restore();
     await replica.flush();
     await other.flush();
     other.receive(fixture.snapshot());
@@ -189,7 +189,7 @@ describe("restoring lines in an open document", () => {
 
   it("changes nothing in a document that cannot be edited", async () => {
     const { view, write, restore } = await open("first\nSECOND\nthird\n", true);
-    await restore();
+    restore();
     expect(view.state.doc.toString()).toBe("first\nSECOND\nthird\n");
     expect(write).not.toHaveBeenCalled();
   });
