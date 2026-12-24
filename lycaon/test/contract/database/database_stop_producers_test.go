@@ -184,7 +184,7 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 	shell.ReviewDenied: {script: strings.ReplaceAll(`sqlite3 "$db/root.db" 'CREATE TABLE NAME(i); INSERT INTO NAME VALUES(1); DROP TABLE NAME'`, "NAME", `"`+strings.Repeat("n", 9000)+`"`)},
 	shell.Admission:    {script: `sqlite3 "$db/root.db" 'DELETE FROM calls'`},
 	// The source has a call that resolves to no definition.
-	shell.IncompleteSelection: {script: `sqlite3 "$db/root.db" "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id) SELECT s.snapshot_id,u.site_id,d.id,d.id FROM unresolved_calls u CROSS JOIN snapshot s CROSS JOIN definitions d"`},
+	shell.IncompleteSelection: {script: `sqlite3 "$db/root.db" "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id) SELECT s.snapshot_id,c.site_id,c.callee_id,c.callee_id FROM calls c CROSS JOIN snapshot s"`},
 	shell.Execution:           {script: `sqlite3 "$db/root.db" 'INSERT INTO kept VALUES(1)'`},
 	shell.BudgetExceeded:      {script: `sqlite3 "$db/root.db" 'SELECT length(zeroblob(2000000000))'`},
 	// The first statement reads one file. The files change before the second

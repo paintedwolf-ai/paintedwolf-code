@@ -51,7 +51,7 @@ x-paintedwolf-reasons:
       cause: This session's access did not allow the requested attachment, write or metadata read.
       fix: Report the failed step and any confirmed effects.
     incomplete_selection:
-      cause: The edit request comes from an incomplete reading of the project, from more than one database or reading, or names more than one definition to rename.
+      cause: The edit request comes from an incomplete reading of the project, from more than one database or reading, names more than one definition to rename, or names one call twice or more than 256 calls.
       fix: Select one change from one database in one statement. The diagnostics table lists what the reading left out.
     execution:
       cause: A statement failed while it ran.

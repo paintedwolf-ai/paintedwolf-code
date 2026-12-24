@@ -83,7 +83,7 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 		case "retarget_requests":
 			site := text["site_id"]
 			if sites[site] || len(sites) >= 256 {
-				return errors.New("duplicate or excessive retarget selection")
+				return fail(IncompleteSelection, "duplicate or excessive retarget selection")
 			}
 			sites[site] = true
 			intent.Retarget = append(intent.Retarget, relation.Retarget{SiteID: site, ExpectedCalleeID: text["expected_callee_id"], ReplacementID: text["replacement_id"]})
