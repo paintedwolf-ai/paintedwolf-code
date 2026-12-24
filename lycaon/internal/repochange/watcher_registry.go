@@ -244,14 +244,8 @@ func (r *watcherRegistry) ensure(ctx context.Context, projectDir string, require
 	if r == nil {
 		return nil
 	}
-	key, err := filepath.Abs(strings.TrimSpace(projectDir))
-	if err != nil || key == "" {
-		return nil
-	}
-	if info, err := os.Stat(key); err != nil || !info.IsDir() {
-		return nil
-	}
-	if sourcescope.ObservedOnDemand(key) {
+	key, ok := watchableRoot(projectDir)
+	if !ok {
 		return nil
 	}
 	r.mu.Lock()
@@ -297,13 +291,33 @@ func (r *watcherRegistry) ensure(ctx context.Context, projectDir string, require
 		}
 		r.attachments.clearReleased(key)
 	}
+	r.openWatchLocked(ctx, key)
+	return nil
+}
+
+// watchableRoot resolves projectDir to the folder a watch would observe.
+func watchableRoot(projectDir string) (string, bool) {
+	key, err := filepath.Abs(strings.TrimSpace(projectDir))
+	if err != nil || key == "" {
+		return "", false
+	}
+	info, err := os.Stat(key)
+	if err != nil || !info.IsDir() || sourcescope.ObservedOnDemand(key) {
+		return "", false
+	}
+	return key, true
+}
+
+// openWatchLocked starts the watch of key and releases r.mu. When
+// it cannot start, the next caller tries again.
+func (r *watcherRegistry) openWatchLocked(ctx context.Context, key string) {
 	w, err := newWorktreeWatcher(key, r.maxDirs, r.budget)
 	if err != nil {
 		r.mu.Unlock()
 		if !errors.Is(err, descriptors.ErrCapacity) && !errors.Is(err, syscall.ENOSPC) {
 			slog.WarnContext(ctx, "worktree watch could not start", "root_hash", observability.OpaqueRootHash(key), "error_class", watchErrorClass(err))
 		}
-		return nil
+		return
 	}
 	w.startup.begin()
 	w.refs.work = &r.work
@@ -331,7 +345,7 @@ func (r *watcherRegistry) ensure(ctx context.Context, projectDir string, require
 	if err != nil {
 		w.close()
 		r.mu.Unlock()
-		return nil
+		return
 	}
 	w.loopContext = loopCtx
 	r.byDir[key] = w
@@ -363,13 +377,12 @@ func (r *watcherRegistry) ensure(ctx context.Context, projectDir string, require
 		"root_hash", observability.OpaqueRootHash(key), "recursive", coverage.Recursive, "complete", coverage.Complete)
 	if initial == nil {
 		finish()
-		return nil
+		return
 	}
 	go func() {
 		defer finish()
 		w.loop(loopCtx, initial)
 	}()
-	return nil
 }
 
 // yieldToConcurrentWatchLocked releases r.mu and, when another caller opened
