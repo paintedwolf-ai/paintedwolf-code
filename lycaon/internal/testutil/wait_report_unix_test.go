@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestPendingWaitReportsRunWhileWaitsComeAndGo(t *testing.T) {
@@ -29,7 +30,7 @@ func TestPendingWaitReportsRunWhileWaitsComeAndGo(t *testing.T) {
 	reported := make(chan struct{})
 	go func() {
 		defer close(reported)
-		reportPendingWaits(signals, io.Discard)
+		reportTerminalWaits(signals, io.Discard)
 	}()
 
 	var waits sync.WaitGroup
@@ -78,5 +79,96 @@ func TestPendingWaitReportBeforeAnyWaitUsesInitStderr(t *testing.T) {
 	var initStderr bytes.Buffer
 	if got := pendingWaitsOutput(&initStderr); got != &initStderr {
 		t.Fatalf("output before any wait = %T, want the init stderr", got)
+	}
+}
+
+type blockingWriter struct {
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (w *blockingWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() { close(w.entered) })
+	<-w.release
+	return len(p), nil
+}
+
+func TestAdvisoryWriterBackpressureDoesNotBlockTerminalSignalHandler(t *testing.T) {
+	reg := newWaitRegistry()
+	now := time.Unix(5000, 0)
+	sampler := newWaitAdvisorySampler(reg, 5*time.Second, func() time.Time { return now })
+	done := reg.track("TestBlockedAdvisory", "session idle disposition", WaitPhaseSessionIdlePublication, false)
+	defer done()
+
+	advisoryOut := &blockingWriter{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	ticks := make(chan time.Time)
+	advisoryDone := make(chan struct{})
+	go func() {
+		defer close(advisoryDone)
+		for range ticks {
+			sampler.sample(advisoryOut)
+		}
+	}()
+
+	// First tick records firstSeen; second tick blocks inside the backpressured advisory writer.
+	ticks <- now
+	now = now.Add(5 * time.Second)
+	ticks <- now
+	<-advisoryOut.entered
+
+	// While advisory writing is blocked under backpressure, terminal SIGUSR1 reporting still runs.
+	var terminalOut bytes.Buffer
+	pendingWaits.Lock()
+	previous := pendingWaits.out
+	pendingWaits.out = &terminalOut
+	pendingWaits.Unlock()
+	t.Cleanup(func() {
+		pendingWaits.Lock()
+		pendingWaits.out = previous
+		pendingWaits.Unlock()
+	})
+
+	signals := make(chan os.Signal, 1)
+	terminalDone := make(chan struct{})
+	go func() {
+		defer close(terminalDone)
+		reportTerminalWaits(signals, io.Discard)
+	}()
+	signals <- os.Interrupt
+	close(signals)
+	<-terminalDone
+
+	if !strings.Contains(terminalOut.String(), "pending wait") {
+		t.Fatalf("terminal signal handler did not write output while advisory writer was blocked: %q", terminalOut.String())
+	}
+
+	close(advisoryOut.release)
+	close(ticks)
+	<-advisoryDone
+}
+
+func TestMissingOrInvalidCadenceDisablesOnlyAdvisorySampler(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		quiet  string
+		sample string
+	}{
+		{name: "missing_cadence", quiet: "600", sample: ""},
+		{name: "invalid_cadence", quiet: "600", sample: "not-a-number"},
+		{name: "zero_cadence", quiet: "600", sample: "0"},
+		{name: "negative_cadence", quiet: "600", sample: "-5"},
+		{name: "missing_quiet", quiet: "", sample: "30"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(healthQuietSecondsEnv, tc.quiet)
+			t.Setenv(healthSampleSecondsEnv, tc.sample)
+			if _, _, enabled := parseWaitAdvisoryConfig(); enabled {
+				t.Fatalf("advisory sampler should be disabled for quiet=%q sample=%q", tc.quiet, tc.sample)
+			}
+		})
 	}
 }

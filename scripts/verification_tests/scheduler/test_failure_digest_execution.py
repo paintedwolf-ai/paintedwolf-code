@@ -143,6 +143,30 @@ class DigestBounds(unittest.TestCase):
             record = digest.go_records(raw, ["p"])["p"]
         self.assertEqual(digest.go_diagnostics(record)[0], ["Waiting: TestHung: the job ends"])
 
+    def test_wait_advisory_lines_never_enter_failure_digest_or_blame_completed_wait(self):
+        advisory = json.dumps({"type": "wait_advisory", "id": 1, "test": "TestEarlyRecovered",
+                               "step": "session_idle_publication"})
+        events = [
+            {"Action": "output", "Package": "p/a", "Test": "TestEarlyRecovered",
+             "Output": f"wait advisory: {advisory}\n"},
+            {"Action": "pass", "Package": "p/a", "Test": "TestEarlyRecovered"},
+            {"Action": "output", "Package": "p/a", "Test": "TestLaterFail",
+             "Output": "    later_test.go:42: want ok got fail\n"},
+            {"Action": "fail", "Package": "p/a", "Test": "TestLaterFail"},
+            {"Action": "fail", "Package": "p/a"},
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            raw = Path(temp) / "go.json"
+            raw.write_text("\n".join(json.dumps(event) for event in events) + "\n")
+            record = digest.go_records(raw, ["p/a"])["p/a"]
+            log = Path(temp) / "stage.log"
+            log.write_text(f"wait advisory: {advisory}\ntest execution: stage-001: wait advisory: p/a TestEarlyRecovered: session_idle_publication (workers 1)\nreal error line\n")
+            shown = digest.log_lines(log)
+        lead, lines = digest.go_diagnostics(record)
+        self.assertEqual(lead, ["Tests: TestLaterFail"])
+        self.assertEqual(lines, ["    later_test.go:42: want ok got fail"])
+        self.assertEqual(shown, ["real error line"])
+
     def test_unreadable_events_fall_back_to_the_recorded_output(self):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "failure.txt"

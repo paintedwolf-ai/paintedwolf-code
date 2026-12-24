@@ -19,7 +19,8 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from verification_lifecycle import backstop, custody, go_scratch  # noqa: E402
+from verification_health import QUIET_SECONDS, SAMPLE_SECONDS  # noqa: E402
+from verification_lifecycle import backstop, custody, go_scratch, wait_advisory  # noqa: E402
 from ci_policy.resources import Monitor, budget, runtime_environment  # noqa: E402
 
 CONTROL_ENV = (go_scratch.POLICY, "PW_TEST_STAGE_EVENTS", "PW_TEST_RACE", "PW_TEST_SCRATCH_ROOT", "PW_TEST_MODULE_ROOT",
@@ -52,7 +53,8 @@ def bounded(arguments, environ, now):
     return [f"-test.timeout={timeout:.3f}s", *kept], now + timeout - backstop.REPORT_SECONDS
 
 
-def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit=None, report_at=None, *, cpu=None):
+def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit=None, report_at=None, *,
+            cpu=None, on_advisory=None):
     """Run the binary with combined output streamed through.
 
     Returns (wait status, output, forked, resource violation, leaked processes, memory observation).
@@ -94,6 +96,7 @@ def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit
         signal.signal(signum, forward)
     launch.sendall(b"x")
     captured, forked, status, open_output = bytearray(), False, None, True
+    scanner = wait_advisory.StreamScanner() if on_advisory is not None else None
 
     def drain_forks():
         nonlocal forked
@@ -110,6 +113,9 @@ def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit
         write_all(chunk)
         if len(captured) <= MAX_OUTPUT_BYTES:
             captured.extend(chunk)
+        if scanner is not None:
+            for record in scanner.feed(chunk):
+                on_advisory(record)
 
     while status is None:
         sources = [output_read] if open_output else []
@@ -150,6 +156,9 @@ def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit
     # What the binary wrote is already in the pipe; anything still holding it open is not waited for.
     while open_output and select.select([output_read], [], [], 0)[0]:
         read_output()
+    if scanner is not None:
+        for record in scanner.finish():
+            on_advisory(record)
     os.close(output_read)
     launch.close()
     memory = monitor.finalize() if monitor else None
@@ -263,6 +272,17 @@ def main():
     workers, arguments = binary_limits(environment, package, arguments)
     child_environment.update(GOMAXPROCS=str(workers), GO_TEST_PARALLEL=str(workers))
     child_environment = bounded_environment(child_environment, workers)
+    child_environment.setdefault(wait_advisory.QUIET_ENV, str(QUIET_SECONDS))
+    child_environment.setdefault(wait_advisory.SAMPLE_ENV, str(SAMPLE_SECONDS))
+    stage_id = environment.get("PW_TEST_STAGE_ID", "")
+    advisories_file = wait_advisory.advisory_path(events)
+
+    def publish_advisory(parsed):
+        record = wait_advisory.build_record(parsed, stage=stage_id, package=package, workers=workers)
+        try:
+            emit(advisories_file, record)
+        except OSError:
+            pass
     race = environment.get("PW_TEST_RACE") == "1"
     heap_limit = budget(package)
     limit = budget(package, race)
@@ -288,7 +308,7 @@ def main():
             emit(starts, record)
         status, output, forked, resource_limit, leaked, memory = execute(
             binary, arguments, {**runtime_environment(binary_env, heap_limit), OWNER_ENV: entry.partition("=")[2]},
-            owner, fork_observable(), settle, limit, report_at, cpu=cpu)
+            owner, fork_observable(), settle, limit, report_at, cpu=cpu, on_advisory=publish_advisory)
         filesystems = go_scratch.scratch_filesystems(binary_env["TMPDIR"]) if "TMPDIR" in binary_env else None
     elapsed = time.monotonic() - started
     code = os.waitstatus_to_exitcode(status)

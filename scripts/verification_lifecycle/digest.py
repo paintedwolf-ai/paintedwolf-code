@@ -35,10 +35,11 @@ JOB_TAIL_BYTES = 1 << 13
 
 LINKER_NOISE = b"ld: warning: ignoring duplicate libraries: '-lobjc'"
 PENDING_WAIT = "pending wait: "
+WAIT_ADVISORY = "wait advisory: "
 CONTROL = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f]")
 DIAGNOSTIC = re.compile(r"\b(?:FAIL(?:ED)?|ERROR|[Ee]rror|panic|[Ff]atal|[Ee]xception|Traceback|want|got|expected)\b"
                         r"|\S+\.\w+:\d+|[✗✘]")
-FRAMING = re.compile(r"\s*(?:=== (?:RUN|PAUSE|CONT|NAME)\b|\[?PASS\]?\b|ok\s|task: |test execution: |exit status \d+$)")
+FRAMING = re.compile(r"\s*(?:=== (?:RUN|PAUSE|CONT|NAME)\b|\[?PASS\]?\b|ok\s|task: |test execution: |wait advisory: |exit status \d+$)")
 
 
 class PreviewFilter:
@@ -178,6 +179,8 @@ def record_event(records, event):
         record["failed"].append(test)
     elif action == "output":
         output = str(event.get("Output", ""))
+        if output.startswith(WAIT_ADVISORY):
+            return
         # Printed by the test binary when the run's watchdog asks where it is waiting.
         if output.startswith(PENDING_WAIT):
             record["pending"].append(output[len(PENDING_WAIT):].strip())

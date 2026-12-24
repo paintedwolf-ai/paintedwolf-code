@@ -22,7 +22,7 @@ from verification_resources import (Reservation, allocated_resources, blocked_re
 from verification_health import identity
 from verification_lifecycle.grants import allocated, limited_git
 from verification_lifecycle.go_flags import go_flags
-from verification_lifecycle import go_scratch
+from verification_lifecycle import go_scratch, wait_advisory
 from verification_lifecycle.package_workers import PackageTail, allocate
 from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
@@ -65,7 +65,7 @@ def read_events(path):
             event = json.loads(line)
         except ValueError:
             continue
-        if isinstance(event, dict) and isinstance(event.get("package"), str):
+        if isinstance(event, dict) and event.get("type") != wait_advisory.RECORD_TYPE and isinstance(event.get("package"), str):
             outcomes[event["package"]] = event
     return outcomes
 
@@ -254,6 +254,7 @@ class StageEvents:
         self.fixed_packages = bool(packages)
         self.tail = PackageTail(packages)
         self.paths["starts"] = Path(events).with_suffix(".starts")
+        self.paths["advisories"] = wait_advisory.advisory_path(events)
         self.offsets = dict.fromkeys(self.paths, 0)
         self.partial = dict.fromkeys(self.paths, b"")
         self.known = {}
@@ -307,6 +308,10 @@ class StageEvents:
                 self.known[package] = detail
                 fresh.add(package)
         return {package: self.known[package] for package in fresh}
+
+    def wait_advisories(self):
+        return [event for event in self.lines("advisories")
+                if event.get("type") == wait_advisory.RECORD_TYPE and isinstance(event.get("package"), str)]
 
 
 class Executor:
@@ -684,6 +689,14 @@ class Executor:
         the stage continues only for requests still interested in it."""
         if "events" not in job:
             return
+        stage_id = job["result"]["stage_id"]
+        stage_progress = self.progress.get(stage_id)
+        for record in job["events"].wait_advisories():
+            print(wait_advisory.format_progress_line(record), flush=True)
+            if stage_progress is not None:
+                items = stage_progress.setdefault("wait_advisories", [])
+                if len(items) < wait_advisory.MAX_STAGE_ADVISORIES:
+                    items.append(record)
         fresh = job["events"].failures()
         remaining = job["events"].tail.bound()
         if remaining is not None:
