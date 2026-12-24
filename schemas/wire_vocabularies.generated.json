@@ -2630,7 +2630,6 @@
         "windows_path",
         "windows_name",
         "null_device",
-        "not_a_folder",
         "folder_changed",
         "read_only_file"
       ]

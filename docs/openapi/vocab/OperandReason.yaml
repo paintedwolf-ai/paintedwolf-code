@@ -22,7 +22,6 @@ values:
     comment: is a name Windows does not give to a file.
   - id: null_device
     comment: is the null device where a file or folder is needed.
-  - id: not_a_folder
   - id: folder_changed
     comment: is a folder that was replaced after the command started to use it.
   - id: read_only_file

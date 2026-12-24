@@ -18,7 +18,7 @@ fix: '{% if paintedwolf.parser_utf8_bom %}Remove the leading byte-order mark fro
 instead: ''
 x-paintedwolf-reasons:
   fact: paintedwolf.operand_reason
-  values: [arguments, empty_or_nul, not_utf8, line_break, windows_path, windows_name, null_device, not_a_folder, folder_changed, read_only_file] # codegen:OperandReason
+  values: [arguments, empty_or_nul, not_utf8, line_break, windows_path, windows_name, null_device, folder_changed, read_only_file] # codegen:OperandReason
   words:
     arguments:
       cause: The command does not take these arguments.
@@ -41,9 +41,6 @@ x-paintedwolf-reasons:
     null_device:
       cause: The null device is not a file or folder.
       fix: Use the path of a file or folder.
-    not_a_folder:
-      cause: The path names a file where a folder is needed.
-      fix: Use the path of a folder.
     folder_changed:
       cause: The folder was moved or replaced while the command used it.
       fix: Check what the folder holds now before you run the command again.

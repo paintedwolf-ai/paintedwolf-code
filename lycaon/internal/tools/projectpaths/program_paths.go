@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -400,6 +401,11 @@ func (p *ProgramPaths) HasReadScope(ctx context.Context) bool {
 	return p.boundary.ReadScopeRestricted(ctx, p.context.ProfileID())
 }
 
+// notDirectory is the answer the system gives when it opens a file as a folder.
+func notDirectory(path BoundPath) error {
+	return &os.PathError{Op: "open", Path: path.Resolved.DisplayPath, Err: syscall.ENOTDIR}
+}
+
 func directoryInfo(path BoundPath) (os.FileInfo, error) {
 	file, err := path.Open()
 	if err != nil {
@@ -411,7 +417,7 @@ func directoryInfo(path BoundPath) (os.FileInfo, error) {
 		return nil, err
 	}
 	if !info.IsDir() {
-		return nil, invalidOperand(path.Resolved.DisplayPath, OperandNotAFolder)
+		return nil, notDirectory(path)
 	}
 	return info, nil
 }

@@ -38,16 +38,6 @@ var operandReasonPaths = map[projectpaths.OperandReason]func(*testing.T) error{
 	projectpaths.OperandWindowsName: func(*testing.T) error {
 		return projectpaths.ValidateOperand(`folder\CON`, fspath.WindowsOperandNames())
 	},
-	projectpaths.OperandNotAFolder: func(t *testing.T) error {
-		tc := operandContext(t)
-		folder := filepath.Join(tc.Source.Roots[0].Path, "folder")
-		testutil.FailErr(t, "create the first folder", os.Mkdir(folder, 0700))
-		paths, err := projectpaths.NewProgramPaths(t.Context(), nil, tc, "folder")
-		testutil.FailErr(t, "bind the first folder", err)
-		testutil.FailErr(t, "remove it", os.Remove(folder))
-		testutil.FailErr(t, "put a file in its place", os.WriteFile(folder, nil, 0600))
-		return paths.Chdir(t.Context(), "", false)
-	},
 	projectpaths.OperandFolderChanged: func(t *testing.T) error {
 		tc := operandContext(t)
 		root := tc.Source.Roots[0].Path
