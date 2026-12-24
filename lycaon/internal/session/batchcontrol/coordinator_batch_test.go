@@ -58,7 +58,9 @@ func (completedProgress) Snapshot(context.Context, string) (progress.Snapshot, e
 
 // A batch whose phase cannot be read stays where it is until it can.
 func TestReconcileLeavesAnUnreadBatchAlone(t *testing.T) {
-	f := &reconcileFixture{t: t, state: surface.ImplementSessionState{WorkflowUnread: errors.New("run cannot be read")}}
+	f := &reconcileFixture{t: t, state: surface.ImplementSessionState{
+		PendingOverlayIDs: []string{"overlay"}, WorkflowUnread: errors.New("run cannot be read"),
+	}}
 	s := New(f, f, f, f, f)
 	s.SetWorkflow(f)
 	s.SetProgress(completedProgress{})
