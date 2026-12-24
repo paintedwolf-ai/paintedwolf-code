@@ -244,7 +244,7 @@ func askPolicyRuleFor(rules []ApprovalRule, action hitl.ProposedAction, actionLe
 // generalRuleSubject is what a matched general rule matched: the program
 // entry when a tool rule reached a stage only through it.
 func generalRuleSubject(rule ApprovalRule, action hitl.ProposedAction) string {
-	if rule.Category == ApprovalCategoryTool && !matchToolPattern(rule.Pattern, action.Invocation.Tool) && action.Invocation.EntryTool != "" {
+	if rule.Category == ApprovalCategoryTool && !matchToolPattern(rule.Pattern, action.Invocation.Tool, action.Invocation.Args) && action.Invocation.EntryTool != "" {
 		return action.Invocation.EntryTool
 	}
 	return action.Invocation.Tool

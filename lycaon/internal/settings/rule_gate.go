@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -344,7 +345,7 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 	switch r.Category {
 	case ApprovalCategoryTool:
 		entry := action.Invocation.EntryTool
-		return matchToolPattern(r.Pattern, action.Invocation.Tool) || entry != "" && matchToolPattern(r.Pattern, entry)
+		return matchToolPattern(r.Pattern, action.Invocation.Tool, action.Invocation.Args) || entry != "" && matchToolPattern(r.Pattern, entry, action.Invocation.Args)
 	case ApprovalCategoryMCP:
 		if !ingestion.IsMCPToolName(strings.TrimSpace(action.Invocation.Tool)) {
 			return false
@@ -391,7 +392,7 @@ func filesInRoots(action hitl.ProposedAction) []string {
 	return inside
 }
 
-func matchToolPattern(pattern, tool string) bool {
+func matchToolPattern(pattern, tool string, args map[string]any) bool {
 	pattern = strings.TrimSpace(pattern)
 	tool = strings.TrimSpace(tool)
 	if pattern == "" || tool == "" {
@@ -403,19 +404,17 @@ func matchToolPattern(pattern, tool string) bool {
 	if matchGlob(pattern, tool) {
 		return true
 	}
-	return matchToolClass(pattern, tool)
+	return pattern == ToolClassWrite && toolWritesFiles(tool, args)
 }
 
-// ToolClassWrite is the approval-rule pattern naming every tool that writes a
-// declared path. Membership is the catalog's mutates_path axis.
+// ToolClassWrite is the approval-rule pattern naming every call that writes files.
 const ToolClassWrite = "write"
 
-// matchToolClass resolves catalog-defined tool classes.
-func matchToolClass(pattern, tool string) bool {
-	if pattern == ToolClassWrite {
-		return IsPathMutatingTool(tool)
-	}
-	return false
+// toolWritesFiles reads the call's contract. A tool the catalog lists for a path
+// it writes counts too, unless its contract ties the write to an argument.
+func toolWritesFiles(tool string, args map[string]any) bool {
+	contract, _ := toolcontract.Lookup(tool)
+	return contract.WritesFiles(args) || contract.FileChangeWhenArg == "" && IsPathMutatingTool(tool)
 }
 
 // matchGlob supports recursive path patterns.
