@@ -151,7 +151,7 @@ func (i *identifier) lookup(ctx context.Context, rel string) (string, bool) {
 func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, ref fileRef, verify Verify) (Entry, error) {
 	info, err := ref.stat()
 	if err != nil {
-		if os.IsNotExist(err) {
+		if Gone(err) {
 			return Entry{}, errVanished
 		}
 		return Entry{}, treeError(ref.Abs, err)
@@ -191,7 +191,7 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 			base.reads++
 			info, err = os.Lstat(ref.Abs)
 			if err != nil {
-				if os.IsNotExist(err) {
+				if Gone(err) {
 					return Entry{}, errVanished
 				}
 				return Entry{}, treeError(ref.Abs, err)
@@ -206,7 +206,7 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 				}, nil
 			}
 			continue
-		case os.IsNotExist(err):
+		case Gone(err):
 			return Entry{}, errVanished
 		case err != nil:
 			return Entry{}, treeError(ref.Abs, err)

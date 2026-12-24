@@ -426,32 +426,30 @@ func (s *Commands) compareOutside(ctx context.Context, w *openCommandWindow, fol
 	if err != nil {
 		return gap(err, api.SourceWindowGapIoError)
 	}
-	comparison := outsideComparison{
-		start: folder.start, end: end,
-		beforeGaps: boundaryPaths(folder.start.Boundaries), afterGaps: boundaryPaths(end.Boundaries),
-	}
-	changedAbs, err := s.inventory.recordOutsideChanges(ctx, w, w.outside.rootID, liveSpec, comparison)
+	boundaries := mergeBoundaries(folder.start.Boundaries, end.Boundaries)
+	changedAbs, err := s.inventory.recordOutsideChanges(ctx, w, w.outside.rootID, liveSpec, folder.start, end)
 	if err != nil {
 		return gap(err, api.SourceWindowGapSettlementFailed)
 	}
-	invalidateLinkedChanges(resolver, folder.spec.Path, changedAbs, comparison.boundaries())
-	return observedCoverage(w.outside.rootID, folder.rel, folder.spec.Path, comparison.boundaries())
+	invalidateLinkedChanges(resolver, folder.spec.Path, changedAbs, boundaries)
+	return observedCoverage(w.outside.rootID, folder.rel, folder.spec.Path, boundaries)
 }
 
 // Tracked files reconcile from their ledger head. New identities record both snapshot states.
-func (s *Inventory) recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, comparison outsideComparison) ([]string, error) {
+func (s *Inventory) recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, start, end sourcesnapshot.Snapshot) ([]string, error) {
 	cause := observationCause{batchID: newID(), window: w}
 	now := time.Now().UTC()
 	policy := sourcescope.NewOutsideRecordingPolicy(sourcescope.OutsideRecordingInputs{SessionScratch: w.sessionScratch})
 	var admitted []RecordInput
 	var changedAbs []string
-	err := s.snapshots.Diff(ctx, comparison.start.ID, comparison.end.ID, func(change sourcesnapshot.Change) error {
+	comparison := sourcesnapshot.Compare(start, end)
+	err := s.snapshots.Diff(ctx, start.ID, end.ID, func(change sourcesnapshot.Change) error {
 		absPath := filepath.Join(change.RootPath(), filepath.FromSlash(change.Path()))
 		if isOmittedPath(absPath, spec.Omit) || !policy.Decide(absPath).Allowed {
 			return nil
 		}
 		changedAbs = append(changedAbs, absPath)
-		if !comparison.observed(change) {
+		if !comparison.Observed(change) {
 			return nil
 		}
 		rel, ok := projectroot.OutsideRel(absPath)

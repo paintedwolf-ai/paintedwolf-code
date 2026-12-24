@@ -19,7 +19,7 @@ const (
 	// SourceWindowBoundaryWalkBudget The walk reached its entry budget before this
 	// folder.
 	SourceWindowBoundaryWalkBudget SourceWindowBoundaryReason = "walk_budget"
-	// SourceWindowBoundaryUnreadable The folder could not be read.
+	// SourceWindowBoundaryUnreadable The folder or file could not be read.
 	SourceWindowBoundaryUnreadable SourceWindowBoundaryReason = "unreadable"
 )
 

@@ -298,44 +298,50 @@ func (s *Store) applyDelta(ctx context.Context, req Request, c *rootCandidate, p
 		if rel == "." {
 			return s.resurvey(ctx, req, c, SurveyPhaseResurvey, SurveyOverflow)
 		}
-		abs := absPath(c.root.Path, rel)
-		info, err := os.Lstat(abs)
-		switch {
-		case err != nil && os.IsNotExist(err):
-			if err := c.drop(ctx, s, rel); err != nil {
-				return err
-			}
-		case err != nil:
-			return treeError(abs, err)
-		case info.IsDir():
-			if err := c.drop(ctx, s, rel); err != nil {
-				return err
-			}
-			if !c.scope.AdmitPath(rel, true) {
-				continue
-			}
-			boundaries, err := admittedUnder(ctx, c.root, c.scope, rel, func(ref fileRef) error {
-				return s.captureInto(ctx, req, c, ref)
-			})
-			if err != nil {
-				return err
-			}
-			for _, b := range boundaries {
-				c.boundaries[b.Path] = b
-			}
-		default:
-			if err := c.drop(ctx, s, rel); err != nil {
-				return err
-			}
-			if !info.Mode().IsRegular() || !c.scope.AdmitPath(rel, false) {
-				continue
-			}
-			if err := s.captureInto(ctx, req, c, fileRef{Path: rel, Abs: abs}); err != nil {
-				return err
-			}
+		if err := s.applyPath(ctx, req, c, rel); err != nil {
+			return err
 		}
 	}
 	return errors.Join(c.flushStaging(ctx, s), c.baseline.flush(ctx, s))
+}
+
+// applyPath replaces what the candidate holds at rel with what is there now.
+func (s *Store) applyPath(ctx context.Context, req Request, c *rootCandidate, rel string) error {
+	abs := absPath(c.root.Path, rel)
+	info, statErr := os.Lstat(abs)
+	if err := c.drop(ctx, s, rel); err != nil {
+		return err
+	}
+	switch {
+	case Gone(statErr):
+		return nil
+	case statErr != nil:
+		c.boundaries[rel] = (&TreeError{Path: abs, Cause: statErr}).Boundary(c.root.Path, rel)
+		return nil
+	case !c.scope.AdmitPath(rel, info.IsDir()):
+		return nil
+	case info.Mode().IsRegular():
+		return s.captureInto(ctx, req, c, fileRef{Path: rel, Abs: abs})
+	case !info.IsDir():
+		return nil
+	}
+	boundaries, err := admittedUnder(ctx, c.root, c.scope, rel, func(ref fileRef) error {
+		return s.captureInto(ctx, req, c, ref)
+	})
+	var unread *TreeError
+	switch {
+	case errors.As(err, &unread) && unread.Path == abs:
+		// The folder was locked, or went away after it was found.
+		if !Gone(unread.Cause) {
+			c.boundaries[rel] = unread.Boundary(c.root.Path, rel)
+		}
+	case err != nil:
+		return err
+	}
+	for _, b := range boundaries {
+		c.boundaries[b.Path] = b
+	}
+	return nil
 }
 
 func (s *Store) captureInto(ctx context.Context, req Request, c *rootCandidate, ref fileRef) error {
@@ -349,7 +355,12 @@ func (s *Store) captureInto(ctx context.Context, req Request, c *rootCandidate, 
 	}
 	entry, err := s.identify(ctx, c.baseline, c.ids, ref, req.Verify)
 	release()
+	var unread *TreeError
 	switch {
+	case errors.As(err, &unread):
+		// One file nobody may read must not cost the observation of all others.
+		c.boundaries[ref.Path] = unread.Boundary(c.root.Path, ref.Path)
+		return nil
 	case errors.Is(err, errVanished), errors.Is(err, errSkipped):
 		return nil
 	case errors.Is(err, errUnstable):
