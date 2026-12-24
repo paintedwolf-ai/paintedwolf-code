@@ -30,6 +30,7 @@ const (
 	countsPlan     = `SELECT count(*) FROM session_progress_items WHERE session_id = ?1 AND state = 'pending'`
 	countsFindings = `SELECT count(*) FROM findings WHERE session_id = ?1`
 	countsWorkers  = `SELECT count(*) FROM workers WHERE session_id = ?1`
+	countsStops    = `SELECT count(*) FROM workers WHERE session_id = ?1 AND stop_requested_at IS NOT NULL`
 	countsAccounts = `SELECT count(*) FROM worker_result_dispositions d JOIN worker_results r ON r.id = d.result_id JOIN worker_jobs j ON j.id = r.worker_job_id WHERE j.parent_session_id = ?1 AND d.accounted_at IS NOT NULL`
 )
 
@@ -37,7 +38,7 @@ const (
 var recordRows = map[string]recordRow{
 	"workers.insert": {changes: countsWorkers, sql: strings.TrimSuffix(strings.TrimPrefix(
 		insertsWorkers("path-explorer", readScope, "one"), `sqlite3 "$db/records.db" "BEGIN; `), `; COMMIT"`)},
-	"workers.stop":                   {sql: "UPDATE workers SET stop = 'requested' WHERE name = 'helper'"},
+	"workers.stop":                   {sql: "UPDATE workers SET stop = 'requested' WHERE name = 'helper'", changes: countsStops},
 	"workers.results_ahead":          {sql: "UPDATE workers SET results_ahead = 2 WHERE name = 'helper'"},
 	"shared_findings.insert":         {sql: "INSERT INTO shared_findings(summary, ref) VALUES ('The notes have two lines.', 'notes.txt')", changes: countsFindings},
 	"plan.insert":                    {sql: "INSERT INTO plan(label) VALUES ('check the notes')", changes: countsPlan},
