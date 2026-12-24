@@ -97,6 +97,7 @@ func TestOperationsDifferOnlyInTheirActor(t *testing.T) {
 		}
 		for i, sample := range actorSamples[kind] {
 			t.Run(fmt.Sprintf("%s/%d", kind, i), func(t *testing.T) {
+				t.Parallel()
 				sample.request.Kind = kind
 				person := operateAs(t, sample, sourceledger.Contributor{Origin: api.SourceChangeOriginUser})
 				sample.request.Review = allow
