@@ -2,7 +2,6 @@
 package workerseed
 
 import (
-	"context"
 	"testing"
 
 	"github.com/google/uuid"
@@ -14,13 +13,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Queue sends a job and binds the chat that runs it.
-type Queue interface {
-	Enqueue(ctx context.Context, task api.WorkerTask) (string, error)
-	ReleaseAdmitted(ctx context.Context, jobID string) error
-	SetChildSessionID(ctx context.Context, jobID, childSessionID string) error
-}
-
 // Sent names a worker and the job of the round it was sent.
 type Sent struct {
 	WorkerID string
@@ -29,7 +21,7 @@ type Sent struct {
 
 // Send records a worker for task and sends its first round. The task names an
 // existing parent chat.
-func Send(t testing.TB, database db.Handle, queue Queue, task api.WorkerTask) Sent {
+func Send(t testing.TB, database db.Handle, queue *worker.SQLQueue, task api.WorkerTask) Sent {
 	t.Helper()
 	if task.ID == "" {
 		task.ID = uuid.NewString()
@@ -43,7 +35,7 @@ func Send(t testing.TB, database db.Handle, queue Queue, task api.WorkerTask) Se
 }
 
 // SendNext sends a recorded worker its next round.
-func SendNext(t testing.TB, database db.Handle, queue Queue, workerID string, task api.WorkerTask) Sent {
+func SendNext(t testing.TB, database db.Handle, queue *worker.SQLQueue, workerID string, task api.WorkerTask) Sent {
 	t.Helper()
 	if task.ID == "" {
 		task.ID = uuid.NewString()
@@ -66,7 +58,7 @@ func SendNext(t testing.TB, database db.Handle, queue Queue, workerID string, ta
 
 // OpenChat creates the chat that runs a sent job and binds it, as the executor
 // does.
-func OpenChat(t testing.TB, database db.Handle, queue Queue, jobID string) *api.Session {
+func OpenChat(t testing.TB, database db.Handle, queue *worker.SQLQueue, jobID string) *api.Session {
 	t.Helper()
 	task, found := worker.NewSQLServices(database, 1).Tasks.Get(jobID)
 	if !found {
