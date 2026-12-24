@@ -70,7 +70,7 @@ func (p ApprovalPlan) Validate() error {
 			return fmt.Errorf("agent policy changes cannot be quieted")
 		}
 		id := strings.TrimSpace(option.ID)
-		if id == "" || strings.TrimSpace(option.Title) == "" || strings.TrimSpace(option.Coverage) == "" || strings.TrimSpace(option.ExpiresWhen) == "" || strings.TrimSpace(option.ReaskWhen) == "" || len(option.Authority) == 0 {
+		if id == "" || strings.TrimSpace(option.Title) == "" || strings.TrimSpace(option.Coverage) == "" || strings.TrimSpace(option.ExpiresWhen) == "" || strings.TrimSpace(option.ReaskWhen) == "" || (!option.Disabled && len(option.Authority) == 0) {
 			return fmt.Errorf("approval option %q is incomplete", id)
 		}
 		if !validApprovalRung(option.Rung) {

@@ -49,26 +49,29 @@ func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decis
 	}
 	offers := make([]hitl.ApprovalGrantOffer, 0, len(plan.Options))
 	for _, opt := range plan.Options {
-		if opt.Kind != hitl.ApprovalOptionLease || len(opt.Authority) == 0 || opt.Authority[0].Grant == nil {
+		if opt.Kind != hitl.ApprovalOptionLease {
 			continue
 		}
-		grant := *opt.Authority[0].Grant
 		offer := hitl.ApprovalGrantOffer{
-			ID:          grant.ID,
+			ID:          opt.ID,
 			Rung:        opt.Rung,
 			Scope:       opt.Scope,
 			Title:       opt.Title,
 			Coverage:    opt.Coverage,
 			ExpiresWhen: opt.ExpiresWhen,
 			ReaskWhen:   opt.ReaskWhen,
-			TTLSeconds:  grant.TTLSeconds,
 			Subject:     gate.ReusePredicate,
-			Grant:       grant,
-			Authority:   opt.Authority,
 			Group:       opt.Group,
-			Disabled:    opt.Disabled,
-			Note:        opt.Note,
 		}
+		if opt.Disabled {
+			offers = append(offers, hitl.DisabledOffer(offer, opt.Note))
+			continue
+		}
+		if len(opt.Authority) == 0 || opt.Authority[0].Grant == nil {
+			continue
+		}
+		offer.Grant = *opt.Authority[0].Grant
+		offer.ID, offer.TTLSeconds, offer.Authority = offer.Grant.ID, offer.Grant.TTLSeconds, opt.Authority
 		offers = append(offers, offer)
 	}
 	return offers

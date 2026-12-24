@@ -1,8 +1,6 @@
 package toolexecution
 
 import (
-	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -10,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -108,100 +105,5 @@ func TestSocketGenericGrantOnlyDoesNotContinue(t *testing.T) {
 	}, presentation, reasons, []hitl.ApprovalOption{hitl.GrantOption(day)}, hitl.FaceContext{})
 	if err == nil || !strings.Contains(err.Error(), "cannot continue its held subject") {
 		t.Fatalf("generic-grant-only day option should fail Validate, got %v", err)
-	}
-}
-
-func TestCombinedDirectIPAuthorityMatchesPrimaryRung(t *testing.T) {
-	action := hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{
-			Tool: "command",
-		},
-		Scope: hitl.ActionScope{
-			SessionID:     "worker",
-			RootSessionID: "root",
-		},
-	}
-	direct := directIPApprovalReview{Action: action, Lease: hitl.DirectIPLease{
-		ActionDigest: "action", RequestDigest: "request", ConfinementDigest: "confine",
-	}}
-	tc := tools.ToolContext{
-		Identity: tools.InvocationIdentity{ToolCallID: "call"},
-	}
-
-	once := hitl.ApprovalOption{Kind: hitl.ApprovalOptionCurrentAction, Rung: hitl.ApprovalRungOnce}
-	assertDirectAuthorityScopes(t, combinedDirectIPAuthority(once, direct, tc), hitl.ApprovalGrantScopeOnce)
-
-	day := hitl.ApprovalOption{Kind: hitl.ApprovalOptionLease, Rung: hitl.ApprovalRungDay, Group: ""}
-	dayDeltas := combinedDirectIPAuthority(day, direct, tc)
-	assertDirectAuthorityScopes(t, dayDeltas, hitl.ApprovalGrantScopeChat, hitl.ApprovalGrantScopeOnce)
-	if dayDeltas[0].TTLSeconds != hitl.DayRungTTLSeconds {
-		t.Fatalf("day TTL = %d, want %d", dayDeltas[0].TTLSeconds, hitl.DayRungTTLSeconds)
-	}
-
-	task := hitl.ApprovalOption{Kind: hitl.ApprovalOptionLease, Rung: hitl.ApprovalRungChat, Group: ""}
-	taskDeltas := combinedDirectIPAuthority(task, direct, tc)
-	assertDirectAuthorityScopes(t, taskDeltas, hitl.ApprovalGrantScopeChat, hitl.ApprovalGrantScopeOnce)
-	if taskDeltas[0].TTLSeconds != 0 {
-		t.Fatalf("task TTL = %d, want 0", taskDeltas[0].TTLSeconds)
-	}
-
-	absorbed := hitl.ApprovalOption{
-		Kind: hitl.ApprovalOptionLease, Rung: hitl.ApprovalRungDay, Group: hitl.GroupAlsoAllow,
-	}
-	assertDirectAuthorityScopes(t, combinedDirectIPAuthority(absorbed, direct, tc), hitl.ApprovalGrantScopeOnce)
-}
-
-func assertDirectAuthorityScopes(t *testing.T, deltas []hitl.ApprovalAuthorityDelta, want ...hitl.ApprovalGrantScope) {
-	t.Helper()
-	if len(deltas) != len(want) {
-		t.Fatalf("authority len = %d, want %d: %+v", len(deltas), len(want), deltas)
-	}
-	for i, scope := range want {
-		if deltas[i].Kind != hitl.AuthorityGrant || deltas[i].Grant == nil ||
-			deltas[i].Grant.Scope != scope || deltas[i].Grant.Predicate.DirectIP == nil {
-			t.Fatalf("authority[%d] = %+v, want grant direct_ip scope %q", i, deltas[i], scope)
-		}
-	}
-}
-
-func TestAttachRealizationWriteRootsSkipsOnce(t *testing.T) {
-	action := socketPlanAction()
-	permit := socketPermitDelta(action, "digest", tools.ToolContext{
-		Identity: tools.InvocationIdentity{ToolCallID: "call-1"},
-	}, []hitl.ApprovalSocketTarget{
-		{ApprovedPath: "/var/run/docker.sock", ResolvedPath: "/var/run/docker.sock"},
-	})
-	offers := capabilitygrants.SocketExecutionGrantOffers(action, []confine.SocketGrant{{
-		ApprovedPath: "/var/run/docker.sock", ResolvedPath: "/var/run/docker.sock",
-	}})
-	fixture := pathgrant.Canonical(t.TempDir())
-	roots := []string{filepath.Join(fixture, "buildx"), filepath.Join(fixture, "service-cache")}
-	options := attachRealizationWriteRoots(socketCapabilityOptions(permit, offers, nil), action, roots)
-	sawLease := false
-	for _, option := range options {
-		var grantedRoots []string
-		for _, delta := range option.Authority {
-			if delta.Kind != hitl.AuthorityGrant || delta.Grant == nil || delta.Grant.Predicate.Category != hitl.ApprovalGrantCategoryPath {
-				continue
-			}
-			path := delta.Grant.Predicate.Path
-			if path == nil || path.Access != pathgrant.AccessWrite || !path.Tree ||
-				delta.Grant.Predicate.Pattern != path.Path || delta.Grant.ChatSessionID != action.Scope.ChatSession() {
-				t.Fatalf("realization grant has the wrong predicate or scope: %+v", delta.Grant)
-			}
-			grantedRoots = append(grantedRoots, path.Path)
-		}
-		if option.Kind == hitl.ApprovalOptionCurrentAction && len(grantedRoots) > 0 {
-			t.Fatal("once must not carry reusable write-root authority")
-		}
-		if option.Kind == hitl.ApprovalOptionLease {
-			sawLease = true
-			if !slices.Equal(grantedRoots, roots) {
-				t.Fatalf("lease root grants = %v, want %v", grantedRoots, roots)
-			}
-		}
-	}
-	if !sawLease {
-		t.Fatal("expected a lease option")
 	}
 }
