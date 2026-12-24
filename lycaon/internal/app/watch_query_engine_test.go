@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -89,6 +90,12 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 		t.Fatalf("expected ErrScreeningUnavailable when Matcher is nil, got %v", err)
 	}
 
+	testutil.FailErr(t, "store the subscription whose rows are kept", queryengine.NewSQLStore(store).RegisterAtomic(ctx, &queryengine.Subscription{
+		WatchID: "w-1", Handle: "w_1", State: queryengine.StateArmed,
+		Route:    queryengine.RouteContext{ProjectID: testdbseed.DefaultProjectID, SessionID: sess.ID},
+		Request:  sqlshape.AnalyzeRequest{SQL: "SELECT 1", Mode: sqlshape.ModeSatisfied},
+		Analysis: &sqlshape.Analysis{NormalizedSQL: "SELECT 1", Mode: sqlshape.ModeSatisfied},
+	}, nil))
 	b.security.Matcher = matcher
 	secret := "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
 	rh, err := strictStore.StoreRetainedRows(ctx, "w-1", "r-2", []queryengine.Row{{

@@ -483,6 +483,9 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	}
 	e.mu.Lock()
 	sub.Registering = false
+	if sub.State == StateTerminal {
+		e.unscheduleLocked(sub.WatchID)
+	}
 	if !sub.ExpiresAt.IsZero() && sub.State != StateTerminal {
 		e.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, sub.ExpiresAt)
 	}
@@ -518,16 +521,47 @@ func (e *Engine) indexLocked(sub *Subscription) {
 	}
 }
 
-// forget takes back a registration that did not commit.
+// forget drops a subscription that has no row: a registration that did not
+// commit, or one whose session was deleted.
 func (e *Engine) forget(sub *Subscription) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.forgetLocked(sub)
+}
+
+func (e *Engine) forgetLocked(sub *Subscription) {
+	sub.end(TerminalCanceled)
+	sub.Undelivered = nil
+	e.unscheduleLocked(sub.WatchID)
+	e.deadlines.Remove(watch.KindSubscriptionDelivery, sub.WatchID)
 	delete(e.subsByID, sub.WatchID)
 	delete(e.subsByHandle, sub.Handle)
 	if sub.InvocationID != "" {
 		delete(e.byInvocation, invocationKey(sub.Route.SessionID, sub.InvocationID))
 	}
-	e.order = slices.DeleteFunc(e.order, func(id string) bool { return id == sub.WatchID })
+}
+
+// ForgetSession drops the subscriptions of a deleted session.
+func (e *Engine) ForgetSession(sessionID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, sub := range e.subsByID {
+		if sub.Route.SessionID == sessionID {
+			e.forgetLocked(sub)
+		}
+	}
+}
+
+// unscheduleLocked takes away a subscription's turn and deadlines.
+func (e *Engine) unscheduleLocked(watchID string) {
+	e.deadlines.Remove(watch.KindWatchExpiry, watchID)
+	e.deadlines.Remove(watch.KindSubscriptionDue, watchID)
+	if i := slices.Index(e.order, watchID); i >= 0 {
+		e.order = slices.Delete(e.order, i, i+1)
+		if i < e.nextTurn {
+			e.nextTurn--
+		}
+	}
 }
 
 func invocationKey(sessionID, invocationID string) string {
@@ -546,7 +580,15 @@ func (e *Engine) Cancel(ctx context.Context, watchID string) error {
 	e.mu.Unlock()
 
 	if e.store != nil {
-		if err := e.store.CancelAtomic(ctx, watchID, TerminalCanceled); err != nil {
+		err := e.store.CancelAtomic(ctx, watchID, TerminalCanceled)
+		if errors.Is(err, ErrSubscriptionGone) {
+			e.forget(sub)
+			return nil
+		}
+		if e.adoptStoredEnd(sub, err) {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -620,6 +662,10 @@ func (e *Engine) markAdvanced(ev AdvanceEvent) bool {
 }
 
 func subscriptionMatchesAdvance(sub *Subscription, ev AdvanceEvent) bool {
+	if sub.Analysis == nil {
+		// Not readmitted yet; its evaluation is pending and reads everything.
+		return true
+	}
 	if ev.Kind == AdvanceVisibility || ev.Kind == AdvanceCatalog {
 		if ev.NewRoute != nil && ev.NewRoute.SessionID != "" && sub.Route.SessionID != "" && ev.NewRoute.SessionID != sub.Route.SessionID {
 			return false
@@ -666,7 +712,12 @@ func (e *Engine) StepDueDeadlines(ctx context.Context) int {
 			if ok && sub.State != StateTerminal {
 				e.mu.Unlock()
 				if e.store != nil {
-					if err := e.store.CancelAtomic(ctx, sub.WatchID, TerminalExpired); err != nil {
+					err := e.store.CancelAtomic(ctx, sub.WatchID, TerminalExpired)
+					if errors.Is(err, ErrSubscriptionGone) {
+						e.forget(sub)
+						continue
+					}
+					if err != nil {
 						e.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, now.Add(retryDelays[len(retryDelays)-1]))
 						continue
 					}
@@ -702,7 +753,9 @@ func (e *Engine) StepScheduler(ctx context.Context) int {
 	picked := e.pickPendingLocked(e.clock.Now())
 	e.mu.Unlock()
 	for _, id := range picked {
-		e.evaluateByID(ctx, id)
+		if e.admitRestored(ctx, id) {
+			e.evaluateByID(ctx, id)
+		}
 	}
 	return len(picked)
 }
@@ -792,6 +845,15 @@ func (s *Subscription) cloneForCandidate() *Subscription {
 		cp.DueAt = &d
 	}
 	return &cp
+}
+
+// end marks the subscription as ended and drops the working state that only its
+// evaluations need.
+func (s *Subscription) end(reason TerminalReason) {
+	s.State, s.Terminal = StateTerminal, reason
+	s.PendingEval = false
+	s.Position = NewPositionVector()
+	s.Multiset, s.Keyed, s.PendingOccRows = nil, nil, nil
 }
 
 // applyCandidateCommit publishes a durably-persisted candidate onto the live

@@ -103,7 +103,7 @@ func commitRegisteredWatchTx(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if stopped, err := isStoppedTx(ctx, tx, normalized.Owner.SessionID); err != nil {
+	if stopped, err := SessionStoppedTx(ctx, tx, normalized.Owner.SessionID); err != nil {
 		return RegisterReceipt{}, Registration{}, false, err
 	} else if stopped {
 		return RegisterReceipt{}, Registration{}, false, ErrSessionStopped

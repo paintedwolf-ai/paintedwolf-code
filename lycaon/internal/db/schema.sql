@@ -6987,7 +6987,7 @@ CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
     handle TEXT NOT NULL CHECK (handle != ''),
     invocation_id TEXT NOT NULL DEFAULT '',
     project_id TEXT NOT NULL CHECK (project_id != ''),
-    session_id TEXT NOT NULL DEFAULT '',
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     owner_id TEXT NOT NULL DEFAULT '',
     role TEXT NOT NULL DEFAULT '',
     visibility_fingerprint TEXT NOT NULL DEFAULT '',
@@ -7029,10 +7029,11 @@ CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_watch_query_subscriptions_project ON watch_query_subscriptions(project_id, state);
+CREATE INDEX IF NOT EXISTS idx_watch_query_subscriptions_session ON watch_query_subscriptions(session_id);
 
 CREATE TABLE IF NOT EXISTS watch_query_retained_bodies (
     handle TEXT PRIMARY KEY CHECK (handle != ''),
-    watch_id TEXT NOT NULL CHECK (watch_id != ''),
+    watch_id TEXT NOT NULL REFERENCES watch_query_subscriptions(watch_id) ON DELETE CASCADE,
     body_json TEXT NOT NULL CHECK (json_valid(body_json)),
     expires_at TEXT NOT NULL,
     created_at TEXT NOT NULL

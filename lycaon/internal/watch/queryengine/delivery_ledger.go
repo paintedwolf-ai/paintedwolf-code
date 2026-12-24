@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -93,6 +94,13 @@ WHERE presentation_id = ?5 AND offered_at IS NULL`,
 	}
 	a.wake(env.Handle)
 	return nil
+}
+
+// ForgetSession drops the rows held in memory for a deleted session.
+func (a *SQLDeliveryArbiter) ForgetSession(sessionID string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	maps.DeleteFunc(a.unstored, func(_ string, env DeliveryEnvelope) bool { return env.RecipientSessionID == sessionID })
 }
 
 // RegisterWaiter subscribes to offers for a subscription handle. Several waits

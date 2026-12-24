@@ -114,7 +114,7 @@ func recordObservation(ctx context.Context, s *Store, watchID string, input Matc
 	if isTreeStopping(s, preReg.Owner.SessionID) {
 		return RecordedMatch{}, false, nil
 	}
-	if stopped, err := isStoppedTx(ctx, tx, preReg.Owner.SessionID); err != nil || stopped {
+	if stopped, err := SessionStoppedTx(ctx, tx, preReg.Owner.SessionID); err != nil || stopped {
 		return RecordedMatch{}, false, err
 	}
 	if err := verifyWatchParentGenerationTx(ctx, tx, input.ParentGenerationGuard); err != nil {

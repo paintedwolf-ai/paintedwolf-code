@@ -94,12 +94,19 @@ func (s *SQLRetainedBodyStore) StoreRetainedRows(ctx context.Context, watchID, r
 	}
 	n := s.seq.Add(1)
 	handle := fmt.Sprintf("retbody_%s_%s_%d_%d", watchID, refID, now.UnixNano(), n)
-	_, err = s.db.ExecContext(ctx, `
+	res, err := s.db.ExecContext(ctx, `
 INSERT INTO watch_query_retained_bodies (handle, watch_id, body_json, expires_at, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5)`,
+SELECT ?1, watch_id, ?3, ?4, ?5 FROM watch_query_subscriptions WHERE watch_id = ?2`,
 		handle, watchID, string(b), expiresAt.UTC().Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
 	if err != nil {
 		return "", err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return "", err
+	}
+	if affected == 0 {
+		return "", ErrSubscriptionGone
 	}
 	return handle, nil
 }

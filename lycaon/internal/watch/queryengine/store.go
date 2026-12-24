@@ -10,12 +10,37 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/watch"
 )
 
-// ErrSubscriptionTerminal is returned by CommitEvaluationAtomic when the
-// durable subscription row is already terminal (e.g. concurrently canceled),
-// preventing a stale evaluation from overwriting durable cancellation.
+// ErrSubscriptionTerminal is returned for a subscription that has ended in the
+// store, so that a late write cannot bring it back.
 var ErrSubscriptionTerminal = errors.New("subscription is already terminal in durable store")
+
+// endedError is ErrSubscriptionTerminal with the reason the store holds.
+type endedError struct{ reason TerminalReason }
+
+func (e *endedError) Error() string { return ErrSubscriptionTerminal.Error() + ": " + string(e.reason) }
+func (e *endedError) Unwrap() error { return ErrSubscriptionTerminal }
+
+// notLiveError says why a write that needs a live subscription changed no row.
+func notLiveError(ctx context.Context, q interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}, watchID string) error {
+	var reason string
+	err := q.QueryRowContext(ctx, `SELECT terminal_reason FROM watch_query_subscriptions WHERE watch_id = ?1`, watchID).Scan(&reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrSubscriptionGone
+	}
+	if err != nil {
+		return err
+	}
+	return &endedError{reason: TerminalReason(reason)}
+}
+
+// ErrSubscriptionGone is returned for a subscription whose row was deleted with
+// its session.
+var ErrSubscriptionGone = errors.New("subscription was deleted with its session")
 
 // DurableStore persists query subscription state and pending deliveries in
 // SQLite using single-transaction owner operations so a fresh Engine recovers
@@ -27,7 +52,8 @@ type DurableStore interface {
 	RegisterAtomic(ctx context.Context, sub *Subscription, applyWM func(tx *sql.Tx) error) error
 	// CommitEvaluationAtomic persists the updated cursor, baseline and pending
 	// delivery envelopes in ONE transaction, guarded by WHERE state != 'terminal'.
-	// Returns ErrSubscriptionTerminal if the row is already terminal in SQLite.
+	// Returns ErrSubscriptionTerminal if the row has ended, and
+	// ErrSubscriptionGone if it was deleted.
 	CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope) error
 	// CommitPresentation drops the delivery of presentationID, which the engine is
 	// done with, unless it was offered to its reader.
@@ -37,8 +63,12 @@ type DurableStore interface {
 	CancelAtomic(ctx context.Context, watchID string, reason TerminalReason) error
 	// CancelWithNoticeAtomic marks watchID terminal, withdraws the deliveries that
 	// its reason takes back, and durably persists the owed terminal notice in ONE
-	// transaction.
+	// transaction. The working state of the evaluation goes with it. Returns
+	// ErrSubscriptionGone, and stores no notice, when the row was deleted.
 	CancelWithNoticeAtomic(ctx context.Context, watchID string, reason TerminalReason, notice *DeliveryEnvelope) error
+	// EndSessionsTx ends the live subscriptions of sessionIDs inside tx, each with
+	// the notice that it owes. Fires that were not offered yet stay owed.
+	EndSessionsTx(ctx context.Context, tx *sql.Tx, sessionIDs []string, reason TerminalReason, notice func(*Subscription) DeliveryEnvelope) error
 	// UpdateControlAtomic durably updates subscription state (paused/armed) and
 	// delivery_mode (collect/wake) for a non-terminal watch.
 	UpdateControlAtomic(ctx context.Context, watchID string, state SubscriptionState, deliveryMode string) error
@@ -91,11 +121,16 @@ func (s *SQLStore) RegisterAtomic(ctx context.Context, sub *Subscription, applyW
 	if err != nil {
 		return err
 	}
-	if applyWM != nil {
-		if err := applyWM(tx); err != nil {
-			_ = tx.Rollback()
-			return err
-		}
+	stopped, err := watch.SessionStoppedTx(ctx, tx, sub.Route.SessionID)
+	if err == nil && stopped {
+		err = watch.ErrSessionStopped
+	}
+	if err == nil && applyWM != nil {
+		err = applyWM(tx)
+	}
+	if err != nil {
+		_ = tx.Rollback()
+		return err
 	}
 	if err := insertSubscriptionTx(ctx, tx, sub); err != nil {
 		_ = tx.Rollback()
@@ -158,29 +193,59 @@ func (s *SQLStore) CancelWithNoticeAtomic(ctx context.Context, watchID string, r
 	if err != nil {
 		return err
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := tx.ExecContext(ctx, `
-UPDATE watch_query_subscriptions
-SET state = 'terminal', terminal_reason = ?1, updated_at = ?2
-WHERE watch_id = ?3`, string(reason), now, watchID); err != nil {
+	if err := endSubscriptionTx(ctx, tx, watchID, reason, notice); err != nil {
 		_ = tx.Rollback()
 		return err
+	}
+	return tx.Commit()
+}
+
+func (s *SQLStore) EndSessionsTx(ctx context.Context, tx *sql.Tx, sessionIDs []string, reason TerminalReason, notice func(*Subscription) DeliveryEnvelope) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	for _, sessionID := range sessionIDs {
+		subs, err := querySubscriptions(ctx, tx, `s.session_id = ?1 AND s.state != 'terminal'`, sessionID)
+		if err != nil {
+			return err
+		}
+		for _, sub := range subs {
+			owed := notice(sub)
+			if err := endSubscriptionTx(ctx, tx, sub.WatchID, reason, &owed); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func endSubscriptionTx(ctx context.Context, tx *sql.Tx, watchID string, reason TerminalReason, notice *DeliveryEnvelope) error {
+	res, err := tx.ExecContext(ctx, `
+UPDATE watch_query_subscriptions
+SET state = 'terminal', terminal_reason = ?1, updated_at = ?2,
+    position_json = '[]', multiset_json = '{}', keyed_json = '{}', pending_occ_json = '[]'
+WHERE watch_id = ?3 AND state != 'terminal'`, string(reason), time.Now().UTC().Format(time.RFC3339Nano), watchID)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return notLiveError(ctx, tx, watchID)
 	}
 	if reason.withdrawsFires() {
 		if _, err := tx.ExecContext(ctx, `
 DELETE FROM watch_query_deliveries
 WHERE watch_id = ?1 AND offered_at IS NULL`, watchID); err != nil {
-			_ = tx.Rollback()
 			return err
 		}
 	}
-	if notice != nil {
-		if err := insertPendingDeliveryTx(ctx, tx, *notice); err != nil {
-			_ = tx.Rollback()
-			return err
-		}
+	if notice == nil {
+		return nil
 	}
-	return tx.Commit()
+	return insertPendingDeliveryTx(ctx, tx, *notice)
 }
 
 func (s *SQLStore) DeleteSubscription(ctx context.Context, watchID string) error {
@@ -211,7 +276,7 @@ WHERE watch_id = ?4 AND state != 'terminal'`, string(state), deliveryMode, now, 
 		return err
 	}
 	if affected == 0 {
-		return ErrSubscriptionTerminal
+		return notLiveError(ctx, s.db, watchID)
 	}
 	return nil
 }
@@ -220,7 +285,14 @@ func (s *SQLStore) LoadSubscriptions(ctx context.Context) ([]*Subscription, erro
 	if s == nil || s.db == nil {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	return querySubscriptions(ctx, s.db, `s.state != 'terminal'
+   OR EXISTS (SELECT 1 FROM watch_query_deliveries d WHERE d.watch_id = s.watch_id AND d.shown_at IS NULL)`)
+}
+
+func querySubscriptions(ctx context.Context, q interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}, where string, args ...any) ([]*Subscription, error) {
+	rows, err := q.QueryContext(ctx, `
 SELECT watch_id, handle, invocation_id,
        project_id, session_id, owner_id, role, visibility_fingerprint, workspace_id, baseline_id, included_results_json, catalog_version,
        sql_text, database_operand, mode, params_json, attached_json, on_json, keys_json, since,
@@ -229,8 +301,7 @@ SELECT watch_id, handle, invocation_id,
        occurrence_epoch, examined_through, delivered_through, pending_occ_json,
        consecutive_sql_failures, contention_retry_idx, anchor_time, last_eval_id, last_boot_id
 FROM watch_query_subscriptions s
-WHERE s.state != 'terminal'
-   OR EXISTS (SELECT 1 FROM watch_query_deliveries d WHERE d.watch_id = s.watch_id AND d.shown_at IS NULL)`)
+WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -375,7 +446,7 @@ WHERE watch_id = ?24 AND state != 'terminal'`,
 		return err
 	}
 	if affected == 0 {
-		return ErrSubscriptionTerminal
+		return notLiveError(ctx, tx, sub.WatchID)
 	}
 	return nil
 }

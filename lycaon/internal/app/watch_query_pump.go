@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -26,6 +27,7 @@ type watchQueryPump struct {
 	engine    *queryengine.Engine
 	store     *queryengine.SQLStore
 	evaluator *appWatchQueryEvaluator
+	arbiter   *queryengine.SQLDeliveryArbiter
 	hub       events.ReplayHub
 	wake      chan struct{}
 	sequence  int64
@@ -71,6 +73,7 @@ func (p *watchQueryPump) Run(ctx context.Context) error {
 			if !ok {
 				return errWatchEventsClosed
 			}
+			p.forgetDeleted(event)
 			p.observe(observedStoresForEvent(event.Topic))
 		case <-p.wake:
 			if err := p.drainAndStep(ctx); err != nil {
@@ -87,6 +90,20 @@ func (p *watchQueryPump) observe(stores []string) {
 	for _, store := range stores {
 		p.evaluator.ObservedStoreAdvanced(store, "", p.sequence)
 	}
+}
+
+// forgetDeleted drops what the engine holds for a deleted session. A missed
+// event leaves subscriptions that the store ends at their next write.
+func (p *watchQueryPump) forgetDeleted(event wire.EventEnvelope) {
+	if event.Topic != wire.EventTopicSession {
+		return
+	}
+	var session wire.SessionEvent
+	if json.Unmarshal(event.Data, &session) != nil || session.Action != wire.SessionEventActionDeleted {
+		return
+	}
+	p.engine.ForgetSession(session.ID)
+	p.arbiter.ForgetSession(session.ID)
 }
 
 func (p *watchQueryPump) step(ctx context.Context) {

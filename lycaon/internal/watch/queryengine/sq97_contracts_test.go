@@ -619,7 +619,7 @@ func TestAnUndeliveredFireIsReauthorizedAndKeptUntilItIsTaken(t *testing.T) {
 	sub, _ := eng.Subscription("w-park")
 
 	insert := func(id string) DeliveryEnvelope {
-		if _, err := database.ExecContext(ctx, `INSERT INTO watch_query_deliveries (presentation_id, watch_id, handle, envelope_json, created_at) VALUES (?1, 'w-park', 'w_park', '{}', '')`, id); err != nil {
+		if _, err := database.ExecContext(ctx, `INSERT INTO watch_query_deliveries (presentation_id, watch_id, handle, session_id, envelope_json, created_at) VALUES (?1, 'w-park', 'w_park', ?2, '{}', '')`, id, route.SessionID); err != nil {
 			t.Fatal(err)
 		}
 		return DeliveryEnvelope{

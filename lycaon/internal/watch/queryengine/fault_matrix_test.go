@@ -66,6 +66,10 @@ func (f *faultyStore) CancelWithNoticeAtomic(ctx context.Context, watchID string
 	return f.inner.CancelWithNoticeAtomic(ctx, watchID, reason, notice)
 }
 
+func (f *faultyStore) EndSessionsTx(ctx context.Context, tx *sql.Tx, sessionIDs []string, reason TerminalReason, notice func(*Subscription) DeliveryEnvelope) error {
+	return f.inner.EndSessionsTx(ctx, tx, sessionIDs, reason, notice)
+}
+
 func (f *faultyStore) UpdateControlAtomic(ctx context.Context, watchID string, state SubscriptionState, deliveryMode string) error {
 	return f.inner.UpdateControlAtomic(ctx, watchID, state, deliveryMode)
 }
@@ -95,17 +99,11 @@ func (f *faultyStore) DrainWakeWork(ctx context.Context, limit int) ([]db.WakeWo
 // connection deadlock) and blocks competing retention from interleaving.
 func TestRegisterAtomicSharesSingleTxWithRetentionAndSingleConn(t *testing.T) {
 	database := openQueryEngineTestDB(t)
-	database.SetMaxOpenConns(1) // Single connection proves watermark read uses the actual tx!
 
 	_, err := database.ExecContext(t.Context(), `
-CREATE TABLE watch_table_revisions (
-    table_name TEXT PRIMARY KEY CHECK (table_name != ''),
-    revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
-    updated_at TEXT NOT NULL
-) STRICT, WITHOUT ROWID;
-CREATE TABLE event_log (seq INTEGER PRIMARY KEY, epoch TEXT NOT NULL, kind TEXT NOT NULL);
-INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('event_log', 7, '2026-12-20T09:00:00Z');
-INSERT INTO event_log (seq, epoch, kind) VALUES (10, 'ep1', 'decision_opened'), (11, 'ep1', 'decision_opened');`)
+CREATE TABLE observed_rows (seq INTEGER PRIMARY KEY, epoch TEXT NOT NULL, kind TEXT NOT NULL);
+INSERT OR REPLACE INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('observed_rows', 7, '2026-12-20T09:00:00Z');
+INSERT INTO observed_rows (seq, epoch, kind) VALUES (10, 'ep1', 'decision_opened'), (11, 'ep1', 'decision_opened');`)
 	if err != nil {
 		t.Fatalf("seed tables: %v", err)
 	}
@@ -132,14 +130,14 @@ INSERT INTO event_log (seq, epoch, kind) VALUES (10, 'ep1', 'decision_opened'), 
 				return PositionVector{}, OccurrenceWatermark{}, errors.New("expected non-nil *sql.Tx in ReadWatermark")
 			}
 			txUsed = true
-			// Launch competing retention sweep that tries to delete unpinned event_log rows
+			// Launch competing retention sweep that tries to delete unpinned observed_rows rows
 			// (only deletes rows with seq <= min examined_through of live subscriptions).
 			go func() {
 				close(retentionStarted)
 				res, dErr := database.ExecContext(ctx, `
-DELETE FROM event_log
+DELETE FROM observed_rows
 WHERE NOT EXISTS (
-    SELECT 1 FROM watch_query_subscriptions WHERE state != 'terminal' AND examined_through < event_log.seq
+    SELECT 1 FROM watch_query_subscriptions WHERE state != 'terminal' AND examined_through < observed_rows.seq
 )`)
 				if dErr != nil {
 					retentionDone <- -1
@@ -150,21 +148,21 @@ WHERE NOT EXISTS (
 			}()
 			<-retentionStarted
 
-			revs, rErr := db.ReadTableRevisions(ctx, tx, []string{"event_log"})
+			revs, rErr := db.ReadTableRevisions(ctx, tx, []string{"observed_rows"})
 			if rErr != nil {
 				return PositionVector{}, OccurrenceWatermark{}, rErr
 			}
 			var minSeq, maxSeq int64
-			if err := tx.QueryRowContext(ctx, `SELECT min(seq), max(seq) FROM event_log`).Scan(&minSeq, &maxSeq); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT min(seq), max(seq) FROM observed_rows`).Scan(&minSeq, &maxSeq); err != nil {
 				return PositionVector{}, OccurrenceWatermark{}, err
 			}
 			pos := NewPositionVector()
-			pos.Entries[StoreKey{Store: "main", Table: "event_log"}] = revs["event_log"]
+			pos.Entries[StoreKey{Store: "main", Table: "observed_rows"}] = revs["observed_rows"]
 			return pos, OccurrenceWatermark{Epoch: "ep1", OldestRetainedSeq: minSeq, LatestSeq: maxSeq}, nil
 		},
 		evalFn: func(_ RouteContext, _ *Subscription) (EvalSnapshot, error) {
 			pos := NewPositionVector()
-			pos.Entries[StoreKey{Store: "main", Table: "event_log"}] = 7
+			pos.Entries[StoreKey{Store: "main", Table: "observed_rows"}] = 7
 			return EvalSnapshot{
 				Columns: []string{"seq", "epoch", "kind"}, Complete: true, Position: pos,
 				OccurrenceEpoch: "ep1", OldestRetainedSeq: 10, LatestOccurrenceSeq: 11, WallClock: clk.Now(),

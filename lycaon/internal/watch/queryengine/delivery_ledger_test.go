@@ -236,7 +236,7 @@ func TestAnEndedSubscriptionStillOwesItsFires(t *testing.T) {
 	takesBack := []TerminalReason{TerminalCanceled, TerminalAuthorityLost, TerminalRelationRemoved}
 	for _, reason := range []TerminalReason{
 		TerminalCompleted, TerminalExpired, TerminalCanceled, TerminalAuthorityLost, TerminalUnsettledInputs,
-		TerminalFeedsOwnDelivery, TerminalRelationRemoved, TerminalBudget, TerminalSQLError,
+		TerminalFeedsOwnDelivery, TerminalRelationRemoved, TerminalBudget, TerminalSQLError, TerminalSessionStopped,
 	} {
 		for _, offered := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/offered=%t", reason, offered), func(t *testing.T) {

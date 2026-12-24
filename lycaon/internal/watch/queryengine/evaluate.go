@@ -94,8 +94,7 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 		sub.Armed = false
 		env := e.buildEnvelope(sub, snap, DeliverySatisfied, rows, nil, nil, nil)
 		if !sub.Repeat {
-			sub.State = StateTerminal
-			sub.Terminal = TerminalCompleted
+			sub.end(TerminalCompleted)
 		}
 		return &env, nil, nil
 
@@ -312,8 +311,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 				env := e.buildEnvelope(cand, snap, DeliverySatisfied, rows, nil, nil, causalSet)
 				envelopes = append(envelopes, env)
 				if !cand.Repeat {
-					cand.State = StateTerminal
-					cand.Terminal = TerminalCompleted
+					cand.end(TerminalCompleted)
 				}
 				break
 			}
@@ -347,8 +345,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 				env := e.buildEnvelope(cand, snap, DeliverySatisfied, rows, nil, nil, causalSet)
 				envelopes = append(envelopes, env)
 				if !cand.Repeat {
-					cand.State = StateTerminal
-					cand.Terminal = TerminalCompleted
+					cand.end(TerminalCompleted)
 				} else if cand.Analysis.HasClockInput {
 					cand.AnchorTime = snap.WallClock
 					cand.PendingEval = true
@@ -367,8 +364,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 			if env != nil {
 				envelopes = append(envelopes, *env)
 				if !cand.Repeat {
-					cand.State = StateTerminal
-					cand.Terminal = TerminalCompleted
+					cand.end(TerminalCompleted)
 				}
 			}
 
@@ -387,12 +383,13 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	// Persist the isolated candidate and its pending fires BEFORE publishing!
 	if e.store != nil {
 		if err := e.store.CommitEvaluationAtomic(ctx, cand, envelopes); err != nil {
-			if errors.Is(err, ErrSubscriptionTerminal) {
-				// Durable row was already canceled/terminated; sync live state and emit nothing.
+			if errors.Is(err, ErrSubscriptionGone) {
 				committed = true
-				e.mu.Lock()
-				e.terminateLocked(sub, TerminalCanceled)
-				e.mu.Unlock()
+				e.forget(sub)
+				return
+			}
+			if e.adoptStoredEnd(sub, err) {
+				committed = true
 				return
 			}
 			// Persistence failed: live sub stays untouched; defer restores FULL pending facts!
@@ -416,8 +413,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		e.deadlines.Remove(watch.KindSubscriptionDue, sub.WatchID)
 	}
 	if sub.State == StateTerminal {
-		e.deadlines.Remove(watch.KindWatchExpiry, sub.WatchID)
-		e.deadlines.Remove(watch.KindSubscriptionDue, sub.WatchID)
+		e.unscheduleLocked(sub.WatchID)
 	}
 	e.mu.Unlock()
 
@@ -536,7 +532,7 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot) *Deli
 		if snap.EndOfOutput {
 			env := e.buildEnvelope(sub, snap, DeliveryEndOfOutput, nil, nil, nil, nil)
 			if !sub.Repeat {
-				e.terminateLocked(sub, TerminalCompleted)
+				sub.end(TerminalCompleted)
 			}
 			return &env
 		}
@@ -584,7 +580,7 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot) *Deli
 	env := e.buildEnvelope(sub, snap, DeliveryOccurrences, toDeliver, nil, nil, nil)
 	env.Missed = missed
 	if !sub.Repeat && !snap.HasMorePages {
-		e.terminateLocked(sub, TerminalCompleted)
+		sub.end(TerminalCompleted)
 	}
 	return &env
 }
@@ -607,29 +603,48 @@ func (e *Engine) isCoalesceNewest(sub *Subscription) bool {
 // uncommitted pending facts; a notice that is not delivered is tried again, also
 // after a restart.
 func (e *Engine) terminateWithNotice(ctx context.Context, sub *Subscription, reason TerminalReason) bool {
+	notice, err := e.endWithNotice(ctx, sub, reason)
+	if err != nil {
+		return false
+	}
+	if notice != nil {
+		e.deliverOrRetry(ctx, sub, *notice)
+	}
+	return true
+}
+
+// endWithNotice stores the end of sub with the notice it owes and returns the
+// notice, or none when sub had already ended or was deleted with its session.
+func (e *Engine) endWithNotice(ctx context.Context, sub *Subscription, reason TerminalReason) (*DeliveryEnvelope, error) {
 	e.mu.Lock()
 	if sub.State == StateTerminal {
 		e.mu.Unlock()
-		return true
+		return nil, nil
 	}
 	notice := e.buildOwedTerminalNotice(sub, reason)
 	e.mu.Unlock()
 
 	if e.store != nil {
-		if err := e.store.CancelWithNoticeAtomic(ctx, sub.WatchID, reason, &notice); err != nil {
-			return false
+		err := e.store.CancelWithNoticeAtomic(ctx, sub.WatchID, reason, &notice)
+		if errors.Is(err, ErrSubscriptionGone) {
+			e.forget(sub)
+			return nil, nil
+		}
+		if e.adoptStoredEnd(sub, err) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
 
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	if sub.State == StateTerminal {
-		e.mu.Unlock()
-		return true
+		return nil, nil
 	}
 	e.terminateLocked(sub, reason)
-	e.mu.Unlock()
-	e.deliverOrRetry(ctx, sub, notice)
-	return true
+	return &notice, nil
 }
 
 func isAuthorityFailure(err error) bool {
@@ -641,11 +656,9 @@ func isAuthorityFailure(err error) bool {
 // nor as an SQL failure, so it never ends a valid watch.
 func (e *Engine) handleAuthorityFailure(ctx context.Context, sub *Subscription, err error) bool {
 	if errors.Is(err, ErrAuthorityRevoked) {
-		return e.terminateWithNotice(ctx, sub, TerminalAuthorityLost)
+		return e.terminateWithNotice(ctx, sub, revocationReason(err))
 	}
-	e.mu.Lock()
-	sub.RetryAt = e.clock.Now().Add(retryDelays[len(retryDelays)-1])
-	e.mu.Unlock()
+	e.postpone(sub)
 	return false
 }
 
@@ -680,11 +693,8 @@ func (e *Engine) handleSQLError(ctx context.Context, sub *Subscription) bool {
 }
 
 func (e *Engine) terminateLocked(sub *Subscription, reason TerminalReason) {
-	sub.State = StateTerminal
-	sub.Terminal = reason
-	sub.PendingEval = false
-	e.deadlines.Remove(watch.KindWatchExpiry, sub.WatchID)
-	e.deadlines.Remove(watch.KindSubscriptionDue, sub.WatchID)
+	sub.end(reason)
+	e.unscheduleLocked(sub.WatchID)
 }
 
 func (e *Engine) updateDueTime(sub *Subscription, snap EvalSnapshot) {

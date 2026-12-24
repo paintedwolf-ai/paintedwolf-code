@@ -116,6 +116,8 @@ const (
 	TerminalRelationRemoved  TerminalReason = "relation_removed"
 	TerminalBudget           TerminalReason = "budget"
 	TerminalSQLError         TerminalReason = "sql_error"
+	// TerminalSessionStopped is the end that a person's stop of the session gives.
+	TerminalSessionStopped TerminalReason = "session_stopped"
 )
 
 // withdrawsFires reports whether a subscription that ends for this reason takes

@@ -57,7 +57,7 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 	})
 	keyProvider := newAppWatchKeyProvider(b.identity.Token)
 
-	pump := &watchQueryPump{store: store, evaluator: evaluator, wake: make(chan struct{}, 1)}
+	pump := &watchQueryPump{store: store, evaluator: evaluator, arbiter: arbiter, wake: make(chan struct{}, 1)}
 	engine := queryengine.NewEngine(queryengine.Config{
 		OnScheduled:       pump.signal,
 		Clock:             watch.RealClock{},
