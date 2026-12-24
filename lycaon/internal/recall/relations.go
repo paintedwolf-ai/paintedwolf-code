@@ -5,7 +5,6 @@ import (
 	"errors"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/contentblob"
 	"github.com/lycaon/lycaon/internal/db"
@@ -19,9 +18,10 @@ type RelationCaller struct {
 }
 
 type relationReader struct {
-	db      db.Handle
+	db      db.ReadHandle
 	dataDir string
 	caller  RelationCaller
+	work    *statementWork
 }
 
 // BindRelations attaches the transcript relations of one invocation.
@@ -29,7 +29,7 @@ func (s *Service) BindRelations(readers *recordrelations.Readers, caller Relatio
 	if s == nil || s.db == nil || readers == nil || caller.Topology.SessionID == "" {
 		return
 	}
-	r := relationReader{db: s.db, dataDir: s.dataDir, caller: caller}
+	r := relationReader{db: s.db, dataDir: s.dataDir, caller: caller, work: &statementWork{}}
 	readers.Messages = r.messages
 	readers.MessageParts = r.messageParts
 	readers.Observations = recordrelations.CompleteReader(r.observations)
@@ -64,14 +64,9 @@ func (r relationReader) ownWorker(id string) *string {
 	return optional(id)
 }
 
-func (r relationReader) rootVisible(id string) bool {
-	roots := r.caller.Topology.VisibleRoots
-	return id == "" || roots == nil || roots[id]
-}
-
-// recordedLines returns the physical lines of a stored body. retained is false
-// when the bytes were never stored, or are lost.
-func (r relationReader) recordedLines(projectID, sha string) (lines []string, retained bool, err error) {
+// storedBody returns a stored body. retained is false when the bytes were never
+// stored, or are lost.
+func (r relationReader) storedBody(projectID, sha string) (body []string, retained bool, err error) {
 	if sha == "" {
 		return nil, false, nil
 	}
@@ -82,21 +77,10 @@ func (r relationReader) recordedLines(projectID, sha string) (lines []string, re
 	if err != nil {
 		return nil, false, err
 	}
-	var body []string
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil, false, err
 	}
-	return physicalLines(body), true, nil
-}
-
-// physicalLines numbers a body by its line breaks. One body entry may hold a
-// whole tool result.
-func physicalLines(body []string) []string {
-	text := strings.TrimSuffix(strings.Join(body, "\n"), "\n")
-	if text == "" {
-		return nil
-	}
-	return strings.Split(text, "\n")
+	return body, true, nil
 }
 
 // equalText adds the text equalities of a request that name a stored column.

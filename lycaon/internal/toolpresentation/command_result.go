@@ -35,6 +35,13 @@ func DecodeCommandResult(content string, receipt *api.CommandProgramReceipt) (Co
 	if !slices.Contains(api.AllCommandProgramStateValues(), state.State) {
 		return CommandResult{}, "", false
 	}
+	var windows struct {
+		Outputs []api.CommandProgramOutputWindow `json:"outputs"`
+	}
+	if json.Unmarshal([]byte(body), &windows) != nil {
+		return CommandResult{}, "", false
+	}
+	state.Windows = windows.Outputs
 	return state, suffix, true
 }
 
@@ -49,7 +56,9 @@ type CommandResult struct {
 	ProgramID string `json:"program_id"`
 	Stdout    string `json:"stdout"`
 	Stderr    string `json:"stderr"`
-	Refusal   *struct {
+	// Windows says which part of each stream Stdout and Stderr hold.
+	Windows []api.CommandProgramOutputWindow `json:"-"`
+	Refusal *struct {
 		Code            string                         `json:"code"`
 		Feedback        string                         `json:"feedback"`
 		Details         json.RawMessage                `json:"details"`

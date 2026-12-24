@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -24,10 +25,16 @@ type transcriptRow struct {
 	ord, seq                                  int64
 	trust                                     api.ContentTrustTier
 	shortened                                 bool
-	handles, parts, calls, result             string
+	handles, own, parts, calls, result        string
 }
 
 func (r transcriptRow) untrusted() bool { return r.trust != api.ContentTrustTierTrusted }
+
+// ownHandles lists the handles of a message whose record is a result of its own,
+// not a source that the call delivered.
+const ownHandles = `(SELECT json_group_array(er.handle) FROM evidence_records er
+	WHERE er.session_id = messages.session_id AND json_extract(er.line_ranges,'$.source_delivery') IS NULL
+		AND er.handle IN (SELECT value FROM json_each(COALESCE(NULLIF(evidence_handles_json,''),'[]'))))`
 
 // transcript reads the caller's own visible messages in order.
 func (r relationReader) transcript(ctx context.Context, req recordrelations.Request) ([]transcriptRow, error) {
@@ -40,7 +47,7 @@ func (r relationReader) transcript(ctx context.Context, req recordrelations.Requ
 	rows, err := r.db.QueryContext(ctx, `SELECT id, ord, role, kind,
 			COALESCE((SELECT worker_id FROM worker_rounds WHERE job_id = messages.worker_job_id),''), ts, seq, `+historyText+`,
 			trust_tier, COALESCE(compacted_chunk_json,'') NOT IN ('','null'),
-			COALESCE(NULLIF(evidence_handles_json,''),'[]'), COALESCE(NULLIF(content_parts_json,''),'[]'),
+			COALESCE(NULLIF(evidence_handles_json,''),'[]'), `+ownHandles+`, COALESCE(NULLIF(content_parts_json,''),'[]'),
 			`+historyCalls+`, COALESCE(json_remove(NULLIF(tool_result_json,''),'$.content','$.invocation'),'{}')
 		FROM messages WHERE `+strings.Join(where, " AND ")+` ORDER BY ord`, args...)
 	if err != nil {
@@ -51,7 +58,7 @@ func (r relationReader) transcript(ctx context.Context, req recordrelations.Requ
 	for rows.Next() {
 		var m transcriptRow
 		if err := rows.Scan(&m.id, &m.ord, &m.role, &m.kind, &m.workerID, &m.createdAt, &m.seq, &m.body,
-			&m.trust, &m.shortened, &m.handles, &m.parts, &m.calls, &m.result); err != nil {
+			&m.trust, &m.shortened, &m.handles, &m.own, &m.parts, &m.calls, &m.result); err != nil {
 			return nil, fmt.Errorf("read message: %w", err)
 		}
 		out = append(out, m)
@@ -108,14 +115,14 @@ func (r relationReader) messageParts(ctx context.Context, req recordrelations.Re
 // split orders a message's parts with tool calls last. Unanswered calls are
 // dropped when a turn closes, so only their own call ID names them.
 func (m transcriptRow) split() ([]recordrelations.MessagePartsRow, error) {
-	var handles []string
+	var handles, own []string
 	var contents []api.MessageContentPart
 	var calls []api.ToolCall
 	var result api.ToolResult
 	for _, field := range []struct {
 		raw  string
 		into any
-	}{{m.handles, &handles}, {m.parts, &contents}, {m.calls, &calls}, {m.result, &result}} {
+	}{{m.handles, &handles}, {m.own, &own}, {m.parts, &contents}, {m.calls, &calls}, {m.result, &result}} {
 		if err := json.Unmarshal([]byte(field.raw), field.into); err != nil {
 			return nil, err
 		}
@@ -127,9 +134,9 @@ func (m transcriptRow) split() ([]recordrelations.MessagePartsRow, error) {
 			return nil, err
 		}
 		first.Kind, first.Tool, first.ToolCallId, first.Arguments = partToolResult, optional(result.Tool), optional(result.ToolCallID), args
-		if len(handles) > 0 {
-			first.HandleId = &handles[0]
-			handles = handles[1:]
+		if len(own) == 1 {
+			first.HandleId = &own[0]
+			handles = slices.DeleteFunc(handles, func(handle string) bool { return handle == own[0] })
 		}
 	}
 	parts := []recordrelations.MessagePartsRow{first}

@@ -32,7 +32,7 @@ const ToolName = "recall"
 
 // Service answers recall requests over the store projection.
 type Service struct {
-	db      db.Handle
+	db      db.ReadHandle
 	router  *search.Router
 	dataDir string
 }
@@ -40,7 +40,7 @@ type Service struct {
 // NewService builds a store-only recall service. The nil code and symbol
 // executors make a stray live-source leg a failure rather than an unrequested
 // tree walk.
-func NewService(database db.Handle, dataDir string) *Service {
+func NewService(database db.ReadHandle, dataDir string) *Service {
 	return &Service{
 		db:      database,
 		router:  search.NewRouter(search.NewStoreExecutor(database), nil, nil),
