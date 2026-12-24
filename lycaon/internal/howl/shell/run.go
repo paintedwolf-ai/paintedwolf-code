@@ -178,10 +178,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		if err != nil {
 			return prepareError(toks, err)
 		}
-		for o := range p.Writes {
-			s.tempDefined = s.tempDefined || p.DDL && o.DB == "temp"
-		}
-		s.tempFilled = s.tempFilled || s.fillsTemp(p)
+		s.connected.note(p, s.store.policy)
 		return s.executePlan(ctx, p)
 	})
 	if err == nil {
@@ -303,7 +300,7 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 		// The gaps a read reported while it ran belong to the commit too.
 		s.store.tx.mark(deps)
 		if !p.DDL {
-			s.store.tx.affected += s.changes
+			s.store.tx.affected += s.connected.changes
 		}
 	}
 	if p.Intent != "" {
@@ -399,7 +396,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	// when it reads them through a view or inside another expression.
 	var colInfo []sqlite.ColumnInfo
 	if err := sqlconn.Access(s.store.c, func(raw sqlconn.Control) error {
-		raw.RestoreStatementEffects(s.changes, s.rowID)
+		raw.RestoreStatementEffects(s.connected.changes, s.connected.rowID)
 		raw.SetStatementColumns(func(info []sqlite.ColumnInfo) { colInfo = info })
 		return nil
 	}); err != nil {
@@ -408,7 +405,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	defer func() {
 		err = errors.Join(err, sqlconn.Access(s.store.c, func(raw sqlconn.Control) error {
 			raw.SetStatementColumns(nil)
-			s.changes, s.rowID = raw.StatementEffects()
+			s.connected.changes, s.connected.rowID = raw.StatementEffects()
 			return nil
 		}))
 	}()

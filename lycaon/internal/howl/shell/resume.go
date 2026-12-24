@@ -79,65 +79,66 @@ func (s *session) begin(ctx context.Context, line int, text string) {
 	p.begun++
 	p.commits = len(s.result.Commits)
 	if s.store.autocommit() {
-		p.unit = Resume{Position: p.at, Lost: s.connectionState(ctx)}
+		p.unit = Resume{Position: p.at, Lost: s.connected.lost(ctx, &s.store, len(s.bindings) > 0)}
 	}
 }
 
-func (s *session) connectionState(ctx context.Context) ConnectionState {
-	state := ConnectionState{Attachments: len(s.store.leases) > 1, Parameters: len(s.bindings) > 0}
-	if s.tempDefined {
-		var n int
-		// Listing the connection's own tables cannot fail before the script
-		// itself does; an unread count keeps the state named.
-		err := s.store.c.QueryRowContext(ctx, "SELECT count(*) FROM temp.howl_objects WHERE kind<>'index'").Scan(&n)
-		state.TempTables = err != nil || n > 0
-		s.tempFilled = s.tempFilled && state.TempTables
-		state.TempRows = s.tempFilled
-	}
-	state.Functions = s.connectionResults(state.TempTables)
-	return state
+// connected is what the script has left on its connection so far.
+type connected struct {
+	// tempFilled means that temporary rows came from saved data or from the
+	// connection, so running their statement again gives other rows.
+	tempDefined, tempFilled bool
+	changes, rowID          int64
 }
 
-// connectionResults lists what a new connection answers differently. Filling
-// temporary tables again changes even a result of 0.
-func (s *session) connectionResults(refilled bool) []FunctionResult {
-	var out []FunctionResult
-	for name, value := range map[string]int64{"changes": s.changes, "last_insert_rowid": s.rowID} {
-		if value != 0 || refilled {
-			out = append(out, FunctionResult{name, value})
-		}
-	}
-	slices.SortFunc(out, func(a, b FunctionResult) int { return strings.Compare(a.Name, b.Name) })
-	return out
-}
-
-// fillsTemp reports a statement whose temporary rows come from saved data or
-// from the connection, so that running it again later gives other rows.
-func (s *session) fillsTemp(p *admit.Plan) bool {
+// note records what a statement about to run leaves on the connection.
+func (c *connected) note(p *admit.Plan, policy admit.Policy) {
 	temp := false
 	for o := range p.Writes {
 		temp = temp || o.DB == "temp"
 	}
+	c.tempDefined = c.tempDefined || temp && p.DDL
 	if !temp || p.Explain != 0 {
-		return false
+		return
 	}
 	for o := range p.Reads {
 		if o.DB == "temp" {
 			continue
 		}
-		switch s.store.policy.Object(o.DB, o.Name).Kind {
+		switch policy.Object(o.DB, o.Name).Kind {
 		case schema.Graph, schema.Record, schema.Intent:
 		default:
-			return true
+			c.tempFilled = true
 		}
 	}
-	return slices.ContainsFunc(hardening.ConnectionFunctions(), p.Calls)
+	c.tempFilled = c.tempFilled || slices.ContainsFunc(hardening.ConnectionFunctions(), p.Calls)
+}
+
+// lost describes what a new connection would be without.
+func (c *connected) lost(ctx context.Context, store *workspaceStore, parameters bool) ConnectionState {
+	state := ConnectionState{Attachments: len(store.leases) > 1, Parameters: parameters}
+	if c.tempDefined {
+		var n int
+		// Listing the connection's own tables cannot fail before the script
+		// itself does; an unread count keeps the state named.
+		err := store.c.QueryRowContext(ctx, "SELECT count(*) FROM temp.howl_objects WHERE kind<>'index'").Scan(&n)
+		state.TempTables = err != nil || n > 0
+		c.tempFilled = c.tempFilled && state.TempTables
+		state.TempRows = c.tempFilled
+	}
+	// Filling temporary tables again changes even a result of 0.
+	for _, f := range []FunctionResult{{"changes", c.changes}, {"last_insert_rowid", c.rowID}} {
+		if f.Value != 0 || state.TempTables {
+			state.Functions = append(state.Functions, f)
+		}
+	}
+	return state
 }
 
 // resume reports the first statement whose effect is not saved.
 func (s *session) resume(ctx context.Context) Resume {
 	if s.progress.begun > 0 && len(s.result.Commits) > s.progress.commits {
-		return Resume{Position: s.progress.at, Saved: true, Lost: s.connectionState(ctx)}
+		return Resume{Position: s.progress.at, Saved: true, Lost: s.connected.lost(ctx, &s.store, len(s.bindings) > 0)}
 	}
 	return s.progress.unit
 }
