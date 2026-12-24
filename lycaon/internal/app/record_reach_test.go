@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -51,7 +52,7 @@ func TestRecordReachFollowsProfileAndRulesInTheComposedApplication(t *testing.T)
 					continue
 				}
 				checked++
-				checkProfileRecordReach(t, app, sess, profile, denied)
+				checkProfileRecordReach(t, app, sess, host, profile, denied)
 			}
 			if checked == 0 {
 				t.Fatal("no shipped profile runs commands")
@@ -60,7 +61,7 @@ func TestRecordReachFollowsProfileAndRulesInTheComposedApplication(t *testing.T)
 	}
 }
 
-func checkProfileRecordReach(t *testing.T, app *ServeApp, sess *wire.Session, profile sandbox.ToolProfile, denied recordrelations.Kind) {
+func checkProfileRecordReach(t *testing.T, app *ServeApp, sess *wire.Session, host prompts.HostFacts, profile sandbox.ToolProfile, denied recordrelations.Kind) {
 	t.Helper()
 	ctx := sandbox.WithSessionID(t.Context(), sess.ID)
 	table := app.Sessions.Manager.Coordinator.Guards.ProgramTable(ctx, profile.ID, "")
@@ -68,6 +69,9 @@ func checkProfileRecordReach(t *testing.T, app *ServeApp, sess *wire.Session, pr
 		t.Fatalf("%s: no program table", profile.ID)
 	}
 	turn := toolreach.Offered([]string{toolreach.ProgramTool}).WithProgramTable(table)
+
+	reader, err := prompts.NewReader(host, prompts.TurnProjection{ProfileID: profile.ID, Declared: true})
+	testutil.FailErr(t, "build the profile's reader", err)
 
 	granted := profile.Records
 	if granted == nil {
@@ -81,9 +85,20 @@ func checkProfileRecordReach(t *testing.T, app *ServeApp, sess *wire.Session, pr
 		for _, held := range granted {
 			want = want || held == kind && kind != denied
 		}
-		statement := []string{"sqlite3", "-readonly", `"$db/records.db"`, "SELECT * FROM " + string(relation)}
+		statement := []string{"sqlite3", "-readonly", host.RecordsDatabase, "SELECT * FROM " + string(relation)}
 		if got := turn.RecordRelation(string(relation), "", nil); got != want {
 			t.Errorf("%s: a step may name %s = %v, want %v", profile.ID, relation, got, want)
+		}
+		operand := ""
+		if want {
+			operand = host.RecordsDatabase
+		}
+		if got := turn.RecordsDatabase(relation); got != operand || want && got == "" {
+			t.Errorf("%s: a notice addresses %s at %q, want %q", profile.ID, relation, got, operand)
+		}
+		fact := map[recordrelations.Kind]string{recordrelations.SessionKind: "session_records", recordrelations.CoordinationKind: "coordination_records"}[kind]
+		if got := reader.Facts()[fact]; got != operand {
+			t.Errorf("%s: a prompt addresses %s at %v, want %q", profile.ID, relation, got, operand)
 		}
 		if got := turn.ProgramInvocation(ctx, statement...); got != want {
 			t.Errorf("%s: a step may run %q = %v, want %v", profile.ID, statement, got, want)
