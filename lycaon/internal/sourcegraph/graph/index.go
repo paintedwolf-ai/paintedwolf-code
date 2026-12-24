@@ -27,8 +27,10 @@ type document struct {
 	analysis      *analysis
 	provider      descriptor
 	module        string
-	ids           []string
-	owner         []int
+	// bound lists every import of a file that is analyzed alone.
+	bound []boundImport
+	ids   []string
+	owner []int
 
 	flowRemaining      int
 	candidateRemaining int

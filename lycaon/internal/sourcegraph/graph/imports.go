@@ -19,6 +19,14 @@ type imported struct {
 	counted bool
 }
 
+// boundImport is one import as its file writes it.
+type boundImport struct {
+	node        int
+	module      moduleRef
+	name, alias string
+	invalid     bool
+}
+
 func (d *document) loadImport(i int) {
 	if loadLanguageImport(d, i) {
 		return
@@ -202,6 +210,10 @@ func bindModule(d *document, i, nameNode int, ref moduleRef, name, alias string)
 		d.gap(i, "imports", "duplicate_binding")
 	}
 	table[key] = imported{node: i, nameNode: nameNode, invalid: invalid, module: ref, name: name, origins: matched}
+	if d.analysis.alone {
+		d.bound = append(d.bound, boundImport{i, ref, name, alias, invalid})
+		return
+	}
 	var target any
 	resolution := "unresolved"
 	if cert == certain && len(matched) == 1 {

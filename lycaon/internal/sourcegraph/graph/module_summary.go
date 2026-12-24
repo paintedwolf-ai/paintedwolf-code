@@ -151,11 +151,19 @@ func (m *fileSummary) bytes() int64 {
 // Reuse ordinary declaration lowering, masks, import handling and lexical
 // lookup. Only the cross-file step waits for the complete inventory.
 func summarize(ctx context.Context, u *unit) (*fileSummary, error) {
+	m, _, err := summarizeWith(ctx, u, nil)
+	return m, err
+}
+
+// openCall is a call that its own file leaves open.
+type openCall func(d *document, i int, ref callReference, reason relation.UnresolvedCallReason)
+
+func summarizeWith(ctx context.Context, u *unit, open openCall) (*fileSummary, *document, error) {
 	a := newAnalysis(rows{}, demand{})
 	a.origins = a
 	a.alone = true
 	if err := a.index(ctx, "", u); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	d := a.docs[0]
 	var rootNode Node
@@ -237,7 +245,7 @@ func summarize(ctx context.Context, u *unit) (*fileSummary, error) {
 	}
 	for i, n := range d.unit.nodes {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if !d.callSite(i) {
 			continue
@@ -256,14 +264,18 @@ func summarize(ctx context.Context, u *unit) (*fileSummary, error) {
 			if proven(options, basis) && options[0].file == d.unit.file.Path {
 				site.target = slots[options[0].index]
 			} else {
-				m.sites.leave(classifyUnresolved(len(options), basis))
+				reason := classifyUnresolved(len(options), basis)
+				m.sites.leave(reason)
+				if open != nil {
+					open(d, i, ref, reason)
+				}
 				continue
 			}
 		}
 		site.returned, site.use = d.result(i)
 		m.sites.calls = append(m.sites.calls, site)
 	}
-	return m, nil
+	return m, d, nil
 }
 
 func (c *Cache) dropModule(el *list.Element) {
