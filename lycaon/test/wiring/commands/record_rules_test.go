@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -109,9 +110,9 @@ func (c ruledCall) result(t *testing.T) string {
 	return ""
 }
 
-// card runs the call and returns the first approval that waits, wherever in the
-// chat it was asked, with the call's end.
-func (c ruledCall) card(t *testing.T) (wire.CheckpointEvent, <-chan error) {
+// cards runs the call and hands over each approval that waits, wherever in the
+// chat it was asked, until the call ends or asked returns false.
+func (c ruledCall) cards(t *testing.T, asked func(wire.CheckpointEvent) bool) <-chan error {
 	t.Helper()
 	stream, unsubscribe, err := c.h.Events.Subscribe(t.Context(), events.Subscription{Project: c.project, Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe to checkpoints", err)
@@ -121,7 +122,8 @@ func (c ruledCall) card(t *testing.T) (wire.CheckpointEvent, <-chan error) {
 	for {
 		select {
 		case err := <-done:
-			t.Fatalf("the call ended without a card (%v): %s", err, c.result(t))
+			done <- err
+			return done
 		case env := <-stream:
 			if env.Topic != wire.EventTopicCheckpoint {
 				continue
@@ -130,11 +132,29 @@ func (c ruledCall) card(t *testing.T) (wire.CheckpointEvent, <-chan error) {
 			testutil.FailErr(t, "encode checkpoint event", err)
 			var card wire.CheckpointEvent
 			testutil.FailErr(t, "decode checkpoint event", json.Unmarshal(raw, &card))
-			if card.Status == wire.CheckpointStatusPending && card.ToolApproval != nil {
-				return card, done
+			if card.Status == wire.CheckpointStatusPending && card.ToolApproval != nil && !asked(card) {
+				return done
 			}
 		}
 	}
+}
+
+// card runs the call until its first approval waits.
+func (c ruledCall) card(t *testing.T) (wire.CheckpointEvent, <-chan error) {
+	t.Helper()
+	var first wire.CheckpointEvent
+	done := c.cards(t, func(card wire.CheckpointEvent) bool { first = card; return false })
+	if first.ID == "" {
+		t.Fatalf("the call ended without a card (%v): %s", <-done, c.result(t))
+	}
+	return first, done
+}
+
+// decline answers a card with no.
+func (c ruledCall) decline(t *testing.T, card wire.CheckpointEvent) {
+	t.Helper()
+	_, err := c.h.Sessions.Checkpoints.ResolveCheckpoint(c.h.OwnerCtx(t, t.Context()), card.SessionID, card.ID, card.Kind, &hitl.DecisionResult{Approved: false}, nil)
+	testutil.FailErr(t, "decline", err)
 }
 
 // inChat makes the call in a chat that has a plan and a finished worker.
@@ -215,6 +235,18 @@ func ruledAttempts(t *testing.T) (attempts []ruledAttempt, tools []string) {
 	return attempts, tools
 }
 
+const recordCommits = `SELECT operation_id FROM record_commits WHERE session_id IN family`
+
+// written is what the attempt can change, as it is now.
+func (c ruledCall) written(t *testing.T, a ruledAttempt) []string {
+	t.Helper()
+	out := c.everywhere(t, recordCommits)
+	if a.changes != "" {
+		out = append(out, c.everywhere(t, a.changes)...)
+	}
+	return out
+}
+
 // A person's rule for a tool holds for every row that stands for its call: a
 // denied one writes nothing, and one that asks shows one card, as the tool's
 // own call does. A row that stands for no tool's call is judged by none.
@@ -235,29 +267,21 @@ func TestRulesForAToolHoldForItsRows(t *testing.T) {
 			}
 			return p.inChat(t, a.calls, a.args, rules.String())
 		}
-		const commits = `SELECT operation_id FROM record_commits WHERE session_id IN family`
 		if a.tool == "" {
 			t.Run(a.name+"/stands for no call", func(t *testing.T) {
 				c := start(t, "deny")
 				testutil.FailErr(t, "run", c.run())
-				if len(c.everywhere(t, commits)) != 1 {
+				if len(c.everywhere(t, recordCommits)) != 1 {
 					t.Errorf("nothing was written: %s", c.result(t))
 				}
 			})
 			continue
 		}
 		watch := func(t *testing.T, c ruledCall) func(when string) {
-			read := func() []string {
-				out := c.everywhere(t, commits)
-				if a.changes != "" {
-					out = append(out, c.everywhere(t, a.changes)...)
-				}
-				return out
-			}
-			was := read()
+			was := c.written(t, a)
 			return func(when string) {
 				t.Helper()
-				if now := read(); !slices.Equal(now, was) {
+				if now := c.written(t, a); !slices.Equal(now, was) {
 					t.Errorf("%s: %v became %v", when, was, now)
 				}
 			}
@@ -281,10 +305,55 @@ func TestRulesForAToolHoldForItsRows(t *testing.T) {
 				t.Errorf("%d cards wait, the first about %+v", len(pending), card.ToolApproval.Plan.Presentation)
 			}
 			unchanged("while the card waits")
-			_, err = c.h.Sessions.Checkpoints.ResolveCheckpoint(c.h.OwnerCtx(t, t.Context()), card.SessionID, card.ID, card.Kind, &hitl.DecisionResult{Approved: false}, nil)
-			testutil.FailErr(t, "decline", err)
+			c.decline(t, card)
 			testutil.FailErr(t, "run", <-done)
 			unchanged("declined")
 		})
+	}
+}
+
+// Without a rule of a person, a row asks as often as the tool's own call, at
+// every posture: writing a record as SQL is no reason for a question.
+func TestARowAsksWhenItsToolDoes(t *testing.T) {
+	p := newProgramHost(t)
+	attempts, _ := ruledAttempts(t)
+	for _, posture := range gate.AllPostures() {
+		p.usePosture(t, posture)
+		questions := func(t *testing.T, a ruledAttempt) (asked int) {
+			var c ruledCall
+			if a.inWorker {
+				c = p.inWorker(t, a.calls, a.args, "")
+			} else {
+				c = p.inChat(t, a.calls, a.args, "")
+			}
+			was := c.written(t, a)
+			done := c.cards(t, func(card wire.CheckpointEvent) bool {
+				asked++
+				c.decline(t, card)
+				return true
+			})
+			testutil.FailErr(t, "run", <-done)
+			if asked == 0 && slices.Equal(c.written(t, a), was) {
+				t.Errorf("%s asked nothing and wrote nothing: %s", a.name, c.result(t))
+			}
+			return asked
+		}
+		own := map[string]int{}
+		for _, a := range attempts {
+			if a.name == a.tool {
+				own[a.tool] = questions(t, a)
+				t.Logf("%s: %s asks %d times", posture, a.tool, own[a.tool])
+			}
+		}
+		for _, a := range attempts {
+			if a.name == a.tool {
+				continue
+			}
+			t.Run(string(posture)+"/"+a.name, func(t *testing.T) {
+				if got := questions(t, a); got != own[a.tool] {
+					t.Errorf("the row asks %d times, %q asks %d times", got, a.tool, own[a.tool])
+				}
+			})
+		}
 	}
 }
