@@ -5,7 +5,7 @@ import { thinkingOptions } from "./thinking-overrides.ts";
 import type { LocalRuntimeState, ModelPolicy, ProviderKindTemplate, ProviderMeta } from "../../api/types.ts";
 import {
   addPoolRow,
-  assignmentPatch,
+  editedPolicyPatch,
   clearProviderFromModelPolicy,
   defaultModelPatch,
   hasDefaultModel,
@@ -1252,18 +1252,11 @@ describe("default model patches", () => {
     expect(summarizerPatch({ provider_id: "", model: "" })).toEqual({ lite: null });
   });
 
-  it("assignmentPatch clears unassigned slots", () => {
-    const patch = assignmentPatch({
-      coordinator: ref,
-      lite: { provider_id: "", model: "" },
+  it("editedPolicyPatch clears an edited slot without a model and leaves the others out", () => {
+    expect(editedPolicyPatch({ coordinator: ref, lite: undefined })).toEqual({ coordinator: ref, lite: null });
+    expect(editedPolicyPatch({ agent_pool: { selection: "first", models: [ref] } })).toEqual({
       agent_pool: { selection: "first", models: [ref] },
     });
-    expect(patch).toEqual({
-      coordinator: ref,
-      lite: null,
-      agent_pool: { selection: "first", models: [ref] },
-    });
-    expect(assignmentPatch({ agent_pool: { selection: "first", models: [] } }).coordinator).toBeNull();
   });
 
   it("providerRemovalPatch omits unchanged slots", () => {

@@ -1,9 +1,8 @@
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
-import { createEffect, createMemo, Show, untrack } from "solid-js";
+import { createMemo, Show } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
-import type { SettingsLimitsPatch } from "../../../api/types.ts";
-import { createLimitsDraft } from "../../../settings/budgets/limits-model.ts";
-import { createSettingsAutoSave } from "../../../settings/settings-auto-save.ts";
+import type { SettingsLimitsPatch, SettingsLimitsResponse } from "../../../api/types.ts";
+import { defineSettingsForm, useSettingsForm } from "../../../settings/settings-form.ts";
 import { SETTINGS_EDITOR_COPY } from "../../../settings/editor/settings-editor-copy.ts";
 import {
   SPEND_CEILING_WARN_RATIO,
@@ -31,44 +30,30 @@ type Props = {
   embedded?: boolean;
 };
 
+const limitsForm = defineSettingsForm({
+  read: ({ limits }) => limits,
+  locked: ({ limits }) => (limits?.rejected?.length ?? 0) > 0,
+  send: (client, fields) => client.updateLimitsSettings(fields),
+  receive: (actions, limits) => actions.setLimits(limits),
+});
+
 export function BudgetsEditor(props: Props) {
-  const draftState = createLimitsDraft(() => props.settingsStore.state.limits);
-  const draft = draftState.value;
+  const form = useSettingsForm(limitsForm, props);
+  const draft = form.value;
   const rejected = () => props.settingsStore.state.limits?.rejected ?? [];
-
-  const autoSave = createSettingsAutoSave({
-    isReady: () => draft() != null && rejected().length === 0,
-    isDirty: draftState.dirty,
-    save: async () => {
-      const body = draftState.beginSave();
-      props.settingsStore.actions.setError(undefined);
-      try {
-        const updated = await props.client.updateLimitsSettings(body);
-        // Acknowledging alone would briefly render the stale host value.
-        draftState.acknowledge(body);
-        props.settingsStore.actions.setLimits(updated);
-      } catch (err) {
-        props.settingsStore.actions.setError(
-          err instanceof Error ? err.message : String(err),
-        );
-      } finally {
-        draftState.finishSave();
-      }
-    },
-  });
-
-  createEffect(
-    () => [draft(), rejected().length, draftState.dirty()] as const,
-    () => untrack(autoSave.schedule),
-  );
 
   /** An emptied field keeps the last value; saving it would mean zero. */
   const patchNumber = (key: NumericLimitKey, n: number | null) => {
-    if (n !== null) draftState.edit(key, n);
+    if (n === null) return;
+    const fields: Partial<SettingsLimitsResponse> = {};
+    fields[key] = n;
+    form.edit(fields);
   };
 
   const patchBool = (key: "spend_ceiling_enabled" | "spend_soft_stop" | "coordinator_loop", checked: boolean) => {
-    draftState.edit(key, checked);
+    const fields: Partial<SettingsLimitsResponse> = {};
+    fields[key] = checked;
+    form.edit(fields);
   };
 
   const ceilingReadout = createMemo(() => {
@@ -131,7 +116,7 @@ export function BudgetsEditor(props: Props) {
                   data-testid="spend-ceiling-usd"
                   onNumber={(val) => {
                     if (val === null) return;
-                    draftState.edit("session_spend_ceiling_nano_usd", Math.round(val * NANO_PER_USD));
+                    form.edit({ session_spend_ceiling_nano_usd: Math.round(val * NANO_PER_USD) });
                   }}
                 />
               </DenField>
@@ -147,7 +132,7 @@ export function BudgetsEditor(props: Props) {
                   data-testid="spend-warning-percent"
                   onNumber={(percent) => {
                     if (percent === null) return;
-                    draftState.edit("spend_warning_ratio", percent / 100);
+                    form.edit({ spend_warning_ratio: percent / 100 });
                   }}
                 />
               </DenField>
@@ -253,7 +238,7 @@ export function BudgetsEditor(props: Props) {
                   value={Math.round((limitsSnap().llm_turn_timeout_ms ?? 0) / 1000)}
                   onNumber={(val) => {
                     if (val === null) return;
-                    draftState.edit("llm_turn_timeout_ms", Math.round(val * 1000));
+                    form.edit({ llm_turn_timeout_ms: Math.round(val * 1000) });
                   }}
                 />
               </DenField>
@@ -263,7 +248,7 @@ export function BudgetsEditor(props: Props) {
                   value={Math.round((limitsSnap().coordinator_host_turn_timeout_ms ?? 0) / 1000)}
                   onNumber={(val) => {
                     if (val === null) return;
-                    draftState.edit("coordinator_host_turn_timeout_ms", Math.round(val * 1000));
+                    form.edit({ coordinator_host_turn_timeout_ms: Math.round(val * 1000) });
                   }}
                 />
               </DenField>
@@ -273,7 +258,7 @@ export function BudgetsEditor(props: Props) {
                   value={Math.round((limitsSnap().coordinator_max_sleep_ms ?? 0) / 1000)}
                   onNumber={(val) => {
                     if (val === null) return;
-                    draftState.edit("coordinator_max_sleep_ms", Math.round(val * 1000));
+                    form.edit({ coordinator_max_sleep_ms: Math.round(val * 1000) });
                   }}
                 />
               </DenField>
@@ -283,7 +268,7 @@ export function BudgetsEditor(props: Props) {
                   value={Math.round((limitsSnap().await_parent_workers_timeout_ms ?? 0) / 1000)}
                   onNumber={(val) => {
                     if (val === null) return;
-                    draftState.edit("await_parent_workers_timeout_ms", Math.round(val * 1000));
+                    form.edit({ await_parent_workers_timeout_ms: Math.round(val * 1000) });
                   }}
                 />
               </DenField>
@@ -291,7 +276,7 @@ export function BudgetsEditor(props: Props) {
           </SettingsGovernedGroup>
         )}
       </ShowLatest>
-      <Show when={autoSave.saving()}>
+      <Show when={form.saving()}>
         <p class="den-settings-hint" data-testid="budgets-saving">
           {SETTINGS_EDITOR_COPY.saving}
         </p>

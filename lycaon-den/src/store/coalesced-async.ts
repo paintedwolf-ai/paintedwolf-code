@@ -90,49 +90,40 @@ export function createThrottledAsyncScheduler(
 
   const interval = () =>
     typeof intervalMs === "function" ? intervalMs() : intervalMs;
+  const clearTimer = () => {
+    clearTimeout(timer);
+    timer = undefined;
+  };
 
-  // The armed timer is the cooldown marker, whether or not a run is pending.
-  const armTrailing = () => {
-    const wait = Math.max(0, lastRunAt + interval() - Date.now());
-    if (timer !== undefined) clearTimeout(timer);
-    timer = setTimeout(() => {
-      timer = undefined;
-      if (!pending) return;
-      pending = false;
-      void flush();
-    }, wait);
+  const arm = () => {
+    clearTimer();
+    const wait = lastRunAt + interval() - Date.now();
+    if (wait > 0) timer = setTimeout(() => void flush(), wait);
+    else void flush();
   };
 
   const flush = async () => {
-    if (running) {
-      pending = true;
-      return;
-    }
+    clearTimer();
+    pending = false;
     running = true;
     try {
       await run();
     } finally {
       running = false;
       lastRunAt = Date.now();
-      armTrailing();
+      if (pending) arm();
     }
   };
 
   return {
     schedule() {
       pending = true;
-      if (running) return;
-      if (timer !== undefined) {
-        armTrailing();
-        return;
-      }
-      pending = false;
-      void flush();
+      if (!running) arm();
     },
     cancel() {
-      if (timer !== undefined) clearTimeout(timer);
-      timer = undefined;
+      clearTimer();
       pending = false;
+      lastRunAt = 0;
     },
   };
 }
