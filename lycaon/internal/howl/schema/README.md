@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 6f2c83383fb557663f9764881cedb72e349de305dceea24a89d5d9fe7c1906b2
+DDL SHA-256 f2cb52b5d6087b37a2313f3da33740ae373ecdaa23316c42a3c7f7569e9e9aa8
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -438,13 +438,43 @@ CREATE TABLE message_parts(message_id TEXT NOT NULL, part_ord INTEGER NOT NULL, 
 ## records.observations
 
 ```sql
-CREATE TABLE observations(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, message_id TEXT, worker_id TEXT, agent_type TEXT, leg_id TEXT, run_id TEXT, tool TEXT NOT NULL, kind TEXT NOT NULL, root_id TEXT, path TEXT, line INTEGER, end_line INTEGER, url TEXT, status TEXT NOT NULL, exit_code INTEGER, rejection_code TEXT, untrusted INTEGER NOT NULL, trust TEXT, verified INTEGER NOT NULL, resolution TEXT NOT NULL, is_current INTEGER, line_count INTEGER NOT NULL, complete INTEGER NOT NULL, snippet TEXT, created_at TEXT NOT NULL, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id));
+CREATE TABLE observations(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, message_id TEXT, worker_id TEXT, agent_type TEXT, leg_id TEXT, run_id TEXT, tool TEXT NOT NULL, kind TEXT NOT NULL, shape TEXT, root_id TEXT, path TEXT, line INTEGER, end_line INTEGER, url TEXT, status TEXT NOT NULL, exit_code INTEGER, rejection_code TEXT, untrusted INTEGER NOT NULL, trust TEXT, verified INTEGER NOT NULL, resolution TEXT NOT NULL, line_count INTEGER NOT NULL, complete INTEGER NOT NULL, snippet TEXT, created_at TEXT NOT NULL, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id));
 ```
 
 ## records.observation_lines
 
 ```sql
-CREATE TABLE observation_lines(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, line_no INTEGER NOT NULL, text TEXT NOT NULL, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id,line_no));
+CREATE TABLE observation_lines(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, line_no INTEGER NOT NULL /* skips the lines a result left out */, stream TEXT /* stdout or stderr; the lines of stderr follow those of stdout */, text TEXT NOT NULL, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id,line_no));
+```
+
+## records.process_details
+
+```sql
+CREATE TABLE process_details(id TEXT NOT NULL PRIMARY KEY, incarnation TEXT NOT NULL, mode TEXT NOT NULL, command TEXT NOT NULL, exit_code INTEGER, signal TEXT, refusals INTEGER, reason TEXT, failure TEXT, started_at TEXT NOT NULL, ended_at TEXT, quiet_ms INTEGER /* milliseconds since the program last wrote output; compare with >= to wait for quiet */);
+```
+
+## records.output
+
+```sql
+CREATE TABLE output(seq INTEGER NOT NULL, epoch TEXT NOT NULL, task_id TEXT NOT NULL, "offset" INTEGER NOT NULL, end_offset INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY(task_id,epoch,"offset"));
+```
+
+## records.network
+
+```sql
+CREATE TABLE network(task_id TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, transport TEXT NOT NULL, request_method TEXT NOT NULL, request_path TEXT NOT NULL, response_status INTEGER, outcome TEXT, allowed INTEGER NOT NULL /* 1 when policy allowed the dial; says nothing about the reply */, inherited INTEGER NOT NULL, attempts INTEGER NOT NULL, dial_error TEXT, rule_pack TEXT, rule_id TEXT, rule_title TEXT, PRIMARY KEY(task_id,host,port,transport,request_method,request_path,allowed,inherited));
+```
+
+## records.confinement
+
+```sql
+CREATE TABLE confinement(task_id TEXT NOT NULL PRIMARY KEY, confined INTEGER NOT NULL, host_execution INTEGER NOT NULL, network_mode TEXT, network_posture TEXT, boundary_refusal TEXT /* read before blaming the sandbox */, socks_proxy INTEGER NOT NULL, process_control INTEGER NOT NULL, credential_store INTEGER NOT NULL, local_listen INTEGER NOT NULL, local_listen_ports TEXT, loopback_connect INTEGER NOT NULL, loopback_connect_ports TEXT, remote_package_environment TEXT, remote_package_hosts TEXT, remote_package_read_paths TEXT, settled_processes INTEGER NOT NULL, sandbox_refusals_omitted INTEGER NOT NULL, refusal_witness TEXT);
+```
+
+## records.sandbox_refusals
+
+```sql
+CREATE TABLE sandbox_refusals(task_id TEXT NOT NULL, operation TEXT NOT NULL, target TEXT NOT NULL, process TEXT NOT NULL, count INTEGER NOT NULL, recovery TEXT NOT NULL, "grant" TEXT, layer TEXT, peer_refusal TEXT NOT NULL, own_socket_reference TEXT, PRIMARY KEY(task_id,operation,target,process,peer_refusal));
 ```
 
 ## records.workers

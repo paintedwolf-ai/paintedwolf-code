@@ -451,10 +451,9 @@ func filterPermitted[R any](r Reach, rel Name, rows []R, values func(R) []any, s
 		return nil
 	}
 	width, _ := r.Topology.Width(rel, scopeVal)
-	widened := width == WidthProject || width == WidthAll
 	out := make([]R, 0, len(rows))
 	for _, row := range rows {
-		if r.rowPermitted(meta, values(row), cols, widened) {
+		if r.rowPermitted(meta, values(row), cols, width) {
 			out = append(out, row)
 		}
 	}
@@ -474,10 +473,12 @@ func textAt(row []any, idx int) string {
 	return s
 }
 
-func (r Reach) rowPermitted(meta Relation, row []any, cols authorityColumns, widened bool) bool {
+func (r Reach) rowPermitted(meta Relation, row []any, cols authorityColumns, width Width) bool {
 	top := r.Topology
 	// Visible-root filter applies whenever a row carries a root_id and VisibleRoots is configured.
-	if cols.root >= 0 && top.VisibleRoots != nil {
+	// It knows this project's folders only: a read of every project is judged by the
+	// reader, which asks each project for its own.
+	if cols.root >= 0 && top.VisibleRoots != nil && width != WidthAll {
 		if rid := textAt(row, cols.root); rid != "" && !top.VisibleRoots[rid] {
 			return false
 		}
@@ -486,7 +487,7 @@ func (r Reach) rowPermitted(meta Relation, row []any, cols authorityColumns, wid
 	wid := textAt(row, cols.worker)
 	switch meta.Kind {
 	case SessionKind:
-		if widened {
+		if width == WidthProject || width == WidthAll {
 			return true
 		}
 		if !top.ownsSessionAndWorker(cols.session >= 0, sid, wid) {
