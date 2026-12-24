@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -39,12 +40,11 @@ type comparedFile struct {
 	ledger *sourceledger.Store
 	p      wire.Project
 	repo   string
+	path   string
 	abs    string
 	before []byte
 	after  []byte
 }
-
-const comparedPath = "src/note.txt"
 
 func (f comparedFile) put(t *testing.T, content []byte) {
 	t.Helper()
@@ -77,7 +77,7 @@ var comparisonStarts = map[string]func(*testing.T, comparedFile) wire.SourceComp
 		gittest.Run(t, f.repo, "commit", "--allow-empty", "-m", "start")
 		f.put(t, f.after)
 		return wire.SourceComparisonSelector{Commit: &wire.CommitComparisonSource{
-			Kind: "commit", RootID: f.p.Roots[0].ID, Path: comparedPath,
+			Kind: "commit", RootID: f.p.Roots[0].ID, Path: f.path,
 		}}
 	},
 	"the staged state": func(t *testing.T, f comparedFile) wire.SourceComparisonSelector {
@@ -85,12 +85,12 @@ var comparisonStarts = map[string]func(*testing.T, comparedFile) wire.SourceComp
 		gittest.Run(t, f.repo, "add", "-A")
 		f.put(t, f.after)
 		return wire.SourceComparisonSelector{Commit: &wire.CommitComparisonSource{
-			Kind: "commit", RootID: f.p.Roots[0].ID, Path: comparedPath, Stage: wire.CommitComparisonStageUnstaged,
+			Kind: "commit", RootID: f.p.Roots[0].ID, Path: f.path, Stage: wire.CommitComparisonStageUnstaged,
 		}}
 	},
 	"a chat": func(t *testing.T, f comparedFile) wire.SourceComparisonSelector {
 		return wire.SourceComparisonSelector{Scope: &wire.ScopeComparisonSource{
-			Kind: "scope", FileID: f.record(t).FileID, Baseline: "session:chat-1",
+			Kind: "scope", FileID: f.record(t).FileID, Baseline: "session:" + f.chat(),
 		}}
 	},
 	"one step": func(t *testing.T, f comparedFile) wire.SourceComparisonSelector {
@@ -99,6 +99,9 @@ var comparisonStarts = map[string]func(*testing.T, comparedFile) wire.SourceComp
 		}}
 	},
 }
+
+// chat keeps the changes of one case apart from those of the others.
+func (f comparedFile) chat() string { return "chat-" + filepath.Base(f.path) }
 
 func (f comparedFile) record(t *testing.T) sourceledger.WalkFile {
 	t.Helper()
@@ -110,12 +113,12 @@ func (f comparedFile) record(t *testing.T) sourceledger.WalkFile {
 		op = wire.SourceChangeOpDelete
 	}
 	testutil.FailErr(t, "record the change", f.ledger.Record(t.Context(), sourceledger.RecordInput{
-		RecordLocation: sourceledger.RecordLocation{RootID: f.p.Roots[0].ID, Path: comparedPath},
-		ProjectID:      f.p.ID, Op: op, Origin: wire.SourceChangeOriginAgent, SessionID: "chat-1", Turn: 1,
+		RecordLocation: sourceledger.RecordLocation{RootID: f.p.Roots[0].ID, Path: f.path},
+		ProjectID:      f.p.ID, Op: op, Origin: wire.SourceChangeOriginAgent, SessionID: f.chat(), Turn: 1,
 		Before: f.before, After: f.after,
 	}))
 	walk, err := f.ledger.Walk.QueryWalk(t.Context(), f.p.ID,
-		sourceledger.Baseline{Kind: sourceledger.BaselineSession, SessionID: "chat-1"}, 10, 0, sourceledger.CommitLens{})
+		sourceledger.Baseline{Kind: sourceledger.BaselineSession, SessionID: f.chat()}, 10, 0, sourceledger.CommitLens{})
 	testutil.FailErr(t, "read the change", err)
 	if len(walk.Files) != 1 || len(walk.Files[0].Effects) != 1 {
 		t.Fatalf("recorded change = %+v", walk.Files)
@@ -144,15 +147,31 @@ func tipOf(content []byte) wire.SourceTip {
 	return wire.SourceTip{State: wire.SourceTipStateContent, Sha256: textfile.SHA256(content)}
 }
 
-func newComparedFile(t *testing.T, before, after []byte) comparedFile {
+// comparedProject serves the cases of one kind of comparison, each with a file of its own.
+type comparedProject struct {
+	srv    *hostapi.Server
+	ledger *sourceledger.Store
+	p      wire.Project
+	repo   string
+	root   string
+	files  int
+}
+
+func newComparedProject(t *testing.T) *comparedProject {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	ledger, _, withLedger := contractfixture.TestSourceLedger(t)
 	srv := contractfixture.NewTestServer(t, contractfixture.WithTestGitManager, withLedger, contractfixture.WithPassiveSourceInventory)
 	repo, nested := contractfixture.NestedRootRepo(t)
+	return &comparedProject{srv: srv, ledger: ledger, p: contractfixture.CreateProjectForTest(t, srv, nested), repo: repo, root: nested}
+}
+
+func (c *comparedProject) file(before, after []byte) comparedFile {
+	c.files++
+	path := fmt.Sprintf("src/note-%d.txt", c.files)
 	return comparedFile{
-		srv: srv, ledger: ledger, p: contractfixture.CreateProjectForTest(t, srv, nested),
-		repo: repo, abs: filepath.Join(nested, comparedPath), before: before, after: after,
+		srv: c.srv, ledger: c.ledger, p: c.p, repo: c.repo,
+		path: path, abs: filepath.Join(c.root, path), before: before, after: after,
 	}
 }
 
@@ -161,6 +180,7 @@ func newComparedFile(t *testing.T, before, after []byte) comparedFile {
 func TestRestoringAComparisonAndUndoingItKeepEveryByte(t *testing.T) {
 	text := fileContents["text"]
 	for start, selectComparison := range comparisonStarts {
+		project := newComparedProject(t)
 		for name, content := range fileContents {
 			for _, change := range []struct {
 				name          string
@@ -170,9 +190,9 @@ func TestRestoringAComparisonAndUndoingItKeepEveryByte(t *testing.T) {
 				{"to " + name, append([]byte("start "), text...), content},
 			} {
 				t.Run(start+"/"+change.name, func(t *testing.T) {
-					f := newComparedFile(t, change.before, change.after)
+					f := project.file(change.before, change.after)
 					request := wire.SourceComparisonRestoreRequest{
-						OperationID: uuid.NewString(), RootID: f.p.Roots[0].ID, Path: comparedPath,
+						OperationID: uuid.NewString(), RootID: f.p.Roots[0].ID, Path: f.path,
 						Comparison: selectComparison(t, f), Base: tipOf(f.after),
 					}
 					target := "/v1/projects/" + f.p.ID + "/source/comparison/restore"
@@ -201,14 +221,15 @@ func TestRestoringAComparisonAndUndoingItKeepEveryByte(t *testing.T) {
 // A file that changed after the person saw the comparison stays as it is.
 func TestRestoringAComparisonLeavesAFileTheChangeDoesNotDescribe(t *testing.T) {
 	for start, selectComparison := range comparisonStarts {
+		project := newComparedProject(t)
 		for name, now := range fileContents {
 			t.Run(start+"/"+name, func(t *testing.T) {
-				f := newComparedFile(t, []byte("start\n"), []byte("seen\n"))
+				f := project.file([]byte("start\n"), []byte("seen\n"))
 				comparison := selectComparison(t, f)
 				f.put(t, now)
 				code := postRestore(t, f.srv, "/v1/projects/"+f.p.ID+"/source/comparison/restore",
 					wire.SourceComparisonRestoreRequest{
-						OperationID: uuid.NewString(), RootID: f.p.Roots[0].ID, Path: comparedPath,
+						OperationID: uuid.NewString(), RootID: f.p.Roots[0].ID, Path: f.path,
 						Comparison: comparison, Base: tipOf(f.after),
 					}, nil)
 				if code != http.StatusConflict {
@@ -222,12 +243,12 @@ func TestRestoringAComparisonLeavesAFileTheChangeDoesNotDescribe(t *testing.T) {
 
 // Content that history does not keep could not be brought back by an undo.
 func TestRestoringAComparisonRefusesToReplaceContentHistoryDoesNotKeep(t *testing.T) {
-	f := newComparedFile(t, []byte("start\n"), []byte("only copy\n"))
+	f := newComparedProject(t).file([]byte("start\n"), []byte("only copy\n"))
 	comparison := comparisonStarts["the last commit"](t, f)
-	f.ledger.SetContentWithheld(func(_ context.Context, _, _, rel string) bool { return rel == comparedPath })
+	f.ledger.SetContentWithheld(func(_ context.Context, _, _, rel string) bool { return rel == f.path })
 	code := postRestore(t, f.srv, "/v1/projects/"+f.p.ID+"/source/comparison/restore",
 		wire.SourceComparisonRestoreRequest{
-			OperationID: uuid.NewString(), RootID: f.p.Roots[0].ID, Path: comparedPath,
+			OperationID: uuid.NewString(), RootID: f.p.Roots[0].ID, Path: f.path,
 			Comparison: comparison, Base: tipOf(f.after),
 		}, nil)
 	if code != http.StatusUnprocessableEntity {
