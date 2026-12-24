@@ -157,7 +157,7 @@ func seedMultiPassCompactionSession(t *testing.T, h *durableHistoryHarness, pair
 			api.Message{
 				ID:        fmt.Sprintf("vf06-asst-%03d", i),
 				Role:      api.MessageRoleAssistant,
-				Content:   fmt.Sprintf("Step %03d observation: %s", i, strings.Repeat("module boundary detail ", 55)),
+				Content:   fmt.Sprintf("Step %03d observation: %s", i, strings.Repeat("module boundary detail ", 150)),
 				ToolCalls: []api.ToolCall{{ID: callID, Name: "command", Args: map[string]any{"command": fmt.Sprintf("cat pkg/mod_%03d.go", i)}}},
 			},
 			api.Message{
@@ -168,7 +168,7 @@ func seedMultiPassCompactionSession(t *testing.T, h *durableHistoryHarness, pair
 					ToolCallID:     callID,
 					Tool:           "command",
 					Outcome:        api.ToolResultOutcomeCompleted,
-					Content:        fmt.Sprintf("Tool %03d output: %s", i, strings.Repeat("verified line ", 70)),
+					Content:        fmt.Sprintf("Tool %03d output: %s", i, strings.Repeat("verified line ", 200)),
 					Invocation:     &api.InvocationReceipt{ID: fmt.Sprintf("vf06-rcpt-%03d", i), ToolCallID: callID, Tool: "command", Invoked: true, Status: "completed", SourceVerdict: "passed"},
 					CommandProgram: &api.CommandProgramReceipt{ID: fmt.Sprintf("vf06-prog-%03d", i), ParentReceiptID: fmt.Sprintf("vf06-rcpt-%03d", i), State: "completed", StatusCode: &exitZero},
 				},
@@ -324,15 +324,33 @@ type stagingRecoveryFixture struct {
 	baselineOutcome stagingPublicOutcome
 }
 
+func buildMultiPassReferencesBaseline(t *testing.T, h *durableHistoryHarness, sessID string, wantThroughOrd int64) {
+	t.Helper()
+	// Build a real multi-page references_only baseline through ForceCompact
+	// without spending synthesis calls yet, so enrichment spans multiple passes
+	// under unchanged ChunkMaxPerPass and MaxContinuationSources limits.
+	h.svc.SetCompactor(compaction.NewSimpleCompactor(h.cfg, nil))
+	defer h.svc.SetCompactor(compaction.NewSimpleCompactor(h.cfg, h.summarizer))
+	for step := 0; step < 6; step++ {
+		_, err := h.svc.ForceCompact(t.Context(), sessID)
+		testutil.FailErr(t, fmt.Sprintf("baseline force compact step %d", step+1), err)
+		h.svc.Wait()
+		testutil.FailErr(t, "wait baseline step", h.svc.Runner.WaitContext(t.Context()))
+		_, cont, _ := effectiveViewContinuation(t, h.store, sessID)
+		if cont.ThroughOrd >= wantThroughOrd {
+			return
+		}
+	}
+	_, cont, _ := effectiveViewContinuation(t, h.store, sessID)
+	t.Fatalf("baseline ThroughOrd = %d, want >= %d", cont.ThroughOrd, wantThroughOrd)
+}
+
 func runUninterruptedBaseline(t *testing.T, cfg compaction.CompactionConfig, pairCount int) stagingRecoveryFixture {
 	t.Helper()
 	baseDir := t.TempDir()
 	baseH := openDurableHistoryHarness(t, baseDir, filepath.Join(baseDir, "baseline.db"), t.TempDir(), cfg, true)
 	baseSess, _ := seedMultiPassCompactionSession(t, baseH, pairCount)
-	_, err := baseH.svc.ForceCompact(t.Context(), baseSess.ID)
-	testutil.FailErr(t, "baseline force compact", err)
-	baseH.svc.Wait()
-	testutil.FailErr(t, "baseline wait initial synthesis", baseH.svc.Runner.WaitContext(t.Context()))
+	buildMultiPassReferencesBaseline(t, baseH, baseSess.ID, 140)
 
 	maxPasses := 1 + (pairCount*2)/max(1, cfg.ChunkMaxPerPass)
 	for pass := 0; pass < maxPasses; pass++ {
@@ -367,14 +385,7 @@ func (f stagingRecoveryFixture) prepareHeldBaseline(t *testing.T) (*durableHisto
 	dir := t.TempDir()
 	h := openDurableHistoryHarness(t, dir, filepath.Join(dir, "store.db"), t.TempDir(), f.cfg, true)
 	sess, _ := seedMultiPassCompactionSession(t, h, f.pairCount)
-	_, err := h.svc.ForceCompact(t.Context(), sess.ID)
-	testutil.FailErr(t, "force compact", err)
-	h.svc.Wait()
-	testutil.FailErr(t, "wait initial synthesis", h.svc.Runner.WaitContext(t.Context()))
-	callsAfterInitial := h.summarizer.synthCalls()
-	if callsAfterInitial == 0 || callsAfterInitial > f.cfg.ChunkMaxPerPass {
-		t.Fatalf("initial synthesis calls = %d, want in [1..%d]", callsAfterInitial, f.cfg.ChunkMaxPerPass)
-	}
+	buildMultiPassReferencesBaseline(t, h, sess.ID, 140)
 	reloadedSess, err := h.store.Sessions.Get(t.Context(), sess.ID)
 	testutil.FailErr(t, "reload session", err)
 	_, err = h.svc.Load(t.Context(), reloadedSess)
@@ -382,9 +393,9 @@ func (f stagingRecoveryFixture) prepareHeldBaseline(t *testing.T) (*durableHisto
 	_ = h.svc.enrichment.claimDiscretionary(sess.ID, "held-prefix-episode")
 	view, cont, _ := effectiveViewContinuation(t, h.store, sess.ID)
 	if cont.Reason == messageview.ContinuationReasonSummarized {
-		t.Fatalf("fixture settled on first pass; need remaining work for staging tests")
+		t.Fatalf("fixture settled before staging; need remaining work for staging tests")
 	}
-	return h, sess.ID, callsAfterInitial, view.Continuation.SummaryThroughOrd
+	return h, sess.ID, h.summarizer.synthCalls(), view.Continuation.SummaryThroughOrd
 }
 
 func (f stagingRecoveryFixture) testInterruptBeforeStaging(t *testing.T) {
