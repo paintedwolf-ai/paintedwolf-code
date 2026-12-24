@@ -10,6 +10,7 @@ import (
 	"slices"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/branchretention"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -19,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -315,7 +317,7 @@ func TestRestartGivesAReviewerItsSubjectBack(t *testing.T) {
 	view := w.liveView(round.WorkspaceRoot)
 	mutate(t, view, "checkpoint-A\n")
 	w.publish(&lane, view, "cp-A")
-	roots := []projectroot.RootRef{{ID: fixtureRootID, Path: w.project, IsPrimary: true}}
+	roots := []projectroot.RootRef{{ID: fixtureRootID, Label: fixtureRootID, Path: w.project, IsPrimary: true}}
 	binding, _, err := w.engine.Workspace.CreateStackedWorkerBranch(t.Context(), roots, fixtureRootID, "reviewer.1", "cp-A")
 	testutil.FailErr(t, "prepare the reviewer's view", err)
 	w.recordConnection(binding.Root)
@@ -350,10 +352,13 @@ func TestALaneThatCannotBeRebuiltIsReplaced(t *testing.T) {
 	if !errors.Is(err, worker.ErrWorkerBranchClaimFailed) {
 		t.Fatalf("claim without a workspace = %v", err)
 	}
-	won, err := engine.Queue.Fail(t.Context(), round, err)
-	if err != nil || !won {
-		t.Fatalf("fail the round: won=%v err=%v", won, err)
-	}
+	// This process still has the lost view open, which a restarted one does not, so failing the
+	// round here would publish it. The records are settled as the restarted process leaves them.
+	now := timelayout.Format(time.Now().UTC())
+	_, err = w.database.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'failed', completed_at = ? WHERE id = 'job-1'`, now)
+	testutil.FailErr(t, "fail the round", err)
+	_, err = w.database.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = ? WHERE job_id = 'job-1'`, now)
+	testutil.FailErr(t, "settle the round", err)
 	records, err := engine.Recovery.ListInterruptedRecords(filepath.Base(round.WorkspaceRoot))
 	testutil.FailErr(t, "interrupted work", err)
 	if len(records) != 1 || !quarantineHolds(t, records[0].QuarantineDir, "only-copy\n") {
