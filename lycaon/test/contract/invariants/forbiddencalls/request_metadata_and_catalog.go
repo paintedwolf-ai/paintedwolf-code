@@ -82,7 +82,7 @@ var requestMetadataAndCatalog = []invariants.Invariant{{
 		files := r.GoFiles(invariants.Tests, testDirs...)
 		r.Expect(len(files), "Go test files")
 		for _, f := range files {
-			if strings.HasPrefix(f.Rel, "internal/llm/providerprofile/providerprofiletest/") {
+			if !canName(f, providerprofilePkgPath, modelinfoPkgPath) || strings.HasPrefix(f.Rel, "internal/llm/providerprofile/providerprofiletest/") {
 				continue
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {

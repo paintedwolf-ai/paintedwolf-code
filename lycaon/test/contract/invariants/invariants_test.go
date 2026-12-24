@@ -25,8 +25,8 @@ func TestMain(m *testing.M) {
 	extpacks.SetActive(stock.Catalog)
 	code := snibtest.Run(m, families...)
 	if corpus, err := invariants.Shared(); err == nil {
-		if stats := corpus.Stats(); stats.GoParses > 1 || stats.TypeChecks > 1 {
-			println("invariants: the Go corpus loaded more than once:", stats.GoParses, "parses,", stats.TypeChecks, "type-checks")
+		if stats := corpus.Stats(); stats.GoParses > 0 {
+			println("invariants: a test other than TestInvariants loaded the Go tree")
 			code = 1
 		}
 		if err := corpus.Close(); err != nil {
@@ -37,11 +37,16 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// TestInvariants evaluates every rule of every family against the repository.
-// Running families sequentially avoids a 450-way goroutine fanout under -race
-// while keeping the shared typed program usable for the process lifetime.
+// TestInvariants evaluates every rule of every family against the repository,
+// one after another to avoid a 450-way goroutine fanout under -race. The typed
+// program is most of this binary's memory and only this test reads it, so it
+// ends with the test instead of staying while the examples run.
 func TestInvariants(t *testing.T) {
-	corpus, err := invariants.Shared()
-	contractcheck.FailErr(t, "invariants.Shared failed", err)
+	corpus, err := invariants.Open()
+	contractcheck.FailErr(t, "open the repository", err)
+	t.Cleanup(func() { contractcheck.FailErr(t, "close the repository", corpus.Close()) })
 	snibtest.Check(t, corpus, families...)
+	if stats := corpus.Stats(); stats.GoParses > 1 || stats.TypeChecks > 1 {
+		t.Errorf("the Go tree loaded more than once: %d parses, %d type-checks", stats.GoParses, stats.TypeChecks)
+	}
 }

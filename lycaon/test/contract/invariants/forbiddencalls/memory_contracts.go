@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -48,7 +49,9 @@ var memoryContracts = []invariants.Invariant{{
 			byDir[f.Dir] = append(byDir[f.Dir], f)
 		}
 		for _, files := range byDir {
-			checkOnceMemoOwnership(r, files)
+			if slices.ContainsFunc(files, func(f *invariants.GoFile) bool { return canName(f, "sync") }) {
+				checkOnceMemoOwnership(r, files)
+			}
 		}
 	},
 }}

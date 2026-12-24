@@ -243,6 +243,9 @@ var templates = []invariants.Invariant{{
 			pongoMethodTargets = append(pongoMethodTargets, invariants.Identity{Pkg: pongoPkg, Recv: "TemplateSet", Name: name})
 		}
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal", "cmd", "pkg", "config", "test") {
+			if !canName(f, pongoPkg, pongoplainPkg) {
+				continue
+			}
 			hasPongo := f.Imports(pongoPkg)
 			for _, imp := range f.Syntax().Imports {
 				if imp.Name == nil || imp.Name.Name != "." {

@@ -16,6 +16,20 @@ import (
 // testDirs hold every Go test of the module.
 var testDirs = []string{"internal", "cmd", "pkg", "test"}
 
+// canName reports whether f imports or belongs to one of pkgs, so its syntax can
+// name their declarations. Syntax trees stay in memory once read, and those of
+// all test files take as much as the typed program.
+func canName(f *invariants.GoFile, pkgs ...string) bool {
+	return slices.ContainsFunc(pkgs, func(pkg string) bool { return f.Pkg == pkg || f.Imports(pkg) })
+}
+
+// declaresLike reports whether f's source holds one of the lower-case names, in
+// any case. A file without them declares no such function.
+func declaresLike(f *invariants.GoFile, names ...string) bool {
+	source := strings.ToLower(string(f.Bytes()))
+	return slices.ContainsFunc(names, func(name string) bool { return strings.Contains(source, name) })
+}
+
 var testInfrastructure = []invariants.Invariant{{
 	Name:    "refusal-witnesses-use-source-identity",
 	Claim:   "A refusal witness is selected by function and emission, so an unrelated edit that moves lines cannot change which refusal a test covers.",
@@ -48,8 +62,12 @@ var testInfrastructure = []invariants.Invariant{{
 		{Key: "internal/testutil/resourceguard/leakcheck.go", Reason: "central teardown and ignore list"},
 	},
 	Check: func(r *invariants.Run) {
+		const goleak = "go.uber.org/goleak"
 		for _, f := range r.GoFiles(invariants.AnyGo, testDirs...) {
-			r.PackageRefs(f, f.Syntax(), "go.uber.org/goleak", func(ref invariants.Reference) {
+			if !canName(f, goleak) {
+				continue
+			}
+			r.PackageRefs(f, f.Syntax(), goleak, func(ref invariants.Reference) {
 				r.ReportAt(ref.Pos, f.Rel, "goleak.%s outside resourceguard.VerifyNoLeaks", ref.Object.Name)
 			})
 		}
@@ -60,6 +78,9 @@ var testInfrastructure = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/testsetup")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Tests, testDirs...) {
+			if !declaresLike(f, "testmain") {
+				continue
+			}
 			f.Funcs(func(fn *ast.FuncDecl) {
 				if fn.Name.Name != "TestMain" {
 					return
@@ -85,6 +106,9 @@ var testInfrastructure = []invariants.Invariant{{
 		gitEnable := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/testsetup/git", Name: "Enable"}
 		uses, enables := map[string]token.Pos{}, map[string]bool{}
 		for _, f := range r.GoFiles(invariants.Tests, testDirs...) {
+			if !canName(f, gittest, gitEnable.Pkg) {
+				continue
+			}
 			r.PackageRefs(f, f.Syntax(), gittest, func(ref invariants.Reference) {
 				if !uses[f.Dir].IsValid() {
 					uses[f.Dir] = ref.Pos
@@ -123,7 +147,7 @@ var testInfrastructure = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		dbOpen := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/db", Name: "Open"}
 		for _, f := range r.GoFiles(invariants.Tests, testDirs...) {
-			if f.Dir == "internal/db" && f.PkgName == "db" {
+			if !canName(f, dbOpen.Pkg) || f.Dir == "internal/db" && f.PkgName == "db" {
 				continue
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
@@ -153,17 +177,12 @@ var testInfrastructure = []invariants.Invariant{{
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.AnyGo, testDirs...) {
-			f.Funcs(func(fn *ast.FuncDecl) {
-				name := strings.ToLower(fn.Name.Name)
-				switch {
-				case f.IsTest && !strings.HasPrefix(fn.Name.Name, "Test") && strings.Contains(name, "moduleroot"):
-					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s; use configlayout.FindModuleRoot", fn.Name.Name)
-				case f.IsTest && !strings.HasPrefix(fn.Name.Name, "Test") && strings.Contains(name, "reporoot"):
-					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s; use testutil.CheckoutRoot", fn.Name.Name)
-				case fn.Name.Name == "initGitRepo":
-					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "initGitRepo; use internal/testutil/gittest")
-				}
-			})
+			if declaresLike(f, "moduleroot", "reporoot", "initgitrepo") {
+				checkFixtureHelperNames(r, f)
+			}
+			if !canName(f, "os/exec") {
+				continue
+			}
 			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a command constructor value names no repository operation"), func(call *ast.CallExpr, id invariants.Identity) {
 				first := 0
 				if id.Name == "CommandContext" {
@@ -193,6 +212,20 @@ var testInfrastructure = []invariants.Invariant{{
 	}},
 	Check: checkHostStateAuthorityHolds,
 }}
+
+func checkFixtureHelperNames(r *invariants.Run, f *invariants.GoFile) {
+	f.Funcs(func(fn *ast.FuncDecl) {
+		name := strings.ToLower(fn.Name.Name)
+		switch {
+		case f.IsTest && !strings.HasPrefix(fn.Name.Name, "Test") && strings.Contains(name, "moduleroot"):
+			r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s; use configlayout.FindModuleRoot", fn.Name.Name)
+		case f.IsTest && !strings.HasPrefix(fn.Name.Name, "Test") && strings.Contains(name, "reporoot"):
+			r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s; use testutil.CheckoutRoot", fn.Name.Name)
+		case fn.Name.Name == "initGitRepo":
+			r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "initGitRepo; use internal/testutil/gittest")
+		}
+	})
+}
 
 // callsFunction reports a call in expr, whose value no constant can hold.
 // string("git") is a conversion.
@@ -228,7 +261,7 @@ func initializesRepository(r *invariants.Run, f *invariants.GoFile, call *ast.Ca
 	// a call that can pass init is worth.
 	if !slices.ContainsFunc(args, func(arg ast.Expr) bool {
 		value, literal := invariants.LiteralString(arg)
-		return !literal || value == "init"
+		return !literal && !callsFunction(arg) || value == "init"
 	}) {
 		return false
 	}

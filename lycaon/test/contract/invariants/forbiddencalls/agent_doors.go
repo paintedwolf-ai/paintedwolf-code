@@ -335,6 +335,9 @@ var promptReader = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		reachMarksTarget := invariants.Identity{Pkg: toolcontractPkg, Name: "ReachMarks"}
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal", "cmd", "pkg", "test") {
+			if f.IsTest && !canName(f, toolcontractPkg) {
+				continue
+			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				r.ReportAt(ref.Pos, f.Site(ref.Pos), "references toolcontract.ReachMarks")
 			}, reachMarksTarget)
