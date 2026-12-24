@@ -22,7 +22,7 @@ const (
 	maxProposalBytes = 768 << 10
 )
 
-const undecidedStates = "state IN ('pending','ready','applying')"
+const undecidedStates = "state IN (SELECT value FROM json_each(?))"
 
 type reviewUse struct{ rows, bytes, hunks int }
 
@@ -39,7 +39,11 @@ func planList(items []relation.Intent) (string, error) {
 	for i, in := range items {
 		ids[i] = in.PlanID
 	}
-	b, err := json.Marshal(ids)
+	return jsonList(ids)
+}
+
+func jsonList[T any](values []T) (string, error) {
+	b, err := json.Marshal(values)
 	return string(b), err
 }
 
@@ -48,7 +52,11 @@ func (r *Reviews) undecided(ctx context.Context, tx *sql.Tx, except []relation.I
 	if err != nil {
 		return use, err
 	}
-	err = use.scan(tx.QueryRowContext(ctx, countUse+" AND authority=? AND "+undecidedStates+" AND plan NOT IN (SELECT value FROM json_each(?))", r.entry.Key, r.entry.root.Authority, ids))
+	states, err := jsonList(ReviewStateUndecidedValues())
+	if err != nil {
+		return use, err
+	}
+	err = use.scan(tx.QueryRowContext(ctx, countUse+" AND authority=? AND "+undecidedStates+" AND plan NOT IN (SELECT value FROM json_each(?))", r.entry.Key, r.entry.root.Authority, states, ids))
 	return use, err
 }
 
@@ -61,12 +69,16 @@ func (r *Reviews) giveWay(ctx context.Context, tx *sql.Tx, waiting []relation.In
 	if err != nil {
 		return err
 	}
+	states, err := jsonList(ReviewStateUndecidedValues())
+	if err != nil {
+		return err
+	}
 	for {
 		var use reviewUse
 		if err := use.scan(tx.QueryRowContext(ctx, countUse, r.entry.Key)); err != nil || use.fits() {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, "DELETE FROM reviews WHERE rowid=(SELECT rowid FROM reviews WHERE owner=? AND (authority<>? OR NOT "+undecidedStates+") AND plan NOT IN (SELECT value FROM json_each(?)) ORDER BY "+undecidedStates+",state='partial',rowid LIMIT 1)", r.entry.Key, r.entry.root.Authority, ids)
+		res, err := tx.ExecContext(ctx, "DELETE FROM reviews WHERE rowid=(SELECT rowid FROM reviews WHERE owner=? AND (authority<>? OR NOT "+undecidedStates+") AND plan NOT IN (SELECT value FROM json_each(?)) ORDER BY "+undecidedStates+",state='partial',rowid LIMIT 1)", r.entry.Key, r.entry.root.Authority, states, ids, states)
 		if err != nil {
 			return err
 		}
