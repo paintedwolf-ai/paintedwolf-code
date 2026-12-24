@@ -1,0 +1,159 @@
+//go:build unix
+
+package exec
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+// startingMember is a member of a stopped session that ignores SIGTERM and
+// starts another program after each listing of the session, until it is
+// signalled in a way it cannot ignore. That is the moment a single listing
+// misses: the program exists before the signals and is not in the list.
+type startingMember struct {
+	t       *testing.T
+	pid     int
+	dir     string
+	stopped bool
+	started []int
+}
+
+// sessionScript runs a member in a group of its own; the leader then runs rest.
+func (m *startingMember) sessionScript(rest string) string {
+	member := filepath.Join(m.dir, "member.sh")
+	testutil.FailErr(m.t, "create request pipe", syscall.Mkfifo(filepath.Join(m.dir, "requests"), 0o600))
+	testutil.FailErr(m.t, "write member", os.WriteFile(member, []byte(`trap '' TERM
+cd "$1"
+exec 3<>requests
+echo $$ > member.tmp && mv member.tmp member.pid
+while read -r name <&3; do
+	sleep 30 3<&- &
+	echo $! > "$name.tmp" && mv "$name.tmp" "$name"
+done
+`), 0o600))
+	return fmt.Sprintf("set -m; sh %s %s & %s", strconv.Quote(member), strconv.Quote(m.dir), rest)
+}
+
+func (m *startingMember) ready() {
+	m.pid = waitForPIDFile(m.t, filepath.Join(m.dir, "member.pid"))
+}
+
+// members lists the session, then lets the member start one more program.
+func (m *startingMember) members(list func(int) []int) func(int) []int {
+	return func(sid int) []int {
+		found := list(sid)
+		if !m.stopped && osprocess.Alive(m.pid) {
+			name := fmt.Sprintf("started-%d", len(m.started))
+			requests, err := os.OpenFile(filepath.Join(m.dir, "requests"), os.O_WRONLY, 0)
+			testutil.FailErr(m.t, "open request pipe", err)
+			_, err = requests.WriteString(name + "\n")
+			testutil.FailErr(m.t, "ask for another program", err)
+			testutil.FailErr(m.t, "close request pipe", requests.Close())
+			m.started = append(m.started, waitForPIDFile(m.t, filepath.Join(m.dir, name)))
+		}
+		return found
+	}
+}
+
+func (m *startingMember) signal(deliver func(osprocess.Incarnation, syscall.Signal) error) func(osprocess.Incarnation, syscall.Signal) error {
+	return func(inc osprocess.Incarnation, sig syscall.Signal) error {
+		if inc.PID == m.pid && sig != syscall.SIGTERM {
+			m.stopped = true
+		}
+		return deliver(inc, sig)
+	}
+}
+
+func (m *startingMember) requireNothingLeft() {
+	m.t.Helper()
+	if len(m.started) == 0 {
+		m.t.Fatal("the member started no program between a listing and its signals")
+	}
+	for _, pid := range append([]int{m.pid}, m.started...) {
+		waitForProcessGone(m.t, pid)
+	}
+}
+
+func newStartingMember(t *testing.T) *startingMember {
+	member := &startingMember{t: t, dir: t.TempDir()}
+	t.Cleanup(func() {
+		for _, pid := range append([]int{member.pid}, member.started...) {
+			if pid > 0 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	return member
+}
+
+func TestStoppedCommandLeavesNoProgramStartedWhileItIsSignalled(t *testing.T) {
+	start := func(t *testing.T, rest string) (*startingMember, *unixGuard, *exec.Cmd) {
+		member := newStartingMember(t)
+		raw, err := newRunGuard(ProcessPriorityNormal)
+		testutil.FailErr(t, "newRunGuard", err)
+		guard := raw.(*unixGuard)
+		cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "sh", "-c", member.sessionScript(rest))
+		guard.configure(cmd)
+		testutil.FailErr(t, "start leader", cmd.Start())
+		testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))
+		member.ready()
+		guard.ops.sessionMembers = member.members(guard.ops.sessionMembers)
+		guard.ops.signalProcess = member.signal(guard.ops.signalProcess)
+		return member, guard, cmd
+	}
+	t.Run("while the leader runs", func(t *testing.T) {
+		member, guard, cmd := start(t, "wait")
+		guard.terminate(cmd)
+		_ = guard.wait(cmd)
+		guard.release()
+		member.requireNothingLeft()
+	})
+	t.Run("after the leader ended", func(t *testing.T) {
+		member, guard, cmd := start(t, "exit 0")
+		testutil.FailErr(t, "guard wait", guard.wait(cmd))
+		guard.terminate(cmd)
+		guard.release()
+		member.requireNothingLeft()
+	})
+}
+
+func TestReaperLeavesNoProgramStartedWhileItSignals(t *testing.T) {
+	for name, rest := range map[string]string{"the leader runs": "wait", "the leader ended": "exit 0"} {
+		t.Run(name, func(t *testing.T) {
+			member := newStartingMember(t)
+			cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "sh", "-c", member.sessionScript(rest))
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			testutil.FailErr(t, "start leader", cmd.Start())
+			ended := make(chan struct{})
+			leader, ok := osprocess.IncarnationOf(cmd.Process.Pid)
+			if !ok {
+				t.Fatal("leader incarnation unreadable")
+			}
+			member.ready()
+			memberInc, ok := osprocess.IncarnationOf(member.pid)
+			if !ok {
+				t.Fatal("member incarnation unreadable")
+			}
+			go func() { _ = cmd.Wait(); close(ended) }()
+			if rest != "wait" {
+				testutil.AwaitClosed(t, "the leader exits", ended)
+			}
+			ops := defaultReaperOps()
+			ops.sessionMembers = member.members(ops.sessionMembers)
+			ops.signalProcess = member.signal(ops.signalProcess)
+			reapGroupEntry(&reaperEntry{kind: reaperGroup, leader: leader, members: []osprocess.Incarnation{memberInc}}, ops, nil)
+			member.requireNothingLeft()
+			testutil.AwaitClosed(t, "the leader exits", ended)
+		})
+	}
+}
