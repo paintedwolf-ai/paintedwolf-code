@@ -538,7 +538,10 @@ func TestForceCompactPreservesCoverageAcrossCoveredPasses(t *testing.T) {
 
 	view, ok, err := h.store.Compaction.GetCompactionView(t.Context(), sess.ID)
 	testutil.FailErr(t, "read view after multi-pass ForceCompact", err)
-	if !ok || view == nil || view.CoveredThroughOrd != wantCovered ||
+	if !ok || view == nil {
+		t.Fatalf("missing compaction view after multi-pass ForceCompact: ok=%v", ok)
+	}
+	if view.CoveredThroughOrd != wantCovered ||
 		view.CoveredThroughID != wantLast.ID || view.SourceSeq != wantLast.Seq {
 		t.Fatalf("covered boundary = (ord=%d id=%q seq=%d), want (ord=%d id=%q seq=%d)",
 			view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq, wantCovered, wantLast.ID, wantLast.Seq)
