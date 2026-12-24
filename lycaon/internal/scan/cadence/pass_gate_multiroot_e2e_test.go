@@ -360,6 +360,27 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 	}, nil, ""); err == nil {
 		t.Fatal("ensureAssessmentForScan accepted stale first secondary result")
 	}
+	// Roots that cannot be read are reported as such, never as a scan that does not match.
+	var frozen string
+	testutil.FailErr(t, "read frozen roots", reopened.QueryRowContext(ctx,
+		`SELECT required_roots_json FROM security_full_passes WHERE id = ?`, freshPassID).Scan(&frozen))
+	setFrozen := func(value string) {
+		t.Helper()
+		_, err := reopened.ExecContext(ctx, `UPDATE security_full_passes SET required_roots_json = ? WHERE id = ?`, value, freshPassID)
+		testutil.FailErr(t, "write frozen roots", err)
+	}
+	setFrozen(`{"not":"an-array"}`)
+	if err := reopenedStore.Runs.Insert(ctx, api.CodeScan{
+		CanonicalPath:    cpApp,
+		ScannerID:        "lycaon-sast",
+		AssessmentID:     freshPassID,
+		SourceSnapshotID: "snap-app-live",
+		TargetKind:       api.ScanTargetFull,
+		Status:           api.CodeScanStatusPending,
+	}, nil, ""); !errors.Is(err, scanbase.ErrCorruptPassRoots) {
+		t.Fatalf("scan of a pass with unreadable roots: err = %v, want ErrCorruptPassRoots", err)
+	}
+	setFrozen(frozen)
 	// Rotate cpApp's series away from freshPassID, then verify a legitimate retry
 	// with the dispatch-bound snapshot snap-app-live succeeds.
 	testutil.FailErr(t, "rotate cpApp series", reopenedStore.Series.UpsertSeries(ctx, scanbase.SeriesRow{
