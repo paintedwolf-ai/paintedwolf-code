@@ -316,7 +316,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 	hasAssistant := strings.TrimSpace(assistantMessageID) != ""
 	if l.Control.Deps.AssertRunnable != nil {
 		if err := l.Control.Deps.AssertRunnable(ctx, sessionID); err != nil {
-			if hasAssistant {
+			if stopsAnsweredTurn(assistantMessageID, err) {
 				result.breakToolLoop = true
 				return result, nil
 			}

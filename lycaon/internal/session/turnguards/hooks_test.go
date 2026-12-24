@@ -138,7 +138,7 @@ func TestBeforeToolHoldsATaskWhileItsWorkflowIsUnread(t *testing.T) {
 	unread := errors.New("run cannot be read")
 	svc := preInvokeService(t, stubState{state: surface.ImplementSessionState{WorkflowUnread: unread}})
 	sess := &api.Session{ID: "coord-1", Posture: api.SessionPostureBuild}
-	if _, _, err := svc.BeforeTool(t.Context(), sess, nil, "task", map[string]any{"prompt": "work"}); !errors.Is(err, unread) {
+	if _, _, err := svc.BeforeTool(t.Context(), sess, nil, "task", map[string]any{"prompt": "work", "agent_type": "path-explorer"}); !errors.Is(err, unread) {
 		t.Fatalf("task while the workflow is unread = %v", err)
 	}
 }

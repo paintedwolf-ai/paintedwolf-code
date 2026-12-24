@@ -183,8 +183,7 @@ loop:
 		}
 		if l.Control.Deps.AssertRunnable != nil {
 			if err := l.Control.Deps.AssertRunnable(turnCtx, id); err != nil {
-				var unread *workflowfacts.UnreadError
-				if st.lastAssistantID != "" && !errors.As(err, &unread) {
+				if stopsAnsweredTurn(st.lastAssistantID, err) {
 					loopExit = loopExitAssertRunnable
 					break
 				}
@@ -263,6 +262,13 @@ loop:
 
 	closeoutCtx := hostctx.WithRoundMode(ctx, id, sess.Mode)
 	return l.finalizePromptLoopRun(closeoutCtx, sess, id, profileID, userPrompt, maxIter, closeoutNudgeSent, loopExit, in, st)
+}
+
+// stopsAnsweredTurn reports whether a turn that has an answer ends with it: its
+// run was stopped. A run that could not be read was not, and ends the turn held.
+func stopsAnsweredTurn(assistantMessageID string, err error) bool {
+	var unread *workflowfacts.UnreadError
+	return strings.TrimSpace(assistantMessageID) != "" && !errors.As(err, &unread)
 }
 
 // handleInterveningUserSend drains any queued user send that arrived during a
