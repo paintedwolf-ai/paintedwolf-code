@@ -1,10 +1,8 @@
 import { isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
 import { createSignal } from "solid-js";
 import { dropRefusedPicks, isPickRefusal } from "../../components/git/git-worktree-inspection.ts";
-import { canEditLoadedSource, sourceSaveErrorMessage } from "../../components/source/editor/source-editor-model.ts";
-import { LycaonApiError } from "../../api/http.ts";
-import type { SourceEncoding } from "../../api/types.ts";
-import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
+import { canEditLoadedSource, isSourceWriteConflict, sourceSaveErrorMessage } from "../../components/source/editor/source-editor-model.ts";
+import { saveDraftToCheckout, type CheckoutDestination } from "./checkout-draft-save.ts";
 import { discardEditorDocument, editorReplica, publishEditorDocumentDraft } from "./editor-document.ts";
 import { recordInventoryOpen } from "../tree/file-inventory.ts";
 import { LatestOperation } from "./files-buffer-request-tracking.ts";
@@ -13,7 +11,7 @@ import { filesBufferText, type FileBuffer } from "./files-buffer-state.ts";
 import { activeProjectWorktreeIds } from "../source/files-checkout-scope.ts";
 import { saveProjectFileDocument } from "./project-file-document-save.ts";
 import { applyFilesBufferEditorDocument, discardFilesBufferDraft, markFilesBufferLoading, setFilesBufferEol } from "./project-files-buffer-io.ts";
-import { closeFilesBuffer, openFilesBuffer } from "./project-files-buffer-lifecycle.ts";
+import { openFilesBuffer } from "./project-files-buffer-lifecycle.ts";
 import { setFilesActiveBuffer } from "./project-files-buffers.ts";
 import type { EolKind } from "../../components/source/editor/eol.ts";
 import { pushProjectJump } from "../components/project-files-jump-bridge.ts";
@@ -22,8 +20,10 @@ import { dropFilesEditorHandlers } from "../editor/files-editor-host.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 
 export function createFileDocumentCommands({ projectId, client, sourceSessionId, state, versionForBuffer,
-  refreshScopeMarks, setSaveError }: Pick<FilesScope, "projectId" | "client" | "sourceSessionId" | "state" |
-  "versionForBuffer" | "refreshScopeMarks" | "setSaveError">) {
+  refreshScopeMarks, setSaveError, openMerge }: Pick<FilesScope, "projectId" | "client" | "sourceSessionId" | "state" |
+  "versionForBuffer" | "refreshScopeMarks" | "setSaveError"> & {
+  openMerge: (key: FileBufferKey, destination?: CheckoutDestination) => Promise<void>;
+}) {
   let savedFlashTimer: ReturnType<typeof setTimeout> | undefined;
   const [saving, setSaving] = createSignal(false);
   const [changingEditorState, setChangingEditorState] = createSignal(false);
@@ -169,72 +169,42 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
   };
   const toggleLineEndings = (buf: FileBuffer) => chooseLineEndings(buf, buf.eol === "crlf" ? "lf" : "crlf");
 
-  /** Saves an unavailable checkout's retained draft into the currently inspected live checkout. */
+  /** Saves an unavailable checkout's retained draft into a live checkout. A different version there is reviewed first. */
   const saveToActiveCheckout = async (
     key: FileBufferKey,
-    destination?: { rootId?: string; path?: string; worktreeId?: string },
+    requested?: Partial<CheckoutDestination>,
   ): Promise<FileBufferKey | null> => {
     flushFilesDraftSyncFor(projectId(), key);
     const buf = state().byKey[key];
     const c = client();
     if (!buf || !c || saving()) return null;
-    const targetRootId = destination?.rootId?.trim() || buf.rootId;
-    const targetPath = destination?.path?.trim() || buf.path;
-    const targetWorktreeId = destination?.worktreeId?.trim() || activeProjectWorktreeIds(projectId())?.[0];
-    const text = filesBufferText(buf);
+    const { encoding, baseSha256 } = buf;
+    if (!encoding || !baseSha256) {
+      setSaveError("Could not determine which version of the file this draft is based on.");
+      return null;
+    }
+    const destination = {
+      rootId: requested?.rootId?.trim() || buf.rootId,
+      path: requested?.path?.trim() || buf.path,
+      worktreeId: requested?.worktreeId?.trim() || activeProjectWorktreeIds(projectId())?.[0],
+    };
     setSaving(true);
     setSaveError(null);
     try {
-      let baseSha256 = "";
-      let existingEncoding: SourceEncoding | undefined;
-      try {
-        const existing = await c.getProjectSource(projectId(), targetPath, {
-          rootId: targetRootId,
-          sessionId: sourceSessionId(),
-          ...(targetWorktreeId ? { worktreeId: targetWorktreeId } : {}),
-        });
-        baseSha256 = existing.sha256 ?? "";
-        existingEncoding = existing.encoding;
-      } catch (readErr) {
-        if (readErr instanceof LycaonApiError && readErr.code === API_ERROR_CODE.SOURCE_NOT_FOUND) {
-          const createReq = { operation_id: crypto.randomUUID(), path: targetPath, kind: "file" as const, root_id: targetRootId };
-          if (targetWorktreeId) await c.createProjectSourceEntry(projectId(), createReq, sourceSessionId(), targetWorktreeId);
-          else await c.createProjectSourceEntry(projectId(), createReq, sourceSessionId());
-          baseSha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-        } else {
-          throw readErr;
-        }
-      }
-      const encoding: SourceEncoding | undefined = buf.encoding ?? existingEncoding;
-      if (!encoding) {
-        setSaveError("Could not determine the file encoding.");
+      const saved = await saveDraftToCheckout({
+        client: c, projectId: projectId(), sessionId: sourceSessionId(), key, destination,
+        draft: { text: filesBufferText(buf), eol: buf.eol, encoding, baseSha256 },
+      });
+      void refreshScopeMarks();
+      return saved;
+    } catch (error) {
+      if (isSourceWriteConflict(error)) {
+        await openMerge(key, destination);
         return null;
       }
-      const req = {
-        operation_id: crypto.randomUUID(),
-        root_id: targetRootId,
-        path: targetPath,
-        content: text,
-        encoding,
-        base_sha256: baseSha256,
-      };
-      const written = targetWorktreeId
-        ? await c.replaceProjectSource(projectId(), req, sourceSessionId(), targetWorktreeId)
-        : await c.replaceProjectSource(projectId(), req, sourceSessionId());
-      void refreshScopeMarks();
-      const nextKey = openFilesBuffer(projectId(), {
-        rootId: targetRootId,
-        rootLabel: buf.rootLabel,
-        path: written.path || targetPath,
-        intent: "permanent",
-        ...(targetWorktreeId ? { worktreeId: targetWorktreeId } : { branchId: state().rootCheckouts[targetRootId]?.branchId }),
-      });
-      void closeFilesBuffer(projectId(), key, { discardDraft: true });
-      return nextKey;
-    } catch (error) {
       setSaveError(sourceSaveErrorMessage(error));
       // A save is a write: refused picks are dropped and the person saves again.
-      if (isPickRefusal(error)) void dropRefusedPicks({ projectId: projectId(), worktreeIds: targetWorktreeId });
+      if (isPickRefusal(error)) void dropRefusedPicks({ projectId: projectId(), worktreeIds: destination.worktreeId });
       return null;
     } finally {
       setSaving(false);
