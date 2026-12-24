@@ -66,7 +66,7 @@ func (d *delivery) columns() []any {
 }
 
 // settle adds the message that holds a result, or the mark of its removal.
-func (f *statementFacts) settle(ctx context.Context, handle db.Handle, o *observation) error {
+func (f *statementFacts) settle(ctx context.Context, handle db.ReadHandle, o *observation) error {
 	from, as := o.sessionID, o.handle
 	if o.details.MintedIn != "" {
 		from = o.details.MintedIn
@@ -106,7 +106,7 @@ func (f *statementFacts) settle(ctx context.Context, handle db.Handle, o *observ
 
 // readSessionResults reads the messages and the marks in one snapshot, so a
 // removal shows one or the other.
-func readSessionResults(ctx context.Context, handle db.Handle, sessionID string) (sessionResults, error) {
+func readSessionResults(ctx context.Context, handle db.ReadHandle, sessionID string) (sessionResults, error) {
 	out := sessionResults{delivered: map[string]delivery{}, projected: map[string]projection{}}
 	tx, err := handle.BeginReadTx(ctx)
 	if err != nil {
@@ -152,7 +152,7 @@ func readSessionResults(ctx context.Context, handle db.Handle, sessionID string)
 	return out, nil
 }
 
-func readPrograms(ctx context.Context, handle db.Handle, rootSessionID string) (map[string]delivery, error) {
+func readPrograms(ctx context.Context, handle db.ReadHandle, rootSessionID string) (map[string]delivery, error) {
 	out := map[string]delivery{}
 	err := eachRow(ctx, handle, `SELECT json_extract(m.result,'$.command_program.id'), `+deliveryColumns+`
 		FROM (SELECT *, NULLIF(tool_result_json,'') AS result FROM messages WHERE role = 'tool' AND search_visible

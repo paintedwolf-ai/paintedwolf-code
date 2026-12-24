@@ -18,7 +18,7 @@ type RelationCaller struct {
 }
 
 type relationReader struct {
-	db      db.Handle
+	db      db.ReadHandle
 	dataDir string
 	caller  RelationCaller
 	work    *statementWork
