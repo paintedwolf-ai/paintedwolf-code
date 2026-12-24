@@ -129,7 +129,7 @@ func (l *toolInvocations) attachVisual(
 	}
 	stamped, err := visual.AttachToolResult(ctx, l.Deps.VisualStore, rootSessionID, sessionID, result.ToolCallID, result, capture, content)
 	if err != nil {
-		visualLog.Error("picture of a tool result was not stored",
+		visualLog.Warn("picture of a tool result was not stored",
 			"session_id", sessionID, "tool_call_id", result.ToolCallID, "tool", result.Tool, "error", err)
 		return content
 	}
