@@ -7,7 +7,7 @@ import "testing"
 func TestOnlyTheDeclaredCommandProvesASessionDatabase(t *testing.T) {
 	language, err := LanguageV1()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("load the command language: %v", err)
 	}
 	proved := 0
 	for _, spec := range language.Commands {
