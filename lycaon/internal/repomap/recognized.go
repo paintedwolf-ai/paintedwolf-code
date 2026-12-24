@@ -12,65 +12,41 @@ import (
 	"github.com/odvcencio/gotreesitter"
 )
 
-// recognized decides which definitions and calls of a file with a parse error
-// count. A definition counts when its own name and parameters are whole. An
-// error around it says nothing about it: one missing brace can put a whole file
-// inside an error. Nor does an error before its name, where a grammar may not
-// know a modifier or a macro. An error in a body takes away only what the error
-// node holds.
+// recognized decides which definitions of a file with a parse error count. One
+// counts when its own name and parameters are whole. An error around it says
+// nothing about it: one missing brace can put a whole file inside an error. Nor
+// does an error before its name, where a grammar may not know a modifier or a
+// macro. An error in its body takes away only what the error node holds.
 func recognized(m gotreesitter.QueryMatch, w *treeWalk) bool {
-	var definition, reference, name *gotreesitter.Node
+	var definition, name *gotreesitter.Node
 	for _, c := range m.Captures {
 		switch {
 		case c.Name == "name":
 			name = c.Node
 		case strings.HasPrefix(c.Name, "definition."):
 			definition = c.Node
-		case strings.HasPrefix(c.Name, "reference."):
-			reference = c.Node
 		}
 	}
-	switch {
-	case definition != nil:
-		if name == nil {
-			name = definition
-		}
-		for node := range upTo(name, definition) {
-			if fault(node) {
-				return false
-			}
-		}
-		return !fault(definition) && !signatureBroken(definition, name, w)
-	case reference != nil:
-		if name == nil {
-			name = reference
-		}
-		return callform.Counts(func(yield func(callform.Damage) bool) {
-			for node := range upTo(name, reference) {
-				if !yield(w.damage(node)) {
-					return
-				}
-			}
-			yield(w.damage(reference))
-		})
+	if definition == nil {
+		return true
 	}
-	return true
+	if name == nil {
+		name = definition
+	}
+	return !brokenBetween(name, definition) && !signatureBroken(definition, name, w)
 }
 
-// upTo walks from a name to the last node below the whole declaration or call.
-// A name beside its call ends at the first node that holds more than the call.
-func upTo(name, whole *gotreesitter.Node) iter.Seq[*gotreesitter.Node] {
-	return func(yield func(*gotreesitter.Node) bool) {
-		for n := name; n != nil && n != whole; n = n.Parent() {
-			if holds(n, whole) && !holds(whole, n) || !yield(n) {
-				return
-			}
+// brokenBetween reports a fault on the way from a name up to its definition.
+func brokenBetween(name, definition *gotreesitter.Node) bool {
+	for node := name; node != nil; node = node.Parent() {
+		if fault(node) {
+			return true
+		}
+		if node.StartByte() <= definition.StartByte() && node.EndByte() >= definition.EndByte() {
+			return false
 		}
 	}
-}
-
-func holds(outer, inner *gotreesitter.Node) bool {
-	return outer.StartByte() <= inner.StartByte() && inner.EndByte() <= outer.EndByte()
+	return false
 }
 
 // Place says how a projection of the named syntax takes a node.
@@ -86,8 +62,8 @@ const (
 	Open
 )
 
-// PlaceOf decides it for every projection. Recovery marks what it skipped as
-// extra, like a comment, and whole calls can stand in it.
+// PlaceOf decides it. Recovery marks what it skipped as extra, like a comment,
+// and whole calls can stand in it.
 func PlaceOf(node *gotreesitter.Node, lang *gotreesitter.Language) Place {
 	switch {
 	case node == nil:
@@ -144,9 +120,9 @@ func fault(node *gotreesitter.Node) bool { return node.IsError() || node.IsMissi
 // can only be a macro. Skipped punctuation takes nothing away.
 func signatureBroken(definition, name *gotreesitter.Node, w *treeWalk) bool {
 	end := definition.EndByte()
-	start, _, hasBody := findBodySpan(w, definition)
+	start, hasBody := bodyStart(w, definition)
 	if hasBody {
-		end = uint32(start) //nolint:gosec // the start of a node is a uint32
+		end = start
 	}
 	var header []*gotreesitter.Node
 	last := -1
@@ -243,4 +219,86 @@ func parameterBroken(node *gotreesitter.Node, w *treeWalk) bool {
 		}
 	}
 	return false
+}
+
+// bodyStart finds where the only body of a definition starts.
+func bodyStart(w *treeWalk, node *gotreesitter.Node) (uint32, bool) {
+	lang := w.lang
+	// 1. The standard tree-sitter field name.
+	if body := node.ChildByFieldName("body", lang); body != nil {
+		return body.StartByte(), true
+	}
+
+	// 2. Language-specific grammar shapes.
+	named := slices.Collect(w.named(node))
+	switch w.name {
+	case "r":
+		// binary_operator lhs: identifier, rhs: function_definition
+		if rhs := node.ChildByFieldName("rhs", lang); rhs != nil {
+			if body := rhs.ChildByFieldName("body", lang); body != nil {
+				return body.StartByte(), true
+			}
+		}
+	case "ocaml":
+		// value_definition -> let_binding -> body
+		for _, c := range named {
+			if c.Type(lang) == "let_binding" {
+				if body := c.ChildByFieldName("body", lang); body != nil {
+					return body.StartByte(), true
+				}
+			}
+		}
+	case "elixir":
+		// (call target: (identifier "def") (arguments ...) (do_block ...))
+		for _, c := range named {
+			if c.Type(lang) == "do_block" {
+				return c.StartByte(), true
+			}
+		}
+	case "clojure", "commonlisp":
+		// (defn name [args] body...) and (defun (defun_header ...) body...)
+		header := map[string]string{"clojure": "vec_lit", "commonlisp": "defun_header"}[w.name]
+		at := slices.IndexFunc(named, func(c *gotreesitter.Node) bool { return c.Type(lang) == header })
+		if at >= 0 && at+1 < len(named) {
+			return named[at+1].StartByte(), true
+		}
+	case "scheme":
+		// (define (name args...) body...)
+		if len(named) >= 3 && named[1].Type(lang) == "list" {
+			return named[2].StartByte(), true
+		}
+	case "jsonnet":
+		// (bind (id) (params) <body_expr>) and (field (fieldname) (params) <body_expr>)
+		params := false
+		for _, child := range named {
+			// Comments and what recovery skipped are extra.
+			if params && !child.IsExtra() {
+				return child.StartByte(), true
+			}
+			params = params || child.Type(lang) == "params"
+		}
+	case "julia":
+		// Short-form assignment definitions bind the body as the final child.
+		if node.Type(lang) == "assignment" && len(named) >= 2 {
+			return named[len(named)-1].StartByte(), true
+		}
+	}
+
+	// 3. Unambiguous single body child by well-known node kind.
+	var matched *gotreesitter.Node
+	for _, c := range named {
+		switch c.Type(lang) {
+		case "block", "compound_statement", "statement_block", "function_body", "method_body",
+			"body", "body_statement", "script_block", "closure", "do_block", "arrow_expression_clause":
+			if matched != nil {
+				// More than one candidate: the body is unknown.
+				return 0, false
+			}
+			matched = c
+		}
+	}
+	if matched != nil {
+		return matched.StartByte(), true
+	}
+	return 0, false
 }

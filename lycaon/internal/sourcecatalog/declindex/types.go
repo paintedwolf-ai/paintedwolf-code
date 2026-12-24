@@ -1,9 +1,11 @@
 package declindex
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -24,6 +26,28 @@ const (
 	DeclarationStatePartial   DeclarationState = "partial"
 	DeclarationStateError     DeclarationState = "error"
 	DeclarationStateOversized DeclarationState = "oversized"
+)
+
+// IncompleteReason names why a result may leave out declarations.
+type IncompleteReason string
+
+const (
+	// ReasonWarming, ReasonUncovered and ReasonUnproven answer a warm-only
+	// query: a scan is running, some files have none, or nothing shows whether
+	// the stored declarations still match the folder.
+	ReasonWarming   IncompleteReason = "warm_only_warming"
+	ReasonUncovered IncompleteReason = "warm_only_uncovered"
+	ReasonUnproven  IncompleteReason = "warm_only_unproven"
+
+	ReasonDiscoveryError         IncompleteReason = "discovery_error"
+	ReasonPermissionDenied       IncompleteReason = "permission_denied"
+	ReasonAuthorityRevoked       IncompleteReason = "authority_revoked"
+	ReasonNotRegular             IncompleteReason = "symlink_or_nonregular"
+	ReasonConcurrentModification IncompleteReason = "concurrent_modification"
+	ReasonFileOversized          IncompleteReason = "file_oversized"
+	ReasonUncoveredFile          IncompleteReason = "uncovered_file"
+	ReasonParseOrReadError       IncompleteReason = "parse_or_read_error"
+	ReasonSyntaxError            IncompleteReason = "syntax_error"
 )
 
 // ExtractedDeclaration is one verified declaration returned by a DeclarationExtractor.
@@ -104,7 +128,7 @@ type DeclarationResult struct {
 	// files again, whether or not they changed.
 	Retry             bool
 	Incomplete        bool
-	IncompleteReasons []string
+	IncompleteReasons []IncompleteReason
 	Limited           bool
 	FilesScanned      int
 	FilesReused       int
@@ -183,6 +207,8 @@ type Host struct {
 	StampOf         func(os.FileInfo) FileStamp
 	PathAllowed     func(rel string, scope Scope) bool
 	MaxOpenStores   int
+	// AwaitFile waits until no maintenance is about to remove the store file.
+	AwaitFile func(ctx context.Context, file string) error
 	// YieldBackground gives up the scan's admission and waits to be admitted
 	// again, so that more urgent work goes first.
 	YieldBackground func(ctx context.Context) error
@@ -191,11 +217,26 @@ type Host struct {
 	ChangeFloor func(*os.File) ChangeFloor
 }
 
+// Tree names the files one store holds the declarations of.
+type Tree struct {
+	Key       string
+	ProjectID string
+	RootID    string
+	RootPath  string
+	// Within is the attached root that holds RootPath. Empty means RootPath.
+	Within string
+}
+
+func (t Tree) attached() string {
+	return filepath.Clean(cmp.Or(t.Within, t.RootPath))
+}
+
 // Query selects declarations from a root's declaration inventory.
 type Query struct {
 	ProjectID      string
 	RootID         string
 	RootPath       string
+	Within         string
 	Scope          Scope
 	Name           string
 	Prefix         string
@@ -308,7 +349,7 @@ func CatalogMetaPrefix(size int64, modTime time.Time) string {
 	return fmt.Sprintf("%d:%d:", size, modTime.UnixNano())
 }
 
-func appendUniqueReason(reasons []string, reason string) []string {
+func appendUniqueReason(reasons []IncompleteReason, reason IncompleteReason) []IncompleteReason {
 	if reason == "" || slices.Contains(reasons, reason) {
 		return reasons
 	}

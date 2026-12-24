@@ -9,12 +9,20 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
+// Reasons for a region without facts.
+const (
+	regionLanguage = "unsupported_embedded_language"
+	// regionLimit marks the first region past the limit. Later ones have no
+	// facts either.
+	regionLimit = "embedded_region_limit"
+)
+
 // regionField names how a region binds its names.
 func regionField(r repomap.EmbeddedRegion) string {
 	switch {
-	case r.Element == repomap.EmbedHandler && r.Scoped:
+	case r.Handler && r.Scoped:
 		return "scoped_event"
-	case r.Element == repomap.EmbedHandler:
+	case r.Handler:
 		return "event_handler"
 	case r.Setup:
 		return "script_setup"
@@ -34,9 +42,7 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, li
 	}
 	bySpan := map[[2]int]repomap.EmbeddedRegion{}
 	for _, r := range listed {
-		if r.Element != repomap.EmbedStyle {
-			bySpan[[2]int{r.Start, r.End}] = r
-		}
+		bySpan[[2]int{r.Start, r.End}] = r
 	}
 	leaves := map[int]repomap.EmbeddedRegion{}
 	for i, n := range outer.Nodes {
@@ -61,7 +67,7 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, li
 		}
 		if region.Language != "" {
 			if parses == repomap.MaxEmbeddedRegions {
-				gaps = append(gaps, graph.SyntaxGap{Reason: string(repomap.EmbedLimit), Line: n.Line, Column: n.Column})
+				gaps = append(gaps, graph.SyntaxGap{Reason: regionLimit, Line: n.Line, Column: n.Column})
 				break
 			}
 			parses++
@@ -71,7 +77,7 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, li
 			return graph.Syntax{}, err
 		}
 		if reason != "" {
-			gaps = append(gaps, graph.SyntaxGap{Reason: string(reason), Line: n.Line, Column: n.Column})
+			gaps = append(gaps, graph.SyntaxGap{Reason: reason, Line: n.Line, Column: n.Column})
 			continue
 		}
 		held += cap(parsed.Nodes) + cap(parsed.Comments) + cap(parsed.Declarations)
@@ -126,13 +132,13 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, li
 }
 
 // region parses one region, or says why it has no facts.
-func (p *Parser) region(ctx context.Context, src []byte, r repomap.EmbeddedRegion, held int) (graph.Syntax, repomap.EmbedGapReason, error) {
+func (p *Parser) region(ctx context.Context, src []byte, r repomap.EmbeddedRegion, held int) (graph.Syntax, string, error) {
 	if r.Language == "" {
-		return graph.Syntax{}, repomap.EmbedUnsupported, nil
+		return graph.Syntax{}, regionLanguage, nil
 	}
 	grammar := grammars.DetectLanguageByName(r.Language)
 	if grammar == nil {
-		return graph.Syntax{}, repomap.EmbedUnsupported, nil
+		return graph.Syntax{}, regionLanguage, nil
 	}
 	parsed, err := p.project(ctx, *grammar, src, held, nil)
 	if err != nil {

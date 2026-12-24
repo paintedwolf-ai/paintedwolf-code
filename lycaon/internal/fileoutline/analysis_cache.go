@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -152,7 +151,7 @@ func canceledAnalysis(ctx context.Context, filename string, src []byte) Result {
 func (c *analysisCache) storeLocked(key string, result Result, weight int64) {
 	entry := &analysisCacheEntry{key: key, result: result, bytes: weight}
 	// Failed snapshots back off before another parse.
-	if result.DefinitionError() != nil || slices.ContainsFunc(result.EmbeddedGaps, func(g repomap.EmbeddedGap) bool { return g.Reason == repomap.EmbedUnfinished }) {
+	if result.DefinitionError() != nil {
 		entry.expires = time.Now().Add(30 * time.Second)
 	}
 	c.entries[key] = c.order.PushFront(entry)
@@ -192,10 +191,7 @@ func analysisResultBytes(key string, result Result) int64 {
 		size += int64(32 + len(symbol.Kind) + len(symbol.Name))
 	}
 	for _, definition := range result.Definitions {
-		size += int64(88 + len(definition.Kind) + len(definition.Name))
-	}
-	for _, gap := range result.EmbeddedGaps {
-		size += int64(64 + len(gap.Language))
+		size += int64(64 + len(definition.Kind) + len(definition.Name))
 	}
 	for _, diagnostic := range result.Errors {
 		size += int64(32 + len(diagnostic.Snippet) + len(diagnostic.Kind))
@@ -243,7 +239,6 @@ func cloneResult(result Result) Result {
 	}
 	cloned.Symbols = append([]Symbol(nil), result.Symbols...)
 	cloned.Definitions = append([]repomap.DefinitionSpan(nil), result.Definitions...)
-	cloned.EmbeddedGaps = append([]repomap.EmbeddedGap(nil), result.EmbeddedGaps...)
 	cloned.Errors = append([]SyntaxDiagnostic(nil), result.Errors...)
 	if result.Parses != nil {
 		parses := *result.Parses

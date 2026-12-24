@@ -111,7 +111,7 @@ func TestRootFileOpenerRevokedPermissionAndSameInodeEdit(t *testing.T) {
 			openedInfo: permInfo,
 			readBytes:  int64(len(permContent)),
 		}, mgr.stampOf)
-		if reason != "permission_denied" || !errors.Is(recErr, os.ErrPermission) {
+		if reason != ReasonPermissionDenied || !errors.Is(recErr, os.ErrPermission) {
 			t.Fatalf("recheckFileBeforePublish(chmod 0000) = (%q, %v), want (permission_denied, os.ErrPermission)", reason, recErr)
 		}
 	} else {
@@ -149,7 +149,7 @@ func TestRootFileOpenerRevokedPermissionAndSameInodeEdit(t *testing.T) {
 		openedInfo: editInfo,
 		readBytes:  int64(len(editContent)),
 	}, mgr.stampOf)
-	if reason != "concurrent_modification" || recErr == nil {
+	if reason != ReasonConcurrentModification || recErr == nil {
 		t.Fatalf("recheckFileBeforePublish(same-inode chtimes) = (%q, %v), want (concurrent_modification, non-nil)", reason, recErr)
 	}
 }

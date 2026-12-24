@@ -43,9 +43,7 @@ type Result struct {
 	Errors       []SyntaxDiagnostic   `json:"errors,omitempty"`
 	ParseFailure *tsparse.Failure     `json:"parse_failure,omitempty"`
 	Diagnostics  *repomap.Diagnostics `json:"diagnostics,omitempty"`
-	// EmbeddedGaps are the script and style regions this outline does not cover.
-	EmbeddedGaps []repomap.EmbeddedGap `json:"embedded_gaps,omitempty"`
-	// Definitions are for readers in the host and never published.
+	// Definitions carry source spans for callers in the process, not the wire.
 	Definitions []repomap.DefinitionSpan `json:"-"`
 }
 
@@ -168,12 +166,7 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	if hint == "" {
 		hint = strings.TrimSpace(filenameHint)
 	}
-	scope := repomap.DefinitionFacts
-	if g := detectRes.Grammar; g != nil && filekind.EmbedsScripts(g.Name) {
-		// Only navigation reads the scripts and styles inside a page.
-		scope = repomap.NavigationFacts
-	}
-	tags, tree := repomap.TagsFromBytesWithGrammar(ctx, hint, src, detectRes.Grammar, scope)
+	tags, tree := repomap.TagsFromBytesWithGrammar(ctx, hint, src, detectRes.Grammar)
 	if tree != nil {
 		defer tree.Release()
 	}
@@ -203,7 +196,6 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 	res.Language = outcome.Language
 	res.ParseFailure = outcome.Failure
 	res.Definitions = append([]repomap.DefinitionSpan(nil), outcome.Definitions...)
-	res.EmbeddedGaps = append([]repomap.EmbeddedGap(nil), outcome.Gaps...)
 	if outcome.Language == "markdown" {
 		res.Source = "markdown"
 		for _, definition := range outcome.Definitions {

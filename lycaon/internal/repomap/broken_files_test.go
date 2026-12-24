@@ -107,7 +107,7 @@ func TestBrokenFilesKeepTrueNames(t *testing.T) {
 				tree, err := tsparse.Parse(t.Context(), entry.Language(), []byte(text), tsparse.Analysis)
 				testutil.FailErr(t, "parse", err)
 				defer tree.Release()
-				facts, err := repomap.AnalyzeTree(t.Context(), *entry, tree, repomap.DefinitionFacts)
+				facts, err := repomap.AnalyzeTree(t.Context(), *entry, tree)
 				testutil.FailErr(t, "read definitions", err)
 				found = definitionsAt(tagger.TagTree(tree))
 				if tree.RootNode().HasErrorOrMissing() {

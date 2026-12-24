@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 
@@ -25,7 +26,7 @@ var (
 // root. It returns immediately and never blocks the caller.
 func (m *Manager) Warm(
 	ctx context.Context,
-	key, projectID, rootID, rootPath string,
+	tree Tree,
 	extractor DeclarationExtractor,
 	run func(runCtx context.Context),
 ) {
@@ -38,7 +39,7 @@ func (m *Manager) Warm(
 	if extractor == nil {
 		return
 	}
-	store, err := m.StoreFor(key, projectID, rootID, rootPath)
+	store, err := m.StoreFor(tree)
 	if err != nil {
 		return
 	}
@@ -69,7 +70,7 @@ func (m *Manager) Warm(
 		if m.host.AdmitBackground != nil {
 			var release func()
 			var admitErr error
-			runCtx, release, admitErr = m.host.AdmitBackground(warmCtx, projectID, store.rootID, store.rootPath)
+			runCtx, release, admitErr = m.host.AdmitBackground(warmCtx, store.projectID, store.rootID, store.rootPath)
 			if admitErr != nil {
 				return
 			}
@@ -85,20 +86,20 @@ func checkWarmOnlyEarly(store *Store, req Query, parserVersion string) (Declarat
 	}
 	// A scan that only tries failed files again leaves the covered rows in use.
 	if store.isWarming() && !store.hasCoverage(parserVersion) {
-		return leftUnscanned("warm_only_warming", parserVersion), true
+		return leftUnscanned(ReasonWarming, parserVersion), true
 	}
 	if _, statErr := os.Stat(store.file); errors.Is(statErr, os.ErrNotExist) {
-		return leftUnscanned("warm_only_uncovered", parserVersion), true
+		return leftUnscanned(ReasonUncovered, parserVersion), true
 	}
 	return DeclarationResult{}, false
 }
 
-func leftUnscanned(reason, parserVersion string) DeclarationResult {
+func leftUnscanned(reason IncompleteReason, parserVersion string) DeclarationResult {
 	return DeclarationResult{
 		Rows:              []DeclarationRow{},
 		Unscanned:         true,
 		Incomplete:        true,
-		IncompleteReasons: []string{reason},
+		IncompleteReasons: []IncompleteReason{reason},
 		ParserVersion:     parserVersion,
 	}
 }
@@ -122,7 +123,7 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 	if extractor == nil {
 		return DeclarationResult{}, errors.New("sourcecatalog: declaration extractor is required")
 	}
-	store, err := m.StoreFor(key, req.ProjectID, req.RootID, req.RootPath)
+	store, err := m.StoreFor(Tree{Key: key, ProjectID: req.ProjectID, RootID: req.RootID, RootPath: req.RootPath, Within: req.Within})
 	if err != nil {
 		return DeclarationResult{}, err
 	}
@@ -178,7 +179,16 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		return res, nil
 	}
 	if req.WarmOnly && store.isWarming() {
-		return leftUnscanned("warm_only_warming", parserVersion), nil
+		return leftUnscanned(ReasonWarming, parserVersion), nil
+	}
+	// Without a clean catalog only a tree walk can list the files, and a
+	// warm-only caller asked for what the store already proves.
+	if req.WarmOnly && !catalogClean {
+		reason := ReasonUnproven
+		if proof.valid() {
+			reason = ReasonUncovered
+		}
+		return leftUnscanned(reason, parserVersion), nil
 	}
 
 	// Discover the broad authoritative file set (HumanAudience, IncludeHidden=true)
@@ -188,7 +198,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		broadFiles          []DiscoveredFile
 		discoveryErrors     []DeclarationFileError
 		discoveryIncomplete bool
-		incompleteReasons   []string
+		incompleteReasons   []IncompleteReason
 		skippedByAdmits     bool
 		treeWalks           int
 		osRoot              *os.Root
@@ -219,7 +229,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	} else {
 		treeWalks = 1
 		declTreeWalks.Add(store.rootID, 1)
-		skipRegularLstat := meta.totalFiles == 0 && !req.WarmOnly
+		skipRegularLstat := meta.totalFiles == 0
 		broadFiles, discoveryErrors, discoveryIncomplete, incompleteReasons, skippedByAdmits, err = discoverFilesFromRoot(
 			ctx, osRoot, admit, m.stampOf, skipRegularLstat,
 		)
@@ -300,10 +310,10 @@ type reconciled struct {
 	// unscanned means that another scan would settle more files.
 	unscanned  bool
 	incomplete bool
-	reasons    []string
+	reasons    []IncompleteReason
 }
 
-func (r *reconciled) leaveUnscanned(reasons ...string) {
+func (r *reconciled) leaveUnscanned(reasons ...IncompleteReason) {
 	r.unscanned, r.incomplete = true, true
 	for _, reason := range reasons {
 		r.reasons = appendUniqueReason(r.reasons, reason)
@@ -369,7 +379,7 @@ func (m *Manager) reconcileStore(
 
 	if req.WarmOnly {
 		if len(stale) > 0 || len(tombstones) > 0 {
-			state.leaveUnscanned("warm_only_uncovered")
+			state.leaveUnscanned(ReasonUncovered)
 		}
 	} else if len(stale) > 0 {
 		batchSize := defaultDeclForegroundBatchSize
@@ -459,30 +469,48 @@ func computeTombstones(
 			tombstones = append(tombstones, p)
 			continue
 		}
-		if _, lstatErr := osRoot.Lstat(filepath.FromSlash(p)); errors.Is(lstatErr, os.ErrNotExist) {
+		if noLongerFile(osRoot, p) {
 			tombstones = append(tombstones, p)
 		}
 	}
 	return tombstones
 }
 
+// noLongerFile reports that no regular file stands at relPath any more: it is
+// gone, or a link, a folder or another entry took its place or that of a folder
+// above it. A failure to look says nothing.
+func noLongerFile(osRoot *os.Root, relPath string) bool {
+	info, err := osRoot.Lstat(filepath.FromSlash(relPath))
+	if errors.Is(err, os.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
+		return true
+	}
+	// Lstat follows a link above the file, and fails below anything but a folder.
+	for dir := path.Dir(relPath); dir != "."; dir = path.Dir(dir) {
+		info, err := osRoot.Lstat(filepath.FromSlash(dir))
+		if errors.Is(err, os.ErrNotExist) || err == nil && !info.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *DeclarationResult) addFileIssue(relPath string, state DeclarationState, msg string) {
-	reason := ""
+	var reason IncompleteReason
 	switch state {
 	case DeclarationStateComplete, DeclarationStateEmpty:
 		return
 	case DeclarationStatePartial:
-		reason = "syntax_error"
+		reason = ReasonSyntaxError
 	case DeclarationStateError:
-		reason = "parse_or_read_error"
+		reason = ReasonParseOrReadError
 		r.Retry = true
 	case DeclarationStateOversized:
-		reason = "file_oversized"
+		reason = ReasonFileOversized
 	}
 	r.addError(relPath, state, msg, reason)
 }
 
-func (r *DeclarationResult) addError(relPath string, state DeclarationState, msg, reason string) {
+func (r *DeclarationResult) addError(relPath string, state DeclarationState, msg string, reason IncompleteReason) {
 	r.Incomplete = true
 	r.FilesErrored++
 	r.IncompleteReasons = appendUniqueReason(r.IncompleteReasons, reason)
@@ -550,7 +578,7 @@ func finalizeResult(
 				if req.WarmOnly {
 					continue
 				}
-				result.addError(p, DeclarationStateError, "not scanned", "uncovered_file")
+				result.addError(p, DeclarationStateError, "not scanned", ReasonUncoveredFile)
 				continue
 			}
 			result.addFileIssue(p, rec.state, rec.errorMsg)

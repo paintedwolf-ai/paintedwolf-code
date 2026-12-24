@@ -159,13 +159,13 @@ func ReadSourceDeclarations(ctx context.Context, p ProjectSource, rootID, rel st
 	if err != nil {
 		return FileDeclarations{Problem: err.Error()}
 	}
-	symbols, gap, err := contentDeclarations(ctx, rel, []byte(read.Content))
+	symbols, broken, err := contentDeclarations(ctx, rel, []byte(read.Content))
 	if err = cmp.Or(err, ctx.Err()); err != nil {
 		return FileDeclarations{Problem: err.Error()}
 	}
 	out := FileDeclarations{Symbols: symbols[:min(len(symbols), SourceSymbolsMaxEntries)], Content: read.Content, SHA256: read.SHA256}
-	if gap.err != nil {
-		out.Problem = gap.err.Error()
+	if broken != nil {
+		out.Problem = broken.Error()
 	}
 	return out
 }

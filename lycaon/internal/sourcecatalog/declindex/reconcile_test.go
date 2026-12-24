@@ -97,7 +97,7 @@ func TestReconcileWorkAndRevisionFollowRealChange(t *testing.T) {
 				if restart {
 					mgr.Clear(t.Context())
 					mgr = NewManager(host)
-					_, err := mgr.StoreFor("k", "p", "r", root)
+					_, err := mgr.StoreFor(Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: root})
 					testutil.FailErr(t, "reopen store", err)
 				}
 				write(step.write, time.Unix(2, 0))

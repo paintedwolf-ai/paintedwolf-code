@@ -334,56 +334,52 @@ func checkDeclarationMode(t *testing.T, catalogMetaOnly bool) {
 }
 
 // checkSingleScannerBeforePublish exercises a single scanner whose target
-// file is overwritten in place with identical full metadata inside the
-// beforePublish interval (with no competing scanner). The prepublication
+// file is overwritten in place with identical full metadata after its read
+// (with no competing scanner). The prepublication
 // barrier must reject the stale row and digest so the initial consumer never
 // receives stale PRE1, and the next query must observe POST and settle cleanly.
 func checkSingleScannerBeforePublish(t *testing.T, h *declHarness) {
 	t.Helper()
 	h.overwritePreservedMtime(t, "DECL function PRE1\n")
-	store, err := h.mgr.StoreFor("p1:r1", "p1", h.rootID, h.rootDir)
-	testutil.FailErr(t, "store for single-scanner beforePublish", err)
-
 	var replaced atomic.Bool
-	store.SetBeforePublish(func(_ []string) {
+	h.ext.afterRead = func(string) {
 		if replaced.CompareAndSwap(false, true) {
 			h.overwritePreservedMtime(t, "DECL function POST\n")
 		}
-	})
-	t.Cleanup(func() { store.SetBeforePublish(nil) })
+	}
 
 	rFirst := h.query(t)
-	store.SetBeforePublish(nil)
+	h.ext.afterRead = nil
 	if !replaced.Load() {
-		t.Fatal("single-scanner beforePublish hook did not execute")
+		t.Fatal("the file was not read")
 	}
 	firstNames := rowNames(rFirst.Rows)
 	if slices.Contains(firstNames, "PRE1") {
-		t.Fatalf("single-scanner beforePublish published stale PRE1: incomplete=%v reasons=%v rows=%v",
+		t.Fatalf("single-scanner change after the read published stale PRE1: incomplete=%v reasons=%v rows=%v",
 			rFirst.Incomplete, rFirst.IncompleteReasons, firstNames)
 	}
 	if !rFirst.Incomplete && !slices.Equal(firstNames, []string{"POST"}) {
-		t.Fatalf("single-scanner beforePublish first answer = incomplete=%v reasons=%v rows=%v, want concurrent_modification uncertainty or [POST]",
+		t.Fatalf("single-scanner change after the read first answer = incomplete=%v reasons=%v rows=%v, want concurrent_modification uncertainty or [POST]",
 			rFirst.Incomplete, rFirst.IncompleteReasons, firstNames)
 	}
 	if rFirst.Incomplete && !slices.Contains(rFirst.IncompleteReasons, "concurrent_modification") {
-		t.Fatalf("single-scanner beforePublish incomplete reasons = %v, want concurrent_modification", rFirst.IncompleteReasons)
+		t.Fatalf("single-scanner change after the read incomplete reasons = %v, want concurrent_modification", rFirst.IncompleteReasons)
 	}
 
 	rRecovered := h.query(t)
-	h.assertMatchesOracle(t, "after single-scanner beforePublish recovery", rRecovered)
+	h.assertMatchesOracle(t, "after single-scanner change after the read recovery", rRecovered)
 	callsBefore := h.ext.calls.Load()
 	rWarm := h.query(t)
-	h.assertMatchesOracle(t, "warm reuse after beforePublish recovery", rWarm)
+	h.assertMatchesOracle(t, "warm reuse after change after the read recovery", rWarm)
 	if rWarm.FilesScanned != 0 || h.ext.calls.Load() != callsBefore || rWarm.FilesReused != 1 {
-		t.Fatalf("post-beforePublish warm read = scanned:%d reused:%d callsDelta:%d, want 0/1/0",
+		t.Fatalf("after recovery warm read = scanned:%d reused:%d callsDelta:%d, want 0/1/0",
 			rWarm.FilesScanned, rWarm.FilesReused, h.ext.calls.Load()-callsBefore)
 	}
 }
 
 func clearPersistedDigest(t *testing.T, h *declHarness) {
 	t.Helper()
-	store, err := h.mgr.StoreFor("p1:r1", "p1", h.rootID, h.rootDir)
+	store, err := h.mgr.StoreFor(declindex.Tree{Key: "p1:r1", ProjectID: "p1", RootID: h.rootID, RootPath: h.rootDir})
 	testutil.FailErr(t, "store for digest clear", err)
 	dbFile := store.File()
 	h.reopenManager(t)
@@ -396,25 +392,21 @@ func clearPersistedDigest(t *testing.T, h *declHarness) {
 }
 
 // checkCompetingPublication deterministically interleaves an older scan
-// paused at beforePublish with a newer scan over identical-metadata live bytes,
+// paused after its read with a newer scan over identical-metadata live bytes,
 // verifying that the winning generation's rows and content digest remain bound
 // together and never pair stale rows with a newer digest.
 func checkCompetingPublication(t *testing.T, h *declHarness) {
 	t.Helper()
 	h.overwritePreservedMtime(t, "DECL function OLD1\n")
-	store, err := h.mgr.StoreFor("p1:r1", "p1", h.rootID, h.rootDir)
-	testutil.FailErr(t, "store for competing publication", err)
-
 	paused := make(chan struct{})
 	release := make(chan struct{})
 	var hooked atomic.Bool
-	store.SetBeforePublish(func(_ []string) {
+	h.ext.afterRead = func(string) {
 		if hooked.CompareAndSwap(false, true) {
 			close(paused)
 			<-release
 		}
-	})
-	t.Cleanup(func() { store.SetBeforePublish(nil) })
+	}
 
 	w1Done := make(chan declindex.DeclarationResult, 1)
 	go func() {
@@ -422,7 +414,7 @@ func checkCompetingPublication(t *testing.T, h *declHarness) {
 	}()
 	<-paused
 
-	// While Writer 1 holds OLD1 at beforePublish, replace in-place with NEW2
+	// While Writer 1 holds OLD1, replace in-place with NEW2
 	// at identical full metadata and complete Writer 2.
 	h.overwritePreservedMtime(t, "DECL function NEW2\n")
 	r2 := h.query(t)
@@ -430,7 +422,7 @@ func checkCompetingPublication(t *testing.T, h *declHarness) {
 
 	close(release)
 	<-w1Done
-	store.SetBeforePublish(nil)
+	h.ext.afterRead = nil
 
 	// After both writers settle, the persisted generation must serve NEW2 with
 	// zero re-scans (proving rows and persisted content_sha256 both belong to NEW2).

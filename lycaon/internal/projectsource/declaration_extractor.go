@@ -33,12 +33,7 @@ type fileOutlineDeclarationExtractor struct {
 // DefaultDeclarationExtractor returns the production DeclarationExtractor backed
 // by fileoutline.AnalyzeText and projectsource's symbol kind projection.
 func DefaultDeclarationExtractor() declindex.DeclarationExtractor {
-	return NewDeclarationExtractor(declarationVersion())
-}
-
-// NewDeclarationExtractor returns a DeclarationExtractor stamped with version.
-func NewDeclarationExtractor(version string) declindex.DeclarationExtractor {
-	return fileOutlineDeclarationExtractor{version: version}
+	return fileOutlineDeclarationExtractor{version: declarationVersion()}
 }
 
 func (e fileOutlineDeclarationExtractor) ParserVersion() string {
@@ -70,7 +65,7 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 	if !e.Provides(ctx, relPath, content) {
 		return declindex.DeclarationExtraction{Err: ctx.Err()}
 	}
-	symbols, gap, err := contentDeclarations(ctx, relPath, content)
+	symbols, broken, err := contentDeclarations(ctx, relPath, content)
 	if err := ctx.Err(); err != nil {
 		return declindex.DeclarationExtraction{Err: err}
 	}
@@ -89,35 +84,19 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 			Ordinal: len(out.Declarations),
 		})
 	}
-	out.SyntaxError, out.Err = gap.settled, gap.err
+	out.SyntaxError, out.Err = broken != nil, broken
 	return out
 }
 
-// declarationGap is why a file that was analyzed can have more declarations than
-// were found. A settled gap stays until the file changes.
-type declarationGap struct {
-	err     error
-	settled bool
-}
-
-// contentDeclarations lists the declarations of one file.
-func contentDeclarations(ctx context.Context, relPath string, content []byte) ([]SourceSymbol, declarationGap, error) {
+// contentDeclarations lists the declarations of one file. broken is its syntax
+// error, with which more of them can be missing.
+func contentDeclarations(ctx context.Context, relPath string, content []byte) (symbols []SourceSymbol, broken, err error) {
 	analysis := fileoutline.AnalyzeText(ctx, relPath, content)
-	symbols, err := sourceSymbolsFromAnalysis(analysis)
-	if err != nil {
-		return nil, declarationGap{}, err
+	symbols, err = sourceSymbolsFromAnalysis(analysis)
+	if err == nil && analysis.Parses != nil && !*analysis.Parses {
+		broken = syntaxError(analysis.Errors)
 	}
-	if analysis.Parses != nil && !*analysis.Parses {
-		return symbols, declarationGap{syntaxError(analysis.Errors), true}, nil
-	}
-	// A script outside the outline can declare what this file seems to lack.
-	for _, region := range analysis.EmbeddedGaps {
-		if region.Element == repomap.EmbedScript {
-			err := fmt.Errorf("script not read at line %d: %s", region.FirstLine, region.Reason)
-			return symbols, declarationGap{err, region.Reason != repomap.EmbedUnfinished}, nil
-		}
-	}
-	return symbols, declarationGap{}, nil
+	return symbols, broken, err
 }
 
 func syntaxError(diagnostics []fileoutline.SyntaxDiagnostic) error {

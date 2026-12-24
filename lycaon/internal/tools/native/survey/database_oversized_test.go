@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
+	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 )
 
 func sha256Hex(b []byte) string {
@@ -473,6 +474,8 @@ func TestOversizedWarmedDigestConsumerInvalidatedOnTailChange(t *testing.T) {
 	cache := graph.NewCacheWithBudget(nil)
 	defer cache.Close()
 	parser := sourceparse.New()
+	var parses tsparsetest.Counter
+	ctx := parses.Count(t.Context())
 
 	warmedSnapshots := map[string]string{}
 	warmedFiles := map[graph.File]string{}
@@ -483,9 +486,9 @@ func TestOversizedWarmedDigestConsumerInvalidatedOnTailChange(t *testing.T) {
 		defer v.Close()
 		src := graph.NewSourceWithBudget(cache, &v, parser, nil)
 		defer src.Close()
-		snap, err := src.Load(t.Context(), []string{"files", "calls"})
+		snap, err := src.Load(ctx, []string{"files", "calls"})
 		testutil.FailErr(t, "load "+snapshotID, err)
-		files, err := v.Files(t.Context())
+		files, err := v.Files(ctx)
 		testutil.FailErr(t, "files "+snapshotID, err)
 		var big graph.File
 		for _, f := range files {
@@ -500,14 +503,14 @@ func TestOversizedWarmedDigestConsumerInvalidatedOnTailChange(t *testing.T) {
 	_, bigA1, digestA1 := loadFresh("s1")
 	warmedSnapshots[digestA1] = "v1"
 	warmedFiles[bigA1] = "v1"
-	parsesAfterWarm := parser.ParseCount()
+	parsesAfterWarm := parses.Load()
 
 	_, bigA2, digestA2 := loadFresh("s2")
 	if digestA2 != digestA1 || bigA2 != bigA1 || warmedSnapshots[digestA2] != "v1" || warmedFiles[bigA2] != "v1" {
 		t.Fatalf("warm repeat missed digest cache: A1=%s A2=%s", digestA1, digestA2)
 	}
-	if parser.ParseCount() != parsesAfterWarm || cache.Stats().Hits == 0 {
-		t.Fatalf("shared graph.Cache did not warm: parses=%d/%d hits=%d", parser.ParseCount(), parsesAfterWarm, cache.Stats().Hits)
+	if parses.Load() != parsesAfterWarm || cache.Stats().Hits == 0 {
+		t.Fatalf("shared graph.Cache did not warm: parses=%d/%d hits=%d", parses.Load(), parsesAfterWarm, cache.Stats().Hits)
 	}
 
 	// Mutate only bytes past 64 KiB at constant size and constant mtime.
@@ -519,9 +522,9 @@ func TestOversizedWarmedDigestConsumerInvalidatedOnTailChange(t *testing.T) {
 	defer vB.Close()
 	srcB := graph.NewSourceWithBudget(cache, &vB, parser, nil)
 	defer srcB.Close()
-	snapB, err := srcB.Load(t.Context(), []string{"files", "calls"})
+	snapB, err := srcB.Load(ctx, []string{"files", "calls"})
 	testutil.FailErr(t, "load s3", err)
-	filesB, err := vB.Files(t.Context())
+	filesB, err := vB.Files(ctx)
 	testutil.FailErr(t, "files s3", err)
 	var bigB graph.File
 	for _, f := range filesB {
@@ -536,12 +539,12 @@ func TestOversizedWarmedDigestConsumerInvalidatedOnTailChange(t *testing.T) {
 		t.Fatalf("warmed file consumer reused stale File key %+v after tail change", bigB)
 	}
 	// Stale File identity from A cannot read a header on view B.
-	if h, err := vB.Header(t.Context(), bigA1); !errors.Is(err, graph.ErrRevoked) || h != nil {
+	if h, err := vB.Header(ctx, bigA1); !errors.Is(err, graph.ErrRevoked) || h != nil {
 		t.Fatalf("view B served header for stale digest from A: len=%d err=%v", len(h), err)
 	}
 	// Unchanged normal files still hit the warmed shared cache.
-	if parser.ParseCount() != parsesAfterWarm {
-		t.Fatalf("unchanged files were unexpectedly reparsed: before=%d after=%d", parsesAfterWarm, parser.ParseCount())
+	if parses.Load() != parsesAfterWarm {
+		t.Fatalf("unchanged files were unexpectedly reparsed: before=%d after=%d", parsesAfterWarm, parses.Load())
 	}
 }
 

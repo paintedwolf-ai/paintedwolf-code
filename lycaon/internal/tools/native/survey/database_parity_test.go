@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 )
 
 type memorySource struct {
@@ -131,9 +132,10 @@ func TestDraftDependencyRebindsAfterMissAndEviction(t *testing.T) {
 				// Each new invocation sees a new inventory. Only immutable syntax is shared.
 				view := *blank
 				view.IdentityValue.SnapshotID = fmt.Sprint(i)
-				before := p.ParseCount()
+				var parses tsparsetest.Counter
+				ctx := parses.Count(t.Context())
 				src := graph.NewSourceWithBudget(cache, &view, p, nil)
-				got, err := src.Load(t.Context(), []string{"calls"})
+				got, err := src.Load(ctx, []string{"calls"})
 				src.Close()
 				view.Close()
 				testutil.FailErr(t, "load draft", err)
@@ -144,8 +146,8 @@ func TestDraftDependencyRebindsAfterMissAndEviction(t *testing.T) {
 				fresh.Close()
 				testutil.FailErr(t, "cold reference", err)
 				calls := got.Tables["calls"]
-				if len(calls) != step.matches || len(calls) > 0 && (calls[0][0] != "app.total" || calls[0][1] != "lib.price") || !reflect.DeepEqual(got, expected) || p.ParseCount()-before != uint64(step.work) {
-					t.Fatalf("step %d: calls=%v expected=%v parses=%d want=%d stats=%+v", i, calls, expected.Tables["calls"], p.ParseCount()-before, step.work, cache.Stats())
+				if len(calls) != step.matches || len(calls) > 0 && (calls[0][0] != "app.total" || calls[0][1] != "lib.price") || !reflect.DeepEqual(got, expected) || int(parses.Load()) != step.work {
+					t.Fatalf("step %d: calls=%v expected=%v parses=%d want=%d stats=%+v", i, calls, expected.Tables["calls"], parses.Load(), step.work, cache.Stats())
 				}
 				t.Logf("step=%d new parses=%d calls=%d stats=%+v", i, step.work, len(calls), cache.Stats())
 			}

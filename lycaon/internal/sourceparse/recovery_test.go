@@ -25,8 +25,8 @@ func TestYAMLScalarEvidence(t *testing.T) {
 					t.Fatalf("lost syntax %q", got)
 				}
 			}
-			if c.p.ParseCount() != 1 {
-				t.Fatalf("reparsed %d", c.p.ParseCount())
+			if c.parses.Load() != 1 {
+				t.Fatalf("reparsed %d", c.parses.Load())
 			}
 		})
 	}

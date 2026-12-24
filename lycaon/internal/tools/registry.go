@@ -356,6 +356,8 @@ type InvocationFiles struct {
 // InvocationHost carries host realization and scratch paths.
 type InvocationHost struct {
 	Databases *workspace.Frame `json:"-"`
+	// DatabasesUnread is why Databases was not read. It is nil when there are none.
+	DatabasesUnread error `json:"-"`
 	// HostDataDir contains readable project-scoped host data.
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.
