@@ -805,10 +805,10 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 		t.Fatalf("preview plans = %+v", plans2)
 	}
 	if _, err := run(r2, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','wrong-digest')", plans2[0].Intent.PlanID)); err == nil || shell.Kind(err) != shell.EditRefused {
-		t.Fatalf("wrong digest apply_requests err = %v, want admission refusal", err)
+		t.Fatalf("wrong digest apply_requests err = %v, want a refused edit request", err)
 	}
 	h2.reviews.publish = nil
-	if _, err := run(r2, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", plans2[0].Intent.PlanID, plans2[0].Digest)); err == nil || shell.Kind(err) != shell.EditRefused {
+	if _, err := run(r2, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", plans2[0].Intent.PlanID, plans2[0].Digest)); err == nil || shell.Kind(err) != shell.Admission {
 		t.Fatalf("unavailable publisher apply_requests err = %v, want admission refusal", err)
 	}
 	closeReader(t, r2)
