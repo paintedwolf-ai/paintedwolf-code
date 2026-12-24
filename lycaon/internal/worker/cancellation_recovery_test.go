@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -73,5 +74,28 @@ func TestPollerContinuesAfterInitialMaintenanceFailure(t *testing.T) {
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("poller exit=%v", err)
+	}
+}
+
+// A worker told to stop while it runs does not start over when the app ends
+// before its closing report.
+func TestStoppedWorkerStaysStoppedAfterRestart(t *testing.T) {
+	q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent", "child")
+	id := enqueueCancellationWorker(t, q)
+	claimCancellationWorker(t, q)
+	testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), id, "child"))
+	service := &CancelService{Queue: q, Graceful: workerresults.NewGracefulCancel()}
+	out, err := service.CancelForSession(t.Context(), "parent", id, "no longer needed")
+	testutil.FailErr(t, "stop the running worker", err)
+	if out.Status.IsTerminal() {
+		t.Fatalf("stop settled at once: %+v", out)
+	}
+	expireCancellationClaim(t, q, id)
+
+	restarted := NewSQLServices(q.db, 1).Queue
+	_, err = restarted.RecoverExpiredClaims(t.Context())
+	testutil.FailErr(t, "recover after restart", err)
+	if got, ok := restarted.Get(id); !ok || got.Status != api.WorkerStatusCanceled {
+		t.Fatalf("stopped worker after restart = %+v, want it canceled", got)
 	}
 }
