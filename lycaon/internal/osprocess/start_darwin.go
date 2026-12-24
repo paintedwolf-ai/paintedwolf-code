@@ -14,8 +14,13 @@ func StartTime(pid int) (int64, bool) {
 	if err != nil || info == nil || int(info.Proc.P_pid) != pid {
 		return 0, false
 	}
-	start := info.Proc.P_starttime
-	return int64(start.Sec)*1_000_000 + int64(start.Usec), true
+	return Listed(info).Start, true
+}
+
+// Listed names the process of one row of the kernel's process table.
+func Listed(row *unix.KinfoProc) Incarnation {
+	start := row.Proc.P_starttime
+	return Incarnation{PID: int(row.Proc.P_pid), Start: int64(start.Sec)*1_000_000 + int64(start.Usec)}
 }
 
 // CommandName returns the kernel-recorded executable name of pid.

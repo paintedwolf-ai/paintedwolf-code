@@ -311,35 +311,9 @@ func create() (string, error) {
 }
 
 // Processes lists the live processes running under a profile that holds the
-// markers in dir. Each incarnation is taken before its check, so a pid reused
-// after the check never matches it.
+// markers in dir.
 func Processes(dir string) ([]osprocess.Incarnation, error) {
-	own := C.CString(filepath.Join(dir, ownName))
-	defer C.free(unsafe.Pointer(own))
-	foreign := C.CString(filepath.Join(dir, foreignName))
-	defer C.free(unsafe.Pointer(foreign))
-	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
-	if err != nil {
-		return nil, fmt.Errorf("list processes under sandbox mark: %w", err)
-	}
-	self := os.Getpid()
-	const zombie = 5 // XNU's SZOMB
-	var out []osprocess.Incarnation
-	for i := range procs {
-		pid := int(procs[i].Proc.P_pid)
-		if pid <= 1 || pid == self || procs[i].Proc.P_stat == zombie {
-			continue
-		}
-		inc, ok := osprocess.IncarnationOf(pid)
-		if !ok {
-			continue
-		}
-		cpid := C.pid_t(pid)
-		if C.mark_pid_sandboxed(cpid) == 1 && C.mark_write_allowed(cpid, own) == 1 && C.mark_write_allowed(cpid, foreign) == 0 {
-			out = append(out, inc)
-		}
-	}
-	return out, nil
+	return processesUnderMarks([]string{dir})
 }
 
 // AuditTokenMatchesOwner reports whether the process identified by token carries
@@ -399,6 +373,8 @@ func ListeningUnixSockets(owner Owner) []string {
 	return out
 }
 
+// processesUnderMarks takes each incarnation from the listing, before its check,
+// so a pid reused after the listing never matches it.
 func processesUnderMarks(dirs []string) ([]osprocess.Incarnation, error) {
 	type markPair struct {
 		own, foreign *C.char
@@ -428,17 +404,13 @@ func processesUnderMarks(dirs []string) ([]osprocess.Incarnation, error) {
 		if pid <= 1 || pid == self || procs[i].Proc.P_stat == zombie {
 			continue
 		}
-		inc, ok := osprocess.IncarnationOf(pid)
-		if !ok {
-			continue
-		}
 		cpid := C.pid_t(pid)
 		if C.mark_pid_sandboxed(cpid) != 1 {
 			continue
 		}
 		for _, pair := range pairs {
 			if C.mark_write_allowed(cpid, pair.own) == 1 && C.mark_write_allowed(cpid, pair.foreign) == 0 {
-				out = append(out, inc)
+				out = append(out, osprocess.Listed(&procs[i]))
 				break
 			}
 		}

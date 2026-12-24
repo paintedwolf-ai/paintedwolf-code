@@ -133,12 +133,12 @@ func commandSupervisor(cmd *exec.Cmd) bool {
 	return cmd.Args[1] == supervisorCommand || cmd.Args[1] == relayCommand && len(cmd.Args) > 2 && cmd.Args[2] == supervisorCommand
 }
 
-func signalSupervisor(pid int, start int64, hard bool) bool {
+func signalSupervisor(supervisor osprocess.Incarnation, hard bool) error {
 	sig := syscall.SIGTERM
 	if hard {
 		sig = syscall.SIGUSR2
 	}
-	return osprocess.Signal(osprocess.Incarnation{PID: pid, Start: start}, sig) == nil
+	return osprocess.Signal(supervisor, sig)
 }
 
 // supervisorTarget is the command the parent asked the supervisor to start.

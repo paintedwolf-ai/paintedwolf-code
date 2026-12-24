@@ -23,8 +23,7 @@ func StateOf(inc Incarnation) ProcessState {
 		}
 		return StateUnknown
 	}
-	start := int64(info.Proc.P_starttime.Sec)*1_000_000 + int64(info.Proc.P_starttime.Usec)
-	if start != inc.Start {
+	if Listed(info) != inc {
 		return StateExited
 	}
 	switch info.Proc.P_stat {

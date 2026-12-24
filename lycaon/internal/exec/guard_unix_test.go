@@ -642,15 +642,15 @@ func TestPTYCloseAwaitsEscalationAfterAcceptedTerm(t *testing.T) {
 
 		termDelivered := make(chan struct{})
 		var termOnce sync.Once
-		guard.ops.signalSupervisor = func(inc osprocess.Incarnation, hard bool) bool {
+		guard.ops.signalSupervisor = func(inc osprocess.Incarnation, hard bool) error {
 			if inc != leader {
-				return false
+				return syscall.ESRCH
 			}
 			if !hard {
 				termOnce.Do(func() { close(termDelivered) })
-				return true
+				return nil
 			}
-			return false
+			return syscall.EPERM
 		}
 
 		closeErr := make(chan error, 1)
@@ -683,15 +683,15 @@ func TestPTYCloseAwaitsEscalationAfterAcceptedTerm(t *testing.T) {
 
 		termDelivered := make(chan struct{})
 		var termOnce sync.Once
-		guard.ops.signalSupervisor = func(inc osprocess.Incarnation, hard bool) bool {
+		guard.ops.signalSupervisor = func(inc osprocess.Incarnation, hard bool) error {
 			if inc != leader {
-				return false
+				return syscall.ESRCH
 			}
 			if !hard {
 				termOnce.Do(func() { close(termDelivered) })
-				return true
+				return nil
 			}
-			return osprocess.Signal(inc, syscall.SIGKILL) == nil
+			return osprocess.Signal(inc, syscall.SIGKILL)
 		}
 
 		closeErr := make(chan error, 1)

@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/installbinding"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/sandboxmark"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"golang.org/x/sys/unix"
 )
 
@@ -232,20 +233,14 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 	var record stopRecord
 	var dirs, marks []string
 	for _, entry := range entries {
+		record.unaccounted = record.unaccounted || entry.unidentified
 		switch entry.kind {
 		case reaperDir:
 			dirs = append(dirs, entry.path)
 		case reaperMark:
 			marks = append(marks, entry.path)
-			marked, err := ops.markedProcesses(entry.path)
-			record.unaccounted = record.unaccounted || err != nil
-			for _, inc := range marked {
-				record.signalled(inc, !undelivered(ops.signalProcess(inc, syscall.SIGKILL)))
-			}
 		case reaperSupervisor:
-			// A supervisor that is gone cannot take the signal; its end is asked below.
-			_ = ops.signalSupervisor(entry.leader, true)
-			record.signalled(entry.leader, true)
+			record.signalled(entry.leader, !undelivered(ops.signalSupervisor(entry.leader, true)))
 		case reaperProcess:
 			record.signalled(entry.leader, !undelivered(ops.signalProcess(entry.leader, syscall.SIGKILL)))
 		case reaperGroup:
@@ -254,6 +249,11 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 				known = append([]osprocess.Incarnation{entry.leader}, known...)
 			}
 			record.join(stopSession(entry.leader.PID, known, ops.processTable))
+		}
+	}
+	for _, mark := range marks {
+		if !ops.stopMarked(mark, reaperDrainTimeout) {
+			record.unaccounted = true
 		}
 	}
 	// A process still running may use any of them.
@@ -265,5 +265,25 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 	}
 	for _, mark := range marks {
 		sandboxmark.Remove(mark)
+	}
+}
+
+// stopMarked kills what runs under mark until a listing finds nothing, so a
+// child forked before its parent's kill is found too.
+func (ops reaperOps) stopMarked(mark string, within time.Duration) bool {
+	deadline := ops.now().Add(within)
+	for {
+		marked, err := ops.markedProcesses(mark)
+		if err == nil && len(marked) == 0 {
+			return true
+		}
+		for _, inc := range marked {
+			_ = ops.signalProcess(inc, syscall.SIGKILL)
+		}
+		if !ops.now().Before(deadline) {
+			return false
+		}
+		workcount.Polled(context.Background(), "exec.reaperOps.stopMarked")
+		ops.stopPoll(reapedStopPollStep)
 	}
 }

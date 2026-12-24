@@ -308,12 +308,10 @@ func TestSignalSupervisorRefusesAReplacedProcess(t *testing.T) {
 	if !alive {
 		t.Fatal("signal target exited early")
 	}
-	if signalSupervisor(cmd.Process.Pid, start+1, false) {
+	if signalSupervisor(osprocess.Incarnation{PID: cmd.Process.Pid, Start: start + 1}, false) == nil {
 		t.Fatal("signalled a process whose start time no longer matches")
 	}
-	if !signalSupervisor(cmd.Process.Pid, start, false) {
-		t.Fatal("did not signal the recorded supervisor")
-	}
+	testutil.FailErr(t, "signal the recorded supervisor", signalSupervisor(osprocess.Incarnation{PID: cmd.Process.Pid, Start: start}, false))
 	if err := cmd.Wait(); err == nil {
 		t.Fatal("terminated supervisor exited cleanly")
 	}

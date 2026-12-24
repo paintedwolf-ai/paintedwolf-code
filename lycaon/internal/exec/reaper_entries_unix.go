@@ -29,6 +29,8 @@ type reaperEntry struct {
 	members []osprocess.Incarnation
 	path    string
 	count   int
+	// unidentified is set when the leader runs but its start time can't be read.
+	unidentified bool
 }
 
 // readReaperEntriesWithOps replays the engine's registrations until in closes
@@ -133,21 +135,19 @@ func parseReaperEntry(kind byte, payload string, ops reaperOps) (string, *reaper
 		if err != nil || id <= 0 {
 			return "", nil
 		}
-		var inc osprocess.Incarnation
+		inc, unidentified := osprocess.Incarnation{PID: id}, false
 		if hasStart {
 			start, startErr := strconv.ParseInt(startText, 10, 64)
 			if startErr != nil || start <= 0 {
 				return "", nil
 			}
-			inc = osprocess.Incarnation{PID: id, Start: start}
-		} else {
-			var alive bool
-			inc, alive = ops.incarnationOf(id)
-			if !alive {
-				return "", nil
-			}
+			inc.Start = start
+		} else if found, ok := ops.incarnationOf(id); ok {
+			inc = found
+		} else if unidentified = ops.pidAlive(id); !unidentified {
+			return "", nil
 		}
-		return fmt.Sprintf("%c%d", kind, id), &reaperEntry{kind: kind, leader: inc}
+		return fmt.Sprintf("%c%d", kind, id), &reaperEntry{kind: kind, leader: inc, unidentified: unidentified}
 	}
 	return "", nil
 }

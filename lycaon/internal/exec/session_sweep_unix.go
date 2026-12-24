@@ -21,6 +21,7 @@ const (
 // processTable is the host's processes as cleanup sees and signals them.
 type processTable struct {
 	sessionMembers       func(int) ([]int, osprocess.SessionListingStatus)
+	pidAlive             func(int) bool
 	incarnationOf        func(int) (osprocess.Incarnation, bool)
 	incarnationAlive     func(osprocess.Incarnation) bool
 	incarnationState     func(osprocess.Incarnation) osprocess.ProcessState
@@ -28,7 +29,7 @@ type processTable struct {
 	signalProcess        func(osprocess.Incarnation, syscall.Signal) error
 	signalSessionMember  func(osprocess.Incarnation, int, syscall.Signal) error
 	signalGroup          func(osprocess.Incarnation, syscall.Signal) error
-	signalSupervisor     func(osprocess.Incarnation, bool) bool
+	signalSupervisor     func(osprocess.Incarnation, bool) error
 	stopPoll             func(time.Duration)
 	now                  func() time.Time
 }
@@ -36,6 +37,7 @@ type processTable struct {
 func hostProcessTable() processTable {
 	return processTable{
 		sessionMembers:       osprocess.SessionMembers,
+		pidAlive:             osprocess.Alive,
 		incarnationOf:        osprocess.IncarnationOf,
 		incarnationAlive:     osprocess.Incarnation.Alive,
 		incarnationState:     osprocess.StateOf,
@@ -43,11 +45,9 @@ func hostProcessTable() processTable {
 		signalProcess:        osprocess.Signal,
 		signalSessionMember:  osprocess.SignalSessionMember,
 		signalGroup:          osprocess.SignalGroup,
-		signalSupervisor: func(inc osprocess.Incarnation, hard bool) bool {
-			return signalSupervisor(inc.PID, inc.Start, hard)
-		},
-		stopPoll: time.Sleep,
-		now:      time.Now,
+		signalSupervisor:     signalSupervisor,
+		stopPoll:             time.Sleep,
+		now:                  time.Now,
 	}
 }
 

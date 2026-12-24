@@ -380,7 +380,7 @@ func (g *unixGuard) escalateLeaderLocked(cmd *exec.Cmd) bool {
 		return false
 	}
 	if g.supervised {
-		g.leaderKillDelivered = g.ops.signalSupervisor(leader, true)
+		g.leaderKillDelivered = g.ops.signalSupervisor(leader, true) == nil
 		return g.leaderKillDelivered
 	}
 	_ = g.ops.signalGroup(leader, syscall.SIGKILL)
@@ -445,7 +445,7 @@ func (g *unixGuard) signalLocked(cmd *exec.Cmd, sig syscall.Signal) signalDelive
 				return signalDelivery{}
 			}
 		}
-		ok := g.ops.signalSupervisor(leader, sig == syscall.SIGKILL)
+		ok := g.ops.signalSupervisor(leader, sig == syscall.SIGKILL) == nil
 		return signalDelivery{any: ok, leader: ok}
 	}
 	if g.leader.PID <= 0 {

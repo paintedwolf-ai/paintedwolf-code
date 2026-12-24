@@ -134,6 +134,11 @@ func (f *fakeProcessTable) ops() guardOps {
 				}
 				return pids, osprocess.SessionListingComplete
 			},
+			pidAlive: func(pid int) bool {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				return f.live(pid) != nil
+			},
 			incarnationOf: func(pid int) (osprocess.Incarnation, bool) {
 				f.mu.Lock()
 				defer f.mu.Unlock()
@@ -186,10 +191,10 @@ func (f *fakeProcessTable) ops() guardOps {
 				defer f.mu.Unlock()
 				return f.signal(inc, sig)
 			},
-			signalSupervisor: func(inc osprocess.Incarnation, _ bool) bool {
+			signalSupervisor: func(inc osprocess.Incarnation, _ bool) error {
 				f.mu.Lock()
 				defer f.mu.Unlock()
-				return f.signal(inc, syscall.SIGKILL) == nil
+				return f.signal(inc, syscall.SIGKILL)
 			},
 			incarnationState: func(inc osprocess.Incarnation) osprocess.ProcessState {
 				f.mu.Lock()
