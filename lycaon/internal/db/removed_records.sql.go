@@ -10,19 +10,19 @@ import (
 )
 
 const listRemovedRecords = `-- name: ListRemovedRecords :many
-WITH requested AS (SELECT CAST(?1 AS TEXT) AS ids_json)
+WITH requested AS (SELECT CAST(?2 AS TEXT) AS ids_json)
 SELECT removed_records.id FROM removed_records CROSS JOIN requested
-WHERE removed_records.kind = ?2
+WHERE removed_records.kind = ?1
   AND removed_records.id IN (SELECT value FROM json_each(requested.ids_json))
 `
 
 type ListRemovedRecordsParams struct {
-	IdsJson string `json:"ids_json"`
 	Kind    string `json:"kind"`
+	IdsJson string `json:"ids_json"`
 }
 
 func (q *Queries) ListRemovedRecords(ctx context.Context, arg ListRemovedRecordsParams) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listRemovedRecords, arg.IdsJson, arg.Kind)
+	rows, err := q.db.QueryContext(ctx, listRemovedRecords, arg.Kind, arg.IdsJson)
 	if err != nil {
 		return nil, err
 	}

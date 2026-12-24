@@ -1441,6 +1441,11 @@ type RecoveryStorage struct {
 	State string `json:"state"`
 }
 
+type RemovedRecords struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+}
+
 type RewindOperations struct {
 	ID                      string         `json:"id"`
 	SessionID               string         `json:"session_id"`
