@@ -1,16 +1,18 @@
 package repomap
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/odvcencio/gotreesitter"
 )
 
 // recognized decides which definitions of a file with a parse error count. One
-// counts when nothing is wrong from its start to its body. An error around it
-// says nothing about it: one missing brace can put a whole file inside an
-// error. An error in its body takes away only what the error node holds.
-func recognized(m gotreesitter.QueryMatch, lang *gotreesitter.Language) bool {
+// counts when its own name and parameters are whole. An error around it says
+// nothing about it: one missing brace can put a whole file inside an error. Nor
+// does an error before its name, where a grammar may not know a modifier or a
+// macro. An error in its body takes away only what the error node holds.
+func recognized(m gotreesitter.QueryMatch, w *treeWalk) bool {
 	var definition, name *gotreesitter.Node
 	for _, c := range m.Captures {
 		switch {
@@ -26,7 +28,7 @@ func recognized(m gotreesitter.QueryMatch, lang *gotreesitter.Language) bool {
 	if name == nil {
 		name = definition
 	}
-	return !brokenBetween(name, definition) && !headerBroken(definition, name, lang)
+	return !brokenBetween(name, definition) && !signatureBroken(definition, name, w)
 }
 
 // brokenBetween reports a fault on the way from a name up to its definition.
@@ -42,33 +44,53 @@ func brokenBetween(name, definition *gotreesitter.Node) bool {
 	return false
 }
 
-// headerBroken looks from the definition's start to its body, or to the end
-// of its name where no body is known.
-func headerBroken(definition, name *gotreesitter.Node, lang *gotreesitter.Language) bool {
-	end := name.EndByte()
-	start, _, hasBody := findBodySpan(lang.Name, lang, definition)
-	if hasBody {
-		end = uint32(start)
+// signatureBroken looks from the name to the last parameter list before the
+// body. Without one, only an error directly after the name counts: the grammar
+// then took another word for the name.
+func signatureBroken(definition, name *gotreesitter.Node, w *treeWalk) bool {
+	end := definition.EndByte()
+	if start, _, ok := findBodySpan(w, definition); ok {
+		end = uint32(start) //nolint:gosec // the start of a node is a uint32
 	}
-	var broken func(node *gotreesitter.Node) bool
-	broken = func(node *gotreesitter.Node) bool {
-		for i := range node.ChildCount() {
-			child := node.Child(i)
-			if child == nil {
-				continue
-			}
-			if child.StartByte() > end {
+	var header []*gotreesitter.Node
+	last := -1
+	for node := name; node != nil && node != definition; node = node.Parent() {
+		for next := range w.after(node) {
+			if next.StartByte() >= end {
 				break
 			}
-			// A missing token has no width, so one directly before the body
-			// starts where the header ends.
-			before := child.StartByte() < end || hasBody && child.IsMissing()
-			fault := child.IsError() || child.IsMissing()
-			if before && (fault || broken(child)) {
-				return true
+			if isParameters(next, w) {
+				last = len(header)
 			}
+			header = append(header, next)
 		}
+	}
+	if last < 0 {
+		return len(header) > 0 && header[0].IsError()
+	}
+	return slices.ContainsFunc(header[:last+1], func(node *gotreesitter.Node) bool {
+		return unreadable(node) || isParameters(node, w) && holdsUnreadable(node, w)
+	})
+}
+
+func isParameters(node *gotreesitter.Node, w *treeWalk) bool {
+	return strings.Contains(node.Type(w.lang), "parameter")
+}
+
+// unreadable reports skipped text or a missing token. A missing named node is an
+// optional part that the grammar expected, as in an empty parameter list.
+func unreadable(node *gotreesitter.Node) bool {
+	return node.IsError() || node.IsMissing() && !node.IsNamed()
+}
+
+func holdsUnreadable(node *gotreesitter.Node, w *treeWalk) bool {
+	if !node.HasErrorOrMissing() {
 		return false
 	}
-	return broken(definition)
+	for child := range w.children(node) {
+		if unreadable(child) || holdsUnreadable(child, w) {
+			return true
+		}
+	}
+	return false
 }

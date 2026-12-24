@@ -17,7 +17,7 @@ type wantCallRef struct {
 	line int
 }
 
-type a4LanguageFixture struct {
+type languageFixture struct {
 	lang              string
 	filename          string
 	src               string
@@ -40,10 +40,10 @@ type a4LanguageFixture struct {
 	sigEditTo         string
 }
 
-// a4LanguageFixtures binds every language in filekind.SupportedLanguages()
+// languageFixtures binds every language in filekind.SupportedLanguages()
 // (exact set equality) plus the tsx dialect to real production detection
 // with exact unit, call-line, and callable-attribution assertions.
-var a4LanguageFixtures = []a4LanguageFixture{
+var languageFixtures = []languageFixture{
 	{
 		lang: "apex", filename: "Engine.cls",
 		src:          "public class Engine {\n    public void run(Integer a) {\n        helper(a);\n    }\n}\n",
@@ -559,7 +559,7 @@ var a4LanguageFixtures = []a4LanguageFixture{
 	},
 }
 
-func TestA4LanguageInventoryExactSetEquality(t *testing.T) {
+func TestLanguageInventoryExactSetEquality(t *testing.T) {
 	supported := filekind.SupportedLanguages()
 	want := make(map[string]bool, len(supported)+1)
 	for _, lang := range supported {
@@ -567,8 +567,8 @@ func TestA4LanguageInventoryExactSetEquality(t *testing.T) {
 	}
 	want["tsx"] = true
 
-	got := make(map[string]bool, len(a4LanguageFixtures))
-	for _, f := range a4LanguageFixtures {
+	got := make(map[string]bool, len(languageFixtures))
+	for _, f := range languageFixtures {
 		if got[f.lang] {
 			t.Errorf("duplicate fixture for language %q", f.lang)
 		}
@@ -588,12 +588,12 @@ func TestA4LanguageInventoryExactSetEquality(t *testing.T) {
 	sort.Strings(missing)
 	sort.Strings(extra)
 	if len(missing) > 0 || len(extra) > 0 {
-		t.Fatalf("A4 fixture set mismatch with filekind.SupportedLanguages()+tsx: missing=%v extra=%v", missing, extra)
+		t.Fatalf("fixture set mismatch with filekind.SupportedLanguages()+tsx: missing=%v extra=%v", missing, extra)
 	}
 }
 
-func TestA4SupportedLanguageMatrix(t *testing.T) {
-	for _, fx := range a4LanguageFixtures {
+func TestSupportedLanguageMatrix(t *testing.T) {
+	for _, fx := range languageFixtures {
 		t.Run(fx.lang, func(t *testing.T) {
 			out := repomap.NavigationTags(t.Context(), fx.filename, []byte(fx.src))
 			if out.Language != fx.lang {
@@ -694,7 +694,7 @@ func hasCallAtLine(calls []repomap.CallReference, want string, line int) bool {
 	return false
 }
 
-func assertFixtureExtraction(t *testing.T, filename string, fx a4LanguageFixture) {
+func assertFixtureExtraction(t *testing.T, filename string, fx languageFixture) {
 	t.Helper()
 	out := repomap.NavigationTags(t.Context(), filename, []byte(fx.src))
 	if out.Language != fx.lang {
@@ -745,11 +745,11 @@ func assertFixtureExtraction(t *testing.T, filename string, fx a4LanguageFixture
 	}
 }
 
-func TestA4ProductionAliasesAndSpecialFilenames(t *testing.T) {
+func TestProductionAliasesAndSpecialFilenames(t *testing.T) {
 	// Dynamically expand every supported language fixture across all effective
 	// file forms registered in filekind (including .gradle fallback and .jsx),
 	// asserting exact extraction facts rather than only language detection.
-	for _, fx := range a4LanguageFixtures {
+	for _, fx := range languageFixtures {
 		forms := registeredFileForms(fx.lang)
 		if len(forms) == 0 {
 			t.Fatalf("no effective registered file forms for %q", fx.lang)
@@ -786,7 +786,7 @@ func TestA4ProductionAliasesAndSpecialFilenames(t *testing.T) {
 	})
 }
 
-func TestA4DartSiblingCallableBoundaries(t *testing.T) {
+func TestDartSiblingCallableBoundaries(t *testing.T) {
 	baseSrc := strings.Join([]string{
 		"void first(int a) {",  // 1
 		"  helper(a);",         // 2
@@ -836,7 +836,7 @@ func TestA4DartSiblingCallableBoundaries(t *testing.T) {
 	assertOnlyCallableBodyChanged(t, "dart", base.Callables, afterMethod.Callables, "Box", "beta")
 }
 
-func TestA4NamedArrowExpressionBodies(t *testing.T) {
+func TestNamedArrowExpressionBodies(t *testing.T) {
 	cases := []struct {
 		lang     string
 		filename string
@@ -896,7 +896,7 @@ func TestA4NamedArrowExpressionBodies(t *testing.T) {
 	}
 }
 
-func TestA4EmbeddedHostLineMapping(t *testing.T) {
+func TestEmbeddedHostLineMapping(t *testing.T) {
 	htmlSrc := "<html>\n<body>\n<script>\nfunction greet() {\n  notify(1);\n}\n</script>\n</body>\n</html>\n"
 	out := repomap.NavigationTags(t.Context(), "page.html", []byte(htmlSrc))
 	foundUnit := false
@@ -919,7 +919,7 @@ func TestA4EmbeddedHostLineMapping(t *testing.T) {
 	}
 }
 
-func TestA4TopLevelCollectionsAndEdgeLineEndings(t *testing.T) {
+func TestTopLevelCollectionsAndEdgeLineEndings(t *testing.T) {
 	// Top-level JSON array with CRLF and no trailing newline.
 	jsonArr := "[\r\n  1,\r\n  2,\r\n  3\r\n]"
 	out := repomap.NavigationTags(t.Context(), "items.json", []byte(jsonArr))
@@ -940,7 +940,7 @@ func TestA4TopLevelCollectionsAndEdgeLineEndings(t *testing.T) {
 	}
 }
 
-func TestA4MarkdownSectionExtents(t *testing.T) {
+func TestMarkdownSectionExtents(t *testing.T) {
 	var b strings.Builder
 	for i := 1; i <= 50; i++ {
 		fmt.Fprintf(&b, "intro line %d\n", i)
@@ -999,7 +999,7 @@ func TestA4MarkdownSectionExtents(t *testing.T) {
 	}
 }
 
-func TestA4CallableHeaderAndBodyChangeAttribution(t *testing.T) {
+func TestCallableHeaderAndBodyChangeAttribution(t *testing.T) {
 	baseGo := "package p\n\nfunc Compute(x int) int {\n\treturn x + 1\n}\n"
 	commentOnlyGo := "package p\n\n// doc\nfunc Compute(x int) int {\n\t// comment\n\treturn x + 1\n}\n"
 	bodyEditGo := "package p\n\nfunc Compute(x int) int {\n\treturn x + 2\n}\n"
@@ -1051,7 +1051,7 @@ func TestA4CallableHeaderAndBodyChangeAttribution(t *testing.T) {
 	}
 }
 
-func TestA4SchemeCallPrecisionAndRecursion(t *testing.T) {
+func TestSchemeCallPrecisionAndRecursion(t *testing.T) {
 	src := strings.Join([]string{
 		"(define (run a)",
 		"  (helper a)",

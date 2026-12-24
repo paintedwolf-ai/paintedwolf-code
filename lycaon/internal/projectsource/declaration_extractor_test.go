@@ -22,13 +22,13 @@ func writeDeclFixture(t *testing.T, root, rel, content string) {
 	testutil.FailErr(t, "write "+rel, os.WriteFile(abs, []byte(content), 0o644))
 }
 
-// TestA07MultiLanguageCompleteDeclarationInventory exercises A07 end to end:
+// TestMultiLanguageCompleteDeclarationInventory reads every language end to end:
 // Go, TypeScript, Python, Rust, C declarations; >250 matches across >60 files
 // (exceeding OutlineFileCap=48, MaxLimit=200, and DefinitionSearchHitCap=200);
 // duplicate names, 1-letter names, synthetic headings excluded, atomic edit/rename/delete,
 // session-scoped draft overlays, partial parse errors, parser-version upgrade,
 // and warm exact/prefix lookup opening zero unchanged files.
-func TestA07MultiLanguageCompleteDeclarationInventory(t *testing.T) {
+func TestMultiLanguageCompleteDeclarationInventory(t *testing.T) {
 	cat := sourcecatalog.New()
 	// Use a temporary directory via OpenIndex/WarmDeclarations? No, TreeStores
 	// uses configdir unless we set HOME / XDG_CONFIG_HOME to t.TempDir()!
@@ -43,7 +43,7 @@ func TestA07MultiLanguageCompleteDeclarationInventory(t *testing.T) {
 	root := sourcecatalog.Root{ID: "r1", Path: rootDir}
 
 	// 1) Multi-language fixtures: Go, TypeScript, Python, Rust, C + Markdown heading decoy.
-	seedA07MultiLanguageFixtures(t, rootDir)
+	seedMultiLanguageFixtures(t, rootDir)
 	writeDeclFixture(t, rootDir, "README.md", "# SharedDecl\n\n## ScaleSym_000\n\nSharedDecl is mentioned in prose.\n")
 
 	// 2) >250 matching declarations across >60 files (64 files * 4 = 256 ScaleSym_* declarations).
@@ -181,7 +181,7 @@ func TestA07MultiLanguageCompleteDeclarationInventory(t *testing.T) {
 	}
 }
 
-func seedA07MultiLanguageFixtures(t *testing.T, rootDir string) {
+func seedMultiLanguageFixtures(t *testing.T, rootDir string) {
 	t.Helper()
 	writeDeclFixture(t, rootDir, "lang/sample.go", `package lang
 

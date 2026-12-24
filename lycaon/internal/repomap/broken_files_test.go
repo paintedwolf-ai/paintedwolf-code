@@ -89,7 +89,7 @@ func definitionsAt(tags []gotreesitter.Tag) map[place]gotreesitter.Tag {
 // parser still finds counts when no edit touched its header, and a name that
 // the correct file does not have never counts.
 func TestBrokenFilesKeepTrueNames(t *testing.T) {
-	for _, fx := range a4LanguageFixtures {
+	for _, fx := range languageFixtures {
 		t.Run(fx.lang, func(t *testing.T) {
 			entry := filekind.Detect(t.Context(), filekind.DetectReq{Filename: fx.filename, HeadSample: []byte(fx.src), Mode: filekind.DepthDeep}).Grammar
 			tagger, err := gotreesitter.NewTagger(entry.Language(), grammars.ResolveTagsQuery(*entry))

@@ -1,18 +1,13 @@
 package repomap
 
 import (
-	"context"
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 )
 
 const maxStructuralUnits = 4096
-
-// A single host document must not start an unbounded number of parsers.
-const maxEmbeddedElements = 64
 
 // genericFileRoots are top-level parser roots that wrap an entire file rather
 // than a specific syntactic construct.
@@ -56,27 +51,21 @@ var parserWrapperKinds = map[string]bool{
 }
 
 type embeddedAnalysis struct {
-	failure   *tsparse.Failure
 	units     []StructuralUnit
 	calls     []CallReference
 	callables []CallableFact
+	gaps      []EmbeddedGap
+	truncated bool
 }
 
-// extractStructuralUnits walks the parsed CST to emit syntax-verified
-// structural units for partial-read context, including anonymous multiline
-// units and host-mapped embedded blocks.
-func extractStructuralUnits(
-	ctx context.Context,
-	langName string,
-	lang *gotreesitter.Language,
-	tree *gotreesitter.Tree,
-	src []byte,
-	defs []DefinitionSpan,
-	region RegionVisitor,
-) ([]StructuralUnit, embeddedAnalysis) {
-	if tree == nil || lang == nil || tree.RootNode() == nil {
-		return nil, embeddedAnalysis{}
+// extractStructuralUnits lists the syntax-verified structural units that give a
+// partial read its context, including anonymous multiline units. It says
+// whether the limit left some out.
+func extractStructuralUnits(w *treeWalk, root *gotreesitter.Node, defs []DefinitionSpan, embedded []StructuralUnit) ([]StructuralUnit, bool) {
+	if root == nil {
+		return nil, false
 	}
+	lang, langName := w.lang, w.name
 	type byteSpan struct {
 		start int
 		end   int
@@ -90,16 +79,11 @@ func extractStructuralUnits(
 	}
 
 	var units []StructuralUnit
-	var embedded embeddedAnalysis
-	remaining := maxEmbeddedElements
-	root := tree.RootNode()
+	truncated := false
 
 	var walk func(node *gotreesitter.Node, keyPrefix string)
 	walk = func(node *gotreesitter.Node, keyPrefix string) {
 		if node == nil || !node.IsNamed() || node.HasError() && node.IsError() || node.IsMissing() {
-			return
-		}
-		if ctx.Err() != nil || embedded.failure != nil {
 			return
 		}
 		kind := node.Type(lang)
@@ -109,25 +93,13 @@ func extractStructuralUnits(
 		endPt := node.EndPoint()
 		firstLine, lastLine := InclusiveLineSpan(startByte, endByte, int(startPt.Row), int(endPt.Row), int(endPt.Column))
 
-		// Handle embedded <script>/<style> in HTML and Vue with exact host-line mapping.
-		if (langName == "html" || langName == "vue") && (kind == "script_element" || kind == "style_element") {
-			emb := analyzeEmbeddedElement(ctx, lang, node, src, kind, &remaining, region)
-			if emb.failure != nil {
-				embedded.failure = emb.failure
-				return
-			}
-			embedded.units = append(embedded.units, emb.units...)
-			embedded.calls = append(embedded.calls, emb.calls...)
-			embedded.callables = append(embedded.callables, emb.callables...)
-		}
-
 		nextPrefix := keyPrefix
 		def, hasDef := defBySpan[byteSpan{start: startByte, end: endByte}]
 		isRoot := node == root
 
 		// Derive qualified key names for nested JSON/YAML mapping pairs.
 		if (langName == "json" && kind == "pair") || (langName == "yaml" && kind == "block_mapping_pair") {
-			if pairKey, keyLine := declarativePairKey(lang, node, src); pairKey != "" {
+			if pairKey, keyLine := declarativePairKey(w, node); pairKey != "" {
 				qualified := pairKey
 				if keyPrefix != "" {
 					qualified = keyPrefix + "." + pairKey
@@ -148,9 +120,9 @@ func extractStructuralUnits(
 			}
 		}
 
-		if shouldEmitStructuralUnit(isRoot, kind, node.NamedChildCount(), firstLine, lastLine, hasDef) {
+		if shouldEmitStructuralUnit(isRoot, kind, len(w.firstNamed(node, 1)) > 0, firstLine, lastLine, hasDef) {
 			if len(units) >= maxStructuralUnits {
-				embedded.failure = unitLimit(langName, len(src))
+				truncated = true
 				return
 			}
 			unit := StructuralUnit{
@@ -172,15 +144,14 @@ func extractStructuralUnits(
 			units = append(units, unit)
 		}
 
-		for i := 0; i < int(node.NamedChildCount()); i++ {
-			walk(node.NamedChild(i), nextPrefix)
+		for child := range w.named(node) {
+			if walk(child, nextPrefix); truncated {
+				return
+			}
 		}
 	}
 
 	walk(root, "")
-	if embedded.failure != nil {
-		return nil, embedded
-	}
 
 	// Ensure any tagged definition that wasn't matched to a CST node by exact byte
 	// span is still represented.
@@ -199,16 +170,12 @@ func extractStructuralUnits(
 			Named:     true,
 		})
 	}
-	units = append(units, embedded.units...)
-
-	normalized, overflow := normalizeStructuralUnits(units)
-	if overflow {
-		return nil, embeddedAnalysis{failure: unitLimit(langName, len(src))}
-	}
-	return normalized, embedded
+	units = append(units, embedded...)
+	units, over := normalizeStructuralUnits(units)
+	return units, truncated || over
 }
 
-func shouldEmitStructuralUnit(isRoot bool, kind string, namedChildren int, firstLine, lastLine int, hasDef bool) bool {
+func shouldEmitStructuralUnit(isRoot bool, kind string, hasChildren bool, firstLine, lastLine int, hasDef bool) bool {
 	if isRoot && genericFileRoots[kind] {
 		return false
 	}
@@ -219,7 +186,7 @@ func shouldEmitStructuralUnit(isRoot bool, kind string, namedChildren int, first
 		return true
 	}
 	// Exclude leaf tokens and single-line anonymous nodes.
-	if namedChildren == 0 || lastLine <= firstLine {
+	if !hasChildren || lastLine <= firstLine {
 		return false
 	}
 	if strings.Contains(kind, "comment") {
@@ -228,15 +195,16 @@ func shouldEmitStructuralUnit(isRoot bool, kind string, namedChildren int, first
 	return true
 }
 
-func declarativePairKey(lang *gotreesitter.Language, node *gotreesitter.Node, src []byte) (string, int) {
-	keyNode := node.ChildByFieldName("key", lang)
-	if keyNode == nil && node.NamedChildCount() > 0 {
-		keyNode = node.NamedChild(0)
-	}
+func declarativePairKey(w *treeWalk, node *gotreesitter.Node) (string, int) {
+	keyNode := node.ChildByFieldName("key", w.lang)
 	if keyNode == nil {
-		return "", 0
+		first := w.firstNamed(node, 1)
+		if len(first) == 0 {
+			return "", 0
+		}
+		keyNode = first[0]
 	}
-	raw := strings.TrimSpace(keyNode.Text(src))
+	raw := strings.TrimSpace(keyNode.Text(w.src))
 	if len(raw) >= 2 && ((raw[0] == '"' && raw[len(raw)-1] == '"') || (raw[0] == '\'' && raw[len(raw)-1] == '\'')) {
 		raw = raw[1 : len(raw)-1]
 	}
@@ -247,7 +215,8 @@ func declarativePairKey(lang *gotreesitter.Language, node *gotreesitter.Node, sr
 }
 
 // normalizeStructuralUnits deduplicates equal line spans, preferring named
-// constructs over anonymous wrappers, and sorts deterministically.
+// constructs over anonymous wrappers, and sorts deterministically. It keeps the
+// first units up to the limit and says whether there were more.
 func normalizeStructuralUnits(units []StructuralUnit) ([]StructuralUnit, bool) {
 	if len(units) == 0 {
 		return nil, false
@@ -295,7 +264,6 @@ func normalizeStructuralUnits(units []StructuralUnit) ([]StructuralUnit, bool) {
 				continue
 			}
 			names[key] = struct{}{}
-			out = append(out, u)
 		} else {
 			if _, hasNamed := seenNamed[ls]; hasNamed {
 				continue
@@ -304,15 +272,11 @@ func normalizeStructuralUnits(units []StructuralUnit) ([]StructuralUnit, bool) {
 				continue
 			}
 			seenAnon[ls] = struct{}{}
-			out = append(out, u)
 		}
-		if len(out) > maxStructuralUnits {
-			return nil, true
+		if len(out) == maxStructuralUnits {
+			return out, true
 		}
+		out = append(out, u)
 	}
 	return out, false
-}
-
-func unitLimit(language string, size int) *tsparse.Failure {
-	return &tsparse.Failure{Reason: string(gotreesitter.ParseStopIterationLimit), Language: language, SourceBytes: size, Detail: "structural unit limit", ResourceLimit: maxStructuralUnits, ResourceUnit: "structural units"}
 }

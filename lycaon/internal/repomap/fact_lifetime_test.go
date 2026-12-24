@@ -46,7 +46,7 @@ func TestConcurrentOwnerAccounting(t *testing.T) {
 func TestEmbeddedWorkAndCancellation(t *testing.T) {
 	cache := &taggerCache{}
 	entry := *grammars.DetectLanguageByName("html")
-	src := []byte(strings.Repeat("<script>run()</script>\n", maxEmbeddedElements+1))
+	src := []byte(strings.Repeat("<script>run()</script>\n", MaxEmbeddedRegions+1))
 	calls := 0
 	ctx := tsparse.WithParseObserver(t.Context(), func(*gotreesitter.Language, []byte) { calls++ })
 	d := cache.tag(ctx, entry, src)
@@ -54,9 +54,10 @@ func TestEmbeddedWorkAndCancellation(t *testing.T) {
 		t.Fatalf("declarations ran %d parses: %+v", calls, d.failure)
 	}
 	p := cache.tagWithOptions(ctx, entry, src, NavigationFacts, true)
-	if p.failure == nil || !p.failure.Incomplete() || p.tree != nil || !reflect.DeepEqual(p.facts, TreeFacts{}) || calls != 2+maxEmbeddedElements {
-		t.Fatalf("unbounded or silent embedded gap: %d parses, %+v", calls, p.failure)
+	if p.failure != nil || p.tree == nil || len(p.facts.Gaps) != 1 || calls != 2+MaxEmbeddedRegions {
+		t.Fatalf("unbounded or silent embedded gap: %d parses, %+v %+v", calls, p.failure, p.facts.Gaps)
 	}
+	p.tree.Release()
 	cancelCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cancelCtx = tsparse.WithParseObserver(cancelCtx, func(lang *gotreesitter.Language, _ []byte) {
@@ -65,10 +66,10 @@ func TestEmbeddedWorkAndCancellation(t *testing.T) {
 		}
 	})
 	p = cache.tagWithOptions(cancelCtx, entry, src, NavigationFacts, true)
-	if p.failure == nil || !errors.Is(p.failure, context.Canceled) || p.tree != nil || !reflect.DeepEqual(p.facts, TreeFacts{}) || calls != 4+maxEmbeddedElements {
+	if p.failure == nil || !errors.Is(p.failure, context.Canceled) || p.tree != nil || !reflect.DeepEqual(p.facts, TreeFacts{}) || calls != 4+MaxEmbeddedRegions {
 		t.Fatalf("canceled navigation leaked facts or kept parsing: %d parses, %+v", calls, p.failure)
 	}
-	if cache.released.Load() != 3 || cache.transferred.Load() != 0 {
+	if cache.released.Load() != 2 || cache.transferred.Load() != 1 {
 		t.Fatalf("unbalanced ownership: %d released, %d transferred", cache.released.Load(), cache.transferred.Load())
 	}
 }
