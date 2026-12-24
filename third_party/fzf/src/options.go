@@ -2534,6 +2534,7 @@ type hostParseState struct {
 	hasWalkerFlag bool
 	words         []HostOptionWord
 	wordsDone     bool
+	unknown       bool
 }
 
 // HostOptionWord is one option as the parser read it. Its separate values are
@@ -3548,6 +3549,9 @@ func parseOptionsWithHost(index *int, opts *Options, allArgs []string, host *hos
 					return err
 				}
 			} else {
+				if host != nil {
+					host.unknown = true
+				}
 				return errors.New("unknown option: " + arg)
 			}
 		}

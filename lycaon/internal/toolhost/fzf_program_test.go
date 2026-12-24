@@ -70,7 +70,7 @@ func TestToolhostFzfFormsNeverRunAnInstalledFzf(t *testing.T) {
 		{name: "option with a value", program: `printf 'head\nalpha\n' | fzf --header-lines 1 -f a`, stdout: "alpha\n"},
 		{name: "option before no match", program: `printf 'alpha\n' | fzf --cycle --filter=zzz`, status: 1},
 		{name: "selection", program: `printf 'alpha\n' | fzf --select-1`, refusal: policycode.FzfTerminalRequired.String()},
-		{name: "unknown option", program: `printf 'alpha\n' | fzf -f a --colour`, refusal: policycode.CommandOperandInvalid.String(), word: "--colour"},
+		{name: "unknown option", program: `printf 'alpha\n' | fzf -f a --colour`, refusal: policycode.CommandOptionUnsupported.String(), word: "--colour"},
 		{name: "option not carried out", program: `printf 'alpha\n' | fzf -f a --profile-cpu cpu.out`, refusal: policycode.CommandOptionUnsupported.String(), word: "--profile-cpu"},
 		{name: "default not carried out", program: `printf 'alpha\n' | FZF_DEFAULT_OPTS='--bench 1s' fzf -f a`, refusal: policycode.CommandOptionUnsupported.String(), word: "--bench"},
 		{name: "manual", program: `fzf --man`, refusal: policycode.CommandOptionUnsupported.String(), word: "--man"},

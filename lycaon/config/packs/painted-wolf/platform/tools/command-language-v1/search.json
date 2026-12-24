@@ -4427,8 +4427,7 @@
         "fallback": false,
         "kind": "option-fragment",
         "words": [
-          "--bench",
-          "3s"
+          "--not-a-version-1-option"
         ]
       },
       "fixture_ids": [

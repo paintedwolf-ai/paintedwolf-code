@@ -568,10 +568,10 @@ index 0000000..8ba947a
 +}
 diff --git b/src/hostadapter.go b/src/hostadapter.go
 new file mode 100644
-index 0000000..baf72be
+index 0000000..f9d14b0
 --- /dev/null
 +++ b/src/hostadapter.go
-@@ -0,0 +1,574 @@
+@@ -0,0 +1,576 @@
 +package fzf
 +
 +import (
@@ -623,10 +623,12 @@ index 0000000..baf72be
 +}
 +
 +// HostOptionError is a refused argv. Word is the index of the option it names,
-+// or -1 when the options are refused together.
++// or -1 when the options are refused together. Unknown marks a word that is no
++// option of fzf.
 +type HostOptionError struct {
-+	Word int
-+	Err  error
++	Word    int
++	Unknown bool
++	Err     error
 +}
 +
 +func (e *HostOptionError) Error() string { return e.Err.Error() }
@@ -687,7 +689,7 @@ index 0000000..baf72be
 +		if !state.wordsDone && len(state.words) > 0 {
 +			word = state.words[len(state.words)-1].Index
 +		}
-+		return nil, &HostOptionError{Word: word, Err: err}
++		return nil, &HostOptionError{Word: word, Unknown: state.unknown, Err: err}
 +	}
 +
 +	// 4. Default scheme and criteria selection using explicit stdinIsTTY.
@@ -3216,7 +3218,7 @@ index 0000000..0b5a708
 +	return events
 +}
 diff --git a/src/options.go b/src/options.go
-index cfbc857..88b04f3 100644
+index cfbc857..93ca6c0 100644
 --- a/src/options.go
 +++ b/src/options.go
 @@ -723,8 +723,12 @@ func defaultPreviewOpts(command string) previewOpts {
@@ -3242,7 +3244,7 @@ index cfbc857..88b04f3 100644
  		Tabstop:      8,
  		BorderLabel:  labelOpts{},
  		PreviewLabel: labelOpts{},
-@@ -2524,7 +2528,27 @@ func optString(arg string, prefix string) (bool, string) {
+@@ -2524,7 +2528,28 @@ func optString(arg string, prefix string) (bool, string) {
  	return false, ""
  }
  
@@ -3252,6 +3254,7 @@ index cfbc857..88b04f3 100644
 +	hasWalkerFlag bool
 +	words         []HostOptionWord
 +	wordsDone     bool
++	unknown       bool
 +}
 +
 +// HostOptionWord is one option as the parser read it. Its separate values are
@@ -3270,7 +3273,7 @@ index cfbc857..88b04f3 100644
  	var err error
  	var historyMax int
  	if opts.History == nil {
-@@ -2533,6 +2557,11 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
+@@ -2533,6 +2558,11 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
  		historyMax = opts.History.maxSize
  	}
  	setHistory := func(path string) error {
@@ -3282,7 +3285,7 @@ index cfbc857..88b04f3 100644
  		h, e := NewHistory(path, historyMax)
  		if e != nil {
  			return e
-@@ -2599,6 +2628,14 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
+@@ -2599,6 +2629,14 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
  		}
  		for i < len(allArgs)-1 {
  			arg := allArgs[i+1]
@@ -3297,7 +3300,7 @@ index cfbc857..88b04f3 100644
  			if isDir(arg) {
  				dirs = append(dirs, arg)
  				i++
-@@ -2656,6 +2693,9 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
+@@ -2656,6 +2694,9 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
  			arg = tokens[0]
  			val = &tokens[1]
  		}
@@ -3307,7 +3310,7 @@ index cfbc857..88b04f3 100644
  		switch arg {
  		case "--man":
  			clearExitingOpts()
-@@ -2741,6 +2781,9 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
+@@ -2741,6 +2782,9 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
  			if opts.FuzzyAlgo, err = parseAlgo(str); err != nil {
  				return err
  			}
@@ -3317,7 +3320,7 @@ index cfbc857..88b04f3 100644
  		case "--scheme":
  			str, err := nextString("scoring scheme required (default|path|history)")
  			if err != nil {
-@@ -3103,6 +3146,9 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
+@@ -3103,6 +3147,9 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
  			opts.Sync = false
  		case "--no-history":
  			opts.History = nil
@@ -3327,7 +3330,7 @@ index cfbc857..88b04f3 100644
  		case "--history":
  			str, err := nextString("history file path required")
  			if err != nil {
-@@ -3430,16 +3476,25 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
+@@ -3430,16 +3477,25 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
  			if opts.WalkerOpts, err = parseWalkerOpts(str); err != nil {
  				return err
  			}
@@ -3353,7 +3356,17 @@ index cfbc857..88b04f3 100644
  		case "--threads":
  			if opts.Threads, err = nextInt("number of threads required"); err != nil {
  				return err
-@@ -3502,6 +3557,9 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
+@@ -3493,6 +3549,9 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
+ 					return err
+ 				}
+ 			} else {
++				if host != nil {
++					host.unknown = true
++				}
+ 				return errors.New("unknown option: " + arg)
+ 			}
+ 		}
+@@ -3502,6 +3561,9 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
  		}
  	}
  	*index += len(allArgs)
