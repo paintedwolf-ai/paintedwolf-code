@@ -34,7 +34,7 @@ func diffLines(base, mod []string) []lineEdit {
 		}
 		if at := slices.Index(mod[modPos:j], base[i]); at >= 0 {
 			j = modPos + at
-		} else if at := slices.Index(base[basePos:i], base[i]); at >= 0 && modPos == j {
+		} else if at := slices.Index(base[basePos:i], base[i]); at >= 0 {
 			i = basePos + at
 		}
 		editUpTo(i, j)

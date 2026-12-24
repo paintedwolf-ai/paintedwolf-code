@@ -74,6 +74,23 @@ func TestMergeHoldsEachSidesEditsOnce(t *testing.T) {
 	}
 }
 
+// Equal lines leave open which of them is new or gone. Both sides have to choose
+// the same one, also when only one of them changed the line before.
+func TestMergeHoldsAChangeOfRepeatedLinesOnceWhenBothSidesMakeIt(t *testing.T) {
+	file := func(first string, repeated int) []string {
+		return append(append([]string{first}, slices.Repeat([]string{"repeated\n"}, repeated)...), "last\n")
+	}
+	for before := 1; before <= 300; before += 1 + before/2 {
+		for after := 1; after <= 300; after += 1 + after/2 {
+			worker := file("changed\n", after)
+			merged, clean := mergeLines(file("first\n", before), file("first\n", after), worker)
+			if want := strings.Join(worker, ""); !clean || merged != want {
+				t.Errorf("%d repeated lines become %d on both sides: clean %v, %d lines, want %d", before, after, clean, strings.Count(merged, "\n"), len(worker))
+			}
+		}
+	}
+}
+
 func TestMergeDoesNotDependOnWhichSideIsWhich(t *testing.T) {
 	random := rand.New(rand.NewSource(2))
 	lines := func(length int) []string {
