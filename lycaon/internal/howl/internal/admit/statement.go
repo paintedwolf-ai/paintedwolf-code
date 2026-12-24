@@ -3,6 +3,7 @@
 package admit
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -160,15 +161,15 @@ func (a Policy) Reserved(name string) bool {
 
 // CompileMetadata allows a standalone SELECT over one private projection.
 // The host replaces its contents with the authorized schema before stepping.
-func (a Policy) CompileMetadata(c *sql.Conn, text string, tokens []string) (*Plan, error) {
+func (a Policy) CompileMetadata(ctx context.Context, c *sql.Conn, text string, tokens []string) (*Plan, error) {
 	if len(tokens) == 0 || Fold(tokens[0]) != "select" {
 		return nil, errors.New("expected metadata SELECT")
 	}
 	a.metadata = true
-	return a.Compile(c, text, tokens)
+	return a.Compile(ctx, c, text, tokens)
 }
 
-func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error) {
+func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []string) (*Plan, error) {
 	if len(tokens) == 0 || len(text) > sqlconn.MaxSQL {
 		return nil, errors.New("invalid statement length")
 	}
@@ -190,7 +191,7 @@ func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error
 			}
 		}
 	}
-	if code, target, ok, err := a.recordTarget(c, tokens); err != nil {
+	if code, target, ok, err := a.recordTarget(ctx, c, tokens); err != nil {
 		return nil, err
 	} else if ok {
 		return nil, &Refusal{Code: code, Records: true, Target: target}
@@ -256,7 +257,7 @@ func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error
 	if err != nil {
 		return nil, err
 	}
-	if err := a.readUnqualified(c, p, unqualified); err != nil {
+	if err := a.readUnqualified(ctx, c, p, unqualified); err != nil {
 		return nil, err
 	}
 	for o := range p.Reads {
@@ -392,7 +393,7 @@ func (p *Plan) read(o Object, y string) {
 // refuses a column change on a virtual table before authorizing it, and a drop
 // from an attached peer first touches that peer's schema table, so the
 // statement grammar decides whether the target is a record relation.
-func (a Policy) recordTarget(c *sql.Conn, tokens []string) (sqlite.AuthorizerActionCode, string, bool, error) {
+func (a Policy) recordTarget(ctx context.Context, c *sql.Conn, tokens []string) (sqlite.AuthorizerActionCode, string, bool, error) {
 	if len(tokens) < 3 || Fold(tokens[1]) != "table" {
 		return 0, "", false, nil
 	}
@@ -419,7 +420,7 @@ func (a Policy) recordTarget(c *sql.Conn, tokens []string) (sqlite.AuthorizerAct
 	name := Identifier(rest[0])
 	if db == "" && a.Object("", name).Kind == schema.Record {
 		var err error
-		if db, err = a.Holder(c, name); err != nil {
+		if db, err = a.Holder(ctx, c, name); err != nil {
 			return 0, "", false, err
 		}
 	}
