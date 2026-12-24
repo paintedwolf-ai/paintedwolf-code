@@ -1,6 +1,7 @@
 package toolhost
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"os"
@@ -41,7 +42,9 @@ func TestGuestEnvironmentRunnerEntries(t *testing.T) {
 	testutil.FailErr(t, "discover portable Python image", err)
 	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open portable Python service", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(t.Context())) })
+	t.Cleanup(func() {
+		testutil.FailErr(t, "close portable Python service", svc.Close(context.WithoutCancel(t.Context())))
+	})
 
 	f := programtest.New(t, programtest.Options{})
 	runner := &portablePythonRunner{boundary: f.Boundary}
