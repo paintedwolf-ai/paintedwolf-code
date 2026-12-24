@@ -26,7 +26,7 @@ Every credential family shares one encrypted document, `{configdir}/credential-v
 The design question is who holds the identity, because whoever holds it can read every credential:
 
 - **macOS:** a random identity in the data-protection Keychain, this device only, never synchronized, readable only by the signed engine helper's private access group. There is no file fallback.
-- **Linux:** a random identity held by the `pw-vault-identity` system service, whose state belongs to no login user. It releases an identity only to a verified engine of the requesting user whose parent is the installed desktop, both running inside the [protected launch](security.md#protected-linux-launch) and matching the root-owned manifest of an active package generation. The NixOS module installs the same service, the protected launcher and the desktop entry that uses it,, trusting exactly the generations its configuration selects.
+- **Linux:** a random identity held by the `pw-vault-identity` system service, whose state belongs to no login user. It releases an identity only to a verified engine of the requesting user whose parent is the installed desktop, both running inside the [protected launch](security.md#protected-linux-launch) and matching the root-owned manifest of an active package generation. The NixOS module installs the same service, the protected launcher and the desktop entry that uses it, trusting exactly the generations its configuration selects.
 - **Development and tests:** a plain identity under the development config root. Shipped builds never select it.
 
 There is no app password, password-wrapped identity or custody transfer, because each would move the key back within reach of same-user programs. A missing or unreachable custodian preserves the encrypted vault and refuses credential operations with a structured code; only an explicit, confirmed reset removes saved credentials, and it never touches projects or history.
@@ -37,7 +37,7 @@ The boundary protects secrets at rest and keeps plaintext out of ordinary files 
 
 The `secrets` section of `.paintedwolf/ignores.yaml` is the single store of exceptions for exact public examples and fixture values. Each entry is an exact value with a required reason and optional expiry; there are no regex, path or prefix exceptions, because a pattern exception would silently cover a real credential. The file is committed plaintext under the usual overlay review ([format](project-overlay.md#ignoresyaml)).
 
-Declarations apply only while the project's scanning-and-ignores trust surface is on, and they stop detection at project-attributed boundaries. Managed evidence always wins: an exception never reveals, sends or downgrades a protected credential,. A bundled catalog of documented example credentials likewise only removes asks, only for the strings it names.
+Declarations apply only while the project's scanning-and-ignores trust surface is on, and they stop detection at project-attributed boundaries. Managed evidence always wins: an exception never reveals, sends or downgrades a protected credential. A bundled catalog of documented example credentials likewise only removes asks, only for the strings it names.
 
 ## Origins and scopes
 
@@ -84,12 +84,12 @@ The reference is stable while values are versioned: replacing a value keeps the 
 
 Credential files (`.env`, keys, cloud and registry configuration) are indexed per root, and their values become exact screening evidence for the project. A value the model wrote into one from its own arguments, recorded at the write, is not harvested back, because a card would ask the person to approve the model's own output.
 
-A command that reads a credential file, directly or through a link, marks the chat as exposed before any of its bytes are printed. From then on sends ask at Strict. At Balanced, public package registries and links a page showed are no longer exempt from the question a new destination raises once the chat has read outside content. Light asks nothing more. A search marks the files it was given and those it found a match in. Git output marks each credential file whose lines it shows, from any revision.
+A command or Git output that reads a credential file first marks the chat as exposed; sends then ask at Strict; at Balanced, public registries and displayed links lose their exemption.
 
 - **Opening a workspace.** A repeated opening notification costs no extra walk when the same watcher has continuously covered the root since the recorded opening. Missing provenance, a new boot or lost events require reconciliation before admission.
 - **Changes.** Unrelated content edits can advance the event counter without a directory walk. The index groups overlapping structural changes into one walk per affected subtree. Changes arriving after that batch remain pending.
 - **Traversal.** Directory and file operations use the attached root’s handle to guard against path replacement and symlink escapes.
-- **Lost coverage.** If fresh losses invalidate two repair passes, admission stops with a retryable error. Restore coverage or request a retry.
+- **Lost coverage.** If fresh losses invalidate two repair passes, admission stops with a retryable error.
 - **Watch limits.** Nonrecursive watchers share one registration budget across attached roots ([`MaxWatchDirectories`](../lycaon/internal/descriptors/watch_registrations.go)). Exhaustion reports incomplete coverage. A stable incomplete root needs a full validation on the first admission at or after its coverage expires ([`CoverageRevalidationInterval`](../lycaon/internal/repochange/watcher_registry.go)).
 
 ## Protected user responses
