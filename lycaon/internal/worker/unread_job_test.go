@@ -219,6 +219,41 @@ func TestAClaimThatCannotBeCheckedStillStands(t *testing.T) {
 	}
 }
 
+// A round whose claim expired is given back or stopped only from what was read about it. Until then
+// it stays as it is, and the pass says so.
+func TestAnExpiredClaimIsLeftWhileItsJobCannotBeRead(t *testing.T) {
+	for name, c := range map[string]struct {
+		stopped bool
+		want    api.WorkerStatus
+	}{
+		"interrupted": {want: api.WorkerStatusPending},
+		"stopped":     {stopped: true, want: api.WorkerStatusCanceled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachFailedRead(t, func(t *testing.T, q *SQLQueue, during func(func())) {
+				id := enqueueCancellationWorker(t, q)
+				claimCancellationWorker(t, q)
+				if c.stopped {
+					_, err := q.RequestCancellation(t.Context(), id)
+					testutil.FailErr(t, "request stop", err)
+				}
+				expireCancellationClaim(t, q, id)
+
+				var err error
+				during(func() { _, err = q.RecoverExpiredClaims(t.Context()) })
+				if got := jobStatus(t, q, id); got != c.want && (got != api.WorkerStatusRunning || err == nil) {
+					t.Fatalf("the pass left the round %s and answered %v", got, err)
+				}
+				_, err = q.RecoverExpiredClaims(t.Context())
+				testutil.FailErr(t, "recover again", err)
+				if got := jobStatus(t, q, id); got != c.want {
+					t.Fatalf("the round is %s, want %s", got, c.want)
+				}
+			})
+		})
+	}
+}
+
 func TestARoundWhoseClaimCannotBeRenewedAtItsStartIsNotEnded(t *testing.T) {
 	q, database := queueThatFailsOnce(t)
 	id := enqueueCancellationWorker(t, q)
