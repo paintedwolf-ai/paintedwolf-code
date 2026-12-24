@@ -13,6 +13,9 @@ type imported struct {
 	invalid        bool
 	module, name   string
 	origins        []decl
+	// arity is the number of arguments the import lists with the name.
+	arity   int
+	counted bool
 }
 
 func (d *document) loadImport(i int) {
@@ -186,7 +189,7 @@ func bindNamed(d *document, i, nameNode int, module, name, alias string) {
 		matched = nil
 		d.gap(i, "imports", "duplicate_binding")
 	}
-	table[key] = imported{i, nameNode, invalid, module, name, matched}
+	table[key] = imported{node: i, nameNode: nameNode, invalid: invalid, module: module, name: name, origins: matched}
 	var target any
 	resolution := "unresolved"
 	if cert == certain && len(matched) == 1 {

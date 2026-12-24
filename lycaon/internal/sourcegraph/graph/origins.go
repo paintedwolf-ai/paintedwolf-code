@@ -22,12 +22,14 @@ const (
 )
 
 // paramShape captures the declaring file's parameter facts needed for
-// cross-file arity, Swift external-label, and C++ scalar-literal narrowing.
+// cross-file arity, Swift external-label and C++ scalar-literal narrowing.
 type paramShape struct {
 	count   int
 	labels  []string
 	literal []string
 	exact   bool
+	// optional is how many parameters a call can leave out.
+	optional uint8
 }
 
 // decl is a document-free declaration record returned by origins lookups.

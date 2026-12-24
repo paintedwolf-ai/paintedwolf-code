@@ -43,9 +43,11 @@ type deferredRef struct {
 	args     argShape
 }
 
-func (u *unit) argShape(args []int) argShape {
+func (u *unit) argShape(i int, args []int) argShape {
 	shape := argShape{count: len(args)}
 	switch u.file.Lang {
+	case "elixir":
+		shape.count = u.elixirArity(i, args)
 	case "swift":
 		if len(args) > 0 {
 			shape.labels = make([]string, len(args))
@@ -57,12 +59,12 @@ func (u *unit) argShape(args []int) argShape {
 		if len(args) > 0 {
 			types := make([]string, len(args))
 			ok := true
-			for pos, i := range args {
-				if u.nodes[i].Kind != "number_literal" {
+			for pos, a := range args {
+				if u.nodes[a].Kind != "number_literal" {
 					ok = false
 					break
 				}
-				literal := u.raw(i)
+				literal := u.raw(a)
 				if _, err := strconv.ParseInt(literal, 10, 32); err == nil {
 					types[pos] = "int"
 					continue
@@ -92,6 +94,19 @@ func narrowDecls(lang string, options []decl, args argShape) []decl {
 		if len(options) > 1 {
 			return narrowCPPLiteral(options, args)
 		}
+	case "elixir":
+		// Of a module that two files define, one replaces the other.
+		if slices.ContainsFunc(options, func(dec decl) bool { return dec.file != options[0].file }) {
+			return options
+		}
+		// The number of arguments is part of the name.
+		var found []decl
+		for _, dec := range options {
+			if p := dec.params; !p.exact || p.count-int(p.optional) <= args.count && args.count <= p.count {
+				found = append(found, dec)
+			}
+		}
+		return found
 	case "ql", "swift":
 		var found []decl
 		for _, dec := range options {

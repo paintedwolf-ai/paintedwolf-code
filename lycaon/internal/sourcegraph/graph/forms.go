@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/callform"
@@ -212,6 +213,11 @@ func (d *document) formImport(i int) {
 				keyNode := d.unit.field(p, "key")
 				name := strings.TrimSuffix(strings.TrimSpace(d.unit.raw(keyNode)), ":")
 				bindNamed(d, p, keyNode, mod, name, name)
+				key := symbol{d.owner[p], name}
+				imp := d.imports[key]
+				arity, err := strconv.Atoi(d.unit.raw(d.unit.field(p, "value")))
+				imp.arity, imp.counted, imp.invalid = arity, true, imp.invalid || err != nil
+				d.imports[key] = imp
 			}
 			return
 		}

@@ -271,6 +271,9 @@ func (d *document) lookupImport(imp imported, i int, suffix string, qualified bo
 	if imp.invalid {
 		return importedMember(d.analysis.origins, d.analysis.noteLeftOut, d.unit.file.Lang, d.runs(i), nil, certain, "", imp.name)
 	}
+	if imp.counted && d.unit.elixirArity(i, d.unit.args(i)) != imp.arity {
+		return nil, relation.ReasonImportBinding
+	}
 	name := imp.name
 	if qualified {
 		if name != "" && !d.usesModulePaths() {
@@ -341,9 +344,9 @@ func (d *document) readReference(i int) callReference {
 	}
 	c.options, c.basis = d.lookup(i, c.target, &c.deferred)
 	if c.deferred.kind != deferNone {
-		c.deferred.args = d.unit.argShape(c.args)
+		c.deferred.args = d.unit.argShape(i, c.args)
 	} else {
-		c.options = d.narrow(c.options, c.args)
+		c.options = d.narrow(i, c.options, c.args)
 	}
 	return c
 }

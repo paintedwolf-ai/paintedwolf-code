@@ -343,6 +343,12 @@ var generalTagsQueries = map[string]string{
   (arguments (identifier) @name)
   (#match? @_def "^(def|defp|defmacro|defmacrop|defguard|defguardp)$")) @definition.function
 (call
+  target: (identifier) @_def
+  (arguments (binary_operator
+    left: [(call target: (identifier) @name) (identifier) @name]
+    operator: "when"))
+  (#match? @_def "^(def|defp|defmacro|defmacrop|defguard|defguardp)$")) @definition.function
+(call
   target: (identifier) @name) @reference.call
 (call
   target: (dot right: (identifier) @name)) @reference.call
