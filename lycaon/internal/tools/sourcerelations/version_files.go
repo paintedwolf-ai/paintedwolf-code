@@ -429,19 +429,11 @@ func resolveVersionForFile(
 				return sourceledger.RestorableVersion{}, sourceledger.ErrHistoryNotFound
 			}
 		}
-		bounds, found, err := ledger.Files.OldestPathEffectAfterOnBranch(ctx, tctx.Identity.ProjectID, branch, rootID, ref.RelPath, floor)
+		baseline, err := sessionBaselineVersion(ctx, ledger.Files, tctx.Identity.ProjectID, branch, rootID, ref.RelPath, floor)
 		if err != nil {
 			return sourceledger.RestorableVersion{}, err
 		}
-		if found && bounds.BeforeVersionID != "" {
-			versionID = bounds.BeforeVersionID
-		} else {
-			head, err := ledger.Files.ResolveHead(ctx, tctx.Identity.ProjectID, branch, rootID, ref.RelPath)
-			if err != nil {
-				return sourceledger.RestorableVersion{}, err
-			}
-			versionID = head.VersionID
-		}
+		versionID = baseline
 	}
 	if strings.TrimSpace(versionID) == "" {
 		return sourceledger.RestorableVersion{}, sourceledger.ErrHistoryNotFound
