@@ -1,6 +1,7 @@
 package commandprogram
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -11,7 +12,7 @@ import (
 // its neighbors as they were written.
 func TestEveryCommandKnowsItsWholePipeline(t *testing.T) {
 	stage := func(argv []string, position toolcontract.PipelinePosition) string {
-		return toolcontract.ExecutionStage{Argv: argv, Pipeline: position}.PipelineCommandLine()
+		return position.Around(strings.Join(argv, " "))
 	}
 	for program, want := range map[string]map[string]string{
 		"echo one":                    {"echo": "echo one"},

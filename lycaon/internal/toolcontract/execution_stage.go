@@ -1,10 +1,6 @@
 package toolcontract
 
-import (
-	"strings"
-
-	"github.com/lycaon/lycaon/internal/argv"
-)
+import "strings"
 
 // ExecutionStage is bound execution-plane data shared by admission, dispatch
 // and detection. Argv is decoded data, never reparsed shell text. The command
@@ -46,25 +42,6 @@ func joinPipeline(commands ...string) string {
 		}
 	}
 	return strings.Join(present, " | ")
-}
-
-// CommandLine renders the stage's argv so that it parses back to itself.
-func (s ExecutionStage) CommandLine() string {
-	if len(s.Argv) == 0 {
-		return ""
-	}
-	return argv.JoinCommandLine(nil, s.Argv[0], s.Argv[1:])
-}
-
-// PipelineCommandLine renders the whole pipeline around the stage, with the
-// variables set for it. Only the stage's own words are expanded; its neighbors
-// expand in their own turn.
-func (s ExecutionStage) PipelineCommandLine() string {
-	command := s.CommandLine()
-	if s.Assignments != "" {
-		command = s.Assignments + " " + command
-	}
-	return s.Pipeline.Around(command)
 }
 
 // CloneExecutionStages detaches stage argv at an invocation boundary. The caller

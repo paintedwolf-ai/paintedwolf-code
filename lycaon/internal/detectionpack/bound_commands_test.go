@@ -77,7 +77,7 @@ func TestShippedRulesSeeACommandWhereverItRuns(t *testing.T) {
 				}
 				stage := action.Invocation.BoundStages[0]
 				script := stage
-				script.Argv, script.Assignments = []string{"bash", "-c", stage.PipelineCommandLine()}, ""
+				script.Argv, script.Assignments = []string{"bash", "-c", hitl.StagePipelineLine(stage)}, ""
 				piped := stage
 				piped.Pipeline = toolcontract.PipelinePosition{Before: "printf fixture", After: "sort"}
 				source := NewGateSource(NewMatcher(&Catalog{Packs: []Pack{{ID: pack.ID, Enabled: true, Rules: []Rule{rule}}}}))
