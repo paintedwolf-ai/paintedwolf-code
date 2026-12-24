@@ -78,17 +78,23 @@ func storedTextRedactor(matcher *secretmatch.Matcher) sessionstore.TextRedactor 
 // storedTextScreening screens stored copies with the evidence of their session
 // and names that evidence, so a later pass can tell what was already done.
 func (b *Runtime) storedTextScreening(matcher *secretmatch.Matcher) storedtext.Screener {
-	return func(ctx context.Context, projectID, sessionID string) storedtext.Screening {
-		attribution := secretmatch.AskAttributionFrom(ctx)
-		attribution.ProjectID, attribution.SessionID = projectID, sessionID
-		ctx = secretmatch.WithAskAttribution(ctx, attribution)
-		// Named before use: a value learned in between is only screened early.
-		lasting, passing := b.namedEvidence(ctx, matcher, projectID)
-		return storedtext.Screening{
-			Redact: llm.StorageTextRedactor(ctx, matcher), Blank: llm.StorageTextBlanker(ctx, matcher),
-			Lasting: lasting, Passing: passing,
-		}
+	return storedtext.Screener{
+		Evidence: func(ctx context.Context, projectID, sessionID string) (lasting, passing string) {
+			return b.namedEvidence(attributed(ctx, projectID, sessionID), matcher, projectID)
+		},
+		Redact: func(ctx context.Context, projectID, sessionID string) func(string) string {
+			return llm.StorageTextRedactor(attributed(ctx, projectID, sessionID), matcher)
+		},
+		Blank: func(ctx context.Context, projectID, sessionID string) func(string) string {
+			return llm.StorageTextBlanker(attributed(ctx, projectID, sessionID), matcher)
+		},
 	}
+}
+
+func attributed(ctx context.Context, projectID, sessionID string) context.Context {
+	attribution := secretmatch.AskAttributionFrom(ctx)
+	attribution.ProjectID, attribution.SessionID = projectID, sessionID
+	return secretmatch.WithAskAttribution(ctx, attribution)
 }
 
 // namedEvidence digests the evidence that a restart restores apart from the

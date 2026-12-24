@@ -15,15 +15,14 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 )
 
-// Screening is the policy and the evidence that apply to one session now.
-type Screening struct {
-	// Redact masks every known secret and keeps the line breaks.
-	Redact func(string) string
-	// Blank masks them at their own length, so no line or byte moves.
-	Blank func(string) string
-	// Lasting is a digest of the rules and of the evidence that a restart
-	// keeps, Passing one of the evidence it loses.
-	Lasting, Passing string
+// Screener is the policy and the evidence that apply to one session now.
+type Screener struct {
+	// Evidence digests the rules with the evidence that a restart keeps, and
+	// with all of it when some is lost then. Only a sweep needs to name it.
+	Evidence func(ctx context.Context, projectID, sessionID string) (lasting, passing string)
+	// Redact masks every known secret and keeps the line breaks. Blank masks
+	// them at their own length, so no line or byte moves.
+	Redact, Blank func(ctx context.Context, projectID, sessionID string) func(string) string
 }
 
 // Pass is one screening of the copies one session holds.
@@ -49,9 +48,6 @@ type Sweeper struct {
 	passing map[string]string
 }
 
-// Screener returns the screening of one session.
-type Screener func(ctx context.Context, projectID, sessionID string) Screening
-
 func New(database db.ReadHandle) *Sweeper {
 	return &Sweeper{database: database, owners: map[string]Owner{}, keys: map[string][]string{}, passing: map[string]string{}}
 }
@@ -69,19 +65,18 @@ func (s *Sweeper) SetScreener(ctx context.Context, screen Screener) error {
 	var settled []db.SettledText
 	for name, table := range Declared().Tables {
 		for _, rows := range table.Screened {
-			if rows.Settled != "" {
-				settled = append(settled, db.SettledText{Table: name, Session: rows.Session, Settled: rows.Settled, Text: rows.Text, JSON: rows.JSON})
+			if len(rows.Settled) > 0 {
+				settled = append(settled, rows.settling(name))
 			}
 		}
 	}
-	return store.ScreenSettledText(ctx, settled, func(projectID, sessionID, value string, isJSON bool) string {
-		redact := screen(context.WithoutCancel(ctx), projectID, sessionID).Redact
-		switch {
-		case redact == nil:
-			return value
-		case isJSON:
-			return ScreenJSON(value, redact)
-		default:
+	ctx = context.WithoutCancel(ctx)
+	return store.ScreenSettledText(ctx, settled, func(projectID, sessionID string) func(string, bool) string {
+		redact := screen.Redact(ctx, projectID, sessionID)
+		return func(value string, isJSON bool) string {
+			if isJSON {
+				return ScreenJSON(value, redact)
+			}
 			return redact(value)
 		}
 	})
@@ -109,7 +104,7 @@ func (s *Sweeper) Sweep(ctx context.Context, sessionID string, generation uint64
 	if err != nil || began.current {
 		return 0, err
 	}
-	pass := Pass{SessionID: sessionID, Generation: generation, Redact: began.screening.Redact, Blank: began.screening.Blank}
+	pass := Pass{SessionID: sessionID, Generation: generation, Redact: began.redact, Blank: began.blank}
 	rewritten := 0
 	var failed error
 	note := func(name string, n int, err error) {

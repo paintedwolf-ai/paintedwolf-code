@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"gopkg.in/yaml.v3"
 )
 
@@ -46,22 +47,27 @@ type Unscreened struct {
 type Rows struct {
 	// Where selects them; ?1 is the session.
 	Where string `yaml:"rows"`
-	// Session and Settled take its place for rows the host acts on until the
-	// Settled time is set.
-	Session string   `yaml:"session"`
-	Settled string   `yaml:"settled"`
-	Text    []string `yaml:"text"`
-	JSON    []string `yaml:"json"`
+	// Session and Settled take its place for rows the host acts on until one
+	// of the Settled times is set. Open is a state that goes on all the same.
+	Session string            `yaml:"session"`
+	Settled []string          `yaml:"settled"`
+	Open    map[string]string `yaml:"open"`
+	Text    []string          `yaml:"text"`
+	JSON    []string          `yaml:"json"`
 	// SHA256 maps a digest column to the column it covers.
 	SHA256 map[string]string `yaml:"sha256"`
 }
 
 // where selects the rows a sweep may change now.
 func (r Rows) where() string {
-	if r.Settled == "" {
+	if len(r.Settled) == 0 {
 		return r.Where
 	}
-	return `"` + r.Session + `" = ?1 AND "` + r.Settled + `" IS NOT NULL`
+	return `"` + r.Session + `" = ?1 AND ` + r.settling("").Ended("")
+}
+
+func (r Rows) settling(table string) db.SettledText {
+	return db.SettledText{Table: table, Session: r.Session, Settled: r.Settled, Open: r.Open, Text: r.Text, JSON: r.JSON}
 }
 
 // Columns lists every column the table declares, repeats included.

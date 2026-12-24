@@ -79,11 +79,10 @@ func (s *SQLStore) commitApprovalOperation(
 	if operationRows != 1 {
 		return false, fmt.Errorf("approval operation %s is not prepared", row.ID)
 	}
-	committed := row
-	committed.Status = DecisionStatusApproved
-	committed.Result = result
-	committed.ResolvedAt = &resolvedAt
-	committed.Resolution = &resolution
+	committed, err := settledCheckpointTx(ctx, qtx, row.ID)
+	if err != nil {
+		return false, err
+	}
 	if err := stageCheckpointDecisionTx(ctx, tx, committed, DecisionStatusApproved); err != nil {
 		return false, err
 	}
@@ -112,6 +111,20 @@ func (s *SQLStore) commitApprovalOperation(
 		s.outbox.Notify()
 	}
 	return viaOutbox, nil
+}
+
+// settledCheckpointTx reads a checkpoint back after the write that resolved it.
+// That write screened the row, so its stamp and its event come from the store.
+func settledCheckpointTx(ctx context.Context, qtx *db.Queries, id string) (StoredCheckpoint, error) {
+	stored, err := qtx.GetCheckpoint(ctx, id)
+	if err != nil {
+		return StoredCheckpoint{}, err
+	}
+	row, err := checkpointFromRow(stored)
+	if err != nil {
+		return StoredCheckpoint{}, err
+	}
+	return *row, nil
 }
 
 func stageCheckpointDecisionTx(ctx context.Context, tx *sql.Tx, row StoredCheckpoint, status DecisionStatus) error {

@@ -29,15 +29,16 @@ func TestCopiesAreReadOncePerEvidence(t *testing.T) {
 			return 0, nil
 		})
 	}
-	screening := Screening{}
-	secret := ""
-	err = sweeper.SetScreener(t.Context(), func(context.Context, string, string) Screening {
-		out := screening
-		out.Redact = func(text string) string {
+	lasting, passing, secret := "", "", ""
+	redact := func(context.Context, string, string) func(string) string {
+		return func(text string) string {
 			reads++
 			return strings.ReplaceAll(text, secret, "[masked]")
 		}
-		return out
+	}
+	err = sweeper.SetScreener(t.Context(), Screener{
+		Evidence: func(context.Context, string, string) (string, string) { return lasting, passing },
+		Redact:   redact, Blank: redact,
 	})
 	testutil.FailErr(t, "install the screening", err)
 	for _, step := range []struct {
@@ -52,7 +53,7 @@ func TestCopiesAreReadOncePerEvidence(t *testing.T) {
 		{name: "after success", secret: "beta", lasting: "one", passing: "two", title: "about [masked] and [masked]"},
 	} {
 		secret, failing, reads = step.secret, step.failing, 0
-		screening = Screening{Lasting: step.lasting, Passing: step.passing}
+		lasting, passing = step.lasting, step.passing
 		if _, err := sweeper.Sweep(t.Context(), "root-1", 1); (err != nil) != step.fails {
 			t.Fatalf("%s: %v", step.name, err)
 		}
@@ -78,33 +79,36 @@ func TestScreenJSONKeepsEverythingElse(t *testing.T) {
 	}
 }
 
-// Every table whose rows wait until they have settled is screened by whatever
-// statement settles them.
-func TestTheWriteThatSettlesARowScreensIt(t *testing.T) {
+// Every table whose rows the host acts on until they end is screened by
+// whatever statement ends them, and by a later one that writes their text.
+func TestTheWriteThatEndsARowScreensIt(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "root-1", testdbseed.DefaultProjectID)
-	const secret = "alpha"
-	err := New(database).SetScreener(t.Context(), func(_ context.Context, projectID, sessionID string) Screening {
+	const secret, now = "alpha", "2026-01-01T00:00:00Z"
+	prepared := 0
+	err := New(database).SetScreener(t.Context(), Screener{Redact: func(_ context.Context, projectID, sessionID string) func(string) string {
+		prepared++
 		if projectID != testdbseed.DefaultProjectID || sessionID != "root-1" {
 			t.Errorf("screened as chat %q of project %q", sessionID, projectID)
 		}
-		return Screening{Redact: func(text string) string { return strings.ReplaceAll(text, secret, "[masked]") }}
-	})
+		return func(text string) string { return strings.ReplaceAll(text, secret, "[masked]") }
+	}})
 	testutil.FailErr(t, "install the screening", err)
+	exec := func(what, statement string, args ...any) {
+		t.Helper()
+		_, err := database.ExecContext(t.Context(), statement, args...)
+		testutil.FailErr(t, what, err)
+	}
 	// The rows hold only what screening needs, not what their tables ask for.
-	_, err = database.ExecContext(t.Context(), `PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON`)
-	testutil.FailErr(t, "relax the store", err)
+	exec("relax the store", `PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON`)
 	settling := 0
 	for table, entry := range Declared().Tables {
 		for _, rows := range entry.Screened {
-			if strings.Contains(rows.Where, "NULL") || (rows.Settled == "") != (rows.Session == "") || (rows.Settled == "") == (rows.Where == "") {
-				t.Errorf("%s must name either its rows or the session and time of rows that settle", table)
+			ends := len(rows.Settled) > 0
+			if strings.Contains(rows.Where, "NULL") || ends != (rows.Session != "") || ends == (rows.Where != "") {
+				t.Errorf("%s must name either its rows or the session and time of rows that end", table)
 			}
-			if rows.Settled == "" {
-				continue
-			}
-			settling++
-			for _, alreadySettled := range []bool{false, true} {
+			texted := func() map[string]any {
 				values := map[string]any{rows.Session: "root-1"}
 				for _, column := range rows.Text {
 					values[column] = "use " + secret
@@ -112,28 +116,56 @@ func TestTheWriteThatSettlesARowScreensIt(t *testing.T) {
 				for _, column := range rows.JSON {
 					values[column] = `{"use":["` + secret + `"]}`
 				}
-				if alreadySettled {
-					values[rows.Settled] = "2026-01-01T00:00:00Z"
-				}
-				insertRow(t, database, table, values)
-				if !alreadySettled {
-					_, err := database.ExecContext(t.Context(), `UPDATE "`+table+`" SET "`+rows.Settled+`" = '2026-01-01T00:00:00Z'`)
-					testutil.FailErr(t, "settle "+table, err)
-				}
+				return values
+			}
+			assert := func(when string, open bool) {
+				t.Helper()
 				for _, column := range rows.columns() {
 					for _, stored := range texts(t, database, `SELECT "`+column+`" FROM "`+table+`"`) {
-						if strings.Contains(stored, secret) || !strings.Contains(stored, "[masked]") {
-							t.Errorf("%s.%s holds %q (inserted settled: %v)", table, column, stored, alreadySettled)
+						if strings.Contains(stored, secret) != open || strings.Contains(stored, "[masked]") == open {
+							t.Errorf("%s.%s holds %q %s", table, column, stored, when)
 						}
 					}
 				}
-				_, err := database.ExecContext(t.Context(), `DELETE FROM "`+table+`"`)
-				testutil.FailErr(t, "empty "+table, err)
+			}
+			for _, settled := range rows.Settled {
+				settling++
+				insertRow(t, database, table, texted())
+				assert("while it is open", true)
+				for column, state := range rows.Open {
+					exec("hold "+table, `UPDATE "`+table+`" SET "`+column+`" = ?, "`+settled+`" = ?`, state, now)
+					assert("while it is held", true)
+					exec("release "+table, `UPDATE "`+table+`" SET "`+column+`" = 'released'`)
+					assert("after it was held", false)
+					exec("empty "+table, `DELETE FROM "`+table+`"`)
+					insertRow(t, database, table, texted())
+				}
+				before := prepared
+				exec("end "+table, `UPDATE "`+table+`" SET "`+settled+`" = ?`, now)
+				assert("after "+settled, false)
+				if prepared != before+1 {
+					t.Errorf("%s prepared the redactor %d times for one row", table, prepared-before)
+				}
+				set, args := []string{}, []any{}
+				for column, value := range texted() {
+					if column == rows.Session {
+						continue
+					}
+					set, args = append(set, `"`+column+`" = ?`), append(args, value)
+				}
+				exec("write to the ended "+table, `UPDATE "`+table+`" SET `+strings.Join(set, ", "), args...)
+				assert("after a later write", false)
+				exec("empty "+table, `DELETE FROM "`+table+`"`)
+				ended := texted()
+				ended[settled] = now
+				insertRow(t, database, table, ended)
+				assert("when it is stored already ended", false)
+				exec("empty "+table, `DELETE FROM "`+table+`"`)
 			}
 		}
 	}
 	if settling == 0 {
-		t.Fatal("no table declares rows that settle")
+		t.Fatal("no table declares rows that end")
 	}
 }
 

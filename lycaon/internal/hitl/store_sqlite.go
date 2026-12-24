@@ -174,15 +174,19 @@ func (s *SQLStore) resolveCheckpoint(ctx context.Context, row StoredCheckpoint, 
 	committed.ContentResult = contentResult
 	committed.ResolvedAt = &resolvedAt
 	committed.Resolution = &resolution
-	if err := stageCheckpointDecisionTx(ctx, tx, committed, status); err != nil {
+	stored, err := settledCheckpointTx(ctx, qtx, row.ID)
+	if err != nil {
 		return false, err
 	}
-	applied, err := patchCheckpointDecisionTx(ctx, tx, committed, status)
+	if err := stageCheckpointDecisionTx(ctx, tx, stored, status); err != nil {
+		return false, err
+	}
+	applied, err := patchCheckpointDecisionTx(ctx, tx, stored, status)
 	if err != nil {
 		return false, err
 	}
 	if applied {
-		if err := deleteCheckpointDecisionStampTx(ctx, tx, committed); err != nil {
+		if err := deleteCheckpointDecisionStampTx(ctx, tx, stored); err != nil {
 			return false, err
 		}
 	}
@@ -192,7 +196,7 @@ func (s *SQLStore) resolveCheckpoint(ctx context.Context, row StoredCheckpoint, 
 		}
 	}
 	viaOutbox := s.outbox != nil
-	if err := s.enqueueCheckpointTx(ctx, tx, committed); err != nil {
+	if err := s.enqueueCheckpointTx(ctx, tx, stored); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {

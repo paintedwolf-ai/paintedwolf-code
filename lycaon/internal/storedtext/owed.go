@@ -10,7 +10,8 @@ import (
 
 // started is what a pass found when it began.
 type started struct {
-	screening Screening
+	lasting, passing string
+	redact, blank    func(string) string
 	// current reports that this evidence was screened to the end before.
 	current bool
 	// writing reports a running turn, which may still store text it screened
@@ -39,18 +40,16 @@ func (s *Sweeper) begin(ctx context.Context, sessionID string) (started, error) 
 	s.mu.Lock()
 	screen, passing := s.screen, s.passing[sessionID]
 	s.mu.Unlock()
-	if screen == nil {
+	if screen.Redact == nil {
 		return out, nil
 	}
-	out.screening = screen(ctx, session.ProjectID, sessionID)
-	if out.screening.Redact == nil {
-		return out, nil
-	}
-	if session.Owed == 0 && session.Screened == out.screening.Lasting &&
-		(out.screening.Passing == "" || out.screening.Passing == passing) {
+	// Named before use: a value learned in between is only screened early.
+	out.lasting, out.passing = screen.Evidence(ctx, session.ProjectID, sessionID)
+	if session.Owed == 0 && session.Screened == out.lasting && (out.passing == "" || out.passing == passing) {
 		out.current = true
 		return out, nil
 	}
+	out.redact, out.blank = screen.Redact(ctx, session.ProjectID, sessionID), screen.Blank(ctx, session.ProjectID, sessionID)
 	if err := queries.PutStoredTextScreening(ctx, db.PutStoredTextScreeningParams{SessionID: sessionID, Screened: session.Screened, Owed: 1}); err != nil {
 		return started{}, err
 	}
@@ -60,7 +59,7 @@ func (s *Sweeper) begin(ctx context.Context, sessionID string) (started, error) 
 // finish records the evidence as screened. The session stays owed one more pass
 // while a turn is writing.
 func (s *Sweeper) finish(ctx context.Context, sessionID string, pass started) error {
-	if pass.screening.Redact == nil {
+	if pass.redact == nil {
 		return nil
 	}
 	owed := int64(0)
@@ -68,14 +67,14 @@ func (s *Sweeper) finish(ctx context.Context, sessionID string, pass started) er
 		owed = 1
 	}
 	err := db.New(s.database).PutStoredTextScreening(ctx, db.PutStoredTextScreeningParams{
-		SessionID: sessionID, Screened: pass.screening.Lasting, Owed: owed,
+		SessionID: sessionID, Screened: pass.lasting, Owed: owed,
 	})
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.passing[sessionID] = pass.screening.Passing
+	s.passing[sessionID] = pass.passing
 	return nil
 }
 
