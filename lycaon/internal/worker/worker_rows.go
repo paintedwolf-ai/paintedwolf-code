@@ -190,14 +190,12 @@ func (w *WorkerRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, err
 			args["results_ahead"] = ahead
 		}
 		return recordcommits.Act{Args: args}, nil
-	case r.Values["stop"] == stopRequested && r.Before["stop"] != stopRequested:
+	case r.Values["stop"] == stopRequested:
 		args := map[string]any{"worker": r.Before["name"]}
 		if reason := r.Values["stop_reason"]; reason != nil && reason != "" {
 			args["reason"] = reason
 		}
 		return recordcommits.Act{Args: args}, nil
-	case r.Values["stop"] == stopRequested:
-		return recordcommits.Act{Unjudged: "the worker was already asked to stop"}, nil
 	}
 	return recordcommits.Act{Unjudged: "no tool changes how far a worker runs ahead"}, nil
 }

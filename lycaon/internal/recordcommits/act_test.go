@@ -15,9 +15,9 @@ type answering struct {
 
 func (a answering) Act(recordrelations.WriteRequest) (recordcommits.Act, error) { return a.act, nil }
 
-// A request goes past the approval rules only when its service says why no rule
-// can judge it. The tool comes from the declaration, so a service cannot judge a
-// request by a tool that nobody declared.
+// A request goes past the approval rules only when its operation is declared to
+// stand for no tool and its service says why. A service can neither excuse a
+// declared call nor make up one.
 func TestNoAnswerIsNotAnUnjudgedRequest(t *testing.T) {
 	args := map[string]any{"summary": "s"}
 	for _, c := range []struct {
@@ -31,6 +31,7 @@ func TestNoAnswerIsNotAnUnjudgedRequest(t *testing.T) {
 		{name: "no answer", declared: "record_finding", refused: true},
 		{name: "no answer and no tool", refused: true},
 		{name: "a call that nobody declared", act: recordcommits.Act{Args: args}, refused: true},
+		{name: "a declared call that the service excuses", declared: "record_finding", act: recordcommits.Act{Unjudged: "not this time"}, refused: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			b := recordcommitstest.New(t, "s")

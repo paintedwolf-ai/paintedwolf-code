@@ -55,12 +55,12 @@ type Service interface {
 }
 
 // Act is a request as the call of the tool that its operation is declared to
-// stand for. A service that states neither field has not answered.
+// stand for. It states exactly one field.
 type Act struct {
 	// Args are the arguments of the call, which its approval shows.
 	Args map[string]any
-	// Unjudged says why the request is no call of any tool, so that no rule can
-	// speak of it.
+	// Unjudged says why an operation that is declared to stand for no tool needs
+	// none, so that no rule can speak of it.
 	Unjudged string
 }
 
@@ -239,8 +239,8 @@ func (s *Store) Services() []string { return slices.Sorted(maps.Keys(s.services)
 func (s *Store) Serves(name string) bool { return s.services[name] != nil }
 
 // Act returns the tool that approval rules judge a request by and its arguments,
-// or no name when the request's service says that no rule can. A request that
-// nobody answered for is an error.
+// or no name when the operation is declared to stand for none and its service says
+// why. An answer that does not match the declaration is an error.
 func (s *Store) Act(r recordrelations.WriteRequest) (tool string, args map[string]any, err error) {
 	service, ok := s.services[r.Service]
 	if !ok {
@@ -250,12 +250,12 @@ func (s *Store) Act(r recordrelations.WriteRequest) (tool string, args map[strin
 	switch {
 	case err != nil:
 		return "", nil, err
-	case act.Unjudged != "":
+	case r.Tool != "" && act.Args != nil && act.Unjudged == "":
+		return r.Tool, act.Args, nil
+	case r.Tool == "" && act.Args == nil && act.Unjudged != "":
 		return "", nil, nil
-	case r.Tool == "" || act.Args == nil:
-		return "", nil, fmt.Errorf("%s of %s: neither a tool's call nor a reason why no rule judges it", r.Op, r.Relation)
 	}
-	return r.Tool, act.Args, nil
+	return "", nil, fmt.Errorf("%s of %s stands for tool %q, and its service answers otherwise", r.Op, r.Relation, r.Tool)
 }
 
 // leaveToCall hands a record's end part to its call when that call is running.
