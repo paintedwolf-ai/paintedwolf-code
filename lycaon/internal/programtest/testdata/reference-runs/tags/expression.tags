@@ -1,0 +1,6 @@
+!_TAG_FILE_SORTED	1	/0=unsorted, 1=sorted, 2=foldcase/
+!_TAG_PROC_CWD	/srv/demo/	//
+All	sub/../a.c	/^int All;$/;"	kind:function	line:12	end:30	nth:2	access:public	extras:qualified,fileScope	file:	inherits:X,Y	implementation:virtual	language:C	scope:class:K::L	signature:(int)	typeref:typename:int	roles:def,ref	xpath:/a/b	custom:z\tz
+Bare	b.c	7
+KindOnly	b.c	7;"	v	class:Old	end:x	nth:y	inherits:	roles:	scope:	typeref:foo	signature:
+Nested	b.c	/^ x\/y$/;"	m	class:Old	line:9

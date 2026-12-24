@@ -191,7 +191,7 @@ func pureLiteralEngine(raw []string, translated []posixPattern, spec Spec, limit
 		if spec.Dialect != Fixed && (t.text != p || strings.ContainsAny(p, `\.+*?()|[]{}^$`)) {
 			return nil
 		}
-		if e.fold && !asciiString(p) {
+		if e.fold && !IsASCII(p) {
 			return nil
 		}
 		for _, r := range p {
@@ -204,7 +204,8 @@ func pureLiteralEngine(raw []string, translated []posixPattern, spec Spec, limit
 	return &e
 }
 
-func asciiString(value string) bool {
+// IsASCII reports whether value holds ASCII bytes only.
+func IsASCII(value string) bool {
 	for i := range len(value) {
 		if value[i] >= 128 {
 			return false

@@ -1,0 +1,7 @@
+!_TAG_FILE_FORMAT	2	/extended/
+!_TAG_FILE_SORTED	2	/foldcase/
+alpha	a1.go	1;"	kind:function	line:1
+Alpha	a2.go	2;"	kind:function	line:2
+beta	b1.go	3;"	kind:function	line:3
+BetaExtra	b2.go	4;"	kind:function	line:4
+GAMMA	g.go	5;"	kind:function	line:5

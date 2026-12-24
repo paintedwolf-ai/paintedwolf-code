@@ -266,9 +266,6 @@ func runFzfFilter(inv *invocation, opts *fzf.HostOptions) error {
 	}
 
 	recordMax := inv.owners.limit("record_bytes")
-	if recordMax <= 0 {
-		recordMax = 1 << 20
-	}
 	delim := byte('\n')
 	trimCR := (hostos.Host{}).Conventions().CRLFLineEndings
 	if opts.ReadZero {
@@ -284,20 +281,10 @@ func runFzfFilter(inv *invocation, opts *fzf.HostOptions) error {
 		return err
 	}
 
-	spills := inv.owners.Spills
-	if spills == nil {
-		localSpills := &textutil.Spills{}
-		defer func() { _ = localSpills.Close() }()
-		spills = localSpills
-	}
-
-	useSorter := matcher.ShouldSort() || matcher.Tac()
-	var sorter *fzfSorter
-	if useSorter {
-		memLimit := inv.owners.limit("sort_memory_bytes")
-		fanIn := int(inv.owners.limit("sort_merge_fan_in"))
-		sorter = newFzfSorter(inv.ctx, inv.owners.Revisions.Memory, inv.owners.Admission, spills, matcher.Tac(), memLimit, recordMax, fanIn)
-		defer sorter.close()
+	var sorted *textutil.ExternalSort[fzfRecord]
+	if matcher.ShouldSort() || matcher.Tac() {
+		sorted = textutil.NewExternalSort(inv.ctx, inv.sortResources(), fzfSortValues(matcher.Tac()))
+		defer sorted.Close()
 	}
 
 	matched := false
@@ -310,16 +297,12 @@ func runFzfFilter(inv *invocation, opts *fzf.HostOptions) error {
 			return nil
 		}
 		matched = true
-		if sorter != nil {
-			sortKey := res.SortKey
-			if !matcher.ShouldSort() {
-				sortKey = 0
+		if sorted != nil {
+			record := fzfRecord{index: int64(res.Index), output: []byte(res.Output)}
+			if matcher.ShouldSort() {
+				record.sortKey = res.SortKey
 			}
-			return sorter.add(fzfScoredRecord{
-				sortKey: sortKey,
-				index:   int64(res.Index),
-				output:  []byte(res.Output),
-			})
+			return sorted.Add(record)
 		}
 		return writeRecord([]byte(res.Output))
 	}
@@ -360,8 +343,8 @@ func runFzfFilter(inv *invocation, opts *fzf.HostOptions) error {
 		}
 	}
 
-	if sorter != nil {
-		if err := sorter.emit(writeRecord); err != nil {
+	if sorted != nil {
+		if err := sorted.Visit(func(record fzfRecord) error { return writeRecord(record.output) }); err != nil {
 			return err
 		}
 	}

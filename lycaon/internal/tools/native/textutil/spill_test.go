@@ -76,11 +76,10 @@ func TestSpillRecordLimitKeepsTypedCommandRefusal(t *testing.T) {
 	reader, err := run.Open(1, func(int64) error { return nil })
 	testutil.FailErr(t, "open bounded run", err)
 	defer func() { testutil.FailErr(t, "close run", reader.Close()) }()
-	cursor := mergeCursor{reader: reader}
-	ok, err := cursor.advance()
+	_, err = reader.Next()
 	reject := toolrejection.AsToolReject(err)
-	if ok || reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != "record_bytes" || reject.Data["maximum"] != int64(1) || reject.Data["observed"] != int64(2) {
-		t.Fatalf("spill frame lost its command refusal: ok=%v error=%v", ok, err)
+	if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != "record_bytes" || reject.Data["maximum"] != int64(1) || reject.Data["observed"] != int64(2) {
+		t.Fatalf("spill frame lost its command refusal: %v", err)
 	}
 }
 

@@ -1,0 +1,4 @@
+!_TAG_FILE_FORMAT	2	//
+!_TAG_OUTPUT_MODE	e-ctags	//
+!_TAG_OUTPUT_FILESEP	slash	//
+a\tb	dir\\sub\tf.go	/^line\twith\\slash$/;"	kind:f	val:x\ty\\z\q\x41\

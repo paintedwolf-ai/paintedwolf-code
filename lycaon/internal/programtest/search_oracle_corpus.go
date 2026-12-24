@@ -3,9 +3,7 @@ package programtest
 import (
 	"bytes"
 	"crypto/sha256"
-	"embed"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,10 +17,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-//go:embed testdata/compatibility-inventory/*.json testdata/compatibility-inventory/reference.tags
-var compatibilityInventoryFS embed.FS
-
-// ScaleCorpusSeed is the fixed deterministic seed for the IS01/acceptance scale corpus.
+// ScaleCorpusSeed is the fixed deterministic seed for the scale corpus.
 const ScaleCorpusSeed uint64 = 701
 
 // ScaleCorpusOptions configures the deterministic scale tree generator.
@@ -275,187 +270,4 @@ func NormalizeProgramOutcome(out command.ProgramOutcome) NormalizedProgramOutcom
 		n.RefusalCode = out.Refusal.Code
 	}
 	return n
-}
-
-// CompatibilityFlagEntry is one row in the frozen fzf or readtags compatibility inventory.
-type CompatibilityFlagEntry struct {
-	Canonical    string   `json:"canonical"`
-	Spellings    []string `json:"spellings"`
-	ArgKind      string   `json:"arg_kind,omitempty"`
-	Arity        int      `json:"arity,omitempty"`
-	TakesArg     bool     `json:"takes_arg,omitempty"`
-	Owner        string   `json:"owner"`
-	Modes        []string `json:"modes"`
-	UpstreamRef  string   `json:"upstream_ref"`
-	ComparisonID string   `json:"comparison_id"`
-	FixtureID    string   `json:"fixture_id"`
-}
-
-// HostPolicyDifference records a host-boundary difference with paired allowed/denied fixtures.
-type HostPolicyDifference struct {
-	ID             string `json:"id"`
-	Feature        string `json:"feature"`
-	ExistingRule   string `json:"existing_rule"`
-	Trigger        string `json:"trigger"`
-	AllowedFixture string `json:"allowed_fixture"`
-	DeniedFixture  string `json:"denied_fixture"`
-	Owner          string `json:"owner"`
-}
-
-// FzfInventory is the frozen machine-readable fzf v0.73.1 compatibility inventory.
-type FzfInventory struct {
-	SchemaVersion         string                   `json:"schema_version"`
-	Command               string                   `json:"command"`
-	UpstreamVersion       string                   `json:"upstream_version"`
-	UpstreamTagObject     string                   `json:"upstream_tag_object"`
-	UpstreamCommit        string                   `json:"upstream_commit"`
-	ModuleChecksum        string                   `json:"module_checksum"`
-	Flags                 []CompatibilityFlagEntry `json:"flags"`
-	Actions               []CompatibilityFlagEntry `json:"actions"`
-	EnvironmentVariables  []map[string]any         `json:"environment_variables"`
-	HostPolicyDifferences []HostPolicyDifference   `json:"host_policy_differences"`
-}
-
-// ReadtagsDSLTerm is one expression term from readtags -H filter|sorter|formatter.
-type ReadtagsDSLTerm struct {
-	Term         string `json:"term"`
-	Owner        string `json:"owner"`
-	UpstreamRef  string `json:"upstream_ref"`
-	ComparisonID string `json:"comparison_id"`
-	FixtureID    string `json:"fixture_id"`
-}
-
-// ReadtagsInventory is the frozen machine-readable readtags v6.2.0 compatibility inventory.
-type ReadtagsInventory struct {
-	SchemaVersion         string                       `json:"schema_version"`
-	Command               string                       `json:"command"`
-	UpstreamVersion       string                       `json:"upstream_version"`
-	UpstreamTagObject     string                       `json:"upstream_tag_object"`
-	UpstreamCommit        string                       `json:"upstream_commit"`
-	Options               []CompatibilityFlagEntry     `json:"options"`
-	DSLTerms              map[string][]ReadtagsDSLTerm `json:"dsl_terms"`
-	HostPolicyDifferences []HostPolicyDifference       `json:"host_policy_differences"`
-}
-
-// UpstreamOracleCase is one pinned upstream reference output captured in IS01.
-type UpstreamOracleCase struct {
-	ID            string   `json:"id"`
-	Gate          string   `json:"gate"`
-	Source        string   `json:"source"`
-	ExerciseKind  string   `json:"exercise_kind,omitempty"`
-	Command       string   `json:"command"`
-	Argv          []string `json:"argv"`
-	PtyKeysHex    string   `json:"pty_keys_hex,omitempty"`
-	StdinHex      string   `json:"stdin_hex"`
-	StdoutHex     string   `json:"stdout_hex"`
-	StdoutFullLen int      `json:"stdout_full_len,omitempty"`
-	StdoutSHA256  string   `json:"stdout_sha256"`
-	Stderr        string   `json:"stderr"`
-	Status        int      `json:"status"`
-}
-
-// UpstreamOracleSuite holds the pinned upstream reference suite from IS01.
-type UpstreamOracleSuite struct {
-	SchemaVersion     string               `json:"schema_version"`
-	Note              string               `json:"note"`
-	Versions          map[string]any       `json:"versions"`
-	ReplayEnv         map[string]string    `json:"replay_env"`
-	ReferenceTagsFile string               `json:"reference_tags_file"`
-	Oracles           []UpstreamOracleCase `json:"oracles"`
-}
-
-// LoadFzfInventory loads the frozen fzf v0.73.1 compatibility inventory.
-func LoadFzfInventory() (FzfInventory, error) {
-	raw, err := compatibilityInventoryFS.ReadFile("testdata/compatibility-inventory/fzf-v0.73.1-inventory.json")
-	if err != nil {
-		return FzfInventory{}, err
-	}
-	var inv FzfInventory
-	if err := json.Unmarshal(raw, &inv); err != nil {
-		return FzfInventory{}, err
-	}
-	return inv, nil
-}
-
-// LoadReadtagsInventory loads the frozen readtags v6.2.0 compatibility inventory.
-func LoadReadtagsInventory() (ReadtagsInventory, error) {
-	raw, err := compatibilityInventoryFS.ReadFile("testdata/compatibility-inventory/readtags-v6.2.0-inventory.json")
-	if err != nil {
-		return ReadtagsInventory{}, err
-	}
-	var inv ReadtagsInventory
-	if err := json.Unmarshal(raw, &inv); err != nil {
-		return ReadtagsInventory{}, err
-	}
-	return inv, nil
-}
-
-// AcceptanceGateEntry records one A01-A14 acceptance gate and its fixture IDs.
-type AcceptanceGateEntry struct {
-	ID       string   `json:"id"`
-	Title    string   `json:"title"`
-	Owner    string   `json:"owner"`
-	Suite    string   `json:"suite"`
-	Fixtures []string `json:"fixtures"`
-}
-
-// HostFixtureEntry records one host-owned fixture referenced by the matrix or inventories.
-type HostFixtureEntry struct {
-	ID     string `json:"id"`
-	Gate   string `json:"gate"`
-	Kind   string `json:"kind"`
-	Owner  string `json:"owner"`
-	Runner string `json:"runner"`
-}
-
-// AuthorityFixtureEntry records concrete paired host-authority inputs, grants,
-// expected decision ("admit" or "refuse"), and cleanup expectations.
-type AuthorityFixtureEntry struct {
-	ID                  string   `json:"id"`
-	Gate                string   `json:"gate"`
-	Owner               string   `json:"owner"`
-	Argv                []string `json:"argv"`
-	Grants              []string `json:"grants"`
-	ExpectedDecision    string   `json:"expected_decision"`
-	ExpectedRefusalCode string   `json:"expected_refusal_code,omitempty"`
-	ExpectedCleanup     string   `json:"expected_cleanup"`
-}
-
-// AcceptanceMatrix holds the A01-A14 gate-to-fixture mapping frozen in IS01.
-type AcceptanceMatrix struct {
-	SchemaVersion     string                  `json:"schema_version"`
-	Gates             []AcceptanceGateEntry   `json:"gates"`
-	HostFixtures      []HostFixtureEntry      `json:"host_fixtures"`
-	AuthorityFixtures []AuthorityFixtureEntry `json:"authority_fixtures"`
-}
-
-// LoadAcceptanceMatrix loads the frozen A01-A14 acceptance matrix.
-func LoadAcceptanceMatrix() (AcceptanceMatrix, error) {
-	raw, err := compatibilityInventoryFS.ReadFile("testdata/compatibility-inventory/acceptance-matrix-v1.json")
-	if err != nil {
-		return AcceptanceMatrix{}, err
-	}
-	var m AcceptanceMatrix
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return AcceptanceMatrix{}, err
-	}
-	return m, nil
-}
-
-// LoadUpstreamOracles loads the frozen upstream reference oracle cases.
-func LoadUpstreamOracles() (UpstreamOracleSuite, error) {
-	raw, err := compatibilityInventoryFS.ReadFile("testdata/compatibility-inventory/reference-oracles-v1.json")
-	if err != nil {
-		return UpstreamOracleSuite{}, err
-	}
-	var suite UpstreamOracleSuite
-	if err := json.Unmarshal(raw, &suite); err != nil {
-		return UpstreamOracleSuite{}, err
-	}
-	return suite, nil
-}
-
-// LoadReferenceTagsFile loads the frozen reference.tags fixture used by the upstream oracle suite.
-func LoadReferenceTagsFile() ([]byte, error) {
-	return compatibilityInventoryFS.ReadFile("testdata/compatibility-inventory/reference.tags")
 }

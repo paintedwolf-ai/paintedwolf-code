@@ -1,0 +1,13 @@
+[
+  {
+    "reason": "The help is our own, from the catalog.",
+    "runs": {
+      "oracle-readtags-help": {
+        "own_help": "command"
+      },
+      "oracle-readtags-help-expression": {
+        "own_help": "filter"
+      }
+    }
+  }
+]

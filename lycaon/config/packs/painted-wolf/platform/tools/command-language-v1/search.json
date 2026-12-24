@@ -1226,7 +1226,7 @@
         }
       ],
       "capability_groups": [
-        "indexed-search"
+        "file-search"
       ]
     },
     {
@@ -2706,7 +2706,7 @@
       ],
       "unresolved_mode": "effect",
       "capability_groups": [
-        "indexed-search"
+        "file-search"
       ],
       "mode_selector": "fzf-invocation",
       "option_grammar": "fzf",
@@ -3046,7 +3046,7 @@
         "readtags-option-F-formatter"
       ],
       "capability_groups": [
-        "indexed-search"
+        "project-tags"
       ],
       "option_grammar": "dash-terminated",
       "expressions": {
@@ -3064,7 +3064,7 @@
           {
             "name": "sorter",
             "option": "-S",
-            "result": "Evaluated for two tags at a time. A negative value puts the first one first, a positive value the second, and 0 keeps their order. $ terms read the first tag. Written with & instead, as in &name or (& \"FIELD\"), they read the second."
+            "result": "Evaluated for two tags at a time. A negative value puts the first one first, a positive value the second, and 0 keeps their order. $ terms read the first tag and & terms the second."
           },
           {
             "name": "formatter",
@@ -3197,7 +3197,7 @@
               "string->regexp"
             ],
             "form": "(string->regexp TEXT)",
-            "meaning": "A pattern built from TEXT, for the place where #/ERE/ would stand."
+            "meaning": "A pattern built from TEXT, for the place where #/ERE/ would stand. With :case-fold #t after TEXT it ignores case."
           },
           {
             "names": [
@@ -3219,21 +3219,21 @@
               "downcase"
             ],
             "form": "(downcase VALUE)",
-            "meaning": "VALUE in lower case. In a list this applies to each text."
+            "meaning": "VALUE in lower case, ASCII letters only. In a list this applies to each text."
           },
           {
             "names": [
               "upcase"
             ],
             "form": "(upcase VALUE)",
-            "meaning": "VALUE in upper case. In a list this applies to each text."
+            "meaning": "VALUE in upper case, ASCII letters only. In a list this applies to each text."
           },
           {
             "names": [
               "tr"
             ],
             "form": "(tr TEXT \"XY\")",
-            "meaning": "TEXT with every X replaced by Y."
+            "meaning": "TEXT with every X replaced by Y, both one byte."
           },
           {
             "names": [
@@ -3309,7 +3309,7 @@
               "sorter"
             ],
             "form": "(<> A B)",
-            "meaning": "-1, 0 or 1, as A sorts before, level with or after B. Both need the same type."
+            "meaning": "-1, 0 or 1, as A sorts before, level with or after B. Both must be text or both numbers; #t and #f are always level."
           },
           {
             "names": [
@@ -3329,7 +3329,7 @@
               "sorter"
             ],
             "form": "(<or> N ...)",
-            "meaning": "The first value other than 0. Use it for a second sort key."
+            "meaning": "The first value that is -1 or 1, or else the last one. Give it one <> for each sort key."
           },
           {
             "names": [
@@ -3337,6 +3337,16 @@
             ],
             "form": "($ \"FIELD\" OTHER)",
             "meaning": "Any extension field by name, as text. OTHER, or #f if left out, stands in for a missing one."
+          },
+          {
+            "names": [
+              "&"
+            ],
+            "kinds": [
+              "sorter"
+            ],
+            "form": "(& \"FIELD\" OTHER)",
+            "meaning": "The same for the second tag. Every $ term below has this form too, such as &name."
           },
           {
             "names": [
