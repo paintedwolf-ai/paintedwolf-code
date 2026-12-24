@@ -1257,7 +1257,7 @@ func TestWW07C27OwnWritesUnattendedRuns(t *testing.T) {
 	if _, err := h.engine.RunNow(ctx, h.ownerID, h.projectID, fileSW.WatchID, fileSW.Revision); !errors.As(err, &activeErr) {
 		t.Fatalf("expected RunActiveError while waiting_for_owner, got %v", err)
 	}
-	testutil.FailErr(t, "owner approves and resumes run", h.engine.MarkResumed(ctx, runChat1))
+	testutil.FailErr(t, "owner approves and resumes run", h.engine.resumeRun(ctx, "", runChat1))
 
 	// 3. Run 1 writes watched.txt directly and via a formatter, then completes.
 	BindSourceInvocations(t, h.db, h.projectID, h.ownerID, runs1[0])

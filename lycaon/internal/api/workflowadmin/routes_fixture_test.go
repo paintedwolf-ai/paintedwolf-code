@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -119,7 +120,7 @@ func (f *routesFixture) seedRun(t *testing.T, blueprintPath string) *wire.Workfl
 		Status: wire.WorkflowRunStatusRunning, CurrentPhase: "build", BlueprintPath: blueprintPath,
 		CreatedAt: at, UpdatedAt: at,
 	}
-	testutil.FailErr(t, "create run", f.runs.State.CreateState(t.Context(), run, f.workDir, nil))
+	testutil.FailErr(t, "create run", runstatetest.Start(t.Context(), f.runs, run, f.workDir, nil))
 	stored, err := f.runs.Runs.Get(t.Context(), run.ID)
 	testutil.FailErr(t, "reload run", err)
 	return stored

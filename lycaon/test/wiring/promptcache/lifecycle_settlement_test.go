@@ -449,7 +449,7 @@ func verifyRealHostReductionAndEnrichmentSettlement(t *testing.T, wantReductions
 		}
 		testutil.FailErr(t, fmt.Sprintf("append episode %d transcript", ep), h.Sessions.Store.Transcript.AppendMessages(ctx, sess.ID, msgs...))
 
-		histSvc.Wait()
+		testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 		report, cErr := histSvc.ForceCompact(ctx, sess.ID)
 		testutil.FailErr(t, fmt.Sprintf("ForceCompact episode %d", ep), cErr)
 		if !report.SessionCompacted || report.CompactionGeneration <= prevViewGen {
@@ -458,7 +458,7 @@ func verifyRealHostReductionAndEnrichmentSettlement(t *testing.T, wantReductions
 		}
 		completedReductions++
 
-		histSvc.Wait()
+		testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 		testutil.FailErr(t, fmt.Sprintf("wait synthesis episode %d", ep), histSvc.Runner.WaitContext(ctx))
 		view, ok, vErr := h.Sessions.Store.Compaction.GetCompactionView(ctx, sess.ID)
 		testutil.FailErr(t, fmt.Sprintf("GetCompactionView episode %d", ep), vErr)

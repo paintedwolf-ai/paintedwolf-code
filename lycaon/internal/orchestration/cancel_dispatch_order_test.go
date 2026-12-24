@@ -68,8 +68,8 @@ func startGatedRun(ctx context.Context, t *testing.T, spec orchestration.Topolog
 
 func newDispatchRun(t *testing.T, workers orchestration.TopologyWorkers, spec orchestration.TopologySpec) (*orchestration.OrchestratorImpl, orchestration.RunRequest) {
 	t.Helper()
-	_, _, sessions, store := newPackTestOrchestrator(t, nil)
-	sess, err := sessions.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	_, _, _, store := newPackTestOrchestrator(t, nil)
+	sess, err := store.Sessions.Create(t.Context(), api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	return orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{Workers: workers, Agents: orchestrationtest.Registry(t)}),
 		orchestration.RunRequest{

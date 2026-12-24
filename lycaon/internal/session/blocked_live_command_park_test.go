@@ -599,7 +599,7 @@ func TestDelayedContinuationEnrichmentKeepsBaselineIndependentAndSettlesOnWaitCo
 	testutil.FailErr(t, "enrichment prompt", err)
 
 	// Baseline compaction and prompt dispatch finish without waiting for optional synthesis.
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", mgr.Runner.History.Runner.WaitContext(t.Context()))
 	testutil.AwaitClosed(t, "delayed enrichment starts", delayed.entered)
 
 	baselineView, ok, viewErr := sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID)

@@ -208,7 +208,7 @@ func forceCompactSettled(t *testing.T, ctx context.Context, h *Harness, sessionI
 	var report compaction.CompactionReport
 	var err error
 	for attempt := 0; attempt < 8; attempt++ {
-		histSvc.Wait()
+		testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 		report, err = histSvc.ForceCompact(ownerCtx, sessionID)
 		if err == nil || !strings.Contains(err.Error(), "compaction source changed") {
 			break
@@ -216,7 +216,7 @@ func forceCompactSettled(t *testing.T, ctx context.Context, h *Harness, sessionI
 		time.Sleep(50 * time.Millisecond)
 	}
 	testutil.FailErr(t, "force compact", err)
-	histSvc.Wait()
+	testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 	testutil.FailErr(t, "wait synthesis", histSvc.Runner.WaitContext(ownerCtx))
 	return report
 }
@@ -363,7 +363,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	}
 
 	// Verify idle BuildKnownPrefix matches BuildCompletionMessages with root policy enabled.
-	histSvc.Wait()
+	testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 	reloadedSess, err := h.Store.Sessions.Get(ownerCtx, sess.ID)
 	testutil.FailErr(t, "reload idle session", err)
 	coord := h.Sessions.Manager.Coordinator
@@ -557,7 +557,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 
 	// Background pass 1: ordinary oversized assistant row shrinks; oversized typed continuation survives untouched.
 	histSvc.Schedule(ownerCtx, sess)
-	histSvc.Wait()
+	testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 	testutil.FailErr(t, "wait chunk pass 1", histSvc.Runner.WaitContext(ownerCtx))
 
 	view2, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sess.ID)
@@ -606,7 +606,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 			t.Fatalf("enrichment unfinished after %d background passes: %+v", pass-1, settled)
 		}
 		histSvc.Schedule(ownerCtx, sess)
-		histSvc.Wait()
+		testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 		testutil.FailErr(t, fmt.Sprintf("wait enrichment pass %d", pass), histSvc.Runner.WaitContext(ownerCtx))
 		next, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sess.ID)
 		testutil.FailErr(t, fmt.Sprintf("get view after enrichment pass %d", pass), err)
@@ -628,7 +628,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	// makes no generic replacement and no model call of either kind.
 	genBeforeQuietPass, chunkBeforeQuietPass := generation, synth.chunkCalls.Load()
 	histSvc.Schedule(ownerCtx, sess)
-	histSvc.Wait()
+	testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 	testutil.FailErr(t, "wait quiet chunk pass", histSvc.Runner.WaitContext(ownerCtx))
 
 	view3, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sess.ID)
@@ -770,7 +770,7 @@ waitPark:
 	}
 
 	// Phase 4: Verify durable continuation recovery and view reopen/repair.
-	histSvc.Wait()
+	testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 	validBeforeClose, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sess.ID)
 	testutil.FailErr(t, "read valid view before close", err)
 	if !ok || validBeforeClose.Continuation == nil {

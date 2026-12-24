@@ -19,7 +19,7 @@ func TestBuildSourceInvocationRecordsAndReadsOneDurableHistory(t *testing.T) {
 	testutil.FailErr(t, "build source graph", err)
 	t.Cleanup(func() { _ = app.Close() })
 	testdbseed.InsertProjectRoot(t, app.DB, testdbseed.DefaultProjectID, t.TempDir())
-	sess, err := app.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, wire.SessionPostureBuild)
+	sess, err := app.Sessions.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create source session", err)
 	invocation, err := app.Sessions.Manager.ToolContext.Build(t.Context(), sess, "implement", inject.Machine{})
 	testutil.FailErr(t, "build source invocation", err)

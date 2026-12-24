@@ -375,7 +375,7 @@ func TestListenDayGrantExpires(t *testing.T) {
 		Title:     hitl.TitleAllowFor1Day, Coverage: "listening on local port 8000", ExpiresAt: &past,
 	})
 	testutil.FailErr(t, "ApplyGrant expired", err)
-	if granted, _ := rt.SessionPorts("chat"); granted {
+	if granted, _ := rt.SessionPortsForProject("chat", ""); granted {
 		t.Fatal("expired day grant still authorizes")
 	}
 	future := time.Now().UTC().Add(time.Hour)
@@ -385,7 +385,7 @@ func TestListenDayGrantExpires(t *testing.T) {
 		Title:     hitl.TitleAllowFor1Day, Coverage: "listening on local port 8000", ExpiresAt: &future,
 	})
 	testutil.FailErr(t, "ApplyGrant live", err)
-	granted, ports := rt.SessionPorts("chat")
+	granted, ports := rt.SessionPortsForProject("chat", "")
 	if !granted || len(ports) != 1 || ports[0] != 8000 {
 		t.Fatalf("live day grant: granted=%v ports=%v", granted, ports)
 	}

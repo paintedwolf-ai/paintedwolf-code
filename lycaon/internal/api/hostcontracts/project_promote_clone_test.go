@@ -181,7 +181,7 @@ func TestPromotionRecoveryConfinesEachStopToItsProject(t *testing.T) {
 	healthy, _ := queuePromotion(t, srv, reg)
 
 	testutil.FailErr(t, "hold mutation gate", promotion.MutationGate.BeginMutation(gateBusy.ID))
-	session, err := promotion.Sessions.Chats.CreateForProject(ctx, sessionBusy.ID, wire.SessionPostureBuild)
+	session, err := sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: sessionBusy.ID, Posture: wire.SessionPostureBuild}, sessionBusy.ID)
 	testutil.FailErr(t, "create session", err)
 	setStatus := func(status string) {
 		t.Helper()

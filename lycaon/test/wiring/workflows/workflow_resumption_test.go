@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -49,7 +50,7 @@ func TestWorkflowResumption_100RetainsPromptRulesAndGateFeedback(t *testing.T) {
 		UpdatedAt:       now,
 		Revision:        1,
 	}
-	err = h.Workflows.Manager.Store.State.CreateState(ctx, run100, dir, map[string]any{})
+	err = runstatetest.Start(ctx, h.Workflows.Manager.Store, run100, dir, map[string]any{})
 	testutil.FailErr(t, "create state for 1.0.0 run", err)
 
 	// Manifest resolution must resolve 1.0.0 manifest
@@ -122,7 +123,7 @@ func TestWorkflowResumption_100AdvancesThroughEveryPhase(t *testing.T) {
 		UpdatedAt:       now,
 		Revision:        1,
 	}
-	err = h.Workflows.Manager.Store.State.CreateState(ctx, run100, dir, map[string]any{})
+	err = runstatetest.Start(ctx, h.Workflows.Manager.Store, run100, dir, map[string]any{})
 	testutil.FailErr(t, "create state for 1.0.0 run", err)
 
 	type phaseStep struct {

@@ -12,6 +12,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -22,7 +23,7 @@ func TestFollowUpRepairsPersistedWorkflowGap(t *testing.T) {
 	original.Status = api.WorkflowRunStatusComplete
 	completedAt := time.Now().UTC()
 	original.CompletedAt = &completedAt
-	testutil.FailErr(t, "persist completed workflow", mgr.Store.State.Update(t.Context(), original))
+	testutil.FailErr(t, "persist completed workflow", runstatetest.Save(t.Context(), mgr.Store, original))
 	// The new manager reads only persisted workflow state.
 	recovered := NewManager(mgr.Store, sessions, mgr.Resolver.Overlay, nil)
 	if !recovered.Requests.AcceptsEmptyRequest(t.Context(), "sess-1") {

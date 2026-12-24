@@ -57,9 +57,9 @@ func newFanOutTestOrchestrator(t *testing.T, rec *recordingWorkers) (*orchestrat
 
 func TestFanOutUnknownProfileFails(t *testing.T) {
 	ctx := context.Background()
-	orch, _, sessMgr, sessStore := newFanOutTestOrchestrator(t, nil)
+	orch, _, _, sessStore := newFanOutTestOrchestrator(t, nil)
 
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
 
@@ -86,9 +86,9 @@ func TestFanOutParallelDispatch(t *testing.T) {
 		order:      make([]string, 0, 4),
 		barrierSet: map[string]bool{"subtask-0": true, "subtask-1": true, "subtask-2": true},
 	}
-	orch, _, sessMgr, sessStore := newFanOutTestOrchestrator(t, rec)
+	orch, _, _, sessStore := newFanOutTestOrchestrator(t, rec)
 
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
 
@@ -104,7 +104,7 @@ func TestFanOutParallelDispatch(t *testing.T) {
 }
 
 func TestFanOutReconYamlMockRun(t *testing.T) {
-	orch, rec, sessMgr, sessStore := newPipelineIntegrationOrchestrator(t)
+	orch, rec, _, sessStore := newPipelineIntegrationOrchestrator(t)
 	ctx := context.Background()
 
 	spec, err := orch.LoadTopology(ctx, bundledTopologyPath(t, "fan-out-recon.yaml"))
@@ -113,7 +113,7 @@ func TestFanOutReconYamlMockRun(t *testing.T) {
 		t.Fatalf("pattern = %q", spec.Pattern)
 	}
 
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
 
@@ -136,9 +136,9 @@ func TestFanOutReconYamlMockRun(t *testing.T) {
 
 func TestFanOutLateCancelPreservesCompletedBatch(t *testing.T) {
 	ctx := context.Background()
-	orch, mem, sessMgr, sessStore := newFanOutTestOrchestrator(t, nil)
+	orch, mem, _, sessStore := newFanOutTestOrchestrator(t, nil)
 
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
 
@@ -176,8 +176,8 @@ func TestFanOutCancelAbortsActiveBatch(t *testing.T) {
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	defer unblock()
 	rec := &recordingWorkers{dispatched: dispatched, holdOutcomes: release}
-	orch, mem, sessMgr, sessStore := newFanOutTestOrchestrator(t, rec)
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	orch, mem, _, sessStore := newFanOutTestOrchestrator(t, rec)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create orchestration session", err)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
 	finished := make(chan error, 1)
@@ -240,8 +240,8 @@ func TestFanOutCancelAfterSettlementBeforeReturnPreservesDone(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	rec := &recordingWorkers{settled: settled, holdReturns: release}
-	orch, mem, sessMgr, sessStore := newFanOutTestOrchestrator(t, rec)
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	orch, mem, _, sessStore := newFanOutTestOrchestrator(t, rec)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
 	finished := make(chan error, 1)
@@ -292,13 +292,13 @@ func TestFanOutCancellationDuringSetupAbortsBeforeDispatch(t *testing.T) {
 	ctx := t.Context()
 	mem := orchestration.NewMemoryTopologyWorkers()
 	rec := &recordingWorkers{TopologyWorkers: mem, order: make([]string, 0, 4)}
-	_, _, sessMgr, sessStore := newFanOutTestOrchestrator(t, nil)
+	_, _, _, sessStore := newFanOutTestOrchestrator(t, nil)
 	blocked := &blockedFanOutCreate{recordingWorkers: rec, entered: make(chan struct{}), release: make(chan struct{})}
 	var once sync.Once
 	release := func() { once.Do(func() { close(blocked.release) }) }
 	defer release()
 	orch := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{Workers: blocked, Agents: orchestrationtest.Registry(t)})
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
 	finished := make(chan error, 1)

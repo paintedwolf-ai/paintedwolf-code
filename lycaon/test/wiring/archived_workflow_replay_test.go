@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
@@ -107,7 +108,7 @@ func TestArchivedWorkflowReplay_100(t *testing.T) {
 		UpdatedAt:       now,
 		Revision:        1,
 	}
-	err = h.Workflows.Manager.Store.State.CreateState(ctx, run, dir, map[string]any{})
+	err = runstatetest.Start(ctx, h.Workflows.Manager.Store, run, dir, map[string]any{})
 	testutil.FailErr(t, "create state for 1.0.0 replay run", err)
 
 	// Manifest resolution must resolve exact archived version.

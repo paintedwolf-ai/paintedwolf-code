@@ -11,6 +11,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -73,7 +74,7 @@ func TestComputeRunUIHumanApprovalNotAwaitingEmptyPlan(t *testing.T) {
 	})
 	testutil.FailErr(t, "workflowphases.ApplyPhaseOnEnter approve", err)
 	run.CurrentPhase = "approve"
-	if err := mgr.Store.State.CommitState(ctx, run, "", vars); err != nil {
+	if err := runstatetest.SaveVars(ctx, mgr.Store, run, "", vars); err != nil {
 		testutil.FailErr(t, "CommitState approve", err)
 	}
 	if conditions.DotPathTruthy(vars, "human_approval.ready") {

@@ -88,6 +88,19 @@ func (s *SQL) GetByJob(ctx context.Context, jobID string) (api.WorkerDecisionReq
 	return decodeStoredDecision(row.ChildSessionID, row.JobID, row.DecisionJson)
 }
 
+func (s *SQL) Clear(ctx context.Context, childSessionID string) error {
+	if s == nil || s.queries == nil {
+		return fmt.Errorf("decision store not configured")
+	}
+	if err := s.queries.DeleteWorkerDecision(ctx, strings.TrimSpace(childSessionID)); err != nil {
+		return err
+	}
+	if s.onClear != nil {
+		s.onClear(ctx, strings.TrimSpace(childSessionID))
+	}
+	return nil
+}
+
 func decodeStoredDecision(childSessionID, jobID, raw string) (api.WorkerDecisionRequest, bool, error) {
 	var decision api.WorkerDecisionRequest
 	if err := json.Unmarshal([]byte(raw), &decision); err != nil {

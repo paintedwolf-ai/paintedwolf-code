@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -68,7 +69,7 @@ func TestWorkflowRetiredRefusal_AdvanceRefusesMissingVersion(t *testing.T) {
 		UpdatedAt:       now,
 		Revision:        1,
 	}
-	err = h.Workflows.Manager.Store.State.CreateState(ctx, run, dir, map[string]any{})
+	err = runstatetest.Start(ctx, h.Workflows.Manager.Store, run, dir, map[string]any{})
 	testutil.FailErr(t, "create state for missing-version run", err)
 
 	// Advance must fail with WorkflowVersionUnavailableError
@@ -108,7 +109,7 @@ func TestWorkflowRetiredRefusal_ResumeRefusesMissingVersion(t *testing.T) {
 		UpdatedAt:       now,
 		Revision:        1,
 	}
-	err = h.Workflows.Manager.Store.State.CreateState(ctx, pausedRun, dir, map[string]any{})
+	err = runstatetest.Start(ctx, h.Workflows.Manager.Store, pausedRun, dir, map[string]any{})
 	testutil.FailErr(t, "create state for paused missing-version run", err)
 
 	// Resume must fail early without flipping run to Running
@@ -152,7 +153,7 @@ func TestWorkflowRetiredRefusal_ResolveFeedbackAndDecisionRefuseMissingVersion(t
 		UpdatedAt:       now,
 		Revision:        1,
 	}
-	err = h.Workflows.Manager.Store.State.CreateState(ctx, run, dir, map[string]any{})
+	err = runstatetest.Start(ctx, h.Workflows.Manager.Store, run, dir, map[string]any{})
 	testutil.FailErr(t, "create state for missing-version run", err)
 
 	// ResolveUserFeedback must reject missing-version workflow
@@ -196,7 +197,7 @@ func TestWorkflowRetiredRefusal_AutoAdvanceRefusesMissingVersion(t *testing.T) {
 		UpdatedAt:       now,
 		Revision:        1,
 	}
-	err = h.Workflows.Manager.Store.State.CreateState(ctx, run, dir, map[string]any{})
+	err = runstatetest.Start(ctx, h.Workflows.Manager.Store, run, dir, map[string]any{})
 	testutil.FailErr(t, "create state for missing-version run", err)
 
 	_, err = h.Workflows.Manager.Phases.TryAutoAdvance(ctx, runID)
@@ -233,7 +234,7 @@ func TestWorkflowRetiredRefusal_AssertRunnableRefusesMissingVersion(t *testing.T
 		UpdatedAt:       now,
 		Revision:        1,
 	}
-	err = h.Workflows.Manager.Store.State.CreateState(ctx, run, dir, map[string]any{})
+	err = runstatetest.Start(ctx, h.Workflows.Manager.Store, run, dir, map[string]any{})
 	testutil.FailErr(t, "create state for missing-version run", err)
 
 	err = h.Workflows.Manager.Policy.AssertRunnable(ctx, runID)

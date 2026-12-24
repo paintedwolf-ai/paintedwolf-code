@@ -44,7 +44,7 @@ var _ orchestration.Orchestrator = (*orchestration.OrchestratorImpl)(nil)
 func TestPipelineTopologyLegAgentTypes(t *testing.T) {
 	ctx := context.Background()
 	sessStore := storetest.New(t, testdbseed.DefaultProjectID)
-	sessMgr := session.NewHost(sessStore, session.Models{Client: llm.NewMockProvider(nil), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+	_ = session.NewHost(sessStore, session.Models{Client: llm.NewMockProvider(nil), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 
 	reg := orchestrationtest.Registry(t)
 	rec := &recordingWorkers{TopologyWorkers: orchestration.NewMemoryTopologyWorkers()}
@@ -53,7 +53,7 @@ func TestPipelineTopologyLegAgentTypes(t *testing.T) {
 		Agents:  reg,
 	})
 
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
 
@@ -98,7 +98,7 @@ func TestPipelineTopologyLegAgentTypes(t *testing.T) {
 func TestPipelineUnknownProfileFailsRun(t *testing.T) {
 	ctx := context.Background()
 	sessStore := storetest.New(t, testdbseed.DefaultProjectID)
-	sessMgr := session.NewHost(sessStore, session.Models{Client: llm.NewMockProvider(nil), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+	_ = session.NewHost(sessStore, session.Models{Client: llm.NewMockProvider(nil), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 
 	reg := orchestrationtest.Registry(t)
 	orch := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
@@ -106,7 +106,7 @@ func TestPipelineUnknownProfileFailsRun(t *testing.T) {
 		Agents:  reg,
 	})
 
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
 
@@ -151,14 +151,14 @@ func newPipelineIntegrationOrchestrator(t *testing.T) (*orchestration.Orchestrat
 }
 
 func TestPipelineSequentialDispatchOrder(t *testing.T) {
-	orch, rec, sessMgr, sessStore := newPipelineIntegrationOrchestrator(t)
+	orch, rec, _, sessStore := newPipelineIntegrationOrchestrator(t)
 	ctx := context.Background()
 
 	spec, err := orchestration.LoadTopologyFromFile(bundledTopologyPath(t, "default-pipeline.yaml"))
 	testutil.FailErr(t, "orchestration.LoadTopologyFromFile failed", err)
 	spec.Task = "integration pipeline"
 
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
 
@@ -185,13 +185,13 @@ func TestPipelineSequentialDispatchOrder(t *testing.T) {
 }
 
 func TestPipelineReviewTestUnlockAfterImplement(t *testing.T) {
-	orch, rec, sessMgr, sessStore := newPipelineIntegrationOrchestrator(t)
+	orch, rec, _, sessStore := newPipelineIntegrationOrchestrator(t)
 	ctx := context.Background()
 
 	spec, err := orchestration.LoadTopologyFromFile(bundledTopologyPath(t, "default-pipeline.yaml"))
 	testutil.FailErr(t, "orchestration.LoadTopologyFromFile failed", err)
 
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
 
@@ -222,13 +222,13 @@ func TestPipelineReviewTestUnlockAfterImplement(t *testing.T) {
 }
 
 func TestPipelineFullDefaultPipelineMockRun(t *testing.T) {
-	orch, rec, sessMgr, sessStore := newPipelineIntegrationOrchestrator(t)
+	orch, rec, _, sessStore := newPipelineIntegrationOrchestrator(t)
 	ctx := context.Background()
 
 	spec, err := orch.LoadTopology(ctx, bundledTopologyPath(t, "default-pipeline.yaml"))
 	testutil.FailErr(t, "orch.LoadTopology failed", err)
 
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
 

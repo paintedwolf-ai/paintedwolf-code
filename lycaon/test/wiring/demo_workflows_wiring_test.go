@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -172,7 +173,7 @@ func TestBugbashWorkflowEndToEnd(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	child.Status, child.CompletedAt, child.UpdatedAt = api.WorkflowRunStatusComplete, &now, now
-	testutil.FailErr(t, "complete implementation child", h.Workflows.Manager.Store.State.Update(ctx, child))
+	testutil.FailErr(t, "complete implementation child", runstatetest.Save(ctx, h.Workflows.Manager.Store, child))
 	testutil.FailErr(t, "resume bugbash after implementation", h.Workflows.Manager.Children.ReconcileTerminalRun(ctx, child))
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "closeout")
 

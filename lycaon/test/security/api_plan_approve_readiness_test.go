@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -50,7 +51,7 @@ func TestApprovePlanHTTPRejectsWhenNotReady(t *testing.T) {
 	testutil.FailErr(t, "GetScaffoldVars", err)
 	vars = runstate.SetHostVar(vars, "phase_skipped.review", true)
 	run.CurrentPhase = "approve"
-	testutil.FailErr(t, "CommitState", h.Workflows.Manager.Store.State.CommitState(ctx, &run, sess.WorkspacePath, vars))
+	testutil.FailErr(t, "CommitState", runstatetest.SaveVars(ctx, h.Workflows.Manager.Store, &run, sess.WorkspacePath, vars))
 
 	plan, err := h.Workflows.Blueprints.Get(ctx, run.ProjectID, run.BlueprintPath)
 	testutil.FailErr(t, "Get plan before reject", err)

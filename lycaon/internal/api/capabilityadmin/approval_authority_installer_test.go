@@ -174,7 +174,7 @@ func TestTaskApprovalRenewsExpiredListenAuthority(t *testing.T) {
 		grants[0].ExpiresAt == nil || !grants[0].ExpiresAt.After(time.Now().UTC()) {
 		t.Fatalf("renewed authority = %+v", grants)
 	}
-	if ok, ports := runtime.SessionPorts("chat-1"); !ok || len(ports) != 1 || ports[0] != 8000 {
+	if ok, ports := runtime.SessionPortsForProject("chat-1", ""); !ok || len(ports) != 1 || ports[0] != 8000 {
 		t.Fatalf("listen view after renew = (%v, %v)", ok, ports)
 	}
 }
@@ -442,10 +442,10 @@ CREATE TABLE approval_operations (
 	if _, ok := pathRT.Covers("chat-1", "", readFile, grantedpath.ModeRead); !ok {
 		t.Fatal("replayed read_path_chat did not grant read coverage")
 	}
-	if ok, ports := listenRT.SessionPorts("chat-1"); !ok || len(ports) != 1 || ports[0] != 8080 {
+	if ok, ports := listenRT.SessionPortsForProject("chat-1", ""); !ok || len(ports) != 1 || ports[0] != 8080 {
 		t.Fatalf("replayed local_listen_chat ports = (%v, %v), want [8080]", ok, ports)
 	}
-	if ok, ports := connRT.SessionPorts("chat-1"); !ok || len(ports) != 1 || ports[0] != 9090 {
+	if ok, ports := connRT.SessionPortsForProject("chat-1", ""); !ok || len(ports) != 1 || ports[0] != 9090 {
 		t.Fatalf("replayed loopback_connect_chat ports = (%v, %v), want [9090]", ok, ports)
 	}
 	if !dipRT.LeaseCovers("chat-1", hitl.DirectIPLease{ActionDigest: "a1", RequestDigest: "r1", ConfinementDigest: "c1", ChatConfinementDigest: "roots:direct"}) {

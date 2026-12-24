@@ -194,7 +194,7 @@ func TestCompactionFitThenReplace(t *testing.T) {
 
 	_, err = mgr.Submissions.Prompt(ctx, sess.ID, "what failed?")
 	testutil.FailErr(t, "mgr.Submissions.Prompt", err)
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	canonical, err := store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "canonical GetMessages", err)

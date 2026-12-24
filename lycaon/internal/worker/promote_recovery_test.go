@@ -27,7 +27,7 @@ func testPromoteCrashAfterCommit(t *testing.T) {
 		testdbseed.InsertSessionWithRoot(t, sqlDB, "parent", testdbseed.DefaultProjectID, root)
 		_, err := queue.Enqueue(ctx, api.WorkerTask{ID: id, ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: root, AgentType: "implementer", Prompt: "p", Brief: "b", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}})
 		testutil.FailErr(t, "enqueue", err)
-		testutil.FailErr(t, "set merge status", queueServices.Promotions.SetMergeStatus(ctx, id, status))
+		testutil.FailErr(t, "set merge status", queueServices.Promotions.SetMergeStatuses(ctx, []MergeStatusUpdate{{JobID: id, Status: status}}))
 		svc := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
 		task, ok := queue.reads.Get(id)
 		if !ok {

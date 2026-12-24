@@ -30,13 +30,10 @@ func TestLoopEvaluateDeniesWhenDisabled(t *testing.T) {
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return disabled },
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 	})
-	allow, reason, err := engine.Admission.ShouldLoopWake(context.Background(), "s1", anchor.LegFinished)
-	if err != nil {
-		testutil.FailErr(t, "evaluate loop wake", err)
-	}
-	busy := reason == "session_busy"
-	if allow || busy {
-		t.Fatalf("allow=%v busy=%v", allow, busy)
+	wake, err := engine.Nudges.Nudge(t.Context(), "s1", anchor.LegFinished, anchor.LegFinished, "leg-1", anchor.Envelope{}).Await(t.Context())
+	testutil.FailErr(t, "await wake with the loop disabled", err)
+	if wake.State != api.WakeStateDenied || wake.Reason != api.WakeReasonLoopDisabled {
+		t.Fatalf("wake with the loop disabled = %+v", wake)
 	}
 }
 
@@ -120,7 +117,7 @@ func TestLoopScheduleAndDrain(t *testing.T) {
 	}
 }
 
-func TestLoopShouldLoopWakeHumanApprovalAwaiting(t *testing.T) {
+func TestLoopWakeIsHeldDuringHumanApproval(t *testing.T) {
 	engine := loopwake.NewLoopEngine()
 	deps := loopwake.LoopDeps{
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
@@ -138,36 +135,10 @@ func TestLoopShouldLoopWakeHumanApprovalAwaiting(t *testing.T) {
 		}},
 	})
 	engine.SetDeps(deps)
-	allow, reason, err := engine.Admission.ShouldLoopWake(context.Background(), "s1", anchor.LegFinished)
-	if err != nil || allow || reason != "human_approval_awaiting" {
-		t.Fatalf("allow=%v reason=%q err=%v", allow, reason, err)
-	}
-}
-
-func TestLoopShouldLoopWakeIgnoresApprovePhaseName(t *testing.T) {
-	engine := loopwake.NewLoopEngine()
-	deps := loopwake.LoopDeps{
-		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-		ParentWorkerReading:  idleParentReading,
-		QueueInform:          func(context.Context, string, anchor.ID, anchor.Envelope) {},
-	}
-	deps.GetSession = func(context.Context, string) (*api.Session, error) {
-		return &api.Session{Status: api.SessionStatusIdle}, nil
-	}
-	deps.WorkflowSource = loopWorkflowDomains(stubLoopWF{
-		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "approve"},
-	})
-	engine.SetDeps(deps)
-	allow, reason, err := engine.Admission.ShouldLoopWake(context.Background(), "s1", anchor.LegFinished)
-	if err != nil {
-		t.Fatalf("ShouldLoopWake: %v", err)
-	}
-	if reason == "approve_phase" || reason == "human_approval_awaiting" {
-		t.Fatalf("phase name must not deny, reason=%q", reason)
-	}
-	if !allow {
-		t.Fatalf("allow=%v reason=%q want allow without awaiting vars", allow, reason)
+	wake, err := engine.Nudges.Nudge(t.Context(), "s1", anchor.LegFinished, anchor.LegFinished, "leg-1", anchor.Envelope{}).Await(t.Context())
+	testutil.FailErr(t, "await wake during a human approval", err)
+	if wake.State != api.WakeStateHeld || wake.Reason != api.WakeReasonHumanApprovalAwaiting {
+		t.Fatalf("wake during a human approval = %+v", wake)
 	}
 }
 

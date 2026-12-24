@@ -21,7 +21,7 @@ func TestBuildDetectionObservationBeforeSettingsAndAcrossReloads(t *testing.T) {
 	testutil.FailErr(t, "build app", err)
 	t.Cleanup(func() { _ = app.Close() })
 	testdbseed.InsertProjectRoot(t, app.DB, testdbseed.DefaultProjectID, t.TempDir())
-	sess, err := app.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, wire.SessionPostureBuild)
+	sess, err := app.Sessions.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create observation session", err)
 	var remembered []secretmatch.Remembered
 	app.Sessions.Manager.ToolPolicy.SetRememberSecrets(func(_ string, values []secretmatch.Remembered) {

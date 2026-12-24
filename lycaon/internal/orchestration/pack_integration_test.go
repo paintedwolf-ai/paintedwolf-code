@@ -58,9 +58,9 @@ func TestPackParallelProbeDispatch(t *testing.T) {
 		order:      make([]string, 0, 4),
 		barrierSet: map[string]bool{"probe-0": true, "probe-1": true, "probe-2": true},
 	}
-	orch, _, sessMgr, sessStore := newPackTestOrchestrator(t, rec)
+	orch, _, _, sessStore := newPackTestOrchestrator(t, rec)
 
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
 
@@ -78,9 +78,9 @@ func TestPackParallelProbeDispatch(t *testing.T) {
 func TestPackFirstValidSkipsFailedProbe(t *testing.T) {
 	ctx := context.Background()
 	rec := &recordingWorkers{failStage: "probe-0"}
-	orch, _, sessMgr, sessStore := newPackTestOrchestrator(t, rec)
+	orch, _, _, sessStore := newPackTestOrchestrator(t, rec)
 
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
 
@@ -96,7 +96,7 @@ func TestPackFirstValidSkipsFailedProbe(t *testing.T) {
 }
 
 func TestPackProbeYamlMockRun(t *testing.T) {
-	orch, rec, sessMgr, sessStore := newPipelineIntegrationOrchestrator(t)
+	orch, rec, _, sessStore := newPipelineIntegrationOrchestrator(t)
 	ctx := context.Background()
 
 	spec, err := orch.LoadTopology(ctx, bundledTopologyPath(t, "pack-probe.yaml"))
@@ -105,7 +105,7 @@ func TestPackProbeYamlMockRun(t *testing.T) {
 		t.Fatalf("pattern = %q", spec.Pattern)
 	}
 
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
 
@@ -129,9 +129,9 @@ func TestPackProbeYamlMockRun(t *testing.T) {
 func TestPackAllFailReturnsError(t *testing.T) {
 	ctx := context.Background()
 	rec := &recordingWorkers{failStages: map[string]bool{"probe-0": true, "probe-1": true}}
-	orch, _, sessMgr, sessStore := newPackTestOrchestrator(t, rec)
+	orch, _, _, sessStore := newPackTestOrchestrator(t, rec)
 
-	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
 	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
 

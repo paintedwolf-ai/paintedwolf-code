@@ -14,6 +14,7 @@ import (
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -82,14 +83,15 @@ func TestHumanInputScaffoldDeniesCoordinatorLoop(t *testing.T) {
 					Sessions: h.Store.Sessions, SessionID: sess.ID, Manifest: m, PhaseID: phase.ID,
 				})
 				testutil.FailErr(t, "ApplyPhaseOnEnter", err)
-				testutil.FailErr(t, "CommitState", h.Workflows.Manager.Store.State.CommitState(ctx, run, dir, vars))
+				testutil.FailErr(t, "CommitState", runstatetest.SaveVars(ctx, h.Workflows.Manager.Store, run, dir, vars))
 				if !scaffoldvars.HasPendingUserInput(vars) {
 					t.Fatal("expected pending user input scaffold")
 				}
-				allow, reason, err := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Admission.ShouldLoopWake(ctx, sess.ID, anchor.LegFinished)
-				testutil.FailErr(t, "ShouldLoopWake", err)
-				if allow || reason != "pending_user_input" {
-					t.Fatalf("loop wake = %t reason %q during human input phase %q, want refused for pending_user_input", allow, reason, phase.ID)
+				ticket := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, sess.ID, anchor.LegFinished, anchor.LegFinished, "leg-"+phase.ID, anchor.Envelope{})
+				wake, err := ticket.Await(t.Context())
+				testutil.FailErr(t, "await leg wake", err)
+				if wake.State != wire.WakeStateHeld || wake.Reason != wire.WakeReasonPendingUserInput {
+					t.Fatalf("loop wake during human input phase %q = %+v, want held for pending user input", phase.ID, wake)
 				}
 			})
 		}

@@ -281,6 +281,14 @@ func (h *Harness) CreateHarnessSession(t *testing.T, req wire.CreateSessionReque
 	return h.Store.Sessions.Create(t.Context(), req, testdbseed.DefaultProjectID)
 }
 
+// SetAgentType makes a stored session run as the named agent.
+func (h *Harness) SetAgentType(t *testing.T, sessionID, agentType string) {
+	t.Helper()
+	testutil.FailErr(t, "set agent type", h.Store.Sessions.UpdateSession(t.Context(), sessionID, func(sess *wire.Session) {
+		sess.AgentType = agentType
+	}))
+}
+
 // OwnerCtx binds the harness host owner to ctx as the deciding caller.
 func (h *Harness) OwnerCtx(t testing.TB, ctx context.Context) context.Context {
 	t.Helper()

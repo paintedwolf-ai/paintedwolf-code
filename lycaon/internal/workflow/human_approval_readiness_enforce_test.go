@@ -11,6 +11,7 @@ import (
 	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,7 +40,7 @@ func TestSyncHumanApprovalRejectsWhenNotReady(t *testing.T) {
 		t.Fatal("empty @plan must keep human_approval.ready=false")
 	}
 	run.CurrentPhase = "approve"
-	testutil.FailErr(t, "CommitState", mgr.Store.State.CommitState(ctx, run, projectDir, vars))
+	testutil.FailErr(t, "CommitState", runstatetest.SaveVars(ctx, mgr.Store, run, projectDir, vars))
 
 	synced, err := mgr.Approvals.SyncHumanApproval(ctx, run.ID, projectDir)
 	if !errors.Is(err, runstate.ErrHumanApprovalNotReady) {
@@ -148,7 +149,7 @@ func TestTrySatisfyHumanApprovalFromChatBailsWhenNotReady(t *testing.T) {
 	})
 	testutil.FailErr(t, "workflowphases.ApplyPhaseOnEnter select", err)
 	run.CurrentPhase = "select"
-	testutil.FailErr(t, "CommitState", mgr.Store.State.CommitState(ctx, run, projectDir, vars))
+	testutil.FailErr(t, "CommitState", runstatetest.SaveVars(ctx, mgr.Store, run, projectDir, vars))
 
 	testutil.FailErr(t, "TryResolveUserFeedback", mgr.Feedback.TryResolveUserFeedback(ctx, run.SessionID, "", testutil.HostOwner().ID, "yes"))
 	vars, err = mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
@@ -182,7 +183,7 @@ func TestOptionsTerminalApprovalDoesNotWakeAmbientImplementation(t *testing.T) {
 		t.Fatal("materialized selection must be approval-ready")
 	}
 	run.CurrentPhase = "select"
-	testutil.FailErr(t, "CommitState select", mgr.Store.State.CommitState(ctx, run, projectDir, vars))
+	testutil.FailErr(t, "CommitState select", runstatetest.SaveVars(ctx, mgr.Store, run, projectDir, vars))
 	current, err := mgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "Get current run", err)
 	reviewed, err := blueprintMgr.Get(ctx, run.ProjectID, run.BlueprintPath)

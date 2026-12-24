@@ -107,7 +107,7 @@ func TestPreviousContinuationFormatRejectedAndRebuiltOnce(t *testing.T) {
 		svc := New(repo.Sessions, repo.Transcript, repo.Compaction, lifecycle.New(repo.Sessions), workspace, limits.New(settings.DefaultSessionLimits(), workspace), nil, func(context.Context, *api.Session) bool { return true })
 		svc.SetDataDir(t.TempDir())
 		svc.SetCompactor(compaction.NewSimpleCompactor(cfg, summarizer))
-		t.Cleanup(svc.Wait)
+		t.Cleanup(func() { _ = svc.Runner.WaitContext(context.Background()) })
 		return svc
 	}
 
@@ -124,7 +124,7 @@ func TestPreviousContinuationFormatRejectedAndRebuiltOnce(t *testing.T) {
 	}
 
 	svc1.Schedule(t.Context(), sess1)
-	svc1.Wait()
+	testutil.FailErr(t, "wait for compaction", svc1.Runner.WaitContext(t.Context()))
 	testutil.FailErr(t, "wait synthesis after rebuild", svc1.Runner.WaitContext(t.Context()))
 
 	rebuilt, ok, err := st1.Compaction.GetCompactionView(t.Context(), sess.ID)
@@ -157,7 +157,7 @@ func TestPreviousContinuationFormatRejectedAndRebuiltOnce(t *testing.T) {
 	}
 
 	svc2.Schedule(t.Context(), sess2)
-	svc2.Wait()
+	testutil.FailErr(t, "wait for compaction", svc2.Runner.WaitContext(t.Context()))
 	testutil.FailErr(t, "wait synthesis on second read", svc2.Runner.WaitContext(t.Context()))
 
 	sessAfterSecond, err := st2.Sessions.Get(t.Context(), sess.ID)

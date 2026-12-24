@@ -212,10 +212,10 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 		}, err
 	})
 	f.executor.Boundary.SetSessionListenGrant(func(_ context.Context, session, _ string) (bool, []uint16) {
-		return c.listen.SessionPorts(session)
+		return c.listen.SessionPortsForProject(session, "")
 	})
 	f.executor.Boundary.SetSessionLoopbackGrant(func(_ context.Context, session, _ string) (bool, []uint16) {
-		return c.loopback.SessionPorts(session)
+		return c.loopback.SessionPortsForProject(session, "")
 	})
 	f.executor.Capabilities.SetLocalNetworkGate(&LocalNetworkCheckpointBroker{Checkpoints: c, Listen: c.listen, Loopback: c.loopback, Authority: authority})
 	return f

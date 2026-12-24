@@ -337,7 +337,7 @@ func startForegroundOptionalHolds(
 		}
 		shared.histSvc.Schedule(t.Context(), sess)
 		go func() {
-			shared.histSvc.Wait()
+			testutil.FailErr(t, "wait for compaction", shared.histSvc.Runner.WaitContext(t.Context()))
 			h.done <- nil
 		}()
 	}
@@ -443,7 +443,7 @@ func setupForegroundOptionalSharedServices(
 	histSvc := history.New(sessionStore.Sessions, sessionStore.Transcript, compStore, lifecycle.New(sessionStore.Sessions), workspace, lim, nil, func(context.Context, *api.Session) bool { return false })
 	histSvc.SetDataDir(t.TempDir())
 	histSvc.SetCompactor(compaction.NewSimpleCompactor(compaction.DefaultCompactionConfig(), nil))
-	t.Cleanup(histSvc.Wait)
+	t.Cleanup(func() { _ = histSvc.Runner.WaitContext(context.Background()) })
 
 	listIndex := foregroundSwappableListIndex()
 	polSvc := policyindex.New(nil, foregroundPolicyRoots{

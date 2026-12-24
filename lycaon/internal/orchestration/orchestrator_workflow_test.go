@@ -114,10 +114,10 @@ func newWorkflowOrchestrator(t *testing.T, rec *recordingWorkers, spy *spyWorkfl
 	return orch, wfMgr, sessMgr, records, sqlDB, projectDir
 }
 
-func createOrchestrateSession(t *testing.T, sqlDB db.Handle, sessMgr *session.Host, dir string) *api.Session {
+func createOrchestrateSession(t *testing.T, sqlDB db.Handle, dir string) *api.Session {
 	t.Helper()
 	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dir)
-	sess, err := sessMgr.Chats.CreateForProject(context.Background(), testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	sess, err := store.NewSQL(sqlDB).Sessions.Create(context.Background(), api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "sessMgr.CreateForProject failed", err)
 	return sess
 }
@@ -149,8 +149,8 @@ func runBugbashToExpand(
 func TestOrchestratorRunCreatesWorkflowRun(t *testing.T) {
 	ctx := context.Background()
 	rec := &recordingWorkers{order: make([]string, 0, 8)}
-	orch, wfMgr, sessMgr, records, sqlDB, dir := newWorkflowOrchestrator(t, rec, nil)
-	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
+	orch, wfMgr, _, records, sqlDB, dir := newWorkflowOrchestrator(t, rec, nil)
+	sess := createOrchestrateSession(t, sqlDB, dir)
 
 	result := runBugbashToExpand(t, ctx, orch, wfMgr, sess, dir)
 
@@ -179,8 +179,8 @@ func TestOrchestratorFailureSettlesWorkflowRun(t *testing.T) {
 	ctx := t.Context()
 	rec := &recordingWorkers{order: make([]string, 0, 8), failStage: "hunt_edges"}
 	spy := &spyWorkflowRuns{}
-	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
-	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
+	orch, wfMgr, _, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
+	sess := createOrchestrateSession(t, sqlDB, dir)
 
 	_, err := orch.Run(ctx, orchestration.RunRequest{
 		SessionID: sess.ID, WorkflowID: "bugbash", WorkflowVersion: "1.1.1",
@@ -203,8 +203,8 @@ func TestOrchestratorMarkStageOnPipelineComplete(t *testing.T) {
 	ctx := context.Background()
 	rec := &recordingWorkers{order: make([]string, 0, 2)}
 	spy := &spyWorkflowRuns{}
-	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
-	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
+	orch, wfMgr, _, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
+	sess := createOrchestrateSession(t, sqlDB, dir)
 
 	wfRun, err := wfMgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
 		WorkflowID:      "bugbash",
@@ -257,8 +257,8 @@ func TestOrchestratorPauseRespectsAssertRunnable(t *testing.T) {
 	ctx := context.Background()
 	rec := &recordingWorkers{order: make([]string, 0, 8)}
 	spy := &spyWorkflowRuns{}
-	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
-	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
+	orch, wfMgr, _, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
+	sess := createOrchestrateSession(t, sqlDB, dir)
 
 	wfRun, err := wfMgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
 		WorkflowID:      "bugbash",
@@ -307,8 +307,8 @@ func TestOrchestratorPauseRespectsAssertRunnable(t *testing.T) {
 func TestOrchestratorStatusReflectsPhase(t *testing.T) {
 	ctx := context.Background()
 	rec := &recordingWorkers{order: make([]string, 0, 8)}
-	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, nil)
-	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
+	orch, wfMgr, _, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, nil)
+	sess := createOrchestrateSession(t, sqlDB, dir)
 
 	result := runBugbashToExpand(t, ctx, orch, wfMgr, sess, dir)
 
@@ -325,8 +325,8 @@ func TestOrchestratorStatusReflectsPhase(t *testing.T) {
 func TestOrchestratorCancelPropagatesWorkflowRun(t *testing.T) {
 	ctx := context.Background()
 	rec := &recordingWorkers{order: make([]string, 0, 8)}
-	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, nil)
-	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
+	orch, wfMgr, _, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, nil)
+	sess := createOrchestrateSession(t, sqlDB, dir)
 
 	result := runBugbashToExpand(t, ctx, orch, wfMgr, sess, dir)
 

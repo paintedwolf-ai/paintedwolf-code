@@ -205,7 +205,7 @@ func commitRequiredSecurityLanding(
 	if !bound {
 		t.Fatal("worker workspace binding did not win")
 	}
-	testutil.FailErr(t, "SetMergeStatus", workerStore.SetMergeStatus(ctx, jobID, api.WorkerMergeStatusPending))
+	testutil.FailErr(t, "SetMergeStatus", workerStore.SetMergeStatuses(ctx, []worker.MergeStatusUpdate{{JobID: jobID, Status: api.WorkerMergeStatusPending}}))
 	token, claimed, err := workerStore.BeginMergeApply(ctx, jobID)
 	testutil.FailErr(t, "BeginMergeApply", err)
 	if !claimed {

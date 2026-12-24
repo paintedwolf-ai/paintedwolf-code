@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -32,7 +33,7 @@ func TestHarnessAskUserRetainsOriginalQuestionArguments(t *testing.T) {
 				ID: uuid.NewString(), SessionID: sess.ID, ProjectID: project.ID, WorkflowID: "implement", WorkflowVersion: "1.0.0",
 				Status: wire.WorkflowRunStatusRunning, CurrentPhase: "work", CreatedAt: now, UpdatedAt: now,
 			}
-			testutil.FailErr(t, "activate fixture workflow", ctrl.Workflow.Store.State.CreateState(ctx, run, dir, nil))
+			testutil.FailErr(t, "activate fixture workflow", runstatetest.Start(ctx, ctrl.Workflow.Store, run, dir, nil))
 			args := map[string]any{"session_id": sess.ID, "prompt": "Provide input", "response_type": rt}
 			wantArgs := map[string]any{"prompt": "Provide input", "artifacts": []any{}}
 			switch rt {

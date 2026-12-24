@@ -106,7 +106,7 @@ func (s *denialInvariantStores) authority() []string {
 		name string
 		rt   *approvalstate.SandboxPortGrantRuntime
 	}{{"listen", s.listen}, {"loopback connect", s.loopback}} {
-		if granted, ports := port.rt.SessionPorts(denialInvariantChat); granted {
+		if granted, ports := port.rt.SessionPortsForProject(denialInvariantChat, ""); granted {
 			held = append(held, fmt.Sprintf("%s session port lease %v", port.name, ports))
 		}
 	}

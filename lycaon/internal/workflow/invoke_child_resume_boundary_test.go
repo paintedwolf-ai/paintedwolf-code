@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,14 +21,14 @@ func TestResumeParentAfterChildExitEmitsResumedBoundary(t *testing.T) {
 		ID: "run-parent", SessionID: sess.ID, WorkflowID: "plan",
 		WorkflowVersion: "1.0.0", Status: api.WorkflowRunStatusPausedOnChild, CurrentPhase: "boot",
 	}
-	testutil.FailErr(t, "create parent", mgr.Store.State.CreateState(ctx, parent, "", nil))
+	testutil.FailErr(t, "create parent", runstatetest.Start(ctx, mgr.Store, parent, "", nil))
 	parentID := parent.ID
 	child := &api.WorkflowRun{
 		ID: "run-child", SessionID: sess.ID, WorkflowID: "plan",
 		WorkflowVersion: "1.0.0", ParentRunID: &parentID,
 		Status: api.WorkflowRunStatusCanceled, CurrentPhase: "boot", CompletedAt: new(time.Now().UTC()),
 	}
-	testutil.FailErr(t, "create child", mgr.Store.State.CreateState(ctx, child, "", nil))
+	testutil.FailErr(t, "create child", runstatetest.Start(ctx, mgr.Store, child, "", nil))
 
 	gotParent, err := mgr.Children.ResumeParentAfterChildExit(ctx, child, string(child.Status))
 	testutil.FailErr(t, "resumeParentAfterChildExit", err)

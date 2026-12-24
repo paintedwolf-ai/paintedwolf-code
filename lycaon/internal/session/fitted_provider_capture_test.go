@@ -274,7 +274,7 @@ func newFittedSessionHarness(t *testing.T, limits settings.SessionLimits, steps 
 	}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	testdbseed.BindSessionWorkspace(t, sqlDB, sess.ID, dir)
-	testutil.FailErr(t, "SetAgentType", mgr.Chats.SetAgentType(t.Context(), sess.ID, orchestration.ProfileCoordinator))
+	testutil.FailErr(t, "SetAgentType", st.Sessions.UpdateSession(t.Context(), sess.ID, func(s *api.Session) { s.AgentType = orchestration.ProfileCoordinator }))
 	sess.AgentType = orchestration.ProfileCoordinator
 	testdbseed.InsertWorkflowRun(t, sqlDB, "run-"+sess.ID, sess.ID, testdbseed.DefaultProjectID)
 	return fittedSessionHarness{mgr: mgr, store: st, prog: prog, sess: sess, llm: client, jobs: newSettledRounds(mgr)}
@@ -947,7 +947,7 @@ func TestLateResultSurvivesBackgroundChunkCompaction(t *testing.T) {
 		"worker_result": map[string]any{"worker": "verifier", "leg_status": "complete", "result_handle": "result-late-1", "disposition": "none", "acknowledged": false},
 	})
 	testutil.FailErr(t, "ScheduleChunks", h.mgr.Runner.History.ScheduleChunks(ctx, h.sess))
-	h.mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", h.mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	req := runHostContinuation(t, h)
 	var kickRowID string
@@ -971,7 +971,7 @@ func TestLateResultSurvivesBackgroundChunkCompaction(t *testing.T) {
 
 	// Join post-reply background compaction before the follow-up turn.
 	testutil.FailErr(t, "post-reply ScheduleChunks", h.mgr.Runner.History.ScheduleChunks(ctx, h.sess))
-	h.mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", h.mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	beforeFollowup := h.llm.reqCount()
 	_, err = h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Follow up after late result.")

@@ -50,7 +50,7 @@ func commitRequiredLanding(t *testing.T, sqlDB db.Handle, projectDir, delegation
 	if !bound {
 		t.Fatal("expected workspace root CAS to win on a fresh job")
 	}
-	testutil.FailErr(t, "SetMergeStatus", workerStore.SetMergeStatus(ctx, jobID, api.WorkerMergeStatusPending))
+	testutil.FailErr(t, "SetMergeStatus", workerStore.SetMergeStatuses(ctx, []worker.MergeStatusUpdate{{JobID: jobID, Status: api.WorkerMergeStatusPending}}))
 	token, claimed, err := workerStore.BeginMergeApply(ctx, jobID)
 	testutil.FailErr(t, "BeginMergeApply", err)
 	if !claimed {
