@@ -154,21 +154,29 @@ exit "$code"
 		entries = append(entries, entry)
 	}
 
-	var scanners sync.WaitGroup
+	// Scanners of one command share its fixture files, so they take turns.
+	turns := map[string][]func(){}
 	for _, entry := range entries {
 		command := filepath.Join(bin, entry.Command[0])
-		if _, err := os.Stat(command); err == nil {
-			t.Fatalf("two scanners share the command %q", entry.Command[0])
-		}
 		testutil.FailErr(t, "install fixture scanner", os.WriteFile(command, []byte(script), 0o700)) // #nosec G306 -- the fixture is executed
 		scanner, err := NewScanner(entry, projectDir, configDir, "")
 		testutil.FailErr(t, "construct "+entry.ID, err)
-		scanners.Go(func() { checkScannerEndings(t, entry, scanner, command, projectDir, reports[entry.OutputParser]) })
+		turns[command] = append(turns[command], func() {
+			checkScannerEndings(t, entry, scanner, command, projectDir, reports[entry.OutputParser])
+		})
+	}
+	var scanners sync.WaitGroup
+	for _, checks := range turns {
+		scanners.Go(func() {
+			for _, check := range checks {
+				check()
+			}
+		})
 	}
 	scanners.Wait()
 }
 
-func checkScannerEndings(t *testing.T, entry scancatalog.ScannerEntry, scanner scan.Scanner, command, projectDir string, reports []scannerReport) {
+func checkScannerEndings(t *testing.T, entry scancatalog.ScannerEntry, scanner *Scanner, command, projectDir string, reports []scannerReport) {
 	completed := map[int]bool{0: true}
 	for _, code := range entry.OkExitCodes {
 		completed[code] = true
