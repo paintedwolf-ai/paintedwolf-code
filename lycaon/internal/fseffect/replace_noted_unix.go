@@ -3,8 +3,6 @@
 package fseffect
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -109,8 +107,10 @@ func putBack(parent *openedParent, staged string, put, held entryNote, inject fu
 	}
 }
 
+var errHeldAside = errors.New("the file that stood there is kept beside it")
+
 func heldAside(parent *openedParent, staged string, err error) error {
-	return fmt.Errorf("%w: the file that stood there is kept as %s: %w", ErrPredicateChanged, filepath.Join(parent.rootPath, parent.rel, staged), err)
+	return fmt.Errorf("%w: %w as %s: %w", ErrPredicateChanged, errHeldAside, filepath.Join(parent.rootPath, parent.rel, staged), err)
 }
 
 // Noted is what stood at a name when a caller began to compare it.
@@ -141,8 +141,9 @@ func Note(root *os.Root, rel string) (Noted, error) {
 // ReplaceNoted publishes a staged file or link at a name in the same folder if
 // what was noted still stands there. Otherwise the name keeps what another
 // program saved and the error is ErrPredicateChanged; the staged entry is gone
-// unless the error names it. The caller synchronizes the folder.
-func ReplaceNoted(root *os.Root, staged, rel string, noted Noted) error {
+// unless the error names it. exchange is as in ReplaceRequest. The caller
+// synchronizes the folder.
+func ReplaceNoted(root *os.Root, staged, rel string, noted Noted, exchange string) error {
 	if !noted.Present() {
 		return RenameToFree(root, staged, rel)
 	}
@@ -151,7 +152,11 @@ func ReplaceNoted(root *os.Root, staged, rel string, noted Noted) error {
 		return err
 	}
 	defer func() { _ = parent.held.Close() }()
-	name := filepath.Base(staged)
+	name, displaced, err := nameForExchange(&parent.openedParent, filepath.Base(staged), exchange)
+	if err != nil {
+		return err
+	}
+	defer displaced()
 	_, keep, err := replaceNoted(&parent.openedParent, name, noted.entry, nil)
 	if err != nil && !keep {
 		_ = unix.Unlinkat(parent.fd, name, 0)
@@ -160,20 +165,25 @@ func ReplaceNoted(root *os.Root, staged, rel string, noted Noted) error {
 }
 
 // RemoveNoted removes a file or link if it is still what was noted. It is set
-// aside first and put back if it is something else.
-func RemoveNoted(root *os.Root, rel string, noted Noted) error {
+// aside first and put back if it is something else. exchange is as in
+// ReplaceRequest.
+func RemoveNoted(root *os.Root, rel string, noted Noted, exchange string) error {
 	parent, err := parentIn(root, rel)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = parent.held.Close() }()
-	var nonce [12]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
+	aside := displacedName(parent.name, exchange)
+	hold, err := holdBeside(&parent.openedParent, aside)
+	if err != nil {
 		return err
 	}
-	aside := "." + parent.name + "." + hex.EncodeToString(nonce[:]) + ".remove"
-	defer HoldStagingBeside(filepath.Join(parent.rootPath, parent.rel), aside)()
-	if err := unix.Renameat(parent.fd, parent.name, parent.fd, aside); err != nil {
+	defer hold.retire()
+	err = renameNoReplace(parent.fd, parent.name, parent.fd, aside)
+	if exclusiveRenameUnavailable(err) {
+		err = unix.Renameat(parent.fd, parent.name, parent.fd, aside)
+	}
+	if err != nil {
 		if errors.Is(err, unix.ENOENT) {
 			return ErrPredicateChanged
 		}
@@ -183,7 +193,9 @@ func RemoveNoted(root *os.Root, rel string, noted Noted) error {
 	if err == nil && came.unchanged(noted.entry) {
 		return unix.Unlinkat(parent.fd, aside, 0)
 	}
-	if backErr := renameNoReplace(parent.fd, aside, parent.fd, parent.name); backErr != nil {
+	from := parent.openedParent
+	from.name = aside
+	if backErr := moveToFreeName(&from, &parent.openedParent, false); backErr != nil {
 		return heldAside(&parent.openedParent, aside, errors.Join(err, backErr))
 	}
 	return errors.Join(ErrPredicateChanged, err)

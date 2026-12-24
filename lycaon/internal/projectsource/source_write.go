@@ -54,6 +54,8 @@ type SourceWriteResult struct {
 }
 
 type sourceWritePlan struct {
+	// Exchange is the write's ReplaceRequest.Exchange.
+	Exchange              string
 	OutsideParentIdentity string
 	Result                SourceWriteResult
 	BaseSHA256            string
@@ -229,6 +231,7 @@ func applyProjectSourceWrite(ctx context.Context, plan *sourceWritePlan) error {
 		Source:                 bytes.NewReader(plan.Result.After),
 		Mode:                   0o644,
 		PreserveMode:           true,
+		Exchange:               plan.Exchange,
 		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
 			f, err := target.Open()
 			if err != nil {

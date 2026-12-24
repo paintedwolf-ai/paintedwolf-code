@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/textfile"
 )
 
@@ -43,7 +44,7 @@ func (s *SourceMutationService) Write(ctx context.Context, operationID string, p
 			return nil, ErrSourceNotFound
 		}
 		return &sourceMutationPlan{
-			sourceMutationContent:     sourceMutationContent{Encoding: req.Encoding, BaseSHA256: writePlan.BaseSHA256, AfterSHA: writePlan.Result.SHA256, Before: writePlan.Result.Before, After: writePlan.Result.After, AfterSize: int64(len(writePlan.Result.After))},
+			sourceMutationContent:     sourceMutationContent{Exchange: uuid.NewString(), Encoding: req.Encoding, BaseSHA256: writePlan.BaseSHA256, AfterSHA: writePlan.Result.SHA256, Before: writePlan.Result.Before, After: writePlan.Result.After, AfterSize: int64(len(writePlan.Result.After))},
 			sourceMutationAttribution: sourceMutationAttribution{ProjectID: p.SourceID(), WorkspaceID: p.WorkspaceID(), SessionID: req.SessionID, Turn: req.Turn},
 			Kind:                      "write",
 			RootID:                    writePlan.Result.RootID,
@@ -121,7 +122,7 @@ func (s *SourceMutationService) BatchWrite(ctx context.Context, operationID stri
 				return nil, ErrSourceNotFound
 			}
 			writes = append(writes, sourceMutationPlan{
-				sourceMutationContent:     sourceMutationContent{Encoding: write.Encoding, BaseSHA256: planned.BaseSHA256, AfterSHA: planned.Result.SHA256, Before: planned.Result.Before, After: planned.Result.After, AfterSize: int64(len(planned.Result.After))},
+				sourceMutationContent:     sourceMutationContent{Exchange: uuid.NewString(), Encoding: write.Encoding, BaseSHA256: planned.BaseSHA256, AfterSHA: planned.Result.SHA256, Before: planned.Result.Before, After: planned.Result.After, AfterSize: int64(len(planned.Result.After))},
 				sourceMutationAttribution: sourceMutationAttribution{ProjectID: p.SourceID(), WorkspaceID: p.WorkspaceID(), SessionID: req.SessionID, Turn: req.Turn},
 				Kind:                      "write",
 				RootID:                    planned.Result.RootID,

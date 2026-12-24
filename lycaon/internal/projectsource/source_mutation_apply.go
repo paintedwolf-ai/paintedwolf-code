@@ -24,7 +24,7 @@ func applySourceMutation(ctx context.Context, plan *sourceMutationPlan) error {
 		return applyProjectSourceWrite(ctx, &sourceWritePlan{Result: SourceWriteResult{
 			Path: plan.Path, RootID: plan.RootID, AbsPath: plan.AbsPath, SizeBytes: int64(len(plan.After)),
 			SHA256: plan.AfterSHA, Before: plan.Before, After: plan.After, Changed: plan.Changed,
-		}, BaseSHA256: plan.BaseSHA256, RootPath: plan.RootPath, OutsideParentIdentity: plan.OutsideParentIdentity})
+		}, BaseSHA256: plan.BaseSHA256, RootPath: plan.RootPath, OutsideParentIdentity: plan.OutsideParentIdentity, Exchange: plan.Exchange})
 	case "create":
 		return applySourceCreate(ctx, plan)
 	case "rename":
@@ -113,6 +113,19 @@ func verifySourceMutationApplied(ctx context.Context, plan *sourceMutationPlan, 
 	}
 }
 
+// settleInterruptedWrites ends what a stop left of the plan's writes, before
+// anything compares or repeats them.
+func settleInterruptedWrites(plan *sourceMutationPlan) error {
+	var err error
+	if plan.Kind == "write" && plan.Exchange != "" {
+		err = fseffect.SettleExchange(fseffect.Location{Root: plan.RootPath, Rel: filepath.FromSlash(plan.Path)}, plan.Exchange, []string{plan.AfterSHA}, []string{plan.BaseSHA256})
+	}
+	for i := range plan.Writes {
+		err = errors.Join(err, settleInterruptedWrites(&plan.Writes[i]))
+	}
+	return err
+}
+
 func applySourceBatchWrite(ctx context.Context, plan *sourceMutationPlan) error {
 	applied := make([]int, 0, len(plan.Writes))
 	for i := range plan.Writes {
@@ -143,7 +156,7 @@ func rollbackSourceBatch(ctx context.Context, plan *sourceMutationPlan, applied 
 			Path: write.Path, RootID: write.RootID, AbsPath: write.AbsPath,
 			SizeBytes: int64(len(write.Before)), SHA256: write.BaseSHA256,
 			Before: write.After, After: write.Before, Changed: true,
-		}, BaseSHA256: write.AfterSHA, RootPath: write.RootPath, OutsideParentIdentity: write.OutsideParentIdentity}
+		}, BaseSHA256: write.AfterSHA, RootPath: write.RootPath, OutsideParentIdentity: write.OutsideParentIdentity, Exchange: write.Exchange}
 		if err := applyProjectSourceWrite(rollbackCtx, &rollback); err != nil {
 			rollbackErr = errors.Join(rollbackErr, fmt.Errorf("rollback %s: %w", write.Path, err))
 		}

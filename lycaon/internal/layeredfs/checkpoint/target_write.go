@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fssync"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 // applyPlannedChange publishes one change to a target that is still what was noted. What another
@@ -35,14 +36,14 @@ func (tree *promotionTargets) applyPlannedChangeInRoot(root *targetRoot, ch Plan
 	case ActionNoop:
 		return nil
 	case ActionDelete:
-		if err := root.RemoveNoted(ch.Path.Rel, noted); err != nil && !errors.Is(err, syscall.ENOTDIR) {
+		if err := root.RemoveNoted(ch.Path.Rel, noted, tree.exchange(ch.Path)); err != nil && !errors.Is(err, syscall.ENOTDIR) {
 			return err
 		}
 		return syncTargetParent(root, ch.Path.Rel)
 	case ActionWriteRegular, ActionMkdir, ActionSymlink, ActionHardLink:
 		// These actions retain the current namespace until publication below.
 	case ActionReplaceWithDirectory, ActionReplaceDirWithRegular:
-		if err := root.RemoveNoted(ch.Path.Rel, noted); err != nil {
+		if err := root.RemoveNoted(ch.Path.Rel, noted, tree.exchange(ch.Path)); err != nil {
 			return err
 		}
 		noted = fseffect.Noted{}
@@ -72,7 +73,7 @@ func (tree *promotionTargets) applyPlannedChangeInRoot(root *targetRoot, ch Plan
 				return err
 			}
 		}
-		return linkTarget(root, ch, noted)
+		return tree.linkTarget(root, ch, noted)
 	default:
 		return fmt.Errorf("checkpoint: unsupported action %q", ch.Action)
 	}
@@ -143,7 +144,7 @@ func (tree *promotionTargets) writeTargetRegular(root *targetRoot, ch PlannedCha
 	if !os.SameFile(identity, current) {
 		return ErrStalePreviewTargetChanged
 	}
-	if err := root.ReplaceNoted(temp, ch.Path.Rel, noted); err != nil {
+	if err := root.ReplaceNoted(temp, ch.Path.Rel, noted, tree.exchange(ch.Path)); err != nil {
 		return err
 	}
 	published = true
@@ -171,10 +172,15 @@ func syncTargetParent(root *targetRoot, rel string) error {
 	return fssync.File(dir)
 }
 
+// exchange names the promotion's change of one target for fseffect.SettleExchange.
+func (tree *promotionTargets) exchange(path layeredfs.QualifiedPath) string {
+	return tree.id + "\x00" + pathKey(path)
+}
+
 // linkTarget puts a symbolic or hard link at the target.
-func linkTarget(root *targetRoot, ch PlannedChange, noted fseffect.Noted) error {
+func (tree *promotionTargets) linkTarget(root *targetRoot, ch PlannedChange, noted fseffect.Noted) error {
 	if noted.Directory() {
-		if err := root.RemoveNoted(ch.Path.Rel, noted); err != nil {
+		if err := root.RemoveNoted(ch.Path.Rel, noted, tree.exchange(ch.Path)); err != nil {
 			return err
 		}
 		noted = fseffect.Noted{}
@@ -197,5 +203,5 @@ func linkTarget(root *targetRoot, ch PlannedChange, noted fseffect.Noted) error 
 	if err != nil || !noted.Present() {
 		return err
 	}
-	return root.ReplaceNoted(name, ch.Path.Rel, noted)
+	return root.ReplaceNoted(name, ch.Path.Rel, noted, tree.exchange(ch.Path))
 }

@@ -60,6 +60,10 @@ type ReplaceRequest struct {
 	PreserveMode bool
 	// DirMode applies to created parents; zero uses defaultDirMode.
 	DirMode os.FileMode
+	// Exchange identifies this write in the caller's own record of it. While the
+	// replaced file is compared it stands under a name made from it, where
+	// SettleExchange finds it after a stop. Each write needs its own value.
+	Exchange string
 	// ReviewStaged may await user input without holding the destination lock.
 	ReviewStaged func(Target, Result) error
 	// BeforeCommit revalidates the destination under the lock.

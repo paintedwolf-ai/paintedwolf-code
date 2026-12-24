@@ -42,6 +42,8 @@ type sourceMutationAttribution struct {
 }
 
 type sourceMutationContent struct {
+	// Exchange is the write's ReplaceRequest.Exchange.
+	Exchange             string `json:"exchange,omitempty"`
 	Encoding             string `json:"encoding,omitempty"`
 	BaseSHA256           string `json:"base_sha256,omitempty"`
 	AfterSHA             string `json:"after_sha256,omitempty"`

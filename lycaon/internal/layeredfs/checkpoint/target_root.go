@@ -128,19 +128,19 @@ func (r *targetRoot) RenameToFree(oldname, newname string) error {
 }
 
 // ReplaceNoted keeps what another program saved since the entry was noted.
-func (r *targetRoot) ReplaceNoted(staged, name string, noted fseffect.Noted) error {
+func (r *targetRoot) ReplaceNoted(staged, name string, noted fseffect.Noted, exchange string) error {
 	r.ops.add("rename")
-	return fseffect.ReplaceNoted(r.root, staged, name, noted)
+	return fseffect.ReplaceNoted(r.root, staged, name, noted, exchange)
 }
 
 // RemoveNoted removes the noted entry, with its tree if it is a directory.
-func (r *targetRoot) RemoveNoted(name string, noted fseffect.Noted) error {
+func (r *targetRoot) RemoveNoted(name string, noted fseffect.Noted, exchange string) error {
 	r.ops.add("remove")
 	switch {
 	case noted.Directory():
 		return r.root.RemoveAll(name)
 	case noted.Present():
-		return fseffect.RemoveNoted(r.root, name, noted)
+		return fseffect.RemoveNoted(r.root, name, noted, exchange)
 	}
 	return nil
 }

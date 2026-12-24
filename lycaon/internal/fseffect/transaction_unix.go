@@ -107,6 +107,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		parent.close()
 		return nil, Result{}, err
 	}
+	displaced := func() {}
 	closed := false
 	keep := false // The staged name holds nothing, or another program's file.
 	cleanup := func() {
@@ -117,6 +118,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 			_ = unix.Unlinkat(parent.fd, tmpName, 0)
 		}
 		held.retire()
+		displaced()
 		parent.close()
 	}
 	ready := false
@@ -246,6 +248,9 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 				err = errors.Join(ErrPredicateChanged, err)
 			}
 		case req.BeforeCommit != nil && noted.stat.Mode&unix.S_IFMT != unix.S_IFDIR:
+			if tmpName, displaced, err = nameForExchange(parent, tmpName, req.Exchange); err != nil {
+				return result, err
+			}
 			result.Publication, keep, err = replaceNoted(parent, tmpName, noted, inject)
 		default:
 			err = unix.Renameat(parent.fd, tmpName, parent.fd, parent.name)

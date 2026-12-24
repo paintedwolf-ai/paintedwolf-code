@@ -178,7 +178,12 @@ func (m *agentSourceMutation) Finish(ctx context.Context, effectErr error) error
 
 func (s *SourceMutationService) recoverAgentEffect(ctx context.Context, row *sourceMutationRow) error {
 	if row.Status == SourceMutationPrepared {
-		if err := observeAgentEffect(row.Plan.AgentEffect); err != nil {
+		effect := row.Plan.AgentEffect
+		var settleErr error
+		if effect.Exchange != "" {
+			settleErr = fseffect.SettleExchange(effect.Target, effect.Exchange, []string{effect.Record.AfterSHA256}, []string{effect.Record.BeforeSHA256})
+		}
+		if err := errors.Join(settleErr, observeAgentEffect(effect)); err != nil {
 			row.Status, row.Error = SourceMutationDiverged, "interrupted file effect could not be confirmed: "+err.Error()
 			return s.Journal.update(ctx, row)
 		}

@@ -2,7 +2,9 @@ package projectsource
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -91,6 +93,42 @@ func TestSourceMutationRecoveryFinishesAppliedWrite(t *testing.T) {
 	testutil.FailErr(t, "load recovered mutation", err)
 	if !found || loaded.Status != SourceMutationCommitted {
 		t.Fatalf("recovered status = %q found=%v", loaded.Status, found)
+	}
+}
+
+// A stop between the exchange of names and the look at what came out leaves the
+// other program's save under the displaced name. Recovery returns it and does
+// not write again.
+func TestSourceMutationRecoveryReturnsASaveTheStopLeftDisplaced(t *testing.T) {
+	service, p, rootPath, _ := sourceMutationFixture(t)
+	path, exchange, opID := filepath.Join(rootPath, "recover.txt"), uuid.NewString(), uuid.NewString()
+	sum := sha256.Sum256([]byte(exchange))
+	displaced := filepath.Join(rootPath, ".recover.txt."+hex.EncodeToString(sum[:12])+".displaced")
+	testutil.FailErr(t, "write our file", os.WriteFile(path, []byte("after"), 0o600))
+	testutil.FailErr(t, "write the other program's save", os.WriteFile(displaced, []byte("theirs"), 0o600))
+	now := time.Now().UTC()
+	row := &sourceMutationRow{memory: testSourceOperationMemory(t), ID: opID, ProjectID: p.ID, Kind: "write", InputDigest: "digest",
+		Plan: sourceMutationPlan{
+			sourceMutationContent: sourceMutationContent{Exchange: exchange, BaseSHA256: textfile.SHA256([]byte("before")), AfterSHA: textfile.SHA256([]byte("after")),
+				Before: []byte("before"), After: []byte("after")},
+			sourceMutationAttribution: sourceMutationAttribution{ProjectID: p.ID, WorkspaceID: p.WorkspaceID()},
+			Kind:                      "write", RootID: p.Roots[0].ID, RootPath: rootPath, Path: "recover.txt", AbsPath: path, Changed: true, Response: []byte(`{}`),
+		}, Status: SourceMutationPrepared, CreatedAt: now, UpdatedAt: now}
+	testutil.FailErr(t, "insert mutation", service.Journal.insert(t.Context(), row))
+	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	if err := restarted.Recover(t.Context()); err != nil && !errors.Is(err, ErrSourceMutationDiverged) {
+		t.Fatalf("recover mutations: %v", err)
+	}
+	loaded, _, err := restarted.Journal.load(t.Context(), opID)
+	testutil.FailErr(t, "load recovered mutation", err)
+	if loaded.Status != SourceMutationDiverged {
+		t.Fatalf("recovered status = %q", loaded.Status)
+	}
+	if body, err := os.ReadFile(path); err != nil || string(body) != "theirs" {
+		t.Fatalf("file = %q, %v", body, err)
+	}
+	if _, err := os.Lstat(displaced); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("displaced file = %v", err)
 	}
 }
 

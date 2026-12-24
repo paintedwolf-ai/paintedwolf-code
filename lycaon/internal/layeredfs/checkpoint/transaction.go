@@ -166,7 +166,7 @@ func newTransaction(cfg TransactionConfig, journal transactionJournal) *Transact
 	for i, target := range journal.Targets {
 		index[target.Path] = i
 	}
-	targets := &promotionTargets{roots: roots, ops: &SourceOps{}}
+	targets := &promotionTargets{id: journal.ID, roots: roots, ops: &SourceOps{}}
 	targets.holdRoots()
 	return &Transaction{
 		cfg: cfg, dir: cfg.Dir, journal: journal, index: index, targets: targets,
@@ -185,7 +185,37 @@ func RecoverTransaction(ctx context.Context, cfg TransactionConfig) (found bool,
 	if err != nil || !found {
 		return found, err
 	}
-	return true, newTransaction(cfg, journal).rollback(ctx)
+	txn = newTransaction(cfg, journal)
+	if err := txn.settleExchanges(); err != nil {
+		return true, err
+	}
+	return true, txn.rollback(ctx)
+}
+
+// settleExchanges returns what other programs saved at the targets if the crash came before the
+// promotion looked at what it had replaced.
+func (txn *Transaction) settleExchanges() error {
+	var err error
+	for _, target := range txn.journal.Targets {
+		rootDir := txn.targets.roots[target.Path.RootID]
+		if rootDir == "" {
+			continue // validateTargets reports it.
+		}
+		written := []string{target.After.contentDigest()}
+		for _, prior := range target.Prior {
+			written = append(written, prior.contentDigest())
+		}
+		err = errors.Join(err, fseffect.SettleExchange(fseffect.Location{Root: rootDir, Rel: target.Path.Rel}, txn.targets.exchange(target.Path), written, []string{target.Before.contentDigest()}))
+	}
+	return err
+}
+
+// contentDigest is that of the file's bytes or the link's text.
+func (image targetImage) contentDigest() string {
+	if image.Kind == layeredfs.EntrySymlink {
+		return sha256Hex([]byte(image.LinkTarget))
+	}
+	return image.SHA256
 }
 
 // ReadTransactionID names the promotion recorded in dir, for settlement against its commit fact.

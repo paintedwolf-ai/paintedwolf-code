@@ -95,6 +95,8 @@ type Plan struct {
 	Change sourcefeed.Change        `json:"change"`
 	Target fseffect.Location        `json:"target"`
 	From   fseffect.Location        `json:"from,omitempty"`
+	// Exchange is the write's ReplaceRequest.Exchange.
+	Exchange string `json:"exchange,omitempty"`
 	// MetadataOnly effects cannot be inferred from content after interruption.
 	MetadataOnly bool `json:"metadata_only,omitempty"`
 }

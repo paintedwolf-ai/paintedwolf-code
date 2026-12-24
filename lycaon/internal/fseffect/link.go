@@ -115,5 +115,5 @@ func replaceWithLink(parent *os.Root, name string, req LinkRequest) error {
 		return err
 	}
 	staged = false // From here the staged name can hold another program's file.
-	return ReplaceNoted(parent, tmp, name, noted)
+	return ReplaceNoted(parent, tmp, name, noted, "")
 }

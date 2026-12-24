@@ -3,6 +3,8 @@
 package fseffect
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -28,7 +30,7 @@ func saveInPlace(t *testing.T, path, content string) {
 func replaceDocument(t *testing.T, target string, hook func(stage) error) (Result, error) {
 	t.Helper()
 	return replace(ReplaceRequest{
-		Location: PathLocation(target), Source: strings.NewReader("ours"), Mode: 0o644, PreserveMode: true,
+		Exchange: "write 1", Location: PathLocation(target), Source: strings.NewReader("ours"), Mode: 0o644, PreserveMode: true,
 		BeforeCommit: func(current Target, _ Result) error {
 			file, err := current.Open()
 			if errors.Is(err, os.ErrNotExist) {
@@ -123,7 +125,7 @@ func TestReplaceNeverRemovesASaveItCouldNotPutBack(t *testing.T) {
 				}
 				return nil
 			})
-			staged, globErr := filepath.Glob(filepath.Join(filepath.Dir(target), ".document.txt.*.tmp"))
+			staged, globErr := filepath.Glob(filepath.Join(filepath.Dir(target), ".document.txt.*.displaced"))
 			testutil.FailErr(t, "find staged file", globErr)
 			if err == nil || !result.Publication.Committed() || len(staged) != 1 || !strings.Contains(err.Error(), staged[0]) {
 				t.Fatalf("replacement = %v, %v, staged %v", result.Publication, err, staged)
@@ -172,4 +174,59 @@ func TestComparedReplacementLeavesTheSameFile(t *testing.T) {
 	if outcomes[true] != outcomes[false] || outcomes[true].mode&0o7777 != 0o640 {
 		t.Fatalf("compared = %+v, uncompared = %+v", outcomes[true], outcomes[false])
 	}
+}
+
+// Wherever a stop falls, settling the write at the next start leaves the last
+// save of another program at the name, and nothing beside it.
+func TestSettleExchangeAfterAStopAtAnyStep(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		at       stage
+		compared func(*testing.T, string, string)
+		after    func(*testing.T, string, string)
+		want     string
+		aside    bool
+	}{
+		{name: "before the exchange", at: stageValidated, want: "before"},
+		{name: "after the exchange", at: stageExchanged, want: "ours"},
+		{name: "a save came out", at: stageExchanged, compared: saveByRename, want: "compared"},
+		{name: "a save goes back", at: stagePuttingBack, compared: saveByRename, want: "compared"},
+		{name: "finished", at: stageRenamed, want: "ours"},
+		{name: "a newer save stands there", at: stageExchanged, compared: saveByRename, after: saveByRename, want: "after", aside: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := filepath.Join(t.TempDir(), "document.txt")
+			saveInPlace(t, target, "before")
+			stopped := filepath.Join(t.TempDir(), "document.txt")
+			_, _ = replaceDocument(t, target, func(now stage) error {
+				if now == stageValidated && tc.compared != nil {
+					tc.compared(t, target, "compared")
+				}
+				if now == tc.at {
+					testutil.FailErr(t, "copy the folder as a stop leaves it", os.CopyFS(filepath.Dir(stopped), os.DirFS(filepath.Dir(target))))
+				}
+				return nil
+			})
+			if tc.after != nil {
+				tc.after(t, stopped, "after")
+			}
+			err := SettleExchange(PathLocation(stopped), "write 1", []string{contentDigest("ours")}, []string{contentDigest("before")})
+			if errors.Is(err, errHeldAside) != tc.aside || err != nil && !tc.aside {
+				t.Fatalf("settle = %v", err)
+			}
+			if body, err := os.ReadFile(stopped); err != nil || string(body) != tc.want {
+				t.Fatalf("file = %q, %v, want %q", body, err, tc.want)
+			}
+			displaced, err := filepath.Glob(filepath.Join(filepath.Dir(stopped), "*.displaced"))
+			testutil.FailErr(t, "find displaced files", err)
+			if len(displaced) != 0 != tc.aside {
+				t.Fatalf("displaced files = %v", displaced)
+			}
+		})
+	}
+}
+
+func contentDigest(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:])
 }

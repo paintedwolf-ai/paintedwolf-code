@@ -60,6 +60,12 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 	if current.Plan.AgentEffect != nil {
 		return s.recoverAgentEffect(ctx, current)
 	}
+	if current.Status == SourceMutationPrepared {
+		if err := settleInterruptedWrites(&current.Plan); err != nil {
+			current.Status, current.Error = SourceMutationDiverged, err.Error()
+			return s.Journal.update(ctx, current)
+		}
+	}
 	if err := restoreSourcePublicationMode(&current.Plan); err != nil {
 		current.Status, current.Error = SourceMutationFailed, err.Error()
 		return s.Journal.update(ctx, current)

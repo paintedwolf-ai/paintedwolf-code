@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -69,12 +70,12 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 	if before == nil {
 		op = api.SourceChangeOpCreate
 	}
-	mutation := agentMutation{Op: op, AbsPath: target.Abs, After: after, Before: before,
+	mutation := agentMutation{Exchange: uuid.NewString(), Op: op, AbsPath: target.Abs, After: after, Before: before,
 		BeforeSHA256: hashExistingBytes(before), AfterSHA256: textfile.SHA256(after)}
 	var journal sourceeffect.Pending
 	var delivery *secretcap.PreparedDelivery
 	result, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: target.Location, Source: bytes.NewReader(after), Mode: 0o644, PreserveMode: true, CreateOnly: op == api.SourceChangeOpCreate,
+		Location: target.Location, Source: bytes.NewReader(after), Mode: 0o644, PreserveMode: true, CreateOnly: op == api.SourceChangeOpCreate, Exchange: mutation.Exchange,
 		ReviewStaged: func(current fseffect.Target, _ fseffect.Result) error {
 			if err := verifyTextWriteBase(current, target.Abs, baseSHA256); err != nil {
 				return err
@@ -192,7 +193,7 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 		op = api.SourceChangeOpCreate
 	}
 	stage.releaseBefore = before.release
-	stage.mutation = agentMutation{Memory: req.Memory, Op: op, AbsPath: req.Target.Abs,
+	stage.mutation = agentMutation{Exchange: uuid.NewString(), Memory: req.Memory, Op: op, AbsPath: req.Target.Abs,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size}
 	mutation := &stage.mutation
 	stage.captured = revisionCapture{ctx: ctx, memory: req.Memory}
@@ -202,7 +203,7 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 		mode = *req.Mode
 	}
 	replacement, result, err := fseffect.StageReplace(fseffect.ReplaceRequest{
-		Location: req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !req.KnownAbsent, CreateOnly: op == api.SourceChangeOpCreate, CopyBuffer: stage.copyBuffer,
+		Location: req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !req.KnownAbsent, CreateOnly: op == api.SourceChangeOpCreate, Exchange: mutation.Exchange, CopyBuffer: stage.copyBuffer,
 		ReviewStaged: func(target fseffect.Target, staged fseffect.Result) error {
 			if req.BeforeCommit != nil {
 				if err := req.BeforeCommit(target, staged); err != nil {
@@ -645,7 +646,7 @@ func publishAgentStreams(ctx context.Context, tc tools.ToolContext, memory *tool
 			completions, err := publishIndividualStreams(ctx, tc, streams)
 			return completions, nil, err
 		}
-		plans = append(plans, sourceeffect.Plan{Record: record, Change: change, Target: stream.request.Target.Location})
+		plans = append(plans, sourceeffect.Plan{Record: record, Change: change, Target: stream.request.Target.Location, Exchange: stream.mutation.Exchange})
 		mutations = append(mutations, stream.mutation)
 	}
 	completions := make([]sourceeffect.Completion, len(streams))
