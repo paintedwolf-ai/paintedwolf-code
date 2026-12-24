@@ -3,6 +3,8 @@ package sourcesnapshot
 import (
 	"context"
 	"path/filepath"
+
+	"github.com/lycaon/lycaon/internal/repochange"
 )
 
 // RefreshNeeded uses watcher state where coverage is complete.
@@ -13,7 +15,7 @@ func (s *Store) RefreshNeeded(ctx context.Context, id string) (bool, error) {
 		return false, err
 	}
 	for i, root := range snapshot.Roots {
-		if !storeCoverageComplete(s, root.Path) {
+		if !repochange.Coverage(root.Path).Complete {
 			current, err := s.IsCurrent(ctx, id)
 			return !current, err
 		}
@@ -37,7 +39,7 @@ func (s *Store) RefreshPending(ctx context.Context, id string) (bool, error) {
 		return false, err
 	}
 	for i, root := range snapshot.Roots {
-		if !storeCoverageComplete(s, root.Path) {
+		if !repochange.Coverage(root.Path).Complete {
 			return true, nil
 		}
 		scopeID := s.scopeFor(ctx, Request{}, root).Identity()
