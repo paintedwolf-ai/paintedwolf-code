@@ -73,6 +73,9 @@ components:
         staged_count: {type: integer}
         unstaged_count: {type: integer}
         changed_count: {type: integer}
+        discard_loses_text:
+          type: boolean
+          description: True when discarding every change would lose a text that neither Git nor source history can restore.
       required: [available, repo_id, root_ids, revision, refreshing, ahead, behind, dirty, staged_count, unstaged_count, changed_count]
 
     GitChangesPage:

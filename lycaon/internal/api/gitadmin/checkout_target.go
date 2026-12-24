@@ -76,18 +76,23 @@ func (s *Handler) changeContext(
 	return buildLockedMutationContext(s, ctx, target, expectedHead, expectedRevision)
 }
 
-// personHistoryContext records Git changes in p's folders under the person who
-// asked, and under their chat when they worked from one.
-func (s *Handler) personHistoryContext(ctx context.Context, p *project.Project, sessionID string) context.Context {
+// historyRoots are p's folders as source history addresses them.
+func historyRoots(p *project.Project) []sourceledger.RootSpec {
 	roots := make([]sourceledger.RootSpec, 0, len(p.Roots))
 	for _, root := range p.SourceRoots() {
 		roots = append(roots, sourceledger.RootSpec{ID: root.ID, BranchID: p.BranchForRoot(root.ID), Path: root.Path})
 	}
+	return roots
+}
+
+// personHistoryContext records Git changes in p's folders under the person who
+// asked, and under their chat when they worked from one.
+func (s *Handler) personHistoryContext(ctx context.Context, p *project.Project, sessionID string) context.Context {
 	chat, turn, err := requestscope.ChatAffiliation(ctx, s.SessionStore, p.ID, sessionID)
 	if err != nil {
 		s.responses.Logger.WarnContext(ctx, "git change has no chat affiliation", "session_id", sessionID, "err", err)
 	}
-	return s.SourceLedger.Git.GitMutationContext(ctx, p.ID, roots, sourceledger.Contributor{
+	return s.SourceLedger.Git.GitMutationContext(ctx, p.ID, historyRoots(p), sourceledger.Contributor{
 		Origin: wire.SourceChangeOriginUser, SessionID: chat, Turn: turn,
 	})
 }

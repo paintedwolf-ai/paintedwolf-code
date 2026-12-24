@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/worktrees"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
@@ -63,6 +64,28 @@ func waitCheckoutStatus(t *testing.T, srv *hostapi.Server, projectID, repoID, wo
 	}
 	t.Fatalf("status never converged for repo=%s worktree=%s", repoID, worktreeID)
 	return wire.GitStatusSummary{}, wire.GitChangesPage{}
+}
+
+// A discard loses text exactly when a changed file is one history does not keep.
+func TestGitStatusTellsWhetherADiscardLosesText(t *testing.T) {
+	for name, tc := range map[string]struct {
+		size int
+		lost bool
+	}{
+		"kept in history":       {size: 10},
+		"too large for history": {size: sourceblob.MaxRevisionContentBytes + 1, lost: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, projectID := contractfixture.NewGitTestServer(t)
+			p, err := srv.Sources.Workspace.ProjectRegistry.Get(t.Context(), projectID)
+			testutil.FailErr(t, "get project", err)
+			testutil.FailErr(t, "write untracked file", os.WriteFile(filepath.Join(p.Roots[0].Path, "added.bin"), make([]byte, tc.size), 0o600))
+			summary, _ := waitCheckoutStatus(t, srv, projectID, contractfixture.ActiveRepoID(t, srv, projectID), "")
+			if summary.DiscardLosesText != tc.lost {
+				t.Fatalf("discard loses text = %v, want %v", summary.DiscardLosesText, tc.lost)
+			}
+		})
+	}
 }
 
 func TestGitWorktreeTargetsStatusDiffCommitDiscardCursorAndRemoval(t *testing.T) {

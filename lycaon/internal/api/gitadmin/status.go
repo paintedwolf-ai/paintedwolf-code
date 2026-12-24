@@ -3,9 +3,13 @@ package gitadmin
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net/http"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/git"
@@ -23,7 +27,7 @@ func (s *Handler) HandleGitStatus(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	summary, status := s.gitStatusSummary(r.Context(), target.Repo, target.Checkout.ID)
+	summary, status := s.gitStatusSummary(r.Context(), target)
 	httpio.WriteJSON(w, status, summary)
 }
 
@@ -74,7 +78,8 @@ func (s *Handler) HandleGitChanges(w http.ResponseWriter, r *http.Request) {
 
 // gitStatusSummary maps the newest cached status generation. A repository with no
 // snapshot answers 202; an aged one answers its values with refreshing set.
-func (s *Handler) gitStatusSummary(ctx context.Context, repo git.RepoRef, checkoutID string) (wire.GitStatusSummary, int) {
+func (s *Handler) gitStatusSummary(ctx context.Context, target CheckoutTarget) (wire.GitStatusSummary, int) {
+	repo, checkoutID := target.Repo, target.Checkout.ID
 	rootIDs := append([]string(nil), repo.RootIDs...)
 	if rootIDs == nil {
 		rootIDs = []string{}
@@ -121,7 +126,31 @@ func (s *Handler) gitStatusSummary(ctx context.Context, repo git.RepoRef, checko
 		StagedCount:   status.StagedCount,
 		UnstagedCount: status.UnstagedCount,
 		ChangedCount:  status.ChangedCount(),
+
+		DiscardLosesText: s.discardLosesText(ctx, target, status),
 	}, http.StatusOK
+}
+
+// discardLosesText reports whether discarding every change would lose the only
+// copy of a text. The review of an agent's change asks history the same.
+func (s *Handler) discardLosesText(ctx context.Context, target CheckoutTarget, status *git.GitStatus) bool {
+	// History has no path for an unnamed file, so it kept none that is still here.
+	if slices.ContainsFunc(status.Unnamed, func(code string) bool { return code[1] != 'D' }) {
+		return true
+	}
+	project, dir := target.ProjectedProject, target.Repo.Toplevel
+	roots := historyRoots(project)
+	return slices.ContainsFunc(status.Files, func(file git.GitStatusEntry) bool {
+		info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(file.Path)))
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return false
+		}
+		if err != nil {
+			return true
+		}
+		// A discard leaves a nested repository alone.
+		return !info.IsDir() && !s.SourceLedger.Git.KeepsText(ctx, project.ID, roots, dir, file.Path, info.Size())
+	})
 }
 
 func (s *Handler) gitChangesPage(

@@ -477,6 +477,22 @@ describe("GitStrip", () => {
     expect(onDiscard).toHaveBeenCalledOnce();
   });
 
+  it("tells a discard that loses text from one that history can restore", () => {
+    const [losesText, setLosesText] = createSignal(false);
+    render(() => <GitStrip {...base} status={loaded({ ...dirty, discard_loses_text: losesText() })} />);
+    click(screen.getByTestId("git-discard"));
+    const told = () => [screen.getByTestId("git-discard").getAttribute("data-tip"), screen.getByTestId("git-discard-modal").textContent];
+    const restorable = told();
+    setLosesText(true);
+    flush();
+    const lost = told();
+    expect(lost[0]).not.toBe(restorable[0]);
+    expect(lost[1]).not.toBe(restorable[1]);
+    setLosesText(false);
+    flush();
+    expect(told()).toEqual(restorable);
+  });
+
   it("cancels discard from the modal without calling onDiscard", () => {
     const onDiscard = vi.fn();
     render(() => (

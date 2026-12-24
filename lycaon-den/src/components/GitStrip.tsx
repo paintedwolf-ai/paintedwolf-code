@@ -736,7 +736,7 @@ export function GitStrip(props: Props) {
                 class="git-strip__discard"
                 data-testid="git-discard"
                 disabled={!canMutateCheckout()}
-                data-tip="Discard all changes (cannot be undone)"
+                data-tip={status()?.discard_loses_text ? "Discard all changes (cannot be undone)" : "Discard all changes"}
                 onClick={() => {
                   discardTargetKey = currentDiscardTargetKey();
                   setConfirmDiscard(true);
@@ -787,8 +787,8 @@ export function GitStrip(props: Props) {
                   <h2 id="git-discard-title">Discard all changes?</h2>
                 </header>
                 <p class="den-dialog__hint">
-                  This permanently discards every staged, unstaged, and
-                  untracked change in the working tree. It cannot be undone.
+                  This {status()?.discard_loses_text ? "permanently " : ""}discards every staged, unstaged, and
+                  untracked change in the working tree.{status()?.discard_loses_text ? " It cannot be undone." : ""}
                   <Show when={inspectedTarget()}>
                     {(target) => (
                       <span data-testid="git-discard-target">
