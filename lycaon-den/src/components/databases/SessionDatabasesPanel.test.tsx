@@ -80,6 +80,25 @@ it.each([["Authorize one retry", "authorize"], ["Decline", "decline"]])("binds %
   expect(review).toHaveBeenCalledWith(sessionId, { root_id: row.root_id, proposal_id: sql.proposal_id, digest: sql.digest, action });
 });
 
+it("shows the rows of a Python change before it is approved", async () => {
+  const staged: DatabasePlan = {
+    ...plan, operation: "SQL", state: "approval", files: 0, generation: row.generation,
+    impacts: [{ table: "work", effect: "update", existing_rows: 6, resulting_rows: 2 }],
+    review: {
+      root_id: "c".repeat(64), base_generation: row.generation, destructive: true, digest: plan.digest, screened_count: 1, file_effects: [],
+      sample: [{ table: "work", columns: ["id", "note"], rows: [[1, "kept"], [2, null]], total_rows: 2, sampled_rows: 2, truncated: false }],
+    },
+  };
+  const client = stubClient({ listSessionDatabases: async () => ({ entries: [{ ...row, plans: [staged] }] }), reviewSessionDatabase: vi.fn() });
+  render(() => <SessionDatabasesPanel client={client} projectId={projectId} sessionId={sessionId} revision="1" review />);
+  await click("Database reviews");
+  const table = await screen.findByRole("table", { name: /work/ });
+  expect([...table.querySelectorAll("tbody tr")].map((r) => [...r.children].map((c) => c.textContent))).toEqual([["1", "kept"], ["2", "NULL"]]);
+  expect(document.body.textContent).toContain("Rows after the change 2");
+  expect(document.body.textContent).not.toContain("Bound parameters");
+  await screen.findByRole("button", { name: "Authorize one retry" });
+});
+
 it("announces changes from the active database owner and prioritizes lost access", async () => {
   const announce = vi.fn();
   onTestFinished(installLiveRegionBridge(document.body, announce));
