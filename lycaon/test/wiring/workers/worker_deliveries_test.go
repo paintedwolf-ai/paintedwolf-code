@@ -35,8 +35,11 @@ func (f *workerFlow) settledReport(name string) api.WorkerResult {
 
 func (f *workerFlow) toolResults(name string) []*api.ToolResult {
 	f.t.Helper()
-	task, err := f.h.Workers.Queue.Get(f.ctx, f.worker(name).Rounds[0].JobID)
+	task, found, err := f.h.Workers.Tasks.ReadTask(f.ctx, f.worker(name).Rounds[0].JobID)
 	testutil.FailErr(f.t, "load job of "+name, err)
+	if !found {
+		f.t.Fatalf("%s has no job", name)
+	}
 	messages, err := f.h.Store.Transcript.GetMessages(f.ctx, task.ChildSessionID)
 	testutil.FailErr(f.t, "load transcript of "+name, err)
 	var out []*api.ToolResult
