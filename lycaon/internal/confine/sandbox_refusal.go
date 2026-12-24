@@ -25,6 +25,9 @@ type SandboxRefusal struct {
 	Layer FloorLayer `json:"-"`
 	// ControlPlaneSubject identifies an exact protected file that may be reviewed.
 	ControlPlaneSubject ControlPlaneSubject `json:"-"`
+	// NewFile marks a file closed to reading that was created after the action
+	// started. It does not say who created it.
+	NewFile bool `json:"-"`
 	// CreatesDirectory records observed directory creation intent.
 	CreatesDirectory bool `json:"-"`
 	// OwnSocketReferenceAvailable reports that a refused raw-path connect targeted

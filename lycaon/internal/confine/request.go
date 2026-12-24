@@ -126,6 +126,8 @@ type Request struct {
 	ReadRoots        []string
 	// ReadDenyPaths are host-resolved per-action exclusions.
 	ReadDenyPaths []string
+	// ReadDenyNames are files this action may not read wherever they lie below its folders.
+	ReadDenyNames ReadDenyNames
 	// View is a host fact about the live views, not reviewed authority, so a view starting between
 	// review and launch does not change what was reviewed.
 	View         ViewBoundary `json:"-"`
@@ -174,6 +176,7 @@ type preparedRequest struct {
 	GrantedReadFiles      []string
 	ReadRoots             []string
 	ReadDenyPaths         []string
+	ReadDenyNames         ReadDenyNames
 	View                  ViewBoundary
 	SocketGrants          []SocketGrant
 	HostServicePaths      []string
@@ -293,6 +296,7 @@ func prepareRequest(req Request) (preparedRequest, error) {
 		GrantedReadFiles:      grantedReadFiles,
 		ReadRoots:             readRoots,
 		ReadDenyPaths:         readDenyPaths,
+		ReadDenyNames:         req.ReadDenyNames.normalized(),
 		View:                  req.View.normalized(),
 		SocketGrants:          applied,
 		HostServicePaths:      servicePaths,

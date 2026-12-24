@@ -119,8 +119,12 @@ type fsMatch struct {
 	literal string
 	subpath string
 	regex   string
-	except  []string
-	layer   FloorLayer
+	// files narrows regex to regular files, so a folder of the same name stays usable.
+	files bool
+	// public are folder/name pairs that regex does not cover.
+	public []string
+	except []string
+	layer  FloorLayer
 }
 
 // fsRule is one SBPL filesystem block; later blocks override earlier ones.
@@ -283,7 +287,14 @@ func (m fsMatch) render(b *strings.Builder, indent string) {
 		b.WriteString(indent + "(literal " + sbplString(m.literal) + ")\n")
 	case m.regex != "" && m.subpath != "":
 		b.WriteString(indent + "(require-all\n" + indent + "  (subpath " + sbplString(m.subpath) + ")\n")
-		b.WriteString(indent + "  (regex " + sbplString(m.regex) + ")\n" + indent + ")\n")
+		b.WriteString(indent + "  (regex " + sbplString(m.regex) + ")\n")
+		if m.files {
+			b.WriteString(indent + "  (vnode-type REGULAR-FILE)\n")
+		}
+		for _, pair := range m.public {
+			b.WriteString(indent + "  (require-not (regex " + sbplString("/"+regexp.QuoteMeta(pair)+"$") + "))\n")
+		}
+		b.WriteString(indent + ")\n")
 	case m.regex != "":
 		b.WriteString(indent + "(regex " + sbplString(m.regex) + ")\n")
 	case len(m.except) == 0:
@@ -353,7 +364,8 @@ func (r FilesystemRules) matches(m fsMatch, path string) bool {
 	case m.literal != "":
 		return PathEqual(path, m.literal)
 	case m.regex != "":
-		return (m.subpath == "" || PathAtOrUnder(path, m.subpath)) && r.patterns[m.regex].MatchString(path)
+		return (m.subpath == "" || PathAtOrUnder(path, m.subpath)) && r.patterns[m.regex].MatchString(path) &&
+			(!m.files || !existsAsOther(path)) && !EndsInPublicFile(path, m.public)
 	default:
 		if !PathAtOrUnder(path, m.subpath) {
 			return false

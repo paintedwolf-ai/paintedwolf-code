@@ -106,6 +106,8 @@ type ActionConfineInputs struct {
 	OverlayReadPaths []string
 	// ReadDenyPaths are host-selected read exclusions.
 	ReadDenyPaths []string
+	// ReadDenyNames are files refused by name below their folders.
+	ReadDenyNames confine.ReadDenyNames
 	// View is what the action's mounted worker view keeps out of its reach.
 	View confine.ViewBoundary
 	// ReadRoots are host-selected allow-backs below denied ancestors.
@@ -142,6 +144,7 @@ func ActionConfineRequest(in ActionConfineInputs) confine.Request {
 		ControlPlanePermits:  append([]*confine.ControlPlanePermit(nil), in.ControlPlanePermits...),
 		ProtectedReadGrants:  reads,
 		ReadDenyPaths:        append([]string(nil), in.ReadDenyPaths...),
+		ReadDenyNames:        in.ReadDenyNames,
 		View:                 in.View,
 		ReadRoots:            append([]string(nil), in.ReadRoots...),
 		SocksProxyEnv:        in.SocksProxyEnv,

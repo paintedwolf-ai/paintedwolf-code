@@ -164,6 +164,8 @@ type Confinement struct {
 	ReadRoots []string
 	// ReadDenyPaths are per-action read exclusions.
 	ReadDenyPaths []string
+	// ReadDenyNames are files refused by name anywhere below their folders.
+	ReadDenyNames ReadDenyNames
 	// View is what this command's mounted worker view keeps out of its reach.
 	View ViewBoundary
 	// EgressOff records the observed deny cause.
@@ -278,6 +280,7 @@ func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 		Workspaces:                  WorkspaceRoots{SessionScratch: prepared.SessionScratchRoot, SessionOutput: req.SessionOutputRoot, Action: req.ActionWorkspace},
 		ReadRoots:                   prepared.ReadRoots,
 		ReadDenyPaths:               prepared.ReadDenyPaths,
+		ReadDenyNames:               prepared.ReadDenyNames,
 		View:                        prepared.View,
 		SocketGrants:                prepared.SocketGrants,
 		HostServicePaths:            prepared.HostServicePaths,
@@ -555,6 +558,9 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	rules.add(fsRule{op: opWrite, allow: true, matches: subpathMatches(workspaceAllowBacks(c), "")})
 	// The view floor precedes the protected floors, so reopening a worker's own roots never lifts them.
 	addViewStorageFloor(&rules, c.View)
+	if err := addReadDenyNames(&rules, c); err != nil {
+		return rules, err
+	}
 	rules.add(denySpecRule(specs, FloorProtected))
 	rules.add(protectedGrantRule(c.ProtectedWriteGrants))
 	rules.add(denySpecRule(specs, FloorAgentPolicy))

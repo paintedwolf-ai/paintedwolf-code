@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -44,6 +45,9 @@ type Location struct {
 	Mode  Mode     `yaml:"mode"`
 	Paths []string `yaml:"paths"`
 	Names []string `yaml:"names"`
+	// PublicFiles are "folder/name" pairs that Names covers but whose content is
+	// public, so reading one is ordinary.
+	PublicFiles []string `yaml:"public_files"`
 	// Protected entries ask even inside attached roots.
 	Protected bool `yaml:"protected"`
 	// ExistingFallback applies to existing paths after specific path and name rules.
@@ -206,6 +210,12 @@ func (l Layer) read() ([]Location, error) {
 			if loc.ExistingFallback && (loc.Protected || len(loc.Names) != 0 || loc.Mode != ModeRead) {
 				return nil, fmt.Errorf("sensitivepath: %s: %s: existing_fallback applies only to ordinary read paths", name, loc.ID)
 			}
+			for _, public := range loc.PublicFiles {
+				folder, file, ok := strings.Cut(public, "/")
+				if loc.Mode != ModeRead || !ok || folder == "" || file == "" || strings.ContainsAny(public, "*?[]\\") || strings.Contains(file, "/") {
+					return nil, fmt.Errorf("sensitivepath: %s: %s: public file %q must be folder/name in a read location", name, loc.ID, public)
+				}
+			}
 			out = append(out, loc)
 		}
 	}
@@ -279,7 +289,8 @@ func (c *Catalog) MatchCovering(root string, mode Mode) (Match, bool) {
 	return Match{}, false
 }
 
-// Match reports the most specific path or name entry covering path.
+// Match reports the most specific path or name entry covering path. A path
+// entry comes first, but never hides that the file's name is protected.
 func (c *Catalog) Match(path string, mode Mode) (Match, bool) {
 	if c == nil {
 		return Match{}, false
@@ -288,29 +299,30 @@ func (c *Catalog) Match(path string, mode Mode) (Match, bool) {
 	if clean == "" {
 		return Match{}, false
 	}
-	var fallback Match
+	var location Match
 	for _, entry := range c.prefixes {
 		if !entry.loc.Mode.covers(mode) || !confine.PathAtOrUnder(clean, entry.prefix) {
 			continue
 		}
-		if !entry.loc.ExistingFallback {
+		if entry.loc.Protected {
 			return entry.match(), true
 		}
-		if !pathAbsent(clean) {
-			fallback = entry.match()
+		if !entry.loc.ExistingFallback || !pathAbsent(clean) {
+			location = entry.match()
 		}
 		break
 	}
+	specific := location.ID != "" && !location.fallback
 	base := filepath.Base(clean)
 	for _, entry := range c.names {
-		if !entry.loc.Mode.covers(mode) {
+		if !entry.loc.Mode.covers(mode) || (specific && !entry.loc.Protected) {
 			continue
 		}
-		if confine.GlobMatchesName(clean, entry.glob, base) {
+		if confine.GlobMatchesName(clean, entry.glob, base) && !confine.EndsInPublicFile(clean, entry.loc.PublicFiles) {
 			return Match{ID: entry.loc.ID, Title: entry.loc.Title, Pattern: entry.glob, Protected: entry.loc.Protected}, true
 		}
 	}
-	return fallback, fallback.ID != ""
+	return location, location.ID != ""
 }
 
 func (e prefixEntry) match() Match {
@@ -379,6 +391,37 @@ func (c *Catalog) ProtectedPathRoots(mode Mode) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// ProtectedNames returns the basename globs of protected entries. They need no
+// path, so a boundary can refuse them below a whole folder.
+func (c *Catalog) ProtectedNames(mode Mode) []string {
+	if c == nil {
+		return nil
+	}
+	var out []string
+	for _, entry := range c.names {
+		if entry.loc.Protected && entry.loc.Mode.covers(mode) {
+			out = append(out, entry.glob)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// PublicFiles returns the folder/name pairs exempt from ProtectedNames.
+func (c *Catalog) PublicFiles() []string {
+	if c == nil {
+		return nil
+	}
+	var out []string
+	for _, entry := range c.names {
+		if entry.loc.Protected {
+			out = append(out, entry.loc.PublicFiles...)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func expand(raw, home string) string {

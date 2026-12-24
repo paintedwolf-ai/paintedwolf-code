@@ -27,6 +27,8 @@ func refusalsDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) []string { return strList(gc.Refusals.OptionalReadPaths) }),
 		bindScalar(KeyRefusedReadGrants, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) []string { return strList(gc.Refusals.RefusedReadGrants) }),
+		bindScalar(KeyRefusedNewFiles, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Refusals.RefusedNewFiles) }),
 		bindScalar(KeyRefusedMultipleReadGrants, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return len(gc.Refusals.RefusedReadGrants) > 1 }),
 		bindScalar(KeyRefusedCredentialStorePaths, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,

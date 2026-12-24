@@ -3,6 +3,7 @@
 package protectedpath
 
 import (
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -174,6 +175,28 @@ func partsEqual(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// GlobRegex matches an absolute path whose last component matches a basename
+// glob of literals, * and ?, folding case. Kernel rules pair it with a subpath.
+func GlobRegex(glob string) (string, error) {
+	if glob == "" || strings.ContainsAny(glob, "/[]\\") {
+		return "", fmt.Errorf("name pattern %q: only literals, * and ? are supported", glob)
+	}
+	var b strings.Builder
+	b.WriteString("/")
+	for _, r := range glob {
+		switch r {
+		case '*':
+			b.WriteString("[^/]*")
+		case '?':
+			b.WriteString("[^/]")
+		default:
+			b.WriteString(foldedLiteral(string(r)))
+		}
+	}
+	b.WriteString("$")
+	return b.String(), nil
 }
 
 func foldedLiteral(name string) string {

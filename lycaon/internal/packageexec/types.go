@@ -37,12 +37,17 @@ type Package struct {
 
 // Execution is the host-derived identity and reduced boundary for one action.
 type Execution struct {
-	Manager           string    `json:"manager"`
-	Operation         Operation `json:"operation"`
-	Packages          []Package `json:"packages"`
-	AllowedHosts      []string  `json:"allowed_hosts,omitempty"`
-	SensitiveReads    []string  `json:"-"`
-	ApprovedReadPaths []string  `json:"approved_read_paths,omitempty"`
+	Manager      string    `json:"manager"`
+	Operation    Operation `json:"operation"`
+	Packages     []Package `json:"packages"`
+	AllowedHosts []string  `json:"allowed_hosts,omitempty"`
+	// SensitiveReads are protected locations; SensitiveNames are protected
+	// basename globs, refused below every folder of the project.
+	SensitiveReads []string `json:"-"`
+	SensitiveNames []string `json:"-"`
+	// PublicFiles are folder/name pairs exempt from SensitiveNames.
+	PublicFiles       []string `json:"-"`
+	ApprovedReadPaths []string `json:"approved_read_paths,omitempty"`
 }
 
 // ExactIdentity returns the package identity included in approval/grant keys.

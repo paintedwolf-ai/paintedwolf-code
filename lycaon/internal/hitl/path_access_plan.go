@@ -164,8 +164,8 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 		})
 	}
 
-	title := pathAccessTitle(wireSubjects)
 	primaryGate, cited, reasons := pathAccessGateFacts(cfg.decision, wireSubjects)
+	title := pathAccessTitle(wireSubjects, reasons)
 	tool := cfg.tool
 	if tool == "" {
 		tool = firstNonEmpty(action.Presentation.PresentationTool, action.Invocation.Tool)
@@ -223,7 +223,10 @@ func cloneApprovalPathSubjects(in []ApprovalPathSubject) []ApprovalPathSubject {
 	return out
 }
 
-func pathAccessTitle(subjects []ApprovalPathSubject) string {
+func pathAccessTitle(subjects []ApprovalPathSubject, reasons []api.ApprovalGate) string {
+	// A protected file asks inside the project too, and only then alone.
+	insideProject := slices.Contains(reasons, api.GateSensitiveLocation) &&
+		!slices.Contains(reasons, api.GateOutsideRootsRead) && !slices.Contains(reasons, api.GateOutsideRootsWrite)
 	hasRead, hasWrite, hasExact := false, false, false
 	allFolders := len(subjects) > 0
 	for _, s := range subjects {
@@ -244,14 +247,20 @@ func pathAccessTitle(subjects []ApprovalPathSubject) string {
 		return "Write in a folder of key or credential files"
 	case hasWrite && !hasRead && hasExact:
 		return "Write a key or credential file"
+	case hasWrite && !hasRead && insideProject:
+		return "Write a protected file"
 	case hasWrite && !hasRead:
 		return "Write outside the project"
 	case hasRead && !hasWrite && hasExact && allFolders:
 		return "Read a folder of key or credential files"
 	case hasRead && !hasWrite && hasExact:
 		return "Read a key or credential file"
+	case hasRead && !hasWrite && insideProject:
+		return "Read a protected file"
 	case hasRead && !hasWrite:
 		return "Read outside the project"
+	case insideProject:
+		return "Access protected files"
 	default:
 		return "Access files outside the project"
 	}

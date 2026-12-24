@@ -102,7 +102,7 @@ func ComposeCapabilityApprovals(action ProposedAction, reviews []*PreparedApprov
 	}
 	if allPathAccess {
 		subject.Kind = ApprovalSubjectPathAccess
-		subject.Title = pathAccessTitle(pathSubjects)
+		subject.Title = pathAccessTitle(pathSubjects, reasons)
 		presentation.Action = subject.Title
 	}
 	plan, err := NewApprovalPlanWithPathSubjects(action, ApprovalStagePreSpawn, subject, presentation, reasons, options, pathSubjects, FaceContext{})

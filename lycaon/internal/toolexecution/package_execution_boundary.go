@@ -62,9 +62,9 @@ func (e *Boundary) preflightPackageExecution(
 			}
 			stages = append(stages, exec.Stage{Name: stage.Argv[0], Args: stage.Argv[1:], Canonical: stage.CommandLine})
 		}
-		packageExecution, err = e.packageExecution.PreflightStages(ctx, stages, tc.ActiveRootPath())
+		packageExecution, err = e.packageExecution.PreflightStages(ctx, stages)
 	} else {
-		packageExecution, err = e.packageExecution.Preflight(ctx, args, tc.ActiveRootPath())
+		packageExecution, err = e.packageExecution.Preflight(ctx, args)
 	}
 	if err != nil {
 		return fmt.Errorf("package execution preflight: %w", err)

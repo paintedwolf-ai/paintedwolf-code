@@ -4,8 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -123,12 +125,26 @@ func TestBasenameGlobsMatchAnywhere(t *testing.T) {
 	}
 }
 
-// Path matches outrank name matches.
-func TestPathMatchOutranksNameMatch(t *testing.T) {
+// A protected file stays protected wherever it lies: a project in Documents
+// holds the same credentials as one elsewhere.
+func TestNoLocationHidesAProtectedName(t *testing.T) {
 	cat, h := bundled(t), home(t)
-	m, ok := cat.Match(filepath.Join(h, "Documents", ".env"), sensitivepath.ModeRead)
-	if !ok || m.ID != "user-documents" {
-		t.Fatalf("= %+v/%v, want user-documents", m, ok)
+	for _, mode := range []sensitivepath.Mode{sensitivepath.ModeRead, sensitivepath.ModeWrite} {
+		names := cat.ProtectedNames(mode)
+		if len(names) == 0 {
+			t.Fatalf("no protected names for %s", mode)
+		}
+		for _, loc := range cat.Locations() {
+			for _, folder := range loc.Paths {
+				folder = strings.Replace(folder, "~", h, 1)
+				for _, name := range names {
+					path := filepath.Join(folder, "project", strings.ReplaceAll(name, "*", "sample"))
+					if m, ok := cat.Match(path, mode); !ok || !m.Protected {
+						t.Errorf("%s %s = %+v/%v, want a protected match", mode, path, m, ok)
+					}
+				}
+			}
+		}
 	}
 }
 
@@ -304,5 +320,32 @@ func TestMatchCoveringSeesEntriesUnderAProposedRoot(t *testing.T) {
 	// Descendants are handled by Match.
 	if _, ok := cat.MatchCovering(filepath.Join(h, ".cargo", "credentials.toml"), sensitivepath.ModeWrite); ok {
 		t.Error("MatchCovering must not re-report what Match already covers")
+	}
+}
+
+// A public file asks for nothing where its publisher keeps it, and only there.
+// Writing it stays a protected write.
+func TestPublicFilesAreReadableOnlyInTheirFolder(t *testing.T) {
+	catalog := bundled(t)
+	project := t.TempDir()
+	if len(catalog.PublicFiles()) == 0 {
+		t.Fatal("the catalog names no public file")
+	}
+	for _, public := range catalog.PublicFiles() {
+		folder, file := filepath.Split(public)
+		for path, open := range map[string]bool{
+			filepath.Join(project, "venv", public):          true,
+			filepath.Join(project, file):                    false,
+			filepath.Join(project, "not"+folder, file):      false,
+			filepath.Join(project, folder, "inner", file):   false,
+			filepath.Join(project, folder, "private-"+file): false,
+		} {
+			if match, _ := catalog.Match(path, sensitivepath.ModeRead); match.Protected == open {
+				t.Errorf("%s: protected = %v", path, match.Protected)
+			}
+		}
+		if !protectedpath.IsCredentialFile(filepath.ToSlash(filepath.Join("venv", public))) {
+			t.Errorf("writing %s is no protected write", public)
+		}
 	}
 }

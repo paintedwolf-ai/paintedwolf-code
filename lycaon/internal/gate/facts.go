@@ -178,6 +178,9 @@ type FileTarget struct {
 	Mode FileMode
 	// OutsideRoots is true when the path falls outside every attached root.
 	OutsideRoots bool
+	// Refused is true when a finished action already tried this path and the
+	// boundary stopped it. Card disclosure only; the verdict ignores it.
+	Refused bool
 	// WithinConfinement is OS scratch/cache or write-root authority the posture
 	// accepts standing; Strict withholds it from writes.
 	WithinConfinement bool
