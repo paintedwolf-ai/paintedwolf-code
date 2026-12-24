@@ -1,1 +1,1 @@
-{% if database.Index %}`sqlite3 {{ database.Operand }} '.tables'`{% else %}`{{ database.Operand }}`{% endif %}{% if database.Writable %} (session saves){% else %} (read only){% endif %}
+{% if database.Index %}`sqlite3 {{ database.Operand }} '.tables'`{% else %}`{{ database.Operand }}`{% endif %}

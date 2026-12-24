@@ -63,9 +63,9 @@ type DatabaseClaim struct {
 // for this reader. Its fields are flat because templates see an embedded struct
 // as a nested value.
 type RecordsClaim struct {
-	Operand         string
-	Index, Writable bool
-	Subjects        []string
+	Operand  string
+	Index    bool
+	Subjects []string
 }
 
 // PythonDatabase carries independent string literals for an environment key and a path component.

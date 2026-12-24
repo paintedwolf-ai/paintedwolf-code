@@ -1,0 +1,94 @@
+package readerseam
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/pkg/api"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
+	"github.com/lycaon/lycaon/test/wiring"
+)
+
+// A chat that goes on after a rule changed is told of the same records as a
+// chat that starts under that rule.
+func TestReusedSessionPromptFollowsRecordRules(t *testing.T) {
+	mock := &requests{}
+	h := wiring.BuildForTest(t, wiring.WithLLMClient(mock))
+	h.Start(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	contractcheck.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(dir, "README.md"), []byte("fixture\n"), 0o600))
+	gittest.InitCommit(t, dir, "fixture")
+	contractcheck.FailErr(t, "create overlay", os.MkdirAll(filepath.Join(dir, ".paintedwolf"), 0o700))
+
+	deny := func(kinds ...recordrelations.Kind) {
+		rules := "rules: []\n"
+		if len(kinds) > 0 {
+			rules = "rules:\n"
+		}
+		for _, kind := range kinds {
+			rules += "  - category: records\n    pattern: " + string(kind) + "\n    effect: deny\n"
+		}
+		contractcheck.FailErr(t, "write repository rules", os.WriteFile(filepath.Join(dir, ".paintedwolf", "approvals.yaml"), []byte(rules), 0o600))
+	}
+	start := func() string {
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{ProviderID: "mock", Model: "mock"}, dir)
+		contractcheck.FailErr(t, "create session", err)
+		return sess.ID
+	}
+	standing := func(sessionID string) string {
+		t.Helper()
+		_, err := h.Sessions.Manager.Submissions.Prompt(ctx, sessionID, "Inspect current state")
+		contractcheck.FailErr(t, "prompt", err)
+		mock.mu.Lock()
+		defer mock.mu.Unlock()
+		last := mock.coordinator[len(mock.coordinator)-1]
+		if last.Debug.SessionID != sessionID || last.Messages[0].Role != api.RoleSystem {
+			t.Fatalf("last request belongs to %s and starts with a %s message", last.Debug.SessionID, last.Messages[0].Role)
+		}
+		return last.Messages[0].Content
+	}
+
+	deny()
+	reused := start()
+	open := standing(reused)
+	if !strings.Contains(open, "records.db") {
+		t.Fatal("a coordinator who may read every record is not shown their database")
+	}
+	states := [][]recordrelations.Kind{recordrelations.Kinds()}
+	for _, kind := range []recordrelations.Kind{recordrelations.SessionKind, recordrelations.CoordinationKind, recordrelations.ReviewKind, recordrelations.SandboxKind} {
+		states = append(states, []recordrelations.Kind{kind})
+	}
+	for _, denied := range states {
+		deny(denied...)
+		after := standing(reused)
+		if after == open {
+			t.Errorf("with %v denied, the chat keeps the prompt it had before", denied)
+		}
+		if fresh := standing(start()); after != fresh {
+			t.Errorf("with %v denied, a reused chat and a new one are told different things:\n%s", denied, firstDifference(after, fresh))
+		}
+		if len(denied) == len(recordrelations.Kinds()) && strings.Contains(after, "records.db") {
+			t.Error("a coordinator who may read no record is still shown their database")
+		}
+		deny()
+		if standing(reused) != open {
+			t.Errorf("after %v is allowed again, the prompt does not return to what it was", denied)
+		}
+	}
+}
+
+func firstDifference(a, b string) string {
+	left, right := strings.Split(a, "\n"), strings.Split(b, "\n")
+	for i := range min(len(left), len(right)) {
+		if left[i] != right[i] {
+			return "reused: " + left[i] + "\nnew: " + right[i]
+		}
+	}
+	return "one is longer"
+}
