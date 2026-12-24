@@ -447,6 +447,55 @@ class PruneExecution(unittest.TestCase):
         self.assertTrue((mounted_run / ".lease").exists())
         self.assertFalse(stale.exists())
 
+    def test_a_mount_that_appears_after_the_look_at_its_name_is_not_emptied(self):
+        run, other = self.run_dir("go-test.lease.late"), self.run_dir("go-test.lease.other")
+        late = run / "tmp" / "runtime" / "dead"
+        held, mount_of, fstat = os.lstat(late), run_lease.mount_of, os.fstat
+
+        def another_disk(descriptor):
+            status = fstat(descriptor)
+            if not os.path.samestat(status, held):
+                return status
+            fields = list(status)
+            fields[stat.ST_DEV] = status.st_dev + 1
+            return os.stat_result(fields)
+
+        def another_mount(descriptor):
+            device, mount = mount_of(descriptor)
+            return device, mount + ("another" if os.path.samestat(fstat(descriptor), held) else "")
+
+        for name, change in {
+            "another disk": mock.patch.object(self.helper.os, "fstat", another_disk),
+            "the same disk": mock.patch.object(self.helper, "mount_of", another_mount),
+        }.items():
+            with self.subTest(name), mock.patch.object(self.helper, "mount_points", return_value=[]), change:
+                report = self.prune()
+                self.assertIn(str(late), report)
+                self.assertTrue((late / "served").exists())
+                self.assertFalse(other.exists())
+
+    def test_a_folder_moved_away_while_it_is_emptied_leaves_its_new_neighbours(self):
+        run = self.run_dir("go-test.lease.moved")
+        moved = run / "tmp" / "runtime" / "dead"
+        held, scandir, visits = os.lstat(moved), os.scandir, itertools.count(1)
+        with tempfile.TemporaryDirectory(prefix="test-run-lease-", dir=self.root.parent) as outside:
+            neighbour = Path(outside) / moved.name
+            neighbour.mkdir()
+
+            def fake(folder):
+                # Looked at first, emptied second.
+                if os.path.samestat(os.fstat(folder), held) and next(visits) == 2:
+                    moved.rename(Path(outside) / "elsewhere")
+                return scandir(folder)
+
+            with mock.patch.object(self.helper, "mount_points", return_value=[]), mock.patch.object(
+                self.helper.os, "scandir", fake
+            ):
+                report = self.prune()
+            self.assertIn("folder moved", report)
+            self.assertTrue(neighbour.exists())
+        self.assertTrue((run / ".lease").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

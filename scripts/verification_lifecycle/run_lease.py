@@ -225,33 +225,49 @@ def each_folder(top: Path, visit, leave) -> None:
                 raise OSError(errno.ESTALE, "folder moved while its test run was removed", name)
             leave(held, name)
     except OSError as failure:
-        inner = failure.filename if isinstance(failure.filename, str) else ""
-        failure.filename = os.path.join(top, *(name for _, name, _ in above), inner)
+        inner = [failure.filename] if isinstance(failure.filename, str) else []
+        failure.filename = os.path.join(top, *(name for _, name, _ in above), *inner)
         raise
     finally:
         os.close(held)
 
 
-def folders_in(held: int, device: int) -> list[str]:
+def mount_of(held: int) -> tuple[int, str]:
+    """The disk and the mount an open folder stands on. A bind mount shares its disk's number."""
+    device = os.fstat(held).st_dev
+    if sys.platform != "linux":
+        return device, ""
+    with open(f"/proc/self/fdinfo/{held}", encoding="ascii") as facts:
+        return device, next(line for line in facts if line.startswith("mnt_id:"))
+
+
+def folders_in(held: int, mount: tuple[int, str]) -> list[str]:
+    # The name was looked at before it was opened, and a mount may have come in between.
+    if mount_of(held) != mount:
+        raise OSError(errno.EBUSY, "mounted filesystem in test run")
     with os.scandir(held) as entries:
         names = [entry.name for entry in entries if entry.is_dir(follow_symlinks=False)]
     for name in names:
         # A mount that would not detach may have a dead server, or a live one whose
         # exported tree removal would delete through.
-        if os.lstat(name, dir_fd=held).st_dev != device:
+        if os.lstat(name, dir_fd=held).st_dev != mount[0]:
             raise OSError(errno.EBUSY, "mounted filesystem in test run", name)
     return names
 
 
 def remove_tree(candidate: Path) -> None:
     detach_mounts_within(candidate)
-    device = os.stat(candidate.parent).st_dev
-    if os.lstat(candidate).st_dev != device:
+    parent = os.open(candidate.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        mount = mount_of(parent)
+    finally:
+        os.close(parent)
+    if os.lstat(candidate).st_dev != mount[0]:
         raise OSError(errno.EBUSY, "mounted filesystem on test run", str(candidate))
     os.chmod(candidate, os.stat(candidate).st_mode | stat.S_IRWXU)
 
     def open_up(held: int) -> list[str]:
-        names = folders_in(held, device)
+        names = folders_in(held, mount)
         # Test fixtures can leave read-only directories behind.
         for name in names:
             os.chmod(name, os.lstat(name, dir_fd=held).st_mode | stat.S_IRWXU, dir_fd=held)
@@ -260,7 +276,7 @@ def remove_tree(candidate: Path) -> None:
     top = os.lstat(candidate)
 
     def empty(held: int) -> list[str]:
-        names = folders_in(held, device)
+        names = folders_in(held, mount)
         for name in set(os.listdir(held)).difference(names):
             # The lease goes last: a partial removal is retried under its lease.
             if name != ".lease" or not os.path.samestat(os.fstat(held), top):
