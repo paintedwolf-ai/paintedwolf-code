@@ -94,7 +94,7 @@ func TestGuardEntryTakesExactlyOneStateReading(t *testing.T) {
 			Rows: []progress.Row{{ID: "p1", State: progress.ProgressStatePending, Label: "open"}},
 		}.WithDocumentVersion(1)}
 		state.progress = prog
-		svc := New(store, policy, nil, nil, state, nil, stubWorkspace{path: "/tmp/ws"}, nil, nil, closeouts.New(store), nil, nil)
+		svc := New(store, nil, policy, nil, nil, state, nil, stubWorkspace{path: "/tmp/ws"}, nil, nil, closeouts.New(store), nil, nil)
 		svc.SetProgress(prog)
 		if rng.IntN(2) == 0 {
 			svc.SetPlanCloseout(stubPlanCloseout{verdict: workerplan.CloseoutVerdict{OK: true}})

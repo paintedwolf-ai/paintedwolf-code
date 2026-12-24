@@ -71,7 +71,7 @@ func TestWorkerTerminalTurnRecordsOnlyAcceptedStructuredCompletion(t *testing.T)
 			testutil.FailErr(t, "read terminal transcript", err)
 			delivery, recorded, err := deliverytest.FromCalls(func() []api.Message { return messages }).Get(t.Context(), "job")
 			testutil.FailErr(t, "read the delivery", err)
-			if recorded != (status != "prose") || (recorded && delivery.Report.Report.LegStatus != status) {
+			if recorded != (status != "prose") || (recorded && string(delivery.Report.Report.LegStatus) != status) {
 				t.Fatalf("status=%s recorded=%v report=%+v", status, recorded, delivery.Report)
 			}
 		})

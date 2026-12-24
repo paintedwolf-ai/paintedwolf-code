@@ -127,7 +127,7 @@ func TestBeforeToolObservesWaitVisibility(t *testing.T) {
 	policy.SetSources(nil, nil, nil, stubFeedback{}, nil)
 	policy.SetPipeline(pipeline)
 
-	svc := New(nil, policy, nil, nil, stubState{}, nil, nil, nil, nil, nil, nil, nil)
+	svc := New(nil, nil, policy, nil, nil, stubState{}, nil, nil, nil, nil, nil, nil, nil)
 	svc.SetSurface(stubSurface{})
 
 	sess := &api.Session{ID: "coord-1", Posture: api.SessionPostureBuild}
@@ -187,7 +187,7 @@ func TestBeforeFinishSkipsHostNoToolTurnWhenInvokeDisallowed(t *testing.T) {
 
 	sess := &api.Session{ID: "coord-1", Posture: api.SessionPostureBuild}
 	state := stubState{state: surface.ImplementSessionState{WorkersInFlight: 1}}
-	svc := New(stubSessions{sess: sess}, policy, nil, nil, state, nil, nil, nil, nil, closeouts.New(stubSessions{sess: sess}), nil, nil)
+	svc := New(stubSessions{sess: sess}, nil, policy, nil, nil, state, nil, nil, nil, nil, closeouts.New(stubSessions{sess: sess}), nil, nil)
 
 	reject, blocked := svc.BeforeFinish(
 		t.Context(), sess, nil, "Final summary.", guidance.CloseoutDraft{}, surface.SurfaceImplementDispatch, false, nil, false,
@@ -225,7 +225,7 @@ func TestBeforeFinishPrioritizesOpenProgressAndStopsOnExhaustion(t *testing.T) {
 		},
 		progress: progressStore,
 	}
-	svc := New(store, policy, nil, nil, state, nil, nil, nil, nil, closeoutSvc, nil, nil)
+	svc := New(store, nil, policy, nil, nil, state, nil, nil, nil, nil, closeoutSvc, nil, nil)
 	svc.SetProgress(progressStore)
 
 	history := []api.Message{
@@ -313,7 +313,7 @@ func TestPlanCloseoutBlocksUnmetCriteriaAndAssertCompletion(t *testing.T) {
 	sess := &api.Session{ID: "coord-plan", ProjectID: "proj-1", Posture: api.SessionPostureBuild}
 	store := stubSessions{sess: sess}
 	state := stubState{state: surface.ImplementSessionState{}}
-	svc := New(store, policy, nil, nil, state, nil, stubWorkspace{path: "/tmp/ws"}, nil, nil, closeouts.New(store), nil, nil)
+	svc := New(store, nil, policy, nil, nil, state, nil, stubWorkspace{path: "/tmp/ws"}, nil, nil, closeouts.New(store), nil, nil)
 
 	svc.SetPlanCloseout(stubPlanCloseout{verdict: workerplan.CloseoutVerdict{OK: true}})
 	if reject, blocked := svc.PlanCloseout(t.Context(), sess, true, true); blocked || reject != nil {

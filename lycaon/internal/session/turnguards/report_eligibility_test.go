@@ -74,7 +74,7 @@ func newEligibilityTestService(t *testing.T, state State, snap progress.Snapshot
 		ps.progress = prog
 		state = ps
 	}
-	svc := New(store, policy, nil, nil, state, nil, nil, nil, nil, closeoutSvc, nil, nil)
+	svc := New(store, nil, policy, nil, nil, state, nil, nil, nil, nil, closeoutSvc, nil, nil)
 	svc.SetProgress(prog)
 	return svc, sess, closeoutSvc
 }
