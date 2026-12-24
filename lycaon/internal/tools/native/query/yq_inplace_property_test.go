@@ -236,7 +236,6 @@ func documentPaths(t *testing.T, format, text string, plain bool) (scalars, memb
 			if path != "" && !named {
 				members = append(members, "("+within+path+")")
 			}
-			named = v.Meta.Anchor != ""
 			for _, m := range v.Members {
 				if m.Key == "<<" || plain && m.Value.Meta.Anchor != "" {
 					continue
