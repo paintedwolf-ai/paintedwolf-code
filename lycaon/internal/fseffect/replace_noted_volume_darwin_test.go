@@ -24,7 +24,7 @@ func TestComparedReplacementOnVolumesWithoutAnExchange(t *testing.T) {
 			write := func(content string, compare func(Target, Result) error) error {
 				_, err := Replace(ReplaceRequest{
 					Location: PathLocation(target), Source: strings.NewReader(content), Mode: 0o600,
-					Exchange: content, BeforeCommit: compare,
+					BeforeCommit: compare,
 				})
 				return err
 			}

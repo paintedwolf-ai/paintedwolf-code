@@ -3,11 +3,15 @@
 package fseffect
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
 )
 
@@ -45,16 +49,23 @@ func (n entryNote) unchanged(now entryNote) bool {
 // out is compared, so a save by another program in between is found and put
 // back, with ErrPredicateChanged. keep reports that the staged name holds
 // nothing, or an entry which must not be removed.
-func replaceNoted(parent *openedParent, staged string, noted entryNote, inject func(stage) error) (state PublicationState, keep bool, err error) {
+func replaceNoted(parent *openedParent, staged string, noted entryNote, held stagingHold, inject func(stage) error) (state PublicationState, keep bool, err error) {
 	ours, err := noteEntry(parent.fd, staged)
 	if err != nil {
+		return PublicationNotCommitted, false, err
+	}
+	identity, err := fspath.EntryIdentityAt(parent.fd, staged)
+	if err != nil {
+		return PublicationNotCommitted, false, err
+	}
+	if err := held.exchanging(writtenFile{Identity: identity, Digest: ours.digest}); err != nil {
 		return PublicationNotCommitted, false, err
 	}
 	switch err := renameExchange(parent.fd, staged, parent.fd, parent.name); {
 	case exclusiveRenameUnavailable(err):
 		// Without an exchange, a save after this look is replaced unseen.
 		current, err := noteEntry(parent.fd, parent.name)
-		if err != nil {
+		if err = errors.Join(err, held.notExchanged()); err != nil {
 			return PublicationNotCommitted, false, err
 		}
 		if !noted.unchanged(current) {
@@ -69,17 +80,17 @@ func replaceNoted(parent *openedParent, staged string, noted entryNote, inject f
 	case err != nil:
 		return PublicationNotCommitted, false, err
 	}
-	held := entryNote{}
+	came := entryNote{}
 	if err = injectAt(inject, stageExchanged); err == nil {
-		held, err = noteEntry(parent.fd, staged)
+		came, err = noteEntry(parent.fd, staged)
 	}
 	if err != nil {
 		return PublicationReplaced, true, heldAside(parent, staged, err)
 	}
-	if held.unchanged(noted) {
+	if came.unchanged(noted) {
 		return PublicationReplaced, false, unix.Unlinkat(parent.fd, staged, 0)
 	}
-	return putBack(parent, staged, ours, held, inject)
+	return putBack(parent, staged, ours, came, inject)
 }
 
 // putBack returns held, another program's save under the staged name, to its
@@ -148,9 +159,9 @@ func Note(root *os.Root, rel string) (Noted, error) {
 // ReplaceNoted publishes a staged file or link at a name in the same folder if
 // what was noted still stands there. Otherwise the name keeps what another
 // program saved and the error is ErrPredicateChanged; the staged entry is gone
-// unless the error names it. exchange is as in ReplaceRequest. The caller
-// synchronizes the folder.
-func ReplaceNoted(root *os.Root, staged, rel string, noted Noted, exchange string) error {
+// unless the error names it. The caller covers the staged entry and synchronizes
+// the folder.
+func ReplaceNoted(root *os.Root, staged, rel string, noted Noted, cover Staged) error {
 	if !noted.Present() {
 		return RenameToFree(root, staged, rel)
 	}
@@ -159,12 +170,8 @@ func ReplaceNoted(root *os.Root, staged, rel string, noted Noted, exchange strin
 		return err
 	}
 	defer func() { _ = parent.held.Close() }()
-	name, displaced, err := nameForExchange(&parent.openedParent, filepath.Base(staged), exchange)
-	if err != nil {
-		return err
-	}
-	defer displaced()
-	_, keep, err := replaceNoted(&parent.openedParent, name, noted.entry, nil)
+	name := filepath.Base(staged)
+	_, keep, err := replaceNoted(&parent.openedParent, name, noted.entry, cover.hold, nil)
 	if err != nil && !keep {
 		_ = unix.Unlinkat(parent.fd, name, 0)
 	}
@@ -172,16 +179,22 @@ func ReplaceNoted(root *os.Root, staged, rel string, noted Noted, exchange strin
 }
 
 // RemoveNoted removes a file or link if it is still what was noted. It is set
-// aside first and put back if it is something else. exchange is as in
-// ReplaceRequest.
-func RemoveNoted(root *os.Root, rel string, noted Noted, exchange string) error {
+// aside first and put back if it is something else.
+func RemoveNoted(root *os.Root, rel string, noted Noted) error {
 	parent, err := parentIn(root, rel)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = parent.held.Close() }()
-	aside := displacedName(parent.name, exchange)
-	hold, err := holdBeside(&parent.openedParent, aside)
+	aside, err := unusedRemoveName(&parent.openedParent)
+	if err != nil {
+		return err
+	}
+	directory, err := parentDirectoryIdentity(&parent.openedParent)
+	if err != nil {
+		return err
+	}
+	hold, err := holdStaging(parent.folder(), directory, aside, parent.name, true)
 	if err != nil {
 		return err
 	}
@@ -219,4 +232,32 @@ func parentIn(root *os.Root, rel string) (rootParent, error) {
 		return rootParent{}, err
 	}
 	return rootParent{openedParent: openedParent{fd: int(folder.Fd()), name: filepath.Base(rel), rootPath: root.Name(), rel: filepath.Dir(rel)}, held: folder}, nil
+}
+
+// entryDigest is of a file's content or a link's text. An entry without one, or
+// a file that may not be read, is compared by the rest of its note.
+func entryDigest(folder int, name string, noted entryNote) (string, error) {
+	switch noted.stat.Mode & unix.S_IFMT {
+	case unix.S_IFREG:
+	case unix.S_IFLNK:
+		text, err := readLinkAt(folder, name)
+		sum := sha256.Sum256([]byte(text))
+		return hex.EncodeToString(sum[:]), err
+	default:
+		return "no digest", nil
+	}
+	fd, err := unix.Openat(folder, name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if errors.Is(err, unix.EACCES) {
+		return "no digest", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	file := os.NewFile(uintptr(fd), name)
+	defer func() { _ = file.Close() }()
+	hasher := sha256.New()
+	if _, err := io.Copy(hasher, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hasher.Sum(nil)), nil
 }

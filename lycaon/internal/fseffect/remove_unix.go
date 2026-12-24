@@ -104,7 +104,10 @@ func removeConditionally(parent *openedParent, verify func(*openedParent) error)
 	if err != nil {
 		return fmt.Errorf("identify removal parent: %w", err)
 	}
-	held := holdStaging(directory, quarantine)
+	held, err := holdStaging(parent.folder(), directory, quarantine, parent.name, true)
+	if err != nil {
+		return err
+	}
 	if err := unix.Renameat(parentFD, parent.name, parentFD, quarantine); err != nil {
 		held.abandon()
 		return fmt.Errorf("stage removal: %w", err)

@@ -87,7 +87,7 @@ func assertNoStagedSiblings(t *testing.T, dir string) {
 	entries, err := os.ReadDir(dir)
 	testutil.FailErr(t, "read staging directory", err)
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".") && (strings.HasSuffix(entry.Name(), ".tmp") || strings.HasSuffix(entry.Name(), ".displaced")) {
+		if strings.HasPrefix(entry.Name(), ".") && strings.HasSuffix(entry.Name(), ".tmp") {
 			t.Fatalf("staged replacement leaked: %s", entry.Name())
 		}
 	}

@@ -11,7 +11,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fssync"
-	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 // applyPlannedChange publishes one change to a target that is still what was noted. What another
@@ -36,14 +35,14 @@ func (tree *promotionTargets) applyPlannedChangeInRoot(root *targetRoot, ch Plan
 	case ActionNoop:
 		return nil
 	case ActionDelete:
-		if err := root.RemoveNoted(ch.Path.Rel, noted, tree.exchange(ch.Path)); err != nil && !errors.Is(err, syscall.ENOTDIR) {
+		if err := root.RemoveNoted(ch.Path.Rel, noted); err != nil && !errors.Is(err, syscall.ENOTDIR) {
 			return err
 		}
 		return syncTargetParent(root, ch.Path.Rel)
 	case ActionWriteRegular, ActionMkdir, ActionSymlink, ActionHardLink:
 		// These actions retain the current namespace until publication below.
 	case ActionReplaceWithDirectory, ActionReplaceDirWithRegular:
-		if err := root.RemoveNoted(ch.Path.Rel, noted, tree.exchange(ch.Path)); err != nil {
+		if err := root.RemoveNoted(ch.Path.Rel, noted); err != nil {
 			return err
 		}
 		noted = fseffect.Noted{}
@@ -92,11 +91,11 @@ func (tree *promotionTargets) writeTargetRegular(root *targetRoot, ch PlannedCha
 	if err := tree.ensureTargetParents(root, ch.Path); err != nil {
 		return err
 	}
-	temp, release, err := stagedBeside(root, ch.Path.Rel)
+	temp, staged, err := stagedBeside(root, ch.Path.Rel)
 	if err != nil {
 		return err
 	}
-	defer release()
+	defer staged.Retire()
 	mode := pickMode(ch.Mode, 0644).Perm()
 	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
@@ -143,7 +142,7 @@ func (tree *promotionTargets) writeTargetRegular(root *targetRoot, ch PlannedCha
 	if !os.SameFile(identity, current) {
 		return ErrStalePreviewTargetChanged
 	}
-	if err := root.ReplaceNoted(temp, ch.Path.Rel, noted, tree.exchange(ch.Path)); err != nil {
+	if err := root.ReplaceNoted(temp, ch.Path.Rel, noted, staged); err != nil {
 		return err
 	}
 	published = true
@@ -171,39 +170,34 @@ func syncTargetParent(root *targetRoot, rel string) error {
 	return fssync.File(dir)
 }
 
-// stagedBeside reserves a name next to rel. The returned function ends its hold
-// once the entry is gone.
-func stagedBeside(root *targetRoot, rel string) (string, func(), error) {
+// stagedBeside covers a new name next to rel. The caller retires it once the entry is gone.
+func stagedBeside(root *targetRoot, rel string) (string, fseffect.Staged, error) {
 	var random [16]byte
 	if _, err := rand.Read(random[:]); err != nil {
-		return "", nil, err
+		return "", fseffect.Staged{}, err
 	}
 	name := ".checkpoint-" + hex.EncodeToString(random[:])
 	parent := filepath.Dir(rel)
-	return filepath.Join(parent, name), fseffect.HoldStagingBeside(filepath.Join(root.Name(), parent), name), nil
-}
-
-// exchange names the promotion's change of one target for fseffect.SettleExchange.
-func (tree *promotionTargets) exchange(path layeredfs.QualifiedPath) string {
-	return tree.id + "\x00" + pathKey(path)
+	staged, err := fseffect.HoldStaged(filepath.Join(root.Name(), parent), name, filepath.Base(rel))
+	return filepath.Join(parent, name), staged, err
 }
 
 // linkTarget puts a symbolic or hard link at the target.
 func (tree *promotionTargets) linkTarget(root *targetRoot, ch PlannedChange, noted fseffect.Noted) error {
 	if noted.Directory() {
-		if err := root.RemoveNoted(ch.Path.Rel, noted, tree.exchange(ch.Path)); err != nil {
+		if err := root.RemoveNoted(ch.Path.Rel, noted); err != nil {
 			return err
 		}
 		noted = fseffect.Noted{}
 	}
 	name := ch.Path.Rel
+	var staged fseffect.Staged
 	var err error
 	if noted.Present() {
-		var release func()
-		if name, release, err = stagedBeside(root, name); err != nil {
+		if name, staged, err = stagedBeside(root, name); err != nil {
 			return err
 		}
-		defer release()
+		defer staged.Retire()
 	}
 	if ch.Action == ActionSymlink {
 		err = root.Symlink(ch.LinkTarget, name)
@@ -213,5 +207,5 @@ func (tree *promotionTargets) linkTarget(root *targetRoot, ch PlannedChange, not
 	if err != nil || !noted.Present() {
 		return err
 	}
-	return root.ReplaceNoted(name, ch.Path.Rel, noted, tree.exchange(ch.Path))
+	return root.ReplaceNoted(name, ch.Path.Rel, noted, staged)
 }

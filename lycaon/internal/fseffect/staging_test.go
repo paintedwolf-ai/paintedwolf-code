@@ -85,7 +85,8 @@ func TestRetiredStagingExpiresAfterRetention(t *testing.T) {
 	root := t.TempDir()
 	identity, err := fspath.EntryIdentity(root + string(os.PathSeparator) + ".")
 	testutil.FailErr(t, "identify directory", err)
-	expired := holdStaging(identity, ".expired.tmp")
+	expired, err := holdStaging(root, identity, ".expired.tmp", "expired", false)
+	testutil.FailErr(t, "hold staged entry", err)
 	expired.retire()
 	staging.Lock()
 	expired.entry.retired = time.Now().Add(-2 * stagingRetention)
@@ -93,7 +94,8 @@ func TestRetiredStagingExpiresAfterRetention(t *testing.T) {
 	if IsStaging(root, ".expired.tmp") {
 		t.Fatal("staging entry outlived its retention window")
 	}
-	abandoned := holdStaging(identity, ".abandoned.tmp")
+	abandoned, err := holdStaging(root, identity, ".abandoned.tmp", "abandoned", false)
+	testutil.FailErr(t, "hold staged entry", err)
 	abandoned.abandon()
 	if IsStaging(root, ".abandoned.tmp") {
 		t.Fatal("an abandoned name the door never created stayed registered")

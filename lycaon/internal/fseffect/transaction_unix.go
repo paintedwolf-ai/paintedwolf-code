@@ -107,7 +107,6 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		parent.close()
 		return nil, Result{}, err
 	}
-	displaced := func() {}
 	closed := false
 	keep := false // The staged name holds nothing, or another program's file.
 	cleanup := func() {
@@ -118,7 +117,6 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 			_ = unix.Unlinkat(parent.fd, tmpName, 0)
 		}
 		held.retire()
-		displaced()
 		parent.close()
 	}
 	ready := false
@@ -248,10 +246,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 				err = errors.Join(ErrPredicateChanged, err)
 			}
 		case req.BeforeCommit != nil && noted.stat.Mode&unix.S_IFMT != unix.S_IFDIR:
-			if tmpName, displaced, err = nameForExchange(parent, tmpName, req.Exchange); err != nil {
-				return result, err
-			}
-			result.Publication, keep, err = replaceNoted(parent, tmpName, noted, inject)
+			result.Publication, keep, err = replaceNoted(parent, tmpName, noted, held, inject)
 		default:
 			err = unix.Renameat(parent.fd, tmpName, parent.fd, parent.name)
 		}
@@ -366,7 +361,10 @@ func createTempAt(parent *openedParent, mode os.FileMode) (string, int, stagingH
 			return "", -1, stagingHold{}, fmt.Errorf("randomize replacement: %w", err)
 		}
 		name := "." + parent.name + "." + hex.EncodeToString(nonce[:]) + ".tmp"
-		held := holdStaging(directory, name)
+		held, err := holdStaging(parent.folder(), directory, name, parent.name, false)
+		if err != nil {
+			return "", -1, stagingHold{}, err
+		}
 		fd, err := unix.Openat(parent.fd, name,
 			unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, uint32(mode.Perm()))
 		if err != nil {

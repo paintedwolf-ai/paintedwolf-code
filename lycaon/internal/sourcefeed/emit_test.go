@@ -422,7 +422,7 @@ func TestWatcherReportsTheSaveThatRefusedAWrite(t *testing.T) {
 	t.Cleanup(func() { StopProjectWatch(t.Context(), projectID) })
 
 	_, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.PathLocation(target), Source: strings.NewReader("ours"), Mode: 0o644, Exchange: "refused",
+		Location: fseffect.PathLocation(target), Source: strings.NewReader("ours"), Mode: 0o644,
 		BeforeCommit: func(fseffect.Target, fseffect.Result) error {
 			return os.WriteFile(target, []byte("theirs"), 0o644)
 		},

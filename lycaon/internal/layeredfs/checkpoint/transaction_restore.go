@@ -238,15 +238,15 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 
 // restoreLink puts a further name of source at the target, over the noted entry.
 func (txn *Transaction) restoreLink(root *targetRoot, source fseffect.Location, path layeredfs.QualifiedPath, noted fseffect.Noted) error {
-	staged, release, err := stagedBeside(root, path.Rel)
+	name, staged, err := stagedBeside(root, path.Rel)
 	if err != nil {
 		return err
 	}
-	defer release()
-	if err := fseffect.HardLink(fseffect.HardLinkRequest{Source: source, Location: fseffect.Location{Root: txn.targets.roots[path.RootID], Rel: staged}}); err != nil {
+	defer staged.Retire()
+	if err := fseffect.HardLink(fseffect.HardLinkRequest{Source: source, Location: fseffect.Location{Root: txn.targets.roots[path.RootID], Rel: name}}); err != nil {
 		return err
 	}
-	if err := root.ReplaceNoted(staged, path.Rel, noted, txn.targets.exchange(path)); err != nil {
+	if err := root.ReplaceNoted(name, path.Rel, noted, staged); err != nil {
 		return err
 	}
 	return syncTargetParent(root, path.Rel)
@@ -351,7 +351,7 @@ func (txn *Transaction) removeTargetEntry(path layeredfs.QualifiedPath, noted fs
 		if noted.Directory() {
 			err = root.Remove(path.Rel) // It fails on a folder that has gained an entry.
 		} else {
-			err = root.RemoveNoted(path.Rel, noted, txn.targets.exchange(path))
+			err = root.RemoveNoted(path.Rel, noted)
 		}
 		if errors.Is(err, os.ErrNotExist) {
 			return nil

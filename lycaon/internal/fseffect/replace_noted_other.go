@@ -28,15 +28,12 @@ func Note(root *os.Root, rel string) (Noted, error) {
 
 // ReplaceNoted publishes a staged entry. This platform has no exchange of names
 // to find a save in between with.
-func ReplaceNoted(root *os.Root, staged, rel string, noted Noted, _ string) error {
+func ReplaceNoted(root *os.Root, staged, rel string, noted Noted, _ Staged) error {
 	if !noted.present {
 		return RenameToFree(root, staged, rel)
 	}
 	return root.Rename(staged, rel)
 }
 
-// SettleExchange has nothing to do where names are not exchanged.
-func SettleExchange(Location, string, []string, []string) error { return nil }
-
 // RemoveNoted removes an entry.
-func RemoveNoted(root *os.Root, rel string, _ Noted, _ string) error { return root.Remove(rel) }
+func RemoveNoted(root *os.Root, rel string, _ Noted) error { return root.Remove(rel) }

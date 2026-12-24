@@ -116,8 +116,11 @@ func stageWindowsHardLink(srcHandle windows.Handle, dstParent *windowsParent) (s
 			return "", stagingHold{}, err
 		}
 		name := "." + dstParent.name + "." + hex.EncodeToString(nonce[:]) + ".tmp"
-		held := holdStaging(directory, name)
-		err := linkWindowsHandle(srcHandle, dstParent.handle, name)
+		held, err := holdStaging(dstParent.path, directory, name, dstParent.name, false)
+		if err != nil {
+			return "", stagingHold{}, err
+		}
+		err = linkWindowsHandle(srcHandle, dstParent.handle, name)
 		if err != nil {
 			held.abandon()
 			if errors.Is(err, windows.ERROR_FILE_EXISTS) || errors.Is(err, windows.ERROR_ALREADY_EXISTS) {

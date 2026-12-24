@@ -196,8 +196,11 @@ func stageHardLinkAt(srcParent *openedParent, srcStat *unix.Stat_t, dstParent *o
 			return "", stagingHold{}, fmt.Errorf("randomize hard link: %w", err)
 		}
 		name := "." + dstParent.name + "." + hex.EncodeToString(nonce[:]) + ".tmp"
-		held := holdStaging(directory, name)
-		err := unix.Linkat(srcParent.fd, srcParent.name, dstParent.fd, name, 0)
+		held, err := holdStaging(dstParent.folder(), directory, name, dstParent.name, false)
+		if err != nil {
+			return "", stagingHold{}, err
+		}
+		err = unix.Linkat(srcParent.fd, srcParent.name, dstParent.fd, name, 0)
 		if err != nil {
 			held.abandon()
 			if errors.Is(err, unix.EEXIST) {

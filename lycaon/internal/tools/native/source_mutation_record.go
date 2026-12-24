@@ -47,7 +47,7 @@ func prepareAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation 
 		return nil, nil
 	}
 	journal, err := tctx.Source.SourceMutations.PrepareEffect(ctx, sourceeffect.Plan{
-		Record: in, Change: change, Target: target, From: from, MetadataOnly: metadata, Exchange: mutation.Exchange,
+		Record: in, Change: change, Target: target, From: from, MetadataOnly: metadata,
 	})
 	if err == nil && tctx.Effects.Out != nil {
 		tctx.Effects.Out.OwnerRef = journal.ID()
@@ -97,7 +97,6 @@ func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation a
 }
 
 type agentMutation struct {
-	Exchange        string
 	Memory          *toolcontract.ProgramMemory
 	MetadataChange  string
 	Op              api.SourceChangeOp

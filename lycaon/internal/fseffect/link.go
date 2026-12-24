@@ -69,7 +69,7 @@ func platformLink(req LinkRequest) error {
 		return err
 	}
 	if req.Replace {
-		err = replaceWithLink(parent, name, req)
+		err = replaceWithLink(parent, filepath.Join(loc.Root, parentRel), name, req)
 	} else {
 		err = createLink(parent, name, req)
 	}
@@ -89,12 +89,17 @@ func createLink(parent *os.Root, name string, req LinkRequest) error {
 	return parent.Symlink(req.Target, name)
 }
 
-func replaceWithLink(parent *os.Root, name string, req LinkRequest) error {
+func replaceWithLink(parent *os.Root, folder, name string, req LinkRequest) error {
 	var random [12]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return err
 	}
 	tmp := ".paintedwolf-link-" + hex.EncodeToString(random[:])
+	cover, err := HoldStaged(folder, tmp, name)
+	if err != nil {
+		return err
+	}
+	defer cover.Retire()
 	if err := parent.Symlink(req.Target, tmp); err != nil {
 		return err
 	}
@@ -115,5 +120,5 @@ func replaceWithLink(parent *os.Root, name string, req LinkRequest) error {
 		return err
 	}
 	staged = false // From here the staged name can hold another program's file.
-	return ReplaceNoted(parent, tmp, name, noted, "")
+	return ReplaceNoted(parent, tmp, name, noted, cover)
 }

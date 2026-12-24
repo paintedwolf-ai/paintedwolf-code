@@ -360,7 +360,10 @@ func createWindowsTemp(parent *windowsParent) (string, *os.File, stagingHold, er
 			return "", nil, stagingHold{}, err
 		}
 		name := "." + parent.name + "." + hex.EncodeToString(nonce[:]) + ".tmp"
-		held := holdStaging(directory, name)
+		held, err := holdStaging(parent.path, directory, name, parent.name, false)
+		if err != nil {
+			return "", nil, stagingHold{}, err
+		}
 		handle, err := ntOpenRelative(parent.handle, name,
 			windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE|windows.DELETE,
 			windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH)
