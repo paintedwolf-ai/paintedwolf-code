@@ -3,7 +3,6 @@ package hitl
 
 import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"slices"
 	"strings"
 	"time"
 
@@ -68,152 +67,18 @@ type ActionInvocation struct {
 	ActionID            string
 }
 
-// CurrentActionReview records the exact policy reasons and subjects reviewed
-// and approved by a human checkpoint for the current invocation.
-type CurrentActionReview struct {
-	SessionID      string
-	ToolCallID     string
-	InvocationID   string
-	ActionID       string
-	ActionKey      string
-	Cited          []gate.Fact
-	ReasonSegments []string
-	Detections     []DetectionMatch
-	MatchedRules   []ApprovalRuleMatch
-	AgentPolicy    []AgentPolicyTarget
-	// Files are the files the card named and what it said happens to them.
-	Files []NativePathTarget
-}
-
-// ReviewedFiles returns the files an action names, each once and at its physical
-// path. ResolvedFiles lists those paths in the same order, policy writes last.
-func ReviewedFiles(action ProposedAction) []NativePathTarget {
-	var files []NativePathTarget
-	resolved := action.Invocation.ResolvedFiles
-	for i, target := range action.FileTargets() {
-		if i < len(resolved) && resolved[i] != "" {
-			target.Path = resolved[i]
-		} else if canonical := pathgrant.Canonical(target.Path); canonical != "" {
-			target.Path = canonical
-		}
-		if !slices.Contains(files, target) {
-			files = append(files, target)
-		}
-	}
-	return files
-}
-
-// ActionKeyForCurrentReview returns the action identity for current-call review
-// matching; ExecutionBoundaryDigest is verified separately against confine.Request.
-func ActionKeyForCurrentReview(action ProposedAction) string {
-	action.Execution.ExecutionBoundaryDigest = ""
-	return GrantKey(action).String()
-}
-
-// CurrentActionReviewCovers reports whether the current invocation's human
-// review already covers the evaluated decision, every detection, and the rule matches.
-func CurrentActionReviewCovers(
-	action ProposedAction,
-	decision *gate.Decision,
-	detections []DetectionMatch,
-	matchedRules []ApprovalRuleMatch,
-) bool {
-	review := action.Invocation.CurrentActionReview
-	if review == nil || decision == nil {
-		return false
-	}
-	if review.SessionID == "" || review.SessionID != action.Scope.SessionID ||
-		review.ActionID != action.Invocation.ActionID {
-		return false
-	}
-	actionKey := ActionKeyForCurrentReview(action)
-	if actionKey == "" || review.ActionKey != actionKey {
-		return false
-	}
-	gates := decision.Gates()
-	if len(gates) == 0 || len(decision.Cited) == 0 || len(review.Cited) == 0 {
-		return false
-	}
-	for _, fact := range decision.Cited {
-		if fact.IsExecutionBoundary() || !slices.Contains(review.Cited, fact) {
-			return false
-		}
-	}
-	segments := decision.ReasonSegments()
-	if strings.TrimSpace(decision.ReasonKey) != "" && len(segments) == 0 {
-		return false
-	}
-	for _, segment := range segments {
-		if !comparedInFull(segment) && !slices.Contains(review.ReasonSegments, segment) {
-			return false
-		}
-	}
-	if slices.Contains(gates, api.GateAgentPolicyChange) {
-		if len(action.Mutations.AgentPolicy) == 0 {
-			return false
-		}
-		for _, target := range action.Mutations.AgentPolicy {
-			if !slices.Contains(review.AgentPolicy, target) {
-				return false
-			}
-		}
-	}
-	if len(detections) == 0 && slices.Contains(gates, api.GateAuthorityMisuse) {
-		return false
-	}
-	for _, detection := range detections {
-		if !slices.ContainsFunc(review.Detections, func(reviewed DetectionMatch) bool {
-			return detectionIdentityEqual(reviewed, detection)
-		}) {
-			return false
-		}
-	}
-	for _, match := range matchedRules {
-		if !slices.Contains(review.MatchedRules, match) {
-			return false
-		}
-	}
-	for _, file := range ReviewedFiles(action) {
-		if !slices.ContainsFunc(review.Files, file.within) {
-			return false
-		}
-	}
-	return true
-}
-
-// comparedInFull reports a reason that names only the first of its subjects. Its
-// facts and its detections or files are each compared with the review.
-func comparedInFull(segment string) bool {
-	reason, ok := gate.ParseReasonSegment(segment)
-	return ok && (reason.Gate == api.GateAuthorityMisuse || gate.IsFilesystem(reason.Gate))
-}
-
-func detectionIdentityEqual(a, b DetectionMatch) bool {
-	return a.PackID == b.PackID &&
-		a.RuleID == b.RuleID &&
-		a.RuleTitle == b.RuleTitle &&
-		a.Level == b.Level &&
-		a.External == b.External &&
-		a.Local == b.Local &&
-		a.Unrecoverable == b.Unrecoverable &&
-		a.Tagged == b.Tagged
-}
-
-// NativePathTarget is one file operand and what the action does to it.
+// NativePathTarget is one file of an action and what happens to it. A prepared
+// change states the change exactly; a launch knows only whether it writes.
 type NativePathTarget struct {
 	Path string
 	// Write marks a file the action writes, replaces, removes or changes the
 	// mode of.
 	Write bool
-	// IndexOnly marks a write that reaches the file's Git index entry and
-	// leaves the file itself alone.
-	IndexOnly bool
-}
-
-// within reports whether what a review said happens to a file includes t. A
-// change to the file includes one to its Git index entry alone.
-func (t NativePathTarget) within(reviewed NativePathTarget) bool {
-	return t.Path == reviewed.Path && t.Write == reviewed.Write && (t.IndexOnly || !reviewed.IndexOnly)
+	// Change is the prepared change's kind, and Result its exact outcome.
+	Change FileChangeKind
+	Result string
+	// RecoveryLoss marks a prepared removal the host cannot undo.
+	RecoveryLoss bool
 }
 
 // FileTargets pairs every file the action names with whether it writes it. The
@@ -229,6 +94,17 @@ func (a ProposedAction) FileTargets() []NativePathTarget {
 		targets = append(targets, NativePathTarget{Path: path, Write: write})
 	}
 	return targets
+}
+
+// And joins a second change of the same file in one prepared action. A change
+// to the file includes staging it.
+func (t NativePathTarget) And(next NativePathTarget) NativePathTarget {
+	if next.Change != FileStaging {
+		t.Change = next.Change
+	}
+	t.Result += "\n" + next.Result
+	t.RecoveryLoss = t.RecoveryLoss || next.RecoveryLoss
+	return t
 }
 
 // ActionScope binds an action to its project and session context.

@@ -59,7 +59,9 @@ func (SimpleCommand) commandNode() {}
 // Assignment changes a variable or scopes its value to a single dispatch.
 type Assignment struct {
 	SyntaxLocation
-	Name   string
+	Name string
+	// Text is the assignment's source text.
+	Text   string
 	Index  ArithmeticNode
 	Append bool
 	Value  DeferredWord

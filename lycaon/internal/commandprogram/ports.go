@@ -214,7 +214,10 @@ type OperationRequest struct {
 	Statement   commandsurface.Statement
 	Argv        Fields
 	Environment []string
-	EffectMode  string
+	// Exported is the source text of the exported variables the program set
+	// before this command.
+	Exported   string
+	EffectMode string
 	// Pipeline is what a pipe connects the command to. A command that starts
 	// another hands its own position on.
 	Pipeline toolcontract.PipelinePosition

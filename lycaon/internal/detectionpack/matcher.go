@@ -66,6 +66,16 @@ func (m *Matcher) MatchAll(ev Event) []Match {
 	return m.matches(SourceToolExec, func(r Rule) bool { return r.Matches(ev) })
 }
 
+// matchesRule reports whether the rule of an earlier match holds for ev.
+func (m *Matcher) matchesRule(hit Match, ev Event) bool {
+	for _, e := range m.entries {
+		if e.packID == hit.PackID && e.rule.ID == hit.RuleID {
+			return m.safeMatch(e, func(r Rule) bool { return r.Matches(ev) })
+		}
+	}
+	return false
+}
+
 // Mediated egress has no project directory and uses device rules.
 func (m *Matcher) MatchEgress(ev EgressEvent) (Match, bool) {
 	return m.match(SourceEgressObserved, func(r Rule) bool { return r.MatchesEgress(ev) })

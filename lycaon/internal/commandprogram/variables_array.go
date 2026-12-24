@@ -23,7 +23,7 @@ func (v *Variables) AssignScalar(ctx context.Context, name, value string, append
 	}
 	size := int64(len(name) + len(current.value) + len(value) + variableBytes)
 	return v.replace(ctx, name, size, func() variable {
-		return variable{value: current.value + value, set: true, exported: current.exported}
+		return variable{value: current.value + value, set: true, own: true, exported: current.exported}
 	})
 }
 

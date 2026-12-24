@@ -6,8 +6,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -77,8 +75,11 @@ type Event struct {
 	Visibility            string
 	DeclaredDestination   []string
 	ToolArg               []string // "name=value" per short scalar argument
-	TargetFile            []string // paths the action names
-	WrittenFile           []string // the named paths it writes, replaces, removes or changes the mode of
+	// TargetFile holds the files the action names, and WrittenFile those it
+	// writes, replaces, removes or changes the mode of. Each file has its written
+	// and its physical name.
+	TargetFile  pathNames
+	WrittenFile pathNames
 	// EffectReach is host-derived: local | remote | unproven. Empty observation
 	// projects as unproven so an unset producer fails toward asking.
 	EffectReach     string
@@ -577,8 +578,8 @@ func applyObservationFields(ev *Event, in ActionObservation) {
 	ev.Visibility = strings.TrimSpace(in.Visibility)
 	ev.DeclaredDestination = canonicalBounded(in.DeclaredDestinations, 32)
 	ev.ToolArg = canonicalBounded(in.ToolArgs, maxToolArgs)
-	ev.TargetFile = canonicalBounded(homeRelativePaths(in.TargetFiles), len(in.TargetFiles))
-	ev.WrittenFile = canonicalBounded(homeRelativePaths(in.WrittenFiles), len(in.WrittenFiles))
+	ev.TargetFile = eventPaths(in.TargetFiles)
+	ev.WrittenFile = eventPaths(in.WrittenFiles)
 	ev.EffectReach = ProjectEffectReach(in.EffectReach)
 }
 
@@ -851,32 +852,4 @@ func stripQuotes(tok string) string {
 		}
 	}
 	return tok
-}
-
-// homeRelativePaths rewrites paths under the user's home directory to ~/ form,
-// so rules name credential stores without a machine-specific home path.
-func homeRelativePaths(values []string) []string {
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
-		return values
-	}
-	home = filepath.Clean(home)
-	out := make([]string, 0, len(values))
-	for _, value := range values {
-		trimmed := strings.TrimSpace(value)
-		if trimmed == "" {
-			continue
-		}
-		clean := filepath.Clean(trimmed)
-		if clean == home {
-			out = append(out, "~")
-			continue
-		}
-		if rest, ok := strings.CutPrefix(clean, home+string(filepath.Separator)); ok {
-			out = append(out, "~/"+filepath.ToSlash(rest))
-			continue
-		}
-		out = append(out, value)
-	}
-	return out
 }

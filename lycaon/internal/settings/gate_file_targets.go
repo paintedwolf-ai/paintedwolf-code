@@ -88,6 +88,15 @@ func declaresFiles(action hitl.ProposedAction) bool {
 		len(action.Mutations.FileChanges) > 0
 }
 
+// declaredFileWrite reports whether the action writes its i-th file.
+func declaredFileWrite(action hitl.ProposedAction, i int) bool {
+	if targets := action.Invocation.NativePathTargets; targets != nil {
+		return i < len(targets) && targets[i].Write
+	}
+	write, _ := declaredFileWrites(action)
+	return write
+}
+
 // declaredFileTargets returns every declared path crossing.
 func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*gate.FileTarget {
 	if !declaresFiles(action) {
@@ -123,9 +132,7 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 					probe = path
 				}
 				if probe != "" {
-					_, err := os.Lstat(pathgrant.Canonical(probe))
-					exists := err == nil
-					target.Exists = &exists
+					target.Exists = entryExists(pathgrant.Canonical(probe))
 				}
 			}
 		}
@@ -152,6 +159,19 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		}
 	}
 	return targets
+}
+
+// entryExists is nil when the host could not look.
+func entryExists(path string) *bool {
+	if path == "" {
+		return nil
+	}
+	_, err := os.Lstat(path)
+	if err != nil && !os.IsNotExist(err) {
+		return nil
+	}
+	exists := err == nil
+	return &exists
 }
 
 func pathWithinFileAuthority(action hitl.ProposedAction, roots []string, path string, write bool) bool {

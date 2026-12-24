@@ -56,7 +56,7 @@ type frame struct {
 	positional []string
 	// prefix holds a function call's NAME=value prefixes: visible to the body
 	// and exported to its dispatches, never stored in the caller's frame.
-	prefix            map[string]string
+	prefix            map[string]assignment
 	substs            *substitutionStatus
 	procSubst         *procSubstScope
 	producerPipe      *BytePipe
@@ -176,10 +176,13 @@ func (f *frame) isolate(ctx context.Context, latch *OutcomeLatch) (*frame, func(
 	if err != nil {
 		return nil, nil, err
 	}
-	for name, value := range f.prefix {
-		err := vars.Assign(ctx, name, value)
+	for name, a := range f.prefix {
+		err := vars.Assign(ctx, name, a.value)
 		if err == nil {
 			err = vars.Export(ctx, name)
+		}
+		if err == nil {
+			err = vars.describe(ctx, name, a.text)
 		}
 		if err != nil {
 			vars.Close()
@@ -266,8 +269,8 @@ func (f *frame) environment(ctx context.Context, prefix []assignment) ([]string,
 	}
 	defer release()
 	overrides := make(map[string]string, len(f.prefix)+len(prefix))
-	for name, value := range f.prefix {
-		overrides[name] = value
+	for name, a := range f.prefix {
+		overrides[name] = a.value
 	}
 	for _, a := range prefix {
 		overrides[a.name] = a.value
@@ -278,12 +281,14 @@ func (f *frame) environment(ctx context.Context, prefix []assignment) ([]string,
 type assignment struct {
 	loc         commandsurface.SyntaxLocation
 	name, value string
-	unset       []UnsetExpansion
-	index       int64
-	hasIndex    bool
-	appendMode  bool
-	array       bool
-	items       []string
+	// text is the assignment's source text.
+	text       string
+	unset      []UnsetExpansion
+	index      int64
+	hasIndex   bool
+	appendMode bool
+	array      bool
+	items      []string
 }
 
 // syncWriter serializes concurrent stage writes to one shared stream.

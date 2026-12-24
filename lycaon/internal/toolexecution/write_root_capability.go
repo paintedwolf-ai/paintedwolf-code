@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -112,6 +113,17 @@ func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext,
 		appendExplicitWriteTarget(&tc, tools.ExplicitWriteTarget{Path: canonicalExplicitTargetPath(subject.Path), ExactFile: true})
 		return tc, nil
 	}
+	approved, err := e.reviewOutsideOutput(ctx, tc, executionID, operator, subject.Path)
+	if err != nil {
+		return tc, err
+	}
+	if approved != nil {
+		tc.Files.ApprovedFileAccess = append(slices.Clone(tc.Files.ApprovedFileAccess), approved.FileAccess...)
+		tc.Files.OutputApproval = &tools.OutputApproval{ExecutionID: executionID, Shown: approved}
+		e.redirectGranted(ctx, &tc, subject.Path)
+		appendExplicitWriteTarget(&tc, tools.ExplicitWriteTarget{Path: canonicalExplicitTargetPath(subject.Path), ExactFile: true})
+		return tc, nil
+	}
 	ctx = context.WithValue(ctx, redirectReviewExecutionKey{}, executionID)
 	ctx = context.WithValue(ctx, redirectReviewSubjectKey{}, subject)
 	args := map[string]any{"command": operator + " " + subject.Path}
@@ -121,6 +133,40 @@ func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext,
 	e.redirectGranted(ctx, &tc, subject.Path)
 	appendExplicitWriteTarget(&tc, tools.ExplicitWriteTarget{Path: canonicalExplicitTargetPath(subject.Path), ExactFile: true})
 	return tc, nil
+}
+
+// reviewOutsideOutput asks for a redirect as the write it leads to, with the
+// place and every rule on the file in one approval. It returns nil when nothing
+// about that write needs an answer.
+func (e *Boundary) reviewOutsideOutput(ctx context.Context, tc tools.ToolContext, executionID, operator, path string) (*hitl.ApprovalResult, error) {
+	if e.Approvals.approvalGate == nil {
+		return nil, nil
+	}
+	const tool = toolcontract.ToolWrite
+	words := commandprogram.ArgvReview{OperationID: tool, Command: operator, Operands: []string{path}, Options: []commandprogram.ReviewedOption{}}
+	args := words.Arguments()
+	action := e.outsideFileAction(ctx, tc, tool, args, hitl.NativePathTarget{Path: path, Write: true})
+	action.Invocation.ActionID = executionID
+	action.Invocation.BoundStages = []toolcontract.ExecutionStage{{ExecutionID: executionID, OperationID: tool, Argv: []string{operator, path}}}
+	action.Presentation.Command = operator + " " + path
+	result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
+	if err != nil {
+		return nil, err
+	}
+	if result != nil && result.Denied {
+		return nil, &toolrejection.ToolReject{Code: result.DenyCode, Data: map[string]any{"path": result.DenySubject, "tool": tool}}
+	}
+	if !result.Required() {
+		return nil, nil
+	}
+	if _, err := e.Approvals.awaitActionApproval(ctx, action, args, tc, result); err != nil {
+		if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == policycode.ApprovalDenied {
+			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args,
+				&toolrejection.ToolReject{Code: policycode.SandboxWriteRootDenied, Data: map[string]any{"path": path}})
+		}
+		return nil, err
+	}
+	return result, nil
 }
 
 // redirectGranted carries the gate's current path grants into tc, so the spawn

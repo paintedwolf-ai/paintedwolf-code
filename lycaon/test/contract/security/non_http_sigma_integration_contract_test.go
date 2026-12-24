@@ -252,12 +252,12 @@ func TestNonHTTPContractCorrelationIDNeverAuthorizationIdentity(t *testing.T) {
 	if hitl.GrantKey(a).String() != hitl.GrantKey(b).String() {
 		t.Fatal("correlation id changed GrantKey")
 	}
-	if !hitl.CurrentActionReviewCovers(a, decision, []hitl.DetectionMatch{other}, nil) {
+	if !hitl.CurrentActionReviewCovers(a, &hitl.ApprovalResult{Decision: decision, Detections: []hitl.DetectionMatch{other}}) {
 		t.Fatal("a review must cover a citation that differs only in correlation id")
 	}
 	otherRule := match
 	otherRule.RuleID = "rule-b"
-	if hitl.CurrentActionReviewCovers(a, decision, []hitl.DetectionMatch{otherRule}, nil) {
+	if hitl.CurrentActionReviewCovers(a, &hitl.ApprovalResult{Decision: decision, Detections: []hitl.DetectionMatch{otherRule}}) {
 		t.Fatal("a review of one rule must not cover another rule")
 	}
 }

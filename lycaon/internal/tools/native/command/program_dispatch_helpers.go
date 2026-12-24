@@ -37,7 +37,7 @@ func (d *ProgramDispatcher) RunNested(ctx context.Context, parent commandprogram
 	sort.Strings(entries)
 	child := commandprogram.NextExecution(parent.Invocation, parent.Invocation.Identity.NodeID, parent.Invocation.Span)
 	child.Scope = parent.Invocation.Scope
-	request := commandprogram.OperationRequest{Wait: parent.Wait, Invocation: child, OperationID: argv[0].Value, Statement: parent.Statement, Argv: argv, Environment: entries, Process: parent.Process, Pipeline: parent.Pipeline}
+	request := commandprogram.OperationRequest{Wait: parent.Wait, Invocation: child, OperationID: argv[0].Value, Statement: parent.Statement, Argv: argv, Environment: entries, Exported: parent.Exported, Process: parent.Process, Pipeline: parent.Pipeline}
 	if resolved, ok, err := commandprogram.ResolveCommand(argv); err == nil && ok && !resolved.ProgramSelector {
 		if bound, err := d.binder.Bind(resolved, argv); err == nil && bound.Help {
 			request.OperationID = resolved.Name
@@ -64,9 +64,9 @@ func (d *ProgramDispatcher) RunNested(ctx context.Context, parent commandprogram
 
 // stage is what admission, policy and detection read about one execution.
 func (d *ProgramDispatcher) stage(request commandprogram.OperationRequest, operation string, argv []string) toolcontract.ExecutionStage {
-	assignments := ""
+	assignments := request.Exported
 	if command, ok := request.Statement.Command.(commandsurface.SimpleCommand); ok {
-		assignments = command.AssignmentText
+		assignments = strings.TrimSpace(assignments + " " + command.AssignmentText)
 	}
 	return toolcontract.ExecutionStage{ExecutionID: request.Invocation.Identity.ExecutionID, OperationID: operation, Argv: argv,
 		Directory: d.paths.Cwd().Abs, Assignments: assignments, Pipeline: request.Pipeline}

@@ -12,8 +12,8 @@ type ExecutionStage struct {
 	Argv        []string
 	// Directory is the absolute directory the stage runs in. Empty is unknown.
 	Directory string
-	// Assignments is the source text of the variables set for this command
-	// alone. Their values stay unexpanded: one may be a secret.
+	// Assignments is the source text of the variables the program set for this
+	// command: exported earlier, then for the command alone. Their values stay unexpanded: one may be a secret.
 	Assignments string
 	Pipeline    PipelinePosition
 }

@@ -128,9 +128,9 @@ func TestWrittenFilesHoldEveryChangedFile(t *testing.T) {
 	for i := range 500 {
 		targets = append(targets, hitl.NativePathTarget{Path: fmt.Sprintf("/project/%03d", i), Write: true})
 	}
-	targets = append(targets, hitl.NativePathTarget{Path: "/project/read"}, hitl.NativePathTarget{Path: "/project/staged", Write: true, IndexOnly: true})
+	targets = append(targets, hitl.NativePathTarget{Path: "/project/read"}, hitl.NativePathTarget{Path: "/project/staged", Write: true, Change: hitl.FileStaging})
 	event := NewEvent(NewGateSource(nil).observationFor(hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", NativePathTargets: targets}}))
-	if len(event.WrittenFile) != 500 {
-		t.Fatalf("%d of 500 written files reached the rules", len(event.WrittenFile))
+	if len(event.WrittenFile.names) != 500 {
+		t.Fatalf("%d of 500 written files reached the rules", len(event.WrittenFile.names))
 	}
 }

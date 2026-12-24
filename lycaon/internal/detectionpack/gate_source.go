@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
@@ -34,20 +35,20 @@ func (s *GateSource) MatchAction(action hitl.ProposedAction, posture gate.Postur
 	if len(hits) == 0 {
 		return hitl.DetectionMatch{}, false
 	}
-	return hits[0], true
+	return hits[0].DetectionMatch, true
 }
 
 // ActionMatches returns every match that asks at the posture, most severe first.
-func (s *GateSource) ActionMatches(action hitl.ProposedAction, posture gate.Posture) []hitl.DetectionMatch {
+func (s *GateSource) ActionMatches(action hitl.ProposedAction, posture gate.Posture) []hitl.ActionDetection {
 	if s == nil || s.m == nil {
 		return nil
 	}
-	var matches []hitl.DetectionMatch
+	var matches []hitl.ActionDetection
 	for _, hit := range EvaluateToolExec(s.m, s.observationFor(action)) {
 		if !Escalates(hit.Level, posture) {
 			continue
 		}
-		matches = append(matches, hitl.DetectionMatch{
+		matches = append(matches, hitl.ActionDetection{Files: s.matchedFiles(action, hit), DetectionMatch: hitl.DetectionMatch{
 			PackID:        hit.PackID,
 			RuleID:        hit.RuleID,
 			RuleTitle:     hit.RuleTitle,
@@ -57,9 +58,35 @@ func (s *GateSource) ActionMatches(action hitl.ProposedAction, posture gate.Post
 			Unrecoverable: hit.Unrecoverable,
 			Tagged:        hit.Tagged,
 			CorrelationID: correlationID(SourceToolExec, hit, action.Scope.ChatSession(), action.Scope.ProjectDir, action.Invocation.Tool),
-		})
+		}})
 	}
 	return matches
+}
+
+// matchedFiles returns the positions of the files a rule matched on: each that
+// matches alone, or all when only their combination does. A rule that matches
+// without any file is not about files.
+func (s *GateSource) matchedFiles(action hitl.ProposedAction, hit Match) []int {
+	files := len(action.Invocation.Files)
+	if files == 0 {
+		return nil
+	}
+	without := action
+	without.Invocation.Files, without.Invocation.ResolvedFiles, without.Invocation.NativePathTargets = nil, nil, nil
+	if s.m.matchesRule(hit, NewEvent(s.observationFor(without))) {
+		return nil
+	}
+	var matched, all []int
+	for i := range files {
+		all = append(all, i)
+		if s.m.matchesRule(hit, NewEvent(s.observationFor(action.OnlyFile(i)))) {
+			matched = append(matched, i)
+		}
+	}
+	if len(matched) == 0 {
+		return all
+	}
+	return matched
 }
 
 // observationFor builds the synthetic event matched by detection rules.
@@ -114,7 +141,7 @@ func (s *GateSource) observationFor(action hitl.ProposedAction) ActionObservatio
 		TargetPresent:         semantics.TargetPresent,
 		// Structured tools expose arguments directly to rules.
 		ToolArgs:           projectToolArgs(action.Invocation.Args),
-		TargetFiles:        action.Invocation.Files,
+		TargetFiles:        namedFiles(action),
 		WrittenFiles:       writtenFiles(action),
 		EffectReach:        actionReach,
 		ProcessEffectReach: processReach,
@@ -126,12 +153,21 @@ func (s *GateSource) observationFor(action hitl.ProposedAction) ActionObservatio
 // the mode of, whichever program or tool does it.
 func writtenFiles(action hitl.ProposedAction) []string {
 	var written []string
-	for _, target := range action.FileTargets() {
-		if target.Write && !target.IndexOnly {
-			written = append(written, target.Path)
+	for _, file := range action.ActionFiles() {
+		if file.Change != hitl.FileRead && file.Change != hitl.FileStaging {
+			written = append(written, file.Named, file.Path)
 		}
 	}
 	return written
+}
+
+// namedFiles are the files the action names, whatever it does with them.
+func namedFiles(action hitl.ProposedAction) []string {
+	named := slices.Clone(action.Invocation.Files)
+	for _, file := range action.ActionFiles() {
+		named = append(named, file.Named, file.Path)
+	}
+	return named
 }
 
 // resolveProcessEffectReach judges one process from the directory it runs in.

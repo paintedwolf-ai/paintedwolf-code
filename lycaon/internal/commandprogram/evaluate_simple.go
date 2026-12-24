@@ -3,6 +3,7 @@ package commandprogram
 import (
 	"context"
 	"errors"
+	"maps"
 	"strconv"
 	"strings"
 	"sync"
@@ -374,7 +375,7 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 		return f.expansionRefusal(s.SyntaxLocation, err)
 	}
 	defer releaseEnvironment()
-	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: f.io, Pipeline: f.pipelinePosition,
+	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: f.io, Pipeline: f.pipelinePosition, Exported: f.exportedText(assigns),
 		Process: ChildProcess{Limits: f.state.limits.pinned(), Times: f.times}}
 	var result toolcontract.ProducerResult
 	if !launches && gap == nil {
@@ -576,12 +577,10 @@ func (f *frame) call(ctx context.Context, s commandsurface.Statement, fn declare
 		g.unit = fn.unit
 	}
 	if len(assigns) > 0 {
-		g.prefix = make(map[string]string, len(f.prefix)+len(assigns))
-		for name, value := range f.prefix {
-			g.prefix[name] = value
-		}
+		g.prefix = make(map[string]assignment, len(f.prefix)+len(assigns))
+		maps.Copy(g.prefix, f.prefix)
 		for _, a := range assigns {
-			g.prefix[a.name] = a.value
+			g.prefix[a.name] = a
 		}
 	}
 	_, err = g.statement(ctx, decl.Body)

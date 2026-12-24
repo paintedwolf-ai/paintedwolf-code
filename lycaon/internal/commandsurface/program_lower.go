@@ -130,7 +130,7 @@ func (c *programCompiler) assignments(items []*syntax.Assign) []Assignment {
 	return out
 }
 func (c *programCompiler) assignment(a *syntax.Assign) Assignment {
-	out := Assignment{SyntaxLocation: c.location(a), Name: strings.Clone(a.Name.Value), Append: a.Append}
+	out := Assignment{SyntaxLocation: c.location(a), Name: strings.Clone(a.Name.Value), Text: c.text(a, a), Append: a.Append}
 	if a.Index != nil {
 		out.Index = c.arithmetic(a.Index)
 	}

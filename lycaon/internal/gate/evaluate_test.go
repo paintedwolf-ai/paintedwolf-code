@@ -1005,3 +1005,42 @@ func TestAuthorityMisuseLocalEffect(t *testing.T) {
 		})
 	}
 }
+
+// Every crossing of an action asks at its own gate, whichever comes first or
+// weighs most, and the decision carries exactly the crossings that ask.
+func TestEveryCrossingOfAnActionAsks(t *testing.T) {
+	read := FileTarget{Path: "/mnt/a/in.txt", Mode: ModeRead, OutsideRoots: true}
+	write := FileTarget{Path: "/mnt/b/out.txt", Mode: ModeWrite, OutsideRoots: true}
+	held := FileTarget{Path: "/proj/.env", Mode: ModeWrite, ProtectedSubject: true, CatalogID: "dotenv"}
+	standing := FileTarget{Path: "/scratch/c.txt", Mode: ModeWrite, OutsideRoots: true, WithinConfinement: true}
+	evaluate := func(posture Posture, targets ...FileTarget) *Decision {
+		facts := baseFacts(StagePreSpawn)
+		facts.File = &targets[0]
+		facts.File.Others = targets[1:]
+		_, decision := Evaluate(facts, posture)
+		return decision
+	}
+	for name, tc := range map[string]struct {
+		posture Posture
+		targets []FileTarget
+		gates   []api.ApprovalGate
+		asks    []string
+	}{
+		"read first":           {PostureBalanced, []FileTarget{read, write, standing}, []api.ApprovalGate{api.GateOutsideRootsWrite, api.GateOutsideRootsRead}, []string{read.Path, write.Path}},
+		"write first":          {PostureBalanced, []FileTarget{write, standing, read}, []api.ApprovalGate{api.GateOutsideRootsWrite, api.GateOutsideRootsRead}, []string{write.Path, read.Path}},
+		"a protected file":     {PostureBalanced, []FileTarget{held, write}, []api.ApprovalGate{api.GateSensitiveLocation, api.GateOutsideRootsWrite}, []string{held.Path, write.Path}},
+		"a file asked nowhere": {PostureLight, []FileTarget{held, write}, []api.ApprovalGate{api.GateOutsideRootsWrite}, []string{write.Path}},
+	} {
+		decision := evaluate(tc.posture, tc.targets...)
+		if decision == nil || decision.File == nil {
+			t.Fatalf("%s: no decision about files: %+v", name, decision)
+		}
+		var asks []string
+		for _, target := range decision.File.crossings() {
+			asks = append(asks, target.Path)
+		}
+		if !slices.Equal(decision.Gates(), tc.gates) || !slices.Equal(asks, tc.asks) || len(decision.ReasonSegments()) != len(tc.gates) {
+			t.Errorf("%s: gates %v, files %v, reasons %q", name, decision.Gates(), asks, decision.ReasonKey)
+		}
+	}
+}
