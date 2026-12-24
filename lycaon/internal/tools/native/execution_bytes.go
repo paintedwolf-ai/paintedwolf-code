@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -54,6 +55,10 @@ func (e ExecutionRevisions) CaptureBytes(ctx context.Context, tctx tools.ToolCon
 		return ExecutionBytes{}, sourceview.PathNotFound("read", resolved.DisplayPath, resolved.Abs)
 	}
 	if err != nil {
+		return ExecutionBytes{}, err
+	}
+	if err := e.recordRead(ctx, tctx, resolved, revision.DiskSHA256, revision.ContentBytes, content); err != nil {
+		release()
 		return ExecutionBytes{}, err
 	}
 	return ExecutionBytes{Path: resolved.DisplayPath, Bytes: content, Revision: revision, release: release}, nil
@@ -118,17 +123,53 @@ func (e ExecutionRevisions) OpenStream(ctx context.Context, tctx tools.ToolConte
 }
 
 // OpenNamedStream opens a file the agent named, as OpenStream does, and
-// records the read when the file lies outside the attached folders.
+// records that the chat read it.
 func (e ExecutionRevisions) OpenNamedStream(ctx context.Context, tctx tools.ToolContext, path string, maxBytes int64) (ExecutionStream, error) {
 	resolved, err := projectpaths.ResolveRead(ctx, e.Boundary, tctx, path)
 	if err != nil {
 		return ExecutionStream{}, err
 	}
 	stream, err := e.OpenWalkedStream(ctx, tctx, resolved, nil, maxBytes)
-	if err == nil {
-		sourceview.RecordOutsideRead(ctx, tctx, resolved, stream.Revision.DiskSHA256, stream.Revision.ContentBytes)
+	if err != nil {
+		return ExecutionStream{}, err
 	}
-	return stream, err
+	if err := e.RecordRead(ctx, tctx, resolved, stream); err != nil {
+		_ = stream.Reader.Close()
+		return ExecutionStream{}, err
+	}
+	return stream, nil
+}
+
+// RecordRead records that the chat read stream. A search that opened a file
+// nobody named calls it before the first record it selects.
+func (e ExecutionRevisions) RecordRead(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, stream ExecutionStream) error {
+	return e.recordRead(ctx, tctx, resolved, stream.Revision.DiskSHA256, stream.Revision.ContentBytes, nil)
+}
+
+// recordRead places a file a command reads in the chat's locations and, when
+// it holds credentials, in what the chat has been exposed to. Its bytes reach
+// no output until both are recorded. A streamed credential file is captured
+// here, because the caller holds no whole content.
+func (e ExecutionRevisions) recordRead(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, sha256 string, size int64, content []byte) error {
+	sourceview.RecordOutsideRead(ctx, tctx, resolved, sha256, size)
+	if tctx.Effects.CredentialFiles == nil {
+		return nil
+	}
+	if _, credential := tctx.CredentialPath(resolved.Abs); !credential {
+		return nil
+	}
+	if content == nil {
+		captured, _, release, err := e.captureBytes(ctx, tctx, resolved, sourceview.AccessCommand.MaxBytes())
+		if err != nil {
+			return fmt.Errorf("record credential file read: %w", err)
+		}
+		defer release()
+		content = captured
+	}
+	if err := tctx.ObserveCredentialDelivery(ctx, resolved.Abs, resolved.DisplayPath, string(content)); err != nil {
+		return fmt.Errorf("record credential file read: %w", err)
+	}
+	return nil
 }
 
 // OpenWalkedStream pins published disk bytes for an already-resolved path,

@@ -97,18 +97,9 @@ func secretExposureReadRecord(relPath string) (evidence.Record, bool) {
 	}
 	sum := sha256.Sum256([]byte(rel))
 	return evidence.Record{
-		Handle:     evidence.SecretExposureHandlePrefix + hex.EncodeToString(sum[:8]),
-		Kind:       "file",
-		Fidelity:   evidence.FidelityStructured,
-		Path:       rel,
-		SourceTool: "read",
+		Handle:   evidence.SecretExposureHandlePrefix + hex.EncodeToString(sum[:8]),
+		Kind:     "file",
+		Fidelity: evidence.FidelityStructured,
+		Path:     rel,
 	}, true
-}
-
-func evidencePathArg(args map[string]any) string {
-	if args == nil {
-		return ""
-	}
-	raw, _ := args["path"].(string)
-	return filepath.ToSlash(strings.TrimSpace(raw))
 }

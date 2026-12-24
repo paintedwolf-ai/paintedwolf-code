@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/protectedpath"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
 
@@ -27,7 +28,7 @@ func TestUtilitiesRecordTheCredentialFilesTheyRead(t *testing.T) {
 			if out.err != nil || out.stdout == "" {
 				t.Fatalf("utility produced nothing: stdout=%q stderr=%q err=%v", out.stdout, out.stderr, out.err)
 			}
-			if got := reads.Files(); len(got) != 1 || reads.Content(got[0]) != credentialText {
+			if got := reads.Files(); len(got) != 1 || !protectedpath.IsCredentialFile(got[0]) || reads.Content(got[0]) != credentialText {
 				t.Fatalf("recorded reads = %q", got)
 			}
 		})

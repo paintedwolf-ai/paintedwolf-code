@@ -118,7 +118,10 @@ func (e ExecutionRevisions) CaptureSource(ctx context.Context, tctx tools.ToolCo
 		retained()
 		return ExecutionSource{}, err
 	}
-	sourceview.RecordOutsideRead(ctx, tctx, resolved, revision.DiskSHA256, int64(len(raw)))
+	if err := e.recordRead(ctx, tctx, resolved, revision.DiskSHA256, int64(len(raw)), raw); err != nil {
+		retained()
+		return ExecutionSource{}, err
+	}
 	return ExecutionSource{Path: resolved.DisplayPath, Content: content, Encoding: detection.Encoding, Revision: revision, release: retained}, nil
 }
 
