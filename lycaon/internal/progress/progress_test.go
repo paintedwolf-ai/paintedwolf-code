@@ -10,22 +10,22 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestDeriveProgressProjectsRowsAndDropsOptional(t *testing.T) {
+func TestVisibleStepsDropOptionalRows(t *testing.T) {
 	rows := []progress.Row{
 		{ID: "p1", State: progress.ProgressStatePending, Label: "first"},
 		{ID: "p2", State: progress.ProgressStateDone, Label: "second"},
 		{ID: "p3", State: progress.ProgressStateNA, Label: "third"},
 		{ID: "p4", State: progress.ProgressStateOptional, Label: "synthesize report"},
 	}
-	res := progress.DeriveProgress(rows, progress.DefaultProgressCap)
-	if len(res.Items) != 3 {
-		t.Fatalf("items = %d want 3 (%+v)", len(res.Items), res.Items)
+	steps := progress.VisibleSteps(rows)
+	if len(steps) != 3 {
+		t.Fatalf("items = %d want 3 (%+v)", len(steps), steps)
 	}
-	if res.Items[0].State != progress.ProgressStatePending || res.Items[0].Label != "first" {
-		t.Fatalf("item0 = %+v", res.Items[0])
+	if steps[0].State != progress.ProgressStatePending || steps[0].Label != "first" {
+		t.Fatalf("item0 = %+v", steps[0])
 	}
-	if res.Items[1].State != progress.ProgressStateDone || res.Items[2].State != progress.ProgressStateNA {
-		t.Fatalf("states = %+v", res.Items)
+	if steps[1].State != progress.ProgressStateDone || steps[2].State != progress.ProgressStateNA {
+		t.Fatalf("states = %+v", steps)
 	}
 }
 
@@ -38,40 +38,23 @@ func TestProgressMissing(t *testing.T) {
 	}
 }
 
-func TestDeriveProgressClampsOverlongLabel(t *testing.T) {
+func TestVisibleStepsClampOverlongLabels(t *testing.T) {
 	long := strings.Repeat("b", progress.MaxLabelRunes+10)
-	res := progress.DeriveProgress([]progress.Row{{ID: "p1", State: progress.ProgressStatePending, Label: long}}, 0)
-	if len(res.Items) != 1 {
-		t.Fatalf("items = %d want 1", len(res.Items))
+	steps := progress.VisibleSteps([]progress.Row{{ID: "p1", State: progress.ProgressStatePending, Label: long}})
+	if len(steps) != 1 {
+		t.Fatalf("items = %d want 1", len(steps))
 	}
-	if n := len([]rune(res.Items[0].Label)); n > progress.MaxLabelRunes+1 {
+	if n := len([]rune(steps[0].Label)); n > progress.MaxLabelRunes+1 {
 		t.Fatalf("label not clamped: %d runes", n)
 	}
 }
 
-func TestDeriveProgressSupportsFortyEightRows(t *testing.T) {
-	rows := make([]progress.Row, progress.MaxProgressCap)
-	for i := range rows {
-		rows[i] = progress.Row{ID: "p1", State: progress.ProgressStatePending, Label: "step"}
-	}
-	res := progress.DeriveProgress(rows, progress.MaxProgressCap)
-	if len(res.Items) != 48 || res.More != 0 {
-		t.Fatalf("DeriveProgress = %d items + %d more, want 48 + 0", len(res.Items), res.More)
-	}
-
-	overflow := slices.Concat(rows, []progress.Row{{ID: "p49", State: progress.ProgressStatePending, Label: "overflow"}})
-	res = progress.DeriveProgress(overflow, progress.MaxProgressCap+1)
-	if len(res.Items) != 48 || res.More != 1 {
-		t.Fatalf("capped DeriveProgress = %d items + %d more, want 48 + 1", len(res.Items), res.More)
-	}
-}
-
 func TestSummarizeUpdateCountsCurrentStates(t *testing.T) {
-	steps := progress.DeriveProgress([]progress.Row{
+	steps := progress.VisibleSteps([]progress.Row{
 		{ID: "p1", State: progress.ProgressStatePending, Label: "a"},
 		{ID: "p2", State: progress.ProgressStateDone, Label: "b"},
 		{ID: "p3", State: progress.ProgressStateNA, Label: "c"},
-	}, 0).Items
+	})
 	got := progress.SummarizeUpdate(steps, 17)
 	if got.ChangeCount != 17 || got.TotalSteps != 3 || got.Pending != 1 || got.Done != 1 || got.NA != 1 {
 		t.Fatalf("SummarizeUpdate = %+v", got)

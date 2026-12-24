@@ -56,7 +56,7 @@ func TestVerifyProgressObjectiveOnCompressedPDF(t *testing.T) {
 		}
 		reopened, err := progress.NewSQLStore(db).Snapshot(t.Context(), "session")
 		testutil.FailErr(t, "reopen", err)
-		if reopened.Rows[i].Verification.Decision != r.Decision || reopened.Derive(48).Items[i].Verification.ReceiptID != "measurement" {
+		if reopened.Rows[i].Verification.Decision != r.Decision || reopened.VisibleSteps()[i].Verification.ReceiptID != "measurement" {
 			t.Fatal("verification did not survive projection")
 		}
 	}

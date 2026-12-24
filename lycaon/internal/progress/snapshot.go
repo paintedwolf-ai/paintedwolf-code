@@ -84,9 +84,6 @@ func (s Snapshot) Summary() Summary { return Summarize(s.Rows) }
 // VisibleSteps returns display-clamped non-optional steps.
 func (s Snapshot) VisibleSteps() []api.ProgressStep { return VisibleSteps(s.Rows) }
 
-// Derive projects up to limit non-optional steps.
-func (s Snapshot) Derive(limit int) ProgressResult { return DeriveProgress(s.Rows, limit) }
-
 // RenderMarkdown formats the snapshot rows as checklist lines.
 func (s Snapshot) RenderMarkdown() string { return RenderMarkdown(s.Rows) }
 

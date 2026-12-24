@@ -176,6 +176,9 @@ func TestItemsGivenUpLeaveRoomForNewOnes(t *testing.T) {
 			}
 			f.must(f.update(0, map[string]any{"state": "na"}), f.update(1, map[string]any{"state": "na"}))
 			testutil.FailErr(t, "fill the room", add[name](2))
+			if plan := f.snapshot(); len(progress.BuildDigest(plan).Steps) != len(plan.Rows) || len(plan.Rows) != progress.MaxAuthorProgressRows+2 {
+				t.Fatalf("others see %d of %d items", len(progress.BuildDigest(plan).Steps), len(plan.Rows))
+			}
 			if err := add[name](1); err == nil {
 				t.Fatal("the plan has no limit left")
 			}

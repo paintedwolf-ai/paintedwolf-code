@@ -8,13 +8,8 @@ import (
 
 // BuildDigest projects a snapshot into its wire ProgressDigest using document_version.
 func BuildDigest(snapshot Snapshot) api.ProgressDigest {
-	result := snapshot.Derive(DefaultProgressCap)
-	steps := result.Items
-	if steps == nil {
-		steps = []api.ProgressStep{}
-	}
 	return api.ProgressDigest{
-		Steps:    steps,
+		Steps:    snapshot.VisibleSteps(),
 		Revision: snapshot.DocumentVersion(),
 	}
 }
