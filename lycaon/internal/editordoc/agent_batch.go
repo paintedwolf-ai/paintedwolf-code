@@ -246,6 +246,7 @@ func (b agentBatchPlanner) publishAgentAcceptance(ctx context.Context, item *age
 		result.Document, result.Saved = saved, true
 		return result
 	}
+	result.Saved = false
 	current, getErr := s.store.Get(ctx, d.ID)
 	if getErr != nil {
 		result.PublicationError = errors.Join(err, getErr)
