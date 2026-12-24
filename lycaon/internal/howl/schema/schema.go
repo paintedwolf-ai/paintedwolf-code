@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -39,8 +40,8 @@ func Digest() string { return fmt.Sprintf("%x", sha256.Sum256([]byte(Reference()
 // Inside the records database its relations live in main.
 const (
 	CatalogSchema = "catalog"
-	GraphModule   = "graph"
-	RecordModule  = "record"
+	GraphModule   = hardening.GraphModule
+	RecordModule  = hardening.RecordModule
 	RecordsSchema = "records"
 )
 

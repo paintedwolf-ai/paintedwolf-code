@@ -88,7 +88,7 @@ func (s *session) metadata(ctx context.Context, db, text string) error {
 	if err != nil {
 		return err
 	}
-	p, err := s.store.policy.CompileMetadata(s.store.c, text, tokens)
+	p, err := s.store.policy.CompileMetadata(ctx, s.store.c, text, tokens)
 	if err != nil {
 		return err
 	}
@@ -127,10 +127,8 @@ func (s *session) metadata(ctx context.Context, db, text string) error {
 		if strings.HasPrefix(admit.Fold(table), "howl_") || strings.HasPrefix(admit.Fold(table), "sqlite_") {
 			continue
 		}
-		if s.store.policy.Reach != nil && db != "temp" && db != schema.CatalogSchema {
-			if allowed, _ := s.store.policy.Reach.CanReadObject(admit.Fold(table), !s.store.policy.Sourceless[db]); !allowed {
-				continue
-			}
+		if allowed, _ := s.store.policy.MayRead(db, table); !allowed {
+			continue
 		}
 		visible, err := s.store.objects(ctx, db, table)
 		if err != nil {

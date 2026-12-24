@@ -173,7 +173,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			return s.withTemp(ctx, func() error { return s.metadata(ctx, d.metaDB, d.metaSQL) })
 		case stmtEmpty, stmtSQL:
 		}
-		p, err := s.compile(text, toks)
+		p, err := s.compile(ctx, text, toks)
 		if err != nil {
 			return prepareError(toks, err)
 		}
@@ -191,11 +191,11 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 // compile prepares one statement. On first connect SQLite also authorizes
 // primary key reads from the module's trusted schema declaration, so it
 // prepares again once declarations settle, to tell those from the statement's own.
-func (s *session) compile(text string, toks []string) (*admit.Plan, error) {
+func (s *session) compile(ctx context.Context, text string, toks []string) (*admit.Plan, error) {
 	before := s.module.Declarations()
-	p, err := s.store.policy.Compile(s.store.c, text, toks)
+	p, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
 	if err == nil && before != s.module.Declarations() {
-		p, err = s.store.policy.Compile(s.store.c, text, toks)
+		p, err = s.store.policy.Compile(ctx, s.store.c, text, toks)
 	}
 	return p, err
 }
@@ -213,7 +213,7 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 	defer s.module.End()
 	s.records.BeginStatement(ctx, s.statements)
 	defer s.records.End()
-	s.records.SetReadColumns(recordReadColumns(p))
+	s.records.SetReadColumns(recordReadColumns(s.store.policy, p))
 	defer func() { s.store.tracing = nil }()
 	if len(p.Writes) != 0 {
 		// Any write may add temp pages: its own, or the evidence the
@@ -234,10 +234,10 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 		return err
 	}
 	metadataOnly := p.Explain != 0 || (len(p.Tokens) > 0 && strings.EqualFold(p.Tokens[0], "pragma"))
-	nonPersistable := nonPersistableRelations(p, deps)
+	nonPersistable := nonPersistableRelations(s.store.policy, p, deps)
 	if p.Persistent() {
 		if copyErr := s.copyState.CheckWrite(persistentTarget(p), nonPersistable); copyErr != nil {
-			return classify(RecordsCopyRefused, copyErr)
+			return s.rollbackAfter(ctx, classify(RecordsCopyRefused, copyErr))
 		}
 	} else if !metadataOnly {
 		for _, rel := range nonPersistable {
@@ -319,10 +319,10 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	return nil
 }
 
-func recordReadColumns(p *admit.Plan) map[string]map[string]bool {
+func recordReadColumns(policy admit.Policy, p *admit.Plan) map[string]map[string]bool {
 	out := map[string]map[string]bool{}
 	for o, cols := range p.Reads {
-		if _, ok := recordrelations.Lookup(o.Name); !ok {
+		if _, ok := policy.Record(o.DB, o.Name); !ok {
 			continue
 		}
 		dst := out[o.Name]
@@ -337,23 +337,22 @@ func recordReadColumns(p *admit.Plan) map[string]map[string]bool {
 	return out
 }
 
-func nonPersistableRelations(p *admit.Plan, deps proof) []string {
+// nonPersistableRelations lists the relations whose text p may not save. A saved
+// or TEMP object holds one when its recorded sources do, whatever its name.
+func nonPersistableRelations(policy admit.Policy, p *admit.Plan, deps proof) []string {
 	seen := map[string]bool{}
 	var out []string
-	add := func(name string) {
-		if seen[name] {
-			return
-		}
-		if rel, ok := recordrelations.Lookup(name); ok && !rel.Persistable {
-			seen[name] = true
+	add := func(rel recordrelations.Relation, ok bool) {
+		if ok && !rel.Persistable && !seen[string(rel.Name)] {
+			seen[string(rel.Name)] = true
 			out = append(out, string(rel.Name))
 		}
 	}
 	for o := range p.Reads {
-		add(o.Name)
+		add(policy.Record(o.DB, o.Name))
 	}
 	for _, src := range deps {
-		add(src.Relation)
+		add(recordrelations.Lookup(src.Relation))
 	}
 	slices.Sort(out)
 	return out

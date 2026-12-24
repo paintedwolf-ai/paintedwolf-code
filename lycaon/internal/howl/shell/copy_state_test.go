@@ -39,6 +39,9 @@ type copyFixtureBroker struct {
 	readers     *recordrelations.Readers
 	newDB       bool
 	failPublish bool
+	// onAcquire and onPublish run while a session waits to write and to commit.
+	onAcquire, onPublish func()
+	reach                *recordrelations.Reach
 }
 
 func newCopyFixtureBroker(t *testing.T, rootID, recID string, readers *recordrelations.Readers) *copyFixtureBroker {
@@ -61,6 +64,7 @@ func (b *copyFixtureBroker) Open(_ context.Context, operand string, readonly boo
 			Memory:        true,
 			Records:       true,
 			RecordReaders: b.readers,
+			Reach:         b.reach,
 			Validate:      func(context.Context) error { return nil },
 			Authorize:     func(context.Context, string) error { return nil },
 			Close:         func() error { return nil },
@@ -77,15 +81,24 @@ func (b *copyFixtureBroker) Open(_ context.Context, operand string, readonly boo
 		Path:          b.dbPath,
 		Source:        copyStaticSource{},
 		RecordReaders: b.readers,
+		Reach:         b.reach,
 		ReadOnly:      readonly,
 		New:           isNew,
-		Acquire:       func(context.Context) (func(), error) { return func() {}, nil },
+		Acquire: func(context.Context) (func(), error) {
+			if b.onAcquire != nil {
+				b.onAcquire()
+			}
+			return func() {}, nil
+		},
 		Publish: func(_ context.Context, _ int64, commit func() error) error {
 			b.mu.Lock()
 			fail := b.failPublish
 			b.mu.Unlock()
 			if fail {
 				return errors.New("injected publish failure before commit")
+			}
+			if b.onPublish != nil {
+				b.onPublish()
 			}
 			return commit()
 		},

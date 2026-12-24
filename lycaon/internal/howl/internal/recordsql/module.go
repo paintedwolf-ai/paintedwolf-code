@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	graph "github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
 	"modernc.org/sqlite/vtab"
@@ -52,6 +53,8 @@ type Module struct {
 	statement              context.Context
 	statementNum           int
 	reads                  map[string][]recordrelations.ReadRow
+	budget                 graph.Budget
+	held                   []func()
 	readCols               map[string]map[string]bool
 	untrusted              bool
 	statementReads         []ReadOrigin
@@ -109,6 +112,43 @@ func Register(d *sqlite.Driver) (*Module, error) {
 		return nil, err
 	}
 	return m, nil
+}
+
+// SetBudget charges the rows a statement keeps to budget until it ends.
+func (m *Module) SetBudget(budget graph.Budget) { m.budget = budget }
+
+// hold charges rows that later cursors of the statement read again.
+func (m *Module) hold(ctx context.Context, alias string, rows []recordrelations.ReadRow) error {
+	if m.budget == nil {
+		return nil
+	}
+	const perRow, perValue = 64, 16
+	var size int64
+	for _, row := range rows {
+		size += perRow
+		for _, v := range row.Values {
+			size += perValue
+			switch v := v.(type) {
+			case string:
+				size += int64(len(v))
+			case []byte:
+				size += int64(len(v))
+			}
+		}
+	}
+	release, err := m.budget.Reserve(ctx, m.origins[alias].RootID, size)
+	if err != nil {
+		return err
+	}
+	m.held = append(m.held, release)
+	return nil
+}
+
+func (m *Module) releaseHeld() {
+	for _, release := range m.held {
+		release()
+	}
+	m.held = nil
 }
 
 // Bind attaches the readers for one schema alias. A relation whose reader is
@@ -221,6 +261,7 @@ func (m *Module) Begin(ctx context.Context) {
 func (m *Module) BeginStatement(ctx context.Context, statement int) {
 	m.statement = recordrelations.WithStatementScope(ctx)
 	m.statementNum = statement
+	m.releaseHeld()
 	m.reads = map[string][]recordrelations.ReadRow{}
 	m.readCols = nil
 	m.untrusted = false
@@ -303,7 +344,10 @@ func (m *Module) Untrusted() bool { return m.untrusted }
 func (m *Module) Failure() error { return m.failure }
 
 // End releases the statement's rows.
-func (m *Module) End() { m.statement, m.reads, m.readCols = nil, nil, nil }
+func (m *Module) End() {
+	m.releaseHeld()
+	m.statement, m.reads, m.readCols = nil, nil, nil
+}
 
 func (m *Module) Create(c vtab.Context, args []string) (vtab.Table, error) { return m.Connect(c, args) }
 func (m *Module) Connect(c vtab.Context, args []string) (vtab.Table, error) {
@@ -533,6 +577,9 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		}
 		if reach := t.m.reach[t.alias]; reach != nil {
 			rows = reach.FilterReadRows(t.rel.catalog.Name, rows, scopeVal)
+		}
+		if err := t.m.hold(ctx, t.alias, rows); err != nil {
+			return err
 		}
 		t.m.reads[key] = rows
 	}
