@@ -61,13 +61,16 @@ func TestEveryRegistryFileSettlesOrRefusesEveryCommand(t *testing.T) {
 				}
 				name := strings.Join(append([]string{m.ID, file.Path, rule.Executable}, rule.Verbs...), " ")
 				t.Run(name, func(t *testing.T) {
-					home, project := t.TempDir(), t.TempDir()
+					home, project, machine := t.TempDir(), t.TempDir(), t.TempDir()
 					path := filepath.Join(project, file.Path)
+					if filepath.IsAbs(file.Path) {
+						path = filepath.Join(machine, file.Path)
+					}
 					if rest, ok := strings.CutPrefix(file.Path, "~/"); ok {
 						path = filepath.Join(home, rest)
 					}
 					settle := func(match classified) (map[string]string, *RegistryRefusal) {
-						settings, refusal := readRegistrySettings(m, rule, registryPlaces{home: home, folder: filepath.Join(project, "sub"), project: project})
+						settings, refusal := readRegistrySettings(m, rule, registryPlaces{home: home, folder: filepath.Join(project, "sub"), project: project, machine: machine})
 						if refusal != nil {
 							return nil, refusal
 						}
@@ -139,7 +142,7 @@ func TestSettingsThatNameNoOtherRegistryChangeNothing(t *testing.T) {
 				}
 				home := t.TempDir()
 				writeSettings(t, filepath.Join(home, rest), unnamedSettings[file.Reader])
-				settings, unreadable := readRegistrySettings(command.manager, command.rule, registryPlaces{home: home})
+				settings, unreadable := readRegistrySettings(command.manager, command.rule, registryPlaces{home: home, machine: home})
 				if unreadable != nil {
 					t.Fatalf("%s %s: refusal %+v", command.manager.ID, file.Path, unreadable)
 				}

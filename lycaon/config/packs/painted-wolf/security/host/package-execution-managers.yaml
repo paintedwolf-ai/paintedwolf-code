@@ -52,7 +52,7 @@ token_files:
   - "~/.dart/pub-credentials.json"
 
 # `registry_files` are settings in which a manager may name registries: ~/ is the
-# person's file, anything else lies in the command's folder or above it in the
+# person's file, / is the machine's, anything else lies in the command's folder or above it in the
 # project. Reader `none` refuses the run while the file exists. An
 # `added_registry_flags` entry searches beside the default registry.
 # `scope_environment` is the variable that names the registry of one name scope.
@@ -218,6 +218,9 @@ managers:
       - {path: "~/.config/pip/pip.conf", reader: pip}
       - {path: "~/.pip/pip.conf", reader: pip}
       - {path: "~/Library/Application Support/pip/pip.conf", reader: pip}
+      - {path: "/Library/Application Support/pip/pip.conf", reader: pip}
+      - {path: /etc/pip.conf, reader: pip}
+      - {path: /etc/xdg/pip/pip.conf, reader: pip}
     registry_environment: [pip_index_url, pip_extra_index_url, pip_find_links]
     settings_environment: [pip_config_file]
     commands:
@@ -334,6 +337,9 @@ managers:
       - {path: "~/.config/pip/pip.conf", reader: pip}
       - {path: "~/.pip/pip.conf", reader: pip}
       - {path: "~/Library/Application Support/pip/pip.conf", reader: pip}
+      - {path: "/Library/Application Support/pip/pip.conf", reader: pip}
+      - {path: /etc/pip.conf, reader: pip}
+      - {path: /etc/xdg/pip/pip.conf, reader: pip}
     registry_environment: [pip_index_url, pip_extra_index_url, pip_find_links]
     settings_environment: [pip_config_file]
     commands:
@@ -482,6 +488,9 @@ managers:
     registry: rubygems
     registry_files:
       - {path: "~/.bundle/config", reader: bundler, executables: [bundle]}
+      - {path: .bundle/config, reader: bundler, executables: [bundle]}
+    registry_environment: [bundle_mirror__all]
+    settings_environment: [bundle_config, bundle_user_config, bundle_user_home, bundle_app_config]
     commands:
       - executable: gem
         verbs: [exec]

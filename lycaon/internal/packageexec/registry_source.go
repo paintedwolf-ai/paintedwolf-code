@@ -17,7 +17,8 @@ import (
 
 // registryFile is one settings file in which a manager may name registries.
 type registryFile struct {
-	// Path starts with ~/ for the person's file; otherwise it is a file name
+	// Path starts with ~/ for the person's file and / for the machine's;
+	// otherwise it is a file name
 	// looked for from the command's folder up to the project.
 	Path string `yaml:"path"`
 	// Reader is a key of registryReaders or none, which refuses the run.
@@ -137,7 +138,7 @@ func readRegistrySettings(m manager, rule commandRule, places registryPlaces) (r
 }
 
 // registryPlaces are the folders in which a run's settings files may lie.
-type registryPlaces struct{ home, config, folder, project string }
+type registryPlaces struct{ home, config, folder, project, machine string }
 
 // paths lists where a declared file may lie. A project file counts in the
 // command's folder and in every folder above it within the project.
@@ -151,6 +152,9 @@ func (p registryPlaces) paths(declared string) []string {
 			out = append(out, filepath.Join(p.config, own))
 		}
 		return normalizedStrings(out)
+	}
+	if filepath.IsAbs(declared) {
+		return []string{filepath.Join("/", p.machine, declared)}
 	}
 	if p.project == "" {
 		return nil
