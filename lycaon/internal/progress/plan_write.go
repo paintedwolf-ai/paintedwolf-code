@@ -117,4 +117,4 @@ func planRun(ctx context.Context, q *db.Queries, key, runID string) (string, err
 	return runID, nil
 }
 
-func storedSeq(n uint64) int64 { return int64(min(max(n, 1), math.MaxInt64)) } //nolint:gosec // G115 — bounded above.
+func storedSeq(n uint64) int64 { return int64(min(max(n, 1), math.MaxInt64)) }

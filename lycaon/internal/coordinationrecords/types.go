@@ -189,9 +189,9 @@ type Deps struct {
 	VisibleRoots      map[string]bool
 	ReviewAssignments map[string]bool
 
-	Workers           WorkerRosterSource
-	Overlays          OverlaySource
-	Findings          findings.Store
+	Workers  WorkerRosterSource
+	Overlays OverlaySource
+	Findings findings.Store
 	// Plan is nil for a worker, which has no plan of its own.
 	Plan              planrows.Source
 	Reviews           ReviewSource
