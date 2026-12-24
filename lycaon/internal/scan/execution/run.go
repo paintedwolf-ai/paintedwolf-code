@@ -39,7 +39,12 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 	}
 	contract, err := scanbase.SelectedScannerContract(ctx, r.Registry, job.CanonicalPath, job.ScannerID, job.Categories...)
 	if err != nil {
-		r.failWithCode(ctx, job, scanbase.FailureDefinitionChanged, err)
+		code := scanbase.FailureDefinitionChanged
+		var unread *scancatalog.UnreadSelectionError
+		if errors.As(err, &unread) {
+			code = scanbase.FailureSelectionUnread
+		}
+		r.failWithCode(ctx, job, code, err)
 		return
 	}
 	_, currentFingerprint, err := scancatalog.ExecutionManifest(contract)

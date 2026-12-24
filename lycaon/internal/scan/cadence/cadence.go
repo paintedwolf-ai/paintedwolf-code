@@ -2,6 +2,8 @@ package cadence
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -104,6 +106,26 @@ func (c *Service) BaselineRoot(ctx context.Context, projectDir string) error {
 		return formatDispatchFailures(transient)
 	}
 	return nil
+}
+
+// ApplySelection matches every root's schedule to a selection that has changed.
+func (c *Service) ApplySelection(ctx context.Context) error {
+	if !configured(c) || !securityOn(c) {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	roots, err := c.series.ListRoots(ctx)
+	if err != nil {
+		return err
+	}
+	var faults []error
+	for _, root := range roots {
+		if _, err := (seriesPlanner{c: c}).syncLocked(ctx, root); err != nil {
+			faults = append(faults, fmt.Errorf("%s: %w", root, err))
+		}
+	}
+	return errors.Join(faults...)
 }
 
 func (c *Service) NoteWrites(ctx context.Context, projectDir string, paths []string) error {

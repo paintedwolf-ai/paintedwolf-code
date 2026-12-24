@@ -2,9 +2,7 @@ package registry
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 
@@ -32,8 +30,11 @@ type Options struct {
 	// HomeDir is the scanner data root. Empty uses the user config directory.
 	HomeDir         string
 	ProcessPriority exec.ProcessPriority
-	// ProjectTierApplies gates project scanner overlays.
-	ProjectTierApplies func(context.Context, string) bool
+	// ProjectApplies reports whether a project's scanner file is trusted.
+	ProjectApplies func(context.Context, string) (bool, error)
+	// ScheduledScanners names the scanners stored for a project: its last
+	// selection that could be read.
+	ScheduledScanners func(ctx context.Context, projectDir string) ([]string, error)
 }
 
 // Impl registers and runs code scanners for gate scans.
@@ -45,60 +46,7 @@ type Impl struct {
 	init        sync.Once
 	scanners    *catalogruntime.Registry[scan.CodeScanner]
 	opts        Options
-	home        string
-
-	// merged caches overlay catalogs by their input file stamps.
-	mergedMu sync.Mutex
-	merged   map[string]mergedCatalog
-}
-
-// mergedCatalog is one cached merge and the file stamps it was read from.
-type mergedCatalog struct {
-	stamps [2]fileStamp
-	cfg    *scancatalog.ScannerConfig
-}
-
-type fileStamp struct {
-	modifiedNS int64
-	size       int64
-	exists     bool
-}
-
-func stampFile(path string) fileStamp {
-	info, err := os.Stat(path)
-	if err != nil {
-		return fileStamp{}
-	}
-	return fileStamp{modifiedNS: info.ModTime().UnixNano(), size: info.Size(), exists: true}
-}
-
-// mergedConfig returns the merged catalog for overlayDir, re-reading it only
-// when the user or project scanner file changed. When the project's file can't
-// be read, it returns the catalog without it and the error.
-func (r *Impl) mergedConfig(overlayDir string) (*scancatalog.ScannerConfig, error) {
-	stamps := [2]fileStamp{stampFile(scancatalog.UserScannersPath(r.home))}
-	if overlayDir != "" {
-		stamps[1] = stampFile(scancatalog.ProjectScannersPath(overlayDir))
-	}
-	r.mergedMu.Lock()
-	defer r.mergedMu.Unlock()
-	if cached, ok := r.merged[overlayDir]; ok && cached.stamps == stamps {
-		return cached.cfg, nil
-	}
-	cfg, rejected, err := scancatalog.LoadMergedScannerCatalog(r.opts.ModuleRoot, overlayDir, r.home)
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range rejected {
-		if row.Code == scancatalog.RejectProjectUnreadable {
-			return cfg, errors.New(row.Detail)
-		}
-	}
-	if r.merged == nil {
-		r.merged = make(map[string]mergedCatalog)
-	}
-	r.merged[overlayDir] = mergedCatalog{stamps: stamps, cfg: cfg}
-	return cfg, nil
+	selection   *scancatalog.SelectionReader
 }
 
 // New loads scanner catalogs and registers available drivers.
@@ -111,9 +59,10 @@ func New(ctx context.Context, opts Options) (*Impl, error) {
 			return nil, err
 		}
 	}
-	cfg, err := scancatalog.LoadMergedScannerConfig(opts.ModuleRoot, "", home)
-	if err != nil {
-		return nil, err
+	selection := &scancatalog.SelectionReader{ModuleRoot: opts.ModuleRoot, HomeDir: home, ProjectApplies: opts.ProjectApplies}
+	cfg, unread := selection.Read(ctx, "")
+	if unread != nil {
+		return nil, unread
 	}
 	manifest, err := bundled.LoadManifest()
 	if err != nil {
@@ -128,9 +77,9 @@ func New(ctx context.Context, opts Options) (*Impl, error) {
 		return nil, err
 	}
 	reg := &Impl{
-		scanners: catalogruntime.NewRegistry[scan.CodeScanner](),
-		opts:     opts,
-		home:     home,
+		scanners:  catalogruntime.NewRegistry[scan.CodeScanner](),
+		opts:      opts,
+		selection: selection,
 	}
 	reg.scanners.Replace(values)
 	return reg, nil
@@ -265,42 +214,24 @@ func (r *Impl) Get(id string) (scan.CodeScanner, error) {
 
 // List returns the current device selection filtered by categories (empty = all).
 func (r *Impl) List(categories ...api.ScanCategory) ([]scan.ScannerMeta, error) {
-	return r.ListForProject(context.Background(), "", categories...)
+	var err error
+	scanners := r.SelectForProject(context.Background(), "", categories...).Scanners(func(cause *scancatalog.UnreadSelectionError) { err = cause })
+	if err != nil {
+		return nil, err
+	}
+	return scanners, nil
 }
 
-// ListForProject applies trusted project scanner settings.
-func (r *Impl) ListForProject(ctx context.Context, projectDir string, categories ...api.ScanCategory) ([]scan.ScannerMeta, error) {
-	overlayDir := ""
-	if strings.TrimSpace(projectDir) != "" && r.opts.ProjectTierApplies != nil && r.opts.ProjectTierApplies(ctx, projectDir) {
-		overlayDir = projectDir
-	}
-	cfg, unread := r.mergedConfig(overlayDir)
-	if unread != nil {
-		unread = fmt.Errorf("read scanner settings: %w", unread)
-	}
-	if cfg == nil {
-		return nil, unread
-	}
-	var out []scan.ScannerMeta
-	for _, entry := range cfg.Scanners {
-		if !entry.EnabledOrDefault() {
-			continue
-		}
+// SelectForProject returns the selected scanners of the categories (empty = all).
+// While it can't be read, the scheduled scanners stay selected.
+func (r *Impl) SelectForProject(ctx context.Context, projectDir string, categories ...api.ScanCategory) scan.Selection {
+	return scan.Select(ctx, r.selection, projectDir, r.opts.ScheduledScanners, func(entry scancatalog.ScannerEntry) (scan.ScannerMeta, bool) {
 		s, ok := r.scannerRegistry().Get(entry.ID)
-		if !ok {
-			continue
+		if !ok || (len(categories) > 0 && !categoryOverlap(s.Categories(), categories)) {
+			return scan.ScannerMeta{}, false
 		}
-		if len(categories) > 0 && !categoryOverlap(s.Categories(), categories) {
-			continue
-		}
-		out = append(out, scan.ScannerMeta{
-			ID:         s.ID(),
-			Categories: s.Categories(),
-			Name:       s.ID(),
-			Contract:   entry.Contract(),
-		})
-	}
-	return out, unread
+		return scan.ScannerMeta{ID: s.ID(), Categories: s.Categories(), Name: s.ID(), Contract: entry.Contract()}, true
+	})
 }
 
 // RunBest selects the best enabled scanner for requested categories and runs it.
@@ -317,11 +248,11 @@ func (r *Impl) RunBest(ctx context.Context, categories []api.ScanCategory, req s
 		return nil, fmt.Errorf("project dir required")
 	}
 
-	candidates, err := scan.RequireSelectedScanners(ctx, r, req.ProjectDir, categories...)
+	selection, err := scan.RequireSelectedScanners(ctx, r, req.ProjectDir, categories...)
 	if err != nil {
 		return nil, err
 	}
-	best := pickBestScanner(candidates, categories)
+	best := pickBestScanner(selection.Scanners(scan.LogUnreadSelection(ctx, req.ProjectDir)), categories)
 	sc, err := r.Get(best.ID)
 	if err != nil {
 		return nil, err

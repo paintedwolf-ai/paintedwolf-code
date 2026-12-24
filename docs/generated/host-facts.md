@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 808 |
+| OAR host facts | 809 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 96 |
 | Reader fact families | 6 |
@@ -677,6 +677,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.scan_new_status` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SCAN_COMPARE_NOT_COMPLETE (copy)` |
 | `paintedwolf.scan_no_engines` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SCAN_PACK_NO_HOST_ENGINE (copy)` |
 | `paintedwolf.scan_old_status` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SCAN_COMPARE_NOT_COMPLETE (copy)` |
+| `paintedwolf.scan_selection_fault` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SCAN_PACK_NO_HOST_ENGINE (copy)` |
 | `paintedwolf.scope_mode` | `string` | `internal/oar.WorkersFacts` (`lycaon/internal/oar/context_facts.go`, `ledger_record`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `COORDINATOR_WORKER_IN_FLIGHT (copy)`, `SESSION_ASK_MODE_ACTIVE (copy)`, `TASK_SCOPE_PROFILE_READ_ONLY`, `TASK_SCOPE_WRITE_REQUIRED` |
 | `paintedwolf.scout_survey_evidence_present` | `bool` | `internal/oar.GroundingFacts` (`lycaon/internal/oar/context_facts.go`, `ledger_record`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `WORKER_SCOUT_NO_SURVEY_EVIDENCE` |
 | `paintedwolf.scratch_available` | `bool` | `internal/oar.SessionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `GIT_BISECT_DIRTY_TREE (copy)`, `SANDBOX_TERMINAL_PATH_REFUSED (copy)` |

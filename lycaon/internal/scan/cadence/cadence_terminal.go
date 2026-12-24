@@ -3,7 +3,6 @@ package cadence
 import (
 	"context"
 	"log/slog"
-	"slices"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -28,8 +27,8 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 	if err != nil || row == nil {
 		return err
 	}
-	if selected, err := scanbase.ListSelectedScanners(ctx, p.c.Registry, row.CanonicalPath); err == nil && !slices.ContainsFunc(selected, func(meta scanbase.ScannerMeta) bool { return meta.ID == row.ScannerID }) {
-		return p.c.series.DeleteSeries(ctx, row.CanonicalPath, row.ScannerID)
+	if scanbase.SelectedScanners(ctx, p.c.Registry, row.CanonicalPath).State(row.ScannerID) == scanbase.ScannerNotSelected {
+		return p.retireLocked(ctx, *row)
 	}
 	completedAt := nowUTC(p.c)
 	if scan.CompletedAt != nil {
