@@ -262,5 +262,5 @@ func reviewed(t *testing.T) (*workspace.Frame, workspace.Entry, shell.Write) {
 	f, err := d.Capture(t.Context(), r, r.Scope)
 	testutil.FailErr(t, "capture", err)
 	e := f.Entries()[0]
-	return f, e, shell.Write{RootID: e.Key, SQL: "DELETE FROM work", Digest: "digest", Generation: 3, Destructive: true, Objects: []string{"work"}, Effects: map[string]string{"work": "delete (all)"}}
+	return f, e, shell.Write{RootID: e.Key, SQL: "DELETE FROM work", Digest: "digest", Generation: 3, Destructive: true, Objects: []string{"work"}, Effects: map[string]schema.WriteEffect{"work": schema.EffectDeleteAll}}
 }
