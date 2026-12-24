@@ -174,7 +174,7 @@ func (w checkWriter) declare(ctx context.Context, check *VerificationRecord, nex
 
 func (w checkWriter) record(ctx context.Context, objective VerificationObjective, attempt VerificationAttempt) (verificationID string, err error) {
 	observation := attempt.Observation
-	if observation.ReceiptID == "" || observation.Objective != objective {
+	if observation.ReceiptID == "" || observation.Objective != objective || observation.CheckID != w.number {
 		return "", fmt.Errorf("%w: receipt of another check", ErrCheckConflict)
 	}
 	task, err := questionledgers.MapVerification(attempt.Decision.Status, !observation.Executed && observation.RefusalCode != "")
@@ -267,7 +267,7 @@ func readCheckEvent(checks map[uint64]*Check, event questionledgers.SessionEvent
 		if err != nil {
 			return err
 		}
-		body.Observation.Objective = check.Record.Objective
+		body.Observation.CheckID, body.Observation.Objective = body.Check, check.Record.Objective
 		check.Record.History = append(check.Record.History, VerificationAttempt{
 			Observation: body.Observation, Decision: body.Decision, verificationID: event.TaskID,
 		})

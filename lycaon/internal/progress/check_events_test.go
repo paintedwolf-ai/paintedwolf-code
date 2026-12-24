@@ -34,6 +34,7 @@ func newCheck(session, item string, number uint64) *VerificationRecord {
 func observed(check *VerificationRecord, receipt, exit string, artifact VerificationArtifact) *VerificationRecord {
 	next := *check
 	observation := VerificationObservation{
+		CheckID:   check.CheckID,
 		ReceiptID: receipt, Objective: check.Objective, Method: VerificationMethodChildExit, Selector: "unit",
 		Observed: exit, Executed: exit != "",
 	}

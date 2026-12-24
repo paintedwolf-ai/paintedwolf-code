@@ -86,7 +86,7 @@ func ReconcileTerminalObjectives(
 		var objDecision api.VerificationDecision
 		if hasSnap && u.ChildReceiptID != "" {
 			for _, row := range snap.Rows {
-				if row.ID == b.Objective.ItemID && row.Verification != nil && row.Verification.Decision.ReceiptID == u.ChildReceiptID {
+				if row.Verification != nil && row.Verification.CheckID == b.CheckID && row.Verification.Decision.ReceiptID == u.ChildReceiptID {
 					objDecision = row.Verification.Decision.Status
 					break
 				}
@@ -94,6 +94,7 @@ func ReconcileTerminalObjectives(
 		}
 		if execState == api.VerificationExecutionStateUnstarted && b.RunDisposition == api.VerificationRunDispositionExact && progressStore != nil && refusalCode != "" {
 			obs := progress.VerificationObservation{
+				CheckID:     b.CheckID,
 				ReceiptID:   b.ToolCallID,
 				Objective:   b.Objective,
 				Method:      "child_exit",
@@ -108,12 +109,7 @@ func ReconcileTerminalObjectives(
 				CurrentArtifact: progress.VerificationArtifact{Kind: b.Objective.Artifact.Kind},
 				Observation:     &obs,
 			}); applyErr == nil {
-				for _, row := range applied.Snapshot.Rows {
-					if row.ID == b.Objective.ItemID && row.Verification != nil {
-						objDecision = row.Verification.Decision.Status
-						break
-					}
-				}
+				objDecision = applied.ObservedCheck.Record.Decision.Status
 			}
 		}
 
@@ -128,6 +124,7 @@ func ReconcileTerminalObjectives(
 			RootSessionID:        b.RootSessionID,
 			TurnID:               b.Objective.TurnID,
 			ObjectiveID:          b.Objective.ItemID,
+			CheckID:              b.CheckID,
 			ToolCallID:           b.ToolCallID,
 			ChildReceiptID:       u.ChildReceiptID,
 			RunDisposition:       b.RunDisposition,

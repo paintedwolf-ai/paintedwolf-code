@@ -82,6 +82,22 @@ func (c *candidateCollector) applyFreshness(att *api.CompletionReportVerificatio
 	}
 }
 
+// replaced reports whether the item now has another check than the one a run was
+// started for.
+func (c *candidateCollector) replaced(item string, checkID uint64) bool {
+	row, ok := c.objByID[item]
+	return ok && row.Verification.CheckID != checkID
+}
+
+// relatedToReplacement is how a run of a replaced check stands to the item's
+// check: it certifies nothing there.
+func relatedToReplacement(was api.VerificationRunDisposition) api.VerificationRunDisposition {
+	if was == api.VerificationRunDispositionExact {
+		return api.VerificationRunDispositionRelated
+	}
+	return was
+}
+
 func (c *candidateCollector) addSettlements() {
 	for _, s := range c.in.Settlements {
 		key := "settlement:" + s.ProgramID + "|" + s.TerminalOccurrenceID
@@ -107,8 +123,9 @@ func (c *candidateCollector) addSettlements() {
 			display = checkRef
 		}
 		subject := runeclamp.ClampBytes(strings.TrimSpace(c.screen(s.Subject)), 240)
-		if subject == "" && s.ObjectiveID != "" {
-			if row, ok := c.objByID[s.ObjectiveID]; ok && row.Verification != nil {
+		replaced := c.replaced(s.ObjectiveID, s.CheckID)
+		if subject == "" && !replaced {
+			if row, ok := c.objByID[s.ObjectiveID]; ok {
 				subject = runeclamp.ClampBytes(strings.TrimSpace(c.screen(row.Verification.Objective.Artifact.Identity)), 240)
 			}
 		}
@@ -129,11 +146,14 @@ func (c *candidateCollector) addSettlements() {
 			exitCode = &v
 		}
 		var assertionSatisfied *bool
-		if s.AssertionSatisfied != nil {
+		if s.AssertionSatisfied != nil && !replaced {
 			v := *s.AssertionSatisfied
 			assertionSatisfied = &v
 		}
-		disp := s.RunDisposition
+		disp, decision := s.RunDisposition, s.ObjectiveDecision
+		if replaced {
+			disp, decision = relatedToReplacement(disp), ""
+		}
 		att := api.CompletionReportVerificationAttempt{
 			CheckRef:           checkRef,
 			ToolCallID:         strings.TrimSpace(s.ToolCallID),
@@ -141,7 +161,7 @@ func (c *candidateCollector) addSettlements() {
 			ObjectiveID:        s.ObjectiveID,
 			Subject:            subject,
 			ObservedVersion:    s.SourceRevision,
-			ObjectiveDecision:  s.ObjectiveDecision,
+			ObjectiveDecision:  decision,
 			RunDisposition:     disp,
 			ExecutionState:     execState,
 			ObservedVerdict:    observedVerdict,
@@ -198,6 +218,9 @@ func (c *candidateCollector) addRunningBindings() {
 			continue
 		}
 		disp := b.RunDisposition
+		if c.replaced(b.Objective.ItemID, b.CheckID) {
+			disp = relatedToReplacement(disp)
+		}
 		match := api.VerificationSourceMatchUnknown
 		if a := b.Objective.Artifact; a.Kind == progress.VerificationArtifactSourceTree {
 			match = sourceMatch(a.Version, a.Identity, c.in.CurrentRevision, c.in.CurrentRootDigest)

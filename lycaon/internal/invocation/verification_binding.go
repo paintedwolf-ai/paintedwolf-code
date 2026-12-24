@@ -53,9 +53,11 @@ type ProgramObjectiveBinding struct {
 	ToolName       string
 	RunDisposition api.VerificationRunDisposition // exact or related
 	DisplayName    string
-	Objective      progress.VerificationObjective
-	DeclaredAt     time.Time
-	AdmittedAt     time.Time
+	// CheckID is the check the run was started for.
+	CheckID    uint64
+	Objective  progress.VerificationObjective
+	DeclaredAt time.Time
+	AdmittedAt time.Time
 }
 
 // VerificationSettlement is one idempotently published terminal or blocked
@@ -67,6 +69,7 @@ type VerificationSettlement struct {
 	RootSessionID        string
 	TurnID               string
 	ObjectiveID          string
+	CheckID              uint64
 	ToolCallID           string
 	ChildReceiptID       string
 	RunDisposition       api.VerificationRunDisposition
@@ -113,14 +116,14 @@ func (s *VerificationBindingStore) RecordProgramObjective(ctx context.Context, b
 	}
 	_, err := s.database.ExecContext(ctx, `
 		INSERT INTO invocation_program_objectives (
-			program_id, session_id, root_session_id, turn_id, objective_id,
+			program_id, session_id, root_session_id, turn_id, objective_id, check_id,
 			tool_call_id, tool_name, run_disposition,
 			artifact_kind, artifact_identity, artifact_version,
 			predicate_kind, predicate_checker, predicate_selector, predicate_expected,
 			display_name, declared_at, admitted_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(program_id) DO NOTHING`,
-		b.ProgramID, b.SessionID, rootID, b.Objective.TurnID, b.Objective.ItemID,
+		b.ProgramID, b.SessionID, rootID, b.Objective.TurnID, b.Objective.ItemID, b.CheckID,
 		b.ToolCallID, b.ToolName, b.RunDisposition,
 		b.Objective.Artifact.Kind, b.Objective.Artifact.Identity, b.Objective.Artifact.Version,
 		b.Objective.Predicate.Kind, b.Objective.Predicate.Checker, b.Objective.Predicate.Selector, b.Objective.Predicate.Expected,
@@ -137,7 +140,7 @@ func (s *VerificationBindingStore) ReadProgramObjective(ctx context.Context, ses
 	var b ProgramObjectiveBinding
 	var declaredAt, admittedAt string
 	err := s.database.QueryRowContext(ctx, `
-		SELECT program_id, session_id, root_session_id, turn_id, objective_id,
+		SELECT program_id, session_id, root_session_id, turn_id, objective_id, check_id,
 		       tool_call_id, tool_name, run_disposition,
 		       artifact_kind, artifact_identity, artifact_version,
 		       predicate_kind, predicate_checker, predicate_selector, predicate_expected,
@@ -146,7 +149,7 @@ func (s *VerificationBindingStore) ReadProgramObjective(ctx context.Context, ses
 		WHERE program_id = ? AND (? = '' OR session_id = ? OR root_session_id = ?)`,
 		programID, sessionID, sessionID, sessionID,
 	).Scan(
-		&b.ProgramID, &b.SessionID, &b.RootSessionID, &b.Objective.TurnID, &b.Objective.ItemID,
+		&b.ProgramID, &b.SessionID, &b.RootSessionID, &b.Objective.TurnID, &b.Objective.ItemID, &b.CheckID,
 		&b.ToolCallID, &b.ToolName, &b.RunDisposition,
 		&b.Objective.Artifact.Kind, &b.Objective.Artifact.Identity, &b.Objective.Artifact.Version,
 		&b.Objective.Predicate.Kind, &b.Objective.Predicate.Checker, &b.Objective.Predicate.Selector, &b.Objective.Predicate.Expected,
@@ -186,7 +189,7 @@ func (s *VerificationBindingStore) ListPendingProgramObjectives(ctx context.Cont
 		var b ProgramObjectiveBinding
 		var declaredAt, admittedAt string
 		if err := rows.Scan(
-			&b.ProgramID, &b.SessionID, &b.RootSessionID, &b.Objective.TurnID, &b.Objective.ItemID,
+			&b.ProgramID, &b.SessionID, &b.RootSessionID, &b.Objective.TurnID, &b.Objective.ItemID, &b.CheckID,
 			&b.ToolCallID, &b.ToolName, &b.RunDisposition,
 			&b.Objective.Artifact.Kind, &b.Objective.Artifact.Identity, &b.Objective.Artifact.Version,
 			&b.Objective.Predicate.Kind, &b.Objective.Predicate.Checker, &b.Objective.Predicate.Selector, &b.Objective.Predicate.Expected,
@@ -253,15 +256,15 @@ func (s *VerificationBindingStore) recordVerificationSettlementTx(
 		res, err := tx.ExecContext(ctx, `
 			INSERT INTO verification_settlements (
 				program_id, terminal_occurrence_id, session_id, root_session_id,
-				turn_id, objective_id, tool_call_id, child_receipt_id,
+				turn_id, objective_id, check_id, tool_call_id, child_receipt_id,
 				run_disposition, execution_state, observed_verdict, objective_decision,
 				exit_code, assertion_satisfied,
 				source_revision, source_root_digest, subject, detail_ref, refusal_code, display_name,
 				settled_at
-			) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 			WHERE NOT EXISTS (SELECT 1 FROM verification_settlements WHERE program_id = ?)`,
 			rec.ProgramID, rec.TerminalOccurrenceID, rec.SessionID, rootID,
-			rec.TurnID, rec.ObjectiveID, rec.ToolCallID, rec.ChildReceiptID,
+			rec.TurnID, rec.ObjectiveID, rec.CheckID, rec.ToolCallID, rec.ChildReceiptID,
 			rec.RunDisposition, rec.ExecutionState, rec.ObservedVerdict, rec.ObjectiveDecision,
 			exitCode, assertionSatisfied,
 			rec.SourceRevision, rec.SourceRootDigest, rec.Subject, rec.DetailRef, rec.RefusalCode, rec.DisplayName,
@@ -292,14 +295,14 @@ func (s *VerificationBindingStore) recordVerificationSettlementTx(
 	res, err := tx.ExecContext(ctx, `
 		INSERT OR IGNORE INTO verification_settlements (
 			program_id, terminal_occurrence_id, session_id, root_session_id,
-			turn_id, objective_id, tool_call_id, child_receipt_id,
+			turn_id, objective_id, check_id, tool_call_id, child_receipt_id,
 			run_disposition, execution_state, observed_verdict, objective_decision,
 			exit_code, assertion_satisfied,
 			source_revision, source_root_digest, subject, detail_ref, refusal_code, display_name,
 			settled_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rec.ProgramID, rec.TerminalOccurrenceID, rec.SessionID, rootID,
-		rec.TurnID, rec.ObjectiveID, rec.ToolCallID, rec.ChildReceiptID,
+		rec.TurnID, rec.ObjectiveID, rec.CheckID, rec.ToolCallID, rec.ChildReceiptID,
 		rec.RunDisposition, rec.ExecutionState, rec.ObservedVerdict, rec.ObjectiveDecision,
 		exitCode, assertionSatisfied,
 		rec.SourceRevision, rec.SourceRootDigest, rec.Subject, rec.DetailRef, rec.RefusalCode, rec.DisplayName,
@@ -326,7 +329,7 @@ func (s *VerificationBindingStore) ListVerificationSettlements(ctx context.Conte
 	}
 	rows, err := s.database.QueryContext(ctx, `
 		SELECT program_id, terminal_occurrence_id, session_id, root_session_id,
-		       turn_id, objective_id, tool_call_id, child_receipt_id,
+		       turn_id, objective_id, check_id, tool_call_id, child_receipt_id,
 		       run_disposition, execution_state, observed_verdict, objective_decision,
 		       exit_code, assertion_satisfied,
 		       source_revision, source_root_digest, subject, detail_ref, refusal_code, display_name,
@@ -347,7 +350,7 @@ func (s *VerificationBindingStore) ListVerificationSettlements(ctx context.Conte
 		var settledAt string
 		if err := rows.Scan(
 			&rec.ProgramID, &rec.TerminalOccurrenceID, &rec.SessionID, &rec.RootSessionID,
-			&rec.TurnID, &rec.ObjectiveID, &rec.ToolCallID, &rec.ChildReceiptID,
+			&rec.TurnID, &rec.ObjectiveID, &rec.CheckID, &rec.ToolCallID, &rec.ChildReceiptID,
 			&rec.RunDisposition, &rec.ExecutionState, &rec.ObservedVerdict, &rec.ObjectiveDecision,
 			&exitCode, &assertionSatisfied,
 			&rec.SourceRevision, &rec.SourceRootDigest, &rec.Subject, &rec.DetailRef, &rec.RefusalCode, &rec.DisplayName,
@@ -397,7 +400,7 @@ func (s *VerificationBindingStore) ListUnsettledTerminalObjectives(ctx context.C
 		var declaredAt, admittedAt, settledAt string
 		var statusCode sql.NullInt64
 		if err := rows.Scan(
-			&u.Binding.ProgramID, &u.Binding.SessionID, &u.Binding.RootSessionID, &u.Binding.Objective.TurnID, &u.Binding.Objective.ItemID,
+			&u.Binding.ProgramID, &u.Binding.SessionID, &u.Binding.RootSessionID, &u.Binding.Objective.TurnID, &u.Binding.Objective.ItemID, &u.Binding.CheckID,
 			&u.Binding.ToolCallID, &u.Binding.ToolName, &u.Binding.RunDisposition,
 			&u.Binding.Objective.Artifact.Kind, &u.Binding.Objective.Artifact.Identity, &u.Binding.Objective.Artifact.Version,
 			&u.Binding.Objective.Predicate.Kind, &u.Binding.Objective.Predicate.Checker, &u.Binding.Objective.Predicate.Selector, &u.Binding.Objective.Predicate.Expected,

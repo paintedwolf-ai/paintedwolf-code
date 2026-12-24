@@ -913,6 +913,7 @@ type InvocationProgramObjectives struct {
 	RootSessionID     string `json:"root_session_id"`
 	TurnID            string `json:"turn_id"`
 	ObjectiveID       string `json:"objective_id"`
+	CheckID           int64  `json:"check_id"`
 	ToolCallID        string `json:"tool_call_id"`
 	ToolName          string `json:"tool_name"`
 	RunDisposition    string `json:"run_disposition"`
@@ -2554,6 +2555,7 @@ type VerificationSettlements struct {
 	RootSessionID        string        `json:"root_session_id"`
 	TurnID               string        `json:"turn_id"`
 	ObjectiveID          string        `json:"objective_id"`
+	CheckID              int64         `json:"check_id"`
 	ToolCallID           string        `json:"tool_call_id"`
 	ChildReceiptID       string        `json:"child_receipt_id"`
 	RunDisposition       string        `json:"run_disposition"`

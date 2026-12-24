@@ -209,7 +209,7 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 		Predicate: progress.VerificationPredicate{Kind: progress.VerificationPredicateExitStatus, Selector: "unit", Expected: "0"},
 	}
 	observation := progress.VerificationObservation{
-		ReceiptID: "receipt-1", Objective: objective, Method: progress.VerificationMethodChildExit, Selector: "unit", Observed: "0", Executed: true,
+		CheckID: 1, ReceiptID: "receipt-1", Objective: objective, Method: progress.VerificationMethodChildExit, Selector: "unit", Observed: "0", Executed: true,
 	}
 	decision := objective.Evaluate(objective.Artifact, observation)
 	testutil.FailErr(t, "record a passed check", db.InTx(ctx, store, nil, nil, func(_ *db.Queries, tx *sql.Tx) error {

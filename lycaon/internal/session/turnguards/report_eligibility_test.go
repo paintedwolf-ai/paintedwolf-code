@@ -244,6 +244,7 @@ func failedVerificationFixture(t *testing.T) (progress.Row, *sessionverification
 		State: progress.ProgressStatePending,
 		Label: "Run full verification gate",
 		Verification: &progress.VerificationRecord{
+			CheckID: 2,
 			Objective: progress.VerificationObjective{
 				ItemID:    "p2",
 				SessionID: "coord-1",
@@ -271,6 +272,7 @@ func failedVerificationFixture(t *testing.T) (progress.Row, *sessionverification
 		RootSessionID:        "coord-1",
 		TurnID:               "u1",
 		ObjectiveID:          "p2",
+		CheckID:              2,
 		ToolCallID:           "call-full-fail-1",
 		ChildReceiptID:       "rcpt-full-fail-1",
 		RunDisposition:       "exact",
@@ -384,6 +386,7 @@ func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
 
 	noReceiptRow := failedRow
 	noReceiptRow.Verification = &progress.VerificationRecord{
+		CheckID:   2,
 		Objective: failedRow.Verification.Objective,
 		Decision:  progress.VerificationDecision{Status: "failed"},
 	}

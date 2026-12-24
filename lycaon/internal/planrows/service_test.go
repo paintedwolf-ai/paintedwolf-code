@@ -161,7 +161,9 @@ func TestRowsAndTheToolLeaveOnePlan(t *testing.T) {
 		},
 		{
 			progress.Mutation{Add: []progress.AddRowSpec{{Label: "review"}}},
-			func() []recordrelations.WriteRequest { return []recordrelations.WriteRequest{f.item("review", "pending", nil)} },
+			func() []recordrelations.WriteRequest {
+				return []recordrelations.WriteRequest{f.item("review", "pending", nil)}
+			},
 		},
 		{
 			progress.Mutation{Add: []progress.AddRowSpec{{Label: "first", AfterID: "start"}}},
@@ -381,7 +383,7 @@ func TestAReceiptDecidesARowsCheck(t *testing.T) {
 	_, err := f.plans.Apply(t.Context(), session, progress.Mutation{}, progress.ApplyOptions{
 		CurrentArtifact: record.Objective.Artifact,
 		Observation: &progress.VerificationObservation{
-			ReceiptID: "receipt", Objective: record.Objective, Method: progress.VerificationMethodTestSuite, Selector: "./...", Observed: "pass", Count: 3, Executed: true,
+			CheckID: record.CheckID, ReceiptID: "receipt", Objective: record.Objective, Method: progress.VerificationMethodTestSuite, Selector: "./...", Observed: "pass", Count: 3, Executed: true,
 		},
 	})
 	testutil.FailErr(t, "observe", err)
