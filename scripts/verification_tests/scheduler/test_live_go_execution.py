@@ -333,6 +333,7 @@ func TestFixture(t *testing.T) {
 
         self.await_condition(has_advisory, run)
         run.terminate()
-        run.communicate(timeout=30)
+        self.collected.add(run)
+        run.communicate()
         self.await_condition(lambda: not self.queue.status()["runs"])
         self.assertEqual(self.queue.status()["capacity"]["reserved"], 0)
