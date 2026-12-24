@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -57,21 +58,21 @@ func TestPythonMutationRefusedBeforeItsEffectCanRunLater(t *testing.T) {
 			dir := t.TempDir()
 			testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a"), 0o600))
 			refusal := errors.New("not now")
-			review := refusal
+			policy := refusal
+			ctx := tools.WithAgentPolicy(t.Context(), func(context.Context, []agentpolicy.Target) error { return policy })
 			tctx := provenanceCtx(dir, &fakeSourceLedger{})
-			tctx.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return review }
 			door := NewPythonMutationDoor(tctx, []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}})
 			operations := memoryOperations{}
 			door.SetOperationLedger(operations)
 
-			if err := tc.apply(t.Context(), door); !errors.Is(err, refusal) {
+			if err := tc.apply(ctx, door); !errors.Is(err, refusal) {
 				t.Fatalf("first attempt = %v, want the refusal", err)
 			}
 			if got := operations["op"].Status; got != pythondocuments.OperationNotApplied {
 				t.Fatalf("recorded status %q, want %q", got, pythondocuments.OperationNotApplied)
 			}
-			review = nil
-			testutil.FailErr(t, "second attempt", tc.apply(t.Context(), door))
+			policy = nil
+			testutil.FailErr(t, "second attempt", tc.apply(ctx, door))
 			if got := operations["op"].Status; got != pythondocuments.OperationCommitted {
 				t.Fatalf("recorded status %q, want %q", got, pythondocuments.OperationCommitted)
 			}

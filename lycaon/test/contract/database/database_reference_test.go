@@ -79,7 +79,7 @@ const calledSymbol = "Callee"
 
 func verifyCallerCLI(t *testing.T, f *databaseFixture, engine *prompts.FileTemplateEngine, operand string) {
 	t.Helper()
-	help, err := prompts.NewGuidanceRenderer(engine).RenderWithReach(t.Context(), promptstest.StockToolReach(t, "command"), "enrich/workspace-python", prompts.WorkspacePythonFacts("db", "root.db", true))
+	help, err := prompts.NewGuidanceRenderer(engine).RenderWithReach(t.Context(), promptstest.StockToolReach(t, "command"), "enrich/workspace-python", prompts.WorkspacePythonFacts("db", "root.db", false))
 	testutil.FailErr(t, "render shipped help", err)
 	_, query, _ := callerLesson(t, help)
 	script := ".parameter set :symbol '" + calledSymbol + "'\n" + strings.Replace(query, "?", ":symbol", 1) + ";\n"

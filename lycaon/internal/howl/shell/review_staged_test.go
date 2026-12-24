@@ -315,6 +315,7 @@ func TestStagedReviewScreenedValues(t *testing.T) {
 			FileEffects: []shell.StagedFileEffect{
 				{Op: "write", RootID: "visible", Path: "cfg.env", Content: []byte("API_KEY=" + secret)},
 			},
+			FileChanges: []shell.ReviewFileChange{{Op: "write", RootID: "visible", Path: "cfg.env", After: "API_KEY=" + secret}},
 		}
 		prep, err := shell.PreflightStaged(t.Context(), req)
 		testutil.FailErr(t, "preflight", err)

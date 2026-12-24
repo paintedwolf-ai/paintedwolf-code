@@ -56,6 +56,7 @@ func newHeldFixture(t *testing.T, count int) *heldFixture {
 		req := shell.PublishStagedRequest{Stage: st, Invocation: shell.Invocation{Args: []string{db.operand}, Broker: base.broker, Budget: base.budget, OperationID: "program:" + e.Key}}
 		prepared, err := shell.PreflightStaged(t.Context(), req)
 		testutil.FailErr(t, "preflight", err)
+		t.Cleanup(prepared.Release)
 		fx.stages, fx.prepared, fx.requests = append(fx.stages, st), append(fx.prepared, prepared), append(fx.requests, req)
 	}
 	return fx

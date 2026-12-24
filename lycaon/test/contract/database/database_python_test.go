@@ -295,6 +295,16 @@ func (d *workspaceDrafts) VisitUnsavedDocuments(_ context.Context, _ string, _ s
 	return nil
 }
 
+func (d *workspaceDrafts) DocumentRevisions(context.Context, string) (map[string]int64, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	revisions := make(map[string]int64, len(d.docs))
+	for _, doc := range d.docs {
+		revisions[doc.ID] = doc.Revision
+	}
+	return revisions, nil
+}
+
 func renderedPythonFolder(t *testing.T, text string) string {
 	t.Helper()
 	var key string
