@@ -3,6 +3,7 @@ package turnexecution
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -10,12 +11,14 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/session/turnsettlement"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -219,4 +222,51 @@ func TestRecordNoAssistantOutcome_CarriesTypedFieldsWithoutStaleCompletion(t *te
 			}
 		}
 	})
+}
+
+// Only a chat's turn is held for a fact that could not be read, and the chat
+// says so. A worker's round, a stop and a failed turn end as what they are.
+func TestAnUnreadFactHoldsOnlyAChatsTurn(t *testing.T) {
+	st := storetest.New(t, testdbseed.DefaultProjectID)
+	unread := &noticeerr.UnreadError{Fact: "workflow", Cause: errors.New("store cannot be read")}
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	for name, tc := range map[string]struct {
+		ctx    context.Context
+		worker bool
+		err    error
+		held   bool
+	}{
+		"chat":        {ctx: t.Context(), err: fmt.Errorf("run the turn: %w", unread), held: true},
+		"worker":      {ctx: t.Context(), worker: true, err: unread},
+		"stopped":     {ctx: stopped, err: unread},
+		"failed turn": {ctx: t.Context(), err: errors.New("provider failed")},
+		"finished":    {ctx: t.Context()},
+	} {
+		sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create chat", err)
+		if tc.worker {
+			sess, err = st.Sessions.CreateChild(t.Context(), sess, api.SpawnChildRequest{AgentType: "explore", Prompt: "look"})
+			testutil.FailErr(t, "create worker", err)
+		}
+		svc := &Service{
+			Settlement: turnsettlement.New(st.Sessions, lifecycle.New(st.Sessions), nil, nil, nil, nil),
+			Transcript: transcript.New(st.Sessions, st.Transcript, st.Turns, st.People, nil),
+		}
+		held := svc.holdUnread(tc.ctx, sess, tc.err)
+		if (held != nil) != tc.held {
+			t.Fatalf("%s: held = %+v", name, held)
+		}
+		messages, err := st.Transcript.GetMessages(t.Context(), sess.ID)
+		testutil.FailErr(t, "read transcript", err)
+		var notices []string
+		for _, message := range messages {
+			if message.Kind == api.MessageKindCloseoutBlocked && message.HostSignalID == turnsettlement.WorkflowUnreadCode {
+				notices = append(notices, message.ID)
+			}
+		}
+		if !tc.held && len(notices) != 0 || tc.held && (len(notices) != 1 || held.MessageID != notices[0] || !held.IsCloseoutBlocked()) {
+			t.Fatalf("%s: notices %v, result %+v", name, notices, held)
+		}
+	}
 }
