@@ -71,9 +71,16 @@ def durations_path(queue):
     return queue.history / "package-durations.json"
 
 
-def record_package_durations(queue, stage_key, outcomes):
+def package_work(event, tests):
+    """Seconds a package needs on one worker. Given several it finishes sooner without needing less, so
+    its wall time says how it was run; `tests`, the sum of its tests' own times, and its processor time do
+    not. Wall time stands in for a package whose stage ended without a report of its tests."""
+    return max(event["elapsed"] if tests is None else tests, sum((event.get("cpu") or {}).values()))
+
+
+def record_package_durations(queue, stage_key, outcomes, tests):
     # Only a package that ran to a pass measured its own runtime; a failure or a backstop kill did not.
-    measured = {package: event["elapsed"] for package, event in outcomes.items()
+    measured = {package: package_work(event, tests.get(package)) for package, event in outcomes.items()
                 if event.get("exit_code") == 0 and type(event.get("elapsed")) in (int, float) and event["elapsed"] >= 0}
     if not measured:
         return

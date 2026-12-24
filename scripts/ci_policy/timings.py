@@ -10,6 +10,7 @@ import sys
 import zipfile
 
 from ci_policy import github
+from verification_history import package_work
 from verification_results import GO_EXECUTED_ACTIONS
 
 ARTIFACT = "nightly-timings"
@@ -19,17 +20,16 @@ MAX_BYTES = 4 * 1024 * 1024
 SLOWEST_TESTS = 50
 
 
-def package_lanes():
-    """Lanes that run the Go packages a change affects, so they measure each package."""
-    from verification_plan import catalog
-    return {name for name, lane in catalog()["ci"].items() if lane.get("phases") == "affected-packages"}
+def package_measure(lane):
+    """The package durations a lane is cut by, and the ones it measures: both the way it runs packages."""
+    return "race_packages" if "test:race" in lane["targets"] else "packages"
 
 
-def race_lanes():
-    """Nightly lanes that run the race recipe, so they measure each package under the race detector."""
+def measuring_lanes():
+    """The nightly lanes with fixed shards of Go packages, which measure every package, and what they measure."""
     from verification_plan import catalog
-    return {name for name, lane in catalog()["ci"].items()
-            if "test:race" in lane["targets"] and "nightly" in lane["profiles"]}
+    return {name: package_measure(lane) for name, lane in catalog()["ci"].items()
+            if "shards" in lane and "nightly" in lane["profiles"]}
 
 
 def row_key(lane, shard):
@@ -104,6 +104,10 @@ def package_timings(root, sharded):
     """Keep planner weights separate from per-binary costs, including repeated runs of a package."""
     packages, costs = {}, []
     for events in sorted((root / "verification").glob("*/stage-*-events.jsonl")):
+        try:
+            tests = json.loads(events.with_name(events.name.replace("-events.jsonl", ".json")).read_text())["test_seconds"]
+        except (OSError, ValueError, KeyError):
+            tests = {}
         for line in events.read_text().splitlines():
             try:
                 event = json.loads(line)
@@ -115,7 +119,7 @@ def package_timings(root, sharded):
             if not isinstance(name, str) or not valid_seconds(elapsed, allow_zero=True):
                 continue
             if sharded:
-                packages[name] = packages.get(name, 0) + elapsed
+                packages[name] = packages.get(name, 0) + package_work(event, tests.get(name))
             if "cpu" in event:
                 costs.append({"package": name, "seconds": elapsed, **event["cpu"],
                               "filesystems": event.get("filesystems", {})})
@@ -176,23 +180,23 @@ def merge_specs(paths):
 
 
 def merge(paths):
-    """Durations of lanes that finished, whatever their verdict, by matrix row; every package duration the
-    uninstrumented lane measured; and the slowest tests across lanes."""
-    lanes, packages, race, tests = {}, {}, {}, {}
+    """Durations of lanes that finished, whatever their verdict, by matrix row; every package duration by
+    the way its lane ran it; and the slowest tests across lanes."""
+    lanes, packages, tests = {}, {"packages": {}, "race_packages": {}}, {}
+    measuring = measuring_lanes()
     for path in paths:
         measured = json.loads(path.read_text())
         if (measured.get("basis") == "setup-and-execution" and measured.get("finished") is True
                 and valid_seconds(measured["seconds"])):
             lanes[row_key(measured["lane"], measured["shard"])] = measured["seconds"]
-        for lanes_of, durations in ((package_lanes(), packages), (race_lanes(), race)):
-            if measured.get("lane") in lanes_of:
-                durations.update({name: seconds for name, seconds in measured["packages"].items()
-                                  if valid_seconds(seconds, allow_zero=True)})
+        if measured.get("lane") in measuring:
+            packages[measuring[measured["lane"]]].update(
+                {name: seconds for name, seconds in measured["packages"].items() if valid_seconds(seconds, allow_zero=True)})
         for row in measured.get("tests", []):
             if valid_seconds(row.get("seconds")) and isinstance(row.get("package"), str) and isinstance(row.get("test"), str):
                 key = (row["package"], row["test"])
                 tests[key] = max(tests.get(key, 0), row["seconds"])
-    return {"lanes": lanes, "packages": packages, "race_packages": race,
+    return {"lanes": lanes, **packages,
             "tests": slowest([{"package": package, "test": name, "seconds": seconds}
                               for (package, name), seconds in tests.items()])}
 

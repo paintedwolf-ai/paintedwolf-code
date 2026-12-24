@@ -61,8 +61,12 @@ class MeasuredTimingsTests(unittest.TestCase):
             (batch / "stages.json").write_text(json.dumps(stages))
             run = {"lane": BEHAVIOR, "shard": "1/2", "status": "failed", "exit_code": 1,
                    "started_at": 99, "finished_at": 115}
-            for shard, weights in (("1/2", {"p": 8}), ("", {})):
-                timings.record(root, {**run, "shard": shard})
+            events(root, "b", [{"package": "p", "elapsed": 4, "cpu": costs[1], "filesystems": mounts}])
+            (root / "verification/b/stage-001.json").write_text(json.dumps({"test_seconds": {"p": 6}}))
+            costs.append(costs[1])
+            # In 4 s each: 9.3 processor seconds, a stage without a report, and 6 s of tests beside each other.
+            for lane, shard, weights in ((BEHAVIOR, "1/2", {"p": 19.3}), (RACE, "1/3", {"p": 19.3}), (BEHAVIOR, "", {})):
+                timings.record(root, {**run, "lane": lane, "shard": shard})
                 measured = json.loads((root / "ci/timings.json").read_text())
                 self.assertEqual(measured["packages"], weights)
                 self.assertEqual(measured["package_cpu"], [{"package": "p", "seconds": 4, "filesystems": mounts, **c} for c in costs])
@@ -116,6 +120,24 @@ class MeasuredTimingsTests(unittest.TestCase):
                 paths.append(path)
             self.assertEqual(timings.merge(paths), {"lanes": {f"{BEHAVIOR} 1/2": 900, f"{BEHAVIOR} 2/2": 300, BENCHMARKS: 1500},
                                                     "packages": {"a": 1, "b": 2}, "race_packages": {"a": 25}, "tests": []})
+
+    def test_a_nightly_lane_is_cut_by_what_it_measured_itself(self):
+        measuring = {row["lane"]: row["package_timings"] for row in hosted_plan.matrix("nightly")["include"]
+                     if "shards" in hosted_plan.lanes()[row["lane"]]}
+        self.assertGreater(len(measuring), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for lane in measuring:
+                events = root / lane / "verification/a/stage-001-events.jsonl"
+                events.parent.mkdir(parents=True)
+                (root / lane / "ci").mkdir()
+                events.write_text(json.dumps({"package": lane, "elapsed": 5}) + "\n")
+                timings.record(root / lane, {"lane": lane, "shard": "1/6", "status": "passed", "exit_code": 0,
+                                             "started_at": 1, "finished_at": 9})
+            merged = timings.merge(sorted(root.glob("*/ci/timings.json")))
+        for lane, measure in measuring.items():
+            self.assertIn(lane, merged[measure])
+        self.assertEqual(sum(len(merged[measure]) for measure in set(measuring.values())), len(measuring))
 
     def test_a_lane_ended_by_a_signal_is_not_a_finished_measurement(self):
         with tempfile.TemporaryDirectory() as directory:

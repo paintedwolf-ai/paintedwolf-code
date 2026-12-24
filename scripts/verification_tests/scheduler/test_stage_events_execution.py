@@ -54,7 +54,7 @@ class EventTests(unittest.TestCase):
                     "a": {"exit_code": 0, "elapsed": seconds}, "b": {"exit_code": 0, "elapsed": 1},
                     # A failure or a backstop kill stopped part-way, so neither measured the package.
                     "d": {"exit_code": 1, "elapsed": 5}, "e": {"exit_code": -3, "elapsed": 1800},
-                    "f": {"elapsed": 7}})
+                    "f": {"elapsed": 7}}, {})
             self.assertEqual(package_durations(queue, "stage"), {"a": 20, "b": 1})
             self.assertEqual(package_durations(queue, "other"), {})
 
