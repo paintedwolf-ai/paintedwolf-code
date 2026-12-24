@@ -111,7 +111,7 @@ func recoverShippedPromoteJournal(dataDir, jobID string, promote PromoteRoots, t
 		verify := func(target fseffect.Target) error {
 			return verifyPromoteTarget(target, mutation.TargetExists, os.FileMode(mutation.TargetMode), mutation.TargetSHA256, mutation.Path)
 		}
-		plan := promoteMutation{path: mutation.Path, original: mutation.Original, originalExists: mutation.OriginalExists, originalMode: os.FileMode(mutation.OriginalMode)}
+		plan := promoteMutation{path: mutation.Path, original: mutation.Original, originalExists: mutation.OriginalExists, originalMode: os.FileMode(mutation.OriginalMode), targetExists: mutation.TargetExists}
 		if err := applyOriginalPromoteMutation(promote, task, plan, verify); err != nil {
 			errs = append(errs, fmt.Errorf("restore %s: %w", mutation.Path, err))
 		}

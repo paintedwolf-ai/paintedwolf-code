@@ -138,6 +138,7 @@ func replaceState(root string, before, after sourceledger.RestorableVersion, mod
 	}
 	_, err = fseffect.Replace(fseffect.ReplaceRequest{
 		Location: loc, Source: bytes.NewReader(after.Content), Mode: os.FileMode(mode), DirMode: 0o755,
+		CreateOnly:   before.State == api.SourceVersionStateAbsent,
 		BeforeCommit: func(_ fseffect.Target, _ fseffect.Result) error { return matchState(root, before) },
 	})
 	return err

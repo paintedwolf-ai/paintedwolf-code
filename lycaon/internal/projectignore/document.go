@@ -148,7 +148,7 @@ func Edit(root, section string, change func(*yaml.Node) error) error {
 		return err
 	}
 	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: root, Rel: settingsoverlay.Rel(FileName)}, Source: bytes.NewReader(out.Bytes()), Mode: 0o644, PreserveMode: true, DirMode: 0o750,
+		Location: fseffect.Location{Root: root, Rel: settingsoverlay.Rel(FileName)}, Source: bytes.NewReader(out.Bytes()), Mode: 0o644, PreserveMode: true, CreateOnly: before == nil, DirMode: 0o750,
 		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
 			f, e := target.Open()
 			var current []byte
@@ -178,6 +178,9 @@ func Edit(root, section string, change func(*yaml.Node) error) error {
 			return nil
 		},
 	})
+	if errors.Is(err, os.ErrExist) {
+		return ErrConflict
+	}
 	return err
 }
 

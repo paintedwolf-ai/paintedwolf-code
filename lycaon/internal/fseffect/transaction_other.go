@@ -39,6 +39,10 @@ func (*ReadRoot) Path() string                  { return "" }
 func (*ReadRoot) Open(string) (*os.File, error) { return nil, ErrUnsupported }
 func (*ReadRoot) Close() error                  { return nil }
 
+func RenameToFree(*os.Root, string, string) error { return ErrUnsupported }
+
+func MoveToFree(Location, Location) error { return ErrUnsupported }
+
 func RelocateGuarded(Location, Location, string) error { return ErrUnsupported }
 
 func platformHardLink(HardLinkRequest) error { return ErrUnsupported }

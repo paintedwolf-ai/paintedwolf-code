@@ -90,6 +90,43 @@ func TestStreamPolicyFreshnessIsIndependentOfJournalPreparation(t *testing.T) {
 	}
 }
 
+// A new file never replaces one that another program saves after the last look.
+func TestNewFileKeepsWhatIsSavedAfterTheLastLook(t *testing.T) {
+	for _, mode := range []string{"file", "stream", "batch"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, tc, _, _ := policyFenceFixture(t)
+			path := filepath.Join(tc.Source.Roots[0].Path, "file.txt")
+			journal := &policyFenceJournal{prepared: func() {
+				testutil.FailErr(t, "save the other file", os.WriteFile(path, []byte("theirs"), 0o600))
+			}}
+			tc.Source.SourceMutations = journal
+			var err error
+			if mode == "file" {
+				err = applyAgentFile(ctx, tc, testMutationTarget(path), []byte("reviewed bytes"), nil, "")
+			} else {
+				stage, _, stageErr := stageAgentStream(ctx, tc, agentStreamRequest{Target: testMutationTarget(path), Source: strings.NewReader("reviewed bytes")})
+				testutil.FailErr(t, "stage stream", stageErr)
+				defer stage.Close()
+				if mode == "stream" {
+					_, err = stage.Commit(ctx, tc)
+				} else {
+					var pending sourceeffect.PendingEffects
+					_, pending, err = publishAgentStreams(ctx, tc, nil, []*agentStreamStage{stage})
+					if pending != nil {
+						pending.Close()
+					}
+				}
+			}
+			if !conflictsWithPin(err) || journal.committed != 0 || journal.settled == nil {
+				t.Fatalf("publication = %v, committed %d, settled %v", err, journal.committed, journal.settled)
+			}
+			if body, readErr := os.ReadFile(path); readErr != nil || string(body) != "theirs" {
+				t.Fatalf("file = %q, %v", body, readErr)
+			}
+		})
+	}
+}
+
 func TestRecoveryRemovalRechecksPolicyAfterEveryReview(t *testing.T) {
 	for _, retry := range []bool{false, true} {
 		t.Run(map[bool]string{false: "initial", true: "recovery retry"}[retry], func(t *testing.T) {

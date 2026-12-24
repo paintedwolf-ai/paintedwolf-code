@@ -432,9 +432,37 @@ func TestTransactionStagingIsInvisibleToObservers(t *testing.T) {
 	testutil.FailErr(t, "open root", err)
 	defer func() { _ = root.Close() }()
 	change := PlannedChange{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}, Action: ActionWriteRegular, MergedBytes: []byte("a\n")}
-	testutil.FailErr(t, "write", txn.targets.writeTargetRegular(root, change))
+	testutil.FailErr(t, "write", txn.targets.writeTargetRegular(root, change, true))
 	if seen != 1 {
 		t.Fatalf("staged %d times", seen)
+	}
+}
+
+// An absent target is created and never replaces what another program saves after the last look.
+func TestLandingANewEntryKeepsWhatIsSavedMeanwhile(t *testing.T) {
+	for _, action := range []PlannedActionKind{ActionWriteRegular, ActionMkdir, ActionSymlink} {
+		t.Run(string(action), func(t *testing.T) {
+			primary := t.TempDir()
+			target := filepath.Join(primary, "a.txt")
+			txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "race"})
+			testutil.FailErr(t, "begin", err)
+			testutil.FailErr(t, "add roots", txn.addRoots(map[string]string{"primary": primary}))
+			save := func() { testutil.FailErr(t, "save the other file", os.WriteFile(target, []byte("theirs"), 0o600)) }
+			txn.targets.recordPostimage = func(layeredfs.QualifiedPath, *os.File) error { save(); return nil }
+			if action == ActionSymlink {
+				save()
+			}
+			change := PlannedChange{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}, Action: action, MergedBytes: []byte("ours"), LinkTarget: "ours"}
+			if err := txn.targets.applyPlannedChange(change, true); !errors.Is(err, ErrStalePreviewTargetChanged) {
+				t.Fatalf("landing = %v", err)
+			}
+			if body, err := os.ReadFile(target); err != nil || string(body) != "theirs" {
+				t.Fatalf("file = %q, %v", body, err)
+			}
+			if entries, err := os.ReadDir(primary); err != nil || len(entries) != 1 {
+				t.Fatalf("project holds %v, %v", entries, err)
+			}
+		})
 	}
 }
 

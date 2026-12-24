@@ -78,20 +78,13 @@ func copySnapshotStream(ctx context.Context, src, dest string, mode os.FileMode)
 	if !os.SameFile(info, opened) || info.Size() != opened.Size() || !info.ModTime().Equal(opened.ModTime()) {
 		return fmt.Errorf("%w: recovery source changed before copy", ErrCaptureIncomplete)
 	}
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{Location: fseffect.PathLocation(dest), Source: contextReader{ctx: ctx, in: io.LimitReader(file, info.Size()+1)}, Mode: mode.Perm(), BeforeCommit: func(target fseffect.Target, result fseffect.Result) error {
+	_, err = fseffect.Replace(fseffect.ReplaceRequest{Location: fseffect.PathLocation(dest), Source: contextReader{ctx: ctx, in: io.LimitReader(file, info.Size()+1)}, Mode: mode.Perm(), CreateOnly: true, BeforeCommit: func(_ fseffect.Target, result fseffect.Result) error {
 		after, err := file.Stat()
 		if err != nil {
 			return err
 		}
 		if result.Bytes != info.Size() || after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) {
 			return fmt.Errorf("%w: recovery source changed during copy", ErrCaptureIncomplete)
-		}
-		_, statErr := target.Lstat()
-		if statErr == nil {
-			return os.ErrExist
-		}
-		if !os.IsNotExist(statErr) {
-			return statErr
 		}
 		return nil
 	}})
@@ -110,7 +103,7 @@ func copySnapshotSource(ctx context.Context, source archiveSource, dest string) 
 	if len(target) == 0 || int64(len(target)) > maxSymlinkTargetBytes {
 		return false, fmt.Errorf("invalid recovery symlink target")
 	}
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{Location: fseffect.PathLocation(dest), Source: strings.NewReader(target), Mode: fileMode, DirMode: 0o700})
+	_, err = fseffect.Replace(fseffect.ReplaceRequest{Location: fseffect.PathLocation(dest), Source: strings.NewReader(target), Mode: fileMode, DirMode: 0o700, CreateOnly: true})
 	return false, err
 }
 

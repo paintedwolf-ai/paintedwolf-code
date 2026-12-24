@@ -35,7 +35,7 @@ func TestPromotePreservesEscapedPrimaryRootNames(t *testing.T) {
 			t.Fatalf("%s = %q/%q, present=%v", tc.path, current, modified, present)
 		}
 	}
-	testutil.FailErr(t, "write escaped primary path", promote.writePrimaryBytes(task, "./@library/file.txt", []byte("promoted"), nil, nil))
+	testutil.FailErr(t, "write escaped primary path", promote.writePrimaryBytes(task, "./@library/file.txt", []byte("promoted"), nil, true, nil))
 	actual, err := os.ReadFile(filepath.Join(primary, "@library/file.txt"))
 	testutil.FailErr(t, "read primary result", err)
 	if string(actual) != "promoted" {

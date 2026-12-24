@@ -320,12 +320,10 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err := injectAt(inject, stageValidated); err != nil {
 			return result, err
 		}
-		if req.ReviewStaged != nil {
-			if err := verifyWindowsTarget(windowsTarget{parent: parent, name: tmpName}, result, req.CopyBuffer); err != nil {
-				return result, fmt.Errorf("reviewed staging changed: %w", err)
-			}
+		if err := verifyWindowsTarget(windowsTarget{parent: parent, name: tmpName}, result, req.CopyBuffer); err != nil {
+			return result, fmt.Errorf("staged file changed: %w", err)
 		}
-		if err := renameWindowsHandle(windows.Handle(tmp.Fd()), parent.handle, parent.name); err != nil {
+		if err := renameWindowsEntry(windows.Handle(tmp.Fd()), parent.handle, parent.name, !req.CreateOnly); err != nil {
 			return result, fmt.Errorf("commit replacement: %w", err)
 		}
 		committed = true
@@ -385,10 +383,6 @@ type fileRenameInformation struct {
 	RootDirectory   windows.Handle
 	FileNameLength  uint32
 	FileName        [1]uint16
-}
-
-func renameWindowsHandle(handle, parent windows.Handle, name string) error {
-	return renameWindowsEntry(handle, parent, name, true)
 }
 
 func renameWindowsEntry(handle, parent windows.Handle, name string, replace bool) error {
@@ -514,6 +508,32 @@ func ReplaceByRelocateGuarded(from, to Location, expected string) error {
 		return ErrPostcondition
 	}
 	return relocateEntry(from, to, true, expected)
+}
+
+// MoveToFree moves a target to a free name. A taken name returns os.ErrExist.
+func MoveToFree(from, to Location) error {
+	return relocateEntry(from, to, false, "")
+}
+
+// RenameToFree moves an entry beneath root to a free name. A taken name returns
+// os.ErrExist. The caller synchronizes the folders.
+func RenameToFree(root *os.Root, from, to string) error {
+	source, err := root.Open(filepath.Dir(from))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = source.Close() }()
+	destination, err := root.Open(filepath.Dir(to))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = destination.Close() }()
+	handle, err := ntOpenLeaf(windows.Handle(source.Fd()), filepath.Base(from), windows.DELETE|windows.FILE_READ_ATTRIBUTES)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = windows.CloseHandle(handle) }()
+	return renameWindowsEntry(handle, windows.Handle(destination.Fd()), filepath.Base(to), false)
 }
 
 func renameEntry(root, fromRel, toRel string, replace bool, expected string) error {

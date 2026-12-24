@@ -119,13 +119,10 @@ func createStagedTargetDirectory(
 			return err
 		}
 	}
-	if _, err := root.Lstat(path.Rel); !errors.Is(err, os.ErrNotExist) {
-		if err != nil {
-			return err
+	if err := root.RenameToFree(temp, path.Rel); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return ErrStalePreviewTargetChanged
 		}
-		return ErrStalePreviewTargetChanged
-	}
-	if err := root.Rename(temp, path.Rel); err != nil {
 		return err
 	}
 	published = true

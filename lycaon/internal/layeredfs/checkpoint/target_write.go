@@ -13,18 +13,24 @@ import (
 	"github.com/lycaon/lycaon/internal/fssync"
 )
 
-func (tree *promotionTargets) applyPlannedChange(ch PlannedChange) error {
+// applyPlannedChange publishes one change. An absent target is created and never replaces an entry
+// that another program put there since it was looked at.
+func (tree *promotionTargets) applyPlannedChange(ch PlannedChange, absent bool) error {
 	root, err := tree.openTargetRoot(ch.Path.RootID)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
 	return withWritableParent(root, ch.Path.Rel, func() error {
-		return tree.applyPlannedChangeInRoot(root, ch)
+		err := tree.applyPlannedChangeInRoot(root, ch, absent)
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("%w: path %s changed during promotion", ErrStalePreviewTargetChanged, pathKey(ch.Path))
+		}
+		return err
 	})
 }
 
-func (tree *promotionTargets) applyPlannedChangeInRoot(root *targetRoot, ch PlannedChange) error {
+func (tree *promotionTargets) applyPlannedChangeInRoot(root *targetRoot, ch PlannedChange, absent bool) error {
 	switch ch.Action {
 	case ActionNoop:
 		return nil
@@ -39,12 +45,13 @@ func (tree *promotionTargets) applyPlannedChangeInRoot(root *targetRoot, ch Plan
 		if err := root.RemoveAll(ch.Path.Rel); err != nil {
 			return err
 		}
+		absent = true
 	}
 	switch ch.Action {
 	case ActionMkdir, ActionReplaceWithDirectory:
 		return tree.makeTargetDirectory(root, ch.Path, pickMode(ch.Mode, 0755).Perm(), ch.Xattrs)
 	case ActionWriteRegular, ActionReplaceDirWithRegular:
-		return tree.writeTargetRegular(root, ch)
+		return tree.writeTargetRegular(root, ch, absent)
 	case ActionSymlink, ActionHardLink:
 		if err := tree.ensureTargetParents(root, ch.Path); err != nil {
 			return err
@@ -65,8 +72,10 @@ func (tree *promotionTargets) applyPlannedChangeInRoot(root *targetRoot, ch Plan
 				return err
 			}
 		}
-		if err := root.RemoveAll(ch.Path.Rel); err != nil {
-			return err
+		if !absent {
+			if err := root.RemoveAll(ch.Path.Rel); err != nil {
+				return err
+			}
 		}
 		if ch.Action == ActionSymlink {
 			return root.Symlink(ch.LinkTarget, ch.Path.Rel)
@@ -77,7 +86,7 @@ func (tree *promotionTargets) applyPlannedChangeInRoot(root *targetRoot, ch Plan
 	}
 }
 
-func (tree *promotionTargets) writeTargetRegular(root *targetRoot, ch PlannedChange) error {
+func (tree *promotionTargets) writeTargetRegular(root *targetRoot, ch PlannedChange, absent bool) error {
 	data := ch.MergedBytes
 	if data == nil && ch.MergedSHA256 != "" {
 		var err error
@@ -142,7 +151,11 @@ func (tree *promotionTargets) writeTargetRegular(root *targetRoot, ch PlannedCha
 	if !os.SameFile(identity, current) {
 		return ErrStalePreviewTargetChanged
 	}
-	if err := root.Rename(temp, ch.Path.Rel); err != nil {
+	publish := root.Rename
+	if absent {
+		publish = root.RenameToFree
+	}
+	if err := publish(temp, ch.Path.Rel); err != nil {
 		return err
 	}
 	published = true

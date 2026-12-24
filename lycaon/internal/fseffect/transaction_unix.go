@@ -168,10 +168,13 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		}
 		targetMode := posixChmodMode(chmodMode(mode))
 		if !stagedStatOK || uint32(stagedStat.Mode)&0o7777 != targetMode {
+			var written unix.Stat_t
+			untouched := stagedStatOK && unix.Fstat(tmpFD, &written) == nil && written.Size == stagedStat.Size &&
+				written.Mtim == stagedStat.Mtim && written.Ctim == stagedStat.Ctim
 			if err := unix.Fchmod(tmpFD, targetMode); err != nil {
 				return result, fmt.Errorf("chmod replacement: %w", err)
 			}
-			stagedStatOK = false
+			stagedStatOK = untouched && unix.Fstat(tmpFD, &stagedStat) == nil
 		}
 		if err := injectAt(inject, stageModeSet); err != nil {
 			return result, err
@@ -208,14 +211,36 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 					currentStat.Ctim == stagedStat.Ctim
 			}
 		}
-		if req.ReviewStaged != nil && !stagingUnchanged {
+		if !stagingUnchanged {
 			stagedParent := *parent
 			stagedParent.name = tmpName
 			if err := verifyTarget(targetAt{parent: &stagedParent}, result, req.CopyBuffer); err != nil {
-				return result, fmt.Errorf("reviewed staging changed: %w", err)
+				return result, fmt.Errorf("staged file changed: %w", err)
 			}
 		}
-		if err := unix.Renameat(parent.fd, tmpName, parent.fd, parent.name); err != nil {
+		if req.CreateOnly {
+			err = renameNoReplace(parent.fd, tmpName, parent.fd, parent.name)
+			if exclusiveRenameUnavailable(err) {
+				result.Publication, err = createInPlace(&openedParent{fd: parent.fd, name: tmpName}, parent, req.CopyBuffer, func(_, out int, digest string) error {
+					if digest != result.SHA256 {
+						return fmt.Errorf("%w: staged bytes changed", ErrPostcondition)
+					}
+					if err := unix.Fchmod(out, targetMode); err != nil {
+						return err
+					}
+					if err := injectAt(inject, stageCopied); err != nil {
+						return err
+					}
+					return fsyncFD(out)
+				})
+			}
+		} else {
+			err = unix.Renameat(parent.fd, tmpName, parent.fd, parent.name)
+		}
+		if result.Publication == PublicationIncomplete {
+			return result, fmt.Errorf("%s was left incomplete: %w", filepath.Join(parent.rootPath, parent.rel, parent.name), err)
+		}
+		if err != nil {
 			return result, fmt.Errorf("commit replacement: %w", err)
 		}
 		committed = true
@@ -416,6 +441,11 @@ func Rename(root, fromRel, toRel string) error {
 	return renameEntry(root, fromRel, toRel, true, "")
 }
 
+// MoveToFree moves a target to a free name. A taken name returns os.ErrExist.
+func MoveToFree(from, to Location) error {
+	return relocateEntry(from, to, false, "")
+}
+
 // RenameGuarded refuses replacement and checks the source through its held parent.
 func RenameGuarded(root, fromRel, toRel, expected string) error {
 	if expected == "" {
@@ -477,11 +507,12 @@ func relocateEntry(source, destination Location, replace bool, expected string) 
 			return ErrPostcondition
 		}
 	}
-	rename := unix.Renameat
-	if !replace {
-		rename = renameNoReplace
+	if replace {
+		err = unix.Renameat(from.fd, from.name, to.fd, to.name)
+	} else {
+		err = moveToFreeName(from, to, expected != "")
 	}
-	if err := rename(from.fd, from.name, to.fd, to.name); err != nil {
+	if err != nil {
 		return err
 	}
 	if err := fsyncFD(from.fd); err != nil {

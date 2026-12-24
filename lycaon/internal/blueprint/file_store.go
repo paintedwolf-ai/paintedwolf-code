@@ -2,6 +2,7 @@ package blueprint
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -93,15 +94,12 @@ func (s *FileStore) Create(ctx context.Context, bp *api.Blueprint) error {
 		Source:   strings.NewReader(content),
 		Mode:     FileMode,
 		DirMode:  DirMode,
-		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
-			if _, statErr := target.Lstat(); statErr == nil {
-				return ErrPathTaken
-			} else if !os.IsNotExist(statErr) {
-				return statErr
-			}
-			return nil
-		},
+
+		CreateOnly: true,
 	}); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return ErrPathTaken
+		}
 		return err
 	}
 	bp.Path = path
@@ -235,12 +233,11 @@ func (s *FileStore) Rename(ctx context.Context, projectID, from, to string) erro
 		}
 		return err
 	}
-	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(to))); err == nil {
+	err = fseffect.MoveToFree(fseffect.Location{Root: root, Rel: filepath.FromSlash(from)}, fseffect.Location{Root: root, Rel: filepath.FromSlash(to)})
+	if errors.Is(err, os.ErrExist) {
 		return ErrPathTaken
-	} else if !os.IsNotExist(err) {
-		return err
 	}
-	return fseffect.Rename(root, filepath.FromSlash(from), filepath.FromSlash(to))
+	return err
 }
 
 // requireDigest refuses the commit unless the destination still holds want.
