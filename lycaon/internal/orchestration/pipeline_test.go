@@ -255,10 +255,6 @@ type recordingWorkers struct {
 	order             []string
 	failStage         string
 	failStages        map[string]bool
-	dispatched        chan<- struct{}
-	holdOutcomes      <-chan struct{}
-	settled           chan<- struct{}
-	holdReturns       <-chan struct{}
 	barrierSet        map[string]bool
 	barrierReady      chan struct{}
 	barrierSeen       int
@@ -307,10 +303,7 @@ func (r *recordingWorkers) DispatchUnit(ctx context.Context, batchID, unitID str
 		if err != nil {
 			return nil, err
 		}
-		if r.dispatched != nil {
-			r.dispatched <- struct{}{}
-		}
-		return r.afterSettle(ctx, updated)
+		return updated, nil
 	}
 	fixture, ok := r.TopologyWorkers.(*orchestration.MemoryTopologyWorkers)
 	if !ok {
@@ -319,21 +312,11 @@ func (r *recordingWorkers) DispatchUnit(ctx context.Context, batchID, unitID str
 	if _, err := fixture.DispatchUnit(ctx, batchID, unitID); err != nil {
 		return nil, err
 	}
-	if r.dispatched != nil {
-		r.dispatched <- struct{}{}
-	}
-	if r.holdOutcomes != nil {
-		select {
-		case <-r.holdOutcomes:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
 	updated, err := fixture.SettleUnit(batchID, unitID, result)
 	if err != nil {
 		return nil, err
 	}
-	return r.afterSettle(ctx, updated)
+	return updated, nil
 }
 
 func (r *recordingWorkers) shouldFail(workID string) bool {
@@ -341,20 +324,6 @@ func (r *recordingWorkers) shouldFail(workID string) bool {
 		return true
 	}
 	return r.failStages[workID]
-}
-
-func (r *recordingWorkers) afterSettle(ctx context.Context, updated *orchestration.TopologyUnit) (*orchestration.TopologyUnit, error) {
-	if r.settled != nil {
-		r.settled <- struct{}{}
-	}
-	if r.holdReturns != nil {
-		select {
-		case <-r.holdReturns:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	return updated, nil
 }
 
 func indexOf(items []string, target string) int {

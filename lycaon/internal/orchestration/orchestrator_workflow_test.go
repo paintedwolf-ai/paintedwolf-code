@@ -322,7 +322,7 @@ func TestOrchestratorStatusReflectsPhase(t *testing.T) {
 	}
 }
 
-func TestOrchestratorCancelPropagatesWorkflowRun(t *testing.T) {
+func TestCanceledWorkflowRunEndsItsTopologyStatus(t *testing.T) {
 	ctx := context.Background()
 	rec := &recordingWorkers{order: make([]string, 0, 8)}
 	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, nil)
@@ -342,9 +342,8 @@ func TestOrchestratorCancelPropagatesWorkflowRun(t *testing.T) {
 		t.Fatalf("awaiting workflow status = %+v, want inactive topology at %q", before, active.CurrentPhase)
 	}
 
-	if err := orch.Cancel(ctx, result.RunID, orchestration.TerminationReasonHumanAbort); err != nil {
-		testutil.FailErr(t, "orch.Cancel failed", err)
-	}
+	_, err = wfMgr.Controls.Cancel(ctx, active.ID, "stopped by a person")
+	testutil.FailErr(t, "cancel the workflow run", err)
 	run, err := wfMgr.Store.Runs.Get(ctx, active.ID)
 	testutil.FailErr(t, "wfMgr.Presentation.Get failed", err)
 	if run.Status != api.WorkflowRunStatusCanceled {

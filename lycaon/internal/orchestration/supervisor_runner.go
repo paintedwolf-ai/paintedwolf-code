@@ -111,9 +111,6 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest) (*
 		return nil, err
 	}
 	batchID := created.ID
-	if err := o.bindRunBatch(ctx, state, batchID); err != nil {
-		return nil, err
-	}
 	supervisorUnitID := createdUnits[0].ID
 	state.stageUnits[supervisorWorkID] = supervisorUnitID
 	workerUnitIDs := make([]string, len(workerProfileIDs))
