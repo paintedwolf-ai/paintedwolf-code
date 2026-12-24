@@ -86,7 +86,7 @@ func (m *owedModel) Complete(ctx context.Context, req modelcall.CompletionReques
 		return m.worker(ctx, req)
 	}
 	starts := "task"
-	args := TaskToolArgs("explorer", "Read main.go.")
+	args := TaskToolArgs("path-explorer", "Read main.go.")
 	if m.kind == owedScan {
 		starts, args = "scan_pack", map[string]any{"categories": []any{"security"}, "paths": []any{"main.go"}}
 	}
@@ -178,19 +178,25 @@ func startOwedWork(t *testing.T, h *Harness, m *owedModel) string {
 	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\n"), 0o600))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, project)
 	testutil.FailErr(t, "create session", err)
-	AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 	ctx := h.OwnerCtx(t, context.WithoutCancel(t.Context()))
-	refused := make(chan error, 1)
+	h.SeedProgress(t, ctx, sess.ID)
+	ended := make(chan error, 1)
 	go func() {
 		// The turn's end is read from the store.
-		if _, err := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Read main.go."); err != nil {
-			refused <- err
-		}
+		_, err := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Read main.go.")
+		ended <- err
 	}()
 	select {
 	case <-m.work.reached:
-	case err := <-refused:
+	case err := <-ended:
 		testutil.FailErr(t, "prompt before the work reaches its gate", err)
+		var started int
+		testutil.FailErr(t, "count started work", h.DB.QueryRowContext(t.Context(),
+			`SELECT (SELECT count(*) FROM worker_jobs) + (SELECT count(*) FROM code_scans)`).Scan(&started))
+		if started == 0 {
+			t.Fatal("the turn ended without starting any work")
+		}
+		testutil.Receive(t, "the work reaches its gate", m.work.reached)
 	}
 	switch m.state {
 	case owedIdle:
