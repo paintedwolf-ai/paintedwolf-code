@@ -15,7 +15,9 @@ import (
 // DatabaseWorkers resolves the assignment from the durable queue. Missing or
 // superseded child bindings must never fall back to a coordinator scope.
 type DatabaseWorkers interface {
-	DatabaseAssignment(context.Context, string, string, string) (string, int64, api.WorkerStatus, bool)
+	// The last argument names a settled job to review; empty selects the
+	// child's current job.
+	DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (string, int64, api.WorkerStatus, bool)
 }
 
 func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
@@ -32,7 +34,15 @@ type databaseAssignment struct {
 	mode    api.SessionMode
 }
 
-func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (databaseAssignment, bool) {
+// settledJob names the finished round this view reviews, if it is one.
+func (a databaseAssignment) settledJob() string {
+	if a.status == api.WorkerStatusComplete {
+		return a.id
+	}
+	return ""
+}
+
+func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session, settled string) (databaseAssignment, bool) {
 	resolver, ok := m.store.(interface {
 		ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error)
 	})
@@ -54,7 +64,7 @@ func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (da
 	if m.databaseViews.workers == nil {
 		return databaseAssignment{}, false
 	}
-	id, attempt, status, ok := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID)
+	id, attempt, status, ok := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID, settled)
 	if !ok {
 		return databaseAssignment{}, false
 	}

@@ -133,13 +133,17 @@ func TestSourceChangesOrderAndReplayAcrossRootsAndPageBoundaries(t *testing.T) {
 	}
 }
 
-func TestSourceChangesResetDetectsLowerSortingEpoch(t *testing.T) {
+func TestSourceChangesReaderDetectsAnotherEpoch(t *testing.T) {
 	store := openEpochTestStore(t, "p1")
 	ctx := t.Context()
 	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
 
-	_, err := store.resetSourceHistory(ctx, "p1", "ffff-epoch-high")
-	testutil.FailErr(t, "seed high epoch", err)
+	setEpoch := func(epoch string) {
+		t.Helper()
+		_, err := store.sqlDB.ExecContext(ctx, `UPDATE projects SET source_history_epoch = ? WHERE id = 'p1'`, epoch)
+		testutil.FailErr(t, "set epoch", err)
+	}
+	setEpoch("ffff-epoch-high")
 	testutil.FailErr(t, "create before reset", store.Record(ctx, RecordInput{
 		RecordLocation: RecordLocation{RootID: "r1", Path: "a.go", EntryKind: EntryKindFile},
 		ProjectID:      "p1", Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent,
@@ -151,12 +155,9 @@ func TestSourceChangesResetDetectsLowerSortingEpoch(t *testing.T) {
 	testutil.FailErr(t, "query before reset", err)
 	heldSeq := beforeSnap.Effects[0].Ordinal
 
-	// Reset to an opaque epoch that sorts lexicographically LOWER than the old one.
-	newEpoch, err := store.resetSourceHistory(ctx, "p1", "0000-epoch-low")
-	testutil.FailErr(t, "reset to lower epoch", err)
-	if !(newEpoch < beforeSnap.Epoch) {
-		t.Fatalf("test fixture requires lower-sorting new epoch: %q vs %q", newEpoch, beforeSnap.Epoch)
-	}
+	// Epochs are opaque: one that sorts lower is still a different history.
+	const newEpoch = "0000-epoch-low"
+	setEpoch(newEpoch)
 	testutil.FailErr(t, "create after reset", store.Record(ctx, RecordInput{
 		RecordLocation: RecordLocation{RootID: "r1", Path: "b.go", EntryKind: EntryKindFile},
 		ProjectID:      "p1", Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent,
@@ -373,6 +374,11 @@ func TestVersionVisibilityUsesFrozenWorkerBaseline(t *testing.T) {
 	//    - Without baseline: withholds everything (never falls back to MIN(seq)).
 	check("no-baseline v1 withheld", "src/shared.go", v1.VersionID, "", false)
 	check("no-baseline v0 withheld", "src/shared.go", v0.VersionID, "", false)
+	//    - With a baseline that cannot be read: an error, not a hidden version.
+	lost := filepath.Join(t.TempDir(), "lost")
+	if visible, err := store.History.IsVersionVisibleOnBranch(ctx, "p1", workerBranch, "r1", "src/shared.go", v1.VersionID, lost, "", roots); err == nil {
+		t.Errorf("unread baseline: visible=%v without an error", visible)
+	}
 
 	// 5. Worker makes its first local mutation on a different file AFTER v2.
 	//    v2 (edited on trunk between fork and first local mutation) MUST stay withheld!
