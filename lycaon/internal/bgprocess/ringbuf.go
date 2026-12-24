@@ -33,10 +33,9 @@ type RingBuffer struct {
 	totalBytes int
 	maxBytes   int
 	truncated  bool
-	// screened is the end of the last window screening saw. A session's buffer
-	// keeps everything until screening has seen it.
+	// screened is the end of the last window screening saw. The buffer keeps
+	// everything until screening has seen it.
 	screened int64
-	session  bool
 	sequence *outputSequence
 	mono     func() time.Duration
 	// lastWrite is when the program last wrote, and nil before it has. Text the
@@ -51,15 +50,8 @@ type outputWriter struct {
 	hostOrigin bool
 }
 
-func NewRingBuffer(maxBytes int) *RingBuffer {
-	if maxBytes <= 0 {
-		maxBytes = DefaultRingBufferBytes
-	}
-	return &RingBuffer{maxBytes: maxBytes, sequence: &outputSequence{}, mono: monotonic, partial: map[outputWriter]string{}}
-}
-
-func newSessionBuffer(maxBytes int, sequence *outputSequence, mono func() time.Duration) *RingBuffer {
-	return &RingBuffer{maxBytes: maxBytes, sequence: sequence, mono: mono, partial: map[outputWriter]string{}, session: true}
+func newRingBuffer(maxBytes int, sequence *outputSequence, mono func() time.Duration) *RingBuffer {
+	return &RingBuffer{maxBytes: maxBytes, sequence: sequence, mono: mono, partial: map[outputWriter]string{}}
 }
 
 // Append records process-origin output for stream and returns the chunk start cursor.
@@ -114,7 +106,7 @@ func (b *RingBuffer) appendLocked(writer outputWriter, text string) int64 {
 	}
 	// Dropping the start of a protected value that no window contained whole
 	// would leave its end unrecognizable.
-	if !b.session || b.screened >= b.nextCursor {
+	if b.screened >= b.nextCursor {
 		b.evictLocked()
 	}
 	start := b.nextCursor
