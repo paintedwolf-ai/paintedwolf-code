@@ -65,8 +65,5 @@ func (r *Reviews) Reconcile(ctx context.Context, id, digest string, observe Obse
 			item.State, item.Reason = ReviewPartial, relation.ReasonInspectSourceLedger
 		}
 	}
-	if err := r.save(ctx, item, from); err != nil {
-		return Review{}, err
-	}
-	return item, nil
+	return r.save(ctx, item, from)
 }
