@@ -107,6 +107,9 @@ func TestConflictWithoutEveryVersionIsNeverMergedByItself(t *testing.T) {
 			if len(preview.Conflicts) != 1 {
 				t.Fatalf("conflicts = %+v, want one", preview.Conflicts)
 			}
+			if c := preview.Conflicts[0]; c.Primary != "" || c.BranchDelta != "" {
+				t.Errorf("shows text that is not the project file's: %q, compared as %q", c.Primary, c.BranchDelta)
+			}
 			out, err := svc.PromoteOverlay(ctx, "parent", jobID, api.PromoteOverlayInput{})
 			testutil.FailErr(t, "promote", err)
 			if out.Status == api.WorkerMergeStatusMerged || len(out.Conflicts) != 1 {
