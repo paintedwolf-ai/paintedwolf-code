@@ -598,6 +598,7 @@ type EditorSavePins struct {
 type EventLog struct {
 	GlobalSeq        int64          `json:"global_seq"`
 	Epoch            string         `json:"epoch"`
+	SessionID        sql.NullString `json:"session_id"`
 	Kind             string         `json:"kind"`
 	TaskID           sql.NullString `json:"task_id"`
 	RequirementID    sql.NullString `json:"requirement_id"`
@@ -607,7 +608,6 @@ type EventLog struct {
 	RequirementState sql.NullString `json:"requirement_state"`
 	Reason           sql.NullString `json:"reason"`
 	PayloadJson      string         `json:"payload_json"`
-	IsVerification   int64          `json:"is_verification"`
 	AuditReferenced  int64          `json:"audit_referenced"`
 	CreatedAt        string         `json:"created_at"`
 }
@@ -615,11 +615,6 @@ type EventLog struct {
 type EventLogAudience struct {
 	GlobalSeq int64  `json:"global_seq"`
 	SessionID string `json:"session_id"`
-}
-
-type EventLogEpochs struct {
-	Epoch     string `json:"epoch"`
-	CreatedAt string `json:"created_at"`
 }
 
 type EventLogSeen struct {
