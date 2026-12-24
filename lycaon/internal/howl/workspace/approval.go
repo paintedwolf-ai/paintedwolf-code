@@ -123,8 +123,9 @@ func peerFailure(err error) error {
 		return nil
 	case shell.Interrupted:
 		return err
+	default:
+		return fmt.Errorf("%w: write input: %w", ErrUnreadable, err)
 	}
-	return fmt.Errorf("%w: write input: %w", ErrUnreadable, err)
 }
 
 // PendingWrites returns every challenge a person may decide. With an error the

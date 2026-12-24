@@ -319,8 +319,9 @@ func (k ErrorKind) RecoverySafeAfterCommit() bool {
 	switch k {
 	case UnknownName, AttachRefused, RecordsReadOnly, RecordsFilterRequired, RecordsNotAvailable, RecordsCopyRefused, RecordsCoded:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // RecoveryTarget extracts the public relation name, if any, that recovery

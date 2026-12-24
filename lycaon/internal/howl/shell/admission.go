@@ -107,8 +107,9 @@ func (s *session) approve(ctx context.Context, w Write) error {
 	case Stale, Busy, Unreadable, BudgetExceeded:
 		// The authority itself was not confirmed. No one denied this write.
 		return err
+	default:
+		return classify(ReviewDenied, err)
 	}
-	return classify(ReviewDenied, err)
 }
 
 // Hash raw bytes rather than JSON strings for statement text. Even invalid
