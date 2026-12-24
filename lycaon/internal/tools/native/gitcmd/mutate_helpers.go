@@ -82,6 +82,10 @@ func settleGitError(err error, stderr io.Writer, certainty toolcontract.EffectCe
 }
 
 func settleMutationError(err error, certainty toolcontract.EffectCertainty) (toolcontract.ProducerResult, error) {
+	var domain toolcontract.ProducerFailure
+	if errors.As(err, &domain) {
+		return domain.ProducerResult(), err
+	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		if certainty == toolcontract.EffectNone {
 			certainty = toolcontract.EffectUnknown

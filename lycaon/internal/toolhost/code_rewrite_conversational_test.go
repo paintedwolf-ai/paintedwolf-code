@@ -169,7 +169,18 @@ func (s *stubEditorDocs) ApplyAgentEdits(ctx context.Context, projectID string, 
 	return out, nil
 }
 
-func (s *stubEditorDocs) VisitUnsavedDocuments(context.Context, string, sourcebranch.ID, string, string, bool, func(tools.EditorDocumentState) error) error {
+func (s *stubEditorDocs) VisitUnsavedDocuments(_ context.Context, _ string, _ sourcebranch.ID, rootID, path string, descendants bool, visit func(tools.EditorDocumentState) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, doc := range s.docs {
+		below := descendants && (path == "" || strings.HasPrefix(doc.Path, path+"/"))
+		if !doc.Dirty || doc.RootID != rootID || (doc.Path != path && !below) {
+			continue
+		}
+		if err := visit(tools.EditorDocumentState{ID: doc.ID, RootID: doc.RootID, Path: doc.Path, BaseSHA256: doc.BaseSHA256, Revision: doc.Revision}); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (s *stubEditorDocs) RetainRevision(context.Context, string, string, int64) error { return nil }

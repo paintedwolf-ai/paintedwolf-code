@@ -42,7 +42,6 @@ var textWrites = map[string]textWrite{
 	"gunzip":        {program: `cp new.txt unpacked; gzip unpacked; mv unpacked.gz doc.txt.gz; gunzip -f doc.txt.gz`},
 	"iconv":         {program: `iconv -f UTF-8 -t UTF-8 -o doc.txt new.txt`},
 	"jq-edit":       {program: `jq-edit --path doc.json --query '.a = "beta"'`, file: "doc.json", text: "{\"a\": \"alpha\"}\n"},
-	"ln":            {program: `ln -f new.txt doc.txt`},
 	"mv":            {program: `mv new.txt doc.txt`},
 	"patch":         {program: `patch doc.txt change.diff`},
 	"replace-lines": {program: `replace-lines --path doc.txt --start 1 --end 1 --content beta`},
@@ -55,9 +54,10 @@ var textWrites = map[string]textWrite{
 	"yq":            {program: `yq -i '.a = "beta"' doc.yaml`, file: "doc.yaml", text: "a: alpha\n"},
 }
 
-// writesNoText names the commands whose effect is not text at a path they are given. curl needs a
-// server, and Git forms and pytest change files through processes, which work on the disk alone.
-var writesNoText = []string{"chmod", "chown", "curl", "find", "gzip", "mkdir", "mktemp", "pytest", "rm", "rmdir", "touch", "zip"}
+// writesNoText names the commands whose effect is not text at a path they are given. ln makes
+// symbolic links only, curl needs a server, and Git forms and pytest change files through
+// processes, which work on the disk alone.
+var writesNoText = []string{"chmod", "chown", "curl", "find", "gzip", "ln", "mkdir", "mktemp", "pytest", "rm", "rmdir", "touch", "zip"}
 
 func writingCommands(t *testing.T) []string {
 	t.Helper()
