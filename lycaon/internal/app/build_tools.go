@@ -394,18 +394,14 @@ func (b *serveBuilder) resolveSessionToolProfile(ctx context.Context, sessionID 
 	return p, p != ""
 }
 
-func evaluateCoordinationRuleDenial(ctx context.Context, gate hitl.ApprovalGate, projectID, sessionID, rootSessionID string) (*workeradmission.CoordinationRuleDenial, error) {
+func evaluateCoordinationRuleDenial(ctx context.Context, gate hitl.ApprovalGate, scope hitl.ActionScope) (*workeradmission.CoordinationRuleDenial, error) {
 	if gate == nil {
 		return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "approval_gate_unavailable"}
 	}
 	// Leave Invocation.Tool empty so tool-category deny rules (e.g. tool: task)
 	// are never misclassified as records:coordination denials.
 	res, err := gate.Evaluate(ctx, hitl.ProposedAction{
-		Scope: hitl.ActionScope{
-			ProjectID:     projectID,
-			SessionID:     sessionID,
-			RootSessionID: rootSessionID,
-		},
+		Scope: scope,
 		Resources: hitl.ActionResources{
 			ApprovalCategory: string(settings.ApprovalCategoryRecords),
 			ApprovalSubject:  string(recordrelations.CoordinationKind),
@@ -434,12 +430,33 @@ func evaluateCoordinationRuleDenial(ctx context.Context, gate hitl.ApprovalGate,
 	return workeradmission.ExtractCoordinationRecordsDenial(res.Denied, matched), nil
 }
 
+// sessionProjectDir is the folder whose approvals.yaml applies to the session.
+func (b *serveBuilder) sessionProjectDir(ctx context.Context, sessionID string) (string, error) {
+	sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	if sess == nil {
+		return "", fmt.Errorf("session %q unavailable", sessionID)
+	}
+	return b.sessions.Manager.Workspace.ActivePath(ctx, sess)
+}
+
 func (b *serveBuilder) coordinationRecordsAuthority() *workeradmission.CoordinationRecordsGate {
 	checkRuleDenial := func(ctx context.Context, projectID, sessionID, rootSessionID string) (*workeradmission.CoordinationRuleDenial, error) {
 		if b.execution.Host == nil || b.execution.Host.Authority == nil {
 			return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "approval_gate_unavailable"}
 		}
-		return evaluateCoordinationRuleDenial(ctx, b.execution.Host.Authority.ApprovalGate(), projectID, sessionID, rootSessionID)
+		projectDir, err := b.sessionProjectDir(ctx, sessionID)
+		if err != nil {
+			return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "project_rules_unavailable", Cause: err}
+		}
+		return evaluateCoordinationRuleDenial(ctx, b.execution.Host.Authority.ApprovalGate(), hitl.ActionScope{
+			ProjectID:     projectID,
+			ProjectDir:    projectDir,
+			SessionID:     sessionID,
+			RootSessionID: rootSessionID,
+		})
 	}
 	return &workeradmission.CoordinationRecordsGate{
 		ProfileAllowsCoordination: func(ctx context.Context, sessionID, profileID string) (bool, bool) {
