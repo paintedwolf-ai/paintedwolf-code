@@ -6,15 +6,12 @@ import (
 	"errors"
 	"reflect"
 	"slices"
-	"strconv"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tsparse"
-	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
-	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -43,9 +40,17 @@ func TestBorrowedTreeParity(t *testing.T) {
 func borrowAndCompare(t *testing.T, fx languageFixture, entry grammars.LangEntry, want repomap.FileTagOutcome, first repomap.FactScope) {
 	t.Helper()
 	src := []byte(fx.src)
-	operation := t.Name() + strconv.Itoa(int(first))
-	ctx := workcount.Operation(t.Context(), operation)
-	parses := func() int64 { return tsparsetest.Total(operation) }
+	hosts, embedded := 0, 0
+	ctx := tsparse.WithParseObserver(t.Context(), func(lang *gotreesitter.Language, body []byte) {
+		if lang == entry.Language() && bytes.Equal(body, src) {
+			hosts++
+		} else {
+			embedded++
+			if len(body) == 0 || len(body) >= len(src) || !bytes.Contains(src, body) {
+				t.Errorf("unmapped region of %d bytes", len(body))
+			}
+		}
+	})
 	owned, err := tsparse.Parse(ctx, entry.Language(), src, tsparse.Analysis)
 	testutil.FailErr(t, "parse independent host", err)
 	nav, decl := func() (repomap.TreeFacts, repomap.TreeFacts) {
@@ -59,7 +64,7 @@ func borrowAndCompare(t *testing.T, fx languageFixture, entry grammars.LangEntry
 		}
 		var nav, decl repomap.TreeFacts
 		for _, scope := range scopes {
-			before := parses()
+			before := embedded
 			f, err := repomap.AnalyzeTree(ctx, entry, owned, scope)
 			testutil.FailErr(t, "borrow host", err)
 			if !f.HasTagger || !reflect.DeepEqual(f.Tags, raw) || !reflect.DeepEqual(f.Definitions, want.Definitions) {
@@ -70,7 +75,7 @@ func borrowAndCompare(t *testing.T, fx languageFixture, entry grammars.LangEntry
 			}
 			if scope == repomap.DefinitionFacts {
 				decl = f
-				if before != parses() || len(f.Units)+len(f.Calls)+len(f.Callables) != 0 {
+				if before != embedded || len(f.Units)+len(f.Calls)+len(f.Callables) != 0 {
 					t.Fatalf("declaration-only performed navigation work: %+v", f)
 				}
 			} else {
@@ -79,12 +84,12 @@ func borrowAndCompare(t *testing.T, fx languageFixture, entry grammars.LangEntry
 		}
 		return nav, decl
 	}()
-	expected := int64(1)
+	expected := 0
 	if fx.lang == "html" || fx.lang == "vue" {
-		expected = 2
+		expected = 1
 	}
-	if got := parses(); got != expected {
-		t.Fatalf("%d parses, want %d", got, expected)
+	if hosts != 1 || embedded != expected {
+		t.Fatalf("parsers host=%d embedded=%d want 1 and %d", hosts, embedded, expected)
 	}
 	// Both projections must remain independent after release and source reuse.
 	clear(src)

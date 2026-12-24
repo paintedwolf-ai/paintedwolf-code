@@ -10,8 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tsparse"
-	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
-	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -49,27 +47,29 @@ func TestEmbeddedWorkAndCancellation(t *testing.T) {
 	cache := &taggerCache{}
 	entry := *grammars.DetectLanguageByName("html")
 	src := []byte(strings.Repeat("<script>run()</script>\n", MaxEmbeddedRegions+1))
-	operation := t.Name()
-	ctx := workcount.Operation(t.Context(), operation)
+	calls := 0
+	ctx := tsparse.WithParseObserver(t.Context(), func(*gotreesitter.Language, []byte) { calls++ })
 	d := cache.tag(ctx, entry, src)
-	calls := tsparsetest.Total(operation)
 	if d.failure != nil || calls != 1 || !d.facts.HasTagger {
 		t.Fatalf("declarations ran %d parses: %+v", calls, d.failure)
 	}
 	p := cache.tagWithOptions(ctx, entry, src, NavigationFacts, true)
-	calls = tsparsetest.Total(operation)
 	if p.failure != nil || p.tree == nil || len(p.facts.Gaps) != 1 || calls != 2+MaxEmbeddedRegions {
 		t.Fatalf("unbounded or silent embedded gap: %d parses, %+v %+v", calls, p.failure, p.facts.Gaps)
 	}
 	p.tree.Release()
 	cancelCtx, cancel := context.WithCancel(ctx)
-	cancel()
+	defer cancel()
+	cancelCtx = tsparse.WithParseObserver(cancelCtx, func(lang *gotreesitter.Language, _ []byte) {
+		if lang != entry.Language() {
+			cancel()
+		}
+	})
 	p = cache.tagWithOptions(cancelCtx, entry, src, NavigationFacts, true)
-	calls = tsparsetest.Total(operation)
-	if p.failure == nil || !errors.Is(p.failure, context.Canceled) || p.tree != nil || !reflect.DeepEqual(p.facts, TreeFacts{}) || calls != 2+MaxEmbeddedRegions {
+	if p.failure == nil || !errors.Is(p.failure, context.Canceled) || p.tree != nil || !reflect.DeepEqual(p.facts, TreeFacts{}) || calls != 4+MaxEmbeddedRegions {
 		t.Fatalf("canceled navigation leaked facts or kept parsing: %d parses, %+v", calls, p.failure)
 	}
-	if cache.released.Load() != 1 || cache.transferred.Load() != 1 {
+	if cache.released.Load() != 2 || cache.transferred.Load() != 1 {
 		t.Fatalf("unbalanced ownership: %d released, %d transferred", cache.released.Load(), cache.transferred.Load())
 	}
 }
