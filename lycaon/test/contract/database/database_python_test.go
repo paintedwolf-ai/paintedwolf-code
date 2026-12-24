@@ -270,6 +270,11 @@ type workspaceDrafts struct {
 	applied int
 }
 
+// VisitAgentPublications offers nothing: these drafts are never published.
+func (*workspaceDrafts) VisitAgentPublications(context.Context, string, sourcebranch.ID, string, int, string, func(tools.EditorDocumentPublicationCandidate) error) error {
+	return nil
+}
+
 func newWorkspaceDrafts() *workspaceDrafts {
 	return &workspaceDrafts{docs: make(map[string]*tools.EditorDocumentText)}
 }
