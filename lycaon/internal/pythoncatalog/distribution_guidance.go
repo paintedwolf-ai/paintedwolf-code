@@ -159,7 +159,7 @@ func diagnoseSubstitute(manifest ImageManifest, trimmed string, managedRequestHe
 	entry := guidance.Substitutes[i]
 	text := guidance.Diagnostics.Missing
 	if entry.Omitted {
-		text = guidance.Diagnostics.Omitted
+		text.Message = guidance.Diagnostics.Omitted
 	}
 	out := text.diagnose(DiagnosticMissingDistribution, trimmed, nil)
 	out.ExternalRoute = ExternalPythonRoute

@@ -26,6 +26,11 @@ func TestDeclaredSubstitutesFollowTheManifest(t *testing.T) {
 				if got.Kind != DiagnosticMissingDistribution || len(got.Available) != len(entry.Alternatives) || !strings.HasSuffix(got.Suggestion, entry.Note) {
 					t.Fatalf("%s (managed %v): %+v", name, managed, got)
 				}
+				for _, name := range got.Available {
+					if strings.Count(got.Format(), " "+name+" — ") != 1 || strings.Contains(got.Format(), " "+name+",") {
+						t.Fatalf("%s: %s is not named exactly once: %q", got.Requested, name, got.Format())
+					}
+				}
 				if managedUse != "" && strings.Contains(got.Format(), managedUse) != managed {
 					t.Fatalf("%s (managed %v): %q", name, managed, got.Format())
 				}
@@ -48,11 +53,14 @@ func TestDeclaredSubstitutesFollowTheManifest(t *testing.T) {
 func TestDistributionGuidanceRefusesInvalidDeclarations(t *testing.T) {
 	const helpPages = "pages: {inventory: a, summary: a, no_match: a, packages: a, example: a}\n"
 	pages := helpPages + "diagnostics: {format: a, alternatives: a"
+	for _, name := range []string{"distribution_name", "import_alias", "import_casing", "missing", "mutation"} {
+		pages += ", " + name + ": {message: a, suggestion: a}"
+	}
 	for _, name := range []string{
-		"empty_name", "distribution_name", "import_alias", "import_casing", "missing", "omitted", "mutation",
+		"empty_name", "omitted", "pip_usage", "pip_unsupported",
 		"script_unadvertised", "script_unreadable", "script_repeated", "script_invalid", "script_absent",
 	} {
-		pages += ", " + name + ": {message: a}"
+		pages += ", " + name + ": a"
 	}
 	pages += "}\n"
 	if _, err := parseDistributionGuidance([]byte(pages)); err != nil {
@@ -64,8 +72,20 @@ func TestDistributionGuidanceRefusesInvalidDeclarations(t *testing.T) {
 	if _, err := parseDistributionGuidance([]byte(helpPages)); err == nil {
 		t.Error("missing diagnostics: accepted")
 	}
-	if _, err := parseDistributionGuidance([]byte(strings.Replace(pages, "summary: a", "summary: '{% if %}'", 1))); err == nil {
-		t.Error("broken template: accepted")
+	for name, change := range map[string][2]string{
+		"broken template":    {"summary: a", "summary: '{% if %}'"},
+		"empty page":         {"summary: a", "summary: ''"},
+		"blank refusal":      {"format: a", "format: ' '"},
+		"page without text":  {"format: a", "format: {text: a}"},
+		"missing suggestion": {"mutation: {message: a, suggestion: a}", "mutation: {message: a}"},
+		"null suggestion":    {"mutation: {message: a, suggestion: a}", "mutation: {message: a, suggestion: }"},
+	} {
+		if !strings.Contains(pages, change[0]) {
+			t.Fatalf("%s: the valid document has no %q", name, change[0])
+		}
+		if _, err := parseDistributionGuidance([]byte(strings.Replace(pages, change[0], change[1], 1))); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 	for name, doc := range map[string]string{
 		"unnamed highlight":    "highlights: [{title: A, distributions: [undeclared]}]\n",

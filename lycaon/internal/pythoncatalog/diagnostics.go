@@ -34,27 +34,31 @@ type diagnosticText struct {
 type diagnosticTexts struct {
 	Format             helpPage       `yaml:"format"`
 	Alternatives       helpPage       `yaml:"alternatives"`
-	EmptyName          diagnosticText `yaml:"empty_name"`
+	EmptyName          helpPage       `yaml:"empty_name"`
 	DistributionName   diagnosticText `yaml:"distribution_name"`
 	ImportAlias        diagnosticText `yaml:"import_alias"`
 	ImportCasing       diagnosticText `yaml:"import_casing"`
 	Missing            diagnosticText `yaml:"missing"`
-	Omitted            diagnosticText `yaml:"omitted"`
+	Omitted            helpPage       `yaml:"omitted"`
 	Mutation           diagnosticText `yaml:"mutation"`
-	ScriptUnadvertised diagnosticText `yaml:"script_unadvertised"`
-	ScriptUnreadable   diagnosticText `yaml:"script_unreadable"`
-	ScriptRepeated     diagnosticText `yaml:"script_repeated"`
-	ScriptInvalid      diagnosticText `yaml:"script_invalid"`
-	ScriptAbsent       diagnosticText `yaml:"script_absent"`
+	ScriptUnadvertised helpPage       `yaml:"script_unadvertised"`
+	ScriptUnreadable   helpPage       `yaml:"script_unreadable"`
+	ScriptRepeated     helpPage       `yaml:"script_repeated"`
+	ScriptInvalid      helpPage       `yaml:"script_invalid"`
+	ScriptAbsent       helpPage       `yaml:"script_absent"`
+	PipUsage           helpPage       `yaml:"pip_usage"`
+	PipUnsupported     helpPage       `yaml:"pip_unsupported"`
 }
 
 func (d diagnosticTexts) required() []helpPage {
-	return []helpPage{
-		d.Format, d.Alternatives, d.EmptyName.Message, d.DistributionName.Message, d.ImportAlias.Message,
-		d.ImportCasing.Message, d.Missing.Message, d.Omitted.Message, d.Mutation.Message,
-		d.ScriptUnadvertised.Message, d.ScriptUnreadable.Message, d.ScriptRepeated.Message,
-		d.ScriptInvalid.Message, d.ScriptAbsent.Message,
+	pages := []helpPage{
+		d.Format, d.Alternatives, d.EmptyName, d.Omitted, d.PipUsage, d.PipUnsupported,
+		d.ScriptUnadvertised, d.ScriptUnreadable, d.ScriptRepeated, d.ScriptInvalid, d.ScriptAbsent,
 	}
+	for _, text := range []diagnosticText{d.DistributionName, d.ImportAlias, d.ImportCasing, d.Missing, d.Mutation} {
+		pages = append(pages, text.Message, text.Suggestion)
+	}
+	return pages
 }
 
 func (t diagnosticText) diagnose(kind DiagnosticKind, requested string, facts map[string]any) Diagnostic {
@@ -62,16 +66,13 @@ func (t diagnosticText) diagnose(kind DiagnosticKind, requested string, facts ma
 		facts = map[string]any{}
 	}
 	facts["requested"] = strconv.Quote(requested)
-	out := Diagnostic{Kind: kind, Requested: requested, Message: t.Message.render(facts)}
-	if t.Suggestion.template != nil {
-		out.Suggestion = t.Suggestion.render(facts)
-	}
-	return out
+	return Diagnostic{Kind: kind, Requested: requested, Message: t.Message.render(facts), Suggestion: t.Suggestion.render(facts)}
 }
 
 // Format renders the diagnostic as concise text for stderr or tool feedback.
 func (d Diagnostic) Format() string {
 	return mustHelpText().guidance.Diagnostics.Format.render(map[string]any{
+		"kind":           string(d.Kind),
 		"message":        d.Message,
 		"available":      strings.Join(d.Available, ", "),
 		"suggestion":     d.Suggestion,
@@ -86,9 +87,7 @@ func DiagnoseImport(manifest ImageManifest, requested string, managedRequestHelp
 	texts := guidance.Diagnostics
 	trimmed := strings.TrimSpace(requested)
 	if trimmed == "" {
-		out := texts.EmptyName.diagnose(DiagnosticMissingDistribution, requested, nil)
-		out.ExternalRoute = ExternalPythonRoute
-		return out
+		return Diagnostic{Kind: DiagnosticMissingDistribution, Requested: requested, Message: texts.EmptyName.render(nil), ExternalRoute: ExternalPythonRoute}
 	}
 	wrongName := func(text diagnosticText, dist DistributionRecord, importName string) Diagnostic {
 		out := text.diagnose(DiagnosticWrongImportName, trimmed, map[string]any{"name": dist.Name, "version": dist.Version, "import": importName})

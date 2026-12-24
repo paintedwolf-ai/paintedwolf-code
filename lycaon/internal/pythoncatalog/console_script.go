@@ -14,10 +14,8 @@ var consoleTarget = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Za
 // mount. A console script's command name need not be its Python module name.
 func (m ImageManifest) ConsoleEntry(packages fs.FS, name string) (string, *Diagnostic) {
 	texts := mustHelpText().guidance.Diagnostics
-	refuse := func(text diagnosticText) (string, *Diagnostic) {
-		out := text.diagnose(DiagnosticUnknownCLI, name, nil)
-		out.Available = m.AdvertisedConsoleScripts()
-		return "", &out
+	refuse := func(message helpPage) (string, *Diagnostic) {
+		return "", &Diagnostic{Kind: DiagnosticUnknownCLI, Requested: name, Message: message.render(nil), Available: m.AdvertisedConsoleScripts()}
 	}
 	if _, _, ok := m.FindConsoleScript(name); !ok {
 		return refuse(texts.ScriptUnadvertised)
