@@ -5,12 +5,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// shortIDBytes bounds an id rendered inline on the board.
-const shortIDBytes = 4
 
 // PackBoardSentinel marks compact pack-board inject/tool output blocks.
 const PackBoardSentinel = "<!-- pack-board:v1 -->"
