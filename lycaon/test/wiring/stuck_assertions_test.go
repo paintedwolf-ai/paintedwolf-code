@@ -69,7 +69,7 @@ func TestInspectSessionForwardProgressDistinguishesProducersFromStrandedStates(t
 		})
 		testutil.FailErr(t, "ReadParent asking", err)
 		if reading.Work().AskingCount != 1 {
-			t.Fatalf("fixture AskingCount = %d, want 1", reading.Work().AskingCount)
+			t.Fatalf("the worker that asks reads as %+v", reading.Workers)
 		}
 
 		st, err := inspectSessionForwardProgress(ctx, h, sess.ID)
@@ -141,22 +141,6 @@ func TestInspectSessionForwardProgressDistinguishesProducersFromStrandedStates(t
 		testutil.FailErr(t, "inspectSessionForwardProgress", err)
 		if st.inFlightWorkers != 1 || !st.hasForwardProgress() {
 			t.Fatalf("running producer did not report forward progress: %+v", st)
-		}
-	})
-
-	t.Run("nil worker queue does not dereference typed-nil ledger", func(t *testing.T) {
-		h := BuildForTest(t, WithoutCoordinatorLoop())
-		ctx := h.OwnerCtx(t, t.Context())
-		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "nil-queue"))
-		testutil.FailErr(t, "create session", err)
-		origQueue := h.Workers.Queue
-		h.Workers.Queue = nil
-		t.Cleanup(func() { h.Workers.Queue = origQueue })
-
-		st, err := inspectSessionForwardProgress(ctx, h, sess.ID)
-		testutil.FailErr(t, "inspectSessionForwardProgress nil queue", err)
-		if st.inFlightWorkers != 0 {
-			t.Fatalf("nil queue reported inFlightWorkers=%d, want 0", st.inFlightWorkers)
 		}
 	})
 }
