@@ -719,7 +719,7 @@ func TestStagedIntentsTriggerAndUnmatchedRefusal(t *testing.T) {
 	}
 	mustRun(t, r, "DROP TRIGGER tr")
 	if _, err := run(r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'None' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Missing'"); err == nil || shell.Kind(err) != shell.EditRefused {
-		t.Fatalf("unmatched request err = %v, want admission refusal", err)
+		t.Fatalf("unmatched request err = %v, want a refused request", err)
 	}
 	closeReader(t, r)
 	testutil.FailErr(t, "close stage", st.Close())
@@ -730,7 +730,7 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 	hNoPub := newStagedIntentHarness(t, nil)
 	hNoPub.reviews.publish = nil
 	stNoPub, rNoPub := hNoPub.openStaged(t, "no-pub")
-	if _, err := run(rNoPub, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'NoPub' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'"); err == nil || shell.Kind(err) != shell.EditRefused {
+	if _, err := run(rNoPub, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'NoPub' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'"); err == nil || shell.Kind(err) != shell.Admission {
 		t.Fatalf("default request without publisher must fail at execute: %v", err)
 	}
 	closeReader(t, rNoPub)

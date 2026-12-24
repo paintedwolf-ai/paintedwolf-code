@@ -124,6 +124,7 @@ type EditCause string
 
 const (
 	EditSourceMoved EditCause = "source_moved"
+	EditUnmatched   EditCause = "unmatched"
 	EditUnproven    EditCause = "unproven"
 	EditPlanClosed  EditCause = "plan_closed"
 	EditUnfinished  EditCause = "unfinished"
@@ -135,15 +136,20 @@ func (e *IntentOutcomeError) Cause() EditCause {
 		return EditSourceMoved
 	}
 	switch e.Reason {
-	case "source_changed", "missing_file", "no_target_matched":
+	case "source_changed", "missing_file":
 		return EditSourceMoved
+	case "no_target_matched":
+		return EditUnmatched
 	case "unsafe_rename", "unsafe_retarget", "incomplete_source", "incomplete_recheck", "binding_changed", "invalid_edits":
 		return EditUnproven
-	case "invalid_plan", "plan_already_applying", "plan_already_applied", "plan_already_refused", "plan_already_failed", "plan_already_partial", "plan_already_canceled":
+	case "invalid_plan", "no_plan_matched", "plan_already_applying", "plan_already_applied", "plan_already_refused", "plan_already_failed", "plan_already_partial", "plan_already_canceled":
 		return EditPlanClosed
 	}
 	return EditUnfinished
 }
+
+// unmatched reports a request whose rows named nothing that exists now.
+func unmatched(reason string) error { return &IntentOutcomeError{State: "refused", Reason: reason} }
 
 func fail(kind ErrorKind, msg string) error { return classify(kind, errors.New(msg)) }
 func Kind(err error) ErrorKind {

@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 845 |
+| OAR host facts | 846 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 97 |
 | Reader fact families | 6 |
@@ -299,6 +299,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.edit_request_moved_files` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_EDIT_REQUEST_REFUSED (copy)` |
 | `paintedwolf.edit_request_plan` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_EDIT_REQUEST_REFUSED (copy)` |
 | `paintedwolf.edit_request_stale` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_EDIT_REQUEST_REFUSED (copy)` |
+| `paintedwolf.edit_request_unmatched` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_EDIT_REQUEST_REFUSED (copy)` |
 | `paintedwolf.edit_request_unproven` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_EDIT_REQUEST_REFUSED (copy)` |
 | `paintedwolf.editorconfig_lines` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `EDITORCONFIG_MISMATCH (copy)` |
 | `paintedwolf.editorconfig_mismatch` | `bool` | `internal/oar.SourceFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `EDITORCONFIG_MISMATCH` |

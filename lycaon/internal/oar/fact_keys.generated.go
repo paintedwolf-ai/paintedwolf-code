@@ -248,6 +248,7 @@ var (
 	KeyEditRequestMovedFiles                    = NewFactKey[[]string]("paintedwolf.edit_request_moved_files", oarcore.TypeListString)
 	KeyEditRequestPlan                          = NewFactKey[string]("paintedwolf.edit_request_plan", oarcore.TypeString)
 	KeyEditRequestStale                         = NewFactKey[bool]("paintedwolf.edit_request_stale", oarcore.TypeBool)
+	KeyEditRequestUnmatched                     = NewFactKey[bool]("paintedwolf.edit_request_unmatched", oarcore.TypeBool)
 	KeyEditRequestUnproven                      = NewFactKey[bool]("paintedwolf.edit_request_unproven", oarcore.TypeBool)
 	KeyEditorconfigLines                        = NewFactKey[string]("paintedwolf.editorconfig_lines", oarcore.TypeString)
 	KeyEditorconfigMismatch                     = NewFactKey[bool]("paintedwolf.editorconfig_mismatch", oarcore.TypeBool)

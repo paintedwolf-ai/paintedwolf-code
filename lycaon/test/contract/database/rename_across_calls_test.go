@@ -56,8 +56,12 @@ func TestRenameContinuesInALaterCall(t *testing.T) {
 							if restart {
 								r.restart(t)
 							}
-							if out, ok := r.query(t, second, request); ok == moved {
+							out, ok := r.query(t, second, request)
+							if ok == moved {
 								t.Fatalf("later request accepted=%t: %s", ok, out)
+							}
+							if second == "command" && moved && !strings.Contains(out, policycode.CommandEditRequestRefused.String()) {
+								t.Fatalf("a request for a changed file is not named as a refused edit: %s", out)
 							}
 							if got := content(t); got != want {
 								t.Fatalf("source is %q, want %q", got, want)

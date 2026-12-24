@@ -88,7 +88,7 @@ func lookupSourceDigests(ctx context.Context, lease *Lease, snapshotID, table st
 		}
 	}
 	if len(matched) != len(wanted) {
-		return nil, fail(Admission, "incomplete source evidence")
+		return nil, unmatched("no_target_matched")
 	}
 	if table == "rename_requests" {
 		for _, row := range snap.Tables["calls"] {
@@ -211,7 +211,7 @@ func collectApplyIntents(ctx context.Context, c *sql.Conn, base relation.Intent)
 		return nil, err
 	}
 	if len(intents) == 0 {
-		return nil, fail(Admission, "no_target_matched")
+		return nil, unmatched("no_plan_matched")
 	}
 	return intents, nil
 }
@@ -273,7 +273,7 @@ func collectRenameIntents(ctx context.Context, rows *sql.Rows, lease *Lease, bas
 		return nil, err
 	}
 	if len(renames) == 0 {
-		return nil, fail(Admission, "no_target_matched")
+		return nil, unmatched("no_target_matched")
 	}
 	// Renames of one statement often meet in one file, so they are one plan.
 	item := base
@@ -328,7 +328,7 @@ func collectRetargetIntents(ctx context.Context, rows *sql.Rows, lease *Lease, b
 		return nil, err
 	}
 	if len(retargets) == 0 {
-		return nil, fail(Admission, "no_target_matched")
+		return nil, unmatched("no_target_matched")
 	}
 	item := base
 	item.PreviewOnly = previewFlag

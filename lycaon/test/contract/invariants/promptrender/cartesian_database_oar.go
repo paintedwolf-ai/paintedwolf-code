@@ -121,6 +121,8 @@ func runEditRequestOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, c
 		{PlanID: "plan-1", State: "refused", Reason: "plan_already_applied"},
 		{PlanID: "plan-1", State: "failed", Reason: "no_publication"},
 		{State: "refused", Reason: "invalid_plan"},
+		{State: "refused", Reason: "no_plan_matched"},
+		{State: "refused", Reason: "no_target_matched"},
 	}
 	for _, cell := range cells {
 		for _, outcome := range outcomes {

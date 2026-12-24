@@ -25,6 +25,8 @@ import (
 // registrySession runs tools in one chat whose folders and databases come from
 // the production registry, scratch owner and context builder.
 type registrySession struct {
+	// owner outlives the subtests that restart the databases.
+	owner      *testing.T
 	f          *databaseFixture
 	home, peer string
 	sessions   sessionstore.SessionRepository
@@ -42,7 +44,7 @@ func newRegistrySession(t *testing.T, peerFirst bool) *registrySession {
 	t.Helper()
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvHarness, "1")
-	r := &registrySession{f: newComposedProgramFixture(t), home: t.TempDir(), peer: t.TempDir()}
+	r := &registrySession{owner: t, f: newComposedProgramFixture(t), home: t.TempDir(), peer: t.TempDir()}
 	f, ctx := r.f, t.Context()
 	testdbseed.InsertProjectRootWithID(t, f.Database, testdbseed.DefaultProjectID, "root", f.Dir)
 	testdbseed.InsertProjectRootWithID(t, f.Database, testdbseed.DefaultProjectID, "peer", r.peer)
@@ -58,13 +60,14 @@ func newRegistrySession(t *testing.T, peerFirst bool) *registrySession {
 	r.setMode(t, api.SessionModeAsk)
 	r.registry = project.NewSQLRegistry(f.Database)
 	testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(f.Dir, "source.go"), []byte("package src\nfunc Caller(){ Callee() }\nfunc Callee(){}\n"), 0600))
-	r.start(t)
+	r.start()
 	t.Cleanup(func() { testutil.FailErr(t, "close database views", r.service.CloseDatabases()) })
 	return r
 }
 
 // start opens the chat's databases as a new host does.
-func (r *registrySession) start(t *testing.T) {
+func (r *registrySession) start() {
+	t := r.owner
 	t.Helper()
 	ctx := t.Context()
 	r.service = sessionscope.New(r.sessions)
@@ -98,7 +101,7 @@ func (r *registrySession) start(t *testing.T) {
 func (r *registrySession) restart(t *testing.T) {
 	t.Helper()
 	testutil.FailErr(t, "stop databases", r.service.CloseDatabases())
-	r.start(t)
+	r.start()
 }
 
 func (r *registrySession) setMode(t *testing.T, mode api.SessionMode) {

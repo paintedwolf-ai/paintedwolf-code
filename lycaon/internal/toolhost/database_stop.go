@@ -72,6 +72,8 @@ func editRequestStop(edit *shell.IntentOutcomeError, result shell.Result) *toolr
 	switch edit.Cause() {
 	case shell.EditSourceMoved:
 		data["edit_request_stale"] = true
+	case shell.EditUnmatched:
+		data["edit_request_unmatched"] = true
 	case shell.EditUnproven:
 		data["edit_request_unproven"] = true
 	case shell.EditPlanClosed:

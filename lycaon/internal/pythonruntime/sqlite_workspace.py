@@ -96,7 +96,7 @@ def _raise_host_error(result):
         exc.host_code = err
         raise exc
     if err == "edit_request_refused":
-        exc = OperationalError("The edit request changed no file. Its state and reason are in catalog.edit_plans.")
+        exc = OperationalError("The edit request changed no file. If it matched a row, its state and reason are in catalog.edit_plans.")
         exc.host_code = err
         raise exc
     if err == "unsupported":
