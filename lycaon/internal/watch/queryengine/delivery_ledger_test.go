@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -47,7 +48,7 @@ func newFireFixture(t *testing.T) *fireFixture {
 	}}
 	f.start(t)
 	_, refusal, err := f.engine.Register(t.Context(), RegisterInput{
-		WatchID: "watch", Handle: "w_watch", Class: ClassAgent, Route: f.route, Repeat: true,
+		WatchID: "watch", Handle: "w_watch", Route: f.route, Repeat: true,
 		Request: sqlshape.AnalyzeRequest{Database: "$db/records.db", SQL: "SELECT id, status FROM scan_findings", Mode: sqlshape.ModeSatisfied},
 	})
 	if err != nil || refusal != nil {
@@ -66,7 +67,7 @@ func (f *fireFixture) start(t *testing.T) {
 	}
 	f.arbiter = NewSQLDeliveryArbiter(database, retained, nil)
 	f.engine = NewEngine(Config{
-		Catalog: sq97TestCatalog(), KeyProvider: sq97TestKey(), RetainedStore: retained, Arbiter: f,
+		Catalog: sq97TestCatalog(), KeyProvider: sq97TestKey(), Arbiter: f,
 		Store: NewSQLStoreWithRetained(database, retained),
 		Evaluator: &mockEvaluator{
 			validateOK: true,
@@ -205,5 +206,60 @@ func TestAFireStoresNoWithheldRow(t *testing.T) {
 	}
 	if _, id := f.reserve(t, "wide"); id != "only-in-memory" {
 		t.Fatalf("the wait gets %q", id)
+	}
+}
+
+// A fire keeps every row it is about, however large, also after a restart.
+func TestAFireKeepsAllOfItsRows(t *testing.T) {
+	f := newFireFixture(t)
+	f.rows = nil
+	for i := range 200 {
+		f.rows = append(f.rows, Row{Values: []sqlshape.ParamValue{sqlshape.IntParam(int64(i)), sqlshape.TextParam(strings.Repeat("x", 500))}, Persistable: true})
+	}
+	f.revision++
+	f.engine.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/records.db", Store: "main", Table: "scan_findings"}, Revision: f.revision})
+	f.engine.StepScheduler(t.Context())
+	f.start(t)
+	fire, ok, err := f.arbiter.Reserve(t.Context(), "w_watch", f.route)
+	if err != nil || !ok {
+		t.Fatalf("reserve = %t, %v", ok, err)
+	}
+	if len(fire.Envelope.Rows) != len(f.rows) || fire.Envelope.DeliveredCount != len(f.rows) {
+		t.Fatalf("the fire shows %d rows and counts %d, want %d", len(fire.Envelope.Rows), fire.Envelope.DeliveredCount, len(f.rows))
+	}
+}
+
+// A subscription that has ended still owes its fires, and after a restart its
+// handle still finds them. Only its owner's stop or lost authority takes back a
+// fire that was not offered yet.
+func TestAnEndedSubscriptionStillOwesItsFires(t *testing.T) {
+	takesBack := []TerminalReason{TerminalCanceled, TerminalAuthorityLost, TerminalRelationRemoved}
+	for _, reason := range []TerminalReason{
+		TerminalCompleted, TerminalExpired, TerminalCanceled, TerminalAuthorityLost, TerminalUnsettledInputs,
+		TerminalFeedsOwnDelivery, TerminalRelationRemoved, TerminalBudget, TerminalSQLError,
+	} {
+		for _, offered := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/offered=%t", reason, offered), func(t *testing.T) {
+				f := newFireFixture(t)
+				f.down = !offered
+				f.fire(t, "f1", true)
+				testutil.FailErr(t, "end subscription", f.engine.store.CancelAtomic(t.Context(), "watch", reason))
+				f.down = false
+				f.start(t)
+				want := "f1"
+				if !offered && slices.Contains(takesBack, reason) {
+					want = ""
+				}
+				if _, got := f.reserve(t, "wide"); got != want {
+					t.Fatalf("the next wait gets %q, want %q", got, want)
+				}
+				if want == "" {
+					return
+				}
+				if _, err := f.engine.AuthorizeHandle(t.Context(), f.route, "w_watch"); err != nil {
+					t.Fatalf("the handle of an owed fire: %v", err)
+				}
+			})
+		}
 	}
 }

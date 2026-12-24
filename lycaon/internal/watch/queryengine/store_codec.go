@@ -28,8 +28,7 @@ type serializedSubFields struct {
 	includedResultsJSON                        string
 	paramsJSON, attachedJSON, onJSON, keysJSON string
 	posJSON, msJSON, keyedJSON, pendingJSON    string
-	countsJSON, expiresAt, normalized, now     string
-	savedJSON                                  string
+	expiresAt, normalized, now, savedJSON      string
 }
 
 func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
@@ -113,12 +112,6 @@ func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
 		return f, err
 	}
 	f.pendingJSON = string(b)
-
-	b, err = json.Marshal(sub.Counts)
-	if err != nil {
-		return f, err
-	}
-	f.countsJSON = string(b)
 	saved := sub.Request.Saved
 	if saved == nil {
 		saved = []sqlshape.SavedObject{}
@@ -148,7 +141,7 @@ func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
 //     from Rows, DeliveredCount reflects only actual rows, CompactedCount
 //     records how many rows were compacted, and occurrence keys are preserved
 //     separately in OccurrenceKeys.
-func prepareEnvelopeForPersistence(ctx context.Context, env DeliveryEnvelope, retained RetainedBodyStore, expiresAt time.Time) (DeliveryEnvelope, error) {
+func prepareEnvelopeForPersistence(ctx context.Context, env DeliveryEnvelope, retained RetainedBodyStore) (DeliveryEnvelope, error) {
 	out := env
 	if len(env.Rows) == 0 {
 		return out, nil
@@ -182,10 +175,7 @@ func prepareEnvelopeForPersistence(ctx context.Context, env DeliveryEnvelope, re
 		if retained == nil {
 			return DeliveryEnvelope{}, ErrRetainedStoreRequired
 		}
-		if expiresAt.IsZero() {
-			expiresAt = env.DeliveredAt.Add(DefaultHandleLifetime)
-		}
-		refHandle, err := retained.StoreRetainedRows(ctx, env.WatchID, env.PresentationID, persistableRows, expiresAt)
+		refHandle, err := retained.StoreRetainedRows(ctx, env.WatchID, env.PresentationID, persistableRows, env.DeliveredAt.Add(RetainedRowsLifetime))
 		if err != nil {
 			return DeliveryEnvelope{}, err
 		}
@@ -200,37 +190,23 @@ func prepareEnvelopeForPersistence(ctx context.Context, env DeliveryEnvelope, re
 }
 
 func scanSubscriptionRow(rows *sql.Rows) (*Subscription, error) {
-	sub, _, err := scanSubscriptionInternal(rows, false)
-	return sub, err
-}
-
-func scanSubscriptionWithEnvelopeRow(rows *sql.Rows) (*Subscription, string, error) {
-	return scanSubscriptionInternal(rows, true)
-}
-
-func scanSubscriptionInternal(rows *sql.Rows, withEnvelope bool) (*Subscription, string, error) {
 	sub := &Subscription{Position: NewPositionVector(), Multiset: RowMultiset{}, Keyed: KeyedMap{}}
-	var classStr, modeStr, sinceStr, stateStr, termStr string
-	var includedRaw, paramsRaw, attachedRaw, onRaw, keysRaw, posRaw, msRaw, keyedRaw, digestHex, pendingRaw, countsRaw, savedRaw string
+	var modeStr, sinceStr, stateStr, termStr string
+	var includedRaw, paramsRaw, attachedRaw, onRaw, keysRaw, posRaw, msRaw, keyedRaw, digestHex, pendingRaw, savedRaw string
 	var repeatInt, standingInt, completeInt, armedInt int
-	var expiresRaw, anchorRaw, envRaw string
+	var expiresRaw, anchorRaw string
 	dest := []any{
-		&sub.WatchID, &sub.Handle, &sub.InvocationID, &classStr,
+		&sub.WatchID, &sub.Handle, &sub.InvocationID,
 		&sub.Route.ProjectID, &sub.Route.SessionID, &sub.Route.OwnerID, &sub.Route.Role, &sub.Route.VisibilityFingerprint, &sub.Route.WorkspaceID, &sub.Route.BaselineID, &includedRaw, &sub.CatalogVersion,
 		&sub.Request.SQL, &sub.Request.Database, &modeStr, &paramsRaw, &attachedRaw, &onRaw, &keysRaw, &sinceStr,
 		&repeatInt, &sub.DeliveryMode, &expiresRaw, &standingInt, &stateStr, &termStr,
 		&posRaw, &completeInt, &armedInt, &msRaw, &keyedRaw, &digestHex,
 		&sub.OccurrenceEpoch, &sub.ExaminedThrough, &sub.DeliveredThrough, &pendingRaw,
-		&sub.ConsecutiveSQLFailures, &sub.ContentionRetryIdx, &anchorRaw, &sub.LastEvalID, &sub.LastBootID,
-		&sub.PinnedCount, &countsRaw, &sub.PresentationReservedID, &sub.PresentationCommittedID, &savedRaw,
-	}
-	if withEnvelope {
-		dest = append(dest, &envRaw)
+		&sub.ConsecutiveSQLFailures, &sub.ContentionRetryIdx, &anchorRaw, &sub.LastEvalID, &sub.LastBootID, &savedRaw,
 	}
 	if err := rows.Scan(dest...); err != nil {
-		return nil, "", fmt.Errorf("scan subscription: %w", err)
+		return nil, fmt.Errorf("scan subscription: %w", err)
 	}
-	sub.Class = ScheduleClass(classStr)
 	sub.Request.Mode = sqlshape.Mode(modeStr)
 	sub.Request.Since = sqlshape.Since(sinceStr)
 	sub.Repeat = repeatInt != 0
@@ -243,49 +219,49 @@ func scanSubscriptionInternal(rows *sql.Rows, withEnvelope bool) (*Subscription,
 	sub.Route.CatalogVersion = sub.CatalogVersion
 
 	if err := json.Unmarshal([]byte(includedRaw), &sub.Route.IncludedResults); err != nil {
-		return nil, "", fmt.Errorf("malformed included_results_json for %s: %w", sub.WatchID, err)
+		return nil, fmt.Errorf("malformed included_results_json for %s: %w", sub.WatchID, err)
 	}
 
 	if err := json.Unmarshal([]byte(paramsRaw), &sub.Request.Params); err != nil {
-		return nil, "", fmt.Errorf("malformed params_json for %s: %w", sub.WatchID, err)
+		return nil, fmt.Errorf("malformed params_json for %s: %w", sub.WatchID, err)
 	}
 	if err := json.Unmarshal([]byte(attachedRaw), &sub.Request.Attached); err != nil {
-		return nil, "", fmt.Errorf("malformed attached_json for %s: %w", sub.WatchID, err)
+		return nil, fmt.Errorf("malformed attached_json for %s: %w", sub.WatchID, err)
 	}
 	if err := json.Unmarshal([]byte(onRaw), &sub.Request.On); err != nil {
-		return nil, "", fmt.Errorf("malformed on_json for %s: %w", sub.WatchID, err)
+		return nil, fmt.Errorf("malformed on_json for %s: %w", sub.WatchID, err)
 	}
 	if err := json.Unmarshal([]byte(keysRaw), &sub.Request.Keys); err != nil {
-		return nil, "", fmt.Errorf("malformed keys_json for %s: %w", sub.WatchID, err)
+		return nil, fmt.Errorf("malformed keys_json for %s: %w", sub.WatchID, err)
 	}
 	if expiresRaw != "" {
 		t, err := time.Parse(time.RFC3339Nano, expiresRaw)
 		if err != nil {
-			return nil, "", fmt.Errorf("malformed expires_at for %s: %w", sub.WatchID, err)
+			return nil, fmt.Errorf("malformed expires_at for %s: %w", sub.WatchID, err)
 		}
 		sub.ExpiresAt = t.UTC()
 	}
 	anchor, err := time.Parse(time.RFC3339Nano, anchorRaw)
 	if err != nil {
-		return nil, "", fmt.Errorf("malformed anchor_time for %s: %w", sub.WatchID, err)
+		return nil, fmt.Errorf("malformed anchor_time for %s: %w", sub.WatchID, err)
 	}
 	sub.AnchorTime = anchor.UTC()
 
 	var posList []persistedPositionEntry
 	if err := json.Unmarshal([]byte(posRaw), &posList); err != nil {
-		return nil, "", fmt.Errorf("malformed position_json for %s: %w", sub.WatchID, err)
+		return nil, fmt.Errorf("malformed position_json for %s: %w", sub.WatchID, err)
 	}
 	for _, pe := range posList {
 		sub.Position.Entries[StoreKey{Database: pe.Database, Root: pe.Root, Store: pe.Store, Table: pe.Table}] = pe.Revision
 	}
 	var msMap map[string]int
 	if err := json.Unmarshal([]byte(msRaw), &msMap); err != nil {
-		return nil, "", fmt.Errorf("malformed multiset_json for %s: %w", sub.WatchID, err)
+		return nil, fmt.Errorf("malformed multiset_json for %s: %w", sub.WatchID, err)
 	}
 	for kHex, c := range msMap {
 		b, err := hex.DecodeString(kHex)
 		if err != nil || len(b) != 32 {
-			return nil, "", fmt.Errorf("malformed multiset hash for %s", sub.WatchID)
+			return nil, fmt.Errorf("malformed multiset hash for %s", sub.WatchID)
 		}
 		var h [32]byte
 		copy(h[:], b)
@@ -293,13 +269,13 @@ func scanSubscriptionInternal(rows *sql.Rows, withEnvelope bool) (*Subscription,
 	}
 	var keyedMap map[string]persistedKeyedEntry
 	if err := json.Unmarshal([]byte(keyedRaw), &keyedMap); err != nil {
-		return nil, "", fmt.Errorf("malformed keyed_json for %s: %w", sub.WatchID, err)
+		return nil, fmt.Errorf("malformed keyed_json for %s: %w", sub.WatchID, err)
 	}
 	for kHex, ke := range keyedMap {
 		kb, err1 := hex.DecodeString(kHex)
 		rb, err2 := hex.DecodeString(ke.RowHash)
 		if err1 != nil || err2 != nil || len(kb) != 32 || len(rb) != 32 {
-			return nil, "", fmt.Errorf("malformed keyed hash for %s", sub.WatchID)
+			return nil, fmt.Errorf("malformed keyed hash for %s", sub.WatchID)
 		}
 		var kh, rh [32]byte
 		copy(kh[:], kb)
@@ -309,20 +285,17 @@ func scanSubscriptionInternal(rows *sql.Rows, withEnvelope bool) (*Subscription,
 	if digestHex != "" {
 		b, err := hex.DecodeString(digestHex)
 		if err != nil || len(b) != 32 {
-			return nil, "", fmt.Errorf("malformed result_digest for %s", sub.WatchID)
+			return nil, fmt.Errorf("malformed result_digest for %s", sub.WatchID)
 		}
 		copy(sub.ResultDigest[:], b)
 	}
 	if err := json.Unmarshal([]byte(pendingRaw), &sub.PendingOccRows); err != nil {
-		return nil, "", fmt.Errorf("malformed pending_occ_json for %s: %w", sub.WatchID, err)
-	}
-	if err := json.Unmarshal([]byte(countsRaw), &sub.Counts); err != nil {
-		return nil, "", fmt.Errorf("malformed retention_counts_json for %s: %w", sub.WatchID, err)
+		return nil, fmt.Errorf("malformed pending_occ_json for %s: %w", sub.WatchID, err)
 	}
 	if err := json.Unmarshal([]byte(savedRaw), &sub.Request.Saved); err != nil {
-		return nil, "", fmt.Errorf("malformed saved_objects_json for %s: %w", sub.WatchID, err)
+		return nil, fmt.Errorf("malformed saved_objects_json for %s: %w", sub.WatchID, err)
 	}
-	return sub, envRaw, nil
+	return sub, nil
 }
 
 func boolToInt(b bool) int {

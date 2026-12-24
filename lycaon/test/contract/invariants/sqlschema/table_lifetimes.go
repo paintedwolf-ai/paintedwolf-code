@@ -278,7 +278,6 @@ var tableLifetimes = map[string]tableLifetime{
 	"watch_wait_selections":           cascadeOwnedBy("wait_leases"),
 	"watch_session_state":             cascadeOwnedBy("sessions"),
 	"watch_presentation_claims":       cascadeOwnedBy("sessions"),
-	"watch_query_retrievals":          cascadeOwnedBy("watch_query_subscriptions"),
 	"watch_query_subscriptions":       {Class: lifetimeReceiptWithRetention, Reason: "query subscription state and its terminal reason"},
 	"watch_query_deliveries":          cascadeOwnedBy("watch_query_subscriptions"),
 	"watch_query_retained_bodies":     {Class: lifetimeReceiptWithRetention, Reason: "delivered rows kept until their own expiry"},

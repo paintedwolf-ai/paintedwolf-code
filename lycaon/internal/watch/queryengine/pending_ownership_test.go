@@ -112,15 +112,10 @@ func testPendingKeyProvider() HostKeyProvider {
 	return staticKeyProvider{key: []byte("0123456789abcdef0123456789abcdef")}
 }
 
-// TestCompletedOneShotRetrievalAndVisibilityNarrowingRestart verifies Decision 294 #1:
-//   - A completed one-shot watch with omitted persistable rows restores its
-//     completed owner, retrieval handle, and pin accounting across a fresh
-//     engine restart, allowing the rightful authorized caller to retrieve rows
-//     through RetainedBodyStore and release pins.
-//   - Visibility narrowing WITHOUT losing relation-level admission blocks
-//     disclosure of rows captured under the wider route and delivers
-//     basis_changed instead.
-func TestCompletedOneShotRetrievalAndVisibilityNarrowingRestart(t *testing.T) {
+// Visibility narrowing without losing relation-level admission blocks
+// disclosure of rows captured under the wider route and delivers basis_changed
+// instead (Decision 294 #1).
+func TestCompletedOneShotNarrowedAcrossRestart(t *testing.T) {
 	ctx := context.Background()
 	dbConn := openQueryEngineTestDB(t)
 	clk := &manualClock{now: time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC)}
@@ -128,17 +123,10 @@ func TestCompletedOneShotRetrievalAndVisibilityNarrowingRestart(t *testing.T) {
 	store := NewSQLStoreWithRetained(dbConn, retained)
 	cat := baseCatalog()
 
-	bigText := strings.Repeat("x", 900)
 	curSnap := EvalSnapshot{
 		Columns:  []string{"id", "severity"},
 		Complete: true,
 		Position: PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "scan_findings"}: 1}},
-		Rows: []Row{
-			{Values: []sqlshape.ParamValue{sqlshape.TextParam("f1"), sqlshape.TextParam(bigText + "_SECRET_TOKEN")}, Persistable: true},
-			{Values: []sqlshape.ParamValue{sqlshape.TextParam("f2"), sqlshape.TextParam(bigText)}, Persistable: true},
-			{Values: []sqlshape.ParamValue{sqlshape.TextParam("f3"), sqlshape.TextParam(bigText)}, Persistable: true},
-			{Values: []sqlshape.ParamValue{sqlshape.TextParam("f4"), sqlshape.TextParam(bigText)}, Persistable: true},
-		},
 	}
 	eval := &mockEvaluator{
 		validateOK: true,
@@ -157,18 +145,6 @@ func TestCompletedOneShotRetrievalAndVisibilityNarrowingRestart(t *testing.T) {
 		},
 	}
 
-	arbiter := newIdempotentArbiter()
-	eng1 := NewEngine(Config{
-		BootID:        "boot-1",
-		Clock:         clk,
-		Catalog:       cat,
-		Evaluator:     eval,
-		KeyProvider:   testPendingKeyProvider(),
-		Store:         store,
-		RetainedStore: retained,
-		Arbiter:       arbiter,
-	})
-
 	wideRoute := RouteContext{
 		ProjectID:             "p1",
 		SessionID:             "s1",
@@ -177,72 +153,20 @@ func TestCompletedOneShotRetrievalAndVisibilityNarrowingRestart(t *testing.T) {
 		VisibilityFingerprint: "vis-wide",
 	}
 
-	res, ref, err := eng1.Register(ctx, RegisterInput{
-		WatchID: "w-oneshot-ret",
-		Handle:  "watch#oneshot-ret",
-		Class:   ClassAgent,
-		Route:   wideRoute,
-		Request: sqlshape.AnalyzeRequest{
-			SQL:  "SELECT id, severity FROM scan_findings",
-			Mode: sqlshape.ModeSatisfied,
-		},
-		Repeat: false,
-	})
-	if err != nil || ref != nil {
-		t.Fatalf("Register failed: err=%v ref=%+v", err, ref)
-	}
-	if res.State != StateTerminal || res.Fire == nil || res.Fire.RetrievalHandle == "" {
-		t.Fatalf("expected completed one-shot with RetrievalHandle, got state=%s fire=%+v", res.State, res.Fire)
-	}
-	retHandle := res.Fire.RetrievalHandle
-
-	// Fresh engine restart (boot-2): completed one-shot owner MUST restore its
-	// unconsumed retrieval handle so rightful caller can read omitted rows.
-	eng2 := NewEngine(Config{
-		BootID:        "boot-2",
-		Clock:         clk,
-		Catalog:       cat,
-		Evaluator:     eval,
-		KeyProvider:   testPendingKeyProvider(),
-		Store:         store,
-		RetainedStore: retained,
-		Arbiter:       arbiter,
-	})
-	if _, err := eng2.RestoreFromStore(ctx); err != nil {
-		t.Fatalf("RestoreFromStore failed: %v", err)
-	}
-	omitted, err := eng2.ReadRetrievalHandle(ctx, retHandle, wideRoute)
-	if err != nil {
-		t.Fatalf("ReadRetrievalHandle after restart for completed one-shot failed: %v", err)
-	}
-	if len(omitted) == 0 {
-		t.Fatalf("expected omitted rows from RetainedBodyStore, got 0")
-	}
-
-	// Second part: visibility narrowing WITHOUT losing relation-level admission.
-	curSnap = EvalSnapshot{
-		Columns:  []string{"id", "severity"},
-		Complete: true,
-		Position: PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "scan_findings"}: 2}},
-		Rows:     nil,
-	}
-	eval.wm = PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "scan_findings"}: 2}}
 	fs := &faultyStore{inner: store}
 	arb2 := newIdempotentArbiter()
 	eng3 := NewEngine(Config{
-		BootID:        "boot-3",
-		Clock:         clk,
-		Catalog:       cat,
-		Evaluator:     eval,
-		KeyProvider:   testPendingKeyProvider(),
-		Store:         fs,
-		RetainedStore: retained,
-		Arbiter:       arb2,
+		BootID:      "boot-3",
+		Clock:       clk,
+		Catalog:     cat,
+		Evaluator:   eval,
+		KeyProvider: testPendingKeyProvider(),
+		Store:       fs,
+		Arbiter:     arb2,
 	})
-	_, ref, err = eng3.Register(ctx, RegisterInput{
+	_, ref, err := eng3.Register(ctx, RegisterInput{
 		WatchID: "w-narrow-pending",
 		Handle:  "watch#narrow-pending",
-		Class:   ClassAgent,
 		Route:   wideRoute,
 		Request: sqlshape.AnalyzeRequest{
 			SQL:  "SELECT id, severity FROM scan_findings",
@@ -273,16 +197,15 @@ func TestCompletedOneShotRetrievalAndVisibilityNarrowingRestart(t *testing.T) {
 	narrowRoute.VisibilityFingerprint = "vis-narrow"
 	arb3 := newIdempotentArbiter()
 	eng4 := NewEngine(Config{
-		BootID:        "boot-4",
-		Clock:         clk,
-		Catalog:       cat,
-		Evaluator:     eval,
-		KeyProvider:   testPendingKeyProvider(),
-		Store:         store,
-		RetainedStore: retained,
-		Arbiter:       arb3,
-		RouteResolver: func(_ context.Context, _ *Subscription) (RouteContext, bool) {
-			return narrowRoute, true
+		BootID:      "boot-4",
+		Clock:       clk,
+		Catalog:     cat,
+		Evaluator:   eval,
+		KeyProvider: testPendingKeyProvider(),
+		Store:       store,
+		Arbiter:     arb3,
+		LiveRouteResolver: func(_ context.Context, _ *Subscription) (RouteContext, error) {
+			return narrowRoute, nil
 		},
 	})
 	if _, err := eng4.RestoreFromStore(ctx); err != nil {
@@ -353,21 +276,19 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 
 	arb := newIdempotentArbiter()
 	eng1 := NewEngine(Config{
-		BootID:        "boot-1",
-		Clock:         clk,
-		Catalog:       cat,
-		Evaluator:     eval,
-		KeyProvider:   testPendingKeyProvider(),
-		Store:         fs,
-		RetainedStore: retained,
-		Arbiter:       arb,
+		BootID:      "boot-1",
+		Clock:       clk,
+		Catalog:     cat,
+		Evaluator:   eval,
+		KeyProvider: testPendingKeyProvider(),
+		Store:       fs,
+		Arbiter:     arb,
 	})
 	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "u1", Role: "coordinator", VisibilityFingerprint: "vis-1"}
 
 	_, ref, err := eng1.Register(ctx, RegisterInput{
 		WatchID: "w-nonpersist",
 		Handle:  "watch#nonpersist",
-		Class:   ClassAgent,
 		Route:   route,
 		Request: sqlshape.AnalyzeRequest{
 			SQL:  "SELECT seq, epoch, kind FROM events WHERE kind = 'decision_opened'",
@@ -406,14 +327,13 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 
 	// Recover on fresh engine (boot-2): MUST NOT emit empty-shell rows!
 	eng2 := NewEngine(Config{
-		BootID:        "boot-2",
-		Clock:         clk,
-		Catalog:       cat,
-		Evaluator:     eval,
-		KeyProvider:   testPendingKeyProvider(),
-		Store:         store,
-		RetainedStore: retained,
-		Arbiter:       arb,
+		BootID:      "boot-2",
+		Clock:       clk,
+		Catalog:     cat,
+		Evaluator:   eval,
+		KeyProvider: testPendingKeyProvider(),
+		Store:       store,
+		Arbiter:     arb,
 	})
 	if _, err := eng2.RestoreFromStore(ctx); err != nil {
 		t.Fatalf("RestoreFromStore failed: %v", err)
@@ -441,19 +361,17 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 	}
 	eval.wm = PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "scan_findings"}: 10}}
 	eng3 := NewEngine(Config{
-		BootID:        "boot-3",
-		Clock:         clk,
-		Catalog:       cat,
-		Evaluator:     eval,
-		KeyProvider:   testPendingKeyProvider(),
-		Store:         fs,
-		RetainedStore: retained,
-		Arbiter:       arbAck,
+		BootID:      "boot-3",
+		Clock:       clk,
+		Catalog:     cat,
+		Evaluator:   eval,
+		KeyProvider: testPendingKeyProvider(),
+		Store:       fs,
+		Arbiter:     arbAck,
 	})
 	_, ref, err = eng3.Register(ctx, RegisterInput{
 		WatchID: "w-ack-arbiter",
 		Handle:  "watch#ack-arbiter",
-		Class:   ClassAgent,
 		Route:   route,
 		Request: sqlshape.AnalyzeRequest{
 			SQL:  "SELECT id, severity FROM scan_findings",
@@ -493,14 +411,13 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 	// deduplicates by PresentationID -> STILL exactly 1 recipient-visible effect!
 	fs.failCommitPres = nil
 	eng4 := NewEngine(Config{
-		BootID:        "boot-4",
-		Clock:         clk,
-		Catalog:       cat,
-		Evaluator:     eval,
-		KeyProvider:   testPendingKeyProvider(),
-		Store:         store,
-		RetainedStore: retained,
-		Arbiter:       arbAck,
+		BootID:      "boot-4",
+		Clock:       clk,
+		Catalog:     cat,
+		Evaluator:   eval,
+		KeyProvider: testPendingKeyProvider(),
+		Store:       store,
+		Arbiter:     arbAck,
 	})
 	if _, err := eng4.RestoreFromStore(ctx); err != nil {
 		t.Fatalf("RestoreFromStore on boot-4 failed: %v", err)
@@ -569,7 +486,6 @@ func TestDefaultRetainPendingFactsAndDurableOwedTerminalNotice(t *testing.T) {
 	_, ref, err := eng1.Register(ctx, RegisterInput{
 		WatchID: "w-term-notice",
 		Handle:  "watch#term-notice",
-		Class:   ClassAgent,
 		Route:   route,
 		Request: sqlshape.AnalyzeRequest{
 			SQL:  "SELECT id, severity FROM scan_findings",

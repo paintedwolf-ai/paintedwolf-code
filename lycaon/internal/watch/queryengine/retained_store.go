@@ -85,7 +85,7 @@ func (s *SQLRetainedBodyStore) StoreRetainedRows(ctx context.Context, watchID, r
 	}
 	now := s.clock.Now().UTC()
 	if expiresAt.IsZero() {
-		expiresAt = now.Add(DefaultHandleLifetime)
+		expiresAt = now.Add(RetainedRowsLifetime)
 	}
 	// The stored fraction varies in length, so the text comparison keeps the
 	// last second.
@@ -140,4 +140,26 @@ func (s *SQLRetainedBodyStore) DeleteRetainedRows(ctx context.Context, handle st
 	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM watch_query_retained_bodies WHERE handle = ?1`, handle)
 	return err
+}
+
+// loadRetainedRows puts the rows kept beside env back into it. Rows past their
+// lifetime are reported as expired; the fire is told without them.
+func loadRetainedRows(ctx context.Context, retained RetainedBodyStore, env *DeliveryEnvelope) error {
+	if env.RetainedBodyHandle == "" || len(env.Rows) > 0 {
+		return nil
+	}
+	if retained == nil {
+		return ErrRetainedStoreRequired
+	}
+	rows, err := retained.LoadRetainedRows(ctx, env.RetainedBodyHandle)
+	switch {
+	case errors.Is(err, ErrEvidenceExpired):
+		env.EvidenceExpired, env.DeliveredCount = true, 0
+	case err != nil:
+		return err
+	default:
+		env.Rows, env.DeliveredCount = rows, len(rows)
+	}
+	env.RetainedBodyHandle = ""
+	return nil
 }

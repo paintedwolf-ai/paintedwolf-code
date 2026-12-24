@@ -36,7 +36,6 @@ CREATE TABLE watch_query_subscriptions (
     watch_id TEXT PRIMARY KEY CHECK (watch_id != ''),
     handle TEXT NOT NULL CHECK (handle != ''),
     invocation_id TEXT NOT NULL DEFAULT '',
-    schedule_class TEXT NOT NULL CHECK (schedule_class IN ('host', 'agent')),
     project_id TEXT NOT NULL CHECK (project_id != ''),
     session_id TEXT NOT NULL DEFAULT '',
     owner_id TEXT NOT NULL DEFAULT '',
@@ -76,27 +75,8 @@ CREATE TABLE watch_query_subscriptions (
     anchor_time TEXT NOT NULL,
     last_eval_id INTEGER NOT NULL DEFAULT 0 CHECK (last_eval_id >= 0),
     last_boot_id TEXT NOT NULL DEFAULT '',
-    pinned_count INTEGER NOT NULL DEFAULT 0 CHECK (pinned_count >= 0),
-    retention_counts_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(retention_counts_json)),
-    presentation_reserved_id TEXT NOT NULL DEFAULT '',
-    presentation_committed_id TEXT NOT NULL DEFAULT '',
     saved_objects_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(saved_objects_json)),
     updated_at TEXT NOT NULL
-) STRICT, WITHOUT ROWID;
-CREATE TABLE watch_query_retrievals (
-    handle TEXT PRIMARY KEY CHECK (handle != ''),
-    watch_id TEXT NOT NULL REFERENCES watch_query_subscriptions(watch_id) ON DELETE CASCADE,
-    project_id TEXT NOT NULL CHECK (project_id != ''),
-    session_id TEXT NOT NULL CHECK (session_id != ''),
-    owner_id TEXT NOT NULL CHECK (owner_id != ''),
-    role TEXT NOT NULL DEFAULT '',
-    visibility_fingerprint TEXT NOT NULL DEFAULT '',
-    persistable INTEGER NOT NULL CHECK (persistable IN (0, 1)),
-    boot_id TEXT NOT NULL CHECK (boot_id != ''),
-    rows_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(rows_json)),
-    pinned_count INTEGER NOT NULL DEFAULT 0 CHECK (pinned_count >= 0),
-    expires_at TEXT NOT NULL,
-    consumed INTEGER NOT NULL DEFAULT 0 CHECK (consumed IN (0, 1))
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE watch_query_retained_bodies (
     handle TEXT PRIMARY KEY CHECK (handle != ''),
@@ -285,32 +265,22 @@ func TestDurableRestartRecoveryLostHintsAndPresentationBoundary(t *testing.T) {
 	if err != nil || ref != nil {
 		t.Fatalf("Register: ref=%+v err=%v", ref, err)
 	}
-	if len(del1) != 1 || del1[0].RetrievalHandle == "" {
-		t.Fatalf("expected initial occurrence delivery with retrieval handle, got %+v", del1)
+	if len(del1) != 1 || len(del1[0].Rows) != 2 {
+		t.Fatalf("expected the initial occurrences whole, got %+v", del1)
 	}
-	rh := del1[0].RetrievalHandle
-
-	// Verify nonpersistable content is NOT stored in watch_query_retrievals.
-	var storedRowsJSON string
-	if err := database.QueryRowContext(t.Context(), `SELECT rows_json FROM watch_query_retrievals WHERE handle = ?`, rh).Scan(&storedRowsJSON); err != nil {
-		t.Fatalf("query retrieval row: %v", err)
-	}
-	if strings.Contains(storedRowsJSON, "TOP_SECRET_NONPERSISTABLE") || storedRowsJSON != "[]" {
-		t.Fatalf("nonpersistable content leaked to SQLite: %q", storedRowsJSON)
+	var bodies int
+	if err := database.QueryRowContext(t.Context(), `SELECT count(*) FROM watch_query_retained_bodies`).Scan(&bodies); err != nil || bodies != 0 {
+		t.Fatalf("nonpersistable rows were stored: %d bodies, %v", bodies, err)
 	}
 
-	// Simulate crash BEFORE presentation commit by re-inserting pending delivery + clearing committed_id
-	// AND insert a durable wake_work row (lost wake hint!).
-	_, err = database.ExecContext(t.Context(), `UPDATE watch_query_subscriptions SET presentation_committed_id = '' WHERE watch_id = 'w-dur'`)
-	if err != nil {
-		t.Fatalf("simulate uncommitted presentation: %v", err)
-	}
+	// Simulate a crash BEFORE the presentation commit by re-inserting the pending
+	// delivery AND insert a durable wake_work row (lost wake hint!).
 	_, err = database.ExecContext(t.Context(), `
 INSERT INTO watch_query_deliveries (presentation_id, watch_id, handle, envelope_json, created_at)
 VALUES (?1, 'w-dur', 'watch#dur', ?2, ?3)
 ON CONFLICT(presentation_id) DO UPDATE SET envelope_json = excluded.envelope_json, offered_at = NULL`,
 		del1[0].PresentationID,
-		`{"handle":"watch#dur","watch_id":"w-dur","mode":"occurrence","reason":"occurrences","visibility_fingerprint":"`+route.VisibilityFingerprint+`","presentation_id":"`+del1[0].PresentationID+`","presentation_class":"reference","retrieval_handle":"`+rh+`","complete":true}`,
+		`{"handle":"watch#dur","watch_id":"w-dur","mode":"occurrence","reason":"occurrences","visibility_fingerprint":"`+route.VisibilityFingerprint+`","presentation_id":"`+del1[0].PresentationID+`","complete":true}`,
 		clk.Now().Format(time.RFC3339Nano),
 	)
 	if err != nil {
@@ -343,10 +313,6 @@ ON CONFLICT(presentation_id) DO UPDATE SET envelope_json = excluded.envelope_jso
 	if len(del2) != 2 || len(del2[1].Rows) != 1 || del2[1].Rows[0].OccurrenceSeq != 3 {
 		t.Fatalf("expected seq 3 only after durable recovery, got %+v", del2)
 	}
-	// Non-persistable handle from boot-1 returns ErrEvidenceExpired on fresh boot-2 engine.
-	if _, rErr := eng2.ReadRetrievalHandle(t.Context(), rh, route); !errors.Is(rErr, ErrEvidenceExpired) {
-		t.Fatalf("expected ErrEvidenceExpired for boot-1 nonpersistable handle, got %v", rErr)
-	}
 
 	// Restart AFTER presentation commit (fresh boot-3 engine): must NOT re-present!
 	var del3 []DeliveryEnvelope
@@ -360,79 +326,6 @@ ON CONFLICT(presentation_id) DO UPDATE SET envelope_json = excluded.envelope_jso
 	}
 	if len(del3) != 0 {
 		t.Fatalf("committed presentation was re-presented on boot-3: %+v", del3)
-	}
-}
-
-// Proves Fix 4: ReadRetrievalHandle requires positive caller identity and rechecks
-// effective authority, disclosing nothing to missing/foreign/revoked callers while
-// preserving the rightful reader's claim.
-func TestReadRetrievalHandleRequiresPositiveIdentityAndRechecksAuthority(t *testing.T) {
-	clk := &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
-	rightful := RouteContext{ProjectID: "p1", SessionID: "s-right", OwnerID: "o-right", Role: "coordinator", VisibilityFingerprint: "v1"}
-	revoked := RouteContext{ProjectID: "p1", SessionID: "s-right", OwnerID: "o-right", Role: "revoked", VisibilityFingerprint: "v2"}
-	foreign := RouteContext{ProjectID: "p1", SessionID: "s-other", OwnerID: "o-other", Role: "coordinator", VisibilityFingerprint: "v1"}
-
-	bigText := strings.Repeat("a", 1500)
-	eval := &mockEvaluator{
-		validateOK: true,
-		authFn: func(r RouteContext, _ sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {
-			if r.Role == "revoked" {
-				return sqlshape.AuthorizerFacts{Compiled: true, Withheld: []string{"events"}}
-			}
-			return sqlshape.AuthorizerFacts{Compiled: true, Reads: []sqlshape.AuthorizerRead{
-				{Schema: "main", Relation: "events", Column: "seq"},
-				{Schema: "main", Relation: "events", Column: "epoch"},
-				{Schema: "main", Relation: "events", Column: "kind"},
-			}}
-		},
-		evalFn: func(_ RouteContext, _ *Subscription) (EvalSnapshot, error) {
-			pos := NewPositionVector()
-			pos.Entries[StoreKey{Store: "main", Table: "event_log"}] = 1
-			return EvalSnapshot{
-				Columns: []string{"seq", "epoch", "kind"}, Complete: true, Position: pos,
-				OccurrenceEpoch: "ep1", LatestOccurrenceSeq: 2, WallClock: clk.Now(),
-				Rows: []Row{
-					{Values: []sqlshape.ParamValue{sqlshape.IntParam(1), sqlshape.TextParam(bigText)}, OccurrenceEpoch: "ep1", OccurrenceSeq: 1, Persistable: true},
-					{Values: []sqlshape.ParamValue{sqlshape.IntParam(2), sqlshape.TextParam(bigText)}, OccurrenceEpoch: "ep1", OccurrenceSeq: 2, Persistable: true},
-				},
-			}, nil
-		},
-	}
-
-	var deliveries []DeliveryEnvelope
-	eng := NewEngine(Config{
-		Clock: clk, Catalog: baseCatalog(), Evaluator: eval, KeyProvider: staticKeyProvider{key: []byte("k")},
-		OnDelivery: func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
-	})
-	_, _, err := eng.Register(t.Context(), RegisterInput{
-		WatchID: "w-auth", Handle: "watch#auth", Repeat: true, Route: rightful,
-		Request: sqlshape.AnalyzeRequest{SQL: "SELECT seq, epoch, kind FROM events WHERE kind = 'decision_opened'", Mode: sqlshape.ModeOccurrence},
-	})
-	if err != nil || len(deliveries) != 1 || deliveries[0].RetrievalHandle == "" {
-		t.Fatalf("Register failed: err=%v deliveries=%+v", err, deliveries)
-	}
-	rh := deliveries[0].RetrievalHandle
-
-	// 1. Missing session / empty identity -> refused, NOT consumed.
-	if _, err := eng.ReadRetrievalHandle(t.Context(), rh, RouteContext{}); !errors.Is(err, ErrEvidenceExpired) {
-		t.Fatalf("empty caller got %v, want ErrEvidenceExpired", err)
-	}
-	// 2. Foreign session/owner -> refused, NOT consumed.
-	if _, err := eng.ReadRetrievalHandle(t.Context(), rh, foreign); !errors.Is(err, ErrEvidenceExpired) {
-		t.Fatalf("foreign caller got %v, want ErrEvidenceExpired", err)
-	}
-	// 3. Same session/owner with revoked authority -> refused, NOT consumed.
-	if _, err := eng.ReadRetrievalHandle(t.Context(), rh, revoked); !errors.Is(err, ErrEvidenceExpired) {
-		t.Fatalf("revoked caller got %v, want ErrEvidenceExpired", err)
-	}
-	// 4. Rightful authorized caller still succeeds because failed attempts did NOT consume the claim!
-	rows, err := eng.ReadRetrievalHandle(t.Context(), rh, rightful)
-	if err != nil || len(rows) != 1 || rows[0].OccurrenceSeq != 2 {
-		t.Fatalf("rightful caller got rows=%+v err=%v", rows, err)
-	}
-	// 5. Subsequent read after consumption returns ErrEvidenceExpired.
-	if _, err := eng.ReadRetrievalHandle(t.Context(), rh, rightful); !errors.Is(err, ErrEvidenceExpired) {
-		t.Fatalf("second read got %v, want ErrEvidenceExpired", err)
 	}
 }
 
@@ -486,8 +379,8 @@ func TestCancelPersistenceFailClosedRestoreAndDeliveryAck(t *testing.T) {
 	if ref != nil || err != nil {
 		t.Fatalf("Register with failing delivery: ref=%+v err=%v", ref, err)
 	}
-	if kept, ok := eng1.Subscription("w-ack"); !ok || kept.PresentationCommittedID != "" || len(kept.ParkedEnvelopes) != 1 {
-		t.Fatalf("failed delivery left %+v, want its fire kept and uncommitted", kept)
+	if kept, ok := eng1.Subscription("w-ack"); !ok || len(kept.Undelivered) != 1 {
+		t.Fatalf("failed delivery left %+v, want its fire kept", kept)
 	}
 
 	// 2. RestoreFromStore without evaluator/catalog fails closed with ErrAuthorityUnavailable.

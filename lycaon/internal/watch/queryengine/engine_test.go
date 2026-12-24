@@ -3,7 +3,6 @@ package queryengine
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -457,63 +456,5 @@ func TestBuiltinParsingResumeAndEarlyWake(t *testing.T) {
 		SubCommandArgv: []string{"sqlite3", "$db/records.db", "SELECT 1 FROM tasks"},
 	}); !p.Qualifies || p.Trigger != TriggerSQLite || p.WakeOnCondTrue || p.ExpectNonEmpty {
 		t.Fatalf("while [ -z \"$(sqlite3 ...)\" ] should qualify: %+v", p)
-	}
-}
-
-func TestCapacityParkingAndEvidenceExpiredAfterBoot(t *testing.T) {
-	clk := &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
-	var deliveries []DeliveryEnvelope
-	bigText := string(make([]byte, 1500))
-	eval := &mockEvaluator{
-		validateOK: true,
-		authFn: func(_ RouteContext, _ sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {
-			return sqlshape.AuthorizerFacts{Compiled: true, Reads: []sqlshape.AuthorizerRead{{Schema: "main", Relation: "events", Column: "seq"}, {Schema: "main", Relation: "events", Column: "epoch"}, {Schema: "main", Relation: "events", Column: "kind"}}}
-		},
-		evalFn: func(_ RouteContext, _ *Subscription) (EvalSnapshot, error) {
-			pos := NewPositionVector()
-			pos.Entries[StoreKey{Store: "main", Table: "event_log"}] = 2
-			return EvalSnapshot{
-				Columns:             []string{"seq", "epoch", "kind"},
-				Complete:            true,
-				Position:            pos,
-				OccurrenceEpoch:     "ep1",
-				LatestOccurrenceSeq: 3,
-				Rows: []Row{
-					{Values: []sqlshape.ParamValue{sqlshape.IntParam(1), sqlshape.TextParam(bigText)}, OccurrenceEpoch: "ep1", OccurrenceSeq: 1, Persistable: false},
-					{Values: []sqlshape.ParamValue{sqlshape.IntParam(2), sqlshape.TextParam(bigText)}, OccurrenceEpoch: "ep1", OccurrenceSeq: 2, Persistable: false},
-					{Values: []sqlshape.ParamValue{sqlshape.IntParam(3), sqlshape.TextParam(bigText)}, OccurrenceEpoch: "ep1", OccurrenceSeq: 3, Persistable: false},
-				},
-				WallClock: clk.Now(),
-			}, nil
-		},
-	}
-	eng := NewEngine(Config{
-		BootID:      "boot-1",
-		Clock:       clk,
-		Catalog:     baseCatalog(),
-		Evaluator:   eval,
-		KeyProvider: staticKeyProvider{key: []byte("k")},
-		OnDelivery:  func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
-		PinQuota:    2,
-	})
-	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v1"}
-	_, _, err := eng.Register(t.Context(), RegisterInput{
-		WatchID: "w-occ", Handle: "watch#occ", Repeat: true,
-		Route:   route,
-		Request: sqlshape.AnalyzeRequest{SQL: "SELECT seq, epoch, kind FROM events WHERE kind = 'decision_opened'", Mode: sqlshape.ModeOccurrence},
-	})
-	if err != nil {
-		t.Fatalf("Register: %v", err)
-	}
-	if len(deliveries) != 1 || deliveries[0].RetrievalHandle == "" {
-		t.Fatalf("expected 1 delivery with retrieval handle, got %+v", deliveries)
-	}
-	rh := deliveries[0].RetrievalHandle
-
-	// After boot, non-persistable handle returns ErrEvidenceExpired.
-	eng.RecoverOnBoot("boot-2")
-	_, readErr := eng.ReadRetrievalHandle(t.Context(), rh, route)
-	if !errors.Is(readErr, ErrEvidenceExpired) {
-		t.Fatalf("got %v, want ErrEvidenceExpired", readErr)
 	}
 }
