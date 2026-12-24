@@ -68,6 +68,7 @@ type Registry struct {
 type processTable struct {
 	mu               sync.Mutex
 	drains           map[string]*sessionDrain
+	forgetting       map[string]map[*Process]<-chan struct{}
 	sessions         map[string]map[string]*Process
 	projectProcs     map[string]map[string]*Process
 	projectRevisions map[string]int64
@@ -139,6 +140,7 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 	})
 	jobs := &processTable{
 		sessions:         make(map[string]map[string]*Process),
+		forgetting:       make(map[string]map[*Process]<-chan struct{}),
 		projectProcs:     make(map[string]map[string]*Process),
 		projectRevisions: make(map[string]int64),
 		workDirs:         make(map[string]string),
@@ -260,19 +262,10 @@ func (r *processTable) pruneCompletedLocked(sessionID string) {
 	if len(procs) == 0 {
 		return
 	}
-	type completedJob struct {
-		handle     string
-		projectID  string
-		finishedAt time.Time
-	}
-	var completed []completedJob
-	for handle, proc := range procs {
+	var completed []*Process
+	for _, proc := range procs {
 		if !proc.running && proc.hasExit {
-			completed = append(completed, completedJob{
-				handle:     handle,
-				projectID:  proc.ProjectID,
-				finishedAt: proc.finishedAt,
-			})
+			completed = append(completed, proc)
 		}
 	}
 	if len(completed) <= r.maxRecent {
@@ -281,12 +274,10 @@ func (r *processTable) pruneCompletedLocked(sessionID string) {
 	sort.Slice(completed, func(i, j int) bool {
 		return completed[i].finishedAt.Before(completed[j].finishedAt)
 	})
-	for _, job := range completed[:len(completed)-r.maxRecent] {
-		delete(procs, job.handle)
-		r.cleanupHandleAuxLocked(sessionID, job.projectID, job.handle)
-		if fn := r.onHandleEvicted; fn != nil {
-			go fn(sessionID, job.handle)
-		}
+	for _, proc := range completed[:len(completed)-r.maxRecent] {
+		delete(procs, proc.Handle)
+		r.cleanupHandleAuxLocked(sessionID, proc.ProjectID, proc.Handle)
+		r.noticeForgottenLocked(proc)
 	}
 }
 
