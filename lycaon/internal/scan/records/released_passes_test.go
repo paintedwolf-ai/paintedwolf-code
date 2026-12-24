@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordtest"
 )
@@ -47,9 +48,7 @@ func upgradedPassStore(t *testing.T, seed string) (*scanbase.SQLStore, scanrecor
 	testutil.FailErr(t, "seed released scan", err)
 	testutil.FailErr(t, "close released store", released.Close())
 	testutil.FailErr(t, "upgrade", db.UpgradeStaged(t.Context(), path))
-	upgraded, err := db.Open(path)
-	testutil.FailErr(t, "open upgraded store", err)
-	t.Cleanup(func() { _ = upgraded.Close() })
+	upgraded := testdbfixture.OpenPath(t, path)
 
 	scope := scanrecords.RootScope{Readable: allPaths, CanonicalPath: releasedFolder}
 	testutil.FailErr(t, "read project folder", upgraded.QueryRowContext(t.Context(),
