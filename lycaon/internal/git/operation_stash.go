@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
 )
 
@@ -95,7 +96,7 @@ func (p *operationPlan) dropStash(ctx context.Context, dir string) ([]byte, int,
 // drops by position, and Git commands outside this host take no lease, so an
 // entry stashed since then can be dropped instead. That one is put back.
 func (p *operationPlan) dropSelectedStash(ctx context.Context, dir string, before []StashEntry, selector string) ([]byte, int, error) {
-	out, code, runErr := gitexec.Run(ctx, dir, []string{"stash", "drop", selector}, p.opts)
+	out, code, runErr := gitexec.Run(ctx, dir, []string{"stash", "drop", gitargv.EndOfOptions, selector}, p.opts)
 	// Cancellation can stop Git after it dropped an entry.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
