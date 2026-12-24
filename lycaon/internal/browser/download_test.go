@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-rod/rod/lib/proto"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -292,5 +293,88 @@ func TestDownloadReviewOutlivesTheDrive(t *testing.T) {
 	completeDownload(t, d, "g1", "stopped.txt", []byte("a"))
 	if got := finishDownloads(d, t.Context(), call); len(got) != 1 || got[0].State != DownloadCanceled || len(entries(t, dir)) != 1 {
 		t.Fatalf("a stopped call saved %+v", got)
+	}
+}
+
+func publishDownloadsWith(t *testing.T, publish func(fseffect.ReplaceRequest) (fseffect.Result, error)) {
+	t.Helper()
+	publishFile = publish
+	t.Cleanup(func() { publishFile = fseffect.Replace })
+}
+
+// A name can be taken after the last look at it. The file saved there stays, and
+// the download is reviewed again at its next name.
+func TestDownloadNeverReplacesAFileSavedAtTheLastMoment(t *testing.T) {
+	shortDownloadWaits(t)
+	dir := t.TempDir()
+	taken := filepath.Join(dir, "a.txt")
+	publishDownloadsWith(t, func(req fseffect.ReplaceRequest) (fseffect.Result, error) {
+		check := req.BeforeCommit
+		req.BeforeCommit = func(target fseffect.Target, staged fseffect.Result) error {
+			err := check(target, staged)
+			if req.Rel == filepath.Base(taken) {
+				testutil.FailErr(t, "save another file", os.WriteFile(taken, []byte("other"), 0o600))
+			}
+			return err
+		}
+		return fseffect.Replace(req)
+	})
+	var reviewed []string
+	d := newTestDownloads(t.TempDir(), dir, func(_ context.Context, files []DownloadCandidate) []error {
+		for _, file := range files {
+			reviewed = append(reviewed, filepath.Base(file.Path))
+		}
+		return make([]error, len(files))
+	})
+	completeDownload(t, d, "g1", "a.txt", []byte("bytes"))
+	got := finishDownloads(d, t.Context(), t.Context())
+	if other, err := os.ReadFile(taken); err != nil || string(other) != "other" {
+		t.Errorf("the other program's file = %q, %v", other, err)
+	}
+	if len(got) != 1 || got[0].State != DownloadCompleted || filepath.Base(got[0].Path) != "a (1).txt" ||
+		!slices.Equal(reviewed, []string{"a.txt", "a (1).txt"}) {
+		t.Fatalf("downloads = %+v after reviews of %v", got, reviewed)
+	}
+	if saved, err := os.ReadFile(got[0].Path); err != nil || string(saved) != "bytes" {
+		t.Fatalf("saved download = %q, %v", saved, err)
+	}
+}
+
+// Once the file has its name it is saved, whatever fails afterwards.
+func TestDownloadReportsAFileThatIsInPlace(t *testing.T) {
+	for _, reached := range []fseffect.PublicationState{
+		fseffect.PublicationNotCommitted, fseffect.PublicationReplaced, fseffect.PublicationDurable, fseffect.PublicationVerified,
+	} {
+		shortDownloadWaits(t)
+		dir := t.TempDir()
+		publishDownloadsWith(t, func(req fseffect.ReplaceRequest) (fseffect.Result, error) {
+			if !reached.Committed() {
+				return fseffect.Result{}, errors.New("not published")
+			}
+			result, err := fseffect.Replace(req)
+			testutil.FailErr(t, "publish download", err)
+			result.Publication = reached
+			if reached != fseffect.PublicationVerified {
+				err = errors.New("failed after publication")
+			}
+			return result, err
+		})
+		d := newTestDownloads(t.TempDir(), dir, admitAny)
+		completeDownload(t, d, "g1", "a.txt", []byte("bytes"))
+		got := finishDownloads(d, t.Context(), t.Context())
+		want := DownloadRecord{SuggestedFilename: "a.txt", State: DownloadCanceled}
+		if reached.Committed() {
+			sum := sha256.Sum256([]byte("bytes"))
+			want.State, want.Path, want.Bytes, want.SHA256 = DownloadCompleted, filepath.Join(dir, "a.txt"), 5, hex.EncodeToString(sum[:])
+		}
+		if len(got) != 1 {
+			t.Fatalf("downloads = %+v", got)
+		}
+		if saved := entries(t, dir); (len(saved) != 0) != reached.Committed() {
+			t.Fatalf("destination holds %v", saved)
+		}
+		if got[0].State != want.State || got[0].Path != want.Path || got[0].Bytes != want.Bytes || got[0].SHA256 != want.SHA256 {
+			t.Errorf("publication %d reported as %+v, want %+v", reached, got[0], want)
+		}
 	}
 }

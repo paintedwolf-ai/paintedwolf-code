@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/bundledhint"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -91,13 +92,15 @@ func downloadAdmission(tctx tools.ToolContext, dir projectpaths.Resolved) browse
 	}
 }
 
-// capturedDownload states why an attachment was refused, by the code its refusal carries.
+// capturedDownload states why an attachment was refused, by the code its refusal
+// carries, or what is uncertain about one that is saved.
 type capturedDownload struct {
 	browser.DownloadRecord
 	Refusal string `json:"refusal,omitempty"`
+	Hint    string `json:"hint,omitempty"`
 }
 
-func capturedDownloads(downloads []browser.DownloadRecord) []capturedDownload {
+func capturedDownloads(ctx context.Context, downloads []browser.DownloadRecord) []capturedDownload {
 	out := make([]capturedDownload, len(downloads))
 	for i, download := range downloads {
 		out[i].DownloadRecord = download
@@ -105,6 +108,11 @@ func capturedDownloads(downloads []browser.DownloadRecord) []capturedDownload {
 			out[i].Refusal = reject.Code.String()
 		} else if download.Refusal != nil {
 			out[i].Refusal = download.Refusal.Error()
+		}
+		if published := download.Publication; published.Committed() && published != fseffect.PublicationVerified {
+			out[i].Hint = bundledhint.Message(ctx, policycode.CaptureDownloadUnconfirmed.String(), map[string]any{
+				"path": download.Path, "synced": published == fseffect.PublicationDurable,
+			})
 		}
 	}
 	return out

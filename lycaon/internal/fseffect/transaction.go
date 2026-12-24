@@ -52,6 +52,8 @@ type ReplaceRequest struct {
 	// CopyBuffer is caller-admitted stream scratch, retained through Commit.
 	CopyBuffer []byte
 	Mode       os.FileMode
+	// CreateOnly publishes only at a free name; a taken one returns os.ErrExist.
+	CreateOnly bool
 	// PreserveMode resolves the destination mode under the target lock.
 	PreserveMode bool
 	// DirMode applies to created parents; zero uses defaultDirMode.

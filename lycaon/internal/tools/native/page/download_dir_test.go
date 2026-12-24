@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -120,7 +121,7 @@ func TestCaptureStatesWhyEachDownloadWasRefused(t *testing.T) {
 		{refused(errors.New("review unavailable")), "review unavailable"},
 	} {
 		downloads := []browser.DownloadRecord{tc.record}
-		if got := capturedDownloads(downloads); got[0].Refusal != tc.want || got[0].Path != tc.record.Path {
+		if got := capturedDownloads(t.Context(), downloads); got[0].Refusal != tc.want || got[0].Path != tc.record.Path {
 			t.Errorf("%+v reported as %+v, want refusal %q", tc.record, got[0], tc.want)
 		}
 		if hint := refusedDownloadHint(t.Context(), downloads); (hint != "") != (tc.want != "") {
@@ -133,12 +134,33 @@ func TestCaptureStatesWhyEachDownloadWasRefused(t *testing.T) {
 func TestFailedDriveNamesItsDownloads(t *testing.T) {
 	failed := &browserengine.RejectError{Code: policycode.CaptureActionFailed, Data: map[string]any{"index": 1}}
 	out := browser.CaptureResult{Downloads: []browser.DownloadRecord{{State: browser.DownloadCompleted, Path: "/saved/report.txt"}}}
-	reject := toolrejection.AsToolReject(recordedFailure(tools.ToolContext{}, out, failed))
+	reject := toolrejection.AsToolReject(recordedFailure(t.Context(), tools.ToolContext{}, out, failed))
 	if reject == nil || reject.Code != failed.Code {
 		t.Fatalf("rejection = %v", reject)
 	}
 	files, _ := reject.Data["downloads"].([]capturedDownload)
 	if len(files) != 1 || files[0].Path != "/saved/report.txt" || reject.Data["recorded"] != nil || reject.Data["index"] != 1 {
 		t.Fatalf("rejection data = %+v", reject.Data)
+	}
+}
+
+// Saving that failed after the file had its name still names the file, and says
+// that something about it is uncertain. The two causes read differently.
+func TestCaptureSaysWhatIsUncertainAboutASavedDownload(t *testing.T) {
+	hints := map[string]bool{}
+	for publication, uncertain := range map[fseffect.PublicationState]bool{
+		fseffect.PublicationReplaced: true, fseffect.PublicationDurable: true, fseffect.PublicationVerified: false,
+	} {
+		saved := browser.DownloadRecord{State: browser.DownloadCompleted, Path: "/saved/report.txt", Publication: publication}
+		got := capturedDownloads(t.Context(), []browser.DownloadRecord{saved})[0]
+		if got.State != browser.DownloadCompleted || got.Path != saved.Path || got.Refusal != "" || (got.Hint != "") != uncertain {
+			t.Errorf("publication %d reported as %+v", publication, got)
+		}
+		if uncertain {
+			hints[got.Hint] = true
+		}
+	}
+	if len(hints) != 2 {
+		t.Errorf("the hints do not tell the causes apart: %v", hints)
 	}
 }
