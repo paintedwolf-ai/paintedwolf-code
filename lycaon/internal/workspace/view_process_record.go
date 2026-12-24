@@ -15,22 +15,11 @@ func init() { execpkg.SetViewProcessRecorder(recorderForViewDirectory) }
 func recorderForViewDirectory(dir string) func(pid int) error {
 	clean := filepath.Clean(dir)
 	for _, m := range liveManagers() {
-		if branchRoot, ok := m.mountedBranchHolding(clean); ok {
+		if branchRoot, ok := m.views.mountedHolding(clean); ok {
 			return BranchProcessRecorder(branchRoot)
 		}
 	}
 	return nil
-}
-
-func (m *Manager) mountedBranchHolding(dir string) (string, bool) {
-	m.viewsMu.Lock()
-	defer m.viewsMu.Unlock()
-	for branchRoot, st := range m.views {
-		if st.selection.Facts.PreparationKind == adapter.PreparationMounted && viewsHold(st.views, dir) {
-			return branchRoot, true
-		}
-	}
-	return "", false
 }
 
 func viewsHold(views []*adapter.PreparedView, dir string) bool {

@@ -323,10 +323,7 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 			WorkerID: jobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
 		}}
 	}
-	key := filepath.Clean(root)
-	m.viewsMu.Lock()
-	state, live := m.views[key]
-	m.viewsMu.Unlock()
+	state, live := m.views.of(root)
 	if !live || state.selection.Adapter == nil {
 		return nil
 	}
@@ -340,8 +337,8 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 			return err
 		}
 	}
-	m.forgetBranchViews(key)
-	m.forgetSettledBranchClaim(key)
+	m.views.forget(root)
+	m.claims.forgetSettled(root)
 	return nil
 }
 
@@ -409,7 +406,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 			return true, nil
 		}
 		m.recordBranchViews(root, choice, result.PreparedView)
-		if err := m.markSnapshotCompleteWithClaim(root, choice, result.PreparedView, nil, nil); err != nil {
+		if err := markSnapshotCompleteWithClaim(&m.claims, root, choice, result.PreparedView, nil, nil); err != nil {
 			return false, err
 		}
 		if journal.LastPublishedCheckpointID != "" {

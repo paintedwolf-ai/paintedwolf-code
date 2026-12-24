@@ -26,12 +26,12 @@ func (m *Manager) SettleForRemoval(ctx context.Context, jobID, root string) erro
 	if _, err := m.SettleBranchRuntime(ctx, root); err != nil {
 		return err
 	}
-	return m.keepUnheldWork(ctx, jobID, root) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	return keepUnheldWork(ctx, m.keepingCoordinator, jobID, root) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 }
 
 // keepUnheldWork is the condition for deleting a branch tree. A tree equal to its checkpoint may go;
 // what differs goes to the recovery folder first. An error means that the tree has to stay.
-func (m *Manager) keepUnheldWork(ctx context.Context, jobID, root string) error {
+func keepUnheldWork(ctx context.Context, coordinator func() (*recovery.Coordinator, error), jobID, root string) error {
 	delta, err := treeDeltaOf(ctx, root)
 	if err != nil {
 		return unresolvedRetention(jobID, jobID, root, err)
@@ -45,7 +45,7 @@ func (m *Manager) keepUnheldWork(ctx context.Context, jobID, root string) error 
 			return nil
 		}
 	}
-	_, err = m.keepTree(ctx, StoppedBranch{JobID: jobID, Root: root}, delta.viewID, delta.changed, delta.unlisted)
+	_, err = keepTree(ctx, coordinator, StoppedBranch{JobID: jobID, Root: root}, delta.viewID, delta.changed, delta.unlisted)
 	return err
 }
 

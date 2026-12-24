@@ -94,13 +94,13 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, branch StoppedBranch) 
 	if m.recovery == nil {
 		return nil, unresolvedRetention(jobID, viewID, root, errNoRecoveryCoordinator)
 	}
-	changed, err := m.changedWorkingFilesOf(ctx, root, branch.BaselinePath, roots)
-	return m.keepTree(ctx, branch, viewID, changed, err)
+	changed, err := changedWorkingFilesOf(ctx, root, branch.BaselinePath, roots)
+	return keepTree(ctx, m.keepingCoordinator, branch, viewID, changed, err)
 }
 
 // keepTree moves a tree's changes to the recovery folder, or the whole tree if they could not be listed.
-func (m *Manager) keepTree(ctx context.Context, branch StoppedBranch, viewID string, changed []recovery.ChangedWorkingFile, unlisted error) (*recovery.InterruptedWorkingRecord, error) {
-	coord, err := m.keepingCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+func keepTree(ctx context.Context, coordinator func() (*recovery.Coordinator, error), branch StoppedBranch, viewID string, changed []recovery.ChangedWorkingFile, unlisted error) (*recovery.InterruptedWorkingRecord, error) {
+	coord, err := coordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if err != nil {
 		return nil, unresolvedRetention(branch.JobID, viewID, branch.Root, err)
 	}
@@ -151,7 +151,7 @@ func (m *Manager) ReleaseSpaceReserve() bool {
 
 // changedWorkingFilesOf uses the stat manifest of a branch that has one; an earlier format's branch
 // still carries the baseline that lists its changes.
-func (m *Manager) changedWorkingFilesOf(ctx context.Context, root, baselinePath string, roots []projectroot.RootRef) ([]recovery.ChangedWorkingFile, error) {
+func changedWorkingFilesOf(ctx context.Context, root, baselinePath string, roots []projectroot.RootRef) ([]recovery.ChangedWorkingFile, error) {
 	if adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root)) {
 		return materializedChangedWorkingFiles(ctx, root)
 	}
