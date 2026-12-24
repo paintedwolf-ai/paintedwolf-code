@@ -1,6 +1,6 @@
 // Package callform says which nodes that look like calls are calls. A grammar
 // can parse a special form, a binding or quoted data with the node kind of a
-// call. The source graph and the navigation notes both ask here.
+// call. Every reader of calls asks here.
 package callform
 
 import (
@@ -84,7 +84,7 @@ func has(list, name string) bool {
 
 // Judges reports whether some call nodes of a grammar are not calls.
 func Judges(lang string) bool {
-	return special[lang] != "" || has("bash julia ocaml swift javascript typescript tsx", lang)
+	return special[lang] != "" || has("bash groovy julia ocaml swift javascript typescript tsx", lang)
 }
 
 // IsCall reports whether node i, which has a call's node kind, is a call.
@@ -93,6 +93,10 @@ func IsCall(lang string, t Tree, i int) bool {
 	switch lang {
 	case "bash":
 		return !arithmetic(t, i)
+	case "groovy":
+		// A class body holds only members, so this is a constructor's head.
+		body := t.Parent(i)
+		return body <= 0 || t.Kind(body) != "closure" || t.Parent(body) <= 0 || t.Kind(t.Parent(body)) != "class_definition"
 	case "julia":
 		return !juliaHead(t, i)
 	case "ocaml":

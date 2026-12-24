@@ -32,7 +32,11 @@ func (e *recordingExtractor) ExtractDeclarations(_ context.Context, rel string, 
 	e.mu.Unlock()
 	switch text := string(content); {
 	case strings.HasPrefix(text, "broken"):
-		return DeclarationExtraction{Supported: true, Err: errors.New("broken"), SyntaxError: true}
+		out := DeclarationExtraction{Supported: true, Err: errors.New("broken"), SyntaxError: true}
+		for _, name := range strings.Fields(text)[1:] {
+			out.Declarations = append(out.Declarations, ExtractedDeclaration{Name: name, Kind: "function", Line: 1})
+		}
+		return out
 	case strings.HasPrefix(text, "retry"):
 		return DeclarationExtraction{Supported: true, Err: errors.New("out of time")}
 	default:
@@ -45,7 +49,7 @@ func (e *recordingExtractor) ExtractDeclarations(_ context.Context, rel string, 
 // earlier answer was declarations, a parse error or a size refusal.
 func TestReconcileWorkAndRevisionFollowRealChange(t *testing.T) {
 	big := strings.Repeat("x", int(MaxFileBytes)+1)
-	contents := map[string]string{"ok.go": "Alpha", "broken.go": "broken one", "retry.go": "retry", "big.go": big}
+	contents := map[string]string{"ok.go": "Alpha", "broken.go": "broken one", "hopeless.go": "broken", "retry.go": "retry", "big.go": big}
 	for _, step := range []struct {
 		name    string
 		write   map[string]string // replaces content
@@ -53,7 +57,8 @@ func TestReconcileWorkAndRevisionFollowRealChange(t *testing.T) {
 		changed bool
 	}{
 		{"nothing", nil, []string{"retry.go"}, false},
-		{"error rewritten with the same bytes", map[string]string{"broken.go": "broken one"}, []string{"broken.go", "retry.go"}, false},
+		{"error rewritten with the same bytes", map[string]string{"hopeless.go": "broken"}, []string{"hopeless.go", "retry.go"}, false},
+		{"broken file gains a new file revision", map[string]string{"broken.go": "broken one"}, []string{"broken.go", "retry.go"}, true},
 		{"declarations gain a new file revision", map[string]string{"ok.go": "Alpha"}, []string{"ok.go", "retry.go"}, true},
 		{"error fixed", map[string]string{"broken.go": "Beta"}, []string{"broken.go", "retry.go"}, true},
 		{"oversized shrinks", map[string]string{"big.go": "Gamma"}, []string{"big.go", "retry.go"}, true},

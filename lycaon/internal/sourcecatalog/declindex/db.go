@@ -333,6 +333,10 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 					return 0, nil, err
 				}
 				publishedPaths = append(publishedPaths, u.path)
+				if confirmed {
+					continue
+				}
+				changed = true
 				if err := batcher.Add(u.rows); err != nil {
 					return 0, nil, err
 				}
@@ -367,7 +371,7 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 func (rec fileRecord) answersAs(parserVersion string, u fileUpdate) bool {
 	return rec.parserVersion == parserVersion && rec.state == u.state && rec.errorMsg == u.errorMsg &&
 		rec.contentSHA256 == u.contentSHA256 &&
-		(u.state != DeclarationStateComplete || rec.revisionKey == u.revisionKey)
+		(len(u.rows) == 0 || rec.revisionKey == u.revisionKey)
 }
 
 // settleFiles marks rows whose digest was confirmed after their margin. The
