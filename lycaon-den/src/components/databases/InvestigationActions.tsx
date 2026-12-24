@@ -8,11 +8,22 @@ import { DenSelect } from "../primitives/DenSelect.tsx";
 import { LycaonApiError } from "../../api/http.ts";
 import { databaseFailureCopy, nothingSaved } from "./database-failure-copy.ts";
 import { databaseGapCopy } from "./database-gap-copy.ts";
-import type { PendingRequest, PendingRequests } from "./pending-requests.ts";
+import { type PendingRequest, PendingRequests, type RequestProgress } from "./pending-requests.ts";
 
-// Never reinstate selection details or a write action from a detached
-// component. Only the request whose outcome is unknown is kept.
-export type InvestigationReceipts = PendingRequests<InvestigationTransfer>;
+// Only the request whose outcome is unknown outlives a view, never the
+// selection that led to it.
+type PendingCopy = PendingRequest<RequestProgress & { request: InvestigationTransfer }>;
+const copies = new PendingRequests<PendingCopy["value"]>();
+
+type CopyClient = Pick<LycaonClient, "listSessionInvestigations" | "transferSessionInvestigation">;
+type Props = {
+  requestKey: string;
+  client: CopyClient;
+  sessionId: string;
+  rootId: string;
+  name: string;
+  generation: number;
+};
 
 function refusedCopy(error: unknown): string {
   if (error instanceof LycaonApiError && error.details?.field === "destination") {
@@ -21,15 +32,21 @@ function refusedCopy(error: unknown): string {
   return databaseFailureCopy(error, "The tables changed after this review. Review worker tables again.");
 }
 
-type Props = {
-  pending: InvestigationReceipts;
-  projectId: string;
-  client: Pick<LycaonClient, "listSessionInvestigations" | "transferSessionInvestigation">;
-  sessionId: string;
-  rootId: string;
-  name: string;
-  generation: number;
-};
+/** True once the copy is known to be saved. */
+async function send(operation: PendingCopy, client: CopyClient, sessionId: string, action: InvestigationTransfer["action"]): Promise<boolean> {
+  operation.update({ state: "committing", message: "", sender: client });
+  try {
+    const receipt = await client.transferSessionInvestigation(sessionId, { ...operation.value.request, action });
+    operation.update({ state: "ended", message: `Copied at generation ${receipt.generation}.` });
+    return true;
+  } catch (error) {
+    const checking = action === "check";
+    operation.update(nothingSaved(error, checking)
+      ? { state: "ended", message: checking ? "The table was not copied." : refusedCopy(error) }
+      : { state: "unconfirmed", message: databaseFailureCopy(error, "Copy unconfirmed. Check its receipt before starting another transfer.") });
+    return false;
+  }
+}
 
 export function InvestigationActions(props: Props) {
   const [offers, setOffers] = createSignal<InvestigationOffer[]>([]);
@@ -37,113 +54,94 @@ export function InvestigationActions(props: Props) {
   const [nextCursor, setNextCursor] = createSignal<string>();
   const [selected, setSelected] = createSignal<InvestigationOffer>();
   const [name, setName] = createSignal("");
-  const [status, setStatus] = createSignal("");
-  const [retry, setRetry] = createSignal<PendingRequest<InvestigationTransfer>>();
-  const [busy, setBusy] = createSignal(false);
-  const identity = () => JSON.stringify([props.projectId, props.sessionId, props.rootId]);
+  const [listed, setListed] = createSignal("");
+  const [listing, setListing] = createSignal(false);
+  const operation = () => copies.at(props.requestKey);
+  const open = () => operation()?.open ?? false;
+  const busy = () => listing() || (operation()?.waitsFor(props.client) ?? false);
+  const status = () => operation()?.value.message || listed();
   let sequence = 0;
 
   function reset() {
     sequence++;
-    setBusy(false);
+    setListing(false);
     setOffers([]);
     setGaps([]);
     setNextCursor(undefined);
-    setRetry(undefined);
     setSelected(undefined);
     setName("");
-    setStatus("");
+    setListed("");
   }
 
   createEffect(
-    () => ({ pending: props.pending, client: props.client, key: identity(), generation: props.generation }),
-    ({ pending, client, key }) => {
-      reset();
-      setRetry(pending.resume(client, key));
-    },
+    () => ({ client: props.client, key: props.requestKey, generation: props.generation }),
+    () => reset(),
   );
   onCleanup(() => { sequence++; });
 
   async function review(cursor?: string) {
+    if (busy() || open()) return;
+    operation()?.remove();
     reset();
     const token = sequence;
-    const owner = identity();
-    setBusy(true);
+    setListing(true);
     try {
       const data = await props.client.listSessionInvestigations(props.sessionId, props.rootId, cursor);
-      if (token !== sequence || owner !== identity()) return;
+      if (token !== sequence) return;
       setOffers(data.offers);
       setGaps(data.coverage.gaps);
       setNextCursor(data.next_cursor);
-      if (!data.offers.length && !data.coverage.gaps.length) setStatus("No eligible worker tables.");
+      if (!data.offers.length && !data.coverage.gaps.length) setListed("No eligible worker tables.");
     } catch (error) {
-      if (token === sequence) setStatus(databaseFailureCopy(error, "Worker tables are unavailable."));
+      if (token === sequence) setListed(databaseFailureCopy(error, "Worker tables are unavailable."));
     } finally {
-      if (token === sequence) setBusy(false);
+      if (token === sequence) setListing(false);
     }
   }
 
-  async function reconcile() {
-    const operation = retry();
-    if (!operation || busy()) return;
-    await send(operation, true);
+  async function transfer(copy: PendingCopy, action: InvestigationTransfer["action"]) {
+    const token = sequence;
+    if (await send(copy, props.client, props.sessionId, action) && token === sequence) reset();
+  }
+
+  function check() {
+    const current = operation();
+    if (current && !busy()) void transfer(current, "check");
   }
 
   function forget() {
-    retry()?.end();
+    operation()?.remove();
     reset();
   }
 
-  async function copy(item: InvestigationOffer) {
+  function copy(item: InvestigationOffer) {
     if (busy() || !name().trim() || item !== selected()) return;
-    await send(props.pending.start(props.client, identity(), {
-      action: "copy",
-      owner: item.owner,
-      adopt: item.adopt,
-      root_id: props.rootId,
-      operation_id: crypto.randomUUID(),
-      digest: item.digest,
-      destination: name(),
-    }), false);
-  }
-
-  async function send(operation: PendingRequest<InvestigationTransfer>, checkOnly: boolean) {
-    const token = ++sequence;
-    const owner = identity();
-    const client = props.client;
-    setBusy(true);
-    setRetry(operation);
-    try {
-      const receipt = await client.transferSessionInvestigation(props.sessionId, { ...operation.value, action: checkOnly ? "check" : "copy" });
-      if (token !== sequence || owner !== identity() || props.client !== client) return;
-      operation.end();
-      reset();
-      setStatus(`Copied at generation ${receipt.generation}.`);
-    } catch (error) {
-      const settled = nothingSaved(error, checkOnly);
-      if (settled) operation.end();
-      if (token !== sequence) return;
-      setBusy(false);
-      if (!settled) {
-        setStatus(databaseFailureCopy(error, "Copy unconfirmed. Check its receipt before starting another transfer."));
-        return;
-      }
-      setRetry(undefined);
-      setStatus(checkOnly ? "The table was not copied." : refusedCopy(error));
-    }
+    const started = copies.start(props.requestKey, {
+      state: "committing", message: "", sender: props.client,
+      request: {
+        action: "copy",
+        owner: item.owner,
+        adopt: item.adopt,
+        root_id: props.rootId,
+        operation_id: crypto.randomUUID(),
+        digest: item.digest,
+        destination: name(),
+      },
+    });
+    if (started) void transfer(started, "copy");
   }
 
   return (
     <div>
-      <Show when={retry() && !selected()}>
-        <DenButton variant="secondary" disabled={busy()} onClick={() => void reconcile()}>Check previous receipt</DenButton>
+      <Show when={open() && !selected()}>
+        <DenButton variant="secondary" disabled={busy()} onClick={check}>Check previous receipt</DenButton>
         <DenButton variant="ghost" disabled={busy()} onClick={forget}>Dismiss</DenButton>
       </Show>
-      <DenButton compact variant="secondary" disabled={busy() || !!retry()} onClick={() => void review()}>
+      <DenButton compact variant="secondary" disabled={busy() || open()} onClick={() => void review()}>
         Review worker tables
       </DenButton>
       <Show when={nextCursor()}>
-        <DenButton compact variant="secondary" disabled={busy() || !!retry()} onClick={() => void review(nextCursor())}>
+        <DenButton compact variant="secondary" disabled={busy() || open()} onClick={() => void review(nextCursor())}>
           Next worker tables
         </DenButton>
       </Show>
@@ -155,7 +153,7 @@ export function InvestigationActions(props: Props) {
           aria-label="Worker table"
           placeholder="Choose a table"
           value={selected()?.digest}
-          disabled={busy() || !!retry()}
+          disabled={busy() || open()}
           options={offers().map((item) => ({
             value: item.digest,
             label: `${item.table} · ${item.adopt ? "from" : "to"} ${item.worker}`,
@@ -177,13 +175,13 @@ export function InvestigationActions(props: Props) {
             </p>
             <DenInput
               aria-label="New table name"
-              disabled={busy() || !!retry()}
+              disabled={busy() || open()}
               value={name()}
               maxlength={SCHEMA_BOUNDS.InvestigationTransfer.destination.maxLength}
               onInput={(event) => setName(event.currentTarget.value)}
             />
-            <DenButton variant="primary" disabled={busy() || !name().trim()} onClick={() => void (retry() ? reconcile() : copy(item))}>
-              {retry() ? "Check copy receipt" : "Create table"}
+            <DenButton variant="primary" disabled={busy() || !name().trim()} onClick={() => open() ? check() : copy(item)}>
+              {open() ? "Check copy receipt" : "Create table"}
             </DenButton>
             <DenButton variant="ghost" disabled={busy()} onClick={forget}>Cancel</DenButton>
           </>
