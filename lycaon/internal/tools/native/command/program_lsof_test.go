@@ -131,8 +131,8 @@ func TestProgramEntryLsofKeepsJobIdentityAndUnknownHolders(t *testing.T) {
 	job.Owned = true
 	loopback, any6 := netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("::")
 	ports := &fixedPorts{holders: []hostprocess.PortHolder{
-		{Socket: hostprocess.ListeningSocket{Protocol: lineage.ProtocolTCP, Address: loopback, Port: 3000, UID: job.UID}, Process: &job},
-		{Socket: hostprocess.ListeningSocket{Protocol: lineage.ProtocolTCP, Address: any6, Port: 3000, UID: job.UID}, Process: &server},
+		{Socket: hostprocess.ListeningSocket{Protocol: lineage.ProtocolTCP, Address: loopback, Port: 3000, UID: job.UID}, Process: &hostprocess.CapturedProcess{Process: job}},
+		{Socket: hostprocess.ListeningSocket{Protocol: lineage.ProtocolTCP, Address: any6, Port: 3000, UID: job.UID}, Process: &hostprocess.CapturedProcess{Process: server}},
 		{Socket: hostprocess.ListeningSocket{Protocol: lineage.ProtocolTCP, Address: netip.IPv4Unspecified(), Port: 3000, UID: 0}},
 		{Socket: hostprocess.ListeningSocket{Protocol: lineage.ProtocolUDP, Address: any6, Port: 5353, UID: 0}},
 	}}

@@ -1,8 +1,8 @@
 steps:
   - when: "paintedwolf.process_running"
-    tool: "command_stop"
+    program: ["kill", "HANDLE"]
     say: "If this job cannot continue, request {% if load %}{{ load }}, then {% endif %}{{ call }} once."
-    otherwise: "If this job cannot continue, report the need to stop it; no stop tool is offered."
+    otherwise: "If this job cannot continue, report the need to stop it."
   - when: "paintedwolf.process_running"
     tool: "command_output"
     say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} on its handle to observe exit."

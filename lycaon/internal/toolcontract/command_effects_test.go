@@ -83,3 +83,33 @@ func TestUndeclaredEffectModeIsRefused(t *testing.T) {
 		t.Fatalf("pure mode = %v, %v", got, err)
 	}
 }
+
+// Narrowing the classes a reader may use never takes a token from it, unless it
+// leaves the reader no command at all.
+func TestRestrictingClassesKeepsTokens(t *testing.T) {
+	classes, tokens := AllCommandEffects(), AllCommandTokens()
+	for held := CommandEffects(0); held <= classes; held++ {
+		for allowed := CommandEffects(0); allowed <= classes; allowed++ {
+			got := (held | tokens).RestrictClasses(allowed)
+			want := held&allowed | tokens
+			if allowed == 0 {
+				want = 0
+			}
+			if got != want {
+				t.Fatalf("%v restricted to %v = %v, want %v", held.Names(), allowed.Names(), got.Names(), want.Names())
+			}
+		}
+	}
+}
+
+// A held set carries every effect and token there and back.
+func TestReachMarksRoundTripTheEffectSet(t *testing.T) {
+	read := commandEffectBit(CommandReadOnly)
+	for effects := CommandEffects(0); effects <= AllCommandEffects()|AllCommandTokens(); effects++ {
+		held := ReachMarks(true, effects|read)
+		held["command"] = true
+		if got := HeldCommandEffects(held); got != effects|read {
+			t.Fatalf("round trip of %v = %v", (effects | read).Names(), got.Names())
+		}
+	}
+}

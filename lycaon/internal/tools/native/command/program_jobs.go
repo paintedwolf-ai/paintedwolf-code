@@ -26,7 +26,7 @@ import (
 )
 
 // SessionJobs puts a program's & jobs in the session's process registry, so
-// jobs, wait, kill, command_output and command_stop share one set of handles.
+// jobs, wait, kill and command_output share one set of handles.
 // A native job has a session numeric identifier; its stop cancels its context.
 type SessionJobs struct {
 	Registry       *bgprocess.Registry
@@ -356,9 +356,21 @@ func (j *SessionJobs) record(handle string, result toolcontract.ProducerResult, 
 }
 
 // Resolve maps a job reference to its handle: %N (the Nth job this session
-// started), %% or %+ (the latest), %- (the one before) or a handle as $! and
-// jobs print it. Nothing outside this session's jobs is addressable.
+// started), %% or %+ (the latest), %- (the one before), a PID, or the handle of
+// any job the session holds, one its program started with & or not. Nothing
+// outside this session's jobs is addressable.
 func (j *SessionJobs) Resolve(reference string) (string, error) {
+	if handle, ok := j.resolveStarted(reference); ok {
+		return handle, nil
+	}
+	if known, _ := j.Registry.State(j.SessionID, reference); known {
+		return reference, nil
+	}
+	return "", j.unknownReference(reference)
+}
+
+// resolveStarted resolves the references only the & job table knows.
+func (j *SessionJobs) resolveStarted(reference string) (string, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	index := -1
@@ -375,7 +387,7 @@ func (j *SessionJobs) Resolve(reference string) (string, error) {
 		if pid, err := strconv.Atoi(reference); err == nil && pid > 0 {
 			for handle, id := range j.publicIDs {
 				if id == pid {
-					return handle, nil
+					return handle, true
 				}
 			}
 			for handle, process := range j.processes {
@@ -383,21 +395,31 @@ func (j *SessionJobs) Resolve(reference string) (string, error) {
 					continue
 				}
 				if hostprocess.IsCurrent(process.Identity) || !hostprocess.ProcessExists(pid) {
-					return handle, nil
+					return handle, true
 				}
 			}
 		}
 		if slices.Contains(j.order, reference) {
-			return reference, nil
+			return reference, true
 		}
 		if _, ok := j.results[reference]; ok {
-			return reference, nil
+			return reference, true
 		}
 	}
 	if index < 0 || index >= len(j.order) {
-		return "", unknownJob(reference)
+		return "", false
 	}
-	return j.order[index], nil
+	return j.order[index], true
+}
+
+// unknownReference refuses a reference no job of this session answers to. A
+// handle is named exactly, so its refusal says whether the session has any
+// running job; %N and a PID refer to the & job table.
+func (j *SessionJobs) unknownReference(reference string) error {
+	if _, err := strconv.Atoi(reference); err == nil || strings.HasPrefix(reference, "%") {
+		return unknownJob(reference)
+	}
+	return missingCommandHandleReject(j.Registry, j.SessionID, reference)
 }
 
 // Unwaited returns the handles bare `wait` should wait on: jobs started by the
@@ -468,6 +490,9 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 	if err != nil {
 		return toolcontract.ProducerResult{}, err
 	}
+	if own := j.Supervisor.continuedHandle(ctx); own != "" && handle == own {
+		return toolcontract.ProducerResult{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"job": reference, "word": reference, "reason": "a program can't wait for itself"})
+	}
 	j.mu.Lock()
 	var waiter *jobWaiter
 	if _, complete := j.results[handle]; !complete && activity != nil {
@@ -499,7 +524,7 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 			}
 		}()
 	}
-	_, _, waitErr := j.Registry.Lifecycle.Wait(ctx, j.SessionID, handle)
+	exitCode, stopped, waitErr := j.Registry.Lifecycle.Wait(ctx, j.SessionID, handle)
 	if waitErr == nil {
 		j.Registry.Observe(j.SessionID, handle)
 	}
@@ -517,10 +542,10 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 	j.mu.Unlock()
 	// The registry keeps few finished jobs; this table keeps every outcome.
 	if waitErr != nil && !(ok && errors.Is(waitErr, bgprocess.ErrProcessNotFound)) {
-		return toolcontract.ProducerResult{}, jobLookupError(waitErr, handle)
+		return toolcontract.ProducerResult{}, j.jobLookupError(waitErr, handle)
 	}
 	if !ok {
-		return toolcontract.ProducerResult{}, fmt.Errorf("job %s settled without an outcome", handle)
+		return heldJobResult(exitCode, stopped), nil
 	}
 	if registrar != nil {
 		var tc tools.ToolContext
@@ -541,6 +566,16 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 		return outcome.result, nil
 	}
 	return outcome.result, outcome.err
+}
+
+// heldJobResult is the outcome of a job the & table did not start, such as a
+// call continued past its budget: its exit status as the registry settled it.
+func heldJobResult(exitCode int, stopped bool) toolcontract.ProducerResult {
+	result := toolcontract.ProducerResult{Status: exitCode, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: exitCode == 0, EffectCertainty: toolcontract.EffectNone}
+	if stopped {
+		result.Terminal, result.Complete, result.PublicationEligible = toolcontract.ProducerInterrupted, false, false
+	}
+	return result
 }
 
 // jobSignal maps the catalog's TERM/INT/KILL, by name or number, to the
@@ -582,7 +617,7 @@ func (j *SessionJobs) Signal(ctx context.Context, reference, signal string) erro
 	j.signals[handle] = status
 	j.mu.Unlock()
 	if _, err := j.Registry.Lifecycle.Stop(j.SessionID, handle, bgprocess.TerminationStoppedByAgent); err != nil {
-		return jobLookupError(err, handle)
+		return j.jobLookupError(err, handle)
 	}
 	return nil
 }
@@ -603,7 +638,7 @@ func (j *SessionJobs) signalDescendant(ctx context.Context, pid int, signal stri
 	}
 	process, err := hostprocess.Observe(pid)
 	if err == nil {
-		err = hostprocess.SignalOwned(ctx, j.SessionID, process, signal)
+		err = hostprocess.New().Signal(ctx, j.SessionID, process, signal)
 	}
 	switch {
 	case err == nil:
@@ -642,14 +677,14 @@ func (j *SessionJobs) List(context.Context) ([]jobStatus, error) {
 	return out, nil
 }
 
-func jobLookupError(err error, handle string) error {
+func (j *SessionJobs) jobLookupError(err error, handle string) error {
 	if errors.Is(err, bgprocess.ErrProcessNotFound) {
-		return unknownJob(handle)
+		return j.unknownReference(handle)
 	}
 	return err
 }
 
-// unknownJob refuses a reference that names no job of this session; kill,
+// unknownJob refuses a %N or PID that names no job of this session; kill,
 // wait and jobs never address host processes.
 func unknownJob(reference string) error {
 	return toolrejection.RejectInvalidArguments(policycode.CommandJobUnknown, map[string]any{"job": reference, "word": reference, "reason": "not a job of this session; use jobs to list this session's background jobs, then pass %N, %% or $!"})

@@ -81,6 +81,9 @@ func ActionTemplateVars(action hitl.ProposedAction) map[string]any {
 	if vars["command"] == "" {
 		vars["command"] = settings.CommandTextFromActionArgs(action.Invocation.Args)
 	}
+	if len(action.Presentation.Jobs) > 0 {
+		vars["jobs"] = strings.Join(action.Presentation.Jobs, ", ")
+	}
 	if len(action.Invocation.Files) > 0 {
 		vars["path"] = action.Invocation.Files[0]
 	}

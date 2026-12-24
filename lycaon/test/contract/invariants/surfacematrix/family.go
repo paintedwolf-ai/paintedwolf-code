@@ -43,7 +43,7 @@ var surfaces = []SurfaceRow{
 	},
 	{
 		ID:       "implement_dispatch",
-		Requires: append([]string{"command", "command_output", "command_stop", "task", "promote_overlay", "reject_overlay", "ask_user"}, orchestration...),
+		Requires: append([]string{"command", "command_output", "task", "promote_overlay", "reject_overlay", "ask_user"}, orchestration...),
 		Forbids:  []string{"read", "grep", "pack_board", "list_dir", "delegate_dispatch"},
 	},
 	{
@@ -57,7 +57,7 @@ var surfaces = []SurfaceRow{
 		ID: "implement_overlay_review",
 		// Review delivered results while sibling workers stay in flight:
 		// read-only command + overlay adjudication, no request_tools.
-		Requires: append([]string{"promote_overlay", "reject_overlay", "preview_overlay", "task", "ask_user", "command", "command_output", "command_stop"}, orchestration...),
+		Requires: append([]string{"promote_overlay", "reject_overlay", "preview_overlay", "task", "ask_user", "command", "command_output"}, orchestration...),
 		Forbids:  []string{"edit", "replace_lines", "delegate_dispatch", "request_tools"},
 	},
 	{
@@ -70,7 +70,7 @@ var surfaces = []SurfaceRow{
 		ID: "implement_park",
 		// The wait loop re-enters on every worker event, so the park floor
 		// stays closed except for reading: nothing loadable, no request_tools.
-		Requires: append([]string{"command", "command_output", "command_stop", "task", "pack_board"}, orchestration...),
+		Requires: append([]string{"command", "command_output", "task", "pack_board"}, orchestration...),
 		Forbids:  []string{"read", "grep", "promote_overlay", "delegate_dispatch", "request_tools"},
 	},
 	{
@@ -143,7 +143,7 @@ var profiles = []ProfileRow{
 	{
 		ID:       "implement",
 		Grants:   []string{"restore_version", "source_history", "command", "scan_list", "scan_summary", "scan_query", "scan_pack", "scan_compare"},
-		Eager:    []string{"command", "command_output", "command_stop", "verify", "complete_leg", "request_tools", "skills_read", "terminal_open", "terminal_close", "source_history"},
+		Eager:    []string{"command", "command_output", "verify", "complete_leg", "request_tools", "skills_read", "terminal_open", "terminal_close", "source_history"},
 		Deferred: []string{"page_open", "page_act", "page_close", "capture_page", "scan_pack", "secret_generate", "secret_list", "secret_revoke", "handoff_reserve"},
 		Denied:   []string{"edit", "replace_lines", "jq_edit", "delegate_start", "state_set", "write", "read", "grep", "find", "list_dir", "jq", "http_request"},
 		Effects:  []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec, toolcontract.CommandNetworkEgress},

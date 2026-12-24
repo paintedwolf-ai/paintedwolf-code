@@ -130,7 +130,9 @@ func jobCommandLine(source string, span toolcontract.SourceSpan) string {
 }
 
 type supervisedProgram struct {
-	sessionID   string
+	sessionID string
+	// handle names the program once it continues past its call.
+	handle      string
 	sessionJobs *SessionJobs
 	closed      bool
 	cancel      context.CancelCauseFunc
@@ -200,6 +202,56 @@ func (s *ProgramSupervisor) RunProgram(ctx context.Context, root toolcontract.Op
 		return stopped, errors.Join(err, cause)
 	}
 	return result, err
+}
+
+// NamedJobs returns the command lines of the session's running jobs that words
+// name.
+func (s *ProgramSupervisor) NamedJobs(sessionID string, words []string) []string {
+	s.mu.Lock()
+	jobs := s.sessions[sessionID]
+	registry := s.Background
+	s.mu.Unlock()
+	if jobs == nil {
+		jobs = &SessionJobs{Registry: registry, Supervisor: s, SessionID: sessionID}
+	}
+	var lines []string
+	for _, word := range words {
+		handle, err := jobs.Resolve(word)
+		if err != nil {
+			continue
+		}
+		if _, running := registry.State(sessionID, handle); !running {
+			continue
+		}
+		if line, err := registry.CommandLine(sessionID, handle); err == nil && line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// continueAs records the handle a running program continues under.
+func (s *ProgramSupervisor) continueAs(programID, handle string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if program := s.programs[programID]; program != nil {
+		program.handle = handle
+	}
+}
+
+// continuedHandle is the handle ctx's program continues under, or empty while
+// its call still holds it.
+func (s *ProgramSupervisor) continuedHandle(ctx context.Context) string {
+	id, _ := ctx.Value(supervisedKey{}).(string)
+	if s == nil || id == "" {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if program := s.programs[id]; program != nil {
+		return program.handle
+	}
+	return ""
 }
 
 // AdmitChild refuses new children once their program's admission is closed.

@@ -3,6 +3,7 @@ package bgprocess
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -369,15 +370,24 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	if r == nil || proc == nil {
 		return confine.Observation{}
 	}
+	proc.endMu.Lock()
+	releaseEnd := sync.OnceFunc(proc.endMu.Unlock)
+	defer releaseEnd()
 	r.jobs.mu.Lock()
 	if proc.discarded {
 		// The retained physical drain owns release and closes only after it
 		// finishes; terminal publication must not take that custody away.
 		r.jobs.mu.Unlock()
+		r.recordSettled(ctx, proc)
 		return confine.Observation{}
 	}
-	if proc.silent || !proc.hasExit || proc.terminalPublished {
+	if !proc.hasExit || proc.terminalPublished {
 		r.jobs.mu.Unlock()
+		return confine.Observation{}
+	}
+	if proc.silent {
+		r.jobs.mu.Unlock()
+		r.recordSettled(ctx, proc)
 		return confine.Observation{}
 	}
 	proc.terminalPublished = true
@@ -408,11 +418,13 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	publish := r.publish
 	complete := r.complete
 	r.jobs.mu.Unlock()
+	body, _, screening := r.safeOutput(ctx, proc)
+	completion.Tail = screenedOrSuppressed(CutTail(body, r.ringBufferBytes), screening)
+	r.recordSettled(ctx, proc)
+	releaseEnd()
 	if emitEnd && publishProject != nil {
 		publishProject(ctx, endEv)
 	}
-	body, _, screening := r.safeOutput(ctx, proc)
-	completion.Tail = screenedOrSuppressed(CutTail(body, r.ringBufferBytes), screening)
 	r.notifyWatchOutput(ctx, proc.SessionID, proc.Handle)
 	stamped := confine.StampRefusal(originTool, sessionID, confinement.Boundary, confine.RefusalContext{
 		MediatedNetwork:        confinement.Network(),
@@ -427,12 +439,6 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	completion.GuidanceCodes = append([]policycode.Code(nil), stamped.GuidanceCodes...)
 	completion.Observation = stamped.Observation
 	completion.UnshownRefusals = max(0, len(stamped.Observation.Refusals.Refusals)-shown)
-	r.jobs.mu.Lock()
-	proc.terminalUnshownRefusals = &completion.UnshownRefusals
-	if proc.stopResultReported && completion.UnshownRefusals == 0 {
-		completion.ExitObservation.Observe()
-	}
-	r.jobs.mu.Unlock()
 	if publish != nil {
 		proc.publishMu.Lock()
 		publish(ctx, proc.ProjectID, proc.SessionID, api.BackgroundProcessEvent{

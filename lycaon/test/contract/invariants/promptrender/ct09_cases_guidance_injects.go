@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/packboard"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
@@ -222,28 +223,28 @@ func rejectCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) 
 // continuationRecordCases renders the continuation record as compaction
 // renders it: the delivered references and summary levels, whose
 // through_ord covers every compacted source, and the session revision digest,
-// which renders the summary level with no ordinal. A record-capable recall
-// reach comes from a stock recipient offering recall and minting read handles.
+// which renders the summary level with no ordinal. The reach that reads session
+// records comes from a stock recipient that has them and mints read handles.
 func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
-	var recall *coordRep
+	var records *coordRep
 	for i, cr := range e.cReps {
-		if cr.auth.Reach.Status("recall") == toolreach.Callable && cr.auth.Reach.AcceptsField("recall", "history.format") && cr.auth.Reader.Mints()["read"] {
-			recall = &e.cReps[i]
+		if cr.auth.Reach.RecordsDatabase(recordrelations.Messages) != "" && cr.auth.Reader.Mints()["read"] {
+			records = &e.cReps[i]
 			break
 		}
 	}
-	if recall == nil {
-		return nil, fmt.Errorf("no stock coordinator offers recall with history records")
+	if records == nil {
+		return nil, fmt.Errorf("no stock coordinator reads session records")
 	}
 	knobs := []casegen.Knob{
-		repKnob([]string{"can_recall_history", "can_recall_history_record", "can_recall_query"}, 2, func(i int) string { return []string{"recall", "none"}[i] }),
+		repKnob([]string{"session_records"}, 2, func(i int) string { return []string{"records", "none"}[i] }),
 		indexKnob("record", []string{"through_ord"}, []string{"summary", "references", "revision"}),
 		indexKnob("source", []string{"s.handles", "s.tool"}, []string{"message", "handles", "message-without-tool"}),
 	}
 	return []guidanceCase{{
 		unit: "guidance/compaction/continuation-record", recipient: unscopedRecipient, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
-			reach, auth := recall.auth.Reach, recall.auth
+			reach, auth := records.auth.Reach, records.auth
 			if knobValue[int](knobs, set, "rep") == 1 {
 				reach, auth = toolreach.Offered(nil), e.zeroAuth()
 			}
@@ -354,7 +355,7 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 	coords := coordinatorRepsBy(e.cReps,
 		func(cr coordRep) bool { return slices.Contains(cr.auth.Offered, "command") },
 		func(cr coordRep) string {
-			return offers(cr.auth, "wait", "command_output", "command_stop", "held_result", "held_stop")
+			return offers(cr.auth, "wait", "command_output", "held_result", "held_stop")
 		})
 	type authKey struct {
 		rep                 int
@@ -368,7 +369,7 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 	var workers []workerRep
 	seen := map[string]bool{}
 	for _, wr := range e.wReps {
-		key := offers(wr.auth, "wait", "command_output", "command_stop", "held_result", "held_stop")
+		key := offers(wr.auth, "wait", "command_output", "held_result", "held_stop")
 		commandReachable := slices.Contains(wr.auth.Offered, "command") || slices.Contains(wr.auth.Reader.Requestable(), "command")
 		if commandReachable && !seen[key] {
 			seen[key] = true
@@ -590,9 +591,11 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 // result under review, isolated or not, over each overlay view kind.
 func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
-		func(wr workerRep) string { return offers(wr.auth, "record_finding", "read_findings", "recall") })
+		func(wr workerRep) string {
+			return offers(wr.auth, "record_finding", "read_findings") + fmt.Sprint(wr.auth.Reader.Facts()["coordination_records"])
+		})
 	knobs := []casegen.Knob{
-		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
+		repKnob([]string{"coordination_records", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
 		indexKnob("review", []string{"review_handle"}, []string{"none", "result"}),
 		indexKnob("isolation", []string{"requires_isolation"}, []string{"isolated", "shared"}),
 		{Name: "view", Facts: []string{"view_kind"}, Values: []any{"materialized", "mounted"}},

@@ -83,9 +83,9 @@ func TestUnsandboxedRefusalRoutesToHostExecution(t *testing.T) {
 		}}},
 	}).Observation
 	mgr := newPostToolGuidanceManager(t)
-	out, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "command_stop"})), &api.Session{ID: "sess-host"}, "command",
+	out, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "kill" })), &api.Session{ID: "sess-host"}, "command",
 		map[string]any{"command": "colima start"}, `{"running":true}`, 1, guidance.ToolResultFacts{Confine: obs})
-	for _, want := range []string{"Code: " + policycode.SandboxTryHostExecution.String(), socket, "command_stop", "capability_request.host_execution"} {
+	for _, want := range []string{"Code: " + policycode.SandboxTryHostExecution.String(), socket, "kill HANDLE", "capability_request.host_execution"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("guidance lacks %q:\n%s", want, out)
 		}
@@ -244,7 +244,7 @@ func TestWorkerDecisionUsesBoundJobInsteadOfRenderedPreamble(t *testing.T) {
 	worker := &api.Session{ID: "child", ParentSessionID: "parent", AgentType: "builder"}
 	job := &api.WorkerTask{ID: "job", ChildSessionID: worker.ID, ParentSessionID: worker.ParentSessionID, AgentType: worker.AgentType, Brief: "Add Docker support", Prompt: strings.Repeat("host instructions ", 200)}
 	mgr := NewHost(storetest.New(t, testdbseed.DefaultProjectID), Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
-	mgr.SetWorkerQueue(decisionWorkerJobs{job: job}, nil)
+	mgr.SetWorkerQueue(decisionWorkerJobs{job: job}, nil, nil, nil)
 	history := []api.Message{{ID: "opening", WorkerID: job.ID, Content: strings.Repeat("host instructions ", 200)}}
 	for _, jobID := range []string{job.ID, ""} {
 		text, ok := mgr.Coordinator.Loading.WorkerRequest(worker, jobID, "opening", history)

@@ -295,64 +295,6 @@ func TestExecutorCarriesApprovalToCheckpointAndRevalidatesAfterReview(t *testing
 	}
 }
 
-func TestExecutorCommandStopApprovalShowsRecordedCommand(t *testing.T) {
-	reg := tools.NewDefaultRegistry()
-	if err := reg.Register("command_stop", func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
-		if args["handle"] != "process-123" {
-			t.Fatalf("handle = %#v want process-123", args["handle"])
-		}
-		return "stopped", nil
-	}); err != nil {
-		testutil.FailErr(t, "register command_stop", err)
-	}
-
-	mgr := &asyncHITL{requested: make(chan struct{}, 1)}
-	executor := toolexecution.NewExecutor(stubPolicy{decision: &platform.PolicyDecision{
-		RequiresApproval: true,
-	}}, reg, "implement")
-	executor.Approvals.SetCheckpointManager(t.Context(), mgr, nil)
-	executor.Approvals.SetBackgroundCommandResolver(func(sessionID, handle string) string {
-		if sessionID != "session-123" || handle != "process-123" {
-			t.Fatalf("resolver received session=%q handle=%q", sessionID, handle)
-		}
-		return "npm run dev"
-	})
-	executor.Approvals.SetApprovalExplainer(approvalExplainerFunc(func(action hitl.ProposedAction) toolapproval.ApprovalExplanation {
-		return toolapproval.ApprovalExplanation{What: "Stop the background command: " + action.Presentation.Command + "."}
-	}))
-
-	type result struct {
-		out string
-		err error
-	}
-	done := make(chan result, 1)
-	go func() {
-		out, err := executor.Invoke(context.Background(), "command_stop", map[string]any{"handle": "process-123"}, tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: "session-123",
-				Agent: "implement"},
-		})
-		done <- result{out: out, err: err}
-	}()
-
-	select {
-	case <-mgr.requested:
-	case <-t.Context().Done():
-		t.Fatal("timed out waiting for command_stop approval")
-	}
-	if mgr.request.ProposedAction == nil || mgr.request.ProposedAction.Presentation.Command != "npm run dev" {
-		t.Fatalf("approval action = %+v", mgr.request.ProposedAction)
-	}
-	if mgr.request.Explanation == nil || mgr.request.Explanation.What != "Stop the background command: npm run dev." {
-		t.Fatalf("approval explanation = %+v", mgr.request.Explanation)
-	}
-	mgr.approve()
-	got := <-done
-	testutil.FailErr(t, "invoke command_stop", got.err)
-	if got.out != "stopped" {
-		t.Fatalf("output = %q want stopped", got.out)
-	}
-}
-
 func TestExecutorRejectReturnsApprovalDenied(t *testing.T) {
 	tmp := t.TempDir()
 	stageApprovals(t, settings.ApprovalEffectAsk)
@@ -503,12 +445,14 @@ func TestExecutorCheckpointManagerNotConfigured(t *testing.T) {
 	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
 
 	reg := tools.NewDefaultRegistry()
+	var calls, effects atomic.Int32
 	if err := reg.Register("write", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		calls.Add(1)
 		if err := reviewWriteFixture(ctx, args, tc); err != nil {
 			return "", err
 		}
-		t.Fatal("tool must not run without checkpoint manager")
-		return "", nil
+		effects.Add(1)
+		return "reviewed", nil
 	}); err != nil {
 		testutil.FailErr(t, "register write", err)
 	}
@@ -523,8 +467,9 @@ func TestExecutorCheckpointManagerNotConfigured(t *testing.T) {
 		Identity: tools.InvocationIdentity{SessionID: "sess-1",
 			Agent: "implement"},
 	})
-	if err == nil || !strings.Contains(err.Error(), "checkpoints not configured") {
-		t.Fatalf("err = %v want checkpoints not configured", err)
+	rejected := toolrejection.AsToolReject(err)
+	if calls.Load() != 0 || effects.Load() != 0 || rejected == nil || rejected.Code != policycode.SandboxApprovalUnavailable || !rejected.BeforeEffect {
+		t.Fatalf("missing checkpoint manager must reject before invoking write: calls=%d effects=%d rejection=%+v err=%v", calls.Load(), effects.Load(), rejected, err)
 	}
 }
 

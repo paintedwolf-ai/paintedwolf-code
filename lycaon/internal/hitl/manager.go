@@ -220,7 +220,9 @@ type ActionMutations struct {
 
 // ActionPresentation captures card presentation facts.
 type ActionPresentation struct {
-	Command          string
+	Command string
+	// Jobs are the command lines of the session's jobs the action stops.
+	Jobs             []string
 	PresentationTool string
 	EstimatedImpact  string
 }

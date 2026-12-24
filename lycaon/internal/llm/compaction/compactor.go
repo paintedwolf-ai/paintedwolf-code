@@ -59,9 +59,7 @@ type SessionInfo struct {
 	LatestUserRequestID    string
 	CurrentRequest         *api.Message
 	Attempts               messageview.CompactionAttemptStore
-	// RecallAvailable permits recall instructions in the continuation record.
-	RecallAvailable  bool
-	ChunkProjections messageview.ChunkProjectionStore
+	ChunkProjections       messageview.ChunkProjectionStore
 	// ReadSource loads a canonical row so synthesis can re-offer the prior
 	// record's referenced sources; false means the row no longer exists.
 	ReadSource func(ctx context.Context, messageID string) (api.Message, bool, error) `json:"-"`

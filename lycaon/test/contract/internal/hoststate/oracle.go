@@ -13,11 +13,13 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -35,6 +37,7 @@ import (
 // program reach, and prompt Reader for one coordinator or worker turn.
 // Schema trees can be shared across turns. Treat them as read-only.
 type TurnAuthority struct {
+	PythonRuntime   bool
 	Metas           []tools.ToolMeta
 	Schemas         map[string]map[string]any
 	PostLoadSchemas map[string]map[string]any
@@ -304,7 +307,7 @@ func executorBundleForOverlayWithStore(
 			return toolName == webresearch.SearchToolName || toolName == webresearch.FetchURLToolName
 		})
 	}
-	exec := toolexecution.NewExecutor(policy, reg, toolprofiles.DefaultToolProfileID)
+	exec := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(policy, settings.NewBypassApprovalGate()), reg, toolprofiles.DefaultToolProfileID)
 	exec.Metadata.SetToolSchemas(overlay.Schemas)
 	exec.Metadata.SetCommandExternalHidden(externalHidden)
 
@@ -543,6 +546,7 @@ func FreezeTurnAuthorityWithResources(
 			ProfileID:        prompts.CoordinatorProfileID,
 			SurfaceID:        resolvedSurfaceID,
 			ProjectRootCount: state.RootCount,
+			RecordsDatabase:  recordsOperand,
 		}
 		progReach, rErr := bundle.programReach(ctx, filter)
 		if rErr != nil {
@@ -593,6 +597,7 @@ func FreezeTurnAuthorityWithResources(
 	reader = reader.WithVision(state.Vision)
 
 	assembled := assembleTurnAuthorityFromEntry(proj, reader)
+	assembled.PythonRuntime = host.PythonServices.Runtime
 	if fullKey != "" {
 		store.frozenMu.Lock()
 		if len(store.frozenTurns) < 2048 {
@@ -705,6 +710,10 @@ func toolMetaNames(metas []tools.ToolMeta) []string {
 	return out
 }
 
+// recordsOperand is how a turn without a renamed namespace addresses the
+// session records.
+var recordsOperand = workspace.QuotedOperand(workspace.DefaultNamespace, workspace.RecordsName)
+
 // CoordinatorHostFacts derives state's host facts through the production
 // derivation from the observation the generated state describes.
 func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile, schemas *toolschema.Config) (prompts.HostFacts, error) {
@@ -715,6 +724,7 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 	}
 	host, err := readerfacts.Derive(readerfacts.Observation{
 		Session:               sess,
+		RecordsDatabase:       recordsOperand,
 		PythonServices:        state.PythonHost.Services,
 		PythonSource:          state.PythonHost.Source,
 		Profiles:              profiles,

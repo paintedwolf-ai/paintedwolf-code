@@ -74,6 +74,9 @@ var readerScalarBehavioralFamily = map[string]string{
 	"can_spawn_implementer":         "derived_capability",
 	"can_spawn_web_research":        "derived_capability",
 	"can_spawn_workers":             "derived_capability",
+	"private_tmp_programs":          "derived_capability",
+
+	"token_session_owned_process_control": "catalog_and_runner",
 
 	// Catalog, profile, runner, and tool-check scalars.
 	"tool_profile":                     "catalog_and_runner",

@@ -56,6 +56,8 @@ var conditionConstraints = []interactions.AtomConstraint{
 	{Atom: "profile_command_mutation", Implies: "profile_has_command", Recipient: interactions.RecipientWorker, Source: srcCommandEffects},
 	{Atom: "profile_command_network_egress", Implies: "profile_has_command", Recipient: interactions.RecipientCoordinator, Source: srcCommandEffects},
 	{Atom: "profile_command_network_egress", Implies: "profile_has_command", Recipient: interactions.RecipientWorker, Source: srcCommandEffects},
+	{Atom: "token_session_owned_process_control", Implies: "profile_has_command", Recipient: interactions.RecipientCoordinator, Source: srcCommandEffects},
+	{Atom: "token_session_owned_process_control", Implies: "profile_has_command", Recipient: interactions.RecipientWorker, Source: srcCommandEffects},
 	{Atom: "has_git", Implies: "has_any_git_root", Recipient: interactions.RecipientCoordinator, Source: srcGitFacts},
 	{Atom: "has_git", Implies: "has_any_git_root", Recipient: interactions.RecipientWorker, Source: srcGitFacts},
 	{Atom: "paintedwolf.command_loadable_without_schema", Implies: admittedProcessFieldsEmpty, Recipient: interactions.RecipientCoordinator, Source: srcLoaderOnly},
@@ -403,7 +405,7 @@ func harnessWithoutUnits(ctx context.Context, s *Stock, units []string) (*oarpro
 func (g *oarCaseGenerator) derived(site interactions.ConditionSite, recipient string) independence.Constraints {
 	var c independence.Constraints
 	if site.Family != "oar" {
-		return guidanceDerived(site, recipient)
+		return c
 	}
 	logic := g.producer.Logic(site.ID)
 	if logic == nil {

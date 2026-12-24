@@ -59,7 +59,7 @@ func assertRefusalDigest(t *testing.T, digest string) {
 }
 
 func TestHandleCommandRefusalWakesWithDigest(t *testing.T) {
-	for _, offered := range [][]string{nil, {}, {"command_output"}, {"command_stop"}, {"command_output", "command_stop"}} {
+	for _, offered := range [][]string{nil, {}, {"command_output"}, {"command"}, {"command_output", "command"}} {
 		t.Run(strings.Join(offered, "+"), func(t *testing.T) {
 			testHandleCommandRefusalWakesWithDigest(t, offered)
 		})
@@ -86,7 +86,7 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 		[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone}, []string{"command-1"}, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 	ctx := t.Context()
 	if offered != nil {
-		ctx = toolreach.WithRequest(ctx, toolreach.Offered(offered))
+		ctx = toolreach.WithRequest(ctx, toolreach.Offered(offered).WithPrograms(func(name string) bool { return name == "kill" }))
 	}
 	mgr.Processes.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
 		SessionID: sess.ID, Handle: "command-1", OriginTool: "command", Mode: bgprocess.JobModeBackground,
@@ -112,9 +112,9 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 		engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 		text, err := engine.RenderKick(t.Context(), reader, "coordinator-process-refused", map[string]any{"command_refusal": env.CommandRefusalDigest})
 		testutil.FailErr(t, "render process refusal wake", err)
-		for _, control := range []string{"command_output", "command_stop"} {
-			if strings.Contains(text, control) != tools.ToolOffered(ctx, control) {
-				t.Errorf("wake recommends unavailable control %s: %s", control, text)
+		for control, call := range map[string]string{"command_output": "command_output", "command": "kill HANDLE"} {
+			if strings.Contains(text, call) != tools.ToolOffered(ctx, control) {
+				t.Errorf("wake recommends unavailable control %s: %s", call, text)
 			}
 		}
 		for _, required := range []string{"Do not start replacement work while this job is running"} {
@@ -122,7 +122,7 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 				t.Errorf("wake lost %q: %s", required, text)
 			}
 		}
-		if tools.ToolOffered(ctx, "command_stop") && !strings.Contains(text, "observe its exit") {
+		if tools.ToolOffered(ctx, "command") && !strings.Contains(text, "observe its exit") {
 			t.Errorf("stop guidance omitted observed exit: %s", text)
 		}
 		if strings.Contains(text, "capability_request.host_execution") || strings.Contains(text, "capability_request.write_root") {
@@ -188,7 +188,7 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 					names = append(names, "command_output")
 				}
 				if offered&2 != 0 {
-					names = append(names, "command_stop")
+					names = append(names, "command")
 				}
 				obs := confine.Observation{Applied: true, Running: running, Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
 					{Operation: access.operation, Target: "/requestable/file", Grant: "/requestable/file", Layer: access.grantLayer, Recovery: access.recovery},
@@ -197,7 +197,7 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 				if !running {
 					obs.FailedStages = []string{"fixture"}
 				}
-				ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
+				ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).WithPrograms(func(name string) bool { return name == "kill" }))
 				text, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: obs})
 				if !facts.HasCode(access.code) || facts.HasCode(policycode.SandboxTerminalPathRefused) {
 					t.Fatalf("the requestable remedy did not decide mixed refusals: %s", text)
@@ -210,8 +210,8 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 				if strings.Count(text, "/host/control") != 1 {
 					t.Errorf("terminal path repeated in recovery copy: %s", text)
 				}
-				for i, control := range []string{"command_output", "command_stop"} {
-					if strings.Contains(text, "`"+control+"(") != (running && offered&(1<<i) != 0) {
+				for i, control := range []string{"`command_output(", "kill HANDLE"} {
+					if strings.Contains(text, control) != (running && offered&(1<<i) != 0) {
 						t.Errorf("control %s running=%v offered=%v: %s", control, running, names, text)
 					}
 				}

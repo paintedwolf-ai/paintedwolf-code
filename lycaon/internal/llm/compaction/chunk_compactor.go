@@ -21,18 +21,18 @@ import (
 // spillLog records agent-readable spill paths created during compaction.
 var spillLog = observability.LazyComponent("compactor")
 
-// recallPointer links the compacted banner to the full observation.
-func (c ContentChunk) recallPointer() string {
-	terms := make([]string, 0, len(c.EvidenceHandles))
+// evidencePointer names the handles whose records hold the full observation.
+func (c ContentChunk) evidencePointer() string {
+	handles := make([]string, 0, len(c.EvidenceHandles))
 	for _, h := range c.EvidenceHandles {
 		if h = strings.TrimSpace(h); h != "" {
-			terms = append(terms, "handle:"+h)
+			handles = append(handles, h)
 		}
 	}
-	if len(terms) == 0 {
+	if len(handles) == 0 {
 		return ""
 	}
-	return "; recall " + strings.Join(terms, " OR ")
+	return "; " + strings.Join(handles, "; ")
 }
 
 // ChunkStrategy names how one content chunk was compacted.
@@ -152,7 +152,7 @@ func (c *ChunkCompactor) CompactChunk(ctx context.Context, chunk ContentChunk, c
 			lines := toolkit.CountLines(content)
 			out = hostmarker.CompactionBanner(fmt.Sprintf(
 				"%s — %d lines → summary; original ~%d tokens%s",
-				chunk.Kind, lines, meta.OriginalTokens, chunk.recallPointer())) + "\n\n" + out
+				chunk.Kind, lines, meta.OriginalTokens, chunk.evidencePointer())) + "\n\n" + out
 		}
 	default:
 		return content, meta, fmt.Errorf("unknown chunk strategy %q", strategy)
@@ -178,7 +178,7 @@ func (c *ChunkCompactor) compactSpillIndex(ctx context.Context, chunk ContentChu
 	if tooloutput.IsStructuredToolJSON(content) {
 		return c.compactStructuredTool(ctx, chunk, content, originalTokens)
 	}
-	retained := chunk.recallPointer()
+	retained := chunk.evidencePointer()
 	if strings.TrimSpace(chunk.HostDataDir) != "" {
 		spill := tooloutput.SpillWholeRaw(ctx, chunk.HostDataDir, tooloutput.Screened(content), chunk.MaxToolSpillBytes)
 		if spill.SpillPath == "" || spill.SpillCapped || !spill.RejectCode.IsZero() {
@@ -240,7 +240,7 @@ func (c *ChunkCompactor) compactStructuredTool(ctx context.Context, chunk Conten
 	residue = withoutPriorCompactionBanner(residue)
 	banner := hostmarker.CompactionBanner(fmt.Sprintf(
 		"%s — original ~%d tokens; bounded view; full observation at wire_spill_path%s",
-		chunk.Kind, originalTokens, chunk.recallPointer())) + "\n"
+		chunk.Kind, originalTokens, chunk.evidencePointer())) + "\n"
 	budget := c.chunkTargetBytes() - len(banner)
 	if budget <= 0 {
 		return content, ""

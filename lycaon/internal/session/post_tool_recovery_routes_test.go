@@ -128,27 +128,23 @@ func TestSandboxRecoveryPreservesRunningJobDependency(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
 	for offered := 0; offered < 4; offered++ {
 		t.Run(fmt.Sprint(offered), func(t *testing.T) {
-			names := []string{"command"}
-			for _, control := range []struct {
-				name string
-				mask int
-			}{{"command_stop", 1}, {"command_output", 2}} {
-				if offered&control.mask != 0 {
-					names = append(names, control.name)
-				}
+			names, stops := []string{"command"}, offered&1 != 0
+			if offered&2 != 0 {
+				names = append(names, "command_output")
 			}
 			obs := confine.Observation{Applied: true, Running: true, Refusals: confine.SandboxRefusals{
 				Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{{Operation: "file-read-data", Target: "/protected/input", Grant: "/protected/input", Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath}},
 			}}
-			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
+			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).WithPrograms(func(name string) bool { return stops && name == "kill" }))
 			out, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: obs})
 			if !facts.HasCode(policycode.SandboxTryReadPath) || !strings.Contains(out, "Do not start replacement work while this job is running") {
 				t.Fatalf("running refusal lost its dependency: %s", out)
 			}
-			for _, control := range []string{"command_stop", "command_output"} {
-				if strings.Contains(out, control) != tools.ToolOffered(ctx, control) {
-					t.Errorf("control %s contradicts frozen offered schemas: %s", control, out)
-				}
+			if strings.Contains(out, "command_output") != tools.ToolOffered(ctx, "command_output") {
+				t.Errorf("command_output contradicts frozen offered schemas: %s", out)
+			}
+			if strings.Contains(out, "kill HANDLE") != stops {
+				t.Errorf("stop call contradicts the request's programs: %s", out)
 			}
 		})
 	}

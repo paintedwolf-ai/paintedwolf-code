@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -11,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -343,7 +346,7 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 	switch r.Category {
 	case ApprovalCategoryTool:
 		entry := action.Invocation.EntryTool
-		return matchToolPattern(r.Pattern, action.Invocation.Tool) || entry != "" && matchToolPattern(r.Pattern, entry)
+		return ruleNamesTool(r.Pattern, action.Invocation.Tool) || entry != "" && matchToolPattern(r.Pattern, entry)
 	case ApprovalCategoryMCP:
 		if !ingestion.IsMCPToolName(strings.TrimSpace(action.Invocation.Tool)) {
 			return false
@@ -366,9 +369,31 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 			}
 		}
 		return false
+	case ApprovalCategoryRecords:
+		if action.Resources.ApprovalCategory != string(ApprovalCategoryRecords) {
+			return false
+		}
+		kind, ok := recordrelations.ParseKind(strings.TrimSpace(action.Resources.ApprovalSubject))
+		if !ok {
+			return false
+		}
+		return EvaluateRecordsRules([]ApprovalRule{r}, kind) != ""
 	default:
 		return false
 	}
+}
+
+// ruleNamesTool reports whether a tool rule names tool or another name of the
+// same operation, so a rule stored for a retired tool still judges the command
+// that does its work.
+func ruleNamesTool(pattern, tool string) bool {
+	if matchToolPattern(pattern, tool) {
+		return true
+	}
+	names, err := toolcontract.OperationNames(strings.TrimSpace(tool))
+	return err == nil && slices.ContainsFunc(names, func(name string) bool {
+		return strings.TrimSpace(pattern) == name || matchGlob(pattern, name)
+	})
 }
 
 func matchToolPattern(pattern, tool string) bool {

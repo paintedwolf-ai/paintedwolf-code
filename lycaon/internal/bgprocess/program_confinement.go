@@ -18,6 +18,7 @@ type ProgramStage struct {
 type StageLease interface {
 	Refusals() confine.SandboxRefusals
 	OnRefusal(func())
+	LineageID() string
 }
 
 // ProgramHistory is the confinement a program gathered before its job
@@ -58,7 +59,9 @@ func (proc *Process) seed(history ProgramHistory) {
 // programStages gathers a program job's stage confinement: live leases while
 // their processes run, then each stage's settled reports.
 type programStages struct {
-	live       []StageLease
+	live []StageLease
+	// lineages names every stage's launch, which can outlive the stage.
+	lineages   []string
 	settled    confine.SandboxRefusals
 	network    []confine.EgressHost
 	transports []confine.GitTransportObservation
@@ -182,6 +185,9 @@ func (r *Registry) AttachProgramStage(ctx context.Context, sessionID, handle str
 		proc.boundary, proc.facts.Report = stage.Boundary, stage.Report
 	}
 	proc.program.live = append(proc.program.live, stage.Lease)
+	if id := stage.Lease.LineageID(); id != "" {
+		proc.program.lineages = append(proc.program.lineages, id)
+	}
 	r.jobs.mu.Unlock()
 	stage.Lease.OnRefusal(func() { r.Output.refusalObserved(ctx, proc) })
 	// Refusals can arrive before the subscription.

@@ -5,11 +5,15 @@ approval_explanations:
     process_signal:
         tool: process_signal
         tier_hint: recoverable
-        what_changes: Signal the selected process instances this session started.
+        what_changes: '{% if jobs %}Stop {{ jobs }}.{% else %}Stop the selected processes this session started.{% endif %}'
         who_affected: The selected processes and any work they have not finished.
         if_wrong: Signals can interrupt work or lose unsaved data. The host rechecks each process instance before signaling.
-        allow_line: signaling the selected processes
+        allow_line: '{% if jobs %}stopping `{{ jobs }}`{% else %}stopping the selected processes{% endif %}'
         scenarios:
             - id: default
               vars:
+                project: my-app
+            - id: job
+              vars:
+                jobs: npm run dev
                 project: my-app

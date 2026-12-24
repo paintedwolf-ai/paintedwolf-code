@@ -276,8 +276,7 @@ func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Sessi
 	record.Window = cfg.ModelContextWindow
 	record.RenderTokens = 0
 	record.Receiver = sess.Model
-	recall := effectiveRecallAvailable(ctx, m.recallAvailable, sess)
-	continuationText, err := compaction.RenderContinuation(ctx, record, recall, 0)
+	continuationText, err := compaction.RenderContinuation(ctx, record, 0)
 	if err != nil {
 		return nil, false
 	}

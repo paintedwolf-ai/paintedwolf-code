@@ -7,10 +7,13 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -49,10 +52,20 @@ type NextStep struct {
 	// Program is a native program as words, each a copy template. The host quotes
 	// it and checks the program as well as the command tool.
 	Program []string `yaml:"program,omitempty"`
+	// Record names a relation of the records database whose evidence the step
+	// reads, for the rows whose columns equal the Where values. Each value is a
+	// copy template, or a placeholder word the reader replaces.
+	Record string            `yaml:"record,omitempty"`
+	Where  map[string]string `yaml:"where,omitempty"`
 	// Probe is the invocation the host checks for reach when Program shows the
 	// reader placeholder words such as a line range. It names the same program.
 	Probe []string `yaml:"probe,omitempty"`
-	// Pick maps dotted argument paths to list facts; the reader needs one entry.
+	// Operands are Program word positions whose rendered value is a command
+	// word the host already quoted, such as a database operand; it is shown
+	// verbatim so its variable expands.
+	Operands []int `yaml:"operands,omitempty"`
+	// Pick maps dotted argument paths, or a Program's word positions, to list
+	// facts; the reader needs one entry.
 	Pick map[string]string `yaml:"pick,omitempty"`
 	// Complete says Args is the whole call rather than a shape to finish.
 	Complete bool `yaml:"complete,omitempty"`
@@ -137,11 +150,24 @@ func (l *Loader) validateNextStep(step NextStep, known map[string]bool, selector
 		return err
 	}
 	if len(step.Program) > 0 {
-		if step.Tool != "" || len(step.Args) > 0 || len(step.Pick) > 0 {
-			return fmt.Errorf("%s: program stands alone; it cannot combine with tool, args or pick", where)
+		if step.Tool != "" || len(step.Args) > 0 {
+			return fmt.Errorf("%s: program stands alone; it cannot combine with tool or args", where)
+		}
+		for position := range step.Pick {
+			if i, err := strconv.Atoi(position); err != nil || i < 1 || i >= len(step.Program) {
+				return fmt.Errorf("%s: pick %q is not a word position of the program", where, position)
+			}
 		}
 		if !nativeProgramKnown(step.Program[0]) {
 			return fmt.Errorf("%s: %q is not a native program", where, step.Program[0])
+		}
+	}
+	if err := step.validateRecord(); err != nil {
+		return fmt.Errorf("%s: %w", where, err)
+	}
+	for _, i := range step.Operands {
+		if i < 1 || i >= len(step.Program) {
+			return fmt.Errorf("%s: operand %d is not an argument of the program", where, i)
 		}
 	}
 	if len(step.Probe) > 0 && (len(step.Program) == 0 || step.Probe[0] != step.Program[0]) {
@@ -179,6 +205,26 @@ func (l *Loader) validateNextStep(step NextStep, known map[string]bool, selector
 	return nil
 }
 
+func (step NextStep) validateRecord() error {
+	if step.Record == "" {
+		if len(step.Where) > 0 {
+			return errors.New("where names the rows of a record step")
+		}
+		return nil
+	}
+	if step.Tool != "" || len(step.Args) > 0 || len(step.Pick) > 0 || len(step.Program) > 0 || len(step.Probe) > 0 {
+		return errors.New("record stands alone; it cannot combine with tool, args, pick, program or probe")
+	}
+	sample := make(map[string]string, len(step.Where))
+	for column := range step.Where {
+		sample[column] = "1"
+	}
+	if rel, ok := recordrelations.Lookup(step.Record); !ok || rel.Database != recordrelations.RecordsDatabase || schema.RecordRead(rel.Name, sample) == "" {
+		return fmt.Errorf("no session record %s is read by %v", step.Record, slices.Sorted(maps.Keys(step.Where)))
+	}
+	return nil
+}
+
 // ErrStepLoadBranch reports a say that would not render true both for a reader
 // who must load the call's tool first and for one who already has it.
 var ErrStepLoadBranch = errors.New("say must show {{ load }} only inside {% if load %} and {{ call }} whether or not load is set")
@@ -202,7 +248,7 @@ func checkStepSayBindings(say, where string) error {
 // tool that will receive it. Schemas the host did not load skip the check; the
 // production catalog view always loads them.
 func (l *Loader) checkStepArgPaths(step NextStep, selectors []string, where string) error {
-	if l.toolSchemas == nil {
+	if l.toolSchemas == nil || len(step.Program) > 0 {
 		return nil
 	}
 	paths := make([]string, 0, len(step.Args)+len(step.Pick))
@@ -298,6 +344,7 @@ func (step NextStep) FactReferences() ([]string, error) {
 	}
 	templates := append([]string{step.Say, step.Otherwise}, step.Program...)
 	templates = append(templates, step.Probe...)
+	templates = slices.AppendSeq(templates, maps.Values(step.Where))
 	for _, value := range step.Args {
 		templates = collectArgTemplates(templates, value)
 	}
@@ -589,12 +636,24 @@ func sequenceBindings(sequence []toolreach.Call) (call, load string) {
 // stepCall builds the step's call. It reports false for a complete call or a
 // program missing a value, which the reader could not submit as written.
 func stepCall(step NextStep, gc *GuardContext, facts map[string]any) (toolreach.Call, bool) {
+	if step.Record != "" {
+		return recordCall(step, gc, facts)
+	}
 	if len(step.Program) > 0 {
 		words, ok := renderProgramWords(step.Program, facts)
 		if !ok {
 			return toolreach.Call{}, false
 		}
-		call := toolreach.ProgramCall(words...)
+		for position, fact := range step.Pick {
+			i, err := strconv.Atoi(position)
+			if value, ok := firstListValue(facts[fact]); err == nil && ok {
+				words[i] = fmt.Sprint(value)
+			}
+		}
+		call, ok := toolreach.ProgramCallWithOperands(words, step.Operands)
+		if !ok {
+			return toolreach.Call{}, false
+		}
 		if len(step.Probe) > 0 {
 			probe, ok := renderProgramWords(step.Probe, facts)
 			if !ok {
@@ -632,6 +691,17 @@ func stepCall(step NextStep, gc *GuardContext, facts map[string]any) (toolreach.
 		call.Partial = true
 	}
 	return call, true
+}
+
+// recordCall reads the step's record in the database this turn addresses.
+func recordCall(step NextStep, gc *GuardContext, facts map[string]any) (toolreach.Call, bool) {
+	where := make(map[string]string, len(step.Where))
+	for column, source := range step.Where {
+		if where[column] = oarcore.RenderCopy(source, facts); where[column] == "" {
+			return toolreach.Call{}, false
+		}
+	}
+	return gc.Reach.RecordCall(schema.RecordRead(recordrelations.Name(step.Record), where))
 }
 
 // renderProgramWords renders each word; a word that renders empty leaves no program.

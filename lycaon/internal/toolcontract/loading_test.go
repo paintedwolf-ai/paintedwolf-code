@@ -17,7 +17,7 @@ func TestLoadFamiliesRespectsAvailability(t *testing.T) {
 		{"page", []string{"page_act"}, []string{"page_open", "page_act", "page_snapshot"}, []string{"page_act", "page_snapshot"}},
 		{"unavailable seed", []string{"page_open"}, []string{"page_act"}, nil},
 		{"unrelated", []string{"command", "command", "mcp_example"}, []string{"command", "command_output", "mcp_example"}, []string{"command", "mcp_example"}},
-		{"command job", []string{"command_stop"}, []string{"command", "command_output", "command_stop"}, []string{"command_stop", "command_output"}},
+		{"command job", []string{"command_output"}, []string{"command", "command_output"}, []string{"command_output"}},
 		{"closed", []string{"terminal_open"}, nil, nil},
 	}
 	for _, tc := range cases {

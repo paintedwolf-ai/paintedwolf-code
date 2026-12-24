@@ -42,7 +42,7 @@ func TestWorkerPlanPromotesOnlyPermittedResourcesAndActivations(t *testing.T) {
 	if !plan.Deferred("page_open") {
 		t.Fatal("resource promoted its opener")
 	}
-	for _, name := range []string{"git_commit", "workflow_advance", "page_snapshot", "command_stop"} {
+	for _, name := range []string{"git_commit", "workflow_advance", "page_snapshot"} {
 		if plan.Addressable(name) {
 			t.Fatalf("promoted unavailable tool %s", name)
 		}
@@ -686,7 +686,7 @@ func TestJoinedToolsExtendTheOfferedPrefix(t *testing.T) {
 	})
 	t.Run("worker", func(t *testing.T) {
 		metas := []tools.ToolMeta{{Name: "command"}, {Name: "edit"}}
-		for _, name := range []string{"alpha_lookup", "command_output", "command_stop", "git_commit", "scan_query", "web_search"} {
+		for _, name := range []string{"alpha_lookup", "command_output", "git_commit", "scan_query", "web_search"} {
 			metas = append(metas, tools.ToolMeta{Name: name, Deferred: true})
 		}
 		assertJoinsAppend(t, &offerSequence{

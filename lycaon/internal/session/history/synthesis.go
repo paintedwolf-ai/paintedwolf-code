@@ -203,7 +203,7 @@ func fitSynthesisProjection(ctx context.Context, info compaction.SessionInfo, vi
 	row := messages[index]
 	budget := compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI([]api.Message{row}))
 	enriched.RenderTokens = max(1, budget)
-	text, err := compaction.RenderContinuation(ctx, enriched, info.RecallAvailable, 0)
+	text, err := compaction.RenderContinuation(ctx, enriched, 0)
 	if err != nil {
 		return err
 	}

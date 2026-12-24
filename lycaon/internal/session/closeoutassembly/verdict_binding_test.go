@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -70,6 +71,68 @@ func TestBindReviewerVerdictEvidenceFallsBackToCoordinatorLedger(t *testing.T) {
 	cited, _, assembled := bindObservedReviewerVerdictEvidence(nil, nil, nil, union)
 	if !assembled || len(cited) != 1 || cited[0].Handle != "read#1" {
 		t.Fatalf("assembled/cited = %v/%+v", assembled, cited)
+	}
+}
+
+func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
+	const sessID = "verdict-uncredited-scope"
+	const citedQuery = `SELECT message_id, body FROM messages WHERE message_id = 'm1'`
+	evidence.ClearUncreditedRecords(sessID)
+	t.Cleanup(func() { evidence.ClearUncreditedRecords(sessID) })
+	evidence.RecordUncreditedRecord(sessID, evidence.UncreditedRecordEntry{
+		Relation:     "messages",
+		EvidenceKind: "recall",
+		Reason:       "transformed",
+		RecordID:     "m1",
+		Database:     `"$db/records.db"`,
+		ProgramID:    "prog-1",
+		Turn:         1,
+	})
+	evidence.BindUncreditedCommandHandle(sessID, "prog-1", "command#1")
+
+	basePrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	authCtx := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command"}).WithProgramTable(basePrograms.WithRecordRelations(func(string, string) bool { return true })))
+	narrowedCtx := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command"}).WithProgramTable(
+		basePrograms.WithRecordRelations(func(rel, _ string) bool { return rel != "messages" }),
+	))
+	visibleRoots := map[string]bool{"root-a": true}
+
+	eval := guidance.VerdictGroundingEval{
+		Code:             policycode.SubmitVerdictCitationUngrounded,
+		UngroundedSample: []string{"command#1"},
+	}
+	attachVerdictUncredited(authCtx, sessID, 1, visibleRoots, &eval)
+	if eval.Uncredited.Reason != "transformed" || eval.Uncredited.Query != citedQuery {
+		t.Fatalf("authorized verdict eval = %+v want transformed + citedQuery", eval)
+	}
+
+	narrowed := guidance.VerdictGroundingEval{
+		Code:             policycode.SubmitVerdictCitationUngrounded,
+		UngroundedSample: []string{"command#1"},
+	}
+	attachVerdictUncredited(narrowedCtx, sessID, 1, visibleRoots, &narrowed)
+	if narrowed.Uncredited.Reason != "transformed" || narrowed.Uncredited.Query != "" {
+		t.Fatalf("narrowed verdict eval = %+v want empty query", narrowed)
+	}
+
+	for _, h := range []string{"command#999999", "recall#99", "read#9"} {
+		unrelated := guidance.VerdictGroundingEval{
+			Code:             policycode.SubmitVerdictCitationUngrounded,
+			UngroundedSample: []string{h},
+		}
+		attachVerdictUncredited(authCtx, sessID, 1, visibleRoots, &unrelated)
+		if unrelated.Uncredited.Reason != "" || unrelated.Uncredited.Query != "" {
+			t.Fatalf("unrelated %s verdict eval = %+v want omitted", h, unrelated)
+		}
+	}
+
+	laterTurn := guidance.VerdictGroundingEval{
+		Code:             policycode.SubmitVerdictCitationUngrounded,
+		UngroundedSample: []string{"command#1"},
+	}
+	attachVerdictUncredited(authCtx, sessID, 2, visibleRoots, &laterTurn)
+	if laterTurn.Uncredited.Reason != "" || laterTurn.Uncredited.Query != "" {
+		t.Fatalf("later turn verdict eval = %+v want omitted", laterTurn)
 	}
 }
 

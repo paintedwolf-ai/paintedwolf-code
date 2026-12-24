@@ -20,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -147,16 +146,6 @@ func (f *askBarrierFixture) pageOutput(t *testing.T, handle string, cursor float
 	return stdout.String(), stderr.String(), decoded.Running
 }
 
-func (f *askBarrierFixture) stopJob(t *testing.T, handle string) toolkit.ProcessStopResult {
-	t.Helper()
-	tool := &command.CommandStopTool{Registry: f.Background}
-	raw, err := f.Invoke(t, t.Context(), "command_stop", map[string]any{"handle": handle}, tool.Run)
-	testutil.FailErr(t, "run command_stop", err)
-	var res toolkit.ProcessStopResult
-	testutil.FailErr(t, "decode command_stop", json.Unmarshal([]byte(raw), &res))
-	return res
-}
-
 func TestAskExplicitBackgroundJobPagesStopsAndRetainsReadOnlyAuthorityAcrossUpgrade(t *testing.T) {
 	t.Run("page_and_stop_in_ask", func(t *testing.T) {
 		f := newAskBarrierFixture(t, "ask-job-ready")
@@ -179,14 +168,11 @@ func TestAskExplicitBackgroundJobPagesStopsAndRetainsReadOnlyAuthorityAcrossUpgr
 			t.Fatalf("command_output running=%t stdout=%q", running, stdout)
 		}
 
-		stopRes := f.stopJob(t, handle)
-		if !stopRes.StopRequested {
-			t.Fatalf("command_stop result = %+v", stopRes)
-		}
+		killJob(t, f.Fixture, handle)
 		_, stopped, err := f.Background.Lifecycle.Wait(t.Context(), f.Session, handle)
 		testutil.FailErr(t, "wait stopped & job", err)
 		if !stopped {
-			t.Fatal("expected stopped=true after command_stop")
+			t.Fatal("expected stopped=true after kill")
 		}
 		stdoutAfter, _, runningAfter := f.pageOutput(t, handle, 0)
 		if runningAfter || strings.Contains(stdoutAfter, "unreachable") {
@@ -291,10 +277,7 @@ func TestAskBudgetContinuedProgramPagesStopsAndRetainsReadOnlyAuthorityAcrossUpg
 			t.Fatalf("command_output on continued job: running=%t stdout=%q", isRunning, stdout)
 		}
 
-		stopRes := f.stopJob(t, running.Handle)
-		if !stopRes.StopRequested {
-			t.Fatalf("command_stop on continued job: %+v", stopRes)
-		}
+		killJob(t, f.Fixture, running.Handle)
 		_, _, err := f.Background.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
 		testutil.FailErr(t, "wait stopped continued job", err)
 
