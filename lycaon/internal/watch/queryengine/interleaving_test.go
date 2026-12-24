@@ -36,6 +36,8 @@ type journey struct {
 
 	// visibility is what the reader may see now.
 	visibility string
+	// hidden keeps the rows from the reader until its view widens.
+	hidden     bool
 	incomplete bool
 	refuses    bool
 	// wide is the size of a second column.
@@ -177,7 +179,7 @@ func (e steppedEvaluator) Evaluate(_ context.Context, _ RouteContext, sub *Subsc
 	after, owed := sub.OccurrencesToRead("epoch")
 	latest := int64(e.j.rows)
 	e.j.at("read the rows")
-	for id := 1; id <= e.j.rows; id++ {
+	for id := 1; id <= e.j.rows && !e.j.hidden; id++ {
 		row := Row{Values: []sqlshape.ParamValue{sqlshape.IntParam(int64(id))}, Persistable: true}
 		if e.j.wide > 0 {
 			row.Values = append(row.Values, sqlshape.TextParam(strings.Repeat("x", e.j.wide)))
@@ -452,5 +454,38 @@ func TestAChangeIsToldOnceWhereverWritesAndRestartsFall(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A wider view may hold the answer already. It is told once, wherever the view
+// widens, although no data advances.
+func TestAnAnswerThatAWiderViewShowsIsToldOnce(t *testing.T) {
+	database := openQueryEngineTestDB(t)
+	run := func(widen int) *journey {
+		_, err := database.ExecContext(t.Context(), `DELETE FROM watch_query_subscriptions`)
+		testutil.FailErr(t, "reset", err)
+		j := &journey{t: t, database: database, mode: sqlshape.ModeSatisfied, contract: sqlshape.ContractTransactional, rows: 1, hidden: true}
+		j.clock = &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
+		j.onStep = func(string) {
+			if j.step == widen {
+				j.hidden, j.visibility = false, "wide"
+				j.engine.ReconsiderVisibility(t.Context())
+			}
+		}
+		j.boot()
+		j.register()
+		j.settle()
+		j.at("between")
+		j.settle()
+		return j
+	}
+	for widen := 1; ; widen++ {
+		j := run(widen)
+		if widen > j.step {
+			return
+		}
+		if len(j.fires) != 1 || !slices.Equal(j.told, []int{1}) {
+			t.Fatalf("view widens at step %d (%s): told %v in %v; %v", widen, j.names[widen-1], j.told, j.reasons, j.names)
+		}
 	}
 }

@@ -201,6 +201,34 @@ func (e *Engine) ReconsiderFires(ctx context.Context, reader RouteContext, handl
 	return nil
 }
 
+// ReconsiderVisibility evaluates again every subscription whose reader sees
+// more or less than at its last evaluation. A wider view may already hold the
+// answer, and no data advance would tell.
+func (e *Engine) ReconsiderVisibility(ctx context.Context) {
+	e.mu.Lock()
+	var live []*Subscription
+	for _, id := range e.order {
+		if sub := e.subsByID[id]; sub != nil && sub.State != StateTerminal {
+			live = append(live, sub)
+		}
+	}
+	e.mu.Unlock()
+	changed := false
+	for _, sub := range live {
+		route, err := e.resolveLiveRoute(ctx, sub)
+		e.mu.Lock()
+		// An unreadable authority is settled by the evaluation, which retries it.
+		if err != nil || route.VisibilityFingerprint != sub.Route.VisibilityFingerprint {
+			sub.PendingEval, sub.HasExternalAdvance = true, true
+			changed = true
+		}
+		e.mu.Unlock()
+	}
+	if changed {
+		e.scheduled()
+	}
+}
+
 // withholdRevoked drops a fire that its reader may no longer see. A live
 // subscription evaluates again and ends with its notice; one that has ended
 // says so in place of the fire.
