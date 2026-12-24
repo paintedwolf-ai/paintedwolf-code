@@ -154,10 +154,10 @@ pages:
     {%- endif %}
     Ask for more:
     - Examples for a task, package or import: python -m portablepython.help QUERY{% if queries %} (e.g. {{ queries }}){% endif %}.
-    - Full inventory with imports, fonts and console scripts: python -m pip help. Names and versions: python -m pip list.
+    - Full inventory with imports, fonts and console scripts: {{ inventory_command }}. Names and versions: python -m pip list.
     - Project environments: `{{ external_route }}`.
   no_match: |
-    No matching Portable Python package or example. Run `python -m pip help` for the full inventory.
+    No matching Portable Python package or example. Run `{{ inventory_command }}` for the full inventory.
   packages: |
     Matching packages:
     {%- for p in packages %}
