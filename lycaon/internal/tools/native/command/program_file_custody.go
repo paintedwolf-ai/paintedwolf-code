@@ -7,10 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) ([]string, error) {
@@ -29,171 +28,89 @@ func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) 
 }
 
 // storedCustody reads what the session and its chat had recorded about files.
-func (r *programRun) storedCustody(ctx context.Context) (evidence.CustodyLookup, error) {
+func (r *programRun) storedCustody(ctx context.Context) (evidence.RecordedOrigins, error) {
 	return r.storedCustodyFrom(ctx, r.custody)
 }
 
-func (r *programRun) storedCustodyFrom(ctx context.Context, store programCustodyReader) (evidence.CustodyLookup, error) {
-	var lookups []evidence.CustodyLookup
+func (r *programRun) storedCustodyFrom(ctx context.Context, store programCustodyReader) (evidence.RecordedOrigins, error) {
+	var stored sessionOrigins
 	for _, id := range slices.Compact([]string{r.tc.Identity.SessionID, r.tc.ChatSessionID()}) {
 		if id == "" || store == nil {
 			continue
 		}
-		lookup, err := store.ExternalCustody(ctx, id, r.projectDir())
+		origins, err := store.ExternalCustody(ctx, id, r.projectDir())
 		if err != nil {
 			return nil, err
 		}
-		lookups = append(lookups, lookup)
+		stored = append(stored, origins)
 	}
-	return func(path string) []string {
-		var urls []string
-		for _, lookup := range lookups {
-			urls = appendUniqueProvenanceStrings(urls, lookup(path)...)
-		}
-		return urls
-	}, nil
+	return stored, nil
 }
 
-// transferObserver follows the origin of files through the transfers of one
+// sessionOrigins joins the records of a session and its chat.
+type sessionOrigins []evidence.RecordedOrigins
+
+func (s sessionOrigins) Of(path string) []string {
+	var urls []string
+	for _, origins := range s {
+		urls = appendUniqueProvenanceStrings(urls, origins.Of(path)...)
+	}
+	return urls
+}
+
+func (s sessionOrigins) Within(folder string) []evidence.FileOrigin {
+	var within []evidence.FileOrigin
+	for _, origins := range s {
+		within = append(within, origins.Within(folder)...)
+	}
+	return within
+}
+
+// fileChangeObserver follows the origin of files through the operations of one
 // command. The stored record is read once.
-func (r *programRun) transferObserver(ctx context.Context) func(evidence.FileTransfer) (func(done ...evidence.FileTransfer), error) {
-	var stored evidence.CustodyLookup
-	return func(transfer evidence.FileTransfer) (func(done ...evidence.FileTransfer), error) {
-		if stored == nil {
-			lookup, err := r.storedCustody(ctx)
-			if err != nil {
-				return nil, err
+func (r *programRun) fileChangeObserver(ctx context.Context) func() (func(...evidence.FileChange), error) {
+	return sync.OnceValues(func() (func(...evidence.FileChange), error) {
+		stored, err := r.storedCustody(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return func(changes ...evidence.FileChange) {
+			for _, change := range changes {
+				r.recordFileChange(change, stored)
 			}
-			stored = lookup
-		}
-		return r.beginFileTransfer(ctx, transfer, stored)
-	}
-}
-
-func (r *programRun) beginFileTransfer(ctx context.Context, transfer evidence.FileTransfer, stored evidence.CustodyLookup) (func(done ...evidence.FileTransfer), error) {
-	items, err := transferredItems(ctx, transfer)
-	if err != nil {
-		return nil, err
-	}
-	origin := func(path string) []string {
-		return r.provenance.origins.of(r.normalizeProvenancePath("", path), stored)
-	}
-	for i, item := range items {
-		items[i].origin = origin(item.from)
-		if item.content != "" {
-			items[i].origin = appendUniqueProvenanceStrings(items[i].origin, origin(item.content)...)
-		}
-	}
-	return func(done ...evidence.FileTransfer) {
-		moved := r.recordRemovedItems(items)
-		reachItems(items, done)
-		for _, item := range items {
-			// A folder that was there before keeps its own origin.
-			if !item.reached || (item.folder && !item.fresh && !moved) {
-				continue
-			}
-			if !slices.Equal(origin(item.to), item.origin) {
-				r.provenance.origins.replace(r.normalizeProvenancePath("", item.to), item.origin, item.folder)
-			}
-		}
-	}, nil
-}
-
-// recordRemovedItems ends the origins of paths that are gone, and reports
-// whether the whole source is. The topmost of them stands for what it held.
-func (r *programRun) recordRemovedItems(items []transferredItem) bool {
-	whole := false
-	for i := 0; i < len(items); {
-		if _, err := os.Lstat(items[i].from); !errors.Is(err, fs.ErrNotExist) {
-			i++
-			continue
-		}
-		end := i + heldItems(items[i:])
-		if slices.ContainsFunc(items[i:end], func(item transferredItem) bool { return len(item.origin) > 0 }) {
-			r.provenance.origins.replace(r.normalizeProvenancePath("", items[i].from), nil, items[i].folder)
-		}
-		whole = whole || i == 0
-		i = end
-	}
-	return whole
-}
-
-// transferredItem is a file or folder at the source and its place at the destination.
-type transferredItem struct {
-	from, to string
-	folder   bool
-	content  string // a link's target, which gives a copy its content
-	fresh    bool   // nothing was at to before the transfer
-	origin   []string
-	reached  bool // the transfer put it, or something in it, at to
-}
-
-// transferredItems lists the source and all it holds, each folder right before
-// its content.
-func transferredItems(ctx context.Context, transfer evidence.FileTransfer) ([]transferredItem, error) {
-	source, err := os.Lstat(transfer.From)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil // The operation reports a missing source in its own words.
-	}
-	if err != nil {
-		return nil, err
-	}
-	items := []transferredItem{newTransferredItem(transfer, ".", source.Mode())}
-	if !source.IsDir() {
-		return items, nil
-	}
-	options := sandbox.HumanFilesSurveyOptions()
-	options.OnReadError = func(_ string, err error) error { return err }
-	err = sandbox.SurveyWalk(ctx, transfer.From, options, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
-		items = append(items, newTransferredItem(transfer, entry.Rel, entry.DirEntry.Type()))
-		return sandbox.SurveyContinue, nil
+		}, nil
 	})
-	return items, err
 }
 
-func newTransferredItem(transfer evidence.FileTransfer, rel string, mode fs.FileMode) transferredItem {
-	item := transferredItem{from: filepath.Join(transfer.From, rel), folder: mode.IsDir()}
-	if transfer.To != "" {
-		item.to = filepath.Join(transfer.To, rel)
-		_, err := os.Lstat(item.to)
-		item.fresh = errors.Is(err, fs.ErrNotExist)
-	}
-	if mode&fs.ModeSymlink != 0 {
-		item.content, _ = filepath.EvalSymlinks(item.from) // A dangling link has no content.
-	}
-	return item
-}
-
-// heldItems counts the first item and everything in it.
-func heldItems(items []transferredItem) int {
-	n := 1
-	for n < len(items) && strings.HasPrefix(items[n].from, items[0].from+string(filepath.Separator)) {
-		n++
-	}
-	return n
-}
-
-// reachItems marks what the finished transfers put in place.
-func reachItems(items []transferredItem, done []evidence.FileTransfer) {
-	at := make(map[string]int, len(items))
-	for i, item := range items {
-		at[item.from] = i
-	}
-	for _, made := range done {
-		first, ok := at[made.From]
-		if !ok {
-			continue
+func (r *programRun) recordFileChange(change evidence.FileChange, stored evidence.RecordedOrigins) {
+	origins := &r.provenance.origins
+	path := r.normalizeProvenancePath("", change.Path)
+	switch change.Kind {
+	case evidence.FileCopied:
+		urls := origins.of(r.normalizeProvenancePath("", change.From), stored)
+		if content, err := filepath.EvalSymlinks(change.From); err == nil && content != change.From {
+			urls = appendUniqueProvenanceStrings(urls, origins.of(r.normalizeProvenancePath("", content), stored)...)
 		}
-		end := first + heldItems(items[first:])
-		for i := first; i < end; i++ {
-			items[i].to, items[i].reached = filepath.Join(made.To, strings.TrimPrefix(items[i].from, made.From)), true
+		if !slices.Equal(origins.of(path, stored), urls) {
+			origins.replace(path, urls, change.Folder)
 		}
-		for dir := filepath.Dir(made.From); ; dir = filepath.Dir(dir) {
-			i, inside := at[dir]
-			if !inside || items[i].reached {
-				break
+	case evidence.FileMoved:
+		info, err := os.Lstat(change.Path)
+		origins.move(r.normalizeProvenancePath("", change.From), path, err == nil && info.IsDir(), stored)
+	case evidence.FileRemoved:
+		if gone(change.Path) {
+			origins.replace(path, nil, change.Folder)
+			return
+		}
+		for _, inside := range origins.within(path, stored) {
+			if gone(filepath.Join(change.Path, filepath.FromSlash(inside.Path))) {
+				origins.replace(path+"/"+inside.Path, nil, inside.Folder)
 			}
-			items[i].reached = true
 		}
 	}
+}
+
+func gone(path string) bool {
+	_, err := os.Lstat(path)
+	return errors.Is(err, fs.ErrNotExist)
 }

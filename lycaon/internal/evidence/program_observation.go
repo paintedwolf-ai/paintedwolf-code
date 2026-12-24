@@ -19,7 +19,10 @@ type ExchangeProvenance struct {
 	ObservedURLs []string
 	WroteStdout  bool
 	WroteStderr  bool
+	// WrittenFiles hold nothing but what was read. JoinedFiles hold it beside
+	// other content.
 	WrittenFiles []string
+	JoinedFiles  []string
 	// WrittenTrees are directories whose whole contents the read placed.
 	WrittenTrees []string
 	// Page is the remote HTML document the read wrote to its stdout.
@@ -78,30 +81,6 @@ func ReportContentFlow(ctx context.Context, flow ContentFlow) {
 	if fn, ok := ctx.Value(contentFlowObserverKey{}).(func(ContentFlow)); ok && fn != nil {
 		fn(flow)
 	}
-}
-
-// FileTransfer puts the file or folder From at To, or removes it when To is
-// empty. Both paths are absolute.
-type FileTransfer struct {
-	From, To string
-}
-
-type fileTransferObserverKey struct{}
-
-// WithFileTransferObserver attaches the reader of file origins to ctx.
-func WithFileTransferObserver(ctx context.Context, begin func(FileTransfer) (func(done ...FileTransfer), error)) context.Context {
-	return context.WithValue(ctx, fileTransferObserverKey{}, begin)
-}
-
-// BeginFileTransfer reads the origin of every file that a transfer concerns.
-// The operation may start only when that succeeds. When it has ended, also with
-// an error, it calls the returned function with the transfers it made. One for
-// a folder stands for everything in it.
-func BeginFileTransfer(ctx context.Context, transfer FileTransfer) (func(done ...FileTransfer), error) {
-	if begin, ok := ctx.Value(fileTransferObserverKey{}).(func(FileTransfer) (func(done ...FileTransfer), error)); ok {
-		return begin(transfer)
-	}
-	return func(...FileTransfer) {}, nil
 }
 
 // ReportExchangeProvenance notifies any observer attached to ctx.
@@ -197,9 +176,6 @@ func programObservationExcerptBodies(rec Record) []string {
 	}
 	return output
 }
-
-// CustodyLookup returns the outside addresses a file came from.
-type CustodyLookup func(path string) []string
 
 // ProgramPublicationKey locates an unfinished publication.
 type ProgramPublicationKey struct {

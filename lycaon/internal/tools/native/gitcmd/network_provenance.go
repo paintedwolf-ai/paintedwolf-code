@@ -35,7 +35,7 @@ func reportNetworkRead(ctx context.Context, admitted admittedRemotes, read netwo
 	evidence.ReportExchangeProvenance(ctx, evidence.ExchangeProvenance{
 		External: true, ObservedURLs: urls,
 		WroteStdout: read.wroteStdout, WroteStderr: read.wroteStderr,
-		WrittenFiles: read.files, WrittenTrees: read.trees,
+		JoinedFiles: read.files, WrittenTrees: read.trees,
 	})
 }
 

@@ -18,7 +18,7 @@ import (
 )
 
 type programCustodyReader interface {
-	ExternalCustody(ctx context.Context, sessionID, projectDir string) (evidence.CustodyLookup, error)
+	ExternalCustody(ctx context.Context, sessionID, projectDir string) (evidence.RecordedOrigins, error)
 }
 
 type ProgramProvenance interface {
@@ -268,6 +268,9 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 		}
 		opExternalURLs = appendUniqueProvenanceStrings(opExternalURLs, ex.ObservedURLs...)
 		for _, f := range ex.WrittenFiles {
+			r.provenance.origins.replace(r.normalizeProvenancePath("", f), ex.ObservedURLs, false)
+		}
+		for _, f := range ex.JoinedFiles {
 			r.provenance.origins.add(r.normalizeProvenancePath("", f), ex.ObservedURLs, false)
 		}
 		for _, dir := range ex.WrittenTrees {
@@ -302,12 +305,8 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 		}
 	}
 
-	if outClass.redirectPath != "" && len(opExternalURLs) == 0 && len(streamURLs) == 0 && outWrote {
-		if pipedURLs := r.pipedExternalURLs(); len(pipedURLs) > 0 {
-			r.provenance.origins.add(outClass.redirectPath, pipedURLs, false)
-		} else if outClass.redirectOperator == ">" || outClass.redirectOperator == "&>" {
-			r.provenance.origins.replace(outClass.redirectPath, nil, false)
-		}
+	if outClass.redirect != nil && len(opExternalURLs) == 0 && len(streamURLs) == 0 && outWrote {
+		outClass.redirect.addOrigin(r.pipedExternalURLs())
 	}
 }
 
@@ -318,8 +317,8 @@ func (r *programRun) routeExternalStream(cls outputStreamClass, urls []string) {
 	switch {
 	case cls.topLevel:
 		r.markDirectExternalOutput(urls)
-	case cls.redirectPath != "":
-		r.provenance.origins.add(cls.redirectPath, urls, false)
+	case cls.redirect != nil:
+		cls.redirect.addOrigin(urls)
 	case cls.piped:
 		r.markPipedExternalOutput(urls)
 	}
@@ -366,7 +365,7 @@ func (r *ProgramRuntime) programHTTPProvenance(ctx context.Context, run *program
 	if err := run.custodyError(); err != nil {
 		return evidence.ProgramHTTPProvenance{}, err
 	}
-	origins, err := run.provenance.origins.changes(func() (evidence.CustodyLookup, error) {
+	origins, err := run.provenance.origins.changes(func() (evidence.RecordedOrigins, error) {
 		return run.storedCustodyFrom(context.WithoutCancel(ctx), r.Provenance)
 	})
 	if err != nil {

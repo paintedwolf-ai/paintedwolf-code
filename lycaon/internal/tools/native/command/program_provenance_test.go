@@ -3,6 +3,7 @@ package command
 import (
 	"bytes"
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -31,13 +32,22 @@ func (f *fakeProvenanceStore) seed(sessionID, path string, urls ...string) {
 	f.custody[sessionID+"\x00"+path] = append([]string(nil), urls...)
 }
 
-func (f *fakeProvenanceStore) ExternalCustody(_ context.Context, sessionID, _ string) (evidence.CustodyLookup, error) {
-	return func(path string) []string {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		return slices.Clone(f.custody[sessionID+"\x00"+path])
-	}, nil
+func (f *fakeProvenanceStore) ExternalCustody(_ context.Context, sessionID, _ string) (evidence.RecordedOrigins, error) {
+	return fakeOrigins{store: f, session: sessionID}, nil
 }
+
+type fakeOrigins struct {
+	store   *fakeProvenanceStore
+	session string
+}
+
+func (o fakeOrigins) Of(path string) []string {
+	o.store.mu.Lock()
+	defer o.store.mu.Unlock()
+	return slices.Clone(o.store.custody[o.session+"\x00"+path])
+}
+
+func (fakeOrigins) Within(string) []evidence.FileOrigin { return nil }
 
 func TestOpTrackerContextAndNilSafety(t *testing.T) {
 	//nolint:staticcheck // SA1012: nil Context is the case under test.
@@ -288,27 +298,61 @@ func TestFinishOpTrackerRouting(t *testing.T) {
 	requireNoOutsideOrigin(t, run, "local.txt")
 }
 
-func TestFinishOpTrackerRedirectFallback(t *testing.T) {
-	run := &programRun{}
-	tracker := run.beginOpTracker()
-	redirect := outputStreamClass{redirectPath: "out.txt", redirectOperator: ">"}
+type publishedOutput struct {
+	commandprogram.StagedOutput
+	err error
+}
 
-	run.finishOpTracker(context.Background(), tracker, redirect, true, outputStreamClass{}, false)
-	requireNoOutsideOrigin(t, run, "out.txt")
+func (o publishedOutput) Publish(context.Context) (commandprogram.OutputPublished, error) {
+	return commandprogram.OutputPublished{}, o.err
+}
 
-	run2 := &programRun{}
-	run2.markPipedExternalOutput([]string{"https://piped.example/x.txt"})
-	tracker2 := run2.beginOpTracker()
-	run2.finishOpTracker(context.Background(), tracker2, redirect, true, outputStreamClass{}, false)
-	if got := run2.provenance.origins.entries["out.txt"].urls; !slices.Equal(got, []string{"https://piped.example/x.txt"}) {
-		t.Fatalf("origin of out.txt = %v, want piped URLs attached", got)
+// A redirect gives its file the origin of all that was written into it, also
+// through a pipe. Only once it is published does the earlier content go.
+func TestARedirectReplacesOrJoinsTheOriginOfItsFile(t *testing.T) {
+	const before, first, second = "https://ext.example/before", "https://ext.example/first", "https://ext.example/second"
+	failed := errors.New("not published")
+	for name, tc := range map[string]struct {
+		appends bool
+		err     error
+		writes  [][]string
+		want    []string
+	}{
+		"nothing":            {want: nil},
+		"local content":      {writes: [][]string{nil}},
+		"outside then local": {writes: [][]string{{first}, nil}, want: []string{first}},
+		"two origins":        {writes: [][]string{{first}, {second}}, want: []string{first, second}},
+		"append nothing":     {appends: true, want: []string{before}},
+		"append":             {appends: true, writes: [][]string{{first}, nil}, want: []string{before, first}},
+		"not published":      {err: failed, writes: [][]string{{first}}, want: []string{before, first}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := &programRun{}
+			run.provenance.origins.replace("out.txt", []string{before}, false)
+			redirect := &trackedStagedOutput{StagedOutput: publishedOutput{err: tc.err}, run: run, path: "out.txt", appends: tc.appends}
+			for _, urls := range tc.writes {
+				tracker := run.beginOpTracker()
+				tracker.addNetworkRead(urls)
+				run.finishOpTracker(t.Context(), tracker, outputStreamClass{redirect: redirect}, true, outputStreamClass{}, false)
+			}
+			if got := run.provenance.origins.entries["out.txt"].urls; !slices.Equal(got, []string{before}) {
+				t.Fatalf("origin before publication = %v", got)
+			}
+			if _, err := redirect.Publish(t.Context()); !errors.Is(err, tc.err) {
+				t.Fatalf("publish: %v", err)
+			}
+			if got := run.provenance.origins.entries["out.txt"].urls; !slices.Equal(got, tc.want) {
+				t.Fatalf("origin = %v, want %v", got, tc.want)
+			}
+		})
 	}
 
-	run3 := &programRun{}
-	tracker3 := run3.beginOpTracker()
-	run3.finishOpTracker(context.Background(), tracker3, redirect, false, outputStreamClass{}, false)
-	if _, ok := run3.provenance.origins.entries["out.txt"]; ok {
-		t.Fatal("silent redirect must not clear custody")
+	run := &programRun{}
+	run.markPipedExternalOutput([]string{first})
+	redirect := &trackedStagedOutput{StagedOutput: publishedOutput{}, run: run, path: "out.txt"}
+	run.finishOpTracker(t.Context(), run.beginOpTracker(), outputStreamClass{redirect: redirect}, true, outputStreamClass{}, false)
+	if !slices.Equal(redirect.urls, []string{first}) {
+		t.Fatalf("piped content brought %v", redirect.urls)
 	}
 }
 
@@ -324,9 +368,10 @@ func TestRouteExternalStreamClasses(t *testing.T) {
 		t.Fatalf("top-level routing = direct:%v urls:%v", run.provenance.directExternalOutput, run.provenance.externalURLs)
 	}
 
-	run.routeExternalStream(outputStreamClass{redirectPath: "out.bin"}, []string{"https://x.example/bin"})
-	if got := run.provenance.origins.entries["out.bin"].urls; !slices.Equal(got, []string{"https://x.example/bin"}) {
-		t.Fatalf("redirect routing custody = %v", got)
+	redirect := &trackedStagedOutput{run: run, path: "out.bin"}
+	run.routeExternalStream(outputStreamClass{redirect: redirect}, []string{"https://x.example/bin"})
+	if !slices.Equal(redirect.urls, []string{"https://x.example/bin"}) {
+		t.Fatalf("redirect routing custody = %v", redirect.urls)
 	}
 
 	run.routeExternalStream(outputStreamClass{piped: true}, []string{"https://x.example/pipe"})

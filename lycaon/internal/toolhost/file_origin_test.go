@@ -57,7 +57,7 @@ func recordOrigin(t *testing.T, f *programtest.Fixture, path, url string, folder
 // source is a command of its own.
 func TestCopiedMovedAndRemovedFilesHaveTheRightOrigin(t *testing.T) {
 	type origins map[string]string
-	const local = ""
+	const local, both = "", otherURL + " " + pageURL
 	for source, want := range map[string]struct {
 		status  int
 		origins origins
@@ -89,26 +89,35 @@ func TestCopiedMovedAndRemovedFilesHaveTheRightOrigin(t *testing.T) {
 		"cp page.txt other.txt shelf\nmv shelf rack":                           {0, origins{"shelf/page.txt": local, "rack/page.txt": pageURL, "rack/other.txt": otherURL}},
 		"cp page.txt \"$scratch/kept.txt\"\ncp \"$scratch/kept.txt\" copy.txt": {0, origins{"copy.txt": pageURL}},
 		`cat repo/code.txt > copy.txt`:                                         {0, origins{"copy.txt": repoURL}},
-		`rm -r repo`:                                                           {0, origins{"repo": local, "repo/code.txt": local, "repo/new.txt": local}},
-		`rm repo/code.txt`:                                                     {0, origins{"repo/code.txt": local, "repo/new.txt": repoURL}},
-		`mv repo moved`:                                                        {0, origins{"repo/new.txt": local, "moved/code.txt": repoURL}},
-		`rm -r repo; mkdir repo; cp page.txt local.txt repo`:                   {0, origins{"repo/page.txt": pageURL, "repo/local.txt": local, "repo/new.txt": local}},
-		"rm -r repo\nmkdir repo; cp page.txt local.txt repo":                   {0, origins{"repo/page.txt": pageURL, "repo/local.txt": local, "repo/new.txt": local}},
-		`cp page.txt repo; rm -r repo`:                                         {0, origins{"repo/page.txt": local}},
-		"cp page.txt repo\nrm -r repo":                                         {0, origins{"repo/page.txt": local}},
-		`cp -r repo twin; cp local.txt twin`:                                   {0, origins{"twin/code.txt": repoURL, "twin/local.txt": local}},
-		"cp -r repo twin\ncp local.txt twin; cp -r twin third":                 {0, origins{"twin/code.txt": repoURL, "third/code.txt": repoURL, "third/local.txt": local}},
-		`cp local.txt repo; cp -r repo twin`:                                   {0, origins{"repo/local.txt": local, "twin/code.txt": repoURL, "twin/local.txt": local}},
-		"cp local.txt repo\ncp -r repo twin":                                   {0, origins{"repo/local.txt": local, "twin/code.txt": repoURL, "twin/local.txt": local}},
-		"cp local.txt page.txt repo\nmv repo moved":                            {0, origins{"repo/page.txt": local, "moved/code.txt": repoURL, "moved/page.txt": pageURL, "moved/local.txt": local}},
-		"cp local.txt repo\nmv repo moved\nmv moved repo":                      {0, origins{"moved/code.txt": local, "repo/code.txt": repoURL, "repo/local.txt": local}},
-		`cp local.txt repo; mv repo moved; mv moved repo`:                      {0, origins{"moved/code.txt": local, "repo/code.txt": repoURL, "repo/local.txt": local}},
-		"mv repo shelf\nmv shelf rack":                                         {0, origins{"repo/code.txt": local, "shelf/repo/code.txt": local, "rack/repo/code.txt": repoURL, "rack/new.txt": local}},
-		`mv repo shelf; cp -r shelf rack`:                                      {0, origins{"shelf/repo/code.txt": repoURL, "rack/repo/code.txt": repoURL, "rack/new.txt": local}},
-		"cp -r sub repo\nmv repo rack":                                         {0, origins{"rack/code.txt": repoURL, "rack/sub/page.txt": local, "rack/sub/new.txt": local}},
-		`cp page.txt missing.txt shelf`:                                        {1, origins{"shelf/page.txt": pageURL, "shelf/missing.txt": local}},
-		`mv missing.txt page.txt shelf`:                                        {1, origins{"page.txt": local, "shelf/page.txt": pageURL, "shelf/missing.txt": local}},
-		`mv page.txt sub/page.txt/inside`:                                      {1, origins{"page.txt": pageURL, "sub/page.txt": local}},
+		`cat other.txt > page.txt`:                                             {0, origins{"page.txt": otherURL}},
+		`cat local.txt > page.txt`:                                             {0, origins{"page.txt": local}},
+		`: > page.txt`:                                                         {0, origins{"page.txt": local}},
+		`{ cat page.txt; cat local.txt; } > copy.txt`:                          {0, origins{"copy.txt": pageURL}},
+		`{ cat local.txt; cat page.txt; } > other.txt`:                         {0, origins{"other.txt": pageURL}},
+		`cat page.txt >> other.txt`:                                            {0, origins{"other.txt": both}},
+		`cat local.txt >> page.txt`:                                            {0, origins{"page.txt": pageURL}},
+		"cat page.txt >> other.txt\ncat other.txt > copy.txt":                  {0, origins{"other.txt": both, "copy.txt": both}},
+		`cat page.txt > other.txt; cat local.txt >> other.txt`:                 {0, origins{"other.txt": pageURL}},
+		`rm -r repo`:       {0, origins{"repo": local, "repo/code.txt": local, "repo/new.txt": local}},
+		`rm repo/code.txt`: {0, origins{"repo/code.txt": local, "repo/new.txt": repoURL}},
+		`mv repo moved`:    {0, origins{"repo/new.txt": local, "moved/code.txt": repoURL}},
+		`rm -r repo; mkdir repo; cp page.txt local.txt repo`:   {0, origins{"repo/page.txt": pageURL, "repo/local.txt": local, "repo/new.txt": local}},
+		"rm -r repo\nmkdir repo; cp page.txt local.txt repo":   {0, origins{"repo/page.txt": pageURL, "repo/local.txt": local, "repo/new.txt": local}},
+		`cp page.txt repo; rm -r repo`:                         {0, origins{"repo/page.txt": local}},
+		"cp page.txt repo\nrm -r repo":                         {0, origins{"repo/page.txt": local}},
+		`cp -r repo twin; cp local.txt twin`:                   {0, origins{"twin/code.txt": repoURL, "twin/local.txt": local}},
+		"cp -r repo twin\ncp local.txt twin; cp -r twin third": {0, origins{"twin/code.txt": repoURL, "third/code.txt": repoURL, "third/local.txt": local}},
+		`cp local.txt repo; cp -r repo twin`:                   {0, origins{"repo/local.txt": local, "twin/code.txt": repoURL, "twin/local.txt": local}},
+		"cp local.txt repo\ncp -r repo twin":                   {0, origins{"repo/local.txt": local, "twin/code.txt": repoURL, "twin/local.txt": local}},
+		"cp local.txt page.txt repo\nmv repo moved":            {0, origins{"repo/page.txt": local, "moved/code.txt": repoURL, "moved/page.txt": pageURL, "moved/local.txt": local}},
+		"cp local.txt repo\nmv repo moved\nmv moved repo":      {0, origins{"moved/code.txt": local, "repo/code.txt": repoURL, "repo/local.txt": local}},
+		`cp local.txt repo; mv repo moved; mv moved repo`:      {0, origins{"moved/code.txt": local, "repo/code.txt": repoURL, "repo/local.txt": local}},
+		"mv repo shelf\nmv shelf rack":                         {0, origins{"repo/code.txt": local, "shelf/repo/code.txt": local, "rack/repo/code.txt": repoURL, "rack/new.txt": local}},
+		`mv repo shelf; cp -r shelf rack`:                      {0, origins{"shelf/repo/code.txt": repoURL, "rack/repo/code.txt": repoURL, "rack/new.txt": local}},
+		"cp -r sub repo\nmv repo rack":                         {0, origins{"rack/code.txt": repoURL, "rack/sub/page.txt": local, "rack/sub/new.txt": local}},
+		`cp page.txt missing.txt shelf`:                        {1, origins{"shelf/page.txt": pageURL, "shelf/missing.txt": local}},
+		`mv missing.txt page.txt shelf`:                        {1, origins{"page.txt": local, "shelf/page.txt": pageURL, "shelf/missing.txt": local}},
+		`mv page.txt sub/page.txt/inside`:                      {1, origins{"page.txt": pageURL, "sub/page.txt": local}},
 	} {
 		t.Run(source, func(t *testing.T) {
 			f := originFixture(t)
@@ -175,6 +184,32 @@ func TestAFolderOperationThatStopsLeavesTheRightOrigins(t *testing.T) {
 	}
 }
 
+// A move reads nothing of what a folder holds, so neither its size nor a part
+// that cannot be read stops it.
+func TestAMovedFolderKeepsOriginsWithoutBeingRead(t *testing.T) {
+	f := originFixture(t)
+	raw, err := f.Call(t, t.Context(), `mkdir repo/keep; cp page.txt local.txt repo/keep`)
+	testutil.FailErr(t, "fill the folder", err)
+	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+		t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
+	}
+	testutil.FailErr(t, "close the folder", os.Chmod(filepath.Join(f.Dir, "repo", "keep"), 0))
+	t.Cleanup(func() {
+		for _, dir := range []string{"repo", "moved"} {
+			_ = os.Chmod(filepath.Join(f.Dir, dir, "keep"), 0o700)
+		}
+	})
+	raw, err = f.Call(t, t.Context(), `mv repo moved`)
+	testutil.FailErr(t, "move the folder", err)
+	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+		t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
+	}
+	assertFileOrigins(t, f, map[string]string{
+		"repo/code.txt": "", "repo/keep/page.txt": "",
+		"moved/code.txt": repoURL, "moved/keep/page.txt": pageURL, "moved/keep/local.txt": "", "moved/keep/new.txt": repoURL,
+	})
+}
+
 type stoppedPublication struct{ command.ProgramProvenance }
 
 func (stoppedPublication) CommitProgramPublication(context.Context, string, string) error {
@@ -207,7 +242,7 @@ func assertFileOrigins(t *testing.T, f *programtest.Fixture, want map[string]str
 	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, f.Dir)
 	testutil.FailErr(t, "read the origins", err)
 	for path, origin := range want {
-		if urls := custody(path); strings.Join(urls, " ") != origin {
+		if urls := slices.Sorted(slices.Values(custody.Of(path))); strings.Join(urls, " ") != origin {
 			t.Errorf("origin of %s = %v, want %q", path, urls, origin)
 		}
 	}
@@ -217,7 +252,7 @@ type unreadableOrigins struct{ command.ProgramProvenance }
 
 var errOriginsUnreadable = errors.New("origins cannot be read")
 
-func (unreadableOrigins) ExternalCustody(context.Context, string, string) (evidence.CustodyLookup, error) {
+func (unreadableOrigins) ExternalCustody(context.Context, string, string) (evidence.RecordedOrigins, error) {
 	return nil, errOriginsUnreadable
 }
 

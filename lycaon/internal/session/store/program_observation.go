@@ -170,7 +170,7 @@ func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries
 
 // ExternalCustody reads the session's record of files that came from outside.
 // Each spelling of a path finds its own folder's record and no other's.
-func (ev *sqlEvidence) ExternalCustody(ctx context.Context, sessionID, projectDir string) (evidence.CustodyLookup, error) {
+func (ev *sqlEvidence) ExternalCustody(ctx context.Context, sessionID, projectDir string) (evidence.RecordedOrigins, error) {
 	roots, err := sessionCitationRoots(ctx, ev.core.queries, sessionID, projectDir)
 	if err != nil {
 		return nil, err
@@ -179,7 +179,5 @@ func (ev *sqlEvidence) ExternalCustody(ctx context.Context, sessionID, projectDi
 	if err != nil {
 		return nil, err
 	}
-	return func(path string) []string {
-		return evidence.ExternalCustodyURLs(metaLedger, []string{evidence.CustodyKey(roots, path)})
-	}, nil
+	return evidence.LedgerOrigins{Ledger: metaLedger, Roots: roots}, nil
 }
