@@ -34,164 +34,166 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+var settlementStopCases = []struct {
+	name           string
+	in             *portablepython.DatabaseSettlement
+	report         *pythonruntime.SettlementReport
+	wantNil        bool
+	wantCode       policycode.Code
+	wantFlag       string
+	wantNotFlag    string
+	wantDBCommits  int64
+	wantPubFiles   int64
+	wantOverlayPen bool
+}{
+	{name: "nil", in: nil, wantNil: true},
+	{name: "published", in: &portablepython.DatabaseSettlement{Outcome: portablepython.DatabasePublished}, wantNil: true},
+	{name: "overlay_pending", in: &portablepython.DatabaseSettlement{Outcome: portablepython.DatabaseOverlayPending}, wantNil: true},
+	{
+		name: "failure_after_commit",
+		in: &portablepython.DatabaseSettlement{Outcome: portablepython.DatabasePublished, Reason: string(shell.Execution),
+			RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished, Reason: string(shell.Execution), Generation: 2}}},
+		wantCode:      policycode.CommandDatabaseStopped,
+		wantFlag:      "database_execution",
+		wantNotFlag:   "database_partial_settlement",
+		wantDBCommits: 1,
+	},
+	{
+		name:     "conflict",
+		in:       &portablepython.DatabaseSettlement{Outcome: portablepython.DatabaseRefused, Reason: "stale_generation", Objects: []string{"notes"}},
+		wantCode: policycode.CommandDatabaseStopped,
+		wantFlag: "database_conflict",
+	},
+	{
+		name: "partial_settlement_db_committed_late_file_conflict",
+		in: (portablepython.SettlementDecision{
+			ExecutionID:      "exec-1",
+			Kind:             portablepython.CommitKindMixed,
+			Decision:         portablepython.DatabasePartialSettlement,
+			RestoreAvailable: true,
+			CommittedSteps:   []string{"root:main"},
+			RootOutcomes:     []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished, Generation: 2}},
+		}).ToDatabaseSettlement(),
+		wantCode:      policycode.CommandDatabaseStopped,
+		wantFlag:      "database_partial_settlement",
+		wantDBCommits: 1,
+	},
+	{
+		name: "failure_after_commit_with_pending_files",
+		in: (portablepython.SettlementDecision{
+			ExecutionID:  "exec-pending",
+			Kind:         portablepython.CommitKindMixed,
+			Decision:     portablepython.DatabaseOverlayPending,
+			Reason:       string(shell.Execution),
+			RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished, Reason: string(shell.Execution), Generation: 2}},
+		}).ToDatabaseSettlement(),
+		wantCode:       policycode.CommandDatabaseStopped,
+		wantFlag:       "database_execution",
+		wantDBCommits:  1,
+		wantOverlayPen: true,
+	},
+	{
+		name: "partial_settlement_file_steps_do_not_imply_db_commit",
+		in: (portablepython.SettlementDecision{
+			ExecutionID:    "exec-2",
+			Kind:           portablepython.CommitKindFileOnly,
+			Decision:       portablepython.DatabasePartialSettlement,
+			CommittedSteps: []string{"file:a.txt"},
+		}).ToDatabaseSettlement(),
+		report: &pythonruntime.SettlementReport{
+			Published: []pythonruntime.PublishedChange{{Target: pythonruntime.CanonicalTarget{RelPath: "a.txt"}}},
+		},
+		wantCode:      policycode.CommandDatabaseStopped,
+		wantFlag:      "database_partial_settlement",
+		wantDBCommits: 0,
+		wantPubFiles:  1,
+	},
+	{
+		name:     "discarded",
+		in:       &portablepython.DatabaseSettlement{Outcome: portablepython.DatabaseDiscarded, DiscardedStatements: 3},
+		wantCode: policycode.CommandDatabaseStopped,
+		wantFlag: "database_discarded",
+	},
+	{
+		name: "approval_pending",
+		in: &portablepython.DatabaseSettlement{
+			Outcome:      portablepython.DatabaseRefused,
+			RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabaseRefused, Reason: string(shell.ReviewDenied), Review: &shell.StagedReviewRecord{Decision: shell.ReviewDecisionPending}}},
+		},
+		wantCode: policycode.CommandDatabaseStopped,
+		wantFlag: "database_review",
+	},
+	{
+		name: "approval_denied",
+		in: &portablepython.DatabaseSettlement{
+			Outcome:      portablepython.DatabaseRefused,
+			RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabaseRefused, Reason: string(shell.ReviewDenied), Review: &shell.StagedReviewRecord{Decision: shell.ReviewDecisionDenied}}},
+		},
+		wantCode:    policycode.CommandDatabaseStopped,
+		wantFlag:    "database_denied",
+		wantNotFlag: "database_review",
+	},
+	{
+		name: "unsupported_shape_from_root",
+		in: &portablepython.DatabaseSettlement{
+			Outcome: portablepython.DatabaseRefused,
+			RootOutcomes: []portablepython.DatabaseRootOutcome{
+				{Root: "root.db", Outcome: portablepython.DatabaseRefused, Code: policycode.CommandDatabaseShapeUnsupported, Reason: string(shell.ShapeNullableKey), Objects: []string{"notes"}},
+			},
+		},
+		wantCode: policycode.CommandDatabaseShapeUnsupported,
+	},
+	{
+		name: "unsupported_shape_after_published_root_preserves_confirmed_effects",
+		in: (portablepython.SettlementDecision{
+			ExecutionID:      "exec-shape-after-commit",
+			Kind:             portablepython.CommitKindRootOnly,
+			Decision:         portablepython.DatabasePartialSettlement,
+			RestoreAvailable: true,
+			CommittedSteps:   []string{"db_commit:a.db"},
+			RootOutcomes: []portablepython.DatabaseRootOutcome{
+				{Root: "a.db", Outcome: portablepython.DatabasePublished, Generation: 2},
+				{Root: "b.db", Outcome: portablepython.DatabaseRefused, Code: policycode.CommandDatabaseShapeUnsupported, Reason: string(shell.ShapeNullableKey), Objects: []string{"notes"}},
+			},
+		}).ToDatabaseSettlement(),
+		wantCode:      policycode.CommandDatabaseStopped,
+		wantFlag:      "database_partial_settlement",
+		wantDBCommits: 1,
+	},
+	{
+		name: "unsupported_shape_with_interrupted_preserves_uncertainty",
+		in: (portablepython.SettlementDecision{
+			ExecutionID:    "exec-shape-interrupted",
+			Kind:           portablepython.CommitKindRootOnly,
+			Decision:       portablepython.DatabaseInterrupted,
+			CommittedSteps: []string{"db_commit:a.db"},
+			RootOutcomes: []portablepython.DatabaseRootOutcome{
+				{Root: "a.db", Outcome: portablepython.DatabasePublished, Generation: 2},
+				{Root: "b.db", Outcome: portablepython.DatabaseRefused, Code: policycode.CommandDatabaseShapeUnsupported, Reason: string(shell.ShapeNullableKey)},
+			},
+		}).ToDatabaseSettlement(),
+		wantCode:      policycode.CommandDatabaseStateUnverified,
+		wantFlag:      "database_uncertain",
+		wantDBCommits: 1,
+	},
+	{
+		name: "interrupted_preserves_confirmed_db_root",
+		in: (portablepython.SettlementDecision{
+			ExecutionID:    "exec-3",
+			Kind:           portablepython.CommitKindRootOnly,
+			Decision:       portablepython.DatabaseInterrupted,
+			CommittedSteps: []string{"root:main"},
+			RootOutcomes:   []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished, Generation: 3}},
+		}).ToDatabaseSettlement(),
+		wantCode:      policycode.CommandDatabaseStateUnverified,
+		wantFlag:      "database_uncertain",
+		wantDBCommits: 1,
+	},
+}
+
 func TestPythonDatabaseSettlementStopClassifications(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name           string
-		in             *portablepython.DatabaseSettlement
-		report         *pythonruntime.SettlementReport
-		wantNil        bool
-		wantCode       policycode.Code
-		wantFlag       string
-		wantNotFlag    string
-		wantDBCommits  int64
-		wantPubFiles   int64
-		wantOverlayPen bool
-	}{
-		{name: "nil", in: nil, wantNil: true},
-		{name: "published", in: &portablepython.DatabaseSettlement{Outcome: portablepython.DatabasePublished}, wantNil: true},
-		{name: "overlay_pending", in: &portablepython.DatabaseSettlement{Outcome: portablepython.DatabaseOverlayPending}, wantNil: true},
-		{
-			name: "failure_after_commit",
-			in: &portablepython.DatabaseSettlement{Outcome: portablepython.DatabasePublished, Reason: string(shell.Execution),
-				RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished, Reason: string(shell.Execution), Generation: 2}}},
-			wantCode:      policycode.CommandDatabaseStopped,
-			wantFlag:      "database_execution",
-			wantNotFlag:   "database_partial_settlement",
-			wantDBCommits: 1,
-		},
-		{
-			name:     "conflict",
-			in:       &portablepython.DatabaseSettlement{Outcome: portablepython.DatabaseRefused, Reason: "stale_generation", Objects: []string{"notes"}},
-			wantCode: policycode.CommandDatabaseStopped,
-			wantFlag: "database_conflict",
-		},
-		{
-			name: "partial_settlement_db_committed_late_file_conflict",
-			in: (portablepython.SettlementDecision{
-				ExecutionID:      "exec-1",
-				Kind:             portablepython.CommitKindMixed,
-				Decision:         portablepython.DatabasePartialSettlement,
-				RestoreAvailable: true,
-				CommittedSteps:   []string{"root:main"},
-				RootOutcomes:     []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished, Generation: 2}},
-			}).ToDatabaseSettlement(),
-			wantCode:      policycode.CommandDatabaseStopped,
-			wantFlag:      "database_partial_settlement",
-			wantDBCommits: 1,
-		},
-		{
-			name: "failure_after_commit_with_pending_files",
-			in: (portablepython.SettlementDecision{
-				ExecutionID:  "exec-pending",
-				Kind:         portablepython.CommitKindMixed,
-				Decision:     portablepython.DatabaseOverlayPending,
-				Reason:       string(shell.Execution),
-				RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished, Reason: string(shell.Execution), Generation: 2}},
-			}).ToDatabaseSettlement(),
-			wantCode:       policycode.CommandDatabaseStopped,
-			wantFlag:       "database_execution",
-			wantDBCommits:  1,
-			wantOverlayPen: true,
-		},
-		{
-			name: "partial_settlement_file_steps_do_not_imply_db_commit",
-			in: (portablepython.SettlementDecision{
-				ExecutionID:    "exec-2",
-				Kind:           portablepython.CommitKindFileOnly,
-				Decision:       portablepython.DatabasePartialSettlement,
-				CommittedSteps: []string{"file:a.txt"},
-			}).ToDatabaseSettlement(),
-			report: &pythonruntime.SettlementReport{
-				Published: []pythonruntime.PublishedChange{{Target: pythonruntime.CanonicalTarget{RelPath: "a.txt"}}},
-			},
-			wantCode:      policycode.CommandDatabaseStopped,
-			wantFlag:      "database_partial_settlement",
-			wantDBCommits: 0,
-			wantPubFiles:  1,
-		},
-		{
-			name:     "discarded",
-			in:       &portablepython.DatabaseSettlement{Outcome: portablepython.DatabaseDiscarded, DiscardedStatements: 3},
-			wantCode: policycode.CommandDatabaseStopped,
-			wantFlag: "database_discarded",
-		},
-		{
-			name: "approval_pending",
-			in: &portablepython.DatabaseSettlement{
-				Outcome:      portablepython.DatabaseRefused,
-				RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabaseRefused, Reason: string(shell.ReviewDenied), Review: &shell.StagedReviewRecord{Decision: shell.ReviewDecisionPending}}},
-			},
-			wantCode: policycode.CommandDatabaseStopped,
-			wantFlag: "database_review",
-		},
-		{
-			name: "approval_denied",
-			in: &portablepython.DatabaseSettlement{
-				Outcome:      portablepython.DatabaseRefused,
-				RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabaseRefused, Reason: string(shell.ReviewDenied), Review: &shell.StagedReviewRecord{Decision: shell.ReviewDecisionDenied}}},
-			},
-			wantCode:    policycode.CommandDatabaseStopped,
-			wantFlag:    "database_denied",
-			wantNotFlag: "database_review",
-		},
-		{
-			name: "unsupported_shape_from_root",
-			in: &portablepython.DatabaseSettlement{
-				Outcome: portablepython.DatabaseRefused,
-				RootOutcomes: []portablepython.DatabaseRootOutcome{
-					{Root: "root.db", Outcome: portablepython.DatabaseRefused, Code: policycode.CommandDatabaseShapeUnsupported, Reason: string(shell.ShapeNullableKey), Objects: []string{"notes"}},
-				},
-			},
-			wantCode: policycode.CommandDatabaseShapeUnsupported,
-		},
-		{
-			name: "unsupported_shape_after_published_root_preserves_confirmed_effects",
-			in: (portablepython.SettlementDecision{
-				ExecutionID:      "exec-shape-after-commit",
-				Kind:             portablepython.CommitKindRootOnly,
-				Decision:         portablepython.DatabasePartialSettlement,
-				RestoreAvailable: true,
-				CommittedSteps:   []string{"db_commit:a.db"},
-				RootOutcomes: []portablepython.DatabaseRootOutcome{
-					{Root: "a.db", Outcome: portablepython.DatabasePublished, Generation: 2},
-					{Root: "b.db", Outcome: portablepython.DatabaseRefused, Code: policycode.CommandDatabaseShapeUnsupported, Reason: string(shell.ShapeNullableKey), Objects: []string{"notes"}},
-				},
-			}).ToDatabaseSettlement(),
-			wantCode:      policycode.CommandDatabaseStopped,
-			wantFlag:      "database_partial_settlement",
-			wantDBCommits: 1,
-		},
-		{
-			name: "unsupported_shape_with_interrupted_preserves_uncertainty",
-			in: (portablepython.SettlementDecision{
-				ExecutionID:    "exec-shape-interrupted",
-				Kind:           portablepython.CommitKindRootOnly,
-				Decision:       portablepython.DatabaseInterrupted,
-				CommittedSteps: []string{"db_commit:a.db"},
-				RootOutcomes: []portablepython.DatabaseRootOutcome{
-					{Root: "a.db", Outcome: portablepython.DatabasePublished, Generation: 2},
-					{Root: "b.db", Outcome: portablepython.DatabaseRefused, Code: policycode.CommandDatabaseShapeUnsupported, Reason: string(shell.ShapeNullableKey)},
-				},
-			}).ToDatabaseSettlement(),
-			wantCode:      policycode.CommandDatabaseStateUnverified,
-			wantFlag:      "database_uncertain",
-			wantDBCommits: 1,
-		},
-		{
-			name: "interrupted_preserves_confirmed_db_root",
-			in: (portablepython.SettlementDecision{
-				ExecutionID:    "exec-3",
-				Kind:           portablepython.CommitKindRootOnly,
-				Decision:       portablepython.DatabaseInterrupted,
-				CommittedSteps: []string{"root:main"},
-				RootOutcomes:   []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished, Generation: 3}},
-			}).ToDatabaseSettlement(),
-			wantCode:      policycode.CommandDatabaseStateUnverified,
-			wantFlag:      "database_uncertain",
-			wantDBCommits: 1,
-		},
-	} {
+	for _, tc := range settlementStopCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := PythonDatabaseSettlementStop(tc.in, tc.report)
@@ -520,51 +522,58 @@ func TestPythonDatabaseSettlementStopFromProductionSettlement(t *testing.T) {
 	})
 	t.Cleanup(func() { oar.ActiveRuleBranchRecorder.Store(prev) })
 
-	t.Run("positive_control_permissible_discovery_next_step", func(t *testing.T) {
-		env := newSettlementStopEnv(t)
-		first := env.order[0]
-		stop := &toolrejection.ToolReject{
-			Code: policycode.CommandDatabaseStopped,
-			Data: map[string]any{
-				"tool":                      "python",
-				"database_kind":             string(shell.UnknownObject),
-				"database_invalid":          true,
-				"database_commits":          int64(0),
-				"database_published_files":  int64(0),
-				"program_effects_final":     true,
-				"program_completed_effects": int64(0),
-				"program_uncertain_effects": int64(0),
-			},
-			DatabaseDiscovery: func(context.Context, string, string) (string, string) {
-				return workspace.QuotedOperand("db", first), ""
-			},
-			NoFallback: true,
-		}
-		refusal, obs := env.evaluateDelivery(t, "db.execute('SELECT * FROM missing')", stop)
-		d := refusalDetails(t, refusal)
-		if !slices.Equal(refusal.Facts.Codes, []policycode.Code{policycode.CommandDatabaseStopped}) || d[oar.PolicyRuleDetailKey] != policycode.CommandDatabaseStopped.String() {
-			t.Fatalf("unexpected positive control rule/code: codes=%v rule=%v", refusal.Facts.Codes, d[oar.PolicyRuleDetailKey])
-		}
-		assertRuleBranchTaken(t, obs, policycode.CommandDatabaseStopped.String(), "when", 1, 0)
-		assertRuleBranchTaken(t, obs, policycode.CommandDatabaseStopped.String(), "steps[0].when", 1, 0)
-		assertRuleBranchTaken(t, obs, policycode.CommandDatabaseStopped.String(), "steps[0].reach", 1, 0)
-		assertRuleBranchTaken(t, obs, policycode.CommandDatabaseStopped.String(), "steps[1].when", 0, 1)
-		if len(obs.steps) != 1 || obs.steps[0].ruleID != policycode.CommandDatabaseStopped.String() || obs.steps[0].resolved.Err != nil || len(obs.steps[0].resolved.Calls) != 1 {
-			t.Fatalf("positive control expected 1 permissible recovery call, got %+v", obs.steps)
-		}
-		call := obs.steps[0].resolved.Calls[0]
-		if call.Tool != "command" || call.Program != "sqlite3" || call.Partial {
-			t.Fatalf("positive control emitted unexpected recovery call: %+v", call)
-		}
-		if _, hasNext := d[api.ToolFeedbackNextCalls]; !hasNext {
-			t.Fatalf("positive control refusal missing typed %s detail: %+v", api.ToolFeedbackNextCalls, d)
-		}
-	})
+	t.Run("positive_control_permissible_discovery_next_step", verifyDiscoveryNextStep)
+	t.Run("preflight_excludes_shape_unsupported_after_first_root", verifyShapeRefusedBeforeFirstSave)
+	t.Run("later_root_commit_failure_after_first_commit", verifyLaterRootConflict)
+	t.Run("file_conflict_after_database_commit", verifyFileConflictAfterSave)
+	t.Run("interruption_after_database_commit", verifyInterruptionAfterSave)
+}
 
-	t.Run("preflight_excludes_shape_unsupported_after_first_root", func(t *testing.T) {
-		env := newSettlementStopEnv(t)
-		first, second := env.order[0], env.order[1]
-		code := fmt.Sprintf(`
+func verifyDiscoveryNextStep(t *testing.T) {
+	env := newSettlementStopEnv(t)
+	first := env.order[0]
+	stop := &toolrejection.ToolReject{
+		Code: policycode.CommandDatabaseStopped,
+		Data: map[string]any{
+			"tool":                      "python",
+			"database_kind":             string(shell.UnknownObject),
+			"database_invalid":          true,
+			"database_commits":          int64(0),
+			"database_published_files":  int64(0),
+			"program_effects_final":     true,
+			"program_completed_effects": int64(0),
+			"program_uncertain_effects": int64(0),
+		},
+		DatabaseDiscovery: func(context.Context, string, string) (string, string) {
+			return workspace.QuotedOperand("db", first), ""
+		},
+		NoFallback: true,
+	}
+	refusal, obs := env.evaluateDelivery(t, "db.execute('SELECT * FROM missing')", stop)
+	d := refusalDetails(t, refusal)
+	if !slices.Equal(refusal.Facts.Codes, []policycode.Code{policycode.CommandDatabaseStopped}) || d[oar.PolicyRuleDetailKey] != policycode.CommandDatabaseStopped.String() {
+		t.Fatalf("unexpected positive control rule/code: codes=%v rule=%v", refusal.Facts.Codes, d[oar.PolicyRuleDetailKey])
+	}
+	assertRuleBranchTaken(t, obs, policycode.CommandDatabaseStopped.String(), "when", 1, 0)
+	assertRuleBranchTaken(t, obs, policycode.CommandDatabaseStopped.String(), "steps[0].when", 1, 0)
+	assertRuleBranchTaken(t, obs, policycode.CommandDatabaseStopped.String(), "steps[0].reach", 1, 0)
+	assertRuleBranchTaken(t, obs, policycode.CommandDatabaseStopped.String(), "steps[1].when", 0, 1)
+	if len(obs.steps) != 1 || obs.steps[0].ruleID != policycode.CommandDatabaseStopped.String() || obs.steps[0].resolved.Err != nil || len(obs.steps[0].resolved.Calls) != 1 {
+		t.Fatalf("positive control expected 1 permissible recovery call, got %+v", obs.steps)
+	}
+	call := obs.steps[0].resolved.Calls[0]
+	if call.Tool != "command" || call.Program != "sqlite3" || call.Partial {
+		t.Fatalf("positive control emitted unexpected recovery call: %+v", call)
+	}
+	if _, hasNext := d[api.ToolFeedbackNextCalls]; !hasNext {
+		t.Fatalf("positive control refusal missing typed %s detail: %+v", api.ToolFeedbackNextCalls, d)
+	}
+}
+
+func verifyShapeRefusedBeforeFirstSave(t *testing.T) {
+	env := newSettlementStopEnv(t)
+	first, second := env.order[0], env.order[1]
+	code := fmt.Sprintf(`
 import os, sqlite3
 db1 = sqlite3.connect(os.environ['db'] + '/%s')
 db1.execute("INSERT INTO t VALUES(2, 'from-first')")
@@ -576,61 +585,61 @@ db2.execute("INSERT INTO bad VALUES(NULL)")
 db2.commit()
 db2.close()
 `, first, second)
-		resp, err := env.svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
-			ExecutionID: "prod-preflight-shape",
-			RawArgs:     map[string]any{"code": code},
-			CallID:      "prod-preflight-shape",
-			Actor:       "coordinator",
-			View:        "primary",
-			Surface:     "agent",
-			Store:       env.memStore,
-			RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
-			Settlement:  portablepython.SettlementOptions{Store: env.receipts},
-			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
-				return portablepython.Databases{
-					Namespace: env.frame.Namespace(),
-					Order:     env.order,
-					Roots:     env.roots,
-					Writable:  env.writable,
-					Broker:    env.broker,
-					Budget:    env.budget,
-					Validate: func(ctx context.Context, _ ...string) error {
-						return env.frame.Guard(ctx, env.keys, func() error { return nil })
-					},
-					SettlementStore: env.receipts,
-					AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
-				}, nil
-			}},
-		})
-		testutil.FailErr(t, "execute", err)
-		if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseRefused || resp.Databases.RestoreAvailable {
-			t.Fatalf("expected clean preflight DatabaseRefused without restore, got %+v", resp.Databases)
-		}
-		if got := env.countRows(t, first); got != "1" {
-			t.Fatalf("first root committed despite second root unsupported shape: rows=%s", got)
-		}
-		stop := PythonDatabaseSettlementStop(resp.Databases, resp.Settlement)
-		if stop == nil || stop.Code != policycode.CommandDatabaseShapeUnsupported {
-			t.Fatalf("got %+v, want %s", stop, policycode.CommandDatabaseShapeUnsupported)
-		}
-		refusal, obs := env.evaluateDelivery(t, code, stop)
-		d := refusalDetails(t, refusal)
-		if !slices.Equal(refusal.Facts.Codes, []policycode.Code{policycode.CommandDatabaseShapeUnsupported}) || d[oar.PolicyRuleDetailKey] != policycode.CommandDatabaseShapeUnsupported.String() {
-			t.Fatalf("unexpected shape rule/code: codes=%v rule=%v", refusal.Facts.Codes, d[oar.PolicyRuleDetailKey])
-		}
-		assertRuleBranchTaken(t, obs, policycode.CommandDatabaseShapeUnsupported.String(), "when", 1, 0)
-		if d["database_commits"] != int64(0) || d["database_published_files"] != int64(0) || d["program_completed_effects"] != int64(0) || d["program_uncertain_effects"] != int64(0) || d["program_effects_final"] != true || d["database_shape_nullable_key"] != true {
-			t.Fatalf("unexpected delivered shape facts: %+v", d)
-		}
-		if _, hasNext := d[api.ToolFeedbackNextCalls]; hasNext {
-			t.Fatalf("shape refusal must not emit next_calls: %+v", d[api.ToolFeedbackNextCalls])
-		}
+	resp, err := env.svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
+		ExecutionID: "prod-preflight-shape",
+		RawArgs:     map[string]any{"code": code},
+		CallID:      "prod-preflight-shape",
+		Actor:       "coordinator",
+		View:        "primary",
+		Surface:     "agent",
+		Store:       env.memStore,
+		RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
+		Settlement:  portablepython.SettlementOptions{Store: env.receipts},
+		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
+			return portablepython.Databases{
+				Namespace: env.frame.Namespace(),
+				Order:     env.order,
+				Roots:     env.roots,
+				Writable:  env.writable,
+				Broker:    env.broker,
+				Budget:    env.budget,
+				Validate: func(ctx context.Context, _ ...string) error {
+					return env.frame.Guard(ctx, env.keys, func() error { return nil })
+				},
+				SettlementStore: env.receipts,
+				AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
+			}, nil
+		}},
 	})
+	testutil.FailErr(t, "execute", err)
+	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseRefused || resp.Databases.RestoreAvailable {
+		t.Fatalf("expected clean preflight DatabaseRefused without restore, got %+v", resp.Databases)
+	}
+	if got := env.countRows(t, first); got != "1" {
+		t.Fatalf("first root committed despite second root unsupported shape: rows=%s", got)
+	}
+	stop := PythonDatabaseSettlementStop(resp.Databases, resp.Settlement)
+	if stop == nil || stop.Code != policycode.CommandDatabaseShapeUnsupported {
+		t.Fatalf("got %+v, want %s", stop, policycode.CommandDatabaseShapeUnsupported)
+	}
+	refusal, obs := env.evaluateDelivery(t, code, stop)
+	d := refusalDetails(t, refusal)
+	if !slices.Equal(refusal.Facts.Codes, []policycode.Code{policycode.CommandDatabaseShapeUnsupported}) || d[oar.PolicyRuleDetailKey] != policycode.CommandDatabaseShapeUnsupported.String() {
+		t.Fatalf("unexpected shape rule/code: codes=%v rule=%v", refusal.Facts.Codes, d[oar.PolicyRuleDetailKey])
+	}
+	assertRuleBranchTaken(t, obs, policycode.CommandDatabaseShapeUnsupported.String(), "when", 1, 0)
+	if d["database_commits"] != int64(0) || d["database_published_files"] != int64(0) || d["program_completed_effects"] != int64(0) || d["program_uncertain_effects"] != int64(0) || d["program_effects_final"] != true || d["database_shape_nullable_key"] != true {
+		t.Fatalf("unexpected delivered shape facts: %+v", d)
+	}
+	if _, hasNext := d[api.ToolFeedbackNextCalls]; hasNext {
+		t.Fatalf("shape refusal must not emit next_calls: %+v", d[api.ToolFeedbackNextCalls])
+	}
+}
 
-	t.Run("later_root_commit_failure_after_first_commit", func(t *testing.T) {
-		env := newSettlementStopEnv(t)
-		first, second := env.order[0], env.order[1]
-		code := fmt.Sprintf(`
+func verifyLaterRootConflict(t *testing.T) {
+	env := newSettlementStopEnv(t)
+	first, second := env.order[0], env.order[1]
+	code := fmt.Sprintf(`
 import os, sqlite3
 for name in (%q, %q):
     db = sqlite3.connect(os.environ['db'] + '/' + name)
@@ -638,71 +647,71 @@ for name in (%q, %q):
     db.commit()
     db.close()
 `, first, second)
-		resp, err := env.svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
-			ExecutionID: "prod-later-root-fail",
-			RawArgs:     map[string]any{"code": code},
-			CallID:      "prod-later-root-fail",
-			Actor:       "coordinator",
-			View:        "primary",
-			Surface:     "agent",
-			Store:       env.memStore,
-			RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
-			Settlement:  portablepython.SettlementOptions{Store: env.receipts},
-			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
-				return portablepython.Databases{
-					Namespace: env.frame.Namespace(),
-					Order:     env.order,
-					Roots:     env.roots,
-					Writable:  env.writable,
-					Broker:    env.broker,
-					Budget:    env.budget,
-					Validate: func(ctx context.Context, _ ...string) error {
-						return env.frame.Guard(ctx, env.keys, func() error { return nil })
-					},
-					SettlementStore: env.receipts,
-					AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
-					StepHook: func(ctx context.Context, step string) error {
-						if step == "after_db_save:"+first {
-							r, rErr := shell.Run(ctx, shell.Invocation{
-								Args:        []string{env.roots[second], "INSERT INTO t VALUES(99,'concurrent')"},
-								Broker:      env.broker,
-								Budget:      env.budget,
-								Stdout:      io.Discard,
-								OperationID: "concurrent-second-root",
-								AdmitWrite:  func(context.Context, shell.Write) error { return nil },
-							})
-							if rErr != nil || r.Status != 0 {
-								return fmt.Errorf("concurrent write failed: %+v %w", r, rErr)
-							}
+	resp, err := env.svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
+		ExecutionID: "prod-later-root-fail",
+		RawArgs:     map[string]any{"code": code},
+		CallID:      "prod-later-root-fail",
+		Actor:       "coordinator",
+		View:        "primary",
+		Surface:     "agent",
+		Store:       env.memStore,
+		RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
+		Settlement:  portablepython.SettlementOptions{Store: env.receipts},
+		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
+			return portablepython.Databases{
+				Namespace: env.frame.Namespace(),
+				Order:     env.order,
+				Roots:     env.roots,
+				Writable:  env.writable,
+				Broker:    env.broker,
+				Budget:    env.budget,
+				Validate: func(ctx context.Context, _ ...string) error {
+					return env.frame.Guard(ctx, env.keys, func() error { return nil })
+				},
+				SettlementStore: env.receipts,
+				AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
+				StepHook: func(ctx context.Context, step string) error {
+					if step == "after_db_save:"+first {
+						r, rErr := shell.Run(ctx, shell.Invocation{
+							Args:        []string{env.roots[second], "INSERT INTO t VALUES(99,'concurrent')"},
+							Broker:      env.broker,
+							Budget:      env.budget,
+							Stdout:      io.Discard,
+							OperationID: "concurrent-second-root",
+							AdmitWrite:  func(context.Context, shell.Write) error { return nil },
+						})
+						if rErr != nil || r.Status != 0 {
+							return fmt.Errorf("concurrent write failed: %+v %w", r, rErr)
 						}
-						return nil
-					},
-				}, nil
-			}},
-		})
-		testutil.FailErr(t, "execute", err)
-		if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement || len(resp.Databases.RootOutcomes) != 2 {
-			t.Fatalf("expected DatabasePartialSettlement with 2 roots, got %+v", resp.Databases)
-		}
-		stop := PythonDatabaseSettlementStop(resp.Databases, resp.Settlement)
-		refusal, obs := env.evaluateDelivery(t, code, stop)
-		assertSuppressedDatabaseDelivery(t, stop.Code, refusal, obs)
-		d := refusalDetails(t, refusal)
-		if d["database_partial_settlement"] != true || d["database_commits"] != int64(1) || d["database_published_files"] != int64(0) || d["program_completed_effects"] != int64(1) || d["program_uncertain_effects"] != int64(0) || d["program_effects_final"] != true || d["database_restore_available"] != true {
-			t.Fatalf("confirmed first-root commit facts lost in delivered refusal: %+v", d)
-		}
-		env.assertReplayRejectedAndRestoreWorks(t, first, resp.Databases.RootOutcomes[0])
+					}
+					return nil
+				},
+			}, nil
+		}},
 	})
+	testutil.FailErr(t, "execute", err)
+	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement || len(resp.Databases.RootOutcomes) != 2 {
+		t.Fatalf("expected DatabasePartialSettlement with 2 roots, got %+v", resp.Databases)
+	}
+	stop := PythonDatabaseSettlementStop(resp.Databases, resp.Settlement)
+	refusal, obs := env.evaluateDelivery(t, code, stop)
+	assertSuppressedDatabaseDelivery(t, stop.Code, refusal, obs)
+	d := refusalDetails(t, refusal)
+	if d["database_partial_settlement"] != true || d["database_commits"] != int64(1) || d["database_published_files"] != int64(0) || d["program_completed_effects"] != int64(1) || d["program_uncertain_effects"] != int64(0) || d["program_effects_final"] != true || d["database_restore_available"] != true {
+		t.Fatalf("confirmed first-root commit facts lost in delivered refusal: %+v", d)
+	}
+	env.assertReplayRejectedAndRestoreWorks(t, first, resp.Databases.RootOutcomes[0])
+}
 
-	t.Run("file_conflict_after_database_commit", func(t *testing.T) {
-		env := newSettlementStopEnv(t)
-		first := env.order[0]
-		target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "doc.txt"}
-		_, err := env.memStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
-			Target: target, BaseRevision: pythondocuments.DocumentRevision{RootID: "default", Absent: true}, Bytes: []byte("v1"), Mode: 0o600, Create: true,
-		})
-		testutil.FailErr(t, "seed doc", err)
-		code := fmt.Sprintf(`
+func verifyFileConflictAfterSave(t *testing.T) {
+	env := newSettlementStopEnv(t)
+	first := env.order[0]
+	target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "doc.txt"}
+	_, err := env.memStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
+		Target: target, BaseRevision: pythondocuments.DocumentRevision{RootID: "default", Absent: true}, Bytes: []byte("v1"), Mode: 0o600, Create: true,
+	})
+	testutil.FailErr(t, "seed doc", err)
+	code := fmt.Sprintf(`
 import os, sqlite3
 db = sqlite3.connect(os.environ['db'] + '/%s')
 db.execute("DELETE FROM t WHERE id=1")
@@ -713,109 +722,108 @@ with open("/workspace/doc.txt", "r") as f:
 with open("/workspace/doc.txt", "w") as f:
     f.write("python-v2")
 `, first)
-		resp, err := env.svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
-			ExecutionID: "prod-file-conflict",
-			RawArgs:     map[string]any{"code": code},
-			CallID:      "prod-file-conflict",
-			Actor:       "coordinator",
-			View:        "primary",
-			Surface:     "agent",
-			Store:       env.memStore,
-			RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
-			Settlement:  portablepython.SettlementOptions{Store: env.receipts},
-			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
-				return portablepython.Databases{
-					Namespace: env.frame.Namespace(),
-					Order:     env.order,
-					Roots:     env.roots,
-					Writable:  env.writable,
-					Broker:    env.broker,
-					Budget:    env.budget,
-					Validate: func(ctx context.Context, _ ...string) error {
-						return env.frame.Guard(ctx, env.keys, func() error { return nil })
-					},
-					SettlementStore: env.receipts,
-					AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
-					StepHook: func(ctx context.Context, step string) error {
-						if step == "overlay_publish" {
-							snap, _ := env.memStore.StatDocument(ctx, target)
-							_, pErr := env.memStore.PublishWrite(ctx, pythondocuments.PublishWriteRequest{
-								Target: target, BaseRevision: snap.Revision, Bytes: []byte("external-v2"), Mode: 0o600,
-							})
-							return pErr
-						}
-						return nil
-					},
-				}, nil
-			}},
-		})
-		testutil.FailErr(t, "execute", err)
-		if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement || len(resp.Databases.RootOutcomes) != 1 {
-			t.Fatalf("expected DatabasePartialSettlement with 1 root, got %+v", resp.Databases)
-		}
-		stop := PythonDatabaseSettlementStop(resp.Databases, resp.Settlement)
-		refusal, obs := env.evaluateDelivery(t, code, stop)
-		assertSuppressedDatabaseDelivery(t, stop.Code, refusal, obs)
-		d := refusalDetails(t, refusal)
-		if d["database_partial_settlement"] != true || d["database_commits"] != int64(1) || d["database_kind"] != "file_conflict" || d["database_restore_available"] != true || d["database_overlay_pending"] == true || d["program_completed_effects"] != int64(1) || d["program_effects_final"] != true {
-			t.Fatalf("confirmed commit/file-conflict facts unexpected in delivered refusal: %+v", d)
-		}
-		env.assertReplayRejectedAndRestoreWorks(t, first, resp.Databases.RootOutcomes[0])
+	resp, err := env.svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
+		ExecutionID: "prod-file-conflict",
+		RawArgs:     map[string]any{"code": code},
+		CallID:      "prod-file-conflict",
+		Actor:       "coordinator",
+		View:        "primary",
+		Surface:     "agent",
+		Store:       env.memStore,
+		RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
+		Settlement:  portablepython.SettlementOptions{Store: env.receipts},
+		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
+			return portablepython.Databases{
+				Namespace: env.frame.Namespace(),
+				Order:     env.order,
+				Roots:     env.roots,
+				Writable:  env.writable,
+				Broker:    env.broker,
+				Budget:    env.budget,
+				Validate: func(ctx context.Context, _ ...string) error {
+					return env.frame.Guard(ctx, env.keys, func() error { return nil })
+				},
+				SettlementStore: env.receipts,
+				AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
+				StepHook: func(ctx context.Context, step string) error {
+					if step == "overlay_publish" {
+						snap, _ := env.memStore.StatDocument(ctx, target)
+						_, pErr := env.memStore.PublishWrite(ctx, pythondocuments.PublishWriteRequest{
+							Target: target, BaseRevision: snap.Revision, Bytes: []byte("external-v2"), Mode: 0o600,
+						})
+						return pErr
+					}
+					return nil
+				},
+			}, nil
+		}},
 	})
+	testutil.FailErr(t, "execute", err)
+	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement || len(resp.Databases.RootOutcomes) != 1 {
+		t.Fatalf("expected DatabasePartialSettlement with 1 root, got %+v", resp.Databases)
+	}
+	stop := PythonDatabaseSettlementStop(resp.Databases, resp.Settlement)
+	refusal, obs := env.evaluateDelivery(t, code, stop)
+	assertSuppressedDatabaseDelivery(t, stop.Code, refusal, obs)
+	d := refusalDetails(t, refusal)
+	if d["database_partial_settlement"] != true || d["database_commits"] != int64(1) || d["database_kind"] != "file_conflict" || d["database_restore_available"] != true || d["database_overlay_pending"] == true || d["program_completed_effects"] != int64(1) || d["program_effects_final"] != true {
+		t.Fatalf("confirmed commit/file-conflict facts unexpected in delivered refusal: %+v", d)
+	}
+	env.assertReplayRejectedAndRestoreWorks(t, first, resp.Databases.RootOutcomes[0])
+}
 
-	t.Run("interruption_after_database_commit", func(t *testing.T) {
-		env := newSettlementStopEnv(t)
-		first := env.order[0]
-		code := fmt.Sprintf(`
+func verifyInterruptionAfterSave(t *testing.T) {
+	env := newSettlementStopEnv(t)
+	first := env.order[0]
+	code := fmt.Sprintf(`
 import os, sqlite3
 db = sqlite3.connect(os.environ['db'] + '/%s')
 db.execute("DELETE FROM t WHERE id=1")
 db.commit()
 db.close()
 `, first)
-		resp, err := env.svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
-			ExecutionID: "prod-interrupted",
-			RawArgs:     map[string]any{"code": code},
-			CallID:      "prod-interrupted",
-			Actor:       "coordinator",
-			View:        "primary",
-			Surface:     "agent",
-			Store:       env.memStore,
-			RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
-			Settlement:  portablepython.SettlementOptions{Store: env.receipts},
-			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
-				return portablepython.Databases{
-					Namespace: env.frame.Namespace(),
-					Order:     env.order,
-					Roots:     env.roots,
-					Writable:  env.writable,
-					Broker:    env.broker,
-					Budget:    env.budget,
-					Validate: func(ctx context.Context, _ ...string) error {
-						return env.frame.Guard(ctx, env.keys, func() error { return nil })
-					},
-					SettlementStore: env.receipts,
-					AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
-					StepHook: func(_ context.Context, step string) error {
-						if step == "after_db_commit:"+first {
-							return errors.New("simulated crash after commit")
-						}
-						return nil
-					},
-				}, nil
-			}},
-		})
-		testutil.FailErr(t, "execute", err)
-		if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseInterrupted || len(resp.Databases.RootOutcomes) != 1 {
-			t.Fatalf("expected DatabaseInterrupted with 1 root, got %+v", resp.Databases)
-		}
-		stop := PythonDatabaseSettlementStop(resp.Databases, resp.Settlement)
-		refusal, obs := env.evaluateDelivery(t, code, stop)
-		assertSuppressedDatabaseDelivery(t, stop.Code, refusal, obs)
-		d := refusalDetails(t, refusal)
-		if d["database_uncertain"] != true || d["database_commits"] != int64(1) || d["program_effects_final"] != false || d["program_completed_effects"] != int64(1) || d["program_uncertain_effects"] != int64(1) || d["database_restore_available"] != true {
-			t.Fatalf("confirmed/uncertain facts lost on interruption: %+v", d)
-		}
-		env.assertReplayRejectedAndRestoreWorks(t, first, resp.Databases.RootOutcomes[0])
+	resp, err := env.svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
+		ExecutionID: "prod-interrupted",
+		RawArgs:     map[string]any{"code": code},
+		CallID:      "prod-interrupted",
+		Actor:       "coordinator",
+		View:        "primary",
+		Surface:     "agent",
+		Store:       env.memStore,
+		RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
+		Settlement:  portablepython.SettlementOptions{Store: env.receipts},
+		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
+			return portablepython.Databases{
+				Namespace: env.frame.Namespace(),
+				Order:     env.order,
+				Roots:     env.roots,
+				Writable:  env.writable,
+				Broker:    env.broker,
+				Budget:    env.budget,
+				Validate: func(ctx context.Context, _ ...string) error {
+					return env.frame.Guard(ctx, env.keys, func() error { return nil })
+				},
+				SettlementStore: env.receipts,
+				AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
+				StepHook: func(_ context.Context, step string) error {
+					if step == "after_db_commit:"+first {
+						return errors.New("simulated crash after commit")
+					}
+					return nil
+				},
+			}, nil
+		}},
 	})
+	testutil.FailErr(t, "execute", err)
+	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseInterrupted || len(resp.Databases.RootOutcomes) != 1 {
+		t.Fatalf("expected DatabaseInterrupted with 1 root, got %+v", resp.Databases)
+	}
+	stop := PythonDatabaseSettlementStop(resp.Databases, resp.Settlement)
+	refusal, obs := env.evaluateDelivery(t, code, stop)
+	assertSuppressedDatabaseDelivery(t, stop.Code, refusal, obs)
+	d := refusalDetails(t, refusal)
+	if d["database_uncertain"] != true || d["database_commits"] != int64(1) || d["program_effects_final"] != false || d["program_completed_effects"] != int64(1) || d["program_uncertain_effects"] != int64(1) || d["database_restore_available"] != true {
+		t.Fatalf("confirmed/uncertain facts lost on interruption: %+v", d)
+	}
+	env.assertReplayRejectedAndRestoreWorks(t, first, resp.Databases.RootOutcomes[0])
 }

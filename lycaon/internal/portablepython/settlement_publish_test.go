@@ -394,12 +394,9 @@ func setupMultiRootStaged(t *testing.T, reverseOrder bool) (string, *workspace.F
 	return private, frame, b, budget, order, rootsMap, writableMap, keys, committedPaths
 }
 
-// A refusal known before the first import leaves every root unchanged, in either
-// order. A conflict that appears during the imports keeps the roots already
-// saved.
-func TestMultiRootWholeCallPreflightAndCommitTimeFailure(t *testing.T) {
-	// 1. Knowable approval denial on the second root in BOTH root orders leaves
-	// ALL generations and files unchanged.
+// A denial known before the first save, on the second root in either order,
+// leaves every generation and file unchanged.
+func TestMultiRootPreflightDenialSavesNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		reverse bool
@@ -476,10 +473,12 @@ with open("/workspace/m.txt", "w") as f:
 			}
 		})
 	}
+}
 
-	// 2. Genuine commit-time conflict on second root AFTER whole-call preflight
-	// succeeded preserves first root with restore offered and classifies second separately,
-	// also when a file the program wrote changed in the same moment.
+// A conflict that appears once the first root is saved keeps that root, offers
+// its restore and refuses the second, also when a file the program wrote
+// changed in the same moment.
+func TestMultiRootConflictAfterFirstSave(t *testing.T) {
 	for _, fileChanged := range []bool{false, true} {
 		t.Run(fmt.Sprintf("commit_time_conflict_on_second_root/file_changed=%t", fileChanged), func(t *testing.T) {
 			private, frame, b, budget, order, rootsMap, writableMap, keys, committedPaths := setupMultiRootStaged(t, false)
@@ -547,7 +546,7 @@ with open("/workspace/m.txt", "w") as f:
 								}
 								snap, errno := memStore.StatDocument(ctx, target)
 								if errno != 0 {
-									return fmt.Errorf("stat file: %v", errno)
+									return fmt.Errorf("stat file: %w", errno)
 								}
 								wantFile = "external-v2"
 								_, wErr := memStore.PublishWrite(ctx, pythondocuments.PublishWriteRequest{Target: target, BaseRevision: snap.Revision, Bytes: []byte(wantFile), Mode: 0o600})

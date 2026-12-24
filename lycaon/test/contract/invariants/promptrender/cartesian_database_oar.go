@@ -285,8 +285,11 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 	for _, cell := range cells {
 		for _, tc := range cases {
 			rejection := toolhost.PythonDatabaseSettlementStop(tc.settlement, tc.fileReport)
-			if rejection == nil || rejection.Code != tc.wantCode {
-				return fmt.Errorf("python settlement %s: got %+v, want %s", tc.name, rejection, tc.wantCode)
+			if rejection == nil {
+				return fmt.Errorf("python settlement %s: no rejection, want %s", tc.name, tc.wantCode)
+			}
+			if rejection.Code != tc.wantCode {
+				return fmt.Errorf("python settlement %s: got %s, want %s", tc.name, rejection.Code, tc.wantCode)
 			}
 			obs := h.ObserveRejectedTool(ctx, cell, "python", map[string]any{"code": "db.commit()"}, rejection)
 			label := fmt.Sprintf("python-database-settlement/%s/%s", tc.name, cell.Label)

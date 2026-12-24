@@ -365,7 +365,7 @@ func TestRenamedRootsReturnReviewSpace(t *testing.T) {
 	for statement < 1000 {
 		if err := reviews.Enqueue(ctx, request()); err != nil {
 			if !errors.Is(err, shell.ErrQuota) {
-				t.Fatal(err)
+				testutil.FailErr(t, "enqueue", err)
 			}
 			break
 		}
