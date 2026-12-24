@@ -215,7 +215,7 @@ var readerFactFamilies = []readerfactspec.Family{
 	{Pattern: "receipt_kind.{tool}", Prefix: "receipt_kind", Nested: true, Over: "receipt_tools", Type: "string", States: "Evidence kind minted by tool when called on this reader."},
 	{Pattern: "agent_has_skill_{skill}", Prefix: "agent_has_skill_", Nested: false, Over: "skills", Type: "bool", States: "Active skill roster includes the named stock skill."},
 	{Pattern: "can_run.{program}", Prefix: "can_run", Nested: true, Over: "command_programs", Type: "bool", States: "Reader can run the named program under command on this turn."},
-	{Pattern: "can_read.{table}", Prefix: "can_read", Nested: true, Over: "database_tables", Type: "bool", States: "Reader can query the named table of a listed database with sqlite3 on this turn."},
+	{Pattern: "can_read.{table}", Prefix: "can_read", Nested: true, Over: "database_tables", Type: "bool", States: "Reader can query the named table with sqlite3 on this turn, in the session records or in at least one attached folder."},
 }
 
 var reservedReaderFactPrefixes = []string{

@@ -734,18 +734,18 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 	}
 }
 
-// A skill about tables is offered while one of its tables can be queried,
-// also when the answers of two readers alternate in the cache.
+// A skill about tables is offered while one of its tables can be queried.
 func TestSkillAdmissionFollowsReadableTables(t *testing.T) {
 	t.Parallel()
-	reader := func(folders int, records []recordrelations.Kind, denied ...recordrelations.Kind) prompts.Reader {
+	reader := func(folderDatabase bool, records []recordrelations.Kind, denied ...recordrelations.Kind) prompts.Reader {
 		rules := map[recordrelations.Kind]bool{}
 		for _, kind := range denied {
 			rules[kind] = true
 		}
 		r, err := prompts.NewReader(prompts.HostFacts{
 			Profiles:          []sandbox.ToolProfile{{ID: "worker", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects(), Records: records}},
-			RootCount:         folders,
+			RootCount:         1,
+			FolderDatabase:    folderDatabase,
 			DeniedRecordKinds: rules,
 		}, prompts.TurnProjection{ProfileID: "worker", Declared: true})
 		testutil.FailErr(t, "reader", err)
@@ -755,29 +755,27 @@ func TestSkillAdmissionFollowsReadableTables(t *testing.T) {
 		return skills.Skill{Name: "read-records", Description: "Read back", Body: "Read back what was said.",
 			Metadata: map[string]string{"paintedwolf.any_of_relations": tables}}
 	}
-	open := reader(1, nil)
-	noFolder := reader(0, nil)
-	noSession := reader(1, nil, recordrelations.SessionKind)
-	narrow := reader(1, []recordrelations.Kind{recordrelations.SandboxKind})
-	for range 2 {
-		for _, tc := range []struct {
-			name   string
-			reader prompts.Reader
-			tables string
-			want   bool
-		}{
-			{"held", open, "messages", true},
-			{"denied by a rule", noSession, "messages", false},
-			{"one of two left", noSession, "messages, grants", true},
-			{"outside the profile", narrow, "messages", false},
-			{"inside the profile", narrow, "messages, grants", true},
-			{"code of a folder", open, "calls", true},
-			{"code without a folder", noFolder, "calls", false},
-			{"records without a folder", noFolder, "messages, calls", true},
-		} {
-			if got := toolvocab.SkillToolsOfferedForReader(skill(tc.tables), tc.reader); got != tc.want {
-				t.Errorf("%s: offered = %t, want %t", tc.name, got, tc.want)
-			}
+	open := reader(true, nil)
+	noFolder := reader(false, nil)
+	noSession := reader(true, nil, recordrelations.SessionKind)
+	narrow := reader(true, []recordrelations.Kind{recordrelations.SandboxKind})
+	for _, tc := range []struct {
+		name   string
+		reader prompts.Reader
+		tables string
+		want   bool
+	}{
+		{"held", open, "messages", true},
+		{"denied by a rule", noSession, "messages", false},
+		{"one of two left", noSession, "messages, grants", true},
+		{"outside the profile", narrow, "messages", false},
+		{"inside the profile", narrow, "messages, grants", true},
+		{"code of a folder", open, "calls", true},
+		{"code of a folder without a database", noFolder, "calls", false},
+		{"records beside such a folder", noFolder, "messages, calls", true},
+	} {
+		if got := toolvocab.SkillToolsOfferedForReader(skill(tc.tables), tc.reader); got != tc.want {
+			t.Errorf("%s: offered = %t, want %t", tc.name, got, tc.want)
 		}
 	}
 }

@@ -647,7 +647,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: delivery_only
-    subject: sandbox
+    subject: local services
     reader: none
   sandbox_roots:
     database: records
@@ -657,7 +657,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: host_snapshot
-    subject: sandbox
+    subject: permissions
     reader: none
   grants:
     database: records
@@ -667,7 +667,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: delivery_only
-    subject: sandbox
+    subject: permissions
     reader: none
   processes:
     database: records
@@ -677,7 +677,7 @@ relations:
     untrusted: [name]
     persistable: false
     completeness: host_snapshot
-    subject: sandbox
+    subject: processes
     reader: none
   listening_ports:
     database: records
@@ -687,7 +687,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: host_snapshot
-    subject: sandbox
+    subject: processes
     reader: none
   system_info:
     database: records
@@ -697,7 +697,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: host_snapshot
-    subject: sandbox
+    subject: processes
     reader: none
   command_results:
     database: records
@@ -719,7 +719,7 @@ relations:
     untrusted: [target]
     persistable: false
     completeness: delivery_only
-    subject: sandbox
+    subject: local services
     reader: none
   coverage:
     database: records
@@ -808,7 +808,7 @@ relations:
     untrusted: [purpose, chat_title]
     persistable: false
     completeness: delivery_only
-    subject: secrets
+    subject: secret names
     fields:
       - { field: native.secretListResult.items, column: reference }
       - { field: native.secretListResult.count, drop: derived }

@@ -325,7 +325,7 @@ families:
   - pattern: can_read.{table}
     over: database_tables
     type: bool
-    states: Reader can query the named table of a listed database with sqlite3 on this turn.
+    states: Reader can query the named table with sqlite3 on this turn, in the session records or in at least one attached folder.
 
 reserved_prefixes:
   - profile_

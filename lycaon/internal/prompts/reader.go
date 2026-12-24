@@ -49,8 +49,14 @@ type HostFacts struct {
 	SpawnAllowlist []string
 	// DeniedRecordKinds holds record kinds denied by policy rules for this session.
 	DeniedRecordKinds map[recordrelations.Kind]bool
+	// RecordRulesUnreadable reports that the rules could not be loaded, so
+	// that DeniedRecordKinds withholds every kind without a rule saying so.
+	RecordRulesUnreadable bool
 	// RecordsDatabase is the quoted command word for the session records.
 	RecordsDatabase string
+	// FolderDatabase reports that a folder's database can be listed. A folder
+	// that is missing or needs approval has none.
+	FolderDatabase bool
 }
 
 // TurnProjection is the tool projection one model request carries.
@@ -102,6 +108,8 @@ type readerView struct {
 	// ReadableTables are the tables the reader can query with sqlite3.
 	ReadableTables  []string
 	RecordsDatabase string
+	// RecordRulesUnreadable reports records withheld for want of their rules.
+	RecordRulesUnreadable bool
 	// PythonRuntime reports a Python runtime that can open the databases.
 	PythonRuntime bool
 	Held          map[string]bool
@@ -109,8 +117,27 @@ type readerView struct {
 	Mints         map[string]bool
 	Facts         map[string]any
 	FactTools     map[string][]string
-	Schemas       map[string]map[string]any
+	Schemas       readerSchemas
 }
+
+// readerSchemas are a request's argument schemas by tool. Copies of a reader
+// share them, so the fingerprint takes their digest instead of encoding them
+// again for each copy.
+type readerSchemas struct {
+	byTool map[string]map[string]any
+	digest string
+}
+
+func newReaderSchemas(byTool map[string]map[string]any) (readerSchemas, error) {
+	payload, err := json.Marshal(byTool)
+	if err != nil {
+		return readerSchemas{}, fmt.Errorf("digest argument schemas: %w", err)
+	}
+	sum := sha256.Sum256(payload)
+	return readerSchemas{byTool: byTool, digest: base64.RawURLEncoding.EncodeToString(sum[:])}, nil
+}
+
+func (s readerSchemas) MarshalJSON() ([]byte, error) { return json.Marshal(s.digest) }
 
 func (v readerView) fingerprint() (string, error) {
 	payload, err := json.Marshal(v)
@@ -195,7 +222,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		reach := sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil,
 			recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker})
 		readable, err = readableTables(reach, map[recordrelations.Database]bool{
-			recordrelations.RootDatabase:    host.RootCount > 0,
+			recordrelations.RootDatabase:    host.FolderDatabase,
 			recordrelations.RecordsDatabase: host.RecordsDatabase != "",
 		})
 		if err != nil {
@@ -214,6 +241,10 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 
 	retained := resolved
 	retained.ProjectedSchemas = nil
+	schemas, err := newReaderSchemas(effectiveSchemas)
+	if err != nil {
+		return Reader{}, err
+	}
 	view := readerView{
 		Catalog:         catalogRevisionKey(host.Catalog),
 		ProfileID:       profileID,
@@ -225,13 +256,15 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		Effects:         effects,
 		ReadableTables:  readable,
 		RecordsDatabase: host.RecordsDatabase,
-		PythonRuntime:   host.PythonServices.Runtime,
-		Held:            held,
-		Reachable:       reachable,
-		Mints:           evidenceMints(held),
-		Facts:           facts,
-		FactTools:       factTools,
-		Schemas:         effectiveSchemas,
+
+		RecordRulesUnreadable: host.RecordRulesUnreadable,
+		PythonRuntime:         host.PythonServices.Runtime,
+		Held:                  held,
+		Reachable:             reachable,
+		Mints:                 evidenceMints(held),
+		Facts:                 facts,
+		FactTools:             factTools,
+		Schemas:               schemas,
 	}
 	fingerprint, err := view.fingerprint()
 	if err != nil {
@@ -264,7 +297,7 @@ func (r Reader) Restricted(names []string) (Reader, error) {
 	turn.Declared = false
 	turn.ProjectedSchemas = make(map[string]map[string]any, len(kept))
 	for _, name := range kept {
-		if schema, ok := r.view.Schemas[name]; ok {
+		if schema, ok := r.view.Schemas.byTool[name]; ok {
 			turn.ProjectedSchemas[name] = schema
 		}
 	}
@@ -290,7 +323,7 @@ func (r Reader) WithoutOfferedTool(name string) (Reader, error) {
 	turn.Declared = false
 	turn.ProjectedSchemas = make(map[string]map[string]any, len(kept))
 	for _, offered := range kept {
-		if schema, ok := r.view.Schemas[offered]; ok {
+		if schema, ok := r.view.Schemas.byTool[offered]; ok {
 			turn.ProjectedSchemas[offered] = schema
 		}
 	}
@@ -546,7 +579,7 @@ func (r Reader) Fingerprint() string { return r.fingerprint }
 
 // ProjectedSchema returns the argument schema the request carries for an
 // offered tool.
-func (r Reader) ProjectedSchema(name string) map[string]any { return r.view.Schemas[name] }
+func (r Reader) ProjectedSchema(name string) map[string]any { return r.view.Schemas.byTool[name] }
 
 // CompileSurfacePlan resolves a coordinator surface's floor as immediate and
 // loadable tools as deferred at rootCount.
