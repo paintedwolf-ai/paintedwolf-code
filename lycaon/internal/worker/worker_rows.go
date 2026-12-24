@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -148,8 +149,8 @@ func rowRefusal(r recordrelations.WriteRequest, err error) error {
 	if errors.Is(err, lifecycle.ErrStopping) {
 		return &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: recordcommits.ReasonStopped}
 	}
-	if reject := toolrejection.AsToolReject(err); reject != nil {
-		return &recordrelations.RequestRefusedError{Relation: r.Relation, Position: r.Position, Code: reject.Code, Data: reject.Data}
+	if code, data := policyRefusal(err); !code.IsZero() {
+		return &recordrelations.RequestRefusedError{Relation: r.Relation, Position: r.Position, Code: code, Data: data}
 	}
 	var reason string
 	switch {
@@ -162,6 +163,21 @@ func rowRefusal(r recordrelations.WriteRequest, err error) error {
 	}
 	id, _ := r.Before["worker_id"].(string)
 	return &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: reason, RowID: id}
+}
+
+// policyRefusal returns the code and facts with which a tool or the policy
+// before it refuses, or no code when err decides nothing.
+func policyRefusal(err error) (policycode.Code, map[string]any) {
+	if refusal, ok := guidance.RefusalFromError(err); ok {
+		if len(refusal.Facts.Feedback) == 0 {
+			return refusal.Code(), nil
+		}
+		return refusal.Code(), refusal.Facts.Feedback[0].Details
+	}
+	if reject := toolrejection.AsToolReject(err); reject != nil {
+		return reject.Code, reject.Data
+	}
+	return policycode.Code{}, nil
 }
 
 // Act names the task or worker_cancel call that a request stands for. Changing
