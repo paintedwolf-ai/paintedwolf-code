@@ -71,21 +71,6 @@ func (w *laneWorker) startRound(jobID string) *api.WorkerTask {
 	return branch
 }
 
-func (w *laneWorker) stop(jobID string) *api.WorkerTask {
-	w.t.Helper()
-	testutil.FailErr(w.t, "stop "+jobID, w.engine.Queue.Cancel(w.t.Context(), jobID, nil))
-	testutil.FailErr(w.t, "deliver "+jobID, w.engine.Queue.MarkOutcomeDelivered(w.t.Context(), jobID))
-	got, _ := w.engine.Queue.Get(jobID)
-	return got
-}
-
-func (w *laneWorker) content(task *api.WorkerTask) string {
-	w.t.Helper()
-	raw, err := w.liveView(task.WorkspaceRoot).Core.ReadFile(primaryPath)
-	testutil.FailErr(w.t, "read the round's workspace", err)
-	return string(raw)
-}
-
 // loseRecords makes every read of the worker records fail and returns the way back.
 func (w *laneWorker) loseRecords() (restore func()) {
 	w.t.Helper()
@@ -100,24 +85,27 @@ func (w *laneWorker) loseRecords() (restore func()) {
 	return func() { use(w.records) }
 }
 
-// Records that cannot be read do not say that a workspace belongs to no worker, so a round that ends
-// then leaves it in place.
+// Records that cannot be read do not say that a workspace belongs to no worker, so a stop then
+// leaves it in place and is not recorded.
 func TestAnUnreadableRecordDoesNotDeleteAWorkersWorkspace(t *testing.T) {
 	w := newLaneWorker(t)
-	first := w.startRound("job-1")
-	mutate(t, w.liveView(first.WorkspaceRoot), "first\n")
-	w.stop("job-1")
-	w.startRound("job-2")
+	round := w.startRound("job-1")
+	mutate(t, w.liveView(round.WorkspaceRoot), "first\n")
 
 	restore := w.loseRecords()
-	if err := w.engine.Queue.Cancel(t.Context(), "job-2", nil); err == nil {
+	stopErr := w.engine.Queue.Cancel(t.Context(), round.ID, nil)
+	restore()
+	_, err := os.Lstat(round.WorkspaceRoot)
+	testutil.FailErr(t, "find the workspace after a stop with unreadable records", err)
+	if stopErr == nil {
 		t.Fatal("the stop was recorded without knowing whose workspace it releases")
 	}
-	restore()
 
-	w.stop("job-2")
-	if got := w.content(w.startRound("job-3")); got != "first\n" {
-		t.Fatalf("third round starts with %q", got)
+	testutil.FailErr(t, "stop again", w.engine.Queue.Cancel(t.Context(), round.ID, nil))
+	_, err = os.Lstat(round.WorkspaceRoot)
+	testutil.FailErr(t, "find the workspace after the stop", err)
+	if got, _ := w.engine.Queue.Get(round.ID); got.Status != api.WorkerStatusCanceled {
+		t.Fatalf("the stopped round is %s", got.Status)
 	}
 }
 
@@ -192,8 +180,9 @@ func TestARoundsChangesSurviveAFailedReadOfItsJob(t *testing.T) {
 					claimed := *task
 					claimed.WorkspaceRoot = ""
 
-					database.Arm("FROM worker_jobs", nth)
-					if err := c.end(t, f.engine.Queue, &claimed); err != nil {
+					var err error
+					database.During("FROM worker_jobs", nth, func() { err = c.end(t, f.engine.Queue, &claimed) })
+					if err != nil {
 						testutil.FailErr(t, "end the round again", c.end(t, f.engine.Queue, &claimed))
 					}
 					c.kept(t, f, task)

@@ -27,6 +27,20 @@ func (f *FailOnce) Arm(text string, nth int) {
 	f.text, f.nth, f.fired = text, nth, false
 }
 
+// During runs operation with its nth statement that contains text failing. A
+// statement after operation succeeds, even when operation made fewer than nth.
+func (f *FailOnce) During(text string, nth int, operation func()) {
+	f.Arm(text, nth)
+	defer f.disarm()
+	operation()
+}
+
+func (f *FailOnce) disarm() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nth = 0
+}
+
 // Fired reports whether the armed statement has failed.
 func (f *FailOnce) Fired() bool {
 	f.mu.Lock()
