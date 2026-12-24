@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -26,9 +27,9 @@ type TaskToolDeps struct {
 	Queue            WorkerQueue
 	Agents           orchestration.AgentRegistry
 	Workers          WorkersConfig
-	ComposePrompt    func(ctx context.Context, tctx tools.ToolContext, agentType string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error)
+	ComposePrompt    ComposePrompt
 	WebSearchEnabled func() bool
-	BindWorkflowTask func(context.Context, tools.ToolContext, string, *api.WorkerTask) error
+	Workflow         WorkflowTasks
 	// WorkflowWork resolves dispatch constraints for an active workflow work id.
 	WorkflowWork func(context.Context, string, string) (spawn.WorkflowWork, bool, error)
 	TaskReceipt  func(context.Context, string, string) (*api.WorkerTask, error)
@@ -40,6 +41,17 @@ type TaskToolDeps struct {
 	Plan *workerplan.Service
 	// HeadSHA records the workspace's Git base revision when an ad-hoc worker starts.
 	HeadSHA workerplan.HeadSHAReader
+}
+
+// ComposePrompt renders a task's assignment. review is what a workflow review
+// task reviews.
+type ComposePrompt func(ctx context.Context, tctx tools.ToolContext, agentType string, brief api.WorkerTaskCharter, task *api.WorkerTask, review *reviewcoverage.Binding) (string, error)
+
+// WorkflowTasks binds tasks to the session's workflow. Binding records nothing;
+// a review is recorded in the transaction that adds its job.
+type WorkflowTasks interface {
+	BindWorkflowTask(ctx context.Context, tctx tools.ToolContext, workID string, task *api.WorkerTask) (*reviewcoverage.Reservation, error)
+	RecordReviewTx(ctx context.Context, tx *sql.Tx, reservation reviewcoverage.Reservation) error
 }
 
 // ReviewBinder names a review's subject and accounts for it in the transaction

@@ -2,11 +2,13 @@ package workflow
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
 	toolguard "github.com/lycaon/lycaon/internal/workflow/toolguard"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -65,11 +67,12 @@ func (m *Fanout) WorkflowWork(ctx context.Context, sessionID, workID string) (sp
 	return spawn.WorkflowWork{}, false, nil
 }
 
-// BindWorkflowTask stamps provenance before the native task enters the queue.
-func (m *Fanout) BindWorkflowTask(ctx context.Context, tctx tools.ToolContext, workID string, task *api.WorkerTask) error {
+// BindWorkflowTask stamps provenance on a task and works out what a review task
+// reviews. It records nothing.
+func (m *Fanout) BindWorkflowTask(ctx context.Context, tctx tools.ToolContext, workID string, task *api.WorkerTask) (*reviewcoverage.Reservation, error) {
 	run, err := m.Runs.ActiveBySession(ctx, tctx.Identity.SessionID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if tctx.Source.AskMode && runstate.IsAmbientRun(run) {
 		run = nil
@@ -80,18 +83,24 @@ func (m *Fanout) BindWorkflowTask(ctx context.Context, tctx tools.ToolContext, w
 				known, kErr := m.PlannedWorkKnown(ctx, tctx.Identity.SessionID, strings.TrimSpace(workID))
 				if kErr != nil || known {
 					task.WorkflowWorkID = strings.TrimSpace(workID)
-					return kErr
+					return nil, kErr
 				}
 			}
-			return toolguard.RejectFanoutTask("no_active_workflow", task)
+			return nil, toolguard.RejectFanoutTask("no_active_workflow", task)
 		}
-		return nil
+		return nil, nil
 	}
 	task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = run.ID, run.CurrentPhase, strings.TrimSpace(workID)
 	if err := m.AssertWorkerTask(ctx, task); err != nil {
-		return err
+		return nil, err
 	}
 	return m.Assignments.Bind(ctx, run, task)
+}
+
+// RecordReviewTx records a task's review binding in the transaction that adds
+// its job.
+func (m *Fanout) RecordReviewTx(ctx context.Context, tx *sql.Tx, reservation reviewcoverage.Reservation) error {
+	return m.Assignments.Records.RecordReviewBindingTx(ctx, tx, reservation)
 }
 
 // AssertWorkerTask is called again under queue admission to serialize attempts.

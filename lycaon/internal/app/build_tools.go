@@ -257,7 +257,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		return fmt.Errorf("answer_decision tool: %w", err)
 	}
 	if err := worker.RegisterWorkerTools(b.execution.Host.Registry, worker.WorkerToolDeps{
-		Ops: workerOps, Queue: b.workerRuntime.Queue, Tasks: b.workerRuntime.Tasks, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask, ComposePrompt: b.composeWorkerAssignment,
+		Ops: workerOps, Queue: b.workerRuntime.Queue, Tasks: b.workerRuntime.Tasks, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, Workflow: b.workflows.Manager.Fanout, ComposePrompt: b.composeWorkerAssignment,
 	}); err != nil {
 		return fmt.Errorf("worker tools: %w", err)
 	}
@@ -334,16 +334,16 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 // and the worker assignment prompt.
 func taskToolDeps(b *serveBuilder) worker.TaskToolDeps {
 	return worker.TaskToolDeps{
-		Queue:            b.workerRuntime.Queue,
-		Agents:           b.agents.Registry,
-		Workers:          b.worker.cfg,
-		BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask,
-		WorkflowWork:     b.workflows.Manager.Fanout.WorkflowWork,
-		TaskReceipt:      b.workerRuntime.Tasks.TaskReceipt,
-		WorkerRecords:    b.boards.WorkerRecords,
-		Plan:             b.workerRuntime.Plan,
-		HeadSHA:          b.git.mgr,
-		ComposePrompt:    b.composeWorkerAssignment,
+		Queue:         b.workerRuntime.Queue,
+		Agents:        b.agents.Registry,
+		Workers:       b.worker.cfg,
+		Workflow:      b.workflows.Manager.Fanout,
+		WorkflowWork:  b.workflows.Manager.Fanout.WorkflowWork,
+		TaskReceipt:   b.workerRuntime.Tasks.TaskReceipt,
+		WorkerRecords: b.boards.WorkerRecords,
+		Plan:          b.workerRuntime.Plan,
+		HeadSHA:       b.git.mgr,
+		ComposePrompt: b.composeWorkerAssignment,
 		WebSearchEnabled: func() bool {
 			if b.boards == nil || b.boards.WebRuntime.Config == nil {
 				return true

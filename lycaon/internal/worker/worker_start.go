@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -54,6 +55,8 @@ type PreparedStart struct {
 	Replaces string
 	// Subject is the sealed result a reviewer reads.
 	Subject *workerrecords.ReviewSubject
+	// Review is what a workflow review task reviews.
+	Review *reviewcoverage.Reservation
 
 	actor workerrecords.Actor
 	opID  string
@@ -164,7 +167,7 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 		actor:         coordinatorActor(tctx),
 		opID:          "task:" + strings.TrimSpace(tctx.Identity.SessionID) + ":" + call,
 	}
-	if err := s.completeTask(ctx, req, brief, home, &p.Task); err != nil {
+	if err := s.completeTask(ctx, req, brief, home, &p); err != nil {
 		return PreparedStart{}, err
 	}
 	return p, s.completeWorker(ctx, name, brief, &p)
@@ -209,14 +212,19 @@ func (s *WorkerStarts) checkWorkspace(agentType string, home project.ProjectScop
 
 // completeTask binds the job to its workflow, composes its prompt and applies
 // the queue's rules.
-func (s *WorkerStarts) completeTask(ctx context.Context, req StartRequest, brief api.WorkerTaskCharter, home project.ProjectScope, task *api.WorkerTask) error {
-	if s.deps.BindWorkflowTask != nil {
+func (s *WorkerStarts) completeTask(ctx context.Context, req StartRequest, brief api.WorkerTaskCharter, home project.ProjectScope, p *PreparedStart) (err error) {
+	task := &p.Task
+	var review *reviewcoverage.Binding
+	if s.deps.Workflow != nil {
 		workID := strings.TrimSpace(stringArg(req.args["workflow_work_id"]))
-		if err := s.deps.BindWorkflowTask(ctx, req.tctx, workID, task); err != nil {
+		if p.Review, err = s.deps.Workflow.BindWorkflowTask(ctx, req.tctx, workID, task); err != nil {
 			return err
 		}
+		if p.Review != nil {
+			review = &p.Review.Binding
+		}
 	}
-	composed, err := s.deps.ComposePrompt(ctx, req.tctx, task.AgentType, brief, task)
+	composed, err := s.deps.ComposePrompt(ctx, req.tctx, task.AgentType, brief, task, review)
 	if err != nil {
 		return err
 	}
@@ -285,6 +293,11 @@ func (s *WorkerStarts) StartTx(ctx context.Context, tx *sql.Tx, p PreparedStart)
 	w, err := startingWorker(ctx, records, p)
 	if err != nil {
 		return "", err
+	}
+	if p.Review != nil {
+		if err := s.deps.Workflow.RecordReviewTx(ctx, tx, *p.Review); err != nil {
+			return "", err
+		}
 	}
 	if err := s.deps.Queue.InsertTaskTx(ctx, tx, p.Task); err != nil {
 		var active *ReviewAssignmentActiveError

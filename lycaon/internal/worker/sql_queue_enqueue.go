@@ -30,7 +30,18 @@ func (q *SQLQueue) EnqueueWithProjectID(ctx context.Context, projectID string, t
 	return jobID, err
 }
 
-func (q *SQLQueue) enqueueAdmitted(ctx context.Context, projectID string, task api.WorkerTask) (string, error) {
+// EnqueueWith adds a job and runs record before it in one transaction. A call
+// whose job exists records nothing.
+func (q *SQLQueue) EnqueueWith(ctx context.Context, task api.WorkerTask, record func(tx *sql.Tx) error) (string, error) {
+	var jobID string
+	err := q.WithTaskAdmission(ctx, task, func() (err error) {
+		jobID, err = q.enqueueAdmitted(ctx, "", task, record)
+		return err
+	})
+	return jobID, err
+}
+
+func (q *SQLQueue) enqueueAdmitted(ctx context.Context, projectID string, task api.WorkerTask, record ...func(tx *sql.Tx) error) (string, error) {
 	if current, ok := q.idempotentTask(ctx, task); ok {
 		err := compareTaskReceipt(current, task)
 		if err == nil && current.Status == api.WorkerStatusPending {
@@ -41,7 +52,7 @@ func (q *SQLQueue) enqueueAdmitted(ctx context.Context, projectID string, task a
 	if err := q.PrepareEnqueue(ctx, projectID, &task); err != nil {
 		return "", err
 	}
-	if err := q.store.InsertTask(ctx, task); err != nil {
+	if err := q.store.InsertTask(ctx, task, record...); err != nil {
 		if current, ok := q.idempotentTask(ctx, task); ok {
 			receiptErr := compareTaskReceipt(current, task)
 			if receiptErr == nil && current.Status == api.WorkerStatusPending {

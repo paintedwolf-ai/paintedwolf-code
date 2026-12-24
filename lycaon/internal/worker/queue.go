@@ -41,6 +41,8 @@ type ClaimRequest struct {
 type WorkerQueue interface {
 	TaskAdmission
 	Enqueue(ctx context.Context, task api.WorkerTask) (string, error)
+	// EnqueueWith adds a job and runs record before it in one transaction.
+	EnqueueWith(ctx context.Context, task api.WorkerTask, record func(tx *sql.Tx) error) (string, error)
 	PrepareEnqueue(ctx context.Context, projectID string, task *api.WorkerTask) error
 	PublishEnqueued(ctx context.Context, jobID string)
 	// CommitStart runs write in one transaction behind the session's admission

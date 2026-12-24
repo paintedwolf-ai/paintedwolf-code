@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -24,6 +25,17 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// bindWorkflow binds tasks that review nothing.
+type bindWorkflow func(context.Context, tools.ToolContext, string, *api.WorkerTask) error
+
+func (b bindWorkflow) BindWorkflowTask(ctx context.Context, tctx tools.ToolContext, workID string, task *api.WorkerTask) (*reviewcoverage.Reservation, error) {
+	return nil, b(ctx, tctx, workID, task)
+}
+
+func (bindWorkflow) RecordReviewTx(context.Context, *sql.Tx, reviewcoverage.Reservation) error {
+	return errors.New("a task that reviews nothing recorded a review")
+}
 
 type receiptWorkflowChecker struct{}
 
@@ -38,15 +50,15 @@ func TestTaskToolReplaysReceiptAfterWorkflowMovedOn(t *testing.T) {
 	testdbseed.InsertWorkflowRun(t, sqlDB, "run", "parent-1", testdbseed.DefaultProjectID)
 	bound := 0
 	deps := worker.TaskToolDeps{
-		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, id string, task *api.WorkerTask) error {
+		Workflow: bindWorkflow(func(_ context.Context, _ tools.ToolContext, id string, task *api.WorkerTask) error {
 			bound++
 			if bound > 1 {
 				return errors.New("workflow has moved on")
 			}
 			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run", "execute", id
 			return nil
-		},
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, _ api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+		}),
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, _ api.WorkerTaskCharter, task *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 			if bound != 1 || task.WorkflowRunID != "run" || task.WorkflowWorkID != "leg-1" {
 				t.Fatal("prompt composed before workflow binding")
 			}
@@ -205,17 +217,17 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 		Queue: q,
 		Tasks: services.Tasks,
 		Plan:  planSvc,
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 			if task != nil && task.Prompt != "" {
 				return task.Prompt, nil
 			}
 			return brief.Goal, nil
 		},
-		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
+		Workflow: bindWorkflow(func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			boundInstruct = workID == "leg-1"
 			task.WorkflowRunID = "run-plan"
 			return nil
-		},
+		}),
 	}))
 	aff, err := ops.Reader.SessionAffordances(t.Context(), actor, workerops.AffordanceScope{})
 	testutil.FailErr(t, "observe planned worker roster", err)
@@ -226,7 +238,7 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	}, tctx)
 	testutil.FailErr(t, "instruct planned worker", err)
 	if !boundInstruct {
-		t.Fatal("expected BindWorkflowTask on planned worker instruction")
+		t.Fatal("expected a workflow binding on planned worker instruction")
 	}
 }
 

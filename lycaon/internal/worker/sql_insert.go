@@ -20,13 +20,22 @@ func (e *ReviewAssignmentActiveError) Error() string {
 	return "review assignment already has active job " + e.JobID
 }
 
-// InsertTask inserts a worker job row.
-func (s *SQLStore) InsertTask(ctx context.Context, task api.WorkerTask) error {
+// InsertTask adds a worker job, and runs record before it in the same
+// transaction.
+func (s *SQLStore) InsertTask(ctx context.Context, task api.WorkerTask, record ...func(tx *sql.Tx) error) error {
 	if task.ID == "" {
 		task.ID = uuid.NewString()
 	}
-	return s.mutateInTx(ctx, task.ID, func(q *db.Queries) error {
-		return insertTask(ctx, q, task, false)
+	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
+		for _, write := range record {
+			if err := write(tx); err != nil {
+				return err
+			}
+		}
+		if err := insertTask(ctx, q, task, false); err != nil {
+			return err
+		}
+		return s.emitJobTx(ctx, tx, task.ID)
 	})
 }
 
