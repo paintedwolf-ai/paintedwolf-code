@@ -69,25 +69,42 @@ type TurnProjection struct {
 }
 
 // Reader is an immutable projection of a prompt reader's tool reach and facts.
+// Rendering reads only its view; host and turn serve to derive other readers.
 type Reader struct {
 	host        HostFacts
 	turn        TurnProjection
 	bindings    *ReaderBindingSet
 	role        string
-	profileID   string
-	surfaceID   string
-	offered     []string
-	requestable []string
-	effects     toolcontract.CommandEffects
-	recordReach recordrelations.Reach
-	held        map[string]bool
-	reachable   map[string]bool
-	mints       map[string]bool
-	selection   promptunit.Selection
-	facts       map[string]any
-	factTools   map[string][]string
-	schemas     map[string]map[string]any
+	view        readerView
 	fingerprint string
+}
+
+// readerView is everything a render can learn from a reader. Its fields are
+// exported so that the fingerprint covers each of them.
+type readerView struct {
+	ProfileID       string
+	SurfaceID       string
+	Host            promptunit.Host
+	Mode            string
+	Offered         []string
+	Requestable     []string
+	Effects         toolcontract.CommandEffects
+	ReadableRecords []recordrelations.Name
+	Held            map[string]bool
+	Reachable       map[string]bool
+	Mints           map[string]bool
+	Facts           map[string]any
+	FactTools       map[string][]string
+	Schemas         map[string]map[string]any
+}
+
+func (v readerView) fingerprint() (string, error) {
+	payload, err := json.Marshal(v)
+	if err != nil {
+		return "", fmt.Errorf("fingerprint reader %q: %w", v.ProfileID, err)
+	}
+	sum := sha256.Sum256(payload)
+	return base64.RawURLEncoding.EncodeToString(sum[:]), nil
 }
 
 // NewReader derives a Reader from a session's host facts and one request's
@@ -168,29 +185,33 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 
 	retained := resolved
 	retained.ProjectedSchemas = nil
+	view := readerView{
+		ProfileID:       profileID,
+		SurfaceID:       surfaceID,
+		Host:            hostKind,
+		Mode:            mode,
+		Offered:         offered,
+		Requestable:     requestable,
+		Effects:         effects,
+		ReadableRecords: recordReach.Readable(),
+		Held:            held,
+		Reachable:       reachable,
+		Mints:           evidenceMints(held),
+		Facts:           facts,
+		FactTools:       factTools,
+		Schemas:         effectiveSchemas,
+	}
+	fingerprint, err := view.fingerprint()
+	if err != nil {
+		return Reader{}, err
+	}
 	return Reader{
 		host:        host,
 		turn:        retained,
 		bindings:    readerBindings,
 		role:        role,
-		profileID:   profileID,
-		surfaceID:   surfaceID,
-		offered:     offered,
-		requestable: requestable,
-		effects:     effects,
-		recordReach: recordReach,
-		held:        held,
-		reachable:   reachable,
-		mints:       evidenceMints(held),
-		selection: promptunit.Selection{
-			Host: hostKind,
-			Mode: mode,
-			Held: held,
-		},
-		facts:       facts,
-		factTools:   factTools,
-		schemas:     effectiveSchemas,
-		fingerprint: computeReaderFingerprint(hostKind, profile, mode, offered, requestable, commandOnFloor, effects, effectiveSchemas, recordReach.Readable(), host, resolved),
+		view:        view,
+		fingerprint: fingerprint,
 	}, nil
 }
 
@@ -212,7 +233,7 @@ func (r Reader) Restricted(names []string) (Reader, error) {
 	turn.Declared = false
 	turn.ProjectedSchemas = make(map[string]map[string]any, len(kept))
 	for _, name := range kept {
-		if schema, ok := r.schemas[name]; ok {
+		if schema, ok := r.view.Schemas[name]; ok {
 			turn.ProjectedSchemas[name] = schema
 		}
 	}
@@ -227,8 +248,8 @@ func (r Reader) WithoutOfferedTool(name string) (Reader, error) {
 		return Reader{}, fmt.Errorf("remove tool from an unconstructed reader")
 	}
 	name = strings.TrimSpace(name)
-	kept := make([]string, 0, len(r.offered))
-	for _, offered := range r.offered {
+	kept := make([]string, 0, len(r.view.Offered))
+	for _, offered := range r.view.Offered {
 		if offered != name {
 			kept = append(kept, offered)
 		}
@@ -238,7 +259,7 @@ func (r Reader) WithoutOfferedTool(name string) (Reader, error) {
 	turn.Declared = false
 	turn.ProjectedSchemas = make(map[string]map[string]any, len(kept))
 	for _, offered := range kept {
-		if schema, ok := r.schemas[offered]; ok {
+		if schema, ok := r.view.Schemas[offered]; ok {
 			turn.ProjectedSchemas[offered] = schema
 		}
 	}
@@ -246,7 +267,7 @@ func (r Reader) WithoutOfferedTool(name string) (Reader, error) {
 	if err != nil {
 		return Reader{}, err
 	}
-	if caps, ok := r.facts["caps"].(map[string]any); ok {
+	if caps, ok := r.view.Facts["caps"].(map[string]any); ok {
 		if vision, ok := caps["vision"].(bool); ok && vision {
 			derived = derived.WithVision(true)
 		}
@@ -366,65 +387,70 @@ func readerProfileHeldSet(
 }
 
 // Valid reports whether r was constructed by NewReader.
-func (r Reader) Valid() bool { return r.profileID != "" }
+func (r Reader) Valid() bool { return r.view.ProfileID != "" }
 
 // WithVision returns a copy of r with the model vision capability fact set.
 func (r Reader) WithVision(vision bool) Reader {
-	r.facts = maps.Clone(r.facts)
+	facts := maps.Clone(r.view.Facts)
 	if r.bindings != nil {
-		if err := publishReaderVision(r.bindings, r.role, vision, r.facts); err != nil {
+		if err := publishReaderVision(r.bindings, r.role, vision, facts); err != nil {
 			panic(err)
 		}
 	}
-	if vision {
-		r.fingerprint += ":v1"
-	} else {
-		r.fingerprint += ":v0"
-	}
-	return r
+	return r.withFacts(facts)
 }
 
 // WithWorkspaceRoots returns a copy of r carrying the given workspace_roots
 // rows in its fact map.
 func (r Reader) WithWorkspaceRoots(rows []map[string]any) Reader {
-	r.facts = maps.Clone(r.facts)
-	r.facts["workspace_roots"] = rows
+	facts := maps.Clone(r.view.Facts)
+	facts["workspace_roots"] = rows
+	return r.withFacts(facts)
+}
+
+func (r Reader) withFacts(facts map[string]any) Reader {
+	r.view.Facts = facts
+	fingerprint, err := r.view.fingerprint()
+	if err != nil {
+		panic(err)
+	}
+	r.fingerprint = fingerprint
 	return r
 }
 
 // ProfileID returns the reader's tool profile ID.
-func (r Reader) ProfileID() string { return r.profileID }
+func (r Reader) ProfileID() string { return r.view.ProfileID }
 
 // SurfaceID returns the coordinator surface ID, or "" for worker readers.
-func (r Reader) SurfaceID() string { return r.surfaceID }
+func (r Reader) SurfaceID() string { return r.view.SurfaceID }
 
 // RootCount returns the project root count.
 func (r Reader) RootCount() int {
-	rc, _ := ReaderFactRootCount.Read(r.facts)
+	rc, _ := ReaderFactRootCount.Read(r.view.Facts)
 	return rc
 }
 
 // WebSearch reports whether web search and fetch are enabled.
 func (r Reader) WebSearch() bool {
-	ws, _ := ReaderFactWebSearchEnabled.Read(r.facts)
+	ws, _ := ReaderFactWebSearchEnabled.Read(r.view.Facts)
 	return ws
 }
 
 // Offered returns the sorted tools offered on this request.
-func (r Reader) Offered() []string { return slices.Clone(r.offered) }
+func (r Reader) Offered() []string { return slices.Clone(r.view.Offered) }
 
 // Requestable returns the sorted tools the reader can load on this turn.
-func (r Reader) Requestable() []string { return slices.Clone(r.requestable) }
+func (r Reader) Requestable() []string { return slices.Clone(r.view.Requestable) }
 
 // Effects returns the command effects admitted for this reader.
-func (r Reader) Effects() toolcontract.CommandEffects { return r.effects }
+func (r Reader) Effects() toolcontract.CommandEffects { return r.view.Effects }
 
 // Held returns the tool and command reach set currently held by this reader.
-func (r Reader) Held() map[string]bool { return maps.Clone(r.held) }
+func (r Reader) Held() map[string]bool { return maps.Clone(r.view.Held) }
 
 // Reachable returns the tool and command reach set covering both held and
 // requestable tools once loaded.
-func (r Reader) Reachable() map[string]bool { return maps.Clone(r.reachable) }
+func (r Reader) Reachable() map[string]bool { return maps.Clone(r.view.Reachable) }
 
 // CanReadRecordRelation reports whether r can read the named typed record
 // relation via sqlite3 under its record-kind and command-scope reach.
@@ -432,160 +458,48 @@ func (r Reader) CanReadRecordRelation(name recordrelations.Name) bool {
 	if !r.Valid() || !r.CanReachProgram("sqlite3") {
 		return false
 	}
-	return r.recordReach.CanRead(name)
+	return slices.Contains(r.view.ReadableRecords, name)
 }
 
 // CanReachProgram reports whether r can execute name as a command program.
 func (r Reader) CanReachProgram(name string) bool {
-	return toolcontract.CommandLanguageReachable(name, r.held)
+	return toolcontract.CommandLanguageReachable(name, r.view.Held)
 }
 
 // Mints returns the evidence-kind reach map for this reader.
-func (r Reader) Mints() map[string]bool { return maps.Clone(r.mints) }
+func (r Reader) Mints() map[string]bool { return maps.Clone(r.view.Mints) }
 
 // Selection returns the promptunit.Selection for this reader.
 func (r Reader) Selection() promptunit.Selection {
 	return promptunit.Selection{
-		Host: r.selection.Host,
-		Mode: r.selection.Mode,
-		Held: maps.Clone(r.selection.Held),
+		Host: r.view.Host,
+		Mode: r.view.Mode,
+		Held: maps.Clone(r.view.Held),
 	}
 }
 
 // Facts returns a copy of the template variable map describing this reader.
-func (r Reader) Facts() map[string]any { return maps.Clone(r.facts) }
+func (r Reader) Facts() map[string]any { return maps.Clone(r.view.Facts) }
 
 // FactToolDependencies returns a copy of the typed fact-to-offered-tool
 // dependencies recorded by the reader's fact producers.
 func (r Reader) FactToolDependencies() map[string][]string {
-	if len(r.factTools) == 0 {
+	if len(r.view.FactTools) == 0 {
 		return nil
 	}
-	out := make(map[string][]string, len(r.factTools))
-	for key, tools := range r.factTools {
+	out := make(map[string][]string, len(r.view.FactTools))
+	for key, tools := range r.view.FactTools {
 		out[key] = slices.Clone(tools)
 	}
 	return out
 }
 
-// Fingerprint returns a stable digest of the reader's inputs and derived reach.
+// Fingerprint returns a stable digest of everything a render can learn from r.
 func (r Reader) Fingerprint() string { return r.fingerprint }
 
 // ProjectedSchema returns the argument schema the request carries for an
 // offered tool.
-func (r Reader) ProjectedSchema(name string) map[string]any { return r.schemas[name] }
-
-func computeReaderFingerprint(
-	hostKind promptunit.Host,
-	profile sandbox.ToolProfile,
-	mode string,
-	offered, requestable []string,
-	commandOnFloor bool,
-	effects toolcontract.CommandEffects,
-	effectiveSchemas map[string]map[string]any,
-	readableRecords []recordrelations.Name,
-	host HostFacts,
-	turn TurnProjection,
-) string {
-	payload, err := json.Marshal(struct {
-		Host                   promptunit.Host
-		ProfileID              string
-		SurfaceID              string
-		Mode                   string
-		SessionMode            string
-		Offered                []string
-		Requestable            []string
-		DenyTools              []string
-		WaitConditions         []string
-		ExplicitProjected      bool
-		ProjectedSchemasDigest map[string]string
-		CommandOnFloor         bool
-		Effects                uint8
-		RootCount              int
-		HasGit                 bool
-		HasAnyGitRoot          bool
-		OnWorkerBranch         bool
-		PythonSession          toolcontract.PythonSession
-		WebSearch              bool
-		PythonServices         toolcontract.PythonServices
-		SpawnAllowlist         []string
-		ReviewsConfinedWrites  bool
-		CommandExternalHidden  bool
-		SessionScratchDir      string
-		ReadableRecords        []recordrelations.Name
-		RecordsDatabase        string
-	}{
-		Host:                   hostKind,
-		ProfileID:              turn.ProfileID,
-		SurfaceID:              turn.SurfaceID,
-		Mode:                   mode,
-		SessionMode:            host.SessionMode,
-		Offered:                offered,
-		Requestable:            requestable,
-		DenyTools:              normalizedSortedStrings(profile.DenyTools),
-		WaitConditions:         normalizedSortedStrings(profile.WaitConditions),
-		ExplicitProjected:      turn.ProjectedSchemas != nil,
-		ProjectedSchemasDigest: projectedSchemasDigest(offered, effectiveSchemas),
-		CommandOnFloor:         commandOnFloor,
-		Effects:                uint8(effects),
-		RootCount:              host.RootCount,
-		HasGit:                 host.HasGit,
-		HasAnyGitRoot:          host.HasGit || host.HasAnyGitRoot,
-		OnWorkerBranch:         host.OnWorkerBranch,
-		PythonSession:          host.PythonSession,
-		WebSearch:              host.WebSearch,
-		PythonServices:         host.PythonServices,
-		SpawnAllowlist:         normalizedSortedStrings(host.SpawnAllowlist),
-		ReviewsConfinedWrites:  host.ReviewsConfinedWrites,
-		CommandExternalHidden:  host.CommandExternalHidden,
-		SessionScratchDir:      strings.TrimSpace(host.SessionScratchDir),
-		ReadableRecords:        readableRecords,
-		RecordsDatabase:        host.RecordsDatabase,
-	})
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(payload)
-	return base64.RawURLEncoding.EncodeToString(sum[:])
-}
-
-func projectedSchemasDigest(offered []string, effective map[string]map[string]any) map[string]string {
-	if len(effective) == 0 {
-		return nil
-	}
-	out := make(map[string]string, len(offered))
-	for _, name := range offered {
-		if schema, ok := effective[name]; ok && schema != nil {
-			raw, err := json.Marshal(schema)
-			if err != nil {
-				continue
-			}
-			sum := sha256.Sum256(raw)
-			out[name] = base64.RawURLEncoding.EncodeToString(sum[:])
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-func normalizedSortedStrings(names []string) []string {
-	if len(names) == 0 {
-		return nil
-	}
-	seen := make(map[string]bool, len(names))
-	out := make([]string, 0, len(names))
-	for _, name := range names {
-		name = strings.TrimSpace(name)
-		if name != "" && !seen[name] {
-			seen[name] = true
-			out = append(out, name)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
+func (r Reader) ProjectedSchema(name string) map[string]any { return r.view.Schemas[name] }
 
 // CompileSurfacePlan resolves a coordinator surface's floor as immediate and
 // loadable tools as deferred at rootCount.

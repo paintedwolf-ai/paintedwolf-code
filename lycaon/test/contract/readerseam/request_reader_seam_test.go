@@ -61,12 +61,6 @@ func (r *requests) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	return ch, nil
 }
 
-// visionFree drops the model-vision suffix the oracle adds for rendering;
-// request Readers carry no model capability.
-func visionFree(fingerprint string) string {
-	return strings.TrimSuffix(strings.TrimSuffix(fingerprint, ":v0"), ":v1")
-}
-
 // The coordinator's first request in a one-root Git project is read by the
 // Reader the hoststate oracle builds for that observed state.
 func TestCoordinatorRequestReaderMatchesOracle(t *testing.T) {
@@ -126,7 +120,7 @@ func TestCoordinatorRequestReaderMatchesOracle(t *testing.T) {
 	}
 	auth, err := hoststate.FreezeTurnAuthority(ctx, state)
 	contractcheck.FailErr(t, "freeze oracle turn", err)
-	if got := visionFree(auth.Reader.Fingerprint()); got != req.Debug.ReaderFingerprint {
+	if got := auth.Reader.WithVision(false).Fingerprint(); got != req.Debug.ReaderFingerprint {
 		t.Fatalf("oracle Reader %s != request Reader %s\n%s", got, req.Debug.ReaderFingerprint, readerDiff(t, host, auth, req))
 	}
 }
@@ -204,7 +198,7 @@ func TestUnknownWindowAbsentDeciderFitsFloorAndMatchesOracle(t *testing.T) {
 		Loaded:                loadedToolSet(req.Debug.LoadedTools),
 	})
 	contractcheck.FailErr(t, "freeze oracle turn", err)
-	if got := visionFree(auth.Reader.Fingerprint()); got != req.Debug.ReaderFingerprint {
+	if got := auth.Reader.WithVision(false).Fingerprint(); got != req.Debug.ReaderFingerprint {
 		t.Fatalf("oracle Reader %s != request Reader %s\n%s", got, req.Debug.ReaderFingerprint, readerDiff(t, host, auth, req))
 	}
 }
@@ -313,7 +307,7 @@ func TestWorkerRequestReaderMatchesOracle(t *testing.T) {
 	}
 	auth, err := hoststate.FreezeWorkerAuthority(ctx, state)
 	contractcheck.FailErr(t, "freeze worker oracle", err)
-	if got := visionFree(auth.Reader.Fingerprint()); got != req.Debug.ReaderFingerprint {
+	if got := auth.Reader.WithVision(false).Fingerprint(); got != req.Debug.ReaderFingerprint {
 		t.Fatalf("oracle Reader %s != worker request Reader %s\n%s", got, req.Debug.ReaderFingerprint, readerDiff(t, host, auth, req))
 	}
 }

@@ -8,20 +8,15 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// Prompts and skill lists are reused by fingerprint, so readers that may read
-// different records, or address them differently, never share one.
-func TestReaderFingerprintSeparatesRecordReach(t *testing.T) {
+// Prompts and skill lists are reused by fingerprint, so readers that share one
+// answer every question a render can ask in the same way.
+func TestReadersSharingAFingerprintRenderAlike(t *testing.T) {
 	profiles, err := declaredToolProfiles(nil)
 	testutil.FailErr(t, "load shipped profiles", err)
-	type projection struct {
-		label    string
-		facts    map[string]any
-		readable []recordrelations.Name
-	}
 	narrowed := 0
 	for _, profile := range profiles {
-		seen := map[string]projection{}
-		var open []recordrelations.Name
+		seen := map[string]Reader{}
+		var open int
 		for _, denied := range append([]recordrelations.Kind{""}, recordrelations.Kinds()...) {
 			for _, operand := range []string{`"$db/records.db"`, `"$db_2/records.db"`} {
 				reader, err := NewReader(HostFacts{
@@ -31,22 +26,29 @@ func TestReaderFingerprintSeparatesRecordReach(t *testing.T) {
 					RecordsDatabase:   operand,
 				}, TurnProjection{ProfileID: profile.ID, Declared: true})
 				testutil.FailErr(t, "build "+profile.ID, err)
-				got := projection{label: string(denied) + " at " + operand, facts: reader.Facts()}
+				readable := 0
 				for _, rel := range recordrelations.All() {
 					if reader.CanReadRecordRelation(rel.Name) {
-						got.readable = append(got.readable, rel.Name)
+						readable++
 					}
 				}
 				if denied == "" {
-					open = got.readable
-				} else if len(got.readable) < len(open) {
+					open = readable
+				} else if readable < open {
 					narrowed++
 				}
-				prior, shared := seen[reader.Fingerprint()]
-				if shared && (!reflect.DeepEqual(prior.facts, got.facts) || !reflect.DeepEqual(prior.readable, got.readable)) {
-					t.Errorf("%s: denying %q and denying %q share a fingerprint but differ in facts or readable records", profile.ID, prior.label, got.label)
+				for _, bound := range []Reader{
+					reader,
+					reader.WithVision(true),
+					reader.WithWorkspaceRoots([]map[string]any{{"database": "a"}}),
+					reader.WithWorkspaceRoots([]map[string]any{{"database": "b"}}),
+				} {
+					prior, shared := seen[bound.Fingerprint()]
+					if shared && !reflect.DeepEqual(prior.view, bound.view) {
+						t.Errorf("%s with %q denied at %s shares a fingerprint with a reader that renders differently", profile.ID, denied, operand)
+					}
+					seen[bound.Fingerprint()] = bound
 				}
-				seen[reader.Fingerprint()] = got
 			}
 		}
 	}
