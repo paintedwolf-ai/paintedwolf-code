@@ -4,8 +4,7 @@ package osprocess
 
 import (
 	"errors"
-
-	"golang.org/x/sys/unix"
+	"os"
 )
 
 // XNU's SSTOP and SZOMB in kinfo_proc.kp_proc.p_stat.
@@ -19,12 +18,13 @@ func (inc Incarnation) Phase() Phase {
 	if inc.PID <= 0 || inc.Start <= 0 {
 		return PhaseGone
 	}
-	info, err := unix.SysctlKinfoProc("kern.proc.pid", inc.PID)
-	// EIO is an empty answer: no process has the PID.
-	if err != nil && !errors.Is(err, unix.EIO) {
+	info, err := darwinProcess(inc.PID)
+	switch {
+	case errors.Is(err, os.ErrProcessDone):
+		return PhaseGone
+	case err != nil:
 		return PhaseUnknown
-	}
-	if err != nil || int(info.Proc.P_pid) != inc.PID || darwinStart(info) != inc.Start {
+	case darwinStart(info) != inc.Start:
 		return PhaseGone
 	}
 	switch info.Proc.P_stat {

@@ -9,13 +9,15 @@ type ProcessIdentity struct {
 	Started int64
 }
 
-func processIdentity(pid int) (ProcessIdentity, bool) {
-	started, ok := osprocess.StartTime(pid)
-	return ProcessIdentity{PID: pid, Started: started}, ok && started > 0
+// processIdentity answers os.ErrProcessDone only for a process that is proven to
+// have ended.
+func processIdentity(pid int) (ProcessIdentity, error) {
+	inc, err := osprocess.Identify(pid)
+	return ProcessIdentity{PID: pid, Started: inc.Start}, err
 }
 
 // Current requires positive kernel evidence of the same process incarnation.
 func (p ProcessIdentity) Current() bool {
-	current, ok := processIdentity(p.PID)
-	return ok && current == p
+	current, err := processIdentity(p.PID)
+	return err == nil && current == p
 }

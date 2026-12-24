@@ -184,8 +184,8 @@ func inspectLoopbackPeer(p procFS, selfPID int, local, remote netip.AddrPort, ha
 		if pid <= 0 || pid == selfPID {
 			continue
 		}
-		before, ok := p.processIdentity(pid)
-		if !ok {
+		before, err := p.processIdentity(pid)
+		if err != nil {
 			continue
 		}
 		hasSocket := false
@@ -210,7 +210,7 @@ func inspectLoopbackPeer(p procFS, selfPID int, local, remote netip.AddrPort, ha
 		if !hasSocket || bestHandle == 0 {
 			continue
 		}
-		if after, ok := p.processIdentity(pid); !ok || after != before {
+		if after, err := p.processIdentity(pid); err != nil || after != before {
 			continue
 		}
 		if bestIndex < overallBestIndex {

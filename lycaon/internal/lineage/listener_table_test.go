@@ -2,6 +2,7 @@ package lineage
 
 import (
 	"net/netip"
+	"os"
 	"reflect"
 	"syscall"
 	"testing"
@@ -161,7 +162,7 @@ func TestReconcileListenersDatesWalkOnlyListenersBeforeWithholding(t *testing.T)
 			name:         "a holder exited before the re-observation",
 			read:         socketTableRead{Protocol: ProtocolTCP, Listening: []kernelListener{ownRow}, Records: records(1)},
 			reread:       socketTableRead{Records: records(1)},
-			reobserveErr: syscall.ESRCH,
+			reobserveErr: os.ErrProcessDone,
 			rereadCalls:  1,
 			complete:     true,
 		},

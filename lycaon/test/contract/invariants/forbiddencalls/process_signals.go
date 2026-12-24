@@ -28,13 +28,36 @@ var processSignals = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if !rawSignalAdapter(r, f) {
+				if !exemptAdapter(r, f, rawSignalAdapters) {
 					r.ReportAt(ref.Pos, "raw %s outside a process adapter; use osprocess", ref.Object)
 				}
 			}, targets...)
 		}
 	},
+}, {
+	Name:    "only-osprocess-says-that-a-process-has-ended",
+	Anchors: []invariants.Anchor{invariants.Package("internal/osprocess")},
+	Exempt:  processErrorAdapters,
+	Check: func(r *invariants.Run) {
+		targets := []invariants.Identity{
+			{Pkg: "syscall", Name: "ESRCH"},
+			{Pkg: "golang.org/x/sys/unix", Name: "ESRCH"},
+		}
+		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd") {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if !exemptAdapter(r, f, processErrorAdapters) {
+					r.ReportAt(ref.Pos, "%s read as the end of a process; ask osprocess, which answers os.ErrProcessDone only on proof", ref.Object)
+				}
+			}, targets...)
+		}
+	},
 }}
+
+var processErrorAdapters = []invariants.Exemption{
+	{Key: "internal/osprocess", Reason: "decides from the kernel's answers whether a process has ended"},
+	{Key: "internal/launchguard", Reason: "holds a pidfd, for which the kernel's answer is about that one process"},
+	{Key: "internal/confine/linuxsandbox", Reason: "answers system calls and scans the namespace it created"},
+}
 
 var rawSignalAdapters = []invariants.Exemption{
 	{Key: "internal/osprocess", Reason: "owns typed process identity and signaling"},
@@ -46,8 +69,8 @@ var rawSignalAdapters = []invariants.Exemption{
 	{Key: "internal/exec/relay_linux.go", Reason: "process supervisor relays signals to its child"},
 }
 
-func rawSignalAdapter(r *invariants.Run, f *invariants.GoFile) bool {
-	for _, adapter := range rawSignalAdapters {
+func exemptAdapter(r *invariants.Run, f *invariants.GoFile, adapters []invariants.Exemption) bool {
+	for _, adapter := range adapters {
 		if invariants.Under(f, adapter.Key) {
 			return r.Exempt(adapter.Key)
 		}

@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -96,7 +97,7 @@ func fixtureIncarnation(pid int) ProcessIdentity {
 
 // fixtureFS reads a procfs fixture whose processes report fixed incarnations.
 func fixtureFS(root string) procFS {
-	return procFS{root: root, identity: func(pid int) (ProcessIdentity, bool) { return fixtureIncarnation(pid), true }}
+	return procFS{root: root, identity: func(pid int) (ProcessIdentity, error) { return fixtureIncarnation(pid), nil }}
 }
 
 // holders names fixture processes by their incarnation.
@@ -240,15 +241,27 @@ func TestProcSocketsOfObservesOneIncarnation(t *testing.T) {
 		t.Fatal("an unreadable descriptor table read as holding nothing")
 	}
 	reads := 0
-	reused := procFS{root: root, identity: func(pid int) (ProcessIdentity, bool) {
+	reused := procFS{root: root, identity: func(pid int) (ProcessIdentity, error) {
 		reads++
-		return ProcessIdentity{PID: pid, Started: int64(reads)}, true
+		return ProcessIdentity{PID: pid, Started: int64(reads)}, nil
 	}}
-	if _, err := reused.socketsOf(400, table); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("a reused pid during the walk = %v, want ESRCH", err)
+	if _, err := reused.socketsOf(400, table); !errors.Is(err, os.ErrProcessDone) {
+		t.Fatalf("a reused pid during the walk = %v, want os.ErrProcessDone", err)
 	}
-	gone := procFS{root: root, identity: func(int) (ProcessIdentity, bool) { return ProcessIdentity{}, false }}
-	if _, err := gone.socketsOf(400, table); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("an exited process = %v, want ESRCH", err)
+	for _, failure := range []error{os.ErrProcessDone, osprocess.ErrUnidentified} {
+		for _, readable := range []int{0, 1} {
+			reads = 0
+			failing := procFS{root: root, identity: func(pid int) (ProcessIdentity, error) {
+				if reads++; reads > readable {
+					return ProcessIdentity{}, failure
+				}
+				return fixtureIncarnation(pid), nil
+			}}
+			for _, pid := range []int{400, 600} { // 600 has an unreadable descriptor table
+				if _, err := failing.socketsOf(pid, table); !errors.Is(err, failure) {
+					t.Errorf("process %d after %d good looks = %v, want %v", pid, readable, err, failure)
+				}
+			}
+		}
 	}
 }

@@ -1,5 +1,10 @@
 package osprocess
 
+import (
+	"errors"
+	"os"
+)
+
 // Incarnation pairs a process ID with the kernel start timestamp that
 // distinguishes it from later processes assigned the same PID.
 type Incarnation struct {
@@ -7,13 +12,28 @@ type Incarnation struct {
 	Start int64
 }
 
-// IncarnationOf captures the current kernel identity of pid.
+// IncarnationOf captures the current kernel identity of pid. Identify says why
+// there is none.
 func IncarnationOf(pid int) (Incarnation, bool) {
-	start, ok := StartTime(pid)
-	if !ok || start <= 0 {
-		return Incarnation{}, false
+	inc, err := Identify(pid)
+	return inc, err == nil
+}
+
+// StartTime is the start of the current incarnation of pid. A reused pid reports
+// a later start, so equality proves the same process.
+func StartTime(pid int) (int64, bool) {
+	inc, err := Identify(pid)
+	return inc.Start, err == nil
+}
+
+// Ended reports that no program can run at pid any more: nothing is there, or
+// only a process whose parent has yet to collect it.
+func Ended(pid int) bool {
+	inc, err := Identify(pid)
+	if err != nil {
+		return errors.Is(err, os.ErrProcessDone)
 	}
-	return Incarnation{PID: pid, Start: start}, true
+	return !inc.Phase().MayRun()
 }
 
 // Alive reports whether inc still names a running process with the recorded

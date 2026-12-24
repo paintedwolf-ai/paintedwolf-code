@@ -3,8 +3,8 @@ package lineage
 import (
 	"errors"
 	"net/netip"
+	"os"
 	"slices"
-	"syscall"
 )
 
 // Protocol is a transport whose bound sockets the kernel tables report.
@@ -174,7 +174,7 @@ func withheld(protocol Protocol, delivered map[uint64]bool, disputed map[uint64]
 	for _, pid := range holders {
 		sockets, err := observe(pid)
 		if err != nil {
-			if errors.Is(err, syscall.ESRCH) {
+			if errors.Is(err, os.ErrProcessDone) {
 				continue
 			}
 			return true

@@ -2,17 +2,34 @@
 
 package osprocess
 
-// StartTime identifies one incarnation of pid in clock ticks since boot.
-// A reused pid reports a later start, so equality proves the same process.
-func StartTime(pid int) (int64, bool) {
+import (
+	"fmt"
+	"os"
+)
+
+// Identify names the process at pid by its start in clock ticks since boot. It
+// answers os.ErrProcessDone only when nothing is there, and ErrUnidentified with
+// the cause when that cannot be told.
+func Identify(pid int) (Incarnation, error) {
 	if pid <= 0 {
-		return 0, false
+		return Incarnation{}, fmt.Errorf("%w: process ID %d", ErrUnidentified, pid)
 	}
 	record, err := readLinuxStat(pid)
-	if err != nil || record.StartTime > 1<<63-1 {
-		return 0, false
+	return identityOf(record, err, func() bool { return Alive(pid) })
+}
+
+// identityOf judges what a look at a process's record found. A /proc that hides
+// other users' processes has no record of one that still answers.
+func identityOf(record LinuxStat, err error, answers func() bool) (Incarnation, error) {
+	switch {
+	case processGone(err) && !answers():
+		return Incarnation{}, os.ErrProcessDone
+	case err != nil:
+		return Incarnation{}, fmt.Errorf("%w: %w", ErrUnidentified, err)
+	case record.StartTime == 0 || record.StartTime > 1<<63-1:
+		return Incarnation{}, fmt.Errorf("%w: start time %d", ErrUnidentified, record.StartTime)
 	}
-	return int64(record.StartTime), true
+	return record.incarnation(), nil
 }
 
 // CommandName returns the kernel-recorded executable name of pid.

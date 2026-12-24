@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"syscall"
 
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"golang.org/x/sys/unix"
 )
 
@@ -32,7 +33,7 @@ func processGroupMemory(group int) (processMemorySample, error) {
 		var resident C.uint64_t
 		code := C.evaluation_resident_bytes(C.int(member.Proc.P_pid), &resident)
 		if code != 0 {
-			if vanishedProcess(syscall.Errno(code)) {
+			if osprocess.Ended(int(member.Proc.P_pid)) {
 				continue
 			}
 			return processMemorySample{}, fmt.Errorf("read process memory: %w", syscall.Errno(code))

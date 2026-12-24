@@ -2,19 +2,40 @@
 
 package osprocess
 
-import "golang.org/x/sys/unix"
+import (
+	"errors"
+	"fmt"
+	"os"
 
-// StartTime identifies one incarnation of pid in microseconds since the epoch.
-// A reused pid reports a later start, so equality proves the same process.
-func StartTime(pid int) (int64, bool) {
+	"golang.org/x/sys/unix"
+)
+
+// Identify names the process at pid by its start in microseconds since the
+// epoch. It answers os.ErrProcessDone only when nothing is there, and
+// ErrUnidentified with the cause when that cannot be told.
+func Identify(pid int) (Incarnation, error) {
 	if pid <= 0 {
-		return 0, false
+		return Incarnation{}, fmt.Errorf("%w: process ID %d", ErrUnidentified, pid)
 	}
+	info, err := darwinProcess(pid)
+	if err != nil {
+		return Incarnation{}, err
+	}
+	return Incarnation{PID: pid, Start: darwinStart(info)}, nil
+}
+
+// darwinProcess reads the process table's row for pid.
+func darwinProcess(pid int) (*unix.KinfoProc, error) {
 	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
-	if err != nil || info == nil || int(info.Proc.P_pid) != pid {
-		return 0, false
+	switch {
+	case errors.Is(err, unix.EIO):
+		return nil, os.ErrProcessDone // an empty answer: no process has the PID
+	case err != nil:
+		return nil, fmt.Errorf("%w: %w", ErrUnidentified, err)
+	case int(info.Proc.P_pid) != pid || darwinStart(info) <= 0:
+		return nil, fmt.Errorf("%w: the kernel's answer names process %d", ErrUnidentified, info.Proc.P_pid)
 	}
-	return darwinStart(info), true
+	return info, nil
 }
 
 func darwinStart(info *unix.KinfoProc) int64 {

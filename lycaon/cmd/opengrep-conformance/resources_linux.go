@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 func processGroupMemory(group int) (processMemorySample, error) {
@@ -15,15 +17,16 @@ func processGroupMemory(group int) (processMemorySample, error) {
 	}
 	var memory processMemorySample
 	for _, entry := range entries {
-		if _, err := strconv.Atoi(entry.Name()); err != nil {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
 			continue
 		}
 		path := filepath.Join("/proc", entry.Name(), "stat")
 		raw, err := os.ReadFile(path) // #nosec G304 -- /proc/<pid>/stat for a numeric directory name
-		if vanishedProcess(err) {
-			continue
-		}
 		if err != nil {
+			if osprocess.Ended(pid) {
+				continue
+			}
 			return processMemorySample{}, err
 		}
 		pgid, pages, err := linuxProcessMemory(string(raw))
