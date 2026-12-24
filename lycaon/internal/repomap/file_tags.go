@@ -50,7 +50,7 @@ func DocumentTags(ctx context.Context, relHint string, src []byte, entry *gramma
 		return FileTagOutcome{Skip: SkipStats{NoGrammar: 1}}, nil
 	}
 	if len(src) > tsparse.MaxAnalysisBytes {
-		return FileTagOutcome{Language: entry.Name, Skip: SkipStats{Oversized: 1}}, nil
+		return FileTagOutcome{Skip: SkipStats{Oversized: 1}}, nil
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
