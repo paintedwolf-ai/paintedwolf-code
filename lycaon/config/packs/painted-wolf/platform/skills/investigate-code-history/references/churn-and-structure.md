@@ -31,5 +31,4 @@ Commits before a rename are stored under the old path. Only a rename that Git re
 SELECT sha, old_path, path FROM main.git_commit_files WHERE status = 'R' ORDER BY path, sha;
 ```
 
-Call it the same function only when its definition is in both versions: compare `git show <sha>^:./<old_path>` with `git show <sha>:./<path>`. Without that row, two paths with similar code are separate files. With it, but without the definition in both, only the file continued.
-{% else %}This reader does not reach the folder's commits. Report the comparison as not made.{% endif %}
+Call it the same function only when its definition is in both versions: compare `git show <sha>^:./<old_path>` with `git show <sha>:./<path>`. Without that row, two paths with similar code are separate files. With it, but without the definition in both, only the file continued.{% else %}This reader does not reach the folder's commits. Report the comparison as not made.{% endif %}
