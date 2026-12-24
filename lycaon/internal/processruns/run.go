@@ -116,8 +116,9 @@ type Recorder interface {
 	// Unrecorded returns, by handle, the ends of the session's runs that are
 	// still owed.
 	Unrecorded(sessionID string) map[string]End
-	// Close writes the ends that are still owed.
-	Close(ctx context.Context) error
+	// WriteOwed writes the ends that are still owed. One that is refused again
+	// stays owed and keeps no other from its record.
+	WriteOwed(ctx context.Context) error
 }
 
 // Discard keeps no records, for a registry without a store.
@@ -130,4 +131,4 @@ func (discard) Start(_ context.Context, start Start) (Run, error) {
 }
 func (discard) End(context.Context, Run, End) (bool, error) { return true, nil }
 func (discard) Unrecorded(string) map[string]End            { return nil }
-func (discard) Close(context.Context) error                 { return nil }
+func (discard) WriteOwed(context.Context) error             { return nil }
