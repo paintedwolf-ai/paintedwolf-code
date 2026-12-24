@@ -131,9 +131,9 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 			return true
 		}
 	}
-	if reason, skip := l.Policy.hostWakeSkipReason(ctx, pending.actionableInput(sessionID)); skip {
+	if reason, unread := l.Policy.hostWakeSkipReason(ctx, pending.actionableInput(sessionID)); reason != "" {
 		if reason == api.WakeReasonLookupFailed {
-			retryErr = l.Nudges.actionabilityUnread(ctx, sessionID)
+			retryErr = l.Nudges.actionabilityUnread(ctx, sessionID, unread)
 			return false
 		}
 		pending.recordPolicySkip(reason)

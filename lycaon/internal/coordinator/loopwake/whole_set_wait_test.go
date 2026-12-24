@@ -732,7 +732,7 @@ func TestHostWakeActionableNeverConsumesWakeOnUnknownStateRead(t *testing.T) {
 			return surface.ImplementSessionState{WorkerReadUnknown: true}
 		},
 	})
-	got := actionable(t.Context(), HostWakeActionableInput{
+	got, _ := actionable(t.Context(), HostWakeActionableInput{
 		SessionID:       "parent-unk",
 		Wake:            anchor.WorkerTaskFinished,
 		CompletingJobID: "job-1",

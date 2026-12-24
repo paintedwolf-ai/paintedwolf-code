@@ -43,7 +43,7 @@ func TestHostWakeCommittedProseKeepsWorkflowObligations(t *testing.T) {
 		GetMessages:             func(context.Context, string) ([]api.Message, error) { return history, nil },
 		WorkflowObligationsOpen: func(context.Context, string) (bool, error) { return true, nil },
 	})
-	if actionable(t.Context(), loopwake.HostWakeActionableInput{SessionID: "selection"}) != "" {
+	if reason, _ := actionable(t.Context(), loopwake.HostWakeActionableInput{SessionID: "selection"}); reason != "" {
 		t.Fatal("committed prose suppressed an outstanding workflow obligation")
 	}
 }
@@ -74,26 +74,26 @@ func TestExplicitPhaseEntryPromptAfterCommittedAnswer(t *testing.T) {
 				ActiveRun: func(context.Context, string) (*api.WorkflowRun, error) { return &run, nil },
 			}
 			in := loopwake.HostWakeActionableInput{SessionID: "session", Wake: anchor.PhaseAdvanced, Env: anchor.Envelope{PhaseEntryPrompt: entry}}
-			if got := loopwake.BuildHostWakeActionable(deps)(t.Context(), in); got != tc.want {
+			if got, _ := loopwake.BuildHostWakeActionable(deps)(t.Context(), in); got != tc.want {
 				t.Fatalf("reason %q, want %q", got, tc.want)
 			}
 		})
 	}
 	in := loopwake.HostWakeActionableInput{SessionID: "session", Wake: anchor.PhaseAdvanced, Env: anchor.Envelope{PhaseEntryPrompt: entry}}
 	deps := loopwake.HostWakeActionableDeps{}
-	if got := loopwake.BuildHostWakeActionable(deps)(t.Context(), in); got != api.WakeReasonLookupFailed {
+	if got, _ := loopwake.BuildHostWakeActionable(deps)(t.Context(), in); got != api.WakeReasonLookupFailed {
 		t.Fatalf("missing reader: %q", got)
 	}
 	deps.ActiveRun = func(context.Context, string) (*api.WorkflowRun, error) { return nil, errors.New("read failed") }
-	if got := loopwake.BuildHostWakeActionable(deps)(t.Context(), in); got != api.WakeReasonLookupFailed {
+	if got, _ := loopwake.BuildHostWakeActionable(deps)(t.Context(), in); got != api.WakeReasonLookupFailed {
 		t.Fatalf("failed read: %q", got)
 	}
 	deps.ActiveRun = func(context.Context, string) (*api.WorkflowRun, error) { return nil, nil }
-	if got := loopwake.BuildHostWakeActionable(deps)(t.Context(), in); got != api.WakeReasonNonActionable {
+	if got, _ := loopwake.BuildHostWakeActionable(deps)(t.Context(), in); got != api.WakeReasonNonActionable {
 		t.Fatalf("missing active run: %q", got)
 	}
 	deps.HasRequest = func(context.Context, string, []api.Message) bool { return false }
-	if got := loopwake.BuildHostWakeActionable(deps)(t.Context(), in); got != api.WakeReasonNoRequest {
+	if got, _ := loopwake.BuildHostWakeActionable(deps)(t.Context(), in); got != api.WakeReasonNoRequest {
 		t.Fatalf("missing request: %q", got)
 	}
 }

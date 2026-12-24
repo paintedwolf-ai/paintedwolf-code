@@ -34,7 +34,7 @@ func newQueuedWaitFixture(t *testing.T) *queuedWaitFixture {
 	f.loop.Subscriptions.SetWaitStore(f.store)
 	f.deps.GetSession = func(context.Context, string) (*api.Session, error) { return &api.Session{ID: "session"}, nil }
 	f.deps.WorkflowSource = workflowFixturePorts(StubLoopWF{run: &api.WorkflowRun{ID: "run", Revision: 5, CurrentPhase: "work", Status: api.WorkflowRunStatusRunning}})
-	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 	f.deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		f.prompts.Add(1)
 		return &promptresult.Result{}, nil
@@ -130,7 +130,9 @@ func TestQueuedProcessEventsRetainHandlesAndSettleOnlyMatchingWait(t *testing.T)
 	// Observed completions still require wait-result delivery.
 	f.loop.Observations.ObservePrompt(t.Context(), "session")(inject.CoordinatorTurnFrame{})
 	f.arm(t)
-	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
+	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
+		return api.WakeReasonNonActionable, nil
+	}
 	f.deps.WorkflowSource = workflowFixturePorts(closedBatchLoopWF(3))
 	f.deps.ParentWorkerReading = busyParentReading
 	var resumes atomic.Int32
@@ -256,7 +258,9 @@ func TestMatchingWaitResultBypassesStaleBatchFilter(t *testing.T) {
 	f := newQueuedWaitFixture(t)
 	f.arm(t)
 	f.deps.WorkflowSource = workflowFixturePorts(closedBatchLoopWF(3))
-	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
+	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
+		return api.WakeReasonNonActionable, nil
+	}
 	var resumes atomic.Int32
 	f.deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
 		if delivery.LeaseID != f.lease.ID || delivery.Condition.Kind != "process_done" {

@@ -154,7 +154,9 @@ func TestWaitLeaseRetiresWhenTimerFires(t *testing.T) {
 	loop := NewLoopEngine()
 	deps := leaseTestDeps(rec)
 	// Denied timer wakes retire the lease.
-	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
+	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
+		return api.WakeReasonNonActionable, nil
+	}
 	loop.SetDeps(deps)
 
 	loop.Waits.EnterSleep(

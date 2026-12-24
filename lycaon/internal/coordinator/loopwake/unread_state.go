@@ -206,9 +206,12 @@ func (st *unreadState) hasPending() bool {
 	return st.expected || st.inFlight > 0
 }
 
-// actionabilityUnread names what kept a wake from being judged. The policy gives
-// only a reason; the worker state behind it carries the cause.
-func (l *Nudges) actionabilityUnread(ctx context.Context, sessionID string) error {
+// actionabilityUnread names what kept a wake from being judged: what the policy
+// could not read, or the state of the workers.
+func (l *Nudges) actionabilityUnread(ctx context.Context, sessionID string, unread error) error {
+	if unread != nil {
+		return fmt.Errorf("host wake actionability: %w", unread)
+	}
 	if _, err := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); err != nil {
 		return fmt.Errorf("host wake actionability: %w", err)
 	}

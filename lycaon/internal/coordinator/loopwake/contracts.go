@@ -43,7 +43,7 @@ type LoopDeps struct {
 	// ParentWorkerReading is the only worker-state source; without it every
 	// worker read is unknown.
 	ParentWorkerReading ParentWorkerReading
-	HostWakeActionable  func(ctx context.Context, in HostWakeActionableInput) api.WakeReason
+	HostWakeActionable  func(ctx context.Context, in HostWakeActionableInput) (api.WakeReason, error)
 	// PublishWaitLease brackets an armed host-mover sleep as a session activity lease.
 	PublishWaitLease func(ctx context.Context, sessionID string, lease WaitLease)
 	LoopWakeSignalDeps

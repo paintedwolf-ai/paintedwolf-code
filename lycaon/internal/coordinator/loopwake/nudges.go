@@ -275,9 +275,9 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	}
 	// Prompt execution defers actionability until the wake drains.
 	if !busy && !blocked {
-		if reason, skip := l.Policy.hostWakeSkipReason(ctx, skipIn); skip {
+		if reason, unread := l.Policy.hostWakeSkipReason(ctx, skipIn); reason != "" {
 			if reason == api.WakeReasonLookupFailed {
-				l.holdUnread(ctx, sessionID, pending, l.actionabilityUnread(ctx, sessionID))
+				l.holdUnread(ctx, sessionID, pending, l.actionabilityUnread(ctx, sessionID, unread))
 				return
 			}
 			pending.recordPolicySkip(reason)

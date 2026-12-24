@@ -82,8 +82,8 @@ func (f *deliveryFixture) advancePhase() {
 func newDeliveryFixture(t *testing.T) *deliveryFixture {
 	t.Helper()
 	f := &deliveryFixture{t: t}
-	f.quiescenceHarness = newQuiescenceHarness(t, progress.Snapshot{}, func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
-		return api.WakeReasonNonActionable
+	f.quiescenceHarness = newQuiescenceHarness(t, progress.Snapshot{}, func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) {
+		return api.WakeReasonNonActionable, nil
 	}, func(_ context.Context, wake loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 		if wake.Wake != anchor.LoopWake {
 			t.Errorf("unexpected successor wake %s", wake.Wake)

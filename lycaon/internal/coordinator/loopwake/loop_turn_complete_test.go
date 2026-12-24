@@ -350,7 +350,7 @@ func TestUserTurnSettlementClaimOrdersLaterWakeAfterBoundary(t *testing.T) {
 		},
 		ParentWorkerReading: idleParentReading,
 		WorkflowSource:      workflowFixturePorts(activeLoopWorkflow{}),
-		HostWakeActionable:  func(context.Context, HostWakeActionableInput) api.WakeReason { return "" },
+		HostWakeActionable:  func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil },
 		RunPrompt: func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts++
 			return &promptresult.Result{}, nil

@@ -38,11 +38,11 @@ func TestWaitResumePostAckExcludesConcurrentSiblingWake(t *testing.T) {
 	})
 
 	f.deps.ParentWorkerReading = idleParentReading
-	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason {
+	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
 		if settled.Load() {
-			return api.WakeReasonTurnSettled
+			return api.WakeReasonTurnSettled, nil
 		}
-		return ""
+		return "", nil
 	}
 	f.deps.RunWaitResume = func(ctx context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error) {
 		if err := delivery.Admitted(); err != nil {
@@ -136,8 +136,8 @@ func TestWaitResumePostAckPreservesActionableDeferredWake(t *testing.T) {
 	})
 
 	f.deps.ParentWorkerReading = idleParentReading
-	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason {
-		return ""
+	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
+		return "", nil
 	}
 	f.deps.RunWaitResume = func(ctx context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error) {
 		if err := delivery.Admitted(); err != nil {

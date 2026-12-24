@@ -364,8 +364,8 @@ func TestDeferredQuiescenceSettlement_RechecksEligibilityAndContendedHandoff(t *
 			h := newQuiescenceHarness(
 				t,
 				doneSnap,
-				func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
-					return api.WakeReasonNonActionable
+				func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) {
+					return api.WakeReasonNonActionable, nil
 				},
 				func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 					return &promptresult.Result{}, nil

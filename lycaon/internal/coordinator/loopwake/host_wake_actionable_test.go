@@ -157,7 +157,7 @@ func TestHostWakeActionableTerminalWorkflowNotActionable(t *testing.T) {
 			return nil, nil
 		},
 	})
-	if fn(context.Background(), loopwake.HostWakeActionableInput{SessionID: "sess"}) == "" {
+	if reason, _ := fn(context.Background(), loopwake.HostWakeActionableInput{SessionID: "sess"}); reason == "" {
 		t.Fatal("host-cycle must stop when the workflow run is gone")
 	}
 }
@@ -180,7 +180,7 @@ func TestHostWakeActionableTerminalWorkflowKeepsPendingOverlay(t *testing.T) {
 			return nil, nil
 		},
 	})
-	if fn(context.Background(), loopwake.HostWakeActionableInput{SessionID: "sess"}) != "" {
+	if reason, _ := fn(context.Background(), loopwake.HostWakeActionableInput{SessionID: "sess"}); reason != "" {
 		t.Fatal("pending overlay must still wake after the run ends")
 	}
 }
@@ -284,7 +284,7 @@ func TestHostWakeActionableObligationsOverrideStaleCloseout(t *testing.T) {
 		},
 		WorkflowObligationsOpen: func(context.Context, string) (bool, error) { return true, nil },
 	})
-	if fn(context.Background(), loopwake.HostWakeActionableInput{SessionID: "sess"}) != "" {
+	if reason, _ := fn(context.Background(), loopwake.HostWakeActionableInput{SessionID: "sess"}); reason != "" {
 		t.Fatal("open workflow obligations must keep the host wake actionable past a stale closeout")
 	}
 }
