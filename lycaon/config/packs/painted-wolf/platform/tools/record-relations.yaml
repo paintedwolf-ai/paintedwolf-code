@@ -9,6 +9,7 @@
 # owner         subsystem owner, from the native-tools.yaml owner vocabulary
 # execution_capability
 #               optional producer-starting capability: command_execution | loopback_probe
+# requires_tool a native tool the reader's profile must allow besides the kind
 # evidence      kind from guidance/evidence-kinds.yaml with identity and content columns, or kind none
 # untrusted     columns that may carry text the host did not write
 # persistable   rows may be copied into a root database
@@ -783,6 +784,7 @@ relations:
     database: records
     kind: sandbox
     owner: secrets
+    requires_tool: secret_generate
     evidence: { kind: secret_lifecycle, identity: [reference], content: [name, state] }
     untrusted: [purpose, chat_title]
     persistable: false

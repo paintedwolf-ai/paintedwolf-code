@@ -65,8 +65,10 @@ type Reach struct {
 	Kinds map[Kind]bool
 	// DeniedKinds lists the kinds a rule withdrew, as distinct from kinds the
 	// profile never granted.
-	DeniedKinds      map[Kind]bool
-	AskKinds         map[Kind]bool
+	DeniedKinds map[Kind]bool
+	AskKinds    map[Kind]bool
+	// Withheld lists relations whose required tool the profile does not allow.
+	Withheld         map[Name]bool
 	AdmitAsk         func(ctx context.Context, kinds []Kind, rels []Name) error
 	CommandScope     CommandScope
 	RootRelations    []string
@@ -233,6 +235,14 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 			Kind:     rel.Kind,
 			Reader:   r.ReaderRole(),
 			Reason:   "withheld_kind",
+		}
+	}
+	if r.Withheld[rel.Name] {
+		return false, &NotAvailableError{
+			Relation: rel.Name,
+			Kind:     rel.Kind,
+			Reader:   r.ReaderRole(),
+			Reason:   "required_tool",
 		}
 	}
 	// Effectful producer-starting relations require their declared capability.
