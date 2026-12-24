@@ -437,55 +437,26 @@ func TestElapsedAndCalendarTimeRelations(t *testing.T) {
 		t.Fatalf("subscription elapsed = %+v, want [{Ms:1500}]", sub)
 	}
 
-	badShapes := []questionrelations.CalendarQueryShape{
-		{Mode: "change", Times: []string{"09:00"}},
-		{Mode: "occurrence", TimeHasRange: true, Times: []string{"09:00"}},
-		{Mode: "occurrence", TimeUnconstrained: true},
-		{Mode: "occurrence", Zones: []string{"UTC", "Europe/Berlin"}, Times: []string{"09:00"}},
-		{Mode: "occurrence", Times: []string{"01:00", "02:00", "03:00", "04:00", "05:00", "06:00", "07:00", "08:00", "09:00"}},
-	}
-	for i, s := range badShapes {
-		_, _, _, err := questionrelations.ValidateCalendarShape(s, "UTC")
-		var ref *questionrelations.CalendarRefusalError
-		if !errors.As(err, &ref) || ref.Reason != questionrelations.RefusalTimeShape {
-			t.Fatalf("badShapes[%d] err = %v, want time_shape refusal", i, err)
+	// The repeated hour is due in its first pass, and the missing hour never shows.
+	for now, want := range map[string][2]string{
+		"2026-11-01T05:30:00Z": {"01:30", "2026-11-01T05:30:00Z"},
+		"2026-11-01T06:30:00Z": {"01:30", "2026-11-01T05:30:00Z"},
+		"2026-03-08T06:59:00Z": {"01:59", "2026-03-08T06:59:00Z"},
+		"2026-03-08T07:00:00Z": {"03:00", "2026-03-08T07:00:00Z"},
+	} {
+		at, err := time.Parse(time.RFC3339, now)
+		testutil.FailErr(t, "parse "+now, err)
+		rows, err := questionrelations.ReadCalendar(questionrelations.ReaderContext{
+			Now: func() time.Time { return at }, DefaultZone: "America/New_York",
+		}, recordrelations.Request{})
+		testutil.FailErr(t, "read the calendar at "+now, err)
+		if len(rows) != 1 || rows[0].Time != want[0] || rows[0].At != want[1] || rows[0].Zone != "America/New_York" {
+			t.Errorf("calendar at %s = %+v, want %v", now, rows, want)
 		}
 	}
-	if _, _, _, err := questionrelations.ValidateCalendarShape(questionrelations.CalendarQueryShape{
-		Mode:  "occurrence",
-		Times: []string{"01:00", "02:00", "03:00", "04:00", "05:00", "06:00", "07:00", "08:00"},
-	}, "UTC"); err != nil {
-		t.Fatalf("8 time literals should be admitted, got %v", err)
-	}
-
-	gapRows, err := questionrelations.GenerateCalendarOccurrences(questionrelations.CalendarQueryShape{
-		Mode:  "occurrence",
-		Zones: []string{"America/New_York"},
-		Times: []string{"02:15", "02:45"},
-		DateFilter: func(d string) bool {
-			return d == "2026-03-08"
-		},
-	}, "UTC", time.Date(2026, 3, 8, 6, 0, 0, 0, time.UTC), time.Date(2026, 3, 9, 0, 0, 0, 0, time.UTC), 5)
-	if err != nil {
-		testutil.FailErr(t, "generate spring-forward gap", err)
-	}
-	if len(gapRows) != 1 || gapRows[0].Row.Time != "02:45" || gapRows[0].DueAt != time.Date(2026, 3, 8, 7, 0, 0, 0, time.UTC) {
-		t.Fatalf("spring-forward coalesced row = %+v, want single 02:45 due at 2026-03-08T07:00:00Z", gapRows)
-	}
-
-	fallRows, err := questionrelations.GenerateCalendarOccurrences(questionrelations.CalendarQueryShape{
-		Mode:  "occurrence",
-		Zones: []string{"America/New_York"},
-		Times: []string{"01:30"},
-		DateFilter: func(d string) bool {
-			return d == "2026-11-01"
-		},
-	}, "UTC", time.Date(2026, 11, 1, 4, 0, 0, 0, time.UTC), time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC), 5)
-	if err != nil {
-		testutil.FailErr(t, "generate fall-back", err)
-	}
-	if len(fallRows) != 1 || fallRows[0].DueAt != time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC) {
-		t.Fatalf("fall-back row = %+v, want single fire at first instance 2026-11-01T05:30:00Z", fallRows)
+	if _, err := questionrelations.ReadCalendar(questionrelations.ReaderContext{Now: func() time.Time { return base }},
+		recordrelations.Request{Equal: map[string]any{"zone": "Nowhere/Land"}}); err == nil {
+		t.Error("an unknown zone was read as another one")
 	}
 }
 
