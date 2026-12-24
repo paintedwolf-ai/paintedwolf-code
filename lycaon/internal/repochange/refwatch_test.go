@@ -209,7 +209,8 @@ func TestRefWatchReportsAFirstFetchAndANewTag(t *testing.T) {
 	}
 }
 
-// Deleting .git and cloning again in the same place keeps the watch.
+// Deleting .git and cloning again in the same place keeps the watch, however
+// the notices of both fall together.
 func TestRefWatchFollowsARepositoryThatWasReplaced(t *testing.T) {
 	t.Cleanup(func() { repochange.ResetDebouncerForTest(context.Background()) })
 	repochangetest.Acquire(t)
@@ -217,16 +218,20 @@ func TestRefWatchFollowsARepositoryThatWasReplaced(t *testing.T) {
 	seedBareGitLayout(t, dir)
 	root := canonicalTestDir(t, dir)
 	ensureLiveRoot(t, dir)
-	testutil.FailErr(t, "remove repository", os.RemoveAll(filepath.Join(dir, ".git")))
-	seedBareGitLayout(t, dir)
+	// A moved head that is still to be reported includes the changed tag.
 	var changed atomic.Int32
 	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-		if ev.ProjectDir == root && ev.Kind == repochange.RefsChanged {
+		if ev.ProjectDir == root && (ev.Kind == repochange.RefsChanged || ev.Kind == repochange.HeadMoved) {
 			changed.Add(1)
 		}
 	}))
-	tag := filepath.Join(dir, ".git", "refs", "tags", "v1")
-	testutil.FailErr(t, "make tag folder", os.MkdirAll(filepath.Dir(tag), 0o755))
-	testutil.FailErr(t, "write tag", os.WriteFile(tag, []byte("cccccccccccccccccccccccccccccccccccccccc\n"), 0o644))
-	testutil.WaitFor(t, "the new repository's tag is reported", func() bool { return changed.Load() > 0 })
+	testutil.FailErr(t, "remove repository", os.RemoveAll(filepath.Join(dir, ".git")))
+	seedBareGitLayout(t, dir)
+	tags := filepath.Join(dir, ".git", "refs", "tags")
+	testutil.FailErr(t, "make tag folder", os.MkdirAll(tags, 0o755))
+	for _, tag := range []string{"v1", "v2", "v3"} {
+		before := changed.Load()
+		testutil.FailErr(t, "write tag", os.WriteFile(filepath.Join(tags, tag), []byte("cccccccccccccccccccccccccccccccccccccccc\n"), 0o644))
+		testutil.WaitFor(t, tag+" of the new repository is reported", func() bool { return changed.Load() > before })
+	}
 }
