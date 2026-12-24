@@ -615,6 +615,7 @@ var stock = map[string]Code{
 	"TASK_SCOPE_WRITE_REQUIRED":                        {"TASK_SCOPE_WRITE_REQUIRED", api.ToolResultUiVisibilityBenign},
 	"TASK_WORKER_NAME_TAKEN":                           {"TASK_WORKER_NAME_TAKEN", api.ToolResultUiVisibilityBenign},
 	"TERMINAL_CAP_REACHED":                             {"TERMINAL_CAP_REACHED", api.ToolResultUiVisibilityBenign},
+	"TERMINAL_COMMAND_TOO_LONG":                        {"TERMINAL_COMMAND_TOO_LONG", api.ToolResultUiVisibilityBenign},
 	"TERMINAL_CONTROL_UNKNOWN":                         {"TERMINAL_CONTROL_UNKNOWN", api.ToolResultUiVisibilityBenign},
 	"TERMINAL_ID_REQUIRED":                             {"TERMINAL_ID_REQUIRED", api.ToolResultUiVisibilityBenign},
 	"TERMINAL_NOT_FOUND":                               {"TERMINAL_NOT_FOUND", api.ToolResultUiVisibilityBenign},

@@ -3357,6 +3357,12 @@
       "emit": "guard:terminal_session",
       "summary": "This session has reached its limit of {{ paintedwolf.background_limit }} live background processes, including terminals."
     },
+    "TERMINAL_COMMAND_TOO_LONG": {
+      "branch_instruction": "Type one command at a time and end it with {Enter}",
+      "category": "recoverable",
+      "emit": "guard:terminal_session",
+      "summary": "With this input, the unfinished command in the terminal would be longer than {{ paintedwolf.max_bytes }} bytes. Nothing was typed."
+    },
     "TERMINAL_CONTROL_UNKNOWN": {
       "branch_instruction": "Branch on Code TERMINAL_CONTROL_UNKNOWN; use a locked control token",
       "category": "recoverable",
