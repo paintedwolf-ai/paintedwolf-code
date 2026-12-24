@@ -16,6 +16,8 @@ type seriesPlanner struct {
 	c *Service
 }
 
+// syncLocked matches the root's series to the selected scanners. It stores them
+// together with the baselines they owe, so a caller may stop at any point.
 func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scanbase.SeriesRow, error) {
 	if p.c.roots.isRetired(canonical) {
 		return nil, nil
@@ -34,6 +36,7 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 	}
 	now := nowUTC(p.c)
 	out := make([]scanbase.SeriesRow, 0, len(selected))
+	var changed []scanbase.SeriesRow
 	for _, scanner := range selected {
 		row, err := p.c.series.GetSeries(ctx, canonical, scanner.ID)
 		if err != nil {
@@ -41,28 +44,32 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 		}
 		if row == nil {
 			// NoteTree initializes the file-count baseline on its first observation.
-			created := scanbase.SeriesRow{
-				CanonicalPath: canonical, ScannerID: scanner.ID,
-				Categories: scanner.Categories,
-				UpdatedAt:  now,
-			}
-			if err := p.c.series.UpsertSeries(ctx, created); err != nil {
-				return nil, err
-			}
-			row = &created
-		} else if !scanbase.SameCategories(row.Categories, scanner.Categories) {
+			row = &scanbase.SeriesRow{CanonicalPath: canonical, ScannerID: scanner.ID}
+		}
+		recategorized := !scanbase.SameCategories(row.Categories, scanner.Categories)
+		if recategorized {
 			row.Categories = append([]api.ScanCategory(nil), scanner.Categories...)
-			row.UpdatedAt = now
-			if err := p.c.series.UpsertSeries(ctx, *row); err != nil {
-				return nil, err
-			}
 		}
 		if _, err := refreshAvailabilityLocked(ctx, p.c, row); err != nil {
 			return nil, err
 		}
+		if p.oweBaseline(row, now) || recategorized {
+			row.UpdatedAt = now
+			changed = append(changed, *row)
+		}
 		out = append(out, *row)
 	}
-	return out, nil
+	return out, p.c.series.UpsertSeriesTogether(ctx, changed)
+}
+
+// oweBaseline makes a scanner without a covered generation due to record one.
+func (p seriesPlanner) oweBaseline(row *scanbase.SeriesRow, now time.Time) bool {
+	if row.LastCoveredSnapshotID != "" || row.WantsDispatch() || row.DispatchToken != "" || row.Unavailable() {
+		return false
+	}
+	row.DesiredTrigger = api.ScanTriggerAuthorityRefresh
+	p.arm(row, now, 0)
+	return true
 }
 
 func (p seriesPlanner) retireUnselectedLocked(ctx context.Context, canonical string, selected map[string]struct{}) error {
@@ -162,6 +169,10 @@ func (p seriesPlanner) arm(row *scanbase.SeriesRow, now time.Time, delay time.Du
 		due = row.MaxDueAt
 	}
 	if row.ConsecutiveFailures > 0 && !row.DueAt.IsZero() && due.Before(row.DueAt) {
+		due = row.DueAt
+	}
+	// Later changes are compared with the baseline, so a change does not delay it.
+	if row.LastCoveredSnapshotID == "" && !row.DueAt.IsZero() && due.After(row.DueAt) {
 		due = row.DueAt
 	}
 	row.DueAt = due

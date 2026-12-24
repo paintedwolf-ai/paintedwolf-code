@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"time"
 
@@ -199,11 +200,44 @@ func (s *SeriesStore) DeleteSeries(ctx context.Context, canonicalPath, scannerID
 }
 
 func (s *SeriesStore) UpsertSeries(ctx context.Context, row SeriesRow) error {
-	categories, err := categoriesJSON(row.Categories)
+	params, err := seriesParams(row)
 	if err != nil {
 		return err
 	}
-	err = s.tx.queries.UpsertScanSeries(ctx, db.UpsertScanSeriesParams{
+	err = s.tx.queries.UpsertScanSeries(ctx, params)
+	return finishUpsertSeries(s, row, err)
+}
+
+// UpsertSeriesTogether stores every row or none.
+func (s *SeriesStore) UpsertSeriesTogether(ctx context.Context, rows []SeriesRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	return db.InTx(ctx, s.tx.db, s.tx.queries, func() {
+		for _, row := range rows {
+			storeSeriesRuntimeState(s, row)
+		}
+		s.Changed.Notify()
+	}, func(q *db.Queries, _ *sql.Tx) error {
+		for _, row := range rows {
+			params, err := seriesParams(row)
+			if err != nil {
+				return err
+			}
+			if err := q.UpsertScanSeries(ctx, params); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func seriesParams(row SeriesRow) (db.UpsertScanSeriesParams, error) {
+	categories, err := categoriesJSON(row.Categories)
+	if err != nil {
+		return db.UpsertScanSeriesParams{}, err
+	}
+	return db.UpsertScanSeriesParams{
 		CanonicalPath: row.CanonicalPath, ScannerID: row.ScannerID, CategoriesJson: categories,
 		DesiredPassID:    row.DesiredPassID,
 		DesiredPathsJson: seriesPathsJSON(row.DesiredPaths), DesiredTrigger: string(row.DesiredTrigger),
@@ -216,8 +250,7 @@ func (s *SeriesStore) UpsertSeries(ctx context.Context, row SeriesRow) error {
 		LastCompletedAt: formatCadenceTime(row.LastCompletedAt), LastSuccessfulScanID: row.LastSuccessfulScanID,
 		LastCoveredSnapshotID:           row.LastCoveredSnapshotID,
 		LastCoveredExecutionFingerprint: row.LastCoveredExecutionFingerprint, UpdatedAt: formatCadenceTime(row.UpdatedAt),
-	})
-	return finishUpsertSeries(s, row, err)
+	}, nil
 }
 
 // DispatchClaimTTL bounds a persisted dispatch lease without a heartbeat.

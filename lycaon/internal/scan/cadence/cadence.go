@@ -86,23 +86,12 @@ func (c *Service) BaselineRoot(ctx context.Context, projectDir string) error {
 	if err != nil {
 		return err
 	}
-	planner := seriesPlanner{c: c}
 	c.mu.Lock()
-	series, err := planner.syncLocked(ctx, canonical)
+	series, err := seriesPlanner{c: c}.syncLocked(ctx, canonical)
+	c.mu.Unlock()
 	if err != nil || len(series) == 0 {
-		c.mu.Unlock()
 		return err
 	}
-	for i := range series {
-		if series[i].LastCoveredSnapshotID != "" || series[i].DispatchToken != "" || series[i].Unavailable() {
-			continue
-		}
-		if err := planner.requestRefreshLocked(ctx, &series[i], 0); err != nil {
-			c.mu.Unlock()
-			return err
-		}
-	}
-	c.mu.Unlock()
 	_, failures := (rootDispatcher{c: c}).dispatchRoot(ctx, canonical)
 	var transient []dispatchFailure
 	for _, failure := range failures {

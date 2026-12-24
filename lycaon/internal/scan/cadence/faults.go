@@ -110,11 +110,9 @@ func refreshAvailabilityLocked(ctx context.Context, c *Service, row *scanbase.Se
 	now := nowUTC(c)
 	row.ClearUnavailable()
 	row.ConsecutiveFailures = 0
-	if !row.WantsDispatch() && row.LastCoveredSnapshotID == "" {
-		row.DesiredTrigger = api.ScanTriggerAuthorityRefresh
-	}
-	if row.WantsDispatch() {
-		(seriesPlanner{c: c}).arm(row, now, 0)
+	planner := seriesPlanner{c: c}
+	if !planner.oweBaseline(row, now) && row.WantsDispatch() {
+		planner.arm(row, now, 0)
 	}
 	row.UpdatedAt = now
 	if err := c.series.UpsertSeries(ctx, *row); err != nil {
