@@ -72,7 +72,7 @@ func SendHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		}
 		if typed := tctx.Invocation.Typed; typed != nil {
 			// Read again at the write: the program may have ended during a review.
-			if typed.RunsChanged && bg.Terminal.ShellReads(tctx.Identity.SessionID, in.ID) {
+			if typed.RunsChanged && bg.Terminal.MayReachShell(tctx.Identity.SessionID, in.ID) {
 				return "", &toolrejection.ToolReject{Code: policycode.TerminalLineUnknown}
 			}
 			if tctx.Effects.Out != nil {

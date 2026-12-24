@@ -28,9 +28,11 @@ func (r *Terminal) Typing(sessionID, handle string) hitl.HeldTyping {
 	return proc.typing
 }
 
-// ShellReads reports whether a shell reads the terminal now. When that cannot
-// be told, as right after a program ended, it is taken to be one.
-func (r *Terminal) ShellReads(sessionID, handle string) bool {
+// MayReachShell reports whether a shell may read what is typed now. It may not
+// only while another program takes single keys: input for a program that reads
+// whole lines stays in the terminal for the shell when that program ends. What
+// cannot be read, as right after a program ended, counts as a shell.
+func (r *Terminal) MayReachShell(sessionID, handle string) bool {
 	proc, err := r.jobs.lookup(sessionID, handle)
 	if err != nil {
 		return true
@@ -41,11 +43,11 @@ func (r *Terminal) ShellReads(sessionID, handle string) bool {
 	if pty == nil {
 		return true
 	}
-	group, err := pty.ForegroundGroup()
-	if err != nil {
+	reader, err := pty.Reader()
+	if err != nil || reader.LineMode {
 		return true
 	}
-	programs, err := osprocess.GroupCommands(group)
+	programs, err := osprocess.GroupCommands(reader.Group)
 	return err != nil || !slices.ContainsFunc(programs, func(name string) bool { return !commandsurface.IsShell(name) })
 }
 

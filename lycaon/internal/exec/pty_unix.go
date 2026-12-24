@@ -3,6 +3,7 @@
 package exec
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -37,20 +38,27 @@ func startWithPTY(cmd *exec.Cmd, size WinSize) (*os.File, error) {
 	return main, nil
 }
 
-func (p *ptySession) ForegroundGroup() (int, error) {
+func (p *ptySession) Reader() (PTYReader, error) {
 	conn, err := p.main.SyscallConn()
 	if err != nil {
-		return 0, fmt.Errorf("terminal foreground: %w", err)
+		return PTYReader{}, fmt.Errorf("terminal reader: %w", err)
 	}
-	var group int
+	var reader PTYReader
 	var readErr error
-	if err := conn.Control(func(fd uintptr) { group, readErr = unix.IoctlGetInt(int(fd), unix.TIOCGPGRP) }); err != nil {
-		return 0, fmt.Errorf("terminal foreground: %w", err)
+	err = conn.Control(func(fd uintptr) {
+		reader.Group, readErr = unix.IoctlGetInt(int(fd), unix.TIOCGPGRP)
+		if readErr != nil {
+			return
+		}
+		var mode *unix.Termios
+		if mode, readErr = unix.IoctlGetTermios(int(fd), readTermios); readErr == nil {
+			reader.LineMode = mode.Lflag&unix.ICANON != 0
+		}
+	})
+	if err := errors.Join(err, readErr); err != nil {
+		return PTYReader{}, fmt.Errorf("terminal reader: %w", err)
 	}
-	if readErr != nil {
-		return 0, fmt.Errorf("terminal foreground: %w", readErr)
-	}
-	return group, nil
+	return reader, nil
 }
 
 func (p *ptySession) Resize(size WinSize) error {

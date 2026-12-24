@@ -16,8 +16,8 @@ func startWithPTY(cmd *exec.Cmd, size WinSize) (*os.File, error) {
 	return nil, fmt.Errorf("%w: ConPTY not yet supported", ErrPTYUnsupported)
 }
 
-func (p *ptySession) ForegroundGroup() (int, error) {
-	return 0, fmt.Errorf("%w: ConPTY not yet supported", ErrPTYUnsupported)
+func (p *ptySession) Reader() (PTYReader, error) {
+	return PTYReader{}, fmt.Errorf("%w: ConPTY not yet supported", ErrPTYUnsupported)
 }
 
 func (p *ptySession) Resize(size WinSize) error {

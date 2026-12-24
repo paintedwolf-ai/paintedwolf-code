@@ -109,7 +109,7 @@ type typedTerminal struct {
 }
 
 func (s *typedTerminal) Typing(string, string) hitl.HeldTyping { return s.held }
-func (s *typedTerminal) ShellReads(string, string) bool        { return !s.program }
+func (s *typedTerminal) MayReachShell(string, string) bool     { return !s.program }
 
 func newTypedTerminal(t *testing.T) *typedTerminal {
 	t.Helper()

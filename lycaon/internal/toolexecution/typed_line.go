@@ -14,8 +14,8 @@ import (
 type TypingTerminals interface {
 	// Typing returns the unfinished line.
 	Typing(sessionID, terminalID string) hitl.HeldTyping
-	// ShellReads reports whether a shell reads what is typed now.
-	ShellReads(sessionID, terminalID string) bool
+	// MayReachShell reports whether a shell may read what is typed now.
+	MayReachShell(sessionID, terminalID string) bool
 }
 
 // SetTypingTerminals supplies the terminals that earlier calls typed into.
@@ -35,7 +35,7 @@ func (e *Boundary) continueTypedLine(args map[string]any, tc *tools.ToolContext)
 	id, _ := args["id"].(string)
 	id = strings.TrimSpace(id)
 	typed := e.typingTerminals.Typing(tc.Identity.SessionID, id).Continue(arg, args)
-	if typed.RunsChanged && e.typingTerminals.ShellReads(tc.Identity.SessionID, id) {
+	if typed.RunsChanged && e.typingTerminals.MayReachShell(tc.Identity.SessionID, id) {
 		return &toolrejection.ToolReject{Code: policycode.TerminalLineUnknown}
 	}
 	if typed.Next.Line.TooLong() {

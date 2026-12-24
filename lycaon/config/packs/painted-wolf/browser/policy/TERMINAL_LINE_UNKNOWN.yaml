@@ -11,11 +11,11 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:terminal_session
 message: the command line in the shell is not known
-what: '{Enter} would run a line that a key such as {Tab} or {Up} may have changed. Nothing was typed.'
+what: 'A shell may read this input, now or after the running program ends, and {Enter} would run a line that a key such as {Tab} or {Up} may have changed. Nothing was typed.'
 cause: Completion, history and cursor keys are carried out by the shell, which does not report the line they leave.
 why: A command has to be known before it runs.
-fix: Send {Ctrl-C} to clear the line, then type the whole command and end it with {Enter}.
-instead: Type whole commands at a shell prompt; use these keys inside other programs
+fix: If a program is still running, wait for it to end. Then send {Ctrl-C} to clear the line, type the whole command and end it with {Enter}.
+instead: Type whole commands at a shell prompt; use these keys in programs that react to single keys
 x-paintedwolf-scenarios:
   - id: default
     vars:
