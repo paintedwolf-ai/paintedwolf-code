@@ -436,6 +436,7 @@ var (
 	SandboxLoopbackConnectDenied                = Code{"SANDBOX_LOOPBACK_CONNECT_DENIED", api.ToolResultUiVisibilityBenign}
 	SandboxLoopbackConnectRequestInvalid        = Code{"SANDBOX_LOOPBACK_CONNECT_REQUEST_INVALID", api.ToolResultUiVisibilityBenign}
 	SandboxPathTooLong                          = Code{"SANDBOX_PATH_TOO_LONG", api.ToolResultUiVisibilityBenign}
+	SandboxProjectFolderRefused                 = Code{"SANDBOX_PROJECT_FOLDER_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxReadPathDenied                       = Code{"SANDBOX_READ_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	SandboxSocketPathChanged                    = Code{"SANDBOX_SOCKET_PATH_CHANGED", api.ToolResultUiVisibilityBenign}
 	SandboxSocketPathDenied                     = Code{"SANDBOX_SOCKET_PATH_DENIED", api.ToolResultUiVisibilityBenign}

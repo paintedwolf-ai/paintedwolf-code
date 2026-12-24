@@ -81,6 +81,10 @@ type Filesystem struct {
 	ReadOnlyNames []NamedFloor `json:"read_only_names,omitempty"`
 	// PinnedAncestors hold directory entries against unlink and rename.
 	PinnedAncestors []string `json:"pinned_ancestors,omitempty"`
+	// HeldNames refuse any new entry at or below them, without a mount.
+	HeldNames []string `json:"held_names,omitempty"`
+	// HeldFolders may be made as new, empty folders and in no other way.
+	HeldFolders []string `json:"held_folders,omitempty"`
 }
 
 // Network modes, matching the confinement's network mode names.
@@ -293,7 +297,7 @@ func (p Plan) Validate() error {
 
 // sorted orders every list so plans compare and apply deterministically.
 func (f Filesystem) sorted() Filesystem {
-	for _, list := range []*[]string{&f.WriteRoots, &f.WriteFiles, &f.ControlPlaneWriteFiles, &f.WriteOnlyFiles, &f.ReadOnly, &f.Hidden, &f.Restored, &f.PinnedAncestors} {
+	for _, list := range []*[]string{&f.WriteRoots, &f.WriteFiles, &f.ControlPlaneWriteFiles, &f.WriteOnlyFiles, &f.ReadOnly, &f.Hidden, &f.Restored, &f.PinnedAncestors, &f.HeldNames, &f.HeldFolders} {
 		*list = dedupeSorted(*list)
 	}
 	sort.Slice(f.ReadOnlyNames, func(i, j int) bool {

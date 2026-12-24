@@ -890,7 +890,6 @@ func TestProxyOnlyRoutesThroughInAppProxy(t *testing.T) {
 			[]string{"-sf", "--max-time", "5", upstream.URL}, c)
 		testutil.FailErr(t, "confine.Command failed", err)
 		defer cleanup()
-		cmd.Env = confine.ProcessEnvironment(os.Environ(), c)
 		_ = cmd.Run()
 		return cmd.ProcessState.ExitCode()
 	}
