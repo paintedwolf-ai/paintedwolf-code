@@ -41,7 +41,7 @@ func (s *workspaceStore) openCatalog(ctx context.Context) error {
 	if err := s.acquireWriter(ctx); err != nil {
 		return err
 	}
-	if err = s.boundary(ctx, "BEGIN IMMEDIATE"); err != nil {
+	if err := s.boundary(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
 	if err := s.pin(ctx); err != nil {
