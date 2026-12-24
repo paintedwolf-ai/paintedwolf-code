@@ -5474,7 +5474,7 @@ type GitWorktreeLandResult struct {
 	BaseBranch string `json:"base_branch"`
 	// Commits merged; zero when landed is false.
 	Commits int `json:"commits"`
-	// Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict.
+	// Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict, merge_failed.
 	Reason string `json:"reason"`
 	// Repo-toplevel-relative conflict paths when reason is conflict.
 	Conflicts []string `json:"conflicts"`
