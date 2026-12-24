@@ -73,13 +73,6 @@ type Event struct {
 	FSJailed              string
 	RootsDigest           string
 	LoopbackAccess        string // "true" when direct localhost authority applies
-	SocketCount           string
-	SocketCapability      string
-	SocketApprovedPath    []string
-	SocketResolvedPath    []string
-	SocketScope           []string
-	SocketGrantState      []string
-	EffectiveAuthority    []string
 	DirectIP              string
 	Visibility            string
 	DeclaredDestination   []string
@@ -90,6 +83,33 @@ type Event struct {
 	// projects as unproven so an unset producer fails toward asking.
 	EffectReach     string
 	executionGroups []Event
+	SocketFacts
+}
+
+// SocketFacts are the sockets an action may reach. The lists are parallel: one
+// index is one socket.
+type SocketFacts struct {
+	SocketCount        string
+	SocketCapability   string
+	SocketApprovedPath []string
+	SocketResolvedPath []string
+	SocketScope        []string
+	SocketGrantState   []string
+	EffectiveAuthority []string
+}
+
+func projectSockets(sockets []SocketObservation) SocketFacts {
+	var facts SocketFacts
+	for _, socket := range canonicalSockets(sockets, 8) {
+		facts.SocketApprovedPath = append(facts.SocketApprovedPath, socket.ApprovedPath)
+		facts.SocketResolvedPath = append(facts.SocketResolvedPath, socket.ResolvedPath)
+		facts.SocketScope = append(facts.SocketScope, socket.Scope)
+		facts.SocketGrantState = append(facts.SocketGrantState, socket.GrantState)
+		facts.EffectiveAuthority = append(facts.EffectiveAuthority, socket.EffectiveAuthority)
+	}
+	facts.SocketCount = intString(len(facts.SocketApprovedPath))
+	facts.SocketCapability = socketCapability(facts.SocketScope)
+	return facts
 }
 
 // Bounds for the tool-argument projection that gives argv-less tools something to
@@ -552,15 +572,7 @@ func applyObservationFields(ev *Event, in ActionObservation) {
 	ev.FSJailed = boolString(in.Boundary.FSJailed)
 	ev.RootsDigest = rootsDigest(in.Boundary.Roots)
 	ev.LoopbackAccess = boolString(in.Boundary.LoopbackAccess)
-	for _, socket := range canonicalSockets(in.Sockets, 8) {
-		ev.SocketApprovedPath = append(ev.SocketApprovedPath, socket.ApprovedPath)
-		ev.SocketResolvedPath = append(ev.SocketResolvedPath, socket.ResolvedPath)
-		ev.SocketScope = append(ev.SocketScope, socket.Scope)
-		ev.SocketGrantState = append(ev.SocketGrantState, socket.GrantState)
-		ev.EffectiveAuthority = append(ev.EffectiveAuthority, socket.EffectiveAuthority)
-	}
-	ev.SocketCount = intString(len(ev.SocketApprovedPath))
-	ev.SocketCapability = socketCapability(ev.SocketScope)
+	ev.SocketFacts = projectSockets(in.Sockets)
 	ev.DirectIP = boolString(in.Boundary.DirectIP)
 	ev.Visibility = strings.TrimSpace(in.Visibility)
 	ev.DeclaredDestination = canonicalBounded(in.DeclaredDestinations, 32)
