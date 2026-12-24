@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -30,13 +31,13 @@ func TestBorrowedTreeParity(t *testing.T) {
 			if want.Failure != nil || len(want.Definitions) == 0 {
 				t.Fatalf("missing independent definitions: %+v", want)
 			}
-			parses := 0
-			ctx := tsparse.WithParseObserver(t.Context(), func(*gotreesitter.Language, []byte) { parses++ })
+			var parses tsparsetest.Counter
+			ctx := parses.Count(t.Context())
 			owned, err := tsparse.Parse(ctx, entry.Language(), src, tsparse.Analysis)
 			testutil.FailErr(t, "parse independent host", err)
 			facts := borrowTwice(t, ctx, entry, owned, want.Definitions)
-			if parses != 1 {
-				t.Fatalf("borrowing parsed again: %d parses", parses)
+			if parses.Load() != 1 {
+				t.Fatalf("borrowing parsed again: %d parses", parses.Load())
 			}
 			clear(src)
 			if !reflect.DeepEqual(facts.Definitions, want.Definitions) {

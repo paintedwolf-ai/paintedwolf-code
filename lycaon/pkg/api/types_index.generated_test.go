@@ -509,7 +509,6 @@ var generatedDTOs = map[string]any{
 	"ProjectEvent":                          api.ProjectEvent{},
 	"ProjectListResponse":                   api.ProjectListResponse{},
 	"ProjectPromotion":                      api.ProjectPromotion{},
-	"ProjectPromotionResidual":              api.ProjectPromotionResidual{},
 	"ProjectRemovalAssessment":              api.ProjectRemovalAssessment{},
 	"ProjectRemovalCheck":                   api.ProjectRemovalCheck{},
 	"ProjectRemovalExtension":               api.ProjectRemovalExtension{},

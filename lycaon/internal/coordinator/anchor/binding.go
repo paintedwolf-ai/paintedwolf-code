@@ -200,9 +200,9 @@ func (b *Binding) IsInform() bool {
 	return b != nil && strings.EqualFold(strings.TrimSpace(b.Effect), "inform")
 }
 
-// setTemplate checks the binding's inform shape and records what its template
-// declares.
-func (b *Binding) setTemplate(parts string, currentRoots bool) error {
+// setTemplate checks the binding's inform shape and records the parts its
+// template declares.
+func (b *Binding) setTemplate(parts string) error {
 	if b.IsInform() && b.Render == "" {
 		return errors.New("inform requires render")
 	}
@@ -216,9 +216,9 @@ func (b *Binding) setTemplate(parts string, currentRoots bool) error {
 	if layout != kick.PartsInstruction && (!b.IsInform() || b.HintCode != "") {
 		return errors.New("parts requires a template inform")
 	}
-	if currentRoots && (!b.IsInform() || b.HintCode != "") {
+	if b.CurrentRoots && (!b.IsInform() || b.HintCode != "") {
 		return errors.New("current_roots requires a template inform")
 	}
-	b.Parts, b.CurrentRoots = layout, currentRoots
+	b.Parts = layout
 	return nil
 }

@@ -81,16 +81,13 @@ func (s *LocalData) handleGetLocalData(w http.ResponseWriter, r *http.Request) {
 	}
 	out := wire.LocalDataStatus{Buckets: make([]wire.LocalDataBucketStatus, 0, len(rows))}
 	for _, row := range rows {
-		st := wire.LocalDataBucketStatus{
-			ID:          wire.LocalDataBucketId(row.ID),
-			Present:     row.Present,
-			Rebuildable: row.Rebuildable,
-		}
-		if row.Bytes > 0 {
-			st.Bytes = row.Bytes
-		}
-		st.UnavailableEntries = row.Unavailable
-		out.Buckets = append(out.Buckets, st)
+		out.Buckets = append(out.Buckets, wire.LocalDataBucketStatus{
+			ID:                 wire.LocalDataBucketId(row.ID),
+			Present:            row.Present,
+			Rebuildable:        row.Rebuildable,
+			Bytes:              row.Bytes,
+			UnavailableEntries: row.Unavailable,
+		})
 	}
 	httpio.WriteJSON(w, http.StatusOK, out)
 }

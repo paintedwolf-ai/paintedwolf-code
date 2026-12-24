@@ -221,16 +221,17 @@ func (r *Registry) parseBindingDoc(doc bindingDoc) (*Binding, error) {
 		return nil, err
 	}
 	b := &Binding{
-		On:         on,
-		Selector:   doc.Selector,
-		Effect:     effect,
-		When:       strings.TrimSpace(doc.When),
-		Render:     strings.TrimSpace(doc.Render),
-		HintCode:   strings.TrimSpace(doc.HintCode),
-		Tier:       tier,
-		Invariants: doc.Invariants,
+		On:           on,
+		Selector:     doc.Selector,
+		Effect:       effect,
+		When:         strings.TrimSpace(doc.When),
+		Render:       strings.TrimSpace(doc.Render),
+		HintCode:     strings.TrimSpace(doc.HintCode),
+		Tier:         tier,
+		CurrentRoots: doc.CurrentRoots,
+		Invariants:   doc.Invariants,
 	}
-	if err := b.setTemplate(doc.Parts, doc.CurrentRoots); err != nil {
+	if err := b.setTemplate(doc.Parts); err != nil {
 		return nil, err
 	}
 	if r.loader != nil && b.When != "" {
