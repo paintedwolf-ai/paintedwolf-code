@@ -15,8 +15,7 @@ import (
 // ReadTasks computes tasks rows inside rc.Tx with kind and id pushdown.
 // Watermarks (started_seq, settled_seq) come from durable task_event_watermarks
 // captured at actual start and settlement in the active epoch and reader's
-// permission scope, so pruning never alters bounds and withheld grants never
-// leak watermarks.
+// permission scope, so withheld grants never leak watermarks.
 func ReadTasks(ctx context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.TasksRow, error) {
 	if rc.Tx == nil {
 		return nil, errors.New("questionrelations: read transaction required")

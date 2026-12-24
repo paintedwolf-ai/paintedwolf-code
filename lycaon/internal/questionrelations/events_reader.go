@@ -61,7 +61,7 @@ func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Reque
 	// Every catalog-derived visibility basis is materialized at write time in
 	// event_log_visibility_epochs / event_log_visible_seq so seq is assigned
 	// strictly by the reader's permission basis before any SQL kind filter and
-	// never shifts under pruning or restart.
+	// never shifts under a restart.
 	materializedEpoch, materialized, err := questionledgers.LookupVisibilityBasisTx(ctx, rc.Tx, sessionID, activeLedgerEpoch, basisKey)
 	if err != nil {
 		return nil, err

@@ -194,7 +194,6 @@ type EventKindSpec struct {
 	HasTaskOutcome      bool
 	HasRequirementState bool
 	HasReason           bool
-	IsVerification      bool
 	SinceOpenTarget     string
 }
 
