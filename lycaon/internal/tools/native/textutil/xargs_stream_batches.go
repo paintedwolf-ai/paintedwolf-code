@@ -43,8 +43,11 @@ func newXargsBatcher(input *xargsInput, plan xargsPlan) (*xargsBatcher, error) {
 		}
 	}
 	b.size = b.commandBytes()
-	if err := b.overflow(b.size, b.words()); err != nil {
-		return nil, err
+	// With -I the command is a template, and only what it becomes has a size.
+	if !plan.replacing {
+		if err := b.overflow(b.size, b.words()); err != nil {
+			return nil, err
+		}
 	}
 	return b, nil
 }
