@@ -140,25 +140,17 @@ def _read_weights(root):
 
 def _planned_packages(stage):
     if not isinstance(stage, dict):
-        return []
+        return None
     planned = stage.get("planned_packages")
-    if isinstance(planned, list):
-        return list(dict.fromkeys(p for p in planned if isinstance(p, str) and p))
-    command = stage.get("command")
-    if isinstance(command, list) and "--" in command:
-        tail = command[len(command) - command[::-1].index("--"):]
-        selected = set(stage["packages"]) if isinstance(stage.get("packages"), list) else None
-        tokens = [item for item in tail if isinstance(item, str) and item and not item.startswith("-")
-                  and (selected is None or item in selected)]
-        return list(dict.fromkeys(tokens))
-    return []
+    if not isinstance(planned, list):
+        return None
+    return list(dict.fromkeys(p for p in planned if isinstance(p, str) and p))
 
 
-def _stage_starts(path, stage):
+def _stage_starts(path):
     """Observed binary launch rank (1-based) and relative start offset per package, or None if stream is missing."""
     if not path.is_file():
         return None
-    origin_mono = stage.get("started_monotonic") if isinstance(stage, dict) else None
     launches = {}
     rank = 0
     for line in path.read_text(errors="replace").splitlines():
@@ -172,13 +164,7 @@ def _stage_starts(path, stage):
         if not isinstance(package, str) or not package or package in launches:
             continue
         rank += 1
-        offset = None
-        if valid_seconds(event.get("start_offset"), allow_zero=True):
-            offset = round(float(event["start_offset"]), 3)
-        elif (valid_seconds(event.get("started_monotonic"), allow_zero=True)
-              and valid_seconds(origin_mono, allow_zero=True)
-              and event["started_monotonic"] >= origin_mono):
-            offset = round(float(event["started_monotonic"] - origin_mono), 3)
+        offset = round(float(event["start_offset"]), 3) if valid_seconds(event.get("start_offset"), allow_zero=True) else None
         launches[package] = {"observed_rank": rank, "start_offset": offset}
     return launches
 
@@ -217,39 +203,48 @@ def launch_summary(root):
         for stage in stages:
             if not isinstance(stage, dict):
                 continue
-            has_go = isinstance(stage.get("packages"), list) or isinstance(stage.get("planned_packages"), list)
             planned = _planned_packages(stage)
             raw_selected = stage.get("packages")
             selected = (list(dict.fromkeys(p for p in raw_selected if isinstance(p, str) and p))
-                        if isinstance(raw_selected, list) else list(planned))
+                        if isinstance(raw_selected, list) else (list(planned) if planned is not None else None))
+            raw_measured = stage.get("measured_packages")
+            measured_set = ({p for p in raw_measured if isinstance(p, str) and p}
+                            if isinstance(raw_measured, list) else None)
             stage_id = stage.get("stage_id") if isinstance(stage.get("stage_id"), str) else ""
             starts_path = (batch / f"{stage_id}-events.starts") if stage_id else None
             events_path = (batch / f"{stage_id}-events.jsonl") if stage_id else None
-            if not has_go and not planned and not (starts_path and starts_path.is_file()):
+            if selected is None and not (starts_path and starts_path.is_file()):
                 continue
             if starts_path is not None:
                 seen_streams.add(starts_path)
-            stage_rows.append((stage, selected, planned, starts_path, events_path))
+            stage_rows.append((selected, planned, measured_set, starts_path, events_path))
     for starts_path in sorted((root / "verification").glob("*/stage-*-events.starts")):
         if starts_path in seen_streams:
             continue
-        stage_rows.append(({}, [], [], starts_path, starts_path.with_suffix(".jsonl")))
+        stage_rows.append((None, None, None, starts_path, starts_path.with_suffix(".jsonl")))
     if not stage_rows:
         return None
     selected_all = []
+    measured_all = set()
     launched_all = set()
+    plan_complete = True
     starts_complete = True
     largest = None
-    for stage, selected, planned, starts_path, events_path in stage_rows:
-        planned_ranks = {name: index for index, name in enumerate(planned, start=1)}
-        launches = _stage_starts(starts_path, stage) if starts_path is not None else None
+    for selected, planned, measured_set, starts_path, events_path in stage_rows:
+        planned_ranks = {name: index for index, name in enumerate(planned, start=1)} if planned is not None else {}
+        launches = _stage_starts(starts_path) if starts_path is not None else None
         actuals = _stage_actuals(events_path) if events_path is not None else {}
         if launches is None:
             starts_complete = False
         else:
             launched_all.update(launches)
-        stage_selected = selected or (list(launches) if launches else list(actuals))
-        selected_all.extend(stage_selected)
+        if selected is None:
+            plan_complete = False
+            stage_known = None
+        else:
+            selected_all.extend(selected)
+            stage_known = (measured_set & set(selected)) if measured_set is not None else set(measured_packages(selected, weights))
+            measured_all.update(stage_known)
         for name, seconds in actuals.items():
             candidate_key = (-seconds, name)
             if largest is None or candidate_key < largest[0]:
@@ -257,17 +252,22 @@ def launch_summary(root):
                 largest = (candidate_key, {
                     "package": name,
                     "seconds": seconds,
-                    "measured": name in measured_packages([name], weights),
+                    "measured": (name in stage_known) if stage_known is not None else None,
                     "planned_rank": planned_ranks.get(name),
                     "observed_rank": observed["observed_rank"] if observed is not None else None,
                     "start_offset": observed["start_offset"] if observed is not None else None,
                 })
-    unique_selected = list(dict.fromkeys(selected_all))
-    known = measured_packages(unique_selected, weights)
+    if plan_complete:
+        unique_selected = list(dict.fromkeys(selected_all))
+        selected_count = len(unique_selected)
+        measured_count = len(measured_all & set(unique_selected))
+        unmeasured_count = selected_count - measured_count
+    else:
+        selected_count = measured_count = unmeasured_count = None
     return {
-        "selected": len(unique_selected),
-        "measured": len(known),
-        "unmeasured": len(unique_selected) - len(known),
+        "selected": selected_count,
+        "measured": measured_count,
+        "unmeasured": unmeasured_count,
         "launched": len(launched_all) if starts_complete else None,
         "largest": largest[1] if largest is not None else None,
     }

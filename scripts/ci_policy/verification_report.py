@@ -118,12 +118,10 @@ def launch_summary_lines(launch):
     launched = launch.get("launched")
     lines = ["#### Package launch", ""]
     counts = []
-    if type(selected) is int:
-        counts.append(f"{selected} selected")
-    if type(measured) is int:
-        counts.append(f"{measured} measured")
-    if type(unmeasured) is int:
-        counts.append(f"{unmeasured} unmeasured")
+    if type(selected) is int and type(measured) is int and type(unmeasured) is int:
+        counts += [f"{selected} selected", f"{measured} measured", f"{unmeasured} unmeasured"]
+    else:
+        counts.append("plan unavailable")
     if type(launched) is int:
         counts.append(f"{launched} launched")
     else:

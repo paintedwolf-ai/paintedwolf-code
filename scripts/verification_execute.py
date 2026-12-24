@@ -597,12 +597,14 @@ class Executor:
         events = self.directory / (stage_id + "-events.jsonl")
         go_stage = None
         planned = None
+        measured_names = None
         if first["kind"] == "go":
             # This host's history takes precedence over hosted measurements.
             durations = measured_packages(packages, {**self.measured, **package_durations(self.queue, key)})
             flags = [*first["options"], *first["flags"]]
             go_stage = packages, durations, go_flags(os.environ, flags).race, flags
             planned = package_order(packages, durations, sharded=bool(os.environ.get("PW_GO_SHARD")))
+            measured_names = sorted(durations)
             command = digest_command(first, planned)
         else:
             command = task_command(first)
@@ -670,6 +672,7 @@ class Executor:
         if first["kind"] == "go":
             job["failures"] = {}
             job["planned_packages"] = planned
+            job["measured_packages"] = measured_names
         if continuation_path is not None:
             job["continuation_path"] = continuation_path
         if prior is not None:
@@ -804,6 +807,8 @@ class Executor:
             result["packages"] = packages
             if "planned_packages" in job:
                 result["planned_packages"] = job["planned_packages"]
+            if "measured_packages" in job:
+                result["measured_packages"] = job["measured_packages"]
             result["child_scan_seconds"] = round(sum(scans), 3)
         self.history = read_history(self.queue)
         self.stages.append(result)

@@ -282,7 +282,7 @@ def main():
             prefix="package-child-", dir=environment["PW_TEST_SCRATCH_ROOT"]) as owner:
         if starts:
             record = {"package": package, "workers": workers}
-            offset = start_offset(environment, started)
+            offset = start_offset(environment, time.monotonic())
             if offset is not None:
                 record["start_offset"] = offset
             emit(starts, record)
