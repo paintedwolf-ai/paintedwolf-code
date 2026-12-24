@@ -682,7 +682,7 @@ pathlib.Path("shared/doc.txt").write_text("STALE_AGENT_WRITE\n", encoding="utf-8
 		// Independent verification: concurrent user edit & disk files preserved intact.
 		edDraft, edHist := editor.Snapshot("ws", "shared/doc.txt")
 		if string(edDraft.Bytes) != "CONCURRENT_USER_EDIT_V2\n" || edDraft.Revision != 2 {
-			t.Fatalf("editor draft corrupted on conflict: rev=%q bytes=%q", edDraft.Revision, string(edDraft.Bytes))
+			t.Fatalf("editor draft corrupted on conflict: rev=%d bytes=%q", edDraft.Revision, string(edDraft.Bytes))
 		}
 		if len(edHist) != 2 || edHist[0] != 1 || edHist[1] != 2 {
 			t.Fatalf("unexpected conflict revision history: %v", edHist)
