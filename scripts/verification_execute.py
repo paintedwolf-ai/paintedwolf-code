@@ -666,19 +666,25 @@ class Executor:
             job["continued_from"] = prior
         return job
 
-    def early_failures(self, job):
-        """A request whose package already failed has its answer and stops waiting on the rest of the stage;
-        the stage continues only for requests still interested in it."""
+    def publish_wait_advisories(self, job):
         if "events" not in job:
             return
-        stage_id = job["result"]["stage_id"]
-        stage_progress = self.progress.get(stage_id)
-        for record in job["events"].wait_advisories():
+        records = job["events"].wait_advisories()
+        if not records:
+            return
+        stage_progress = self.progress.get(job["result"]["stage_id"])
+        for record in records:
             print(wait_advisory.format_progress_line(record), flush=True)
             if stage_progress is not None:
                 items = stage_progress.setdefault("wait_advisories", [])
                 if len(items) < wait_advisory.MAX_STAGE_ADVISORIES:
                     items.append(record)
+
+    def early_failures(self, job):
+        """A request whose package already failed has its answer and stops waiting on the rest of the stage;
+        the stage continues only for requests still interested in it."""
+        if "events" not in job:
+            return
         fresh = job["events"].failures()
         remaining = job["events"].tail.bound()
         if remaining is not None:
@@ -917,6 +923,7 @@ class Executor:
                         self.progress.pop(job["result"]["stage_id"])
                         completed = True
                     else:
+                        self.publish_wait_advisories(job)
                         self.early_failures(job)
                 if completed:
                     maintain()
