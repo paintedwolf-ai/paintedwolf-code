@@ -140,7 +140,7 @@ func (s *workspaceStore) objectEvidence(ctx context.Context, db, name string, ex
 // acquires new provenance, even if no columns of this view are read.
 func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps proof) error {
 	text := "SELECT * FROM " + quote(db) + "." + quote(name) + " LIMIT 0"
-	plan, err := s.policy.Compile(s.c, text, []string{"SELECT"})
+	plan, err := s.policy.Compile(ctx, s.c, text, []string{"SELECT"})
 	if err != nil {
 		return err
 	}

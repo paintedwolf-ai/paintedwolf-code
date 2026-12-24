@@ -23,13 +23,13 @@ type askGroup struct {
 	rels  []recordrelations.Name
 }
 
-func (d *askDemand) add(records *recordsql.Module, p *admit.Plan) {
+func (d *askDemand) add(records *recordsql.Module, policy admit.Policy, p *admit.Plan) {
 	for obj := range p.Reads {
 		reach := records.Reach(strings.ToLower(obj.DB))
 		if reach == nil {
 			continue
 		}
-		meta, ok := recordrelations.Lookup(obj.Name)
+		meta, ok := policy.Record(obj.DB, obj.Name)
 		if !ok || !reach.NeedsApproval(meta.Kind) {
 			continue
 		}
@@ -101,7 +101,7 @@ func (s *session) askPlan(ctx context.Context, p *admit.Plan) error {
 		return nil
 	}
 	var ask askDemand
-	ask.add(s.records, p)
+	ask.add(s.records, s.store.policy, p)
 	return ask.request(ctx)
 }
 
@@ -113,7 +113,7 @@ func (s *session) requireApproval(p *admit.Plan) error {
 		absent = recordrelations.ApprovalInTransaction
 	}
 	var ask askDemand
-	ask.add(s.records, p)
+	ask.add(s.records, s.store.policy, p)
 	for _, reach := range ask.order {
 		g := ask.groups[reach]
 		if err := reach.RequireApproval(g.kinds[0], g.rels[0], absent); err != nil {
@@ -191,7 +191,7 @@ func (f *preflight) sql(ctx context.Context, text string, toks []string) error {
 	}
 	var p *admit.Plan
 	err = sqlconn.MeterWithClock(ctx, f.s.store.c, sqlconn.StatementDeadline, f.s.deadlineAfter, func(context.Context) (err error) {
-		p, err = f.s.compile(text, toks)
+		p, err = f.s.compile(ctx, text, toks)
 		return err
 	})
 	if ctx.Err() != nil {
@@ -200,7 +200,7 @@ func (f *preflight) sql(ctx context.Context, text string, toks []string) error {
 	if err != nil {
 		return errPreflightStop
 	}
-	f.ask.add(f.s.records, p)
+	f.ask.add(f.s.records, f.s.store.policy, p)
 	return nil
 }
 

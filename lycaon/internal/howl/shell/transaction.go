@@ -122,12 +122,12 @@ func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {
 	frozen, ok := freezeHostRequest(req)
 	if !ok {
 		if err := s.copyState.CheckWrite(admit.Fold(req.Table), nil); err != nil {
-			return classify(RecordsCopyRefused, err)
+			return s.rollbackAfter(ctx, classify(RecordsCopyRefused, err))
 		}
 		return fail(Admission, "invalid host request payload")
 	}
 	if err := s.copyState.checkFrozenHostRequest(frozen, s.store.in.IsMintedID, nil); err != nil {
-		return classify(RecordsCopyRefused, err)
+		return s.rollbackAfter(ctx, classify(RecordsCopyRefused, err))
 	}
 	if s.store.autocommit() {
 		if s.store.in.OperationID == "" {
@@ -229,7 +229,10 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		}
 		// Commit is now the point of no return. Do not obscure a successful
 		// commit with a late cancellation from the caller.
-		_, err := s.store.c.ExecContext(context.WithoutCancel(ctx), sql)
+		err := s.copyState.Commit(func() error {
+			_, err := s.store.c.ExecContext(context.WithoutCancel(ctx), sql)
+			return err
+		})
 		if err == nil {
 			s.store.generations["main"] = commit.Generation
 			s.result.Commits = append(s.result.Commits, commit)
@@ -238,6 +241,9 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		}
 		return err
 	})
+	if Kind(err) == RecordsCopyRefused {
+		return s.rollbackAfter(ctx, err)
+	}
 	if err != nil {
 		return fmt.Errorf("workspace publication: %w", err)
 	}

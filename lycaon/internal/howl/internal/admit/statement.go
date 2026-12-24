@@ -3,9 +3,11 @@
 package admit
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -94,6 +96,9 @@ type Policy struct {
 	// authority for this invocation. Nil means unrestricted (legacy callers).
 	Reach    *recordrelations.Reach
 	metadata bool
+	// saved maps a name only the records database declares to the schema whose
+	// own table or view of that name an unqualified use means.
+	saved map[string]string
 }
 
 // Fold implements SQLite's ASCII case-insensitive identifier comparison.
@@ -129,11 +134,68 @@ func Identifier(token string) string {
 // records databases may declare the same name; an empty db resolves main first,
 // as SQLite does.
 func (a Policy) Object(db, name string) schema.Object {
+	db = a.schemaOf(db, name)
 	root, record := a.Objects[name], a.Objects[schema.RecordsSchema+"."+name]
 	if record.Kind != 0 && (a.Sourceless[db] || db == "" && (root.Kind == 0 || a.Sourceless["main"])) {
 		return record
 	}
 	return root
+}
+
+// schemaOf returns db, or for an unqualified name the schema of the saved or
+// TEMP object that SQLite finds before the records database.
+func (a Policy) schemaOf(db, name string) string {
+	if db == "" {
+		return a.saved[name]
+	}
+	return db
+}
+
+// Record returns the record relation that schema db serves as name. A table
+// someone saved under a relation's name is not one.
+func (a Policy) Record(db, name string) (recordrelations.Relation, bool) {
+	name = Fold(name)
+	if a.Object(Fold(db), name).Kind != schema.Record {
+		return recordrelations.Relation{}, false
+	}
+	return recordrelations.Lookup(name)
+}
+
+// MayRead decides whether the actor may read what schema db holds as name.
+func (a Policy) MayRead(db, name string) (bool, *recordrelations.NotAvailableError) {
+	if a.Reach == nil || db == "temp" || db == schema.CatalogSchema {
+		return true, nil
+	}
+	if _, ok := a.Record(db, name); ok {
+		return a.Reach.CanReadObject(Fold(name), !a.Sourceless[db])
+	}
+	return a.Reach.CanReadSaved(Fold(name), !a.Sourceless[db])
+}
+
+// findSaved returns the saved and TEMP objects that carry the name of a
+// relation only the records database declares. SQLite looks a name up in TEMP,
+// then in main, then in the attached databases.
+func (a Policy) findSaved(ctx context.Context, c *sql.Conn) (found map[string]string, err error) {
+	if !slices.Contains(slices.Collect(maps.Values(a.Sourceless)), true) {
+		return nil, nil
+	}
+	rows, err := c.QueryContext(ctx, "SELECT 'temp',name FROM temp.sqlite_schema WHERE type IN ('table','view') UNION ALL SELECT 'main',name FROM main.sqlite_schema WHERE type IN ('table','view')")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	found = map[string]string{}
+	for rows.Next() {
+		var db, name string
+		if err := rows.Scan(&db, &name); err != nil {
+			return nil, err
+		}
+		name = Fold(name)
+		if found[name] == "" && a.Objects[schema.RecordsSchema+"."+name].Kind == schema.Record && a.Objects[name].Kind == 0 {
+			found[name] = db
+		}
+	}
+	return found, rows.Err()
 }
 
 // Reserved reports a name saved and TEMP objects may not take. The records
@@ -145,15 +207,15 @@ func (a Policy) Reserved(name string) bool {
 
 // CompileMetadata allows a standalone SELECT over one private projection.
 // The host replaces its contents with the authorized schema before stepping.
-func (a Policy) CompileMetadata(c *sql.Conn, text string, tokens []string) (*Plan, error) {
+func (a Policy) CompileMetadata(ctx context.Context, c *sql.Conn, text string, tokens []string) (*Plan, error) {
 	if len(tokens) == 0 || Fold(tokens[0]) != "select" {
 		return nil, errors.New("expected metadata SELECT")
 	}
 	a.metadata = true
-	return a.Compile(c, text, tokens)
+	return a.Compile(ctx, c, text, tokens)
 }
 
-func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error) {
+func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []string) (*Plan, error) {
 	if len(tokens) == 0 || len(text) > sqlconn.MaxSQL {
 		return nil, errors.New("invalid statement length")
 	}
@@ -175,20 +237,31 @@ func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error
 			}
 		}
 	}
+	var err error
+	if a.saved, err = a.findSaved(ctx, c); err != nil {
+		return nil, err
+	}
 	if code, target, ok := a.recordTarget(tokens); ok {
 		return nil, &Refusal{Code: code, Records: true, Target: target}
 	}
 	var denied error
-	err := sqlconn.Access(c, func(raw sqlconn.Control) error {
+	err = sqlconn.Access(c, func(raw sqlconn.Control) error {
 		if err := raw.RegisterAuthorizer(func(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
 			action := Action{code, x, y, db, origin}
-			if denyErr := a.reachRefusal(action); denyErr != nil {
+			resolved := action
+			switch code {
+			case sqlite.AuthRead:
+				resolved.Database = a.schemaOf(db, Fold(x))
+			case sqlite.AuthPragma:
+				resolved.Database = a.schemaOf(db, Fold(y))
+			}
+			if denyErr := a.reachRefusal(resolved); denyErr != nil {
 				denied = &Refusal{Code: code, NotAvailable: denyErr}
 				return sqlite.AuthorizerDeny
 			}
-			if !a.record(p, action) {
-				refusal := &Refusal{Code: code, ReadOnly: a.readOnlyViolation(action)}
-				if target, ok := a.recordWrite(action); ok {
+			if !a.record(p, resolved) {
+				refusal := &Refusal{Code: code, ReadOnly: a.readOnlyViolation(resolved)}
+				if target, ok := a.recordWrite(resolved); ok {
 					refusal.Records, refusal.Target = true, target
 				}
 				denied = refusal
@@ -453,9 +526,6 @@ func (a Policy) reachRefusal(v Action) *recordrelations.NotAvailableError {
 			return nil
 		}
 		target = y
-		if db == "" {
-			db = "main"
-		}
 	default:
 		return nil
 	}
@@ -466,7 +536,7 @@ func (a Policy) reachRefusal(v Action) *recordrelations.NotAvailableError {
 		if !a.Schemas[db] {
 			return nil
 		}
-		if allowed, err := a.Reach.CanReadObject(target, !a.Sourceless[db]); !allowed {
+		if allowed, err := a.MayRead(db, target); !allowed {
 			return err
 		}
 		return nil
@@ -484,7 +554,7 @@ func (a Policy) reachRefusal(v Action) *recordrelations.NotAvailableError {
 		if !isRootDB && obj.Kind != schema.Record {
 			continue
 		}
-		if allowed, err := a.Reach.CanReadObject(target, isRootDB); !allowed {
+		if allowed, err := a.MayRead(alias, target); !allowed {
 			return err
 		}
 	}

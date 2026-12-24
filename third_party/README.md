@@ -421,7 +421,8 @@ module was verified before applying [sqlite.patch](sqlite.patch).
 
 The replacement in `lycaon/go.mod` keeps one driver for application storage
 and workspace SQL. The patch exposes SQLite's tokenizer and single-statement
-prepare metadata, autocommit state, and statement effects. It keeps a scoped
+prepare metadata, autocommit state, and statement effects. A connection can
+report where the columns of the running statement come from. It keeps a scoped
 work limit active through prepare, stepping and finalization alongside normal
 context cancellation. Workspace connections opt into raw text and a row byte
 limit before copying variable-width results. Their private virtual table
@@ -431,7 +432,9 @@ Ordinary application connections retain their conversions and module namespace.
 To refresh, verify the selected release with `go mod download -json` outside
 the replaced module. Record its commit, Sum and GoModSum above. In a writable
 copy of the verified source, review and apply the patch with `git apply`
-from the module root, removing changes already absorbed upstream. Retain
+from the module root, removing changes already absorbed upstream. After any
+change here, write the patch again: upstream plus the patch must equal every
+retained file. Retain
 `go.mod`, `go.sum`, `AUTHORS`, `CONTRIBUTORS`, `LICENSE*`, `vendor.json` and
 all non-test Go files in the root, `internal/`, `lib/`, `pcache/`, `vec/`,
 `vfs/` and `vtab/` except the port generator `addport.go`. Include every

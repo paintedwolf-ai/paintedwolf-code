@@ -129,7 +129,7 @@ func (r *Reader) Prepare(text string) (*Prepared, error) {
 	case ".", ";", "attach", "detach":
 		return nil, fail(Unsupported, "unsupported reader operation")
 	}
-	p, err := r.s.store.policy.Compile(r.s.store.c, text, toks)
+	p, err := r.s.store.policy.Compile(r.ctx, r.s.store.c, text, toks)
 	if err != nil {
 		return nil, &diagnostic{prepareError(toks, err)}
 	}

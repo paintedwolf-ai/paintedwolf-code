@@ -1,14 +1,26 @@
 --- a/conn.go
 +++ b/conn.go
-@@ -39,6 +39,8 @@
+@@ -39,6 +39,9 @@
  	// holds it for db.
  	canceled           atomic.Int32
  	canceledRegistered bool
 +	progress           func() bool
++	onColumns          func([]ColumnInfo)
 +	rowLimit           int
  
  	// waitingForLock is set while retry waits for a shared-cache lock, so
  	// that tests can see the wait.
+@@ -412,6 +415,10 @@
+ 		}
+ 	}()
+ 
++	return c.stmtColumnInfo(pstmt)
++}
++
++func (c *conn) stmtColumnInfo(pstmt uintptr) ([]ColumnInfo, error) {
+ 	n, err := c.columnCount(pstmt)
+ 	if err != nil {
+ 		return nil, err
 --- a/sqlite.go
 +++ b/sqlite.go
 @@ -71,11 +71,11 @@
@@ -182,7 +194,7 @@
 +}
 --- /dev/null
 +++ b/statement_control.go
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,105 @@
 +package sqlite
 +
 +import (
@@ -198,6 +210,11 @@
 +// SetRawRowLimit opts a managed connection into storage-class-accurate raw
 +// values and bounds the variable-width bytes copied out by each Next call.
 +func (c *conn) SetRawRowLimit(n int) { c.rowLimit = n }
++
++// SetStatementColumns registers a callback invoked with the executing prepared
++// statement's column-origin metadata when a query opens its result rows.
++// Pass nil after statement execution.
++func (c *conn) SetStatementColumns(fn func([]ColumnInfo)) { c.onColumns = fn }
 +
 +// SetStatementProgress joins the driver's cancellation hook on a dedicated
 +// connection. Return true to interrupt. Pass nil after statement finalization.
@@ -285,7 +302,57 @@
 +}
 --- a/rows.go
 +++ b/rows.go
-@@ -145,6 +145,25 @@
+@@ -21,6 +21,7 @@
+ 	allocs  []cBinding
+ 	c       *conn
+ 	columns []string
++	colInfo []ColumnInfo
+ 	// decltypes holds the uppercased declared types for every result column,
+ 	// captured once at newRows time. The declared type of a column is fixed
+ 	// for the lifetime of a prepared statement, so caching the result of
+@@ -79,13 +80,19 @@
+ 	r.columns = make([]string, n)
+ 	r.decltypes = make([]string, n)
+ 	r.parseFmtIdx = make([]int8, n)
++	info, err := r.c.stmtColumnInfo(pstmt)
++	if err != nil {
++		return nil, err
++	}
++	r.colInfo = info
+ 	for i := range r.columns {
+-		if r.columns[i], err = r.c.columnName(pstmt, i); err != nil {
+-			return nil, err
+-		}
+-		r.decltypes[i] = strings.ToUpper(r.c.columnDeclType(pstmt, i))
++		r.columns[i] = info[i].Name
++		r.decltypes[i] = strings.ToUpper(info[i].DeclType)
+ 		r.parseFmtIdx[i] = -1
+ 	}
++	if r.c.onColumns != nil {
++		r.c.onColumns(r.ColumnInfo())
++	}
+ 
+ 	return r, nil
+ }
+@@ -118,6 +125,17 @@
+ 	return r.columns
+ }
+ 
++// ColumnInfo returns the column-origin metadata captured from the executing
++// prepared statement without preparing the query a second time.
++func (r *rows) ColumnInfo() []ColumnInfo {
++	if len(r.colInfo) == 0 {
++		return nil
++	}
++	out := make([]ColumnInfo, len(r.colInfo))
++	copy(out, r.colInfo)
++	return out
++}
++
+ // Next is called to populate the next row of data into the provided slice. The
+ // provided slice will be the same size as the Columns() are wide.
+ //
+@@ -145,6 +163,25 @@
  			return fmt.Errorf("sqlite: Next: have %v destination values, expected %v", g, e)
  		}
  
@@ -311,7 +378,7 @@
  		for i := range dest {
  			ct, err := r.c.columnType(r.pstmt, i)
  			if err != nil {
-@@ -210,6 +229,10 @@
+@@ -210,6 +247,10 @@
  					return err
  				}
  
