@@ -167,7 +167,7 @@ func TestFitTruncatedToolOutputWithBannerTinyLimitsPreserveIndicator(t *testing.
 	preview := strings.Repeat("狼", 200)
 	const code = "TOOL_OUTPUT_TRUNCATED"
 	const hint = "Full output spilled to tool-output/abc.txt; read with sed -n '1,50p' tool-output/abc.txt."
-	facts := compactSpillFacts{spillPath: "tool-output/abc.txt", commandReachable: true}
+	facts := compactSpillFacts{retainedPath: "tool-output/abc.txt", commandReachable: true}
 
 	for _, tc := range []struct {
 		name     string

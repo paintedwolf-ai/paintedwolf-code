@@ -61,11 +61,31 @@ func IsSessionOutputResultPath(path string) bool {
 	return leaf == "body.txt" || leaf == "body.json"
 }
 
-// InjectOutputView sets output_path and its representation, completeness, and
-// retained length on the JSON object body while preserving handle prefix and
-// host banner suffix.
+// InjectOutputPath names a session file on the JSON object body in place of the
+// stored text's address, preserving handle prefix and host banner suffix.
+func InjectOutputPath(content, outputPath string) string {
+	return injectOutput(content, outputPath, nil)
+}
+
+// InjectOutputView names a session file like InjectOutputPath and adds its
+// representation, completeness, and retained length.
 func InjectOutputView(content string, meta OutputViewMetadata) string {
-	outputPath := strings.TrimSpace(meta.OutputPath)
+	return injectOutput(content, meta.OutputPath, func(obj map[string]any) {
+		if meta.Representation != "" {
+			obj["output_representation"] = meta.Representation
+		}
+		obj["output_complete"] = meta.Complete
+		if meta.RetainedBytes > 0 {
+			obj["output_bytes"] = meta.RetainedBytes
+		}
+		if !meta.Complete && meta.OriginalBytes > 0 {
+			obj["original_bytes"] = meta.OriginalBytes
+		}
+	})
+}
+
+func injectOutput(content, outputPath string, describe func(map[string]any)) string {
+	outputPath = strings.TrimSpace(outputPath)
 	if !IsSessionOutputResultPath(outputPath) {
 		return content
 	}
@@ -81,15 +101,8 @@ func InjectOutputView(content string, meta OutputViewMetadata) string {
 	}
 	delete(obj, "wire_spill_path")
 	obj["output_path"] = outputPath
-	if meta.Representation != "" {
-		obj["output_representation"] = meta.Representation
-	}
-	obj["output_complete"] = meta.Complete
-	if meta.RetainedBytes > 0 {
-		obj["output_bytes"] = meta.RetainedBytes
-	}
-	if !meta.Complete && meta.OriginalBytes > 0 {
-		obj["original_bytes"] = meta.OriginalBytes
+	if describe != nil {
+		describe(obj)
 	}
 	out, err := literaljson.Marshal(obj)
 	if err != nil {

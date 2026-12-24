@@ -557,12 +557,12 @@ func TestCodeOnlyBannerRequiresDeclaredStructuredSpillLocator(t *testing.T) {
 	const spillPath = "tool-output/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.txt"
 	const verboseHint = "Full output spilled to `" + spillPath + "`; inspect slices with sed or read instead of replaying."
 	facts := compactSpillFacts{
-		spillPath:        spillPath,
+		retainedPath:     spillPath,
 		spillCapped:      false,
 		commandReachable: true,
 	}
 	codeBanner := "Code: TOOL_OUTPUT_TRUNCATED"
-	pathOnlyBanner := compactOutputBanner("TOOL_OUTPUT_TRUNCATED", compactSpillFacts{spillPath: spillPath})
+	pathOnlyBanner := compactOutputBanner("TOOL_OUTPUT_TRUNCATED", compactSpillFacts{retainedPath: spillPath})
 
 	minFitJSON := func(payload string) string {
 		cur := payload
@@ -623,7 +623,7 @@ func TestCodeOnlyBannerRequiresDeclaredStructuredSpillLocator(t *testing.T) {
 	}
 
 	cappedFacts := compactSpillFacts{
-		spillPath:        spillPath,
+		retainedPath:     spillPath,
 		spillCapped:      true,
 		commandReachable: true,
 	}

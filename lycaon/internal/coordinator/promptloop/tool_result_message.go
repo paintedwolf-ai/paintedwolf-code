@@ -351,8 +351,15 @@ func (l *toolInvocations) formatSpillProjection(
 	}
 	hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, hintCode.String(), hintVars)
 	reach := toolreach.FromContext(ctx)
+	// The message names the retained copy at one address. With a session file
+	// that is the file: naming the stored text as well would keep it from ever
+	// making room for a newer result.
+	preview, retainedPath := out.Preview, out.SpillPath
+	if view != nil {
+		preview, retainedPath = tooloutput.InjectOutputPath(preview, view.OutputPath), view.OutputPath
+	}
 	compactFacts := compactSpillFacts{
-		spillPath:        out.SpillPath,
+		retainedPath:     retainedPath,
 		spillCapped:      out.SpillCapped,
 		commandReachable: reach.Status("command") == toolreach.Callable && reach.Program("sed"),
 	}
@@ -367,20 +374,20 @@ func (l *toolInvocations) formatSpillProjection(
 		return fitted, banner
 	}
 	var fitted, banner string
-	if view != nil && !overlayPromote && tooloutput.IsStructuredToolJSON(out.Preview) {
-		if preview, ok := outputViewPreview(out.Preview, *view, maxBytes); ok {
-			fitted, banner = fit(preview)
+	if view != nil && !overlayPromote && tooloutput.IsStructuredToolJSON(preview) {
+		if described, ok := outputViewPreview(preview, *view, maxBytes); ok {
+			fitted, banner = fit(described)
 		}
 	}
 	// Under a small limit the output matters more than the view's facts, and
 	// the banner names the retained copy.
 	if fitted == "" {
-		fitted, banner = fit(out.Preview)
+		fitted, banner = fit(preview)
 	}
 	if fitted == "" {
 		data := tooloutput.TooLargeRejectData(out.OriginalBytes, maxBytes, "structured_json_cannot_fit_cap")
-		if out.SpillPath != "" {
-			data["spill_path"] = out.SpillPath
+		if retainedPath != "" {
+			data["retained_path"] = retainedPath
 		}
 		return toolResultProjection{reject: &toolrejection.ToolReject{
 			Code: policycode.ToolResultTooLarge,
@@ -443,7 +450,8 @@ func (l *toolInvocations) evidenceBannerRoom(ctx context.Context, code string, h
 }
 
 type compactSpillFacts struct {
-	spillPath        string
+	// retainedPath is the session file, or the stored text when there is none.
+	retainedPath     string
 	spillCapped      bool
 	commandReachable bool
 }
@@ -512,8 +520,8 @@ func fitTruncatedToolOutputWithBanner(preview, structuredSource, code, hint stri
 		if out, ok := tryStructuredBanner(compact, false); ok {
 			return out, compact
 		}
-		if facts.commandReachable && strings.TrimSpace(facts.spillPath) != "" {
-			pathOnlyFacts := compactSpillFacts{spillPath: facts.spillPath, spillCapped: facts.spillCapped}
+		if facts.commandReachable && strings.TrimSpace(facts.retainedPath) != "" {
+			pathOnlyFacts := compactSpillFacts{retainedPath: facts.retainedPath, spillCapped: facts.spillCapped}
 			pathOnly := compactOutputBanner(code, pathOnlyFacts)
 			if out, ok := tryStructuredBanner(pathOnly, false); ok {
 				return out, pathOnly
@@ -542,7 +550,7 @@ func fitTruncatedToolOutputWithBanner(preview, structuredSource, code, hint stri
 }
 
 // structuredJSONCarriesSpillLocator reports whether content's top-level tool
-// JSON object explicitly declares wire_spill_path equal to facts.spillPath
+// JSON object declares facts.retainedPath as its output_path or wire_spill_path
 // (never matching incidental occurrences inside preview text or other fields).
 // When facts.spillCapped is true, capped-spill semantics must remain explicit
 // in the banner, so the code-only banner does not qualify.
@@ -550,8 +558,8 @@ func structuredJSONCarriesSpillLocator(content string, facts compactSpillFacts) 
 	if facts.spillCapped {
 		return false
 	}
-	spillPath := strings.TrimSpace(facts.spillPath)
-	if spillPath == "" {
+	retainedPath := strings.TrimSpace(facts.retainedPath)
+	if retainedPath == "" {
 		return true
 	}
 	_, body, _, ok := hostmarker.SplitToolJSONBody(content)
@@ -562,23 +570,27 @@ func structuredJSONCarriesSpillLocator(content string, facts compactSpillFacts) 
 	if err := json.Unmarshal([]byte(body), &obj); err != nil {
 		return false
 	}
-	declared, ok := obj["wire_spill_path"].(string)
-	return ok && strings.TrimSpace(declared) == spillPath
+	for _, key := range []string{"output_path", "wire_spill_path"} {
+		if declared, ok := obj[key].(string); ok && strings.TrimSpace(declared) == retainedPath {
+			return true
+		}
+	}
+	return false
 }
 
 // compactOutputBanner renders a compact notice strictly from structured spill
 // and tool-reachability facts (never parsing rendered guidance prose).
 func compactOutputBanner(code string, facts compactSpillFacts) string {
-	spillPath := strings.TrimSpace(facts.spillPath)
-	if spillPath != "" {
+	retainedPath := strings.TrimSpace(facts.retainedPath)
+	if retainedPath != "" {
 		label := "Spilled"
 		if facts.spillCapped {
 			label = "Capped spill"
 		}
 		if facts.commandReachable {
-			return guidance.AppendOutputBanner("", code, fmt.Sprintf("%s to `%s`; run `sed -n '1,50p' %s`", label, spillPath, spillPath))
+			return guidance.AppendOutputBanner("", code, fmt.Sprintf("%s to `%s`; run `sed -n '1,50p' %s`", label, retainedPath, toolreach.QuotePath(retainedPath, nil)))
 		}
-		return guidance.AppendOutputBanner("", code, fmt.Sprintf("%s to `%s`", label, spillPath))
+		return guidance.AppendOutputBanner("", code, fmt.Sprintf("%s to `%s`", label, retainedPath))
 	}
 	return guidance.AppendOutputBanner("", code, "Output truncated.")
 }
