@@ -552,7 +552,7 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 // TestAuthorityMatrixW1RowsAreDecidedOneByOne verifies on the compiled
 // shared_findings declaration that a host column, the call's context and the
 // session's mode each refuse a row, and that a running worker keeps its writes
-// under a coordination deny (Decision 276).
+// under a coordination deny.
 func TestAuthorityMatrixW1RowsAreDecidedOneByOne(t *testing.T) {
 	t.Parallel()
 
