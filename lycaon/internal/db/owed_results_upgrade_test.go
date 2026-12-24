@@ -21,7 +21,7 @@ func TestUpgradeOwesUndeliveredJobsWithoutStartingTurns(t *testing.T) {
 		}
 		_, err = released.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at, completed_at)
 			SELECT ?1, project_id, id, 'explorer', ?2, 'work', 'work', '2026-01-01T00:00:00Z', CASE WHEN ?2 = 'pending' THEN NULL ELSE '2026-01-01T00:01:00Z' END
-			FROM sessions WHERE root_session_id = id ORDER BY id LIMIT 1`, "job-"+status, stored)
+			FROM sessions WHERE parent_session_id IS NULL ORDER BY id LIMIT 1`, "job-"+status, stored)
 		testutil.FailErr(t, "insert "+status+" job", err)
 	}
 	_, err = released.ExecContext(ctx, `INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at) VALUES ('job-delivered', '2026-01-01T00:02:00Z')`)
