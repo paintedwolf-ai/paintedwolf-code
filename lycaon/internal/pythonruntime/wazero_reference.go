@@ -116,7 +116,12 @@ type WazeroRuntime struct {
 	wasmBytes           []byte
 	compiled            wazero.CompiledModule
 	compileMu           sync.Mutex
-	closed              bool
+	mu                  sync.Mutex
+	drain               sync.WaitGroup
+	active              map[*StopLatch]struct{}
+	closing             chan struct{}
+	closeDone           chan struct{}
+	closeErr            error
 	compiledMetered     wazero.CompiledModule
 	imports             []WasmImportSpec
 	manifest            *ImageManifest
@@ -175,7 +180,7 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 	audit := AuditObservedImports(imports, policy)
 	if cfg.EnforceImportAudit && !audit.Passed {
 		_ = rt.Close(ctx)
-		return nil, fmt.Errorf("wasm import audit failed: %d denied, %d undeclared", len(audit.Denied), len(audit.Undeclared))
+		return nil, fmt.Errorf("%w: %d denied, %d undeclared", ErrImportAuditFailed, len(audit.Denied), len(audit.Undeclared))
 	}
 
 	clk := cfg.Clock
@@ -198,6 +203,9 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 	}
 
 	return &WazeroRuntime{
+		active:              make(map[*StopLatch]struct{}),
+		closing:             make(chan struct{}),
+		closeDone:           make(chan struct{}),
 		backend:             backend,
 		rt:                  rt,
 		wasmBytes:           append([]byte(nil), cfg.WasmBytes...),
@@ -214,12 +222,14 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 	}, nil
 }
 
-// Compile one variant at a time to bound peak memory and serialize with Close.
+// Compile one variant at a time to bound peak memory.
 func (r *WazeroRuntime) prepareModule(ctx context.Context, metered bool) (wazero.CompiledModule, error) {
 	r.compileMu.Lock()
 	defer r.compileMu.Unlock()
-	if r.closed {
+	select {
+	case <-r.closing:
 		return nil, ErrRuntimeClosed
+	default:
 	}
 	if ctx.Err() != nil {
 		return nil, nil
@@ -268,21 +278,14 @@ func (r *WazeroRuntime) Manifest() *ImageManifest { return r.manifest }
 // ImportAudit returns the verified image import policy report.
 func (r *WazeroRuntime) ImportAudit() *ImportAuditReport { return r.audit }
 
-// Close releases the wazero runtime.
-func (r *WazeroRuntime) Close(ctx context.Context) error {
-	r.compileMu.Lock()
-	defer r.compileMu.Unlock()
-	if r.closed {
-		return nil
-	}
-	r.closed = true
-	return r.rt.Close(ctx)
-}
-
 // Execute instantiates a fresh guest module for inv, enforces configured
 // output/time/memory/work boundaries, settles the workspace adapter, and
 // releases all guest resources before returning.
 func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*ExecutionResult, error) {
+	if !r.admit() {
+		return nil, ErrRuntimeClosed
+	}
+	defer r.drain.Done()
 	// Module preparation is shared across invocations and has no guest budget.
 	var target wazero.CompiledModule
 	if inv.StopLatch == nil || !inv.StopLatch.Stopped() {
@@ -304,6 +307,10 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 
 	latch := NewStopLatch(cancel)
 	latch.now = r.clock.Now
+	if !r.register(latch) {
+		return nil, ErrRuntimeClosed
+	}
+	defer r.unregister(latch)
 	if inv.StopLatch != nil {
 		inv.StopLatch.RegisterSealer(func() {
 			if stop := inv.StopLatch.Stop(); stop != nil {

@@ -33,6 +33,9 @@ func (s *Service) admit(ctx context.Context) (context.Context, func(), error) {
 
 // Close drains guest execution, receipt publication and preview stops before removing scratch.
 func (s *Service) Close(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
 	s.closeOnce.Do(func() {
 		s.lifecycleMu.Lock()
 		s.closing = true
@@ -46,10 +49,10 @@ func (s *Service) Close(ctx context.Context) error {
 		for _, preview := range previews {
 			s.closeErr = errors.Join(s.closeErr, preview.Stop(ctx))
 		}
-		s.inFlight.Wait()
 		if s.runtime != nil {
 			s.closeErr = errors.Join(s.closeErr, s.runtime.Close(ctx))
 		}
+		s.inFlight.Wait()
 		if s.ownedScratch != "" {
 			s.closeErr = errors.Join(s.closeErr, os.RemoveAll(s.ownedScratch))
 		}
