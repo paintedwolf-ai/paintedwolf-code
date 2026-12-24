@@ -255,7 +255,7 @@ func checkDatabaseRedirect(ctx context.Context, cell oarproducers.AuthCell, redi
 	for _, call := range obs.NextCalls {
 		switch {
 		case call.Tool == toolreach.LoaderTool:
-		case call.Tool == "command" && databaseDiscovery(ctx, call.Args["command"], ".tables"):
+		case call.Tool == "command" && databaseDiscovery(ctx, call.Args["command"], visibleDatabase, ".tables"):
 			discovery++
 		case call.Tool == "command" && call.Args["command"] == "ls "+facts.Namespace:
 			listing++
