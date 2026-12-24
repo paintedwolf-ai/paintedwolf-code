@@ -51,17 +51,17 @@ func TestSessionRecordsSkillQueriesRun(t *testing.T) {
 	defer func() { testutil.FailErr(t, "close the port", port.Close()) }()
 
 	f.seed("main.go", "package main\n")
+	for _, text := range []string{"one\n", "one\ntwo\n"} {
+		if out := coordinatorCalls(t, f.h, f.scripts, f.sess.ID, writes("notes.txt", text)); out.Outcome != api.ToolResultOutcomeCompleted {
+			t.Fatalf("write notes: %s", out.Content)
+		}
+	}
 	f.scripts.Push("implementer", reads("main.go"),
 		api.ToolCall{ID: uuid.NewString(), Name: "record_finding", Args: map[string]any{"summary": "main has no entry point", "ref": "main.go"}},
 		writes("main.go", "package main\n\nfunc main() {}\n"), delivers("complete", "Wrote main"))
 	f.start("writer", "implementer", "Write main", "main.go")
 	f.drain()
 	f.result("writer", 1)
-	for _, text := range []string{"one\n", "one\ntwo\n"} {
-		if out := coordinatorCalls(t, f.h, f.scripts, f.sess.ID, writes("notes.txt", text)); out.Outcome != api.ToolResultOutcomeCompleted {
-			t.Fatalf("write notes: %s", out.Content)
-		}
-	}
 
 	r := &recordsReader{workerFlow: f, bound: map[string]string{"WORD": "Read", "PATH": "notes.txt"}}
 	body := r.read("")
