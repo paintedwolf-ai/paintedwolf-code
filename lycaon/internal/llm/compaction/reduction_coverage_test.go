@@ -670,7 +670,7 @@ func TestSparseCaptureWithoutRangeReaderPreservesGapAfterReload(t *testing.T) {
 func TestReductionCoveragePreservesEvidenceAndZeroReplayCallsAfterReload(t *testing.T) {
 	// Keep bundled call and source limits unchanged; derive fixture size from them.
 	defaults := DefaultCompactionConfig()
-	rowCount := defaults.MaxContinuationSources + 40
+	rowCount := defaults.MaxContinuationSources + 80
 	var rows []ContextMessage
 	for i := range rowCount {
 		ord := int64(i + 1)
