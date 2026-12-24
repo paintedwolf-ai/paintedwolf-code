@@ -373,19 +373,21 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		if err != nil {
 			return out, err
 		}
-		changes, done, err := revisions.DatabaseChanges(ctx, tc, entry, item.Preview, item.Bases)
-		if err != nil {
-			return out, err
-		}
-		defer done()
-		if err := tc.ReviewFileChanges(ctx, changes...); err != nil {
-			return out, err
+		if item.State == workspace.ReviewReady {
+			changes, done, err := revisions.DatabaseChanges(ctx, tc, entry, item.Preview, item.Bases)
+			if err != nil {
+				return out, err
+			}
+			defer done()
+			if err := tc.ReviewFileChanges(ctx, changes...); err != nil {
+				return out, err
+			}
+			for _, c := range changes {
+				out.Changes = append(out.Changes, c.Preview)
+			}
 		}
 		if out.Plan, err = reviewer.sourcePlan(ctx, item); err != nil {
 			return out, err
-		}
-		for _, c := range changes {
-			out.Changes = append(out.Changes, c.Preview)
 		}
 	case workspace.ActionApply, workspace.ActionCancel:
 		enter := func(dir string, paths []string) (func(), error) {

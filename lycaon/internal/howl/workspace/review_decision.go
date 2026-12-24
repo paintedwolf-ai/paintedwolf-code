@@ -127,14 +127,9 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 	if publish == nil {
 		return Review{}, ErrUnavailable
 	}
-	fresh, err := r.current(ctx, item.Intent, digest)
-	if err != nil && !errors.Is(err, ErrSourceChanged) {
-		// Nothing shows that the source changed.
-		return Review{}, err
-	}
-	if err != nil {
-		item.State, item.Reason = ReviewFailed, relation.ReasonSourceChanged
-		return r.save(ctx, item, ReviewReady)
+	fresh, err := r.current(ctx, item)
+	if err != nil || fresh.State != ReviewReady {
+		return fresh, err
 	}
 	item.State = ReviewApplying
 	if _, err := r.save(ctx, item, ReviewReady); err != nil {
@@ -180,23 +175,26 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 	return settled, nil
 }
 
-// current derives the proposal again. ErrSourceChanged means that the source
-// was read and now gives a different one.
-func (r *Reviews) current(ctx context.Context, in relation.Intent, digest string) (Review, error) {
-	fresh, err := r.proposal(ctx, in)
+// current derives a ready proposal again. One whose source was read and now
+// gives another result has ended, and is returned as it was saved. An error
+// does not show that the source changed.
+func (r *Reviews) current(ctx context.Context, item Review) (Review, error) {
+	fresh, err := r.proposal(ctx, item.Intent)
 	switch {
-	case err != nil:
+	case err != nil && !errors.Is(err, ErrSourceChanged):
 		return Review{}, err
-	case fresh.Reason.IsUndecided():
+	case err == nil && fresh.Reason.IsUndecided():
 		return Review{}, &SourceError{fresh.Reason}
-	case fresh.State != ReviewReady || fresh.Digest != digest:
-		return Review{}, ErrSourceChanged
+	case err != nil || fresh.State != ReviewReady || fresh.Digest != item.Digest:
+		item.State, item.Reason = ReviewFailed, relation.ReasonSourceChanged
+		return r.save(ctx, item, ReviewReady)
 	}
 	return fresh, nil
 }
 
 // Inspect requires both the stored immutable digest and a newly derived,
 // matching resolution. It produces no acceptance or reusable edit authority.
+// A proposal whose source changed is returned as failed.
 func (r *Reviews) Inspect(ctx context.Context, id, digest string) (Review, error) {
 	if digest == "" {
 		return Review{}, ErrUnavailable
@@ -208,5 +206,5 @@ func (r *Reviews) Inspect(ctx context.Context, id, digest string) (Review, error
 	if !item.State.Offers(ActionInspect) {
 		return Review{}, ErrStale
 	}
-	return r.current(ctx, item.Intent, digest)
+	return r.current(ctx, item)
 }
