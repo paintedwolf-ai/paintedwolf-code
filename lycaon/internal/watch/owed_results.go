@@ -65,7 +65,7 @@ func WinnerCommands(report string) []string {
 // of, by another watch's delivery or by the message that closed what the session
 // was owed, and names the one that told it.
 func shownTx(ctx context.Context, tx *sql.Tx, owner Owner, m RecordedMatch) (string, bool, error) {
-	if !tellsOfFinish(m.SourceKind) || m.OccurrenceID == "" {
+	if !tellsOfFinish(m) || m.OccurrenceID == "" {
 		return "", false, nil
 	}
 	owner = owner.Normalized()
@@ -111,10 +111,13 @@ func retireShownMatchTx(ctx context.Context, tx *sql.Tx, reg *Registration, matc
 	return releaseTerminalSlotTx(ctx, tx, reg, now)
 }
 
-// tellsOfFinish reports whether a match of this kind is evidence of a finish
+// tellsOfFinish reports whether a match is evidence of a finish
 // that several watches can share, unlike what one watch observed for itself.
-func tellsOfFinish(sourceKind string) bool {
-	switch sourceKind {
+func tellsOfFinish(m RecordedMatch) bool {
+	if isWholeSetInterrupt(m.OccurrenceID) {
+		return false
+	}
+	switch m.SourceKind {
 	case "worker_decision_needed", "worker_failed", "next_worker_done", "scan_done", ConditionProcessDone:
 		return true
 	default:
