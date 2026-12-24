@@ -26,10 +26,11 @@ func (m *Service) WarmPostureOverlayForProject(p *project.Project, projectDir st
 	if p == nil || m.trustSurfaces == nil {
 		return nil
 	}
-	if !m.trustSurfaces.Applies(projectcontrib.SurfaceProjectSettings, *p) {
-		return nil
+	applies, err := m.trustSurfaces.Applies(projectcontrib.SurfaceProjectSettings, *p)
+	if err != nil || !applies {
+		return err
 	}
-	_, err := m.loadPostureOverlays([]string{projectDir})
+	_, err = m.loadPostureOverlays([]string{projectDir})
 	return err
 }
 

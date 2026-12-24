@@ -49,7 +49,7 @@ type Owner struct {
 	}
 	Projects         ProjectReader
 	Extensions       *extensionstate.Owner
-	SuggestionsApply func(project.Project) bool
+	SuggestionsApply func(project.Project) (bool, error)
 	Delete           func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error
 	Run              func(context.Context, func(context.Context))
 	Store            *Store

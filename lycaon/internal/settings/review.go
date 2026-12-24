@@ -80,6 +80,11 @@ func normalizeReviewConfig(cfg ReviewConfig) ReviewConfig {
 	return cfg
 }
 
+// PathsVersion names the rules of one layer, which a save replaces whole.
+func (cfg ReviewConfig) PathsVersion() (settingsfile.Version, error) {
+	return settingsfile.VersionOf(cfg.ReviewPaths)
+}
+
 // ReviewOrigin names the settings layer that holds a rule.
 type ReviewOrigin string
 

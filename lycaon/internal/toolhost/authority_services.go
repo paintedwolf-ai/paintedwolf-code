@@ -259,7 +259,6 @@ func wireEgressPolicy(runtime *AuthorityServices, store *settings.ApprovalStore)
 		}
 		return result
 	})
-	confine.SetEgressPosture(store.EgressPosture())
 	confine.SetEgressPostureResolver(func(cmd confine.EgressCommand) confine.EgressPosture {
 		return settings.EgressPostureFor(effectiveEgressApprovalConfig(store, cmd).Posture)
 	})

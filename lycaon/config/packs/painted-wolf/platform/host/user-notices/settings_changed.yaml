@@ -1,0 +1,8 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: app }
+title: These settings changed
+message: >-
+  These settings changed since they were shown, so your change was not saved.
+suggested_action: Make the change again on the settings shown now.
+scenarios:
+  - id: default

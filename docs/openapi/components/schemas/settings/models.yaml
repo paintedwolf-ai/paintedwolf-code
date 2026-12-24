@@ -4,7 +4,7 @@ components:
       x-go-generate: true
       type: object
       description: An absent coordinator or lite assigns no model at this layer.
-      required: [agent_pool]
+      required: [agent_pool, lists_version]
       additionalProperties: false
       properties:
         coordinator:
@@ -21,6 +21,9 @@ components:
           items:
             $ref: "#/components/schemas/ThinkingOverride"
           description: Overrides keyed by provider and model; omitted pairs inherit.
+        lists_version:
+          type: string
+          description: Names agent_pool and thinking_overrides as they were read. A patch that replaces one of them sends it back.
     ModelPolicyPatch:
       x-go-generate: true
       type: object
@@ -46,6 +49,12 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ThinkingOverride"
+        lists_version:
+          type: string
+          description: >-
+            The version of agent_pool and thinking_overrides that this patch
+            replaces. When they are no longer those, nothing is saved and the
+            request answers 409 settings_changed.
     ThinkingOverride:
       x-go-generate: true
       type: object

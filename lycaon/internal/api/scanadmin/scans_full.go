@@ -90,7 +90,10 @@ func (s *Handler) scannerLabels(r *http.Request, p *project.Project) map[string]
 	if err != nil {
 		return nil
 	}
-	projectDir := requestscope.GatedProjectDir(s.Settings, p, project.PrimaryRootPath(p), projectcontrib.SurfaceScanConfig)
+	projectDir, err := requestscope.GatedProjectDir(s.Settings, p, project.PrimaryRootPath(p), projectcontrib.SurfaceScanConfig)
+	if err != nil {
+		return nil
+	}
 	cfg, _, err := scancatalog.LoadMergedScannerCatalog(s.ModuleRoot, projectDir, homeDir)
 	if err != nil {
 		return nil

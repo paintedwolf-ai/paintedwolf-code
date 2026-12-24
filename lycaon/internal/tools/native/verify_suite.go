@@ -22,7 +22,11 @@ func (t *VerifyTool) runObjectiveChecker(ctx context.Context, tc tools.ToolConte
 	}
 	program := maps.Clone(args)
 	if t.DeclaredCommand != nil {
-		if err := rejectDeclaredCommandOverride(t.DeclaredCommand(tc.ActiveRootPath()), program); err != nil {
+		declared, err := t.DeclaredCommand(tc.ActiveRootPath())
+		if err != nil {
+			return "", err
+		}
+		if err := rejectDeclaredCommandOverride(declared, program); err != nil {
 			return "", err
 		}
 	}

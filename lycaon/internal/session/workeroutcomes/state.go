@@ -2,6 +2,7 @@ package workeroutcomes
 
 import (
 	"context"
+	"log/slog"
 	"encoding/json"
 	"slices"
 	"sort"
@@ -36,7 +37,7 @@ type ProgressReconciliationReader interface {
 
 type VerificationFacts interface {
 	WorkflowGateState(context.Context, *api.Session, []api.Message) (bool, bool, bool, bool)
-	SourceVerifyCommand(context.Context, string) string
+	SourceVerifyCommand(context.Context, string) (string, error)
 }
 type WorkspacePath interface {
 	SettingsPath(context.Context, *api.Session) (string, error)
@@ -603,7 +604,9 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 			state.VerifyUnverified = verifyUnverified
 			if m.verification != nil && m.workspace != nil {
 				if dir, err := m.workspace.SettingsPath(ctx, sess); err == nil {
-					state.VerifyCommand = strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, dir))
+					if state.VerifyCommand, err = m.verification.SourceVerifyCommand(ctx, dir); err != nil {
+						slog.WarnContext(ctx, "project check command unavailable", "session_id", sess.ID, "error", err)
+					}
 				}
 			}
 			state.BatchReadyForSynthesis = BatchReadyForSynthesis(state, msgs, progressSnapshot, verifyRequired, verifyPassed || verifyUnverified)

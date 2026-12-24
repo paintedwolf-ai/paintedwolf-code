@@ -13,7 +13,7 @@ import (
 )
 
 type Provider interface {
-	SessionLimits(string) settings.SessionLimits
+	SessionLimits(string) (settings.SessionLimits, error)
 }
 type Roots interface {
 	SettingsPath(context.Context, *api.Session) (string, error)
@@ -105,7 +105,10 @@ func (m *Service) Effective(ctx context.Context, sess *api.Session) (settings.Se
 		}
 	}
 	if provider != nil && sess != nil {
-		lim = provider.SessionLimits(projectDir)
+		var err error
+		if lim, err = provider.SessionLimits(projectDir); err != nil {
+			return settings.SessionLimits{}, err
+		}
 	}
 	_, derived := m.resolveForSession(rootPaths, sess)
 	return settings.ApplyDerivedSessionLimits(lim, derived), nil

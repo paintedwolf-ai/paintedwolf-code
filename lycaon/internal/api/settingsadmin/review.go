@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settingsfile"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -24,6 +25,16 @@ func (s *Handler) HandleGetReview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Handler) writeReview(w http.ResponseWriter, r *http.Request, scope llm.SettingsScope, ref settings.ProjectRef) {
+	layers := s.Service.Review.Layers(scope, ref.Dir)
+	if layers.Unread != nil {
+		s.responses.InternalError(w, r, layers.Unread)
+		return
+	}
+	version, err := layers.Own.PathsVersion()
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	skips, err := s.reviewSkips(r, scope, ref)
 	if err != nil {
 		s.responses.InternalError(w, r, err)
@@ -31,9 +42,8 @@ func (s *Handler) writeReview(w http.ResponseWriter, r *http.Request, scope llm.
 	}
 	httpio.WriteJSON(w, http.StatusOK, settings.ReviewToDTO(
 		wire.SettingsScope(string(scope)),
-		s.Service.Review.Layers(scope, ref.Dir),
-		s.Service.Review.MergedFrom(scope, ref.Dir),
-		s.Service.Review.ProjectRejected(ref.Dir),
+		layers,
+		version,
 		skips,
 	))
 }
@@ -91,27 +101,27 @@ func (s *Handler) HandleUpdateReview(w http.ResponseWriter, r *http.Request) {
 		s.responses.DecodeError(w, r, err)
 		return
 	}
-	cfg := s.Service.Review.Layers(scope, projectDir).Own
-	if _, ok := raw["review_paths"]; ok {
-		if raw["review_paths"] == nil {
-			cfg.ReviewPaths = nil
-		} else {
-			cfg = settings.ReviewFromDTO(req)
+	change := func(own *settings.ReviewConfig) error {
+		if _, set := raw["review_paths"]; !set {
+			return nil
 		}
+		version, err := own.PathsVersion()
+		if err == nil && string(version) != req.ReviewPathsVersion {
+			err = settingsfile.ErrChanged
+		}
+		own.ReviewPaths = settings.ReviewFromDTO(req).ReviewPaths
+		return err
 	}
-	switch scope {
-	case llm.SettingsScopeProject:
-		if err := s.Service.Review.PutProject(projectDir, cfg); err != nil {
-			if !ProjectSettingsWriteError(s.responses, w, err) {
-				s.responses.InternalError(w, r, err)
-			}
-			return
-		}
-	default:
-		if err := s.Service.Review.PutGlobal(cfg); err != nil {
+	if scope == llm.SettingsScopeProject {
+		err = s.Service.Review.UpdateProject(projectDir, change)
+	} else {
+		err = s.Service.Review.UpdateGlobal(change)
+	}
+	if err != nil {
+		if !ProjectSettingsWriteError(s.responses, w, err) {
 			s.responses.InternalError(w, r, err)
-			return
 		}
+		return
 	}
 	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaReview, string(scope), projectDir, "updated")
 	s.writeReview(w, r, scope, ref)

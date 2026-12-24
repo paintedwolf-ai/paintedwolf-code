@@ -1,26 +1,25 @@
 package llm
 
 import (
-	"bytes"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/catalogruntime"
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerauth"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/settingsfile"
 	"github.com/lycaon/lycaon/pkg/api"
-	"gopkg.in/yaml.v3"
 )
 
 // CatalogEntry is a live AI provider instance (from providers.local.yaml).
@@ -476,14 +475,11 @@ func preferredProviderTemplates(templates *catalogruntime.Catalog[ProviderEntry]
 }
 
 func (c *ProviderCatalog) seedEmptyLocal() error {
-	if err := os.MkdirAll(filepath.Dir(c.localPath), privateConfigDirMode); err != nil {
-		return err
+	_, err := c.localFile().Save(settingsfile.Absent, &ProviderConfig{Providers: []ProviderEntry{}})
+	if errors.Is(err, settingsfile.ErrChanged) {
+		return nil // written meanwhile
 	}
-	data, err := yaml.Marshal(ProviderConfig{Providers: []ProviderEntry{}})
-	if err != nil {
-		return err
-	}
-	return replacePrivateConfig(c.localPath, data)
+	return err
 }
 
 func catalogFromEntry(p ProviderEntry) CatalogEntry {
@@ -644,65 +640,30 @@ func (c *ProviderCatalog) Remove(id string) (bool, error) {
 	}
 	c.mutationMu.Lock()
 	defer c.mutationMu.Unlock()
-	data, err := os.ReadFile(c.localPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return false, nil
-		}
-		return false, err
-	}
-	cfg, _, err := decodeDeviceProviderConfig(data)
-	if err != nil {
-		return false, fmt.Errorf("parse local providers: %w", err)
-	}
-	filtered := cfg.Providers[:0]
 	found := false
-	for _, p := range cfg.Providers {
-		if p.ID == id {
-			found = true
-			continue
+	_, err := c.localFile().Update(func(present settingsfile.Content[ProviderConfig]) (*ProviderConfig, error) {
+		before := len(present.Value.Providers)
+		present.Value.Providers = slices.DeleteFunc(present.Value.Providers, func(p ProviderEntry) bool { return p.ID == id })
+		if found = len(present.Value.Providers) != before; !found && !present.Exists() {
+			return nil, nil
 		}
-		filtered = append(filtered, p)
-	}
-	if !found {
-		return false, nil
-	}
-	cfg.Providers = filtered
-	out, err := yaml.Marshal(cfg)
-	if err != nil {
-		return true, err
-	}
-	return true, replacePrivateConfig(c.localPath, out)
+		return &present.Value, nil
+	})
+	return found, err
+}
+
+// localFile is the device's providers file.
+func (c *ProviderCatalog) localFile() settingsfile.File[ProviderConfig] {
+	return settingsfile.File[ProviderConfig]{Path: c.localPath, Decode: func(data []byte) (ProviderConfig, error) {
+		cfg, _, err := decodeDeviceProviderConfig(data)
+		return cfg, err
+	}}
 }
 
 // Put stores one complete live instance.
 func (c *ProviderCatalog) Put(entry ProviderEntry) error {
 	c.mutationMu.Lock()
 	defer c.mutationMu.Unlock()
-	var cfg ProviderConfig
-	if data, err := os.ReadFile(c.localPath); err == nil {
-		cfg, _, err = decodeDeviceProviderConfig(data)
-		if err != nil {
-			return fmt.Errorf("parse local providers: %w", err)
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	existingIndex := -1
-	for i := range cfg.Providers {
-		if cfg.Providers[i].ID == entry.ID {
-			existingKind := providerEntryKind(cfg.Providers[i])
-			incomingKind := providerEntryKind(entry)
-			if existingKind != incomingKind {
-				return fmt.Errorf(
-					"provider %q: kind is immutable (%q to %q)",
-					entry.ID, existingKind, incomingKind,
-				)
-			}
-			existingIndex = i
-			break
-		}
-	}
 	kindSpec, _ := providerkind.Lookup(providerEntryKind(entry))
 	if err := entry.resolveNamespace(kindSpec); err != nil {
 		return err
@@ -728,19 +689,20 @@ func (c *ProviderCatalog) Put(entry ProviderEntry) error {
 			return fmt.Errorf("provider %q: %w", entry.ID, err)
 		}
 	}
-	if existingIndex < 0 {
-		cfg.Providers = append(cfg.Providers, entry)
-	} else {
-		cfg.Providers[existingIndex] = entry
-	}
-	if err := os.MkdirAll(filepath.Dir(c.localPath), privateConfigDirMode); err != nil {
-		return err
-	}
-	data, err := yaml.Marshal(cfg)
-	if err != nil {
-		return err
-	}
-	return replacePrivateConfig(c.localPath, data)
+	_, err := c.localFile().Update(func(present settingsfile.Content[ProviderConfig]) (*ProviderConfig, error) {
+		cfg := present.Value
+		at := slices.IndexFunc(cfg.Providers, func(p ProviderEntry) bool { return p.ID == entry.ID })
+		if at < 0 {
+			cfg.Providers = append(cfg.Providers, entry)
+			return &cfg, nil
+		}
+		if existing, incoming := providerEntryKind(cfg.Providers[at]), providerEntryKind(entry); existing != incoming {
+			return nil, fmt.Errorf("provider %q: kind is immutable (%q to %q)", entry.ID, existing, incoming)
+		}
+		cfg.Providers[at] = entry
+		return &cfg, nil
+	})
+	return err
 }
 
 func providerEntryKind(entry ProviderEntry) string {
@@ -749,14 +711,4 @@ func providerEntryKind(entry ProviderEntry) string {
 		kind = strings.TrimSpace(entry.ID)
 	}
 	return kind
-}
-
-func replacePrivateConfig(path string, data []byte) error {
-	_, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.PathLocation(path),
-		Source:   bytes.NewReader(data),
-		Mode:     privateConfigFileMode,
-		DirMode:  privateConfigDirMode,
-	})
-	return err
 }

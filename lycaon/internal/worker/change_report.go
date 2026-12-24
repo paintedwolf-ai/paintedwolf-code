@@ -87,13 +87,13 @@ type SourceEvidenceContext struct {
 	// Workspaces owns the observation trackers that invalidate receipts made stale by source changes.
 	// Without it no receipt can be proved current, so evidence is unmet.
 	Workspaces      *workerworkspace.Service
-	DeclaredCommand func(context.Context, *api.WorkerTask) string
+	DeclaredCommand func(context.Context, *api.WorkerTask) (string, error)
 	SourceRevision  func(context.Context, *api.WorkerTask) workercompletion.SourceRevision
 }
 
-func (g SourceEvidenceContext) command(ctx context.Context, task *api.WorkerTask) string {
+func (g SourceEvidenceContext) command(ctx context.Context, task *api.WorkerTask) (string, error) {
 	if g.DeclaredCommand == nil {
-		return ""
+		return "", nil
 	}
 	return g.DeclaredCommand(ctx, task)
 }

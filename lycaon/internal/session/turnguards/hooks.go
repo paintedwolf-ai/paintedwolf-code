@@ -60,7 +60,9 @@ func (m *Service) BeforeTool(
 		if err != nil {
 			return "", false, err
 		}
-		declaredVerify = m.Verification.SourceVerifyCommand(ctx, settingsDir)
+		if declaredVerify, err = m.Verification.SourceVerifyCommand(ctx, settingsDir); err != nil {
+			return "", false, err
+		}
 		guard.PrepareVerifyCall(tool, declaredVerify, args)
 	}
 	if reject, skip, err := m.ToolPolicy.Block(ctx, oar.AnchorCoordinatorPreInvoke, sess, tool, args, func(gc *oar.GuardContext) error {

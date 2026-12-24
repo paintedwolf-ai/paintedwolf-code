@@ -88,7 +88,7 @@ func (s *Handler) detectionProjectDir(r *http.Request) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return requestscope.GatedProjectDir(s.Settings, p, dir, projectcontrib.SurfaceScanConfig), nil
+	return requestscope.GatedProjectDir(s.Settings, p, dir, projectcontrib.SurfaceScanConfig)
 }
 
 func (s *Handler) HandleUpdateDetectionPack(w http.ResponseWriter, r *http.Request) {

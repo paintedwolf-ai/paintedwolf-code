@@ -36,7 +36,16 @@ func (s *Handler) GetPolicy(w http.ResponseWriter, r *http.Request) {
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	httpio.WriteJSON(w, http.StatusOK, llm.ModelPolicyToDTO(p))
+	s.writePolicy(w, r, p)
+}
+
+func (s *Handler) writePolicy(w http.ResponseWriter, r *http.Request, p llm.ModelPolicy) {
+	response, err := llm.ModelPolicyToDTO(p)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	httpio.WriteJSON(w, http.StatusOK, response)
 }
 
 func (s *Handler) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
@@ -78,7 +87,7 @@ func (s *Handler) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	httpio.WriteJSON(w, http.StatusOK, llm.ModelPolicyToDTO(overlay))
+	s.writePolicy(w, r, overlay)
 }
 
 func (s *Handler) publishModelPolicyEvent(ctx context.Context, scope, projectDir string) {

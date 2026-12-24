@@ -1,6 +1,7 @@
 package settingsadmin
 
 import (
+	"errors"
 	"maps"
 	"net/http"
 	"slices"
@@ -16,7 +17,12 @@ import (
 // writeEffectiveLimits answers with stored preferences under the scope's derived
 // ceilings. projectDir is the primary overlay root, the settings roots a session
 // on that root resolves; global scope has none.
-func (s *Handler) writeEffectiveLimits(w http.ResponseWriter, scope llm.SettingsScope, projectDir string) {
+func (s *Handler) writeEffectiveLimits(w http.ResponseWriter, r *http.Request, scope llm.SettingsScope, projectDir string) {
+	view, err := s.Service.Limits.View(scope, projectDir)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	var roots []string
 	if scope == llm.SettingsScopeProject {
 		roots = []string{projectDir}
@@ -24,17 +30,10 @@ func (s *Handler) writeEffectiveLimits(w http.ResponseWriter, scope llm.Settings
 	_, derived := s.Sessions.Limits.ResolveRoots(roots)
 	httpio.WriteJSON(w, http.StatusOK, settings.LimitsToDTO(
 		wire.SettingsScope(string(scope)),
-		settings.ApplyDerivedSessionLimits(s.Service.Limits.Get(scope, projectDir), derived),
-		s.Service.Limits.MergedFrom(scope, projectDir),
-		s.Service.Limits.ProjectRejected(projectDir),
+		settings.ApplyDerivedSessionLimits(view.Limits, derived),
+		view.MergedFrom,
+		view.Rejected,
 	))
-}
-
-func projectSpendRefusalMessage(refusal *settings.ProjectSpendRefusal) string {
-	if refusal.Looser {
-		return "a project can only tighten the device's spend guardrail"
-	}
-	return "a project's spend settings apply only with a spend ceiling turned on for it"
 }
 
 func (s *Handler) HandleGetLimits(w http.ResponseWriter, r *http.Request) {
@@ -44,7 +43,7 @@ func (s *Handler) HandleGetLimits(w http.ResponseWriter, r *http.Request) {
 		requestscope.ScopeError(s.responses, w, r, err)
 		return
 	}
-	s.writeEffectiveLimits(w, scope, projectDir)
+	s.writeEffectiveLimits(w, r, scope, projectDir)
 }
 
 func (s *Handler) HandleUpdateLimits(w http.ResponseWriter, r *http.Request) {
@@ -72,35 +71,43 @@ func (s *Handler) HandleUpdateLimits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	current := s.Service.Limits.Get(scope, projectDir)
-	var base settings.SessionLimits
 	if scope == llm.SettingsScopeProject {
-		base = s.Service.Limits.Get(llm.SettingsScopeGlobal, "")
+		err = s.updateProjectLimits(projectDir, raw, req)
 	} else {
-		base = settings.DefaultSessionLimits()
+		// A limit set to null follows the bundled default again.
+		err = s.Service.Limits.UpdateGlobal(func(own *settings.SessionLimits) error {
+			*own = applyLimitsPatch(*own, settings.SessionLimits{}, raw, req)
+			return nil
+		})
 	}
-	lim := applyLimitsPatch(current, base, raw, req)
-
-	switch scope {
-	case llm.SettingsScopeProject:
-		overlay, refusal := settings.ProjectSpendOverlay(lim, base, slices.Collect(maps.Keys(raw)))
-		if refusal != nil {
-			s.responses.FailDetails(w, refusal.Code(), map[string]any{"field": refusal.Field}, projectSpendRefusalMessage(refusal))
-			return
-		}
-		lim = overlay
-		if err := s.Service.Limits.PutProject(projectDir, lim); err != nil {
-			if !ProjectSettingsWriteError(s.responses, w, err) {
-				s.responses.InternalError(w, r, err)
-			}
-			return
-		}
+	var refusal *settings.ProjectSpendRefusal
+	switch {
+	case err == nil:
+	case errors.As(err, &refusal):
+		s.responses.FailDetails(w, refusal.Code(), map[string]any{"field": refusal.Field}, refusal.Error())
+		return
+	case ProjectSettingsWriteError(s.responses, w, err):
+		return
 	default:
-		if err := s.Service.Limits.PutGlobal(lim); err != nil {
-			s.responses.InternalError(w, r, err)
-			return
-		}
+		s.responses.InternalError(w, r, err)
+		return
 	}
 	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaLimits, string(scope), projectDir, "updated")
-	s.writeEffectiveLimits(w, scope, projectDir)
+	s.writeEffectiveLimits(w, r, scope, projectDir)
+}
+
+func (s *Handler) updateProjectLimits(projectDir string, raw map[string]any, req wire.SettingsLimitsPatch) error {
+	device, err := s.Service.Limits.Get(llm.SettingsScopeGlobal, "")
+	if err != nil {
+		return err
+	}
+	return s.Service.Limits.UpdateProject(projectDir, func(own *settings.SessionLimits) error {
+		requested := applyLimitsPatch(settings.MergeSessionLimits(device, *own), device, raw, req)
+		overlay, refusal := settings.ProjectSpendOverlay(requested, device, slices.Collect(maps.Keys(raw)))
+		if refusal != nil {
+			return refusal
+		}
+		*own = overlay
+		return nil
+	})
 }

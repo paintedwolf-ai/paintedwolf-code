@@ -125,7 +125,11 @@ func (m *Service) verifyPreparedWorkerEvidence(ctx context.Context, child *api.S
 	if err != nil {
 		return err
 	}
-	proof, err := m.proof(ctx, job, receipts, m.Verification.SourceVerifyCommand(ctx, job.WorkspaceRoot), m.Verification.WorkerRevision(ctx, job))
+	declared, err := m.Verification.SourceVerifyCommand(ctx, job.WorkspaceRoot)
+	if err != nil {
+		return err
+	}
+	proof, err := m.proof(ctx, job, receipts, declared, m.Verification.WorkerRevision(ctx, job))
 	if err != nil {
 		return fmt.Errorf("inspect prepared worker changes: %w", err)
 	}

@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -44,7 +45,8 @@ func (g *ProjectSurfaceGate) Dir(ctx context.Context, projectID, projectDir stri
 	return projectDir, nil
 }
 
-// AppliesPath resolves a path through its most specific project root.
+// AppliesPath resolves a path through its most specific project root. What a
+// project brings is withheld while trust in it cannot be read.
 func (g *ProjectSurfaceGate) AppliesPath(ctx context.Context, rootPath string) bool {
 	if g == nil || g.Surfaces == nil || g.Projects == nil || g.Surface == "" {
 		return false
@@ -59,13 +61,18 @@ func (g *ProjectSurfaceGate) AppliesPath(ctx context.Context, rootPath string) b
 	}
 	projects, err := g.Projects.List(ctx)
 	if err != nil {
+		slog.WarnContext(ctx, "project settings withheld", "surface", g.Surface, "error", err)
 		return false
 	}
 	containingProject, ok := projectForPath(projects, target)
 	if !ok {
 		return false
 	}
-	return g.Surfaces.Applies(g.Surface, containingProject)
+	applies, err := g.Surfaces.Applies(g.Surface, containingProject)
+	if err != nil {
+		slog.WarnContext(ctx, "project settings withheld", "surface", g.Surface, "error", err)
+	}
+	return applies
 }
 
 // projectForPath returns the project with the most specific containing root.

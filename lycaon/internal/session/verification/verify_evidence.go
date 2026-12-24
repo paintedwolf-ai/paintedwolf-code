@@ -20,7 +20,7 @@ import (
 
 // VerifyConfigResolver supplies a project's declared verify command.
 type VerifyConfigResolver interface {
-	VerifyTestCommand(projectDir string) string
+	VerifyTestCommand(projectDir string) (string, error)
 }
 
 // VerifySlot groups test evidence for a run.
@@ -130,11 +130,12 @@ func (m *Service) RecordSourceRunTerminal(
 }
 
 // SourceVerifyCommand resolves the project check independently of the execution tool.
-func (m *Service) SourceVerifyCommand(ctx context.Context, projectDir string) string {
+func (m *Service) SourceVerifyCommand(ctx context.Context, projectDir string) (string, error) {
 	if m == nil || m.verifyConfig == nil {
-		return ""
+		return "", nil
 	}
-	return strings.TrimSpace(m.verifyConfig.VerifyTestCommand(projectDir))
+	command, err := m.verifyConfig.VerifyTestCommand(projectDir)
+	return strings.TrimSpace(command), err
 }
 
 func (m *Service) SourceEvidenceRoot(ctx context.Context, sess *api.Session) string {
@@ -226,7 +227,9 @@ func (m *Service) GateState(ctx context.Context, sess *api.Session, history []ap
 		if err != nil {
 			return false, false, false
 		}
-		declared = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(dir))
+		if declared, err = m.SourceVerifyCommand(ctx, dir); err != nil {
+			return false, false, false
+		}
 	}
 	bound := boundaryTime(history)
 	currentRevision, currentRootDigest := m.SettledRevision(ctx, m.SourceEvidenceRoot(ctx, sess))

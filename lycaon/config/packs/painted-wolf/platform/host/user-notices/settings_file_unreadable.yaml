@@ -1,0 +1,13 @@
+surfaces: [http, host_error]
+notification: { tier: non_catastrophic, scope: app }
+title: A settings file could not be read
+message: >-
+  {% if path %}{{ path }} could not be read{% if reason %}: {{ reason }}{% endif %}.{% else %}One of your settings files could not be read.{% endif %}
+suggested_action: Fix the file, then try again.
+scenarios:
+  - id: default
+    vars:
+      path: ~/.config/paintedwolf/review.yaml
+      reason: "yaml: line 1: did not find expected node content"
+  - id: without_path
+    vars: {}

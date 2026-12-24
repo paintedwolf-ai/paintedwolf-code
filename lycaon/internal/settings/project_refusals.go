@@ -152,6 +152,13 @@ type ProjectSpendRefusal struct {
 	Field  string
 }
 
+func (r *ProjectSpendRefusal) Error() string {
+	if r.Looser {
+		return "a project can only tighten the device's spend guardrail"
+	}
+	return "a project's spend settings apply only with a spend ceiling turned on for it"
+}
+
 // Code is the API error the refusal answers with.
 func (r *ProjectSpendRefusal) Code() wire.ApiErrorCode {
 	if r.Looser {

@@ -92,7 +92,7 @@ func SecurityScannersToDTO(cfg SecurityScannersConfig, mergedFrom []string) wire
 }
 
 // ReviewToDTO converts the review rules of one scope to its API response.
-func ReviewToDTO(scope wire.SettingsScope, layers ReviewLayers, mergedFrom []string, rejected []ProjectRejection, skips []wire.ContentReviewSkip) wire.ReviewSettingsResponse {
+func ReviewToDTO(scope wire.SettingsScope, layers ReviewLayers, version settingsfile.Version, skips []wire.ContentReviewSkip) wire.ReviewSettingsResponse {
 	own := make([]wire.ContentReviewRule, 0, len(layers.Own.ReviewPaths))
 	for _, rule := range layers.Own.ReviewPaths {
 		own = append(own, reviewRuleToDTO(rule))
@@ -104,10 +104,11 @@ func ReviewToDTO(scope wire.SettingsScope, layers ReviewLayers, mergedFrom []str
 	return wire.ReviewSettingsResponse{
 		Scope:                scope,
 		ReviewPaths:          own,
+		ReviewPathsVersion:   string(version),
 		InheritedReviewPaths: inherited,
 		Skips:                append([]wire.ContentReviewSkip{}, skips...),
-		MergedFrom:           mergedFrom,
-		Rejected:             RejectedRows(rejected),
+		MergedFrom:           layers.Contributed,
+		Rejected:             RejectedRows(layers.Rejected),
 	}
 }
 

@@ -588,18 +588,17 @@ components:
       type: object
       additionalProperties: false
       description: >
-        Settings patch for approvals. Omit rules to preserve the global
-        overlay. When rules is present, only deny/ask entries are accepted
-        (any effect:allow → 400); overlay allow grants are kept. Durable
-        allows mutate only via checkpoint resolve + POST …/grants/revoke.
+        Settings patch for approvals. Every field left out stays as the scope's
+        own file has it. Rules only deny or ask (any effect:allow → 400);
+        durable allows mutate only via checkpoint resolve + POST …/grants/revoke.
       properties:
         rules:
           type: array
           items:
             $ref: "#/components/schemas/ApprovalRule"
           description: >
-            Optional. Omit to preserve overlay rules. Present = replace
-            overlay deny/ask only (allows rejected).
+            Rules to set in this scope. Each replaces the scope's own rule for
+            the same category and pattern; every other rule stays.
         approval_posture:
           x-go-type: "*string"
           oneOf:

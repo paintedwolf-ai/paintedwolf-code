@@ -23,15 +23,18 @@ func (s *Handler) HandleGetVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	projectDir := ref.Dir
-	cfg := s.Service.Verify.Get(scope, projectDir)
+	s.writeVerify(w, r, projectDir)
+}
+
+func (s *Handler) writeVerify(w http.ResponseWriter, r *http.Request, projectDir string) {
+	cfg, rejected, err := s.Service.Verify.View(llm.SettingsScopeProject, projectDir)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	detect, hasDetect := s.Service.Verify.ProposalFor(projectDir)
 	httpio.WriteJSON(w, http.StatusOK, settings.VerifyToDTO(
-		wire.SettingsScope(string(scope)),
-		projectDir,
-		cfg,
-		detect,
-		hasDetect,
-		s.Service.Verify.ProjectRejected(projectDir),
+		wire.SettingsScopeProject, projectDir, cfg, detect, hasDetect, rejected,
 	))
 }
 
@@ -55,23 +58,17 @@ func (s *Handler) HandleUpdateVerify(w http.ResponseWriter, r *http.Request) {
 	if !s.responses.RequireJSONObjectKeys(w, raw, "test") {
 		return
 	}
-	cfg := settings.VerifyFromDTO(req)
-	if err := s.Service.Verify.PutProject(projectDir, cfg); err != nil {
+	if err := s.Service.Verify.UpdateProject(projectDir, func(own *settings.VerifyConfig) error {
+		own.Test = settings.VerifyFromDTO(req).Test
+		return nil
+	}); err != nil {
 		if !ProjectSettingsWriteError(s.responses, w, err) {
 			s.responses.InternalError(w, r, err)
 		}
 		return
 	}
 	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaVerify, string(scope), projectDir, "updated")
-	detect, hasDetect := s.Service.Verify.ProposalFor(projectDir)
-	httpio.WriteJSON(w, http.StatusOK, settings.VerifyToDTO(
-		wire.SettingsScope(string(scope)),
-		projectDir,
-		s.Service.Verify.Get(scope, projectDir),
-		detect,
-		hasDetect,
-		s.Service.Verify.ProjectRejected(projectDir),
-	))
+	s.writeVerify(w, r, projectDir)
 }
 
 func (s *Handler) HandleDismissVerify(w http.ResponseWriter, r *http.Request) {
@@ -100,13 +97,5 @@ func (s *Handler) HandleDismissVerify(w http.ResponseWriter, r *http.Request) {
 		s.Service.Verify.UndismissProposal(projectDir)
 	}
 	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaVerify, string(scope), projectDir, "updated")
-	detect, hasDetect := s.Service.Verify.ProposalFor(projectDir)
-	httpio.WriteJSON(w, http.StatusOK, settings.VerifyToDTO(
-		wire.SettingsScope(string(scope)),
-		projectDir,
-		s.Service.Verify.Get(scope, projectDir),
-		detect,
-		hasDetect,
-		s.Service.Verify.ProjectRejected(projectDir),
-	))
+	s.writeVerify(w, r, projectDir)
 }

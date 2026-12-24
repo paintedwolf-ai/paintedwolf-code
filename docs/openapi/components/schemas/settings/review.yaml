@@ -59,6 +59,7 @@ components:
       required:
       - scope
       - review_paths
+      - review_paths_version
       - inherited_review_paths
       - skips
       - merged_from
@@ -72,6 +73,9 @@ components:
             The rules this scope holds itself, which an update replaces.
           items:
             $ref: "#/components/schemas/ContentReviewRule"
+        review_paths_version:
+          type: string
+          description: Names review_paths as they were read. An update sends it back.
         inherited_review_paths:
           type: array
           description: Rules of the layers below, which also apply.
@@ -105,3 +109,9 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ContentReviewRule"
+        review_paths_version:
+          type: string
+          description: >-
+            The version of the rules that review_paths replaces. When the rules
+            are no longer those, nothing is saved and the request answers 409
+            settings_changed.

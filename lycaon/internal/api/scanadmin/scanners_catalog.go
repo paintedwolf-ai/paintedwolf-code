@@ -48,7 +48,11 @@ func (s *Handler) HandleListProjectScanners(w http.ResponseWriter, r *http.Reque
 	}
 	projectDir := ""
 	if primary := project.PrimaryRootPath(p); primary != "" {
-		projectDir = requestscope.GatedProjectDir(s.Settings, p, primary, projectcontrib.SurfaceScanConfig)
+		projectDir, err = requestscope.GatedProjectDir(s.Settings, p, primary, projectcontrib.SurfaceScanConfig)
+		if err != nil {
+			s.responses.InternalError(w, r, err)
+			return
+		}
 	}
 	cfg, rejected, err := scancatalog.LoadMergedScannerCatalog(s.ModuleRoot, projectDir, homeDir)
 	if err != nil {
@@ -310,7 +314,12 @@ func (s *Handler) HandleUpdateProjectScanner(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	if !requestscope.ProjectSurfaceApplies(s.Settings, p, projectcontrib.SurfaceScanConfig) {
+	applies, err := requestscope.ProjectSurfaceApplies(s.Settings, p, projectcontrib.SurfaceScanConfig)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	if !applies {
 		s.responses.Fail(w, wire.ApiErrorCodeTrustSurfaceOff, "project scan reporting is off — open Trust and turn it on")
 		return
 	}

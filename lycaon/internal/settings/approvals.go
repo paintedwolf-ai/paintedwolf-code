@@ -438,11 +438,6 @@ func (s *ApprovalStore) posture(device ApprovalConfig) gate.Posture {
 // Posture returns the effective global posture.
 func (s *ApprovalStore) Posture() gate.Posture { return s.posture(s.device()) }
 
-// EgressPosture derives the network default from the active gate table.
-func (s *ApprovalStore) EgressPosture() confine.EgressPosture {
-	return EgressPostureFor(s.Posture())
-}
-
 // EgressPostureFor maps an ask-line to the egress default it implies.
 func EgressPostureFor(p gate.Posture) confine.EgressPosture {
 	if p.AsksOnFirstHost() {
@@ -695,14 +690,6 @@ func (s *ApprovalStore) updateGlobal(change func(*ApprovalConfig) error, incomin
 	return nil
 }
 
-// OwnRules returns the rules a scope holds itself, before any merge.
-func (s *ApprovalStore) OwnRules(scope llm.SettingsScope, projectDir string) []ApprovalRule {
-	if scope == llm.SettingsScopeProject {
-		return s.ProjectOverlay(projectDir).Config.Rules
-	}
-	return s.device().Rules
-}
-
 // ProjectOverlay returns the project overlay as applied (not merged with
 // global) and the entries it refused.
 func (s *ApprovalStore) ProjectOverlay(projectDir string) ProjectApprovals {
@@ -738,6 +725,12 @@ func (s *ApprovalStore) UpdateProject(projectDir string, change func(*ApprovalCo
 		return ErrProjectApprovalsNeedRepair
 	}
 	return err
+}
+
+// SetRules adds rules to the layer. Each replaces the layer's own rule for the
+// same category and pattern; every other rule stays.
+func (cfg *ApprovalConfig) SetRules(rules []ApprovalRule) {
+	cfg.Rules = mergeApprovalRules(cfg.Rules, rules)
 }
 
 // SetHostResourceRule updates one resource rule. Removing it exposes any broader matching rule.

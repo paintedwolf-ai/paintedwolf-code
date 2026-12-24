@@ -79,7 +79,15 @@ func (o *Owner) checkProject(p project.Project) (wire.ProjectRemovalCheck, extpa
 		check.State, check.Revision = wire.ProjectRemovalCheckStateChecked, "no_roots"
 		return check, empty
 	}
-	if o.SuggestionsApply == nil || !o.SuggestionsApply(p) {
+	applies := false
+	if o.SuggestionsApply != nil {
+		var err error
+		if applies, err = o.SuggestionsApply(p); err != nil {
+			check.Reason = "overlay_unavailable"
+			return check, empty
+		}
+	}
+	if !applies {
 		check.Reason = "suggestions_disabled"
 		return check, empty
 	}

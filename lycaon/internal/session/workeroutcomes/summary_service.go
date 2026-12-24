@@ -19,7 +19,7 @@ type SummaryDecisions interface {
 }
 type SummaryVerification interface {
 	Revision(context.Context, string) (string, string)
-	SourceVerifyCommand(context.Context, string) string
+	SourceVerifyCommand(context.Context, string) (string, error)
 	WorkerSourceRuns(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error)
 }
 type SummaryResources interface {

@@ -305,7 +305,16 @@ func (s *Handler) providerSecretScreenTrust(entry llm.ProviderEntry, existing ll
 
 func (s *Handler) DeleteProvider(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "provider_id")
-	removed, err := s.service.DeleteProvider(r.Context(), id)
+	projects, err := s.projects.List(r.Context())
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	var folders []string
+	for i := range projects {
+		folders = append(folders, project.RootPaths(&projects[i])...)
+	}
+	removed, err := s.service.DeleteProvider(r.Context(), id, folders)
 	if err != nil {
 		var inUse *llm.ProviderInUseError
 		if errors.As(err, &inUse) {
