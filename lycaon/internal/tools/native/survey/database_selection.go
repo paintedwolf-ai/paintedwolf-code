@@ -173,14 +173,7 @@ func (v *DatabaseView) takes(ctx context.Context, sel scanSelection, name string
 	if sel.names(name) {
 		return true, nil
 	}
-	if filekind.GrammarForPath(name) != nil {
-		return filekind.LanguageForPath(name) != "", nil
-	}
-	head, err := v.head(ctx, name)
-	if err != nil {
-		return false, err
-	}
-	return filekind.Language(ctx, filekind.DetectReq{Filename: name, HeadSample: head}) != "", nil
+	return filekind.StatesLanguage(ctx, name, func() ([]byte, error) { return v.head(ctx, name) })
 }
 
 func (v *DatabaseView) head(ctx context.Context, name string) ([]byte, error) {

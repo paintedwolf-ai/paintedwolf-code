@@ -7,6 +7,8 @@ package filefacts
 type File struct {
 	Path, Lang string
 	Size       int64
+	// Stated is set when the name or the first line of the file states Lang.
+	Stated bool
 	// Problem says why nothing was read. The other fields are then empty.
 	Problem     string
 	Nodes       int
@@ -105,6 +107,13 @@ type Reference struct {
 	Module              Module
 	Relative            bool
 	Arguments           Shape
+}
+
+// Says reports whether an open call can mean a declaration by one of names. A
+// call that shows no name can mean any.
+func (s Site) Says(names map[string]bool) bool {
+	want := s.wanted(nil)
+	return want == "" || names[want] || names[s.Word]
 }
 
 // wanted is the name that the declaration a call runs is found by.

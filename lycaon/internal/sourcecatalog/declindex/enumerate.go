@@ -209,9 +209,6 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	opener.rootID = store.rootID
 	defer func() { _ = opener.Close() }()
 
-	broadScope := Scope{HumanAudience: true, IncludeHidden: true}
-	restrictedCaller := req.Admits != nil || req.AdmitsDir != nil || req.Scope != broadScope
-
 	if catalogClean {
 		// Pinned clean catalog supplies the complete regular-file population without a tree walk.
 		workcount.For("catalog_declaration_catalog_discoveries").Add(store.rootID, 1)
@@ -252,7 +249,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 
 	revision, filesScanned, reused, prePublishErrors, discoveryIncomplete, incompleteReasons, err := m.reconcileStore(
 		ctx, db, store, osRoot, opener, req, extractor, parserVersion, meta.revision,
-		admit, catalogClean, restrictedCaller, subtree,
+		admit, catalogClean, subtree,
 		broadFiles, broadSet, admittedSet, draftPaths,
 		discoveryIncomplete, incompleteReasons,
 	)
@@ -277,7 +274,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		if (complete || req.AdmitsCacheKey != "") && currentProof(ctx, req, cleanIdx) == proof {
 			store.recordCoverage(coverageSnapshot{
 				proof: proof, parserVersion: parserVersion, revision: revision, verifiedSeq: verifiedSeq,
-				verifiedScope: req.Scope.Mask(), completeRoot: complete, admitsCacheKey: req.AdmitsCacheKey,
+				verifiedScope: req.Scope.Mask(), completeRoot: complete, bounded: req.Boundary != nil, admitsCacheKey: req.AdmitsCacheKey,
 			})
 		}
 	}
@@ -306,7 +303,6 @@ func (m *Manager) reconcileStore(
 	revision uint64,
 	admit admission,
 	catalogClean bool,
-	restrictedCaller bool,
 	subtree string,
 	broadFiles []DiscoveredFile,
 	broadSet map[string]struct{},
@@ -322,7 +318,7 @@ func (m *Manager) reconcileStore(
 	store.syncGenFloor(maxGen)
 	scanGen := store.nextGeneration()
 
-	tombstones := computeTombstones(osRoot, existing, broadSet, subtree, restrictedCaller, catalogClean, admit)
+	tombstones := computeTombstones(osRoot, existing, broadSet, subtree, catalogClean, admit)
 	if len(tombstones) > 0 && !req.WarmOnly {
 		if store.IsRetired() || m.isRootFenced(req.ProjectID, store.rootPath) {
 			return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, pagedview.ErrExpired
@@ -359,6 +355,9 @@ func (m *Manager) reconcileStore(
 
 	filesScanned := 0
 	var prePublishErrors []DeclarationFileError
+	if req.maxUnread > 0 && len(stale) > req.maxUnread {
+		return revision, 0, reused, nil, true, incompleteReasons, ErrUnfilled
+	}
 	if req.WarmOnly {
 		if len(stale) > 0 || len(tombstones) > 0 {
 			discoveryIncomplete = true
@@ -445,12 +444,13 @@ func partitionStaleFiles(
 	return stale, reused, settled, nil
 }
 
+// computeTombstones lists the stored files that are gone. It judges only the
+// files this caller may see: others share the store and see more.
 func computeTombstones(
 	osRoot *os.Root,
 	existing map[string]fileRecord,
 	broadSet map[string]struct{},
 	subtree string,
-	restrictedCaller bool,
 	catalogClean bool,
 	admit admission,
 ) []string {
@@ -459,7 +459,7 @@ func computeTombstones(
 		if !PathInSubtree(p, subtree) {
 			continue
 		}
-		if restrictedCaller && !admit.file(p) {
+		if !admit.file(p) {
 			continue
 		}
 		if _, ok := broadSet[p]; ok {

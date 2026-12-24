@@ -1,0 +1,206 @@
+package survey
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+)
+
+// maxUnreadFacts is how many changed files a question may read before it
+// answers. A project with more of them is read in the background.
+const maxUnreadFacts = 512
+
+var _ graph.FactView = (*DatabaseView)(nil)
+
+// errNotListed ends a question about files that a listing leaves out.
+var errNotListed = errors.New("question spells out an unlisted file")
+
+// ReadFacts gives read the listed files and one state of their stored facts. It
+// can call read twice, and only the last call counts. It reports false when
+// the stored facts cannot answer the question.
+func (v *DatabaseView) ReadFacts(ctx context.Context, q relation.Question, read func([]graph.File, bool, *filefacts.Reader) error) (bool, error) {
+	if v.Catalog == nil || v.Catalog.Trees == nil {
+		return false, nil
+	}
+	ctx, err := v.Boundary.WithToolProfileSnapshot(ctx, v.Tools.ProfileID())
+	if err != nil {
+		return false, graph.ErrRevoked
+	}
+	if err := v.validateScope(ctx); err != nil {
+		return false, err
+	}
+	first := v.files == nil
+	for attempt := range 2 {
+		err = v.readFacts(ctx, q, read)
+		current := repochange.EpochCurrent(v.Root.Path, v.epoch)
+		if first && (err != nil || !current) {
+			v.resetScan()
+		}
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		switch {
+		case errors.Is(err, declindex.ErrUnfilled):
+			v.fillFacts(ctx)
+			return false, nil
+		case errors.Is(err, errNotListed), errors.Is(err, pagedview.ErrExpired):
+			return false, nil
+		case err != nil || current:
+			return err == nil, err
+		}
+		if !first || attempt > 0 {
+			break
+		}
+	}
+	return false, graph.ErrRevoked
+}
+
+func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, read func([]graph.File, bool, *filefacts.Reader) error) error {
+	v.ensureScope()
+	if err := v.ignored.Err(); err != nil {
+		return err
+	}
+	if err := v.pinGeneration(ctx); err != nil {
+		return err
+	}
+	drafts, err := v.draftText(ctx)
+	if err != nil {
+		return err
+	}
+	sel := v.resolve(scanSelection{prefix: q.Prefix})
+	query := v.factQuery()
+	query.Drafts, query.Unwatched, query.MaxUnread = drafts, !v.catalogProven, maxUnreadFacts
+	_, err = v.Catalog.Trees.ReadFacts(ctx, query, func(s declindex.FactSnapshot) error {
+		files, partial, err := v.storedFiles(s)
+		if err != nil {
+			return err
+		}
+		if !v.lists(q, sel, files) {
+			return errNotListed
+		}
+		if err := v.pinStored(files); err != nil {
+			return err
+		}
+		return read(files, partial, s.Reader)
+	})
+	return err
+}
+
+// factQuery selects the files that a question over everything lists.
+func (v *DatabaseView) factQuery() sourcecatalog.DeclarationQuery {
+	return sourcecatalog.DeclarationQuery{
+		ProjectID: v.Tools.Identity.ProjectID, Root: sourcecatalog.Root{ID: v.Root.ID, Path: v.Root.Path},
+		Scope:          sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
+		Admits:         func(name string) bool { return v.admits(scanSelection{}, name, false) },
+		AdmitsDir:      func(name string) bool { return v.admits(scanSelection{}, name, true) },
+		AdmitsCacheKey: v.Scope.Key + "\x00" + v.ignored.Identity(),
+	}
+}
+
+// fillFacts outlives the question, so it has a view of its own.
+func (v *DatabaseView) fillFacts(ctx context.Context) {
+	background := &DatabaseView{Root: v.Root, Tools: v.Tools, Scope: v.Scope}
+	background.ensureScope()
+	v.Catalog.Trees.FillFacts(ctx, background.factQuery())
+}
+
+func (v *DatabaseView) draftText(ctx context.Context) (declindex.DeclarationDraftOverlay, error) {
+	drafts := v.selectDrafts(scanSelection{})
+	delete(drafts, "go.mod")
+	texts := make(declindex.DeclarationDraftOverlay, len(drafts))
+	for _, name := range slices.Sorted(maps.Keys(drafts)) {
+		item, added, err := v.pin(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		if added {
+			v.files[name] = item
+		}
+		if item.oversized {
+			return nil, errNotListed
+		}
+		text, _, err := v.load(ctx, item)
+		if err != nil {
+			return nil, err
+		}
+		texts[name] = []byte(text)
+	}
+	return texts, nil
+}
+
+// storedFiles applies the rule of takes to what is stored.
+func (v *DatabaseView) storedFiles(s declindex.FactSnapshot) (files []graph.File, partial bool, err error) {
+	heads, err := s.Reader.Heads()
+	if err != nil {
+		return nil, false, err
+	}
+	stored := make(map[string]*filefacts.Head, len(heads))
+	for i := range heads {
+		stored[heads[i].Path] = &heads[i]
+	}
+	partial = s.Partial
+	for _, f := range s.Files {
+		file := graph.File{Path: f.Path, Digest: f.Digest}
+		switch head := stored[f.Path]; {
+		case f.Path == "go.mod":
+			continue
+		case head != nil && head.Stated:
+			file.Lang, file.Size = head.Lang, head.Size
+		case head == nil && f.State == declindex.DeclarationStateError:
+			file.Lang = filekind.LanguageForPath(f.Path)
+		}
+		if file.Lang == "" {
+			continue
+		}
+		if len(files) >= v.fileCap() {
+			return files, true, nil
+		}
+		files = append(files, file)
+	}
+	return files, partial, nil
+}
+
+// lists reports whether the listed files are all that a question can mean.
+func (v *DatabaseView) lists(q relation.Question, sel scanSelection, files []graph.File) bool {
+	if q.Path != "" {
+		_, found := slices.BinarySearchFunc(files, q.Path, func(f graph.File, name string) int { return strings.Compare(f.Path, name) })
+		return found
+	}
+	if q.Prefix == "" {
+		return true
+	}
+	var matched []graph.File
+	for _, f := range files {
+		if relation.MatchesPrefix(f.Path, q.Prefix) {
+			matched = append(matched, f)
+		}
+	}
+	return v.answeredByIndex(sel, matched)
+}
+
+// pinStored holds every statement of an invocation to one state of the files.
+func (v *DatabaseView) pinStored(files []graph.File) error {
+	digests := make(map[string]string, len(files))
+	for _, f := range files {
+		digests[f.Path] = f.Digest
+		if read := v.files[f.Path]; read != nil && read.file.Digest != f.Digest {
+			return graph.ErrRevoked
+		}
+	}
+	if v.stored != nil && !maps.Equal(v.stored, digests) {
+		return graph.ErrRevoked
+	}
+	v.stored = digests
+	return nil
+}

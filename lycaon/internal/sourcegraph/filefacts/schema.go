@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS fact_decls(
 	line INTEGER NOT NULL, col INTEGER NOT NULL, node INTEGER NOT NULL, scope INTEGER NOT NULL, name INTEGER NOT NULL, qualified INTEGER NOT NULL,
 	kind INTEGER NOT NULL, flags INTEGER NOT NULL, shape TEXT, PRIMARY KEY(file, slot)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS fact_decls_name ON fact_decls(name);
+CREATE INDEX IF NOT EXISTS fact_decls_qualified ON fact_decls(qualified);
 CREATE TABLE IF NOT EXISTS fact_sites(
 	file INTEGER NOT NULL, ord INTEGER NOT NULL, idx INTEGER NOT NULL, parent INTEGER NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
 	line INTEGER NOT NULL, col INTEGER NOT NULL, node INTEGER NOT NULL, owner INTEGER NOT NULL, word INTEGER NOT NULL, word_line INTEGER NOT NULL,
@@ -51,6 +52,7 @@ const (
 	fileDirect
 	fileLostImports
 	fileDirectImports
+	fileStated
 )
 
 const (

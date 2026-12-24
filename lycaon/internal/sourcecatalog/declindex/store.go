@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -398,7 +399,8 @@ type Store struct {
 	warming         bool
 	warmDone        chan struct{}
 	warmCancel      context.CancelFunc
-	coverage        *coverageSnapshot
+	// coverage holds one snapshot for each set of callers, by its admission key.
+	coverage map[string]coverageSnapshot
 
 	// summaryMu guards cachedSummary for O(1) warm summary reuse on unchanged
 	// complete snapshots.
@@ -504,9 +506,11 @@ type coverageSnapshot struct {
 	parserVersion string
 	revision      uint64
 	// verifiedSeq is the invalidationSeq from before the files were checked.
-	verifiedSeq    uint64
-	verifiedScope  int
-	completeRoot   bool
+	verifiedSeq   uint64
+	verifiedScope int
+	completeRoot  bool
+	// bounded marks a lookup that left out the lazy directories.
+	bounded        bool
 	admitsCacheKey string
 }
 
@@ -524,23 +528,32 @@ func (s *Store) recordCoverage(ws coverageSnapshot) {
 	if s.retired || s.invalidationSeq != ws.verifiedSeq {
 		return
 	}
+	maps.DeleteFunc(s.coverage, func(_ string, old coverageSnapshot) bool {
+		return old.proof != ws.proof || old.parserVersion != ws.parserVersion || old.revision != ws.revision
+	})
+	if s.coverage == nil {
+		s.coverage = map[string]coverageSnapshot{}
+	}
 	// Independent scopes do not prove their union.
-	s.coverage = &ws
+	s.coverage[ws.admitsCacheKey] = ws
 }
 
 func (s *Store) matchesCoverage(proof coverageProof, meta metaRecord, req Query) (uint64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ws := s.coverage
-	if s.retired || ws == nil || !proof.valid() || ws.proof != proof ||
-		ws.parserVersion != meta.parserVersion || ws.revision != meta.revision ||
-		req.Scope.Mask()&^ws.verifiedScope != 0 {
+	if s.retired || !proof.valid() {
 		return 0, false
 	}
-	if !ws.completeRoot && (ws.admitsCacheKey == "" || ws.admitsCacheKey != req.AdmitsCacheKey) {
-		return 0, false
+	for _, ws := range s.coverage {
+		if ws.proof != proof || ws.parserVersion != meta.parserVersion || ws.revision != meta.revision ||
+			req.Scope.Mask()&^ws.verifiedScope != 0 || ws.bounded && req.Boundary == nil {
+			continue
+		}
+		if ws.completeRoot || ws.admitsCacheKey != "" && ws.admitsCacheKey == req.AdmitsCacheKey {
+			return ws.verifiedSeq, true
+		}
 	}
-	return ws.verifiedSeq, true
+	return 0, false
 }
 
 func (s *Store) waitIdleLocked() <-chan struct{} {
@@ -773,7 +786,15 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 func (s *Store) hasCoverage(parser string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.retired && s.coverage != nil && s.coverage.parserVersion == parser
+	if s.retired {
+		return false
+	}
+	for _, ws := range s.coverage {
+		if ws.parserVersion == parser {
+			return true
+		}
+	}
+	return false
 }
 
 // bindDatabaseFile runs during an exclusive switch with no live DB leases.

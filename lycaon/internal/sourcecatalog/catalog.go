@@ -278,7 +278,12 @@ type DeclarationQuery struct {
 	WarmOnly         bool
 	Limit            int
 	RowBudget        func(rowBytes int64) error
-	backgroundWarm   bool
+	// Unwatched checks every file, because the watch may not have caught up.
+	Unwatched bool
+	// MaxUnread is how many files ReadFacts may read before it answers. Zero
+	// sets no limit.
+	MaxUnread      int
+	backgroundWarm bool
 }
 
 func toDeclScope(scope FileScope) declindex.Scope {
@@ -562,7 +567,9 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 }
 
 // ReadFacts gives read one current state of the stored facts of req's files.
-// What read learned holds only when ReadFacts returns no error.
+// What read learned holds only when ReadFacts returns no error. The admission
+// of req alone decides which files those are: the directories that the
+// declaration index leaves until asked for are read as well.
 func (c *TreeStores) ReadFacts(ctx context.Context, req DeclarationQuery, read func(declindex.FactSnapshot) error) (declindex.DeclarationResult, error) {
 	if err := ctx.Err(); err != nil {
 		return declindex.DeclarationResult{}, err
@@ -575,7 +582,28 @@ func (c *TreeStores) ReadFacts(ctx context.Context, req DeclarationQuery, read f
 		return declindex.DeclarationResult{}, err
 	}
 	root := cleaned[0]
-	return c.declManager().ReadFacts(ctx, rootKey(req.ProjectID, root), c.toDeclQuery(ctx, req, root), read)
+	if c.policyFor(ctx, root.Path).forRoot(root).rootOnDemand() {
+		return declindex.DeclarationResult{}, declindex.ErrUnfilled
+	}
+	query := c.toDeclQuery(ctx, req, root)
+	query.Boundary = nil
+	if req.Unwatched {
+		query.OpenCleanIndex, query.WatchState = nil, nil
+	}
+	return c.declManager().ReadFacts(ctx, rootKey(req.ProjectID, root), query, req.MaxUnread, read)
+}
+
+// FillFacts reads the files that req's stored facts lack in the background.
+func (c *TreeStores) FillFacts(ctx context.Context, req DeclarationQuery) {
+	cleaned, err := cleanRoots([]Root{req.Root})
+	if c == nil || err != nil {
+		return
+	}
+	root := cleaned[0]
+	req.MaxUnread, req.backgroundWarm = 0, true
+	c.declManager().Warm(ctx, rootKey(req.ProjectID, root), req.ProjectID, root.ID, root.Path, req.Extractor, func(runCtx context.Context) {
+		_, _ = c.ReadFacts(runCtx, req, func(declindex.FactSnapshot) error { return nil })
+	})
 }
 
 // QueryWarmDeclarationsWithSummary serves a single-snapshot warm declaration

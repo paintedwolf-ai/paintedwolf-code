@@ -128,6 +128,12 @@ func (m *Module) Load(ctx context.Context, alias string, names []string, scope e
 			}
 		}
 	}
+	questions, direct := root.source.(relation.QuestionSource)
+	var asked relation.Question
+	if direct && len(names) == 1 && alias == "main" {
+		asked = relation.Question{Path: scope.Path, Prefix: scope.Prefix, Callee: scope.Callee}
+		key = strings.Join([]string{key, scope.Path, scope.Prefix, scope.Callee}, "\x00")
+	}
 	if root.cache.names == key && root.cache.scans != nil {
 		for name, scan := range root.cache.scans {
 			m.scans[tableKey{alias, name}] = scan
@@ -137,7 +143,14 @@ func (m *Module) Load(ctx context.Context, alias string, names []string, scope e
 	}
 	root.clear()
 	m.yield(alias)
-	snapshot, err := load(ctx, names)
+	var snapshot relation.Snapshot
+	var err error
+	if direct {
+		snapshot, direct, err = questions.LoadQuestion(ctx, names, asked)
+	}
+	if !direct && err == nil {
+		snapshot, err = load(ctx, names)
+	}
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
@@ -162,6 +175,9 @@ func (m *Module) Load(ctx context.Context, alias string, names []string, scope e
 		if snapRelease != nil {
 			snapRelease()
 			snapRelease = nil
+		}
+		if direct {
+			return relation.Snapshot{}, questions.TooLarge()
 		}
 		snapshot, release, err = m.shed(ctx, root, load, names, snapshot)
 		if err == nil && snapshot.Retain != nil {

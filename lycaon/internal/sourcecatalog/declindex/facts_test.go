@@ -35,7 +35,7 @@ func TestFactsFollowTheContentOfEachFile(t *testing.T) {
 	check := func(step, version string, drafts DeclarationDraftOverlay, want map[string]string) {
 		t.Helper()
 		got := map[string]string{}
-		_, err := mgr.ReadFacts(t.Context(), "p|r", Query{ProjectID: "p", RootID: "r", RootPath: dir, Drafts: drafts, Extractor: factExtractor{version}}, func(s FactSnapshot) error {
+		_, err := mgr.ReadFacts(t.Context(), "p|r", Query{ProjectID: "p", RootID: "r", RootPath: dir, Drafts: drafts, Extractor: factExtractor{version}}, 0, func(s FactSnapshot) error {
 			listed := map[string]bool{}
 			for _, f := range s.Files {
 				listed[f.Path] = true

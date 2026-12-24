@@ -11,9 +11,9 @@ import (
 
 // Hash a length-delimited stream in canonical path order. Metadata-only
 // queries never touch inventory, even following a broader query.
-func (s *Source) digest(ctx context.Context) (string, error) {
+func digestOf(ctx context.Context, files []File, partial bool) (string, error) {
 	h := sha256.New()
-	for _, f := range s.inventory {
+	for _, f := range files {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
@@ -22,7 +22,7 @@ func (s *Source) digest(ctx context.Context) (string, error) {
 			h.Write([]byte(field))
 		}
 	}
-	if s.partial {
+	if partial {
 		h.Write([]byte("partial"))
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil

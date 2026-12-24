@@ -89,7 +89,8 @@ func bit(on bool, value int) int {
 
 // Put replaces everything stored for the file's path.
 func (w *Writer) Put(f *File) error {
-	flags := bit(f.Broken, fileBroken) | bit(f.HasText, fileText) | bit(f.DirectProof, fileDirect) | bit(f.LostImports, fileLostImports) | bit(f.DirectImports, fileDirectImports)
+	flags := bit(f.Broken, fileBroken) | bit(f.HasText, fileText) | bit(f.DirectProof, fileDirect) | bit(f.LostImports, fileLostImports) | bit(f.DirectImports, fileDirectImports) |
+		bit(f.Stated, fileStated)
 	id := w.number("INSERT OR REPLACE INTO fact_files VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
 		w.clear(f.Path), f.Path, f.Lang, f.Size, f.Problem, f.Nodes, len(f.Sites), f.Python, flags, f.Header, w.text(f.Lost, !f.Broken), w.text(f.Gaps, len(f.Gaps) == 0))
 	for slot, d := range f.Decls {

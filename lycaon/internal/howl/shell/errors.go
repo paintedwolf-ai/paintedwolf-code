@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
 )
@@ -71,6 +72,10 @@ func Kind(err error) ErrorKind {
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrClosedPipe) {
 		return Interrupted
+	}
+	var large *relation.TooLarge
+	if errors.As(err, &large) {
+		return BudgetExceeded
 	}
 	if errors.Is(err, sqlconn.ErrBudget) || errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) || errors.Is(err, graph.ErrLimit) {
 		return BudgetExceeded

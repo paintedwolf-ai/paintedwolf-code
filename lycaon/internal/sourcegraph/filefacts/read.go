@@ -45,7 +45,7 @@ func (p packed) Scan(v any) error {
 }
 
 const (
-	fileColumns = "id, path, lang, size, problem, nodes, python, flags, header, lost, gaps"
+	fileColumns = "id, path, lang, size, problem, nodes, sites, python, flags, header, lost, gaps"
 	declSelect  = `SELECT d.file, d.slot, d.idx, d.parent, d.start, d.stop, d.line, d.col, t.name, d.scope, n.name, q.name, k.name, d.flags, d.shape FROM fact_decls d
  JOIN fact_names t ON t.id=d.node JOIN fact_names n ON n.id=d.name JOIN fact_names q ON q.id=d.qualified JOIN fact_names k ON k.id=d.kind`
 	siteSelect = `SELECT s.file, s.ord, s.idx, s.parent, s.start, s.stop, s.line, s.col, t.name, s.owner, w.name, s.word_line, l.name, u.name, s.target, s.flags,
@@ -56,16 +56,15 @@ const (
  JOIN fact_names t ON t.id=i.node JOIN fact_names m ON m.id=i.module JOIN fact_names n ON n.id=i.name JOIN fact_names a ON a.id=i.alias JOIN fact_names p ON p.id=i.problem`
 )
 
-func scanFile(row interface{ Scan(...any) error }) (int64, *File, error) {
-	f := &File{}
-	var id int64
+func scanFile(row interface{ Scan(...any) error }) (Head, error) {
+	var f Head
 	var flags int
-	if err := row.Scan(&id, &f.Path, &f.Lang, &f.Size, &f.Problem, &f.Nodes, &f.Python, &flags, &f.Header, packed{&f.Lost}, packed{&f.Gaps}); err != nil {
-		return 0, nil, err
+	if err := row.Scan(&f.ID, &f.Path, &f.Lang, &f.Size, &f.Problem, &f.Nodes, &f.Calls, &f.Python, &flags, &f.Header, packed{&f.Lost}, packed{&f.Gaps}); err != nil {
+		return f, err
 	}
-	f.DirectImports = flags&fileDirectImports != 0
+	f.DirectImports, f.Stated = flags&fileDirectImports != 0, flags&fileStated != 0
 	f.Broken, f.HasText, f.DirectProof, f.LostImports = flags&fileBroken != 0, flags&fileText != 0, flags&fileDirect != 0, flags&fileLostImports != 0
-	return id, f, nil
+	return f, nil
 }
 
 func scanDecl(rows *sql.Rows) (file int64, slot int, d Decl, err error) {
@@ -100,13 +99,14 @@ func scanImport(rows *sql.Rows) (file int64, m Import, err error) {
 
 // Load returns everything stored for a path, or nil.
 func Load(ctx context.Context, q Queryer, path string) (*File, error) {
-	id, f, err := scanFile(q.QueryRowContext(ctx, "SELECT "+fileColumns+" FROM fact_files WHERE path=?", path))
+	head, err := scanFile(q.QueryRowContext(ctx, "SELECT "+fileColumns+" FROM fact_files WHERE path=?", path))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	id, f := head.ID, &head.File
 	return f, errors.Join(
 		each(ctx, q, func(rows *sql.Rows) error {
 			_, _, d, err := scanDecl(rows)
@@ -157,6 +157,7 @@ type Reader struct {
 	ctx   context.Context
 	tx    *sql.Tx
 	stmts map[string]*sql.Stmt
+	heads []Head
 }
 
 func NewReader(ctx context.Context, tx *sql.Tx) *Reader {
@@ -188,22 +189,29 @@ func (r *Reader) each(scan func(*sql.Rows) error, query string, args ...any) err
 	return each(r.ctx, r, scan, query, args...)
 }
 
-// Head is a stored file without its rows.
+// Head is a stored file without its rows. Calls is how many calls it has.
 type Head struct {
-	ID int64
+	ID    int64
+	Calls int
 	File
 }
 
-// Heads lists every stored file.
-func (r *Reader) Heads() (out []Head, err error) {
-	err = r.each(func(rows *sql.Rows) error {
-		id, f, err := scanFile(rows)
-		if err == nil {
-			out = append(out, Head{id, *f})
-		}
+// Heads lists every stored file. The list belongs to the reader.
+func (r *Reader) Heads() ([]Head, error) {
+	if r.heads != nil {
+		return r.heads, nil
+	}
+	heads := []Head{}
+	err := r.each(func(rows *sql.Rows) error {
+		f, err := scanFile(rows)
+		heads = append(heads, f)
 		return err
 	}, "SELECT "+fileColumns+" FROM fact_files")
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	r.heads = heads
+	return heads, nil
 }
 
 // Placed is a declaration with the file and position it is stored at. Package
@@ -229,6 +237,11 @@ const nameID = "(SELECT id FROM fact_names WHERE name=?)"
 // Decls are the declarations of one file.
 func (r *Reader) Decls(file int64) ([]Placed, error) {
 	return r.placed(declSelect+" WHERE d.file=? ORDER BY d.slot", file)
+}
+
+// Qualified are the declarations that their file calls name in full.
+func (r *Reader) Qualified(name string) ([]Placed, error) {
+	return r.placed(declSelect+" WHERE d.qualified="+nameID+" AND d.idx<>0 ORDER BY d.file, d.slot", name)
 }
 
 // Members are the declarations called name directly in a scope of a file.

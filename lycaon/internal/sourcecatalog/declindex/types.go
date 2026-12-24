@@ -210,6 +210,7 @@ type Query struct {
 	RowBudget        func(rowBytes int64) error
 	BackgroundWarm   bool
 	readFacts        func(FactSnapshot) error
+	maxUnread        int
 }
 
 // metaRecord holds one row from decl_meta.

@@ -123,3 +123,29 @@ type CalleeSource interface {
 	Source
 	LoadCallee(ctx context.Context, tables []string, qualifiedName string) (Snapshot, error)
 }
+
+// Question is the part of a relation that a statement can use. Path is a whole
+// path, Prefix the start of one and Callee a qualified name.
+type Question struct{ Path, Prefix, Callee string }
+
+// QuestionSource answers a question without the rows it leaves out. Coverage
+// and diagnostics then speak of the question alone. Its second result is false
+// when the source can only answer through Load and its narrower forms.
+type QuestionSource interface {
+	Source
+	LoadQuestion(ctx context.Context, tables []string, q Question) (Snapshot, bool, error)
+	// TooLarge is the refusal of the last answered question, for a caller that
+	// has no room for its rows.
+	TooLarge() error
+}
+
+// TooLarge refuses a question before its answer exists. Calls is how many it
+// needs, or zero when the rows did not fit. Within is a directory that narrows
+// the question enough, when there is one.
+type TooLarge struct {
+	Question     Question
+	Calls, Limit int
+	Within       string
+}
+
+func (e *TooLarge) Error() string { return "question needs more than one answer may hold" }

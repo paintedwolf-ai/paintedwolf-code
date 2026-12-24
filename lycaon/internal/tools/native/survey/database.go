@@ -36,8 +36,10 @@ type DatabaseView struct {
 	// Head reads the start of a file whose name states no language.
 	Head func(ctx context.Context, path string, limit int) ([]byte, error)
 	// MaxFiles overrides graph.MaxFiles when positive.
-	MaxFiles           int
-	files              map[string]*databaseCapture
+	MaxFiles int
+	files    map[string]*databaseCapture
+	// stored holds the digests of the files that stored facts answered for.
+	stored             map[string]string
 	held               *heldText
 	loaded             bool
 	narrow             map[string]error
@@ -218,6 +220,7 @@ func (v *DatabaseView) resetScan() {
 	h.drop(v.files)
 	v.module.close(h)
 	v.files = nil
+	v.stored = nil
 	v.loaded = false
 	v.catalogProven = false
 	v.settled = false
@@ -242,26 +245,7 @@ func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, allowDel
 	}
 	v.ensureScope()
 	initial := v.files == nil
-	if initial {
-		if err := v.pinRootIdentity(); err != nil {
-			return nil, false, err
-		}
-		v.catalogProven = v.settleCatalog(ctx)
-		if err := ctx.Err(); err != nil {
-			return nil, false, err
-		}
-		v.epoch = repochange.CurrentEpoch(v.Root.Path)
-		drafts, blocked, err := v.drafts(ctx)
-		if err != nil {
-			return nil, false, graph.ErrRevoked
-		}
-		v.files = map[string]*databaseCapture{}
-		v.narrow = map[string]error{}
-		v.prefixes = map[string]prefixListing{}
-		v.draftsAtPin = drafts
-		v.blockedAtPin = blocked
-		v.module.blocked = blocked
-	} else if err := v.prepareContinuation(ctx); err != nil {
+	if err := v.pinGeneration(ctx); err != nil {
 		return nil, false, err
 	}
 	sel = v.resolve(sel)
@@ -305,6 +289,33 @@ func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, allowDel
 	}
 	out, outErr := v.finishScan(ctx, sel, res.files, res.walkErr != nil || res.partial)
 	return out, false, outErr
+}
+
+// pinGeneration fixes the root, its epoch and its unsaved documents for the
+// first statement, and checks them for each later one.
+func (v *DatabaseView) pinGeneration(ctx context.Context) error {
+	if v.files != nil {
+		return v.prepareContinuation(ctx)
+	}
+	if err := v.pinRootIdentity(); err != nil {
+		return err
+	}
+	v.catalogProven = v.settleCatalog(ctx)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	v.epoch = repochange.CurrentEpoch(v.Root.Path)
+	drafts, blocked, err := v.drafts(ctx)
+	if err != nil {
+		return graph.ErrRevoked
+	}
+	v.files = map[string]*databaseCapture{}
+	v.narrow = map[string]error{}
+	v.prefixes = map[string]prefixListing{}
+	v.draftsAtPin = drafts
+	v.blockedAtPin = blocked
+	v.module.blocked = blocked
+	return nil
 }
 
 func (v *DatabaseView) finishScan(ctx context.Context, sel scanSelection, files []graph.File, partial bool) ([]graph.File, error) {
@@ -438,6 +449,10 @@ func (v *DatabaseView) pin(ctx context.Context, name string) (*databaseCapture, 
 		return nil, false, graph.ErrRevoked
 	}
 	source, err := v.captureHeld(ctx, name)
+	if digest, answered := v.stored[name]; err == nil && answered && digest != source.file.Digest {
+		v.heldText().drop(map[string]*databaseCapture{name: source})
+		return nil, false, graph.ErrRevoked
+	}
 	return source, err == nil, err
 }
 

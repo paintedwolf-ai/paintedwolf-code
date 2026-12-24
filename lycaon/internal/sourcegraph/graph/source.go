@@ -43,6 +43,7 @@ type Source struct {
 	loaded                      bool
 	closed                      bool
 	live                        *analysis
+	answer                      storedAnswer
 	comparison                  rows
 	base                        View
 	callRowsBuilt               uint64
@@ -181,7 +182,7 @@ func (s *Source) dropSubset() {
 
 // dropLive releases the kept analysis and the comparison made beside it.
 func (s *Source) dropLive() {
-	s.live = nil
+	s.live, s.answer = nil, storedAnswer{}
 	rollbackSlice(&s.liveReleases, 0)
 	s.comparison, s.base, s.baseDigest = nil, nil, ""
 	rollbackSlice(&s.historyReleases, 0)
@@ -342,7 +343,7 @@ func (s *Source) Trim() bool {
 	if s.closed || s.calls != nil {
 		return false
 	}
-	kept := s.loaded || s.live != nil || s.subset != nil
+	kept := s.loaded || s.live != nil || s.subset != nil || s.answer.tables != ""
 	s.dropSubset()
 	s.dropLive()
 	s.dropInventory()
@@ -414,14 +415,7 @@ func (s *Source) list(ctx context.Context) error {
 	if len(files) > s.fileCap() {
 		return ErrLimit
 	}
-	n := int64(0)
-	for _, f := range files {
-		if !fs.ValidPath(f.Path) || f.Path == "." || strings.ContainsAny(f.Path, "\\\x00") || f.Size < 0 {
-			return ErrRevoked
-		}
-		n += 512 + int64(len(f.Path)+len(f.Lang)+len(f.Digest))
-	}
-	if err := s.chargeTo(ctx, &s.inventoryReleases, n); err != nil {
+	if err := s.chargeListing(ctx, &s.inventoryReleases, files); err != nil {
 		return err
 	}
 	defer func() {
@@ -436,13 +430,24 @@ func (s *Source) list(ctx context.Context) error {
 			return ErrRevoked
 		}
 	}
-	digest, err := s.digest(ctx)
+	digest, err := digestOf(ctx, s.inventory, s.partial)
 	if err != nil {
 		return err
 	}
 	s.inventoryDigest = digest
 	s.loaded = true
 	return nil
+}
+
+func (s *Source) chargeListing(ctx context.Context, dst *[]func(), files []File) error {
+	n := int64(0)
+	for _, f := range files {
+		if !fs.ValidPath(f.Path) || f.Path == "." || strings.ContainsAny(f.Path, "\\\x00") || f.Size < 0 {
+			return ErrRevoked
+		}
+		n += 512 + int64(len(f.Path)+len(f.Lang)+len(f.Digest))
+	}
+	return s.chargeTo(ctx, dst, n)
 }
 
 type rows map[string][][]any

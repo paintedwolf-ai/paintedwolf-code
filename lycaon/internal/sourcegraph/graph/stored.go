@@ -29,6 +29,8 @@ type Stored struct {
 	forwards map[memberKey]*filefacts.Forward
 	packages map[string][]decl
 	goFuncs  map[string][]storedFunction
+	// narrower is a directory that holds at most half of the last question.
+	narrower string
 	err      error
 }
 
@@ -36,6 +38,7 @@ type Stored struct {
 type storedFile struct {
 	File
 	id      int64
+	calls   int
 	head    filefacts.File
 	problem string
 	module  string
@@ -79,7 +82,7 @@ func NewStored(ctx context.Context, facts *filefacts.Reader, id Identity, versio
 	}
 	for _, h := range heads {
 		if file := s.byPath[h.Path]; file != nil && file.Lang == h.Lang {
-			file.id, file.head, file.problem = h.ID, h.File, h.Problem
+			file.id, file.calls, file.head, file.problem = h.ID, h.Calls, h.File, h.Problem
 			s.byID[h.ID] = file
 		}
 	}
@@ -301,77 +304,8 @@ func (file *storedFile) deferred(ref *filefacts.Reference) deferredRef {
 	}
 }
 
-// Rows answers for the relations that stored facts hold.
-func (s *Stored) Rows(tables []string) (map[string][][]any, error) {
-	all := rows{}
-	for table := range closure(tables) {
-		all[table] = nil
-	}
-	err := s.Each(tables, func(part map[string][][]any) error {
-		for table, found := range part {
-			all[table] = append(all[table], found...)
-		}
-		return nil
-	})
-	return all, err
-}
-
-// Each gives visit the rows of one file after the other, so that an answer
-// never has to be held whole.
-func (s *Stored) Each(tables []string, visit func(map[string][][]any) error) error {
-	want := closure(tables)
-	a := newAnalysis(rows{}, want)
-	listed := make([]File, len(s.files))
-	for i, file := range s.files {
-		listed[i] = file.File
-	}
-	a.files(listed, s.partial)
-	a.leftOut = s.leftOut
-	a.leftOut.emitted = map[namespace]bool{}
-	// What is left out anywhere is known before the first call is bound.
-	a.omissions = slices.Clone(s.omitted)
-	for _, file := range s.files {
-		s.cover(a, file)
-		if want["imports"] {
-			s.imports(a, file)
-		}
-		if want.calls() {
-			s.calls(a, file, "")
-		}
-		if s.err != nil {
-			return s.err
-		}
-		if err := visit(a.rows); err != nil {
-			return err
-		}
-		clear(a.rows)
-	}
-	a.finish()
-	return visit(a.rows)
-}
-
-// CallsTo answers which calls run a declaration called name. It binds only the
-// calls that can: those of a file that writes one of its spellings.
-func (s *Stored) CallsTo(name string) ([][]any, error) {
-	spellings, err := s.facts.Spellings(name)
-	if err != nil {
-		return nil, err
-	}
-	mentions, err := s.facts.Mentions(spellings)
-	if err != nil {
-		return nil, err
-	}
-	a := newAnalysis(rows{}, demand{"calls": true})
-	for _, file := range s.files {
-		if mentions[file.id] > 0 {
-			s.calls(a, file, name)
-		}
-	}
-	return a.rows["calls"], s.err
-}
-
 // cover states what is known of a file as a whole and lists its declarations.
-func (s *Stored) cover(a *analysis, file *storedFile) {
+func (s *Stored) cover(a *analysis, file *storedFile, q *storedQuestion) {
 	if file.problem != "" {
 		a.omit(file.File, file.problem)
 		return
@@ -381,7 +315,7 @@ func (s *Stored) cover(a *analysis, file *storedFile) {
 			a.counts[scope{file.Path, rel}] = tally{count: int64(file.head.Nodes)}
 		}
 	}
-	if file.head.Broken {
+	if file.head.Broken && q.loses(file) {
 		a.omit(file.File, "parse_recovery")
 	}
 	var gaps []SyntaxGap
@@ -389,8 +323,11 @@ func (s *Stored) cover(a *analysis, file *storedFile) {
 		gaps = append(gaps, SyntaxGap{Reason: g.Reason, Line: g.Line, Column: g.Column})
 	}
 	a.unread(file.File, gaps)
-	placed, err := s.facts.Decls(file.id)
-	decls := s.decls(placed, err)
+	proven := !file.head.HasText || file.head.Broken || len(gaps) > 0 || !a.scoped(file.Lang, file.head.DirectProof, file.head.DirectImports)
+	if proven && !a.request["definitions"] {
+		return
+	}
+	decls := s.decls(s.facts.Decls(file.id))
 	if len(decls) == 0 {
 		return
 	}
@@ -399,15 +336,14 @@ func (s *Stored) cover(a *analysis, file *storedFile) {
 			a.definition(dec.id, dec.name, dec.qualified, dec.kind, file.File, dec.node)
 		}
 	}
-	if file.head.HasText && !file.head.Broken && len(gaps) == 0 {
+	if !proven {
 		a.recordScope(file.File, decls[0].node, decls[0].id, file.head.DirectProof, file.head.DirectImports)
 	}
 }
 
-// calls binds the calls of a file, or with a name only those that run a
-// declaration called so.
-func (s *Stored) calls(a *analysis, file *storedFile, name string) {
-	if file.problem != "" {
+// calls binds the calls of a file that belong to the question.
+func (s *Stored) calls(a *analysis, file *storedFile, q *storedQuestion) {
+	if file.problem != "" || q.named() && q.mentions[file.id] == 0 {
 		return
 	}
 	sites, err := s.facts.Sites(file.id)
@@ -419,17 +355,23 @@ func (s *Stored) calls(a *analysis, file *storedFile, name string) {
 	}
 	decls := s.decls(s.facts.Decls(file.id))
 	remaining := max(file.head.Nodes, MaxCandidates)
+	open := openCalls{}
 	for _, site := range sites {
 		if s.err != nil {
 			return
 		}
-		n := Node{Kind: site.Kind, Parent: site.Parent, Start: site.Start, End: site.End, Line: site.Line, Column: site.Column}
-		at := callPlace{file: file.File, id: nodeID(file.prefix, site.Index, n), node: n, owner: decls[site.Owner]}
 		options, basis := s.options(a, file, site, decls)
-		if name != "" && (!proven(options, basis) || options[0].name != name) {
+		found := proven(options, basis)
+		if !q.takes(site, options, found) {
 			continue
 		}
-		if !proven(options, basis) {
+		if !found && !q.sites {
+			open.add(a, file.File, classifyUnresolved(len(options), basis))
+			continue
+		}
+		n := Node{Kind: site.Kind, Parent: site.Parent, Start: site.Start, End: site.End, Line: site.Line, Column: site.Column}
+		at := callPlace{file: file.File, id: nodeID(file.prefix, site.Index, n), node: n, owner: decls[site.Owner]}
+		if !found {
 			a.leaveOpen(at, site.Spelling, options, basis, &remaining)
 			continue
 		}

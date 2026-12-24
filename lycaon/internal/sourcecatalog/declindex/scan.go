@@ -2,7 +2,9 @@ package declindex
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -382,7 +384,16 @@ func scanOneFile(
 	}
 	contentDigest := contentSHA256Hex(data)
 	if int64(len(data)) > maxBytes {
-		// The digest covers the bytes read, so an unchanged oversized file can settle.
+		var size int64
+		if contentDigest, size, err = digestWithRest(data, file); err != nil {
+			return failed(err.Error())
+		}
+		if u.facts = extractor.ExtractDeclarations(ctx, f.Path, data).Facts; u.facts != nil {
+			u.facts.Size = size
+		}
+		if ctx.Err() != nil {
+			return fileUpdate{}
+		}
 		u.state, u.contentSHA256, u.settled = DeclarationStateOversized, contentDigest, settled
 		u.errorMsg = fmt.Sprintf("file exceeds declaration byte ceiling (%d bytes)", maxBytes)
 		return u
@@ -432,6 +443,14 @@ func buildExtractedRows(relPath, revKey string, decls []ExtractedDeclaration) []
 		})
 	}
 	return rows
+}
+
+// digestWithRest is the digest and size of head followed by the rest of file.
+func digestWithRest(head []byte, file io.Reader) (string, int64, error) {
+	h := sha256.New()
+	_, _ = h.Write(head)
+	n, err := io.Copy(h, file)
+	return hex.EncodeToString(h.Sum(nil)), int64(len(head)) + n, err
 }
 
 func readFileBounded(file *os.File, sizeHint, maxBytes int64) ([]byte, error) {

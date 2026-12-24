@@ -43,7 +43,7 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 	// The outline and the facts share one parse.
 	ctx = e.parser.Scope(ctx)
 	out := e.declarations(ctx, relPath, content)
-	if out.Supported && (out.Err == nil || out.SyntaxError) {
+	if out.Err == nil || out.SyntaxError || len(content) > graph.MaxFileBytes {
 		out.Facts = e.parser.Facts(ctx, relPath, content)
 	}
 	return out

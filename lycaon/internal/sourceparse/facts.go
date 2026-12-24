@@ -18,10 +18,20 @@ func Language(ctx context.Context, name string, head []byte) string {
 // Facts is what a file says by itself. It is nil for a file without a known
 // language and when reading stopped before it ended.
 func (p *Parser) Facts(ctx context.Context, name string, src []byte) *filefacts.File {
-	f := graph.File{Path: name, Lang: Language(ctx, name, src[:min(len(src), filekind.HeadBytes)]), Size: int64(len(src))}
+	head := src[:min(len(src), filekind.HeadBytes)]
+	f := graph.File{Path: name, Lang: Language(ctx, name, head), Size: int64(len(src))}
 	if f.Lang == "" {
 		return nil
 	}
+	facts := p.readFacts(ctx, f, src)
+	if facts != nil {
+		facts.Stated, _ = filekind.StatesLanguage(ctx, name, func() ([]byte, error) { return head, nil })
+	}
+	return facts
+}
+
+// readFacts is nil when reading stopped before it ended.
+func (p *Parser) readFacts(ctx context.Context, f graph.File, src []byte) *filefacts.File {
 	facts, err := p.fileFacts(ctx, f, src)
 	var stopped *tsparse.Failure
 	switch {

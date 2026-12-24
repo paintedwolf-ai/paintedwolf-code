@@ -96,8 +96,8 @@ func (p persistedRows) checkDigest(fsPath string, lstatInfo os.FileInfo, rec fil
 	if FormatRevisionKey(openedInfo, p.stampOf(openedInfo)) != rec.revisionKey {
 		return verdict{}
 	}
-	data, err := readFileBounded(file, openedInfo.Size(), p.maxBytes)
-	if err != nil || contentSHA256Hex(data) != rec.contentSHA256 {
+	digest, _, err := digestWithRest(nil, file)
+	if err != nil || digest != rec.contentSHA256 {
 		return verdict{}
 	}
 	return verdict{reuse: true, settles: floor.Settles(fspath.ObserveFile(openedInfo))}

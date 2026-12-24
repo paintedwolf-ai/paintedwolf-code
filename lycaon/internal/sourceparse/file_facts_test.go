@@ -12,6 +12,7 @@ import (
 	catalogdb "github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -52,7 +53,19 @@ func factStore(t *testing.T, files workspace) *sql.Tx {
 	return tx
 }
 
-var storedTables = []string{"calls", "imports"}
+var storedTables = []string{"calls", "imports", "definitions", "unresolved_calls", "call_candidates"}
+
+func answer(t *testing.T, stored *graph.Stored, q relation.Question, tables ...string) map[string][][]any {
+	t.Helper()
+	all := map[string][][]any{}
+	testutil.FailErr(t, "answer "+fmt.Sprint(q, tables), stored.Answer(q, tables, func(part map[string][][]any) error {
+		for table, rows := range part {
+			all[table] = append(all[table], rows...)
+		}
+		return nil
+	}))
+	return all
+}
 
 // openStored opens the facts of a workspace for one question.
 func openStored(t *testing.T, files workspace) *graph.Stored {
@@ -79,18 +92,18 @@ func assertStoredRows(t *testing.T, files workspace) {
 		return out
 	}
 	stored, want := openStored(t, files), loadTables(t, files, storedTables...).Tables
-	got, err := stored.Rows(storedTables)
-	testutil.FailErr(t, "read rows", err)
+	got := answer(t, stored, relation.Question{}, storedTables...)
 	for _, table := range []string{"definitions", "imports", "calls", "unresolved_calls", "call_candidates", "diagnostics", "coverage"} {
 		if a, b := lines(want[table]), lines(got[table]); !slices.Equal(a, b) {
 			t.Errorf("%s from stored facts:\n%s\nwant\n%s", table, strings.Join(b, "\n"), strings.Join(a, "\n"))
 		}
 	}
-	// A question by name binds fewer calls and gives the same answer.
+	// A question by name binds fewer calls and gives the same answer, as does
+	// one about a file.
 	calls, defs := schemaCols(t, "calls"), schemaCols(t, "definitions")
 	names, byName := map[string]string{}, map[string][][]any{}
 	for _, row := range want["definitions"] {
-		name := reqString(t, row, defs, "name")
+		name := reqString(t, row, defs, "qualified_name")
 		names[reqString(t, row, defs, "id")], byName[name] = name, nil
 	}
 	for _, row := range want["calls"] {
@@ -98,10 +111,20 @@ func assertStoredRows(t *testing.T, files workspace) {
 		byName[name] = append(byName[name], row)
 	}
 	for name, rows := range byName {
-		found, err := stored.CallsTo(name)
-		testutil.FailErr(t, "calls to "+name, err)
+		found := answer(t, stored, relation.Question{Callee: name}, "calls")["calls"]
 		if a, b := lines(rows), lines(found); !slices.Equal(a, b) {
 			t.Errorf("calls to %s:\n%s\nwant\n%s", name, strings.Join(b, "\n"), strings.Join(a, "\n"))
+		}
+	}
+	for path := range files {
+		var rows [][]any
+		for _, row := range want["calls"] {
+			if reqString(t, row, calls, "path") == path {
+				rows = append(rows, row)
+			}
+		}
+		if a, b := lines(rows), lines(answer(t, stored, relation.Question{Path: path}, "calls")["calls"]); !slices.Equal(a, b) {
+			t.Errorf("calls in %s:\n%s\nwant\n%s", path, strings.Join(b, "\n"), strings.Join(a, "\n"))
 		}
 	}
 }
