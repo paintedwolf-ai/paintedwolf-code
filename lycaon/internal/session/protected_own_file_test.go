@@ -21,10 +21,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// A generator that writes a protected file and reads it back is refused once.
-// The refusal asks for exactly that file, and after the approval the same
-// command gets through, whether or not its folder is still there.
-func TestApprovingAGeneratedProtectedFileLetsTheGeneratorFinish(t *testing.T) {
+// A generator that writes a protected file and reads it back is refused, and the
+// file it just made raises no question. A file from before does, and so does one
+// asked for by name. After either approval the same command gets through.
+func TestAGeneratedProtectedFileAsksOnlyOnceItMatters(t *testing.T) {
 	if testing.Short() {
 		t.Skip("applied confinement is slow to set up")
 	}
@@ -76,14 +76,35 @@ func TestApprovingAGeneratedProtectedFileLetsTheGeneratorFinish(t *testing.T) {
 			broker := &WriteRootCheckpointBroker{
 				Checkpoints: f.checkpoints, Runtime: f.checkpoints.write, ReadRuntime: f.checkpoints.read, Authority: f.checkpoints.authority, Locations: locations,
 			}
-			broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
-				SandboxWriteRootAsk: ask, ActionID: "generate-action",
-				Observation: confine.Observation{
-					Applied: true, TerminationReason: "exited", FailedStages: []string{ask.Command}, Refusals: refusals,
-				},
-			})
+			review := func(refusals confine.SandboxRefusals) {
+				broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
+					SandboxWriteRootAsk: ask, ActionID: "generate-action",
+					Observation: confine.Observation{
+						Applied: true, TerminationReason: "exited", FailedStages: []string{ask.Command}, Refusals: refusals,
+					},
+				})
+			}
+			review(refusals)
+			if len(f.checkpoints.requests) != 0 {
+				t.Fatalf("a file the run just made led to %d questions", len(f.checkpoints.requests))
+			}
+			if startsAnew {
+				testutil.FailErr(t, "remove generated folder", os.RemoveAll(app))
+				if _, err := broker.AuthorizeRead(t.Context(), command.SandboxReadPathAsk{
+					SessionID: ask.SessionID, ProjectID: ask.ProjectID, ToolCallID: "by-name", ProjectDir: project,
+					ToolName: ask.ToolName, Command: ask.Command, ProposedReadPath: secret,
+				}); err != nil {
+					t.Fatalf("ask for the file by name: %v", err)
+				}
+			} else {
+				_, finished, refusals := run()
+				if finished {
+					t.Fatal("the second run read a protected file nobody approved")
+				}
+				review(refusals)
+			}
 			if len(f.checkpoints.requests) != 1 {
-				t.Fatalf("the refusal led to %d questions, want 1", len(f.checkpoints.requests))
+				t.Fatalf("got %d questions, want 1", len(f.checkpoints.requests))
 			}
 			plan := f.checkpoints.requests[0].ApprovalPlan
 			t.Logf("question: %+v, subject %+v", plan.Presentation, plan.Subject)
@@ -94,9 +115,6 @@ func TestApprovingAGeneratedProtectedFileLetsTheGeneratorFinish(t *testing.T) {
 				t.Fatalf("the question is not about exactly %s: %+v", secret, plan.PathSubjects)
 			}
 
-			if startsAnew {
-				testutil.FailErr(t, "remove generated folder", os.RemoveAll(app))
-			}
 			if out, finished, refusals := run(); !finished {
 				t.Fatalf("the approved run failed: %q, refusals %+v", out, refusals.Refusals)
 			}

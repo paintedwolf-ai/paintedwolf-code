@@ -137,7 +137,7 @@ Linux and macOS enforce the same policy. A capability a platform cannot represen
 
 ### Newly downloaded package code
 
-Actions that run newly fetched code are recognized from a [manager catalog](../lycaon/config/packs/painted-wolf/security/host/package-execution-managers.yaml). The card shows the resolved coordinate; a `package_coordinate` grant binds manager, name and version, so a changed version asks again. Each action runs in a fresh reduced boundary with egress limited to registries. Files with a protected name, such as `.env`, are closed to it in every project folder, even one it wrote itself; only an approval of the file opens one. This is a safer boundary, not provenance verification.
+Actions that run newly fetched code are recognized from a [manager catalog](../lycaon/config/packs/painted-wolf/security/host/package-execution-managers.yaml). The card shows the resolved coordinate; a `package_coordinate` grant binds manager, name and version, so a changed version asks again. Each action runs in a fresh reduced boundary with egress limited to registries. Files with a protected name, such as `.env`, are closed to it in every project folder, even one it wrote itself; only an approval of the file opens one. A file created after the run began raises no question by itself. This is a safer boundary, not provenance verification.
 
 ---
 

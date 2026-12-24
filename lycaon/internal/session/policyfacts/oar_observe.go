@@ -195,7 +195,11 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 			gc.Refusals.RefusedSignals = append(gc.Refusals.RefusedSignals, refusal.Display())
 		case confine.RecoverHostExecution:
 			gc.Refusals.UnsandboxedRefusals = append(gc.Refusals.UnsandboxedRefusals, refusal.Display())
-		case confine.RecoverWriteRoot, confine.RecoverReadPath, confine.RecoverNone:
+		case confine.RecoverReadPath:
+			if refusal.NewFile {
+				gc.Refusals.RefusedNewFiles = appendUnique(gc.Refusals.RefusedNewFiles, refusal.Target)
+			}
+		case confine.RecoverWriteRoot, confine.RecoverNone:
 			// Filesystem layers and their grants are grouped below.
 		}
 	}

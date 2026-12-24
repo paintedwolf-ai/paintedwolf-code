@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/lineage"
@@ -24,9 +25,11 @@ type ActionLease struct {
 	once     sync.Once
 	hosts    []EgressHost
 	// refusalTag names the action in its profile's deny rules.
-	refusalTag   string
-	refusals     *refusalFeed
-	settleOnce   sync.Once
+	refusalTag string
+	refusals   *refusalFeed
+	settleOnce sync.Once
+	// started is set for an action that keeps files closed by name.
+	started      time.Time
 	socketOwners []*socketref.Lease
 }
 
@@ -54,6 +57,9 @@ func BindAction(c *Confinement, cmd EgressCommand) (result *ActionLease, failure
 			c.sessionSocketOwner = sessionSocketOwner{}
 		}
 	}()
+	if len(c.ReadDenyNames.Names) > 0 {
+		lease.started = time.Now()
+	}
 	if err := c.bindControlPlaneAccess(cmd); err != nil {
 		return nil, err
 	}
@@ -138,7 +144,7 @@ func (l *ActionLease) Refusals() SandboxRefusals {
 	if l == nil || l.refusals == nil {
 		return SandboxRefusals{}
 	}
-	return l.refusals.snapshot()
+	return l.refusals.snapshot().markNewFiles(l.started)
 }
 
 // SettledRefusals waits for the kernel's last reports of an ended action, then
@@ -148,7 +154,7 @@ func (l *ActionLease) SettledRefusals(ctx context.Context) SandboxRefusals {
 		return SandboxRefusals{}
 	}
 	l.settleRefusals(ctx)
-	return l.refusals.snapshot()
+	return l.refusals.snapshot().markNewFiles(l.started)
 }
 
 // OnRefusal calls fn after each distinct refusal the kernel reports.

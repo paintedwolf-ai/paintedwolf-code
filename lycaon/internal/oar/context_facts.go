@@ -179,13 +179,15 @@ type ExecutionFacts struct {
 }
 
 type RefusalsFacts struct {
-	OrdinaryWritePaths          []string
-	OrdinaryWriteGrants         []string
-	RefusedWritePaths           []string
-	RefusedWriteGrants          []string
-	RefusedReadPaths            []string
-	OptionalReadPaths           []string
-	RefusedReadGrants           []string
+	OrdinaryWritePaths  []string
+	OrdinaryWriteGrants []string
+	RefusedWritePaths   []string
+	RefusedWriteGrants  []string
+	RefusedReadPaths    []string
+	OptionalReadPaths   []string
+	RefusedReadGrants   []string
+	// RefusedNewFiles are refused reads of files created after the invocation began.
+	RefusedNewFiles             []string
 	RefusedCredentialStorePaths []string
 	RefusedTerminalReadPaths    []string
 	RefusedTerminalWritePaths   []string

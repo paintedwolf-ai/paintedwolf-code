@@ -277,6 +277,9 @@ host_facts:
  - name: paintedwolf.refused_read_grants
    type: list<string>
    observation: The capability_request.read_path path whose approval would open each refused read path that a reviewed grant can open; empty when none.
+ - name: paintedwolf.refused_new_files
+   type: list<string>
+   observation: Protected files this invocation was refused to read that were created after it began, by any program; empty when none or when the file system reports no creation time.
  - name: paintedwolf.optional_read_paths
    type: list<string>
    observation: Protected reads withheld on a successful command exit that remain eligible for a notice in this chat.

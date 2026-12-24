@@ -39,7 +39,9 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 	seen := make(map[reviewKey]bool)
 	for _, refusal := range obs.Refusals.With(confine.RecoverWriteRoot, confine.RecoverReadPath) {
 		path := reviewedRefusalPath(refusal)
-		if path == "" {
+		// A new file stays closed without a question. The agent can run the step
+		// that needs it as its own command, or ask for the file by name.
+		if path == "" || refusal.NewFile {
 			continue
 		}
 		key := reviewKey{recovery: refusal.Recovery, path: path}
