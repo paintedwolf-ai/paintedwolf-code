@@ -116,29 +116,24 @@ pub(super) async fn set_badge_count(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::OwnedChild;
     use std::io::{BufRead, BufReader, Read};
-    use std::process::{Child, Command, Stdio};
+    use std::process::{Command, Stdio};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    struct Daemon(Child);
-    impl Drop for Daemon {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-
-    fn private_bus() -> (Daemon, String) {
-        let mut child = Command::new("dbus-daemon")
-            .args(["--session", "--nofork", "--print-address=1"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("start private session bus");
+    fn private_bus() -> (OwnedChild, String) {
+        let mut daemon = OwnedChild(
+            Command::new("dbus-daemon")
+                .args(["--session", "--nofork", "--print-address=1"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("start private session bus"),
+        );
         let mut address = String::new();
-        BufReader::new(child.stdout.take().unwrap()).take(4096).read_line(&mut address).unwrap();
-        (Daemon(child), address.trim_end().to_string())
+        BufReader::new(daemon.0.stdout.take().unwrap()).take(4096).read_line(&mut address).unwrap();
+        (daemon, address.trim_end().to_string())
     }
 
     fn connect(address: &str) -> gio::DBusConnection {

@@ -229,10 +229,12 @@ fn startup_lifecycle_waits_for_ready_without_a_deadline() {
     let script = r#"
 printf '{"protocol":1,"sequence":1,"pid":%s,"kind":"phase","phase":"providers","elapsed_ms":18000}\n' "$$"
 printf '{"protocol":1,"sequence":2,"pid":%s,"kind":"ready","phase":"ready","elapsed_ms":18100,"port":43123}\n' "$$"
-exec sleep 1000000
+exec cat
 "#;
+    let (input, _held) = std::io::pipe().expect("held input");
     let mut child = Command::new("sh")
         .args(["-c", script])
+        .stdin(input)
         .stdout(Stdio::piped())
         .spawn()
         .expect("spawn protocol fixture");
@@ -422,8 +424,9 @@ fn startup_diagnostics_stays_a_narrow_permitted_engine_command() {
 #[cfg(unix)]
 #[test]
 fn kill_child_reaps_the_spawned_process() {
-    let child = Command::new("sleep")
-        .arg("30")
+    let (input, _held) = std::io::pipe().expect("held input");
+    let child = Command::new("cat")
+        .stdin(input)
         .spawn()
         .expect("spawn test child");
     let pid = child.id() as i32;
@@ -454,11 +457,18 @@ fn graceful_stop_writes_the_control_frame() {
 /// Stands in for `launch_sidecar_locked`: a child whose output the shell holds
 /// open, registered for supervision and published as running. A script must
 /// end in one process (`exec`): dash forks a trailing command, and a forked
-/// grandchild would hold the output open after the engine is killed.
+/// grandchild would hold the output open after the engine is killed. An engine
+/// that keeps running reads `input`, whose other end the test holds: the engine
+/// ends with the test, and the supervisor's replacements end at once.
 #[cfg(unix)]
-fn launch_fixture(state: &SidecarState, script: &str) -> Result<SidecarInfo, SidecarStartError> {
+fn launch_fixture(
+    state: &SidecarState,
+    input: &std::io::PipeReader,
+    script: &str,
+) -> Result<SidecarInfo, SidecarStartError> {
     let mut child = Command::new("sh")
         .args(["-c", script])
+        .stdin(input.try_clone().expect("engine input"))
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|err| SidecarStartError::Failed(err.to_string()))?;
@@ -524,8 +534,10 @@ fn kill_engine(state: &SidecarState) -> i32 {
 #[test]
 fn an_engine_killed_mid_session_is_reaped_reported_and_replaced() {
     let state = std::sync::Arc::new(SidecarState::new());
-    let published = supervised(&state, |state| launch_fixture(state, "exec sleep 1000000"));
-    launch_fixture(&state, "exec sleep 1000000").expect("first engine");
+    let (input, _held) = std::io::pipe().expect("held input");
+    let relaunched = input.try_clone().expect("engine input");
+    let published = supervised(&state, move |state| launch_fixture(state, &relaunched, "exec cat"));
+    launch_fixture(&state, &input, "exec cat").expect("first engine");
 
     let first = kill_engine(&state);
     // Reaping retires the old generation; the replacement takes the next one.
@@ -550,20 +562,22 @@ fn an_engine_killed_mid_session_is_reaped_reported_and_replaced() {
 #[test]
 fn an_intentional_stop_is_not_answered_as_a_crash() {
     let state = std::sync::Arc::new(SidecarState::new());
+    let (input, _held) = std::io::pipe().expect("held input");
+    let relaunched = input.try_clone().expect("engine input");
     let relaunches = std::sync::Arc::new(AtomicU64::new(0));
     let counted = relaunches.clone();
     let published = supervised(&state, move |state| {
         counted.fetch_add(1, Ordering::AcqRel);
-        launch_fixture(state, "exec sleep 1000000")
+        launch_fixture(state, &relaunched, "exec cat")
     });
-    launch_fixture(&state, "exec sleep 1000000").expect("engine");
+    launch_fixture(&state, &input, "exec cat").expect("engine");
 
     stop_sidecar(&state);
     assert_eq!(state.engine_state(), supervisor::EngineState::Idle);
 
     // The supervisor answers exits in launch order, so once a later engine's
     // crash is answered the stopped engine's exit has been handled too.
-    launch_fixture(&state, "exec sleep 1000000").expect("second engine");
+    launch_fixture(&state, &input, "exec cat").expect("second engine");
     kill_engine(&state);
     wait_until(|| relaunches.load(Ordering::Acquire) > 0);
     assert_eq!(relaunches.load(Ordering::Acquire), 1, "the stopped engine was relaunched too");
@@ -581,8 +595,10 @@ fn an_intentional_stop_is_not_answered_as_a_crash() {
 #[test]
 fn an_engine_that_keeps_exiting_stops_being_restarted() {
     let state = std::sync::Arc::new(SidecarState::new());
-    let published = supervised(&state, |state| launch_fixture(state, "exit 3"));
-    launch_fixture(&state, "exit 3").expect("engine");
+    let (input, _held) = std::io::pipe().expect("held input");
+    let relaunched = input.try_clone().expect("engine input");
+    let published = supervised(&state, move |state| launch_fixture(state, &relaunched, "exit 3"));
+    launch_fixture(&state, &input, "exit 3").expect("engine");
 
     wait_until(|| {
         matches!(state.engine_state(), supervisor::EngineState::Stopped { .. })
@@ -606,10 +622,11 @@ fn an_engine_that_keeps_exiting_stops_being_restarted() {
 #[test]
 fn a_replacement_that_cannot_start_stops_with_its_reason() {
     let state = std::sync::Arc::new(SidecarState::new());
+    let (input, _held) = std::io::pipe().expect("held input");
     supervised(&state, |_| {
         Err(SidecarStartError::StoreLocked("another engine is already serving this store".into()))
     });
-    launch_fixture(&state, "exec sleep 1000000").expect("engine");
+    launch_fixture(&state, &input, "exec cat").expect("engine");
 
     kill_engine(&state);
     wait_until(|| {
@@ -710,8 +727,9 @@ fn the_engine_log_records_unexpected_exits_and_nothing_else() {
 #[test]
 fn a_package_replacement_stops_automatic_recovery_with_restart_required() {
     let state = std::sync::Arc::new(SidecarState::new());
+    let (input, _held) = std::io::pipe().expect("held input");
     supervised(&state, |_| Err(SidecarStartError::DesktopRestartRequired("package changed".into())));
-    launch_fixture(&state, "exec sleep 1000000").expect("engine");
+    launch_fixture(&state, &input, "exec cat").expect("engine");
     kill_engine(&state);
     wait_until(|| matches!(state.engine_state(), supervisor::EngineState::Stopped { restart_required: true, .. }));
     assert!(state.cached_info().is_none());

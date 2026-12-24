@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::{TempDir, NO_DEADLINE};
+use crate::test_support::{pass_input, OwnedChild, TempDir, NO_DEADLINE};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -79,8 +79,10 @@ fn external_daemon_token_print_handles_success_failure_timeout_and_never_leaks_s
     empty_cmd.args(["-c", "printf '   \\n'"]);
     assert!(run_token_print_command(empty_cmd, NO_DEADLINE).is_err());
 
+    let (input, _held) = std::io::pipe().expect("held input");
     let mut slow_cmd = Command::new("sh");
-    slow_cmd.args(["-c", "exec sleep 1000000"]);
+    let held = pass_input(&mut slow_cmd, &input);
+    slow_cmd.args(["-c", &format!("exec cat {held}")]);
     let timeout_err = run_token_print_command(slow_cmd, Duration::from_millis(50))
         .expect_err("hanging command must time out");
     assert_eq!(timeout_err, TokenPrintError::TimedOut);
@@ -93,7 +95,8 @@ fn external_daemon_token_print_handles_success_failure_timeout_and_never_leaks_s
         "fallback-token-xyz"
     );
     let mut fallback_slow = Command::new("sh");
-    fallback_slow.args(["-c", "exec sleep 1000000"]);
+    let held = pass_input(&mut fallback_slow, &input);
+    fallback_slow.args(["-c", &format!("exec cat {held}")]);
     assert_eq!(
         run_token_print_command_bounded_fallback(fallback_slow, Duration::from_millis(50))
             .expect_err("non-unix bounded fallback timeout"),
@@ -113,23 +116,26 @@ fn wait_for_pid_exit(pid: i32) {
 #[test]
 fn external_daemon_token_print_pipe_inheriting_descendant_does_not_hang_and_preserves_bystanders() {
     let dir = TempDir::new("token-print-pipe-inherit");
-    let mut bystander = Command::new("sleep")
-        .arg("30")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn bystander");
-    let bystander_pid = bystander.id() as i32;
+    let bystander = OwnedChild(
+        Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn bystander"),
+    );
+    let bystander_pid = bystander.0.id() as i32;
 
-    // Descendants never exit on their own: only the helper's cleanup ends them.
+    // Descendants run while the test holds their input: only the helper's cleanup ends them.
+    let (input, _held) = std::io::pipe().expect("held input");
     // Case 1: Helper spawns a background descendant inheriting stdout/stderr, prints token, and exits.
     let exit_bg_pid_file = dir.path().join("exit-bg.pid");
     let mut exit_cmd = Command::new("sh");
+    let held = pass_input(&mut exit_cmd, &input);
     exit_cmd.args([
         "-c",
         &format!(
-            "sleep 1000000 & echo $! > '{}'; printf 'token-from-parent-with-bg-child\\n'",
+            "cat {held} & echo $! > '{}'; printf 'token-from-parent-with-bg-child\\n'",
             exit_bg_pid_file.display()
         ),
     ]);
@@ -150,10 +156,11 @@ fn external_daemon_token_print_pipe_inheriting_descendant_does_not_hang_and_pres
     // Case 2: Helper spawns a background descendant inheriting stdout/stderr and hangs past timeout.
     let timeout_bg_pid_file = dir.path().join("timeout-bg.pid");
     let mut timeout_cmd = Command::new("sh");
+    let held = pass_input(&mut timeout_cmd, &input);
     timeout_cmd.args([
         "-c",
         &format!(
-            "sleep 1000000 & echo $! > '{}'; sleep 1000000",
+            "cat {held} & echo $! > '{}'; cat {held}",
             timeout_bg_pid_file.display()
         ),
     ]);
@@ -170,9 +177,6 @@ fn external_daemon_token_print_pipe_inheriting_descendant_does_not_hang_and_pres
         is_pid_alive(bystander_pid),
         "bystander process {bystander_pid} must remain alive after helper timeout"
     );
-
-    let _ = bystander.kill();
-    let _ = bystander.wait();
 }
 
 #[cfg(unix)]
@@ -190,11 +194,13 @@ fn external_daemon_token_print_nonblocking_and_read_errors_clean_up_process_grou
 
     // 1. Nonblocking setup failure after spawning helper + pipe-inheriting grandchild.
     let setup_pid_file = dir.path().join("setup-fail-bg.pid");
+    let (input, _held) = std::io::pipe().expect("held input");
     let mut setup_cmd = Command::new("sh");
+    let held = pass_input(&mut setup_cmd, &input);
     setup_cmd.args([
         "-c",
         &format!(
-            "sleep 1000000 & echo $! > '{}'; while [ ! -s '{}' ]; do :; done; sleep 1000000",
+            "cat {held} & echo $! > '{}'; while [ ! -s '{}' ]; do :; done; cat {held}",
             setup_pid_file.display(),
             setup_pid_file.display()
         ),
@@ -225,10 +231,11 @@ fn external_daemon_token_print_nonblocking_and_read_errors_clean_up_process_grou
     // 2. Real stdout read failure (EBADF via dup2) cleans up helper + grandchild.
     let read_pid_file = dir.path().join("read-fail-bg.pid");
     let mut read_cmd = Command::new("sh");
+    let held = pass_input(&mut read_cmd, &input);
     read_cmd.args([
         "-c",
         &format!(
-            "sleep 1000000 & echo $! > '{}'; sleep 1000000",
+            "cat {held} & echo $! > '{}'; cat {held}",
             read_pid_file.display()
         ),
     ]);

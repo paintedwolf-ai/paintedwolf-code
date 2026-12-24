@@ -182,7 +182,7 @@ impl Drop for Compositor {
 }
 
 /// Environment that turns this test binary into a compositor process with no
-/// idle notifier, serving at the named socket until killed.
+/// idle notifier, serving at the named socket until its input closes.
 pub(super) const CHILD_SOCKET_ENV: &str = "PW_TEST_COMPOSITOR_SOCKET";
 
 #[test]
@@ -192,7 +192,5 @@ fn compositor_child() {
         return;
     };
     let _compositor = Compositor::start(Path::new(&socket), None);
-    loop {
-        thread::sleep(Duration::from_secs(1));
-    }
+    std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink()).unwrap();
 }

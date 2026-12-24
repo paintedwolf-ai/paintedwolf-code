@@ -240,7 +240,15 @@ fn os_query_is_bounded_and_ignores_error_prose() {
     // Cancellation arrives once the query is running.
     let scratch = crate::test_support::TempDir::new("os-query-cancel");
     let running = scratch.join("running");
-    let script = format!(": > '{}'; sleep 1000000 & wait", running.display());
+    // The reader builds its own command, so the query opens this test's end of
+    // the pipe by path. It reads until the test ends.
+    let (input, _held) = std::io::pipe().unwrap();
+    let script = format!(
+        ": > '{}'; cat /proc/{}/fd/{} & wait",
+        running.display(),
+        std::process::id(),
+        std::os::fd::AsRawFd::as_raw_fd(&input),
+    );
     let cancelled = Arc::new(AtomicBool::new(false));
     let signal = cancelled.clone();
     let cancel = std::thread::spawn(move || {

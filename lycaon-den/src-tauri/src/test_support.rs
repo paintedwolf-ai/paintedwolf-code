@@ -13,6 +13,39 @@ use std::time::Duration;
 /// never decides a verdict.
 pub const NO_DEADLINE: Duration = Duration::from_secs(1 << 32);
 
+/// A child process that ends with the value that holds it.
+#[cfg(unix)]
+pub(crate) struct OwnedChild(pub(crate) process::Child);
+
+#[cfg(unix)]
+impl Drop for OwnedChild {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Passes `input` to a command whose standard streams the product sets, and
+/// returns the path its program reads it at. A program that reads until the
+/// test's end of the pipe closes cannot outlive the test.
+#[cfg(unix)]
+pub(crate) fn pass_input(command: &mut process::Command, input: &std::io::PipeReader) -> String {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    let input = input.try_clone().expect("duplicate the held input");
+    let path = format!("/dev/fd/{}", input.as_raw_fd());
+    // SAFETY: fcntl is async-signal-safe and changes only the child's descriptor.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::fcntl(input.as_raw_fd(), libc::F_SETFD, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    path
+}
+
 /// Separates directories created by one process.
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 

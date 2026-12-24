@@ -8,9 +8,9 @@
 use super::linux::{startup_facts, GlibMainThread, NativeClipboard};
 use super::service::{ClipboardError, ClipboardService, DisplayProtocol, MainThread};
 use crate::test_support::private_display::{
-    fixture_command, run_fixture, start_sway, start_xvfb, OwnedChild,
+    fixture_command, run_fixture, start_sway, start_xvfb,
 };
-use crate::test_support::TempDir;
+use crate::test_support::{OwnedChild, TempDir};
 use gtk::prelude::*;
 use std::io::Write;
 use std::process::{Command, Stdio};

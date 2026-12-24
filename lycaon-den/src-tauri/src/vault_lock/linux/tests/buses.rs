@@ -17,7 +17,7 @@ pub(super) fn uid() -> u32 {
 /// A private dbus-daemon listening on a fixed socket, so it can be stopped
 /// and started again at the same address.
 pub(super) struct Daemon {
-    child: Option<Child>,
+    child: Option<OwnedChild>,
     pub(super) root: PathBuf,
     socket: PathBuf,
 }
@@ -59,15 +59,17 @@ impl Daemon {
             ),
         )
         .unwrap();
-        let mut child = Command::new("dbus-daemon")
-            .arg(format!("--config-file={}", config.display()))
-            .args(["--nofork", "--print-address=1"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("dbus-daemon is a Den Linux test dependency");
+        let mut child = OwnedChild(
+            Command::new("dbus-daemon")
+                .arg(format!("--config-file={}", config.display()))
+                .args(["--nofork", "--print-address=1"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("dbus-daemon is a Den Linux test dependency"),
+        );
         let mut line = String::new();
-        BufReader::new(child.stdout.take().unwrap())
+        BufReader::new(child.0.stdout.take().unwrap())
             .read_line(&mut line)
             .unwrap();
         assert!(!line.trim().is_empty(), "dbus-daemon printed no address");
@@ -75,10 +77,7 @@ impl Daemon {
     }
 
     pub(super) fn stop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        self.child = None;
     }
 }
 

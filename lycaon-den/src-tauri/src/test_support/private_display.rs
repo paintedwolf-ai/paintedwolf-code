@@ -6,19 +6,12 @@ use std::io::{ErrorKind, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
+use super::OwnedChild;
+
 const SERVER_POLL: Duration = Duration::from_millis(50);
-
-pub(crate) struct OwnedChild(pub(crate) Child);
-
-impl Drop for OwnedChild {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 
 /// Reruns this test binary for one test, without the session's display.
 pub(crate) fn fixture_command(test: &str) -> Command {
