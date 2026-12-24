@@ -30,6 +30,13 @@ describe("mergeActions", () => {
     expect(mergeActions([])).toBeUndefined();
   });
 
+  it("never lets the number of one read speak for the reads it was folded with", () => {
+    const read = (count?: number) => action({ label: "Recall", facts: [{ kind: "result", outcome: "completed" }, ...count === undefined ? [] : [{ kind: "found", count, noun: "results" } as const]], row: count === undefined ? ["result"] : ["result", "found"] });
+    const merged = mergeActions([read(), read(0)])!;
+    expect(merged.row).toEqual(["result", "steps"]);
+    expect(merged.facts.map((fact) => fact.kind)).toEqual(["result", "steps"]);
+  });
+
   it("names a session by its first call, ends it with the last, and keeps every step in order", () => {
     const merged = mergeActions([step("open"), step("send", { ran: { text: "1", noun: "command" } }), step("send"), step("close", { facts: [{ kind: "result", outcome: "completed" }, { kind: "steps", count: 1, unit: "actions", sequence: ["close"] }], row: ["result", "steps"] })])!;
     expect(merged.label).toBe("Terminal session");

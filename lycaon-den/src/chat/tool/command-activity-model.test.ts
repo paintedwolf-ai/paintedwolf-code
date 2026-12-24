@@ -192,6 +192,16 @@ it("retains live activity rows when the terminal receipt has no presentation sna
 });
 
 
+it("follows the card the host chooses once a query settled, as a reload would", () => {
+ const running = [entry("a", [fact("query", { state: "running", label: "Run command", group: "Running commands", phase: "execute" })])];
+ const settled = [entry("a", [fact("query", { state: "completed", label: "Recall", group: "Recalling context", phase: "inspect" })])];
+ const live = createCommandActivityProjection();
+ live(running);
+ const shown = (rows: ReturnType<typeof live>) => parts(rows).map(row => [row.commandActivity!.fact.label, row.commandActivity!.fact.group]);
+ expect(shown(live(settled))).toEqual([["Recall", "Recalling context"]]);
+ expect(shown(live(settled))).toEqual(shown(createCommandActivityProjection()(settled)));
+});
+
 it("advances the headline by phase and never downgrades", () => {
  const project = createCommandActivityProjection();
  const reads = entry("read", [fact("read")]);

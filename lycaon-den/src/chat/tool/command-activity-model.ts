@@ -118,7 +118,7 @@ export function createCommandActivityProjection(memory = createCommandActivityMe
         const key = membership && !membership.folded ? membership.rowKey
           : primary ? part.id : `${part.id}:activity:${fact.id}`;
         if (primary && key === part.id) state.primaryActivity = identity;
-        const presentation = membership?.presentation ?? activityPresentation(fact);
+        const presentation = activityPresentation(fact, membership?.presentation);
         state.activities.set(identity, { folded: false, rowKey: key, presentation });
         const row = activityRow(part, program, key, fact, presentation);
         render({ ...entry, part: row }, part.id, row);
@@ -151,8 +151,9 @@ function activityIdentity(program: string, fact: string): string {
   return `${program}\0${fact}`;
 }
 
-function activityPresentation(fact: CommandActivity) {
-  return { label: fact.label, group: fact.group, subject: fact.subject };
+// A row keeps its first subject. What a query read is known only once it settled, so its label and group follow the host.
+function activityPresentation(fact: CommandActivity, shown?: Pick<CommandActivity, "subject">) {
+  return { label: fact.label, group: fact.group, subject: shown?.subject ?? fact.subject };
 }
 
 function placeDecisions(entries: readonly ActivitySpanEntry[], memory: CommandActivityMemory) {
