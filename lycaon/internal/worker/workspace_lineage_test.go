@@ -46,7 +46,7 @@ func TestDecisionBranchStaysAttachedButCannotBePromoted(t *testing.T) {
 	claimed, err := queue.Branches.ClaimWorkerBranch(t.Context(), id)
 	testutil.FailErr(t, "claim worker branch", err)
 	testutil.FailErr(t, "edit decision branch", os.WriteFile(filepath.Join(claimed.WorkspaceRoot, "main.go"), []byte("package undecided\n"), 0o644))
-	testdbseed.InsertSession(t, queue.store.db, "child", p.ID)
+	testdbseed.InsertChildSession(t, queue.store.db, "child", "parent")
 	testutil.FailErr(t, "bind child", queue.SetChildSessionID(t.Context(), id, "child"))
 	testdbseed.InsertWorkerRound(t, queue.store.db, id)
 	if _, putErr := sessiondecisions.NewSQL(queue.store.db).Put(t.Context(), api.WorkerDecisionRequest{
