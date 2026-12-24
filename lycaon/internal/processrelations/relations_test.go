@@ -413,9 +413,8 @@ func readRetainedAndForgotten(t *testing.T, recorded bool) {
 		t.Fatalf("another session's details = %+v, err = %v", others, err)
 	}
 	if !recorded {
-		// The next write of any run takes the owed ends with it.
+		// The next read writes the owed ends itself.
 		change(`DROP TRIGGER refuse_ends`)
-		f.run(t)
 		if _, gaps, err := f.readers("session").ProcessDetails(t.Context(), recordrelations.Request{}); err != nil || len(gaps) != 0 {
 			t.Fatalf("once recorded: gaps = %+v, err = %v", gaps, err)
 		}

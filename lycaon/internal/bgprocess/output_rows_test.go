@@ -40,9 +40,15 @@ func outputProcess(t *testing.T, reg *Registry, handle string) *Process {
 
 func endOutput(reg *Registry, proc *Process) {
 	proc.buffer.Close()
+	proc.buffer.Append("stdout", []byte("after the end"))
 	reg.jobs.mu.Lock()
 	proc.running, proc.hasExit = false, true
 	reg.jobs.mu.Unlock()
+}
+
+func allRows(ctx context.Context, reg *Registry) (OutputRows, error) {
+	last := reg.Output.LastNumber("s1")
+	return reg.Output.Rows(ctx, "s1", last)
 }
 
 // outputReader takes the rows after its cursor, as an occurrence subscription does.
@@ -61,7 +67,7 @@ func newOutputReader(reg *Registry) *outputReader {
 
 func (r *outputReader) read(t *testing.T) {
 	t.Helper()
-	got, err := r.reg.Output.Rows(t.Context(), "s1")
+	got, err := allRows(t.Context(), r.reg)
 	if err != nil {
 		t.Fatalf("read rows: %v", err)
 	}
@@ -230,7 +236,7 @@ func TestOutputWrittenDuringAReadBelongsToTheNext(t *testing.T) {
 		rows int
 		end  []int64
 	}{{2, []int64{7, 7, 0}}, {5, []int64{14, 14, 7}}} {
-		got, err := reg.Output.Rows(t.Context(), "s1")
+		got, err := allRows(t.Context(), reg)
 		if err != nil {
 			t.Fatalf("read rows: %v", err)
 		}
@@ -278,7 +284,7 @@ func TestEvictionWaitsForScreening(t *testing.T) {
 				write("stderr", strings.Repeat("y", 1+random.IntN(24))+"\n")
 			}
 			screen()
-			got, err := reg.Output.Rows(t.Context(), "s1")
+			got, err := allRows(t.Context(), reg)
 			if err != nil {
 				t.Fatalf("read rows: %v", err)
 			}
@@ -391,7 +397,7 @@ func TestOutputRowsRefuseOutputThatCannotBeScreened(t *testing.T) {
 	proc := outputProcess(t, reg, "a")
 	proc.buffer.Append("stdout", []byte("text"))
 	reg.Output.SetCaptureProjector(nil)
-	if rows, err := reg.Output.Rows(context.WithoutCancel(t.Context()), "s1"); err == nil {
+	if rows, err := allRows(context.WithoutCancel(t.Context()), reg); err == nil {
 		t.Fatalf("read unscreened rows: %+v", rows)
 	}
 }

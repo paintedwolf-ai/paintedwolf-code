@@ -23,7 +23,8 @@ type Store struct {
 
 	mu sync.Mutex
 	// owed holds the ends the database refused. Each is written, as it was seen,
-	// before the next write of any run and at close.
+	// before the next write of any run, before a read of the runs, and when the
+	// app closes.
 	owed map[Run]End
 }
 
@@ -34,7 +35,7 @@ func New(database db.Handle, incarnation string, screen ScreenCommand) *Store {
 
 func (s *Store) Start(ctx context.Context, start Start) (Run, error) {
 	ctx = context.WithoutCancel(ctx)
-	_ = s.writeOwed(ctx)
+	_ = s.WriteOwed(ctx)
 	run := Run{Handle: start.Handle, Attempt: 1, SessionID: start.SessionID}
 	_, err := s.database.ExecContext(ctx, `
 		INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, command, started_at)
@@ -49,7 +50,7 @@ func (s *Store) Start(ctx context.Context, start Start) (Run, error) {
 
 func (s *Store) End(ctx context.Context, run Run, end End) (bool, error) {
 	ctx = context.WithoutCancel(ctx)
-	_ = s.writeOwed(ctx)
+	_ = s.WriteOwed(ctx)
 	wrote, err := s.writeEnd(ctx, run, end)
 	if err != nil {
 		s.mu.Lock()
@@ -61,9 +62,8 @@ func (s *Store) End(ctx context.Context, run Run, end End) (bool, error) {
 	return wrote, err
 }
 
-// writeOwed writes the owed ends one by one, so one that is still refused keeps
-// no other from its record.
-func (s *Store) writeOwed(ctx context.Context) error {
+func (s *Store) WriteOwed(ctx context.Context) error {
+	ctx = context.WithoutCancel(ctx)
 	s.mu.Lock()
 	owed := maps.Clone(s.owed)
 	s.mu.Unlock()
@@ -78,11 +78,6 @@ func (s *Store) writeOwed(ctx context.Context) error {
 		s.mu.Unlock()
 	}
 	return refused
-}
-
-// Close writes the ends that are still owed.
-func (s *Store) Close(ctx context.Context) error {
-	return s.writeOwed(context.WithoutCancel(ctx))
 }
 
 // Unrecorded returns, by handle, the ends of the session's runs that the

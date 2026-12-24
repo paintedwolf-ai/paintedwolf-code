@@ -58,7 +58,7 @@ type OutputTask struct {
 	// Unfinished counts the bytes after End that begin a character. They get
 	// their number with the rest of it.
 	Unfinished int64
-	// Ended means no row will follow.
+	// Ended means the job writes nothing more.
 	Ended bool
 }
 
@@ -92,14 +92,18 @@ func (o OutputRows) ByNumber() OutputRows {
 	return out
 }
 
+// LastNumber is the number of the last chunk the session's jobs have written.
+func (r *Output) LastNumber(sessionID string) uint64 {
+	return r.jobs.sessionSequence(sessionID).current()
+}
+
 // Rows reads the retained output of the session's jobs in sequence order. With
-// no handles it reads every job. What a job writes during the read belongs to
-// the next one, so all tasks end at the same number. A chunk ending in the start of a protected
-// value stays back, with everything after it from its job, until the value is
-// complete or its output ends, because a delivered row cannot be screened again.
-func (r *Output) Rows(ctx context.Context, sessionID string, handles ...string) (OutputRows, error) {
-	// The number comes first: a job that starts after it writes later ones.
-	last := r.jobs.sessionSequence(sessionID).current()
+// no handles it reads every job. What a job writes after number last belongs to
+// a later read, so all tasks end at the same number. A chunk ending in the start
+// of a protected value stays back, with everything after it from its job, until
+// the value is complete or the output ends, because a delivered row cannot be
+// screened again.
+func (r *Output) Rows(ctx context.Context, sessionID string, last uint64, handles ...string) (OutputRows, error) {
 	out := OutputRows{Epoch: r.epoch, Through: last}
 	for _, job := range r.jobs.outputJobs(sessionID, handles) {
 		rows, err := r.jobRows(ctx, job.proc, last, &job.OutputTask)
