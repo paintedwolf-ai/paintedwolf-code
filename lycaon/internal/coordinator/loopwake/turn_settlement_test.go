@@ -297,20 +297,23 @@ func TestIdleBoundaryRecheckCancelsObsoleteIdleOnLateWorkerResult(t *testing.T) 
 				})
 			}
 
+			finish := h.loop.Admission.BeginPromptExecution(t.Context(), h.sessionID)
 			cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, TurnSettlementFacts{
 				Origin: TurnOriginHost,
 				TurnID: "turn-race",
 			})
-			if cont != UserTurnContinues {
-				t.Fatalf("continuation = %v, want UserTurnContinues on generation race", cont)
+			finish()
+			if cont != UserTurnSettleOnQuiescence {
+				t.Fatalf("continuation = %v, want settlement after the late wake drains", cont)
 			}
 			if h.loop.Waits.IsSleeping(h.sessionID) {
 				rec, _ := h.loop.Waits.ActiveSleepRecord(h.sessionID)
 				t.Fatalf("obsolete idle projection was not canceled: %+v", rec)
 			}
-			testutil.WaitFor(t, "drained late worker result runs one prompt", func() bool {
-				return h.promptCount.Load() == 1
-			})
+			h.loop.Turns.WaitForAsyncTurns(t.Context())
+			if got := h.promptCount.Load(); got != 1 {
+				t.Fatalf("late worker result ran %d prompts, want one", got)
+			}
 		})
 	}
 }
