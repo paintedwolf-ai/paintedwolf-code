@@ -88,7 +88,11 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (
 	if err != nil {
 		return keptChanges{}, err
 	}
-	if !workspace.BranchTreePresent(task.WorkspaceRoot) {
+	present, err := workspace.BranchTreePresent(task.WorkspaceRoot)
+	if err != nil {
+		return keptChanges{}, err
+	}
+	if !present {
 		// The view is gone. Only an earlier attempt can have published this round.
 		if _, checkpointID, ok := workspace.BranchCheckpoint(task.WorkspaceRoot); ok && !settled(checkpointID) {
 			return keptChanges{checkpointID: checkpointID}, nil
@@ -132,9 +136,10 @@ func (b *BranchService) recordStoppedChanges(ctx context.Context, task *api.Work
 		return
 	}
 	var entries []workercompletion.ChangedEntry
-	var err error
+	present, err := workspace.BranchTreePresent(task.WorkspaceRoot)
 	switch {
-	case kept.checkpointID == "" && !workspace.BranchTreePresent(task.WorkspaceRoot):
+	case err != nil:
+	case kept.checkpointID == "" && !present:
 	case kept.unpublished:
 		entries, err = session.LiveOverlayChangedEntries(ctx, task, b.rootRefs(ctx, task))
 	case kept.checkpointID != "":

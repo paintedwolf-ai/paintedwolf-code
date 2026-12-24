@@ -93,15 +93,12 @@ func (r *Runtime) BranchRetentionDeps() branchretention.Deps {
 	}
 }
 
-// SandboxSettler settles a worker's runtime before any path deletes its sandbox.
+// SandboxSettler settles a worker's runtime and keeps its work before any path deletes its sandbox.
 func (r *Runtime) SandboxSettler() workspace.SandboxSettler {
 	if r.Workspace == nil {
 		return nil
 	}
-	return func(ctx context.Context, _, root string) error {
-		_, err := r.Workspace.SettleBranchRuntime(ctx, root)
-		return err
-	}
+	return r.Workspace.SettleForRemoval
 }
 
 // RegisterPlanTools registers coordinator blueprint planning tools.

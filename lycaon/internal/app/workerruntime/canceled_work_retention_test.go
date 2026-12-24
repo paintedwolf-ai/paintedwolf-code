@@ -454,3 +454,28 @@ func TestRetentionRetriesAcrossARestartWithoutDuplicating(t *testing.T) {
 		t.Fatalf("retained %q", got)
 	}
 }
+
+// A job that could not end goes on in the same tree. What it writes then is kept as well.
+func TestWorkDoneAfterARetentionIsRetainedToo(t *testing.T) {
+	f := newEngineFixture(t)
+	task := f.claimMaterializedWorker()
+	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "first attempt\n")
+	_, err := f.engine.Workspace.RetainCanceledWork(t.Context(), stoppedBranch(task))
+	testutil.FailErr(t, "retain", err)
+	blockPublication(t, task.WorkspaceRoot)
+	writeTreeFile(t, task.WorkspaceRoot, "second.txt", "second attempt\n")
+
+	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+
+	records, err := f.engine.Recovery.ListInterruptedRecords(task.ID)
+	testutil.FailErr(t, "records", err)
+	if len(records) != 2 {
+		t.Fatalf("records %+v", records)
+	}
+	if got := retainedFile(t, records[1], "second.txt"); got != "second attempt\n" {
+		t.Fatalf("retained %q", got)
+	}
+	if got := retainedFile(t, records[0], "app.txt"); got != "first attempt\n" {
+		t.Fatalf("retained %q", got)
+	}
+}

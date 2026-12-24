@@ -15,8 +15,9 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 )
 
-// SandboxSettler proves nothing recorded can still reach a worker's data. An error
-// keeps the sandbox, and the settler retains the state a later retry resumes from.
+// SandboxSettler proves nothing recorded can still reach a worker's data and that its
+// work is held outside the sandbox. An error keeps the sandbox, and the settler retains the
+// state a later retry resumes from.
 type SandboxSettler func(ctx context.Context, jobID, root string) error
 
 // ReconcileStaleSandboxes removes branch trees whose directory name current state does not
@@ -290,7 +291,7 @@ func reconcileOrphanMetaCandidate(
 		return false, nil
 	}
 	jobRoot := filepath.Join(filepath.Dir(meta.root), meta.jobID)
-	if info, err := os.Stat(jobRoot); err == nil && info.IsDir() {
+	if _, err := os.Lstat(jobRoot); !errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
 	if enginepaths.WorkerPlacementFolderOf(jobRoot) == "" && branchIsPlaced(stateRoot, jobRoot) {
@@ -312,7 +313,7 @@ func reconcileOrphanMetaCandidate(
 		releaseProvision()
 		return false, nil
 	}
-	if info, err := os.Stat(jobRoot); err == nil && info.IsDir() {
+	if _, err := os.Lstat(jobRoot); !errors.Is(err, os.ErrNotExist) {
 		releaseProvision()
 		return false, nil
 	}

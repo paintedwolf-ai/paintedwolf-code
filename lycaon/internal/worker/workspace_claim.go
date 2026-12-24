@@ -150,7 +150,11 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 			if err != nil {
 				return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 			}
-			if !workspace.BranchTreePresent(root) {
+			present, err := workspace.BranchTreePresent(root)
+			if err != nil {
+				return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+			}
+			if !present {
 				if err := session.ClearWorkspaceCheckpointMarkForRoot(root); err != nil {
 					return fmt.Errorf("%w: rebuild lane: %w", ErrWorkerBranchClaimFailed, err)
 				}

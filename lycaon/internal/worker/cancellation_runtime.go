@@ -72,6 +72,7 @@ func (b *BranchService) releaseStoppedRuntime(ctx context.Context, task *api.Wor
 	branch := workspace.StoppedBranch{
 		JobID: task.ID, Root: task.WorkspaceRoot, BaselinePath: task.WorkspaceBaselinePath,
 		Primary: projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true},
+		Stays:   held,
 		// A tree about to be deleted is compared even when the view reported no changes.
 		Unpublished: kept.unpublished || (kept.checkpointID == "" && !held),
 	}
