@@ -36,7 +36,11 @@ func storeErrorsAreNotAnswers(r *invariants.Run) {
 		stores++
 		if lost := p.silenceOf(site); lost != "" {
 			found[pos] = lost
-			names[pos] = site.instr.Parent().RelString(nil) + " <- " + calleeName(site.instr.Common())
+			kind := "read"
+			if site.instr.Common().Signature().Results().Len() == 1 {
+				kind = "write"
+			}
+			names[pos] = kind + " " + site.instr.Parent().RelString(nil) + " <- " + calleeName(site.instr.Common())
 		}
 	}
 	r.Expect(stores, "calls that can fail with the error of a store")

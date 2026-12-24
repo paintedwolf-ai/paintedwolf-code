@@ -166,7 +166,7 @@ func (p *storeProgram) followCall(instr ssa.CallInstruction, v ssa.Value, fate *
 		case isLog(obj.Pkg()):
 		case call != nil && isBool(call.Type()):
 			fate.matched = append(fate.matched, call)
-		case obj.Pkg().Path() == "fmt" || obj.Pkg().Path() == "errors" || obj.Pkg().Path() == "strings":
+		case common.Signature().Results().Len() == 1 && (obj.Pkg().Path() == "fmt" || obj.Pkg().Path() == "errors" || obj.Pkg().Path() == "strings"):
 			pushResults()
 		default:
 			fate.carried = true
@@ -184,8 +184,14 @@ func (p *storeProgram) followCall(instr ssa.CallInstruction, v ssa.Value, fate *
 		if inner.carried {
 			fate.carried = true
 		}
-		if !inner.passedOn() && call != nil && isBool(call.Type()) {
+		if inner.passedOn() || call == nil || common.Signature().Results().Len() == 0 {
+			continue
+		}
+		if isBool(call.Type()) {
 			fate.matched = append(fate.matched, call)
+		} else {
+			// The function answers with something it chose for this error.
+			fate.carried = true
 		}
 	}
 }

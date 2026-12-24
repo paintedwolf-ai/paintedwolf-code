@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"strconv"
 )
@@ -161,6 +162,38 @@ func (s *service) closure(ctx context.Context) {
 		return err
 	})
 	_ = inside(ctx, func(context.Context) error { return errors.New("not a store") })
+}
+
+type view struct{ status string }
+
+func (s *service) shown(ctx context.Context) view {
+	var out view
+	if _, err := s.rows.Limit(ctx); err != nil {
+		out.status = "unavailable"
+		return out
+	}
+	return out
+}
+
+func code(err error) int {
+	if missing(err) {
+		return 404
+	}
+	return 500
+}
+
+func (s *service) status(ctx context.Context) int {
+	if _, err := s.rows.Limit(ctx); err != nil {
+		return code(err)
+	}
+	return 200
+}
+
+func handle(w http.ResponseWriter, _ *http.Request) {
+	if _, err := os.Stat("file"); err != nil {
+		http.Error(w, "not available", http.StatusServiceUnavailable)
+		return
+	}
 }
 
 func number(raw string) int {

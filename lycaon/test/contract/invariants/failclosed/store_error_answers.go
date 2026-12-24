@@ -225,13 +225,28 @@ func records(instr ssa.Instruction) bool {
 	case *ssa.Panic, *ssa.Send, *ssa.MapUpdate:
 		return true
 	case *ssa.Store:
-		if _, local := addressRoot(instr.Addr).(*ssa.Alloc); local {
-			if _, whole := instr.Addr.(*ssa.Alloc); !whole {
-				return false
-			}
+		if local, ok := addressRoot(instr.Addr).(*ssa.Alloc); ok && local.Comment == "varargs" {
+			return false
 		}
 		value, constant := instr.Val.(*ssa.Const)
 		return !constant || !isEmpty(value)
+	case ssa.CallInstruction:
+		return answersRequest(instr.Common())
+	}
+	return false
+}
+
+// answersRequest reports a call that ends the program or writes the response
+// of a request.
+func answersRequest(common *ssa.CallCommon) bool {
+	if callee := common.StaticCallee(); callee != nil && callee.RelString(nil) == "os.Exit" {
+		return true
+	}
+	params := common.Signature().Params()
+	for i := range params.Len() {
+		if named := namedOf(params.At(i).Type()); named != nil && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "net/http" && named.Obj().Name() == "ResponseWriter" {
+			return true
+		}
 	}
 	return false
 }

@@ -26,6 +26,8 @@ type storeProgram struct {
 	freeValues   map[*ssa.FreeVar][]ssa.Value
 	byMethod     map[string][]types.Type
 	implementers map[*types.Func][]*types.Func
+	// module holds the packages the product declares.
+	module map[*types.Package]bool
 
 	params map[*ssa.Parameter]*errorFate
 }
@@ -72,12 +74,13 @@ func buildStoreProgram(typed *invariants.Program) *storeProgram {
 		fieldValues: map[*types.Var][]ssa.Value{}, globalValues: map[*ssa.Global][]ssa.Value{},
 		paramValues: map[*ssa.Parameter][]ssa.Value{}, freeValues: map[*ssa.FreeVar][]ssa.Value{},
 		byMethod: map[string][]types.Type{}, implementers: map[*types.Func][]*types.Func{},
-		params: map[*ssa.Parameter]*errorFate{},
+		params: map[*ssa.Parameter]*errorFate{}, module: map[*types.Package]bool{},
 	}
 	var sqlPkg *types.Package
 	for _, path := range typed.Order {
 		pkg := typed.Packages[path]
 		create(pkg.Types)
+		p.module[pkg.Types] = true
 		for _, obj := range pkg.Info.Uses {
 			create(obj.Pkg())
 			if obj.Pkg() != nil && obj.Pkg().Path() == "database/sql" {
@@ -93,7 +96,22 @@ func buildStoreProgram(typed *invariants.Program) *storeProgram {
 		p.indexMethods(sqlPkg)
 	}
 	prog.Build()
-	for fn := range ssautil.AllFunctions(prog) {
+	functions := ssautil.AllFunctions(prog)
+	// AllFunctions leaves out methods of unexported types that no call names.
+	for _, holders := range p.byMethod {
+		for _, holder := range holders {
+			methods := prog.MethodSets.MethodSet(holder)
+			for i := range methods.Len() {
+				if fn := prog.MethodValue(methods.At(i)); fn != nil {
+					functions[fn] = true
+					for _, inner := range fn.AnonFuncs {
+						functions[inner] = true
+					}
+				}
+			}
+		}
+	}
+	for fn := range functions {
 		if fn.Blocks != nil {
 			p.funcs = append(p.funcs, fn)
 		}
@@ -214,7 +232,9 @@ func (p *storeProgram) implementations(t types.Type, method *types.Func) []*type
 	}
 	iface, _ := t.Underlying().(*types.Interface)
 	var out []*types.Func
-	if iface != nil {
+	// An interface of the standard library, such as io.Writer, says nothing
+	// about which of its many implementations a call reaches.
+	if iface != nil && p.module[method.Pkg()] {
 		for _, candidate := range p.byMethod[method.Name()] {
 			if !types.Implements(candidate, iface) {
 				continue
