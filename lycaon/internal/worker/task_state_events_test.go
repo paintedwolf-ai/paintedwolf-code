@@ -103,7 +103,7 @@ func readTaskAndFinishes(t *testing.T, database *db.Store, id string) (recordrel
 			return map[string]bool{id: false}, nil
 		},
 	}}
-	tasks, err := questionrelations.ReadTasks(t.Context(), reader, recordrelations.Request{Equal: map[string]any{"id": id}})
+	tasks, _, err := questionrelations.ReadTasks(t.Context(), reader, recordrelations.Request{Equal: map[string]any{"id": id}})
 	testutil.FailErr(t, "read task", err)
 	if len(tasks) != 1 {
 		t.Fatalf("tasks = %+v, want one", tasks)

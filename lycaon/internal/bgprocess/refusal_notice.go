@@ -57,8 +57,9 @@ func (r *Output) publishRefusals(ctx context.Context, proc *Process) {
 
 func (r *Output) publishRefusalSnapshot(ctx context.Context, proc *Process, refusals confine.SandboxRefusals) {
 	r.jobs.mu.Lock()
-	// Silent foreground jobs report refusals in their tool result.
-	if r.refused == nil || proc.silent || proc.discarded || !proc.running || len(refusals.Refusals) <= proc.refusalsShown {
+	// Silent foreground jobs report refusals in their tool result, and an ended
+	// job in its record.
+	if r.refused == nil || proc.silent || proc.discarded || !proc.running || proc.settling || len(refusals.Refusals) <= proc.refusalsShown {
 		r.jobs.mu.Unlock()
 		return
 	}

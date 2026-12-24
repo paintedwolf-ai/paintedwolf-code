@@ -138,6 +138,9 @@ func (m *owedModel) Complete(ctx context.Context, req modelcall.CompletionReques
 		}
 		return owedCall("wait-1", "wait", map[string]any{"conditions": []any{condition}}), nil
 	}
+	if asked, tries := unansweredQuestion(req.Messages); asked {
+		return owedCall(fmt.Sprintf("answer-%d", tries), "answer_decision", map[string]any{"worker": "path-explorer-1", "answer": "1"}), nil
+	}
 	// The turn that was shown the finish uses a tool before it answers, so it
 	// can also end between the two.
 	if shownFinish(req.Messages) && !calledTool(req.Messages, "command") {
@@ -150,6 +153,28 @@ func shownFinish(messages []wire.Message) bool {
 	return calledTool(messages, "wait") || slices.ContainsFunc(messages, func(msg wire.Message) bool {
 		return slices.Contains(owedSignals, msg.HostSignalID) || msg.HostSignalID == anchor.LoopWake.String()
 	})
+}
+
+// unansweredQuestion reports whether the worker still waits for its answer, and
+// how often the session has tried. A process can end after the call and before
+// its result, so only a result settles the question. A refusal says that the
+// worker already has its answer.
+func unansweredQuestion(messages []wire.Message) (asked bool, tries int) {
+	for _, msg := range messages {
+		if msg.Role == wire.MessageRoleTool {
+			if strings.Contains(msg.Content, `"status":"resumed"`) || strings.Contains(msg.Content, "Rejected: **`answer_decision`**") {
+				return false, tries
+			}
+			continue
+		}
+		asked = asked || msg.Role == wire.MessageRoleUser && strings.Contains(msg.Content, `state="needs_decision"`)
+		for _, call := range msg.ToolCalls {
+			if call.Name == "answer_decision" {
+				tries++
+			}
+		}
+	}
+	return asked, tries
 }
 
 func (m *owedModel) worker(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
@@ -221,8 +246,8 @@ func startOwedWork(t *testing.T, h *Harness, m *owedModel) string {
 	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\n"), 0o600))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, project)
 	testutil.FailErr(t, "create session", err)
-	AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 	ctx := h.OwnerCtx(t, context.WithoutCancel(t.Context()))
+	h.SeedProgress(t, ctx, sess.ID)
 	ended := make(chan error, 1)
 	go func() {
 		// The turn's end is read from the store.
@@ -243,7 +268,14 @@ func startOwedWork(t *testing.T, h *Harness, m *owedModel) string {
 	}
 	switch m.state {
 	case owedIdle:
-		WaitForSessionIdleGate(t, h, t.Context(), sess.ID)
+		// A session can stay busy while its worker runs, so its turn is read.
+		loop := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop()
+		testutil.WaitFor(t, "the session's turn has ended", func() bool {
+			var open bool
+			testutil.FailErr(t, "read open turns", h.DB.QueryRowContext(t.Context(),
+				`SELECT EXISTS (SELECT 1 FROM turns WHERE session_id = ? AND status = 'running')`, sess.ID).Scan(&open))
+			return !open && !loop.Admission.PromptExecutionActive(sess.ID) && !loop.Turns.Active(sess.ID)
+		})
 	case owedBusy:
 		testutil.Receive(t, "the session's turn is open", m.turn.reached)
 	case owedWaiting:
@@ -261,19 +293,39 @@ func owedCounts(t *testing.T, h *Harness, sessionID string) (all, open int) {
 	return all, open
 }
 
-func waitForOwedShown(t *testing.T, h *Harness, sessionID string) {
+// last is the result the kind of work ends with: an answered question leads to
+// the worker's result.
+func (k owedKind) last() owedresults.Kind {
+	switch k {
+	case owedScan:
+		return owedresults.KindScan
+	case owedCommand:
+		return owedresults.KindProcess
+	case owedWorker, owedQuestion:
+	}
+	return owedresults.KindWorkerResult
+}
+
+func owedRowExists(t *testing.T, h *Harness, sessionID string, kind owedresults.Kind) bool {
+	t.Helper()
+	var found bool
+	testutil.FailErr(t, "look for an owed result", h.DB.QueryRowContext(t.Context(),
+		`SELECT EXISTS (SELECT 1 FROM owed_results WHERE session_id = ? AND kind = ?)`, sessionID, kind).Scan(&found))
+	return found
+}
+
+func waitForOwedShown(t *testing.T, h *Harness, sessionID string, last owedresults.Kind) {
 	t.Helper()
 	testutil.WaitFor(t, "the session is shown what it is owed", func() bool {
-		all, open := owedCounts(t, h, sessionID)
-		return all > 0 && open == 0
+		_, open := owedCounts(t, h, sessionID)
+		return open == 0 && owedRowExists(t, h, sessionID, last)
 	})
 	WaitForSessionIdleGate(t, h, t.Context(), sessionID)
 }
 
-// continueOwed waits until the session was shown what it is owed. A
-// person's turn that ended before the model answered waits for the person, and
+// continueOwed waits until the session was shown what it is owed. A person's turn that ended before the model answered waits for the person, and
 // so does everything after it and the end of a command; the person then goes on.
-func continueOwed(t *testing.T, h *Harness, sessionID string) {
+func continueOwed(t *testing.T, h *Harness, sessionID string, last owedresults.Kind) {
 	t.Helper()
 	var stopped int
 	testutil.WaitFor(t, "the session is shown what it is owed or waits for the person", func() bool {
@@ -285,13 +337,13 @@ func continueOwed(t *testing.T, h *Harness, sessionID string) {
 		testutil.FailErr(t, "count ended commands", h.DB.QueryRowContext(t.Context(),
 			`SELECT count(*) FROM owed_results WHERE session_id = ? AND kind = 'process' AND closed_at IS NULL`, sessionID).Scan(&ended))
 		stopped += ended
-		return all > 0 && (open == 0 || stopped > 0)
+		return all > 0 && stopped > 0 || open == 0 && owedRowExists(t, h, sessionID, last)
 	})
 	if stopped > 0 {
 		_, err := h.Sessions.Manager.Submissions.Prompt(h.OwnerCtx(t, t.Context()), sessionID, "Go on.")
 		testutil.FailErr(t, "go on", err)
 	}
-	waitForOwedShown(t, h, sessionID)
+	waitForOwedShown(t, h, sessionID, last)
 }
 
 var owedSignals = []string{anchor.WorkerTaskFinished.String(), anchor.LegFinished.String(), anchor.ScanFinished.String(), anchor.ProcessFinished.String()}

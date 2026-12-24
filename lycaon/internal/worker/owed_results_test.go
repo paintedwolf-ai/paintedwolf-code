@@ -20,7 +20,7 @@ func owedParentQueue(t *testing.T, parent, child string) (*db.Store, *SQLQueue) 
 	t.Helper()
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, parent, testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, database, child, testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, child, parent)
 	return database, newTestQueueOnDatabase(database, 1)
 }
 

@@ -17,19 +17,19 @@ import (
 // Watermarks (started_seq, settled_seq) come from durable task_event_watermarks
 // captured at actual start and settlement in the active epoch and reader's
 // permission scope, so withheld grants never leak watermarks.
-func ReadTasks(ctx context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.TasksRow, error) {
+func ReadTasks(ctx context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.TasksRow, []recordrelations.Incomplete, error) {
 	if rc.Tx == nil {
-		return nil, errors.New("questionrelations: read transaction required")
+		return nil, nil, errors.New("questionrelations: read transaction required")
 	}
 	kindFilter := stringFilter(req, "kind")
 	idFilter := stringFilter(req, "id")
 	sessionID := rc.sessionID()
 	if sessionID == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	activeEpoch, hasEpoch, err := questionledgers.ActiveEpochTx(ctx, rc.Tx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	basisKey, _ := questionledgers.CanonicalBasis(func(pk string) bool {
 		return rc.canReadKind(recordrelations.Kind(pk))
@@ -38,29 +38,32 @@ func ReadTasks(ctx context.Context, rc ReaderContext, req recordrelations.Reques
 		activeEpoch = ""
 	}
 
-	var out []recordrelations.TasksRow
+	var (
+		out  []recordrelations.TasksRow
+		gaps []recordrelations.Incomplete
+	)
 	if (kindFilter == "" || kindFilter == "worker") && rc.canReadKind(recordrelations.CoordinationKind) {
 		rows, err := readWorkerTasks(ctx, rc, sessionID, idFilter, activeEpoch, basisKey)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out = append(out, rows...)
 	}
 	if (kindFilter == "" || kindFilter == "scan") && rc.canReadKind(recordrelations.SessionKind) {
 		rows, err := readScanTasks(ctx, rc, sessionID, idFilter, activeEpoch, basisKey)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out = append(out, rows...)
 	}
 	if (kindFilter == "" || kindFilter == questionledgers.TaskKindProcess) && rc.canReadKind(recordrelations.SessionKind) {
-		rows, err := readProcessTasks(ctx, rc, sessionID, idFilter, activeEpoch, basisKey)
+		rows, unsettled, err := readProcessTasks(ctx, rc, sessionID, idFilter, activeEpoch, basisKey)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		out = append(out, rows...)
+		out, gaps = append(out, rows...), unsettled
 	}
-	return out, nil
+	return out, gaps, nil
 }
 
 // readTaskBounds places a task in the reader's event sequence. An unfinished
@@ -227,21 +230,20 @@ func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilte
 }
 
 // readProcessTasks reads the commands the session started. They have no result
-// of their own and no accounting source.
-func readProcessTasks(ctx context.Context, rc ReaderContext, sessionID, handleFilter, activeEpoch, permScope string) ([]recordrelations.TasksRow, error) {
-	if rc.Commands == nil {
-		return nil, fmt.Errorf("%w: running commands", ErrGuardUnavailable)
-	}
-	tasks, err := processruns.Tasks(ctx, rc.Tx, sessionID, handleFilter, rc.Commands(sessionID))
+// of their own and no accounting source. An end the database does not hold yet
+// is a gap of its row.
+func readProcessTasks(ctx context.Context, rc ReaderContext, sessionID, handleFilter, activeEpoch, permScope string) ([]recordrelations.TasksRow, []recordrelations.Incomplete, error) {
+	tasks, err := processruns.Tasks(ctx, processruns.Moment{Tx: rc.Tx, Live: rc.Commands}, sessionID, handleFilter)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	now := rc.nowUTC()
+	var gaps []recordrelations.Incomplete
 	out := make([]recordrelations.TasksRow, 0, len(tasks))
 	for _, task := range tasks {
 		startedSeq, settledSeq, err := readTaskBounds(ctx, rc, task.ID, activeEpoch, permScope, task.State)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		row := recordrelations.TasksRow{
 			Id:             task.ID,
@@ -256,9 +258,12 @@ func readProcessTasks(ctx context.Context, rc ReaderContext, sessionID, handleFi
 		if task.State == questionledgers.TaskRunning {
 			row.RunningMs = new(max(int64(0), now.Sub(task.StartedAt).Milliseconds()))
 		}
+		if task.Unrecorded {
+			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: task.ID, Count: 1})
+		}
 		out = append(out, row)
 	}
-	return out, nil
+	return out, gaps, nil
 }
 
 // ReadWorkerDetails computes worker_details rows inside rc.Tx.

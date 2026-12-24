@@ -39,7 +39,7 @@ SELECT owed.kind, owed.source_id, owed.attempt, owed.opened_at,
        ) AS INTEGER) AS outcome_handled
 FROM owed_results owed
 LEFT JOIN worker_rounds this_round
-  ON this_round.job_id = owed.source_id AND owed.kind IN ('worker_result', 'worker_question')
+  ON this_round.job_id = owed.source_id
 WHERE owed.session_id = ? AND owed.closed_at IS NULL
 ORDER BY owed.opened_at, owed.kind, owed.source_id, owed.attempt;
 
@@ -91,7 +91,7 @@ WHERE owed_results.session_id = sqlc.arg(session_id)
 -- name: OwedJobRecorded :one
 SELECT CAST(EXISTS (
     SELECT 1 FROM owed_results
-    WHERE session_id = sqlc.arg(session_id) AND kind IN ('worker_result', 'worker_question') AND source_id = sqlc.arg(worker_job_id)
+    WHERE session_id = sqlc.arg(session_id) AND source_id = sqlc.arg(worker_job_id)
 ) AS INTEGER);
 
 -- The message that showed a source's latest finish; null while it is owed.

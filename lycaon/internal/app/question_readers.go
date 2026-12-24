@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/hostzone"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/questionrelations"
@@ -21,26 +22,41 @@ type recordsReadTxDB interface {
 	BeginReadTx(ctx context.Context) (*sql.Tx, error)
 }
 
-// recordSnapshot is what every question relation in one statement reads: one
-// state of the database at one time.
+// recordSnapshot is what every question and command relation in one statement
+// reads: one state of the database and the running commands at one time.
 type recordSnapshot struct {
-	tx  *sql.Tx
-	now time.Time
+	commands processruns.Moment
+	now      time.Time
 }
 
-func openRecordSnapshot(ctx context.Context, database recordsReadTxDB) (recordSnapshot, func(), error) {
+func openRecordSnapshot(ctx context.Context, database recordsReadTxDB, jobs *bgprocess.Registry) (recordSnapshot, func(), error) {
 	return recordrelations.Shared(ctx, database, func(ctx context.Context) (recordSnapshot, func(), error) {
-		tx, err := database.BeginReadTx(ctx)
-		if err != nil {
-			return recordSnapshot{}, nil, fmt.Errorf("begin records read tx: %w", err)
-		}
-		return recordSnapshot{tx: tx, now: time.Now()}, func() { _ = tx.Rollback() }, nil
+		return beginRecordSnapshot(ctx, database, jobs)
 	})
+}
+
+// beginRecordSnapshot reads the state of now. jobs is nil in a host that runs no
+// commands.
+func beginRecordSnapshot(ctx context.Context, database recordsReadTxDB, jobs *bgprocess.Registry) (recordSnapshot, func(), error) {
+	begin := func() (*sql.Tx, error) { return database.BeginReadTx(ctx) }
+	var (
+		at  processruns.Moment
+		err error
+	)
+	if jobs == nil {
+		at.Tx, err = begin()
+	} else {
+		at, err = jobs.Moment(ctx, begin)
+	}
+	if err != nil {
+		return recordSnapshot{}, nil, fmt.Errorf("begin records read tx: %w", err)
+	}
+	return recordSnapshot{commands: at, now: time.Now()}, func() { _ = at.Tx.Rollback() }, nil
 }
 
 // newQuestionReadersBinder returns the binder that adds the question, detail and
 // time relations to an invocation's readers, as its reach allows.
-func newQuestionReadersBinder(database recordsReadTxDB, commands func(sessionID string) map[string]processruns.Live) func(recordrelations.Reach, *recordrelations.Readers) {
+func newQuestionReadersBinder(database recordsReadTxDB, jobs func() *bgprocess.Registry) func(recordrelations.Reach, *recordrelations.Readers) {
 	zone := hostzone.Name()
 	guards := questionrelations.GuardFacts{
 		WorkerCycleIsIdle:   workeroutcomes.TxWorkerCycleIsIdle,
@@ -49,15 +65,15 @@ func newQuestionReadersBinder(database recordsReadTxDB, commands func(sessionID 
 	}
 	return func(reach recordrelations.Reach, readers *recordrelations.Readers) {
 		questionrelations.BindReaders(readers, func(ctx context.Context) (questionrelations.ReaderContext, error) {
-			snapshot, release, err := openRecordSnapshot(ctx, database)
+			snapshot, release, err := openRecordSnapshot(ctx, database, jobs())
 			if err != nil {
 				return questionrelations.ReaderContext{}, err
 			}
 			return questionrelations.ReaderContext{
-				Tx:          snapshot.tx,
+				Tx:          snapshot.commands.Tx,
 				Reach:       reach,
 				Guards:      guards,
-				Commands:    commands,
+				Commands:    snapshot.commands.Live,
 				Now:         func() time.Time { return snapshot.now },
 				DefaultZone: zone,
 				Release:     release,

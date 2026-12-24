@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"slices"
 	"strings"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/app/workflows"
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/db"
@@ -61,45 +61,37 @@ func (b *serveBuilder) wireRecordReaders() {
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindSource)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindGit)
 	if b.storage.Database != nil {
-		b.sessions.Manager.ToolContext.SetRecordReadersForReach(newQuestionReadersBinder(b.storage.Database, readers.liveCommands))
+		b.sessions.Manager.ToolContext.SetRecordReadersForReach(newQuestionReadersBinder(b.storage.Database, readers.commands))
 	}
 }
 
-// liveCommands is what this host knows of the commands the session started.
-func (r recordReaders) liveCommands(sessionID string) map[string]processruns.Live {
-	processes := r.sessions.Manager.Processes
-	if processes == nil || processes.Background == nil {
+// commands is the registry of the commands this host runs, or nil.
+func (r recordReaders) commands() *bgprocess.Registry {
+	if r.sessions.Manager.Processes == nil {
 		return nil
 	}
-	live, _ := processes.Background.LiveRuns(sessionID)
-	return live
+	return r.sessions.Manager.Processes.Background
 }
 
 // bindProcesses attaches the commands this session started.
 func (r recordReaders) bindProcesses(_ context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {
-	processes := r.sessions.Manager.Processes
-	if processes == nil || processes.Background == nil || r.database == nil {
+	jobs := r.commands()
+	if jobs == nil || r.database == nil {
 		return
 	}
-	processrelations.Bind(readers, processrelations.Source{
-		SessionID: tctx.Identity.SessionID,
-		Jobs:      processes.Background,
-		Statement: func(ctx context.Context, read func(*sql.Tx) error) error {
-			snapshot, release, err := openRecordSnapshot(ctx, r.database)
+	at := func(open func(context.Context, recordsReadTxDB, *bgprocess.Registry) (recordSnapshot, func(), error)) func(context.Context, func(processruns.Moment) error) error {
+		return func(ctx context.Context, read func(processruns.Moment) error) error {
+			snapshot, release, err := open(ctx, r.database, jobs)
 			if err != nil {
 				return err
 			}
 			defer release()
-			return read(snapshot.tx)
-		},
-		Latest: func(ctx context.Context, read func(*sql.Tx) error) error {
-			tx, err := r.database.BeginReadTx(ctx)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = tx.Rollback() }()
-			return read(tx)
-		},
+			return read(snapshot.commands)
+		}
+	}
+	processrelations.Bind(readers, processrelations.Source{
+		SessionID: tctx.Identity.SessionID, Jobs: jobs,
+		Statement: at(openRecordSnapshot), Latest: at(beginRecordSnapshot),
 	})
 }
 

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -58,7 +59,7 @@ type OutputTask struct {
 	// Unfinished counts the bytes after End that begin a character. They get
 	// their number with the rest of it.
 	Unfinished int64
-	// Ended means no row will follow.
+	// Ended means the job writes nothing more.
 	Ended bool
 }
 
@@ -92,16 +93,27 @@ func (o OutputRows) ByNumber() OutputRows {
 	return out
 }
 
+// lastOutput is, by session, the number of the last chunk its jobs have written.
+func (r *processTable) lastOutput() map[string]uint64 {
+	r.mu.Lock()
+	sequences := maps.Clone(r.sequences)
+	r.mu.Unlock()
+	last := make(map[string]uint64, len(sequences))
+	for sessionID, sequence := range sequences {
+		last[sessionID] = sequence.current()
+	}
+	return last
+}
+
 // Rows reads the retained output of the session's jobs in sequence order. With
-// no handles it reads every job. What a job writes during the read belongs to
-// the next one, so all tasks end at the same number. A chunk ending in the start of a protected
-// value stays back, with everything after it from its job, until the value is
-// complete or the job ends, because a delivered row cannot be screened again.
-func (r *Output) Rows(ctx context.Context, sessionID string, handles ...string) (OutputRows, error) {
-	jobs := r.jobs.outputJobs(sessionID, handles)
-	last := r.jobs.sessionSequence(sessionID).current()
+// no handles it reads every job. What a job writes after number last belongs to
+// a later read, so all tasks end at the same number. A chunk ending in the start
+// of a protected value stays back, with everything after it from its job, until
+// the value is complete or the output ends, because a delivered row cannot be
+// screened again.
+func (r *Output) Rows(ctx context.Context, sessionID string, last uint64, handles ...string) (OutputRows, error) {
 	out := OutputRows{Epoch: r.epoch, Through: last}
-	for _, job := range jobs {
+	for _, job := range r.jobs.outputJobs(sessionID, handles) {
 		rows, err := r.jobRows(ctx, job.proc, last, &job.OutputTask)
 		if err != nil {
 			return OutputRows{}, fmt.Errorf("read output of %s: %w", job.ID, err)
@@ -129,7 +141,7 @@ func (r *processTable) outputJobs(sessionID string, handles []string) []outputJo
 		if proc.kind == processKindPTY || len(handles) > 0 && !slices.Contains(handles, handle) {
 			continue
 		}
-		jobs = append(jobs, outputJob{OutputTask: OutputTask{ID: handle, Ended: proc.ended}, proc: proc})
+		jobs = append(jobs, outputJob{OutputTask: OutputTask{ID: handle, Ended: proc.buffer.isClosed()}, proc: proc})
 	}
 	slices.SortFunc(jobs, func(a, b outputJob) int { return cmp.Compare(a.ID, b.ID) })
 	return jobs
@@ -197,9 +209,9 @@ func (r *Output) begunValue(ctx context.Context, proc *Process, text string) (in
 	return projector.BegunValue(ctx, processCaptureScope(proc), text, memory)
 }
 
-// finishOutput releases held characters once a job's writers have ended.
+// finishOutput releases what is held back once a job's writers have ended.
 func (r *Output) finishOutput(ctx context.Context, proc *Process) {
-	if proc.buffer.Flush() {
+	if proc.buffer.Close() {
 		r.publishStream(ctx, proc, "stdout", proc.buffer.Head())
 	}
 }

@@ -46,17 +46,23 @@ func (c *commandTasks) read(t *testing.T, now time.Time, kinds []recordrelations
 	for _, kind := range kinds {
 		reach.Kinds[kind] = true
 	}
-	rows, err := questionrelations.ReadTasks(t.Context(), questionrelations.ReaderContext{
+	rows, gaps, err := questionrelations.ReadTasks(t.Context(), questionrelations.ReaderContext{
 		Tx: tx, Reach: reach, Now: func() time.Time { return now },
-		Commands: func(string) map[string]processruns.Live {
-			if kind, fixed := equal["kind"]; fixed && kind != "process" {
-				t.Fatalf("a read of %v asked for commands", kind)
-			}
-			return c.live
-		},
+		Commands: map[string]map[string]processruns.Live{"coord-1": c.live},
 	}, recordrelations.Request{Equal: equal})
 	testutil.FailErr(t, "read tasks", err)
-	return slices.DeleteFunc(rows, func(row recordrelations.TasksRow) bool { return row.Kind != "process" })
+	rows = slices.DeleteFunc(rows, func(row recordrelations.TasksRow) bool { return row.Kind != "process" })
+	// An end the database does not hold is a gap of its row, and nothing else is.
+	var unsettled []recordrelations.Incomplete
+	for _, row := range rows {
+		if c.live[row.Id].End != nil {
+			unsettled = append(unsettled, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: row.Id, Count: 1})
+		}
+	}
+	if !slices.Equal(gaps, unsettled) {
+		t.Fatalf("gaps = %+v, want %+v", gaps, unsettled)
+	}
+	return rows
 }
 
 // Every command of the session is one task whose bounds enclose exactly the

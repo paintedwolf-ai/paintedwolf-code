@@ -44,9 +44,9 @@ type ReaderContext struct {
 	Tx     *sql.Tx
 	Reach  recordrelations.Reach
 	Guards GuardFacts
-	// Commands reports what the host running the session's commands knows about
-	// them. Required for process tasks.
-	Commands func(sessionID string) map[string]processruns.Live
+	// Commands is what the host running the commands knew of them, by session
+	// and handle, when Tx began.
+	Commands map[string]map[string]processruns.Live
 	Now      func() time.Time
 	// ElapsedSince, when non-zero, is the subscription's stored registration
 	// or last-fire instant for elapsed.ms. Zero means a one-shot read (ms = 0).
@@ -91,7 +91,7 @@ func BindReaders(readers *recordrelations.Readers, getCtx func(context.Context) 
 	if readers == nil || getCtx == nil {
 		return
 	}
-	readers.Tasks = bindReader(getCtx, ReadTasks)
+	readers.Tasks = bindGappedReader(getCtx, ReadTasks)
 	readers.Events = bindReader(getCtx, ReadEvents)
 	readers.Requirements = bindReader(getCtx, ReadRequirements)
 	readers.WorkerDetails = bindReader(getCtx, ReadWorkerDetails)
@@ -109,14 +109,25 @@ func bindReader[R any](
 	getCtx func(context.Context) (ReaderContext, error),
 	read func(context.Context, ReaderContext, recordrelations.Request) ([]R, error),
 ) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
-	return recordrelations.CompleteReader(func(ctx context.Context, req recordrelations.Request) ([]R, error) {
+	return bindGappedReader(getCtx, func(ctx context.Context, rc ReaderContext, req recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+		rows, err := read(ctx, rc, req)
+		return rows, nil, err
+	})
+}
+
+// bindGappedReader binds a reader that can report what its rows lack.
+func bindGappedReader[R any](
+	getCtx func(context.Context) (ReaderContext, error),
+	read func(context.Context, ReaderContext, recordrelations.Request) ([]R, []recordrelations.Incomplete, error),
+) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+	return func(ctx context.Context, req recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
 		rc, err := getCtx(ctx)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		defer rc.release()
 		return read(ctx, rc, req)
-	})
+	}
 }
 
 func stringFilter(req recordrelations.Request, col string) string {
