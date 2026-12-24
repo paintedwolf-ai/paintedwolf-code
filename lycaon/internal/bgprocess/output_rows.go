@@ -91,7 +91,7 @@ func (o OutputRows) ByNumber() OutputRows {
 // Rows reads the retained output of the session's jobs in sequence order. With
 // no handles it reads every job. A chunk ending in the start of a protected
 // value stays back, with everything after it from its job, until the value is
-// complete or the job ends, because a delivered row cannot be screened again.
+// complete or its output ends, because a delivered row cannot be screened again.
 func (r *Output) Rows(ctx context.Context, sessionID string, handles ...string) (OutputRows, error) {
 	// The number comes first: a job that starts after it writes later ones.
 	out := OutputRows{Epoch: r.epoch, Through: r.jobs.sessionSequence(sessionID).current()}
@@ -123,7 +123,7 @@ func (r *processTable) outputJobs(sessionID string, handles []string) []outputJo
 		if proc.kind == processKindPTY || len(handles) > 0 && !slices.Contains(handles, handle) {
 			continue
 		}
-		jobs = append(jobs, outputJob{OutputTask: OutputTask{ID: handle, Ended: proc.hasExit}, proc: proc})
+		jobs = append(jobs, outputJob{OutputTask: OutputTask{ID: handle, Ended: proc.buffer.isClosed()}, proc: proc})
 	}
 	slices.SortFunc(jobs, func(a, b outputJob) int { return cmp.Compare(a.ID, b.ID) })
 	return jobs
@@ -183,9 +183,9 @@ func (r *Output) begunValue(ctx context.Context, proc *Process, text string) (in
 	return projector.BegunValue(ctx, processCaptureScope(proc), text, memory)
 }
 
-// finishOutput releases held characters once a job's writers have ended.
+// finishOutput releases what is held back once a job's writers have ended.
 func (r *Output) finishOutput(ctx context.Context, proc *Process) {
-	if proc.buffer.Flush() {
+	if proc.buffer.Close() {
 		r.publishStream(ctx, proc, "stdout", proc.buffer.Head())
 	}
 }
