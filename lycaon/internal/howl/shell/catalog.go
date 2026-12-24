@@ -88,8 +88,9 @@ func omitted(err error) bool {
 	switch Kind(err) {
 	case "", Unreadable, Busy, Recovery, BudgetExceeded, Interrupted:
 		return false
+	default:
+		return true
 	}
-	return true
 }
 
 func (s *session) dot(ctx context.Context, line string) error {

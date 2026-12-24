@@ -17,8 +17,9 @@ func refusedDatabase(err error) bool {
 	case shell.UnknownObject, shell.UnknownName, shell.Stale, shell.Missing, shell.Admission, shell.ReviewDenied,
 		shell.ReadOnly, shell.AttachRefused, shell.Unsupported, shell.Syntax:
 		return !errors.Is(err, workspace.ErrConflict)
+	default:
+		return false
 	}
-	return false
 }
 
 // sourceRefusal says why a proposal cannot change its files yet. The proposal
@@ -89,6 +90,7 @@ func gapReason(cause error) wire.DatabaseGapReason {
 		return wire.DatabaseGapRecovery
 	case shell.BudgetExceeded:
 		return wire.DatabaseGapLimit
+	default:
+		return wire.DatabaseGapUnavailable
 	}
-	return wire.DatabaseGapUnavailable
 }
