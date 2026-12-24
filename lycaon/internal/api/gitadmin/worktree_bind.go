@@ -150,7 +150,9 @@ func bindSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 		} else {
 			s.responses.Logger.ErrorContext(ctx, "worktree bind left a durable binding after partial git create", "session_id", scope.sess.ID, "cause", addErr, "branch_probe_error", branchErr, "path_probe_error", statErr)
 		}
-		s.responses.InternalError(w, r, addErr)
+		if !s.answeredLargeFiles(w, r, "Git could not create the worktree.", addErr) {
+			s.responses.InternalError(w, r, addErr)
+		}
 		return
 	}
 	if !finalizeWorktreeBind(ctx, s, w, r, scope.project.ID, repo, path, baseBranch, &row) {

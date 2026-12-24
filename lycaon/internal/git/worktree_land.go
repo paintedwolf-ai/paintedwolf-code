@@ -65,6 +65,9 @@ func (m *Manager) LandWorktree(ctx context.Context, req WorktreeLandRequest) (in
 	if err != nil || ahead == 0 {
 		return 0, err
 	}
+	if err := bringLargeFilesFor(ctx, dir, "", source); err != nil {
+		return 0, err
+	}
 	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
 	if err != nil {
 		return 0, err

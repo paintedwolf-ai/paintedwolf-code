@@ -481,6 +481,15 @@ func (m *gitBranchManager) DiscardAll(ctx context.Context, projectDir string) er
 	if err != nil {
 		return err
 	}
+	if head != "" {
+		changed, err := gitPaths(ctx, dir, "diff", "--name-only", "--no-renames", "--diff-filter=a", "-z", head, "--")
+		if err != nil {
+			return err
+		}
+		if err := bringLargeFiles(ctx, dir, "", head, changed); err != nil {
+			return err
+		}
+	}
 	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
 	if err != nil {
 		return err
@@ -577,6 +586,9 @@ func (m *gitBranchManager) Checkout(ctx context.Context, projectDir string, bran
 	}
 	defer release()
 	if err := checkLockedVerify(ctx); err != nil {
+		return err
+	}
+	if err := bringLargeFilesForBranch(ctx, dir, branch); err != nil {
 		return err
 	}
 	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)

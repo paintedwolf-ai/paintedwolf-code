@@ -56,7 +56,9 @@ func (s *Handler) HandleGitWorktreeLand(w http.ResponseWriter, r *http.Request) 
 			s.writeLandBlocked(w, b.BaseBranch, "conflict", "", conflict.Paths)
 			return
 		}
-		s.responses.InternalError(w, r, err)
+		if !s.answeredLargeFiles(w, r, "Git could not merge the worktree.", err) {
+			s.responses.InternalError(w, r, err)
+		}
 		return
 	}
 	if s.Worktrees != nil {

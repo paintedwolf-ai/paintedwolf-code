@@ -1,6 +1,7 @@
 package git
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -64,6 +65,16 @@ func (m *gitBranchManager) AddWorktree(ctx context.Context, toplevel, path, bran
 		return fmt.Errorf("worktree path already exists: %s", path)
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("worktree path: %w", err)
+	}
+	commit, err := ResolveOptionalObject(ctx, dir, cmp.Or(strings.TrimSpace(baseRef), "HEAD")+"^{commit}")
+	if err != nil {
+		return err
+	}
+	// Git says why a base that names no commit cannot be checked out.
+	if commit != "" {
+		if err := bringAllLargeFiles(ctx, dir, commit); err != nil {
+			return err
+		}
 	}
 	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
 	if err != nil {

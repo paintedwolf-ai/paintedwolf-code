@@ -16,11 +16,26 @@ import (
 // gitBranchListMax caps the branch picker list.
 const gitBranchListMax = 200
 
+const largeFilesMsg = "Nothing was changed, because large files it needs could not be downloaded. Check the connection to the remote, then try again."
+
 // gitCommandFailed answers a refused git command with host copy; git's own
 // output stays in the log because it can carry remote URLs and paths.
 func (s *Handler) gitCommandFailed(w http.ResponseWriter, r *http.Request, code wire.ApiErrorCode, message string, err error) {
 	s.responses.Logger.WarnContext(r.Context(), "git command failed", "code", code, "path", r.URL.Path, "err", err)
+	var large *git.LargeFilesError
+	if errors.As(err, &large) {
+		message += " " + largeFilesMsg
+	}
 	s.responses.Fail(w, code, message)
+}
+
+func (s *Handler) answeredLargeFiles(w http.ResponseWriter, r *http.Request, message string, err error) bool {
+	var large *git.LargeFilesError
+	if !errors.As(err, &large) {
+		return false
+	}
+	s.gitCommandFailed(w, r, wire.ApiErrorCodeGitCheckoutFailed, message, err)
+	return true
 }
 
 // HandleGitBranches lists the repository's local branches for the Git tab picker.
