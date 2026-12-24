@@ -31,7 +31,8 @@ class HostRefusalError(DatabaseError):
 
 
 _device = "/.pw_workspace/query"
-_reserved = _re.compile(r"^[@$]db(?:_[0-9]+)?(?:$|[/\\])")
+# Assembly defines _namespace above from the host's own grammar.
+_reserved = _re.compile(rf"[@$](?:{_namespace})(?:\Z|[/\\])")
 
 
 def connect(database, *args, **kwargs):
@@ -40,7 +41,8 @@ def connect(database, *args, **kwargs):
     if name.startswith("file:"):
         from urllib.parse import unquote
         path = unquote(name[5:].split("?", 1)[0].split("#", 1)[0])
-        if path.lower().startswith("//localhost/"):
+        path = path.split("\0", 1)[0].replace("\\", "/")
+        if path.startswith("//localhost/"):
             path = path[len("//localhost"):]
         if _reserved.match(path.lstrip("/")):
             raise ProgrammingError("managed databases do not accept URIs")

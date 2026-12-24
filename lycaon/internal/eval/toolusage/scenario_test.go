@@ -64,7 +64,7 @@ func TestScenarioCompactsBetweenCompletedPrompts(t *testing.T) {
 			client := liveClient{base: server.URL, token: "fixture", http: server.Client()}
 			err := client.runScenario(t.Context(), "session", CorpusTask{Prompt: "observe", FollowUps: []CorpusFollowUp{
 				{Prompt: "remember", CompactBefore: true}, {Prompt: "continue"},
-			}}, time.Second)
+			}}, DefaultLiveTimeout)
 			want := []string{"observe", "compact"}
 			if outcome == "reduced" {
 				testutil.FailErr(t, "run scenario", err)

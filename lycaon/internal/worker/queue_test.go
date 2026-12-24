@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"sync"
 	"testing"
@@ -127,6 +128,7 @@ func TestDatabaseWorkerEligibility(t *testing.T) {
 		func(j *db.WorkerJobs) { j.ProjectID = "other" },
 		func(j *db.WorkerJobs) { j.ChildSessionID = db.NullString("other") },
 		func(j *db.WorkerJobs) { j.ParentSessionID = db.NullString("other") },
+		func(j *db.WorkerJobs) { j.LeaseExpiresAt = sql.NullString{} },
 		func(j *db.WorkerJobs) { j.LeaseExpiresAt = db.NullString("malformed") },
 		func(j *db.WorkerJobs) { j.LeaseExpiresAt = db.NullString(now.Format(time.RFC3339Nano)) },
 	} {

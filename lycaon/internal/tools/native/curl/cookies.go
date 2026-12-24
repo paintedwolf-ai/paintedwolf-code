@@ -171,12 +171,12 @@ func (j *cookieJar) netscape() []byte {
 func (inv *invocation) cookies() (*cookieJar, string, error) {
 	jar := newCookieJar()
 	var pairs []string
-	for _, value := range inv.opts.cookies {
-		if strings.Contains(value, "=") {
-			pairs = append(pairs, value)
+	for _, cookie := range inv.opts.cookies {
+		if cookie.file == nil {
+			pairs = append(pairs, cookie.text)
 			continue
 		}
-		text, err := inv.dests.ReadSource(inv.ctx, value)
+		text, err := inv.dests.ReadSource(inv.ctx, cookie.file.path())
 		if err != nil {
 			return nil, "", err
 		}

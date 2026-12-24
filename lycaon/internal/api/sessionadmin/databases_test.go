@@ -3,6 +3,7 @@ package sessionadmin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"log/slog"
@@ -80,7 +81,7 @@ func TestDatabaseReviewDisclosesOnlyTableEffects(t *testing.T) {
 	dir := workspace.NewDirectory(filepath.Join(t.TempDir(), "session"), nil)
 	defer dir.Close()
 	scope := workspace.Scope{Project: "project", Session: "chat", Actor: "owner"}
-	frame, err := dir.Capture(ctx, reviewRegistry{scope}, scope)
+	frame, err := dir.Capture(ctx, &reviewRegistry{scope: scope}, scope)
 	testutil.FailErr(t, "capture", err)
 	entry := frame.Entries()[0]
 	write := shell.Write{RootID: entry.Key, SQL: "UPDATE work SET x=:secret_binding WHERE value='secret_literal'", Digest: "opaque", Generation: 3, Objects: []string{"work"}, Parameters: map[string]any{":secret_binding": "secret_value"}, PriorRows: map[string]int64{"work": 6}, Effects: map[string]string{"work": "update (filtered)"}, Destructive: true}
@@ -109,8 +110,45 @@ func TestDatabaseReviewDisclosesOnlyTableEffects(t *testing.T) {
 	}
 }
 
-type reviewRegistry struct{ scope workspace.Scope }
+// An empty list says that nothing waits, so a failed read must not produce one.
+func TestDatabaseListReportsFailedRead(t *testing.T) {
+	ctx := t.Context()
+	dir := workspace.NewDirectory(filepath.Join(t.TempDir(), "session"), nil)
+	defer dir.Close()
+	registry := &reviewRegistry{scope: workspace.Scope{Project: "project", Session: "chat", Actor: "owner"}}
+	frame, err := dir.Capture(ctx, registry, registry.scope)
+	testutil.FailErr(t, "capture", err)
+	entry := frame.Entries()[0]
+	write := shell.Write{RootID: entry.Key, Digest: "opaque", Objects: []string{"work"}, Effects: map[string]string{"work": "delete (all)"}, Destructive: true}
+	if err := frame.WriteGate(entry, nil).Admit(ctx, write); err == nil {
+		t.Fatal("unreviewed change")
+	}
+	budget, err := databaseBudget()
+	testutil.FailErr(t, "budget", err)
+	registry.failure = errors.New("project store busy")
+	if rows, err := listDatabases(ctx, frame, budget); !errors.Is(err, registry.failure) || len(rows) != 0 {
+		t.Fatal("failed read listed as empty", rows, err)
+	}
+	registry.failure = nil
+	rows, err := listDatabases(ctx, frame, budget)
+	if err != nil || len(rows) != 1 || len(rows[0].Plans) != 1 {
+		t.Fatal("lost waiting approval", rows, err)
+	}
+	registry.hidden = true
+	if rows, err := listDatabases(ctx, frame, budget); err != nil || len(rows) != 0 {
+		t.Fatal("withdrawn database blocked the list", rows, err)
+	}
+}
 
-func (r reviewRegistry) WithInventory(_ context.Context, fn func(workspace.Inventory) error) error {
-	return fn(workspace.Inventory{Scope: r.scope, Roots: []workspace.Root{{ID: "one", Label: "Root", Visible: true, Authority: "scope"}}})
+type reviewRegistry struct {
+	scope   workspace.Scope
+	hidden  bool
+	failure error
+}
+
+func (r *reviewRegistry) WithInventory(_ context.Context, fn func(workspace.Inventory) error) error {
+	if r.failure != nil {
+		return r.failure
+	}
+	return fn(workspace.Inventory{Scope: r.scope, Roots: []workspace.Root{{ID: "one", Label: "Root", Visible: !r.hidden, Authority: "scope"}}})
 }

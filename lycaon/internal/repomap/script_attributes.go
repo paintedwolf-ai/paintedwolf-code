@@ -1,6 +1,12 @@
 package repomap
 
-import "strings"
+import (
+	"bytes"
+	"strings"
+)
+
+// HasEmbeddedSource reports whether an embedded region needs its own parse.
+func HasEmbeddedSource(src []byte) bool { return len(bytes.TrimSpace(src)) != 0 }
 
 // ScriptAttributes consumes complete CST attributes from a single script
 // start tag. A data attribute containing language-like text is not a selector.

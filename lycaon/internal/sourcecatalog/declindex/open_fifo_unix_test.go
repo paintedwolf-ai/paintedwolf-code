@@ -116,7 +116,7 @@ func TestRootFileOpenerFIFOReplacementBetweenLstatAndOpen(t *testing.T) {
 			if !recheckHookRan {
 				t.Fatal("expected beforeOpen hook to run between Lstat and Open in recheckFileBeforePublish")
 			}
-			if reason != "symlink_or_nonregular" || recErr == nil {
+			if reason != ReasonNotRegular || recErr == nil {
 				t.Fatalf("recheckFileBeforePublish after FIFO replacement = (%q, %v), want (symlink_or_nonregular, non-nil)", reason, recErr)
 			}
 			if tc.expectActive && recheckOpener.fallback.Load() {

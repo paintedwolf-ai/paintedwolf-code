@@ -56,7 +56,6 @@ func OpenSession(ctx context.Context, in Invocation, readOnly bool) (*Reader, er
 	if err != nil {
 		return nil, &diagnostic{err}
 	}
-	s.deadlineAfter = in.DeadlineAfter
 	if err = sqlconn.LimitRows(s.store.c, ReaderRowLimit); err != nil {
 		return nil, &diagnostic{errors.Join(err, s.close(ctx))}
 	}
@@ -166,7 +165,7 @@ func (p *Prepared) Execute(params Parameters) (*Cursor, error) {
 		start := len(s.result.Evidence)
 		err := s.askPlan(r.ctx, p.plan)
 		if err == nil {
-			err = sqlconn.MeterWithClock(r.ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(ctx context.Context) error {
+			err = sqlconn.Meter(r.ctx, s.store.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
 				return s.executePlan(ctx, p.plan)
 			})
 		}

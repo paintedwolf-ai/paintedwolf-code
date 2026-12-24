@@ -5,9 +5,7 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -18,16 +16,10 @@ import (
 // reports how often a person was asked and whether a statement's time was
 // running then.
 type approvalFixture struct {
-	metered  atomic.Int32
 	asked    int
 	inTime   bool
 	answer   error
 	readRuns int
-}
-
-func (f *approvalFixture) after(time.Duration) (<-chan time.Time, func()) {
-	f.metered.Add(1)
-	return nil, func() { f.metered.Add(-1) }
 }
 
 func (f *approvalFixture) invocation(asksOn string, args ...string) shell.Invocation {
@@ -41,9 +33,11 @@ func (f *approvalFixture) invocation(asksOn string, args ...string) shell.Invoca
 		r := &recordrelations.Reach{Kinds: recordrelations.AllKinds()}
 		if name == asksOn {
 			r.AskKinds = map[recordrelations.Kind]bool{recordrelations.ReviewKind: true}
-			r.AdmitAsk = func(context.Context, []recordrelations.Kind, []recordrelations.Name) error {
+			r.AdmitAsk = func(ctx context.Context, _ []recordrelations.Kind, _ []recordrelations.Name) error {
 				f.asked++
-				f.inTime = f.inTime || f.metered.Load() != 0
+				// Statement time is the only deadline these tests have.
+				_, timed := ctx.Deadline()
+				f.inTime = f.inTime || timed
 				return f.answer
 			}
 		}
@@ -56,8 +50,7 @@ func (f *approvalFixture) invocation(asksOn string, args ...string) shell.Invoca
 			"peer.db":    newRootLease("root-peer", staticSource{}, nil, reach("peer.db")),
 			"root.db":    newRootLease("root", staticSource{}, nil, reach("root.db")),
 		}},
-		Budget:        unlimitedBudget{},
-		DeadlineAfter: f.after,
+		Budget: unlimitedBudget{},
 	}
 }
 

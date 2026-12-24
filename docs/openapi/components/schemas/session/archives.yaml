@@ -1,6 +1,7 @@
 components:
   schemas:
     DatabaseArchiveRequest:
+      x-export-bounds: true
       type: object
       x-go-generate: true
       additionalProperties: false
@@ -13,7 +14,7 @@ components:
         operation_id: {type: string, format: uuid, x-go-name: OperationID}
         table: {type: string, maxLength: 256}
         digest: {type: string, maxLength: 64}
-        image: {type: string, description: Base64 of the approved SQLite file for import}
+        image: {type: string, maxLength: 11184812, description: Base64 of the approved SQLite file for import}
     DatabaseArchiveResult:
       type: object
       x-go-generate: true

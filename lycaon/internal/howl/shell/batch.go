@@ -16,7 +16,7 @@ type batch struct {
 	text                                   strings.Builder
 	quote                                  byte
 	lineComment, blockComment, hasSQL, bol bool
-	read, lexed                            int
+	read                                   int
 	onDot                                  func(line string) error
 	onStmt                                 func(text string, toks []string) error
 }
@@ -148,7 +148,6 @@ func (b *batch) run(ctx context.Context, s *session) error {
 }
 func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
 	text := b.text.String()
-	b.lexed += len(text)
 	toks, complete, err := sqlconn.Lex(s.store.c, text)
 	if err != nil {
 		return err

@@ -17,6 +17,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// promoteConflictMaxFileBytes bounds the text that a conflict compares and
+// shows. A larger file still lands.
 const promoteConflictMaxFileBytes = 2 << 20 // 2 MiB
 
 // PromoteConflict explains why a path needs coordinator reconcile.
@@ -29,7 +31,26 @@ type PromoteConflict struct {
 	Hunks         []api.WorkerMergeHunk
 	OverlapJobIDs []string `json:"overlap_job_ids,omitempty"`
 	Summary       []string `json:"summary,omitempty"`
+	// comparable means Primary and Branch are the content of files that were
+	// read, and Base is that of the file they started from, or there was none.
+	// Only such a conflict may be merged by itself: an empty string also stands
+	// for a deleted file, a link and a version that was too large or not readable.
+	comparable bool
+	// baseUnknown means Base is empty because no base is known.
+	baseUnknown bool
 }
+
+// baseDelta is what the worker changed since the base, or nothing when no base
+// is known: against an empty one the whole file would look added.
+func (c PromoteConflict) baseDelta() string {
+	if c.baseUnknown {
+		return ""
+	}
+	return BranchDelta(c.Base, c.Branch)
+}
+
+// promoteReasonUnreadable marks a path whose versions could not all be read.
+const promoteReasonUnreadable = "unreadable merge inputs"
 
 // PromoteMergeResult is a clean 3-way merge product for one path.
 type PromoteMergeResult struct {
@@ -42,6 +63,8 @@ type promotePrimarySnapshot struct {
 	content []byte
 	exists  bool
 	mode    os.FileMode
+	// unread means the file could not be read, so the other fields say nothing.
+	unread bool
 }
 
 // PromoteAssessment classifies every path as clean or conflicting.
@@ -190,9 +213,6 @@ func readPromoteFile(path string) ([]byte, error) {
 	if info.IsDir() {
 		return nil, os.ErrNotExist
 	}
-	if info.Size() > promoteConflictMaxFileBytes {
-		return nil, fs.ErrPermission
-	}
 	return os.ReadFile(path)
 }
 
@@ -226,13 +246,12 @@ func buildConflictDigest(conflicts []PromoteConflict) []api.WorkerPromoteConflic
 	for _, c := range conflicts {
 		tier := ClassifyConflictTier(c)
 		branchDelta := BranchDelta(c.Primary, c.Branch)
-		baseDelta := BranchDelta(c.Base, c.Branch)
 		out = append(out, tooloutput.BuildConflictDigestRow(
 			c.Path,
 			digestSummaryForConflict(c, tier),
 			c.Hunks,
 			shortenDeltaForInline(branchDelta),
-			shortenDeltaForInline(baseDelta),
+			shortenDeltaForInline(c.baseDelta()),
 			tier,
 		))
 	}

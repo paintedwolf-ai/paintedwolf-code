@@ -1,0 +1,98 @@
+diff --git a/cubecl-wgpu/src/runtime.rs b/cubecl-wgpu/src/runtime.rs
+index cf0858794c..e76ad595e0 100644
+--- a/cubecl-wgpu/src/runtime.rs
++++ b/cubecl-wgpu/src/runtime.rs
+@@ -223,20 +223,15 @@ fn backend_candidates(backend: WgpuBackend) -> alloc::vec::Vec<wgpu::Backend> {
+     }
+ }
+ 
+-/// The instance each backend's devices come up on, kept so a device going away never destroys
+-/// one. Locked whenever an instance is created or dropped: the Vulkan loader crashes when
+-/// instances come and go on several threads at once.
++/// The one instance of each backend, which lists its adapters and opens its devices. Made
++/// once and never dropped: to find a device, the Vulkan loader walks every instance of the
++/// process, including one that another thread is still creating or already destroying.
+ static INSTANCES: Mutex<Vec<(wgpu::Backend, wgpu::Instance)>> = Mutex::new(Vec::new());
+ 
+-/// The adapters `backend` has on this machine, asked through an instance limited to it.
++/// The adapters `backend` has on this machine.
+ #[cfg(not(target_family = "wasm"))]
+ fn probe(backend: wgpu::Backend) -> Vec<wgpu::AdapterInfo> {
+-    let _instances = INSTANCES.lock();
+-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+-        backends: backend.into(),
+-        ..wgpu::InstanceDescriptor::new_without_display_handle()
+-    });
+-    future::block_on(instance.enumerate_adapters(backend.into()))
++    future::block_on(backend_instance(backend).enumerate_adapters(backend.into()))
+         .iter()
+         .map(wgpu::Adapter::get_info)
+         .collect()
+@@ -862,22 +857,7 @@ async fn request_adapter(
+     device: &WgpuDevice,
+     backend: wgpu::Backend,
+ ) -> Result<(wgpu::Instance, wgpu::Adapter), WgpuInitError> {
+-    #[cfg(not(feature = "vulkan-validate"))]
+-    let instance_flags = {
+-        let debug = ServerLogger::default();
+-        // Debug/validation layers cost real per-dispatch CPU time, so only
+-        // source-level compilation logging (`full`) opts into them — `basic`
+-        // is passive name-only logging and must not change how kernels run.
+-        match (debug.profile_level(), debug.compilation_source_activated()) {
+-            (Some(ProfileLevel::Full), _) => InstanceFlags::advanced_debugging(),
+-            (_, true) => InstanceFlags::debugging(),
+-            (_, false) => InstanceFlags::default(),
+-        }
+-    };
+-    #[cfg(feature = "vulkan-validate")]
+-    let instance_flags = InstanceFlags::advanced_debugging();
+-    log::debug!("{instance_flags:?}");
+-    let instance = device_instance(backend, instance_flags);
++    let instance = backend_instance(backend);
+ 
+     let adapter = match device.kind {
+         #[cfg(not(target_family = "wasm"))]
+@@ -940,21 +920,40 @@ async fn request_adapter(
+     Ok((instance, adapter))
+ }
+ 
+-/// The instance devices on `backend` come up on, created with the first device's `flags`.
+-fn device_instance(backend: wgpu::Backend, flags: InstanceFlags) -> wgpu::Instance {
++/// The instance of `backend`, created on first use.
++fn backend_instance(backend: wgpu::Backend) -> wgpu::Instance {
+     let mut instances = INSTANCES.lock();
+     if let Some((_, instance)) = instances.iter().find(|(api, _)| *api == backend) {
+         return instance.clone();
+     }
+     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+         backends: backend.into(),
+-        flags,
++        flags: instance_flags(),
+         ..wgpu::InstanceDescriptor::new_without_display_handle()
+     });
+     instances.push((backend, instance.clone()));
+     instance
+ }
+ 
++fn instance_flags() -> InstanceFlags {
++    #[cfg(not(feature = "vulkan-validate"))]
++    let flags = {
++        let debug = ServerLogger::default();
++        // Debug/validation layers cost real per-dispatch CPU time, so only
++        // source-level compilation logging (`full`) opts into them — `basic`
++        // is passive name-only logging and must not change how kernels run.
++        match (debug.profile_level(), debug.compilation_source_activated()) {
++            (Some(ProfileLevel::Full), _) => InstanceFlags::advanced_debugging(),
++            (_, true) => InstanceFlags::debugging(),
++            (_, false) => InstanceFlags::default(),
++        }
++    };
++    #[cfg(feature = "vulkan-validate")]
++    let flags = InstanceFlags::advanced_debugging();
++    log::debug!("{flags:?}");
++    flags
++}
++
+ async fn request_adapter_with_preference(
+     instance: &wgpu::Instance,
+     power_preference: wgpu::PowerPreference,

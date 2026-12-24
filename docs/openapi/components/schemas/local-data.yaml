@@ -10,11 +10,15 @@ components:
       required:
         - id
         - present
+        - rebuildable
       properties:
         id:
           $ref: '#/components/schemas/LocalDataBucketId'
         present:
           type: boolean
+        rebuildable:
+          type: boolean
+          description: Whether the host makes this content again after it is cleared. Clearing any other group loses it.
         bytes:
           type: integer
           format: int64

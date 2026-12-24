@@ -73,7 +73,6 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 	}
 	s.opts = opts
 	s.bindings = map[string]any{}
-	s.deadlineAfter = in.DeadlineAfter
 	if len(opts.Statements) == 0 {
 		if in.Stdin != nil {
 			if s.records.HasAnyAsk() {
@@ -160,7 +159,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return err
 	}
 	start := len(s.result.Evidence)
-	err := sqlconn.MeterWithClock(ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(ctx context.Context) error {
+	err := sqlconn.Meter(ctx, s.store.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
 		d, err := s.classifyStatement(toks)
 		if err != nil {
 			return err
