@@ -5,6 +5,7 @@ import type {
   ApprovalRuleScope,
   DetectionPackRejectCode,
 } from "../../api/types.ts";
+import { APPROVAL_EFFECT } from "../../api/vocab.generated.ts";
 
 /** Per-action consequence copy lives in the registry. */
 
@@ -175,7 +176,7 @@ export const APPROVALS_SETTINGS_COPY = {
     "Read-only device and repository extension policies. Repository rules can add an ask or deny, but can never remove or replace a device rule.",
   managedRulesEmpty: "No extension policies apply here.",
   managedRuleEffect: (effect: ApprovalEffect, approvalsOff: boolean) => {
-    if (approvalsOff && effect === "ask") return "Ask (approvals are off)";
+    if (approvalsOff && effect === APPROVAL_EFFECT.ASK) return "Ask (approvals are off)";
     return Object.hasOwn(MANAGED_RULE_EFFECT, effect) ? MANAGED_RULE_EFFECT[effect] : "Unknown effect";
   },
   managedRuleScope: (scope: ApprovalRuleScope) =>

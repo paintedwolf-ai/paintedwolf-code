@@ -33,7 +33,7 @@ import { SettingsListPanel } from "../SettingsListPanel.tsx";
 import { SettingsListRow } from "../SettingsListRow.tsx";
 import { SettingsScopeLede } from "../SettingsScopeLede.tsx";
 import { overlayRel } from "../../../platform/files/overlay-dir.ts";
-import { HOST_RESOURCE_HOST_SUPPORT, HOST_RESOURCE_STATUS } from "../../../api/vocab.generated.ts";
+import { HOST_RESOURCE_ACCESS, HOST_RESOURCE_HOST_SUPPORT, HOST_RESOURCE_STATUS } from "../../../api/vocab.generated.ts";
 
 type Props = { client: LycaonClient; embedded?: boolean };
 
@@ -100,7 +100,7 @@ export function HostResourcesSettingsPanel(props: Props) {
     load: ({ client }) => client.getApprovalsSettings(),
   });
   const accessLabel = (access: HostResourceAccess) =>
-    access === "ask" && approvals.value()?.never_ask === true ? `${ACCESS_LABEL.ask} (approvals are off)` : ACCESS_LABEL[access];
+    access === HOST_RESOURCE_ACCESS.ASK && approvals.value()?.never_ask === true ? `${ACCESS_LABEL.ask} (approvals are off)` : ACCESS_LABEL[access];
   const [selectedId, setSelectedId] = createSignal<string>();
   const loading = query.loading;
   const [refreshing, setRefreshing] = createSignal(false);
