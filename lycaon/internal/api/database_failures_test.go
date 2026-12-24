@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -153,13 +152,14 @@ func ledgerTables(t *testing.T, e *workerHistoryTestEnv, visit func(*sql.DB, []s
 		defer func() { testutil.FailErr(t, "close ledger", ledger.Close()) }()
 		rows, err := ledger.QueryContext(t.Context(), "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
 		testutil.FailErr(t, "list ledger", err)
+		defer func() { _ = rows.Close() }()
 		var names []string
 		for rows.Next() {
 			var name string
 			testutil.FailErr(t, "scan", rows.Scan(&name))
 			names = append(names, name)
 		}
-		testutil.FailErr(t, "ledger rows", errors.Join(rows.Err(), rows.Close()))
+		testutil.FailErr(t, "ledger rows", rows.Err())
 		found++
 		visit(ledger, names)
 		return nil
