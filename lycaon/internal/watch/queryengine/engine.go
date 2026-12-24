@@ -231,7 +231,8 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 	}
 	auth, err := e.evaluator.Authorize(ctx, route, req)
 	if err != nil {
-		return PreviewResult{}, err
+		refusal, err := refusedEvaluation(err)
+		return PreviewResult{Refusal: refusal}, err
 	}
 	analysis, refusal := sqlshape.Analyze(req, e.catalog, auth)
 	if refusal != nil {
@@ -363,7 +364,8 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	req.Standing = in.Standing
 	auth, err := e.evaluator.Authorize(ctx, in.Route, req)
 	if err != nil {
-		return RegisterResult{}, nil, err
+		refusal, err := refusedEvaluation(err)
+		return RegisterResult{}, refusal, err
 	}
 	analysis, refusal := sqlshape.Analyze(req, e.catalog, auth)
 	if refusal != nil {
@@ -939,7 +941,7 @@ func (e *Engine) AuthorizeHandle(ctx context.Context, caller RouteContext, handl
 	}
 	if liveRoute.SessionID != caller.SessionID || liveRoute.OwnerID != caller.OwnerID ||
 		liveRoute.VisibilityFingerprint == "" || liveRoute.VisibilityFingerprint != caller.VisibilityFingerprint {
-		return nil, ErrAuthorityRevoked
+		return nil, fmt.Errorf("%w: the caller reads under another visibility", ErrAuthorityRevoked)
 	}
 
 	if _, err := e.readmit(ctx, liveRoute, req); err != nil {

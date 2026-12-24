@@ -34,22 +34,21 @@ var ErrVisibilityChanged = errors.New("waiting fires were captured under another
 // missing; persistable rows must never be retained unscreened.
 var ErrScreeningUnavailable = errors.New("secret screening authority unavailable")
 
-// readmit rechecks that route may still read what req reads. An outage says
-// neither yes nor no.
+// readmit rechecks that route may still read what req reads. Only an answer
+// revokes: a check that failed says neither yes nor no, and is an outage.
 func (e *Engine) readmit(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest) (*sqlshape.Analysis, error) {
 	if e.evaluator == nil || e.catalog == nil {
 		return nil, ErrAuthorityUnavailable
 	}
+	req.ReAdmission = true
 	auth, err := e.evaluator.Authorize(ctx, route, req)
 	switch {
-	case errors.Is(err, ErrAuthorityOutage):
+	case isAuthorityFailure(err):
 		return nil, err
 	case err != nil:
-		return nil, fmt.Errorf("%w: %w", ErrAuthorityRevoked, err)
+		return nil, fmt.Errorf("%w: %w", ErrAuthorityOutage, err)
 	case len(auth.Removed) > 0:
 		return nil, errRelationRemoved
-	case !auth.Compiled || len(auth.Withheld) > 0:
-		return nil, ErrAuthorityRevoked
 	}
 	analysis, refusal := sqlshape.Analyze(req, e.catalog, auth)
 	switch {
@@ -58,7 +57,7 @@ func (e *Engine) readmit(ctx context.Context, route RouteContext, req sqlshape.A
 	case refusal.Reason == sqlshape.RefusalRelationRemoved:
 		return nil, errRelationRemoved
 	default:
-		return nil, ErrAuthorityRevoked
+		return nil, fmt.Errorf("%w: %w", ErrAuthorityRevoked, refusal)
 	}
 }
 

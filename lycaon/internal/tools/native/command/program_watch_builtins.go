@@ -176,15 +176,25 @@ func (p *EngineWatchPort) WaitHandle(ctx context.Context, handle string, execWai
 		if err != nil {
 			return WatchWaitResult{}, false, err
 		}
-		_, err = p.Engine.AuthorizeHandle(ctx, route, handle)
-		if errors.Is(err, queryengine.ErrAuthorityOutage) {
-			return WatchWaitResult{}, false, err
-		}
-		if err != nil {
-			return WatchWaitResult{}, false, waitHandleRejection(handle, "subscription handle not found or not authorized")
+		if _, err = p.Engine.AuthorizeHandle(ctx, route, handle); err != nil {
+			return WatchWaitResult{}, false, waitHandleFailure(ctx, handle, err)
 		}
 		return p.reserve(ctx, handle)
 	}, execWait, capDuration, "wait "+handle)
+}
+
+// waitHandleFailure refuses a handle that names none of the session's
+// subscriptions, or one whose query it may no longer read. Any other failure
+// says nothing about the handle.
+func waitHandleFailure(ctx context.Context, handle string, err error) error {
+	switch {
+	case errors.Is(err, queryengine.ErrAuthorityUnavailable):
+		return waitHandleRejection(handle, "no subscription of this session has this handle")
+	case errors.Is(err, queryengine.ErrAuthorityRevoked):
+		slog.WarnContext(ctx, "watch query is no longer readable", "handle", handle, "error", err)
+		return waitHandleRejection(handle, "this session may no longer read what the subscription watches")
+	}
+	return err
 }
 
 func waitHandleRejection(handle, reason string) error {
@@ -203,7 +213,7 @@ func (p *EngineWatchPort) reserve(ctx context.Context, handle string) (WatchWait
 	fire, ok, err := p.Arbiter.Reserve(ctx, handle, route)
 	if errors.Is(err, queryengine.ErrVisibilityChanged) {
 		if err := p.Engine.ReconsiderFires(ctx, route, handle); err != nil {
-			return WatchWaitResult{}, false, err
+			return WatchWaitResult{}, false, waitHandleFailure(ctx, handle, err)
 		}
 		fire, ok, err = p.Arbiter.Reserve(ctx, handle, route)
 		if errors.Is(err, queryengine.ErrVisibilityChanged) {
@@ -211,11 +221,11 @@ func (p *EngineWatchPort) reserve(ctx context.Context, handle string) (WatchWait
 			return WatchWaitResult{}, false, nil
 		}
 	}
-	if errors.Is(err, queryengine.ErrAuthorityUnavailable) {
-		return WatchWaitResult{}, false, waitHandleRejection(handle, "subscription authority changed")
+	if err != nil {
+		return WatchWaitResult{}, false, waitHandleFailure(ctx, handle, err)
 	}
-	if err != nil || !ok {
-		return WatchWaitResult{}, false, err
+	if !ok {
+		return WatchWaitResult{}, false, nil
 	}
 	output, err := formatEnvelopeOutput(fire.Envelope)
 	if err != nil {

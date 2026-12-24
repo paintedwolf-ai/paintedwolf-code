@@ -240,28 +240,9 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	e.mu.Unlock()
 
 	if isVisAdvance || isCatAdvance {
-		readmitReq := cand.Request
-		readmitReq.ReAdmission = true
-		auth, err := e.evaluator.Authorize(ctx, cand.Route, readmitReq)
-		if isAuthorityFailure(err) {
-			committed = e.handleAuthorityFailure(ctx, sub, err)
-			return
-		}
+		analysis, err := e.readmit(ctx, cand.Route, cand.Request)
 		if err != nil {
-			if e.handleSQLError(ctx, sub) {
-				committed = true
-			}
-			return
-		}
-		analysis, refusal := sqlshape.Analyze(readmitReq, e.catalog, auth)
-		if refusal != nil {
-			term := TerminalAuthorityLost
-			if refusal.Reason == sqlshape.RefusalRelationRemoved {
-				term = TerminalRelationRemoved
-			}
-			if e.terminateWithNotice(ctx, sub, term) {
-				committed = true
-			}
+			committed = e.handleAuthorityFailure(ctx, sub, err)
 			return
 		}
 		cand.Analysis = analysis

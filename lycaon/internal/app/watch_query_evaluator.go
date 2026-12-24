@@ -96,7 +96,7 @@ func (e *appWatchQueryEvaluator) Authorize(ctx context.Context, route queryengin
 		}
 	}
 	err = watchReadError(ctx, err)
-	if evalErr := (*queryengine.EvalError)(nil); errors.As(err, &evalErr) {
+	if evalErr := (*queryengine.EvalError)(nil); errors.As(err, &evalErr) && evalErr.Code == queryengine.EvalErrSQLError {
 		return sqlshape.AuthorizerFacts{CompileError: evalErr.Message}, nil
 	}
 	return sqlshape.AuthorizerFacts{}, err

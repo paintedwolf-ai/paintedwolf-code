@@ -226,6 +226,9 @@ func (r *Refusal) Error() string {
 	if r.Relation != "" {
 		return fmt.Sprintf("query cannot be watched (%s: %s)", r.Reason, r.Relation)
 	}
+	if r.SQLError != "" {
+		return fmt.Sprintf("query cannot be watched (%s: %s)", r.Reason, r.SQLError)
+	}
 	return fmt.Sprintf("query cannot be watched (%s)", r.Reason)
 }
 

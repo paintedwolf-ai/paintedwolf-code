@@ -10,24 +10,41 @@ import (
 	"github.com/lycaon/lycaon/internal/sqlshape"
 )
 
-// failingBasis fails basis validation while err returns one.
-type failingBasis struct {
+// failingSource fails the calls of one place while err returns an error.
+type failingSource struct {
 	*mockEvaluator
-	err func() error
+	err func(place string) error
 }
 
-func (f *failingBasis) ValidateBasis(ctx context.Context, route RouteContext, snap EvalSnapshot) (bool, error) {
-	if err := f.err(); err != nil {
+func (f *failingSource) Authorize(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
+	if err := f.err("readmit"); err != nil {
+		return sqlshape.AuthorizerFacts{}, err
+	}
+	return f.mockEvaluator.Authorize(ctx, route, req)
+}
+
+func (f *failingSource) ValidateBasis(ctx context.Context, route RouteContext, snap EvalSnapshot) (bool, error) {
+	if err := f.err("validate"); err != nil {
 		return false, err
 	}
 	return f.mockEvaluator.ValidateBasis(ctx, route, snap)
 }
 
-// An unreachable source never ends a watch, however long it lasts. Lost
-// authority ends it at once.
+// A source that cannot be asked never ends a watch, however long it lasts. Lost
+// authority ends it at once. Whether a stored query may still be read has no
+// other failure than these two, so any other error there is an outage.
 func TestAuthorityOutageKeepsAWatchAndRevocationEndsIt(t *testing.T) {
-	for _, place := range []string{"evaluate", "validate"} {
-		t.Run(place, func(t *testing.T) {
+	outage := fmt.Errorf("%w: store busy", ErrAuthorityOutage)
+	for _, tc := range []struct {
+		place  string
+		outage error
+	}{
+		{"evaluate", outage}, {"validate", outage}, {"readmit", outage},
+		{"readmit", &EvalError{Code: EvalErrBudget, Limit: "memory"}},
+		{"readmit", context.DeadlineExceeded},
+	} {
+		place := tc.place
+		t.Run(fmt.Sprintf("%s/%v", place, tc.outage), func(t *testing.T) {
 			var failure error
 			revision := int64(1)
 			clk := &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
@@ -52,7 +69,7 @@ func TestAuthorityOutageKeepsAWatchAndRevocationEndsIt(t *testing.T) {
 			var deliveries []DeliveryEnvelope
 			eng := NewEngine(Config{
 				Clock: clk, Catalog: baseCatalog(), KeyProvider: staticKeyProvider{key: []byte("k")},
-				Evaluator:  &failingBasis{mockEvaluator: mock, err: func() error { return map[bool]error{true: failure}[place == "validate"] }},
+				Evaluator:  &failingSource{mockEvaluator: mock, err: func(at string) error { return map[bool]error{true: failure}[place == at] }},
 				OnDelivery: func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
 			})
 			_, refusal, err := eng.Register(t.Context(), RegisterInput{
@@ -65,13 +82,15 @@ func TestAuthorityOutageKeepsAWatchAndRevocationEndsIt(t *testing.T) {
 			}
 			advance := func(steps int) {
 				revision++
+				// A new catalog has the stored query admitted again.
+				eng.SignalAdvance(AdvanceEvent{Kind: AdvanceCatalog, CatalogVersion: revision})
 				eng.SignalHostAdvance(db.WakeWorkRow{Store: "main", Table: "scan_findings", Revision: revision})
 				for range steps {
 					clk.Advance(retryDelays[len(retryDelays)-1])
 					eng.StepScheduler(t.Context())
 				}
 			}
-			failure = fmt.Errorf("%w: store busy", ErrAuthorityOutage)
+			failure = tc.outage
 			advance(200)
 			if sub, _ := eng.Subscription("w"); sub.State == StateTerminal {
 				t.Fatalf("outage ended the watch: %s", sub.Terminal)
