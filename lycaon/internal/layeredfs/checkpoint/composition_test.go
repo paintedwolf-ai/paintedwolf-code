@@ -77,14 +77,14 @@ func compareWithPromotion(t *testing.T, store *Store, project string, order []co
 		return pr
 	}
 	before := composedSnapshot(t, project)
-	composition := promoter(project).Compose(CompositionLimits{Files: 1000, Bytes: 1 << 20})
+	composition := NewComposition(map[string]string{"primary": project}, CompositionLimits{Files: 1000, Bytes: 1 << 20})
 	promotion := promoter(landed)
 	for _, result := range order {
 		want, wantErr := promotion.Preview(t.Context(), PreviewRequest{CheckpointID: result.manifest.CheckpointID})
 		if wantErr == nil && len(want.Conflicts) == 0 {
 			wantErr = applyComposedResult(t, promotion, want)
 		}
-		got, gotErr := composition.Add(result.manifest)
+		got, gotErr := composition.Add(result.manifest, store)
 		if (wantErr == nil) != (gotErr == nil) {
 			t.Fatalf("%s: at %s the promotion ended with %v and the composition with %v", name, result.name, wantErr, gotErr)
 		}
@@ -142,7 +142,7 @@ func TestAPreviewOfSomePathsAgreesWithTheWhole(t *testing.T) {
 			whole, err := promoter.PreviewManifest(result.manifest, nil)
 			testutil.FailErr(t, "preview "+result.name, err)
 			for _, entry := range result.manifest.Entries {
-				some, err := promoter.PreviewPaths(result.manifest, func(path layeredfs.QualifiedPath) bool { return path == entry.Path })
+				some, err := promoter.PreviewManifest(result.manifest.Keeping(func(path layeredfs.QualifiedPath) bool { return path == entry.Path }), nil)
 				testutil.FailErr(t, "preview a path of "+result.name, err)
 				if want, got := composedOutcome(whole, entry.Path), composedOutcome(some, entry.Path); got != want {
 					t.Errorf("%s after %s: %s alone gives %s, with the rest %s", result.name, landed.name, entry.Path.Rel, got, want)
@@ -184,14 +184,13 @@ func TestCompositionOverItsLimitSaysHowLargeItWouldBe(t *testing.T) {
 		for _, entry := range result.manifest.Entries {
 			bytes += entry.Final.Size
 		}
-		promoter, err := NewPromoter(PromoterConfig{Store: store, TargetRoots: map[string]string{"primary": origin}, PrimaryRoot: "primary"})
-		testutil.FailErr(t, "promoter", err)
-		_, err = promoter.Compose(CompositionLimits{Files: files - 1, Bytes: bytes}).Add(result.manifest)
+		roots := map[string]string{"primary": origin}
+		_, err = NewComposition(roots, CompositionLimits{Files: files - 1, Bytes: bytes}).Add(result.manifest, store)
 		var tooLarge *CompositionTooLargeError
 		if !errors.As(err, &tooLarge) || tooLarge.Files != files {
 			t.Errorf("%s with room for one file less: %v, want its %d files", result.name, err, files)
 		}
-		if _, err = promoter.Compose(CompositionLimits{Files: files, Bytes: bytes}).Add(result.manifest); err != nil {
+		if _, err = NewComposition(roots, CompositionLimits{Files: files, Bytes: bytes}).Add(result.manifest, store); err != nil {
 			t.Errorf("%s within the limit: %v", result.name, err)
 		}
 	}

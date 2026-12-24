@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -46,14 +45,22 @@ type plannedTree struct {
 	nodes    map[string]*plannedNode
 	children map[string]map[string]struct{}
 	observed map[string]TargetObservation
+	kinds    map[string]placeKind
+}
+
+// placeKind is what the roots hold at a place, and where a symlink leads.
+type placeKind struct {
+	kind layeredfs.EntryKind
+	link string
 }
 
 // plannedNode is what a planned change leaves at one place. An absent node is a removal.
 type plannedNode struct {
 	path  layeredfs.QualifiedPath
 	state TargetObservation
-	// body holds merged content. Other content is read from the store by its digest.
+	// body holds merged content. A result's own content is read through from.
 	body   []byte
+	from   Contents
 	xattrs map[string][]byte
 	// emptied means nothing the roots hold below this directory shows through it.
 	emptied bool
@@ -63,7 +70,18 @@ func newPlannedTree(disk *promotionTargets) *plannedTree {
 	return &plannedTree{
 		disk: disk, places: map[string]string{}, foldings: map[string]layeredfs.NameFolding{},
 		nodes: map[string]*plannedNode{}, children: map[string]map[string]struct{}{}, observed: map[string]TargetObservation{},
+		kinds: map[string]placeKind{},
 	}
+}
+
+func (t *plannedTree) fork() *plannedTree {
+	fork := *t
+	fork.nodes = maps.Clone(t.nodes)
+	fork.children = make(map[string]map[string]struct{}, len(t.children))
+	for parent, children := range t.children {
+		fork.children[parent] = maps.Clone(children)
+	}
+	return &fork
 }
 
 // key names a place whichever root reaches it and however its name is spelled.
@@ -117,24 +135,39 @@ func (t *plannedTree) stat(path layeredfs.QualifiedPath) (layeredfs.EntryKind, s
 	if hidden {
 		return layeredfs.EntryAbsent, "", nil
 	}
-	root, err := t.disk.openTargetRoot(path.RootID)
+	key, err := t.key(path)
 	if err != nil {
 		return "", "", err
+	}
+	place, known := t.kinds[key]
+	if !known {
+		if place, err = t.disk.placeKind(path); err != nil {
+			return "", "", err
+		}
+		t.kinds[key] = place
+	}
+	return place.kind, place.link, nil
+}
+
+func (tree *promotionTargets) placeKind(path layeredfs.QualifiedPath) (placeKind, error) {
+	root, err := tree.openTargetRoot(path.RootID)
+	if err != nil {
+		return placeKind{}, err
 	}
 	defer func() { _ = root.Close() }()
 	info, err := root.Lstat(path.Rel)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
-		return layeredfs.EntryAbsent, "", nil
+		return placeKind{kind: layeredfs.EntryAbsent}, nil
 	case err != nil:
-		return "", "", err
+		return placeKind{}, err
 	case info.Mode()&fs.ModeSymlink != 0:
 		link, err := root.Readlink(path.Rel)
-		return layeredfs.EntrySymlink, link, err
+		return placeKind{layeredfs.EntrySymlink, link}, err
 	case info.IsDir():
-		return layeredfs.EntryDirectory, "", nil
+		return placeKind{kind: layeredfs.EntryDirectory}, nil
 	default:
-		return layeredfs.EntryRegular, "", nil
+		return placeKind{kind: layeredfs.EntryRegular}, nil
 	}
 }
 
@@ -313,10 +346,10 @@ func (t *plannedTree) readObservedTarget(observed TargetObservation) ([]byte, er
 }
 
 func (t *plannedTree) content(node *plannedNode) ([]byte, error) {
-	if node.body != nil {
-		return node.body, nil
+	if node.from != nil {
+		return node.from.ReadBlob(node.state.SHA256)
 	}
-	return t.disk.store.ReadBlob(node.state.SHA256)
+	return node.body, nil
 }
 
 func (t *plannedTree) childNames(path layeredfs.QualifiedPath) ([]string, error) {
@@ -360,7 +393,8 @@ func (t *plannedTree) entries(at layeredfs.QualifiedPath) (map[string]fs.FileMod
 }
 
 // apply plans one change with the effect that writing it to the roots would have.
-func (t *plannedTree) apply(change PlannedChange) error {
+// The content of a file is read through from later, or kept when from is nil.
+func (t *plannedTree) apply(change PlannedChange, from Contents) error {
 	if change.Action == ActionNoop {
 		return nil
 	}
@@ -395,8 +429,12 @@ func (t *plannedTree) apply(change PlannedChange) error {
 		node.state = TargetObservation{Kind: layeredfs.EntryDirectory, Mode: fs.ModeDir | pickMode(change.Mode, 0o755).Perm()}
 		node.emptied = true
 	case ActionWriteRegular, ActionReplaceDirWithRegular:
-		if node.state, node.body, err = t.regular(change); err != nil {
-			return err
+		node.state = TargetObservation{
+			Kind: layeredfs.EntryRegular, Mode: pickMode(change.Mode, 0o644).Perm(),
+			SHA256: change.MergedSHA256, Size: int64(len(change.MergedBytes)),
+		}
+		if node.from = from; from == nil {
+			node.body = change.MergedBytes
 		}
 	case ActionSymlink:
 		node.state = TargetObservation{Kind: layeredfs.EntrySymlink, Mode: fs.ModeSymlink | 0o777, LinkTarget: change.LinkTarget}
@@ -405,7 +443,7 @@ func (t *plannedTree) apply(change PlannedChange) error {
 		if err != nil {
 			return err
 		}
-		node.state, node.body, node.xattrs = source.state, source.body, source.xattrs
+		node.state, node.body, node.from, node.xattrs = source.state, source.body, source.from, source.xattrs
 	default:
 		return fmt.Errorf("checkpoint: unsupported action %q", change.Action)
 	}
@@ -413,22 +451,6 @@ func (t *plannedTree) apply(change PlannedChange) error {
 		return err
 	}
 	return t.put(at, node)
-}
-
-// regular is the file a change writes. A change without content names content the store holds.
-func (t *plannedTree) regular(change PlannedChange) (TargetObservation, []byte, error) {
-	state := TargetObservation{
-		Kind: layeredfs.EntryRegular, Mode: pickMode(change.Mode, 0o644).Perm(),
-		SHA256: change.MergedSHA256, Size: int64(len(change.MergedBytes)),
-	}
-	if change.MergedBytes == nil {
-		info, err := os.Stat(t.disk.store.BlobPath(change.MergedSHA256))
-		if err != nil {
-			return state, nil, err
-		}
-		state.Size = info.Size()
-	}
-	return state, change.MergedBytes, nil
 }
 
 func (t *plannedTree) linkSource(change PlannedChange) (*plannedNode, error) {

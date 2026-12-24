@@ -145,8 +145,13 @@ func (a landingAdvice) wrong(order PromotePathOrder) string {
 			}
 		}
 	case api.WorkerPromoteOrderSequential:
-		if len(order.PromoteAfter)+len(order.BlockedBy) > 0 || order.PromoteOrderNote == "" {
-			return "an order that is not known must say so and name no result"
+		if len(order.PromoteAfter) > 0 || order.PromoteOrderNote == "" {
+			return "an order that is not known must say so and put no result first"
+		}
+		for _, id := range order.BlockedBy {
+			if on, ok := a.inTurn(a.names[id]); !ok || !a.clean || a.result(on) {
+				return "it does not go from clean to conflict after " + id
+			}
 		}
 		on := a.held
 		for _, rival := range a.rivals {

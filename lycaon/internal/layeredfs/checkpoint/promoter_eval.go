@@ -40,7 +40,7 @@ func (pr *Promoter) evaluateAmbiguousCandidates(
 ) (*PromotionConflict, error) {
 	var worker, target FileVersion
 	if !entry.Deleted && entry.Kind == layeredfs.EntryRegular && entry.Final.SHA256 != "" {
-		b, err := pr.cfg.Store.ReadBlob(entry.Final.SHA256)
+		b, err := pr.contents.ReadBlob(entry.Final.SHA256)
 		if err != nil {
 			return nil, err
 		}
@@ -56,7 +56,7 @@ func (pr *Promoter) evaluateAmbiguousCandidates(
 	var outputs [][]byte
 	for _, cand := range entry.CandidateBases {
 		if cand.Kind == layeredfs.EntryRegular && cand.SHA256 != "" {
-			baseBytes, err := pr.cfg.Store.ReadBlob(cand.SHA256)
+			baseBytes, err := pr.contents.ReadBlob(cand.SHA256)
 			if err != nil {
 				continue
 			}
@@ -105,7 +105,7 @@ func (pr *Promoter) evaluateDirReplacement(
 			DirectoryReplaced: true,
 		}, nil, false, nil
 	}
-	workerBytes, err := pr.cfg.Store.ReadBlob(entry.Final.SHA256)
+	workerBytes, err := pr.contents.ReadBlob(entry.Final.SHA256)
 	if err != nil {
 		return PlannedChange{}, nil, false, err
 	}
@@ -169,7 +169,7 @@ func (pr *Promoter) evaluateRegular(
 	cur TargetObservation,
 	groupPrimary map[string]layeredfs.QualifiedPath,
 ) (PlannedChange, *PromotionConflict, bool, error) {
-	workerBytes, err := pr.cfg.Store.ReadBlob(entry.Final.SHA256)
+	workerBytes, err := pr.contents.ReadBlob(entry.Final.SHA256)
 	if err != nil {
 		return PlannedChange{}, nil, false, err
 	}
@@ -258,7 +258,7 @@ func (pr *Promoter) regularBase(entry ManifestEntry, cur TargetObservation) (Fil
 	if entry.Base.Kind != layeredfs.EntryRegular || entry.Base.SHA256 == "" {
 		return FileVersion{}, newConflict(entry, cur, ConflictMissingExactBase, "missing exact regular base")
 	}
-	body, err := pr.cfg.Store.ReadBlob(entry.Base.SHA256)
+	body, err := pr.contents.ReadBlob(entry.Base.SHA256)
 	if err != nil {
 		return FileVersion{}, newConflict(entry, cur, ConflictInvalidBaseDigest, err.Error())
 	}

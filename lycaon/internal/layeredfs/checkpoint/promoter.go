@@ -92,12 +92,19 @@ type PromoterConfig struct {
 	RetainedGitObjects []string
 }
 
+// Contents reads content by its digest.
+type Contents interface {
+	ReadBlob(sha256 string) ([]byte, error)
+}
+
 // Promoter executes exact-base three-way preview and transactional promotion.
 type Promoter struct {
 	cfg     PromoterConfig
 	seq     atomic.Uint64
 	applyMu sync.Mutex
 	targets *promotionTargets
+	// contents is where previews read what a manifest's entries hold.
+	contents Contents
 	// view is what previews read: the targets, or the targets with planned changes over them.
 	view targetView
 }
@@ -112,7 +119,7 @@ func NewPromoter(cfg PromoterConfig) (*Promoter, error) {
 	}
 	cfg.TargetRoots = maps.Clone(cfg.TargetRoots)
 	targets := &promotionTargets{store: cfg.Store, roots: cfg.TargetRoots, ops: &SourceOps{}}
-	return &Promoter{cfg: cfg, targets: targets, view: targets}, nil
+	return &Promoter{cfg: cfg, targets: targets, contents: cfg.Store, view: targets}, nil
 }
 
 // Preview computes a deterministic three-way promotion preview solely from the immutable checkpoint.
@@ -127,9 +134,9 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 	return pr.PreviewManifest(m, req.Resolutions)
 }
 
-// PreviewPaths is Preview for the kept paths alone. Each of them ends as it does
-// in a preview of the whole checkpoint.
-func (pr *Promoter) PreviewPaths(m Manifest, keep func(layeredfs.QualifiedPath) bool) (*PromotionPreview, error) {
+// Keeping is the manifest with the kept paths alone. Previewed, each of them ends
+// as it does with the whole manifest.
+func (m Manifest) Keeping(keep func(layeredfs.QualifiedPath) bool) Manifest {
 	links := map[string]bool{}
 	removed := map[layeredfs.QualifiedPath]bool{}
 	for _, entry := range m.Entries {
@@ -156,7 +163,7 @@ func (pr *Promoter) PreviewPaths(m Manifest, keep func(layeredfs.QualifiedPath) 
 			some.Entries = append(some.Entries, entry)
 		}
 	}
-	return pr.PreviewManifest(some, nil)
+	return some
 }
 
 // PreviewManifest is Preview for a manifest that the store does not hold.

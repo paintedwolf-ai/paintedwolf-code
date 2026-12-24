@@ -32,7 +32,7 @@ func (e *TooManyFilesError) Error() string {
 // waits for no landing and rebuilds no branch.
 func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.JudgeResult {
 	open := awaitingPromotion(of.Tasks, of.Shelved)
-	chat := ChatResults{SessionID: of.SessionID, Lineage: of.Lineage, open: &openResults{judging: true, read: true, tasks: open}}
+	chat := ChatResults{SessionID: of.SessionID, Lineage: of.Lineage, open: &openResults{judging: true, read: true, tasks: open, sharedOnly: of.Files == promotionstate.SharedFiles}}
 	return func(ctx context.Context, task *api.WorkerTask) (overlayplan.Judgement, error) {
 		ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 		work, done, err := s.openWork(ctx, chat, task, func(files []string) ([]string, error) {
@@ -42,8 +42,9 @@ func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.Judge
 			if of.Files != promotionstate.SharedFiles {
 				return files, nil
 			}
+			kin := chat.kin(ctx, task.ID)
 			return slices.DeleteFunc(slices.Clone(files), func(file string) bool {
-				return len(chat.apart(ctx, task.ID, s.overlapJobsForPath(ctx, chat, file, task.ID))) == 0
+				return !slices.ContainsFunc(s.overlapJobsForPath(ctx, chat, file, task.ID), func(id string) bool { return !slices.Contains(kin, id) })
 			}), nil
 		})
 		if err != nil {
@@ -65,7 +66,7 @@ func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.Judge
 			CleanPaths: merge.assessment.CleanPaths, ConflictPaths: conflictPaths(merge.assessment), Needs: merge.needs,
 			Order: cmp.Or(order.Kind, api.WorkerPromoteOrderIndependent), After: order.After, Before: order.Before,
 		}
-		if merge.needs == overlayplan.NeedsResolution && order.Kind == api.WorkerPromoteOrderCleanAfter {
+		if merge.needs == overlayplan.NeedsResolution && len(order.After) > 0 {
 			out.Needs = overlayplan.NeedsOthersFirst
 		}
 		return out, nil
@@ -87,7 +88,7 @@ func (s *MergeService) Allowed(ctx context.Context, sessionID, rootDir, relPath 
 	if err != nil {
 		return false, err
 	}
-	chat.open = &openResults{judging: true, read: true, tasks: tasks}
+	chat.open = &openResults{judging: true, read: true, tasks: tasks, withoutOrder: true}
 	var unread error
 	for _, task := range tasks {
 		file, ok := projectFile(s.taskRootRefs(ctx, &task), &task, rootDir, relPath)
@@ -185,8 +186,13 @@ type openResults struct {
 	read    bool
 	tasks   []api.WorkerTask
 	files   map[string][]string
-	// stored holds the results read from their checkpoints.
-	stored map[string]resultFiles
+	// stacked holds the changes of results over those they build on.
+	stacked  map[string]checkpoint.Manifest
+	landings *landings
+	// sharedOnly leaves out the files that only one result changes.
+	sharedOnly bool
+	// withoutOrder is for an answer that needs no order between the results.
+	withoutOrder bool
 }
 
 // openedCheckpoint is the checkpoint a job's result is stored in, if it is.

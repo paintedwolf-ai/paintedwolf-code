@@ -101,7 +101,6 @@ func (s *MergeService) resolveComposedResult(ctx context.Context, chat ChatResul
 	if err != nil {
 		return composedPromoteResult{}, err
 	}
-	manifest, promoter := result.manifest, result.promoter
 	if !result.stored {
 		paths, pErr := session.InspectOverlayChanges(ctx, task, roots, checkpointID)
 		if pErr != nil {
@@ -109,28 +108,16 @@ func (s *MergeService) resolveComposedResult(ctx context.Context, chat ChatResul
 		}
 		return composedPromoteResult{hasCheckpoint: false, paths: paths}, nil
 	}
-	effective := manifest
-	var carried []string
-	if len(manifest.ParentCheckpoints) > 0 {
-		plan, pErr := s.stackedPromotionPlan(ctx, chat, task, roots, manifest, promoter)
-		if pErr != nil {
-			return composedPromoteResult{}, pErr
-		}
-		effective = plan.EffectiveManifest
-		line, lErr := chat.Of(task.ID)
-		if lErr != nil {
-			return composedPromoteResult{}, lErr
-		}
-		for _, r := range line.Unlanded {
-			carried = append(carried, r.JobID)
-		}
+	changes, err := s.storedChanges(ctx, chat, task, result)
+	if err != nil {
+		return composedPromoteResult{}, err
 	}
 	return composedPromoteResult{
 		hasCheckpoint: true,
-		manifest:      effective,
-		carried:       carried,
-		paths:         session.CheckpointManifestChangedPaths(effective, roots),
-		entries:       session.CheckpointManifestChangedEntries(effective, roots),
+		manifest:      changes.manifest,
+		carried:       changes.carried,
+		paths:         session.CheckpointManifestChangedPaths(changes.manifest, roots),
+		entries:       session.CheckpointManifestChangedEntries(changes.manifest, roots),
 	}, nil
 }
 

@@ -264,11 +264,15 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, chat ChatResul
 		wanted[filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))] = struct{}{}
 	}
 	var cpPreview *checkpoint.PromotionPreview
-	if chat.open != nil && chat.open.judging && len(manifest.ParentCheckpoints) == 0 {
-		cpPreview, err = promoter.PreviewPaths(manifest, func(path layeredfs.QualifiedPath) bool {
+	if chat.open != nil && chat.open.judging {
+		var changes resultChanges
+		if changes, err = svc.storedChanges(ctx, chat, task, result); err != nil {
+			return PromoteAssessment{}, true, err
+		}
+		cpPreview, err = promoter.PreviewManifest(changes.manifest.Keeping(func(path layeredfs.QualifiedPath) bool {
 			_, match := wanted[session.QualifyCheckpointPath(path, roots)]
 			return match
-		})
+		}), nil)
 	} else {
 		cpPreview, err = taskCheckpointPreview(ctx, svc, chat, task, roots, manifest, promoter)
 	}
