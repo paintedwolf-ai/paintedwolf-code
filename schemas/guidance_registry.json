@@ -429,7 +429,7 @@
     "COMMAND_DATABASE_LIMITED_FILES": {
       "category": "informational",
       "emit": "guard:command_database_limited_files",
-      "summary": "sqlite3 statements left {{ paintedwolf.database_limited_files }} files out at the resource limit."
+      "summary": "Files that sqlite3 left out at the resource limit: {{ paintedwolf.database_limited_files }}."
     },
     "COMMAND_DATABASE_STATE_UNVERIFIED": {
       "category": "recoverable",

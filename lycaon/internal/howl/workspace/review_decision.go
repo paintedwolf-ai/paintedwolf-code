@@ -90,9 +90,9 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 	}
 	defer r.f.area.directory.deciding.Delete(id)
 	defer r.Close()
-	item, err := r.get(ctx, id)
-	if err != nil || item.Digest != digest {
-		return Review{}, ErrUnavailable
+	item, err := r.stored(ctx, id, digest)
+	if err != nil {
+		return Review{}, err
 	}
 	if !apply {
 		if item.State == "canceled" {
@@ -115,7 +115,10 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 		return Review{}, ErrStale
 	}
 	fresh, err := r.proposal(ctx, item.Intent)
-	if err != nil || fresh.Digest != digest || fresh.State != "ready" {
+	if err != nil {
+		return Review{}, err
+	}
+	if fresh.Digest != digest || fresh.State != "ready" {
 		item.State, item.Reason = "failed", "source_changed"
 		return item, errors.Join(ErrStale, r.save(ctx, item, "ready"))
 	}
@@ -153,12 +156,18 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 // Inspect requires both the stored immutable digest and a newly derived,
 // matching resolution. It produces no acceptance or reusable edit authority.
 func (r *Reviews) Inspect(ctx context.Context, id, digest string) (Review, error) {
-	item, err := r.get(ctx, id)
-	if err != nil || item.State != "ready" || item.Digest != digest || digest == "" {
+	item, err := r.stored(ctx, id, digest)
+	if err != nil {
+		return Review{}, err
+	}
+	if item.State != "ready" || digest == "" {
 		return Review{}, ErrUnavailable
 	}
 	current, err := r.proposal(ctx, item.Intent)
-	if err != nil || current.State != "ready" || current.Digest != digest {
+	if err != nil {
+		return Review{}, err
+	}
+	if current.State != "ready" || current.Digest != digest {
 		return Review{}, ErrStale
 	}
 	return current, nil

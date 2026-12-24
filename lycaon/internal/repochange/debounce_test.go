@@ -2,7 +2,10 @@ package repochange
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,11 +19,9 @@ func TestDebouncer_CoalescesWorktreeBurst(t *testing.T) {
 
 	var n atomic.Int32
 	var lastPaths []string
-	var lastSrc Source
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
 		n.Add(1)
 		lastPaths = append([]string(nil), ev.Paths...)
-		lastSrc = ev.Source
 	}))
 
 	dir := t.TempDir()
@@ -31,9 +32,6 @@ func TestDebouncer_CoalescesWorktreeBurst(t *testing.T) {
 
 	if n.Load() != 1 {
 		t.Fatalf("expected 1 coalesced Notify, got %d", n.Load())
-	}
-	if lastSrc != SourceMutation {
-		t.Fatalf("expected mutation preference, got %q", lastSrc)
 	}
 	got := map[string]bool{}
 	for _, p := range lastPaths {
@@ -58,8 +56,8 @@ func TestNotifyWorktreeDebounced_EmitsWithSource(t *testing.T) {
 	if got.Kind != WorktreeChanged {
 		t.Fatalf("kind=%v", got.Kind)
 	}
-	if got.Source != SourceMutation {
-		t.Fatalf("source=%q", got.Source)
+	if !slices.Contains(got.Sources(), SourceMutation) {
+		t.Fatalf("sources=%q", got.Sources())
 	}
 	abs, err := filepath.Abs(dir)
 	testutil.FailErr(t, "abs", err)
@@ -147,5 +145,63 @@ func TestStructuralPathsDistinguishesContentOnlyFromResync(t *testing.T) {
 	unknown := Event{Kind: WorktreeChanged, Paths: []string{"file.go"}}
 	if structural := StructuralPaths(unknown); structural.Full || len(structural.Paths) != 1 || structural.Paths[0] != "file.go" {
 		t.Fatalf("unknown structural paths = %+v, want path-conservative", structural)
+	}
+}
+
+// Two sources can report into one burst, in either order. Each report keeps
+// its own source, and only the watcher's are held to the private paths.
+func TestOneBurstKeepsEachReportsOwnSource(t *testing.T) {
+	watcher, tool := []Source{SourceWatcher}, []Source{SourceMutation}
+	for _, tc := range []struct {
+		name          string
+		watcher, tool string
+		resync        Source
+		want          map[string][]Source
+	}{
+		{name: "different paths", watcher: "outside.go", tool: "tool.go", want: map[string][]Source{"outside.go": watcher, "tool.go": tool}},
+		{name: "the tool writes a private path", watcher: "outside.go", tool: "staging/new", want: map[string][]Source{"outside.go": watcher, "staging/new": tool}},
+		{name: "the watcher reports a private path", watcher: "staging/new", tool: "tool.go", want: map[string][]Source{"tool.go": tool}},
+		{name: "both report one path", watcher: "same.go", tool: "same.go", want: map[string][]Source{"same.go": {SourceMutation, SourceWatcher}}},
+		{name: "the tool's reports collapse", watcher: "outside.go", tool: "tool.go", resync: SourceMutation, want: map[string][]Source{".": watcher}},
+		{name: "the watcher's reports collapse", watcher: "outside.go", tool: "tool.go", resync: SourceWatcher, want: map[string][]Source{".": watcher}},
+	} {
+		for _, watcherFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/watcher first %t", tc.name, watcherFirst), func(t *testing.T) {
+				root := t.TempDir()
+				t.Cleanup(HoldPrivateTree(filepath.Join(root, "staging")))
+				got := map[string][]Source{}
+				deliveries := 0
+				t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+					if ev.ProjectDir != canonicalDir(root) {
+						return
+					}
+					deliveries++
+					for _, change := range ev.Changes {
+						got[change.Path] = append(got[change.Path], change.Source)
+					}
+				}))
+				d := newDebouncer(time.Hour)
+				report := func(source Source, path string) {
+					d.NotifyWorktree(t.Context(), root, []string{path}, source)
+				}
+				if watcherFirst {
+					report(SourceWatcher, tc.watcher)
+					report(SourceMutation, tc.tool)
+				} else {
+					report(SourceMutation, tc.tool)
+					report(SourceWatcher, tc.watcher)
+				}
+				if tc.resync != "" {
+					d.NotifyWorktreeChanges(t.Context(), root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, tc.resync)
+				}
+				d.FlushForTest(t.Context())
+				for _, sources := range got {
+					slices.Sort(sources)
+				}
+				if deliveries != 1 || !maps.EqualFunc(got, tc.want, slices.Equal[[]Source]) {
+					t.Fatalf("%d deliveries reported %v, want one with %v", deliveries, got, tc.want)
+				}
+			})
+		}
 	}
 }

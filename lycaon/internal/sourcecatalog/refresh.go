@@ -56,18 +56,17 @@ func (c *Catalog) snapshotRoot(ctx context.Context, projectID string, root Root,
 	}
 	select {
 	case <-ctx.Done():
-		published := c.published(key)
-		if published.State == StateReady {
-			return published, nil
-		}
-		return c.warmingWhenCold(key, root, published), fmt.Errorf("catalog root %s: %w", root.ID, ctx.Err())
+		return c.held(key, root), fmt.Errorf("catalog root %s: %w", root.ID, ctx.Err())
 	case <-claim.build.done:
 	}
 	snapshot, err := claim.build.snapshot, claim.build.err
-	if err == nil || (snapshot.State == StateFailed && !buildStopped(err)) {
-		return snapshot, err
+	if err == nil {
+		return snapshot, nil
 	}
-	return c.warmingWhenCold(key, root, snapshot), fmt.Errorf("catalog root %s: %w: %w", root.ID, ErrRefreshUnresolved, err)
+	if snapshot.State != StateFailed || buildStopped(err) {
+		err = fmt.Errorf("%w: %w", ErrRefreshUnresolved, err)
+	}
+	return c.held(key, root), fmt.Errorf("catalog root %s: %w", root.ID, err)
 }
 
 // runRootBuild detaches admitted walks from request cancellation.
@@ -83,16 +82,6 @@ func (c *Catalog) runRootBuild(ctx context.Context, projectID string, root Root,
 			"entries", len(snapshot.Entries), "moving", snapshot.Moving)
 	}
 	c.publish(key, snapshot, buildErr)
-}
-
-// warmingWhenCold describes a root that has no generation yet.
-func (c *Catalog) warmingWhenCold(key string, root Root, snapshot Snapshot) Snapshot {
-	if snapshot.State == "" {
-		snapshot.State = StateWarming
-		snapshot.Roots = []Root{root}
-		snapshot.Refreshing = c.refreshing(key)
-	}
-	return snapshot
 }
 
 // Current returns the last complete generation immediately and starts refresh
@@ -274,16 +263,6 @@ func (c *Catalog) recentlyValidated(projectID string, root Root, maxAge time.Dur
 	return rec != nil && !rec.validatedAt.IsZero() && c.now().Sub(rec.validatedAt) < maxAge
 }
 
-// published returns the generation currently held for key, zero when cold.
-func (c *Catalog) published(key string) Snapshot {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if rec := c.records[key]; rec != nil {
-		return rec.snapshot
-	}
-	return Snapshot{}
-}
-
 // incompleteCoverageTTL bounds generation reuse without complete watcher coverage.
 const incompleteCoverageTTL = 2 * time.Second
 
@@ -319,13 +298,7 @@ func (c *Catalog) serveGeneration(ctx context.Context, projectID string, roots [
 	}
 	parts := make([]Snapshot, 0, len(cleaned))
 	for _, root := range cleaned {
-		out := c.published(rootKey(projectID, root))
-		if out.State == "" {
-			out.State = StateWarming
-			out.Roots = []Root{root}
-		}
-		out.Refreshing = c.refreshing(rootKey(projectID, root))
-		parts = append(parts, out)
+		parts = append(parts, c.held(rootKey(projectID, root), root))
 	}
 	if len(parts) == 1 {
 		return parts[0]
@@ -333,11 +306,21 @@ func (c *Catalog) serveGeneration(ctx context.Context, projectID string, roots [
 	return combineSnapshots(cleaned, parts)
 }
 
-func (c *Catalog) refreshing(key string) bool {
+// held returns what root's readers can have without a build: the published
+// generation, or a warming one while cold, and whether a build is in flight.
+func (c *Catalog) held(key string, root Root) Snapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	rec := c.records[key]
-	return rec != nil && rec.build != nil
+	var out Snapshot
+	if rec := c.records[key]; rec != nil {
+		out = rec.snapshot
+		out.Refreshing = rec.build != nil
+	}
+	if out.State == "" {
+		out.State = StateWarming
+		out.Roots = []Root{root}
+	}
+	return out
 }
 
 // Observe joins cold or invalidated builds and otherwise serves the completed generation.
@@ -346,29 +329,30 @@ func (c *Catalog) Observe(ctx context.Context, projectID string, roots []Root) (
 	if servable && current.State == StateReady {
 		return current, nil
 	}
-	out := c.snapshot(ctx, projectID, roots, rebuildExceptMoving)
-	return out.snapshot, out.err
+	return c.snapshot(ctx, projectID, roots, rebuildExceptMoving)
 }
 
 // ObserveWithin serves the last complete generation, waiting at most grace for
-// the build replacing an unservable one; the bool reports whether it is current.
+// the build replacing an unservable one; the bool reports whether it is settled.
 // The build outlives the wait. With no complete generation, the error wraps
-// the expired wait or unresolved refresh failure.
+// the expired wait or the failure of the build.
 func (c *Catalog) ObserveWithin(ctx context.Context, projectID string, roots []Root, grace time.Duration) (Snapshot, bool, error) {
-	current, _, servable := c.currentGeneration(ctx, projectID, roots)
+	current, settled, servable := c.currentGeneration(ctx, projectID, roots)
 	if servable && current.State == StateReady {
-		return current, true, nil
+		return current, settled, nil
 	}
 	joinCtx, cancel := context.WithTimeout(ctx, grace)
 	defer cancel()
-	out := c.snapshot(joinCtx, projectID, roots, rebuildAlways)
-	if out.err != nil {
-		if out.allUnresolved && out.allReady && out.snapshot.State == StateReady {
-			return out.snapshot, false, nil
-		}
-		return out.snapshot, false, out.err
+	joined, err := c.snapshot(joinCtx, projectID, roots, rebuildAlways)
+	if joined.State != StateReady {
+		return joined, false, err
 	}
-	return out.snapshot, joinCtx.Err() == nil, nil
+	if err == nil {
+		if current, settled = c.CurrentSettled(ctx, projectID, roots); settled {
+			return current, true, nil
+		}
+	}
+	return joined, false, nil
 }
 
 // reconcileRequest names a root whose generation needs another pass; full

@@ -62,12 +62,7 @@ CREATE TABLE IF NOT EXISTS projects (
         -- codegen:StorageTier:start
         'hot', 'cold'
         -- codegen:StorageTier:end
-    )),
-    promotion_residual_code TEXT NOT NULL DEFAULT '' CHECK (promotion_residual_code IN ('',
-        -- values:internal/project.PromotionResidualCode
-        'unowned_draft_content'
-    )),
-    promotion_residual_path TEXT NOT NULL DEFAULT ''
+    ))
 ) STRICT;
 
 -- Retained configuration bytes are loaded only for Trust, never the project list.
@@ -132,7 +127,6 @@ CREATE TABLE IF NOT EXISTS project_promotions (
     )),
     source_sha256 TEXT NOT NULL DEFAULT '',
     manifest_sha256 TEXT NOT NULL DEFAULT '',
-    last_error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     draft_identity TEXT NOT NULL DEFAULT '',

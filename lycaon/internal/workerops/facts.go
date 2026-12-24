@@ -19,6 +19,7 @@ import (
 // Jobs reads worker jobs.
 type Jobs interface {
 	Get(jobID string) (*api.WorkerTask, bool)
+	ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 }
 
 // Decisions reads a child session's pending decision.

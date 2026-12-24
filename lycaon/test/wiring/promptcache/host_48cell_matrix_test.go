@@ -44,22 +44,6 @@ type host48WindowSpec struct {
 	WindowSource string
 }
 
-var host48WindowSpecs = []host48WindowSpec{
-	{ID: "32k_auto", WindowTokens: 32768, WindowSource: compaction.WindowSourceAuto},
-	{ID: "32k_explicit", WindowTokens: 32768, WindowSource: compaction.WindowSourceExplicit},
-	{ID: "131k_auto", WindowTokens: 131072, WindowSource: compaction.WindowSourceAuto},
-	{ID: "131k_explicit", WindowTokens: 131072, WindowSource: compaction.WindowSourceExplicit},
-	{ID: "1m_auto", WindowTokens: 1048576, WindowSource: compaction.WindowSourceAuto},
-	{ID: "1m_explicit", WindowTokens: 1048576, WindowSource: compaction.WindowSourceExplicit},
-}
-
-var host48Workloads = []string{
-	"implementation_long",
-	"review_short",
-	"worker_fanout",
-	"restart_mid_session",
-}
-
 var host48Routes = []string{
 	"automatic_prefix",
 	"direct_claude",
@@ -769,8 +753,17 @@ func observeBoot(t *testing.T, ctx context.Context, h *wiring.Harness, sessID st
 	ledger.bind(h)
 }
 
-func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winSpec host48WindowSpec, routeKind string) HostWorkloadCellInventory {
+func hostWorkloadContext(t *testing.T) (context.Context, context.CancelFunc) {
 	t.Helper()
+	if deadline, ok := t.Deadline(); ok {
+		return context.WithDeadline(t.Context(), deadline)
+	}
+	return context.WithCancel(t.Context())
+}
+
+func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript, winSpec host48WindowSpec, routeKind string) HostWorkloadCellInventory {
+	t.Helper()
+	workload := script.ID
 	cellID := fmt.Sprintf("%s/%s/%s", workload, winSpec.ID, routeKind)
 	inv := HostWorkloadCellInventory{
 		CellID:     cellID,
@@ -822,17 +815,8 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 
 	switch workload {
 	case "implementation_long", "review_short":
-		// Full workload scripts: 300 calls (Agent+Build with real mutating
-		// workspace write + progress closure) for implementation_long across
-		// all 6 windows (including 32K, using production deferred-tool surface
-		// via WithDecider), and 40 calls (Ask) for review_short.
 		isImpl := workload == "implementation_long"
-		totalCalls := 40
-		ctxTimeout := 120 * time.Second
-		if isImpl {
-			totalCalls = 300
-			ctxTimeout = 8 * time.Minute
-		}
+		totalCalls := script.TotalModelCalls
 		readTurns := totalCalls - 3 // reads (+ mutating write & progress close on impl) + 2-step recall + final answer
 		inv.DeclaredPhysicalSends = totalCalls + 1
 		hiddenSentinel := fmt.Sprintf("HIDDEN_H48_%s_%s", strings.ToUpper(workload), strings.ToUpper(winSpec.ID))
@@ -996,7 +980,8 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		sess, err := h.CreateHarnessSession(t, createReq, workspaceDir)
 		testutil.FailErr(t, "create session", err)
 
-		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), ctxTimeout)
+		ctx, cancel := hostWorkloadContext(t)
+		ctx = h.OwnerCtx(t, ctx)
 		defer cancel()
 		if isImpl {
 			// Seed pending progress so CheckReachedMutationProgress admits the
@@ -1012,7 +997,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			defer mu.Unlock()
 			return coordCalls
 		}
-		promptText := host48FirstPrompt(workload)
+		promptText := host48FirstPrompt(script)
 		runCtx, runCancel := context.WithCancel(ctx)
 		defer runCancel()
 		_, submitErr := h.Sessions.Manager.Submissions.Prompt(runCtx, sess.ID, promptText)
@@ -1121,19 +1106,12 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		overlapAchieved := make(chan struct{})
 		var overlapOnce sync.Once
 		parkedOnWait := make(chan struct{})
-		var parkedOnce sync.Once
-		releaseHandlers := make(chan struct{})
-		var releaseOnce sync.Once
 		var harnessRef *wiring.Harness
 		var parentSessID string
 		ackHandlesCount := 0
 		var missingWireAckHandles []string
-		workloadCtx, workloadCancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer func() {
-			parkedOnce.Do(func() { close(parkedOnWait) })
-			releaseOnce.Do(func() { close(releaseHandlers) })
-			workloadCancel()
-		}()
+		workloadCtx, workloadCancel := hostWorkloadContext(t)
+		defer workloadCancel()
 
 		srv := httptest.NewServer(pairedRec.Wrap(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
@@ -1178,10 +1156,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 						http.Error(w, "overlap barrier aborted: request context canceled", http.StatusRequestTimeout)
 						return
 					case <-workloadCtx.Done():
-						http.Error(w, "overlap barrier aborted: workload deadline expired", http.StatusGatewayTimeout)
-						return
-					case <-releaseHandlers:
-						http.Error(w, "overlap barrier aborted: cleanup released handler", http.StatusServiceUnavailable)
+						http.Error(w, "overlap barrier aborted: workload canceled", http.StatusGatewayTimeout)
 						return
 					}
 				}
@@ -1328,10 +1303,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 						http.Error(w, "worker completion barrier aborted: request context canceled", http.StatusRequestTimeout)
 						return
 					case <-workloadCtx.Done():
-						http.Error(w, "worker completion barrier aborted: workload deadline expired", http.StatusGatewayTimeout)
-						return
-					case <-releaseHandlers:
-						http.Error(w, "worker completion barrier aborted: cleanup released handler", http.StatusServiceUnavailable)
+						http.Error(w, "worker completion barrier aborted: workload canceled", http.StatusGatewayTimeout)
 						return
 					}
 					writeResp(w, raw, fmt.Sprintf("msg_w_%s_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
@@ -1349,11 +1321,6 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			}
 		}))
 		t.Cleanup(srv.Close)
-		t.Cleanup(func() {
-			parkedOnce.Do(func() { close(parkedOnWait) })
-			releaseOnce.Do(func() { close(releaseHandlers) })
-			workloadCancel()
-		})
 
 		storeDir := t.TempDir()
 		wiring.CleanupBundledRuntime(t, filepath.Join(storeDir, "config"))
@@ -1391,24 +1358,20 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		h.SeedProgress(t, ctx, sess.ID)
 		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, winSpec.WindowSource)
 		observeBoot(t, ctx, h, sess.ID, pairedRec, ledger)
-		_, submitErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, host48FirstPrompt(workload))
+		_, submitErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, host48FirstPrompt(script))
 		testutil.FailErr(t, "submit worker fanout prompt", submitErr)
 
 		var drainWG sync.WaitGroup
-		drainErrs := make([]error, 3)
-		for i := 0; i < 3; i++ {
-			drainWG.Add(1)
-			go func(idx int) {
-				defer drainWG.Done()
-				drainErrs[idx] = wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, sess.ID)
-			}(i)
+		drained := make(chan error, script.WorkerCount)
+		for range script.WorkerCount {
+			drainWG.Go(func() {
+				drained <- wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, sess.ID)
+			})
 		}
-		t.Cleanup(func() {
-			parkedOnce.Do(func() { close(parkedOnWait) })
-			releaseOnce.Do(func() { close(releaseHandlers) })
+		defer func() {
 			workloadCancel()
 			drainWG.Wait()
-		})
+		}()
 
 		// Prove the coordinator parked on wait(all_workers_idle) BEFORE releasing
 		// worker completion, while workers remain in flight. Under host-owned sleep
@@ -1487,11 +1450,11 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		if coordBeforeRelease != 3 {
 			t.Fatalf("%s expected exactly 3 coordinator sends before releasing wait park barrier, got %d", cellID, coordBeforeRelease)
 		}
-		parkedOnce.Do(func() { close(parkedOnWait) })
+		close(parkedOnWait)
 
-		drainWG.Wait()
-		for i, dErr := range drainErrs {
-			testutil.FailErr(t, fmt.Sprintf("DrainPendingWorkerJobs[%d]", i), dErr)
+		for range script.WorkerCount {
+			err := testutil.Receive(t, cellID+" drain pending worker jobs", drained)
+			testutil.FailErr(t, cellID+" drain pending worker jobs", err)
 		}
 		awaitSessionSettled(t, ctx, h, sess.ID, "H48 worker fanout complete", nil)
 		// After a host wake turn settles cleanly, OnTurnComplete parks in
@@ -1615,9 +1578,10 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		return inv
 
 	case "restart_mid_session":
-		// Full workload script: 300 total calls with real store restart at call 150.
-		const restartCall = 150
-		const totalCalls = 300
+		restartCall := script.RestartAtCall
+		totalCalls := script.TotalModelCalls
+		ckptReply, boot2Prompt := host48RestartBoot2CheckpointAndPrompt(script)
+		finalReply := fmt.Sprintf("H48 post-restart %d-call session complete.", totalCalls)
 		inv.DeclaredPhysicalSends = totalCalls + 1
 		hiddenSentinel := fmt.Sprintf("HIDDEN_H48_RESTART_%s", strings.ToUpper(winSpec.ID))
 
@@ -1675,7 +1639,6 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 					Args: map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", n)},
 				}}, "")
 			case n == restartCall:
-				ckptReply, _ := host48RestartBoot2CheckpointAndPrompt()
 				writeResp(w, raw, fmt.Sprintf("msg_rb_%03d", stepIdx), res, nil, ckptReply)
 			case n < totalCalls-2:
 				writeResp(w, raw, fmt.Sprintf("msg_rb_%03d", stepIdx), res, []openAIToolCallSpec{{
@@ -1717,7 +1680,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 					},
 				}}, "")
 			default:
-				writeResp(w, raw, fmt.Sprintf("msg_rb_%03d", stepIdx), res, nil, "H48 post-restart 300-call session complete.")
+				writeResp(w, raw, fmt.Sprintf("msg_rb_%03d", stepIdx), res, nil, finalReply)
 			}
 		}))
 		t.Cleanup(srv.Close)
@@ -1754,13 +1717,14 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			sess, err := h1.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: c1.providerID, Model: c1.modelID}, workspaceDir)
 			testutil.FailErr(t, "create session", err)
 			sessID = sess.ID
-			ctx, cancel := context.WithTimeout(h1.OwnerCtx(t, context.Background()), 4*time.Minute)
+			ctx, cancel := hostWorkloadContext(t)
+			ctx = h1.OwnerCtx(t, ctx)
 			defer cancel()
 			verifySessionAndPlannerBinding(t, ctx, h1, sessID, c1, winSpec.WindowSource)
 			observeBoot(t, ctx, h1, sessID, pairedRec, ledger)
-			_, submitErr := h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, host48FirstPrompt(workload))
+			_, submitErr := h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, host48FirstPrompt(script))
 			testutil.FailErr(t, "submit boot1 prompt", submitErr)
-			awaitSessionSettled(t, ctx, h1, sessID, "H48 boot1 checkpoint at call 150 persisted", progressFn)
+			awaitSessionSettled(t, ctx, h1, sessID, ckptReply, progressFn)
 			bootsCompleted++
 		})
 		if bootsCompleted != 1 || sessID == "" {
@@ -1773,14 +1737,14 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		)
 		c2 := registerHost48Route(t, h2, routeKind, srv.URL, routeID, modelID, "h48-"+cellID+"-b2", winSpec, totalCalls+10)
 		pairedRec.BeginBoot2()
-		ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 4*time.Minute)
+		ctx, cancel := hostWorkloadContext(t)
+		ctx = h2.OwnerCtx(t, ctx)
 		defer cancel()
 		verifySessionAndPlannerBinding(t, ctx, h2, sessID, c2, winSpec.WindowSource)
 		observeBoot(t, ctx, h2, sessID, pairedRec, ledger)
-		_, boot2Prompt := host48RestartBoot2CheckpointAndPrompt()
 		_, submitErr := h2.Sessions.Manager.Submissions.Prompt(ctx, sessID, boot2Prompt)
 		testutil.FailErr(t, "submit boot2 prompt", submitErr)
-		msgs := awaitSessionSettled(t, ctx, h2, sessID, "H48 post-restart 300-call session complete", progressFn)
+		msgs := awaitSessionSettled(t, ctx, h2, sessID, finalReply, progressFn)
 		pairedRec.EndBoot2()
 		bootsCompleted++
 
@@ -1843,25 +1807,52 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 	return inv
 }
 
-// TestHostWorkloadMatrix executes all 48 host-driven workload cells
-// (4 full workloads × 6 window/mode cells × 2 routes) through real
-// wiring.BuildForTestAt, production routing, SQLite persistence, and strict
-// promptcachesim verification, emitting a structured Host48CellInventorySummary
-// that supports both full runs and sharded -run qualification merges.
+// Full qualification sweeps every capacity. Race runs exercise both window
+// policies at the tightest capacity with the same host and worker transitions.
 func TestHostWorkloadMatrix(t *testing.T) {
 	cfg, err := LoadConfigBudgetSnapshot()
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
 
+	scripts := ScriptedWorkloads()
+	windows := WindowSweepCells(cfg)
+	outPath := strings.TrimSpace(os.Getenv("PROMPTCACHE_HOST_INVENTORY_OUT"))
+	if testutil.RaceEnabled && outPath == "" && strings.TrimSpace(os.Getenv("PW_CANDIDATE_PAIRED_CAPTURE_DIR")) == "" {
+		const calls = 12 // Two boots with repeated reads, two-step recall and a final response.
+		for i := range scripts {
+			if scripts[i].WorkerCount == 0 {
+				scripts[i].TotalModelCalls = calls
+				if scripts[i].RestartAtCall > 0 {
+					scripts[i].RestartAtCall = calls / 2
+				}
+			}
+		}
+		smallest := slices.MinFunc(windows, func(a, b WindowCell) int {
+			return a.PhysicalWindowTokens - b.PhysicalWindowTokens
+		})
+		windows = slices.DeleteFunc(windows, func(w WindowCell) bool {
+			return w.PhysicalWindowTokens != smallest.PhysicalWindowTokens
+		})
+		t.Logf("race workload: %d calls per serial script, full worker fanout, %d-token windows", calls, smallest.PhysicalWindowTokens)
+	}
+	var host48WindowSpecs []host48WindowSpec
+	for _, w := range windows {
+		host48WindowSpecs = append(host48WindowSpecs, host48WindowSpec{ID: w.ID, WindowTokens: w.PhysicalWindowTokens, WindowSource: string(w.Mode)})
+	}
+	var host48Workloads []string
+	for _, script := range scripts {
+		host48Workloads = append(host48Workloads, script.ID)
+	}
+
 	var mu sync.Mutex
 	inventories := make([]HostWorkloadCellInventory, 0, len(host48Workloads)*len(host48WindowSpecs)*len(host48Routes))
 
-	for _, workload := range host48Workloads {
-		t.Run(workload, func(t *testing.T) {
+	for _, script := range scripts {
+		t.Run(script.ID, func(t *testing.T) {
 			for _, winSpec := range host48WindowSpecs {
 				t.Run(winSpec.ID, func(t *testing.T) {
 					for _, routeKind := range host48Routes {
 						t.Run(routeKind, func(t *testing.T) {
-							inv := runHost48Cell(t, cfg, workload, winSpec, routeKind)
+							inv := runHost48Cell(t, cfg, script, winSpec, routeKind)
 							if inv.Outcome != HostCellOutcomePassedPositive {
 								t.Fatalf("%s outcome = %q, want %q", inv.CellID, inv.Outcome, HostCellOutcomePassedPositive)
 							}
@@ -1881,9 +1872,9 @@ func TestHostWorkloadMatrix(t *testing.T) {
 
 	rawJSON, err := summary.MarshalJSONSummary()
 	testutil.FailErr(t, "marshal 48-cell host inventory", err)
-	t.Logf("Host 48-cell inventory summary:\n%s", rawJSON)
+	t.Logf("Host workload inventory summary:\n%s", rawJSON)
 
-	if outPath := strings.TrimSpace(os.Getenv("PROMPTCACHE_HOST_INVENTORY_OUT")); outPath != "" {
+	if outPath != "" {
 		testutil.FailErr(t, "write PROMPTCACHE_HOST_INVENTORY_OUT", os.WriteFile(outPath, []byte(rawJSON+"\n"), 0o600))
 	}
 

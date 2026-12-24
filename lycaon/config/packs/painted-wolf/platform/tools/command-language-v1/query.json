@@ -6,6 +6,7 @@
       "family": "query",
       "owner": "filesystem",
       "operands_end_options": true,
+      "session_databases": true,
       "argv": "sqlite3 [-batch] [-bail] [-readonly] [-header|-noheader] [-list|-csv|-json|-line|-column] [-separator TEXT] [-nullvalue TEXT] [--] DATABASE [SQL ...]",
       "forms": [
         {

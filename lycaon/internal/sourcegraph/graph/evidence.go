@@ -18,7 +18,6 @@ type tally struct {
 type analysis struct {
 	// prefix limits analysis to files a path LIKE prefix||'%' can match.
 	prefix         string
-	navigation     *callIndex
 	writes         pythonMutations
 	requirements   GoRequirements
 	goFunctions    map[goFunction][]binding
@@ -88,6 +87,16 @@ func (a *analysis) gap(f File, rel, reason, stage string, line, col, id any) {
 	old.partial = true
 	a.counts[k] = old
 	a.rows.add("diagnostics", reason, stage, rel, nullable(f.Lang), nullable(f.Path), line, col, id, nil)
+}
+
+// partial reports whether any of the relations is incomplete for some path.
+func (a *analysis) partial(relations ...string) bool {
+	for k, c := range a.counts {
+		if c.partial && slices.Contains(relations, k.relation) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *analysis) finish() {

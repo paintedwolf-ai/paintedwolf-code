@@ -11,12 +11,9 @@ import (
 
 // Vue embeds source only at CST-delimited script and directive leaves. Keep
 // the original nodes and insert parsed children with parent/file coordinates.
-func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, children *childSyntax) (graph.Syntax, error) {
+func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax) (graph.Syntax, error) {
 	type region struct{ language, field string }
 	held := cap(outer.Nodes) + cap(outer.Comments) + cap(outer.Declarations)
-	if children != nil {
-		held += children.cost
-	}
 	if err := graph.AdmitSyntax(ctx, held+len(outer.Nodes)); err != nil {
 		return graph.Syntax{}, err
 	}
@@ -99,18 +96,11 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, ch
 		if grammar == nil {
 			return graph.Syntax{}, graph.ErrSyntax
 		}
-		parsed, ok := children.take(n.Start, n.End, grammar.Name)
-		if !ok {
-			if children != nil && region.field == "script_setup" {
-				return graph.Syntax{}, graph.ErrSyntax
-			}
-			var err error
-			parsed, err = p.project(ctx, *grammar, src[n.Start:n.End], held+len(outer.Nodes))
-			if err != nil {
-				return graph.Syntax{}, err
-			}
-			held += cap(parsed.Nodes) + cap(parsed.Comments) + cap(parsed.Declarations)
+		parsed, err := p.project(ctx, *grammar, src[n.Start:n.End], held+len(outer.Nodes))
+		if err != nil {
+			return graph.Syntax{}, err
 		}
+		held += cap(parsed.Nodes) + cap(parsed.Comments) + cap(parsed.Declarations)
 		parsedLeaves[i] = parsed
 		nodes += len(parsed.Nodes)
 		decls += len(parsed.Declarations)

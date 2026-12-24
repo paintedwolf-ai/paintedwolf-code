@@ -22,14 +22,14 @@ func (inv *invocation) clientTLS() (*outboundhttp.ClientTLS, error) {
 	}
 	out := &outboundhttp.ClientTLS{}
 	var bundles [][]byte
-	if t.cacert != "" {
+	if t.cacert.path() != "" {
 		data, err := inv.readFile(t.cacert)
 		if err != nil {
 			return nil, err
 		}
 		bundles = append(bundles, data)
 	}
-	if t.capath != "" {
+	if t.capath.path() != "" {
 		data, err := inv.readCAPath(t.capath)
 		if err != nil {
 			return nil, err
@@ -43,13 +43,13 @@ func (inv *invocation) clientTLS() (*outboundhttp.ClientTLS, error) {
 		}
 		out.Roots = pool
 	}
-	if t.cert != "" {
+	if t.cert.path() != "" {
 		certPEM, err := inv.readFile(t.cert)
 		if err != nil {
 			return nil, err
 		}
 		var keyPEM []byte
-		if t.key != "" {
+		if t.key.path() != "" {
 			if keyPEM, err = inv.readFile(t.key); err != nil {
 				return nil, err
 			}
@@ -80,8 +80,8 @@ func materialFailure(code int, message string, err error) error {
 
 // readCAPath concatenates the regular files of a --capath directory, read
 // through read authority, as one bundle; non-certificate files add nothing.
-func (inv *invocation) readCAPath(operand string) ([]byte, error) {
-	bound, err := inv.program.Paths.Bind(inv.ctx, operand, false)
+func (inv *invocation) readCAPath(directory *fileOperand) ([]byte, error) {
+	bound, err := inv.program.Paths.Bind(inv.ctx, directory.path(), false)
 	if err != nil {
 		return nil, err
 	}

@@ -74,25 +74,33 @@ func loadCPythonBackend(t *testing.T, backend BackendKind) Runtime {
 		Entropy:             CryptoEntropy{},
 	}
 	if backend == BackendWazeroCompiler {
-		// Explicit invocation mounts and absolute working directories take precedence.
-		cfg.WorkspaceMount = "/test-ws"
-		cfg.ScratchRoot, err = os.MkdirTemp("", "pw-cpython-shared-scratch-*") //nolint:usetesting // TestMain removes it; the shared runtime outlives this test.
-		testutil.FailErr(t, "create shared scratch root", err)
-	} else {
-		cfg.ScratchRoot = t.TempDir()
+		rt, err := openSharedCPythonRuntime(t.Context(), cfg)
+		testutil.FailErr(t, "create shared CPython runtime", err)
+		return rt
 	}
+	cfg.ScratchRoot = t.TempDir()
 	rt, err := NewVerifiedRuntime(t.Context(), cfg)
-	if err != nil {
-		_ = os.RemoveAll(cfg.ScratchRoot)
-		testutil.FailErr(t, "create verified CPython runtime", err)
-	}
-	if backend == BackendWazeroCompiler {
-		sharedCPython.runtime = rt
-		sharedCPython.scratch = cfg.ScratchRoot
-	} else {
-		t.Cleanup(func() { _ = rt.Close(context.Background()) })
-	}
+	testutil.FailErr(t, "create verified CPython runtime", err)
+	t.Cleanup(func() { _ = rt.Close(context.Background()) })
 	return rt
+}
+
+// The compiled runtime and its scratch root outlive the test that opens them.
+func openSharedCPythonRuntime(ctx context.Context, cfg RuntimeConfig) (Runtime, error) {
+	scratch, err := os.MkdirTemp("", "pw-cpython-shared-scratch-*")
+	if err != nil {
+		return nil, err
+	}
+	cfg.WorkspaceMount = "/test-ws"
+	cfg.ScratchRoot = scratch
+	rt, err := NewVerifiedRuntime(ctx, cfg)
+	if err != nil {
+		_ = os.RemoveAll(scratch)
+		return nil, err
+	}
+	sharedCPython.runtime = rt
+	sharedCPython.scratch = scratch
+	return rt, nil
 }
 
 func TestCPythonWASIManifestAndImportAudit(t *testing.T) {

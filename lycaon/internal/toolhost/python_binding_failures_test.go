@@ -6,10 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,6 +30,53 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
+
+type invocationLog struct {
+	mu   sync.Mutex
+	data bytes.Buffer
+}
+
+func (l *invocationLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.data.Write(p)
+}
+
+type invocationHandler struct {
+	slog.Handler
+	scope *invocationLog
+}
+
+func (h invocationHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	return ctx.Value(h.scope) != nil && h.Handler.Enabled(ctx, level)
+}
+
+func (h invocationHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	h.Handler = h.Handler.WithAttrs(attrs)
+	return h
+}
+
+func (h invocationHandler) WithGroup(name string) slog.Handler {
+	h.Handler = h.Handler.WithGroup(name)
+	return h
+}
+
+// The default logger is process-wide, so capture only the invocation and its children.
+func invocationDiagnostics(ctx context.Context, invoke func(context.Context)) []byte {
+	previous := slog.Default()
+	writer, flags := log.Writer(), log.Flags()
+	defer func() {
+		slog.SetDefault(previous)
+		log.SetOutput(writer)
+		log.SetFlags(flags)
+	}()
+	var logs invocationLog
+	slog.SetDefault(slog.New(invocationHandler{Handler: slog.NewJSONHandler(&logs, nil), scope: &logs}))
+	invoke(context.WithValue(ctx, &logs, true))
+	logs.mu.Lock()
+	defer logs.mu.Unlock()
+	return bytes.Clone(logs.data.Bytes())
+}
 
 func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
 	f := newComposedProgramFixture(t)
@@ -88,24 +136,36 @@ func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
 	}
 	_, err := store.ExecContext(t.Context(), "ALTER TABLE managed_secrets RENAME TO fixture_unavailable")
 	testutil.FailErr(t, "make the disposable binding table unavailable", err)
-	var logs bytes.Buffer
-	original := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(original) })
-	raw, err := f.Invoke(t, t.Context(), "python", code, runner.Run)
+	var raw string
+	logs := invocationDiagnostics(t.Context(), func(ctx context.Context) {
+		raw, err = f.Invoke(t, ctx, "python", code, runner.Run)
+	})
 	reject := toolrejection.AsToolReject(err)
 	const outage = "SECRET_STORE_UNAVAILABLE"
 	if raw != "" || reject == nil || reject.Code.String() != outage || !reject.BeforeEffect || len(reject.Data) != 0 {
 		t.Fatal("direct Python did not publish a before-effect store refusal")
 	}
-	var entry struct {
-		Message      string `json:"msg"`
-		CauseType    string `json:"cause_type"`
-		DatabaseCode int    `json:"database_code"`
+	if bytes.Contains(logs, []byte("fixture_unavailable")) || bytes.Contains(logs, []byte("guest started")) {
+		t.Fatal("Python invocation diagnostics exposed database or guest details")
 	}
-	testutil.FailErr(t, "read operator diagnostic", json.Unmarshal(bytes.TrimSpace(logs.Bytes()), &entry))
-	if entry.Message != "visible managed secret bindings query failed" || entry.CauseType != "*sqlite.Error" || entry.DatabaseCode != 1 || strings.Contains(logs.String(), "fixture_unavailable") || strings.Contains(logs.String(), "guest started") {
-		t.Fatal("missing safe database failure diagnostics")
+	warnings := 0
+	for line := range bytes.Lines(logs) {
+		var entry struct {
+			Message      string `json:"msg"`
+			Level        string `json:"level"`
+			CauseType    string `json:"cause_type"`
+			DatabaseCode int    `json:"database_code"`
+		}
+		testutil.FailErr(t, "read operator diagnostic", json.Unmarshal(line, &entry))
+		if entry.Message == "visible managed secret bindings query failed" {
+			warnings++
+			if entry.Level != "WARN" || entry.CauseType != "*sqlite.Error" || entry.DatabaseCode != 1 {
+				t.Fatal("missing safe database failure diagnostics")
+			}
+		}
+	}
+	if warnings != 1 {
+		t.Fatalf("binding failure diagnostics = %d, want 1", warnings)
 	}
 
 	raw, err = f.Call(t, t.Context(), "touch x; pytest -q")

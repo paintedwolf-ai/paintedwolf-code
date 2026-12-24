@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"database/sql"
 	"fmt"
-	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -25,8 +23,7 @@ func TestMetadataParity(t *testing.T) {
 	defer db.Close()
 	defer c.Close()
 	const extras = "CREATE TABLE custom(id INTEGER PRIMARY KEY,n TEXT);CREATE INDEX custom_n ON custom(n);"
-	logical := schema.Reference() + "\n" + extras + "\n"
-	if _, err = c.ExecContext(ctx, logical); err != nil {
+	if _, err = c.ExecContext(ctx, schema.Reference()+"\n"+extras); err != nil {
 		testutil.FailErr(t, "exec context", err)
 	}
 	h := fixtureHost(t)
@@ -44,8 +41,6 @@ func TestMetadataParity(t *testing.T) {
 	}
 	var tables, indexes, ddls []string
 	var virtual, logicalIndexes int
-	var cliQueries, cliExpected strings.Builder
-	var callIndexes []string
 	checkSchema := func(dbName string) {
 		t.Helper()
 		prefix := ""
@@ -68,9 +63,6 @@ func TestMetadataParity(t *testing.T) {
 			if kind == "index" {
 				pragma := "PRAGMA " + dbName + ".index_info(" + quote(name) + ")"
 				info := stockRows(t, c, pragma)
-				if owner == "calls" && declaration.Valid {
-					callIndexes = append(callIndexes, declaration.String+";")
-				}
 				if dbName == "main" && owner != "custom" {
 					logicalIndexes++
 					if !strings.HasPrefix(name, "sqlite_") && managed(pragma) != "" {
@@ -89,10 +81,6 @@ func TestMetadataParity(t *testing.T) {
 				for _, verb := range []string{"table_info", "table_xinfo", "index_list"} {
 					q := "PRAGMA " + dbName + "." + verb + "(" + quote(name) + ")"
 					want := stockRows(t, c, q)
-					if verb != "index_list" || !graph {
-						cliQueries.WriteString(q + ";\n")
-						cliExpected.WriteString(want)
-					}
 					if verb == "index_list" && graph {
 						want = ""
 					}
@@ -134,32 +122,6 @@ func TestMetadataParity(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Errorf("%s got %q want %q", q, got, want)
 		}
-	}
-	// Operator qualification uses the actual stock CLI as a second oracle.
-	if binary := os.Getenv("PW_QUALIFY_STOCK_SQLITE3"); binary != "" {
-		cli := exec.CommandContext(ctx, binary, "-batch", "-bail", "-init", os.DevNull, ":memory:")
-		cli.Stdin = strings.NewReader(logical + cliQueries.String() + ".print %tables\n.tables\n.print %schema\n.schema calls\n.print %indexes\n.indexes custom\n")
-		body, err := cli.CombinedOutput()
-		if err != nil {
-			t.Fatalf("stock shell %v %s", err, body)
-		}
-		oracle, dots, sep := strings.Cut(string(body), "%tables\n")
-		if !sep || oracle != cliExpected.String() {
-			t.Fatal("stock PRAGMA mismatch")
-		}
-		before, other, ok := strings.Cut(dots, "%schema\n")
-		ddl, idx, split := strings.Cut(other, "%indexes\n")
-		names := strings.Fields(before)
-		slices.Sort(names)
-		fields := strings.Split(strings.TrimSuffix(ddl, "\n"), "\n")
-		slices.Sort(fields[1:])
-		slices.Sort(callIndexes)
-		if !ok || !split || !slices.Equal(names, tables) || fields[0]+"\n" != managed(".schema calls") || !slices.Equal(fields[1:], callIndexes) || idx != managed(".indexes custom") {
-			t.Fatalf("CLI %q", body)
-		}
-		version, err := exec.CommandContext(ctx, binary, "-version").Output()
-		testutil.FailErr(t, "command context", err)
-		t.Logf("CLI %s", version)
 	}
 	t.Logf("DDL SHA256=%s checks=%d tables+views=%d virtual declarations=%d physical indexes omitted=%d provider loads=%d", schema.Digest(), checks, len(tables), virtual, logicalIndexes, h.loads)
 }

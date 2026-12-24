@@ -1,5 +1,7 @@
 package repochange
 
+import "slices"
+
 // OpeningProvenance attests that a resync event represents solely the opening
 // of a specific watcher binding at a specific reserved worktree epoch.
 // Merging any real resync, overflow, collapse, or unexplained gap clears it.
@@ -18,7 +20,7 @@ func (p OpeningProvenance) Valid() bool {
 // provenance. Only a watcher opening attaches provenance, and every merge
 // with other work clears it, so the provenance itself is the decision input.
 func (ev Event) PureOpening() (OpeningProvenance, bool) {
-	if ev.Kind != WorktreeChanged || ev.Source != SourceWatcher || ev.DebounceCollapsed {
+	if ev.Kind != WorktreeChanged || !slices.Equal(ev.Sources(), []Source{SourceWatcher}) || ev.DebounceCollapsed {
 		return OpeningProvenance{}, false
 	}
 	if !ev.Opening.Valid() || ev.EpochBootID == "" || ev.Opening.Epoch.BootID != ev.EpochBootID {

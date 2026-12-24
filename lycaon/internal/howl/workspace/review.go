@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -77,6 +78,11 @@ func (f *Frame) ledgerAccess(ctx context.Context, keys []string, write bool, fn 
 		mode := "ro"
 		if write {
 			mode = "rw"
+			free, err := claimWrite(ctx, filepath.Join(d.dir, ledgerName))
+			if err != nil {
+				return err
+			}
+			defer free()
 		}
 		db, err := privateDB(d.dir, mode)
 		if err != nil {
@@ -186,6 +192,15 @@ func (r *Reviews) get(ctx context.Context, id string) (Review, error) {
 		err = sql.ErrNoRows
 	}
 	return review, err
+}
+
+// stored returns the proposal a reviewer named by its id and digest.
+func (r *Reviews) stored(ctx context.Context, id, digest string) (Review, error) {
+	item, err := r.get(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && item.Digest != digest {
+		return Review{}, ErrUnavailable
+	}
+	return item, err
 }
 
 func (r *Reviews) Enqueue(ctx context.Context, in relation.Intent) error {

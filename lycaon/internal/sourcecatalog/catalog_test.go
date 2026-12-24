@@ -227,7 +227,7 @@ func TestCatalogSnapshotRebuildsAfterServingAMovingGeneration(t *testing.T) {
 	if !observed.Moving || observed.Revision != moving.Revision || builds.Load() != 1 {
 		t.Fatalf("observed moving=%t revision=%d builds=%d, want revision %d without another build", observed.Moving, observed.Revision, builds.Load(), moving.Revision)
 	}
-	if catalog.refreshing(rootKey("p1", requestRoot)) {
+	if catalog.held(rootKey("p1", requestRoot), requestRoot).Refreshing {
 		t.Fatal("serving the moving snapshot left a build claimed")
 	}
 
@@ -477,7 +477,7 @@ func TestPublishedRecordReleasesBuildCaller(t *testing.T) {
 	if caller.Value() != nil {
 		t.Fatal("the published record keeps its build caller reachable")
 	}
-	if published := catalog.published(key); published.State != StateReady {
+	if published := catalog.held(key, root); published.State != StateReady {
 		t.Fatalf("published state = %q, want ready", published.State)
 	}
 }
