@@ -2012,61 +2012,6 @@ func (q *Queries) ListSourceBlobGitOIDs(ctx context.Context, shas string) ([]Lis
 	return items, nil
 }
 
-const listSourceBlobReclaimCandidates = `-- name: ListSourceBlobReclaimCandidates :many
-SELECT object.sha256, object.size, object.stored_size, object.storage_relpath,
-       CAST(EXISTS (
-           SELECT 1 FROM source_versions version
-           WHERE version.content_sha256 = object.sha256 AND version.capture_state = 'stored'
-       ) OR EXISTS (
-           SELECT 1 FROM worker_baseline_objects baseline WHERE baseline.sha256 = object.sha256
-       ) OR EXISTS (
-           SELECT 1 FROM source_command_window_objects retained WHERE retained.sha256 = object.sha256
-       ) OR EXISTS (SELECT 1 FROM checkpoint_object_refs checkpoint WHERE checkpoint.sha256 = object.sha256)
-       OR EXISTS (SELECT 1 FROM source_recovery_objects recovery WHERE recovery.sha256 = object.sha256)
-       OR EXISTS (SELECT 1 FROM source_manifest_entries entry WHERE entry.sha256 = object.sha256 AND entry.sha256 != '') AS INTEGER) AS referenced
-FROM source_blob_reclaim_queue queue
-JOIN source_blob_objects object ON object.sha256 = queue.sha256
-ORDER BY queue.sha256
-LIMIT ?
-`
-
-type ListSourceBlobReclaimCandidatesRow struct {
-	Sha256         string `json:"sha256"`
-	Size           int64  `json:"size"`
-	StoredSize     int64  `json:"stored_size"`
-	StorageRelpath string `json:"storage_relpath"`
-	Referenced     int64  `json:"referenced"`
-}
-
-func (q *Queries) ListSourceBlobReclaimCandidates(ctx context.Context, limit int64) ([]ListSourceBlobReclaimCandidatesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listSourceBlobReclaimCandidates, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListSourceBlobReclaimCandidatesRow
-	for rows.Next() {
-		var i ListSourceBlobReclaimCandidatesRow
-		if err := rows.Scan(
-			&i.Sha256,
-			&i.Size,
-			&i.StoredSize,
-			&i.StorageRelpath,
-			&i.Referenced,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listSourceBranchHeadsUnderPath = `-- name: ListSourceBranchHeadsUnderPath :many
 WITH RECURSIVE location(id, rest) AS (
     SELECT root.id, CAST(?1 AS TEXT) || '/' FROM source_directories root
