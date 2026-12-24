@@ -252,13 +252,13 @@ func TestNavigationCandidateRechecksOnlyTheSelectedStoredAddress(t *testing.T) {
 	index := 1
 	req := api.ResolveMessageNavigationRequest{MessageID: "m", ContentSHA256: sessionstore.NavigationContentHash(content), ReferenceID: ref.ID, CandidateIndex: &index}
 	calls := 0
-	resolve := func(_ context.Context, _ *project.Project, _ api.Message, refs []api.NavigationReference) []api.NavigationReference {
+	resolve := func(_ context.Context, _ *project.Project, _ api.Message, refs []api.NavigationReference) ([]api.NavigationReference, error) {
 		calls++
 		if len(refs) != 1 || refs[0].Path != "b/same.go" || refs[0].WorkerID != "worker-1" || refs[0].Line != 12 || refs[0].EndLine != 20 || len(refs[0].Candidates) != 0 {
 			t.Fatalf("selected references = %+v", refs)
 		}
 		refs[0].Deleted = true
-		return refs
+		return refs, nil
 	}
 	out, err := mgr.Runner.Transcript.ResolveNavigation(t.Context(), sess.ID, req, resolve)
 	testutil.FailErr(t, "resolve selected candidate", err)

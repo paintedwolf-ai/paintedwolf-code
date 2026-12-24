@@ -249,7 +249,8 @@ func TestResolveNavigationJobBranchesAndHelpers(t *testing.T) {
 
 	t.Run("missing job or wrong project returns unavailable", func(t *testing.T) {
 		for _, jobID := range []string{"unknown-job", "other-proj-job"} {
-			out := nav.ResolveNavigationJob(t.Context(), people.Person{}, "s1", proj, jobID, baseRef)
+			out, err := nav.ResolveNavigationJob(t.Context(), people.Person{}, "s1", proj, jobID, baseRef)
+			testutil.FailErr(t, "resolve worker link", err)
 			if len(out) != 1 || out[0].Status != wire.NavigationUnavailable || out[0].WorkspaceKey != "" {
 				t.Fatalf("jobID=%s out=%+v, want unavailable", jobID, out)
 			}
@@ -257,14 +258,16 @@ func TestResolveNavigationJobBranchesAndHelpers(t *testing.T) {
 	})
 
 	t.Run("nil WorkerWorkspaces for write worker returns unavailable", func(t *testing.T) {
-		out := nav.ResolveNavigationJob(t.Context(), people.Person{}, "s1", proj, "write-job", baseRef)
+		out, err := nav.ResolveNavigationJob(t.Context(), people.Person{}, "s1", proj, "write-job", baseRef)
+		testutil.FailErr(t, "resolve worker link", err)
 		if len(out) != 1 || out[0].Status != wire.NavigationUnavailable || out[0].WorkspaceKey != "" {
 			t.Fatalf("nil WorkerWorkspaces out=%+v, want unavailable", out)
 		}
 	})
 
 	t.Run("reviewer resolves to subject checkpoint and fails closed when missing", func(t *testing.T) {
-		okOut := nav.ResolveNavigationJob(t.Context(), people.Person{}, "s1", proj, "reviewer-ok", baseRef)
+		okOut, err := nav.ResolveNavigationJob(t.Context(), people.Person{}, "s1", proj, "reviewer-ok", baseRef)
+		testutil.FailErr(t, "resolve worker link", err)
 		if len(okOut) != 1 ||
 			okOut[0].Status != wire.NavigationResolved ||
 			okOut[0].WorkerID != "subject-with-cp" ||
@@ -275,7 +278,8 @@ func TestResolveNavigationJobBranchesAndHelpers(t *testing.T) {
 			t.Fatalf("reviewer-ok out=%+v", okOut)
 		}
 		for _, badRev := range []string{"reviewer-missing-subject", "reviewer-no-cp"} {
-			badOut := nav.ResolveNavigationJob(t.Context(), people.Person{}, "s1", proj, badRev, baseRef)
+			badOut, err := nav.ResolveNavigationJob(t.Context(), people.Person{}, "s1", proj, badRev, baseRef)
+			testutil.FailErr(t, "resolve worker link", err)
 			if len(badOut) != 1 || badOut[0].Status != wire.NavigationUnavailable || badOut[0].CheckpointID != "" {
 				t.Fatalf("%s out=%+v, want unavailable", badRev, badOut)
 			}

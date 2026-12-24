@@ -2,9 +2,12 @@ package project
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -17,35 +20,43 @@ func TestNavigationExactHiddenPathSurvivesOrdinaryEdits(t *testing.T) {
 	name := filepath.Join(root, ".hidden", "ignored.txt")
 	testutil.FailErr(t, "hidden file", os.WriteFile(name, []byte("first"), 0600))
 	p := &Project{ID: "p", Roots: []Root{{ID: "r", Path: root}}}
-	refs := []api.NavigationReference{{Mention: ".hidden/ignored.txt", Path: ".hidden/ignored.txt", ProjectID: "p", RootID: "r", Explicit: true, Status: api.NavigationPending}}
-	out := ResolveNavigation(t.Context(), p, refs)
-	if out[0].Status != api.NavigationResolved {
+	ref := api.NavigationReference{Mention: ".hidden/ignored.txt", Path: ".hidden/ignored.txt", ProjectID: "p", RootID: "r", Explicit: true, Status: api.NavigationPending}
+	out, err := ResolveNavigation(t.Context(), p, ref)
+	testutil.FailErr(t, "resolve link", err)
+	if out.Status != api.NavigationResolved {
 		t.Fatalf("explicit: %+v", out)
 	}
 	testutil.FailErr(t, "edit target", os.WriteFile(name, []byte("different bytes"), 0600))
-	changed := ResolveNavigation(t.Context(), p, out)
-	if changed[0].Status != api.NavigationResolved || len(changed[0].Candidates) != 0 {
+	changed, err := ResolveNavigation(t.Context(), p, out)
+	testutil.FailErr(t, "resolve link", err)
+	if changed.Status != api.NavigationResolved || len(changed.Candidates) != 0 {
 		t.Fatalf("changed binding: %+v", changed)
 	}
 	testutil.FailErr(t, "delete target", os.Remove(name))
-	missing := ResolveNavigation(t.Context(), p, changed)
-	if missing[0].Status != api.NavigationMissing || missing[0].Path != out[0].Path || len(missing[0].Candidates) != 0 {
+	missing, err := ResolveNavigation(t.Context(), p, changed)
+	testutil.FailErr(t, "resolve link", err)
+	if missing.Status != api.NavigationMissing || missing.Path != out.Path || len(missing.Candidates) != 0 {
 		t.Fatalf("deleted binding: %+v", missing)
 	}
 	p.Roots = []Root{{ID: "replacement", Path: root}}
-	unavailable := ResolveNavigation(t.Context(), p, out)
-	if unavailable[0].Status != api.NavigationUnavailable || unavailable[0].RootID != "r" {
+	unavailable, err := ResolveNavigation(t.Context(), p, out)
+	testutil.FailErr(t, "resolve link", err)
+	if unavailable.Status != api.NavigationUnavailable || unavailable.RootID != "r" {
 		t.Fatalf("detached root=%+v", unavailable)
 	}
 }
 
-func TestNavigationCancellationDoesNotValidateOldBinding(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
+func TestNavigationWithoutAnAnswerKeepsItsReference(t *testing.T) {
+	ref := api.NavigationReference{Mention: "a.go", ProjectID: "p", RootID: "r", Path: "a.go", Status: api.NavigationResolved, Candidates: []api.NavigationTarget{}}
+	ended, cancel := context.WithCancel(t.Context())
 	cancel()
-	refs := []api.NavigationReference{{Mention: "a.go", ProjectID: "p", RootID: "r", Path: "a.go", Status: api.NavigationResolved}}
-	out := ResolveNavigation(ctx, &Project{ID: "p"}, refs)
-	if out[0].Status != api.NavigationPending {
-		t.Fatalf("canceled binding=%+v", out)
+	got, err := ResolveNavigation(ended, &Project{ID: "p"}, ref)
+	if !errors.Is(err, context.Canceled) || !reflect.DeepEqual(got, ref) {
+		t.Fatalf("ended request = %+v, %v", got, err)
+	}
+	failed := &os.PathError{Op: "stat", Path: "a.go", Err: syscall.EIO}
+	if status, err := NavigationRefusal(failed); !errors.Is(err, syscall.EIO) || status != "" {
+		t.Fatalf("failed read = %q, %v, want no answer", status, err)
 	}
 }
 
@@ -58,19 +69,19 @@ func BenchmarkNavigationExactRepository(b *testing.B) {
 	for _, name := range []string{"packages/pkg-0000/file-000.txt", "packages/pkg-0999/file-099.txt", ".git/HEAD", "README.md"} {
 		refs = append(refs, api.NavigationReference{ProjectID: "p", RootID: "r", Path: name})
 	}
-	for _, ref := range ResolveNavigation(b.Context(), p, refs) {
-		if ref.Status != api.NavigationResolved {
-			b.Fatalf("fixture unavailable: %+v", ref)
+	resolveAll := func() {
+		for _, ref := range refs {
+			resolved, err := ResolveNavigation(b.Context(), p, ref)
+			if err != nil || resolved.Status != api.NavigationResolved {
+				b.Fatalf("destination unavailable: %+v, %v", resolved, err)
+			}
 		}
 	}
+	resolveAll()
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		for _, ref := range ResolveNavigation(b.Context(), p, refs) {
-			if ref.Status != api.NavigationResolved {
-				b.Fatalf("destination unavailable: %+v", ref)
-			}
-		}
+		resolveAll()
 	}
 	b.StopTimer()
 	files, err := os.ReadDir(config)

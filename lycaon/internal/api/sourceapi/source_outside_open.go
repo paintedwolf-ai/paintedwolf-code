@@ -1,6 +1,7 @@
 package sourceapi
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -83,7 +84,7 @@ func (s *Workspace) trackOpenedOutsideFile(w http.ResponseWriter, r *http.Reques
 		s.responses.InvalidField(w, "path", "is program temporary storage, which has no history")
 		return
 	}
-	observed, err := observeOutsideFile(file)
+	observed, err := observeOutsideFile(r.Context(), file)
 	if err != nil {
 		s.writeSourceReadError(w, r, err)
 		return
@@ -121,8 +122,21 @@ func (s *Workspace) trackOpenedOutsideFile(w http.ResponseWriter, r *http.Reques
 	httpio.WriteJSON(w, http.StatusOK, wire.OpenedOutsideFile{RootID: p.Outside.ID, Path: rel, FileID: tracked.FileID, Location: dto})
 }
 
+// contextReader ends a long read with the request it serves.
+type contextReader struct {
+	ctx    context.Context
+	source io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.source.Read(p)
+}
+
 // Large files contribute a hash without retained bytes.
-func observeOutsideFile(f *os.File) (sourceledger.TrackInput, error) {
+func observeOutsideFile(ctx context.Context, f *os.File) (sourceledger.TrackInput, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return sourceledger.TrackInput{}, err
@@ -131,14 +145,14 @@ func observeOutsideFile(f *os.File) (sourceledger.TrackInput, error) {
 		return sourceledger.TrackInput{}, projectsource.ErrSourceIsDirectory
 	}
 	if info.Size() <= sourceblob.MaxRevisionContentBytes {
-		content, err := io.ReadAll(io.LimitReader(f, sourceblob.MaxRevisionContentBytes+1))
+		content, err := io.ReadAll(io.LimitReader(contextReader{ctx: ctx, source: f}, sourceblob.MaxRevisionContentBytes+1))
 		if err != nil {
 			return sourceledger.TrackInput{}, err
 		}
 		return sourceledger.TrackInput{Content: content, Size: int64(len(content))}, nil
 	}
 	hash := sha256.New()
-	size, err := io.Copy(hash, f)
+	size, err := io.Copy(hash, contextReader{ctx: ctx, source: f})
 	if err != nil {
 		return sourceledger.TrackInput{}, err
 	}

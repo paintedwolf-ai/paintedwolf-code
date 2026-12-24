@@ -186,16 +186,16 @@ func (s *Workspace) isOutsideProgramTempPath(ctx context.Context, abs string) bo
 // rules for both file-ID-bound and location-only outside navigation references.
 // When locationID is non-empty, resolution is bound strictly to that stable
 // location identity so replacing a location at the same path refuses access.
-func (s *Workspace) admitOutsideNavigationLocation(ctx context.Context, p *project.Project, sessionID, rel, locationID string) (sourceledger.ChatLocation, bool) {
+func (s *Workspace) admitOutsideNavigationLocation(ctx context.Context, p *project.Project, sessionID, rel, locationID string) (sourceledger.ChatLocation, bool, error) {
 	if s == nil || s.SourceLedger == nil || p == nil || p.Outside.ID == "" || strings.TrimSpace(sessionID) == "" {
-		return sourceledger.ChatLocation{}, false
+		return sourceledger.ChatLocation{}, false, nil
 	}
 	if !filepath.IsLocal(rel) || rel == "." || filepath.Clean(rel) != rel {
-		return sourceledger.ChatLocation{}, false
+		return sourceledger.ChatLocation{}, false, nil
 	}
 	abs := projectroot.OutsideAbs(rel)
 	if pathInsideAttached(p, abs) || s.isOutsideProgramTempPath(ctx, abs) {
-		return sourceledger.ChatLocation{}, false
+		return sourceledger.ChatLocation{}, false, nil
 	}
 	var (
 		location sourceledger.ChatLocation
@@ -208,20 +208,26 @@ func (s *Workspace) admitOutsideNavigationLocation(ctx context.Context, p *proje
 	} else {
 		location, found, err = s.SourceLedger.ChatLocationCovering(ctx, sessionID, rel)
 	}
-	if err != nil || !found || location.Hidden || location.AnchorIdentity == "" || !location.Available() || !location.Covers(rel) {
-		return sourceledger.ChatLocation{}, false
+	if err != nil {
+		if errors.Is(err, sourceledger.ErrHistoryNotFound) {
+			err = nil
+		}
+		return sourceledger.ChatLocation{}, false, err
+	}
+	if !found || location.Hidden || location.AnchorIdentity == "" || !location.Available() || !location.Covers(rel) {
+		return sourceledger.ChatLocation{}, false, nil
 	}
 	if pathInsideAttached(p, location.Directory()) {
-		return sourceledger.ChatLocation{}, false
+		return sourceledger.ChatLocation{}, false, nil
 	}
 	canonicalAbs := fspath.CanonicalPath(abs)
 	if confine.CurrentControlPlane().Contains(canonicalAbs) && !s.ownsSessionArea(ctx, location.SessionID, abs) {
-		return sourceledger.ChatLocation{}, false
+		return sourceledger.ChatLocation{}, false, nil
 	}
 	if location.Kind != sourceledger.ChatLocationFile && confine.ClassifyBlockedWrite(abs).Kind != confine.WriteSubjectOrdinary {
-		return sourceledger.ChatLocation{}, false
+		return sourceledger.ChatLocation{}, false, nil
 	}
-	return location, true
+	return location, true, nil
 }
 
 func (n sourceReadNavigation) outsideLocations() []wire.SourceChatLocation {

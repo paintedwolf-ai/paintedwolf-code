@@ -96,12 +96,14 @@ func TestMessageNavigationUsesWorkerTree(t *testing.T) {
 		{Mention: "worker.go", ProjectID: proj.ID, RootID: rootID, Path: "worker.go", Explicit: true, ID: "ref-0", Syntax: "code", Status: wire.NavigationPending},
 		{Mention: "primary.go", ProjectID: proj.ID, RootID: rootID, Path: "primary.go", Explicit: true, ID: "ref-1", Syntax: "code", Status: wire.NavigationPending},
 	}
-	out := server.ResolveNavigationWorkspace(t.Context(), owner, sess.ID, p, wire.Message{WorkerID: jobID}, refs)
+	out, err := server.ResolveNavigationWorkspace(t.Context(), owner, sess.ID, p, wire.Message{WorkerID: jobID}, refs)
+	testutil.FailErr(t, "resolve links", err)
 	if out[0].Status != wire.NavigationResolved || out[0].WorkerID != jobID || out[0].WorkspaceKey == "" || out[0].Incarnation == "" || out[1].Status != wire.NavigationMissing {
 		t.Fatalf("worker navigation=%+v", out)
 	}
 	refs[0].WorkerID = jobID
-	copied := server.ResolveNavigationWorkspace(t.Context(), owner, sess.ID, p, wire.Message{}, refs[:1])
+	copied, err := server.ResolveNavigationWorkspace(t.Context(), owner, sess.ID, p, wire.Message{}, refs[:1])
+	testutil.FailErr(t, "resolve links", err)
 	if copied[0].Status != wire.NavigationResolved || copied[0].WorkerID != jobID || copied[0].WorkspaceKey == "" {
 		t.Fatalf("copied worker destination=%+v", copied)
 	}
@@ -259,17 +261,19 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	p, err := srv.Sources.Workspace.ProjectRegistry.Get(t.Context(), proj.ID)
 	testutil.FailErr(t, "get project", err)
 	owner := people.Person{ID: sess.OwnerPersonID}
-	goneOut := srv.Admin.SessionAdmin.Navigation.ResolveNavigationJob(t.Context(), owner, sess.ID, p, goneJobID, []wire.NavigationReference{
+	goneOut, err := srv.Admin.SessionAdmin.Navigation.ResolveNavigationJob(t.Context(), owner, sess.ID, p, goneJobID, []wire.NavigationReference{
 		{ID: "ref-gone", Syntax: "link", Mention: "primary.go", ProjectID: proj.ID, RootID: rootID, Path: "primary.go", Explicit: true, Status: wire.NavigationPending},
 	})
+	testutil.FailErr(t, "resolve worker link", err)
 	if len(goneOut) != 1 || goneOut[0].Status != wire.NavigationUnavailable || goneOut[0].UnavailableReason != wire.NavigationUnavailableReasonWorkspaceGone {
 		t.Fatalf("gone worker navigation = %+v, want unavailable/workspace_gone", goneOut)
 	}
 
 	// 4. Shared-scope worker resolves against the project trunk with no worker_id or workspace_key.
-	sharedOut := srv.Admin.SessionAdmin.Navigation.ResolveNavigationJob(t.Context(), owner, sess.ID, p, sharedJobID, []wire.NavigationReference{
+	sharedOut, err := srv.Admin.SessionAdmin.Navigation.ResolveNavigationJob(t.Context(), owner, sess.ID, p, sharedJobID, []wire.NavigationReference{
 		{ID: "ref-shared", Syntax: "link", Mention: "primary.go", ProjectID: proj.ID, RootID: rootID, Path: "primary.go", Explicit: true, Status: wire.NavigationPending},
 	})
+	testutil.FailErr(t, "resolve worker link", err)
 	if len(sharedOut) != 1 || sharedOut[0].Status != wire.NavigationResolved || sharedOut[0].WorkerID != "" || sharedOut[0].WorkspaceKey != "" {
 		t.Fatalf("shared worker navigation = %+v, want resolved against project trunk", sharedOut)
 	}
