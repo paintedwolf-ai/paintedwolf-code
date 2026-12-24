@@ -27,7 +27,7 @@ func (e *Boundary) SetTypingTerminals(terminals TypingTerminals) {
 
 // continueTypedLine joins terminal input to the line it continues, so a command
 // typed in parts is judged as the command that runs.
-func (e *Boundary) continueTypedLine(args map[string]any, tc *tools.ToolContext) error {
+func (e *Boundary) continueTypedLine(args map[string]any, tc *tools.ToolContext) *toolrejection.ToolReject {
 	arg := tc.Invocation.Contract.KeystrokeArg
 	if arg == "" || e.typingTerminals == nil {
 		return nil

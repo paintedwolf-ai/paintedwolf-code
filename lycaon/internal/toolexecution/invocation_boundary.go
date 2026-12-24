@@ -54,8 +54,8 @@ func (e *Executor) applyPreInvokeBoundary(
 	// Pre-run readers inspect proven folder-variable values as data while the
 	// executable command source stays intact for the evaluator.
 	inspectArgs := e.Boundary.inspectionArgsForFolderVariables(ctx, tool, args, tc)
-	if err := e.Boundary.continueTypedLine(inspectArgs, &tc); err != nil {
-		return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, err)
+	if reject := e.Boundary.continueTypedLine(inspectArgs, &tc); reject != nil {
+		return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
 	}
 	if err := e.Boundary.preflightPackageExecution(ctx, tool, profileID, inspectArgs, &tc); err != nil {
 		return nil, tc, false, err
