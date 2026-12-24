@@ -91,14 +91,6 @@ func (f *fakeSourceLedger) ResolveHead(_ context.Context, _ string, _ sourcebran
 	return head, nil
 }
 
-func (f *fakeSourceLedger) LatestFileEffect(ctx context.Context, projectID string, branch sourcebranch.ID, fileID string) (sourceledger.Effect, bool, error) {
-	page, err := f.QueryFileEffects(ctx, projectID, branch, fileID, 0, 0, 1)
-	if err != nil || len(page.Effects) == 0 {
-		return sourceledger.Effect{}, false, err
-	}
-	return page.Effects[0], true, nil
-}
-
 func (f *fakeSourceLedger) SessionActivityFloor(context.Context, string, string) (int64, bool, error) {
 	return f.floor, f.floorFound, nil
 }

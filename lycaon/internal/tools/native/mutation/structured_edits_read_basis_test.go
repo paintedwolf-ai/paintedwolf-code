@@ -155,9 +155,6 @@ func (a testEditorAdapter) ApplyAgentEdit(ctx context.Context, projectID string,
 	}, nil
 }
 
-func (a testEditorAdapter) ApplyAgentEdits(context.Context, string, []tools.EditorDocumentEdit) ([]tools.EditorDocumentApplied, error) {
-	return nil, nil
-}
 func (a testEditorAdapter) VisitUnsavedDocuments(context.Context, string, sourcebranch.ID, string, string, bool, func(tools.EditorDocumentState) error) error {
 	return nil
 }

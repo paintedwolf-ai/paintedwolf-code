@@ -2,18 +2,13 @@ package survey
 
 import (
 	"context"
-	"path/filepath"
 	"time"
-
-	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/summarize"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -58,48 +53,4 @@ func (a *summaryAccess) qualify(root projectroot.RootRef, abs string) string {
 		return abs
 	}
 	return projectroot.Qualify(a.roots, a.activeRootID, root, abs)
-}
-
-// Only a complete, exact source window can establish the same document basis
-// as read. Internal gathering and partial summaries cannot advance it.
-func rememberSummaryReads(ctx context.Context, tctx tools.ToolContext, windows []summarize.PackWindow) {
-	for _, window := range windows {
-		if window.Inline || window.StartLine != 1 || window.Body == "" {
-			continue
-		}
-		resolved, ok := resolveSummaryWindow(tctx, window)
-		if !ok {
-			continue
-		}
-		documents, address, ok := sourceview.DocumentsFor(tctx, resolved)
-		if !ok {
-			continue
-		}
-		branch, err := tctx.SourceBranch(address.RootID)
-		if err != nil {
-			continue
-		}
-		doc, open, err := documents.OpenDocument(ctx, tctx.Identity.ProjectID, branch, address.RootID, address.Path)
-		if err != nil || !open {
-			continue
-		}
-		lines := toolkit.SplitLines(doc.Text)
-		if window.EndLine != len(lines) || window.Body != hostmarker.FormatNumberedLines(lines, 1) {
-			continue
-		}
-		documents.RememberAgentRead(tctx.Identity.ProjectID, tctx.Identity.SessionID, doc)
-	}
-}
-
-// resolveSummaryWindow locates a file window by the root identity it carries.
-func resolveSummaryWindow(tctx tools.ToolContext, window summarize.PackWindow) (projectpaths.Resolved, bool) {
-	if window.RootID == "" || window.ScopeRel == "" || window.ScopeRel == "." {
-		return projectpaths.Resolved{}, false
-	}
-	for _, root := range tctx.Source.Roots {
-		if root.ID == window.RootID {
-			return projectpaths.Resolved{Root: root, ScopeRel: window.ScopeRel, Abs: filepath.Join(root.Path, filepath.FromSlash(window.ScopeRel)), DisplayPath: window.Path}, true
-		}
-	}
-	return projectpaths.Resolved{}, false
 }

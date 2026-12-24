@@ -32,7 +32,7 @@ func TestGitCommitStagesHumanPolicyWithoutEditingIt(t *testing.T) {
 			t.Errorf("committed policy = %q, want %q", got, content)
 		}
 		write := &WriteTool{Boundary: boundary}
-		_, err := write.Run(t.Context(), map[string]any{"path": path, "content": "Agent-authored rules\n"}, tctx)
+		_, err := write.Apply(t.Context(), WriteInput{Path: path, Content: "Agent-authored rules\n"}, tctx)
 		if err == nil {
 			t.Error("policy write succeeded without review")
 		}

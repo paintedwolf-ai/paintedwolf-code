@@ -125,12 +125,12 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 	_, err = f.Invoke(t, t.Context(), "write", map[string]any{
 		"path":    filepath.Join(siblingWT, "src/item.go"),
 		"content": "package src\n// UpdatedCommandToken\n",
-	}, writeTool.Run)
+	}, writeFile(writeTool))
 	testutil.FailErr(t, "write sibling file", err)
 	_, err = f.Invoke(t, t.Context(), "write", map[string]any{
 		"path":    filepath.Join(unrelatedDir, "note.txt"),
 		"content": "external note\n",
-	}, writeTool.Run)
+	}, writeFile(writeTool))
 	testutil.FailErr(t, "write unrelated external file", err)
 	repochange.UseDebounce(t.Context(), repochange.DefaultDebounce)()
 
@@ -396,7 +396,7 @@ func assertPrimaryCredentialRefresh(t *testing.T, f *programtest.Fixture, writeT
 	_, err := f.Invoke(t, t.Context(), "write", map[string]any{
 		"path":    ".env.local",
 		"content": "LOCAL_SECRET=in-root-credential-8899\n",
-	}, writeTool.Run)
+	}, writeFile(writeTool))
 	testutil.FailErr(t, "write in-root credential", err)
 	repochange.UseDebounce(t.Context(), repochange.DefaultDebounce)()
 	testutil.FailErr(t, "await in-root credential refresh", files.Await(t.Context(), tools.CredentialWait{ProjectID: testdbseed.DefaultProjectID}))
@@ -485,5 +485,12 @@ func TestPrimaryUntouchedGuardRejectsDisturbances(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "primary-initial-4411") || strings.Contains(err.Error(), "primary-edited-9999") {
 		t.Fatalf("primary .env error leaked secret bytes: %v", err)
+	}
+}
+
+func writeFile(writer *native.WriteTool) func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	return func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		_, err := writer.Apply(ctx, native.WriteInput{Path: args["path"].(string), Content: args["content"].(string), Admission: native.WriteConversational}, tc)
+		return "", err
 	}
 }

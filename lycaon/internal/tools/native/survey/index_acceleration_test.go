@@ -30,7 +30,7 @@ func TestSummarize_PatternBloomFilterPruning(t *testing.T) {
 
 	tool := testSummarizeTool(t, dir)
 	tool.Catalog = catalog
-	raw, err := tool.Run(context.Background(), map[string]any{"path": ".", "pattern": "UniqueBloomTargetToken"}, nativefixture.Context(dir))
+	raw, err := briefingJSON(context.Background(), tool, SummarizeRequest{Path: ".", Pattern: "UniqueBloomTargetToken"}, nativefixture.Context(dir))
 	testutil.FailErr(t, "run summarize pattern", err)
 	res := decodeSummarizeResponse(t, raw)
 	if res.Coverage.MatchesObserved != 1 {
