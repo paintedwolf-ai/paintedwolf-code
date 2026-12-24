@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 31517e3b59d40b29b927cc404ed9dd387cc1c2709ef592f21a17a6a8175317af
+DDL SHA-256 5323321c3893bf0f27f7fbb6c9b52655756980fd4870a672fa5bb13ed0f08d94
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -601,12 +601,6 @@ CREATE TABLE endpoint_readiness(target TEXT NOT NULL, protocol TEXT NOT NULL, me
 
 ```sql
 CREATE TABLE coverage(relation TEXT NOT NULL, reason TEXT NOT NULL, subject TEXT, count INTEGER NOT NULL);
-```
-
-## records.diagnostics
-
-```sql
-CREATE TABLE diagnostics(reason TEXT NOT NULL, stage TEXT NOT NULL, relation TEXT NOT NULL, lang TEXT, path TEXT, line INTEGER, col INTEGER, entity_id TEXT, detail TEXT);
 ```
 
 ## records.costs
