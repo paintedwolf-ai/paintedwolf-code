@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LycaonClient } from "../api/client.ts";
 import type { ContentReviewRule, ReviewSettingsResponse } from "../api/types.ts";
