@@ -67,9 +67,9 @@ func packageRunBoundary(t *testing.T, source tools.InvocationSource, scratch str
 		Source:     source, Host: tools.InvocationHost{SessionScratchDir: scratch},
 	}
 	boundary := NewExecutor(nil, nil, "").Boundary
-	testutil.FailErr(t, "recognize the package run", boundary.preflightPackageExecution(t.Context(), "command", "", map[string]any{"command": "npm install"}, &tc))
+	testutil.FailErr(t, "recognize the package run", boundary.preflightPackageExecution(t.Context(), "command", "", map[string]any{"command": "luarocks install luasocket"}, &tc))
 	if tc.Files.PackageExecution == nil {
-		t.Fatal("npm install was not recognized as a package run")
+		t.Fatal("the install was not recognized as a package run")
 	}
 	request := hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(tc, nil))
 	request.ReadOnlyProject = source.ReadOnly
