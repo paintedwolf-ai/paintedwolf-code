@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -33,7 +34,7 @@ func TestContentApplyPartialReturnsOneHostComposedResult(t *testing.T) {
 	}
 	done := make(chan gateResult, 1)
 	go func() {
-		content, gateErr := gate.GateApply(ctx, "edit", projectpaths.Resolved{DisplayPath: "notes.txt"}, &before, "ONE\nkeep a\nkeep b\nTHREE\n", tools.ToolContext{
+		content, gateErr := gate.GateApply(ctx, "edit", projectpaths.Resolved{Abs: filepath.Join(projectDir, "notes.txt"), DisplayPath: "notes.txt"}, &before, "ONE\nkeep a\nkeep b\nTHREE\n", tools.ToolContext{
 			Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: projectDir, IsPrimary: true}},
 				ActiveRootID: "r1"},
 			Identity: tools.InvocationIdentity{SessionID: sess.ID,
