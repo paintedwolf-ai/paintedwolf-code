@@ -215,7 +215,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				}
 				gate.Finish(ctx, result, err)
 				recordDatabaseUncreditedReads(tc.Effects.Out, result.UncreditedRecordReads, rootID)
-				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.EffectNone}
+				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.EffectNone, DatabaseReads: result.Reads()}
 				if n := len(result.Commits); n != 0 {
 					receipt := result.Commits[n-1]
 					outcome.EffectCertainty = toolcontract.EffectCompleted

@@ -258,7 +258,8 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	if err := ask.check(ctx); err != nil {
 		return err
 	}
-	if err := s.execute(ctx, p, deps); err != nil {
+	stmt := StatementResult{Index: s.statements, Read: toolcontract.DatabaseStatement{Index: s.statements}}
+	if err := s.execute(ctx, p, deps, &stmt.Read); err != nil {
 		if s.records.Untrusted() {
 			s.result.Untrusted = true
 			s.copyState.MarkUntrusted()
@@ -307,7 +308,7 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 		}
 	}
 	s.store.retainViews()
-	stmt := StatementResult{Index: s.statements}
+	stmt.Read.Missing = missingEvidence(s.records.StatementCoverage(), deps)
 	if reason := s.result.recordSources(deps); reason != "" {
 		stmt.Status = 3
 		stmt.IncompleteEvidence = true
@@ -374,7 +375,7 @@ func persistentTarget(p *admit.Plan) string {
 	return strings.Join(names, ", ")
 }
 
-func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err error) {
+func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof, read *toolcontract.DatabaseStatement) (err error) {
 	if err := sqlconn.Authorize(s.store.c, p.Check); err != nil {
 		return err
 	}
@@ -405,6 +406,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	if s.reader != nil {
 		return s.reader.consume(ctx, rows, deps)
 	}
+	readRelations(p, s.records.BoundTableAliases, read)
 	credit := planRowCredit(p, colInfo, s.records.BoundTableAliases)
 	delivery := rowDelivery{emit: func(b []byte, mappings []toolcontract.StreamSourceMapping) error {
 		return s.emit(ctx, deps, b, mappings)
@@ -422,6 +424,8 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 		return streamErr
 	}
 	s.delivered += out.rows
+	read.Rows = out.rows
+	read.Totals = credit.tally.totals()
 	if out.truncated {
 		s.store.tracing = nil
 		if len(p.Writes) > 0 {
@@ -429,11 +433,18 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 		}
 		credit.noteCut()
 		s.result.OutputTruncated = true
+		read.OutputCut = true
 		s.records.RecordDeliveryTruncation("output_truncated")
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement=%d truncated_output=true\n", s.statements)
 	}
 	if len(credit.uncredited) > 0 {
 		s.result.UncreditedRecordReads = append(s.result.UncreditedRecordReads, credit.uncredited...)
+	}
+	for _, u := range credit.uncredited {
+		// OutputCut states a cut; the rows before it kept their credit.
+		if u.Reason != UncreditedCut {
+			read.Uncredited = append(read.Uncredited, toolcontract.UncreditedRelation{Relation: u.Relation, Reason: u.Reason})
+		}
 	}
 	return nil
 }

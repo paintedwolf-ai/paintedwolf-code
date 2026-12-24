@@ -416,6 +416,17 @@ func renderGo(cfg Config, retirements map[string]toolRetirement) []byte {
 	b.WriteString("func Role(name string) string {\n")
 	b.WriteString("\treturn activityRoles[strings.ToLower(strings.TrimSpace(name))]\n")
 	b.WriteString("}\n")
+	b.WriteString("\nvar activityHeadlines = map[string]string{\n")
+	for _, name := range sortedKeys(presentations) {
+		if headline := presentations[name].Headline; headline != "" {
+			fmt.Fprintf(&b, "%q: %q,\n", name, headline)
+		}
+	}
+	b.WriteString("}\n\n")
+	b.WriteString("// Headline is the activity headline a tool declares, or empty.\n")
+	b.WriteString("func Headline(name string) string {\n")
+	b.WriteString("\treturn activityHeadlines[strings.ToLower(strings.TrimSpace(name))]\n")
+	b.WriteString("}\n")
 	b.WriteString("\nvar actionLabels = map[string]string{\n")
 	labels := cfg.Labels()
 	for _, name := range sortedKeys(labels) {

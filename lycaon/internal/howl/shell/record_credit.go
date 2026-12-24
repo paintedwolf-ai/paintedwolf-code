@@ -43,6 +43,7 @@ type rowCreditPlan struct {
 	uncredited        []UncreditedRecordRead
 	notedNullIdentity bool
 	notedTransformed  bool
+	tally             *recordTally
 }
 
 type dbTableKey struct {
@@ -159,19 +160,24 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 		relation:     rel,
 		identityCols: idCols,
 		contentCols:  cand.contentCols,
+		tally:        planTally(rel, byCol),
 	}
 }
 
 func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, servedBy func(name string) []string) []recordrelations.Relation {
+	read, _ := recordRelationsRead(p, shape, servedBy)
+	return slices.DeleteFunc(read, func(rel recordrelations.Relation) bool { return !rel.GroundsEvidence() })
+}
+
+// recordRelationsRead lists the record relations a statement reads, in name
+// order, and reports whether it reads any other table.
+func recordRelationsRead(p *admit.Plan, shape admit.SelectShape, servedBy func(name string) []string) (out []recordrelations.Relation, other bool) {
 	seen := map[recordrelations.Name]bool{}
-	var out []recordrelations.Relation
 	add := func(name string) {
-		rel, ok := recordrelations.Lookup(name)
-		if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" || seen[rel.Name] {
-			return
+		if rel, ok := recordrelations.Lookup(name); ok && !seen[rel.Name] {
+			seen[rel.Name] = true
+			out = append(out, rel)
 		}
-		seen[rel.Name] = true
-		out = append(out, rel)
 	}
 	nonRecordRead := map[string]bool{}
 	for obj := range p.Reads {
@@ -198,7 +204,7 @@ func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, servedBy func
 	slices.SortFunc(out, func(a, b recordrelations.Relation) int {
 		return strings.Compare(string(a.Name), string(b.Name))
 	})
-	return out
+	return out, len(nonRecordRead) > 0
 }
 
 // DirectRecordQuery returns an executable read-only sqlite3 query that projects

@@ -87,6 +87,24 @@ type Evidence struct {
 	Content  []string `yaml:"content,omitempty"`
 }
 
+// Presentation is the action card of a read of the relation.
+type Presentation struct {
+	// Tool names the tool-presentation.yaml entry whose card the read has.
+	Tool string `yaml:"tool"`
+	// Noun is what a complete read states it found. Empty states no number.
+	Noun string `yaml:"noun,omitempty"`
+	// Total counts through columns instead of rows.
+	Total *Total `yaml:"total,omitempty"`
+}
+
+// Total declares a relation whose rows are counts: Sum is added up by Level,
+// and Whole is 1 on a row that counts its whole scope.
+type Total struct {
+	Sum   string `yaml:"sum"`
+	Level string `yaml:"level"`
+	Whole string `yaml:"whole"`
+}
+
 // Source names where a host-built example takes a required value from.
 type Source struct {
 	Relation Name   `yaml:"relation"`
@@ -163,6 +181,7 @@ type Entry struct {
 	Persistable         *bool               `yaml:"persistable"`
 	Completeness        Completeness        `yaml:"completeness"`
 	Requires            []Require           `yaml:"requires,omitempty"`
+	Presentation        Presentation        `yaml:"presentation,omitempty"`
 	Fields              []Field             `yaml:"fields,omitempty"`
 	// ResultUntypedUntil marks a relation whose reader builds its result from
 	// maps, so no field can be accounted until that card types it.

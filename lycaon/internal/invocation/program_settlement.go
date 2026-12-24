@@ -91,7 +91,11 @@ func (r *SQLRecorder) SettleChild(ctx context.Context, executionID string, in to
 	if in.Conflict != nil {
 		conflict = *in.Conflict
 	}
-	settleBytes := int64(len(result.Terminal) + len(result.StopCode.String()) + len(in.HostStopCode) + len(result.EffectCertainty) + len(evidence.Kind) + len(evidence.EvidenceRef) + len(evidence.OwnerRef) + len(evidence.RecoveryRef) + len(evidence.HeldVersionID) + len(in.AcceptedRevision) + len(in.PublishedRevision) + len(in.DetailReference) + len(in.JobHandle) + len(conflict.Path) + len(conflict.ExpectedRevision) + len(conflict.ObservedRevision) + 32)
+	statements, err := result.DatabaseReads.Encode()
+	if err != nil {
+		return err
+	}
+	settleBytes := int64(len(result.Terminal) + len(result.StopCode.String()) + len(in.HostStopCode) + len(result.EffectCertainty) + len(evidence.Kind) + len(evidence.EvidenceRef) + len(evidence.OwnerRef) + len(evidence.RecoveryRef) + len(evidence.HeldVersionID) + len(in.AcceptedRevision) + len(in.PublishedRevision) + len(in.DetailReference) + len(in.JobHandle) + len(conflict.Path) + len(conflict.ExpectedRevision) + len(conflict.ObservedRevision) + len(statements) + 32)
 	settleBytes += int64(len(in.ConsumerClosedExecutions))
 	if err := chargeProgramTrace(ctx, tx, programID, 1, settleBytes, traceChargeChildSettlement); err != nil {
 		return err
@@ -99,7 +103,7 @@ func (r *SQLRecorder) SettleChild(ctx context.Context, executionID string, in to
 	if err := recordConsumerClosures(ctx, tx, programID, executionID, operation, in); err != nil {
 		return err
 	}
-	transition, err := tx.ExecContext(ctx, settleChildSQL, string(result.Terminal), in.OwnerInvoked, result.Status, result.StopCode.String(), in.HostStopCode, in.OutputPublishable, result.Complete, result.PublicationEligible, int(result.PublicationBasis), string(result.EffectCertainty), evidence.Kind, evidence.EvidenceRef, evidence.OwnerRef, evidence.RecoveryRef, evidence.HeldVersionID, in.AcceptedRevision, in.PublishedRevision, in.DetailReference, in.JobHandle, conflict.Path, conflict.ExpectedRevision, conflict.ObservedRevision, time.Now().UTC().Format(time.RFC3339Nano), executionID)
+	transition, err := tx.ExecContext(ctx, settleChildSQL, string(result.Terminal), in.OwnerInvoked, result.Status, result.StopCode.String(), in.HostStopCode, in.OutputPublishable, result.Complete, result.PublicationEligible, int(result.PublicationBasis), string(result.EffectCertainty), evidence.Kind, evidence.EvidenceRef, evidence.OwnerRef, evidence.RecoveryRef, evidence.HeldVersionID, in.AcceptedRevision, in.PublishedRevision, in.DetailReference, in.JobHandle, conflict.Path, conflict.ExpectedRevision, conflict.ObservedRevision, statements, time.Now().UTC().Format(time.RFC3339Nano), executionID)
 	if err != nil {
 		return err
 	}

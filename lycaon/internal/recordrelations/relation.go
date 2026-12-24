@@ -38,10 +38,16 @@ type Relation struct {
 	Persistable         bool
 	Completeness        Completeness
 	Requires            []Require
+	Presentation        Presentation
 	// Columns are the visible DDL columns in order; Arguments are the hidden
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
 	Arguments []string
+}
+
+// GroundsEvidence reports whether a delivered row can be credited.
+func (r Relation) GroundsEvidence() bool {
+	return r.Evidence.Kind != "" && r.Evidence.Kind != NoEvidence
 }
 
 // All returns a copy of every compiled relation in name order.

@@ -128,6 +128,8 @@ type ProducerResult struct {
 	PublicationBasis    PublicationBasis
 	EffectCertainty     EffectCertainty
 	Evidence            OperationEvidence
+	// DatabaseReads is set by sqlite3 only.
+	DatabaseReads *DatabaseReads
 }
 
 // PublicationBasis is supplied by a classified native producer. Ordinary or

@@ -15,6 +15,10 @@
 # completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision
 # requires      columns a read must pin by equality, each with the relation and
 #               column a host-built example takes a value from (newest by order)
+# presentation  tool: the tool-presentation.yaml entry whose action card a read of
+#               the relation has. noun: what a complete read counts; without it
+#               the card states no number. total: count by columns, not rows.
+#               A relation without one reads as a command.
 # fields        fields of the reader's typed result that are not a same-named
 #               column of the relation their declaring type becomes rows of
 #               (a sibling relation's column does not count), keyed by Go type
@@ -82,6 +86,7 @@ relations:
     untrusted: [body]
     persistable: false
     completeness: retained_body
+    presentation: { tool: recall }
     fields:
       - { field: recall.Result.history, column: message_id }
       - { field: recall.Result.scope_stated, drop: echo }
@@ -114,6 +119,7 @@ relations:
     untrusted: [body]
     persistable: false
     completeness: retained_body
+    presentation: { tool: recall }
     fields:
       - { field: recall.HistoryEntry.handles, column: handle_id }
   observations:
@@ -124,6 +130,7 @@ relations:
     untrusted: [snippet]
     persistable: false
     completeness: delivery_only
+    presentation: { tool: recall, noun: results }
     fields:
       - { field: recall.Result.hits, column: handle_id }
       - { field: recall.Hit.record_request, drop: related }
@@ -143,6 +150,7 @@ relations:
     untrusted: [text]
     persistable: false
     completeness: retained_body
+    presentation: { tool: recall }
     requires:
       - { column: handle_id, from: { relation: observations, column: handle_id, order: created_at } }
     fields:
@@ -168,6 +176,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: ledger_window
+    presentation: { tool: source_history }
     fields:
       - { field: survey.sourceHistoryResponse.mode, drop: echo }
       - { field: survey.sourceHistoryResponse.recorded, drop: derived }
@@ -219,6 +228,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: ledger_window
+    presentation: { tool: source_history }
     fields:
       - { field: survey.sourceHistoryResponse.effects, column: seq }
       - { field: survey.sourceHistoryResponse.version_id, column: version_id }
@@ -240,6 +250,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: ledger_window
+    presentation: { tool: source_history }
     fields:
       - { field: survey.sourceHistoryResponse.intervals, column: start_line }
   source_diff:
@@ -250,6 +261,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: ledger_window
+    presentation: { tool: source_history }
     requires:
       - { column: path, from: { relation: source_changes, column: path, order: seq } }
       - { column: base_version_id, from: { relation: source_changes, column: parent_version_id, order: seq } }
@@ -266,6 +278,7 @@ relations:
     untrusted: [about, parked_reason]
     persistable: false
     completeness: delivery_only
+    presentation: { tool: worker_history }
     fields:
       - { field: worker.workerHistoryResult.worker, column: name }
       - { field: worker.workerHistoryResult.scope_mode, drop: related }
@@ -282,6 +295,7 @@ relations:
     untrusted: [text]
     persistable: false
     completeness: delivery_only
+    presentation: { tool: worker_history }
     fields:
       - { field: worker.workerHistoryMessage.from, column: from_actor }
   worker_reports:
@@ -386,6 +400,7 @@ relations:
     untrusted: [error]
     persistable: true
     completeness: delivery_only
+    presentation: { tool: scan_list }
     fields:
       - { field: toolapi.ListScansResponse.scans, column: scan_id }
       - { field: toolapi.ListScansResponse.count, drop: derived }
@@ -423,6 +438,7 @@ relations:
     untrusted: [summary]
     persistable: true
     completeness: delivery_only
+    presentation: { tool: scan_query }
     fields:
       - { field: api.ScanQueryResponse.findings, column: fingerprint }
       - { field: api.ScanQueryResponse.guidance, drop: prose }
@@ -479,6 +495,7 @@ relations:
     untrusted: [message]
     persistable: true
     completeness: delivery_only
+    presentation: { tool: scan_query }
     fields:
       - { field: toolapi.ScanGroupsQueryResult.page_contract, drop: paging }
       - { field: toolapi.ScanGroupsQueryResult.scan_ids, column: scan_id }
@@ -499,6 +516,7 @@ relations:
     untrusted: [detail]
     persistable: true
     completeness: delivery_only
+    presentation: { tool: scan_query }
     fields:
       - { field: toolapi.ScanCoverageQueryResult.scan_ids, column: scan_id }
       - { field: toolapi.ScanCoverageQueryResult.scope, drop: derived }
@@ -519,6 +537,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: delivery_only
+    presentation: { tool: scan_summary, noun: findings, total: { sum: finding_count, level: severity, whole: scope_complete } }
     requires:
       - { column: scan_id, from: { relation: scan_runs, column: scan_id, order: started_at } }
     fields:
@@ -544,6 +563,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: delivery_only
+    presentation: { tool: scan_summary }
     requires:
       - { column: pass_id, from: { relation: scan_runs, column: pass_id, order: started_at } }
     fields:
@@ -564,6 +584,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: delivery_only
+    presentation: { tool: scan_compare }
     requires:
       - { column: new_scan_id, from: { relation: scan_runs, column: scan_id, order: started_at } }
     fields:
@@ -750,6 +771,7 @@ relations:
     untrusted: [summary]
     persistable: false
     completeness: delivery_only
+    presentation: { tool: workflow_catalog_summaries }
     fields:
       - { field: workflow.workflowCatalogSummariesResult.bundled_workflows, column: id }
       - { field: workflow.workflowCatalogSummariesResult.session_workflows, column: id }
@@ -795,6 +817,7 @@ relations:
     untrusted: [purpose, chat_title]
     persistable: false
     completeness: delivery_only
+    presentation: { tool: secret_list, noun: secrets }
     fields:
       - { field: native.secretListResult.items, column: reference }
       - { field: native.secretListResult.count, drop: derived }

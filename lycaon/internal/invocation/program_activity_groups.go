@@ -39,6 +39,9 @@ func readActivityGroups(ctx context.Context, tx *sql.Tx, program string, declare
 		if err != nil {
 			return nil, err
 		}
+		if err := presentRecordRead(ctx, tx, program, receipts[0], g); err != nil {
+			return nil, err
+		}
 		g.key = activityKey{node: receipts[0].NodeID, operation: g.input.operation, scope: g.input.scope}
 		if g.input.operation == backgroundOperation {
 			g.key = activityKey{launch: receipts[0].ID}
@@ -69,7 +72,7 @@ func groupActivity(g activityGroup) api.CommandActivity {
 	if rule.process {
 		processTarget = activityProcessTarget(g.input)
 	}
-	return api.CommandActivity{ID: g.input.receipt.ID, Group: rule.group, HeadlineTier: rule.headlineTier, Phase: rule.phase, Label: rule.label, Subject: activitySubjectForRule(g.input, rule), ProcessTarget: processTarget, Directory: stringArgument(g.input.arguments, "cwd"), JobHandle: g.input.receipt.JobHandle, State: state, Outcome: outcome, StatusCode: activityStatusCode(g, rule, state), ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Repetitions: g.counts.total, Steps: []api.CommandActivityStep{}}
+	return api.CommandActivity{ID: g.input.receipt.ID, Group: rule.group, HeadlineTier: rule.headlineTier, Phase: rule.phase, Label: rule.label, Subject: activitySubjectForRule(g.input, rule), ProcessTarget: processTarget, Directory: stringArgument(g.input.arguments, "cwd"), JobHandle: g.input.receipt.JobHandle, State: state, Outcome: outcome, StatusCode: activityStatusCode(g, rule, state), ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Repetitions: g.counts.total, Found: g.input.found, Steps: []api.CommandActivityStep{}}
 }
 
 // activityStatusCode copies a single external process's exit code when it
@@ -148,6 +151,10 @@ func appendActivityStep(a *api.CommandActivity, g activityGroup) {
 	a.ExecutionCount += c.total
 	a.FailedCount += c.failed + c.refused + c.interrupted
 	a.WaitingCount += c.waiting
+	if a.ExecutionCount > 1 {
+		// One number cannot speak for several executions.
+		a.Found = nil
+	}
 	a.UncertainEffects += c.uncertain
 	a.CompletedEffects += c.effects
 	a.ExecutionIDs = append(a.ExecutionIDs, g.input.receipt.ID)
@@ -318,7 +325,7 @@ func composeActivityGroupsWith(declared activityDeclarations, groups []activityG
 // Membership is fixed at recording time: same phase, no launches, no external processes.
 func activityFolds(active, g activityGroup) bool {
 	ar, gr := active.rule, g.rule
-	if ar.group != gr.group || ar.process || gr.process {
+	if ar.group != gr.group || ar.reader != gr.reader || ar.process || gr.process {
 		return false
 	}
 	return active.input.operation != backgroundOperation && g.input.operation != backgroundOperation &&

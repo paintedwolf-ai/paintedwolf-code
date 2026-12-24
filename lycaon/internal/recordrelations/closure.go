@@ -24,6 +24,8 @@ type Table struct {
 type Vocabulary struct {
 	Owners        map[string]bool
 	EvidenceKinds map[string]bool
+	// HasCard reports whether a tool declares an action card.
+	HasCard func(tool string) bool
 }
 
 // Close joins the catalog with the DDL. Every entry must have exactly one
@@ -53,8 +55,11 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		if e.Evidence.Kind != NoEvidence && !vocab.EvidenceKinds[e.Evidence.Kind] {
 			errs = append(errs, fmt.Errorf("record relation %s: unknown evidence kind %q", name, e.Evidence.Kind))
 		}
+		if card := e.Presentation; card != (Presentation{}) && !vocab.HasCard(card.Tool) {
+			errs = append(errs, fmt.Errorf("record relation %s: presentation %q names no action card", name, card.Tool))
+		}
 		r := Relation{Name: name, Database: e.Database, Kind: e.Kind, Owner: e.Owner, ExecutionCapability: e.ExecutionCapability, Evidence: e.Evidence,
-			Untrusted: e.Untrusted, Persistable: *e.Persistable, Completeness: e.Completeness, Requires: e.Requires}
+			Untrusted: e.Untrusted, Persistable: *e.Persistable, Completeness: e.Completeness, Requires: e.Requires, Presentation: e.Presentation}
 		for _, col := range t.Columns {
 			if col.Hidden {
 				r.Arguments = append(r.Arguments, col.Name)
@@ -69,6 +74,9 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		named := slices.Concat(e.Evidence.Identity, e.Evidence.Content, e.Untrusted)
 		for _, q := range e.Requires {
 			named = append(named, q.Column)
+		}
+		if total := e.Presentation.Total; total != nil {
+			named = append(named, total.Sum, total.Level, total.Whole)
 		}
 		for _, f := range e.Fields {
 			if f.Column != "" {

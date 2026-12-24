@@ -230,6 +230,14 @@
         "sqlite3-option-column",
         "sqlite3-option-separator",
         "sqlite3-option-nullvalue"
+      ],
+      "activity": [
+        {
+          "when": "always",
+          "group": "Running commands",
+          "label": "Run command",
+          "phase": "execute"
+        }
       ]
     },
     {

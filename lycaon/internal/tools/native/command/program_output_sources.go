@@ -162,7 +162,7 @@ func commitRecordDelivery(ctx context.Context, recorder *invocation.SQLRecorder,
 		return
 	}
 	rel, ok := recordrelations.Lookup(relName)
-	if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
+	if !ok || !rel.GroundsEvidence() {
 		return
 	}
 	if credited[first.Source.SourceID] {
@@ -523,7 +523,7 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 			continue
 		}
 		rel, ok := recordrelations.Lookup(relName)
-		if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
+		if !ok || !rel.GroundsEvidence() {
 			continue
 		}
 		seenUncredited[m.Source.SourceID] = true

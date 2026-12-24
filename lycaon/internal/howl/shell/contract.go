@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // Invocation carries the fully expanded argv excluding the command name.
@@ -127,6 +128,7 @@ type StatementResult struct {
 	UnresolvedCalls    int64
 	LimitedFiles       int64
 	LimitedUnscoped    bool
+	Read               toolcontract.DatabaseStatement
 }
 
 // PrefixNarrows reports files left out at the resource limit only by reads
@@ -138,6 +140,18 @@ func (r Result) PrefixNarrows() bool {
 // Partial describes delivery completeness independently of exit status. A
 // later failure can follow partial evidence, committed data or clipped rows.
 func (r Result) Partial() bool { return r.IncompleteEvidence || r.OutputTruncated }
+
+// Reads is what the completed statements read, or nil when none completed.
+func (r Result) Reads() *toolcontract.DatabaseReads {
+	if len(r.Statements) == 0 {
+		return nil
+	}
+	out := &toolcontract.DatabaseReads{}
+	for _, stmt := range r.Statements {
+		out.Statements = append(out.Statements, stmt.Read)
+	}
+	return out
+}
 
 type Commit struct {
 	// Affected records direct user DML changes only. DDL and host work do not count.

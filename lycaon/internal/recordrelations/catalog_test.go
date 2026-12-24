@@ -120,7 +120,7 @@ func compiledTables() map[Name]Table {
 }
 
 func compiledVocabulary() Vocabulary {
-	v := Vocabulary{Owners: map[string]bool{}, EvidenceKinds: map[string]bool{}}
+	v := Vocabulary{Owners: map[string]bool{}, EvidenceKinds: map[string]bool{}, HasCard: func(string) bool { return true }}
 	for _, r := range compiled {
 		v.Owners[r.Owner] = true
 		v.EvidenceKinds[r.Evidence.Kind] = true
