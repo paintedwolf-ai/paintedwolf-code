@@ -269,6 +269,25 @@ mod tests {
     }
 
     #[test]
+    fn a_payload_no_package_can_have_is_refused() {
+        let fixture = Fixture::new();
+        for rows in [
+            json!([{"path": "lib", "kind": "symlink", "mode": 0o777, "sha256": null, "size": null, "target": "missing"}]),
+            json!([{"path": "lib", "kind": "symlink", "mode": 0o777, "sha256": null, "size": null, "target": "../outside"}]),
+            json!([
+                {"path": "a", "kind": "symlink", "mode": 0o777, "sha256": null, "size": null, "target": "b"},
+                {"path": "b", "kind": "symlink", "mode": 0o777, "sha256": null, "size": null, "target": "a"}
+            ]),
+            json!([{"path": "lib/core", "kind": "file", "mode": 0o644, "sha256": "0".repeat(64), "size": 1, "target": null}]),
+        ] {
+            let mut bad = fixture.manifest_v2();
+            bad["payload"].as_array_mut().unwrap().extend(rows.as_array().unwrap().clone());
+            fixture.write_manifest(&bad);
+            assert_eq!(fixture.open().err().map(|e| e.kind()), Some(io::ErrorKind::InvalidData), "{rows}");
+        }
+    }
+
+    #[test]
     fn unknown_future_manifest_versions_are_refused() {
         let fixture = Fixture::new();
         for version in [0u8, 1, 3, 99] {
