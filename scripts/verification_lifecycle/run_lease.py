@@ -203,17 +203,17 @@ def remove_tree(candidate: Path) -> None:
     device = os.lstat(candidate).st_dev
     # Test fixtures can leave read-only directories behind.
     os.chmod(candidate, os.stat(candidate).st_mode | stat.S_IRWXU)
-    for directory, children, _ in os.walk(candidate):
+    # Each folder is reached from the one above it, as its whole path may be too long for the kernel.
+    for directory, children, _, held in os.fwalk(candidate):
         for name in children:
-            path = Path(directory) / name
-            status = os.lstat(path)
+            status = os.stat(name, dir_fd=held, follow_symlinks=False)
             if not stat.S_ISDIR(status.st_mode):
                 continue
             # A mount that would not detach may have a dead server, or a live one whose
             # exported tree removal would delete through.
             if status.st_dev != device:
-                raise OSError(errno.EBUSY, "mounted filesystem in test run", str(path))
-            os.chmod(path, status.st_mode | stat.S_IRWXU)
+                raise OSError(errno.EBUSY, "mounted filesystem in test run", os.path.join(directory, name))
+            os.chmod(name, status.st_mode | stat.S_IRWXU, dir_fd=held)
     # The lease goes last: a partial removal is retried under its lease.
     for child in candidate.iterdir():
         if child.name == ".lease":
