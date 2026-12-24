@@ -607,6 +607,8 @@ var (
 	KeyRecordsRequired                          = NewFactKey[string]("paintedwolf.records_required", oarcore.TypeString)
 	KeyRecordsSaveTarget                        = NewFactKey[string]("paintedwolf.records_save_target", oarcore.TypeString)
 	KeyRecordsScope                             = NewFactKey[string]("paintedwolf.records_scope", oarcore.TypeString)
+	KeyRecordsVersion                           = NewFactKey[string]("paintedwolf.records_version", oarcore.TypeString)
+	KeyRecordsVersionLost                       = NewFactKey[bool]("paintedwolf.records_version_lost", oarcore.TypeBool)
 	KeyRecordsWriteTarget                       = NewFactKey[string]("paintedwolf.records_write_target", oarcore.TypeString)
 	KeyRedirect                                 = NewFactKey[bool]("paintedwolf.redirect", oarcore.TypeBool)
 	KeyRedirectSecretReferences                 = NewFactKey[[]string]("paintedwolf.redirect_secret_references", oarcore.TypeListString)

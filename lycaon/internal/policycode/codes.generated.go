@@ -112,6 +112,7 @@ var (
 	CommandRecordsFilterRequired                = Code{"COMMAND_RECORDS_FILTER_REQUIRED", api.ToolResultUiVisibilityBenign}
 	CommandRecordsNotAvailable                  = Code{"COMMAND_RECORDS_NOT_AVAILABLE", api.ToolResultUiVisibilityBenign}
 	CommandRecordsReadOnly                      = Code{"COMMAND_RECORDS_READ_ONLY", api.ToolResultUiVisibilityBenign}
+	CommandRecordsVersionUnreadable             = Code{"COMMAND_RECORDS_VERSION_UNREADABLE", api.ToolResultUiVisibilityBenign}
 	CommandRedirectionUnsupported               = Code{"COMMAND_REDIRECTION_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	CommandRevisionConflict                     = Code{"COMMAND_REVISION_CONFLICT", api.ToolResultUiVisibilityBenign}
 	CommandScratchOperandRetired                = Code{"COMMAND_SCRATCH_OPERAND_RETIRED", api.ToolResultUiVisibilityBenign}
