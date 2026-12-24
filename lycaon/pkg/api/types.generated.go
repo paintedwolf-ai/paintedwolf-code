@@ -7402,7 +7402,7 @@ type ProjectPromotion struct {
 	DestinationPath string `json:"destination_path"`
 	InitGit         bool   `json:"init_git"`
 	Phase           string `json:"phase"`
-	// Typed recovery state when a promotion step stopped and kept its phase.
+	// Typed reason why the promotion stopped and kept its phase.
 	RecoveryCode string    `json:"recovery_code,omitempty"`
 	UpdatedAt    time.Time `json:"updated_at"`
 }

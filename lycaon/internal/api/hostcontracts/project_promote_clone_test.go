@@ -207,9 +207,11 @@ func TestPromotionRecoveryConfinesEachStopToItsProject(t *testing.T) {
 	}
 
 	promotion.MutationGate.EndMutation(gateBusy.ID)
+	testutil.FailErr(t, "wait for the background", srv.WaitForBackground(ctx))
+	requireSaved(gateBusy.ID)
 	setStatus("idle")
 	testutil.FailErr(t, "empty destination", os.Remove(theirs))
-	for _, held := range []*project.Project{gateBusy, sessionBusy, stopped} {
+	for _, held := range []*project.Project{sessionBusy, stopped} {
 		promotion.TryRunPromotion(ctx, held.ID)
 		requireSaved(held.ID)
 	}
@@ -339,6 +341,24 @@ func TestSaveOutlivesTheWindowThatAskedForIt(t *testing.T) {
 				t.Fatalf("project after the reload (write reached: %t) = %#v", reached, got.Promotion)
 			}
 		})
+	}
+}
+
+// A save asked for while a request of the project still runs goes on after it.
+func TestSaveGoesOnOnceTheProjectIsFree(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+	p, err := reg.Create(t.Context(), project.CreateParams{Draft: true})
+	testutil.FailErr(t, "create draft", err)
+	release, err := srv.Admin.Project.Promotion.MutationGate.BeginRuntime(p.ID)
+	testutil.FailErr(t, "begin a request", err)
+	if code := requestPromotion(t.Context(), srv, p.ID, t.TempDir()); code != http.StatusAccepted {
+		t.Fatalf("save status = %d want accepted", code)
+	}
+	release()
+	testutil.FailErr(t, "wait for the background", srv.WaitForBackground(t.Context()))
+	if got := readProject(t, srv, p.ID); got.IsDraft || got.Promotion != nil {
+		t.Fatalf("project after the request ended = %#v", got.Promotion)
 	}
 }
 

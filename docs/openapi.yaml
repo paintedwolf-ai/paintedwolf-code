@@ -37530,7 +37530,8 @@ components:
             - cleanup_failed
             - removal_conflict
             - step_failed
-          description: Typed recovery state when a promotion step stopped and kept its phase.
+            - store_failed
+          description: Typed reason why the promotion stopped and kept its phase.
         updated_at:
           type: string
           format: date-time

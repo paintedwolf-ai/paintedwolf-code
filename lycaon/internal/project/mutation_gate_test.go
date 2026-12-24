@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestMutationGateSerializesOneProjectOnly(t *testing.T) {
@@ -68,5 +70,44 @@ func TestMutationGateDrainsExistingRuntimeAndRejectsNewWork(t *testing.T) {
 	gate.EndMutation("p1")
 	if _, err := gate.BeginRuntime("p1"); err != nil {
 		t.Fatalf("runtime after mutation: %v", err)
+	}
+}
+
+func TestRefusedMutationRunsOnceTheProjectIsFree(t *testing.T) {
+	for _, order := range [][]string{{"mutation"}, {"runtime"}, {"runtime", "runtime"}, {"runtime", "mutation"}, {"mutation", "runtime"}} {
+		gate := NewMutationGate()
+		var held []func()
+		for _, hold := range order {
+			if hold == "runtime" {
+				release, err := gate.BeginRuntime("p1")
+				if errors.Is(err, ErrMutationInProgress) {
+					continue
+				}
+				testutil.FailErr(t, "begin runtime", err)
+				held = append(held, release)
+				continue
+			}
+			_, err := gate.BeginDrainingMutation("p1")
+			testutil.FailErr(t, "begin mutation", err)
+			held = append(held, func() { gate.EndMutation("p1") })
+		}
+		ran := 0
+		for range 2 {
+			if err := gate.BeginMutationOrLater("p1", func() { ran++ }); err == nil {
+				t.Fatalf("%v: a busy project was admitted", order)
+			}
+		}
+		gate.EndMutation("p2")
+		for i, release := range held {
+			if ran != 0 {
+				t.Fatalf("%v: ran while the project was still held (%d released)", order, i)
+			}
+			release()
+		}
+		if ran != 1 {
+			t.Fatalf("%v: ran %d times want once", order, ran)
+		}
+		testutil.FailErr(t, "the project is free", gate.BeginMutationOrLater("p1", func() { t.Error("an admitted mutation ran again") }))
+		gate.EndMutation("p1")
 	}
 }
