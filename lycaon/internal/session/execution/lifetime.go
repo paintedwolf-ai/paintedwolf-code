@@ -41,9 +41,11 @@ func (m *Lifetime) ClaimTurn(projectID, turnID string) func() {
 	return m.projectLiveness.ClaimTurn(projectID, turnID)
 }
 
-func (m *Lifetime) Attach(parent context.Context, sessionID string) context.Context {
+// Attach makes a turn stoppable. A turn that cannot tell whether its chat is
+// stopping does not begin.
+func (m *Lifetime) Attach(parent context.Context, sessionID string) (context.Context, error) {
 	if m == nil {
-		return parent
+		return parent, nil
 	}
 	ctx, cancel := context.WithCancelCause(parent)
 	// The stop context ignores the turn deadline.
@@ -55,12 +57,13 @@ func (m *Lifetime) Attach(parent context.Context, sessionID string) context.Cont
 	// Catch stop beginning before cancellation registration.
 	if m.Gate != nil {
 		if stopping, err := m.Gate.InProgress(parent, sessionID); err != nil {
-			m.cancelWithCause(sessionID, err)
+			m.Cancel(sessionID)
+			return nil, err
 		} else if stopping {
 			m.CancelByUser(sessionID)
 		}
 	}
-	return hitl.WithStopContext(ctx, stop)
+	return hitl.WithStopContext(ctx, stop), nil
 }
 
 var ErrUserCancelled = lifecycle.ErrUserStopped

@@ -16,7 +16,7 @@ type SubmissionRepository interface {
 	ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]PromptSubmission, error)
 	ListUnsettledUserPromptSubmissionIDs(ctx context.Context, sessionID string) ([]string, error)
 	PutPromptSubmission(ctx context.Context, in PromptSubmission) (*PromptSubmission, bool, error)
-	RecoverPromptSubmissions(ctx context.Context) ([]string, error)
+	RecoverPromptSubmissions(ctx context.Context) ([]QueuedPrompt, error)
 	UpdateQueuedPromptSubmissionInputs(
 		ctx context.Context,
 		updates []PromptSubmissionInputUpdate,

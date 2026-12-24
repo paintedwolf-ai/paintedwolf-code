@@ -50,10 +50,19 @@ func (m *State) chat(ctx context.Context, sessionID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	m.mu.Lock()
-	m.chats[sessionID] = rootID
-	m.mu.Unlock()
+	m.Know(sessionID, rootID)
 	return rootID, nil
+}
+
+// Know takes a session's chat from a caller that has read it, so that waiting
+// work needs no read to begin.
+func (m *State) Know(sessionID, rootID string) {
+	if rootID == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.chats[strings.TrimSpace(sessionID)] = rootID
 }
 
 type admissionGate struct {

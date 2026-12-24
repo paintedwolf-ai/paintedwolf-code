@@ -696,10 +696,11 @@ WHERE status IN (
     -- codegen:PromptSubmissionStatus.pending:end
 ) AND origin != 'user';
 
--- name: ListQueuedUserPromptSubmissionIDs :many
-SELECT id FROM prompt_submissions
-WHERE status = 'queued' AND origin = 'user'
-ORDER BY session_id, admission_seq;
+-- name: ListQueuedUserPrompts :many
+SELECT p.id, p.session_id, s.root_session_id FROM prompt_submissions p
+JOIN sessions s ON s.id = p.session_id
+WHERE p.status = 'queued' AND p.origin = 'user'
+ORDER BY p.session_id, p.admission_seq;
 
 -- name: PrepareRewindOperation :execrows
 INSERT INTO rewind_operations(

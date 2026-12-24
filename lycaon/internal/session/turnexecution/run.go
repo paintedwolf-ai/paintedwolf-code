@@ -32,7 +32,10 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	if err := in.Validate(); err != nil {
 		return nil, err
 	}
-	ctx = m.Execution.Attach(ctx, id)
+	ctx, err := m.Execution.Attach(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	defer m.Execution.Cancel(id)
 	sess, err := m.sessionStore.Get(ctx, id)
 	if err != nil {

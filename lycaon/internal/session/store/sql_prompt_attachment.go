@@ -150,12 +150,15 @@ func (sub *sqlSubmissions) InterruptRunningPromptSubmissionsBySession(ctx contex
 	return nil
 }
 
+// QueuedPrompt is a user turn that waited through a restart.
+type QueuedPrompt struct{ ID, SessionID, ChatID string }
+
 // RecoverPromptSubmissions returns runnable queued user turns.
-func (sub *sqlSubmissions) RecoverPromptSubmissions(ctx context.Context) ([]string, error) {
+func (sub *sqlSubmissions) RecoverPromptSubmissions(ctx context.Context) ([]QueuedPrompt, error) {
 	return recoverPromptSubmissionsSQL(ctx, sub.core)
 }
 
-func recoverPromptSubmissionsSQL(ctx context.Context, s *sqlCore) ([]string, error) {
+func recoverPromptSubmissionsSQL(ctx context.Context, s *sqlCore) ([]QueuedPrompt, error) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -172,12 +175,16 @@ func recoverPromptSubmissionsSQL(ctx context.Context, s *sqlCore) ([]string, err
 	if err := q.InterruptRecoveringHostPromptSubmissions(ctx, db.NullString(now)); err != nil {
 		return nil, fmt.Errorf("interrupt host prompts: %w", err)
 	}
-	ids, err := q.ListQueuedUserPromptSubmissionIDs(ctx)
+	rows, err := q.ListQueuedUserPrompts(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list queued prompt submissions: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit prompt recovery: %w", err)
 	}
-	return ids, nil
+	queued := make([]QueuedPrompt, len(rows))
+	for i, row := range rows {
+		queued[i] = QueuedPrompt{ID: row.ID, SessionID: row.SessionID, ChatID: row.RootSessionID}
+	}
+	return queued, nil
 }
