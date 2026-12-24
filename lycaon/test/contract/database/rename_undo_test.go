@@ -146,18 +146,7 @@ func (r *registrySession) undoLatestPlan(t *testing.T, ledger *sourceledger.Stor
 
 	var undone []string
 	for _, journal := range plans[0].JournalIDs {
-		rows, err := r.f.Database.QueryContext(ctx, `SELECT e.file_id,e.before_version_id,e.path FROM source_effects e JOIN source_operations o ON e.operation_id=o.id WHERE o.project_id=? AND o.session_id=? AND e.root_id='root' AND o.operation_key=?`, r.sess.ProjectID, r.sess.ID, journal)
-		testutil.FailErr(t, "find source change", err)
-		type change struct{ file, version, path string }
-		var changes []change
-		for rows.Next() {
-			var c change
-			testutil.FailErr(t, "read source change", rows.Scan(&c.file, &c.version, &c.path))
-			changes = append(changes, c)
-		}
-		testutil.FailErr(t, "read source changes", rows.Err())
-		testutil.FailErr(t, "close source changes", rows.Close())
-		for _, c := range changes {
+		for _, c := range r.sourceChanges(t, journal) {
 			version, err := ledger.History.ReadRestorableVersion(ctx, r.sess.ProjectID, c.version)
 			testutil.FailErr(t, "read earlier version", err)
 			now := textfile.SHA256([]byte(readSource(t, filepath.Join(r.f.Dir, c.path))))
@@ -171,4 +160,21 @@ func (r *registrySession) undoLatestPlan(t *testing.T, ledger *sourceledger.Stor
 		}
 	}
 	return undone
+}
+
+type sourceChange struct{ file, version, path string }
+
+func (r *registrySession) sourceChanges(t *testing.T, journal string) []sourceChange {
+	t.Helper()
+	rows, err := r.f.Database.QueryContext(t.Context(), `SELECT e.file_id,e.before_version_id,e.path FROM source_effects e JOIN source_operations o ON e.operation_id=o.id WHERE o.project_id=? AND o.session_id=? AND e.root_id='root' AND o.operation_key=?`, r.sess.ProjectID, r.sess.ID, journal)
+	testutil.FailErr(t, "find source change", err)
+	defer func() { _ = rows.Close() }()
+	var changes []sourceChange
+	for rows.Next() {
+		var c sourceChange
+		testutil.FailErr(t, "read source change", rows.Scan(&c.file, &c.version, &c.path))
+		changes = append(changes, c)
+	}
+	testutil.FailErr(t, "read source changes", rows.Err())
+	return changes
 }

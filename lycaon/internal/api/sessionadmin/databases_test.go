@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/apitestdeps"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -309,4 +310,15 @@ func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
 	nonDestructive.Destructive = false
 	nonDestructive.Digest = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	testutil.FailErr(t, "non-destructive write unnecessary", frame.WriteGate(entry, []string{"python"}).Admit(sessCtx, nonDestructive))
+}
+
+func TestDatabasePlanNamesItsOperation(t *testing.T) {
+	for want, intent := range map[string]relation.Intent{
+		"rename":   {PlanID: "plan", Rename: []relation.Rename{{DefinitionID: "d", NewName: "n"}}},
+		"retarget": {PlanID: "plan", Retarget: []relation.Retarget{{SiteID: "s"}}},
+	} {
+		if plan := databasePlan(workspace.Review{Intent: intent, Digest: "digest"}); plan.Operation != want || plan.ProposalID != "plan" || plan.Digest != "digest" {
+			t.Fatalf("%s plan: %+v", want, plan)
+		}
+	}
 }

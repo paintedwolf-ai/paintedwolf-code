@@ -270,6 +270,38 @@ func TestDatabaseStopHandlesConflictAndUnsupportedShape(t *testing.T) {
 	}
 }
 
+// Each reason for an edit request that changed nothing leads to one next step.
+func TestEditRequestStopNamesOneCause(t *testing.T) {
+	t.Parallel()
+	causes := []string{"edit_request_stale", "edit_request_unmatched", "edit_request_unproven", "edit_request_closed"}
+	for _, tc := range []struct {
+		reason string
+		moved  []string
+		want   string
+	}{
+		{reason: "source_changed", want: "edit_request_stale"},
+		{reason: "unsafe_rename", moved: []string{"a.go"}, want: "edit_request_stale"},
+		{reason: "no_target_matched", want: "edit_request_unmatched"},
+		{reason: "unsafe_rename", want: "edit_request_unproven"},
+		{reason: "plan_already_applied", want: "edit_request_closed"},
+		{reason: "write_failed"},
+	} {
+		err := &shell.IntentOutcomeError{PlanID: "plan", State: "refused", Reason: tc.reason, MovedSources: tc.moved}
+		stop := DatabaseStop(shell.EditRefused, errors.Join(err), shell.Result{Commits: []shell.Commit{{}}})
+		if stop.Code != policycode.CommandEditRequestRefused || stop.Data["edit_request_plan"] != "plan" || stop.Data["database_commits"] != int64(1) {
+			t.Fatalf("%s: %+v", tc.reason, stop)
+		}
+		for _, cause := range causes {
+			if set := stop.Data[cause] == true; set != (cause == tc.want) {
+				t.Fatalf("%s with moved files %v: %s = %t, want only %q", tc.reason, tc.moved, cause, set, tc.want)
+			}
+		}
+		if moved, _ := stop.Data["edit_request_moved_files"].([]string); !slices.Equal(moved, tc.moved) {
+			t.Fatalf("%s: moved files %v", tc.reason, moved)
+		}
+	}
+}
+
 type settlementNoSource struct{}
 
 func (settlementNoSource) Load(context.Context, []string) (relation.Snapshot, error) {

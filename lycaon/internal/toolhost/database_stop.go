@@ -78,6 +78,7 @@ func editRequestStop(edit *shell.IntentOutcomeError, result shell.Result) *toolr
 		data["edit_request_unproven"] = true
 	case shell.EditPlanClosed:
 		data["edit_request_closed"] = true
+	case shell.EditUnfinished:
 	}
 	return &toolrejection.ToolReject{Code: policycode.CommandEditRequestRefused, Data: data, NoFallback: true}
 }
