@@ -69,9 +69,9 @@ func TestRecoveryErrorIsConfinedOnlyWhenEveryCauseIs(t *testing.T) {
 		}
 	}
 	for _, a := range confined {
-		check(a, true, a == step)
+		check(a, true, errors.Is(a, step))
 		for _, b := range confined {
-			check(errors.Join(a, b), true, a == step || b == step)
+			check(errors.Join(a, b), true, errors.Is(a, step) || errors.Is(b, step))
 		}
 		for _, b := range structural {
 			check(errors.Join(a, b), false, false)
