@@ -85,7 +85,8 @@ type CurrentActionReview struct {
 	Files []NativePathTarget
 }
 
-// ReviewedFiles returns the files an action names, each once and canonical.
+// ReviewedFiles returns the files an action names, each once and at its physical
+// path. ResolvedFiles lists those paths in the same order, policy writes last.
 func ReviewedFiles(action ProposedAction) []NativePathTarget {
 	targets := action.Invocation.NativePathTargets
 	if targets == nil {
@@ -94,8 +95,13 @@ func ReviewedFiles(action ProposedAction) []NativePathTarget {
 		}
 	}
 	var files []NativePathTarget
-	for _, target := range targets {
-		target.Path = pathgrant.Canonical(target.Path)
+	resolved := action.Invocation.ResolvedFiles
+	for i, target := range targets {
+		if i < len(resolved) && resolved[i] != "" {
+			target.Path = resolved[i]
+		} else if canonical := pathgrant.Canonical(target.Path); canonical != "" {
+			target.Path = canonical
+		}
 		if !slices.Contains(files, target) {
 			files = append(files, target)
 		}
