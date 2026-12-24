@@ -47,7 +47,7 @@ func TestNarrowingRequiresBoundCallColumn(t *testing.T) {
 		{"SELECT * FROM calls WHERE path LIKE 'v4/core/'", Scope{}},
 		{"SELECT * FROM calls WHERE path LIKE '%'", Scope{}},
 		{"SELECT * FROM calls WHERE path LIKE 'a%b%'", Scope{}},
-		{"SELECT * FROM calls WHERE path LIKE 'a_b%'", Scope{}},
+		{"SELECT * FROM calls WHERE path LIKE 'a_b%'", Scope{Prefix: "a_b"}},
 		{"SELECT * FROM calls WHERE path LIKE 'a\\%' ESCAPE '\\'", Scope{}},
 		{"SELECT * FROM calls WHERE path NOT LIKE 'a%'", Scope{}},
 		{"SELECT * FROM calls WHERE callee LIKE 'a%'", Scope{}},

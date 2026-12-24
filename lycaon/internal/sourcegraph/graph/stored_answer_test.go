@@ -33,7 +33,7 @@ func TestRefusedQuestionsNameADirectoryThatFits(t *testing.T) {
 			t.Fatalf("limit %d: refusal is %+v", limit, err)
 		}
 		if refused.Within == "" {
-			// app/core/deep/ holds the least of all directories LIKE can name.
+			// app/core/deep/ holds the least of all directories.
 			if limit >= 1<<3 {
 				t.Errorf("limit %d: no directory is named", limit)
 			}

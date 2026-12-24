@@ -196,29 +196,32 @@ func (q *storedQuestion) admit(limit int) error {
 }
 
 // within is the directory with the most calls that is no larger than limit, or
-// empty when none is. Only a prefix that LIKE reads letter by letter narrows a
-// question, so directories with a wildcard in their names do not count.
+// empty when none is. A path is counted as LIKE compares it, which can put
+// several directories into one question. No question names a directory with %.
 func (q *storedQuestion) within(limit int) string {
-	totals, names := map[string]int{"": 0}, map[string]string{}
+	own := map[string]int{}
 	for _, file := range q.files {
 		calls := q.calls(file)
 		for i, r := range file.Path {
 			if r == '/' && i+1 > len(q.Prefix) {
-				dir := file.Path[:i+1]
-				same := relation.FoldPrefix(dir)
-				totals[same] += calls
-				names[same] = dir
+				own[file.Path[:i+1]] += calls
 			}
 		}
 	}
-	best := ""
-	for _, dir := range slices.Sorted(maps.Keys(totals)) {
-		if strings.ContainsAny(dir, "%_") {
-			continue
+	dirs := slices.DeleteFunc(slices.Sorted(maps.Keys(own)), func(dir string) bool {
+		return strings.Contains(dir, "%") || own[dir] == 0 || own[dir] > limit
+	})
+	slices.SortStableFunc(dirs, func(a, b string) int { return own[b] - own[a] })
+	for _, dir := range dirs {
+		total := 0
+		for _, file := range q.files {
+			if relation.MatchesPrefix(file.Path, dir) {
+				total += q.calls(file)
+			}
 		}
-		if totals[dir] <= limit && totals[dir] > totals[best] {
-			best = dir
+		if total <= limit {
+			return dir
 		}
 	}
-	return names[best]
+	return ""
 }

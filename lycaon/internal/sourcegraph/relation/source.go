@@ -3,6 +3,7 @@ package relation
 
 import (
 	"context"
+	"unicode/utf8"
 )
 
 // Source holds a lease on one immutable root generation for the invocation.
@@ -95,21 +96,38 @@ type PrefixSource interface {
 	LoadPrefix(ctx context.Context, tables []string, prefix string) (Snapshot, error)
 }
 
-// MatchesPrefix reports whether SQL LIKE prefix||'%' can match path. It
-// folds ASCII letters only, as SQLite's built-in LIKE does.
+// MatchesPrefix reports whether SQL LIKE prefix||'%' can match path. As in
+// SQLite's built-in LIKE, _ is any one character and only ASCII letters fold.
 func MatchesPrefix(path, prefix string) bool {
-	return len(path) >= len(prefix) && FoldPrefix(path[:len(prefix)]) == FoldPrefix(prefix)
+	_, rest, ok := match(path, prefix)
+	return ok && rest == ""
 }
 
-// FoldPrefix is the same for all prefixes that match the same paths.
-func FoldPrefix(prefix string) string {
-	folded := []byte(prefix)
-	for i, b := range folded {
-		if 'A' <= b && b <= 'Z' {
-			folded[i] = b + 'a' - 'A'
+// OnWayToPrefix reports whether SQL LIKE prefix||'%' can match a path below dir.
+func OnWayToPrefix(dir, prefix string) bool {
+	_, _, ok := match(dir+"/", prefix)
+	return ok
+}
+
+// match compares until one side ends and returns what is left of both.
+func match(path, prefix string) (string, string, bool) {
+	for path != "" && prefix != "" {
+		size := 1
+		if prefix[0] == '_' {
+			_, size = utf8.DecodeRuneInString(path)
+		} else if lower(path[0]) != lower(prefix[0]) {
+			return path, prefix, false
 		}
+		path, prefix = path[size:], prefix[1:]
 	}
-	return string(folded)
+	return path, prefix, true
+}
+
+func lower(b byte) byte {
+	if 'A' <= b && b <= 'Z' {
+		return b + 'a' - 'A'
+	}
+	return b
 }
 
 // CalleeSource may specialize a proven exact qualified-name predicate on

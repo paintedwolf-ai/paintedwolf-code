@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-// Prefix holds the literal before the only wildcard of path LIKE 'prefix%'.
+// Prefix holds what path LIKE 'prefix%' has before its only %.
 type Scope struct{ Path, Prefix, CallerID, CalleeID, Callee string }
 
 // Recognize requires a complete simple query, never a text fragment inside
@@ -159,7 +159,7 @@ func conditions(p *admit.Plan, bindings map[string]any, rest []string, alias str
 			field = &scope.Path
 			if like {
 				prefix, ok := strings.CutSuffix(value, "%")
-				if !ok || prefix == "" || strings.ContainsAny(prefix, "%_") {
+				if !ok || prefix == "" || strings.Contains(prefix, "%") {
 					return Scope{}
 				}
 				field, value = &scope.Prefix, prefix
