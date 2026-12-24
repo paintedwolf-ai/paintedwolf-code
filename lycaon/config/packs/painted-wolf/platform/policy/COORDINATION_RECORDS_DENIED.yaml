@@ -3,7 +3,8 @@ id: COORDINATION_RECORDS_DENIED
 kind: policy
 on: tool.rejected
 selector:
-  tools: [task, instruct_worker, command]
+  x-paintedwolf-tools:
+    - {class: writes_worker_coordination}
 requires_facts: [paintedwolf.records_kind, paintedwolf.rejection_code, paintedwolf.rule_id, paintedwolf.rule_scope, paintedwolf.worker]
 when: paintedwolf.rejection_code == "COORDINATION_RECORDS_DENIED"
 effect: block

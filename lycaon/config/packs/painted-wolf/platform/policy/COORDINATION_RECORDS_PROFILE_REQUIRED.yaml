@@ -3,8 +3,9 @@ id: COORDINATION_RECORDS_PROFILE_REQUIRED
 kind: policy
 on: tool.rejected
 selector:
-  tools: [task, instruct_worker, command]
-requires_facts: [paintedwolf.agent_type, paintedwolf.records_kind, paintedwolf.records_profile, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+  x-paintedwolf-tools:
+    - {class: writes_worker_coordination}
+requires_facts: [paintedwolf.agent_type, paintedwolf.records_kind, paintedwolf.records_profile, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COORDINATION_RECORDS_PROFILE_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable
@@ -25,24 +26,20 @@ x-paintedwolf-scenarios:
       tool: task
       records_kind: coordination
       records_profile: restricted_coordinator
-      rejection_reason: coordinator_profile_missing_coordination
   - id: worker-profile-missing-coordination
     vars:
       tool: task
       agent_type: custom-worker
       records_kind: coordination
       records_profile: isolated_worker
-      rejection_reason: worker_profile_missing_coordination
   - id: instruct-worker-agent-change-missing-coordination
     vars:
       tool: instruct_worker
       agent_type: custom-worker
       records_kind: coordination
       records_profile: isolated_worker
-      rejection_reason: worker_profile_missing_coordination
   - id: command-insert-missing-coordination
     vars:
       tool: command
       records_kind: coordination
       records_profile: restricted_coordinator
-      rejection_reason: coordinator_profile_missing_coordination

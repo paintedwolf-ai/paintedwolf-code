@@ -68,11 +68,11 @@ func TestCoordinationRecordsGateMatrix(t *testing.T) {
 						t.Fatalf("rule denial reject = %+v, want %s with rule_id", rej, policycode.CoordinationRecordsDenied)
 					}
 				} else if !callerHasCoord {
-					if rej.Code != policycode.CoordinationRecordsProfileRequired || rej.Data["records_profile"] != "caller" || rej.Data["rejection_reason"] != "coordinator_profile_missing_coordination" {
+					if rej.Code != policycode.CoordinationRecordsProfileRequired || rej.Data["records_profile"] != "caller" || rej.Data["agent_type"] != nil {
 						t.Fatalf("caller profile reject = %+v", rej)
 					}
 				} else {
-					if rej.Code != policycode.CoordinationRecordsProfileRequired || rej.Data["records_profile"] != "worker" || rej.Data["rejection_reason"] != "worker_profile_missing_coordination" {
+					if rej.Code != policycode.CoordinationRecordsProfileRequired || rej.Data["records_profile"] != "worker" || rej.Data["agent_type"] != "implementer" {
 						t.Fatalf("worker profile reject = %+v", rej)
 					}
 				}
