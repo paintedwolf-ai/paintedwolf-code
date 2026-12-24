@@ -142,6 +142,23 @@ func (s *SeriesStore) ListSeriesForPath(ctx context.Context, canonicalPath strin
 	return out, nil
 }
 
+// ScannerIDsForPath names the scanners stored for the project directory.
+func (s *SeriesStore) ScannerIDsForPath(ctx context.Context, projectDir string) ([]string, error) {
+	canonical, err := CanonicalPath(projectDir)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.ListSeriesForPath(ctx, canonical)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ScannerID)
+	}
+	return ids, nil
+}
+
 func (s *SeriesStore) ListDueSeries(ctx context.Context, now time.Time) ([]SeriesRow, error) {
 	rows, err := s.tx.queries.ListDueScanSeries(ctx, db.ListDueScanSeriesParams{
 		NowAt: formatCadenceTime(now), RecoverBeforeAt: formatCadenceTime(now.Add(-DispatchClaimTTL)),

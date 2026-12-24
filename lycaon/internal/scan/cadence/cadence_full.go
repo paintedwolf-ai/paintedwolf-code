@@ -2,6 +2,7 @@ package cadence
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -100,21 +101,36 @@ func (f fullPassAdmission) members(ctx context.Context, canonical string, series
 		for _, id := range named {
 			row, selected := bySeries[id]
 			if !selected {
+				var unread *scancatalog.UnreadSelectionError
+				if _, err := f.resolveExecution(ctx, canonical, scanbase.SeriesRow{ScannerID: id}); errors.As(err, &unread) {
+					return nil, unread
+				}
 				return nil, &scancatalog.ErrInvalidScanEngineSelection{ScannerID: id, Reason: "not selected for this project"}
 			}
 			if _, err := f.resolveExecution(ctx, canonical, row); err != nil {
+				var unread *scancatalog.UnreadSelectionError
+				if errors.As(err, &unread) {
+					return nil, unread
+				}
 				return nil, &scancatalog.ErrInvalidScanEngineSelection{ScannerID: id, Reason: err.Error()}
 			}
 		}
 		return named, nil
 	}
 	members := make([]string, 0, len(series))
+	var unread *scancatalog.UnreadSelectionError
 	for _, row := range series {
-		if _, err := f.resolveExecution(ctx, canonical, row); err == nil {
+		_, err := f.resolveExecution(ctx, canonical, row)
+		if err == nil {
 			members = append(members, row.ScannerID)
+		} else {
+			errors.As(err, &unread)
 		}
 	}
 	if len(members) == 0 {
+		if unread != nil {
+			return nil, unread
+		}
 		return nil, scanbase.ErrNoScannerAvailable
 	}
 	return scanbase.UniqueSortedStrings(members), nil

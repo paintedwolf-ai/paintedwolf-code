@@ -55,10 +55,9 @@ func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, l
 		wire := last.Wire()
 		out.LastFull = &wire
 	}
-	selected, err := scanbase.ListSelectedScanners(ctx, c.Registry, canonical)
-	if err != nil && len(selected) == 0 {
-		return out, err
-	}
+	selected := scanbase.SelectedScanners(ctx, c.Registry, canonical).Scanners(func(cause *scancatalog.UnreadSelectionError) {
+		out.SelectionUnread = cause.Error()
+	})
 	executions := make(map[string]string)
 	baselineID := ""
 	for _, meta := range selected {
