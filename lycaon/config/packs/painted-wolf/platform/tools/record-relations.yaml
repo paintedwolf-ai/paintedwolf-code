@@ -318,6 +318,8 @@ relations:
             - role: coordinator_workers
               required_columns: [worker_id]
               forbidden_columns: [needs_reply]
+            - role: worker_leg
+              host_columns: [worker_id]
           forms: [insert, insert_select]
           settles: commit
           service: github.com/lycaon/lycaon/internal/workerrecords.(*Store).AppendMessage

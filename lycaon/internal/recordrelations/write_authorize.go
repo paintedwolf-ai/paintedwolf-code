@@ -329,7 +329,7 @@ func (r Reach) matchWriteOwner(rules []WriteOwnerRule, targetRow map[string]any)
 		rule := rules[i]
 		switch rule.Role {
 		case OwnerWorkerLeg:
-			if top.IsWorker && top.WorkerID != "" && top.LegID != "" && top.SessionID != "" {
+			if top.IsWorker && top.WorkerID != "" && top.SessionID != "" {
 				return rule, true
 			}
 		case OwnerCoordinatorWorkers:
@@ -444,7 +444,7 @@ func (top Topology) ownsWriteTarget(role WriteOwnerScope, form WriteFormKind, ta
 
 	switch role {
 	case OwnerWorkerLeg:
-		if !top.IsWorker || top.SessionID == "" || top.WorkerID == "" || top.LegID == "" {
+		if !top.IsWorker || top.SessionID == "" || top.WorkerID == "" {
 			return false
 		}
 		if isMutation {

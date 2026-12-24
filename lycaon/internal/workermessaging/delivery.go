@@ -53,11 +53,7 @@ func actorFor(sess *api.Session) workerrecords.Actor {
 
 // reader is the session as a party to its workers' messages.
 func (d *Delivery) reader(ctx context.Context, sessionID string) (workerrecords.Actor, error) {
-	actor := workerActor(sessionID)
-	_, err := d.Records.Self(ctx, actor)
-	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
-		actor.Role, err = workerrecords.RoleCoordinator, nil
-	}
+	actor, _, err := sender(ctx, d.Records, sessionID)
 	return actor, err
 }
 

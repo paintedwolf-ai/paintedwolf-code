@@ -43,8 +43,15 @@ func noteOperation(t *testing.T) recordrelations.WriteOperation {
 // insert commits rows into notes as one statement of the coordinator's command.
 func (f *deliveryFixture) insert(t *testing.T, call string, rows ...map[string]any) (recordcommits.Record, error) {
 	t.Helper()
+	return f.insertAs(t, "coord", call, rows...)
+}
+
+func (f *deliveryFixture) insertAs(t *testing.T, session, call string, rows ...map[string]any) (recordcommits.Record, error) {
+	t.Helper()
 	op := noteOperation(t)
-	store := recordcommits.New(f.db, db.New(f.db), recordcommits.Options{Roots: noRoots{}, Services: map[string]recordcommits.Service{op.Service: workermessaging.NoteRows{Records: f.records}}})
+	store := recordcommits.New(f.db, db.New(f.db), recordcommits.Options{Roots: noRoots{}, Services: map[string]recordcommits.Service{op.Service: workermessaging.NoteRows{Records: f.records, NeedsReply: func(_ context.Context, coordinator, job string) {
+		f.woken = append(f.woken, coordinator+" "+job)
+	}}}})
 	requests := make([]recordrelations.WriteRequest, len(rows))
 	for i, values := range rows {
 		requests[i] = recordrelations.WriteRequest{
@@ -52,7 +59,7 @@ func (f *deliveryFixture) insert(t *testing.T, call string, rows ...map[string]a
 			Values: values, ID: fmt.Sprintf("%s-%d", call, i), Settles: op.Settles, Effect: op.Effect,
 		}
 	}
-	c := store.Begin("coord", call, "coord")
+	c := store.Begin(session, call, session)
 	p, err := c.Propose(t.Context(), "op-"+call, requests, nil)
 	if err != nil {
 		return recordcommits.Record{}, err
@@ -390,5 +397,72 @@ func TestAClosedWorkerTakesNoNote(t *testing.T) {
 	var invalid *recordrelations.RequestInvalidError
 	if !errors.As(err, &invalid) || invalid.Reason != "worker_closed" || invalid.RowID != f.workerID {
 		t.Fatalf("note to a closed worker: %v", err)
+	}
+}
+
+// A worker's row is the message that its coordinator gets: stored with the same
+// number, text, links and events as a message sent through the records service,
+// refused for the same reasons, and waking the coordinator only for a question.
+func TestAWorkersRowIsItsMessageToTheCoordinator(t *testing.T) {
+	sent, refusedRows := 0, 0
+	for _, text := range []string{"done with the parser", "two\nlines, \"quoted\"", strings.Repeat("x", workerrecords.MaxMessageBodyBytes)} {
+		for needsReply := range int64(2) {
+			for list, replyTo := range map[string][]int64{"": nil, "[]": {}, "[1]": {1}, "[2,1,2]": {2, 1, 2}, "[3]": {3}, "[7]": {7}, "[-1]": {-1}} {
+				bySend, byRow := newDeliveryFixture(t), newDeliveryFixture(t)
+				for _, f := range []*deliveryFixture{bySend, byRow} {
+					f.send(t, f.coord, "first", "use the fast one", false)
+					f.send(t, f.coord, "second", "and add tests", false)
+					f.send(t, f.child, "third", "on it", false)
+				}
+				_, sendErr := bySend.records.AppendMessage(t.Context(), bySend.child, workerrecords.Op{ID: "sent"}, bySend.workerID,
+					workerrecords.MessageSpec{Body: text, NeedsReply: needsReply == 1, ReplyTo: replyTo})
+				row := map[string]any{"text": text, "needs_reply": needsReply}
+				if list != "" {
+					row["reply_to"] = list
+				}
+				_, rowErr := byRow.insertAs(t, "child", "row", row)
+
+				var refused *recordrelations.RequestRefusedError
+				var tooLarge *workerrecords.MessageTooLargeError
+				switch {
+				case sendErr == nil && rowErr == nil:
+					sent++
+				case errors.As(rowErr, &refused):
+					refusedRows++
+					var want policycode.Code
+					switch {
+					case errors.As(sendErr, &tooLarge):
+						want = policycode.WorkerMessageTooLarge
+					case errors.Is(sendErr, workerrecords.ErrReplyUnknown):
+						want = policycode.MessageCoordinatorReplyUnknown
+					}
+					if refused.Code != want {
+						t.Errorf("reply_to %q: row refused with %s, message with %v", list, refused.Code, sendErr)
+					}
+				default:
+					t.Errorf("reply_to %q: row %v, message %v", list, rowErr, sendErr)
+				}
+				for what, query := range map[string]string{
+					"messages": `SELECT seq || ' ' || sender_role || ' ' || recipient_role || ' ' || kind || ' ' || COALESCE(round_ordinal, 0) || ' ' || needs_reply || ' ' || body FROM worker_messages ORDER BY seq`,
+					"links":    `SELECT message_seq || ' answers ' || reply_to_seq FROM worker_message_replies ORDER BY message_seq, reply_to_seq`,
+					"requests": `SELECT seq || ' ' || state FROM worker_reply_requests ORDER BY seq`,
+					"events":   `SELECT kind || ' ' || COALESCE(task_id, '') FROM event_log ORDER BY global_seq`,
+				} {
+					if got, want := byRow.column(t, query), bySend.column(t, query); !slices.Equal(got, want) {
+						t.Errorf("reply_to %q needs_reply %d: %s = %v, want %v", list, needsReply, what, got, want)
+					}
+				}
+				var want []string
+				if rowErr == nil && needsReply == 1 {
+					want = []string{"coord job-1"}
+				}
+				if !slices.Equal(byRow.woken, want) {
+					t.Errorf("woken %v, want %v", byRow.woken, want)
+				}
+			}
+		}
+	}
+	if sent < 8 || refusedRows < 8 {
+		t.Fatalf("%d sent and %d refused", sent, refusedRows)
 	}
 }

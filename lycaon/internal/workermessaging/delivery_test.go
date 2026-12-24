@@ -60,6 +60,8 @@ type deliveryFixture struct {
 	coord      workerrecords.Actor
 	child      workerrecords.Actor
 	workerID   string
+	// woken lists the coordinators woken by a question, with its job.
+	woken []string
 }
 
 func newDeliveryFixture(t *testing.T) *deliveryFixture {
