@@ -100,7 +100,7 @@ func TestTopologyRunOutlivesFailedReads(t *testing.T) {
 				store := &flappingStore{MemoryTopologyWorkers: NewMemoryTopologyWorkers(), dispatched: map[string]int{}}
 				o := NewOrchestratorImpl(OrchestratorDeps{Workers: store, Agents: agents, Workflows: &WorkflowRunLifecycle{Runs: store, Policy: store, Topology: store}})
 				wf := &workflowRunContext{runID: "run", id: "workflow", version: "1.0.0", stagePhases: map[string]map[string]bool{"first": {"work": true}, "second": {"work": true}}}
-				req := RunRequest{SessionID: "session", Input: map[string]any{"project_id": "project", "project_dir": t.TempDir()}, Topology: TopologySpec{Pattern: pattern, Task: "task"}}
+				req := RunRequest{SessionID: "session", Input: map[string]any{"project_id": "project", "project_dir": t.TempDir()}, Topology: TopologySpec{Pattern: pattern, Task: "task", WorkspaceMode: WorkspaceShared}}
 				setup := &runState{stageUnits: map[string]string{}, completed: map[string]bool{}, outputs: map[string]string{}, workflowRunID: wf.runID}
 				var run func(context.Context, RunRequest, *workflowRunContext) (*RunResult, error)
 				var err error
