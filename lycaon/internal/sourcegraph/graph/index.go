@@ -96,6 +96,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 
 	if u.malformed {
 		a.omit(u.file, "parse_recovery")
+		a.omissions[len(a.omissions)-1].loss = u.loss
 	}
 	a.unread(u.file, u.gaps)
 	prefix := filePrefix(root, u.file)
@@ -117,7 +118,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 		}
 		if i != 0 {
 			d.owner[i] = d.owner[v.Parent]
-			if def, ok := d.definitions[v.Parent]; ok && has("function class", def.kind) {
+			if def, ok := d.definitions[v.Parent]; ok && has("function class macro", def.kind) {
 				d.owner[i] = v.Parent
 			}
 		}
@@ -188,7 +189,7 @@ func (d *document) identify(i int, tag Declaration) bool {
 	if d.analysis.request["nodes"] && isName(v.Kind) {
 		d.names[i] = d.unit.name(i)
 	}
-	if d.unit.malformed {
+	if d.unit.unread(i) || tag.Name == "" && d.unit.headerUnread(i) {
 		return false
 	}
 	// Taggers may span transparent wrappers such as a QL module member,

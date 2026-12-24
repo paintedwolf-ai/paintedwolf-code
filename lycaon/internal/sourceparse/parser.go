@@ -2,7 +2,6 @@
 package sourceparse
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	ts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -33,8 +33,8 @@ func grammarFor(f graph.File, src []byte) (*grammars.LangEntry, error) {
 	if len(src) > graph.MaxFileBytes {
 		return nil, graph.ErrLimit
 	}
-	entry := filekind.GrammarForPath(f.Path)
-	if entry == nil || entry.Name != f.Lang || filekind.LanguageForPath(f.Path) != f.Lang {
+	entry := filekind.SupportedGrammar(f.Lang)
+	if entry == nil {
 		return nil, errors.New("unavailable grammar")
 	}
 	return entry, nil
@@ -54,7 +54,7 @@ func (p *Parser) Parse(ctx context.Context, f graph.File, src []byte) (graph.Syn
 	if err != nil {
 		return graph.Syntax{}, err
 	}
-	return p.regions(ctx, src, r, listed, nil)
+	return p.regions(ctx, src, r, listed)
 }
 
 // Scope coalesces overlapping parses for readers sharing an authorized scope.
@@ -96,16 +96,24 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 		return graph.ErrSyntax
 	}
 	lang, src := tree.Language(), tree.Source()
-	out.Malformed = root.HasErrorOrMissing()
+	health := syntaxhealth.AnalyzeWithTree(ctx, name, "", src, tsparse.Analysis, tree)
+	out.Malformed = health.Status != syntaxhealth.StatusClean
+	switch {
+	case health.DiagnosticsTruncated || out.Malformed && len(health.Diagnostics) == 0:
+		out.Unread = [][2]int{{0, len(src)}}
+	default:
+		for _, d := range health.Diagnostics {
+			if start, end := max(d.StartByte, 0), min(d.EndByte, len(src)); start < end {
+				out.Unread = append(out.Unread, [2]int{start, end})
+			}
+		}
+	}
 	base += len(facts.Definitions)
 	if err := graph.AdmitSyntax(ctx, base+1); err != nil {
 		return err
 	}
 	if err := walk(ctx, out, root, lang, name == "go" || name == "python", base); err != nil {
 		return err
-	}
-	if name == "yaml" && yamlLostScalar(out.Nodes, src) {
-		out.Malformed = true
 	}
 	out.Declarations = make([]graph.Declaration, 0, len(facts.Definitions))
 	for _, d := range facts.Definitions {
@@ -140,7 +148,7 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		i := top.next
 		top.next++
 		child := top.n.Child(i)
-		if child == nil || !child.IsNamed() {
+		if child == nil || !child.IsNamed() && !child.IsError() {
 			continue
 		}
 		if comments && child.Type(lang) == "comment" {
@@ -156,7 +164,8 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 			at := child.StartPoint()
 			out.Comments = append(out.Comments, graph.CommentSpan{Start: int(child.StartByte()), End: int(child.EndByte()), Line: int(at.Row) + 1, Column: int(at.Column) + 1})
 		}
-		if child.IsExtra() {
+		// Text the parser skipped is an extra too, and has to stay known.
+		if child.IsExtra() && !child.IsError() {
 			continue
 		}
 		if len(out.Nodes) >= graph.MaxNodes || len(stack) >= 1024 {
@@ -174,25 +183,4 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		stack = append(stack, add(child, top.n.FieldNameForChild(i, lang), top.idx))
 	}
 	return nil
-}
-
-// The grammar normalizes recovered documents into apparently clean plain
-// scalars. A single terminal must account for the scalar's entire payload.
-func yamlLostScalar(nodes []graph.Node, src []byte) bool {
-	for i, n := range nodes {
-		if n.Kind != "plain_scalar" || i+1 >= len(nodes) || nodes[i+1].Parent != i {
-			continue
-		}
-		terminal := nodes[i+1]
-		if i+2 < len(nodes) && nodes[i+2].Parent == i {
-			continue
-		}
-		if n.Start < 0 || n.Start > terminal.Start || terminal.Start > terminal.End || terminal.End > n.End || n.End > len(src) {
-			return true
-		}
-		if len(bytes.TrimSpace(src[n.Start:terminal.Start])) != 0 || len(bytes.TrimSpace(src[terminal.End:n.End])) != 0 {
-			return true
-		}
-	}
-	return false
 }

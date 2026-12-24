@@ -895,81 +895,50 @@ func TestDeclarationsRevokedAccessBeforePublishRefused(t *testing.T) {
 	}
 }
 
-func TestDeclarationsCancellationAfterInvalidationPreservesDirtyState(t *testing.T) {
-	cat := newTestDeclCatalog(t)
-	rootDir := t.TempDir()
-	root := Root{ID: "r1", Path: rootDir}
-	ext := &stubDeclExtractor{version: "test-v1"}
-	ctx := context.Background()
-
-	writeDeclFile(t, rootDir, "f1.go", "DECL function F1\n")
-	writeDeclFile(t, rootDir, "f2.go", "DECL function F2\n")
-
-	_, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{ProjectID: "p1", Root: root, Extractor: ext})
-	testutil.FailErr(t, "initial warm", err)
-
-	// Explicitly invalidate both paths.
-	cat.InvalidateRoot(rootDir, "f1.go", "f2.go")
-
-	// Start a scan that cancels before scanning anything.
-	cancelCtx, cancel := context.WithCancel(ctx)
-	cancelExt := &stubDeclExtractor{
-		version: "test-v1",
-		extract: func(c context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
-			cancel()
-			return declindex.DeclarationExtraction{Supported: true}
+// An edit reaches the next lookup even when a lookup in between was cancelled
+// or looked at another folder.
+func TestDeclarationsKeepAnEditThroughALookupThatDidNotReadIt(t *testing.T) {
+	for name, between := range map[string]func(*testing.T, *Catalog, DeclarationQuery){
+		"cancelled": func(t *testing.T, cat *Catalog, q DeclarationQuery) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			q.Extractor = &stubDeclExtractor{version: "test-v1", extract: func(context.Context, string, []byte) declindex.DeclarationExtraction {
+				cancel()
+				return declindex.DeclarationExtraction{Supported: true}
+			}}
+			if _, err := cat.Trees.EnumerateDeclarations(ctx, q); !errors.Is(err, context.Canceled) {
+				t.Fatalf("lookup = %v, want context.Canceled", err)
+			}
 		},
-	}
-	_, err = cat.Trees.EnumerateDeclarations(cancelCtx, DeclarationQuery{
-		ProjectID: "p1", Root: root, Extractor: cancelExt,
-	})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("err = %v, want context.Canceled", err)
-	}
+		"narrower": func(t *testing.T, cat *Catalog, q DeclarationQuery) {
+			q.SubtreePrefix = "sub"
+			res, err := cat.Trees.EnumerateDeclarations(t.Context(), q)
+			testutil.FailErr(t, "narrower lookup", err)
+			if got := rowNames(res.Rows); !slices.Equal(got, []string{"SubNew"}) {
+				t.Fatalf("narrower lookup = %q", got)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cat := newTestDeclCatalog(t)
+			root := Root{ID: "r1", Path: t.TempDir()}
+			q := DeclarationQuery{ProjectID: "p1", Root: root, Extractor: &stubDeclExtractor{version: "test-v1"}}
+			writeDeclFile(t, root.Path, "sub/a.go", "DECL function SubOld\n")
+			writeDeclFile(t, root.Path, "other/b.go", "DECL function OtherOld\n")
+			_, err := cat.Trees.EnumerateDeclarations(t.Context(), q)
+			testutil.FailErr(t, "first lookup", err)
 
-	// Next scan MUST still see the invalidation and re-scan BOTH files!
-	callsBefore := ext.calls.Load()
-	res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{ProjectID: "p1", Root: root, Extractor: ext})
-	testutil.FailErr(t, "after cancelled invalidation", err)
-	if res.FilesScanned != 2 || ext.calls.Load()-callsBefore != 2 {
-		t.Fatalf("expected 2 re-scanned files after cancelled invalidation, got scanned=%d callsDelta=%d",
-			res.FilesScanned, ext.calls.Load()-callsBefore)
-	}
-}
+			writeDeclFile(t, root.Path, "sub/a.go", "DECL function SubNew\n")
+			writeDeclFile(t, root.Path, "other/b.go", "DECL function OtherNew\n")
+			cat.InvalidateRoot(root.Path)
+			between(t, cat, q)
 
-func TestDeclarationsNarrowerQueryDoesNotConsumeBroaderInvalidation(t *testing.T) {
-	cat := newTestDeclCatalog(t)
-	rootDir := t.TempDir()
-	root := Root{ID: "r1", Path: rootDir}
-	ext := &stubDeclExtractor{version: "test-v1"}
-	ctx := context.Background()
-
-	writeDeclFile(t, rootDir, "sub/a.go", "DECL function SubA\n")
-	writeDeclFile(t, rootDir, "other/b.go", "DECL function OtherB\n")
-
-	_, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{ProjectID: "p1", Root: root, Extractor: ext})
-	testutil.FailErr(t, "initial warm", err)
-
-	// Whole-root invalidation affects both sub/a.go and other/b.go.
-	cat.InvalidateRoot(rootDir)
-
-	// Narrower query only refreshes sub/a.go; it MUST NOT consume the invalidation for other/b.go.
-	narrow, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "p1", Root: root, SubtreePrefix: "sub", Extractor: ext,
-	})
-	testutil.FailErr(t, "narrow query", err)
-	if narrow.FilesScanned != 1 || len(narrow.Rows) != 1 {
-		t.Fatalf("narrow = scanned=%d rows=%d, want 1, 1", narrow.FilesScanned, len(narrow.Rows))
-	}
-
-	// Broad query MUST still see other/b.go as invalidated and re-scan it!
-	broad, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "p1", Root: root, Extractor: ext,
-	})
-	testutil.FailErr(t, "broad query", err)
-	if broad.FilesScanned != 1 || broad.FilesReused != 1 || len(broad.Rows) != 2 {
-		t.Fatalf("broad = scanned=%d reused=%d rows=%d, want 1 scanned (other/b.go), 1 reused (sub/a.go), 2 rows",
-			broad.FilesScanned, broad.FilesReused, len(broad.Rows))
+			res, err := cat.Trees.EnumerateDeclarations(t.Context(), q)
+			testutil.FailErr(t, "next lookup", err)
+			if got := rowNames(res.Rows); res.Incomplete || !slices.Equal(got, []string{"OtherNew", "SubNew"}) {
+				t.Fatalf("next lookup = %q, incomplete %t", got, res.Incomplete)
+			}
+		})
 	}
 }
 

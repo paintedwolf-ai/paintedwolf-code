@@ -100,7 +100,9 @@ type Syntax struct {
 	Nodes        []Node
 	Declarations []Declaration
 	Malformed    bool
-	Gaps         []SyntaxGap
+	// Unread are the byte ranges of faults that no error node holds.
+	Unread [][2]int
+	Gaps   []SyntaxGap
 }
 
 // SyntaxGap is an embedded region without nodes. The rest of the file is read.

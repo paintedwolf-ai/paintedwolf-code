@@ -117,6 +117,10 @@ func (r *reach) needModule(lang, module string) {
 // needPackage reads every file that can declare pkg. A declaration spells at
 // least the last word of the name it gives.
 func (r *reach) needPackage(lang, pkg string) {
+	if file, ok := strings.CutPrefix(pkg, macroUseKeyword); ok {
+		r.need(SelectFiles(r.inventory, []string{file}))
+		return
+	}
 	var files []File
 	for _, f := range r.inventory {
 		if f.Lang == lang && (lang != "swift" || path.Base(path.Dir(f.Path)) == pkg) {
@@ -135,14 +139,14 @@ func lastWord(name string) string {
 	return name[strings.LastIndexFunc(name, func(c rune) bool { return !word(c) })+1:]
 }
 
-func (r *reach) moduleOrigins(lang, module string) ([]decl, certainty, string) {
+func (r *reach) moduleOrigins(lang, module, name string) ([]decl, certainty, string) {
 	r.needModule(lang, module)
-	return r.summaryView.moduleOrigins(lang, module)
+	return r.summaryView.moduleOrigins(lang, module, name)
 }
 
-func (r *reach) packageOrigins(lang, pkg string) ([]decl, certainty, string) {
+func (r *reach) packageOrigins(lang, pkg, name string) ([]decl, certainty, string) {
 	r.needPackage(lang, pkg)
-	return r.summaryView.packageOrigins(lang, pkg)
+	return r.summaryView.packageOrigins(lang, pkg, name)
 }
 
 func (r *reach) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
