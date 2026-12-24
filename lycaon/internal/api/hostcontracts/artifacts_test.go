@@ -39,6 +39,7 @@ func TestHandleUploadLiveToolRecordingRejectsInvalidInput(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	testutil.FailErr(t, "append recording origin", sessionStore.Transcript.AppendMessages(t.Context(), sess.ID, contractfixture.RecordingMessage("message-1", "call-1")))
 	srv := hostapi.NewServer(apitest.Dependencies(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Projects: projects, Store: sessionStore}, Source: hostapi.SourceDependencies{VisualStore: visual.NewMemoryStore()}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 	router := chi.NewRouter()
 	router.Post("/v1/sessions/{id}/artifacts", srv.Routes.Artifacts.HandleCreateSessionArtifact)
 
@@ -97,6 +98,7 @@ func TestHandleUploadLiveToolRecordingPersistsMP4(t *testing.T) {
 	))
 	visualStore := contractfixture.DurableArtifacts(t, t.TempDir(), projectID, sess.ID)
 	srv := hostapi.NewServer(apitest.Dependencies(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Projects: projects, Store: sessionStore}, Source: hostapi.SourceDependencies{VisualStore: visualStore}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 	router := chi.NewRouter()
 	router.Post("/v1/sessions/{id}/artifacts", srv.Routes.Artifacts.HandleCreateSessionArtifact)
 	router.Get("/v1/sessions/{id}/artifacts/{artifact_id}", srv.Routes.Artifacts.HandleSessionArtifact)
@@ -178,6 +180,7 @@ func TestHandleSessionArtifact_roundTrip(t *testing.T) {
 	})
 	testutil.FailErr(t, "visualStore.Put failed", err)
 	srv := hostapi.NewServer(apitest.Dependencies(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Projects: projects, Store: store}, Source: hostapi.SourceDependencies{VisualStore: visualStore}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	r := chi.NewRouter()
 	r.Get("/v1/sessions/{id}/artifacts/{artifact_id}", srv.Routes.Artifacts.HandleSessionArtifact)
@@ -219,6 +222,7 @@ func TestHandleSessionArtifactUnavailable(t *testing.T) {
 		}
 	}
 	srv := hostapi.NewServer(apitest.Dependencies(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Projects: projects, Store: store}, Source: hostapi.SourceDependencies{VisualStore: visualStore}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 	r := chi.NewRouter()
 	r.Get("/v1/sessions/{id}/artifacts/{artifact_id}", srv.Routes.Artifacts.HandleSessionArtifact)
 
@@ -247,6 +251,7 @@ func TestHandleSessionArtifact_childSessionResolvesTreeStore(t *testing.T) {
 	})
 	testutil.FailErr(t, "visualStore.Put failed", err)
 	srv := hostapi.NewServer(apitest.Dependencies(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Projects: projects, Store: store}, Source: hostapi.SourceDependencies{VisualStore: visualStore}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 	r := chi.NewRouter()
 	r.Get("/v1/sessions/{id}/artifacts/{artifact_id}", srv.Routes.Artifacts.HandleSessionArtifact)
 
@@ -310,6 +315,7 @@ func newListArtifactsFixture(t *testing.T) listArtifactsFixture {
 		Core:   hostapi.CoreDependencies{Store: sessStore, Projects: reg},
 		Source: hostapi.SourceDependencies{VisualStore: visualStore},
 	}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 	r := chi.NewRouter()
 	r.Get("/v1/sessions/{id}/artifacts", srv.Routes.Artifacts.HandleListSessionArtifacts)
 	r.Get("/v1/projects/{id}/artifacts", srv.Routes.Artifacts.HandleListProjectArtifacts)
@@ -516,6 +522,7 @@ func TestHandleArtifacts_durableRestartFetchAndGallery(t *testing.T) {
 		Records:      visual.NewRecords(sqlDB, eventoutbox.New(sqlDB, nil), visual.ArtifactProjection{}),
 	})
 	srv := hostapi.NewServer(apitest.Dependencies(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: sessStore, Projects: reg}, Source: hostapi.SourceDependencies{VisualStore: cold}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 	r := chi.NewRouter()
 	r.Get("/v1/sessions/{id}/artifacts/{artifact_id}", srv.Routes.Artifacts.HandleSessionArtifact)
 	r.Get("/v1/projects/{id}/artifacts", srv.Routes.Artifacts.HandleListProjectArtifacts)
@@ -573,6 +580,7 @@ func TestHandleDeleteProjectArtifact_tombstonesAndReportsImpact(t *testing.T) {
 	testutil.FailErr(t, "visualStore.Put failed", err)
 
 	srv := hostapi.NewServer(apitest.Dependencies(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: sessStore, Projects: reg}, Source: hostapi.SourceDependencies{VisualStore: visualStore}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 	r := chi.NewRouter()
 	r.Delete("/v1/projects/{id}/artifacts/{artifact_id}", srv.Routes.Artifacts.HandleDeleteProjectArtifact)
 	r.Get("/v1/projects/{id}/artifacts", srv.Routes.Artifacts.HandleListProjectArtifacts)
@@ -631,6 +639,7 @@ func TestSessionArtifactAbsenceCodes(t *testing.T) {
 	for _, reason := range []visual.AbsenceReason{visual.AbsenceUnknown, visual.AbsenceForeign, visual.AbsenceUnavailable, visual.AbsenceDeleted} {
 		t.Run(string(reason), func(t *testing.T) {
 			srv := hostapi.NewServer(apitest.Dependencies(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Projects: projects, Store: sessStore}, Source: hostapi.SourceDependencies{VisualStore: contractfixture.ResolutionStore{Res: visual.Absent(reason)}}}), nil, hostapi.TestAPIToken)
+			contractfixture.StopBackgroundOnCleanup(t, srv)
 			r := chi.NewRouter()
 			r.Get("/v1/sessions/{id}/artifacts/{artifact_id}", srv.Routes.Artifacts.HandleSessionArtifact)
 
