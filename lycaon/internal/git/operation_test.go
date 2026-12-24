@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -472,5 +473,31 @@ func TestStashPopFindsItsEntryAfterItMoved(t *testing.T) {
 	testutil.FailErr(t, "list", err)
 	if len(entries) != 1 || entries[0].OID != later {
 		t.Fatalf("entries after pop = %+v, want only %s", entries, later)
+	}
+}
+
+// The same stash can be listed twice. Once the entries have moved, nothing says
+// which of the two was applied.
+func TestStashPopKeepsAnEntryItCannotIdentify(t *testing.T) {
+	t.Parallel()
+	dir := operationFixture(t)
+	operationWrite(t, dir, "shared.txt", "popped\n")
+	gittest.Run(t, dir, "stash", "push", "--", "shared.txt")
+	plan, err := planOperation(t.Context(), dir, OperationRequest{Kind: "stash", Action: "pop", Ref: "stash@{0}"})
+	testutil.FailErr(t, "plan pop", err)
+	operationWrite(t, dir, "unrelated.txt", "stashed later\n")
+	gittest.Run(t, dir, "stash", "push", "--", "unrelated.txt")
+	gittest.Run(t, dir, "stash", "store", plan.stashOID)
+	operationWrite(t, dir, "unrelated.txt", "stashed last\n")
+	gittest.Run(t, dir, "stash", "push", "--", "unrelated.txt")
+	before, err := NewManager().ListStashes(t.Context(), dir, 0, 20)
+	testutil.FailErr(t, "list before pop", err)
+	if _, _, err := plan.run(t.Context(), dir); err == nil || !plan.stashApplied {
+		t.Fatalf("pop of an entry listed twice: applied=%t err=%v", plan.stashApplied, err)
+	}
+	after, err := NewManager().ListStashes(t.Context(), dir, 0, 20)
+	testutil.FailErr(t, "list after pop", err)
+	if !slices.Equal(after, before) {
+		t.Fatalf("entries after pop = %+v, want %+v", after, before)
 	}
 }
