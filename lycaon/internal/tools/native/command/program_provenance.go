@@ -21,7 +21,7 @@ import (
 )
 
 type programCustodyReader interface {
-	ExternalCustodyURLsForPaths(ctx context.Context, sessionID, projectDir string, paths []string) ([]string, error)
+	ExternalCustody(ctx context.Context, sessionID, projectDir string) (evidence.CustodyLookup, error)
 }
 
 type ProgramProvenance interface {
@@ -451,6 +451,20 @@ func (r *programRun) clearCustodyFile(normPath string) {
 	r.provenance.clearedFiles[normPath] = true
 }
 
+// replaceCustodyFile gives a file the origin of its new content alone.
+func (r *programRun) replaceCustodyFile(normPath string, urls []string) {
+	r.clearCustodyFile(normPath)
+	if normPath == "" || len(urls) == 0 {
+		return
+	}
+	r.provenance.mu.Lock()
+	defer r.provenance.mu.Unlock()
+	if r.provenance.custodyFiles == nil {
+		r.provenance.custodyFiles = make(map[string][]string)
+	}
+	r.provenance.custodyFiles[normPath] = slices.Clone(urls)
+}
+
 func (r *programRun) recordCustodyError(err error) {
 	r.provenance.mu.Lock()
 	defer r.provenance.mu.Unlock()
@@ -496,7 +510,7 @@ func (run *programRun) programHTTPProvenance(ctx context.Context, store ProgramP
 	}
 	var clearedCandidates []string
 	for p, cleared := range run.provenance.clearedFiles {
-		if cleared && p != "" {
+		if cleared && p != "" && len(run.provenance.custodyFiles[p]) == 0 {
 			clearedCandidates = append(clearedCandidates, p)
 		}
 	}
@@ -504,21 +518,15 @@ func (run *programRun) programHTTPProvenance(ctx context.Context, store ProgramP
 	run.provenance.mu.Unlock()
 
 	commitCtx := context.WithoutCancel(ctx)
-	projDir := run.projectDir()
 	var clearedPaths []string
-	for _, path := range clearedCandidates {
-		sessions := []string{run.tc.Identity.SessionID}
-		if chatID := run.tc.ChatSessionID(); chatID != "" && chatID != run.tc.Identity.SessionID {
-			sessions = append(sessions, chatID)
+	if len(clearedCandidates) > 0 {
+		stored, err := run.storedCustodyFrom(commitCtx, store)
+		if err != nil {
+			return evidence.ProgramHTTPProvenance{}, err
 		}
-		for _, sessionID := range sessions {
-			existing, err := store.ExternalCustodyURLsForPaths(commitCtx, sessionID, projDir, []string{path})
-			if err != nil {
-				return evidence.ProgramHTTPProvenance{}, err
-			}
-			if len(existing) > 0 {
+		for _, path := range clearedCandidates {
+			if len(stored(path)) > 0 {
 				clearedPaths = append(clearedPaths, path)
-				break
 			}
 		}
 	}

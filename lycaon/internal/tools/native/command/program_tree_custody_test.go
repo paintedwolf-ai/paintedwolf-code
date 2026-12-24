@@ -169,12 +169,12 @@ func TestScratchExportReadbackCustodyCopyMutationAndOpaque(t *testing.T) {
 	cpRun := makeRun()
 	srcAbs := filepath.Join(scratchDir, "ext.txt")
 	dstAbs := filepath.Join(scratchDir, "ext-copy.txt")
-	record, err := cpRun.beginFileTransfer(ctx, evidence.FileTransfer{From: srcAbs, To: dstAbs})
+	record, err := cpRun.transferObserver(ctx)(evidence.FileTransfer{From: srcAbs, To: dstAbs})
 	testutil.FailErr(t, "begin the copy", err)
 	raw, err := os.ReadFile(srcAbs)
 	testutil.FailErr(t, "read ext.txt", err)
 	testutil.FailErr(t, "cp ext.txt -> ext-copy.txt", os.WriteFile(dstAbs, raw, 0o600))
-	record(false)
+	record(evidence.FileTransfer{From: srcAbs, To: dstAbs})
 	copiedAssess, err := svc.Inspect(metaDir, scratchDir, "sess-cust", "ext-copy.txt")
 	testutil.FailErr(t, "Inspect ext-copy.txt", err)
 	if !copiedAssess.Found || copiedAssess.Mutated || !copiedAssess.ExactMappingValid || !copiedAssess.ExternalUntrusted || !slices.Contains(copiedAssess.SourceURLs, "https://untrusted.example.test/data") {
@@ -185,10 +185,10 @@ func TestScratchExportReadbackCustodyCopyMutationAndOpaque(t *testing.T) {
 	// ExactMappingValid while preserving conservative external custody!
 	mvRun := makeRun()
 	movedAbs := filepath.Join(scratchDir, "ext-moved.txt")
-	record, err = mvRun.beginFileTransfer(ctx, evidence.FileTransfer{From: dstAbs, To: movedAbs})
+	record, err = mvRun.transferObserver(ctx)(evidence.FileTransfer{From: dstAbs, To: movedAbs})
 	testutil.FailErr(t, "begin the move", err)
 	testutil.FailErr(t, "mv ext-copy.txt -> ext-moved.txt", os.Rename(dstAbs, movedAbs))
-	record(true)
+	record(evidence.FileTransfer{From: dstAbs, To: movedAbs})
 	movedAssess, err := svc.Inspect(metaDir, scratchDir, "sess-cust", "ext-moved.txt")
 	testutil.FailErr(t, "Inspect ext-moved.txt", err)
 	if !movedAssess.Found || movedAssess.ExactMappingValid || !movedAssess.ExternalUntrusted {

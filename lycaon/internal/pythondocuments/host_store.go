@@ -475,7 +475,8 @@ func (s *HostDocumentStore) PublishMove(ctx context.Context, req PublishMoveRequ
 		return PublishResult{}, ErrMutationDoorUnavailable
 	}
 	result, err := s.door.RenamePath(ctx, req)
-	if err == nil {
+	// A move that wrote the target and could not remove the source fails after its write.
+	if err == nil || result.BytesWritten > 0 {
 		source.noteRead(ctx, req.Source.RelPath)
 		root.noteWrite(ctx, req.Target.RelPath)
 	}

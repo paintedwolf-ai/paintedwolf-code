@@ -82,29 +82,28 @@ func ReportContentFlow(ctx context.Context, flow ContentFlow) {
 	}
 }
 
-// FileTransfer is a file or folder that an operation is about to copy or move
-// to To, or to remove when To is empty.
+// FileTransfer puts the file or folder From at To, or removes it when To is
+// empty. Both paths are absolute.
 type FileTransfer struct {
 	From, To string
 }
 
 type fileTransferObserverKey struct{}
 
-// WithFileTransferObserver attaches the reader of a file's origin to ctx. It
-// reads the origin before the operation starts, and the function it returns
-// records the finished operation.
-func WithFileTransferObserver(ctx context.Context, begin func(FileTransfer) (func(sourceGone bool), error)) context.Context {
+// WithFileTransferObserver attaches the reader of file origins to ctx.
+func WithFileTransferObserver(ctx context.Context, begin func(FileTransfer) (func(done ...FileTransfer), error)) context.Context {
 	return context.WithValue(ctx, fileTransferObserverKey{}, begin)
 }
 
-// BeginFileTransfer reads the origin of what an operation is about to put
-// somewhere else. The operation may start only when that succeeds, and calls
-// the returned function once the files are in place.
-func BeginFileTransfer(ctx context.Context, transfer FileTransfer) (func(sourceGone bool), error) {
-	if begin, ok := ctx.Value(fileTransferObserverKey{}).(func(FileTransfer) (func(sourceGone bool), error)); ok {
+// BeginFileTransfer reads the origin of every file that a transfer concerns.
+// The operation may start only when that succeeds. When it has ended, also with
+// an error, it calls the returned function with the transfers it made. One for
+// a folder stands for everything in it.
+func BeginFileTransfer(ctx context.Context, transfer FileTransfer) (func(done ...FileTransfer), error) {
+	if begin, ok := ctx.Value(fileTransferObserverKey{}).(func(FileTransfer) (func(done ...FileTransfer), error)); ok {
 		return begin(transfer)
 	}
-	return func(bool) {}, nil
+	return func(...FileTransfer) {}, nil
 }
 
 // ReportExchangeProvenance notifies any observer attached to ctx.
@@ -200,6 +199,9 @@ func programObservationExcerptBodies(rec Record) []string {
 	}
 	return output
 }
+
+// CustodyLookup returns the outside addresses a file came from.
+type CustodyLookup func(path string) []string
 
 // ProgramPublicationKey locates an unfinished publication.
 type ProgramPublicationKey struct {

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -113,6 +114,11 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 		if err != nil {
 			return result, err
 		}
+		recordOrigins, err := evidence.BeginFileTransfer(ctx, evidence.FileTransfer{From: resolved.Abs})
+		if err != nil {
+			return result, fmt.Errorf("delete %s: %w", path, err)
+		}
+		defer recordOrigins()
 		info, err := os.Lstat(resolved.Abs)
 		if err != nil {
 			if os.IsNotExist(err) {
