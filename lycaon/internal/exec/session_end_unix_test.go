@@ -127,6 +127,27 @@ func TestStoppedCommandLeavesNoProgramStartedWhileItIsSignalled(t *testing.T) {
 	})
 }
 
+// The leader can exit before the guard records it, and its session lives on.
+func TestStoppedCommandEndsASessionWhoseLeaderExitedAtOnce(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "job.pid")
+	guard, err := newRunGuard(ProcessPriorityNormal)
+	testutil.FailErr(t, "newRunGuard", err)
+	cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "sh", "-c",
+		fmt.Sprintf("sleep 30 & echo $! > %s", strconv.Quote(pidFile)))
+	guard.configure(cmd)
+	testutil.FailErr(t, "start leader", cmd.Start())
+	job := waitForPIDFile(t, pidFile)
+	t.Cleanup(func() { _ = syscall.Kill(job, syscall.SIGKILL) })
+	if !awaitLeaderExit(cmd.Process.Pid) {
+		t.Fatal("leader exit not observed")
+	}
+	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))
+	guard.terminate(cmd)
+	_ = guard.wait(cmd)
+	guard.release()
+	waitForProcessGone(t, job)
+}
+
 func TestReaperLeavesNoProgramStartedWhileItSignals(t *testing.T) {
 	for name, rest := range map[string]string{"the leader runs": "wait", "the leader ended": "exit 0"} {
 		t.Run(name, func(t *testing.T) {

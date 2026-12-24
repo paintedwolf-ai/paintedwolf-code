@@ -6,11 +6,9 @@ import (
 	"errors"
 	"os/exec"
 
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"golang.org/x/sys/unix"
 )
-
-// darwinZombieStat is XNU's SZOMB process status in kinfo_proc.kp_proc.p_stat.
-const darwinZombieStat = 5
 
 // awaitLeaderExit blocks until child pid has exited without reaping it, keeping
 // its PID, process group, and session ID reserved while the guard snapshots
@@ -53,8 +51,8 @@ func awaitLeaderExit(pid int) bool {
 
 // leaderExited reports, without blocking or reaping, whether child pid has exited.
 func leaderExited(pid int) bool {
-	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
-	return err == nil && info != nil && int(info.Proc.P_pid) == pid && info.Proc.P_stat == darwinZombieStat
+	inc, ok := osprocess.IncarnationOf(pid)
+	return ok && inc.Phase() == osprocess.PhaseExited
 }
 
 func waitWithLaunchMark(cmd *exec.Cmd) (int, error) {
@@ -66,8 +64,7 @@ func waitWithLaunchMark(cmd *exec.Cmd) (int, error) {
 	if mark.Path() == "" || cmd.Process == nil {
 		return 0, cmd.Wait()
 	}
-	info, err := unix.SysctlKinfoProc("kern.proc.pid", cmd.Process.Pid)
-	if err != nil || info == nil || info.Proc.P_stat != darwinZombieStat {
+	if !leaderExited(cmd.Process.Pid) {
 		// A failed observation cannot authorize settling a still-running launch.
 		waitErr := cmd.Wait()
 		ended, markErr := mark.Settle()

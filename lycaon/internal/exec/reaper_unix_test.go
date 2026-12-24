@@ -26,13 +26,13 @@ import (
 // reaperRoleEnv selects which part a re-executed test binary plays.
 const reaperRoleEnv = "PW_TEST_REAPER_ROLE"
 
-// startGroup starts a leader in its own process group with one background
+// startGroup starts a leader in its own session with one background
 // descendant, returning both pids once the descendant has reported itself.
 func startGroup(t *testing.T) (leader, descendant int) {
 	t.Helper()
 	pidFile := filepath.Join(t.TempDir(), "descendant.pid")
-	cmd := exec.Command("sh", "-c", fmt.Sprintf("sleep 30 & echo $! > %s; sleep 30", strconv.Quote(pidFile)))
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd := exec.Command("sh", "-c", fmt.Sprintf("sleep 30 & echo $! > %s; wait", strconv.Quote(pidFile)))
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	testutil.FailErr(t, "start group leader", cmd.Start())
 	go func() { _ = cmd.Wait() }()
 	descendant = waitForPIDFile(t, pidFile)
