@@ -2,8 +2,13 @@ package bgprocess
 
 import "testing"
 
+// testBuffer is a job's buffer in a session of its own.
+func testBuffer(maxBytes int) *RingBuffer {
+	return newRingBuffer(maxBytes, &outputSequence{}, monotonic)
+}
+
 func TestRingBufferReadPageAdvancesOnlyReturnedBytes(t *testing.T) {
-	buf := NewRingBuffer(1024)
+	buf := testBuffer(1024)
 	buf.Append("stdout", []byte("012345"))
 	buf.Append("stdout", []byte("世界"))
 
@@ -18,14 +23,43 @@ func TestRingBufferReadPageAdvancesOnlyReturnedBytes(t *testing.T) {
 }
 
 func TestRingBufferReadPageReportsExactEvictionGap(t *testing.T) {
-	buf := NewRingBuffer(5)
+	buf := testBuffer(5)
 	buf.Append("stdout", []byte("abc"))
 	buf.Append("stdout", []byte("def"))
-	// This append releases the pending eviction.
+	// Once screening has seen the window, the next append releases the overflow.
+	buf.markScreened(buf.NextCursor())
 	buf.Append("stdout", []byte("g"))
 
 	text, next, available, evicted := buf.ReadPage(0, 5)
 	if text != "defg" || next != 7 || available != 7 || evicted != 3 {
 		t.Fatalf("page = %q next=%d available=%d evicted=%d", text, next, available, evicted)
+	}
+}
+
+func TestRingBufferTruncation(t *testing.T) {
+	buf := testBuffer(16)
+	buf.Append("stdout", []byte("0123456789abcdef"))
+	buf.Append("stdout", []byte("extra"))
+	if _, _, truncated := buf.ReadSince(0); truncated {
+		t.Fatal("dropped output that screening has not seen")
+	}
+	buf.markScreened(buf.NextCursor())
+	buf.Append("stdout", []byte("!"))
+	_, _, truncated := buf.ReadSince(0)
+	if !truncated {
+		t.Fatal("expected truncated flag after ring overflow")
+	}
+}
+
+// TestRingBufferRenderNamesEachStreamRunOnce keeps adjacent chunks joined.
+func TestRingBufferRenderNamesEachStreamRunOnce(t *testing.T) {
+	buf := testBuffer(1 << 20)
+	buf.Append("stdout", []byte("first"))
+	buf.Append("stdout", []byte("second"))
+	buf.Append("stderr", []byte("third"))
+	got := buf.Render()
+	want := "stdout: firstsecond\nstderr: third"
+	if got != want {
+		t.Fatalf("render = %q want %q", got, want)
 	}
 }

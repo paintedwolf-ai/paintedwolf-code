@@ -28,7 +28,7 @@ func TestPTYCompletionWaitsForTerminalOutput(t *testing.T) {
 			silent:              true,
 			processRuntimeState: processRuntimeState{done: make(chan struct{})},
 			processIOState: processIOState{
-				buffer:        NewRingBuffer(DefaultRingBufferBytes),
+				buffer:        testBuffer(DefaultRingBufferBytes),
 				pty:           exitedPTY{},
 				ptyOutputDone: make(chan struct{}),
 				screen:        newPTYScreen(80, 24),
@@ -69,7 +69,7 @@ func TestHasPTYHandlesRetainsExitedTerminalUntilClosed(t *testing.T) {
 			running:             true,
 			processRuntimeState: processRuntimeState{done: make(chan struct{})},
 			processIOState: processIOState{
-				buffer:        NewRingBuffer(DefaultRingBufferBytes),
+				buffer:        testBuffer(DefaultRingBufferBytes),
 				pty:           exitedPTY{},
 				ptyOutputDone: make(chan struct{}),
 				screen:        newPTYScreen(80, 24),
@@ -152,7 +152,7 @@ func TestUnconfirmedPTYCloseRetainsUnknownLivenessUntilExit(t *testing.T) {
 			running:             true,
 			processRuntimeState: processRuntimeState{done: make(chan struct{})},
 			processIOState: processIOState{
-				buffer:        NewRingBuffer(DefaultRingBufferBytes),
+				buffer:        testBuffer(DefaultRingBufferBytes),
 				pty:           pty,
 				ptyOutputDone: make(chan struct{}),
 				eventCtx:      t.Context(),
@@ -293,7 +293,7 @@ func TestUnconfirmedPTYClosePreservesSettlementAcrossDelayedProjectHook(t *testi
 			running:             true,
 			processRuntimeState: processRuntimeState{done: make(chan struct{})},
 			processIOState: processIOState{
-				buffer:        NewRingBuffer(DefaultRingBufferBytes),
+				buffer:        testBuffer(DefaultRingBufferBytes),
 				pty:           pty,
 				ptyOutputDone: make(chan struct{}),
 				eventCtx:      t.Context(),
