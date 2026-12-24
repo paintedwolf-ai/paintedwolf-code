@@ -29,7 +29,21 @@ type VerifyTool struct {
 	DeclaredCommand command.DeclaredVerifyCommand
 }
 
+// Run names the files that hold the check's whole output. A result saved with
+// save_as goes to its own file instead.
 func (t *VerifyTool) Run(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+	if tc.Execution.SaveAs != "" {
+		return t.run(ctx, args, tc)
+	}
+	tc.Execution.ReplyBytes = tools.KeptReplyBytes
+	raw, err := t.run(ctx, args, tc)
+	if err == nil && tc.Effects.Out != nil && tc.Effects.Out.CommandProgram != nil {
+		raw = command.NameProgramOutputs(raw, tc.Effects.Out.CommandProgram.Outputs)
+	}
+	return raw, err
+}
+
+func (t *VerifyTool) run(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 	saveAs := tc.Execution.SaveAs
 	if item, ok := args["objective_id"].(string); ok && item != "" {
 		raw, err := t.verifyObjective(ctx, item, args, tc)

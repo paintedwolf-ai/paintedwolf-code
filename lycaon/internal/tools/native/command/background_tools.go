@@ -62,6 +62,7 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 	payload := observeBackgroundOutput(tctx, out, snapshot.Confinement, snapshot.TerminationReason, snapshot.SettledProcesses)
 	payload.ExecFailure = snapshot.Failure
 	payload.ProgramStopCode = snapshot.ProgramStopCode
+	payload.ProgramResult = snapshot.ProgramResult
 	if strings.TrimSpace(snapshot.SaveAsResponse) != "" && json.Valid([]byte(snapshot.SaveAsResponse)) {
 		payload.SaveAsResult = json.RawMessage(snapshot.SaveAsResponse)
 	}
@@ -87,6 +88,11 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 		t.Registry.Output.NoteRefusalsShown(tctx.Identity.SessionID, handle, len(payload.SandboxRefusals))
 		snapshot.ExitObservation.Observe()
 		return resp, nil
+	}
+	if len(payload.Chunks) > 0 || !payload.Running {
+		// The job drops its oldest output, so a later read may not return this again.
+		kept, _ := literaljson.MarshalIndent(payload, "", "  ")
+		tctx.KeepResult(string(kept), append([]string{"command:" + handle}, snapshot.Sources...)...)
 	}
 	t.Registry.Output.NoteRefusalsShown(tctx.Identity.SessionID, handle, len(payload.SandboxRefusals))
 	snapshot.ExitObservation.Observe()
@@ -239,6 +245,9 @@ type commandOutputResult struct {
 	ExecFailure      *hostcmd.ExecFailure `json:"exec_failure,omitempty"`
 	ProgramStopCode  string               `json:"program_stop_code,omitempty"`
 	SaveAsResult     json.RawMessage      `json:"save_as_result,omitempty"`
+	// ProgramResult is the settled result of the job's program: its verdict,
+	// failed steps, changed files and output files.
+	ProgramResult    json.RawMessage      `json:"program_result,omitempty"`
 	SettledProcesses int                  `json:"settled_processes,omitempty"`
 	Network          []confine.EgressHost `json:"network,omitempty"`
 	confine.Report

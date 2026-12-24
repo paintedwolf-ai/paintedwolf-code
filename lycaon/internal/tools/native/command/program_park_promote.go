@@ -18,6 +18,7 @@ func (r *ProgramRuntime) settleParked(ctx context.Context, run *programRun, endi
 	if err == nil {
 		content = settlePendingVerify(ctx, r, run, content)
 		content = r.renderParkedResult(ctx, run, content, guidance.ToolResultFacts{})
+		content = ending.nameOutputs(run, content)
 	}
 	parked.Settle(ctx, content, err)
 }

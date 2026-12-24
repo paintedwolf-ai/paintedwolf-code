@@ -59,9 +59,11 @@ HTTP runs as `curl` in a program, served by the native HTTP owner that every fir
 
 ## Kept results
 
-`fetch_url`, `web_search`, `page_snapshot`, `terminal_snapshot` and every terminal read always keep their whole result as a file under `@output/results`, and the reply names its path. The tool hands the result over with `KeepResult`; [`kept_result.go`](../lycaon/internal/coordinator/promptloop/kept_result.go) keeps it.
+A result that a later call cannot get again is kept as a file under `@output`. `fetch_url`, `web_search`, `page_snapshot`, `terminal_snapshot`, `command_output` and every terminal read hand theirs over with `KeepResult`; [`kept_result.go`](../lycaon/internal/coordinator/promptloop/kept_result.go) keeps it. `verify` names the output files that its program has anyway.
 
-- **The reply may be shorter than the file.** A page or a list of search hits above 8,000 bytes comes back as a short view, with the rest in the file. A terminal read is kept because it moves the position: nothing returns that text a second time.
+- **The last line of the reply names the file** as `output_path: @output/…`, in every tool and also after JSON. A check with output on both streams has one line for each.
+- **The reply may be shorter than the file.** Above 8,000 bytes it is a short view: long lists keep both ends, and long texts their beginning and end.
+- **A job says how it ended.** The last read of a job has the settled result of its program: status, verdict, failed steps, changed files and output files.
 - **The file holds only what the agent may read.** Screening and the policy for tool results see the whole text before the file is made. A result that policy withholds is not kept.
 - **Its origin comes first.** Where the text came from is recorded under the file's path before the file appears, in the record that commands use. A reply that names no path was not kept; the cause is logged.
 - **Copies keep the origin.** `cp`, `mv`, a redirect, `command` and Python carry it to what they write, also after a restart. A file made from several sources has all of them. For what a Python program writes, that is everything it read.

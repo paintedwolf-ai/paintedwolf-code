@@ -77,16 +77,15 @@ func (h *keptHarness) deliver(t *testing.T, callID, reply string, kept *tools.Ke
 	return run
 }
 
+// namedOutput is the path in the last line of a reply.
 func namedOutput(t *testing.T, reply string) string {
 	t.Helper()
-	var object struct {
-		OutputPath string `json:"output_path"`
+	line := reply[strings.LastIndex(strings.TrimSuffix(reply, "\n"), "\n")+1:]
+	path, named := strings.CutPrefix(strings.TrimSpace(line), "output_path: ")
+	if !named {
+		return ""
 	}
-	if json.Unmarshal([]byte(reply), &object) == nil {
-		return object.OutputPath
-	}
-	_, path, _ := strings.Cut(reply, "\noutput_path: ")
-	return strings.TrimSpace(path)
+	return path
 }
 
 func TestAToolsWholeResultIsKeptAndNamed(t *testing.T) {
@@ -123,7 +122,7 @@ func TestTheSameTextFromTheSameSourceIsOneFile(t *testing.T) {
 }
 
 func TestNothingIsNamedThatIsNotKept(t *testing.T) {
-	kept := &tools.KeptResult{Text: "visible text, withheld text", Sources: []string{"https://a.example.test/"}, ReplyBytes: 10}
+	kept := &tools.KeptResult{Text: "visible text, withheld text", Sources: []string{"https://a.example.test/"}}
 	for name, prepare := range map[string]func(*keptHarness){
 		"withheld by policy": func(h *keptHarness) { h.blocked = "withheld text" },
 		"origin not recorded": func(h *keptHarness) {
@@ -133,7 +132,7 @@ func TestNothingIsNamedThatIsNotKept(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newKeptHarness(t)
 			prepare(h)
-			reply := `{"text":"a reply longer than ten bytes"}`
+			reply := `{"text":"` + strings.Repeat("words ", 3000) + `"}`
 			if got := h.deliver(t, "call-1", reply, kept).content; got != reply {
 				t.Errorf("reply changed to %s", got)
 			}
@@ -154,18 +153,37 @@ func TestAShortenedReplyLeavesTheRestInItsFile(t *testing.T) {
 	}
 	raw, err := json.Marshal(map[string]any{"results": results})
 	testutil.FailErr(t, "encode results", err)
-	got := h.deliver(t, "call-1", string(raw), &tools.KeptResult{Text: string(raw), Sources: []string{"web_search"}, ReplyBytes: 8000}).content
+	got := h.deliver(t, "call-1", string(raw), &tools.KeptResult{Text: string(raw), Sources: []string{"web_search"}}).content
 	var reply struct {
 		Results []any `json:"results"`
 		Total   int   `json:"results_total"`
 	}
-	testutil.FailErr(t, "decode reply", json.Unmarshal([]byte(got), &reply))
-	if len(got) > 8500 || len(reply.Results) == 0 || reply.Total != len(results) {
+	testutil.FailErr(t, "decode reply", json.NewDecoder(strings.NewReader(got)).Decode(&reply))
+	if len(got) > tools.KeptReplyBytes+200 || len(reply.Results) == 0 || reply.Total != len(results) {
 		t.Errorf("reply of %d bytes shows %d of %d results", len(got), len(reply.Results), reply.Total)
 	}
 	file, err := os.ReadFile(h.file(namedOutput(t, got)))
 	testutil.FailErr(t, "read the whole result", err)
 	if string(file) != string(raw) {
 		t.Error("the file is not the whole result")
+	}
+}
+
+// Where a long text is cut depends on the room alone, so the reply shows the
+// beginning and the end of what the file holds.
+func TestAShortViewUsesItsRoomForTheText(t *testing.T) {
+	h := newKeptHarness(t)
+	text := "the beginning " + strings.Repeat("words ", 10_000) + "the end"
+	raw, err := json.Marshal(map[string]any{"id": "terminal", "text": text, "next_cursor": 60_021})
+	testutil.FailErr(t, "encode read", err)
+	got := h.deliver(t, "call-1", string(raw), &tools.KeptResult{Text: string(raw), Sources: []string{"terminal:1"}}).content
+	var reply struct {
+		Text   string `json:"text"`
+		Cursor int    `json:"next_cursor"`
+	}
+	testutil.FailErr(t, "decode reply", json.NewDecoder(strings.NewReader(got)).Decode(&reply))
+	if len(got) > tools.KeptReplyBytes+200 || len(reply.Text) < tools.KeptReplyBytes/2 || reply.Cursor != 60_021 ||
+		!strings.HasPrefix(reply.Text, "the beginning") || !strings.HasSuffix(reply.Text, "the end") {
+		t.Fatalf("reply of %d bytes: %s", len(got), got)
 	}
 }

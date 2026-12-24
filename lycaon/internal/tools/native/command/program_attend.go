@@ -110,6 +110,15 @@ func (e *programEnding) content() (string, error) {
 	return e.encoded, e.encodeErr
 }
 
+// nameOutputs ends a reply that the call itself no longer gives as its tool
+// would have ended it.
+func (e *programEnding) nameOutputs(run *programRun, content string) string {
+	if run.tc.Execution.ReplyBytes <= 0 {
+		return content
+	}
+	return NameProgramOutputs(content, e.settlement.outcome.Outputs)
+}
+
 func (e *programEnding) releaseNotices() {
 	if release := e.settlement.releaseFeedback; release != nil {
 		release()
@@ -289,7 +298,7 @@ func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, 
 	select {
 	case <-ending.done:
 		if content, err := ending.content(); err == nil {
-			return content
+			return ending.nameOutputs(run, content)
 		}
 	case <-ctx.Done():
 	case <-expired:
@@ -396,7 +405,11 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 	}
 	result := string(content)
 	if projection.ParentTool == "verify" && projection.Program.State.IsTerminal() {
-		result = pendingVerifyCoordinator(r).SettleByProgramID(ctx, sessionID, programID, projection.Program.ParentReceiptID, ReadSettledCheck(result))
+		settled := pendingVerifyCoordinator(r).SettleByProgramID(ctx, sessionID, programID, projection.Program.ParentReceiptID, ReadSettledCheck(result))
+		if settled == result {
+			settled = NameProgramOutputs(result, outcome.Outputs)
+		}
+		result = settled
 	}
 	return result, nil
 }

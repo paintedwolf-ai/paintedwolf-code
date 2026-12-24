@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,14 +29,14 @@ func TestVerifyRunsSelectedBashProgramWithOwnReceipt(t *testing.T) {
 	raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{}, tool.Run)
 	testutil.FailErr(t, "selected program", err)
 	var result command.ProgramOutcome
-	testutil.FailErr(t, "decode program", json.Unmarshal([]byte(raw), &result))
+	testutil.FailErr(t, "decode program", json.NewDecoder(strings.NewReader(raw)).Decode(&result))
 	if result.ResultVersion != 2 || result.Outcome != "passed" || result.Status != 0 || result.Stdout != "checked" || out.SourceRun == nil || !out.SourceRun.IsCheck || out.SourceRun.Verdict != api.SourceVerdictPassed {
 		t.Fatalf("result=%s source=%+v", raw, out.SourceRun)
 	}
 	recovered, err := f.Runtime.ReceiptResult(t.Context(), f.Session, result.ProgramID)
 	testutil.FailErr(t, "recover program result", err)
 	var receipt command.ProgramOutcome
-	testutil.FailErr(t, "decode recovery", json.Unmarshal([]byte(recovered), &receipt))
+	testutil.FailErr(t, "decode recovery", json.NewDecoder(strings.NewReader(recovered)).Decode(&receipt))
 	if receipt.ResultVersion != 2 || receipt.Outcome != "" {
 		t.Fatalf("recovery version or invented verdict: %s", recovered)
 	}
@@ -71,7 +72,7 @@ func TestVerifyExplicitSelectedBashSource(t *testing.T) {
 	raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"command": source}, tool.Run)
 	testutil.FailErr(t, "selected Bash source", err)
 	var result command.ProgramOutcome
-	testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &result))
+	testutil.FailErr(t, "decode", json.NewDecoder(strings.NewReader(raw)).Decode(&result))
 	if result.Outcome != "passed" || result.Stdout != "checked" {
 		t.Fatalf("result=%s", raw)
 	}
@@ -85,7 +86,7 @@ func TestVerifyFailedProgramProducesFailedCheck(t *testing.T) {
 	raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"command": "false"}, tool.Run)
 	testutil.FailErr(t, "failed check execution", err)
 	var result command.ProgramOutcome
-	testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &result))
+	testutil.FailErr(t, "decode", json.NewDecoder(strings.NewReader(raw)).Decode(&result))
 	if result.Status != 1 || result.Outcome != "failed" || out.SourceRun == nil || out.SourceRun.Verdict != api.SourceVerdictFailed {
 		t.Fatalf("result=%s source=%+v", raw, out.SourceRun)
 	}
@@ -98,7 +99,7 @@ func TestVerifyRunningJobsHaveNoVerdict(t *testing.T) {
 	raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"command": "sleep 5 &"}, (&native.VerifyTool{Programs: f.Runtime}).Run)
 	testutil.FailErr(t, "start check job", err)
 	var result command.ProgramOutcome
-	testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &result))
+	testutil.FailErr(t, "decode", json.NewDecoder(strings.NewReader(raw)).Decode(&result))
 	if result.Outcome != "" || out.SourceRun != nil {
 		t.Fatalf("unsettled check acquired verdict: %s %+v", raw, out.SourceRun)
 	}
@@ -112,7 +113,7 @@ func TestVerifyRefusedProgramIsUnverifiable(t *testing.T) {
 	raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"command": "external -- /bin/echo never"}, (&native.VerifyTool{Programs: f.Runtime}).Run)
 	testutil.FailErr(t, "refused check", err)
 	var result command.ProgramOutcome
-	testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &result))
+	testutil.FailErr(t, "decode", json.NewDecoder(strings.NewReader(raw)).Decode(&result))
 	if result.Outcome != "unverifiable" || out.SourceRun == nil || out.SourceRun.Verdict != api.SourceVerdictUnverifiable {
 		t.Fatalf("refused check: %s %+v", raw, out.SourceRun)
 	}
@@ -161,7 +162,7 @@ func TestVerifyWholeProgramVerdictPreservesEarlierNonzeroExecution(t *testing.T)
 	raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"command": source}, (&native.VerifyTool{Programs: f.Runtime}).Run)
 	testutil.FailErr(t, "run composed check", err)
 	var result command.ProgramOutcome
-	testutil.FailErr(t, "decode composed check", json.Unmarshal([]byte(raw), &result))
+	testutil.FailErr(t, "decode composed check", json.NewDecoder(strings.NewReader(raw)).Decode(&result))
 	if result.Status != 0 || result.Outcome != "passed" || result.Verification == nil || result.Verification.Scope != "program" || result.Verification.ProgramID != result.ProgramID || result.Verification.Verdict != "passed" {
 		t.Fatalf("whole-program verdict = %s", raw)
 	}
@@ -248,7 +249,7 @@ func TestVerifyObjectiveCheckerWithRuntimeProgressStoreInlineAndFallback(t *test
 	})
 	testutil.FailErr(t, "run exact verify objective", err)
 	var rec progress.VerificationRecord
-	testutil.FailErr(t, "decode verification record", json.Unmarshal([]byte(rawExact), &rec))
+	testutil.FailErr(t, "decode verification record", json.NewDecoder(strings.NewReader(rawExact)).Decode(&rec))
 	if rec.Decision.Status != "verified" || len(rec.History) != 1 || rec.Decision.ReceiptID == "" {
 		t.Fatalf("expected inline-settled verified record with 1 history attempt, got %s", rawExact)
 	}
@@ -262,7 +263,7 @@ func TestVerifyObjectiveCheckerWithRuntimeProgressStoreInlineAndFallback(t *test
 	})
 	testutil.FailErr(t, "run later variant on same objective", err)
 	var outcome command.ProgramOutcome
-	testutil.FailErr(t, "decode raw program outcome", json.Unmarshal([]byte(rawVariant), &outcome))
+	testutil.FailErr(t, "decode raw program outcome", json.NewDecoder(strings.NewReader(rawVariant)).Decode(&outcome))
 	if outcome.ResultVersion != 2 || outcome.Status != 0 || outcome.Outcome != "passed" || outcome.ProgramID == "" {
 		t.Fatalf("expected raw ProgramOutcome fallback for variant, got %s", rawVariant)
 	}

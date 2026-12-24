@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hostcmd"
@@ -93,7 +94,7 @@ func TestVerificationEvidenceCoversPublishedLaunchDrafts(t *testing.T) {
 func assertVerificationLaunchResult(t *testing.T, raw, stdout, verdict string) {
 	t.Helper()
 	var result command.ProgramOutcome
-	testutil.FailErr(t, "decode check", json.Unmarshal([]byte(raw), &result))
+	testutil.FailErr(t, "decode check", json.NewDecoder(strings.NewReader(raw)).Decode(&result))
 	if result.Status != 0 || result.Stdout != stdout || result.Outcome != verdict {
 		t.Fatalf("check output = %s", raw)
 	}

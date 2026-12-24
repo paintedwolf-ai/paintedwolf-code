@@ -49,7 +49,7 @@ func TestVerifyProgressObjectiveOnCompressedPDF(t *testing.T) {
 		raw, err := tool.Run(t.Context(), map[string]any{"objective_id": added.AddedItemIDs[0]}, f.tctx)
 		testutil.FailErr(t, "verify PDF", err)
 		var r progress.VerificationRecord
-		testutil.FailErr(t, "read decision", json.Unmarshal([]byte(raw), &r))
+		testutil.FailErr(t, "read decision", json.NewDecoder(strings.NewReader(raw)).Decode(&r))
 		want := []api.VerificationDecision{api.VerificationDecisionVerified, api.VerificationDecisionFailed}[i]
 		if r.Decision.Status != want || len(r.History) != 1 || r.History[0].Observation.Count != 2 {
 			t.Fatalf("decision: %s", raw)
@@ -107,7 +107,7 @@ func TestVerifyProgressObjectiveUsesOnlyMatchingChildEvidence(t *testing.T) {
 		raw, err := tool.Run(t.Context(), args, f.tctx)
 		var record progress.VerificationRecord
 		if err == nil {
-			testutil.FailErr(t, "decode verification record", json.Unmarshal([]byte(raw), &record))
+			testutil.FailErr(t, "decode verification record", json.NewDecoder(strings.NewReader(raw)).Decode(&record))
 		}
 		return record, err
 	}

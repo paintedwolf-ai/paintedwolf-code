@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -38,6 +39,27 @@ func CommandOutputBudget(contextTokens int) int {
 	default:
 		return largeContextOutputBudgetBytes
 	}
+}
+
+// outputBudget is the longest reply of the program in bytes.
+func (r *programRun) outputBudget() int {
+	budget := CommandOutputBudget(r.tc.Host.ModelContextWindow)
+	if limit := r.tc.Execution.ReplyBytes; limit > 0 {
+		budget = min(budget, limit)
+	}
+	return budget
+}
+
+// NameProgramOutputs ends a program's reply with the files that hold its whole
+// output.
+func NameProgramOutputs(reply string, outputs []api.CommandProgramOutputWindow) string {
+	paths := make([]string, 0, len(outputs))
+	for _, output := range outputs {
+		if area, rel, ok := projectroot.SessionAddress(output.OutputPath); ok {
+			paths = append(paths, "@"+area+"/"+rel)
+		}
+	}
+	return tooloutput.NameOutputs(reply, paths...)
 }
 
 func splitStreamBudgets(totalBudget, stdoutBytes, stderrBytes int) (stdoutBudget, stderrBudget int) {
@@ -297,7 +319,7 @@ func (r *ProgramRuntime) screenProgramOutputs(ctx context.Context, run *programR
 			present++
 		}
 	}
-	streamBudget := CommandOutputBudget(run.tc.Host.ModelContextWindow) - files.share(CommandOutputBudget(run.tc.Host.ModelContextWindow), present)
+	streamBudget := run.outputBudget() - files.share(run.outputBudget(), present)
 	stdoutBudget, stderrBudget := splitStreamBudgets(streamBudget, int(stdout.Len()), int(stderr.Len()))
 	var outputs screenedProgramOutputs
 	for _, output := range []screenedProgramOutput{

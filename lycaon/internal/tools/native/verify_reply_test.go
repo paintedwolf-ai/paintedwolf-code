@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,5 +120,48 @@ func TestSavedCheckReplySaysHowTheCheckEnded(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// However a check ends, its reply is a short view and its last line names the
+// file that holds the whole output.
+func TestEveryWayACheckEndsNamesItsWholeOutput(t *testing.T) {
+	const whole = 200_000
+	for _, path := range []string{"call", "detached", "restart"} {
+		t.Run(path, func(t *testing.T) {
+			f := programtest.New(t, programtest.Options{})
+			parking := &testVerifyParking{}
+			args := map[string]any{"command": fmt.Sprintf("head -c %d /dev/zero | tr '\\0' x; exit 3", whole)}
+			if path != "call" {
+				f.Runtime.Parking, f.Runtime.ParkThreshold = parking, time.Millisecond
+				args["command"], args["until_complete"] = "while [ ! -f go ]; do sleep 0.02; done; "+args["command"].(string), true
+			}
+			f.Configure = func(call *tools.ToolContext) { call.Effects.Out = &tools.ToolInvocationOut{} }
+			verify := &native.VerifyTool{Programs: f.Runtime}
+			reply, err := f.Invoke(t, t.Context(), "verify", args, verify.Run)
+			testutil.FailErr(t, "run the check", err)
+			if path != "call" {
+				var parked command.ParkedProgramResult
+				testutil.FailErr(t, "decode the parked reply", json.NewDecoder(strings.NewReader(reply)).Decode(&parked))
+				testutil.FailErr(t, "let the check end", os.WriteFile(filepath.Join(f.Dir, "go"), nil, 0o600))
+				reply = testutil.Receive(t, "the check settles", parking.lastLease().settled)
+				if path == "restart" {
+					reply, err = f.Runtime.ReceiptResult(t.Context(), f.Session, parked.ProgramID)
+					testutil.FailErr(t, "read the receipt", err)
+				}
+			}
+			var got command.ProgramOutcome
+			testutil.FailErr(t, "decode the reply", json.NewDecoder(strings.NewReader(reply)).Decode(&got))
+			lines := strings.Split(strings.TrimSpace(reply), "\n")
+			name, named := strings.CutPrefix(lines[len(lines)-1], "output_path: @output/")
+			if got.Status != 3 || !named || len(reply) > tools.KeptReplyBytes+200 {
+				t.Fatalf("status %d, reply of %d bytes ends with %q", got.Status, len(reply), lines[len(lines)-1])
+			}
+			file, err := os.Stat(filepath.Join(f.OutputDir, name))
+			testutil.FailErr(t, "find the named file", err)
+			if file.Size() != whole {
+				t.Fatalf("the file has %d bytes, want %d", file.Size(), whole)
+			}
+		})
 	}
 }

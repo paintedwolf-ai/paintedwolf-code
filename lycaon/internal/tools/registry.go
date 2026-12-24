@@ -139,22 +139,16 @@ type ToolInvocationOut struct {
 type KeptResult struct {
 	Text    string
 	Sources []string
-	// ReplyBytes, when positive, is the longest reply that is shown whole. A
-	// longer one is shortened, because the file has the rest.
-	ReplyBytes int
 }
+
+// KeptReplyBytes is the longest reply that comes back whole when its result is
+// kept. A longer one is shortened, because the file has the rest.
+const KeptReplyBytes = 8000
 
 // KeepResult hands the host the whole result to keep as a session file.
 func (tc ToolContext) KeepResult(text string, sources ...string) {
 	if tc.Effects.Out != nil && text != "" {
 		tc.Effects.Out.KeptResult = &KeptResult{Text: text, Sources: sources}
-	}
-}
-
-// ShortenReply limits the reply of a kept result to maxBytes.
-func (tc ToolContext) ShortenReply(maxBytes int) {
-	if tc.Effects.Out != nil && tc.Effects.Out.KeptResult != nil {
-		tc.Effects.Out.KeptResult.ReplyBytes = maxBytes
 	}
 }
 
@@ -466,6 +460,9 @@ type InvocationDirect struct {
 type InvocationExecution struct {
 	// VerificationCheck is host-resolved check intent for command execution.
 	VerificationCheck bool
+	// ReplyBytes, when positive, limits the reply of a program whose output
+	// files hold the rest.
+	ReplyBytes int
 	// SaveAs is the checked destination of a save_as call, relative to session
 	// scratch. It is empty when the result is not saved.
 	SaveAs              string

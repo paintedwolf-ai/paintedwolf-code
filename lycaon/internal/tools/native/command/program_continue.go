@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"strings"
@@ -181,6 +182,21 @@ func programReceiptCertainty(outcome ProgramOutcome) toolcontract.EffectCertaint
 	return certainty
 }
 
+// settledProgramResult is what a program's end says beyond its output, which
+// the job already returns.
+func settledProgramResult(outcome ProgramOutcome) json.RawMessage {
+	outcome.Stdout, outcome.Stderr = "", ""
+	raw, err := literaljson.Marshal(struct {
+		ProgramOutcome
+		Stdout string `json:"stdout,omitempty"`
+		Stderr string `json:"stderr,omitempty"`
+	}{ProgramOutcome: outcome})
+	if err != nil {
+		return nil
+	}
+	return raw
+}
+
 func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 	outcome := e.settlement.outcome
 	status := outcome.Status
@@ -200,6 +216,10 @@ func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 			StdoutRef:       outcome.StdoutRef,
 			StderrRef:       outcome.StderrRef,
 			EffectCertainty: string(programReceiptCertainty(outcome)),
+			Result:          settledProgramResult(outcome),
+		}
+		if run != nil {
+			settled.ProgramReceipt.Sources = run.externalOutputURLs()
 		}
 	}
 	if run != nil && run.tc.Effects.Out != nil {

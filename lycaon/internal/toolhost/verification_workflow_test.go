@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/argv"
@@ -122,7 +123,7 @@ func TestVerifyReportsExecutedGoSuiteOnCurrentSource(t *testing.T) {
 	out, err := f.Invoke(t, ctx, "verify", map[string]any{"objective_id": added.AddedItemIDs[0], "command": cmd}, check.Run)
 	testutil.FailErr(t, "run suite", err)
 	var record progress.VerificationRecord
-	testutil.FailErr(t, "decode suite decision", json.Unmarshal([]byte(out), &record))
+	testutil.FailErr(t, "decode suite decision", json.NewDecoder(strings.NewReader(out)).Decode(&record))
 	if record.Decision.Status != "verified" || len(record.History) != 1 || record.History[0].Observation.Count != 1 {
 		t.Fatalf("suite outcome: %s", out)
 	}

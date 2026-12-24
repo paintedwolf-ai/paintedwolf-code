@@ -16,9 +16,9 @@ import (
 )
 
 // keepResult keeps the whole result a tool handed over as a session file and
-// names its path in the reply, which it shortens when the tool asks for that.
-// It returns nil, and leaves the reply alone, when
-// there is nothing to keep or the file could not be made.
+// names its path in the reply, which it shortens when it is long. It returns
+// nil, and leaves the reply alone, when there is nothing to keep or the file
+// could not be made.
 func (l *toolBatch) keepResult(ctx context.Context, sess *api.Session, tc api.ToolCall, toolCtx tools.ToolContext, run *toolInvocation) *outputviews.View {
 	kept := run.captures.keptResult
 	dir := strings.TrimSpace(toolCtx.Host.SessionOutputDir)
@@ -39,10 +39,10 @@ func (l *toolBatch) keepResult(ctx context.Context, sess *api.Session, tc api.To
 		spillWireLog.Warn("tool result not kept", "tool", tc.Name, "session_id", sess.ID, "error", err)
 		return nil
 	}
-	if kept.ReplyBytes > 0 {
-		run.content, _ = tooloutput.FitWireJSON(run.content, kept.ReplyBytes)
+	if shorter, cut := tooloutput.FitWireJSON(run.content, tools.KeptReplyBytes); cut {
+		run.content, run.captures.sourceReads = shorter, nil
 	}
-	run.content = tooloutput.NameOutputView(run.content, outputViewMetadata(view))
+	run.content = tooloutput.NameOutputs(run.content, view.OutputPath)
 	return &view
 }
 

@@ -357,7 +357,7 @@ func (l *toolInvocations) formatSpillProjection(
 		return fitted, banner
 	}
 	var fitted, banner string
-	if view != nil && !overlayPromote && tooloutput.IsStructuredToolJSON(out.Preview) {
+	if view != nil && !overlayPromote && tooloutput.IsStructuredToolJSON(out.Preview) && !strings.Contains(out.Preview, view.OutputPath) {
 		if preview, ok := outputViewPreview(out.Preview, *view, maxBytes); ok {
 			fitted, banner = fit(preview)
 		}
