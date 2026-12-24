@@ -34,11 +34,11 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -394,30 +394,17 @@ func parseSummaryPageEntries(t *testing.T, pageIdx int, input string) []qualSumm
 	return entries
 }
 
-var (
-	qualRecallQueryRE   = regexp.MustCompile("`recall\\(query=\"([^\"]+)\"\\)`")
-	qualRecallHistoryRE = regexp.MustCompile("`recall\\(history=(\\{[^`]+\\})\\)`")
-)
+var qualRecordedHandlesRE = regexp.MustCompile("(?m)^- (`[^`]+`(?:, `[^`]+`)*)")
 
-func parseAllQualRecallCalls(t *testing.T, text string) []map[string]any {
-	t.Helper()
-	var calls []map[string]any
-	for _, m := range qualRecallQueryRE.FindAllStringSubmatch(text, -1) {
-		if len(m) == 2 {
-			calls = append(calls, map[string]any{"query": m[1]})
+// recordedHandles returns the handles a continuation record lists, in order.
+func recordedHandles(rendered string) []string {
+	var handles []string
+	for _, m := range qualRecordedHandlesRE.FindAllStringSubmatch(rendered, -1) {
+		for handle := range strings.SplitSeq(m[1], ", ") {
+			handles = append(handles, strings.Trim(handle, "`"))
 		}
 	}
-	for _, m := range qualRecallHistoryRE.FindAllStringSubmatch(text, -1) {
-		if len(m) == 2 {
-			var hist map[string]any
-			testutil.FailErr(t, "unmarshal recall history call", json.Unmarshal([]byte(m[1]), &hist))
-			calls = append(calls, map[string]any{"history": hist})
-		}
-	}
-	if len(calls) == 0 {
-		t.Fatalf("no executable recall call in: %s", text)
-	}
-	return calls
+	return handles
 }
 
 func verifyCanonicalReasoningAndPurpose(
@@ -576,7 +563,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 
 	readmeBody := "inventory-readme-line-1\ninventory-readme-line-2\n"
 	jsonOutput := `{"service":"inventory","status":"ok","items":["alpha","beta"]}`
-	longLines := make([]string, recall.BodyMaxLines+15)
+	longLines := make([]string, 55)
 	for i := range longLines {
 		longLines[i] = fmt.Sprintf("bounded-log-line-%03d", i+1)
 	}
@@ -774,8 +761,8 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		},
 	}
 	pendingCompactor := compaction.NewSimpleCompactor(qualCompactCfg, pendingSummarizer)
-	pendingRecallCtx := toolreach.WithRequest(ownerCtx, promptstest.StockToolReach(t, recall.ToolName))
-	_, pendingReport, err := pendingCompactor.Compact(pendingRecallCtx, compaction.SessionInfo{
+	pendingCtx := toolreach.WithRequest(ownerCtx, promptstest.RecordsReach(t, recordrelations.Reach{}, "command"))
+	_, pendingReport, err := pendingCompactor.Compact(pendingCtx, compaction.SessionInfo{
 		ID: sess.ID + "-pending-check",
 	}, compaction.ContextMessagesFromAPI(canonicalAfterT1), qualCompactCfg.TargetTokens)
 	testutil.FailErr(t, "compact with pending array", err)
@@ -795,7 +782,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	// 2b. Controlled 3-array reply (including a fact copying a sentence from the user request) is accepted.
 	const (
 		acceptedCompleted = "Inspected README.md, payload.json, long-output.txt, and step notes."
-		acceptedReacquire = "payload.json output via recall when exact JSON fields are needed."
+		acceptedReacquire = "payload.json output when exact JSON fields are needed."
 	)
 	acceptedSummarizer := &controlledQualSummarizer{
 		revision: "summarizer-valid-3-array",
@@ -1035,17 +1022,15 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	}
 	// Verify the first post-compaction wire request separates the exact byte-identical
 	// pinned user instruction from the injected continuation record (checking both
-	// messages and structured system blocks via structural recall history bounds or
-	// supplied newest fact, with no pack-prose assertions).
+	// messages and structured system blocks via the supplied newest fact).
 	newestFact := factTexts[len(factTexts)-1]
-	historyCall := fmt.Sprintf(`recall(history={"after_ord":0,"through_ord":%d})`, viewAccepted.Continuation.ThroughOrd)
 	firstPostCompactReq := allParsedReqs[13]
 	foundPinnedWireUser, foundContinuationWire := false, false
 	isContinuationBlock := func(text string) bool {
 		if text == userRequest {
 			return false
 		}
-		return strings.Contains(text, historyCall) || strings.Contains(text, newestFact)
+		return strings.Contains(text, newestFact)
 	}
 	for _, sysText := range extractAnthropicMessageTextBlocks(t, firstPostCompactReq.System) {
 		if isContinuationBlock(sysText) {
@@ -1251,11 +1236,11 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		t.Fatalf("reopen did not preserve continuation view: ok=%v gotGen=%d wantGen=%d", ok, reopenedView.Generation, genBeforeClose)
 	}
 
-	recallCtx := toolreach.WithRequest(reopenCtx, promptstest.StockToolReach(t, recall.ToolName))
+	recordsCtx := toolreach.WithRequest(reopenCtx, promptstest.RecordsReach(t, recordrelations.Reach{}, "command"))
 	detailedRec := *reopenedView.Continuation
 	detailedRec.Window = 32768
 	detailedRec.RenderTokens = 0
-	renderedRecord, err := compaction.RenderContinuation(recallCtx, &detailedRec, true, 0)
+	renderedRecord, err := compaction.RenderContinuation(recordsCtx, &detailedRec, 0)
 	testutil.FailErr(t, "render continuation record after reopen", err)
 	if detailedRec.Level != "detailed" {
 		t.Fatalf("detailed continuation level = %q, want detailed", detailedRec.Level)
@@ -1268,22 +1253,16 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		}
 	}
 
-	// Full handle recovery via rendered recall call through the real recall tool.
+	// The session's own records answer for every source the record lists.
 	reopenedSess, err := reopened.Store.Sessions.Get(reopenCtx, sess.ID)
 	testutil.FailErr(t, "get reopened session", err)
-	recallToolCtx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: reopenedSess.ProjectID},
-		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-	}
-
-	findBodyHit := func(res recall.Result) *recall.Hit {
-		for i := range res.Hits {
-			if len(res.Hits[i].Body) > 0 {
-				return &res.Hits[i]
-			}
-		}
-		return nil
-	}
+	records := &recordrelations.Readers{}
+	reopened.Boards.Recall.BindRelations(records, recall.RelationCaller{
+		ProjectID: reopenedSess.ProjectID,
+		Topology: recordrelations.Topology{
+			SessionID: sess.ID, RootSessionID: sess.ID, VisibleRoots: map[string]bool{reopenedSess.WorkspaceRootID: true},
+		},
+	})
 
 	// Reconcile every recorded source after SQLite reopen, deriving expectations
 	// from canonicalAfterT1 (fail-closed on any unknown handle, missing command,
@@ -1331,137 +1310,83 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	}
 	catFileRE := regexp.MustCompile(`\bcat\s+(\S+)`)
 
-	// Every recorded source is recoverable through the recall address the
-	// record advertises for it: a handle query, or a history record by message.
-	advertisedRecalls := map[string]bool{}
-	for _, call := range parseAllQualRecallCalls(t, renderedRecord) {
-		address, err := json.Marshal(call)
-		testutil.FailErr(t, "encode advertised recall address", err)
-		advertisedRecalls[string(address)] = true
-	}
-	recordedSources := 0
-	fullHandleChecks := 0
-	checkedPayloadJSON := false
-	checkedBoundedLong := false
+	listed := recordedHandles(renderedRecord)
+	recordedSources, handleChecks := 0, 0
+	readFiles := map[string]bool{}
 	for _, src := range reopenedView.Continuation.Sources {
 		recordedSources++
-		cmdName := src.Command
-		if cmdName != "" {
+		if src.Command != "" {
 			exec := src.Execution
 			if exec == nil || ((exec.ExitCode == nil || *exec.ExitCode != 0) && exec.SourceVerdict != "passed") {
 				t.Fatalf("recorded command source %s has no successful recorded outcome: %+v", src.MessageID, exec)
 			}
 		}
-		var calls []map[string]any
-		for _, handle := range src.Handles {
-			calls = append(calls, map[string]any{"query": "handle:" + handle})
-		}
 		if len(src.Handles) == 0 {
-			calls = append(calls, map[string]any{"history": map[string]any{
-				"through_ord": float64(reopenedView.Continuation.ThroughOrd), "message_id": src.MessageID, "format": "record",
-			}})
+			if !strings.Contains(renderedRecord, "`"+src.MessageID+"`") {
+				t.Fatalf("detailed continuation does not name message %s:\n%s", src.MessageID, renderedRecord)
+			}
+			rows, gaps, err := records.Messages(recordsCtx, recordrelations.Request{Equal: map[string]any{"message_id": src.MessageID}})
+			testutil.FailErr(t, "read recorded message "+src.MessageID, err)
+			if len(rows) != 1 || len(gaps) != 0 || rows[0].Body != canonicalByID[src.MessageID].Content {
+				t.Fatalf("recorded message %s = %+v (gaps %+v), want its canonical text", src.MessageID, rows, gaps)
+			}
+			continue
 		}
-		for _, callArgs := range calls {
-			address, err := json.Marshal(callArgs)
-			testutil.FailErr(t, "encode recall address", err)
-			if !advertisedRecalls[string(address)] {
-				t.Fatalf("detailed continuation does not advertise recall %s for source %s:\n%s", address, src.MessageID, renderedRecord)
+		for _, handle := range src.Handles {
+			if !slices.Contains(listed, handle) {
+				t.Fatalf("detailed continuation does not list %q of source %s:\n%s", handle, src.MessageID, renderedRecord)
 			}
-			rawRecall, err := reopened.ToolRegistry.Run(recallCtx, recall.ToolName, callArgs, recallToolCtx)
-			testutil.FailErr(t, "run advertised recall call", err)
-			var res recall.Result
-			testutil.FailErr(t, "decode advertised recall result", json.Unmarshal([]byte(rawRecall), &res))
-			if res.Resolution != recall.ResolutionMatched {
-				t.Fatalf("advertised recall call %+v failed resolution: %+v", callArgs, res)
+			exp, found := canonicalHandleByHandle[handle]
+			if !found || src.Command == "" {
+				t.Fatalf("recorded handle %q has no canonical command (source %+v)", handle, src)
 			}
-			if q, ok := callArgs["query"].(string); ok {
-				if cmdName == "" {
-					t.Fatalf("recorded handle source %s has no recorded command", src.MessageID)
-				}
-				handle := strings.TrimPrefix(q, "handle:")
-				exp, found := canonicalHandleByHandle[handle]
-				if !found {
-					t.Fatalf("recorded handle %q not found in canonical history (source %s)", handle, src.MessageID)
-				}
-				if exp.State != "completed" || exp.Status == nil || *exp.Status != 0 {
-					t.Fatalf("canonical command envelope for %q unexpected state=%q status=%v", handle, exp.State, exp.Status)
-				}
-				bodyHit := findBodyHit(res)
-				if len(res.Hits) == 0 || bodyHit == nil {
-					t.Fatalf("advertised handle recall %q returned no body hit: %+v", q, res)
-				}
-				if cmdName == "cat long-output.txt" && strings.HasPrefix(handle, "read#") {
-					checkedBoundedLong = true
-					wantPrefix := strings.Split(exp.Stdout, "\n")[:recall.BodyMaxLines]
-					if !bodyHit.BodyTruncated || len(bodyHit.Body) != recall.BodyMaxLines {
-						t.Fatalf("long-output.txt bounded evidence mismatch: truncated=%v len=%d want=%d",
-							bodyHit.BodyTruncated, len(bodyHit.Body), recall.BodyMaxLines)
-					}
-					if !slices.Equal(bodyHit.Body, wantPrefix) {
-						t.Fatalf("long-output.txt bounded prefix mismatch against canonical stdout")
-					}
-					if bodyHit.Record == nil || bodyHit.Record.Format != "record" {
-						t.Fatalf("long-output.txt bounded evidence missing canonical record request: %+v", bodyHit.Record)
-					}
-					continue
-				}
-				if bodyHit.BodyTruncated {
-					t.Fatalf("full handle %q (%q) unexpectedly truncated", q, cmdName)
-				}
-				gotBody := strings.Join(bodyHit.Body, "\n")
-				switch {
-				case strings.HasPrefix(handle, "read#"):
-					fm := catFileRE.FindStringSubmatch(exp.Command)
-					if len(fm) != 2 {
-						t.Fatalf("read handle %q canonical command %q has no cat file target", handle, exp.Command)
-					}
-					rawFile, readErr := os.ReadFile(filepath.Join(workspace, fm[1]))
-					testutil.FailErr(t, "read canonical fixture file "+fm[1], readErr)
-					wantFile := strings.TrimRight(string(rawFile), "\n")
-					if gotBody != wantFile {
-						t.Fatalf("recalled read handle %q (%s) body mismatch:\ngot:  %q\nwant: %q", handle, fm[1], gotBody, wantFile)
-					}
-				case strings.HasPrefix(handle, "command#"):
-					if exp.Stdout == "" {
-						t.Fatalf("command handle %q canonical stdout is empty", handle)
-					}
-					idx := strings.IndexByte(gotBody, '{')
-					if idx < 0 {
-						t.Fatalf("recalled command handle %q (%q) missing JSON envelope:\ngot: %q", handle, cmdName, gotBody)
-					}
-					var recalledEnv struct {
-						State  string `json:"state"`
-						Status *int   `json:"status"`
-						Stdout string `json:"stdout"`
-					}
-					testutil.FailErr(t, "unmarshal recalled command envelope "+handle, json.Unmarshal([]byte(gotBody[idx:]), &recalledEnv))
-					if recalledEnv.State != exp.State || recalledEnv.Status == nil || *recalledEnv.Status != *exp.Status || strings.TrimRight(recalledEnv.Stdout, "\n") != exp.Stdout {
-						t.Fatalf("recalled command handle %q (%q) envelope mismatch: got state=%q status=%v stdout=%q, want state=%q status=%d stdout=%q",
-							handle, cmdName, recalledEnv.State, recalledEnv.Status, strings.TrimRight(recalledEnv.Stdout, "\n"), exp.State, *exp.Status, exp.Stdout)
-					}
-				default:
-					t.Fatalf("unsupported recorded handle prefix %q (source %s)", handle, src.MessageID)
-				}
-				if cmdName == "cat payload.json" {
-					checkedPayloadJSON = true
-				}
-				fullHandleChecks++
-			} else if _, ok := callArgs["history"]; ok {
-				if res.History == nil || res.History.Format != "record" || len(res.History.Entries) != 1 {
-					t.Fatalf("advertised history recall %+v mismatch: %+v", callArgs, res)
-				}
-				if res.History.Entries[0].MessageID != src.MessageID {
-					t.Fatalf("recalled history entry MessageID = %q, want %q", res.History.Entries[0].MessageID, src.MessageID)
-				}
-				if _, ok := canonicalByID[src.MessageID]; !ok {
-					t.Fatalf("recalled history entry %q not found in canonical history", src.MessageID)
-				}
+			if exp.State != "completed" || exp.Status == nil || *exp.Status != 0 {
+				t.Fatalf("canonical command envelope for %q unexpected state=%q status=%v", handle, exp.State, exp.Status)
 			}
+			rows, gaps, err := records.ObservationLines(recordsCtx, recordrelations.Request{Equal: map[string]any{"handle_id": handle, "session_id": sess.ID}})
+			testutil.FailErr(t, "read lines of "+handle, err)
+			if len(rows) == 0 || len(gaps) != 0 {
+				t.Fatalf("lines of %q = %d rows, gaps %+v, want a complete body", handle, len(rows), gaps)
+			}
+			lines := make([]string, len(rows))
+			for i, row := range rows {
+				lines[i] = row.Text
+			}
+			body := strings.Join(lines, "\n")
+			switch {
+			case strings.HasPrefix(handle, "read#"):
+				fm := catFileRE.FindStringSubmatch(exp.Command)
+				if len(fm) != 2 {
+					t.Fatalf("read handle %q canonical command %q has no cat file target", handle, exp.Command)
+				}
+				rawFile, readErr := os.ReadFile(filepath.Join(workspace, fm[1]))
+				testutil.FailErr(t, "read canonical fixture file "+fm[1], readErr)
+				if want := strings.TrimRight(string(rawFile), "\n"); body != want {
+					t.Fatalf("recorded read %q (%s):\ngot:  %q\nwant: %q", handle, fm[1], body, want)
+				}
+				readFiles[fm[1]] = true
+			case strings.HasPrefix(handle, "command#"):
+				idx := strings.IndexByte(body, '{')
+				if idx < 0 {
+					t.Fatalf("recorded command %q (%q) has no JSON envelope: %q", handle, src.Command, body)
+				}
+				var env struct {
+					State  string `json:"state"`
+					Status *int   `json:"status"`
+					Stdout string `json:"stdout"`
+				}
+				testutil.FailErr(t, "unmarshal recorded command envelope "+handle, json.Unmarshal([]byte(body[idx:]), &env))
+				if env.State != exp.State || env.Status == nil || *env.Status != *exp.Status || strings.TrimRight(env.Stdout, "\n") != exp.Stdout {
+					t.Fatalf("recorded command %q (%q) = %+v, want %+v", handle, src.Command, env, exp)
+				}
+			default:
+				t.Fatalf("unsupported recorded handle prefix %q (source %s)", handle, src.MessageID)
+			}
+			handleChecks++
 		}
 	}
-	if recordedSources < 4 || fullHandleChecks < 3 || !checkedPayloadJSON || !checkedBoundedLong {
-		t.Fatalf("incomplete reopened source reconciliation: sources=%d fullChecks=%d payloadJSON=%v boundedLong=%v",
-			recordedSources, fullHandleChecks, checkedPayloadJSON, checkedBoundedLong)
+	if recordedSources < 4 || handleChecks < 3 || !readFiles["payload.json"] || !readFiles["long-output.txt"] {
+		t.Fatalf("incomplete reopened source reconciliation: sources=%d handles=%d files=%v", recordedSources, handleChecks, readFiles)
 	}
 
 	// The reopened eviction record renders at compact level with its newest
@@ -1474,7 +1399,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	compactRec := *reopenedEvictView.Continuation
 	compactRec.Window = 12000
 	compactRec.RenderTokens = 0
-	compactRendered, err := compaction.RenderContinuation(recallCtx, &compactRec, true, 0)
+	compactRendered, err := compaction.RenderContinuation(recordsCtx, &compactRec, 0)
 	testutil.FailErr(t, "render compact continuation after reopen", err)
 	if compactRec.Level != "compact" {
 		t.Fatalf("compact continuation level = %q, want compact", compactRec.Level)
@@ -1488,8 +1413,8 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	if strings.Contains(compactRendered, allEvictFacts[0]) || strings.Contains(compactRendered, wantRetainedEvictFacts[0]) {
 		t.Fatalf("compact continuation retained older fact:\n%s", compactRendered)
 	}
-	// Advertised sources are identified by the recorded handles their recall
-	// addresses name; descriptions by the recorded command each source carries.
+	// Advertised sources are identified by the recorded handles they
+	// list; descriptions by the recorded command each source carries.
 	sourceByHandle := map[string]messageview.ContinuationSource{}
 	for _, src := range compactRec.Sources {
 		for _, handle := range src.Handles {
@@ -1501,12 +1426,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		seenHandles := map[string]bool{}
 		seenSources := map[string]bool{}
 		var out []messageview.ContinuationSource
-		for _, call := range parseAllQualRecallCalls(t, rendered) {
-			q, ok := call["query"].(string)
-			if !ok {
-				continue
-			}
-			handle := strings.TrimPrefix(q, "handle:")
+		for _, handle := range recordedHandles(rendered) {
 			src, known := sourceByHandle[handle]
 			if !known {
 				t.Fatalf("%s continuation advertised unrecorded handle %q:\n%s", label, handle, rendered)
@@ -1530,7 +1450,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	// compact level still fits: oldest descriptions drop before any source does.
 	tightTokens := tokenest.FromUnitCount(len(compactRendered), tokenest.DefaultDivisor) - 1
 	tightRec := compactRec
-	tightRendered, err := compaction.RenderContinuation(recallCtx, &tightRec, true, tightTokens)
+	tightRendered, err := compaction.RenderContinuation(recordsCtx, &tightRec, tightTokens)
 	testutil.FailErr(t, "render tight compact continuation", err)
 	if gotTokens := tokenest.FromUnitCount(len(tightRendered), tokenest.DefaultDivisor); gotTokens > tightTokens {
 		t.Fatalf("tight continuation tokens = %d, exceeds explicit budget %d", gotTokens, tightTokens)
