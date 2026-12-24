@@ -140,6 +140,11 @@ func (f *fakeCycleLedger) Get(id string) (*api.WorkerTask, bool) {
 	return t, ok
 }
 
+func (f *fakeCycleLedger) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, ok := f.Get(id)
+	return task, ok, nil
+}
+
 // I23 & I29: Write-worker wake decision filters out the worker's own next round
 // without changing ParentSessionWorkerCycleIdle; continuing parts do not wake.
 func TestShouldNudgeFiltersOwnNextRoundAndSkipsContinuingParts(t *testing.T) {

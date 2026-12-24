@@ -183,15 +183,15 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 	}
 }
 
-type settlingOnSecondGetReader struct {
-	jobs   workerops.Jobs
+type settlingOnSecondRead struct {
+	workerops.Jobs
 	mu     sync.Mutex
 	calls  int
 	settle func()
 }
 
-func (r *settlingOnSecondGetReader) Get(jobID string) (*api.WorkerTask, bool) {
-	t, ok := r.jobs.Get(jobID)
+func (r *settlingOnSecondRead) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
+	t, ok, err := r.Jobs.ReadTask(ctx, jobID)
 	r.mu.Lock()
 	r.calls++
 	fire := r.calls == 2
@@ -199,7 +199,7 @@ func (r *settlingOnSecondGetReader) Get(jobID string) (*api.WorkerTask, bool) {
 	if fire {
 		r.settle()
 	}
-	return t, ok
+	return t, ok, err
 }
 
 // Invariant I17 (exact interleaving): when settlement commits between
@@ -224,8 +224,8 @@ func TestInstructStartsRoundWhenSettlementCommitsBeforeAppend(t *testing.T) {
 	testutil.FailErr(t, "claim job-1", err)
 
 	var completeErr error
-	svc.Reader.Jobs = &settlingOnSecondGetReader{
-		jobs: q,
+	svc.Reader.Jobs = &settlingOnSecondRead{
+		Jobs: q,
 		settle: func() {
 			_, completeErr = q.Complete(t.Context(), claimed, api.WorkerResult{
 				Status:           string(api.WorkerSummaryStatusComplete),
