@@ -78,6 +78,8 @@ A person's **Pull** and an agent's `git pull` are the same operation: a fetch, t
 
 A request that ends, because its reader left or a turn was stopped, never leaves a change half made. Up to the last check it changes nothing; from then on the change runs to its end or takes itself back. `gitstate.BeginMutation` is that point for every operation: it hands out the `Effect` that a changing Git command asks for, so such a command cannot run under a request. Commits are prepared in a private index, so one that fails keeps what the person had selected. Only transfers stop with the request. A stopped fetch may have updated remote-tracking refs but changes no branch, index or file, and a stopped clone removes the folder it claimed when that is empty and otherwise keeps it and says so.
 
+No change takes an ignored file from the folder. Git replaces one without asking, by a merge, switch, rebase, reset, restore or stash, and taking a merge back then deletes it; no commit and no status holds it. `refuseReplacingIgnored` compares what the change will write with the folder before the change begins, and the refusal names the files. For a merge that is the tree Git would make, for a sequence also what each commit writes on the way.
+
 A change that stands is reported as made even when recording it in the source history fails: the agent is told not to repeat the command, the failure is logged, and the next observation adds the change to the history without its author.
 
 Two things still end a change early. Each Git command keeps a time limit, and a checkout, merge or restore that reaches it can leave some files changed. Ending the host by force does the same.

@@ -238,6 +238,38 @@ var gitChanges = []invariants.Invariant{{
 			})
 		}
 	},
+}, {
+	// Git replaces an ignored file without asking, and no commit holds it. The
+	// check is a call of its own, so an operation could begin without it.
+	Name: "git-changes-ask-for-ignored-files",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/gitstate", "BeginMutation"), invariants.Func("internal/git", "refuseReplacingIgnored"),
+	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/git:gitCommitManager.Commit", Reason: "writes the index and the branch, no file in the folder"},
+		{Key: "internal/git:gitBranchManager.CreateBranch", Reason: "starts at the current commit, so no file changes"},
+		{Key: "internal/git:gitBranchManager.InitCommand", Reason: "writes only the new Git folder"},
+		{Key: "internal/git:changeBisect", Reason: "writes only session files in the Git folder"},
+		{Key: "internal/git:gitBranchManager.AddWorktree", Reason: "Git refuses a target folder that holds anything"},
+		{Key: "internal/git:gitBranchManager.RemoveWorktree", Reason: "replaces no file; it removes the whole linked folder"},
+		{Key: "internal/git:gitBranchManager.RemoveStaleWorktreeRegistration", Reason: "forgets a folder that is gone"},
+		{Key: "internal/git:gitBranchManager.PruneWorktrees", Reason: "forgets folders that are gone"},
+	},
+	Check: func(r *invariants.Run) {
+		begin := invariants.Identity{Pkg: gitstatePkg, Name: "BeginMutation"}
+		ask := invariants.Identity{Pkg: gitPkg, Name: "refuseReplacingIgnored"}
+		for _, f := range r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest && f.Dir == "internal/git" }, "internal/git") {
+			f.Funcs(func(fn *ast.FuncDecl) {
+				var begun token.Pos
+				asks := false
+				r.RefsTo(f, fn.Body, func(ref invariants.Reference) { begun = ref.Pos }, begin)
+				r.RefsTo(f, fn.Body, func(invariants.Reference) { asks = true }, ask)
+				if begun.IsValid() && !asks && !r.Exempt(f.Dir+":"+invariants.FuncName(fn)) {
+					r.ReportAt(begun, "begins a change without refuseReplacingIgnored")
+				}
+			})
+		}
+	},
 }}
 
 // gitReadDoors run a command under any context, by the position of their argv.
@@ -255,8 +287,8 @@ var gitReadDoors = map[invariants.Identity]int{
 // because they stop with the request.
 var gitReads = map[string][]string{
 	"cat-file": nil, "check-attr": nil, "check-ignore": nil, "check-ref-format": nil, "config": nil, "diff": nil,
-	"diff-index": nil, "diff-tree": nil, "for-each-ref": nil, "log": nil, "ls-files": nil, "ls-tree": nil,
-	"merge-base": nil, "merge-file": nil, "rev-list": nil, "rev-parse": nil, "show": nil, "show-ref": nil,
+	"diff-files": nil, "diff-index": nil, "diff-tree": nil, "for-each-ref": nil, "log": nil, "ls-files": nil, "ls-tree": nil,
+	"merge-base": nil, "merge-file": nil, "merge-tree": nil, "rev-list": nil, "rev-parse": nil, "show": nil, "show-ref": nil,
 	"status": nil, "write-tree": nil,
 	"clone": nil, "fetch": nil, "ls-remote": nil, "push": nil,
 	"branch": {"--show-current"}, "reflog": {"show"}, "symbolic-ref": {"-q", "--quiet"}, "worktree": {"list"},

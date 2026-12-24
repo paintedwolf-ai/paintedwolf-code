@@ -8,6 +8,7 @@ notification:
     - { id: base_missing, when: base_missing, tier: non_catastrophic, scope: session }
     - { id: detached_head, when: detached_head, tier: non_catastrophic, scope: session }
     - { id: conflict, when: conflict, tier: non_catastrophic, scope: session }
+    - { id: ignored_files_in_the_way, when: ignored_files_in_the_way, tier: non_catastrophic, scope: session }
 context_schema:
   required:
     - reason
@@ -31,6 +32,8 @@ message: >-
   This repository is in a detached HEAD state. Check out a branch, then create a worktree.
   {%- elif reason == "conflict" -%}
   The merge conflicts and was not applied. Nothing changed.
+  {%- elif reason == "ignored_files_in_the_way" -%}
+  The merge would replace files in your project folder that Git ignores. Nothing changed.
   {%- else -%}
   Landing this worktree is blocked.
   {%- endif %}
@@ -39,6 +42,8 @@ suggested_action: >-
   Resolve the listed paths in the project folder, or continue on the session branch.
   {%- elif reason == "detached_head" -%}
   Check out a branch in the project folder, then try again.
+  {%- elif reason == "ignored_files_in_the_way" -%}
+  Move the listed files, then land again.
   {%- else -%}
   Fix the project folder state, then land again.
   {%- endif %}
@@ -75,3 +80,9 @@ scenarios:
       reason: conflict
       base_branch: main
       conflicts: ["README.md"]
+  - id: ignored_files_in_the_way
+    resolution: ignored_files_in_the_way
+    vars:
+      reason: ignored_files_in_the_way
+      base_branch: main
+      conflicts: [".env"]

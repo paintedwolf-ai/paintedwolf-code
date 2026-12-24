@@ -1,0 +1,164 @@
+package git
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
+)
+
+const private = "only here\n"
+
+// ignore makes Git ignore the names in the scene's repository.
+func (s changeScene) ignore(t *testing.T, names ...string) {
+	t.Helper()
+	s.writeIn(t, ".git/info/exclude", strings.Join(names, "\n")+"\n")
+}
+
+func (s changeScene) writeIn(t *testing.T, path, content string) {
+	t.Helper()
+	testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(filepath.Join(s.repo, path)), 0o755))
+	s.write(t, path, content)
+}
+
+// An ignored file is in no commit and in no status, so no operation may take
+// it from the folder: it is refused before it begins, or leaves the file alone.
+func TestNoOperationTakesAnIgnoredFile(t *testing.T) {
+	t.Parallel()
+	names := []string{"shared.txt", "kept.txt", "feature.txt", "new.txt"}
+	for _, change := range repositoryChanges {
+		for _, shape := range []string{"file", "folder"} {
+			t.Run(change.name+" with a "+shape+" in the way", func(t *testing.T) {
+				t.Parallel()
+				s := newChangeScene(t)
+				if change.prepare != nil {
+					change.prepare(t, s)
+				}
+				var planted []string
+				for _, name := range names {
+					full := filepath.Join(s.repo, name)
+					_, err := os.Lstat(full)
+					switch {
+					case shape == "file" && errors.Is(err, os.ErrNotExist):
+						planted = append(planted, name)
+					case shape == "folder":
+						testutil.FailErr(t, "make room", os.RemoveAll(full))
+						planted = append(planted, name+"/private")
+					}
+				}
+				s.ignore(t, planted...)
+				for _, path := range planted {
+					s.writeIn(t, path, private)
+				}
+				before := s.state(t)
+				err := change.run(t.Context(), s)
+				for _, path := range planted {
+					if got, readErr := os.ReadFile(filepath.Join(s.repo, path)); readErr != nil || string(got) != private {
+						t.Errorf("%s holds %q (%v) after %v", path, got, readErr, err)
+					}
+				}
+				var refused *OperationError
+				if errors.As(err, &refused) {
+					if refused.Reason == ReasonIgnoredFilesInTheWay && len(refused.Paths) == 0 {
+						t.Error("the refusal names no file")
+					}
+					if after := s.state(t); after != before {
+						t.Errorf("a refused change left\n%s\nwant\n%s", after, before)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Landing writes what the session's branch brings, with or without a conflict.
+func TestLandingKeepsAnIgnoredFileInTheProjectFolder(t *testing.T) {
+	t.Parallel()
+	for _, branch := range []string{"feature", "conflicting"} {
+		t.Run(branch, func(t *testing.T) {
+			t.Parallel()
+			s := newChangeScene(t)
+			linked(branch)(t, s)
+			testutil.FailErr(t, "write .env", os.WriteFile(filepath.Join(s.worktree(), ".env"), []byte("theirs\n"), 0o644))
+			gittest.CommitAll(t, s.worktree(), "Settings")
+			s.ignore(t, ".env")
+			s.write(t, ".env", private)
+			before := s.state(t)
+
+			err := land(branch)(t.Context(), s)
+			var refused *OperationError
+			if !errors.As(err, &refused) || refused.Reason != ReasonIgnoredFilesInTheWay || !slices.Equal(refused.Paths, []string{".env"}) {
+				t.Errorf("land = %v, want a refusal that names .env", err)
+			}
+			if after := s.state(t); after != before {
+				t.Errorf("landing left\n%s\nwant\n%s", after, before)
+			}
+		})
+	}
+}
+
+// The check asks where Git writes, not where names agree.
+func TestIgnoredFilesStopOnlyWhatWouldReplaceThem(t *testing.T) {
+	t.Parallel()
+	untrack := func(t *testing.T, s changeScene, name string) {
+		t.Helper()
+		gittest.Run(t, s.repo, "rm", "--cached", name)
+		s.ignore(t, name)
+		s.write(t, name, private)
+	}
+	for name, tc := range map[string]struct {
+		file    string
+		prepare func(*testing.T, changeScene)
+		run     func(*testing.T, changeScene) error
+		refused bool
+	}{
+		"switching leaves a file it does not change": {file: "kept.txt",
+			prepare: func(t *testing.T, s changeScene) { untrack(t, s, "kept.txt") },
+			run:     func(t *testing.T, s changeScene) error { return s.mgr.Checkout(t.Context(), s.repo, "feature") }},
+		"merging leaves a file only this side stopped tracking": {file: "kept.txt",
+			prepare: func(t *testing.T, s changeScene) {
+				linked("feature")(t, s)
+				untrack(t, s, "kept.txt")
+				gittest.Run(t, s.repo, "commit", "-m", "Untrack")
+			},
+			run: func(t *testing.T, s changeScene) error { return land("feature")(t.Context(), s) }},
+		"a rebase writes it and removes it again": {file: "kept.txt", refused: true,
+			prepare: func(t *testing.T, s changeScene) {
+				untrack(t, s, "kept.txt")
+				gittest.Run(t, s.repo, "commit", "-m", "Untrack")
+			},
+			run: func(t *testing.T, s changeScene) error {
+				_, err := s.mgr.Operate(t.Context(), s.repo, OperationRequest{Kind: "rebase", Ref: "feature"})
+				return err
+			}},
+		"a branch that only a remote has": {file: "feature.txt", refused: true,
+			prepare: func(t *testing.T, s changeScene) {
+				gittest.Run(t, s.repo, "update-ref", "refs/remotes/origin/feature", "feature")
+				gittest.Run(t, s.repo, "config", "remote.origin.url", s.repo)
+				gittest.Run(t, s.repo, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+				gittest.Run(t, s.repo, "branch", "-D", "feature")
+				s.ignore(t, "feature.txt")
+				s.write(t, "feature.txt", private)
+			},
+			run: func(t *testing.T, s changeScene) error { return s.mgr.Checkout(t.Context(), s.repo, "feature") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newChangeScene(t)
+			tc.prepare(t, s)
+			err := tc.run(t, s)
+			var refused *OperationError
+			if tc.refused != errors.As(err, &refused) || !tc.refused && err != nil {
+				t.Errorf("ended with %v, want refused: %v", err, tc.refused)
+			}
+			if got, err := os.ReadFile(filepath.Join(s.repo, tc.file)); err != nil || string(got) != private {
+				t.Errorf("%s holds %q (%v)", tc.file, got, err)
+			}
+		})
+	}
+}

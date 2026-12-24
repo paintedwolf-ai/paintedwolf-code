@@ -13,7 +13,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -76,10 +75,9 @@ func attemptedEffect(res git.OperationResult) toolcontract.EffectCertainty {
 func settleRestoreError(err error, stderr io.Writer) (toolcontract.ProducerResult, error) {
 	var precondition *git.OperationError
 	if errors.As(err, &precondition) {
-		return settleMutationError(&toolrejection.ToolReject{
-			Code: policycode.GitOperationPrecondition,
-			Data: map[string]any{"reason": precondition.Reason, "paths": precondition.Paths, "tool": "git_restore"},
-		}, toolcontract.EffectNone)
+		data := precondition.Data()
+		data["tool"] = "git_restore"
+		return settleMutationError(&toolrejection.ToolReject{Code: precondition.Code(), Data: data}, toolcontract.EffectNone)
 	}
 	return settleGitError(err, stderr, toolcontract.EffectNone)
 }

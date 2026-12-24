@@ -20,6 +20,7 @@ type preparedOperation struct {
 	scratch       string
 	result        OperationResult
 	files         []RestoreFile
+	written       []string
 	inputs        map[string]RestoreContent
 	status        string
 	copied        int64
@@ -343,6 +344,13 @@ func (p *preparedOperation) rehearseResult(effect gitstate.Effect, repo gitrepo.
 	}
 	indexAfter, err := readOperationIndex(effect, scratch, hermeticOpts(0))
 	if err != nil {
+		return err
+	}
+	p.written, err = p.writtenPaths(effect, repo.Root, scratch, indexBefore, indexAfter, after)
+	if err != nil {
+		return err
+	}
+	if err := refuseReplacingIgnored(effect, repo.Root, p.written); err != nil {
 		return err
 	}
 	if !p.request.indexOnly() {

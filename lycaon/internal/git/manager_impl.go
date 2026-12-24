@@ -442,6 +442,13 @@ func (m *gitBranchManager) Stash(ctx context.Context, projectDir string, message
 	if err := checkLockedVerify(ctx); err != nil {
 		return err
 	}
+	written, err := overwrittenPaths(ctx, dir, "")
+	if err != nil {
+		return err
+	}
+	if err := refuseReplacingIgnored(ctx, dir, written); err != nil {
+		return err
+	}
 	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
 	if err != nil {
 		return err
@@ -480,6 +487,15 @@ func (m *gitBranchManager) DiscardAll(ctx context.Context, projectDir string) er
 	head, err := ResolveOptionalObject(ctx, dir, "HEAD^{commit}")
 	if err != nil {
 		return err
+	}
+	if head != "" {
+		written, err := overwrittenPaths(ctx, dir, head)
+		if err != nil {
+			return err
+		}
+		if err := refuseReplacingIgnored(ctx, dir, written); err != nil {
+			return err
+		}
 	}
 	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
 	if err != nil {
@@ -577,6 +593,13 @@ func (m *gitBranchManager) Checkout(ctx context.Context, projectDir string, bran
 	}
 	defer release()
 	if err := checkLockedVerify(ctx); err != nil {
+		return err
+	}
+	written, err := branchPaths(ctx, dir, branch)
+	if err != nil {
+		return err
+	}
+	if err := refuseReplacingIgnored(ctx, dir, written); err != nil {
 		return err
 	}
 	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
