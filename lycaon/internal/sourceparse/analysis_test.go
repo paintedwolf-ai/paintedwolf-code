@@ -33,7 +33,8 @@ func (w workspace) Validate(context.Context) error { return nil }
 // countParses counts every parse run under the returned context.
 func countParses(ctx context.Context) (context.Context, *tsparsetest.Counter) {
 	parses := new(tsparsetest.Counter)
-	return parses.Count(ctx), parses
+	counted := parses.Count(ctx)
+	return counted, parses
 }
 
 func (w workspace) inspect(t *testing.T, c *graph.Cache, p *Parser) relation.Snapshot {
