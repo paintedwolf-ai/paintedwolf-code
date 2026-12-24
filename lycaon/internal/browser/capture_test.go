@@ -22,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 
-	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 )
 
 func fixtureDir(t *testing.T, name string) string {
