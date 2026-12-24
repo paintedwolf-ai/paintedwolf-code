@@ -70,11 +70,10 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 	if !e.Provides(ctx, relPath, content) {
 		return declindex.DeclarationExtraction{Err: ctx.Err()}
 	}
-	analysis := fileoutline.AnalyzeText(ctx, relPath, content)
+	symbols, gap, err := contentDeclarations(ctx, relPath, content)
 	if err := ctx.Err(); err != nil {
 		return declindex.DeclarationExtraction{Err: err}
 	}
-	symbols, err := sourceSymbolsFromAnalysis(analysis)
 	if err != nil {
 		return declindex.DeclarationExtraction{Supported: true, Err: err}
 	}
@@ -90,18 +89,35 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 			Ordinal: len(out.Declarations),
 		})
 	}
+	out.SyntaxError, out.Err = gap.settled, gap.err
+	return out
+}
+
+// declarationGap is why a file that was analyzed can have more declarations than
+// were found. A settled gap stays until the file changes.
+type declarationGap struct {
+	err     error
+	settled bool
+}
+
+// contentDeclarations lists the declarations of one file.
+func contentDeclarations(ctx context.Context, relPath string, content []byte) ([]SourceSymbol, declarationGap, error) {
+	analysis := fileoutline.AnalyzeText(ctx, relPath, content)
+	symbols, err := sourceSymbolsFromAnalysis(analysis)
+	if err != nil {
+		return nil, declarationGap{}, err
+	}
 	if analysis.Parses != nil && !*analysis.Parses {
-		out.SyntaxError, out.Err = true, syntaxError(analysis.Errors)
+		return symbols, declarationGap{syntaxError(analysis.Errors), true}, nil
 	}
 	// A script outside the outline can declare what this file seems to lack.
-	for _, gap := range analysis.EmbeddedGaps {
-		if gap.Element == repomap.EmbedScript && out.Err == nil {
-			// A script whose parse stopped early is read again by a later scan.
-			out.SyntaxError = gap.Reason != repomap.EmbedUnfinished
-			out.Err = fmt.Errorf("script not read in %s line %d: %s", relPath, gap.FirstLine, gap.Reason)
+	for _, region := range analysis.EmbeddedGaps {
+		if region.Element == repomap.EmbedScript {
+			err := fmt.Errorf("script not read at line %d: %s", region.FirstLine, region.Reason)
+			return symbols, declarationGap{err, region.Reason != repomap.EmbedUnfinished}, nil
 		}
 	}
-	return out
+	return symbols, declarationGap{}, nil
 }
 
 func syntaxError(diagnostics []fileoutline.SyntaxDiagnostic) error {

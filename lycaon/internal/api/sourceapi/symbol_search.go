@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
-	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/symbolsearch"
 )
 
@@ -339,10 +338,6 @@ func logSymbolSearchDone(projectID string, result symbolsearch.Result, started t
 	)
 }
 
-// namedSkippedFiles bounds how many skipped files one issue names. Its count
-// covers them all.
-const namedSkippedFiles = 20
-
 func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileScope, excludeDirs []string, onColdRoot func(sourcecatalog.Root)) symbolsearch.IndexedDeclarationLookup {
 	// A warm inventory proves completeness only within its own scope.
 	// Wider requests must keep the live discovery path, even on zero hits.
@@ -376,7 +371,7 @@ func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileSco
 		if trees == nil {
 			return found, false, nil
 		}
-		var unread []string
+		skipped := map[projectsource.DeclarationFileKey]string{}
 		for _, root := range roots {
 			catRoot := sourcecatalog.Root{ID: root.ID, Path: root.Path}
 			q := sourcecatalog.DeclarationQuery{
@@ -404,10 +399,11 @@ func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileSco
 				}
 				return found, false, nil
 			}
+			if res.Retry && onColdRoot != nil {
+				onColdRoot(catRoot)
+			}
 			for _, file := range res.Errors {
-				if file.State != declindex.DeclarationStatePartial {
-					unread = append(unread, file.Path+": "+file.Error)
-				}
+				skipped[projectsource.DeclarationFileKey{RootID: root.ID, Path: file.Path}] = file.Error
 			}
 			for _, row := range res.Rows {
 				found.Rows = append(found.Rows, symbolsearch.IndexedDeclaration{
@@ -420,10 +416,8 @@ func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileSco
 				})
 			}
 		}
-		if len(unread) > 0 {
-			found.Coverage.Gaps = []projectsource.DeclarationGap{{
-				Reason: projectsource.DeclarationFilesSkipped, Count: len(unread), Message: strings.Join(unread[:min(len(unread), namedSkippedFiles)], "\n"),
-			}}
+		if len(skipped) > 0 {
+			found.Coverage.Gaps = []projectsource.DeclarationGap{projectsource.SkippedFilesGap(skipped)}
 		}
 		return found, true, nil
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -371,5 +372,87 @@ func TestDeclarationsAreVerifiedAgainInARecreatedDatabase(t *testing.T) {
 	testutil.FailErr(t, "warm", err)
 	if warm.TreeWalks != 0 || warm.FilesScanned != 0 || len(warm.Rows) != 1 {
 		t.Fatalf("unusable new binding: %+v", warm)
+	}
+}
+
+// passingFailure fails for one file until the cause is gone.
+type passingFailure struct {
+	gone bool
+	mu   sync.Mutex
+	read []string
+}
+
+func (*passingFailure) ParserVersion() string { return "v" }
+
+func (*passingFailure) Provides(context.Context, string, []byte) bool { return true }
+
+func (e *passingFailure) ExtractDeclarations(_ context.Context, rel string, _ []byte) DeclarationExtraction {
+	e.mu.Lock()
+	e.read = append(e.read, rel)
+	e.mu.Unlock()
+	if rel == "late.go" && !e.gone {
+		return DeclarationExtraction{Supported: true, Err: errors.New("out of time")}
+	}
+	return DeclarationExtraction{Supported: true, Declarations: []ExtractedDeclaration{{Name: rel, Kind: "function", Line: 1}}}
+}
+
+// A failure that may pass is not settled by unchanged files: a scan tries that
+// file again and only that one, and a lookup that cannot scan says so.
+func TestPassingFailureStaysOpenUnderAnUnchangedProof(t *testing.T) {
+	for _, proof := range []string{"watch", "catalog"} {
+		t.Run(proof, func(t *testing.T) {
+			mgr, ext := newTestManager(t), &passingFailure{}
+			t.Cleanup(func() { testutil.FailErr(t, "drain manager", mgr.Drain(context.Background())) })
+			root := t.TempDir()
+			var files []DiscoveredFile
+			for _, rel := range []string{"late.go", "near.go"} {
+				file := filepath.Join(root, rel)
+				testutil.FailErr(t, "write "+rel, os.WriteFile(file, []byte("package a\n"), 0o600))
+				info, err := os.Lstat(file)
+				testutil.FailErr(t, "stat "+rel, err)
+				files = append(files, DiscoveredFile{Path: rel, Size: info.Size(), RevisionKey: FormatRevisionKey(info, mgr.stampOf(info))})
+			}
+			ask := func(warmOnly bool) DeclarationResult {
+				ext.read = nil
+				req := Query{ProjectID: "p", RootID: "r", RootPath: root, Scope: Scope{HumanAudience: true, IncludeHidden: true}, Extractor: ext, WarmOnly: warmOnly}
+				if proof == "watch" {
+					req.WatchState = func(context.Context) WatchProof {
+						return WatchProof{BootID: "boot", Epoch: 1, Opened: 1, PolicyIdentity: "policy", Valid: true}
+					}
+				} else {
+					req.OpenCleanIndex = func(context.Context) (CleanIndex, bool) {
+						return &stubCleanIndex{instance: 1, revision: 1, files: files}, true
+					}
+				}
+				res, err := mgr.Enumerate(t.Context(), "k", req)
+				testutil.FailErr(t, "enumerate", err)
+				return res
+			}
+			check := func(step string, res DeclarationResult, open bool, rows int, read ...string) {
+				t.Helper()
+				if res.Retry != open || res.Incomplete != open || res.Unscanned || len(res.Rows) != rows || !slices.Equal(ext.read, read) {
+					t.Errorf("%s: retry %t, incomplete %t, unscanned %t, %d rows, read %v; want open %t, %d rows, read %v",
+						step, res.Retry, res.Incomplete, res.Unscanned, len(res.Rows), ext.read, open, rows, read)
+				}
+			}
+			ask(false)
+			check("lookup without a scan", ask(true), true, 1)
+			check("scan while the cause lasts", ask(false), true, 1, "late.go")
+
+			started, release := make(chan struct{}), make(chan struct{})
+			mgr.Warm(t.Context(), "k", "p", "r", root, ext, func(context.Context) {
+				close(started)
+				<-release
+			})
+			testutil.AwaitClosed(t, "warm worker admitted", started)
+			check("lookup during a scan", ask(true), true, 1)
+			close(release)
+
+			ext.gone = true
+			check("lookup before a scan", ask(true), true, 1)
+			check("scan after the cause", ask(false), false, 2, "late.go")
+			check("lookup after the scan", ask(true), false, 2)
+			check("another scan", ask(false), false, 2)
+		})
 	}
 }

@@ -39,7 +39,7 @@ export function searchIssueNotes(issues: readonly SearchIssue[] = []): string {
   if (has("catalog_refresh_failed")) notes.push("Some results could not be refreshed. Try again.");
   if (has("catalog_failed")) notes.push(`${quantity("catalog_failed", "folder")} could not be read; some matches may be missing.`);
   if (has("catalog_bounded")) notes.push(`${quantity("catalog_bounded", "folder")} exceeded the indexing budget; some matches may be missing.`);
-  if (has("files_skipped")) notes.push(`${quantity("files_skipped", "file")} could not be searched because of availability, format, or size limits.`);
+  if (has("files_skipped")) notes.push(`${quantity("files_skipped", "file")} could not be searched completely because of availability, format, size, or a syntax error.`);
   if (has("catalog_warming") || has("catalog_incomplete") || has("index_warming")) {
     notes.push("Files are still being indexed. Results refresh automatically while this view is open.");
   } else if (has("catalog_refreshing")) {

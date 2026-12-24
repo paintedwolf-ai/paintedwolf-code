@@ -83,25 +83,24 @@ func checkWarmOnlyEarly(store *Store, req Query, parserVersion string) (Declarat
 	if !req.WarmOnly {
 		return DeclarationResult{}, false
 	}
-	if store.isWarming() {
-		return DeclarationResult{
-			Rows:              []DeclarationRow{},
-			Unscanned:         true,
-			Incomplete:        true,
-			IncompleteReasons: []string{"warm_only_warming"},
-			ParserVersion:     parserVersion,
-		}, true
+	// A scan that only tries failed files again leaves the covered rows in use.
+	if store.isWarming() && !store.hasCoverage(parserVersion) {
+		return leftUnscanned("warm_only_warming", parserVersion), true
 	}
 	if _, statErr := os.Stat(store.file); errors.Is(statErr, os.ErrNotExist) {
-		return DeclarationResult{
-			Rows:              []DeclarationRow{},
-			Unscanned:         true,
-			Incomplete:        true,
-			IncompleteReasons: []string{"warm_only_uncovered"},
-			ParserVersion:     parserVersion,
-		}, true
+		return leftUnscanned("warm_only_uncovered", parserVersion), true
 	}
 	return DeclarationResult{}, false
+}
+
+func leftUnscanned(reason, parserVersion string) DeclarationResult {
+	return DeclarationResult{
+		Rows:              []DeclarationRow{},
+		Unscanned:         true,
+		Incomplete:        true,
+		IncompleteReasons: []string{reason},
+		ParserVersion:     parserVersion,
+	}
 }
 
 // Enumerate returns verified source declarations for key/req, driving discovery
@@ -177,6 +176,9 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 			return DeclarationResult{}, pagedview.ErrExpired
 		}
 		return res, nil
+	}
+	if req.WarmOnly && store.isWarming() {
+		return leftUnscanned("warm_only_warming", parserVersion), nil
 	}
 
 	// Discover the broad authoritative file set (HumanAudience, IncludeHidden=true)
@@ -264,6 +266,15 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		}, err
 	}
 
+	res, err := finalizeResult(
+		ctx, db, store, req, extractor, parserVersion, state, len(broadFiles),
+		admittedSet, discoveryErrors, false, admit,
+	)
+	res.TreeWalks = treeWalks
+	if err != nil {
+		return res, err
+	}
+
 	if proof.valid() && !req.WarmOnly && !state.incomplete &&
 		!m.isRootFenced(req.ProjectID, store.rootPath) {
 		complete := !skippedByAdmits
@@ -273,17 +284,11 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		if complete && currentProof(ctx, req, cleanIdx) == proof {
 			store.recordCoverage(coverageSnapshot{
 				proof: proof, parserVersion: parserVersion, revision: state.revision, verifiedSeq: verifiedSeq,
-				verifiedScope: req.Scope.Mask(),
+				verifiedScope: req.Scope.Mask(), retry: res.Retry,
 			})
 		}
 	}
-
-	res, err := finalizeResult(
-		ctx, db, store, req, extractor, parserVersion, state, len(broadFiles),
-		admittedSet, discoveryErrors, false, admit,
-	)
-	res.TreeWalks = treeWalks
-	return res, err
+	return res, nil
 }
 
 // reconciled is how far the stored rows match the files that were found.
@@ -474,6 +479,7 @@ func (r *DeclarationResult) addFileIssue(relPath string, state DeclarationState,
 		reason = "syntax_error"
 	case DeclarationStateError:
 		reason = "parse_or_read_error"
+		r.Retry = true
 	case DeclarationStateOversized:
 		reason = "file_oversized"
 	}

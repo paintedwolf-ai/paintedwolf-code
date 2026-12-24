@@ -22,8 +22,9 @@ type Progress struct {
 	fileDigests   map[projectsource.DeclarationFileKey]string
 	gaps          []projectsource.DeclarationGap
 	discoveryGaps []projectsource.DeclarationGap
-	// skipped holds the files that could not be read. Both passes can meet one.
-	skipped map[projectsource.DeclarationFileKey]bool
+	// skipped says what is wrong with the files whose declarations are not all
+	// known. Both passes can meet one.
+	skipped map[projectsource.DeclarationFileKey]string
 }
 
 // Complete reports whether every pass has finished.
@@ -221,7 +222,7 @@ func (r *symbolSearchRun) outlinePending(ctx context.Context, state *Progress) {
 		if r.filesLeft <= 0 || ctx.Err() != nil {
 			break
 		}
-		symbols, content, digest, ok := projectsource.ReadSourceDeclarationsVersioned(ctx, r.p, file.RootID, file.Path)
+		found := projectsource.ReadSourceDeclarations(ctx, r.p, file.RootID, file.Path)
 		if ctx.Err() != nil {
 			break
 		}
@@ -231,21 +232,22 @@ func (r *symbolSearchRun) outlinePending(ctx context.Context, state *Progress) {
 		if n := len(r.passes); n > 0 {
 			r.passes[n-1].Files++
 		}
-		if !ok {
+		if found.Problem != "" {
 			if state.skipped == nil {
-				state.skipped = map[projectsource.DeclarationFileKey]bool{}
+				state.skipped = map[projectsource.DeclarationFileKey]string{}
 			}
-			state.skipped[key] = true
-			state.gaps = mergeDeclarationGap(state.gaps, projectsource.DeclarationGap{Reason: projectsource.DeclarationFilesSkipped, Count: len(state.skipped)})
-			continue
+			state.skipped[key] = found.Problem
 		}
-		picked := r.pick(file, symbols, content)
+		picked := r.pick(file, found.Symbols, found.Content)
 		if len(picked) > 0 {
-			r.fileDigests[key] = digest
+			r.fileDigests[key] = found.SHA256
 			r.matches = append(r.matches, picked...)
 			// Keep only the strongest results plus one probe, independent of tree size.
 			r.trimMatches()
 		}
+	}
+	if len(state.skipped) > 0 {
+		state.gaps = mergeDeclarationGap(state.gaps, projectsource.SkippedFilesGap(state.skipped))
 	}
 	pending := state.pending[:0]
 	for _, hit := range state.pending {
@@ -307,7 +309,9 @@ func (r *symbolSearchRun) saveProgress(state *Progress) {
 func mergeDeclarationGap(gaps []projectsource.DeclarationGap, gap projectsource.DeclarationGap) []projectsource.DeclarationGap {
 	for i := range gaps {
 		if gaps[i].Reason == gap.Reason {
-			gaps[i].Count = max(gaps[i].Count, gap.Count)
+			if gap.Count > gaps[i].Count {
+				gaps[i].Count, gaps[i].Message = gap.Count, gap.Message
+			}
 			return gaps
 		}
 	}
