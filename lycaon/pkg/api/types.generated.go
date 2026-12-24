@@ -6663,6 +6663,8 @@ type ModelPolicy struct {
 	AgentPool   AgentPoolDTO `json:"agent_pool"`
 	// Overrides keyed by provider and model; omitted pairs inherit.
 	ThinkingOverrides []ThinkingOverride `json:"thinking_overrides,omitempty"`
+	// Names agent_pool and thinking_overrides as they were read. A patch that replaces one of them sends it back.
+	ListsVersion string `json:"lists_version"`
 }
 
 // ModelPolicyEvent
@@ -6677,6 +6679,8 @@ type ModelPolicyPatch struct {
 	Lite              *ModelRefDTO        `json:"lite,omitempty"`
 	AgentPool         *AgentPoolDTO       `json:"agent_pool,omitempty"`
 	ThinkingOverrides *[]ThinkingOverride `json:"thinking_overrides,omitempty"`
+	// The version of agent_pool and thinking_overrides that this patch replaces. When they are no longer those, nothing is saved and the request answers 409 settings_changed.
+	ListsVersion string `json:"lists_version,omitempty"`
 }
 
 // ModelRoleEligibility
@@ -8353,6 +8357,8 @@ type ReviewSettingsResponse struct {
 	Scope SettingsScope `json:"scope"`
 	// The rules this scope holds itself, which an update replaces.
 	ReviewPaths []ContentReviewRule `json:"review_paths"`
+	// Names review_paths as they were read. An update sends it back.
+	ReviewPathsVersion string `json:"review_paths_version"`
 	// Rules of the layers below, which also apply.
 	InheritedReviewPaths []InheritedContentReviewRule `json:"inherited_review_paths"`
 	// Files a person left out of review from an edit's card. Empty on global scope.
@@ -12382,9 +12388,9 @@ type TurnLoadTool struct {
 	Carried bool `json:"carried"`
 }
 
-// UpdateApprovalsSettingsRequest Settings patch for approvals. Omit rules to preserve the global overlay. When rules is present, only deny/ask entries are accepted (any effect:allow → 400); overlay allow grants are kept. Durable allows mutate only via checkpoint resolve + POST …/grants/revoke.
+// UpdateApprovalsSettingsRequest Settings patch for approvals. Every field left out stays as the scope's own file has it. Rules only deny or ask (any effect:allow → 400); durable allows mutate only via checkpoint resolve + POST …/grants/revoke.
 type UpdateApprovalsSettingsRequest struct {
-	// Optional. Omit to preserve overlay rules. Present = replace overlay deny/ask only (allows rejected).
+	// Rules to set in this scope. Each replaces the scope's own rule for the same category and pattern; every other rule stays.
 	Rules []ApprovalRule `json:"rules,omitempty"`
 	// When present, sets posture for the request scope (global or project). Omitted preserves the current overlay value (project inherits global when unset). Null resets to inherit from global (project scope only).
 	ApprovalPosture *string `json:"approval_posture,omitempty"`
@@ -12533,6 +12539,8 @@ type UpdateProviderRequest struct {
 // UpdateReviewSettingsRequest
 type UpdateReviewSettingsRequest struct {
 	ReviewPaths []ContentReviewRule `json:"review_paths,omitempty"`
+	// The version of the rules that review_paths replaces. When the rules are no longer those, nothing is saved and the request answers 409 settings_changed.
+	ReviewPathsVersion string `json:"review_paths_version,omitempty"`
 }
 
 // UpdateScannerRequest

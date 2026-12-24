@@ -179,6 +179,8 @@ export const API_ERROR_CODE_GROUPS = {
   overlay_format_unsupported: [],
   overlay_format_invalid: [],
   project_settings_need_repair: [],
+  settings_changed: [],
+  settings_file_unreadable: [],
   project_settings_unreadable: [],
   project_limits_device_only: [],
   project_spend_looser: [],
