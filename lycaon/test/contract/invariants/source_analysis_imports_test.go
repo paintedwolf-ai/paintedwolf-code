@@ -18,13 +18,13 @@ func TestSourceAnalysisDependencyDirection(t *testing.T) {
 		"lycaon/internal/tsparse/tree.go":                  `package tsparse`,
 		"lycaon/internal/sourcegraph/graph/bind.go":        `package graph`,
 		"lycaon/internal/sourceparse/query_test.go":        `package sourceparse; import _ "github.com/lycaon/lycaon/internal/howl/shell"`,
-		"lycaon/internal/sourcecatalog/navcapture/read.go": `package navcapture; import "github.com/lycaon/lycaon/internal/sourceparse"`,
+		"lycaon/internal/sourcecatalog/declindex/read.go":  `package declindex; import "github.com/lycaon/lycaon/internal/sourceparse"`,
 	}
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
 	for file, code := range map[string]string{
 		"repomap/owner.go":          `package repomap; import host "github.com/lycaon/lycaon/internal/tools"`,
 		"token/effect_darwin.go":    `package token; import . "github.com/lycaon/lycaon/internal/sourceeffect"`,
-		"token/index_linux.go":      `package token; import _ "github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"`,
+		"token/index_linux.go":      `package token; import _ "github.com/lycaon/lycaon/internal/sourcecatalog/declindex"`,
 		"sourcegraph/graph/load.go": `package graph; import "github.com/lycaon/lycaon/internal/howl/workspace"`,
 	} {
 		t.Run(file, func(t *testing.T) {
