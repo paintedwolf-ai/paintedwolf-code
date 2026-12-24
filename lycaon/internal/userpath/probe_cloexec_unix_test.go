@@ -124,24 +124,3 @@ func TestProbeDetachedChildHelper(t *testing.T) {
 	report := fmt.Sprintf("%d:%s\n", os.Getpid(), status)
 	testutil.FailErr(t, "write detached report", os.WriteFile(reportPath, []byte(report), 0o600))
 }
-
-func TestCloseOnExecFallbackMarksRangeWhenFDDirectoryUnavailable(t *testing.T) {
-	readEnd, writeEnd, err := os.Pipe()
-	testutil.FailErr(t, "create pipe", err)
-	defer func() {
-		_ = readEnd.Close()
-		_ = writeEnd.Close()
-	}()
-
-	dupFD, err := unix.FcntlInt(writeEnd.Fd(), unix.F_DUPFD, 16)
-	testutil.FailErr(t, "duplicate non-cloexec descriptor", err)
-	defer func() { _ = unix.Close(dupFD) }()
-
-	closeOnExecIn(filepath.Join(t.TempDir(), "missing-fd-dir"), dupFD+1)
-
-	flags, err := unix.FcntlInt(uintptr(dupFD), unix.F_GETFD, 0)
-	testutil.FailErr(t, "read fallback descriptor flags", err)
-	if flags&unix.FD_CLOEXEC == 0 {
-		t.Fatalf("fallback range left descriptor %d without FD_CLOEXEC (%#x)", dupFD, flags)
-	}
-}

@@ -9,11 +9,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"golang.org/x/sys/unix"
 )
 
 func TestPreparedLaunchFreezesFinalPathEnvironmentAndLiteralArguments(t *testing.T) {
@@ -39,6 +45,51 @@ func TestPreparedLaunchFreezesFinalPathEnvironmentAndLiteralArguments(t *testing
 	testutil.FailErr(t, "run immutable selected invocation", RunPrepared(t.Context(), cmd))
 	if output.String() != "selected\nliteral value\ncaptured\n" {
 		t.Fatalf("selection or frozen vectors changed: %q", output.String())
+	}
+}
+
+// A program receives the standard streams, its lineage marker and nothing its
+// launch did not place, whatever this process holds open and at what number.
+func TestPreparedLaunchPassesOnlyTheDescriptorsItPlaces(t *testing.T) {
+	admissiontest.Enable(t)
+	root := t.TempDir()
+	for name, confinement := range map[string]*confine.Confinement{
+		"unconfined": {HostExecution: true},
+		"confined":   {Roots: []string{root}, Network: confine.NetworkDeny},
+	} {
+		t.Run(name, func(t *testing.T) {
+			held, err := os.Open(os.DevNull)
+			testutil.FailErr(t, "open a descriptor", err)
+			defer func() { _ = held.Close() }()
+			for _, from := range []int{3, 10, 50, 500} {
+				stray, err := unix.FcntlInt(held.Fd(), unix.F_DUPFD, from)
+				testutil.FailErr(t, "leave a descriptor open across exec", err)
+				defer func() { _ = unix.Close(stray) }()
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			plan := AgentLaunch(LaunchAgentCommand, "synthetic descriptor fixture", confinement).WithPathAuthority(confine.NativeLaunchPaths(root))
+			script := `for fd in /dev/fd/*; do if [ -e "$fd" ]; then echo "${fd##*/}"; fi; done`
+			cmd, cleanup, err := PrepareCommand(ctx, "/bin/sh", []string{"-c", script}, ExecOpts{Launch: plan, Dir: root})
+			testutil.FailErr(t, "prepare descriptor fixture", err)
+			defer cleanup()
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			if err := RunInOwnGroup(ctx, cmd); err != nil {
+				t.Fatalf("list descriptors: %v: %s", err, stderr.String())
+			}
+			received := strings.Fields(stdout.String())
+			for _, fd := range []string{"0", "1", "2"} {
+				if !slices.Contains(received, fd) {
+					t.Fatalf("the program did not list its own streams: %v %s", received, stderr.String())
+				}
+			}
+			for _, fd := range received {
+				if !slices.Contains([]string{"0", "1", "2", strconv.Itoa(lineage.ChildFD)}, fd) {
+					t.Errorf("the program received descriptor %s, which its launch did not place", fd)
+				}
+			}
+		})
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
@@ -194,7 +195,7 @@ func TestReaperDropsOnlyDescriptorsInheritedByAccident(t *testing.T) {
 	testutil.FailErr(t, "open a close-on-exec descriptor", err)
 	defer func() { _ = kept.Close() }()
 
-	closeInheritedDescriptors()
+	descriptors.CloseInherited()
 	if _, err := unix.FcntlInt(uintptr(stray), unix.F_GETFD, 0); !errors.Is(err, unix.EBADF) {
 		_ = syscall.Close(stray)
 		t.Fatalf("a descriptor without close-on-exec stayed open: %v", err)

@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+
+	"github.com/lycaon/lycaon/internal/descriptors"
 )
 
 // StartDescriptorHelper starts a system helper that must inherit one descriptor at number 3 and
@@ -19,6 +21,7 @@ func StartDescriptorHelper(ctx context.Context, launch LaunchPlan, path string, 
 	cmd.Env = append([]string{"PATH=" + EffectivePathValue()}, appendEnv...)
 	cmd.ExtraFiles = []*os.File{inherited}
 	cmd.Stderr = stderr
+	descriptors.RetainInherited()
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start %s: %w", launch.Subject, err)
 	}
