@@ -55,6 +55,8 @@ func LoadRulesConfig(rel config.Rel) (*RulesConfig, error) {
 }
 
 // fillCopy fills the denial's text with what evaluation reads from a plan.
+//
+//nolint:contextcheck,nolintlint // Catalog text is filled in memory when rules load; no caller can cancel it.
 func (d *RuleDenial) fillCopy() error {
 	for _, text := range []*string{&d.Message, &d.MinRequired} {
 		if err := conditions.ValidatePlanCopy(*text); err != nil {
