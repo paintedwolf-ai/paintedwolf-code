@@ -81,7 +81,6 @@ func (e *Engine) restoreSubscription(ctx context.Context, sub *Subscription) err
 		e.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, sub.ExpiresAt)
 	}
 	sub.PendingEval = true
-	sub.HasExternalAdvance = true
 	e.mu.Unlock()
 
 	err := e.admit(ctx, sub)

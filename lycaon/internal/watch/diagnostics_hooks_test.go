@@ -243,7 +243,7 @@ func TestWatchDiagHistoricalStopFencePreservedAfterSessionResume(t *testing.T) {
 		t.Fatal("expected wake match")
 	}
 
-	batch, _, hasWork, err := prepareAmbientWakeBatch(t.Context(), store, owner.SessionID, clk.Now())
+	batch, _, hasWork, err := prepareAmbientWakeBatch(t.Context(), store, owner.SessionID, clk.Now(), false)
 	testutil.FailErr(t, "prepare ambient wake batch", err)
 	if !hasWork {
 		t.Fatal("expected reserved ambient wake batch")

@@ -716,7 +716,6 @@ func (e *Engine) StepDueDeadlines(ctx context.Context) int {
 			if sub, ok := e.subsByID[entry.Key.ID]; ok && sub.State != StateTerminal {
 				sub.PendingEval = true
 				sub.PendingDueReached = true
-				sub.HasExternalAdvance = true
 				triggered++
 			}
 			e.mu.Unlock()
@@ -1026,7 +1025,6 @@ func (e *Engine) setPaused(ctx context.Context, sub *Subscription, paused bool) 
 	sub.Paused = paused
 	if !paused {
 		sub.PendingEval = true
-		sub.HasExternalAdvance = true
 	}
 	return nil
 }

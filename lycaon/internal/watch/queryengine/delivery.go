@@ -156,7 +156,6 @@ func (e *Engine) reconsider(sub *Subscription) bool {
 	live := sub.State != StateTerminal
 	if live {
 		sub.PendingEval = true
-		sub.HasExternalAdvance = true
 		sub.Full = false
 	}
 	e.mu.Unlock()
@@ -217,7 +216,7 @@ func (e *Engine) ReconsiderVisibility(ctx context.Context) {
 		e.mu.Lock()
 		// An unreadable authority is settled by the evaluation, which retries it.
 		if err != nil || route.VisibilityFingerprint != sub.Route.VisibilityFingerprint {
-			sub.PendingEval, sub.HasExternalAdvance = true, true
+			sub.PendingEval = true
 			changed = true
 		}
 		e.mu.Unlock()
@@ -240,7 +239,6 @@ func (e *Engine) withholdRevoked(ctx context.Context, sub *Subscription, env Del
 		}
 		e.mu.Lock()
 		sub.PendingEval = true
-		sub.HasExternalAdvance = true
 		e.mu.Unlock()
 		e.scheduled()
 		return env, false, nil
