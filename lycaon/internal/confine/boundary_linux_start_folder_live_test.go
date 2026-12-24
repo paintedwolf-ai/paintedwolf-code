@@ -21,8 +21,10 @@ import (
 // the root or from the folder it starts in.
 func TestLinuxStartFolderFollowsTheBoundary(t *testing.T) {
 	self := requireLinuxSandbox(t)
-	home, project := t.TempDir(), t.TempDir()
+	home := t.TempDir()
+	project := filepath.Join(home, "git", "project")
 	t.Setenv("HOME", home)
+	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(home, ".config", "paintedwolf-fixture"))
 	account, err := user.Current()
 	testutil.FailErr(t, "current user", err)
 	outside, err := os.MkdirTemp(account.HomeDir, ".pwc-confine-test-") //nolint:usetesting // Must lie outside every write root.
@@ -34,30 +36,41 @@ func TestLinuxStartFolderFollowsTheBoundary(t *testing.T) {
 		return path
 	}
 	hiddenFolder, hiddenFile := seed(filepath.Join(project, "hidden", "token")), seed(filepath.Join(project, "hidden.txt"))
-	hiddenOutside, key := seed(filepath.Join(outside, "hidden", "token")), seed(filepath.Join(home, ".ssh", "id_ed25519"))
+	hiddenOutside := seed(filepath.Join(outside, "hidden", "token"))
 	readOnly, foreign, policy := seed(filepath.Join(project, "vendor", "lib.txt")), seed(filepath.Join(outside, "file.txt")), seed(filepath.Join(project, "AGENTS.md"))
 	ordinary := seed(filepath.Join(project, "open.txt"))
 	c := denyConfinement(liveBoundaryRoots(project)...)
 	c.ReadDenyPaths = []string{filepath.Dir(hiddenFolder), hiddenFile, filepath.Dir(hiddenOutside)}
 	c.ReadRoots = []string{filepath.Dir(readOnly)}
 	helper := helperBinary(t, self)
-	const read, change = `grep -q FIXTURE "$1"`, `echo changed >> "$1"`
-	for _, attempt := range []struct {
+	const read, change, mode = `grep -q FIXTURE "$1"`, `echo changed >> "$1"`, `chmod 640 "$1"`
+	type attempt struct {
 		name, path, script string
 		allowed            bool
-	}{
+	}
+	attempts := []attempt{
 		{"read an ordinary file", ordinary, read, true},
 		{"change an ordinary file", ordinary, change, true},
 		{"read a hidden folder", hiddenFolder, read, false},
 		{"read a hidden file", hiddenFile, read, false},
 		{"read a hidden folder elsewhere", hiddenOutside, read, false},
-		{"read key material", key, read, false},
 		{"read a read-only file", readOnly, read, true},
 		{"change a read-only file", readOnly, change, false},
 		{"create in a read-only folder", filepath.Join(filepath.Dir(readOnly), "new"), change, false},
 		{"change a file elsewhere", foreign, change, false},
-		{"change the mode of a policy file", policy, `chmod 644 "$1"`, false},
+		{"change the mode of an ordinary file", ordinary, mode, true},
+		{"change the mode of a read-only file", readOnly, mode, false},
+		{"change the mode of a policy file", policy, mode, false},
+	}
+	for _, name := range []string{
+		".ssh/id_ed25519", ".gnupg/key", ".age/key", ".password-store/entry",
+		".config/sops/age/keys.txt", ".docker/trust/key", ".local/share/keyrings/login.keyring",
+		".config/paintedwolf-fixture/api.token", ".config/paintedwolf-fixture/sessions/other/chat",
 	} {
+		path := seed(filepath.Join(home, name))
+		attempts = append(attempts, attempt{"read ~/" + name, path, read, false}, attempt{"change the mode of ~/" + name, path, mode, false})
+	}
+	for _, attempt := range attempts {
 		relative, err := filepath.Rel(project, attempt.path)
 		testutil.FailErr(t, "relative path", err)
 		for _, path := range []string{attempt.path, relative} {
