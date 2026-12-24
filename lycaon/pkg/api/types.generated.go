@@ -11536,7 +11536,7 @@ type SourceWalkEffect struct {
 	FromPath      *string             `json:"from_path,omitempty"`
 	EntryKind     string              `json:"entry_kind"`
 	Op            SourceChangeOp      `json:"op"`
-	// True when history does not hold the content this effect replaced, so the state before it cannot be restored. Omitted otherwise.
+	// True when neither history nor a commit holds the content this effect replaced, so the state before it cannot be restored. Omitted otherwise.
 	BeforeContentNotKept bool               `json:"before_content_not_kept,omitempty"`
 	Origin               SourceChangeOrigin `json:"origin"`
 	SessionID            *string            `json:"session_id,omitempty"`

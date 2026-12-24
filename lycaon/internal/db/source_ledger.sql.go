@@ -3931,6 +3931,10 @@ FROM source_effects e
 JOIN source_versions b ON b.id = e.before_version_id
 WHERE e.project_id = ?1 AND e.id IN (SELECT id FROM requested)
   AND b.capture_state = 'metadata_only'
+  AND NOT EXISTS (
+    SELECT 1 FROM source_operations o JOIN source_git_transitions t ON t.id = o.git_transition_id
+    WHERE o.id = b.operation_id AND t.to_commit != '' AND b.state = 'content'
+  )
 `
 
 type ListSourceEffectsWithoutPriorContentParams struct {
@@ -3938,7 +3942,7 @@ type ListSourceEffectsWithoutPriorContentParams struct {
 	EffectIds string `json:"effect_ids"`
 }
 
-// Named effects that replaced content history does not hold.
+// Named effects that replaced content neither history nor a commit holds.
 func (q *Queries) ListSourceEffectsWithoutPriorContent(ctx context.Context, arg ListSourceEffectsWithoutPriorContentParams) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listSourceEffectsWithoutPriorContent, arg.ProjectID, arg.EffectIds)
 	if err != nil {

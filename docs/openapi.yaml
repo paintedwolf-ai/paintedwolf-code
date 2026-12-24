@@ -41888,7 +41888,7 @@ components:
           format: uuid
         before_content_not_kept:
           type: boolean
-          description: True when history does not hold the content this effect replaced, so the state before it cannot be restored. Omitted otherwise.
+          description: True when neither history nor a commit holds the content this effect replaced, so the state before it cannot be restored. Omitted otherwise.
         after_version_id:
           type: string
           format: uuid
