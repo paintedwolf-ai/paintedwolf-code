@@ -132,7 +132,7 @@ func testGuestRefusalCode(err error) string {
 
 func testGuestRefusalToken(err error) string {
 	if errors.Is(err, workspace.ErrUnavailable) || errors.Is(err, workspace.ErrStale) {
-		return "COMMAND_DATABASE_STATE_UNVERIFIED: database_stale"
+		return "COMMAND_DATABASE_STATE_UNVERIFIED: stale"
 	}
 	switch shell.Kind(err) {
 	case shell.RecordsReadOnly:

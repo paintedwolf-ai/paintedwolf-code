@@ -15,11 +15,13 @@ import (
 // Review is the immutable proposal and its disposition. JournalIDs are
 // references into the host source ledger, never a second source recovery log.
 type Review struct {
-	Intent                relation.Intent
-	Preview               relation.Preview
-	Bases                 []string
-	Digest, State, Reason string
-	JournalIDs            []string
+	Intent     relation.Intent
+	Preview    relation.Preview
+	Bases      []string
+	Digest     string
+	State      ReviewState
+	Reason     relation.ReviewReason
+	JournalIDs []string
 }
 type Propose func(context.Context, relation.Intent) (relation.Preview, []string, error)
 
@@ -108,12 +110,15 @@ func (r *Reviews) proposal(ctx context.Context, in relation.Intent) (Review, err
 	if err != nil {
 		return Review{}, err
 	}
-	result := Review{Intent: in, State: "refused", Reason: p.Reason}
+	result := Review{Intent: in, State: ReviewRefused, Reason: p.Reason}
 	if p.Reason != "" {
 		return result, nil
 	}
-	if p.Digest == "" || len(p.Hunks) == 0 || len(p.Hunks) > 4096 {
+	if p.Digest == "" || len(p.Hunks) == 0 {
 		return Review{}, ErrUnavailable
+	}
+	if len(p.Hunks) > maxReviewRows {
+		return Review{Intent: in, State: ReviewRefused, Reason: relation.ReasonPreviewTooLarge}, nil
 	}
 	var name string
 	files, end := 0, 0
@@ -139,13 +144,13 @@ func (r *Reviews) proposal(ctx context.Context, in relation.Intent) (Review, err
 			return Review{}, ErrUnavailable
 		}
 	}
-	result.Preview, result.Bases, result.State = p, bases, "ready"
+	result.Preview, result.Bases, result.State = p, bases, ReviewReady
 	wire, err := result.proposalWire()
 	if err != nil {
 		return Review{}, Unreadable(err)
 	}
 	if len(wire) > maxProposalBytes {
-		return Review{Intent: in, State: "refused", Reason: "preview_too_large"}, nil
+		return Review{Intent: in, State: ReviewRefused, Reason: relation.ReasonPreviewTooLarge}, nil
 	}
 	result.Digest = opaque(r.entry.Key, r.entry.root.Authority, string(wire))
 	return result, nil
@@ -165,7 +170,7 @@ func (r *Reviews) get(ctx context.Context, id string) (Review, error) {
 			return err
 		}
 		var b []byte
-		var state string
+		var state ReviewState
 		if err := tx.QueryRowContext(ctx, "SELECT state,payload FROM reviews WHERE owner=? AND authority=? AND plan=?", r.entry.Key, r.entry.root.Authority, id).Scan(&state, &b); err != nil {
 			return err
 		}
@@ -180,7 +185,7 @@ func (r *Reviews) get(ctx context.Context, id string) (Review, error) {
 }
 
 // waitingReview is what a request stores until its proposal is prepared.
-func waitingReview(in relation.Intent) Review { return Review{Intent: in, State: "pending"} }
+func waitingReview(in relation.Intent) Review { return Review{Intent: in, State: ReviewPending} }
 
 // Admit refuses a request before it commits when the proposals nobody decided
 // yet leave no room for it. The database that holds the requests has a single
@@ -216,7 +221,7 @@ func (r *Reviews) Admit(ctx context.Context, waiting []relation.Intent) error {
 func (r *Reviews) Enqueue(ctx context.Context, waiting []relation.Intent) map[string]error {
 	defer r.Close()
 	left := map[string]error{}
-	states := map[string]string{}
+	states := map[string]ReviewState{}
 	err := r.reserve(ctx, maxProposalBytes)
 	if err == nil {
 		err = r.queue(ctx, waiting, states)
@@ -224,7 +229,7 @@ func (r *Reviews) Enqueue(ctx context.Context, waiting []relation.Intent) map[st
 	for _, in := range waiting {
 		if err != nil {
 			left[in.PlanID] = err
-		} else if states[in.PlanID] == "pending" {
+		} else if states[in.PlanID] == ReviewPending {
 			if err := r.prepare(ctx, in, waiting); err != nil {
 				left[in.PlanID] = err
 			}
@@ -233,7 +238,7 @@ func (r *Reviews) Enqueue(ctx context.Context, waiting []relation.Intent) map[st
 	return left
 }
 
-func (r *Reviews) queue(ctx context.Context, waiting []relation.Intent, states map[string]string) error {
+func (r *Reviews) queue(ctx context.Context, waiting []relation.Intent, states map[string]ReviewState) error {
 	if r.propose == nil {
 		return ErrUnavailable
 	}
@@ -248,10 +253,10 @@ func (r *Reviews) queue(ctx context.Context, waiting []relation.Intent, states m
 			}
 			// A request that waited through a change of permission is prepared
 			// under the present one.
-			if _, err := tx.ExecContext(ctx, "INSERT INTO reviews VALUES(?,?,?,?,'pending',?,0) ON CONFLICT(plan) DO UPDATE SET authority=excluded.authority WHERE state='pending'", in.RootID, r.entry.root.Authority, in.PlanID, target(in), payload); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO reviews VALUES(?,?,?,?,?,?,0) ON CONFLICT(plan) DO UPDATE SET authority=excluded.authority WHERE state=excluded.state", in.RootID, r.entry.root.Authority, in.PlanID, target(in), ReviewPending, payload); err != nil {
 				return err
 			}
-			var state string
+			var state ReviewState
 			if err := tx.QueryRowContext(ctx, "SELECT state FROM reviews WHERE plan=? AND owner=?", in.PlanID, r.entry.Key).Scan(&state); err != nil {
 				return err
 			}
@@ -272,10 +277,10 @@ func (r *Reviews) prepare(ctx context.Context, in relation.Intent, waiting []rel
 		return err
 	}
 	if err != nil {
-		item = Review{Intent: in, State: "failed", Reason: "cannot_validate_source"}
+		item = Review{Intent: in, State: ReviewFailed, Reason: relation.ReasonCannotValidateSource}
 	}
 	return r.access(ctx, true, func(tx *sql.Tx) error {
-		if item.State == "ready" {
+		if item.State == ReviewReady {
 			b, err := json.Marshal(item)
 			if err != nil {
 				return err
@@ -291,16 +296,16 @@ func (r *Reviews) prepare(ctx context.Context, in relation.Intent, waiting []rel
 			}
 			switch {
 			case superseded:
-				item.State = "canceled"
+				item.State = ReviewCanceled
 			case !use.fits():
-				item = Review{Intent: in, State: "refused", Reason: "reviews_full"}
+				item = Review{Intent: in, State: ReviewRefused, Reason: relation.ReasonReviewsFull}
 			}
 		}
-		if err := r.update(ctx, tx, item, "pending"); err != nil {
+		if err := r.update(ctx, tx, item, ReviewPending); err != nil {
 			return err
 		}
-		if item.State == "ready" {
-			if _, err := tx.ExecContext(ctx, "UPDATE reviews SET state='canceled' WHERE owner=? AND authority=? AND target=? AND plan<>? AND state='ready'", r.entry.Key, r.entry.root.Authority, target(in), in.PlanID); err != nil {
+		if item.State == ReviewReady {
+			if _, err := tx.ExecContext(ctx, "UPDATE reviews SET state=? WHERE owner=? AND authority=? AND target=? AND plan<>? AND state=?", ReviewCanceled, r.entry.Key, r.entry.root.Authority, target(in), in.PlanID, ReviewReady); err != nil {
 				return err
 			}
 		}
@@ -321,11 +326,11 @@ func failedRead(err error) bool {
 }
 
 // save records a decision or its outcome.
-func (r *Reviews) save(ctx context.Context, item Review, from string) error {
+func (r *Reviews) save(ctx context.Context, item Review, from ReviewState) error {
 	return r.access(ctx, true, func(tx *sql.Tx) error { return r.update(ctx, tx, item, from) })
 }
 
-func (r *Reviews) update(ctx context.Context, tx *sql.Tx, item Review, from string) error {
+func (r *Reviews) update(ctx context.Context, tx *sql.Tx, item Review, from ReviewState) error {
 	b, err := json.Marshal(item)
 	if err != nil {
 		return err

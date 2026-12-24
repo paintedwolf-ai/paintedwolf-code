@@ -13,22 +13,7 @@ import (
 // database, a changed assignment or a change this caller may not make. The
 // route names the field or proposal it concerns.
 func refusedDatabase(err error) bool {
-	switch shell.Kind(err) {
-	case shell.UnknownObject, shell.UnknownName, shell.Stale, shell.Missing, shell.Admission, shell.ReviewDenied,
-		shell.ReadOnly, shell.AttachRefused, shell.Unsupported, shell.Syntax:
-		return !errors.Is(err, workspace.ErrConflict)
-	}
-	return false
-}
-
-// sourceRefusal says why a proposal cannot change its files yet. The proposal
-// stays open.
-var sourceRefusal = map[workspace.SourceReason]string{
-	workspace.SourceOutOfScope:  "this chat may not change a file in the proposal",
-	workspace.SourceReadOnly:    "a file in the proposal is read-only; make it writable, then apply the proposal again",
-	workspace.SourceTooLarge:    "a file in the proposal is larger than the editing limit",
-	workspace.SourceUnavailable: "a file in the proposal is not available to this chat",
-	workspace.SourceIncomplete:  "the source could not be analyzed in full, so the proposal could not be checked against it",
+	return shell.Kind(err).IsRequest() && !errors.Is(err, workspace.ErrConflict)
 }
 
 // databaseFailure answers every cause that means the same on each database
@@ -42,7 +27,7 @@ func (s *Lifecycle) databaseFailure(w http.ResponseWriter, r *http.Request, err 
 	kind := shell.Kind(err)
 	switch {
 	case changing:
-		s.responses.Fail(w, wire.ApiErrorCodeDatabaseSourceRefused, sourceRefusal[source.Reason])
+		s.responses.FailDetails(w, wire.ApiErrorCodeDatabaseSourceRefused, map[string]any{"reason": source.Reason}, "the source files of the proposal cannot be changed or checked now")
 	case errors.Is(err, workspace.ErrConflict):
 		s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id was already used for a different database operation")
 	case kind == shell.Uncertain || kind == shell.AlreadyPublished:
@@ -77,17 +62,17 @@ func withoutDatabase(err error) bool {
 
 // gapReason names a failed read of a database the caller may see.
 func gapReason(cause error) wire.DatabaseGapReason {
-	if errors.Is(cause, workspace.ErrMoving) {
+	kind := shell.Kind(cause)
+	switch {
+	case errors.Is(cause, workspace.ErrMoving):
 		return wire.DatabaseGapBusy
-	}
-	switch shell.Kind(cause) {
-	case shell.Busy:
+	case kind == shell.Busy:
 		return wire.DatabaseGapWriting
-	case shell.Stale:
+	case kind == shell.Stale:
 		return wire.DatabaseGapChanged
-	case shell.Recovery:
+	case kind == shell.Recovery:
 		return wire.DatabaseGapRecovery
-	case shell.BudgetExceeded:
+	case kind == shell.BudgetExceeded:
 		return wire.DatabaseGapLimit
 	}
 	return wire.DatabaseGapUnavailable

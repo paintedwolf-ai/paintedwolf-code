@@ -98,13 +98,13 @@ func (r *Reviews) Close() {
 // proposalWire binds the original ready proposal, regardless of later
 // disposition or journal updates. Normalize only this value copy.
 func (item Review) proposalWire() ([]byte, error) {
-	item.Digest, item.State, item.Reason, item.JournalIDs = "", "ready", "", nil
+	item.Digest, item.State, item.Reason, item.JournalIDs = "", ReviewReady, "", nil
 	return json.Marshal(item)
 }
 
-func (r *Reviews) decode(b []byte, id, state string) (Review, error) {
+func (r *Reviews) decode(b []byte, id string, state ReviewState) (Review, error) {
 	var item Review
-	if len(b) > maxReviewBytes || json.Unmarshal(b, &item) != nil || item.Intent.RootID != r.entry.Key || item.Intent.PlanID != id || !item.Intent.ValidID() || item.State != state && !(state == "canceled" && item.State == "ready") {
+	if len(b) > maxReviewBytes || json.Unmarshal(b, &item) != nil || item.Intent.RootID != r.entry.Key || item.Intent.PlanID != id || !item.Intent.ValidID() || item.State != state && !(state == ReviewCanceled && item.State == ReviewReady) {
 		return Review{}, damaged("invalid saved proposal")
 	}
 	if item.Digest != "" {
@@ -112,7 +112,7 @@ func (r *Reviews) decode(b []byte, id, state string) (Review, error) {
 		if err != nil || opaque(r.entry.Key, r.entry.root.Authority, string(wire)) != item.Digest {
 			return Review{}, damaged("invalid saved proposal")
 		}
-	} else if len(item.Preview.Hunks) != 0 || len(item.Bases) != 0 || state != "pending" && state != "refused" && state != "failed" {
+	} else if len(item.Preview.Hunks) != 0 || len(item.Bases) != 0 || state != ReviewPending && state != ReviewRefused && state != ReviewFailed {
 		return Review{}, damaged("invalid saved proposal")
 	}
 	item.State = state

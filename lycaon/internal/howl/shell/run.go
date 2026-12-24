@@ -270,7 +270,7 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 		return err
 	}
 	if p.Intent != "" && deps.incomplete() {
-		return errors.New("incomplete edit selection")
+		return fail(IncompleteSelection, "incomplete edit selection")
 	}
 	if err := s.execute(ctx, p, deps); err != nil {
 		if s.records.Untrusted() {

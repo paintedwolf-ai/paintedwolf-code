@@ -26,11 +26,11 @@ func smallEdit(_ context.Context, in relation.Intent) (relation.Preview, []strin
 	return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", Start: 0, End: 1, Original: "X", Replacement: in.Rename.NewName, Digest: "source"}}}, []string{"v1"}, nil
 }
 
-func proposalStates(t *testing.T, reviews *workspace.Reviews) map[string]string {
+func proposalStates(t *testing.T, reviews *workspace.Reviews) map[string]workspace.ReviewState {
 	t.Helper()
 	items, err := reviews.List(t.Context())
 	testutil.FailErr(t, "list", err)
-	states := map[string]string{}
+	states := map[string]workspace.ReviewState{}
 	for _, item := range items {
 		states[item.Intent.PlanID] = item.State
 	}
@@ -82,7 +82,7 @@ func TestSettledProposalsGiveWayOldestFirst(t *testing.T) {
 	prepared := 0
 	reviews, err := f.Reviews(key, reviewBudget{}, func(_ context.Context, in relation.Intent) (relation.Preview, []string, error) {
 		prepared++
-		return relation.Preview{Reason: "unsafe_rename"}, nil, nil
+		return relation.Preview{Reason: relation.ReasonUnsafeRename}, nil, nil
 	})
 	testutil.FailErr(t, "reviews", err)
 	var held []relation.Intent
@@ -114,8 +114,8 @@ func TestSettledProposalsGiveWayOldestFirst(t *testing.T) {
 func TestUnansweredRequestStaysWaiting(t *testing.T) {
 	for _, tc := range []struct {
 		cause  error
-		state  string
-		reason string
+		state  workspace.ReviewState
+		reason relation.ReviewReason
 	}{
 		{workspace.ErrBusy, "pending", ""},
 		{workspace.ErrUnreadable, "pending", ""},

@@ -18,46 +18,6 @@ import (
 	lib "modernc.org/sqlite/lib"
 )
 
-// ErrorKind is host-facing. It is intentionally independent of SQLite's
-// localized diagnostic strings and the shell's human-readable output.
-type ErrorKind string
-
-const (
-	ReadOnly      ErrorKind = "read_only"
-	Unsupported   ErrorKind = "unsupported"
-	Syntax        ErrorKind = "syntax"
-	UnknownObject ErrorKind = "unknown_object"
-	UnknownName   ErrorKind = "unknown_name"
-	AttachRefused ErrorKind = "attach_refused"
-	Missing       ErrorKind = "missing"
-	Recovery      ErrorKind = "recovery"
-	Stale         ErrorKind = "stale"
-	ReviewDenied  ErrorKind = "review_denied"
-	Admission     ErrorKind = "admission"
-	Execution     ErrorKind = "execution"
-	Uncertain     ErrorKind = "uncertain"
-	Unreadable    ErrorKind = "unreadable"
-	Busy          ErrorKind = "busy"
-	// SourceChanged is a project read that its files, or the access to them,
-	// did not outlast. It returned nothing.
-	SourceChanged    ErrorKind = "source_changed"
-	Interrupted      ErrorKind = "interrupted"
-	BudgetExceeded   ErrorKind = "budget_exceeded"
-	AlreadyPublished ErrorKind = "already_published"
-	// ReviewsFull is a change without room for its review until a person
-	// decides an earlier one.
-	ReviewsFull ErrorKind = "reviews_full"
-	// RecordsReadOnly is a write to a record relation or into the records
-	// database. RecordsFilterRequired is a record read without a value its
-	// relation requires. RecordsNotAvailable is a read of a withheld relation
-	// or a refused scope widening.
-	RecordsReadOnly       ErrorKind = "records_read_only"
-	RecordsFilterRequired ErrorKind = "records_filter_required"
-	RecordsNotAvailable   ErrorKind = "records_not_available"
-	RecordsCopyRefused    ErrorKind = "records_copy_refused"
-	RecordsCoded          ErrorKind = "records_coded"
-)
-
 // ErrUnknownName reports an operand that names no database in the caller's
 // view. Hidden, detached and nonexistent names are indistinguishable.
 var ErrUnknownName = errors.New("no database with that name in this view")
@@ -204,7 +164,7 @@ func decidedKind(err error) ErrorKind {
 // failed read is not evidence of damage or of an uncertain commit.
 func storageKind(err error) ErrorKind {
 	if errors.Is(err, fs.ErrNotExist) {
-		return Missing
+		return Unreadable
 	}
 	if errors.Is(err, fs.ErrPermission) {
 		return Admission
@@ -315,17 +275,6 @@ func Discovery(err error) (string, bool) {
 	return e.relation, true
 }
 
-// RecoverySafeAfterCommit reports whether recovery for this stop kind cannot
-// replay or extend an earlier committed write in the same batch (for example,
-// a prose-only refusal or a read-only example query).
-func (k ErrorKind) RecoverySafeAfterCommit() bool {
-	switch k {
-	case UnknownName, AttachRefused, RecordsReadOnly, RecordsFilterRequired, RecordsNotAvailable, RecordsCopyRefused, RecordsCoded:
-		return true
-	}
-	return false
-}
-
 // RecoveryTarget extracts the public relation name, if any, that recovery
 // should target for this stop error, and reports whether recovery may be
 // attached for this stop kind.
@@ -339,12 +288,7 @@ func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
 	if denied, ok := RecordsDenied(err); ok {
 		return string(denied.Relation), true
 	}
-	switch reason {
-	case ReadOnly, AttachRefused, UnknownName, RecordsReadOnly, RecordsNotAvailable, RecordsCopyRefused, RecordsCoded:
-		return "", true
-	default:
-		return "", false
-	}
+	return "", reason == ReadOnly || reason.IsRecoverySafe()
 }
 
 // Use SQLite lexer tokens only to narrow a failed lookup, never to infer

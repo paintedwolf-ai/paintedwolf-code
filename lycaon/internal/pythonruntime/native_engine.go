@@ -113,6 +113,10 @@ func newNativeEngineRuntime(ctx context.Context, cfg RuntimeConfig, verified *ve
 		}
 	}
 
+	words, err := sqliteWords()
+	if err != nil {
+		return nil, err
+	}
 	lib, err := pythonnative.Open(libPath)
 	if err != nil {
 		return nil, &NativeEngineVerificationError{
@@ -193,7 +197,7 @@ func newNativeEngineRuntime(ctx context.Context, cfg RuntimeConfig, verified *ve
 		scratchRoot:         cfg.ScratchRoot,
 		workspaceMount:      wsMount,
 		useTrustedBootstrap: cfg.UseTrustedBootstrap,
-		sqliteModule:        assembleSQLite(verified, bundled.Image),
+		sqliteModule:        assembleSQLite(verified, bundled.Image, words),
 		audit:               audit,
 		clock:               clk,
 		entropy:             ent,
