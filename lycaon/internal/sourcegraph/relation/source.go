@@ -31,7 +31,8 @@ type Snapshot struct {
 const SchemaVersion = 1
 
 // Budget accounts host and project allocations together. Release is mandatory
-// on every successful reservation, including invocation cancellation.
+// on every successful reservation, including invocation cancellation. The root
+// is empty for what a cache keeps for every reader.
 type Budget interface {
 	Reserve(ctx context.Context, rootID string, n int64) (release func(), err error)
 }

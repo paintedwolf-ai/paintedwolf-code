@@ -137,14 +137,14 @@ func (d *document) refersTo(o origins, i, offset int) []decl {
 		return nil
 	}
 	end := n.End
-	if cut := strings.IndexAny(u.text[offset:n.End], nameSeparators); cut >= 0 {
+	if cut := strings.IndexAny(u.text[offset:n.End], nameSeparators); cut >= 0 && strings.TrimLeft(u.text[offset+cut:n.End], nameSeparators+" ") != "" {
 		end = offset + cut
 	}
 	if end == n.End {
 		if dec, ok := d.declaredAt(i); ok {
 			return []decl{dec}
 		}
-		if imp, ok := d.importedAt(i); ok {
+		if imp, ok := d.importedAt(i, offset); ok {
 			return d.importMeaning(o, imp, i)
 		}
 		if site := d.calledAt(i); site > 0 {
@@ -201,19 +201,36 @@ func (u *unit) namedLeaf(root int, name string, last bool) int {
 	return found
 }
 
-func (d *document) importedAt(i int) (imported, bool) {
+// importedAt returns the import whose name stands at an offset in the leaf i.
+func (d *document) importedAt(i, offset int) (imported, bool) {
+	name := lastSegment(d.unit.wordAt(i, offset))
 	for _, table := range []map[symbol]imported{d.imports, d.reexports} {
 		for key, imp := range table {
 			n := d.unit.nodes[imp.node]
 			if leaf := d.unit.nodes[i]; leaf.Start < n.Start || leaf.End > n.End {
 				continue
 			}
-			if imp.nameNode == i || lastSegment(d.unit.name(i)) == key.name {
+			if imp.nameNode == i || name == key.name {
 				return imp, true
 			}
 		}
 	}
 	return imported{}, false
+}
+
+// wordAt is the name of a leaf, or the one at an offset in a leaf that lists
+// several, as qw(a b) does.
+func (u *unit) wordAt(i, offset int) string {
+	n := u.nodes[i]
+	before, after := u.text[n.Start:offset], u.text[offset:n.End]
+	from, to := strings.LastIndexAny(before, " \t\r\n"), strings.IndexAny(after, " \t\r\n")
+	if from < 0 && to < 0 {
+		return u.name(i)
+	}
+	if to < 0 {
+		to = len(after)
+	}
+	return before[from+1:] + after[:to]
 }
 
 // importMeaning is the member an import names, or else the module.

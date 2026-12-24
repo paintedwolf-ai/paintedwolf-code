@@ -289,7 +289,7 @@ func TestCloseRetiresEveryRootAndChargesOutstandingPins(t *testing.T) {
 	p := &countedParser{}
 	var leases []*Source
 	for _, root := range []string{"a", "b"} {
-		v := fixture(map[string]string{"a.py": "pass"})
+		v := fixture(map[string]string{root + ".py": "pass"})
 		v.id.RootID = root
 		src := NewSourceWithBudget(c, v, p, &heldBudget{})
 		if _, err := src.Load(t.Context(), []string{"calls"}); err != nil {

@@ -39,8 +39,8 @@ type command struct {
 	generation int
 }
 
-func (c *command) Reserve(ctx context.Context, root string, n int64) (func(), error) {
-	if n < 0 || root == "" {
+func (c *command) Reserve(_ context.Context, _ string, n int64) (func(), error) {
+	if n < 0 {
 		return nil, graph.ErrLimit
 	}
 	if c.bytes.Add(n) > 64<<20 {
