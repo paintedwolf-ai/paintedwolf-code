@@ -137,20 +137,11 @@ func (q *SQLQueue) NotifyRunnable() {
 	}
 }
 
-func (q *SQLQueue) RunnableWake() <-chan struct{} {
+func (q *SQLQueue) Wakes() QueueWakes {
 	if q == nil {
-		return nil
+		return QueueWakes{}
 	}
-	return q.runnable.raised()
-}
-
-// OutcomeWake is raised by every commit that leaves a worker outcome to deliver,
-// whichever operation ended the job.
-func (q *SQLQueue) OutcomeWake() <-chan struct{} {
-	if q == nil {
-		return nil
-	}
-	return q.outcomes.raised()
+	return QueueWakes{Runnable: q.runnable.raised(), Outcomes: q.outcomes.raised()}
 }
 
 // SetWorkersConfig applies enqueue defaults.

@@ -138,7 +138,7 @@ func TestExpiredClaimRetryWakesClaimer(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue", err)
 	select {
-	case <-queue.RunnableWake():
+	case <-queue.Wakes().Runnable:
 	default:
 	}
 	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "poller"})
@@ -157,7 +157,7 @@ func TestExpiredClaimRetryWakesClaimer(t *testing.T) {
 		t.Fatalf("retried = %+v", retried)
 	}
 	select {
-	case <-queue.RunnableWake():
+	case <-queue.Wakes().Runnable:
 	default:
 		t.Fatal("retry did not wake the claimer")
 	}
