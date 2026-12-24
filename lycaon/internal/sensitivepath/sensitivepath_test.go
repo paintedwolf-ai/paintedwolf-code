@@ -199,7 +199,6 @@ func TestExternalVolumeFallbackPreservesProtectedReview(t *testing.T) {
 		testutil.FailErr(t, "write fixture", os.WriteFile(name, []byte("fixture"), 0o600))
 	}
 
-	overlay := t.TempDir()
 	catalog := []byte(`
 version: 1
 locations:
@@ -242,7 +241,6 @@ func TestMalformedEntryFailsTheLoad(t *testing.T) {
 		"no subject": "version: 1\nlocations:\n  - id: x\n    title: x\n    mode: read\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
 			if _, err := sensitivepath.Load(sensitivepath.File("bad.yaml", []byte(body))); err == nil {
 				t.Fatal("malformed catalog loaded without error")
 			}
