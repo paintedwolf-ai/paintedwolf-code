@@ -105,12 +105,19 @@ func TestRuntimeLockFiresOnlyWhileHeld(t *testing.T) {
 	}
 }
 
-// A direct field read fails. The same method may use the accessor.
+// A direct use of the field fails in a method and in a function. Both may use
+// the accessor, and another type's deps are its own.
 func TestLoopAdmissionDepsReadThroughAccessor(t *testing.T) {
 	t.Parallel()
-	tc := argumentCase{
-		"loop-admission-deps-read-through-accessor", "internal/coordinator/loopwake/admission.go",
-		`package loopwake
+	for name, probe := range map[string]string{
+		"method":   "func (l *Admission) probe() int { return l.$ }",
+		"function": "func probe(l *Admission, o other) int { return o.deps + l.$ }",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tc := argumentCase{
+				"loop-admission-deps-read-through-accessor", "internal/coordinator/loopwake/admission.go",
+				`package loopwake
 import "sync"
 type Admission struct {
  depsMu sync.RWMutex
@@ -118,10 +125,11 @@ type Admission struct {
 }
 func (l *Admission) setDeps(d int) { l.depsMu.Lock(); l.deps = d; l.depsMu.Unlock() }
 func (l *Admission) loopDeps() int { l.depsMu.RLock(); defer l.depsMu.RUnlock(); return l.deps }
-func (l *Admission) probe() int { return l.$ }
-`, "deps", "loopDeps()", 9, nil,
+` + probe + "\ntype other struct{ deps int }\n", "deps", "loopDeps()", 9, nil,
+			}
+			tc.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":probe")
+		})
 	}
-	tc.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":probe")
 }
 
 // credentialStreamFixture declares the credential-stream primitives and one

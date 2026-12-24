@@ -38,22 +38,6 @@ func probe(text string, sink delivery, stats metrics) {
 				"lycaon/internal/workflow/w.go":           "package workflow\n",
 			},
 		},
-		"route": {
-			"state-changing-routes-record-the-person-action", "internal/api/routes.go",
-			`package api
-import chi "github.com/go-chi/chi/v5"
-type Server struct{}
-func (s Server) recordPersonAction() {}
-func (s Server) registerV1Operation() { s.recordPersonAction() }
-func registerRootOperation() {}
-const route = "/" + "x"
-func probe(r chi.Router) { r.$(route, nil) }
-`, "Post", "Get", 8, map[string]string{
-				"lycaon/go.mod": invariantstest.FixtureModule + "require github.com/go-chi/chi/v5 v5.0.0\nreplace github.com/go-chi/chi/v5 => ../chi\n",
-				"chi/go.mod":    "module github.com/go-chi/chi/v5\n\ngo 1.26\n",
-				"chi/chi.go":    "package chi\ntype Router interface { Post(string, any); Get(string, any) }\n",
-			},
-		},
 		"tool": {
 			"capability-preflight-never-gates-on-a-tool-name", "internal/toolexecution/capability.go",
 			`package toolexecution
@@ -100,6 +84,36 @@ func probe() { args := []string{verb}; exec.Command(program, args...) }
 			},
 		},
 	} {
+		tc.run(t, name)
+	}
+}
+
+// A route that may change state fails in the API package and below it.
+func TestStateChangingRoutesRecordThePersonAction(t *testing.T) {
+	t.Parallel()
+	const server = `package api
+type Server struct{}
+func (s Server) recordPersonAction() {}
+func (s Server) registerV1Operation() { s.recordPersonAction() }
+func registerRootOperation() {}
+`
+	const routes = `
+import chi "github.com/go-chi/chi/v5"
+const route = "/" + "x"
+func probe(r chi.Router) { r.$(route, nil) }
+`
+	for name, tc := range map[string]struct{ file, pkg, bad string }{
+		"api package":       {"internal/api/routes.go", "api", "Post"},
+		"package below api": {"internal/api/gitadmin/routes.go", "gitadmin", "Post"},
+		"every method":      {"internal/api/routes.go", "api", "Handle"},
+		"mounted handler":   {"internal/api/routes.go", "api", "Mount"},
+	} {
+		tc := argumentCase{"state-changing-routes-record-the-person-action", tc.file, "package " + tc.pkg + routes, tc.bad, "Get", 4, map[string]string{
+			"lycaon/go.mod":                 invariantstest.FixtureModule + "require github.com/go-chi/chi/v5 v5.0.0\nreplace github.com/go-chi/chi/v5 => ../chi\n",
+			"lycaon/internal/api/server.go": server,
+			"chi/go.mod":                    "module github.com/go-chi/chi/v5\n\ngo 1.26\n",
+			"chi/chi.go":                    "package chi\ntype Router interface { Post(string, any); Get(string, any); Handle(string, any); Mount(string, any) }\n",
+		}}
 		tc.run(t, name)
 	}
 }

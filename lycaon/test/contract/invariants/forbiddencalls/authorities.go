@@ -204,31 +204,47 @@ var confinementProducers = []invariants.Exemption{
 }
 
 var confinement = []invariants.Invariant{{
-	Name:    "write-root-producers-share-one-predicate",
-	Claim:   "Execution boundaries consult one refusal predicate, and durable roots never come from a string literal.",
-	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "AttachedWriteRootRefused"), invariants.Decl("internal/confine", "Confinement.Roots")},
+	Name:  "write-root-producers-share-one-predicate",
+	Claim: "A confinement request checks its attached roots with the predicate that AttachedWriteRootRefused also uses, and no code sets a write root to a path fixed in source.",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/confine", "AttachedWriteRootRefused"),
+		invariants.Func("internal/confine", "ValidateAttachedWriteRoots"),
+		invariants.Func("internal/confine", "attachedCanonicalWriteRootRefused"),
+		invariants.Func("internal/confine", "prepareRequest"),
+	},
 	Check: func(r *invariants.Run) {
-		consulted := false
-		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				switch node := n.(type) {
-				case *ast.FuncDecl:
-					if node.Name.Name == "AttachedWriteRootRefused" && node.Recv == nil && invariants.Under(f, "internal/confine") {
-						return false
-					}
-				case *ast.Ident:
-					consulted = consulted || node.Name == "AttachedWriteRootRefused" && invariants.Under(f, "internal/confine")
-				case *ast.CompositeLit:
-					if invariants.TypeName(node.Type) == "Confinement" && literalRoots(node) {
-						r.ReportAt(node.Pos(), f.Site(node.Pos()), "Confinement.Roots built from a string literal; roots come through AttachedWriteRootRefused gates")
-					}
-				}
-				return true
-			})
+		for _, step := range []struct{ caller, callee string }{
+			{"prepareRequest", "ValidateAttachedWriteRoots"},
+			{"ValidateAttachedWriteRoots", "attachedCanonicalWriteRootRefused"},
+			{"AttachedWriteRootRefused", "attachedCanonicalWriteRootRefused"},
+		} {
+			file, fn := r.FuncNamed("internal/confine", step.caller)
+			called := false
+			r.CallsTo(file, fn.Body, invariants.AcceptUse("only a call checks a root"), func(*ast.CallExpr, invariants.Identity) {
+				called = true
+			}, invariants.Identity{Pkg: internalPath + "confine", Name: step.callee})
+			if !called {
+				r.ReportAt(fn.Pos(), file.Site(fn.Pos()), "%s does not call %s, so a write root can skip the shared refusal", step.caller, step.callee)
+			}
 		}
-		if !consulted {
-			r.Report("internal/confine never consults AttachedWriteRootRefused")
+		var roots []structField
+		for _, typ := range []string{"Confinement", "Request"} {
+			for _, name := range []string{"Roots", "GrantedWriteRoots"} {
+				roots = append(roots, fieldOf(r, "internal/confine", typ, name))
+			}
 		}
+		paths := map[*invariants.TypedPackage]*constantPaths{}
+		fieldWrites(r, roots, func(w fieldWrite) {
+			if w.value == nil {
+				return
+			}
+			if paths[w.pkg] == nil {
+				paths[w.pkg] = newConstantPaths(w.pkg)
+			}
+			if paths[w.pkg].in(w.value) {
+				r.ReportAt(w.pos, w.file.Site(w.pos), "sets %s.%s to a path fixed in source; take roots from tools.ConfineRootsForAction or a reviewed grant", w.field.typ, w.field.name)
+			}
+		})
 	},
 }, {
 	Name:    "confinement-producers-are-inventoried",
@@ -280,26 +296,6 @@ var confinement = []invariants.Invariant{{
 		}
 	},
 }}
-
-func literalRoots(lit *ast.CompositeLit) bool {
-	for _, elt := range lit.Elts {
-		kv, ok := elt.(*ast.KeyValueExpr)
-		if !ok {
-			continue
-		}
-		if key, ok := kv.Key.(*ast.Ident); !ok || key.Name != "Roots" {
-			continue
-		}
-		if slice, ok := kv.Value.(*ast.CompositeLit); ok {
-			for _, e := range slice.Elts {
-				if bl, ok := e.(*ast.BasicLit); ok && bl.Kind == token.STRING {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
 
 func toolchainFacts() []string {
 	var facts []string

@@ -342,12 +342,18 @@ func (g *epochFlow) reaches(pkg *types.Package, memo map[*types.Package]bool) bo
 			memo[obj.Pkg()] = true
 		}
 	}
+	return dependsOn(pkg, memo)
+}
+
+// dependsOn reports whether memo holds pkg or a package that it imports at any
+// depth, and remembers the answers in memo.
+func dependsOn(pkg *types.Package, memo map[*types.Package]bool) bool {
 	if result, seen := memo[pkg]; seen {
 		return result
 	}
 	memo[pkg] = false
 	for _, dep := range pkg.Imports() {
-		if g.reaches(dep, memo) {
+		if dependsOn(dep, memo) {
 			memo[pkg] = true
 			break
 		}

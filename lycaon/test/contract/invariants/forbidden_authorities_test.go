@@ -1,6 +1,7 @@
 package invariants_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
@@ -55,17 +56,62 @@ func TestAuthorityBoundaries(t *testing.T) {
 		}
 		tc.checkKey(t, forbiddencalls.Family, tc.file)
 	})
-	t.Run("write-root-producers-share-one-predicate", func(t *testing.T) {
-		t.Parallel()
-		tc := argumentCase{
-			"write-root-producers-share-one-predicate", "internal/client/policy.go",
-			"package client\nimport \"github.com/lycaon/lycaon/internal/confine\"\nfunc probe(root string) { _ = confine.Confinement{Roots: []string{$}} }\n",
-			"\"/tmp\"", "root", 3, map[string]string{
-				"lycaon/internal/confine/guard.go": "package confine\ntype Confinement struct{ Roots []string }\nfunc AttachedWriteRootRefused() bool { return false }\nfunc prepare() bool { return AttachedWriteRootRefused() }\n",
-			},
-		}
-		tc.checkKey(t, forbiddencalls.Family, tc.file+":probe")
-	})
+}
+
+const confineRootsFixture = `package confine
+type Confinement struct{ Roots, GrantedWriteRoots []string }
+type Request struct{ Roots, GrantedWriteRoots, ReadRoots []string }
+func DefaultConfinement(req Request) Confinement { return Confinement{Roots: prepareRequest(req)} }
+func prepareRequest(req Request) []string { ValidateAttachedWriteRoots(req.Roots); return req.Roots }
+func ValidateAttachedWriteRoots(roots []string) bool { return attachedCanonicalWriteRootRefused(roots[0]) }
+func AttachedWriteRootRefused(root string) bool { return attachedCanonicalWriteRootRefused(root) }
+func attachedCanonicalWriteRootRefused(string) bool { return false }
+`
+
+// Every form that fixes a write root in source, beside one that takes it from
+// its caller.
+func TestWriteRootsAreNotFixedInSource(t *testing.T) {
+	t.Parallel()
+	const head = "package client\nimport \"github.com/lycaon/lycaon/internal/confine\"\nconst fixed = \"/tmp\"\n"
+	const joined = "package client\nimport (\"path/filepath\"; \"github.com/lycaon/lycaon/internal/confine\")\n"
+	for name, tc := range map[string]struct{ source, bad, good string }{
+		"literal":          {head + "func probe(root string) { _ = confine.Confinement{Roots: []string{$}} }\n", `"/tmp"`, "root"},
+		"constant":         {head + "func probe(root string) { _ = confine.Confinement{Roots: []string{$}} }\n", "fixed", "root"},
+		"by position":      {head + "func probe(root string) { _ = confine.Confinement{[]string{$}, nil} }\n", `"/tmp"`, "root"},
+		"assignment":       {head + "func probe(c *confine.Confinement, root string) { c.Roots = []string{$} }\n", `"/tmp"`, "root"},
+		"element":          {head + "func probe(c *confine.Confinement, root string) { c.Roots[0] = $ }\n", `"/tmp"`, "root"},
+		"append":           {head + "func probe(c *confine.Confinement, root string) { c.Roots = append(c.Roots, $) }\n", `"/tmp"`, "root"},
+		"local variable":   {head + "func probe(root string) { roots := []string{root}; roots = append(roots, $); _ = confine.Confinement{Roots: roots[:]} }\n", `"/tmp"`, "root"},
+		"package variable": {head + "var given, roots []string = nil, []string{$}; func probe() { _ = confine.Confinement{Roots: roots} }\n", `"/tmp"`, `""`},
+		"request":          {head + "func probe(root string) { confine.DefaultConfinement(confine.Request{Roots: []string{$}}) }\n", `"/tmp"`, "root"},
+		"granted write":    {head + "func probe() { confine.DefaultConfinement(confine.Request{$: []string{fixed}}) }\n", "GrantedWriteRoots", "ReadRoots"},
+		"joined constants": {joined + "func probe(root string) { _ = confine.Confinement{Roots: []string{filepath.Join($, \"work\")}} }\n", `"/tmp"`, "root"},
+		"other platform":   {"//go:build plan9\n\n" + head + "func probe(root string) { _ = confine.Confinement{Roots: append([]string{}, $)} }\n", `"/tmp"`, "root"},
+	} {
+		tc := argumentCase{"write-root-producers-share-one-predicate", "internal/client/policy.go", tc.source, tc.bad, tc.good, 0, map[string]string{
+			"lycaon/internal/client/client.go": "package client\n",
+			"lycaon/internal/confine/guard.go": confineRootsFixture,
+		}}
+		tc.line = 1 + strings.Count(tc.source[:strings.Index(tc.source, "$")], "\n")
+		tc.run(t, name)
+	}
+}
+
+// Naming the predicate without a call checks nothing.
+func TestWriteRootChecksReachTheSharedPredicate(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		call, mention string
+		line          int
+	}{
+		"prepareRequest":             {"ValidateAttachedWriteRoots(req.Roots);", "_ = ValidateAttachedWriteRoots;", 5},
+		"ValidateAttachedWriteRoots": {"return attachedCanonicalWriteRootRefused(roots[0])", "_ = attachedCanonicalWriteRootRefused; return false", 6},
+		"AttachedWriteRootRefused":   {"return attachedCanonicalWriteRootRefused(root) ", "_ = attachedCanonicalWriteRootRefused; return false ", 7},
+	} {
+		const file = "internal/confine/guard.go"
+		seeded := argumentCase{"write-root-producers-share-one-predicate", file, strings.Replace(confineRootsFixture, tc.call, "$", 1), tc.mention, tc.call, tc.line, nil}
+		seeded.runKey(t, name, file+":"+name)
+	}
 }
 
 func TestProjectBoundaries(t *testing.T) {
