@@ -755,7 +755,7 @@ func observeBoot(t *testing.T, ctx context.Context, h *wiring.Harness, sessID st
 
 func hostWorkloadContext(t *testing.T) (context.Context, context.CancelFunc) {
 	t.Helper()
-	if deadline, ok := t.Deadline(); ok {
+	if deadline, ok := testutil.WaitDeadline(t); ok {
 		return context.WithDeadline(t.Context(), deadline)
 	}
 	return context.WithCancel(t.Context())
@@ -1829,7 +1829,7 @@ func newHostMatrix(t *testing.T, cfg ConfigBudgetSnapshot) hostMatrix {
 	t.Helper()
 	scripts := ScriptedWorkloads()
 	windows := WindowSweepCells(cfg)
-	if testutil.RaceEnabled && hostInventoryPath() == "" && strings.TrimSpace(os.Getenv("PW_CANDIDATE_PAIRED_CAPTURE_DIR")) == "" {
+	if testutil.RaceEnabled && strings.TrimSpace(os.Getenv("PW_CANDIDATE_PAIRED_CAPTURE_DIR")) == "" {
 		const calls = 12 // Two boots with repeated reads, two-step recall and a final response.
 		for i := range scripts {
 			if scripts[i].WorkerCount == 0 {
@@ -1863,23 +1863,28 @@ func newHostMatrix(t *testing.T, cfg ConfigBudgetSnapshot) hostMatrix {
 	return matrix
 }
 
-func hostInventoryPath() string {
-	return strings.TrimSpace(os.Getenv("PROMPTCACHE_HOST_INVENTORY_OUT"))
-}
-
 // TestHostWorkloadMatrix runs as many cells beside each other as the package was
-// granted processors.
+// granted processors. Each runs this test again, for its cell alone.
 func TestHostWorkloadMatrix(t *testing.T) {
 	cfg, err := LoadConfigBudgetSnapshot()
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
 	matrix := newHostMatrix(t, cfg)
+	if report := os.Getenv(hostCellReportEnv); report != "" {
+		for _, cell := range matrix.cells {
+			t.Run(cell.id(), func(t *testing.T) { writeHostCell(t, cfg, cell, report) })
+		}
+		return
+	}
 	inventories := make([]HostWorkloadCellInventory, len(matrix.cells))
 	// Parallel cells finish after this function returns and before its cleanup.
 	t.Cleanup(func() { checkHostInventory(t, matrix, inventories) })
 	for i, cell := range matrix.cells {
 		t.Run(cell.id(), func(t *testing.T) {
-			t.Parallel()
-			inv := runHostCellProcess(t, cell)
+			// The race detector sees more orders of events when a host has all processors.
+			if !testutil.RaceEnabled {
+				t.Parallel()
+			}
+			inv := runHostCellProcess(t)
 			if inv.Outcome != HostCellOutcomePassedPositive {
 				t.Fatalf("%s outcome = %q, want %q", inv.CellID, inv.Outcome, HostCellOutcomePassedPositive)
 			}
@@ -1895,10 +1900,6 @@ func checkHostInventory(t *testing.T, matrix hostMatrix, inventories []HostWorkl
 	rawJSON, err := summary.MarshalJSONSummary()
 	testutil.FailErr(t, "marshal 48-cell host inventory", err)
 	t.Logf("Host workload inventory summary:\n%s", rawJSON)
-
-	if outPath := hostInventoryPath(); outPath != "" {
-		testutil.FailErr(t, "write PROMPTCACHE_HOST_INVENTORY_OUT", os.WriteFile(outPath, []byte(rawJSON+"\n"), 0o600))
-	}
 
 	// Enforce exact completeness and exact per-route counts on full runs.
 	cells := len(matrix.cells)
