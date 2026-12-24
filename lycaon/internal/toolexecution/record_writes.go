@@ -45,11 +45,9 @@ func (e *Executor) recordRequests(tc tools.ToolContext) *shell.RecordRequestHost
 			return e.approveRecordRequests(ctx, tc, requests)
 		},
 	}
-	switch {
-	case tc.Source.AskMode:
+	// A read scope is about files. A worker that has one still writes its records.
+	if tc.Source.AskMode {
 		host.Mode = recordrelations.WriteModeAsk
-	case tc.Source.ReadOnly:
-		host.Mode = recordrelations.WriteModeReadOnly
 	}
 	for service, preparer := range e.recordWrites.Preparers {
 		host.Preparers[service] = preparer(tc)

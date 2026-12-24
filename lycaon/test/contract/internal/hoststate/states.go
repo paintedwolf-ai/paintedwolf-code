@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionprofiles "github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -105,6 +106,22 @@ func AllPythonHostClasses() []PythonHostClass {
 		PythonHostNoProject,
 		PythonHostInstalledProject,
 	}
+}
+
+// writableRelations are the record relations whose service the host binds. The
+// request Reader tests compare this with the assembled host.
+var writableRelations = []recordrelations.Name{recordrelations.Workers}
+
+func boundRecordServices() []string {
+	services := make([]string, 0, len(writableRelations))
+	for _, name := range writableRelations {
+		service, err := recordrelations.WriteService(name)
+		if err != nil {
+			panic(err)
+		}
+		services = append(services, service)
+	}
+	return services
 }
 
 // PythonHost describes the session inputs and running services used to derive Python request authority.

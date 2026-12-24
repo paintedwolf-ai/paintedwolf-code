@@ -212,6 +212,12 @@ func (s *Store) Bind(name string, service Service) error {
 	return nil
 }
 
+// Services returns the names of the bound services, sorted.
+func (s *Store) Services() []string { return slices.Sorted(maps.Keys(s.services)) }
+
+// Serves reports whether the service of that name is bound.
+func (s *Store) Serves(name string) bool { return s.services[name] != nil }
+
 // Act returns the tool that approval rules judge a request by, or no name when
 // its service has none.
 func (s *Store) Act(r recordrelations.WriteRequest) (tool string, args map[string]any, err error) {

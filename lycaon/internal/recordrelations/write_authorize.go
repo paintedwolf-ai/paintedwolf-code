@@ -40,20 +40,18 @@ func (c WriteContext) AdmitsWrite() bool {
 	return c == WriteContextForegroundSQLite || c == WriteContextForegroundPython
 }
 
-// WriteMode captures the session approval/read-only mode for a statement.
+// WriteMode is the session's mode for a statement.
 type WriteMode string
 
 const (
-	WriteModeNormal   WriteMode = "normal"
-	WriteModeAsk      WriteMode = "ask"
-	WriteModeReadOnly WriteMode = "read_only"
+	WriteModeNormal WriteMode = "normal"
+	WriteModeAsk    WriteMode = "ask"
 )
 
 // allWriteModes lists every session mode in the authority matrix.
 var allWriteModes = []WriteMode{
 	WriteModeNormal,
 	WriteModeAsk,
-	WriteModeReadOnly,
 }
 
 // WriteModes returns a copy of every session mode in the authority matrix.
@@ -250,12 +248,67 @@ func (r Reach) operationRefusal(rel Relation, op WriteOperation) WriteRefusalRea
 }
 
 // MayWrite reports whether some operation on rel is open to this actor in
-// mode. The rows it may change are decided for each row.
-func (r Reach) MayWrite(rel Relation, mode WriteMode) bool {
+// mode, on a host whose bound services serves reports. The rows it may change
+// are decided for each row.
+func (r Reach) MayWrite(rel Relation, mode WriteMode, serves func(service string) bool) bool {
 	return rel.Write != nil && slices.ContainsFunc(rel.Write.Operations, func(op WriteOperation) bool {
-		_, owns := r.matchWriteOwner(op.Owner, nil)
-		return owns && mode.admits(op) && r.operationRefusal(rel, op) == ""
+		return r.opens(rel, op, mode, serves) && slices.ContainsFunc(op.Owner, r.Topology.holds)
 	})
+}
+
+// MayState is MayWrite for a statement of that form which names cols.
+func (r Reach) MayState(rel Relation, form WriteFormKind, cols []string, mode WriteMode, serves func(service string) bool) bool {
+	if rel.Write == nil {
+		return false
+	}
+	if reason, _ := rel.Write.statementRefusal(form, cols, false); reason != "" {
+		return false
+	}
+	return slices.ContainsFunc(rel.Write.Operations, func(op WriteOperation) bool {
+		return writeFormAdmitted(op.Forms, form, cols) && r.opens(rel, op, mode, serves) &&
+			slices.ContainsFunc(op.Owner, func(rule WriteOwnerRule) bool {
+				reason, _ := rel.Write.ownerRefusal(rule, form, cols)
+				return r.Topology.holds(rule) && reason == ""
+			})
+	})
+}
+
+func (r Reach) opens(rel Relation, op WriteOperation, mode WriteMode, serves func(service string) bool) bool {
+	return mode.admits(op) && serves(op.Service) && r.operationRefusal(rel, op) == ""
+}
+
+// holds reports whether the actor has the role that rule is for. Which rows it
+// owns in that role is decided for each row.
+func (top Topology) holds(rule WriteOwnerRule) bool {
+	switch rule.Role {
+	case OwnerWorkerLeg:
+		return top.IsWorker
+	case OwnerCoordinatorWorkers, OwnerCoordinatorSession:
+		return !top.IsWorker
+	default:
+		return rule.Role == OwnerSelfSession
+	}
+}
+
+// ownerRefusal says why a statement's columns are not open to one owner.
+func (w *WriteSpec) ownerRefusal(rule WriteOwnerRule, form WriteFormKind, cols []string) (WriteRefusalReason, string) {
+	if col, isHost := firstOwnerHostColumn(rule, cols); isHost {
+		return ReasonHostOwnedColumn, col
+	}
+	for _, col := range cols {
+		if _, known := w.Columns[col]; !known || slices.Contains(rule.ForbiddenColumns, col) {
+			return ReasonColumnNotAllowed, col
+		}
+	}
+	if form == WriteFormUpdate || form == WriteFormDelete {
+		return "", ""
+	}
+	for _, col := range rule.RequiredColumns {
+		if !slices.Contains(cols, col) {
+			return ReasonColumnNotAllowed, col
+		}
+	}
+	return "", ""
 }
 
 // AuthorizeWrite decides whether this actor may write one row of rel, and which
@@ -290,23 +343,10 @@ func (r Reach) AuthorizeWrite(rel Relation, req WriteAttempt) WriteDecision {
 	if !ok {
 		return refuse(ReasonNotOwnWorker, "")
 	}
-	if col, isHost := firstOwnerHostColumn(ownerRule, req.Columns); isHost {
-		return refuse(ReasonHostOwnedColumn, col)
-	}
-	for _, col := range req.Columns {
-		_, known := rel.Write.Columns[col]
-		if !known || slices.Contains(ownerRule.ForbiddenColumns, col) {
-			return refuse(ReasonColumnNotAllowed, col)
-		}
+	if reason, col := rel.Write.ownerRefusal(ownerRule, req.Form, req.Columns); reason != "" {
+		return refuse(reason, col)
 	}
 	changes := req.Form == WriteFormUpdate || req.Form == WriteFormDelete
-	if !changes {
-		for _, col := range ownerRule.RequiredColumns {
-			if !slices.Contains(req.Columns, col) {
-				return refuse(ReasonColumnNotAllowed, col)
-			}
-		}
-	}
 	if !(changes && rel.Write.OwnRows) && !r.Topology.ownsWriteTarget(ownerRule.Role, req.Form, req.TargetRow) {
 		return refuse(ReasonNotOwnWorker, "")
 	}
@@ -325,40 +365,29 @@ func (r Reach) AuthorizeWrite(rel Relation, req WriteAttempt) WriteDecision {
 // distinguishing coordinator session ownership from ownership of a worker.
 func (r Reach) matchWriteOwner(rules []WriteOwnerRule, targetRow map[string]any) (WriteOwnerRule, bool) {
 	top := r.Topology
+	if top.SessionID == "" {
+		return WriteOwnerRule{}, false
+	}
 	_, hasWID, _ := extractBoundID(targetRow, "worker_id")
 	_, hasLID, _ := boundLeg(targetRow)
 	var fallback *WriteOwnerRule
 	for i := range rules {
 		rule := rules[i]
+		if !top.holds(rule) || rule.Role == OwnerWorkerLeg && top.WorkerID == "" {
+			continue
+		}
+		fits := true
 		switch rule.Role {
-		case OwnerWorkerLeg:
-			if top.IsWorker && top.WorkerID != "" && top.SessionID != "" {
-				return rule, true
-			}
 		case OwnerCoordinatorWorkers:
-			if !top.IsWorker && top.SessionID != "" {
-				if hasWID {
-					return rule, true
-				}
-				if fallback == nil {
-					cp := rule
-					fallback = &cp
-				}
-			}
+			fits = hasWID
 		case OwnerCoordinatorSession:
-			if !top.IsWorker && top.SessionID != "" {
-				if !hasWID && !hasLID {
-					return rule, true
-				}
-				if fallback == nil {
-					cp := rule
-					fallback = &cp
-				}
-			}
-		case OwnerSelfSession:
-			if top.SessionID != "" {
-				return rule, true
-			}
+			fits = !hasWID && !hasLID
+		}
+		if fits {
+			return rule, true
+		}
+		if fallback == nil {
+			fallback = &rule
 		}
 	}
 	if fallback != nil {

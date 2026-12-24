@@ -56,7 +56,7 @@ func (h *RecordRequestHost) writable(reach *recordrelations.Reach) map[string]re
 	}
 	out := map[string]recordrelations.Relation{}
 	for _, rel := range relations {
-		if reach.MayWrite(rel, h.Mode) {
+		if reach.MayWrite(rel, h.Mode, h.Store.Serves) {
 			out[admit.Fold(string(rel.Name))] = rel
 		}
 	}

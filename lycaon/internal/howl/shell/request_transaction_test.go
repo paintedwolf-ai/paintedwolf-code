@@ -3,13 +3,11 @@ package shell
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
@@ -495,13 +493,18 @@ func TestRecordsAreReadOnlyWithoutWriteAuthority(t *testing.T) {
 	}
 
 	h.reach = recordcommitstest.Reach("s")
-	h.reach.Topology.IsWorker, h.reach.Topology.WorkerID, h.reach.Topology.LegID = true, "w", "leg"
-	worker := h.requests(nil)
-	_, _, err := h.runWith("worker", worker, recordsPath, "INSERT INTO shared_findings(summary) VALUES ('yes')")
-	finding, _ := recordrelations.Lookup(string(recordrelations.SharedFindings))
-	// The request reaches the store, which lacks the catalog's service here.
-	var missing *recordcommits.ServiceError
-	if !errors.As(err, &missing) || missing.Service != finding.Write.Operations[0].Service {
-		t.Fatalf("worker's finding: %q %v", Kind(err), err)
+	h.reach.Topology.IsWorker, h.reach.Topology.WorkerID = true, "w"
+	const finding = "INSERT INTO shared_findings(summary) VALUES ('yes')"
+	// The store has no service that applies the compiled catalog's findings.
+	if _, _, err := h.runWith("unserved", h.requests(nil), recordsPath, finding); Kind(err) != RecordsReadOnly {
+		t.Fatalf("finding without a service: %q %v", Kind(err), err)
+	}
+	service, err := recordrelations.WriteService(recordrelations.SharedFindings)
+	testutil.FailErr(t, "service of findings", err)
+	testutil.FailErr(t, "bind findings", h.bench.Store.Bind(service, h.bench.Service(recordcommitstest.Findings)))
+	_, _, err = h.runWith("worker", h.requests(nil), recordsPath, finding)
+	testutil.FailErr(t, "worker's finding", err)
+	if got := h.bench.Effects(recordcommitstest.Findings, "worker"); len(got) != 1 {
+		t.Fatalf("worker's finding applied %v", got)
 	}
 }
