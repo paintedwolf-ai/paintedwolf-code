@@ -418,8 +418,8 @@ func TestCancelReleasesAViewThisEngineServesThroughItsAdapter(t *testing.T) {
 	if idents, err := f.engine.Recovery.ListMountIdentities(task.ID); err != nil || len(idents) != 0 {
 		t.Fatalf("identity after release: %+v err=%v", idents, err)
 	}
-	if records, err := f.engine.Recovery.ListInterruptedRecords(task.ID); err != nil || len(records) != 1 || !quarantineHolds(t, records[0].QuarantineDir, "unsealed\n") {
-		t.Fatalf("unsealed work after cancellation: %+v err=%v", records, err)
+	if got := f.land(nil, task); got != "unsealed\n" {
+		t.Fatalf("landed %q", got)
 	}
 }
 

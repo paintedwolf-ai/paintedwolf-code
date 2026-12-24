@@ -2225,6 +2225,22 @@ func (q *Queries) ResolveHistoryWorkerID(ctx context.Context, arg ResolveHistory
 	return id, err
 }
 
+const setSettledWorkerRoundCheckpoint = `-- name: SetSettledWorkerRoundCheckpoint :exec
+UPDATE worker_rounds SET checkpoint_id = ?1
+WHERE job_id = ?2 AND settled_at IS NOT NULL
+`
+
+type SetSettledWorkerRoundCheckpointParams struct {
+	CheckpointID string `json:"checkpoint_id"`
+	JobID        string `json:"job_id"`
+}
+
+// An ended round whose changes were published later.
+func (q *Queries) SetSettledWorkerRoundCheckpoint(ctx context.Context, arg SetSettledWorkerRoundCheckpointParams) error {
+	_, err := q.db.ExecContext(ctx, setSettledWorkerRoundCheckpoint, arg.CheckpointID, arg.JobID)
+	return err
+}
+
 const setWorkerResultChangeState = `-- name: SetWorkerResultChangeState :execrows
 INSERT INTO worker_result_dispositions (
     result_id, worker_id, change_state, change_operation_id, landed_change_id, shelve_reason, changed_at

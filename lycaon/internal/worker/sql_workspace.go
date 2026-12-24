@@ -92,6 +92,44 @@ func (s *SQLStore) ClearWorkerWorkspace(ctx context.Context, jobID string) error
 	})
 }
 
+// lastRoundKeptInWorkspace names the last ended round whose changes only the workspace at root has. It is
+// empty when there is none or another round runs there.
+func (s *SQLStore) lastRoundKeptInWorkspace(ctx context.Context, root string) (string, error) {
+	_, relpath, err := s.workspaceIdentity(root, "")
+	if err != nil {
+		return "", err
+	}
+	jobID, err := s.queries.LastWorkerJobKeptInWorkspace(ctx, relpath)
+	if db.IsNoRows(err) {
+		return "", nil
+	}
+	return jobID, err
+}
+
+// settleKeptChanges records what became of changes that only a workspace had: a checkpoint keeps them
+// pending under their result, and an empty one says that there are none.
+func (s *SQLStore) settleKeptChanges(ctx context.Context, jobID, checkpointID string) (bool, error) {
+	return s.casInTx(ctx, jobID, func(q *db.Queries) (int64, error) {
+		n, err := q.SettleWorkerJobKeptInWorkspace(ctx, db.SettleWorkerJobKeptInWorkspaceParams{KeptCheckpoint: checkpointID, ID: jobID})
+		if err != nil || n != 1 || checkpointID == "" {
+			return n, err
+		}
+		if err := q.SetSettledWorkerRoundCheckpoint(ctx, db.SetSettledWorkerRoundCheckpointParams{CheckpointID: checkpointID, JobID: jobID}); err != nil {
+			return 0, err
+		}
+		return n, releaseCarriedChanges(ctx, q, jobID, checkpointID)
+	})
+}
+
+// releaseCarriedChanges ends the wait of earlier rounds whose changes the job's checkpoint now holds,
+// because they were left in the same workspace.
+func releaseCarriedChanges(ctx context.Context, q *db.Queries, jobID, checkpointID string) error {
+	if checkpointID == "" {
+		return nil
+	}
+	return q.ReleaseCarriedWorkerJobWorkspaces(ctx, jobID)
+}
+
 // workspaceIdentity maps a branch and its baseline to their stored addresses.
 func (s *SQLStore) workspaceIdentity(root, baseline string) (string, string, error) {
 	dataDir, err := s.jobs.DataDir()

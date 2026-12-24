@@ -64,9 +64,12 @@ func ActiveSandboxBranches(tasks []api.WorkerTask) map[string]struct{} {
 		switch task.MergeStatus {
 		case api.WorkerMergeStatusMerged,
 			api.WorkerMergeStatusOrphaned,
-			api.WorkerMergeStatusRejected,
-			api.WorkerMergeStatusAborted:
+			api.WorkerMergeStatusRejected:
 			continue
+		case api.WorkerMergeStatusAborted:
+			if task.KeptWorkspace == "" {
+				continue
+			}
 		case api.WorkerMergeStatusPending, api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
 		default:
 			if task.Status.IsUnsuccessful() {

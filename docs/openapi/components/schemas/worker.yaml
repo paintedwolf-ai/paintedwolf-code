@@ -649,6 +649,9 @@ components:
         merge_status:
           $ref: worker.yaml#/components/schemas/WorkerMergeStatus
           description: Lifecycle of this write overlay; every transition is an explicit event
+        kept_workspace:
+          type: string
+          description: Folder that still has the changes of this ended round, because they could not be saved for landing yet.
         overlay_id:
           type: string
           pattern: '^[a-zA-Z0-9_-]+$'

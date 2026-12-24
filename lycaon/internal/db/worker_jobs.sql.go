@@ -45,9 +45,9 @@ SET status = 'canceled', result_json = ?1, error = NULL, failure_json = NULL,
     completed_at = COALESCE(completed_at, ?2),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
     merge_status = CASE WHEN CAST(?3 AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
-    workspace_relpath = CASE WHEN CAST(?3 AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
+    workspace_relpath = CASE WHEN CAST(?3 AS TEXT) != '' OR CAST(?4 AS INTEGER) != 0 THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
-WHERE id = ?4 AND status NOT IN (
+WHERE id = ?5 AND status NOT IN (
     -- codegen:WorkerStatus.terminal:start
     'complete', 'failed', 'canceled'
     -- codegen:WorkerStatus.terminal:end
@@ -58,15 +58,18 @@ type CancelWorkerJobParams struct {
 	ResultJson     sql.NullString `json:"result_json"`
 	CompletedAt    sql.NullString `json:"completed_at"`
 	KeptCheckpoint string         `json:"kept_checkpoint"`
+	KeepWorkspace  int64          `json:"keep_workspace"`
 	ID             string         `json:"id"`
 }
 
-// A stopped write round with changes keeps them pending on its branch.
+// A stopped write round with changes keeps them pending on its branch, or in
+// its workspace while no checkpoint holds them.
 func (q *Queries) CancelWorkerJob(ctx context.Context, arg CancelWorkerJobParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, cancelWorkerJob,
 		arg.ResultJson,
 		arg.CompletedAt,
 		arg.KeptCheckpoint,
+		arg.KeepWorkspace,
 		arg.ID,
 	)
 	if err != nil {
@@ -313,10 +316,10 @@ SET status = 'failed', result_json = ?1, error = ?2, failure_json = ?3,
     completed_at = COALESCE(completed_at, ?4),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
     merge_status = CASE WHEN CAST(?5 AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
-    workspace_relpath = CASE WHEN CAST(?5 AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
+    workspace_relpath = CASE WHEN CAST(?5 AS TEXT) != '' OR CAST(?6 AS INTEGER) != 0 THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
-WHERE id = ?6 AND status = 'running'
-  AND claim_token = ?7 AND cancel_requested_at IS NULL
+WHERE id = ?7 AND status = 'running'
+  AND claim_token = ?8 AND cancel_requested_at IS NULL
 `
 
 type FailWorkerJobParams struct {
@@ -325,11 +328,13 @@ type FailWorkerJobParams struct {
 	FailureJson    sql.NullString `json:"failure_json"`
 	CompletedAt    sql.NullString `json:"completed_at"`
 	KeptCheckpoint string         `json:"kept_checkpoint"`
+	KeepWorkspace  int64          `json:"keep_workspace"`
 	ID             string         `json:"id"`
 	ClaimToken     sql.NullString `json:"claim_token"`
 }
 
-// A failed write round with changes keeps them pending on its branch.
+// A failed write round with changes keeps them pending on its branch, or in
+// its workspace while no checkpoint holds them.
 func (q *Queries) FailWorkerJob(ctx context.Context, arg FailWorkerJobParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, failWorkerJob,
 		arg.PartialResult,
@@ -337,6 +342,7 @@ func (q *Queries) FailWorkerJob(ctx context.Context, arg FailWorkerJobParams) (i
 		arg.FailureJson,
 		arg.CompletedAt,
 		arg.KeptCheckpoint,
+		arg.KeepWorkspace,
 		arg.ID,
 		arg.ClaimToken,
 	)
@@ -824,6 +830,30 @@ func (q *Queries) InsertWorkerResult(ctx context.Context, arg InsertWorkerResult
 		arg.ClaimToken,
 	)
 	return err
+}
+
+const lastWorkerJobKeptInWorkspace = `-- name: LastWorkerJobKeptInWorkspace :one
+SELECT job.id FROM worker_jobs AS job
+WHERE job.workspace_relpath = CAST(?1 AS TEXT)
+  AND job.merge_status = 'aborted' AND job.status IN ('failed', 'canceled')
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_jobs AS live
+    WHERE live.workspace_relpath = job.workspace_relpath AND live.status NOT IN (
+        -- codegen:WorkerStatus.terminal:start
+        'complete', 'failed', 'canceled'
+        -- codegen:WorkerStatus.terminal:end
+    )
+  )
+ORDER BY job.created_at DESC, job.id DESC LIMIT 1
+`
+
+// An ended round whose changes no checkpoint could take still names the
+// workspace that has them, until no other round runs there.
+func (q *Queries) LastWorkerJobKeptInWorkspace(ctx context.Context, workspaceRelpath string) (string, error) {
+	row := q.db.QueryRowContext(ctx, lastWorkerJobKeptInWorkspace, workspaceRelpath)
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const latestAcceptedWorkerReport = `-- name: LatestAcceptedWorkerReport :one
@@ -2291,6 +2321,18 @@ func (q *Queries) ReleaseAdmittedWorkerJob(ctx context.Context, id string) (int6
 	return result.RowsAffected()
 }
 
+const releaseCarriedWorkerJobWorkspaces = `-- name: ReleaseCarriedWorkerJobWorkspaces :exec
+UPDATE worker_jobs SET workspace_relpath = NULL
+WHERE id != ?1 AND merge_status = 'aborted' AND status IN ('failed', 'canceled')
+  AND workspace_relpath = (SELECT carrier.workspace_relpath FROM worker_jobs AS carrier WHERE carrier.id = ?1)
+`
+
+// A round's checkpoint holds what earlier rounds left in the same workspace.
+func (q *Queries) ReleaseCarriedWorkerJobWorkspaces(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, releaseCarriedWorkerJobWorkspaces, id)
+	return err
+}
+
 const releaseWorkerJobMergeApply = `-- name: ReleaseWorkerJobMergeApply :execrows
 UPDATE worker_jobs SET merge_status = 'pending',
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
@@ -2471,6 +2513,37 @@ type SetLiveWorkerJobMergeStatusParams struct {
 // SetLiveWorkerJobMergeStatus changes pending or rebasing overlays.
 func (q *Queries) SetLiveWorkerJobMergeStatus(ctx context.Context, arg SetLiveWorkerJobMergeStatusParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setLiveWorkerJobMergeStatus, arg.MergeStatus, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const settleWorkerJobKeptInWorkspace = `-- name: SettleWorkerJobKeptInWorkspace :execrows
+UPDATE worker_jobs
+SET merge_status = CASE WHEN CAST(?1 AS TEXT) != '' THEN 'pending' ELSE merge_status END,
+    workspace_relpath = CASE WHEN CAST(?1 AS TEXT) != '' THEN workspace_relpath ELSE NULL END
+WHERE id = ?2 AND workspace_relpath IS NOT NULL
+  AND merge_status = 'aborted' AND status IN ('failed', 'canceled')
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_jobs AS live
+    WHERE live.workspace_relpath = worker_jobs.workspace_relpath AND live.status NOT IN (
+        -- codegen:WorkerStatus.terminal:start
+        'complete', 'failed', 'canceled'
+        -- codegen:WorkerStatus.terminal:end
+    )
+  )
+`
+
+type SettleWorkerJobKeptInWorkspaceParams struct {
+	KeptCheckpoint string `json:"kept_checkpoint"`
+	ID             string `json:"id"`
+}
+
+// A later checkpoint keeps such changes pending under their result; without
+// changes the workspace is given up.
+func (q *Queries) SettleWorkerJobKeptInWorkspace(ctx context.Context, arg SettleWorkerJobKeptInWorkspaceParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, settleWorkerJobKeptInWorkspace, arg.KeptCheckpoint, arg.ID)
 	if err != nil {
 		return 0, err
 	}

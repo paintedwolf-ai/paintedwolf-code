@@ -4,81 +4,19 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/branchretention"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
-	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// laneWorker runs the rounds of one worker, whose workspace outlives each of them.
-type laneWorker struct {
-	*engineFixture
-	records  *workerrecords.Store
-	lanes    *worker.WorkerLanes
-	coord    workerrecords.Actor
-	workerID string
-}
-
-func (f *engineFixture) newLaneWorker() *laneWorker {
-	f.t.Helper()
-	ctx := f.t.Context()
-	testdbseed.InsertSession(f.t, f.database, "coord", testdbseed.DefaultProjectID)
-	now := timelayout.Format(time.Now().UTC())
-	_, err := f.database.ExecContext(ctx, `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
-		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
-	testutil.FailErr(f.t, "insert child session", err)
-	records := workerrecords.New(f.database)
-	f.engine.LaneRoots = records.OpenLaneRoots
-	lanes := &worker.WorkerLanes{
-		Lanes: workerlane.New(f.engine.Workspace, records), Records: records, State: workerlane.NewM14State(f.engine.Queue),
-	}
-	f.engine.Queue.Branches.SetWorkerLanes(lanes)
-	session.SetRoundCheckpoints(func(jobID string) (string, bool) {
-		round, ok, err := records.RoundByJob(ctx, jobID)
-		return round.CheckpointID, err == nil && ok && round.SettledAt != ""
-	})
-	f.t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
-	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
-	w, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
-		Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child",
-	})
-	testutil.FailErr(f.t, "create worker", err)
-	return &laneWorker{engineFixture: f, records: records, lanes: lanes, coord: coord, workerID: w.WorkerID}
-}
-
-func (w *laneWorker) startRound(jobID string) *api.WorkerTask {
-	w.t.Helper()
-	ctx := w.t.Context()
-	_, err := w.engine.Queue.Enqueue(ctx, api.WorkerTask{
-		ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
-		WorkspacePath: w.project, WorkspaceRootID: fixtureRootID, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
-		AgentType: "implementer", Prompt: jobID, Brief: jobID,
-	})
-	testutil.FailErr(w.t, "enqueue "+jobID, err)
-	_, err = w.records.AdmitRound(ctx, w.coord, workerrecords.Op{ID: "admit-" + jobID}, w.workerID, workerrecords.RoundSpec{
-		JobID: jobID, ExecutionTarget: "local",
-	})
-	testutil.FailErr(w.t, "admit "+jobID, err)
-	claimed, err := w.engine.Queue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
-	testutil.FailErr(w.t, "claim "+jobID, err)
-	if claimed == nil || claimed.ID != jobID {
-		w.t.Fatalf("claimed %+v, want %s", claimed, jobID)
-	}
-	branch, err := w.engine.Queue.Branches.ClaimWorkerBranch(ctx, jobID)
-	testutil.FailErr(w.t, "claim branch "+jobID, err)
-	return branch
-}
 
 func (f *engineFixture) merges(lanes *worker.WorkerLanes) *worker.MergeService {
 	return &worker.MergeService{
@@ -106,7 +44,7 @@ func (f *engineFixture) openProject() {
 	testutil.FailErr(f.t, "clean up when the project opens", err)
 }
 
-// The changes of a failed round wait for a decision like those of a finished one: opening the
+// The changes of a failed or stopped round wait for a decision like those of a finished one: opening the
 // project leaves them, wherever the worker has moved since, and the decision releases the workspace.
 func TestUndecidedChangesOutliveOpeningTheProject(t *testing.T) {
 	const edit = "undecided edit\n"
@@ -118,6 +56,9 @@ func TestUndecidedChangesOutliveOpeningTheProject(t *testing.T) {
 		"finished": func(q *worker.SQLQueue, round *api.WorkerTask) error {
 			_, err := q.Complete(t.Context(), round, api.WorkerResult{Status: "complete", Summary: "done"})
 			return err
+		},
+		"stopped": func(q *worker.SQLQueue, round *api.WorkerTask) error {
+			return q.Cancel(t.Context(), round.ID, nil)
 		},
 	}
 	end := func(f *engineFixture, ending string, round *api.WorkerTask) {
@@ -190,11 +131,173 @@ func TestUndecidedChangesOutliveOpeningTheProject(t *testing.T) {
 			round, lanes := workspaces["the round's own"](f, ending)
 			_, err := branchretention.ReclaimSealed(t.Context(), f.engine.BranchRetentionDeps())
 			testutil.FailErr(t, "reclaim", err)
-			if workspace.BranchTreePresent(round.WorkspaceRoot) {
-				t.Fatal("the workspace still takes up space")
+			if present, err := workspace.BranchTreePresent(round.WorkspaceRoot); err != nil || present {
+				t.Fatalf("the workspace still takes up space: %v", err)
 			}
 			f.openProject()
 			if got := f.land(lanes, round); got != edit {
+				t.Fatalf("landed %q", got)
+			}
+		})
+	}
+}
+
+// However a round ends and whatever its workspace is, its changes wait under its own result, never
+// under the checkpoint an earlier round left there. A round that changed nothing leaves nothing to decide.
+func TestAnEndedRoundOffersItsOwnChanges(t *testing.T) {
+	const edit = "second round\n"
+	for kind, workspaces := range map[string]func() *adapter.Selector{"copied": materializedSelector, "mounted": mountedSelector} {
+		for _, how := range []string{"finished", "failed", "stopped"} {
+			write := func(w *laneWorker, round *api.WorkerTask, content string) {
+				if kind == "mounted" {
+					mutate(w.t, w.liveView(round.WorkspaceRoot), content)
+					return
+				}
+				writeTreeFile(w.t, round.WorkspaceRoot, "app.txt", content)
+			}
+			t.Run(kind+"/"+how+"/unchanged", func(t *testing.T) {
+				w := newLaneWorkerIn(t, workspaces())
+				round := w.startRound("job-1")
+				testutil.FailErr(t, "end the round", endRound(t, w.engine.Queue, round, how))
+				ended, _ := w.engine.Queue.Get(round.ID)
+				if ended.MergeStatus != api.WorkerMergeStatusAborted || ended.KeptWorkspace != "" {
+					t.Fatalf("a round without changes left some to decide on: %+v", ended)
+				}
+			})
+			for _, decision := range []string{"landed", "rejected"} {
+				t.Run(kind+"/"+how+"/"+decision, func(t *testing.T) {
+					w := newLaneWorkerIn(t, workspaces())
+					first := w.startRound("job-1")
+					write(w, first, "first round\n")
+					testutil.FailErr(t, "end the first round", endRound(t, w.engine.Queue, first, "failed"))
+					round := w.startRound("job-2")
+					write(w, round, edit)
+					testutil.FailErr(t, "end the round", endRound(t, w.engine.Queue, round, how))
+					if ended, _ := w.engine.Queue.Get(round.ID); ended.MergeStatus != api.WorkerMergeStatusPending {
+						t.Fatalf("the changes do not wait for a decision: %+v", ended)
+					}
+					want := edit
+					if decision == "landed" {
+						w.land(w.lanes, round)
+					} else {
+						_, err := w.merges(w.lanes).RejectOverlay(t.Context(), "coord", round.ID, "not wanted")
+						testutil.FailErr(t, "reject", err)
+						want = "trunk\n"
+					}
+					if got := w.readBranch(w.project, "app.txt"); got != want {
+						t.Fatalf("the project has %q", got)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Changes that no checkpoint could take when their round ended stay in its workspace, which the job
+// names. Nothing is offered until they are published, not even the checkpoint of an earlier round, and
+// they are published when the workspace is opened again.
+func TestChangesThatNoCheckpointCouldTakeStayInTheirWorkspace(t *testing.T) {
+	const edit = "second round\n"
+	ends := map[string]func(*laneWorker, *api.WorkerTask) error{
+		"failed": func(w *laneWorker, round *api.WorkerTask) error {
+			return endRound(w.t, w.engine.Queue, round, "failed")
+		},
+		"stopped": func(w *laneWorker, round *api.WorkerTask) error {
+			return endRound(w.t, w.engine.Queue, round, "stopped")
+		},
+		"stopped with its workflow": func(w *laneWorker, round *api.WorkerTask) error {
+			_, err := w.database.ExecContext(w.t.Context(), `UPDATE worker_jobs SET workflow_run_id = 'run' WHERE id = ?`, round.ID)
+			testutil.FailErr(w.t, "bind the run", err)
+			return (&worker.RunStopService{Queue: w.engine.Queue}).CancelWorkersByRunID(w.t.Context(), "run", "stop")
+		},
+	}
+	restart := func(w *laneWorker) {
+		w.boot()
+		w.bindRecords()
+		testutil.FailErr(w.t, "start again", w.engine.RecoverWorkerViews(w.t.Context()))
+		w.openProject()
+	}
+	for how, end := range ends {
+		for _, opened := range []string{"a restart", "the worker's next round"} {
+			t.Run(how+", then "+opened, func(t *testing.T) {
+				full := false
+				f := newEngineFixture(t)
+				f.selector = materializedSelector()
+				f.faults = func(phase recovery.TransitionPhase, _ string) error {
+					if full && phase == recovery.PhasePublication {
+						return syscall.ENOSPC
+					}
+					return nil
+				}
+				f.boot()
+				w := f.newLaneWorker()
+				first := w.startRound("job-1")
+				writeTreeFile(t, first.WorkspaceRoot, "app.txt", "first round\n")
+				testutil.FailErr(t, "end the first round", endRound(t, w.engine.Queue, first, "failed"))
+				round := w.startRound("job-2")
+				writeTreeFile(t, round.WorkspaceRoot, "app.txt", edit)
+
+				assertUnkept := func(when string) {
+					t.Helper()
+					ended, _ := w.engine.Queue.Get(round.ID)
+					if !ended.Status.IsUnsuccessful() || ended.MergeStatus != api.WorkerMergeStatusAborted || ended.KeptWorkspace != round.WorkspaceRoot {
+						t.Fatalf("%s the round is %+v", when, ended)
+					}
+					if _, err := w.merges(w.lanes).PromoteOverlay(t.Context(), "coord", round.ID, api.PromoteOverlayInput{}); err == nil {
+						t.Errorf("%s the landing was not refused", when)
+					}
+					if got := w.readBranch(w.project, "app.txt"); got != "trunk\n" {
+						t.Fatalf("%s the project has %q", when, got)
+					}
+					if got := w.readBranch(round.WorkspaceRoot, "app.txt"); got != edit {
+						t.Fatalf("%s the workspace has %q", when, got)
+					}
+				}
+				full = true
+				testutil.FailErr(t, "end the round", end(w, round))
+				assertUnkept("when it ended")
+				restart(w)
+				assertUnkept("after a restart without room")
+
+				full = false
+				if opened == "a restart" {
+					restart(w)
+				} else {
+					w.startRound("job-3")
+				}
+				if kept, _ := w.engine.Queue.Get(round.ID); kept.MergeStatus != api.WorkerMergeStatusPending || kept.KeptWorkspace != "" {
+					t.Fatalf("the changes do not wait for a decision: %+v", kept)
+				}
+				if got := w.land(w.lanes, round); got != edit {
+					t.Fatalf("landed %q", got)
+				}
+			})
+		}
+	}
+}
+
+// A stop that could not be recorded has already published the changes and released the view. The next
+// attempt finds that checkpoint.
+func TestARepeatedStopKeepsWhatTheFirstOnePublished(t *testing.T) {
+	for kind, workspaces := range map[string]func() *adapter.Selector{"copied": materializedSelector, "mounted": mountedSelector} {
+		t.Run(kind, func(t *testing.T) {
+			w := newLaneWorkerIn(t, workspaces())
+			round := w.startRound("job-1")
+			if kind == "mounted" {
+				mutate(t, w.liveView(round.WorkspaceRoot), "stopped edit\n")
+			} else {
+				writeTreeFile(t, round.WorkspaceRoot, "app.txt", "stopped edit\n")
+			}
+			_, err := w.database.ExecContext(t.Context(), `CREATE TRIGGER refuse_the_stop BEFORE UPDATE OF status ON worker_jobs WHEN NEW.status = 'canceled'
+				BEGIN SELECT RAISE(ABORT, 'the store refuses the stop'); END`)
+			testutil.FailErr(t, "make the store refuse", err)
+			if err := w.engine.Queue.Cancel(t.Context(), round.ID, nil); err == nil {
+				t.Fatal("the stop was recorded")
+			}
+			_, err = w.database.ExecContext(t.Context(), `DROP TRIGGER refuse_the_stop`)
+			testutil.FailErr(t, "repair the store", err)
+			testutil.FailErr(t, "stop again", w.engine.Queue.Cancel(t.Context(), round.ID, nil))
+			if got := w.land(w.lanes, round); got != "stopped edit\n" {
 				t.Fatalf("landed %q", got)
 			}
 		})

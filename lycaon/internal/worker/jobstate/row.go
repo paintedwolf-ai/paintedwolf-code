@@ -63,6 +63,10 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		}
 		task.MergeStatus = status
 	}
+	// An aborted round gives its workspace up unless the workspace alone has its changes.
+	if task.Status.IsUnsuccessful() && task.MergeStatus == api.WorkerMergeStatusAborted {
+		task.KeptWorkspace = task.WorkspaceRoot
+	}
 	if r.ToolLoopsUsed.Valid && r.ToolLoopsUsed.Int64 >= 0 {
 		task.ToolLoopsUsed = int(r.ToolLoopsUsed.Int64)
 	}

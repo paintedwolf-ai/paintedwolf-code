@@ -260,6 +260,24 @@ func markBranchNeedsRebuild(root string) error {
 	return WriteJobMeta(metaDir, meta)
 }
 
+// EndBranchWriters stops the recorded writers of a branch's view and leaves the view held.
+func (m *Manager) EndBranchWriters(ctx context.Context, root string) error {
+	if m.recovery == nil || isMaterializedBranch(root) {
+		return nil
+	}
+	owner := jobIDForBranch(root)
+	idents, err := m.recovery.ListMountIdentities(owner)
+	if err != nil {
+		return err
+	}
+	for _, ident := range idents {
+		if err := m.recovery.SettleRecordedWriters(ctx, owner, ident.ViewID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
 // this process serves releases through its adapter; anything else settles by recorded identity.
 func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) error {

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -33,6 +34,7 @@ import (
 type laneWorker struct {
 	*engineFixture
 	records  *workerrecords.Store
+	lanes    *worker.WorkerLanes
 	coord    workerrecords.Actor
 	workerID string
 }
@@ -45,22 +47,44 @@ func newLaneWorker(t *testing.T) *laneWorker {
 func newLaneWorkerIn(t *testing.T, workspaces *adapter.Selector) *laneWorker {
 	t.Helper()
 	f := newEngineFixture(t)
+	f.selector = workspaces
 	f.bindWorkspace(workspaces)
-	testdbseed.InsertSession(t, f.database, "coord", testdbseed.DefaultProjectID)
+	return f.newLaneWorker()
+}
+
+func (f *engineFixture) newLaneWorker() *laneWorker {
+	f.t.Helper()
+	ctx := f.t.Context()
+	testdbseed.InsertSession(f.t, f.database, "coord", testdbseed.DefaultProjectID)
 	now := timelayout.Format(time.Now().UTC())
-	_, err := f.database.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+	_, err := f.database.ExecContext(ctx, `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
 		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
-	testutil.FailErr(t, "insert child session", err)
-	records := workerrecords.New(f.database)
-	f.engine.Queue.Branches.SetWorkerLanes(&worker.WorkerLanes{
-		Lanes: workerlane.New(f.engine.Workspace, records), Records: records, State: workerlane.NewM14State(f.engine.Queue),
-	})
-	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
-	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
+	testutil.FailErr(f.t, "insert child session", err)
+	w := &laneWorker{
+		engineFixture: f, records: workerrecords.New(f.database),
+		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"},
+	}
+	w.bindRecords()
+	created, err := w.records.CreateWorker(ctx, w.coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
 		Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child",
 	})
-	testutil.FailErr(t, "create worker", err)
-	return &laneWorker{engineFixture: f, records: records, coord: coord, workerID: w.WorkerID}
+	testutil.FailErr(f.t, "create worker", err)
+	w.workerID = created.WorkerID
+	return w
+}
+
+// bindRecords gives the running engine the worker records, as its start does.
+func (w *laneWorker) bindRecords() {
+	w.engine.LaneRoots = w.records.OpenLaneRoots
+	w.lanes = &worker.WorkerLanes{
+		Lanes: workerlane.New(w.engine.Workspace, w.records), Records: w.records, State: workerlane.NewM14State(w.engine.Queue),
+	}
+	w.engine.Queue.Branches.SetWorkerLanes(w.lanes)
+	session.SetRoundCheckpoints(func(jobID string) (string, bool, error) {
+		round, ok, err := w.records.RoundByJob(w.t.Context(), jobID)
+		return round.CheckpointID, ok, err
+	})
+	w.t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
 }
 
 func (w *laneWorker) startRound(jobID string) *api.WorkerTask {
@@ -349,8 +373,8 @@ func TestARoundsChangesSurviveAFailedReadOfItsJob(t *testing.T) {
 					if kept := f.keptChange(task, "app.txt"); kept != edit {
 						t.Fatalf("kept %q", kept)
 					}
-					// Nothing names an ended round's workspace unless its result is pending.
-					if _, err := os.Lstat(task.WorkspaceRoot); err == nil && got.MergeStatus != api.WorkerMergeStatusPending {
+					// An ended round names its workspace while a decision or a checkpoint is still owed.
+					if _, err := os.Lstat(task.WorkspaceRoot); err == nil && got.MergeStatus != api.WorkerMergeStatusPending && got.KeptWorkspace != task.WorkspaceRoot {
 						t.Fatalf("the changes are only in a workspace of a round with merge status %q", got.MergeStatus)
 					}
 				})

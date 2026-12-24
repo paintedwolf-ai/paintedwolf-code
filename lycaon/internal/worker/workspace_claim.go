@@ -156,6 +156,9 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 			if err != nil {
 				return branchClaimError(err)
 			}
+			if err := b.KeepEndedChanges(ctx, root); err != nil {
+				workerWorkspaceLog.Warn("an earlier round's changes stay in the worker's workspace", "job_id", task.ID, "workspace", root, "error", err)
+			}
 			return b.bindWorkerBranch(ctx, task, &workspace.Binding{ID: task.ID, Root: root}, workspace.SandboxLayout{}, baselines, ws, false)
 		}
 		if err != nil {

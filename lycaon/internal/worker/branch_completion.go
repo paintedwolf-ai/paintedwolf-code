@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
@@ -46,22 +48,124 @@ func (b *BranchService) resolveWriteCompletionTarget(ctx context.Context, claime
 	}
 }
 
+// settledCheckpoints names the checkpoints that hold the results of a job's worker.
+func (b *BranchService) settledCheckpoints(ctx context.Context, jobID string) (workspace.SettledCheckpoint, error) {
+	var held []string
+	round, err := b.store.queries.GetWorkerRoundByJob(ctx, jobID)
+	if err != nil && !db.IsNoRows(err) {
+		return nil, err
+	}
+	if err == nil {
+		rounds, err := b.store.queries.ListWorkerRounds(ctx, round.WorkerID)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rounds {
+			held = append(held, r.CheckpointID)
+		}
+	}
+	return func(checkpointID string) bool { return slices.Contains(held, checkpointID) }, nil
+}
+
+// keptChanges is what became of the changes of a round that ended without delivering. The zero value
+// says that its result has none to decide on.
+type keptChanges struct {
+	// checkpointID holds the round's changes under its result, which then waits for a decision.
+	checkpointID string
+	// inWorkspace says that no checkpoint could take the changes yet. The workspace stays, and
+	// KeepEndedChanges tries again.
+	inWorkspace bool
+}
+
+func (k keptChanges) any() bool { return k.checkpointID != "" || k.inWorkspace }
+
+func (k keptChanges) keepWorkspace() int64 {
+	if k.inWorkspace {
+		return 1
+	}
+	return 0
+}
+
 // keepChanges publishes the checkpoint of a write round that ends without delivering, so its changes
-// stay under its result. The checkpoint is empty when nothing changed or nothing could be published;
-// the round's workspace still has the changes then, and is compared before it is removed.
-func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (string, error) {
+// stay under its result. The round's view must still be held.
+func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (keptChanges, error) {
 	if task == nil || !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" ||
 		strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
-		return "", nil
+		return keptChanges{}, nil
+	}
+	if !workspace.BranchHasView(task.WorkspaceRoot) {
+		// Only an earlier attempt to end this round can have published it.
+		settled, err := b.settledCheckpoints(ctx, task.ID)
+		if err != nil {
+			return keptChanges{}, err
+		}
+		checkpointID, err := workspace.UnsettledCheckpoint(task.WorkspaceRoot, settled)
+		if err != nil {
+			workerWorkspaceLog.Warn("ended round's checkpoint could not be read", "job_id", task.ID, "workspace", task.WorkspaceRoot, "error", err)
+			return keptChanges{inWorkspace: true}, nil
+		}
+		if checkpointID != "" {
+			return keptChanges{checkpointID: checkpointID}, nil
+		}
 	}
 	if _, status, _, err := b.resolveWriteCompletionTarget(ctx, task, api.WorkerResult{}); err != nil || status != api.WorkerMergeStatusPending {
-		return "", err
+		return keptChanges{}, err
 	}
 	checkpointID, err := publishRound(ctx, task)
 	if err != nil {
 		workerWorkspaceLog.Warn("ended round's changes stay in its workspace: they could not be published", "job_id", task.ID, "workspace", task.WorkspaceRoot, "error", err)
 	}
-	return checkpointID, nil
+	return keptChanges{checkpointID: checkpointID, inWorkspace: err != nil}, nil
+}
+
+// KeepEndedChanges publishes what an ended round left in a workspace that is opened again, when no
+// checkpoint could take it at the end of the round. The last such round answers for the workspace,
+// which holds the changes of the earlier ones too. Without success the round stays as it is.
+func (b *BranchService) KeepEndedChanges(ctx context.Context, root string) error {
+	jobID, err := b.store.lastRoundKeptInWorkspace(ctx, root)
+	if err != nil || jobID == "" {
+		return err
+	}
+	task, ok, err := b.store.readTask(ctx, jobID)
+	if err != nil || !ok {
+		return err
+	}
+	kept, err := b.keepChanges(ctx, task)
+	if err != nil || kept.inWorkspace || (!kept.any() && !workspace.BranchHasView(root)) {
+		return err
+	}
+	changed, err := b.store.settleKeptChanges(ctx, jobID, kept.checkpointID)
+	if err == nil && changed {
+		b.changes.byID(ctx, jobID)
+	}
+	return err
+}
+
+// KeepAllEndedChanges asks KeepEndedChanges for every workspace that has such changes. It runs at
+// startup, once the views that an earlier process left can be opened again.
+func (b *BranchService) KeepAllEndedChanges(ctx context.Context) error {
+	rows, err := b.store.queries.ListWorkerJobsForBranchRetention(ctx)
+	if err != nil {
+		return err
+	}
+	seen := make(map[string]struct{})
+	var errs []error
+	for _, row := range rows {
+		relpath := db.StringFromNull(row.WorkspaceRelpath)
+		if _, asked := seen[relpath]; asked || relpath == "" || db.StringFromNull(row.MergeStatus) != string(api.WorkerMergeStatusAborted) {
+			continue
+		}
+		task, ok, err := b.store.readTask(ctx, row.ID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if ok && task.KeptWorkspace != "" {
+			seen[relpath] = struct{}{}
+			errs = append(errs, b.KeepEndedChanges(ctx, task.WorkspaceRoot))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // publishRound publishes what a round changed and returns the checkpoint that holds it. It is empty for

@@ -360,15 +360,18 @@ type WorkerTask struct {
 	SpawnReason    SpawnReason `json:"spawn_reason,omitempty"`
 	Prompt         string      `json:"-"`
 	// Brief is the worker card title.
-	Brief                 string            `json:"brief,omitempty"`
-	Scope                 *TaskScope        `json:"scope,omitempty"`
-	Files                 []string          `json:"files,omitempty"`
-	WorkspaceRoot         string            `json:"-"`
-	MergeStatus           WorkerMergeStatus `json:"merge_status,omitempty"`
-	Result                *WorkerResult     `json:"result,omitempty"`
-	Failure               *WorkerFailure    `json:"failure,omitempty"`
-	Error                 string            `json:"error,omitempty"`
-	WorkspaceBaselinePath string            `json:"-"`
+	Brief         string            `json:"brief,omitempty"`
+	Scope         *TaskScope        `json:"scope,omitempty"`
+	Files         []string          `json:"files,omitempty"`
+	WorkspaceRoot string            `json:"-"`
+	MergeStatus   WorkerMergeStatus `json:"merge_status,omitempty"`
+	// KeptWorkspace names the workspace that still has an ended round's changes, because no checkpoint could
+	// take them yet. Nothing can be landed from it, and the workspace stays.
+	KeptWorkspace         string         `json:"kept_workspace,omitempty"`
+	Result                *WorkerResult  `json:"result,omitempty"`
+	Failure               *WorkerFailure `json:"failure,omitempty"`
+	Error                 string         `json:"error,omitempty"`
+	WorkspaceBaselinePath string         `json:"-"`
 	// WorkspaceOverlayPath is the sealed record of a completed write worker's
 	// changes; with the baseline it rebuilds the branch tree on demand.
 	WorkspaceOverlayPath string `json:"-"`

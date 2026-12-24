@@ -118,6 +118,9 @@ func (r *Runtime) RecoverWorkerViews(ctx context.Context) error {
 		return nil
 	}
 	err := worker.SettleWorkerViewsAtStartup(ctx, r.Queue, r.Queue.Branches, r.Workspace)
+	if keepErr := r.Queue.Branches.KeepAllEndedChanges(ctx); keepErr != nil {
+		slog.WarnContext(ctx, "keep changes that ended worker rounds left in their workspaces", "err", keepErr)
+	}
 	if _, gcErr := r.Recovery.CollectGarbage(ctx); gcErr != nil {
 		slog.WarnContext(ctx, "collect retained worker checkpoints", "err", gcErr)
 	}

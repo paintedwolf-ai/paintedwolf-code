@@ -237,6 +237,33 @@ func BranchProcessRecorder(branchRoot string) func(pid int) error {
 	}
 }
 
+// SettledCheckpoint reports whether a result holds a checkpoint a branch published. An attempt that
+// published and then failed to commit leaves one no result holds.
+type SettledCheckpoint func(checkpointID string) bool
+
+// UnsettledCheckpoint names the last checkpoint a branch published when it belongs to no result.
+func UnsettledCheckpoint(branchRoot string, settled SettledCheckpoint) (string, error) {
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the record of worker branch %s: %w", branchRoot, err)
+	}
+	if id := meta.LastPublishedCheckpointID; id != "" && !settled(id) {
+		return id, nil
+	}
+	return "", nil
+}
+
+// BranchHasView reports whether a branch's changes can be captured: its view is live or can be reopened.
+func BranchHasView(branchRoot string) bool {
+	branchClaimsMu.RLock()
+	defer branchClaimsMu.RUnlock()
+	rec, ok := branchClaimStates[filepath.Clean(branchRoot)]
+	return ok && (rec.layered != nil || rec.reopen != nil)
+}
+
 // PublishBranchCheckpoint publishes a branch's private changes under the adapter's barrier. It runs at
 // worker completion, the boundary every view shares; only a mounted view has any other. The checkpoint is
 // empty only for a branch of an earlier format, whose changes its baseline captures instead.

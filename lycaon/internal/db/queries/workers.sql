@@ -118,6 +118,11 @@ WHERE r.worker_id = ? ORDER BY r.ordinal;
 UPDATE worker_rounds SET settled_at = sqlc.arg(settled_at), checkpoint_id = sqlc.arg(checkpoint_id)
 WHERE job_id = sqlc.arg(job_id) AND settled_at IS NULL;
 
+-- An ended round whose changes were published later.
+-- name: SetSettledWorkerRoundCheckpoint :exec
+UPDATE worker_rounds SET checkpoint_id = sqlc.arg(checkpoint_id)
+WHERE job_id = sqlc.arg(job_id) AND settled_at IS NOT NULL;
+
 -- name: InsertWorkerMessage :exec
 INSERT INTO worker_messages (
     id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,

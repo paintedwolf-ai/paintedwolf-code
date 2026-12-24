@@ -2,11 +2,11 @@ package worker
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SpaceReserveReleaser frees room set aside for finishing a cancel on a full volume.
@@ -16,9 +16,10 @@ type SpaceReserveReleaser interface {
 
 var _ SpaceReserveReleaser = (*workspace.Manager)(nil)
 
-// StoppedBranchReleaser proves that a stopped worker's view and programs are gone before the stop
-// commits. A branch that stays can publish again in its next round.
+// StoppedBranchReleaser ends a stopped worker's programs, then proves that its view is gone before the
+// stop commits. A branch that stays can publish again.
 type StoppedBranchReleaser interface {
+	EndBranchWriters(ctx context.Context, root string) error
 	ReleaseStoppedBranch(ctx context.Context, jobID, root string, stays bool) error
 }
 
@@ -40,26 +41,41 @@ func (b *BranchService) retryOnFullDisk(write func() error) error {
 	return err
 }
 
+func (b *BranchService) stoppedBranchReleaser() (StoppedBranchReleaser, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	releaser, ok := b.workerWorkspace.(StoppedBranchReleaser)
+	return releaser, ok
+}
+
+// keepStoppedChanges publishes what a stopped round changed. It runs while the view is held, because
+// a released view has nothing left to publish, and after the worker's programs ended, so nothing is
+// written behind the checkpoint.
+func (b *BranchService) keepStoppedChanges(ctx context.Context, task *api.WorkerTask) (keptChanges, error) {
+	if strings.TrimSpace(task.WorkspaceRoot) == "" {
+		return keptChanges{}, nil
+	}
+	if releaser, ok := b.stoppedBranchReleaser(); ok {
+		if err := releaser.EndBranchWriters(ctx, task.WorkspaceRoot); err != nil {
+			return keptChanges{}, err
+		}
+	}
+	return b.keepChanges(ctx, task)
+}
+
 // releaseStoppedRuntime runs on every cancellation path because each one finishes here. On failure the
 // job stays cancel-requested and maintenance retries it. Files are never such a failure: they stay
 // where they are, and the round ends.
-func (b *BranchService) releaseStoppedRuntime(ctx context.Context, jobID string) error {
-	task, ok, err := b.store.readTask(ctx, jobID)
-	if err != nil {
-		return fmt.Errorf("read worker %s to release its workspace: %w", jobID, err)
-	}
-	if !ok || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
+func (b *BranchService) releaseStoppedRuntime(ctx context.Context, task *api.WorkerTask, kept keptChanges) error {
+	if strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return nil
 	}
 	held, err := b.holdsLane(ctx, task)
 	if err != nil {
 		return err
 	}
-	b.mu.Lock()
-	ws := b.workerWorkspace
-	b.mu.Unlock()
-	if releaser, ok := ws.(StoppedBranchReleaser); ok {
-		return releaser.ReleaseStoppedBranch(ctx, jobID, task.WorkspaceRoot, held)
+	if releaser, ok := b.stoppedBranchReleaser(); ok {
+		return releaser.ReleaseStoppedBranch(ctx, task.ID, task.WorkspaceRoot, held || kept.any())
 	}
 	return workspace.RefuseMountedBranch(task.WorkspaceRoot)
 }

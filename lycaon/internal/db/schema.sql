@@ -5663,7 +5663,7 @@ CREATE TABLE worker_rounds (
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
     settled_at TEXT,
-    -- The checkpoint the round published at settlement; '' when it changed nothing.
+    -- The checkpoint that holds the round's changes; '' when it has none.
     checkpoint_id TEXT NOT NULL DEFAULT '',
     -- The worker's standing brief when the round was admitted, after any change the admission made.
     brief TEXT NOT NULL DEFAULT '',
@@ -5683,8 +5683,10 @@ WHEN NOT EXISTS (
       AND (j.child_session_id IS NULL OR w.child_session_id IS NULL OR j.child_session_id = w.child_session_id)
 )
 BEGIN SELECT RAISE(ABORT, 'round job belongs to another worker'); END;
+-- A settled round only gains the checkpoint that could not be published when it settled.
 CREATE TRIGGER worker_rounds_settled_once BEFORE UPDATE ON worker_rounds
-WHEN OLD.settled_at IS NOT NULL OR NEW.worker_id IS NOT OLD.worker_id OR NEW.ordinal IS NOT OLD.ordinal
+WHEN (OLD.settled_at IS NOT NULL AND (OLD.checkpoint_id != '' OR NEW.checkpoint_id = '' OR NEW.settled_at IS NOT OLD.settled_at))
+    OR NEW.worker_id IS NOT OLD.worker_id OR NEW.ordinal IS NOT OLD.ordinal
     OR NEW.job_id IS NOT OLD.job_id OR NEW.operation_id IS NOT OLD.operation_id
 BEGIN SELECT RAISE(ABORT, 'a settled round is immutable'); END;
 
