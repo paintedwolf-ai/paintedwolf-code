@@ -194,7 +194,7 @@ type WorkerPromoteConflictTier string
 const (
 	// WorkerPromoteConflictTierOverlappingEdit — both sides changed the same lines.
 	WorkerPromoteConflictTierOverlappingEdit WorkerPromoteConflictTier = "overlapping_edit"
-	// WorkerPromoteConflictTierArtifact — binary or opaque bytes; host proposes keep_ours or drop.
+	// WorkerPromoteConflictTierArtifact — neither version can take the other's place; host proposes keep_ours or drop.
 	WorkerPromoteConflictTierArtifact WorkerPromoteConflictTier = "artifact"
 )
 

@@ -364,8 +364,9 @@ components:
       description: |
         Language-agnostic conflict classification on preview_overlay /
         promote_overlay path_status and conflict_digest. overlapping_edit —
-        both sides changed the same lines. artifact — binary or opaque bytes;
-        host proposes drop.
+        both sides changed the same lines. artifact — binary bytes, a link, a folder
+        or a version that cannot be read, so that neither version can take the
+        other's place; host proposes drop.
       enum:
       - overlapping_edit
       - artifact
