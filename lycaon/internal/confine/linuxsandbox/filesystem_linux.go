@@ -4,6 +4,7 @@ package linuxsandbox
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -149,7 +150,7 @@ func applyFilesystem(fs Filesystem) error {
 func restoreWorkingDirectory(held int) error {
 	fd, err := ReopenDirectory(held)
 	if err != nil {
-		return err
+		return mountFailure("restore working directory", err)
 	}
 	defer func() { _ = unix.Close(fd) }()
 	if err := unix.Fchdir(fd); err != nil {
@@ -157,6 +158,10 @@ func restoreWorkingDirectory(held int) error {
 	}
 	return nil
 }
+
+// ErrDirectoryUnavailable reports a held directory that the completed view
+// hides, or that its name no longer leads to.
+var ErrDirectoryUnavailable = errors.New("directory is not available inside the sandbox")
 
 // ReopenDirectory opens the directory held names as the completed view mounts
 // it, so that paths relative to it resolve as absolute ones do.
@@ -167,7 +172,7 @@ func ReopenDirectory(held int) (int, error) {
 	}
 	fd, err := unix.Open(name, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return -1, mountFailure("reopen working directory", err)
+		return -1, fmt.Errorf("%w: %w", ErrDirectoryUnavailable, err)
 	}
 	var before, after unix.Stat_t
 	if err := errors.Join(unix.Fstat(held, &before), unix.Fstat(fd, &after)); err != nil {
@@ -176,7 +181,7 @@ func ReopenDirectory(held int) (int, error) {
 	}
 	if before.Dev != after.Dev || before.Ino != after.Ino {
 		_ = unix.Close(fd)
-		return -1, mountFailure("restore working directory", errors.New("working directory object changed"))
+		return -1, ErrDirectoryUnavailable
 	}
 	return fd, nil
 }

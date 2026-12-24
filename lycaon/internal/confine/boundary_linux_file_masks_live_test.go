@@ -5,7 +5,9 @@ package confine_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strings"
@@ -133,6 +135,78 @@ func TestLinuxStartFolderFollowsTheBoundary(t *testing.T) {
 	}
 }
 
+// A program starts in the folder it was given, as the sandbox mounts it, or not
+// at all; the host then learns that the folder is the reason.
+func TestLinuxStartIsRefusedWithoutItsFolder(t *testing.T) {
+	helper := helperBinary(t, requireLinuxSandbox(t))
+	base := t.TempDir()
+	project := filepath.Join(base, "project")
+	started := filepath.Join(project, "started")
+	c := denyConfinement(liveBoundaryRoots(project)...)
+	hidden, readOnly := filepath.Join(project, "hidden"), filepath.Join(project, "vendor")
+	ordinary, removed, replaced := filepath.Join(project, "ordinary"), filepath.Join(project, "removed"), filepath.Join(project, "replaced")
+	for _, folder := range []string{hidden, readOnly, ordinary, removed, replaced} {
+		testutil.FailErr(t, "create folder", os.MkdirAll(folder, 0o700))
+	}
+	c.ReadDenyPaths, c.ReadRoots = []string{hidden}, []string{readOnly}
+	remove := func(folder string) { testutil.FailErr(t, "remove folder", os.Remove(folder)) }
+	for name, start := range map[string]struct {
+		folder  string
+		before  func(string)
+		refused bool
+		cause   error
+	}{
+		"ordinary":  {folder: ordinary},
+		"read-only": {folder: readOnly},
+		"hidden":    {folder: hidden, refused: true},
+		"removed":   {folder: removed, before: remove, refused: true, cause: fs.ErrNotExist},
+		"replaced": {folder: replaced, refused: true, cause: confine.ErrLaunchIdentityChanged, before: func(folder string) {
+			testutil.FailErr(t, "move folder away", os.Rename(folder, filepath.Join(base, "elsewhere")))
+			testutil.FailErr(t, "put another folder in its place", os.Mkdir(folder, 0o700))
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_ = os.Remove(started)
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			argv := []string{"-c", `echo started > "$1"`, "sh", started}
+			cmd, cleanup, err := confinetest.Command(ctx, helper, "/bin/sh", argv, c)
+			testutil.FailErr(t, "build confined command", err)
+			defer cleanup()
+			defer bindStart(ctx, t, cmd, start.folder, argv)()
+			if start.before != nil {
+				start.before(start.folder)
+			}
+			testutil.FailErr(t, "start helper", cmd.Start())
+			refusal := confine.ConfirmProcessLaunch(ctx, cmd)
+			if refusal != nil {
+				cancel() // A helper that reported ready still waits for its release.
+			}
+			_ = cmd.Wait()
+			_, statErr := os.Stat(started)
+			if ran := statErr == nil; ran == start.refused {
+				t.Errorf("the program ran = %v, want %v: %v", ran, !start.refused, refusal)
+			}
+			var folder *confine.StartFolderError
+			if errors.As(refusal, &folder) != start.refused || folder != nil && !errors.Is(folder.Cause, start.cause) {
+				t.Errorf("refusal = %v, want refused = %v for %v", refusal, start.refused, start.cause)
+			}
+		})
+	}
+}
+
+// bindStart hands cmd its folder as every launch does.
+func bindStart(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir string, argv []string) func() {
+	t.Helper()
+	limits, err := confine.NativeVectorLimits()
+	testutil.FailErr(t, "read launch limits", err)
+	inputs, err := confine.CaptureProcessInputs(ctx, "/bin/sh", confine.NativeLaunchPaths(dir), limits)
+	testutil.FailErr(t, "capture launch inputs", err)
+	release, err := confine.BindProcessInputs(ctx, cmd, inputs, "/bin/sh", "/bin/sh", argv, os.Environ(), func(context.Context) error { return nil })
+	testutil.FailErr(t, "bind launch inputs", err)
+	return func() { release(); _ = inputs.Close() }
+}
+
 // startedIn runs a shell script in dir. A prepared start hands the program its
 // folder as every launch does; otherwise the program keeps the helper's own.
 func startedIn(t *testing.T, helper, dir string, prepared bool, c confine.Confinement, script string, args ...string) (stdout, stderr string) {
@@ -145,14 +219,7 @@ func startedIn(t *testing.T, helper, dir string, prepared bool, c confine.Confin
 	defer cleanup()
 	confirm := func() error { return nil }
 	if prepared {
-		limits, err := confine.NativeVectorLimits()
-		testutil.FailErr(t, "read launch limits", err)
-		inputs, err := confine.CaptureProcessInputs(ctx, "/bin/sh", confine.NativeLaunchPaths(dir), limits)
-		testutil.FailErr(t, "capture launch inputs", err)
-		defer func() { _ = inputs.Close() }()
-		release, err := confine.BindProcessInputs(ctx, cmd, inputs, "/bin/sh", "/bin/sh", argv, os.Environ(), func(context.Context) error { return nil })
-		testutil.FailErr(t, "bind launch inputs", err)
-		defer release()
+		defer bindStart(ctx, t, cmd, dir, argv)()
 		confirm = func() error { return confine.ConfirmProcessLaunch(ctx, cmd) }
 	} else {
 		cmd.Dir = dir

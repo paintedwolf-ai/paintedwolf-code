@@ -144,6 +144,9 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, errors.Join(ctx.Err(), err)
 		}
+		if reject := projectpaths.StartFolderReject(ctx, err, l.Cwd.DisplayPath); reject != nil {
+			return externalLaunchFailure(reject, refusedResult(policycode.CwdOutOfScope)), reject
+		}
 		if errors.Is(err, exec.ErrNotFound) || confine.IsCommandNotFound(err) {
 			_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "bash: %s: command not found\n", argv[0])
 			return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
