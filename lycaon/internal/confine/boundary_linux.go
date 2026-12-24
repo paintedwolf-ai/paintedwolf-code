@@ -365,7 +365,9 @@ func compileFilesystemPlan(rules FilesystemRules) (linuxsandbox.Filesystem, erro
 	for _, rule := range rules.rules {
 		switch rule.op {
 		case opRead:
-			pc.readRule(rule)
+			if err := pc.readRule(rule); err != nil {
+				return linuxsandbox.Filesystem{}, err
+			}
 		case opWrite, opWriteData:
 			if rule.controlPlaneWrite {
 				for _, match := range rule.matches {
@@ -413,11 +415,17 @@ func compileFilesystemPlan(rules FilesystemRules) (linuxsandbox.Filesystem, erro
 
 // readRule turns read denials into hidden placeholders and later read allows
 // beneath them into restorations. Reads everywhere are Landlock's rule on /.
-func (pc *planCompiler) readRule(rule fsRule) {
+func (pc *planCompiler) readRule(rule fsRule) error {
 	if rule.everywhere {
-		return
+		return nil
+	}
+	if err := pc.hideNamedFiles(rule.matches); err != nil {
+		return err
 	}
 	for _, m := range rule.matches {
+		if m.regex != "" {
+			continue
+		}
 		path := m.literal
 		if path == "" {
 			path = m.subpath
@@ -435,6 +443,7 @@ func (pc *planCompiler) readRule(rule fsRule) {
 			pc.restored[path] = true
 		}
 	}
+	return nil
 }
 
 func (pc *planCompiler) writeRule(rule fsRule) error {

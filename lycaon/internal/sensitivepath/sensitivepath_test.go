@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/sensitivepath"
@@ -123,12 +124,26 @@ func TestBasenameGlobsMatchAnywhere(t *testing.T) {
 	}
 }
 
-// Path matches outrank name matches.
-func TestPathMatchOutranksNameMatch(t *testing.T) {
+// A protected file stays protected wherever it lies: a project in Documents
+// holds the same credentials as one elsewhere.
+func TestNoLocationHidesAProtectedName(t *testing.T) {
 	cat, h := bundled(t), home(t)
-	m, ok := cat.Match(filepath.Join(h, "Documents", ".env"), sensitivepath.ModeRead)
-	if !ok || m.ID != "user-documents" {
-		t.Fatalf("= %+v/%v, want user-documents", m, ok)
+	for _, mode := range []sensitivepath.Mode{sensitivepath.ModeRead, sensitivepath.ModeWrite} {
+		names := cat.ProtectedNames(mode)
+		if len(names) == 0 {
+			t.Fatalf("no protected names for %s", mode)
+		}
+		for _, loc := range cat.Locations() {
+			for _, folder := range loc.Paths {
+				folder = strings.Replace(folder, "~", h, 1)
+				for _, name := range names {
+					path := filepath.Join(folder, "project", strings.ReplaceAll(name, "*", "sample"))
+					if m, ok := cat.Match(path, mode); !ok || !m.Protected {
+						t.Errorf("%s %s = %+v/%v, want a protected match", mode, path, m, ok)
+					}
+				}
+			}
+		}
 	}
 }
 

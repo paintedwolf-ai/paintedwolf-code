@@ -9,7 +9,7 @@ import (
 )
 
 // Preflight resolves identity for recognized package actions.
-func (s *Service) Preflight(ctx context.Context, args map[string]any, projectDir string) (*Execution, error) {
+func (s *Service) Preflight(ctx context.Context, args map[string]any) (*Execution, error) {
 	if s == nil || s.catalog == nil {
 		return nil, nil
 	}
@@ -17,11 +17,11 @@ func (s *Service) Preflight(ctx context.Context, args map[string]any, projectDir
 	if !ok {
 		return nil, nil
 	}
-	return s.resolveExecution(ctx, execution, projectDir)
+	return s.resolveExecution(ctx, execution)
 }
 
 // PreflightStages consumes already bound argv without parsing display strings.
-func (s *Service) PreflightStages(ctx context.Context, stages []exec.Stage, projectDir string) (*Execution, error) {
+func (s *Service) PreflightStages(ctx context.Context, stages []exec.Stage) (*Execution, error) {
 	if s == nil || s.catalog == nil {
 		return nil, nil
 	}
@@ -29,18 +29,16 @@ func (s *Service) PreflightStages(ctx context.Context, stages []exec.Stage, proj
 	if !ok {
 		return nil, nil
 	}
-	return s.resolveExecution(ctx, execution, projectDir)
+	return s.resolveExecution(ctx, execution)
 }
 
-func (s *Service) resolveExecution(ctx context.Context, execution *Execution, projectDir string) (*Execution, error) {
+func (s *Service) resolveExecution(ctx context.Context, execution *Execution) (*Execution, error) {
 	for i := range execution.Packages {
 		s.resolve(ctx, &execution.Packages[i])
 	}
 	execution.AllowedHosts = normalizedStrings(append(execution.AllowedHosts, registryHosts(execution.Packages)...))
-	execution.SensitiveReads = normalizedStrings(append(
-		s.sensitive.ProtectedPathRoots(sensitivepath.ModeRead),
-		s.sensitiveProjectReads(projectDir)...,
-	))
+	execution.SensitiveReads = s.sensitive.ProtectedPathRoots(sensitivepath.ModeRead)
+	execution.SensitiveNames = s.sensitive.ProtectedNames(sensitivepath.ModeRead)
 	return execution, nil
 }
 

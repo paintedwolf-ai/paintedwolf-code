@@ -6,7 +6,8 @@
 # Mode selects read, write, or both. Attached roots suppress ordinary entries;
 # protected entries apply inside attached roots as well.
 # `paths` are subtree prefixes; `names` are basename globs.
-# Longest path wins. Existing fallback paths match after other paths and names.
+# Longest path wins, except over a protected name. Existing fallback paths match
+# after other paths and names.
 # Canonicalization covers symlinks, firmlinks, and case differences.
 # Hard-link creation is covered by the path-aliasing detection pack.
 # Host configuration is the control plane, which every write door denies outright.

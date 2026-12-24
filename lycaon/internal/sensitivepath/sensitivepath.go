@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -279,7 +280,8 @@ func (c *Catalog) MatchCovering(root string, mode Mode) (Match, bool) {
 	return Match{}, false
 }
 
-// Match reports the most specific path or name entry covering path.
+// Match reports the most specific path or name entry covering path. A path
+// entry comes first, but never hides that the file's name is protected.
 func (c *Catalog) Match(path string, mode Mode) (Match, bool) {
 	if c == nil {
 		return Match{}, false
@@ -288,29 +290,30 @@ func (c *Catalog) Match(path string, mode Mode) (Match, bool) {
 	if clean == "" {
 		return Match{}, false
 	}
-	var fallback Match
+	var location Match
 	for _, entry := range c.prefixes {
 		if !entry.loc.Mode.covers(mode) || !confine.PathAtOrUnder(clean, entry.prefix) {
 			continue
 		}
-		if !entry.loc.ExistingFallback {
+		if entry.loc.Protected {
 			return entry.match(), true
 		}
-		if !pathAbsent(clean) {
-			fallback = entry.match()
+		if !entry.loc.ExistingFallback || !pathAbsent(clean) {
+			location = entry.match()
 		}
 		break
 	}
+	specific := location.ID != "" && !location.fallback
 	base := filepath.Base(clean)
 	for _, entry := range c.names {
-		if !entry.loc.Mode.covers(mode) {
+		if !entry.loc.Mode.covers(mode) || (specific && !entry.loc.Protected) {
 			continue
 		}
 		if confine.GlobMatchesName(clean, entry.glob, base) {
 			return Match{ID: entry.loc.ID, Title: entry.loc.Title, Pattern: entry.glob, Protected: entry.loc.Protected}, true
 		}
 	}
-	return fallback, fallback.ID != ""
+	return location, location.ID != ""
 }
 
 func (e prefixEntry) match() Match {
@@ -379,6 +382,22 @@ func (c *Catalog) ProtectedPathRoots(mode Mode) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// ProtectedNames returns the basename globs of protected entries. They need no
+// path, so a boundary can refuse them below a whole folder.
+func (c *Catalog) ProtectedNames(mode Mode) []string {
+	if c == nil {
+		return nil
+	}
+	var out []string
+	for _, entry := range c.names {
+		if entry.loc.Protected && entry.loc.Mode.covers(mode) {
+			out = append(out, entry.glob)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func expand(raw, home string) string {

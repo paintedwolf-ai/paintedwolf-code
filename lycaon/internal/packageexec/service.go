@@ -8,10 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -22,10 +20,8 @@ import (
 )
 
 const (
-	lookupTimeout       = 8 * time.Second
-	maxLookupBody       = 4 << 20
-	maxSensitiveEntries = 20_000
-	maxSensitiveReads   = 64
+	lookupTimeout = 8 * time.Second
+	maxLookupBody = 4 << 20
 )
 
 var errIdentityNotFound = errors.New("package identity not found")
@@ -199,38 +195,6 @@ func (s *Service) getJSON(ctx context.Context, endpoint string, out any) error {
 		return fmt.Errorf("decode identity response: %w", err)
 	}
 	return nil
-}
-
-func (s *Service) sensitiveProjectReads(projectDir string) []string {
-	if s == nil || s.sensitive == nil || strings.TrimSpace(projectDir) == "" {
-		return nil
-	}
-	root, err := filepath.Abs(projectDir)
-	if err != nil {
-		return nil
-	}
-	var out []string
-	visited := 0
-	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			if entry != nil && entry.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		visited++
-		if visited > maxSensitiveEntries || len(out) >= maxSensitiveReads {
-			return fs.SkipAll
-		}
-		if entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
-			return nil
-		}
-		if match, ok := s.sensitive.Match(path, sensitivepath.ModeRead); ok && match.Protected {
-			out = append(out, path)
-		}
-		return nil
-	})
-	return normalizedStrings(out)
 }
 
 func registryHosts(packages []Package) []string {

@@ -37,8 +37,10 @@ func ActionConfineInputsForContext(tctx ToolContext, overlayWriteRoots []string)
 		readDenyPaths = append(readDenyPaths, tctx.Source.WorkerSourceRoots...)
 	}
 	overlayReadPaths := tctx.Files.SessionReadPaths
+	var readDenyNames confine.ReadDenyNames
 	if tctx.Files.PackageExecution != nil {
 		readDenyPaths = append(readDenyPaths, tctx.Files.PackageExecution.SensitiveReads...)
+		readDenyNames = confine.ReadDenyNames{Below: projectFolders(tctx), Names: tctx.Files.PackageExecution.SensitiveNames}
 		// Package actions use only the read access explicitly requested for this invocation.
 		overlayReadPaths = tctx.Files.PackageExecution.ApprovedReadPaths
 	}
@@ -60,6 +62,7 @@ func ActionConfineInputsForContext(tctx ToolContext, overlayWriteRoots []string)
 		ControlPlanePermits:  tctx.Files.ControlPlanePermits,
 		OverlayReadPaths:     overlayReadPaths,
 		ReadDenyPaths:        readDenyPaths,
+		ReadDenyNames:        readDenyNames,
 		ReadRoots:            ConfineReadRootsForAction(tctx),
 		SocketGrants:         tctx.Socket.SocketGrants,
 		SocksProxyEnv:        tctx.Local.SocksProxyEnv,
@@ -70,6 +73,16 @@ func ActionConfineInputsForContext(tctx ToolContext, overlayWriteRoots []string)
 		LoopbackConnect:      tctx.Local.LoopbackConnectGranted,
 		LoopbackConnectPorts: tctx.Local.LoopbackConnectPorts,
 	}
+}
+
+// projectFolders lists every folder of the project this action can read,
+// whether or not it may write there.
+func projectFolders(tctx ToolContext) []string {
+	out := append(ConfineRootsForAction(tctx), tctx.ActiveRootPath())
+	for _, root := range tctx.Source.Roots {
+		out = append(out, root.Path)
+	}
+	return UniqueRoots(out)
 }
 
 type SessionListenGrant func(ctx context.Context, sessionID, parentSessionID string) (bool, []uint16)

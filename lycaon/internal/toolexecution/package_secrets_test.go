@@ -3,7 +3,6 @@ package toolexecution
 import (
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -25,11 +24,6 @@ func TestPackageRunReadsNoProtectedProjectFile(t *testing.T) {
 	for _, project := range []string{filepath.Join(home, "work", "project"), filepath.Join(home, "Documents", "project")} {
 		second := project + "-second"
 		unlistable := filepath.Join(project, "unlistable")
-		large := filepath.Join(project, "a-large-folder")
-		testutil.FailErr(t, "create large folder", os.MkdirAll(large, 0o700))
-		for i := range 20_001 {
-			testutil.FailErr(t, "fill large folder", os.WriteFile(filepath.Join(large, strconv.Itoa(i)), nil, 0o600))
-		}
 		secrets := []string{
 			filepath.Join(project, ".env"),
 			filepath.Join(project, "deep", "er", "server.pem"),

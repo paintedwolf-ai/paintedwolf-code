@@ -65,7 +65,7 @@ func TestGateContainedMatchesSpawnRequest(t *testing.T) {
 		{name: "command_with_overlay_roots", overlay: []string{overlayRoot}},
 		{name: "overlay_with_sandbox_off", overlay: []string{overlayRoot}, sandboxOff: true},
 		{name: "package_explicit_read", mutate: func(tc *tools.ToolContext) {
-			tc.Files.PackageExecution = &packageexec.Execution{SensitiveReads: []string{overlayRoot}, ApprovedReadPaths: []string{filepath.Join(overlayRoot, "cacert.pem")}}
+			tc.Files.PackageExecution = &packageexec.Execution{SensitiveReads: []string{overlayRoot}, SensitiveNames: []string{".env", "*.pem"}, ApprovedReadPaths: []string{filepath.Join(overlayRoot, "cacert.pem")}}
 			tc.Files.SessionReadPaths = []string{filepath.Join(overlayRoot, "unrelated-secret")}
 		}},
 		{name: "socket_grants", mutate: func(tc *tools.ToolContext) {
