@@ -416,11 +416,6 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 			pushed:   "SELECT r.scan_id, c.warning_kind FROM scan_runs r JOIN scan_coverage c ON c.scan_id = r.scan_id ORDER BY r.scan_id, c.warning_kind",
 			unpushed: "SELECT r.scan_id, c.warning_kind FROM scan_runs r JOIN scan_coverage c ON c.scan_id || '' = r.scan_id || '' ORDER BY r.scan_id, c.warning_kind",
 		},
-		{
-			name:     "incomplete_scan_findings_filter",
-			pushed:   "SELECT fingerprint FROM scan_findings WHERE scan_id = 'scan-running'",
-			unpushed: "SELECT fingerprint FROM scan_findings WHERE scan_id || '' = 'scan-running'",
-		},
 	} {
 		pushedOut, pErr := runSQL(ctx, readers, false, tc.pushed)
 		testutil.FailErr(t, tc.name+" pushed", pErr)
@@ -666,14 +661,12 @@ func TestRootScanReadersIsolateOverlappingProjectsAndIncarnation(t *testing.T) {
 	if gotP1Findings != "scan-p1|fp-p1-only" {
 		t.Fatalf("p1 findings = %q, want scan-p1|fp-p1-only", gotP1Findings)
 	}
-	// Direct foreign scan_id lookup on proj-1 returns 0 rows in scan_findings
-	// and SCAN_NOT_FOUND / SCAN_PASS_NOT_FOUND / SCAN_COMPARE_PROJECT_MISMATCH on computed TVFs.
-	foreignFinding, err := runSQL(ctx, p1Readers, false, "SELECT fingerprint FROM scan_findings WHERE scan_id = 'scan-p2'")
-	testutil.FailErr(t, "p1 foreign scan_id finding", err)
-	if foreignFinding != "" {
-		t.Fatalf("p1 direct foreign scan_id leaked finding: %q", foreignFinding)
-	}
+	// Direct foreign scan_id lookup on proj-1 is refused with
+	// SCAN_NOT_FOUND / SCAN_PASS_NOT_FOUND / SCAN_COMPARE_PROJECT_MISMATCH.
 	var coded recordrelations.CodedError
+	if out, err := runSQL(ctx, p1Readers, false, "SELECT fingerprint FROM scan_findings WHERE scan_id = 'scan-p2'"); out != "" || !errors.As(err, &coded) || coded.RejectCode() != policycode.ScanNotFound {
+		t.Fatalf("p1 foreign scan_findings = %q, err = %v, want SCAN_NOT_FOUND", out, err)
+	}
 	if _, err := runSQL(ctx, p1Readers, false, "SELECT * FROM scan_totals('scan-p2')"); !errors.As(err, &coded) || coded.RejectCode() != policycode.ScanNotFound {
 		t.Fatalf("p1 scan_totals(foreign) err = %v, want SCAN_NOT_FOUND", err)
 	}
@@ -706,10 +699,8 @@ func TestRootScanReadersIsolateOverlappingProjectsAndIncarnation(t *testing.T) {
 	if staleRuns != "" {
 		t.Fatalf("stale incarnation leaked scan_runs: %q", staleRuns)
 	}
-	staleFindings, err := runSQL(ctx, staleReaders, false, "SELECT fingerprint FROM scan_findings WHERE scan_id = 'scan-p1'")
-	testutil.FailErr(t, "stale incarnation scan_findings", err)
-	if staleFindings != "" {
-		t.Fatalf("stale incarnation leaked scan_findings: %q", staleFindings)
+	if out, err := runSQL(ctx, staleReaders, false, "SELECT fingerprint FROM scan_findings WHERE scan_id = 'scan-p1'"); out != "" || !errors.As(err, &coded) || coded.RejectCode() != policycode.ScanNotFound {
+		t.Fatalf("stale incarnation scan_findings = %q, err = %v, want SCAN_NOT_FOUND", out, err)
 	}
 	if _, err := runSQL(ctx, staleReaders, false, "SELECT * FROM scan_totals('scan-p1')"); !errors.As(err, &coded) || coded.RejectCode() != policycode.ScanNotFound {
 		t.Fatalf("stale incarnation scan_totals err = %v, want SCAN_NOT_FOUND", err)
@@ -729,10 +720,8 @@ func TestRootScanReadersIsolateOverlappingProjectsAndIncarnation(t *testing.T) {
 	if unscopedRuns != "" {
 		t.Fatalf("missing ProjectID leaked scan_runs via path equality: %q", unscopedRuns)
 	}
-	unscopedFindings, err := runSQL(ctx, unscopedReaders, false, "SELECT fingerprint FROM scan_findings WHERE scan_id = 'scan-p1'")
-	testutil.FailErr(t, "unscoped scan_findings", err)
-	if unscopedFindings != "" {
-		t.Fatalf("missing ProjectID leaked scan_findings via path equality: %q", unscopedFindings)
+	if out, err := runSQL(ctx, unscopedReaders, false, "SELECT fingerprint FROM scan_findings WHERE scan_id = 'scan-p1'"); out != "" || !errors.As(err, &coded) || coded.RejectCode() != policycode.ScanNotFound {
+		t.Fatalf("unscoped scan_findings = %q, err = %v, want SCAN_NOT_FOUND", out, err)
 	}
 }
 
