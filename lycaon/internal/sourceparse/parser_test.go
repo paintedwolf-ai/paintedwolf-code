@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -13,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 	ts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -91,15 +90,16 @@ func TestSingleParseForDefinitionAndBody(t *testing.T) {
 func TestConcurrentTagReaderAndGraphShareOneTree(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := New()
+		entry := grammars.DetectLanguageByName("python")
 		release := make(chan struct{})
-		var parses atomic.Int32
-		ctx := p.Scope(tsparse.WithParseObserver(t.Context(), func(*ts.Language, []byte) { parses.Add(1); <-release }))
+		tsparsetest.AtStart(t, entry.Language(), func() { <-release })
+		counted, parses := countParses(t.Context())
+		ctx := p.Scope(counted)
 		f := graph.File{Path: "sample.py", Lang: "python"}
 		src := []byte("def one():\n    return 1\n")
 		var tags repomap.FileTagOutcome
 		var syn graph.Syntax
 		var err, tagErr error
-		entry := grammars.DetectLanguageByName("python")
 		go func() {
 			tagErr = repomap.BorrowFacts(ctx, *entry, src, func(_ *ts.Tree, facts repomap.TreeFacts) error {
 				tags = facts.FileTags(f.Path, entry.Name, src)
