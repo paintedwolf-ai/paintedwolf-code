@@ -539,7 +539,10 @@ func (p *stagedPublisher) importStaged(ctx context.Context, w Write) error {
 	if err := s.store.acquireWriter(ctx); err != nil {
 		return err
 	}
-	if _, err := s.store.c.ExecContext(ctx, "PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE"); err != nil {
+	if _, err := s.store.c.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
+		return err
+	}
+	if err := s.store.boundary(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
 	if err := s.store.pin(ctx); err != nil {

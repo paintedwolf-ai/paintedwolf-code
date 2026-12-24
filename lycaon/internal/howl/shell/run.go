@@ -168,7 +168,15 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	if s.reader != nil && deps.incomplete() {
 		return ErrPartial
 	}
-	if err := s.settleWrite(ctx, p, deps); err != nil {
+	if err := s.transact(ctx, func(own bool) error {
+		if err := s.admitWrite(ctx, p, deps, own); err != nil {
+			return err
+		}
+		if p.Intent != "" && deps.incomplete() {
+			return errors.New("incomplete edit selection")
+		}
+		return s.write(ctx, p, deps)
+	}); err != nil {
 		return err
 	}
 	s.store.retainViews()
@@ -185,31 +193,6 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement=%d incomplete_evidence=%s%s\n", s.statements, reason, EvidenceNote(s.unresolved, s.limited))
 	}
 	s.result.Statements = append(s.result.Statements, stmt)
-	return nil
-}
-
-// settleWrite runs one statement inside the transaction it needs, committing
-// an implicit one. A failed staged statement also gives up the implicit
-// transaction it opened.
-func (s *session) settleWrite(ctx context.Context, p *admit.Plan, deps proof) error {
-	auto, err := s.beginWrite(ctx, p, deps)
-	if err != nil {
-		return err
-	}
-	if p.Intent != "" && deps.incomplete() {
-		return errors.New("incomplete edit selection")
-	}
-	if err := s.write(ctx, p, deps); err != nil {
-		if auto {
-			return errors.Join(err, s.abandonStaged(ctx))
-		}
-		return err
-	}
-	if auto {
-		if err := s.finish(ctx, "COMMIT"); err != nil {
-			return errors.Join(err, s.abandonStaged(ctx))
-		}
-	}
 	return nil
 }
 

@@ -96,14 +96,11 @@ func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, f
 	}
 	defer func() {
 		clearErr := Access(c, func(raw Control) error { raw.SetStatementProgress(nil); return nil })
-		// A limit reached after the work finished did not stop it, and a
-		// commit must not be reported as a failure.
-		if err != nil {
-			if spent.Load() >= ticks {
-				err = ErrBudget
-			} else if e := limited.Err(); e != nil {
-				err = e
-			}
+		// A limit names why the work stopped. Work that finished stays done.
+		if err != nil && spent.Load() >= ticks {
+			err = ErrBudget
+		} else if e := limited.Err(); err != nil && e != nil {
+			err = e
 		}
 		if clearErr != nil {
 			err = errors.Join(err, clearErr)

@@ -205,27 +205,32 @@ func (s *workspaceStore) recordDroppedTables(ctx context.Context) error {
 
 func (s *workspaceStore) isStaged() bool { return s.leases["main"].Staged != nil }
 
-func (s *session) beginStaged(ctx context.Context, deps proof) (bool, error) {
+// admitStaged prepares the open transaction for a write to the staged image.
+func (s *session) admitStaged(ctx context.Context, deps proof, own bool) error {
 	all := proof{}
 	all.merge(s.store.tx.deps)
 	all.merge(deps)
 	if err := s.store.authorize(ctx, all); err != nil {
-		return false, err
+		return err
+	}
+	if own {
+		if err := s.store.boundary(ctx, "COMMIT"); err != nil {
+			return err
+		}
 	}
 	if err := s.store.acquireWriter(ctx); err != nil {
-		return false, err
+		return err
 	}
-	auto := s.store.autocommit()
-	if auto {
-		if _, err := s.store.c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-			return false, err
+	if own {
+		if err := s.store.boundary(ctx, "BEGIN IMMEDIATE"); err != nil {
+			return err
 		}
 	}
 	if err := s.store.pin(ctx); err != nil {
-		return false, err
+		return err
 	}
 	s.store.tx.mark(deps)
-	return auto, nil
+	return nil
 }
 
 // flushStagedCommit records the changeset of a just-committed staged
@@ -272,10 +277,7 @@ func (s *session) finishStaged(ctx context.Context, sql string) error {
 	inputs := s.store.inputGenerations(s.store.tx.deps)
 	delete(inputs, s.store.leases["main"].RootID)
 	err := s.store.publish(ctx, ids, func() error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		_, err := s.store.c.ExecContext(context.WithoutCancel(ctx), sql)
+		err := s.store.boundary(ctx, sql)
 		if err == nil {
 			if s.store.tx.writes > 0 {
 				s.store.stagedWritten = true
@@ -313,18 +315,16 @@ var errNotStaged = errors.New("staged lease required")
 const stagedStatement = "howl_staged_statement"
 
 func (s *workspaceStore) openStatement(ctx context.Context) error {
-	_, err := s.c.ExecContext(ctx, "SAVEPOINT "+stagedStatement)
-	return err
+	return s.boundary(ctx, "SAVEPOINT "+stagedStatement)
 }
 
 func (s *workspaceStore) closeStatement(ctx context.Context, keep bool) error {
 	ctx = context.WithoutCancel(ctx)
 	var err error
 	if !keep {
-		_, err = s.c.ExecContext(ctx, "ROLLBACK TO "+stagedStatement)
+		err = s.boundary(ctx, "ROLLBACK TO "+stagedStatement)
 	}
-	_, release := s.c.ExecContext(ctx, "RELEASE "+stagedStatement)
-	return errors.Join(err, release)
+	return errors.Join(err, s.boundary(ctx, "RELEASE "+stagedStatement))
 }
 
 // chargeStatement charges the staged image's size after the statement, so
@@ -332,17 +332,4 @@ func (s *workspaceStore) closeStatement(ctx context.Context, keep bool) error {
 func (s *workspaceStore) chargeStatement(ctx context.Context, deps proof) error {
 	ids := deps.roots(s.leases["main"].RootID)
 	return s.publish(ctx, ids, func() error { return nil })
-}
-
-// abandonStaged rolls back the implicit transaction of a staged statement
-// whose commit failed, so the failed statement leaves no effect.
-func (s *session) abandonStaged(ctx context.Context) error {
-	if !s.store.isStaged() || s.store.autocommit() {
-		return nil
-	}
-	_, err := s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
-	s.discard(0)
-	s.store.tx = transaction{}
-	s.store.releaseWriter()
-	return err
 }
