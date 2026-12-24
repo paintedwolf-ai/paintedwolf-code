@@ -20,6 +20,9 @@ func (m *SessionPolicy) ContentReview(ctx context.Context, sessionID string) (st
 		if manifestErr != nil {
 			return "", nil, manifestErr
 		}
+		if _, known := manifest.PhaseByID(run.CurrentPhase); !known {
+			return "", nil, fmt.Errorf("workflow %s has no phase %q", manifest.ID, run.CurrentPhase)
+		}
 		if review := manifest.ContentReview(run.CurrentPhase); review != nil {
 			return cmp.Or(manifest.Name, manifest.ID), review, nil
 		}
