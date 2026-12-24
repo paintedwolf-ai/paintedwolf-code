@@ -165,7 +165,7 @@ func CaptureHandler(pool *browser.Pool, bg *bgprocess.Registry, live LivePreview
 		}
 		out, err := cap.Capture(ctx, req)
 		if err != nil {
-			return "", recordedFailure(tctx, out, err)
+			return "", recordedFailure(ctx, tctx, out, err)
 		}
 		attachPageVisual(tctx, out)
 		frames := make([]capturePageFrame, 0, len(out.Frames))
@@ -190,7 +190,7 @@ func CaptureHandler(pool *browser.Pool, bg *bgprocess.Registry, live LivePreview
 			Coverage:      out.Coverage,
 			Frames:        frames,
 			Timeline:      out.Timeline,
-			Downloads:     capturedDownloads(out.Downloads),
+			Downloads:     capturedDownloads(ctx, out.Downloads),
 			Hint:          refusedDownloadHint(ctx, out.Downloads),
 		})
 		return string(payload), nil

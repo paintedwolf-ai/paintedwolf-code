@@ -215,7 +215,11 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 				return result, fmt.Errorf("reviewed staging changed: %w", err)
 			}
 		}
-		if err := unix.Renameat(parent.fd, tmpName, parent.fd, parent.name); err != nil {
+		rename := unix.Renameat
+		if req.CreateOnly {
+			rename = renameToFreeName
+		}
+		if err := rename(parent.fd, tmpName, parent.fd, parent.name); err != nil {
 			return result, fmt.Errorf("commit replacement: %w", err)
 		}
 		committed = true
@@ -250,6 +254,36 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		return result, injectAt(inject, stageVerified)
 	}
 	return staged, result, nil
+}
+
+// renameToFreeName moves a regular file to a name nothing holds. Filesystems
+// without exclusive renames or hard links, such as FAT on macOS, still create
+// names exclusively, so there the name is reserved first.
+func renameToFreeName(from int, name string, to int, dest string) error {
+	err := renameNoReplace(from, name, to, dest)
+	for _, unsupported := range []error{unix.ENOTSUP, unix.EOPNOTSUPP, unix.EINVAL, unix.ENOSYS} {
+		if errors.Is(err, unsupported) {
+			return renameOverReservation(from, name, to, dest)
+		}
+	}
+	return err
+}
+
+func renameOverReservation(from int, name string, to int, dest string) error {
+	fd, err := unix.Openat(to, dest, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	if err := unix.Renameat(from, name, to, dest); err != nil {
+		var reserved, current unix.Stat_t
+		if unix.Fstat(fd, &reserved) == nil && unix.Fstatat(to, dest, &current, unix.AT_SYMLINK_NOFOLLOW) == nil &&
+			reserved.Dev == current.Dev && reserved.Ino == current.Ino && current.Size == 0 {
+			_ = unix.Unlinkat(to, dest, 0)
+		}
+		return err
+	}
+	return nil
 }
 
 func posixChmodMode(mode os.FileMode) uint32 {

@@ -325,7 +325,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 				return result, fmt.Errorf("reviewed staging changed: %w", err)
 			}
 		}
-		if err := renameWindowsHandle(windows.Handle(tmp.Fd()), parent.handle, parent.name); err != nil {
+		if err := renameWindowsEntry(windows.Handle(tmp.Fd()), parent.handle, parent.name, !req.CreateOnly); err != nil {
 			return result, fmt.Errorf("commit replacement: %w", err)
 		}
 		committed = true

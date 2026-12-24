@@ -280,7 +280,7 @@ func mapBrowserReject(err error) error {
 // recordedFailure carries a drive's rejection with the recording it still produced: the
 // archive becomes the call's visual and the rejection names the timeline, so the frames
 // before the failed step stay readable. It also names the attachments the drive left.
-func recordedFailure(tctx tools.ToolContext, out browser.CaptureResult, err error) error {
+func recordedFailure(ctx context.Context, tctx tools.ToolContext, out browser.CaptureResult, err error) error {
 	recorded := len(out.Bytes) != 0 && out.Timeline != nil
 	if !recorded && len(out.Downloads) == 0 {
 		return mapBrowserReject(err)
@@ -300,7 +300,7 @@ func recordedFailure(tctx tools.ToolContext, out browser.CaptureResult, err erro
 		data["timeline"], data["recorded"] = out.Timeline, true
 	}
 	if len(out.Downloads) != 0 {
-		data["downloads"] = capturedDownloads(out.Downloads)
+		data["downloads"] = capturedDownloads(ctx, out.Downloads)
 	}
 	return &toolrejection.ToolReject{Code: rej.Code, Data: data}
 }

@@ -37,6 +37,10 @@ var (
 	downloadFinish = 15 * time.Second
 )
 
+// publishFile puts reviewed bytes into place. A test stands in what another
+// program or the filesystem does at that moment.
+var publishFile = fseffect.Replace
+
 // DownloadRecord describes one attachment the page asked the browser to save.
 // A file exists only when State is completed, at Path inside the chosen destination.
 type DownloadRecord struct {
@@ -49,6 +53,9 @@ type DownloadRecord struct {
 	// Refusal is why the caller did not admit a denied attachment. Path then
 	// names where the attachment would have been saved.
 	Refusal error `json:"-"`
+	// Publication is how far saving a completed attachment got. Its file is in
+	// place even when a later step failed.
+	Publication fseffect.PublicationState `json:"-"`
 }
 
 // DownloadCandidate is one completed attachment at the path it is about to take.
@@ -269,14 +276,15 @@ func (t *takenDownloads) publish(ctx context.Context) []DownloadRecord {
 			case refusal != nil:
 				record.State, record.Path, record.Refusal = DownloadDenied, files[n].Path, refusal
 			default:
-				err := saveDownload(t.dir, folder, t.files[i], files[n])
+				published, err := saveDownload(t.dir, folder, t.files[i], files[n])
 				switch {
+				case published.Committed():
+					record.Path, record.Bytes, record.SHA256 = files[n].Path, files[n].Bytes, files[n].SHA256
+					record.Publication = published
 				case errors.Is(err, os.ErrExist):
 					again = append(again, i)
-				case err != nil:
-					record.State = DownloadCanceled
 				default:
-					record.Path, record.Bytes, record.SHA256 = files[n].Path, files[n].Bytes, files[n].SHA256
+					record.State = DownloadCanceled
 				}
 			}
 		}
@@ -355,36 +363,25 @@ func describeDownload(file *os.File, room int) (DownloadCandidate, error) {
 }
 
 // saveDownload writes the reviewed bytes at the reviewed path, in the folder that
-// was reviewed.
-func saveDownload(dir, folder string, file *os.File, reviewed DownloadCandidate) error {
+// was reviewed. It never replaces a file: a taken name returns os.ErrExist.
+func saveDownload(dir, folder string, file *os.File, reviewed DownloadCandidate) (fseffect.PublicationState, error) {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return err
+		return fseffect.PublicationNotCommitted, err
 	}
-	_, err := fseffect.Replace(fseffect.ReplaceRequest{
+	result, err := publishFile(fseffect.ReplaceRequest{
 		Location:               fseffect.Location{Root: dir, Rel: filepath.Base(reviewed.Path)},
 		ExpectedParentIdentity: folder,
 		Source:                 file,
 		Mode:                   0o644,
-		BeforeCommit: func(target fseffect.Target, copied fseffect.Result) error {
+		CreateOnly:             true,
+		BeforeCommit: func(_ fseffect.Target, copied fseffect.Result) error {
 			if copied.SHA256 != reviewed.SHA256 {
 				return errors.New("the attachment changed after its review")
 			}
-			return refuseExisting(target, copied)
+			return nil
 		},
 	})
-	return err
-}
-
-// refuseExisting keeps a chosen folder's files: a taken name moves to the next candidate.
-func refuseExisting(target fseffect.Target, _ fseffect.Result) error {
-	_, err := target.Lstat()
-	if err == nil {
-		return os.ErrExist
-	}
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return err
+	return result.Publication, err
 }
 
 func safeDownloadName(name string) string {
