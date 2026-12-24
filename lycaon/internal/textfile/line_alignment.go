@@ -69,8 +69,10 @@ func (a *lineAligner) pairEnds(gap LineGap) LineGap {
 	return gap
 }
 
-// pairLinesHeldOnce pairs the longest series of lines that both sides of a gap
-// hold exactly once and in the same order. It returns the gaps in between.
+// pairLinesHeldOnce pairs the longest series of lines in a gap that both versions
+// hold exactly once and in the same order. It returns the gaps in between. Lines
+// outside the gap count too, or where the common ends stop would decide which
+// lines pair, and the same change could be placed differently in two versions.
 func (a *lineAligner) pairLinesHeldOnce(within LineGap) []LineGap {
 	type place struct{ inBefore, inAfter, before int }
 	beforeLines, _ := within.sizes()
@@ -78,6 +80,14 @@ func (a *lineAligner) pairLinesHeldOnce(within LineGap) []LineGap {
 	for i := within.BeforeStart; i < within.BeforeEnd; i++ {
 		places[a.before[i]] = place{inBefore: places[a.before[i]].inBefore + 1, before: i}
 		a.out.Steps++
+	}
+	for _, end := range [][]string{a.before[:within.BeforeStart], a.before[within.BeforeEnd:]} {
+		for _, line := range end {
+			if _, ok := places[line]; ok {
+				places[line] = place{inBefore: 2}
+			}
+			a.out.Steps++
+		}
 	}
 	for j := within.AfterStart; j < within.AfterEnd; j++ {
 		if held, ok := places[a.after[j]]; ok {
