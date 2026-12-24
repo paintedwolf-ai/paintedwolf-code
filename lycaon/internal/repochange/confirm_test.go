@@ -99,6 +99,32 @@ func TestConfirmFindsEveryChangeOnDisk(t *testing.T) {
 	}
 }
 
+// Some file systems keep both change times when two entries change places, so
+// an entry with equal facts and another identity is a change.
+func TestConfirmFindsAnotherEntryWithEqualTimes(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(root, "folder"), 0o700))
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, "file"), []byte("one"), 0o600))
+	var evidence *Evidence
+	testutil.WaitFor(t, "the clock passes the last change", func() bool {
+		evidence = readTree(t, root)
+		changed, err := evidence.Confirm(t.Context(), root)
+		testutil.FailErr(t, "confirm", err)
+		return len(changed) == 0
+	})
+	exchanged := []string{"file", "folder"}
+	for _, rel := range exchanged {
+		before := evidence.paths[rel]
+		before.seen.Identity.Inode++
+		evidence.paths[rel] = before
+	}
+	changed, err := evidence.Confirm(t.Context(), root)
+	testutil.FailErr(t, "confirm", err)
+	if !slices.Equal(changed, exchanged) {
+		t.Fatalf("changed = %v, want %v", changed, exchanged)
+	}
+}
+
 // A file rewritten right after the read is found, whether the platform gives the
 // second write a change time of its own or not.
 func TestConfirmFindsChangesInTheClockTickOfTheRead(t *testing.T) {

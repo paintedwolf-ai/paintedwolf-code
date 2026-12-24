@@ -29,7 +29,8 @@ type ChangeFloor struct {
 
 // Settles reports whether an unchanged observation proves an unchanged entry.
 // The floor is taken before the observation, and the observation before the
-// read.
+// read. Unchanged means that the whole observation is equal: when two entries
+// change places, XFS keeps both change times and only the identities differ.
 //
 // A change time without a fraction of a second may come from a file system
 // that rounds it, where a later change can round to the same value.
