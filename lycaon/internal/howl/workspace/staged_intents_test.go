@@ -784,7 +784,7 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 		mustRun(t, rp, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Out' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
 		err := rp.Commit()
 		var out *shell.IntentOutcomeError
-		wantKind := shell.Admission
+		wantKind := shell.EditRefused
 		if mode == "partial" {
 			wantKind = shell.Uncertain
 		}

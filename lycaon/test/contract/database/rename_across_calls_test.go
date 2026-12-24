@@ -99,11 +99,11 @@ func readSource(t *testing.T, path string) string {
 // Renames written by one statement change one file together, or not at all, and
 // each target says what became of it.
 func TestOneStatementRenamesTogether(t *testing.T) {
-	r := newRenameSession(t)
-	source := filepath.Join(r.f.Dir, "source.go")
 	for _, tool := range []string{"command", "python"} {
 		for _, safe := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/safe=%t", tool, safe), func(t *testing.T) {
+				r := newRenameSession(t)
+				source := filepath.Join(r.f.Dir, "source.go")
 				before := renameSource + "// " + strings.ReplaceAll(t.Name(), "/", " ") + "\n"
 				want, reasons := strings.NewReplacer("Callee", "NextCallee", "Caller", "NextCaller").Replace(before), "|"
 				if !safe {
@@ -121,7 +121,7 @@ func TestOneStatementRenamesTogether(t *testing.T) {
 				if got := readSource(t, source); got != want {
 					t.Fatalf("source is %q, want %q", got, want)
 				}
-				plans, _ := r.query(t, tool, "SELECT count(DISTINCT plan_id)||' '||group_concat(reason,'|') FROM (SELECT plan_id,coalesce(reason,'') AS reason FROM catalog.edit_plans WHERE request_id=(SELECT request_id FROM catalog.edit_plans ORDER BY rowid DESC LIMIT 1) ORDER BY reason)")
+				plans, _ := r.query(t, tool, "SELECT count(DISTINCT plan_id)||' '||group_concat(reason,'|') FROM (SELECT plan_id,coalesce(reason,'') AS reason FROM catalog.edit_plans ORDER BY reason)")
 				if plans != "1 "+reasons {
 					t.Fatalf("plans %q, want one with %q", plans, reasons)
 				}
@@ -133,8 +133,9 @@ func TestOneStatementRenamesTogether(t *testing.T) {
 // query runs one statement in a call of its own and reports whether it succeeded.
 func (r *registrySession) query(t *testing.T, tool, statement string) (string, bool) {
 	t.Helper()
+	ctx := databaseReach(t)
 	if tool == "command" {
-		raw, err := r.f.Call(t, t.Context(), `sqlite3 "$db/root.db" "`+statement+`"`)
+		raw, err := r.f.Call(t, ctx, `sqlite3 "$db/root.db" "`+statement+`"`)
 		testutil.FailErr(t, "run command", err)
 		var out command.ProgramOutcome
 		testutil.FailErr(t, "decode command", json.Unmarshal([]byte(raw), &out))
@@ -146,7 +147,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
     for row in db.execute(%q):
         print(row[0])
 `, statement)
-	raw, err := r.f.Invoke(t, t.Context(), "python", map[string]any{"code": code})
+	raw, err := r.f.Invoke(t, ctx, "python", map[string]any{"code": code})
 	if err != nil {
 		return err.Error(), false
 	}

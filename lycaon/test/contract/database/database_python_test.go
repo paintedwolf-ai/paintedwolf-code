@@ -50,6 +50,14 @@ func openGuest(t *testing.T) *portablepython.Service {
 	return py
 }
 
+// databaseReach is a request that offers both programs that open the project databases.
+func databaseReach(t *testing.T) context.Context {
+	t.Helper()
+	offered := []string{"command", "python"}
+	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	return toolreach.WithRequest(t.Context(), toolreach.Freeze(offered, toolsurface.Compile(offered, nil)).WithProgramTable(programs))
+}
+
 func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Service, sess *api.Session) {
 	t.Helper()
 	py := openGuest(t)
@@ -90,8 +98,7 @@ func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Ser
 	defer f.ResetProfile()
 	offered := []string{"command", "python"}
 	plan := toolsurface.Compile(offered, nil)
-	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
-	ctx := toolreach.WithRequest(t.Context(), toolreach.Freeze(offered, plan).WithProgramTable(programs))
+	ctx := databaseReach(t)
 	reader, err := prompts.NewReader(prompts.HostFacts{PythonServices: toolcontract.PythonServices{Runtime: true}, Profiles: []sandbox.ToolProfile{profile}, RootCount: 2, SessionMode: string(sess.Mode)}, prompts.TurnProjection{ProfileID: "fixture", Plan: plan, Offered: plan.ImmediateNames()})
 	testutil.FailErr(t, "reader", err)
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})

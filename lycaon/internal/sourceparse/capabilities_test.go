@@ -170,7 +170,7 @@ class Pricing {
 		{"reflective lookup", `void run() { Pricing.class.getDeclaredMethod("subtotal"); }`, false},
 		{"incomplete method", "int run( { return 0; }", false},
 		// Only the edited project shows that the new name is one a lookup could say.
-		{"new name in text", `String label() { return "itemTotal"; }`, false},
+		{"new name in text", `String label() { return "itemTotal: "; }`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := workspace{"Pricing.java": preamble + tc.extra + "\n}\n"}
