@@ -307,7 +307,7 @@ func fileStamps(root string) string {
 	var out strings.Builder
 	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
-			return nil //nolint:nilerr // The file is gone.
+			return nil
 		}
 		if info, err := entry.Info(); err == nil && !entry.IsDir() {
 			fmt.Fprintln(&out, path, info.Size(), info.ModTime().UnixNano())
