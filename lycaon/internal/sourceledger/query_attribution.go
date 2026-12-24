@@ -39,6 +39,38 @@ type AttributionResult struct {
 	Intervals  []AttributionInterval
 }
 
+// VersionAttribution returns the authors of one version's lines. It reports
+// false when they are not recorded: line authors follow the head of a branch,
+// and an older version has its own only where its text identities were saved.
+func (s *History) VersionAttribution(ctx context.Context, projectID, versionID string) (AttributionResult, bool, error) {
+	if s == nil || projectID == "" || versionID == "" {
+		return AttributionResult{}, false, nil
+	}
+	version, err := s.queries.GetSourceVersion(ctx, versionID)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && version.ProjectID != projectID {
+		return AttributionResult{}, false, nil
+	}
+	if err != nil {
+		return AttributionResult{}, false, err
+	}
+	head, err := s.queries.GetSourceBranchHeadByPath(ctx, db.GetSourceBranchHeadByPathParams{
+		ProjectID: projectID, BranchID: version.BranchID, RootID: version.RootID, Path: version.Path,
+	})
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return AttributionResult{}, false, err
+	}
+	if err == nil && head.VersionID == versionID {
+		out, err := s.QueryAttribution(ctx, projectID, sourcebranch.ID(version.BranchID), version.RootID, version.Path)
+		return out, err == nil, err
+	}
+	state, err := s.comparisons.versionTextState(ctx, versionID)
+	if err != nil || state == nil {
+		return AttributionResult{}, false, err
+	}
+	out, err := s.comparisons.savedTextAttribution(ctx, projectID, versionID, AttributionResult{FileID: version.FileID, HeadSHA256: version.ContentSha256})
+	return out, err == nil, err
+}
+
 func (s *History) QueryAttribution(
 	ctx context.Context,
 	projectID string, branch sourcebranch.ID, rootID, path string,

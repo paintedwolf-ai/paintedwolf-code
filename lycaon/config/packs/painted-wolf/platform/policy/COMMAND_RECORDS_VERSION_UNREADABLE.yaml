@@ -1,0 +1,46 @@
+spec_version: "1.0"
+id: COMMAND_RECORDS_VERSION_UNREADABLE
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {class: python_execution}
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_discovery, paintedwolf.database_relation, paintedwolf.next_steps, paintedwolf.path, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.records_example, paintedwolf.records_version, paintedwolf.records_version_lost, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "COMMAND_RECORDS_VERSION_UNREADABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+message: The named version cannot be read
+what: >-
+  {% if paintedwolf.records_version_lost %}The text of version {{ paintedwolf.records_version }} is not kept{% else %}Version {{ paintedwolf.records_version }} is not recorded{% if paintedwolf.path %} for {{ paintedwolf.path }}{% endif %} on your branch{% endif %}, so the statement did not run.
+cause: >-
+  {% if paintedwolf.records_version_lost %}The version is recorded, but its text was never stored or was removed since.{% else %}The id is wrong, or it belongs to another file or to a branch you do not read.{% endif %}
+why: >-
+  Another version is never compared in its place.{% if paintedwolf.database_commits %} Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
+fix: >-
+  Name a version that source_changes lists for this file.{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %} {{ paintedwolf.next_steps }}
+instead: ''
+x-paintedwolf-scenarios:
+  - id: unknown-version
+    vars:
+      tool: command
+      path: src/server.go
+      records_version: v_unknown
+      records_version_lost: false
+      database_relation: source_changes
+      records_example: "SELECT path, version_id, parent_version_id FROM source_changes ORDER BY seq DESC LIMIT 20"
+      database_discovery: '"$db/app.db"'
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: text-not-kept
+    vars:
+      tool: command
+      path: src/server.go
+      records_version: v_old
+      records_version_lost: true
+      database_commits: 1
+      program_effects_final: true
+      program_completed_effects: 1
+      program_uncertain_effects: 0

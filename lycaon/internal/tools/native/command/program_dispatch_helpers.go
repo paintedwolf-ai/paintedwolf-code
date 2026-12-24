@@ -272,18 +272,18 @@ func (d *ProgramDispatcher) Redirections() (commandprogram.InputRedirection, com
 	in, out := d.redirections(forkPaths, d.publication.admission())
 	wrappedIn := d.publication.wrapInput(in, forkPaths)
 	wrappedOut := d.publication.wrapOutput(out, forkPaths)
-	if reach, ok := recordsScopeReach(context.Background(), d); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
-		reader := reach.ReaderRole()
+	if reader, only := d.recordsOnly(context.Background()); only {
 		return recordsScopedInput{inner: wrappedIn, paths: forkPaths, reader: reader}, recordsScopedOutput{reader: reader}
 	}
 	return wrappedIn, wrappedOut
 }
 
-func recordsScopeReach(ctx context.Context, d *ProgramDispatcher) (recordrelations.Reach, bool) {
-	if d == nil || d.run == nil || d.run.executor == nil || d.run.executor.Metadata == nil {
-		return recordrelations.Reach{}, false
+// recordsOnly reports whether this frame's profile may only read records.
+func (d *ProgramDispatcher) recordsOnly(ctx context.Context) (reader string, only bool) {
+	if d == nil || d.run == nil || d.run.executor == nil {
+		return "", false
 	}
-	return d.run.executor.Metadata.ProfileRecordsReach(ctx, d.run.tc.Identity.SessionID, d.run.tc.ProfileID(), recordrelations.Topology{})
+	return d.run.executor.Metadata.ProfileCommandScope(ctx, d.run.tc.Identity.SessionID, d.run.tc.ProfileID())
 }
 
 func recordsScopeCommand(name string) bool {
@@ -332,9 +332,8 @@ func checkRecordsScopePrepared(
 	mode string,
 	request commandprogram.OperationRequest,
 	prepared NativePrepared,
-	reach recordrelations.Reach,
+	reader string,
 ) error {
-	reader := reach.ReaderRole()
 	form, ok := recordrelations.LookupRecordsCommandForm(spec.Name)
 	if !ok {
 		return recordsScopeReject(spec.Name, reader)

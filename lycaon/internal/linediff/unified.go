@@ -1,4 +1,4 @@
-package sourceview
+package linediff
 
 import (
 	"fmt"
@@ -16,16 +16,16 @@ func SplitLines(s string) []string {
 	return strings.Split(s, "\n")
 }
 
-// DiffHunk spans ops[StartOp:EndOp]; starts are one-based line numbers.
-type DiffHunk struct {
+// Hunk spans ops[StartOp:EndOp]; starts are one-based line numbers.
+type Hunk struct {
 	OldStart, OldCount, NewStart, NewCount int
 	StartOp, EndOp                         int
 }
 
-// DiffHunks groups changed ops with context lines; changes closer than
+// Hunks groups changed ops with context lines; changes closer than
 // 2*context+1 kept lines share one hunk. changed decides which op indexes count as
 // changes, so ignored changes neither open nor extend a hunk.
-func DiffHunks(ops []DiffOp, context int, changed func(index int) bool) []DiffHunk {
+func Hunks(ops []Op, context int, changed func(index int) bool) []Hunk {
 	if context < 0 {
 		context = 0
 	}
@@ -44,10 +44,10 @@ func DiffHunks(ops []DiffOp, context int, changed func(index int) bool) []DiffHu
 		}
 		merged = append(merged, span{i, i + 1})
 	}
-	hunks := make([]DiffHunk, 0, len(merged))
+	hunks := make([]Hunk, 0, len(merged))
 	oldLine, newLine, counted := 1, 1, 0
 	for _, c := range merged {
-		h := DiffHunk{StartOp: max(c.start-context, 0), EndOp: min(c.end+context, len(ops))}
+		h := Hunk{StartOp: max(c.start-context, 0), EndOp: min(c.end+context, len(ops))}
 		for _, op := range ops[counted:h.StartOp] {
 			if op.Tag != '+' {
 				oldLine++
@@ -71,21 +71,21 @@ func DiffHunks(ops []DiffOp, context int, changed func(index int) bool) []DiffHu
 	return hunks
 }
 
-// lineTableCells is one line's string header in DiffScript's four-byte cells, and
+// lineTableCells is one line's string header in Script's four-byte cells, and
 // lineScriptCells its entry in the output script.
 const (
 	lineTableCells  = 4
 	lineScriptCells = 6
 )
 
-// UnifiedDiffWithin is UnifiedDiff under a ceiling in DiffScript's cells, line
-// tables included, and returns ErrDiffTooLarge above it. A side that only grew or
+// UnifiedWithin renders a unified diff under a ceiling in Script's cells, line
+// tables included, and returns ErrTooLarge above it. A side that only grew or
 // shrank needs no edit search, so its cost stays linear in the file.
-func UnifiedDiffWithin(fromName, toName, oldText, newText string, context int, maxCells int64) (string, error) {
+func UnifiedWithin(fromName, toName, oldText, newText string, context int, maxCells int64) (string, error) {
 	lines := int64(strings.Count(oldText, "\n") + strings.Count(newText, "\n") + 2)
 	tables := lines * lineTableCells
 	if needed := tables + lines*lineScriptCells; needed > maxCells {
-		return "", &DiffLimitError{maxCells, needed}
+		return "", &LimitError{maxCells, needed}
 	}
 	oldLines, newLines := SplitLines(oldText), SplitLines(newText)
 	if len(oldLines) == 0 && len(newLines) == 0 {
@@ -94,7 +94,7 @@ func UnifiedDiffWithin(fromName, toName, oldText, newText string, context int, m
 	ops, ok := edgeOnlyScript(oldLines, newLines)
 	if !ok {
 		var err error
-		if ops, err = DiffScript(oldLines, newLines, nil, maxCells-tables); err != nil {
+		if ops, err = Script(oldLines, newLines, nil, maxCells-tables); err != nil {
 			return "", err
 		}
 	}
@@ -102,31 +102,31 @@ func UnifiedDiffWithin(fromName, toName, oldText, newText string, context int, m
 }
 
 // edgeOnlyScript answers without a search when, past the common edges, one side
-// has nothing left. It builds the script DiffScript would.
-func edgeOnlyScript(oldLines, newLines []string) ([]DiffOp, bool) {
+// has nothing left. It builds the script Script would.
+func edgeOnlyScript(oldLines, newLines []string) ([]Op, bool) {
 	prefix, suffix := commonEdges(oldLines, newLines, func(a, b string) bool { return a == b })
 	removed, added := len(oldLines)-prefix-suffix, len(newLines)-prefix-suffix
 	if removed > 0 && added > 0 {
 		return nil, false
 	}
-	ops := make([]DiffOp, 0, prefix+removed+added+suffix)
+	ops := make([]Op, 0, prefix+removed+added+suffix)
 	for i := range prefix {
-		ops = append(ops, DiffOp{' ', i, i})
+		ops = append(ops, Op{' ', i, i})
 	}
 	for i := range removed {
-		ops = append(ops, DiffOp{'-', prefix + i, -1})
+		ops = append(ops, Op{'-', prefix + i, -1})
 	}
 	for i := range added {
-		ops = append(ops, DiffOp{'+', -1, prefix + i})
+		ops = append(ops, Op{'+', -1, prefix + i})
 	}
 	for i := range suffix {
-		ops = append(ops, DiffOp{' ', prefix + removed + i, prefix + added + i})
+		ops = append(ops, Op{' ', prefix + removed + i, prefix + added + i})
 	}
 	return ops, true
 }
 
-func renderUnified(fromName, toName string, ops []DiffOp, oldLines, newLines []string, context int) string {
-	hunks := DiffHunks(ops, context, nil)
+func renderUnified(fromName, toName string, ops []Op, oldLines, newLines []string, context int) string {
+	hunks := Hunks(ops, context, nil)
 	if len(hunks) == 0 {
 		return ""
 	}

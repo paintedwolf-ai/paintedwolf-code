@@ -10,14 +10,14 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
-func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request) ([]recordrelations.OverlayPathsRow, error) {
+func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request) ([]recordrelations.OverlayPathsRow, []recordrelations.Incomplete, error) {
 	if d.IsWorker && strings.TrimSpace(d.WorkerID) == "" {
 		// Fail closed: missing worker identity never broadens overlay reach.
-		return nil, nil
+		return nil, nil, nil
 	}
 	entries, err := d.Overlays.OverlayPaths(ctx, d.effectiveRootSession())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	filterOverlay, _ := req.Equal["overlay_id"].(string)
 	filterWorker, _ := req.Equal["worker_id"].(string)
@@ -25,6 +25,7 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 	type key struct{ overlayID, rootID, path string }
 	seen := map[key]bool{}
 	var out []recordrelations.OverlayPathsRow
+	hidden := false
 
 	for _, e := range entries {
 		overlayID := strings.TrimSpace(e.OverlayID)
@@ -47,6 +48,7 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 			continue
 		}
 		if d.VisibleRoots != nil && rootID != "" && !d.VisibleRoots[rootID] {
+			hidden = true
 			continue
 		}
 		k := key{overlayID: overlayID, rootID: rootID, path: p}
@@ -77,7 +79,7 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		}
 		return out[i].Path < out[j].Path
 	})
-	return out, nil
+	return out, d.gap(recordrelations.ReasonWithheld, hidden), nil
 }
 
 func cleanOverlayPath(raw string) string {

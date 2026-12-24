@@ -25,19 +25,24 @@ func (b *rootBinder) readSourceLines(ctx context.Context, req recordrelations.Re
 	if err != nil {
 		return nil, nil, err
 	}
+	_, gaps := b.windowGaps(before)
 	var rows []recordrelations.SourceLinesRow
+	hidden := false
 	for _, rel := range paths {
 		if !readable(rel) {
+			hidden = true
 			continue
 		}
 		res, err := b.cfg.History.Files.QueryAttribution(ctx, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, rel)
-		if isHistoryMissing(err) {
-			continue
-		}
-		if err != nil {
+		if err != nil && !isHistoryMissing(err) {
 			return nil, nil, fmt.Errorf("source_lines attribution %s: %w", rel, err)
 		}
-		if res.FileID == "" {
+		if err != nil || res.FileID == "" {
+			unrecordedPath, err := b.pathGap(ctx, rel)
+			if err != nil {
+				return nil, nil, err
+			}
+			gaps = append(gaps, unrecordedPath...)
 			continue
 		}
 		for _, iv := range res.Intervals {
@@ -62,6 +67,8 @@ func (b *rootBinder) readSourceLines(ctx context.Context, req recordrelations.Re
 			})
 		}
 	}
-	_, gaps := b.windowGaps(before)
+	if hidden {
+		gaps = append(gaps, b.withheld())
+	}
 	return rows, gaps, nil
 }

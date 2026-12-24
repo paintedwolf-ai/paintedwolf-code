@@ -159,9 +159,9 @@ func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, s
 	readers.ScanLatestAttempt = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanLatestAttemptRow, []recordrelations.Incomplete, error) {
 		return p.readScanLatestAttempt(ctx, scope, req)
 	}
-	readers.ScanAccounting = recordrelations.CompleteReader(func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanAccountingRow, error) {
+	readers.ScanAccounting = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanAccountingRow, []recordrelations.Incomplete, error) {
 		return p.readScanAccounting(ctx, scope, sessionID, req)
-	})
+	}
 }
 
 type resolvedScanPass struct {

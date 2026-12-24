@@ -386,6 +386,7 @@ const costMissing = 1e12
 // arguments, whether a limit and an offset follow them, and the order.
 type readPlan struct {
 	Equal  []int   `json:"e,omitempty"`
+	Stated []int   `json:"s,omitempty"`
 	Limit  bool    `json:"l,omitempty"`
 	Offset bool    `json:"o,omitempty"`
 	Order  []order `json:"b,omitempty"`
@@ -416,6 +417,9 @@ func (t *table) BestIndex(info *vtab.IndexInfo) error {
 		}
 		arg++
 		plan.Equal = append(plan.Equal, c.Column)
+		if c.Constant {
+			plan.Stated = append(plan.Stated, c.Column)
+		}
 	}
 	t.planFirst(info, &plan, arg)
 	encoded, err := json.Marshal(plan)
@@ -616,6 +620,12 @@ func (t *table) request(encoded string, vals []vtab.Value) (recordrelations.Requ
 		}
 		req.Equal[cols[col].Name] = vals[i]
 	}
+	for _, col := range plan.Stated {
+		if col < 0 || col >= len(cols) {
+			return req, errors.New("invalid record filter")
+		}
+		req.Stated = append(req.Stated, cols[col].Name)
+	}
 	req.Columns = t.m.readCols[t.rel.object.Name]
 	if !plan.Limit {
 		return req, nil
@@ -749,6 +759,7 @@ func readCacheKey(alias, object string, req recordrelations.Request) string {
 	} else {
 		writeLenStr("")
 	}
+	writeLenStr(strings.Join(req.Stated, ","))
 	keys := make([]string, 0, len(eq))
 	for k := range eq {
 		keys = append(keys, k)

@@ -36,7 +36,19 @@ type databaseRelease func() error
 
 func (f databaseRelease) Close() error { return f() }
 
-func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin, sink tools.RecordSink, pipe any, dbKind recordrelations.Database, dbOperand, rootID string) {
+// recordDatabases holds the quoted operands of the databases one command read:
+// records.db, and the root database when it opened one.
+type recordDatabases struct{ records, root string }
+
+func (d recordDatabases) directQuery(rel recordrelations.Relation) string {
+	operand := d.records
+	if rel.Database == recordrelations.RootDatabase {
+		operand = d.root
+	}
+	return shell.DirectRecordQuery(rel, rel.Database, operand)
+}
+
+func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin, sink tools.RecordSink, pipe any, databases recordDatabases, rootID string) {
 	relName, id, ok := evidence.ParseRecordSourcePin(pin.SourceID)
 	if !ok {
 		return
@@ -45,26 +57,26 @@ func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin, 
 	if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
 		return
 	}
-	directQuery := shell.DirectRecordQueryForDatabase(rel, dbKind, dbOperand)
 	out.AddEmittedRecordPin(tools.EmittedRecordPin{
 		SourceID:     pin.SourceID,
 		Relation:     relName,
 		EvidenceKind: string(rel.Evidence.Kind),
 		RecordID:     id,
-		DirectQuery:  directQuery,
+		DirectQuery:  databases.directQuery(rel),
 		RootID:       rootID,
 		Sink:         sink,
 		Pipe:         pipe,
 	})
 }
 
-func recordDatabaseUncreditedReads(out *tools.ToolInvocationOut, reads []shell.UncreditedRecordRead, rootID string) {
+func recordDatabaseUncreditedReads(out *tools.ToolInvocationOut, reads []shell.UncreditedRecordRead, databases recordDatabases, rootID string) {
 	for _, u := range reads {
+		rel, _ := recordrelations.Lookup(u.Relation)
 		out.AddUncreditedRecordRead(tools.UncreditedRecordRead{
 			Relation:     u.Relation,
 			EvidenceKind: u.EvidenceKind,
 			Reason:       u.Reason,
-			DirectQuery:  u.DirectQuery,
+			DirectQuery:  databases.directQuery(rel),
 			RootID:       rootID,
 		})
 	}
@@ -89,10 +101,11 @@ func selectDatabaseOperationMode(ctx context.Context, boundary *sandbox.Boundary
 		return "", false
 	}
 	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-	recordsScoped := false
-	if reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{}); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
-		recordsScoped = true
+	reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{})
+	if !ok {
+		return "", false
 	}
+	recordsScoped := reach.CommandScope == recordrelations.CommandScopeRecords
 	return commandmode.SelectModeUnder(spec, bound, entry.Records() || recordsScoped || tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
 }
 
@@ -131,9 +144,11 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		scope := command.DatabaseScopeFor(dispatch, request)
 		recordsScoped := false
 		if tc := paths.ToolContext(); boundary != nil {
-			if reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{}); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
-				recordsScoped = true
+			reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{})
+			if !ok {
+				return command.NativePrepared{}, recordaccess.ErrUnavailable
 			}
+			recordsScoped = reach.CommandScope == recordrelations.CommandScopeRecords
 		}
 		mode, known := commandmode.SelectModeUnder(spec, bound, entry.Records() || recordsScoped || !scope.Writable)
 		if !known {
@@ -175,16 +190,15 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
 				}
 				sink, pipe := tools.RecordSinkFromContext(ctx)
-				dbKind := recordrelations.RootDatabase
-				if entry.Records() {
-					dbKind = recordrelations.RecordsDatabase
+				databases := recordDatabases{records: workspace.QuotedOperand(frame.Namespace(), workspace.RecordsName)}
+				if !entry.Records() {
+					databases.root, _, _ = frame.Operand(entry.RootID(), entry.Label)
 				}
-				dbOperand, _, _ := frame.Operand(entry.RootID(), entry.Label)
 				rootID := entry.RootID()
 				output := &databaseOutput{
 					sink: streams.Output,
 					onRecordPin: func(pin toolcontract.SourcePin) {
-						recordEmittedPin(tc.Effects.Out, pin, sink, pipe, dbKind, dbOperand, rootID)
+						recordEmittedPin(tc.Effects.Out, pin, sink, pipe, databases, rootID)
 					},
 				}
 				identity := tc.Identity
@@ -214,7 +228,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					command.MarkUntrustedOutput(ctx)
 				}
 				gate.Finish(ctx, result, err)
-				recordDatabaseUncreditedReads(tc.Effects.Out, result.UncreditedRecordReads, rootID)
+				recordDatabaseUncreditedReads(tc.Effects.Out, result.UncreditedRecordReads, databases, rootID)
 				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.EffectNone}
 				if n := len(result.Commits); n != 0 {
 					receipt := result.Commits[n-1]

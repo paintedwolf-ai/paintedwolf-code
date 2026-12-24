@@ -126,7 +126,7 @@ func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, cache *s
 	for i := range rows {
 		rows[i].ProofDigest = digest
 	}
-	return rows, unrecorded, nil
+	return rows, append(unrecorded, scanGaps(scope.RootID, withheld, *rec)...), nil
 }
 
 func (s RootScope) proofDigest(answer answerScope, proof scanbase.PassProof) string {
@@ -153,7 +153,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 	if i < 0 {
 		return nil, nil, &scanbase.DrilldownReject{Code: policycode.ScanPassNotFound, Data: map[string]any{"pass_id": passID}}
 	}
-	unrecorded, err := p.unrecordedRoots(ctx, scope, passID)
+	incomplete, err := p.unrecordedRoots(ctx, scope, passID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -162,6 +162,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 		return nil, nil, err
 	}
 	scans, withheld := visible.Scans(allScans)
+	incomplete = append(incomplete, scanGaps(scope.RootID, withheld, scans...)...)
 	covered, err := scanbase.AnswerPassRoot(passID, passes[i].WantedScanners(scope.RootID), scans)
 	if err != nil {
 		return nil, nil, err
@@ -191,7 +192,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 	}
 	unstarted := slices.DeleteFunc(slices.Clone(covered.Missing), func(scanner string) bool { return started[scanner] })
 	if len(unstarted) == 0 {
-		return rows, unrecorded, nil
+		return rows, incomplete, nil
 	}
 	phases, err := p.unstartedPhases(ctx, scope, passes[i])
 	if err != nil {
@@ -207,7 +208,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 		r.PassPhase = stringPtr(string(phase))
 		rows = append(rows, r)
 	}
-	return rows, unrecorded, nil
+	return rows, incomplete, nil
 }
 
 // unstartedPhases reports where a scanner without a scan of this root stands.
@@ -323,6 +324,10 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cach
 	appendBucket("resolved", cmpResult.ResolvedFindings)
 	appendBucket("persisted", cmpResult.PersistedFindings)
 
+	incomplete := append(unrecorded, scanGaps(scope.RootID, answer.withheld, *newRec, *oldRec)...)
+	if cmpResult.Truncated {
+		incomplete = append(incomplete, recordrelations.Incomplete{Reason: recordrelations.ReasonBudget, Subject: scope.RootID, Count: 1})
+	}
 	digest := scope.proofDigest(answer, scanbase.PassProof{
 		Operation:      "scan_comparison",
 		ResultDigest:   scanbase.ComputeResultDigest("scan_comparison", canonical...),
@@ -332,27 +337,27 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cach
 	for i := range rows {
 		rows[i].ProofDigest = digest
 	}
-	return rows, unrecorded, nil
+	return rows, incomplete, nil
 }
 
 // readScanAccounting is a pure read-only preview of workflow scan accounting
 // scoped to this root before computing rows. It records nothing; accounting is
 // recorded only by the workflow gate's host action.
-func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sessionID string, req recordrelations.Request) ([]recordrelations.ScanAccountingRow, error) {
+func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sessionID string, req recordrelations.Request) ([]recordrelations.ScanAccountingRow, []recordrelations.Incomplete, error) {
 	if p.Accounting == nil || strings.TrimSpace(sessionID) == "" {
-		return nil, ErrScanAccountingNotInWorkflow
+		return nil, nil, ErrScanAccountingNotInWorkflow
 	}
 	selector, err := parseSelectorArg(reqString(req, "selector"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	visible, err := scope.inventory(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	preview, err := p.Accounting.PreviewAccounting(ctx, sessionID, visible, selector, reqString(req, "inventory_revision"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	canonical := make([]string, 0, len(preview.Rows))
 	rows := make([]recordrelations.ScanAccountingRow, 0, len(preview.Rows))
@@ -388,7 +393,7 @@ func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sess
 	for i := range rows {
 		rows[i].ProofDigest = digest
 	}
-	return rows, nil
+	return rows, withheldGap(scope.RootID, preview.Withheld), nil
 }
 
 // AccountingNotInWorkflowError is a typed coded error for scan_accounting()

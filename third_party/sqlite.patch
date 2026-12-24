@@ -71,7 +71,7 @@
  }
 --- a/vtab/vtab.go
 +++ b/vtab/vtab.go
-@@ -232,12 +232,11 @@
+@@ -232,12 +232,14 @@
  	OpOFFSET
  )
  
@@ -85,6 +85,9 @@
 +	Column    int
 +	Op        ConstraintOp
 +	Usable    bool
++	// Constant reports that an equality's value is known while planning: the
++	// statement states it, instead of taking it from another table's row.
++	Constant bool
  	// ArgIndex selects which position in argv[] (0-based) should contain the
  	// RHS value for this constraint when Filter is called. Set to -1 to ignore.
  	ArgIndex int
@@ -105,7 +108,22 @@
  	global := defaultDriver()
  	for name, mod := range global.modules {
  		if err := c.registerSingleModule(global, name, mod); err != nil {
-@@ -450,12 +458,19 @@
+@@ -391,6 +399,14 @@
+ 	return sqlite3.SQLITE_OK
+ }
+ 
++// constraintConstant reports whether SQLite knows a constraint's right side.
++func constraintConstant(tls *libc.TLS, pInfo uintptr, i int32) bool {
++	size := int(unsafe.Sizeof(uintptr(0)))
++	value := tls.Alloc(size)
++	defer tls.Free(size)
++	return sqlite3.Xsqlite3_vtab_rhs_value(tls, pInfo, i, value) == sqlite3.SQLITE_OK
++}
++
+ // vtabBestIndexTrampoline maps sqlite3_index_info to vtab.IndexInfo and
+ // delegates to Table.BestIndex. It also mirrors constraint and ORDER BY
+ // information into the Go structure.
+@@ -450,12 +466,21 @@
  			case sqlite3.SQLITE_INDEX_CONSTRAINT_OFFSET:
  				op = vtab.OpOFFSET
  			}
@@ -115,6 +133,7 @@
 +					collation = libc.GoString(p)
 +				}
 +			}
++			constant := op == vtab.OpEQ && c.Fusable != 0 && constraintConstant(tls, pInfo, int32(i))
  			cs = append(cs, vtab.Constraint{
 -				Column:   int(c.FiColumn),
 -				Op:       op,
@@ -125,6 +144,7 @@
 +				Column:    int(c.FiColumn),
 +				Op:        op,
 +				Usable:    c.Fusable != 0,
++				Constant:  constant,
 +				ArgIndex:  -1, // 0-based; -1 means ignore
 +				Omit:      false,
  			})

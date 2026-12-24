@@ -17,7 +17,9 @@ func RenderWorkerLegInject(ctx context.Context, renderer *prompts.InjectRenderer
 	}
 	data := BuildWorkerLegInjectData(legCtx)
 	vars := WorkerLegInjectToMap(data)
-	vars["can_read_shared_findings"] = reader.CanReadRecordRelation(recordrelations.SharedFindings)
+	if reader.CanReadRecordRelation(recordrelations.SharedFindings) {
+		vars["records_operand"] = prompts.RecordsOperand(reader)
+	}
 	block, err := anchor.RenderInformWithReader(ctx, anchor.InjectWorkerLeg, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, reader, vars)
 	if err != nil {
 		return "", err

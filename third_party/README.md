@@ -422,7 +422,8 @@ module was verified before applying [sqlite.patch](sqlite.patch).
 The replacement in `lycaon/go.mod` keeps one driver for application storage
 and workspace SQL. The patch exposes SQLite's tokenizer and single-statement
 prepare metadata, autocommit state, and statement effects. A connection can
-report where the columns of the running statement come from. It keeps a scoped
+report where the columns of the running statement come from. A virtual table
+learns which equalities the statement states with a constant. It keeps a scoped
 work limit active through prepare, stepping and finalization alongside normal
 context cancellation. Workspace connections opt into raw text and a row byte
 limit before copying variable-width results. Their private virtual table

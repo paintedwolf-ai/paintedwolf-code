@@ -168,6 +168,24 @@ func unrecorded(subject string) recordrelations.Incomplete {
 	return recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory, Subject: subject, Count: 1}
 }
 
+// withheld reports records of this root that the reader may not see.
+func (b *rootBinder) withheld() recordrelations.Incomplete {
+	return recordrelations.Incomplete{Reason: recordrelations.ReasonWithheld, Subject: b.label(), Count: 1}
+}
+
+// pathGap reports a named path the ledger never recorded, since no rows would
+// read as an unchanged file.
+func (b *rootBinder) pathGap(ctx context.Context, relPath string) ([]recordrelations.Incomplete, error) {
+	_, err := resolveRecordedFile(ctx, b.cfg.History.Files, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, relPath)
+	if isHistoryMissing(err) {
+		return []recordrelations.Incomplete{unrecorded(relPath)}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("recorded file %s: %w", relPath, err)
+	}
+	return nil, nil
+}
+
 // treeGap reports a worker folder that could not be compared with its start.
 // A cancelled statement fails instead.
 func treeGap(ctx context.Context, err error, subject string) ([]recordrelations.Incomplete, error) {
@@ -185,15 +203,6 @@ func (b *rootBinder) sessionFloor(ctx context.Context) (int64, bool, error) {
 		return 0, true, nil
 	}
 	return b.cfg.History.Files.SessionActivityFloor(ctx, b.cfg.ProjectID, b.cfg.SessionID)
-}
-
-// retainedVersionPath is NULL when the version's bytes are not retained.
-func (b *rootBinder) retainedVersionPath(ctx context.Context, versionID, selector, relPath string) (*string, error) {
-	stored, err := b.storedVersions(ctx, []string{versionID})
-	if err != nil {
-		return nil, err
-	}
-	return b.storedVersionPath(stored, versionID, selector, relPath), nil
 }
 
 func (b *rootBinder) storedVersions(ctx context.Context, versionIDs []string) (map[string]sourceledger.StoredVersion, error) {
