@@ -59,7 +59,7 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if ms := db.StringFromNull(r.MergeStatus); ms != "" {
 		status := api.WorkerMergeStatus(ms)
 		if err := api.ValidateWorkerMergeStatus(status); err != nil {
-			return nil, fmt.Errorf("worker job %s: %w", r.ID, err)
+			return nil, fmt.Errorf("worker job %s: %w: %w", r.ID, db.ErrDamaged, err)
 		}
 		task.MergeStatus = status
 	}
@@ -105,7 +105,7 @@ func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.Wo
 	for _, row := range rows {
 		mergeStatus := api.WorkerMergeStatus(db.StringFromNull(row.MergeStatus))
 		if err := api.ValidateWorkerMergeStatus(mergeStatus); err != nil {
-			return fmt.Errorf("worker prerequisite %s: %w", row.ID, err)
+			return fmt.Errorf("worker prerequisite %s: %w: %w", row.ID, db.ErrDamaged, err)
 		}
 		upstream := api.WorkerTask{Status: api.WorkerStatus(row.Status), MergeStatus: mergeStatus}
 		if err := db.UnmarshalJSON(row.ScopeJson, &upstream.Scope); err != nil {

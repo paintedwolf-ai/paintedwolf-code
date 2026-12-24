@@ -51,6 +51,7 @@ type Store struct {
 	onProcessObserve      func(sessionID, handle string)
 	matchReceiptMint      MatchReceiptMint
 	diagnostics           diagnosticObserver
+	unrecorded            unrecorded
 }
 
 // NewStore requires the authority checker that rechecks each owner's grants

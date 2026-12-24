@@ -52,7 +52,7 @@ func (f *entryFixture) engine(t *testing.T) *LoopEngine {
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
 		return &api.Session{ID: f.Session, Status: api.SessionStatusIdle}, nil
 	}
-	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 	deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
 		if err := delivery.Admitted(); err != nil {
 			return nil, err
@@ -138,7 +138,7 @@ func TestCommandEntryUserInputInterruptsAParkedSleep(t *testing.T) {
 	f := newEntryFixture(t, programtest.NewWaitingProgram(programtest.NewManualClock(), programtest.SleepState(600*time.Second)))
 	parked := f.parkCall(t, "sleep 600")
 	f.loop.Waits.InterruptSleep(t.Context(), f.Session)
-	ended := f.loop.Deliveries.TakeEndedWaits(t.Context(), f.Session)
+	ended := takeEndedWaits(t, f.loop, f.Session)
 	if len(ended) != 1 || ended[0].Outcome != "interrupted" || ended[0].Code != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("ended waits %+v", ended)
 	}
