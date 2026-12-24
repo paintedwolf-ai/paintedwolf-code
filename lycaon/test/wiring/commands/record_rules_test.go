@@ -55,9 +55,9 @@ var toolCalls = map[string]map[string]any{
 	toolcontract.ToolTask:           wiring.TaskToolArgs("path-explorer", "Read the notes"),
 }
 
-// finishedWorker gives the session a worker "helper" whose result nobody has
-// accounted for.
-func (s *commandProgramSession) finishedWorker(t *testing.T) {
+// helper gives the session a worker "helper". It works on its round, or has
+// finished it with a result that nobody has accounted for.
+func (s *commandProgramSession) helper(t *testing.T, finished bool) {
 	t.Helper()
 	now, ctx := timelayout.Format(time.Now().UTC()), t.Context()
 	child, job := "child-"+s.session, "job-"+s.session
@@ -75,6 +75,9 @@ func (s *commandProgramSession) finishedWorker(t *testing.T) {
 	testutil.FailErr(t, "insert job", err)
 	_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "admit-" + job}, w.WorkerID, workerrecords.RoundSpec{JobID: job, ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit round", err)
+	if !finished {
+		return
+	}
 	_, err = s.h.DB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "helper#1-"+s.session, job, now)
 	testutil.FailErr(t, "insert result", err)
 	_, err = db.New(s.h.DB).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), JobID: job})
@@ -158,27 +161,28 @@ func (c ruledCall) decline(t *testing.T, card wire.CheckpointEvent) {
 	testutil.FailErr(t, "decline", err)
 }
 
-// inChat makes the call in a chat that has a plan and a finished worker.
-func (p *programHost) inChat(t *testing.T, tool string, args map[string]any, rules string) ruledCall {
+// inChat makes the call in a chat that has a plan and a worker, which still works
+// if the call is to stop it.
+func (p *programHost) inChat(t *testing.T, a ruledAttempt, rules string) ruledCall {
 	t.Helper()
 	s := p.withClient(t, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
-		Pattern: "run the program", ToolCalls: []llm.MockToolCall{{ID: "program-1", Name: tool, Args: args}}, FollowUpText: "Program finished.",
+		Pattern: "run the program", ToolCalls: []llm.MockToolCall{{ID: "program-1", Name: a.calls, Args: a.args}}, FollowUpText: "Program finished.",
 	}}}), wire.CreateSessionRequest{}, rules)
 	s.h.SeedProgress(t, t.Context(), s.session)
 	testutil.FailErr(t, "orient", s.h.Workflows.Manager.Fanout.RecordBoardOrientReady(t.Context(), s.session, "program-orient"))
-	s.finishedWorker(t)
+	s.helper(t, a.tool != toolcontract.ToolWorkerCancel)
 	return ruledCall{s, func() error { return s.prompt(t.Context()) }}
 }
 
 // inWorker makes the call in a worker that has read the notes.
-func (p *programHost) inWorker(t *testing.T, tool string, args map[string]any, rules string) ruledCall {
+func (p *programHost) inWorker(t *testing.T, a ruledAttempt, rules string) ruledCall {
 	t.Helper()
 	scripts := wiring.NewQueuedWorkerScripts()
 	s := p.withClient(t, scripts.Mock(&p.h), wire.CreateSessionRequest{}, rules)
 	s.h.SeedProgress(t, t.Context(), s.session)
 	scripts.Push("implementer",
 		wire.ToolCall{ID: "read-1", Name: toolcontract.ToolCommand, Args: map[string]any{"command": "cat -n notes.txt"}},
-		wire.ToolCall{ID: "program-1", Name: tool, Args: args},
+		wire.ToolCall{ID: "program-1", Name: a.calls, Args: a.args},
 		wire.ToolCall{ID: "complete-1", Name: toolcontract.ToolCompleteLeg, Args: map[string]any{
 			"leg_status": "partial", "brief": "Read the notes.",
 			"objectives_met": []any{"Read the notes."}, "remaining_risk": []any{"No edit was requested."},
@@ -197,6 +201,14 @@ type ruledAttempt struct {
 	name, tool, calls, changes string
 	args                       map[string]any
 	inWorker                   bool
+}
+
+func (p *programHost) attempt(t *testing.T, a ruledAttempt, rules string) ruledCall {
+	t.Helper()
+	if a.inWorker {
+		return p.inWorker(t, a, rules)
+	}
+	return p.inChat(t, a, rules)
 }
 
 // ruledAttempts has every operation that the product declares as a row, and each
@@ -263,10 +275,7 @@ func TestRulesForAToolHoldForItsRows(t *testing.T) {
 					fmt.Fprintf(&rules, "  - category: tool\n    pattern: %s\n    effect: %s\n", tool, effect)
 				}
 			}
-			if a.inWorker {
-				return p.inWorker(t, a.calls, a.args, rules.String())
-			}
-			return p.inChat(t, a.calls, a.args, rules.String())
+			return p.attempt(t, a, rules.String())
 		}
 		if a.tool == "" {
 			t.Run(a.name+"/stands for no call", func(t *testing.T) {
@@ -321,12 +330,7 @@ func TestARowAsksWhenItsToolDoes(t *testing.T) {
 	for _, posture := range gate.AllPostures() {
 		p.usePosture(t, posture)
 		questions := func(t *testing.T, a ruledAttempt) (asked int) {
-			var c ruledCall
-			if a.inWorker {
-				c = p.inWorker(t, a.calls, a.args, "")
-			} else {
-				c = p.inChat(t, a.calls, a.args, "")
-			}
+			c := p.attempt(t, a, "")
 			was := c.written(t, a)
 			done := c.cards(t, func(card wire.CheckpointEvent) bool {
 				asked++
