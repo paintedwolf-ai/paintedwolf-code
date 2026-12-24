@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -66,7 +67,7 @@ func TestLivePromptWaitsForPreparationAndUsesOperationID(t *testing.T) {
 	}))
 	defer server.Close()
 	client := liveClient{base: server.URL, token: "fixture", http: server.Client()}
-	testutil.FailErr(t, "post prepared prompt", client.postPromptAndWait(t.Context(), "session", "inspect", 5*time.Second))
+	testutil.FailErr(t, "post prepared prompt", client.postPromptAndWait(t.Context(), "session", "inspect", DefaultLiveTimeout))
 	if posted.Load() != 1 {
 		t.Fatalf("posted %d prompts, want one", posted.Load())
 	}
@@ -75,23 +76,32 @@ func TestLivePromptWaitsForPreparationAndUsesOperationID(t *testing.T) {
 func TestLivePreparationStopsOnFailureOrDeadline(t *testing.T) {
 	for _, status := range []wire.SessionStatus{wire.SessionStatusError, wire.SessionStatusPreparing} {
 		t.Run(string(status), func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet {
-					t.Error("unprepared session received a prompt")
+			synctest.Test(t, func(t *testing.T) {
+				client := inMemoryClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method != http.MethodGet {
+						t.Error("unprepared session received a prompt")
+					}
+					_ = json.NewEncoder(w).Encode(wire.Session{Status: status})
+				}))
+				err := client.postPromptAndWait(t.Context(), "session", "inspect", time.Minute)
+				if err == nil {
+					t.Fatal("unprepared session accepted")
 				}
-				_ = json.NewEncoder(w).Encode(wire.Session{Status: status})
-			}))
-			defer server.Close()
-			client := liveClient{base: server.URL, token: "fixture", http: server.Client()}
-			err := client.postPromptAndWait(t.Context(), "session", "inspect", 100*time.Millisecond)
-			if err == nil {
-				t.Fatal("unprepared session accepted")
-			}
-			if status == wire.SessionStatusPreparing && !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("preparation deadline: %v", err)
-			}
+				if expired := errors.Is(err, context.DeadlineExceeded); expired != (status == wire.SessionStatusPreparing) {
+					t.Fatalf("status %s ended the wait with: %v", status, err)
+				}
+			})
 		})
 	}
+}
+
+// inMemoryClient reaches handler without the loopback network, so that a time limit
+// inside a synctest bubble expires only when nothing else can happen.
+func inMemoryClient(t *testing.T, handler http.Handler) *liveClient {
+	t.Helper()
+	client := newLiveClient("http://example.com", "fixture")
+	client.http.Transport = httptest.NewTestServer(t, handler).Client().Transport
+	return client
 }
 
 func serveIdleEvents(w http.ResponseWriter, r *http.Request) {
@@ -139,7 +149,7 @@ func TestLiveFailedTurnSettlesWithoutAssistantReply(t *testing.T) {
 	}))
 	defer server.Close()
 	client := newLiveClient(server.URL, "fixture")
-	err := client.postPromptAndWait(t.Context(), "session", "fail", time.Minute)
+	err := client.postPromptAndWait(t.Context(), "session", "fail", DefaultLiveTimeout)
 	var failure *ExecutionFailure
 	if !errors.As(err, &failure) || failure.Code != "provider_request_rejected" {
 		t.Fatalf("failure = %v, want structured provider code", err)
