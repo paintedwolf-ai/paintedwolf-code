@@ -79,5 +79,5 @@ func writeRejectRefusal(streams commandprogram.Streams, command string, cause er
 	if refusal, ok := guidance.RefusalFromError(cause); ok {
 		policyCopy = refusal.Copy
 	}
-	writeShellRefusal(streams.Error, command, subject, reject.Code, policyCopy, reject.Data)
+	writeShellRefusal(streams.Error, command, subject, reject.Code.String(), policyCopy, reject.Data)
 }

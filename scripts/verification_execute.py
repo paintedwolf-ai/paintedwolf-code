@@ -16,8 +16,8 @@ import threading
 from verification_batch import active_members, child_options, stop_child, write_lease
 from verification_history import estimate, package_durations, read_history, record_duration, record_package_durations
 from verification_plan import catalog, digest_command, expand, flag_tags, resolve_request, stage_key, unscoped
-from verification_resources import (Reservation, blocked_reason, bounded_environment, capacity, demand, entries,
-                                    go_stage_environment, order_of, profile, bounded_profile, stage_profile)
+from verification_resources import (Reservation, allocated_resources, blocked_reason, bounded_environment, capacity,
+                                    demand, entries, go_stage_environment, order_of, profile, bounded_profile, stage_profile)
 from verification_health import identity
 from verification_lifecycle.grants import allocated, limited_git
 from verification_lifecycle.go_flags import go_flags
@@ -27,6 +27,7 @@ from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
 from verification_cache import Maintenance
 from verification_lifecycle.cache_lock import stage_cache
+from verification_results import GO_TERMINAL_ACTIONS
 from verification_state import read_json, read_state, write_json
 
 if os.name != "nt":
@@ -569,10 +570,10 @@ class Executor:
         requested = self.plan["batch"]["workers"]
         spec = stage_profile(self.queue, stage, self.catalog, requested, os.environ, packages)
         workers = demand(spec, requested)
-        return {"ticket": "~", "name": stage["name"], "state": "queued", "locks": spec["locks"],
-                "shared_locks": spec.get("shared_locks", []),
+        return {"ticket": "~", "name": stage["name"], "state": "queued",
+                **allocated_resources(spec, workers=workers),
                 "estimate": estimate(self.history, stage["name"]),
-                "workers": workers, "floor": spec.get("floor", workers), "order": order_of(request)}
+                "floor": spec.get("floor", workers), "order": order_of(request)}
 
     def start_stage(self, peers, stage_id, pool, active_reservations=None):
         _, first, _, _ = peers[0]
@@ -646,8 +647,7 @@ class Executor:
         for request, _, _, index in peers:
             self.running[request["ticket"]].add(index)
         result = {"stage_id": stage_id, "names": names, "command": command, "consumers": consumers,
-                  "queued_at": queued_at, "log": str(log), "workers": reservation.entry["workers"],
-                  "locks": reservation.entry["locks"], "shared_locks": reservation.entry["shared_locks"]}
+                  "queued_at": queued_at, "log": str(log), **allocated_resources(reservation.entry)}
         if artifacts is not None:
             result["artifacts"] = artifacts
         job = {"future": future, "first": first, "key": key, "packages": packages, "reservation": reservation,
@@ -768,7 +768,7 @@ class Executor:
             failures = {**job["failures"], **job["events"].failures()}
             for package in packages:
                 action = report.get("packages", {}).get(package)
-                status = "unverified" if not valid or action not in {"pass", "skip", "fail"} else (
+                status = "unverified" if not valid or action not in GO_TERMINAL_ACTIONS else (
                     "failed" if action == "fail" else "passed")
                 if package in failures:
                     status = "failed"

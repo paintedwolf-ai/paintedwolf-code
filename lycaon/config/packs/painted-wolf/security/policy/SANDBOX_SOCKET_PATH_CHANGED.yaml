@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_SOCKET_PATH_CHANGED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox_socket
+x-paintedwolf-families: [isolation]
 message: socket grant changed before use
 what: A host-approved socket grant is no longer usable for this invocation.
 cause: The approved enforcement mode, live socket binding, or pathname is no longer available. A retained binding cannot be reconstructed from its saved pathname.

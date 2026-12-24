@@ -339,14 +339,9 @@ func (s *ReadStore) hydrateScans(ctx context.Context, scans []api.CodeScan) ([]a
 	return scans, nil
 }
 
-// Comparisons and incremental bases require coverage of every admitted file.
-func CoversGeneration(status api.ScanCoverageStatus) bool {
-	return status == api.ScanCoverageComplete || status == api.ScanCoverageBounded
-}
-
 // EstablishesAuthority reports whether a scan completed with generation coverage.
 func EstablishesAuthority(scan api.CodeScan) bool {
-	return scan.Status == api.CodeScanStatusComplete && CoversGeneration(scan.CoverageStatus)
+	return scan.Status == api.CodeScanStatusComplete && scan.CoverageStatus.IsEstablishesAbsence()
 }
 
 // FinalizeCompleteJSON atomically commits completion and its finding set.

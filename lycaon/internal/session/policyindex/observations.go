@@ -120,7 +120,6 @@ func (m *Service) ResolveCurrent(ctx context.Context, sess *api.Session, history
 	if delivery.ActiveRootID == "" {
 		delivery.ActiveRootID = active.ID
 	}
-	delivery.ActiveRootHasNested = m.activeRootHasNested(ctx, sess.ID, active.Path)
 	if err != nil {
 		unavailable, diagnosticErr := m.unavailable(ctx, sess, err)
 		if diagnosticErr != nil {
@@ -163,18 +162,7 @@ func (m *Service) ProjectRoot(ctx context.Context, sess *api.Session) Delivery {
 	if delivery.ActiveRootID == "" {
 		delivery.ActiveRootID = active.ID
 	}
-	delivery.ActiveRootHasNested = m.activeRootHasNested(ctx, sess.ID, active.Path)
 	return delivery
-}
-
-func (m *Service) activeRootHasNested(ctx context.Context, sessionID, rootPath string) bool {
-	overlayRel := settingsoverlay.Rel("AGENTS.md")
-	for _, entry := range m.ensureState(ctx, sessionID, rootPath).Snapshot() {
-		if entry.Path != "AGENTS.md" && entry.Path != overlayRel {
-			return true
-		}
-	}
-	return false
 }
 
 func observedScopes(projectID string, roots []projectroot.RootRef, history []api.Message) []agentpolicy.Scope {

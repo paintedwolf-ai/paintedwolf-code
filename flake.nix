@@ -15,7 +15,7 @@
 
   outputs = { self, nixpkgs, rust-overlay, bun2nix }:
     let
-      systems = [ "x86_64-linux" "aarch64-linux" ];
+      systems = import ./packaging/nix/supported-systems.nix;
       eachSystem = nixpkgs.lib.genAttrs systems;
       packagesFor = system: import nixpkgs {
         inherit system;
@@ -27,6 +27,10 @@
           packageFor = system: self.packages.${system}.default;
         };
       };
+      legacyPackages = eachSystem (system: {
+        qualification = assert builtins.intersectAttrs self.packages.${system} self.checks.${system} == {};
+          self.packages.${system} // self.checks.${system};
+      });
       checks = eachSystem (system: {
         nixos-module = (packagesFor system).callPackage ./packaging/nix/module-check.nix { inherit nixpkgs; };
       });

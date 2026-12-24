@@ -1,7 +1,11 @@
 // Package packageexec identifies package-manager actions that execute remote code.
 package packageexec
 
-import "time"
+import (
+	"time"
+
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // Operation is a catalog-authored package execution class.
 type Operation string
@@ -15,30 +19,20 @@ const (
 	OperationPluginExecute          Operation = "plugin_execute"
 )
 
-// IdentityStatus says how much registry identity the host resolved.
-type IdentityStatus string
-
-const (
-	IdentityResolved    IdentityStatus = "resolved"
-	IdentityNotFound    IdentityStatus = "not_found"
-	IdentityUnavailable IdentityStatus = "unavailable"
-	IdentityUnsupported IdentityStatus = "unsupported"
-)
-
 // Package is one package coordinate reviewed by the human.
 type Package struct {
-	System              string         `json:"system,omitempty"`
-	Name                string         `json:"name"`
-	RequestedVersion    string         `json:"requested_version,omitempty"`
-	ResolvedVersion     string         `json:"resolved_version,omitempty"`
-	PublishedAt         *time.Time     `json:"published_at,omitempty"`
-	AgeDays             *int           `json:"age_days,omitempty"`
-	Registry            string         `json:"registry,omitempty"`
-	SourceRepository    string         `json:"source_repository,omitempty"`
-	VerifiedAttestation bool           `json:"verified_attestation,omitempty"`
-	Status              IdentityStatus `json:"status"`
-	StatusDetail        string         `json:"status_detail,omitempty"`
-	ResolutionNonce     string         `json:"resolution_nonce,omitempty"`
+	System              string                    `json:"system,omitempty"`
+	Name                string                    `json:"name"`
+	RequestedVersion    string                    `json:"requested_version,omitempty"`
+	ResolvedVersion     string                    `json:"resolved_version,omitempty"`
+	PublishedAt         *time.Time                `json:"published_at,omitempty"`
+	AgeDays             *int                      `json:"age_days,omitempty"`
+	Registry            string                    `json:"registry,omitempty"`
+	SourceRepository    string                    `json:"source_repository,omitempty"`
+	VerifiedAttestation bool                      `json:"verified_attestation,omitempty"`
+	Status              api.PackageIdentityStatus `json:"status"`
+	StatusDetail        string                    `json:"status_detail,omitempty"`
+	ResolutionNonce     string                    `json:"resolution_nonce,omitempty"`
 }
 
 // Execution is the host-derived identity and reduced boundary for one action.

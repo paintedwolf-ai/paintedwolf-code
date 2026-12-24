@@ -24,6 +24,8 @@ import sys
 from linux_release.payload import load as load_payload
 from linux_release.payload_inventory import (
     FORMAT_VERSION,
+    Executable,
+    PackageManifest,
     collect as collect_payload,
     tree as payload_tree,
     validate_payload,
@@ -78,7 +80,7 @@ def entry(installed: str, source: Path) -> dict:
     if not is_executable_file(source):
         raise ValueError(f"{source} for {installed} is not an executable regular file")
     sha, size = digest(source)
-    return {"path": installed, "sha256": sha, "size": size}
+    return Executable(path=installed, sha256=sha, size=size)
 
 
 def generate(args: argparse.Namespace) -> int:
@@ -108,15 +110,12 @@ def generate(args: argparse.Namespace) -> int:
                "THIRD-PARTY-NOTICES.md": tauri_dir / "THIRD-PARTY-NOTICES.md",
                LAUNCH_CATALOG: root / "packaging" / "linux" / LAUNCH_CATALOG}
     sources.update({"bin/" + helper: tauri_dir / "binaries" / f"{helper}-{args.target}" for helper in HELPERS})
-    manifest = {
-        "format_version": FORMAT_VERSION,
-        "package": PACKAGE_NAME,
-        "version": args.version,
-        "architecture": architecture,
-        "install_root": INSTALL_ROOT,
-        "executables": sorted(executables, key=lambda row: row["path"]),
-        "payload": collect_payload(sources, canonical_modes=True),
-    }
+    manifest = PackageManifest(
+        format_version=FORMAT_VERSION, package=PACKAGE_NAME, version=args.version,
+        architecture=architecture, install_root=INSTALL_ROOT,
+        executables=sorted(executables, key=lambda row: row["path"]),
+        payload=collect_payload(sources, canonical_modes=True),
+    )
     validate(manifest)
     encoded = encode_manifest(manifest)
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -126,10 +125,9 @@ def generate(args: argparse.Namespace) -> int:
 
 
 def validate(manifest: dict) -> None:
-    expected_keys = {"format_version", "package", "version", "architecture", "install_root", "executables", "payload"}
-    if set(manifest) != expected_keys:
+    if not isinstance(manifest, dict) or set(manifest) != PackageManifest.__required_keys__:
         raise ValueError("manifest keys do not match the schema")
-    if manifest["format_version"] != FORMAT_VERSION or manifest["package"] != PACKAGE_NAME:
+    if type(manifest["format_version"]) is not int or manifest["format_version"] != FORMAT_VERSION or manifest["package"] != PACKAGE_NAME:
         raise ValueError("manifest identity does not match this package")
     if manifest["install_root"] != INSTALL_ROOT or manifest["architecture"] not in ARCHITECTURES.values():
         raise ValueError("manifest install root or architecture is unsupported")
@@ -140,11 +138,12 @@ def validate(manifest: dict) -> None:
         raise ValueError("manifest lists no executables")
     seen: set[str] = set()
     for row in rows:
-        if set(row) != {"path", "sha256", "size"}:
+        if not isinstance(row, dict) or set(row) != Executable.__required_keys__:
             raise ValueError(f"manifest row has unexpected keys: {row}")
-        if not row["path"].startswith("/") or row["path"] in seen:
+        if not isinstance(row["path"], str) or not row["path"].startswith("/") or row["path"] in seen:
             raise ValueError(f"manifest path is relative or repeated: {row['path']}")
-        if not HEX_DIGEST.match(row["sha256"]) or not isinstance(row["size"], int) or row["size"] < 0:
+        if (not isinstance(row["sha256"], str) or not HEX_DIGEST.fullmatch(row["sha256"])
+                or type(row["size"]) is not int or row["size"] < 0):
             raise ValueError(f"manifest digest or size is malformed for {row['path']}")
         seen.add(row["path"])
     for required in (SHELL_EXECUTABLE, *(f"{INSTALL_ROOT}/bin/{helper}" for helper in HELPERS), *(f"/usr/bin/{name}" for name in ENTRY_POINTS),

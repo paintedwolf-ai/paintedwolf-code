@@ -9,6 +9,7 @@ import os
 import sys
 from collections import defaultdict
 
+from verification_results import GO_EXECUTED_ACTIONS, GO_TERMINAL_ACTIONS
 from verification_timings import seconds, write_slowest
 
 
@@ -126,7 +127,7 @@ def main(argv: list[str]) -> int:
     packages_finished: set[str] = set()
     timings: dict[tuple[str, str], float] = {}
     cached: set[str] = set()
-    test_results = {action: 0 for action in ("pass", "fail", "skip")}
+    test_results = {action: 0 for action in GO_TERMINAL_ACTIONS}
     skipped: list[tuple[str, str, str]] = []
     packages_with_tests: set[str] = set()
 
@@ -152,17 +153,17 @@ def main(argv: list[str]) -> int:
         action = ev.get("Action", "")
         if pkg:
             packages_seen.add(pkg)
-            if not test and action in {"pass", "fail", "skip"}:
+            if not test and action in GO_TERMINAL_ACTIONS:
                 packages_finished.add(pkg)
         key = (pkg, test)
         if pkg and test:
             packages_with_tests.add(pkg)
-            if action in {"pass", "fail", "skip"}:
+            if action in GO_TERMINAL_ACTIONS:
                 test_results[action] += 1
             if action == "skip":
                 skipped.append((pkg, test, skip_reason(output.get(key, []))))
         elapsed = seconds(ev.get("Elapsed"))
-        if action in {"pass", "fail"} and pkg and elapsed is not None:
+        if action in GO_EXECUTED_ACTIONS and pkg and elapsed is not None:
             timings[key] = max(timings.get(key, 0), elapsed)
         if action == "output" and not test and "(cached)" in ev.get("Output", ""):
             cached.add(pkg)

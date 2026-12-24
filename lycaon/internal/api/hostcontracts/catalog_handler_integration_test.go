@@ -37,6 +37,7 @@ func TestListWorkflowsFromCatalogOnly(t *testing.T) {
 				return true
 			},
 		}}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/workflows?project_id="+opened.ID, nil)
 	w := httptest.NewRecorder()
@@ -73,6 +74,7 @@ func TestListWorkflowsCatalogAndOverlay(t *testing.T) {
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
 		Store: store, Projects: reg}, Workflow: hostapi.WorkflowDependencies{
 		WorkflowCatalog: workflowcatalog.Resolver{ProjectTierApplies: func(context.Context, string) bool { return true }}}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/workflows?project_id="+opened.ID, nil)
 	w := httptest.NewRecorder()
@@ -162,6 +164,7 @@ phases:
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
 		Store: store, Projects: reg}, Workflow: hostapi.WorkflowDependencies{
 		WorkflowCatalog: workflowcatalog.Resolver{ProjectTierApplies: func(context.Context, string) bool { return true }}}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/workflows?project_id="+opened.ID, nil)
 	w := httptest.NewRecorder()

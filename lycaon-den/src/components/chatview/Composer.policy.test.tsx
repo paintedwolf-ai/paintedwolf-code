@@ -45,6 +45,7 @@ describe("composer-vision", () => {
         configured: true,
         ready_to_assign: true,
         credential_present: true,
+        credential_source: "stored",
         requires_api_key: true,
         features: { tool_calls: true, thinking: false, prompt_cache: "none" },
         models: [
@@ -64,6 +65,7 @@ describe("composer-vision", () => {
         configured: true,
         ready_to_assign: true,
         credential_present: true,
+        credential_source: "stored",
         requires_api_key: true,
         features: { tool_calls: true, thinking: false, prompt_cache: "none" },
         models: [
@@ -83,6 +85,7 @@ describe("composer-vision", () => {
         configured: true,
         ready_to_assign: true,
         credential_present: true,
+        credential_source: "stored",
         requires_api_key: true,
         features: { tool_calls: true, thinking: false, prompt_cache: "none" },
         models: [],

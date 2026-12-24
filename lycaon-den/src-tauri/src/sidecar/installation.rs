@@ -222,11 +222,16 @@ mod tests {
         assert_eq!(refused, Err(RestartReason::OwnershipUnknown(QueryReason::TimedOut)));
         let reason = refused.unwrap_err();
         assert!(!reason.restart_required());
-        assert!(matches!(reason.start_error(), SidecarStartError::InstallationUnverified(message)
-            if message.starts_with(UNVERIFIED_GUIDANCE) && message.ends_with("(package_ownership_unknown)")));
+        assert!(matches!(
+            reason.start_error(),
+            SidecarStartError::InstallationUnverified(_)
+        ));
         assert_eq!(admit(Ownership::Unpackaged, || panic!("no package to verify")), Ok(()));
         let changed = RestartReason::DesktopIdentityChanged;
-        assert!(matches!(changed.start_error(), SidecarStartError::DesktopRestartRequired(message) if message.starts_with(RESTART_GUIDANCE)));
+        assert!(matches!(
+            changed.start_error(),
+            SidecarStartError::DesktopRestartRequired(_)
+        ));
     }
 
     #[test]

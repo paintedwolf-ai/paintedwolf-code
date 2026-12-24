@@ -6,22 +6,22 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func reasoningManifest(template string) Manifest {
+func reasoningManifest(template Template) Manifest {
 	evidence := ReasoningItem(ReasoningInput{Excerpt: &Reasoning{Text: "Check the lockfile first.", Ref: "message:out"}}, "session")
-	return Manifest{ProfileID: "tool_activity", ProfileVersion: "1", SectionID: "s", Template: Template{ID: template, Version: "1"}, Contract: OneSentence,
+	return Manifest{ProfileID: "tool_activity", ProfileVersion: "1", SectionID: "s", Template: template, Contract: OneSentence,
 		Items: []Item{evidence.Item}}
 }
 
 func TestReasoningIsRefusedOutsideIntentQuestions(t *testing.T) {
-	if _, err := reasoningManifest(purposeTemplate.ID).Hash(); err != nil {
+	if _, err := reasoningManifest(purposeTemplate).Hash(); err != nil {
 		testutil.FailErr(t, "hash an intent question with reasoning", err)
 	}
 	for _, template := range []string{"activity_change", "step_change", "file_summary", ""} {
-		if _, err := reasoningManifest(template).Hash(); err == nil {
+		if _, err := reasoningManifest(Template{ID: template, Version: "1"}).Hash(); err == nil {
 			t.Fatalf("template %q hashed a reasoning item", template)
 		}
 	}
-	withoutReasoning := reasoningManifest("activity_change")
+	withoutReasoning := reasoningManifest(Template{ID: "activity_change", Version: "1"})
 	withoutReasoning.Items[0].SourceKind = "message"
 	if _, err := withoutReasoning.Hash(); err != nil {
 		testutil.FailErr(t, "hash a non-reasoning item", err)

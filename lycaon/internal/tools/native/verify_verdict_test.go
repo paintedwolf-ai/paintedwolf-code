@@ -49,7 +49,7 @@ func rejectCode(t *testing.T, err error) string {
 	if !errors.As(err, &reject) {
 		t.Fatalf("error is not a ToolReject: %v", err)
 	}
-	return reject.Code
+	return reject.Code.String()
 }
 
 // Only the declared command can satisfy its gate.

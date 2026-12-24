@@ -3,6 +3,7 @@ package projectpaths
 import (
 	"bytes"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"testing"
 )
 
@@ -24,7 +25,7 @@ func TestPathOutputBoundsWritesAndRefusesBeforeIngress(t *testing.T) {
 	before := chunks.total
 	n, err = writer.Write(bytes.Repeat([]byte("x"), 30001))
 	var limit *PathError
-	if n != 0 || !errors.As(err, &limit) || limit.Code != "COMMAND_LIMIT_EXCEEDED" || limit.Maximum != 100000 || limit.Observed != 100001 || limit.ResourceUnit != "bytes" || chunks.total != before {
+	if n != 0 || !errors.As(err, &limit) || limit.Code != policycode.CommandLimitExceeded || limit.Maximum != 100000 || limit.Observed != 100001 || limit.ResourceUnit != "bytes" || chunks.total != before {
 		t.Fatalf("ceiling admitted bytes or lost typed bound: n=%d limit=%+v total=%d", n, limit, chunks.total)
 	}
 }

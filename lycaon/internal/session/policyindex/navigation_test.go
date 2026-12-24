@@ -19,7 +19,7 @@ func TestAgentsMDMessageRetainsActiveRootAndRenderedPaths(t *testing.T) {
 	testutil.FailErr(t, "project roots", err)
 	roots := scope.New(sessionFixture.Sessions)
 	roots.SetProjects(registry)
-	m := New(nil, roots)
+	m := New(nil, roots, governance.ListIndex)
 	sess := &api.Session{ProjectID: p.ID, WorkspaceRootID: p.Roots[1].ID}
 	msg := m.message(t.Context(), sess, governance.AgentsMDInject{Content: "Policy from `nested/AGENTS.md`", Paths: []string{"nested/AGENTS.md", "omitted/AGENTS.md"}})
 	if msg.SourceContext == nil || len(msg.SourceContext.Locations) != 1 {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -71,4 +72,16 @@ func identityWithoutDevice(identity string) string {
 		return strings.Join(fields[2:], ":")
 	}
 	return strings.Join(fields[1:], ":")
+}
+
+// StatDevIno extracts the underlying OS device and inode pair from info when available.
+func StatDevIno(info os.FileInfo) (dev, ino uint64, ok bool) {
+	if info == nil {
+		return 0, 0, false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st == nil {
+		return 0, 0, false
+	}
+	return uint64(st.Dev), st.Ino, true
 }

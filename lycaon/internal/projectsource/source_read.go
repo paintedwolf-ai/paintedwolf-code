@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -113,9 +115,18 @@ type sourceReadTarget struct {
 }
 
 func resolveSourceReadTarget(p ProjectSource, pathQuery, rootID string) (sourceReadTarget, error) {
-	bases, err := sourceSearchBases(p, rootID)
+	target, file, err := openInternalSourceRead(p, pathQuery, rootID)
 	if err != nil {
 		return sourceReadTarget{}, err
+	}
+	_ = file.Close()
+	return target, nil
+}
+
+func openInternalSourceRead(p ProjectSource, pathQuery, rootID string) (sourceReadTarget, *os.File, error) {
+	bases, err := sourceSearchBases(p, rootID)
+	if err != nil {
+		return sourceReadTarget{}, nil, err
 	}
 	normalized := false
 	isDir := false
@@ -125,28 +136,46 @@ func resolveSourceReadTarget(p ProjectSource, pathQuery, rootID string) (sourceR
 			continue
 		}
 		normalized = true
-		info, err := os.Stat(abs)
-		if err != nil {
-			if os.IsNotExist(err) {
+		readRoot, rootErr := fseffect.OpenReadRoot(base.Dir)
+		if rootErr != nil {
+			if errors.Is(rootErr, os.ErrNotExist) {
 				continue
 			}
-			return sourceReadTarget{}, fmt.Errorf("stat source: %w", err)
+			return sourceReadTarget{}, nil, fmt.Errorf("open source root: %w", rootErr)
+		}
+		file, openErr := readRoot.Open(filepath.FromSlash(path))
+		_ = readRoot.Close()
+		if openErr != nil {
+			if errors.Is(openErr, os.ErrNotExist) {
+				continue
+			}
+			if errors.Is(openErr, fseffect.ErrSymlink) {
+				return sourceReadTarget{}, nil, ErrSourcePathDenied
+			}
+			return sourceReadTarget{}, nil, fmt.Errorf("open source: %w", openErr)
+		}
+		info, statErr := file.Stat()
+		if statErr != nil {
+			_ = file.Close()
+			return sourceReadTarget{}, nil, fmt.Errorf("stat source: %w", statErr)
 		}
 		if info.IsDir() {
+			_ = file.Close()
 			isDir = true
 			continue
 		}
 		if info.Mode().IsRegular() {
-			return sourceReadTarget{abs: abs, path: path, rootID: base.RootID, info: info}, nil
+			return sourceReadTarget{abs: abs, path: path, rootID: base.RootID, info: info}, file, nil
 		}
+		_ = file.Close()
 	}
 	if isDir {
-		return sourceReadTarget{}, ErrSourceIsDirectory
+		return sourceReadTarget{}, nil, ErrSourceIsDirectory
 	}
 	if normalized {
-		return sourceReadTarget{}, ErrSourceNotFound
+		return sourceReadTarget{}, nil, ErrSourceNotFound
 	}
-	return sourceReadTarget{}, ErrSourcePathDenied
+	return sourceReadTarget{}, nil, ErrSourcePathDenied
 }
 
 // ObserveProjectSource reads one source fact under the citation jail.

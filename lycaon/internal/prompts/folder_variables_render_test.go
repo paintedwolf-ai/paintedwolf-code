@@ -59,28 +59,30 @@ func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			rows, omitted := prompts.WorkspaceRootRows(tc.roots, tc.activeID)
 			ctx := map[string]any{
 				"root_count":                    len(tc.roots),
 				"has_workspace_roots":           len(tc.roots) > 0,
-				"workspace_roots":               rows,
-				"workspace_roots_omitted_count": omitted,
 				"session_scratch_dir":           tc.scratchDir,
 				"profile_has_command":           true,
 				"profile_command_mutation":      true,
 				"profile_command_external_exec": true,
 				"reviews_confined_writes":       true,
 			}
+			prompts.MergeWorkspaceRootsVars(ctx, tc.roots, tc.activeID)
+			rows, _ := ctx["workspace_roots"].([]map[string]any)
+			omitted, _ := ctx["workspace_roots_omitted_count"].(int)
 			ws := render(t, "partials/workspace-roots.md", ctx)
 			cs := render(t, "partials/command-surface.md", ctx)
 			t.Logf("%s: workspace-roots=%dB command-surface=%dB total=%dB", tc.name, len(ws), len(cs), len(ws)+len(cs))
 			combined := ws + "\n" + cs
 
-			if len(tc.roots) > 0 {
-				sample := tc.roots[min(1, len(tc.roots)-1)].Variable
-				if !strings.Contains(ws, `cat "$`+sample+`/file"`) {
-					t.Fatalf("missing command example for %s in %s", sample, ws)
-				}
+			sibling := prompts.SiblingRootVariable(rows)
+			gotSibling, _ := ctx["sibling_root_variable"].(string)
+			if gotSibling != sibling {
+				t.Fatalf("sibling_root_variable = %q, want %q", gotSibling, sibling)
+			}
+			if len(tc.roots) <= 1 && sibling != "" {
+				t.Fatalf("expected empty sibling_root_variable for %d roots, got %q", len(tc.roots), sibling)
 			}
 			if strings.Contains(combined, "@") {
 				t.Fatalf("unexpected '@' in rendered partials:\n%s", combined)

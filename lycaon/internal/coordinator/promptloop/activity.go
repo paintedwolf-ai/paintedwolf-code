@@ -9,15 +9,18 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type activityLease struct {
-	mu           sync.Mutex
-	event        api.ActivityEvent
-	publish      func(api.ActivityEvent)
-	lastProgress time.Time
-	finished     bool
+	mu              sync.Mutex
+	event           api.ActivityEvent
+	publish         func(api.ActivityEvent)
+	lastProgress    time.Time
+	activeMonitorID uint64
+	activeStateSeq  uint64
+	finished        bool
 }
 
 // beginActivity opens one host-observed activity lease.
@@ -32,6 +35,7 @@ func (l *turnProjection) beginActivity(
 	if l == nil || l.Deps.Events == nil || sess == nil || strings.TrimSpace(sessionID) == "" {
 		return &activityLease{}
 	}
+	id := observability.CallIdentityFromContext(ctx)
 	event := api.ActivityEvent{
 		ActivityID: uuid.NewString(),
 		SessionID:  strings.TrimSpace(sessionID),
@@ -40,11 +44,74 @@ func (l *turnProjection) beginActivity(
 		StartedAt:  time.Now().UTC(),
 		ToolName:   strings.TrimSpace(toolName),
 		ToolCallID: strings.TrimSpace(toolCallID),
+		TurnID:     strings.TrimSpace(id.TurnID),
+		AttemptID:  strings.TrimSpace(id.AttemptID),
+		CallID:     strings.TrimSpace(id.CallID),
+		Role:       observability.SessionCallRole(sess.ParentSessionID).Activity(),
+	}
+	if kind == api.ActivityKindPreparingContext {
+		event.LocalPhase = api.ActivityLocalPhaseTurnPreparation
 	}
 	l.Deps.Events.PublishActivity(ctx, sessionProjectKey(sess), event.SessionID, event)
 	return &activityLease{event: event, publish: func(update api.ActivityEvent) {
 		l.Deps.Events.PublishActivity(context.WithoutCancel(ctx), sessionProjectKey(sess), event.SessionID, update)
 	}}
+}
+
+// advanceMonitor moves the lease to a newer foreground preparation monitor
+// generation, rejecting any delayed callbacks from superseded monitors.
+func (a *activityLease) advanceMonitor(monitorID uint64, phase api.ActivityLocalPhase) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.finished || a.publish == nil || monitorID < a.activeMonitorID {
+		return
+	}
+	if monitorID > a.activeMonitorID {
+		a.activeMonitorID = monitorID
+		a.activeStateSeq = 0
+	}
+	changed := a.event.LocalPhase != phase || a.event.Stalled
+	a.event.LocalPhase = phase
+	a.event.Stalled = false
+	if changed {
+		a.publish(a.event)
+	}
+}
+
+// reportLocalPhase updates the local preparation phase and stalled flag on an
+// open lease, rejecting delayed updates from superseded monitors or progress
+// generations. Callers invoke this outside monitor locks; a.mu serializes
+// lease publication so earlier generations cannot overtake newer ones.
+func (a *activityLease) reportLocalPhase(monitorID, stateSeq uint64, phase api.ActivityLocalPhase, stalled bool) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.finished || a.publish == nil {
+		return
+	}
+	if monitorID < a.activeMonitorID {
+		return
+	}
+	if monitorID == a.activeMonitorID && stateSeq > 0 && stateSeq <= a.activeStateSeq {
+		return
+	}
+	if monitorID > a.activeMonitorID {
+		a.activeMonitorID = monitorID
+		a.activeStateSeq = stateSeq
+	} else if stateSeq > a.activeStateSeq {
+		a.activeStateSeq = stateSeq
+	}
+	changed := a.event.LocalPhase != phase || a.event.Stalled != stalled
+	a.event.LocalPhase = phase
+	a.event.Stalled = stalled
+	if changed {
+		a.publish(a.event)
+	}
 }
 
 // report publishes progress for an open lease. After the call returns, only

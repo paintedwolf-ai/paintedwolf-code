@@ -87,6 +87,9 @@ func (t *Ticket) Record(state api.WakeState, reason api.WakeReason, turnID, leas
 		valid = reason == "" && leaseID != ""
 	case api.WakeStateQueued:
 		valid = reason == ""
+	case api.WakeStateReceived, api.WakeStateDeferred, api.WakeStateHeld, api.WakeStateSkipped,
+		api.WakeStateDenied, api.WakeStateDropped, api.WakeStateSuperseded:
+		valid = reasonState(reason) == state
 	default:
 		valid = state != "" && reasonState(reason) == state
 	}

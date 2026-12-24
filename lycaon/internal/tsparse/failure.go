@@ -9,6 +9,13 @@ import (
 	"github.com/odvcencio/gotreesitter"
 )
 
+// Reasons the host records for a parse its caller's context stopped. Every
+// other reason is the parser's own stop reason or a host setup failure.
+const (
+	ReasonDeadline = "deadline"
+	ReasonCanceled = "canceled"
+)
+
 // Failure records an unavailable syntax verdict, independently of source errors.
 type Failure struct {
 	ResourceLimit  int64  `json:"resource_limit,omitempty"`
@@ -79,14 +86,19 @@ func (f *Failure) Incomplete() bool {
 		gotreesitter.ParseStopTokenSourceEOF:
 		return true
 	default:
-		return f.Reason == "deadline" || f.Reason == "canceled"
+		return f.Reason == ReasonDeadline || f.Reason == ReasonCanceled
 	}
+}
+
+// canceled reports a parse its caller or the parser itself canceled.
+func (f *Failure) canceled() bool {
+	return f.Reason == ReasonCanceled || f.Reason == ReasonDeadline || f.Reason == string(gotreesitter.ParseStopCancelled)
 }
 
 // Facts carries diagnostics to host feedback without embedding recovery prose.
 func (f *Failure) Facts(phase string) map[string]any {
 	return map[string]any{
-		"parse_timed_out": f.Reason == "timeout", "parse_canceled": f.Reason == "canceled" || f.Reason == "deadline",
+		"parse_timed_out": f.Reason == string(gotreesitter.ParseStopTimeout), "parse_canceled": f.canceled(),
 		"parse_reason": f.Reason, "parse_language": f.Language,
 		"parse_timeout_ms": f.TimeoutMS, "parse_elapsed_ms": f.ElapsedMS,
 		"parse_source_bytes": f.SourceBytes, "parse_reached_bytes": f.ParsedBytes,

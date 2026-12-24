@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -44,7 +45,7 @@ func TestCheckMatchesCurrentSourceAndRecordsIntentAttribution(t *testing.T) {
 	sourcePath := filepath.Join(sess.WorkspacePath, "main.go")
 	write := func(content string) {
 		testutil.FailErr(t, "write source", os.WriteFile(sourcePath, []byte(content), 0o600))
-		repochange.Advance(sess.WorkspacePath)
+		repochangetest.Publish(t, repochange.Event{ProjectDir: sess.WorkspacePath, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "main.go", Kind: repochange.WorktreeChangeContent}}})
 	}
 	write("package main\n")
 	revision, root := m.Revision(ctx, sess.WorkspacePath)

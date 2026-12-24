@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/browser"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -35,7 +36,7 @@ func downloadDirContext(root string, recorder tools.PrimaryMutationRecorder) too
 func requireDownloadDirReject(t *testing.T, err error, reason string) {
 	t.Helper()
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "CAPTURE_DOWNLOAD_DIR_DENIED" || reject.Data["reason"] != reason {
+	if !errors.As(err, &reject) || reject.Code != policycode.CaptureDownloadDirDenied || reject.Data["reason"] != reason {
 		t.Fatalf("err = %v, want CAPTURE_DOWNLOAD_DIR_DENIED %s", err, reason)
 	}
 }
@@ -63,7 +64,7 @@ func TestCaptureDownloadDirAdmitsProjectFolderAndRecordsSavedFiles(t *testing.T)
 	}
 	recorder.paths = nil
 	var reviewed []tools.FileChange
-	refusal := &toolrejection.ToolReject{Code: "REFUSED"}
+	refusal := &toolrejection.ToolReject{Code: policycode.ApprovalRuleDenied}
 	tctx.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
 		reviewed = append(reviewed, changes...)
 		if filepath.Base(changes[0].Path) == "refused.txt" {

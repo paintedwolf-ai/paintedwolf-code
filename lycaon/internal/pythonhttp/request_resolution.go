@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -25,7 +26,7 @@ func (a *GuestHTTPAdapter) performPrepared(ctx context.Context, req GuestHTTPReq
 	if secretcap.ReferenceUseInSlots(args, requestSlots).Complete {
 		resolve := a.authority.Deps.ResolveSecrets
 		if resolve == nil {
-			return httpaction.Exchange{}, &toolrejection.ToolReject{Code: toolrejection.SecretReferenceUnavailableCode}
+			return httpaction.Exchange{}, &toolrejection.ToolReject{Code: policycode.SecretReferenceUnavailable}
 		}
 		res, err := resolve(ctx, args, secretcap.ResolveContext{
 			ProjectID: tc.Identity.ProjectID, ChatSessionID: tc.ChatSessionID(), SessionID: tc.Identity.SessionID,
@@ -35,7 +36,7 @@ func (a *GuestHTTPAdapter) performPrepared(ctx context.Context, req GuestHTTPReq
 			if reject, ok := toolrejection.SecretCapabilityReject(err); ok {
 				return httpaction.Exchange{}, reject
 			}
-			return httpaction.Exchange{}, &toolrejection.ToolReject{Code: toolrejection.SecretReferenceFailedCode}
+			return httpaction.Exchange{}, &toolrejection.ToolReject{Code: policycode.SecretReferenceFailed}
 		}
 		defer res.Finish(context.WithoutCancel(ctx))
 		tc.Effects.Secrets = res

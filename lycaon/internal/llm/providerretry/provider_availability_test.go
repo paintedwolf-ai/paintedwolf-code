@@ -18,6 +18,32 @@ func availabilityTestPolicy() ProviderHTTPRetry {
 		Availability: &ProviderAvailabilityRetry{InitialMs: 1, MaxBackoffMs: 2}}
 }
 
+func TestAvailabilityPreservesSeparateCapacityAuthority(t *testing.T) {
+	policy := availabilityTestPolicy().BindCapacitySchedule(CapacityRetrySchedule{
+		WindowMs: 300_000, InitialBackoffMs: 2000, MaxBackoffMs: 60_000,
+	})
+	ordinary := Fault{Kind: FaultCapacity, Status: 503}
+	mapped := Fault{Kind: FaultCapacity, Status: 529}
+	if !policy.waitsForAvailability(ordinary) || ShouldRetryFault(policy, 0, mapped) {
+		t.Fatal("availability must cover only declared root statuses")
+	}
+	policy.Capacity = &ProviderCapacityMapping{Statuses: []int{mapped.Status}}
+	for _, disabled := range []bool{true, false} {
+		policy.Capacity.Disabled = disabled
+		testutil.FailErr(t, "validate independent schedules", ValidateHTTPRetry(policy))
+		if policy.waitsForAvailability(mapped) || ShouldRetryFault(policy, 0, mapped) == disabled {
+			t.Fatalf("capacity bypassed schedule with disabled=%v", disabled)
+		}
+		if !policy.waitsForAvailability(ordinary) || !ShouldRetryFault(policy, policy.MaxRetries, ordinary) {
+			t.Fatal("capacity mapping disabled independent availability recovery")
+		}
+	}
+	policy.Capacity.Statuses = append(policy.Capacity.Statuses, ordinary.Status)
+	if ValidateHTTPRetry(policy) == nil {
+		t.Fatal("accepted conflicting retry owners for a status")
+	}
+}
+
 func TestAvailabilityLeavesNormalRetryLimitsUnchanged(t *testing.T) {
 	policy := availabilityTestPolicy()
 	fault := Fault{Kind: FaultRateLimited, Status: 429}
@@ -41,10 +67,11 @@ func TestAvailabilityNeverWidensModelOutputRetries(t *testing.T) {
 			t.Errorf("retried non-availability fault: %+v", fault)
 		}
 	}
-	for _, kind := range []FaultKind{FaultUnreachable, FaultSilent} {
-		if !ShouldRetryFault(policy, 10000, Fault{Kind: kind}) {
-			t.Errorf("did not wait for %s", kind)
-		}
+	if !ShouldRetryFault(policy, 10000, Fault{Kind: FaultUnreachable}) {
+		t.Errorf("did not wait for unreachable")
+	}
+	if ShouldRetryFault(policy, 10000, Fault{Kind: FaultSilent, Delivery: DeliveryProgress{Attempts: 1, Writes: 1}}) {
+		t.Errorf("written silent fault must not auto-replay even under availability")
 	}
 }
 

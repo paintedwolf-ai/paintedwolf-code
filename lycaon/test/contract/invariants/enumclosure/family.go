@@ -20,6 +20,10 @@ var Family = invariants.Family{Name: "enum-closure", Invariants: []invariants.In
 	{Name: "extension-diagnostics-are-registered-and-graded", Anchors: []invariants.Anchor{invariants.Decl("internal/extpacks", "allDiagnosticCodes"), invariants.Decl("internal/extpacks", "diagnosticSeverity")}, Check: extensionDiagnosticsRegisteredAndGraded},
 	{Name: "worker-promote-outcomes-are-emitted", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "WorkerPromotePathOutcome")}, Check: workerPromoteOutcomesAreEmitted},
 	{Name: "worker-promote-reasons-are-referenced", Anchors: []invariants.Anchor{invariants.Package("pkg/api")}, Check: workerPromoteReasonsAreReferenced},
+	approvalGrantCategoriesRule,
+	executionCapabilitiesRule,
+	approvalTargetKindsRule,
+	verificationVocabularyRule,
 }}
 
 // consts returns the constants of a package that keep selects, by name.
@@ -35,16 +39,22 @@ func consts(r *invariants.Run, dir string, keep func(*types.Const) bool) map[str
 	return out
 }
 
-// stringEnumValues returns named string constants of the declared type, keyed
-// by value. A second name for an existing value must be an explicit policy choice.
-func stringEnumValues(r *invariants.Run, dir, typeName string) map[string]string {
+func typedConsts(r *invariants.Run, dir, typeName string) map[string]*types.Const {
 	named, ok := r.TypedPackage(dir).Types.Scope().Lookup(typeName).(*types.TypeName)
 	if !ok {
 		r.Fatalf("%s.%s is not a type in the typed package", dir, typeName)
 	}
-	selected := consts(r, dir, func(c *types.Const) bool {
+	return consts(r, dir, func(c *types.Const) bool {
 		return types.Identical(c.Type(), named.Type())
 	})
+}
+
+// stringEnumValues returns named string constants of the declared type, keyed
+// by value. A second name for an existing value must be an explicit policy choice.
+func stringEnumValues(r *invariants.Run, dir, typeName string) map[string]string {
+	return stringConstValues(r, dir, typedConsts(r, dir, typeName))
+}
+func stringConstValues(r *invariants.Run, dir string, selected map[string]*types.Const) map[string]string {
 	values := make(map[string]string, len(selected))
 	for _, name := range sortedKeys(selected) {
 		c := selected[name]

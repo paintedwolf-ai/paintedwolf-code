@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/project"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // ManagedFiles binds cleanup to an operation marker inside the original managed directory.
@@ -80,66 +81,66 @@ func (m ManagedFiles) Prepare(ctx context.Context, projectID, operationID string
 }
 
 // Remove returns retained when the source no longer identifies the original project tree.
-func (m ManagedFiles) Remove(ctx context.Context, projectID, operationID string, projectDeleted bool) (string, error) {
+func (m ManagedFiles) Remove(ctx context.Context, projectID, operationID string, projectDeleted bool) (wire.ManagedFilesState, error) {
 	original, staged, err := m.paths(projectID, operationID)
 	if err != nil {
-		return "pending", err
+		return wire.ManagedFilesStatePending, err
 	}
 	if err := ctx.Err(); err != nil {
-		return "pending", err
+		return wire.ManagedFilesStatePending, err
 	}
 	base := filepath.Dir(filepath.Dir(original))
 	root, err := os.OpenRoot(base)
 	if err != nil {
-		return "pending", err
+		return wire.ManagedFilesStatePending, err
 	}
 	defer func() { _ = root.Close() }()
 	original, err = filepath.Rel(base, original)
 	if err != nil {
-		return "pending", err
+		return wire.ManagedFilesStatePending, err
 	}
 	staged, err = filepath.Rel(base, staged)
 	if err != nil {
-		return "pending", err
+		return wire.ManagedFilesStatePending, err
 	}
 	lock := bloblifecycle.ForDevice(base)
 	lock.Lock()
 	defer lock.Unlock()
 	if _, err := root.Lstat(staged); errors.Is(err, os.ErrNotExist) {
 		if !projectDeleted {
-			return "retained", nil
+			return wire.ManagedFilesStateRetained, nil
 		}
 		info, err := root.Lstat(original)
 		if errors.Is(err, os.ErrNotExist) {
-			return "removed", nil
+			return wire.ManagedFilesStateRemoved, nil
 		}
 		if err != nil {
-			return "pending", err
+			return wire.ManagedFilesStatePending, err
 		}
 		if !info.IsDir() {
-			return "retained", nil
+			return wire.ManagedFilesStateRetained, nil
 		}
 		marker, err := root.Lstat(filepath.Join(original, ".removal-"+operationID))
 		if errors.Is(err, os.ErrNotExist) {
-			return "retained", nil
+			return wire.ManagedFilesStateRetained, nil
 		}
 		if err != nil {
-			return "pending", err
+			return wire.ManagedFilesStatePending, err
 		}
 		if !marker.Mode().IsRegular() {
-			return "retained", nil
+			return wire.ManagedFilesStateRetained, nil
 		}
 		if err := root.MkdirAll(filepath.Dir(staged), 0700); err != nil {
-			return "pending", err
+			return wire.ManagedFilesStatePending, err
 		}
 		if err := root.Rename(original, staged); err != nil {
-			return "pending", err
+			return wire.ManagedFilesStatePending, err
 		}
 	} else if err != nil {
-		return "pending", err
+		return wire.ManagedFilesStatePending, err
 	}
 	if err := root.RemoveAll(staged); err != nil {
-		return "pending", err
+		return wire.ManagedFilesStatePending, err
 	}
-	return "removed", nil
+	return wire.ManagedFilesStateRemoved, nil
 }

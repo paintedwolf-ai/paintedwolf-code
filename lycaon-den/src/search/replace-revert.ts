@@ -8,6 +8,7 @@ import {
   type FilePut,
 } from "../files/commands/file-mutations.ts";
 import { comparisonEndpoints } from "../files/source/source-comparison.ts";
+import { SOURCE_CONTENT_AVAILABILITY } from "../api/vocab.generated.ts";
 
 export type ReplaceRevertTarget = {
   root_id: string;
@@ -38,7 +39,7 @@ export async function revertReplaceBatch(
       }
       const comparison = await client.getProjectSourceComparison(projectId, { effectId });
       const endpoints = comparisonEndpoints(comparison);
-      if (!endpoints || endpoints.before.availability !== "available" || !endpoints.after.sha256) {
+      if (!endpoints || endpoints.before.availability !== SOURCE_CONTENT_AVAILABILITY.AVAILABLE || !endpoints.after.sha256) {
         skipped.push({ path: target.path, reason: "history unavailable" });
         continue;
       }

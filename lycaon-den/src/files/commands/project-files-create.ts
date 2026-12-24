@@ -2,6 +2,7 @@
 
 import { LycaonApiError } from "../../api/http.ts";
 import { childTreePath } from "../components/project-files-model.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 /** What the naming row is making. */
 export type NewEntryKind = "file" | "folder";
@@ -39,7 +40,7 @@ export function newEntryPath(
 /** User-facing failure copy for a refused create. */
 export function sourceCreateErrorMessage(err: unknown): string {
   if (err instanceof LycaonApiError) {
-    if (err.code === "source_already_exists") {
+    if (err.code === API_ERROR_CODE.SOURCE_ALREADY_EXISTS) {
       return "A file or folder with that name already exists.";
     }
     if (err.message.trim()) return err.message.trim();

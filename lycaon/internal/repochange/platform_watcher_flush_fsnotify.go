@@ -12,11 +12,20 @@ import (
 
 // Flush emits a filtered sentinel event on the shared inotify stream and waits
 // until fsnotifyMux.dispatch has routed all prior kernel events into w.events.
-// All roots on Linux share one kernel inotify fd; if the sentinel dir cannot be
-// established, Flush returns SettleUnproven so authoritative callers fall back
-// to direct content verification.
+// Backends without an ordered barrier return SettleUnproven without claiming a
+// quiet barrier; if the sentinel dir cannot be established, Flush also returns
+// SettleUnproven so callers fall back to direct content verification.
 func (w *fsnotifyPlatformWatcher) Flush(ctx context.Context) SettleStatus {
 	m := w.mux
+	if !PlatformBarrierOrdered {
+		m.mu.Lock()
+		closed := w.closed || m.fw == nil
+		m.mu.Unlock()
+		if closed {
+			return SettleUnsettled
+		}
+		return SettleUnproven
+	}
 	dir, status := m.ensureSentinel(w)
 	if status != SettleQuiet {
 		return status
@@ -57,7 +66,7 @@ func (m *fsnotifyMux) ensureSentinel(w *fsnotifyPlatformWatcher) (string, Settle
 	if w.closed || m.fw == nil {
 		return "", SettleUnsettled
 	}
-	if !checkSentinelDevice(m.sentinelDir, m.sentinelDir, nil) {
+	if deny := SentinelDeviceCheckForTest.Load(); deny != nil && !(*deny)(m.sentinelDir, m.sentinelDir) {
 		return "", SettleUnproven
 	}
 	if m.sentinelDir != "" {

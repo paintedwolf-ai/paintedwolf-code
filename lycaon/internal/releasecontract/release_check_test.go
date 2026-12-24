@@ -80,7 +80,7 @@ func TestCheckAllDiscoversStableWorkflowBaselines(t *testing.T) {
 	testutil.FailErr(t, "read valid host fact vocabulary", err)
 	files[capabilityPath] = facts
 	files["schemas/guidance_registry.json"] = []byte(`{"hint_codes":{}}`)
-	files["schemas/agent-public-retirements.json"] = []byte(`{"format_version":2,"vocabularies":{"host_facts":{},"rejection_codes":{},"tools":{},"workflow_terms":{},"anchors":{},"themes":{},"theme_keys":{},"virtual_roots":{}}}`)
+	files["schemas/agent-public-retirements.json"] = []byte(`{"format_version":2,"vocabularies":{"host_facts":{},"tools":{},"workflow_terms":{},"anchors":{},"themes":{},"theme_keys":{},"virtual_roots":{}}}`)
 	for rel, raw := range publicVocabularyFixture() {
 		files[rel] = raw
 	}

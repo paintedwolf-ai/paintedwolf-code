@@ -39,6 +39,22 @@ pub(crate) struct LockSources {
     pub mode: StepAwayMode,
 }
 
+/// Structured reason presence confirmation is refused by the Linux lock monitor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConfirmationRefusal {
+    AwaySourcesUnavailable,
+    SessionUnavailableOrAway,
+}
+
+impl ConfirmationRefusal {
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Self::AwaySourcesUnavailable => "This desktop reports neither its screen lock nor when input goes idle, so stepping away cannot be detected.",
+            Self::SessionUnavailableOrAway => "The graphical session is locked, inactive, idle, or its lock state is unavailable.",
+        }
+    }
+}
+
 impl LockSources {
     /// The mode decided from structured observations only.
     pub(super) fn step_away_mode(&self) -> StepAwayMode {
@@ -75,15 +91,20 @@ impl LockSources {
             )
     }
 
-    /// The person-facing reason confirmation is refused, or none.
-    pub(crate) fn confirmation_refusal(&self) -> Option<&'static str> {
+    /// Structured reason confirmation is refused, or none.
+    pub(crate) fn confirmation_refusal_kind(&self) -> Option<ConfirmationRefusal> {
         if self.confirmation_allowed() {
             return None;
         }
         if self.step_away_mode() == StepAwayMode::Unavailable {
-            return Some("This desktop reports neither its screen lock nor when input goes idle, so stepping away cannot be detected.");
+            return Some(ConfirmationRefusal::AwaySourcesUnavailable);
         }
-        Some("The graphical session is locked, inactive, idle, or its lock state is unavailable.")
+        Some(ConfirmationRefusal::SessionUnavailableOrAway)
+    }
+
+    /// The person-facing reason confirmation is refused, or none.
+    pub(crate) fn confirmation_refusal(&self) -> Option<&'static str> {
+        self.confirmation_refusal_kind().map(ConfirmationRefusal::message)
     }
 
     pub(super) fn confirmation_allowed(&self) -> bool {
@@ -171,9 +192,10 @@ mod tests {
         assert!(state.confirmation_allowed());
         state.idle.idle = true;
         assert!(state.observed_away() && !state.confirmation_allowed());
-        assert!(state
-            .confirmation_refusal()
-            .is_some_and(|reason| reason.contains("idle")));
+        assert_eq!(
+            state.confirmation_refusal_kind(),
+            Some(ConfirmationRefusal::SessionUnavailableOrAway)
+        );
     }
 
     #[test]
@@ -195,9 +217,10 @@ mod tests {
             };
             assert_eq!(state.step_away_mode(), StepAwayMode::Unavailable);
             assert!(!state.confirmation_allowed());
-            assert!(state
-                .confirmation_refusal()
-                .is_some_and(|reason| reason.contains("neither")));
+            assert_eq!(
+                state.confirmation_refusal_kind(),
+                Some(ConfirmationRefusal::AwaySourcesUnavailable)
+            );
         }
         assert!(!LockSources::default().confirmation_allowed());
     }

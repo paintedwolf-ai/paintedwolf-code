@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -160,15 +161,12 @@ func (o *Owners) SelectMode(argv commandprogram.Fields) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	return EffectMode(bound), true
+	return commandmode.SelectMode(spec, bound)
 }
 
-// EffectMode names the catalog effect mode a bound form selects.
-func EffectMode(argv commandprogram.BoundArgv) string {
-	if argv.Command != "find" {
-		return "always"
-	}
-	mode, _ := commandmode.FindMode(argv)
+// Mode names the catalog effect mode the bound form selects.
+func (p Prepared) Mode() string {
+	mode, _ := commandmode.SelectMode(p.spec, p.Argv)
 	return mode
 }
 
@@ -205,7 +203,7 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, dispatch commandprogr
 	bound, err := bindSearchArgv(spec, request.Argv)
 	var bindErr *commandprogram.ArgvError
 	if err != nil {
-		if !errors.As(err, &bindErr) || bindErr.Code != "COMMAND_OPERAND_INVALID" {
+		if !errors.As(err, &bindErr) || bindErr.Code != policycode.CommandOperandInvalid {
 			return Prepared{}, argvRejection(err, spec)
 		}
 	}
@@ -273,7 +271,7 @@ func bindSearchArgv(spec toolcontract.CommandSpecification, argv commandprogram.
 // InvokeOwner runs the bound utility once and settles its producer outcome.
 func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	if p.run == nil {
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, fmt.Errorf("search invocation is not prepared")
+		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, fmt.Errorf("search invocation is not prepared")
 	}
 	if p.Argv.Help && p.spec.Name != "rg" {
 		if streams.Input != nil {
@@ -330,12 +328,17 @@ func (o *Owners) limit(id string) int64 {
 	if value, ok := o.overrides[id]; ok {
 		return value
 	}
+	limit, _ := o.catalogLimit(id)
+	return limit.Maximum
+}
+
+func (o *Owners) catalogLimit(id string) (toolcontract.ResourceLimit, bool) {
 	for _, limit := range o.catalog.Language.Limits {
 		if limit.ID == id {
-			return limit.Maximum
+			return limit, true
 		}
 	}
-	return 0
+	return toolcontract.ResourceLimit{}, false
 }
 
 // argvRejection maps a binder error to its catalog rejection.

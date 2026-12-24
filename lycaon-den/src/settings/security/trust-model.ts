@@ -2,25 +2,26 @@ import type {
   ProjectTrust,
   ProjectTrustSurface,
 } from "../../api/types.ts";
+import { TRUST_SURFACE_GROUP } from "../../api/vocab.generated.ts";
 
 export function presentSurfaces(trust: Pick<ProjectTrust, "surfaces">): ProjectTrustSurface[] {
   return trust.surfaces.filter((surface) => surface.count > 0);
 }
 
 export function steeringSurfaces(trust: Pick<ProjectTrust, "surfaces">): ProjectTrustSurface[] {
-  return presentSurfaces(trust).filter((s) => s.group === "steering");
+  return presentSurfaces(trust).filter((s) => s.group === TRUST_SURFACE_GROUP.STEERING);
 }
 
 export function replacesDefaultSurfaces(
   trust: Pick<ProjectTrust, "surfaces">,
 ): ProjectTrustSurface[] {
-  return presentSurfaces(trust).filter((s) => s.group === "replaces_defaults");
+  return presentSurfaces(trust).filter((s) => s.group === TRUST_SURFACE_GROUP.REPLACES_DEFAULTS);
 }
 
 export function suggestionSurfaces(
   trust: Pick<ProjectTrust, "surfaces">,
 ): ProjectTrustSurface[] {
-  return presentSurfaces(trust).filter((s) => s.group === "suggestion");
+  return presentSurfaces(trust).filter((s) => s.group === TRUST_SURFACE_GROUP.SUGGESTION);
 }
 
 export type TrustDotState = "seen" | "unseen" | "empty";

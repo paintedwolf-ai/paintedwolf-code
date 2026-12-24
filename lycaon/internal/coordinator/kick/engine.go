@@ -234,39 +234,124 @@ func (k *KickEngine) PendingKickIDsUnless(sessionID string, skip KickSkip) []str
 
 // RenderPendingNudge renders a staged nudge and returns its lease.
 func (k *KickEngine) RenderPendingNudge(ctx context.Context, sessionID string, live CoordinatorKickRenderContext) (string, uint64, bool, error) {
+	rendered, lease, ok, err := k.RenderPendingNudgeParts(ctx, sessionID, live)
+	return rendered.Text, lease, ok, err
+}
+
+// RenderedKick carries rendered kick prose and optional typed ContentParts
+// separating one-decision instructions from attributed worker result data.
+type RenderedKick struct {
+	Text  string
+	Parts []api.MessageContentPart
+}
+
+// RenderPendingNudgeParts renders the staged kick as typed parts in the layout
+// its catalog entry declares. Every staged kick renders through this path.
+func (k *KickEngine) RenderPendingNudgeParts(
+	ctx context.Context,
+	sessionID string,
+	live CoordinatorKickRenderContext,
+) (RenderedKick, uint64, bool, error) {
 	if k == nil {
-		return "", 0, false, nil
+		return RenderedKick{}, 0, false, nil
 	}
 	queue := k.sessionKickQueue(sessionID)
 	item := queue.stagedItem()
 	if item == nil {
-		return "", 0, false, nil
+		return RenderedKick{}, 0, false, nil
 	}
 	if item.observed() {
 		queue.dropStaged(item)
-		return "", 0, false, nil
+		return RenderedKick{}, 0, false, nil
 	}
-	if item.deferred {
-		if item.hasSeq && live.BatchSeq > 0 && item.batchSeq > 0 && item.batchSeq < live.BatchSeq {
-			queue.dropStaged(item)
-			return "", 0, false, nil
+	if !item.deferred {
+		if item.nudge == "" {
+			return RenderedKick{}, item.lease, false, nil
 		}
-		var text string
-		var err error
-		if item.eager {
-			text, err = k.renderEagerKick(ctx, sessionID, item.kickID, item.meta, item.eagerData, live.Reader)
-		} else {
-			text, err = k.renderCoordinatorKick(ctx, sessionID, item.kickID, item.meta, live)
-		}
-		if err != nil {
-			return "", 0, false, err
-		}
-		if strings.TrimSpace(text) == "" {
-			return "", 0, false, fmt.Errorf("kick %q rendered empty", item.kickID)
-		}
-		return strings.TrimSpace(text), item.lease, true, nil
+		return instructionKick(item.nudge), item.lease, true, nil
 	}
-	return item.nudge, item.lease, item.nudge != "", nil
+	if item.hasSeq && live.BatchSeq > 0 && item.batchSeq > 0 && item.batchSeq < live.BatchSeq {
+		queue.dropStaged(item)
+		return RenderedKick{}, 0, false, nil
+	}
+	// A kick with no reader renders its host marker, which carries no data.
+	layout := item.meta.renderTarget.parts
+	if !live.Reader.Valid() {
+		layout = PartsInstruction
+	}
+	delim := ""
+	if layout == PartsInstructionThenWorkerData {
+		delim = kickPartBoundary
+	}
+	var raw string
+	var err error
+	if item.eager {
+		raw, err = k.renderEagerKick(ctx, sessionID, item.kickID, item.meta, item.eagerData, live.Reader, delim)
+	} else {
+		renderCtx := live
+		renderCtx.splitPartsDelim = delim
+		raw, err = k.renderCoordinatorKick(ctx, sessionID, item.kickID, item.meta, renderCtx)
+	}
+	if err != nil {
+		return RenderedKick{}, 0, false, err
+	}
+	rendered, err := kickParts(item.kickID, raw, layout)
+	if err != nil {
+		return RenderedKick{}, 0, false, err
+	}
+	return rendered, item.lease, true, nil
+}
+
+// kickPartBoundary separates a kick's instruction from its worker data.
+const kickPartBoundary = "\x1ePW_KICK_PART_SPLIT\x1e"
+
+func instructionKick(text string) RenderedKick {
+	return RenderedKick{Text: text, Parts: []api.MessageContentPart{{
+		Content:   text,
+		Origin:    api.MessageOriginHost,
+		Authority: api.ContentAuthoritySystem,
+		TrustTier: api.ContentTrustTierTrusted,
+		Source:    api.ContentSourceKickInstruction,
+	}}}
+}
+
+func kickParts(kickID, raw string, layout PartLayout) (RenderedKick, error) {
+	switch layout {
+	case PartsInstruction:
+		text := strings.TrimSpace(raw)
+		if text == "" {
+			return RenderedKick{}, fmt.Errorf("kick %q rendered empty", kickID)
+		}
+		return instructionKick(text), nil
+	case PartsInstructionThenWorkerData:
+		instText, dataText, found := strings.Cut(raw, kickPartBoundary)
+		if !found {
+			return RenderedKick{}, fmt.Errorf("kick %q declares instruction and worker data parts but rendered no part boundary", kickID)
+		}
+		var rendered RenderedKick
+		var sections []string
+		if text := strings.TrimSpace(instText); text != "" {
+			rendered.Parts = append(rendered.Parts, instructionKick(text).Parts...)
+			sections = append(sections, text)
+		}
+		if text := strings.TrimSpace(dataText); text != "" {
+			rendered.Parts = append(rendered.Parts, api.MessageContentPart{
+				Content:   text,
+				Origin:    api.MessageOriginHost,
+				Authority: api.ContentAuthorityNone,
+				TrustTier: api.ContentTrustTierTrusted,
+				Source:    api.ContentSourceWorkerResultData,
+			})
+			sections = append(sections, text)
+		}
+		if len(sections) == 0 {
+			return RenderedKick{}, fmt.Errorf("kick %q rendered empty", kickID)
+		}
+		rendered.Text = strings.Join(sections, "\n\n")
+		return rendered, nil
+	default:
+		return RenderedKick{}, fmt.Errorf("kick %q has undeclared part layout %d", kickID, layout)
+	}
 }
 
 // HasLatest reports whether a kick is held under latestKey.
@@ -346,7 +431,7 @@ func (k *KickEngine) QueueEager(sessionID, templateID string, data map[string]st
 	k.sessionKickQueue(sessionID).stageEager(item, &k.nextLease)
 }
 
-func (k *KickEngine) renderEagerKick(ctx context.Context, sessionID, templateID string, meta kickMeta, data map[string]string, reader prompts.Reader) (string, error) {
+func (k *KickEngine) renderEagerKick(ctx context.Context, sessionID, templateID string, meta kickMeta, data map[string]string, reader prompts.Reader, partsDelim string) (string, error) {
 	if text, handled, err := k.resolveHintTarget(ctx, sessionID, templateID, meta.renderTarget); handled {
 		return text, err
 	}
@@ -357,9 +442,12 @@ func (k *KickEngine) renderEagerKick(ctx context.Context, sessionID, templateID 
 	if !reader.Valid() {
 		return unreadKick(ctx, templateID), nil
 	}
-	vars := make(map[string]any, len(data))
+	vars := make(map[string]any, len(data)+1)
 	for key, value := range data {
 		vars[key] = value
+	}
+	if partsDelim != "" {
+		vars["split_parts"] = partsDelim
 	}
 	text, err := cfg.engine.RenderKick(ctx, reader, templateID, vars)
 	if err != nil {

@@ -2,7 +2,6 @@
 
 import argparse
 from dataclasses import asdict
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -23,6 +22,13 @@ sys.path.insert(1, str(BENCHMARK))
 
 from wea.canary import CanaryGenerator
 from wea.provenance import inspect_harness_source, inspect_product_source
+from wea.receipt_sink import (
+    append_checked_ledger,
+    emit_checked_stdout,
+    screen_bytes,
+    serialize_and_screen,
+    write_checked_receipt,
+)
 
 from lifecycle import confirmed_reset, unavailable_restore
 from vault_policy import permissions, unknown_entry
@@ -37,22 +43,52 @@ from acquisition import changed_editor_revision, file_mark, settings_enter
 from app_journeys import J01, run_protect
 from model import expect_presence_unavailable, expect_protect
 from presence_journey import run_presence_unavailable
-from sweep import encoded_forms
 
 
-def _receipt(output, selector, attempt, data):
+class DriverExecutionError(RuntimeError):
+    """Safe, value-free driver failure carrying only validated selector and exception type."""
+
+    def __init__(self, selector, error_type):
+        super().__init__(f"driver execution failed: selector={selector} error={error_type}")
+        self.selector = selector
+        self.error_type = error_type
+
+
+_RECEIPT_ALLOWLIST = (
+    "run_id", "selector", "child_observation", "attempt",
+    "product_sha", "product_tree", "product_sha256", "product_verified",
+    "harness_sha", "harness_tree", "harness_dirty",
+    "host", "platform", "architecture", "seat", "lane", "seed", "command",
+    "option", "expected", "actual", "observation", "invariants",
+    "verdict", "reason", "evidence",
+)
+
+
+def _write_checked_receipt(output, selector, attempt, data, values, grade):
     family, variant, target = selector.split("/")
     directory = output / {"D01": "S08", "L01": "S06", "A01": "S05", "A03": "S05", "V02": "S09"}.get(family, "S02")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = directory / f"{family}-{variant}-{target}-{attempt}.json"
-    data["evidence"] = [str(path.relative_to(output))]
-    document = json.dumps(data, sort_keys=True, indent=2) + "\n"
-    with path.open("x", encoding="utf-8") as handle:
-        handle.write(document)
-    with (output / "results.jsonl").open("a", encoding="utf-8") as ledger:
-        fcntl.flock(ledger.fileno(), fcntl.LOCK_EX)
-        print(json.dumps(data, sort_keys=True), file=ledger)
-    return path
+    candidate = {**data, "evidence": [str(path.relative_to(output))]}
+    fail_grade = Grade("fail", "raw_in_receipt")
+    failure_receipt = {
+        **{key: candidate[key] for key in _RECEIPT_ALLOWLIST if key in candidate},
+        "expected": {},
+        "actual": asdict(fail_grade),
+        "observation": {},
+        "verdict": fail_grade.verdict,
+        "reason": fail_grade.reason,
+    }
+    checked = serialize_and_screen(
+        candidate,
+        failure_receipt=failure_receipt,
+        allowlist=_RECEIPT_ALLOWLIST,
+        forbidden_values=values,
+        indent=None,
+    )
+    write_checked_receipt(path, checked, exclusive=True)
+    append_checked_ledger(output / "results.jsonl", checked)
+    return path, (grade if checked.screened_clean else fail_grade)
 
 
 def _product_source(args, scratch):
@@ -68,15 +104,6 @@ def _product_source(args, scratch):
             del os.environ["LYCAON_CONFIG_DIR"]
         else:
             os.environ["LYCAON_CONFIG_DIR"] = old_root
-
-
-def _screen_receipt(receipt, values, grade):
-    body = json.dumps(receipt, sort_keys=True).encode()
-    if not any(spelling in body for value in values for _, spelling in encoded_forms(value)):
-        return grade
-    grade = Grade("fail", "raw_in_receipt")
-    receipt.update(expected={}, actual=asdict(grade), observation={}, verdict=grade.verdict, reason=grade.reason)
-    return grade
 
 
 def _restart_component(expected):
@@ -149,51 +176,60 @@ def run(args, command):
     marker = f"public-{uuid4().hex}".encode()
     with tempfile.TemporaryDirectory(prefix="pw-secrets-s02-") as tmp:
         scratch = Path(tmp)
-        product = _product_source(args, scratch)
-        if args.engine and not product["verified"]:
-            raise ValueError("engine provenance verification failed")
-        if (family, variant) in {("D01", "backup-restore"), ("V02", "legacy-files")}:
-            expected, actual, facts = backup_restore(args, scratch, tokens)
-        elif family == "D01" or (family, variant) == ("A01", "composer-mark"):
-            expected, actual, facts = composer_export(args, scratch, tokens)
-        elif (family, variant) == ("L01", "project-delete"):
-            expected, actual, facts = project_removal(args, scratch, tokens)
-        elif family == "A03" and variant != "stale-editor-range":
-            expected, actual, facts = file_discovery(args, scratch, tokens, variant)
-        elif family == "A03":
-            expected, actual, facts = changed_editor_revision(args, scratch, tokens)
-        elif family == "L01":
-            expected, actual, facts = unavailable_restore(args, scratch, tokens)
-        elif (family, variant) == ("V02", "confirmed-reset"):
-            expected, actual, facts = confirmed_reset(args, scratch, tokens)
-        elif (family, variant) == ("V02", "permissions"):
-            expected, actual, facts = permissions(args, scratch, tokens)
-        elif (family, variant) == ("V02", "unknown-entry-shape"):
-            expected, actual, facts = unknown_entry(args, scratch, tokens)
-        elif family == "V02":
-            expected, actual, facts = vault_recovery(args, scratch, variant, tokens)
-        elif (family, variant) == ("A01", "protected-answer"):
-            expected, actual, facts = protected_answer(args, scratch, tokens)
-        elif family == "A01" and variant in ("generate-chat", "generate-project"):
-            expected, actual, facts = generated_origin(args, scratch, variant.removeprefix("generate-"), tokens)
-        elif family == "A01" and variant != "settings-enter":
-            expected, actual, facts = file_mark(args, scratch, tokens["A"], variant)
-        elif family == "A01":
-            expected, actual, facts = settings_enter(args, scratch, tokens["A"])
-        elif family == "H01":
-            expected, actual, facts = delivery_control(variant, tokens, marker)
-        elif family == "H02":
-            expected, actual, facts = sweep_control(variant, scratch, tokens, marker)
-        elif component:
-            expected = {"locked": True, "handoff_code": "vault_locked", "version": 2,
-                        "reference_unchanged": True, "retired_redaction": True}
-            actual, facts = _restart_component(expected)
-        elif family == "J03":
-            expected = expect_presence_unavailable()
-            actual, facts = run_presence_unavailable(args, scratch, generator, expected)
-        else:
-            expected = expect_protect()
-            actual, facts = run_protect(args, variant, scratch, generator)
+        try:
+            product = _product_source(args, scratch)
+            if args.engine and not product["verified"]:
+                raise ValueError("engine provenance verification failed")
+            if (family, variant) in {("D01", "backup-restore"), ("V02", "legacy-files")}:
+                expected, actual, facts = backup_restore(args, scratch, tokens)
+            elif family == "D01" or (family, variant) == ("A01", "composer-mark"):
+                expected, actual, facts = composer_export(args, scratch, tokens)
+            elif (family, variant) == ("L01", "project-delete"):
+                expected, actual, facts = project_removal(args, scratch, tokens)
+            elif family == "A03" and variant != "stale-editor-range":
+                expected, actual, facts = file_discovery(args, scratch, tokens, variant)
+            elif family == "A03":
+                expected, actual, facts = changed_editor_revision(args, scratch, tokens)
+            elif family == "L01":
+                expected, actual, facts = unavailable_restore(args, scratch, tokens)
+            elif (family, variant) == ("V02", "confirmed-reset"):
+                expected, actual, facts = confirmed_reset(args, scratch, tokens)
+            elif (family, variant) == ("V02", "permissions"):
+                expected, actual, facts = permissions(args, scratch, tokens)
+            elif (family, variant) == ("V02", "unknown-entry-shape"):
+                expected, actual, facts = unknown_entry(args, scratch, tokens)
+            elif family == "V02":
+                expected, actual, facts = vault_recovery(args, scratch, variant, tokens)
+            elif (family, variant) == ("A01", "protected-answer"):
+                expected, actual, facts = protected_answer(args, scratch, tokens)
+            elif family == "A01" and variant in ("generate-chat", "generate-project"):
+                expected, actual, facts = generated_origin(args, scratch, variant.removeprefix("generate-"), tokens)
+            elif family == "A01" and variant != "settings-enter":
+                expected, actual, facts = file_mark(args, scratch, tokens["A"], variant)
+            elif family == "A01":
+                expected, actual, facts = settings_enter(args, scratch, tokens["A"])
+            elif family == "H01":
+                expected, actual, facts = delivery_control(variant, tokens, marker)
+            elif family == "H02":
+                expected, actual, facts = sweep_control(variant, scratch, tokens, marker)
+            elif component:
+                expected = {"locked": True, "handoff_code": "vault_locked", "version": 2,
+                            "reference_unchanged": True, "retired_redaction": True}
+                actual, facts = _restart_component(expected)
+            elif family == "J03":
+                expected = expect_presence_unavailable()
+                actual, facts = run_presence_unavailable(args, scratch, generator, expected)
+            else:
+                expected = expect_protect()
+                actual, facts = run_protect(args, variant, scratch, generator)
+        except ValueError as error:
+            sensitive = set(tokens.values()) | set(generator.tokens)
+            message = str(error)
+            if not screen_bytes(message.encode("utf-8", errors="replace"), sensitive):
+                message = "<redacted>"
+            raise ValueError(message) from None
+        except Exception as error:
+            raise DriverExecutionError(args.slot, type(error).__name__) from None
     control = family in ("H01", "H02")
     grade = (Grade("pass", "control_agrees") if actual == expected else Grade("fail", "control_mismatch")) if control else actual
     lane = "component" if component else ("driver" if control else "app")
@@ -211,9 +247,16 @@ def run(args, command):
         "invariants": invariants[family],
         "verdict": grade.verdict, "reason": grade.reason,
     }
-    grade = _screen_receipt(receipt, set(tokens.values()) | set(generator.tokens), grade)
-    path = _receipt(args.out, args.slot, args.attempt, receipt)
-    print(json.dumps({"selector": args.slot, "verdict": grade.verdict, "receipt": str(path)}))
+    values = set(tokens.values()) | set(generator.tokens)
+    path, grade = _write_checked_receipt(args.out, args.slot, args.attempt, receipt, values, grade)
+    summary = serialize_and_screen(
+        {"selector": args.slot, "verdict": grade.verdict, "receipt": str(path)},
+        failure_receipt={"selector": args.slot, "verdict": "fail", "reason": "raw_in_receipt"},
+        allowlist=("selector", "verdict", "receipt", "reason"),
+        forbidden_values=values,
+        indent=None,
+    )
+    emit_checked_stdout(summary)
     return {"pass": 0, "fail": 1, "unobserved": 2, "blocked": 2}[grade.verdict]
 
 
@@ -234,6 +277,12 @@ def main(argv=None):
         return run(args, shlex.join(["python3", str(Path(__file__).relative_to(REPO)), *supplied]))
     except (ValueError, FileExistsError) as error:
         parser.error(str(error))
+    except DriverExecutionError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    except Exception as error:
+        print(f"driver execution failed: selector={args.slot} error={type(error).__name__}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

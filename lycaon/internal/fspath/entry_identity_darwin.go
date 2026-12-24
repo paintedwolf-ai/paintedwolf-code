@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -45,4 +46,16 @@ func SameFilesystem(from, to string) (bool, error) {
 func identityWithoutDevice(identity string) string {
 	_, rest, _ := strings.Cut(identity, ":")
 	return rest
+}
+
+// StatDevIno extracts the underlying OS device and inode pair from info when available.
+func StatDevIno(info os.FileInfo) (dev, ino uint64, ok bool) {
+	if info == nil {
+		return 0, 0, false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st == nil {
+		return 0, 0, false
+	}
+	return uint64(st.Dev), st.Ino, true
 }

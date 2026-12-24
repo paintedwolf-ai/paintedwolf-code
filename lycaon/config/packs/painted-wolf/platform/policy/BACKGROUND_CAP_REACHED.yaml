@@ -3,9 +3,8 @@ id: BACKGROUND_CAP_REACHED
 kind: policy
 on: tool.rejected
 selector:
-  tools:
-    - command
-    - verify
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.background_limit, paintedwolf.background_limit_known, paintedwolf.live_command_handles, paintedwolf.live_terminal_ids, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "BACKGROUND_CAP_REACHED"
 effect: block

@@ -66,14 +66,7 @@ func TestPostureRuleDenyCodesUsePostureNamespace(t *testing.T) {
 		cfg, err := rules.LoadRulesConfig(config.PostureRulesDir.Join(e.Name()))
 		contractcheck.FailErr(t, "load rules config YAML", err)
 		for _, rule := range cfg.Rules {
-			deny, ok := rule.Then["deny"].(map[string]any)
-			if !ok {
-				continue
-			}
-			code, _ := deny["code"].(string)
-			if code == "" {
-				continue
-			}
+			code := rule.Then.Deny.Code
 			if _, known := hintCfg.HintCodes[code]; known {
 				continue
 			}

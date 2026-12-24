@@ -11,6 +11,8 @@ import tarfile
 import tempfile
 import threading
 
+from ...support_matrix import native_dispatch
+
 MAX_BYTES = 8 << 30
 MAX_FILES = 200_000
 CHUNK = 1 << 20
@@ -184,8 +186,11 @@ def cpio_entries(stream) -> dict[str, Entry]:
 
 
 def inspect(package: Path, installation: str, expected_sha256: str) -> dict[str, Entry]:
-    decoders = {"deb": ["dpkg-deb", "--fsys-tarfile"], "rpm": ["rpm2cpio"],
-                "pacman": ["zstd", "--decompress", "--stdout", "--"]}
+    decoders = native_dispatch(
+        deb=["dpkg-deb", "--fsys-tarfile"],
+        rpm=["rpm2cpio"],
+        pacman=["zstd", "--decompress", "--stdout", "--"],
+    )
     if installation not in decoders:
         raise ValueError("native payload inspection requires deb, rpm or pacman")
     with tempfile.TemporaryDirectory(prefix="paintedwolf-final-package-") as directory:

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -43,7 +44,7 @@ func TestHarnessPostureToolFilterParity(t *testing.T) {
 		t.Fatal("spec coordinator must omit plan_from_blueprint from listed tools")
 	}
 	reject := toolrejection.AsToolReject(policy.EvaluateInvoke(ctx, sess, "plan_from_blueprint", nil))
-	if reject == nil || reject.Code != "SPEC_POSTURE_DELEGATION_FORBIDDEN" {
+	if reject == nil || reject.Code != policycode.SpecPostureDelegationForbidden {
 		t.Fatalf("spec posture invoke refusal = %+v, want SPEC_POSTURE_DELEGATION_FORBIDDEN", reject)
 	}
 }

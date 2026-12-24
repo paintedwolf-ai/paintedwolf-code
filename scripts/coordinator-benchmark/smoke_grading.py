@@ -6,11 +6,16 @@ import uuid
 import report
 import smoke_capabilities
 import smoke_workers
+from harness_requests import workflow_request
 from smoke_workers import invoke, pending
 from ledger import scripted_execution_errors
 from artifacts import retain_project
 
 CASES = {'closeout-blocked'}
+
+
+def first_line(path, excerpt):
+    return {'path': path, 'line': 1, 'excerpt': excerpt}
 
 
 def plan(contract, controls, negative=None):
@@ -50,8 +55,10 @@ def record(application, session, receipt):
 
 def trajectory(application, spec, operation, controls, negative=None, alternative=None):
     session, project = application.session(spec)
-    admitted = application.request(f'/v1/sessions/{session}/workflow-runs',
-                                   {'operation_id':str(uuid.uuid4()),'workflow_id':spec['workflow_id'],'workflow_version':spec['workflow_version'],'request':spec['prompt']})
+    admitted = application.request(
+        f'/v1/sessions/{session}/workflow-runs',
+        workflow_request(spec['workflow_id'], spec['workflow_version'], spec['prompt']),
+    )
     receipts, steps, failed = plan(operation['workflow'], controls['workflow'], negative)
     if alternative:
         steps = alternative['steps']
@@ -102,7 +109,7 @@ def verify_closeout(application, spec, operation):
     if 'SANDBOX_DIRECT_IP_DENIED' not in (result.get('codes') or []):
         raise RuntimeError('verification refusal lost its direct-IP boundary identity')
     smoke_workers.reconcile_progress(application,session,operation['progress'])
-    evidence = {'path':'report.py','line':1,'excerpt':'def select(records, limit=3):'}
+    evidence = first_line('report.py', 'def select(records, limit=3):')
     declaration = {**operation,'cited_findings':[evidence]}
     smoke_workers.finish(application,session,smoke_workers.closeout(declaration,'The default limit is updated.',[evidence]))
     application.flows.append({'id':spec['id'],'kind':'intended','session_id':session,'project_dir':str(project),'prepared':prepared,'entry':application.request('/harness/preparation/'+session)})

@@ -47,7 +47,7 @@ func TestUnreadableProjectSettingsAreReportedAndProtected(t *testing.T) {
 		update http.HandlerFunc
 		body   string
 	}{
-		{settingsoverlay.BasenameLimits, h.HandleGetLimits, h.HandleUpdateLimits, `{"max_iterations":5}`},
+		{settingsoverlay.BasenameLimits, h.HandleGetLimits, h.HandleUpdateLimits, `{"spend_ceiling_enabled":true,"session_spend_ceiling_nano_usd":1000000000}`},
 		{settingsoverlay.BasenameVerify, h.HandleGetVerify, h.HandleUpdateVerify, `{"test":"make check"}`},
 		{settingsoverlay.BasenameReview, h.HandleGetReview, h.HandleUpdateReview, `{"review_paths":[]}`},
 	} {

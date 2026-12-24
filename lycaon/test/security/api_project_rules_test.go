@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -96,7 +97,7 @@ rules:
 		if result == nil || denied[result.ToolCallID] == "" {
 			continue
 		}
-		if result.Tool != denied[result.ToolCallID] || result.Outcome != wire.ToolResultOutcomeRejected || !slices.Contains(result.Codes, "PROJECT_DENY_WRITE") {
+		if result.Tool != denied[result.ToolCallID] || result.Outcome != wire.ToolResultOutcomeRejected || !slices.Contains(result.Codes, policycode.ApprovalRuleDenied.String()) {
 			t.Fatalf("project-denied write result = %+v", result)
 		}
 		delete(denied, result.ToolCallID)

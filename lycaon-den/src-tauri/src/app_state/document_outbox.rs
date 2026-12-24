@@ -44,12 +44,55 @@ fn format() -> &'static Format {
     })
 }
 
+/// Closed set of durable record kinds stored in an editor outbox generation log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum RecordKind {
+    Checkpoint,
+    Update,
+    Command,
+    Format,
+}
+
+impl RecordKind {
+    #[cfg(test)]
+    pub(super) const ALL: [Self; 4] = [
+        Self::Checkpoint,
+        Self::Update,
+        Self::Command,
+        Self::Format,
+    ];
+
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Checkpoint => "checkpoint",
+            Self::Update => "update",
+            Self::Command => "command",
+            Self::Format => "format",
+        }
+    }
+
+    pub(super) fn parse(raw: &str) -> Result<Self, String> {
+        match raw {
+            "checkpoint" => Ok(Self::Checkpoint),
+            "update" => Ok(Self::Update),
+            "command" => Ok(Self::Command),
+            "format" => Ok(Self::Format),
+            _ => Err("Unknown document outbox record.".into()),
+        }
+    }
+
+    pub(super) fn from_value(record: &Value) -> Option<Self> {
+        record.get("kind").and_then(Value::as_str).and_then(|raw| Self::parse(raw).ok())
+    }
+}
+
 /// One preserved record inside a generation log.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Frame {
     name: String,
-    kind: String,
+    kind: RecordKind,
     offset: u64,
     length: u64,
     sha256: String,
@@ -79,7 +122,7 @@ impl Header {
     fn synchronized_by_frames(frames: &[Frame]) -> bool {
         frames
             .iter()
-            .all(|frame| frame.kind == "checkpoint" && frame.synchronized == Some(true))
+            .all(|frame| frame.kind == RecordKind::Checkpoint && frame.synchronized == Some(true))
     }
 
     fn live_bytes(&self) -> u64 {
@@ -105,23 +148,22 @@ fn field<'a>(record: &'a Value, name: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("Invalid document outbox {name}."))
 }
 
-fn record_kind(record: &Value) -> Result<&str, String> {
-    let kind = field(record, "kind")?;
-    if !matches!(kind, "checkpoint" | "update" | "command" | "format") {
-        return Err("Unknown document outbox record.".into());
-    }
-    Ok(kind)
+fn record_kind(record: &Value) -> Result<RecordKind, String> {
+    RecordKind::parse(field(record, "kind")?)
 }
 
 fn record_name(record: &Value) -> Result<String, String> {
     let kind = record_kind(record)?;
     let client = field(record, "clientId")?;
-    let operation = if kind == "checkpoint" {
-        "checkpoint"
-    } else {
-        field(record, "operationId")?
+    let operation = match kind {
+        RecordKind::Checkpoint => RecordKind::Checkpoint.as_str(),
+        RecordKind::Update | RecordKind::Command | RecordKind::Format => {
+            field(record, "operationId")?
+        }
     };
-    Ok(digest(format!("{client}\0{kind}\0{operation}").as_bytes()))
+    Ok(digest(
+        format!("{client}\0{}\0{operation}", kind.as_str()).as_bytes(),
+    ))
 }
 
 pub fn reconcile_windows(app: &tauri::AppHandle, destroyed: Option<&str>) {

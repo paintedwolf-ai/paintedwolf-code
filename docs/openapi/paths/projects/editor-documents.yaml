@@ -3,6 +3,7 @@ paths:
     post:
       tags: [projects]
       operationId: openEditorDocument
+      x-rate-limit: editor
       x-person-action: none
       summary: Open or resume a workspace-pinned editor document
       description: Opens writable text as a collaborative document, preserving any unsaved draft. Read-only files return source_read_only and remain available through the source reader.
@@ -27,6 +28,10 @@ paths:
           description: Content exceeds the editor cap (source_content_too_large)
           content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes: [confinement_unavailable]
+          content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -41,6 +46,7 @@ paths:
     put:
       tags: [projects]
       operationId: replaceEditorDocumentRetention
+      x-rate-limit: editor
       x-person-action: none
       summary: Replace this person's open tab references for a window
       parameters:
@@ -72,6 +78,7 @@ paths:
     post:
       tags: [projects]
       operationId: readEditorDocumentStatuses
+      x-rate-limit: editor
       x-person-action: none
       summary: Read bounded document metadata without loading text or joining replicas
       parameters:
@@ -107,6 +114,7 @@ paths:
     put:
       tags: [projects]
       operationId: replaceEditorDocument
+      x-rate-limit: editor
       x-person-action: none
       summary: Persist a draft using a compare-and-swap revision
       description: Replaces the host draft without writing the workspace file. The draft must be encodable within the 4 MiB source-file cap; invalid or oversize content is rejected without changing the stored revision.
@@ -126,6 +134,10 @@ paths:
           description: Content exceeds the editor cap (source_content_too_large)
           content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes: [confinement_unavailable]
+          content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -187,6 +199,10 @@ paths:
         '200': {description: Accepted draft after selective undo, content: {application/json: {schema: {$ref: ../../components/schemas/project/editor-documents.yaml#/components/schemas/EditorDocument}}}}
         '409': {description: Edit cannot be undone in the current document state, content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes: [confinement_unavailable]
+          content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -217,6 +233,10 @@ paths:
         '201': {description: Accepted document and synchronization state, content: {application/json: {schema: {$ref: ../../components/schemas/project/editor-documents.yaml#/components/schemas/EditorDocument}}}}
         '409': {description: Replica requires synchronization or retained draft recovery, content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes: [confinement_unavailable]
+          content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -249,6 +269,10 @@ paths:
         '200': {description: Accepted document and synchronization state, content: {application/json: {schema: {$ref: ../../components/schemas/project/editor-documents.yaml#/components/schemas/EditorDocument}}}}
         '409': {description: Replica requires synchronization or retained draft recovery, content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes: [confinement_unavailable]
+          content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -267,6 +291,7 @@ paths:
     post:
       tags: [projects]
       operationId: syncEditorDocument
+      x-rate-limit: editor
       x-person-action: none
       summary: Synchronize a collaborative replica and join presence
       parameters:
@@ -282,6 +307,10 @@ paths:
           description: Content exceeds the editor cap (source_content_too_large)
           content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes: [confinement_unavailable]
+          content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -298,6 +327,7 @@ paths:
     post:
       tags: [projects]
       operationId: submitEditorDocumentUpdate
+      x-rate-limit: editor
       x-person-action: none
       summary: Durably accept an idempotent collaborative update
       parameters:
@@ -313,6 +343,10 @@ paths:
           description: Content exceeds the editor cap (source_content_too_large)
           content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes: [confinement_unavailable]
+          content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -329,6 +363,7 @@ paths:
     post:
       tags: [projects]
       operationId: leaveEditorDocument
+      x-rate-limit: exempt
       x-person-action: none
       summary: Leave document presence
       parameters:
@@ -357,6 +392,7 @@ paths:
     post:
       tags: [projects]
       operationId: publishEditorDocumentPresence
+      x-rate-limit: presence
       x-person-action: none
       summary: Publish ephemeral relative cursor positions
       parameters:
@@ -402,6 +438,10 @@ paths:
         '409': {description: "Stale revision, workspace mismatch, or reused operation identity", content: {application/json: {
               schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes: [confinement_unavailable]
+          content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -437,6 +477,10 @@ paths:
         '409': {description: "Stale revision, workspace mismatch, or reused operation identity", content: {application/json: {
               schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes: [confinement_unavailable]
+          content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -455,6 +499,7 @@ paths:
     post:
       tags: [projects]
       operationId: observeEditorDocument
+      x-rate-limit: editor
       x-person-action: none
       summary: Compare an editor document's saved base with the workspace file
       description: Reconciles through the same host transition as filesystem observation. Clean documents adopt current editable bytes; dirty documents retain their draft and saved base and update divergence. Unsupported current bytes leave the document diverged so the client can refresh its presentation.
@@ -471,6 +516,10 @@ paths:
         '409': {description: Workspace mismatch, content: {application/json: {schema: {$ref:
                   ../../components/schemas/common.yaml#/components/schemas/Error}}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes: [confinement_unavailable]
+          content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -510,6 +559,10 @@ paths:
           description: Content exceeds the editor cap (source_content_too_large)
           content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes: [confinement_unavailable]
+          content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':

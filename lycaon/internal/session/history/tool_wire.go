@@ -27,18 +27,21 @@ func (m *Service) ToolWire(ctx context.Context, sess *api.Session, toolName, con
 			return in, nil
 		}
 		providerID, model := m.Model(ctx, sess)
+		ns, nsKnown := m.Limits.ProviderNamespace(providerID)
 		out, meta, changed, err := sc.WithConfig(m.compactionConfig(ctx, sess)).CompactToolWireIfOversized(ctx, compaction.SessionInfo{
-			ID:                sess.ID,
-			ProviderID:        providerID,
-			Model:             model,
-			AgentType:         sess.AgentType,
-			ParentSessionID:   sess.ParentSessionID,
-			ProjectID:         sess.ProjectID,
-			ProjectDir:        projectDir,
-			SettingsRoots:     m.Workspace.SettingsRoots(ctx, sess),
-			HostDataDir:       project.HostDataDir(m.dataDir, sess.ProjectID),
-			MaxToolSpillBytes: m.Limits.Effective(ctx, sess).MaxToolSpillBytes,
-			Posture:           sess.Posture,
+			ID:                     sess.ID,
+			ProviderID:             providerID,
+			Model:                  model,
+			ModelIDNamespace:       ns,
+			ProviderNamespaceKnown: nsKnown,
+			AgentType:              sess.AgentType,
+			ParentSessionID:        sess.ParentSessionID,
+			ProjectID:              sess.ProjectID,
+			ProjectDir:             projectDir,
+			SettingsRoots:          m.Workspace.SettingsRoots(ctx, sess),
+			HostDataDir:            project.HostDataDir(m.dataDir, sess.ProjectID),
+			MaxToolSpillBytes:      m.Limits.Effective(ctx, sess).MaxToolSpillBytes,
+			Posture:                sess.Posture,
 		}, toolName, in, opts)
 		if err != nil || !changed {
 			return in, nil

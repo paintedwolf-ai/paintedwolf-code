@@ -5,6 +5,7 @@ description: >-
   receipt, never a duplicate main-stream log. Use for any held session — not
   only full-screen TUIs. Settles on output quiescence; does not advance
   terminal_read's cursor.
+path_arguments: []
 schema:
   type: object
   properties:

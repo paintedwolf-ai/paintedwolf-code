@@ -13,7 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
 	"github.com/lycaon/lycaon/internal/captureprojection"
-
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -62,15 +62,14 @@ func TestFailedCheckerSupersededByBrowserForSameGameAndSource(t *testing.T) {
 	added, err := plans.Apply(ctx, f.Session, progress.Mutation{Add: []progress.AddRowSpec{{Label: "Check game state", Objective: &spec}}}, progress.ApplyOptions{TurnID: "intent"})
 	testutil.FailErr(t, "create objective", err)
 	id := added.AddedItemIDs[0]
+	root := func(context.Context, string) string { return f.Session }
+	f.Runtime.ProgressStore, f.Runtime.RootSession = plans, root
 	receipts := f.Recorder.VerificationReceipts()
-	checker := native.VerifyTool{Progress: plans, RootSession: func(context.Context, string) string { return f.Session }, Programs: f.Runtime, Inputs: native.ExecutionRevisions{Boundary: f.Boundary}, ChildReceipt: receipts.ReadChild, SingleChild: receipts.SingleChild, MatchingChild: receipts.MatchingChild}
-	raw, err := f.Invoke(t, ctx, "verify", map[string]any{"command": `printf test > "$scratch/game.py"; ` + cmd, "objective_id": id}, checker.Run)
+	checker := native.VerifyTool{Progress: plans, RootSession: root, Programs: f.Runtime, Inputs: native.ExecutionRevisions{Boundary: f.Boundary}, ChildReceipt: receipts.ReadChild, MatchingChild: receipts.MatchingChild}
+	// Settlement certifies only the exact checker, so the fixture writes its input beforehand.
+	testutil.FailErr(t, "write checker input", os.WriteFile(filepath.Join(f.ScratchDir, "game.py"), []byte("test"), 0o600))
+	raw, err := f.Invoke(t, ctx, "verify", map[string]any{"command": cmd, "objective_id": id}, checker.Run)
 	testutil.FailErr(t, "run failed checker", err)
-	written, err := os.ReadFile(filepath.Join(f.ScratchDir, "game.py"))
-	testutil.FailErr(t, "read generated test file", err)
-	if string(written) != "test" {
-		t.Fatalf("generated file %q", written)
-	}
 	state, err := plans.Snapshot(ctx, f.Session)
 	testutil.FailErr(t, "read failed verifier", err)
 	row := state.Rows[len(state.Rows)-1]
@@ -90,6 +89,9 @@ func TestFailedCheckerSupersededByBrowserForSameGameAndSource(t *testing.T) {
 func TestVerifyReportsExecutedGoSuiteOnCurrentSource(t *testing.T) {
 	ctx := t.Context()
 	f := newComposedProgramFixture(t)
+	// Keep the foreground park clock deterministic under cold-GOCACHE CI load
+	// so the single suite execution settles inline without parking mid-compile.
+	f.Runtime.Clock = programtest.NewManualClock()
 	for name, contents := range map[string]string{"go.mod": "module example.test/game\n\ngo 1.22\n", "game_test.go": "package game\nimport \"testing\"\nfunc TestMove(t *testing.T){}\n"} {
 		testutil.FailErr(t, "seed Go suite", os.WriteFile(filepath.Join(f.Dir, name), []byte(contents), 0600))
 	}
@@ -113,8 +115,10 @@ func TestVerifyReportsExecutedGoSuiteOnCurrentSource(t *testing.T) {
 	plans := f.ProgressStore()
 	added, err := plans.Apply(ctx, f.Session, progress.Mutation{Add: []progress.AddRowSpec{{Label: "Check suite", Objective: &progress.ObjectiveSpec{Artifact: progress.VerificationArtifact{Kind: "source_tree", Version: version, Identity: identity}, Predicate: progress.VerificationPredicate{Kind: "suite", Selector: "example.test/game::TestMove", Expected: "pass", Checker: cmd}}}}}, progress.ApplyOptions{TurnID: "intent"})
 	testutil.FailErr(t, "adopt suite", err)
+	root := func(context.Context, string) string { return f.Session }
+	f.Runtime.ProgressStore, f.Runtime.RootSession = plans, root
 	receipts := f.Recorder.VerificationReceipts()
-	check := native.VerifyTool{Progress: plans, RootSession: func(context.Context, string) string { return f.Session }, Programs: f.Runtime, ChildReceipt: receipts.ReadChild, SingleChild: receipts.SingleChild, MatchingChild: receipts.MatchingChild}
+	check := native.VerifyTool{Progress: plans, RootSession: root, Programs: f.Runtime, ChildReceipt: receipts.ReadChild, MatchingChild: receipts.MatchingChild}
 	out, err := f.Invoke(t, ctx, "verify", map[string]any{"objective_id": added.AddedItemIDs[0], "command": cmd}, check.Run)
 	testutil.FailErr(t, "run suite", err)
 	var record progress.VerificationRecord

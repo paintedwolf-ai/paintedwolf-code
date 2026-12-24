@@ -77,7 +77,11 @@ func main() {
 	blobName := blobBase + ".bin"
 	blobPath := filepath.Join(blobDir, blobName)
 
-	lang := BuildLanguage(grammar)
+	lang, err := BuildLanguage(grammar)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "build language: %v\n", err)
+		os.Exit(1)
+	}
 	if err := applyCertifiedConflictPolicyProfiles(source, grammar, lang); err != nil {
 		fmt.Fprintf(os.Stderr, "certified conflict policy: %v\n", err)
 		os.Exit(1)

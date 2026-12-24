@@ -1,0 +1,191 @@
+@utility den-verification-summary {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: var(--den-radius);
+  border: 1px solid var(--den-line);
+  background: color-mix(in srgb, var(--den-surface-offset) 60%, var(--den-surface));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  user-select: text;
+
+  &[data-decision="failed"] {
+    border-color: color-mix(in srgb, var(--den-danger) 40%, var(--den-line));
+  }
+
+  &[data-decision="unverified"] {
+    border-color: color-mix(in srgb, var(--den-warning) 38%, var(--den-line));
+  }
+
+  &[data-decision="verified"] {
+    border-color: color-mix(in srgb, var(--den-status-positive) 38%, var(--den-line));
+  }
+}
+
+@utility den-verification-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+@utility den-verification-heading {
+  margin: 0;
+  font-size: var(--text-den-hint);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--den-text);
+}
+
+@utility den-verification-subheading {
+  font-size: var(--text-den-caption);
+  font-weight: 600;
+  color: var(--den-text-muted);
+  margin-bottom: 4px;
+}
+
+@utility den-verification-requested {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+@utility den-verification-requested-subject {
+  font-size: var(--text-den-label);
+  font-weight: 600;
+  color: var(--den-text);
+  overflow-wrap: anywhere;
+}
+
+@utility den-verification-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--den-line) 75%, transparent);
+}
+
+@utility den-verification-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+@utility den-verification-attempt {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: var(--den-radius-sm);
+  border: 1px solid color-mix(in srgb, var(--den-line) 80%, transparent);
+  background: var(--den-surface);
+}
+
+@utility den-verification-attempt-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+@utility den-verification-attempt-name {
+  font-size: var(--text-den-label);
+  color: var(--den-text);
+  overflow-wrap: anywhere;
+}
+
+@utility den-verification-attempt-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+@utility den-verification-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--den-radius-sm);
+  font-size: var(--text-den-micro);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--den-text-muted);
+  background: color-mix(in srgb, var(--den-text-muted) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--den-line) 85%, transparent);
+
+  &[data-tone="verified"],
+  &[data-tone="passed"] {
+    color: var(--den-status-positive-text);
+    background: color-mix(in srgb, var(--den-status-positive) 12%, transparent);
+    border-color: color-mix(in srgb, var(--den-status-positive) 35%, transparent);
+  }
+
+  &[data-tone="failed"] {
+    color: var(--den-danger-text);
+    background: color-mix(in srgb, var(--den-danger) 12%, transparent);
+    border-color: color-mix(in srgb, var(--den-danger) 35%, transparent);
+  }
+
+  &[data-tone="unverified"],
+  &[data-tone="blocked"],
+  &[data-tone="unverifiable"] {
+    color: var(--den-warning-text);
+    background: color-mix(in srgb, var(--den-warning) 12%, transparent);
+    border-color: color-mix(in srgb, var(--den-warning) 35%, transparent);
+  }
+
+  &[data-tone="running"] {
+    color: var(--den-status-running);
+    background: color-mix(in srgb, var(--den-status-running) 12%, transparent);
+    border-color: color-mix(in srgb, var(--den-status-running) 35%, transparent);
+  }
+}
+
+@utility den-verification-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: var(--den-radius-sm);
+  font-size: var(--text-den-micro);
+  color: var(--den-text-muted);
+  background: color-mix(in srgb, var(--den-text-muted) 8%, transparent);
+}
+
+@utility den-verification-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: var(--text-den-caption);
+  color: var(--den-text-muted);
+}
+
+@utility den-verification-meta-item {
+  overflow-wrap: anywhere;
+}
+
+@utility den-verification-action {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-den-caption);
+  color: var(--den-accent-text);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+
+  &:hover {
+    color: var(--den-text);
+  }
+}
+
+@utility den-verification-omitted {
+  margin: 0;
+  padding-top: 4px;
+  border-top: 1px solid color-mix(in srgb, var(--den-line) 70%, transparent);
+  font-size: var(--text-den-caption);
+  color: var(--den-text-muted);
+}

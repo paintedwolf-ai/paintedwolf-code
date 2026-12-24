@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -111,9 +112,9 @@ func prepareRender(req modelcall.CompletionRequest) (renderRequest, error) {
 				item.Function.Name = call.Name
 				item.Function.Arguments = providerwire.ToolArgs(call.Args)
 				if call.ArgsMalformed || call.ArgsTruncated {
-					code := "TOOL_ARGS_MALFORMED"
+					code := policycode.ToolArgsMalformed.String()
 					if call.ArgsTruncated {
-						code = "TOOL_ARGS_TRUNCATED"
+						code = policycode.ToolArgsTruncated.String()
 					}
 					awaitingRejection[call.ID] = rejectedHistoryCall{assistantID: message.ID, name: call.Name, code: code}
 					item.Function.Arguments = map[string]any{}
