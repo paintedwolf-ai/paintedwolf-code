@@ -141,6 +141,72 @@ components:
         transport:
           x-go-pointer: true
           $ref: '#/components/schemas/CommandExecutionTransport'
+        database_reads:
+          x-go-pointer: true
+          $ref: '#/components/schemas/CommandDatabaseReads'
+    CommandDatabaseReads:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      description: What each completed statement of a sqlite3 execution read. Absent when none completed.
+      required: [statements]
+      properties:
+        statements:
+          type: array
+          items:
+            $ref: '#/components/schemas/CommandDatabaseStatement'
+        omitted: {type: integer, minimum: 0, description: Later statements left out at the receipt's size ceiling.}
+    CommandDatabaseStatement:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [index, rows]
+      properties:
+        index: {type: integer, minimum: 1}
+        relations:
+          type: array
+          description: Host record relations the statement read, in name order.
+          items: {type: string}
+        other_tables: {type: boolean, description: The statement also read a table that is not a record relation.}
+        reshaped: {type: boolean, description: 'The rows are not rows of the relations, as in an aggregate, a DISTINCT or a compound query.'}
+        uncredited:
+          type: array
+          description: Relations that can be cited but whose rows earned no credit here.
+          items:
+            $ref: '#/components/schemas/CommandRelationGap'
+        missing:
+          type: array
+          description: Evidence the statement could not read. Its rows are then not all there are.
+          items:
+            $ref: '#/components/schemas/CommandRelationGap'
+        output_cut: {type: boolean, description: The output limit left out rows.}
+        rows: {type: integer, minimum: 0, description: Rows delivered.}
+        totals:
+          type: object
+          additionalProperties: {type: integer, format: int64}
+          description: Sums of a counting relation by its level. Absent unless every row counts its whole scope.
+    CommandRelationGap:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [relation, reason]
+      properties:
+        relation: {type: string}
+        reason: {type: string}
+        count: {type: integer, format: int64, minimum: 0, description: How much is missing; absent when the source does not know.}
+    CommandCreditedRange:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      description: One source or record that a delivered stream range was credited to.
+      required: [id, output_ref, start_byte, end_byte, source_id, evidence_ref]
+      properties:
+        id: {type: string, format: uuid}
+        output_ref: {type: string}
+        start_byte: {type: integer, format: int64, minimum: 0, description: First byte of the range in the retained stream.}
+        end_byte: {type: integer, format: int64, minimum: 0}
+        source_id: {type: string, description: 'Identity of the source, or record:RELATION/IDENTITY for a record.'}
+        evidence_ref: {type: string, description: Acknowledgement by the source's owner.}
     CommandExecutionTransport:
       x-go-generate: true
       type: object
@@ -259,10 +325,11 @@ components:
         text:
           type: string
           description: >-
-            One JSON record without its line break. type is program, execution or node. A program
-            record holds program, progress when recorded, activity for an activity scope,
-            execution_count and node_count. An execution record holds program_id, activity_id for
-            an activity scope, and execution. A node record holds program_id and node.
+            One JSON record without its line break. type is program, execution, node or credited. A
+            program record holds program, progress when recorded, activity for an activity scope,
+            execution_count, node_count and credited_count. An execution record holds program_id, activity_id for
+            an activity scope, and execution. A node record holds program_id and node. A
+            credited record holds program_id and one credited range.
     CommandReceiptDocumentPage:
       x-go-generate: true
       type: object

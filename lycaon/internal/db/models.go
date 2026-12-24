@@ -843,6 +843,7 @@ type InvocationProgramExecutions struct {
 	StartedAt                       string         `json:"started_at"`
 	SettledAt                       sql.NullString `json:"settled_at"`
 	NativeGapJson                   string         `json:"native_gap_json"`
+	StatementsJson                  string         `json:"statements_json"`
 }
 
 type InvocationProgramNodes struct {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -89,11 +90,12 @@ type receiptPart struct {
 	selection  executionSelection
 	executions int
 	nodes      int
+	credited   int
 	untaken    int
 	first      int
 }
 
-func (p receiptPart) rows() int { return 1 + p.executions + p.nodes }
+func (p receiptPart) rows() int { return 1 + p.executions + p.nodes + p.credited }
 
 // receiptDocument is one consistent snapshot of the records behind a document.
 type receiptDocument struct {
@@ -110,6 +112,7 @@ type receiptProgramRow struct {
 	Activity       *api.CommandActivity               `json:"activity,omitempty"`
 	ExecutionCount int                                `json:"execution_count"`
 	NodeCount      int                                `json:"node_count"`
+	CreditedCount  int                                `json:"credited_count"`
 }
 
 type receiptExecutionRow struct {
@@ -123,6 +126,12 @@ type receiptNodeRow struct {
 	Type      string                 `json:"type"`
 	ProgramID string                 `json:"program_id"`
 	Node      api.CommandProgramNode `json:"node"`
+}
+
+type receiptCreditedRow struct {
+	Type      string                   `json:"type"`
+	ProgramID string                   `json:"program_id"`
+	Credited  api.CommandCreditedRange `json:"credited"`
 }
 
 // ReadReceiptDocument reads rows [offset, offset+limit) of the JSON Lines
@@ -203,6 +212,10 @@ func loadReceiptPart(ctx context.Context, tx *sql.Tx, sessionID string, scope Re
 		return part, err
 	}
 	err = tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(SUM(state='untaken'),0) FROM invocation_program_nodes WHERE program_id=?`, scope.ProgramID).Scan(&part.nodes, &part.untaken)
+	if err != nil {
+		return part, err
+	}
+	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM invocation_program_deliveries d JOIN invocation_program_outputs o ON o.id=d.output_id WHERE o.program_id=?`, scope.ProgramID).Scan(&part.credited)
 	return part, err
 }
 
@@ -236,7 +249,7 @@ func (d receiptDocument) read(ctx context.Context, tx *sql.Tx, from, to int) ([]
 		local := start - part.first
 		localEnd := end - part.first
 		if local == 0 {
-			text, err := receiptLine(receiptProgramRow{Type: "program", Program: part.program, Progress: part.progress, Activity: part.activity, ExecutionCount: part.executions, NodeCount: part.nodes})
+			text, err := receiptLine(receiptProgramRow{Type: "program", Program: part.program, Progress: part.progress, Activity: part.activity, ExecutionCount: part.executions, NodeCount: part.nodes, CreditedCount: part.credited})
 			if err != nil {
 				return nil, err
 			}
@@ -253,13 +266,23 @@ func (d receiptDocument) read(ctx context.Context, tx *sql.Tx, from, to int) ([]
 			}
 		}
 		nodeBase := 1 + part.executions
-		if nodeStart, nodeEnd := max(local, nodeBase)-nodeBase, localEnd-nodeBase; nodeStart < nodeEnd {
+		if nodeStart, nodeEnd := max(local, nodeBase)-nodeBase, min(localEnd-nodeBase, part.nodes); nodeStart < nodeEnd {
 			lines, err := part.nodeLines(ctx, tx, nodeStart, nodeEnd)
 			if err != nil {
 				return nil, err
 			}
 			for i, text := range lines {
 				rows = append(rows, api.CommandReceiptRow{Index: part.first + nodeBase + nodeStart + i, Text: text})
+			}
+		}
+		creditedBase := nodeBase + part.nodes
+		if creditStart, creditEnd := max(local, creditedBase)-creditedBase, localEnd-creditedBase; creditStart < creditEnd {
+			lines, err := part.creditedLines(ctx, tx, creditStart, creditEnd)
+			if err != nil {
+				return nil, err
+			}
+			for i, text := range lines {
+				rows = append(rows, api.CommandReceiptRow{Index: part.first + creditedBase + creditStart + i, Text: text})
 			}
 		}
 	}
@@ -315,6 +338,43 @@ func (p receiptPart) nodeLines(ctx context.Context, tx *sql.Tx, from, to int) ([
 	}
 	if len(lines) != to-from {
 		return nil, fmt.Errorf("receipt nodes %d..%d of program %s are unavailable", from, to, p.scope.ProgramID)
+	}
+	return lines, rows.Close()
+}
+
+// creditedLines renders one record for each stream range credited to a source.
+func (p receiptPart) creditedLines(ctx context.Context, tx *sql.Tx, from, to int) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT d.id,o.reference,d.start_byte,d.end_byte,d.source_owner_ref,d.mappings_json FROM invocation_program_deliveries d JOIN invocation_program_outputs o ON o.id=d.output_id WHERE o.program_id=? ORDER BY d.rowid LIMIT ? OFFSET ?`, p.scope.ProgramID, to-from, from)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	lines := make([]string, 0, to-from)
+	for rows.Next() {
+		var credited api.CommandCreditedRange
+		var encoded string
+		if err := rows.Scan(&credited.ID, &credited.OutputRef, &credited.StartByte, &credited.EndByte, &credited.EvidenceRef, &encoded); err != nil {
+			return nil, err
+		}
+		var mappings []toolcontract.StreamSourceMapping
+		if err := json.Unmarshal([]byte(encoded), &mappings); err != nil {
+			return nil, err
+		}
+		if len(mappings) != 1 {
+			return nil, fmt.Errorf("delivery %s names %d sources", credited.ID, len(mappings))
+		}
+		credited.SourceID = mappings[0].Source.SourceID
+		text, err := receiptLine(receiptCreditedRow{Type: "credited", ProgramID: p.scope.ProgramID, Credited: credited})
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, text)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(lines) != to-from {
+		return nil, fmt.Errorf("receipt credits %d..%d of program %s are unavailable", from, to, p.scope.ProgramID)
 	}
 	return lines, rows.Close()
 }

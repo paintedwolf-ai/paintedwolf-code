@@ -91,7 +91,7 @@ func (r *SQLRecorder) SettleChild(ctx context.Context, executionID string, in to
 	if in.Conflict != nil {
 		conflict = *in.Conflict
 	}
-	statements, err := result.DatabaseReads.Encode()
+	statements, err := toolcontract.EncodeDatabaseReads(result.DatabaseReads)
 	if err != nil {
 		return err
 	}

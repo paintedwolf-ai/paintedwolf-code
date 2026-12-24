@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 	"modernc.org/sqlite"
 )
 
@@ -258,7 +259,7 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	if err := ask.check(ctx); err != nil {
 		return err
 	}
-	stmt := StatementResult{Index: s.statements, Read: toolcontract.DatabaseStatement{Index: s.statements}}
+	stmt := StatementResult{Index: s.statements, Read: api.CommandDatabaseStatement{Index: s.statements}}
 	if err := s.execute(ctx, p, deps, &stmt.Read); err != nil {
 		if s.records.Untrusted() {
 			s.result.Untrusted = true
@@ -375,7 +376,7 @@ func persistentTarget(p *admit.Plan) string {
 	return strings.Join(names, ", ")
 }
 
-func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof, read *toolcontract.DatabaseStatement) (err error) {
+func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof, read *api.CommandDatabaseStatement) (err error) {
 	if err := sqlconn.Authorize(s.store.c, p.Check); err != nil {
 		return err
 	}
@@ -443,7 +444,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof, read *
 	for _, u := range credit.uncredited {
 		// OutputCut states a cut; the rows before it kept their credit.
 		if u.Reason != UncreditedCut {
-			read.Uncredited = append(read.Uncredited, toolcontract.UncreditedRelation{Relation: u.Relation, Reason: u.Reason})
+			read.Uncredited = append(read.Uncredited, api.CommandRelationGap{Relation: u.Relation, Reason: u.Reason})
 		}
 	}
 	return nil

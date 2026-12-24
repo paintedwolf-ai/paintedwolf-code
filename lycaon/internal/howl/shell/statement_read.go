@@ -4,12 +4,12 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // readRelations states what a statement reads. A plan that only explains a
 // statement, or inspects the schema, reads no records.
-func readRelations(p *admit.Plan, servedBy func(name string) []string, read *toolcontract.DatabaseStatement) {
+func readRelations(p *admit.Plan, servedBy func(name string) []string, read *api.CommandDatabaseStatement) {
 	if p.Explain != 0 {
 		return
 	}
@@ -24,8 +24,8 @@ func readRelations(p *admit.Plan, servedBy func(name string) []string, read *too
 
 // missingEvidence joins the gaps the record readers counted with the gaps the
 // statement's other sources reported, once per relation and reason.
-func missingEvidence(coverage []recordsql.CoverageRecord, deps proof) []toolcontract.MissingEvidence {
-	var out []toolcontract.MissingEvidence
+func missingEvidence(coverage []recordsql.CoverageRecord, deps proof) []api.CommandRelationGap {
+	var out []api.CommandRelationGap
 	at := map[[2]string]int{}
 	add := func(relation, reason string, count int64) {
 		key := [2]string{relation, reason}
@@ -34,7 +34,7 @@ func missingEvidence(coverage []recordsql.CoverageRecord, deps proof) []toolcont
 			return
 		}
 		at[key] = len(out)
-		out = append(out, toolcontract.MissingEvidence{Relation: relation, Reason: reason, Count: count})
+		out = append(out, api.CommandRelationGap{Relation: relation, Reason: reason, Count: count})
 	}
 	for _, c := range coverage {
 		add(string(c.Entry.Relation), string(c.Entry.Reason), c.Entry.Count)

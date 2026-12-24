@@ -22,7 +22,7 @@ const maxGroupReads = 32
 
 // readGroupStatements reads what every execution of the group read. It returns
 // nil when an execution recorded nothing or there are too many to compare.
-func readGroupStatements(ctx context.Context, tx *sql.Tx, program string, receipt api.CommandExecutionReceipt, g activityGroup) (out []toolcontract.DatabaseStatement, err error) {
+func readGroupStatements(ctx context.Context, tx *sql.Tx, program string, receipt api.CommandExecutionReceipt, g activityGroup) (out []api.CommandDatabaseStatement, err error) {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT statements_json FROM invocation_program_executions WHERE program_id=? AND node_id=? AND operation_id=? AND scope_json=? LIMIT ?`,
 		program, receipt.NodeID, g.input.operation, g.input.scope, maxGroupReads+1)
 	if err != nil {
@@ -58,7 +58,7 @@ func readGroupStatements(ctx context.Context, tx *sql.Tx, program string, receip
 // recordReader is the tool whose card presents the statements: the one that
 // every relation they read names. It is empty when they read anything else,
 // reshaped the rows or earned no credit for rows that could have it.
-func recordReader(statements []toolcontract.DatabaseStatement) string {
+func recordReader(statements []api.CommandDatabaseStatement) string {
 	reader := ""
 	for _, stmt := range statements {
 		if len(stmt.Relations) == 0 || stmt.OtherTables || stmt.Reshaped || len(stmt.Uncredited) > 0 {
@@ -93,8 +93,8 @@ func sentenceCase(text string) string {
 
 // recordsFound is the number one statement states, or nil. A partial read
 // states none, because its count is not how many there are.
-func recordsFound(statements []toolcontract.DatabaseStatement) *api.ActionFact {
-	if len(statements) != 1 || len(statements[0].Relations) != 1 || statements[0].Partial() {
+func recordsFound(statements []api.CommandDatabaseStatement) *api.ActionFact {
+	if len(statements) != 1 || len(statements[0].Relations) != 1 || toolcontract.PartialRead(statements[0]) {
 		return nil
 	}
 	stmt := statements[0]

@@ -8839,6 +8839,23 @@ export interface components {
          * @enum {string}
          */
         CommandActivityPhase: "inspect" | "execute" | "mutate";
+        /** @description One source or record that a delivered stream range was credited to. */
+        CommandCreditedRange: {
+            /** Format: uuid */
+            id: string;
+            output_ref: string;
+            /**
+             * Format: int64
+             * @description First byte of the range in the retained stream.
+             */
+            start_byte: number;
+            /** Format: int64 */
+            end_byte: number;
+            /** @description Identity of the source, or record:RELATION/IDENTITY for a record. */
+            source_id: string;
+            /** @description Acknowledgement by the source's owner. */
+            evidence_ref: string;
+        };
         DraftVersion: {
             version_index: number;
             body: string;
@@ -12518,6 +12535,26 @@ export interface components {
          * @enum {string}
          */
         ActivityStatus: "active" | "done";
+        /** @enum {string} */
+        SourceWindowCoverage: "complete" | "partial" | "not_observed";
+        /** @enum {string} */
+        SourceWindowGapReason: "unconfined" | "baseline_incomplete" | "canceled" | "io_error" | "settlement_failed" | "time_budget" | "shared_temp";
+        /** @enum {string} */
+        SourceWindowBoundaryReason: "scope" | "directory_cap" | "subtree_cap" | "walk_budget" | "unreadable";
+        /** @description One folder a partial observation did not enter. */
+        SourceWindowBoundary: {
+            /** @description Slash-separated, relative to the covered folder; "." is the folder itself. */
+            path: string;
+            reason: components["schemas"]["SourceWindowBoundaryReason"];
+        };
+        CommandFolderCoverage: {
+            /** @description The covered folder's host path. A slash alone with unconfined coverage denotes all folders outside the project. */
+            folder: string;
+            coverage: components["schemas"]["SourceWindowCoverage"];
+            reason?: components["schemas"]["SourceWindowGapReason"];
+            boundaries?: components["schemas"]["SourceWindowBoundary"][];
+            omitted_boundaries?: number;
+        };
         CommandActivityStep: {
             /** Format: uuid */
             id: string;
@@ -12565,26 +12602,6 @@ export interface components {
         HostSecretRedactionMeta: {
             spans: components["schemas"]["RedactedSpan"][];
         };
-        /** @enum {string} */
-        SourceWindowCoverage: "complete" | "partial" | "not_observed";
-        /** @enum {string} */
-        SourceWindowGapReason: "unconfined" | "baseline_incomplete" | "canceled" | "io_error" | "settlement_failed" | "time_budget" | "shared_temp";
-        /** @enum {string} */
-        SourceWindowBoundaryReason: "scope" | "directory_cap" | "subtree_cap" | "walk_budget" | "unreadable";
-        /** @description One folder a partial observation did not enter. */
-        SourceWindowBoundary: {
-            /** @description Slash-separated, relative to the covered folder; "." is the folder itself. */
-            path: string;
-            reason: components["schemas"]["SourceWindowBoundaryReason"];
-        };
-        CommandFolderCoverage: {
-            /** @description The covered folder's host path. A slash alone with unconfined coverage denotes all folders outside the project. */
-            folder: string;
-            coverage: components["schemas"]["SourceWindowCoverage"];
-            reason?: components["schemas"]["SourceWindowGapReason"];
-            boundaries?: components["schemas"]["SourceWindowBoundary"][];
-            omitted_boundaries?: number;
-        };
         ChatContentRow: {
             index: number;
             offset: number;
@@ -12627,6 +12644,8 @@ export interface components {
             /** @description Executions reporting failure, refusal or interruption, independent of the enclosing outcome. */
             failed_count?: number;
             waiting_count?: number;
+            /** @description What one complete read of records found. Absent when the read was partial or repeated. */
+            found?: components["schemas"]["ActionFact"];
             uncertain_effects?: number;
             completed_effects?: number;
             steps?: components["schemas"]["CommandActivityStep"][];
@@ -14353,6 +14372,42 @@ export interface components {
             error_class?: string;
             attempts?: components["schemas"]["CommandExecutionTransportAttempt"][];
         };
+        CommandRelationGap: {
+            relation: string;
+            reason: string;
+            /**
+             * Format: int64
+             * @description How much is missing; absent when the source does not know.
+             */
+            count?: number;
+        };
+        CommandDatabaseStatement: {
+            index: number;
+            /** @description Host record relations the statement read, in name order. */
+            relations?: string[];
+            /** @description The statement also read a table that is not a record relation. */
+            other_tables?: boolean;
+            /** @description The rows are not rows of the relations, as in an aggregate, a DISTINCT or a compound query. */
+            reshaped?: boolean;
+            /** @description Relations that can be cited but whose rows earned no credit here. */
+            uncredited?: components["schemas"]["CommandRelationGap"][];
+            /** @description Evidence the statement could not read. Its rows are then not all there are. */
+            missing?: components["schemas"]["CommandRelationGap"][];
+            /** @description The output limit left out rows. */
+            output_cut?: boolean;
+            /** @description Rows delivered. */
+            rows: number;
+            /** @description Sums of a counting relation by its level. Absent unless every row counts its whole scope. */
+            totals?: {
+                [key: string]: number;
+            };
+        };
+        /** @description What each completed statement of a sqlite3 execution read. Absent when none completed. */
+        CommandDatabaseReads: {
+            statements: components["schemas"]["CommandDatabaseStatement"][];
+            /** @description Later statements left out at the receipt's size ceiling. */
+            omitted?: number;
+        };
         /** @description Host dynamic execution. It has no assistant message or model tool-call identity. */
         CommandExecutionReceipt: {
             /** Format: uuid */
@@ -14406,6 +14461,7 @@ export interface components {
             outputs?: components["schemas"]["CommandExecutionOutput"][];
             revision_conflict?: components["schemas"]["CommandRevisionConflict"];
             transport?: components["schemas"]["CommandExecutionTransport"];
+            database_reads?: components["schemas"]["CommandDatabaseReads"];
         };
         CommandProgramNode: {
             /** @description Host syntax node identity within its program. */
@@ -14435,7 +14491,7 @@ export interface components {
         };
         CommandReceiptRow: {
             index: number;
-            /** @description One JSON record without its line break. type is program, execution or node. A program record holds program, progress when recorded, activity for an activity scope, execution_count and node_count. An execution record holds program_id, activity_id for an activity scope, and execution. A node record holds program_id and node. */
+            /** @description One JSON record without its line break. type is program, execution, node or credited. A program record holds program, progress when recorded, activity for an activity scope, execution_count, node_count and credited_count. An execution record holds program_id, activity_id for an activity scope, and execution. A node record holds program_id and node. A credited record holds program_id and one credited range. */
             text: string;
         };
         CommandReceiptDocumentPage: {
@@ -35542,6 +35598,7 @@ export type CommandProgressReceiptState = components["schemas"]["CommandProgress
 export type CommandExecutionState = components["schemas"]["CommandExecutionState"];
 export type CommandActivityState = components["schemas"]["CommandActivityState"];
 export type CommandActivityPhase = components["schemas"]["CommandActivityPhase"];
+export type CommandCreditedRange = components["schemas"]["CommandCreditedRange"];
 export type DraftVersion = components["schemas"]["DraftVersion"];
 export type DraftVersionsResponse = components["schemas"]["DraftVersionsResponse"];
 export type PromptRequest = components["schemas"]["PromptRequest"];
@@ -35861,17 +35918,17 @@ export type UpdateSessionRequest = components["schemas"]["UpdateSessionRequest"]
 export type NoticeCode = components["schemas"]["NoticeCode"];
 export type ActivityKind = components["schemas"]["ActivityKind"];
 export type ActivityStatus = components["schemas"]["ActivityStatus"];
+export type SourceWindowCoverage = components["schemas"]["SourceWindowCoverage"];
+export type SourceWindowGapReason = components["schemas"]["SourceWindowGapReason"];
+export type SourceWindowBoundaryReason = components["schemas"]["SourceWindowBoundaryReason"];
+export type SourceWindowBoundary = components["schemas"]["SourceWindowBoundary"];
+export type CommandFolderCoverage = components["schemas"]["CommandFolderCoverage"];
 export type CommandActivityStep = components["schemas"]["CommandActivityStep"];
 export type CommandActivitySpan = components["schemas"]["CommandActivitySpan"];
 export type RedactionKind = components["schemas"]["RedactionKind"];
 export type RedactionSource = components["schemas"]["RedactionSource"];
 export type RedactedSpan = components["schemas"]["RedactedSpan"];
 export type HostSecretRedactionMeta = components["schemas"]["HostSecretRedactionMeta"];
-export type SourceWindowCoverage = components["schemas"]["SourceWindowCoverage"];
-export type SourceWindowGapReason = components["schemas"]["SourceWindowGapReason"];
-export type SourceWindowBoundaryReason = components["schemas"]["SourceWindowBoundaryReason"];
-export type SourceWindowBoundary = components["schemas"]["SourceWindowBoundary"];
-export type CommandFolderCoverage = components["schemas"]["CommandFolderCoverage"];
 export type ChatContentRow = components["schemas"]["ChatContentRow"];
 export type ChatContentReference = components["schemas"]["ChatContentReference"];
 export type CommandActivity = components["schemas"]["CommandActivity"];
@@ -36052,6 +36109,9 @@ export type CommandExecutionOutput = components["schemas"]["CommandExecutionOutp
 export type CommandRevisionConflict = components["schemas"]["CommandRevisionConflict"];
 export type CommandExecutionTransportAttempt = components["schemas"]["CommandExecutionTransportAttempt"];
 export type CommandExecutionTransport = components["schemas"]["CommandExecutionTransport"];
+export type CommandRelationGap = components["schemas"]["CommandRelationGap"];
+export type CommandDatabaseStatement = components["schemas"]["CommandDatabaseStatement"];
+export type CommandDatabaseReads = components["schemas"]["CommandDatabaseReads"];
 export type CommandExecutionReceipt = components["schemas"]["CommandExecutionReceipt"];
 export type CommandProgramNode = components["schemas"]["CommandProgramNode"];
 export type CommandProgramReceiptPage = components["schemas"]["CommandProgramReceiptPage"];

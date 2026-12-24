@@ -2137,8 +2137,10 @@ type CommandActivity struct {
 	// All executions represented by this activity.
 	ExecutionCount int `json:"execution_count,omitempty"`
 	// Executions reporting failure, refusal or interruption, independent of the enclosing outcome.
-	FailedCount      int                   `json:"failed_count,omitempty"`
-	WaitingCount     int                   `json:"waiting_count,omitempty"`
+	FailedCount  int `json:"failed_count,omitempty"`
+	WaitingCount int `json:"waiting_count,omitempty"`
+	// What one complete read of records found. Absent when the read was partial or repeated.
+	Found            *ActionFact           `json:"found,omitempty"`
 	UncertainEffects int                   `json:"uncertain_effects,omitempty"`
 	CompletedEffects int                   `json:"completed_effects,omitempty"`
 	Steps            []CommandActivityStep `json:"steps,omitempty"`
@@ -2181,6 +2183,57 @@ type CommandActivityStep struct {
 	Interrupted int                  `json:"interrupted"`
 	State       CommandActivityState `json:"state"`
 	Outcome     string               `json:"outcome"`
+}
+
+// CommandCreditedRange One source or record that a delivered stream range was credited to.
+type CommandCreditedRange struct {
+	ID        string `json:"id"`
+	OutputRef string `json:"output_ref"`
+	// First byte of the range in the retained stream.
+	StartByte int64 `json:"start_byte"`
+	EndByte   int64 `json:"end_byte"`
+	// Identity of the source, or record:RELATION/IDENTITY for a record.
+	SourceID string `json:"source_id"`
+	// Acknowledgement by the source's owner.
+	EvidenceRef string `json:"evidence_ref"`
+}
+
+// CommandDatabaseReads What each completed statement of a sqlite3 execution read. Absent when none completed.
+type CommandDatabaseReads struct {
+	Statements []CommandDatabaseStatement `json:"statements"`
+	// Later statements left out at the receipt's size ceiling.
+	Omitted int `json:"omitted,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CommandDatabaseReads) MarshalJSON() ([]byte, error) {
+	type wire CommandDatabaseReads
+	value := wire(v)
+	if value.Statements == nil {
+		value.Statements = []CommandDatabaseStatement{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// CommandDatabaseStatement
+type CommandDatabaseStatement struct {
+	Index int `json:"index"`
+	// Host record relations the statement read, in name order.
+	Relations []string `json:"relations,omitempty"`
+	// The statement also read a table that is not a record relation.
+	OtherTables bool `json:"other_tables,omitempty"`
+	// The rows are not rows of the relations, as in an aggregate, a DISTINCT or a compound query.
+	Reshaped bool `json:"reshaped,omitempty"`
+	// Relations that can be cited but whose rows earned no credit here.
+	Uncredited []CommandRelationGap `json:"uncredited,omitempty"`
+	// Evidence the statement could not read. Its rows are then not all there are.
+	Missing []CommandRelationGap `json:"missing,omitempty"`
+	// The output limit left out rows.
+	OutputCut bool `json:"output_cut,omitempty"`
+	// Rows delivered.
+	Rows int `json:"rows"`
+	// Sums of a counting relation by its level. Absent unless every row counts its whole scope.
+	Totals map[string]int64 `json:"totals,omitempty"`
 }
 
 // CommandExecutionOutput
@@ -2249,6 +2302,7 @@ type CommandExecutionReceipt struct {
 	Outputs          []CommandExecutionOutput   `json:"outputs,omitempty"`
 	RevisionConflict *CommandRevisionConflict   `json:"revision_conflict,omitempty"`
 	Transport        *CommandExecutionTransport `json:"transport,omitempty"`
+	DatabaseReads    *CommandDatabaseReads      `json:"database_reads,omitempty"`
 }
 
 // CommandExecutionTransport Host-evidenced transport mediation summary and verified per-attempt outcomes for a network Git execution.
@@ -2491,7 +2545,7 @@ type CommandReceiptMatch struct {
 // CommandReceiptRow
 type CommandReceiptRow struct {
 	Index int `json:"index"`
-	// One JSON record without its line break. type is program, execution or node. A program record holds program, progress when recorded, activity for an activity scope, execution_count and node_count. An execution record holds program_id, activity_id for an activity scope, and execution. A node record holds program_id and node.
+	// One JSON record without its line break. type is program, execution, node or credited. A program record holds program, progress when recorded, activity for an activity scope, execution_count, node_count and credited_count. An execution record holds program_id, activity_id for an activity scope, and execution. A node record holds program_id and node. A credited record holds program_id and one credited range.
 	Text string `json:"text"`
 }
 
@@ -2510,6 +2564,14 @@ func (v CommandReceiptSearchPage) MarshalJSON() ([]byte, error) {
 		value.Matches = []CommandReceiptMatch{}
 	}
 	return literaljson.Marshal(value)
+}
+
+// CommandRelationGap
+type CommandRelationGap struct {
+	Relation string `json:"relation"`
+	Reason   string `json:"reason"`
+	// How much is missing; absent when the source does not know.
+	Count int64 `json:"count,omitempty"`
 }
 
 // CommandRevisionConflict Typed stale-destination fact from the destination owner. A conflict requires fresh preparation; it is never refreshed or replayed.

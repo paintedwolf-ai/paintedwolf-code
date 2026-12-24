@@ -1245,6 +1245,8 @@ components:
       $ref: components/schemas/session/command-programs.yaml#/components/schemas/CommandActivityState
     CommandActivityPhase:
       $ref: components/schemas/session/command-programs.yaml#/components/schemas/CommandActivityPhase
+    CommandCreditedRange:
+      $ref: components/schemas/session/command-programs.yaml#/components/schemas/CommandCreditedRange
     DraftVersion:
       $ref: components/schemas/session/messages.yaml#/components/schemas/DraftVersion
     DraftVersionsResponse:

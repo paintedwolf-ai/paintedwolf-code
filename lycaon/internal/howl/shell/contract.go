@@ -9,7 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
-	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Invocation carries the fully expanded argv excluding the command name.
@@ -128,7 +128,7 @@ type StatementResult struct {
 	UnresolvedCalls    int64
 	LimitedFiles       int64
 	LimitedUnscoped    bool
-	Read               toolcontract.DatabaseStatement
+	Read               api.CommandDatabaseStatement
 }
 
 // PrefixNarrows reports files left out at the resource limit only by reads
@@ -142,11 +142,11 @@ func (r Result) PrefixNarrows() bool {
 func (r Result) Partial() bool { return r.IncompleteEvidence || r.OutputTruncated }
 
 // Reads is what the completed statements read, or nil when none completed.
-func (r Result) Reads() *toolcontract.DatabaseReads {
+func (r Result) Reads() *api.CommandDatabaseReads {
 	if len(r.Statements) == 0 {
 		return nil
 	}
-	out := &toolcontract.DatabaseReads{}
+	out := &api.CommandDatabaseReads{}
 	for _, stmt := range r.Statements {
 		out.Statements = append(out.Statements, stmt.Read)
 	}
