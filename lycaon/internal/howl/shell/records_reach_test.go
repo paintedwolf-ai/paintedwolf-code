@@ -586,10 +586,20 @@ func TestRecordsReachCartesianSweep(t *testing.T) {
 			LoopbackProbe:    true,
 			Topology:         recordrelations.Topology{IsWorker: true},
 		}},
+		{"reviewing_worker", recordrelations.Reach{
+			Kinds:            recordrelations.AllKinds(),
+			CommandExecution: true,
+			LoopbackProbe:    true,
+			Topology:         recordrelations.Topology{IsWorker: true, ReviewAssignments: map[string]bool{"assignment": true}},
+		}},
 	}
 
-	// Independent oracle derived directly from the five record-kind rules + catalog metadata.
+	// Independent oracle derived directly from the record-kind rules + catalog metadata.
 	oracleAllows := func(cell recordrelations.Reach, rel recordrelations.Relation, isRootDB bool) bool {
+		if cell.Topology.IsWorker && (rel.WorkerRows == recordrelations.WorkerRowsNone ||
+			rel.WorkerRows == recordrelations.WorkerRowsReviewAssignment && len(cell.Topology.ReviewAssignments) == 0) {
+			return false
+		}
 		if rel.ExecutionCapability == recordrelations.ExecutionCommand {
 			return cell.CommandExecution && cell.CommandScope != recordrelations.CommandScopeRecords
 		}
