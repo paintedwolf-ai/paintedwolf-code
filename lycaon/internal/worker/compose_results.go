@@ -15,6 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/overlayplan"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -71,13 +73,13 @@ func (r resultReader) composeNext(ctx context.Context, trial *composing, id stri
 	if held := changes.obstacle; held != nil {
 		return none, &promotionstate.ComposeRefusedError{Reason: promotionstate.ComposeBaseBlocked, JobID: held.JobID}
 	}
-	next, preview, err := trial.on.add(ctx, trial.project, task, changes)
+	next, tried, err := trial.on.add(ctx, trial.project, task, changes)
 	if err != nil {
 		return none, refusedCompose(id, err)
 	}
 	trial.project = next
-	identify(trial.identity, id, changes.manifest, preview)
-	return promotionstate.ComposedResult{JobID: id, Lands: len(preview.Conflicts) == 0, Files: composedFiles(changes.manifest, preview)}, nil
+	identify(trial.identity, id, changes.manifest, tried.preview)
+	return promotionstate.ComposedResult{JobID: id, Lands: tried.verdict.needs == "", Files: composedFiles(changes.manifest, tried, r.taskRootRefs(ctx, task))}, nil
 }
 
 func refusedCompose(jobID string, err error) error {
@@ -104,21 +106,26 @@ func identify(identity io.Writer, jobID string, manifest checkpoint.Manifest, pr
 
 // composedFiles lists the files a result changes. Folders are listed where they
 // conflict, and for a result that changes nothing else.
-func composedFiles(manifest checkpoint.Manifest, preview *checkpoint.PromotionPreview) []promotionstate.ComposedFile {
-	conflicts := map[layeredfs.QualifiedPath]bool{}
-	for _, conflict := range preview.Conflicts {
-		conflicts[slashed(conflict.Path)] = true
+func composedFiles(manifest checkpoint.Manifest, tried triedLanding, roots []projectroot.RootRef) []promotionstate.ComposedFile {
+	needs := map[layeredfs.QualifiedPath]overlayplan.Reason{}
+	for _, change := range tried.preview.PlannedChanges {
+		if tried.verdict.syntax != nil && slices.Contains(tried.verdict.syntax.paths, session.QualifyCheckpointPath(change.Path, roots)) {
+			needs[slashed(change.Path)] = overlayplan.NeedsValidSyntax
+		}
+	}
+	for _, conflict := range tried.preview.Conflicts {
+		needs[slashed(conflict.Path)] = overlayplan.NeedsResolution
 	}
 	files := session.ManifestChanges(manifest)
 	var out []promotionstate.ComposedFile
 	for _, c := range files {
 		at := layeredfs.QualifiedPath{RootID: c.RootID, Rel: c.Rel}
-		out = append(out, promotionstate.ComposedFile{RootID: c.RootID, Rel: c.Rel, Change: string(c.Kind), Conflict: conflicts[at]})
-		delete(conflicts, at)
+		out = append(out, promotionstate.ComposedFile{RootID: c.RootID, Rel: c.Rel, Change: string(c.Kind), Needs: needs[at]})
+		delete(needs, at)
 	}
 	for _, entry := range manifest.Entries {
 		at := slashed(entry.Path)
-		if !conflicts[at] && len(files) > 0 {
+		if needs[at] == "" && len(files) > 0 {
 			continue
 		}
 		change := session.ChangeModified
@@ -127,7 +134,7 @@ func composedFiles(manifest checkpoint.Manifest, preview *checkpoint.PromotionPr
 		} else if entry.Base.Kind == layeredfs.EntryAbsent {
 			change = session.ChangeAdded
 		}
-		out = append(out, promotionstate.ComposedFile{RootID: at.RootID, Rel: at.Rel, Change: string(change), Conflict: conflicts[at]})
+		out = append(out, promotionstate.ComposedFile{RootID: at.RootID, Rel: at.Rel, Change: string(change), Needs: needs[at]})
 	}
 	return out
 }

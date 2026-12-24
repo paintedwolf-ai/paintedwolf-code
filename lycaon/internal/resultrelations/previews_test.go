@@ -10,11 +10,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/resultrelations"
 	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // previewed is what a preview says of one result.
@@ -23,6 +25,8 @@ type previewed struct {
 	lands     bool
 	files     []string
 	conflicts []string
+	// unparsed are the files that merge to text that does not parse.
+	unparsed []string
 }
 
 // preview asks for results landing together, each with those it builds on.
@@ -47,8 +51,11 @@ func (h *host) preview(t *testing.T, handles ...string) (id string, results []pr
 			t.Fatalf("position %d is %+v and %+v", row.Position, *at, row)
 		}
 		at.files = append(at.files, row.Path)
-		if row.Status == resultrelations.StatusConflict {
+		switch row.Status {
+		case resultrelations.StatusConflict:
 			at.conflicts = append(at.conflicts, row.Path)
+		case resultrelations.StatusInvalidSyntax:
+			at.unparsed = append(at.unparsed, row.Path)
 		}
 	}
 	return id, results
@@ -68,7 +75,7 @@ func (h *host) stage(t *testing.T, name string, base *hired, files map[string]st
 
 func sameResults(a, b []previewed) bool {
 	return slices.EqualFunc(a, b, func(a, b previewed) bool {
-		return a.handle == b.handle && a.lands == b.lands && slices.Equal(a.files, b.files) && slices.Equal(a.conflicts, b.conflicts)
+		return a.handle == b.handle && a.lands == b.lands && slices.Equal(a.files, b.files) && slices.Equal(a.conflicts, b.conflicts) && slices.Equal(a.unparsed, b.unparsed)
 	})
 }
 
@@ -87,7 +94,7 @@ func TestAPreviewIsWhatLandingTheResultsDoes(t *testing.T) {
 	name := func(w *hired) string { return h.handle(t, w) }
 
 	if _, one := h.preview(t, name(b)); !sameResults(one, []previewed{
-		{name(a), true, []string{"a.txt", "shared.txt"}, nil}, {name(b), true, []string{"b.txt"}, nil},
+		{handle: name(a), lands: true, files: []string{"a.txt", "shared.txt"}}, {handle: name(b), lands: true, files: []string{"b.txt"}},
 	}) {
 		t.Fatalf("a stacked result lands as %+v", one)
 	}
@@ -122,6 +129,42 @@ func TestAPreviewIsWhatLandingTheResultsDoes(t *testing.T) {
 	}
 }
 
+// Two results that parse alone can merge without a conflict to text that does
+// not. The order, the preview and the landing then say the same.
+func TestResultsThatDoNotParseTogetherDoNotLandTogether(t *testing.T) {
+	h := newHost(t)
+	body := func(first, second, third, fourth string) string {
+		return "package f\n\nfunc f() {\n" + first + "\tone()\n" + second + "\ttwo()\n" + third + "\tthree()\n" + fourth + "\tfour()\n}\n"
+	}
+	file := filepath.Join(h.roots["root-a"], "f.go")
+	write(t, file, body("", "", "", ""))
+	call := h.handle(t, h.stage(t, "call", nil, map[string]string{"f.go": body("\tg(func() {\n", "", "\t})\n", "")}))
+	branch := h.handle(t, h.stage(t, "branch", nil, map[string]string{"f.go": body("", "\tif x {\n", "", "\t}\n")}))
+	broken := h.handle(t, h.stage(t, "broken", nil, map[string]string{"f.go": body("\tif {{\n", "", "", "")}))
+
+	order := h.order(t)
+	for one, other := range map[string]string{call: branch, branch: call} {
+		if row := order[one]; row.Promotable != 1 || text(row.OrderKind) != string(api.WorkerPromoteOrderCleanIfFirst) || !strings.Contains(text(row.BlockedBy), other) || strings.Contains(text(row.BlockedBy), broken) {
+			t.Errorf("%s lands only before %s, and reads %+v", one, other, row)
+		}
+	}
+	if row := order[broken]; row.Promotable != 0 || text(row.Reason) != string(overlayplan.NeedsValidSyntax) {
+		t.Errorf("text that does not parse reads %+v", row)
+	}
+	_, results := h.preview(t, call, branch, broken)
+	if len(results) != 3 || results[0].handle == broken || !results[0].lands {
+		t.Fatalf("the three land as %+v", results)
+	}
+	for _, result := range results {
+		if !result.lands && (len(result.conflicts) != 0 || !slices.Equal(result.unparsed, []string{"f.go"})) {
+			t.Errorf("a result that does not parse is previewed as %+v", result)
+		}
+		if err := h.land(t, result.handle); (err == nil) != result.lands {
+			t.Errorf("%+v ended with %v", result, err)
+		}
+	}
+}
+
 // A result that changes no file still has a row, or the preview would leave it out unsaid.
 func TestAPreviewNamesAResultThatOnlyAddsAFolder(t *testing.T) {
 	h := newHost(t)
@@ -130,7 +173,7 @@ func TestAPreviewNamesAResultThatOnlyAddsAFolder(t *testing.T) {
 	testutil.FailErr(t, "add a folder", os.Mkdir(h.edit(t, w, "root-a", "empty"), 0o755))
 	h.finish(t, w)
 	name := h.handle(t, w)
-	if _, results := h.preview(t, name); !sameResults(results, []previewed{{name, true, []string{"empty"}, nil}}) {
+	if _, results := h.preview(t, name); !sameResults(results, []previewed{{handle: name, lands: true, files: []string{"empty"}}}) {
 		t.Fatalf("a new folder is previewed as %+v", results)
 	}
 }

@@ -21,8 +21,8 @@ import (
 // composedLimits bounds what the results tried together may change.
 var composedLimits = checkpoint.CompositionLimits{Files: maxJudgedFiles, Bytes: 100 << 20}
 
-// errDoesNotLand reports a result that conflicts with what it was tried on.
-var errDoesNotLand = errors.New("the result conflicts")
+// errDoesNotLand reports a result that what it was tried on does not take.
+var errDoesNotLand = errors.New("the result does not land")
 
 // resultChanges is what landing a result brings, however the host stores it.
 type resultChanges struct {
@@ -167,7 +167,7 @@ type firstLanding struct {
 type trialResult struct {
 	task         *api.WorkerTask
 	checkpointID string
-	// files are the ones asked about, and conflicts those in conflict now.
+	// files are the ones asked about, and conflicts those that keep it from landing now.
 	files, conflicts []string
 }
 
@@ -271,20 +271,52 @@ func (l *landings) land(ctx context.Context, on landedOn, jobID string) (landedO
 	if changes.obstacle != nil {
 		return on, fmt.Errorf("job %s carries %s: %w", jobID, changes.obstacle.Block, errDoesNotLand)
 	}
-	next, preview, err := l.add(ctx, on, task, changes)
-	if err == nil && len(preview.Conflicts) > 0 {
+	next, tried, err := l.add(ctx, on, task, changes)
+	if err == nil && tried.verdict.needs != "" {
 		err = errDoesNotLand
 	}
 	return next, err
 }
 
-// add lands changes on on and returns how that went. With a conflict, what it
-// returns is on.
-func (l *landings) add(ctx context.Context, on landedOn, task *api.WorkerTask, changes resultChanges) (landedOn, *checkpoint.PromotionPreview, error) {
+// triedLanding is how landing a result on others would go.
+type triedLanding struct {
+	preview *checkpoint.PromotionPreview
+	verdict landingVerdict
+}
+
+// verdict applies the rule for landings to a preview of a task's changes.
+func (l *landings) verdict(ctx context.Context, task *api.WorkerTask, preview *checkpoint.PromotionPreview) landingVerdict {
+	roots := l.from.taskRootRefs(ctx, task)
+	var conflicts []string
+	for _, conflict := range preview.Conflicts {
+		conflicts = append(conflicts, session.QualifyCheckpointPath(conflict.Path, roots))
+	}
+	var writes []promoteMutation
+	for _, change := range preview.PlannedChanges {
+		if writesFile(change) {
+			writes = append(writes, promoteMutation{
+				path: session.QualifyCheckpointPath(change.Path, roots), rootID: change.Path.RootID, target: change.MergedBytes, targetExists: true,
+			})
+		}
+	}
+	return decideLanding(ctx, conflicts, writes, nil)
+}
+
+// writesFile reports whether a planned change puts a file's text in the project.
+func writesFile(change checkpoint.PlannedChange) bool {
+	return change.Action == checkpoint.ActionWriteRegular || change.Action == checkpoint.ActionReplaceDirWithRegular
+}
+
+// add tries to land changes on on. What it returns is on when they do not land.
+func (l *landings) add(ctx context.Context, on landedOn, task *api.WorkerTask, changes resultChanges) (landedOn, triedLanding, error) {
 	composed := on.on.Fork()
 	preview, err := composed.Add(changes.manifest, changes.contents)
-	if err != nil || len(preview.Conflicts) > 0 {
-		return on, preview, err
+	if err != nil {
+		return on, triedLanding{}, err
+	}
+	tried := triedLanding{preview: preview, verdict: l.verdict(ctx, task, preview)}
+	if tried.verdict.needs != "" {
+		return on, tried, nil
 	}
 	next := landedOn{
 		on: composed, landed: slices.Concat(on.landed, []string{task.ID}, changes.carried),
@@ -295,10 +327,10 @@ func (l *landings) add(ctx context.Context, on landedOn, task *api.WorkerTask, c
 	for _, change := range preview.PlannedChanges {
 		next.writes[session.QualifyCheckpointPath(change.Path, roots)] = true
 	}
-	return next, preview, nil
+	return next, tried, nil
 }
 
-// conflicts lists the files of a result that conflict on on. Only those near
+// conflicts lists the files that keep a result from landing on on. Only those near
 // what landed there are merged again: the others end as they do on the project.
 func (l *landings) conflicts(ctx context.Context, on landedOn, of trialResult) ([]string, error) {
 	changes, err := l.changes(ctx, of.task, of.checkpointID, on.landed)
@@ -325,8 +357,7 @@ func (l *landings) conflicts(ctx context.Context, on landedOn, of trialResult) (
 	if err != nil {
 		return nil, err
 	}
-	for _, conflict := range preview.Conflicts {
-		rel := session.QualifyCheckpointPath(conflict.Path, roots)
+	for _, rel := range l.verdict(ctx, of.task, preview).files {
 		if _, listed := slices.BinarySearch(all, rel); listed && !slices.Contains(of.files, rel) {
 			// Only some of the result's files are asked about.
 			continue

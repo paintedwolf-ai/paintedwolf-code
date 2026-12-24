@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -133,11 +135,31 @@ type landingMerge struct {
 	assessment PromoteAssessment
 	plans      promotePlans
 	applied    []string
-	// needs is what the landing wants first. It is empty when the plans can be applied.
-	needs overlayplan.Reason
+	landingVerdict
 	// stale is how the project or the result left the preview that was held.
-	stale  error
+	stale error
+}
+
+// landingVerdict is whether a merged result can be written to the project.
+type landingVerdict struct {
+	// needs is what the landing wants first. It is empty when the result lands.
+	needs overlayplan.Reason
+	// files are the ones that keep it from landing.
+	files  []string
 	syntax *promoteSyntaxIssue
+}
+
+// decideLanding is the rule for a landing, for one that is only tried, and for
+// the order of landings: no file in conflict is left, and what is written parses.
+func decideLanding(ctx context.Context, conflicts []string, writes []promoteMutation, scopePaths []string) landingVerdict {
+	out := landingVerdict{files: conflicts, syntax: validatePromoteSyntax(ctx, writes, scopePaths)}
+	if out.syntax != nil {
+		out.needs, out.files = overlayplan.NeedsValidSyntax, idset.UnionSorted(conflicts, out.syntax.paths)
+	}
+	if len(conflicts) > 0 {
+		out.needs = overlayplan.NeedsResolution
+	}
+	return out
 }
 
 // mergeToLand merges a result as a landing with these resolutions does. A
@@ -155,7 +177,7 @@ func (s *MergeService) mergeToLand(ctx context.Context, work promoteWork, given 
 	resolutions := closeDroppedDirectories(work, given, expandResolutionDropFolders(given, allowed), allowed)
 	assessment, err := s.reader().assessPromoteOverlay(ctx, work, resolutions)
 	if moved {
-		return landingMerge{assessment: assessment, needs: overlayplan.NeedsPreview, stale: stale}, nil
+		return landingMerge{assessment: assessment, landingVerdict: landingVerdict{needs: overlayplan.NeedsPreview}, stale: stale}, nil
 	}
 	if err != nil {
 		return landingMerge{}, err
@@ -166,10 +188,9 @@ func (s *MergeService) mergeToLand(ctx context.Context, work promoteWork, given 
 			resolutionByPath[path] = resolution
 		}
 	}
-	for _, conflict := range assessment.Conflicts {
-		if _, resolved := resolutionByPath[conflict.Path]; !resolved {
-			return landingMerge{assessment: assessment, needs: overlayplan.NeedsResolution}, nil
-		}
+	open := slices.DeleteFunc(conflictPaths(assessment), func(path string) bool { _, resolved := resolutionByPath[path]; return resolved })
+	if verdict := decideLanding(ctx, open, nil, nil); verdict.needs != "" {
+		return landingMerge{assessment: assessment, landingVerdict: verdict}, nil
 	}
 	return s.planLanding(ctx, work, assessment, resolutions, resolutionByPath)
 }
@@ -232,8 +253,8 @@ func (s *MergeService) planLanding(
 	if work.task != nil {
 		scopePaths = work.task.EffectiveScope().Paths
 	}
-	if issue := validatePromoteSyntax(ctx, plans, scopePaths); issue != nil {
-		return landingMerge{assessment: assessment, needs: overlayplan.NeedsValidSyntax, syntax: issue}, nil
+	if verdict := decideLanding(ctx, nil, plans, scopePaths); verdict.needs != "" {
+		return landingMerge{assessment: assessment, landingVerdict: verdict}, nil
 	}
 	appliedValidated, droppedValidated := partitionPromoteResolutions(validated, resolutionByPath)
 	out := promotePlans{all: plans, direct: plans, resolved: validated, dropped: droppedValidated}

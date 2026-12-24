@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -297,12 +298,14 @@ func (r resultReader) assessCheckpointTask(ctx context.Context, chat ChatResults
 		}
 		seen[rel] = true
 		out.CleanPaths = append(out.CleanPaths, rel)
-		switch ch.Action {
-		case checkpoint.ActionDelete:
+		switch {
+		case ch.Action == checkpoint.ActionDelete:
 			out.DeletedPaths = append(out.DeletedPaths, rel)
-		case checkpoint.ActionWriteRegular, checkpoint.ActionReplaceDirWithRegular:
+		case writesFile(ch):
 			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Body: ch.MergedBytes})
-		case checkpoint.ActionNoop, checkpoint.ActionMkdir, checkpoint.ActionReplaceWithDirectory, checkpoint.ActionSymlink, checkpoint.ActionHardLink:
+		case slices.Contains([]checkpoint.PlannedActionKind{
+			checkpoint.ActionNoop, checkpoint.ActionMkdir, checkpoint.ActionReplaceWithDirectory, checkpoint.ActionSymlink, checkpoint.ActionHardLink,
+		}, ch.Action):
 		default:
 			return PromoteAssessment{}, false, fmt.Errorf("promote preview: unknown checkpoint action %q for %s", ch.Action, rel)
 		}

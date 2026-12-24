@@ -18,11 +18,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Values of overlay_conflicts.status.
+// Values of status in overlay_conflicts and result_preview.
 const (
 	StatusConflict = "conflict"
 	StatusClean    = "clean"
 	StatusUnknown  = "unknown"
+	// StatusInvalidSyntax is a file that merges to text that does not parse.
+	StatusInvalidSyntax = "invalid_syntax"
 )
 
 func (r reader) overlayPaths(ctx context.Context, req recordrelations.Request) (out []recordrelations.OverlayPathsRow, gaps []recordrelations.Incomplete, err error) {

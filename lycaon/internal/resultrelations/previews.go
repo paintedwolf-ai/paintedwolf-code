@@ -90,8 +90,11 @@ func (r reader) resultPreview(ctx context.Context, req recordrelations.Request) 
 	for i, result := range composed.Results {
 		for _, file := range result.Files {
 			status := StatusClean
-			if file.Conflict {
+			switch file.Needs {
+			case overlayplan.NeedsResolution:
 				status = StatusConflict
+			case overlayplan.NeedsValidSyntax:
+				status = StatusInvalidSyntax
 			}
 			out = append(out, recordrelations.ResultPreviewRow{
 				PreviewId: composed.ID, Position: int64(i + 1), OverlayId: plan.byJob[result.JobID].ResultID, Lands: flag(result.Lands),

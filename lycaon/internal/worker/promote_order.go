@@ -80,7 +80,11 @@ func (r resultReader) enrichAssessmentPromoteOrders(ctx context.Context, chat Ch
 // turn, and looks how the result merges then.
 func (r resultReader) orderLanding(ctx context.Context, chat ChatResults, task *api.WorkerTask, assessment PromoteAssessment, siblings map[string][]string, unread []string) ([]PromotePathOrder, ResultOrder) {
 	files := slices.Concat(assessment.CleanPaths, conflictPaths(assessment))
-	t := orderTrial{now: conflictPaths(assessment), siblings: siblings, unknown: map[string]bool{}, breaks: map[string][]string{}, settles: map[string]bool{}, writes: map[string]int{}}
+	var writes []promoteMutation
+	for _, merged := range assessment.MergeResults {
+		writes = append(writes, promoteMutation{path: merged.Path, target: merged.Body, targetExists: true})
+	}
+	t := orderTrial{now: decideLanding(ctx, conflictPaths(assessment), writes, nil).files, siblings: siblings, unknown: map[string]bool{}, breaks: map[string][]string{}, settles: map[string]bool{}, writes: map[string]int{}}
 	for _, id := range unread {
 		t.unknown[id] = true
 	}
@@ -108,7 +112,7 @@ func (r resultReader) orderLanding(ctx context.Context, chat ChatResults, task *
 
 // orderTrial is what landing the siblings of one result first was found to do.
 type orderTrial struct {
-	// now are the files in conflict with the project as it is.
+	// now are the files that keep the result from landing on the project as it is.
 	now      []string
 	siblings map[string][]string
 	// unknown are the siblings that do not land now, or cannot be read.
@@ -224,22 +228,22 @@ func (t *orderTrial) file(rel string) PromotePathOrder {
 	switch {
 	case conflicts && len(t.order.After) > 0:
 		out.Order, out.PromoteAfter = api.WorkerPromoteOrderCleanAfter, t.order.After
-		out.PromoteOrderNote = "conflict vs current primary; clean once the results in promote_after land"
+		out.PromoteOrderNote = "does not land on the project as it is; lands once the results in promote_after have landed"
 	case unknown || conflicts && t.writes[rel] > 1:
 		out.Order = api.WorkerPromoteOrderSequential
 		out.PromoteOrderNote = fmt.Sprintf("shares `%s` with pending siblings, and what their landing would change could not be worked out — "+
 			"promote sequentially and re-preview after each landing", rel)
 	case conflicts && t.settles[rel]:
 		out.Order = api.WorkerPromoteOrderSequential
-		out.PromoteOrderNote = "conflict vs current primary; a pending sibling settles this file and leaves another in conflict — " +
+		out.PromoteOrderNote = "does not land on the project as it is; landing a pending sibling settles this file but not another — " +
 			"resolve it, or re-preview after that landing"
 	case len(out.BlockedBy) > 0:
 		out.Order = api.WorkerPromoteOrderCleanIfFirst
-		out.PromoteOrderNote = "clean vs current primary; promote before the results in blocked_by or re-preview after they land"
+		out.PromoteOrderNote = "lands on the project as it is; promote before the results in blocked_by or re-preview after they land"
 	default:
 		out.Order = api.WorkerPromoteOrderIndependent
 		if !conflicts {
-			out.PromoteOrderNote = "clean vs current primary; sibling order does not change outcome"
+			out.PromoteOrderNote = "lands on the project as it is; sibling order does not change outcome"
 		}
 	}
 	return out

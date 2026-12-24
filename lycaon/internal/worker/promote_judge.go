@@ -63,7 +63,7 @@ func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.Judge
 			CleanPaths: merge.assessment.CleanPaths, ConflictPaths: conflictPaths(merge.assessment), Needs: merge.needs,
 			Order: cmp.Or(order.Kind, api.WorkerPromoteOrderIndependent), After: order.After, Before: order.Before,
 		}
-		if merge.needs == overlayplan.NeedsResolution && len(order.After) > 0 {
+		if (merge.needs == overlayplan.NeedsResolution || merge.needs == overlayplan.NeedsValidSyntax) && len(order.After) > 0 {
 			out.Needs = overlayplan.NeedsOthersFirst
 		}
 		return out, nil

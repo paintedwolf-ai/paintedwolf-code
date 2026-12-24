@@ -299,9 +299,11 @@ func truncateOverlayIntent(s string) string {
 }
 
 type promoteSyntaxIssue struct {
-	path                  string
-	change                syntaxhealth.Change
-	unhealthyCount        int
+	path           string
+	change         syntaxhealth.Change
+	unhealthyCount int
+	// paths are the files that were found not to parse.
+	paths                 []string
 	unhealthyInScopeCount int
 }
 
@@ -329,7 +331,7 @@ func validatePromoteSyntaxWith(
 		// exhaustive syntax assessment; fail closed to that failure instead of
 		// presenting partial syntax counts.
 		if change.Transition != syntaxhealth.TransitionFinalBroken || change.After.Failure != nil {
-			return &promoteSyntaxIssue{path: plan.path, change: change}
+			return &promoteSyntaxIssue{path: plan.path, change: change, paths: []string{plan.path}}
 		}
 		if issue == nil {
 			issue = &promoteSyntaxIssue{path: plan.path, change: change}
@@ -340,6 +342,7 @@ func validatePromoteSyntaxWith(
 		}
 		seenUnhealthy[key] = struct{}{}
 		issue.unhealthyCount++
+		issue.paths = append(issue.paths, plan.path)
 		if pathInSuggestedScope(plan.path, scopePaths) {
 			issue.unhealthyInScopeCount++
 		}

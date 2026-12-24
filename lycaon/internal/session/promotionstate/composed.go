@@ -5,13 +5,14 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Compose lands open results on the project one after the other, in the order
-// of jobIDs, and writes nothing. A result that conflicts is left out of what
-// the next ones land on.
+// of jobIDs, and writes nothing. A result that does not land is left out of
+// what the next ones land on.
 type Compose func(ctx context.Context, open OpenResults, jobIDs []string) (Composed, error)
 
 // Composed is what landing some results in turn would do.
@@ -29,10 +30,11 @@ type ComposedResult struct {
 	Files []ComposedFile
 }
 
-// ComposedFile is a file the result changes there, and whether it conflicts.
+// ComposedFile is a file the result changes there. Needs is what keeps it from
+// landing, and empty when nothing does.
 type ComposedFile struct {
 	RootID, Rel, Change string
-	Conflict            bool
+	Needs               overlayplan.Reason
 }
 
 // ComposeReason is why results cannot be composed.
