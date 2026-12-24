@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -175,6 +176,13 @@ func TestJobIsNotEndedFromAFailedRead(t *testing.T) {
 				return err
 			}, func() int { return len(*records) }
 		},
+		"its workflow run stops": func(q *failingReads, jobID string) (func(context.Context) error, func() int) {
+			records := &recordedCancellations{}
+			service := &RunStopService{Queue: q, Cancellations: records}
+			return func(ctx context.Context) error {
+				return service.cancelTask(ctx, api.WorkerTask{ID: jobID, ParentSessionID: "parent", Status: api.WorkerStatusPending}, reason)
+			}, func() int { return len(*records) }
+		},
 		"the report is compiled": func(q *failingReads, jobID string) (func(context.Context) error, func() int) {
 			reports := 0
 			return func(ctx context.Context) error {
@@ -209,5 +217,29 @@ func TestJobIsNotEndedFromAFailedRead(t *testing.T) {
 				t.Fatalf("tried again: err=%v records=%d, want one", err, recorded())
 			}
 		})
+	}
+}
+
+// A canceled execution keeps its runtime until its job can be read, and the
+// next settlement releases it.
+func TestCancellationSettlesOnceItsJobCanBeRead(t *testing.T) {
+	base := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent", "child")
+	jobID := enqueueCancellationWorker(t, base)
+	task := claimCancellationWorker(t, base)
+	testutil.FailErr(t, "bind child", base.SetChildSessionID(t.Context(), jobID, "child"))
+	queue := &failingReads{WorkerQueue: base}
+	executor := &parkedRuntimeExecutor{}
+	poller := NewLocalWorkerPoller(queue, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller.terminalRetryMin = time.Millisecond
+	for _, want := range []struct {
+		released string
+		status   api.WorkerStatus
+	}{{"", api.WorkerStatusRunning}, {"child", api.WorkerStatusCanceled}} {
+		queue.failures = 1
+		poller.settleCancellation(t.Context(), task, nil)
+		got, ok := base.Get(jobID)
+		if !ok || got.Status != want.status || executor.stopped != want.released {
+			t.Fatalf("job = %+v released child = %q, want %s and %q", got, executor.stopped, want.status, want.released)
+		}
 	}
 }
