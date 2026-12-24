@@ -248,7 +248,7 @@ func TestAPlanJudgesOnlyWhatItsReaderNeeds(t *testing.T) {
 // place, for a superseded round as for a current one.
 func TestWhatALandingNeedsHoldsItBack(t *testing.T) {
 	job := func(id string) api.WorkerTask {
-		return api.WorkerTask{ID: id, ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPreviewed}
+		return api.WorkerTask{ID: id, ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending}
 	}
 	tasks := []api.WorkerTask{job("lands"), job("conflicts"), job("waits"), job("lost")}
 	results := map[string]overlayplan.Result{}
