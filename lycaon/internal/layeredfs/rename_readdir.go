@@ -313,6 +313,18 @@ func renameDirectorySubtree(c *Core, srcPath, dstPath QualifiedPath, dstExists b
 		}
 	}
 
+	movedTo := func(qpath QualifiedPath) QualifiedPath {
+		if qpath.Rel == srcPath.Rel {
+			return dstPath
+		}
+		return QualifiedPath{RootID: dstPath.RootID, Rel: joinRel(dstPath.Rel, strings.TrimPrefix(qpath.Rel, srcPrefix))}
+	}
+	if !isGitDirRename {
+		if err := takeOverRepositoriesLocked(c, affected, movedTo); err != nil {
+			return err
+		}
+	}
+
 	now := time.Now()
 	for _, oldQP := range affected {
 		nid := c.state.pathIndex[oldQP]
@@ -327,14 +339,7 @@ func renameDirectorySubtree(c *Core, srcPath, dstPath QualifiedPath, dstExists b
 				Timestamp:    now,
 			})
 		}
-		var newRel string
-		if oldQP.Rel == srcPath.Rel {
-			newRel = dstPath.Rel
-		} else {
-			suffix := strings.TrimPrefix(oldQP.Rel, srcPrefix)
-			newRel = joinRel(dstPath.Rel, suffix)
-		}
-		newQP := QualifiedPath{RootID: dstPath.RootID, Rel: newRel}
+		newQP := movedTo(oldQP)
 		if existingID, exists := c.state.pathIndex[newQP]; exists && existingID != nid {
 			if existingNode := c.state.nodesByID[existingID]; existingNode != nil {
 				delete(existingNode.paths, newQP)
