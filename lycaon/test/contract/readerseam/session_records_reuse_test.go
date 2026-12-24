@@ -48,7 +48,7 @@ func TestReusedSessionPromptFollowsRecordRules(t *testing.T) {
 		mock.mu.Lock()
 		defer mock.mu.Unlock()
 		last := mock.coordinator[len(mock.coordinator)-1]
-		if last.Debug.SessionID != sessionID || last.Messages[0].Role != api.RoleSystem {
+		if last.Debug.SessionID != sessionID || last.Messages[0].Role != api.MessageRoleSystem {
 			t.Fatalf("last request belongs to %s and starts with a %s message", last.Debug.SessionID, last.Messages[0].Role)
 		}
 		return last.Messages[0].Content
