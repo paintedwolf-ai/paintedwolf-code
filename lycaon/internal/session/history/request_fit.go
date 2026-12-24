@@ -53,31 +53,78 @@ func (m *Service) FitRequest(ctx context.Context, sess *api.Session, history []a
 // same fitting rules as FitRequest without mutating cutoffs, session state, or
 // deferring policy frames.
 func (m *Service) PreviewFitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets) error {
+	if sess != nil {
+		look := *sess
+		sess = &look
+	}
 	_, err := m.fitRequestRun(ctx, sess, history, req, budgets, nil, true)
 	return err
 }
 
 func (m *Service) fitRequestRun(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies, preview bool) (modelcall.CompletionRequest, error) {
 	ctx = toolreach.WithRequest(ctx, requestReachFromCompletionRequest(req))
-	history, req, err := prepareRequestHistory(ctx, m, sess, history, req)
+	records := &requestRecords{}
+	if m != nil && preview && sess != nil {
+		records = m.copyFor(sess.ID)
+	} else if m != nil {
+		records = &m.requestRecords
+	}
+	source, req, err := prepareRequestHistory(ctx, m, records, sess, history, req)
 	if err != nil {
 		return req, err
 	}
-	fitted, err := m.fitRequest(ctx, sess, history, req, budgets, policies, preview)
+	fitted, err := m.fitRequest(ctx, records, sess, source, req, budgets, policies, preview)
 	if err == nil {
-		err = validateRequestIntent(history, fitted.Messages)
+		err = validateRequestIntent(source.rows, fitted.Messages)
 	}
 	if !preview && err == nil && m != nil && sess != nil {
-		view := m.requestView(ctx, sess)
-		facts, receipts := m.cutoffs.takeFactsAndReceipts(sess.ID, view, history, fitted.Messages)
-		receipts = mergeContinuityReceipts(receipts, m.continuity.takePendingReceipts(sess.ID), facts.Generation)
+		facts, receipts := records.cutoffs.takeFactsAndReceipts(sess.ID, source.view, source.rows, fitted.Messages)
+		receipts = mergeContinuityReceipts(receipts, records.continuity.takePendingReceipts(sess.ID, source.view), facts.Generation)
 		fitted.Debug.HistoryCut = facts
 		attachFittedProvenance(&fitted, sess.ID, facts, receipts)
 	}
 	return fitted, err
 }
 
-func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies, preview bool) (modelcall.CompletionRequest, error) {
+// requestSource is the history one request is built from. Compaction can publish
+// a new view at any moment, so the view is read once and every step of the fit,
+// and the facts recorded about it, use that one.
+type requestSource struct {
+	rows []api.Message
+	view *store.CompactionView
+}
+
+// rebuild projects the request's history again from the transcript, because the
+// view its rows continue can no longer be carried. canonical leaves out the
+// published view.
+func (m *Service) rebuild(ctx context.Context, records *requestRecords, sess *api.Session, source *requestSource, req modelcall.CompletionRequest, canonical bool) (modelcall.CompletionRequest, error) {
+	rows, view, err := m.projectSnapshot(ctx, records, sess, false, canonical)
+	if err != nil {
+		return req, err
+	}
+	if rows, err = withCurrentRequest(ctx, m.sessionStore, m.transcriptStore, sess, rows); err != nil {
+		return req, err
+	}
+	req.Messages = projectRequest(req.Messages, source.rows).replace(rows)
+	source.rows, source.view = rows, view
+	return req, nil
+}
+
+// readView reads the view a request will carry and brings the rows in line when
+// they continue a view that is no longer usable.
+func (m *Service) readView(ctx context.Context, records *requestRecords, sess *api.Session, source *requestSource, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
+	view, err := m.requestView(ctx, sess)
+	if err != nil {
+		return req, err
+	}
+	source.view = view
+	if view == nil && (records.cutoffs.generation(sess.ID) > 0 || slices.ContainsFunc(source.rows, isCompactionSummaryOrCheckpoint)) {
+		return m.rebuild(ctx, records, sess, source, req, false)
+	}
+	return req, nil
+}
+
+func (m *Service) fitRequest(ctx context.Context, records *requestRecords, sess *api.Session, source *requestSource, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies, preview bool) (modelcall.CompletionRequest, error) {
 	origReq := req
 	var policyGroups [][]api.Message
 	if !preview && policies != nil {
@@ -90,17 +137,27 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 	} else {
 		model = req.Model
 	}
-	projection := projectRequest(req.Messages, history)
-	projected := api.DropDerivedMidTurnNotes(messageview.PreserveRequestIntent(m.applyView(ctx, sess, projection.history, preview), projection.history))
-	view := m.requestView(ctx, sess)
+	projection := projectRequest(req.Messages, source.rows)
+	view := source.view
+	joined, applied, err := m.applyViewWithSnapshot(ctx, records, sess, projection.history, view)
+	if err != nil {
+		return req, err
+	}
+	if view != nil && !applied {
+		if origReq, err = m.rebuild(ctx, records, sess, source, origReq, true); err != nil {
+			return req, err
+		}
+		return m.fitRequest(ctx, records, sess, source, origReq, budgets, policies, preview)
+	}
+	projected := api.DropDerivedMidTurnNotes(messageview.PreserveRequestIntent(joined, projection.history))
 	key := m.cutoffKey(ctx, sess, cfg, view)
 	note := func(rows []api.Message) {
-		if !preview && m != nil && sess != nil {
-			m.cutoffs.noteFit(key, sess.ID, projection.history, rows)
+		if m != nil && sess != nil {
+			records.cutoffs.noteFit(key, sess.ID, projection.history, rows)
 		}
 	}
 	recall := toolreach.FromContext(ctx).Status("recall") == toolreach.Callable
-	projected, omission, err := m.applyFitCut(ctx, sess, recall, key, view, projected, cfg, preview)
+	projected, omission, err := applyFitCut(ctx, records, sess, recall, key, view, projected, cfg)
 	if err != nil {
 		return req, err
 	}
@@ -175,7 +232,10 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 		}
 		if ok && promoted != nil {
 			// Recompute projected history, omission, and budget coherently from the promoted view.
-			return m.fitRequest(ctx, sess, history, origReq, budgets, policies, preview)
+			if origReq, err = m.readView(ctx, records, sess, source, origReq); err != nil {
+				return req, err
+			}
+			return m.fitRequest(ctx, records, sess, source, origReq, budgets, policies, preview)
 		}
 	}
 	fullHistory := compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(projection.history))
@@ -219,7 +279,7 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 		capacity = max(1, min(capacity-1, capacity*3/4))
 	}
 	if !preview && policies != nil {
-		if fitted, deferred, err := m.fitPolicyFrame(ctx, sess, recall, req, projection.history, omission, record, cfg, budgets, policies, policyGroups, measure, reserve); deferred || err != nil {
+		if fitted, deferred, err := m.fitPolicyFrame(ctx, records, sess, recall, req, source, projection.history, omission, record, cfg, budgets, policies, policyGroups, measure, reserve); deferred || err != nil {
 			return fitted, err
 		}
 	}
@@ -237,20 +297,12 @@ func requestInputLimit(hard, frameInput int) int {
 	return max(hard, frameInput+hard/4)
 }
 
-// requestView returns the published view only while its source is current;
-// omissions are named separately from what it covers.
-func (m *Service) requestView(ctx context.Context, sess *api.Session) *store.CompactionView {
-	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.compactionStore == nil) || sess == nil {
-		return nil
+// requestView reads the view a request of the session may carry, or nil.
+func (m *Service) requestView(ctx context.Context, sess *api.Session) (*store.CompactionView, error) {
+	if !m.ready() || sess == nil {
+		return nil, nil
 	}
-	view, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
-	if err != nil || !ok {
-		return nil
-	}
-	if current, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq); err != nil || !current {
-		return nil
-	}
-	return view
+	return store.UsableView(ctx, m.compactionStore, sess)
 }
 
 // requestOmission is what later fitting needs to name an interval unchanged:
@@ -263,17 +315,12 @@ type requestOmission struct {
 
 // applyFitCut replays a held fit cutoff, so requests after the one that chose it
 // render the same rows and notice without refitting.
-func (m *Service) applyFitCut(ctx context.Context, sess *api.Session, recall bool, key cutoffKey, view *store.CompactionView, rows []api.Message, cfg compaction.CompactionConfig, preview bool) ([]api.Message, requestOmission, error) {
+func applyFitCut(ctx context.Context, records *requestRecords, sess *api.Session, recall bool, key cutoffKey, view *store.CompactionView, rows []api.Message, cfg compaction.CompactionConfig) ([]api.Message, requestOmission, error) {
 	omission := requestOmission{view: view}
-	if m == nil || sess == nil || len(rows) == 0 {
+	if sess == nil || len(rows) == 0 {
 		return rows, omission, nil
 	}
-	var held, bodies int64
-	if preview {
-		held, bodies = m.cutoffs.peekHeldFit(key, sess.ID, rows)
-	} else {
-		held, bodies = m.cutoffs.heldFit(key, sess.ID, rows)
-	}
+	held, bodies := records.cutoffs.heldFit(key, sess.ID, rows)
 	if bodies > 0 {
 		rows = projectToolBodiesThrough(ctx, recall, rows, bodies)
 	}

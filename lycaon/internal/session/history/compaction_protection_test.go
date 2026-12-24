@@ -134,7 +134,7 @@ func TestPublishedViewRetainsCanonicalActiveWorkingSet(t *testing.T) {
 	}))
 	loaded, err := svc.Load(t.Context(), sess)
 	testutil.FailErr(t, "reload active working set", err)
-	projected := svc.ApplyView(t.Context(), sess, loaded)
+	projected := applyView(t, svc, sess, loaded)
 	want := []string{"request", "recover", "original", "read", "rejected"}
 	var got []string
 	for _, row := range projected {
@@ -145,7 +145,7 @@ func TestPublishedViewRetainsCanonicalActiveWorkingSet(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("active working set = %v, want %v", got, want)
 	}
-	repeated := svc.ApplyView(t.Context(), sess, projected)
+	repeated := applyView(t, svc, sess, projected)
 	if len(repeated) != len(projected) {
 		t.Fatal("repeated view application duplicated active exchanges")
 	}

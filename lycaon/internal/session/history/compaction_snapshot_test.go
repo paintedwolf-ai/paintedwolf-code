@@ -179,7 +179,7 @@ func TestPersistedCompactionViewRestoresRetainedReasoning(t *testing.T) {
 	if sess.CompactionGeneration != view.Generation {
 		t.Fatal("bounded load did not adopt the published generation")
 	}
-	out := history.ApplyView(t.Context(), sess, loaded)
+	out := applyView(t, history, sess, loaded)
 	if len(out) != 2 || out[0].ModelReasoning == nil || out[0].ModelReasoning.Text != "private" {
 		t.Fatal("request view lost canonical continuation")
 	}
@@ -257,7 +257,7 @@ func TestSmallToLargeReceiverRestoresCanonicalHistory(t *testing.T) {
 	}
 	loaded, err := svc.Load(t.Context(), sess)
 	testutil.FailErr(t, "load foreground history", err)
-	foreground := svc.ApplyView(t.Context(), sess, loaded)
+	foreground := applyView(t, svc, sess, loaded)
 	generation := sess.CompactionGeneration
 	prepared, err := svc.Project(t.Context(), sess)
 	testutil.FailErr(t, "project prepared history", err)
@@ -274,7 +274,7 @@ func TestSmallToLargeReceiverRestoresCanonicalHistory(t *testing.T) {
 	svc.SetCompactor(compaction.NewSimpleCompactor(midCfg, llmtest.Summarizer{Structured: compaction.SummaryFormatRequested, Text: "summary"}))
 	midLoaded, err := svc.Load(t.Context(), sess)
 	testutil.FailErr(t, "load on medium receiver", err)
-	midView := svc.ApplyView(t.Context(), sess, midLoaded)
+	midView := applyView(t, svc, sess, midLoaded)
 	if len(midView) <= len(smallView) || len(midView) >= len(seed) {
 		t.Fatalf("expected partial canonical restoration on medium receiver: small=%d mid=%d full=%d", len(smallView), len(midView), len(seed))
 	}
@@ -285,7 +285,7 @@ func TestSmallToLargeReceiverRestoresCanonicalHistory(t *testing.T) {
 	svc.SetCompactor(compaction.NewSimpleCompactor(largeCfg, llmtest.Summarizer{Structured: compaction.SummaryFormatRequested, Text: "summary"}))
 	largeLoaded, err := svc.Load(t.Context(), sess)
 	testutil.FailErr(t, "load on large receiver", err)
-	largeView := svc.ApplyView(t.Context(), sess, largeLoaded)
+	largeView := applyView(t, svc, sess, largeLoaded)
 	if len(largeView) != len(seed) || largeView[0].ID != "m-1" || largeView[len(largeView)-1].ID != "m-20" {
 		t.Fatalf("expected full canonical restoration on large receiver, got len=%d first=%s", len(largeView), largeView[0].ID)
 	}

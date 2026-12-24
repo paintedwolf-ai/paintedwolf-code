@@ -84,7 +84,7 @@ func loadProjected(t *testing.T, svc *Service, sess *api.Session) []api.Message 
 	t.Helper()
 	loaded, err := svc.Load(t.Context(), sess)
 	testutil.FailErr(t, "load history", err)
-	return svc.ApplyView(t.Context(), sess, loaded)
+	return applyView(t, svc, sess, loaded)
 }
 
 func countID(rows []api.Message, id string) int {
@@ -150,7 +150,7 @@ func TestShortActiveTurnStaysCanonicalAC_KV_02(t *testing.T) {
 		t.Fatal("summary ending before the opener moved after it")
 	}
 	assertPairedExchanges(t, projected)
-	if again := svc.ApplyView(t.Context(), sess, projected); len(again) != len(projected) {
+	if again := applyView(t, svc, sess, projected); len(again) != len(projected) {
 		t.Fatalf("repeated application changed %d rows to %d", len(projected), len(again))
 	}
 }
@@ -270,7 +270,7 @@ func TestCoverageLagKeepsGapOrNamesOmissionAC_KV_05(t *testing.T) {
 			}
 		}
 		assertPairedExchanges(t, projected)
-		if again := svc.ApplyView(t.Context(), sess, projected); countID(again, historyCoverageNoticeID) != 1 || len(again) != len(projected) {
+		if again := applyView(t, svc, sess, projected); countID(again, historyCoverageNoticeID) != 1 || len(again) != len(projected) {
 			t.Fatal("repeated application changed the omission")
 		}
 	})
@@ -567,11 +567,11 @@ func TestApplyViewPreservesDeferredUnindexedLiveRows(t *testing.T) {
 		Content: "Repair closeout citations before finishing",
 	}
 	input := append(append([]api.Message(nil), canonical...), deferred)
-	projected := svc.ApplyView(t.Context(), sess, input)
+	projected := applyView(t, svc, sess, input)
 	if indexOfID(projected, "deferred-nudge") != len(projected)-1 {
 		t.Fatalf("deferred nudge missing from projected tail: %+v", projected)
 	}
-	again := svc.ApplyView(t.Context(), sess, projected)
+	again := applyView(t, svc, sess, projected)
 	if len(again) != len(projected) || indexOfID(again, "deferred-nudge") != len(again)-1 {
 		t.Fatalf("repeated ApplyView dropped or duplicated rows: got %d want %d", len(again), len(projected))
 	}
@@ -632,7 +632,7 @@ func TestDraftRecoveryExchangeKeepsCanonicalBoundaryAndViewSpliceIntact(t *testi
 	publishCoverage(t, svc, sqlStore, sess, all[:len(all)-3], lastOrd, lastOrd)
 
 	filtered := api.FilterPromptHistory(all)
-	projected := svc.ApplyView(t.Context(), sess, filtered)
+	projected := applyView(t, svc, sess, filtered)
 	if indexOfID(projected, "recovery-33") < 0 || indexOfID(projected, "draft-33") < 0 || indexOfID(projected, "result-33") < 0 {
 		t.Fatalf("ApplyView dropped part of draft-recovery exchange: %+v", projected)
 	}
@@ -713,7 +713,7 @@ func TestApplyViewFiltersSplicedPromptHistoryAcrossBoundary(t *testing.T) {
 	testutil.FailErr(t, "get messages", err)
 	publishCoverage(t, svc, sqlStore, sess, all[:3], all[2].Ord, all[0].Ord)
 
-	projected := svc.ApplyView(t.Context(), sess, all[2:])
+	projected := applyView(t, svc, sess, all[2:])
 	if indexOfID(projected, "c1") < 0 || indexOfID(projected, derived.ID) < 0 {
 		t.Fatalf("expected ApplyView to retain spliced carrier and derived mid-turn note for loop guards: %+v", projected)
 	}

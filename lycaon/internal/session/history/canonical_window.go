@@ -226,16 +226,19 @@ func restoreCanonicalTailFromCanonical(view *store.CompactionView, canonical []a
 	return tail, true
 }
 
-func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Session, view *store.CompactionView, history []api.Message, cfg compaction.CompactionConfig, preview bool) ([]api.Message, bool) {
+func (m *Service) applyRestoredReceiverView(ctx context.Context, records *requestRecords, sess *api.Session, view *store.CompactionView, history []api.Message, cfg compaction.CompactionConfig) ([]api.Message, bool, error) {
 	if view == nil || view.Continuation == nil || view.Continuation.Window <= 0 || cfg.ModelContextWindow <= view.Continuation.Window || cfg.TargetTokens <= 0 {
-		return nil, false
+		return nil, false, nil
 	}
 	bounds := canonicalTailBounds(cfg)
 	bounds.maxTokens = cfg.TargetTokens
 	bounds.maxBytes = min(4<<20, max(64<<10, cfg.TargetTokens*4))
 	tail, err := m.readBoundedCanonicalTail(ctx, sess.ID, bounds)
-	if err != nil || len(tail) == 0 {
-		return nil, false
+	if err != nil {
+		return nil, false, err
+	}
+	if len(tail) == 0 {
+		return nil, false, nil
 	}
 	byID := make(map[string]api.Message, len(history))
 	for _, msg := range history {
@@ -247,7 +250,7 @@ func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Sessi
 		}
 	}
 	if tail[0].Ord <= 1 && compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(tail)) <= cfg.TargetTokens {
-		return tail, true
+		return tail, true, nil
 	}
 	reserve := min(2048, max(256, cfg.TargetTokens/8))
 	budget := max(1, cfg.TargetTokens-reserve)
@@ -255,22 +258,17 @@ func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Sessi
 	alloc := workingSetAllocation{rows: len(tail) + 1, tokens: budget, bytes: math.MaxInt / 2}
 	exchangeBounds := indexDraftExchanges(tail)
 	key := m.cutoffKey(ctx, sess, cfg, view)
-	if preview {
-		at, _, _ := selectCutoffWithDimension(tail, alloc, m.cutoffs.peekTail(key, sess.ID, tail))
+	records.cutoffs.update(sess.ID, key, tail, func(st *cutoffState) {
+		at, advanced, dim := selectCutoffWithDimension(tail, alloc, st.tail.ord)
 		tail = tail[at:]
-	} else {
-		m.cutoffs.update(sess.ID, key, tail, func(st *cutoffState) {
-			at, advanced, dim := selectCutoffWithDimension(tail, alloc, st.tail.ord)
-			tail = tail[at:]
-			if advanced {
-				st.note(cutoffTailAdvanced, dim)
-			}
-			st.tail = exchangeBounds.mark(tail[0])
-		})
-	}
+		if advanced {
+			st.note(cutoffTailAdvanced, dim)
+		}
+		st.tail = exchangeBounds.mark(tail[0])
+	})
 	tailStart := exchangeBounds.minOrd(tail[0])
 	if len(tail) == 0 || tailStart <= 1 || tailStart > view.Continuation.ThroughOrd {
-		return nil, false
+		return nil, false, nil
 	}
 	record := restoredCoverage(view.Continuation, tailStart)
 	record.Window = cfg.ModelContextWindow
@@ -279,7 +277,7 @@ func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Sessi
 	recall := effectiveRecallAvailable(ctx, m.recallAvailable, sess)
 	continuationText, err := compaction.RenderContinuation(ctx, record, recall, 0)
 	if err != nil {
-		return nil, false
+		return nil, false, nil
 	}
 	out := make([]api.Message, 0, len(tail)+2)
 	for _, msg := range view.Messages {
@@ -298,7 +296,7 @@ func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Sessi
 		}
 	}
 	out = append(out, tail...)
-	return api.FilterPromptHistory(out), true
+	return api.FilterPromptHistory(out), true, nil
 }
 
 // restoredCoverage narrows a record to rows before the restored tail. Prose that

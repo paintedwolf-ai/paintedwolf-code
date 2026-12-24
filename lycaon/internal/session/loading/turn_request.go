@@ -122,6 +122,12 @@ func (m *Service) RequestDecided(ctx context.Context, openingMessageID string) b
 func (m *Service) beginUndecidedTurn(ctx context.Context, sess *api.Session, surfaceID, profileID, openingMessageID string) {
 	rootCount := m.Workspace.RootCount(ctx, sess)
 	surf, _ := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
+	epoch, err := m.HistoryEpoch(ctx, sess)
+	if err != nil {
+		m.Ledger.ReconcileCatalog(sess.ID, openingMessageID, surf, turnload.RankingUnavailable)
+		turnLoadLog.Warn("compacted history unreadable", "session_id", sess.ID, "error", err)
+		return
+	}
 	decidedBefore := m.DecidedBefore(ctx, sess.ID)
 	m.Ledger.BeginUndecidedTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: openingMessageID,
@@ -130,6 +136,6 @@ func (m *Service) beginUndecidedTurn(ctx context.Context, sess *api.Session, sur
 		Authorized:       surf.Authorized,
 		Identities:       surf.Identities,
 		Boundary:         m.Boundary(ctx, sess, decidedBefore),
-		HistoryEpoch:     m.HistoryEpoch(ctx, sess),
+		HistoryEpoch:     epoch,
 	})
 }

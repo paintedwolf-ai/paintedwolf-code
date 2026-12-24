@@ -3,6 +3,7 @@ package history
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -13,56 +14,69 @@ import (
 
 const historyCoverageNoticeID = messageview.HistoryCoverageNoticeID
 
-// Load uses a bounded tail when a projection cannot cover the live suffix.
+// Load projects the history of the session's next request. It uses a bounded tail
+// when a projection cannot cover the live suffix.
 func (m *Service) Load(ctx context.Context, sess *api.Session) ([]api.Message, error) {
-	return m.project(ctx, sess, true)
-}
-
-// Project reads history without scheduling compaction or changing the supplied session.
-func (m *Service) Project(ctx context.Context, sess *api.Session) ([]api.Message, error) {
-	if sess != nil {
-		copy := *sess
-		sess = &copy
+	if !m.ready() || sess == nil {
+		return nil, fmt.Errorf("session store and session are required")
 	}
-	rows, snap, eval, err := m.projectSnapshot(ctx, sess, false)
-	if err != nil {
-		return nil, err
-	}
-	out := m.applyViewWithSnapshot(ctx, sess, rows, snap.View, snap.ViewCurrent, false)
-	m.continuity.commit(sess.ID, eval)
-	return out, nil
-}
-
-func (m *Service) project(ctx context.Context, sess *api.Session, refresh bool) ([]api.Message, error) {
-	rows, _, eval, err := m.projectSnapshot(ctx, sess, refresh)
-	if err != nil {
-		return nil, err
-	}
-	m.continuity.commit(sess.ID, eval)
-	return rows, nil
-}
-
-func (m *Service) projectSnapshot(ctx context.Context, sess *api.Session, refresh bool) ([]api.Message, store.HistorySnapshot, continuityEvaluation, error) {
-	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.compactionStore == nil) || sess == nil {
-		return nil, store.HistorySnapshot{}, continuityEvaluation{}, fmt.Errorf("session store and session are required")
-	}
-	if refresh && !m.cutoffs.hasSession(sess.ID) {
+	if !m.cutoffs.hasSession(sess.ID) {
 		if _, _, err := m.enrichment.adopt(ctx, m.compactionStore, sess, enrichmentBoundaryColdOpen); err != nil {
-			return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
+			return nil, err
 		}
 	}
-	cfg := m.compactionConfig(ctx, sess)
-	bounds := canonicalTailBounds(cfg)
-	snap, err := m.compactionStore.ReadHistorySnapshot(ctx, sess.ID, bounds.maxRows)
-	if err != nil {
-		return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
+	rows, _, err := m.projectSnapshot(ctx, &m.requestRecords, sess, true, false)
+	return rows, err
+}
+
+// Project reads the history a request would carry. It sends none, so it changes
+// neither the supplied session nor the record of what requests carried.
+func (m *Service) Project(ctx context.Context, sess *api.Session) ([]api.Message, error) {
+	if !m.ready() || sess == nil {
+		return nil, fmt.Errorf("session store and session are required")
 	}
-	return m.projectFromConsistentSnapshot(ctx, sess, snap, cfg, refresh)
+	look := *sess
+	records := m.copyFor(sess.ID)
+	rows, view, err := m.projectSnapshot(ctx, records, &look, false, false)
+	if err != nil {
+		return nil, err
+	}
+	out, applied, err := m.applyViewWithSnapshot(ctx, records, &look, rows, view)
+	if err == nil && !applied && view != nil {
+		out, _, err = m.projectSnapshot(ctx, records, &look, false, true)
+	}
+	return out, err
+}
+
+func (m *Service) ready() bool {
+	return m != nil && m.sessionStore != nil && m.transcriptStore != nil && m.compactionStore != nil
+}
+
+// projectSnapshot projects one consistent snapshot and returns the view its rows
+// continue. canonical leaves out the published view.
+func (m *Service) projectSnapshot(ctx context.Context, records *requestRecords, sess *api.Session, refresh, canonical bool) ([]api.Message, *store.CompactionView, error) {
+	cfg := m.compactionConfig(ctx, sess)
+	snap, err := m.compactionStore.ReadHistorySnapshot(ctx, sess.ID, canonicalTailBounds(cfg).maxRows)
+	if err != nil {
+		return nil, nil, err
+	}
+	if canonical {
+		snap.View, snap.ViewCurrent = nil, false
+	}
+	rows, snap, eval, err := m.projectFromConsistentSnapshot(ctx, records, sess, snap, cfg, refresh)
+	if err != nil {
+		return nil, nil, err
+	}
+	records.continuity.commit(sess.ID, eval)
+	return rows, snap.View, nil
 }
 
 // Fit assembles prompt history and schedules durable compaction.
 func (m *Service) Fit(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string) ([]api.Message, compaction.CompactionReport, error) {
-	assembled, report := m.Assemble(ctx, sess, history, surfaceID)
+	assembled, report, err := m.Assemble(ctx, sess, history, surfaceID)
+	if err != nil {
+		return nil, compaction.CompactionReport{}, err
+	}
 	if m.Compactor != nil {
 		cfg := m.compactionConfig(ctx, sess)
 		// Per-call fitting does not lower the durable retry threshold.
@@ -76,37 +90,38 @@ func (m *Service) Fit(ctx context.Context, sess *api.Session, history []api.Mess
 	return assembled, report.CompactionReport(), nil
 }
 
-// ApplyView appends rows beyond the view's ordinal watermark.
-func (m *Service) ApplyView(ctx context.Context, sess *api.Session, history []api.Message) []api.Message {
-	return m.applyView(ctx, sess, history, false)
+// ApplyView joins the published view with the rows beyond it, for the session's
+// next request.
+func (m *Service) ApplyView(ctx context.Context, sess *api.Session, history []api.Message) ([]api.Message, error) {
+	return m.applyView(ctx, &m.requestRecords, sess, history)
 }
 
-func (m *Service) applyView(ctx context.Context, sess *api.Session, history []api.Message, preview bool) []api.Message {
-	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.compactionStore == nil) || sess == nil {
-		return history
+func (m *Service) applyView(ctx context.Context, records *requestRecords, sess *api.Session, history []api.Message) ([]api.Message, error) {
+	view, err := m.requestView(ctx, sess)
+	if err != nil {
+		return nil, err
 	}
-	view, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
-	if err != nil || !ok || view.Generation < sess.CompactionGeneration {
-		return history
-	}
-	current, currentErr := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
-	if currentErr != nil || !current {
-		return history
-	}
-	return m.applyViewWithSnapshot(ctx, sess, history, view, true, preview)
+	rows, _, err := m.applyViewWithSnapshot(ctx, records, sess, history, view)
+	return rows, err
 }
 
-func (m *Service) applyViewWithSnapshot(ctx context.Context, sess *api.Session, history []api.Message, view *store.CompactionView, viewCurrent, preview bool) []api.Message {
-	if m == nil || sess == nil || view == nil || !viewCurrent || view.Generation < sess.CompactionGeneration {
-		return history
+// applyViewWithSnapshot joins a usable view with the rows beyond it. A view that
+// cannot be rendered is not applied: the rows come back as they are.
+func (m *Service) applyViewWithSnapshot(ctx context.Context, records *requestRecords, sess *api.Session, history []api.Message, view *store.CompactionView) (rows []api.Message, applied bool, err error) {
+	if m == nil || sess == nil || view == nil {
+		return history, false, nil
 	}
 	origGen := sess.CompactionGeneration
-	if !preview {
-		sess.CompactionGeneration = view.Generation
-	}
+	sess.CompactionGeneration = view.Generation
+	defer func() {
+		if !applied {
+			sess.CompactionGeneration = origGen
+		}
+	}()
 	cfg := m.compactionConfig(ctx, sess)
-	if restored, ok := m.applyRestoredReceiverView(ctx, sess, view, history, cfg, preview); ok {
-		return restored
+	restored, ok, err := m.applyRestoredReceiverView(ctx, records, sess, view, history, cfg)
+	if err != nil || ok {
+		return restored, ok, err
 	}
 	recall := effectiveRecallAvailable(ctx, m.recallAvailable, sess)
 	continuationText := ""
@@ -114,31 +129,25 @@ func (m *Service) applyViewWithSnapshot(ctx context.Context, sess *api.Session, 
 		record := messageview.CloneContinuation(view.Continuation)
 		record.Window = cfg.ModelContextWindow
 		record.Receiver = sess.Model
-		text, renderErr := compaction.RenderContinuation(ctx, record, recall, 0)
-		if renderErr != nil {
-			if !preview {
-				sess.CompactionGeneration = origGen
-			}
-			return history
+		if continuationText, err = compaction.RenderContinuation(ctx, record, recall, 0); err != nil {
+			return m.withoutView(ctx, sess, view, history, err)
 		}
-		continuationText = text
 	}
 	key := m.cutoffKey(ctx, sess, cfg, view)
-	alloc := activeTurnAllocation(cfg)
-	var workStart int64
-	if preview {
-		workStart = m.cutoffs.peekWorkingSet(key, sess.ID, history, alloc)
-	} else {
-		workStart = m.cutoffs.holdWorkingSet(key, sess.ID, history, alloc)
-	}
+	workStart := records.cutoffs.holdWorkingSet(key, sess.ID, history, activeTurnAllocation(cfg))
 	out, err := spliceView(ctx, history, view, continuationText, workStart, m.recallAvailable != nil && m.recallAvailable(ctx, sess))
 	if err != nil {
-		if !preview {
-			sess.CompactionGeneration = origGen
-		}
-		return history
+		return m.withoutView(ctx, sess, view, history, err)
 	}
-	return out
+	return out, true, nil
+}
+
+func (m *Service) withoutView(ctx context.Context, sess *api.Session, view *store.CompactionView, history []api.Message, cause error) ([]api.Message, bool, error) {
+	if ctx.Err() != nil {
+		return nil, false, ctx.Err()
+	}
+	slog.WarnContext(ctx, "compaction view not rendered", "session_id", sess.ID, "generation", view.Generation, "err", cause)
+	return history, false, nil
 }
 
 // spliceView composes the persisted view with canonical rows beyond its

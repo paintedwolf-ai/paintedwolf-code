@@ -616,7 +616,7 @@ func TestConsistentSnapshotNecessaryCutPromotesPendingEnrichmentAndHoldsReserve(
 	if _, hasPending, pErr := sqlStore.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID); pErr != nil || hasPending {
 		t.Fatalf("pending stage still present after necessary-cut promotion: ok=%v err=%v", hasPending, pErr)
 	}
-	applied := svc.ApplyView(ctx, sess, loaded)
+	applied := applyView(t, svc, sess, loaded)
 	foundFact := false
 	for _, msg := range applied {
 		if strings.Contains(msg.Content, deferredFact) {

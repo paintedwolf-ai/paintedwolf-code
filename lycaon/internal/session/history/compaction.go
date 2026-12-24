@@ -454,11 +454,15 @@ func (m *Service) SessionContext(ctx context.Context, sessionID string) (api.Ses
 	if err != nil {
 		return api.SessionContextResponse{}, err
 	}
-	history, err := m.Load(ctx, sess)
+	records := m.copyFor(sessionID)
+	history, _, err := m.projectSnapshot(ctx, records, sess, false, false)
 	if err != nil {
 		return api.SessionContextResponse{}, err
 	}
-	_, report := m.Assemble(ctx, sess, history, "")
+	_, report, err := m.assemble(ctx, records, sess, history, "")
+	if err != nil {
+		return api.SessionContextResponse{}, err
+	}
 	est := m.BudgetTokens(ctx, sess, report.TokensAfter)
 	cfg := m.compactionConfig(ctx, sess)
 	remaining := 0

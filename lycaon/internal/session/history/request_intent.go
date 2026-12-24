@@ -16,27 +16,30 @@ import (
 )
 
 // prepareRequestHistory restores the active instruction before reserving its tokens.
-func prepareRequestHistory(ctx context.Context, service *Service, sess *api.Session, history []api.Message, req modelcall.CompletionRequest) ([]api.Message, modelcall.CompletionRequest, error) {
+func prepareRequestHistory(ctx context.Context, service *Service, records *requestRecords, sess *api.Session, history []api.Message, req modelcall.CompletionRequest) (*requestSource, modelcall.CompletionRequest, error) {
 	recall := toolreach.FromContext(ctx).Status("recall") == toolreach.Callable
-	var view *store.CompactionView
-	if service != nil && (service.sessionStore != nil && service.transcriptStore != nil && service.compactionStore != nil) && sess != nil {
+	source := &requestSource{rows: history}
+	if service.ready() && sess != nil {
 		readCtx, readSpan := observability.BeginBlockingPhase(ctx, observability.PhaseHistoryRead, observability.PhaseOwner{}, nil)
 		var err error
-		history, err = withCurrentRequest(readCtx, service.sessionStore, service.transcriptStore, sess, history)
+		source.rows, err = withCurrentRequest(readCtx, service.sessionStore, service.transcriptStore, sess, history)
 		readSpan.End(err)
 		if err != nil {
 			return nil, req, err
 		}
-		view = service.requestView(ctx, sess)
+		if req, err = service.readView(ctx, records, sess, source, req); err != nil {
+			return nil, req, err
+		}
+		history = source.rows
 	}
 	projection := projectRequest(req.Messages, history)
 	rows := messageview.PreserveRequestIntent(projection.history, history)
-	rows, err := restoreRequestOmissions(ctx, view, history, rows, recall)
+	rows, err := restoreRequestOmissions(ctx, source.view, history, rows, recall)
 	if err != nil {
 		return nil, req, err
 	}
 	req.Messages = projection.replace(rows)
-	return history, req, nil
+	return source, req, nil
 }
 
 func validateRequestIntent(source, messages []api.Message) error {

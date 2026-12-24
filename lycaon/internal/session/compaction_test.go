@@ -48,7 +48,14 @@ func appliedView(t *testing.T, mgr *Host, store *store.Repositories, sessID stri
 	testutil.FailErr(t, "store.Get", err)
 	msgs, err := store.Transcript.GetMessages(ctx, sessID)
 	testutil.FailErr(t, "store.GetMessages", err)
-	return mgr.Runner.History.ApplyView(ctx, sess, msgs)
+	return applyView(t, mgr.Runner.History, sess, msgs)
+}
+
+func applyView(t *testing.T, m *history.Service, sess *api.Session, rows []api.Message) []api.Message {
+	t.Helper()
+	joined, err := m.ApplyView(t.Context(), sess, rows)
+	testutil.FailErr(t, "apply view", err)
+	return joined
 }
 
 func TestHugePasteCompaction(t *testing.T) {
@@ -250,7 +257,7 @@ func TestPromptHistorySeeksAfterCompactionWatermark(t *testing.T) {
 	if len(suffix) != 1 || suffix[0].ID != "new-user" {
 		t.Fatalf("prompt suffix = %+v, want only new-user", suffix)
 	}
-	assembled := mgr.Runner.History.ApplyView(ctx, sess, suffix)
+	assembled := applyView(t, mgr.Runner.History, sess, suffix)
 	if len(assembled) != 2 || assembled[0].ID != "summary" || assembled[1].ID != "new-user" {
 		t.Fatalf("assembled history = %+v, want summary plus new-user", assembled)
 	}
@@ -308,7 +315,7 @@ func TestCompactionViewOmittedWorkerJobExcludedFromObservedIDs(t *testing.T) {
 
 	suffix, err := mgr.Runner.History.Load(ctx, sess)
 	testutil.FailErr(t, "load prompt suffix", err)
-	assembled := mgr.Runner.History.ApplyView(ctx, sess, suffix)
+	assembled := applyView(t, mgr.Runner.History, sess, suffix)
 	got := workercompletion.CompleteActionableResults(assembled)
 	if len(got) != 1 || got[0].JobID != "job-post-watermark" || got[0].ResultID != "new" {
 		t.Fatalf("CompleteActionableResults(ApplyView) = %v, want [job-post-watermark] (job-compacted-by-view must be excluded)", got)

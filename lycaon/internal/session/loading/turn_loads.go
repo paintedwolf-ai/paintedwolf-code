@@ -266,7 +266,12 @@ func (m *Service) Begin(
 	if host == promptunit.HostWorker {
 		stateSurface = profileID
 	}
-	epoch := m.HistoryEpoch(ctx, sess)
+	epoch, err := m.HistoryEpoch(ctx, sess)
+	if err != nil {
+		m.Ledger.ReconcileCatalog(sessionID, openingMessageID, surf, turnload.RankingUnavailable)
+		turnLoadLog.Warn("compacted history unreadable", "session_id", sessionID, "error", err)
+		return nil
+	}
 	decision.state = turnload.State{
 		Host:            string(host),
 		User:            turnload.BoundUser(text, catalog.State.UserTextChars),

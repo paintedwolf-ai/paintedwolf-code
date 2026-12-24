@@ -512,8 +512,8 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 		api.Message{ID: "a2", Role: api.MessageRoleAssistant, Content: "working on latest request"},
 	)
 
-	// Verify pure append continuity through Service.Project first.
-	proj1, err := svc.Project(ctx, sess)
+	// Verify pure append continuity through Service.Load first.
+	proj1, err := svc.Load(ctx, sess)
 	testutil.FailErr(t, "initial project", err)
 	if len(proj1) != 5 {
 		t.Fatalf("expected 5 initial projected rows, got %d", len(proj1))
@@ -523,7 +523,7 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 		t.Fatalf("expected initial prior through ord 5, got ok=%v prior=%+v", ok, prior1)
 	}
 	appendAndReload(t, st, sess.ID, api.Message{ID: "a3", Role: api.MessageRoleAssistant, Content: "pure appended follow-up"})
-	proj2, err := svc.Project(ctx, sess)
+	proj2, err := svc.Load(ctx, sess)
 	testutil.FailErr(t, "pure append project", err)
 	if len(proj2) != 6 || proj2[5].ID != "a3" {
 		t.Fatalf("expected 6 projected rows ending in a3 after pure append, got %+v", proj2)
@@ -533,7 +533,7 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 			t.Fatalf("pure append mutated prefix at index %d: before=%+v after=%+v", i, proj1[i], proj2[i])
 		}
 	}
-	if receipts := svc.continuity.takePendingReceipts(sess.ID); len(receipts) != 0 {
+	if receipts := svc.continuity.takePendingReceipts(sess.ID, nil); len(receipts) != 0 {
 		t.Fatalf("expected no change receipts on pure append, got %+v", receipts)
 	}
 	if prior2, ok := svc.continuity.priorSnapshot(sess.ID); !ok || prior2.LastRetainedOrd != 6 || prior2.TranscriptSeq <= prior1.TranscriptSeq {
@@ -778,7 +778,7 @@ func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *test
 		)
 		snapOld := readStoreSnapshot(t, st, sess.ID)
 
-		// Advance store to a newer revision and commit through Service.Project.
+		// Advance store to a newer revision and commit through Service.Load.
 		appendAndReload(t, st, sess.ID,
 			api.Message{ID: "i3", Role: api.MessageRoleUser, Content: "u2"},
 			api.Message{ID: "i4", Role: api.MessageRoleAssistant, Content: "a2"},
@@ -790,7 +790,7 @@ func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *test
 		testutil.FailErr(t, "evaluate mid snapshot", err)
 
 		appendAndReload(t, st, sess.ID, api.Message{ID: "i5", Role: api.MessageRoleUser, Content: "u3"})
-		_, err = svc.Project(ctx, sess)
+		_, err = svc.Load(ctx, sess)
 		testutil.FailErr(t, "project newest revision", err)
 		priorNewest, ok := svc.continuity.priorSnapshot(sess.ID)
 		if !ok || priorNewest.TranscriptSeq <= snapMid.TranscriptSeq {
@@ -815,7 +815,7 @@ func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *test
 		if !ok || priorAfter.TranscriptSeq != priorNewest.TranscriptSeq {
 			t.Fatalf("stored prior regressed from %d to %+v", priorNewest.TranscriptSeq, priorAfter)
 		}
-		if leaked := svc.continuity.takePendingReceipts(sess.ID); len(leaked) != 0 {
+		if leaked := svc.continuity.takePendingReceipts(sess.ID, nil); len(leaked) != 0 {
 			t.Fatalf("interleaved older snapshots must not queue stale receipts, got %+v", leaked)
 		}
 	})
@@ -900,7 +900,7 @@ func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *test
 		svc.compactionStore = origCompaction
 
 		// Failed render MUST NOT have queued any receipt or advanced prior!
-		if leaked := svc.continuity.takePendingReceipts(sess.ID); len(leaked) != 0 {
+		if leaked := svc.continuity.takePendingReceipts(sess.ID, nil); len(leaked) != 0 {
 			t.Fatalf("failed render leaked receipts %+v", leaked)
 		}
 		priorAfterFail, ok := svc.continuity.priorSnapshot(sess.ID)

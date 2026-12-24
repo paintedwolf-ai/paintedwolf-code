@@ -16,7 +16,7 @@ type RequestPolicies interface {
 	PolicyContextNotice(context.Context, *api.Session) (api.Message, error)
 }
 
-func (m *Service) fitPolicyFrame(ctx context.Context, sess *api.Session, recall bool, req modelcall.CompletionRequest, rows []api.Message, omission requestOmission, record *messageview.Continuation, cfg compaction.CompactionConfig, budgets RequestBudgets, policies RequestPolicies, authenticated [][]api.Message, measure func(modelcall.CompletionRequest) modelcall.RequestBudget, reserve int) (modelcall.CompletionRequest, bool, error) {
+func (m *Service) fitPolicyFrame(ctx context.Context, records *requestRecords, sess *api.Session, recall bool, req modelcall.CompletionRequest, source *requestSource, rows []api.Message, omission requestOmission, record *messageview.Continuation, cfg compaction.CompactionConfig, budgets RequestBudgets, policies RequestPolicies, authenticated [][]api.Message, measure func(modelcall.CompletionRequest) modelcall.RequestBudget, reserve int) (modelcall.CompletionRequest, bool, error) {
 	var groups [][]int
 	for _, chain := range authenticated {
 		var group []int
@@ -93,6 +93,8 @@ func (m *Service) fitPolicyFrame(ctx context.Context, sess *api.Session, recall 
 		return req, false, nil
 	}
 	req.Messages = selectMessages()
-	fitted, err := m.fitRequest(ctx, sess, rows, req, budgets, nil, false)
+	selected := &requestSource{rows: rows, view: source.view}
+	fitted, err := m.fitRequest(ctx, records, sess, selected, req, budgets, nil, false)
+	source.view = selected.view
 	return fitted, true, err
 }
