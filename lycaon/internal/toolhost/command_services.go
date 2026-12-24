@@ -265,7 +265,7 @@ func (r *CommandServices) programs() *command.ProgramRuntime {
 
 // RescreenOutputs masks newly known secrets in a session's retained output.
 func (r *CommandServices) RescreenOutputs(ctx context.Context, pass storedtext.Pass) (int, error) {
-	return r.programs().RescreenOutputs(ctx, pass)
+	return command.OutputSweep{Programs: r.programs()}.Rescreen(ctx, pass)
 }
 
 // SetProgramServices completes the program runtime at host composition. An

@@ -99,21 +99,26 @@ func newSessionOutputResources() *sessionOutputResources {
 	return resources
 }
 
-// RescreenOutputs masks newly known secrets in a session's retained output.
-func (r *ProgramRuntime) RescreenOutputs(ctx context.Context, pass storedtext.Pass) (int, error) {
-	if pass.Blank == nil || r == nil || r.Recorder == nil {
+// OutputSweep joins the output that programs retain to the sweep over stored
+// copies.
+type OutputSweep struct{ Programs *ProgramRuntime }
+
+// Rescreen masks newly known secrets in a session's retained output.
+func (s OutputSweep) Rescreen(ctx context.Context, pass storedtext.Pass) (int, error) {
+	programs := s.Programs
+	if pass.Blank == nil || programs == nil || programs.Recorder == nil {
 		return 0, nil
 	}
-	present, err := r.Recorder.HasProgramOutputs(ctx, pass.SessionID)
+	present, err := programs.Recorder.HasProgramOutputs(ctx, pass.SessionID)
 	if err != nil || !present {
 		return 0, err
 	}
-	outputs, err := r.sessionOutputs(ctx, pass.SessionID)
+	outputs, err := programs.sessionOutputs(ctx, pass.SessionID)
 	if err != nil {
 		return 0, err
 	}
 	attribution := secretmatch.AskAttributionFrom(ctx)
-	scan := outputScan{projector: r.Projector, memory: r.sessionResources(pass.SessionID), scope: captureprojection.Scope{
+	scan := outputScan{projector: programs.Projector, memory: programs.sessionResources(pass.SessionID), scope: captureprojection.Scope{
 		ProjectID: attribution.ProjectID, RootSessionID: attribution.RootSessionID, SessionID: pass.SessionID,
 	}}
 	return outputs.Rescreen(ctx, scan.secrets)
