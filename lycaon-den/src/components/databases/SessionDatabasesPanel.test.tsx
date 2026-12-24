@@ -214,6 +214,7 @@ it.each<DatabaseGapReason>(["recovery", "limit", "busy", "unavailable"])("shows 
     listSessionDatabases: list,
     listSessionInvestigations: async () => ({ offers: [], coverage: { gaps: [workerGap] } }),
   });
+  noteHostInfo(testHostInfo(), client);
   render(() => <SessionDatabasesPanel client={client} projectId={projectId} sessionId={sessionId} revision="1" review={false} />);
   await click("Databases");
   await screen.findByText(gap.name);
