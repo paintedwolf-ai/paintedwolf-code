@@ -2,6 +2,7 @@ package sourceparse
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -289,6 +290,127 @@ func TestAnswersWithoutGapsMissNothing(t *testing.T) {
 	for _, fx := range originRouteFixtures {
 		for form, files := range map[string]workspace{"files": fx.files, "alias": fx.aliasFiles, "member": fx.memberFiles} {
 			t.Run(fx.route+"/"+fx.lang+"/"+form, func(t *testing.T) { check(t, files) })
+		}
+	}
+}
+
+// putFacts replaces what the store holds of a file.
+func putFacts(t *testing.T, tx *sql.Tx, path, text string) {
+	t.Helper()
+	w := filefacts.NewWriter(t.Context(), tx)
+	if facts := New().Facts(t.Context(), path, []byte(text)); facts != nil {
+		testutil.FailErr(t, "store "+path, w.Put(facts))
+	}
+	testutil.FailErr(t, "close writer", w.Close())
+}
+
+// answerReading answers from a store whose rows are all out of date, and reads
+// only the files that the question asks for. It also gives those left unread.
+func answerReading(t *testing.T, tx *sql.Tx, files workspace, q relation.Question, tables ...string) (map[string][][]any, []string) {
+	t.Helper()
+	paths := slices.Sorted(maps.Keys(files))
+	unread := filefacts.NewUnread(len(files), paths)
+	for i, path := range paths {
+		putFacts(t, tx, path, files[paths[(i+1)%len(paths)]])
+	}
+	for {
+		listed, err := files.Files(t.Context())
+		testutil.FailErr(t, "list files", err)
+		r := filefacts.NewReader(t.Context(), tx)
+		r.Unread = unread
+		stored, err := graph.NewStored(t.Context(), r, files.Identity(), New().Version(), listed, false, nil)
+		testutil.FailErr(t, "open facts", err)
+		all := map[string][][]any{}
+		err = stored.Answer(q, tables, func(part map[string][][]any) error {
+			for table, rows := range part {
+				all[table] = append(all[table], rows...)
+			}
+			return nil
+		})
+		testutil.FailErr(t, "close reader", r.Close())
+		if err == nil {
+			return all, unread.Paths()
+		}
+		if !errors.Is(err, filefacts.ErrUnread) {
+			t.Fatalf("answer %v with %q unread: %v", q, unread.Paths(), err)
+		}
+		next := unread.Next(func(paths []string, of map[string]bool) map[string]map[string]bool {
+			held := map[string]map[string]bool{}
+			for _, path := range paths {
+				held[path] = filefacts.WordsOf(files[path], of)
+			}
+			return held
+		})
+		for _, path := range next {
+			putFacts(t, tx, path, files[path])
+		}
+	}
+}
+
+// A question about a path has the whole answer before the rest of the project
+// is read. One about a function has every call that is proven, and names each
+// file that it did not need as a gap.
+func TestQuestionsReadWhatTheyNeed(t *testing.T) {
+	t.Parallel()
+	defs, gaps := schemaCols(t, "definitions"), schemaCols(t, "diagnostics")
+	lines := func(rows [][]any) []string {
+		out := make([]string, len(rows))
+		for i, row := range rows {
+			out[i] = fmt.Sprint(row...)
+		}
+		slices.Sort(out)
+		return out
+	}
+	var spared atomic.Int64
+	t.Cleanup(func() {
+		if spared.Load() == 0 {
+			t.Error("every question read every file")
+		}
+	})
+	check := func(t *testing.T, files workspace) {
+		whole, tx := openStored(t, files), factStore(t, nil)
+		for path := range files {
+			q := relation.Question{Path: path}
+			got, unread := answerReading(t, tx, files, q, storedTables...)
+			spared.Add(int64(len(unread)))
+			for table, rows := range answer(t, whole, q, storedTables...) {
+				if a, b := lines(rows), lines(got[table]); table != "coverage" && !slices.Equal(a, b) {
+					t.Errorf("%s of %s with %q unread:\n%s\nwant\n%s", table, path, unread, strings.Join(b, "\n"), strings.Join(a, "\n"))
+				}
+			}
+		}
+		names := map[string]bool{}
+		for _, row := range answer(t, whole, relation.Question{}, "definitions")["definitions"] {
+			names[reqString(t, row, defs, "qualified_name")] = true
+		}
+		for name := range names {
+			q := relation.Question{Callee: name}
+			got, unread := answerReading(t, tx, files, q, "calls")
+			spared.Add(int64(len(unread)))
+			if a, b := lines(answer(t, whole, q, "calls")["calls"]), lines(got["calls"]); !slices.Equal(a, b) {
+				t.Errorf("calls to %s with %q unread:\n%s\nwant\n%s", name, unread, strings.Join(b, "\n"), strings.Join(a, "\n"))
+			}
+			for _, path := range unread {
+				if !slices.ContainsFunc(got["diagnostics"], func(d []any) bool { return d[gaps["path"]] == path && d[gaps["relation"]] == "calls" }) {
+					t.Errorf("calls to %s do not say that %s is unread", name, path)
+				}
+			}
+		}
+	}
+	for name, files := range callProjects() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			check(t, files)
+		})
+	}
+	for _, fx := range originRouteFixtures {
+		for form, files := range map[string]workspace{"files": fx.files, "alias": fx.aliasFiles, "member": fx.memberFiles, "competing": fx.competing, "unrelated": fx.unrelated, "duplicate": fx.duplicate} {
+			if len(files) > 0 {
+				t.Run(fx.route+"/"+fx.lang+"/"+form, func(t *testing.T) {
+					t.Parallel()
+					check(t, files)
+				})
+			}
 		}
 	}
 }

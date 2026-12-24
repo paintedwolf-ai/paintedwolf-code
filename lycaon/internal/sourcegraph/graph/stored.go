@@ -125,8 +125,9 @@ func NewStored(ctx context.Context, facts *filefacts.Reader, id Identity, versio
 		}
 		if file.unread {
 			o.loss = s.unreadLoss(file, unread[file.Lang])
+		} else {
+			s.omitted = append(s.omitted, o)
 		}
-		s.omitted = append(s.omitted, o)
 		// Without a source the header of a file comes from its facts.
 		if err := s.leftOut.add(ctx, nil, s.layout, o); err != nil {
 			return nil, err
