@@ -99,23 +99,20 @@ func TestMergeHoldsAChangeOfRepeatedLinesOnceWhenBothSidesMakeIt(t *testing.T) {
 	}
 }
 
-// Lines that repeat with a period leave open where some of them went or came. An
-// edit of the other side that is clear of all those places merges, and one in or
-// next to them is a conflict.
+// Lines that repeat with a period leave open where some of them went or came. A
+// line that the other side adds or removes clear of all those places merges, and
+// one in or next to them is a conflict.
 func TestMergeLeavesAnEditWithoutACertainPlaceToThePerson(t *testing.T) {
 	random := rand.New(rand.NewSource(4))
 	for range 20000 {
 		period := 1 + random.Intn(3)
 		length := period + 1 + random.Intn(8)
-		repeating := func(count int) []string {
-			lines := make([]string, count)
-			for i := range lines {
-				lines[i] = fmt.Sprintf("repeated %d\n", i%period)
-			}
-			return lines
-		}
 		file := func(count int) []string {
-			return slices.Concat([]string{"a\n", "b\n", "c\n"}, repeating(count), []string{"x\n", "y\n", "z\n"})
+			lines := []string{"a\n", "b\n", "c\n"}
+			for i := range count {
+				lines = append(lines, fmt.Sprintf("repeated %d\n", i%period))
+			}
+			return append(lines, "x\n", "y\n", "z\n")
 		}
 		base, target := file(length), file(length-period)
 		if random.Intn(2) == 0 {
@@ -123,27 +120,24 @@ func TestMergeLeavesAnEditWithoutACertainPlaceToThePerson(t *testing.T) {
 		}
 		first, end := 3, len(base)-3
 		at := random.Intn(len(base))
-		worker := slices.Clone(base)
-		worker[at] = "worker\n"
+		removed, added := 1, []string(nil)
 		if random.Intn(2) == 0 {
-			worker = slices.Delete(worker, at, at+1)
+			removed, added = 0, []string{"worker\n"}
 		}
+		worker := slices.Replace(slices.Clone(base), at, at+removed, added...)
 		if slices.Equal(worker, target) {
 			continue
 		}
-		clear := at < first-1 || at > end
+		clear := at+removed < first || at > end
 		want := ""
 		if clear {
-			// The worker's edit is as far from the same end of the target.
-			edited := slices.Clone(target)
 			from := at
 			if at > end {
 				from += len(target) - len(base)
 			}
-			want = strings.Join(slices.Replace(edited, from, from+1, worker[at:at+1+len(worker)-len(base)]...), "")
+			want = strings.Join(slices.Replace(slices.Clone(target), from, from+removed, added...), "")
 		}
-		merged, clean := mergeLines(base, target, worker)
-		if clean != clear || merged != want {
+		if merged, clean := mergeLines(base, target, worker); clean != clear || merged != want {
 			t.Fatalf("base %q target %q worker %q: %q %v, want %q %v", base, target, worker, merged, clean, want, clear)
 		}
 	}
