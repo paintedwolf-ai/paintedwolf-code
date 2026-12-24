@@ -49,7 +49,8 @@ func KindRules(ctx context.Context, gate hitl.ApprovalGate, scope hitl.ActionSco
 	return denied, asked, nil
 }
 
-// Reach is the one decision on which host records this invocation may read. SQL, Python and version files all take it from here.
+// Reach is the one decision on which host records this invocation may read.
+// SQL, Python and version files all take it from here.
 func Reach(ctx context.Context, tc tools.ToolContext, profiles Profiles) (recordrelations.Reach, error) {
 	if profiles == nil {
 		return recordrelations.Reach{}, ErrUnavailable

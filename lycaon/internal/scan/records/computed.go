@@ -114,9 +114,9 @@ func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, cache *s
 			IsSubtotal:    isSubtotal,
 		})
 	}
-	digest := scope.proofDigest(answer, Proof{
+	digest := scope.proofDigest(answer, scanbase.PassProof{
 		Operation:    "scan_totals",
-		ResultDigest: ComputeResultDigest("scan_totals", canonical...),
+		ResultDigest: scanbase.ComputeResultDigest("scan_totals", canonical...),
 		PassID:       passID,
 	})
 	for i := range rows {
@@ -125,14 +125,14 @@ func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, cache *s
 	return rows, nil
 }
 
-func (s RootScope) proofDigest(answer answerScope, proof Proof) string {
+func (s RootScope) proofDigest(answer answerScope, proof scanbase.PassProof) string {
 	proof.Audience = s.Audience
 	proof.RootID = s.RootID
 	proof.RootIncarnation = s.RootIncarnation
 	proof.ScopeComplete = answer.complete
 	proof.Withheld = answer.withheld
 	proof.IsSubtotal = !answer.complete
-	return ComputeProofDigest(proof)
+	return scanbase.ComputeProofDigest(proof)
 }
 
 func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanTotalsForPassRow, error) {
@@ -145,7 +145,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 	if err != nil {
 		return nil, err
 	}
-	i := slices.IndexFunc(passes, func(pass PassRecord) bool { return pass.PassID == passID })
+	i := slices.IndexFunc(passes, func(pass scanbase.PassRecord) bool { return pass.PassID == passID })
 	if i < 0 {
 		return nil, &scanbase.DrilldownReject{Code: policycode.ScanPassNotFound, Data: map[string]any{"pass_id": passID}}
 	}
@@ -159,7 +159,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 		return nil, err
 	}
 	answer := answerScope{complete: covered.Complete && !withheld && !slices.ContainsFunc(scans, countsUnchecked), withheld: withheld}
-	digest := scope.proofDigest(answer, Proof{
+	digest := scope.proofDigest(answer, scanbase.PassProof{
 		Operation:         "scan_totals_for_pass",
 		ResultDigest:      covered.ResultDigest,
 		PassID:            passID,
@@ -205,7 +205,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 // unstartedPhases reports where a scanner without a scan of this root stands.
 // Only the pass's own root records what each scanner waits for; on another
 // root a scanner waits until the pass ends without it.
-func (p *Provider) unstartedPhases(ctx context.Context, scope RootScope, pass PassRecord) (func(scanner string) api.FullPassMemberPhase, error) {
+func (p *Provider) unstartedPhases(ctx context.Context, scope RootScope, pass scanbase.PassRecord) (func(scanner string) api.FullPassMemberPhase, error) {
 	fullPass, err := p.Passes.FullPass(ctx, pass.PassID)
 	if err != nil {
 		return nil, err
@@ -311,9 +311,9 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cach
 	appendBucket("resolved", cmpResult.ResolvedFindings)
 	appendBucket("persisted", cmpResult.PersistedFindings)
 
-	digest := scope.proofDigest(answer, Proof{
+	digest := scope.proofDigest(answer, scanbase.PassProof{
 		Operation:      "scan_comparison",
-		ResultDigest:   ComputeResultDigest("scan_comparison", canonical...),
+		ResultDigest:   scanbase.ComputeResultDigest("scan_comparison", canonical...),
 		PassID:         newPassID,
 		BaselineScanID: resolvedOld,
 	})
@@ -360,9 +360,9 @@ func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sess
 			IsSubtotal:       boolInt64(preview.IsSubtotal),
 		})
 	}
-	proof := Proof{
+	proof := scanbase.PassProof{
 		Operation:         "scan_accounting",
-		ResultDigest:      ComputeResultDigest("scan_accounting", canonical...),
+		ResultDigest:      scanbase.ComputeResultDigest("scan_accounting", canonical...),
 		Audience:          scope.Audience,
 		PassID:            preview.PassID,
 		RootID:            scope.RootID,
@@ -372,9 +372,27 @@ func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sess
 		Withheld:          preview.Withheld,
 		IsSubtotal:        preview.IsSubtotal,
 	}
-	digest := ComputeProofDigest(proof)
+	digest := scanbase.ComputeProofDigest(proof)
 	for i := range rows {
 		rows[i].ProofDigest = digest
 	}
 	return rows, nil
 }
+
+// AccountingNotInWorkflowError is a typed coded error for scan_accounting()
+// outside an active workflow run.
+type AccountingNotInWorkflowError struct{}
+
+func (e *AccountingNotInWorkflowError) Error() string {
+	return policycode.ScanAccountingNotInWorkflow.String()
+}
+func (e *AccountingNotInWorkflowError) RejectCode() policycode.Code {
+	return policycode.ScanAccountingNotInWorkflow
+}
+func (e *AccountingNotInWorkflowError) RejectData() map[string]any {
+	return map[string]any{"reason": "no_active_workflow_run"}
+}
+
+// ErrScanAccountingNotInWorkflow is returned when scan_accounting() is
+// queried outside an active workflow run.
+var ErrScanAccountingNotInWorkflow error = &AccountingNotInWorkflowError{}

@@ -119,13 +119,9 @@ func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.T
 func ChildResolved(tctx tools.ToolContext, parent Resolved, rel string) Resolved {
 	abs := filepath.Join(parent.Abs, rel)
 	scopeRel := projectroot.ScopeRel(parent.Root, abs)
-	return Resolved{
-		Abs:         abs,
-		DisplayPath: QualifyAbs(tctx, parent.Root, abs),
-		ScopeRel:    scopeRel,
-		Root:        parent.Root,
-		External:    parent.External,
-	}
+	child := parent
+	child.Abs, child.DisplayPath, child.ScopeRel = abs, QualifyAbs(tctx, parent.Root, abs), scopeRel
+	return child
 }
 
 // IsSpecialMutationRel reports whether rel names repository metadata or recovery paths.

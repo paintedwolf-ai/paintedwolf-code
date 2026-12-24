@@ -122,10 +122,10 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	e.release = lifetime.settled
 	defer lifetime.callerDone()
 	startedAt := e.ports.Clock.Now()
-	budget := newForegroundBudget(e.ports.Clock, toolcontract.ProgramInlineWait)
+	budget := hitl.NewWorkBudget(e.ports.Clock, toolcontract.ProgramInlineWait)
 	defer budget.Close()
 	expired := budget.Expired()
-	e.waits = &programWaits{budget: budget}
+	e.waits = &programWaits{clock: e.ports.Clock, budget: budget}
 	e.stages = &stageTracker{}
 	e.ctx = withStageTracker(hitl.WithHumanWaitObserver(e.ctx, e.waits), e.stages)
 	//nolint:contextcheck // Detached evaluation outlives a parked call.

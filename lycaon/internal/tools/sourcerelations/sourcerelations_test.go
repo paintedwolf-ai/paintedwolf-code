@@ -310,6 +310,9 @@ func TestSourceRelationsAndVersionFileMaterialization(t *testing.T) {
 	if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
 		t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE when RootKind requires approval, got %v", err)
 	}
+	if tr.Data["records_approval_required"] != true {
+		t.Errorf("refusal data = %v, want the missing approval named", tr.Data)
+	}
 
 	// 6. Hidden root produces no file and os.ErrNotExist (no leak).
 	_, _, err = sourcerelations.MaterializeVersionFile(ctx, tctx, auth, outputDir, "versions/head/secret-root/src/server.go")
