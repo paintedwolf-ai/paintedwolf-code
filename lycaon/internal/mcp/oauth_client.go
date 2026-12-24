@@ -140,6 +140,14 @@ func NewOAuthClient(store *OAuthTokenStore, redirectURI string, httpClient *http
 	}
 }
 
+// discoveryClient reads public metadata, which carries no credential and may be
+// published on another host. The SDK decides its redirects.
+func (c *OAuthClient) discoveryClient() *http.Client {
+	client := *c.http
+	client.CheckRedirect = nil
+	return &client
+}
+
 func (c *OAuthClient) clock() time.Time {
 	if c.now == nil {
 		return time.Now()
@@ -171,7 +179,7 @@ func (c *OAuthClient) Start(ctx context.Context, entry MCPProviderEntry, project
 	if len(prm.AuthorizationServers) == 0 {
 		return OAuthStartResult{}, fmt.Errorf("protected resource metadata has no authorization servers")
 	}
-	asm, err := mcpauth.GetAuthServerMetadata(ctx, prm.AuthorizationServers[0], c.http)
+	asm, err := mcpauth.GetAuthServerMetadata(ctx, prm.AuthorizationServers[0], c.discoveryClient())
 	if err != nil {
 		return OAuthStartResult{}, fmt.Errorf("authorization server metadata: %w", err)
 	}
@@ -495,7 +503,7 @@ func (c *OAuthClient) discoverPRM(ctx context.Context, mcpServerURL string) (*oa
 
 	metaURL := resourceMetadataURLFromChallenges(challenges)
 	for _, candidate := range protectedResourceMetadataURLs(metaURL, mcpServerURL) {
-		prm, err := oauthex.GetProtectedResourceMetadata(ctx, candidate.url, candidate.resource, c.http)
+		prm, err := oauthex.GetProtectedResourceMetadata(ctx, candidate.url, candidate.resource, c.discoveryClient())
 		if err != nil || prm == nil {
 			continue
 		}

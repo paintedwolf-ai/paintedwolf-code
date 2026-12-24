@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/hostproxy"
 )
@@ -38,16 +39,34 @@ func baseTransport() *http.Transport {
 	return cloned
 }
 
-// Bounded returns a client with a total exchange timeout.
+// maxOriginRedirects is the limit net/http applies without a CheckRedirect.
+const maxOriginRedirects = 10
+
+// stayInOrigin hands back a redirect that would deliver the request to another
+// origin or drop its method and body. net/http withholds only the headers it
+// knows across hosts: a provider key in a header of its own, or a token in the
+// body, would go along.
+func stayInOrigin(next *http.Request, via []*http.Request) error {
+	first := via[0]
+	if len(via) >= maxOriginRedirects || next.Method != first.Method || !egress.SameOrigin(first.URL, next.URL) {
+		return http.ErrUseLastResponse
+	}
+	return nil
+}
+
+// Bounded returns a client with a total exchange timeout. Its requests stay with
+// the origin they name.
 func Bounded(class egressclass.ID, total time.Duration) *http.Client {
 	egressclass.RequireTransport(class, egressclass.HTTPBounded)
 	return &http.Client{
-		Transport: baseTransport(),
-		Timeout:   total,
+		Transport:     baseTransport(),
+		Timeout:       total,
+		CheckRedirect: stayInOrigin,
 	}
 }
 
-// Streaming bounds setup and response headers without bounding the body.
+// Streaming bounds setup and response headers without bounding the body. Its
+// requests stay with the origin they name.
 func Streaming(class egressclass.ID) *http.Client {
 	return StreamingWithHeaderTimeout(class, DefaultResponseHeader)
 }
@@ -57,7 +76,7 @@ func StreamingWithHeaderTimeout(class egressclass.ID, header time.Duration) *htt
 	egressclass.RequireTransport(class, egressclass.HTTPStreaming)
 	tr := baseTransport()
 	tr.ResponseHeaderTimeout = header
-	return &http.Client{Transport: tr}
+	return &http.Client{Transport: tr, CheckRedirect: stayInOrigin}
 }
 
 // Download bounds connection setup and response headers, then fails a body only

@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/httpclient"
 )
@@ -27,11 +28,13 @@ func HTTPAuthHeaders(entry MCPProviderEntry) http.Header {
 	return h
 }
 
+// headerRoundTripper adds a provider's credentials to requests for the origin of
+// its configured endpoint.
 type headerRoundTripper struct {
 	base     http.RoundTripper
 	headers  http.Header
 	bearer   string // OAuth access token when Authorization is unset
-	authHost string
+	endpoint *url.URL
 	onStatus func(code int)
 }
 
@@ -41,9 +44,7 @@ func (t *headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 		base = http.DefaultTransport
 	}
 	clone := req.Clone(req.Context())
-	// Inject here and gate on authHost: net/http strips Authorization on
-	// cross-host redirect, so this is the only host check that runs.
-	if t.authorizedHost(req.URL) {
+	if egress.SameOrigin(req.URL, t.endpoint) {
 		for k, vals := range t.headers {
 			for _, v := range vals {
 				clone.Header.Set(k, v)
@@ -60,12 +61,7 @@ func (t *headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	return resp, err
 }
 
-// authorizedHost is true when u is the host these credentials belong to.
-func (t *headerRoundTripper) authorizedHost(u *url.URL) bool {
-	return u != nil && t.authHost != "" && strings.EqualFold(u.Hostname(), t.authHost)
-}
-
-func httpClientWithAuth(base *http.Client, headers http.Header, oauthBearer, authHost string, onStatus func(int)) *http.Client {
+func httpClientWithAuth(base *http.Client, headers http.Header, oauthBearer string, endpoint *url.URL, onStatus func(int)) *http.Client {
 	if base == nil {
 		base = httpclient.Bounded(egressclass.MCPRemoteHTTP, defaultHTTPClientTimeout)
 	}
@@ -81,7 +77,7 @@ func httpClientWithAuth(base *http.Client, headers http.Header, oauthBearer, aut
 		base:     transport,
 		headers:  headers.Clone(),
 		bearer:   oauthBearer,
-		authHost: strings.ToLower(strings.TrimSpace(authHost)),
+		endpoint: endpoint,
 		onStatus: onStatus,
 	}
 	return &out

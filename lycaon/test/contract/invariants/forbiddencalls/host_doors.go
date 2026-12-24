@@ -73,9 +73,15 @@ var hostDoors = []invariants.Invariant{{
 		}
 	},
 }, {
-	// HTTP clients carry deadlines: httpclient.Bounded, Streaming or Download.
-	Name:    "no-unbounded-http-clients",
+	// HTTP clients carry deadlines and keep a request, with its credentials, at the
+	// origin it names: httpclient.Bounded, Streaming or Download.
+	Name:    "http-clients-bound-time-and-redirects",
 	Anchors: []invariants.Anchor{invariants.Package("internal/httpclient")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/pythonruntime/engine_stage.go", Reason: "fetches a public artifact without credentials and verifies its digest"},
+		{Key: "internal/session/loopback_holder_describe.go", Reason: "every request, redirected or not, dials one local container socket and carries no credential"},
+		{Key: "internal/api/contractfixture/http_interaction_fixtures.go", Reason: "test support that reaches loopback test servers"},
+	},
 	Check: func(r *invariants.Run) {
 		unboundedHTTP := []invariants.Identity{
 			{Pkg: "net/http", Name: "DefaultClient"},
@@ -92,10 +98,12 @@ var hostDoors = []invariants.Invariant{{
 				r.ReportAt(ref.Pos, "http.%s has no deadline; use internal/httpclient", ref.Object.Name)
 			}, unboundedHTTP...)
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				if lit, ok := n.(*ast.CompositeLit); ok && len(lit.Elts) == 0 && invariants.TypeName(lit.Type) == "Client" {
-					if id, ok := r.Qualified(f, lit.Type); ok && id.Is("net/http", "Client") {
-						r.ReportAt(lit.Pos(), "http.Client{} has no deadline; use internal/httpclient")
-					}
+				lit, ok := n.(*ast.CompositeLit)
+				if !ok || invariants.TypeName(lit.Type) != "Client" || setsField(lit, "CheckRedirect") {
+					return true
+				}
+				if id, ok := r.Qualified(f, lit.Type); ok && id.Is("net/http", "Client") && !r.Exempt(f.Rel) {
+					r.ReportAt(lit.Pos(), "http.Client follows a redirect to any origin; use internal/httpclient or decide it in CheckRedirect")
 				}
 				return true
 			})

@@ -55,7 +55,7 @@ Trust changes drop that project's live sessions. A pooled session carries a fing
 
 Enabling a provider connects, authenticates, discovers, and registers its `mcp_<id>_*` tools. Enablement is the person's grant that admits its definitions; restricted roles still see only their profile allowlist. A pack's MCP requirement refers to a provider and never enables one. Every invocation still crosses posture, approval, confinement, egress, project scope, and definition integrity.
 
-Secrets never appear on GET or in transcripts; tokens live in the encrypted credential vault. Sign in uses a loopback redirect (RFC 8252) with state checking, PKCE, and dynamic client registration; a server that will not register a client gets a static token instead. Provider status comes from machine facts, never error prose: `needs_auth` is the HTTP 401 or 403 the transport observed.
+Secrets never appear on GET or in transcripts; tokens live in the encrypted credential vault. Credentials go only to the origin they belong to: scheme, host and port of the configured endpoint, or of the token endpoint for a sign-in. A redirect to another origin is not followed. Sign in uses a loopback redirect (RFC 8252) with state checking, PKCE, and dynamic client registration; a server that will not register a client gets a static token instead. Provider status comes from machine facts, never error prose: `needs_auth` is the HTTP 401 or 403 the transport observed.
 
 ## Tool-definition integrity
 

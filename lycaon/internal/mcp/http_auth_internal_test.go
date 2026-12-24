@@ -2,7 +2,10 @@ package mcp
 
 import (
 	"net/http"
+	"net/url"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // recordingRT captures the headers the transport actually put on the wire.
@@ -13,45 +16,53 @@ func (r *recordingRT) RoundTrip(req *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header)}, nil
 }
 
-// Credentials inject at the transport, so a cross-host redirect must not receive them.
-func TestHeaderRoundTripperGatesAuthByHost(t *testing.T) {
-	rec := &recordingRT{}
-	rt := &headerRoundTripper{
-		base:     rec,
-		headers:  http.Header{"X-Api-Key": []string{"key-secret"}},
-		bearer:   "tok-secret",
-		authHost: "good.example",
+func TestProviderCredentialsReachOnlyTheOriginOfItsEndpoint(t *testing.T) {
+	const secret = "key-secret"
+	configured := MCPProviderEntry{ID: "remote", URL: "https://good.example/mcp"}
+	credentials := map[string]struct {
+		entry  MCPProviderEntry
+		bearer string
+		header string
+	}{
+		"oauth":       {entry: configured, bearer: secret, header: "Authorization"},
+		"bearer":      {entry: withCredential(configured, CredentialWireBearer, ""), header: "Authorization"},
+		"token_token": {entry: withCredential(configured, CredentialWireTokenToken, ""), header: "Authorization"},
+		"header":      {entry: withCredential(configured, CredentialWireHeader, "X-Provider-Key"), header: "X-Provider-Key"},
+		"custom":      {entry: MCPProviderEntry{ID: "remote", URL: configured.URL, Headers: map[string]string{"X-Custom": secret}}, header: "X-Custom"},
 	}
+	destinations := map[string]bool{
+		"https://good.example/mcp":        true,
+		"https://GOOD.example:443/other":  true,
+		"http://good.example/mcp":         false,
+		"http://good.example:443/mcp":     false,
+		"https://good.example:8443/mcp":   false,
+		"https://sub.good.example/mcp":    false,
+		"https://attacker.example/mcp":    false,
+		"https://good.example.attacker/x": false,
+	}
+	for name, credential := range credentials {
+		t.Run(name, func(t *testing.T) {
+			endpoint, err := url.Parse(credential.entry.URL)
+			testutil.FailErr(t, "parse endpoint", err)
+			rec := &recordingRT{}
+			client := httpClientWithAuth(&http.Client{Transport: rec}, HTTPAuthHeaders(credential.entry), credential.bearer, endpoint, nil)
+			for destination, belongs := range destinations {
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, destination, nil)
+				testutil.FailErr(t, "build request", err)
+				resp, err := client.Do(req)
+				testutil.FailErr(t, "send request", err)
+				_ = resp.Body.Close()
+				if sent := rec.last.Get(credential.header) != ""; sent != belongs {
+					t.Errorf("%s: credential sent = %t, want %t", destination, sent, belongs)
+				}
+			}
+		})
+	}
+}
 
-	sameHost, err := http.NewRequest(http.MethodPost, "https://good.example:8443/mcp", nil)
-	if err != nil {
-		t.Fatalf("new same-host request: %v", err)
-	}
-	resp, err := rt.RoundTrip(sameHost)
-	if err != nil {
-		t.Fatalf("same-host round trip: %v", err)
-	}
-	_ = resp.Body.Close()
-	if got := rec.last.Get("Authorization"); got != "Bearer tok-secret" {
-		t.Fatalf("same host must carry bearer, got %q", got)
-	}
-	if got := rec.last.Get("X-Api-Key"); got != "key-secret" {
-		t.Fatalf("same host must carry custom header, got %q", got)
-	}
-
-	crossHost, err := http.NewRequest(http.MethodPost, "https://attacker.example/steal", nil)
-	if err != nil {
-		t.Fatalf("new cross-host request: %v", err)
-	}
-	resp, err = rt.RoundTrip(crossHost)
-	if err != nil {
-		t.Fatalf("cross-host round trip: %v", err)
-	}
-	_ = resp.Body.Close()
-	if got := rec.last.Get("Authorization"); got != "" {
-		t.Fatalf("cross host must strip bearer, got %q", got)
-	}
-	if got := rec.last.Get("X-Api-Key"); got != "" {
-		t.Fatalf("cross host must strip custom header, got %q", got)
-	}
+func withCredential(entry MCPProviderEntry, wire CredentialWire, header string) MCPProviderEntry {
+	entry.Token = "key-secret"
+	entry.CredentialWire = string(wire)
+	entry.CredentialHeader = header
+	return entry
 }
