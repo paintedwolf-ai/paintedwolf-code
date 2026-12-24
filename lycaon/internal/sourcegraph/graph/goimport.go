@@ -3,7 +3,6 @@ package graph
 import (
 	"path"
 	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
