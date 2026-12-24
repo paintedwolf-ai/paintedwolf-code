@@ -165,3 +165,14 @@ func seedSizedProject(t *testing.T, dir string, n int) {
 		})
 	}
 }
+
+func attachedCadence(t *testing.T) (*Service, *scanbase.SQLStore, string, string) {
+	t.Helper()
+	cadence, store := newTestCadence(t, newTestClock())
+	dir := t.TempDir()
+	seedNonEmptyProject(t, dir)
+	testutil.FailErr(t, "attach", cadence.BaselineRoot(t.Context(), dir))
+	canonical, err := scanbase.CanonicalPath(dir)
+	testutil.FailErr(t, "canonical path", err)
+	return cadence, store, dir, canonical
+}
