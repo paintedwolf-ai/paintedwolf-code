@@ -607,8 +607,6 @@ type EventLog struct {
 	RequirementState sql.NullString `json:"requirement_state"`
 	Reason           sql.NullString `json:"reason"`
 	PayloadJson      string         `json:"payload_json"`
-	IsVerification   int64          `json:"is_verification"`
-	AuditReferenced  int64          `json:"audit_referenced"`
 	CreatedAt        string         `json:"created_at"`
 }
 
@@ -620,15 +618,6 @@ type EventLogAudience struct {
 type EventLogEpochs struct {
 	Epoch     string `json:"epoch"`
 	CreatedAt string `json:"created_at"`
-}
-
-type EventLogSeen struct {
-	Epoch          string `json:"epoch"`
-	Kind           string `json:"kind"`
-	TaskIDKey      string `json:"task_id_key"`
-	Round          int64  `json:"round"`
-	SourceRecordID string `json:"source_record_id"`
-	GlobalSeq      int64  `json:"global_seq"`
 }
 
 type EventLogState struct {
