@@ -156,7 +156,7 @@ func TestAStopThatWorkedIsAcceptedWhenItsWorkerCannotBeReadAfterwards(t *testing
 	testutil.FailErr(t, "enqueue", err)
 	srv := newServerForTest(t, Dependencies{
 		Core:     CoreDependencies{Store: sessions},
-		Workflow: WorkflowDependencies{Workers: unreadWorkers{queue}, WorkerCancel: &worker.CancelService{Queue: queue}},
+		Workflow: WorkflowDependencies{Workers: unreadWorkers{queue}, Branches: queue.Branches, WorkerCancel: &worker.CancelService{Queue: queue}},
 	})
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, newAuthedRequest(http.MethodPost, "/v1/workers/"+id+"/cancel", nil))
