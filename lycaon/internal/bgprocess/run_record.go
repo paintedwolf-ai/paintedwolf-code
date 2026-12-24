@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -105,6 +106,8 @@ type jobExit struct {
 	stopCode string
 	failure  *hostcmd.ExecFailure
 	at       time.Time
+	// observation is what a program's own stages say about its boundary.
+	observation *confine.Observation
 	// publish sets the facts that only this kind of job has.
 	publish func()
 }
@@ -118,7 +121,12 @@ func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 		return
 	}
 	// A stop from here on finds nothing to stop, so the recorded reason stands.
-	proc.settling = true
+	proc.settling, proc.onStop = true, nil
+	if exit.observation != nil {
+		observation := *exit.observation
+		proc.settledObservation = &observation
+		proc.boundary.Applied = proc.boundary.Applied || observation.Applied
+	}
 	reason := proc.reason
 	if exit.timedOut {
 		reason = TerminationTimedOut
