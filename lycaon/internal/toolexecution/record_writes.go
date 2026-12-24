@@ -22,6 +22,8 @@ type RecordWrites struct {
 	Store *recordcommits.Store
 	// Preparers make the preparer of a tool call, by service.
 	Preparers map[string]func(tools.ToolContext) recordcommits.Preparer
+	// Relations replaces the compiled catalog. Production leaves it nil.
+	Relations []recordrelations.Relation
 }
 
 // SetRecordWrites makes record relations writable for the calls that run here.
@@ -35,7 +37,7 @@ func (e *Executor) recordRequests(tc tools.ToolContext) *shell.RecordRequestHost
 		return nil
 	}
 	host := &shell.RecordRequestHost{
-		Store: e.recordWrites.Store, SessionID: session, Principal: session, Mode: recordrelations.WriteModeNormal,
+		Store: e.recordWrites.Store, Relations: e.recordWrites.Relations, SessionID: session, Principal: session, Mode: recordrelations.WriteModeNormal,
 		IDMinter: func(context.Context, string, string) (any, error) {
 			id, err := uuid.NewV7()
 			return id.String(), err

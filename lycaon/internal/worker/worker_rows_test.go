@@ -254,6 +254,7 @@ func TestInsertedWorkerIsTheTaskToolsWorker(t *testing.T) {
 				}
 				if toolErr == nil && rowErr == nil {
 					accepted++
+					byRow.keptCriteria(t, args)
 				} else {
 					refused++
 					sameRefusal(t, args, toolErr, rowErr)
@@ -272,6 +273,23 @@ func TestInsertedWorkerIsTheTaskToolsWorker(t *testing.T) {
 				t.Fatalf("generated %d accepted and %d refused starts, %d by the rule", accepted, refused, denied)
 			}
 		})
+	}
+}
+
+// keptCriteria compares the newest worker's stored done_when with the row's.
+// Only the white space around an item may go.
+func (f *rowsFixture) keptCriteria(t *testing.T, args map[string]any) {
+	t.Helper()
+	var raw string
+	testutil.FailErr(t, "read charter", f.db.QueryRowContext(t.Context(), `SELECT charter_json FROM workers ORDER BY rowid DESC LIMIT 1`).Scan(&raw))
+	var charter api.WorkerTaskCharter
+	testutil.FailErr(t, "decode charter", json.Unmarshal([]byte(raw), &charter))
+	var want []string
+	for _, item := range args["brief"].(map[string]any)["done_when"].([]any) {
+		want = append(want, strings.TrimSpace(item.(string)))
+	}
+	if !slices.Equal(charter.DoneWhen, want) {
+		t.Fatalf("stored done_when %q, want %q", charter.DoneWhen, want)
 	}
 }
 

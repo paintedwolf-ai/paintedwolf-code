@@ -97,7 +97,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 			},
 		},
 		workerRuntime: &workerruntime.Runtime{
-			Tasks:   &worker.TaskReads{},
+			Tasks:   worker.NewSQLServices(sqlDB, 1).Tasks,
 			Records: workerrecords.New(sqlDB),
 		},
 		workflows: &workflows.Runtime{

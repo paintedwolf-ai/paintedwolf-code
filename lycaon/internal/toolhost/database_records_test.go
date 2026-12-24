@@ -36,6 +36,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -843,8 +844,8 @@ func recordWriteFixture(t *testing.T) (*programtest.Fixture, *recordcommitstest.
 	f.Configure = func(tc *tools.ToolContext) {
 		configure(tc)
 		tc.Host.RecordReaders = bench.Readers()
-		tc.Host.RecordRequests = &shell.RecordRequestHost{Store: bench.Store, SessionID: f.Session, Principal: "worker", Context: recordrelations.WriteContextForegroundSQLite, Mode: recordrelations.WriteModeNormal, Relations: recordcommitstest.Relations(), IDMinter: bench.Mint}
 	}
+	f.Runtime.Executor.SetRecordWrites(toolexecution.RecordWrites{Store: bench.Store, Relations: recordcommitstest.Relations()})
 	return f, bench
 }
 

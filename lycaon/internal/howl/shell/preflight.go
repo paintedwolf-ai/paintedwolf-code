@@ -24,10 +24,8 @@ type askGroup struct {
 }
 
 func (d *askDemand) add(records *recordsql.Module, p *admit.Plan) {
-	for obj := range p.Reads {
-		if rel, ok := boundRecord(records, obj); ok {
-			d.read(records, obj.DB, rel)
-		}
+	for obj, rel := range p.Records {
+		d.read(records, obj.DB, rel)
 	}
 	// A written reference reads the row it names.
 	for obj, cols := range p.RequestWriteCols {
