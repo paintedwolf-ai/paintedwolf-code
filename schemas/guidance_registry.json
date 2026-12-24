@@ -2515,6 +2515,11 @@
       "emit": "guard:sandbox_capability",
       "summary": "The canonical path exceeds the 1023-byte limit for filesystem access grants."
     },
+    "SANDBOX_PROJECT_FOLDER_REFUSED": {
+      "category": "recoverable",
+      "emit": "guard:sandbox",
+      "summary": "The sandbox refused this command{% if paintedwolf.made_project_folders %} to create a folder at one of {{ paintedwolf.made_project_folders }}{% endif %}{% if paintedwolf.refused_project_folders %}{% if paintedwolf.made_project_folders %} and{% endif %} to put something at {{ paintedwolf.refused_project_folders }}{% endif %}."
+    },
     "SANDBOX_READ_PATH_DENIED": {
       "branch_instruction": "Respect this rejection; fresh user direction permits a new approval request",
       "category": "user-decision",
