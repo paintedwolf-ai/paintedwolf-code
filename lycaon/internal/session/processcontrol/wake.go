@@ -141,6 +141,7 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 
 	if len(watched) > 0 {
 		// The matched watch tells the session itself.
+		m.dropQueuedProcessKick(completion.SessionID, handle)
 		completion.ExitObservation.Observe()
 		m.observe(ctx, completion.SessionID, handle)
 		return

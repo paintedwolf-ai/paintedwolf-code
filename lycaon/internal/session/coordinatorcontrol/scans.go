@@ -40,7 +40,7 @@ type ScanWaitState struct {
 // Finished runs after the scan's settlement committed, which left every bound
 // session an open row.
 func (m *Scans) Finished(ctx context.Context, scan api.CodeScan) {
-	if m == nil {
+	if m == nil || !scan.Status.IsTerminal() {
 		return
 	}
 	m.notifyWatches(ctx, scan)
