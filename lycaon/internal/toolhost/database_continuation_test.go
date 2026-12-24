@@ -15,10 +15,15 @@ import (
 
 // scriptStep is one statement or dot command. carries names the connection
 // state it sets, if any, by the fact that reports the state as lost.
-type scriptStep struct{ text, carries string }
+type scriptStep struct {
+	text, carries string
+	// noRow marks an insert that sets changes() to 0 and leaves
+	// last_insert_rowid() alone.
+	noRow bool
+}
 
-// insertNothing sets changes() to 0 and leaves last_insert_rowid() alone.
-const insertNothing = "INSERT INTO kept SELECT 0 WHERE 0"
+// missing is the statement that stops each script.
+const missing = "INSERT INTO missing VALUES(0)"
 
 // continueScript does what a stop tells the author: rebuild the connection
 // state it names, then run the script from the statement it quotes. Without a
@@ -54,7 +59,8 @@ func continueScript(t *testing.T, steps []scriptStep, lines []int, facts map[str
 				out = append(out, earlier)
 			}
 		}
-		return append(out, writeLostResults(t, steps[i:], facts)...), len(steps)
+		corrected := slices.DeleteFunc(slices.Clone(steps[i:]), func(s scriptStep) bool { return s.text == missing })
+		return append(out, writeLostResults(t, corrected, facts)...), len(steps)
 	}
 	t.Fatalf("the stop quotes %q at line %v, which the script does not hold", text, line)
 	return nil, 0
@@ -80,7 +86,6 @@ func quoted(t *testing.T, fact any) string {
 // statement gives each function a new result.
 func writeLostResults(t *testing.T, steps []scriptStep, facts map[string]any) []scriptStep {
 	t.Helper()
-	steps = slices.Clone(steps)
 	var lost []string
 	if fact, ok := facts["database_lost_functions"]; ok {
 		encoded, err := json.Marshal(fact)
@@ -94,7 +99,7 @@ func writeLostResults(t *testing.T, steps []scriptStep, facts map[string]any) []
 		}
 		for i, step := range steps {
 			steps[i].text = strings.ReplaceAll(step.text, call, value)
-			if strings.HasPrefix(step.text, "INSERT") && (call != "last_insert_rowid()" || step.text != insertNothing) {
+			if strings.HasPrefix(step.text, "INSERT") && (call != "last_insert_rowid()" || !step.noRow) {
 				break
 			}
 		}
@@ -157,7 +162,7 @@ func TestDatabaseStopContinuesWithoutSkippingOrRepeatingAWrite(t *testing.T) {
 	for _, function := range hardening.ConnectionFunctions() {
 		use := scriptStep{text: "INSERT INTO kept SELECT 50+" + function + "()"}
 		change := scriptStep{text: "INSERT INTO kept SELECT i+100 FROM kept WHERE i<3"}
-		idle := scriptStep{text: insertNothing}
+		idle := scriptStep{text: "INSERT INTO kept SELECT 0 WHERE 0", noRow: true}
 		scripts[function] = []scriptStep{insert(1), insert(2), use, change, use, begin, change, insert(1), use, commit, idle, use, insert(4)}
 		scripts[function+" in a temporary table"] = []scriptStep{insert(1), insert(2), {text: "CREATE TEMP TABLE held AS SELECT " + function + "() AS i", carries: temporary}, {text: "INSERT INTO kept SELECT i FROM held"}, insert(3)}
 		scripts[function+" beside a temporary table"] = []scriptStep{{text: "CREATE TEMP TABLE held(i)", carries: temporary}, {text: "INSERT INTO held VALUES(5),(6)", carries: temporary}, insert(1), idle, use, change, use}
@@ -171,7 +176,7 @@ func TestDatabaseStopContinuesWithoutSkippingOrRepeatingAWrite(t *testing.T) {
 		table++
 		name := fmt.Sprintf("kept%d", table)
 		if out := call([]scriptStep{{text: "CREATE TABLE kept(i)"}}, false, name); out.Status != 0 {
-			t.Fatalf("prepare %+v", out)
+			t.Fatalf("prepare %s: %+v %+v", name, out, out.Refusal)
 		}
 		return name
 	}
@@ -186,7 +191,7 @@ func TestDatabaseStopContinuesWithoutSkippingOrRepeatingAWrite(t *testing.T) {
 			}
 			want := saved(whole)
 			for at := range len(steps) + 1 {
-				broken := slices.Insert(slices.Clone(steps), at, scriptStep{text: "INSERT INTO missing VALUES(0)"})
+				broken := slices.Insert(slices.Clone(steps), at, scriptStep{text: missing})
 				lines, line := make([]int, len(broken)), 1
 				for i := range broken {
 					lines[i] = line
@@ -203,7 +208,7 @@ func TestDatabaseStopContinuesWithoutSkippingOrRepeatingAWrite(t *testing.T) {
 					broken[i].text = strings.ReplaceAll(broken[i].text, "kept", target)
 				}
 				rest, kept := continueScript(t, broken, lines, out.Refusal.Details)
-				rest = slices.DeleteFunc(rest, func(s scriptStep) bool { return s.text == "INSERT INTO missing VALUES(0)" })
+				rest = slices.DeleteFunc(rest, func(s scriptStep) bool { return s.text == missing })
 				if len(rest) > 0 {
 					if again := call(rest, inline, "kept"); again.Status != 0 {
 						t.Errorf("%s inline=%t at %d: continuation %+v %+v", name, inline, at, again, again.Refusal)

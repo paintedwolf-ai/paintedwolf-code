@@ -1371,6 +1371,7 @@
         "uncertain",
         "unreadable",
         "busy",
+        "source_changed",
         "interrupted",
         "budget_exceeded",
         "already_published",
@@ -1419,6 +1420,7 @@
           "admission",
           "execution",
           "busy",
+          "source_changed",
           "interrupted",
           "budget_exceeded"
         ],
@@ -1426,6 +1428,7 @@
           "recovery",
           "unreadable",
           "busy",
+          "source_changed",
           "interrupted",
           "budget_exceeded"
         ]

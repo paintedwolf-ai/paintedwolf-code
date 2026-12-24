@@ -21,7 +21,7 @@ fix: >-
 instead: ''
 x-paintedwolf-reasons:
   fact: paintedwolf.database_reason
-  values: [read_only, unsupported, syntax, unknown_object, attach_refused, review_required, review_denied, admission, execution, busy, interrupted, budget_exceeded] # codegen:DatabaseErrorKind.stopped
+  values: [read_only, unsupported, syntax, unknown_object, attach_refused, review_required, review_denied, admission, execution, busy, source_changed, interrupted, budget_exceeded] # codegen:DatabaseErrorKind.stopped
   words:
     read_only:
       cause: The invocation was read-only and could not save changes.
@@ -53,6 +53,9 @@ x-paintedwolf-reasons:
     busy:
       cause: Another operation was using the database.
       fix: "{% if not paintedwolf.database_commits %}Run it again when that operation finishes.{% endif %}"
+    source_changed:
+      cause: The project's files, or this session's access to them, changed during the read. That statement returned nothing.
+      fix: "{% if not paintedwolf.database_commits %}Run it again.{% endif %}"
     interrupted:
       cause: The operation was interrupted before it finished.
       fix: Report the failed step and any confirmed effects.
@@ -261,6 +264,15 @@ x-paintedwolf-scenarios:
       database_reason: busy
       database_line: 1
       database_text: '`INSERT INTO notes VALUES(1)`'
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: source-changed
+    vars:
+      tool: command
+      database_reason: source_changed
+      database_line: 1
+      database_text: '`SELECT caller FROM calls`'
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0

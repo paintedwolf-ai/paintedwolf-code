@@ -54,6 +54,9 @@ values:
     groups: [state_unverified, undecided]
   - id: busy
     groups: [stopped, undecided]
+  - id: source_changed
+    comment: is a project read that its files, or the access to them, did not outlast. It returned nothing.
+    groups: [stopped, undecided]
   - id: interrupted
     groups: [stopped, undecided]
   - id: budget_exceeded
