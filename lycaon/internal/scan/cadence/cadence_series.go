@@ -4,12 +4,12 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -18,7 +18,7 @@ type seriesPlanner struct {
 }
 
 // syncLocked matches the root's series to the selected scanners. While the
-// selection can't be read, none is retired.
+// selection can't be read, none is added or retired.
 func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scanbase.SeriesRow, error) {
 	if p.c.roots.isRetired(canonical) {
 		return nil, nil
@@ -27,20 +27,18 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 	if refused, _ := confine.AttachedWriteRootRefused(canonical); refused {
 		return nil, nil
 	}
-	selected, unread := scanbase.ListSelectedScanners(ctx, p.c.Registry, canonical)
+	selection := scanbase.SelectedScanners(ctx, p.c.Registry, canonical)
+	var unread error
+	selected := selection.Scanners(func(cause *scancatalog.UnreadSelectionError) { unread = cause })
 	stored, err := p.c.series.ListSeriesForPath(ctx, canonical)
 	if err != nil {
 		return nil, err
 	}
-	var out []scanbase.SeriesRow
 	for i := range stored {
-		if slices.ContainsFunc(selected, func(scanner scanbase.ScannerMeta) bool { return scanner.ID == stored[i].ScannerID }) {
-			continue
-		}
-		if unread != nil {
-			out = append(out, stored[i])
-		} else if err := p.retireLocked(ctx, &stored[i]); err != nil {
-			return nil, err
+		if selection.State(stored[i].ScannerID) == scanbase.ScannerNotSelected {
+			if err := p.retireLocked(ctx, stored[i]); err != nil {
+				return nil, err
+			}
 		}
 	}
 	now := nowUTC(p.c)
@@ -75,11 +73,12 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 	}, changed...); err != nil {
 		return nil, err
 	}
+	if len(rows) == 0 {
+		return nil, unread
+	}
+	out := make([]scanbase.SeriesRow, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, *row)
-	}
-	if len(out) == 0 {
-		return nil, unread
 	}
 	return out, nil
 }
@@ -148,25 +147,10 @@ func (p seriesPlanner) resume(ctx context.Context) error {
 	return nil
 }
 
-// retireLocked deletes an idle deselected series or clears its pending demand while active.
-func (p seriesPlanner) retireLocked(ctx context.Context, row *scanbase.SeriesRow) error {
-	if row.ActiveScanID == "" {
-		return p.c.series.DeleteSeries(ctx, row.CanonicalPath, row.ScannerID)
-	}
-	return p.storeLocked(ctx, func(row *scanbase.SeriesRow) bool {
-		clearSeriesDemand(row)
-		return true
-	}, row)
-}
-
-func clearSeriesDemand(row *scanbase.SeriesRow) {
-	row.DesiredPassID = ""
-	row.DesiredPaths = nil
-	row.DesiredTrigger = ""
-	row.DirtySinceAt = time.Time{}
-	row.DueAt = time.Time{}
-	row.MaxDueAt = time.Time{}
-	releaseClaim(row)
+// retireLocked deletes a deselected scanner's row, also while its scan runs: that
+// scan keeps its result, and a stored row always means a selected scanner.
+func (p seriesPlanner) retireLocked(ctx context.Context, row scanbase.SeriesRow) error {
+	return p.c.series.DeleteSeries(ctx, row.CanonicalPath, row.ScannerID)
 }
 
 // requestFullLocked makes the series owe passID its full scan and folds in pending paths.

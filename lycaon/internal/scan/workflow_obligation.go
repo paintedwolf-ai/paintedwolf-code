@@ -96,10 +96,11 @@ func (o *WorkflowObligation) OnPhaseEnter(ctx context.Context, run *api.Workflow
 		bind.WorkflowRunID = run.ID
 		bind.SessionID = strings.TrimSpace(run.SessionID)
 	}
-	scanners, err := RequireSelectedScanners(ctx, o.Triggers.Registry, projectDir, parsed.Categories...)
+	selection, err := RequireSelectedScanners(ctx, o.Triggers.Registry, projectDir, parsed.Categories...)
 	if err != nil {
 		return err
 	}
+	scanners := selection.Scanners(LogUnreadSelection(ctx, projectDir))
 	ids := make([]string, 0, len(scanners))
 	for _, meta := range scanners {
 		ids = append(ids, meta.ID)

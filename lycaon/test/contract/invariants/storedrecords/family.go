@@ -11,7 +11,35 @@ import (
 // Family is the stored-record rule table.
 var Family = invariants.Family{Name: "stored-records", Invariants: []invariants.Invariant{
 	{Name: "what-is-written-back-was-read-in-its-transaction", Anchors: []invariants.Anchor{invariants.Decl("internal/db", "Queries.WithTx")}, Check: writtenBackWasReadInItsTransaction},
+	{Name: "a-scan-schedule-row-is-stored-with-its-due-time", Anchors: []invariants.Anchor{invariants.Func(scheduleDir, scheduleDoor), invariants.Func(scanDir, "SeriesStore.ChangeSeries")}, Check: scanScheduleRowIsStoredWithItsDueTime},
 }}
+
+const (
+	scanDir      = "internal/scan"
+	scheduleDir  = "internal/scan/cadence"
+	scheduleDoor = "seriesPlanner.storeLocked"
+	// scheduleFixtures give a test the stored rows it starts from.
+	scheduleFixtures = "internal/scan/scantest"
+)
+
+// storeLocked makes a scanner with work due before its row is stored. A row
+// stored past it can owe a scan that nothing ever starts.
+func scanScheduleRowIsStoredWithItsDueTime(r *invariants.Run) {
+	inside := 0
+	for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
+		if f.Dir == scheduleFixtures {
+			continue
+		}
+		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+			if fn := f.EnclosingFunc(ref.Pos); f.Dir == scheduleDir && fn != nil && invariants.FuncName(fn) == scheduleDoor {
+				inside++
+				return
+			}
+			r.ReportAt(ref.Pos, "store a scan schedule row through %s, which gives waiting work its due time", scheduleDoor)
+		}, invariants.Identity{Pkg: module + "/" + scanDir, Recv: "SeriesStore", Name: "ChangeSeries"})
+	}
+	r.Expect(inside, "SeriesStore.ChangeSeries calls inside "+scheduleDoor)
+}
 
 // A record that is read, changed and written back is read in the transaction
 // that writes it. Otherwise the write puts back what another transaction

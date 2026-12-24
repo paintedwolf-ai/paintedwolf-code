@@ -2,7 +2,10 @@ package registry_test
 
 import (
 	"context"
+	"errors"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
@@ -91,7 +94,7 @@ func TestReloadMakesDeviceSlotReplacementImmediatelyRunnable(t *testing.T) {
 	}
 }
 
-func TestListForProjectAppliesSlotOverrideWithoutChangingDeviceSelection(t *testing.T) {
+func TestSelectForProjectAppliesSlotOverrideWithoutChangingDeviceSelection(t *testing.T) {
 	root := configlayout.FindModuleRoot()
 	home := t.TempDir()
 	projectDir := t.TempDir()
@@ -105,12 +108,13 @@ func TestListForProjectAppliesSlotOverrideWithoutChangingDeviceSelection(t *test
 	err = store.SetProjectScannerEnabled(t.Context(), projectDir, "custom-sca", true)
 	testutil.FailErr(t, "SetProjectScannerEnabled", err)
 
+	var scheduled []string
+	var gateErr error
 	reg, err := registry.New(t.Context(), registry.Options{
-		ModuleRoot: root,
-		HomeDir:    home,
-		ProjectTierApplies: func(context.Context, string) bool {
-			return true
-		},
+		ModuleRoot:        root,
+		HomeDir:           home,
+		ProjectApplies:    func(context.Context, string) (bool, error) { return gateErr == nil, gateErr },
+		ScheduledScanners: func(context.Context, string) ([]string, error) { return scheduled, nil },
 	})
 	testutil.FailErr(t, "registry.New", err)
 
@@ -119,26 +123,55 @@ func TestListForProjectAppliesSlotOverrideWithoutChangingDeviceSelection(t *test
 	if len(device) != 1 || device[0].ID != "lycaon-sca" {
 		t.Fatalf("device SCA selection = %+v, want lycaon-sca", device)
 	}
-	projectSelection, err := reg.ListForProject(t.Context(), projectDir, api.ScanCategorySCA)
-	testutil.FailErr(t, "ListForProject", err)
+	projectSelection := readable(t, reg.SelectForProject(t.Context(), projectDir, api.ScanCategorySCA))
 	if len(projectSelection) != 1 || projectSelection[0].ID != "custom-sca" {
 		t.Fatalf("project SCA selection = %+v, want custom-sca", projectSelection)
 	}
 
-	// While the project's file can't be read, the device's scanner still runs, and
-	// the error says that the project may select another.
+	// While the selection can't be read, the scanners in the schedule stay
+	// selected; neither the device's selection nor an empty one stands for it.
 	overlay := scancatalog.ProjectScannersPath(projectDir)
 	saved, err := os.ReadFile(overlay)
 	testutil.FailErr(t, "read project scanners", err)
-	testutil.FailErr(t, "break project scanners", os.WriteFile(overlay, []byte("scanners:\n\t- id: custom-sca\n"), 0o600))
-	projectSelection, err = reg.ListForProject(t.Context(), projectDir, api.ScanCategorySCA)
-	if err == nil || len(projectSelection) != 1 || projectSelection[0].ID != "lycaon-sca" {
-		t.Fatalf("selection with unreadable project scanners = %+v, %v; want lycaon-sca and an error", projectSelection, err)
+	for name, fault := range map[string]struct {
+		file []byte
+		gate error
+		want string
+	}{
+		"broken file":         {file: []byte("scanners:\n\t- id: custom-sca\n"), want: "scanners.yaml"},
+		"unreadable projects": {file: saved, gate: errors.New("store is closed"), want: "store is closed"},
+	} {
+		for _, stored := range [][]string{nil, {"custom-sca"}} {
+			testutil.FailErr(t, "write project scanners", os.WriteFile(overlay, fault.file, 0o600))
+			scheduled, gateErr = stored, fault.gate
+			detail := ""
+			got := reg.SelectForProject(t.Context(), projectDir, api.ScanCategorySCA).Scanners(func(cause *scancatalog.UnreadSelectionError) { detail = cause.Error() })
+			if !strings.Contains(detail, fault.want) {
+				t.Errorf("%s: cause = %q, want %q", name, detail, fault.want)
+			}
+			if ids := scannerIDs(got); !slices.Equal(ids, stored) {
+				t.Errorf("%s: selection = %v, want the stored %v", name, ids, stored)
+			}
+		}
 	}
+
 	testutil.FailErr(t, "restore project scanners", os.WriteFile(overlay, saved, 0o600))
-	projectSelection, err = reg.ListForProject(t.Context(), projectDir, api.ScanCategorySCA)
-	testutil.FailErr(t, "ListForProject after the repair", err)
-	if len(projectSelection) != 1 || projectSelection[0].ID != "custom-sca" {
-		t.Fatalf("project SCA selection after the repair = %+v, want custom-sca", projectSelection)
+	scheduled, gateErr = nil, nil
+	projectSelection = readable(t, reg.SelectForProject(t.Context(), projectDir, api.ScanCategorySCA))
+	if ids := scannerIDs(projectSelection); !slices.Equal(ids, []string{"custom-sca"}) {
+		t.Fatalf("project SCA selection after the repair = %v, want custom-sca", ids)
 	}
+}
+
+func readable(t *testing.T, selection scan.Selection) []scan.ScannerMeta {
+	t.Helper()
+	return selection.Scanners(func(cause *scancatalog.UnreadSelectionError) { t.Fatalf("selection is unreadable: %v", cause) })
+}
+
+func scannerIDs(scanners []scan.ScannerMeta) []string {
+	var ids []string
+	for _, scanner := range scanners {
+		ids = append(ids, scanner.ID)
+	}
+	return ids
 }

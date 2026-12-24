@@ -26,6 +26,7 @@ import (
 // SurfaceGate determines whether a root path is subject to scan configurations.
 type SurfaceGate interface {
 	AppliesPath(ctx context.Context, rootPath string) bool
+	PathApplies(ctx context.Context, rootPath string) (bool, error)
 	FilterPaths(ctx context.Context, rootPaths []string) []string
 }
 
@@ -122,9 +123,11 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	}
 
 	var appliesPath func(context.Context, string) bool
+	var pathApplies func(context.Context, string) (bool, error)
 	var filterPaths func(context.Context, []string) []string
 	if deps.SurfaceGate != nil {
 		appliesPath = deps.SurfaceGate.AppliesPath
+		pathApplies = deps.SurfaceGate.PathApplies
 		filterPaths = deps.SurfaceGate.FilterPaths
 	}
 
@@ -134,7 +137,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	}
 
 	runnerCfg := scancfg.DefaultRunnerConfig()
-	scannerReg, err := loadScannerRegistry(ctx, deps, runnerCfg.ExecProcessPriority(), appliesPath)
+	scannerReg, err := loadScannerRegistry(ctx, deps, runnerCfg.ExecProcessPriority(), pathApplies, store.Series)
 	if err != nil {
 		return nil, err
 	}
