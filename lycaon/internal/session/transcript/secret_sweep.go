@@ -107,7 +107,7 @@ func (q *sweepQueue) raiseBase(root string, base uint64) uint64 {
 }
 
 // SweepSessionTree re-screens a tree's messages, its recorded results and the
-// search index of both. docs/secrets.md names the copies it does not reach.
+// search index of both. Other stored copies keep their write-time screening.
 func (m *Service) SweepSessionTree(ctx context.Context, rootSessionID string, evidenceRevision uint64) {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.results == nil || m.turnStore == nil || m.people == nil) || m.redactMessageForStorage == nil || rootSessionID == "" {
 		return

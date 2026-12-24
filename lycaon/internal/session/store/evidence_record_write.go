@@ -205,8 +205,8 @@ func (ev *sqlEvidence) rescreenRecord(ctx context.Context, sessionID string, row
 	return ev.replaceEvidenceText(ctx, sessionID, row, screened)
 }
 
-// replaceEvidenceText points the record at its screened copy and offers the
-// earlier body for reclamation; other rows may still refer to it.
+// replaceEvidenceText points the record and its search rows at the screened copy
+// and offers the earlier body for reclamation; other rows may still refer to it.
 func (ev *sqlEvidence) replaceEvidenceText(ctx context.Context, sessionID string, row db.ListEvidenceRecordsRow, text evidenceText) (bool, error) {
 	s := ev.core
 	unlock := s.lockMutation(sessionID)
@@ -244,9 +244,10 @@ func (ev *sqlEvidence) replaceEvidenceText(ctx context.Context, sessionID string
 			return false, err
 		}
 	}
-	rec := evidenceRecordFromRow(row)
-	rec.Path, rec.URL, rec.UntrustedContent = text.Path, text.URL, text.Index.UntrustedContent
-	if err := search.SyncUntrustedLedgerWriteThrough(ctx, tx, row.ProjectID, sessionID, rec); err != nil {
+	before := evidenceRecordFromRow(row)
+	after := before
+	after.Path, after.URL, after.UntrustedContent = text.Path, text.URL, text.Index.UntrustedContent
+	if err := search.SyncRescreenedRecordWriteThrough(ctx, tx, row.ProjectID, sessionID, before, after); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()

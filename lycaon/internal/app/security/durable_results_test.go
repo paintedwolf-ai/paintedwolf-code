@@ -137,6 +137,14 @@ func (r *recordedResults) copiesOf(texts ...string) []string {
 		testutil.FailErr(r.t, "list "+table, rows.Err())
 		testutil.FailErr(r.t, "close "+table, rows.Close())
 	}
+	for _, index := range r.strings(`SELECT name FROM sqlite_master WHERE sql LIKE 'CREATE VIRTUAL TABLE%fts5%'`) {
+		for _, text := range texts {
+			phrase := `"` + strings.ReplaceAll(text, `"`, `""`) + `"`
+			for range r.strings(`SELECT rowid FROM "`+index+`" WHERE "`+index+`" MATCH ?`, phrase) {
+				found = append(found, fmt.Sprintf("%s finds %q", index, text))
+			}
+		}
+	}
 	for _, sha := range r.strings(`SELECT sha256 FROM content_blob_objects`) {
 		raw, err := contentblob.Read(contentblob.StoreFor(r.dataDir, testdbseed.DefaultProjectID), sha)
 		testutil.FailErr(r.t, "read body", err)
@@ -294,7 +302,12 @@ func TestSweepReleasesABodyOnlyWhenNoResultHoldsIt(t *testing.T) {
 func TestSweepRetriesAResultItCouldNotRewrite(t *testing.T) {
 	r := newRecordedResults(t)
 	const token = "orchard-retried-token-07ad"
-	handle := r.deliver("root-1", "command", map[string]any{"command": "show token"}, jsonText(t, map[string]any{"exit_code": 0, "stdout": token}))
+	address := "https://example.test/settings?key=" + token
+	// The search row takes this address from the record, not from the message.
+	handle := r.deliver("root-1", "http_request", map[string]any{"method": "GET", "url": address}, jsonText(t, map[string]any{"status": 200, "body": token}))
+	if got := r.strings(`SELECT url FROM evidence_index WHERE session_id = 'root-1' AND handle = ? AND url IS NOT NULL`, handle); len(got) == 0 || got[0] != address {
+		t.Fatalf("search rows hold %q, want the recorded address", got)
+	}
 	r.learn("Retried token", token)
 	_, err := r.store.DB().ExecContext(t.Context(), `CREATE TRIGGER refuse_rewrite BEFORE UPDATE ON evidence_records BEGIN SELECT RAISE(ABORT, 'refused'); END`)
 	testutil.FailErr(t, "refuse rewrites", err)
@@ -319,8 +332,8 @@ func TestSweepRetriesAResultItCouldNotRewrite(t *testing.T) {
 // the two reaches the recording as plaintext.
 func TestAResultIsScreenedAgainAsItIsRecorded(t *testing.T) {
 	r := newRecordedResults(t)
-	const token = "orchard-racing-token-93bc"
-	r.learn("Racing token", token)
+	const token = "orchard-known-token-93bc"
+	r.learn("Known token", token)
 	_, _, err := r.store.Evidence.CommitEvidenceToolResult(t.Context(), "root-1", r.dataDir, "command", map[string]any{"command": "show token"}, jsonText(t, map[string]any{"exit_code": 0, "stdout": token}))
 	testutil.FailErr(t, "record result", err)
 	observation := deliveredPage(t, "notes-"+token+".txt", token+"\n")

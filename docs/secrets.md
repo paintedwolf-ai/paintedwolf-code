@@ -132,7 +132,7 @@ Outbound rewriting acts on the provider-bound copy; durable redaction is the com
 
 A value can become known after text that holds it was stored. A sweep then screens the messages of the chat and its workers again, their recorded tool results (body, paths, addresses, titles and matched lines) and the search rows of both. One matcher screens a result and the message that cites it, so `recall` reads what the transcript shows, and a mask keeps the line breaks it covers so line citations still hold. What cannot be rewritten waits for the next sweep. An earlier body is reclaimed once no record refers to it.
 
-Copies held elsewhere keep the screening they were stored with: raw model output, retained output files, program output previews, compaction views and chunk projections, draft versions, worker briefs and results, and backups.
+Every other stored copy keeps the screening it was stored with, for example raw model output, retained output files, compaction views, draft versions, worker briefs and backups.
 
 ## Lifecycle
 
