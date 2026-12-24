@@ -209,7 +209,7 @@ func reviewedDatabases(t *testing.T) (apitestdeps.Deps, *wire.Session, *workspac
 }
 
 func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
-	deps, sess, frame, router := reviewedDatabases(t)
+	_, sess, frame, router := reviewedDatabases(t)
 	ctx := t.Context()
 	sessCtx := sandbox.WithSessionID(ctx, sess.ID)
 	entry, peer := frame.Entries()[0], frame.Entries()[1]
