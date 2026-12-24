@@ -96,7 +96,8 @@ func SettleExchange(loc Location, exchange string, written, replaced []string) e
 	return errors.Join(err, fsyncFD(parent.fd))
 }
 
-// entryDigest is of a file's content or a link's text; anything else has none.
+// entryDigest is of a file's content or a link's text. An entry without one, or
+// a file that may not be read, is compared by the rest of its note.
 func entryDigest(folder int, name string, noted entryNote) (string, error) {
 	switch noted.stat.Mode & unix.S_IFMT {
 	case unix.S_IFREG:
@@ -107,7 +108,10 @@ func entryDigest(folder int, name string, noted entryNote) (string, error) {
 	default:
 		return "no digest", nil
 	}
-	fd, err := unix.Openat(folder, name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	fd, err := unix.Openat(folder, name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if errors.Is(err, unix.EACCES) {
+		return "no digest", nil
+	}
 	if err != nil {
 		return "", err
 	}
