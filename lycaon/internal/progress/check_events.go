@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -162,8 +163,20 @@ func (w checkWriter) append(ctx context.Context, event questionledgers.EventInpu
 	return nil
 }
 
-// objectiveID names the check among all requirements.
-func (w checkWriter) objectiveID() string { return "check:" + w.session + ":" + w.key() }
+// CheckRequirementID names a session's check among all requirements.
+func CheckRequirementID(sessionID string, number uint64) string {
+	return checkRequirements(sessionID) + strconv.FormatUint(number, 10)
+}
+
+// IsCheckRequirement reports whether id has the form of one of the session's
+// checks.
+func IsCheckRequirement(sessionID, id string) bool {
+	return strings.HasPrefix(id, checkRequirements(sessionID))
+}
+
+func checkRequirements(sessionID string) string { return "check:" + sessionID + ":" }
+
+func (w checkWriter) objectiveID() string { return CheckRequirementID(w.session, w.number) }
 
 func (w checkWriter) declare(ctx context.Context, check *VerificationRecord, nextCheck uint64) error {
 	return w.append(ctx, questionledgers.EventInput{
@@ -177,7 +190,7 @@ func (w checkWriter) record(ctx context.Context, objective VerificationObjective
 	if observation.ReceiptID == "" || observation.Objective != objective || observation.CheckID != w.number {
 		return "", fmt.Errorf("%w: receipt of another check", ErrCheckConflict)
 	}
-	task, err := questionledgers.MapVerification(attempt.Decision.Status, !observation.Executed && observation.RefusalCode != "")
+	task, err := attempt.Task()
 	if err != nil {
 		return "", err
 	}

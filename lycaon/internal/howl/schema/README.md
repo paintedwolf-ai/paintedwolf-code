@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 f86698619ebf0e91261fa43380f971d4aa91a721a822dc907397802e70af1b59
+DDL SHA-256 95c06c4168bd7faeeab80b756039034cbef8d504641057a5d1af707c73068ad5
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -624,7 +624,7 @@ CREATE TABLE plan(id INTEGER NOT NULL PRIMARY KEY, label TEXT NOT NULL, state TE
 ## records.plan_checks
 
 ```sql
-CREATE TABLE plan_checks(id INTEGER NOT NULL PRIMARY KEY, plan_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('page_count', 'transition', 'suite', 'exit_status')), artifact_kind TEXT NOT NULL CHECK(artifact_kind IN ('file', 'source_tree', 'deployment')), artifact_identity TEXT NOT NULL, artifact_version TEXT NOT NULL, selector TEXT, checker TEXT, action_selector TEXT, expected TEXT, minimum INTEGER, maximum INTEGER, superseded_by INTEGER, decision TEXT NOT NULL DEFAULT 'unverified' CHECK(decision IN ('verified', 'failed', 'unverified', 'skipped')), reason TEXT, receipt_id TEXT);
+CREATE TABLE plan_checks(id INTEGER NOT NULL PRIMARY KEY, plan_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('page_count', 'transition', 'suite', 'exit_status')), artifact_kind TEXT NOT NULL CHECK(artifact_kind IN ('file', 'source_tree', 'deployment')), artifact_identity TEXT NOT NULL, artifact_version TEXT NOT NULL, selector TEXT, checker TEXT, action_selector TEXT, expected TEXT, minimum INTEGER, maximum INTEGER, superseded_by INTEGER, decision TEXT NOT NULL DEFAULT 'unverified' CHECK(decision IN ('verified', 'failed', 'unverified', 'skipped')), reason TEXT, receipt_id TEXT, same_content INTEGER);
 ```
 
 ## records.result_acknowledgements
@@ -642,7 +642,7 @@ CREATE TABLE events(seq INTEGER NOT NULL, epoch TEXT NOT NULL, kind TEXT NOT NUL
 ## records.requirements
 
 ```sql
-CREATE TABLE requirements(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, parent_id TEXT, subject TEXT, target TEXT, state TEXT NOT NULL, reason TEXT, same_generation INTEGER);
+CREATE TABLE requirements(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, parent_id TEXT, subject TEXT, target TEXT, state TEXT NOT NULL, reason TEXT, same_content INTEGER);
 ```
 
 ## records.worker_details
@@ -655,6 +655,12 @@ CREATE TABLE worker_details(id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NUL
 
 ```sql
 CREATE TABLE scan_details(id TEXT NOT NULL PRIMARY KEY, categories TEXT, finding_count INTEGER);
+```
+
+## records.verification_details
+
+```sql
+CREATE TABLE verification_details(id TEXT NOT NULL PRIMARY KEY, check_id INTEGER NOT NULL, receipt_id TEXT NOT NULL, method TEXT NOT NULL, executed INTEGER NOT NULL, observed TEXT, count INTEGER, decision TEXT NOT NULL, reason TEXT, refusal_code TEXT, note TEXT, same_content INTEGER);
 ```
 
 ## records.decision_details

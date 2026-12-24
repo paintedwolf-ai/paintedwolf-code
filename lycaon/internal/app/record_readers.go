@@ -55,7 +55,7 @@ func (b *serveBuilder) wireRecordReaders() {
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindSource)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindGit)
 	if b.storage.Database != nil {
-		b.sessions.Manager.ToolContext.SetRecordReadersForReach(newQuestionReadersBinder(b.storage.Database))
+		b.sessions.Manager.ToolContext.SetRecordReadersForReach(newQuestionReadersBinder(b.storage.Database, b.execution.Host.Boundary))
 	}
 }
 
@@ -173,7 +173,7 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 		deps.Findings = r.boards.Findings
 	}
 	if r.boards != nil && r.boards.Progress != nil && !top.IsWorker {
-		deps.Plan = r.boards.Progress
+		deps.Plan, deps.CheckContent = r.boards.Progress, checkContent(r.host.Boundary, tctx)
 	}
 	if r.security != nil {
 		if capabilities := r.security.Capabilities(); capabilities != nil {

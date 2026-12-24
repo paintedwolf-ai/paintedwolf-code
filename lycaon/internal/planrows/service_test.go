@@ -1,6 +1,7 @@
 package planrows_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -388,7 +389,9 @@ func TestAReceiptDecidesARowsCheck(t *testing.T) {
 	})
 	testutil.FailErr(t, "observe", err)
 	var readers recordrelations.Readers
-	planrows.Bind(&readers, f.plans, session)
+	planrows.Bind(&readers, f.plans, session, func(_ context.Context, declared progress.VerificationArtifact) (progress.VerificationArtifact, bool, error) {
+		return declared, true, nil
+	})
 	rows, _, err := readers.PlanChecks(t.Context(), recordrelations.Request{})
 	testutil.FailErr(t, "read plan_checks", err)
 	if len(rows) != 1 || rows[0].Decision != string(api.VerificationDecisionVerified) || rows[0].ReceiptId == nil || *rows[0].ReceiptId != "receipt" {

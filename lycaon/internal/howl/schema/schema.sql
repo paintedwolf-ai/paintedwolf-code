@@ -141,12 +141,13 @@ CREATE TABLE records.plan_checks(id INTEGER NOT NULL PRIMARY KEY, plan_id INTEGE
 -- codegen:VerificationDecision:start
 'verified', 'failed', 'unverified', 'skipped'
 -- codegen:VerificationDecision:end
-)), reason TEXT, receipt_id TEXT);
+)), reason TEXT, receipt_id TEXT, same_content INTEGER);
 CREATE TABLE records.result_acknowledgements(task_id TEXT NOT NULL PRIMARY KEY);
 CREATE TABLE records.events(seq INTEGER NOT NULL, epoch TEXT NOT NULL, kind TEXT NOT NULL, task_id TEXT, requirement_id TEXT, task_outcome TEXT, requirement_state TEXT, reason TEXT, PRIMARY KEY(epoch,seq));
-CREATE TABLE records.requirements(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, parent_id TEXT, subject TEXT, target TEXT, state TEXT NOT NULL, reason TEXT, same_generation INTEGER);
+CREATE TABLE records.requirements(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, parent_id TEXT, subject TEXT, target TEXT, state TEXT NOT NULL, reason TEXT, same_content INTEGER);
 CREATE TABLE records.worker_details(id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, worker TEXT NOT NULL, round INTEGER NOT NULL, brief TEXT, review_of TEXT, root_id TEXT, workflow_run_id TEXT, workflow_phase TEXT, workflow_work_id TEXT, spawn_reason TEXT, execution_target TEXT, disposition TEXT, shelve_reason TEXT, turns INTEGER, tool_calls INTEGER, started_at TEXT, completed_at TEXT);
 CREATE TABLE records.scan_details(id TEXT NOT NULL PRIMARY KEY, categories TEXT, finding_count INTEGER);
+CREATE TABLE records.verification_details(id TEXT NOT NULL PRIMARY KEY, check_id INTEGER NOT NULL, receipt_id TEXT NOT NULL, method TEXT NOT NULL, executed INTEGER NOT NULL, observed TEXT, count INTEGER, decision TEXT NOT NULL, reason TEXT, refusal_code TEXT, note TEXT, same_content INTEGER);
 CREATE TABLE records.decision_details(id TEXT NOT NULL PRIMARY KEY, question TEXT NOT NULL, options TEXT, blocker_class TEXT, artifact_ids TEXT, retry_of TEXT);
 CREATE TABLE records.elapsed(ms INTEGER NOT NULL);
 CREATE TABLE records.calendar(seq INTEGER NOT NULL, epoch TEXT NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, weekday TEXT NOT NULL, is_weekday INTEGER NOT NULL, at TEXT NOT NULL, zone TEXT NOT NULL);

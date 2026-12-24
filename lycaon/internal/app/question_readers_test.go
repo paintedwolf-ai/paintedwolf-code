@@ -10,11 +10,12 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func questionReaders(store *db.Store, reach recordrelations.Reach) *recordrelations.Readers {
 	readers := &recordrelations.Readers{}
-	newQuestionReadersBinder(store)(reach, readers)
+	newQuestionReadersBinder(store, nil)(tools.ToolContext{}, reach, readers)
 	return readers
 }
 

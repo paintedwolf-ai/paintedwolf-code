@@ -9,9 +9,11 @@ import (
 	"github.com/lycaon/lycaon/internal/hostzone"
 	"github.com/lycaon/lycaon/internal/questionrelations"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workflow/persistence"
 	workflowruntime "github.com/lycaon/lycaon/internal/workflow/runtime"
 )
@@ -39,14 +41,15 @@ func openRecordSnapshot(ctx context.Context, database recordsReadTxDB) (recordSn
 
 // newQuestionReadersBinder returns the binder that adds the question, detail and
 // time relations to an invocation's readers, as its reach allows.
-func newQuestionReadersBinder(database recordsReadTxDB) func(recordrelations.Reach, *recordrelations.Readers) {
+func newQuestionReadersBinder(database recordsReadTxDB, boundary *sandbox.Boundary) func(tools.ToolContext, recordrelations.Reach, *recordrelations.Readers) {
 	zone := hostzone.Name()
 	guards := questionrelations.GuardFacts{
 		WorkerCycleIsIdle:   workeroutcomes.TxWorkerCycleIsIdle,
 		ResultCarriesOn:     resultCarriesOn,
 		HasPendingUserInput: pendingUserInput,
 	}
-	return func(reach recordrelations.Reach, readers *recordrelations.Readers) {
+	return func(tctx tools.ToolContext, reach recordrelations.Reach, readers *recordrelations.Readers) {
+		content := checkContent(boundary, tctx)
 		questionrelations.BindReaders(readers, func(ctx context.Context) (questionrelations.ReaderContext, error) {
 			snapshot, release, err := openRecordSnapshot(ctx, database)
 			if err != nil {
@@ -56,6 +59,7 @@ func newQuestionReadersBinder(database recordsReadTxDB) func(recordrelations.Rea
 				Tx:          snapshot.tx,
 				Reach:       reach,
 				Guards:      guards,
+				Content:     content,
 				Now:         func() time.Time { return snapshot.now },
 				DefaultZone: zone,
 				Release:     release,

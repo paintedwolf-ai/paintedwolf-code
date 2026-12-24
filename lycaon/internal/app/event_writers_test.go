@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"maps"
 	"reflect"
@@ -203,21 +202,21 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 	replaceScan(t, scans)
 
 	// A plan's check is declared and passes.
-	objective := progress.VerificationObjective{
-		SessionID: "coord-1", TurnID: "turn-1", ItemID: "p1",
+	plans := progress.NewSQLStore(store)
+	declared, err := plans.Apply(ctx, "coord-1", progress.Mutation{Replace: []progress.RowSpec{{Label: "work", Objective: &progress.ObjectiveSpec{
 		Artifact:  progress.VerificationArtifact{Kind: progress.VerificationArtifactSourceTree, Identity: "root", Version: "v1"},
 		Predicate: progress.VerificationPredicate{Kind: progress.VerificationPredicateExitStatus, Selector: "unit", Expected: "0"},
-	}
-	observation := progress.VerificationObservation{
-		CheckID: 1, ReceiptID: "receipt-1", Objective: objective, Method: progress.VerificationMethodChildExit, Selector: "unit", Observed: "0", Executed: true,
-	}
-	decision := objective.Evaluate(objective.Artifact, observation)
-	testutil.FailErr(t, "record a passed check", db.InTx(ctx, store, nil, nil, func(_ *db.Queries, tx *sql.Tx) error {
-		return progress.WriteCheckTx(ctx, tx, &progress.VerificationRecord{
-			CheckID: 1, Objective: objective, Decision: decision,
-			History: []progress.VerificationAttempt{{Observation: observation, Decision: decision}},
-		}, 2)
-	}))
+	}}}}, progress.ApplyOptions{TurnID: "turn-1"})
+	testutil.FailErr(t, "declare a check", err)
+	check := declared.Snapshot.Rows[0].Verification
+	_, err = plans.Apply(ctx, "coord-1", progress.Mutation{}, progress.ApplyOptions{
+		CurrentArtifact: check.Objective.Artifact,
+		Observation: &progress.VerificationObservation{
+			CheckID: check.CheckID, ReceiptID: "receipt-1", Objective: check.Objective, Method: progress.VerificationMethodChildExit,
+			Selector: "unit", Observed: "0", Executed: true,
+		},
+	})
+	testutil.FailErr(t, "record a passed check", err)
 }
 
 // replaceScan asks for a scan and replaces it before it runs.
@@ -263,11 +262,15 @@ func TestEveryOfferedEventKindIsWrittenByItsTransition(t *testing.T) {
 
 // alwaysNull says why a column no transition fills is offered at all.
 var alwaysNull = map[string]string{
-	"tasks.parent_id":              "worker and scan tasks have no parent task",
-	"tasks.current_attempt":        "only a task that can restart as a new attempt has one",
-	"requirements.parent_id":       "no offered kind groups other requirements",
-	"requirements.target":          "no offered kind asks for a separate object",
-	"requirements.same_generation": "only a check of an objective compares generations",
+	"tasks.parent_id":                   "worker and scan tasks have no parent task",
+	"tasks.current_attempt":             "only a task that can restart as a new attempt has one",
+	"requirements.target":               "no offered kind asks for a separate object",
+	"requirements.same_content":         "no folder is open here to compare a check with",
+	"verification_details.same_content": "no folder is open here to compare a check with",
+	"verification_details.reason":       "a run that decides its check needs no reason",
+	"verification_details.count":        "an exit status counts nothing",
+	"verification_details.refusal_code": "the run was not refused",
+	"verification_details.note":         "nobody inspected the result by hand",
 }
 
 // A column that is never filled reads as "none", so each one is either filled
@@ -299,7 +302,6 @@ func TestScanDetailsCountOnlyRecordedFindings(t *testing.T) {
 var reservedValues = map[string]string{
 	string(questionledgers.OutcomeLost):   "a process whose exit was never observed",
 	string(questionledgers.OutcomeNotRun): "a stage or check that was skipped",
-	string(questionledgers.ReqUnknown):    "a requirement whose source could not be read",
 }
 
 func TestEveryOutcomeAndRequirementStateIsReachedOrReserved(t *testing.T) {
@@ -350,6 +352,7 @@ func questionColumns(t *testing.T, readers *recordrelations.Readers) map[string]
 		if !slices.Contains([]recordrelations.Name{
 			recordrelations.Tasks, recordrelations.Events, recordrelations.Requirements,
 			recordrelations.WorkerDetails, recordrelations.ScanDetails, recordrelations.DecisionDetails,
+			recordrelations.VerificationDetails,
 		}, rel.Name) {
 			continue
 		}

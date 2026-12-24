@@ -126,6 +126,10 @@ type VerificationObservation struct {
 	Skipped        bool                  `json:"skipped,omitempty"`
 }
 
+// otherContent is the reason of an attempt that did not run on the content its
+// check was declared for.
+const otherContent = "unavailable_or_stale_subject"
+
 // VerificationDecision records the outcome for the exact requested subject.
 type VerificationDecision struct {
 	ReceiptID string                   `json:"receipt_id,omitempty"`
@@ -168,7 +172,7 @@ func (o VerificationObjective) Validate() error {
 func (o VerificationObjective) Evaluate(current VerificationArtifact, observed VerificationObservation) VerificationDecision {
 	d := VerificationDecision{Status: api.VerificationDecisionUnverified}
 	if o.Validate() != nil {
-		d.Reason = "unavailable_or_stale_subject"
+		d.Reason = otherContent
 		return d
 	}
 	if observed.ReceiptID == "" || observed.Objective != o {
@@ -182,7 +186,7 @@ func (o VerificationObjective) Evaluate(current VerificationArtifact, observed V
 	}
 	if current != o.Artifact {
 		d.ReceiptID = ""
-		d.Reason = "unavailable_or_stale_subject"
+		d.Reason = otherContent
 		return d
 	}
 	if observed.Method == VerificationMethodManualInspection {

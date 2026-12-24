@@ -82,6 +82,15 @@ func ReadRequirements(ctx context.Context, rc ReaderContext, req recordrelations
 		out = append(out, rows...)
 	}
 
+	// 6. plan, plan_item and objective (only the coordinator has a plan)
+	if !rc.isWorker() && rc.canReadKind(recordrelations.SessionKind) && asksForPlan(sessionID, kindFilter, idFilter) {
+		rows, err := readPlanRequirements(ctx, rc, sessionID, kindFilter, idFilter)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
+
 	return out, nil
 }
 

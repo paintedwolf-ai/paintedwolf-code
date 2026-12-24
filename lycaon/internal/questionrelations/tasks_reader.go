@@ -52,6 +52,13 @@ func ReadTasks(ctx context.Context, rc ReaderContext, req recordrelations.Reques
 		}
 		out = append(out, rows...)
 	}
+	if (kindFilter == "" || kindFilter == verificationTask) && rc.canReadKind(recordrelations.SessionKind) {
+		rows, err := readVerificationTasks(ctx, rc, sessionID, idFilter)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
 	return out, nil
 }
 

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
@@ -43,7 +44,9 @@ type ReaderContext struct {
 	Tx     *sql.Tx
 	Reach  recordrelations.Reach
 	Guards GuardFacts
-	Now    func() time.Time
+	// Content reads what a check is about, as this reader sees it now.
+	Content progress.ContentNow
+	Now     func() time.Time
 	// ElapsedSince, when non-zero, is the subscription's stored registration
 	// or last-fire instant for elapsed.ms. Zero means a one-shot read (ms = 0).
 	ElapsedSince time.Time
@@ -92,6 +95,7 @@ func BindReaders(readers *recordrelations.Readers, getCtx func(context.Context) 
 	readers.Requirements = bindReader(getCtx, ReadRequirements)
 	readers.WorkerDetails = bindReader(getCtx, ReadWorkerDetails)
 	readers.ScanDetails = bindReader(getCtx, ReadScanDetails)
+	readers.VerificationDetails = bindReader(getCtx, ReadVerificationDetails)
 	readers.DecisionDetails = bindReader(getCtx, ReadDecisionDetails)
 	readers.Elapsed = bindReader(getCtx, func(_ context.Context, rc ReaderContext, _ recordrelations.Request) ([]recordrelations.ElapsedRow, error) {
 		return ReadElapsed(rc), nil
@@ -135,6 +139,17 @@ func optString(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+func optBool(b *bool) *int64 {
+	if b == nil {
+		return nil
+	}
+	var v int64
+	if *b {
+		v = 1
+	}
+	return &v
 }
 
 func nullStrPtr(ns sql.NullString) *string {
