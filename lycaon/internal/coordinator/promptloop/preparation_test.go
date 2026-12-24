@@ -398,8 +398,8 @@ func newI7Engine(
 		ImplementSessionState: f.stateSrc.ForSession,
 		SynthesisEvidence:     f.synth,
 		WebSearchEnabled:      func() bool { return true },
-		WorkspaceRoots: func(context.Context, *api.Session) ([]map[string]any, int, string, int) {
-			return []map[string]any{{"path": f.sess.WorkspacePath}}, 1, f.sess.WorkspacePath, 0
+		WorkspaceRoots: func(context.Context, *api.Session) ([]map[string]any, int, string, int, error) {
+			return []map[string]any{{"path": f.sess.WorkspacePath}}, 1, f.sess.WorkspacePath, 0, nil
 		},
 		TurnReader: func(ctx context.Context, s *api.Session, h []api.Message, fr inject.CoordinatorTurnFrame) (prompts.Reader, error) {
 			*turnReaderFrames = append(*turnReaderFrames, fr)

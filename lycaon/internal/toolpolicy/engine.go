@@ -11,8 +11,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/platform"
-	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -163,8 +163,9 @@ func (e *engine) checkInvocation(ctx context.Context, sess *api.Session, tool st
 // unreadProject refuses the call with its own code when the project's rules,
 // postures or roots could not be read.
 func unreadProject(eval rules.EvalContext, outcome *rules.RuleOutcome, err error) (rules.EvalContext, *rules.RuleOutcome, error) {
-	if errors.Is(err, project.ErrUnread) {
-		return eval, &rules.RuleOutcome{Code: policycode.ProjectSettingsUnreadable, Message: project.ErrUnread.Error()}, nil
+	var unread *noticeerr.UnreadError
+	if errors.As(err, &unread) && unread.Notice == api.NoticeCodeProjectSettingsUnreadable {
+		return eval, &rules.RuleOutcome{Code: policycode.ProjectSettingsUnreadable, Message: "the project's settings could not be read"}, nil
 	}
 	return eval, outcome, err
 }

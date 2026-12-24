@@ -28,7 +28,7 @@ type Fixture struct {
 	View           func(ctx context.Context, sess *api.Session) *catalogview.View
 	Loaded         func(sessionID string) map[string]bool
 	WebSearch      func() bool
-	Roots          func(ctx context.Context, sess *api.Session) ([]map[string]any, int, string, int)
+	Roots          func(ctx context.Context, sess *api.Session) ([]map[string]any, int, string, int, error)
 	ImplementState func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
 	CommandJobs    func(sessionID string) bool
 	HeldCalls      func(sessionID string) bool

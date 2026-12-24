@@ -101,7 +101,9 @@ func TestCoordinatorTurnIncludesRootChainBeforeAnyPathTool(t *testing.T) {
 
 type integrationPolicyRoot struct{ path string }
 
-func (integrationPolicyRoot) Applies(context.Context, string, *api.Session) bool { return true }
+func (integrationPolicyRoot) Applies(context.Context, string, *api.Session) (bool, error) {
+	return true, nil
+}
 func (r integrationPolicyRoot) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 	return []projectroot.RootRef{{ID: "root", Label: "project", Path: r.path, IsPrimary: true}}, nil
 }

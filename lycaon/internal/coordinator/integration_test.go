@@ -33,9 +33,9 @@ import (
 )
 
 func stubWorkspaceRootsOne() assembly.WorkspaceRootsLoader {
-	return func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
+	return func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int, error) {
 		if sess == nil || strings.TrimSpace(sess.WorkspacePath) == "" {
-			return nil, 0, "", 0
+			return nil, 0, "", 0, nil
 		}
 		path := sess.WorkspacePath
 		return []map[string]any{{
@@ -43,7 +43,7 @@ func stubWorkspaceRootsOne() assembly.WorkspaceRootsLoader {
 			"path":       path,
 			"is_primary": true,
 			"is_active":  true,
-		}}, 1, path, 0
+		}}, 1, path, 0, nil
 	}
 }
 

@@ -196,7 +196,9 @@ type incidentPolicyRoots struct {
 	roots []projectroot.RootRef
 }
 
-func (r incidentPolicyRoots) Applies(context.Context, string, *api.Session) bool { return true }
+func (r incidentPolicyRoots) Applies(context.Context, string, *api.Session) (bool, error) {
+	return true, nil
+}
 func (r incidentPolicyRoots) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 	return r.roots, nil
 }

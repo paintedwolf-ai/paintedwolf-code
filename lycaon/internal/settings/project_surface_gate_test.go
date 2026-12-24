@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -87,11 +88,11 @@ func TestGateAnswersOnlyForAProjectItRead(t *testing.T) {
 				trustProjectAt("on", root, true), trustProjectAt("off", root, false),
 			}}
 			applies, err := gate.Applies(t.Context(), tc.id)
-			if applies != tc.applies || errors.Is(err, project.ErrUnread) != tc.unread || (err != nil) != tc.unread {
+			if applies != tc.applies || isUnread(err) != tc.unread || (err != nil) != tc.unread {
 				t.Fatalf("applies = %t, %v", applies, err)
 			}
 			dir, err := gate.Dir(t.Context(), tc.id, root)
-			if (dir == root) != tc.applies || errors.Is(err, project.ErrUnread) != tc.unread {
+			if (dir == root) != tc.applies || isUnread(err) != tc.unread {
 				t.Fatalf("dir = %q, %v", dir, err)
 			}
 		})
@@ -208,4 +209,9 @@ func TestFilterPathsKeepsOnlyOwnedApprovedRoots(t *testing.T) {
 	if len(kept) != 1 || kept[0] != outer {
 		t.Fatalf("FilterPaths = %v, want only %q", kept, outer)
 	}
+}
+
+func isUnread(err error) bool {
+	var unread *noticeerr.UnreadError
+	return errors.As(err, &unread)
 }

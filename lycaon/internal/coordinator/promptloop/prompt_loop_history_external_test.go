@@ -76,8 +76,8 @@ func TestLoopRespectsMaxIterations(t *testing.T) {
 	limits := settings.DefaultSessionLimits()
 	limits.MaxIterations = 2
 	deps := promptloop.StoreDeps(store)
-	deps.Context.Limits = func(context.Context, *api.Session) settings.SessionLimits {
-		return limits
+	deps.Context.Limits = func(context.Context, *api.Session) (settings.SessionLimits, error) {
+		return limits, nil
 	}
 	deps.Model.LLM = client
 	deps.Context.Tools = toolstest.NewRegistry()

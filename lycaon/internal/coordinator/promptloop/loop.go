@@ -11,8 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/hostctx"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
-	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -267,7 +267,7 @@ loop:
 // stopsAnsweredTurn reports whether a turn that has an answer ends with it: its
 // run was stopped. A run that could not be read was not, and ends the turn held.
 func stopsAnsweredTurn(assistantMessageID string, err error) bool {
-	var unread *workflowfacts.UnreadError
+	var unread *noticeerr.UnreadError
 	return strings.TrimSpace(assistantMessageID) != "" && !errors.As(err, &unread)
 }
 

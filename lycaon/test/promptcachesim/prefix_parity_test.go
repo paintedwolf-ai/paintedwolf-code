@@ -55,16 +55,16 @@ func newPrefixParityEngine(t *testing.T) *assembly.AssemblyEngine {
 	nestedPolicy := parityPolicyMsg("r1", "sub/AGENTS.md", "Nested policy: sub/ owns its own fixtures.")
 	overlayPolicy := parityPolicyMsg("r1", ".paintedwolf/AGENTS.md", "Overlay policy: keep prefixes stable.")
 
-	roots := func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
+	roots := func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int, error) {
 		if sess == nil || strings.TrimSpace(sess.WorkspacePath) == "" {
-			return nil, 0, "", 0
+			return nil, 0, "", 0, nil
 		}
 		return []map[string]any{{
 			"label":      "main",
 			"path":       sess.WorkspacePath,
 			"is_primary": true,
 			"is_active":  true,
-		}}, 1, sess.WorkspacePath, 0
+		}}, 1, sess.WorkspacePath, 0, nil
 	}
 	deps := assembly.AssemblyDeps{
 		Prompts: pe,

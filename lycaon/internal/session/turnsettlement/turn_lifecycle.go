@@ -1,11 +1,13 @@
 package turnsettlement
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -21,7 +23,7 @@ const (
 
 // NoticeCodes lists every settlement notice code.
 func NoticeCodes() []string {
-	return []string{ReadFailureCode, ContinuationExhaustedCode, WorkflowUnreadCode}
+	return []string{ReadFailureCode, ContinuationExhaustedCode, WorkflowUnreadCode, string(api.NoticeCodeProjectSettingsUnreadable)}
 }
 
 // SetNotices binds the copy of every settlement notice and refuses a catalog
@@ -57,10 +59,10 @@ func (m *Service) exhaustedSettlement() deferredTurnSettlement {
 	}
 }
 
-// Hold settles a finished turn as held because its workflow could not be read.
-// The session goes idle with the notice and stays open to its next wake.
-func (m *Service) Hold(ctx context.Context, sessionID string) *promptresult.CloseoutBlocked {
-	blocked := m.blockedNotice(WorkflowUnreadCode)
+// Hold settles a finished turn as held because a fact it depends on could not be
+// read. The session goes idle with the notice and stays open to its next wake.
+func (m *Service) Hold(ctx context.Context, sessionID string, unread *noticeerr.UnreadError) *promptresult.CloseoutBlocked {
+	blocked := m.blockedNotice(cmp.Or(string(unread.Notice), WorkflowUnreadCode))
 	if !m.gate.InProgress(ctx, sessionID) {
 		m.deferredTurnSettlement.putEntry(sessionID, deferredTurnSettlement{
 			disposition:     api.SessionIdleDispositionCompleted,

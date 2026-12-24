@@ -182,7 +182,8 @@ func TestManagerEffectiveLimitsUsesProjectOverlay(t *testing.T) {
 
 	projectID := session.RegisterProjectContextForTest(t, mgr, persistence.DB(), projectDir)
 	sess := &api.Session{ProjectID: projectID, WorkspacePath: projectDir}
-	limits := mgr.Limits.Effective(t.Context(), sess)
+	limits, err := mgr.Limits.Effective(t.Context(), sess)
+	testutil.FailErr(t, "session limits", err)
 	if limits.MaxIterations != device.MaxIterations {
 		t.Fatalf("project changed device iteration limit from %d to %d", device.MaxIterations, limits.MaxIterations)
 	}
@@ -196,7 +197,8 @@ func TestManagerEffectiveLimitsWithoutProviderUsesStaticCfg(t *testing.T) {
 	cfg.MaxIterations = 7
 	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: nil, Provider: nil, Limits: cfg, Cost: nil}, toolstest.NewRegistry())
 	sess := &api.Session{WorkspacePath: t.TempDir()}
-	limits := mgr.Limits.Effective(t.Context(), sess)
+	limits, err := mgr.Limits.Effective(t.Context(), sess)
+	testutil.FailErr(t, "session limits", err)
 	if limits.MaxIterations != 7 {
 		t.Fatalf("max_iterations = %d want 7", limits.MaxIterations)
 	}

@@ -629,7 +629,7 @@ func buildCoordinatorTurnInputs(
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		ToolLister:       bundle.exec.Metadata,
 		ProjectRootCount: func(context.Context, *api.Session) (int, error) { return state.RootCount, nil },
-		ProjectChat:      func(context.Context, *api.Session) bool { return state.ProjectChat },
+		ProjectChat:      func(context.Context, *api.Session) (bool, error) { return state.ProjectChat, nil },
 	})
 	deps := promptloop.ContextDeps{
 		Tools:  bundle.reg,

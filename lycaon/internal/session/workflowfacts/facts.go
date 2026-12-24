@@ -1,15 +1,5 @@
 package workflowfacts
 
-// UnreadError reports a fact of the session's workflow that could not be read.
-// What the fact decides is held, neither allowed nor failed.
-type UnreadError struct {
-	Fact  string
-	Cause error
-}
-
-func (e *UnreadError) Error() string { return "read " + e.Fact + ": " + e.Cause.Error() }
-func (e *UnreadError) Unwrap() error { return e.Cause }
-
 type ActiveWorkflowManifest struct {
 	CoordinatorProfile string
 	Rules              []string

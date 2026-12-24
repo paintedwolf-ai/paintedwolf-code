@@ -61,7 +61,9 @@ type foregroundPolicyRoots struct {
 	applies bool
 }
 
-func (r foregroundPolicyRoots) Applies(context.Context, string, *api.Session) bool { return r.applies }
+func (r foregroundPolicyRoots) Applies(context.Context, string, *api.Session) (bool, error) {
+	return r.applies, nil
+}
 func (r foregroundPolicyRoots) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 	return r.roots, nil
 }

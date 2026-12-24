@@ -187,8 +187,8 @@ func newSpendSoftStopLoopFixture(
 	loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
 			ResolveEffectiveMode: repos.ResolveEffectiveMode,
-			Limits: func(context.Context, *api.Session) settings.SessionLimits {
-				return settings.DefaultSessionLimits()
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
 			},
 			Tools:  registry,
 			Policy: spendSoftStopToolPolicy{metas: metas},

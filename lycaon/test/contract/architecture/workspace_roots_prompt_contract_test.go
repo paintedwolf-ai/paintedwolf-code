@@ -58,7 +58,8 @@ func TestWorkspaceRootsPromptMarksSessionFolderAndOmittedCount(t *testing.T) {
 			}
 			workspace := scope.New(nil)
 			workspace.SetProjects(reg)
-			rows, rootCount, activePath, omitted := workspace.PromptRootRows(ctx, sess)
+			rows, rootCount, activePath, omitted, err := workspace.PromptRootRows(ctx, sess)
+			contractcheck.FailErr(t, "prompt roots", err)
 
 			listed := min(tc.rootCount, pongoplain.MaxCollectionItems)
 			if rootCount != tc.rootCount || len(rows) != listed || omitted != tc.rootCount-listed || activePath != active.Path {

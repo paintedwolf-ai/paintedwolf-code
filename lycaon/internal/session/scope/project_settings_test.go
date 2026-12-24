@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -67,10 +68,15 @@ func TestSettingsLookupsReportAProjectTheyCouldNotRead(t *testing.T) {
 		for name, lookup := range lookups {
 			t.Run(tc.name+"/"+name, func(t *testing.T) {
 				some, err := lookup(svc, sess)
-				if some != tc.some || errors.Is(err, project.ErrUnread) != tc.unread || (err != nil) != tc.unread {
+				if some != tc.some || isUnread(err) != tc.unread || (err != nil) != tc.unread {
 					t.Fatalf("some = %t, %v", some, err)
 				}
 			})
 		}
 	}
+}
+
+func isUnread(err error) bool {
+	var unread *noticeerr.UnreadError
+	return errors.As(err, &unread)
 }

@@ -255,7 +255,9 @@ func TestLimitsResponsesMatchDispatchAndKeepStoredPreference(t *testing.T) {
 	globalSession := &wire.Session{ID: "global-session"}
 	projectSession := &wire.Session{ID: "project-session", ProjectID: f.project.ID}
 	dispatch := func(sess *wire.Session) settings.SessionLimits {
-		return f.deps.Sessions.Limits.Effective(t.Context(), sess)
+		limits, err := f.deps.Sessions.Limits.Effective(t.Context(), sess)
+		testutil.FailErr(t, "read session limits", err)
+		return limits
 	}
 
 	globalCeiling, projectCeiling := dispatch(globalSession), dispatch(projectSession)

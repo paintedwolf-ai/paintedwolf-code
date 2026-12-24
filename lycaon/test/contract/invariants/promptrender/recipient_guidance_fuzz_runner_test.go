@@ -689,14 +689,14 @@ func newMutableCoordFuzzEngine(bundle fuzzOverlayBundle, st hoststate.Coordinato
 			defer m.mu.Unlock()
 			return m.st.WebSearch
 		},
-		WorkspaceRoots: func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
+		WorkspaceRoots: func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int, error) {
 			m.mu.Lock()
 			cur := m.st
 			m.mu.Unlock()
 			if sess == nil || cur.RootCount == 0 || strings.TrimSpace(sess.WorkspacePath) == "" {
-				return nil, 0, "", 0
+				return nil, 0, "", 0, nil
 			}
-			return ensureWorkspaceTopologyDirs(sess.WorkspacePath, cur.RootCount, cur.HasGit, cur.HasAnyGitRoot)
+			return ensureWorkspaceTopologyDirs(sess.WorkspacePath, cur.RootCount, cur.HasGit, cur.HasAnyGitRoot), nil
 		},
 		CommandJobs: func(string) []bgprocess.JobSnapshot {
 			m.mu.Lock()

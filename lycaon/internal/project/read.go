@@ -3,8 +3,10 @@ package project
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/noticeerr"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // Getter reads one project by id.
@@ -13,7 +15,7 @@ type Getter interface {
 }
 
 // Read keeps a project that is not recorded apart from one that could not be
-// read: absence is an answer, a failed read is ErrUnread.
+// read: absence is an answer, a failed read is a noticeerr.UnreadError.
 func Read(ctx context.Context, projects Getter, id string) (*Project, bool, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -26,7 +28,7 @@ func Read(ctx context.Context, projects Getter, id string) (*Project, bool, erro
 	case err != nil && ctx.Err() != nil:
 		return nil, false, err
 	case err != nil:
-		return nil, false, fmt.Errorf("%w: %w", ErrUnread, err)
+		return nil, false, &noticeerr.UnreadError{Fact: "project settings", Notice: wire.NoticeCodeProjectSettingsUnreadable, Cause: err}
 	}
 	return p, p != nil, nil
 }

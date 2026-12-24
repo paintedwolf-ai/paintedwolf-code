@@ -44,9 +44,9 @@ type toggleRoots struct {
 	applies bool
 }
 
-func (r *toggleRoots) Applies(ctx context.Context, surface string, sess *api.Session) bool {
+func (r *toggleRoots) Applies(ctx context.Context, surface string, sess *api.Session) (bool, error) {
 	if !r.applies {
-		return false
+		return false, nil
 	}
 	return r.base.Applies(ctx, surface, sess)
 }

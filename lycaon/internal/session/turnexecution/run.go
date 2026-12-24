@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	sessionexecution "github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -23,7 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
-	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -357,17 +357,17 @@ func (m *Service) executePromptRun(
 	return execution, nil
 }
 
-// holdUnread ends a coordinator's turn as held when its workflow could not be
-// read: a failed read is no failed turn, so the next wake may open another. A
-// worker's failed round has its own attempts.
+// holdUnread ends a coordinator's turn as held when its workflow or its project
+// could not be read: a failed read is no failed turn, so the next wake may open
+// another. A worker's failed round has its own attempts.
 func (m *Service) holdUnread(ctx context.Context, sess *api.Session, runErr error) *promptresult.Result {
-	var unread *workflowfacts.UnreadError
+	var unread *noticeerr.UnreadError
 	if !errors.As(runErr, &unread) || sess.IsWorkerChild() || ctx.Err() != nil {
 		return nil
 	}
 	ctx = context.WithoutCancel(ctx)
-	slog.WarnContext(ctx, "turn held: workflow could not be read", "session_id", sess.ID, "error", runErr)
-	blocked := m.Settlement.Hold(ctx, sess.ID)
+	slog.WarnContext(ctx, "turn held: a fact could not be read", "session_id", sess.ID, "error", runErr)
+	blocked := m.Settlement.Hold(ctx, sess.ID, unread)
 	notice, err := m.Transcript.AppendMessage(ctx, sess.ID, api.Message{
 		ID: uuid.NewString(), Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,

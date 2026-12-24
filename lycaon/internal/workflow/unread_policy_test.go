@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -150,7 +151,7 @@ func TestWorkflowPolicyIsKnownOrAnError(t *testing.T) {
 				t.Helper()
 				*slot = unread
 				defer func() { *slot = nil }()
-				var held *workflowfacts.UnreadError
+				var held *noticeerr.UnreadError
 				if got, err := reader.read("sess-1"); !errors.Is(err, unread) || !errors.As(err, &held) {
 					t.Fatalf("unread %s: got %#v, %v", read, got, err)
 				}
@@ -163,7 +164,7 @@ func TestWorkflowPolicyIsKnownOrAnError(t *testing.T) {
 			}
 			if reader.uses.phase {
 				runs.phase = "gone"
-				var held *workflowfacts.UnreadError
+				var held *noticeerr.UnreadError
 				if got, err := reader.read("sess-1"); !errors.As(err, &held) {
 					t.Fatalf("phase the workflow does not have: got %#v, %v", got, err)
 				}

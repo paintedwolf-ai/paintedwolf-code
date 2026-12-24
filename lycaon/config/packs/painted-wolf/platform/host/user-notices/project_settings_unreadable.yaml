@@ -1,4 +1,4 @@
-surfaces: [http, host_error]
+surfaces: [http, host_error, closeout_blocked]
 notification: { tier: non_catastrophic, scope: session }
 title: Project settings could not be read
 message: >-

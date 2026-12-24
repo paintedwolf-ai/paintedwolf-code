@@ -7,16 +7,13 @@ import (
 	"errors"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 var (
-	ErrNotFound = errors.New("project not found")
-	// ErrUnread means the project may exist, but its record could not be read.
-	ErrUnread             = error(noticeerr.NewSentinel("this project's settings could not be read", wire.NoticeCodeProjectSettingsUnreadable))
+	ErrNotFound           = errors.New("project not found")
 	ErrRootNotFound       = errors.New("project root not found")
 	ErrInvalidPath        = errors.New("invalid project path")
 	ErrPathNotFound       = errors.New("project path does not exist")

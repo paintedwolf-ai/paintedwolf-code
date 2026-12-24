@@ -578,13 +578,13 @@ func runCommandJobsAxisCase(
 	}
 
 	rootCount, wsPath := 1, nonGitDir
-	rootsFn := func(context.Context, *api.Session) ([]map[string]any, int, string, int) {
-		return []map[string]any{{"id": "r1", "label": "root", "path": nonGitDir, "is_primary": true, "is_active": true}}, 1, nonGitDir, 0
+	rootsFn := func(context.Context, *api.Session) ([]map[string]any, int, string, int, error) {
+		return []map[string]any{{"id": "r1", "label": "root", "path": nonGitDir, "is_primary": true, "is_active": true}}, 1, nonGitDir, 0, nil
 	}
 	if tc.zeroRoots {
 		rootCount, wsPath = 0, ""
-		rootsFn = func(context.Context, *api.Session) ([]map[string]any, int, string, int) {
-			return nil, 0, "", 0
+		rootsFn = func(context.Context, *api.Session) ([]map[string]any, int, string, int, error) {
+			return nil, 0, "", 0, nil
 		}
 	}
 

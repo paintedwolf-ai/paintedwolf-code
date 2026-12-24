@@ -311,7 +311,7 @@ func (w stubWorkspace) ActivePath(context.Context, *api.Session) (string, error)
 func (w stubWorkspace) SettingsPath(context.Context, *api.Session) (string, error) {
 	return w.path, nil
 }
-func (w stubWorkspace) RootCount(context.Context, *api.Session) int { return 1 }
+func (w stubWorkspace) RootCount(context.Context, *api.Session) (int, error) { return 1, nil }
 func (w stubWorkspace) SettingsRoots(context.Context, *api.Session) ([]string, error) {
 	return []string{w.path}, nil
 }
