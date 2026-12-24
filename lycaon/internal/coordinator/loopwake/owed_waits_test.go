@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // owedJobs is a session's settled jobs. Accounting for one leaves its row open
