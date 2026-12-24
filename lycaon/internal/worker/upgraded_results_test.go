@@ -37,6 +37,7 @@ type upgradedFixture struct {
 	queue   *SQLQueue
 	records *workerrecords.Store
 	ops     *workerops.Service
+	merge   *MergeService
 	source  string
 	coord   workerrecords.Actor
 }
@@ -113,7 +114,8 @@ func newUpgradedFixture(t *testing.T, results ...releasedResult) *upgradedFixtur
 
 	f := &upgradedFixture{db: testdbfixture.OpenPath(t, path), source: source,
 		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}}
-	f.queue = NewSQLServices(f.db, 4).Queue
+	services := NewSQLServices(f.db, 4)
+	f.queue = services.Queue
 	f.records = workerrecords.New(f.db)
 	manager := workspace.NewManager(filepath.Join(dataDir, enginepaths.WorkerBranchesDirName), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	coordinator, err := manager.CheckpointCoordinator()
@@ -124,6 +126,7 @@ func newUpgradedFixture(t *testing.T, results ...releasedResult) *upgradedFixtur
 		Lanes: workerlane.New(manager, f.records), Records: f.records, State: workerlane.NewM14State(f.queue), Checkpoints: coordinator,
 	})
 	f.ops = &workerops.Service{Reader: workerops.Reader{Records: f.records, Jobs: f.queue}, StoredCheckpoint: f.queue.Branches.StoredCheckpoint}
+	f.merge = &MergeService{Queue: f.queue, Branches: f.queue.Branches, Store: services.Promotions, DataDir: dataDir, Workspace: manager}
 	return f
 }
 
@@ -261,6 +264,37 @@ func TestUpgradedResultsThatCannotBeCarriedRefuseTheStart(t *testing.T) {
 		_, err = f.sendBack(t, "child", "third")
 		assertRefused(t, f, "third", err, workerlane.ErrResultsDiverge)
 	})
+}
+
+// A worker built on an upgraded result lands that result's changes with its own.
+func TestLandingAWorkerLandsTheUpgradedResultItWasBuiltOn(t *testing.T) {
+	f := newUpgradedFixture(t, releasedResult{id: "first", child: "child", writes: map[string]string{"main.go": "package changed\n"}})
+	t.Setenv("LYCAON_CONFIG_DIR", f.merge.DataDir)
+	task, err := f.stack(t, "stacked", "first")
+	testutil.FailErr(t, "claim branch", err)
+	claimed, ok := f.queue.Get("stacked")
+	if !ok {
+		t.Fatal("stacked job not found")
+	}
+	task.ClaimToken = claimed.ClaimToken
+	testutil.FailErr(t, "edit branch", os.WriteFile(filepath.Join(task.WorkspaceRoot, "added.go"), []byte("package added\n"), 0o644))
+	if won, err := f.queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete"}); err != nil || !won {
+		t.Fatalf("complete: won=%v err=%v", won, err)
+	}
+	result, err := f.merge.PromoteOverlay(t.Context(), "coord", "stacked", api.PromoteOverlayInput{})
+	testutil.FailErr(t, "land", err)
+	if result.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("status = %s", result.Status)
+	}
+	assertFileHolds(t, filepath.Join(f.source, "main.go"), "package changed\n")
+	assertFileHolds(t, filepath.Join(f.source, "added.go"), "package added\n")
+	base, err := f.queue.Branches.StoredCheckpoint(t.Context(), "first")
+	testutil.FailErr(t, "name the base's checkpoint", err)
+	coordinator, err := f.merge.Workspace.CheckpointCoordinator()
+	testutil.FailErr(t, "coordinator", err)
+	if _, landed, err := coordinator.LoadLandingReceipt(base); err != nil || !landed {
+		t.Fatalf("the base has no landing: landed=%v err=%v", landed, err)
+	}
 }
 
 // Landing one of a worker's upgraded results must not mark another as landed,
