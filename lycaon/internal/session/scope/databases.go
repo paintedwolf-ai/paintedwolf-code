@@ -72,7 +72,11 @@ func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile 
 	if profile == "" {
 		profile = toolprofiles.DefaultToolProfileID
 	}
-	assignment, ok := m.databaseAssignment(ctx, sess)
+	settled := ""
+	if task != nil && task.Status == api.WorkerStatusComplete {
+		settled = task.ID
+	}
+	assignment, ok := m.databaseAssignment(ctx, sess, settled)
 	if !ok {
 		return nil
 	}
@@ -135,7 +139,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 		if err != nil || current == nil || current.ProjectID != p.ID {
 			return nil, workspace.ErrUnavailable
 		}
-		active, found := m.databaseAssignment(ctx, current)
+		active, found := m.databaseAssignment(ctx, current, assignment.settledJob())
 		if !found || active != assignment || current.ParentSessionID != parent {
 			return nil, workspace.ErrStale
 		}

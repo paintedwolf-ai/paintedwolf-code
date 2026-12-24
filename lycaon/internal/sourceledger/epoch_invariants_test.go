@@ -373,6 +373,11 @@ func TestVersionVisibilityUsesFrozenWorkerBaseline(t *testing.T) {
 	//    - Without baseline: withholds everything (never falls back to MIN(seq)).
 	check("no-baseline v1 withheld", "src/shared.go", v1.VersionID, "", false)
 	check("no-baseline v0 withheld", "src/shared.go", v0.VersionID, "", false)
+	//    - With a baseline that cannot be read: an error, not a hidden version.
+	lost := filepath.Join(t.TempDir(), "lost")
+	if visible, err := store.History.IsVersionVisibleOnBranch(ctx, "p1", workerBranch, "r1", "src/shared.go", v1.VersionID, lost, "", roots); err == nil {
+		t.Errorf("unread baseline: visible=%v without an error", visible)
+	}
 
 	// 5. Worker makes its first local mutation on a different file AFTER v2.
 	//    v2 (edited on trunk between fork and first local mutation) MUST stay withheld!

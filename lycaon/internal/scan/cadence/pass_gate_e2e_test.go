@@ -28,11 +28,12 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 	testutil.FailErr(t, "CanonicalPath", err)
 
 	svc, store := newTestCadenceOn(t, clock, rawDB)
-	svc.RootIdentity = func(_ context.Context, _, cp string) (scanbase.RequiredRoot, bool) {
+	svc.RootVisible = func(context.Context, string, string) (bool, error) { return true, nil }
+	svc.RootIdentity = func(_ context.Context, _, cp string) (scanbase.RequiredRoot, bool, error) {
 		if cp == canonical {
-			return scanbase.RequiredRoot{RootID: "root-app", Incarnation: "inc-1"}, true
+			return scanbase.RequiredRoot{RootID: "root-app", Incarnation: "inc-1"}, true, nil
 		}
-		return scanbase.RequiredRoot{}, false
+		return scanbase.RequiredRoot{}, false, nil
 	}
 
 	testutil.FailErr(t, "BaselineRoot", svc.BaselineRoot(ctx, dir))
@@ -81,12 +82,6 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 			Passes: store.FullPasses,
 			Params: func(_ context.Context, _, _, _ string) (map[string]any, error) {
 				return map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}, nil
-			},
-			RootForPath: func(_ context.Context, cp string) (string, bool) {
-				if cp == canonical {
-					return "root-app", true
-				}
-				return "", false
 			},
 			Runs: func(_ context.Context, runID string) (*api.WorkflowRun, error) {
 				return &api.WorkflowRun{ID: runID, SessionID: sessionID}, nil

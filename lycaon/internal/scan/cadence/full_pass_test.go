@@ -4,6 +4,7 @@ package cadence
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -240,6 +242,74 @@ func TestFullPassGoesOnWithoutAMemberDeselectedWhileWaiting(t *testing.T) {
 	}
 }
 
+// A pass freezes the roots it must cover, so it is not recorded while the
+// projects cannot be read.
+func TestFullPassIsNotRecordedWithoutItsRoots(t *testing.T) {
+	cadence, store, dir, _ := attachedCadence(t)
+	unread := errors.New("projects unread")
+	cadence.RootVisible = func(context.Context, string, string) (bool, error) { return true, nil }
+	cadence.RootIdentity = func(context.Context, string, string) (scanbase.RequiredRoot, bool, error) {
+		return scanbase.RequiredRoot{}, false, unread
+	}
+	_, err := cadence.RequestFull(t.Context(), dir, []string{"lycaon-sast"}, api.ScanTriggerManual, scanbase.FullScanContext{ProjectID: "p"})
+	if !errors.Is(err, unread) {
+		t.Errorf("request error = %v, want the failed read", err)
+	}
+	passes, err := store.FullPasses.ListAllPasses(t.Context())
+	testutil.FailErr(t, "list passes", err)
+	if len(passes) != 0 {
+		t.Errorf("passes = %+v, want none", passes)
+	}
+}
+
+// A session's proof waits until what the session may see can be read. A stored
+// "withheld" would keep the session's gate closed for good.
+func TestProofWaitsUntilVisibilityCanBeRead(t *testing.T) {
+	cadence, store, dir, canonical := attachedCadence(t)
+	cadence.RootIdentity = func(context.Context, string, string) (scanbase.RequiredRoot, bool, error) {
+		return scanbase.RequiredRoot{RootID: "root-own", Incarnation: "v1", CanonicalPath: canonical}, true, nil
+	}
+	unread := true
+	cadence.RootVisible = func(_ context.Context, sessionID, _ string) (bool, error) {
+		if unread && sessionID == "sess-a" {
+			return false, errors.New("session unread")
+		}
+		return true, nil
+	}
+	var pass scanbase.FullPass
+	for _, sessionID := range []string{"sess-a", "sess-b"} {
+		testdbseed.InsertSession(t, store.DB(), sessionID, testdbseed.DefaultProjectID)
+		var err error
+		pass, err = cadence.RequestFull(t.Context(), dir, []string{"lycaon-sast"}, api.ScanTriggerManual,
+			scanbase.FullScanContext{ProjectID: testdbseed.DefaultProjectID, SessionID: sessionID})
+		testutil.FailErr(t, "request full for "+sessionID, err)
+	}
+	proofs := func(sessionID string) (out []scanbase.PassRootProof) {
+		t.Helper()
+		all, err := store.FullPasses.ListPassRootProofs(t.Context(), pass.ID)
+		testutil.FailErr(t, "list proofs", err)
+		for _, proof := range all {
+			if proof.Audience == scanbase.SessionProofAudience(sessionID) {
+				out = append(out, proof)
+			}
+		}
+		return out
+	}
+
+	completeCadenceScans(t, cadence, store)
+	if got := proofs("sess-a"); len(got) != 0 {
+		t.Fatalf("proofs while the session is unread = %+v, want none", got)
+	}
+	if got := proofs("sess-b"); len(got) != 1 || !got[0].Complete {
+		t.Fatalf("proofs of the other session = %+v, want one complete", got)
+	}
+	unread = false
+	cadence.Tick(t.Context())
+	if got := proofs("sess-a"); len(got) != 1 || !got[0].Complete || got[0].Withheld {
+		t.Fatalf("proofs once the session is read = %+v, want one complete", got)
+	}
+}
+
 // The other root of a pass may start while the pass's own root is still busy.
 // The own root joins when it is free, and only its scan completes its assessment.
 func TestFullPassOwnRootJoinsAfterAnotherRootStarted(t *testing.T) {
@@ -253,9 +323,10 @@ func TestFullPassOwnRootJoinsAfterAnotherRootStarted(t *testing.T) {
 		canonical:      {RootID: "root-own", Incarnation: "v1"},
 		otherCanonical: {RootID: "root-other", Incarnation: "v1"},
 	}
-	cadence.RootIdentity = func(_ context.Context, _, path string) (scanbase.RequiredRoot, bool) {
+	cadence.RootVisible = func(context.Context, string, string) (bool, error) { return true, nil }
+	cadence.RootIdentity = func(_ context.Context, _, path string) (scanbase.RequiredRoot, bool, error) {
 		root, ok := roots[path]
-		return root, ok
+		return root, ok, nil
 	}
 	busy := occupyScanner(t, store, canonical, "lycaon-sast")
 	pass, err := cadence.RequestFull(t.Context(), dir, []string{"lycaon-sast"}, api.ScanTriggerManual,
