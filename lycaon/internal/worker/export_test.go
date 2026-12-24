@@ -1,13 +1,10 @@
 package worker
 
-import (
-	"context"
+// Reads and Store give the tests of a job's life through its landing, which
+// stand outside the package, the parts a queue is made of.
+func (q *SQLQueue) Reads() *TaskReads { return q.reads }
 
-	"github.com/lycaon/lycaon/pkg/api"
-)
+func (q *SQLQueue) Store() *SQLStore { return q.store }
 
-// AssessWorkspaceFiles merges files of a result still in its workspace, as every
-// answer about such a result does.
-func (s *MergeService) AssessWorkspaceFiles(ctx context.Context, chat ChatResults, task *api.WorkerTask, files []string) (PromoteAssessment, error) {
-	return s.reader().assessWorkspaceFiles(ctx, chat, task, files)
-}
+// CancellationResultForJob is the result a stopped round settles with.
+var CancellationResultForJob = cancellationResultForJob

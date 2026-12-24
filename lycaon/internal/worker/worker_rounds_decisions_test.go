@@ -98,7 +98,7 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 		WorkerRecords: records,
 		Reviews:       ops,
 		Plan:          plan,
-		ComposePrompt: testComposePrompt,
+		ComposePrompt: TestComposePrompt,
 	}))
 	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{
 		Ops:           ops,
@@ -106,7 +106,7 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 		Tasks:         services.Queue.reads,
 		Workers:       DefaultWorkersConfig(),
 		Plan:          plan,
-		ComposePrompt: testComposePrompt,
+		ComposePrompt: TestComposePrompt,
 	}))
 	testutil.FailErr(t, "register worker_cancel", RegisterWorkerCancelTool(reg, CancelToolDeps{
 		Cancel:  &CancelService{Queue: services.Queue, Tasks: services.Queue.reads},

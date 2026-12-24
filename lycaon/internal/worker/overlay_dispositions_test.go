@@ -369,7 +369,7 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 	f.merge.Names = records
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "RegisterWorkerTools", RegisterWorkerTools(reg, WorkerToolDeps{
-		Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Tasks, Plan: plantest.New(t, plantest.Deps(records)), 
+		Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Tasks, Plan: plantest.New(t, plantest.Deps(records)),
 		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
 			return brief.Goal, nil
 		},

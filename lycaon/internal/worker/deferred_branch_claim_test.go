@@ -149,7 +149,7 @@ func TestClaimWorkerBranchMountedViewSkipsBaselineTreeWalkAndExposesWorkspaceSta
 		t.Fatalf("mounted checkpoint binding: root=%q baseline=%q", claimed.WorkspaceRoot, claimed.WorkspaceBaselinePath)
 	}
 
-	view := requireMountedView(t, sel.Registry, claimed.WorkspaceRoot)
+	view := RequireMountedView(t, sel.Registry, claimed.WorkspaceRoot)
 	if stats := view.Core.Stats(); stats.LowerDirReads != 0 {
 		t.Fatalf("expected 0 lower ReadDir walks across mounted ClaimWorkerBranch + baseline bind, got %d", stats.LowerDirReads)
 	}

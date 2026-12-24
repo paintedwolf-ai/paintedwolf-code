@@ -45,16 +45,16 @@ func (r *answerStubResolver) Resolve(ctx context.Context, decision api.WorkerDec
 
 // shownOnce lets each job's question be answered once, as a request that
 // showed it would; hidden jobs were never shown.
-type shownOnce struct {
-	taken  map[string]bool
-	hidden map[string]bool
+type ShownOnce struct {
+	Taken  map[string]bool
+	Hidden map[string]bool
 }
 
-func (s *shownOnce) Take(_, jobID string, _ api.WorkerDecisionRequest) bool {
-	if s.hidden[jobID] || s.taken[jobID] {
+func (s *ShownOnce) Take(_, jobID string, _ api.WorkerDecisionRequest) bool {
+	if s.Hidden[jobID] || s.Taken[jobID] {
 		return false
 	}
-	s.taken[jobID] = true
+	s.Taken[jobID] = true
 	return true
 }
 
@@ -66,7 +66,7 @@ func answerDecisionService(t *testing.T, q *answerStubQueue, decisions sessionde
 		Tasks:     q,
 		Decisions: decisions,
 		Resolver:  resolver,
-		Shown:     &shownOnce{taken: map[string]bool{}, hidden: map[string]bool{}},
+		Shown:     &ShownOnce{Taken: map[string]bool{}, Hidden: map[string]bool{}},
 	}, resolver
 }
 
@@ -79,14 +79,14 @@ func TestAnswerDecisionNeedsAShownQuestion(t *testing.T) {
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "q", BlockerClass: api.WorkerBlockerDecision,
 	}))
 	svc, resolver := answerDecisionService(t, q, decisions)
-	svc.Shown.(*shownOnce).hidden["job-1"] = true
+	svc.Shown.(*ShownOnce).Hidden["job-1"] = true
 	_, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "yes", "")
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.DecisionNotShown || len(resolver.appended) != 0 {
 		t.Fatalf("unshown answer = %v appended = %d", err, len(resolver.appended))
 	}
-	delete(svc.Shown.(*shownOnce).hidden, "job-1")
-	svc.Shown.(*shownOnce).taken["job-1"] = true
+	delete(svc.Shown.(*ShownOnce).Hidden, "job-1")
+	svc.Shown.(*ShownOnce).Taken["job-1"] = true
 	if _, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "yes", ""); !errors.As(err, &reject) || reject.Code != policycode.DecisionNotShown {
 		t.Fatalf("second answer = %v", err)
 	}

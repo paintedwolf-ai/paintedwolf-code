@@ -23,8 +23,8 @@ func assertRecoveredSourceConflict(t *testing.T, service *MergeService, task *ap
 	if !errors.As(err, &rejection) || rejection.Code != policycode.OverlayPromoteConflict {
 		t.Fatalf("changed source did not produce structured promotion conflict: %v", err)
 	}
-	assertFileHolds(t, filepath.Join(source, "main.go"), "package external\n")
-	assertFileHolds(t, filepath.Join(task.WorkspaceRoot, "main.go"), "package worker\n")
+	AssertFileHolds(t, filepath.Join(source, "main.go"), "package external\n")
+	AssertFileHolds(t, filepath.Join(task.WorkspaceRoot, "main.go"), "package worker\n")
 	if got := strings.TrimSpace(gittest.Run(t, task.WorkspaceRoot, "rev-parse", "HEAD")); got != commit {
 		t.Fatalf("rejected promotion changed worker Git history: %s", got)
 	}
@@ -48,7 +48,7 @@ func assertRecoveredSourceConflict(t *testing.T, service *MergeService, task *ap
 	if !errors.Is(err, checkpoint.ErrStalePreviewTargetChanged) {
 		t.Fatalf("changed target bypassed bound preview: %v", err)
 	}
-	assertFileHolds(t, filepath.Join(source, "main.go"), "package main\n")
+	AssertFileHolds(t, filepath.Join(source, "main.go"), "package main\n")
 	_, err = service.PreviewForSession(t.Context(), "", task.ID, "summary", nil)
 	testutil.FailErr(t, "review retained checkpoint against resolved source", err)
 }

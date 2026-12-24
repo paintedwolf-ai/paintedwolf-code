@@ -131,7 +131,7 @@ type raceQualificationEnv struct {
 	ops        *workerops.Service
 	merge      *MergeService
 	answer     *AnswerDecisionService
-	shown      *shownOnce
+	shown      *ShownOnce
 	cancel     *CancelService
 	reg        *tools.DefaultRegistry
 	coord      workerrecords.Actor
@@ -205,7 +205,7 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 
 	msgStore := sessionstore.NewSQL(sqlDB)
 	msgStore.SetEventOutbox(outbox, &events.Publisher{})
-	shown := &shownOnce{taken: map[string]bool{}, hidden: map[string]bool{}}
+	shown := &ShownOnce{Taken: map[string]bool{}, Hidden: map[string]bool{}}
 	answer := &AnswerDecisionService{
 		Queue: queue, Tasks: queue.reads, Decisions: decisions, Resolver: NewSQLDecisionResolver(msgStore, queue),
 		Reject: rejectFmt, Shown: shown,
@@ -216,9 +216,9 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	agents := orchestrationtest.Registry(t)
 	plan := plantest.New(t, plantest.Deps(records))
 	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{
-		Queue: queue, Agents: agents, Workers: DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan, ComposePrompt: testComposePrompt,
+		Queue: queue, Agents: agents, Workers: DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan, ComposePrompt: TestComposePrompt,
 	}))
-	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{Ops: ops, Queue: queue, Tasks: queue.reads, Workers: DefaultWorkersConfig(), Plan: plan, ComposePrompt: testComposePrompt}))
+	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{Ops: ops, Queue: queue, Tasks: queue.reads, Workers: DefaultWorkersConfig(), Plan: plan, ComposePrompt: TestComposePrompt}))
 	testutil.FailErr(t, "register overlay tools", RegisterOverlayTools(reg, OverlayToolDeps{Merge: merge, Results: ops}))
 	testutil.FailErr(t, "register answer tool", RegisterAnswerDecisionTool(reg, AnswerDecisionToolDeps{Answer: answer, Workers: ops}))
 	testutil.FailErr(t, "register cancel tool", RegisterWorkerCancelTool(reg, CancelToolDeps{Cancel: cancel, Workers: ops}))
@@ -418,11 +418,11 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 
 	// While R3 is unsettled, rejecting or shelving R2 is refused, while previewing and promoting R2 are admitted.
 	_, _, err = e.invoke(t, "reject_overlay", "reject-while-working", map[string]any{"overlay_id": names2.Handle})
-	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
+	WantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 	_, _, err = e.invoke(t, ShelveOverlayTool, "shelve-while-working", map[string]any{"overlay_id": names2.Handle, "reason": "defer"})
-	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
+	WantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 	_, err = e.merge.RejectOverlay(t.Context(), "coord", job2.ID, "discard")
-	wantReject(t, err, policycode.OverlayRejectWorkerWorking.String())
+	WantReject(t, err, policycode.OverlayRejectWorkerWorking.String())
 	_, _, err = e.invoke(t, "preview_overlay", "preview-while-working", map[string]any{"overlay_id": names2.Handle})
 	testutil.FailErr(t, "preview sealed earlier result while later round is admitted", err)
 	_, _, err = e.invoke(t, "promote_overlay", "promote-while-working", map[string]any{"overlay_id": names2.Handle})
@@ -610,7 +610,7 @@ func TestPromotionRefreshFailureHoldAndClosedWorkerCallback(t *testing.T) {
 	_, _, err = e.invoke(t, InstructWorkerTool, "instruct-held", map[string]any{
 		"worker": "builder", "instructions": "continue while writer held",
 	})
-	wantReject(t, err, "INSTRUCT_WORKER_RECOVERING")
+	WantReject(t, err, "INSTRUCT_WORKER_RECOVERING")
 
 	// Clear writer hold; workspace fault still holds ClaimWorkerBranch without losing landed state;
 	// clearing workspace fault lets ClaimWorkerBranch retry preparation only and succeed.
@@ -711,24 +711,24 @@ func TestBlockingQuestionStopLineageAndOrdinaryPathContracts(t *testing.T) {
 	}
 
 	// Unshown question is refused with DECISION_NOT_SHOWN; instruct_worker while asking is refused.
-	e.shown.hidden[askJob.ID] = true
+	e.shown.Hidden[askJob.ID] = true
 	_, _, err = e.invoke(t, "answer_decision", "ans-hidden", map[string]any{"worker": "asker", "answer": "UTF-8"})
-	wantReject(t, err, policycode.DecisionNotShown.String())
+	WantReject(t, err, policycode.DecisionNotShown.String())
 	_, _, err = e.invoke(t, InstructWorkerTool, "instruct-while-asking", map[string]any{"worker": "asker", "instructions": "guess UTF-8"})
-	wantReject(t, err, "INSTRUCT_WORKER_ASKING")
+	WantReject(t, err, "INSTRUCT_WORKER_ASKING")
 
 	// Shown question resumes the same job; second answer in the same batch is refused.
-	delete(e.shown.hidden, askJob.ID)
+	delete(e.shown.Hidden, askJob.ID)
 	_, _, err = e.invoke(t, "answer_decision", "ans-ok", map[string]any{"worker": "asker", "answer": "Use UTF-8 everywhere"})
 	testutil.FailErr(t, "answer asking worker", err)
 	_, _, err = e.invoke(t, "answer_decision", "ans-twice", map[string]any{"worker": "asker", "answer": "Actually Latin-1"})
-	wantReject(t, err, policycode.DecisionNotFound.String())
+	WantReject(t, err, policycode.DecisionNotFound.String())
 
 	resumed, ok := e.queue.reads.Get(askJob.ID)
 	if !ok || resumed.Status != api.WorkerStatusPending {
 		t.Fatalf("resumed job = %+v, want same job pending again", resumed)
 	}
-	if n := countJobs(t, e.sqlDB); n != 2 {
+	if n := CountJobs(t, e.sqlDB); n != 2 {
 		t.Fatalf("answer_decision created competing job: count=%d, want 2", n)
 	}
 
@@ -742,7 +742,7 @@ func TestBlockingQuestionStopLineageAndOrdinaryPathContracts(t *testing.T) {
 
 	// Stale/unknown result handle returns structured recovery facts.
 	_, _, err = e.invoke(t, "promote_overlay", "stale-handle", map[string]any{"overlay_id": "result-nonexistent"})
-	wantReject(t, err, "RESULT_HANDLE_UNKNOWN")
+	WantReject(t, err, "RESULT_HANDLE_UNKNOWN")
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Data["overlay_id"] != "result-nonexistent" {
 		t.Fatalf("unknown handle reject data = %+v", reject)

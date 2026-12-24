@@ -69,5 +69,5 @@ func assertWorkerSourceOutageRetry(t *testing.T, service *MergeService, task *ap
 		t.Fatal("failed promotion detached the task checkpoint")
 	}
 	sourceoutage.Restore(t)
-	assertFileHolds(t, filepath.Join(source, "main.go"), "package main\n")
+	AssertFileHolds(t, filepath.Join(source, "main.go"), "package main\n")
 }

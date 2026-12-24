@@ -12,7 +12,7 @@ import (
 
 // skipWithoutMount turns on confinement, which a mounted view requires, and skips on a host with no
 // way to mount a view. Any other failure to mount is left for the test to report.
-func skipWithoutMount(t *testing.T, selector *adapter.Selector) {
+func SkipWithoutMount(t *testing.T, selector *adapter.Selector) {
 	t.Helper()
 	admissiontest.Enable(t)
 	testutil.RequireConfinement(t, confine.Available())

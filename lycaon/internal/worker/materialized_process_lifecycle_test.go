@@ -139,7 +139,7 @@ func runWorkerLifecyclePhase(t *testing.T, root, phase string, mounted, sourceCo
 	queue := queueServices.Queue
 	queue.Branches.SetBaselineStore(sourceledger.New(database, filepath.Join(root, "source-content"), sourceledger.Timing{}).Baselines)
 	queue.Branches.SetWorkerWorkspaceManager(manager)
-	fixture := &layeredWorkerFixture{db: database, queue: queue, manager: manager, source: source, branches: branches}
+	fixture := &LayeredWorkerFixture{Db: database, Queue: queue, Manager: manager, Source: source, Branches: branches}
 	if phase == "prepare" {
 		runPrepareLifecyclePhase(t, fixture, root, mounted, trace)
 		return
@@ -183,7 +183,7 @@ func runWorkerLifecyclePhase(t *testing.T, root, phase string, mounted, sourceCo
 			testutil.FailErr(t, "cleanup failed lifecycle", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
 		}
 	})
-	assertFileHolds(t, filepath.Join(task.WorkspaceRoot, "main.go"), "package worker\n")
+	AssertFileHolds(t, filepath.Join(task.WorkspaceRoot, "main.go"), "package worker\n")
 	if got := strings.TrimSpace(gittest.Run(t, task.WorkspaceRoot, "rev-parse", "HEAD")); got != fields[1] {
 		t.Fatalf("restart changed worker Git history: got %s want %s", got, fields[1])
 	}
@@ -211,7 +211,7 @@ func runWorkerLifecyclePhase(t *testing.T, root, phase string, mounted, sourceCo
 	if result.Status != api.WorkerMergeStatusMerged {
 		t.Fatalf("promotion = %+v", result)
 	}
-	assertFileHolds(t, filepath.Join(source, "main.go"), "package worker\n")
+	AssertFileHolds(t, filepath.Join(source, "main.go"), "package worker\n")
 	trace("post-promote-source-verified")
 	lease.Release()
 	trace("cleanup-destroy-start")
@@ -221,19 +221,19 @@ func runWorkerLifecyclePhase(t *testing.T, root, phase string, mounted, sourceCo
 	if _, err := os.Stat(task.WorkspaceRoot); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("cleanup retained worker tree: %v", err)
 	}
-	assertFileHolds(t, filepath.Join(source, "main.go"), "package worker\n")
+	AssertFileHolds(t, filepath.Join(source, "main.go"), "package worker\n")
 	trace("complete")
 }
 
 // runPrepareLifecyclePhase claims a worker over the lifecycle source, commits a change in it and
 // completes it with a published checkpoint, leaving a receipt for the next process.
-func runPrepareLifecyclePhase(t *testing.T, fixture *layeredWorkerFixture, root string, mounted bool, trace func(string)) {
+func runPrepareLifecyclePhase(t *testing.T, fixture *LayeredWorkerFixture, root string, mounted bool, trace func(string)) {
 	t.Helper()
-	source := fixture.source
+	source := fixture.Source
 	prepareLifecycleSource(t, source)
-	testdbseed.InsertProjectRootWithID(t, fixture.db, testdbseed.DefaultProjectID, "root-id", source)
+	testdbseed.InsertProjectRootWithID(t, fixture.Db, testdbseed.DefaultProjectID, "root-id", source)
 	trace("claim-start")
-	task := fixture.claim(t)
+	task := fixture.Claim(t)
 	trace("claim-complete")
 	snap, _, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
 	expected := adapter.PreparationMaterialized
@@ -248,14 +248,14 @@ func runPrepareLifecyclePhase(t *testing.T, fixture *layeredWorkerFixture, root 
 	gittest.Run(t, task.WorkspaceRoot, "commit", "-m", "worker commit")
 	commit := strings.TrimSpace(gittest.Run(t, task.WorkspaceRoot, "rev-parse", "HEAD"))
 	trace("git-commit-complete")
-	completed := fixture.completeWithChange(t, task, func() {})
+	completed := fixture.CompleteWithChange(t, task, func() {})
 	trace("checkpoint-complete")
 	_, manifest, published, err := session.OpenTaskCheckpointStore(completed, "")
 	testutil.FailErr(t, "checkpoint", err)
 	if !published || manifest.WorkerID != task.ID {
 		t.Fatal("completion published no checkpoint")
 	}
-	assertFileHolds(t, filepath.Join(source, "main.go"), "package main\n")
+	AssertFileHolds(t, filepath.Join(source, "main.go"), "package main\n")
 	testutil.FailErr(t, "persist phase receipt", os.WriteFile(filepath.Join(root, "phase.txt"), []byte(task.ID+"\n"+commit+"\n"), 0o600))
 }
 
