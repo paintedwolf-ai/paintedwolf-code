@@ -32,6 +32,7 @@ func TestPythonSplitsAndScreensEchoesAcrossResponses(t *testing.T) {
 func checkPythonStreamEchoes(t *testing.T, value string) {
 	t.Helper()
 	run, sess := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
 	put, err := run.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets.Put(t.Context(), secretcap.PutRequest{ProjectID: sess.ProjectID, ChatSessionID: run.session, SessionID: run.session, OperationID: "stream", Name: "stream fixture", Purpose: "verify response screening", Scope: secretcap.ScopeChat, Origin: secretcap.OriginGenerated, Value: value, Format: secretcap.FormatBase64URL, EntropyBits: 128})
 	testutil.FailErr(t, "create managed stream fixture", err)
 	ref := put.Metadata.Reference
@@ -188,6 +189,7 @@ print("both-bindings-screened")`
 
 func TestPythonManagedReferenceThroughPytest(t *testing.T) {
 	run, sess := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
 	ref := run.generatedReference(t, sess, secretcap.ScopeChat)
 	var received atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
