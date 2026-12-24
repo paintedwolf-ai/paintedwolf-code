@@ -197,7 +197,6 @@ var resumableWaits = []string{
 func TestInterruptedWaitResumesWithTheTimeLeft(t *testing.T) {
 	for _, wait := range resumableWaits {
 		t.Run(wait, func(t *testing.T) {
-			t.Parallel()
 			requireResumes(t, wait+`; echo "status $?"`, 100*time.Second)
 		})
 	}
@@ -214,7 +213,6 @@ func TestInterruptedProgramResumesWithItsState(t *testing.T) {
 	}
 	for seed := range int64(40) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
-			t.Parallel()
 			random := rand.New(rand.NewSource(seed))
 			var program []string
 			for range random.Intn(4) {
@@ -245,7 +243,6 @@ func TestInterruptedProgramStatesWhyItCannotResume(t *testing.T) {
 		`x=` + strings.Repeat("long", 2<<10) + `; sleep 600; echo "${#x}"`: commandprogram.ResumeGapLength,
 	} {
 		t.Run(string(want), func(t *testing.T) {
-			t.Parallel()
 			outcome, _ := newResumeFixture(t).interrupted(t, source, 100*time.Second)
 			if outcome.Resume.Unavailable != want {
 				t.Fatalf("%.80q resume %+v, want %s", source, *outcome.Resume, want)
@@ -270,7 +267,6 @@ func TestLostProgramResumesFromItsLatestWait(t *testing.T) {
 		{`{ sleep 600; echo in; }`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapPosition}},
 	} {
 		t.Run(tc.source, func(t *testing.T) {
-			t.Parallel()
 			f := newResumeFixture(t)
 			start := f.clock.Now()
 			parked, state := f.park(t, tc.source)
