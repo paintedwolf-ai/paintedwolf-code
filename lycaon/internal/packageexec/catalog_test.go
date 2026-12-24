@@ -196,7 +196,7 @@ func TestRegistryPreflightDistinguishesNotFoundFromUnavailable(t *testing.T) {
 		now: time.Now,
 	}
 	execution, preflightErr := service.Preflight(
-		t.Context(), map[string]any{"command": "npm install unclaimed-company-tool"}, "",
+		t.Context(), map[string]any{"command": "npm install unclaimed-company-tool"}, "", "",
 	)
 	testutil.FailErr(t, "preflight not-found package", preflightErr)
 	if execution == nil || len(execution.Packages) != 1 || execution.Packages[0].Status != api.PackageIdentityNotFound {
