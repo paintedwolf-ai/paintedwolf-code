@@ -34,8 +34,9 @@ type RecordRequestHost struct {
 	Preparers map[string]recordcommits.Preparer
 	// Approve reviews a commit's complete requests and may wait for a person. No
 	// lease, gate or main transaction is held meanwhile. A typed refusal refuses
-	// the commit.
-	Approve func(context.Context, []recordrelations.WriteRequest) error
+	// the commit. It returns the approval a person resolved, or nothing when no
+	// person was asked.
+	Approve func(context.Context, []recordrelations.WriteRequest) (string, error)
 }
 
 // AdmitsWrites reports whether the session's mode and the kind of call allow
@@ -150,9 +151,10 @@ func (r *RecordRequests) approved(ctx context.Context, operationID string, reque
 	if r.host.Approve == nil {
 		return proposal, nil
 	}
-	err = r.host.Approve(ctx, proposal.Requests())
+	approval, err := r.host.Approve(ctx, proposal.Requests())
 	switch {
 	case err == nil:
+		proposal.Approved(approval)
 		return proposal, nil
 	case errors.Is(err, ErrReviewDenied), Kind(err) == ReviewDenied:
 		return nil, classify(ReviewDenied, err)

@@ -2,20 +2,20 @@
 INSERT INTO record_commits (
     session_id, operation_id, position, tool_call_id, principal, state,
     commit_requests, end_requests, commit_outcome, end_outcome,
-    root_id, root_generation, holder, fence, created_at, settled_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?);
+    root_id, root_generation, holder, fence, created_at, settled_at, approval_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?);
 
 -- name: GetRecordCommit :one
 SELECT session_id, operation_id, position, tool_call_id, principal, state, set_aside,
     commit_requests, end_requests, commit_outcome, end_outcome,
-    root_id, root_generation, holder, fence, created_at, settled_at, stopped_at
+    root_id, root_generation, holder, fence, created_at, settled_at, stopped_at, approval_id
 FROM record_commits
 WHERE session_id = ? AND operation_id = ? AND position = ?;
 
 -- name: ListUnsettledRecordCommits :many
 SELECT session_id, operation_id, position, tool_call_id, principal, state, set_aside,
     commit_requests, end_requests, commit_outcome, end_outcome,
-    root_id, root_generation, holder, fence, created_at, settled_at, stopped_at
+    root_id, root_generation, holder, fence, created_at, settled_at, stopped_at, approval_id
 FROM record_commits
 WHERE session_id = ? AND state != 'settled'
 ORDER BY created_at, operation_id, position;
@@ -28,7 +28,7 @@ ORDER BY session_id;
 -- name: ListRecordCommitsForCall :many
 SELECT session_id, operation_id, position, tool_call_id, principal, state, set_aside,
     commit_requests, end_requests, commit_outcome, end_outcome,
-    root_id, root_generation, holder, fence, created_at, settled_at, stopped_at
+    root_id, root_generation, holder, fence, created_at, settled_at, stopped_at, approval_id
 FROM record_commits
 WHERE session_id = ? AND tool_call_id = ?
 ORDER BY created_at, operation_id, position;

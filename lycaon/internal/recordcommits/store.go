@@ -105,6 +105,9 @@ type Commit struct {
 	Key
 	ToolCallID string
 	Principal  string
+	// Approval is the approval a person resolved for the commit. It is empty when
+	// the rules asked nobody.
+	Approval string
 }
 
 // RootVerdict is what a root's own history says about one commit.

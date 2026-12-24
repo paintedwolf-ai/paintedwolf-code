@@ -340,8 +340,8 @@ func TestRecordsTransactionUpdateDeleteStagedOnlyAndApprovalDecline(t *testing.T
 	effects("v1", "v2", "v2")
 
 	declined := h.requests(relations)
-	declined.Approve = func(context.Context, []recordrelations.WriteRequest) error {
-		return fmt.Errorf("%w: declined", ErrReviewDenied)
+	declined.Approve = func(context.Context, []recordrelations.WriteRequest) (string, error) {
+		return "", fmt.Errorf("%w: declined", ErrReviewDenied)
 	}
 	if _, _, err := h.runWith("declined", declined, recordsPath, "INSERT INTO shared_findings(summary, body) VALUES ('declined', 'b')"); Kind(err) != ReviewDenied {
 		t.Fatalf("declined write: %q %v", Kind(err), err)

@@ -41,7 +41,7 @@ func (e *Executor) recordRequests(tc tools.ToolContext) *shell.RecordRequestHost
 			return id.String(), err
 		},
 		Preparers: make(map[string]recordcommits.Preparer, len(e.recordWrites.Preparers)),
-		Approve: func(ctx context.Context, requests []recordrelations.WriteRequest) error {
+		Approve: func(ctx context.Context, requests []recordrelations.WriteRequest) (string, error) {
 			return e.approveRecordRequests(ctx, tc, requests)
 		},
 	}
@@ -57,32 +57,36 @@ func (e *Executor) recordRequests(tc tools.ToolContext) *shell.RecordRequestHost
 
 // approveRecordRequests applies the person's approval rules to each request as
 // the tool call it stands for. The requests of one commit that need a person are
-// one card, which accepts or declines all of them.
-func (e *Executor) approveRecordRequests(ctx context.Context, tc tools.ToolContext, requests []recordrelations.WriteRequest) error {
+// one card, which accepts or declines all of them. It returns the resolved card.
+func (e *Executor) approveRecordRequests(ctx context.Context, tc tools.ToolContext, requests []recordrelations.WriteRequest) (string, error) {
 	if e.Approvals.approvalGate == nil {
-		return nil
+		return "", nil
 	}
 	reviews := make([]*hitl.PreparedApproval, 0, len(requests))
 	for _, r := range requests {
 		tool, args, err := e.recordWrites.Store.Act(r)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if tool == "" {
 			continue
 		}
 		review, err := e.reviewRecordRequest(hitl.WithApprovalPreparation(ctx), requestContext(tc, tool), tool, args)
 		if err != nil {
-			return refusedRequest(r, err)
+			return "", refusedRequest(r, err)
 		}
 		if review != nil {
 			reviews = append(reviews, review)
 		}
 	}
 	if len(reviews) == 0 {
-		return nil
+		return "", nil
 	}
-	return refusedRequest(requests[0], e.reviewRecordCommit(ctx, tc, reviews))
+	approval, err := e.reviewRecordCommit(ctx, tc, reviews)
+	if err != nil {
+		return "", refusedRequest(requests[0], err)
+	}
+	return approval, nil
 }
 
 // requestContext is the tool call's context without what belongs to the command
@@ -122,7 +126,7 @@ func (e *Executor) reviewRecordRequest(ctx context.Context, tc tools.ToolContext
 	return nil, err
 }
 
-func (e *Executor) reviewRecordCommit(ctx context.Context, tc tools.ToolContext, reviews []*hitl.PreparedApproval) error {
+func (e *Executor) reviewRecordCommit(ctx context.Context, tc tools.ToolContext, reviews []*hitl.PreparedApproval) (string, error) {
 	first := reviews[0].Request.ProposedAction
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{Tool: first.Invocation.Tool, ToolCallID: tc.Identity.ToolCallID, ActionID: first.Invocation.ActionID},
@@ -135,19 +139,19 @@ func (e *Executor) reviewRecordCommit(ctx context.Context, tc tools.ToolContext,
 	action.Invocation.Args = map[string]any{"requests": acts}
 	plan, decision, err := hitl.ComposeActionApprovals(action, reviews)
 	if err != nil {
-		return fmt.Errorf("compose the approval of a record commit: %w", err)
+		return "", fmt.Errorf("compose the approval of a record commit: %w", err)
 	}
 	final, err := e.Approvals.raiseAndWaitToolApproval(ctx, buildComposedApprovalRaise(action, plan, decision, preparedPreInvokeCollection{reviews: reviews}, tc))
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !hitl.CheckpointAuthorizes(final) {
-		return toolPolicyDeclineErr(e, final)
+		return "", toolPolicyDeclineErr(e, final)
 	}
 	for _, review := range reviews {
 		recordAuthorizedCheckpoint(ctx, *review.Request.ProposedAction, final)
 	}
-	return nil
+	return final.CheckpointID, nil
 }
 
 // refusedRequest makes a decision of the approval one about the request. An

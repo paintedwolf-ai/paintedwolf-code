@@ -108,7 +108,7 @@ func (q *Queries) DeletePreparedRecordCommit(ctx context.Context, arg DeletePrep
 const getRecordCommit = `-- name: GetRecordCommit :one
 SELECT session_id, operation_id, position, tool_call_id, principal, state, set_aside,
     commit_requests, end_requests, commit_outcome, end_outcome,
-    root_id, root_generation, holder, fence, created_at, settled_at, stopped_at
+    root_id, root_generation, holder, fence, created_at, settled_at, stopped_at, approval_id
 FROM record_commits
 WHERE session_id = ? AND operation_id = ? AND position = ?
 `
@@ -141,6 +141,7 @@ func (q *Queries) GetRecordCommit(ctx context.Context, arg GetRecordCommitParams
 		&i.CreatedAt,
 		&i.SettledAt,
 		&i.StoppedAt,
+		&i.ApprovalID,
 	)
 	return i, err
 }
@@ -149,8 +150,8 @@ const insertRecordCommit = `-- name: InsertRecordCommit :exec
 INSERT INTO record_commits (
     session_id, operation_id, position, tool_call_id, principal, state,
     commit_requests, end_requests, commit_outcome, end_outcome,
-    root_id, root_generation, holder, fence, created_at, settled_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    root_id, root_generation, holder, fence, created_at, settled_at, approval_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
 `
 
 type InsertRecordCommitParams struct {
@@ -169,6 +170,7 @@ type InsertRecordCommitParams struct {
 	Holder         string         `json:"holder"`
 	CreatedAt      string         `json:"created_at"`
 	SettledAt      string         `json:"settled_at"`
+	ApprovalID     string         `json:"approval_id"`
 }
 
 func (q *Queries) InsertRecordCommit(ctx context.Context, arg InsertRecordCommitParams) error {
@@ -188,6 +190,7 @@ func (q *Queries) InsertRecordCommit(ctx context.Context, arg InsertRecordCommit
 		arg.Holder,
 		arg.CreatedAt,
 		arg.SettledAt,
+		arg.ApprovalID,
 	)
 	return err
 }
@@ -195,7 +198,7 @@ func (q *Queries) InsertRecordCommit(ctx context.Context, arg InsertRecordCommit
 const listRecordCommitsForCall = `-- name: ListRecordCommitsForCall :many
 SELECT session_id, operation_id, position, tool_call_id, principal, state, set_aside,
     commit_requests, end_requests, commit_outcome, end_outcome,
-    root_id, root_generation, holder, fence, created_at, settled_at, stopped_at
+    root_id, root_generation, holder, fence, created_at, settled_at, stopped_at, approval_id
 FROM record_commits
 WHERE session_id = ? AND tool_call_id = ?
 ORDER BY created_at, operation_id, position
@@ -234,6 +237,7 @@ func (q *Queries) ListRecordCommitsForCall(ctx context.Context, arg ListRecordCo
 			&i.CreatedAt,
 			&i.SettledAt,
 			&i.StoppedAt,
+			&i.ApprovalID,
 		); err != nil {
 			return nil, err
 		}
@@ -280,7 +284,7 @@ func (q *Queries) ListSessionsWithUnsettledRecordCommits(ctx context.Context) ([
 const listUnsettledRecordCommits = `-- name: ListUnsettledRecordCommits :many
 SELECT session_id, operation_id, position, tool_call_id, principal, state, set_aside,
     commit_requests, end_requests, commit_outcome, end_outcome,
-    root_id, root_generation, holder, fence, created_at, settled_at, stopped_at
+    root_id, root_generation, holder, fence, created_at, settled_at, stopped_at, approval_id
 FROM record_commits
 WHERE session_id = ? AND state != 'settled'
 ORDER BY created_at, operation_id, position
@@ -314,6 +318,7 @@ func (q *Queries) ListUnsettledRecordCommits(ctx context.Context, sessionID stri
 			&i.CreatedAt,
 			&i.SettledAt,
 			&i.StoppedAt,
+			&i.ApprovalID,
 		); err != nil {
 			return nil, err
 		}
