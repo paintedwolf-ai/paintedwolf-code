@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -250,7 +251,7 @@ func failedBeforeSending(err error) bool {
 	var dns *net.DNSError
 	var op *net.OpError
 	var tlsFault *TLSFault
-	if errors.As(err, &dns) || errors.As(err, &tlsFault) {
+	if errors.As(err, &dns) || errors.As(err, &tlsFault) || errors.Is(err, socketref.ErrUnbound) {
 		return true
 	}
 	return errors.As(err, &op) && op.Op == "dial"

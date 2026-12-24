@@ -1,14 +1,19 @@
 package curl
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -80,6 +85,62 @@ func TestCurlAndPythonAgreeOnFailedRequests(t *testing.T) {
 			}
 			if r.result.EffectCertainty != tc.want || records[0].EffectCertainty != tc.want {
 				t.Fatalf("curl %q, python %q, want %q", r.result.EffectCertainty, records[0].EffectCertainty, tc.want)
+			}
+		})
+	}
+}
+
+// limitedWriter accepts a number of writes and fails the rest with err.
+type limitedWriter struct {
+	accept int
+	err    error
+}
+
+func (w *limitedWriter) Write(b []byte) (int, error) {
+	if w.accept == 0 {
+		return 0, w.err
+	}
+	w.accept--
+	return len(b), nil
+}
+
+// A request that was answered stays an effect when its output cannot be
+// written, and is never reported as a connection that failed.
+func TestCurlAnsweredRequestSurvivesItsOutput(t *testing.T) {
+	h := newHarness(t)
+	var answered atomic.Int32
+	server := fixedServer(t, func(w http.ResponseWriter, r *http.Request) {
+		answered.Add(1)
+		// The destination was free when curl looked at it before the request.
+		_ = os.Mkdir(h.path("taken"), 0o700)
+		_, _ = io.WriteString(w, "deleted\n")
+	})
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		accept int
+		err    error
+	}{
+		{"reader closed", nil, 0, commandprogram.ErrConsumerClosed},
+		{"byte limit", nil, 0, &commandprogram.StreamLimitError{Limit: "stream_bytes", Maximum: 1, Observed: 8}},
+		{"write-out", []string{"-w", "%{http_code}"}, 1, errors.New("output is gone")},
+		{"output file", []string{"-o", "taken"}, 0, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			answered.Store(0)
+			testutil.FailErr(t, "free destination", os.RemoveAll(h.path("taken")))
+			prepared, _, err := h.prepare(append([]string{"-sS", "-X", http.MethodDelete, server.URL}, tc.args...)...)
+			testutil.FailErr(t, "prepare", err)
+			var stderr bytes.Buffer
+			result, err := prepared.InvokeOwner(t.Context(), h.tc, commandprogram.Streams{Output: &limitedWriter{tc.accept, tc.err}, Error: &stderr})
+			if answered.Load() != 1 || err == nil || result.Validate() != nil || result.EffectCertainty != toolcontract.EffectCompleted {
+				t.Fatalf("answered %d, settled %+v %v", answered.Load(), result, err)
+			}
+			if tc.err != nil && err != tc.err { //nolint:errorlint // The pipeline recognizes only the pipe's own error.
+				t.Fatalf("the writer's error became %v", err)
+			}
+			if result.Status != 23 || !contains(stderr.String(), "curl: (23)") {
+				t.Fatalf("status %d, stderr %q", result.Status, stderr.String())
 			}
 		})
 	}

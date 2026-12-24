@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
+	"syscall"
 )
 
 // tempRoot reads its folder freely and alters it only through alter, open and
@@ -50,6 +51,16 @@ func (r *tempRoot) open(rel string, flag int, perm fs.FileMode) (*tempFile, erro
 	}
 	if err != nil {
 		return nil, err
+	}
+	if first != flag && !creates {
+		// Asking to create an existing folder is refused, as open(2) does.
+		if info, err := f.Stat(); err != nil || info.IsDir() {
+			_ = f.Close()
+			if err == nil {
+				err = &fs.PathError{Op: "open", Path: rel, Err: syscall.EISDIR}
+			}
+			return nil, err
+		}
 	}
 	if creates {
 		r.changed.Store(true)

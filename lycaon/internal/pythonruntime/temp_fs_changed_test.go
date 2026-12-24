@@ -36,6 +36,12 @@ func TestConfinedTempFSReportsChanges(t *testing.T) {
 		{"open for writing", open("kept", rw, nil), false},
 		{"create an existing file", open("kept", create, nil), false},
 		{"write nothing", open("kept", rw, func(f experimentalsys.File) experimentalsys.Errno { _, e := f.Write(nil); return e }), false},
+		{"create an existing folder", func(fs *ConfinedTempFS) experimentalsys.Errno {
+			if _, e := fs.OpenFile("folder", experimentalsys.O_RDONLY|experimentalsys.O_CREAT, 0); e != experimentalsys.EISDIR {
+				return experimentalsys.EINVAL
+			}
+			return 0
+		}, false},
 		{"remove a missing file", func(fs *ConfinedTempFS) experimentalsys.Errno { fs.Unlink("missing"); return 0 }, false},
 		{"stat", func(fs *ConfinedTempFS) experimentalsys.Errno { _, e := fs.Stat("kept"); return e }, false},
 		{"create", open("new", create, nil), true},
@@ -55,6 +61,7 @@ func TestConfinedTempFSReportsChanges(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(dir, "kept"), []byte("kept"), 0o600))
+			testutil.FailErr(t, "seed folder", os.Mkdir(filepath.Join(dir, "folder"), 0o700))
 			testutil.FailErr(t, "seed link", os.Symlink("absent", filepath.Join(dir, "dangling")))
 			fs, err := NewConfinedTempFS(dir, false, nil)
 			testutil.FailErr(t, "open folder", err)

@@ -3,6 +3,7 @@
 package curl
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -16,10 +17,11 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-func serveSocket(t *testing.T) string {
+func listenSocket(t *testing.T, handler http.HandlerFunc) (string, net.Listener) {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "pw-curl-sock-") //nolint:usetesting // Unix socket addresses have a kernel byte limit.
 	testutil.FailErr(t, "create socket dir", err)
@@ -27,12 +29,11 @@ func serveSocket(t *testing.T) string {
 	path := filepath.Join(dir, "d.sock")
 	listener, err := net.Listen("unix", path)
 	testutil.FailErr(t, "listen", err)
-	server := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, "daemon "+r.Host+r.URL.Path)
-	})}
+	listener.(*net.UnixListener).SetUnlinkOnClose(false)
+	server := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: handler}
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(func() { _ = server.Close() })
-	return path
+	return path, listener
 }
 
 // The socket is the request's destination: it is reviewed as the operation's
@@ -63,24 +64,53 @@ func TestCurlUnixSocketIsReviewedAsTheDestination(t *testing.T) {
 	}
 }
 
+// reviewSocket gives h the socket as the executor retains a reviewed argument.
+func (h *harness) reviewSocket(path string) context.Context {
+	h.t.Helper()
+	ctx, scope := socketref.WithScope(h.t.Context())
+	h.t.Cleanup(scope.Close)
+	h.t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(filepath.Dir(path), "state"))
+	grant, err := confine.ResolveSocketRequest(path)
+	testutil.FailErr(h.t, "resolve socket", err)
+	grant.Binding.Enforcement = socketref.RetainedObject
+	grant, err = confine.CaptureSocketGrant(ctx, grant)
+	testutil.FailErr(h.t, "retain reviewed socket", err)
+	h.tc.Socket.SocketGrants = []confine.SocketGrant{grant}
+	h.tc.Socket.DurableSocketGrants = []confine.SocketGrant{grant}
+	return ctx
+}
+
+// A service that goes away after it answered a redirect leaves the answered
+// request behind; one that was never there leaves nothing.
+func TestCurlUnixSocketGoneAfterARedirectKeepsTheAnsweredRequest(t *testing.T) {
+	h := newHarness(t)
+	service := make(chan net.Listener, 1)
+	path, listener := listenSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = (<-service).Close()
+		w.Header().Set("Connection", "close")
+		http.Redirect(w, r, "/next", http.StatusTemporaryRedirect)
+	})
+	service <- listener
+	ctx := h.reviewSocket(path)
+	args := []string{"-sS", "-L", "-X", http.MethodDelete, "--unix-socket", path, "http://localhost/item"}
+	for _, want := range []toolcontract.EffectCertainty{toolcontract.EffectCompleted, toolcontract.EffectNone} {
+		r := h.curl(ctx, args...)
+		if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != policycode.SandboxSocketPathChanged || r.result.EffectCertainty != want {
+			t.Fatalf("settled %+v %v, want %s", r.result, r.err, want)
+		}
+	}
+}
+
 func TestCurlUnixSocketReachesItsReviewedService(t *testing.T) {
 	h := newHarness(t)
-	path := serveSocket(t)
+	path, _ := listenSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "daemon "+r.Host+r.URL.Path)
+	})
 	refused := h.curl(t.Context(), "-s", "--unix-socket", path, "http://localhost/version")
 	if reject := toolrejection.AsToolReject(refused.err); reject == nil || reject.Code != policycode.SandboxSocketPermitRequired {
 		t.Fatalf("unreviewed socket: %v", refused.err)
 	}
-	// The executor retains a reviewed socket argument as an object, as here.
-	ctx, scope := socketref.WithScope(t.Context())
-	t.Cleanup(scope.Close)
-	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(filepath.Dir(path), "state"))
-	grant, err := confine.ResolveSocketRequest(path)
-	testutil.FailErr(t, "resolve socket", err)
-	grant.Binding.Enforcement = socketref.RetainedObject
-	grant, err = confine.CaptureSocketGrant(ctx, grant)
-	testutil.FailErr(t, "retain reviewed socket", err)
-	h.tc.Socket.SocketGrants = []confine.SocketGrant{grant}
-	h.tc.Socket.DurableSocketGrants = []confine.SocketGrant{grant}
+	ctx := h.reviewSocket(path)
 	r := h.curl(ctx, "-s", "--max-time", "5", "--unix-socket", path, "http://localhost/version")
 	testutil.FailErr(t, "reviewed socket request", r.err)
 	if r.result.Status != 0 || r.stdout != "daemon localhost/version" {
