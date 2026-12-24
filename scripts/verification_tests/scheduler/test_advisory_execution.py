@@ -364,6 +364,17 @@ class WaitAdvisoryTests(unittest.TestCase):
         line = b'wait advisory: {"type":"wait_advisory","id":1,"test":"TestFlood","step":"unspecified_wait"}\n'
         emitted = flood.feed(line * 20)
         self.assertEqual(len(emitted), 4)
+        self.assertEqual(flood.finish(), [])
+
+        # Trailing line without newline and invalid field shapes are handled safely.
+        tail = wait_advisory.StreamScanner()
+        self.assertEqual(tail.feed(b'wait advisory: {"type":"wait_advisory","id":9,"test":"TestTail","step":"session_idle_publication"}'), [])
+        self.assertEqual(len(tail.finish()), 1)
+        self.assertIsNone(wait_advisory.parse_line('wait advisory: {"type":"other","id":1,"test":"A","step":"s"}'))
+        self.assertIsNone(wait_advisory.parse_line('wait advisory: {"type":"wait_advisory","id":-1,"test":"A","step":"s"}'))
+        self.assertEqual(wait_advisory.safe_test_id(None), wait_advisory.UNKNOWN_TEST)
+        self.assertEqual(wait_advisory.safe_stage_id(None), wait_advisory.UNKNOWN_STAGE)
+        self.assertEqual(wait_advisory.safe_package_id(None), wait_advisory.UNKNOWN_PACKAGE)
 
         # Deeply nested JSON under MAX_LINE_BYTES must drop cleanly without crashing supervision.
         deep_nested = b"wait advisory: " + (b"[" * 2000) + (b"]" * 2000) + b"\n"
