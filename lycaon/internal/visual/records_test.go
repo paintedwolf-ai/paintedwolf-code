@@ -44,7 +44,7 @@ func TestRecordsCommitRollsBackWhenProjectionFails(t *testing.T) {
 		Write: func(context.Context, *sql.Tx, string, ArtifactRecord) error { return boom },
 	})
 
-	err := records.Commit(t.Context(), recordFor(f, "art-projection", []byte("bytes")))
+	_, err := records.Commit(t.Context(), recordFor(f, "art-projection", []byte("bytes")))
 	if !errors.Is(err, boom) {
 		t.Fatalf("Commit error = %v want the projection failure", err)
 	}
@@ -62,7 +62,7 @@ func TestRecordsCommitRollsBackWhenOutboxFails(t *testing.T) {
 	testutil.FailErr(t, "drop event_outbox", err)
 	records := NewRecords(f.sqlDB, eventoutbox.New(f.sqlDB, nil), testProjection())
 
-	if err := records.Commit(t.Context(), recordFor(f, "art-outbox", []byte("bytes"))); err == nil {
+	if _, err := records.Commit(t.Context(), recordFor(f, "art-outbox", []byte("bytes"))); err == nil {
 		t.Fatal("Commit succeeded with no event plane to announce it")
 	}
 	if n := countRows(t, f.sqlDB, `SELECT COUNT(*) FROM artifacts WHERE id = ?`, "art-outbox"); n != 0 {
@@ -76,10 +76,10 @@ func TestRecordsCommitRollsBackWhenOutboxFails(t *testing.T) {
 func TestRecordsRefuseToWriteWithNoOutbox(t *testing.T) {
 	f := newDurableFixture(t, []string{"root-1"})
 	records := NewRecords(f.sqlDB, nil, testProjection())
-	if err := records.Commit(t.Context(), recordFor(f, "art-unwired", []byte("bytes"))); !errors.Is(err, eventoutbox.ErrNotWired) {
+	if _, err := records.Commit(t.Context(), recordFor(f, "art-unwired", []byte("bytes"))); !errors.Is(err, eventoutbox.ErrNotWired) {
 		t.Fatalf("Commit error = %v want ErrNotWired", err)
 	}
-	if _, _, err := records.SoftDelete(t.Context(), f.project, "art-unwired", "human_delete"); !errors.Is(err, eventoutbox.ErrNotWired) {
+	if _, err := records.SoftDelete(t.Context(), f.project, "art-unwired", "human_delete"); !errors.Is(err, eventoutbox.ErrNotWired) {
 		t.Fatalf("SoftDelete error = %v want ErrNotWired", err)
 	}
 }
@@ -88,11 +88,11 @@ func TestRecordsCommitRefusesToReviveATombstone(t *testing.T) {
 	f := newDurableFixture(t, []string{"root-1"})
 	records := NewRecords(f.sqlDB, eventoutbox.New(f.sqlDB, nil), testProjection())
 	rec := recordFor(f, "art-tombstoned", []byte("bytes"))
-	testutil.FailErr(t, "first commit", records.Commit(t.Context(), rec))
+	commitRecord(t, "first commit", records, rec)
 	_, _, err := records.SoftDelete(t.Context(), f.project, rec.ID, "human_delete")
 	testutil.FailErr(t, "soft delete", err)
 
-	if err := records.Commit(t.Context(), rec); !errors.Is(err, ErrArtifactDeleted) {
+	if _, err := records.Commit(t.Context(), rec); !errors.Is(err, ErrArtifactDeleted) {
 		t.Fatalf("re-commit error = %v want ErrArtifactDeleted", err)
 	}
 	stored, found, err := records.GetInProject(t.Context(), f.project, rec.ID)
@@ -107,7 +107,7 @@ func TestRecordsClaimedIDSkipsTombstones(t *testing.T) {
 	records := NewRecords(f.sqlDB, eventoutbox.New(f.sqlDB, nil), testProjection())
 	rec := recordFor(f, "art-claimed", []byte("bytes"))
 	rec.OperationID, rec.NaturalKey = "op-1", "slot-1"
-	testutil.FailErr(t, "commit", records.Commit(t.Context(), rec))
+	commitRecord(t, "commit", records, rec)
 
 	claimed, err := records.ClaimedID(t.Context(), f.project, "op-1", "slot-1")
 	testutil.FailErr(t, "ClaimedID before delete", err)
@@ -125,7 +125,7 @@ func TestRecordsClaimedIDSkipsTombstones(t *testing.T) {
 	// A successor can claim both keys.
 	next := recordFor(f, "art-successor", []byte("more bytes"))
 	next.OperationID, next.NaturalKey = "op-1", "slot-1"
-	testutil.FailErr(t, "successor commit", records.Commit(t.Context(), next))
+	commitRecord(t, "successor commit", records, next)
 }
 
 func TestRecordsFindByEvidenceHandleReturnsNewestLive(t *testing.T) {
@@ -133,10 +133,10 @@ func TestRecordsFindByEvidenceHandleReturnsNewestLive(t *testing.T) {
 	records := NewRecords(f.sqlDB, eventoutbox.New(f.sqlDB, nil), testProjection())
 	older := recordFor(f, "art-z-older", []byte("older"))
 	older.EvidenceHandle, older.CreatedAt = "capture#1", time.Now().UTC().Format(time.RFC3339Nano)
-	testutil.FailErr(t, "commit older", records.Commit(t.Context(), older))
+	commitRecord(t, "commit older", records, older)
 	newer := recordFor(f, "art-a-newer", []byte("newer"))
 	newer.EvidenceHandle, newer.CreatedAt = "capture#1", older.CreatedAt
-	testutil.FailErr(t, "commit newer", records.Commit(t.Context(), newer))
+	commitRecord(t, "commit newer", records, newer)
 
 	got, found, err := records.FindByEvidenceHandle(t.Context(), "root-1", "capture#1")
 	testutil.FailErr(t, "FindByEvidenceHandle", err)
@@ -149,5 +149,42 @@ func TestRecordsFindByEvidenceHandleReturnsNewestLive(t *testing.T) {
 	testutil.FailErr(t, "FindByEvidenceHandle after delete", err)
 	if !found || got.ID != older.ID {
 		t.Fatalf("handle after delete resolved to %q found=%v want %q", got.ID, found, older.ID)
+	}
+}
+
+func commitRecord(t *testing.T, what string, records *Records, rec ArtifactRecord) ArtifactRecord {
+	t.Helper()
+	prior, err := records.Commit(t.Context(), rec)
+	testutil.FailErr(t, what, err)
+	return prior
+}
+
+func TestRecordsCommitReplacesTheRecordStoredAtThatMoment(t *testing.T) {
+	f := newDurableFixture(t, []string{"root-1"})
+	projection := testProjection()
+	var projected []ArtifactRecord
+	projection.Write = func(_ context.Context, _ *sql.Tx, _ string, rec ArtifactRecord) error {
+		projected = append(projected, rec)
+		return nil
+	}
+	records := NewRecords(f.sqlDB, eventoutbox.New(f.sqlDB, nil), projection)
+
+	first := recordFor(f, "art-replaced", []byte("first"))
+	first.CreatedAt = "2026-01-01T00:00:00Z"
+	if prior := commitRecord(t, "first commit", records, first); prior.ID != "" {
+		t.Fatalf("a new record replaced %+v", prior)
+	}
+	second := recordFor(f, first.ID, []byte("second"))
+	second.CreatedAt = "2026-01-02T00:00:00Z"
+	if prior := commitRecord(t, "second commit", records, second); prior.ContentHash != first.ContentHash {
+		t.Fatalf("replaced content = %q want %q", prior.ContentHash, first.ContentHash)
+	}
+	stored, found, err := records.GetInProject(t.Context(), f.project, first.ID)
+	testutil.FailErr(t, "reload record", err)
+	if !found || stored.ContentHash != second.ContentHash || stored.CreatedAt != first.CreatedAt {
+		t.Fatalf("stored record = %+v", stored)
+	}
+	if last := projected[len(projected)-1]; last.CreatedAt != first.CreatedAt {
+		t.Fatalf("the projection got the creation time %q, stored is %q", last.CreatedAt, first.CreatedAt)
 	}
 }
