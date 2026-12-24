@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/blueprintfile"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -19,7 +20,7 @@ func TestStartLeavesPlansAloneWhenTheWaitingPlanCannotBeTaken(t *testing.T) {
 			database := testdbfixture.Open(t, "scaffold.db")
 			testdbseed.InsertSession(t, database, "sess-1", testdbseed.DefaultProjectID)
 			manager.Blueprints.Scaffold.Store = workflowpersistence.NewSessionScaffoldSQLStore(database)
-			waiting, err := manager.Blueprints.Creator.CreateBlueprint(ctx, testdbseed.DefaultProjectID, "", "", "plan")
+			waiting, err := manager.Blueprints.Creator.CreateBlueprint(ctx, testdbseed.DefaultProjectID, blueprintfile.PlaceholderTitle, "", "plan")
 			testutil.FailErr(t, "create waiting plan", err)
 			testutil.FailErr(t, "store waiting plan", manager.Blueprints.Scaffold.SetPendingBlueprintLaunchPath(ctx, "sess-1", waiting))
 			start := func() (string, error) {
