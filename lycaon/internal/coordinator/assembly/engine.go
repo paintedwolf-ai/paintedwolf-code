@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -495,7 +496,7 @@ func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, respo
 		}
 	}
 	if recorder := deps.Deliveries.Messages; recorder != nil {
-		if pending := append(turn.PendingMessages, QueriedMessages(delivered)...); len(pending) > 0 {
+		if pending := slices.Concat(turn.PendingMessages, QueriedMessages(delivered)); len(pending) > 0 {
 			if err := recorder.CommitMessages(ctx, sessionID, responseID, pending); err != nil {
 				return err
 			}

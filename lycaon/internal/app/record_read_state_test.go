@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"math/rand/v2"
 	"testing"
@@ -45,215 +46,272 @@ func (m readStateMessage) state() string {
 	return "unread"
 }
 
+// readStateWorld is one coordinator with its workers, their store and what the
+// generated steps did to each message.
+type readStateWorld struct {
+	t           *testing.T
+	db          *sql.DB
+	store       *workerrecords.Store
+	rng         *rand.Rand
+	clock       time.Time
+	step        int
+	coord, host workerrecords.Actor
+	workers     []*readStateWorker
+
+	// states and laterOpenings count what the relations showed.
+	states        map[string]int
+	laterOpenings int
+}
+
+func newReadStateWorld(t *testing.T) *readStateWorld {
+	t.Helper()
+	w := &readStateWorld{t: t, db: testdbfixture.Open(t, "read-state.db"), rng: rand.New(rand.NewPCG(43, 13)),
+		clock: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC), states: map[string]int{},
+		coord: workerrecords.Actor{SessionID: "sess-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "sess-coord"},
+		host:  workerrecords.Actor{SessionID: "sess-coord", Role: workerrecords.RoleHost, PrincipalID: "settlement"}}
+	testdbseed.InsertSession(t, w.db, "sess-coord", testdbseed.DefaultProjectID)
+	w.store = workerrecords.New(w.db)
+	for i := range 3 {
+		child := fmt.Sprintf("sess-child-%d", i)
+		testdbseed.InsertChildSession(t, w.db, child, "sess-coord")
+		made, err := w.store.CreateWorker(t.Context(), w.coord, workerrecords.Op{ID: "create-" + child}, workerrecords.WorkerSpec{
+			Name: child, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: child,
+		})
+		testutil.FailErr(t, "create worker", err)
+		worker := &readStateWorker{id: made.WorkerID, child: child, sent: map[int64]*readStateMessage{},
+			actor: workerrecords.Actor{SessionID: child, Role: workerrecords.RoleWorker, PrincipalID: child}}
+		w.workers = append(w.workers, worker)
+		w.admit(worker)
+	}
+	return w
+}
+
+func (w *readStateWorld) admit(worker *readStateWorker) {
+	w.t.Helper()
+	ctx := w.t.Context()
+	worker.jobs++
+	worker.job = fmt.Sprintf("%s-job-%d", worker.child, worker.jobs)
+	_, err := w.db.ExecContext(ctx, `INSERT INTO worker_jobs (
+		id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at
+	) VALUES (?, ?, 'sess-coord', ?, 'implementer', 'pending', 'p', 'b', ?)`, worker.job, testdbseed.DefaultProjectID, worker.child, timelayout.Format(w.clock))
+	testutil.FailErr(w.t, "insert job", err)
+	tx, err := w.db.BeginTx(ctx, nil)
+	testutil.FailErr(w.t, "begin admit", err)
+	defer func() { _ = tx.Rollback() }()
+	_, err = w.store.AdmitRoundTx(ctx, tx, w.host, "admit-"+worker.job, worker.id, workerrecords.RoundSpec{
+		JobID: worker.job, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local",
+	})
+	testutil.FailErr(w.t, "admit "+worker.job, err)
+	testutil.FailErr(w.t, "commit admit", tx.Commit())
+}
+
+// roster is the board's worker list, counted by the store.
+func (w *readStateWorld) roster() appWorkerRosterSource {
+	return appWorkerRosterSource{rootSession: "sess-coord", records: w.store, namedWorkers: func(ctx context.Context, _ string) ([]api.BoardWorker, error) {
+		var out []api.BoardWorker
+		for _, worker := range w.workers {
+			unread, err := w.store.Messages.UnreadCoordinatorCount(ctx, w.coord, worker.id)
+			if err != nil {
+				return nil, err
+			}
+			waiting, err := w.store.Messages.RepliesWaitingCount(ctx, w.coord, worker.id)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, api.BoardWorker{WorkerID: worker.id, Name: worker.child, State: api.WorkerStateWorking, UnreadMessageCount: unread, RepliesWaiting: waiting})
+		}
+		return out, nil
+	}}
+}
+
+// openings maps each message to the latest round that opened with it.
+func (w *readStateWorld) openings() map[string]int64 {
+	w.t.Helper()
+	rows, err := w.db.QueryContext(w.t.Context(), `SELECT worker_id, seq, MAX(round) FROM worker_round_openings GROUP BY worker_id, seq`)
+	testutil.FailErr(w.t, "read openings", err)
+	defer func() { _ = rows.Close() }()
+	out := map[string]int64{}
+	for rows.Next() {
+		var id string
+		var seq, round int64
+		testutil.FailErr(w.t, "scan opening", rows.Scan(&id, &seq, &round))
+		out[fmt.Sprintf("%s/%d", id, seq)] = round
+	}
+	testutil.FailErr(w.t, "openings", rows.Err())
+	return out
+}
+
+func (w *readStateWorld) act() {
+	w.clock = w.clock.Add(time.Second)
+	worker := w.workers[w.rng.IntN(len(w.workers))]
+	var seqs []int64
+	for seq := int64(1); len(seqs) < len(worker.sent); seq++ {
+		if worker.sent[seq] != nil {
+			seqs = append(seqs, seq)
+		}
+	}
+	action := w.rng.IntN(6)
+	if len(seqs) == 0 {
+		action = 0
+	}
+	switch action {
+	case 0, 1:
+		w.send(worker, seqs)
+	case 2:
+		w.read(worker, seqs[w.rng.IntN(len(seqs))])
+	case 3:
+		w.block(worker, seqs[w.rng.IntN(len(seqs))])
+	case 4:
+		n, err := db.New(w.db).SettleWorkerRoundByJob(w.t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(timelayout.Format(w.clock)), JobID: worker.job})
+		testutil.FailErr(w.t, "settle", err)
+		if n != 1 {
+			w.t.Fatalf("settle %s touched %d rounds", worker.job, n)
+		}
+		w.admit(worker)
+	}
+}
+
+func (w *readStateWorld) send(worker *readStateWorker, seqs []int64) {
+	w.t.Helper()
+	toCoordinator := w.rng.IntN(2) == 0
+	spec := workerrecords.MessageSpec{Body: fmt.Sprintf("message %d", w.step), NeedsReply: toCoordinator && w.rng.IntN(2) == 0}
+	sender := w.coord
+	if toCoordinator {
+		sender = worker.actor
+	} else {
+		for _, seq := range seqs {
+			if m := worker.sent[seq]; m.toCoordinator && m.needsReply && !m.answered {
+				spec.ReplyTo = []int64{seq}
+				m.answered = true
+				break
+			}
+		}
+	}
+	sent, err := w.store.AppendMessage(w.t.Context(), sender, workerrecords.Op{ID: fmt.Sprintf("send-%d", w.step)}, worker.id, spec)
+	testutil.FailErr(w.t, "send", err)
+	worker.sent[sent.Seq] = &readStateMessage{toCoordinator: toCoordinator, round: int64(worker.jobs), needsReply: spec.NeedsReply}
+}
+
+func (w *readStateWorld) recipient(worker *readStateWorker, seq int64) workerrecords.Actor {
+	if worker.sent[seq].toCoordinator {
+		return w.coord
+	}
+	return worker.actor
+}
+
+func (w *readStateWorld) read(worker *readStateWorker, seq int64) {
+	w.t.Helper()
+	m, reader := worker.sent[seq], w.recipient(worker, seq)
+	_, err := w.store.Messages.RecordOutcomes(w.t.Context(), reader, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: worker.id, Seq: seq}}}, "answer")
+	testutil.FailErr(w.t, "read", err)
+	if m.readAt == "" {
+		testutil.FailErr(w.t, "stored read", w.db.QueryRowContext(w.t.Context(), `SELECT read_at FROM worker_message_reads
+			WHERE worker_id = ? AND seq = ? AND reader_session_id = ?`, worker.id, seq, reader.SessionID).Scan(&m.readAt))
+	}
+}
+
+func (w *readStateWorld) block(worker *readStateWorker, seq int64) {
+	w.t.Helper()
+	_, err := w.store.Messages.RecordOutcomes(w.t.Context(), w.recipient(worker, seq), workerrecords.MessageOutcomes{Screened: []workerrecords.MessageRef{{WorkerID: worker.id, Seq: seq}}}, "")
+	testutil.FailErr(w.t, "block", err)
+	worker.sent[seq].blocked = true
+}
+
+// check compares the relations with the messages for the coordinator and for
+// each worker, which sees only itself.
+func (w *readStateWorld) check() {
+	w.t.Helper()
+	openings := w.openings()
+	deps := coordinationrecords.Deps{SessionID: "sess-coord", RootSessionID: "sess-coord", Workers: w.roster()}
+	w.checkReader("coordinator", deps, w.workers, openings)
+	for _, worker := range w.workers {
+		deps.SessionID, deps.IsWorker, deps.WorkerID = worker.child, true, worker.id
+		w.checkReader(worker.child, deps, []*readStateWorker{worker}, openings)
+	}
+}
+
+func (w *readStateWorld) checkReader(reader string, deps coordinationrecords.Deps, visible []*readStateWorker, openings map[string]int64) {
+	w.t.Helper()
+	readers := &recordrelations.Readers{}
+	coordinationrecords.Bind(readers, deps)
+	got, _, err := readers.WorkerRounds(w.t.Context(), recordrelations.Request{})
+	testutil.FailErr(w.t, "read worker_rounds", err)
+	rows := map[string]recordrelations.WorkerRoundsRow{}
+	for _, row := range got {
+		rows[fmt.Sprintf("%s/%d", row.WorkerId, row.Seq)] = row
+	}
+	total := 0
+	unread, waiting := map[string]int64{}, map[string]int64{}
+	for _, worker := range visible {
+		for seq, m := range worker.sent {
+			total++
+			key := fmt.Sprintf("%s/%d", worker.id, seq)
+			row, ok := rows[key]
+			if !ok {
+				w.t.Fatalf("step %d %s: no row for %s", w.step, reader, key)
+			}
+			outstanding := m.state() == "unread" && m.toCoordinator != deps.IsWorker
+			if outstanding {
+				unread[worker.id]++
+			}
+			if m.toCoordinator && m.needsReply && !m.answered {
+				waiting[worker.id]++
+			}
+			opened := openings[key]
+			if opened == m.round {
+				opened = 0
+			}
+			w.checkRow(reader+" "+key, row, *m, opened, outstanding)
+		}
+	}
+	if len(got) != total {
+		w.t.Fatalf("step %d %s: %d rows, want %d", w.step, reader, len(got), total)
+	}
+	listed, _, err := readers.Workers(w.t.Context(), recordrelations.Request{})
+	testutil.FailErr(w.t, "read workers", err)
+	if len(listed) != len(visible) {
+		w.t.Fatalf("step %d %s: %d workers, want %d", w.step, reader, len(listed), len(visible))
+	}
+	for _, row := range listed {
+		if row.UnreadMessages != unread[row.WorkerId] || row.RepliesWaiting != waiting[row.WorkerId] || row.ResultsAhead != workerrecords.DefaultResultsAhead {
+			w.t.Fatalf("step %d %s %s: unread=%d waiting=%d results_ahead=%d, want %d %d %d", w.step, reader, row.WorkerId,
+				row.UnreadMessages, row.RepliesWaiting, row.ResultsAhead, unread[row.WorkerId], waiting[row.WorkerId], workerrecords.DefaultResultsAhead)
+		}
+	}
+}
+
+func (w *readStateWorld) checkRow(name string, row recordrelations.WorkerRoundsRow, m readStateMessage, opened int64, outstanding bool) {
+	w.t.Helper()
+	gotRead, gotOpened, wantUnread := "", int64(0), int64(0)
+	if row.ReadAt != nil {
+		gotRead = *row.ReadAt
+	}
+	if row.OpenedRound != nil {
+		gotOpened = *row.OpenedRound
+	}
+	if outstanding {
+		wantUnread = 1
+	}
+	if row.ReadState != m.state() || gotRead != m.readAt || gotOpened != opened || row.Unread != wantUnread {
+		w.t.Fatalf("step %d %s: state=%s read_at=%q opened=%d unread=%d, want %s %q %d %d",
+			w.step, name, row.ReadState, gotRead, gotOpened, row.Unread, m.state(), m.readAt, opened, wantUnread)
+	}
+	w.states[row.ReadState]++
+	if gotOpened != 0 {
+		w.laterOpenings++
+	}
+}
+
 // For every reader of a generated topology the read columns of worker_rounds
 // and the message counts of workers equal what was sent, read, blocked,
 // opened and answered, and unread rows are exactly the outstanding messages.
 func TestReadStateRelationsAgreeWithTheStoreForEveryReader(t *testing.T) {
-	ctx := t.Context()
-	sqlDB := testdbfixture.Open(t, "read-state.db")
-	testdbseed.InsertSession(t, sqlDB, "sess-coord", testdbseed.DefaultProjectID)
-	store := workerrecords.New(sqlDB)
-	clock := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
-	coord := workerrecords.Actor{SessionID: "sess-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "sess-coord"}
-	host := workerrecords.Actor{SessionID: "sess-coord", Role: workerrecords.RoleHost, PrincipalID: "settlement"}
-	step := 0
-	nextOp := func(kind string) workerrecords.Op { return workerrecords.Op{ID: fmt.Sprintf("%s-%d", kind, step)} }
-	admit := func(w *readStateWorker) {
-		w.jobs++
-		w.job = fmt.Sprintf("%s-job-%d", w.child, w.jobs)
-		_, err := sqlDB.ExecContext(ctx, `INSERT INTO worker_jobs (
-			id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at
-		) VALUES (?, ?, 'sess-coord', ?, 'implementer', 'pending', 'p', 'b', ?)`, w.job, testdbseed.DefaultProjectID, w.child, timelayout.Format(clock))
-		testutil.FailErr(t, "insert job", err)
-		tx, err := sqlDB.BeginTx(ctx, nil)
-		testutil.FailErr(t, "begin admit", err)
-		_, err = store.AdmitRoundTx(ctx, tx, host, "admit-"+w.job, w.id, workerrecords.RoundSpec{
-			JobID: w.job, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local",
-		})
-		testutil.FailErr(t, "admit "+w.job, err)
-		testutil.FailErr(t, "commit admit", tx.Commit())
+	w := newReadStateWorld(t)
+	for w.step = 1; w.step <= 160; w.step++ {
+		w.act()
+		w.check()
 	}
-	var workers []*readStateWorker
-	for i := range 3 {
-		child := fmt.Sprintf("sess-child-%d", i)
-		testdbseed.InsertChildSession(t, sqlDB, child, "sess-coord")
-		made, err := store.CreateWorker(ctx, coord, workerrecords.Op{ID: "create-" + child}, workerrecords.WorkerSpec{
-			Name: child, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: child,
-		})
-		testutil.FailErr(t, "create worker", err)
-		w := &readStateWorker{id: made.WorkerID, child: child, sent: map[int64]*readStateMessage{},
-			actor: workerrecords.Actor{SessionID: child, Role: workerrecords.RoleWorker, PrincipalID: child}}
-		workers = append(workers, w)
-		admit(w)
-	}
-
-	source := appWorkerRosterSource{rootSession: "sess-coord", records: store, namedWorkers: func(ctx context.Context, _ string) ([]api.BoardWorker, error) {
-		var out []api.BoardWorker
-		for _, w := range workers {
-			unread, err := store.Messages.UnreadCoordinatorCount(ctx, coord, w.id)
-			if err != nil {
-				return nil, err
-			}
-			waiting, err := store.Messages.RepliesWaitingCount(ctx, coord, w.id)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, api.BoardWorker{WorkerID: w.id, Name: w.child, State: api.WorkerStateWorking, UnreadMessageCount: unread, RepliesWaiting: waiting})
-		}
-		return out, nil
-	}}
-
-	states, differentRound := map[string]int{}, 0
-	check := func() {
-		t.Helper()
-		openings := map[string]int64{}
-		rows, err := sqlDB.QueryContext(ctx, `SELECT worker_id, seq, MAX(round) FROM worker_round_openings GROUP BY worker_id, seq`)
-		testutil.FailErr(t, "read openings", err)
-		for rows.Next() {
-			var id string
-			var seq, round int64
-			testutil.FailErr(t, "scan opening", rows.Scan(&id, &seq, &round))
-			openings[fmt.Sprintf("%s/%d", id, seq)] = round
-		}
-		testutil.FailErr(t, "openings", rows.Err())
-		testutil.FailErr(t, "close openings", rows.Close())
-		for reader := -1; reader < len(workers); reader++ {
-			deps := coordinationrecords.Deps{SessionID: "sess-coord", RootSessionID: "sess-coord", Workers: source}
-			visible := workers
-			if reader >= 0 {
-				visible = workers[reader : reader+1]
-				deps.SessionID, deps.IsWorker, deps.WorkerID = visible[0].child, true, visible[0].id
-			}
-			readers := &recordrelations.Readers{}
-			coordinationrecords.Bind(readers, deps)
-			got, _, err := readers.WorkerRounds(ctx, recordrelations.Request{})
-			testutil.FailErr(t, "read worker_rounds", err)
-			total, wantUnread := 0, map[string]int64{}
-			wantWaiting := map[string]int64{}
-			for _, w := range visible {
-				total += len(w.sent)
-				for _, m := range w.sent {
-					if m.state() == "unread" && m.toCoordinator == (reader < 0) {
-						wantUnread[w.id]++
-					}
-					if m.toCoordinator && m.needsReply && !m.answered {
-						wantWaiting[w.id]++
-					}
-				}
-			}
-			if len(got) != total {
-				t.Fatalf("step %d reader %d: %d rows, want %d", step, reader, len(got), total)
-			}
-			for _, row := range got {
-				var m *readStateMessage
-				for _, w := range visible {
-					if w.id == row.WorkerId {
-						m = w.sent[row.Seq]
-					}
-				}
-				if m == nil {
-					t.Fatalf("step %d reader %d: unexpected row %+v", step, reader, row)
-				}
-				opened := openings[fmt.Sprintf("%s/%d", row.WorkerId, row.Seq)]
-				if opened == m.round {
-					opened = 0
-				}
-				unread := int64(0)
-				if m.state() == "unread" && m.toCoordinator == (reader < 0) {
-					unread = 1
-				}
-				gotRead, gotOpened := "", int64(0)
-				if row.ReadAt != nil {
-					gotRead = *row.ReadAt
-				}
-				if row.OpenedRound != nil {
-					gotOpened = *row.OpenedRound
-				}
-				if row.ReadState != m.state() || gotRead != m.readAt || gotOpened != opened || row.Unread != unread {
-					t.Fatalf("step %d reader %d %s/%d: state=%s read_at=%q opened=%d unread=%d, want %s %q %d %d",
-						step, reader, row.WorkerId, row.Seq, row.ReadState, gotRead, gotOpened, row.Unread, m.state(), m.readAt, opened, unread)
-				}
-				states[row.ReadState]++
-				if gotOpened != 0 {
-					differentRound++
-				}
-			}
-			listed, _, err := readers.Workers(ctx, recordrelations.Request{})
-			testutil.FailErr(t, "read workers", err)
-			if len(listed) != len(visible) {
-				t.Fatalf("step %d reader %d: %d workers, want %d", step, reader, len(listed), len(visible))
-			}
-			for _, row := range listed {
-				if row.UnreadMessages != wantUnread[row.WorkerId] || row.RepliesWaiting != wantWaiting[row.WorkerId] || row.ResultsAhead != workerrecords.DefaultResultsAhead {
-					t.Fatalf("step %d reader %d %s: unread=%d waiting=%d results_ahead=%d, want %d %d %d", step, reader, row.WorkerId,
-						row.UnreadMessages, row.RepliesWaiting, row.ResultsAhead, wantUnread[row.WorkerId], wantWaiting[row.WorkerId], workerrecords.DefaultResultsAhead)
-				}
-			}
-		}
-	}
-
-	rng := rand.New(rand.NewPCG(43, 13))
-	for step = 1; step <= 160; step++ {
-		clock = clock.Add(time.Second)
-		w := workers[rng.IntN(len(workers))]
-		var seqs []int64
-		for seq := int64(1); len(seqs) < len(w.sent); seq++ {
-			if w.sent[seq] != nil {
-				seqs = append(seqs, seq)
-			}
-		}
-		action := rng.IntN(6)
-		if len(seqs) == 0 {
-			action = 0
-		}
-		switch action {
-		case 0, 1:
-			toCoordinator := rng.IntN(2) == 0
-			spec := workerrecords.MessageSpec{Body: fmt.Sprintf("message %d", step), NeedsReply: toCoordinator && rng.IntN(2) == 0}
-			sender := coord
-			if toCoordinator {
-				sender = w.actor
-			} else {
-				for _, seq := range seqs {
-					if m := w.sent[seq]; m.toCoordinator && m.needsReply && !m.answered {
-						spec.ReplyTo = []int64{seq}
-						m.answered = true
-						break
-					}
-				}
-			}
-			sent, err := store.AppendMessage(ctx, sender, nextOp("send"), w.id, spec)
-			testutil.FailErr(t, "send", err)
-			w.sent[sent.Seq] = &readStateMessage{toCoordinator: toCoordinator, round: int64(w.jobs), needsReply: spec.NeedsReply}
-		case 2, 3:
-			seq := seqs[rng.IntN(len(seqs))]
-			m, reader := w.sent[seq], w.actor
-			if m.toCoordinator {
-				reader = coord
-			}
-			if action == 3 {
-				_, err := store.Messages.RecordOutcomes(ctx, reader, workerrecords.MessageOutcomes{Screened: []workerrecords.MessageRef{{WorkerID: w.id, Seq: seq}}}, "")
-				testutil.FailErr(t, "block", err)
-				m.blocked = true
-				break
-			}
-			_, err := store.Messages.RecordOutcomes(ctx, reader, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: w.id, Seq: seq}}}, "answer")
-			testutil.FailErr(t, "read", err)
-			if m.readAt == "" {
-				testutil.FailErr(t, "stored read", sqlDB.QueryRowContext(ctx, `SELECT read_at FROM worker_message_reads
-					WHERE worker_id = ? AND seq = ? AND reader_session_id = ?`, w.id, seq, reader.SessionID).Scan(&m.readAt))
-			}
-		case 4:
-			n, err := db.New(sqlDB).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(timelayout.Format(clock)), JobID: w.job})
-			testutil.FailErr(t, "settle", err)
-			if n != 1 {
-				t.Fatalf("settle %s touched %d rounds", w.job, n)
-			}
-			admit(w)
-		}
-		check()
-	}
-	if states["unread"] == 0 || states["read"] == 0 || states["blocked"] == 0 || differentRound == 0 {
-		t.Fatalf("generated sequence never reached every state: %v, opened in a later round %d times", states, differentRound)
+	if w.states["unread"] == 0 || w.states["read"] == 0 || w.states["blocked"] == 0 || w.laterOpenings == 0 {
+		t.Fatalf("generated sequence never reached every state: %v, opened in a later round %d times", w.states, w.laterOpenings)
 	}
 }

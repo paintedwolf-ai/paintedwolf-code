@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -327,7 +329,7 @@ func (w *messageReadWorld) query(shapes []readShape) {
 		m := w.sent[w.rng.IntN(len(w.sent))]
 		selected = []*sentMessage{m}
 		where = func(prefix string) string {
-			return fmt.Sprintf("%sworker_id = '%s' AND %sseq = %d", prefix, m.ref.WorkerID, prefix, m.ref.Seq)
+			return prefix + "worker_id = '" + m.ref.WorkerID + "' AND " + prefix + "seq = " + strconv.FormatInt(m.ref.Seq, 10)
 		}
 	}
 	rel, _ := recordrelations.Lookup("worker_rounds")
