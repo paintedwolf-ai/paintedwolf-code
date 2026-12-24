@@ -189,6 +189,9 @@ func newStaleSeedReattachFixture(t *testing.T, partialDetach bool) *staleSeedRea
 		close(release)
 		<-done
 	})
+	// Register after StopProjectWatch so LIFO cleanup releases and joins any
+	// parked snapshot before tearing down watches even if setup fails early.
+	t.Cleanup(f.finishSeed)
 
 	select {
 	case <-entered:
@@ -396,7 +399,6 @@ func TestWatchCoverageStaleSeedIgnoredAfterReattachBeforeReturn(t *testing.T) {
 func runStaleSeedReattachCase(t *testing.T, partialDetach bool, mode staleSeedReattachMode) {
 	t.Helper()
 	f := newStaleSeedReattachFixture(t, partialDetach)
-	defer f.finishSeed()
 	f.detachMidSeed()
 
 	switch mode {
