@@ -533,6 +533,7 @@ class MeasuredTimingsTests(unittest.TestCase):
             starts_path = root / "stage-001-events.starts"
             env = {
                 "GOMAXPROCS": "2",
+                "GO_TEST_PARALLEL": "2",
                 "PW_TEST_STAGE_EVENTS": str(events_path),
                 "PW_TEST_PACKAGE_STARTS": str(starts_path),
                 "PW_TEST_STAGE_STARTED_MONOTONIC": "90.0",
