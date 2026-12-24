@@ -165,12 +165,11 @@ func TestApplySearchReplacementRefusals(t *testing.T) {
 	}
 }
 
-func TestReplaceStoreMapsSourceErrors(t *testing.T) {
+func TestReplacementReadMapsSourceErrors(t *testing.T) {
 	other := errors.New("other")
 	for _, tc := range []struct {
 		in, want error
 	}{
-		{nil, nil},
 		{projectsource.ErrSourceWriteConflict, search.ErrReplaceWriteConflict},
 		{fmt.Errorf("wrapped: %w", projectsource.ErrSourceWriteTooLarge), search.ErrReplaceTooLarge},
 		{projectsource.ErrSourceBinary, search.ErrReplaceBinary},
@@ -178,8 +177,8 @@ func TestReplaceStoreMapsSourceErrors(t *testing.T) {
 		{projectsource.ErrSourcePathDenied, search.ErrReplacePathDenied},
 		{other, other},
 	} {
-		if got := mapReplaceStoreErr(tc.in); !errors.Is(got, tc.want) {
-			t.Fatalf("mapReplaceStoreErr(%v) = %v, want %v", tc.in, got, tc.want)
+		if got := replaceReadError(tc.in); !errors.Is(got, tc.want) {
+			t.Fatalf("replaceReadError(%v) = %v, want %v", tc.in, got, tc.want)
 		}
 	}
 }

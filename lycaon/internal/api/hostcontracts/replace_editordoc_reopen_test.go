@@ -19,12 +19,16 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestReplaceApplyReopenPreservesDirtyDraftVersionAndRestore(t *testing.T) {
+func TestReplacementInAnOpenDocumentKeepsUnsavedTextAndHistory(t *testing.T) {
 	beforeBytes := []byte("top\nmiddle alpha\nbottom\n")
 	beforeHash := sha256.Sum256(beforeBytes)
 	beforeHex := hex.EncodeToString(beforeHash[:])
 
-	afterBytes := []byte("top\nmiddle beta\nbottom\n")
+	typedBytes := []byte("top [draft]\nmiddle alpha\nbottom\n")
+	typedHash := sha256.Sum256(typedBytes)
+	typedHex := hex.EncodeToString(typedHash[:])
+
+	afterBytes := []byte("top [draft]\nmiddle beta\nbottom\n")
 	afterHash := sha256.Sum256(afterBytes)
 	afterHex := hex.EncodeToString(afterHash[:])
 
@@ -39,7 +43,7 @@ func TestReplaceApplyReopenPreservesDirtyDraftVersionAndRestore(t *testing.T) {
 		OperationID:      uuid.NewString(),
 		ClientID:         "window",
 		ExpectedRevision: opened.Revision,
-		Content:          "top [draft]\nmiddle alpha\nbottom\n",
+		Content:          string(typedBytes),
 		EOL:              "lf",
 		MixedEOL:         false,
 	})
@@ -72,8 +76,9 @@ func TestReplaceApplyReopenPreservesDirtyDraftVersionAndRestore(t *testing.T) {
 		t.Fatalf("unexpected preview: state=%q issues=%+v files=%+v", preview.State, preview.Issues, preview.Files)
 	}
 
+	batchID := uuid.NewString()
 	applyW := contractfixture.SourceJSONRequest(t, f.Server, http.MethodPost, "/v1/search/replace/apply", wire.SearchReplaceApplyRequest{
-		OperationID:     uuid.NewString(),
+		OperationID:     batchID,
 		Query:           "alpha",
 		Replacement:     "beta",
 		OriginProjectID: f.Project.ID,
@@ -93,19 +98,19 @@ func TestReplaceApplyReopenPreservesDirtyDraftVersionAndRestore(t *testing.T) {
 		t.Fatalf("disk after replace = %q, want %q", diskAfter, afterBytes)
 	}
 
-	// 4. Reopen under the public route and verify dirty draft preserved + journal consistent.
+	// 4. Reopen under the public route and verify that the document holds the saved text.
 	reopened := f.Open(t)
 	if reopened.ID != drafted.ID || reopened.FileID != drafted.FileID {
 		t.Fatalf("reopened identity mismatch: got %+v want id=%s file_id=%s", reopened, drafted.ID, drafted.FileID)
 	}
-	if !reopened.Dirty || reopened.BaseSHA256 != afterHex {
-		t.Fatalf("reopened state = dirty:%v base_sha256:%s, want dirty:true base_sha256:%s", reopened.Dirty, reopened.BaseSHA256, afterHex)
+	if reopened.Dirty || reopened.BaseSHA256 != afterHex {
+		t.Fatalf("reopened state = dirty:%v base_sha256:%s, want dirty:false base_sha256:%s", reopened.Dirty, reopened.BaseSHA256, afterHex)
 	}
-	if gotDraft := f.Text(t, reopened); gotDraft != "top [draft]\nmiddle beta\nbottom\n" {
-		t.Fatalf("reopened draft = %q, want %q", gotDraft, "top [draft]\nmiddle beta\nbottom\n")
+	if got := f.Text(t, reopened); got != string(afterBytes) {
+		t.Fatalf("reopened text = %q, want %q", got, afterBytes)
 	}
 
-	// 5. Verify person-attributed version (origin == "user") and exact restoration to pre-replace bytes.
+	// 5. The typed text and the replacement are separate versions of the person, only the replacement in the batch.
 	vqs := url.Values{"file_id": {reopened.FileID}, "lane": {"retained"}, "limit": {"20"}}
 	versW := httptest.NewRecorder()
 	f.Server.ServeHTTP(versW, contractfixture.NewAuthedRequest(http.MethodGet, f.Url+"/source/versions?"+vqs.Encode(), nil))
@@ -117,21 +122,21 @@ func TestReplaceApplyReopenPreservesDirtyDraftVersionAndRestore(t *testing.T) {
 			ID            string `json:"id"`
 			ContentSHA256 string `json:"content_sha256"`
 			Origin        string `json:"origin"`
+			BatchID       string `json:"batch_id"`
 		} `json:"versions"`
 	}
 	testutil.FailErr(t, "decode versions", json.Unmarshal(versW.Body.Bytes(), &versResp))
 	var beforeVerID string
-	var sawUserAfter bool
+	var sawTyped, sawReplacement bool
 	for _, v := range versResp.Versions {
-		if v.ContentSHA256 == afterHex && v.Origin == "user" {
-			sawUserAfter = true
-		}
+		sawTyped = sawTyped || v.ContentSHA256 == typedHex && v.Origin == "user" && v.BatchID == ""
+		sawReplacement = sawReplacement || v.ContentSHA256 == afterHex && v.Origin == "user" && v.BatchID == batchID
 		if v.ContentSHA256 == beforeHex {
 			beforeVerID = v.ID
 		}
 	}
-	if !sawUserAfter || beforeVerID == "" {
-		t.Fatalf("expected user-attributed after version and before version, got %+v", versResp.Versions)
+	if !sawTyped || !sawReplacement || beforeVerID == "" {
+		t.Fatalf("expected the original, the typed and the replaced version, got %+v", versResp.Versions)
 	}
 
 	restoreW := contractfixture.SourceJSONRequest(t, f.Server, http.MethodPost, f.Url+"/source/versions/"+beforeVerID+"/restore", map[string]any{

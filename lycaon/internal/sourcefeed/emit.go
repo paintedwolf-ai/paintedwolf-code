@@ -191,6 +191,15 @@ func projectSignal(projectID, workspaceID string, resync, gitChanged bool) (api.
 	}, nil
 }
 
+// EmitProjectBatch publishes changes in a project's attached roots as one event.
+func EmitProjectBatch(ctx context.Context, projectID string, roots []projectroot.RootRef, changes []Change) error {
+	workspaceID := sourceworkspace.ID(projectID, roots)
+	for i := range changes {
+		changes[i].ProjectID, changes[i].WorkspaceID, changes[i].WorkspaceKind = projectID, workspaceID, api.SourceWorkspaceKindProject
+	}
+	return EmitBatch(ctx, changes)
+}
+
 // EmitTx stages one source event in the caller's transaction.
 func EmitTx(ctx context.Context, tx *sql.Tx, c Change) (*StagedDelivery, error) {
 	return EmitBatchTx(ctx, tx, []Change{c})

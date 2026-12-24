@@ -55,6 +55,8 @@ type DeleteInput struct {
 	FilesOnly bool
 	Recursive bool
 	Force     bool
+	// movedTo is where the one selected entry was copied before its removal.
+	movedTo string
 }
 
 // DeleteResult lists removed entries in removal order, including the entries
@@ -113,6 +115,8 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 		if err != nil {
 			return result, err
 		}
+		target := resolvedMutationTarget(resolved)
+		target.MovedTo = in.movedTo
 		info, err := os.Lstat(resolved.Abs)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -147,13 +151,13 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 				} else if resolved.ScopeRel != "" {
 					displayPath = filepath.ToSlash(resolved.ScopeRel)
 				}
-				if err := removeAgentTree(ctx, tctx, resolvedMutationTarget(resolved), displayPath, summary.bytes, in.Memory, func() ([]sourceeffect.ReviewedFile, error) {
+				if err := removeAgentTree(ctx, tctx, target, displayPath, summary.bytes, in.Memory, func() ([]sourceeffect.ReviewedFile, error) {
 					if len(summary.policyTargets) == 0 {
 						return nil, nil
 					}
 					reviewed := make([]sourceeffect.ReviewedFile, 0, len(summary.policyTargets))
-					for _, target := range summary.policyTargets {
-						item, err := reviewAgentTreePolicyRemoval(ctx, tctx, target, in.Memory)
+					for _, policyTarget := range summary.policyTargets {
+						item, err := reviewAgentTreePolicyRemoval(ctx, tctx, policyTarget, in.Memory)
 						if err != nil {
 							return nil, err
 						}
@@ -170,7 +174,7 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 			}
 		}
 		removed := removedText(ctx, tctx, resolved, info)
-		if err := removeAgentPath(ctx, tctx, resolvedMutationTarget(resolved), in.Memory); err != nil {
+		if err := removeAgentPath(ctx, tctx, target, in.Memory); err != nil {
 			return result, fmt.Errorf("delete %s: %w", relSlash, err)
 		}
 		if removed != nil {

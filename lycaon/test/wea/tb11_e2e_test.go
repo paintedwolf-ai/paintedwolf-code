@@ -314,7 +314,7 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 	}
 
 	editSvc.RememberAgentRead(projectID, sessionID, doc.ID, doc.Revision)
-	resEdit, err := editSvc.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+	resEdit, err := editSvc.ApplyEdit(ctx, editordoc.DocumentEdit{
 		ProjectID: projectID, DocumentID: doc.ID, ExpectedRevision: doc.Revision,
 		Content: "line1\nline2-edited\n", OperationID: uuid.NewString(),
 		SessionID: sessionID, Turn: 1, ToolCallID: "call-edit-1", ToolName: "edit",
@@ -339,7 +339,7 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 			t.Fatal("expected partial.go open")
 		}
 		editSvc.RememberAgentReadSpans(projectID, sessionID, docPartial.ID, docPartial.Revision, []documentcore.LineSpan{{StartLine: 1, EndLine: 1}})
-		_, err = editSvc.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		_, err = editSvc.ApplyEdit(ctx, editordoc.DocumentEdit{
 			ProjectID: projectID, DocumentID: docPartial.ID, ExpectedRevision: docPartial.Revision,
 			Content: "a\nb-edited\nc\n", OperationID: uuid.NewString(),
 			SessionID: sessionID, Turn: 2, ToolCallID: "call-edit-partial", ToolName: "edit",
@@ -375,7 +375,7 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 			}
 			<-entered
 		}
-		_, err = editSvc.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		_, err = editSvc.ApplyEdit(ctx, editordoc.DocumentEdit{
 			ProjectID: projectID, DocumentID: docAuthor.ID, ExpectedRevision: docAuthor.Revision,
 			Content: "v2\n", OperationID: uuid.NewString(),
 			SessionID: sessionID, Turn: 3, ToolCallID: "call-edit-author", ToolName: "edit",

@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
 )
@@ -16,9 +17,10 @@ type testProjectSource struct {
 	roots []projectroot.RootRef
 }
 
-func (t testProjectSource) SourceID() string                   { return "proj-1" }
-func (t testProjectSource) WorkspaceID() string                { return "ws-1" }
-func (t testProjectSource) SourceRoots() []projectroot.RootRef { return t.roots }
+func (t testProjectSource) SourceID() string                     { return "proj-1" }
+func (t testProjectSource) BranchForRoot(string) sourcebranch.ID { return sourcebranch.Trunk }
+func (t testProjectSource) WorkspaceID() string                  { return "ws-1" }
+func (t testProjectSource) SourceRoots() []projectroot.RootRef   { return t.roots }
 
 func TestProjectSourceHeldRootReadWriteAndRecoveryArea(t *testing.T) {
 	rootDir := t.TempDir()

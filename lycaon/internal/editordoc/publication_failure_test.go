@@ -20,7 +20,7 @@ func TestAgentPublicationFailureRecoversOriginalBytesAtomically(t *testing.T) {
 		}
 	})
 	// The document accepted the edit; the interrupted publication is the result's outcome.
-	result, err := f.service.ApplyAgentEdit(t.Context(), in)
+	result, err := f.service.ApplyEdit(t.Context(), in)
 	testutil.FailErr(t, "accept the edit", err)
 	if result.Saved || result.PublicationError == nil {
 		t.Fatalf("publication did not surface interrupted settlement: %+v", result)
@@ -40,7 +40,7 @@ func TestAgentPublicationFailureRecoversOriginalBytesAtomically(t *testing.T) {
 	testutil.FailErr(t, "stop service", f.service.Close(t.Context()))
 	restarted := New(f.store, ledger, ledger.History, fixedRoots{p: f.project})
 	closeServiceAtCleanup(t, restarted)
-	replayed, err := restarted.ApplyAgentEdit(t.Context(), in)
+	replayed, err := restarted.ApplyEdit(t.Context(), in)
 	testutil.FailErr(t, "recover interrupted publication", err)
 	if replayed.Saved || replayed.HeldVersionID == "" || replayed.Document.Draft != "agent with later typing\n" {
 		t.Fatalf("recovery changed later work: %+v", replayed)

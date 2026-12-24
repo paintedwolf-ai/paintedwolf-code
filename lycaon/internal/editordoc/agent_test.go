@@ -51,8 +51,8 @@ func (f agentFixture) disk(t *testing.T, name string) string {
 	return string(raw)
 }
 
-func agentEdit(document *Document, content string) AgentEdit {
-	return AgentEdit{
+func agentEdit(document *Document, content string) DocumentEdit {
+	return DocumentEdit{
 		ProjectID: document.ProjectID, DocumentID: document.ID, ExpectedRevision: document.Revision, Content: content,
 		OperationID: uuid.NewString(), SessionID: "chat-1", Turn: 4, ToolCallID: "call-1", ToolName: "edit",
 	}
@@ -63,7 +63,7 @@ func TestApplyAgentEditLandsInTheDocumentAndSaves(t *testing.T) {
 	document := f.open(t, "a.go")
 	*f.changes = nil
 
-	result, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(document, "package a\n\nfunc F() {}\n"))
+	result, err := f.service.ApplyEdit(t.Context(), agentEdit(document, "package a\n\nfunc F() {}\n"))
 	testutil.FailErr(t, "apply", err)
 	if !result.Saved || result.Document.Dirty || result.Document.Draft != "package a\n\nfunc F() {}\n" {
 		t.Fatalf("result = %+v", result)
@@ -92,7 +92,7 @@ func TestApplyAgentEditKeepsThePersonsUnsavedEdits(t *testing.T) {
 	typed, err := f.service.ReplaceSnapshot(t.Context(), document.ID, f.project.ID, SnapshotReplacement{DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: document.Revision}, Content: "one typed\ntwo\nthree\n", EOL: "lf", MixedEOL: false})
 	testutil.FailErr(t, "type", err)
 
-	result, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(typed, "one typed\ntwo\nthree agent\n"))
+	result, err := f.service.ApplyEdit(t.Context(), agentEdit(typed, "one typed\ntwo\nthree agent\n"))
 	testutil.FailErr(t, "apply", err)
 	if !result.Saved || f.disk(t, "a.txt") != "one typed\ntwo\nthree agent\n" {
 		t.Fatalf("result = %+v disk = %q", result, f.disk(t, "a.txt"))
@@ -105,7 +105,7 @@ func TestApplyAgentEditRefusesAMovedRevision(t *testing.T) {
 	_, err := f.service.ReplaceSnapshot(t.Context(), document.ID, f.project.ID, SnapshotReplacement{DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: document.Revision}, Content: "typed\n", EOL: "lf", MixedEOL: false})
 	testutil.FailErr(t, "type", err)
 
-	_, err = f.service.ApplyAgentEdit(t.Context(), agentEdit(document, "agent\n"))
+	_, err = f.service.ApplyEdit(t.Context(), agentEdit(document, "agent\n"))
 	if !errors.Is(err, ErrRevisionConflict) {
 		t.Fatalf("apply against a stale revision = %v, want ErrRevisionConflict", err)
 	}
@@ -128,7 +128,7 @@ func TestApplyAgentEditOnDivergedDocumentHoldsTheDraft(t *testing.T) {
 		t.Fatal("fixture did not diverge")
 	}
 
-	result, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(observed, "typed agent\n"))
+	result, err := f.service.ApplyEdit(t.Context(), agentEdit(observed, "typed agent\n"))
 	testutil.FailErr(t, "apply", err)
 	if result.Saved || !result.Document.Diverged || !result.Document.Dirty || result.Document.Draft != "typed agent\n" {
 		t.Fatalf("result = %+v", result)
@@ -146,7 +146,7 @@ func TestApplyAgentEditDiskRaceBecomesDivergence(t *testing.T) {
 	document := f.open(t, "a.txt")
 	f.write(t, "a.txt", "outside\n")
 
-	result, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(document, "agent\n"))
+	result, err := f.service.ApplyEdit(t.Context(), agentEdit(document, "agent\n"))
 	testutil.FailErr(t, "apply", err)
 	if result.Saved || !result.Document.Diverged || result.Document.Draft != "agent\n" || f.disk(t, "a.txt") != "outside\n" {
 		t.Fatalf("result = %+v disk = %q", result, f.disk(t, "a.txt"))
@@ -238,7 +238,7 @@ func divergedDocumentHoldingAnAgentEdit(
 	t *testing.T,
 	f agentFixture,
 	name, agentText string,
-) *AgentEditResult {
+) *DocumentEditResult {
 	t.Helper()
 	document := f.open(t, name)
 	typed, err := f.service.ReplaceSnapshot(t.Context(), document.ID, f.project.ID, SnapshotReplacement{DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: document.Revision}, Content: "typed\n", EOL: "lf", MixedEOL: false})
@@ -249,7 +249,7 @@ func divergedDocumentHoldingAnAgentEdit(
 	if !observed.Diverged {
 		t.Fatal("fixture did not diverge")
 	}
-	result, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(observed, agentText))
+	result, err := f.service.ApplyEdit(t.Context(), agentEdit(observed, agentText))
 	testutil.FailErr(t, "apply", err)
 	return result
 }
@@ -316,7 +316,7 @@ func TestAgentPublicationKeepsHumanAuthorshipInOneSave(t *testing.T) {
 		DocumentCommand: DocumentCommand{ClientID: "window", SessionID: "person-chat", Turn: 3, OperationID: uuid.NewString(), ExpectedRevision: document.Revision},
 		Content:         "one typed\ntwo\n", EOL: "lf"})
 	testutil.FailErr(t, "type", err)
-	result, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(typed, "one typed\ntwo agent\n"))
+	result, err := f.service.ApplyEdit(t.Context(), agentEdit(typed, "one typed\ntwo agent\n"))
 	testutil.FailErr(t, "apply", err)
 	if !result.Saved || len(f.recorder.records) != 1 {
 		t.Fatalf("shared publication = %+v, records %d", result, len(f.recorder.records))
@@ -337,7 +337,7 @@ func TestApplyAgentEditOnCleanDocumentRecordsOnlyTheAgent(t *testing.T) {
 	f := newAgentFixture(t, map[string]string{"a.txt": "base\n"})
 	document := f.open(t, "a.txt")
 
-	result, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(document, "agent\n"))
+	result, err := f.service.ApplyEdit(t.Context(), agentEdit(document, "agent\n"))
 	testutil.FailErr(t, "apply", err)
 	if !result.Saved || result.HeldVersionID != "" {
 		t.Fatalf("result = %+v, want one plain agent save", result)
@@ -351,7 +351,7 @@ func TestAgentSaveJournalRecordsOrigin(t *testing.T) {
 	f := newAgentFixture(t, map[string]string{"a.txt": "base\n"})
 	document := f.open(t, "a.txt")
 	edit := agentEdit(document, "agent\n")
-	_, err := f.service.ApplyAgentEdit(t.Context(), edit)
+	_, err := f.service.ApplyEdit(t.Context(), edit)
 	testutil.FailErr(t, "apply", err)
 	mutation, err := f.store.Mutation(t.Context(), edit.OperationID)
 	testutil.FailErr(t, "mutation", err)
@@ -372,7 +372,7 @@ func TestAgentPublicationFailureIsAResultNotARefusal(t *testing.T) {
 		t.Skip("this environment writes into unwritable directories")
 	}
 
-	result, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(document, "agent\n"))
+	result, err := f.service.ApplyEdit(t.Context(), agentEdit(document, "agent\n"))
 	testutil.FailErr(t, "apply", err)
 	if result.Saved || result.PublicationError == nil || result.HeldVersionID == "" {
 		t.Fatalf("publication failure was not reported as a held result: %+v", result)
@@ -385,7 +385,7 @@ func TestAgentPublicationFailureIsAResultNotARefusal(t *testing.T) {
 		t.Fatalf("disk changed despite the failed publication: %q", f.disk(t, "a.txt"))
 	}
 	// Retrying the same operation resumes the receipt rather than applying twice.
-	again, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(document, "agent\n"))
+	again, err := f.service.ApplyEdit(t.Context(), agentEdit(document, "agent\n"))
 	if err != nil && !errors.Is(err, ErrRevisionConflict) {
 		t.Fatalf("stale retry after acceptance: %v", err)
 	}

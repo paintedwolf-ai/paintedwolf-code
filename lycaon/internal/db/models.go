@@ -495,6 +495,7 @@ type EditorDocuments struct {
 	HeldAgentVersionID   string `json:"held_agent_version_id"`
 	Absent               int64  `json:"absent"`
 	OutsideParentBinding string `json:"outside_parent_binding"`
+	EntryIdentity        string `json:"entry_identity"`
 }
 
 type EditorMutations struct {
@@ -529,6 +530,7 @@ type EditorMutations struct {
 	PersonID         sql.NullString `json:"person_id"`
 	ToolCallID       string         `json:"tool_call_id"`
 	ToolName         string         `json:"tool_name"`
+	BatchID          string         `json:"batch_id"`
 }
 
 type EditorReplicaHeads struct {
@@ -574,17 +576,6 @@ type EditorReplicas struct {
 	Incarnation string         `json:"incarnation"`
 	ReplicaID   int64          `json:"replica_id"`
 	CreatedAt   string         `json:"created_at"`
-}
-
-type EditorRetargets struct {
-	BranchID          string `json:"branch_id"`
-	ID                string `json:"id"`
-	ProjectID         string `json:"project_id"`
-	RootID            string `json:"root_id"`
-	SourceOperationID string `json:"source_operation_id"`
-	FromPath          string `json:"from_path"`
-	ToPath            string `json:"to_path"`
-	CreatedAt         string `json:"created_at"`
 }
 
 type EditorSavePins struct {

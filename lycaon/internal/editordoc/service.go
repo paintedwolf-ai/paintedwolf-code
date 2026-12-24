@@ -16,6 +16,7 @@ type Ledger interface {
 	sourceledger.FileTracker
 	Prepare(context.Context, []sourceledger.RecordInput) (sourceledger.PreparedRecording, error)
 	PrepareHeldEdit(context.Context, sourceledger.HeldEdit) (sourceledger.PreparedHeldEdit, error)
+	OnDocumentsMoved(func(context.Context, []string))
 }
 
 type serviceCore struct {
@@ -56,12 +57,12 @@ type authorshipTracker struct{ s *Service }
 type AgentService struct {
 	s          *Service
 	agentReads agentReadCache
-	agentBatchPlanner
-	agentEditPlanner
+	editBatchPlanner
+	editPlanner
 }
 
-type agentBatchPlanner struct{ s *Service }
-type agentEditPlanner struct{ s *Service }
+type editBatchPlanner struct{ s *Service }
+type editPlanner struct{ s *Service }
 
 type SnapshotService struct {
 	s *Service
@@ -125,8 +126,8 @@ func New(store *Store, ledger Ledger, history *sourceledger.History, roots RootS
 	s.PresenceService.s = s
 	s.authorshipTracker.s = s
 	s.AgentService.s = s
-	s.agentBatchPlanner.s = s
-	s.agentEditPlanner.s = s
+	s.editBatchPlanner.s = s
+	s.editPlanner.s = s
 	s.SnapshotService.s = s
 	s.savePublisher.s = s
 	s.saveCommitter.s = s
@@ -138,6 +139,7 @@ func New(store *Store, ledger Ledger, history *sourceledger.History, roots RootS
 	s.LifecycleService.s = s
 	s.filesystemSynchronizer.s = s
 	s.externalReconciler.s = s
+	ledger.OnDocumentsMoved(s.documentsMoved)
 	return s
 }
 

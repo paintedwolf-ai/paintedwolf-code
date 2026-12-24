@@ -52,7 +52,7 @@ func NewSourceMutationService(database db.Handle, ledger *sourceledger.Store) *S
 	history := &SourceHistory{db: database, recovery: recovery, history: make(map[string]*sourceHistoryEntry)}
 	recovery.quota = history.recoveryQuotaBytes
 	service := &SourceMutationService{
-		recorder: recorder, Journal: journal, Paths: &SourcePaths{}, History: history, recovery: recovery,
+		recorder: recorder, Journal: journal, Paths: &SourcePaths{journal: journal}, History: history, recovery: recovery,
 		Effects:    &SourceEffects{Journal: journal, recovery: recovery, trash: desktoptrash.Move, sameFilesystem: fspath.SameFilesystem, relocate: fseffect.RelocateGuarded},
 		settlement: &sourceSettlement{db: database, recorder: recorder, Journal: journal, History: history},
 	}

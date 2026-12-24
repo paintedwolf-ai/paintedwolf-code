@@ -151,16 +151,17 @@ func (e *CodeExecutor) scanGeneration(ctx context.Context, gen codeGeneration, p
 	if !spec.wantLines || spec.lineCap <= 0 {
 		return nil
 	}
-	draftsByPath, omittedDrafts := e.rootDrafts(ctx, gen, paths, *spec)
-	seenDrafts := make(map[string]bool, len(draftsByPath))
-	seenOmitted := make(map[string]bool, len(omittedDrafts))
+	unsaved, err := e.drafts.unsavedText(ctx, gen, paths, spec.lineExcludes, spec.maxBytes, e.draftTotalByteCap)
+	if err != nil {
+		return err
+	}
+	report.SkippedFiles += len(unsaved.omitted)
 	indexWarming := false
 	err = visitCodePages(ctx, gen, paths, spec.lineExcludes, func(entries []sourcecatalog.Entry, files []codeFile) bool {
 		if !spec.wantFiles {
 			report.Code.FilesListed += len(files)
 		}
-		jobs, warming, skippedOmitted := e.contentJobs(ctx, gen, paths.codeScope(), entries, files, *spec, &report.Code, draftsByPath, seenDrafts, omittedDrafts, seenOmitted)
-		report.SkippedFiles += skippedOmitted
+		jobs, warming := e.contentJobs(ctx, gen, paths.codeScope(), entries, files, *spec, &report.Code, unsaved)
 		indexWarming = indexWarming || warming
 		contentSpec := *spec
 		contentSpec.wantFiles = false
@@ -173,33 +174,9 @@ func (e *CodeExecutor) scanGeneration(ctx context.Context, gen codeGeneration, p
 		spec.lineCap -= len(result.hits)
 		return spec.lineCap > 0
 	})
-	if len(omittedDrafts) > len(seenOmitted) {
-		report.SkippedFiles += len(omittedDrafts) - len(seenOmitted)
-	}
-	if err == nil && len(draftsByPath) > len(seenDrafts) && spec.lineCap > 0 && ctx.Err() == nil {
-		extraPaths := make([]string, 0, len(draftsByPath)-len(seenDrafts))
-		for rel := range draftsByPath {
-			if !seenDrafts[rel] {
-				extraPaths = append(extraPaths, rel)
-			}
-		}
-		sort.Strings(extraPaths)
-		extraJobs := make([]codeScanJob, 0, len(extraPaths))
-		for _, rel := range extraPaths {
-			text := draftsByPath[rel]
-			extraJobs = append(extraJobs, codeScanJob{
-				file: codeFile{
-					root:   gen.root,
-					rootID: gen.rootID,
-					rel:    rel,
-					abs:    filepath.Join(gen.rootPath, filepath.FromSlash(rel)),
-				},
-				content: true,
-				draft:   &text,
-			})
-			report.Code.FilesListed++
-			report.Code.ContentCandidates++
-		}
+	if extraJobs := unsaved.unlisted(gen); err == nil && len(extraJobs) > 0 && spec.lineCap > 0 && ctx.Err() == nil {
+		report.Code.FilesListed += len(extraJobs)
+		report.Code.ContentCandidates += len(extraJobs)
 		contentSpec := *spec
 		contentSpec.wantFiles = false
 		result := scanCodeFiles(ctx, extraJobs, contentSpec)
@@ -214,55 +191,6 @@ func (e *CodeExecutor) scanGeneration(ctx context.Context, gen codeGeneration, p
 		report.Code.IndexWarmingRoots++
 	}
 	return err
-}
-
-func (e *CodeExecutor) rootDrafts(ctx context.Context, gen codeGeneration, paths pathGlobFilter, spec codeScanSpec) (map[string]string, map[string]bool) {
-	if e.drafts == nil || gen.ephemeral {
-		return nil, nil
-	}
-	totalCap := e.draftTotalByteCap
-	if totalCap <= 0 {
-		totalCap = codeDraftOverlayMaxTotalBytes
-	}
-	overlay, err := e.drafts(ctx, gen.root.ProjectID, gen.rootID, codeDraftOverlayMaxDocs, spec.maxBytes, totalCap)
-	if err != nil || (len(overlay.Drafts) == 0 && len(overlay.OmittedPaths) == 0) {
-		return nil, nil
-	}
-	var (
-		out        map[string]string
-		omitted    map[string]bool
-		totalBytes int64
-	)
-	markOmitted := func(rel string) {
-		if omitted == nil {
-			omitted = map[string]bool{}
-		}
-		omitted[rel] = true
-	}
-	for _, rel := range overlay.OmittedPaths {
-		if !validExactDraftRelPath(rel) || underDependencyDir(rel, spec.lineExcludes) || !paths.allowsCode(rel) {
-			continue
-		}
-		markOmitted(rel)
-	}
-	for _, d := range overlay.Drafts {
-		if !validExactDraftRelPath(d.Path) || underDependencyDir(d.Path, spec.lineExcludes) || !paths.allowsCode(d.Path) {
-			continue
-		}
-		docBytes := int64(len(d.Content))
-		if (spec.maxBytes > 0 && docBytes > spec.maxBytes) ||
-			len(out) >= codeDraftOverlayMaxDocs ||
-			(totalCap > 0 && totalBytes+docBytes > totalCap) {
-			markOmitted(d.Path)
-			continue
-		}
-		if out == nil {
-			out = make(map[string]string, len(overlay.Drafts))
-		}
-		totalBytes += docBytes
-		out[d.Path] = d.Content
-	}
-	return out, omitted
 }
 
 // visitCodePages seeks past each excluded directory; its rows can outnumber
@@ -296,7 +224,7 @@ func visitCodePages(ctx context.Context, gen codeGeneration, paths pathGlobFilte
 	}
 }
 
-func (e *CodeExecutor) contentJobs(ctx context.Context, gen codeGeneration, scope sourcecatalog.FileScope, entries []sourcecatalog.Entry, files []codeFile, spec codeScanSpec, stats *CodeLegReport, draftsByPath map[string]string, seenDrafts map[string]bool, omittedDrafts map[string]bool, seenOmitted map[string]bool) ([]codeScanJob, bool, int) {
+func (e *CodeExecutor) contentJobs(ctx context.Context, gen codeGeneration, scope sourcecatalog.FileScope, entries []sourcecatalog.Entry, files []codeFile, spec codeScanSpec, stats *CodeLegReport, unsaved *unsavedText) ([]codeScanJob, bool) {
 	var candidates map[string]bool
 	warming := false
 	if spec.prefilter.active() && !gen.ephemeral {
@@ -321,17 +249,13 @@ func (e *CodeExecutor) contentJobs(ctx context.Context, gen codeGeneration, scop
 		}
 	}
 	jobs := make([]codeScanJob, 0, len(files))
-	skippedOmitted := 0
 	for _, file := range files {
-		if omittedDrafts[file.rel] {
-			seenOmitted[file.rel] = true
-			skippedOmitted++
+		text, omitted := unsaved.at(file.rel)
+		if omitted {
 			continue
 		}
-		if draftText, hasDraft := draftsByPath[file.rel]; hasDraft {
-			seenDrafts[file.rel] = true
-			text := draftText
-			jobs = append(jobs, codeScanJob{file: file, content: true, draft: &text})
+		if text != nil {
+			jobs = append(jobs, codeScanJob{file: file, content: true, draft: text})
 			stats.ContentCandidates++
 			continue
 		}
@@ -341,5 +265,5 @@ func (e *CodeExecutor) contentJobs(ctx context.Context, gen codeGeneration, scop
 		jobs = append(jobs, codeScanJob{file: file, content: true})
 		stats.ContentCandidates++
 	}
-	return jobs, warming, skippedOmitted
+	return jobs, warming
 }

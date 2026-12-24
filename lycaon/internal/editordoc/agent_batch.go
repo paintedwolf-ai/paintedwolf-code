@@ -11,30 +11,35 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourceledger"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const maxAgentBatchDocuments = 256
+const maxEditBatchDocuments = 256
 
-type agentAcceptance struct {
-	input    AgentEdit
+type editAcceptance struct {
+	input    DocumentEdit
 	document *Document
 	project  *project.Project
-	plan     *agentPlan
+	plan     *editPlan
 	previous int64
 	mutation *Mutation
 	held     sourceledger.PreparedHeldEdit
 }
 
-// ApplyAgentEdits validates all anchors before accepting any agent text. The
+// holdsAgentEdit reports an agent edit that cannot be saved over an outside
+// change, so its text is retained for review. A person's stays their draft.
+func (a *editAcceptance) holdsAgentEdit() bool {
+	return a.input.PersonID == "" && a.document.Dirty && a.document.Diverged
+}
+
+// ApplyEdits validates all anchors before accepting any text. The
 // accepted document heads and publication intents share one writer transaction.
 // Results retain input order; publication failures belong to individual files.
-func (a *AgentService) ApplyAgentEdits(ctx context.Context, inputs []AgentEdit) ([]*AgentEditResult, error) {
+func (a *AgentService) ApplyEdits(ctx context.Context, inputs []DocumentEdit) ([]*DocumentEditResult, error) {
 	s := a.s
 	if len(inputs) == 0 {
-		return []*AgentEditResult{}, nil
+		return []*DocumentEditResult{}, nil
 	}
-	keys, err := agentBatchKeys(inputs)
+	keys, err := editBatchKeys(inputs)
 	if err != nil {
 		return nil, err
 	}
@@ -42,12 +47,12 @@ func (a *AgentService) ApplyAgentEdits(ctx context.Context, inputs []AgentEdit) 
 	defer s.ops.RUnlock()
 	unlock := s.lockDocuments(keys)
 	defer unlock()
-	batch, replays, err := s.planAgentBatch(ctx, inputs)
+	batch, replays, err := s.planEditBatch(ctx, inputs)
 	if err != nil {
 		return nil, err
 	}
 	if replays {
-		return s.replayAgentBatch(ctx, batch)
+		return s.replayEditBatch(ctx, batch)
 	}
 	defer func() {
 		for _, item := range batch {
@@ -70,14 +75,14 @@ func (a *AgentService) ApplyAgentEdits(ctx context.Context, inputs []AgentEdit) 
 		releases = append(releases, release)
 	}
 	for _, item := range batch {
-		if err := s.prepareAgentAcceptance(ctx, item); err != nil {
+		if err := s.prepareAcceptance(ctx, item); err != nil {
 			s.recoverHistoryCapacity(ctx, item.document.ID, err)
 			return nil, err
 		}
 	}
 	if err := s.store.Tx(ctx, func(tx *sql.Tx) error {
 		for _, item := range batch {
-			if err := s.commitAgentAcceptance(ctx, tx, item); err != nil {
+			if err := s.commitAcceptance(ctx, tx, item); err != nil {
 				return err
 			}
 		}
@@ -88,16 +93,16 @@ func (a *AgentService) ApplyAgentEdits(ctx context.Context, inputs []AgentEdit) 
 	for _, item := range batch {
 		s.changed(ctx, item.document, true)
 	}
-	results := make([]*AgentEditResult, len(batch))
+	results := make([]*DocumentEditResult, len(batch))
 	for i, item := range batch {
-		results[i] = s.publishAgentAcceptance(ctx, item)
+		results[i] = s.publishAcceptance(ctx, item)
 	}
 	a.observeAcceptedAgentEditsWEA(batch, results)
 	return results, nil
 }
 
-func agentBatchKeys(inputs []AgentEdit) ([]string, error) {
-	if len(inputs) > maxAgentBatchDocuments {
+func editBatchKeys(inputs []DocumentEdit) ([]string, error) {
+	if len(inputs) > maxEditBatchDocuments {
 		return nil, errors.New("too many documents in one edit transaction")
 	}
 	keys := make([]string, 0, len(inputs))
@@ -114,9 +119,9 @@ func agentBatchKeys(inputs []AgentEdit) ([]string, error) {
 	return keys, nil
 }
 
-func (b agentBatchPlanner) planAgentBatch(ctx context.Context, inputs []AgentEdit) ([]*agentAcceptance, bool, error) {
+func (b editBatchPlanner) planEditBatch(ctx context.Context, inputs []DocumentEdit) ([]*editAcceptance, bool, error) {
 	s := b.s
-	batch := make([]*agentAcceptance, len(inputs))
+	batch := make([]*editAcceptance, len(inputs))
 	replays := 0
 	for i, in := range inputs {
 		d, err := s.checked(ctx, in.DocumentID, in.ProjectID)
@@ -127,7 +132,7 @@ func (b agentBatchPlanner) planAgentBatch(ctx context.Context, inputs []AgentEdi
 		if err != nil {
 			return nil, false, err
 		}
-		batch[i] = &agentAcceptance{input: in, document: d, project: p}
+		batch[i] = &editAcceptance{input: in, document: d, project: p}
 		var digest string
 		err = s.store.db.QueryRowContext(ctx, `SELECT input_digest FROM editor_agent_receipts WHERE document_id=? AND operation_id=?`, d.ID, in.OperationID).Scan(&digest)
 		if err == nil {
@@ -156,7 +161,7 @@ func (b agentBatchPlanner) planAgentBatch(ctx context.Context, inputs []AgentEdi
 		if item.input.ReviewedRevision != 0 && item.input.ReviewedRevision != item.document.Revision {
 			return nil, false, ErrRevisionConflict
 		}
-		plan, err := s.planAgentEdit(ctx, item.document, item.input)
+		plan, err := s.planEdit(ctx, item.document, item.input)
 		if err != nil {
 			return nil, false, err
 		}
@@ -165,9 +170,9 @@ func (b agentBatchPlanner) planAgentBatch(ctx context.Context, inputs []AgentEdi
 	return batch, false, nil
 }
 
-func (b agentBatchPlanner) replayAgentBatch(ctx context.Context, batch []*agentAcceptance) ([]*AgentEditResult, error) {
+func (b editBatchPlanner) replayEditBatch(ctx context.Context, batch []*editAcceptance) ([]*DocumentEditResult, error) {
 	s := b.s
-	results := make([]*AgentEditResult, len(batch))
+	results := make([]*DocumentEditResult, len(batch))
 	for i, item := range batch {
 		result, err := s.replayAgentEdit(ctx, item.document, item.input)
 		if err != nil {
@@ -178,7 +183,7 @@ func (b agentBatchPlanner) replayAgentBatch(ctx context.Context, batch []*agentA
 	return results, nil
 }
 
-func (b agentBatchPlanner) prepareAgentAcceptance(ctx context.Context, item *agentAcceptance) error {
+func (b editBatchPlanner) prepareAcceptance(ctx context.Context, item *editAcceptance) error {
 	s := b.s
 	d := item.document
 	item.previous = d.Revision
@@ -187,10 +192,10 @@ func (b agentBatchPlanner) prepareAgentAcceptance(ctx context.Context, item *age
 	d.Revision++
 	d.UpdatedAt = time.Now().UTC()
 	d.authorship = authorshipContext{sessionID: item.input.SessionID, turn: item.input.Turn, toolCallID: item.input.ToolCallID, toolName: item.input.ToolName}
-	if err := s.prepareTextTransition(ctx, d, item.previous, textActor{kind: actorAgent}, item.input.OperationID); err != nil {
+	if err := s.prepareTextTransition(ctx, d, item.previous, item.input.textActor(), item.input.OperationID); err != nil {
 		return err
 	}
-	if d.Dirty && d.Diverged {
+	if item.holdsAgentEdit() {
 		var err error
 		item.held, err = s.prepareRetainedAgentEdit(ctx, d, item.input)
 		if err != nil {
@@ -198,9 +203,7 @@ func (b agentBatchPlanner) prepareAgentAcceptance(ctx context.Context, item *age
 		}
 	}
 	if d.Dirty && !d.Diverged {
-		in := item.input
-		mutation, err := s.prepareSaveMutation(ctx, d, in.OperationID, saveActor{Origin: api.SourceChangeOriginAgent,
-			SessionID: strings.TrimSpace(in.SessionID), Turn: in.Turn, ToolCallID: strings.TrimSpace(in.ToolCallID), ToolName: strings.TrimSpace(in.ToolName)})
+		mutation, err := s.prepareSaveMutation(ctx, d, item.input.OperationID, item.input.saveActor())
 		if err != nil {
 			return err
 		}
@@ -209,10 +212,10 @@ func (b agentBatchPlanner) prepareAgentAcceptance(ctx context.Context, item *age
 	return nil
 }
 
-func (b agentBatchPlanner) commitAgentAcceptance(ctx context.Context, tx *sql.Tx, item *agentAcceptance) error {
+func (b editBatchPlanner) commitAcceptance(ctx context.Context, tx *sql.Tx, item *editAcceptance) error {
 	s := b.s
 	d := item.document
-	if d.Dirty && d.Diverged {
+	if item.holdsAgentEdit() {
 		held, err := item.held.CommitTx(ctx, tx)
 		if err != nil {
 			return err
@@ -227,13 +230,16 @@ func (b agentBatchPlanner) commitAgentAcceptance(ctx context.Context, tx *sql.Tx
 			return err
 		}
 	}
+	if item.input.PersonID != "" {
+		return nil
+	}
 	return recordAgentReceipt(ctx, tx, d.ID, item.input, d.HeldAgentVersionID, item.mutation != nil)
 }
 
-func (b agentBatchPlanner) publishAgentAcceptance(ctx context.Context, item *agentAcceptance) *AgentEditResult {
+func (b editBatchPlanner) publishAcceptance(ctx context.Context, item *editAcceptance) *DocumentEditResult {
 	s := b.s
 	d := item.document
-	result := &AgentEditResult{Document: s.withParticipants(ctx, d), Saved: !d.Dirty && !d.Diverged, HeldVersionID: d.HeldAgentVersionID}
+	result := &DocumentEditResult{Document: s.withParticipants(ctx, d), Saved: !d.Dirty && !d.Diverged, HeldVersionID: d.HeldAgentVersionID}
 	if item.mutation == nil {
 		return result
 	}
@@ -256,4 +262,11 @@ func (b agentBatchPlanner) publishAgentAcceptance(ctx context.Context, item *age
 		result.PublicationError = err
 	}
 	return result
+}
+
+// EditAccepted reports whether an edit already changed the document's text.
+func (b editBatchPlanner) EditAccepted(ctx context.Context, documentID, operationID string) (bool, error) {
+	var accepted bool
+	err := b.s.store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM source_text_contributions WHERE document_id=? AND operation_id=?)`, documentID, operationID).Scan(&accepted)
+	return accepted, err
 }

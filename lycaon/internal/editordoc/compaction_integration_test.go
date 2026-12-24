@@ -75,7 +75,7 @@ func TestTypingBatchesDoNotConsumeSemanticUndoRetention(t *testing.T) {
 	f := newExternalFixture(t, map[string]string{"a.txt": "base\n"})
 	d := f.open(t, "a.txt")
 	edit := agentEdit(d, "agent\nbase\n")
-	result, err := f.service.ApplyAgentEdit(t.Context(), edit)
+	result, err := f.service.ApplyEdit(t.Context(), edit)
 	testutil.FailErr(t, "agent edit", err)
 	peer, joined := replicaForTest(t, f, result.Document, "window")
 	for i := 0; i < 270; i++ {

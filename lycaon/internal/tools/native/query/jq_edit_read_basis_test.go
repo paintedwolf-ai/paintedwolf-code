@@ -75,9 +75,9 @@ func (a jqEditorAdapter) AgentReadBase(ctx context.Context, projectID, sessionID
 	return tools.EditorDocumentText{ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path, Revision: d.Revision, Text: d.Draft, SHA256: sha, BaseSHA256: d.BaseSHA256, Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, ReadWhole: d.ReadWhole, ReadSpans: d.ReadSpans}, nil
 }
 func (a jqEditorAdapter) PreviewAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
-	in := make([]editordoc.AgentEdit, len(edits))
+	in := make([]editordoc.DocumentEdit, len(edits))
 	for i, e := range edits {
-		in[i] = editordoc.AgentEdit{ProjectID: projectID, DocumentID: e.DocumentID, ExpectedRevision: e.ExpectedRevision, Content: e.Content, OperationID: e.OperationID}
+		in[i] = editordoc.DocumentEdit{ProjectID: projectID, DocumentID: e.DocumentID, ExpectedRevision: e.ExpectedRevision, Content: e.Content, OperationID: e.OperationID}
 	}
 	previews, err := a.service.PreviewAgentEdits(ctx, in)
 	if err != nil {
@@ -94,7 +94,7 @@ func (a jqEditorAdapter) PreviewAgentEdits(ctx context.Context, projectID string
 	return out, nil
 }
 func (a jqEditorAdapter) ApplyAgentEdit(ctx context.Context, projectID string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
-	res, err := a.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{ProjectID: projectID, DocumentID: edit.DocumentID, ExpectedRevision: edit.ExpectedRevision, ReviewedRevision: edit.ReviewedRevision, Content: edit.Content, OperationID: edit.OperationID, SessionID: edit.SessionID, Turn: edit.Turn, ToolCallID: edit.ToolCallID, ToolName: edit.ToolName})
+	res, err := a.service.ApplyEdit(ctx, editordoc.DocumentEdit{ProjectID: projectID, DocumentID: edit.DocumentID, ExpectedRevision: edit.ExpectedRevision, ReviewedRevision: edit.ReviewedRevision, Content: edit.Content, OperationID: edit.OperationID, SessionID: edit.SessionID, Turn: edit.Turn, ToolCallID: edit.ToolCallID, ToolName: edit.ToolName})
 	if err != nil {
 		if errors.Is(err, editordoc.ErrRevisionConflict) {
 			return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved

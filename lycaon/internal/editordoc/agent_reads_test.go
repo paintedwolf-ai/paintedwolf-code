@@ -29,7 +29,7 @@ func TestAgentReadBasisIsChatScopedAndNeverRefreshesItself(t *testing.T) {
 	if _, err := f.service.AgentReadBase(t.Context(), f.project.ID, "chat-b", read.ID, nil); !errors.Is(err, ErrAgentReadRequired) {
 		t.Fatalf("another chat borrowed the read: %v", err)
 	}
-	result, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(basis.Document, "FIRST\nsecond\n"))
+	result, err := f.service.ApplyEdit(t.Context(), agentEdit(basis.Document, "FIRST\nsecond\n"))
 	testutil.FailErr(t, "rebase whole-file proposal", err)
 	if result.Document.Draft != "FIRST\nsecond\nhuman typing\n" || f.disk(t, "a.txt") != result.Document.Draft {
 		t.Fatalf("lost typing: %+v", result)
@@ -47,7 +47,7 @@ func TestAgentReadBasisRequiresRereadAfterPinExpiryOrRestart(t *testing.T) {
 	testutil.FailErr(t, "type on agent line", err)
 	basis, err := f.service.AgentReadBase(t.Context(), f.project.ID, "chat-a", read.ID, nil)
 	testutil.FailErr(t, "load agent read", err)
-	if _, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(basis.Document, "fetchBar\n")); !errors.Is(err, ErrRevisionConflict) {
+	if _, err := f.service.ApplyEdit(t.Context(), agentEdit(basis.Document, "fetchBar\n")); !errors.Is(err, ErrRevisionConflict) {
 		t.Fatalf("merged unseen identifier: %v", err)
 	}
 	_, err = f.store.db.ExecContext(t.Context(), `DELETE FROM editor_document_snapshots WHERE document_id=? AND revision=?`, read.ID, read.Revision)

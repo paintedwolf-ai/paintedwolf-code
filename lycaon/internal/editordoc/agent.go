@@ -12,10 +12,12 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// AgentEdit applies changes anchored in a pinned revision to the current draft.
-type AgentEdit struct {
+// DocumentEdit applies changes anchored in a revision to the current draft, for
+// the agent or, when it names a person, for that person.
+type DocumentEdit struct {
 	ProjectID        string
 	DocumentID       string
 	ExpectedRevision int64
@@ -28,10 +30,30 @@ type AgentEdit struct {
 	ToolName         string
 	// Pin anchors the edit and checks for external changes.
 	Pin *ExecutionPin `json:",omitempty"`
+	// PersonID is the person who edits; BatchID joins the edits of one action.
+	PersonID string `json:",omitempty"`
+	BatchID  string `json:",omitempty"`
 }
 
-// An edit held against an externally changed file stays dirty and diverged.
-type AgentEditResult struct {
+func (in DocumentEdit) textActor() textActor {
+	if in.PersonID != "" {
+		return textActor{kind: actorUser, personID: in.PersonID}
+	}
+	return textActor{kind: actorAgent}
+}
+
+func (in DocumentEdit) saveActor() saveActor {
+	actor := saveActor{Origin: api.SourceChangeOriginAgent, PersonID: in.PersonID, BatchID: in.BatchID,
+		SessionID: strings.TrimSpace(in.SessionID), Turn: in.Turn, ToolCallID: strings.TrimSpace(in.ToolCallID), ToolName: strings.TrimSpace(in.ToolName)}
+	if in.PersonID != "" {
+		actor.Origin = api.SourceChangeOriginUser
+	}
+	return actor
+}
+
+// DocumentEditResult reports an accepted edit. Against an externally changed
+// file it stays dirty and diverged.
+type DocumentEditResult struct {
 	PublicationError error
 	Document         *Document
 	Saved            bool
@@ -204,10 +226,10 @@ func (s *Service) DirtyDocuments(ctx context.Context, projectID string, branch s
 	return result, nil
 }
 
-// ApplyAgentEdit accepts an anchored edit and journals its publication. A
+// ApplyEdit accepts an anchored edit and journals its publication. A
 // failed publication of an accepted edit is the result's PublicationError.
-func (a *AgentService) ApplyAgentEdit(ctx context.Context, in AgentEdit) (*AgentEditResult, error) {
-	results, err := a.s.ApplyAgentEdits(ctx, []AgentEdit{in})
+func (a *AgentService) ApplyEdit(ctx context.Context, in DocumentEdit) (*DocumentEditResult, error) {
+	results, err := a.s.ApplyEdits(ctx, []DocumentEdit{in})
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +237,7 @@ func (a *AgentService) ApplyAgentEdit(ctx context.Context, in AgentEdit) (*Agent
 }
 
 // prepareRetainedAgentEdit publishes accepted bytes before document commit.
-func (b agentBatchPlanner) prepareRetainedAgentEdit(ctx context.Context, d *Document, in AgentEdit) (sourceledger.PreparedHeldEdit, error) {
+func (b editBatchPlanner) prepareRetainedAgentEdit(ctx context.Context, d *Document, in DocumentEdit) (sourceledger.PreparedHeldEdit, error) {
 	content, err := b.s.serializeDocumentContent(ctx, d, d.Draft, nil)
 	if err != nil {
 		if d.Diverged {

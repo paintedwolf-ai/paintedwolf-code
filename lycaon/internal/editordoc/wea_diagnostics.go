@@ -26,13 +26,13 @@ type editDiagRef struct {
 }
 
 // observeAcceptedAgentEditsWEA emits a bounded WEA edit observation after
-// ApplyAgentEdits commits. It reads actual owning read-basis records from
+// ApplyEdits commits. It reads actual owning read-basis records from
 // a.agentReads and, when sourceledger.History is configured, performs a bounded
 // deferred read (via cmddiag.ObserveTask) of the retained sourceledger.Version
 // attribution on the async worker goroutine. Where an independent owner witness
 // is unavailable, it marks the observation incomplete instead of fabricating
 // matching facts. Zero overhead when diagnostics are disabled.
-func (a *AgentService) observeAcceptedAgentEditsWEA(batch []*agentAcceptance, results []*AgentEditResult) bool {
+func (a *AgentService) observeAcceptedAgentEditsWEA(batch []*editAcceptance, results []*DocumentEditResult) bool {
 	if !cmddiag.Enabled() || a == nil || len(batch) == 0 {
 		return false
 	}

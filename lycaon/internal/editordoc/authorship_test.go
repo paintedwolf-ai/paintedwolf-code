@@ -13,7 +13,7 @@ func TestHumanPublicationKeepsContributionsFromMultipleChats(t *testing.T) {
 	first := divergedDocumentHoldingAnAgentEdit(t, f, "a.txt", "typed first\n")
 	input := agentEdit(first.Document, "typed first\nsecond\n")
 	input.SessionID, input.ToolCallID = "chat-2", "second-call"
-	second, err := f.service.ApplyAgentEdit(t.Context(), input)
+	second, err := f.service.ApplyEdit(t.Context(), input)
 	testutil.FailErr(t, "accept second chat", err)
 	f.write(t, "a.txt", "base\n")
 	observed, err := f.service.ObserveDisk(t.Context(), f.project, second.Document.ID, "window")

@@ -3,7 +3,7 @@ package editordoc
 import (
 	"context"
 	"database/sql"
-	_ "embed"
+	"errors"
 	"strings"
 	"sync"
 
@@ -18,11 +18,11 @@ const readDocumentCount = 64
 
 // trimReadDocuments evicts clean, unjoined documents past the read budget, least
 // recently opened first; joined documents keep their identities for disconnected replicas.
-func (e agentEditPlanner) trimReadDocuments(ctx context.Context, keep string) error {
+func (e editPlanner) trimReadDocuments(ctx context.Context, keep string) error {
 	return e.evictReadDocuments(ctx, keep, "")
 }
 
-func (e agentEditPlanner) releaseClosedOutsideDocuments(ctx context.Context, projectID string) error {
+func (e editPlanner) releaseClosedOutsideDocuments(ctx context.Context, projectID string) error {
 	return e.evictReadDocuments(ctx, "", projectID)
 }
 
@@ -31,7 +31,7 @@ type readDocumentVictim struct {
 	outside       bool
 }
 
-func (e agentEditPlanner) evictReadDocuments(ctx context.Context, keep, outsideProject string) error {
+func (e editPlanner) evictReadDocuments(ctx context.Context, keep, outsideProject string) error {
 	s := e.s
 	s.ops.Lock()
 	defer s.ops.Unlock()
@@ -91,7 +91,7 @@ func (e agentEditPlanner) evictReadDocuments(ctx context.Context, keep, outsideP
 	return nil
 }
 
-func (e agentEditPlanner) evictReadDocument(ctx context.Context, victim readDocumentVictim) error {
+func (e editPlanner) evictReadDocument(ctx context.Context, victim readDocumentVictim) error {
 	s := e.s
 	err := s.store.Tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM source_text_contributions WHERE document_id=?`, victim.id); err != nil {
@@ -121,17 +121,45 @@ func (e agentEditPlanner) evictReadDocument(ctx context.Context, victim readDocu
 	return nil
 }
 
+// reserveDocumentSource holds the document's file until release. A move that
+// has not settled, or settled since d was read, refuses the reservation, so no
+// reader or writer uses a path the document has left.
 func (o documentOpener) reserveDocumentSource(ctx context.Context, p *project.Project, d *Document) (func(), error) {
 	s := o.s
-	var pending bool
-	err := s.store.db.QueryRowContext(ctx, pendingRetargetSQL, d.ProjectID, d.BranchID, d.RootID, d.Path, d.Path).Scan(&pending)
+	release, err := s.sourcePaths.ReserveSourcePath(rootPath(p, d.RootID), d.Path)
 	if err != nil {
 		return nil, err
 	}
-	if pending {
-		return nil, projectsource.ErrSourceBusy
+	if err := s.requireDocumentPlace(ctx, d); err != nil {
+		release()
+		return nil, err
 	}
-	return s.sourcePaths.ReserveSourcePath(rootPath(p, d.RootID), d.Path)
+	return release, nil
+}
+
+func (o documentOpener) requireDocumentPlace(ctx context.Context, d *Document) error {
+	s := o.s
+	moving, err := s.sourcePaths.MoveUnsettled(ctx, d.ProjectID, d.BranchID, d.RootID, d.Path)
+	if err != nil {
+		return err
+	}
+	if moving {
+		return projectsource.ErrSourceBusy
+	}
+	var rootID, path string
+	err = s.store.db.QueryRowContext(ctx, `SELECT root_id, path FROM editor_documents WHERE id=?`, d.ID).Scan(&rootID, &path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err == nil && (rootID != d.RootID || path != d.Path) {
+		return ErrRevisionConflict
+	}
+	return err
+}
+
+// sourceTaken reports a file that a move or another operation holds.
+func sourceTaken(err error) bool {
+	return errors.Is(err, projectsource.ErrSourceBusy) || errors.Is(err, ErrRevisionConflict)
 }
 
 // keyedLocks hands out one mutex per live key.
@@ -237,6 +265,3 @@ func (o documentOpener) changed(ctx context.Context, d *Document, contentChanged
 		s.onChange(ctx, Change{Document: s.withParticipants(ctx, d), ContentChanged: contentChanged})
 	}
 }
-
-//go:embed pending_retarget.sql
-var pendingRetargetSQL string

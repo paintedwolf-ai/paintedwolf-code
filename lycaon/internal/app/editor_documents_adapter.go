@@ -79,8 +79,8 @@ func (a editorDocumentsAdapter) DirtyDocuments(ctx context.Context, projectID st
 	return out, nil
 }
 
-func agentEditInput(projectID string, edit tools.EditorDocumentEdit) editordoc.AgentEdit {
-	return editordoc.AgentEdit{
+func agentEditInput(projectID string, edit tools.EditorDocumentEdit) editordoc.DocumentEdit {
+	return editordoc.DocumentEdit{
 		ProjectID: projectID, DocumentID: edit.DocumentID, ExpectedRevision: edit.ExpectedRevision, ReviewedRevision: edit.ReviewedRevision,
 		Content: edit.Content, OperationID: edit.OperationID, SessionID: edit.SessionID, Turn: edit.Turn,
 		ToolCallID: edit.ToolCallID, ToolName: edit.ToolName, Pin: executionPin(edit.Pin),
@@ -109,7 +109,7 @@ func documentEditError(err error) error {
 	return err
 }
 
-func appliedEdit(result *editordoc.AgentEditResult) (tools.EditorDocumentApplied, error) {
+func appliedEdit(result *editordoc.DocumentEditResult) (tools.EditorDocumentApplied, error) {
 	text, err := editorDocumentText(result.Document)
 	if err != nil {
 		return tools.EditorDocumentApplied{}, err
@@ -119,7 +119,7 @@ func appliedEdit(result *editordoc.AgentEditResult) (tools.EditorDocumentApplied
 }
 
 func (a editorDocumentsAdapter) ApplyAgentEdit(ctx context.Context, projectID string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
-	result, err := a.service.ApplyAgentEdit(ctx, agentEditInput(projectID, edit))
+	result, err := a.service.ApplyEdit(ctx, agentEditInput(projectID, edit))
 	if err != nil {
 		return tools.EditorDocumentApplied{}, documentEditError(err)
 	}
@@ -142,11 +142,11 @@ func editorDocumentText(d *editordoc.Document) (tools.EditorDocumentText, error)
 }
 
 func (a editorDocumentsAdapter) ApplyAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentApplied, error) {
-	inputs := make([]editordoc.AgentEdit, len(edits))
+	inputs := make([]editordoc.DocumentEdit, len(edits))
 	for i, edit := range edits {
 		inputs[i] = agentEditInput(projectID, edit)
 	}
-	results, err := a.service.ApplyAgentEdits(ctx, inputs)
+	results, err := a.service.ApplyEdits(ctx, inputs)
 	if err != nil {
 		return nil, documentEditError(err)
 	}
@@ -160,9 +160,9 @@ func (a editorDocumentsAdapter) ApplyAgentEdits(ctx context.Context, projectID s
 }
 
 func (a editorDocumentsAdapter) PreviewAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
-	inputs := make([]editordoc.AgentEdit, len(edits))
+	inputs := make([]editordoc.DocumentEdit, len(edits))
 	for i, edit := range edits {
-		inputs[i] = editordoc.AgentEdit{ProjectID: projectID, DocumentID: edit.DocumentID,
+		inputs[i] = editordoc.DocumentEdit{ProjectID: projectID, DocumentID: edit.DocumentID,
 			ExpectedRevision: edit.ExpectedRevision, Content: edit.Content, OperationID: edit.OperationID, Pin: executionPin(edit.Pin)}
 	}
 	previews, err := a.service.PreviewAgentEdits(ctx, inputs)

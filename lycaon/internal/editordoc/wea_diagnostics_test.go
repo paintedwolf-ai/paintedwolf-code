@@ -17,9 +17,9 @@ func TestObserveAcceptedAgentEditsWEAOwningReadWitnessAndDisabledZeroAlloc(t *te
 		Revision: 6,
 	}
 	doc.authorship = authorshipContext{sessionID: "11111111-2222-3333-4444-555555555555", toolCallID: "call-1"}
-	batch := []*agentAcceptance{
+	batch := []*editAcceptance{
 		{
-			input: AgentEdit{
+			input: DocumentEdit{
 				ProjectID:        "proj-1",
 				DocumentID:       "doc-1",
 				ExpectedRevision: 3,
@@ -31,7 +31,7 @@ func TestObserveAcceptedAgentEditsWEAOwningReadWitnessAndDisabledZeroAlloc(t *te
 			previous: 5, // Legitimate non-overlapping CRDT rebase from rev 3 -> rev 5 -> rev 6
 		},
 	}
-	results := []*AgentEditResult{{Document: batch[0].document, Saved: true}}
+	results := []*DocumentEditResult{{Document: batch[0].document, Saved: true}}
 
 	// 1. Disabled: 0 allocs/op.
 	capture := debugretentiontest.NewCapture[cmddiag.Finding](t, debugpaths.KindCommandDiagnostics, cmddiag.Close)
@@ -55,9 +55,9 @@ func TestObserveAcceptedAgentEditsWEAOwningReadWitnessAndDisabledZeroAlloc(t *te
 
 	// 3. With real whole-document read recorded in a.agentReads -> 0 read-basis findings on clean CRDT rebase.
 	svc.RememberAgentRead("proj-1", "11111111-2222-3333-4444-555555555555", "doc-1", 3)
-	batchWithRead := []*agentAcceptance{
+	batchWithRead := []*editAcceptance{
 		{
-			input: AgentEdit{
+			input: DocumentEdit{
 				ProjectID:        "proj-1",
 				DocumentID:       "doc-1",
 				ExpectedRevision: 3,
@@ -76,9 +76,9 @@ func TestObserveAcceptedAgentEditsWEAOwningReadWitnessAndDisabledZeroAlloc(t *te
 	// 4. With only a partial span read recorded -> RuleWEAEditStaleReadBasis contradiction!
 	svcPartial := &AgentService{}
 	svcPartial.RememberAgentReadSpans("proj-1", "11111111-2222-3333-4444-555555555555", "doc-1", 3, []documentcore.LineSpan{{StartLine: 1, EndLine: 5}})
-	batchPartial := []*agentAcceptance{
+	batchPartial := []*editAcceptance{
 		{
-			input: AgentEdit{
+			input: DocumentEdit{
 				ProjectID:        "proj-1",
 				DocumentID:       "doc-1",
 				ExpectedRevision: 3,

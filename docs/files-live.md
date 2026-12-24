@@ -24,7 +24,7 @@ flowchart LR
 
 What it guarantees:
 
-- **Identity belongs to the ledger.** A rename is a new version of the same logical file; delete and recreate at one path are two files. Git commits, rename guesses and path similarity never decide identity.
+- **Identity belongs to the ledger.** A rename is a new version of the same logical file; delete and recreate at one path are two files. A move made by another program is recognized by the file system entry that moved, never by Git, similar content or a similar path.
 - **Endpoints are recorded, never reconstructed.** Every host-mediated mutation records exact before and after versions at the mutation boundary, so Walk and the version list never rebuild history from the live path or the disk.
 - **Every retained state is selectable**, including a file's state when tracking began. A version no effect produced names no actor, which is a different claim from an empty action.
 - **One clock.** Versions, effects and observed Git movements share the project's source-history clock, so the version list and Walk share one order and one paging cursor.
@@ -108,7 +108,9 @@ Tool contract: [tools.md § The open document is the file](tools.md#the-open-doc
 
 ### Live buffers
 
-There is one document per branch path. An outside change becomes edits against the document's saved checkpoint and merges with unsaved typing, without asking the person to manage a second draft. A file deleted underneath keeps its document as **absent**, and a save recreates it; a rename underneath is followed. Every window joins the same document through its own replica, so a second window never forks a draft and peers never move each other's selection or undo.
+There is one document per branch path. An outside change becomes edits against the document's saved checkpoint and merges with unsaved typing, without asking the person to manage a second draft. A file deleted underneath keeps its document as **absent**, and a save recreates it. Every window joins the same document through its own replica, so a second window never forks a draft and peers never move each other's selection or undo.
+
+**A document moves with its file.** The transaction that records a move also moves the documents, whether a person, the agent, an undo or another program moved the file, so a save never lands on the old path. A move onto a path whose document holds unsaved text is refused. When another program has already made that move, both texts are kept: the document at that path meets the new file as an outside change, and the moved file's document stays at the old path as absent.
 
 ### Document residency and recovery
 

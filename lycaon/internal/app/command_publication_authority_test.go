@@ -44,7 +44,7 @@ func TestProgramPublicationRespectsCurrentEffectAuthority(t *testing.T) {
 			testutil.FailErr(t, "open", err)
 			testutil.FailErr(t, "hold publication", os.Chmod(dir, 0o555))
 			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
-			accepted, err := service.ApplyAgentEdit(t.Context(), editordoc.AgentEdit{ProjectID: p.ID, DocumentID: doc.ID, ExpectedRevision: doc.Revision, Content: "agent held\n", OperationID: uuid.NewString(), SessionID: f.Session, ToolCallID: "earlier-edit", ToolName: "edit"})
+			accepted, err := service.ApplyEdit(t.Context(), editordoc.DocumentEdit{ProjectID: p.ID, DocumentID: doc.ID, ExpectedRevision: doc.Revision, Content: "agent held\n", OperationID: uuid.NewString(), SessionID: f.Session, ToolCallID: "earlier-edit", ToolName: "edit"})
 			testutil.FailErr(t, "accept held edit", err)
 			if accepted.Saved || accepted.PublicationError == nil {
 				t.Fatalf("edit=%+v", accepted)
@@ -136,7 +136,7 @@ func TestProgramPublicationSettlesBeforeRedirectCapture(t *testing.T) {
 			testutil.FailErr(t, "open", err)
 			testutil.FailErr(t, "hold", os.Chmod(dir, 0o555))
 			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
-			held, err := service.ApplyAgentEdit(t.Context(), editordoc.AgentEdit{ProjectID: p.ID, DocumentID: doc.ID, ExpectedRevision: doc.Revision, Content: "accepted\n", OperationID: uuid.NewString(), SessionID: f.Session, ToolCallID: "earlier", ToolName: "edit"})
+			held, err := service.ApplyEdit(t.Context(), editordoc.DocumentEdit{ProjectID: p.ID, DocumentID: doc.ID, ExpectedRevision: doc.Revision, Content: "accepted\n", OperationID: uuid.NewString(), SessionID: f.Session, ToolCallID: "earlier", ToolName: "edit"})
 			testutil.FailErr(t, "accepted", err)
 			if held.Saved || held.PublicationError == nil {
 				t.Fatalf("edit=%+v", held)
@@ -214,7 +214,7 @@ func TestProgramPublicationReviewRaceStopsBeforeRead(t *testing.T) {
 	testutil.FailErr(t, "open", err)
 	testutil.FailErr(t, "hold", os.Chmod(dir, 0o555))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
-	held, err := service.ApplyAgentEdit(t.Context(), editordoc.AgentEdit{ProjectID: p.ID, DocumentID: doc.ID, ExpectedRevision: doc.Revision, Content: "accepted\n", OperationID: uuid.NewString(), SessionID: f.Session, ToolCallID: "earlier", ToolName: "edit"})
+	held, err := service.ApplyEdit(t.Context(), editordoc.DocumentEdit{ProjectID: p.ID, DocumentID: doc.ID, ExpectedRevision: doc.Revision, Content: "accepted\n", OperationID: uuid.NewString(), SessionID: f.Session, ToolCallID: "earlier", ToolName: "edit"})
 	testutil.FailErr(t, "accepted", err)
 	if held.Saved || held.PublicationError == nil {
 		t.Fatalf("edit=%+v", held)

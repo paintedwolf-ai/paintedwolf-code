@@ -16,9 +16,9 @@ type AgentPreview struct {
 
 // PreviewAgentEdits resolves the complete edit set against one accepted head per
 // document. Acceptance fences these revisions after prepared-content review.
-func (a *AgentService) PreviewAgentEdits(ctx context.Context, inputs []AgentEdit) ([]AgentPreview, error) {
+func (a *AgentService) PreviewAgentEdits(ctx context.Context, inputs []DocumentEdit) ([]AgentPreview, error) {
 	s := a.s
-	keys, err := agentBatchKeys(inputs)
+	keys, err := editBatchKeys(inputs)
 	if err != nil {
 		return nil, err
 	}
@@ -35,7 +35,7 @@ func (a *AgentService) PreviewAgentEdits(ctx context.Context, inputs []AgentEdit
 		if err := s.admitExecutionPin(ctx, d, in); err != nil {
 			return nil, err
 		}
-		plan, err := s.planAgentEdit(ctx, d, in)
+		plan, err := s.planEdit(ctx, d, in)
 		if err != nil {
 			return nil, err
 		}

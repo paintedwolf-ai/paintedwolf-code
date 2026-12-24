@@ -67,13 +67,13 @@ func TestApplyAgentEditPreservesUntouchedMixedEOLBytes(t *testing.T) {
 
 			edit := agentEdit(doc, "L1_crlf\nEDITED\nL3_lf\n")
 			edit.ToolName = tc.toolName
-			previews, err := f.service.PreviewAgentEdits(t.Context(), []AgentEdit{edit})
+			previews, err := f.service.PreviewAgentEdits(t.Context(), []DocumentEdit{edit})
 			testutil.FailErr(t, "preview", err)
 			if len(previews) != 1 || previews[0].AfterSHA256 != wantSHA {
 				t.Fatalf("preview AfterSHA256 = %q, want %q", previews[0].AfterSHA256, wantSHA)
 			}
 
-			res, err := f.service.ApplyAgentEdit(t.Context(), edit)
+			res, err := f.service.ApplyEdit(t.Context(), edit)
 			testutil.FailErr(t, "apply", err)
 			if !res.Saved || res.Document.Dirty {
 				t.Fatalf("expected clean saved result, got %+v", res)
@@ -137,7 +137,7 @@ func TestMixedEOLPreviewAndSaveFailClosedWhenPreimageChangedOnDisk(t *testing.T)
 
 	// Preview MUST fail closed with ErrSourceWriteConflict (never silently fall back to uniform EOL).
 	edit := agentEdit(doc, "L1_crlf\nEDITED\nL3_lf\n")
-	if _, err := f.service.PreviewAgentEdits(t.Context(), []AgentEdit{edit}); !errors.Is(err, projectsource.ErrSourceWriteConflict) {
+	if _, err := f.service.PreviewAgentEdits(t.Context(), []DocumentEdit{edit}); !errors.Is(err, projectsource.ErrSourceWriteConflict) {
 		t.Fatalf("PreviewAgentEdits on changed mixed-EOL preimage = %v, want ErrSourceWriteConflict", err)
 	}
 	// Save MUST also fail closed and leave disk bytes untouched.

@@ -25,7 +25,7 @@ func TestSourceRewindSelectivelyUndoesAgentTextAndPreservesSavedHumanText(t *tes
 	d := f.open(t, "a.txt")
 	request := agentEdit(d, "one agent\ntwo\n")
 	request.Turn = 1
-	result, err := f.service.ApplyAgentEdit(ctx, request)
+	result, err := f.service.ApplyEdit(ctx, request)
 	testutil.FailErr(t, "agent edit", err)
 	if !result.Saved {
 		t.Fatal("agent change did not reach disk")

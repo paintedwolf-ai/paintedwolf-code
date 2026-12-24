@@ -273,7 +273,7 @@ var unsavableDrafts = []struct {
 		testutil.FailErr(t, "open "+path, err)
 		dir := filepath.Join(f.Dir, filepath.Dir(path))
 		testutil.FailErr(t, "hold publication", os.Chmod(dir, 0o555))
-		applied, err := service.ApplyAgentEdit(t.Context(), editordoc.AgentEdit{ProjectID: p.ID, DocumentID: doc.ID, ExpectedRevision: doc.Revision, Content: "another chat's edit\n", OperationID: uuid.NewString(), SessionID: "another-chat", ToolCallID: "other-edit", ToolName: "edit"})
+		applied, err := service.ApplyEdit(t.Context(), editordoc.DocumentEdit{ProjectID: p.ID, DocumentID: doc.ID, ExpectedRevision: doc.Revision, Content: "another chat's edit\n", OperationID: uuid.NewString(), SessionID: "another-chat", ToolCallID: "other-edit", ToolName: "edit"})
 		testutil.FailErr(t, "accept held edit", err)
 		testutil.FailErr(t, "release directory", os.Chmod(dir, 0o755))
 		if applied.Saved || applied.HeldVersionID == "" {

@@ -128,6 +128,8 @@ type Mutation struct {
 	// PersonID is the person who saved; agent saves have none.
 	PersonID             string
 	ToolCallID, ToolName string
+	// BatchID joins the saves of one action over several files.
+	BatchID string
 }
 
 type saveActor struct {
@@ -138,6 +140,7 @@ type saveActor struct {
 	Turn       int
 	ToolCallID string
 	ToolName   string
+	BatchID    string
 }
 
 func saveInputDigest(documentID, projectID string, actor saveActor, expected int64) string {

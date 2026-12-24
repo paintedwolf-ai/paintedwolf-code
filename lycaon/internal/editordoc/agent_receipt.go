@@ -9,7 +9,7 @@ import (
 	"errors"
 )
 
-func agentInputDigest(in AgentEdit) (string, error) {
+func agentInputDigest(in DocumentEdit) (string, error) {
 	encoded, err := json.Marshal(in)
 	if err != nil {
 		return "", err
@@ -18,7 +18,7 @@ func agentInputDigest(in AgentEdit) (string, error) {
 	return hex.EncodeToString(digest[:]), nil
 }
 
-func recordAgentReceipt(ctx context.Context, tx *sql.Tx, id string, in AgentEdit, held string, publish bool) error {
+func recordAgentReceipt(ctx context.Context, tx *sql.Tx, id string, in DocumentEdit, held string, publish bool) error {
 	digest, err := agentInputDigest(in)
 	if err != nil {
 		return err
@@ -33,7 +33,7 @@ func recordAgentReceipt(ctx context.Context, tx *sql.Tx, id string, in AgentEdit
 
 // Retry admission precedes anchor resolution: an accepted edit may have removed
 // its own anchors, and another replica may already have edited its result.
-func (e agentEditPlanner) replayAgentEdit(ctx context.Context, d *Document, in AgentEdit) (*AgentEditResult, error) {
+func (e editPlanner) replayAgentEdit(ctx context.Context, d *Document, in DocumentEdit) (*DocumentEditResult, error) {
 	s := e.s
 	var digest, held, publicationError string
 	var publish bool
@@ -83,7 +83,7 @@ func (e agentEditPlanner) replayAgentEdit(ctx context.Context, d *Document, in A
 	if err := s.replicaProjection(ctx, current, nil); err != nil {
 		return nil, err
 	}
-	result := &AgentEditResult{Document: s.withParticipants(ctx, current), Saved: saved, HeldVersionID: held}
+	result := &DocumentEditResult{Document: s.withParticipants(ctx, current), Saved: saved, HeldVersionID: held}
 	if publicationError != "" {
 		result.PublicationError = errors.New(publicationError)
 	}

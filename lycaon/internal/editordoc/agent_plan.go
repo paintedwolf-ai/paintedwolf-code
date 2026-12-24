@@ -8,12 +8,12 @@ import (
 	"github.com/lycaon/lycaon/internal/documentcore"
 )
 
-type agentPlan struct {
+type editPlan struct {
 	content string
 	edits   []documentcore.Edit
 }
 
-func (e agentEditPlanner) planAgentEdit(ctx context.Context, current *Document, in AgentEdit) (*agentPlan, error) {
+func (e editPlanner) planEdit(ctx context.Context, current *Document, in DocumentEdit) (*editPlan, error) {
 	s := e.s
 	s.replicas.mu.Lock()
 	defer s.replicas.mu.Unlock()
@@ -71,5 +71,5 @@ func (e agentEditPlanner) planAgentEdit(ctx context.Context, current *Document, 
 	if err != nil {
 		return nil, err
 	}
-	return &agentPlan{content: content, edits: resolved.Resolved}, nil
+	return &editPlan{content: content, edits: resolved.Resolved}, nil
 }
