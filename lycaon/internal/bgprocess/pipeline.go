@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log/slog"
 	"path/filepath"
 	"strings"
 	"time"
@@ -97,7 +96,7 @@ func (r *Registry) StartPipeline(ctx context.Context, spec PipelineSpec) (string
 		workDir = filepath.Clean(c)
 	}
 
-	err = r.admit(ctx, proc, workDir, false, func() error {
+	err = r.admit(ctx, proc, workDir, func() error {
 		duplicates, awaited := r.jobs.runningConflictsLocked(sessionID, runKey)
 		if len(duplicates) > 0 {
 			return &StartConflict{Kind: ErrDuplicateRunning, Handles: duplicates}
@@ -142,9 +141,6 @@ func (r *Registry) launchAdmittedPipeline(ctx, runCtx context.Context, proc *Pro
 	if err != nil {
 		proc.cancel()
 		return "", r.failStart(ctx, proc, err)
-	}
-	if err := r.Output.runs.Running(ctx, proc.run); err != nil {
-		slog.ErrorContext(ctx, "record running process", "session_id", proc.SessionID, "handle", proc.Handle, "err", err)
 	}
 	r.jobs.mu.Lock()
 	proc.async = async

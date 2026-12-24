@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -28,30 +27,15 @@ func New(database db.Handle, incarnation string, screen ScreenCommand) *Store {
 func (s *Store) Start(ctx context.Context, start Start) (Run, error) {
 	ctx = context.WithoutCancel(ctx)
 	run := Run{Handle: start.Handle, Attempt: 1}
-	phase := PhaseStarting
-	if start.Running {
-		phase = PhaseRunning
-	}
 	_, err := s.database.ExecContext(ctx, `
-		INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, command, started_at, phase)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, command, started_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 	`, run.Handle, run.Attempt, start.SessionID, s.incarnation, start.Mode,
-		s.screen(ctx, start), timelayout.Format(start.StartedAt), phase)
+		s.screen(ctx, start), timelayout.Format(start.StartedAt))
 	if err != nil {
 		return Run{}, fmt.Errorf("record process start: %w", err)
 	}
 	return run, nil
-}
-
-func (s *Store) Running(ctx context.Context, run Run) error {
-	_, err := s.database.ExecContext(context.WithoutCancel(ctx), `
-		UPDATE process_runs SET phase = 'running'
-		WHERE handle = ? AND attempt = ? AND incarnation = ? AND phase = 'starting'
-	`, run.Handle, run.Attempt, s.incarnation)
-	if err != nil {
-		return fmt.Errorf("record running process: %w", err)
-	}
-	return nil
 }
 
 func (s *Store) End(ctx context.Context, run Run, end End) (bool, error) {
@@ -61,8 +45,8 @@ func (s *Store) End(ctx context.Context, run Run, end End) (bool, error) {
 	}
 	result, err := s.database.ExecContext(context.WithoutCancel(ctx), `
 		UPDATE process_runs
-		SET phase = 'ended', ended_at = ?, outcome = ?, sub_state = ?, reason = ?, failure = ?, exit_code = ?, signal = ?, refusals = ?
-		WHERE handle = ? AND attempt = ? AND incarnation = ? AND phase != 'ended'
+		SET ended_at = ?, outcome = ?, sub_state = ?, reason = ?, failure = ?, exit_code = ?, signal = ?, refusals = ?
+		WHERE handle = ? AND attempt = ? AND incarnation = ? AND outcome IS NULL
 	`, timelayout.Format(end.At), end.Outcome, end.SubState,
 		sql.NullString{String: string(end.Reason), Valid: end.Reason != ""},
 		sql.NullString{String: end.Failure, Valid: end.Failure != ""}, exitCode,
@@ -76,14 +60,14 @@ func (s *Store) End(ctx context.Context, run Run, end End) (bool, error) {
 }
 
 // RecoverLost ends every attempt that an earlier boot left without a terminal
-// record. Its process may still be alive, so the record says lost, never
-// stopped.
+// record. Nobody saw it end and its process may still be alive, so the record
+// says lost and leaves the time of the end and the refusals unknown.
 func (s *Store) RecoverLost(ctx context.Context) error {
 	_, err := s.database.ExecContext(ctx, `
 		UPDATE process_runs
-		SET phase = 'ended', ended_at = ?, outcome = ?, sub_state = ?, reason = ?
-		WHERE incarnation != ? AND phase != 'ended'
-	`, timelayout.Format(time.Now()), OutcomeLost, SubStateLost, ReasonHostRestarted, s.incarnation)
+		SET outcome = ?, sub_state = ?, reason = ?
+		WHERE incarnation != ? AND outcome IS NULL
+	`, OutcomeLost, SubStateLost, ReasonHostRestarted, s.incarnation)
 	if err != nil {
 		return fmt.Errorf("recover lost process runs: %w", err)
 	}
