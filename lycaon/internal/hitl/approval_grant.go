@@ -34,7 +34,7 @@ type ApprovalGrantPredicate struct {
 	ControlPlane *ApprovalControlPlaneAccess `json:"control_plane,omitempty,omitzero" yaml:"-"`
 	Host         *HostSubject                `json:"host,omitempty,omitzero" yaml:"host,omitempty"`
 	// WorkingDir is the folder a command-network lease holds in.
-	WorkingDir string `json:"working_dir,omitempty" yaml:"-"`
+	WorkingDir string `json:"working_dir,omitempty,omitzero" yaml:"-"`
 }
 
 // ApprovalGrantCategoryPath covers filesystem path access grants.
