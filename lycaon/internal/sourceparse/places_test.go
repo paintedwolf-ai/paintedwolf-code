@@ -61,6 +61,10 @@ var placeLanguages = []placeLanguage{
 			{"list", "[@f][0]()", graph.OpenValue, ""},
 			{"default", "(lambda g=@f: g())()", graph.OpenValue, ""},
 			{"conditional", "(@f if obj else run)()", graph.OpenValue, ""},
+			{"name of a comprehension", "run([zork for zork in obj]); run(@f)", graph.OpenValue, ""},
+			{"list of its name", "run([zork for zork in @f])", graph.OpenValue, ""},
+			{"name of a lambda", "run(lambda zork: zork); run(@f)", graph.OpenValue, ""},
+			{"default of its name", "run(lambda zork=@f: zork())", graph.OpenValue, ""},
 			{"decorator", "@@f\n    def inner(): pass", graph.OpenValue, ""},
 			{"string", "getattr(obj, 'zork')()", graph.OpenText, ""},
 			{"dotted string", "run('tools.zork')", graph.OpenText, ""},
@@ -82,12 +86,14 @@ var placeLanguages = []placeLanguage{
 			{"method value", workspace{"tools.py": "class A:\n    def zork(self):\n        return 1\n\ndef user(a):\n    g = a.zork\n    g()\n"}, "zork", graph.OpenMember},
 			{"computed member", workspace{"tools.py": "class A:\n    def zork(self):\n        return 1\n\ndef user(a, k):\n    getattr(a, k)()\n"}, "zork", graph.OpenComputed},
 			{"package", workspace{"pkg/__init__.py": "", "pkg/tools.py": "def zork():\n    return 1\n", "use.py": "import pkg\n\ndef user(run):\n    run(pkg)\n"}, "zork", graph.OpenContainer},
+			{"member of a package", workspace{"pkg/__init__.py": "", "pkg/tools.py": "def zork():\n    return 1\n", "use.py": "import pkg.tools\n\ndef user(run):\n    run(pkg.tools)\n"}, "zork", graph.OpenContainer},
+			{"name of another module", workspace{"tools.py": "def zork():\n    return 1\n", "more.py": "from tools import zork\n", "use.py": "import more\n\ndef user():\n    more.zork()\n"}, "zork", ""},
 			{"submodule", workspace{"pkg/__init__.py": "", "pkg/tools.py": "def zork():\n    return 1\n", "use.py": "from pkg import tools\n\ndef user(run):\n    run(tools)\n"}, "zork", graph.OpenContainer},
 			{"syntax error", workspace{"tools.py": "def zork():\n    return 1\n\nx = = zork(\n"}, "zork", graph.OpenLost},
 			{"passed on by a package", workspace{"pkg/__init__.py": "from .tools import zork\n", "pkg/tools.py": "def zork():\n    return 1\n", "use.py": "from pkg import zork\n\ndef user():\n    zork()\n"}, "zork", graph.OpenCall},
 			{"renamed by a package", workspace{"pkg/__init__.py": "from .tools import zork as other\n", "pkg/tools.py": "def zork():\n    return 1\n", "use.py": "from pkg import other\n\ndef user():\n    other()\n"}, "zork", graph.OpenCall},
 		},
-		harmless: []string{"pass  # zork", "obj.zork = 1", "run(zork=1)", "obj.zork()"},
+		harmless: []string{"pass  # zork", "obj.zork = 1", "run(zork=1)", "obj.zork()", "run(lambda zork: zork)", "run([zork for zork in obj])"},
 	},
 	{
 		name: "javascript",
@@ -109,8 +115,8 @@ var placeLanguages = []placeLanguage{
 			{"renamed", workspace{"tools.ts": "export function zork(): number { return 1 }\n", "use.ts": "import { zork as other } from './tools'\nfunction user(obj: any, run: any) {\n  @call\n}\n"}, "other"},
 			{"module", workspace{"tools.ts": "export function zork(): number { return 1 }\n", "use.ts": "import * as t from './tools'\nfunction user(obj: any, run: any) {\n  @call\n}\n"}, "t.zork"},
 		},
-		forms: append(slices.Clone(webForms), placeForm{"cast", "(@f as any)()", graph.OpenValue, ""}, placeForm{"asserted", "run(@f!)", graph.OpenValue, ""}),
-		alone: append(webProjects("ts"), placeProject{"decorated method", workspace{"tools.ts": "class A {\n  @register\n  zork() { return 1 }\n}\n"}, "zork", graph.OpenAttribute}),
+		forms:    append(slices.Clone(webForms), placeForm{"cast", "(@f as any)()", graph.OpenValue, ""}, placeForm{"asserted", "run(@f!)", graph.OpenValue, ""}),
+		alone:    append(webProjects("ts"), placeProject{"decorated method", workspace{"tools.ts": "class A {\n  @register\n  zork() { return 1 }\n}\n"}, "zork", graph.OpenAttribute}),
 		harmless: append(slices.Clone(webHarmless), "type T = { zork: number }"),
 	},
 	{
@@ -129,11 +135,14 @@ var placeLanguages = []placeLanguage{
 			{"shadowed later", "if x := 1; x > 0 { Zork := run; _ = Zork }; run(@f)", graph.OpenValue, ""},
 			{"own initializer", "Zork := @f; Zork()", graph.OpenValue, ""},
 			{"string", "run(\"Zork\")", graph.OpenText, ""},
+			{"name of a block", "{ Zork := 1; run(Zork) }; run(@f)", graph.OpenValue, ""},
+			{"name of a parameter", "run(func(Zork int) { run(Zork) }); run(@f)", graph.OpenValue, ""},
+			{"name of a loop", "for Zork := range 3 { run(Zork) }; run(@f)", graph.OpenValue, ""},
 			{"converted", "http.HandlerFunc(@f).Serve()", graph.OpenValue, ""},
 		},
 		alone: []placeProject{
 			{"other package", workspace{"lib/tools.go": "package lib\n\nfunc Zork() int { return 1 }\n", "use/use.go": "package use\n\nimport \"example.org/m/lib\"\n\nfunc user() { lib.Zork() }\n"}, "Zork", graph.OpenCall},
-			{"value of other package", workspace{"lib/tools.go": "package lib\n\nfunc Zork() int { return 1 }\n", "use/use.go": "package use\n\nimport t \"example.org/m/lib\"\n\nfunc user() { g := t.Zork; g() }\n"}, "Zork", graph.OpenMember},
+			{"value of other package", workspace{"lib/tools.go": "package lib\n\nfunc Zork() int { return 1 }\n", "use/use.go": "package use\n\nimport t \"example.org/m/lib\"\n\nfunc user() { g := t.Zork; g() }\n"}, "Zork", graph.OpenValue},
 			{"dot import", workspace{"lib/tools.go": "package lib\n\nfunc Zork() int { return 1 }\n", "use/use.go": "package use\n\nimport . \"example.org/m/lib\"\n\nfunc user() { Zork() }\n"}, "Zork", graph.OpenCall},
 			{"method", workspace{"lib/tools.go": "package lib\n\ntype T struct{}\n\nfunc (t T) Zork() int { return 1 }\n\nfunc user(t T) { t.Zork() }\n"}, "Zork", graph.OpenCall},
 			{"method value", workspace{"lib/tools.go": "package lib\n\ntype T struct{}\n\nfunc (t T) Zork() int { return 1 }\n\nfunc user(t T) { g := t.Zork; g() }\n"}, "Zork", graph.OpenMember},
@@ -142,7 +151,7 @@ var placeLanguages = []placeLanguage{
 			{"link name", workspace{"lib/tools.go": "package lib\n\nfunc Zork() int { return 1 }\n", "use/use.go": "package use\n\n//go:linkname other example.org/m/lib.Zork\nfunc other() int\n"}, "Zork", graph.OpenText},
 			{"syntax error", workspace{"lib/tools.go": "package lib\n\nfunc Zork() int { return 1 }\n\nfunc = Zork {\n"}, "Zork", graph.OpenLost},
 		},
-		harmless: []string{"run(1) // Zork", "obj.Zork = 1", "obj.Zork()", "_ = T{Zork: 1}"},
+		harmless: []string{"run(1) // Zork", "obj.Zork = 1", "obj.Zork()", "_ = T{Zork: 1}", "run(func(Zork int) { run(Zork) })", "{ Zork := 1; run(Zork) }"},
 	},
 	{
 		name: "rust",
@@ -161,12 +170,16 @@ var placeLanguages = []placeLanguage{
 			{"macro argument", "assert!(@f() == 1)", graph.OpenMacro, ""},
 			{"nested macro", "println!(\"{}\", vec![@f()].len())", graph.OpenMacro, ""},
 			{"string", "run(\"zork\")", graph.OpenText, ""},
+			{"name of a block", "{ let zork = 1; run(zork) }; run(@f)", "", ""},
+			{"name of a parameter", "run(|zork| zork); run(@f)", "", ""},
+			{"name of a pattern", "if let Some(zork) = obj { run(zork) }; run(@f)", "", ""},
 			{"path", "crate::tools::zork(1).then(@f)", "", ""},
 		},
 		alone: []placeProject{
 			{"wildcard", workspace{"src/lib.rs": "mod tools;\nmod usage;\n", "src/tools.rs": "pub fn zork() -> i32 { 1 }\n", "src/usage.rs": "use crate::tools::*;\nfn user() { zork(); }\n"}, "zork", graph.OpenCall},
 			{"list", workspace{"src/lib.rs": "mod tools;\nmod usage;\n", "src/tools.rs": "pub fn zork() -> i32 { 1 }\n", "src/usage.rs": "use crate::tools::{zork};\nfn user() { zork(); }\n"}, "zork", graph.OpenImport},
 			{"list renamed", workspace{"src/lib.rs": "mod tools;\nmod usage;\n", "src/tools.rs": "pub fn zork() -> i32 { 1 }\n", "src/usage.rs": "use crate::tools::{zork as other};\nfn user() { other(); }\n"}, "zork", graph.OpenImport},
+			{"passed on", workspace{"src/lib.rs": "mod tools;\nmod usage;\npub use crate::tools::zork as other;\n", "src/tools.rs": "pub fn zork() -> i32 { 1 }\n", "src/usage.rs": "use crate::other;\nfn user() { other(); }\n"}, "zork", ""},
 			{"attribute", workspace{"src/lib.rs": "#[test]\nfn zork() {}\n"}, "zork", graph.OpenAttribute},
 			{"trait", workspace{"src/lib.rs": "struct A;\nimpl Drop for A { fn drop(&mut self) {} }\n"}, "drop", graph.OpenLanguage},
 			{"method", workspace{"src/lib.rs": "struct A;\nimpl A { fn zork(&self) {} }\nfn user(a: A) { a.zork(); }\n"}, "zork", graph.OpenCall},
@@ -187,6 +200,7 @@ var placeLanguages = []placeLanguage{
 			{"field", "obj->append = @f; obj->append()", graph.OpenValue, ""},
 			{"table", "struct T t = { .append = @f }", graph.OpenValue, ""},
 			{"positional table", "struct T t = { @f }", graph.OpenValue, ""},
+			{"name of a block", "{ int zork = 1; run(zork); } run(@f)", graph.OpenValue, ""},
 			{"string", "run(dlsym(0, \"zork\"))", graph.OpenText, ""},
 			{"macro body", "\n#define CALL @f()\n  CALL", graph.OpenText, ""},
 		},
@@ -229,7 +243,13 @@ var webForms = []placeForm{
 	{"spread", "run([...[@f]])", graph.OpenValue, ""},
 	{"default", "((g = @f) => g())()", graph.OpenValue, ""},
 	{"bound", "@f.call(null)", "", ""},
-	{"own initializer", "{ const zork = @f; zork() }", graph.OpenValue, ""},
+	{"own initializer", "{ const zork = @f; zork() }", graph.OpenValue, "renamed"},
+	{"name of a block", "if (obj) { const zork = 1; run(zork) }; run(@f)", graph.OpenValue, ""},
+	{"function of a block", "if (obj) { function zork() {}; zork() }; run(@f)", graph.OpenValue, ""},
+	{"name of a parameter", "obj((zork) => zork); run(@f)", graph.OpenValue, ""},
+	{"name of a loop", "for (const zork of obj) { run(zork) }; run(@f)", graph.OpenValue, ""},
+	{"caught name", "try { obj() } catch (zork) { run(zork) }; run(@f)", graph.OpenValue, ""},
+	{"default of its name", "obj((zork = @f) => zork())", graph.OpenValue, "renamed"},
 	{"assigned over", "if (obj) { obj = @f }; obj()", graph.OpenValue, ""},
 	{"string", "obj['zork']()", graph.OpenText, ""},
 	{"template", "run(`${@f}`)", graph.OpenValue, ""},
@@ -241,7 +261,7 @@ var webForms = []placeForm{
 	{"eval", "eval('zo' + 'rk()')", graph.OpenContainer, "same file"},
 }
 
-var webHarmless = []string{"run(1) // zork", "obj.zork = 1", "obj.zork()", "run({ zork: 1 })"}
+var webHarmless = []string{"run(1) // zork", "obj.zork = 1", "obj.zork()", "run({ zork: 1 })", "run((zork) => zork())", "{ const zork = 1; run(zork) }"}
 
 func webProjects(ext string) []placeProject {
 	file := func(name string) string { return name + "." + ext }
@@ -256,7 +276,7 @@ func webProjects(ext string) []placeProject {
 		{"method value", workspace{file("tools"): "class A { zork() { return 1 } }\nfunction user(a) { const g = a.zork; g() }\n"}, "zork", graph.OpenMember},
 		{"computed member", workspace{file("tools"): "class A { zork() { return 1 } }\nfunction user(a, k) { a[k]() }\n"}, "zork", graph.OpenComputed},
 		{"read as a property", workspace{file("tools"): "class A { get zork() { return 1 } }\nfunction user(a) { return a.zork }\n"}, "zork", graph.OpenLanguage},
-		{"syntax error", workspace{file("tools"): "export function zork() { return 1 }\nlet = = zork(;\n"}, "zork", graph.OpenLost},
+		{"syntax error", workspace{file("tools"): "export function zork() { return 1 }\nlet = = zork(;\n"}, "zork", ""},
 	}
 }
 

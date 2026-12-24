@@ -292,7 +292,7 @@ func (q *placeSearch) classify(d *document, start int, name string) {
 		q.openAt(d, start, OpenLost)
 		return
 	}
-	if u.first[i] != 0 || strings.TrimPrefix(u.raw(i), "r#") != name || has("string string_content string_fragment string_literal", u.nodes[i].Kind) {
+	if u.first[i] != 0 || strings.TrimPrefix(u.raw(i), "r#") != name || strings.Contains(u.nodes[i].Kind, "string") {
 		q.openAt(d, start, OpenText)
 		return
 	}
@@ -319,9 +319,15 @@ func (q *placeSearch) classify(d *document, start int, name string) {
 		return
 	}
 	if member, root := u.memberOf(i); member > 0 {
-		if q.reaches(d, i, root) {
-			q.openAt(d, start, OpenMember)
+		if !q.reaches(d, i, root) {
+			return
 		}
+		// A module that can hold the function hands on the function itself.
+		reason := OpenValue
+		if q.method {
+			reason = OpenMember
+		}
+		q.openAt(d, start, reason)
 		return
 	}
 	if q.nearest(d, i, name) != bindsOther {
@@ -389,7 +395,7 @@ func (q *placeSearch) declares(d *document, i int) bool {
 			return u.field(p, "name") == i
 		}
 		if kind == "function_declarator" && p != i {
-			return u.field(p, "declarator") == i && u.ancestor(p, "declaration") > 0 && u.nodes[u.nodes[p].Parent].Kind != "parenthesized_declarator"
+			return u.field(p, "declarator") == i
 		}
 	}
 	return false
@@ -553,10 +559,13 @@ func (q *placeSearch) nearest(d *document, i int, name string) binds {
 			return q.brings(d, imp)
 		}
 		if list := d.symbols[k]; len(list) > 0 {
-			if slices.ContainsFunc(list, func(b binding) bool { return stands(d.unit.nodes[b.index]) }) {
+			here := slices.DeleteFunc(slices.Clone(list), func(b binding) bool { return !d.unit.inBlockOf(b.index, i) })
+			if slices.ContainsFunc(here, func(b binding) bool { return stands(d.unit.nodes[b.index]) }) {
 				return bindsTarget
 			}
-			return bindsOther
+			if len(here) > 0 {
+				return bindsOther
+			}
 		}
 		for _, m := range d.masks[k] {
 			if d.masksAt(m, i) {
@@ -573,20 +582,35 @@ func (q *placeSearch) nearest(d *document, i int, name string) binds {
 	return bindsOther
 }
 
+const blocks = "block statement_block compound_statement for_statement if_statement for_in_statement switch_statement expression_switch_statement function_body program source_file translation_unit"
+
+// inBlockOf reports whether a node is in the innermost block of a declaration.
+// Python has no block scope.
+func (u *unit) inBlockOf(declaration, i int) bool {
+	if declaration == 0 || u.file.Lang == "python" {
+		return true
+	}
+	block := u.ancestor(u.nodes[declaration].Parent, blocks)
+	return block <= 0 || u.within(i, block)
+}
+
+func (u *unit) within(i, outer int) bool {
+	return u.nodes[outer].Start <= u.nodes[i].Start && u.nodes[i].End <= u.nodes[outer].End
+}
+
 // masksAt reports whether a local variable or parameter is what its name means
 // at a node.
 func (d *document) masksAt(m, i int) bool {
 	u := d.unit
-	if m == i || u.field(m, "name", "pattern", "declarator") == i || u.first[m] != 0 && u.nodes[m].Start <= u.nodes[i].Start && u.nodes[i].End <= u.nodes[m].End && u.field(m, "value", "right") < 0 {
+	if m == i || u.field(m, "name", "pattern", "declarator") == i || u.first[m] != 0 && u.within(i, m) && u.field(m, "value", "right") < 0 {
 		return true
 	}
 	if params := u.ancestor(m, "parameters formal_parameters parameter_list lambda_parameters"); params > 0 {
 		return u.nodes[i].Start >= u.nodes[params].End && u.nodes[i].End <= u.nodes[u.nodes[params].Parent].End
 	}
 	if u.file.Lang == "python" {
-		scope := u.ancestor(m, "for_in_clause lambda")
-		if scope > 0 {
-			return false
+		if clause := u.ancestor(m, "for_in_clause"); clause > 0 {
+			return u.within(i, u.nodes[clause].Parent) && !u.within(i, clause)
 		}
 		return d.owner[m] == d.owner[i] || d.owner[m] != 0
 	}
@@ -597,8 +621,8 @@ func (d *document) masksAt(m, i int) bool {
 	if u.nodes[i].Start < u.nodes[stmt].End {
 		return false
 	}
-	block := u.ancestor(stmt, "block statement_block compound_statement for_statement if_statement for_in_statement switch_statement expression_switch_statement function_body program source_file translation_unit")
-	return block >= 0 && u.nodes[i].End <= u.nodes[block].End
+	block := u.ancestor(stmt, blocks)
+	return block >= 0 && u.within(i, block)
 }
 
 // sees reports whether a name that a file does not declare can still be the
@@ -792,14 +816,6 @@ func (q *placeSearch) declaration() {
 	}
 }
 
-// header is a function up to its body.
-func (u *unit) header(i int) string {
-	if body := u.field(i, "body"); body > 0 {
-		return u.text[u.nodes[i].Start:u.nodes[body].Start]
-	}
-	return u.raw(i)
-}
-
 // computedMembers opens the members chosen at run time.
 func (q *placeSearch) computedMembers() {
 	for _, d := range q.a.docs {
@@ -847,12 +863,9 @@ func (q *placeSearch) containers() {
 		}
 		within := d == q.doc
 		for k, imp := range d.imports {
-			if imp.name == "" && q.brings(d, imp) != bindsOther {
+			if q.holds(d, imp) {
 				name, _, _ := strings.Cut(k.name, ".")
 				q.hold(spelling{name, d.unit.file.Path})
-				within = true
-			} else if imp.name != "" && q.dirs[imp.name] && q.brings(d, imp) != bindsOther {
-				q.hold(spelling{k.name, d.unit.file.Path})
 				within = true
 			} else if q.said[spelling{name: k.name}] {
 				within = true
@@ -869,6 +882,24 @@ func (q *placeSearch) containers() {
 			q.handle(d, start, h.name)
 		}
 	}
+}
+
+// holds reports an import of the module of the target or of a package over it.
+func (q *placeSearch) holds(d *document, imp imported) bool {
+	last := imp.name
+	if last == "" {
+		last = lastSegment(imp.module)
+		if d.unit.file.Lang != "python" {
+			last, _, _ = strings.Cut(strings.TrimSuffix(imp.module, "/index")[strings.LastIndexByte(strings.TrimSuffix(imp.module, "/index"), '/')+1:], ".")
+			// A relative path such as ".." names a directory over the file.
+			if last == "" {
+				return true
+			}
+		}
+	} else if d.unit.file.Lang != "python" {
+		return false
+	}
+	return q.module[last] && q.brings(d, imp) != bindsOther
 }
 
 // scopes opens the words that stand for every name of a file.
@@ -922,10 +953,18 @@ func (q *placeSearch) modulePaths(d *document) {
 			}
 			continue
 		}
-		if q.module[last] && (python || q.requires(u, i)) {
+		if last != "" && last == q.stem() && (python || q.requires(u, i)) {
 			q.openAt(d, n.Start, OpenContainer)
 		}
 	}
+}
+
+// stem is the name of the module that declares the target.
+func (q *placeSearch) stem() (stem string) {
+	for word := range pathWords(q.doc.unit.file.Path) {
+		stem = word
+	}
+	return stem
 }
 
 // requires reports the argument of require or import. A relative path always
@@ -957,6 +996,29 @@ func (q *placeSearch) clause(d *document, stmt int) {
 	}
 }
 
+// meansImport reports whether a name still means what the file imports under it.
+func (q *placeSearch) meansImport(d *document, i int, name string) bool {
+	for owner := d.owner[i]; ; owner = d.owner[owner] {
+		k := symbol{owner, name}
+		for bound := range d.imports {
+			if first, _, _ := strings.Cut(bound.name, "."); bound.scope == owner && first == name {
+				return true
+			}
+		}
+		if len(d.symbols[k]) > 0 {
+			return false
+		}
+		for _, m := range d.masks[k] {
+			if d.masksAt(m, i) {
+				return false
+			}
+		}
+		if owner == 0 {
+			return true
+		}
+	}
+}
+
 // handle opens a use of a module name other than selecting one member.
 func (q *placeSearch) handle(d *document, start int, name string) {
 	u := d.unit
@@ -967,7 +1029,10 @@ func (q *placeSearch) handle(d *document, start int, name string) {
 	if u.nodes[i].Kind != "identifier" && u.nodes[i].Kind != "property_identifier" && u.nodes[i].Kind != "shorthand_property_identifier" || u.ancestor(i, "import_statement import_from_statement") > 0 {
 		return
 	}
-	if u.nodes[i].Field == "name" && u.nodes[u.nodes[i].Parent].Kind == "keyword_argument" {
+	if u.nodes[i].Field == "name" && u.nodes[u.nodes[i].Parent].Kind == "keyword_argument" || q.declares(d, i) {
+		return
+	}
+	if !q.meansImport(d, i, name) {
 		return
 	}
 	if member, _ := u.memberOf(i); member > 0 {
