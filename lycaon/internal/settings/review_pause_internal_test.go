@@ -30,7 +30,7 @@ func TestMatchesReviewPathHonorsDisabledUntil(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := ReviewConfig{ReviewPaths: []ContentReviewRule{tc.rule}}
-			if got := cfg.MatchesReviewPath("write", "src/foo.go"); got != tc.want {
+			if got := cfg.MatchesReviewPath("write", "", "src/foo.go"); got != tc.want {
 				t.Fatalf("MatchesReviewPath = %v want %v", got, tc.want)
 			}
 		})
@@ -61,7 +61,7 @@ func TestReviewPauseSurvivesProjectRoundTrip(t *testing.T) {
 	if got == nil || !got.Equal(until) {
 		t.Fatalf("disabled_until = %v want %v", got, until)
 	}
-	if cfg.MatchesReviewPath("write", "src/foo.go") {
+	if cfg.MatchesReviewPath("write", "", "src/foo.go") {
 		t.Fatal("persisted pause did not suppress review")
 	}
 }

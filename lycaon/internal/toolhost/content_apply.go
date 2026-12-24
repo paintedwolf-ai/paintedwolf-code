@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -32,33 +33,31 @@ type ContentApplyService struct {
 }
 
 // ReviewNeed reports whether a person reviews a change. Workflow names the
-// workflow that asks; it is empty when a review rule does.
+// workflow that asks, when one does.
 type ReviewNeed struct {
 	Required bool
 	Workflow string
 }
 
-// RequiresReview reports whether tool/path needs content_apply under merged
-// policy. An error means the policy is unknown, so the change must not land.
-func (s *ContentApplyService) RequiresReview(ctx context.Context, sessionID, projectDir, tool, path string) (ReviewNeed, error) {
+// RequiresReview reports whether this change pauses for a person: because the
+// workflow in force asks, or because a review rule of the project or device
+// does. A workflow's review that cannot be read asks.
+func (s *ContentApplyService) RequiresReview(ctx context.Context, tool string, resolved projectpaths.Resolved, tctx tools.ToolContext) ReviewNeed {
 	if s == nil || s.Mgr == nil || s.Review == nil {
-		return ReviewNeed{}, nil
+		return ReviewNeed{}
 	}
-	cfg := s.Review.Get(llm.SettingsScopeProject, projectDir)
-	if toolcontract.MutatesContent(tool) && cfg.MatchesReviewPath(tool, path) {
-		return ReviewNeed{Required: true}, nil
+	root, path := tctx.ActiveRootPath(), resolved.DisplayPath
+	if s.Workflow != nil {
+		name, review, err := s.Workflow.ContentReview(ctx, tctx.Identity.SessionID)
+		if err != nil {
+			return ReviewNeed{Required: true}
+		}
+		if workflowReviewCovers(review, tool, root, path) {
+			return ReviewNeed{Required: true, Workflow: name}
+		}
 	}
-	if s.Workflow == nil {
-		return ReviewNeed{}, nil
-	}
-	name, review, err := s.Workflow.ContentReview(ctx, sessionID)
-	if err != nil {
-		return ReviewNeed{}, fmt.Errorf("read the workflow's review policy: %w", err)
-	}
-	if !workflowRequiresReview(review, tool, path) {
-		return ReviewNeed{}, nil
-	}
-	return ReviewNeed{Required: true, Workflow: name}, nil
+	cfg := s.Review.Get(llm.SettingsScopeProject, root)
+	return ReviewNeed{Required: toolcontract.MutatesContent(tool) && cfg.MatchesReviewPath(tool, root, path)}
 }
 
 func stringOrEmpty(s *string) string {
@@ -68,63 +67,25 @@ func stringOrEmpty(s *string) string {
 	return *s
 }
 
-func workflowRequiresReview(review *workflowdef.PhaseContentReview, tool, path string) bool {
-	if review == nil || review.None {
+func workflowReviewCovers(review *workflowdef.PhaseContentReview, tool, root, path string) bool {
+	if review == nil || review.None || len(review.Tools) > 0 && !slices.Contains(review.Tools, tool) {
 		return false
 	}
-	if len(review.Tools) > 0 {
-		match := false
-		for _, t := range review.Tools {
-			if t == tool {
-				match = true
-				break
-			}
-		}
-		if !match {
-			return false
-		}
-	}
-	if len(review.Paths) > 0 {
-		for _, p := range review.Paths {
-			if reviewGlobMatch(p, path) {
-				return true
-			}
-		}
-		return false
-	}
-	return true
-}
-
-func reviewGlobMatch(pattern, path string) bool {
-	pattern = strings.TrimSpace(pattern)
-	path = strings.TrimSpace(path)
-	if pattern == "" || pattern == "**" || pattern == "*" {
-		return true
-	}
-	if strings.HasSuffix(pattern, "/**") {
-		prefix := strings.TrimSuffix(pattern, "/**")
-		return path == prefix || strings.HasPrefix(path, prefix+"/")
-	}
-	return pattern == path
+	return len(review.Paths) == 0 || slices.ContainsFunc(review.Paths, func(pattern string) bool {
+		return settings.PathPatternCovers(root, pattern, path)
+	})
 }
 
 // GateApply blocks until the user resolves content_apply, then returns the one
 // host-composed byte sequence the native tool may write.
-func (s *ContentApplyService) GateApply(ctx context.Context, tool, path string, before *string, after string, tctx tools.ToolContext) (string, error) {
-	need, err := s.RequiresReview(ctx, tctx.Identity.SessionID, tctx.ActiveRootPath(), tool, path)
-	if err != nil {
-		return "", err
-	}
+func (s *ContentApplyService) GateApply(ctx context.Context, tool string, resolved projectpaths.Resolved, before *string, after string, tctx tools.ToolContext) (string, error) {
+	need := s.RequiresReview(ctx, tool, resolved, tctx)
 	if !need.Required {
 		return after, nil
 	}
+	path := resolved.DisplayPath
 	// The invocation's content decisions key on the resolved destination.
-	reviewedPath := ""
-	if resolved, err := projectpaths.ResolveWrite(ctx, nil, tctx, path); err == nil {
-		reviewedPath = resolved.Abs
-	} else if tctx.Files.FileChangeReview != nil {
-		return "", err
-	}
+	reviewedPath := resolved.Abs
 	// The person reviews the change with managed values echoed as their
 	// references; that same text keys the decision and the gate coverage.
 	maskedAfter := tctx.Effects.Secrets.ReferenceEchoes(after)

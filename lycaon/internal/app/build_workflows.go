@@ -171,8 +171,8 @@ func (b *serveBuilder) wireWorkflowConditions() error {
 
 	if b.settings.Service != nil && b.settings.Service.Review != nil {
 		contentApply := &toolhost.ContentApplyService{
-			Mgr:    b.sessions.Checkpoints,
-			Review: b.settings.Service.Review,
+			Mgr:      b.sessions.Checkpoints,
+			Review:   b.settings.Service.Review,
 			Workflow: b.workflows.Manager.Policy,
 		}
 		b.execution.Host.Mutations.SetContentApply(contentApply)
