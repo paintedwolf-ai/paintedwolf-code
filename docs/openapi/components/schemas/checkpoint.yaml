@@ -12,15 +12,6 @@ components:
         approve applies the complete host-authored proposal; approve_partial
         selects host-authored hunk ids for host composition; reject applies
         nothing. Clients never submit replacement bytes.
-    ContentReviewSkipDuration:
-      type: string
-      enum:
-      - day
-      - always
-      description: >
-        How long the file under review is left out of the edit review settings.
-        The host takes the file from the checkpoint and stores the choice with
-        the approval. Only valid with decision approve.
     CheckpointStatus:
       $ref: checkpoint-status.generated.yaml#/components/schemas/CheckpointStatus
     ApprovalDecisionAction:
@@ -729,7 +720,10 @@ components:
             type: string
             pattern: '^[A-Za-z0-9_.:-]+$'
         skip_review:
-          $ref: checkpoint.yaml#/components/schemas/ContentReviewSkipDuration
+          description: >
+            Leaves the file of this checkpoint out of later reviews. Only valid
+            with decision approve.
+          $ref: content-review-skip-duration.generated.yaml#/components/schemas/ContentReviewSkipDuration
         guidance:
           type: string
           description: >

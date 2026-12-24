@@ -9,14 +9,6 @@ const (
 	ContentApplyApprovePartial ContentApplyDecision = "approve_partial"
 )
 
-// ContentReviewSkipDuration says how long a reviewed file is left out of review.
-type ContentReviewSkipDuration string
-
-const (
-	ContentReviewSkipDay    ContentReviewSkipDuration = "day"
-	ContentReviewSkipAlways ContentReviewSkipDuration = "always"
-)
-
 // SocketCapabilityAuthority is the effective authority for an AF_UNIX grant.
 type SocketCapabilityAuthority string
 

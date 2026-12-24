@@ -1038,7 +1038,7 @@ components:
     CheckpointStatus:
       $ref: components/schemas/checkpoint.yaml#/components/schemas/CheckpointStatus
     ContentReviewSkipDuration:
-      $ref: components/schemas/checkpoint.yaml#/components/schemas/ContentReviewSkipDuration
+      $ref: components/schemas/content-review-skip-duration.generated.yaml#/components/schemas/ContentReviewSkipDuration
     ContentApplyDecision:
       $ref: components/schemas/checkpoint.yaml#/components/schemas/ContentApplyDecision
     ApprovalDecisionAction:
