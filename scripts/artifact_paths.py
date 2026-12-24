@@ -6,6 +6,9 @@ from pathlib import Path
 import sys
 import tempfile
 
+# _CS_DARWIN_USER_TEMP_DIR in <unistd.h>.
+DARWIN_USER_TEMP_DIR = 65537
+
 
 def repo_slug(repo_root):
     """Deterministic directory slug for a repository checkout."""
@@ -66,7 +69,11 @@ def host_temp(environment):
 
 def run_root(environment):
     # Compact directory name keeps physical AF_UNIX socket paths within platform sun_path limits.
-    return host_temp(environment) / f"pw-r-{os.getuid()}"
+    temp = host_temp(environment)
+    if sys.platform == "darwin" and temp == Path(os.confstr(DARWIN_USER_TEMP_DIR)).resolve():
+        # The per-user default takes half of that limit and nobody chose it; a configured TMPDIR is kept.
+        temp = Path("/private/tmp")
+    return temp / f"pw-r-{os.getuid()}"
 
 
 def lock_root(repo_root):
