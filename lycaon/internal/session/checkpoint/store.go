@@ -449,7 +449,8 @@ func (s *Store) DropSession(ctx context.Context, sessionID string) error {
 // RootKeys names what the checkpoints of a root were saved under: the key of its
 // path as stored, whose letters may differ from the name on disk. While the
 // folder behind a link is away that key names the link, so the folder's own key
-// comes with it. It is false when the path cannot be resolved.
+// comes with it. It is false when the path cannot be resolved. Checkpoints saved
+// before a folder moved are not found after the move.
 func RootKeys(projectDir string) ([]string, bool) {
 	keys := []string{enginepaths.ProjectKey(projectDir)}
 	folder, resolved := fspath.CanonicalPathOrMissing(projectDir)
