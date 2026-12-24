@@ -418,9 +418,6 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 	})
 	fileMetas := make(map[string]LiveOutputFileMeta, len(dataFiles))
 	for _, f := range dataFiles {
-		if st.closed.Load() {
-			return nil
-		}
 		meta, err := st.writeLeaf(files, f, gen)
 		if err != nil {
 			if finalize {
@@ -430,6 +427,10 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 			return fmt.Errorf("publish live %s: %w", f.Leaf, err)
 		}
 		fileMetas[f.Leaf] = meta
+		// Checked after each file, so that no status follows the last one.
+		if st.closed.Load() {
+			return nil
+		}
 	}
 
 	// 2. Build trustworthy host status.json separately from untrusted payload.

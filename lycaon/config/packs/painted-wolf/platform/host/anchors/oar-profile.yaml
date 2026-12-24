@@ -2275,11 +2275,17 @@ host_facts:
  - name: paintedwolf.output_complete
    type: bool
    diagnostic: true
+ - name: paintedwolf.output_exceeds_space
+   type: bool
+   diagnostic: true
  - name: paintedwolf.output_path
    type: string
    diagnostic: true
  - name: paintedwolf.output_representation
    type: string
+   diagnostic: true
+ - name: paintedwolf.output_space_in_use
+   type: bool
    diagnostic: true
  - name: paintedwolf.output_unavailable_reason
    type: string

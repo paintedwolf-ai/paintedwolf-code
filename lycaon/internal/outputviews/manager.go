@@ -38,6 +38,12 @@ var (
 	ErrOccurrenceConflict = errors.New("session output occurrence identity conflict")
 )
 
+// Reasons why the space of a session has no room for output.
+const (
+	ReasonQuotaExceeded = "quota_exceeded"
+	ReasonSpaceInUse    = "space_in_use"
+)
+
 // GoneOutputError marks a view whose text no longer exists.
 type GoneOutputError struct {
 	// ToolName is the tool that made the output.
@@ -62,9 +68,9 @@ func UnavailableReason(err error) string {
 	case errors.Is(err, ErrOutputViewNotFound), errors.Is(err, os.ErrNotExist):
 		return "not_found"
 	case errors.Is(err, ErrQuotaExceeded):
-		return "quota_exceeded"
+		return ReasonQuotaExceeded
 	case errors.Is(err, ErrSpaceInUse):
-		return "space_in_use"
+		return ReasonSpaceInUse
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return "canceled"
 	case errors.Is(err, ErrOutputViewUnavailable):

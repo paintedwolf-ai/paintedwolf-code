@@ -643,6 +643,8 @@ func spillHintVars(
 		vars["original_bytes"] = view.OriginalBytes
 	} else if unavailableReason != "" {
 		vars["output_unavailable_reason"] = unavailableReason
+		vars["output_space_in_use"] = unavailableReason == outputviews.ReasonSpaceInUse
+		vars["output_exceeds_space"] = unavailableReason == outputviews.ReasonQuotaExceeded
 	}
 	return vars
 }

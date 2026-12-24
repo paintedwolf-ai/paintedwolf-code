@@ -673,7 +673,9 @@ func TestPruneWaitsForFinalFiles(t *testing.T) {
 	sink.mu.Lock()
 	defer sink.mu.Unlock()
 	for _, req := range sink.retained {
-		if req.HostID == writing.Handle && string(req.Files[0].Content) == "last words\n" {
+		if req.HostID == writing.Handle && slices.ContainsFunc(req.Files, func(f LiveEndedFile) bool {
+			return f.Leaf == "output.txt" && string(f.Content) == "last words\n"
+		}) {
 			return
 		}
 	}
