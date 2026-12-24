@@ -223,11 +223,17 @@ func (e *rowExporter) export(ctx context.Context, r db.ListTurnReceiptContextsRo
 		return err
 	}
 	offered := rowOffered{Floor: orEmpty(decisions.Floor), Loadable: orEmpty(decisions.Candidates.Loadable)}
-	labels, found := observedLabels(msgs, r.OpeningMessageID.String, offered.Loadable)
+	labels, calls, found := observedLabels(msgs, r.OpeningMessageID.String, offered.Loadable)
 	if !found {
 		e.noOpening++
 		return nil
 	}
+	changed, err := e.changedFiles(ctx, r.SessionID, calls)
+	if err != nil {
+		return err
+	}
+	kind := turnload.ObservedKind(labels.Tools, changed)
+	labels.Kind = &kind
 	var state turnload.State
 	_ = json.Unmarshal([]byte(r.StateJson), &state)
 	row := decideRow{
@@ -282,9 +288,31 @@ func receiptEngine(r db.ListTurnReceiptContextsRow, turn *turnload.Decision) row
 	return out
 }
 
+// changedFiles reports whether source history holds a file change by any of
+// the calls.
+func (e *rowExporter) changedFiles(ctx context.Context, sessionID string, calls []string) (bool, error) {
+	if len(calls) == 0 {
+		return false, nil
+	}
+	projectID, err := e.queries.GetSessionProjectID(ctx, sessionID)
+	if err != nil {
+		return false, fmt.Errorf("read project of %s: %w", sessionID, err)
+	}
+	ids, err := json.Marshal(calls)
+	if err != nil {
+		return false, err
+	}
+	changed, err := e.queries.ListCallChangedFiles(ctx, db.ListCallChangedFilesParams{ToolCallIds: string(ids), ProjectID: projectID, SessionID: sessionID})
+	if err != nil {
+		return false, fmt.Errorf("list file changes of %s: %w", sessionID, err)
+	}
+	return len(changed) > 0, nil
+}
+
 // observedLabels reads the turn a receipt belongs to: from its opening
-// message to the next visible user message, collecting what the session did.
-func observedLabels(msgs []db.ListSessionMessagesRow, openingMessageID string, loadable []string) (rowLabels, bool) {
+// message to the next visible user message, collecting what the session did
+// and the ids of its calls.
+func observedLabels(msgs []db.ListSessionMessagesRow, openingMessageID string, loadable []string) (rowLabels, []string, bool) {
 	start := -1
 	for i, m := range msgs {
 		if m.ID == openingMessageID {
@@ -293,7 +321,7 @@ func observedLabels(msgs []db.ListSessionMessagesRow, openingMessageID string, l
 		}
 	}
 	if start < 0 {
-		return rowLabels{}, false
+		return rowLabels{}, nil, false
 	}
 	cards := make([]turnload.ToolCard, 0, len(loadable))
 	for _, name := range loadable {
@@ -302,6 +330,7 @@ func observedLabels(msgs []db.ListSessionMessagesRow, openingMessageID string, l
 	loadableSet := nameSet(loadable)
 	out := rowLabels{Tools: []string{}, Requests: []rowRequest{}, RequestedNames: []string{}, RequestedGroups: []string{}, Skills: []string{}}
 	called := map[string]bool{}
+	var callIDs []string
 	for _, m := range msgs[start+1:] {
 		if visibleUserRow(m) {
 			break
@@ -315,6 +344,7 @@ func observedLabels(msgs []db.ListSessionMessagesRow, openingMessageID string, l
 		}
 		for _, call := range calls {
 			out.observe(call, cards, loadableSet)
+			callIDs = append(callIDs, call.ID)
 			if loadableSet[call.Name] && !called[call.Name] {
 				called[call.Name] = true
 				if n := len(out.Requests); n > 0 {
@@ -323,10 +353,8 @@ func observedLabels(msgs []db.ListSessionMessagesRow, openingMessageID string, l
 			}
 		}
 	}
-	kind := turnload.ObservedKind(out.Tools)
-	out.Kind = &kind
 	sort.Strings(out.Tools)
-	return out, true
+	return out, callIDs, true
 }
 
 func (l *rowLabels) observe(call api.ToolCall, cards []turnload.ToolCard, loadable map[string]bool) {

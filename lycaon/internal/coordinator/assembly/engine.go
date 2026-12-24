@@ -157,7 +157,9 @@ type AssemblyDeps struct {
 	TurnReader TurnReaderSource
 	// ReadMessageWindow reads canonical rows for projections that must not vary
 	// with compaction. Unwired, they read the supplied history.
-	ReadMessageWindow     inject.MessageWindowReader
+	ReadMessageWindow inject.MessageWindowReader
+	// CallsChangingPaths names the calls that changed each path.
+	CallsChangingPaths    inject.PathChangeReader
 	Selection             SelectionSource
 	SkillPreload          func(sessionID string) *turnload.SkillPreload
 	SkillPointer          func(sessionID string) *turnload.SkillRank

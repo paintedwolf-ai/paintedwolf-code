@@ -51,6 +51,17 @@ func (m *Host) SetSourceLedger(recorder sourceledger.Recorder, outsideReads sour
 	}
 }
 
+// SetRecordedChanges supplies the file changes source history holds, by worker
+// job and by call.
+func (m *Host) SetRecordedChanges(changes *sourceledger.Store) {
+	if m == nil || changes == nil {
+		return
+	}
+	m.Workers.RecordedChanges = changes.JobChangeTools
+	m.Workers.Summaries.SetRecordedChanges(changes.JobChangeTools)
+	m.ToolContext.SetCallChanges(changes.CallChangedFiles)
+}
+
 // SetEditorDocuments wires the open-document view into every tool invocation,
 // so a file the person has open is read and written as that document.
 

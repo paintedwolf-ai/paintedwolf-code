@@ -19,6 +19,8 @@ import (
 type ChangeReportDeps struct {
 	Messages   func(ctx context.Context, childSessionID string) ([]api.Message, error)
 	SourceRuns func(ctx context.Context, childSessionID string) ([]workercompletion.WorkerInvocationReceipt, error)
+	// RecordedChanges reads the changes source history holds for a job.
+	RecordedChanges workercompletion.RecordedChangeReader
 }
 
 func hostCancellationResult(ctx context.Context, task api.WorkerTask, reason string, deps ChangeReportDeps) api.WorkerResult {
@@ -68,6 +70,7 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 	if summaryErr != nil {
 		inspectErr = summaryErr
 	}
+	proof = proof.WithRecordedChanges(deps.RecordedChanges.Read(ctx, task.ProjectID, task.ChildSessionID, task.ID))
 	var changed *api.ChangedPathSummary
 	if proof.Changed != nil && !proof.Changed.Empty() {
 		changed = proof.Changed.Clone()

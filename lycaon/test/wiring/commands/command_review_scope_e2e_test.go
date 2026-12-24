@@ -170,10 +170,17 @@ func (r *reviewScopeRun) read(t *testing.T) string {
 
 func newReviewScopeRun(t *testing.T, ruleTool, file, seed, command string) *reviewScopeRun {
 	t.Helper()
+	run := newReviewPathRun(t, "**", ruleTool, file, seed, command)
+	run.h.SeedDeliveredEditorReads(t, run.session, file)
+	return run
+}
+
+func newReviewPathRun(t *testing.T, rulePath, ruleTool, file, seed, command string) *reviewScopeRun {
+	t.Helper()
 	dir := t.TempDir()
 	overlay := filepath.Join(dir, settingsoverlay.DirName())
 	testutil.FailErr(t, "create overlay", os.MkdirAll(overlay, 0o755))
-	rule := "review_paths:\n  - path: '**'\n"
+	rule := "review_paths:\n  - path: '" + rulePath + "'\n"
 	if ruleTool != "" {
 		rule += "    tool: " + ruleTool + "\n"
 	}
@@ -186,6 +193,5 @@ func newReviewScopeRun(t *testing.T, ruleTool, file, seed, command string) *revi
 	testutil.FailErr(t, "create session", err)
 	wiring.AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 	h.SeedProgress(t, t.Context(), sess.ID)
-	h.SeedDeliveredEditorReads(t, sess.ID, file)
 	return &reviewScopeRun{h: h, session: sess.ID, path: path}
 }

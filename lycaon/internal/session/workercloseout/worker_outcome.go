@@ -34,7 +34,9 @@ type WorkerSummaryFinalizeOpts struct {
 	ActiveRootID      string
 	AgentType         string
 	WorkspaceCheck    workercompletion.WorkspaceChangeChecker
-	Ledger            guidance.EvidenceLedgerReader
+	// RecordedChanges reads what source history holds for a job of this worker.
+	RecordedChanges func(ctx context.Context, jobID string) workercompletion.RecordedChanges
+	Ledger          guidance.EvidenceLedgerReader
 	// Pipeline is required for blocking worker.report_check Decisions.
 	Pipeline        *oar.GuardPipeline
 	DecisionPending func(ctx context.Context, childSessionID string) bool
@@ -227,6 +229,14 @@ func StateFromLegStatus(status string) string {
 	}
 }
 
+// JobChanges reads the recorded changes of one job.
+func (o WorkerSummaryFinalizeOpts) JobChanges(ctx context.Context, jobID string) workercompletion.RecordedChanges {
+	if o.RecordedChanges == nil {
+		return workercompletion.RecordedChanges{}
+	}
+	return o.RecordedChanges(ctx, jobID)
+}
+
 // missingReportOutcome fails a round that ended without an accepted report and
 // says why. Its work stays with the job; nothing reports on the worker's behalf.
 func missingReportOutcome(ctx context.Context, childSessionID, agentType string, messages []api.Message, opts WorkerSummaryFinalizeOpts) (WorkerSummaryOutcome, error) {
@@ -234,7 +244,7 @@ func missingReportOutcome(ctx context.Context, childSessionID, agentType string,
 		AgentType: agentType, MissingReport: !opts.SpendLimitReached, SpendLimitReached: opts.SpendLimitReached,
 		ChildSessionID: childSessionID, ChildMessages: messages, ProjectDir: opts.ProjectDir, ProjectRoots: opts.ProjectRoots,
 		ActiveRootID: opts.ActiveRootID, WorkspaceCheck: opts.WorkspaceCheck, Hints: opts.WorkflowHints, Ledger: opts.Ledger,
-		Pipeline: opts.Pipeline, Reach: opts.Reach,
+		Pipeline: opts.Pipeline, Reach: opts.Reach, RecordedChanges: opts.JobChanges(ctx, opts.WorkerJobID),
 	})
 	if err != nil {
 		return WorkerSummaryOutcome{}, err

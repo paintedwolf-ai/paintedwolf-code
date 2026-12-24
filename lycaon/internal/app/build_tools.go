@@ -281,7 +281,8 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		SourceLedger: b.storage.SourceLedger, SourceHistory: b.storage.SourceLedger.Walk,
 		DataDir: b.storage.Directory, Accounted: b.boards.ReleaseAccounted,
 		Reports: worker.ChangeReportDeps{
-			SourceRuns: b.sessions.Manager.Verification.WorkerSourceRuns,
+			RecordedChanges: b.storage.SourceLedger.JobChangeTools,
+			SourceRuns:      b.sessions.Manager.Verification.WorkerSourceRuns,
 			Messages: func(ctx context.Context, childSessionID string) ([]wire.Message, error) {
 				return b.storage.Sessions.Transcript.GetMessages(ctx, childSessionID)
 			},

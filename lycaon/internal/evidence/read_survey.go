@@ -7,16 +7,8 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 )
 
-type readWireHighlight struct {
-	Handle  string `json:"handle,omitempty"`
-	Path    string `json:"path"`
-	Line    int    `json:"line"`
-	Content string `json:"content"`
-}
-
 type readWireResponse struct {
-	Mode       string              `json:"mode"`
-	Highlights []readWireHighlight `json:"highlights"`
+	Mode string `json:"mode"`
 }
 
 // ReadEvidenceSurvey decides survey-grade capture for a read tool result.
@@ -51,98 +43,6 @@ func readArgsExpressedScope(args map[string]any) bool {
 		return true
 	}
 	return false
-}
-
-// ReadHighlightRecords builds non-survey highlight records from a read JSON payload.
-func ReadHighlightRecords(roots CitationRoots, content string) []Record {
-	return highlightRecords(roots, "read", content)
-}
-
-func highlightRecords(roots CitationRoots, sourceTool, content string) []Record {
-	var wire readWireResponse
-	if err := json.Unmarshal([]byte(stripToolHostSuffix(content)), &wire); err != nil {
-		return nil
-	}
-	if len(wire.Highlights) == 0 {
-		return nil
-	}
-	binding := ActiveBinding()
-	var out []Record
-	for _, h := range wire.Highlights {
-		path := strings.TrimSpace(h.Path)
-		excerpt := strings.TrimSpace(h.Content)
-		if path == "" || h.Line <= 0 || excerpt == "" {
-			continue
-		}
-		kind := binding.ToolKind(sourceTool)
-		rec := Record{
-			Kind:       kind,
-			Shape:      binding.ShapeForToolKind(sourceTool, kind),
-			SourceTool: sourceTool,
-			Survey:     false,
-			Path:       path,
-			LineRanges: []LineRange{{Start: h.Line, End: h.Line}},
-			Body:       []string{excerpt},
-			Fidelity:   FidelityStructured,
-		}
-		if id := ResolvePathIdentity(roots, path); id.ScopeRel != "" {
-			rec.Path = id.ScopeRel
-			rec.RootID = id.RootID
-		}
-		out = append(out, rec)
-	}
-	return out
-}
-
-// PatchReadHighlightHandles rewrites read JSON with minted highlight handles.
-// Host feedback banners (>>> Tool feedback…) and handle prefixes are preserved.
-func PatchReadHighlightHandles(content string, handles []string) (string, error) {
-	prefix, body, suffix := splitToolPayloadEnvelope(content)
-	var wire map[string]any
-	if err := json.Unmarshal([]byte(body), &wire); err != nil {
-		return content, err
-	}
-	raw, ok := wire["highlights"].([]any)
-	if !ok || len(raw) == 0 {
-		return content, nil
-	}
-	hi := 0
-	for i, item := range raw {
-		m, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		if hi >= len(handles) {
-			break
-		}
-		if strings.TrimSpace(handles[hi]) == "" {
-			continue
-		}
-		m["handle"] = handles[hi]
-		raw[i] = m
-		hi++
-	}
-	wire["highlights"] = raw
-	out, err := json.Marshal(wire)
-	if err != nil {
-		return content, err
-	}
-	return prefix + string(out) + suffix, nil
-}
-
-// ListHighlightRecords builds non-survey highlight records from list_dir JSON.
-func ListHighlightRecords(roots CitationRoots, content string) []Record {
-	return highlightRecords(roots, "list_dir", content)
-}
-
-// GrepHighlightRecords builds non-survey highlight records from grep JSON.
-func GrepHighlightRecords(roots CitationRoots, content string) []Record {
-	return highlightRecords(roots, "grep", content)
-}
-
-// FindHighlightRecords builds non-survey highlight records from find JSON.
-func FindHighlightRecords(roots CitationRoots, content string) []Record {
-	return highlightRecords(roots, "find", content)
 }
 
 type summarizeWireAnchor struct {
@@ -282,12 +182,4 @@ func validEmbeddedChildHandle(parentKind string, parentOrd int, parentScope, chi
 	default:
 		return false
 	}
-}
-
-// splitToolPayloadEnvelope preserves markers around a patched JSON body.
-func splitToolPayloadEnvelope(content string) (prefix, body, suffix string) {
-	if p, b, s, ok := hostmarker.SplitToolJSONBody(content); ok {
-		return p, b, s
-	}
-	return "", content, ""
 }

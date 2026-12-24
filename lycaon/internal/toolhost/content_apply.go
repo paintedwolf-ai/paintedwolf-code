@@ -35,9 +35,10 @@ type ContentApplyService struct {
 	PhaseSrc SessionContentReviewSource
 }
 
-// RequiresReview reports whether tool/path needs content_apply under merged policy.
-func (s *ContentApplyService) RequiresReview(ctx context.Context, sessionID, projectDir, tool, path string) bool {
-	if s == nil || s.Mgr == nil || s.Review == nil {
+// RequiresReview reports whether merged policy asks about change, made by tool
+// at the path the rules name.
+func (s *ContentApplyService) RequiresReview(ctx context.Context, sessionID, projectDir, tool, path string, change tools.FileChange) bool {
+	if s == nil || s.Mgr == nil || s.Review == nil || !change.ChangesContent() {
 		return false
 	}
 	cfg := s.Review.Get(llm.SettingsScopeProject, projectDir)
@@ -52,6 +53,18 @@ func (s *ContentApplyService) RequiresReview(ctx context.Context, sessionID, pro
 		}
 	}
 	return false
+}
+
+// ReviewsFileChange reports whether a prepared change needs review. Every
+// content change is a write, whatever tool or program made it.
+func (s *ContentApplyService) ReviewsFileChange(ctx context.Context, change tools.FileChange, tctx tools.ToolContext) bool {
+	path := change.Preview.Path
+	for _, root := range tctx.Source.Roots {
+		if root.ID == change.Preview.RootID {
+			path = projectpaths.QualifyAbs(tctx, root, change.Path)
+		}
+	}
+	return s.RequiresReview(ctx, tctx.Identity.SessionID, tctx.ActiveRootPath(), toolcontract.ToolWrite, path, change)
 }
 
 func stringOrEmpty(s *string) string {
@@ -104,7 +117,7 @@ func reviewGlobMatch(pattern, path string) bool {
 // GateApply blocks until the user resolves content_apply, then returns the one
 // host-composed byte sequence the native tool may write.
 func (s *ContentApplyService) GateApply(ctx context.Context, tool, path string, before *string, after string, tctx tools.ToolContext) (string, error) {
-	if !s.RequiresReview(ctx, tctx.Identity.SessionID, tctx.ActiveRootPath(), tool, path) {
+	if !s.RequiresReview(ctx, tctx.Identity.SessionID, tctx.ActiveRootPath(), tool, path, tools.ProposedText(path, before, after)) {
 		return after, nil
 	}
 	// The invocation's content decisions key on the resolved destination.

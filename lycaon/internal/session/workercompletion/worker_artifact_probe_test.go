@@ -181,22 +181,6 @@ func (f *fakeArtifactGit) Compare(ctx context.Context, _, base, head string) (gi
 	return f.compare, f.compareErr
 }
 
-func mutationReceiptMessages() []api.Message {
-	return []api.Message{
-		{
-			Role: api.MessageRoleAssistant,
-			ToolCalls: []api.ToolCall{
-				{ID: "tc-write", Name: "write", Args: map[string]any{"path": "main.go"}},
-			},
-		},
-		{
-			Role:       api.MessageRoleTool,
-			Content:    "wrote main.go",
-			ToolResult: &api.ToolResult{ToolCallID: "tc-write", Outcome: api.ToolResultOutcomeCompleted},
-		},
-	}
-}
-
 // TestImplementerArtifactProofInvariant verifies the three-valued artifact proof
 // contract across all six decision cases plus missing base revision.
 func TestImplementerArtifactProofInvariant(t *testing.T) {
@@ -210,6 +194,7 @@ func TestImplementerArtifactProofInvariant(t *testing.T) {
 	cases := []struct {
 		name            string
 		msgs            []api.Message
+		recorded        workercompletion.RecordedChanges
 		baseRevision    string
 		gitStub         *fakeArtifactGit
 		wantStatus      string
@@ -255,8 +240,9 @@ func TestImplementerArtifactProofInvariant(t *testing.T) {
 			wantCompareBase: baseOID,
 		},
 		{
-			name:         "mutation receipt with clean tree",
-			msgs:         mutationReceiptMessages(),
+			name:         "recorded change with clean tree",
+			msgs:         commandRanMessages(),
+			recorded:     workercompletion.RecordedChanges{Tools: []string{"command"}},
 			baseRevision: baseOID,
 			gitStub: &fakeArtifactGit{
 				status:  &git.GitStatus{Dirty: false},
@@ -323,7 +309,7 @@ func TestImplementerArtifactProofInvariant(t *testing.T) {
 				ChildMessages:  tc.msgs,
 				ProjectDir:     nonEmptyDir,
 				BaseRevision:   tc.baseRevision,
-				WorkspaceCheck: checker,
+				WorkspaceCheck: checker, RecordedChanges: tc.recorded,
 			}))
 			testutil.FailErr(t, "evaluate implementer artifact proof", err)
 
