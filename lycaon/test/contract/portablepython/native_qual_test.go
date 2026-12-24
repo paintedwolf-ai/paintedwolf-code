@@ -127,7 +127,7 @@ func (e *qualEditorBridge) CaptureDraft(_ context.Context, _, _, relPath string)
 }
 
 func (e *qualEditorBridge) PublishDraft(
-	_ context.Context, _, rootID, branch, relPath string, baseRev pythondocuments.DocumentRevision, data []byte,
+	_ context.Context, _, rootID, branch, relPath string, baseRev pythondocuments.DocumentRevision, data []byte, begin func(),
 ) (pythondocuments.DocumentRevision, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -135,6 +135,7 @@ func (e *qualEditorBridge) PublishDraft(
 	if !ok {
 		return pythondocuments.DocumentRevision{}, false, nil
 	}
+	begin()
 	d.Bytes = append([]byte(nil), data...)
 	d.Revision += "+1"
 	e.drafts[relPath] = d
