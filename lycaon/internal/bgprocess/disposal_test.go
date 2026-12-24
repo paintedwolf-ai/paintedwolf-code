@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -168,6 +169,58 @@ func TestDisposeSessionRetryWaitsForPhysicalJobs(t *testing.T) {
 	}
 	_, err = registry.StartProgram(t.Context(), ProgramJobSpec{SessionID: "owned", Run: func(context.Context, io.Writer, io.Writer) (ProgramJobResult, error) { return ProgramJobResult{}, nil }})
 	testutil.FailErr(t, "new admission after completed physical disposal", err)
+}
+
+// A disposed chat, project or registry sends no more notices about dropped jobs.
+func TestDisposalJoinsDroppedJobNotices(t *testing.T) {
+	disposals := map[string]func(context.Context, *Registry) error{
+		"registry": func(ctx context.Context, registry *Registry) error { return registry.Lifecycle.Close(ctx) },
+		"chat": func(ctx context.Context, registry *Registry) error {
+			return registry.Lifecycle.DisposeSession(ctx, "owned", TerminationChatDeleted)
+		},
+		"project": func(ctx context.Context, registry *Registry) error {
+			return registry.Lifecycle.DisposeProject(ctx, "project", TerminationProjectDeleted)
+		},
+	}
+	for name, dispose := range disposals {
+		for _, dropped := range []string{"before disposal", "by disposal"} {
+			t.Run(name+" "+dropped, func(t *testing.T) {
+				registry := NewRegistry(Config{}, Hooks{})
+				t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
+				deliver := make(chan struct{})
+				release := sync.OnceFunc(func() { close(deliver) })
+				t.Cleanup(release)
+				var delivered atomic.Int64
+				registry.jobs.onHandleEvicted = func(string, string) {
+					<-deliver
+					delivered.Add(1)
+				}
+				job := startControlledDrainJob(t, registry, "owned", "project")
+				proc, err := registry.jobs.lookup("owned", job.handle)
+				testutil.FailErr(t, "resolve job", err)
+				job.release()
+				registry.Lifecycle.killProcess(proc, TerminationStoppedByUser)
+				awaitDrainSignal(t, "job exit", proc.done)
+				if dropped == "before disposal" {
+					registry.jobs.mu.Lock()
+					registry.jobs.maxRecent = 0
+					registry.jobs.pruneCompletedLocked("owned")
+					registry.jobs.mu.Unlock()
+				}
+
+				left, leave := context.WithCancel(t.Context())
+				leave()
+				if err := dispose(left, registry); !errors.Is(err, context.Canceled) {
+					t.Errorf("disposal during the notice = %v, want it to wait until its caller leaves", err)
+				}
+				release()
+				testutil.FailErr(t, "dispose", dispose(t.Context(), registry))
+				if delivered.Load() != 1 {
+					t.Fatalf("%d notices had ended when disposal did, want 1", delivered.Load())
+				}
+			})
+		}
+	}
 }
 
 func TestCloseRetryJoinsPendingSessionDrains(t *testing.T) {

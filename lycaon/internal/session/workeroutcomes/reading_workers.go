@@ -36,11 +36,13 @@ func buildRecordWorkerReading(
 		f.Role = workerstate.RoleReviewer
 	}
 	for _, jobID := range summary.UnaccountedJobs {
-		if req.Ledger != nil {
-			if job, ok := req.Ledger.Get(jobID); ok && job != nil && api.WorkerTaskLegStatus(*job) == workercompletion.LegStatusComplete {
-				f.UnaccountedComplete = true
-				break
-			}
+		job, err := readJob(ctx, req, jobID)
+		if err != nil {
+			return WorkerReading{}, err
+		}
+		if job != nil && api.WorkerTaskLegStatus(*job) == workercompletion.LegStatusComplete {
+			f.UnaccountedComplete = true
+			break
 		}
 	}
 	if !f.Closed && w.ChildSessionID == "" && summary.HasSettledRound {
@@ -49,11 +51,13 @@ func buildRecordWorkerReading(
 
 	var latestJob *api.WorkerTask
 	if summary.LatestRound != nil {
-		if req.Ledger != nil && summary.LatestRound.JobID != "" {
-			if j, found := req.Ledger.Get(summary.LatestRound.JobID); found && j != nil {
-				copied := *j
-				latestJob = &copied
-			}
+		job, err := readJob(ctx, req, summary.LatestRound.JobID)
+		if err != nil {
+			return WorkerReading{}, err
+		}
+		if job != nil {
+			copied := *job
+			latestJob = &copied
 		}
 		roundFacts, err := deriveRoundFacts(ctx, req, w.ChildSessionID, *summary.LatestRound, latestJob)
 		if err != nil {
@@ -137,9 +141,13 @@ func buildRecordWorkerReading(
 			}
 		}
 		wr.Accounted = latestAccounted && len(wr.UnaccountedJobs) == 0
-		if wr.OutcomeStatus == "" && req.Ledger != nil && summary.LatestResult.JobID != "" {
-			if j, found := req.Ledger.Get(summary.LatestResult.JobID); found && j != nil {
-				wr.OutcomeStatus = outcomeStatusFromJob(*j)
+		if wr.OutcomeStatus == "" {
+			job, err := readJob(ctx, req, summary.LatestResult.JobID)
+			if err != nil {
+				return WorkerReading{}, err
+			}
+			if job != nil {
+				wr.OutcomeStatus = outcomeStatusFromJob(*job)
 			}
 		}
 	}
@@ -337,6 +345,18 @@ func resolveOverlayDisposition(
 	return OverlayNone
 }
 
+// readJob returns nil when there is no such job.
+func readJob(ctx context.Context, req ReadParentRequest, jobID string) (*api.WorkerTask, error) {
+	if req.Ledger == nil || jobID == "" {
+		return nil, nil
+	}
+	job, found, err := req.Ledger.ReadTask(ctx, jobID)
+	if err != nil || !found {
+		return nil, err
+	}
+	return job, nil
+}
+
 func jobPrerequisitePending(ctx context.Context, req ReadParentRequest, job api.WorkerTask) (bool, error) {
 	for _, afterID := range job.AfterWorkers {
 		latestID := afterID
@@ -347,9 +367,9 @@ func jobPrerequisitePending(ctx context.Context, req ReadParentRequest, job api.
 			}
 			latestID = resolved
 		}
-		var upstream *api.WorkerTask
-		if req.Ledger != nil {
-			upstream, _ = req.Ledger.Get(latestID)
+		upstream, err := readJob(ctx, req, latestID)
+		if err != nil {
+			return false, err
 		}
 		if !api.WorkerOutputReady(upstream) {
 			return true, nil
@@ -374,9 +394,9 @@ func resolvePrerequisiteState(ctx context.Context, req ReadParentRequest, job *a
 			}
 			latestID = resolved
 		}
-		var upstream *api.WorkerTask
-		if req.Ledger != nil {
-			upstream, _ = req.Ledger.Get(latestID)
+		upstream, err := readJob(ctx, req, latestID)
+		if err != nil {
+			return PrerequisiteState{}, err
 		}
 		ready := api.WorkerOutputReady(upstream)
 		active := upstream != nil && isJobActiveProducer(upstream.Status)

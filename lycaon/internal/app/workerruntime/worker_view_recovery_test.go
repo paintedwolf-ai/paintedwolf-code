@@ -3,6 +3,7 @@ package workerruntime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -245,6 +246,47 @@ func TestRestartWithoutCheckpointFailsWorkerWithTypedReasonAndKeepsWork(t *testi
 	}
 }
 
+// A worker that cannot be read at startup either goes on in its rebuilt
+// workspace or is stopped with its checkpoint kept; it does not fail.
+func TestRestartWithAnUnreadJobStopsTheWorkerAndKeepsItsCheckpoint(t *testing.T) {
+	for nth, fired := 1, true; fired; nth++ {
+		t.Run(fmt.Sprintf("read %d", nth), func(t *testing.T) {
+			f := newEngineFixture(t)
+			task := f.claimMountedWorker()
+			view := f.liveView(task.WorkspaceRoot)
+			mutate(t, view, "checkpoint-A\n")
+			f.publish(task, view, "cp-A")
+
+			engine := f.boot()
+			database := f.failableQueue()
+			f.bindWorkspace(f.selector)
+			var err error
+			database.During("FROM worker_jobs", nth, func() { err = engine.RecoverWorkerViews(t.Context()) })
+			fired = database.Fired()
+			testutil.FailErr(t, "startup recovery", err)
+
+			var stopped bool
+			testutil.FailErr(t, "read stop", f.database.QueryRowContext(t.Context(), `SELECT cancel_requested_at IS NOT NULL FROM worker_jobs WHERE id = ?`, task.ID).Scan(&stopped))
+			got, _ := engine.Queue.Get(task.ID)
+			if got.Status != api.WorkerStatusRunning || stopped != fired {
+				t.Fatalf("after startup the worker is %s, stop requested=%v", got.Status, stopped)
+			}
+			if !fired {
+				if got := f.readBranch(task.WorkspaceRoot, "app.txt"); got != "checkpoint-A\n" {
+					t.Fatalf("resumed branch shows %q", got)
+				}
+				return
+			}
+			testutil.FailErr(t, "finish the stop", engine.Queue.Cancel(t.Context(), task.ID, nil))
+			if got, _ := engine.Queue.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+				t.Fatalf("the stopped worker is %s", got.Status)
+			}
+			_, err = engine.Recovery.VerifyCheckpointReconstructible(t.Context(), "cp-A")
+			testutil.FailErr(t, "the worker's checkpoint", err)
+		})
+	}
+}
+
 func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMountedWorker()
@@ -262,7 +304,7 @@ func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	if claims := unresolvedClaims(t, engine, task.ID); len(claims) != 1 {
 		t.Fatalf("unresolved custody claims %+v", claims)
 	}
-	if !workspace.BranchTreePresent(task.WorkspaceRoot) {
+	if present, err := workspace.BranchTreePresent(task.WorkspaceRoot); err != nil || !present {
 		t.Fatal("an unresolved branch must not be marked for rebuild")
 	}
 	fenced, ok := engine.Queue.Get(task.ID)

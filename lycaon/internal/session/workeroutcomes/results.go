@@ -3,6 +3,7 @@ package workeroutcomes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -37,7 +38,7 @@ type WorkerPresentation func(ctx context.Context, sessionID, jobID string) (atte
 
 type Results struct {
 	presentation   WorkerPresentation
-	tasks          TaskReader
+	tasks          JobReader
 	summaries      SummaryProjection
 	cancellations  CancellationProjection
 	proofs         TerminalProofs
@@ -58,7 +59,7 @@ type ResultNotices func(ctx context.Context, jobID string) (notice map[string]an
 
 type ResultPorts struct {
 	Presentation   WorkerPresentation
-	Tasks          TaskReader
+	Tasks          JobReader
 	Summaries      SummaryProjection
 	Cancellations  CancellationProjection
 	Proofs         TerminalProofs
@@ -74,7 +75,7 @@ func NewResults(ports ResultPorts) *Results {
 	return &Results{presentation: ports.Presentation, tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, digests: ports.Digests, sessions: ports.Sessions, limits: ports.Limits, closure: ports.Closure}
 }
 func (m *Results) SetSummaries(summaries SummaryProjection) { m.summaries = summaries }
-func (m *Results) SetWorkers(tasks TaskReader)              { m.tasks = tasks }
+func (m *Results) SetWorkers(tasks JobReader)               { m.tasks = tasks }
 func (m *Results) SetProofs(proofs TerminalProofs)          { m.proofs = proofs }
 func (m *Results) SetDecisions(decisions WorkerDecisions)   { m.decisions = decisions }
 func (m *Results) SetWorkflowSource(source ActiveWorkflow)  { m.workflowSource = source }
@@ -185,13 +186,16 @@ func (m *Results) workerCycleCompletingJobID(ctx context.Context, sessionID stri
 }
 
 // TaskByID returns a worker job snapshot for outcome bridging.
-func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
+func (m *Results) TaskByID(ctx context.Context, jobID string) (SummaryInput, bool, error) {
 	if m == nil || m.tasks == nil {
-		return SummaryInput{}, false
+		return SummaryInput{}, false, nil
 	}
-	task, ok := m.tasks.Get(jobID)
+	task, ok, err := m.tasks.ReadTask(ctx, jobID)
+	if err != nil {
+		return SummaryInput{}, false, fmt.Errorf("read worker job %s: %w", jobID, err)
+	}
 	if !ok {
-		return SummaryInput{}, false
+		return SummaryInput{}, false, nil
 	}
 	out := SummaryInput{
 		JobID:           task.ID,
@@ -208,7 +212,7 @@ func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
 		out.Report = workercompletion.ReportFromWire(task.Result.CompletionReport)
 		out.GroundingOut = task.Result.Grounding
 	}
-	return out, true
+	return out, true, nil
 }
 
 // ProjectResult projects a committed result to the parent transcript.

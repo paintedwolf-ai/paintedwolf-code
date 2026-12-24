@@ -34,13 +34,13 @@ func hostCancellationResult(ctx context.Context, task api.WorkerTask, reason str
 }
 
 // Recovered and self-canceled jobs retain the same host observations as explicit stops.
-func cancellationResultForJob(ctx context.Context, queue WorkerQueue, jobID string, deps ChangeReportDeps) *api.WorkerResult {
-	task, ok := queue.Get(jobID)
-	if !ok || task.Status.IsTerminal() {
-		return nil
+func cancellationResultForJob(ctx context.Context, queue WorkerQueue, jobID string, deps ChangeReportDeps) (*api.WorkerResult, error) {
+	task, ok, err := queue.ReadTask(ctx, jobID)
+	if err != nil || !ok || task.Status.IsTerminal() {
+		return nil, err
 	}
 	result := hostCancellationResult(ctx, *task, "", deps)
-	return &result
+	return &result, nil
 }
 
 // BuildChangeReport compiles a worker's host-observed changes.
