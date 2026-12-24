@@ -240,6 +240,23 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 	}
 }
 
+// Every command a profile's programs can run can be denied by its name, and a
+// denied command takes no record write away.
+func TestAProfileCanDenyEachCommand(t *testing.T) {
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "command catalog", err)
+	released := toolcontract.ReleasedV102ToolInventory()
+	for _, command := range catalog.Commands {
+		if slices.Contains(released, command.Name) {
+			continue
+		}
+		operations, err := TranslateReleasedSelectors([]string{command.Name}, nil, nil, nil)
+		if err != nil || len(operations) != 0 {
+			t.Errorf("deny %s = %v, %v", command.Name, operations, err)
+		}
+	}
+}
+
 func TestRecordsOverlayCannotWiden(t *testing.T) {
 	base, err := ParseToolProfile([]byte("id: narrow_base\nrecords: [session, coordination]\nrecord_writes: [session]\nrecord_write_operations: [shared_findings.insert]\ntools:\n  command: sticky\n"), PathScopeRegistry{})
 	testutil.FailErr(t, "ParseToolProfile", err)

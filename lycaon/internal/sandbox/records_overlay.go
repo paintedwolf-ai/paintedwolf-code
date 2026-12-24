@@ -143,14 +143,14 @@ func TranslateReleasedSelectors(
 		}
 		if len(matches) == 0 {
 			if !strings.Contains(sel, "*") {
-				// Current live tool outside v1.0.2: keep separate as a live denial.
-				if _, ok := toolcontract.Lookup(sel); ok {
+				// A live tool outside v1.0.2 or a command stays a live denial.
+				if _, ok := toolcontract.Lookup(sel); ok || toolcontract.IsCatalogCommand(sel) {
 					continue
 				}
 				return nil, &OverlayTranslationError{
 					Selector: sel,
 					Reason:   OverlayErrUnknownSelector,
-					Detail:   "selector matches no frozen v1.0.2 released tool or current live tool contract",
+					Detail:   "selector names no tool of v1.0.2, no current tool and no command",
 				}
 			}
 			return nil, &OverlayTranslationError{
