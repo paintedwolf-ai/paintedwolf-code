@@ -56,7 +56,7 @@ func (f *workerFlow) toolResults(name string) []*api.ToolResult {
 func TestADeliveredRowIsTheToolsResult(t *testing.T) {
 	f := newWorkerFlow(t, "delivered-rows")
 	f.seed("main.go", "package main\n")
-	for _, agent := range []string{"code-explorer", "implementer"} {
+	for _, agent := range []string{"path-explorer", "implementer"} {
 		for _, status := range []string{"complete", "partial", "blocked"} {
 			t.Run(agent+"/"+status, func(t *testing.T) {
 				f.t = t
@@ -97,8 +97,8 @@ func TestARoundEndsWithItsFirstDelivery(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f.t = t
 			worker := strings.ReplaceAll(name, " ", "-")
-			f.scripts.Push("code-explorer", commandCall(uuid.NewString(), c.program), delivers("partial", "Too late"))
-			f.start(worker, "code-explorer", "Read main")
+			f.scripts.Push("path-explorer", commandCall(uuid.NewString(), c.program), delivers("partial", "Too late"))
+			f.start(worker, "path-explorer", "Read main")
 			f.drain()
 			if got := f.settledReport(worker); got.CompletionReport == nil || got.CompletionReport.Brief != "First" {
 				t.Errorf("the round delivered %+v", got.CompletionReport)
@@ -115,11 +115,11 @@ func TestARoundEndsWithItsFirstDelivery(t *testing.T) {
 func TestARefusedDeliveryLeavesTheRoundOpen(t *testing.T) {
 	f := newWorkerFlow(t, "refused-delivery")
 	f.seed("main.go", "package main\n")
-	f.scripts.Push("code-explorer",
+	f.scripts.Push("path-explorer",
 		runsOnRecords(`INSERT INTO deliveries(summary) VALUES ('No status');`),
 		runsOnRecords(`INSERT INTO deliveries(leg_status, summary, findings) VALUES ('complete', 'Not JSON', 'text');`),
 		runsOnRecords(deliveryInsert("complete", "Accepted")))
-	f.start("retry", "code-explorer", "Read main")
+	f.start("retry", "path-explorer", "Read main")
 	f.drain()
 	if got := f.settledReport("retry"); got.CompletionReport == nil || got.CompletionReport.Brief != "Accepted" {
 		t.Errorf("the round delivered %+v", got.CompletionReport)
