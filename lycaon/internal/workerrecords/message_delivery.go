@@ -437,33 +437,92 @@ func (m *Messages) HistoryBounded(ctx context.Context, actor Actor, workerID str
 	return out, nextBefore, nil
 }
 
-// PendingMessageWorker names a worker with undelivered coordinator messages.
-type PendingMessageWorker struct {
-	ID   string
-	Name string
+// CoordinatorStatus is what a coordinator is told about its workers' messages:
+// how many it has not read, and which workers wait for its answer.
+type CoordinatorStatus struct {
+	UnreadMessages int64
+	UnreadWorkers  int64
+	// AwaitingReply names the waiting workers, longest wait first.
+	AwaitingReply []string
 }
 
-// PendingCoordinatorMessageWorkers lists the session's workers that have
-// undelivered messages addressed to the coordinator, ordered by oldest unread
-// message timestamp so multi-worker paging never starves quieter workers.
-func (m *Messages) PendingCoordinatorMessageWorkers(ctx context.Context, actor Actor) ([]PendingMessageWorker, error) {
+// CoordinatorStatus reads the session's message status in one snapshot.
+func (m *Messages) CoordinatorStatus(ctx context.Context, actor Actor) (CoordinatorStatus, error) {
 	if err := actor.check(); err != nil {
-		return nil, err
+		return CoordinatorStatus{}, err
 	}
 	if actor.Role != RoleCoordinator {
-		return nil, ErrCoordinatorOnly
+		return CoordinatorStatus{}, ErrCoordinatorOnly
 	}
-	rows, err := m.q.ListPendingCoordinatorMessageWorkers(ctx, db.ListPendingCoordinatorMessageWorkersParams{
+	tx, err := m.handle.BeginTx(ctx, nil)
+	if err != nil {
+		return CoordinatorStatus{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := m.q.WithTx(tx)
+	unread, err := q.CountCoordinatorUnreadMessages(ctx, db.CountCoordinatorUnreadMessagesParams{
 		SessionID: actor.SessionID, ReaderSessionID: actor.SessionID,
 	})
 	if err != nil {
-		return nil, err
+		return CoordinatorStatus{}, err
 	}
-	out := make([]PendingMessageWorker, 0, len(rows))
+	waiting, err := q.ListWorkersAwaitingReply(ctx, actor.SessionID)
+	if err != nil {
+		return CoordinatorStatus{}, err
+	}
+	return CoordinatorStatus{UnreadMessages: unread.Messages, UnreadWorkers: unread.Workers, AwaitingReply: waiting}, nil
+}
+
+// PlacedInstruction is one instruction a running round's conversation holds
+// beside its opening set.
+type PlacedInstruction struct {
+	Message
+	// Read reports that an answered request carried it.
+	Read bool
+}
+
+// InstructionsToPlace lists the instructions the running round of the actor's
+// worker keeps in its conversation, in the order they were sent. A worker with
+// no running round has none.
+func (m *Messages) InstructionsToPlace(ctx context.Context, actor Actor) (round int64, out []PlacedInstruction, err error) {
+	if err := actor.check(); err != nil {
+		return 0, nil, err
+	}
+	w, err := m.q.GetWorkerByChildSession(ctx, db.NullString(actor.SessionID))
+	if db.IsNoRows(err) {
+		return 0, nil, nil
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	current, err := m.q.GetUnsettledWorkerRound(ctx, w.ID)
+	if db.IsNoRows(err) {
+		return 0, nil, nil
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	rows, err := m.q.ListWorkerInstructionsToPlace(ctx, db.ListWorkerInstructionsToPlaceParams{
+		WorkerID: w.ID, RoundOrdinal: current.Ordinal, ReaderSessionID: actor.SessionID,
+	})
+	if err != nil || len(rows) == 0 {
+		return current.Ordinal, nil, err
+	}
+	messages := make([]Message, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, PendingMessageWorker{ID: r.ID, Name: r.Name})
+		messages = append(messages, messageFromRow(db.WorkerMessages{
+			ID: r.ID, WorkerID: r.WorkerID, Seq: r.Seq, SenderRole: r.SenderRole, SenderID: r.SenderID,
+			RecipientRole: r.RecipientRole, RoundOrdinal: r.RoundOrdinal, Body: r.Body, ArtifactRef: r.ArtifactRef,
+			NeedsReply: r.NeedsReply, OperationID: r.OperationID, CreatedAt: r.CreatedAt,
+		}))
 	}
-	return out, nil
+	if err := attachReplyMetadata(ctx, m.q, w.ID, messages); err != nil {
+		return 0, nil, err
+	}
+	for i, message := range messages {
+		out = append(out, PlacedInstruction{Message: message, Read: rows[i].WasRead != 0})
+	}
+	return current.Ordinal, out, nil
 }
 
 // UnreadCoordinatorCount counts messages sent to the coordinator that have not

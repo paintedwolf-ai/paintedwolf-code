@@ -229,6 +229,9 @@ type InboxDeps struct {
 	TakePolicyFeedback func(context.Context, string) ([]api.Message, error)
 	TakeUserSend       func(ctx context.Context, sessionID string) ([]api.Message, error)
 	TakePhaseGuidance  func(ctx context.Context, sessionID string) ([]api.Message, error)
+	// TakeInstructions stores and returns the instructions a worker's
+	// conversation does not contain yet.
+	TakeInstructions func(ctx context.Context, sessionID string) ([]api.Message, error)
 }
 
 type promptContext struct {

@@ -496,8 +496,9 @@ func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, respo
 		}
 	}
 	if recorder := deps.Deliveries.Messages; recorder != nil {
-		if pending := slices.Concat(turn.PendingMessages, QueriedMessages(delivered)); len(pending) > 0 {
-			if err := recorder.CommitMessages(ctx, sessionID, responseID, pending); err != nil {
+		reads := MessageReads{Pending: slices.Concat(turn.PendingMessages, QueriedMessages(delivered)), Placed: DeliveredInstructions(delivered)}
+		if len(reads.Pending)+len(reads.Placed) > 0 {
+			if err := recorder.CommitMessages(ctx, sessionID, responseID, reads); err != nil {
 				return err
 			}
 		}

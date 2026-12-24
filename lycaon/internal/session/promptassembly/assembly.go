@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -93,8 +94,17 @@ func MarkContextPins(sess *api.Session, messages []api.Message, instructionToken
 	latestIntent := api.UserIntentBoundary(messages) - 1
 	remaining := instructionTokens
 	charterPinned := false
+	instructions := PinnedInstructions(messages)
 	for i := len(messages) - 1; i >= 0; i-- {
 		if len(messages[i].ToolCalls) > 0 || messages[i].ToolResult != nil {
+			continue
+		}
+		if messages[i].Kind == api.MessageKindWorkerInstruction {
+			if !copied {
+				out = append([]api.Message(nil), messages...)
+				copied = true
+			}
+			out[i].ContextPinned = instructions[messages[i].ID]
 			continue
 		}
 		if !api.IsUserInstructionMessage(api.NormalizeMessageProvenance(messages[i])) && !(sess.IsWorkerChild() && pinnableCharterRow(messages[i])) {
@@ -119,6 +129,27 @@ func MarkContextPins(sess *api.Session, messages []api.Message, instructionToken
 		out[i].ContextPinned = true
 	}
 	return out
+}
+
+// PinnedInstructions are the coordinator instructions in messages that no
+// compaction or request fitting removes: the newest ones within the bound of a
+// round's opening set. Each stays at the position it was sent.
+func PinnedInstructions(messages []api.Message) map[string]bool {
+	var pinned map[string]bool
+	left := workerrecords.MaxFrameInstructionBytes
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Kind != api.MessageKindWorkerInstruction {
+			continue
+		}
+		if left -= len(messages[i].Content); left < 0 {
+			break
+		}
+		if pinned == nil {
+			pinned = map[string]bool{}
+		}
+		pinned[messages[i].ID] = true
+	}
+	return pinned
 }
 
 // pinnableCharterRow identifies standalone worker charter rows.
