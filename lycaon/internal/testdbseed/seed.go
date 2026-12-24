@@ -227,8 +227,8 @@ func InsertWorkerRound(t testing.TB, sqlDB store, jobID string) {
 	t.Helper()
 	now, workerID := formatTime(time.Now().UTC()), "worker-"+jobID
 	_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO workers
-		(id, project_id, session_id, child_session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
-		SELECT ?, project_id, COALESCE(parent_session_id, child_session_id), iif(parent_session_id IS NULL, NULL, child_session_id), substr(?, 1, 64), 'implementer', 'write', ?, ?, ?
+		(id, project_id, session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
+		SELECT ?, project_id, COALESCE(parent_session_id, child_session_id), substr(?, 1, 64), 'implementer', 'write', ?, ?, ?
 		FROM worker_jobs WHERE id = ? ON CONFLICT(id) DO NOTHING`,
 		workerID, workerID, workerID, now, now, jobID)
 	testutil.FailErr(t, "insert worker", err)
