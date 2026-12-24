@@ -242,9 +242,13 @@ def interpret(assigned, words, bundled):
 
 
 def lane_runs(workflows, module, taskfile):
-    """The catalog's CI lanes, run by the verification workflow's matrix job with its environment."""
+    """The catalog's CI lanes, run by the verification workflow's matrix job with the environment of the
+    step that takes the lane's name."""
     job = workflows["verification.yml"]["jobs"]["verify"]
-    environment = declared({**workflows["verification.yml"].get("env", {}), **job.get("env", {})})
+    steps = [step.get("env", {}) for step in job["steps"] if "LANE" in step.get("env", {})]
+    if len(steps) != 1:
+        raise ValueError(f"{len(steps)} steps of the verification job take a lane; expected one")
+    environment = declared({**workflows["verification.yml"].get("env", {}), **job.get("env", {}), **steps[0]})
     runs = []
     for name, lane in catalog()["ci"].items():
         goos, goarch = platform(lane.get("runner", "ubuntu-24.04"))
