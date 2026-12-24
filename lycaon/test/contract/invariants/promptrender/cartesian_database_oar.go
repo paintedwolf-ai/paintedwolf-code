@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -235,7 +234,7 @@ func databaseStops() ([]databaseStopCase, error) {
 
 // recordsStops takes from the record catalog one required value with its
 // host-built example, the same value after the grant is revoked, and one
-// table-valued argument that no example supplies.
+// table-valued argument of a relation without an example.
 func recordsStops() ([]databaseStopCase, error) {
 	catalog, err := recordrelations.Load()
 	if err != nil {
@@ -251,7 +250,7 @@ func recordsStops() ([]databaseStopCase, error) {
 			required = &databaseStopCase{kind: shell.RecordsFilterRequired, relation: string(name), command: rel.Example(), required: rel.Requires[0].Column}
 		}
 		for _, arg := range rel.Arguments {
-			if argument == nil && !slices.ContainsFunc(rel.Requires, func(q recordrelations.Require) bool { return q.Column == arg }) {
+			if argument == nil && rel.Example() == "" {
 				argument = &databaseStopCase{kind: shell.RecordsFilterRequired, relation: string(name), required: arg}
 			}
 		}
