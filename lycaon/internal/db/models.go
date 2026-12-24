@@ -698,6 +698,15 @@ type FileBriefings struct {
 	RecordID         string        `json:"record_id"`
 }
 
+type FindingAddressees struct {
+	FindingID       int64          `json:"finding_id"`
+	SessionID       string         `json:"session_id"`
+	WorkerID        string         `json:"worker_id"`
+	ReaderSessionID sql.NullString `json:"reader_session_id"`
+	ReadState       string         `json:"read_state"`
+	ReadAt          string         `json:"read_at"`
+}
+
 type Findings struct {
 	ID        int64  `json:"id"`
 	SessionID string `json:"session_id"`
@@ -1430,6 +1439,17 @@ type PromptSubmissions struct {
 	SubmittedBy  sql.NullString `json:"submitted_by"`
 }
 
+type PublishedFindings struct {
+	ID        int64  `json:"id"`
+	SessionID string `json:"session_id"`
+	Agent     string `json:"agent"`
+	Summary   string `json:"summary"`
+	Ref       string `json:"ref"`
+	Body      string `json:"body"`
+	CreatedAt string `json:"created_at"`
+	WorkerID  string `json:"worker_id"`
+}
+
 type PythonReceipts struct {
 	ExecutionID string `json:"execution_id"`
 	SessionID   string `json:"session_id"`
@@ -1807,6 +1827,21 @@ type Sessions struct {
 	UpgradedFromAsk      int64          `json:"upgraded_from_ask"`
 	ScratchName          string         `json:"scratch_name"`
 	WorkerGeneration     int64          `json:"worker_generation"`
+}
+
+type SharedFindingBlocks struct {
+	FindingID       int64  `json:"finding_id"`
+	ReaderSessionID string `json:"reader_session_id"`
+	Reason          string `json:"reason"`
+	At              string `json:"at"`
+}
+
+type SharedFindingReads struct {
+	FindingID       int64          `json:"finding_id"`
+	ReaderSessionID string         `json:"reader_session_id"`
+	ReadAt          sql.NullString `json:"read_at"`
+	Source          string         `json:"source"`
+	Ref             string         `json:"ref"`
 }
 
 type SourceAgentPresentations struct {
@@ -2936,6 +2971,7 @@ type Workers struct {
 	StopRequestedAt      sql.NullString `json:"stop_requested_at"`
 	StopRequestedSeq     sql.NullInt64  `json:"stop_requested_seq"`
 	StoppedByCoordinator int64          `json:"stopped_by_coordinator"`
+	FindingsSince        string         `json:"findings_since"`
 }
 
 type WorkflowCommands struct {

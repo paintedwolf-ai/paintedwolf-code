@@ -7,7 +7,26 @@ package db
 
 import (
 	"context"
+	"database/sql"
 )
+
+const countAddressedFindings = `-- name: CountAddressedFindings :one
+SELECT COUNT(*) AS addressed,
+    CAST(COALESCE(SUM(read_state = 'unread'), 0) AS INTEGER) AS unread
+FROM finding_addressees WHERE reader_session_id = ?
+`
+
+type CountAddressedFindingsRow struct {
+	Addressed int64 `json:"addressed"`
+	Unread    int64 `json:"unread"`
+}
+
+func (q *Queries) CountAddressedFindings(ctx context.Context, readerSessionID sql.NullString) (CountAddressedFindingsRow, error) {
+	row := q.db.QueryRowContext(ctx, countAddressedFindings, readerSessionID)
+	var i CountAddressedFindingsRow
+	err := row.Scan(&i.Addressed, &i.Unread)
+	return i, err
+}
 
 const findFindingID = `-- name: FindFindingID :one
 SELECT id FROM findings
@@ -171,6 +190,62 @@ func (q *Queries) InsertFindingRow(ctx context.Context, arg InsertFindingRowPara
 	return id, err
 }
 
+const insertSharedFindingBlock = `-- name: InsertSharedFindingBlock :execrows
+INSERT INTO shared_finding_blocks (finding_id, reader_session_id, reason, at)
+SELECT a.finding_id, a.reader_session_id, ?1, ?2
+FROM finding_addressees a
+WHERE a.finding_id = ?3 AND a.reader_session_id = ?4 AND a.read_state = 'unread'
+`
+
+type InsertSharedFindingBlockParams struct {
+	Reason          string         `json:"reason"`
+	At              string         `json:"at"`
+	FindingID       int64          `json:"finding_id"`
+	ReaderSessionID sql.NullString `json:"reader_session_id"`
+}
+
+func (q *Queries) InsertSharedFindingBlock(ctx context.Context, arg InsertSharedFindingBlockParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertSharedFindingBlock,
+		arg.Reason,
+		arg.At,
+		arg.FindingID,
+		arg.ReaderSessionID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const insertSharedFindingRead = `-- name: InsertSharedFindingRead :execrows
+INSERT INTO shared_finding_reads (finding_id, reader_session_id, read_at, source, ref)
+SELECT a.finding_id, a.reader_session_id, ?1, ?2, ?3
+FROM finding_addressees a
+WHERE a.finding_id = ?4 AND a.reader_session_id = ?5 AND a.read_state != 'read'
+`
+
+type InsertSharedFindingReadParams struct {
+	ReadAt          sql.NullString `json:"read_at"`
+	Source          string         `json:"source"`
+	Ref             string         `json:"ref"`
+	FindingID       int64          `json:"finding_id"`
+	ReaderSessionID sql.NullString `json:"reader_session_id"`
+}
+
+func (q *Queries) InsertSharedFindingRead(ctx context.Context, arg InsertSharedFindingReadParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertSharedFindingRead,
+		arg.ReadAt,
+		arg.Source,
+		arg.Ref,
+		arg.FindingID,
+		arg.ReaderSessionID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const latestWorkerFindingDelivery = `-- name: LatestWorkerFindingDelivery :one
 SELECT cursor, notes_json FROM worker_finding_delivery WHERE worker_job_id = ?
 `
@@ -185,6 +260,52 @@ func (q *Queries) LatestWorkerFindingDelivery(ctx context.Context, workerJobID s
 	var i LatestWorkerFindingDeliveryRow
 	err := row.Scan(&i.Cursor, &i.NotesJson)
 	return i, err
+}
+
+const listFindingAddressees = `-- name: ListFindingAddressees :many
+SELECT finding_id, worker_id, read_state, read_at FROM finding_addressees
+WHERE session_id = ? AND finding_id >= ?2
+ORDER BY finding_id, worker_id
+`
+
+type ListFindingAddresseesParams struct {
+	SessionID string `json:"session_id"`
+	FirstID   int64  `json:"first_id"`
+}
+
+type ListFindingAddresseesRow struct {
+	FindingID int64  `json:"finding_id"`
+	WorkerID  string `json:"worker_id"`
+	ReadState string `json:"read_state"`
+	ReadAt    string `json:"read_at"`
+}
+
+func (q *Queries) ListFindingAddressees(ctx context.Context, arg ListFindingAddresseesParams) ([]ListFindingAddresseesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listFindingAddressees, arg.SessionID, arg.FirstID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFindingAddresseesRow
+	for rows.Next() {
+		var i ListFindingAddresseesRow
+		if err := rows.Scan(
+			&i.FindingID,
+			&i.WorkerID,
+			&i.ReadState,
+			&i.ReadAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listFindingsAfterID = `-- name: ListFindingsAfterID :many
@@ -344,6 +465,83 @@ func (q *Queries) ListRecentFindings(ctx context.Context, arg ListRecentFindings
 			&i.Ref,
 			&i.Body,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSharedFindings = `-- name: ListSharedFindings :many
+SELECT f.id, f.worker_id, f.summary, f.ref, f.created_at,
+    CAST(f.body != '' AS INTEGER) AS has_body,
+    CAST(CASE WHEN CAST(?1 AS INTEGER) != 0 THEN f.body ELSE '' END AS TEXT) AS body,
+    CAST(COALESCE(a.read_state, '') AS TEXT) AS read_state,
+    CAST(COALESCE(a.read_at, '') AS TEXT) AS read_at
+FROM published_findings f
+LEFT JOIN finding_addressees a ON a.finding_id = f.id AND a.reader_session_id = ?2
+WHERE f.session_id = ?3 AND f.id > ?4
+  AND (CAST(?5 AS INTEGER) = 0 OR f.id = ?5)
+ORDER BY f.id
+LIMIT ?6
+`
+
+type ListSharedFindingsParams struct {
+	WithBody        int64          `json:"with_body"`
+	ReaderSessionID sql.NullString `json:"reader_session_id"`
+	SessionID       string         `json:"session_id"`
+	AfterID         int64          `json:"after_id"`
+	OnlyID          int64          `json:"only_id"`
+	PageLimit       int64          `json:"page_limit"`
+}
+
+type ListSharedFindingsRow struct {
+	ID        int64  `json:"id"`
+	WorkerID  string `json:"worker_id"`
+	Summary   string `json:"summary"`
+	Ref       string `json:"ref"`
+	CreatedAt string `json:"created_at"`
+	HasBody   int64  `json:"has_body"`
+	Body      string `json:"body"`
+	ReadState string `json:"read_state"`
+	ReadAt    string `json:"read_at"`
+}
+
+// One page of a session's findings in order, with the state of the reader's
+// side. read_state is empty for a finding not addressed to that session.
+func (q *Queries) ListSharedFindings(ctx context.Context, arg ListSharedFindingsParams) ([]ListSharedFindingsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSharedFindings,
+		arg.WithBody,
+		arg.ReaderSessionID,
+		arg.SessionID,
+		arg.AfterID,
+		arg.OnlyID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSharedFindingsRow
+	for rows.Next() {
+		var i ListSharedFindingsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkerID,
+			&i.Summary,
+			&i.Ref,
+			&i.CreatedAt,
+			&i.HasBody,
+			&i.Body,
+			&i.ReadState,
+			&i.ReadAt,
 		); err != nil {
 			return nil, err
 		}

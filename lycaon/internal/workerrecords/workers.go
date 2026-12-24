@@ -142,6 +142,12 @@ func (s *Store) CreateWorker(ctx context.Context, actor Actor, op Op, spec Worke
 		if spec.ResultsAhead != nil {
 			resultsAhead = *spec.ResultsAhead
 		}
+		findingsSince, err := q.UserIntentBefore(ctx, db.UserIntentBeforeParams{SessionID: actor.SessionID, Ts: now})
+		if db.IsNoRows(err) {
+			findingsSince = now
+		} else if err != nil {
+			return WorkerReceipt{}, err
+		}
 		if err := q.InsertWorker(ctx, db.InsertWorkerParams{
 			ID: id, ProjectID: session.ProjectID, SessionID: actor.SessionID, Name: name,
 			AgentType: spec.AgentType, ScopeMode: spec.ScopeMode, CharterJson: charter,
@@ -151,6 +157,7 @@ func (s *Store) CreateWorker(ctx context.Context, actor Actor, op Op, spec Worke
 			BlueprintRevision: spec.BlueprintRevision, BaseSha: spec.BaseSHA,
 			FilesJson: encodeStringSlice(spec.Files), CriteriaJson: encodeStringSlice(spec.Criteria),
 			ResultsAhead: resultsAhead, OperationID: op.ID, CreatedAt: now, UpdatedAt: now,
+			FindingsSince: findingsSince,
 		}); err != nil {
 			return WorkerReceipt{}, err
 		}
