@@ -83,8 +83,8 @@ func asWritten(check Check) VerificationRecord {
 
 // Every order of declaring, replacing, deciding and giving up a check reads back
 // as it was written, each check with its own decisions only. A check and the one
-// that replaces it can be written first in one transaction. The store is reopened
-// before the comparison.
+// that replaces it can be first written together. The store is reopened before the
+// comparison.
 func TestChecksReadBackAsWrittenInEveryOrder(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "checks.db")
 	store, err := db.Open(path)
@@ -123,21 +123,30 @@ func TestChecksReadBackAsWrittenInEveryOrder(t *testing.T) {
 	for range length {
 		orders *= choices
 	}
-	want := map[string][]*VerificationRecord{}
 	for order := range orders {
-		session := fmt.Sprintf("s%d", order)
-		testdbseed.InsertSession(t, store, session, testdbseed.DefaultProjectID)
-		checks := []*VerificationRecord{newCheck(session, "p1", 1)}
-		for i, rest := 0, order; i < length; i, rest = i+1, rest/choices {
-			at := rest % 2
-			if at == len(checks) {
-				checks = append(checks, newCheck(session, "p1", 2))
-			}
-			checks[at] = steps[rest%choices/2].apply(checks[at], fmt.Sprintf("r%d", i))
-			testutil.FailErr(t, fmt.Sprintf("order %d step %d", order, i), writeCheckEvents(t, store, 3, checks...))
-		}
-		want[session] = checks
+		testdbseed.InsertSession(t, store, fmt.Sprintf("s%d", order), testdbseed.DefaultProjectID)
 	}
+	want := map[string][]*VerificationRecord{}
+	testutil.FailErr(t, "write every order", inTx(t, store, func(ctx context.Context, tx *sql.Tx) error {
+		for order := range orders {
+			session := fmt.Sprintf("s%d", order)
+			checks := []*VerificationRecord{newCheck(session, "p1", 1)}
+			for i, rest := 0, order; i < length; i, rest = i+1, rest/choices {
+				at := rest % 2
+				if at == len(checks) {
+					checks = append(checks, newCheck(session, "p1", 2))
+				}
+				checks[at] = steps[rest%choices/2].apply(checks[at], fmt.Sprintf("r%d", i))
+				for _, check := range checks {
+					if err := WriteCheckTx(ctx, tx, check, 3); err != nil {
+						return fmt.Errorf("order %d step %d: %w", order, i, err)
+					}
+				}
+			}
+			want[session] = checks
+		}
+		return nil
+	}))
 	testutil.FailErr(t, "close store", store.Close())
 	store, err = db.Open(path)
 	testutil.FailErr(t, "reopen store", err)
@@ -172,7 +181,6 @@ func TestCheckWritesRefuseWhatTheEvidenceDoesNotSupport(t *testing.T) {
 	failed := observed(passed, "r2", "1", first.Objective.Artifact)
 	second := newCheck("s", "p1", 2)
 	testutil.FailErr(t, "record first check", writeCheckEvents(t, store, 3, first, passed, failed, second))
-	before := readChecks(t, store, "s")
 
 	edit := func(of *VerificationRecord, change func(*VerificationRecord)) *VerificationRecord {
 		next := *of
@@ -206,6 +214,7 @@ func TestCheckWritesRefuseWhatTheEvidenceDoesNotSupport(t *testing.T) {
 		"number not given out": {newCheck("s", "p1", 3), ErrCheckConflict},
 	} {
 		t.Run(name, func(t *testing.T) {
+			before := readChecks(t, store, "s")
 			if err := writeCheckEvents(t, store, 3, tc.check); !errors.Is(err, tc.want) {
 				t.Errorf("err = %v, want %v", err, tc.want)
 			}
@@ -214,6 +223,7 @@ func TestCheckWritesRefuseWhatTheEvidenceDoesNotSupport(t *testing.T) {
 			}
 		})
 	}
+	before := readChecks(t, store, "s")
 	testutil.FailErr(t, "write the same again", writeCheckEvents(t, store, 3, failed, second))
 	if after := readChecks(t, store, "s"); !reflect.DeepEqual(after, before) {
 		t.Errorf("writing the same again changed the checks to %+v", after)
