@@ -397,9 +397,9 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 	}
 	b.WriteString("}\n\n")
 	b.WriteString("// Content mutations include host-produced tools without contract rows.\n")
-	writeToolSet(b, "compiledMutatesContent", cfg.ContentMutatingTools())
+	writeToolSet(&b, "compiledMutatesContent", cfg.ContentMutatingTools())
 	b.WriteString("// Path mutations include host-produced tools without contract rows.\n")
-	writeToolSet(b, "compiledMutatesPath", cfg.PathMutatingTools())
+	writeToolSet(&b, "compiledMutatesPath", cfg.PathMutatingTools())
 	b.WriteString("// Unlisted tools are unclassified; declared \"none\" tools have no path capability.\n")
 	b.WriteString("var compiledMultiRoot = map[string]MultiRootCapability{\n")
 	multiRoot := cfg.MultiRootTools()
