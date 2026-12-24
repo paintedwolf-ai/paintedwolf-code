@@ -1825,35 +1825,6 @@ func (q *Queries) ListPromptAttachmentReclaimCandidates(ctx context.Context, arg
 	return items, nil
 }
 
-const listQueuedUserPromptSubmissionIDs = `-- name: ListQueuedUserPromptSubmissionIDs :many
-SELECT id FROM prompt_submissions
-WHERE status = 'queued' AND origin = 'user'
-ORDER BY session_id, admission_seq
-`
-
-func (q *Queries) ListQueuedUserPromptSubmissionIDs(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listQueuedUserPromptSubmissionIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listQueuedUserPromptSubmissionsBySession = `-- name: ListQueuedUserPromptSubmissionsBySession :many
 SELECT id, session_id, admission_seq, project_id, input_digest, input_json, status,
        COALESCE(claim_token, '') AS claim_token,
@@ -1911,6 +1882,42 @@ func (q *Queries) ListQueuedUserPromptSubmissionsBySession(ctx context.Context, 
 			&i.Origin,
 			&i.SubmittedBy,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listQueuedUserPrompts = `-- name: ListQueuedUserPrompts :many
+SELECT p.id, p.session_id, s.root_session_id FROM prompt_submissions p
+JOIN sessions s ON s.id = p.session_id
+WHERE p.status = 'queued' AND p.origin = 'user'
+ORDER BY p.session_id, p.admission_seq
+`
+
+type ListQueuedUserPromptsRow struct {
+	ID            string `json:"id"`
+	SessionID     string `json:"session_id"`
+	RootSessionID string `json:"root_session_id"`
+}
+
+func (q *Queries) ListQueuedUserPrompts(ctx context.Context) ([]ListQueuedUserPromptsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listQueuedUserPrompts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListQueuedUserPromptsRow
+	for rows.Next() {
+		var i ListQueuedUserPromptsRow
+		if err := rows.Scan(&i.ID, &i.SessionID, &i.RootSessionID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
