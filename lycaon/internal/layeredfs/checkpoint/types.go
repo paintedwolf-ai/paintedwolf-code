@@ -24,7 +24,6 @@ var (
 	ErrCorruptBlob                   = errors.New("checkpoint: blob digest or size mismatch")
 	ErrOverlayFileLimitExceeded      = errors.New("checkpoint: overlay file count limit exceeded")
 	ErrOverlayByteLimitExceeded      = errors.New("checkpoint: overlay byte limit exceeded")
-	ErrFlushFailed                   = errors.New("checkpoint: client dirty data or mapping flush failed")
 	ErrRetentionFailed               = errors.New("checkpoint: retention reference commit failed")
 	ErrOwnershipMismatch             = errors.New("checkpoint: checkpoint worker/task/project ownership mismatch")
 	ErrGenerationMismatch            = errors.New("checkpoint: source generation mismatch")
@@ -39,10 +38,8 @@ var (
 type TriggerKind string
 
 const (
-	TriggerForegroundCommand   TriggerKind = "foreground_command"
-	TriggerNativeMutationBatch TriggerKind = "native_mutation_batch"
-	TriggerWorkerCompletion    TriggerKind = "worker_completion"
-	TriggerExplicitCapture     TriggerKind = "explicit_capture"
+	TriggerWorkerCompletion TriggerKind = "worker_completion"
+	TriggerExplicitCapture  TriggerKind = "explicit_capture"
 )
 
 // TriggerEvent records an individual checkpoint request coalesced into a publication.
@@ -143,7 +140,6 @@ type Manifest struct {
 // layeredfs.ParentLayer for stacked worker views.
 type CheckpointParentLayer struct {
 	*layeredfs.MemoryParentLayer
-	manifest Manifest
 }
 
 var _ layeredfs.ParentLayer = (*CheckpointParentLayer)(nil)
@@ -153,7 +149,7 @@ func NewCheckpointParentLayer(store *Store, manifest Manifest) (*CheckpointParen
 	if store == nil {
 		return nil, fmt.Errorf("checkpoint: store is required")
 	}
-	mem := layeredfs.NewMemoryParentLayer(manifest.CheckpointID)
+	mem := layeredfs.NewMemoryParentLayer()
 	for _, entry := range manifest.Entries {
 		pe, err := manifestEntryToParentEntry(store, entry)
 		if err != nil {
@@ -166,7 +162,6 @@ func NewCheckpointParentLayer(store *Store, manifest Manifest) (*CheckpointParen
 	}
 	return &CheckpointParentLayer{
 		MemoryParentLayer: mem,
-		manifest:          manifest,
 	}, nil
 }
 
@@ -184,11 +179,6 @@ func ensureParentDirs(mem *layeredfs.MemoryParentLayer, qpath layeredfs.Qualifie
 		}
 		dir = path.Dir(dir)
 	}
-}
-
-// Manifest returns the checkpoint manifest backing this parent layer.
-func (l *CheckpointParentLayer) Manifest() Manifest {
-	return l.manifest
 }
 
 func manifestEntryToParentEntry(store *Store, entry ManifestEntry) (layeredfs.ParentEntry, error) {

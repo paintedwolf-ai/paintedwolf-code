@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -82,39 +83,48 @@ func TestGitMutationAdmitsRootBeforePathlessOrDotOperations(t *testing.T) {
 }
 
 func TestGitOperationsOnWorkerWriteLegsAcrossAdapters(t *testing.T) {
-	for _, adapter := range []string{"fuselinux", "nfsdarwin", "eagercopy"} {
-		t.Run(adapter, func(t *testing.T) {
-			verifyWorkerWriteLegGitTools(t, adapter)
+	for _, kind := range []string{"fuselinux", "nfsdarwin", "eagercopy"} {
+		t.Run(kind, func(t *testing.T) {
+			verifyWorkerWriteLegGitTools(t, kind)
 		})
 	}
 }
 
-func setupAdapterWorkerView(t *testing.T, trunkDir, adapter string) (*privategit.Manager, string, string, func(string, string)) {
+func setupAdapterWorkerView(t *testing.T, trunkDir, kind string) (*privategit.Manager, string, string, func(string, string)) {
 	t.Helper()
 	mgr, err := privategit.NewManager(privategit.ManagerConfig{BackingDir: filepath.Join(t.TempDir(), "pgit")})
 	testutil.FailErr(t, "new privategit manager", err)
-	viewID := "view-" + adapter
-	workerID := "worker-" + adapter
+	viewID := "view-" + kind
+	workerID := "worker-" + kind
 	t.Cleanup(func() {
 		_ = mgr.ReleaseView(viewID)
 	})
-	if adapter == "eagercopy" {
-		targetDir := filepath.Join(t.TempDir(), "materialized-wt")
-		_, err = mgr.InitializeMaterializedSeed(t.Context(), privategit.MaterializedSeedConfig{
-			ViewID: viewID, WorkerID: workerID, TrunkDir: trunkDir, TargetDir: targetDir,
+	if kind == "eagercopy" {
+		view, err := adapter.NewEagerCopyAdapter().Prepare(t.Context(), adapter.PrepareRequest{
+			ViewID: viewID, RuntimeDir: t.TempDir(),
+			Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 		})
-		testutil.FailErr(t, "initialize materialized seed", err)
+		testutil.FailErr(t, "materialize view", err)
+		targetDir := view.PrimaryWorkPath
+		var repos []privategit.SeededRepo
+		for key, seeded := range view.SeededGitRepos {
+			_, rel, _ := strings.Cut(key, ":")
+			repos = append(repos, privategit.SeededRepo{RepoRel: rel, PrivateGitDir: seeded.PrivateMetaDir})
+		}
+		testutil.FailErr(t, "adopt materialized view", mgr.AdoptMaterializedView(t.Context(), privategit.MaterializedViewBinding{
+			ViewID: viewID, WorkerID: workerID, RootID: "primary", TrunkDir: trunkDir, WorktreeDir: targetDir, Core: view.Core, Repos: repos,
+		}))
 		return mgr, workerID, targetDir, func(rel, content string) {
 			testutil.FailErr(t, "write materialized file", os.WriteFile(filepath.Join(targetDir, rel), []byte(content), 0o644))
 		}
 	}
 	core, err := layeredfs.New(layeredfs.Config{
-		ViewID: viewID, BackingDir: filepath.Join(t.TempDir(), "core-"+adapter), GitInterceptor: mgr,
+		ViewID: viewID, BackingDir: filepath.Join(t.TempDir(), "core-"+kind), GitInterceptor: mgr,
 		Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: trunkDir, IsPrimary: true}},
 	})
 	testutil.FailErr(t, "layeredfs.New", err)
 	t.Cleanup(func() { _ = core.ReleaseView() })
-	wtDoubleDir := filepath.Join(t.TempDir(), "unit-wt-double-"+adapter)
+	wtDoubleDir := filepath.Join(t.TempDir(), "unit-wt-double-"+kind)
 	testutil.FailErr(t, "mkdir wtDoubleDir", os.MkdirAll(wtDoubleDir, 0o755))
 	readmeBytes, rErr := os.ReadFile(filepath.Join(trunkDir, "README.md"))
 	testutil.FailErr(t, "read trunk README.md", rErr)
@@ -122,7 +132,7 @@ func setupAdapterWorkerView(t *testing.T, trunkDir, adapter string) (*privategit
 	testutil.FailErr(t, "MountedClaimWithBinding", mgr.MountedClaimWithBinding(privategit.MountedViewBinding{
 		ViewID: viewID, WorkerID: workerID, RootID: "primary",
 		TrunkDir: trunkDir, MountPath: wtDoubleDir, Mounted: true,
-		Core: core, MountID: "unit-mount-" + adapter, Active: true,
+		Core: core, MountID: "unit-mount-" + kind, Active: true,
 	}))
 	wtDir, finish, _, err := privategit.PrepareManagerViewOperation(t.Context(), mgr, trunkDir, workerID)
 	testutil.FailErr(t, "PrepareManagerViewOperation", err)
@@ -133,7 +143,7 @@ func setupAdapterWorkerView(t *testing.T, trunkDir, adapter string) (*privategit
 	}
 }
 
-func verifyWorkerWriteLegGitTools(t *testing.T, adapter string) {
+func verifyWorkerWriteLegGitTools(t *testing.T, kind string) {
 	trunkDir := t.TempDir()
 	gittest.Init(t, trunkDir)
 	gittest.Run(t, trunkDir, "config", "user.name", "Test")
@@ -144,7 +154,7 @@ func verifyWorkerWriteLegGitTools(t *testing.T, adapter string) {
 	gittest.Run(t, trunkDir, "branch", "-M", "main")
 	trunkHead := strings.TrimSpace(gittest.Run(t, trunkDir, "rev-parse", "HEAD"))
 
-	mgr, workerID, wtDir, writeViewFile := setupAdapterWorkerView(t, trunkDir, adapter)
+	mgr, workerID, wtDir, writeViewFile := setupAdapterWorkerView(t, trunkDir, kind)
 	tc := nativefixture.Context(wtDir)
 	tc.Identity.WorkerJobID = workerID
 	tc.Source.WorkerBranchRoot = wtDir

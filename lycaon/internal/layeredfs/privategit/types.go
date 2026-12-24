@@ -131,31 +131,6 @@ type MountedViewBinding struct {
 	IsActive     func() bool
 }
 
-// SeedLimits bounds materialized fallback workspace seeding.
-type SeedLimits struct {
-	MaxEntries int64
-	MaxBytes   int64
-}
-
-// MaterializedSeedConfig configures materialized fallback seeding and private Git preparation.
-type MaterializedSeedConfig struct {
-	ViewID            string
-	WorkerID          string
-	TrunkDir          string
-	TargetDir         string
-	Core              *layeredfs.Core
-	AuthorizedGitDirs []string
-	Limits            SeedLimits
-}
-
-// MaterializedSeedResult reports the outcome of materialized fallback seeding.
-type MaterializedSeedResult struct {
-	EntriesSeeded int64
-	BytesSeeded   int64
-	Repositories  []string
-	RepoMetrics   map[string]InitMetrics
-}
-
 // SeededRepo names private metadata a materialized seed built for one repository in its worktree.
 type SeededRepo struct {
 	RepoRel       string
