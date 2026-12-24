@@ -2,8 +2,6 @@ package repochange
 
 import (
 	"context"
-	"crypto/sha256"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,13 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/workscope"
 )
 
-// Coalesces ref, lock, and reflog writes into one HeadMoved event.
+// Coalesces ref, lock, and reflog writes into one HeadMoved or RefsChanged event.
 const refNotifyDebounce = 200 * time.Millisecond
-
-type refFileState struct {
-	digest [sha256.Size]byte
-	exists bool
-}
 
 // refObserver tracks repository metadata independently of watch coverage.
 type refObserver struct {
@@ -31,8 +24,11 @@ type refObserver struct {
 	physicalRoot string
 
 	mu       sync.Mutex
+	surfaces refSurfaces
 	dirs     map[string]struct{}
 	states   map[string]refFileState
+	// moving is the kind the running timer will report.
+	moving   Kind
 	timer    *time.Timer
 	finish   func()
 	work     *workscope.Group
@@ -46,6 +42,7 @@ func (w *refObserver) arm(register func(string) addOutcome) {
 	if !ok || repo.GitDir == "" || repo.CommonDir == "" {
 		return
 	}
+	surfaces := refSurfaces{gitDir: repo.GitDir, commonDir: repo.CommonDir}
 	dirs := make([]string, 0, 4)
 	if repo.CommonDir != repo.GitDir {
 		// Parent-first registration lets recursive backends share one stream.
@@ -53,18 +50,11 @@ func (w *refObserver) arm(register func(string) addOutcome) {
 	}
 	dirs = append(dirs,
 		repo.GitDir,
-		filepath.Join(repo.GitDir, "logs"),
-		filepath.Join(repo.CommonDir, "refs", "heads"),
-		filepath.Join(repo.CommonDir, "worktrees"),
+		surfaces.logs(),
+		surfaces.refs(),
 	)
-	if entries, err := os.ReadDir(filepath.Join(repo.CommonDir, "worktrees")); err == nil {
-		for _, entry := range entries {
-			if entry.IsDir() {
-				dirs = append(dirs, filepath.Join(repo.CommonDir, "worktrees", entry.Name()))
-			}
-		}
-	}
 	w.mu.Lock()
+	w.surfaces = surfaces
 	if w.dirs == nil {
 		w.dirs = map[string]struct{}{}
 	}
@@ -77,18 +67,29 @@ func (w *refObserver) arm(register func(string) addOutcome) {
 		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 			continue
 		}
-		if register(dir) == addRegistered {
-			w.mu.Lock()
-			w.dirs[dir] = struct{}{}
-			w.mu.Unlock()
-		}
+		w.follow(dir, register)
 	}
+	files := surfaces.files(func(dir string) { w.follow(dir, register) })
 	// A directory event may replay after a ref write reaches disk but
 	// before its notification arrives. Only the first registration sets
 	// the baseline. Even an unseen path may be a pending creation.
 	if initial {
-		w.seedRefState(repo)
+		for _, path := range files {
+			state := surfaces.read(path)
+			w.mu.Lock()
+			w.states[path] = state
+			w.mu.Unlock()
+		}
 	}
+}
+
+func (w *refObserver) follow(dir string, register func(string) addOutcome) {
+	if register(dir) != addRegistered {
+		return
+	}
+	w.mu.Lock()
+	w.dirs[dir] = struct{}{}
+	w.mu.Unlock()
 }
 
 // discover reports the repository in the root's namespace, so ref
@@ -127,70 +128,51 @@ func (w *refObserver) contains(name string) bool {
 	if _, ok := w.dirs[dir]; ok {
 		return true
 	}
-	// Parent coverage includes branch and worktree administrative directories awaiting registration.
-	for watched := range w.dirs {
-		if strings.HasSuffix(watched, string(os.PathSeparator)+filepath.Join("refs", "heads")) &&
-			strings.HasPrefix(dir, watched+string(os.PathSeparator)) {
-			return true
-		}
-		if strings.HasSuffix(watched, string(os.PathSeparator)+"worktrees") &&
-			strings.HasPrefix(dir, watched+string(os.PathSeparator)) {
+	// Parent coverage includes ref and worktree administrative directories awaiting registration.
+	for _, parent := range []string{w.surfaces.refs(), w.surfaces.checkouts()} {
+		if _, ok := w.dirs[parent]; ok && pathBeneath(parent, dir) {
 			return true
 		}
 	}
 	return false
 }
 
-// Index changes and committed-history movement emit distinct events.
+// Index changes and committed-history movement emit distinct events. A notice
+// may repeat something older than the watch, so only a difference from the last
+// known state counts.
 func (w *refObserver) observe(ctx context.Context, ev fsnotify.Event, register func(string) addOutcome) {
-	if filepath.Base(ev.Name) == "index" {
-		if repo, ok := w.discover(); ok && ev.Name == filepath.Join(repo.GitDir, "index") {
-			if w.refChanged(ev.Name) {
-				Notify(ctx, Event{ProjectDir: w.root, Kind: IndexChanged, Source: SourceWatcher})
-			}
+	w.mu.Lock()
+	surfaces := w.surfaces
+	w.mu.Unlock()
+	path := strings.TrimSuffix(ev.Name, ".lock")
+	if path == surfaces.index() {
+		if w.changed(surfaces, path) != 0 {
+			Notify(ctx, Event{ProjectDir: w.root, Kind: IndexChanged, Source: SourceWatcher})
+		}
+		return
+	}
+	if surfaces.holdsFiles(path) {
+		info, err := os.Stat(ev.Name)
+		created := ev.Op&fsnotify.Create != 0 && err == nil && info.IsDir()
+		// Git removes a lock with every write, and a folder never has that name.
+		removed := ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0 && ev.Name == path && !w.known(path)
+		if created || removed {
+			// Files inside may have come or gone without a notice of their own.
+			w.reconcile(ctx, register)
 			return
 		}
 	}
-	base := strings.TrimSuffix(filepath.Base(ev.Name), ".lock")
-	dir := filepath.Dir(ev.Name)
-	inWorktrees := strings.HasSuffix(dir, string(os.PathSeparator)+"worktrees") ||
-		strings.Contains(dir, string(os.PathSeparator)+"worktrees"+string(os.PathSeparator))
-	worktreeMeta := inWorktrees && (base == "gitdir" || base == "commondir" || base == "HEAD" || base == "locked" || base == "worktrees" || strings.HasSuffix(dir, string(os.PathSeparator)+"worktrees"))
-	movement := base == "HEAD" || base == "packed-refs" ||
-		strings.Contains(dir, string(os.PathSeparator)+"logs") ||
-		strings.Contains(dir, filepath.Join("refs", "heads")) ||
-		base == "worktrees" || worktreeMeta
-	if !movement {
-		return
+	if surfaces.decides(path) != 0 {
+		w.schedule(ctx, w.changed(surfaces, path))
 	}
-	if ev.Op&fsnotify.Create != 0 {
-		if info, err := os.Stat(ev.Name); err == nil && info.IsDir() {
-			// A new refs/heads or worktrees subdirectory.
-			if register(ev.Name) == addRegistered {
-				w.mu.Lock()
-				w.dirs[ev.Name] = struct{}{}
-				w.mu.Unlock()
-			}
-			if inWorktrees || base == "worktrees" {
-				w.schedule(ctx)
-			}
-			return
-		}
-	}
-	if inWorktrees && ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0 && strings.HasSuffix(dir, string(os.PathSeparator)+"worktrees") {
-		w.schedule(ctx)
-		return
-	}
-	if !w.refChanged(ev.Name) {
-		return
-	}
-	w.schedule(ctx)
 }
 
-func (w *refObserver) seedRefState(repo gitrepo.Repo) {
-	for _, path := range refStateFiles(repo, nil) {
-		w.rememberRefState(path)
-	}
+// known reports whether path has been read as a file.
+func (w *refObserver) known(path string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, ok := w.states[path]
+	return ok
 }
 
 // reconcile compares every ref surface with its last known state. A resync, an
@@ -208,17 +190,10 @@ func (w *refObserver) reconcile(ctx context.Context, register func(string) addOu
 	if !ok || repo.GitDir == "" || repo.CommonDir == "" {
 		return
 	}
-	index := filepath.Join(repo.GitDir, "index")
-	if w.refChanged(index) {
+	surfaces := refSurfaces{gitDir: repo.GitDir, commonDir: repo.CommonDir}
+	index := surfaces.index()
+	if w.changed(surfaces, index) != 0 {
 		Notify(ctx, Event{ProjectDir: w.root, Kind: IndexChanged, Source: SourceWatcher})
-	}
-	// Branch directories created in the gap are registered as observe would have.
-	newDir := func(dir string) {
-		if register(dir) == addRegistered {
-			w.mu.Lock()
-			w.dirs[dir] = struct{}{}
-			w.mu.Unlock()
-		}
 	}
 	w.mu.Lock()
 	paths := make(map[string]struct{}, len(w.states))
@@ -227,94 +202,46 @@ func (w *refObserver) reconcile(ctx context.Context, register func(string) addOu
 	}
 	w.mu.Unlock()
 	// Known paths are compared too, so a ref deleted in the gap counts as a move.
-	for _, path := range refStateFiles(repo, newDir) {
+	for _, path := range surfaces.files(func(dir string) { w.follow(dir, register) }) {
 		paths[path] = struct{}{}
 	}
-	moved := false
 	for path := range paths {
-		if path != index && w.refChanged(path) {
-			moved = true
+		if path != index {
+			w.schedule(ctx, w.changed(surfaces, path))
 		}
-	}
-	if moved {
-		w.schedule(ctx)
 	}
 }
 
-// refStateFiles lists the files whose content decides HeadMoved and IndexChanged.
-// branchDir, when set, receives each directory below refs/heads.
-func refStateFiles(repo gitrepo.Repo, branchDir func(string)) []string {
-	files := []string{
-		filepath.Join(repo.GitDir, "index"),
-		filepath.Join(repo.GitDir, "HEAD"),
-		filepath.Join(repo.GitDir, "packed-refs"),
-	}
-	heads := filepath.Join(repo.CommonDir, "refs", "heads")
-	for _, root := range []string{filepath.Join(repo.GitDir, "logs"), heads} {
-		_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-			if walkErr == nil && entry != nil {
-				if !entry.IsDir() {
-					files = append(files, path)
-				} else if branchDir != nil && root == heads && path != heads {
-					branchDir(path)
-				}
-			}
-			return nil
-		})
-	}
-	worktreesRoot := filepath.Join(repo.CommonDir, "worktrees")
-	if entries, err := os.ReadDir(worktreesRoot); err == nil {
-		if branchDir != nil {
-			branchDir(worktreesRoot)
-		}
-		for _, entry := range entries {
-			if !entry.IsDir() {
-				continue
-			}
-			adminDir := filepath.Join(worktreesRoot, entry.Name())
-			if branchDir != nil {
-				branchDir(adminDir)
-			}
-			for _, meta := range []string{"gitdir", "commondir", "HEAD", "locked"} {
-				files = append(files, filepath.Join(adminDir, meta))
-			}
-		}
-	}
-	return files
-}
-
-func (w *refObserver) rememberRefState(path string) {
-	state := readRefFileState(path)
+// changed compares a file with its last known state and returns what the
+// difference means, or zero.
+func (w *refObserver) changed(surfaces refSurfaces, path string) Kind {
+	current := surfaces.read(path)
 	w.mu.Lock()
-	w.states[path] = state
-	w.mu.Unlock()
-}
-
-func (w *refObserver) refChanged(path string) bool {
-	current := readRefFileState(path)
-	w.mu.Lock()
-	previous, known := w.states[path]
+	previous := w.states[path]
 	w.states[path] = current
 	w.mu.Unlock()
-	if !known {
-		return current.exists
+	switch {
+	case previous.own != current.own:
+		return surfaces.decides(path)
+	case previous.refs != current.refs:
+		return RefsChanged
 	}
-	return previous != current
+	return 0
 }
 
-func readRefFileState(path string) refFileState {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return refFileState{}
+// schedule reports kind after the writes of one Git command. HeadMoved includes
+// what RefsChanged says, so one event covers both.
+func (w *refObserver) schedule(ctx context.Context, kind Kind) {
+	if kind == 0 {
+		return
 	}
-	return refFileState{digest: sha256.Sum256(raw), exists: true}
-}
-
-func (w *refObserver) schedule(ctx context.Context) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed {
 		return
+	}
+	if w.moving != HeadMoved {
+		w.moving = kind
 	}
 	if w.timer != nil && w.timer.Stop() {
 		w.finish()
@@ -333,13 +260,15 @@ func (w *refObserver) schedule(ctx context.Context) {
 		defer finish()
 		w.mu.Lock()
 		current := !w.closed && sequence == w.sequence
+		kind := w.moving
 		if sequence == w.sequence {
+			w.moving = 0
 			w.timer = nil
 			w.finish = nil
 		}
 		w.mu.Unlock()
 		if current {
-			Notify(deliveryCtx, Event{ProjectDir: w.root, Kind: HeadMoved, Source: SourceWatcher})
+			Notify(deliveryCtx, Event{ProjectDir: w.root, Kind: kind, Source: SourceWatcher})
 		}
 	})
 }

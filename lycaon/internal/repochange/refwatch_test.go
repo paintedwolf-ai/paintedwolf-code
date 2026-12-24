@@ -176,3 +176,35 @@ func TestRefWatchEmitsForLinkedWorktreeCommonDirectory(t *testing.T) {
 		},
 	)
 }
+
+// The first fetch creates the folders of its remote branches while the watch runs.
+func TestRefWatchReportsAFirstFetchAndANewTag(t *testing.T) {
+	t.Cleanup(func() { repochange.ResetDebouncerForTest(context.Background()) })
+	repochangetest.Acquire(t)
+	dir := t.TempDir()
+	seedBareGitLayout(t, dir)
+	root := canonicalTestDir(t, dir)
+	ensureLiveRoot(t, dir)
+	for _, name := range []string{"refs/remotes/origin/feature/one", "refs/tags/v1"} {
+		var changed, moved atomic.Int32
+		unbind := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+			if ev.ProjectDir != root {
+				return
+			}
+			switch ev.Kind {
+			case repochange.RefsChanged:
+				changed.Add(1)
+			case repochange.HeadMoved:
+				moved.Add(1)
+			}
+		})
+		path := filepath.Join(dir, ".git", filepath.FromSlash(name))
+		testutil.FailErr(t, "make ref folder", os.MkdirAll(filepath.Dir(path), 0o755))
+		testutil.FailErr(t, "write ref", os.WriteFile(path, []byte("cccccccccccccccccccccccccccccccccccccccc\n"), 0o644))
+		testutil.WaitFor(t, name+" is reported", func() bool { return changed.Load() > 0 })
+		unbind()
+		if moved.Load() != 0 {
+			t.Fatalf("%s was reported as a moved head", name)
+		}
+	}
+}

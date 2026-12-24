@@ -144,7 +144,7 @@ func (i *Inventory) buildManifest(ctx context.Context, roots []string, indices m
 }
 
 func (i *Inventory) changed(_ context.Context, ev repochange.Event) {
-	if ev.Kind == repochange.IndexChanged {
+	if ev.Kind.LeavesTree() {
 		return
 	}
 	i.mu.Lock()

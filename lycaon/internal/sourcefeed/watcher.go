@@ -41,6 +41,16 @@ type ExternalBatch struct {
 	Changes   []Change
 	Resync    bool
 	HeadMoved bool
+	// RefsChanged means a tag or a remote branch changed.
+	RefsChanged bool
+}
+
+// GitChanged reports that Git state must be read again.
+func (b ExternalBatch) GitChanged() bool { return b.HeadMoved || b.RefsChanged }
+
+// LeavesTree reports a batch that tells nothing about files.
+func (b ExternalBatch) LeavesTree() bool {
+	return b.RefsChanged && !b.HeadMoved && !b.Resync && len(b.Changes) == 0
 }
 
 // ExternalObserver receives each external batch before it is published.
@@ -163,6 +173,10 @@ func (w *projectWatch) observe(ctx context.Context, event repochange.Event) {
 		w.changes.queueHeadMoved(ctx)
 		return
 	}
+	if event.Kind == repochange.RefsChanged {
+		w.changes.queueRefsChanged(ctx)
+		return
+	}
 	if event.Kind == repochange.IndexChanged {
 		w.changes.queueResync(ctx)
 		return
@@ -187,7 +201,7 @@ func (w *projectWatch) observe(ctx context.Context, event repochange.Event) {
 }
 
 func (w *projectWatch) flushExternalChanges(ctx context.Context, pending pendingExternalBatch) {
-	if w == nil || (len(pending.changes) == 0 && !pending.resync && !pending.headMoved) {
+	if w == nil || pending.empty() {
 		return
 	}
 	activeCtx, finishCallback, err := w.callbacks.Begin(ctx)
@@ -207,12 +221,12 @@ func (w *projectWatch) flushExternalChanges(ctx context.Context, pending pending
 		defer finish()
 		ctx = activeCtx
 	}
-	batch := ExternalBatch{Resync: pending.resync, HeadMoved: pending.headMoved}
+	batch := ExternalBatch{Resync: pending.resync, HeadMoved: pending.headMoved, RefsChanged: pending.refsChanged}
 	// A window the watcher could not fully name publishes as one invalidation.
 	if !pending.resync {
 		batch.Changes = w.externalChanges(pending.changes)
 	}
-	if len(batch.Changes) == 0 && !batch.Resync && !batch.HeadMoved {
+	if len(batch.Changes) == 0 && !batch.Resync && !batch.GitChanged() {
 		return
 	}
 	// Head-only batches reconcile even when no working file changed.
@@ -223,9 +237,9 @@ func (w *projectWatch) flushExternalChanges(ctx context.Context, pending pending
 		return
 	}
 	if len(batch.Changes) == 0 {
-		err = emitProjectSignal(ctx, w.projectID, w.roots[0].WorkspaceID, batch.Resync, batch.HeadMoved)
+		err = emitProjectSignal(ctx, w.projectID, w.roots[0].WorkspaceID, batch.Resync, batch.GitChanged())
 	} else {
-		err = emitBatch(ctx, batch.Changes, false, batch.HeadMoved)
+		err = emitBatch(ctx, batch.Changes, false, batch.GitChanged())
 	}
 	if err != nil {
 		// Watcher delivery errors have no synchronous caller.

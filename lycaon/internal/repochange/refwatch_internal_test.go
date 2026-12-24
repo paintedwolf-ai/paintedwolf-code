@@ -26,7 +26,7 @@ func TestScheduleHeadNotifyStaysSilentOnceClosed(t *testing.T) {
 		refs := &refObserver{root: root, physicalRoot: root}
 
 		// Leave the timer running to exercise the callback fence.
-		refs.schedule(context.Background())
+		refs.schedule(context.Background(), HeadMoved)
 		refs.mu.Lock()
 		refs.closed = true
 		refs.mu.Unlock()
@@ -37,7 +37,7 @@ func TestScheduleHeadNotifyStaysSilentOnceClosed(t *testing.T) {
 		}
 
 		// A ref event arriving after the close arms nothing at all.
-		refs.schedule(context.Background())
+		refs.schedule(context.Background(), HeadMoved)
 		refs.mu.Lock()
 		armed := refs.timer != nil
 		refs.mu.Unlock()

@@ -562,6 +562,9 @@ func (i *credentialIndex) credentialChanged(ctx context.Context, event repochang
 }
 
 func (i *credentialIndex) handleChanged(ctx context.Context, event repochange.Event, isCredStream bool) {
+	if event.Kind == repochange.RefsChanged {
+		return
+	}
 	var syncRecords []credentialStepRecord
 	i.mu.Lock()
 	now := i.now()

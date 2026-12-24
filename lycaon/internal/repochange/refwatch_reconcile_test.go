@@ -127,6 +127,8 @@ func TestRefWatchRegistrationPreservesTransitions(t *testing.T) {
 		{"refs/heads/main", HeadMoved},
 		{"refs/heads/topic", HeadMoved},
 		{"logs/HEAD", HeadMoved},
+		{"refs/tags/v1", RefsChanged},
+		{"refs/remotes/origin/main", RefsChanged},
 	} {
 		for _, delivery := range []string{"event", "resync", "overflow", "error"} {
 			for _, replays := range []int{0, 1, 3} {
@@ -146,11 +148,12 @@ func checkRefTrace(t *testing.T, name string, kind Kind, delivery string, replay
 	f := newGitWatchFixture(t)
 	var got, want []Kind
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
-		if ev.ProjectDir == f.root && (ev.Kind == HeadMoved || ev.Kind == IndexChanged) {
+		if ev.ProjectDir == f.root && ev.Kind != WorktreeChanged {
 			got = append(got, ev.Kind)
 		}
 	}))
 	path := filepath.Join(f.gitDir, name)
+	testutil.FailErr(t, "make ref folder", os.MkdirAll(filepath.Dir(path), 0o755))
 	previous, err := os.ReadFile(path)
 	if !errors.Is(err, os.ErrNotExist) {
 		testutil.FailErr(t, "read starting ref", err)
@@ -202,5 +205,167 @@ func checkRefTrace(t *testing.T, name string, kind Kind, delivery string, replay
 				f.platform.events <- event
 			}
 		}
+	}
+}
+
+// A stream can repeat changes that were made before the watch began. Whatever
+// the repository already held then is not a change, in the main checkout and in
+// a linked one.
+func TestNoticesOlderThanTheWatchReportNoGitChange(t *testing.T) {
+	common := filepath.Join(t.TempDir(), "main", ".git")
+	common, err := filepath.EvalSymlinks(makeDir(t, common))
+	testutil.FailErr(t, "resolve git folder", err)
+	linked := filepath.Join(filepath.Dir(filepath.Dir(common)), "side")
+	admin := filepath.Join(common, "worktrees", "side")
+	for path, content := range map[string]string{
+		filepath.Join(common, "HEAD"):                          "ref: refs/heads/main\n",
+		filepath.Join(common, "index"):                         "index",
+		filepath.Join(common, "packed-refs"):                   "# pack-refs\n",
+		filepath.Join(common, "logs", "HEAD"):                  "commit: seed\n",
+		filepath.Join(common, "logs", "refs", "heads", "main"): "commit: seed\n",
+		filepath.Join(common, "refs", "heads", "main"):         strings.Repeat("a", 40) + "\n",
+		filepath.Join(common, "refs", "heads", "feat", "one"):  strings.Repeat("b", 40) + "\n",
+		filepath.Join(admin, "HEAD"):                           "ref: refs/heads/feat/one\n",
+		filepath.Join(admin, "index"):                          "index",
+		filepath.Join(admin, "commondir"):                      "../..\n",
+		filepath.Join(admin, "gitdir"):                         filepath.Join(linked, ".git") + "\n",
+		filepath.Join(admin, "logs", "HEAD"):                   "checkout: moving\n",
+		filepath.Join(linked, ".git"):                          "gitdir: " + admin + "\n",
+	} {
+		makeDir(t, filepath.Dir(path))
+		testutil.FailErr(t, "write "+path, os.WriteFile(path, []byte(content), 0o600))
+	}
+	for name, root := range map[string]string{"main checkout": filepath.Dir(common), "linked checkout": linked} {
+		t.Run(name, func(t *testing.T) {
+			var reported []string
+			replaying := ""
+			t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+				if ev.ProjectDir == root {
+					reported = append(reported, replaying)
+				}
+			}))
+			refs := &refObserver{root: root, physicalRoot: root}
+			t.Cleanup(refs.close)
+			register := func(string) addOutcome { return addRegistered }
+			refs.arm(register)
+			if !refs.contains(filepath.Join(common, "refs", "heads", "main")) {
+				t.Fatal("the repository's branches are not followed")
+			}
+			testutil.FailErr(t, "walk git folder", filepath.WalkDir(common, func(path string, _ os.DirEntry, err error) error {
+				if err != nil || !refs.contains(path) {
+					return err
+				}
+				for _, name := range []string{path, path + ".lock"} {
+					replaying = name
+					refs.observe(t.Context(), fsnotify.Event{Name: name, Op: fsnotify.Create | fsnotify.Write | fsnotify.Remove}, register)
+					if takeHeadMove(refs) {
+						reported = append(reported, name)
+					}
+				}
+				return nil
+			}))
+			if len(reported) != 0 {
+				t.Fatalf("reported as changed: %v", reported)
+			}
+		})
+	}
+}
+
+// A linked checkout that is added, switched and removed is reported each time,
+// also when only its folder is announced.
+func TestLinkedCheckoutChangesAreReported(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve root", err)
+	gitDir := filepath.Join(root, ".git")
+	admin := filepath.Join(gitDir, "worktrees", "side")
+	head := filepath.Join(admin, "HEAD")
+	makeDir(t, filepath.Join(gitDir, "refs", "heads"))
+	testutil.FailErr(t, "write HEAD", os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o600))
+	refs := &refObserver{root: root, physicalRoot: root}
+	t.Cleanup(refs.close)
+	register := func(string) addOutcome { return addRegistered }
+	refs.arm(register)
+	for _, step := range []struct {
+		name   string
+		change func() error
+		event  fsnotify.Event
+	}{
+		{"adding", func() error {
+			makeDir(t, admin)
+			return os.WriteFile(head, []byte("ref: refs/heads/one\n"), 0o600)
+		}, fsnotify.Event{Name: filepath.Dir(admin), Op: fsnotify.Create}},
+		{"switching", func() error {
+			return os.WriteFile(head, []byte("ref: refs/heads/two\n"), 0o600)
+		}, fsnotify.Event{Name: head + ".lock", Op: fsnotify.Rename}},
+		{"removing", func() error { return os.RemoveAll(admin) }, fsnotify.Event{Name: admin, Op: fsnotify.Remove}},
+	} {
+		testutil.FailErr(t, step.name, step.change())
+		refs.observe(t.Context(), step.event, register)
+		if !takeHeadMove(refs) {
+			t.Errorf("%s the linked checkout was not reported", step.name)
+		}
+	}
+}
+
+// takeHeadMove reports whether a head move was scheduled, and withdraws it.
+func takeHeadMove(refs *refObserver) bool {
+	refs.mu.Lock()
+	defer refs.mu.Unlock()
+	if refs.timer == nil {
+		return false
+	}
+	if refs.timer.Stop() {
+		refs.finish()
+	}
+	refs.timer, refs.finish, refs.moving = nil, nil, 0
+	return true
+}
+
+func makeDir(t *testing.T, path string) string {
+	t.Helper()
+	testutil.FailErr(t, "make "+path, os.MkdirAll(path, 0o700))
+	return path
+}
+
+// Packed refs hold local branches, tags and remote branches in one file, and a
+// checkout's log repeats every remote branch.
+func TestChangedRefsAreToldApart(t *testing.T) {
+	branch := strings.Repeat("a", 40) + " refs/heads/main\n"
+	tag := strings.Repeat("b", 40) + " refs/tags/v1\n^" + strings.Repeat("c", 40) + "\n"
+	remote := strings.Repeat("d", 40) + " refs/remotes/origin/main\n"
+	for _, step := range []struct {
+		name  string
+		files map[string]string
+		want  []Kind
+	}{
+		{"packed tag", map[string]string{"packed-refs": "# pack-refs with: peeled\n" + tag}, []Kind{RefsChanged}},
+		{"packed remote branch", map[string]string{"packed-refs": remote}, []Kind{RefsChanged}},
+		{"packed branch", map[string]string{"packed-refs": branch}, []Kind{HeadMoved}},
+		{"log of a remote branch", map[string]string{"logs/refs/remotes/origin/main": "fetch\n"}, nil},
+		{"pull", map[string]string{"refs/remotes/origin/main": remote[:41], "refs/heads/main": remote[:41]}, []Kind{HeadMoved}},
+	} {
+		t.Run(step.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newGitWatchFixture(t)
+				var got []Kind
+				t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+					if ev.ProjectDir == f.root && ev.Kind != WorktreeChanged {
+						got = append(got, ev.Kind)
+					}
+				}))
+				for name, content := range step.files {
+					path := filepath.Join(f.gitDir, filepath.FromSlash(name))
+					testutil.FailErr(t, "make folder", os.MkdirAll(filepath.Dir(path), 0o755))
+					testutil.FailErr(t, "write "+name, os.WriteFile(path, []byte(content), 0o600))
+					f.platform.events <- fsnotify.Event{Name: path, Op: fsnotify.Create}
+				}
+				f.settle()
+				time.Sleep(2 * refNotifyDebounce)
+				synctest.Wait()
+				if !slices.Equal(got, step.want) {
+					t.Fatalf("notifications %v, want %v", got, step.want)
+				}
+			})
+		})
 	}
 }

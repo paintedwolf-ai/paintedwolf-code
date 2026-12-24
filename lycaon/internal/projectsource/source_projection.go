@@ -156,7 +156,7 @@ func projectedListingFresh(
 }
 
 func (p *sourceDirectoryProjection) invalidate(event repochange.Event) {
-	if p == nil || event.ProjectDir == "" {
+	if p == nil || event.ProjectDir == "" || event.Kind.LeavesTree() {
 		return
 	}
 	rootPath := filepath.Clean(event.ProjectDir)

@@ -61,6 +61,12 @@ func TestObserveWorkspaceChangesRoutesNamedBatchesToPaths(t *testing.T) {
 		t.Fatalf("a named batch scheduled %d full passes", got)
 	}
 
+	server.Watch.observeWorkspaceChanges(t.Context(), p, sourcefeed.ExternalBatch{RefsChanged: true})
+	server.Views.background.Wait(context.Background())
+	if got := inventory.count(); got != 0 {
+		t.Fatalf("a changed remote branch scheduled %d full passes", got)
+	}
+
 	server.Watch.observeWorkspaceChanges(t.Context(), p, sourcefeed.ExternalBatch{Resync: true})
 	server.Views.background.Wait(context.Background())
 	if got := inventory.count(); got != 1 {

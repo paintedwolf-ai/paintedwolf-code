@@ -57,6 +57,8 @@ func eventKindName(kind Kind) string {
 		return "worktree_changed"
 	case IndexChanged:
 		return "index_changed"
+	case RefsChanged:
+		return "refs_changed"
 	default:
 		return "unknown"
 	}
