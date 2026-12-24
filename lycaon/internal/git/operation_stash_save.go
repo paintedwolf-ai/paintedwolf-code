@@ -1,7 +1,6 @@
 package git
 
 import (
-	"context"
 	"maps"
 	"strings"
 
