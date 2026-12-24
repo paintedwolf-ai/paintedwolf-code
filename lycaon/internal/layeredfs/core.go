@@ -147,6 +147,14 @@ type viewState struct {
 	pendingPaths map[QualifiedPath]struct{}
 	pendingNodes map[NodeID]struct{}
 	pendingOps   []JournalOperation
+	// orphans are backing files no name reaches any more. They go once the record that says so is
+	// written, so the log never names bytes that are gone.
+	orphans []backingOrphan
+}
+
+type backingOrphan struct {
+	node *privateNode
+	name string
 }
 
 type nodeFlags struct {
@@ -159,7 +167,9 @@ type nodeFlags struct {
 	backingName     string
 	backingPath     string
 	gitHostPath     string
-	linkTarget      string
+	// gitHostFile is what the log says lay at gitHostPath, until resuming has compared it.
+	gitHostFile *hostFile
+	linkTarget  string
 }
 
 func markDirtyBackingFileLocked(c *Core, path string) {

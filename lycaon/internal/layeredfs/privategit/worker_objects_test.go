@@ -78,7 +78,7 @@ func (h *hostileRepo) writeRenamedPack(name, content string) {
 func (h *hostileRepo) second() *hostileRepo {
 	h.t.Helper()
 	other := &hostileRepo{t: h.t, mgr: h.mgr, viewID: "view-second", trunk: h.trunk}
-	newMountedViewWithManager(h.t, h.mgr, other.viewID, h.trunk)
+	other.mount(h.trunk)
 	testutil.FailErr(h.t, "second worker's first operation", other.operation(gitexec.AgentEntry(h.t.Context())))
 	other.git = privateGitDirUnder(h.mgr.cfg.BackingDir, other.viewID, ".")
 	return other

@@ -255,15 +255,15 @@ func (r *openedRepo) hasObject(store *RetainedObjectStore, oid string) bool {
 		return false
 	}
 	defer func() { _ = objRoot.Close() }()
-	if _, err := objRoot.Stat(filepath.Join(oid[:2], oid[2:])); err == nil {
+	if info, err := objRoot.Lstat(filepath.Join(oid[:2], oid[2:])); err == nil && info.Mode().IsRegular() {
 		return true
 	}
-	packDirFile, err := objRoot.Open("pack")
+	packs, err := openFolderIn(objRoot, "pack")
 	if err != nil {
 		return false
 	}
-	entries, err := packDirFile.ReadDir(-1)
-	_ = packDirFile.Close()
+	defer func() { _ = packs.Close() }()
+	entries, err := (&entryBudget{of: EntriesPackFiles, limit: maxPackEntries}).list(packs)
 	if err != nil {
 		return false
 	}
@@ -359,7 +359,9 @@ func verifyEstablishedPrivateRepo(
 		return "", "", "", fmt.Errorf("%w: %w: retained object store lease %q unavailable for established private repository", layeredfs.ErrGitPending, ErrCorruptObjectStore, leaseID)
 	}
 	if headOID == "" {
-		_, headOID, _, _ = resolveHeadState(gitDir)
+		if head, hErr := opened.head(); hErr == nil {
+			headOID = head.oid
+		}
 	}
 	if len(headOID) == 40 && isHexString(headOID) {
 		if !storeHasObjectOnDisk(mgr.store, headOID) &&

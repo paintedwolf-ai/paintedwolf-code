@@ -155,6 +155,8 @@ type Confinement struct {
 	ProjectID string
 	// Roots are attached write locations.
 	Roots []string
+	// OwnRootsOnly leaves out the standing cache and temporary folders.
+	OwnRootsOnly bool
 	// GrantedWriteRoots are per-action reviewed write-root leases.
 	GrantedWriteRoots []string
 	// GrantedPaths holds ordinary literal write/read grants and tree read grants.
@@ -269,6 +271,7 @@ func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 		CredentialStore:   req.CredentialStore,
 		ProjectID:         req.ProjectID,
 		Roots:             prepared.Roots,
+		OwnRootsOnly:      req.OwnRootsOnly,
 		GrantedWriteRoots: append([]string(nil), prepared.GrantedWriteRoots...),
 		GrantedPaths: GrantedPathSet{
 			WriteFiles: append([]string(nil), prepared.GrantedWriteFiles...),

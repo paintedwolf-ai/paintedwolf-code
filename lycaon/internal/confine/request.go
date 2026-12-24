@@ -99,6 +99,9 @@ type SocketGrantDrop struct {
 
 // Request is the intentional boundary input for DefaultConfinement.
 type Request struct {
+	// OwnRootsOnly leaves out the standing cache and temporary folders, for a host check that needs
+	// nothing but its Roots.
+	OwnRootsOnly bool
 	// ReadOnlyProject keeps the session-owned workspace distinct from project write authority.
 	ReadOnlyProject bool
 	ProcessControl  bool

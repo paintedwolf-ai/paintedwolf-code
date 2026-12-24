@@ -2,8 +2,10 @@ package layeredfs
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -26,6 +28,7 @@ func (g gitInPlace) ResolveMutableGitTarget(rel string) (string, bool, bool, err
 }
 
 func (f logFixture) withGitInPlace(c *Core) *Core {
+	c.cfg.GitAllowPassthrough = true
 	c.roots.providers["primary"] = gitInPlace{LowerProvider: c.roots.providers["primary"], trunk: f.trunk}
 	return c
 }
@@ -84,6 +87,63 @@ func TestAFileKeepsItsBytesUnderTheNameItHasLeft(t *testing.T) {
 					c, _ = f.resume(t)
 					f.withGitInPlace(c)
 					expect("read after resuming", "last")
+				})
+			}
+		}
+	}
+}
+
+// The engine may stop after a step changed the host and before the log says so. The folder is then as
+// it was before the step or after it, for every step and however many names the file has.
+func TestAStopBeforeTheRecordLeavesTheFolderBeforeOrAfterTheStep(t *testing.T) {
+	steps := map[string]func(c *Core, folder string) error{
+		"remove": func(c *Core, folder string) error { return c.Unlink(primary(folder+"/first"), false) },
+		"rename": func(c *Core, folder string) error {
+			return c.Rename(primary(folder+"/first"), primary(folder+"/moved"))
+		},
+		"replace": func(c *Core, folder string) error {
+			return c.Rename(primary(folder+"/other"), primary(folder+"/first"))
+		},
+		"link": func(c *Core, folder string) error {
+			_, err := c.Link(primary(folder+"/first"), primary(folder+"/moved"))
+			return err
+		},
+		"create": func(c *Core, folder string) error {
+			_, err := c.WriteFile(primary(folder+"/moved"), []byte("new"), 0o644)
+			return err
+		},
+		"rename folder": func(c *Core, folder string) error {
+			return c.Rename(primary(folder), primary(filepath.Dir(folder)+"/renamed"))
+		},
+	}
+	for _, folder := range []string{"work/files", ".git/objects/files"} {
+		for name, step := range steps {
+			for _, names := range []int{1, 2} {
+				t.Run(fmt.Sprintf("%s/%s with %d names", filepath.Dir(folder), name, names), func(t *testing.T) {
+					f := newLogFixture(t, map[string]string{folder + "/seed": "seed"})
+					c := f.withGitInPlace(f.open(t))
+					for file, content := range map[string]string{"first": "one", "other": "two"} {
+						_, err := c.WriteFile(primary(folder+"/"+file), []byte(content), 0o644)
+						testutil.FailErr(t, "write", err)
+					}
+					if names == 2 {
+						_, err := c.Link(primary(folder+"/first"), primary(folder+"/second"))
+						testutil.FailErr(t, "link", err)
+					}
+					before := tree(t, c)
+					log := filepath.Join(f.backing, "journal", workingLogName)
+					recorded, err := os.Stat(log)
+					testutil.FailErr(t, "stat log", err)
+					testutil.FailErr(t, name, step(c, folder))
+					after := tree(t, c)
+					exit(c)
+					testutil.FailErr(t, "drop the step's record", os.Truncate(log, recorded.Size()))
+
+					c, _ = f.resume(t)
+					f.withGitInPlace(c)
+					if got := tree(t, c); !reflect.DeepEqual(got, before) && !reflect.DeepEqual(got, after) {
+						t.Fatalf("resumed as %v, neither %v nor %v", got, before, after)
+					}
 				})
 			}
 		}

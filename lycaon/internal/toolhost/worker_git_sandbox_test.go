@@ -3,6 +3,7 @@ package toolhost
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/viewconfine"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -27,9 +29,37 @@ func TestAWorkerCommitsInItsOwnFolder(t *testing.T) {
 			if got := w.run(`git show HEAD~1:new.txt; git show HEAD:new.txt; git status --porcelain`); got != "first\nsecond\n" {
 				t.Fatalf("the worker's commits hold %q", got)
 			}
+			w.requireOrdinaryGitWorks()
 			w.requireOtherRepositoriesClosed()
 		})
 	}
+}
+
+// requireOrdinaryGitWorks goes one round through the commands a worker uses besides add and commit.
+func (w *workerFolder) requireOrdinaryGitWorks() {
+	w.t.Helper()
+	w.run(`printf 'set aside\n' > new.txt`)
+	w.run(`git stash push -q`)
+	if got := w.run(`cat new.txt; git stash list --format=%gd`); got != "second\nstash@{0}\n" {
+		w.t.Fatalf("after setting a change aside: %q", got)
+	}
+	w.run(`git stash pop -q`)
+	if got := w.run(`cat new.txt; git stash list`); got != "set aside\n" {
+		w.t.Fatalf("after taking it back: %q", got)
+	}
+	w.run(`git commit -q -m third -- new.txt`)
+	w.run(`git switch -q -c side HEAD~1`)
+	w.run(`printf 'side\n' > side.txt`)
+	w.run(`git add side.txt`)
+	w.run(`git commit -q -m side -- side.txt`)
+	w.run(`git rebase -q -`)
+	if got := w.run(`git log --format=%s -4; cat new.txt side.txt; git status --porcelain`); got != "side\nthird\nsecond\nfirst\nset aside\nside\n" {
+		w.t.Fatalf("after the rebase: %q", got)
+	}
+	if got := w.run(`git worktree list --porcelain | grep -c '^worktree '`); got != "1\n" {
+		w.t.Fatalf("work trees: %q", got)
+	}
+	w.run(`git fsck --strict`)
 }
 
 // requireOtherRepositoriesClosed probes, under the worker's sandbox, everything of the branch
@@ -69,4 +99,23 @@ func (w *workerFolder) requireOtherRepositoriesClosed() {
 			w.t.Errorf("a worker was not refused %s %s: errno %d", result.Kind, result.Path, result.Errno)
 		}
 	}
+}
+
+// When the host cannot take over what a worker's Git wrote, the worker learns that its command took
+// effect and what to do, and the work is kept once that is done.
+func TestAWorkerLearnsThatItsObjectsWereNotKept(t *testing.T) {
+	w := newWorkerFolder(t, false)
+	deep := strings.Repeat("a/", 70) + "b"
+	outcome := callComposedProgram(t, w.program, "git branch "+deep)
+	if outcome.Status == 0 || outcome.Refusal == nil || outcome.Refusal.Code != policycode.GitObjectsNotKept.String() {
+		t.Fatalf("a branch the host cannot read: %+v refusal %+v", outcome, outcome.Refusal)
+	}
+	head := strings.TrimSpace(w.run(`git rev-parse HEAD`))
+	if !strings.Contains(outcome.Refusal.Feedback, head) {
+		t.Fatalf("the refusal does not name commit %s: %+v", head, outcome.Refusal)
+	}
+	if got := w.run("git branch --list " + deep); !strings.Contains(got, deep) {
+		t.Fatalf("the branch was not created: %q", got)
+	}
+	w.run("git branch -D " + deep)
 }

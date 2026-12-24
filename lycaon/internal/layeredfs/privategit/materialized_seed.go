@@ -223,25 +223,29 @@ func ensureViewRepoInitialized(
 
 // retainAdoptedMaterializedRepo keeps what an adopted repository names. borrowed are the stores its
 // seed borrows from, as the host prepared them; an installed repository borrows from this store only.
-func retainAdoptedMaterializedRepo(ctx context.Context, m *Manager, view *managedView, repoRel, finalGitDir string, borrowed ...string) (string, map[string]string, error) {
+func retainAdoptedMaterializedRepo(ctx context.Context, m *Manager, view *managedView, repoRel, finalGitDir string, borrowed ...string) (leaseID, headOID string, initialRefs map[string]string, err error) {
 	opened, err := openViewRepo(m, view, finalGitDir)
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
 	defer opened.close()
 	tipOIDs, initialRefs, err := opened.tips(ctx, m.store)
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
 	_, reachable, err := opened.retain(ctx, m.store, tipOIDs, borrowed...)
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
-	leaseID, err := m.store.RetainForView(view.viewID+":"+repoRel, reachable)
+	head, err := opened.head()
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
-	return leaseID, initialRefs, nil
+	leaseID, err = m.store.RetainForView(view.viewID+":"+repoRel, reachable)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return leaseID, head.oid, initialRefs, nil
 }
 
 // AdoptMaterializedView installs repositories a materialized seed already prepared as each worktree's
@@ -287,13 +291,9 @@ func (m *Manager) AdoptMaterializedView(ctx context.Context, b MaterializedViewB
 				return fmt.Errorf("privategit: refresh seeded index (exit %d): %w: %s", code, rErr, strings.TrimSpace(string(out)))
 			}
 		}
-		leaseID, initialRefs, err := retainAdoptedMaterializedRepo(ctx, m, view, repoRel, finalGitDir, borrowed...)
+		leaseID, initialHead, initialRefs, err := retainAdoptedMaterializedRepo(ctx, m, view, repoRel, finalGitDir, borrowed...)
 		if err != nil {
 			return err
-		}
-		var initialHead string
-		if out, code, hErr := gitexec.Run(ctx, target, []string{"rev-parse", "--verify", "HEAD"}, gitexec.Opts{Profile: gitexec.ProfileHermetic}); hErr == nil && code == 0 {
-			initialHead = strings.TrimSpace(string(out))
 		}
 		metrics := seeded.Metrics
 		metrics.State = StateReady
@@ -319,7 +319,7 @@ func (m *Manager) AdoptMaterializedView(ctx context.Context, b MaterializedViewB
 			target = filepath.Join(absWorktree, filepath.FromSlash(repoRel))
 		}
 		finalGitDir := filepath.Join(target, ".git")
-		leaseID, _, err := retainAdoptedMaterializedRepo(ctx, m, view, repoRel, finalGitDir)
+		leaseID, _, _, err := retainAdoptedMaterializedRepo(ctx, m, view, repoRel, finalGitDir)
 		if err != nil {
 			return err
 		}

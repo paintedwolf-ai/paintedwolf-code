@@ -209,12 +209,8 @@ type CheckpointGitState struct {
 	Artifact     CheckpointGitArtifacts `json:"artifact"`
 }
 
-// CheckpointGitArtifacts holds the binary index/config payload and object lease for a checkpoint.
+// CheckpointGitArtifacts holds the object lease of a checkpoint.
 type CheckpointGitArtifacts struct {
-	IndexBytes      []byte            `json:"index_bytes"`
-	ConfigBytes     []byte            `json:"config_bytes"`
-	LeaseID         string            `json:"lease_id"`
-	ReachableOIDs   []string          `json:"reachable_oids"`
-	ImportedObjects int64             `json:"imported_objects"`
-	SubmoduleHeads  map[string]string `json:"submodule_heads,omitempty"`
+	LeaseID       string   `json:"lease_id"`
+	ReachableOIDs []string `json:"reachable_oids"`
 }

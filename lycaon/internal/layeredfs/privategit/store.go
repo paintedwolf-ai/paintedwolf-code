@@ -105,6 +105,9 @@ func NewRetainedObjectStoreContext(ctx context.Context, rootDir string) (*Retain
 			return nil, fmt.Errorf("privategit: create store dir %s: %w", d, err)
 		}
 	}
+	if err := removeAbandonedCheckRepos(absRoot); err != nil {
+		return nil, fmt.Errorf("privategit: clear abandoned checks: %w", err)
+	}
 	headPath := filepath.Join(absRoot, "HEAD")
 	if _, err := os.Stat(headPath); os.IsNotExist(err) {
 		_ = os.WriteFile(headPath, []byte("ref: refs/heads/main\n"), 0o644)

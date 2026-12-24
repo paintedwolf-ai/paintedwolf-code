@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -104,7 +105,7 @@ func TestResolveSourceRepoLayoutLinkedWorktreeAndNegativeConfinement(t *testing.
 
 	t.Run("oversized .git pointer rejected", func(t *testing.T) {
 		wtDir := t.TempDir()
-		big := append([]byte("gitdir: "), bytes.Repeat([]byte("a"), int(maxGitPointerBytes)+16)...)
+		big := append([]byte("gitdir: "), bytes.Repeat([]byte("a"), int(gitrepo.MaxRefBytes)+16)...)
 		testutil.FailErr(t, "write oversized .git", os.WriteFile(filepath.Join(wtDir, ".git"), big, 0o644))
 		if _, err := resolveSourceRepoLayout(wtDir, ".", nil, nil); !errors.Is(err, ErrUnauthorizedGitTarget) {
 			t.Fatalf("err = %v, want ErrUnauthorizedGitTarget", err)
@@ -150,7 +151,15 @@ func TestResolveSourceRepoLayoutLinkedWorktreeAndNegativeConfinement(t *testing.
 	})
 }
 
-func TestResolveHeadStateAndRefsConfinement(t *testing.T) {
+func headOf(t *testing.T, gitDir string) (repoHead, error) {
+	t.Helper()
+	opened, err := openPrivateRepo(filepath.Dir(gitDir), gitDir)
+	testutil.FailErr(t, "open repository", err)
+	defer opened.close()
+	return opened.head()
+}
+
+func TestHeadAndRefsConfinement(t *testing.T) {
 	outsideDir := t.TempDir()
 	oid := "0123456789abcdef0123456789abcdef01234567"
 	outsideRef := filepath.Join(outsideDir, "escaped-ref")
@@ -161,25 +170,22 @@ func TestResolveHeadStateAndRefsConfinement(t *testing.T) {
 		relEscape, err := filepath.Rel(gitDir, outsideRef)
 		testutil.FailErr(t, "rel escape", err)
 		testutil.FailErr(t, "write traversal HEAD", os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: "+filepath.ToSlash(relEscape)+"\n"), 0o644))
-		if _, _, _, err := resolveHeadState(gitDir); !errors.Is(err, ErrUnauthorizedGitTarget) {
-			t.Fatalf("resolveHeadState traversal err = %v, want ErrUnauthorizedGitTarget", err)
-		}
-		if got := resolveRefInGitDir(gitDir, filepath.ToSlash(relEscape)); got != "" {
-			t.Fatalf("resolveRefInGitDir traversal = %q, want empty", got)
+		if _, err := headOf(t, gitDir); !errors.Is(err, ErrUnauthorizedGitTarget) {
+			t.Fatalf("HEAD traversal err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 	})
 
 	t.Run("symlinked HEAD and oversized HEAD rejected", func(t *testing.T) {
 		gitDir := t.TempDir()
 		testutil.FailErr(t, "symlink HEAD", os.Symlink(outsideRef, filepath.Join(gitDir, "HEAD")))
-		if _, _, _, err := resolveHeadState(gitDir); !errors.Is(err, ErrUnauthorizedGitTarget) {
+		if _, err := headOf(t, gitDir); !errors.Is(err, ErrUnauthorizedGitTarget) {
 			t.Fatalf("symlink HEAD err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 
 		gitDir2 := t.TempDir()
-		big := bytes.Repeat([]byte("a"), int(maxGitPointerBytes)+16)
+		big := bytes.Repeat([]byte("a"), int(gitrepo.MaxRefBytes)+16)
 		testutil.FailErr(t, "write oversized HEAD", os.WriteFile(filepath.Join(gitDir2, "HEAD"), big, 0o644))
-		if _, _, _, err := resolveHeadState(gitDir2); !errors.Is(err, ErrUnauthorizedGitTarget) {
+		if _, err := headOf(t, gitDir2); !errors.Is(err, ErrUnauthorizedGitTarget) {
 			t.Fatalf("oversized HEAD err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 	})
@@ -189,7 +195,7 @@ func TestResolveHeadStateAndRefsConfinement(t *testing.T) {
 		testutil.FailErr(t, "mkdir refs/heads", os.MkdirAll(filepath.Join(gitDir, "refs", "heads"), 0o755))
 		testutil.FailErr(t, "write HEAD", os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
 		testutil.FailErr(t, "symlink ref", os.Symlink(outsideRef, filepath.Join(gitDir, "refs", "heads", "main")))
-		if _, _, _, err := resolveHeadState(gitDir); !errors.Is(err, ErrUnauthorizedGitTarget) {
+		if _, err := headOf(t, gitDir); !errors.Is(err, ErrUnauthorizedGitTarget) {
 			t.Fatalf("symlink ref err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 
@@ -198,7 +204,7 @@ func TestResolveHeadStateAndRefsConfinement(t *testing.T) {
 		testutil.FailErr(t, "write HEAD", os.WriteFile(filepath.Join(gitDir2, "HEAD"), []byte("ref: refs/heads/a\n"), 0o644))
 		testutil.FailErr(t, "write cycle a", os.WriteFile(filepath.Join(gitDir2, "refs", "heads", "a"), []byte("ref: refs/heads/b\n"), 0o644))
 		testutil.FailErr(t, "write cycle b", os.WriteFile(filepath.Join(gitDir2, "refs", "heads", "b"), []byte("ref: refs/heads/a\n"), 0o644))
-		if _, _, _, err := resolveHeadState(gitDir2); !errors.Is(err, ErrUnauthorizedGitTarget) {
+		if _, err := headOf(t, gitDir2); !errors.Is(err, ErrUnauthorizedGitTarget) {
 			t.Fatalf("symref cycle err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 	})
@@ -209,10 +215,10 @@ func TestResolveHeadStateAndRefsConfinement(t *testing.T) {
 		testutil.FailErr(t, "write HEAD", os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/alias\n"), 0o644))
 		testutil.FailErr(t, "write alias", os.WriteFile(filepath.Join(gitDir, "refs", "heads", "alias"), []byte("ref: refs/heads/main\n"), 0o644))
 		testutil.FailErr(t, "write main", os.WriteFile(filepath.Join(gitDir, "refs", "heads", "main"), []byte(oid+"\n"), 0o644))
-		sym, gotOID, detached, err := resolveHeadState(gitDir)
+		got, err := headOf(t, gitDir)
 		testutil.FailErr(t, "resolve valid symref chain", err)
-		if sym != "refs/heads/alias" || gotOID != oid || detached {
-			t.Fatalf("got (%q, %q, %v), want (%q, %q, false)", sym, gotOID, detached, "refs/heads/alias", oid)
+		if want := (repoHead{symbolic: "refs/heads/alias", oid: oid}); got != want {
+			t.Fatalf("got %+v, want %+v", got, want)
 		}
 	})
 }
@@ -235,7 +241,7 @@ func TestCaptureMetadataRejectsSymlinkedCoreFilesAndOversizedInputs(t *testing.T
 
 	t.Run("oversized HEAD rejected", func(t *testing.T) {
 		layout := seedMinimalGitLayout(t, false)
-		big := bytes.Repeat([]byte("a"), int(maxGitPointerBytes)+16)
+		big := bytes.Repeat([]byte("a"), int(gitrepo.MaxRefBytes)+16)
 		testutil.FailErr(t, "write oversized HEAD", os.WriteFile(filepath.Join(layout.gitDir, "HEAD"), big, 0o644))
 		if _, _, err := copyAndDigestCapturedMetadataToStage(layout, t.TempDir()); !errors.Is(err, ErrUnauthorizedGitTarget) {
 			t.Fatalf("oversized HEAD err = %v, want ErrUnauthorizedGitTarget", err)

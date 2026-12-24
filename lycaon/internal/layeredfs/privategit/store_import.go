@@ -20,24 +20,20 @@ import (
 // ImportRepositoryObjects imports loose and packed objects from srcObjectDirs into the
 // retained object store, verifies object integrity and commit connectivity for tipOIDs,
 // and returns the import metrics and complete set of reachable OIDs + pack identifiers.
-// Objects from workerDirs, which a worker can write, are named by their content first.
 func (s *RetainedObjectStore) ImportRepositoryObjects(
 	ctx context.Context,
 	srcObjectDirs []string,
 	tipOIDs []string,
-	workerDirs ...string,
 ) (InitMetrics, []string, error) {
-	sources := make([]objectSource, 0, len(srcObjectDirs)+len(workerDirs))
+	sources := make([]objectSource, 0, len(srcObjectDirs))
 	for _, dir := range srcObjectDirs {
 		sources = append(sources, objectSource{open: func() (*os.Root, bool, error) { return openHostObjectRoot(dir) }})
-	}
-	for _, dir := range workerDirs {
-		sources = append(sources, objectSource{workerWritten: true, open: func() (*os.Root, bool, error) { return openHostObjectRoot(dir) }})
 	}
 	return importObjects(ctx, s, sources, tipOIDs)
 }
 
-// objectSource is one object folder an import reads.
+// objectSource is one object folder an import reads. Objects a worker wrote are named by their
+// content first.
 type objectSource struct {
 	open          func() (*os.Root, bool, error)
 	workerWritten bool
@@ -224,7 +220,8 @@ type looseImportCandidate struct {
 }
 
 func importStoreLooseFromRoot(ctx context.Context, s *RetainedObjectStore, srcRoot *os.Root, m *InitMetrics, looseAddedSizes map[string]int64) ([]string, error) {
-	fanouts, err := collectLooseImportFanouts(srcRoot)
+	budget := &entryBudget{of: EntriesLooseObjects, limit: maxLooseObjectEntries}
+	fanouts, err := collectLooseImportFanouts(srcRoot, budget)
 	if err != nil || len(fanouts) == 0 {
 		return nil, err
 	}
@@ -239,7 +236,7 @@ func importStoreLooseFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			list, sErr := scanLooseShardCandidates(srcRoot, shard, s.objectsDir)
+			list, sErr := scanLooseShardCandidates(srcRoot, shard, s.objectsDir, budget)
 			if sErr != nil {
 				errMu.Lock()
 				if readErr == nil {
@@ -278,13 +275,8 @@ func importStoreLooseFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 	return copyLooseImportCandidates(ctx, srcRoot, toCopy, m, looseAddedSizes)
 }
 
-func collectLooseImportFanouts(srcRoot *os.Root) ([]string, error) {
-	rootDir, err := srcRoot.Open(".")
-	if err != nil {
-		return nil, err
-	}
-	entries, err := rootDir.ReadDir(-1)
-	_ = rootDir.Close()
+func collectLooseImportFanouts(srcRoot *os.Root, budget *entryBudget) ([]string, error) {
+	entries, err := budget.list(srcRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -304,29 +296,14 @@ func collectLooseImportFanouts(srcRoot *os.Root) ([]string, error) {
 	return fanouts, nil
 }
 
-func scanLooseShardCandidates(srcRoot *os.Root, shard, objectsDir string) ([]looseImportCandidate, error) {
+func scanLooseShardCandidates(srcRoot *os.Root, shard, objectsDir string, budget *entryBudget) ([]looseImportCandidate, error) {
 	subDst := filepath.Join(objectsDir, strings.ToLower(shard))
-	sInfo, sErr := srcRoot.Lstat(shard)
-	if sErr != nil {
-		return nil, rootAccessError(srcRoot, shard, false, sErr, ErrUnauthorizedGitTarget)
+	folder, err := openFolderIn(srcRoot, shard)
+	if err != nil {
+		return nil, rootAccessError(srcRoot, shard, true, err, ErrUnauthorizedGitTarget)
 	}
-	if sInfo.Mode()&fs.ModeSymlink != 0 || !sInfo.IsDir() {
-		return nil, ErrUnauthorizedGitTarget
-	}
-	subDir, rErr := srcRoot.Open(shard)
-	if rErr != nil {
-		return nil, rootAccessError(srcRoot, shard, true, rErr, ErrUnauthorizedGitTarget)
-	}
-	openedInfo, stErr := subDir.Stat()
-	if stErr != nil || !openedInfo.IsDir() || !os.SameFile(sInfo, openedInfo) {
-		_ = subDir.Close()
-		if stErr != nil {
-			return nil, stErr
-		}
-		return nil, ErrUnauthorizedGitTarget
-	}
-	files, rErr := subDir.ReadDir(-1)
-	_ = subDir.Close()
+	files, rErr := budget.list(folder)
+	_ = folder.Close()
 	if rErr != nil {
 		return nil, rErr
 	}
@@ -400,30 +377,15 @@ func copyLooseImportCandidates(ctx context.Context, srcRoot *os.Root, toCopy []l
 }
 
 func importStorePacksFromRoot(ctx context.Context, s *RetainedObjectStore, srcRoot *os.Root, m *InitMetrics) ([]string, []string, []string, error) {
-	packInfo, err := srcRoot.Lstat("pack")
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil, nil, nil
-		}
-		return nil, nil, nil, rootAccessError(srcRoot, "pack", false, err, ErrUnauthorizedGitTarget)
+	packs, err := openFolderIn(srcRoot, "pack")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil, nil
 	}
-	if packInfo.Mode()&fs.ModeSymlink != 0 || !packInfo.IsDir() {
-		return nil, nil, nil, ErrUnauthorizedGitTarget
-	}
-	packDirFile, err := srcRoot.Open("pack")
 	if err != nil {
 		return nil, nil, nil, rootAccessError(srcRoot, "pack", true, err, ErrUnauthorizedGitTarget)
 	}
-	openedPackInfo, stErr := packDirFile.Stat()
-	if stErr != nil || !openedPackInfo.IsDir() || !os.SameFile(packInfo, openedPackInfo) {
-		_ = packDirFile.Close()
-		if stErr != nil {
-			return nil, nil, nil, stErr
-		}
-		return nil, nil, nil, ErrUnauthorizedGitTarget
-	}
-	entries, err := packDirFile.ReadDir(-1)
-	_ = packDirFile.Close()
+	entries, err := (&entryBudget{of: EntriesPackFiles, limit: maxPackEntries}).list(packs)
+	_ = packs.Close()
 	if err != nil {
 		return nil, nil, nil, err
 	}

@@ -50,7 +50,7 @@ func resolveValidatedObjectDirs(commonDir, gitDir string, allowed []string) ([]s
 		}
 		cleanTarget := canonicalGitPath(target)
 		if !isPathUnderAllowed(cleanTarget, allowed) {
-			return nil, unauthorizedGitError("alternate object directory outside granted roots")
+			return nil, unauthorizedGitError(fmt.Sprintf("the repository borrows objects from %s, which is in none of the project's folders; attach the folder that holds it", cleanTarget))
 		}
 		dirs = append(dirs, cleanTarget)
 	}

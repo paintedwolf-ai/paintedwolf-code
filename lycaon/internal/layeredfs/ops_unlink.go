@@ -215,7 +215,6 @@ func unlinkPathAdmitted(c *Core, qpath QualifiedPath, removeDir bool) error {
 			}
 		}
 		var removedNode *privateNode
-		var orphanBacking string
 		if nid, ok := c.state.pathIndex[targetPath]; ok {
 			removedNode = c.state.nodesByID[nid]
 			c.state.dropPrivatePath(targetPath)
@@ -225,7 +224,7 @@ func unlinkPathAdmitted(c *Core, qpath QualifiedPath, removeDir bool) error {
 				if len(removedNode.paths) == 0 {
 					removedNode.flags.unlinked = true
 					if !hasOpenHandlesForNodeLocked(c, removedNode.id) {
-						orphanBacking = removedNode.flags.backingName
+						c.state.orphanBacking(removedNode)
 						reclaimNodeLocked(c, removedNode)
 					}
 				} else {
@@ -244,16 +243,7 @@ func unlinkPathAdmitted(c *Core, qpath QualifiedPath, removeDir bool) error {
 		}
 		bumpParentDirGenLocked(c, targetPath)
 		recordJournalLocked(c, JournalOpUnlink, targetPath, nil, removedNode, 0)
-		var workDirFD = -1
-		if orphanBacking != "" && c.backing.workDirFile != nil {
-			workDirFD = int(c.backing.workDirFile.Fd())
-		}
 		c.mu.Unlock()
-		if orphanBacking != "" && workDirFD >= 0 && removedNode != nil {
-			removedNode.flags.ioMu.Lock()
-			_ = unlinkBackingFile(workDirFD, orphanBacking)
-			removedNode.flags.ioMu.Unlock()
-		}
 		return nil
 	}
 }

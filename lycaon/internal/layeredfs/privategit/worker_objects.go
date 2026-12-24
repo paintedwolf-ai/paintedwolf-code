@@ -52,13 +52,14 @@ func checkedWorkerObjects(ctx context.Context, s *RetainedObjectStore, src *os.R
 }
 
 func copyNewLoose(s *RetainedObjectStore, src *os.Root, objects string, m *InitMetrics) ([]string, error) {
-	fanouts, err := collectLooseImportFanouts(src)
+	budget := &entryBudget{of: EntriesLooseObjects, limit: maxLooseObjectEntries}
+	fanouts, err := collectLooseImportFanouts(src, budget)
 	if err != nil {
 		return nil, err
 	}
 	var copied []string
 	for _, shard := range fanouts {
-		candidates, err := scanLooseShardCandidates(src, shard, s.objectsDir)
+		candidates, err := scanLooseShardCandidates(src, shard, s.objectsDir, budget)
 		if err != nil {
 			return nil, err
 		}
@@ -137,12 +138,7 @@ func (r *checkRepo) adoptNewPacks(ctx context.Context, s *RetainedObjectStore, s
 		return err
 	}
 	defer func() { _ = dir.Close() }()
-	list, err := dir.Open(".")
-	if err != nil {
-		return err
-	}
-	entries, err := list.ReadDir(-1)
-	_ = list.Close()
+	entries, err := (&entryBudget{of: EntriesPackFiles, limit: maxPackEntries}).list(dir)
 	if err != nil {
 		return err
 	}

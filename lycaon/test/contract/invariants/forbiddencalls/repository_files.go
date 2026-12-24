@@ -1,0 +1,125 @@
+package forbiddencalls
+
+import (
+	"go/ast"
+	"go/constant"
+	"go/types"
+	"os"
+	"slices"
+
+	"github.com/lycaon/lycaon/test/contract/invariants"
+)
+
+// repositoryReaders read the files of a Git repository, which whoever can write the project controls.
+var repositoryReaders = []string{
+	"internal/layeredfs/privategit",
+	"internal/tools/native/gitcmd",
+}
+
+// workerRepositoryReaders handle repositories a worker can write.
+var workerRepositoryReaders = []string{"internal/layeredfs/privategit"}
+
+// plainOpens open a file whatever it is, and wait on a pipe.
+var plainOpens = []string{
+	"os.Open", "os.OpenFile", "os.ReadFile", "io/fs.ReadFile",
+	"(*os.Root).Open", "(*os.Root).OpenFile", "(*os.Root).ReadFile",
+}
+
+var repositoryFiles = []invariants.Invariant{{
+	// A pipe, a device or an endless file under a name Git uses must not hold the host up.
+	Name:    "repository-files-are-read-by-one-reader",
+	Anchors: []invariants.Anchor{invariants.Func("internal/gitrepo", "OpenFileIn"), invariants.Named("internal/gitrepo", "File")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/layeredfs/privategit/repo_state.go:readDurableRepoRecord", Reason: "the host's own record of a view"},
+		{Key: "internal/layeredfs/privategit/store.go:decodeAndValidatePersistedLeaseFile", Reason: "the retained store's own lease record"},
+		{Key: "internal/layeredfs/privategit/store_gc.go:syncStoreDirectory", Reason: "a folder of the retained store, opened to sync it"},
+		{Key: "internal/layeredfs/privategit/store_stock.go:scanStoreDiskState", Reason: "objects of the retained store, which only the host writes"},
+		{Key: "internal/layeredfs/privategit/worker_objects.go:requireLooseNames", Reason: "an index the host's own Git wrote into the host's own folder"},
+	},
+	Check: func(r *invariants.Run) {
+		eachUse(r, repositoryReaders, func(f *invariants.GoFile, call *ast.CallExpr, ident *ast.Ident, name string, info *types.Info) {
+			if slices.Contains(plainOpens, name) && !opensNoFileContent(info, name, call) && !r.Exempt(f.Site(ident.Pos())) {
+				r.ReportAt(ident.Pos(), "%s: read a repository's file through gitrepo.File, gitrepo.ReadFileIn or gitrepo.OpenFileIn", name)
+			}
+		})
+	},
+}, {
+	// A worker can put a link or another folder in place of its repository between a check and its use.
+	Name:    "worker-repositories-are-opened-by-one-reader",
+	Anchors: []invariants.Anchor{invariants.Func("internal/layeredfs/privategit", "openPrivateRepo"), invariants.Func("internal/layeredfs/privategit", "openFolderIn")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/layeredfs/privategit/private_repo.go:openPrivateRepo", Reason: "the reader: opens the trusted folder above the repository and walks down from it"},
+		{Key: "internal/layeredfs/privategit/discovery.go:resolveSourceRepoLayout", Reason: "the person's own project"},
+		{Key: "internal/layeredfs/privategit/discovery.go:ProveLinkedWorktree", Reason: "the person's own project"},
+		{Key: "internal/layeredfs/privategit/discovery.go:statVerifiedObjectDir", Reason: "the person's own project"},
+		{Key: "internal/layeredfs/privategit/discovery.go:collectAuthorizedObjectDirs", Reason: "the person's own project"},
+		{Key: "internal/layeredfs/privategit/init_capture.go:openLayoutRoots", Reason: "the person's own project"},
+		{Key: "internal/layeredfs/privategit/store_import.go:openHostObjectRoot", Reason: "stores the host named itself"},
+		{Key: "internal/layeredfs/privategit/store_import.go:openAuthorizedObjectRoot", Reason: "the person's own project"},
+		{Key: "internal/layeredfs/privategit/init_capture.go:copyAndDigestCapturedMetadataToStage", Reason: "a repository the host is creating, before a worker has it"},
+		{Key: "internal/layeredfs/privategit/init_capture.go:copyMetadataTree", Reason: "a repository the host is creating, before a worker has it"},
+		{Key: "internal/layeredfs/privategit/init_capture.go:setupPrivateLinkedWorktreeMetadata", Reason: "a repository the host is creating, before a worker has it"},
+		{Key: "internal/layeredfs/privategit/init_repo.go:initializePrivateRepo", Reason: "a repository the host is creating, before a worker has it"},
+		{Key: "internal/layeredfs/privategit/lower_provider.go:Lstat", Reason: "a mounted view's repository, whose folder a worker reaches only through the mount"},
+		{Key: "internal/layeredfs/privategit/lower_provider.go:ReadDir", Reason: "a mounted view's repository, whose folder a worker reaches only through the mount"},
+		{Key: "internal/layeredfs/privategit/lower_provider.go:OpenRead", Reason: "a mounted view's repository, whose folder a worker reaches only through the mount"},
+		{Key: "internal/layeredfs/privategit/lower_provider.go:Readlink", Reason: "a mounted view's repository, whose folder a worker reaches only through the mount"},
+		{Key: "internal/layeredfs/privategit/root_io.go:readBoundedRegularFromDir", Reason: "the person's own project and seeds the host prepared"},
+		{Key: "internal/layeredfs/privategit/store_import.go:importStorePacksFromRoot", Reason: "the retained store, which only the host writes"},
+		{Key: "internal/layeredfs/privategit/worker_objects.go:checkedWorkerObjects", Reason: "the host's own copies in the host's own folder"},
+		{Key: "internal/layeredfs/privategit/store_stock.go:scanPackDir", Reason: "the retained store, which only the host writes"},
+	},
+	Check: func(r *invariants.Run) {
+		eachUse(r, workerRepositoryReaders, func(f *invariants.GoFile, _ *ast.CallExpr, ident *ast.Ident, name string, _ *types.Info) {
+			if name == "os.OpenRoot" && !r.Exempt(f.Site(ident.Pos())) {
+				r.ReportAt(ident.Pos(), "open a worker's repository through openPrivateRepo or openViewRepo")
+			}
+		})
+	},
+}}
+
+// eachUse visits every use of a function in dirs with the call it is made in, if any.
+func eachUse(r *invariants.Run, dirs []string, visit func(*invariants.GoFile, *ast.CallExpr, *ast.Ident, string, *types.Info)) {
+	uses := 0
+	for _, pkg := range r.TypedPackages(dirs...) {
+		syntax := pkg.Syntax()
+		for i, f := range pkg.Files {
+			calls := map[*ast.Ident]*ast.CallExpr{}
+			ast.Inspect(syntax[i], func(n ast.Node) bool {
+				switch n := n.(type) {
+				case *ast.CallExpr:
+					if selected, ok := ast.Unparen(n.Fun).(*ast.SelectorExpr); ok {
+						calls[selected.Sel] = n
+					}
+				case *ast.Ident:
+					if fn, ok := pkg.Info.Uses[n].(*types.Func); ok {
+						uses++
+						visit(f, calls[n], n, fn.FullName(), pkg.Info)
+					}
+				}
+				return true
+			})
+		}
+	}
+	r.Expect(uses, "function uses in the repository readers")
+}
+
+// opensNoFileContent accepts an opened folder listing itself and a file opened only to write it.
+func opensNoFileContent(info *types.Info, name string, call *ast.CallExpr) bool {
+	if call == nil {
+		return false
+	}
+	if name == "(*os.Root).Open" {
+		folder := info.Types[call.Args[0]].Value
+		return folder != nil && folder.Kind() == constant.String && constant.StringVal(folder) == "."
+	}
+	if name != "os.OpenFile" && name != "(*os.Root).OpenFile" {
+		return false
+	}
+	flags := info.Types[call.Args[1]].Value
+	if flags == nil {
+		return false
+	}
+	set, exact := constant.Int64Val(flags)
+	return exact && set&int64(os.O_WRONLY) != 0
+}

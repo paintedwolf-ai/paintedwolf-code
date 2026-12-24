@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
 // openedRepo reads one private repository through its opened folder. A worker can write such a
@@ -85,6 +86,67 @@ func openFolderIn(parent *os.Root, name string) (*os.Root, error) {
 	return folder, nil
 }
 
+// ReattachInstalledRepo keeps in this store what a repository from an earlier process names, and makes
+// the store the one the repository borrows from. hostObjects are further stores its objects may lie in.
+func (m *Manager) ReattachInstalledRepo(ctx context.Context, base, gitDir string, at MaterializedRepoAt, hostObjects ...string) error {
+	opened, err := openPrivateRepo(base, gitDir)
+	if err != nil {
+		return err
+	}
+	defer opened.close()
+	tips, _, err := opened.tips(ctx, m.store)
+	if err != nil {
+		return err
+	}
+	if at.InitialHead != "" {
+		tips = append(tips, at.InitialHead)
+	}
+	for _, oid := range at.InitialRefs {
+		tips = append(tips, oid)
+	}
+	if _, _, err := opened.retain(ctx, m.store, tips, hostObjects...); err != nil {
+		return err
+	}
+	return opened.borrowFrom(m.store.ObjectsDir())
+}
+
+// borrowFrom writes the repository's alternates.
+func (r *openedRepo) borrowFrom(objectsDir string) error {
+	objects, err := openFolderIn(r.root, "objects")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = objects.Close() }()
+	if err := objects.Mkdir("info", 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	info, err := openFolderIn(objects, "info")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = info.Close() }()
+	want := objectsDir + "\n"
+	switch raw, _, err := readBoundedRegularFromRoot(info, "alternates", maxGitMetadataBytes); {
+	case err == nil && string(raw) == want:
+		return nil
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	const next = "alternates.next"
+	if err := info.RemoveAll(next); err != nil {
+		return err
+	}
+	file, err := info.OpenFile(next, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = file.WriteString(want)
+	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	return info.Rename(next, "alternates")
+}
+
 // capturedTips reads a repository the host staged below base.
 func capturedTips(ctx context.Context, store *RetainedObjectStore, base, gitDir string) ([]string, map[string]string, error) {
 	opened, err := openPrivateRepo(base, gitDir)
@@ -154,21 +216,12 @@ func (r *openedRepo) tips(ctx context.Context, store *RetainedObjectStore) ([]st
 	for _, oid := range refs {
 		add(oid)
 	}
-	raw, _, err := readBoundedRegularFromRoot(r.root, "HEAD", maxGitPointerBytes)
+	head, err := r.head()
 	if err != nil {
 		return nil, nil, err
 	}
-	head := strings.TrimSpace(string(raw))
-	target, symbolic := strings.CutPrefix(head, "ref:")
-	switch {
-	case symbolic:
-		if oid, ok := refs[strings.TrimSpace(target)]; ok {
-			add(oid)
-		}
-	case len(head) == 40 && isHexString(head):
-		add(strings.ToLower(head))
-	default:
-		return nil, nil, fmt.Errorf("%w: invalid HEAD %q", ErrCorruptObjectStore, head)
+	if head.oid != "" {
+		add(head.oid)
 	}
 	staged, err := r.indexOIDs(ctx, store)
 	if err != nil {
@@ -196,34 +249,36 @@ func (r *openedRepo) refs() (map[string]string, error) {
 			refs[fields[1]] = strings.ToLower(fields[0])
 		}
 	}
-	return refs, r.looseRefs("refs", refs)
-}
-
-func (r *openedRepo) looseRefs(dir string, refs map[string]string) error {
-	if err := confineRootPath(r.root, dir, ErrUnauthorizedGitTarget); err != nil {
-		return err
-	}
-	info, err := r.root.Lstat(dir)
+	folder, err := openFolderIn(r.root, "refs")
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return refs, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if !info.IsDir() {
-		return fmt.Errorf("%w: ref folder %s", ErrUnauthorizedGitTarget, dir)
+	defer func() { _ = folder.Close() }()
+	budget := &entryBudget{of: EntriesRefs, limit: maxLooseRefEntries}
+	return refs, looseRefs(folder, "refs", 0, budget, refs)
+}
+
+func looseRefs(folder *os.Root, prefix string, depth int, budget *entryBudget, refs map[string]string) error {
+	if depth > maxRefNameParts {
+		return &TooManyEntriesError{Kind: EntriesRefNameParts, Limit: maxRefNameParts}
 	}
-	entries, err := fs.ReadDir(r.root.FS(), dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
+	entries, err := budget.list(folder)
 	if err != nil {
 		return err
 	}
 	for _, entry := range entries {
-		name := path.Join(dir, entry.Name())
+		name := path.Join(prefix, entry.Name())
 		if entry.IsDir() {
-			if err := r.looseRefs(name, refs); err != nil {
+			inner, err := openFolderIn(folder, entry.Name())
+			if err != nil {
+				return err
+			}
+			err = looseRefs(inner, name, depth+1, budget, refs)
+			_ = inner.Close()
+			if err != nil {
 				return err
 			}
 			continue
@@ -231,7 +286,7 @@ func (r *openedRepo) looseRefs(dir string, refs map[string]string) error {
 		if strings.HasSuffix(name, ".lock") {
 			continue
 		}
-		raw, _, err := readBoundedRegularFromRoot(r.root, filepath.FromSlash(name), maxGitPointerBytes)
+		raw, _, err := readBoundedRegularFromRoot(folder, entry.Name(), gitrepo.MaxRefBytes)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -279,7 +334,7 @@ func (r *openedRepo) indexOIDs(ctx context.Context, store *RetainedObjectStore) 
 		}
 	}
 	sink := &lsFilesStageSink{seen: make(map[string]struct{})}
-	if err := check.run(ctx, []string{"ls-files", "--stage"}, gitexec.Opts{}, sink); err != nil {
+	if err := check.run(ctx, []string{"ls-files", "--sparse", "--stage"}, gitexec.Opts{}, sink); err != nil {
 		return nil, fmt.Errorf("%w: invalid git index: %w", ErrCorruptObjectStore, err)
 	}
 	sink.flush()

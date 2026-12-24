@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,11 +15,12 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 // CaptureCheckpointGitState captures a coherent CheckpointGitState (HEAD, detached HEAD,
-// refs, deleted refs, tags, stashes, index, config) and imports any new private objects
+// refs, deleted refs, tags and stashes) and imports any new private objects
 // into the engine-retained object store under a checkpoint lease.
 func (m *Manager) CaptureCheckpointGitState(
 	ctx context.Context,
@@ -59,22 +61,7 @@ func captureCheckpointGitState(
 	view.mu.Lock()
 	repo := view.repos["."]
 	workerID := view.workerID
-	subHeads := make(map[string]string)
-	var subErr error
-	for rel, sr := range view.repos {
-		if rel != "." && sr != nil && sr.privateGitDir != "" {
-			if _, hOID, _, hErr := resolveHeadState(sr.privateGitDir); hErr != nil {
-				subErr = hErr
-				break
-			} else if hOID != "" {
-				subHeads[rel] = hOID
-			}
-		}
-	}
 	view.mu.Unlock()
-	if subErr != nil {
-		return nil, subErr
-	}
 	if repo == nil {
 		return nil, layeredfs.ErrGitPending
 	}
@@ -89,36 +76,7 @@ func captureCheckpointGitState(
 		return nil, err
 	}
 	defer opened.close()
-	headSym, headOID, detached, err := resolveHeadState(repo.privateGitDir)
-	if err != nil {
-		return nil, err
-	}
-
-	tipOIDs, currentRefs, err := opened.tips(ctx, m.store)
-	if err != nil {
-		return nil, err
-	}
-	stashes, err := opened.stashEntries(currentRefs)
-	if err != nil {
-		return nil, err
-	}
-	for _, st := range stashes {
-		tipOIDs = append(tipOIDs, st.OID)
-	}
-	if headOID != "" {
-		tipOIDs = append(tipOIDs, headOID)
-	}
-
-	idxBytes, idxErr := readBoundedRegularFromDir(repo.privateGitDir, "index", maxGitIndexBytes)
-	if idxErr != nil && !errors.Is(idxErr, os.ErrNotExist) {
-		return nil, idxErr
-	}
-	cfgBytes, cfgErr := readBoundedRegularFromDir(repo.privateGitDir, "config", maxGitMetadataBytes)
-	if cfgErr != nil && !errors.Is(cfgErr, os.ErrNotExist) {
-		return nil, cfgErr
-	}
-
-	impMetrics, reachableOIDs, err := opened.retain(ctx, m.store, tipOIDs)
+	state, reachableOIDs, err := opened.checkpointState(ctx, m.store)
 	if err != nil {
 		return nil, err
 	}
@@ -127,58 +85,16 @@ func captureCheckpointGitState(
 		return nil, err
 	}
 
-	branches := make(map[string]string)
-	tags := make(map[string]string)
-	for ref, oid := range currentRefs {
-		switch {
-		case strings.HasPrefix(ref, "refs/tags/"):
-			tags[ref] = oid
-		case strings.HasPrefix(ref, "refs/stash"):
-			continue
-		default:
-			branches[ref] = oid
-		}
-	}
-
-	var deletedRefs []string
 	for initRef := range repo.initialRefs {
-		if _, exists := currentRefs[initRef]; !exists {
-			deletedRefs = append(deletedRefs, initRef)
+		if _, exists := state.refs[initRef]; !exists {
+			state.DeletedRefs = append(state.DeletedRefs, initRef)
 		}
 	}
-	sort.Strings(deletedRefs)
-
-	initCopy := make(map[string]string, len(repo.initialRefs))
-	for k, v := range repo.initialRefs {
-		initCopy[k] = v
-	}
-
-	cp := &CheckpointGitState{
-		ViewID:       viewID,
-		WorkerID:     workerID,
-		CheckpointID: checkpointID,
-		HeadSymbolic: headSym,
-		HeadOID:      headOID,
-		DetachedHead: detached,
-		Refs:         branches,
-		InitialRefs:  initCopy,
-		DeletedRefs:  deletedRefs,
-		Tags:         tags,
-		Stashes:      stashes,
-		Artifact: CheckpointGitArtifacts{
-			IndexBytes:      idxBytes,
-			ConfigBytes:     cfgBytes,
-			LeaseID:         leaseID,
-			ReachableOIDs:   reachableOIDs,
-			ImportedObjects: impMetrics.ObjectsImported + impMetrics.ObjectsReused,
-			SubmoduleHeads:  subHeads,
-		},
-	}
-
-	m.mu.Lock()
-	m.checkpoints[checkpointID] = cp
-	m.mu.Unlock()
-	return cp, nil
+	sort.Strings(state.DeletedRefs)
+	state.InitialRefs = maps.Clone(repo.initialRefs)
+	state.ViewID, state.WorkerID, state.CheckpointID = viewID, workerID, checkpointID
+	state.Artifact = CheckpointGitArtifacts{LeaseID: leaseID, ReachableOIDs: reachableOIDs}
+	return &state.CheckpointGitState, nil
 }
 
 // VerifyCheckpointHistory verifies that all objects referenced by a retained checkpoint
@@ -220,60 +136,76 @@ func isValidGitRefName(refName string) bool {
 	return true
 }
 
-func resolveHeadState(gitDir string) (symbolic string, oid string, detached bool, err error) {
-	root, err := os.OpenRoot(gitDir)
-	if err != nil {
-		return "", "", false, err
-	}
-	defer func() { _ = root.Close() }()
-
-	raw, _, err := readBoundedRegularFromRoot(root, "HEAD", maxGitPointerBytes)
-	if err != nil {
-		return "", "", false, err
-	}
-	headStr := strings.TrimSpace(string(raw))
-	if strings.HasPrefix(headStr, "ref:") {
-		sym := strings.TrimSpace(strings.TrimPrefix(headStr, "ref:"))
-		if !isValidGitRefName(sym) {
-			return "", "", false, fmt.Errorf("%w: invalid symbolic HEAD ref %q", ErrUnauthorizedGitTarget, sym)
-		}
-		resolved, rErr := resolveRefInRoot(root, sym, 0)
-		if rErr != nil {
-			return "", "", false, rErr
-		}
-		return sym, resolved, false, nil
-	}
-	if len(headStr) == 40 && isHexString(headStr) {
-		return "", strings.ToLower(headStr), true, nil
-	}
-	return "", "", false, fmt.Errorf("privategit: invalid HEAD %q", headStr)
+// checkpointedRepo is what a checkpoint records of the repository, with every ref by name.
+type checkpointedRepo struct {
+	CheckpointGitState
+	refs map[string]string
 }
 
-func resolveRefInGitDir(gitDir, refName string) string {
-	if !isValidGitRefName(refName) {
-		return ""
-	}
-	root, err := os.OpenRoot(gitDir)
+// checkpointState reads the repository and retains what it names, returning the retained objects.
+func (r *openedRepo) checkpointState(ctx context.Context, store *RetainedObjectStore) (checkpointedRepo, []string, error) {
+	head, err := r.head()
 	if err != nil {
-		return ""
+		return checkpointedRepo{}, nil, err
 	}
-	defer func() { _ = root.Close() }()
-
-	oid, err := resolveRefInRoot(root, refName, 0)
+	tips, refs, err := r.tips(ctx, store)
 	if err != nil {
-		return ""
+		return checkpointedRepo{}, nil, err
 	}
-	return oid
+	stashes, err := r.stashEntries(refs)
+	if err != nil {
+		return checkpointedRepo{}, nil, err
+	}
+	for _, stash := range stashes {
+		tips = append(tips, stash.OID)
+	}
+	state := checkpointedRepo{refs: refs, CheckpointGitState: CheckpointGitState{
+		HeadSymbolic: head.symbolic, HeadOID: head.oid, DetachedHead: head.symbolic == "",
+		Refs: make(map[string]string), Tags: make(map[string]string), Stashes: stashes,
+	}}
+	for ref, oid := range refs {
+		switch {
+		case strings.HasPrefix(ref, "refs/tags/"):
+			state.Tags[ref] = oid
+		case !strings.HasPrefix(ref, "refs/stash"):
+			state.Refs[ref] = oid
+		}
+	}
+	_, reachable, err := r.retain(ctx, store, tips)
+	return state, reachable, err
 }
 
-func resolveRefInRoot(root *os.Root, refName string, depth int) (string, error) {
+// repoHead is a repository's HEAD: the commit it reaches, and the branch it names unless detached.
+// oid is empty while the branch has no commit.
+type repoHead struct {
+	symbolic, oid string
+}
+
+func (r *openedRepo) head() (repoHead, error) {
+	raw, _, err := readBoundedRegularFromRoot(r.root, "HEAD", gitrepo.MaxRefBytes)
+	if err != nil {
+		return repoHead{}, err
+	}
+	content := strings.TrimSpace(string(raw))
+	if target, symbolic := strings.CutPrefix(content, "ref:"); symbolic {
+		branch := strings.TrimSpace(target)
+		oid, err := r.resolveRef(branch, 0)
+		return repoHead{symbolic: branch, oid: oid}, err
+	}
+	if len(content) == 40 && isHexString(content) {
+		return repoHead{oid: strings.ToLower(content)}, nil
+	}
+	return repoHead{}, fmt.Errorf("%w: invalid HEAD %q", ErrCorruptObjectStore, content)
+}
+
+func (r *openedRepo) resolveRef(refName string, depth int) (string, error) {
 	if depth > maxSymrefDepth {
 		return "", fmt.Errorf("%w: symbolic ref depth exceeded for %q", ErrUnauthorizedGitTarget, refName)
 	}
 	if !isValidGitRefName(refName) {
 		return "", fmt.Errorf("%w: invalid ref name %q", ErrUnauthorizedGitTarget, refName)
 	}
-	raw, _, err := readBoundedRegularFromRoot(root, filepath.FromSlash(refName), maxGitPointerBytes)
+	raw, _, err := readBoundedRegularFromRoot(r.root, filepath.FromSlash(refName), gitrepo.MaxRefBytes)
 	if err == nil {
 		val := strings.TrimSpace(string(raw))
 		if len(val) == 40 && isHexString(val) {
@@ -281,12 +213,12 @@ func resolveRefInRoot(root *os.Root, refName string, depth int) (string, error) 
 		}
 		if strings.HasPrefix(val, "ref:") {
 			next := strings.TrimSpace(strings.TrimPrefix(val, "ref:"))
-			return resolveRefInRoot(root, next, depth+1)
+			return r.resolveRef(next, depth+1)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	packed, _, pErr := readBoundedRegularFromRoot(root, "packed-refs", maxGitMetadataBytes)
+	packed, _, pErr := readBoundedRegularFromRoot(r.root, "packed-refs", maxGitMetadataBytes)
 	if pErr == nil {
 		for _, line := range strings.Split(string(packed), "\n") {
 			fields := strings.Fields(strings.TrimSpace(line))
@@ -366,7 +298,7 @@ func (m *Manager) ExportCheckpointObjects(ctx context.Context, viewID string, st
 		return nil
 	}
 	// Capturing the checkpoint retained every object it names.
-	check, err := newCheckRepo(m.store.ObjectsDir(), dst)
+	check, err := newCheckRepo(m.store.ObjectsDir())
 	if err != nil {
 		return err
 	}
@@ -374,11 +306,11 @@ func (m *Manager) ExportCheckpointObjects(ctx context.Context, viewID string, st
 	for _, oid := range exportBoundary(ctx, view, check, state.InitialRefs) {
 		fmt.Fprintf(&revisions, "^%s\n", oid)
 	}
-	if err := os.MkdirAll(filepath.Join(dst, "pack"), 0o700); err != nil {
-		return err
-	}
-	args := []string{"pack-objects", "--revs", "--quiet", filepath.Join(dst, "pack", "pack")}
+	args := []string{"pack-objects", "--revs", "--quiet", filepath.Join(check.dir, "objects", "pack", "pack")}
 	if err := check.run(ctx, args, gitexec.Opts{Input: []byte(revisions.String())}, io.Discard); err != nil {
+		return fmt.Errorf("privategit: export checkpoint objects: %w", err)
+	}
+	if err := check.movePacks(filepath.Join(dst, "pack")); err != nil {
 		return fmt.Errorf("privategit: export checkpoint objects: %w", err)
 	}
 	return nil
