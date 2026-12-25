@@ -26,6 +26,7 @@ type process struct {
 	cmd      *exec.Cmd
 	cleanup  func()
 	stdin    io.WriteCloser
+	ending   sync.Once
 	admitted chan struct{}
 
 	pendingMu  sync.Mutex
@@ -277,14 +278,19 @@ func (p *process) drop(id int64) {
 	p.pendingMu.Unlock()
 }
 
+// endGrace is how long the engine may take to end by itself.
+const endGrace = 2 * time.Second
+
+// end asks the engine to exit and kills it after its grace.
+func (p *process) end() {
+	p.ending.Do(func() {
+		_ = p.stdin.Close()
+		time.AfterFunc(endGrace, p.kill)
+	})
+}
+
 func (p *process) stop() {
-	_ = p.stdin.Close()
-	select {
-	case <-p.done:
-		return
-	case <-time.After(2 * time.Second):
-	}
-	p.kill()
+	p.end()
 	<-p.done
 }
 

@@ -177,7 +177,7 @@ func (h *bb05RestartHost) close(t *testing.T) {
 		return
 	}
 	h.closed = true
-	testutil.FailErr(t, "close mutations", h.mutations.Close())
+	testutil.FailErr(t, "close mutations", h.mutations.Close(t.Context()))
 	_ = h.background.Lifecycle.Close(context.Background())
 	testutil.FailErr(t, "close store.db", h.database.Close())
 }

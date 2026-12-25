@@ -111,7 +111,7 @@ func (inv *Inventory) ScheduleRefresh(_ context.Context, spec RepoSpec) {
 	slot.mu.Unlock()
 	if startWorker {
 		//nolint:contextcheck // Detached reconciliation outlives caller launch leases.
-		go inv.runRefreshLoop(inv.baseCtx, key, slot)
+		inv.startRefresh(key, slot)
 	}
 }
 
@@ -200,7 +200,7 @@ func (inv *Inventory) awaitGenerationLocked(ctx context.Context, key repoKey, sl
 
 	if startWorker {
 		//nolint:contextcheck // Detached reconciliation outlives caller launch leases.
-		go inv.runRefreshLoop(inv.baseCtx, key, slot)
+		inv.startRefresh(key, slot)
 	}
 
 	select {
@@ -212,6 +212,25 @@ func (inv *Inventory) awaitGenerationLocked(ctx context.Context, key repoKey, sl
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// startRefresh runs a claimed slot's refreshes beyond the caller, until the inventory closes.
+func (inv *Inventory) startRefresh(key repoKey, slot *repoSlot) {
+	work, finish, err := inv.work.Begin(context.Background())
+	if err != nil {
+		slot.mu.Lock()
+		waiters := slot.waiters
+		slot.waiters, slot.running = nil, false
+		slot.mu.Unlock()
+		for _, w := range waiters {
+			w.done <- refreshOutcome{err: err}
+		}
+		return
+	}
+	go func() {
+		defer finish()
+		inv.runRefreshLoop(work, key, slot)
+	}()
 }
 
 func (inv *Inventory) runRefreshLoop(ctx context.Context, key repoKey, slot *repoSlot) {

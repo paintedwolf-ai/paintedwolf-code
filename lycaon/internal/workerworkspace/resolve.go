@@ -149,10 +149,6 @@ func (s *Service) resolveLive(ctx context.Context, b *laneBinding, expectedIncar
 		lease.Release()
 		return nil, err
 	}
-	if err := s.lifeCtx.Err(); err != nil {
-		lease.Release()
-		return nil, err
-	}
 	inc := s.incarnations.TokenForLane(lease.Root, b.descriptor.LaneGeneration)
 	if expectedIncarnation != "" && expectedIncarnation != inc {
 		lease.Release()
@@ -205,10 +201,6 @@ func (s *Service) resolveRestore(ctx context.Context, b *laneBinding) (*Resolved
 		lease.Release()
 		return nil, err
 	}
-	if err := s.lifeCtx.Err(); err != nil {
-		lease.Release()
-		return nil, err
-	}
 	inc := s.incarnations.TokenForLane(lease.Root, b.descriptor.LaneGeneration)
 	if inc != res.Incarnation {
 		lease.Release()
@@ -242,31 +234,15 @@ func (s *Service) runRestoreSingleFlight(ctx context.Context, b *laneBinding) (R
 	}
 	key := b.descriptor.WorkspaceKey
 	s.restoreMu.Lock()
-	if s.closed {
-		s.restoreMu.Unlock()
-		return RestoreResult{}, context.Canceled
-	}
 	flight, exists := s.restores[key]
-	var launch func()
 	if !exists {
 		flight = &restoreFlight{done: make(chan struct{})}
 		s.restores[key] = flight
-		s.flights.Add(1)
-		binding := *b
-		bg := s.background
-		launch = func() {
-			if bg != nil {
-				bg.Go(ctx, func(flightCtx context.Context) {
-					s.runRestoreFlight(flightCtx, key, flight, binding)
-				})
-				return
-			}
-			go s.runRestoreFlight(context.WithoutCancel(ctx), key, flight, binding)
-		}
 	}
 	s.restoreMu.Unlock()
-	if launch != nil {
-		launch()
+	if !exists {
+		binding := *b
+		s.background.Go(ctx, func(runCtx context.Context) { s.runRestoreFlight(runCtx, key, flight, binding) })
 	}
 	if exists && s.restoreJoinHook != nil {
 		s.restoreJoinHook()
@@ -280,12 +256,7 @@ func (s *Service) runRestoreSingleFlight(ctx context.Context, b *laneBinding) (R
 	}
 }
 
-func (s *Service) runRestoreFlight(flightCtx context.Context, key string, f *restoreFlight, binding laneBinding) {
-	defer s.flights.Done()
-	runCtx, cancel := context.WithCancel(flightCtx)
-	stopLife := context.AfterFunc(s.lifeCtx, cancel) //nolint:contextcheck // Service shutdown triggers cancellation.
-	defer stopLife()
-	defer cancel()
+func (s *Service) runRestoreFlight(runCtx context.Context, key string, f *restoreFlight, binding laneBinding) {
 	defer func() {
 		s.restoreMu.Lock()
 		delete(s.restores, key)

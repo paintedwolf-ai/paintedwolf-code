@@ -2,6 +2,7 @@ package briefinghost
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
@@ -101,4 +102,31 @@ func TestHostPublishesSnapshotsAndResetsOnPurge(t *testing.T) {
 
 func snapshotQuery(project string) briefingstore.SnapshotQuery {
 	return briefingstore.SnapshotQuery{ProjectID: project, ProfileID: "tool_activity", Version: "1", Policy: briefing.QueuedPolicy, TargetKey: "card"}
+}
+
+// stubbornText ignores its context.
+type stubbornText struct{ entered, release chan struct{} }
+
+func (g stubbornText) Generate(context.Context, briefing.Invocation) (string, string, string, error) {
+	g.entered <- struct{}{}
+	<-g.release
+	return "", "", "", context.Canceled
+}
+
+func TestCloseReportsAGenerationThatStillRuns(t *testing.T) {
+	database := testdbfixture.Open(t, "briefing-close.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+	generator := stubbornText{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	host := New(context.Background(), database, t.TempDir(), generator)
+	testutil.FailErr(t, "register", host.Registry.Register(activityProfile{}))
+	_, err := host.Engine.Request(t.Context(), request(testdbseed.DefaultProjectID))
+	testutil.FailErr(t, "request", err)
+	testutil.Receive(t, "the generation runs", generator.entered)
+	over, end := context.WithCancel(t.Context())
+	end()
+	if err := host.Close(over); !errors.Is(err, context.Canceled) {
+		t.Errorf("close = %v, want its time's end while the generation runs", err)
+	}
+	close(generator.release)
+	testutil.FailErr(t, "close with time", host.Close(t.Context()))
 }

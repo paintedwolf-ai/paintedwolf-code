@@ -3,6 +3,7 @@ package secretharvest_test
 import (
 	"bytes"
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/secretharvest"
@@ -197,20 +198,22 @@ func TestMatcherFusesHarvestEvidence(t *testing.T) {
 
 func TestExternalEvidenceSharesTheHarvestGenerationWithoutCopyingValues(t *testing.T) {
 	runtime := secretharvest.NewRuntime(nil)
-	var generations []uint64
-	runtime.OnGrowth(func(root string, generation uint64) {
-		if root != "root" {
-			t.Errorf("unexpected root %q", root)
-		}
-		generations = append(generations, generation)
+	var growths []secretharvest.Growth
+	runtime.OnGrowth(func(growth secretharvest.Growth) {
+		growths = append(growths, growth)
 		// Observers run unlocked and may read the evidence.
-		_ = runtime.ValuesFor(root)
+		_ = runtime.ValuesFor(growth.RootSessionID)
 	})
 	runtime.Invalidate("root")
 	runtime.Remember("root", secretmatch.Remembered{Secret: "orchard-harvest-value"})
 	runtime.Invalidate("root")
-	if len(generations) != 3 || generations[0] != 1 || generations[1] != 2 || generations[2] != 3 {
-		t.Fatalf("external and harvested evidence clocks diverged: %v", generations)
+	want := []secretharvest.Growth{
+		{RootSessionID: "root", Generation: 1, Durable: true},
+		{RootSessionID: "root", Generation: 2},
+		{RootSessionID: "root", Generation: 3, Durable: true},
+	}
+	if !slices.Equal(growths, want) {
+		t.Fatalf("evidence growth = %+v, want %+v", growths, want)
 	}
 	if len(runtime.ValuesFor("root")) != 1 {
 		t.Fatal("external invalidation duplicated protected values")

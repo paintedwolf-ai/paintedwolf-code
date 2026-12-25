@@ -273,7 +273,7 @@ func reranker(ctx context.Context, cfg evalConfig) (decide.Reranker, decide.Engi
 	}
 	engine := client.Engine()
 	fmt.Fprintf(os.Stderr, "engine %s model=%s device=%s head=%s\n", engine.Name, engine.Model, engine.Device, engine.Head)
-	return decide.Reranker{Decider: client, Policies: policies}, engine, func() { _ = client.Close() }, nil
+	return decide.Reranker{Decider: client, Policies: policies}, engine, func() { _ = client.Close(context.WithoutCancel(ctx)) }, nil
 }
 
 func pairsFor(all []pair, repo string, limit int) []pair {

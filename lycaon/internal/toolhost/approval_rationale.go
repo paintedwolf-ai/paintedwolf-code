@@ -40,11 +40,13 @@ type CheckpointPins interface {
 // ApprovalRationaleDeps wires the live evidence and the shared briefing
 // engine for approval rationales.
 type ApprovalRationaleDeps struct {
-	Cause       briefing.CausalReader
-	Workers     WorkerTaskLoader
-	Progress    ProgressSnapshotLoader
-	Root        RootSessionResolver
-	Engine      *briefing.Engine
+	Cause    briefing.CausalReader
+	Workers  WorkerTaskLoader
+	Progress ProgressSnapshotLoader
+	Root     RootSessionResolver
+	Engine   *briefing.Engine
+	// Scheduler is the engine's; it ends evidence reads with the host.
+	Scheduler   *briefing.Scheduler
 	Router      *briefing.Router
 	Pins        CheckpointPins
 	Checkpoints hitl.CheckpointManager
@@ -60,7 +62,7 @@ type approvalRationaleAttacher struct {
 // NewApprovalRationaleAttacher returns nil when no model can explain an
 // approval, so cards never reserve a rationale slot that cannot fill.
 func NewApprovalRationaleAttacher(deps ApprovalRationaleDeps) toolapproval.AIRationaleAttacher {
-	if deps.Checkpoints == nil || deps.Cause == nil || deps.Engine == nil || deps.Router == nil {
+	if deps.Checkpoints == nil || deps.Cause == nil || deps.Engine == nil || deps.Scheduler == nil || deps.Router == nil {
 		return nil
 	}
 	attacher := &approvalRationaleAttacher{deps: deps}
@@ -80,11 +82,26 @@ func (a *approvalRationaleAttacher) Enabled() bool {
 }
 
 func (a *approvalRationaleAttacher) AttachAsync(ctx context.Context, req toolapproval.AIRationaleAttachRequest) {
-	if a == nil || strings.TrimSpace(req.CheckpointID) == "" || !a.Enabled() {
+	if a == nil || strings.TrimSpace(req.CheckpointID) == "" {
 		return
 	}
-	// The provider bounds the call independently of the turn wait.
-	go a.run(context.WithoutCancel(ctx), req)
+	if !a.Enabled() {
+		// The setting can turn off after the card reserved its slot.
+		a.clear(ctx, req.CheckpointID)
+		return
+	}
+	// The read outlives the turn's wait; the provider bounds the call.
+	if _, err := a.deps.Scheduler.Submit(ctx, briefing.Job{
+		Key: "approval_evidence/" + req.CheckpointID, Project: req.ToolContext.Identity.ProjectID,
+		Policy: briefing.ApprovalPolicy, Run: func(ctx context.Context) { a.run(ctx, req) },
+	}); err != nil {
+		a.clear(ctx, req.CheckpointID)
+	}
+}
+
+// clear releases the card's reserved slot, also when the work behind it was cancelled.
+func (a *approvalRationaleAttacher) clear(ctx context.Context, checkpointID string) {
+	_ = a.deps.Checkpoints.ClearPendingToolApprovalAIRationale(context.WithoutCancel(ctx), checkpointID)
 }
 
 func (a *approvalRationaleAttacher) run(parent context.Context, req toolapproval.AIRationaleAttachRequest) {
@@ -99,7 +116,7 @@ func (a *approvalRationaleAttacher) run(parent context.Context, req toolapproval
 	identity := req.ToolContext.Identity
 	section, err := briefing.PurposeSection(ctx, a.evidence(ctx, req))
 	if err != nil {
-		_ = a.deps.Checkpoints.ClearPendingToolApprovalAIRationale(ctx, req.CheckpointID)
+		a.clear(ctx, req.CheckpointID)
 		return
 	}
 	snap, err := a.deps.Engine.Request(ctx, briefing.Request{
@@ -109,10 +126,11 @@ func (a *approvalRationaleAttacher) run(parent context.Context, req toolapproval
 		Policy: briefing.ApprovalPolicy, Sections: []briefing.SectionPlan{section},
 	})
 	if err != nil {
-		_ = a.deps.Checkpoints.ClearPendingToolApprovalAIRationale(ctx, req.CheckpointID)
+		a.clear(ctx, req.CheckpointID)
 		return
 	}
-	if snap.Status == briefing.StatusComplete {
+	// A pending record settles through the router.
+	if snap.Status != briefing.StatusPending {
 		a.settle(ctx, identity.ProjectID, snap)
 	}
 }
@@ -139,11 +157,15 @@ func (a *approvalRationaleAttacher) settle(ctx context.Context, projectID string
 		text = snap.Sections[0].Result.Text
 	}
 	if text == "" {
-		_ = a.deps.Checkpoints.ClearPendingToolApprovalAIRationale(ctx, snap.TargetKey)
+		a.clear(ctx, snap.TargetKey)
 		return
 	}
 	applied, err := a.deps.Checkpoints.PatchPendingToolApprovalAIRationale(ctx, snap.TargetKey, text, snap.RecordID)
-	if err != nil || !applied || a.deps.Pins == nil {
+	if err != nil {
+		a.clear(ctx, snap.TargetKey)
+		return
+	}
+	if !applied || a.deps.Pins == nil {
 		return
 	}
 	_ = a.deps.Pins.PinCheckpoint(ctx, projectID, snap.TargetKey, snap.RecordID)

@@ -175,6 +175,26 @@ func TestCloseTerminatesSpawnedServer(t *testing.T) {
 	}
 }
 
+// lifetimeSession stands for a server that only ends when it is killed.
+type lifetimeSession struct {
+	ProviderSession
+	killed <-chan struct{}
+}
+
+func (s lifetimeSession) Close() error { <-s.killed; return nil }
+
+func TestCloseKillsAServerThatDoesNotEndInTime(t *testing.T) {
+	reg := newFixtureRegistry(t, "unused")
+	lifetime, stop := context.WithCancel(reg.Connections.lifeCtx)
+	reg.Connections.sessions[sessionRef{providerID: "fixture"}] = &pooledSession{sess: lifetimeSession{killed: lifetime.Done()}, stop: func() {}}
+	defer stop()
+	over, end := context.WithCancel(t.Context())
+	end()
+	closed := make(chan error, 1)
+	go func() { closed <- reg.Close(over) }()
+	testutil.FailErr(t, "close", testutil.Receive(t, "the registry closed", closed))
+}
+
 func newFixtureRegistry(t *testing.T, bin string) *Runtime {
 	t.Helper()
 	reg, err := NewRuntime(RuntimeOptions{Connector: SDKConnector{}})

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/workscope"
 )
 
 // DefaultStatusCacheTTL bounds board and client git staleness.
@@ -70,6 +71,7 @@ type StatusCache struct {
 	generations map[string]uint64
 	group       singleflight.Group
 	revision    uint64
+	refreshes   workscope.Group
 }
 
 var errStatusLoadSuperseded = errors.New("git status load superseded by invalidation")
@@ -93,6 +95,15 @@ func NewStatusCache(loader statusLoader, opts ...StatusCacheOption) *StatusCache
 		opt(c)
 	}
 	return c
+}
+
+// Stop refuses new background refreshes and cancels what runs.
+func (c *StatusCache) Stop() { c.refreshes.Stop() }
+
+// Close stops background refreshes and waits for it to end.
+func (c *StatusCache) Close(ctx context.Context) error {
+	c.Stop()
+	return c.refreshes.Wait(ctx)
 }
 
 // RegisterRepochangeObserver invalidates when refs, index, or working files
@@ -285,11 +296,17 @@ func (c *StatusCache) revalidate(ctx context.Context, key string) {
 		c.mu.Unlock()
 		return
 	}
+	work, finish, err := c.refreshes.Begin(context.WithoutCancel(ctx))
+	if err != nil {
+		c.mu.Unlock()
+		return
+	}
 	c.refreshing[key] = struct{}{}
 	c.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), statusCacheRefreshTimeout)
 	go func() {
+		defer finish()
+		ctx, cancel := context.WithTimeout(work, statusCacheRefreshTimeout)
 		defer cancel()
 		defer observability.GuardPanic("git.status_cache.revalidate")
 		defer func() {

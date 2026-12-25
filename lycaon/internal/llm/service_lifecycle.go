@@ -108,35 +108,29 @@ func startModelFeedRefresh(parent context.Context, feed *modelfeed.Feed) (contex
 	return cancel, done
 }
 
-// Close stops the model catalog refresh.
+// Close ends the refreshes and the providers. It returns ctx's error while one still runs.
 func (s *Service) Close(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
 	if s.CacheRefresh != nil {
 		s.CacheRefresh.Stop()
-		if s.cacheRefreshDone != nil {
-			select {
-			case <-s.cacheRefreshDone:
-			case <-ctx.Done():
-			}
-		}
 	}
 	if s.modelFeedRefreshCancel != nil {
 		s.modelFeedRefreshCancel()
 	}
-	if err := s.Registry.Close(ctx); err != nil {
-		return err
+	err := s.Registry.Close(ctx)
+	for _, refresh := range []<-chan struct{}{s.cacheRefreshDone, s.modelFeedRefreshDone} {
+		if refresh == nil {
+			continue
+		}
+		select {
+		case <-refresh:
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		}
 	}
-	if s.modelFeedRefreshDone == nil {
-		return nil
-	}
-	select {
-	case <-s.modelFeedRefreshDone:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return err
 }
 
 // NewRegistry builds providers from catalog and stored credentials.

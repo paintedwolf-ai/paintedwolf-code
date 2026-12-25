@@ -31,7 +31,7 @@ func TestDirectIndexMemoryAnswersWhenProviderMissesHost(t *testing.T) {
 
 	store, err := webindex.Open(t.Context(), filepath.Join(t.TempDir(), "web-index.db"))
 	testutil.FailErr(t, "open index", err)
-	t.Cleanup(func() { _ = store.Close() })
+	t.Cleanup(func() { _ = store.Close(context.Background()) })
 	store.QueuePage(t.Context(), webindex.Page{
 		URL:      target.URL + "/",
 		Title:    "Widget frobnicator review",
@@ -74,7 +74,7 @@ func TestDirectMemoryAnswersWithoutModel(t *testing.T) {
 
 	store, err := webindex.Open(t.Context(), filepath.Join(t.TempDir(), "web-index.db"))
 	testutil.FailErr(t, "open index", err)
-	t.Cleanup(func() { _ = store.Close() })
+	t.Cleanup(func() { _ = store.Close(context.Background()) })
 	store.QueuePage(t.Context(), webindex.Page{
 		URL:      target.URL + "/",
 		Title:    "Widget frobnicator review",
@@ -112,7 +112,7 @@ func TestDirectSearchIngestsIntoIndex(t *testing.T) {
 
 	store, err := webindex.Open(t.Context(), filepath.Join(t.TempDir(), "web-index.db"))
 	testutil.FailErr(t, "open index", err)
-	t.Cleanup(func() { _ = store.Close() })
+	t.Cleanup(func() { _ = store.Close(context.Background()) })
 
 	d := discovererSeedingURLsWithIndex(t, discovery, store, srv.URL)
 	hits, err := d.Search(context.Background(), DirectRequest{Query: "widget frobnicator guide", MaxResults: 2})
@@ -149,7 +149,7 @@ func TestDirectDeadIndexMemoryURLEvicted(t *testing.T) {
 
 	store, err := webindex.Open(t.Context(), filepath.Join(t.TempDir(), "web-index.db"))
 	testutil.FailErr(t, "open index", err)
-	t.Cleanup(func() { _ = store.Close() })
+	t.Cleanup(func() { _ = store.Close(context.Background()) })
 	deadURL := dead.URL + "/gone/widget-frobnicator-review"
 	store.QueuePage(t.Context(), webindex.Page{URL: deadURL, Title: "widget frobnicator review", Verified: true})
 	store.Flush()
@@ -185,7 +185,7 @@ func TestDirectMemoryAnswersFromWarmIndex(t *testing.T) {
 
 	store, err := webindex.Open(t.Context(), filepath.Join(t.TempDir(), "web-index.db"))
 	testutil.FailErr(t, "open index", err)
-	t.Cleanup(func() { _ = store.Close() })
+	t.Cleanup(func() { _ = store.Close(context.Background()) })
 	store.QueuePage(t.Context(), webindex.Page{URL: page.URL + "/", Title: "Widget frobnicator review", Verified: true})
 	store.Flush()
 

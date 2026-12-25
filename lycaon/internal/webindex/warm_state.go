@@ -91,8 +91,7 @@ func (s *Store) QueueActivity(ctx context.Context, a WarmActivity) {
 	if at.IsZero() {
 		at = time.Now()
 	}
-	ctx = context.WithoutCancel(ctx)
-	s.enqueue(func(db *sql.DB) error {
+	s.enqueue(ctx, func(ctx context.Context, db *sql.DB) error {
 		if _, err := db.ExecContext(ctx, `INSERT INTO warm_activity (at, trigger, tier, topic, hosts, pages, duration_ms, skip_reason, session_id, tool_call_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			at.Unix(), a.Trigger, a.Tier, strings.TrimSpace(a.Topic),
@@ -143,7 +142,7 @@ func (s *Store) ReserveSeedWarm(ctx context.Context, at time.Time, window time.D
 	}
 	cutoff := at.Add(-window).Unix()
 	reserved := false
-	err := s.syncWrite(ctx, func(db *sql.DB) error {
+	err := s.syncWrite(ctx, func(ctx context.Context, db *sql.DB) error {
 		if _, err := db.ExecContext(ctx, `DELETE FROM seed_warm_reservations WHERE at < ?`, cutoff); err != nil {
 			return err
 		}
@@ -204,8 +203,7 @@ func (s *Store) SetWarmState(ctx context.Context, key, value string) {
 	if s == nil || strings.TrimSpace(key) == "" {
 		return
 	}
-	ctx = context.WithoutCancel(ctx)
-	s.enqueue(func(db *sql.DB) error {
+	s.enqueue(ctx, func(ctx context.Context, db *sql.DB) error {
 		if _, err := db.ExecContext(ctx, `INSERT INTO warm_state (key, value) VALUES (?, ?)
 			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value); err != nil {
 			return fmt.Errorf("write warm state: %w", err)

@@ -18,7 +18,9 @@ type startupBootstrap struct {
 }
 
 func (b *startupBootstrap) closeFailedBuild(ctx context.Context) {
-	_ = b.resources.Close(ctx)
+	if err := b.resources.Release(ctx); err != nil {
+		slog.ErrorContext(ctx, "the start ended and left parts open", "error", err)
+	}
 }
 
 func (b *startupBootstrap) initObservability() error {

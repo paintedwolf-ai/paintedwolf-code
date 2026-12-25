@@ -202,7 +202,7 @@ func runDecideProbe(args []string) error {
 		cards = append(cards, turnload.ToolCard{Name: name, Description: descriptions[name]})
 	}
 	client := bialy.New(bialy.ConfigFromEnvironment())
-	defer func() { _ = client.Close() }()
+	defer func() { _ = client.Close(context.Background()) }()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if err := client.Warm(ctx); err != nil {

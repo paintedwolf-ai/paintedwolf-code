@@ -22,6 +22,8 @@ var ErrPricingMultipleSources = errors.New("pricing permits at most one selected
 // ErrPricingSourceDisabled is returned when explicitly refreshing a disabled feed.
 var ErrPricingSourceDisabled = errors.New("pricing source is disabled")
 
+var errPricingClosed = errors.New("pricing is closed")
+
 // ErrPricingUnknownSource reports an unknown pricing source.
 var ErrPricingUnknownSource = errors.New("unknown pricing source")
 

@@ -194,6 +194,8 @@ func trimBuf(s string) string {
 	return s[len(s)-max:]
 }
 
+var errPoolClosed = errors.New("the browser pool is closed")
+
 // Pool manages a reusable headless browser for a sidecar process.
 type Pool struct {
 	mu           sync.Mutex
@@ -203,6 +205,7 @@ type Pool struct {
 	downloads    string
 	projector    *captureprojection.Projector
 	disconnected <-chan struct{}
+	closed       bool
 }
 
 // SetCaptureProjector installs the shared safe capture projection.
@@ -240,6 +243,9 @@ func (p *Pool) Browser(ctx context.Context) (*rod.Browser, error) {
 }
 
 func (p *Pool) browserLocked(ctx context.Context) (*rod.Browser, error) {
+	if p.closed {
+		return nil, errPoolClosed
+	}
 	if p.browser != nil {
 		select {
 		case <-p.disconnected:
@@ -287,6 +293,7 @@ func (p *Pool) Close() {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.closed = true
 	p.invalidateLocked()
 }
 
