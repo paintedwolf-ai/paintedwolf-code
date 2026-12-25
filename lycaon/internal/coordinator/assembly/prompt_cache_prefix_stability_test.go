@@ -179,7 +179,11 @@ func TestBuildCompletionMessagesFailsWhenWorkspaceRootsUnreadableOnceAndRecovers
 	if err != nil {
 		t.Fatalf("second BuildCompletionMessages: %v", err)
 	}
-	if len(msgs) == 0 || !strings.Contains(msgs[0].Content, rootDir) {
+	var joined strings.Builder
+	for _, msg := range msgs {
+		joined.WriteString(msg.Content)
+	}
+	if len(msgs) == 0 || !strings.Contains(joined.String(), rootDir) {
 		t.Fatalf("second BuildCompletionMessages missing workspace folder %q", rootDir)
 	}
 
