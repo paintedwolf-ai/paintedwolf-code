@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -87,6 +88,7 @@ func (f *endingFixture) ask(ctx context.Context) error {
 
 func newEndingFixture(t *testing.T, ofWorker bool) *endingFixture {
 	t.Helper()
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	database := testdbfixture.Open(t, "store.db")
 	faults := &testdbfixture.FailOnce{Handle: database}
 	f := &endingFixture{
