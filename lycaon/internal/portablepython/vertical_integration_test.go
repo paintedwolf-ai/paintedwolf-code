@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -37,13 +38,7 @@ import (
 
 func newRealPortablePythonService(t *testing.T) *portablepython.Service {
 	t.Helper()
-	imageDir := strings.TrimSpace(os.Getenv(portablepython.EnvImageDir))
-	if imageDir == "" {
-		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			t.Fatal("required portable Python image directory is missing")
-		}
-		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; skipping actual end-to-end CPython/WASI vertical integration test")
-	}
+	imageDir := bundledpython.ImageDir(t)
 	svc, err := portablepython.NewService(context.Background(), portablepython.ServiceConfig{
 		ImageDir:    imageDir,
 		ScratchRoot: t.TempDir(),
@@ -346,8 +341,8 @@ func TestDirectPythonToolSchemaAndValidation(t *testing.T) {
 		t.Fatalf("expected unconfigured error, got %v", err)
 	}
 
-	// When PW_PORTABLE_PYTHON_IMAGE_DIR is set, verify live toolhost dispatch!
-	if strings.TrimSpace(os.Getenv(portablepython.EnvImageDir)) != "" {
+	// A run that covers the bundled Python also verifies live toolhost dispatch.
+	if bundledpython.Required() {
 		svc := newRealPortablePythonService(t)
 		rt.Commands.SetPortablePython(svc)
 		wsDir := t.TempDir()

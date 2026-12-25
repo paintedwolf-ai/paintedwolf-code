@@ -24,7 +24,7 @@ Human commands carry the run revision they displayed, so a stale approval, trans
 
 Every human prompt and host wake is persisted as a submission, with a stable operation identity and session-local order, before it executes, so a crash never loses accepted direction. Retries reuse the identity and cannot duplicate a user row. Startup resumes queued human submissions in order but drops a wake whose initiator is gone.
 
-Text sent while the session is busy queues. The editable queue is a projection of submissions, not a second execution source: claiming its head is one transaction, so a failed claim leaves the draft intact. **Send** hands the head to the running loop at its next safe boundary as a `user_continuation` inside the open turn; an obsolete uncommitted proposal is withdrawn, and started tools and workers continue. A withdrawn proposal stays in the transcript as audit but never enters model history, which also closes any tool call no result answers, because providers reject an unanswered call and the rows replay on every later turn.
+Text sent while the session is busy queues. The editable queue is a projection of submissions, not a second execution source: claiming its head is one transaction, so a failed claim leaves the draft intact. Linked prompts are asked as one message, except a slash command: it is always a request of its own, and what is linked behind it follows as the next one. A prompt whose turn had begun, or whose message is stored, is no longer a draft: after a restart it runs again as it was sent, and stopping the chat cancels it and keeps its text in the chat, while waiting drafts stay. **Send** hands the head to the running loop at its next safe boundary as a `user_continuation` inside the open turn; an obsolete uncommitted proposal is withdrawn, and started tools and workers continue. A withdrawn proposal stays in the transcript as audit but never enters model history, which also closes any tool call no result answers, because providers reject an unanswered call and the rows replay on every later turn.
 
 **Keep going** is a typed recovery action anchored on the last message the person saw, not intent inferred from text; a stale anchor is refused with what changed. It preserves the turn clock, budgets, and phase, and cannot answer a pending approval.
 
@@ -38,7 +38,7 @@ An explicit `wait()` result is a durable delivery obligation that retries until 
 
 The host publishes `idle` with one terminal disposition only at that boundary; a client never infers completion from a model call ending or a lull in tools. When admitted human direction will run next, `Session.prompt_pending` is already true on that idle event ([Host contract](host-contract.md#2-prompt-loop-sequence)).
 
-Stop is a root-session barrier: it blocks admission, converges turns and descendants, settles receipts, and only then reports `user_stopped`. With a next-turn queue, Stop preserves the queue and dispatches its head, because queued direction is the person's reason to stop. Convergence is bounded, so a tool that never unwinds cannot hold the session.
+Stop is a root-session barrier: it blocks admission, converges turns and descendants, settles receipts, and only then reports `user_stopped`. With a next-turn queue, Stop preserves the queue and dispatches its head, because queued direction is the person's reason to stop. A prompt that Stop meets after it was taken from the queue and before its turn opened goes back to the front of the queue, which then holds until the person sends it. Convergence is bounded, so a tool that never unwinds cannot hold the session.
 
 ### View context
 
@@ -73,6 +73,16 @@ The host journals the plan, applies it through the same effect boundary and vers
 ## Chat lifecycle
 
 Delete is one lifecycle transition, not a cascade: held processes are disposed before their parent disappears, and grants that rely on the session end in the same operation.
+
+### Creation and preparation
+
+A chat and its task start, the boundary its changes are reviewed against, commit in one transaction. If the first turn recorded no boundary of its own, the chat's changes are measured from the task start, never from a later turn, which would hide work. Preparation interrupted by an engine stop resumes for each chat separately and ends as ready or failed. A chat stored for a blueprint launch says so until the launch arms it with the blueprint or starts its workflow. If the engine stops in between, the empty chat is removed at the next start, because the person never saw it and launches again.
+
+### Reading and exporting
+
+A chat opens whole or returns an error: a part that could not be read must not look absent. A workflow run that cannot continue is known state, so its chat still opens. A run whose own stored definition this version cannot use ends when the person next writes, and the message is accepted. A run whose version is only missing from the catalog stays, because the version can return.
+
+An export reads the transcript from one snapshot. It carries messages, tool results, worker results and the file changes recorded with them in full, because the file has no later read to fetch them. JSON holds each changed file whole, before and after, even for a one-line change; Markdown shows only the diff. For changes past the recorded bound it states how many more files changed. JSON is the transcript as the API returns it; Markdown is the same conversation to read, without the internal rows the chat page hides.
 
 ### Order: activity, record changes, and pins
 
