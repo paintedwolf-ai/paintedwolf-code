@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/howl/schema"
-	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -38,7 +40,6 @@ func TestStoredFactsListWhatTheProjectLists(t *testing.T) {
 
 	catalog := sourcecatalog.New()
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
-	catalog.Trees.SetDeclarationExtractor(projectsource.DefaultDeclarationExtractor())
 	objects, err := schema.Objects()
 	testutil.FailErr(t, "schema", err)
 	pathColumn := map[string]int{}
@@ -100,7 +101,6 @@ func TestFirstReadingSaysHowFarItIs(t *testing.T) {
 	}
 	catalog := sourcecatalog.New()
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
-	catalog.Trees.SetDeclarationExtractor(projectsource.DefaultDeclarationExtractor())
 	view, _, _ := scopedSource(t, root, tc)
 	view.Catalog = catalog
 	ctx, stop := context.WithCancel(t.Context())
@@ -114,5 +114,76 @@ func TestFirstReadingSaysHowFarItIs(t *testing.T) {
 	}
 	if filling.Read < 0 || filling.Read >= filling.Total || filling.Total != total {
 		t.Errorf("%d of %d files read, want fewer than all of %d", filling.Read, filling.Total, total)
+	}
+}
+
+// What TestLateReportsRefuseNothing says of files that are read holds for
+// stored facts: a late report refuses nothing, and a changed file refuses every
+// statement but the first, which reads again.
+func TestLateReportsKeepStoredFacts(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	for _, status := range []repochange.SettleStatus{repochange.SettleUnproven, repochange.SettleQuiet} {
+		for _, reported := range []string{"first statement", "between statements", "later statement"} {
+			for _, changed := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%v/%s/changed=%v", status, reported, changed), func(t *testing.T) {
+					root := t.TempDir()
+					writeSurveyFixtureFile(t, root, "a.py", []byte("def old(): return 1\n"))
+					writeSurveyFixtureFile(t, root, "b.py", []byte("def kept(): return 1\n"))
+					repochangetest.Watch(t, root)
+					tc := testfixture.Context(root)
+					tc.Identity.ProjectID = "p"
+					v, _, _ := scopedSource(t, root, tc)
+					v.Catalog = sourcecatalog.New()
+					t.Cleanup(func() { testutil.FailErr(t, "drain catalog", v.Catalog.Drain(context.Background())) })
+					v.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus { return status }
+					report := func() {
+						if changed {
+							writeSurveyFixtureFile(t, root, "a.py", []byte("def new(): return 1\n"))
+						}
+						repochange.Notify(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher})
+					}
+					ask := func(during bool) ([]string, error) {
+						var names []string
+						answered, err := v.ReadFacts(t.Context(), relation.Question{}, func(_ []graph.File, _ bool, facts *filefacts.Reader) error {
+							names = nil
+							heads, err := facts.Heads()
+							for _, h := range heads {
+								decls, declErr := facts.Decls(h.ID)
+								err = errors.Join(err, declErr)
+								for _, d := range decls {
+									if d.Name != h.Path { // The file as a module.
+										names = append(names, d.Name)
+									}
+								}
+							}
+							if during {
+								report()
+							}
+							return err
+						})
+						if err == nil && !answered {
+							err = errors.New("stored facts gave no answer")
+						}
+						return names, err
+					}
+					want := []string{"old", "kept"}
+					got, err := ask(reported == "first statement")
+					testutil.FailErr(t, "first statement", err)
+					if reported == "first statement" && changed {
+						want[0] = "new"
+					}
+					if !slices.Equal(got, want) {
+						t.Fatalf("first statement has %q, want %q", got, want)
+					}
+					if reported == "between statements" {
+						report()
+					}
+					got, err = ask(reported == "later statement")
+					if refused := changed && reported != "first statement"; errors.Is(err, graph.ErrRevoked) != refused || !refused && (err != nil || !slices.Equal(got, want)) {
+						t.Fatalf("later statement has %q, %v, want %q or refused %v", got, err, want, refused)
+					}
+				})
+			}
+		}
 	}
 }
