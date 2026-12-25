@@ -317,7 +317,14 @@ func outsideWithFiles(t *testing.T) string {
 func asked(plans []wire.ApprovalPlan) []string {
 	lines := make([]string, len(plans))
 	for i, plan := range plans {
-		lines[i] = fmt.Sprintf("%s: %s (%v)", plan.Presentation.Command, plan.Presentation.Impact, plan.Reasons)
+		var files []string
+		for _, subject := range plan.PathSubjects {
+			files = append(files, subject.Path)
+		}
+		for _, change := range plan.Presentation.FileChanges {
+			files = append(files, change.Operation+" "+change.Path)
+		}
+		lines[i] = fmt.Sprintf("%s %v (%v)", plan.Presentation.Command, files, plan.Reasons)
 	}
 	return lines
 }

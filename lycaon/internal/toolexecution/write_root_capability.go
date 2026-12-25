@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
-	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -142,13 +141,8 @@ func (e *Boundary) reviewOutsideOutput(ctx context.Context, tc tools.ToolContext
 	if e.Approvals.approvalGate == nil {
 		return nil, nil
 	}
-	const tool = toolcontract.ToolWrite
-	words := commandprogram.ArgvReview{OperationID: tool, Command: operator, Operands: []string{path}, Options: []commandprogram.ReviewedOption{}}
-	args := words.Arguments()
-	action := e.outsideFileAction(ctx, tc, tool, args, hitl.NativePathTarget{Path: path, Write: true})
-	action.Invocation.ActionID = executionID
-	action.Invocation.BoundStages = []toolcontract.ExecutionStage{{ExecutionID: executionID, OperationID: tool, Argv: []string{operator, path}}}
-	action.Presentation.Command = operator + " " + path
+	action := e.outsideFileAction(ctx, tc, executionID, operator, hitl.NativePathTarget{Path: path, Write: true})
+	args := action.Invocation.Args
 	result, err := e.evaluateOutsideFile(ctx, tc, action)
 	if err != nil || !result.Required() {
 		return nil, err
@@ -163,7 +157,7 @@ func (e *Boundary) reviewOutsideOutput(ctx context.Context, tc tools.ToolContext
 			reject.Data = map[string]any{}
 		}
 		reject.Data["path"] = path
-		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, reject)
+		return nil, e.Rejections.rejectBeforeInvoke(ctx, action.Invocation.Tool, tc.Identity.Agent, args, reject)
 	}
 	return result, nil
 }

@@ -114,6 +114,26 @@ func TestAWalkOfAnAllowedFolderLeavesOutSensitiveFiles(t *testing.T) {
 	})
 }
 
+// requireOnlyKeyFileWritten checks that a walk of the project asks nothing. A
+// folder copy still asks before it writes a file into a folder of keys.
+func requireOnlyKeyFileWritten(t *testing.T, command string, plans []wire.ApprovalPlan) {
+	t.Helper()
+	want := 0
+	if strings.HasPrefix(command, "cp ") {
+		want = 1
+	}
+	if len(plans) != want {
+		t.Errorf("%d approvals in the project, want %d: %v", len(plans), want, asked(plans))
+	}
+	for _, plan := range plans {
+		for _, change := range plan.Presentation.FileChanges {
+			if !strings.HasSuffix(change.Path, "/.ssh/known") {
+				t.Errorf("asked about %s", change.Path)
+			}
+		}
+	}
+}
+
 // The same holds in the project, where an ordinary walk asks nothing.
 func TestAWalkOfTheProjectLeavesOutSensitiveFiles(t *testing.T) {
 	p := newProgramHost(t, gate.PostureBalanced)
@@ -139,9 +159,7 @@ func TestAWalkOfTheProjectLeavesOutSensitiveFiles(t *testing.T) {
 	} {
 		t.Run(command, func(t *testing.T) {
 			_, s := project(t, command)
-			if plans := allowEveryCard(t, s); len(plans) != 0 {
-				t.Errorf("%d approvals in the project, want none: %v", len(plans), asked(plans))
-			}
+			requireOnlyKeyFileWritten(t, command, allowEveryCard(t, s))
 			want.require(t, s)
 		})
 	}
@@ -150,8 +168,8 @@ func TestAWalkOfTheProjectLeavesOutSensitiveFiles(t *testing.T) {
 		t.Run(command+"/ends with its status", func(t *testing.T) {
 			folder, s := project(t, command+" && rm -r work")
 			testutil.FailErr(t, "drop the link", os.Remove(filepath.Join(folder, "work", "settings")))
-			if plans := allowEveryCard(t, s); status != 0 && len(plans) != 0 {
-				t.Errorf("%d approvals for a copy in the project, want none: %v", len(plans), asked(plans))
+			if plans := allowEveryCard(t, s); status != 0 {
+				requireOnlyKeyFileWritten(t, command, plans)
 			}
 			foundFilesWalk{leavesOut: true}.require(t, s)
 			if got := s.outcome(t, "program-1").Status; got != status {
@@ -205,12 +223,12 @@ func TestAQuestionFollowsWhatACommandTouches(t *testing.T) {
 		target string
 		asks   int
 	}{
-		"to a listed file":     {target: "work/.env", asks: 1},
-		"to a file outside":    {target: "OUT/a.txt", asks: 1},
-		"to an ordinary file":  {target: "work/a.txt"},
-		"to a missing file":    {target: "work/missing.txt"},
-		"to a folder outside":  {target: "OUT/sub"},
-		"to a protected place": {target: "work/.ssh"},
+		"to a listed file":    {target: "work/.env", asks: 1},
+		"to a file outside":   {target: "OUT/a.txt", asks: 1},
+		"to an ordinary file": {target: "work/a.txt"},
+		"to a missing file":   {target: "work/missing.txt"},
+		"to a folder outside": {target: "OUT/sub"},
+		"to a folder of keys": {target: "work/.ssh"},
 	} {
 		commands := map[string]int{"rm link": 0, "mv link moved": 0}
 		if strings.HasSuffix(link.target, "a.txt") || strings.HasSuffix(link.target, ".env") {
