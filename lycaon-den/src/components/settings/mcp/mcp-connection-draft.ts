@@ -10,6 +10,8 @@ export type ConnectionDraft = {
   credentialWire: McpCredentialWire;
   credentialHeader: string;
   envText: string;
+  /** Allowed sign-in addresses, one per line. */
+  signInAddresses: string;
 };
 
 export type AddDraft = ConnectionDraft & {
@@ -26,6 +28,7 @@ export function emptyConnectionDraft(): ConnectionDraft {
     credentialWire: "bearer",
     credentialHeader: "",
     envText: "",
+    signInAddresses: "",
   };
 }
 
@@ -44,6 +47,7 @@ export function draftFromProvider(provider: McpProvider): ConnectionDraft {
     credentialWire: normalizeCredentialWire(provider.credential_wire),
     credentialHeader: provider.credential_header ?? "",
     envText: "",
+    signInAddresses: (provider.sign_in_addresses ?? []).join("\n"),
   };
 }
 
@@ -63,6 +67,7 @@ export function connectionBodyFromDraft(
   d: ConnectionDraft,
   httpURL?: string,
   lockCredentialWire?: boolean,
+  offersSignIn?: boolean,
 ): UpdateMcpProviderRequest {
   const body: UpdateMcpProviderRequest = {};
   if (d.transport === "stdio") {
@@ -79,6 +84,9 @@ export function connectionBodyFromDraft(
     if (d.token.trim()) body.token = d.token.trim();
     if (!lockCredentialWire) {
       applyCredentialWire(body, d.credentialWire, d.credentialHeader);
+    }
+    if (offersSignIn) {
+      body.sign_in_addresses = d.signInAddresses.split(/[\s,]+/).filter(Boolean);
     }
   }
   return body;

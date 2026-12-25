@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -146,6 +147,10 @@ func cloneProviderOverlay(ov MCPProviderOverlay) MCPProviderOverlay {
 	if ov.ToolLoading != nil {
 		tl := *ov.ToolLoading
 		out.ToolLoading = &tl
+	}
+	if ov.SignInAddresses != nil {
+		addresses := slices.Clone(*ov.SignInAddresses)
+		out.SignInAddresses = &addresses
 	}
 	return out
 }

@@ -61,13 +61,13 @@ func (r *ToolDiscovery) syncToolsLocked(ctx context.Context) error {
 	declarations := make([]evidence.MCPToolDeclaration, 0)
 	toolRefs := map[string]registeredTool{}
 	toolDefs := map[string][]sanitizedToolDefinition{}
-	syncErrors := map[string]string{}
+	syncErrors := map[string]*AdminError{}
 	syncOK := map[string]bool{}
 
 	for _, d := range discoveries {
 		if d.err != nil {
 			logSyncFailure(d.entry.ID, d.stage, d.err)
-			syncErrors[d.entry.ID] = SyncFailureCode(d.err)
+			syncErrors[d.entry.ID] = SyncFailure(d.err)
 			r.Connections.closeProviderSessions(d.entry.ID)
 			continue
 		}
@@ -80,7 +80,7 @@ func (r *ToolDiscovery) syncToolsLocked(ctx context.Context) error {
 			def, sanitized, declaration, err := r.buildToolDefinition(d.entry, tool)
 			if err != nil {
 				logSyncFailure(d.entry.ID, "register_tool", err)
-				syncErrors[d.entry.ID] = SyncFailureCode(err)
+				syncErrors[d.entry.ID] = SyncFailure(err)
 				registered = false
 				break
 			}
@@ -90,7 +90,7 @@ func (r *ToolDiscovery) syncToolsLocked(ctx context.Context) error {
 			if _, duplicate := providerRefs[def.Meta.Name]; duplicate {
 				err := fmt.Errorf("duplicate tool definition %q", def.Meta.Name)
 				logSyncFailure(d.entry.ID, "register_tool", err)
-				syncErrors[d.entry.ID] = SyncFailureCode(err)
+				syncErrors[d.entry.ID] = SyncFailure(err)
 				registered = false
 				break
 			}
@@ -105,7 +105,7 @@ func (r *ToolDiscovery) syncToolsLocked(ctx context.Context) error {
 			if err := r.observeProviderToolDefinitions(d.entry.ID, providerDefs); err != nil {
 				// Unreadable pin state holds only this provider at its last published generation.
 				logSyncFailure(d.entry.ID, "pin_tool_definitions", err)
-				syncErrors[d.entry.ID] = CodeToolPinUnreadable
+				syncErrors[d.entry.ID] = AdminWrap(CodeToolPinUnreadable, err)
 				registered = false
 			}
 		}

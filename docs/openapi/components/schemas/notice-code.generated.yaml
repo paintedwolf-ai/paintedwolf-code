@@ -6,6 +6,7 @@ components:
       enum:
         - attachment_scanned_no_text
         - coordinator_not_continued
+        - endpoint_redirected
         - grounding_escalated
         - host_fault
         - model_refused

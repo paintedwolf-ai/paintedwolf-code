@@ -129,7 +129,7 @@ func validateProviderOverlayFields(node *yaml.Node) error {
 		"id": {}, "url": {}, "command": {}, "args": {}, "env": {},
 		"headers": {}, "token": {}, "version": {}, "enabled": {},
 		"recipe": {}, "credential_wire": {}, "credential_header": {},
-		"tool_loading": {},
+		"tool_loading": {}, "sign_in_addresses": {},
 	}
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		key := node.Content[i].Value

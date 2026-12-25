@@ -629,6 +629,9 @@ const (
 	// ApiErrorCodeProviderRequestRejected provider returned a terminal HTTP
 	// request rejection (SSE host_error)
 	ApiErrorCodeProviderRequestRejected ApiErrorCode = "provider_request_rejected"
+	// ApiErrorCodeEndpointRedirected a provider address answered with a redirect
+	// that would take the request and its credentials elsewhere
+	ApiErrorCodeEndpointRedirected ApiErrorCode = "endpoint_redirected"
 	// ApiErrorCodeProviderUnreachable provider request never reached the
 	// configured endpoint (SSE host_error)
 	ApiErrorCodeProviderUnreachable ApiErrorCode = "provider_unreachable"
@@ -1283,6 +1286,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeProviderServerError,
 	ApiErrorCodeThinkingOverrideUnavailable,
 	ApiErrorCodeProviderRequestRejected,
+	ApiErrorCodeEndpointRedirected,
 	ApiErrorCodeProviderUnreachable,
 	ApiErrorCodeProviderSilent,
 	ApiErrorCodeModelRefused,
@@ -2267,6 +2271,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeProviderToolCallsInProse,
 		ApiErrorCodeProviderServerError,
 		ApiErrorCodeProviderRequestRejected,
+		ApiErrorCodeEndpointRedirected,
 		ApiErrorCodeProviderUnreachable,
 		ApiErrorCodeModelCatalogRefreshFailed,
 		ApiErrorCodeMcpSyncFailed,

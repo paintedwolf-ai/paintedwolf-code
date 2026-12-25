@@ -19,6 +19,9 @@ components:
           x-go-type: "string"
           $ref: ../api-error-code.generated.yaml#/components/schemas/ApiErrorCode
           description: Catalog code when the row failed a trust gate or sync.
+        failure_address:
+          type: string
+          description: Address the failure is about, when `code` names one.
         notice:
           x-go-pointer: true
           $ref: ../common.yaml#/components/schemas/NoticeCopy
@@ -115,6 +118,9 @@ components:
           x-go-type: "string"
           $ref: ../api-error-code.generated.yaml#/components/schemas/ApiErrorCode
           description: Catalog code for the most recent sync failure or RejectedRow reason.
+        failure_address:
+          type: string
+          description: Address the failure is about, when `last_error` names one.
         notice:
           x-go-pointer: true
           $ref: ../common.yaml#/components/schemas/NoticeCopy
@@ -176,6 +182,11 @@ components:
         credential_header:
           type: string
           description: Header name when credential_wire is header.
+        sign_in_addresses:
+          type: array
+          items:
+            type: string
+          description: Origins the person lets this provider name for sign-in, wherever they are.
     McpRecipeAuth:
       type: string
       enum:
@@ -428,6 +439,14 @@ components:
           x-go-pointer: true
           type: string
           description: Header name when credential_wire is header.
+        sign_in_addresses:
+          x-go-pointer: true
+          type: array
+          items:
+            type: string
+          description: >
+            Origins this provider may name for sign-in, wherever they are.
+            Replaces the list; remote http:// is refused.
     McpProviderListResponse:
       x-go-generate: true
       type: object

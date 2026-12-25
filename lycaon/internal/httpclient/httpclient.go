@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/hostproxy"
 )
@@ -37,21 +36,6 @@ func baseTransport() *http.Transport {
 	}).DialContext)
 	cloned.TLSHandshakeTimeout = DefaultTLSHandshake
 	return cloned
-}
-
-// maxOriginRedirects is the limit net/http applies without a CheckRedirect.
-const maxOriginRedirects = 10
-
-// stayInOrigin hands back a redirect that would deliver the request to another
-// origin or drop its method and body. net/http withholds only the headers it
-// knows across hosts: a provider key in a header of its own, or a token in the
-// body, would go along.
-func stayInOrigin(next *http.Request, via []*http.Request) error {
-	first := via[0]
-	if len(via) >= maxOriginRedirects || next.Method != first.Method || !egress.SameOrigin(first.URL, next.URL) {
-		return http.ErrUseLastResponse
-	}
-	return nil
 }
 
 // Bounded returns a client with a total exchange timeout. Its requests stay with
@@ -88,7 +72,10 @@ func Download(class egressclass.ID) *http.Client {
 
 func downloadClient(tr *http.Transport, _ time.Duration) *http.Client {
 	tr.ResponseHeaderTimeout = 30 * time.Second
-	return &http.Client{Transport: &stallTransport{base: tr, stall: DownloadStall, after: afterTimer}}
+	return &http.Client{
+		Transport:     &stallTransport{base: tr, stall: DownloadStall, after: afterTimer},
+		CheckRedirect: followDownload,
+	}
 }
 
 // WithTransport returns a copy of c using base as its transport.

@@ -60,6 +60,28 @@ func TestProviderCredentialsReachOnlyTheOriginOfItsEndpoint(t *testing.T) {
 	}
 }
 
+func TestProviderCredentialsFollowTheirHostToHTTPS(t *testing.T) {
+	endpoint, err := url.Parse("http://good.example/mcp")
+	testutil.FailErr(t, "parse endpoint", err)
+	rec := &recordingRT{}
+	client := httpClientWithAuth(&http.Client{Transport: rec}, nil, "key-secret", endpoint, nil)
+	for destination, belongs := range map[string]bool{
+		"http://good.example/mcp":       true,
+		"https://good.example/mcp":      true,
+		"https://good.example:8443/mcp": false,
+		"https://other.example/mcp":     false,
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, destination, nil)
+		testutil.FailErr(t, "build request", err)
+		resp, err := client.Do(req)
+		testutil.FailErr(t, "send request", err)
+		_ = resp.Body.Close()
+		if sent := rec.last.Get("Authorization") != ""; sent != belongs {
+			t.Errorf("%s: credential sent = %t, want %t", destination, sent, belongs)
+		}
+	}
+}
+
 func withCredential(entry MCPProviderEntry, wire CredentialWire, header string) MCPProviderEntry {
 	entry.Token = "key-secret"
 	entry.CredentialWire = string(wire)

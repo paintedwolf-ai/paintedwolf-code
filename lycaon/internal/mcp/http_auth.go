@@ -29,7 +29,7 @@ func HTTPAuthHeaders(entry MCPProviderEntry) http.Header {
 }
 
 // headerRoundTripper adds a provider's credentials to requests for the origin of
-// its configured endpoint.
+// its configured endpoint, or to that host once it answers over https.
 type headerRoundTripper struct {
 	base     http.RoundTripper
 	headers  http.Header
@@ -44,7 +44,7 @@ func (t *headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 		base = http.DefaultTransport
 	}
 	clone := req.Clone(req.Context())
-	if egress.SameOrigin(req.URL, t.endpoint) {
+	if egress.SameOriginOrSecured(t.endpoint, req.URL) {
 		for k, vals := range t.headers {
 			for _, v := range vals {
 				clone.Header.Set(k, v)

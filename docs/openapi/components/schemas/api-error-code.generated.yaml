@@ -223,6 +223,7 @@ components:
         - provider_server_error
         - thinking_override_unavailable
         - provider_request_rejected
+        - endpoint_redirected
         - provider_unreachable
         - provider_silent
         - model_refused

@@ -6422,8 +6422,10 @@ type McpCheckRow struct {
 	ProviderID string            `json:"provider_id,omitempty"`
 	Status     McpCheckRowStatus `json:"status"`
 	// Catalog code when the row failed a trust gate or sync.
-	Code   string      `json:"code,omitempty"`
-	Notice *NoticeCopy `json:"notice,omitempty"`
+	Code string `json:"code,omitempty"`
+	// Address the failure is about, when `code` names one.
+	FailureAddress string      `json:"failure_address,omitempty"`
+	Notice         *NoticeCopy `json:"notice,omitempty"`
 }
 
 // McpOAuthCancelRequest
@@ -6462,6 +6464,8 @@ type McpProvider struct {
 	Status           McpProviderStatus `json:"status,omitempty"`
 	// Catalog code for the most recent sync failure or RejectedRow reason.
 	LastError string `json:"last_error,omitempty"`
+	// Address the failure is about, when `last_error` names one.
+	FailureAddress string `json:"failure_address,omitempty"`
 	// Rendered copy for `last_error`.
 	Notice    *NoticeCopy `json:"notice,omitempty"`
 	ToolCount *int        `json:"tool_count,omitempty"`

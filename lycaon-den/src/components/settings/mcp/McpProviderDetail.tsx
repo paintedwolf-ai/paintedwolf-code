@@ -310,6 +310,7 @@ export function McpProviderDetailCard(props: McpProviderDetailCardProps) {
               tokenHint={provider().credential_hint}
               showToken={provider().auth !== MCP_RECIPE_AUTH.NONE}
               lockCredentialWire={providerLocksCredentialWire(provider())}
+              showSignInAddresses={providerOffersSignIn(provider(), props.projectLocal)}
             />
             <InlineNotice
               notice={props.connectionError()}

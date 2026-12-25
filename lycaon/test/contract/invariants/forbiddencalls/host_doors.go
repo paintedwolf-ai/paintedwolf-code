@@ -98,18 +98,51 @@ var hostDoors = []invariants.Invariant{{
 				r.ReportAt(ref.Pos, "http.%s has no deadline; use internal/httpclient", ref.Object.Name)
 			}, unboundedHTTP...)
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				lit, ok := n.(*ast.CompositeLit)
-				if !ok || invariants.TypeName(lit.Type) != "Client" || setsField(lit, "CheckRedirect") {
-					return true
-				}
-				if id, ok := r.Qualified(f, lit.Type); ok && id.Is("net/http", "Client") && !r.Exempt(f.Rel) {
-					r.ReportAt(lit.Pos(), "http.Client follows a redirect to any origin; use internal/httpclient or decide it in CheckRedirect")
+				if at := undecidedRedirects(r, f, n); at.IsValid() && !r.Exempt(f.Rel) {
+					r.ReportAt(at, "http.Client follows a redirect to any origin; use internal/httpclient or decide it in CheckRedirect")
 				}
 				return true
 			})
 		}
 	},
 }}
+
+// undecidedRedirects reports where a node leaves the redirects of an http.Client
+// to net/http: a literal, variable or new value without CheckRedirect, or its removal.
+func undecidedRedirects(r *invariants.Run, f *invariants.GoFile, n ast.Node) token.Pos {
+	isClient := func(typ ast.Expr) bool {
+		if typ == nil || invariants.TypeName(typ) != "Client" {
+			return false
+		}
+		id, ok := r.Qualified(f, typ)
+		return ok && id.Is("net/http", "Client")
+	}
+	switch node := n.(type) {
+	case *ast.CompositeLit:
+		if !setsField(node, "CheckRedirect") && isClient(node.Type) {
+			return node.Pos()
+		}
+	case *ast.ValueSpec:
+		if len(node.Values) == 0 && isClient(node.Type) {
+			return node.Pos()
+		}
+	case *ast.CallExpr:
+		if fn, ok := node.Fun.(*ast.Ident); ok && fn.Name == "new" && len(node.Args) == 1 && isClient(node.Args[0]) {
+			return node.Pos()
+		}
+	case *ast.AssignStmt:
+		for i, left := range node.Lhs {
+			sel, ok := left.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "CheckRedirect" || i >= len(node.Rhs) {
+				continue
+			}
+			if value, ok := node.Rhs[i].(*ast.Ident); ok && value.Name == "nil" {
+				return node.Pos()
+			}
+		}
+	}
+	return token.NoPos
+}
 
 // walksDotSeparatedPath detects a string-keyed dotted-path read: a split on
 // "." and an assertion to map[string]any.

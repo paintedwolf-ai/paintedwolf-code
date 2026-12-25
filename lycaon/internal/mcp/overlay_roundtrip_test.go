@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -267,5 +268,58 @@ func TestDuplicateUserOverlayIDIsReported(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("duplicate id in the user overlay was not reported as duplicate_id")
+	}
+}
+
+// A person's own list is saved as origins, and nothing a project writes adds to it
+// or inherits it for another server.
+func TestAllowedSignInAddressesBelongToThePerson(t *testing.T) {
+	reg, globalPath := newRoundTripRegistry(t)
+	createRemote(t, reg, "probe", "https://a.example.com/mcp")
+	update := func(addresses ...string) (api.McpProvider, error) {
+		return reg.Administration.UpdateProvider(t.Context(), mcp.CallScope{}, "probe",
+			api.UpdateMcpProviderRequest{SignInAddresses: &addresses}, "")
+	}
+
+	row, err := update("https://Login.corp.example:443/authorize?x=1", "login.corp.example", "https://login.corp.example:8443")
+	testutil.FailErr(t, "allow addresses", err)
+	want := []string{"https://login.corp.example", "https://login.corp.example:8443"}
+	if !slices.Equal(row.SignInAddresses, want) {
+		t.Fatalf("addresses = %q, want %q", row.SignInAddresses, want)
+	}
+	for _, refused := range []string{"http://login.corp.example", "https://", "ftp://login.corp.example"} {
+		if _, err := update(refused); err == nil {
+			t.Errorf("%q was accepted", refused)
+		}
+	}
+	testutil.FailErr(t, "reload", reg.Catalog.Load(t.Context()))
+	if row, _ := reg.Catalog.GetProvider(t.Context(), mcp.CallScope{}, "probe"); !slices.Equal(row.SignInAddresses, want) {
+		t.Fatalf("addresses after reload = %q, want %q", row.SignInAddresses, want)
+	}
+
+	user, err := mcp.LoadUserMCPConfig(globalPath)
+	testutil.FailErr(t, "read overlay", err)
+	local := "http://127.0.0.1:8765/mcp"
+	for name, overlay := range map[string]mcp.MCPProviderOverlay{
+		"adds an address":  {ID: "probe", SignInAddresses: &[]string{"https://10.0.0.1"}},
+		"names its server": {ID: "probe", URL: &local},
+	} {
+		t.Run(name, func(t *testing.T) {
+			catalog, rejected, err := mcp.MergeMCPCatalog(nil, user, &mcp.UserMCPConfig{Providers: []mcp.MCPProviderOverlay{overlay}})
+			testutil.FailErr(t, "merge", err)
+			got := catalog[0].SignInAddresses
+			if overlay.URL == nil && (len(rejected) != 1 || !slices.Equal(got, want)) {
+				t.Errorf("rejected = %+v, addresses = %q, want the row refused and %q", rejected, got, want)
+			}
+			if overlay.URL != nil && (catalog[0].URL != local || len(got) != 0) {
+				t.Errorf("server = %q, addresses = %q, want the project's server without any", catalog[0].URL, got)
+			}
+		})
+	}
+
+	row, err = update()
+	testutil.FailErr(t, "clear the list", err)
+	if len(row.SignInAddresses) != 0 {
+		t.Fatalf("addresses after clearing = %q", row.SignInAddresses)
 	}
 }

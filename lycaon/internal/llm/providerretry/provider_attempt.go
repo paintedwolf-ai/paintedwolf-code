@@ -310,8 +310,8 @@ func (a ProviderAttempt) exhaustedWithRetryAfter(fault Fault, body []byte, attem
 	if fault.Transport() {
 		return TransportFaultError(a.ProviderID, a.Model, fault, attempts)
 	}
-	var formatted error
-	if a.Describe != nil {
+	formatted := fault.Err
+	if formatted == nil && a.Describe != nil {
 		formatted = a.Describe(fault.Status, body)
 	}
 	err := ExhaustedHTTPError(a.ProviderID, a.Model, fault.Status, attempts, formatted)
