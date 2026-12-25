@@ -823,10 +823,10 @@ func TestWorkerReadsNoRegisteredProjectRootsInvariant(t *testing.T) {
 		},
 		"second worktree substitution in worker": {
 			files: invariantstest.With(base, map[string]string{
-				"lycaon/internal/worker/workspace_roots.go": "package worker\nimport \"github.com/lycaon/lycaon/internal/project\"\nfunc TaskRootRefs() { _ = project.SubstituteWorktreeRoots(nil, nil) }\n",
+				"lycaon/internal/worker/workspace_roots.go": "package worker\nimport \"github.com/lycaon/lycaon/internal/project\"\nfunc TaskRootRefs() {\n\t_ = project.RootRefsFrom(nil)\n\t_ = project.SubstituteWorktreeRoots(nil, nil)\n}\n",
 			}),
 			file: "internal/worker/workspace_roots.go",
-			line: 3,
+			line: 5,
 		},
 		"ObservationRoots in worker": {
 			files: invariantstest.With(base, map[string]string{

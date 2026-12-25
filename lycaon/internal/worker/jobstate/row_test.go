@@ -5,14 +5,16 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 )
 
 func TestFromRowRejectsMalformedWorkspaceRootsJSON(t *testing.T) {
 	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t)
 	reader := Reader{}
 
 	t.Run("malformed object shape returns error", func(t *testing.T) {
-		_, err := reader.FromRow(ctx, nil, db.WorkerJobs{
+		_, err := reader.FromRow(ctx, sqlDB, db.WorkerJobs{
 			ID:                 "job-bad-roots",
 			WorkspaceRootsJson: "{}",
 		})
@@ -22,7 +24,7 @@ func TestFromRowRejectsMalformedWorkspaceRootsJSON(t *testing.T) {
 	})
 
 	t.Run("valid array populates WorkspaceRoots", func(t *testing.T) {
-		task, err := reader.FromRow(ctx, nil, db.WorkerJobs{
+		task, err := reader.FromRow(ctx, sqlDB, db.WorkerJobs{
 			ID:                 "job-good-roots",
 			WorkspaceRootsJson: `[{"id":"r1","path":"/wt/repo","is_primary":true}]`,
 		})
