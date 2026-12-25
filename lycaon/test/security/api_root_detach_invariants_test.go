@@ -228,7 +228,7 @@ func TestRootDetachDirectAPIStopsIdleAndArchivedBackgroundCommandsUnderDetachedR
 	forceW := httptest.NewRecorder()
 	h.Server.ServeHTTP(forceW, forceReq)
 	if forceW.Code != http.StatusOK {
-		t.Fatalf("forced detach status = %d want 204; body=%s", forceW.Code, forceW.Body.String())
+		t.Fatalf("forced detach status = %d want 200; body=%s", forceW.Code, forceW.Body.String())
 	}
 
 	for _, item := range []struct {

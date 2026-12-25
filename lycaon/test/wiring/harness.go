@@ -261,7 +261,7 @@ func (h *Harness) AttachProjectRoot(t *testing.T, projectID, dir string) string 
 		req.Header.Set("Authorization", "Bearer "+h.APIToken)
 		w := httptest.NewRecorder()
 		h.Server.ServeHTTP(w, req)
-		if w.Code != http.StatusNoContent {
+		if w.Code != http.StatusOK {
 			t.Errorf("detach project root: status %d: %s", w.Code, w.Body.String())
 		}
 	})
