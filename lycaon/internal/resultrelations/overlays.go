@@ -11,9 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -25,35 +23,44 @@ const (
 )
 
 func (r reader) overlayPaths(ctx context.Context, req recordrelations.Request) (out []recordrelations.OverlayPathsRow, gaps []recordrelations.Incomplete, err error) {
-	results, err := r.results(ctx, filterOn(req, "overlay_id"))
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, res := range results {
-		task, err := r.task(ctx, res.JobID)
+	for _, res := range r.asked(filterOn(req, "overlay_id")) {
+		task, err := r.task(res.JobID)
 		if err != nil {
 			return nil, nil, err
 		}
-		changes, complete := r.changes(ctx, task)
-		if !complete {
+		found := r.changesOf(ctx, task)
+		if !found.complete {
 			gaps = append(gaps, unlisted(res.ResultID, 1))
 		}
-		for _, c := range changes {
+		for _, c := range found.changes {
 			out = append(out, recordrelations.OverlayPathsRow{
 				OverlayId: res.ResultID, WorkerId: res.WorkerID, RootId: c.RootID, Path: c.Rel,
-				ChangeKind: string(c.Kind), RenamedFrom: stringPtr(c.RenamedFrom), Complete: flag(complete), RowUntrusted: true,
+				ChangeKind: string(c.Kind), RenamedFrom: stringPtr(c.RenamedFrom), Complete: flag(found.complete), RowUntrusted: true,
 			})
 		}
 	}
 	return out, gaps, nil
 }
 
-// changes reads a result's inventory. When the host cannot read it, the
+// resultChanges are the files a result changes. complete is false when the list may be short.
+type resultChanges struct {
+	changes  []session.ResultChange
+	complete bool
+}
+
+func (r reader) changesOf(ctx context.Context, task *api.WorkerTask) resultChanges {
+	return once(r.statement.changes, task.ID, func() resultChanges {
+		changes, complete := r.readChanges(ctx, task)
+		return resultChanges{changes, complete}
+	})
+}
+
+// readChanges reads a result's inventory. When the host cannot read it, the
 // worker's change report names paths without saying how they changed, or
 // whether it names them all. A path that fits no root is left out and the list
 // is not complete.
-func (r reader) changes(ctx context.Context, task *api.WorkerTask) (changes []session.ResultChange, complete bool) {
-	roots := r.src.Roots(ctx, task)
+func (r reader) readChanges(ctx context.Context, task *api.WorkerTask) (changes []session.ResultChange, complete bool) {
+	roots := r.rootsOf(ctx, task)
 	changes, ok, readErr := session.ResultChanges(ctx, task, roots)
 	if readErr == nil && ok {
 		placed := slices.DeleteFunc(slices.Clone(changes), func(c session.ResultChange) bool { return c.RootID == "" })
@@ -107,37 +114,31 @@ func (p planned) gaps() (out []recordrelations.Incomplete) {
 	return out
 }
 
-// plan reads the landing plan. A coordinator sees every entry, a worker its own.
-func (r reader) plan(ctx context.Context) (planned, error) {
-	c, err := r.chat(ctx)
-	if err != nil || c.coordinator == "" {
-		return planned{}, err
+// workOutPlan works out the landing plan. A coordinator sees every entry, a worker its own.
+func (r reader) workOutPlan(ctx context.Context) (planned, error) {
+	coordinator := r.chat.coordinator
+	if coordinator == "" || r.unlandedErr != nil {
+		return planned{}, r.unlandedErr
 	}
-	seen, err := r.sight(ctx, c)
-	if err != nil {
-		return planned{}, err
-	}
-	tasks, err := r.tasks.ListBySession(ctx, "", c.coordinator)
+	seen, err := r.sight()
 	if err != nil {
 		return planned{}, err
 	}
 	from := r.src.Promotion.PlanSources()
-	from.Lineage = func(context.Context, string, string) (*resultlineage.Lineage, error) { return c.lineage, nil }
-	from.Results = func(ctx context.Context, sessionID string) (map[string]overlayplan.Result, error) {
-		return workerroster.Results(ctx, r.src.Workers(r.tx), sessionID)
-	}
-	plan, unread, err := r.src.Promotion.Plan(ctx, c.coordinator, tasks, from)
+	from.Lineage = r.lineage
+	from.Results = func(context.Context, string) (map[string]overlayplan.Result, error) { return r.unlanded, nil }
+	plan, unread, err := r.src.Promotion.Plan(ctx, coordinator, r.jobs, from)
 	if err != nil {
 		return planned{}, err
 	}
 	if unread != nil {
-		slog.WarnContext(ctx, "plan from reported paths", "session_id", c.coordinator, "error", unread)
+		slog.WarnContext(ctx, "plan from reported paths", "session_id", coordinator, "error", unread)
 	}
 	return planned{Plan: plan, sight: seen}, nil
 }
 
 func (r reader) overlayOverlaps(ctx context.Context, _ recordrelations.Request) (out []recordrelations.OverlayOverlapsRow, gaps []recordrelations.Incomplete, err error) {
-	plan, err := r.plan(ctx)
+	plan, err := r.plan()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -153,7 +154,7 @@ func (r reader) overlayOverlaps(ctx context.Context, _ recordrelations.Request) 
 }
 
 func (r reader) promotionOrder(ctx context.Context, req recordrelations.Request) (out []recordrelations.PromotionOrderRow, gaps []recordrelations.Incomplete, err error) {
-	plan, err := r.plan(ctx)
+	plan, err := r.plan()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -181,7 +182,7 @@ func (r reader) promotionOrder(ctx context.Context, req recordrelations.Request)
 }
 
 func (r reader) overlayConflicts(ctx context.Context, req recordrelations.Request) (out []recordrelations.OverlayConflictsRow, gaps []recordrelations.Incomplete, err error) {
-	plan, err := r.plan(ctx)
+	plan, err := r.plan()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -205,20 +206,20 @@ func (r reader) overlayConflicts(ctx context.Context, req recordrelations.Reques
 // conflicts is what a result's latest preview says of each path it changes. A
 // path the preview judged has a row even when the result's list lacks it.
 func (r reader) conflicts(ctx context.Context, e overlayplan.Entry) (out []recordrelations.OverlayConflictsRow, complete bool, err error) {
-	task, err := r.task(ctx, e.JobID)
+	task, err := r.task(e.JobID)
 	if err != nil {
 		return nil, false, err
 	}
-	changes, complete := r.changes(ctx, task)
+	found := r.changesOf(ctx, task)
 	type path struct{ root, rel string }
 	status := map[path]string{}
-	for _, c := range changes {
+	for _, c := range found.changes {
 		status[path{c.RootID, c.Rel}] = StatusUnknown
 	}
-	roots := r.src.Roots(ctx, task)
+	roots := r.rootsOf(ctx, task)
 	clean, cleanPlaced := rooted(roots, e.CleanPaths)
 	conflicting, conflictsPlaced := rooted(roots, e.ConflictPaths)
-	complete = complete && cleanPlaced && conflictsPlaced
+	complete = found.complete && cleanPlaced && conflictsPlaced
 	for _, p := range clean {
 		status[path{p.RootID, p.Rel}] = StatusClean
 	}

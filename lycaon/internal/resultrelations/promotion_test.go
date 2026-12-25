@@ -596,46 +596,56 @@ func TestEveryListedRowIsFoundByItsColumns(t *testing.T) {
 	for _, w := range []*hired{rival, h.hire(t, "other")} {
 		h.start(t, w, nil)
 		write(t, h.edit(t, w, "root-a", "main.go"), "package main // "+w.session+"\n")
+		write(t, h.edit(t, w, "root-a", "new/moved.go"), "package moved\n")
+		testutil.FailErr(t, "move", os.Remove(h.edit(t, w, "root-a", "old/moved.go")))
 		h.finish(t, w)
 	}
-	found := map[recordrelations.Name]bool{}
+	h.round(t, h.hire(t, "unfinished"), nil, h.partial)
+	_, err := h.merge.PreviewForSession(t.Context(), coordinator, rival.task.ID, "", nil)
+	testutil.FailErr(t, "preview", err)
+	// The workers' own records answer these.
+	elsewhere := []recordrelations.Name{recordrelations.Workers, recordrelations.WorkerRounds, recordrelations.WorkerReports, recordrelations.WorkerPaths}
+	// filled are the columns that a row has a value in.
+	filled := map[string]bool{}
+	var relations []recordrelations.Relation
+	for _, relation := range recordrelations.All() {
+		if (relation.Owner == "workers" || relation.Owner == "worker_merge") && !slices.Contains(elsewhere, relation.Name) {
+			relations = append(relations, relation)
+		}
+	}
 	for actor, sessionID := range map[string]string{
 		"coordinator": coordinator, "worker built on another": child.session, "worker with a rival": rival.session,
 		"worker without a workspace": h.hire(t, "waiting").session,
 	} {
 		readers := h.readers(sessionID)
-		for _, relation := range recordrelations.All() {
-			if len(relation.Requires) > 0 {
-				continue
-			}
-			all, _, err := readers.Read(t.Context(), relation.Name, recordrelations.Request{})
-			if errors.Is(err, recordrelations.ErrNoReader) {
-				continue
-			}
+		for _, relation := range relations {
+			all, missing, err := readers.Read(t.Context(), relation.Name, recordrelations.Request{})
 			testutil.FailErr(t, "read "+string(relation.Name), err)
-			found[relation.Name] = found[relation.Name] || len(all) > 0
 			for at, column := range relation.Columns {
 				for _, row := range all {
 					if row[at] == nil {
 						continue
 					}
-					got, _, err := readers.Read(t.Context(), relation.Name, recordrelations.Request{Equal: map[string]any{column: row[at]}})
+					filled[string(relation.Name)+"."+column] = true
+					got, gaps, err := readers.Read(t.Context(), relation.Name, recordrelations.Request{Equal: map[string]any{column: row[at]}})
 					testutil.FailErr(t, "look up in "+string(relation.Name), err)
 					other := func(r []any) bool { return r[at] != row[at] }
 					if want, got := slices.DeleteFunc(slices.Clone(all), other), slices.DeleteFunc(got, other); !reflect.DeepEqual(got, want) {
 						t.Errorf("%s: %s with %s = %v reads %v, want %v", actor, relation.Name, column, row[at], got, want)
 					}
+					if len(missing) == 0 && len(gaps) != 0 {
+						t.Errorf("%s: %s with %s = %v misses %+v, and the whole list misses nothing", actor, relation.Name, column, row[at], gaps)
+					}
 				}
 			}
 		}
 	}
-	for name, seen := range found {
-		if !seen {
-			t.Errorf("no actor has a row of %s", name)
+	for _, relation := range relations {
+		for _, column := range relation.Columns {
+			if !filled[string(relation.Name)+"."+column] {
+				t.Errorf("no row has a value in %s.%s, so nothing was looked up by it", relation.Name, column)
+			}
 		}
-	}
-	if len(found) == 0 {
-		t.Error("no relation was read")
 	}
 }
 

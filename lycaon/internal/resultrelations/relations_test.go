@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/resultrelations"
 	"github.com/lycaon/lycaon/internal/session"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -379,16 +381,26 @@ func TestWhatCannotBeReachedIsNotKnown(t *testing.T) {
 		t.Fatalf("a stacked worker reads %+v", known)
 	}
 	record := enginepaths.MetaDirForBranchRoot(child.task.WorkspaceRoot)
-	testutil.FailErr(t, "put the record out of reach", os.Rename(record, record+".away"))
-	lost := read()
-	if lost.kind != resultrelations.Unknown || lost.origin != resultrelations.Unknown || lost.included != 0 {
-		t.Errorf("a workspace out of reach reads %+v", lost)
-	}
-	for i, gaps := range lost.gaps {
-		if len(gaps) != 1 {
-			t.Errorf("relation %d of a workspace out of reach misses %+v", i, gaps)
+	unknown := func(why string) {
+		t.Helper()
+		lost := read()
+		if lost.kind != resultrelations.Unknown || lost.origin != resultrelations.Unknown || lost.included != 0 {
+			t.Errorf("a workspace %s reads %+v", why, lost)
+		}
+		for i, gaps := range lost.gaps {
+			if len(gaps) != 1 {
+				t.Errorf("relation %d of a workspace %s misses %+v", i, why, gaps)
+			}
 		}
 	}
+	lineage := h.source.Lineage
+	h.source.Lineage = func(ctx context.Context, tx *sql.Tx, projectID, _ string) (*resultlineage.Lineage, error) {
+		return lineage(ctx, tx, projectID, "another chat")
+	}
+	unknown("prepared from a checkpoint of no known result")
+	h.source.Lineage = lineage
+	testutil.FailErr(t, "put the record out of reach", os.Rename(record, record+".away"))
+	unknown("out of reach")
 	testutil.FailErr(t, "bring the record back", os.Rename(record+".away", record))
 	if again := read(); !reflect.DeepEqual(again, known) {
 		t.Errorf("a workspace that is back reads %+v, want %+v", again, known)
@@ -415,6 +427,42 @@ func TestWhatCannotBeReachedIsNotKnown(t *testing.T) {
 		if i < 0 || all[i].State != tc.state || (len(gaps) == 1) != (tc.state == resultrelations.Unknown) {
 			t.Errorf("%s: the project reads %+v, missing %+v", name, all, gaps)
 		}
+	}
+}
+
+// Which results the project already held is in the database, whatever became of the record beside
+// the workspace.
+func TestALostOriginHidesOnlyWhatItSays(t *testing.T) {
+	h := newHost(t)
+	landed, base, child := h.hire(t, "landed"), h.hire(t, "base"), h.hire(t, "child")
+	h.round(t, landed, nil, h.finish)
+	testutil.FailErr(t, "land", h.land(t, h.handle(t, landed)))
+	h.round(t, base, nil, h.finish)
+	h.round(t, child, base, h.finish)
+	included := func() (how map[string]string, missing []string) {
+		t.Helper()
+		how = map[string]string{}
+		all, gaps := listed(t, h.readers(coordinator).IncludedResults)
+		for _, row := range all {
+			if strings.HasPrefix(row.WorkspaceId, child.id+".") {
+				how[row.ResultRef] = row.How
+			}
+		}
+		for _, gap := range gaps {
+			missing = append(missing, strings.SplitN(gap.Subject, ".", 2)[0])
+		}
+		return how, missing
+	}
+	held := map[string]string{h.handle(t, landed): resultrelations.IncludedPromoted}
+	whole := maps.Clone(held)
+	whole[h.handle(t, base)] = resultrelations.IncludedDirect
+	if how, missing := included(); !maps.Equal(how, whole) || len(missing) != 0 {
+		t.Fatalf("included = %v, missing %v; want %v", how, missing, whole)
+	}
+	record := enginepaths.MetaDirForBranchRoot(child.task.WorkspaceRoot)
+	testutil.FailErr(t, "put the record out of reach", os.Rename(record, record+".away"))
+	if how, missing := included(); !maps.Equal(how, held) || !slices.Equal(missing, []string{child.id}) {
+		t.Errorf("without its record: included = %v, missing %v; want %v and %s", how, missing, held, child.id)
 	}
 }
 
@@ -587,8 +635,8 @@ type oneTask struct {
 	task *api.WorkerTask
 }
 
-func (o oneTask) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
-	return o.task, true, nil
+func (o oneTask) ListBySession(context.Context, string, string, ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	return []api.WorkerTask{*o.task}, nil
 }
 
 // A relation answers from its statement's snapshot, not from what committed

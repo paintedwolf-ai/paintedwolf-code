@@ -34,8 +34,7 @@ type Promotion interface {
 
 // Sources are the host services the relations read.
 type Sources struct {
-	// Snapshot is the statement's view of the database, and what ends the
-	// reader's use of it.
+	// Snapshot opens a read transaction, and release ends it.
 	Snapshot func(ctx context.Context) (tx *sql.Tx, release func(), err error)
 	// Tasks reads jobs through a snapshot.
 	Tasks func(tx *sql.Tx) Tasks
@@ -64,31 +63,30 @@ func (s Sources) Check() error {
 
 // Bind attaches the relations to readers for the session at top.
 func Bind(readers *recordrelations.Readers, src Sources, top recordrelations.Topology) {
-	r := reader{src: src, session: top.SessionID, isWorker: top.IsWorker}
-	readers.OverlayPaths = bound(r, reader.overlayPaths)
-	readers.OverlayOverlaps = bound(r, reader.overlayOverlaps)
-	readers.PromotionOrder = bound(r, reader.promotionOrder)
-	readers.OverlayConflicts = bound(r, reader.overlayConflicts)
-	readers.Workspaces = bound(r, reader.workspaces)
-	readers.WorkspaceOrigins = bound(r, reader.workspaceOrigins)
-	readers.IncludedResults = bound(r, reader.includedResults)
+	r, now := reader{src: src, session: top.SessionID, isWorker: top.IsWorker}, &statements{}
+	readers.OverlayPaths = bound(r, now, reader.overlayPaths)
+	readers.OverlayOverlaps = bound(r, now, reader.overlayOverlaps)
+	readers.PromotionOrder = bound(r, now, reader.promotionOrder)
+	readers.OverlayConflicts = bound(r, now, reader.overlayConflicts)
+	readers.Workspaces = bound(r, now, reader.workspaces)
+	readers.WorkspaceOrigins = bound(r, now, reader.workspaceOrigins)
+	readers.IncludedResults = bound(r, now, reader.includedResults)
 }
 
-// read answers one statement from a reader, with what it could not list.
+// read answers one request from what the reader's statement has read, with what it could not list.
 type read[Row any] func(reader, context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error)
 
-func bound[Row any](r reader, from read[Row]) func(context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error) {
+func bound[Row any](r reader, now *statements, from read[Row]) func(context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error) {
 	return func(ctx context.Context, req recordrelations.Request) ([]Row, []recordrelations.Incomplete, error) {
 		if r.session == "" {
 			return nil, nil, nil
 		}
-		tx, release, err := r.src.Snapshot(ctx)
+		now.mu.Lock()
+		defer now.mu.Unlock()
+		at, err := now.read(ctx, r)
 		if err != nil {
-			return nil, nil, fmt.Errorf("read results: %w", err)
+			return nil, nil, err
 		}
-		defer release()
-		at := r
-		at.tx, at.tasks = tx, r.src.Tasks(tx)
 		return from(at, ctx, req)
 	}
 }
@@ -100,30 +98,28 @@ func unlisted(subject string, count int) recordrelations.Incomplete {
 }
 
 // reader is one actor's view: a coordinator's workers, or a worker's own
-// work. Every stored fact it reads comes from tx.
+// work. Every stored fact it answers from is in its statement.
 type reader struct {
 	src      Sources
 	session  string
 	isWorker bool
 
-	tx    *sql.Tx
-	tasks Tasks
+	*statement
 }
 
-// results reads the actor's jobs whose rounds left changes under a result: the
-// one asked for, or all of them.
-func (r reader) results(ctx context.Context, asked filter) ([]workerrecords.ChangedResult, error) {
-	rows, err := workerrecords.ReadChangedResultsTx(ctx, r.tx, r.session, r.isWorker)
-	return slices.DeleteFunc(rows, func(row workerrecords.ChangedResult) bool { return !asked.wants(row.ResultID) }), err
+// asked are the actor's results with changes: the one a request names, or all of them.
+func (r reader) asked(only filter) []workerrecords.ChangedResult {
+	return slices.DeleteFunc(slices.Clone(r.results), func(row workerrecords.ChangedResult) bool { return !only.wants(row.ResultID) })
 }
 
-// task loads the job of a recorded result.
-func (r reader) task(ctx context.Context, jobID string) (*api.WorkerTask, error) {
-	task, ok, err := r.tasks.ReadTask(ctx, jobID)
-	if err != nil {
-		return nil, fmt.Errorf("read job %s: %w", jobID, err)
-	}
-	if !ok || task == nil {
+func (r reader) rootsOf(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
+	return once(r.roots, task.ID, func() []projectroot.RootRef { return r.src.Roots(ctx, task) })
+}
+
+// task is the job of a recorded result.
+func (r reader) task(jobID string) (*api.WorkerTask, error) {
+	task := r.byID[jobID]
+	if task == nil {
 		return nil, fmt.Errorf("job %s has a result and no record", jobID)
 	}
 	return task, nil

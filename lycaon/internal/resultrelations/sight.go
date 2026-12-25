@@ -2,7 +2,7 @@ package resultrelations
 
 import (
 	"context"
-	"fmt"
+	"database/sql"
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/resultlineage"
@@ -19,36 +19,28 @@ type chat struct {
 	byJob   map[string]workerrecords.LineageResult
 }
 
-// chat reads the results of the chat the actor works in. It is empty for an
+// loadChat reads the results of the chat the actor works in. It is empty for an
 // actor of no chat.
-func (r reader) chat(ctx context.Context) (chat, error) {
-	coordinator, err := workerrecords.CoordinatorSessionTx(ctx, r.tx, r.session, r.isWorker)
+func (r reader) loadChat(ctx context.Context, tx *sql.Tx) (chat, error) {
+	coordinator, err := workerrecords.CoordinatorSessionTx(ctx, tx, r.session, r.isWorker)
 	if err != nil || coordinator == "" {
 		return chat{}, err
 	}
-	project, err := r.projectOf(ctx, coordinator)
+	project, err := projectOf(ctx, tx, coordinator)
 	if err != nil {
 		return chat{}, err
 	}
 	c := chat{coordinator: coordinator, byJob: map[string]workerrecords.LineageResult{}}
-	if c.lineage, err = r.src.Lineage(ctx, r.tx, project, coordinator); err != nil {
+	if c.lineage, err = r.src.Lineage(ctx, tx, project, coordinator); err != nil {
 		return chat{}, err
 	}
-	if c.results, err = workerrecords.ReadLineageResultsTx(ctx, r.tx, coordinator); err != nil {
+	if c.results, err = workerrecords.ReadLineageResultsTx(ctx, tx, coordinator); err != nil {
 		return chat{}, err
 	}
 	for _, res := range c.results {
 		c.byJob[res.JobID] = res
 	}
 	return c, nil
-}
-
-func (r reader) projectOf(ctx context.Context, sessionID string) (string, error) {
-	var project string
-	if err := r.tx.QueryRowContext(ctx, `SELECT project_id FROM sessions WHERE id = ?`, sessionID).Scan(&project); err != nil {
-		return "", fmt.Errorf("read the session's project: %w", err)
-	}
-	return project, nil
 }
 
 // lineOf is what a workspace was prepared from.
@@ -61,7 +53,8 @@ type lineOf struct {
 }
 
 // preparedFrom names the results a branch was prepared from. The record lies
-// beside the branch, so one that is not there says nothing about its origin.
+// beside the branch, so one that is not there says nothing about its origin,
+// and neither does one that names a checkpoint of no known result.
 func (c chat) preparedFrom(ctx context.Context, branchRoot string) lineOf {
 	origin, err := workspace.ReadBranchOrigin(branchRoot)
 	if err != nil {
@@ -72,12 +65,13 @@ func (c chat) preparedFrom(ctx context.Context, branchRoot string) lineOf {
 	named := map[string]bool{}
 	for _, checkpointID := range origin.Chain {
 		at, ok, err := c.lineage.ResultAt(checkpointID)
-		if err != nil {
+		res, recorded := c.byJob[at.JobID]
+		if err != nil || !ok || !recorded {
 			slog.WarnContext(ctx, "read a result a workspace was prepared from", "checkpoint_id", checkpointID, "error", err)
 			out.whole, out.nearest = false, out.nearest && len(out.results) > 0
 			continue
 		}
-		if res, recorded := c.byJob[at.JobID]; ok && recorded && !named[at.JobID] {
+		if !named[at.JobID] {
 			named[at.JobID] = true
 			out.results = append(out.results, res)
 		}
@@ -96,16 +90,18 @@ type sight struct {
 func (s sight) owns(resultID string) bool  { return s.all || s.own[resultID] }
 func (s sight) names(resultID string) bool { return s.owns(resultID) || s.named[resultID] }
 
-func (r reader) sight(ctx context.Context, c chat) (sight, error) {
+// origin is what a lane was prepared from.
+func (r reader) origin(ctx context.Context, lane workerrecords.Lane) lineOf {
+	return once(r.origins, lane.Root, func() lineOf { return r.chat.preparedFrom(ctx, lane.Root) })
+}
+
+func (r reader) workOutSight(ctx context.Context) (sight, error) {
 	if !r.isWorker {
 		return sight{all: true}, nil
 	}
 	s := sight{own: map[string]bool{}, named: map[string]bool{}}
-	results, err := r.results(ctx, filter{})
-	if err != nil {
-		return sight{}, err
-	}
-	for _, res := range results {
+	c := r.chat
+	for _, res := range r.results {
 		s.own[res.ResultID] = true
 		line, err := c.lineage.Of(res.JobID)
 		if err != nil {
@@ -116,12 +112,8 @@ func (r reader) sight(ctx context.Context, c chat) (sight, error) {
 			s.named[c.byJob[carried.JobID].ResultID] = true
 		}
 	}
-	lanes, err := r.lanes(ctx)
-	if err != nil {
-		return sight{}, err
-	}
-	for _, lane := range lanes {
-		for _, res := range c.preparedFrom(ctx, lane.Root).results {
+	for _, lane := range r.lanes {
+		for _, res := range r.origin(ctx, lane).results {
 			s.named[res.ResultID] = true
 		}
 	}
