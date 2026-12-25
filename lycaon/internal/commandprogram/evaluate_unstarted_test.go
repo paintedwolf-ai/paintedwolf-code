@@ -23,7 +23,7 @@ var joiningForms = []string{
 	"R | E; F", "E | R | F; G", "E | ( R; F ); G",
 	"E & R; F", "{ R; E; } & F", "{ E; F; } & R; G",
 	"echo \"$(R; E)\"; F", "cat <(R; E); F", "time R; E", "eval 'R; E'; F", "source -- unit.sh; F",
-	"trap 'E' EXIT; R; F", "R > out; E", "{ echo \"$(E)\"; F; } > refused; G", "{ E; F; } > refused; G", "( E ) > refused || F",
+	"trap 'E' 0; R; F", "R > out; E", "{ echo \"$(E)\"; F; } > refused; G", "{ E; F; } > refused; G", "( E ) > refused || F",
 }
 
 // TestUnstartedStatementsLeaveNoTrace holds over every joining form: what a
@@ -87,7 +87,8 @@ func TestUnstartedStatementsAreComplete(t *testing.T) {
 		"{ { x=1; echo $x; }; echo two; } > refused":                   {"x=1", "echo $x", "echo two"},
 		"{ echo one > kept; } > refused; echo two":                     {"echo one > kept", "echo two"},
 		"{ echo one 2> kept; } > refused; echo two":                    {"echo one 2> kept", "echo two"},
-		"f() { echo one; }; f; { f; } > refused; echo two":             {"f", "echo two"},
+		"f() { echo one; }; { f; } > refused; echo two":                {"echo one", "echo two"},
+		"f() { echo one; }; f; { f; } > refused; echo two":             {"echo two"},
 		"case a in b) echo one;; a) rm x; echo two;; esac; echo three": {"echo two", "echo three"},
 		"echo one & rm x; echo two":                                    {"echo two"},
 		"rm x":                                                         {},
