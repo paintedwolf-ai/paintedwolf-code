@@ -52,8 +52,8 @@ type JudgedFiles int
 const (
 	// NoFiles leaves the order to what results build on.
 	NoFiles JudgedFiles = iota
-	// SharedFiles are those another open result changes too. They alone decide
-	// the order, so a result that shares none costs no merge.
+	// SharedFiles are those that landing another open result may touch. They alone
+	// decide the order, so a result that shares none costs no merge.
 	SharedFiles
 	// AllFiles adds which files of a result merge cleanly.
 	AllFiles

@@ -144,6 +144,9 @@ type landings struct {
 	first   map[string]firstLanding
 	// unstored holds the changes of results that no checkpoint stores.
 	unstored map[string]resultChanges
+	// ordering leaves out the files that only one result changes. How they merge
+	// says nothing about an order, and most of what results change is such a file.
+	ordering bool
 }
 
 // landedOn is the project once some results landed on it.
@@ -171,13 +174,26 @@ type trialResult struct {
 	files, conflicts []string
 }
 
-// landings opens the project that a result and its siblings land on. One
-// judgement uses it for every result.
-func (r resultReader) landings(ctx context.Context, chat ChatResults, task *api.WorkerTask) (*landings, error) {
+// orderLandings are the landings that order open results. One judgement uses
+// them for every result.
+func (r resultReader) orderLandings(ctx context.Context, chat ChatResults, task *api.WorkerTask) (*landings, error) {
 	judging := chat.open != nil && chat.open.judging
 	if judging && chat.open.landings != nil {
 		return chat.open.landings, nil
 	}
+	l, err := r.landings(ctx, chat, task)
+	if err != nil {
+		return nil, err
+	}
+	l.ordering = true
+	if judging {
+		chat.open.landings = l
+	}
+	return l, nil
+}
+
+// landings opens the project that a result and its siblings land on.
+func (r resultReader) landings(ctx context.Context, chat ChatResults, task *api.WorkerTask) (*landings, error) {
 	open, err := r.openTasks(ctx, chat)
 	if err != nil {
 		return nil, err
@@ -200,9 +216,6 @@ func (r resultReader) landings(ctx context.Context, chat ChatResults, task *api.
 		}
 	}
 	l.project.on = checkpoint.NewComposition(dirs, composedLimits)
-	if judging {
-		chat.open.landings = l
-	}
 	return l, nil
 }
 
@@ -214,14 +227,13 @@ func (l *landings) changes(ctx context.Context, task *api.WorkerTask, checkpoint
 		return resultChanges{}, err
 	}
 	var files []string
-	shared := l.chat.open != nil && l.chat.open.sharedOnly
-	if shared || !opened.stored {
+	if l.ordering || !opened.stored {
 		if files, err = l.from.openFiles(ctx, l.chat, task); err != nil {
 			return resultChanges{}, err
 		}
 	}
-	if shared {
-		if files, err = l.from.sharedFiles(ctx, l.chat, files, task.ID, nil); err != nil {
+	if l.ordering {
+		if files, err = l.from.sharedFiles(ctx, l.chat, files, []string{task.ID}); err != nil {
 			return resultChanges{}, err
 		}
 	}
@@ -239,7 +251,7 @@ func (l *landings) changes(ctx context.Context, task *api.WorkerTask, checkpoint
 		chat.Lineage = chat.Landed(landed...)
 	}
 	out, err := l.from.storedChanges(ctx, chat, task, opened)
-	if err == nil && shared {
+	if err == nil && l.ordering {
 		out.manifest = out.manifest.Keeping(func(path layeredfs.QualifiedPath) bool {
 			_, keep := slices.BinarySearch(files, session.QualifyCheckpointPath(path, roots))
 			return keep

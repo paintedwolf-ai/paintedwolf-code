@@ -143,8 +143,8 @@ func TestResultsThatDoNotParseTogetherDoNotLandTogether(t *testing.T) {
 
 	order := h.order(t)
 	for one, other := range map[string]string{call: branch, branch: call} {
-		if row := order[one]; row.Promotable != 1 || text(row.OrderKind) != string(api.WorkerPromoteOrderCleanIfFirst) || !strings.Contains(text(row.BlockedBy), other) {
-			t.Errorf("%s lands only before %s, and reads %s, blocked by %s", one, other, text(row.OrderKind), text(row.BlockedBy))
+		if row := order[one]; row.Promotable != 1 || text(row.OrderKind) != string(api.WorkerPromoteOrderCleanIfFirst) || !strings.Contains(text(row.Before), other) {
+			t.Errorf("%s lands only before %s, and reads %s before %s", one, other, text(row.OrderKind), text(row.Before))
 		}
 	}
 	broken := h.handle(t, h.stage(t, "broken", nil, map[string]string{"f.go": body("\tif {{\n", "", "", "")}))

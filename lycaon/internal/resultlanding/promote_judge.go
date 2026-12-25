@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -43,7 +44,7 @@ func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.Judge
 			if of.Files != promotionstate.SharedFiles {
 				return files, nil
 			}
-			return s.reader().sharedFiles(ctx, chat, files, task.ID, chat.kin(ctx, task.ID))
+			return s.reader().sharedFiles(ctx, chat, files, chat.kin(ctx, task.ID))
 		})
 		if err != nil {
 			return overlayplan.Judgement{}, err
@@ -64,32 +65,50 @@ func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.Judge
 			CleanPaths: merge.assessment.CleanPaths, ConflictPaths: conflictPaths(merge.assessment), Needs: merge.needs,
 			Order: cmp.Or(order.Kind, api.WorkerPromoteOrderIndependent), After: order.After, Before: order.Before,
 		}
-		if (merge.needs == overlayplan.NeedsResolution || merge.needs == overlayplan.NeedsValidSyntax) && len(order.After) > 0 {
+		if (merge.needs == overlayplan.NeedsResolution || merge.needs == overlayplan.NeedsValidSyntax) && order.settles() {
 			out.Needs = overlayplan.NeedsOthersFirst
 		}
 		return out, nil
 	}
 }
 
-// sharedFiles keeps the files that open results outside kin change too.
-func (r resultReader) sharedFiles(ctx context.Context, chat ChatResults, files []string, jobID string, kin []string) ([]string, error) {
-	var shared []string
-	for _, file := range files {
-		ids, err := r.overlapJobsForPath(ctx, chat, file, jobID)
-		if err != nil {
-			return nil, err
+// sharedFiles keeps the files that landing an open result outside kin may touch.
+func (r resultReader) sharedFiles(ctx context.Context, chat ChatResults, files []string, kin []string) ([]string, error) {
+	tasks, err := r.openTasks(ctx, chat)
+	if err != nil {
+		return nil, fmt.Errorf("list the results that files are shared with: %w", err)
+	}
+	var others [][]string
+	for _, task := range tasks {
+		if slices.Contains(kin, task.ID) {
+			continue
 		}
-		if slices.ContainsFunc(ids, func(id string) bool { return !slices.Contains(kin, id) }) {
-			shared = append(shared, file)
+		if changed, err := r.openFiles(ctx, chat, &task); err == nil {
+			others = append(others, changed)
 		}
 	}
-	return shared, nil
+	return slices.DeleteFunc(slices.Clone(files), func(file string) bool {
+		return !slices.ContainsFunc(others, func(changed []string) bool { return touches(changed, file) })
+	}), nil
+}
+
+// touches reports whether sorted files hold a path, one above it or one below it.
+func touches(files []string, at string) bool {
+	if below, _ := slices.BinarySearch(files, at+"/"); below < len(files) && strings.HasPrefix(files[below], at+"/") {
+		return true
+	}
+	for ; at != "." && at != "/"; at = path.Dir(at) {
+		if _, ok := slices.BinarySearch(files, at); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // judgedResults is the chat's results for one answer that is not kept.
 func judgedResults(of promotionstate.OpenResults) ChatResults {
 	return ChatResults{SessionID: of.SessionID, Lineage: of.Lineage, open: &openResults{
-		judging: true, read: true, tasks: worker.AwaitingPromotion(of.Tasks, of.Shelved), sharedOnly: of.Files == promotionstate.SharedFiles,
+		judging: true, read: true, tasks: worker.AwaitingPromotion(of.Tasks, of.Shelved),
 	}}
 }
 
@@ -206,8 +225,6 @@ type openResults struct {
 	// stacked holds the changes of results over those they build on.
 	stacked  map[string]checkpoint.Manifest
 	landings *landings
-	// sharedOnly leaves out the files that only one result changes.
-	sharedOnly bool
 	// withoutOrder is for an answer that needs no order between the results.
 	withoutOrder bool
 }

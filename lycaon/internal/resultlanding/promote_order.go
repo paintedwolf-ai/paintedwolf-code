@@ -57,8 +57,12 @@ func (r resultReader) enrichAssessmentPromoteOrders(ctx context.Context, chat Ch
 		return err
 	}
 	unread = others(unread)
+	shared, err := r.sharedFiles(ctx, chat, slices.Concat(assessment.CleanPaths, conflictPaths(*assessment)), kin)
+	if err != nil {
+		return err
+	}
 	siblings := map[string][]string{}
-	for _, rel := range slices.Concat(assessment.CleanPaths, conflictPaths(*assessment)) {
+	for _, rel := range shared {
 		ids, err := r.overlapJobsForPath(ctx, chat, rel, task.ID)
 		if err != nil {
 			return err
@@ -69,7 +73,7 @@ func (r resultReader) enrichAssessmentPromoteOrders(ctx context.Context, chat Ch
 	}
 	switch {
 	case len(siblings) > 0:
-		assessment.PathOrders, assessment.Order = r.orderLanding(ctx, chat, task, *assessment, siblings, unread)
+		assessment.PathOrders, assessment.Order = r.orderLanding(ctx, chat, task, *assessment, shared, siblings, unread)
 	case len(unread) > 0:
 		assessment.Order.Kind = api.WorkerPromoteOrderSequential
 	}
@@ -77,18 +81,21 @@ func (r resultReader) enrichAssessmentPromoteOrders(ctx context.Context, chat Ch
 }
 
 // orderLanding lands the siblings of a result on the project, alone and in
-// turn, and looks how the result merges then.
-func (r resultReader) orderLanding(ctx context.Context, chat ChatResults, task *api.WorkerTask, assessment PromoteAssessment, siblings map[string][]string, unread []string) ([]PromotePathOrder, ResultOrder) {
-	files := slices.Concat(assessment.CleanPaths, conflictPaths(assessment))
+// turn, and looks how the files it shares with them merge then.
+func (r resultReader) orderLanding(ctx context.Context, chat ChatResults, task *api.WorkerTask, assessment PromoteAssessment, files []string, siblings map[string][]string, unread []string) ([]PromotePathOrder, ResultOrder) {
 	var writes []promoteMutation
 	for _, merged := range assessment.MergeResults {
 		writes = append(writes, promoteMutation{path: merged.Path, target: merged.Body, targetExists: true})
 	}
-	t := orderTrial{now: decideLanding(ctx, conflictPaths(assessment), writes, nil).files, siblings: siblings, unknown: map[string]bool{}, breaks: map[string][]string{}, settles: map[string]bool{}, writes: map[string]int{}}
+	apart := func(rel string) bool { return !slices.Contains(files, rel) }
+	keeps := decideLanding(ctx, conflictPaths(assessment), writes, nil).files
+	now := slices.DeleteFunc(slices.Clone(keeps), apart)
+	t := orderTrial{now: now, siblings: siblings, unknown: map[string]bool{}, breaks: map[string][]string{}, settles: map[string]bool{}, writes: map[string]int{}}
+	t.order.apart = slices.ContainsFunc(keeps, apart)
 	for _, id := range unread {
 		t.unknown[id] = true
 	}
-	l, err := r.landings(ctx, chat, task)
+	l, err := r.orderLandings(ctx, chat, task)
 	if err != nil {
 		slog.WarnContext(ctx, "read the project to order a landing", "job_id", task.ID, "error", err)
 	}
@@ -112,7 +119,7 @@ func (r resultReader) orderLanding(ctx context.Context, chat ChatResults, task *
 
 // orderTrial is what landing the siblings of one result first was found to do.
 type orderTrial struct {
-	// now are the files that keep the result from landing on the project as it is.
+	// now are the shared files that keep the result from landing on the project as it is.
 	now      []string
 	siblings map[string][]string
 	// unknown are the siblings that do not land now, or cannot be read.
@@ -159,7 +166,7 @@ func (t *orderTrial) alone(ctx context.Context, l *landings, judged trialResult,
 }
 
 // inTurn lands the siblings that change a file in conflict one after the other
-// until the whole result merges. One that does not land is left out.
+// until its shared files merge. One that does not land is left out.
 func (t *orderTrial) inTurn(ctx context.Context, l *landings, judged trialResult) {
 	var tried []string
 	for _, rel := range t.now {
@@ -260,13 +267,19 @@ func pathOrderByPath(orders []PromotePathOrder) map[string]PromotePathOrder {
 	return out
 }
 
-// ResultOrder is how landing a whole result relates to the pending siblings.
+// ResultOrder is how landing a result relates to the pending siblings. Only the
+// files it shares with them decide it.
 type ResultOrder struct {
 	Kind api.WorkerPromoteOrderKind
-	// After are the siblings after which the whole result merges, in the order
-	// that was tried, and Before those after which a file of it no longer does.
+	// After are the siblings after which the shared files merge, in the order
+	// that was tried, and Before those after which one of them no longer does.
 	After, Before []string
+	// apart reports that a file no sibling touches keeps the result from landing too.
+	apart bool
 }
+
+// settles reports that a result which does not land now does once After landed.
+func (o ResultOrder) settles() bool { return len(o.After) > 0 && !o.apart }
 
 func applyPathOrderToStatus(row api.WorkerPromotePathStatus, order PromotePathOrder) api.WorkerPromotePathStatus {
 	if order.Order == "" || order.Order == api.WorkerPromoteOrderIndependent {

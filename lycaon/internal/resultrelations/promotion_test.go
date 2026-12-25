@@ -327,6 +327,19 @@ func TestPromotableIsWhetherTheFilesMerge(t *testing.T) {
 			h.finish(t, other)
 			return h.handle(t, w), ""
 		}},
+		"another result settles one conflict and leaves the next": {reason: overlayplan.NeedsResolution, arrange: func(t *testing.T, h *host) (string, string) {
+			w, undo := h.hire(t, "one"), h.hire(t, "undo")
+			h.start(t, w, nil)
+			for _, file := range []string{"main.go", "gone.go"} {
+				write(t, h.edit(t, w, "root-a", file), "package one\n")
+			}
+			h.finish(t, w)
+			for _, file := range []string{"main.go", "gone.go"} {
+				write(t, filepath.Join(h.roots["root-a"], file), "package project\n")
+			}
+			h.write(t, undo, "main.go", "package main\n")
+			return h.handle(t, w), ""
+		}},
 		"another result settles the conflict and changes the next file elsewhere": {reason: overlayplan.NeedsOthersFirst, arrange: func(t *testing.T, h *host) (string, string) {
 			w, undo := h.hire(t, "one"), h.hire(t, "undo")
 			h.start(t, w, nil)

@@ -75,6 +75,12 @@ func TestEveryReaderSeesHowResultsMergeNow(t *testing.T) {
 		if board == nil || injected == nil || !slices.Equal(board.PromoteSequence, injected.PromoteSequence) {
 			t.Fatalf("%s: the board plans %+v and the model reads %+v", step, board, injected)
 		}
+		for i, entry := range board.Entries {
+			read := injected.Entries[i]
+			if entry.PromoteOrder != read.PromoteOrder || !slices.Equal(entry.PromoteAfter, read.PromoteAfter) || !slices.Equal(entry.BlockedBy, read.BlockedBy) {
+				t.Fatalf("%s: the board orders %+v and the model reads %+v", step, entry, read)
+			}
+		}
 		order := h.order(t)
 		for _, entry := range board.Entries {
 			shown := map[string]string{}
@@ -149,6 +155,29 @@ func TestEveryReaderSeesHowResultsMergeNow(t *testing.T) {
 	testutil.FailErr(t, "land", err)
 	delete(open, one)
 	agree("the result landed", nil)
+}
+
+// A folder that one result fills and another replaces with a file belongs to both,
+// so the plan that reads only shared files orders them as the full one does.
+func TestAFolderAnotherResultReplacesOrdersThem(t *testing.T) {
+	h := newHost(t)
+	write(t, filepath.Join(h.roots["root-a"], "listed.txt"), "one\ntwo\nthree\n")
+	fills := h.handle(t, h.stage(t, "fills", nil, map[string]string{"listed.txt": "zero\none\ntwo\nthree\n", "made/inside.txt": "inside\n"}))
+	replaces := h.handle(t, h.stage(t, "replaces", nil, map[string]string{"listed.txt": "one\ntwo\nthree\nfour\n", "made": "a file\n"}))
+	other := map[string]string{fills: replaces, replaces: fills}
+	tasks, err := h.services.Tasks.ListBySession(t.Context(), "", coordinator)
+	testutil.FailErr(t, "list tasks", err)
+	for _, files := range []promotionstate.JudgedFiles{promotionstate.SharedFiles, promotionstate.AllFiles} {
+		plan := h.promotion.MergePlan(files)(t.Context(), coordinator, tasks)
+		if plan == nil || len(plan.Entries) != 2 {
+			t.Fatalf("planned %+v", plan)
+		}
+		for _, entry := range plan.Entries {
+			if entry.PromoteOrder != api.WorkerPromoteOrderCleanIfFirst || !slices.Equal(entry.BlockedBy, []string{other[entry.OverlayID]}) {
+				t.Errorf("with %v judged, %+v does not say that it lands only first", files, entry)
+			}
+		}
+	}
 }
 
 // Results whose changes to a file lie apart land in either order, and the order
