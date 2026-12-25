@@ -85,6 +85,32 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	}
 }
 
+// Every kind of dependent keeps the folder, is named in the refusal, survives the
+// merge over the roots, and has a name for a save that waits for it.
+func TestEveryKindOfDependentCountsEverywhere(t *testing.T) {
+	kinds := reflect.TypeFor[RootDependents]()
+	for i := range kinds.NumField() {
+		field := kinds.Field(i)
+		t.Run(field.Name, func(t *testing.T) {
+			var deps RootDependents
+			list := reflect.ValueOf(&deps).Elem().Field(i)
+			list.Set(reflect.MakeSlice(field.Type, 1, 1))
+			if !deps.HasAny() {
+				t.Error("it does not count as a dependent")
+			}
+			if got := deps.waitsFor(); got == project.PromotionWaitNone {
+				t.Error("a save does not wait for it")
+			}
+			if got := reflect.ValueOf(deps.Details()[field.Tag.Get("json")]); !got.IsValid() || got.Len() != 1 {
+				t.Error("the refusal does not name it")
+			}
+			if got := reflect.ValueOf(RootDependents{}.merge(deps)).Field(i).Len(); got != 1 {
+				t.Error("it is lost between two roots")
+			}
+		})
+	}
+}
+
 type quiescentAdmission struct{ complete bool }
 
 func (a quiescentAdmission) RoundComplete(context.Context, string) bool { return a.complete }

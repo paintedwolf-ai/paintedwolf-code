@@ -60,8 +60,33 @@ type RootDependents struct {
 	BackgroundProcesses []RootDependentBackgroundProcess `json:"background_processes"`
 }
 
-func (d RootDependents) HasAny() bool {
-	return len(d.Workers) > 0 || len(d.Overlays) > 0 || len(d.Sessions) > 0 || len(d.Documents) > 0 || len(d.BackgroundProcesses) > 0
+// use is one kind of dependent: how many there are, and what a waiting save says
+// about them.
+type use struct {
+	count int
+	wait  project.PromotionWait
+}
+
+// uses is the one list of the kinds, the most telling one first.
+func (d RootDependents) uses() []use {
+	return []use{
+		{len(d.Sessions), project.PromotionWaitChat},
+		{len(d.Workers), project.PromotionWaitWorker},
+		{len(d.Overlays), project.PromotionWaitChanges},
+		{len(d.BackgroundProcesses), project.PromotionWaitCommand},
+		{len(d.Documents), project.PromotionWaitInUse},
+	}
+}
+
+func (d RootDependents) HasAny() bool { return d.waitsFor() != project.PromotionWaitNone }
+
+func (d RootDependents) waitsFor() project.PromotionWait {
+	for _, u := range d.uses() {
+		if u.count > 0 {
+			return u.wait
+		}
+	}
+	return project.PromotionWaitNone
 }
 
 // Details returns the enumerated dependents for structured root_busy rejects.
