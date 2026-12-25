@@ -212,7 +212,9 @@ func (r *programRun) noteInputRedirectRead(tracker *opProvenanceTracker, normPat
 		return
 	}
 	r.provenance.mu.Unlock()
-	r.markPipedExternalOutput(urls)
+	if tracker == nil {
+		r.markPipedExternalOutput(urls)
+	}
 }
 
 func (r *programRun) beginOpTracker() *opProvenanceTracker {
