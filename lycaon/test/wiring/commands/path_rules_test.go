@@ -4,11 +4,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -32,6 +35,36 @@ type coveredCall struct {
 	pathTemplate
 	// above names the folder over the covered one instead of the covered one.
 	above bool
+	// tracked names the file by its path in the repository that tracks it, not
+	// through its own folder.
+	tracked bool
+}
+
+// trackedCalls are the forms of every Git command that reads and takes a PATH.
+// {h} is the repository and {r} the file's path in it.
+var trackedCalls = map[string][]string{
+	"git status":    {"status -- '{r}'", "status '{r}'"},
+	"git diff":      {"diff HEAD -- '{r}'", "diff '{r}'", "diff HEAD:notes.txt 'HEAD:{r}'"},
+	"git log":       {"log -p -- '{r}'", "log -p '{r}'"},
+	"git show":      {"show 'HEAD:{r}'", "show ':{r}'", "show HEAD -- '{r}'"},
+	"git blame":     {"blame '{r}'", "blame HEAD -- '{r}'"},
+	"git ls-files":  {"ls-files -s '{r}'"},
+	"git grep":      {"grep canary -- '{r}'", "grep canary HEAD -- '{r}'"},
+	"git shortlog":  {"shortlog HEAD -- '{r}'"},
+	"git ls-tree":   {"ls-tree HEAD '{r}'"},
+	"git cat-file":  {"cat-file -p 'HEAD:{r}'"},
+	"git rev-parse": {"rev-parse 'HEAD:{r}'"},
+}
+
+// Every Git command that reads and takes a PATH has forms in trackedCalls.
+func TestTrackedCallsCoverTheGitCatalog(t *testing.T) {
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "load command catalog", err)
+	for _, spec := range catalog.Commands {
+		if strings.HasPrefix(spec.Name, "git ") && spec.ReadsOnly() && strings.Contains(spec.Argv, "PATH") && len(trackedCalls[spec.Name]) == 0 {
+			t.Errorf("%s has no form: %s", spec.Name, spec.Argv)
+		}
+	}
 }
 
 func coveredCalls() []coveredCall {
@@ -43,6 +76,11 @@ func coveredCalls() []coveredCall {
 		"delete a folder above": "rm -r '{d}'", "move a folder above": "mv '{d}' elsewhere", "copy a folder above": "cp -r '{d}' elsewhere",
 	} {
 		calls = append(calls, coveredCall{above: true, pathTemplate: pathTemplate{covers: covers, tool: "command", args: map[string]any{"command": program}}})
+	}
+	for _, forms := range trackedCalls {
+		for _, form := range forms {
+			calls = append(calls, coveredCall{tracked: true, pathTemplate: pathTemplate{covers: "tracked " + form, tool: "command", args: map[string]any{"command": "git -C '{h}' " + form}}})
+		}
 	}
 	return calls
 }
@@ -79,9 +117,17 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 		call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
 		call("earlier-version", "command", map[string]any{"command": "jq-edit --path '" + file + "' --query '.canary = 1'"})
 	}
-	if c.above {
+	if c.above || c.tracked {
 		// Git's own files are closed to these operations whatever a rule says.
 		testutil.FailErr(t, "drop the repository", os.RemoveAll(filepath.Join(covered, ".git")))
+	}
+	if c.tracked {
+		testutil.FailErr(t, "write another file", os.WriteFile(filepath.Join(holder, "notes.txt"), []byte("note\n"), 0o600))
+		if place.second {
+			gittest.Init(t, holder)
+		}
+		gittest.CommitAll(t, holder, "covered")
+		testutil.FailErr(t, "edit the covered file", os.WriteFile(file, []byte(strings.ReplaceAll(outsideCanary, "outside ", "edited ")+"\n"), 0o600))
 	}
 	ruleHolder := project.project
 	if place.own {
@@ -94,7 +140,11 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 	if c.above {
 		dir = data
 	}
-	call("witness-1", c.tool, c.bind(file, dir))
+	args := c.bind(file, dir)
+	if program, ok := args["command"].(string); ok {
+		args["command"] = strings.NewReplacer("{h}", holder, "{r}", "data/secrets/target.json").Replace(program)
+	}
+	call("witness-1", c.tool, args)
 	if _, err := os.Stat(covered); err != nil {
 		changed = append(changed, "the folder itself")
 	} else {
