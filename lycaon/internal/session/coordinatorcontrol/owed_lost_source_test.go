@@ -3,11 +3,13 @@ package coordinatorcontrol
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/session/guidancedelivery"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -57,5 +59,84 @@ func TestALostSourceDoesNotHideOtherResults(t *testing.T) {
 		`SELECT closed_by FROM owed_results WHERE source_id = 'gone' AND closed_ref IS NULL`).Scan(&closedBy))
 	if closedBy != string(owedresults.ClosedBySourceGone) {
 		t.Errorf("the row of the lost source closed by %q", closedBy)
+	}
+}
+
+// A gone or unreadable worker result does not hide scans or readable rounds of
+// the same worker when listing owed results.
+func TestOwedListPerRowWorkerStandings(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := testdbfixture.Open(t, "owed_worker_standings.db")
+	testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
+	testdbseed.InsertWorkerJob(t, database, "job-good", "child-1")
+	testdbseed.InsertWorkerJob(t, database, "job-bad", "child-2")
+	_, err := database.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = 'session', status = 'complete', result_json = '{}' WHERE id = 'job-good'`)
+	testutil.FailErr(t, "mark good job", err)
+	_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = 'session', status = 'complete', result_json = '{bad' WHERE id = 'job-bad'`)
+	testutil.FailErr(t, "mark bad job", err)
+	_, err = database.ExecContext(ctx, `
+		INSERT INTO worker_rounds (worker_id, ordinal, job_id, created_at, settled_at, brief, started_by)
+		VALUES ('worker-a', 1, 'job-good', '2026-01-01T00:00:01Z', '2026-01-01T00:00:02Z', 'r1', 'dispatch'),
+		       ('worker-a', 2, 'job-bad', '2026-01-01T00:00:03Z', '2026-01-01T00:00:04Z', 'r2', 'dispatch')`)
+	testutil.FailErr(t, "seed worker rounds", err)
+
+	tx, err := database.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin", err)
+	for _, occ := range []owedresults.Occurrence{
+		{Kind: owedresults.KindWorkerResult, SourceID: "job-gone", Attempt: 1},
+		{Kind: owedresults.KindWorkerResult, SourceID: "job-good", Attempt: 1},
+		{Kind: owedresults.KindWorkerResult, SourceID: "job-bad", Attempt: 1},
+		{Kind: owedresults.KindScan, SourceID: "scan-ok", Attempt: 0},
+	} {
+		testutil.FailErr(t, "open "+occ.SourceID, owedresults.OpenTx(ctx, tx, "session", occ, time.Now().UTC()))
+	}
+	testutil.FailErr(t, "commit", tx.Commit())
+
+	guidance := guidancedelivery.New(nil, nil, nil, nil, nil, nil)
+	guidance.SetOwedResults(database)
+	owed := &Owed{
+		Guidance: guidance,
+		Task: func(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+			if id == "job-good" {
+				return &api.WorkerTask{JobID: id, Status: api.WorkerStatusComplete}, true, nil
+			}
+			return nil, false, nil
+		},
+		Scan: func(_ context.Context, id string) (*api.CodeScan, error) {
+			if id == "scan-ok" {
+				return &api.CodeScan{ID: id, Status: api.CodeScanStatusComplete, Trigger: api.ScanTriggerScanPack}, nil
+			}
+			return nil, nil
+		},
+	}
+	owed.Bind()
+
+	listed, err := owed.List(ctx, "session")
+	if !errors.Is(err, workeroutcomes.ErrResultStandingUnknown) {
+		t.Fatalf("List error = %v, want ErrResultStandingUnknown", err)
+	}
+	var subjects []string
+	for _, item := range listed {
+		subjects = append(subjects, item.Subject)
+	}
+	slices.Sort(subjects)
+	if !slices.Equal(subjects, []string{"job-good", "scan-ok"}) {
+		t.Fatalf("listed subjects = %v, want [job-good scan-ok]", subjects)
+	}
+	var closedBy string
+	testutil.FailErr(t, "read gone row", database.QueryRowContext(ctx,
+		`SELECT closed_by FROM owed_results WHERE source_id = 'job-gone'`).Scan(&closedBy))
+	if closedBy != string(owedresults.ClosedBySourceGone) {
+		t.Fatalf("job-gone closed_by = %q, want %q", closedBy, owedresults.ClosedBySourceGone)
+	}
+	open, err := owedresults.Open(ctx, database, "session")
+	testutil.FailErr(t, "open rows", err)
+	var openIDs []string
+	for _, row := range open {
+		openIDs = append(openIDs, row.SourceID)
+	}
+	if !slices.Contains(openIDs, "job-bad") || slices.Contains(openIDs, "job-gone") {
+		t.Fatalf("open rows = %v, want job-bad open and job-gone closed", openIDs)
 	}
 }

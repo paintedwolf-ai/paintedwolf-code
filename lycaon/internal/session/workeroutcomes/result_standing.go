@@ -130,12 +130,29 @@ func (in SummaryInput) Standing(projectedStatus string) workerstate.ResultStandi
 	}.normalized().standing()
 }
 
-// ResultStandings reads, in tx, the standing of every finished job in jobIDs, earlier rounds
-// included. A job still running is left out. A job that does not exist, and a finished one whose
-// records cannot answer, is left out too and named in an ErrResultStandingUnknown beside the
-// standings of the others.
-func ResultStandings(ctx context.Context, tx *sql.Tx, jobIDs []string) (map[string]workerstate.ResultStanding, error) {
-	out := make(map[string]workerstate.ResultStanding, len(jobIDs))
+// StandingKind classifies what reading one job's standing produced.
+type StandingKind string
+
+const (
+	StandingKnown      StandingKind = "known"
+	StandingRunning    StandingKind = "running"
+	StandingGone       StandingKind = "gone"
+	StandingUnreadable StandingKind = "unreadable"
+)
+
+// JobStanding is the per-job outcome of reading worker result standings.
+type JobStanding struct {
+	Kind     StandingKind
+	Standing workerstate.ResultStanding
+	Err      error
+}
+
+// ReadResultStandings reads, in tx, the per-job standing state of every job in
+// jobIDs, earlier rounds included. Missing jobs are StandingGone and malformed
+// or unsettled ones are StandingUnreadable without hiding other jobs. Only a
+// failure of the whole read returns an error.
+func ReadResultStandings(ctx context.Context, tx *sql.Tx, jobIDs []string) (map[string]JobStanding, error) {
+	out := make(map[string]JobStanding, len(jobIDs))
 	if len(jobIDs) == 0 {
 		return out, nil
 	}
@@ -144,7 +161,7 @@ func ResultStandings(ctx context.Context, tx *sql.Tx, jobIDs []string) (map[stri
 		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT wanted.value, COALESCE(j.status, ''), COALESCE(j.result_json, ''),
+		SELECT wanted.value, j.id IS NOT NULL, COALESCE(j.status, ''), COALESCE(j.result_json, ''),
 		       r.job_id IS NOT NULL, r.settled_at IS NOT NULL,
 		       COALESCE(r.next_round, 0), COALESCE(r.next_refused, '')
 		  FROM json_each(?) AS wanted
@@ -154,29 +171,50 @@ func ResultStandings(ctx context.Context, tx *sql.Tx, jobIDs []string) (map[stri
 		return nil, fmt.Errorf("read worker result standings: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var unknown []error
 	for rows.Next() {
 		var row standingRow
-		if err := rows.Scan(&row.jobID, &row.status, &row.resultJSON, &row.hasRound, &row.settled, &row.nextRound, &row.nextRefused); err != nil {
+		if err := rows.Scan(&row.jobID, &row.exists, &row.status, &row.resultJSON, &row.hasRound, &row.settled, &row.nextRound, &row.nextRefused); err != nil {
 			return nil, fmt.Errorf("scan worker result standing: %w", err)
 		}
-		standing, finished, err := row.standing()
-		if err != nil {
-			unknown = append(unknown, err)
-			continue
-		}
-		if finished {
-			out[row.jobID] = standing
-		}
+		out[row.jobID] = row.outcome()
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read worker result standings: %w", err)
+	}
+	return out, nil
+}
+
+// ResultStandings reads, in tx, the standing of every finished job in jobIDs, earlier rounds
+// included. A job still running is left out. A job that does not exist, and a finished one whose
+// records cannot answer, is left out too and named in an ErrResultStandingUnknown beside the
+// standings of the others.
+func ResultStandings(ctx context.Context, tx *sql.Tx, jobIDs []string) (map[string]workerstate.ResultStanding, error) {
+	states, err := ReadResultStandings(ctx, tx, jobIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]workerstate.ResultStanding, len(states))
+	var unknown []error
+	for _, jobID := range jobIDs {
+		state, ok := states[jobID]
+		if !ok {
+			continue
+		}
+		switch state.Kind {
+		case StandingKnown:
+			out[jobID] = state.Standing
+		case StandingGone:
+			unknown = append(unknown, fmt.Errorf("%w: job %s does not exist", ErrResultStandingUnknown, jobID))
+		case StandingUnreadable:
+			unknown = append(unknown, state.Err)
+		}
 	}
 	return out, errors.Join(unknown...)
 }
 
 type standingRow struct {
 	jobID       string
+	exists      bool
 	status      api.WorkerStatus
 	resultJSON  string
 	hasRound    bool
@@ -185,23 +223,38 @@ type standingRow struct {
 	nextRefused api.WorkerRoundNextRefused
 }
 
-func (r standingRow) standing() (standing workerstate.ResultStanding, finished bool, err error) {
+func (r standingRow) outcome() JobStanding {
+	if !r.exists {
+		return JobStanding{Kind: StandingGone}
+	}
 	switch r.status {
 	case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld:
-		return "", false, nil
+		return JobStanding{Kind: StandingRunning}
 	case api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
 	default:
-		return "", false, fmt.Errorf("%w: job %s has status %q", ErrResultStandingUnknown, r.jobID, r.status)
+		return JobStanding{
+			Kind: StandingUnreadable,
+			Err:  fmt.Errorf("%w: job %s has status %q", ErrResultStandingUnknown, r.jobID, r.status),
+		}
 	}
 	if r.hasRound && !r.settled {
-		return "", false, fmt.Errorf("%w: job %s finished but its round is not settled", ErrResultStandingUnknown, r.jobID)
+		return JobStanding{
+			Kind: StandingUnreadable,
+			Err:  fmt.Errorf("%w: job %s finished but its round is not settled", ErrResultStandingUnknown, r.jobID),
+		}
 	}
 	var result *api.WorkerResult
 	if strings.TrimSpace(r.resultJSON) != "" {
 		result = &api.WorkerResult{}
 		if err := json.Unmarshal([]byte(r.resultJSON), result); err != nil {
-			return "", false, fmt.Errorf("%w: job %s: %w", ErrResultStandingUnknown, r.jobID, err)
+			return JobStanding{
+				Kind: StandingUnreadable,
+				Err:  fmt.Errorf("%w: job %s: %w", ErrResultStandingUnknown, r.jobID, err),
+			}
 		}
 	}
-	return factsFromResult(r.status, result).withRound(r.nextRound, r.nextRefused).standing(), true, nil
+	return JobStanding{
+		Kind:     StandingKnown,
+		Standing: factsFromResult(r.status, result).withRound(r.nextRound, r.nextRefused).standing(),
+	}
 }

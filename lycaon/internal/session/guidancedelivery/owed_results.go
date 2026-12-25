@@ -65,21 +65,28 @@ func (m *Service) JobOwed(ctx context.Context, sessionID, jobID string) (bool, e
 	return owedresults.JobRecorded(ctx, m.owed, sessionID, jobID)
 }
 
+// OwedRow is an open owed row paired with its per-row store standing state.
+type OwedRow struct {
+	owedresults.Row
+	StandingState workeroutcomes.JobStanding
+}
+
 // OwedStandings lists the session's open rows an opening can show, with what
 // each finished worker result among them asks of the session, read from one
-// state of the store.
-func (m *Service) OwedStandings(ctx context.Context, sessionID string) ([]owedresults.Row, map[string]workerstate.ResultStanding, error) {
+// state of the store. Per-row gone or unreadable standings stay on their rows;
+// only an error of the whole read returns an error.
+func (m *Service) OwedStandings(ctx context.Context, sessionID string) ([]OwedRow, error) {
 	if m == nil || m.owed == nil {
-		return nil, nil, nil
+		return nil, nil
 	}
 	tx, err := m.owed.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	rows, err := m.owedRows(ctx, tx, sessionID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var jobs []string
 	for _, row := range rows {
@@ -87,8 +94,18 @@ func (m *Service) OwedStandings(ctx context.Context, sessionID string) ([]owedre
 			jobs = append(jobs, row.SourceID)
 		}
 	}
-	standings, err := workeroutcomes.ResultStandings(ctx, tx, jobs)
-	return rows, standings, err
+	standings, err := workeroutcomes.ReadResultStandings(ctx, tx, jobs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]OwedRow, len(rows))
+	for i, row := range rows {
+		out[i] = OwedRow{Row: row}
+		if row.Kind == owedresults.KindWorkerResult {
+			out[i].StandingState = standings[row.SourceID]
+		}
+	}
+	return out, nil
 }
 
 // CloseGone closes the row of a source that no longer exists, so it neither
@@ -119,8 +136,8 @@ type owedEntry struct {
 	covers []owedresults.Occurrence
 }
 
-// owedEntries gives each worker one entry, for its latest round.
-func owedEntries(rows []owedresults.Row, standings map[string]workerstate.ResultStanding) []owedEntry {
+// owedEntries gives each worker one entry, for its latest readable round.
+func owedEntries(rows []OwedRow) []owedEntry {
 	entries := make([]owedEntry, 0, len(rows))
 	byWorker := map[string]int{}
 	for _, row := range rows {
@@ -129,22 +146,24 @@ func owedEntries(rows []owedresults.Row, standings map[string]workerstate.Result
 			if row.WorkerID != "" {
 				byWorker[row.WorkerID] = len(entries)
 			}
-			entries = append(entries, owedEntry{OwedEntry: OwedEntry{Row: row}, covers: []owedresults.Occurrence{row.Occurrence}})
+			entry := owedEntry{OwedEntry: OwedEntry{Row: row.Row}, covers: []owedresults.Occurrence{row.Occurrence}}
+			if row.Kind == owedresults.KindWorkerResult {
+				entry.Standing = row.StandingState.Standing
+			}
+			entries = append(entries, entry)
 			continue
 		}
 		entry := &entries[at]
 		entry.covers = append(entry.covers, row.Occurrence)
 		earlier := row.Round
 		if row.Round >= entry.Round {
-			earlier, entry.Row = entry.Round, row
+			earlier, entry.Row = entry.Round, row.Row
+			if row.Kind == owedresults.KindWorkerResult {
+				entry.Standing = row.StandingState.Standing
+			}
 		}
 		if earlier != entry.Round {
 			entry.EarlierRounds = append(entry.EarlierRounds, int(earlier))
-		}
-	}
-	for i := range entries {
-		if entries[i].Kind == owedresults.KindWorkerResult {
-			entries[i].Standing = standings[entries[i].SourceID]
 		}
 	}
 	return entries
@@ -157,24 +176,45 @@ var errRowsChanged = errors.New("an owed result closed before it was shown")
 // the rows in the same transaction, except those the opening's own text shows.
 func (m *Service) deliverOwed(ctx context.Context, sessionID string, shows map[owedresults.Kind][]string) error {
 	for {
-		rows, standings, err := m.OwedStandings(ctx, sessionID)
+		rows, err := m.OwedStandings(ctx, sessionID)
 		if err != nil {
 			return err
 		}
-		if rows = withoutSources(rows, shows); len(rows) == 0 {
+		rows = withoutOwedSources(rows, shows)
+		if len(rows) == 0 {
 			return nil
+		}
+		readable := make([]OwedRow, 0, len(rows))
+		var unread error
+		for _, row := range rows {
+			if row.Kind == owedresults.KindWorkerResult {
+				switch row.StandingState.Kind {
+				case workeroutcomes.StandingGone:
+					if err := m.CloseGone(ctx, sessionID, row.Row); err != nil {
+						return err
+					}
+					continue
+				case workeroutcomes.StandingUnreadable:
+					unread = errors.Join(unread, row.StandingState.Err)
+					continue
+				}
+			}
+			readable = append(readable, row)
+		}
+		if len(readable) == 0 {
+			return unread
 		}
 		live, ok, err := m.renderContext(ctx, sessionID)
 		if err != nil {
 			return fmt.Errorf("build owed result render context: %w", err)
 		}
 		if !ok {
-			return nil
+			return unread
 		}
 		// A closed row is no longer listed, so each pass has fewer rows left than
 		// the one before.
-		if err := m.appendOwed(ctx, sessionID, owedEntries(rows, standings), live); !errors.Is(err, errRowsChanged) {
-			return err
+		if err := m.appendOwed(ctx, sessionID, owedEntries(readable), live); !errors.Is(err, errRowsChanged) {
+			return errors.Join(unread, err)
 		}
 	}
 }
@@ -239,11 +279,11 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []ow
 	return unread
 }
 
-func withoutSources(rows []owedresults.Row, sources map[owedresults.Kind][]string) []owedresults.Row {
+func withoutOwedSources(rows []OwedRow, sources map[owedresults.Kind][]string) []OwedRow {
 	if len(sources) == 0 {
 		return rows
 	}
-	kept := make([]owedresults.Row, 0, len(rows))
+	kept := make([]OwedRow, 0, len(rows))
 	for _, row := range rows {
 		if !owedresults.Names(sources, row.Occurrence) {
 			kept = append(kept, row)

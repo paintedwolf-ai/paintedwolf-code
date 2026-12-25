@@ -43,6 +43,57 @@ func (q *Queries) CloseOwedResult(ctx context.Context, arg CloseOwedResultParams
 	return result.RowsAffected()
 }
 
+const deleteOwedResultsCutByRewind = `-- name: DeleteOwedResultsCutByRewind :exec
+DELETE FROM owed_results
+WHERE owed_results.session_id = ?1
+  AND (SELECT anchor.created_at FROM session_entries anchor
+       WHERE anchor.session_id = ?1 AND anchor.ord = ?2) <= CASE
+      WHEN owed_results.kind = 'scan' THEN (
+          SELECT binding.created_at FROM session_scan_bindings binding
+          WHERE binding.session_id = owed_results.session_id AND binding.scan_id = owed_results.source_id)
+      WHEN owed_results.kind IN ('worker_question', 'worker_result') THEN (
+          SELECT CASE WHEN job.source_tool_call_id != '' THEN job.created_at ELSE COALESCE((
+              SELECT first_round.created_at FROM worker_rounds this_round
+              JOIN worker_rounds first_round ON first_round.worker_id = this_round.worker_id AND first_round.ordinal = 1
+              WHERE this_round.job_id = job.id), job.created_at) END
+          FROM worker_jobs job WHERE job.id = owed_results.source_id)
+      END
+`
+
+type DeleteOwedResultsCutByRewindParams struct {
+	SessionID string `json:"session_id"`
+	AnchorOrd int64  `json:"anchor_ord"`
+}
+
+// A rewind drops every owed row, open or closed, whose work started at or after
+// the rewind anchor. A round a worker began by itself starts with the worker's
+// first round.
+func (q *Queries) DeleteOwedResultsCutByRewind(ctx context.Context, arg DeleteOwedResultsCutByRewindParams) error {
+	_, err := q.db.ExecContext(ctx, deleteOwedResultsCutByRewind, arg.SessionID, arg.AnchorOrd)
+	return err
+}
+
+const deleteSessionScanBindingsCutByRewind = `-- name: DeleteSessionScanBindingsCutByRewind :exec
+DELETE FROM session_scan_bindings
+WHERE session_scan_bindings.session_id = ?1
+  AND session_scan_bindings.created_at >= (
+      SELECT anchor.created_at FROM session_entries anchor
+      WHERE anchor.session_id = ?1 AND anchor.ord = ?2
+  )
+`
+
+type DeleteSessionScanBindingsCutByRewindParams struct {
+	SessionID string `json:"session_id"`
+	AnchorOrd int64  `json:"anchor_ord"`
+}
+
+// A scan bound at or after the rewind anchor belongs to the cut history, so
+// finishing after the rewind must not open an owed row for this session.
+func (q *Queries) DeleteSessionScanBindingsCutByRewind(ctx context.Context, arg DeleteSessionScanBindingsCutByRewindParams) error {
+	_, err := q.db.ExecContext(ctx, deleteSessionScanBindingsCutByRewind, arg.SessionID, arg.AnchorOrd)
+	return err
+}
+
 const latestOwedResultRef = `-- name: LatestOwedResultRef :one
 SELECT closed_ref FROM owed_results
 WHERE session_id = ?1 AND kind = ?2 AND source_id = ?3
@@ -263,21 +314,6 @@ WHERE owed_results.session_id = ?1
       SELECT cut.id FROM session_entries cut
       WHERE cut.session_id = ?1 AND cut.ord >= ?2
   )
-  AND (SELECT anchor.created_at FROM session_entries anchor
-       WHERE anchor.session_id = ?1 AND anchor.ord = ?2) > CASE owed_results.kind
-      WHEN 'scan' THEN (
-          SELECT binding.created_at FROM session_scan_bindings binding
-          WHERE binding.session_id = owed_results.session_id AND binding.scan_id = owed_results.source_id)
-      WHEN 'worker_question' THEN (
-          SELECT parked.created_at FROM worker_jobs parked JOIN worker_decisions decision ON decision.job_id = parked.id
-          WHERE parked.id = owed_results.source_id AND parked.attempt = owed_results.attempt)
-      WHEN 'worker_result' THEN (
-          SELECT CASE WHEN job.source_tool_call_id != '' THEN job.created_at ELSE COALESCE((
-              SELECT first_round.created_at FROM worker_rounds this_round
-              JOIN worker_rounds first_round ON first_round.worker_id = this_round.worker_id AND first_round.ordinal = 1
-              WHERE this_round.job_id = job.id), job.created_at) END
-          FROM worker_jobs job WHERE job.id = owed_results.source_id)
-      END
 `
 
 type ReopenOwedResultsForRewindParams struct {
@@ -285,10 +321,9 @@ type ReopenOwedResultsForRewindParams struct {
 	AnchorOrd int64  `json:"anchor_ord"`
 }
 
-// A rewind that cuts the message showing a result, but not the start of the
-// work, leaves the session waiting for it again. Work whose start is cut too is
-// no longer known to the session. A round its worker began by itself starts
-// with the worker's first round.
+// A rewind that cuts the message showing a result, after rows whose start was
+// cut have been removed, leaves the session waiting for it again without
+// starting a turn.
 func (q *Queries) ReopenOwedResultsForRewind(ctx context.Context, arg ReopenOwedResultsForRewindParams) error {
 	_, err := q.db.ExecContext(ctx, reopenOwedResultsForRewind, arg.SessionID, arg.AnchorOrd)
 	return err

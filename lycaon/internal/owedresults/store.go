@@ -242,9 +242,24 @@ func CloseGone(ctx context.Context, conn db.DBTX, sessionID string, occurrence O
 	return nil
 }
 
-// ReopenForRewindTx reopens what the session was shown only in messages the
-// rewind to anchorOrd removes, when the work itself started before the anchor.
-// It must run while those messages still exist. Reopened rows start no turn.
+// ReopenForRewindTx drops every row (open or closed) whose work started at or
+// after the rewind anchor, reopens remaining rows whose showing message is cut,
+// and drops scan bindings created at or after the anchor so late finishes do
+// not open new rows. It must run while the cut messages still exist. Reopened
+// rows start no turn.
 func ReopenForRewindTx(ctx context.Context, tx *sql.Tx, sessionID string, anchorOrd int64) error {
-	return db.New(tx).ReopenOwedResultsForRewind(ctx, db.ReopenOwedResultsForRewindParams{SessionID: sessionID, AnchorOrd: anchorOrd})
+	q := db.New(tx)
+	if err := q.DeleteOwedResultsCutByRewind(ctx, db.DeleteOwedResultsCutByRewindParams{
+		SessionID: sessionID, AnchorOrd: anchorOrd,
+	}); err != nil {
+		return err
+	}
+	if err := q.ReopenOwedResultsForRewind(ctx, db.ReopenOwedResultsForRewindParams{
+		SessionID: sessionID, AnchorOrd: anchorOrd,
+	}); err != nil {
+		return err
+	}
+	return q.DeleteSessionScanBindingsCutByRewind(ctx, db.DeleteSessionScanBindingsCutByRewindParams{
+		SessionID: sessionID, AnchorOrd: anchorOrd,
+	})
 }

@@ -1,12 +1,21 @@
 package guidancedelivery
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // An opening gives each worker one entry, for its latest round, and accounts
@@ -14,16 +23,18 @@ import (
 func TestOwedEntriesCoverEveryRowOnce(t *testing.T) {
 	for seed := uint64(1); seed <= 200; seed++ {
 		rng := rand.New(rand.NewPCG(seed, seed^0x5bd1e995))
-		var rows []owedresults.Row
+		var rows []OwedRow
 		latest := map[string]int64{}
 		standings := map[string]workerstate.ResultStanding{}
 		for i := range 1 + rng.IntN(12) {
-			row := owedresults.Row{Occurrence: owedresults.Occurrence{Kind: owedresults.KindScan, SourceID: fmt.Sprintf("scan-%d", i)}}
+			row := OwedRow{Row: owedresults.Row{Occurrence: owedresults.Occurrence{Kind: owedresults.KindScan, SourceID: fmt.Sprintf("scan-%d", i)}}}
 			if rng.IntN(4) > 0 {
 				row.Kind, row.SourceID = owedresults.KindWorkerResult, fmt.Sprintf("job-%d", i)
 				row.WorkerID, row.Round = fmt.Sprintf("worker-%d", rng.IntN(3)), int64(i+1)
 				latest[row.WorkerID] = max(latest[row.WorkerID], row.Round)
-				standings[row.SourceID] = workerstate.ResultStanding(row.SourceID)
+				standing := workerstate.ResultStanding(row.SourceID)
+				standings[row.SourceID] = standing
+				row.StandingState = workeroutcomes.JobStanding{Kind: workeroutcomes.StandingKnown, Standing: standing}
 			}
 			rows = append(rows, row)
 		}
@@ -31,7 +42,7 @@ func TestOwedEntriesCoverEveryRowOnce(t *testing.T) {
 
 		covered := map[owedresults.Occurrence]int{}
 		workers := map[string]bool{}
-		for _, entry := range owedEntries(rows, standings) {
+		for _, entry := range owedEntries(rows) {
 			for _, occurrence := range entry.covers {
 				covered[occurrence]++
 			}
@@ -54,5 +65,78 @@ func TestOwedEntriesCoverEveryRowOnce(t *testing.T) {
 				t.Fatalf("seed %d: %+v covered %d times", seed, row.Occurrence, covered[row.Occurrence])
 			}
 		}
+	}
+}
+
+// A gone worker job closes and an unreadable round stays owed and is reported,
+// while readable rounds of the same worker and scans beside them are delivered.
+func TestDeliverOwedSkipsGoneAndUnreadableWorkerRounds(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := testdbfixture.Open(t, "deliver_owed.db")
+	testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
+	testdbseed.InsertWorkerJob(t, database, "job-good", "child-1")
+	testdbseed.InsertWorkerJob(t, database, "job-bad", "child-2")
+	_, err := database.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = 'session', status = 'complete', result_json = '{}' WHERE id = 'job-good'`)
+	testutil.FailErr(t, "mark good job", err)
+	_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = 'session', status = 'complete', result_json = '{bad' WHERE id = 'job-bad'`)
+	testutil.FailErr(t, "mark bad job", err)
+	_, err = database.ExecContext(ctx, `
+		INSERT INTO worker_rounds (worker_id, ordinal, job_id, created_at, settled_at, brief, started_by)
+		VALUES ('worker-a', 1, 'job-good', '2026-01-01T00:00:01Z', '2026-01-01T00:00:02Z', 'r1', 'dispatch'),
+		       ('worker-a', 2, 'job-bad', '2026-01-01T00:00:03Z', '2026-01-01T00:00:04Z', 'r2', 'dispatch')`)
+	testutil.FailErr(t, "seed worker rounds", err)
+
+	tx, err := database.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin", err)
+	for _, occ := range []owedresults.Occurrence{
+		{Kind: owedresults.KindWorkerResult, SourceID: "job-gone", Attempt: 1},
+		{Kind: owedresults.KindWorkerResult, SourceID: "job-good", Attempt: 1},
+		{Kind: owedresults.KindWorkerResult, SourceID: "job-bad", Attempt: 1},
+		{Kind: owedresults.KindScan, SourceID: "scan-ok", Attempt: 0},
+	} {
+		testutil.FailErr(t, "open "+occ.SourceID, owedresults.OpenTx(ctx, tx, "session", occ, time.Now().UTC()))
+	}
+	testutil.FailErr(t, "commit", tx.Commit())
+
+	var presented []string
+	presenterStop := errors.New("presenter stop")
+	svc, _ := newRenderContextErrorHarness(t,
+		stubSessions{sess: &api.Session{ID: "session", ProjectID: testdbseed.DefaultProjectID}},
+		stubTranscriptStore{},
+		stubFrameSource{},
+		nil,
+	)
+	svc.SetOwedResults(database)
+	svc.PresentOwed(owedresults.KindWorkerResult, func(_ context.Context, _ string, entry OwedEntry) (OwedNotice, error) {
+		presented = append(presented, entry.SourceID)
+		return OwedNotice{}, presenterStop
+	})
+	svc.PresentOwed(owedresults.KindScan, func(_ context.Context, _ string, entry OwedEntry) (OwedNotice, error) {
+		presented = append(presented, entry.SourceID)
+		return OwedNotice{}, presenterStop
+	})
+	err = svc.deliverOwed(ctx, "session", nil)
+	if !errors.Is(err, workeroutcomes.ErrResultStandingUnknown) {
+		t.Fatalf("deliverOwed err = %v, want ErrResultStandingUnknown", err)
+	}
+	slices.Sort(presented)
+	if !slices.Equal(presented, []string{"job-good", "scan-ok"}) {
+		t.Fatalf("presented = %v, want [job-good scan-ok]", presented)
+	}
+	var closedBy string
+	testutil.FailErr(t, "read gone row", database.QueryRowContext(ctx,
+		`SELECT closed_by FROM owed_results WHERE source_id = 'job-gone'`).Scan(&closedBy))
+	if closedBy != string(owedresults.ClosedBySourceGone) {
+		t.Fatalf("job-gone closed_by = %q, want %q", closedBy, owedresults.ClosedBySourceGone)
+	}
+	open, err := owedresults.Open(ctx, database, "session")
+	testutil.FailErr(t, "open rows", err)
+	var openIDs []string
+	for _, row := range open {
+		openIDs = append(openIDs, row.SourceID)
+	}
+	if !slices.Contains(openIDs, "job-bad") || slices.Contains(openIDs, "job-gone") {
+		t.Fatalf("open rows = %v, want job-bad open and job-gone closed", openIDs)
 	}
 }

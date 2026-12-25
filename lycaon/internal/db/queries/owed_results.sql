@@ -55,10 +55,28 @@ SELECT session_id FROM owed_results
 WHERE kind = 'scan' AND source_id = sqlc.arg(scan_id) AND closed_at IS NULL
 ORDER BY session_id;
 
--- A rewind that cuts the message showing a result, but not the start of the
--- work, leaves the session waiting for it again. Work whose start is cut too is
--- no longer known to the session. A round its worker began by itself starts
--- with the worker's first round.
+-- A rewind drops every owed row, open or closed, whose work started at or after
+-- the rewind anchor. A round a worker began by itself starts with the worker's
+-- first round.
+-- name: DeleteOwedResultsCutByRewind :exec
+DELETE FROM owed_results
+WHERE owed_results.session_id = sqlc.arg(session_id)
+  AND (SELECT anchor.created_at FROM session_entries anchor
+       WHERE anchor.session_id = sqlc.arg(session_id) AND anchor.ord = sqlc.arg(anchor_ord)) <= CASE
+      WHEN owed_results.kind = 'scan' THEN (
+          SELECT binding.created_at FROM session_scan_bindings binding
+          WHERE binding.session_id = owed_results.session_id AND binding.scan_id = owed_results.source_id)
+      WHEN owed_results.kind IN ('worker_question', 'worker_result') THEN (
+          SELECT CASE WHEN job.source_tool_call_id != '' THEN job.created_at ELSE COALESCE((
+              SELECT first_round.created_at FROM worker_rounds this_round
+              JOIN worker_rounds first_round ON first_round.worker_id = this_round.worker_id AND first_round.ordinal = 1
+              WHERE this_round.job_id = job.id), job.created_at) END
+          FROM worker_jobs job WHERE job.id = owed_results.source_id)
+      END;
+
+-- A rewind that cuts the message showing a result, after rows whose start was
+-- cut have been removed, leaves the session waiting for it again without
+-- starting a turn.
 -- name: ReopenOwedResultsForRewind :exec
 UPDATE owed_results
 SET closed_at = NULL, closed_by = NULL, closed_ref = NULL, starts_turn = 0
@@ -66,22 +84,17 @@ WHERE owed_results.session_id = sqlc.arg(session_id)
   AND owed_results.closed_ref IN (
       SELECT cut.id FROM session_entries cut
       WHERE cut.session_id = sqlc.arg(session_id) AND cut.ord >= sqlc.arg(anchor_ord)
-  )
-  AND (SELECT anchor.created_at FROM session_entries anchor
-       WHERE anchor.session_id = sqlc.arg(session_id) AND anchor.ord = sqlc.arg(anchor_ord)) > CASE owed_results.kind
-      WHEN 'scan' THEN (
-          SELECT binding.created_at FROM session_scan_bindings binding
-          WHERE binding.session_id = owed_results.session_id AND binding.scan_id = owed_results.source_id)
-      WHEN 'worker_question' THEN (
-          SELECT parked.created_at FROM worker_jobs parked JOIN worker_decisions decision ON decision.job_id = parked.id
-          WHERE parked.id = owed_results.source_id AND parked.attempt = owed_results.attempt)
-      WHEN 'worker_result' THEN (
-          SELECT CASE WHEN job.source_tool_call_id != '' THEN job.created_at ELSE COALESCE((
-              SELECT first_round.created_at FROM worker_rounds this_round
-              JOIN worker_rounds first_round ON first_round.worker_id = this_round.worker_id AND first_round.ordinal = 1
-              WHERE this_round.job_id = job.id), job.created_at) END
-          FROM worker_jobs job WHERE job.id = owed_results.source_id)
-      END;
+  );
+
+-- A scan bound at or after the rewind anchor belongs to the cut history, so
+-- finishing after the rewind must not open an owed row for this session.
+-- name: DeleteSessionScanBindingsCutByRewind :exec
+DELETE FROM session_scan_bindings
+WHERE session_scan_bindings.session_id = sqlc.arg(session_id)
+  AND session_scan_bindings.created_at >= (
+      SELECT anchor.created_at FROM session_entries anchor
+      WHERE anchor.session_id = sqlc.arg(session_id) AND anchor.ord = sqlc.arg(anchor_ord)
+  );
 
 -- Whether the session was ever owed the job's result: a job its coordinator
 -- stopped was not.
