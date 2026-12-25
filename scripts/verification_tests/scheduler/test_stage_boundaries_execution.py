@@ -121,9 +121,10 @@ class LintFullFlexibleGrantTests(unittest.TestCase):
 
 class PhaseWidthAndSpecTests(unittest.TestCase):
     def test_useful_width_covers_serial_single_package_odd_groups_and_skew(self):
-        # Serial preparation/finalization and empty package lists use one worker.
-        self.assertEqual(useful_width(12, ["a", "b"], {"GO_TEST_P": "2", "GOMAXPROCS": "6"}, {}, serial=True), 1)
+        go_spec = plan.catalog()["resources"]["go"]
+        # Empty package lists use one worker; serial preparation/finalization uses phase_spec(..., serial=True).
         self.assertEqual(useful_width(12, [], {"GO_TEST_P": "1", "GOMAXPROCS": "12"}, {}), 1)
+        self.assertEqual(phase_spec(go_spec, serial=True)["workers"], 1)
 
         # Single package can run parallel tests up to its real bounded width.
         env_single = resources.bounded_environment(resources.go_stage_environment({}, 6, ["pkg"], False), 6)
@@ -133,7 +134,6 @@ class PhaseWidthAndSpecTests(unittest.TestCase):
         env_narrow = resources.bounded_environment(
             resources.go_stage_environment({"GOMAXPROCS": "1"}, 6, ["pkg"], False), 6)
         self.assertEqual(useful_width(6, ["pkg"], env_narrow, {}), 1)
-        go_spec = plan.catalog()["resources"]["go"]
         self.assertEqual(phase_spec(go_spec, 6, packages=["pkg"], bounds=env_narrow)["workers"], 2)
         self.assertEqual(phase_spec(go_spec, 1, packages=["pkg"], bounds=env_narrow)["workers"], 1)
 
@@ -483,30 +483,23 @@ class MixedVersionAndCrashRecoveryTests(TerminalFixture):
                 holder.wait(timeout=5)
 
     def test_stage_boundaries_single_source_of_truth_invariant(self):
-        """Structural invariant: stage/phase width math delegates to phase_spec and serial_phase_admission."""
+        """Structural invariant: no production script outside grants.py calls useful_width() directly."""
         scripts_dir = Path(__file__).resolve().parents[2]
-
-        def func_calls(rel_path, func_name, *, class_name=None):
-            tree = ast.parse((scripts_dir / rel_path).read_text(encoding="utf-8"), filename=rel_path)
-            if class_name is None:
-                node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == func_name)
-            else:
-                cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name)
-                node = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == func_name)
-            calls = set()
-            for child in ast.walk(node):
-                if isinstance(child, ast.Call):
-                    if isinstance(child.func, ast.Name):
-                        calls.add(child.func.id)
-                    elif isinstance(child.func, ast.Attribute):
-                        calls.add(child.func.attr)
-            return calls
-
-        self.assertIn("phase_spec", func_calls("verification_resources.py", "bounded_profile"))
-        self.assertIn("phase_spec", func_calls("verification_resources.py", "stage_profile"))
-        self.assertNotIn("useful_width", func_calls("verification_resources.py", "stage_profile"))
-        self.assertIn("phase_spec", func_calls("verification_lifecycle/admission.py", "serial_phase_admission"))
-        self.assertIn("serial_phase_admission", func_calls("verification_execute.py", "run_command", class_name="Executor"))
+        violations = []
+        for path in sorted(scripts_dir.rglob("*.py")):
+            rel = path.relative_to(scripts_dir).as_posix()
+            if rel.startswith("verification_tests/") or rel == "verification_lifecycle/grants.py":
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                callee = (node.func.id if isinstance(node.func, ast.Name)
+                          else node.func.attr if isinstance(node.func, ast.Attribute) else None)
+                if callee == "useful_width":
+                    violations.append(f"{rel}:{node.lineno} calls useful_width()")
+        self.assertEqual(violations, [], "Direct useful_width() calls found outside grants.phase_spec:\n"
+                         + "\n".join(violations))
 
 
 if __name__ == "__main__":

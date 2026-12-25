@@ -32,9 +32,9 @@ def allocated(candidate, records, capacity):
     return {**candidate, "workers": workers, "estimate": None}
 
 
-def useful_width(workers, packages, bounds, durations, *, serial=False):
+def useful_width(workers, packages, bounds, durations):
     """Release rounding slack only when no measured package could use a wider share."""
-    if serial or not packages:
+    if not packages:
         return 1
     slots = min(len(packages), int(bounds["GO_TEST_P"]))
     width = int(bounds["GOMAXPROCS"])
