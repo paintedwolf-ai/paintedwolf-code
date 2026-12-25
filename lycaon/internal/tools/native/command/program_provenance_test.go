@@ -374,7 +374,7 @@ func TestCountingStreamWriterPropagatesPipeOriginsBeforeFinish(t *testing.T) {
 	upstream := run.beginOpTracker()
 	upstream.addOrigins([]string{first})
 
-	var buf strings.Builder
+	var buf bytes.Buffer
 	streams, finish := run.wrapProducerStreams(t.Context(), upstream, outputStreamClass{pipe: pipe}, outputStreamClass{}, commandprogram.Streams{
 		Output: &buf,
 	})
