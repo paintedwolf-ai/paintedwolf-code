@@ -12,12 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
-// ReadEvents reads the reading session's per-session events inside rc.Tx.
-// Each effective visibility basis (derived dynamically from EventCatalog and
-// the reader's Reach) has its own distinct opaque visible_epoch UUID, so a
-// grant narrowing or widening changes events.epoch and never lets an SD21
-// cursor confuse sequence numbers across bases. Any pushed epoch equality
-// strictly intersects the active visible_epoch.
+// ReadEvents reads the session's events, numbered in the view its permissions
+// give. A wider or narrower grant is another view with another epoch, so a
+// position from one is never taken for a position in the other.
 func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.EventsRow, error) {
 	if rc.Tx == nil {
 		return nil, errors.New("questionrelations: read transaction required")
@@ -44,8 +41,7 @@ func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Reque
 	visEpoch := questionledgers.DeriveVisibilityEpoch(activeLedgerEpoch, sessionID, basisKey)
 
 	if epochFilter := stringFilter(req, "epoch"); epochFilter != "" && epochFilter != visEpoch {
-		// Intersect with active visibility epoch: an explicit old or foreign
-		// epoch returns no rows and never overrides the active view.
+		// Another epoch has no rows here.
 		return nil, nil
 	}
 
@@ -55,10 +51,8 @@ func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Reque
 		return nil, nil
 	}
 
-	// Every catalog-derived visibility basis is materialized at write time in
-	// event_log_visibility_epochs / event_log_visible_seq so seq is assigned
-	// strictly by the reader's permission basis before any SQL kind filter and
-	// never shifts under a restart.
+	// Events are numbered when written, so a filter on kind leaves gaps instead
+	// of numbering the rest again.
 	materializedEpoch, materialized, err := questionledgers.LookupVisibilityBasisTx(ctx, rc.Tx, sessionID, activeLedgerEpoch, basisKey)
 	if err != nil {
 		return nil, err
