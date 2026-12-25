@@ -40,6 +40,10 @@ type unitRecorder struct {
 	reached map[commandsurface.NodeID]bool
 }
 
+func newUnitRecorder(program string) *unitRecorder {
+	return &unitRecorder{texts: map[string]string{"program": program}, reached: map[commandsurface.NodeID]bool{}}
+}
+
 func (r *unitRecorder) ReachNode(_ context.Context, node commandsurface.NodeID) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -74,7 +78,7 @@ func TestUnstartedStatementsLeaveNoTrace(t *testing.T) {
 		t.Run(form, func(t *testing.T) {
 			t.Parallel()
 			f := newEvalFixture(t)
-			units := &unitRecorder{texts: map[string]string{"program": expand.Replace(form)}, reached: map[commandsurface.NodeID]bool{}}
+			units := newUnitRecorder(expand.Replace(form))
 			f.ports.Executions = units
 			f.sources.files["unit.sh"] = expand.Replace("R; E")
 			out, _ := f.run(t, t.Context(), units.texts["program"])
