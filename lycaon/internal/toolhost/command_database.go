@@ -231,7 +231,10 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					command.MarkUntrustedOutput(ctx)
 				}
 				gate.Finish(ctx, result, err)
-				err = errors.Join(err, noteDamagedRequests(ctx, streams.Error, result))
+				// The stop keeps its own shape, which names the recovery.
+				if noteErr := noteDamagedRequests(ctx, streams.Error, result); noteErr != nil {
+					err = errors.Join(err, noteErr)
+				}
 				recordDatabaseUncreditedReads(tc.Effects.Out, result.UncreditedRecordReads, databases, rootID)
 				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.EffectNone}
 				if n := len(result.Commits); n != 0 {
