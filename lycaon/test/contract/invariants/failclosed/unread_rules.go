@@ -177,7 +177,11 @@ func (s ruleScan) selected(sel *ast.SelectorExpr) types.Type {
 
 // canFail reports a call that answers with an error or a catalog view.
 func (s ruleScan) canFail(call *ast.CallExpr) bool {
-	sig, ok := s.pkg.Info.TypeOf(call.Fun).(*types.Signature)
+	t := s.pkg.Info.TypeOf(call.Fun)
+	if t == nil {
+		return false
+	}
+	sig, ok := t.Underlying().(*types.Signature)
 	if !ok {
 		return false
 	}

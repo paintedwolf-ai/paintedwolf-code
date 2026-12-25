@@ -55,6 +55,12 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 			invariants.Dir("lycaon/" + catalogViewDir),
 			invariants.Decl("internal/session/catalog", "Service.RuleLayers"),
 		},
+		Exempt: []invariants.Exemption{
+			{Key: "internal/sandbox/boundary_impl.go:lookupProfile", Reason: "returns (ToolProfile{}, false) when the per-session profile source fails, refusing tool access in the sandbox boundary"},
+			{Key: "internal/session/profiles/command_effects.go:ConstrainCommandProfiles", Reason: "a failed session lookup passes nil to ConstrainSessionProfiles, which zeroes CommandEffects and closes the command surface"},
+			{Key: "internal/session/profiles/command_effects.go:ConstrainSessionProfiles", Reason: "an unreadable posture registry or unresolved posture leaves allowed command effects zero, closing the command surface"},
+			{Key: "internal/session/profiles/host_resource_surfaces.go:ToolProfile", Reason: "returns (ToolProfile{}, false) when the catalog view is absent or unavailable, refusing profile lookup and mutation capability"},
+		},
 		Check: unreadRulesAreNeverAnEmptySet,
 	},
 }}

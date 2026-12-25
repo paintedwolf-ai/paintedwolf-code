@@ -36,6 +36,10 @@ type MatcherLoad = func() (*detectionpack.Matcher, error)
 func (r *Detections) Reload(load MatcherLoad) error {
 	r.reloading.Lock()
 	defer r.reloading.Unlock()
+	return r.reloadLocked(load)
+}
+
+func (r *Detections) reloadLocked(load MatcherLoad) error {
 	matcher, err := load()
 	if err != nil {
 		r.unread.Store(&load)
@@ -48,10 +52,14 @@ func (r *Detections) Reload(load MatcherLoad) error {
 
 // generation returns the packs in force, nil while none could be read.
 func (r *Detections) generation() *detectionGeneration {
-	if load := r.unread.Load(); load != nil {
-		if err := r.Reload(*load); err != nil {
-			slog.Warn("detection packs could not be read", "error", err)
+	if r.unread.Load() != nil {
+		r.reloading.Lock()
+		if load := r.unread.Load(); load != nil {
+			if err := r.reloadLocked(*load); err != nil {
+				slog.Warn("detection packs could not be read", "error", err)
+			}
 		}
+		r.reloading.Unlock()
 	}
 	return r.current.Load()
 }
