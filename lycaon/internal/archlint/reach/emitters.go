@@ -52,6 +52,7 @@ type Emitters struct {
 	codes    map[string]declaredCode
 	facts    map[string]declaredFact
 	anchors  map[string]string
+	passages map[string]bool
 }
 
 type declaredFact struct {
@@ -74,7 +75,7 @@ type declaredCode struct {
 
 // LoadEmitters reads the declarations a spec names under repoRoot.
 func LoadEmitters(repoRoot string, spec EmitterSpec) (*Emitters, error) {
-	e := &Emitters{Plumbing: spec.Plumbing, derived: spec.Derived, codes: map[string]declaredCode{}, facts: map[string]declaredFact{}, anchors: map[string]string{}}
+	e := &Emitters{Plumbing: spec.Plumbing, derived: spec.Derived, codes: map[string]declaredCode{}, facts: map[string]declaredFact{}, anchors: map[string]string{}, passages: map[string]bool{}}
 	if err := e.loadRegistry(repoRoot, spec.Registry); err != nil {
 		return nil, err
 	}
@@ -178,6 +179,19 @@ func (e *Emitters) loadPolicies(root, rel string) error {
 				code.anchor = on
 				code.pos = path.Join(filepath.ToSlash(rel), name)
 				e.codes[hintCode] = code
+			}
+			return nil
+		case path.Base(name) == "policy-passages.yaml":
+			raw, err := packs.ReadFile(name)
+			if err != nil {
+				return err
+			}
+			var passages map[string]string
+			if err := yaml.Unmarshal(raw, &passages); err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			for fact := range passages {
+				e.passages[fact] = true
 			}
 			return nil
 		default:
@@ -327,7 +341,7 @@ func (e *Emitters) findings(passes []*pass) []archlint.Finding {
 		// A bare key can flow through a declared provider or a projected
 		// field. General observation metadata can only supply diagnostic
 		// values, never a typed authority binding.
-		isProduced := produced[name] || produced[bare] || (decl.diagnostic && observations[bare]) || inFamily(name, families)
+		isProduced := produced[name] || produced[bare] || (decl.diagnostic && observations[bare]) || inFamily(name, families) || e.passages[name]
 		if decl.compatibilityOnly {
 			out = append(out, judgeCompatibilityFact(name, decl, isProduced))
 			continue

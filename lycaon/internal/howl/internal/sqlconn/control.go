@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"sync/atomic"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"modernc.org/sqlite"
@@ -21,20 +20,6 @@ const (
 	StorageDeadline   = hardening.StorageDeadline
 	StatementDeadline = hardening.StatementDeadline
 )
-
-// Limit is the bound of the host that ended a statement: its time, or its work
-// in SQLite instructions. One of the two is set.
-type Limit struct {
-	Time         time.Duration
-	Instructions int64
-}
-
-func (l *Limit) Error() string {
-	if l.Time > 0 {
-		return fmt.Sprintf("SQLite statement reached its limit of %v", l.Time)
-	}
-	return fmt.Sprintf("SQLite statement reached its limit of %d instructions", l.Instructions)
-}
 
 // Control is used only while inside Conn.Raw. It requires the staged driver.
 type Control interface {
@@ -116,11 +101,11 @@ func meter(ctx context.Context, c *sql.Conn, ticks int32, fn func(context.Contex
 		// after a statement's own error does not overwrite it.
 		if err != nil {
 			if spent.Load() >= ticks {
-				err = errors.Join(&Limit{Instructions: int64(ticks) * sqlite.ProgressInstructions}, err)
+				err = errors.Join(&hardening.Limit{Instructions: int64(ticks) * sqlite.ProgressInstructions}, err)
 			} else if e := ctx.Err(); e != nil && interrupted(err) {
 				err = errors.Join(e, err)
 			} else if limited.Err() != nil && ctx.Err() == nil {
-				err = errors.Join(&Limit{Time: StatementDeadline}, err)
+				err = errors.Join(&hardening.Limit{Time: StatementDeadline}, err)
 			}
 		}
 		if clearErr != nil {

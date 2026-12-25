@@ -175,7 +175,7 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 	if !apply {
 		s.store.tx.mark(deps)
 		var got string
-		if err := wide(ctx, []*sql.Conn{s.store.c}, func() (err error) {
+		if err := wide([]*sql.Conn{s.store.c}, func() (err error) {
 			got, err = s.store.preimageDigest(ctx, name, descriptor, columns, m.Rows)
 			return err
 		}); err != nil {
@@ -229,7 +229,7 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 		cols.rowid = ""
 	}
 	var r sql.Result
-	if err := wide(ctx, []*sql.Conn{s.store.c}, func() (err error) {
+	if err := wide([]*sql.Conn{s.store.c}, func() (err error) {
 		// #nosec G202 -- quote escapes object and stored column names. Backup names use fixed hex digits.
 		r, err = s.store.c.ExecContext(ctx, "INSERT INTO main."+quote(m.Table)+"("+strings.Join(cols.all(), ",")+") SELECT "+strings.Join(from, ",")+" FROM main."+backupName(name)+" ORDER BY rowid")
 		return err

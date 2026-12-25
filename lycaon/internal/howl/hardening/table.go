@@ -3,6 +3,7 @@
 package hardening
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -31,6 +32,20 @@ const (
 	StorageDeadline   = 5 * time.Second
 	StatementDeadline = 15 * time.Second
 )
+
+// Limit is the bound of the host that ended a statement: its time, or its work
+// in SQLite instructions. One of the two is set.
+type Limit struct {
+	Time         time.Duration
+	Instructions int64
+}
+
+func (l *Limit) Error() string {
+	if l.Time > 0 {
+		return fmt.Sprintf("SQLite statement reached its limit of %v", l.Time)
+	}
+	return fmt.Sprintf("SQLite statement reached its limit of %d instructions", l.Instructions)
+}
 
 // PolicyDecision classifies an enumerated SQLite function or module.
 type PolicyDecision string

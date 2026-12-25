@@ -231,7 +231,7 @@ func (s *workspaceStore) removeAppended(ctx context.Context, name string, b *com
 }
 
 // wide lets the host copy the row id beside every column a table may have.
-func wide(ctx context.Context, conns []*sql.Conn, work func() error) (err error) {
+func wide(conns []*sql.Conn, work func() error) (err error) {
 	for _, c := range conns {
 		prior, err := sqlite.Limit(c, lib.SQLITE_LIMIT_COLUMN, hardening.MaxColumns+1)
 		if err != nil {
@@ -265,7 +265,7 @@ func (s *workspaceStore) capture(ctx context.Context, name string, b *committed)
 	if _, err := s.c.ExecContext(ctx, "CREATE TABLE main."+strings.TrimPrefix(backupDDL(key, b.columns), "CREATE TABLE ")); err != nil {
 		return false, err
 	}
-	err = wide(ctx, []*sql.Conn{s.c}, func() error {
+	err = wide([]*sql.Conn{s.c}, func() error {
 		// #nosec G202 -- quote escapes stored names. Backup names are hex and rowid aliases are fixed.
 		if _, err := s.c.ExecContext(ctx, "INSERT INTO main."+backupName(key)+"("+target+strings.Join(columns, ",")+") SELECT "+strings.Join(source, ",")+" FROM main."+quote(name)); err != nil {
 			return err
