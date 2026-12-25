@@ -261,6 +261,9 @@ func renameDirectorySubtree(c *Core, srcPath, dstPath QualifiedPath, dstExists b
 		if strings.HasPrefix(p.Rel, srcPrefix) {
 			suffix := strings.TrimPrefix(p.Rel, srcPrefix)
 			dstChild := QualifiedPath{RootID: dstPath.RootID, Rel: joinRel(dstPath.Rel, suffix)}
+			if dstChild, err = checkGitAccess(c, dstChild, true); err != nil {
+				return err
+			}
 			if _, err := ensureBaseCaptured(c, dstChild); err != nil {
 				return err
 			}

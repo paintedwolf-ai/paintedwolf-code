@@ -66,7 +66,6 @@ func takeOverRepositoriesLocked(c *Core, moved []QualifiedPath, movedTo func(Qua
 		t.node.mode, t.node.mtime = t.info.Mode(), t.info.ModTime()
 		if t.name != "" {
 			t.node.size, flags.contentChanged = t.info.Size(), true
-			_ = os.Chmod(t.path, 0o600)
 			markDirtyBackingFileLocked(c, t.path)
 		}
 	}
