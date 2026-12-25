@@ -96,16 +96,18 @@ func (r *toggleSelectionRegistry) setUnread(err error) {
 // selection cannot be read must not cause Run to busy-loop on dispatch starts.
 func TestCadenceDoesNotSpinWhenDueRowCannotStart(t *testing.T) {
 	t.Run("while a scan runs", func(t *testing.T) {
-		cadence, store := newTestCadence(t, newTestClock())
+		cadence, store, registry := newProjectCadence(t, newTestClock())
 		cadence.Now = nil
 		cadence.Gates.Gates.Cadence.WriteBurstSettleMs = 20
+		registry.Scanners = registry.Scanners[:1]
+		scannerID := registry.Scanners[0].ID()
 		root := t.TempDir()
 		testutil.FailErr(t, "insert active scan", store.Runs.Insert(t.Context(), api.CodeScan{
-			ID: "active", CanonicalPath: root, ScannerID: "lycaon-sast", Status: api.CodeScanStatusRunning,
+			ID: "active", CanonicalPath: root, ScannerID: scannerID, Status: api.CodeScanStatusRunning,
 			Categories: []api.ScanCategory{api.ScanCategorySecurity}, SourceSnapshotID: "snapshot",
 		}, nil, ""))
 		testutil.FailErr(t, "record due row", store.Series.UpsertSeries(t.Context(), scanbase.SeriesRow{
-			CanonicalPath: root, ScannerID: "lycaon-sast", DueAt: time.Now().Add(-time.Second),
+			CanonicalPath: root, ScannerID: scannerID, DueAt: time.Now().Add(-time.Second),
 			DesiredTrigger: api.ScanTriggerWriteBurst, DesiredPaths: []string{"main.go"},
 		}))
 		database := &scantest.CountedDB{Handle: store.DB()}
