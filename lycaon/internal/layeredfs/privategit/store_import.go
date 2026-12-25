@@ -135,14 +135,14 @@ func importRepositoryObjectsWithOpener(
 	looseAddedSizes := make(map[string]int64)
 	packDstDir := filepath.Join(s.objectsDir, "pack")
 	if err := os.MkdirAll(packDstDir, 0o755); err != nil {
-		return InitMetrics{}, nil, err
+		return InitMetrics{}, nil, because(CauseStoreFailed, err)
 	}
 	if err := finalizeInterruptedPackRetirements(ctx, packDstDir); err != nil {
-		return InitMetrics{}, nil, err
+		return InitMetrics{}, nil, because(CauseStoreFailed, err)
 	}
 	preexistingPackBases, err := preexistingPackBasesLocked(s, packDstDir)
 	if err != nil {
-		return InitMetrics{}, nil, err
+		return InitMetrics{}, nil, because(CauseStoreFailed, err)
 	}
 
 	rollback := func() error {
@@ -155,7 +155,7 @@ func importRepositoryObjectsWithOpener(
 		}
 		srcRoot, exists, err := openAt(i)
 		if err != nil {
-			return InitMetrics{}, nil, errors.Join(err, rollback())
+			return InitMetrics{}, nil, errors.Join(because(CauseRepositoryUnreadable, err), rollback())
 		}
 		if !exists {
 			continue
@@ -205,7 +205,7 @@ func importStoreLooseFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 	budget := &entryBudget{of: EntriesLooseObjects, limit: maxLooseObjectEntries}
 	fanouts, err := collectLooseImportFanouts(srcRoot, budget)
 	if err != nil || len(fanouts) == 0 {
-		return nil, err
+		return nil, because(CauseRepositoryUnreadable, err)
 	}
 	shardFiles := make([][]looseImportCandidate, len(fanouts))
 	var readErr error
@@ -232,7 +232,7 @@ func importStoreLooseFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 	}
 	wg.Wait()
 	if readErr != nil {
-		return nil, readErr
+		return nil, because(CauseRepositoryUnreadable, readErr)
 	}
 	var toCopy []looseImportCandidate
 	for _, list := range shardFiles {
@@ -246,7 +246,7 @@ func importStoreLooseFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 				continue
 			}
 			if err := os.MkdirAll(c.subDst, 0o755); err != nil {
-				return nil, err
+				return nil, because(CauseStoreFailed, err)
 			}
 			toCopy = append(toCopy, c)
 		}
@@ -364,19 +364,19 @@ func importStorePacksFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 		return nil, nil, nil, nil
 	}
 	if err != nil {
-		return nil, nil, nil, rootAccessError(srcRoot, "pack", true, err, ErrUnauthorizedGitTarget)
+		return nil, nil, nil, because(CauseRepositoryUnreadable, rootAccessError(srcRoot, "pack", true, err, ErrUnauthorizedGitTarget))
 	}
 	entries, err := (&entryBudget{of: EntriesPackFiles, limit: maxPackEntries}).list(packs)
 	_ = packs.Close()
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, because(CauseRepositoryUnreadable, err)
 	}
 	packDstDir := filepath.Join(s.objectsDir, "pack")
 	if err := os.MkdirAll(packDstDir, 0o755); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, because(CauseStoreFailed, err)
 	}
 	if err := finalizeInterruptedPackRetirements(ctx, packDstDir); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, because(CauseStoreFailed, err)
 	}
 	var added []string
 	var packNames []string
@@ -390,7 +390,7 @@ func importStorePacksFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 			continue
 		}
 		if e.Type()&fs.ModeSymlink != 0 || !e.Type().IsRegular() {
-			return added, packNames, addedPackBases, ErrUnauthorizedGitTarget
+			return added, packNames, addedPackBases, because(CauseRepositoryUnreadable, ErrUnauthorizedGitTarget)
 		}
 		base := strings.TrimSuffix(e.Name(), ext)
 		if ext == ".pack" {
@@ -400,10 +400,10 @@ func importStorePacksFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 		dstFile := filepath.Join(packDstDir, e.Name())
 		info, sErr := srcRoot.Lstat(srcRel)
 		if sErr != nil {
-			return added, packNames, addedPackBases, rootAccessError(srcRoot, srcRel, false, sErr, ErrUnauthorizedGitTarget)
+			return added, packNames, addedPackBases, because(CauseRepositoryUnreadable, rootAccessError(srcRoot, srcRel, false, sErr, ErrUnauthorizedGitTarget))
 		}
 		if info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return added, packNames, addedPackBases, ErrUnauthorizedGitTarget
+			return added, packNames, addedPackBases, because(CauseRepositoryUnreadable, ErrUnauthorizedGitTarget)
 		}
 		if _, dErr := os.Stat(dstFile); dErr == nil {
 			if ext == ".pack" {
@@ -427,7 +427,7 @@ func importStorePacksFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 	if len(packNames) > 0 {
 		dstObjRoot, rErr := os.OpenRoot(s.objectsDir)
 		if rErr != nil {
-			return added, packNames, addedPackBases, rErr
+			return added, packNames, addedPackBases, because(CauseStoreFailed, rErr)
 		}
 		defer func() { _ = dstObjRoot.Close() }()
 		for _, base := range packNames {
@@ -439,11 +439,11 @@ func importStorePacksFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 				pInfo, pErr := dstObjRoot.Lstat(packRel)
 				iInfo, iErr := dstObjRoot.Lstat(idxRel)
 				if pErr != nil || iErr != nil {
-					return added, packNames, addedPackBases, fmt.Errorf("%w: missing pack or index for %s", ErrCorruptObjectStore, base)
+					return added, packNames, addedPackBases, because(CauseRepositoryUnreadable, fmt.Errorf("%w: missing pack or index for %s", ErrCorruptObjectStore, base))
 				}
 				oids, comp, err := parsePackAndIndexOIDsFromRoot(ctx, s.rootDir, dstObjRoot, packRel, idxRel, pInfo.Size())
 				if err != nil {
-					return added, packNames, addedPackBases, fmt.Errorf("%w: verify pack %s: %w", ErrCorruptObjectStore, base, err)
+					return added, packNames, addedPackBases, because(CauseRepositoryUnreadable, fmt.Errorf("%w: verify pack %s: %w", ErrCorruptObjectStore, base, err))
 				}
 				addedPackBases = append(addedPackBases, base)
 				recordPackLocked(s, base, pInfo.Size()+iInfo.Size(), oids, comp)

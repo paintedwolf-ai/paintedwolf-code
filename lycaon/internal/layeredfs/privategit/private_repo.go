@@ -354,5 +354,5 @@ func (r *openedRepo) retain(ctx context.Context, store *RetainedObjectStore, tip
 	if err != nil {
 		return metrics, nil, err
 	}
-	return metrics, reachable, r.unchanged()
+	return metrics, reachable, because(CauseRepositoryUnreadable, r.unchanged())
 }

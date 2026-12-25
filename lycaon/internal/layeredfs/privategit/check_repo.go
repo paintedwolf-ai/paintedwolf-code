@@ -63,6 +63,7 @@ func newCheckRepo(objectsDir string) (_ *checkRepo, err error) {
 	defer func() {
 		if err != nil {
 			openCheckRepos.Delete(dir)
+			err = because(CauseStoreFailed, err)
 		}
 	}()
 	if err := os.Mkdir(dir, 0o700); err != nil {
@@ -87,7 +88,7 @@ func (r *checkRepo) close() {
 
 // addFile gives the check repository a copy of a file of the repository it checks.
 func (r *checkRepo) addFile(name string, content []byte) error {
-	return os.WriteFile(filepath.Join(r.dir, name), content, 0o600)
+	return because(CauseStoreFailed, os.WriteFile(filepath.Join(r.dir, name), content, 0o600))
 }
 
 // movePacks moves the packs Git wrote into the check repository to dir, each index after its pack.
@@ -135,7 +136,7 @@ func (r *checkRepo) run(ctx context.Context, args []string, opts gitexec.Opts, s
 		},
 	})
 	if err := confine.RequireApplied(applied); err != nil {
-		return err
+		return because(CauseCheckNotConfined, err)
 	}
 	if applied {
 		plan := exec.AgentLaunch(exec.LaunchAgentCommand, "git", box).WithPathAuthority(confine.NativeLaunchPaths(r.dir))
@@ -146,10 +147,18 @@ func (r *checkRepo) run(ctx context.Context, args []string, opts gitexec.Opts, s
 	opts.Profile = gitexec.ProfileHermetic
 	out, code, err := gitexec.RunTo(ctx, r.dir, args, opts, stdout)
 	if err != nil {
-		return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+		err = fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+		if errors.Is(err, exec.ErrTimeout) {
+			return because(CauseCheckTimedOut, err)
+		}
+		return err
 	}
-	if code != 0 {
-		return fmt.Errorf("git %s: exit %d: %s", args[0], code, strings.TrimSpace(string(out)))
+	if code == 0 {
+		return nil
 	}
-	return nil
+	err = fmt.Errorf("git %s: exit %d: %s", args[0], code, strings.TrimSpace(string(out)))
+	if applied && (code == confine.HelperFailureExit || code == confine.HelperUnavailableExit) {
+		return because(CauseCheckNotConfined, err)
+	}
+	return because(CauseCheckFailed, err)
 }

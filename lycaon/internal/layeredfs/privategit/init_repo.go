@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,8 @@ type initializedRepo struct {
 	submoduleRels  []string
 	metrics        InitMetrics
 	noSourceRepo   bool
+	// keptTips are the tips whose objects leaseID retains.
+	keptTips []string
 	// verified means this process established or checked the repository, so later Git access
 	// trusts it without reading it again.
 	verified bool
@@ -172,6 +175,7 @@ func initializePrivateRepo(
 		worktreeDir:    targetWorktreeDir,
 		privateGitDir:  finalGitDir,
 		leaseID:        leaseID,
+		keptTips:       tipOIDs,
 		initialHeadOID: head.oid,
 		initialRefs:    initRefs,
 		submoduleRels:  layout.submoduleRels,
@@ -217,20 +221,24 @@ func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedVie
 	}
 	view.mu.Lock()
 	repo := view.repos[repoRel]
+	var kept []string
+	if repo != nil && repo.leaseID != "" {
+		kept = repo.keptTips
+	}
 	view.mu.Unlock()
 	if repo == nil || repo.privateGitDir == "" {
 		return nil
 	}
 	opened, err := openViewRepo(mgr, view, repo.privateGitDir)
 	if err != nil {
-		return err
+		return because(CauseRepositoryUnreadable, err)
 	}
 	defer opened.close()
 	tipOIDs, _, err := opened.tips(ctx, mgr.store)
 	if err != nil {
-		return err
+		return because(CauseRepositoryUnreadable, err)
 	}
-	if len(tipOIDs) == 0 {
+	if len(tipOIDs) == 0 || slices.Equal(tipOIDs, kept) {
 		return nil
 	}
 	_, reachable, err := opened.retain(ctx, mgr.store, tipOIDs)
@@ -239,7 +247,7 @@ func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedVie
 	}
 	newLeaseID, err := mgr.store.RetainForView(view.viewID+":"+repoRel, reachable)
 	if err != nil {
-		return err
+		return because(CauseStoreFailed, err)
 	}
 	if err := writeDurableRepoRecord(mgr, view, view.viewID, durableRepoRecord{
 		RepoRel:        repoRel,
@@ -249,11 +257,11 @@ func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedVie
 		InitialHeadOID: repo.initialHeadOID,
 	}); err != nil {
 		_ = mgr.store.ReleaseLease(newLeaseID)
-		return err
+		return because(CauseStoreFailed, err)
 	}
 	view.mu.Lock()
 	oldLease := repo.leaseID
-	repo.leaseID = newLeaseID
+	repo.leaseID, repo.keptTips = newLeaseID, tipOIDs
 	view.mu.Unlock()
 	if oldLease != "" && oldLease != newLeaseID {
 		_ = mgr.store.ReleaseLease(oldLease)

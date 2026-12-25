@@ -117,6 +117,8 @@ func TestAWorkerLearnsThatItsObjectsWereNotKept(t *testing.T) {
 	if got := strings.TrimSpace(gittest.Run(t, w.root, "symbolic-ref", "--short", "HEAD")); got != deep {
 		t.Fatalf("the worker is on branch %q, although the refusal says the command took effect", got)
 	}
+	// Commands that only read have nothing to hand over.
+	w.run("git clean -n; git log --format=%s -1; git stash list")
 	gittest.Run(t, w.root, "branch", "-m", "short")
 	w.run("git switch -q -c next")
 }
