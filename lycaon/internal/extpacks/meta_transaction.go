@@ -15,8 +15,11 @@ import (
 const (
 	metaTransactionPrefix = ".meta-pack-transaction-"
 	metaTransactionMarker = "transaction.json"
-	metaTransactionFormat = 1
+	metaTransactionFormat = 2
 	metaRemovalPrefix     = ".meta-pack-removal-"
+
+	// Format 1 did not record what the state files held before.
+	metaTransactionFormatWithoutPrevious = 1
 )
 
 type metaRootTransaction struct {
@@ -224,7 +227,7 @@ func recoverMetaPackTransaction(ctx context.Context, root, dir string) error {
 }
 
 func validateMetaTransactionPaths(root, dir string, transaction metaRootTransaction) error {
-	if transaction.Format != metaTransactionFormat {
+	if transaction.Format != metaTransactionFormat && transaction.Format != metaTransactionFormatWithoutPrevious {
 		return fmt.Errorf("meta-pack transaction format %d is unsupported", transaction.Format)
 	}
 	wantDir, err := filepath.Abs(dir)
@@ -267,6 +270,9 @@ func (t metaRootTransaction) statePublished() (bool, error) {
 			return false, err
 		}
 		lock = nil
+	}
+	if t.Format == metaTransactionFormatWithoutPrevious {
+		return contentHash(desired) == t.DesiredHash && contentHash(lock) == t.LockHash, nil
 	}
 	return StatePublished(
 		StateChange{Previous: t.PreviousDesiredHash, Next: t.DesiredHash, Current: contentHash(desired)},
