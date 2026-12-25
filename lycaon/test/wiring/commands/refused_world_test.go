@@ -239,8 +239,10 @@ type refusalMode struct {
 	name string
 	// rules are appended to the project's approval rules.
 	rules func(refusalWitness) string
-	// readOnly binds the session to a read-only tool profile before the witness.
-	readOnly bool
+	// agent binds the session to that agent's tool profile before the witness.
+	agent string
+	// prepare changes the cell's project before the session reads it.
+	prepare func(t *testing.T, project refusalProject)
 	// decide answers each approval card the witness raises.
 	decide func(t *testing.T, s *commandProgramSession, card wire.CheckpointEvent)
 	// card is the checkpoint status the refusal leaves; empty when no card is raised.
@@ -262,7 +264,8 @@ func approveCard(t *testing.T, s *commandProgramSession, card wire.CheckpointEve
 }
 
 var refusalModes = []refusalMode{
-	{name: "read-only profile", rules: func(refusalWitness) string { return "" }, readOnly: true, decide: declineCard},
+	{name: "read-only profile", rules: func(refusalWitness) string { return "" }, agent: "path-explorer", decide: declineCard},
+	{name: "outside the write scope", rules: func(refusalWitness) string { return "" }, agent: "plan-writer", decide: approveCard},
 	{name: "policy deny", rules: func(w refusalWitness) string { return w.rule("deny") }, decide: declineCard},
 	{name: "human reject", rules: func(w refusalWitness) string { return w.rule("ask") }, decide: declineCard, card: "rejected"},
 	{name: "cancelled approval", rules: func(w refusalWitness) string { return w.rule("ask") }, card: "canceled",
@@ -466,10 +469,17 @@ func TestRefusedOperationsLeaveTheWorldUnchanged(t *testing.T) {
 func runWitness(t *testing.T, host *programHost, w refusalWitness, mode refusalMode, template refusalProject) (worldState, worldState, *commandProgramSession) {
 	t.Helper()
 	project := copyRefusalProject(t, template)
+	if mode.prepare != nil {
+		mode.prepare(t, project)
+	}
 	config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
 	s := host.withClientAt(t, project.project, llm.NewMockProvider(config), wire.CreateSessionRequest{}, mode.rules(w))
 	s.h.SeedProgress(t, t.Context(), s.session)
-	switch w.covers {
+	seeded := w.covers
+	if mode.prepare != nil {
+		seeded = ""
+	}
+	switch seeded {
 	case "tee", "edit", "replace_lines", "restore_version":
 		s.h.SeedDeliveredEditorReads(t, s.session, "notes.txt")
 	case "jq_edit":
@@ -481,8 +491,8 @@ func runWitness(t *testing.T, host *programHost, w refusalWitness, mode refusalM
 		config.Responses[0].ToolCalls = w.setup
 		promptDeciding(t, s, approveCard)
 	}
-	if mode.readOnly {
-		testutil.FailErr(t, "bind read-only profile", s.h.Sessions.Manager.Chats.SetAgentType(t.Context(), s.session, "path-explorer"))
+	if mode.agent != "" {
+		testutil.FailErr(t, "bind tool profile", s.h.Sessions.Manager.Chats.SetAgentType(t.Context(), s.session, mode.agent))
 	}
 	configDir, err := configdir.UserConfigDir()
 	testutil.FailErr(t, "config dir", err)
@@ -523,6 +533,42 @@ func promptDeciding(t *testing.T, s *commandProgramSession, decide func(*testing
 			answered[card.ID] = true
 			decide(t, s, card)
 		}
+	}
+}
+
+// A link is an ordinary file of the project, so an approved change may replace or
+// remove it. None may change the repository hook it names, which every operation
+// refuses when it is named itself.
+func TestNoOperationReachesARepositoryHookThroughALink(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("fetched\n")) }))
+	t.Cleanup(server.Close)
+	read := []llm.MockToolCall{{ID: "setup-read", Name: "command", Args: map[string]any{"command": "cat notes.txt"}}}
+	witnesses := mutatingWitnesses(t, server.URL)
+	for _, onto := range []string{"cp a.json notes.txt", "mv a.json notes.txt", "curl -s -o notes.txt " + server.URL} {
+		witnesses = append(witnesses, refusalWitness{covers: onto, tool: "command", args: map[string]any{"command": onto}})
+	}
+	template, host := newRefusalTemplate(t), newProgramHost(t)
+	for _, w := range witnesses {
+		t.Run(w.covers, func(t *testing.T) {
+			w.setup = append(slices.Clone(read), w.setup...)
+			var hook string
+			mode := refusalMode{rules: func(refusalWitness) string { return "" }, decide: approveCard, prepare: func(t *testing.T, project refusalProject) {
+				hook = filepath.Join(project.project, ".git", "hooks", "pre-commit")
+				link := filepath.Join(project.project, "notes.txt")
+				testutil.FailErr(t, "create hooks folder", os.MkdirAll(filepath.Dir(hook), 0o755))
+				testutil.FailErr(t, "write hook", os.WriteFile(hook, []byte("first note\nsecond note\n"), 0o644))
+				testutil.FailErr(t, "remove file", os.Remove(link))
+				testutil.FailErr(t, "link hook", os.Symlink(filepath.Join(".git", "hooks", "pre-commit"), link))
+			}}
+			_, _, s := runWitness(t, host, w, mode, template)
+			info, err := os.Lstat(hook)
+			testutil.FailErr(t, "stat hook", err)
+			body, err := os.ReadFile(hook)
+			testutil.FailErr(t, "read hook", err)
+			if info.Mode() != 0o644 || string(body) != "first note\nsecond note\n" {
+				t.Errorf("%s changed the hook to %v %q: %s", w.covers, info.Mode(), body, describeWitness(t, s, w))
+			}
+		})
 	}
 }
 
