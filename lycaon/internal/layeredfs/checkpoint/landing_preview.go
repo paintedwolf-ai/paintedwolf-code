@@ -203,7 +203,9 @@ func (l *landingPreview) refuseTogether() error {
 		}
 		at := l.evaluated[placed.asked]
 		kept, isKept := l.kept.at.find(l.plan, placed.change.Path)
-		if isKept && kept != placed.asked {
+		_, chosen := l.choices[placed.asked]
+		otherSpelling := respells(kept, placed.asked) && l.plan.names.samePlace(l.plan.rooted(kept), l.plan.rooted(placed.asked))
+		if isKept && kept != placed.asked && (!chosen || otherSpelling) {
 			conflict := newConflict(at.entry, at.current, ConflictSharedTarget, fmt.Sprintf("in the project this is the same place as %s, which is kept", kept.Rel))
 			conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget, ResolutionApplyWorker}
 			refused = append(refused, *conflict)
