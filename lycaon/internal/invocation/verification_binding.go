@@ -272,6 +272,20 @@ func (s *VerificationBindingStore) ListPendingProgramObjectives(ctx context.Cont
 	return out, nil
 }
 
+// Outcome returns the run's end facts, from its recorded end or from its
+// program when the end was never recorded. It returns false while the run is
+// active or has neither a recorded end nor a program record.
+func (r VerificationRun) Outcome() (VerificationSettlement, bool) {
+	switch {
+	case r.End != nil:
+		return recordedSettlement(r), true
+	case r.EndedAt.IsZero() && r.Program != nil && !r.Running():
+		return unrecordedSettlement(r), true
+	default:
+		return VerificationSettlement{}, false
+	}
+}
+
 // ListVerificationSettlements returns how each finished program run of the
 // session's checks ended. A run whose program ended without a record of it is
 // told from the program's own state.
@@ -285,11 +299,8 @@ func (s *VerificationBindingStore) ListVerificationSettlements(ctx context.Conte
 	}
 	var out []VerificationSettlement
 	for _, run := range runs {
-		switch {
-		case run.End != nil:
-			out = append(out, recordedSettlement(run))
-		case run.EndedAt.IsZero() && run.Program != nil && !run.Running():
-			out = append(out, unrecordedSettlement(run))
+		if settled, ok := run.Outcome(); ok {
+			out = append(out, settled)
 		}
 	}
 	slices.SortStableFunc(out, func(a, b VerificationSettlement) int { return a.SettledAt.Compare(b.SettledAt) })

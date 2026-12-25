@@ -52,7 +52,7 @@ func ReadVerificationDetails(ctx context.Context, rc ReaderContext, req recordre
 	}
 	var out []recordrelations.VerificationDetailsRow
 	err := eachVerification(ctx, rc, sessionID, stringFilter(req, "id"), func(run invocation.VerificationRun) error {
-		if run.EndedAt.IsZero() {
+		if run.Running() {
 			return nil
 		}
 		row, err := verificationDetails(ctx, rc, run)
@@ -72,13 +72,14 @@ func verificationDetails(ctx context.Context, rc ReaderContext, run invocation.V
 	if run.Start != nil {
 		row.ToolCallId, row.Disposition = optString(run.Start.ToolCallID), optString(string(run.Start.Disposition))
 	}
-	if end := run.End; end != nil {
-		row.RefusalCode = optString(end.RefusalCode)
-		if end.ExitCode != nil {
-			row.ExitStatus = new(int64(*end.ExitCode))
+	if settled, ok := run.Outcome(); ok {
+		row.RefusalCode = optString(settled.RefusalCode)
+		row.ReceiptId = optString(settled.ChildReceiptID)
+		if settled.ExitCode != nil {
+			row.ExitStatus = new(int64(*settled.ExitCode))
 		}
-		if end.ExecutionState != api.VerificationExecutionStateUnknown {
-			row.Executed = optBool(new(end.ExecutionState == api.VerificationExecutionStateExecuted))
+		if settled.ExecutionState != api.VerificationExecutionStateUnknown {
+			row.Executed = optBool(new(settled.ExecutionState == api.VerificationExecutionStateExecuted))
 		}
 	}
 	if run.Attempt == nil {
