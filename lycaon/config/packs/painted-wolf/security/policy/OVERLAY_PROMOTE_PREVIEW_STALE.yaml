@@ -10,7 +10,7 @@ when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_PREVIEW_STALE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
-message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} could not be landed because {% if paintedwolf.rejection_reason == "checkpoint_changed" %}the worker published a newer checkpoint since the last preview{% else %}the project changed since the last preview{% endif %}'
+message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} could not be landed because its preview is stale{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}'
 what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has a stale preview'
 cause: 'The project files or the worker checkpoint changed after the preview was taken.'
 why: 'Landing against a stale preview would overwrite unseen project edits or miss newer worker changes.'
