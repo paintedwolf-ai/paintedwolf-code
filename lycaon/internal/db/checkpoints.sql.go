@@ -331,24 +331,30 @@ func (q *Queries) ListChatGrants(ctx context.Context) ([]ListChatGrantsRow, erro
 }
 
 const listLateCheckpointDecisions = `-- name: ListLateCheckpointDecisions :many
-SELECT decision_json FROM checkpoint_decision_stamps
+SELECT checkpoint_id, tool_call_id, decision_json FROM checkpoint_decision_stamps
 WHERE session_id = ? AND after_result = 1
 ORDER BY created_at, checkpoint_id
 `
 
-func (q *Queries) ListLateCheckpointDecisions(ctx context.Context, sessionID string) ([]string, error) {
+type ListLateCheckpointDecisionsRow struct {
+	CheckpointID string `json:"checkpoint_id"`
+	ToolCallID   string `json:"tool_call_id"`
+	DecisionJson string `json:"decision_json"`
+}
+
+func (q *Queries) ListLateCheckpointDecisions(ctx context.Context, sessionID string) ([]ListLateCheckpointDecisionsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listLateCheckpointDecisions, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ListLateCheckpointDecisionsRow
 	for rows.Next() {
-		var decision_json string
-		if err := rows.Scan(&decision_json); err != nil {
+		var i ListLateCheckpointDecisionsRow
+		if err := rows.Scan(&i.CheckpointID, &i.ToolCallID, &i.DecisionJson); err != nil {
 			return nil, err
 		}
-		items = append(items, decision_json)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
