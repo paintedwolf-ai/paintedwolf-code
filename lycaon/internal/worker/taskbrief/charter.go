@@ -1,4 +1,4 @@
-package worker
+package taskbrief
 
 import (
 	"strings"
@@ -11,10 +11,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func parseTaskCharter(args map[string]any) (api.WorkerTaskCharter, error) {
+func Parse(args map[string]any) (api.WorkerTaskCharter, error) {
 	raw, ok := args["brief"].(map[string]any)
 	if !ok {
-		return api.WorkerTaskCharter{}, invalidTaskCharter("brief", "missing_brief")
+		return api.WorkerTaskCharter{}, Invalid("brief", "missing_brief")
 	}
 	goal, err := requiredTaskCharterString(raw, "goal")
 	if err != nil {
@@ -52,7 +52,7 @@ func parseTaskCharter(args map[string]any) (api.WorkerTaskCharter, error) {
 	if value, exists := args["shared_context"]; exists {
 		text, ok := value.(string)
 		if !ok || len(text) > 8192 {
-			return api.WorkerTaskCharter{}, invalidTaskCharter("shared_context", "expected_text_up_to_8192_bytes")
+			return api.WorkerTaskCharter{}, Invalid("shared_context", "expected_text_up_to_8192_bytes")
 		}
 		charter.SharedContext = strings.TrimSpace(guidance.StripHostBlocks(text))
 	}
@@ -62,15 +62,15 @@ func parseTaskCharter(args map[string]any) (api.WorkerTaskCharter, error) {
 func requiredTaskCharterString(raw map[string]any, field string) (string, error) {
 	rawValue, exists := raw[field]
 	if !exists || rawValue == nil {
-		return "", invalidTaskCharter("brief."+field, "required_string")
+		return "", Invalid("brief."+field, "required_string")
 	}
 	value, ok := rawValue.(string)
 	if !ok {
-		return "", invalidTaskCharter("brief."+field, "invalid_string")
+		return "", Invalid("brief."+field, "invalid_string")
 	}
 	value = strings.TrimSpace(guidance.StripHostBlocks(strings.TrimSpace(value)))
 	if value == "" {
-		return "", invalidTaskCharter("brief."+field, "required_string")
+		return "", Invalid("brief."+field, "required_string")
 	}
 	return value, nil
 }
@@ -79,7 +79,7 @@ func taskCharterStrings(raw map[string]any, field string, required bool) ([]stri
 	value, exists := raw[field]
 	if !exists || value == nil {
 		if required {
-			return nil, invalidTaskCharter("brief."+field, "required_string_array")
+			return nil, Invalid("brief."+field, "required_string_array")
 		}
 		return nil, nil
 	}
@@ -90,44 +90,44 @@ func taskCharterStrings(raw map[string]any, field string, required bool) ([]stri
 		for _, item := range values {
 			text, ok := item.(string)
 			if !ok {
-				return nil, invalidTaskCharter("brief."+field, "invalid_string_array")
+				return nil, Invalid("brief."+field, "invalid_string_array")
 			}
 			items = append(items, text)
 		}
 	case []string:
 		items = append([]string(nil), values...)
 	default:
-		return nil, invalidTaskCharter("brief."+field, "invalid_string_array")
+		return nil, Invalid("brief."+field, "invalid_string_array")
 	}
 	for i := range items {
 		items[i] = strings.TrimSpace(guidance.StripHostBlocks(strings.TrimSpace(items[i])))
 		if items[i] == "" {
-			return nil, invalidTaskCharter("brief."+field, "empty_array_item")
+			return nil, Invalid("brief."+field, "empty_array_item")
 		}
 	}
 	if required && len(items) == 0 {
-		return nil, invalidTaskCharter("brief."+field, "required_string_array")
+		return nil, Invalid("brief."+field, "required_string_array")
 	}
 	return items, nil
 }
 
-func invalidTaskCharter(field, reason string) error {
+func Invalid(field, reason string) error {
 	return &toolrejection.ToolReject{
 		Code: policycode.ToolArgsInvalid,
 		Data: map[string]any{"field": field, "tool": "task", "reason": reason},
 	}
 }
 
-func plannedTaskCharter(planned *api.WorkerTaskCharter, args map[string]any) (api.WorkerTaskCharter, error) {
+func Planned(planned *api.WorkerTaskCharter, args map[string]any) (api.WorkerTaskCharter, error) {
 	if planned == nil {
-		return parseTaskCharter(args)
+		return Parse(args)
 	}
 	charter := *planned
 	if strings.TrimSpace(charter.Goal) == "" || len(charter.DoneWhen) == 0 || spawn.TaskCharterRunes(charter) > spawn.MaxTaskCharterRunes {
-		return charter, invalidTaskCharter("workflow_work_id", "invalid_planned_charter")
+		return charter, Invalid("workflow_work_id", "invalid_planned_charter")
 	}
 	if _, given := args["brief"]; given {
-		supplemental, err := parseTaskCharter(args)
+		supplemental, err := Parse(args)
 		if err != nil {
 			return charter, err
 		}
@@ -135,12 +135,12 @@ func plannedTaskCharter(planned *api.WorkerTaskCharter, args map[string]any) (ap
 	} else if value, exists := args["shared_context"]; exists {
 		text, ok := value.(string)
 		if !ok || len(text) > 8192 {
-			return charter, invalidTaskCharter("shared_context", "expected_text_up_to_8192_bytes")
+			return charter, Invalid("shared_context", "expected_text_up_to_8192_bytes")
 		}
 		charter.SharedContext += "\n\n" + guidance.StripHostBlocks(text)
 	}
 	if len(charter.SharedContext) > 16384 {
-		return charter, invalidTaskCharter("shared_context", "combined_context_too_long")
+		return charter, Invalid("shared_context", "combined_context_too_long")
 	}
 	return charter, nil
 }
