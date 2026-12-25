@@ -464,7 +464,7 @@ func (e *PromotionEngine) cleanup(ctx context.Context, promotion *Promotion) (*P
 		return nil, fmt.Errorf("%w: %s", ErrPromotionDestinationNotEmpty, promotion.ReservationPath)
 	}
 	p.Promotion = nil
-	if p.LeftoverDraft, err = leftoverDraft(p); err != nil {
+	if p.LeftoverDraft, err = leftoverDraft(ctx, p); err != nil {
 		return nil, err
 	}
 	if err := e.registry.DeletePromotion(ctx, promotion.ProjectID); err != nil {
