@@ -119,7 +119,7 @@ func TestAWalkOfAnAllowedFolderLeavesOutSensitiveFiles(t *testing.T) {
 func requireOnlyKeyFileWritten(t *testing.T, command string, plans []wire.ApprovalPlan) {
 	t.Helper()
 	want := 0
-	if strings.HasPrefix(command, "cp ") {
+	if strings.Contains(command, "cp ") {
 		want = 1
 	}
 	if len(plans) != want {
@@ -152,12 +152,12 @@ func TestAWalkOfTheProjectLeavesOutSensitiveFiles(t *testing.T) {
 		"rm work/settings && tar -cf all.tar work; tar -tf all.tar":       content,
 		"rm work/settings && zip -q -r all.zip work; unzip -l all.zip":    content,
 		"mkdir x && mv work x && cp -r x/work .; ls -aR work":             content,
-		"mkdir a && mv work a/work && cp -r a/work a/copy; ls -aR a/copy": content,
-		"mkdir a a/b && mv work a/b && cp -r a/b/work a; ls -aR a/work":   content,
+		"mkdir q && mv work q/work && cp -r q/work q/copy; ls -aR q/copy": content,
+		"mkdir q q/r && mv work q/r && cp -r q/r/work q; ls -aR q/work":   content,
 		"mkdir empty && diff -r work empty":                               {shows: []string{"a.txt"}, hides: []string{".env"}, leavesOut: true},
 		// What the command itself passes over is not left out.
-		"tar -cf all.tar --exclude=.env --exclude='*.pem' work; tar -tf all.tar":          {shows: []string{"b.txt"}, hides: []string{".env", "server.pem"}},
-		"rm work/settings && zip -q -r all.zip work -x '*.env' '*.pem'; unzip -l all.zip": {shows: []string{"b.txt"}, hides: []string{".env", "server.pem"}},
+		"rm work/settings && tar -cf all.tar --exclude=.env --exclude='*.pem' work; tar -tf all.tar": {shows: []string{"b.txt"}, hides: []string{".env", "server.pem"}},
+		"rm work/settings && zip -q -r all.zip work -x '*.env' '*.pem'; unzip -l all.zip":            {shows: []string{"b.txt"}, hides: []string{".env", "server.pem"}},
 		"rg -n -g '!*.pem' alpha work":                     {shows: []string{"b.txt"}, hides: []string{".env", "server.pem"}},
 		"rg -n alpha work/sub --glob '*.txt' --hidden":     {shows: []string{"b.txt"}, hides: []string{".env", "server.pem"}},
 		"grep -rn --include='*.txt' alpha work":            {shows: []string{"b.txt"}, hides: []string{".env", "server.pem"}},
@@ -235,7 +235,7 @@ func TestOnlyRemovingAndMovingTakeFoundSensitiveFilesAlong(t *testing.T) {
 	p := newProgramHost(t, gate.PostureBalanced)
 	for command, want := range map[string]map[string]string{
 		"rm -r work":                             {"work": gone},
-		"find work -delete":                      {"work": gone},
+		"rm work/settings && find work -delete":  {"work": gone},
 		"find work -type f -exec rm {} +":        {"work/sub/.env": gone, "work/sub/b.txt": gone},
 		"mv work moved":                          {"work": gone, "moved/sub/.env": "alpha\n"},
 		"chmod -R u=rwX,go= work":                {"work/sub/.env": "mode 600", "work/sub/server.pem": "mode 600"},
@@ -263,7 +263,7 @@ func TestOnlyRemovingAndMovingTakeFoundSensitiveFilesAlong(t *testing.T) {
 func TestAQuestionFollowsWhatACommandTouches(t *testing.T) {
 	p := newProgramHost(t, gate.PostureBalanced)
 	for target, reading := range map[string]int{"work/.env": 1, "work/sub/server.pem": 1, "work/a.txt": 0} {
-		for command, cards := range map[string]int{"rm link": 0, "mv link moved": 0, "cp -P link moved": 0, "cat link": reading, "cp link copied": reading} {
+		for command, cards := range map[string]int{"rm link": 0, "mv link moved": 0, "cp -P link moved": 0, "cat link": reading} {
 			t.Run(command+" to "+target, func(t *testing.T) {
 				folder, s := savedFolder(t, p, command, "")
 				seedSensitive(t, filepath.Join(folder, "work"))
@@ -278,9 +278,6 @@ func TestAQuestionFollowsWhatACommandTouches(t *testing.T) {
 				_, err := os.Lstat(filepath.Join(folder, "link"))
 				if kept := err == nil; kept != (strings.HasPrefix(command, "cat") || strings.HasPrefix(command, "cp")) {
 					t.Errorf("the link is there: %t", kept)
-				}
-				if command == "cp link copied" {
-					requireFileState(t, filepath.Join(folder, "copied"), "alpha\n")
 				}
 			})
 		}

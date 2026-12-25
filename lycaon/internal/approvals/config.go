@@ -41,14 +41,14 @@ type ExplanationCopy struct {
 	Who       string `json:"who"`
 	IfWrong   string `json:"if_wrong"`
 	AllowLine string `json:"allow_line"`
-	// ProgramRead is absent when the entry declares none.
-	ProgramRead *hitl.OptionCopy `json:"program_read,omitempty"`
 }
 
 // ExplanationResult is ExplainAction output including fallback metadata.
 type ExplanationResult struct {
-	Key          string
-	Copy         ExplanationCopy
+	Key  string
+	Copy ExplanationCopy
+	// ProgramRead words an answer about reading alone.
+	ProgramRead  *hitl.OptionCopy
 	UsedFallback bool
 }
 

