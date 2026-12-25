@@ -518,55 +518,58 @@ func TestInterruptedInvocationBeforeDuringAndAfterWork(t *testing.T) {
 					if len(receipts) != 1 {
 						t.Fatalf("receipts = %d, want 1", len(receipts))
 					}
-					rec := receipts[0]
 					ev := &episode.Evidence{Sessions: []episode.Session{{ID: sess.ID, Invocations: receipts}}}
 					ops, err := ev.ReadOperations(t.Context(), recorder)
 					testutil.FailErr(t, "read operations", err)
 					if len(ops) != 1 {
 						t.Fatalf("ops = %d, want 1", len(ops))
 					}
-
-					switch stage {
-					case "before_start":
-						if handlerCalls.Load() != 0 {
-							t.Fatalf("handler ran %d times despite interruption before start", handlerCalls.Load())
-						}
-						if rec.OwnerStarted || !rec.NotInvoked() {
-							t.Fatalf("before_start receipt = %+v, want owner_started=false invoked=false", rec)
-						}
-						if rec.Status != api.InvocationStatusInterrupted || rec.Failure == nil || rec.Failure.Code != policycode.ToolOwnerInterrupted.String() || !rec.Failure.Retryable {
-							t.Fatalf("before_start receipt = %+v, want interrupted TOOL_OWNER_INTERRUPTED retryable=true", rec)
-						}
-						if ops[0].EffectState != episode.EffectsNone {
-							t.Fatalf("before_start EffectState = %q, want %q", ops[0].EffectState, episode.EffectsNone)
-						}
-					case "during_work":
-						if handlerCalls.Load() != 1 {
-							t.Fatalf("handler ran %d times, want 1", handlerCalls.Load())
-						}
-						wantRetryable := contract.Recovery() == toolcontract.RecoveryNone
-						if rec.Status != api.InvocationStatusInterrupted || !rec.OwnerStarted || !rec.InvokedUnknown() {
-							t.Fatalf("during_work receipt = %+v, want interrupted owner_started=true invoked=unknown", rec)
-						}
-						if rec.Failure == nil || rec.Failure.Retryable != wantRetryable {
-							t.Fatalf("during_work failure = %+v, want retryable=%v", rec.Failure, wantRetryable)
-						}
-						if ops[0].EffectState != episode.EffectsUnknown {
-							t.Fatalf("during_work EffectState = %q, want %q", ops[0].EffectState, episode.EffectsUnknown)
-						}
-					case "after_work":
-						if handlerCalls.Load() != 1 {
-							t.Fatalf("handler ran %d times, want 1", handlerCalls.Load())
-						}
-						if rec.Status != api.InvocationStatusCompleted || !rec.OwnerStarted || !rec.WasInvoked() || rec.Failure != nil {
-							t.Fatalf("after_work receipt = %+v, want completed owner_started=true invoked=true", rec)
-						}
-						if ops[0].EffectState != episode.EffectsKnown {
-							t.Fatalf("after_work EffectState = %q, want %q", ops[0].EffectState, episode.EffectsKnown)
-						}
-					}
+					assertInterruptedInvocationOutcome(t, stage, contract, handlerCalls.Load(), receipts[0], ops[0])
 				})
 			}
+		}
+	}
+}
+
+func assertInterruptedInvocationOutcome(t *testing.T, stage string, contract toolcontract.Contract, calls int32, rec api.InvocationReceipt, op episode.Operation) {
+	t.Helper()
+	switch stage {
+	case "before_start":
+		if calls != 0 {
+			t.Fatalf("handler ran %d times despite interruption before start", calls)
+		}
+		if rec.OwnerStarted || !rec.NotInvoked() {
+			t.Fatalf("before_start receipt = %+v, want owner_started=false invoked=false", rec)
+		}
+		if rec.Status != api.InvocationStatusInterrupted || rec.Failure == nil || rec.Failure.Code != policycode.ToolOwnerInterrupted.String() || !rec.Failure.Retryable {
+			t.Fatalf("before_start receipt = %+v, want interrupted TOOL_OWNER_INTERRUPTED retryable=true", rec)
+		}
+		if op.EffectState != episode.EffectsNone {
+			t.Fatalf("before_start EffectState = %q, want %q", op.EffectState, episode.EffectsNone)
+		}
+	case "during_work":
+		if calls != 1 {
+			t.Fatalf("handler ran %d times, want 1", calls)
+		}
+		wantRetryable := contract.Recovery() == toolcontract.RecoveryNone
+		if rec.Status != api.InvocationStatusInterrupted || !rec.OwnerStarted || !rec.InvokedUnknown() {
+			t.Fatalf("during_work receipt = %+v, want interrupted owner_started=true invoked=unknown", rec)
+		}
+		if rec.Failure == nil || rec.Failure.Retryable != wantRetryable {
+			t.Fatalf("during_work failure = %+v, want retryable=%v", rec.Failure, wantRetryable)
+		}
+		if op.EffectState != episode.EffectsUnknown {
+			t.Fatalf("during_work EffectState = %q, want %q", op.EffectState, episode.EffectsUnknown)
+		}
+	case "after_work":
+		if calls != 1 {
+			t.Fatalf("handler ran %d times, want 1", calls)
+		}
+		if rec.Status != api.InvocationStatusCompleted || !rec.OwnerStarted || !rec.WasInvoked() || rec.Failure != nil {
+			t.Fatalf("after_work receipt = %+v, want completed owner_started=true invoked=true", rec)
+		}
+		if op.EffectState != episode.EffectsKnown {
+			t.Fatalf("after_work EffectState = %q, want %q", op.EffectState, episode.EffectsKnown)
 		}
 	}
 }
