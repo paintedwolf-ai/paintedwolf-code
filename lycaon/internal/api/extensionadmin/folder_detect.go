@@ -18,13 +18,18 @@ func (s *Suggestions) HandleDetectFolder(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	out := wire.FolderDetect{Path: folder}
-	matches := requestscope.ProjectsByRootPath(s.Projects, r.Context(), folder)
+	matches, err := requestscope.ProjectsByRootPath(s.Projects, r.Context(), folder)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	var singleKnown *project.Project
 	if len(matches) > 0 {
 		out.Projects = make([]wire.FolderDetectProject, 0, len(matches))
 		for i := range matches {
-			out.Projects = append(out.Projects, project.ToFolderDetectProject(&matches[i], folder))
-			if singleKnown == nil && project.IsSingleRootForPath(&matches[i], folder) {
+			match := project.ToFolderDetectProject(&matches[i], folder)
+			out.Projects = append(out.Projects, match)
+			if singleKnown == nil && match.IsSingleRoot {
 				singleKnown = &matches[i]
 			}
 		}

@@ -195,10 +195,10 @@ func PrimaryRootPath(p *Project) string {
 	return ""
 }
 
-// FindByRootPath returns the most recently opened project containing a resolved root,
+// FindByRootPath returns the most recently opened project that has the folder,
 // preferring single-root matches over multi-root matches.
-func FindByRootPath(list []Project, resolved string) *Project {
-	matches := FindAllByRootPath(list, resolved)
+func FindByRootPath(list []Project, path string) *Project {
+	matches := FindAllByRootPath(list, path)
 	if len(matches) == 0 {
 		return nil
 	}
