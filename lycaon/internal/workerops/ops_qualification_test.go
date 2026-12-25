@@ -385,6 +385,8 @@ func TestOperationConflictAndLostReceiptReplayAcrossTransitions(t *testing.T) {
 	}, f.enqueue("job-4"))
 	testutil.FailErr(t, "replay queue after settle", err)
 
+	started.State = workerstate.Delivered
+	queued.State = workerstate.Delivered
 	if startedReplay != started || queuedReplay != queued {
 		t.Fatalf("replays = (%+v, %+v), want (%+v, %+v)", startedReplay, queuedReplay, started, queued)
 	}

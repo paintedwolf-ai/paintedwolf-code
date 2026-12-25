@@ -11,6 +11,7 @@ import (
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -77,9 +78,15 @@ func TestEndedRoundLetsTheNextStartWithoutMaintenance(t *testing.T) {
 		outcome string
 	}{
 		"stopped before it ran": {func(t *testing.T, c *observedChain, _ sessiondecisions.Store) func() {
+			c.enqueue(t, "job-1", api.WorkerStatusHeld)
+			_, err := c.records.AdmitRound(t.Context(), c.coord, workerrecords.Op{ID: "admit-job-1"}, c.worker, workerrecords.RoundSpec{
+				JobID: "job-1", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "start job-1",
+			})
+			testutil.FailErr(t, "admit job-1", err)
 			return func() { stop(t, c) }
 		}, "job-1 canceled"},
 		"stopped while it waited for an answer": {func(t *testing.T, c *observedChain, decisions sessiondecisions.Store) func() {
+			c.admit(t, "job-1")
 			claimed := c.claim(t)
 			testutil.FailErr(t, "ask", decisions.Put(t.Context(), api.WorkerDecisionRequest{
 				ChildSessionID: "child", WorkerID: claimed.ID, Question: "Which file?", Options: []string{"A", "B"},
@@ -88,6 +95,7 @@ func TestEndedRoundLetsTheNextStartWithoutMaintenance(t *testing.T) {
 			return func() { stop(t, c) }
 		}, "job-1 canceled"},
 		"failed after its claim": {func(t *testing.T, c *observedChain, _ sessiondecisions.Store) func() {
+			c.admit(t, "job-1")
 			claimed := c.claim(t)
 			return func() {
 				won, err := c.queue.Fail(t.Context(), claimed, errors.New("claim refused"))
@@ -101,7 +109,6 @@ func TestEndedRoundLetsTheNextStartWithoutMaintenance(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			database, services, records, svc, coord, child, workerID := newOrderedFixture(t)
 			c := &observedChain{queue: services.Queue, tasks: services.Tasks, records: records, svc: svc, coord: coord, child: child, worker: workerID}
-			c.admit(t, "job-1")
 			end := tc.before(t, c, sessiondecisions.NewSQL(database))
 
 			cfg := worker.DefaultWorkersConfig()
