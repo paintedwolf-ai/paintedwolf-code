@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
@@ -124,7 +125,18 @@ func (m *Service) runHostReceipt(ctx context.Context, row *store.PromptSubmissio
 		}
 		return nil, errors.Join(err, claimErr)
 	}
-	claimed, won, err := m.submissionStore.ClaimPromptSubmission(ctx, row.ID)
+	var claimed *store.PromptSubmission
+	var won bool
+	var turn lifecycle.Turn
+	var err error
+	if m.Gate != nil {
+		turn, err = m.Gate.Take(ctx, row.SessionID, func() (err error) {
+			claimed, won, err = m.submissionStore.ClaimPromptSubmission(ctx, row.ID)
+			return err
+		})
+	} else {
+		claimed, won, err = m.submissionStore.ClaimPromptSubmission(ctx, row.ID)
+	}
 	if err != nil {
 		lock.Unlock()
 		if owesTurn(row) {
@@ -136,5 +148,5 @@ func (m *Service) runHostReceipt(ctx context.Context, row *store.PromptSubmissio
 		lock.Unlock()
 		return Result(claimed)
 	}
-	return m.runClaimed(ctx, claimed, lock)
+	return m.runClaimed(ctx, turn, claimed, lock)
 }

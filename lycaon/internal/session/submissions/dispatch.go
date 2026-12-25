@@ -2,6 +2,7 @@ package submissions
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -203,15 +204,29 @@ func (m *Service) Input(ctx context.Context, id string, in promptinput.Input) (*
 	defer unlockDispatch()
 	lock := m.promptLocks.Acquire(id)
 	lock.Lock()
-	return m.execute(ctx, id, in, lock)
+	turn, err := m.Gate.Capture(ctx, id)
+	if err != nil {
+		lock.Unlock()
+		return nil, err
+	}
+	return m.execute(ctx, turn, id, in, lock)
 }
 
+// RouteDraft places a prompt in the editable draft while it still waits.
 func (m *Service) RouteDraft(ctx context.Context, row *store.PromptSubmission, userPrompt string) error {
 	if m == nil || m.queue == nil || row == nil {
 		return nil
 	}
 	if err := m.Gate.WithSessionTreeAdmission(ctx, row.SessionID, func() error {
-		draft := m.queue.AppendOrdered(row.SessionID, row.ID, row.SubmittedBy, strings.TrimSpace(userPrompt), row.AdmissionSeq, row.CreatedAt)
+		var readErr error
+		draft := m.queue.AppendOrdered(row.SessionID, row.ID, row.SubmittedBy, strings.TrimSpace(userPrompt), row.AdmissionSeq, row.CreatedAt, func() bool {
+			var current *store.PromptSubmission
+			current, readErr = m.submissionStore.GetPromptSubmission(ctx, row.ID)
+			return readErr == nil && current.Status == store.PromptSubmissionQueued
+		})
+		if readErr != nil {
+			return readErr
+		}
 		m.Drafts.Publish(ctx, row.SessionID, draft.Revision)
 		return nil
 	}); err != nil {
@@ -238,20 +253,24 @@ func (m *Service) DrainNext(ctx context.Context, id string) (bool, error) {
 		return false, nil
 	}
 	var claimed []store.PromptSubmission
-	_, ok, err := m.queue.TakeNextTurn(id, func(pending []api.QueueItem) error {
-		ids := make([]string, len(pending))
-		for i := range pending {
-			ids[i] = pending[i].ID
-		}
-		rows, allClaimed, claimErr := m.submissionStore.ClaimPromptSubmissions(ctx, ids)
-		if claimErr != nil {
-			return claimErr
-		}
-		if !allClaimed {
-			return fmt.Errorf("queued prompt turn is no longer claimable")
-		}
-		claimed = rows
-		return nil
+	var ok bool
+	turn, err := m.Gate.Take(ctx, id, func() (err error) {
+		_, ok, err = m.queue.TakeNextTurn(id, func(pending []api.QueueItem) error {
+			ids := make([]string, len(pending))
+			for i := range pending {
+				ids[i] = pending[i].ID
+			}
+			rows, allClaimed, claimErr := m.submissionStore.ClaimPromptSubmissions(ctx, ids)
+			if claimErr != nil {
+				return claimErr
+			}
+			if !allClaimed {
+				return fmt.Errorf("queued prompt turn is no longer claimable")
+			}
+			claimed = rows
+			return nil
+		})
+		return err
 	})
 	if err != nil {
 		return false, fmt.Errorf("claim queued prompt turn: %w", err)
@@ -260,7 +279,7 @@ func (m *Service) DrainNext(ctx context.Context, id string) (bool, error) {
 		return false, nil
 	}
 	m.Drafts.Publish(ctx, id, m.queue.Snapshot(id).Revision)
-	if err := m.runQueuedTurn(context.WithoutCancel(ctx), id, claimed); err != nil {
+	if err := m.runQueuedTurn(context.WithoutCancel(ctx), turn, id, claimed); err != nil {
 		return true, err
 	}
 	return true, nil
@@ -273,7 +292,6 @@ func (m *Service) TakeSend(ctx context.Context, id string) ([]api.Message, error
 	var applied api.Message
 	_, ok, err := m.queue.TakeSendTurn(id, func(items []api.QueueItem) error {
 		inputs := make([]promptinput.Input, 0, len(items))
-		rows := make([]*store.PromptSubmission, 0, len(items))
 		queuedIDs := make([]string, 0, len(items))
 		for _, item := range items {
 			row, getErr := m.submissionStore.GetPromptSubmission(ctx, item.ID)
@@ -288,36 +306,26 @@ func (m *Service) TakeSend(ctx context.Context, id string) ([]api.Message, error
 			switch row.Status {
 			case store.PromptSubmissionQueued:
 				queuedIDs = append(queuedIDs, row.ID)
-			case store.PromptSubmissionRunning:
-				rows = append(rows, row)
 			case store.PromptSubmissionComplete:
-				// Receipt settlement makes replay a no-op.
+				// The message is stored; only what follows it is repeated.
 			default:
 				return fmt.Errorf("queued send receipt %s is %s", row.ID, row.Status)
 			}
 		}
 		in := promptinput.Coalesce(inputs)
+		var settle func(*sql.Tx) error
+		if len(queuedIDs) > 0 {
+			settle = func(tx *sql.Tx) error {
+				return m.submissionStore.SettleSentPromptsTx(ctx, tx, queuedIDs)
+			}
+		}
 		var appendErr error
-		applied, appendErr = m.continueUser(ctx, id, in)
+		applied, appendErr = m.continueUser(ctx, id, in, settle)
 		if appendErr != nil {
 			return appendErr
 		}
-		if len(queuedIDs) > 0 {
-			claimed, allClaimed, claimErr := m.submissionStore.ClaimPromptSubmissions(ctx, queuedIDs)
-			if claimErr != nil {
-				return claimErr
-			}
-			if !allClaimed {
-				return fmt.Errorf("queued send receipts are no longer claimable")
-			}
-			for i := range claimed {
-				rows = append(rows, &claimed[i])
-			}
-		}
-		for _, row := range rows {
-			if finishErr := m.finishSubmission(ctx, row, nil, nil); finishErr != nil {
-				return finishErr
-			}
+		for _, item := range items {
+			m.SubmissionState.Forget(item.ID)
 		}
 		return nil
 	})
@@ -332,7 +340,7 @@ func (m *Service) TakeSend(ctx context.Context, id string) ([]api.Message, error
 	return []api.Message{applied}, nil
 }
 
-func (m *Service) runQueuedTurn(ctx context.Context, id string, claimedRows []store.PromptSubmission) error {
+func (m *Service) runQueuedTurn(ctx context.Context, turn lifecycle.Turn, id string, claimedRows []store.PromptSubmission) error {
 	ctx, unlockDispatch := m.LockDispatch(ctx, id)
 	defer unlockDispatch()
 	claimed := make([]*store.PromptSubmission, 0, len(claimedRows))
@@ -366,7 +374,12 @@ func (m *Service) runQueuedTurn(ctx context.Context, id string, claimedRows []st
 	}
 	runCtx, dispatch := submissionstate.WithDispatch(runCtx, ids...)
 	in := promptinput.Coalesce(inputs)
-	resp, err := m.Input(runCtx, id, in)
+	lock := m.promptLocks.Acquire(id)
+	lock.Lock()
+	resp, err := m.execute(runCtx, turn, id, in, lock)
+	if m.leftToStop(turn, dispatch, err) {
+		return errors.Join(closeErr, err)
+	}
 	for _, row := range claimed {
 		if finishErr := m.finishSubmission(ctx, row, resp, err); finishErr != nil {
 			closeErr = errors.Join(closeErr, finishErr)

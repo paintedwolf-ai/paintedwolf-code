@@ -64,7 +64,7 @@ func (q *watchQualificationTurn) PollCheckpoint(ctx context.Context, id string) 
 	return &result, err
 }
 
-func (q *watchQualificationTurn) execute(ctx context.Context, sid string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+func (q *watchQualificationTurn) execute(ctx context.Context, _ lifecycle.Turn, sid string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 	defer lock.Unlock()
 	project := testdbseed.DefaultProjectID
 	if q.chargeBeforeWait {

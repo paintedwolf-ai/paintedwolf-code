@@ -127,6 +127,13 @@ var draftFields = api.DeclareFields[Input](api.FieldSet{
 	"SourceContext":  "a view without locations is ambient; locations are checked first",
 })
 
+// JournalRidesQueue reports whether a stored input can ride the next-turn
+// draft. One that cannot be read has no text to edit there.
+func JournalRidesQueue(data string) bool {
+	var in Input
+	return in.ReadJournal(data) == nil && in.RidesQueue()
+}
+
 // RidesQueue reports a text-only input that can ride the next-turn draft.
 func (in Input) RidesQueue() bool {
 	if strings.TrimSpace(in.Text) == "" || !in.IsUserTurn() || in.SourceContext != nil && len(in.SourceContext.Locations) > 0 {

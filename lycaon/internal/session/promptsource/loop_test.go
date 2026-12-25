@@ -84,13 +84,13 @@ func TestLoopRunPromptResumesStoredReceipt(t *testing.T) {
 		st.Submissions,
 		st.People,
 		nil,
-		nil,
+		lifecycle.New(st.Sessions),
 		nil,
 		nil,
 		nil,
 		subState,
 		&promptstate.MutexRegistry{},
-		func(ctx context.Context, sessionID string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+		func(ctx context.Context, _ lifecycle.Turn, sessionID string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
 			subState.MarkTurnBegan(ctx)
 			if sessionID != sess.ID {
@@ -155,7 +155,7 @@ func TestLoopRunPromptWrapsRetryStoppedLookupErrorAsUnbegunTurn(t *testing.T) {
 		nil,
 		submissionstate.New(st.Sessions, st.Transcript, st.Submissions, nil),
 		&promptstate.MutexRegistry{},
-		func(_ context.Context, _ string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+		func(_ context.Context, _ lifecycle.Turn, _ string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			lock.Unlock()
 			dispatched.Add(1)
 			return &promptresult.Result{}, nil

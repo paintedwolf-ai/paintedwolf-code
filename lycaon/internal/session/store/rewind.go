@@ -200,6 +200,9 @@ func commitRewindSQL(ctx context.Context, s *sqlCore, id, sessionID, anchorMessa
 	}); err != nil {
 		return 0, err
 	}
+	if err := interruptCanceledTurns(ctx, queries); err != nil {
+		return 0, err
+	}
 	// The calls that armed the session's waits are among the removed messages.
 	if err := awaitstore.RetireSessionIn(ctx, tx, sessionID, "interrupted", "session rewind"); err != nil {
 		return 0, err
