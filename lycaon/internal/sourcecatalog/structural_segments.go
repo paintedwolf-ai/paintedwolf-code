@@ -544,11 +544,6 @@ func (w *structuralSegmentWriter) Read(ctx context.Context, id uint64) ([]byte, 
 	return segment.bytes.Read(ctx, local)
 }
 
-func (w *structuralSegmentWriter) Seal() error {
-	_, err := w.freeze(false)
-	return err
-}
-
 func (w *structuralSegmentWriter) Freeze() (map[uint32]*structuralSegment, error) {
 	return w.freeze(true)
 }

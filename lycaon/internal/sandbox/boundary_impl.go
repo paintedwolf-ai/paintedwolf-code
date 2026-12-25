@@ -248,14 +248,6 @@ func (b *Boundary) AssertWriteScope(ctx context.Context, projectDir, relPath, pr
 	return nil
 }
 
-// ProfileAllowsTool reports whether profileID may invoke toolName (deny list wins).
-func (b *Boundary) ProfileAllowsTool(profileID, toolName string) bool {
-	if b == nil {
-		return false
-	}
-	return b.AssertToolAllowed(context.Background(), profileID, toolName, ToolAccessProfile) == nil
-}
-
 // AssertToolAllowed checks tool profile allow/deny lists.
 func (b *Boundary) AssertToolAllowed(ctx context.Context, profileID, toolName string, access ToolAccess) error {
 	prof, ok := b.lookupProfile(ctx, profileID)
