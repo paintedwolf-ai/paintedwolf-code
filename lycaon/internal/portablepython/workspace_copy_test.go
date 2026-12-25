@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type guestCopyBroker struct {
@@ -39,7 +40,7 @@ func (b *guestCopyBroker) Open(_ context.Context, operand string, _ bool) (*shel
 func (b *guestCopyBroker) Guard(_ context.Context, _ []string, fn func() error) error { return fn() }
 
 func guestCopyReaders(secret string) *recordrelations.Readers {
-	msgKind := "chat"
+	msgKind := api.MessageKindDraft
 	webSnip := "web snippet " + secret
 	localSnip := "local clean snippet"
 	return &recordrelations.Readers{
