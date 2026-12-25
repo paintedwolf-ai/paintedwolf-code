@@ -144,9 +144,6 @@ func (b *BranchService) publishRound(ctx context.Context, task *api.WorkerTask, 
 	if err != nil || checkpointID == "" {
 		return "", err
 	}
-	if err := session.MarkWorkspaceAtCheckpoint(task, checkpointID); err != nil {
-		workerWorkspaceLog.Warn("failed to mark workspace at published checkpoint", "job_id", task.ID, "checkpoint_id", checkpointID, "error", err)
-	}
 	return checkpointID, nil
 }
 

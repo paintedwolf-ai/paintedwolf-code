@@ -108,27 +108,6 @@ func NewTaskCheckpointPromoter(task *api.WorkerTask, roots []projectroot.RootRef
 	return store, manifest, promoter, true, nil
 }
 
-func checkpointNonDirectoryEntries(manifest checkpoint.Manifest) map[layeredfs.QualifiedPath]bool {
-	replaced := make(map[layeredfs.QualifiedPath]bool)
-	for _, entry := range manifest.Entries {
-		if !entry.Deleted && (entry.Kind == layeredfs.EntrySymlink || entry.Kind == layeredfs.EntryRegular) {
-			replaced[entry.Path] = true
-		}
-	}
-	return replaced
-}
-
-// A child recorded beneath a path that became a file or symlink no longer exists
-// in the final tree, and following that entry would leave the branch.
-func beneathCheckpointNonDirectory(path layeredfs.QualifiedPath, replaced map[layeredfs.QualifiedPath]bool) bool {
-	for parent := filepath.Dir(path.Rel); parent != "." && parent != string(filepath.Separator); parent = filepath.Dir(parent) {
-		if replaced[layeredfs.QualifiedPath{RootID: path.RootID, Rel: parent}] {
-			return true
-		}
-	}
-	return false
-}
-
 // CheckpointKeepTargetResolutions builds ResolutionKeepTarget entries for any Stage-1 resolved
 // promote paths so Stage-2 checkpoint promotion preserves the bytes Stage-1 already wrote or kept.
 func CheckpointKeepTargetResolutions(task *api.WorkerTask, manifest checkpoint.Manifest, roots []projectroot.RootRef, resolvedPaths []string) map[layeredfs.QualifiedPath]checkpoint.ConflictResolution {
