@@ -303,7 +303,7 @@ func TestLoopHostWakeOverlayPromoteDueReflectsSessionAndOverlayState(t *testing.
 	})
 	deps := (&Loop{SessionStore: st.Sessions, State: state}).Build()
 
-	due, err = deps.HostWakeOverlayPromoteDue(t.Context(), uuid.NewString())
+	due, err := deps.HostWakeOverlayPromoteDue(t.Context(), uuid.NewString())
 	testutil.FailErr(t, "missing session overlay promote check", err)
 	if due {
 		t.Fatal("missing session reported overlay promote due")
