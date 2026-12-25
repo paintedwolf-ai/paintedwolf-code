@@ -114,6 +114,15 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 							want++
 						}
 					}
+					for _, tool := range variant.tools {
+						calls, _ := cell.Reach.Sequence(ctx, toolreach.Call{Tool: tool})
+						for _, call := range calls {
+							if !slices.ContainsFunc(obs.NextCalls, func(next toolreach.Call) bool { return next.Tool == call.Tool }) {
+								return fmt.Errorf("%s: the refusal does not lead to %s", label, call.Tool)
+							}
+						}
+						want += len(calls)
+					}
 					if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != rejection.Code.String() || len(obs.NextCalls) != want || obs.Historical == "" {
 						return fmt.Errorf("%s: incomplete or actionable protected refusal %+v", label, obs)
 					}
@@ -141,13 +150,13 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 							return fmt.Errorf("%s: unauthorized omitted root count %d exposed", label, variant.rootsMore)
 						}
 					}
-					if want == 2 {
+					if want == 2 && len(variant.tools) == 0 {
 						load := obs.NextCalls[0]
 						if load.Tool != toolreach.LoaderTool || load.Partial || len(load.Args) != 1 || load.Args["need"] != "command" {
 							return fmt.Errorf("%s: wrong managed loader %+v", label, load)
 						}
 					}
-					if want > 0 {
+					if want > 0 && len(variant.tools) == 0 {
 						call := obs.NextCalls[want-1]
 						if call.Tool != "command" || call.Partial || len(call.Args) != 1 || call.Program != "sqlite3" || !databaseDiscovery(ctx, call.Args["command"], variant.command) {
 							return fmt.Errorf("%s: wrong managed next call %+v", label, obs.NextCalls)
@@ -180,6 +189,8 @@ type databaseStopCase struct {
 	// refusal is the typed error that refused a record relation, which the
 	// delivered text names when relation is set.
 	refusal error
+	// tools are the tools that make the refused change, where the reader has them.
+	tools []string
 	// fallback simulates a recovery projection that fell back to another root
 	// (Discovery set, Relation cleared).
 	fallback bool
@@ -218,7 +229,8 @@ func databaseStops() ([]databaseStopCase, error) {
 }
 
 // relationRefusals refuses a read and a write of a record relation, each with
-// the relation known and unknown. No recovery supplies the name.
+// the relation known and unknown. No recovery supplies the name. A change to
+// workers that no statement may make leads to the tools that make it.
 func relationRefusals() []databaseStopCase {
 	var cases []databaseStopCase
 	for _, relation := range []recordrelations.Name{recordrelations.Workers, ""} {
@@ -226,6 +238,13 @@ func relationRefusals() []databaseStopCase {
 			databaseStopCase{kind: shell.RecordsNotAvailable, relation: string(relation), refusal: &recordrelations.NotAvailableError{Relation: relation, Kind: recordrelations.CoordinationKind}},
 			databaseStopCase{kind: shell.DatabaseHostOwned, relation: string(relation), refusal: &recordrelations.HostOwnedError{Table: string(relation), Column: "round"}},
 		)
+		for _, reason := range []recordrelations.WriteRefusalReason{recordrelations.ReasonRoleDenied, recordrelations.ReasonContextNotAllowed, recordrelations.ReasonConflictClause} {
+			refused := databaseStopCase{kind: shell.PlanInvalid, relation: string(relation), refusal: &recordrelations.RequestInvalidError{Table: string(relation), Reason: string(reason)}}
+			if relation == recordrelations.Workers && reason != recordrelations.ReasonConflictClause {
+				refused.tools = []string{"task", "worker_cancel"}
+			}
+			cases = append(cases, refused)
+		}
 	}
 	return cases
 }
