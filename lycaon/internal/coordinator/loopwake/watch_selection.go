@@ -152,9 +152,7 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 		if readErr != nil {
 			return "", readErr
 		}
-		var err error
-		err = loop.endings.arm(sessionID, func() (bool, error) {
-			var err error
+		err := loop.endings.arm(sessionID, func() (parked bool, err error) {
 			selResult, err = watchStore.SelectOrPark(ctx, watch.SelectRequest{
 				Owner:                 owner,
 				Handles:               request.WatchHandles,

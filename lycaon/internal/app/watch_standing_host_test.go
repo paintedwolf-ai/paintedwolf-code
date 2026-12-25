@@ -178,8 +178,9 @@ func TestStandingWatchHostEventsAndDispatch(t *testing.T) {
 		repos.Sessions, repos.Submissions, repos.People, queue.New(),
 		lifecycle.New(repos.Sessions), nil, nil, nil,
 		&submissionstate.Service{}, &promptstate.MutexRegistry{},
-		func(_ context.Context, _ string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+		func(turnCtx context.Context, _ string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
+			submissionstate.MarkTurnStored(turnCtx)
 			return &promptresult.Result{}, runOutcome
 		},
 		nil, nil, func(context.Context, string) (bool, error) { return false, nil },
@@ -327,8 +328,9 @@ func assertStandingWatchBarrier(t *testing.T, tc standingBarrierCase) {
 		repos.Sessions, repos.Submissions, repos.People, queue.New(),
 		lifecycle.New(repos.Sessions), nil, nil, nil,
 		&submissionstate.Service{}, &promptstate.MutexRegistry{},
-		func(_ context.Context, sid string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+		func(turnCtx context.Context, sid string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
+			submissionstate.MarkTurnStored(turnCtx)
 			mu.Lock()
 			executed = true
 			executedAuthor = in.AuthorPersonID
@@ -664,6 +666,7 @@ func TestStandingWatchIdleEventDuringFailingTurnDoesNotMisSettleCompleted(t *tes
 		&submissionstate.Service{}, &promptstate.MutexRegistry{},
 		func(runCtx context.Context, sid string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
+			submissionstate.MarkTurnStored(runCtx)
 			// Simulate a SessionEvent{Status: idle} (with empty IdleDisposition) arriving
 			// while HostTurnWithAdmission is still in-flight before returning its failure.
 			idleEv, mErr := json.Marshal(api.SessionEvent{
