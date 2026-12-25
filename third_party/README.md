@@ -31,6 +31,12 @@ TypeScript and TSX finalization stays inside the active parse whenever a timeout
 or cancellation flag is set. The upstream lazy finalizer creates a new parser
 without those limits, so deferring it would escape the caller's budget.
 
+A failed scan skips what every scan from the same state would fail on again.
+Upstream moves one character and scans once more, so damaged text followed by
+many blank lines takes time that grows with the square of its length and runs
+far past the parse timeout. The tokens stay the same; `lexer_test.go` compares
+both ways.
+
 The host regression fixtures are in
 [`swift_test.go`](../lycaon/internal/syntaxhealth/swift_test.go) and its adjacent
 `testdata/swift/` directory. They retain the original source bytes.

@@ -293,6 +293,7 @@ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol
 	startPos = scanCursor.pos
 	startRow = scanCursor.row
 	startCol = scanCursor.col
+	l.failRestart = scanCursor
 	tokenStart := scanCursor
 	skippedPrefix := false
 
@@ -379,10 +380,14 @@ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol
 			break
 		}
 
+		read := scanCursor
 		if _, _, ok := l.advanceIncludedCursor(&scanCursor); !ok {
 			break
 		}
 		if skipTransition {
+			if l.failRestart == read && (curState == int32(startState) || l.skipTarget(int32(startState), r) == nextState) {
+				l.failRestart = scanCursor
+			}
 			skippedPrefix = true
 			tokenStart = scanCursor
 			acceptProgressPos = -1
