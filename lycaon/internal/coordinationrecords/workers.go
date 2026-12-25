@@ -194,17 +194,13 @@ func unreadBy(actor workerrecords.Actor, m workerrecords.Message, state workerre
 }
 
 func (d Deps) unreadForReader(ctx context.Context, actor workerrecords.Actor, workerID string) (int64, error) {
-	_, msgs, err := d.Workers.WorkerRounds(ctx, actor, workerID)
-	if err != nil {
-		return 0, err
-	}
-	states, err := d.Workers.MessageStates(ctx, actor, workerID)
+	snap, err := d.Workers.WorkerRounds(ctx, actor, workerID)
 	if err != nil {
 		return 0, err
 	}
 	var n int64
-	for _, m := range msgs {
-		n += boolInt64(unreadBy(actor, m, states[m.Seq]))
+	for _, m := range snap.Messages {
+		n += boolInt64(unreadBy(actor, m, snap.MessageStates[m.Seq]))
 	}
 	return n, nil
 }
@@ -275,22 +271,17 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 		if filterID != "" && w.ID != filterID {
 			continue
 		}
-		rounds, msgs, err := d.Workers.WorkerRounds(ctx, actor, w.ID)
+		snap, err := d.Workers.WorkerRounds(ctx, actor, w.ID)
 		if err != nil {
 			return nil, err
 		}
-		// Loaded after the messages, so every message listed has a state.
-		states, err := d.Workers.MessageStates(ctx, actor, w.ID)
-		if err != nil {
-			return nil, err
-		}
-		roundByOrd := make(map[int64]workerrecords.Round, len(rounds))
-		for _, r := range rounds {
+		roundByOrd := make(map[int64]workerrecords.Round, len(snap.Rounds))
+		for _, r := range snap.Rounds {
 			roundByOrd[r.Ordinal] = r
 		}
-		for _, m := range msgs {
+		for _, m := range snap.Messages {
 			r := roundByOrd[m.RoundOrdinal]
-			state := states[m.Seq]
+			state := snap.MessageStates[m.Seq]
 			var openedRound, nextRound *int64
 			if state.OpenedRound != 0 && state.OpenedRound != m.RoundOrdinal {
 				openedRound = int64Ptr(state.OpenedRound)

@@ -36,11 +36,21 @@ func (m *Messages) MessageStates(ctx context.Context, actor Actor, workerID stri
 	if err := actor.check(); err != nil {
 		return nil, err
 	}
-	w, _, err := loadWorker(ctx, m.q, actor, workerID)
+	tx, err := beginReadTx(ctx, m.handle)
 	if err != nil {
 		return nil, err
 	}
-	openings, err := m.LatestRoundOpenings(ctx, actor, w.ID)
+	defer func() { _ = tx.Rollback() }()
+	q := m.q.WithTx(tx)
+	w, _, err := loadWorker(ctx, q, actor, workerID)
+	if err != nil {
+		return nil, err
+	}
+	return messageStatesWithQueries(ctx, q, w)
+}
+
+func messageStatesWithQueries(ctx context.Context, q *db.Queries, w db.Workers) (map[int64]MessageState, error) {
+	openings, err := latestRoundOpeningsWithQueries(ctx, q, w.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -52,17 +62,15 @@ func (m *Messages) MessageStates(ctx context.Context, actor Actor, workerID stri
 		role      Role
 		sessionID string
 	}{{RoleCoordinator, w.SessionID}, {RoleWorker, w.ChildSessionID.String}} {
-		// The outstanding set loads first, so a message read while this call runs
-		// is in both sets and counts as read.
-		seqs, err := outstandingSeqs(ctx, m.q, w.ID, reader.role, reader.sessionID)
+		seqs, err := outstandingSeqs(ctx, q, w.ID, reader.role, reader.sessionID)
 		if err != nil {
 			return nil, err
 		}
-		reads, err := m.Reads(ctx, actor, w.ID, reader.sessionID)
+		reads, err := readsWithQueries(ctx, q, w.ID, reader.sessionID)
 		if err != nil {
 			return nil, err
 		}
-		blocks, err := m.Blocks(ctx, actor, w.ID, reader.sessionID)
+		blocks, err := blocksWithQueries(ctx, q, w.ID, reader.sessionID)
 		if err != nil {
 			return nil, err
 		}

@@ -82,32 +82,11 @@ func (s appWorkerRosterSource) WorkerRecords(ctx context.Context, sessionID stri
 	})
 }
 
-func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, actor workerrecords.Actor, workerID string) ([]workerrecords.Round, []workerrecords.Message, error) {
+func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, actor workerrecords.Actor, workerID string) (workerrecords.WorkerSnapshot, error) {
 	if s.records == nil || strings.TrimSpace(workerID) == "" || strings.TrimSpace(actor.SessionID) == "" {
-		return nil, nil, nil
+		return workerrecords.WorkerSnapshot{}, nil
 	}
-	rounds, err := s.records.Rounds(ctx, actor, workerID)
-	if err != nil {
-		return nil, nil, err
-	}
-	var msgs []workerrecords.Message
-	for before := int64(0); ; before = msgs[len(msgs)-1].Seq {
-		page, err := s.records.Messages.History(ctx, actor, workerID, before, workerrecords.MaxPageMessages)
-		if err != nil {
-			return nil, nil, err
-		}
-		msgs = append(msgs, page...)
-		if len(page) < workerrecords.MaxPageMessages {
-			return rounds, msgs, nil
-		}
-	}
-}
-
-func (s appWorkerRosterSource) MessageStates(ctx context.Context, actor workerrecords.Actor, workerID string) (map[int64]workerrecords.MessageState, error) {
-	if s.records == nil || strings.TrimSpace(workerID) == "" || strings.TrimSpace(actor.SessionID) == "" {
-		return nil, nil
-	}
-	return s.records.Messages.MessageStates(ctx, actor, workerID)
+	return s.records.WorkerSnapshot(ctx, actor, workerID)
 }
 
 func (s appWorkerRosterSource) Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error) {

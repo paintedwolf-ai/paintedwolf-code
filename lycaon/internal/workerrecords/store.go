@@ -104,23 +104,89 @@ type Store struct {
 	// Messages holds each side's delivery state and the stored history.
 	Messages *Messages
 
-	handle     db.Handle
-	q          *db.Queries
-	now        func() time.Time
-	frameCache *roundFrameCache
+	handle       db.Handle
+	q            *db.Queries
+	now          func() time.Time
+	frameCache   *roundFrameCache
+	snapshotHook func(step string)
 }
 
 // New returns a store over handle.
 func New(handle db.Handle) *Store {
 	q := db.New(handle)
 	now := func() time.Time { return time.Now().UTC() }
-	return &Store{
+	s := &Store{
 		Messages:   &Messages{handle: handle, q: q, now: now},
 		handle:     handle,
 		q:          q,
 		now:        now,
 		frameCache: newRoundFrameCache(MaxCachedRoundFrames),
 	}
+	return s
+}
+
+func beginReadTx(ctx context.Context, handle db.Handle) (*sql.Tx, error) {
+	if rh, ok := handle.(db.ReadHandle); ok {
+		return rh.BeginReadTx(ctx)
+	}
+	return handle.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+}
+
+// WorkerSnapshot holds a consistent point-in-time view of one worker's rounds,
+// message history (with reply metadata), and per-message read/opening states.
+type WorkerSnapshot struct {
+	Rounds        []Round
+	Messages      []Message
+	MessageStates map[int64]MessageState
+}
+
+// WorkerSnapshot reads rounds, all message history pages (with reply metadata),
+// and per-message read/opening states for workerID inside a single read
+// transaction so rounds, messages, reply state, and read state always agree.
+func (s *Store) WorkerSnapshot(ctx context.Context, actor Actor, workerID string) (WorkerSnapshot, error) {
+	if err := actor.check(); err != nil {
+		return WorkerSnapshot{}, err
+	}
+	tx, err := beginReadTx(ctx, s.handle)
+	if err != nil {
+		return WorkerSnapshot{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.q.WithTx(tx)
+	w, _, err := loadWorker(ctx, q, actor, workerID)
+	if err != nil {
+		return WorkerSnapshot{}, err
+	}
+	rounds, err := roundsWithQueries(ctx, q, w.ID)
+	if err != nil {
+		return WorkerSnapshot{}, err
+	}
+	if s.snapshotHook != nil {
+		s.snapshotHook("after_rounds")
+	}
+	var msgs []Message
+	for before := w.NextMessageSeq; ; before = msgs[len(msgs)-1].Seq {
+		page, err := s.Messages.historyPageWithQueries(ctx, q, w.ID, before, MaxPageMessages)
+		if err != nil {
+			return WorkerSnapshot{}, err
+		}
+		msgs = append(msgs, page...)
+		if len(page) < MaxPageMessages {
+			break
+		}
+	}
+	if s.snapshotHook != nil {
+		s.snapshotHook("after_messages")
+	}
+	states, err := messageStatesWithQueries(ctx, q, w)
+	if err != nil {
+		return WorkerSnapshot{}, err
+	}
+	return WorkerSnapshot{
+		Rounds:        rounds,
+		Messages:      msgs,
+		MessageStates: states,
+	}, nil
 }
 
 func (s *Store) stamp() string { return timelayout.Format(s.now()) }

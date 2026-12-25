@@ -147,10 +147,9 @@ type WorkerRosterSource interface {
 	BoardWorkers(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
 	WorkerTasks(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
 	WorkerRecords(ctx context.Context, sessionID string) ([]workerrecords.Worker, error)
-	WorkerRounds(ctx context.Context, actor workerrecords.Actor, workerID string) ([]workerrecords.Round, []workerrecords.Message, error)
-	// MessageStates returns each of a worker's messages' standing with its
-	// recipient, keyed by sequence.
-	MessageStates(ctx context.Context, actor workerrecords.Actor, workerID string) (map[int64]workerrecords.MessageState, error)
+	// WorkerRounds returns one worker's rounds, messages, and per-message read
+	// states captured at a single point in time.
+	WorkerRounds(ctx context.Context, actor workerrecords.Actor, workerID string) (workerrecords.WorkerSnapshot, error)
 	Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 }
 

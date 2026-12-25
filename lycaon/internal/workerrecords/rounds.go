@@ -322,7 +322,11 @@ func (s *Store) Rounds(ctx context.Context, actor Actor, workerID string) ([]Rou
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.q.ListWorkerRounds(ctx, w.ID)
+	return roundsWithQueries(ctx, s.q, w.ID)
+}
+
+func roundsWithQueries(ctx context.Context, q *db.Queries, workerID string) ([]Round, error) {
+	rows, err := q.ListWorkerRounds(ctx, workerID)
 	if err != nil {
 		return nil, err
 	}

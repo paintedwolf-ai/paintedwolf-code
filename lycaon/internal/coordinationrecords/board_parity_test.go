@@ -32,11 +32,12 @@ func (s *stubWorkerSource) WorkerTasks(_ context.Context, _ string) ([]api.Worke
 func (s *stubWorkerSource) WorkerRecords(_ context.Context, _ string) ([]workerrecords.Worker, error) {
 	return s.records, nil
 }
-func (s *stubWorkerSource) WorkerRounds(_ context.Context, _ workerrecords.Actor, workerID string) ([]workerrecords.Round, []workerrecords.Message, error) {
-	return s.rounds[workerID], s.messages[workerID], nil
-}
-func (s *stubWorkerSource) MessageStates(_ context.Context, _ workerrecords.Actor, workerID string) (map[int64]workerrecords.MessageState, error) {
-	return s.states[workerID], nil
+func (s *stubWorkerSource) WorkerRounds(_ context.Context, _ workerrecords.Actor, workerID string) (workerrecords.WorkerSnapshot, error) {
+	return workerrecords.WorkerSnapshot{
+		Rounds:        s.rounds[workerID],
+		Messages:      s.messages[workerID],
+		MessageStates: s.states[workerID],
+	}, nil
 }
 func (s *stubWorkerSource) Reservations(_ context.Context, _ string) ([]api.BoardReservationEntry, error) {
 	return s.reservations, nil
