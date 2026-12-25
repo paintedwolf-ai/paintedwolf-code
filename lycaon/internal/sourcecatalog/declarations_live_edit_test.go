@@ -195,3 +195,77 @@ func TestLiveWatcherRefreshesDeclarationsAcrossEditModes(t *testing.T) {
 		t.Fatalf("unchanged.go parsed %d times after edit during listing, want 1", ext.count("unchanged.go"))
 	}
 }
+
+// Reopening a persisted declaration store without changes parses nothing, while
+// an in-place edit with restored timestamps reported through the real watcher
+// after restart still refreshes declarations.
+func TestLiveWatcherRestartPreservesReuseAndHonorsNewInvalidation(t *testing.T) {
+	rootDir := t.TempDir()
+	treeDir := t.TempDir()
+	root := Root{ID: "root", Path: rootDir}
+	targetPath := filepath.Join(rootDir, "target.go")
+	unchangedPath := filepath.Join(rootDir, "unchanged.go")
+
+	testutil.FailErr(t, "seed target", os.WriteFile(targetPath, []byte("DECL function AlphaOne\n"), 0o600))
+	testutil.FailErr(t, "seed unchanged", os.WriteFile(unchangedPath, []byte("DECL function SteadySym\n"), 0o600))
+
+	repochangetest.Watch(t, rootDir)
+	if !repochange.Coverage(rootDir).Watching {
+		t.Fatal("live source watcher did not start")
+	}
+
+	// First process: load declarations and advance invalidation sequence.
+	first := New()
+	first.Trees.treeDir = treeDir
+	stopFirst := first.follow()
+	ext1 := &countingDeclExtractor{}
+	query := func(c *Catalog, ext *countingDeclExtractor) []string {
+		t.Helper()
+		res, err := c.Trees.EnumerateDeclarations(t.Context(), DeclarationQuery{
+			ProjectID: "proj",
+			Root:      root,
+			Extractor: ext,
+		})
+		testutil.FailErr(t, "enumerate declarations", err)
+		names := make([]string, 0, len(res.Rows))
+		for _, row := range res.Rows {
+			names = append(names, row.Name)
+		}
+		slices.Sort(names)
+		return names
+	}
+	if got := query(first, ext1); !slices.Equal(got, []string{"AlphaOne", "SteadySym"}) {
+		t.Fatalf("first process initial = %v", got)
+	}
+	writeInPlace(t, targetPath, "DECL function BravoTwo\n")
+	testutil.WaitFor(t, "first process edit", func() bool {
+		return slices.Equal(query(first, ext1), []string{"BravoTwo", "SteadySym"})
+	})
+	stopFirst()
+	testutil.FailErr(t, "close first trees", first.Trees.Drain(t.Context()))
+
+	// Second process: open without any change — parses nothing.
+	second := New()
+	second.Trees.treeDir = treeDir
+	t.Cleanup(second.follow())
+	t.Cleanup(func() { _ = second.Trees.Drain(context.Background()) })
+	ext2 := &countingDeclExtractor{}
+	if got := query(second, ext2); !slices.Equal(got, []string{"BravoTwo", "SteadySym"}) {
+		t.Fatalf("reopened symbols = %v, want [BravoTwo SteadySym]", got)
+	}
+	if ext2.count("target.go") != 0 || ext2.count("unchanged.go") != 0 {
+		t.Fatalf("reopen without change parsed target=%d unchanged=%d, want 0, 0", ext2.count("target.go"), ext2.count("unchanged.go"))
+	}
+
+	// Write in place with same byte length and restored mtime, reported through the real watcher.
+	origInfo, err := os.Lstat(targetPath)
+	testutil.FailErr(t, "lstat before restart edit", err)
+	writeInPlace(t, targetPath, "DECL function DeltaSix\n")
+	testutil.FailErr(t, "restore mtime", os.Chtimes(targetPath, origInfo.ModTime(), origInfo.ModTime()))
+	testutil.WaitFor(t, "restarted process same-time in-place edit", func() bool {
+		return slices.Equal(query(second, ext2), []string{"DeltaSix", "SteadySym"})
+	})
+	if ext2.count("unchanged.go") != 0 {
+		t.Fatalf("unchanged.go parsed %d times after restart edit, want 0", ext2.count("unchanged.go"))
+	}
+}

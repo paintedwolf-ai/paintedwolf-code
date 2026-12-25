@@ -382,6 +382,7 @@ type Store struct {
 	invalidationSeq uint64
 	dirtyAllSeq     uint64
 	dirtyPathSeq    map[string]uint64
+	verifiedPathSeq map[string]uint64
 	warming         bool
 	warmDone        chan struct{}
 	warmCancel      context.CancelFunc
@@ -453,9 +454,10 @@ func (s *Store) markDirty(paths []string) {
 }
 
 type dirtySnapshot struct {
-	seq     uint64
-	allSeq  uint64
-	pathSeq map[string]uint64
+	seq             uint64
+	allSeq          uint64
+	pathSeq         map[string]uint64
+	verifiedPathSeq map[string]uint64
 }
 
 func (d dirtySnapshot) requiredSeq(rel string) uint64 {
@@ -464,6 +466,10 @@ func (d dirtySnapshot) requiredSeq(rel string) uint64 {
 		req = ps
 	}
 	return req
+}
+
+func (d dirtySnapshot) verifiedSeq(rel string) uint64 {
+	return d.verifiedPathSeq[rel]
 }
 
 // snapshotDirty reads the current invalidation state WITHOUT consuming it.
@@ -478,22 +484,51 @@ func (s *Store) snapshotDirty() dirtySnapshot {
 			copyMap[k] = v
 		}
 	}
+	var copyVerified map[string]uint64
+	if len(s.verifiedPathSeq) > 0 {
+		copyVerified = make(map[string]uint64, len(s.verifiedPathSeq))
+		for k, v := range s.verifiedPathSeq {
+			copyVerified[k] = v
+		}
+	}
 	return dirtySnapshot{
-		seq:     s.invalidationSeq,
-		allSeq:  s.dirtyAllSeq,
-		pathSeq: copyMap,
+		seq:             s.invalidationSeq,
+		allSeq:          s.dirtyAllSeq,
+		pathSeq:         copyMap,
+		verifiedPathSeq: copyVerified,
 	}
 }
 
-// markPathsCleaned prunes dirtyPathSeq entries ONLY for paths that were
-// successfully published at or after their recorded invalidation sequence.
+func (s *Store) snapshotVerifiedPaths(paths []string) map[string]uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.verifiedPathSeq) == 0 || len(paths) == 0 {
+		return nil
+	}
+	out := make(map[string]uint64, len(paths))
+	for _, p := range paths {
+		if v, ok := s.verifiedPathSeq[p]; ok {
+			out[p] = v
+		}
+	}
+	return out
+}
+
+// markPathsCleaned records this process's verified sequence for published paths
+// and prunes dirtyPathSeq entries satisfied by verifiedSeq.
 func (s *Store) markPathsCleaned(paths []string, verifiedSeq uint64) {
 	if len(paths) == 0 {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.verifiedPathSeq == nil {
+		s.verifiedPathSeq = make(map[string]uint64, len(paths))
+	}
 	for _, p := range paths {
+		if verifiedSeq > s.verifiedPathSeq[p] {
+			s.verifiedPathSeq[p] = verifiedSeq
+		}
 		if cur, ok := s.dirtyPathSeq[p]; ok && cur <= verifiedSeq {
 			delete(s.dirtyPathSeq, p)
 		}
