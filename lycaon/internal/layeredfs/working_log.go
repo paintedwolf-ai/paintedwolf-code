@@ -238,9 +238,9 @@ func (c *Core) endMutation() {
 	clear(c.state.pendingPaths)
 	clear(c.state.pendingNodes)
 	c.state.pendingOps = nil
-	orphans, workDir := c.state.orphans, c.backing.workDirFile
+	orphans, workDir, baseDir := c.state.orphans, c.backing.workDirFile, c.backing.baseDirFile
 	c.state.orphans = nil
-	defer removeOrphans(workDir, orphans)
+	defer removeOrphans(workDir, baseDir, orphans)
 	compact := false
 	c.wal.mu.Lock()
 	if c.wal.err != nil {
@@ -279,11 +279,25 @@ func (s *viewState) orphanBacking(node *privateNode) {
 	}
 }
 
-func removeOrphans(workDir *os.File, orphans []backingOrphan) {
-	if workDir == nil {
+// discardBase forgets a path's base and hands its copy over for removal; Core.mu is held.
+func (s *viewState) discardBase(qpath QualifiedPath) {
+	base, ok := s.basesByPath[qpath]
+	if !ok {
 		return
 	}
+	if base.BackingFile != "" {
+		s.orphans = append(s.orphans, backingOrphan{name: filepath.Base(base.BackingFile)})
+		delete(s.dirtyBackingFiles, base.BackingFile)
+	}
+	s.dropBase(qpath)
+}
+
+func removeOrphans(workDir, baseDir *os.File, orphans []backingOrphan) {
 	for _, orphan := range orphans {
+		if orphan.node == nil {
+			_ = unlinkBackingFile(int(baseDir.Fd()), orphan.name)
+			continue
+		}
 		orphan.node.flags.ioMu.Lock()
 		_ = unlinkBackingFile(int(workDir.Fd()), orphan.name)
 		orphan.node.flags.ioMu.Unlock()

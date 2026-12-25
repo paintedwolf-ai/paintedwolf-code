@@ -155,6 +155,7 @@ type viewState struct {
 	orphans []backingOrphan
 }
 
+// backingOrphan is a node's working file or, without a node, the copy of a base.
 type backingOrphan struct {
 	node *privateNode
 	name string

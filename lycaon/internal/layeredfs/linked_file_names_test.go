@@ -114,6 +114,18 @@ func TestAStopBeforeTheRecordLeavesTheFolderBeforeOrAfterTheStep(t *testing.T) {
 			_, err := c.WriteFile(primary(folder+"/moved"), []byte("new"), 0o644)
 			return err
 		},
+		"symlink": func(c *Core, folder string) error {
+			_, err := c.Symlink("first", primary(folder+"/moved"))
+			return err
+		},
+		"mkdir": func(c *Core, folder string) error {
+			_, err := c.Mkdir(primary(folder+"/moved"), 0o755)
+			return err
+		},
+		"truncate": func(c *Core, folder string) error {
+			_, err := c.Truncate(primary(folder+"/first"), 1)
+			return err
+		},
 		"rename folder": func(c *Core, folder string) error {
 			return c.Rename(primary(folder), primary(filepath.Dir(folder)+"/renamed"))
 		},
