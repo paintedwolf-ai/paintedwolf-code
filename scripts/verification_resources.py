@@ -326,11 +326,8 @@ def explain_block(candidate, records, now=None, *, capacity_limit=None):
     """Structured admission check shared by execution and status. Returns None when admissible."""
     now = time.time() if now is None else now
     limit = capacity() if capacity_limit is None else capacity_limit
-    present = {entry.get("ticket") for entry in records if entry.get("ticket")}
-    independent = [entry for entry in records
-                   if not entry.get("parent_ticket") or entry["parent_ticket"] not in present]
-    candidate = allocated(candidate, independent, limit)
-    running = [entry for entry in independent if entry["state"] == "running"]
+    candidate = allocated(candidate, records, limit)
+    running = [entry for entry in records if entry["state"] == "running"]
     used = sum(entry["workers"] for entry in running)
     free = max(0, limit - used)
     for entry in running:
@@ -350,7 +347,7 @@ def explain_block(candidate, records, now=None, *, capacity_limit=None):
             "free_workers": free,
         }
     estimate = candidate.get("estimate")
-    for entry in sorted(independent, key=lambda item: (order_of(item), item["ticket"])):
+    for entry in sorted(records, key=lambda item: (order_of(item), item["ticket"])):
         if entry["state"] != "queued" or not precedes(entry, candidate):
             continue
         # Running work the waiter conflicts with must finish before it starts, freeing those workers.
@@ -402,7 +399,7 @@ class Reservation:
             self.entry["floor"] = spec["floor"]
         self.entry["effective_min"] = minimum(self.entry)
         if metadata:
-            for key in ("label", "scheduler_revision", "lock_source", "parent_ticket"):
+            for key in ("label", "scheduler_revision", "lock_source"):
                 if metadata.get(key) is not None:
                     self.entry[key] = metadata[key]
         self.path = queue.root / (self.entry["ticket"] + ".resource")
@@ -438,17 +435,22 @@ class Reservation:
                 return {"at": time.time(), "workers": remaining}
 
     def try_acquire(self):
-        """One admission attempt; the reservation stays queued when blocked."""
+        """One admission attempt through the unified decision path; stays queued when blocked."""
+        from verification_lifecycle.admission import decide_operation
         with self.queue.locked():
             records = entries(self.queue, self.lock_file)
-            candidate = allocated(self.entry, records, capacity())
-            reason = blocked_reason(candidate, records)
-            self.entry["blocked_on"] = reason
-            if reason is None:
-                self.entry.update(candidate, state="running", started_at=time.time(), blocked_on=None,
-                                  admitted_workers=candidate["workers"])
+            decision = decide_operation(self.entry, records)
+            blocker = decision["first_blocker"]
+            self.entry["blocked_on"] = blocker["reason"] if blocker is not None else None
+            if decision["admission_state"] == "admissible":
+                workers = decision["planned_grant"]
+                update = {"workers": workers}
+                if workers != self.entry["workers"]:
+                    update["estimate"] = None
+                self.entry.update(update, state="running", started_at=time.time(), blocked_on=None,
+                                  admitted_workers=workers)
             self.write()
-            return reason is None
+            return decision["admission_state"] == "admissible"
 
     def acquire(self, interested):
         """Interest is rechecked once admitted: the release that admitted this work may have answered the

@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -13,11 +14,9 @@ import verification_resources as resources
 from verification_lifecycle.admission import (
     can_start_batch,
     decide_operation,
-    decide_request,
-    host_snapshot,
-    independent_operations,
 )
 from verification_lifecycle.queue_replay import (
+    compare,
     replay,
     replay_admissions_snapshot,
     replay_snapshot,
@@ -25,7 +24,8 @@ from verification_lifecycle.queue_replay import (
 from verification_lifecycle.queue_trace import observations, read_trace, read_trace_full
 
 SCRIPTS = Path(__file__).resolve().parents[2]
-_SPEC = importlib.util.spec_from_file_location("test_execution_fs01", SCRIPTS / "test-execution.py")
+ROOT = SCRIPTS.parent
+_SPEC = importlib.util.spec_from_file_location("test_execution_admission", SCRIPTS / "test-execution.py")
 execution = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(execution)
 
@@ -43,9 +43,28 @@ def _request_descriptor(name, admission, compatibility="compat-a", queued_at=10.
     }
 
 
+def _assert_legacy_changes_valid(lines):
+    """Validate a trace using the strict pre-extension changes-only rules."""
+    header = json.loads(lines[0])
+    assert header.get("version") == 1 and type(header.get("capacity")) is int and header["capacity"] >= 1
+    seen = set()
+    for line in lines[1:]:
+        row = json.loads(line)
+        for key, entry in row["changes"].items():
+            if key == "paused":
+                assert type(entry) is bool
+            elif entry is None:
+                assert key in seen
+            else:
+                assert key.endswith((".lease", ".resource")), f"unexpected key in changes: {key}"
+                assert type(entry.get("workers")) is int and entry["workers"] > 0
+                assert key in (entry["ticket"] + ".lease", entry["ticket"] + ".resource")
+                seen.add(key)
+
+
 class UnifiedAdmissionDecisionTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix="fs01-admission-")
+        self.tmp = tempfile.TemporaryDirectory(prefix="admission-decision-")
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.queue = execution.Queue(self.root / "queue", self.root / "history")
@@ -73,9 +92,23 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
             "batch_limit": 8,
         })
 
+    def test_decide_operation_works_with_default_capacity_and_no_snapshot(self):
+        candidate = {"ticket": "q1", "name": "test:digest", "state": "queued",
+                     "locks": ["go"], "shared_locks": ["go"], "workers": 4, "floor": 2, "order": 2}
+        running = [{"ticket": "r1", "name": "lint:full", "state": "running",
+                    "locks": ["lint"], "shared_locks": [], "workers": 9, "order": 1}]
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}):
+            decision = decide_operation(candidate, running)
+        self.assertEqual(decision["admission_state"], "admissible")
+        self.assertEqual(decision["planned_grant"], 3)
+        self.assertEqual(decision["effective_min"], 2)
+        self.assertEqual(decision["requested_max"], 4)
+        self.assertEqual(decision["available_workers"], 3)
+        self.assertIsNone(decision["first_blocker"])
+
     def test_capacity_lock_batch_limit_and_capture_blockers_match_across_status_execution_and_replay(self):
         # 1. Capacity blocker: 12 workers full (3 + 6 + 3), queued go request (floor 2, max 6).
-        with tempfile.TemporaryDirectory(prefix="fs01-cap-") as tmp, \
+        with tempfile.TemporaryDirectory(prefix="admission-cap-") as tmp, \
                 patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}):
             q = execution.Queue(Path(tmp) / "queue", Path(tmp) / "history")
             b1_dir = Path(tmp) / "b1"
@@ -111,7 +144,7 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
                 self.assertEqual(status["backlog"]["queued_stages"], 0)
 
         # 2. Lock blocker: exclusive lint lock held, queued lint:full request.
-        with tempfile.TemporaryDirectory(prefix="fs01-lock-") as tmp, \
+        with tempfile.TemporaryDirectory(prefix="admission-lock-") as tmp, \
                 patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}):
             q = execution.Queue(Path(tmp) / "queue", Path(tmp) / "history")
             b1_dir = Path(tmp) / "b1"
@@ -137,7 +170,7 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
                 self.assertEqual(req_status["first_blocker"], req_replay["first_blocker"])
 
         # 3. Capture lock blocker: eligible request blocked by active capture holding snapshot lock.
-        with tempfile.TemporaryDirectory(prefix="fs01-caplock-") as tmp, \
+        with tempfile.TemporaryDirectory(prefix="admission-caplock-") as tmp, \
                 patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}):
             q = execution.Queue(Path(tmp) / "queue", Path(tmp) / "history")
             b1_dir = Path(tmp) / "b1"
@@ -161,7 +194,7 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
                 self.assertEqual(req_status["first_blocker"], req_replay["first_blocker"])
 
         # 4. Active batch limit blocker: 8 running batches with spare workers available.
-        with tempfile.TemporaryDirectory(prefix="fs01-batches-") as tmp, \
+        with tempfile.TemporaryDirectory(prefix="admission-batches-") as tmp, \
                 patch.dict(os.environ, {"PW_TEST_CAPACITY": "48", "PW_TEST_HOST": "shared"}):
             q = execution.Queue(Path(tmp) / "queue", Path(tmp) / "history")
             go_adm = {"locks": ["go"], "shared_locks": ["go"], "workers": 4, "floor": 2, "estimate": None}
@@ -212,7 +245,6 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
             sub_row = next(r for r in status["runs"] if r["ticket"] == sub.entry["ticket"])
             self.assertEqual(sub_row["state"], "sharing")
             self.assertEqual(sub_row["admission_state"], "capturing")
-            # Assigned subscriber is not a queued request; queued stage within active batch is counted separately.
             self.assertEqual(status["backlog"]["queued_requests"], 0)
             self.assertEqual(status["backlog"]["queued_stages"], 1)
             ops_by_ticket = {op["ticket"]: op for op in status["operations"]}
@@ -222,42 +254,117 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
             self.assertEqual(ops_by_ticket[stage_q.entry["ticket"]]["requested_max"], 2)
             self.assertIsNone(ops_by_ticket[stage_q.entry["ticket"]]["current_grant"])
 
-    def test_parent_and_nested_child_widths_are_not_summed(self):
-        b_dir = self.root / "batch-nested"
+    def test_paused_queue_does_not_mark_running_batch_stages_as_paused(self):
+        b_dir = self.root / "batch-paused"
         b_dir.mkdir()
+        go_adm = {"locks": ["go"], "shared_locks": ["go"], "workers": 4, "floor": 2, "estimate": None}
+        self.queue.pause("maintenance")
         with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}), \
-                execution.Lease(self.queue, "verification batch", 4, {
+                execution.Lease(self.queue, "verification batch", 6, {
                     "kind": "batch", "state": "running", "phase": "execution",
                     "members": [], "directory": str(b_dir),
                 }) as b_lease, \
-                resources.Reservation(self.queue, execution.lock_file, b_lease.entry["ticket"], "parent-stage",
-                                      {"locks": ["go"], "shared_locks": ["go"], "workers": 4}, 12, order=1) as parent, \
-                resources.Reservation(self.queue, execution.lock_file, b_lease.entry["ticket"], "child-stage",
-                                      {"locks": ["go"], "shared_locks": ["go"], "workers": 2}, 12, order=2,
-                                      metadata={"parent_ticket": parent.entry["ticket"]}) as child:
-            self.assertTrue(parent.try_acquire())
-            self.assertTrue(child.try_acquire())
+                resources.Reservation(self.queue, execution.lock_file, b_lease.entry["ticket"], "stage-next",
+                                      {"locks": ["go"], "shared_locks": ["go"], "workers": 3}, 12, order=1) as stage_q, \
+                execution.Lease(self.queue, "new-req", 4, _request_descriptor("new-req", go_adm)) as req:
             status = batch.status_details(self.queue)
-            # Host reserved workers and batch current_grant count parent (4), not parent + child (6).
+            req_row = next(r for r in status["runs"] if r["ticket"] == req.entry["ticket"])
+            op_row = next(op for op in status["operations"] if op["ticket"] == stage_q.entry["ticket"])
+            self.assertEqual(req_row["admission_state"], "paused")
+            self.assertEqual(op_row["admission_state"], "admissible")
+            self.assertIsNone(op_row["first_blocker"])
+
+    def test_shared_batch_and_multiple_subscribers_count_stage_capacity_once(self):
+        b_dir = self.root / "batch-shared"
+        b_dir.mkdir()
+        go_adm = {"locks": ["go"], "shared_locks": ["go"], "workers": 6, "floor": 2, "estimate": None}
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}), \
+                execution.Lease(self.queue, "sub-a", 12, _request_descriptor("sub-a", go_adm)) as sub_a, \
+                execution.Lease(self.queue, "sub-b", 12, _request_descriptor("sub-b", go_adm)) as sub_b, \
+                execution.Lease(self.queue, "verification batch", 12, {
+                    "kind": "batch", "state": "running", "phase": "execution",
+                    "members": [sub_a.entry["ticket"], sub_b.entry["ticket"]], "directory": str(b_dir),
+                }) as b_lease, \
+                resources.Reservation(self.queue, execution.lock_file, b_lease.entry["ticket"], "test:digest",
+                                      {"locks": ["go"], "shared_locks": ["go"], "workers": 4}, 12, order=1) as stage:
+            for sub in (sub_a, sub_b):
+                (self.queue.root / (sub.entry["ticket"] + ".batch.json")).write_text(
+                    json.dumps({"directory": str(b_dir), "ticket": b_lease.entry["ticket"]}))
+            self.assertTrue(stage.try_acquire())
+            status = batch.status_details(self.queue)
+            # Batch lease (12) + two subscribers (12 each) share one stage reservation (4): reserved is 4.
             self.assertEqual(status["capacity"]["reserved"], 4)
             self.assertEqual(status["capacity"]["available"], 8)
             batch_row = next(r for r in status["runs"] if r["ticket"] == b_lease.entry["ticket"])
             self.assertEqual(batch_row["current_grant"], 4)
-            self.assertEqual(batch_row["requested_max"], 4)
-            self.assertEqual(len(independent_operations(status["operations"])), 1)
 
-    def test_trace_records_assignments_without_paths_and_replay_separates_phases(self):
-        # Trace observation omits assignment directory and records monotonic_delta + pressure.
-        with tempfile.TemporaryDirectory(prefix="fs01-trace-") as tmp:
+    def test_mixed_legacy_and_new_scheduler_entries_coexist_on_one_queue(self):
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}):
+            # Legacy invocation lease + reservation missing scheduler_revision, requested_max, effective_min.
+            with execution.Lease(self.queue, "legacy-op", 6, {"kind": "invocation", "state": "running"}) as legacy_lease, \
+                    resources.Reservation(self.queue, execution.lock_file, legacy_lease.entry["ticket"], "legacy-op",
+                                          {"locks": ["go"], "shared_locks": ["go"], "workers": 6}, 12, order=1) as legacy_res:
+                legacy_lease.entry.pop("scheduler_revision", None)
+                legacy_lease.write()
+                self.assertTrue(legacy_res.try_acquire())
+                legacy_res.entry.pop("requested_max", None)
+                legacy_res.entry.pop("effective_min", None)
+                legacy_res.write()
+
+                # Legacy request with only `admission` (no `admissions` list) and new request alongside it.
+                legacy_req_desc = {
+                    "kind": "request",
+                    "name": "legacy-req",
+                    "state": "queued",
+                    "queued_at": 5.0,
+                    "compatibility": "legacy-compat",
+                    "admission": {"locks": ["lint"], "shared_locks": [], "workers": 6},
+                }
+                new_adm = {"locks": ["go"], "shared_locks": ["go"], "workers": 4, "floor": 2, "estimate": None}
+                with execution.Lease(self.queue, "legacy-req", 6, legacy_req_desc) as legacy_req, \
+                        execution.Lease(self.queue, "new-req", 4, _request_descriptor("new-req", new_adm, "new-compat", 6.0)) as new_req, \
+                        resources.Reservation(self.queue, execution.lock_file, "new-batch", "new-stage",
+                                              {"locks": ["go"], "shared_locks": ["go"], "workers": 4, "floor": 2},
+                                              12, order=2, flexible=True) as new_res:
+                    legacy_req.entry.pop("scheduler_revision", None)
+                    legacy_req.write()
+                    status = batch.status_details(self.queue)
+                    by_ticket = {r["ticket"]: r for r in status["runs"]}
+                    self.assertEqual(by_ticket[legacy_lease.entry["ticket"]]["scheduler_revision"], "unknown")
+                    self.assertEqual(by_ticket[legacy_req.entry["ticket"]]["admission_state"], "admissible")
+                    self.assertEqual(by_ticket[new_req.entry["ticket"]]["admission_state"], "blocked")
+                    self.assertEqual(by_ticket[new_req.entry["ticket"]]["first_blocker"]["kind"], "earlier_request")
+                    self.assertEqual(
+                        can_start_batch(status["runs"], status["operations"], legacy_req.entry["ticket"],
+                                        capacity_limit=12, now=status["sampled_at"])[0]["ticket"],
+                        legacy_req.entry["ticket"],
+                    )
+                    self.assertTrue(new_res.try_acquire())
+                    self.assertEqual(new_res.entry["workers"], 4)
+
+    def test_trace_keeps_assignments_outside_changes_for_older_readers_and_replay_separates_phases(self):
+        # Trace observation puts assignments in additive top-level field (not `changes`) and omits directory.
+        with tempfile.TemporaryDirectory(prefix="admission-trace-") as tmp:
             root = Path(tmp)
+            (root / "req-1.lease").write_text(json.dumps({
+                "kind": "request", "ticket": "req-1", "state": "queued", "name": "test:digest",
+                "queued_at": 99.0, "workers": 4,
+                "admissions": [{"workers": 4, "locks": ["go"]}],
+                "plan": {"stages": []},
+            }))
             (root / "req-1.batch.json").write_text(json.dumps({"ticket": "batch-1", "directory": "/secret/path"}))
             with patch("verification_lifecycle.queue_trace.time.monotonic", side_effect=[10.0, 10.0, 11.0]), \
                     patch("verification_lifecycle.queue_trace.time.time", side_effect=[100.0, 101.0]), \
                     patch("verification_lifecycle.queue_trace.time.sleep"):
                 rows = list(observations(root, 1.0, include_pressure=True))
-            self.assertEqual(rows[0]["changes"]["req-1.batch.json"], {"ticket": "batch-1"})
+            self.assertNotIn("req-1.batch.json", rows[0]["changes"])
+            self.assertEqual(rows[0]["assignments"]["req-1.batch.json"], {"ticket": "batch-1"})
             self.assertEqual(rows[0]["monotonic_delta"], 0.0)
             self.assertEqual(rows[1]["monotonic_delta"], 1.0)
+            recorded_lines = [json.dumps({"version": 1, "capacity": 4}), *(json.dumps(r) for r in rows)]
+            # Older changes-only readers accept the recorded trace cleanly.
+            _assert_legacy_changes_valid(recorded_lines)
+            read_trace(recorded_lines)
 
         # Replay separates source_preparation, lock_wait, execution, and collection per request.
         lines = [
@@ -278,11 +385,12 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
             }}),
             json.dumps({"at": 5.0, "monotonic_delta": 4.0, "changes": {
                 "busy.resource": None,
-                "a.batch.json": {"ticket": "grp"},
-                "b.batch.json": {"ticket": "grp"},
                 "grp.lease": {"kind": "batch", "ticket": "grp", "name": "verification batch",
                               "members": ["a", "b"], "workers": 2, "queued_at": 2.0, "started_at": 5.0,
                               "phase": "capture", "state": "running"},
+            }, "assignments": {
+                "a.batch.json": {"ticket": "grp"},
+                "b.batch.json": {"ticket": "grp"},
             }}),
             json.dumps({"at": 6.0, "monotonic_delta": 5.0, "changes": {
                 "grp.lease": {"kind": "batch", "ticket": "grp", "name": "verification batch",
@@ -299,15 +407,16 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
             json.dumps({"at": 10.0, "monotonic_delta": 9.0, "changes": {"st.resource": None}}),
             json.dumps({"at": 11.0, "monotonic_delta": 10.0, "changes": {
                 "a.lease": None, "b.lease": None, "grp.lease": None,
+            }, "assignments": {
                 "a.batch.json": None, "b.batch.json": None,
             }}),
         ]
+        _assert_legacy_changes_valid(lines)
         header, _, _, _, pressure = read_trace_full(lines)
         self.assertEqual(header["batch_limit"], 8)
         self.assertEqual(pressure, [(1.0, {"available_memory_mib": 16384})])
         with patch("verification_resources.capacity"), patch("verification_batch.blocked_reason"):
             projected = replay(lines)
-        # Each submitted request is counted once; shared stage runs once for both subscribers.
         self.assertEqual(sorted(projected.keys()), ["a", "b"])
         for ticket in ("a", "b"):
             row = projected[ticket]
@@ -321,7 +430,7 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
         # Validation rejects path leakage in assignment records and decreasing monotonic_delta.
         bad_assignment = [
             json.dumps({"version": 1, "capacity": 4}),
-            json.dumps({"at": 1.0, "changes": {"a.batch.json": {"ticket": "b", "directory": "/abs"}}}),
+            json.dumps({"at": 1.0, "changes": {}, "assignments": {"a.batch.json": {"ticket": "b", "directory": "/abs"}}}),
             json.dumps({"at": 2.0, "changes": {}}),
         ]
         with self.assertRaises(ValueError):
@@ -333,6 +442,45 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
         ]
         with self.assertRaises(ValueError):
             read_trace(bad_mono)
+
+    def test_compare_uses_older_checkout_batch_prefix_when_admission_module_is_absent(self):
+        # Construct a minimal legacy checkout without verification_lifecycle/admission.py whose
+        # batch_prefix blocks all new batches, proving compare() does not fall through to the new admission.py.
+        with tempfile.TemporaryDirectory(prefix="admission-compare-") as tmp:
+            legacy_root = Path(tmp) / "legacy"
+            legacy_scripts = legacy_root / "scripts"
+            shutil.copytree(SCRIPTS, legacy_scripts, ignore=shutil.ignore_patterns("__pycache__", "verification_tests"))
+            (legacy_scripts / "verification_lifecycle" / "admission.py").unlink()
+            (legacy_scripts / "verification_batch.py").write_text(
+                "blocked_reason = None\n"
+                "def batch_prefix(entries, operations):\n"
+                "    return []\n",
+                encoding="utf-8",
+            )
+            batch_row = {"kind": "batch", "name": "verification batch", "ticket": "grp", "members": ["a"],
+                         "workers": 2, "queued_at": 1.0, "started_at": 2.0, "phase": "capture", "state": "running"}
+            stage_row = {"ticket": "r", "batch": "grp", "name": "one", "state": "queued",
+                         "workers": 2, "locks": ["go"]}
+            trace_path = Path(tmp) / "trace.jsonl"
+            trace_path.write_text("\n".join([
+                json.dumps({"version": 1, "capacity": 4}),
+                json.dumps({"at": 1.0, "changes": {
+                    "a.lease": {"kind": "request", "ticket": "a", "state": "queued", "name": "one",
+                                "queued_at": 1.0, "workers": 2, "admissions": [{"workers": 2, "locks": ["go"]}]},
+                }}),
+                json.dumps({"at": 2.0, "changes": {"grp.lease": batch_row}}),
+                json.dumps({"at": 3.0, "changes": {
+                    "grp.lease": dict(batch_row, phase="execution"),
+                    "r.resource": stage_row,
+                }}),
+                json.dumps({"at": 4.0, "changes": {"r.resource": dict(stage_row, state="running", started_at=4.0)}}),
+                json.dumps({"at": 6.0, "changes": {"r.resource": None, "a.lease": None, "grp.lease": None}}),
+            ]), encoding="utf-8")
+            rows = list(compare(trace_path, [legacy_root, ROOT]))
+            self.assertEqual(len(rows), 1)
+            # Legacy checkout blocked capture (before=None), while current checkout admitted it (after=2.0).
+            self.assertIsNone(rows[0]["before"])
+            self.assertIsNotNone(rows[0]["after"])
 
     def test_replay_admissions_snapshot_reproduces_capacity_lock_and_batch_limit(self):
         cap_host = {

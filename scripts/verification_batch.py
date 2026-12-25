@@ -19,12 +19,11 @@ from verification_lifecycle.admission import (
     DEFAULT_MAX_ACTIVE_BATCHES,
     MAX_REQUESTS,
     admission_block as _admission_block,
-    can_start_batch,
+    can_start_capture,
     decide_operation,
     decide_request,
     effective_operation_resources,
     host_snapshot,
-    independent_operations,
     plan_batch_prefix,
     request_admissions_list,
     request_waiting_admissions,
@@ -167,7 +166,8 @@ def status_details(queue):
     run_kinds = {entry["ticket"]: entry.get("kind") for entry in status["runs"]}
     reservations_by_batch = {}
     for operation in status["operations"]:
-        op_decision = decide_operation(operation, status["operations"], paused=paused, snapshot=snapshot)
+        op_paused = paused and run_kinds.get(operation.get("batch")) != "batch"
+        op_decision = decide_operation(operation, status["operations"], paused=op_paused, snapshot=snapshot)
         operation.update(effective_operation_resources(operation))
         operation["scope"] = _operation_scope(operation, run_kinds)
         operation["admission_state"] = op_decision["admission_state"]
@@ -181,7 +181,6 @@ def status_details(queue):
     for entry in status["runs"]:
         entry["scheduler_revision"] = entry.get("scheduler_revision") or "unknown"
         entry_reservations = reservations_by_batch.get(entry["ticket"], [])
-        independent_res = independent_operations(entry_reservations)
         reservation = entry_reservations[0] if entry_reservations else None
         if entry_reservations:
             res_details = []
@@ -200,19 +199,19 @@ def status_details(queue):
                     "first_blocker": op.get("first_blocker"),
                     **({"lock_source": op["lock_source"]} if op.get("lock_source") is not None else {}),
                 }
-                if op.get("state") == "queued" and not paused:
+                if op.get("state") == "queued" and op.get("admission_state") != "paused":
                     _apply_blocker_fields(op_detail, op.get("first_blocker"))
                 res_details.append(op_detail)
             entry["reservations"] = res_details
-            running_ops = [op for op in independent_res if op.get("state") == "running"]
+            running_ops = [op for op in entry_reservations if op.get("state") == "running"]
             if entry.get("kind") == "batch":
-                entry["requested_max"] = sum(op.get("requested_max", op.get("workers", 0)) for op in independent_res)
-                entry["effective_min"] = sum(minimum(op) for op in independent_res)
+                entry["requested_max"] = sum(op.get("requested_max", op.get("workers", 0)) for op in entry_reservations)
+                entry["effective_min"] = sum(minimum(op) for op in entry_reservations)
                 entry["current_grant"] = (sum(op.get("workers", 0) for op in running_ops)
                                           if running_ops else None)
                 entry["admission_state"] = "capturing" if entry.get("phase") == "capture" else "running"
                 entry["first_blocker"] = next(
-                    (op.get("first_blocker") for op in independent_res
+                    (op.get("first_blocker") for op in entry_reservations
                      if op.get("state") == "queued" and op.get("first_blocker") is not None),
                     None,
                 )
@@ -369,10 +368,9 @@ def subscribe(queue, lease_class, lock_file, root, binary, arguments, plan, envi
                     elif not paused:
                         from verification_resources import entries as reservations
                         operations = reservations(queue, lock_file)
-                        members = can_start_batch(entries, operations, lease.entry["ticket"],
-                                                  paused=paused, batch_ceiling=MAX_ACTIVE_BATCHES,
-                                                  prefix_fn=batch_prefix)
-                        if members:
+                        members = batch_prefix(entries, operations)
+                        if (members and members[0]["ticket"] == lease.entry["ticket"]
+                                and can_start_capture(members, operations)):
                             supervisor = launch(queue, members, environment, lock_file)
                             assignment = read_json(assignment_path)
                             entries = queue.entries()

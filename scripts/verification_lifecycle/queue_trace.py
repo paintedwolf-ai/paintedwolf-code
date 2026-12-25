@@ -15,7 +15,7 @@ from verification_resources import capacity
 
 FIELDS = ("ticket", "name", "kind", "batch", "members", "phase", "state", "order", "queued_at",
           "started_at", "estimate", "locks", "shared_locks", "workers", "floor", "admitted_workers",
-          "requested_max", "effective_min", "parent_ticket", "scheduler_revision", "lock_source",
+          "requested_max", "effective_min", "scheduler_revision", "lock_source",
           "blocked_on", "stage_id")
 
 
@@ -59,35 +59,46 @@ def observations(root, seconds, *, include_pressure=False):
     start_mono = time.monotonic()
     until = start_mono + seconds
     previous = {}
+    previous_assignments = {}
     stamps = {}
     first = True
     while True:
         current = {}
+        current_assignments = {}
         for path in root.glob("*"):
             is_assignment = path.name.endswith(".batch.json")
             if (path.suffix not in {".lease", ".resource"} and not is_assignment) or path.is_symlink():
                 continue
             key = path.name
+            target = current_assignments if is_assignment else current
+            prev_target = previous_assignments if is_assignment else previous
             try:
                 stamp = path.stat().st_mtime_ns
                 if stamp != stamps.get(key):
                     raw = json.loads(path.read_bytes())
-                    current[key] = project_assignment(raw) if is_assignment else project(raw)
+                    target[key] = project_assignment(raw) if is_assignment else project(raw)
                     stamps[key] = stamp
-                elif key in previous:
-                    current[key] = previous[key]
+                elif key in prev_target:
+                    target[key] = prev_target[key]
             except (FileNotFoundError, json.JSONDecodeError, ValueError):
                 # A writer may still be replacing the contents of a held lease.
-                if key in previous and path.exists():
-                    current[key] = previous[key]
+                if key in prev_target and path.exists():
+                    target[key] = prev_target[key]
         current["paused"] = (root / "paused.json").exists()
         changes = {key: current.get(key) for key in sorted(current.keys() | previous.keys())
                    if current.get(key) != previous.get(key)}
+        assignment_changes = {
+            key: current_assignments.get(key)
+            for key in sorted(current_assignments.keys() | previous_assignments.keys())
+            if current_assignments.get(key) != previous_assignments.get(key)
+        }
         now_mono = time.monotonic()
         remaining = until - now_mono
-        if first or changes or remaining <= 0:
+        if first or changes or assignment_changes or remaining <= 0:
             row = {"at": time.time(), "monotonic_delta": round(max(0.0, now_mono - start_mono), 6),
                    "changes": changes}
+            if assignment_changes:
+                row["assignments"] = assignment_changes
             if include_pressure:
                 pressure = _sample_pressure()
                 if pressure is not None:
@@ -95,9 +106,9 @@ def observations(root, seconds, *, include_pressure=False):
             yield row
         if remaining <= 0:
             return
-        for key in previous.keys() - current.keys():
+        for key in (previous.keys() - current.keys()) | (previous_assignments.keys() - current_assignments.keys()):
             stamps.pop(key, None)
-        previous, first = current, False
+        previous, previous_assignments, first = current, current_assignments, False
         time.sleep(min(.1, remaining))
 
 
@@ -130,7 +141,7 @@ def validate(row, *, admission=False):
     for field in ("floor", "admitted_workers", "requested_max", "effective_min"):
         if field in row and row[field] is not None and (type(row[field]) is not int or row[field] <= 0):
             raise ValueError(f"invalid {field}")
-    for field in ("parent_ticket", "scheduler_revision", "lock_source", "blocked_on", "stage_id"):
+    for field in ("scheduler_revision", "lock_source", "blocked_on", "stage_id"):
         if field in row and row[field] is not None and not isinstance(row[field], str):
             raise ValueError(f"invalid {field}")
     for key in ("locks", "shared_locks", "members", "stages", "admissions"):
@@ -220,10 +231,6 @@ def read_trace_full(lines):
                 elif entry is None:
                     if not events.get(key) or events[key][-1][1] is None:
                         raise ValueError("end without a start")
-                elif key.endswith(".batch.json"):
-                    if (not isinstance(entry, dict) or set(entry.keys()) != {"ticket"}
-                            or not isinstance(entry.get("ticket"), str) or not entry["ticket"]):
-                        raise ValueError("invalid assignment entry")
                 else:
                     if events.get(key) and events[key][-1][1] is None:
                         raise ValueError("ticket reused after release")
@@ -233,6 +240,20 @@ def read_trace_full(lines):
                     if key not in (entry["ticket"] + ".resource", entry["ticket"] + ".lease"):
                         raise ValueError("inconsistent ticket")
                 events[key].append((at, entry))
+            if "assignments" in row and row["assignments"] is not None:
+                if not isinstance(row["assignments"], dict):
+                    raise ValueError("expected assignments object")
+                for key, entry in row["assignments"].items():
+                    if not isinstance(key, str) or not key.endswith(".batch.json"):
+                        raise ValueError("invalid assignment key")
+                    if entry is None:
+                        if not events.get(key) or events[key][-1][1] is None:
+                            raise ValueError("assignment end without a start")
+                    else:
+                        if (not isinstance(entry, dict) or set(entry.keys()) != {"ticket"}
+                                or not isinstance(entry.get("ticket"), str) or not entry["ticket"]):
+                            raise ValueError("invalid assignment entry")
+                    events[key].append((at, entry))
         except (ValueError, KeyError, TypeError) as error:
             raise ValueError(f"trace line {number}: {error}") from error
     if first is None or first == last:

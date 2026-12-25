@@ -87,12 +87,24 @@ def _blocker_bucket(blocker):
     return "other_wait"
 
 
+def _target_admission_module(batch_module):
+    """Load admission.py only when the target checkout itself defines it."""
+    target_scripts = Path(batch_module.__file__).resolve().parent
+    candidate = target_scripts / "verification_lifecycle" / "admission.py"
+    if not candidate.is_file():
+        return None
+    import verification_lifecycle.admission as admission
+    if Path(admission.__file__).resolve().parent.parent != target_scripts:
+        return None
+    return admission
+
+
 def replay(trace):
     """Run the checkout's real admission functions with a virtual clock and the recorded worker limit."""
     import verification_batch as batch
     import verification_resources as resources
-    from verification_lifecycle.admission import decide_operation, decide_request, plan_batch_prefix
     from verification_lifecycle.queue_trace import read_trace_full
+    admission = _target_admission_module(batch)
     header, begin, end, events, pressure_samples = read_trace_full(trace)
     limit = header["capacity"]
     batch_ceiling = header.get("batch_limit")
@@ -101,7 +113,8 @@ def replay(trace):
     for job in jobs:
         grouped.setdefault(job["batch"], []).append(job)
     resources.capacity = lambda: limit
-    batch.blocked_reason = lambda candidate, records: resources.blocked_reason(candidate, records, now)
+    if admission is None:
+        batch.blocked_reason = lambda candidate, records: resources.blocked_reason(candidate, records, now)
     transitions = {}
     pauses = events.get("paused", [])
     pending = list(jobs)
@@ -165,9 +178,13 @@ def replay(trace):
         requests = sorted(requests + waiting, key=resources.order_of)
         all_entries = active + requests
         records = running + reservations
-        eligible = (plan_batch_prefix(all_entries, records, capacity_limit=limit,
-                                      batch_ceiling=batch_ceiling, pressure=pressure, now=now)
-                    if not paused else [])
+        if paused:
+            eligible = []
+        elif admission is not None:
+            eligible = admission.plan_batch_prefix(all_entries, records, capacity_limit=limit,
+                                                   batch_ceiling=batch_ceiling, pressure=pressure, now=now)
+        else:
+            eligible = batch.batch_prefix(all_entries, records)
         for job in ready:
             if job["actual"] is None or paused and leases.get(job["batch"], {}).get("kind") == "invocation":
                 continue
@@ -184,12 +201,12 @@ def replay(trace):
                 break
             next_now = min(future)
             dt = max(0.0, min(next_now, end) - now)
-            if dt > 0:
+            if dt > 0 and admission is not None:
                 for req in requests:
                     ticket = req["ticket"]
-                    decision = decide_request(req, all_entries, records, paused=paused,
-                                              capacity_limit=limit, batch_ceiling=batch_ceiling,
-                                              pressure=pressure, now=now)
+                    decision = admission.decide_request(req, all_entries, records, paused=paused,
+                                                        capacity_limit=limit, batch_ceiling=batch_ceiling,
+                                                        pressure=pressure, now=now)
                     blocker = decision["first_blocker"]
                     if blocker is not None:
                         first_blockers.setdefault(ticket, blocker)
@@ -201,8 +218,8 @@ def replay(trace):
                     parent = leases.get(res["batch"], {})
                     if parent.get("kind") == "invocation":
                         ticket = res["batch"]
-                        decision = decide_operation(res, records, paused=paused,
-                                                    capacity_limit=limit, now=now)
+                        decision = admission.decide_operation(res, records, paused=paused,
+                                                              capacity_limit=limit, now=now)
                         blocker = decision["first_blocker"]
                         if blocker is not None:
                             first_blockers.setdefault(ticket, blocker)
