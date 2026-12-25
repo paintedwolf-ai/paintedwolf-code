@@ -99,7 +99,8 @@ func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, sna
 		var cursors map[string]string
 		if fact.Outcome == WorkerOutcomeNeedsDecision {
 			handle, _ := fact.Evidence["worker"].(string)
-			cursors = map[string]string{decisionStatusCursorKey(handle): decisionStatusOpen}
+			jobID, _ := fact.Evidence["job_id"].(string)
+			cursors = openDecisionCursors(handle, jobID)
 		}
 		if _, matched, err := recordObservation(ctx, s, reg.WatchID, fact, cursors, &PresentationDecision{}); err != nil || (matched && !reg.Lifecycle.Repeat) {
 			return err
@@ -138,7 +139,7 @@ func reconcileDecisionStatus(ctx context.Context, s *Store, reg Registration, sn
 	}
 	for handle, status := range extractDecisionStatusMap(reg.Cursors) {
 		if status == decisionStatusOpen && !open[handle] {
-			if err := closeDecisionStatus(ctx, s, reg.Owner.SessionID, reg.WatchID, handle, decisionStatusClosed); err != nil {
+			if err := closeDecisionStatus(ctx, s, reg.Owner.SessionID, reg.WatchID, handle, reg.Cursors[decisionJobCursorKey(handle)], decisionStatusClosed); err != nil {
 				return err
 			}
 		}

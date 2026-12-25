@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -55,14 +56,18 @@ func (m *Workers) Terminal(ctx context.Context, parentID, completingJobID string
 
 // RoundNotice records a notice about a worker's running round and tells its
 // coordinator. The event is the notice's only record, so one that cannot be
-// written is not told either, and the caller raises it again.
+// written is not told either, and the caller raises it again. One that is
+// recorded already was told by an earlier run of the round.
 func (m *Workers) RoundNotice(ctx context.Context, parentID string, facts kick.WorkerRoundNoticeFacts) error {
 	parentID = strings.TrimSpace(parentID)
 	if m == nil || parentID == "" || strings.TrimSpace(facts.JobID) == "" {
 		return nil
 	}
-	facts = m.addressed(ctx, facts)
-	if err := m.recordNoticeEvent(ctx, facts); err != nil {
+	facts, err := m.addressed(ctx, facts)
+	if err != nil {
+		return err
+	}
+	if fresh, err := m.recordNoticeEvent(ctx, facts); err != nil || !fresh {
 		return err
 	}
 	if m.OnWatchRunning != nil {
@@ -73,46 +78,57 @@ func (m *Workers) RoundNotice(ctx context.Context, parentID string, facts kick.W
 	return nil
 }
 
-func (m *Workers) recordNoticeEvent(ctx context.Context, facts kick.WorkerRoundNoticeFacts) error {
+// recordNoticeEvent records a consumption notice once per threshold of the
+// round and a quiet notice once per measurement, and reports whether it is new.
+func (m *Workers) recordNoticeEvent(ctx context.Context, facts kick.WorkerRoundNoticeFacts) (bool, error) {
+	due := fmt.Sprintf("%d:%d", facts.ModelCalls, int64(facts.QuietFor/time.Second))
+	if facts.Kind == kick.RoundNoticeConsumption {
+		due = strconv.FormatInt(facts.Threshold, 10)
+	}
 	return m.recordEvent(ctx, questionledgers.EventInput{
 		Kind:           "notice",
 		TaskID:         strings.TrimSpace(facts.JobID),
 		Round:          facts.RoundOrdinal,
-		SourceRecordID: fmt.Sprintf("notice:%s:%s:%d:%d", strings.TrimSpace(facts.JobID), strings.TrimSpace(facts.Kind), facts.ModelCalls, int64(facts.QuietFor/time.Second)),
+		SourceRecordID: fmt.Sprintf("notice:%s:%s:%s", strings.TrimSpace(facts.JobID), strings.TrimSpace(facts.Kind), due),
 	})
 }
 
-func (m *Workers) recordEvent(ctx context.Context, event questionledgers.EventInput) error {
+// recordEvent stores event and reports whether it was not recorded before.
+func (m *Workers) recordEvent(ctx context.Context, event questionledgers.EventInput) (bool, error) {
 	if m.EventsDB == nil {
-		return nil
+		return true, nil
 	}
 	tx, err := m.EventsDB.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin %s event: %w", event.Kind, err)
+		return false, fmt.Errorf("begin %s event: %w", event.Kind, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	event.CreatedAt = time.Now().UTC()
-	if err := questionledgers.AppendEventTx(ctx, tx, event); err != nil {
-		return fmt.Errorf("record %s event: %w", event.Kind, err)
+	fresh, err := questionledgers.AppendNewEventTx(ctx, tx, event)
+	if err != nil {
+		return false, fmt.Errorf("record %s event: %w", event.Kind, err)
 	}
-	return tx.Commit()
+	return fresh, tx.Commit()
 }
 
 // addressed adds what the coordinator knows the round's worker by: its name,
-// round ordinal, workflow work ID, and latest message.
-func (m *Workers) addressed(ctx context.Context, facts kick.WorkerRoundNoticeFacts) kick.WorkerRoundNoticeFacts {
+// round ordinal, workflow work ID, and latest message. A round that no worker
+// record names stays as it is.
+func (m *Workers) addressed(ctx context.Context, facts kick.WorkerRoundNoticeFacts) (kick.WorkerRoundNoticeFacts, error) {
 	if m.RoundProvenance == nil {
-		return facts
+		return facts, nil
 	}
-	if worker, ord, workID, latest, ok, err := m.RoundProvenance(ctx, facts.JobID); err == nil && ok {
-		facts.Worker = worker
-		facts.RoundOrdinal = ord
+	worker, ord, workID, latest, ok, err := m.RoundProvenance(ctx, facts.JobID)
+	if err != nil {
+		return facts, fmt.Errorf("read the round of %s: %w", facts.JobID, err)
+	}
+	if ok {
+		facts.Worker, facts.RoundOrdinal, facts.LatestMessageSeq = worker, ord, latest
 		if facts.WorkflowWorkID == "" {
 			facts.WorkflowWorkID = workID
 		}
-		facts.LatestMessageSeq = latest
 	}
-	return facts
+	return facts, nil
 }
 
 // PrerequisiteBlocked tells a coordinator that a waiting worker's
@@ -143,11 +159,12 @@ func (m *Workers) recordWorkerBlockedEvent(ctx context.Context, consumerJobID, p
 	if producer == "" {
 		return nil
 	}
-	return m.recordEvent(ctx, questionledgers.EventInput{
+	_, err := m.recordEvent(ctx, questionledgers.EventInput{
 		Kind:           "worker_blocked",
 		TaskID:         consumer,
 		SourceRecordID: "prereq:" + consumer + ":" + producer + ":" + strings.TrimSpace(reason),
 	})
+	return err
 }
 
 // MessageNeedsReply wakes a coordinator for a running worker's message that

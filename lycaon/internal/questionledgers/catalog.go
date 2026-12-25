@@ -151,7 +151,8 @@ func MapScanStatus(status api.CodeScanStatus) (TaskMapping, error) {
 // MapPromotionState maps worker_jobs.merge_status and the result disposition's
 // change_state to the promotion requirement's (state, reason). A result without
 // a merge status has nothing to promote and maps to no state. A promotion under
-// way can still fail, so it stays open until the changes are merged.
+// way can still fail, so it stays open until the changes are merged. A conflict
+// moves only when the coordinator acts on it.
 func MapPromotionState(mergeStatus, changeState string) (RequirementState, string, error) {
 	switch strings.TrimSpace(changeState) {
 	case "shelved":
@@ -164,8 +165,10 @@ func MapPromotionState(mergeStatus, changeState string) (RequirementState, strin
 		return "", "", nil
 	case api.WorkerMergeStatusPending:
 		return ReqOpen, "awaiting_promotion", nil
-	case api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
+	case api.WorkerMergeStatusApplying:
 		return ReqOpen, "promoting", nil
+	case api.WorkerMergeStatusRebasing:
+		return ReqOpen, "conflict", nil
 	case api.WorkerMergeStatusMerged:
 		return ReqMet, "promoted", nil
 	case api.WorkerMergeStatusRejected:
