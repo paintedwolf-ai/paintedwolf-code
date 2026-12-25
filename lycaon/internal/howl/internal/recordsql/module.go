@@ -586,7 +586,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			// when a worker-narrowed relation is read without an exact id. How many
 			// rows were dropped is not for the caller to know.
 			var withheld bool
-			rows, withheld = reach.FilterReadRowsForRequest(t.rel.catalog.Name, rows, req, scopeVal)
+			rows, withheld = reach.FilterReadRows(t.rel.catalog.Name, rows, req, scopeVal)
 			if withheld {
 				t.m.recordCoverage(t.alias, []recordrelations.CoverageEntry{{
 					Relation: t.rel.catalog.Name, Reason: recordrelations.ReasonWithheld, Subject: string(t.rel.catalog.Name), Count: 1,

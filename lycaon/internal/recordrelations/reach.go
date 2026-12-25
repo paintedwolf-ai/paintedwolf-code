@@ -406,17 +406,12 @@ func WithheldWorkerRecord(rel Name, req Request, excluded bool) []Incomplete {
 }
 
 // FilterReadRows enforces the topology rule of rel's record kind before rows
-// reach SQLite. A pushed equality may reduce reader work, never widen permitted rows.
-func (r Reach) FilterReadRows(rel Name, rows []ReadRow, scopeVal string) []ReadRow {
-	out, _ := r.FilterReadRowsForRequest(rel, rows, Request{}, scopeVal)
-	return out
-}
-
-// FilterReadRowsForRequest enforces the topology rule of rel's record kind and
-// reports whether the caller should be told that rows were withheld. For
-// relations that narrow to the asking worker by definition, dropping another
-// worker's rows reports withheld only when req asked by an exact id.
-func (r Reach) FilterReadRowsForRequest(rel Name, rows []ReadRow, req Request, scopeVal string) ([]ReadRow, bool) {
+// reach SQLite and reports whether the caller should be told that rows were
+// withheld. A pushed equality may reduce reader work, never widen permitted
+// rows. For relations that narrow to the asking worker by definition, dropping
+// another worker's row reports withheld only when req asked by an exact id that
+// matches the dropped row.
+func (r Reach) FilterReadRows(rel Name, rows []ReadRow, req Request, scopeVal string) ([]ReadRow, bool) {
 	if len(rows) == 0 {
 		return rows, false
 	}
@@ -432,10 +427,22 @@ func (r Reach) FilterReadRowsForRequest(rel Name, rows []ReadRow, req Request, s
 		assignment: slices.Index(meta.Columns, "assignment_id"),
 		sandbox:    slices.Index(meta.Columns, "sandbox_id"),
 	}
+	idCols := workerNarrowedIDs[rel]
+	var idIdx []int
+	if len(idCols) > 0 {
+		idIdx = make([]int, len(idCols))
+		for i, col := range idCols {
+			idIdx[i] = slices.Index(meta.Columns, col)
+		}
+	}
 	widened := rel == Observations && !r.Topology.IsWorker && (scopeVal == "project" || scopeVal == "all")
 	out := make([]ReadRow, 0, len(rows))
 	droppedOther := false
 	droppedWorker := false
+	var idVals []string
+	if len(idIdx) > 0 {
+		idVals = make([]string, len(idIdx))
+	}
 	for _, row := range rows {
 		permitted, workerOnly := r.rowReachDecision(meta, row.Values, cols, widened)
 		if permitted {
@@ -443,13 +450,19 @@ func (r Reach) FilterReadRowsForRequest(rel Name, rows []ReadRow, req Request, s
 			continue
 		}
 		if workerOnly {
-			droppedWorker = true
+			if len(idIdx) > 0 {
+				for i, idx := range idIdx {
+					idVals[i] = textAt(row.Values, idx)
+				}
+				if MatchesRequestedWorkerRecordID(rel, req, idVals...) {
+					droppedWorker = true
+				}
+			}
 		} else {
 			droppedOther = true
 		}
 	}
-	withheld := droppedOther || (droppedWorker && AsksWorkerRecordByID(rel, req))
-	return out, withheld
+	return out, droppedOther || droppedWorker
 }
 
 // authorityColumns holds the position of each identity a row can carry, or -1.

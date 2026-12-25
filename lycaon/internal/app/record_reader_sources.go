@@ -154,8 +154,9 @@ func (r recordReaders) newOverlaySource(tctx tools.ToolContext, top recordrelati
 // carries the overlay owner's actual per-path root, change kind, and stale
 // state. For a scoped worker, authorized overlay handles are projected from
 // positive task and round bindings before calling Result so a denied peer
-// never leaks or affects completeness, while an unavailable own Result, round,
-// or manifest returns a typed OverlayDataUnavailableError.
+// never loads Result or checkpoint manifests and only affects completeness on
+// exact-id lookups, while an unavailable own Result, round, or manifest
+// returns a typed OverlayDataUnavailableError.
 func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([]coordinationrecords.OverlayPathEntry, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" || s.mergePlan == nil || s.tasks == nil || s.records == nil {
@@ -236,7 +237,8 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 			continue
 		}
 		// Prove worker ownership from positive task/round bindings before calling
-		// Result so denied peers neither leak nor affect completeness.
+		// Result so denied peers never load manifests and only affect completeness
+		// when queried by exact id.
 		if s.isWorker && !authorizedHandles[overlayID] {
 			if owner := peerOwners[overlayID]; owner != "" {
 				out = append(out, coordinationrecords.OverlayPathEntry{

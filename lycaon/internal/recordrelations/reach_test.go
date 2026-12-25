@@ -100,11 +100,11 @@ func TestReachRulesAndWidening(t *testing.T) {
 		makeObs("h2", "sess-w2", "worker-2", "leg-2", "root-a"),
 		makeObs("h3", "sess-w1", "worker-1", "leg-1", "root-hidden"),
 	}
-	gotWorker := worker.FilterReadRows(recordrelations.Observations, rows, "")
+	gotWorker, _ := worker.FilterReadRows(recordrelations.Observations, rows, recordrelations.Request{}, "")
 	if len(gotWorker) != 1 || gotWorker[0].Values[0] != "h1" {
 		t.Fatalf("worker filtered observations = %v, want only h1", gotWorker)
 	}
-	gotWide := rootSess.FilterReadRows(recordrelations.Observations, rows, "project")
+	gotWide, _ := rootSess.FilterReadRows(recordrelations.Observations, rows, recordrelations.Request{}, "project")
 	if len(gotWide) != 2 || gotWide[0].Values[0] != "h1" || gotWide[1].Values[0] != "h2" {
 		t.Fatalf("root widened observations = %v, want h1 and h2 (root-hidden excluded)", gotWide)
 	}
@@ -131,7 +131,7 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 
 	// Empty-ID worker fails closed (never skips comparisons).
 	emptyWorker := recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: recordrelations.Topology{IsWorker: true}}
-	if got := emptyWorker.FilterReadRows(recordrelations.Observations, rows, ""); len(got) != 0 {
+	if got, _ := emptyWorker.FilterReadRows(recordrelations.Observations, rows, recordrelations.Request{}, ""); len(got) != 0 {
 		t.Fatalf("empty-ID worker admitted %d rows, want 0", len(got))
 	}
 
@@ -156,12 +156,12 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 			},
 		},
 	}
-	gotRoot := root.FilterReadRows(recordrelations.Observations, rows, "")
+	gotRoot, _ := root.FilterReadRows(recordrelations.Observations, rows, recordrelations.Request{}, "")
 	if len(gotRoot) != 3 || gotRoot[0].Values[0] != "h-root" || gotRoot[1].Values[0] != "h-child" || gotRoot[2].Values[0] != "h-child-b" {
 		t.Fatalf("root filtered = %v, want [h-root h-child h-child-b] (swapped siblings and mismatched pairs must be excluded)", gotRoot)
 	}
 	// Explicit root observations widening preserves all rows.
-	if widened := root.FilterReadRows(recordrelations.Observations, rows, "project"); len(widened) != len(rows) {
+	if widened, _ := root.FilterReadRows(recordrelations.Observations, rows, recordrelations.Request{}, "project"); len(widened) != len(rows) {
 		t.Fatalf("root widened filtered = %d rows, want %d", len(widened), len(rows))
 	}
 	// Shared findings remain visible whichever worker wrote them.
@@ -169,7 +169,7 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 	sfRow := make([]any, len(sfMeta.Columns))
 	sfRow[slices.Index(sfMeta.Columns, "finding_id")] = "f-1"
 	sfRow[slices.Index(sfMeta.Columns, "agent")] = "w-other"
-	if gotSF := root.FilterReadRows(recordrelations.SharedFindings, []recordrelations.ReadRow{{Values: sfRow}}, ""); len(gotSF) != 1 {
+	if gotSF, _ := root.FilterReadRows(recordrelations.SharedFindings, []recordrelations.ReadRow{{Values: sfRow}}, recordrelations.Request{}, ""); len(gotSF) != 1 {
 		t.Fatalf("shared_findings filtered = %d, want 1", len(gotSF))
 	}
 
@@ -236,5 +236,55 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 	}
 	if len(seenKinds) != 1 {
 		t.Fatalf("ask calls after unreviewed follow-up = %v, want still 1", seenKinds)
+	}
+}
+
+// TestFilterReadRowsWorkerNarrowedExactIDOnUnfilteredRows verifies that when
+// Reach filters unfiltered rows of a worker-narrowed relation, withheld is true
+// only when a dropped peer row actually matches the requested exact id (never
+// for own-id, nonexistent-id, or non-id queries).
+func TestFilterReadRowsWorkerNarrowedExactIDOnUnfilteredRows(t *testing.T) {
+	meta, ok := recordrelations.Lookup(string(recordrelations.Workers))
+	if !ok {
+		t.Fatal("workers relation missing")
+	}
+	makeWorker := func(wid, taskID, childSess string) recordrelations.ReadRow {
+		vals := make([]any, len(meta.Columns))
+		vals[slices.Index(meta.Columns, "worker_id")] = wid
+		vals[slices.Index(meta.Columns, "latest_task_id")] = taskID
+		vals[slices.Index(meta.Columns, "child_session_id")] = childSess
+		return recordrelations.ReadRow{Values: vals}
+	}
+	unfiltered := []recordrelations.ReadRow{
+		makeWorker("w1", "task-w1", "chat-w1"),
+		makeWorker("w2", "task-w2", "chat-w2"),
+	}
+	reach := recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		Topology: recordrelations.Topology{
+			SessionID: "chat-w1",
+			WorkerID:  "w1",
+			IsWorker:  true,
+		},
+	}
+	cases := []struct {
+		name         string
+		req          recordrelations.Request
+		wantWithheld bool
+	}{
+		{name: "no_id", req: recordrelations.Request{}, wantWithheld: false},
+		{name: "own_id", req: recordrelations.Request{Equal: map[string]any{"worker_id": "w1"}}, wantWithheld: false},
+		{name: "peer_id", req: recordrelations.Request{Equal: map[string]any{"worker_id": "w2"}}, wantWithheld: true},
+		{name: "peer_task_id", req: recordrelations.Request{Equal: map[string]any{"latest_task_id": "task-w2"}}, wantWithheld: true},
+		{name: "nonexistent_id", req: recordrelations.Request{Equal: map[string]any{"worker_id": "w-missing"}}, wantWithheld: false},
+	}
+	for _, tc := range cases {
+		got, withheld := reach.FilterReadRows(recordrelations.Workers, unfiltered, tc.req, "")
+		if len(got) != 1 || got[0].Values[slices.Index(meta.Columns, "worker_id")] != "w1" {
+			t.Errorf("%s: got %v, want only w1", tc.name, got)
+		}
+		if withheld != tc.wantWithheld {
+			t.Errorf("%s: withheld = %t, want %t", tc.name, withheld, tc.wantWithheld)
+		}
 	}
 }

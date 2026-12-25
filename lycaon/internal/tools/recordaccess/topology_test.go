@@ -52,7 +52,7 @@ func TestTopologyIsolatesWorkers(t *testing.T) {
 		makeObs("h-sibling", "sess-w2", "worker-w2", "leg-w2"),
 		makeObs("h-unrelated", "sess-other", "worker-other", "leg-other"),
 	}
-	if got := reach.FilterReadRows(recordrelations.Observations, rows, ""); len(got) != 1 || got[0].Values[0] != "h-self" {
+	if got, _ := reach.FilterReadRows(recordrelations.Observations, rows, recordrelations.Request{}, ""); len(got) != 1 || got[0].Values[0] != "h-self" {
 		t.Fatalf("worker isolation filtered = %v, want only h-self", got)
 	}
 	// Root session binds paired ChildWorkerSessions, excludes swapped siblings
@@ -72,7 +72,7 @@ func TestTopologyIsolatesWorkers(t *testing.T) {
 	}
 	rootReach := recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: rootTop}
 	swappedRows := append(slices.Clone(rows), makeObs("h-swapped", "sess-w1", "worker-w2", "leg-w1"))
-	if got := rootReach.FilterReadRows(recordrelations.Observations, swappedRows, ""); len(got) != 2 || got[0].Values[0] != "h-self" || got[1].Values[0] != "h-sibling" {
+	if got, _ := rootReach.FilterReadRows(recordrelations.Observations, swappedRows, recordrelations.Request{}, ""); len(got) != 2 || got[0].Values[0] != "h-self" || got[1].Values[0] != "h-sibling" {
 		t.Fatalf("root lineage filtered = %v, want [h-self h-sibling] (swapped sibling and unrelated excluded)", got)
 	}
 }

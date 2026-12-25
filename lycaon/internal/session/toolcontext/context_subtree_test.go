@@ -88,7 +88,7 @@ func TestBindWorkerSubtreePopulatesAuthoritativeLineage(t *testing.T) {
 		makeObs("h-unrelated", "sess-other", "w-other"),
 		makeObs("h-foreign-sess-known-worker", "sess-other", "w-child-a"),
 	}
-	got := reach.FilterReadRows(recordrelations.Observations, rows, "")
+	got, _ := reach.FilterReadRows(recordrelations.Observations, rows, recordrelations.Request{}, "")
 	if len(got) != 4 || got[0].Values[0] != "h-root" || got[1].Values[0] != "h-child-a" || got[2].Values[0] != "h-child-b" || got[3].Values[0] != "h-grandchild" {
 		t.Fatalf("producer-bound root filtered = %v, want [h-root h-child-a h-child-b h-grandchild]", got)
 	}
