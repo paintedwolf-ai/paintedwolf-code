@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -244,15 +245,16 @@ func offeredPrograms(t *testing.T, rule *oar.Rule) (programs []offeredProgram, u
 	return programs, unfilled
 }
 
-// nameExampleDatabase gives the session's database the name its example uses. A
-// database is named after its project root.
+// nameExampleDatabase gives the folder's database the name its example uses. It
+// is named after its project root; records.db is the host's own.
 func nameExampleDatabase(t *testing.T, s *replaySession, examples map[string]any) {
 	t.Helper()
 	database, _ := examples["database_discovery"].(string)
-	if _, records := examples["records_example"]; database == "" || records {
+	operand := path.Base(strings.Trim(database, `"`))
+	if database == "" || operand == workspace.RecordsName {
 		return
 	}
-	name := strings.TrimSuffix(path.Base(strings.Trim(database, `"`)), ".db")
+	name := strings.TrimSuffix(operand, ".db")
 	_, err := s.h.DB.ExecContext(t.Context(), "UPDATE project_roots SET label = ? WHERE project_id = ?", name, s.project)
 	testutil.FailErr(t, "name example database", err)
 }
