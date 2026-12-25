@@ -750,7 +750,7 @@ func (r *ProgramRuntime) sessionOutputs(ctx context.Context, sessionID, outputDi
 	if outputs, ok := r.outputs[sessionID]; ok {
 		return outputs, nil
 	}
-	resources := r.sessionResourcesLocked(sessionID)
+	resources := sessionResourcesLocked(r, sessionID)
 	outputs, err := invocation.NewProgramOutputRetention(ctx, r.Recorder, r.Blobs, sessionID, outputDir, resources)
 	if err != nil {
 		return nil, err

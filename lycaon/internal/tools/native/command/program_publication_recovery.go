@@ -137,6 +137,10 @@ func spaceLimit(err error) error {
 func (r *ProgramRuntime) sessionResources(sessionID string) *sessionOutputResources {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return sessionResourcesLocked(r, sessionID)
+}
+
+func sessionResourcesLocked(r *ProgramRuntime, sessionID string) *sessionOutputResources {
 	if resources, ok := r.resources[sessionID]; ok {
 		return resources
 	}
@@ -150,7 +154,7 @@ func (r *ProgramRuntime) sessionResources(sessionID string) *sessionOutputResour
 
 // newSessionOutputResources sizes a session's output account from the catalog's
 // session limits. A catalog without them admits nothing.
-func newSessionOutputResources(recorder ProgramRecorder, sessionID string) *sessionOutputResources {
+func newSessionOutputResources(recorder *invocation.SQLRecorder, sessionID string) *sessionOutputResources {
 	resources := &sessionOutputResources{space: recorder.OutputSpace(sessionID, outputspace.Limits{})}
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
 	catalog, catalogErr := toolcontract.ReadOnlyLanguageV1()
