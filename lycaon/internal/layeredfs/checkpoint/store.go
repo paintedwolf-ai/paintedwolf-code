@@ -245,17 +245,15 @@ func writeAtomicJSONOrText(dir, name string, raw []byte, mode fs.FileMode) error
 	return err
 }
 
-// RemoveCheckpoint removes a checkpoint's folder and retention record. Its blobs stay, because
-// another checkpoint may share them. The checkpoint folder goes first so a refused removal leaves
-// the retention record and latest pointer intact.
+// RemoveCheckpoint removes a checkpoint's folder, latest pointer, and retention record. Its blobs
+// stay, because another checkpoint may share them. The checkpoint folder goes first so a refused
+// removal leaves latest and the retention record intact, and latest goes before the retention
+// record so a failure on the retention record cannot leave latest dangling.
 func (s *Store) RemoveCheckpoint(checkpointID string) error {
 	if !isSafeStoreID(checkpointID) {
 		return fmt.Errorf("%w: invalid checkpoint id %q", ErrInvalidManifest, checkpointID)
 	}
 	if err := os.RemoveAll(filepath.Join(s.checkpointsDir, checkpointID)); err != nil {
-		return err
-	}
-	if err := os.Remove(filepath.Join(s.retentionDir, checkpointID+".json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	latest, err := s.LatestCheckpointID()
@@ -266,6 +264,9 @@ func (s *Store) RemoveCheckpoint(checkpointID string) error {
 		if err := os.Remove(filepath.Join(s.rootDir, "latest")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
+	}
+	if err := os.Remove(filepath.Join(s.retentionDir, checkpointID+".json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	return nil
 }

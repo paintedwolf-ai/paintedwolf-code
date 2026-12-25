@@ -452,6 +452,34 @@ func TestCollectionRemovalRefusedAtEachStep(t *testing.T) {
 			t.Errorf("RetainedObjects = %d, want 0", got)
 		}
 	})
+
+	t.Run("unreferenced_child_manifest_unreadable", func(t *testing.T) {
+		t.Parallel()
+		fx := newRecoveryFixture(t)
+		for _, w := range collectedWorkers() {
+			publishCollectedWorker(t, fx, w)
+		}
+		for _, name := range []string{"first", "second", "third"} {
+			testutil.FailErr(t, "release "+name, fx.coord.ReleaseWorkerResult(name))
+		}
+		storeDir := fx.cpStore.RootDir()
+		recordsDir := filepath.Join(fx.baseDir, "recovery")
+		badManifest := filepath.Join(storeDir, "checkpoints", "cp-second", "manifest.json")
+		testutil.FailErr(t, "drop manifest", os.Remove(badManifest))
+		testutil.FailErr(t, "corrupt manifest", os.WriteFile(badManifest, []byte("{"), 0o600))
+		before := treeContent(t, storeDir, recordsDir)
+
+		_, err := fx.coord.CollectGarbage(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "cp-second") {
+			t.Fatalf("CollectGarbage err = %v, want error naming cp-second", err)
+		}
+		after := treeContent(t, storeDir, recordsDir)
+		for file, content := range before {
+			if after[file] != content {
+				t.Errorf("collection modified %s while unreferenced child manifest was unreadable", file)
+			}
+		}
+	})
 }
 
 func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
@@ -517,17 +545,44 @@ func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
 		cpGit := publishGitCommitInView(t, fx, "w-live", "view-live", "cp-live", true)
 		leakedID, err := fx.gitMgr.Store().RetainForCheckpoint("cp-already-gone", cpGit.Artifact.ReachableOIDs)
 		testutil.FailErr(t, "create leaked lease", err)
-		if got := fx.gitMgr.Store().ActiveLeases(); got != 2 {
-			t.Fatalf("ActiveLeases before reopen = %d, want 2", got)
-		}
+		// Simulate a pre-existing duplicate checkpoint lease for the live checkpoint.
+		leasesDir := filepath.Join(fx.gitMgr.Store().RootDir(), "leases")
+		dupLease := filepath.Join(leasesDir, "lease-checkpoint-000099.json")
+		dupRaw := fmt.Sprintf(`{"format_version":1,"id":"lease-checkpoint-000099","kind":"checkpoint","holder":"cp-live","oids":[%q]}`, cpGit.Artifact.ReachableOIDs[0])
+		testutil.FailErr(t, "write duplicate live lease", os.WriteFile(dupLease, []byte(dupRaw), 0o600))
 
 		cpStore2, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
 		testutil.FailErr(t, "reopen stores", err)
 		leases := storedNames(t, filepath.Join(gitMgr2.Store().RootDir(), "leases"), ".json")
 		if !slices.Equal(leases, []string{cpGit.Artifact.LeaseID}) {
-			t.Fatalf("leases after reopen = %v, want only live lease [%s] (leaked %s removed)", leases, cpGit.Artifact.LeaseID, leakedID)
+			t.Fatalf("leases after reopen = %v, want only live lease [%s] (leaked %s and duplicate lease-checkpoint-000099 removed)", leases, cpGit.Artifact.LeaseID, leakedID)
 		}
 		assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{"cp-live": true})
+	})
+
+	t.Run("empty_git_capture_creates_no_lease", func(t *testing.T) {
+		t.Parallel()
+		fx := newRecoveryFixture(t)
+		ctx := t.Context()
+		view, err := fx.mountedAdp.Prepare(ctx, fx.prepareRequest("view-empty-git"))
+		testutil.FailErr(t, "prepare view", err)
+		testutil.FailErr(t, "bind private git", fx.mountedAdp.BindPrivateGit(view.ViewID, "w-empty", fx.gitMgr))
+		_, err = privategit.NewGitExecutor(fx.gitMgr, view.ViewID).Run(ctx, "status")
+		testutil.FailErr(t, "git status to initialize repo without new objects", err)
+		cpGit, err := fx.gitMgr.CaptureCheckpointGitState(ctx, view.ViewID, "cp-empty-git")
+		testutil.FailErr(t, "capture empty git state", err)
+		_, err = fx.mountedAdp.Release(ctx, view.ViewID)
+		testutil.FailErr(t, "release view", err)
+		testutil.FailErr(t, "release private git view", fx.gitMgr.ReleaseView(view.ViewID))
+		if len(cpGit.Artifact.ReachableOIDs) != 0 {
+			t.Fatalf("ReachableOIDs = %v, want empty when no private objects exist", cpGit.Artifact.ReachableOIDs)
+		}
+		if cpGit.Artifact.LeaseID != "" {
+			t.Fatalf("LeaseID = %q, want empty when no private objects exist", cpGit.Artifact.LeaseID)
+		}
+		if got := fx.gitMgr.Store().ActiveLeases(); got != 0 {
+			t.Fatalf("ActiveLeases = %d, want 0", got)
+		}
 	})
 
 	t.Run("unreadable_lease_refuses_reconcile_and_keeps_all_leases", func(t *testing.T) {
@@ -538,7 +593,7 @@ func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
 		badLease := filepath.Join(leasesDir, "lease-checkpoint-999999.json")
 		testutil.FailErr(t, "write corrupt lease", os.WriteFile(badLease, []byte("{"), 0o600))
 
-		if _, err := fx.gitMgr.Store().ReleaseOrphanedCheckpointLeases(func(_, _ string) (bool, error) {
+		if err := fx.gitMgr.Store().ReleaseOrphanedCheckpointLeases(func(_, _ string) (bool, error) {
 			return false, nil
 		}); !errors.Is(err, privategit.ErrCorruptObjectStore) {
 			t.Fatalf("ReleaseOrphanedCheckpointLeases err = %v, want ErrCorruptObjectStore", err)
