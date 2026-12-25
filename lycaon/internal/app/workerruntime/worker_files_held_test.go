@@ -424,6 +424,81 @@ func TestNothingAWorkerWroteIsRemovedUnheld(t *testing.T) {
 	}
 }
 
+// filesUnder lists what is on disk under each root. Content written in place shows in the time, a replaced
+// file in its identity.
+func filesUnder(t *testing.T, roots ...string) map[string]fs.FileInfo {
+	t.Helper()
+	found := map[string]fs.FileInfo{}
+	for _, root := range roots {
+		testutil.FailErr(t, "list "+root, filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			found[path], err = entry.Info()
+			return err
+		}))
+	}
+	return found
+}
+
+func assertSameFiles(t *testing.T, after string, want, got map[string]fs.FileInfo) {
+	t.Helper()
+	for path, info := range want {
+		now, ok := got[path]
+		if !ok || !os.SameFile(info, now) || info.Mode() != now.Mode() || info.Size() != now.Size() || !info.ModTime().Equal(now.ModTime()) {
+			t.Errorf("%s changed %s", after, path)
+		}
+		delete(got, path)
+	}
+	for path := range got {
+		t.Errorf("%s added %s", after, path)
+	}
+}
+
+// A result is reviewed and landed while the worker's next round works in the same workspace. The preview
+// writes nothing, and landing leaves the round's files as they are.
+func TestAResultIsDecidedWhileTheNextRoundWorks(t *testing.T) {
+	for _, kind := range []workspaceKind{{name: "copied"}, {name: "mounted", mounted: true}} {
+		for _, first := range []byte{'W', 'F'} {
+			for _, end := range []string{"complete", "stop"} {
+				history := fmt.Sprintf("%s/%c, then %s", kind.name, first, end)
+				t.Run(history, func(t *testing.T) {
+					w := newKeptWorker(t, kind)
+					w.step(first)
+					next := w.startRound()
+					places := []string{w.project, w.engine.BranchRoot, enginepaths.WorkerRecoveryRootUnder(w.stateRoot)}
+					before := filesUnder(t, places...)
+					_, err := w.merge.PreviewForSession(t.Context(), "coord", w.results[0], "", nil)
+					testutil.FailErr(t, "preview", err)
+					assertSameFiles(t, "the preview", before, filesUnder(t, places...))
+
+					working := filesUnder(t, next.WorkspaceRoot)
+					w.step('L')
+					assertSameFiles(t, "landing", working, filesUnder(t, next.WorkspaceRoot))
+					w.assertHeld("landing")
+
+					if end == "complete" {
+						won, err := w.engine.Queue.Complete(t.Context(), next, api.WorkerResult{Status: "complete", Summary: "done"})
+						if err != nil || !won {
+							t.Fatalf("complete: won=%v err=%v", won, err)
+						}
+						w.took(next.ID)
+						w.step('L')
+					} else {
+						reopen := w.closeStore()
+						err := w.engine.Queue.Cancel(t.Context(), next.ID, nil)
+						reopen()
+						testutil.FailErr(t, "stop", err)
+						w.assertEnded(next.ID)
+					}
+					w.step('B')
+					w.assertHeld(history)
+				})
+			}
+		}
+	}
+}
+
 // contestedWorkspaces lets others ask for a workspace that is about to go: before its removal has it, and
 // while the removal has it.
 type contestedWorkspaces struct {
