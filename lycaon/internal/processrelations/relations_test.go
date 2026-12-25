@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -24,9 +26,9 @@ import (
 
 type fixture struct {
 	jobs     *bgprocess.Registry
-	database interface {
-		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
-	}
+	database *db.Store
+	// completed has the last ends that were announced.
+	completed chan bgprocess.Completion
 }
 
 func newFixture(t *testing.T, config bgprocess.Config) fixture {
@@ -34,24 +36,40 @@ func newFixture(t *testing.T, config bgprocess.Config) fixture {
 	database := testdbfixture.Open(t, "process-relations.db")
 	testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
 	testdbseed.InsertSession(t, database, "other", testdbseed.DefaultProjectID)
-	runs := processruns.New(database, "boot-1", func(_ context.Context, start processruns.Start) string { return start.Command })
-	jobs := bgprocess.NewRegistry(config, bgprocess.Hooks{Runs: runs})
+	return startApp(t, database, "boot-1", config)
+}
+
+// startApp is one run of the app over the stored session.
+func startApp(t *testing.T, database *db.Store, boot string, config bgprocess.Config) fixture {
+	t.Helper()
+	runs := processruns.New(database, boot, func(_ context.Context, start processruns.Start) string { return start.Command })
+	completed := make(chan bgprocess.Completion, 1)
+	jobs := bgprocess.NewRegistry(config, bgprocess.Hooks{Runs: runs, Complete: func(_ context.Context, end bgprocess.Completion) {
+		select {
+		case completed <- end:
+		default:
+		}
+	}})
 	jobs.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 	t.Cleanup(func() { testutil.FailErr(t, "close jobs", jobs.Lifecycle.Close(context.WithoutCancel(t.Context()))) })
-	return fixture{jobs: jobs, database: database}
+	return fixture{jobs: jobs, database: database, completed: completed}
 }
 
 func (f fixture) readers(session string) *recordrelations.Readers {
 	readers := &recordrelations.Readers{}
-	Bind(readers, Source{SessionID: session, Jobs: f.jobs, Snapshot: func(ctx context.Context, read func(*sql.Tx) error) error {
+	Bind(readers, f.source(session))
+	return readers
+}
+
+func (f fixture) source(session string) Source {
+	return Source{SessionID: session, Jobs: f.jobs, Snapshot: func(ctx context.Context, read func(*sql.Tx) error) error {
 		tx, err := f.database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return err
 		}
 		defer func() { _ = tx.Rollback() }()
 		return read(tx)
-	}})
-	return readers
+	}}
 }
 
 func (f fixture) run(t *testing.T, writes ...string) string {
@@ -246,7 +264,7 @@ func TestOmittedObservationsAreGapsOfTheirRelation(t *testing.T) {
 		History: bgprocess.ProgramHistory{
 			Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true},
 			Network: []confine.EgressHost{{Host: "a.example", Port: 443, Attempts: 1}}, NetworkOmitted: 3,
-			Settled: confine.SandboxRefusals{Witness: confine.WitnessKernel, Omitted: 2},
+			Settled: refused(34),
 		},
 		Run: func(context.Context, io.Writer, io.Writer) (bgprocess.ProgramJobResult, error) {
 			return bgprocess.ProgramJobResult{}, nil
@@ -267,11 +285,31 @@ func TestOmittedObservationsAreGapsOfTheirRelation(t *testing.T) {
 	}
 }
 
-// A command whose refusal reports were lost is not one that was refused
-// nothing: the list has a gap and the count is unknown, while it runs and after.
-func TestLostRefusalReportsAreNotNone(t *testing.T) {
-	for _, lostReports := range []bool{false, true} {
-		t.Run(fmt.Sprintf("lost=%t", lostReports), func(t *testing.T) {
+// refused is what a boundary reports after n distinct refusals.
+func refused(n int) confine.SandboxRefusals {
+	all := make([]confine.SandboxRefusal, n)
+	for i := range all {
+		all[i] = confine.SandboxRefusal{Operation: "file-write-create", Target: fmt.Sprintf("/refused/%d", i), Count: 1}
+	}
+	return confine.SandboxRefusals{Witness: confine.WitnessKernel}.Merge(confine.SandboxRefusals{Refusals: all})
+}
+
+// A number of refusals nobody has counted to the end is not known, in every
+// relation that has it: with more than the host counts, and with a stage that
+// never gave its last report. A stage still running has given all there is.
+func TestRefusalsNobodyCountedToTheEndAreNotKnown(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		settled       int
+		openStage     bool
+		running, over bool
+	}{
+		{name: "none", running: true, over: true},
+		{name: "counted", settled: 40, running: true, over: true},
+		{name: "more than are counted", settled: 5000},
+		{name: "a stage that never settled", openStage: true, running: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t, bgprocess.DefaultConfig())
 			release := make(chan struct{})
 			finish := sync.OnceFunc(func() { close(release) })
@@ -279,8 +317,7 @@ func TestLostRefusalReportsAreNotNone(t *testing.T) {
 			task, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
 				SessionID: "session", CommandLine: "make",
 				History: bgprocess.ProgramHistory{
-					Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true},
-					Settled: confine.SandboxRefusals{Witness: confine.WitnessIncomplete, Lost: lostReports},
+					Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true}, Settled: refused(tt.settled),
 				},
 				Run: func(context.Context, io.Writer, io.Writer) (bgprocess.ProgramJobResult, error) {
 					<-release
@@ -288,24 +325,196 @@ func TestLostRefusalReportsAreNotNone(t *testing.T) {
 				},
 			})
 			testutil.FailErr(t, "start program", err)
+			if tt.openStage {
+				f.jobs.AttachProgramStage(t.Context(), "session", task, bgprocess.ProgramStage{
+					Boundary: confine.Boundary{Applied: true}, Lease: &stageLease{refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel}},
+				})
+			}
 			readers := f.readers("session")
-			check := func(when string) {
+			check := func(when string, known bool) {
 				t.Helper()
-				_, gaps, err := readers.SandboxRefusals(t.Context(), recordrelations.Request{})
-				if err != nil || (lost(gaps, task) > 0) != lostReports {
+				listed, gaps, err := readers.SandboxRefusals(t.Context(), recordrelations.Request{})
+				if err != nil || (lost(gaps, task) == int64(tt.settled-len(listed))) != known {
 					t.Fatalf("%s: refusal gaps = %+v, err = %v", when, gaps, err)
 				}
 				details, _, err := readers.ProcessDetails(t.Context(), recordrelations.Request{})
-				if err != nil || len(details) != 1 || (details[0].Refusals == nil) != lostReports {
+				if err != nil || len(details) != 1 || (details[0].Refusals != nil) != known || known && *details[0].Refusals != int64(tt.settled) {
 					t.Fatalf("%s: details = %+v, err = %v", when, details, err)
 				}
+				boundary, _, err := readers.Confinement(t.Context(), recordrelations.Request{})
+				if err != nil || len(boundary) != 1 || (boundary[0].SandboxRefusalsOmitted != nil) != known {
+					t.Fatalf("%s: confinement = %+v, err = %v", when, boundary, err)
+				}
 			}
-			check("running")
+			check("running", tt.running)
 			finish()
 			_, _, err = f.jobs.Lifecycle.Wait(t.Context(), "session", task)
 			testutil.FailErr(t, "wait", err)
-			check("ended")
+			check("ended", tt.over)
 		})
+	}
+}
+
+// stageEnd is when a stage gives its last report.
+type stageEnd string
+
+const (
+	beforeTheJob  stageEnd = "before the job"
+	whileItRuns   stageEnd = "while it runs"
+	whenItIsOver  stageEnd = "when it is over"
+	neverReported stageEnd = "never"
+)
+
+// One report raises a count once, at every place that shows it, whenever its
+// stage gives its last report and however its program ends.
+func TestAReportIsCountedOnceWhereverItIsShown(t *testing.T) {
+	settles := []stageEnd{beforeTheJob, whileItRuns, whenItIsOver, neverReported}
+	for _, end := range []string{"succeeds", "fails", "is stopped"} {
+		for _, first := range settles {
+			for _, second := range settles {
+				for _, targets := range [][]string{{"/same", "/same"}, {"/one", "/other"}} {
+					t.Run(fmt.Sprintf("%s, %s, %s, %v", end, first, second, targets), func(t *testing.T) {
+						countReports(t, end, []stageEnd{first, second}, targets)
+					})
+				}
+			}
+		}
+	}
+}
+
+func countReports(t *testing.T, end string, settles []stageEnd, targets []string) {
+	t.Helper()
+	f := newFixture(t, bgprocess.DefaultConfig())
+	boundary, report := confine.Boundary{Applied: true}, confine.Report{Confined: true}
+	history := bgprocess.ProgramHistory{Boundary: boundary, Report: report}
+	want, known := map[string]int64{}, true
+	// result is what the program knows of its stages, as a command hands it over.
+	result := confine.Observation{Applied: true}
+	var atEnd []func()
+	leases := map[int]*stageLease{}
+	reached := func(stage int) confine.GitTransportObservation {
+		return confine.GitTransportObservation{ExecutionID: fmt.Sprint("git-", stage), Cause: confine.GitTransportCauseEndpointDenied}
+	}
+	transports := map[string]int{}
+	for i, target := range targets {
+		want[target]++
+		seen := confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{{Operation: "file-write-create", Target: target, Count: 1}}}
+		if settles[i] != neverReported {
+			result.Refusals = result.Refusals.Merge(seen)
+			result.GitTransports = append(result.GitTransports, reached(i))
+			transports[reached(i).ExecutionID] = 1
+		} else {
+			known = false
+		}
+		if settles[i] == beforeTheJob {
+			history.Settle(bgprocess.ProgramStage{Boundary: boundary, Report: report}, seen, nil, reached(i))
+			continue
+		}
+		leases[i] = &stageLease{refusals: seen}
+	}
+	release := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	defer finish()
+	task, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID: "session", CommandLine: "make", History: history,
+		Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			for _, settle := range atEnd {
+				settle()
+			}
+			ended := bgprocess.ProgramJobResult{Observation: &result}
+			if end == "fails" {
+				ended.ExitCode = 1
+			}
+			return ended, nil
+		},
+	})
+	testutil.FailErr(t, "start program", err)
+	for i, lease := range leases {
+		settle := f.jobs.AttachProgramStage(t.Context(), "session", task, bgprocess.ProgramStage{Boundary: boundary, Report: report, Lease: lease})
+		switch settles[i] {
+		case whileItRuns:
+			settle(lease.Refusals(), nil, reached(i))
+		case whenItIsOver:
+			atEnd = append(atEnd, func() { settle(lease.Refusals(), nil, reached(i)) })
+		case beforeTheJob, neverReported:
+		}
+	}
+	readers := f.readers("session")
+	check := func(when string, known bool) {
+		t.Helper()
+		rows, _, err := readers.SandboxRefusals(t.Context(), recordrelations.Request{})
+		testutil.FailErr(t, "read refusals", err)
+		listed := map[string]int64{}
+		for _, row := range rows {
+			listed[row.Target] += row.Count
+		}
+		if !maps.Equal(listed, want) {
+			t.Errorf("%s: sandbox_refusals counts %v, want %v", when, listed, want)
+		}
+		details, _, err := readers.ProcessDetails(t.Context(), recordrelations.Request{})
+		if err != nil || len(details) != 1 || (details[0].Refusals != nil) != known || known && *details[0].Refusals != int64(len(want)) {
+			t.Errorf("%s: process_details = %+v, err = %v", when, details, err)
+		}
+	}
+	check("running", true)
+	if end == "is stopped" {
+		_, err := f.jobs.Lifecycle.Stop("session", task, bgprocess.TerminationStoppedByAgent)
+		testutil.FailErr(t, "stop", err)
+	} else {
+		finish()
+	}
+	_, _, err = f.jobs.Lifecycle.Wait(t.Context(), "session", task)
+	testutil.FailErr(t, "wait", err)
+	check("ended", known)
+	notice := testutil.Receive(t, "the end", f.completed).Observation
+	announced, connected := map[string]int64{}, map[string]int{}
+	for _, refusal := range notice.Refusals.Refusals {
+		announced[refusal.Target] += int64(refusal.Count)
+	}
+	for _, transport := range notice.GitTransports {
+		connected[transport.ExecutionID]++
+	}
+	if !maps.Equal(announced, want) || !maps.Equal(connected, transports) {
+		t.Errorf("the notice counts %v and %v, want %v and %v", announced, connected, want, transports)
+	}
+	for _, job := range f.jobs.LedgerJobs("session") {
+		if (job.Refusals != nil) != known || known && *job.Refusals != len(want) {
+			t.Errorf("the live handle says %+v", job)
+		}
+	}
+}
+
+// Reading on is complete once it is past what the host has let go, whatever
+// was let go before, and also when an earlier run of the app left commands.
+func TestReadingOnPastForgottenOutputIsComplete(t *testing.T) {
+	config := bgprocess.DefaultConfig()
+	config.MaxRecent = 1
+	f := newFixture(t, config)
+	earlier := f.run(t, "before the restart\n")
+	f = startApp(t, f.database, "boot-2", config)
+	f.run(t, "one\n")
+	f.run(t, "two\n")
+	kept := f.run(t, "three\n")
+	read := f.readers("session").Output
+	rows, gaps, err := read(t.Context(), recordrelations.Request{})
+	if err != nil || len(rows) != 1 || rows[0].TaskId != kept || lost(gaps, "") != 3 {
+		t.Fatalf("whole output = %+v, gaps = %+v, err = %v, want one row and three commands missing", rows, gaps, err)
+	}
+	last := rows[0].Seq
+	for after := range last + 1 {
+		rows, gaps, err := read(t.Context(), recordrelations.Request{
+			Equal: map[string]any{"epoch": rows[0].Epoch}, Above: map[string]int64{"seq": after},
+		})
+		if missing := max(0, last-1-after); err != nil || lost(gaps, "") != missing {
+			t.Fatalf("after %d: rows = %+v, gaps = %+v, err = %v, want %d commands missing", after, rows, gaps, err, missing)
+		}
+	}
+	if rows, gaps, err := read(t.Context(), recordrelations.Request{Equal: map[string]any{"task_id": earlier}}); err != nil || len(rows) != 0 || lost(gaps, earlier) != 1 {
+		t.Fatalf("the earlier run's command: rows = %+v, gaps = %+v, err = %v, want it missing", rows, gaps, err)
 	}
 }
 

@@ -1,57 +1,57 @@
 {
   "app_version": "1.0.3-rc2",
-  "artifact_id": "63c0e5e0-a999-4a76-bd10-46e70c2a66bb",
-  "backup_sha256": "90f9ecba2c7ae98e64d2b1c6192161a9053558d891f5d3e7ec1426b1bd8a250c",
-  "created_at": "2026-12-23T00:45:59Z",
+  "artifact_id": "8ea1e430-62c0-4d22-8e2f-41575dfd15c0",
+  "backup_sha256": "2778d3265918265bffd992391eb695c26463714448e5db07f111dad598c70c44",
+  "created_at": "2026-12-25T03:03:48Z",
   "editor_history": {
-    "accepted_operation_id": "d32fb4a1-0381-47af-ad2e-2773c65f346d",
+    "accepted_operation_id": "1351809a-8946-4479-942f-445131d0749c",
     "accepted_text": "editor base\nsaved window edit\nunsaved host edit\n",
     "client_id": "window:upgrade-fixture",
     "credential_free_restore": true,
-    "document_id": "e58a7066-2bf5-4149-8da4-160d1d9e5c06",
+    "document_id": "89a769db-8131-4080-a221-f6b0ff48830c",
     "epoch": 1,
     "history_sha256": "b855afd75def2a12331d76e85d7b8a42d1e324e72b9c9ab7c4d2dc655878c062",
     "local_text": "editor base\nsaved window edit\nunsaved host edit\noffline window edit\n",
-    "outbox_path": "document-outbox/b0f93c95df770c61a56384ccd9f58b856ac2e9aeca9bb3b63bb0c4c25b7155cd/records-1.log",
-    "outbox_sha256": "1e03ae0d05fa4dda23b03cecaddb77482ebdd8250d1b970b3729a417874c2ae1",
-    "pending_operation_id": "6f20db89-c822-4cab-8f53-ea9d6a175674",
-    "pending_save_operation_id": "f524a105-1401-4530-acce-ad21fc7433a2",
+    "outbox_path": "document-outbox/acc51074bacd4a9965e5e3591c5ee34ebe887e5bb9d63b08d5b2a20d01f64d46/records-1.log",
+    "outbox_sha256": "a57e2d340cf5b9608e6fa6e46dcbb566b1a1bfb0ff95e3c7cefff3fdde558345",
+    "pending_operation_id": "d0195599-3386-49e1-9adb-076baea73554",
+    "pending_save_operation_id": "37345e3f-88b3-4581-9b1c-4c223176f023",
     "pending_save_revision": 4,
-    "save_operation_id": "94114c70-85d6-486d-9df4-e79cf3e3c83a",
+    "save_operation_id": "d97e65ab-48a7-4138-8fef-e6e01bf05732",
     "save_revision": 2,
     "saved_text": "editor base\nsaved window edit\n"
   },
   "grant_id": "grant_vZryNRplPGGrAtV-Z93HbKuK3SxTPEYb3EnTg_rEkU0",
-  "project_id": "22d1b9a1-5d90-4f59-9fa2-cd8c68d7b205",
+  "project_id": "6c31331c-f92b-455f-ba82-b637a341207b",
   "recipe": "retained-history-v1",
   "schema_identity": {
     "revision": 5,
-    "shape": "4fc38653e65b20d928e3b20d144a0fe7ec4fb005cc4bfa91f144aeeb1e60c390"
+    "shape": "be0b773ccfb6d831d5f4c176555be94294acedab0afa28f0df5e75dc6dda60e2"
   },
   "schema_version": 5,
   "seeded_secondary": "tool_result",
-  "semantics_sha256": "8e0e37406357dd7f731c9cdffbb0a2b0391eed08ed832449522f8f92fba93cdc",
-  "session_id": "eda97272-e6cd-4e98-bf58-0e423e4925dc",
+  "semantics_sha256": "ca18e4e5a467df7312eb316459976b626c286e860e4e8675eaf628a4229aad27",
+  "session_id": "3308b88e-cb0d-4de6-8cf8-e9a6b23d41d8",
   "source_history": {
     "body_sha256": "c0e260b9905a67a0316311638aca3fd31627a1140e5425345d12d3084775ced9",
-    "checkpoint_anchor_id": "188234e0-3c81-4995-9853-439abe47694f",
-    "checkpoint_root_key": "21b54d8f260a7b90",
-    "current_version_id": "01a2a05c-a95e-7b30-af90-2bd8bac255c4",
-    "source_file_id": "01a2a05c-a952-77d3-a1b3-af4e4388a767",
-    "source_version_id": "01a2a05c-a952-7c2a-bdfc-87ab197bdda1"
+    "checkpoint_anchor_id": "49e5642b-f470-4525-a2a8-453ac7620310",
+    "checkpoint_root_key": "a32d165f830068f9",
+    "current_version_id": "01a2ab27-901f-72d9-bd8e-18e3b73c8b01",
+    "source_file_id": "01a2ab27-901a-793e-b902-b06b9c05c955",
+    "source_version_id": "01a2ab27-901a-7c3d-b4e2-cbaca11863e8"
   },
-  "store_sha256": "074823681ab7ce20e6d1ecae97bf1b197aa07fce560831cf2eda60e3cb75d880",
-  "tool_result_message_id": "16df65d4-c4ef-4b71-99c7-f4d1fd8b7a5d",
+  "store_sha256": "c4d3a9f21927c9b9924174db6069723af2699933f59544b7d22731cd63a182f5",
+  "tool_result_message_id": "c4f477fe-7c4f-4c4f-b9a8-026e7325c5d1",
   "worker_history": {
     "baseline": {
       "README.md": "a3029032e8aa0af8caaa19eb98dec67afc16681ce76987b5b323b0c232dbcc13"
     },
-    "child_session_id": "c8fd200d-c70e-4572-90e0-05434e22d819",
-    "job_id": "62841e55-99c2-48b0-8966-c08ec7e421d7",
+    "child_session_id": "cbd05429-467a-47a9-8b4d-dffdec7b7c9a",
+    "job_id": "d381177d-6aa7-41e7-9610-fff88537d848",
     "overlay": {
       "README.md": "2a0126e186199bedb9257b7b497a02d47bd362a5d7eee5874f662bd0af6504a3",
       "worker-note.txt": "8496db272afc947125ca66b8c48d2c7151f1fba438a821ae3f77aad9b35f63ea"
     },
-    "parent_session_id": "7d127cf8-93fe-4a1b-a352-0d2cda19ee45"
+    "parent_session_id": "7079bdaf-5516-4c66-84b8-ce286e58256d"
   }
 }

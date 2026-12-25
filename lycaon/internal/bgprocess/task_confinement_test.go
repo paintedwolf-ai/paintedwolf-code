@@ -41,7 +41,7 @@ func TestConfinementReadsAreScreenedDistinctAndComplete(t *testing.T) {
 	own := before.Confinement.Refusals().Refusals
 	ownBefore := append([]confine.SandboxRefusal(nil), own...)
 
-	tasks, err := r.Output.Confinements(t.Context(), "session", handle)
+	tasks, err := r.Output.Confinements(t.Context(), "session")
 	testutil.FailErr(t, "read confinement", err)
 	if len(tasks) != 1 || tasks[0].TaskID != handle {
 		t.Fatalf("tasks = %+v", tasks)
@@ -91,7 +91,7 @@ func TestConfinementReadsCountConnectionsOfEveryStage(t *testing.T) {
 	running := stage("running.example")
 	settle := r.AttachProgramStage(t.Context(), "session", handle, appliedStage(running))
 	read := func() TaskConfinement {
-		tasks, err := r.Output.Confinements(t.Context(), "session", handle)
+		tasks, err := r.Output.Confinements(t.Context(), "session")
 		testutil.FailErr(t, "read confinement", err)
 		return tasks[0]
 	}
@@ -126,7 +126,7 @@ func TestADestinationShowsTheReplyToItsLatestAttempt(t *testing.T) {
 			ends[0], ends[1] = ends[1], ends[0]
 		}
 		for ended := range len(ends) + 1 {
-			tasks, err := r.Output.Confinements(t.Context(), "session", handle)
+			tasks, err := r.Output.Confinements(t.Context(), "session")
 			testutil.FailErr(t, "read confinement", err)
 			got := tasks[0].Network
 			if len(got) != 1 || got[0].Attempts != 4 || got[0].ResponseStatus != 0 || got[0].Outcome != "connect_failed" || got[0].DialError != "timeout" {
