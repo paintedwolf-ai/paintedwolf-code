@@ -24,14 +24,16 @@ var pythonConstruction = []invariants.Invariant{{
 	// reads the requirement itself can pass a run that asked for Python.
 	Name:    "bundled-python-requirement-has-one-reader",
 	Anchors: []invariants.Anchor{invariants.Func("internal/testutil/bundledpython", "Required")},
-	Exempt: installedPythonQualification(
+	Exempt: append(installedPythonQualification(
 		"test/contract/portablepython/native_qual_test.go",
 		"test/contract/portablepython/py10_workflows_test.go",
 		"test/contract/portablepython/py11_workflows_test.go",
 		"test/contract/portablepython/py12_workflows_test.go",
 		"test/contract/portablepython/py13_numeric_test.go",
-		"test/smoke/installed/database_test.go",
-	),
+	), invariants.Exemption{
+		Key:    "test/smoke/installed/database_test.go",
+		Reason: "runs only where a job asks for the installed app; naming an image must not start it",
+	}),
 	Check: checkBundledPythonRequirement,
 }}
 
