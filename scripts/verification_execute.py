@@ -741,7 +741,7 @@ class Executor:
             elapsed = (result["finished_at"] - result["started_at"]) + (prior["elapsed"] if prior is not None else 0.0)
             record_duration(self.queue, result["names"], elapsed)
             peak_rss = getattr(job["reservation"], "peak_rss_mib", None)
-            if peak_rss is not None:
+            if type(peak_rss) in (int, float):
                 record_memory_peak(
                     self.queue, ", ".join(result["names"]), sys.platform,
                     result["workers"], peak_rss,
@@ -752,7 +752,7 @@ class Executor:
             return
         cache = self.cache.setdefault(key, {})
         unschedulable_reason = getattr(job["reservation"], "unschedulable_reason", None)
-        if unschedulable_reason:
+        if isinstance(unschedulable_reason, str) and unschedulable_reason:
             if first["kind"] == "task":
                 cache["task"] = {"status": "unverified", "exit_code": 2, "stage_id": stage_id,
                                  "log": str(log), "reason": unschedulable_reason}

@@ -474,7 +474,7 @@ class Reservation:
                 self.entry["memory_mib"] = charge_mib
                 self.entry["memory_source"] = charge_source
                 self.write()
-                return {"at": time.time(), "workers": remaining, "memory_mib": charge_mib}
+                return {"at": time.time(), "workers": remaining}
 
     def try_acquire(self):
         """One admission attempt through the unified decision path; stays queued when blocked."""
