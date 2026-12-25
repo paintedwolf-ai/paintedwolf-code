@@ -30,17 +30,22 @@ func (r *ProgramRuntime) RecoverProgramPublications(ctx context.Context, outputD
 			after = key.ProgramID
 		}
 		if len(keys) < batchSize {
-			break
+			return recoverReleasingOutputs(ctx, r.Recorder, outputDir, r.sessionOutputs, r.sessionResources)
 		}
 	}
-	return r.recoverReleasingOutputs(ctx, outputDir)
 }
 
-func (r *ProgramRuntime) recoverReleasingOutputs(ctx context.Context, outputDir func(context.Context, string) (string, error)) error {
-	if r.Recorder == nil {
+func recoverReleasingOutputs(
+	ctx context.Context,
+	recorder *invocation.SQLRecorder,
+	outputDir func(context.Context, string) (string, error),
+	connectOutputs func(context.Context, string, string) (*invocation.ProgramOutputRetention, error),
+	resources func(string) *sessionOutputResources,
+) error {
+	if recorder == nil {
 		return nil
 	}
-	sessions, err := r.Recorder.ListReleasingOutputSessions(ctx)
+	sessions, err := recorder.ListReleasingOutputSessions(ctx)
 	if err != nil {
 		return err
 	}
@@ -50,12 +55,12 @@ func (r *ProgramRuntime) recoverReleasingOutputs(ctx context.Context, outputDir 
 			slog.WarnContext(ctx, "releasing command output remains pending", "session_id", sessionID, "error", err)
 			continue
 		}
-		outputs, err := r.sessionOutputs(ctx, sessionID, dir)
+		outputs, err := connectOutputs(ctx, sessionID, dir)
 		if err != nil {
 			slog.WarnContext(ctx, "releasing command output remains pending", "session_id", sessionID, "error", err)
 			continue
 		}
-		if err := r.sessionResources(sessionID).space.Connect(ctx, outputs.Remove); err != nil {
+		if err := resources(sessionID).space.Connect(ctx, outputs.Remove); err != nil {
 			slog.WarnContext(ctx, "releasing command output remains pending", "session_id", sessionID, "error", err)
 		}
 	}
