@@ -2,7 +2,7 @@ package workerrecords_test
 
 import (
 	"errors"
-	"slices"
+	"maps"
 	"strconv"
 	"testing"
 
@@ -227,26 +227,25 @@ func TestWorkersListInCreationOrder(t *testing.T) {
 	}
 }
 
-// Open lane roots are each open worker's current lane; earlier generations
-// and closed workers' lanes are not listed.
-func TestOpenLaneRootsListCurrentLanesOfOpenWorkers(t *testing.T) {
+// A removed worker is told apart from one the store has never held.
+func TestLaneStatesKnowOnlyWorkersTheStoreHeld(t *testing.T) {
 	f := newFixture(t)
-	open, _ := f.workerWithRound(t, "open", "child-1", "job-1")
-	closed, _ := f.workerWithRound(t, "closed", "child-2", "job-2")
-	f.settle(t, "job-2", "")
-	for i, ref := range []string{"/lanes/open.1", "/lanes/open.2"} {
-		_, err := f.store.RecordPreparation(t.Context(), f.coord, op("prep-open-"+strconv.Itoa(i)), open.WorkerID, workerrecords.Preparation{PreparationRef: ref, BindingGeneration: int64(i + 1)})
-		testutil.FailErr(t, "record open lane", err)
+	open := f.createWorker(t, "create-open", workerrecords.WorkerSpec{Name: "open"}).WorkerID
+	for i := range 2 {
+		_, err := f.store.RecordPreparation(t.Context(), f.coord, op("prep-open-"+strconv.Itoa(i)), open, workerrecords.Preparation{PreparationRef: "/lanes/open", BindingGeneration: int64(i + 1)})
+		testutil.FailErr(t, "record lane", err)
 	}
-	_, err := f.store.RecordPreparation(t.Context(), f.coord, op("prep-closed"), closed.WorkerID, workerrecords.Preparation{PreparationRef: "/lanes/closed.1", BindingGeneration: 1})
-	testutil.FailErr(t, "record closed lane", err)
-	_, err = f.store.Close(t.Context(), f.coord, op("close"), closed.WorkerID, "withdrawn")
+	closed := f.createWorker(t, "create-closed", workerrecords.WorkerSpec{Name: "closed"}).WorkerID
+	_, err := f.store.Close(t.Context(), f.coord, op("close"), closed, "withdrawn")
 	testutil.FailErr(t, "close", err)
+	discarded := f.createWorker(t, "create-discarded", workerrecords.WorkerSpec{Name: "discarded"}).WorkerID
+	testutil.FailErr(t, "discard", f.store.Discard(t.Context(), f.coord, op("create-discarded"), discarded))
 
-	roots, err := f.store.OpenLaneRoots(t.Context())
-	testutil.FailErr(t, "open lane roots", err)
-	if !slices.Equal(roots, []string{"/lanes/open.2"}) {
-		t.Fatalf("open lane roots = %v", roots)
+	states, err := f.store.LaneStates(t.Context(), []string{open, closed, discarded, "never-held"})
+	testutil.FailErr(t, "lane states", err)
+	want := map[string]workerrecords.LaneState{open: {Generation: 2}, closed: {Ended: true}, discarded: {Ended: true}}
+	if !maps.Equal(states, want) {
+		t.Fatalf("lane states = %+v, want %+v", states, want)
 	}
 }
 

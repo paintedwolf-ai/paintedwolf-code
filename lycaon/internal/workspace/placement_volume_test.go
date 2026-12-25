@@ -449,8 +449,8 @@ func TestEjectedVolumeKeepsRecordsAndTheWorkerRecoversOnRemount(t *testing.T) {
 		[]projectroot.RootRef{{ID: "primary", Label: "primary", Path: project, IsPrimary: true}}, "primary", "job"); !errors.Is(err, ErrBranchVolumeUnavailable) {
 		t.Fatalf("reclaim err = %v", err)
 	}
-	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, nil, func(context.Context) (map[string]struct{}, error) {
-		return map[string]struct{}{}, nil
+	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, nil, func(context.Context, []string) (map[string]struct{}, error) {
+		return map[string]struct{}{"job": {}}, nil
 	})
 	testutil.FailErr(t, "reconcile while ejected", err)
 	if removed != 0 {
@@ -517,8 +517,8 @@ func TestPlacedBranchIsFoundByRetentionAndLifecycle(t *testing.T) {
 	if !restored {
 		t.Fatal("restore did not run")
 	}
-	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, nil, func(context.Context) (map[string]struct{}, error) {
-		return map[string]struct{}{}, nil
+	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, nil, func(context.Context, []string) (map[string]struct{}, error) {
+		return map[string]struct{}{"job": {}}, nil
 	})
 	testutil.FailErr(t, "reconcile", err)
 	if removed == 0 {
@@ -558,8 +558,8 @@ func TestStateFolderTreeWinsOverAStaleRecordAfterRestore(t *testing.T) {
 	if physical != restored {
 		t.Fatalf("physical = %s, want the restored tree %s", physical, restored)
 	}
-	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, nil, func(context.Context) (map[string]struct{}, error) {
-		return map[string]struct{}{"job": {}}, nil
+	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, nil, func(context.Context, []string) (map[string]struct{}, error) {
+		return map[string]struct{}{}, nil
 	})
 	testutil.FailErr(t, "reconcile", err)
 	if removed != 1 {

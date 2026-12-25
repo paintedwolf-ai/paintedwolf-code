@@ -355,6 +355,11 @@ func createTaskBranch(ctx context.Context, ws WorkerWorkspaceManager, roots []pr
 	return ws.CreateStackedWorkerBranch(ctx, roots, activeID, jobID, parentCheckpoint)
 }
 
+// RemovedJobs returns which of ids are jobs the store held and removed.
+func (b *BranchService) RemovedJobs(ctx context.Context, ids []string) (map[string]struct{}, error) {
+	return b.store.queries.RemovedRecords(ctx, db.RemovedWorkerJob, ids)
+}
+
 // ListBranchJobs reports every job that still names a branch tree.
 func (b *BranchService) ListBranchJobs(ctx context.Context) ([]BranchJob, error) {
 	rows, err := b.store.queries.ListWorkerJobsForBranchRetention(ctx)

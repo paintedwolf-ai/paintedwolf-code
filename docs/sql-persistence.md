@@ -18,6 +18,8 @@ Large bytes are content-addressed objects beside SQLite, not table rows. A rebui
 
 The claim (`internal/hostlock`) records the identity of the engine's lock file and store file. A job that judges files by database rows is only correct while the store path still names the same files; a renamed or replaced data directory breaks that pairing. The serve loop stops the engine when the claim is lost, and destructive maintenance (blob reclaim, orphan sweep, source object maintenance, store-coupled reconcile) verifies the claim first and refuses without it.
 
+A missing row proves nothing about a file: the store may be new, or an older copy than the files beside it. Files kept outside the store are therefore removed only when the store records that their subject ended, or holds a `removed_records` row for it. Triggers write that row whenever a session, worker job, worker or scan is deleted, cascades included. A file whose subject the store has never held stays.
+
 ## Driver and connection policy
 
 The repository uses one SQLite driver and one store handle, so pragmas do not vary by package. No package opens its own connection to the store: a second opener would bypass transaction composition, schema checks and maintenance coordination.
