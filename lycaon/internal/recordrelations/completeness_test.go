@@ -18,7 +18,7 @@ func TestCompletenessRulesValidateClosedReasons(t *testing.T) {
 		for _, r := range want[rule] {
 			allowed[r] = true
 		}
-		for _, r := range incompleteReasons {
+		for _, r := range AllIncompleteReasons {
 			if got := rule.Allows(r); got != allowed[r] {
 				t.Errorf("%s.Allows(%s) = %v, want %v", rule, r, got, allowed[r])
 			}

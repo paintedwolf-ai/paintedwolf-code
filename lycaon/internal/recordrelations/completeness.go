@@ -103,7 +103,7 @@ type CoverageEntry struct {
 // DistinctReasons lists each reason of entries once, in the closed set's order.
 func DistinctReasons(entries []CoverageEntry) []string {
 	var out []string
-	for _, reason := range incompleteReasons {
+	for _, reason := range AllIncompleteReasons {
 		if slices.ContainsFunc(entries, func(e CoverageEntry) bool { return e.Reason == reason }) {
 			out = append(out, string(reason))
 		}
