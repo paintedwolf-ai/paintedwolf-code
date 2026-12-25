@@ -274,6 +274,7 @@ func waitForOwedShown(t *testing.T, h *Harness, sessionID string, last owedresul
 	t.Helper()
 	testutil.WaitFor(t, "the session is shown what it is owed", func() bool {
 		requireNoFailedTurn(t, h, sessionID)
+		requireTurnsToRun(t, h, sessionID)
 		_, open := owedCounts(t, h, sessionID)
 		return open == 0 && owedRowExists(t, h, sessionID, last) && sessionQuiescent(t.Context(), h, sessionID)
 	})
@@ -292,6 +293,32 @@ func requireNoFailedTurn(t *testing.T, h *Harness, sessionID string) {
 	t.Fatalf("a turn failed: %s", failure)
 }
 
+// requireTurnsToRun ends a wait that nothing will satisfy: a turn waits to run
+// again while no work is under way and nothing is owed that could start one.
+// Work that was just ending may still start it, so the host first comes to rest.
+func requireTurnsToRun(t *testing.T, h *Harness, sessionID string) {
+	t.Helper()
+	stuck := func() string {
+		var turn string
+		testutil.FailErr(t, "look for a turn that waits", h.DB.QueryRowContext(t.Context(),
+			`SELECT coalesce(min(origin || ' turn ' || id), '') FROM turns
+			 WHERE session_id = ? AND status = 'recovering'
+			   AND NOT EXISTS (SELECT 1 FROM worker_jobs WHERE status IN ('pending', 'running', 'waiting'))
+			   AND NOT EXISTS (SELECT 1 FROM code_scans WHERE completed_at IS NULL)
+			   AND NOT EXISTS (SELECT 1 FROM owed_results WHERE closed_at IS NULL)`, sessionID).Scan(&turn))
+		return turn
+	}
+	if stuck() == "" {
+		return
+	}
+	testutil.FailErr(t, "let the host come to rest", h.Server.WaitForBackground(t.Context()))
+	if turn := stuck(); turn != "" {
+		var asking int
+		testutil.FailErr(t, "count open questions", h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM worker_decisions`).Scan(&asking))
+		t.Fatalf("the %s waits to run again and nothing will start it, %d workers wait for an answer", turn, asking)
+	}
+}
+
 // continueOwed waits until a restarted session was shown what it is owed. A
 // person's turn that ended before the model answered waits for the person, and
 // so does everything after it; the person then goes on.
@@ -300,6 +327,7 @@ func continueOwed(t *testing.T, h *Harness, sessionID string, last owedresults.K
 	var stopped int
 	testutil.WaitFor(t, "the session is shown what it is owed or waits for the person", func() bool {
 		requireNoFailedTurn(t, h, sessionID)
+		requireTurnsToRun(t, h, sessionID)
 		all, open := owedCounts(t, h, sessionID)
 		testutil.FailErr(t, "read the last turn", h.DB.QueryRowContext(t.Context(),
 			`SELECT count(*) FROM session_turn_heads head JOIN turns turn ON turn.id = head.turn_id
