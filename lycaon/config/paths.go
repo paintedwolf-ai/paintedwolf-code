@@ -127,6 +127,8 @@ const (
 	// PrivateGitConfig is the allowlist of source config keys a worker's
 	// private Git repository keeps.
 	PrivateGitConfig = SecurityHost + "/private-git-config.yaml"
+	// HarmlessRefusals lists sandbox refusals that programs ignore.
+	HarmlessRefusals = SecurityHost + "/harmless-refusals.yaml"
 
 	// Web-research pack.
 	WebResearchHost      = StockPacks + "/web-research/host"
@@ -251,6 +253,7 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	CredentialFiles:          {},
 	CredentialNames:          {},
 	PrivateGitConfig:         {},
+	HarmlessRefusals:         {},
 	WebResearchProviders:     {},
 	WebResearchLimits:        {},
 	ImplementDefaultSpawn:    {},
