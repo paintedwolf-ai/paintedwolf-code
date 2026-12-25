@@ -10007,10 +10007,8 @@ export interface components {
         };
         GitCommitRequest: {
             message: string;
-            /** @description Paths to stage; all changes are staged when omitted unless staged_only is true. */
+            /** @description Files to commit; every change when omitted. Other staged work stays staged. */
             paths?: string[];
-            /** @description Commit only changes already staged in the checkout index. */
-            staged_only?: boolean;
             /** @description Explicitly request a signed commit using the user's configured signing identity. Defaults to false (unsigned). */
             sign?: boolean;
             expected_head?: string;

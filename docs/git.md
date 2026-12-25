@@ -16,6 +16,8 @@ The agent uses Git through `command`. Reads (`git status`, `git diff`, `git log`
 
 Results distinguish a rehearsal failure from an attempted live effect, and carry before and after branch, commit, index, merge state and conflict paths. A failed process still gets an observation of the result. This is an effect attempt, not a filesystem transaction: outside processes can race the lease and disk errors can leave partial effects, so the result says what it observed.
 
+**A commit takes what its request names.** Chosen files are committed as they are on disk, except that a staged removal stands; other staged work stays staged. While a merge or a picked commit is open, chosen files alone cannot conclude it, as in Git, because the history would claim the files left out.
+
 **Status lists every file.** The host's status reads list untracked directories one file per entry, because commits, the changed-paths listing and the status cache all address explicit paths and a collapsed directory answers none of them.
 
 ## Commit scope is authorship, not dirtiness
