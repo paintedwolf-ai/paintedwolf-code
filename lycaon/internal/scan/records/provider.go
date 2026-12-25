@@ -191,12 +191,11 @@ type resolvedScanPass struct {
 }
 
 type statementScopeCache struct {
-	mu            sync.Mutex
-	stmt          *recordrelations.StatementScope
-	passes        []scanbase.PassRecord
-	allowedPasses map[string]bool
-	passesLoaded  bool
-	scanPass      map[string]resolvedScanPass
+	mu           sync.Mutex
+	stmt         *recordrelations.StatementScope
+	passes       []scanbase.PassRecord
+	passesLoaded bool
+	scanPass     map[string]resolvedScanPass
 }
 
 // BindSession attaches the session-level scan_status reader for records.db

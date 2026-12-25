@@ -12,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
-// Only a fresh watched generation can prove membership. The same visitor
+// Only a settled watched generation can prove membership. The same visitor
 // prunes both the live walk and the pinned catalog before materialization.
 func (v *DatabaseView) walkSources(ctx context.Context, visit func(sourcecatalog.Entry) sourcecatalog.WalkStep) error {
 	if err := v.ignored.Err(); err != nil {
@@ -24,14 +24,14 @@ func (v *DatabaseView) walkSources(ctx context.Context, visit func(sourcecatalog
 	}
 	root := sourcecatalog.Root{ID: v.Root.ID, Path: v.Root.Path}
 	if v.watched {
-		snap, fresh, err := catalog.ObserveWithin(ctx, v.Tools.Identity.ProjectID, []sourcecatalog.Root{root}, safecmd.SurveyCatalogJoin)
+		snap, settled, err := catalog.ObserveWithin(ctx, v.Tools.Identity.ProjectID, []sourcecatalog.Root{root}, safecmd.SurveyCatalogJoin)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
-		if err == nil && fresh && snap.State == sourcecatalog.StateReady && !snap.Moving && !snap.RootBoundary && !snap.Refreshing {
+		if err == nil && settled && snap.State == sourcecatalog.StateReady && !snap.Moving && !snap.RootBoundary && !snap.Refreshing {
 			var expansionErr error
 			err = snap.Walk(ctx, root.ID, ".", func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 				step := visit(e)

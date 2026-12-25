@@ -122,16 +122,20 @@ func stopSaveEverywhere(t *testing.T) {
 }
 
 // Creating the chat's folder or file can fail after it took effect, or before.
-// The next save in the same chat then succeeds, also once the disk has room again.
+// The refusal names the file and keeps the cause. The next save in the same chat
+// then succeeds, also once the disk has room again.
 func TestFailedCreationDoesNotOutlastItsCause(t *testing.T) {
 	failure := errors.New("no space left")
-	for name, create := range map[string]func(dir string) (first error){
-		"folder not created":     func(string) error { return failure },
-		"folder created":         func(dir string) error { return errors.Join(os.Mkdir(dir, 0o700), failure) },
-		"file cannot be written": func(dir string) error { return os.Mkdir(dir, 0o500) },
-		"file is not the chat's": func(dir string) error {
+	for name, tc := range map[string]struct {
+		create func(dir string) (first error)
+		cause  error
+	}{
+		"folder not created": {func(string) error { return failure }, failure},
+		"folder created":     {func(dir string) error { return errors.Join(os.Mkdir(dir, 0o700), failure) }, failure},
+		"folder is missing":  {func(string) error { return nil }, os.ErrNotExist},
+		"file is not the chat's": {func(dir string) error {
 			return errors.Join(os.Mkdir(dir, 0o700), os.Mkdir(filepath.Join(dir, ledgerName), 0o700))
-		},
+		}, ErrUnavailable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "private")
@@ -139,17 +143,23 @@ func TestFailedCreationDoesNotOutlastItsCause(t *testing.T) {
 			d := NewDirectory(dir, func() error {
 				if first {
 					first = false
-					return create(dir)
+					return tc.create(dir)
 				}
 				return os.Mkdir(dir, 0o700)
 			})
 			t.Cleanup(func() { testutil.FailErr(t, "close", d.Close()) })
 			testutil.FailErr(t, "capture", openChat(t, d))
+<<<<<<< HEAD
 			if err := saveIn(t.Context(), d); !errors.Is(err, ErrUnreadable) {
 				t.Fatalf("save while the cause lasts: %v", err)
 			}
 			if _, err := os.Lstat(dir); err == nil {
 				testutil.FailErr(t, "give the folder back", os.Chmod(dir, 0o700))
+=======
+			err := saveIn(t.Context(), d)
+			if !errors.Is(err, ErrUnavailable) || !errors.Is(err, tc.cause) || !strings.Contains(err.Error(), ledgerName) {
+				t.Fatalf("save while the cause lasts = %v, want one that names the file and keeps %v", err, tc.cause)
+>>>>>>> 1a1794e1d80e838ffb395e83dfa209cd81f04ec0
 			}
 			if info, err := os.Lstat(filepath.Join(dir, ledgerName)); err == nil && info.IsDir() {
 				testutil.FailErr(t, "remove what stood there", os.Remove(filepath.Join(dir, ledgerName)))
@@ -157,6 +167,22 @@ func TestFailedCreationDoesNotOutlastItsCause(t *testing.T) {
 			testutil.FailErr(t, "next save", saveIn(t.Context(), d))
 		})
 	}
+}
+
+// A chat whose folder is gone says so and works again once it is back.
+func TestSaveNamesAMissingFolder(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "private")
+	d := NewDirectory(dir, func() error { return os.Mkdir(dir, 0o700) })
+	t.Cleanup(func() { testutil.FailErr(t, "close", d.Close()) })
+	testutil.FailErr(t, "capture", openChat(t, d))
+	testutil.FailErr(t, "first save", saveIn(t.Context(), d))
+	testutil.FailErr(t, "move the folder away", os.Rename(dir, dir+".away"))
+	err := saveIn(t.Context(), d)
+	testutil.FailErr(t, "move it back", os.Rename(dir+".away", dir))
+	if shell.Kind(err) != shell.Unreadable || !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), ledgerName) {
+		t.Fatalf("save without the folder = %v, want unreadable error naming the file and what is missing", err)
+	}
+	testutil.FailErr(t, "next save", saveIn(t.Context(), d))
 }
 
 // A process can end at any moment while a chat's first file is created. What is

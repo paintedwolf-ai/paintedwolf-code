@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -64,6 +65,16 @@ func TestScopeCoverageIsCleanOnlyWhileWatchedCurrentAndAttached(t *testing.T) {
 	if proof, frontier = validate("validate settled", reader, "."); !proof.Clean() || len(frontier) != 0 {
 		t.Fatalf("settled watched root: proof=%+v frontier=%+v", proof, frontier)
 	}
+
+	// A later change that left the tree alone must not cover up one still under way.
+	deliver := repochange.UseDebounce(t.Context(), time.Hour)
+	t.Cleanup(deliver)
+	repochange.NotifyWorktreeDebounced(t.Context(), root.Path, []string{"src"}, repochange.SourceWatcher)
+	c.observeEpoch(root.Path)
+	if proof, frontier = validate("validate while a change is under way", reader, "."); proof.Clean() || !hasFrontier(frontier, ".", FrontierInvalidated) {
+		t.Fatalf("root with a change under way: proof=%+v frontier=%+v", proof, frontier)
+	}
+	deliver()
 
 	writeIndexFile(t, root.Path, "src/b.go", "package src\n")
 	c.InvalidateRoot(root.Path, "src")

@@ -23,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/programtest"
-	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -408,42 +407,13 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 
 	// Phase 2: Seed long history with tool receipts/handles so continuation exceeds 1,800-token chunk threshold,
 	// run full compaction + local synthesis enrichment, then exercise generic chunk passes.
-	var longHistory []wire.Message
-	exitZero := 0
-	for i := 1; i <= 64; i++ {
-		callID := fmt.Sprintf("seed-call-%d", i)
-		handles := []string{
-			fmt.Sprintf("command#module-subsystem-boundary-verification-%d", 10+i),
-			fmt.Sprintf("read#module-subsystem-boundary-verification-%d", 10+i),
+	seedReplayLongHistory(t, h, ownerCtx, sess.ID, "seed", 64, func(msgs []wire.Message) {
+		for i := range msgs {
+			if msgs[i].ID == "seed-tool-26" && len(msgs[i].EvidenceHandles) > 0 {
+				msgs[i].EvidenceHandles[0] = "command#25"
+			}
 		}
-		// The bounded continuation offers recent compacted sources for recall.
-		if i == 26 {
-			handles[0] = "command#25"
-		}
-		cmdText := fmt.Sprintf("cat pkg/subsystem_%02d/boundary_contract_%02d.go && stat pkg/subsystem_%02d/manifest_verification_%02d.go && wc -l pkg/subsystem_%02d/projection_dispatch_%02d.go", i, i, i, i, i, i)
-		longHistory = append(longHistory,
-			wire.Message{
-				ID:        fmt.Sprintf("seed-asst-%d", i),
-				Role:      wire.MessageRoleAssistant,
-				Content:   fmt.Sprintf("Step %d inspection notes: %s", i, strings.Repeat("verified module boundary ", 160)),
-				ToolCalls: []wire.ToolCall{{ID: callID, Name: "command", Args: map[string]any{"command": cmdText}}},
-			},
-			wire.Message{
-				ID:              fmt.Sprintf("seed-tool-%d", i),
-				Role:            wire.MessageRoleTool,
-				EvidenceHandles: handles,
-				ToolResult: &wire.ToolResult{
-					ToolCallID:     callID,
-					Tool:           "command",
-					Outcome:        wire.ToolResultOutcomeCompleted,
-					Content:        fmt.Sprintf("File %d body: %s", i, strings.Repeat("package detail ", 240)),
-					Invocation:     &wire.InvocationReceipt{ID: fmt.Sprintf("seed-rcpt-%d", i), ToolCallID: callID, Tool: "command", Invoked: true, Status: "completed", SourceVerdict: "passed"},
-					CommandProgram: &wire.CommandProgramReceipt{ID: fmt.Sprintf("seed-prog-%d", i), ParentReceiptID: fmt.Sprintf("seed-rcpt-%d", i), State: "completed", StatusCode: &exitZero},
-				},
-			},
-		)
-	}
-	testutil.FailErr(t, "append long history", h.Store.Transcript.AppendMessages(ownerCtx, sess.ID, longHistory...))
+	})
 
 	synthBeforeCompaction := synth.synthCalls.Load()
 	compactReport := forceCompactSettled(t, ctx, h, sess.ID)
@@ -475,15 +445,6 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	if calls := synthCountAfterEnrich - synthBeforeCompaction; calls > passBudget {
 		t.Fatalf("compaction made %d synthesis calls, over the %d-call pass budget", calls, passBudget)
 	}
-	pendingSources := func(c *messageview.Continuation) map[string]bool {
-		ids := map[string]bool{}
-		for _, source := range c.Sources {
-			if source.IsPendingReference() {
-				ids[source.MessageID] = true
-			}
-		}
-		return ids
-	}
 	checkEnrichmentPass := func(label string, before, after *messageview.Continuation, calls int32) {
 		t.Helper()
 		if after == nil {
@@ -503,7 +464,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 		}
 		// Rows compacted during the pass may add sources; progress is measured
 		// on the sources that were already pending.
-		pending, still := pendingSources(before), pendingSources(after)
+		pending, still := pendingContinuationSources(before), pendingContinuationSources(after)
 		remaining := 0
 		for id := range pending {
 			if still[id] {
@@ -600,7 +561,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	// least one pending source, so enrichment finishes within that many
 	// further passes.
 	generation := view2.Generation
-	maxPasses := 1 + len(pendingSources(settled))
+	maxPasses := 1 + len(pendingContinuationSources(settled))
 	for pass := 2; settled.Reason != messageview.ContinuationReasonSummarized; pass++ {
 		if pass > maxPasses {
 			t.Fatalf("enrichment unfinished after %d background passes: %+v", pass-1, settled)
@@ -776,42 +737,14 @@ waitPark:
 	if !ok || validBeforeClose.Continuation == nil {
 		t.Fatal("expected valid continuation view before close")
 	}
-	if validBeforeClose.Continuation.SummaryThroughOrd <= 0 {
-		t.Fatal("durable view lost summary coverage")
+	if validBeforeClose.Continuation.SummaryThroughOrd < settled.SummaryThroughOrd {
+		t.Fatalf("durable view dropped staged summary watermark: got %d, want >= %d",
+			validBeforeClose.Continuation.SummaryThroughOrd, settled.SummaryThroughOrd)
 	}
 	if len(validBeforeClose.Continuation.Summary.Facts) != 8 {
 		t.Fatalf("durable continuation facts = %d, want 8", len(validBeforeClose.Continuation.Summary.Facts))
 	}
-	var retainedSource *messageview.ContinuationSource
-	for i := range validBeforeClose.Continuation.Sources {
-		src := &validBeforeClose.Continuation.Sources[i]
-		if src.MessageID == "seed-tool-26" && slices.Contains(src.Handles, "command#25") {
-			retainedSource = src
-			break
-		}
-	}
-	if retainedSource == nil {
-		t.Fatal("durable continuation record missing seeded source seed-tool-26 (command#25)")
-	}
-	rawRecall, err := h.ToolRegistry.Run(
-		ownerCtx,
-		recall.ToolName,
-		map[string]any{
-			"history": map[string]any{
-				"through_ord": validBeforeClose.Continuation.ThroughOrd,
-				"message_id":  retainedSource.MessageID,
-				"format":      "record",
-			},
-		},
-		h.CoordinatorToolContext(t, ownerCtx, sess, workspace),
-	)
-	testutil.FailErr(t, "recall retained compacted source", err)
-	var recalled recall.Result
-	testutil.FailErr(t, "decode recall result", json.Unmarshal([]byte(rawRecall), &recalled))
-	if recalled.Resolution != recall.ResolutionMatched || recalled.History == nil || len(recalled.History.Entries) != 1 ||
-		!strings.Contains(recalled.History.Entries[0].Content, "File 26 body:") {
-		t.Fatalf("recall did not recover underlying evidence for %s: %+v", retainedSource.MessageID, recalled)
-	}
+	verifyDerivedRecentSeededSourceRecall(t, h, ownerCtx, sess, workspace, validBeforeClose.Continuation)
 	testutil.FailErr(t, "close initial host", h.Close())
 
 	reopen1 := BuildForTestAt(t, storeDir, WithLLMClient(client))
@@ -861,4 +794,6 @@ waitPark:
 
 	t.Logf("RE04_CANDIDATE_METRICS dispatches=%d intermediate_wait_dispatches=0 system_bytes=%d full_req2_bytes=%d full_req3_bytes=%d common_prefix_bytes=%d root_policy_span=[%d..%d] standing_bp_byte=%d req2_history_bp_byte=%d req3_history_bp_byte=%d breakpoints_req2=%+v breakpoints_req3=%+v resumed_bytes=%d continuation_tokens=%d generic_continuation_rewrites=0 enrichment_publications=%d synth_calls_initial=%d summary_through_ord=%d",
 		len(reqsAfterResume), len(ser2.SystemJSON), len(ser2.FullJSON), len(ser3.FullJSON), sharedPrefixBytes, rootStart, rootEnd, ser2.StandingMarkerByte, ser2.HistoryMarkerByte, ser3.HistoryMarkerByte, ser2.Breakpoints, ser3.Breakpoints, len(serResumed.FullJSON), continuationTokens, enrichmentPublishes, synthCountAfterEnrich, view1.Continuation.SummaryThroughOrd)
+
+	t.Run("StagedRecoveryUnderCompetingPublication", testRequestEfficiencyStagedRecovery)
 }

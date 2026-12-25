@@ -89,6 +89,7 @@ type sessionJobsKey struct{}
 type programJobs struct {
 	handles []string
 	joined  map[string]bool
+	starts  map[string]*commandprogram.StatementStarts
 }
 type programJobsKey struct{}
 
@@ -183,12 +184,12 @@ func (j *SessionJobs) BeginProgram(ctx context.Context, origin ProgramJobOrigin)
 		}
 	}
 	j.order = kept
-	ctx = context.WithValue(ctx, programJobsKey{}, &programJobs{})
+	ctx = context.WithValue(ctx, programJobsKey{}, &programJobs{starts: map[string]*commandprogram.StatementStarts{}})
 	return context.WithValue(ctx, sessionJobsKey{}, programJobsBinding{owner: j, origin: origin}), nil
 }
 
 // start runs the job body detached from the launching statement's context.
-func (j *SessionJobs) start(ctx context.Context, commandLine string, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
+func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRest, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
 	if j == nil || j.Registry == nil || run == nil {
 		return commandprogram.StartedJob{}, fmt.Errorf("program jobs require a session registry and body")
 	}
@@ -236,7 +237,9 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, run func(co
 				status := j.signalStatus(handle)
 				result := toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}
 				j.record(handle, result, ctx.Err())
-				return bgprocess.ProgramJobResult{ExitCode: result.Status, ActivityState: api.CommandActivityStateInterrupted}, ctx.Err()
+				interrupted := bgprocess.ProgramJobResult{ExitCode: result.Status, ActivityState: api.CommandActivityStateInterrupted}
+				interrupted.ProgramStop.Unstarted = rest.unstarted()
+				return interrupted, ctx.Err()
 			}
 			result, err := run(ctx, handle, commandprogram.Streams{Input: commandprogram.NullInput(), Output: stdout, Error: stderr})
 			if ctx.Err() != nil && (result.Terminal == "" || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
@@ -245,6 +248,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, run func(co
 			}
 			j.record(handle, result, err)
 			settled := bgprocess.ProgramJobResult{ExitCode: result.Status, ActivityState: jobActivityState(result, err)}
+			settled.ProgramStop.Unstarted = rest.unstarted()
 			return settled, err
 		},
 	})
@@ -265,6 +269,9 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, run func(co
 	j.order = append(j.order, handle)
 	if own, ok := ctx.Value(programJobsKey{}).(*programJobs); ok {
 		own.handles = append(own.handles, handle)
+		if rest != nil {
+			own.starts[handle] = rest.starts
+		}
 	}
 	beforeSetStop := j.beforeSetStop
 	j.mu.Unlock()
@@ -314,6 +321,23 @@ func (j *SessionJobs) publicID(handle string) int {
 	}
 	j.publicIDs[handle] = j.nextNativeID
 	return j.nextNativeID
+}
+
+// startedJobs are the records of every job this call started, for what its
+// refusal can say was not started.
+func (j *SessionJobs) startedJobs(ctx context.Context) []commandprogram.JobStarts {
+	own, ok := ctx.Value(programJobsKey{}).(*programJobs)
+	if j == nil || !ok {
+		return nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	out := make([]commandprogram.JobStarts, 0, len(own.handles))
+	for _, handle := range own.handles {
+		_, ended := j.results[handle]
+		out = append(out, commandprogram.JobStarts{Starts: own.starts[handle], Joined: own.joined[handle], Ended: ended})
+	}
+	return out
 }
 
 func (j *SessionJobs) recordProcess(handle string, process jobProcess) {

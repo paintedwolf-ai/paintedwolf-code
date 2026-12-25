@@ -95,7 +95,7 @@ func (r runPasses) newestPassID() string {
 }
 
 func (p *Provider) runPasses(ctx context.Context, scope RootScope, cache *statementScopeCache, scans []api.CodeScan) (runPasses, error) {
-	passes, _, err := p.statementPasses(ctx, scope, cache)
+	passes, err := p.statementPasses(ctx, scope, cache)
 	if err != nil || len(passes) == 0 {
 		return runPasses{scans: scans}, err
 	}

@@ -19,9 +19,10 @@ type coordinatorKickResult struct {
 }
 
 func (k *kickSweep) parallelCoordinatorKicks(ctx context.Context, tracker *hoststate.CoverageTracker, reg *anchor.Registry, kicks []string, reps []coordRep) error {
+	recipients := newCoordinatorRecipients(ctx, reps)
 	workers := runtime.GOMAXPROCS(0)
 	if workers == 1 {
-		return k.coordinatorKicks(ctx, reg, kicks, reps)
+		return k.coordinatorKicks(ctx, reg, kicks, recipients)
 	}
 
 	// Each kick owns its render-cache keys. Different kicks can publish in
@@ -45,7 +46,7 @@ func (k *kickSweep) parallelCoordinatorKicks(ctx context.Context, tracker *hosts
 						result.i14Violations = append(result.i14Violations, violation)
 					}
 				}
-				result.err = sweep.coordinatorKicks(taskCtx, reg, []string{kick}, reps)
+				result.err = sweep.coordinatorKicks(taskCtx, reg, []string{kick}, recipients)
 				result.rendered = sweep.rendered
 			})
 		}

@@ -158,36 +158,13 @@ func (f *refusalFeed) recordOwnSocketPeerRefusal(path string, reason socketref.P
 	if f == nil || path == "" || reason == "" {
 		return
 	}
-	key := refusalIdentity{operation: "network-outbound", target: path, peerRefusal: reason}
 	f.mu.Lock()
-	if i, seen := f.keys[key]; seen {
-		if i >= 0 {
-			f.refusals[i].Count++
-		}
-		f.mu.Unlock()
-		return
-	}
-	if len(f.refusals) >= maxActionRefusals {
-		if len(f.keys) < maxActionRefusals+maxOmittedRefusalKeys {
-			f.keys[key] = -1
-			f.omitted++
-		}
-		f.mu.Unlock()
-		return
-	}
-	refusal := SandboxRefusal{
+	f.addLocked(SandboxRefusal{
 		Operation:   "network-outbound",
 		Target:      path,
 		Count:       1,
 		Recovery:    RecoverSocketPath,
 		Grant:       path,
 		PeerRefusal: reason,
-	}
-	f.keys[key] = len(f.refusals)
-	f.refusals = append(f.refusals, refusal)
-	listeners := append([]func(){}, f.listeners...)
-	f.mu.Unlock()
-	for _, listen := range listeners {
-		listen()
-	}
+	})
 }

@@ -286,7 +286,7 @@ func create() (string, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
 	}
-	dir := filepath.Join(parent, strconv.Itoa(os.Getpid())+"-"+hex.EncodeToString(nonce))
+	dir := filepath.Join(parent, osprocess.TagWithBoot("")+strconv.Itoa(os.Getpid())+"-"+hex.EncodeToString(nonce))
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return "", err
 	}
