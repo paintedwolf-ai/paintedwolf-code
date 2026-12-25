@@ -211,7 +211,12 @@ func loadStructuralCheckpoint(ctx context.Context, store *indexStore, completeOn
 			return nil, err
 		}
 	}
-	return readStructuralCheckpoint(ctx, bufio.NewReader(file), store)
+	generation, err := readStructuralCheckpoint(ctx, bufio.NewReader(file), store)
+	if err != nil {
+		return nil, err
+	}
+	generation.recorded = info.ModTime()
+	return generation, nil
 }
 
 func readStructuralCheckpoint(ctx context.Context, reader io.Reader, store *indexStore) (*structuralGeneration, error) {
