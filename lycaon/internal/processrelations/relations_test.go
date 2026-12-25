@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -26,6 +27,8 @@ import (
 type fixture struct {
 	jobs     *bgprocess.Registry
 	database *db.Store
+	// completed has the last ends that were announced.
+	completed chan bgprocess.Completion
 }
 
 func newFixture(t *testing.T, config bgprocess.Config) fixture {
@@ -40,23 +43,33 @@ func newFixture(t *testing.T, config bgprocess.Config) fixture {
 func startApp(t *testing.T, database *db.Store, boot string, config bgprocess.Config) fixture {
 	t.Helper()
 	runs := processruns.New(database, boot, func(_ context.Context, start processruns.Start) string { return start.Command })
-	jobs := bgprocess.NewRegistry(config, bgprocess.Hooks{Runs: runs})
+	completed := make(chan bgprocess.Completion, 1)
+	jobs := bgprocess.NewRegistry(config, bgprocess.Hooks{Runs: runs, Complete: func(_ context.Context, end bgprocess.Completion) {
+		select {
+		case completed <- end:
+		default:
+		}
+	}})
 	jobs.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 	t.Cleanup(func() { testutil.FailErr(t, "close jobs", jobs.Lifecycle.Close(context.WithoutCancel(t.Context()))) })
-	return fixture{jobs: jobs, database: database}
+	return fixture{jobs: jobs, database: database, completed: completed}
 }
 
 func (f fixture) readers(session string) *recordrelations.Readers {
 	readers := &recordrelations.Readers{}
-	Bind(readers, Source{SessionID: session, Jobs: f.jobs, Snapshot: func(ctx context.Context, read func(*sql.Tx) error) error {
+	Bind(readers, f.source(session))
+	return readers
+}
+
+func (f fixture) source(session string) Source {
+	return Source{SessionID: session, Jobs: f.jobs, Snapshot: func(ctx context.Context, read func(*sql.Tx) error) error {
 		tx, err := f.database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return err
 		}
 		defer func() { _ = tx.Rollback() }()
 		return read(tx)
-	}})
-	return readers
+	}}
 }
 
 func (f fixture) run(t *testing.T, writes ...string) string {
@@ -339,6 +352,129 @@ func TestRefusalsNobodyCountedToTheEndAreNotKnown(t *testing.T) {
 			testutil.FailErr(t, "wait", err)
 			check("ended", tt.over)
 		})
+	}
+}
+
+// stageEnd is when a stage gives its last report.
+type stageEnd string
+
+const (
+	beforeTheJob  stageEnd = "before the job"
+	whileItRuns   stageEnd = "while it runs"
+	whenItIsOver  stageEnd = "when it is over"
+	neverReported stageEnd = "never"
+)
+
+// One report raises a count once, at every place that shows it, whenever its
+// stage gives its last report and however its program ends.
+func TestAReportIsCountedOnceWhereverItIsShown(t *testing.T) {
+	settles := []stageEnd{beforeTheJob, whileItRuns, whenItIsOver, neverReported}
+	for _, end := range []string{"succeeds", "fails", "is stopped"} {
+		for _, first := range settles {
+			for _, second := range settles {
+				for _, targets := range [][]string{{"/same", "/same"}, {"/one", "/other"}} {
+					t.Run(fmt.Sprintf("%s, %s, %s, %v", end, first, second, targets), func(t *testing.T) {
+						countReports(t, end, []stageEnd{first, second}, targets)
+					})
+				}
+			}
+		}
+	}
+}
+
+func countReports(t *testing.T, end string, settles []stageEnd, targets []string) {
+	t.Helper()
+	f := newFixture(t, bgprocess.DefaultConfig())
+	boundary, report := confine.Boundary{Applied: true}, confine.Report{Confined: true}
+	history := bgprocess.ProgramHistory{Boundary: boundary, Report: report}
+	want, known := map[string]int64{}, true
+	// result is what the program knows of its stages, as a command hands it over.
+	result := confine.Observation{Applied: true}
+	var atEnd []func()
+	leases := map[int]*stageLease{}
+	for i, target := range targets {
+		want[target]++
+		seen := confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{{Operation: "file-write-create", Target: target, Count: 1}}}
+		if settles[i] != neverReported {
+			result.Refusals = result.Refusals.Merge(seen)
+		} else {
+			known = false
+		}
+		if settles[i] == beforeTheJob {
+			history.Settle(bgprocess.ProgramStage{Boundary: boundary, Report: report}, seen, nil)
+			continue
+		}
+		leases[i] = &stageLease{refusals: seen}
+	}
+	release := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	defer finish()
+	task, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID: "session", CommandLine: "make", History: history,
+		Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			for _, settle := range atEnd {
+				settle()
+			}
+			ended := bgprocess.ProgramJobResult{Observation: &result}
+			if end == "fails" {
+				ended.ExitCode = 1
+			}
+			return ended, nil
+		},
+	})
+	testutil.FailErr(t, "start program", err)
+	for i, lease := range leases {
+		settle := f.jobs.AttachProgramStage(t.Context(), "session", task, bgprocess.ProgramStage{Boundary: boundary, Report: report, Lease: lease})
+		switch settles[i] {
+		case whileItRuns:
+			settle(lease.Refusals(), nil)
+		case whenItIsOver:
+			atEnd = append(atEnd, func() { settle(lease.Refusals(), nil) })
+		case beforeTheJob, neverReported:
+		}
+	}
+	readers := f.readers("session")
+	check := func(when string, known bool) {
+		t.Helper()
+		rows, _, err := readers.SandboxRefusals(t.Context(), recordrelations.Request{})
+		testutil.FailErr(t, "read refusals", err)
+		listed := map[string]int64{}
+		for _, row := range rows {
+			listed[row.Target] += row.Count
+		}
+		if !maps.Equal(listed, want) {
+			t.Errorf("%s: sandbox_refusals counts %v, want %v", when, listed, want)
+		}
+		details, _, err := readers.ProcessDetails(t.Context(), recordrelations.Request{})
+		if err != nil || len(details) != 1 || (details[0].Refusals != nil) != known || known && *details[0].Refusals != int64(len(want)) {
+			t.Errorf("%s: process_details = %+v, err = %v", when, details, err)
+		}
+	}
+	check("running", true)
+	if end == "is stopped" {
+		_, err := f.jobs.Lifecycle.Stop("session", task, bgprocess.TerminationStoppedByAgent)
+		testutil.FailErr(t, "stop", err)
+	} else {
+		finish()
+	}
+	_, _, err = f.jobs.Lifecycle.Wait(t.Context(), "session", task)
+	testutil.FailErr(t, "wait", err)
+	check("ended", known)
+	announced := map[string]int64{}
+	for _, refusal := range testutil.Receive(t, "the end", f.completed).Observation.Refusals.Refusals {
+		announced[refusal.Target] += int64(refusal.Count)
+	}
+	if !maps.Equal(announced, want) {
+		t.Errorf("the notice counts %v, want %v", announced, want)
+	}
+	for _, job := range f.jobs.LedgerJobs("session") {
+		if (job.Refusals != nil) != known || known && *job.Refusals != len(want) {
+			t.Errorf("the live handle says %+v", job)
+		}
 	}
 }
 

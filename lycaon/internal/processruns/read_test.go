@@ -60,12 +60,11 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 					task := processruns.Task{ID: handle, State: processruns.TaskRunning, CurrentAttempt: 1}
 					detail := processruns.Details{ID: handle, Incarnation: "boot-1", Mode: mode, Command: "make " + handle, StartedAt: started}
 					if tracked {
-						known := processruns.Live{Refusals: []*int{new(5), nil}[number%2]}
+						known := processruns.Live{}
 						if wrote {
 							known.LastWrite, detail.Quiet = new(2*time.Second), new(7*time.Second)
 						}
 						live[handle] = known
-						detail.Refusals = known.Refusals
 					}
 					if end != nil {
 						final := *end

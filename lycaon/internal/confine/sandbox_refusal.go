@@ -156,6 +156,10 @@ func (l *refusalLedger) add(r SandboxRefusal) (listed bool) {
 		if r.OwnSocketReferenceAvailable && !known.OwnSocketReferenceAvailable {
 			known.OwnSocketReferenceAvailable, known.OwnSocketReference = true, r.OwnSocketReference
 		}
+		if strings.HasSuffix(r.Target, truncatedReportSuffix) {
+			// Two targets can be cut to the same text.
+			l.SandboxRefusals = l.Losing(WitnessIncomplete)
+		}
 		return false
 	}
 	switch {

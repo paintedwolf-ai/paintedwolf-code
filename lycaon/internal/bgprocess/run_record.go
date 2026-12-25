@@ -125,7 +125,9 @@ func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 	proc.settling, proc.onStop = true, nil
 	proc.program.endLocked()
 	if exit.observation != nil {
+		// The stages reported these to the job themselves.
 		observation := *exit.observation
+		observation.Refusals, observation.GitTransports = confine.SandboxRefusals{}, nil
 		proc.settledObservation = &observation
 		proc.boundary.Applied = proc.boundary.Applied || observation.Applied
 	}

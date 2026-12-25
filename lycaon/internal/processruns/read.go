@@ -27,8 +27,6 @@ type Task struct {
 
 // Live is what only the running host knows about a job.
 type Live struct {
-	// Refusals is nil when reports of them were lost.
-	Refusals *int
 	// LastWrite is on the host's monotonic clock, and nil before the program
 	// writes.
 	LastWrite *time.Duration
@@ -44,8 +42,8 @@ type Details struct {
 	Command     string
 	ExitCode    *int
 	Signal      string
-	// Refusals is nil when nobody counted them to the end: for a running job
-	// that no host tracks, for a lost one and when reports were lost.
+	// Refusals is nil when nobody counted them to the end: for a lost job, when
+	// reports were lost, and while the job runs, which only its host can count.
 	Refusals  *int
 	Reason    Reason
 	Failure   string
@@ -144,8 +142,6 @@ func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[str
 			end := *run.End
 			d.ExitCode, d.Signal, d.Reason, d.Failure = end.ExitCode, end.Signal, end.Reason, end.Failure
 			d.Refusals, d.EndedAt, d.Unrecorded = end.Refusals, &end.At, true
-		case tracked:
-			d.Refusals = run.Refusals
 		}
 		if tracked && run.LastWrite != nil && subState != SubStateLost {
 			quiet := max(0, now-*run.LastWrite)
