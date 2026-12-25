@@ -6,6 +6,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/observerset"
 )
 
 var (
@@ -23,8 +25,7 @@ var (
 type Budget struct {
 	mu          sync.Mutex
 	limit, used int64
-	serial      uint64
-	evictors    map[uint64]func() idleCandidate
+	evictors    observerset.Set[func() idleCandidate]
 }
 
 func NewBudget(limit int64) *Budget { return &Budget{limit: max(0, limit)} }
@@ -85,26 +86,9 @@ type idleCandidate struct {
 	evict func() bool
 }
 
-func (b *Budget) registerEvictor(candidate func() idleCandidate) func() {
-	b.mu.Lock()
-	b.serial++
-	id := b.serial
-	if b.evictors == nil {
-		b.evictors = make(map[uint64]func() idleCandidate)
-	}
-	b.evictors[id] = candidate
-	b.mu.Unlock()
-	return func() { b.mu.Lock(); delete(b.evictors, id); b.mu.Unlock() }
-}
 func (b *Budget) evictIdle() bool {
-	b.mu.Lock()
-	sources := make([]func() idleCandidate, 0, len(b.evictors))
-	for _, candidate := range b.evictors {
-		sources = append(sources, candidate)
-	}
-	b.mu.Unlock()
-	candidates := make([]idleCandidate, 0, len(sources))
-	for _, source := range sources {
+	var candidates []idleCandidate
+	for source := range b.evictors.All() {
 		next := source()
 		if next.evict != nil {
 			candidates = append(candidates, next)

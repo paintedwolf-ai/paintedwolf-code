@@ -43,7 +43,7 @@ func NewRegistry[T any](budget *Budget, capacity int, ttl time.Duration) *Regist
 
 func newRegistry[T any](budget *Budget, capacity int, ttl time.Duration, leased bool) *Registry[T] {
 	registry := &Registry[T]{leased: leased, entries: make(map[string]*retained[T]), budget: budget, capacity: max(1, capacity), ttl: ttl, clock: time.Now}
-	registry.unregister = budget.registerEvictor(registry.idleCandidate)
+	registry.unregister = budget.evictors.Add(registry.idleCandidate)
 	return registry
 }
 

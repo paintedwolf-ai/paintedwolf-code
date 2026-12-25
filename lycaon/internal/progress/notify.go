@@ -2,8 +2,8 @@ package progress
 
 import (
 	"context"
-	"slices"
-	"sync"
+
+	"github.com/lycaon/lycaon/internal/observerset"
 )
 
 // WriteEvent is emitted after a progress write commits. Before and After carry
@@ -17,16 +17,7 @@ type WriteEvent struct {
 // WriteObserver runs after a successful progress write (revision bump, SSE, etc.).
 type WriteObserver func(ctx context.Context, evt WriteEvent)
 
-type writeObserverEntry struct {
-	id  uint64
-	obs WriteObserver
-}
-
-var (
-	writeMu        sync.RWMutex
-	writeObservers []writeObserverEntry
-	writeSeq       uint64
-)
+var writeObservers observerset.Set[WriteObserver]
 
 // RegisterWriteObserver attaches a post-write hook and returns its release.
 // The registry is process-wide: a host that never releases its hook keeps its
@@ -35,27 +26,12 @@ func RegisterWriteObserver(obs WriteObserver) func() {
 	if obs == nil {
 		return func() {}
 	}
-	writeMu.Lock()
-	writeSeq++
-	id := writeSeq
-	writeObservers = append(writeObservers, writeObserverEntry{id: id, obs: obs})
-	writeMu.Unlock()
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			writeMu.Lock()
-			writeObservers = slices.DeleteFunc(writeObservers, func(e writeObserverEntry) bool { return e.id == id })
-			writeMu.Unlock()
-		})
-	}
+	return writeObservers.Add(obs)
 }
 
 // NotifyWriteObservers invokes registered observers after a write lands.
 func NotifyWriteObservers(ctx context.Context, evt WriteEvent) {
-	writeMu.RLock()
-	entries := slices.Clone(writeObservers)
-	writeMu.RUnlock()
-	for _, e := range entries {
-		e.obs(ctx, evt)
+	for observe := range writeObservers.All() {
+		observe(ctx, evt)
 	}
 }

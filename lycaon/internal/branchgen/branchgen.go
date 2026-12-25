@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/observerset"
 )
 
 // Registry holds the engine-start nonce and per-branch generation counters.
@@ -24,8 +26,7 @@ type Registry struct {
 	nonce  string
 	mu     sync.RWMutex
 	byRoot map[string]uint64
-	nextID uint64
-	subs   map[uint64]func(branchRoot string)
+	subs   observerset.Set[func(branchRoot string)]
 }
 
 // New creates an incarnation registry with a fresh random engine-start nonce.
@@ -37,7 +38,6 @@ func New() *Registry {
 	return &Registry{
 		nonce:  hex.EncodeToString(raw[:]),
 		byRoot: make(map[string]uint64),
-		subs:   make(map[uint64]func(branchRoot string)),
 	}
 }
 
@@ -47,22 +47,7 @@ func (r *Registry) Subscribe(fn func(branchRoot string)) func() {
 	if r == nil || fn == nil {
 		return func() {}
 	}
-	r.mu.Lock()
-	if r.subs == nil {
-		r.subs = make(map[uint64]func(branchRoot string))
-	}
-	r.nextID++
-	id := r.nextID
-	r.subs[id] = fn
-	r.mu.Unlock()
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			r.mu.Lock()
-			delete(r.subs, id)
-			r.mu.Unlock()
-		})
-	}
+	return r.subs.Add(fn)
 }
 
 func normalizeKey(branchRoot string) string {
@@ -97,13 +82,9 @@ func (r *Registry) Advance(branchRoot string) string {
 	r.mu.Lock()
 	gen := r.byRoot[key] + 1
 	r.byRoot[key] = gen
-	var listeners []func(string)
-	for _, fn := range r.subs {
-		listeners = append(listeners, fn)
-	}
 	r.mu.Unlock()
 	token := r.formatToken(key, gen, 0)
-	for _, fn := range listeners {
+	for fn := range r.subs.All() {
 		fn(key)
 	}
 	return token
