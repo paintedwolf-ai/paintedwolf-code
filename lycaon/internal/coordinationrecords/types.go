@@ -176,12 +176,12 @@ type Deps struct {
 	ParentSessionID string
 	RootSessionID   string
 	ProjectID       string
-	ChatSessionID  string
-	ActiveRootPath string
-	IsWorker       bool
-	WorkerID       string
-	WorkerJobID    string
-	ActiveRunID    string
+	ChatSessionID   string
+	ActiveRootPath  string
+	IsWorker        bool
+	WorkerID        string
+	WorkerJobID     string
+	ActiveRunID     string
 	// ActiveRunErr says the active run is unknown. Reads that depend on it fail
 	// rather than answer as if no run were active.
 	ActiveRunErr      error

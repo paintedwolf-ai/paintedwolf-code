@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/turnreadertest"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -38,7 +39,16 @@ type nestedNode struct {
 	actor     workerrecords.Actor
 }
 
-func TestWorkersOfWorkersChatRecordsAndBranchIsolation(t *testing.T) {
+type nestedWorkerTree struct {
+	sqlDB     *db.Store
+	recStore  *workerrecords.Store
+	nodes     []*nestedNode
+	byName    map[string]*nestedNode
+	manifests map[string]checkpoint.Manifest
+}
+
+func seedNestedWorkerTree(t *testing.T) *nestedWorkerTree {
+	t.Helper()
 	ctx := t.Context()
 	sqlDB := testdbfixture.Open(t, "workers-of-workers.db")
 	now := timelayout.Format(time.Now().UTC())
@@ -67,11 +77,8 @@ func TestWorkersOfWorkersChatRecordsAndBranchIsolation(t *testing.T) {
 		filesJSON, err := json.Marshal([]string{n.path})
 		testutil.FailErr(t, "marshal files "+n.name, err)
 		resultJSON, err := json.Marshal(api.WorkerResult{
-			Status: "complete",
-			CompletionReport: &api.WorkerCompletionReport{
-				LegStatus: "complete",
-				Brief:     "report from " + n.name,
-			},
+			Status:           "complete",
+			CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete", Brief: "report from " + n.name},
 		})
 		testutil.FailErr(t, "marshal result "+n.name, err)
 		_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_jobs (
@@ -106,6 +113,35 @@ func TestWorkersOfWorkersChatRecordsAndBranchIsolation(t *testing.T) {
 		}
 		byName[n.name] = n
 	}
+	return &nestedWorkerTree{sqlDB: sqlDB, recStore: recStore, nodes: nodes, byName: byName, manifests: manifests}
+}
+
+func TestWorkersOfWorkersChatRecordsAndBranchIsolation(t *testing.T) {
+	ctx := t.Context()
+	tree := seedNestedWorkerTree(t)
+	assertNestedChatDelivery(t, tree)
+	assertNestedCoordinationRecords(t, tree)
+
+	// Verify waitWorkerKnown follows the parent->child relation across depths and branches.
+	known := waitWorkerKnown(tree.recStore, stubWaitJobs{})
+	if !known(ctx, "sess-root", "w1") || !known(ctx, "sess-root", "w2") || known(ctx, "sess-root", "v1") || known(ctx, "sess-root", "v2") {
+		t.Fatalf("root waitWorkerKnown violated parent->child scope")
+	}
+	if !known(ctx, "sess-w1", "v1") || known(ctx, "sess-w1", "v2") || known(ctx, "sess-w1", "w2") {
+		t.Fatalf("w1 waitWorkerKnown violated parent->child scope")
+	}
+	if !known(ctx, "sess-w2", "v2") || known(ctx, "sess-w2", "v1") || known(ctx, "sess-w2", "w1") {
+		t.Fatalf("w2 waitWorkerKnown violated parent->child scope")
+	}
+	if known(ctx, "sess-v1", "w1") || known(ctx, "sess-v1", "v2") {
+		t.Fatalf("v1 waitWorkerKnown should know no child workers")
+	}
+}
+
+func assertNestedChatDelivery(t *testing.T, tree *nestedWorkerTree) {
+	t.Helper()
+	ctx := t.Context()
+	recStore, byName := tree.recStore, tree.byName
 
 	// Send instructions down and reports up across both branches and depths.
 	type expectedDelivery struct {
@@ -207,6 +243,12 @@ func TestWorkersOfWorkersChatRecordsAndBranchIsolation(t *testing.T) {
 
 	// Verify coordination records (workers, worker_rounds, worker_reports, worker_paths,
 	// overlay_paths) across root, middle workers, and leaf workers.
+}
+
+func assertNestedCoordinationRecords(t *testing.T, tree *nestedWorkerTree) {
+	t.Helper()
+	ctx := t.Context()
+	sqlDB, recStore, nodes, byName, manifests := tree.sqlDB, tree.recStore, tree.nodes, tree.byName, tree.manifests
 	services := worker.NewSQLServices(sqlDB, 2)
 	roster := appWorkerRosterSource{
 		projectID:   testdbseed.DefaultProjectID,
@@ -345,21 +387,6 @@ func TestWorkersOfWorkersChatRecordsAndBranchIsolation(t *testing.T) {
 	checkRecords("w2", "sess-w2", "sess-root", byName["w2"].workerID, true, []string{"w2", "v2"})
 	checkRecords("v1", "sess-v1", "sess-w1", byName["v1"].workerID, true, []string{"v1"})
 	checkRecords("v2", "sess-v2", "sess-w2", byName["v2"].workerID, true, []string{"v2"})
-
-	// Verify waitWorkerKnown follows the parent->child relation across depths and branches.
-	known := waitWorkerKnown(recStore, stubWaitJobs{})
-	if !known(ctx, "sess-root", "w1") || !known(ctx, "sess-root", "w2") || known(ctx, "sess-root", "v1") || known(ctx, "sess-root", "v2") {
-		t.Fatalf("root waitWorkerKnown violated parent->child scope")
-	}
-	if !known(ctx, "sess-w1", "v1") || known(ctx, "sess-w1", "v2") || known(ctx, "sess-w1", "w2") {
-		t.Fatalf("w1 waitWorkerKnown violated parent->child scope")
-	}
-	if !known(ctx, "sess-w2", "v2") || known(ctx, "sess-w2", "v1") || known(ctx, "sess-w2", "w1") {
-		t.Fatalf("w2 waitWorkerKnown violated parent->child scope")
-	}
-	if known(ctx, "sess-v1", "w1") || known(ctx, "sess-v1", "v2") {
-		t.Fatalf("v1 waitWorkerKnown should know no child workers")
-	}
 }
 
 type stubWaitJobs struct{}
