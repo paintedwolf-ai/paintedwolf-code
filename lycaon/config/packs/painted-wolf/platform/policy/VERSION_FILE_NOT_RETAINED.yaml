@@ -1,5 +1,5 @@
 spec_version: "1.0"
-id: PYTHON_VERSION_NOT_RETAINED
+id: VERSION_FILE_NOT_RETAINED
 kind: policy
 on: tool.post_invoke
 selector:
@@ -8,11 +8,11 @@ requires_facts: [paintedwolf.path, paintedwolf.version_not_retained, paintedwolf
 when: paintedwolf.version_not_retained
 effect: warn
 x-paintedwolf-category: informational
-x-paintedwolf-emit: guard:python
-message: Python opened a version that has no file
-what: 'Python could not open {{ paintedwolf.version_path }} — the source ledger did not retain bytes for that version of {{ paintedwolf.path }}.'
+x-paintedwolf-emit: guard:version_file
+message: A program opened a version that has no file
+what: 'The program could not open {{ paintedwolf.version_path }} — the source ledger did not retain bytes for that version of {{ paintedwolf.path }}.'
 cause: Version files exist only for versions whose bytes the ledger retained; absent, directory, evicted, or withheld versions have no file.
-why: The program sees an ordinary missing file, which does not mean that the path was mistyped.
+why: The file is missing because its bytes were not kept, not because the path was mistyped.
 fix: 'Query source_changes for {{ paintedwolf.path }} where version_path IS NOT NULL to list the versions that have readable files.'
 instead: List retained versions in source_changes for this path
 x-paintedwolf-scenarios:

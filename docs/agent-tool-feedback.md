@@ -67,7 +67,7 @@ Direct `python` and managed `command` runs emit `PYTHON_PATH_OUTSIDE_FOLDERS` (`
 
 Facts are bounded before projection: `python_outside_attempts` (saturating, for the whole call), `python_outside_paths_display` (screened, quoted, control-escaped display of up to 8 first-seen distinct paths within 128 UTF-8 bytes, or empty when none can be shown; discovery can fill all 8 slots and hide later explicit paths behind the omission marker), `python_outside_withheld` (a refused path over 4096 bytes was withheld from the display), `python_folders_display` (active-first folder variables within 80 UTF-8 bytes, or empty; the pack states the empty cases), and `python_outside_read_route` (`command`, `read`, or `attach`, deriving `python_outside_route_command` and `python_outside_route_read`).
 
-A Python program that opens a version file whose bytes were not kept sees a missing file. The result carries `PYTHON_VERSION_NOT_RETAINED` with the facts of `READ_PATH_NOT_FOUND`.
+A program that opens a version file whose bytes were not kept sees a missing file, in Python and in a command. The result of the call carries `VERSION_FILE_NOT_RETAINED` with the facts of `READ_PATH_NOT_FOUND`.
 
 ### Published credential references
 

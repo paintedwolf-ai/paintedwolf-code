@@ -36,9 +36,9 @@ type ToolResultFacts struct {
 	// PythonOutsidePaths records post-activation outside-path denials observed
 	// across one or more Portable Python executions within this tool call.
 	PythonOutsidePaths *PythonOutsidePaths
-	// PythonLostVersion is the first retained-version file a Python program of
-	// this call asked for that has none. The program itself sees a missing file.
-	PythonLostVersion *PythonLostVersion
+	// LostVersion is the first version file that this call asked for and
+	// that is not kept. The program itself sees a missing file.
+	LostVersion *LostVersion
 	// IndexWatch is the Git index a command started with; post-invoke guidance
 	// releases it.
 	IndexWatch indexwatch.Snapshot
@@ -63,16 +63,16 @@ func (f ToolResultFacts) WithPythonReferencePlaces(observations ...PythonReferen
 	return f
 }
 
-// PythonLostVersion names a version of a source file whose bytes are not kept.
-type PythonLostVersion struct {
+// LostVersion names a version of a source file whose bytes are not kept.
+type LostVersion struct {
 	Path        string
 	VersionPath string
 }
 
-// WithPythonLostVersion keeps the first one of the call.
-func (f ToolResultFacts) WithPythonLostVersion(lost *PythonLostVersion) ToolResultFacts {
-	if f.PythonLostVersion == nil {
-		f.PythonLostVersion = lost
+// WithLostVersion keeps the first one of the call.
+func (f ToolResultFacts) WithLostVersion(lost *LostVersion) ToolResultFacts {
+	if f.LostVersion == nil {
+		f.LostVersion = lost
 	}
 	return f
 }
@@ -244,7 +244,7 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	}
 	next = next.WithPythonReferencePlaces(other.PythonUnresolvedPlaces...)
 	next = next.WithPythonOutsidePaths(other.PythonOutsidePaths)
-	next = next.WithPythonLostVersion(other.PythonLostVersion)
+	next = next.WithLostVersion(other.LostVersion)
 	next.Confine = f.Confine.Merge(other.Confine)
 	next.CommandExitedZero = f.CommandExitedZero || other.CommandExitedZero
 	if other.IndexWatch.Active() {
