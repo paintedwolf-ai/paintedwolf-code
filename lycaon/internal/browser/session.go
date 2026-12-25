@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -79,7 +80,14 @@ func launchHeadless(ctx context.Context, opts LaunchOptions) (*launchedBrowser, 
 	// folder lives in the profile too: inside the browser's roots, on the same file system.
 	downloads := filepath.Join(profileDir, "downloads")
 	tempDir := filepath.Join(profileDir, "tmp")
-	if err := errors.Join(os.Mkdir(downloads, 0o700), os.Mkdir(tempDir, 0o700)); err != nil {
+	defaultProfile := filepath.Join(profileDir, "Default")
+	prefs, _ := json.Marshal(map[string]any{"download": map[string]any{"default_directory": downloads}})
+	if err := errors.Join(
+		os.Mkdir(downloads, 0o700),
+		os.Mkdir(tempDir, 0o700),
+		os.Mkdir(defaultProfile, 0o700),
+		os.WriteFile(filepath.Join(defaultProfile, "Preferences"), prefs, 0o600),
+	); err != nil {
 		_ = os.RemoveAll(profileDir)
 		return nil, browserengine.Reject(policycode.BrowserUnavailable, map[string]any{
 			"reason": "profile_dir_failed",

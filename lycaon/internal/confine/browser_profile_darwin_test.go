@@ -16,7 +16,7 @@ import (
 var sandboxOperations = []string{
 	"appleevent-send", "device-camera", "device-microphone", "distributed-notification-post",
 	"dynamic-code-generation", "file-clone", "file-map-executable", "hid-control",
-	"iokit-get-properties", "iokit-open", "iokit-set-properties",
+	"iokit-get-properties", "iokit-open-user-client", "iokit-set-properties",
 	"ipc-posix-sem", "ipc-posix-shm-read-data", "ipc-posix-shm-write-data", "ipc-sysv-msg", "ipc-sysv-sem", "ipc-sysv-shm",
 	"mach-bootstrap", "mach-lookup", "mach-priv-host-port", "mach-priv-task-port", "mach-register", "mach-task-name",
 	"nvram-get", "nvram-set", "process-exec", "process-fork", "process-info-listpids", "process-info-pidinfo",
