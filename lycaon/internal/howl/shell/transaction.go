@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 )
 
 type transaction struct {
@@ -29,36 +30,26 @@ type mark struct {
 	dropped  map[string]bool
 }
 
-// boundary runs a statement that opens, marks or ends a transaction. Once it
-// has begun it runs to its end: the driver answers that the context ended even
-// if the statement took effect, and the host must know which.
-func (s *workspaceStore) boundary(ctx context.Context, sql string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	_, err := s.c.ExecContext(context.WithoutCancel(ctx), sql)
-	return err
-}
-
 // rollback ends an open transaction, also when the context has ended.
 func (s *workspaceStore) rollback(ctx context.Context) error {
 	if s.autocommit() {
 		return nil
 	}
-	return s.boundary(context.WithoutCancel(ctx), "ROLLBACK")
+	return sqlconn.Change(context.WithoutCancel(ctx), s.c, "ROLLBACK")
 }
 
 // transact runs work in the program's transaction, or in one of its own that
 // ends with it. A later statement never runs in what a failed one left open.
+// SQLite itself ends the program's transaction when it interrupts a write.
 func (s *session) transact(ctx context.Context, work func(own bool) error) (err error) {
 	own := s.store.autocommit()
+	defer func() {
+		if err != nil && (own || s.store.autocommit()) {
+			err = s.takeBack(ctx, err)
+		}
+	}()
 	if own {
-		defer func() {
-			if err != nil {
-				err = s.takeBack(ctx, err)
-			}
-		}()
-		if err := s.store.boundary(ctx, "BEGIN"); err != nil {
+		if err := sqlconn.Change(ctx, s.store.c, "BEGIN"); err != nil {
 			return err
 		}
 	}
@@ -104,7 +95,7 @@ func (s *session) admitWrite(ctx context.Context, p *admit.Plan, deps proof, own
 		return err
 	}
 	if own {
-		if err := s.store.boundary(ctx, "COMMIT"); err != nil {
+		if err := sqlconn.Change(ctx, s.store.c, "COMMIT"); err != nil {
 			return err
 		}
 	}
@@ -112,7 +103,7 @@ func (s *session) admitWrite(ctx context.Context, p *admit.Plan, deps proof, own
 		return err
 	}
 	if own {
-		if err := s.store.boundary(ctx, "BEGIN IMMEDIATE"); err != nil {
+		if err := sqlconn.Change(ctx, s.store.c, "BEGIN IMMEDIATE"); err != nil {
 			return err
 		}
 	}
@@ -145,7 +136,7 @@ func (tx *transaction) mark(deps proof) {
 
 func (s *session) finish(ctx context.Context, sql string) error {
 	if !s.store.tx.dirty {
-		if err := s.store.boundary(ctx, sql); err != nil {
+		if err := sqlconn.Change(ctx, s.store.c, sql); err != nil {
 			return err
 		}
 		s.store.tx = transaction{}
@@ -178,19 +169,12 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if _, err := s.store.c.ExecContext(ctx, "INSERT INTO main.howl_affected VALUES(?,?)", commit.Generation, commit.Affected); err != nil {
 		return err
 	}
-	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
-	err = s.store.publish(ctx, ids, func() error {
-		err := s.store.boundary(ctx, sql)
-		if err == nil {
-			s.store.generations["main"] = commit.Generation
-			s.result.Commits = append(s.result.Commits, commit)
-			s.result.IncompleteEvidence = s.result.IncompleteEvidence || commit.Partial
-			s.store.tx = transaction{}
-		}
+	if err := s.commit(ctx, sql, func() {
+		s.store.generations["main"] = commit.Generation
+		s.result.Commits = append(s.result.Commits, commit)
+		s.result.IncompleteEvidence = s.result.IncompleteEvidence || commit.Partial
+	}); err != nil {
 		return err
-	})
-	if err != nil {
-		return fmt.Errorf("workspace publication: %w", err)
 	}
 	s.store.releaseWriter()
 	if commit.Partial {
@@ -198,6 +182,29 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	}
 	return errors.Join(s.flush(ctx), s.store.deliverIntents(ctx))
 }
+
+// commit is the one way a transaction that wrote is saved, in the database
+// itself or in a program's staged copy. After a refused copy it saves nothing
+// and takes the transaction back.
+func (s *session) commit(ctx context.Context, sql string, saved func()) error {
+	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
+	err := s.store.publish(ctx, ids, func() error {
+		if err := s.copyState.Commit(func() error { return sqlconn.Change(ctx, s.store.c, sql) }); err != nil {
+			return err
+		}
+		saved()
+		s.store.tx = transaction{}
+		return nil
+	})
+	if Kind(err) == RecordsCopyRefused {
+		return s.takeBack(ctx, err)
+	}
+	if err != nil {
+		return fmt.Errorf("workspace publication: %w", err)
+	}
+	return nil
+}
+
 func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 	tx := &s.store.tx
 	outer := s.store.autocommit()
@@ -229,7 +236,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 			return s.finish(ctx, p.SQL)
 		}
 	}
-	if err := s.store.boundary(ctx, p.SQL); err != nil {
+	if err := sqlconn.Change(ctx, s.store.c, p.SQL); err != nil {
 		return err
 	}
 	switch p.Control {
@@ -261,67 +268,19 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 	return nil
 }
 
-// AlreadyCommittedError prevents a delivery retry from replaying even a
-// prefix. Result.Commits contains the complete durable receipt sequence.
 // ErrOperationConflict reports that an operation_id was already committed with
 // a different request binding.
 var ErrOperationConflict = errors.New("operation identity conflict")
 
+// AlreadyCommittedError prevents a delivery retry from replaying even a
+// prefix. Result.Commits contains the complete durable receipt sequence.
 type AlreadyCommittedError struct{ OperationID string }
 
 func (*AlreadyCommittedError) Error() string { return "operation already committed" }
 
 func (s *session) checkDelivery(ctx context.Context) error {
-	if s.store.in.OperationID == "" {
-		return nil
-	}
-	count := "NULL"
-	if s.store.catalog == catalogVersion {
-		count = "(SELECT rows FROM main.howl_affected AS a WHERE a.generation=c.generation)"
-	}
-	rows, err := s.store.c.QueryContext(ctx, "SELECT ordinal,generation,partial,binding,inputs,"+count+" FROM main.howl_commits AS c WHERE operation=? ORDER BY ordinal", s.store.in.OperationID)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	var prior []Commit
-	deps := proof{}
-	for rows.Next() {
-		c := Commit{OperationID: s.store.in.OperationID}
-		var binding string
-		var affected *int64
-		if err := rows.Scan(&c.Ordinal, &c.Generation, &c.Partial, &binding, &c.inputs, &affected); err != nil {
-			return err
-		}
-		if affected != nil {
-			c.Affected = *affected
-			c.AffectedKnown = true
-		}
-		if binding != s.store.in.Binding {
-			return classify(Stale, ErrOperationConflict)
-		}
-		inputs := c.InputGenerations()
-		if gen, ok := inputs[s.store.leases["main"].RootID]; !ok || gen != c.Generation-1 {
-			return fail(Recovery, "invalid receipt identity")
-		}
-		for id, g := range inputs {
-			if id == "" || g < -1 {
-				return fail(Recovery, "invalid receipt generation")
-			}
-			deps.add(Source{Root: id, Relation: "workspace"})
-		}
-		if c.Ordinal != len(prior)+1 || c.Generation <= 0 || c.Generation > s.store.generations["main"] || len(prior) >= MaxStatements {
-			return fail(Recovery, "invalid operation receipt")
-		}
-		prior = append(prior, c)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if len(prior) == 0 {
-		return nil
-	}
-	if err := s.store.authorize(ctx, deps); err != nil {
+	prior, err := s.store.priorCommits(ctx)
+	if err != nil || len(prior) == 0 {
 		return err
 	}
 	s.result.Commits = prior
@@ -329,6 +288,58 @@ func (s *session) checkDelivery(ctx context.Context) error {
 		s.result.IncompleteEvidence = s.result.IncompleteEvidence || c.Partial
 	}
 	return &AlreadyCommittedError{s.store.in.OperationID}
+}
+
+// priorCommits returns what this operation already committed, once the caller
+// may still read every root those commits rest on.
+func (s *workspaceStore) priorCommits(ctx context.Context) ([]Commit, error) {
+	if s.in.OperationID == "" {
+		return nil, nil
+	}
+	count := "NULL"
+	if s.catalog == catalogVersion {
+		count = "(SELECT rows FROM main.howl_affected AS a WHERE a.generation=c.generation)"
+	}
+	rows, err := s.c.QueryContext(ctx, "SELECT ordinal,generation,partial,binding,inputs,"+count+" FROM main.howl_commits AS c WHERE operation=? ORDER BY ordinal", s.in.OperationID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var prior []Commit
+	deps := proof{}
+	for rows.Next() {
+		c := Commit{OperationID: s.in.OperationID}
+		var binding string
+		var affected *int64
+		if err := rows.Scan(&c.Ordinal, &c.Generation, &c.Partial, &binding, &c.inputs, &affected); err != nil {
+			return nil, err
+		}
+		if affected != nil {
+			c.Affected = *affected
+			c.AffectedKnown = true
+		}
+		if binding != s.in.Binding {
+			return nil, classify(Stale, ErrOperationConflict)
+		}
+		inputs := c.InputGenerations()
+		if gen, ok := inputs[s.leases["main"].RootID]; !ok || gen != c.Generation-1 {
+			return nil, fail(Recovery, "invalid receipt identity")
+		}
+		for id, g := range inputs {
+			if id == "" || g < -1 {
+				return nil, fail(Recovery, "invalid receipt generation")
+			}
+			deps.add(Source{Root: id, Relation: "workspace"})
+		}
+		if c.Ordinal != len(prior)+1 || c.Generation <= 0 || c.Generation > s.generations["main"] || len(prior) >= MaxStatements {
+			return nil, fail(Recovery, "invalid operation receipt")
+		}
+		prior = append(prior, c)
+	}
+	if err := rows.Err(); err != nil || len(prior) == 0 {
+		return nil, err
+	}
+	return prior, s.authorize(ctx, deps)
 }
 
 // Assert the generation vector while SQLite holds the read locks. A change

@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -56,7 +57,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		}
 		return &toolrejection.ToolReject{Code: policycode.CommandDatabaseStopped, Data: data, NoFallback: true}
 	}
-	code := classifyDatabaseKind(data, reason)
+	code := classifyDatabaseKind(data, reason, err)
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
 }
 
@@ -94,8 +95,9 @@ func noteDatabaseShape(data map[string]any, reason shell.UnsupportedShapeReason)
 }
 
 // classifyDatabaseKind records the one typed cause for a stop and selects its
-// code. Shell and Python stops share it so both describe a cause alike.
-func classifyDatabaseKind(data map[string]any, reason shell.ErrorKind) policycode.Code {
+// code. Shell and Python stops share it so both describe a cause alike. A
+// settled program keeps only its reason, without err.
+func classifyDatabaseKind(data map[string]any, reason shell.ErrorKind, err error) policycode.Code {
 	code := policycode.CommandDatabaseStopped
 	switch reason {
 	case shell.ReadOnly:
@@ -103,7 +105,9 @@ func classifyDatabaseKind(data map[string]any, reason shell.ErrorKind) policycod
 	case shell.Syntax, shell.UnknownObject, shell.Unsupported:
 		data["database_invalid"] = true
 	case shell.UnknownName:
-		data["database_unknown_name"] = true
+		code = policycode.CommandDatabaseNameUnknown
+	case shell.AttachRefused:
+		data["database_attach"] = true
 	case shell.Uncertain:
 		data["database_uncertain"] = true
 		code = policycode.CommandDatabaseStateUnverified
@@ -127,6 +131,64 @@ func classifyDatabaseKind(data map[string]any, reason shell.ErrorKind) policycod
 		data["database_execution"] = true
 	case shell.Interrupted:
 		data["database_interrupted"] = true
+	case shell.RecordsReadOnly:
+		target, _ := shell.RecordsWrite(err)
+		data["records_write_target"] = target
+		code = policycode.CommandRecordsReadOnly
+	case shell.RecordsFilterRequired:
+		if missing, ok := shell.RecordsFilter(err); ok {
+			data["database_relation"] = string(missing.Relation)
+			data["records_required"] = missing.Column
+			if r, ok := recordrelations.Lookup(string(missing.Relation)); ok {
+				data["records_example"] = r.Example()
+			}
+		}
+		code = policycode.CommandRecordsFilterRequired
+	case shell.RecordsNotAvailable:
+		if denied, ok := shell.RecordsDenied(err); ok {
+			if denied.Relation != "" {
+				data["database_relation"] = string(denied.Relation)
+			}
+			if denied.Kind != "" {
+				data["records_kind"] = string(denied.Kind)
+			}
+			if denied.Reader != "" {
+				data["records_reader"] = denied.Reader
+			}
+			if denied.Scope != "" {
+				data["records_scope"] = denied.Scope
+			}
+			switch denied.Reason {
+			case recordrelations.ApprovalDenied:
+				data["records_approval_denied"] = true
+			case recordrelations.ApprovalUnanswered:
+				data["records_approval_unanswered"] = true
+			case recordrelations.ApprovalOtherKinds:
+				data["records_approval_other_kinds"] = true
+			case recordrelations.ApprovalInTransaction:
+				data["records_approval_in_transaction"] = true
+			case recordrelations.ApprovalRequired:
+				data["records_approval_required"] = true
+			}
+		}
+		code = policycode.CommandRecordsNotAvailable
+	case shell.RecordsCopyRefused:
+		if copyErr, ok := shell.RecordsCopy(err); ok {
+			if len(copyErr.Relations) > 0 {
+				data["records_read"] = copyErr.Relations
+			}
+			if copyErr.Target != "" {
+				data["records_save_target"] = copyErr.Target
+			}
+		}
+		code = policycode.CommandRecordsCopyRefused
+	case shell.RecordsCoded:
+		if coded, ok := shell.RecordsCodedReject(err); ok {
+			code = coded.RejectCode()
+			for k, v := range coded.RejectData() {
+				data[k] = v
+			}
+		}
 	}
 	return code
 }

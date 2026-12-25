@@ -279,17 +279,21 @@ func TestPythonRootlessAndSoleRootRemovalAfterApproval(t *testing.T) {
 	boundCWD, err := projectpaths.BindPythonCWD(ctx, tcWithRoot, layoutWithRoot, "")
 	testutil.FailErr(t, "bind default cwd before approval", err)
 
-	// 1. Sole root removed after default-cwd approval -> must fail closed before dispatch.
+	// 1. Sole root removed after default-cwd approval -> must fail closed before
+	//    dispatch, also when the session has a scratch folder to start in.
 	runner := &portablePythonRunner{service: &portablepython.Service{}}
-	var tcVanished tools.ToolContext
-	tcVanished.Host.BoundPython = &projectpaths.PythonBoundInvocation{
-		CWD:    boundCWD,
-		HasCWD: true,
-	}
-	_, err = runner.Run(ctx, map[string]any{"code": "print(1)"}, tcVanished)
-	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != policycode.CwdOutOfScope {
-		t.Fatalf("sole root removed after approval: err=%v (reject=%+v), want CWD_OUT_OF_SCOPE", err, reject)
+	for _, scratch := range []string{"", t.TempDir()} {
+		var tcVanished tools.ToolContext
+		tcVanished.Host.SessionScratchDir = scratch
+		tcVanished.Host.BoundPython = &projectpaths.PythonBoundInvocation{
+			CWD:    boundCWD,
+			HasCWD: true,
+		}
+		_, err = runner.Run(ctx, map[string]any{"code": "print(1)"}, tcVanished)
+		reject := toolrejection.AsToolReject(err)
+		if reject == nil || reject.Code != policycode.CwdOutOfScope {
+			t.Fatalf("sole root removed after approval, scratch folder %q: err=%v (reject=%+v), want CWD_OUT_OF_SCOPE", scratch, err, reject)
+		}
 	}
 
 	// 2. Detached-root context (no admitted folders) refuses ordinary code, explicit cwd,

@@ -14,7 +14,7 @@ import (
 // Every Python program of one command runs and saves its own file.
 func TestEachPythonProgramOfACommandRuns(t *testing.T) {
 	p := newProgramHost(t)
-	stagedConsoleService(t, p)
+	requirePythonRuntime(t, p.h.Commands.PortablePython())
 	for _, tc := range []struct{ name, command string }{
 		{"list", "pytest -q test_a.py && pytest -q test_b.py && pytest -q test_c.py"},
 		{"loop", "for f in test_a.py test_b.py test_c.py; do pytest -q $f; done"},

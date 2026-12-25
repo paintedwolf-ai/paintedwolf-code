@@ -74,3 +74,18 @@ func renameLanded(root pythondocuments.HostRootConfig, req pythondocuments.Publi
 func folderLanded(root pythondocuments.HostRootConfig, target pythonruntime.CanonicalTarget) (pythondocuments.PublishResult, bool) {
 	return pythondocuments.PublishResult{CommittedRevision: landedRevision(root, target, "")}, isFolder(root, target)
 }
+
+// timedRevision is the entry's own revision with the time it has now.
+func timedRevision(root pythondocuments.HostRootConfig, req pythondocuments.PublishSetTimesRequest) pythondocuments.DocumentRevision {
+	out := landedRevision(root, req.Target, req.BaseRevision.DiskSHA256)
+	out.DocumentID, out.Version, out.UnsavedDraft = req.BaseRevision.DocumentID, req.BaseRevision.Version, req.BaseRevision.UnsavedDraft
+	return out
+}
+
+// timesLanded cannot tell for an access time alone, which any reading moves.
+func timesLanded(root pythondocuments.HostRootConfig, req pythondocuments.PublishSetTimesRequest) (pythondocuments.PublishResult, bool) {
+	found := timedRevision(root, req)
+	base := req.BaseRevision.BackingIdentity
+	landed := req.Modify != nil && found.HasModTime && found.ModTimeUnixNano == req.Modify.UnixNano() && (base == "" || base == found.BackingIdentity)
+	return pythondocuments.PublishResult{CommittedRevision: found}, landed
+}

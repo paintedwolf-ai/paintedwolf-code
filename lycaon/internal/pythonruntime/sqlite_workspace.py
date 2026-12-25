@@ -9,6 +9,7 @@ import json as _json
 import math as _math
 import os as _os
 import re as _re
+import warnings as _warnings
 import weakref as _weakref
 from collections import deque as _deque
 
@@ -27,17 +28,15 @@ class PartialResultError(DatabaseError):
     """The host cannot establish complete coverage, even for an empty result."""
 
 
-class _HostOperationalError(OperationalError):
-    def __init__(self, code):
-        super().__init__(code)
-        self.host_code = code
+class PartialResultWarning(UserWarning):
+    """The rows are valid, but the host could not read every row there is."""
 
 
-class ReadOnlyError(_HostOperationalError):
+class ReadOnlyError(OperationalError):
     """The managed database is read-only for this invocation."""
 
 
-class QuotaExceededError(_HostOperationalError):
+class QuotaExceededError(OperationalError):
     """The managed database exceeded its host budget or quota."""
 
 
@@ -86,28 +85,25 @@ def connect(database, *args, **kwargs):
     return _Connection(name, isolation_level=iso, autocommit=ac)
 
 
+_error_classes = {
+    "read_only": ReadOnlyError,
+    "limit": QuotaExceededError,
+    "integrity": IntegrityError,
+    "unsupported": ProgrammingError,
+}
+
+
 def _raise_host_error(result):
-    err = result.get("error")
-    if err == "partial":
+    kind = result.get("error_class")
+    if kind == "partial":
         raise PartialResultError("Incomplete analysis. Inspect coverage and diagnostics.")
-    if err == "read_only":
-        raise ReadOnlyError(err)
-    if err in ("budget_exceeded", "limit"):
-        raise QuotaExceededError(err)
-    if result.get("error_class") == "integrity":
-        exc = IntegrityError(err)
-        exc.host_code = err
-        raise exc
-    if err == "edit_request_refused":
+    code = result.get("code") or result["error"]
+    if code == "edit_request_refused":
         exc = OperationalError("The edit request changed no file. If it matched a row, its state and reason are in catalog.edit_plans.")
-        exc.host_code = err
+        exc.host_code = code
         raise exc
-    if err == "unsupported":
-        exc = ProgrammingError(err)
-        exc.host_code = err
-        raise exc
-    exc = OperationalError(err)
-    exc.host_code = err
+    exc = _error_classes.get(kind, OperationalError)(result["error"])
+    exc.host_code = code
     raise exc
 
 
@@ -349,6 +345,13 @@ class _Cursor(_Resource):
         self.description = None
         self.rowcount = -1
         self.lastrowid = None
+        self.incomplete = False
+
+    def _note(self, reply):
+        if reply.get("incomplete") and not self.incomplete:
+            self.incomplete = True
+            _warnings.warn("Incomplete rows. A missing row does not prove absence. Read coverage for the reason.",
+                           PartialResultWarning, skip_file_prefixes=(__file__,))
 
     def __del__(self):
         if getattr(self, "_id", None):
@@ -368,6 +371,7 @@ class _Cursor(_Resource):
         self._received.clear()
         self.description = None
         self.rowcount = -1
+        self.incomplete = False
         result = self.connection._call(
             "execute",
             connection=self.connection._id,
@@ -383,6 +387,7 @@ class _Cursor(_Resource):
         self.rowcount = result.get("rowcount", -1)
         if "lastrowid" in result:
             self.lastrowid = result["lastrowid"]
+        self._note(result)
         return self
 
     def executemany(self, sql, seq_of_parameters):
@@ -457,6 +462,7 @@ class _Cursor(_Resource):
                 self._finish()
                 self.rowcount = reply.get("rowcount", self.rowcount)
                 self.lastrowid = reply.get("lastrowid", self.lastrowid)
+            self._note(reply)
         return bool(self._received)
 
     def _take(self):
@@ -480,4 +486,7 @@ class _Cursor(_Resource):
         return out
 
     def fetchall(self):
-        return self.fetchmany(2**63 - 1)
+        out = []
+        while self._receive(32):
+            out.append(self._take())
+        return out

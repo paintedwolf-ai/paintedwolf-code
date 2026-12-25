@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -19,7 +20,7 @@ import (
 // shipped Python help. Never execute a second copy of the authored query.
 func callerLesson(t *testing.T, help string) (program, query, symbol string) {
 	t.Helper()
-	blocks := databaseBlocks(t, help)["python"]
+	blocks := programtest.CodeBlocks(t, help)["python"]
 	if len(blocks) != 1 {
 		t.Fatalf("expected one caller program, got %d", len(blocks))
 	}
@@ -43,35 +44,6 @@ func callerLesson(t *testing.T, help string) (program, query, symbol string) {
 		t.Fatalf("expected one bound symbol in %q", query)
 	}
 	return blocks[0], query, symbol
-}
-
-func databasePythonHeader(t *testing.T, text string) string {
-	t.Helper()
-	blocks := databaseBlocks(t, text)["python"]
-	if len(blocks) == 0 {
-		return ""
-	}
-	header, _, ok := strings.Cut(blocks[0], "\n    ")
-	if !ok || len(blocks) != 1 {
-		t.Fatal("expected one executable Python connection")
-	}
-	return header
-}
-
-func databaseBlocks(t *testing.T, text string) map[string][]string {
-	t.Helper()
-	blocks := map[string][]string{}
-	for i, body := range strings.Split(text, "```") {
-		if i%2 == 0 {
-			continue
-		}
-		lang, code, ok := strings.Cut(body, "\n")
-		if !ok || strings.TrimSpace(code) == "" {
-			t.Fatal("empty code block")
-		}
-		blocks[lang] = append(blocks[lang], code)
-	}
-	return blocks
 }
 
 // The fixture source calls Callee once, on line 2 of source.go.
@@ -139,7 +111,7 @@ func verifyPythonCollision(t *testing.T, f *databaseFixture, run func(map[string
 	if !ok {
 		t.Fatal("collision lost targeted help")
 	}
-	header := databasePythonHeader(t, managed)
+	header := programtest.PythonHeader(t, managed)
 	result := run(map[string]any{"code": header + "\n    for row in db.execute('" + query + "'):\n        print(*row, sep='|')\n"})
 	if result.Stdout != cli.Stdout || result.Workspace.Rows != 1 || result.Workspace.Refused != 0 {
 		t.Fatalf("colliding guest %+v", result)

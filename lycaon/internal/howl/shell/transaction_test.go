@@ -24,11 +24,55 @@ func stopAt(h *testHost, n int, stop func()) (reached func() bool) {
 	return func() bool { h.step = nil; return steps >= n }
 }
 
-// A statement that fails leaves the program's transaction as it found it, open
-// or not. Its time runs out at each step of the host and before each fetch.
+// holds asks SQLite itself whether a database is attached.
+func holds(t *testing.T, s *workspaceStore, alias string) (found bool) {
+	t.Helper()
+	testutil.FailErr(t, "list databases", s.c.QueryRowContext(t.Context(), "SELECT EXISTS(SELECT 1 FROM pragma_database_list WHERE name=?)", alias).Scan(&found))
+	return found
+}
+
+// A work limit that interrupts a write ends the program's transaction, as in
+// every SQLite client. The host then keeps nothing of it either.
+func TestInterruptedWriteEndsTheTransaction(t *testing.T) {
+	h := graphHost(t)
+	r, err := OpenReader(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{mainPath}})
+	testutil.FailErr(t, "open reader", err)
+	defer r.Close()
+	run := func(sql string) error {
+		c, err := r.Execute(sql, Parameters{})
+		if err != nil {
+			return err
+		}
+		return c.Close()
+	}
+	for _, sql := range []string{"CREATE TEMP TABLE kept(n)", "BEGIN", "SAVEPOINT a", "INSERT INTO kept VALUES(1)"} {
+		testutil.FailErr(t, sql, run(sql))
+	}
+	if err := run("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) INSERT INTO kept SELECT count(*) FROM n"); Kind(err) != BudgetExceeded {
+		t.Fatalf("endless write: %v", err)
+	}
+	if !r.s.store.autocommit() || len(r.s.store.tx.marks) != 0 {
+		t.Fatalf("transaction open %t, savepoints %v", !r.s.store.autocommit(), r.s.store.tx.marks)
+	}
+	c, err := r.Execute("SELECT count(*) FROM kept", Parameters{})
+	testutil.FailErr(t, "count", err)
+	row, err := c.Next()
+	testutil.FailErr(t, "read count", err)
+	testutil.FailErr(t, "close count", c.Close())
+	if len(row) != 1 || row[0] != int64(0) {
+		t.Fatalf("rows after the interrupted write: %v, want 0", row)
+	}
+	testutil.FailErr(t, "begin again", run("BEGIN"))
+	testutil.FailErr(t, "roll back", r.Rollback())
+}
+
+// A read, an attachment or a control statement that fails leaves the connection
+// as it found it: the program's transaction, and the databases attached. Its
+// time runs out at each step of the host and before each fetch.
 func TestReaderKeepsItsTransactionAtEveryStep(t *testing.T) {
 	type statement struct {
 		sql         string
+		bind        []any
 		opens, ends bool
 	}
 	query := statement{sql: "SELECT n FROM saved"}
@@ -38,6 +82,7 @@ func TestReaderKeepsItsTransactionAtEveryStep(t *testing.T) {
 		"schema":      {{sql: "SELECT name FROM sqlite_schema"}},
 		"transaction": {{sql: "BEGIN", opens: true}, query, {sql: "COMMIT", ends: true}},
 		"taken back":  {{sql: "BEGIN", opens: true}, query, {sql: "ROLLBACK", ends: true}},
+		"peer":        {{sql: "ATTACH ? AS peer", bind: []any{"/db/peer.db"}}, query, {sql: "DETACH peer"}},
 		"savepoint":   {{sql: "SAVEPOINT a", opens: true}, query, {sql: "RELEASE a", ends: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -48,8 +93,8 @@ func TestReaderKeepsItsTransactionAtEveryStep(t *testing.T) {
 				for n := 1; ; n++ {
 					r, err := OpenReader(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{mainPath}})
 					testutil.FailErr(t, "open reader", err)
-					read := func(sql string) error {
-						c, err := r.Execute(sql, Parameters{})
+					read := func(s statement) error {
+						c, err := r.Execute(s.sql, Parameters{Positional: s.bind})
 						for err == nil {
 							h.at()
 							var row []any
@@ -62,7 +107,7 @@ func TestReaderKeepsItsTransactionAtEveryStep(t *testing.T) {
 					reached := stopAt(h, n, func() { time.Sleep(sqlconn.StatementDeadline + time.Second) })
 					open := false
 					for _, s := range script {
-						if err := read(s.sql); err != nil {
+						if err := read(s); err != nil {
 							failed++
 						} else {
 							open = (open || s.opens) && !s.ends
@@ -70,10 +115,13 @@ func TestReaderKeepsItsTransactionAtEveryStep(t *testing.T) {
 						if r.s.store.autocommit() == open {
 							t.Fatalf("step %d: transaction open after %q: %t, want %t", n, s.sql, !open, open)
 						}
+						if known := r.s.store.leases["peer"] != nil; holds(t, &r.s.store, "peer") != known {
+							t.Fatalf("step %d: after %q the host holds the peer: %t, SQLite: %t", n, s.sql, known, !known)
+						}
 					}
 					done := !reached()
 					testutil.FailErr(t, "roll back", r.Rollback())
-					testutil.FailErr(t, "read again", read(query.sql))
+					testutil.FailErr(t, "read again", read(query))
 					invoke(t, h, fmt.Sprint("add ", n), 0, "", mainPath, "INSERT INTO other VALUES(1)")
 					testutil.FailErr(t, "close", r.Close())
 					if done {

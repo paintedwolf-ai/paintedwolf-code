@@ -6,13 +6,16 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // refusedPythonFileChange returns the refusal of a file change that ended the
@@ -39,14 +42,21 @@ func refusedPythonFileChange(resp *portablepython.ToolResponse) *toolrejection.T
 }
 
 // pythonTerminalRejectionForTurn answers for a program that did not end well,
-// with what it changed all the same.
-func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.ToolContext) *toolrejection.ToolReject {
+// with what it changed all the same. A refusal that the program saw as an
+// exception is not the cause of what it did next, except for a refused copy.
+func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.ToolContext, boundary *sandbox.Boundary) *toolrejection.ToolReject {
 	if resp == nil {
 		return nil
 	}
-	reject := pythonRunRejection(resp, tc)
-	if reject == nil {
+	var reject *toolrejection.ToolReject
+	if resp.CopyRefused != nil {
+		reject = pythonRecordsStop(tc, boundary, shell.RecordsCopyRefused, resp.CopyRefused)
+		reject.Data["program_effects_final"] = true
+	} else if reject = pythonRunRejection(resp, tc); reject == nil {
 		return nil
+	}
+	if reject.Code == policycode.PythonDatabaseProtected {
+		reject.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, nil, "")
 	}
 	completed, uncertain := pythonEffects(resp)
 	reject.Data["command_execution"] = string(toolcontract.CommandExecutionObserved)

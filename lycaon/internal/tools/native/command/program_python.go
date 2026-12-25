@@ -51,6 +51,7 @@ type PythonExecutionResponse struct {
 	Stderr                   string
 	StopCode                 policycode.Code
 	StopMsg                  string
+	Untrusted                bool
 	RedirectSecretReferences []string
 	SecretRequestPosition    string
 	CompletedEffects         int
@@ -187,6 +188,9 @@ func runManagedPython(
 			Terminal:        toolcontract.ProducerFailed,
 			EffectCertainty: toolcontract.EffectUnknown,
 		}, err
+	}
+	if resp.Untrusted {
+		MarkUntrustedOutput(ctx)
 	}
 	if resp.Stdout != "" && streams.Output != nil {
 		if _, werr := io.WriteString(streams.Output, resp.Stdout); werr != nil {

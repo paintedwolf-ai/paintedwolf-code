@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -53,12 +54,12 @@ type stagedRoot struct {
 	image    shell.PreparedImage
 }
 
-func (p *settlementPlan) release(ctx context.Context, keepImages bool) {
+func (p *settlementPlan) release(ctx context.Context) {
 	for i := range p.roots {
 		p.roots[i].prepared.Release()
 	}
 	if p.held != nil {
-		p.held.Release(ctx, keepImages)
+		p.held.Release(ctx)
 		p.held = nil
 	}
 }
@@ -74,7 +75,7 @@ func (s *settlement) settle(ctx context.Context, clean bool) (*DatabaseSettlemen
 	if s.session != nil {
 		defer s.session.closeStages()
 	}
-	if !clean {
+	if !clean || s.copyRefused() {
 		databases, report := s.discard()
 		return databases, report, nil
 	}
@@ -85,7 +86,7 @@ func (s *settlement) settle(ctx context.Context, clean bool) (*DatabaseSettlemen
 	}
 	err := s.ask(ctx, plan)
 	if err == nil && len(plan.roots) == 0 && len(plan.files) == 0 {
-		plan.release(ctx, false)
+		plan.release(ctx)
 		return s.unchanged()
 	}
 	if err == nil {
@@ -97,10 +98,21 @@ func (s *settlement) settle(ctx context.Context, clean bool) (*DatabaseSettlemen
 		err = s.store.Decide(ctx, record, plan.files)
 	}
 	if err != nil {
-		plan.release(ctx, false)
+		plan.release(ctx)
 		return s.refuse(ctx, plan, err)
 	}
 	return s.carryOut(ctx, plan, record)
+}
+
+// copyRefused reports a refused copy of protected records. The program may have
+// caught the refusal and ended cleanly, and still saves nothing. Its connections
+// are closed by now, so no later copy can be refused.
+func (s *settlement) copyRefused() bool {
+	if s.session == nil {
+		return false
+	}
+	_, refused := s.session.copyState.Refused()
+	return refused
 }
 
 // unchanged ends a program that finished cleanly and saved nothing. Rows it
@@ -213,7 +225,12 @@ func (s *settlement) carryOut(ctx context.Context, plan *settlementPlan, record 
 	}
 	err := work.finish(ctx, &record, newSettlementSteps(plan.files))
 	s.overlay.ClearOverlay()
-	plan.release(ctx, err != nil || record.Outcome == DatabaseDecided)
+	plan.release(ctx)
+	if err != nil && record.Outcome != DatabaseDecided {
+		// Every change has its end. The next finish closes the record.
+		slog.WarnContext(ctx, "the record of a finished Python change could not be closed", "execution_id", record.ExecutionID, "error", err)
+		err = nil
+	}
 	databases := record.Databases()
 	if s.session != nil && databases != nil {
 		s.session.deliverReviews(ctx, databases)
@@ -232,7 +249,7 @@ func (s *workspaceSession) deliverReviews(ctx context.Context, databases *Databa
 		// Opening a database to write delivers what is waiting in it.
 		if _, err := shell.Run(context.WithoutCancel(ctx), shell.Invocation{
 			Args: []string{s.access.Roots[root.Root]}, Broker: s.access.Broker, Budget: s.access.Budget,
-			Origin: s.access.Origin, OperationID: root.OperationID, Previews: s.access.Previews[root.Root],
+			Origin: s.access.Origin, Previews: s.access.Previews[root.Root],
 		}); err != nil {
 			root.Reason = string(shell.Kind(err))
 		}

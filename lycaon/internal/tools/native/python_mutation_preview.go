@@ -41,7 +41,7 @@ func (d *PythonMutationDoor) Preview(ctx context.Context, change pythondocuments
 		}
 		return d.previewRename(ctx, source, target)
 	}
-	mutation, err := metadataMutation(ctx, target, timesDescription(change.AccessTime, change.ModifyTime))
+	mutation, err := metadataMutation(ctx, target, timesDescription(change.AccessTime, change.ModifyTime), "")
 	if err != nil {
 		return nil, err
 	}

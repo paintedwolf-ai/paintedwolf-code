@@ -542,7 +542,7 @@ func (p *stagedPublisher) importStaged(ctx context.Context, w Write) error {
 	if _, err := s.store.c.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
 		return err
 	}
-	if err := s.store.boundary(ctx, "BEGIN IMMEDIATE"); err != nil {
+	if err := sqlconn.Change(ctx, s.store.c, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
 	if err := s.store.pin(ctx); err != nil {

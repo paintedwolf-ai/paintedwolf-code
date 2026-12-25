@@ -7,8 +7,10 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -316,7 +318,7 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 		testutil.FailErr(t, "typed refusal", err)
 		var denied command.ProgramOutcome
 		testutil.FailErr(t, "decode denial", json.Unmarshal([]byte(raw), &denied))
-		if denied.Status == 0 || denied.CompletedEffects != 0 || denied.UncertainEffects != 0 || denied.Refusal == nil || denied.Refusal.Code != "COMMAND_DATABASE_STOPPED" || denied.Refusal.Details["database_kind"] != string(shell.ReadOnly) {
+		if denied.Status == 0 || denied.CompletedEffects != 0 || denied.UncertainEffects != 0 || denied.Refusal == nil || denied.Refusal.Code != policycode.CommandDatabaseStopped.String() || denied.Refusal.Details["database_kind"] != string(shell.ReadOnly) {
 			t.Fatalf("read-only %s: %s", route, raw)
 		}
 	}
@@ -609,7 +611,7 @@ func (j *databaseReviewJourney) graphAuthorization(t *testing.T, ctx context.Con
 		testutil.FailErr(t, "dispatch unapproved change", err)
 		var denied command.ProgramOutcome
 		testutil.FailErr(t, "decode graph refusal", json.Unmarshal([]byte(raw), &denied))
-		if denied.Status == 0 || denied.CompletedEffects != 0 || denied.UncertainEffects != 0 || denied.StopCode != "COMMAND_DATABASE_STOPPED" {
+		if denied.Status == 0 || denied.CompletedEffects != 0 || denied.UncertainEffects != 0 || denied.StopCode != policycode.CommandDatabaseStopped.String() {
 			t.Fatal("unexpected graph disposition", denied)
 		}
 		if got := run("SELECT value FROM names").Stdout; got != before {
@@ -631,6 +633,7 @@ func (j *databaseReviewJourney) graphAuthorization(t *testing.T, ctx context.Con
 	blocked(change, "original\n")
 	authorize()
 	testutil.FailErr(t, "replace source", os.WriteFile(source, []byte("package src\nfunc Caller(){ Updated() }\nfunc Updated(){}\n"), 0600))
+	repochangetest.Touch(t, filepath.Dir(source))
 	if _, err := mutations.Versions.Restore(ctx, uuid.NewString(), current, request); err == nil {
 		t.Fatal("stale inverse overwrote an intervening edit")
 	}

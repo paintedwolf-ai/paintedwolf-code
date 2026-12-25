@@ -189,7 +189,7 @@ func undeliveredReviewStop(ds *portablepython.DatabaseSettlement) *toolrejection
 		"program_completed_effects": saved,
 		"program_uncertain_effects": int64(0),
 	}
-	return &toolrejection.ToolReject{Code: classifyDatabaseKind(data, shell.ErrorKind(ds.RootOutcomes[at].Reason)), Data: data, NoFallback: true}
+	return &toolrejection.ToolReject{Code: classifyDatabaseKind(data, shell.ErrorKind(ds.RootOutcomes[at].Reason), nil), Data: data, NoFallback: true}
 }
 
 func settlementFailureDetail(ds *portablepython.DatabaseSettlement) (code policycode.Code, reason string, objects []string) {
@@ -241,5 +241,5 @@ func classifyRefusedSettlement(data map[string]any, reason string, reviewPending
 		}
 		return policycode.CommandDatabaseStopped
 	}
-	return classifyDatabaseKind(data, shell.ErrorKind(reason))
+	return classifyDatabaseKind(data, shell.ErrorKind(reason), nil)
 }

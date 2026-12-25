@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -22,7 +23,9 @@ type workspaceConnection struct {
 	reader   *shell.Reader
 	cursor   *shell.Cursor
 	cursorID string
-	many     *shell.ManyStmt
+	// partial is the last cursor counted as incomplete.
+	partial *shell.Cursor
+	many    *shell.ManyStmt
 	// unstaged is why a writable database opened for reading only.
 	unstaged error
 }
@@ -56,6 +59,7 @@ type workspaceSession struct {
 	latch       *pythonruntime.StopLatch
 	observer    pythonruntime.OperationObserver
 	connections map[string]*workspaceConnection
+	copyState   *shell.CopyState
 	usage       WorkspaceUsage
 	// stages holds at most one staged image per root for the invocation.
 	stages map[string]shell.Staging
@@ -66,7 +70,7 @@ type workspaceSession struct {
 }
 
 func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.StopLatch, observer pythonruntime.OperationObserver) *workspaceSession {
-	if !workspace.NamespaceName(d.Namespace) || d.Validate == nil || d.Budget == nil || d.Broker == nil || len(d.Order) == 0 || len(d.Order) != len(d.Roots) || len(d.Order) > 512 {
+	if !workspace.NamespaceName(d.Namespace) || d.Validate == nil || d.Refusal == nil || d.Budget == nil || d.Broker == nil || len(d.Order) == 0 || len(d.Order) != len(d.Roots) || len(d.Order) > 512 {
 		return nil
 	}
 	for i, v := range d.Order {
@@ -86,15 +90,18 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 	latch.RegisterSealer(cancel)
 	d.Writable = maps.Clone(d.Writable)
 	d.Previews = maps.Clone(d.Previews)
-	s := &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, connections: map[string]*workspaceConnection{}, stages: map[string]shell.Staging{}, used: map[string]bool{}}
+	s := &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, connections: map[string]*workspaceConnection{}, copyState: shell.NewCopyState(), stages: map[string]shell.Staging{}, used: map[string]bool{}}
 	if !s.valid() {
 		s.cancel()
 		return nil
 	}
 	return s
 }
+func (s *workspaceSession) alive() bool {
+	return s.ctx.Err() == nil && !s.latch.Stopped()
+}
 func (s *workspaceSession) valid() bool {
-	return s.ctx.Err() == nil && !s.latch.Stopped() && s.validate(s.ctx) == nil
+	return s.alive() && s.validate(s.ctx) == nil
 }
 
 func (s *workspaceSession) validate(ctx context.Context) error {
@@ -134,31 +141,54 @@ func (s *workspaceSession) closeConnections() error {
 	return errors.Join(errs...)
 }
 
-func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
+func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 	s.usage.Requests++
 	s.observer.RecordOutcome(s.ctx, "workspace", pythonruntime.OperationOutcome{HostWorkCharged: 1 + uint64(len(b)/1024)})
+	if !s.alive() {
+		s.failed = true
+		return nil, nil, false
+	}
 	req, err := parseWorkspaceFrame(b)
 	var reply workspaceReply
 	var guard *shell.Cursor
+	revoked := false
 	switch {
-	case err != nil || !s.valid():
-		err = errWorkspace
 	case s.usage.Requests > 32768:
 		err = errWorkspaceLimit
 	default:
-		reply, guard, err = s.handle(req)
+		if validateErr := s.validate(s.ctx); validateErr != nil {
+			// Root or authority revocation ends any open cursor immediately so no
+			// buffered rows can drain, while returning the typed host refusal code.
+			revoked = true
+			err = s.revoke(validateErr)
+		} else if err == nil {
+			reply, guard, err = s.handle(req)
+			if err == nil {
+				s.noteIncomplete(&reply, s.connections[req.Connection], guard)
+				if validateErr := s.validate(s.ctx); validateErr != nil {
+					revoked = true
+					err = s.revoke(validateErr)
+				}
+			}
+		} else {
+			err = errWorkspace
+		}
 	}
+	isError := false
 	if err != nil {
+		isError = true
 		s.usage.Refused++
-		reason := string(shell.Kind(err))
+		reason := s.access.Refusal(err)
+		var code string
+		if s.access.RefusalCode != nil {
+			code = s.access.RefusalCode(err)
+		}
 		if errors.Is(err, shell.ErrPartial) {
 			s.usage.Partial++
 			reason = "partial"
+			code = ""
 		}
-		reply = workspaceReply{Error: reason}
-		if shell.IsConstraint(err) {
-			reply.ErrorClass = "integrity"
-		}
+		reply = workspaceReply{Error: reason, Code: code, ErrorClass: errorClass(err)}
 		if conn := s.connections[req.Connection]; conn != nil {
 			inTx := conn.reader.InTransaction()
 			reply.InTransaction = &inTx
@@ -169,17 +199,63 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
 	if err != nil || len(data) > workspaceResponse || len(data) > workspaceTotal-s.usage.Bytes {
 		s.usage.Refused++
 		_ = s.closeConnections()
-		return []byte(`{"error":"limit"}`), nil
+		return []byte(limitReply), nil, true
 	}
 	s.observer.RecordOutcome(s.ctx, "workspace", pythonruntime.OperationOutcome{
 		Succeeded: reply.Error == "", BytesTransferred: int64(len(data)), HostWorkCharged: 1 + uint64(len(data)/1024+len(reply.Rows)),
 	})
-	if !s.valid() {
+	if !s.alive() {
 		s.failed = true
-		return nil, nil
+		return nil, nil, false
+	}
+	if !revoked && !isError && !s.valid() {
+		s.failed = true
+		_ = s.closeConnections()
+		return nil, nil, false
 	}
 	s.usage.Bytes += len(data)
-	return data, guard
+	return data, guard, isError
+}
+
+// revoke ends the session's connections because of cause.
+func (s *workspaceSession) revoke(cause error) error {
+	s.failed = true
+	_ = s.closeConnections()
+	return cause
+}
+
+// limitReply answers when no ordinary reply can be sent.
+const limitReply = `{"error":"limit","error_class":"limit"}`
+
+// errorClass names the guest exception class of a refused request, or none
+// for the general one.
+func errorClass(err error) string {
+	switch kind := shell.Kind(err); {
+	case errors.Is(err, shell.ErrPartial):
+		return "partial"
+	case shell.IsConstraint(err):
+		return "integrity"
+	case kind == shell.ReadOnly || kind == shell.RecordsReadOnly:
+		return "read_only"
+	case kind == shell.BudgetExceeded:
+		return "limit"
+	case kind == shell.Unsupported:
+		return "unsupported"
+	}
+	return ""
+}
+
+// noteIncomplete tells the program that its cursor read an incomplete record
+// source, and counts each such cursor once whether or not the program looks.
+func (s *workspaceSession) noteIncomplete(reply *workspaceReply, conn *workspaceConnection, c *shell.Cursor) {
+	if conn == nil || c == nil || !c.Incomplete() {
+		return
+	}
+	reply.Incomplete = true
+	if conn.partial != c {
+		conn.partial = c
+		s.usage.Partial++
+	}
 }
 
 // refuseOversized answers a request too large to read.
@@ -187,11 +263,44 @@ func (s *workspaceSession) refuseOversized() []byte {
 	s.usage.Requests++
 	s.usage.Refused++
 	s.observer.RecordOutcome(s.ctx, "workspace", pythonruntime.OperationOutcome{HostWorkCharged: 1 + uint64(workspaceRequest/1024)})
-	return []byte(`{"error":"limit"}`)
+	return []byte(limitReply)
 }
 
 func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *shell.Cursor, error) {
 	var out workspaceReply
+	switch q.Action {
+	case "list":
+		// The namespace lists the authorized names, as the command's ls does.
+		isDir, _, inNS := s.access.ResolveNamespacePath(q.Root)
+		if !inNS || !isDir {
+			return out, nil, errWorkspace
+		}
+		out.Names = slices.Clone(s.access.Order)
+		return out, nil, nil
+	case "stat":
+		// Resolve namespace and entry names with the single exact namespace
+		// boundary resolver, matching sqlite3 and command stat.
+		isDir, entry, inNS := s.access.ResolveNamespacePath(q.Root)
+		if !inNS {
+			return out, nil, nil
+		}
+		if isDir {
+			out.Kind = "dir"
+			return out, nil, nil
+		}
+		if entry != "" {
+			out.Kind = "file"
+			return out, nil, nil
+		}
+		return out, nil, nil
+	case "protected":
+		_, _, inNS := s.access.ResolveNamespacePath(q.Root)
+		if !inNS || !slices.Contains(protectedOperations, q.Operation) {
+			return out, nil, errWorkspace
+		}
+		s.latch.Trigger(pythonruntime.TerminalStop{Code: policycode.PythonDatabaseProtected, Reason: q.Operation})
+		return out, nil, errWorkspace
+	}
 	if q.Action == "connect" {
 		if len(s.connections) >= maxWorkspaceConnections {
 			return out, nil, errWorkspaceLimit
@@ -202,6 +311,7 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 			Args:        []string{q.Root},
 			Broker:      guestBroker{Broker: s.access.Broker, access: s.access, stages: s.stages, used: s.used},
 			Budget:      s.access.Budget,
+			CopyState:   s.copyState,
 			OperationID: s.access.OperationID,
 			Previews:    s.access.Previews[rootName],
 		}

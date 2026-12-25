@@ -200,9 +200,13 @@ func changeShapes() []change {
 	var out []change
 	for _, databases := range []int{0, 1, 3} {
 		for _, shape := range files {
-			if shape.databases = databases; databases > 0 || shape.files != "" {
-				out = append(out, shape)
+			// One database goes with the simple changes: its steps are the first
+			// ones of three.
+			if databases == 0 && shape.files == "" || databases == 1 && len(shape.after) > 1 {
+				continue
 			}
+			shape.databases = databases
+			out = append(out, shape)
 		}
 	}
 	return out
@@ -265,6 +269,7 @@ type changedChat struct {
 	registry                          *stagedRegistry
 	document                          *openDocument
 	service                           *portablepython.Service
+	commands                          int
 }
 
 func newChangedChat(t *testing.T, svc *portablepython.Service, c change) *changedChat {
@@ -317,7 +322,6 @@ type changedEngine struct {
 	store     *portablepython.SettlementStore
 	databases portablepython.Databases
 	request   portablepython.ToolRequest
-	commands  int
 }
 
 func (c *changedChat) start(t *testing.T, at *interruption) *changedEngine {
@@ -366,7 +370,7 @@ func (e *changedEngine) openDatabases(t *testing.T) {
 	testutil.FailErr(t, "broker", err)
 	e.databases = portablepython.Databases{
 		Namespace: frame.Namespace(), Roots: map[string]string{}, Writable: map[string]bool{},
-		Broker: interruptedBroker{broker, e.interruption}, Budget: &stagedBudget{},
+		Broker: interruptedBroker{broker, e.interruption}, Budget: &stagedBudget{}, Refusal: refusalKind,
 	}
 	keys := map[string]string{}
 	for _, entry := range frame.Entries() {
@@ -376,6 +380,9 @@ func (e *changedEngine) openDatabases(t *testing.T) {
 		e.databases.Writable[entry.Name] = true
 	}
 	e.databases.Validate = func(ctx context.Context, used ...string) error {
+		if len(used) == 0 {
+			return ctx.Err()
+		}
 		var consumed []string
 		for _, name := range used {
 			consumed = append(consumed, keys[name])
@@ -403,7 +410,7 @@ func (e *changedEngine) query(ctx context.Context, i int, query string) (string,
 	e.commands++
 	_, err := shell.Run(ctx, shell.Invocation{
 		Args: []string{e.databases.Roots[e.databases.Order[i]], query}, Broker: e.databases.Broker.(interruptedBroker).Broker, Budget: e.databases.Budget,
-		OperationID: fmt.Sprintf("command-%p-%d", e, e.commands), Stdout: &out, AdmitWrite: func(context.Context, shell.Write) error { return nil },
+		OperationID: fmt.Sprintf("command-%d", e.commands), Stdout: &out, AdmitWrite: func(context.Context, shell.Write) error { return nil },
 	})
 	return strings.TrimSpace(out.String()), err
 }
@@ -510,23 +517,44 @@ func (e *changedEngine) requireWhole(t *testing.T, want bool) {
 
 // eachStep runs check once for every step of every shape of change.
 func eachStep(t *testing.T, check func(t *testing.T, svc *portablepython.Service, shape change, step int)) {
-	svc := newRealPortablePythonService(t)
-	for _, shape := range changeShapes() {
-		at := &interruption{}
-		engine := newChangedChat(t, svc, shape).start(t, at)
-		resp, err := engine.runChange(t)
-		if err != nil || !resp.CleanCompletion || resp.ExitCode != 0 {
-			t.Fatalf("%s: the program did not finish: %+v %v", shape, resp, err)
-		}
-		engine.requireWhole(t, true)
-		engine.stop(t)
-		if len(at.steps) < 2+shape.databases+len(shape.after) {
-			t.Fatalf("%s: only %d steps were seen: %v", shape, len(at.steps), at.steps)
-		}
-		for step := 1; step <= len(at.steps); step++ {
-			t.Run(fmt.Sprintf("%s/%02d %s", shape, step, at.steps[step-1]), func(t *testing.T) { check(t, svc, shape, step) })
-		}
+	eachStepOf(t, changeShapes(), check)
+}
+
+func eachStepOf(t *testing.T, shapes []change, check func(t *testing.T, svc *portablepython.Service, shape change, step int)) {
+	for _, shape := range shapes {
+		t.Run(shape.String(), func(t *testing.T) {
+			t.Parallel()
+			svc := newRealPortablePythonService(t)
+			at := &interruption{}
+			engine := newChangedChat(t, svc, shape).start(t, at)
+			resp, err := engine.runChange(t)
+			if err != nil || !resp.CleanCompletion || resp.ExitCode != 0 {
+				t.Fatalf("the program did not finish: %+v %v", resp, err)
+			}
+			engine.requireWhole(t, true)
+			engine.stop(t)
+			if len(at.steps) < 2+shape.databases+len(shape.after) {
+				t.Fatalf("only %d steps were seen: %v", len(at.steps), at.steps)
+			}
+			for step := 1; step <= len(at.steps); step++ {
+				t.Run(fmt.Sprintf("%02d %s", step, at.steps[step-1]), func(t *testing.T) { check(t, svc, shape, step) })
+			}
+		})
 	}
+}
+
+// apart lists the files that a test meets one at a time. Beside databases, whose
+// steps come first, it meets them together.
+func (c change) apart(files map[string]string) [][]string {
+	var out [][]string
+	names := slices.Sorted(maps.Keys(files))
+	if c.databases > 0 {
+		return append(out, names)
+	}
+	for _, name := range names {
+		out = append(out, []string{name})
+	}
+	return out
 }
 
 // Wherever the engine stops, and wherever it stops again while it finishes, the
@@ -561,14 +589,15 @@ func TestAStoppedSettlementArrivesWholeOrNotAtAll(t *testing.T) {
 // A command that opens a database first sees what the program saved, without a
 // start of the engine that finished it.
 func TestAStoppedDatabaseIsWholeBeforeItIsRead(t *testing.T) {
-	eachStep(t, func(t *testing.T, svc *portablepython.Service, shape change, step int) {
+	shapes := slices.DeleteFunc(changeShapes(), func(c change) bool { return c.databases == 0 })
+	eachStepOf(t, shapes, func(t *testing.T, svc *portablepython.Service, shape change, step int) {
 		chat := newChangedChat(t, svc, shape)
 		engine := chat.start(t, &interruption{at: step, stopped: true})
 		_, _ = engine.runChange(t)
 		engine.stop(t)
 		again := chat.start(t, &interruption{})
 		defer again.stop(t)
-		if saved := again.saved(t); len(saved) > 0 && slices.Contains(saved, chat.count(t, "SELECT count(*) FROM python_settlements") != 1) {
+		if saved := again.saved(t); slices.Contains(saved, chat.count(t, "SELECT count(*) FROM python_settlements") != 1) {
 			t.Fatalf("databases hold the change: %v", saved)
 		}
 	})
@@ -633,15 +662,21 @@ func TestAFailedStepIsNamedByItsProgram(t *testing.T) {
 func TestAnotherWriterIsNeverOverwritten(t *testing.T) {
 	const theirs = "theirs"
 	eachStep(t, func(t *testing.T, svc *portablepython.Service, shape change, step int) {
-		names := slices.Sorted(maps.Keys(shape.before))
-		for _, name := range names {
+		for _, names := range shape.apart(shape.before) {
 			chat := newChangedChat(t, svc, shape)
 			at := &interruption{at: step}
-			at.meet = func() { chat.write(t, name, theirs) }
+			at.meet = func() {
+				for _, name := range names {
+					chat.write(t, name, theirs)
+				}
+			}
 			engine := chat.start(t, at)
 			_, _ = engine.runChange(t)
-			if got := chat.contents(t)[name]; got != theirs {
-				t.Errorf("%s holds %q", name, got)
+			contents := chat.contents(t)
+			for _, name := range names {
+				if contents[name] != theirs {
+					t.Errorf("%s holds %q", name, contents[name])
+				}
 			}
 			engine.stop(t)
 		}
@@ -674,27 +709,34 @@ func TestAnotherWriterIsNeverOverwritten(t *testing.T) {
 func TestWorkAfterAStopIsNeverOverwritten(t *testing.T) {
 	const theirs = "theirs"
 	eachStep(t, func(t *testing.T, svc *portablepython.Service, shape change, step int) {
-		for _, name := range slices.Sorted(maps.Keys(shape.after)) {
+		for _, names := range shape.apart(shape.after) {
 			for _, inEditor := range []bool{false, true} {
-				if shape.open != "" && !inEditor {
+				// An editor of this test holds one document.
+				if shape.open != "" && !inEditor || inEditor && len(names) != 1 {
 					continue
 				}
 				chat := newChangedChat(t, svc, shape)
 				engine := chat.start(t, &interruption{at: step, stopped: true})
 				_, _ = engine.runChange(t)
 				engine.stop(t)
-				if _, err := os.Stat(filepath.Join(chat.work, filepath.Dir(name))); err != nil {
-					continue
-				}
-				if inEditor {
-					chat.edit(name, theirs)
-				} else {
-					chat.write(t, name, theirs)
+				names := slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+					_, err := os.Stat(filepath.Join(chat.work, filepath.Dir(name)))
+					return err != nil
+				})
+				for _, name := range names {
+					if inEditor {
+						chat.edit(name, theirs)
+					} else {
+						chat.write(t, name, theirs)
+					}
 				}
 				again := chat.start(t, &interruption{})
 				testutil.FailErr(t, "finish", again.store.Resume(t.Context(), ""))
-				if got := chat.contents(t)[name]; got != theirs {
-					t.Errorf("%s holds %q, in the editor: %t", name, got, inEditor)
+				contents := chat.contents(t)
+				for _, name := range names {
+					if contents[name] != theirs {
+						t.Errorf("%s holds %q, in the editor: %t", name, contents[name], inEditor)
+					}
 				}
 				again.stop(t)
 			}

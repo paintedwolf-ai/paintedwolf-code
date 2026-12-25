@@ -19,15 +19,18 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -45,10 +48,9 @@ func TestComposedPythonRegistry(t *testing.T) {
 func openGuest(t *testing.T) *portablepython.Service {
 	t.Helper()
 	image, err := portablepython.DiscoverImageDir()
-	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
-		t.Skip("staged portable Python image unavailable")
+	if err != nil {
+		bundledpython.Missing(t, false, err)
 	}
-	testutil.FailErr(t, "discover verified guest", err)
 	py, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open guest", err)
 	t.Cleanup(func() { testutil.FailErr(t, "close guest", py.Close(context.WithoutCancel(t.Context()))) })
@@ -131,7 +133,7 @@ func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Ser
 		return out
 	}
 	run := func(args map[string]any) portablepython.ToolResponse { return execute(t, args) }
-	if blocks := databaseBlocks(t, renderPrompt())["python"]; len(blocks) != 0 {
+	if blocks := programtest.CodeBlocks(t, renderPrompt())["python"]; len(blocks) != 0 {
 		t.Fatal("standing prompt carries a Python lesson")
 	}
 	// Package help is the only surface that teaches the managed connection.
@@ -144,7 +146,7 @@ func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Ser
 		}
 		return managed
 	}
-	prompt := func() string { return databasePythonHeader(t, managedHelp()) }
+	prompt := func() string { return programtest.PythonHeader(t, managedHelp()) }
 	pointer := prompt()
 	if pointer == "" {
 		t.Fatal("no verified Python pointer")
@@ -227,6 +229,7 @@ func verifyPythonStandardLibrary(t *testing.T, f *databaseFixture, run func(map[
 		testutil.FailErr(t, "read Go source", err)
 		t.Logf("%s %s SHA256=%x", runtime.Version(), rel, sha256.Sum256(src))
 		testutil.FailErr(t, "stage OSS fixture", os.WriteFile(filepath.Join(f.Dir, filepath.Base(path)), src, 0600))
+		repochangetest.Touch(t, f.Dir)
 	}
 	stage("internal/abi/compiletype.go")
 	native := callComposedProgram(t, f, `sqlite3 "$db/root.db" "SELECT caller FROM calls WHERE callee='CommonSize' ORDER BY line"`)
@@ -503,6 +506,7 @@ func verifyPythonGrammarMatrix(t *testing.T, ctx context.Context, f *databaseFix
 			}
 			files[path] = src
 		}
+		repochangetest.Touch(t, f.Dir)
 		sql, want := grammar.Containment(t, files, false)
 		raw, err := f.Call(t, ctx, "sqlite3 \"$db/root.db\" \""+sql+"\"")
 		testutil.FailErr(t, "native grammar query", err)

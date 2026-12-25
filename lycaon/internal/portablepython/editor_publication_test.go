@@ -67,7 +67,7 @@ func TestEditorDispatchBindingAndClosedEditorReceipts(t *testing.T) {
 			draftDoc string
 		}{
 			{name: "replacement_during_lookup_to_dispatch", baseDoc: "doc-A", open: true, draftDoc: "doc-A"},
-			{name: "closure_during_lookup_to_dispatch", baseDoc: "", open: true, draftDoc: "doc-A"},
+			{name: "opened_after_the_program_read_the_disk", baseDoc: "", open: true, draftDoc: "doc-A"},
 			{name: "staged_doc_closed_before_lookup", baseDoc: "doc-A", open: false},
 			{name: "staged_doc_replaced_before_lookup", baseDoc: "doc-A", open: true, draftDoc: "doc-B"},
 		} {
@@ -101,8 +101,9 @@ func TestEditorDispatchBindingAndClosedEditorReceipts(t *testing.T) {
 				if !errors.As(err, &conflictErr) {
 					t.Fatalf("expected RevisionConflictError without disk fallback, got %v", err)
 				}
-				if tc.open && tc.draftDoc == "doc-A" && seenPinnedID != "doc-A" {
-					t.Fatalf("expected pinned DocumentID doc-A passed to PublishDraft, got %q", seenPinnedID)
+				// An edit goes to the document only as the program saw it.
+				if seenPinnedID != "" && seenPinnedID != tc.baseDoc || seenPinnedID == "" && tc.draftDoc == "doc-A" && tc.baseDoc == "doc-A" {
+					t.Fatalf("edit sent for document %q, the program saw %q", seenPinnedID, tc.baseDoc)
 				}
 				gotDisk, rErr := os.ReadFile(filepath.Join(workDir, "a.txt"))
 				testutil.FailErr(t, "read disk", rErr)

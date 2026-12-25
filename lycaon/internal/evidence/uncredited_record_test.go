@@ -1,0 +1,82 @@
+package evidence
+
+import "testing"
+
+func TestResolveUncreditedCitationScopingAndReach(t *testing.T) {
+	const sess = "uncredited-scope-test"
+	ClearUncreditedRecords(sess)
+	t.Cleanup(func() { ClearUncreditedRecords(sess) })
+
+	const directQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
+	RecordUncreditedRecord(sess, UncreditedRecordEntry{
+		Relation:     "messages",
+		EvidenceKind: "recall",
+		Reason:       "aggregated",
+		DirectQuery:  directQuery,
+		ProgramID:    "prog-4",
+		Turn:         1,
+	})
+	BindUncreditedCommandHandle(sess, "prog-4", "command#4")
+
+	// Bound command#4 in the same turn resolves reason and authorized direct query.
+	got, ok := ResolveUncreditedCitation(sess, 1, []string{"command#4"}, func(rel, _ string) bool { return rel == "messages" })
+	if !ok || got.Reason != "aggregated" || got.Relation != "messages" || got.DirectQuery != directQuery {
+		t.Fatalf("command#4 authorized: got %+v ok=%v", got, ok)
+	}
+
+	// Unauthorized recipient omits the direct query while keeping the typed reason.
+	got, ok = ResolveUncreditedCitation(sess, 1, []string{"command#4"}, func(string, string) bool { return false })
+	if !ok || got.Reason != "aggregated" || got.DirectQuery != "" {
+		t.Fatalf("command#4 unauthorized: got %+v ok=%v", got, ok)
+	}
+
+	// Wildcard/unrelated handles MUST be omitted: another command, same-kind recall#,
+	// unrelated file read#, different kind scan#, and record pin against empty RecordID.
+	for _, handle := range []string{"command#999999", "recall#99", "recall#1", "read#9", "scan#2", "record:messages/m1"} {
+		if got, ok := ResolveUncreditedCitation(sess, 1, []string{handle}, func(string, string) bool { return true }); ok {
+			t.Fatalf("unsupported handle %q unexpectedly matched %+v", handle, got)
+		}
+	}
+
+	// Later turn MUST omit earlier turn's uncredited read.
+	if got, ok := ResolveUncreditedCitation(sess, 2, []string{"command#4"}, func(string, string) bool { return true }); ok {
+		t.Fatalf("later turn unexpectedly matched prior turn entry: %+v", got)
+	}
+
+	// Later successful credited delivery clears the earlier uncredited read.
+	RecordCreditedRecord(sess, "messages", "m1")
+	if got, ok := ResolveUncreditedCitation(sess, 1, []string{"command#4"}, func(string, string) bool { return true }); ok {
+		t.Fatalf("credited messages should clear prior uncredited read, got %+v", got)
+	}
+
+	// Separate rows in the same command with the SAME reason are ambiguous for
+	// command#5 and must omit attribution, while exact record identity resolves.
+	RecordUncreditedRecord(sess, UncreditedRecordEntry{
+		Relation:     "messages",
+		EvidenceKind: "recall",
+		Reason:       "cut",
+		RecordID:     "m1",
+		ProgramID:    "prog-5",
+		Turn:         2,
+	})
+	RecordUncreditedRecord(sess, UncreditedRecordEntry{
+		Relation:     "messages",
+		EvidenceKind: "recall",
+		Reason:       "cut",
+		RecordID:     "m2",
+		ProgramID:    "prog-5",
+		Turn:         2,
+	})
+	BindUncreditedCommandHandle(sess, "prog-5", "command#5")
+
+	if got, ok := ResolveUncreditedCitation(sess, 2, []string{"command#5"}, func(string, string) bool { return true }); ok {
+		t.Fatalf("two separate rows with same reason should be ambiguous for command#5, got %+v", got)
+	}
+	if got, ok := ResolveUncreditedCitation(sess, 2, []string{"record:messages/m3"}, func(string, string) bool { return true }); ok {
+		t.Fatalf("unmatched exact record pin unexpectedly matched %+v", got)
+	}
+	got, ok = ResolveUncreditedCitation(sess, 2, []string{"record:messages/m2"}, func(string, string) bool { return true })
+	if !ok || got.Reason != "cut" || got.Relation != "messages" {
+		t.Fatalf("exact record pin: got %+v ok=%v", got, ok)
+	}
+}

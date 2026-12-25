@@ -3,21 +3,29 @@ id: SCAN_COMPARE_NEW_NOT_FOUND
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - scan_compare
-requires_facts: [paintedwolf.rejection_code]
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {argument: new_scan_id}
+requires_facts: [paintedwolf.database_kind, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_NEW_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scan_compare
 message: New scan id not found
-what: scan_compare could not resolve the requested new scan in this project.
+what: '{% if paintedwolf.database_kind %}scan_comparison() could not resolve the requested new scan in this root database.{% else %}scan_compare could not resolve the requested new scan in this project.{% endif %}'
 cause: The requested record was not found; this does not mean it is merely still running.
-why: Compare diffs persisted ingest findings — the new row must exist and be complete.
-fix: Check the assigned new scan ID and its project. Preserve a bound comparison ID and report the missing record; only an unbound comparison may choose another intended recorded scan.
+why: Comparison diffs persisted ingest findings — the new scan row must exist and be complete.
+fix: '{% if paintedwolf.database_kind %}Check the assigned new scan ID in scan_runs for this root.{% else %}Check the assigned new scan ID and its project.{% endif %} Preserve a bound comparison ID and report the missing record; only an unbound comparison may choose another intended recorded scan.'
 instead: Resolve the intended new scan without inventing a running status
 x-paintedwolf-scenarios:
   - id: default
+    vars:
+      database_kind: records_coded
+      detail: bad args
+      path: src/main.go
+      profile: coordinator
+      tool: command
+  - id: scan_tool
     vars:
       detail: bad args
       path: src/main.go

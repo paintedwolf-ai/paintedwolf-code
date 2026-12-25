@@ -632,6 +632,12 @@ host_facts:
  - name: paintedwolf.database_commits
    type: int
    diagnostic: true
+ - name: paintedwolf.database_attach
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_copy
+   type: bool
+   diagnostic: true
  - name: paintedwolf.database_conflict
    type: bool
    diagnostic: true
@@ -668,6 +674,21 @@ host_facts:
  - name: paintedwolf.database_partial
    type: bool
    diagnostic: true
+ - name: paintedwolf.database_launch
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_metadata
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_namespace
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_python
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_raw_read
+   type: bool
+   diagnostic: true
  - name: paintedwolf.database_readonly
    type: bool
    diagnostic: true
@@ -686,6 +707,18 @@ host_facts:
  - name: paintedwolf.database_review
    type: bool
    diagnostic: true
+ - name: paintedwolf.database_resolve
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_roots
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.database_roots_more
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_save
+   type: bool
+   diagnostic: true
  - name: paintedwolf.database_shape_nullable_key
    type: bool
    diagnostic: true
@@ -699,9 +732,6 @@ host_facts:
    type: int
    diagnostic: true
  - name: paintedwolf.database_uncertain
-   type: bool
-   diagnostic: true
- - name: paintedwolf.database_unknown_name
    type: bool
    diagnostic: true
  - name: paintedwolf.edit_request_closed
@@ -730,6 +760,78 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.database_limited_prefix
    type: bool
+   diagnostic: true
+ - name: paintedwolf.version_not_retained
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.version_path
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_visible
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.database_visible_more
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_writable
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_write
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_example
+   type: string
+   diagnostic: true
+ - name: paintedwolf.records_approval_denied
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_approval_in_transaction
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_approval_other_kinds
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_approval_required
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_approval_unanswered
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_kind
+   type: string
+   diagnostic: true
+ - name: paintedwolf.records_read
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.records_reader
+   type: string
+   diagnostic: true
+ - name: paintedwolf.records_required
+   type: string
+   diagnostic: true
+ - name: paintedwolf.records_save_target
+   type: string
+   diagnostic: true
+ - name: paintedwolf.records_scope
+   type: string
+   diagnostic: true
+ - name: paintedwolf.records_version
+   type: string
+   diagnostic: true
+ - name: paintedwolf.records_version_lost
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_write_target
+   type: string
+   diagnostic: true
+ - name: paintedwolf.citation_file
+   type: string
+   diagnostic: true
+ - name: paintedwolf.citation_uncredited_reason
+   type: string
+   diagnostic: true
+ - name: paintedwolf.citation_uncredited_query
+   type: string
    diagnostic: true
  - name: paintedwolf.program_effects_final
    type: bool

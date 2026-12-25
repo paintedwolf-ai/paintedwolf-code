@@ -22,6 +22,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+// refusalKind names a refusal by its kind, in place of the host's code.
+func refusalKind(err error) string { return string(shell.Kind(err)) }
+
 type stagedRegistry struct {
 	sync.Mutex
 	inv workspace.Inventory
@@ -84,7 +87,7 @@ func newStagedDatabase(t *testing.T, writable bool, seeds ...string) stagedDatab
 	testutil.FailErr(t, "broker", err)
 	budget := &stagedBudget{}
 	out := stagedDatabase{private: private, registry: reg, databases: portablepython.Databases{
-		Namespace: frame.Namespace(), Roots: map[string]string{}, Writable: map[string]bool{}, Broker: b, Budget: budget,
+		Namespace: frame.Namespace(), Roots: map[string]string{}, Writable: map[string]bool{}, Broker: b, Budget: budget, Refusal: refusalKind,
 	}}
 	var keys []string
 	named := map[string]string{}

@@ -117,6 +117,12 @@ type SessionOwners interface {
 	Get(context.Context, string) (*api.Session, error)
 }
 
+// programLaunch is what every external stage of a program starts from.
+type programLaunch struct {
+	boundary    *sandbox.Boundary
+	environment []string
+}
+
 // programRun is one invocation's frozen frame, surface and ledger bindings.
 type programRun struct {
 	tool string
@@ -152,7 +158,7 @@ type programRun struct {
 	sources       map[string]string
 	catalog       toolcontract.LanguageCatalog
 	commands      map[string]toolcontract.CommandSpecification
-	baseEnv       []string
+	launch        programLaunch
 
 	// envelope carries the call's launch transport flags (socks_proxy) to each launch.
 	// Call-level capability_request declarations are reviewed once before the program starts.
@@ -221,7 +227,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		return "", err
 	}
-	run := &programRun{tool: tool, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
+	run := &programRun{tool: tool, launch: programLaunch{boundary: r.Boundary}, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
 	paths, err := r.bindProgramFrame(ctx, run, args, snapshot.Plan.CatalogDigest)
 	if err != nil {
 		return "", err
@@ -282,7 +288,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		}
 		releaseOutputs()
 	}
-	run.baseEnv, err = programEnvironment(tc)
+	run.launch.environment, err = programEnvironment(tc)
 	if err != nil {
 		return "", err
 	}
@@ -351,7 +357,7 @@ func buildProgramEvaluationPorts(
 		Memory:              memory,
 		Clock:               clock,
 		ResourceLimits:      confineLimits{},
-		Environment:         run.baseEnv,
+		Environment:         run.launch.environment,
 		ShellVariables:      paths.FolderVariables(),
 		SecretBindings:      secretBindings,
 		SecretBindingLoader: secretBindingLoader,
@@ -437,7 +443,7 @@ func (r *ProgramRuntime) bindProgramFrame(ctx context.Context, run *programRun, 
 		Scope:        toolcontract.OperationScope{Kind: toolcontract.ProjectOperationScope, ProjectID: tc.Identity.ProjectID, RootID: tc.Source.ActiveRootID, BranchID: branch.String(), Directory: cwd},
 		SourceUnitID: "submitted", Span: toolcontract.SourceSpan{Line: 1, Column: 1}, CatalogDigest: catalogDigest,
 	}
-	if scratchOnly {
+	if scratchOnly || (len(tc.Source.Roots) == 0 && tc.Host.Databases != nil && tc.Source.WorkerBranchRoot == "") {
 		root.Scope.RootID, root.Scope.BranchID = "", ""
 		root.Scope.Directory = paths.Cwd().Abs
 	}

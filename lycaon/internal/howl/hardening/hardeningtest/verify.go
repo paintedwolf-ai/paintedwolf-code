@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/howl/hardening"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"modernc.org/sqlite"
 )
 
@@ -208,32 +209,47 @@ func CheckFunctionClosure(ctx context.Context, live *LiveConnection) error {
 	return nil
 }
 
-// CheckModuleClosure verifies driver module inventory closure and confirms
-// virtual table creation fails with a typed admission refusal.
+// CheckModuleClosure verifies that the approved modules are the ones the
+// connection registers, that no other can be read, and that virtual table
+// creation fails with a typed admission refusal.
 func CheckModuleClosure(ctx context.Context, live *LiveConnection) error {
+	// SQLite registers its JSON tables when a statement first names one.
+	if _, err := live.Eval(ctx, "SELECT 1 FROM json_each('[]'), json_tree('[]')"); err != nil {
+		return fmt.Errorf("read JSON tables: %w", err)
+	}
 	rows, err := live.RawConn.QueryContext(ctx, "SELECT DISTINCT lower(name) FROM pragma_module_list")
 	if err != nil {
 		return fmt.Errorf("query pragma_module_list: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	count := 0
+	var approved, refused []string
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
 			return err
 		}
-		count++
-		switch ModuleDecision(name) {
-		case hardening.DecisionApproved, hardening.DecisionRefused:
-		default:
-			return fmt.Errorf("unclassified module %q", name)
+		if ModuleDecision(name) == hardening.DecisionApproved {
+			approved = append(approved, name)
+		} else {
+			refused = append(refused, name)
 		}
 	}
-	if err := rows.Err(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
-	if count == 0 {
-		return errors.New("pragma_module_list returned no modules")
+	for _, name := range hardening.Policy().ApprovedModules {
+		if !slices.Contains(approved, name) {
+			return fmt.Errorf("route %s approves module %q, which no connection registers", live.Route, name)
+		}
+	}
+	for _, name := range refused {
+		_, err := live.Eval(ctx, `SELECT 1 FROM "`+name+`" LIMIT 1`)
+		if err == nil {
+			return fmt.Errorf("route %s read module %q, which is not approved", live.Route, name)
+		}
+		if err := live.VerifyMissing(err); err != nil {
+			return fmt.Errorf("route %s module %q wrong error kind: %w", live.Route, name, err)
+		}
 	}
 	_, err = live.Eval(ctx, "CREATE VIRTUAL TABLE temp.bad_vtab USING fts5(x)")
 	if err == nil {
@@ -260,6 +276,11 @@ func CheckInternalTablesUnreachable(ctx context.Context, live *LiveConnection, t
 			_, err := live.Eval(ctx, stmt)
 			if err == nil {
 				return fmt.Errorf("route %s reached internal table via %q", live.Route, stmt)
+			}
+			// A relation may share a table's name. It answers through its reader,
+			// and these connections bind none.
+			if _, relation := recordrelations.Lookup(table); relation && errors.Is(err, recordrelations.ErrNoReader) {
+				continue
 			}
 			if err := live.VerifyMissing(err); err != nil {
 				return fmt.Errorf("route %s internal table %q wrong error kind: %w", live.Route, table, err)

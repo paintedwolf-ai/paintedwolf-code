@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
@@ -415,7 +416,7 @@ func (s *Service) SetHTTPReadTimer(f outboundhttp.IdleTimerFactory) { s.httpRead
 // SetDefaultTLS supplies the roots used by the native client for test receivers.
 func (s *Service) SetDefaultTLS(material *outboundhttp.ClientTLS) { s.defaultTLS.Store(material) }
 
-// PackageHelp renders on-demand package discovery help from the verified manifest.
+// PackageHelp renders the full inventory of the verified manifest.
 func (s *Service) PackageHelp() string {
 	return pythoncatalog.RenderPackageHelp(s.catalogManifest)
 }
@@ -533,6 +534,8 @@ type TempLayoutConfig struct {
 type ToolResponse struct {
 	Workspace                WorkspaceUsage                           `json:"workspace"`
 	Databases                *DatabaseSettlement                      `json:"databases,omitempty"`
+	Untrusted                bool                                     `json:"untrusted,omitempty"`
+	CopyRefused              *shell.CopyRefusedError                  `json:"-"`
 	UnresolvedPlaces         []pythonruntime.ReferencePlace           `json:"-"`
 	OutsidePaths             *pythonruntime.OutsidePathSummary        `json:"-"`
 	ExecutionID              string                                   `json:"execution_id"`
@@ -563,9 +566,6 @@ type ToolResponse struct {
 }
 
 func (s *Service) packageHelp(ctx context.Context, req ToolRequest, execID string) (string, error) {
-	if len(req.Args) == 0 {
-		return s.PackageHelp(), ctx.Err()
-	}
 	ordinary := pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
 	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], pythonruntime.DatabaseModule) || req.Databases.Open == nil || req.Databases.Help == nil || !s.WorkspaceAvailable() {
 		return ordinary, ctx.Err()
@@ -695,7 +695,8 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		return prior, nil
 	}
 
-	execCtx, cancel := context.WithCancel(ctx)
+	execCtx, end := context.WithCancelCause(ctx)
+	cancel := func() { end(context.Canceled) }
 	defer cancel()
 	stopLatch := pythonruntime.NewStopLatch(cancel)
 
@@ -726,6 +727,10 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 			return resp, err
 		}
 	}
+
+	// limitRunTime enforces the time limit, so the runtime gets none.
+	execCtx = limitRunTime(execCtx, limits.Timeout, end)
+	limits.Timeout = 0
 
 	if req.HTTP.TLS == nil {
 		req.HTTP.TLS = s.defaultTLS.Load()
@@ -814,11 +819,29 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		DocumentEvidence:   memDoc,
 	}
 	resp.Databases = workspace.databases
-	if workspace.device != nil {
-		resp.Workspace = workspace.device.session.usage
-	}
+	applyWorkspaceOutcome(resp, workspace.device)
 	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil
+}
+
+// applyWorkspaceOutcome projects the invocation's workspace session usage,
+// untrusted-output mark, and any latched copy refusal onto ToolResponse.
+func applyWorkspaceOutcome(resp *ToolResponse, workspace *workspaceDevice) {
+	if resp == nil || workspace == nil {
+		return
+	}
+	resp.Workspace = workspace.session.usage
+	resp.Untrusted = workspace.session.copyState.Untrusted()
+	if ref, refused := workspace.session.copyState.Refused(); refused {
+		resp.CopyRefused = ref
+		resp.CleanCompletion = false
+		if resp.Stop == nil {
+			resp.Stop = &pythonruntime.TerminalStop{
+				Code:   policycode.CommandRecordsCopyRefused,
+				Reason: ref.Error(),
+			}
+		}
+	}
 }
 
 func (s *Service) newDurableExecutionID() string {
@@ -862,12 +885,13 @@ func buildWorkspaceMounts(overlay *pythondocuments.OverlayAdapter, rootSpecs []p
 	for _, rs := range rootSpecs {
 		if strings.HasPrefix(rs.GuestPath, "/") {
 			mounts = append(mounts, pythonruntime.MountSpec{
-				GuestPath: rs.GuestPath,
-				Namespace: pythonruntime.NamespaceWorkspace,
-				RootID:    rs.ID,
-				Branch:    rs.Branch,
-				Adapter:   overlay.ForRoot(rs.ID, rs.Branch),
-				ReadOnly:  rs.ReadOnly,
+				GuestPath:   rs.GuestPath,
+				Namespace:   pythonruntime.NamespaceWorkspace,
+				RootID:      rs.ID,
+				Branch:      rs.Branch,
+				Adapter:     overlay.ForRoot(rs.ID, rs.Branch),
+				ReadOnly:    rs.ReadOnly,
+				Materialize: rs.Materialize,
 			})
 		}
 	}

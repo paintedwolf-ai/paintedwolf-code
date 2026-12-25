@@ -27,6 +27,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/toolcontext"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourceparse"
@@ -101,6 +102,7 @@ func TestAgentDatabasePublishPreservesAdmissionAndMutationRecording(t *testing.T
 			if tc.Host.Databases == nil {
 				t.Fatal("missing Databases frame on fixture tool context")
 			}
+			tc.Host.RecordsApprovalGate = settings.NewRuleApprovalGate(nil, settingstest.EmptySources())
 			tc.Identity.UserTurn = 1
 			tc.Identity.ToolCallID = uuid.NewString()
 			tc.Source.SourceLedger = ledger
