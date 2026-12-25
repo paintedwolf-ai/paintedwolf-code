@@ -68,7 +68,7 @@ func TestStockRecallRepairsFollowFrozenRequest(t *testing.T) {
 						gc.Anchor = rule.Anchor
 						gc.Reach = toolreach.FromContext(ctx)
 						gc.ObserveToolCall("read", nil)
-						gc.ObservationData = map[string]any{"can_recall": claimed, "path": "src/file.go", "missing_summary_count": int64(0)}
+						gc.ObservationData = map[string]any{"can_recall": claimed, "path": "src/file.go", "citation_file": `"$app/src/file.go"`, "missing_summary_count": int64(0)}
 						gc.PutRejectData(rule.ID, gc.ObservationData)
 						result := oar.ResolveNextSteps(ctx, rule, gc)
 						contractcheck.FailErr(t, "resolve stock repair", result.Err)
