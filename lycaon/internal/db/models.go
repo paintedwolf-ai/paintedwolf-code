@@ -2661,7 +2661,6 @@ type WatchQuerySubscriptions struct {
 	RootID                 string `json:"root_id"`
 	BaselineID             string `json:"baseline_id"`
 	IncludedResultsJson    string `json:"included_results_json"`
-	CatalogVersion         int64  `json:"catalog_version"`
 	SqlText                string `json:"sql_text"`
 	NormalizedSql          string `json:"normalized_sql"`
 	DatabaseOperand        string `json:"database_operand"`
@@ -2690,7 +2689,6 @@ type WatchQuerySubscriptions struct {
 	DeliveredThrough       int64  `json:"delivered_through"`
 	PendingOccJson         string `json:"pending_occ_json"`
 	ConsecutiveSqlFailures int64  `json:"consecutive_sql_failures"`
-	ContentionRetryIdx     int64  `json:"contention_retry_idx"`
 	AnchorTime             string `json:"anchor_time"`
 	LastEvalID             int64  `json:"last_eval_id"`
 	LastBootID             string `json:"last_boot_id"`

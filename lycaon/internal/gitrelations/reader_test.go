@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,6 +180,46 @@ func TestStatusJoinsUncommittedWorkWithVisibleDrafts(t *testing.T) {
 	}
 	if got := statusByPath["untracked.txt"]; got.IndexStatus != "?" || got.WorktreeStatus != "?" {
 		t.Fatalf("untracked.txt mismatch: %+v", got)
+	}
+}
+
+// A watch looks again when its repository is written, so a look that writes there
+// would order the next one for ever.
+func TestReadingARepositoryWritesNothingInIt(t *testing.T) {
+	f := newHistoryFixture(t)
+	// Git offers to store what it found out about a file whose time has changed.
+	testutil.FailErr(t, "touch an unchanged file", os.Chtimes(filepath.Join(f.repoDir, "renamed.txt"), time.Unix(1, 0), time.Unix(1, 0)))
+	contents := func() map[string]string {
+		t.Helper()
+		files := map[string]string{}
+		testutil.FailErr(t, "read the repository", filepath.WalkDir(filepath.Join(f.repoDir, ".git"), func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			files[path] = string(data)
+			return err
+		}))
+		return files
+	}
+	var readers recordrelations.Readers
+	f.reader().Bind(&readers)
+	before, read := contents(), 0
+	for _, relation := range recordrelations.All() {
+		_, _, err := readers.ReadRows(t.Context(), relation.Name, recordrelations.Request{})
+		if errors.Is(err, recordrelations.ErrNoReader) {
+			continue
+		}
+		testutil.FailErr(t, "read "+string(relation.Name), err)
+		read++
+		for path, now := range contents() {
+			if now != before[path] {
+				t.Errorf("reading %s wrote %s", relation.Name, path)
+			}
+		}
+	}
+	if read == 0 {
+		t.Fatal("nothing was read")
 	}
 }
 

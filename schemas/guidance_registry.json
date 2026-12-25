@@ -3733,7 +3733,7 @@
       "branch_instruction": "Do not retry the same refused query unchanged",
       "category": "recoverable",
       "emit": "guard:watch",
-      "summary": "The wait or subscribe query was refused at admission with reason {{ paintedwolf.rejection_reason }}."
+      "summary": "Nothing is being watched, because the host cannot tell when the answer of this query changes ({{ paintedwolf.rejection_reason }})."
     },
     "WATCH_REPEAT_UNSUPPORTED": {
       "branch_instruction": "Do not mark one-shot completion conditions as repeating",
