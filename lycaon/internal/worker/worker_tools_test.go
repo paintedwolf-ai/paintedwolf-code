@@ -67,6 +67,12 @@ func newWorkerToolsFixture(t *testing.T) *workerToolsFixture {
 	})
 	testutil.FailErr(t, "create worker", err)
 	f.workerID = w.WorkerID
+	f.wireOps(t)
+	return f
+}
+
+func (f *workerToolsFixture) wireOps(t *testing.T) {
+	t.Helper()
 	f.ops = &workerops.Service{
 		Reader:     workerops.Reader{Records: f.records, Jobs: f.queue.reads, Decisions: f.decisions},
 		Agents:     prompts.AgentMutationCapable,
@@ -75,7 +81,6 @@ func newWorkerToolsFixture(t *testing.T) *workerToolsFixture {
 		Cancel:     f.queue.Cancel,
 	}
 	testutil.FailErr(t, "register", RegisterWorkerTools(f.reg, WorkerToolDeps{Ops: f.ops, Queue: f.queue, Tasks: f.queue.reads, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt}))
-	return f
 }
 
 // deliver runs one round on jobID to a complete report.
@@ -452,10 +457,7 @@ func TestPrerequisiteFollowsTheProducersLatestRound(t *testing.T) {
 // a name in use is refused before anything is enqueued.
 func TestTaskStartsANamedWorker(t *testing.T) {
 	f := newWorkerToolsFixture(t)
-	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
-		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
-		Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
-	}))
+	f.registerTaskTool(t)
 	args := map[string]any{"agent_type": "repo-researcher", "name": "scout", "scope": map[string]any{"mode": "read"},
 		"brief": map[string]any{"goal": "Map the parser", "done_when": []any{"Entry points listed"}}}
 	out, effects, err := f.runOut(t, "task", "call-1", args)
@@ -1081,4 +1083,82 @@ func TestInstructWorkerHandlerEnforcesObservedRosterAndPreservesReplay(t *testin
 			t.Fatalf("zero roster rejection changed rounds count=%d want 1", len(rounds))
 		}
 	})
+}
+
+// A worker whose first job ended before it opened a chat has lost nothing: it
+// takes a next instruction with the scope of that job, also after a restart.
+func TestAWorkerThatNeverOpenedAChatTakesItsNextInstruction(t *testing.T) {
+	for name, end := range map[string]func(*testing.T, *workerToolsFixture, string){
+		"stopped by a person while queued": func(t *testing.T, f *workerToolsFixture, jobID string) {
+			_, err := (&CancelService{Queue: f.queue, Tasks: f.queue.reads}).CancelJob(t.Context(), jobID, "not now")
+			testutil.FailErr(t, "stop", err)
+		},
+		"canceled by the host while queued": func(t *testing.T, f *workerToolsFixture, jobID string) {
+			testutil.FailErr(t, "cancel", f.queue.Cancel(t.Context(), jobID, nil))
+		},
+		"failed after its claim": func(t *testing.T, f *workerToolsFixture, jobID string) {
+			claimed := claimCancellationWorker(t, f.queue)
+			if claimed.ID != jobID {
+				t.Fatalf("claimed %s, want %s", claimed.ID, jobID)
+			}
+			won, err := f.queue.Fail(t.Context(), claimed, &PermanentExecutionError{Err: errors.New("no chat could be created")})
+			testutil.FailErr(t, "fail", err)
+			if !won {
+				t.Fatal("the failure lost its claim")
+			}
+		},
+	} {
+		for _, first := range []struct {
+			agent string
+			scope api.TaskScope
+		}{
+			{"repo-researcher", api.TaskScope{Mode: api.TaskScopeModeRead}},
+			{"implementer", api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"docs/**"}}},
+		} {
+			t.Run(name+"/"+first.agent, func(t *testing.T) {
+				f := newWorkerToolsFixture(t)
+				f.registerTaskTool(t)
+				scope := map[string]any{"mode": string(first.scope.Mode)}
+				if len(first.scope.Paths) > 0 {
+					scope["paths"] = []any{first.scope.Paths[0]}
+				}
+				_, effects, err := f.runOut(t, "task", "call-start", map[string]any{
+					"agent_type": first.agent, "name": "scout", "scope": scope,
+					"brief": map[string]any{"goal": "Map the parser", "done_when": []any{"Entry points listed"}},
+				})
+				testutil.FailErr(t, "start the worker", err)
+				jobID := effects.Dispatch.WorkerID
+				end(t, f, jobID)
+
+				f = f.restarted(t)
+				_, effects, err = f.runOut(t, InstructWorkerTool, "call-next", map[string]any{"worker": "scout", "instructions": "Map the lexer instead"})
+				testutil.FailErr(t, "instruct the worker", err)
+				next := claimCancellationWorker(t, f.queue)
+				if next == nil || next.ID == jobID || next.ID != effects.Dispatch.WorkerID || next.ChildSessionID != "" {
+					t.Fatalf("claimed %+v, want the new job %s without a chat", next, effects.Dispatch.WorkerID)
+				}
+				if got := next.EffectiveScope(); !reflect.DeepEqual(got, first.scope.Normalized()) {
+					t.Fatalf("scope = %+v, want that of the first job %+v", got, first.scope)
+				}
+			})
+		}
+	}
+}
+
+func (f *workerToolsFixture) registerTaskTool(t *testing.T) {
+	t.Helper()
+	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
+		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
+		Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
+	}))
+}
+
+// restarted is the fixture as a new process opens it on the same store.
+func (f *workerToolsFixture) restarted(t *testing.T) *workerToolsFixture {
+	t.Helper()
+	services := NewSQLServices(f.db, 1)
+	next := *f
+	next.queue, next.promotions, next.records, next.reg = services.Queue, services.Promotions, workerrecords.New(f.db), tools.NewDefaultRegistry()
+	next.wireOps(t)
+	return &next
 }
