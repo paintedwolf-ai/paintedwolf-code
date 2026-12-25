@@ -29,11 +29,7 @@ func Reach(ctx context.Context, tc tools.ToolContext, profiles Profiles) (record
 	for _, kind := range recordrelations.Kinds() {
 		action := hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{Tool: "sqlite3"},
-			Scope: hitl.ActionScope{
-				ProjectID:     tc.Identity.ProjectID,
-				SessionID:     tc.Identity.SessionID,
-				RootSessionID: tc.ChatSessionID(),
-			},
+			Scope:      tc.ApprovalScope(),
 			Resources: hitl.ActionResources{
 				ApprovalCategory: recordrelations.ApprovalCategory,
 				ApprovalSubject:  string(kind),

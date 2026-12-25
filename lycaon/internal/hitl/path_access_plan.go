@@ -588,6 +588,7 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 			SessionID:     grantCopy.ChatSessionID,
 			RootSessionID: grantCopy.ChatSessionID,
 			ProjectID:     grantCopy.ProjectID,
+			ProjectDir:    grantCopy.ProjectDir,
 		}}
 		grantCopy.ID = pathGrantID(actionScope, p, grantCopy.Scope, option.Rung)
 		delta.Grant = &grantCopy

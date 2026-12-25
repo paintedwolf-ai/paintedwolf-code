@@ -58,15 +58,7 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 				ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 				ActionID:           tc.EffectActionID(),
 			},
-			Scope: hitl.ActionScope{
-				ProjectID:          tc.Identity.ProjectID,
-				ProjectDir:         tc.ActiveRootPath(),
-				SessionID:          tc.Identity.SessionID,
-				RootSessionID:      tc.ChatSessionID(),
-				SessionScratchRoot: tc.Host.SessionScratchDir,
-				SessionOutputRoot:  tc.Host.SessionOutputDir,
-				GrantedWriteRoots:  append([]string(nil), confReq.GrantedWriteRoots...),
-			},
+			Scope: tc.ApprovalScope(confReq.GrantedWriteRoots...),
 			Execution: hitl.ActionExecution{
 				Contained: hitl.ContainedForRequest(confReq),
 			},

@@ -62,6 +62,39 @@ var approvals = []invariants.Invariant{{
 			})
 		}
 	},
+}, {
+	// A project's rules are read from its folder. An action that names the
+	// project alone is judged as if the project had no rules.
+	Name:    "an-action-names-its-project-with-the-folder",
+	Anchors: []invariants.Anchor{invariants.Decl("internal/hitl", "ActionScope.ProjectID"), invariants.Decl("internal/hitl", "ActionScope.ProjectDir")},
+	Check: func(r *invariants.Run) {
+		const hitl = "github.com/lycaon/lycaon/internal/hitl"
+		for _, f := range r.GoFiles(invariants.Production, "internal") {
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				lit, ok := n.(*ast.CompositeLit)
+				if !ok || lit.Type == nil {
+					return true
+				}
+				if local, ok := lit.Type.(*ast.Ident); !ok || local.Name != "ActionScope" || !invariants.Under(f, "internal/hitl") {
+					if id, ok := r.Qualified(f, lit.Type); !ok || !id.Is(hitl, "ActionScope") {
+						return true
+					}
+				}
+				named := map[string]bool{}
+				for _, element := range lit.Elts {
+					if field, ok := element.(*ast.KeyValueExpr); ok {
+						if key, ok := field.Key.(*ast.Ident); ok {
+							named[key.Name] = true
+						}
+					}
+				}
+				if named["ProjectID"] && !named["ProjectDir"] {
+					r.ReportAt(lit.Pos(), "names a project without its folder, so the project's own rules do not count; a tool call takes its scope from ToolContext.ApprovalScope")
+				}
+				return true
+			})
+		}
+	},
 }}
 
 var concurrency = []invariants.Invariant{{

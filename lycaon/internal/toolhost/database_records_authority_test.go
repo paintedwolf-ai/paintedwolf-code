@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -261,7 +262,15 @@ func (m *recordsTestCheckpointMgr) SessionApprovalDenied(context.Context, string
 	return false, nil
 }
 
+// A records rule holds for every reader, in the device's file and in the
+// project's own.
 func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
+	for _, place := range []string{"device", "project"} {
+		t.Run(place, func(t *testing.T) { recordsRulesHold(t, place == "project") })
+	}
+}
+
+func recordsRulesHold(t *testing.T, inProject bool) {
 	f, _, frame, _ := recordsFixture(t, []string{"root"})
 	profile := sandbox.ToolProfile{
 		ID:             "fixture",
@@ -272,10 +281,15 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
 	defer f.Boundary.SetProfileSource(nil)
 
-	rulesPath := filepath.Join(t.TempDir(), "approvals.yaml")
+	devicePath := filepath.Join(t.TempDir(), "approvals.yaml")
+	rulesPath := devicePath
+	if inProject {
+		rulesPath = settingsoverlay.ProjectOverlayPath(f.Dir, settingsoverlay.BasenameApprovals)
+		testutil.FailErr(t, "make the project's settings folder", os.MkdirAll(filepath.Dir(rulesPath), 0o700))
+	}
 	rulesYAML := "rules:\n  - category: records\n    pattern: sandbox\n    effect: deny\n  - category: records\n    pattern: review\n    effect: ask\n  - category: records\n    pattern: coordination\n    effect: ask\n"
 	testutil.FailErr(t, "write approvals.yaml", os.WriteFile(rulesPath, []byte(rulesYAML), 0o600))
-	store, err := settings.NewApprovalStoreAt(rulesPath)
+	store, err := settings.NewApprovalStoreAt(devicePath)
 	testutil.FailErr(t, "approval store", err)
 	defer store.Close()
 	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
