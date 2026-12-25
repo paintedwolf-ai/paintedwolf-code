@@ -400,8 +400,8 @@ func TestBugbashWaveAdvanceFailurePreservesAllHuntStagesAndContinuesToTriage(t *
 	}
 	held, err := wfMgr.Store.Runs.Get(ctx, wfRun.ID)
 	testutil.FailErr(t, "get held run", err)
-	if held.CurrentPhase != "hunt" {
-		t.Fatalf("phase after failed wave advance = %s, want hunt", held.CurrentPhase)
+	if held.Status != api.WorkflowRunStatusRunning || held.CurrentPhase != "hunt" {
+		t.Fatalf("after failed wave advance = %s/%s, want running/hunt", held.Status, held.CurrentPhase)
 	}
 	vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, wfRun.ID)
 	testutil.FailErr(t, "get scaffold vars after failed wave advance", err)
@@ -454,8 +454,8 @@ func TestFanOutAdvanceFailurePreservesStageAndAdvancesWithoutRerun(t *testing.T)
 	}
 	held, err := wfMgr.Store.Runs.Get(ctx, wfRun.ID)
 	testutil.FailErr(t, "get held options run", err)
-	if held.CurrentPhase != "explore" {
-		t.Fatalf("phase after failed fan_out advance = %s, want explore", held.CurrentPhase)
+	if held.Status != api.WorkflowRunStatusRunning || held.CurrentPhase != "fan_out" {
+		t.Fatalf("after failed fan_out advance = %s/%s, want running/fan_out", held.Status, held.CurrentPhase)
 	}
 	vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, wfRun.ID)
 	testutil.FailErr(t, "get options scaffold vars", err)
@@ -465,7 +465,7 @@ func TestFanOutAdvanceFailurePreservesStageAndAdvancesWithoutRerun(t *testing.T)
 
 	advanced, err := wfMgr.Phases.TryAutoAdvance(ctx, wfRun.ID)
 	testutil.FailErr(t, "ordinary TryAutoAdvance after fan_out", err)
-	if advanced.CurrentPhase == "explore" {
-		t.Fatalf("options run stayed in explore after ordinary advance")
+	if advanced.CurrentPhase == "fan_out" {
+		t.Fatalf("options run stayed in fan_out after ordinary advance")
 	}
 }

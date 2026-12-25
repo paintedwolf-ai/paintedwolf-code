@@ -207,7 +207,10 @@ func TestStartOrchestratedTopologyReleasesParkedCoordinatorOnFailure(t *testing.
 	testutil.FailErr(t, "StartHuman bugbash", err)
 
 	waits := f.handler.Topology.Sessions.Coordinator.Runtime.CoordinatorLoop().Waits
-	waits.ParkForHostObligation(t.Context(), sess.ID)
+	waits.EnterSleep(
+		t.Context(), sess.ID, time.Now().UTC().Add(time.Minute), "host obligation held",
+		loopwake.HostObligationWaitTriggers(false), nil, loopwake.SleepMoverHost, loopwake.SleepHoldHostObligation,
+	)
 	recBefore, armedBefore := waits.ActiveSleepRecord(sess.ID)
 	if !armedBefore || recBefore.Kind != loopwake.SleepHoldHostObligation {
 		t.Fatalf("expected coordinator parked on host obligation, got armed=%v rec=%+v", armedBefore, recBefore)

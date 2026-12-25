@@ -192,6 +192,10 @@ func (o *OrchestratorImpl) settleRunFailure(ctx context.Context, wf *workflowRun
 	if runErr == nil || wf == nil || o.workflows == nil || errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
 		return runErr
 	}
+	var advanceErr *advancePhaseError
+	if errors.As(runErr, &advanceErr) {
+		return runErr
+	}
 	if _, err := o.workflows.Controls.Fail(ctx, wf.runID, workflowFailureFor(runErr, phase)); err != nil {
 		return errors.Join(runErr, fmt.Errorf("settle workflow failure: %w", err))
 	}
@@ -410,7 +414,7 @@ func (o *OrchestratorImpl) runPipeline(ctx context.Context, req RunRequest, wf *
 			if err := o.workflows.Topology.RecordTopologyStages(ctx, state.workflowRunID, waveOutputs, ""); err != nil {
 				return nil, err
 			}
-			if _, err := o.workflows.Topology.TryAutoAdvance(ctx, state.workflowRunID); err != nil {
+			if err := o.advanceAfterTopologyRecord(ctx, state.workflowRunID); err != nil {
 				return nil, err
 			}
 		}
@@ -469,8 +473,7 @@ func (o *OrchestratorImpl) markCompletedPipelineStages(ctx context.Context, stag
 	if err := o.workflows.Topology.RecordTopologyStages(ctx, state.workflowRunID, completed, ""); err != nil {
 		return err
 	}
-	_, err := o.workflows.Topology.TryAutoAdvance(ctx, state.workflowRunID)
-	return err
+	return o.advanceAfterTopologyRecord(ctx, state.workflowRunID)
 }
 
 func pipelineProjectDir(req RunRequest) (string, error) {

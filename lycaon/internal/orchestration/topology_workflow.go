@@ -11,6 +11,23 @@ const (
 	TopologyBindStagePack   = "pack"
 )
 
+// advancePhaseError marks an error from the host's post-recording advance
+// attempt so OrchestratorImpl.Run leaves the workflow run running (with its
+// stage outputs recorded) instead of marking the run permanently failed.
+type advancePhaseError struct {
+	err error
+}
+
+func (e *advancePhaseError) Error() string { return e.err.Error() }
+func (e *advancePhaseError) Unwrap() error { return e.err }
+
+func (o *OrchestratorImpl) advanceAfterTopologyRecord(ctx context.Context, runID string) error {
+	if _, err := o.workflows.Topology.TryAutoAdvance(ctx, runID); err != nil {
+		return &advancePhaseError{err: err}
+	}
+	return nil
+}
+
 func applyWorkflowContextToState(state *runState, wf *workflowRunContext) {
 	if state == nil || wf == nil {
 		return
@@ -43,6 +60,5 @@ func (o *OrchestratorImpl) markTopologyPatternComplete(
 	if err := o.workflows.Topology.RecordTopologyStages(ctx, runID, map[string]string{stage: output}, designForkCriterion); err != nil {
 		return err
 	}
-	_, err := o.workflows.Topology.TryAutoAdvance(ctx, runID)
-	return err
+	return o.advanceAfterTopologyRecord(ctx, runID)
 }
