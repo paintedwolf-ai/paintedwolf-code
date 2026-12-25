@@ -78,8 +78,8 @@ const (
 // Whatever fails after it does not change it.
 type StashResult struct {
 	Step StashStep
-	// PutBack is the entry of another command that Git dropped instead, and that
-	// is listed again.
+	// PutBack is the entry of another command that Git dropped, and that is listed
+	// again.
 	PutBack string
 	// Lost are entries that this drop took, or may have taken, and that are not
 	// listed any more.
@@ -179,16 +179,21 @@ func (p *operationPlan) dropSelectedStash(ctx context.Context, dir string, befor
 			out = nil
 		}
 		return out, 0, nil
-	case !own && len(gone) == 1 && gone[0].OID == named:
+	case len(gone) == 1 && gone[0].OID == named:
+		// If the selected entry is gone too, it went before Git looked this one up.
 		err = errors.Join(err, p.putBackStash(ctx, dir, gone[0]))
 	default:
-		// Other commands drop entries too. With several gone, or none, nothing
-		// says which one this drop took, and an owner may have dropped the rest.
+		// Other commands drop entries too. Nothing says which one this drop took,
+		// and an owner may have dropped the rest.
 		p.stashResult.Lost = gone
 		if !own {
 			p.stashResult.Step = StashDropUnknown
 		}
-		err = errors.Join(err, errors.New("the list of stashes does not show which entry was dropped"))
+		if len(gone) == 0 {
+			err = errors.Join(err, errors.New("the stash entry is still listed"))
+		} else {
+			err = errors.Join(err, errors.New("another command changed the stashes at the same moment"))
+		}
 	}
 	return nil, code, err
 }
@@ -203,7 +208,7 @@ func (p *operationPlan) describeStash(ctx context.Context, dir, oid string) Stas
 	return entry
 }
 
-// putBackStash lists the entry again that Git dropped instead of the selected one.
+// putBackStash lists the entry of another command again that Git dropped.
 func (p *operationPlan) putBackStash(ctx context.Context, dir string, entry StashEntry) error {
 	args := []string{"stash", "store"}
 	if entry.Subject != "" {
@@ -214,7 +219,7 @@ func (p *operationPlan) putBackStash(ctx context.Context, dir string, entry Stas
 		return fmt.Errorf("put back stash entry %s of another command: %w", entry.OID, err)
 	}
 	p.stashResult.PutBack = entry.OID
-	return fmt.Errorf("git dropped stash entry %s of another command instead", entry.OID)
+	return fmt.Errorf("git dropped stash entry %s of another command, which is listed again", entry.OID)
 }
 
 // missingStashes returns the entries other than oid that after lists less often

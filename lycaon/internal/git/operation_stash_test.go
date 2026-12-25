@@ -153,17 +153,14 @@ func TestStashOperationKeepsWhatAnotherCommandDoesToTheList(t *testing.T) {
 							want.Step = StashApplied
 						}
 					case last == drop && name == "drop":
-						// Two entries are gone, and nothing says which of them Git took.
-						want.Lost, status = left[:1], OperationFailed
+						want.PutBack, status = left[0].OID, OperationFailed
 					}
-					if result.Status != status || result.Stash.Step != want.Step || result.Stash.PutBack != want.PutBack || !slices.Equal(stashObjects(result.Stash.Lost), stashObjects(want.Lost)) {
+					if result.Status != status || result.Stash.Step != want.Step || result.Stash.PutBack != want.PutBack || len(result.Stash.Lost) != 0 {
 						t.Fatalf("result = %s %+v, want %s %+v: %s", result.Status, result.Stash, status, want, result.Diagnostics)
 					}
-					gone := stashObjects(want.Lost)
 					if want.Step == StashDropped {
-						gone = append(gone, own)
+						left = slices.DeleteFunc(left, func(entry StashEntry) bool { return entry.OID == own })
 					}
-					left = slices.DeleteFunc(slices.Clone(left), func(entry StashEntry) bool { return slices.Contains(gone, entry.OID) })
 					after := listStashes(t, dir)
 					if !slices.Equal(stashObjects(after), stashObjects(left)) {
 						t.Fatalf("entries = %+v, want %+v", after, left)

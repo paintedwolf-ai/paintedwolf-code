@@ -1101,7 +1101,7 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.git_stash_drop_unknown
    type: bool
-   observation: The list of stashes does not show which entry Git dropped, if any.
+   observation: The entry of the stash command is still listed after the drop, or the list could not be read.
    diagnostic: true
  - name: paintedwolf.git_stash_dropped
    type: bool
@@ -1117,7 +1117,7 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.git_stash_put_back
    type: string
-   observation: Object of the entry of another command that Git dropped instead and that is listed again.
+   observation: Object of the entry of another command that Git dropped and that is listed again.
    diagnostic: true
  - name: paintedwolf.git_stash_restore
    type: list<string>
