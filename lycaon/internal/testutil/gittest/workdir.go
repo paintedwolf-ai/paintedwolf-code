@@ -19,6 +19,6 @@ func NewWorkdir(t testing.TB, source, dir string) {
 	}
 	head, err := os.ReadFile(filepath.Join(from, "HEAD"))
 	testutil.FailErr(t, "read HEAD", err)
-	testutil.FailErr(t, "write HEAD", os.WriteFile(filepath.Join(to, "HEAD"), head, 0o600))
+	testutil.FailErr(t, "write HEAD", os.WriteFile(filepath.Join(to, "HEAD"), head, 0o600)) // #nosec G703 -- the parent test names its own temporary workdir.
 	Run(t, dir, "reset", "--hard")
 }
