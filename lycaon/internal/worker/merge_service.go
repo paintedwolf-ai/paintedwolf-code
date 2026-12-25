@@ -128,7 +128,7 @@ func (s *MergeService) PreviewForSession(ctx context.Context, sessionID, jobID, 
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 	out, err := s.previewForSession(ctx, sessionID, jobID, detail, paths)
 	s.nameOverlaps(ctx, &out)
-	return out, err
+	return out, s.translateCheckpointError(ctx, jobID, err)
 }
 
 func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, detail string, paths []string) (api.WorkerMergeResult, error) {

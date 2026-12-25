@@ -323,10 +323,14 @@ var (
 	OverlayBaseNotPending                       = Code{"OVERLAY_BASE_NOT_PENDING", api.ToolResultUiVisibilityBenign}
 	OverlayDispositionRequiredBeforeCloseout    = Code{"OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	OverlayParentRejected                       = Code{"OVERLAY_PARENT_REJECTED", api.ToolResultUiVisibilityBenign}
+	OverlayPromoteCheckpointUnavailable         = Code{"OVERLAY_PROMOTE_CHECKPOINT_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteConflict                      = Code{"OVERLAY_PROMOTE_CONFLICT", api.ToolResultUiVisibilityBenign}
+	OverlayPromoteGitDirUnauthorized            = Code{"OVERLAY_PROMOTE_GIT_DIR_UNAUTHORIZED", api.ToolResultUiVisibilityBenign}
+	OverlayPromoteGitRefConflict                = Code{"OVERLAY_PROMOTE_GIT_REF_CONFLICT", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteNoPaths                       = Code{"OVERLAY_PROMOTE_NO_PATHS", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteNotFound                      = Code{"OVERLAY_PROMOTE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteNotPending                    = Code{"OVERLAY_PROMOTE_NOT_PENDING", api.ToolResultUiVisibilityBenign}
+	OverlayPromotePreviewStale                  = Code{"OVERLAY_PROMOTE_PREVIEW_STALE", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteResolutionsRequired           = Code{"OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSessionMismatch               = Code{"OVERLAY_PROMOTE_SESSION_MISMATCH", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSpill                         = Code{"OVERLAY_PROMOTE_SPILL", api.ToolResultUiVisibilityBenign}
