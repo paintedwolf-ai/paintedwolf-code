@@ -55,8 +55,7 @@ func commandRecoveryView(data map[string]any) map[string]any {
 				"started": counts["program_executed_children"],
 			}
 			if unstarted, ok := oarcopy.CountObservation(data["program_unstarted"]); ok && unstarted > 0 {
-				view["unstarted"], view["unstarted_more"] = unstarted, unstarted-1
-				view["unstarted_first"] = data["program_unstarted_first"]
+				view["unstarted_first"], view["unstarted_more"] = data["program_unstarted_first"], unstarted-1
 			}
 			return view
 		}

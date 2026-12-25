@@ -22,17 +22,28 @@ type statementKey struct {
 	node commandsurface.NodeID
 }
 
-// statementStarts holds which statements one run began and which ones its stop
+// StatementStarts holds which statements one run began and which ones its stop
 // left behind. The foreground program is one run and each background job
-// another, so a function both call belongs to each on its own.
-type statementStarts struct {
+// another. Every run's own rest and the rest of a program with its jobs are
+// read from these records alone.
+type StatementStarts struct {
+	unit   string
 	mu     sync.Mutex
 	begun  map[statementKey]int
-	behind map[statementKey]UnstartedStatement
+	behind map[statementKey]leftStatement
 }
 
-func newStatementStarts() *statementStarts {
-	return &statementStarts{begun: map[statementKey]int{}, behind: map[statementKey]UnstartedStatement{}}
+type leftStatement struct {
+	UnstartedStatement
+	// shared marks text another run of the program can reach too: a function's
+	// body, a source unit, or a job that did not start cleanly.
+	shared bool
+	// atExit marks an exit trap's statement, which follows everything else.
+	atExit bool
+}
+
+func newStatementStarts(unit string) *StatementStarts {
+	return &StatementStarts{unit: unit, begun: map[statementKey]int{}, behind: map[statementKey]leftStatement{}}
 }
 
 func (f *frame) markBegun(s commandsurface.Statement) {
@@ -106,16 +117,21 @@ func (f *frame) halted(err error) bool {
 
 // leave records statements the halted run does not come to.
 func (f *frame) leave(statements ...commandsurface.Statement) {
+	f.leaveAs(leftStatement{shared: f.functions > 0 || f.sources > 0}, statements)
+}
+
+func (f *frame) leaveAs(left leftStatement, statements []commandsurface.Statement) {
 	f.starts.mu.Lock()
 	defer f.starts.mu.Unlock()
 	for _, s := range statements {
-		f.starts.behind[statementKey{f.parent.SourceUnitID, s.ID}] = UnstartedStatement{SourceUnitID: f.parent.SourceUnitID, Span: s.HeaderSpan()}
+		left.UnstartedStatement = UnstartedStatement{SourceUnitID: f.parent.SourceUnitID, Span: s.HeaderSpan()}
+		f.starts.behind[statementKey{f.parent.SourceUnitID, s.ID}] = left
 	}
 }
 
-// inside lists the statements directly within a halted command, without the
-// branches it had already decided against.
-func (s *statementStarts) inside(unit string, command commandsurface.CommandNode) []commandsurface.Statement {
+// within lists the statements directly inside a command that a stop could
+// still keep from starting.
+func within(command commandsurface.CommandNode) []commandsurface.Statement {
 	switch c := command.(type) {
 	case commandsurface.StatementGroup:
 		return c.Statements
@@ -131,13 +147,10 @@ func (s *statementStarts) inside(unit string, command commandsurface.CommandNode
 	case commandsurface.WhileLoop:
 		return slices.Concat(c.Condition, c.Body)
 	case commandsurface.Conditional:
-		return s.undecidedBranches(unit, &c)
+		return undecided(&c)
 	case commandsurface.CaseStatement:
 		var bodies []commandsurface.Statement
 		for _, item := range c.Items {
-			if s.began(unit, item.Body) {
-				return nil
-			}
 			bodies = append(bodies, item.Body...)
 		}
 		return bodies
@@ -145,56 +158,82 @@ func (s *statementStarts) inside(unit string, command commandsurface.CommandNode
 	return nil
 }
 
-func (s *statementStarts) undecidedBranches(unit string, branch *commandsurface.Conditional) []commandsurface.Statement {
+// undecided lists a conditional's statements from branch on.
+func undecided(branch *commandsurface.Conditional) []commandsurface.Statement {
 	var out []commandsurface.Statement
 	for ; branch != nil; branch = branch.Else {
-		if s.began(unit, branch.Then) {
-			return nil
-		}
-		if s.began(unit, branch.Condition) {
-			out = nil
-		}
 		out = append(append(out, branch.Condition...), branch.Then...)
 	}
 	return out
 }
 
-func (s *statementStarts) began(unit string, list []commandsurface.Statement) bool {
+func (s *StatementStarts) began(key statementKey) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.ContainsFunc(list, func(v commandsurface.Statement) bool { return s.begun[statementKey{unit, v.ID}] > 0 })
+	return s.begun[key] > 0
 }
 
-// unstarted lists what the run left behind in source order, the statements of
-// its own source unit first. A statement an earlier loop pass or call began is
-// not among them.
-func (s *statementStarts) unstarted(unit string) []UnstartedStatement {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []UnstartedStatement
-	for key, left := range s.behind {
-		if s.begun[key] == 0 {
+// JobStarts is a background job as the program that started it sees it.
+type JobStarts struct {
+	Starts *StatementStarts
+	// Joined reports that the program waited for the job's end.
+	Joined bool
+	// Ended reports that the job starts nothing more.
+	Ended bool
+}
+
+// Unstarted lists what this run and the jobs it joined left behind and none of
+// them began, each statement once: this run's own source unit first, in source
+// order, and exit traps last. What a job still running could begin is not
+// listed, and neither is a statement an earlier loop pass or call began.
+func (s *StatementStarts) Unstarted(jobs ...JobStarts) []UnstartedStatement {
+	if s == nil {
+		return nil
+	}
+	running := slices.ContainsFunc(jobs, func(job JobStarts) bool { return !job.Ended })
+	behind := map[statementKey]leftStatement{}
+	collect := func(from *StatementStarts, shared bool) {
+		from.mu.Lock()
+		defer from.mu.Unlock()
+		for key, left := range from.behind {
+			if !running || !left.shared && !shared {
+				behind[key] = left
+			}
+		}
+	}
+	collect(s, false)
+	for _, job := range jobs {
+		if job.Joined && job.Starts != nil {
+			collect(job.Starts, true)
+		}
+	}
+	var out []leftStatement
+	for key, left := range behind {
+		if !s.began(key) && !slices.ContainsFunc(jobs, func(job JobStarts) bool { return job.Starts != nil && job.Starts.began(key) }) {
 			out = append(out, left)
 		}
 	}
-	slices.SortFunc(out, func(a, b UnstartedStatement) int {
-		if (a.SourceUnitID == unit) != (b.SourceUnitID == unit) {
-			if a.SourceUnitID == unit {
-				return -1
-			}
-			return 1
-		}
-		return cmp.Or(cmp.Compare(a.SourceUnitID, b.SourceUnitID), cmp.Compare(a.Span.StartByte, b.Span.StartByte))
+	slices.SortFunc(out, func(a, b leftStatement) int {
+		return cmp.Or(
+			compareFalseFirst(a.atExit, b.atExit),
+			compareFalseFirst(a.SourceUnitID != s.unit, b.SourceUnitID != s.unit),
+			cmp.Compare(a.SourceUnitID, b.SourceUnitID),
+			cmp.Compare(a.Span.StartByte, b.Span.StartByte),
+		)
 	})
-	return out
+	unstarted := make([]UnstartedStatement, len(out))
+	for i, left := range out {
+		unstarted[i] = left.UnstartedStatement
+	}
+	return unstarted
 }
 
-// StoppedJobError is a background job's stop with the statements it left
-// unstarted.
-type StoppedJobError struct {
-	Unstarted []UnstartedStatement
-	Err       error
+func compareFalseFirst(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case b:
+		return -1
+	}
+	return 1
 }
-
-func (e *StoppedJobError) Error() string { return e.Err.Error() }
-func (e *StoppedJobError) Unwrap() error { return e.Err }
