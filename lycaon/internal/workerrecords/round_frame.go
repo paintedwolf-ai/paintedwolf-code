@@ -3,10 +3,7 @@ package workerrecords
 import (
 	"container/list"
 	"context"
-	"encoding/json"
-	"fmt"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -50,12 +47,6 @@ type RoundFrame struct {
 	// EarlierResults are the handles of the worker's settled rounds, oldest
 	// first: the results a later report may cite.
 	EarlierResults []string
-	// DeliveredResult is the result handle just delivered when this round
-	// started as a continuation; empty otherwise.
-	DeliveredResult string
-	// PriorLegStatus is the last settled result's leg_status when this round
-	// follows a blocked result; empty otherwise.
-	PriorLegStatus string
 	// ResultsAhead is the worker's current bound on unhandled results.
 	ResultsAhead int64
 	// UnhandledResults is the count of this worker's results neither accounted
@@ -87,8 +78,6 @@ type roundFrameRevKey struct {
 	PriorResultID    string
 	PriorSettledAt   string
 	PriorChange      string
-	DeliveredResult  string
-	PriorLegStatus   string
 	ResultsAhead     int64
 	UnhandledResults int64
 }
@@ -227,24 +216,6 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 			rev.PriorSettledAt = prior.SettledAt
 			rev.PriorChange = prior.ChangeState
 		}
-		latestRes, lrErr := s.q.GetLatestSettledWorkerResultBefore(ctx, db.GetLatestSettledWorkerResultBeforeParams{
-			WorkerID: w.ID, BeforeOrdinal: current.Ordinal,
-		})
-		if lrErr != nil && !db.IsNoRows(lrErr) {
-			return RoundFrame{}, false, lrErr
-		}
-		if lrErr == nil {
-			if api.WorkerRoundStartedBy(current.StartedBy) == api.WorkerRoundStartedByContinuation {
-				rev.DeliveredResult = latestRes.ResultID
-			}
-			legStatus, err := resultLegStatus(latestRes.ResultJson)
-			if err != nil {
-				return RoundFrame{}, false, fmt.Errorf("decode result %s: %w", latestRes.ResultID, err)
-			}
-			if legStatus == "blocked" {
-				rev.PriorLegStatus = legStatus
-			}
-		}
 		prep, prepErr := s.q.GetLatestWorkerWorkspacePreparation(ctx, w.ID)
 		if prepErr != nil && !db.IsNoRows(prepErr) {
 			return RoundFrame{}, false, prepErr
@@ -264,8 +235,6 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 		StartedBy:        api.WorkerRoundStartedBy(current.StartedBy),
 		Charter:          w.Charter,
 		PriorChange:      rev.PriorChange,
-		DeliveredResult:  rev.DeliveredResult,
-		PriorLegStatus:   rev.PriorLegStatus,
 		ResultsAhead:     w.ResultsAhead,
 		UnhandledResults: unhandled,
 	}
@@ -337,18 +306,4 @@ func (s *Store) EarlierResults(ctx context.Context, actor Actor) ([]string, erro
 	}
 	slices.Reverse(ids)
 	return ids, nil
-}
-
-func resultLegStatus(raw string) (string, error) {
-	if strings.TrimSpace(raw) == "" {
-		return "", nil
-	}
-	var res api.WorkerResult
-	if err := json.Unmarshal([]byte(raw), &res); err != nil {
-		return "", err
-	}
-	if res.CompletionReport == nil {
-		return "", nil
-	}
-	return string(res.CompletionReport.LegStatus), nil
 }

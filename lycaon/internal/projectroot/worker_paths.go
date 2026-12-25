@@ -23,6 +23,47 @@ func WorkerBranchRelative(roots []RootRef, activeRootID, modelPath string) (bran
 	return filepath.ToSlash(filepath.Join(dir, scopeRel)), displayPath, nil
 }
 
+// BranchTargetDirs maps each root ID to its directory inside branchRoot.
+// A single-root branch fills branchRoot; a multi-root branch gives each root
+// its own subdirectory and leaves no project root at the container itself.
+func BranchTargetDirs(branchRoot string, rootIDs []string) (map[string]string, error) {
+	targets := make(map[string]string, len(rootIDs))
+	if len(rootIDs) == 1 {
+		targets[rootIDs[0]] = branchRoot
+		return targets, nil
+	}
+	for _, id := range rootIDs {
+		dir, err := BranchDirForID(id)
+		if err != nil {
+			return nil, err
+		}
+		targets[id] = filepath.Join(branchRoot, dir)
+	}
+	return targets, nil
+}
+
+// BranchRootPaths returns the directories that belong to branchRoot in source
+// order. It shares the single layout rule with BranchTargetDirs so write
+// confinement, comparison, and removal judge the same directories.
+func BranchRootPaths(branchRoot string, roots []RootRef) ([]string, error) {
+	if len(roots) <= 1 {
+		return []string{branchRoot}, nil
+	}
+	ids := make([]string, len(roots))
+	for i, r := range roots {
+		ids[i] = r.ID
+	}
+	targets, err := BranchTargetDirs(branchRoot, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(roots))
+	for _, r := range roots {
+		out = append(out, targets[r.ID])
+	}
+	return out, nil
+}
+
 // RootForBranchRel identifies the attached root whose isolated branch directory
 // prefixes a worker-branch-relative path, replacing display-string round trips
 // as the structural check that a branch location belongs to the layout.

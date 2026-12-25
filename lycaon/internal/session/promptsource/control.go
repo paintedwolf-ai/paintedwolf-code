@@ -2,7 +2,6 @@ package promptsource
 
 import (
 	"context"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -32,17 +31,13 @@ type WorkerStops interface {
 	RequestedStop(ctx context.Context, childSessionID string) (reason string, requested bool, err error)
 }
 
-// workerStopPending reports whether a worker child should end its tool loop. A
-// failed read leaves the question to the next iteration.
-func (m *Control) workerStopPending(ctx context.Context, sess *api.Session) (string, bool) {
+// workerStopPending reports whether a worker child should end its tool loop.
+// A failed read is returned as an error rather than treated as no stop.
+func (m *Control) workerStopPending(ctx context.Context, sess *api.Session) (string, bool, error) {
 	if m.Stops == nil || sess == nil || !sess.IsWorkerChild() {
-		return "", false
+		return "", false, nil
 	}
-	reason, requested, err := m.Stops.RequestedStop(ctx, sess.ID)
-	if err != nil {
-		slog.WarnContext(ctx, "worker stop was not read", "component", "session", "session_id", sess.ID, "error", err)
-	}
-	return reason, requested
+	return m.Stops.RequestedStop(ctx, sess.ID)
 }
 
 func (m *Control) Build() promptloop.ControlDeps {

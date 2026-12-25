@@ -561,12 +561,17 @@ type Stop struct {
 	JobID string `json:"job_id,omitempty"`
 	// Withdrawn closes a planned or waiting worker that never started.
 	Withdrawn bool `json:"withdrawn,omitempty"`
+	// Status and Result are populated when a repeated stop replays a job that
+	// has already reached a terminal state.
+	Status api.WorkerStatus  `json:"status,omitempty"`
+	Result *api.WorkerResult `json:"result,omitempty"`
 }
 
 // Stop stops a worker for worker_cancel. A working or asking worker's round
 // is stopped through cancel and keeps its work. A waiting worker's round is
 // cancelled, which settles it, and the worker is closed; a planned worker is
-// closed.
+// closed. Repeating the same operation ID finishes or reports the job chosen
+// on the first call and never hits a later round.
 func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, name, reason string, cancel func(ctx context.Context, jobID string) error) (Stop, error) {
 	snap, err := s.resolve(ctx, actor, name)
 	if err != nil {
@@ -575,6 +580,9 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 	defer s.lockWorker(snap.Worker.ID)()
 	if snap, err = s.resolve(ctx, actor, name); err != nil {
 		return Stop{}, err
+	}
+	if replayed, ok, err := s.replayStop(ctx, actor, op, snap, cancel); err != nil || ok {
+		return replayed, err
 	}
 	out := Stop{Worker: snap.Worker.Name}
 	latest, hasRound := snap.Latest()
@@ -590,6 +598,7 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 		out.JobID = jobID
 		return out, cancel(ctx, jobID)
 	case snap.View.Admits(workerstate.OpWithdraw):
+		closeOp := op
 		if hasRound && latest.SettledAt == "" {
 			jobID, err := s.Reader.Records.RequestStop(ctx, actor, op, snap.Worker.ID, reason)
 			if err != nil {
@@ -601,17 +610,61 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 					return Stop{}, err
 				}
 			}
+			closeOp = workerrecords.Op{ID: op.ID + ":close"}
 		}
 		if strings.TrimSpace(reason) == "" {
 			reason = "withdrawn"
 		}
-		if _, err := s.Reader.Records.Close(ctx, actor, op, snap.Worker.ID, reason); err != nil {
+		if _, err := s.Reader.Records.Close(ctx, actor, closeOp, snap.Worker.ID, reason); err != nil {
 			return Stop{}, err
 		}
 		out.Withdrawn = true
 		return out, nil
 	}
 	return Stop{}, refusal(snap, workerstate.OpCancel)
+}
+
+func (s *Service) replayStop(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, snap Snapshot, cancel func(ctx context.Context, jobID string) error) (Stop, bool, error) {
+	kind, raw, ok, err := s.Reader.Records.Operation(ctx, actor, op.ID)
+	if err != nil || !ok {
+		return Stop{}, false, err
+	}
+	out := Stop{Worker: snap.Worker.Name}
+	switch kind {
+	case "request_stop":
+		var rec workerrecords.StopReceipt
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			return Stop{}, false, err
+		}
+		if rec.WorkerID != "" && rec.WorkerID != snap.Worker.ID {
+			return Stop{}, false, workerrecords.ErrOperationConflict
+		}
+		out.JobID = rec.JobID
+		if rec.JobID == "" {
+			return out, true, nil
+		}
+		job, found, err := s.Reader.readJob(ctx, rec.JobID)
+		if err != nil {
+			return Stop{}, false, err
+		}
+		if found && job.Status.IsTerminal() {
+			out.Status = job.Status
+			out.Result = job.Result
+			return out, true, nil
+		}
+		return out, true, cancel(ctx, rec.JobID)
+	case "close":
+		var rec workerrecords.CloseReceipt
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			return Stop{}, false, err
+		}
+		if rec.WorkerID != "" && rec.WorkerID != snap.Worker.ID {
+			return Stop{}, false, workerrecords.ErrOperationConflict
+		}
+		out.Withdrawn = true
+		return out, true, nil
+	}
+	return Stop{}, false, workerrecords.ErrOperationConflict
 }
 
 // AdjustReceipt confirms an updated results_ahead bound on a worker.

@@ -87,12 +87,20 @@ type OutstandingOptions struct {
 // ListOutstanding lists outstanding messages addressed to the actor's side
 // within a count cap and a hard framed byte bound. A message is outstanding
 // when it is addressed to the recipient, has no read row for the actor's
-// session, and has no block for the actor's session.
+// session, and has no block for the actor's session. For a worker's running
+// round, the round's stop border (message_seq) and messages are read in one
+// snapshot so a stopped round never sees messages sent after its stop.
 func (m *Messages) ListOutstanding(ctx context.Context, actor Actor, workerID string, opts OutstandingOptions) (OutstandingPage, error) {
 	if err := actor.check(); err != nil {
 		return OutstandingPage{}, err
 	}
-	w, sd, err := loadWorker(ctx, m.q, actor, workerID)
+	tx, err := m.handle.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return OutstandingPage{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := m.q.WithTx(tx)
+	w, sd, err := loadWorker(ctx, q, actor, workerID)
 	if err != nil {
 		return OutstandingPage{}, err
 	}
@@ -103,9 +111,10 @@ func (m *Messages) ListOutstanding(ctx context.Context, actor Actor, workerID st
 		framedName = w.Name
 	}
 	var round sql.NullInt64
+	var maxSeq sql.NullInt64
 	excludeOpenings := false
 	if recipient == RoleWorker && opts.ExcludeRoundOpenings {
-		r, err := m.q.GetUnsettledWorkerRound(ctx, w.ID)
+		r, err := q.GetUnsettledWorkerRound(ctx, w.ID)
 		if db.IsNoRows(err) {
 			return OutstandingPage{}, nil
 		}
@@ -114,8 +123,15 @@ func (m *Messages) ListOutstanding(ctx context.Context, actor Actor, workerID st
 		}
 		round = sql.NullInt64{Int64: r.Ordinal, Valid: true}
 		excludeOpenings = true
+		stop, err := ReadJobStop(ctx, q, r.JobID)
+		if err != nil {
+			return OutstandingPage{}, err
+		}
+		if stop != nil {
+			maxSeq = sql.NullInt64{Int64: stop.MessageSeq, Valid: true}
+		}
 	}
-	return listOutstandingWithQueries(ctx, m.q, w.ID, recipient, framedName, actor.SessionID, 0, round, excludeOpenings, opts.Limit, opts.MaxBytes)
+	return listOutstandingWithQueries(ctx, q, w.ID, recipient, framedName, actor.SessionID, 0, maxSeq, round, excludeOpenings, opts.Limit, opts.MaxBytes)
 }
 
 // ListOutstandingWorkerInstructionsTx lists a worker's outstanding coordinator
@@ -137,7 +153,7 @@ func (m *Messages) ListOutstandingWorkerInstructionsAfterTx(ctx context.Context,
 	if err != nil {
 		return OutstandingPage{}, err
 	}
-	return listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, "", w.ChildSessionID.String, afterSeq, sql.NullInt64{}, false, limit, maxBytes)
+	return listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, "", w.ChildSessionID.String, afterSeq, sql.NullInt64{}, sql.NullInt64{}, false, limit, maxBytes)
 }
 
 func listOutstandingWithQueries(
@@ -148,6 +164,7 @@ func listOutstandingWithQueries(
 	framedName string,
 	readerSessionID string,
 	afterSeq int64,
+	maxSeq sql.NullInt64,
 	round sql.NullInt64,
 	excludeOpenings bool,
 	limit, maxBytes int,
@@ -164,6 +181,7 @@ func listOutstandingWithQueries(
 		WorkerID:        workerID,
 		RecipientRole:   string(recipient),
 		AfterSeq:        afterSeq,
+		MaxSeq:          maxSeq,
 		RoundOrdinal:    round,
 		ExcludeOpenings: excludeFlag,
 		ReaderSessionID: readerSessionID,
@@ -227,8 +245,9 @@ func (m *Messages) RecordReads(ctx context.Context, actor Actor, refs []MessageR
 	q := m.q.WithTx(tx)
 	now := m.stamp()
 	type workerSide struct {
-		w  db.Workers
-		sd side
+		w    db.Workers
+		sd   side
+		stop *JobStop
 	}
 	workers := make(map[string]workerSide, 1)
 	seen := make(map[MessageRef]struct{}, len(refs))
@@ -249,7 +268,20 @@ func (m *Messages) RecordReads(ctx context.Context, actor Actor, refs []MessageR
 			if err != nil {
 				return 0, err
 			}
-			ws = workerSide{w: w, sd: sd}
+			var stop *JobStop
+			if sd == sideWorker {
+				r, rErr := q.GetUnsettledWorkerRound(ctx, w.ID)
+				if rErr != nil && !db.IsNoRows(rErr) {
+					return 0, rErr
+				}
+				if rErr == nil {
+					stop, err = ReadJobStop(ctx, q, r.JobID)
+					if err != nil {
+						return 0, err
+					}
+				}
+			}
+			ws = workerSide{w: w, sd: sd, stop: stop}
 			workers[workerID] = ws
 		}
 		expected := RoleWorker
@@ -265,6 +297,11 @@ func (m *Messages) RecordReads(ctx context.Context, actor Actor, refs []MessageR
 		}
 		if msg.RecipientRole != string(expected) {
 			return 0, ErrNotRecipient
+		}
+		// A stopped round never marks messages sent after its stop border read;
+		// they stay outstanding for the next round.
+		if ws.sd == sideWorker && ws.stop != nil && item.Seq > ws.stop.MessageSeq {
+			continue
 		}
 		n, err := q.InsertWorkerMessageRead(ctx, db.InsertWorkerMessageReadParams{
 			WorkerID:        ws.w.ID,

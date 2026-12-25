@@ -191,8 +191,6 @@ func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (assembly.
 			Workspace:        frame.Workspace,
 			PriorChange:      frame.PriorChange,
 			EarlierResults:   frame.EarlierResults,
-			DeliveredResult:  frame.DeliveredResult,
-			PriorLegStatus:   frame.PriorLegStatus,
 			ResultsAhead:     frame.ResultsAhead,
 			UnhandledResults: frame.UnhandledResults,
 		},

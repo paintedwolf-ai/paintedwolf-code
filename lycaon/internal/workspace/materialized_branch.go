@@ -38,19 +38,11 @@ func BranchUsesCheckpoints(branchRoot string) (bool, error) {
 }
 
 func branchTargetDirs(branchRoot string, grants []adapter.RootGrant) (map[string]string, error) {
-	targets := make(map[string]string, len(grants))
-	for _, g := range grants {
-		if len(grants) == 1 {
-			targets[g.RootID] = branchRoot
-			continue
-		}
-		dir, err := projectroot.BranchDirForID(g.RootID)
-		if err != nil {
-			return nil, err
-		}
-		targets[g.RootID] = filepath.Join(branchRoot, dir)
+	ids := make([]string, len(grants))
+	for i, g := range grants {
+		ids[i] = g.RootID
 	}
-	return targets, nil
+	return projectroot.BranchTargetDirs(branchRoot, ids)
 }
 
 func primarySourcePath(sources []projectroot.RootRef) string {

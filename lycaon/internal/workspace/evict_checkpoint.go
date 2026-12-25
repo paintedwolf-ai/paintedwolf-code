@@ -138,19 +138,18 @@ func fillRecoveryTargets(req *adapter.PrepareRequest, layout SandboxLayout, root
 	if req.TargetRootDirs == nil {
 		req.TargetRootDirs = make(map[string]string, len(layout.Roots))
 	}
-	for _, r := range layout.Roots {
-		if req.TargetRootDirs[r.ID] != "" {
-			continue
+	ids := make([]string, len(layout.Roots))
+	for i, r := range layout.Roots {
+		ids[i] = r.ID
+	}
+	targets, err := projectroot.BranchTargetDirs(root, ids)
+	if err != nil {
+		return err
+	}
+	for id, dir := range targets {
+		if req.TargetRootDirs[id] == "" {
+			req.TargetRootDirs[id] = dir
 		}
-		if len(layout.Roots) == 1 {
-			req.TargetRootDirs[r.ID] = root
-			continue
-		}
-		dir, err := projectroot.BranchDirForID(r.ID)
-		if err != nil {
-			return err
-		}
-		req.TargetRootDirs[r.ID] = filepath.Join(root, dir)
 	}
 	if len(req.Grants) == 0 {
 		for _, r := range layout.Roots {

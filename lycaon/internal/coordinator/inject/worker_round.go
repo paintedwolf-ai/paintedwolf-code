@@ -24,8 +24,6 @@ type WorkerRoundFrame struct {
 	PriorChange string
 	// EarlierResults are the worker's settled results, oldest first.
 	EarlierResults   []string
-	DeliveredResult  string
-	PriorLegStatus   string
 	ResultsAhead     int64
 	UnhandledResults int64
 	// CarriedSubscriptions are the subscriptions the round has running.

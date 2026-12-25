@@ -140,6 +140,12 @@ func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) e
 		if err != nil {
 			return "", ToolRejectFromError("worker_cancel", name, "", err)
 		}
+		if stop.Status != "" {
+			result["status"] = stop.Status
+			if stop.Result != nil {
+				result["result"] = stop.Result
+			}
+		}
 		if tctx.Effects.Out != nil {
 			tctx.Effects.Out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: outcome})
 		}

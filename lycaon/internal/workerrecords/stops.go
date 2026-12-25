@@ -2,6 +2,7 @@ package workerrecords
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 
 	"github.com/google/uuid"
@@ -74,33 +75,42 @@ func ReadJobStop(ctx context.Context, q *db.Queries, jobID string) (*JobStop, er
 	return out, nil
 }
 
+// StopReceipt records the job chosen by a coordinator stop operation so a
+// repeated call with the same operation ID always refers to that job.
+type StopReceipt struct {
+	WorkerID string `json:"worker_id"`
+	JobID    string `json:"job_id,omitempty"`
+}
+
 // RequestStop records the coordinator's stop for the worker's unsettled round
-// and returns that round's job, or empty when the worker has none.
+// and binds the operation ID to the chosen job so repeating the call never
+// stops a later round.
 func (s *Store) RequestStop(ctx context.Context, actor Actor, op Op, workerID, reason string) (string, error) {
-	if err := actor.check(); err != nil {
-		return "", err
-	}
-	tx, err := s.handle.BeginTx(ctx, nil)
+	req := struct {
+		WorkerID string `json:"worker_id"`
+		Reason   string `json:"reason"`
+	}{WorkerID: strings.TrimSpace(workerID), Reason: strings.TrimSpace(reason)}
+	rec, err := runOp(s, ctx, actor, op, "request_stop", req, func(q *db.Queries, _ *sql.Tx) (StopReceipt, error) {
+		w, err := coordinatorWorker(ctx, q, actor, workerID)
+		if err != nil {
+			return StopReceipt{}, err
+		}
+		round, err := q.GetUnsettledWorkerRound(ctx, w.ID)
+		if db.IsNoRows(err) {
+			return StopReceipt{WorkerID: w.ID}, nil
+		}
+		if err != nil {
+			return StopReceipt{}, err
+		}
+		if _, err := RecordStopTx(ctx, q, round.JobID, Stop{ID: op.ID, By: StopByCoordinator, Reason: reason}, s.stamp()); err != nil {
+			return StopReceipt{}, err
+		}
+		return StopReceipt{WorkerID: w.ID, JobID: round.JobID}, nil
+	})
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = tx.Rollback() }()
-	q := s.q.WithTx(tx)
-	w, err := coordinatorWorker(ctx, q, actor, workerID)
-	if err != nil {
-		return "", err
-	}
-	round, err := q.GetUnsettledWorkerRound(ctx, w.ID)
-	if db.IsNoRows(err) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if _, err := RecordStopTx(ctx, q, round.JobID, Stop{ID: op.ID, By: StopByCoordinator, Reason: reason}, s.stamp()); err != nil {
-		return "", err
-	}
-	return round.JobID, tx.Commit()
+	return rec.JobID, nil
 }
 
 // RequestedStop returns the reason of the coordinator's stop that the running

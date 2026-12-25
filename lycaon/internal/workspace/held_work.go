@@ -399,6 +399,30 @@ func sameAsEntry(source string, entry checkpoint.ManifestEntry) bool {
 	return hex.EncodeToString(sum.Sum(nil)) == entry.Final.SHA256
 }
 
+var errEntriesBesideBranchRoots = errors.New("entries lie beside the project folders of the branch")
+
+// checkEntriesBesideBranchRoots ensures no stray file or folder sits beside the
+// declared project root directories in a multi-root branch container.
+func checkEntriesBesideBranchRoots(branchRoot string, targets map[string]string) error {
+	if len(targets) <= 1 {
+		return nil
+	}
+	allowed := make(map[string]struct{}, len(targets))
+	for _, dir := range targets {
+		allowed[filepath.Base(dir)] = struct{}{}
+	}
+	entries, err := os.ReadDir(branchRoot)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if _, ok := allowed[entry.Name()]; !ok {
+			return fmt.Errorf("%w: %s", errEntriesBesideBranchRoots, entry.Name())
+		}
+	}
+	return nil
+}
+
 // materializedChangedWorkingFiles compares the tree with its base through a view of its own, so the
 // answer depends on neither a view already released nor one opened for an earlier tree at this place.
 func materializedChangedWorkingFiles(ctx context.Context, branchRoot string) ([]recovery.ChangedWorkingFile, error) {
@@ -417,6 +441,9 @@ func materializedChangedWorkingFiles(ctx context.Context, branchRoot string) ([]
 	}
 	targets, err := branchTargetDirs(branchRoot, grantsForSources(layout.Roots))
 	if err != nil {
+		return nil, err
+	}
+	if err := checkEntriesBesideBranchRoots(branchRoot, targets); err != nil {
 		return nil, err
 	}
 	dir, err := os.MkdirTemp(metaDir, "compare-")

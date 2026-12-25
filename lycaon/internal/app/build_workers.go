@@ -10,7 +10,7 @@ import (
 )
 
 func (b *serveBuilder) wireWorkers() error {
-	err := b.workerRuntime.BuildWorkers(b.startup.ctx, workerruntime.Dependencies{
+	return b.workerRuntime.BuildWorkers(b.startup.ctx, workerruntime.Dependencies{
 		Git:       b.git.mgr,
 		Workflows: b.workflows,
 		Sessions:  b.sessions,
@@ -36,8 +36,4 @@ func (b *serveBuilder) wireWorkers() error {
 		},
 		TrackResource: b.startup.resources.Track,
 	})
-	if err != nil {
-		return err
-	}
-	return nil
 }

@@ -41,16 +41,19 @@ func ConfineRootsForAction(tctx ToolContext) []string {
 }
 
 // workerBranchRoots lists the project roots inside a branch. One root fills the
-// branch; several each own a directory, and every one carries its own policy.
+// branch; several each own a directory, and nothing may be written beside them.
 func workerBranchRoots(branch string, sources []projectroot.RootRef) []string {
-	out := []string{branch}
-	if len(sources) <= 1 {
-		return out
+	if roots, err := projectroot.BranchRootPaths(branch, sources); err == nil {
+		return roots
 	}
+	out := make([]string, 0, len(sources))
 	for _, source := range sources {
 		if dir, err := projectroot.BranchDirForID(source.ID); err == nil {
 			out = append(out, filepath.Join(branch, dir))
 		}
+	}
+	if len(out) == 0 {
+		return []string{branch}
 	}
 	return out
 }

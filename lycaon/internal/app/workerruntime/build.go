@@ -2,6 +2,7 @@ package workerruntime
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -48,6 +49,9 @@ type Dependencies struct {
 
 // BuildWorkers constructs workers, executors, cancellations, and links workflow hooks.
 func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
+	if deps.TrackResource == nil {
+		return errors.New("worker runtime: TrackResource is required")
+	}
 	r.SetDependencies(deps)
 
 	r.InjectRenderer = prompts.NewInjectRenderer(deps.Sessions.PromptEngine)
@@ -68,10 +72,8 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	r.Recovery = coordinator
 	r.Incarnations = branchgen.New()
 	r.Workspace = workspace.NewManager(r.BranchRoot, workspace.HostSelector(), workspace.Filesystem{}).WithPrivateGit(deps.Execution.PrivateGit).WithRecovery(coordinator).WithIncarnations(r.Incarnations)
-	if deps.TrackResource != nil {
-		ws := r.Workspace
-		deps.TrackResource("worker-branch-root", 160, func(context.Context) error { ws.GiveUpBranchRoot(); return nil })
-	}
+	ws := r.Workspace
+	deps.TrackResource("worker-branch-root", 160, func(context.Context) error { ws.GiveUpBranchRoot(); return nil })
 	r.Queue.Branches.SetWorkerWorkspaceManager(r.Workspace)
 	r.Queue.Branches.SetBaselineStore(deps.Storage.SourceLedger.Baselines)
 	r.Queue.Branches.SetProjectStore(deps.Storage.Projects)

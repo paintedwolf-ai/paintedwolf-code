@@ -568,3 +568,40 @@ func TestARequestedStopHoldsUntilItsRoundSettles(t *testing.T) {
 	}
 	f.assertInstructionRound(t, after)
 }
+
+// If a stop and a new instruction arrive between the loop's stop check and
+// preparing the request, the stopped round neither sees nor marks that
+// instruction read, and settlement starts the next round with it.
+func TestPostStopInstructionIsNotShownOrMarkedReadByOldRound(t *testing.T) {
+	f := newSettlementFixture(t, 4)
+	f.startReadRound(t)
+
+	before := f.instruct(t, "before-stop", "still for round 1")
+	_, err := f.records.RequestStop(t.Context(), f.coord, workerrecords.Op{ID: "stop-border"}, f.worker.WorkerID, stopReason)
+	testutil.FailErr(t, "request stop", err)
+	after := f.instruct(t, "after-stop", "for round 2 only")
+
+	page, err := f.records.Messages.ListOutstanding(t.Context(), f.child, f.worker.WorkerID, workerrecords.OutstandingOptions{
+		Limit:                workerrecords.MaxPageMessages,
+		MaxBytes:             workerrecords.MaxHistoryPageBytes,
+		ExcludeRoundOpenings: true,
+	})
+	testutil.FailErr(t, "list outstanding after stop", err)
+	if len(page.Messages) != 1 || page.Messages[0].Seq != before {
+		t.Fatalf("outstanding messages = %+v, want only pre-stop seq %d (never post-stop %d)", page.Messages, before, after)
+	}
+
+	// Even if a caller passes both seqs to RecordReads, only the pre-stop message
+	// is marked read; the post-stop instruction stays unread for round 2.
+	inserted, err := f.records.Messages.RecordReads(t.Context(), f.child, []workerrecords.MessageRef{
+		{WorkerID: f.worker.WorkerID, Seq: before},
+		{WorkerID: f.worker.WorkerID, Seq: after},
+	}, workerrecords.ReadSourcePresented, "resp-closing")
+	testutil.FailErr(t, "record reads", err)
+	if inserted != 1 {
+		t.Fatalf("inserted reads = %d, want 1 (post-stop message must stay unread)", inserted)
+	}
+
+	f.settleStopped(t)
+	f.assertInstructionRound(t, after)
+}

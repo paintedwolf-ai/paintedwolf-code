@@ -11,6 +11,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -137,6 +138,9 @@ type Service struct {
 	closed          bool
 	restores        map[string]*restoreFlight
 	restoreJoinHook func()
+
+	treeErrMu   sync.Mutex
+	treeReadErr map[string]string
 }
 
 type restoreFlight struct {
@@ -500,9 +504,11 @@ func (s *Service) classifyLaneState(
 	if branchRoot != "" {
 		present, err := workspace.BranchTreePresent(branchRoot)
 		if err != nil {
+			s.logBranchTreeReadErr(branchRoot, err)
 			// The files may still be there.
 			return StateRecovering, ""
 		}
+		s.clearBranchTreeReadErr(branchRoot)
 		if present {
 			return StateReady, s.incarnations.TokenForLane(branchRoot, laneGen)
 		}
@@ -572,4 +578,24 @@ func (s *Service) ComputeChangeMarks(ctx context.Context, branchRoot string, roo
 		return UnavailableChangeMarks(), err
 	}
 	return BuildChangeMarks(set), nil
+}
+
+func (s *Service) logBranchTreeReadErr(branchRoot string, err error) {
+	msg := err.Error()
+	s.treeErrMu.Lock()
+	if s.treeReadErr == nil {
+		s.treeReadErr = make(map[string]string)
+	}
+	prev := s.treeReadErr[branchRoot]
+	s.treeReadErr[branchRoot] = msg
+	s.treeErrMu.Unlock()
+	if prev != msg {
+		slog.Warn("worker branch tree could not be read", "component", "workerworkspace", "branch_root", branchRoot, "error", err)
+	}
+}
+
+func (s *Service) clearBranchTreeReadErr(branchRoot string) {
+	s.treeErrMu.Lock()
+	delete(s.treeReadErr, branchRoot)
+	s.treeErrMu.Unlock()
 }

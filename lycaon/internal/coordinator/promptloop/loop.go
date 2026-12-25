@@ -164,7 +164,11 @@ loop:
 			return spend.Finished, nil
 		}
 		if l.Control.Deps.WorkerGracefulCancelPending != nil && sess.IsWorkerChild() {
-			if reason, pending := l.Control.Deps.WorkerGracefulCancelPending(turnCtx, sess); pending {
+			reason, pending, stopErr := l.Control.Deps.WorkerGracefulCancelPending(turnCtx, sess)
+			if stopErr != nil {
+				return nil, stopErr
+			}
+			if pending {
 				loopExit = loopExitGracefulCancel
 				closedHistory, aid, content, cerr := l.Closeout.runEarlyTurnCloseout(turnCtx, sess, id, profileID, userPrompt, st.history, maxIter, TurnCloseoutCanceled, reason, false, in, st)
 				if cerr != nil {

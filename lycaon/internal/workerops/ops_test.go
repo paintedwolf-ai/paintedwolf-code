@@ -839,3 +839,47 @@ func TestInstructLeavesTheRoundOfAnotherInstructionAlone(t *testing.T) {
 		t.Fatalf("released %v and canceled %v, want neither", f.released, f.canceled)
 	}
 }
+
+// Stopping round A with a stable operation ID binds that call to job A; when
+// round B starts later, repeating the same stop call reports A's end and leaves
+// B running undisturbed.
+func TestRepeatedStopNeverHitsLaterRound(t *testing.T) {
+	f := newFixture(t)
+	f.job(t, "job-a", api.WorkerStatusRunning, "")
+	_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit-a"), f.workerID, workerrecords.RoundSpec{
+		JobID: "job-a", ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit job-a", err)
+
+	var canceled []string
+	cancel := func(_ context.Context, jobID string) error {
+		canceled = append(canceled, jobID)
+		return nil
+	}
+	first, err := f.svc.Stop(t.Context(), f.coord, op("stop-a"), "surveyor", "wrong direction", cancel)
+	testutil.FailErr(t, "first stop", err)
+	if first.JobID != "job-a" || !slices.Equal(canceled, []string{"job-a"}) {
+		t.Fatalf("first stop = %+v canceled=%v, want job-a", first, canceled)
+	}
+
+	// Settle job-a as canceled and start job-b.
+	f.settle(t, "job-a", "canceled", "")
+	f.job(t, "job-b", api.WorkerStatusRunning, "")
+	_, err = f.records.AdmitRound(t.Context(), f.coord, op("admit-b"), f.workerID, workerrecords.RoundSpec{
+		JobID: "job-b", ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit job-b", err)
+
+	// Repeat the exact same stop call: must return job-a's end without touching job-b.
+	again, err := f.svc.Stop(t.Context(), f.coord, op("stop-a"), "surveyor", "wrong direction", cancel)
+	testutil.FailErr(t, "repeated stop", err)
+	if again.JobID != "job-a" || again.Status != api.WorkerStatusCanceled {
+		t.Fatalf("repeated stop = %+v, want job-a canceled", again)
+	}
+	if !slices.Equal(canceled, []string{"job-a"}) {
+		t.Fatalf("canceled jobs = %v, want only job-a (job-b must stay untouched)", canceled)
+	}
+	if stopB, err := workerrecords.ReadJobStop(t.Context(), db.New(f.db), "job-b"); err != nil || stopB != nil {
+		t.Fatalf("job-b stop = %+v err=%v, want nil", stopB, err)
+	}
+}

@@ -155,6 +155,7 @@ LEFT JOIN worker_message_blocks b
 WHERE m.worker_id = sqlc.arg(worker_id)
   AND m.recipient_role = sqlc.arg(recipient_role)
   AND m.seq > sqlc.arg(after_seq)
+  AND (sqlc.narg(max_seq) IS NULL OR m.seq <= sqlc.narg(max_seq))
   AND (CAST(sqlc.arg(exclude_openings) AS INTEGER) = 0 OR o.seq IS NULL)
   AND r.seq IS NULL
   AND b.seq IS NULL
@@ -505,15 +506,6 @@ FROM worker_rounds r
 JOIN worker_results res ON res.worker_job_id = r.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.worker_id = sqlc.arg(worker_id) AND r.settled_at IS NOT NULL
-ORDER BY r.ordinal DESC LIMIT 1;
-
--- name: GetLatestSettledWorkerResultBefore :one
-SELECT res.id AS result_id,
-       CAST(COALESCE(res.result_json, '') AS TEXT) AS result_json
-FROM worker_rounds r
-JOIN worker_results res ON res.worker_job_id = r.job_id
-WHERE r.worker_id = sqlc.arg(worker_id) AND r.ordinal < sqlc.arg(before_ordinal)
-  AND r.settled_at IS NOT NULL
 ORDER BY r.ordinal DESC LIMIT 1;
 
 -- name: GetLatestSettledChangedWorkerRoundBefore :one

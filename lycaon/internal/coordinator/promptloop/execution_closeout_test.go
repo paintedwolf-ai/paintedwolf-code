@@ -409,11 +409,28 @@ func TestSinglePerAttemptIterationAllocatorAcrossMultiCallPaths(t *testing.T) {
 		h.deps.Nudges.WorkerJob = func(_ context.Context, workerJobID string) (*api.WorkerTask, bool) {
 			return &api.WorkerTask{ID: workerJobID, ToolLoopsUsed: 1}, true
 		}
-		h.deps.Control.WorkerGracefulCancelPending = func(context.Context, *api.Session) (string, bool) {
-			return "canceled after seeded round", client.index >= 1
+		h.deps.Control.WorkerGracefulCancelPending = func(context.Context, *api.Session) (string, bool, error) {
+			return "canceled after seeded round", client.index >= 1, nil
 		}
 		testutil.FailErr(t, "run seeded worker progress", h.runAttempt(t, "Continue worker task.", "implementer", "job-1"))
 		h.assertStrictlyIncreasingIterations(t, 2)
+	})
+
+	t.Run("worker_stop_read_error_aborts_turn", func(t *testing.T) {
+		h, client := newAttemptHarness(t, true, 3, []scriptedModelStep{
+			{completion: textReply("must not run")},
+		})
+		readErr := errors.New("stop store unavailable")
+		h.deps.Control.WorkerGracefulCancelPending = func(context.Context, *api.Session) (string, bool, error) {
+			return "", false, readErr
+		}
+		err := h.runAttempt(t, "Continue worker task.", "implementer", "job-1")
+		if !errors.Is(err, readErr) {
+			t.Fatalf("runAttempt err = %v, want %v", err, readErr)
+		}
+		if client.index != 0 {
+			t.Fatalf("model called %d times after stop read failure, want 0", client.index)
+		}
 	})
 
 	t.Run("withheld_secret_retry", func(t *testing.T) {

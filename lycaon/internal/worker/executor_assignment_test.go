@@ -257,10 +257,10 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 		t.Fatalf("claim before runtime release = %v, want ErrNoPendingJobs", err)
 	}
 
-	// RoundFrame for round 2 carries StartedBy=continuation and DeliveredResult=round1.ResultID.
+	// RoundFrame for round 2 carries StartedBy=continuation.
 	frame, hasFrame, err := f.records.RoundFrame(t.Context(), f.child)
 	testutil.FailErr(t, "round frame", err)
-	if !hasFrame || frame.Ordinal != 2 || frame.StartedBy != api.WorkerRoundStartedByContinuation || frame.DeliveredResult != rounds[0].ResultID || frame.PriorLegStatus != "" {
+	if !hasFrame || frame.Ordinal != 2 || frame.StartedBy != api.WorkerRoundStartedByContinuation {
 		t.Fatalf("round 2 frame = %+v has=%v", frame, hasFrame)
 	}
 
@@ -274,8 +274,7 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 }
 
 // Invariant I18: only an accepted complete_leg report continues; cancellation
-// and non-report provenances never start a next round. Also verifies RoundFrame
-// carries PriorLegStatus == "blocked" for a round following blocked.
+// and non-report provenances never start a next round.
 func TestSettlementProvenanceAndBlockedFrame(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -312,7 +311,7 @@ func TestSettlementProvenanceAndBlockedFrame(t *testing.T) {
 				t.Fatalf("rounds = %+v", rounds)
 			}
 			if tc.legStatus == "blocked" {
-				// Starting a follow-up round after blocked must surface PriorLegStatus="blocked".
+				// Starting a follow-up round after blocked must surface StartedBy=instruction.
 				testutil.FailErr(t, "insert job-2", f.q.store.InsertTask(t.Context(), api.WorkerTask{
 					ID: "job-2", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
 					AgentType: "implementer", Prompt: "unblock", Brief: "Ship the parser", ExecutionTarget: api.ExecutionTargetLocal,
@@ -323,7 +322,7 @@ func TestSettlementProvenanceAndBlockedFrame(t *testing.T) {
 				testutil.FailErr(t, "admit round 2", err)
 				frame, ok, err := f.records.RoundFrame(t.Context(), f.child)
 				testutil.FailErr(t, "frame after blocked", err)
-				if !ok || frame.PriorLegStatus != "blocked" || frame.StartedBy != api.WorkerRoundStartedByInstruction || frame.DeliveredResult != "" {
+				if !ok || frame.StartedBy != api.WorkerRoundStartedByInstruction {
 					t.Fatalf("frame after blocked = %+v ok=%v", frame, ok)
 				}
 			}
@@ -604,7 +603,6 @@ type settlementInstructionCase struct {
 	wantNextRound   int64
 	wantStartedBy   api.WorkerRoundStartedBy
 	wantNextRefused api.WorkerRoundNextRefused
-	wantPriorLeg    string
 	wantOutstanding bool
 }
 
@@ -633,7 +631,6 @@ func TestSettlementWithOutstandingInstructionsTable(t *testing.T) {
 			sendInstruction: true,
 			wantNextRound:   2,
 			wantStartedBy:   api.WorkerRoundStartedByInstruction,
-			wantPriorLeg:    "blocked",
 		},
 		{
 			name:            "blocked with none stops",
@@ -775,8 +772,8 @@ func runSettlementInstructionCase(t *testing.T, tc settlementInstructionCase) {
 		}
 		frame, ok, err := f.records.RoundFrame(t.Context(), f.child)
 		testutil.FailErr(t, "round 2 frame", err)
-		if !ok || frame.Ordinal != 2 || frame.PriorLegStatus != tc.wantPriorLeg {
-			t.Fatalf("frame = %+v (ok=%v), want ordinal=2 prior_leg=%q", frame, ok, tc.wantPriorLeg)
+		if !ok || frame.Ordinal != 2 {
+			t.Fatalf("frame = %+v (ok=%v), want ordinal=2", frame, ok)
 		}
 		if tc.sendInstruction && (len(frame.Instructions) != 1 || frame.Instructions[0].Seq != sentSeq) {
 			t.Fatalf("round 2 opening instructions = %+v, want seq %d", frame.Instructions, sentSeq)
