@@ -2,6 +2,7 @@ package workflowadmin
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
@@ -109,7 +110,8 @@ type Topology struct {
 	Runs               *runstate.Repository
 	Sessions           *session.Host
 	SessionStore       requestscope.Sessions
-	activeTopologyRuns sync.Map // workflow run id → struct{} while topology settlement is executing
+	activeTopologyRuns sync.Map // workflow run id → uint64 token while topology settlement is executing
+	activeTopologySeq  atomic.Uint64
 	background         *taskgroup.Group
 }
 

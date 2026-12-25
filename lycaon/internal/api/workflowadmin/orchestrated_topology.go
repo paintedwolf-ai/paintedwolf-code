@@ -39,7 +39,7 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 	if err != nil || sess == nil {
 		return
 	}
-	token := new(struct{})
+	token := s.activeTopologySeq.Add(1)
 	if _, active := s.activeTopologyRuns.LoadOrStore(run.ID, token); active {
 		return
 	}
