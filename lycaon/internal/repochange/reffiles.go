@@ -51,6 +51,7 @@ func (f *refFiles) changed(path string) Kind {
 		f.unread[path] = struct{}{}
 		return 0
 	}
+	_, wasUnread := f.unread[path]
 	delete(f.unread, path)
 	if f.surfaces.mayHoldFiles(path) {
 		// A folder came, or the one that was listed is gone with its files.
@@ -59,13 +60,15 @@ func (f *refFiles) changed(path string) Kind {
 			f.unlisted[path] = struct{}{}
 		}
 	}
-	previous := f.states[path]
+	previous, hadState := f.states[path]
 	if current == (refFileState{}) {
 		delete(f.states, path)
 	} else {
 		f.states[path] = current
 	}
 	switch {
+	case wasUnread && !hadState:
+		return kind
 	case previous == current:
 		return 0
 	case previous.own != current.own:

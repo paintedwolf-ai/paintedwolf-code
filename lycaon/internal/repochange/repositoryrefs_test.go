@@ -795,3 +795,32 @@ func TestLostRemovalsFreeWatchBudgetForNewFolders(t *testing.T) {
 		t.Fatalf("change in new folder reported %v, want RefsChanged", got)
 	}
 }
+
+// A file whose first read failed has an unknown state, not an absent one: if
+// it is deleted before the next comparison, that first certain answer reports
+// a change.
+func TestUnreadFileDeletedBeforeFirstReadReportsChange(t *testing.T) {
+	f := newRepositoryFixture(t)
+	main, _ := f.repository(t, 0, 0)
+	tag := filepath.Join(main, ".git", "refs", "tags", "v1")
+	testutil.FailErr(t, "create tags folder", os.MkdirAll(filepath.Dir(tag), 0o700))
+	testutil.FailErr(t, "write tag", os.WriteFile(tag, []byte(strings.Repeat("a", 40)+"\n"), 0o600))
+
+	// First comparison lists v1, but reading v1 fails once (unread, no prior state).
+	f.failReads(func(path string) bool { return path == tag })
+	refs := f.checkout(main)
+	if refs.repository.complete() {
+		t.Fatal("coverage reported complete while tag read failed")
+	}
+
+	// Delete v1 before the next comparison and allow reads again.
+	testutil.FailErr(t, "delete tag", os.Remove(tag))
+	f.failReads(nil)
+	refs.repository.compareUnwatched(t.Context())
+	if got := takeChange(refs); got != RefsChanged {
+		t.Fatalf("deleting an unread tag with no prior state reported %v, want RefsChanged", got)
+	}
+	if !refs.repository.complete() {
+		t.Error("coverage stayed incomplete after unread tag deletion was settled")
+	}
+}
