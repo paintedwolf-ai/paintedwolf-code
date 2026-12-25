@@ -371,7 +371,7 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 			turnID:  facts.TurnID,
 			reason:  "durable wait lease unreadable",
 		})
-		return l.retrySettlement(ctx, sessionID, facts, leaseErr)
+		return l.retrySettlement(sessionID, facts, leaseErr)
 	} else if activeLease {
 		loopLogSleepDecision(sessionID, "turn_complete_preserve_lease", sleepLogFields{
 			origin:  facts.Origin,
@@ -395,7 +395,7 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 	obligationsOpen := false
 	if cycleIdle {
 		if obligationsOpen, readErr = l.Facts.workflowObligationsOpen(ctx, sessionID); readErr != nil {
-			return l.retrySettlement(ctx, sessionID, facts, readErr)
+			return l.retrySettlement(sessionID, facts, readErr)
 		}
 	}
 	if obligationsOpen {
@@ -534,7 +534,7 @@ func (l *Waits) installIdleAfterHostSleep(
 	if store != nil && (guard.CheckWorkerGen || guard.CheckProgressVersion) {
 		if err := store.VerifyIdleSettlement(ctx, guard); err != nil {
 			if !idleVersionChanged(err) {
-				return l.retryIdleSettlementRead(ctx, sessionID, facts, err)
+				return l.retryIdleSettlementRead(sessionID, facts, err)
 			}
 			return l.drainAfterIdleRace(ctx, sessionID, facts, elig, "pre_register_version_changed")
 		}
@@ -565,7 +565,7 @@ func (l *Waits) installIdleAfterHostSleep(
 	obsolete, readErr := l.idleProjectionBecameObsolete(ctx, sessionID, store, guard, hasGen, elig.WorkerGeneration)
 	if readErr != nil {
 		l.cancelIdleAfterHostSleep(ctx, sessionID, "idle_state_unreadable")
-		return l.retryIdleSettlementRead(ctx, sessionID, facts, readErr)
+		return l.retryIdleSettlementRead(sessionID, facts, readErr)
 	}
 	if obsolete {
 		l.cancelIdleAfterHostSleep(ctx, sessionID, "idle_version_changed")
@@ -614,17 +614,17 @@ func idleVersionChanged(err error) bool {
 
 // retryIdleSettlementRead holds an idle settlement whose state could not be
 // read, like every other unreadable settlement.
-func (l *Waits) retryIdleSettlementRead(ctx context.Context, sessionID string, facts TurnSettlementFacts, cause error) UserTurnContinuation {
+func (l *Waits) retryIdleSettlementRead(sessionID string, facts TurnSettlementFacts, cause error) UserTurnContinuation {
 	loopLogSleepDecision(sessionID, "idle_settlement_unreadable", sleepLogFields{
 		origin:  facts.Origin,
 		trigger: "turn_settlement",
 		turnID:  facts.TurnID,
 		reason:  "idle settlement state unreadable",
 	})
-	return l.retrySettlement(ctx, sessionID, facts, cause)
+	return l.retrySettlement(sessionID, facts, cause)
 }
 
-func (l *Waits) retrySettlement(ctx context.Context, sessionID string, facts TurnSettlementFacts, cause error) UserTurnContinuation {
+func (l *Waits) retrySettlement(sessionID string, facts TurnSettlementFacts, cause error) UserTurnContinuation {
 	if l.Nudges == nil || (l.Nudges.Turns.loopDeps().RunPrompt == nil && l.Nudges.loopDeps().OnStateNeedsRepair == nil) {
 		return UserTurnContinues
 	}

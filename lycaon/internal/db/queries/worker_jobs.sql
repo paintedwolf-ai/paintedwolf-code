@@ -416,8 +416,8 @@ WHERE id = sqlc.arg(id) AND workspace_relpath IS NOT NULL
 -- A round's checkpoint holds what earlier rounds left in the same workspace.
 -- name: ReleaseCarriedWorkerJobWorkspaces :exec
 UPDATE worker_jobs SET workspace_relpath = NULL
-WHERE id != sqlc.arg(id) AND merge_status = 'aborted' AND status IN ('failed', 'canceled')
-  AND workspace_relpath = (SELECT carrier.workspace_relpath FROM worker_jobs AS carrier WHERE carrier.id = sqlc.arg(id));
+WHERE worker_jobs.id != sqlc.arg(id) AND worker_jobs.merge_status = 'aborted' AND worker_jobs.status IN ('failed', 'canceled')
+  AND worker_jobs.workspace_relpath = (SELECT carrier.workspace_relpath FROM worker_jobs AS carrier WHERE carrier.id = sqlc.arg(id));
 
 -- SetWorkerJobMergeStatus is the unconditioned merge-state write; any explicit
 -- status set exits a merge-apply claim, so the claim fields clear with it.

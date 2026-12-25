@@ -294,6 +294,7 @@ func (f *endingFixture) awaitProbe(leaseID string) {
 // However a wait ends, its session hears of it once and in the same words,
 // whichever step of the store fails on the way.
 func TestAWaitEndsTheSameWhicheverStepFails(t *testing.T) {
+	t.Parallel()
 	kinds := waitKinds()
 	for _, trigger := range loopwake.WaitTriggers() {
 		kind, known := kinds[trigger]

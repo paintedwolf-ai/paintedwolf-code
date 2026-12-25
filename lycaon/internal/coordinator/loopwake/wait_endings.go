@@ -229,7 +229,7 @@ func (l *WaitSubscriptions) StopCommands(ctx context.Context, sessionIDs []strin
 			return
 		}
 		parked := value.(*parkedProgram)
-		event := parkedEvent{ctx: stopCtx, resume: true}
+		event := parkedEvent{resume: true}
 		if _, decided := parked.claim(event); !decided {
 			finish()
 			continue
@@ -237,7 +237,7 @@ func (l *WaitSubscriptions) StopCommands(ctx context.Context, sessionIDs []strin
 		go func() {
 			defer finish()
 			defer observability.GuardPanic("coordinator.loopwake.stop_command")
-			parked.finish(event)
+			parked.finish(stopCtx, event)
 		}()
 	}
 }

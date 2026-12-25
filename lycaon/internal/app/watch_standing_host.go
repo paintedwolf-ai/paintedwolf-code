@@ -399,31 +399,40 @@ func dispatchStandingWatchRun(
 		} else {
 			runErr = dispatch(turnCtx)
 		}
-		var daily *watch.DailyCapReachedError
-		var unbegun *loopwake.UnbegunTurnError
-		switch {
-		case errors.Is(runErr, watch.ErrStandingBusy):
-			_ = finish(watch.RunPending)
-		case errors.As(runErr, &daily):
-			_ = finish(watch.RunSkippedDailyCap)
-		case errors.Is(runErr, watch.ErrStandingWithdrawn) || errors.Is(runErr, watch.ErrSessionStopped):
-			_ = finish(watch.RunCanceled)
-		case errors.Is(runErr, cost.ErrWatchAccounting) || errors.Is(runErr, spendguard.ErrCeiling) || (resp != nil && resp.Outcome == promptresult.OutcomeSpendLimit):
-			_ = finish(watch.RunFenced)
-		case errors.Is(runErr, lifecycle.ErrStopping):
-			_ = finish(watch.RunCanceled)
-		case admitted && errors.As(runErr, &unbegun):
-			// The run settles with the turn that its receipt still owes.
+		status, owed := watchRunOutcome(resp, runErr, admitted)
+		if owed {
 			slog.WarnContext(runCtx, "standing watch run waits for its turn", "run_id", runID, "session_id", sid, "err", runErr)
-		case runErr != nil:
-			slog.WarnContext(runCtx, "standing watch run turn failed", "run_id", runID, "session_id", sid, "err", runErr)
-			_ = finish(watch.RunFailed)
-		case !admitted:
-			slog.WarnContext(runCtx, "standing watch run turn blocked before admission", "run_id", runID, "session_id", sid)
-			_ = finish(watch.RunFailed)
-		default:
-			_ = finish(watch.RunCompleted)
+			return
 		}
+		if status == watch.RunFailed {
+			slog.WarnContext(runCtx, "standing watch run turn failed", "run_id", runID, "session_id", sid, "admitted", admitted, "err", runErr)
+		}
+		_ = finish(status)
 	}(run.RunID, sessionID)
 	return watch.StandingRunDispatchOutcome{SessionID: sessionID}, nil
+}
+
+// watchRunOutcome returns how a run ends with its turn. An admitted run whose
+// turn did not begin is owed: it settles with the turn its receipt stands for.
+func watchRunOutcome(resp *promptresult.Result, err error, admitted bool) (status watch.WatchRunStatus, owed bool) {
+	var daily *watch.DailyCapReachedError
+	var unbegun *loopwake.UnbegunTurnError
+	switch {
+	case errors.Is(err, watch.ErrStandingBusy):
+		return watch.RunPending, false
+	case errors.As(err, &daily):
+		return watch.RunSkippedDailyCap, false
+	case errors.Is(err, watch.ErrStandingWithdrawn) || errors.Is(err, watch.ErrSessionStopped):
+		return watch.RunCanceled, false
+	case errors.Is(err, cost.ErrWatchAccounting) || errors.Is(err, spendguard.ErrCeiling) || (resp != nil && resp.Outcome == promptresult.OutcomeSpendLimit):
+		return watch.RunFenced, false
+	case errors.Is(err, lifecycle.ErrStopping):
+		return watch.RunCanceled, false
+	case admitted && errors.As(err, &unbegun):
+		return "", true
+	case err != nil || !admitted:
+		return watch.RunFailed, false
+	default:
+		return watch.RunCompleted, false
+	}
 }
