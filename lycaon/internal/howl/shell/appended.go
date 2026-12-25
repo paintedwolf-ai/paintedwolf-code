@@ -232,15 +232,23 @@ func (s *workspaceStore) removeAppended(ctx context.Context, name string, b *com
 
 // wide lets the host copy the row id beside every column a table may have.
 func wide(conns []*sql.Conn, work func() error) (err error) {
-	for _, c := range conns {
-		prior, err := sqlite.Limit(c, lib.SQLITE_LIMIT_COLUMN, hardening.MaxColumns+1)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			_, reset := sqlite.Limit(c, lib.SQLITE_LIMIT_COLUMN, prior)
+	type saved struct {
+		conn  *sql.Conn
+		prior int
+	}
+	restores := make([]saved, 0, len(conns))
+	defer func() {
+		for i := len(restores) - 1; i >= 0; i-- {
+			_, reset := sqlite.Limit(restores[i].conn, lib.SQLITE_LIMIT_COLUMN, restores[i].prior)
 			err = errors.Join(err, reset)
-		}()
+		}
+	}()
+	for _, c := range conns {
+		prior, limitErr := sqlite.Limit(c, lib.SQLITE_LIMIT_COLUMN, hardening.MaxColumns+1)
+		if limitErr != nil {
+			return limitErr
+		}
+		restores = append(restores, saved{conn: c, prior: prior})
 	}
 	return work()
 }

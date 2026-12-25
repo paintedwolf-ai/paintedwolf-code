@@ -52,7 +52,7 @@ func inspect(ctx context.Context, in Invocation, names *[]string) (out Metadata,
 	if l.Validate == nil || l.RootID == "" {
 		return out, fail(Admission, "invalid lease")
 	}
-	if err = l.Validate(ctx); err != nil {
+	if err := l.Validate(ctx); err != nil {
 		return out, err
 	}
 	if l.New {

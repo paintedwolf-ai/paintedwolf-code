@@ -49,14 +49,14 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	if reason.IsStopped() {
 		code = policycode.CommandDatabaseStopped
 	}
-	switch {
-	case reason == shell.UnknownName:
+	switch reason {
+	case shell.UnknownName:
 		code = policycode.CommandDatabaseNameUnknown
-	case reason == shell.RecordsReadOnly:
+	case shell.RecordsReadOnly:
 		target, _ := shell.RecordsWrite(err)
 		data["records_write_target"] = target
 		code = policycode.CommandRecordsReadOnly
-	case reason == shell.RecordsFilterRequired:
+	case shell.RecordsFilterRequired:
 		if missing, ok := shell.RecordsFilter(err); ok {
 			data["database_relation"] = string(missing.Relation)
 			data["records_required"] = missing.Column
@@ -65,7 +65,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 		}
 		code = policycode.CommandRecordsFilterRequired
-	case reason == shell.RecordsNotAvailable:
+	case shell.RecordsNotAvailable:
 		if denied, ok := shell.RecordsDenied(err); ok {
 			if denied.Relation != "" {
 				data["database_relation"] = string(denied.Relation)
@@ -93,7 +93,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 		}
 		code = policycode.CommandRecordsNotAvailable
-	case reason == shell.RecordsCopyRefused:
+	case shell.RecordsCopyRefused:
 		if copyErr, ok := shell.RecordsCopy(err); ok {
 			if len(copyErr.Relations) > 0 {
 				data["records_read"] = copyErr.Relations
@@ -103,7 +103,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 		}
 		code = policycode.CommandRecordsCopyRefused
-	case reason == shell.RecordsCoded:
+	case shell.RecordsCoded:
 		if coded, ok := shell.RecordsCodedReject(err); ok {
 			code = coded.RejectCode()
 			for k, v := range coded.RejectData() {
@@ -112,6 +112,13 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			// Other tools raise the same codes, so the text asks who did.
 			data["database_query"] = true
 		}
+	case shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownObject,
+		shell.AttachRefused, shell.Missing, shell.Recovery, shell.Stale,
+		shell.ReviewRequired, shell.ReviewsFull, shell.ReviewDenied, shell.Admission,
+		shell.IncompleteSelection, shell.Execution, shell.Uncertain, shell.Unreadable,
+		shell.Busy, shell.SourceChanged, shell.Interrupted, shell.BudgetExceeded,
+		shell.AlreadyPublished:
+		// Handled by CommandDatabaseStopped or CommandDatabaseStateUnverified above.
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
 }

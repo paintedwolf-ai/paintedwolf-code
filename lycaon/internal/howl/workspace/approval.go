@@ -120,13 +120,14 @@ func (f *Frame) currentPeers(ctx context.Context, c WriteChallenge, budget relat
 // peerFailure keeps a failure to read an input apart from an answer that the
 // input is gone, and from the state of the database being written.
 func peerFailure(err error) error {
-	switch kind := shell.Kind(err); {
-	case kind == shell.UnknownObject || kind == shell.UnknownName || kind == shell.Stale:
+	switch shell.Kind(err) {
+	case shell.UnknownObject, shell.UnknownName, shell.Stale:
 		return nil
-	case kind == shell.Interrupted:
+	case shell.Interrupted:
 		return err
+	default:
+		return fmt.Errorf("%w: write input: %w", ErrUnreadable, err)
 	}
-	return fmt.Errorf("%w: write input: %w", ErrUnreadable, err)
 }
 
 // PendingWrites returns every challenge a person may decide. With an error the
