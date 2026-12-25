@@ -40,7 +40,7 @@ func isolationCheckpointReject(deniedCode policycode.Code, final *hitl.Checkpoin
 	if final.Status == hitl.DecisionStatusRejected || final.Status == hitl.DecisionStatusApproved {
 		reject := &toolrejection.ToolReject{Code: deniedCode}
 		if final.Result != nil {
-			toolrejection.AttachUserGuidance(reject, strings.TrimSpace(final.Result.Comments))
+			reject = toolrejection.WithUserGuidance(reject, strings.TrimSpace(final.Result.Comments))
 		}
 		return reject
 	}

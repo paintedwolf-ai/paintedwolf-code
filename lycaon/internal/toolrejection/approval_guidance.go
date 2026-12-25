@@ -7,15 +7,16 @@ import (
 
 const UserGuidanceKey = "user_guidance"
 
-func AttachUserGuidance(reject *ToolReject, guidance string) {
+// WithUserGuidance returns the refusal with what the user said when they
+// declined.
+func WithUserGuidance(reject *ToolReject, guidance string) *ToolReject {
 	guidance = strings.TrimSpace(guidance)
 	if reject == nil || guidance == "" {
-		return
+		return reject
 	}
-	if reject.Data == nil {
-		reject.Data = map[string]any{}
-	}
+	reject = reject.Clone()
 	reject.Data[UserGuidanceKey] = guidance
+	return reject
 }
 
 func ApprovalPlanInvalid() *ToolReject {

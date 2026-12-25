@@ -5,11 +5,6 @@ import (
 	"github.com/lycaon/lycaon/internal/identitykey"
 )
 
-// UserGuidanceKey is the agent-public reject-data key read by policy templates.
-
-// AttachUserGuidance sets the human's direction on a structured reject.
-// Empty direction attaches nothing.
-
 // capabilityDenialKey names one invocation's effect. Every part is required:
 // the caller supplies the effect's action identity, never a substitute.
 func capabilityDenialKey(sessionID, toolCallID, actionID string) (identitykey.Key, error) {

@@ -8,19 +8,20 @@ import (
 )
 
 // ValidateCapabilityContract checks capabilities against the tool contract.
-func ValidateCapabilityContract(tool string, contract toolcontract.Contract, args map[string]any) (result *toolrejection.ToolReject) {
-	defer func() {
-		if result == nil {
-			return
-		}
-		if result.Data == nil {
-			result.Data = map[string]any{}
-		}
-		result.CapabilityContract = &toolcontract.ToolCapabilitySnapshot{Tool: tool, Capabilities: contract.Capabilities}
-		result.Data["capability_request_fields"] = contract.CapabilityRequestFields()
-		result.Data["supports_local_listen"] = contract.Supports(toolcontract.CapabilityLocalListen)
-		result.Data["supports_loopback_connect"] = contract.Supports(toolcontract.CapabilityLoopbackConnect)
-	}()
+func ValidateCapabilityContract(tool string, contract toolcontract.Contract, args map[string]any) *toolrejection.ToolReject {
+	reject := refusedCapability(contract, args)
+	if reject == nil {
+		return nil
+	}
+	reject = reject.Clone()
+	reject.CapabilityContract = &toolcontract.ToolCapabilitySnapshot{Tool: tool, Capabilities: contract.Capabilities}
+	reject.Data["capability_request_fields"] = contract.CapabilityRequestFields()
+	reject.Data["supports_local_listen"] = contract.Supports(toolcontract.CapabilityLocalListen)
+	reject.Data["supports_loopback_connect"] = contract.Supports(toolcontract.CapabilityLoopbackConnect)
+	return reject
+}
+
+func refusedCapability(contract toolcontract.Contract, args map[string]any) *toolrejection.ToolReject {
 	request, reject := ParseCapabilityRequest(args)
 	if reject != nil {
 		return reject

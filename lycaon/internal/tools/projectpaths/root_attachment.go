@@ -62,18 +62,13 @@ func currentRootReject(tctx tools.ToolContext, root projectroot.RootRef, path st
 	return nil
 }
 
-// markCommandAddressReject stamps address_in_command=true on a ROOT_NOT_ATTACHED
+// markCommandAddressReject adds address_in_command=true to a ROOT_NOT_ATTACHED
 // refusal produced while resolving an operand from command source.
 func markCommandAddressReject(err error) error {
-	if err == nil {
-		return nil
+	reject, amended := toolrejection.Amend(err)
+	if reject == nil || reject.Code != policycode.RootNotAttached {
+		return err
 	}
-	var reject *toolrejection.ToolReject
-	if errors.As(err, &reject) && reject.Code == policycode.RootNotAttached {
-		if reject.Data == nil {
-			reject.Data = map[string]any{}
-		}
-		reject.Data["address_in_command"] = true
-	}
-	return err
+	reject.Data["address_in_command"] = true
+	return amended
 }

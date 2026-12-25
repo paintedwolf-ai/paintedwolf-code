@@ -300,7 +300,7 @@ func secretScreenReject(surface secretmatch.ScreenSurface, host string, m secret
 			"shape":   strings.TrimSpace(m.GenericShape),
 		},
 	}
-	toolrejection.AttachUserGuidance(reject, guidance)
+	reject = toolrejection.WithUserGuidance(reject, guidance)
 	return reject
 }
 

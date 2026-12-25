@@ -345,9 +345,6 @@ func sendFailure(ctx context.Context, err error, resp outboundhttp.Response, coo
 	}
 	rejection := sendReject(ctx, err)
 	if cookieReceipt != nil {
-		if rejection.Data == nil {
-			rejection.Data = map[string]any{}
-		}
 		rejection.Data["cookies"] = cookieReceipt.facts()
 	}
 	if output != nil {
@@ -563,11 +560,9 @@ func send(
 // sendReject maps a typed transport failure.
 func sendReject(ctx context.Context, err error) *toolrejection.ToolReject {
 	attach := func(reject *toolrejection.ToolReject) *toolrejection.ToolReject {
+		reject = reject.Clone()
 		var exchange *outboundhttp.ExchangeError
 		if errors.As(err, &exchange) {
-			if reject.Data == nil {
-				reject.Data = map[string]any{}
-			}
 			reject.Data["http_method"] = exchange.Method
 			reject.Data["http_requests_started"] = exchange.RequestsStarted
 			reject.Data["http_responses_received"] = exchange.ResponsesReceived
@@ -578,9 +573,6 @@ func sendReject(ctx context.Context, err error) *toolrejection.ToolReject {
 		}
 		var tlsFault *outboundhttp.TLSFault
 		if errors.As(err, &tlsFault) {
-			if reject.Data == nil {
-				reject.Data = map[string]any{}
-			}
 			reject.Data["tls_fault"] = tlsFault.Type
 			detail := tlsFault.Detail
 			if detail == "" {

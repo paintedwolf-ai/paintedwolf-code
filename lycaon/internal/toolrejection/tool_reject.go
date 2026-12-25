@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hostfact"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/httpevidence"
 	"github.com/lycaon/lycaon/internal/isolation"
@@ -132,11 +133,13 @@ func (r *ToolReject) HTTPFacts() (HTTPRefusalFacts, bool) {
 	}
 }
 
-// CompleteFailureMetadata fills invocation failure fields.
+// CompleteFailureMetadata returns the refusal with the failure fields of its
+// invocation.
 func CompleteFailureMetadata(reject *ToolReject, tool, owner string) *ToolReject {
 	if reject == nil {
 		return nil
 	}
+	reject = reject.Clone()
 	outcome, isolationReject := isolation.Lookup(strings.TrimSpace(reject.Code.String()))
 	if isolationReject {
 		reject.FailureClass = api.FailureClassIsolationRejection
@@ -146,9 +149,6 @@ func CompleteFailureMetadata(reject *ToolReject, tool, owner string) *ToolReject
 	}
 	if strings.TrimSpace(reject.OwnerRef) == "" {
 		reject.OwnerRef = strings.TrimSpace(owner)
-	}
-	if reject.Data == nil {
-		reject.Data = map[string]any{}
 	}
 	if _, ok := reject.Data["tool"]; !ok {
 		reject.Data["tool"] = strings.TrimSpace(tool)
@@ -278,14 +278,55 @@ func RenderRejectBlock(
 	return guidance.NewRefusal(code, block).WithDetails(data, nil).WithCause(cause)
 }
 
-// Clone returns a refusal whose facts can change without the original's. Its
-// Data is never nil.
+// Clone returns a refusal that shares nothing changeable with the original.
+// Its Data is never nil.
 func (e *ToolReject) Clone() *ToolReject {
 	clone := *e
 	clone.Data = map[string]any{}
-	maps.Copy(clone.Data, e.Data)
+	for name, value := range e.Data {
+		clone.Data[name] = hostfact.CloneValue(value)
+	}
+	clone.ProtectedRedirect = cloned(e.ProtectedRedirect)
+	clone.CapabilityContract = cloned(e.CapabilityContract)
+	clone.ReviewDetails = cloned(e.ReviewDetails)
 	return &clone
 }
+
+func cloned[T any](value *T) *T {
+	if value == nil {
+		return nil
+	}
+	out, _ := hostfact.CloneValue(*value).(T)
+	return &out
+}
+
+// Amend returns a copy of the refusal the error carries, to add to, and the
+// error read through that copy. Whoever raised or keeps the refusal still has it
+// as it was. It returns nil and the error itself when there is none.
+func Amend(err error) (*ToolReject, error) {
+	reject := AsToolReject(err)
+	if reject == nil {
+		return nil, err
+	}
+	amended := reject.Clone()
+	if direct, ok := err.(*ToolReject); ok && direct == reject {
+		return amended, amended
+	}
+	return amended, Restate(err, amended)
+}
+
+// restated is an error read through a changed copy of its refusal.
+type restated struct {
+	error
+	refusal error
+}
+
+// Restate returns the cause with the refusal in place of the one it carries.
+func Restate(cause, refusal error) error {
+	return &restated{error: cause, refusal: refusal}
+}
+
+func (r *restated) Unwrap() []error { return []error{r.refusal, r.error} }
 
 // AsToolReject retains the structured cause of a rendered refusal.
 func AsToolReject(err error) *ToolReject {

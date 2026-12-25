@@ -1,6 +1,7 @@
 package hostfact
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -21,56 +22,60 @@ func ValidRole(role string) bool {
 	return slices.Contains(AllRoles(), strings.TrimSpace(role))
 }
 
-// CloneValue deep-copies mutable slices and maps while preserving nil vs empty
-// []string fidelity for published host observations.
+// CloneValue copies a value with every map and slice nested in it, whatever
+// their types; nil and empty ones stay what they are. What a pointer or an
+// unexported field leads to stays shared.
 func CloneValue(value any) any {
-	switch v := value.(type) {
-	case []string:
-		if v == nil {
-			return []string(nil)
-		}
-		out := make([]string, len(v))
-		copy(out, v)
-		return out
-	case []any:
-		if v == nil {
-			return []any(nil)
-		}
-		out := make([]any, len(v))
-		for i, item := range v {
-			out[i] = CloneValue(item)
-		}
-		return out
-	case []map[string]any:
-		if v == nil {
-			return []map[string]any(nil)
-		}
-		out := make([]map[string]any, len(v))
-		for i, item := range v {
-			out[i], _ = CloneValue(item).(map[string]any)
-		}
-		return out
-	case map[string]any:
-		if v == nil {
-			return map[string]any(nil)
-		}
-		out := make(map[string]any, len(v))
-		for k, item := range v {
-			out[k] = CloneValue(item)
-		}
-		return out
-	case map[string]bool:
-		if v == nil {
-			return map[string]bool(nil)
-		}
-		out := make(map[string]bool, len(v))
-		for k, item := range v {
-			out[k] = item
-		}
-		return out
-	default:
-		return value
+	if value == nil {
+		return nil
 	}
+	return cloneNested(reflect.ValueOf(value)).Interface()
+}
+
+func cloneNested(value reflect.Value) reflect.Value {
+	switch value.Kind() {
+	case reflect.Interface:
+		if value.IsNil() {
+			return value
+		}
+		out := reflect.New(value.Type()).Elem()
+		out.Set(cloneNested(value.Elem()))
+		return out
+	case reflect.Slice:
+		if value.IsNil() {
+			return value
+		}
+		out := reflect.MakeSlice(value.Type(), value.Len(), value.Len())
+		for i := range value.Len() {
+			out.Index(i).Set(cloneNested(value.Index(i)))
+		}
+		return out
+	case reflect.Map:
+		if value.IsNil() {
+			return value
+		}
+		out := reflect.MakeMapWithSize(value.Type(), value.Len())
+		for entries := value.MapRange(); entries.Next(); {
+			out.SetMapIndex(entries.Key(), cloneNested(entries.Value()))
+		}
+		return out
+	case reflect.Array:
+		out := reflect.New(value.Type()).Elem()
+		for i := range value.Len() {
+			out.Index(i).Set(cloneNested(value.Index(i)))
+		}
+		return out
+	case reflect.Struct:
+		out := reflect.New(value.Type()).Elem()
+		out.Set(value)
+		for i := range out.NumField() {
+			if field := out.Field(i); field.CanSet() {
+				field.Set(cloneNested(value.Field(i)))
+			}
+		}
+		return out
+	}
+	return value
 }
 
 // RolesCoverAll reports whether covered includes every declared session role.
