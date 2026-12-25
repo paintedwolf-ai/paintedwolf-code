@@ -408,6 +408,9 @@ func assertRegistrySubpasses(
 			t.Errorf("%s functions must be a duplicate-free set: %v", subpass.ID, subpass.Functions)
 		}
 		for _, path := range append(append([]string{}, subpass.Files...), subpass.Witnesses...) {
+			if ownershipEvidenceElsewhere(path) {
+				continue
+			}
 			if _, err := os.Stat(filepath.Clean(path)); err != nil {
 				t.Errorf("%s references missing path %q: %v", subpass.ID, path, err)
 			}

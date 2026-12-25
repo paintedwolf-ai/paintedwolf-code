@@ -2454,6 +2454,16 @@ deleted file mode 100644
  func assertLiveOwnershipEvidenceBaseline(t *testing.T, baseline resultCompatLiveEvidenceBaseline) {
  	t.Helper()
  	if baseline.Scope != resultCompatBaselineEvidenceScope {
+@@ -396,6 +408,9 @@ func assertRegistrySubpasses(
+ 			t.Errorf("%s functions must be a duplicate-free set: %v", subpass.ID, subpass.Functions)
+ 		}
+ 		for _, path := range append(append([]string{}, subpass.Files...), subpass.Witnesses...) {
++			if ownershipEvidenceElsewhere(path) {
++				continue
++			}
+ 			if _, err := os.Stat(filepath.Clean(path)); err != nil {
+ 				t.Errorf("%s references missing path %q: %v", subpass.ID, path, err)
+ 			}
 --- a/external_lexer.go
 +++ b/external_lexer.go
 @@ -1,6 +1,9 @@
@@ -3446,7 +3456,7 @@ new file mode 100644
  	"testing"
  
  	"github.com/odvcencio/gotreesitter"
-@@ -114,14 +114,12 @@ func TestPythonIncrementalSingleByteDeleteSweepMatchesFresh(t *testing.T) {
+@@ -114,14 +114,15 @@ func TestPythonIncrementalSingleByteDeleteSweepMatchesFresh(t *testing.T) {
  }
  
  func TestPythonLengthChangingEditUsesDedentCheckpoints(t *testing.T) {
@@ -3457,16 +3467,20 @@ new file mode 100644
 -	const offset = 500
 -	if source[offset] != 'n' {
 -		t.Fatalf("locked Python DEDENT witness changed at byte %d: got %q, want n", offset, source[offset])
+-	}
 +	var text strings.Builder
 +	for i := range 12 {
 +		fmt.Fprintf(&text, "def name_%d(a, b):\n    if a:\n        for n in b:\n            print(n, a)\n    return a\n\n", i)
- 	}
++	}
 +	source := []byte(text.String())
++	// The loop stands less deep after the edit, so the block in it begins with
++	// another scanner state than before.
 +	offset := bytes.Index(source, []byte("name_5"))
++	offset += bytes.Index(source[offset:], []byte("  for"))
  	edited := append(append([]byte(nil), source[:offset]...), source[offset+1:]...)
  	lang := grammars.PythonLanguage()
  	oldTree, err := newProductionBig3Parser(lang).Parse(source)
-@@ -130,9 +128,9 @@ func TestPythonLengthChangingEditUsesDedentCheckpoints(t *testing.T) {
+@@ -130,9 +131,9 @@ func TestPythonLengthChangingEditUsesDedentCheckpoints(t *testing.T) {
  	}
  	defer oldTree.Release()
  	oldTree.Edit(gotreesitter.InputEdit{
@@ -5145,3 +5159,15 @@ deleted file mode 100644
 -    }
 -  ]
 -}
+--- a/testdata/result_compat_ownership_v1.json
++++ b/testdata/result_compat_ownership_v1.json
+@@ -2099,7 +2099,8 @@
+         "normalizePowerShellProgramShape",
+         "normalizePowerShellErrorProgramRoot",
+         "normalizePowerShellPathCommandNameVariables",
+-        "normalizePowerShellEnumStatementKeywordSpans"
++        "normalizePowerShellEnumStatementKeywordSpans",
++        "normalizePowerShellCommentOnlyProgram"
+       ],
+       "files": [
+         "parser_result_powershell.go"

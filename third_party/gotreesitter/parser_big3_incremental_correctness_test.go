@@ -119,7 +119,10 @@ func TestPythonLengthChangingEditUsesDedentCheckpoints(t *testing.T) {
 		fmt.Fprintf(&text, "def name_%d(a, b):\n    if a:\n        for n in b:\n            print(n, a)\n    return a\n\n", i)
 	}
 	source := []byte(text.String())
+	// The loop stands less deep after the edit, so the block in it begins with
+	// another scanner state than before.
 	offset := bytes.Index(source, []byte("name_5"))
+	offset += bytes.Index(source[offset:], []byte("  for"))
 	edited := append(append([]byte(nil), source[:offset]...), source[offset+1:]...)
 	lang := grammars.PythonLanguage()
 	oldTree, err := newProductionBig3Parser(lang).Parse(source)

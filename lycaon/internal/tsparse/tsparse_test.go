@@ -181,9 +181,7 @@ func (s *endlessScanner) Scan(_ any, lexer *gotreesitter.ExternalLexer, _ []bool
 
 // A grammar's own scanner cannot hold the caller past the limit.
 func TestParseTimeoutEndsAScanner(t *testing.T) {
-	blob, err := gotreesitter.EncodeLanguageBlob(grammars.DetectLanguageByName("python").Language())
-	testutil.FailErr(t, "encode the grammar", err)
-	lang, err := gotreesitter.LoadLanguage(blob)
+	lang, err := gotreesitter.LoadLanguage(grammars.BlobByName("python"))
 	testutil.FailErr(t, "load the grammar", err)
 	const timeout = 20 * time.Millisecond
 	scanner := &endlessScanner{wait: func() { <-time.After(2 * timeout) }}
