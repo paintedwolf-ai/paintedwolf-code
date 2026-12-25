@@ -392,6 +392,10 @@ func renameDirectorySubtree(c *Core, srcPath, dstPath QualifiedPath, dstExists b
 }
 
 func collectDirectorySubtreePaths(c *Core, dirPath QualifiedPath) ([]QualifiedPath, error) {
+	dirPath, err := checkGitAccess(c, dirPath, true)
+	if err != nil {
+		return nil, err
+	}
 	out := []QualifiedPath{dirPath}
 	entries, err := readDirUnlocked(c, dirPath)
 	if err != nil {

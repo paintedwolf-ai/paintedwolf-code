@@ -43,9 +43,13 @@ func viewFiles(t *testing.T, core *layeredfs.Core, dir string) map[string]string
 // A folder can hold a repository of its own. Moving the folder, or one above it, either takes the
 // repository along or is refused as between two devices; it never loses a file of it.
 func TestRenamingAFolderKeepsTheRepositoryInIt(t *testing.T) {
-	for name, tc := range map[string]struct{ repo, from, to string }{
-		"the repository's folder": {"lib", "lib", "moved"},
-		"a folder above it":       {"libs/one", "libs", "moved"},
+	for name, tc := range map[string]struct {
+		repo, from, to string
+		touch          bool
+	}{
+		"the repository's folder":   {"lib", "lib", "moved", true},
+		"a folder above it":         {"libs/one", "libs", "moved", true},
+		"untouched repository":      {"lib", "lib", "moved", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tmp, err := filepath.EvalSymlinks(t.TempDir())
@@ -64,9 +68,12 @@ func TestRenamingAFolderKeepsTheRepositoryInIt(t *testing.T) {
 			at := func(rel string) layeredfs.QualifiedPath {
 				return layeredfs.QualifiedPath{RootID: "primary", Rel: rel}
 			}
-			_, err = core.WriteFile(at(tc.repo+"/.git/description"), []byte("the worker's own"), 0o644)
-			testutil.FailErr(t, "write into the repository", err)
-			before := viewFiles(t, core, tc.from)
+			var before map[string]string
+			if tc.touch {
+				_, err = core.WriteFile(at(tc.repo+"/.git/description"), []byte("the worker's own"), 0o644)
+				testutil.FailErr(t, "write into the repository", err)
+				before = viewFiles(t, core, tc.from)
+			}
 
 			folder := tc.to
 			switch err := core.Rename(at(tc.from), at(tc.to)); {
@@ -79,9 +86,38 @@ func TestRenamingAFolderKeepsTheRepositoryInIt(t *testing.T) {
 				_, finish, _, err := PrepareManagerViewOperation(gitexec.AgentEntry(t.Context()), mgr, trunk, "worker-view-rename")
 				testutil.FailErr(t, "prepare next command", err)
 				testutil.FailErr(t, "finish next command", finish())
-				if after := viewFiles(t, core, folder); !reflect.DeepEqual(after, before) {
+				after := viewFiles(t, core, folder)
+				if before == nil {
+					if after[".git/HEAD"] == "" || after["file"] != "nested\n" {
+						t.Fatalf("in %s, untouched repository missing expected files: %v", folder, slices.Sorted(maps.Keys(after)))
+					}
+					before = after
+					continue
+				}
+				if !reflect.DeepEqual(after, before) {
 					lost := slices.DeleteFunc(slices.Sorted(maps.Keys(before)), func(file string) bool { return after[file] == before[file] })
 					t.Fatalf("in %s, lost or changed: %v", folder, lost)
+				}
+			}
+			if folder == tc.to && !tc.touch {
+				// Taken-over 0o444 repository object files must remain both truncatable and writable.
+				var objects []string
+				for rel := range before {
+					if filepath.Dir(filepath.Dir(rel)) == ".git/objects" && filepath.Base(filepath.Dir(rel)) != "info" && filepath.Base(filepath.Dir(rel)) != "pack" {
+						objects = append(objects, rel)
+					}
+				}
+				slices.Sort(objects)
+				if len(objects) < 2 {
+					t.Fatalf("found %d loose objects under %s/.git/objects, want at least 2", len(objects), tc.to)
+				}
+				testutil.FailErr(t, "truncate taken-over read-only object", core.Truncate(at(tc.to+"/"+objects[0]), 0))
+				_, err = core.WriteFile(at(tc.to+"/"+objects[1]), []byte("rewritten\n"), 0o644)
+				testutil.FailErr(t, "write taken-over read-only object", err)
+				got, err := core.ReadFile(at(tc.to + "/" + objects[1]))
+				testutil.FailErr(t, "read rewritten object", err)
+				if string(got) != "rewritten\n" {
+					t.Fatalf("rewritten object = %q, want %q", got, "rewritten\n")
 				}
 			}
 		})
