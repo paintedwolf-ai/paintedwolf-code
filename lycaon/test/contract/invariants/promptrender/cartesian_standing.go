@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/skills"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -580,10 +581,18 @@ func runCoordinatorStandingBoundaryVariants(
 	if writes, _ := vars["spawn_write_agent_ids"].([]string); len(writes) != 0 {
 		sum.Violations = append(sum.Violations, "investigate delegation admitted write workers to a read-only roster")
 	}
-	if !strings.Contains(text, "Use `task()` for substantial research") ||
-		strings.Contains(text, "send related follow-up work to an idle worker") {
-		sum.Violations = append(sum.Violations, "investigate delegation did not preserve task guidance while omitting unavailable worker messaging")
+	if !slices.ContainsFunc(unitCat.Rendered(reader.Selection())[promptunit.SlotExecution], func(u promptunit.Unit) bool {
+		return slices.Contains(u.Attaches, "task")
+	}) {
+		sum.Violations = append(sum.Violations, "investigate delegation selected no execution unit that attaches to task")
 	}
+	restricted := auth
+	restricted.Reader = reader
+	restricted.Offered = offered
+	restricted.Metas = slices.DeleteFunc(slices.Clone(auth.Metas), func(meta tools.ToolMeta) bool { return !slices.Contains(offered, meta.Name) })
+	restricted.PostLoadSchemas = nil
+	sum.Violations = append(sum.Violations, checkClaimsOnce(s, "standing-boundary/without worker messaging", text, restricted,
+		sample.SessionMode, sample.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)...)
 	return nil
 }
 

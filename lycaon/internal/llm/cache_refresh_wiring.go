@@ -53,7 +53,7 @@ func (s *Service) OriginPrefixBoundary(sessionID, agentID string) (maxOrd int64,
 type approvedRefreshBinding struct {
 	scope      cacherefresh.ScopeFingerprint
 	providerID string
-	gen        uint64
+	identity   uint64
 	provider   modelcall.Provider
 }
 
@@ -69,7 +69,7 @@ func foregroundControlsKey(ov *modelcall.ThinkingOverride) string {
 }
 
 // LiveScope computes the live ScopeFingerprint for (sessionID, agentID) from the
-// originating foreground route verified against live Catalog, Registry generation,
+// originating foreground route verified against live Catalog, provider identity,
 // and Service policy revision.
 func (s *Service) LiveScope(sessionID, agentID string) cacherefresh.ScopeFingerprint {
 	return s.LiveScopeForRoute(sessionID, agentID, "", "")
@@ -77,7 +77,7 @@ func (s *Service) LiveScope(sessionID, agentID string) cacherefresh.ScopeFingerp
 
 // LiveScopeForRoute computes the live ScopeFingerprint for (sessionID, agentID),
 // substituting authoritative session-level providerID/model overrides when non-empty
-// and re-verifying live Catalog and Registry generation for the resulting provider.
+// and re-verifying live Catalog and provider identity for the resulting provider.
 func (s *Service) LiveScopeForRoute(sessionID, agentID, overrideProviderID, overrideModel string) cacherefresh.ScopeFingerprint {
 	if s == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(agentID) == "" {
 		return cacherefresh.ScopeFingerprint{}
@@ -105,13 +105,13 @@ func (s *Service) LiveScopeForRoute(sessionID, agentID, overrideProviderID, over
 		route = strings.TrimSpace(entry.BaseURL)
 		trust = strings.TrimSpace(entry.SecretScreenTrust)
 	}
-	var gen, screenRev uint64
+	var identity, screenRev uint64
 	if s.Registry != nil {
-		g, exists := s.Registry.ProviderGeneration(providerID)
+		revision, exists := s.Registry.ProviderIdentityRevision(providerID)
 		if !exists {
 			return cacherefresh.ScopeFingerprint{}
 		}
-		gen = g
+		identity = revision
 		screenRev = s.Registry.OutboundScreenRevision()
 	}
 	return cacherefresh.ScopeFingerprint{
@@ -119,7 +119,7 @@ func (s *Service) LiveScopeForRoute(sessionID, agentID, overrideProviderID, over
 		Model:          model,
 		CacheNamespace: providerID + "|" + model + "|" + rec.cacheMode,
 		Route:          route,
-		Credential:     fmt.Sprintf("gen:%d|trust:%s", gen, trust),
+		Credential:     fmt.Sprintf("identity:%d|trust:%s", identity, trust),
 		Policy:         fmt.Sprintf("rev:%d|srev:%d", s.cacheRefreshPolicyRev.Load(), screenRev),
 		Controls:       rec.controls,
 		Lineage:        sessionID,
@@ -288,7 +288,7 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 		return nil
 	}
 	slots := newSpareSlotTracker()
-	resolveProviderWithGen, resolveProvider := s.makeRefreshProviderResolver(cfg)
+	resolveProviderWithIdentity, resolveProvider := s.makeRefreshProviderResolver(cfg)
 	currentScope := cfg.CurrentScope
 	if currentScope == nil {
 		currentScope = s.LiveScope
@@ -314,11 +314,11 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 		ReserveHeadroom:     cfg.ReserveHeadroom,
 		Ledger:              cfg.Ledger,
 		Tracker:             cfg.Tracker,
-		Screen:              s.makeRefreshScreenHook(cfg, verifyScope, resolveProviderWithGen),
+		Screen:              s.makeRefreshScreenHook(cfg, verifyScope, resolveProviderWithIdentity),
 		CheckEligibility:    s.makeRefreshEligibilityHook(currentScope, resolveProvider),
 		ValidateWirePayload: s.makeRefreshWireValidator(currentScope, resolveProvider),
 		TryAdmit:            s.makeRefreshTryAdmitHook(slots, resolveProvider),
-		Dispatch:            s.makeRefreshDispatchHook(verifyScope, resolveProviderWithGen),
+		Dispatch:            s.makeRefreshDispatchHook(verifyScope, resolveProviderWithIdentity),
 	}
 	mgr := cacherefresh.NewManager(cfg.Clock, hooks)
 	s.cacheRefreshMu.Lock()
@@ -336,40 +336,38 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 	return mgr
 }
 
-type refreshProviderGenFn func(providerID string) (modelcall.Provider, uint64, error)
+type refreshProviderIdentityFn func(providerID string) (modelcall.Provider, uint64, error)
 type refreshScopeVerifyFn func(sessionID, agentID string, pinned cacherefresh.ScopeFingerprint) cacherefresh.ScopeFingerprint
 
-func (s *Service) makeRefreshProviderResolver(cfg CacheRefreshWiringConfig) (refreshProviderGenFn, func(string) (modelcall.Provider, error)) {
-	resolveWithGen := func(providerID string) (modelcall.Provider, uint64, error) {
+func (s *Service) makeRefreshProviderResolver(cfg CacheRefreshWiringConfig) (refreshProviderIdentityFn, func(string) (modelcall.Provider, error)) {
+	resolveWithIdentity := func(providerID string) (modelcall.Provider, uint64, error) {
 		if cfg.ProviderLookup != nil {
 			p, err := cfg.ProviderLookup(providerID)
 			if err != nil || p == nil {
 				return nil, 0, err
 			}
-			var gen uint64
+			var identity uint64
 			if s.Registry != nil {
-				if g, ok := s.Registry.ProviderGeneration(providerID); ok {
-					gen = g
-				}
+				identity, _ = s.Registry.ProviderIdentityRevision(providerID)
 			}
-			return p, gen, nil
+			return p, identity, nil
 		}
 		if s.Registry == nil {
 			return nil, 0, context.Canceled
 		}
-		return s.Registry.rawProviderWithGeneration(providerID)
+		return s.Registry.rawProviderWithIdentity(providerID)
 	}
 	resolve := func(providerID string) (modelcall.Provider, error) {
-		p, _, err := resolveWithGen(providerID)
+		p, _, err := resolveWithIdentity(providerID)
 		return p, err
 	}
-	return resolveWithGen, resolve
+	return resolveWithIdentity, resolve
 }
 
 func (s *Service) makeRefreshScreenHook(
 	cfg CacheRefreshWiringConfig,
 	verifyScope refreshScopeVerifyFn,
-	resolveProviderWithGen refreshProviderGenFn,
+	resolveProviderWithIdentity refreshProviderIdentityFn,
 ) func(context.Context, modelcall.CompletionRequest) error {
 	baseScreen := cfg.Screen
 	if baseScreen == nil {
@@ -405,7 +403,7 @@ func (s *Service) makeRefreshScreenHook(
 		if verifyScope(req.Debug.SessionID, agentID, originScope) != originScope {
 			return errRefreshProviderRotated
 		}
-		p, gen, err := resolveProviderWithGen(originScope.ProviderID)
+		p, identity, err := resolveProviderWithIdentity(originScope.ProviderID)
 		if err != nil || p == nil {
 			return errRefreshScreenUnavailable
 		}
@@ -415,13 +413,13 @@ func (s *Service) makeRefreshScreenHook(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		// Bind the exact screened provider instance, generation, and original
+		// Bind the exact screened provider instance, identity, and original
 		// immutable candidate proof onto THIS flight only (released unconditionally
 		// via defer flight.Release() in Manager.Step on every exit path).
 		flight.SetApproved(approvedRefreshBinding{
 			scope:      originScope,
 			providerID: originScope.ProviderID,
-			gen:        gen,
+			identity:   identity,
 			provider:   p,
 		})
 		return nil
@@ -498,7 +496,7 @@ func (s *Service) makeRefreshTryAdmitHook(
 
 func (s *Service) makeRefreshDispatchHook(
 	verifyScope refreshScopeVerifyFn,
-	resolveProviderWithGen refreshProviderGenFn,
+	resolveProviderWithIdentity refreshProviderIdentityFn,
 ) func(context.Context, modelcall.CompletionRequest) cacherefresh.DispatchResult {
 	return func(ctx context.Context, req modelcall.CompletionRequest) cacherefresh.DispatchResult {
 		flight := cacherefresh.FlightFromContext(ctx)
@@ -518,7 +516,7 @@ func (s *Service) makeRefreshDispatchHook(
 		if liveScope != flight.OriginScope || liveScope.ProviderID != binding.providerID {
 			return cacherefresh.DispatchResult{Accepted: false, Err: errRefreshProviderRotated}
 		}
-		if _, liveGen, err := resolveProviderWithGen(liveScope.ProviderID); err != nil || liveGen != binding.gen {
+		if _, liveIdentity, err := resolveProviderWithIdentity(liveScope.ProviderID); err != nil || liveIdentity != binding.identity {
 			return cacherefresh.DispatchResult{Accepted: false, Err: errRefreshProviderRotated}
 		}
 		// Unwrap logging/foreground wrappers on the EXACT flight-approved provider
