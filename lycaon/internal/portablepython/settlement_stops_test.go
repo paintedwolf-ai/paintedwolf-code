@@ -807,7 +807,7 @@ func TestResumePreservesDecidedFilesOnTransientReadFailure(t *testing.T) {
 	shape := change{files: "open('old.txt', 'w').write('after')", before: map[string]string{"old.txt": "before"}, after: map[string]string{"old.txt": "after"}}
 	t.Run("transient_read_error_then_healthy_start", func(t *testing.T) {
 		chat := newChangedChat(t, svc, shape)
-		first := chat.start(t, &interruption{at: 1, stopped: true})
+		first := chat.start(t, &interruption{at: 2, stopped: true})
 		_, _ = first.runChange(t)
 		first.stop(t)
 		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps WHERE finished = 0"); n != 1 {
@@ -847,9 +847,12 @@ func TestResumePreservesDecidedFilesOnTransientReadFailure(t *testing.T) {
 
 	t.Run("proven_gone_gives_up", func(t *testing.T) {
 		chat := newChangedChat(t, svc, shape)
-		first := chat.start(t, &interruption{at: 1, stopped: true})
+		first := chat.start(t, &interruption{at: 2, stopped: true})
 		_, _ = first.runChange(t)
 		first.stop(t)
+		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps WHERE finished = 0"); n != 1 {
+			t.Fatalf("expected 1 open step with content after stop, got %d", n)
+		}
 		gone := chat.start(t, &interruption{})
 		defer gone.stop(t)
 		gone.store.SetPlaces(portablepython.SettlementPlaces{
