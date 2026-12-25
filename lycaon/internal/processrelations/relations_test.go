@@ -392,16 +392,22 @@ func countReports(t *testing.T, end string, settles []stageEnd, targets []string
 	result := confine.Observation{Applied: true}
 	var atEnd []func()
 	leases := map[int]*stageLease{}
+	reached := func(stage int) confine.GitTransportObservation {
+		return confine.GitTransportObservation{ExecutionID: fmt.Sprint("git-", stage), Cause: confine.GitTransportCauseEndpointDenied}
+	}
+	transports := map[string]int{}
 	for i, target := range targets {
 		want[target]++
 		seen := confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{{Operation: "file-write-create", Target: target, Count: 1}}}
 		if settles[i] != neverReported {
 			result.Refusals = result.Refusals.Merge(seen)
+			result.GitTransports = append(result.GitTransports, reached(i))
+			transports[reached(i).ExecutionID] = 1
 		} else {
 			known = false
 		}
 		if settles[i] == beforeTheJob {
-			history.Settle(bgprocess.ProgramStage{Boundary: boundary, Report: report}, seen, nil)
+			history.Settle(bgprocess.ProgramStage{Boundary: boundary, Report: report}, seen, nil, reached(i))
 			continue
 		}
 		leases[i] = &stageLease{refusals: seen}
@@ -431,9 +437,9 @@ func countReports(t *testing.T, end string, settles []stageEnd, targets []string
 		settle := f.jobs.AttachProgramStage(t.Context(), "session", task, bgprocess.ProgramStage{Boundary: boundary, Report: report, Lease: lease})
 		switch settles[i] {
 		case whileItRuns:
-			settle(lease.Refusals(), nil)
+			settle(lease.Refusals(), nil, reached(i))
 		case whenItIsOver:
-			atEnd = append(atEnd, func() { settle(lease.Refusals(), nil) })
+			atEnd = append(atEnd, func() { settle(lease.Refusals(), nil, reached(i)) })
 		case beforeTheJob, neverReported:
 		}
 	}
@@ -464,12 +470,16 @@ func countReports(t *testing.T, end string, settles []stageEnd, targets []string
 	_, _, err = f.jobs.Lifecycle.Wait(t.Context(), "session", task)
 	testutil.FailErr(t, "wait", err)
 	check("ended", known)
-	announced := map[string]int64{}
-	for _, refusal := range testutil.Receive(t, "the end", f.completed).Observation.Refusals.Refusals {
+	notice := testutil.Receive(t, "the end", f.completed).Observation
+	announced, connected := map[string]int64{}, map[string]int{}
+	for _, refusal := range notice.Refusals.Refusals {
 		announced[refusal.Target] += int64(refusal.Count)
 	}
-	if !maps.Equal(announced, want) {
-		t.Errorf("the notice counts %v, want %v", announced, want)
+	for _, transport := range notice.GitTransports {
+		connected[transport.ExecutionID]++
+	}
+	if !maps.Equal(announced, want) || !maps.Equal(connected, transports) {
+		t.Errorf("the notice counts %v and %v, want %v and %v", announced, connected, want, transports)
 	}
 	for _, job := range f.jobs.LedgerJobs("session") {
 		if (job.Refusals != nil) != known || known && *job.Refusals != len(want) {
