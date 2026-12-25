@@ -99,14 +99,25 @@ export function HostResourcesSettingsPanel(props: Props) {
     source: () => ({ client: props.client, key: "device" }),
     load: ({ client }) => client.getApprovalsSettings(),
   });
-  const accessLabel = (access: HostResourceAccess) =>
-    access === HOST_RESOURCE_ACCESS.ASK && approvals.value()?.never_ask === true ? `${ACCESS_LABEL.ask} (approvals are off)` : ACCESS_LABEL[access];
+  const accessLabel = (access: HostResourceAccess) => {
+    if (access !== HOST_RESOURCE_ACCESS.ASK) return ACCESS_LABEL[access];
+    if (approvals.error()) return `${ACCESS_LABEL[access]} (approval status unknown)`;
+    return approvals.value()?.never_ask === true
+      ? `${ACCESS_LABEL[access]} (approvals are off)`
+      : ACCESS_LABEL[access];
+  };
   const [selectedId, setSelectedId] = createSignal<string>();
   const loading = query.loading;
   const [refreshing, setRefreshing] = createSignal(false);
   const [savingId, setSavingId] = createSignal<string>();
   const [actionError, setError] = createSignal<AppNotice | undefined>();
-  const error = () => actionError() ?? (query.error() ? catchNotice(query.cause(), "Host resources could not be loaded.") : undefined);
+  const error = () =>
+    actionError() ??
+    (query.error()
+      ? catchNotice(query.cause(), "Host resources could not be loaded.")
+      : approvals.error()
+        ? catchNotice(approvals.cause(), "Approval settings could not be loaded.")
+        : undefined);
   const catchNotice = (err: unknown, fallback: string) =>
     noticeFromCaught(err, APP_SCOPE, { title: fallback, message: fallback });
   let active = true;
@@ -312,7 +323,7 @@ export function HostResourcesSettingsPanel(props: Props) {
                       value={resource.access_setting}
                       options={[
                         { value: "inherit", label: `Inherit (${accessLabel(resource.access)})` },
-                        { value: "ask", label: accessLabel("ask") },
+                        { value: HOST_RESOURCE_ACCESS.ASK, label: accessLabel(HOST_RESOURCE_ACCESS.ASK) },
                         { value: "deny", label: "Block" },
                       ]}
                       onValueChange={(value) =>

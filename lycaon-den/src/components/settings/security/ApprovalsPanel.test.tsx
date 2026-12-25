@@ -549,4 +549,26 @@ describe("ApprovalsPanel", () => {
 
     expect(screen.queryByTestId("approval-rejected")).toBeNull();
   });
+
+  it("shows the detections approvals-off notice only while approvals are off", () => {
+    const client = stubClient({ listDetectionPacks: vi.fn().mockResolvedValue({ packs: [] }) });
+    const offStore = createSettingsStore({
+      ...INITIAL_SETTINGS_STATE,
+      approvals: approvals({ never_ask: true }),
+    });
+    const offView = render(() => (
+      <ApprovalsPanel client={client} settingsStore={offStore} initialTab="detections" />
+    ));
+    expect(screen.getByTestId("detections-approvals-off")).toBeTruthy();
+    offView.unmount();
+
+    const onStore = createSettingsStore({
+      ...INITIAL_SETTINGS_STATE,
+      approvals: approvals({ never_ask: false }),
+    });
+    render(() => (
+      <ApprovalsPanel client={client} settingsStore={onStore} initialTab="detections" />
+    ));
+    expect(screen.queryByTestId("detections-approvals-off")).toBeNull();
+  });
 });

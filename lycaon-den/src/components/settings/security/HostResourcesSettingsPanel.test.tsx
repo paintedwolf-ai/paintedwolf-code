@@ -113,6 +113,20 @@ describe("HostResourcesSettingsPanel", () => {
     await waitFor(() => expect(off.select.textContent).not.toBe(whileOn));
   });
 
+  it("surfaces approval settings load failures instead of showing ask as verified", async () => {
+    const asking = { ...initial, resources: initial.resources.map((item) => ({ ...item, access: "ask" as const, access_setting: "ask" as const })) };
+    const mock = client(initial, false);
+    vi.mocked(mock.getHostResources).mockResolvedValue(asking);
+    vi.mocked(mock.getApprovalsSettings).mockRejectedValue(new Error("approvals unavailable"));
+    render(() => <HostResourcesSettingsPanel client={mock} />);
+    fireEvent.click(await screen.findByTestId("resource-row-docker"));
+    const select = await screen.findByTestId("resource-access-docker");
+    await waitFor(() => {
+      expect(screen.getByText(/approvals unavailable|Approval settings could not be loaded/)).toBeTruthy();
+      expect(select.textContent).toContain("approval status unknown");
+    });
+  });
+
   it("changes access through the lossless resource policy endpoint", async () => {
     const mock = client();
     render(() => <HostResourcesSettingsPanel client={mock} />);
