@@ -62,7 +62,7 @@ func TestCancelActiveTreePausedRunWithNilTeardownEnqueuesReleasedJobEvent(t *tes
 	testutil.FailErr(t, "insert held worker job", err)
 
 	_, err = store.Commands.CancelActiveTree(
-		t.Context(), run, "stop", api.SessionPostureDefault,
+		t.Context(), run, "stop", "",
 		map[string]*runstate.TeardownIntent{run.ID: nil},
 	)
 	testutil.FailErr(t, "cancel active tree", err)

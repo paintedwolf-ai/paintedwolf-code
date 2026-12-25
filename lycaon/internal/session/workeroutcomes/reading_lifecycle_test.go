@@ -370,7 +370,7 @@ func TestParentReadingPrerequisitesAndDeliveryExclusion(t *testing.T) {
 			}
 			var gotPaused bool
 			for _, w := range r.Workers {
-				if w.Key.WorkerID == again {
+				if w.Key.WorkerID == again.ID {
 					gotPaused = w.Reason == workerstate.ReasonRunPaused
 				}
 			}
