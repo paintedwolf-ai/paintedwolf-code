@@ -300,8 +300,7 @@ func (s *Handler) HandleDeleteScanner(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// applyScannerSelection brings the scan schedule up to a saved selection. The
-// setting stands even if that fails; the next change of the folder tries again.
+// applyScannerSelection brings the scan schedule up to a saved selection.
 func (s *Handler) applyScannerSelection(ctx context.Context) {
 	if err := s.Cadence.ApplySelection(ctx); err != nil {
 		slog.WarnContext(ctx, "apply scanner selection", "component", "scan_api", "error", err)

@@ -1,8 +1,10 @@
 package cadence
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -580,4 +582,88 @@ func TestNoteWritesAndNoteTreeStoreAllScannersAtOnce(t *testing.T) {
 			t.Fatalf("scanner %s LastFileCount = %d, want 200", row.ScannerID, row.LastFileCount)
 		}
 	}
+}
+
+// Adding a second scanner to a folder that already has a row still reconciles
+// on restart even when ApplySelection failed or the process stopped before it,
+// so the newly added scanner baselines first and scans the next write.
+func TestAddingSecondScannerAfterFailedApplyOrStopScansNextWrite(t *testing.T) {
+	for _, failApply := range []bool{true, false} {
+		name := "stop before apply then restart"
+		if failApply {
+			name = "apply fails then restart"
+		}
+		t.Run(name, func(t *testing.T) {
+			clock := newTestClock()
+			cadence, store, registry := newProjectCadence(t, clock)
+			if len(registry.Scanners) < 2 {
+				t.Fatalf("fixture has %d scanners, want at least 2", len(registry.Scanners))
+			}
+			first, second := registry.Scanners[0], registry.Scanners[1]
+			dir := t.TempDir()
+			seedNonEmptyProject(t, dir)
+			cadence.AttachedRoots = func(context.Context) ([]string, error) {
+				return []string{dir}, nil
+			}
+			registry.Scanners = []scanbase.CodeScanner{first}
+			testutil.FailErr(t, "baseline first", cadence.BaselineRoot(t.Context(), dir))
+			for _, scan := range endOpenScans(t, store, api.CodeScanStatusComplete) {
+				cadence.OnTerminal(t.Context(), scan)
+			}
+
+			registry.Scanners = []scanbase.CodeScanner{first, second}
+			if failApply {
+				_, err := store.DB().ExecContext(t.Context(),
+					`CREATE TRIGGER abort_apply_second BEFORE INSERT ON scan_series WHEN NEW.scanner_id = '`+second.ID()+`' BEGIN SELECT RAISE(ABORT, 'injected apply abort'); END`)
+				testutil.FailErr(t, "install apply abort trigger", err)
+				if err := cadence.ApplySelection(t.Context()); err == nil || !strings.Contains(err.Error(), "injected apply abort") {
+					t.Fatalf("ApplySelection err = %v, want injected apply abort", err)
+				}
+				_, err = store.DB().ExecContext(t.Context(), `DROP TRIGGER abort_apply_second`)
+				testutil.FailErr(t, "drop apply abort trigger", err)
+			}
+
+			cadence, store = restartCadence(t, cadence, store)
+			for _, scan := range endOpenScans(t, store, api.CodeScanStatusComplete) {
+				cadence.OnTerminal(t.Context(), scan)
+			}
+			requireNextChangeScanned(t, cadence, store, clock, dir)
+		})
+	}
+}
+
+// An attached root whose path cannot be resolved during resume is logged and
+// left unresumed so a later tick reconciles it once the folder is readable.
+func TestResumeRetriesUnreadableAttachedRoot(t *testing.T) {
+	clock := newTestClock()
+	cadence, store, _ := newProjectCadence(t, clock)
+	missing := filepath.Join(t.TempDir(), "not-there-yet")
+	cadence.AttachedRoots = func(context.Context) ([]string, error) {
+		return []string{missing}, nil
+	}
+
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	cadence.Tick(t.Context())
+	if !strings.Contains(logs.String(), "skip unreadable attached scan root") {
+		t.Fatalf("warn log = %q, want unreadable attached root warning", logs.String())
+	}
+	if cadence.resumed {
+		t.Fatal("cadence.resumed = true despite unreadable attached root")
+	}
+
+	testutil.FailErr(t, "create root", os.MkdirAll(missing, 0o700))
+	seedNonEmptyProject(t, missing)
+	clock.Advance(time.Minute)
+	cadence.Tick(t.Context())
+	if !cadence.resumed {
+		t.Fatal("cadence.resumed = false after attached root became readable")
+	}
+	for _, scan := range endOpenScans(t, store, api.CodeScanStatusComplete) {
+		cadence.OnTerminal(t.Context(), scan)
+	}
+	requireNextChangeScanned(t, cadence, store, clock, missing)
 }

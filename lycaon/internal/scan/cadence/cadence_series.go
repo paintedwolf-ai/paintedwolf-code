@@ -3,6 +3,7 @@ package cadence
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -20,11 +21,11 @@ type seriesPlanner struct {
 }
 
 // rootsLocked returns attached project roots together with any roots that still
-// have persisted series rows.
-func (p seriesPlanner) rootsLocked(ctx context.Context) ([]string, error) {
+// have persisted series rows, plus whether any attached root could not be resolved.
+func (p seriesPlanner) rootsLocked(ctx context.Context) ([]string, bool, error) {
 	stored, err := p.c.series.ListRoots(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	seen := make(map[string]struct{}, len(stored))
 	out := make([]string, 0, len(stored))
@@ -41,21 +42,24 @@ func (p seriesPlanner) rootsLocked(ctx context.Context) ([]string, error) {
 	for _, root := range stored {
 		add(root)
 	}
+	unresolved := false
 	if p.c.AttachedRoots != nil {
 		attached, err := p.c.AttachedRoots(ctx)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		for _, root := range attached {
 			canonical, err := scanbase.CanonicalPath(root)
 			if err != nil {
+				slog.WarnContext(ctx, "skip unreadable attached scan root", "component", "scan_cadence", "path", root, "error", err)
+				unresolved = true
 				continue
 			}
 			add(canonical)
 		}
 	}
 	sort.Strings(out)
-	return out, nil
+	return out, unresolved, nil
 }
 
 // syncLocked matches the root's series to the selected scanners. While the
@@ -159,44 +163,43 @@ func (p seriesPlanner) keepDue(row *scanbase.SeriesRow, now time.Time) bool {
 	return true
 }
 
-// resume makes stored work due that an earlier process held back for a fault
-// only it knew, and reconciles attached roots that have no rows yet.
+// resume brings every attached folder to the saved selection and makes stored
+// work due that an earlier process held back for a fault only it knew.
 func (p seriesPlanner) resume(ctx context.Context) error {
 	p.c.mu.Lock()
 	defer p.c.mu.Unlock()
 	if p.c.resumed {
 		return nil
 	}
-	roots, err := p.rootsLocked(ctx)
+	roots, unresolved, err := p.rootsLocked(ctx)
 	if err != nil {
 		return err
 	}
 	now := nowUTC(p.c)
 	var held []*scanbase.SeriesRow
 	for _, root := range roots {
-		rows, err := p.c.series.ListSeriesForPath(ctx, root)
-		if err != nil {
-			return err
-		}
-		if len(rows) == 0 {
-			if _, err := p.syncLocked(ctx, root); err != nil {
-				var unread *scancatalog.UnreadSelectionError
-				if !errors.As(err, &unread) {
-					return err
-				}
+		if _, err := p.syncLocked(ctx, root); err != nil {
+			var unread *scancatalog.UnreadSelectionError
+			if !errors.As(err, &unread) {
+				return err
 			}
-			continue
-		}
-		for i := range rows {
-			if p.keepDue(&rows[i], now) {
-				held = append(held, &rows[i])
+			rows, listErr := p.c.series.ListSeriesForPath(ctx, root)
+			if listErr != nil {
+				return listErr
+			}
+			for i := range rows {
+				if p.keepDue(&rows[i], now) {
+					held = append(held, &rows[i])
+				}
 			}
 		}
 	}
 	if err := p.storeLocked(ctx, held...); err != nil {
 		return err
 	}
-	p.c.resumed = true
+	if !unresolved {
+		p.c.resumed = true
+	}
 	return nil
 }
 

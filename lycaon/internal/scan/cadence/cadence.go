@@ -119,7 +119,7 @@ func (c *Service) ApplySelection(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	planner := seriesPlanner{c: c}
-	roots, err := planner.rootsLocked(ctx)
+	roots, unresolved, err := planner.rootsLocked(ctx)
 	if err != nil {
 		return err
 	}
@@ -128,6 +128,9 @@ func (c *Service) ApplySelection(ctx context.Context) error {
 		if _, err := planner.syncLocked(ctx, root); err != nil {
 			faults = append(faults, fmt.Errorf("%s: %w", root, err))
 		}
+	}
+	if unresolved || len(faults) > 0 {
+		c.resumed = false
 	}
 	return errors.Join(faults...)
 }
