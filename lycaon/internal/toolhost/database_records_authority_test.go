@@ -280,11 +280,22 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	defer store.Close()
 	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 
+	readers := &recordrelations.Readers{
+		ReviewRuns: func(context.Context, recordrelations.Request) ([]recordrelations.ReviewRunsRow, []recordrelations.Incomplete, error) {
+			return []recordrelations.ReviewRunsRow{{RunId: "r1", Phase: "review"}}, nil, nil
+		},
+		Workers: func(context.Context, recordrelations.Request) ([]recordrelations.WorkersRow, []recordrelations.Incomplete, error) {
+			return []recordrelations.WorkersRow{{WorkerId: "w1", Name: "alpha", Role: "worker", State: "working"}}, nil, nil
+		},
+	}
+
 	origConfigure := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {
 		origConfigure(tc)
 		tc.Host.Databases = frame
+		tc.Host.RecordReaders = readers
 		tc.Host.RecordsApprovalGate = gate
+		tc.Host.ChildWorkerSessions = map[string]string{"w1": ""}
 		// The guest calls below enter at the runner, past the executor that binds this.
 		tc.Host.RecordsAskDecision = &recordrelations.AskDecision{}
 		call := *tc
