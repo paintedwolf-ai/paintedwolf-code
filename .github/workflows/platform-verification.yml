@@ -317,13 +317,15 @@ jobs:
           -run '^(TestBrowserProcessCancellationSettlesBeforeReturning|TestBrowserProcessUsesOwnedNativeDoorInBothPostures|TestHeadlessLauncherPinsSubprocessPath|TestLaunchHeadlessUnderBrowserConfinement|TestProbeUsabilityUnderBrowserConfinement|TestPoolNewPageUnderBrowserConfinement|TestCaptureURLReachesHostLoopback|TestConfinedBrowserFloorReachesHostLoopback|TestConfinedBrowserCannotReadDeniedFiles|TestBrowserBoundaryRefusesWhenConfinementCannotBeBuilt|TestBrowserBoundaryAppliesBrowserConfinement|TestLaunchHeadlessRefusesUnsafeCacheDir)$'
           -count=1
 
-      # Every package holding a test that builds only on macOS. Linux lanes run
-      # the rest of each package.
+      # Every package with a test or with code that only macOS builds; the
+      # reachability check names one that is missing here.
       - name: macOS Go packages
         if: ${{ !cancelled() }}
         timeout-minutes: 60
         env:
           SEATBELT_OUTCOME: ${{ steps.seatbelt.outcome }}
+          # One failed package must not leave the others without a result.
+          PW_TEST_KEEP_GOING: '1'
         run: |
           skip='^$'
           if [[ "$SEATBELT_OUTCOME" == success ]]; then
@@ -337,31 +339,64 @@ jobs:
           fi
           ./task test:full -- -skip="$skip" \
             ./cmd/lycaon \
+            ./cmd/lycaon-perf \
+            ./cmd/opengrep-conformance \
+            ./cmd/pw-vault-identity \
+            ./internal/backup \
+            ./internal/browserengine \
             ./internal/configlayout \
             ./internal/credentialstore \
+            ./internal/descriptors \
+            ./internal/desktoptrash \
             ./internal/documentcore \
+            ./internal/exec \
+            ./internal/fileclone \
+            ./internal/fseffect \
             ./internal/fspath \
             ./internal/fssync \
+            ./internal/gitcredential \
+            ./internal/gitexec \
+            ./internal/githelper \
+            ./internal/githelper/peerproc \
+            ./internal/hostos \
             ./internal/hostpower \
+            ./internal/hostprocess \
+            ./internal/httpclient \
             ./internal/inference \
+            ./internal/inference/driverenv \
+            ./internal/launchverify \
+            ./internal/layeredfs \
+            ./internal/layeredfs/adapter \
             ./internal/layeredfs/adapter/nfsdarwin \
+            ./internal/layeredfs/adapter/platform \
             ./internal/layeredfs/claim \
+            ./internal/layeredfs/privategit \
             ./internal/lineage \
+            ./internal/mcp \
+            ./internal/nixgeneration \
+            ./internal/observability \
+            ./internal/ocrengine \
+            ./internal/osprocess \
+            ./internal/platformfloor \
+            ./internal/preflight \
+            ./internal/presence \
+            ./internal/projectsource \
+            ./internal/promptattach/docext \
             ./internal/pythonnative \
             ./internal/repochange \
+            ./internal/session \
             ./internal/session/approvalstate \
             ./internal/socketref \
+            ./internal/sourcecatalog \
             ./internal/systemproxy \
             ./internal/testvolume \
             ./internal/toolhost \
             ./internal/tools/native/command \
+            ./internal/userpath \
+            ./internal/visualscreen \
+            ./internal/workerplacement \
             ./internal/workspace \
             ./test/smoke
-
-      - name: macOS workspace path identity
-        if: ${{ !cancelled() }}
-        timeout-minutes: 10
-        run: ./task test:digest -- ./internal/session -run '^TestCapturePathIdentityPreservesDeviceID$' -count=1
 
       # Source-transport outages against the kernel's own NFS client, over a
       # loopback volume the tests mount and cut themselves.

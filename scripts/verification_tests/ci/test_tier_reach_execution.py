@@ -116,6 +116,37 @@ SOURCES = {
         `
         }
         """,
+    "mac/state_darwin.go": """
+        package mac
+        """,
+    "mac/state_linux.go": """
+        package mac
+        """,
+    "mac/mac_test.go": """
+        package mac
+
+        import (
+        	"os"
+        	"runtime"
+        	"testing"
+        )
+
+        func TestState(t *testing.T) {}
+
+        func TestOtherState(t *testing.T) {}
+
+        func TestLinuxState(t *testing.T) {
+        	if runtime.GOOS != "linux" {
+        		t.Skip("linux only")
+        	}
+        }
+
+        func TestGatedState(t *testing.T) {
+        	if os.Getenv("EXAMPLE_GATE") == "" {
+        		t.Skip("set EXAMPLE_GATE")
+        	}
+        }
+        """,
     "pkg/darwin_only_test.go": """
         //go:build darwin
 
@@ -190,7 +221,8 @@ class TierReachTests(unittest.TestCase):
 
     def verdicts(self, runs, tags=(), named=()):
         findings = tier_reach.unreached(self.index, runs, set(tags), set(named))
-        return {finding.split(":", 2)[1]: finding.split(":", 2)[2] for finding in findings}
+        return {finding.split(":", 2)[1]: finding.split(":", 2)[2] for finding in findings
+                if finding.startswith("pkg/")}
 
     def test_each_gate_holds_a_test_back_until_some_run_satisfies_it(self):
         short = run("short", short=True)
@@ -203,6 +235,20 @@ class TierReachTests(unittest.TestCase):
                       run("full", tags=("integration",), environment={"EXAMPLE_GATE": "x", "EXAMPLE_RETURN": "1"}),
                       run("mac", goos="darwin")]
         self.assertEqual(set(self.verdicts(everything)), {"TestWindowsOnly"})
+
+    def test_code_only_macos_builds_needs_a_macos_run_of_every_test_that_can_run_there(self):
+        def found(*runs, named=()):
+            return tier_reach.without_macos_run(self.index, list(runs), set(named))
+
+        linux, both = run("linux"), run("mac", goos="darwin", packages=("./mac",))
+        self.assertEqual([f.split(":")[0] for f in found(linux)], ["mac"],
+                         "a package without code of its own for macOS needs no macOS run")
+        self.assertIn("2 of its tests, such as TestState,", found(linux)[0])
+        self.assertIn("state_darwin.go", found(linux)[0])
+        self.assertEqual(found(linux, both), [])
+        some = run("some", goos="darwin", name="^TestState$")
+        self.assertIn("1 of its tests, such as TestOtherState,", found(linux, some)[0])
+        self.assertEqual(found(some, named={"mac/mac_test.go:TestOtherState"}), [])
 
     def test_platform_switch_and_raced_tags_are_judged_per_run(self):
         self.assertIn("TestLinuxOnlyBySwitch", self.verdicts([run("mac", goos="darwin")]))
