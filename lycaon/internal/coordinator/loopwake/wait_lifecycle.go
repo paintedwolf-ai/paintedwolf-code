@@ -306,38 +306,6 @@ func (l *Waits) runtimeWaitSubscription(sessionID string) (waitSubscription, boo
 	subscription.Conditions = conditionsFromTriggers(subscription.Triggers, subscription.ProcessHandles, subscription.WorkerHandles)
 	return subscription, true
 }
-func (l *Waits) SessionsSleepingOn(trigger WaitTrigger) []string {
-	if l == nil {
-		return nil
-	}
-	now := time.Now()
-	var out []string
-	l.sleep.Range(func(key, value any) bool {
-		sessionID, ok := key.(string)
-		if !ok {
-			return true
-		}
-		st, ok := value.(*sessionSleep)
-		if !ok || st == nil {
-			return true
-		}
-		st.mu.Lock()
-		sleeping := sleepArmedLocked(st, now)
-		subscribed := false
-		for _, t := range st.waitTriggers {
-			if t == trigger {
-				subscribed = true
-				break
-			}
-		}
-		st.mu.Unlock()
-		if sleeping && subscribed {
-			out = append(out, sessionID)
-		}
-		return true
-	})
-	return out
-}
 func (l *Waits) SessionSleepingOnProcess(sessionID, handle string) bool {
 	if l == nil || !l.IsSleeping(sessionID) {
 		return false

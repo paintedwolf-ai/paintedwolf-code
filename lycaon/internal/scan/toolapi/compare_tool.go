@@ -11,6 +11,7 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const toolScanCompare = "scan_compare"
@@ -79,7 +80,15 @@ func runScanCompare(
 	if left != "" && right != "" {
 		tctx.SetDisplaySubject(left + " → " + right)
 	}
-	return marshalDrilldownJSON(resp)
+	out, err := marshalDrilldownJSON(resp)
+	if err != nil {
+		return "", err
+	}
+	// Only complete scans can be compared.
+	for _, id := range []string{resolvedOld, resolvedNew} {
+		showScanEnd(tctx.Effects.Out, id, api.CodeScanStatusComplete)
+	}
+	return out, nil
 }
 
 func assertScanInSessionProject(ctx context.Context, coord scanbase.ScanCoordinator, sessionDir string, scanID string, notFoundCode policycode.Code) error {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Kind is what finished.
@@ -27,7 +28,12 @@ const (
 	KindProcess        Kind = "process"
 )
 
-// ClosedBy is what showed a result.
+// End names the end of one source of the kind, as a tool result states it.
+func (k Kind) End(sourceID string) api.ShownEnd {
+	return api.ShownEnd{Kind: string(k), SourceID: sourceID}
+}
+
+// ClosedBy is what ended the debt for a result.
 type ClosedBy string
 
 const (
@@ -35,6 +41,9 @@ const (
 	ClosedByWait         ClosedBy = "wait"
 	ClosedByRead         ClosedBy = "read"
 	ClosedBySubscription ClosedBy = "subscription"
+	// ClosedBySourceGone closes a row whose source no longer exists; no message
+	// shows it.
+	ClosedBySourceGone ClosedBy = "source_gone"
 )
 
 // Occurrence names one finish of one source. Attempt tells the finishes of a
@@ -218,6 +227,37 @@ func CloseSourcesTx(ctx context.Context, tx *sql.Tx, sessionID string, by Closed
 		return nil, nil
 	}
 	return CloseTx(ctx, tx, sessionID, by, ref, shown)
+}
+
+// CloseShownTx closes what a stored tool result shows, in the transaction that
+// stores it.
+func CloseShownTx(ctx context.Context, tx *sql.Tx, sessionID, messageID string, ends []api.ShownEnd) error {
+	if len(ends) == 0 {
+		return nil
+	}
+	sources := map[Kind][]string{}
+	for _, end := range ends {
+		kind := Kind(end.Kind)
+		sources[kind] = append(sources[kind], end.SourceID)
+	}
+	_, err := CloseSourcesTx(ctx, tx, sessionID, ClosedByRead, messageID, sources)
+	return err
+}
+
+// ErrSourceGone reports that the source of an owed result no longer exists, as
+// opposed to one that could not be read.
+var ErrSourceGone = errors.New("the source of an owed result no longer exists")
+
+// CloseGone closes an open row whose source no longer exists.
+func CloseGone(ctx context.Context, conn db.DBTX, sessionID string, occurrence Occurrence) error {
+	_, err := db.New(conn).CloseOwedResult(ctx, db.CloseOwedResultParams{
+		ClosedAt: db.NullString(timelayout.Format(time.Now().UTC())), ClosedBy: db.NullString(string(ClosedBySourceGone)),
+		SessionID: sessionID, Kind: string(occurrence.Kind), SourceID: occurrence.SourceID, Attempt: occurrence.Attempt,
+	})
+	if err != nil {
+		return fmt.Errorf("close owed %s %s without its source: %w", occurrence.Kind, occurrence.SourceID, err)
+	}
+	return nil
 }
 
 // ReopenForRewindTx reopens what the session was shown only in messages the

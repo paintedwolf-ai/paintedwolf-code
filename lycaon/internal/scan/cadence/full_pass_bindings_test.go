@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -64,6 +66,19 @@ func TestFullPassScansTakeTheBindingsOfEveryRequester(t *testing.T) {
 	testutil.FailErr(t, "list late session scans", err)
 	if third.ID != first.ID || len(late) != 3 {
 		t.Fatalf("late requester joined %s holding %d scans, want %s with three", third.ID, len(late), first.ID)
+	}
+
+	// Whoever joins after a member ended is owed that end; no other end follows.
+	ended, err := store.Runs.ClaimNext(t.Context())
+	testutil.FailErr(t, "claim a member", err)
+	_, err = store.Runs.MarkComplete(t.Context(), ended, &scanoutput.Result{})
+	testutil.FailErr(t, "complete a member", err)
+	testdbseed.InsertSession(t, sqlDB, "session-d", testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "join after the end", store.FullPasses.BindFullPassRequester(t.Context(), first.ID, scanbase.FullScanContext{SessionID: "session-d"}))
+	owed, err := owedresults.Open(t.Context(), sqlDB, "session-d")
+	testutil.FailErr(t, "read what the last requester is owed", err)
+	if len(owed) != 1 || owed[0].SourceID != ended.ID {
+		t.Fatalf("the last requester is owed %+v, want the end of %s", owed, ended.ID)
 	}
 }
 

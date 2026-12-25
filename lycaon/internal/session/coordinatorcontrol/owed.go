@@ -2,6 +2,7 @@ package coordinatorcontrol
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -43,7 +44,8 @@ func (o *Owed) Ask(ctx context.Context, sessionID string) {
 	o.Runtime.CoordinatorLoop().Owed.Ask(ctx, sessionID)
 }
 
-// List says what each open row of the session does now.
+// List says what each open row of the session does now. A row whose source is
+// gone closes; one that could not be read is reported beside the others.
 func (o *Owed) List(ctx context.Context, sessionID string) ([]loopwake.OwedResult, error) {
 	if o == nil {
 		return nil, nil
@@ -53,6 +55,7 @@ func (o *Owed) List(ctx context.Context, sessionID string) ([]loopwake.OwedResul
 		return nil, err
 	}
 	owed := make([]loopwake.OwedResult, 0, len(rows))
+	var unread error
 	for _, row := range rows {
 		var result loopwake.OwedResult
 		switch row.Kind {
@@ -65,12 +68,16 @@ func (o *Owed) List(ctx context.Context, sessionID string) ([]loopwake.OwedResul
 		case owedresults.KindProcess:
 			continue
 		}
-		if err != nil {
-			return nil, err
+		switch {
+		case err == nil:
+			owed = append(owed, result)
+		case errors.Is(err, owedresults.ErrSourceGone):
+			unread = errors.Join(unread, o.Guidance.CloseGone(ctx, sessionID, row))
+		default:
+			unread = errors.Join(unread, err)
 		}
-		owed = append(owed, result)
 	}
-	return owed, nil
+	return owed, unread
 }
 
 // openToAct reports whether the row may end a wait or start a turn. Until the
@@ -81,6 +88,9 @@ func (o *Owed) questionStands(ctx context.Context, sessionID string, row owedres
 	result := loopwake.OwedResult{Wake: anchor.WorkerTaskFinished, Subject: row.SourceID}
 	if !openToAct(row) {
 		return result, nil
+	}
+	if _, err := o.task(ctx, row.SourceID); err != nil {
+		return result, err
 	}
 	env, err := o.Results.EnvelopeForTerminal(ctx, sessionID, row.SourceID)
 	result.EndsWait, result.StartsTurn, result.Env = true, true, env
@@ -189,7 +199,7 @@ func (o *Owed) task(ctx context.Context, jobID string) (*api.WorkerTask, error) 
 		return nil, fmt.Errorf("owed worker result %s: %w", jobID, err)
 	}
 	if !ok || task == nil {
-		return nil, fmt.Errorf("owed worker result %s: job not found", jobID)
+		return nil, fmt.Errorf("owed worker result %s: %w", jobID, owedresults.ErrSourceGone)
 	}
 	return task, nil
 }
@@ -203,7 +213,7 @@ func (o *Owed) scan(ctx context.Context, scanID string) (*api.CodeScan, error) {
 		return nil, fmt.Errorf("owed scan %s: %w", scanID, err)
 	}
 	if scan == nil {
-		return nil, fmt.Errorf("owed scan %s: scan not found", scanID)
+		return nil, fmt.Errorf("owed scan %s: %w", scanID, owedresults.ErrSourceGone)
 	}
 	return scan, nil
 }

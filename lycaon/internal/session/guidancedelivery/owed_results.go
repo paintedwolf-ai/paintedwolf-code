@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -64,16 +65,9 @@ func (m *Service) JobOwed(ctx context.Context, sessionID, jobID string) (bool, e
 	return owedresults.JobRecorded(ctx, m.owed, sessionID, jobID)
 }
 
-// OwedRows lists the session's open rows an opening can show.
-func (m *Service) OwedRows(ctx context.Context, sessionID string) ([]owedresults.Row, error) {
-	if m == nil || m.owed == nil {
-		return nil, nil
-	}
-	return m.owedRows(ctx, m.owed, sessionID)
-}
-
-// OwedStandings lists the rows of OwedRows with what each finished worker result
-// among them asks of the session, read from one state of the store.
+// OwedStandings lists the session's open rows an opening can show, with what
+// each finished worker result among them asks of the session, read from one
+// state of the store.
 func (m *Service) OwedStandings(ctx context.Context, sessionID string) ([]owedresults.Row, map[string]workerstate.ResultStanding, error) {
 	if m == nil || m.owed == nil {
 		return nil, nil, nil
@@ -95,6 +89,13 @@ func (m *Service) OwedStandings(ctx context.Context, sessionID string) ([]owedre
 	}
 	standings, err := workeroutcomes.ResultStandings(ctx, tx, jobs)
 	return rows, standings, err
+}
+
+// CloseGone closes the row of a source that no longer exists, so it neither
+// starts a turn nor waits for one.
+func (m *Service) CloseGone(ctx context.Context, sessionID string, row owedresults.Row) error {
+	slog.WarnContext(ctx, "an owed result has lost its source", "session_id", sessionID, "kind", row.Kind, "source_id", row.SourceID)
+	return owedresults.CloseGone(ctx, m.owed, sessionID, row.Occurrence)
 }
 
 func (m *Service) owedRows(ctx context.Context, conn db.DBTX, sessionID string) ([]owedresults.Row, error) {
@@ -149,7 +150,8 @@ func owedEntries(rows []owedresults.Row, standings map[string]workerstate.Result
 	return entries
 }
 
-var errShownElsewhere = errors.New("an owed result was shown by another message")
+// errRowsChanged reports that a listed row closed before its message was stored.
+var errRowsChanged = errors.New("an owed result closed before it was shown")
 
 // deliverOwed records a message for every result the session is owed and closes
 // the rows in the same transaction, except those the opening's own text shows.
@@ -169,22 +171,34 @@ func (m *Service) deliverOwed(ctx context.Context, sessionID string, shows map[o
 		if !ok {
 			return nil
 		}
-		// A row another message closed is no longer listed, so each pass has
-		// fewer rows left than the one before.
-		if err := m.appendOwed(ctx, sessionID, owedEntries(rows, standings), live); !errors.Is(err, errShownElsewhere) {
+		// A closed row is no longer listed, so each pass has fewer rows left than
+		// the one before.
+		if err := m.appendOwed(ctx, sessionID, owedEntries(rows, standings), live); !errors.Is(err, errRowsChanged) {
 			return err
 		}
 	}
 }
 
+// appendOwed records the messages of the entries. A result that could not be
+// read stays owed and is reported once the others are recorded.
 func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []owedEntry, live kick.CoordinatorKickRenderContext) error {
 	msgs := make([]api.Message, 0, len(entries))
+	described := make([]owedEntry, 0, len(entries))
 	var shown []func()
+	var unread error
 	asked := map[string]bool{}
 	for _, entry := range entries {
 		notice, err := m.presenters[entry.Kind](ctx, sessionID, entry.OwedEntry)
+		if errors.Is(err, owedresults.ErrSourceGone) {
+			if err := m.CloseGone(ctx, sessionID, entry.Row); err != nil {
+				return err
+			}
+			// The entry may cover rows whose sources are still there.
+			return errRowsChanged
+		}
 		if err != nil {
-			return fmt.Errorf("describe owed %s %s: %w", entry.Kind, entry.SourceID, err)
+			unread = errors.Join(unread, fmt.Errorf("describe owed %s %s: %w", entry.Kind, entry.SourceID, err))
+			continue
 		}
 		view := live
 		view.CompletedResult, view.DecisionPending, view.ObservedWorker = notice.Result, notice.DecisionPending, notice.Worker
@@ -196,19 +210,22 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []ow
 		}
 		msg := hostKickMessage(uuid.NewString(), notice.Anchor.String(), rendered.Text, rendered.Parts, time.Now().UTC())
 		msg.WorkerID = notice.WorkerJob
-		msgs = append(msgs, msg)
+		msgs, described = append(msgs, msg), append(described, entry)
 		if notice.Shown != nil {
 			shown = append(shown, notice.Shown)
 		}
 	}
+	if len(described) == 0 {
+		return unread
+	}
 	err := m.transcript.AppendWith(ctx, sessionID, func(tx *sql.Tx) error {
-		for i, entry := range entries {
+		for i, entry := range described {
 			closed, err := owedresults.CloseTx(ctx, tx, sessionID, owedresults.ClosedByOpening, msgs[i].ID, entry.covers)
 			if err != nil {
 				return err
 			}
 			if len(closed) != len(entry.covers) {
-				return errShownElsewhere
+				return errRowsChanged
 			}
 		}
 		return nil
@@ -219,7 +236,7 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []ow
 	for _, done := range shown {
 		done()
 	}
-	return nil
+	return unread
 }
 
 func withoutSources(rows []owedresults.Row, sources map[owedresults.Kind][]string) []owedresults.Row {

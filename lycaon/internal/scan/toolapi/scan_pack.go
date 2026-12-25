@@ -8,9 +8,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -61,6 +63,21 @@ type ReceiptOptions struct {
 type ResultViews struct {
 	Reads      *scanbase.ReadStore
 	FullPasses *scanbase.FullPassStore
+	// call is the tool call the views answer; nil outside one.
+	call *tools.ToolInvocationOut
+}
+
+// answering returns the views for one tool call.
+func (v ResultViews) answering(tctx tools.ToolContext) ResultViews {
+	v.call = tctx.Effects.Out
+	return v
+}
+
+// showScanEnd records that a call's result states how the scan ended.
+func showScanEnd(call *tools.ToolInvocationOut, scanID string, status api.CodeScanStatus) {
+	if scanbase.StatusTerminal(status) {
+		call.AddShownEnd(owedresults.KindScan.End(scanID))
+	}
 }
 
 func (v ResultViews) scanPackReceipt(ctx context.Context, scanIDs []string, options ReceiptOptions) (string, error) {
@@ -68,7 +85,7 @@ func (v ResultViews) scanPackReceipt(ctx context.Context, scanIDs []string, opti
 	if err != nil {
 		return "", err
 	}
-	return encodeScanPackResult(out)
+	return v.encodeScanPackResult(out)
 }
 
 // Include unstarted members; aggregate results only after every member finishes.
@@ -115,7 +132,7 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		out.Error = fmt.Sprintf("scanner(s) %s did not start", strings.Join(missing, ", "))
 		out.Message = "one or more scanners did not start, so this pass covers less than was requested; read per_scan"
 	}
-	return encodeScanPackResult(out)
+	return v.encodeScanPackResult(out)
 }
 
 // waitForFullPass blocks until the pass finishes or ctx ends and returns its latest state.
@@ -412,10 +429,13 @@ func scanPackIdentity(scanIDs []string) string {
 	return fmt.Sprintf("pack:%x", hash[:8])
 }
 
-func encodeScanPackResult(out ScanPackToolResult) (string, error) {
+func (v ResultViews) encodeScanPackResult(out ScanPackToolResult) (string, error) {
 	raw, err := literaljson.Marshal(out)
 	if err != nil {
 		return "", err
+	}
+	for _, row := range out.PerScan {
+		showScanEnd(v.call, row.ScanID, row.Status)
 	}
 	return string(raw), nil
 }

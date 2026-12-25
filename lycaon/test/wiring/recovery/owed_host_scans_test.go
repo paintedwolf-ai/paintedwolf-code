@@ -46,10 +46,14 @@ func TestScansTheHostStartedAreShownWithTheNextTurn(t *testing.T) {
 			return open == i+1
 		})
 	}
+	// A result that was removed says nothing and holds up no other.
+	_, err = h.DB.ExecContext(t.Context(), `INSERT INTO owed_results (session_id, kind, source_id, opened_at)
+		SELECT session_id, kind, 'removed', opened_at FROM owed_results WHERE session_id = ? LIMIT 1`, sess.ID)
+	testutil.FailErr(t, "owe a scan that was removed", err)
 	prompt("second ask")
 
-	if all, open := owedCounts(t, h, sess.ID); all != scans || open != 0 {
-		t.Fatalf("%d scans are owed and %d of them still open, want %d and 0", all, open, scans)
+	if all, open := owedCounts(t, h, sess.ID); all != scans+1 || open != 0 {
+		t.Fatalf("%d scans are owed and %d of them still open, want %d and 0", all, open, scans+1)
 	}
 	messages, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "read transcript", err)

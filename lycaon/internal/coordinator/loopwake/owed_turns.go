@@ -29,7 +29,8 @@ func (r OwedResult) jobID() string {
 	return r.Subject
 }
 
-// OwedResults lists what a session is owed.
+// OwedResults lists what a session is owed. It returns what it could read beside
+// the error for what it could not.
 type OwedResults func(ctx context.Context, sessionID string) ([]OwedResult, error)
 
 // OwedTurns starts the turns that show sessions what they are owed. Nothing
@@ -73,9 +74,9 @@ func (l *OwedTurns) Ask(ctx context.Context, sessionID string) {
 }
 
 func (l *OwedTurns) ask(ctx context.Context, sessionID string) error {
-	owed, err := l.results(ctx, sessionID)
-	if err != nil || len(owed) == 0 {
-		return err
+	owed, unread := l.results(ctx, sessionID)
+	if len(owed) == 0 {
+		return unread
 	}
 	// Past this point an unreadable turn counts as a blocked one, and nothing
 	// asks again for a blocked session.
@@ -89,24 +90,21 @@ func (l *OwedTurns) ask(ctx context.Context, sessionID string) error {
 	}
 	if _, resuming := l.Deliveries.waitWinner(sessionID); resuming {
 		// The resumed turn opens with everything owed.
-		return nil
+		return unread
 	}
 	if next, ok := startingResult(owed); ok {
 		l.Nudges.nudgeOwed(ctx, sessionID, next)
 	}
-	return nil
+	return unread
 }
 
 // refresh aims a queued wake at what is owed now. The wake lapses when nothing
 // open starts a turn.
 func (l *OwedTurns) refresh(ctx context.Context, sessionID string, pending pendingLoopWake) (aimed pendingLoopWake, open bool, err error) {
-	owed, err := l.results(ctx, sessionID)
-	if err != nil {
-		return pending, false, err
-	}
+	owed, unread := l.results(ctx, sessionID)
 	next, ok := startingResult(owed)
 	if !ok {
-		return pending, false, nil
+		return pending, false, unread
 	}
 	return pending.aimedAt(next), true, nil
 }

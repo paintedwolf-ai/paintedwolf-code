@@ -31,6 +31,8 @@ type Service struct {
 	Scopes sourcesnapshot.ScopeProvider
 	// Preempt stops a scan a full pass makes redundant; nil leaves it to finish.
 	Preempt func(ctx context.Context, scanID, reason string)
+	// ReportEnded tells the sessions bound to a scan that it has ended, if it has.
+	ReportEnded func(ctx context.Context, scanID string)
 	// RootIdentity resolves the logical root ID and incarnation for (projectID,
 	// canonicalPath). When projectID is empty and multiple projects share
 	// canonicalPath, implementations return false. An error means that the

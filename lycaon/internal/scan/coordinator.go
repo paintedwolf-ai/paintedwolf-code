@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -73,6 +74,8 @@ type CoordinatorImpl struct {
 	snapshots *sourcesnapshot.Store
 	Settings  *settings.SecurityScannersStore
 	Registry  CodeScannerRegistry
+	// OnEnded tells the sessions a scan is bound to that it has ended.
+	OnEnded func(ctx context.Context, scan api.CodeScan)
 }
 
 // sourceVerify is the re-read policy a scan's source publication runs under.
@@ -381,21 +384,21 @@ func (c *CoordinatorImpl) enqueueWithSnapshotPublish(ctx context.Context, draft 
 	}
 	snapshot, snapshotErr := c.snapshots.EnsurePath(ctx, draft.canonicalPath, c.sourceVerify())
 	if snapshotErr != nil {
-		_, _ = c.runs.FinalizePendingFailure(ctx, rec.ID, FailureSourceUnavailable, fmt.Sprintf("publish scan source snapshot: %v", snapshotErr))
+		c.failPending(ctx, rec.ID, FailureSourceUnavailable, fmt.Sprintf("publish scan source snapshot: %v", snapshotErr))
 		return nil, fmt.Errorf("publish scan source snapshot: %w", snapshotErr)
 	}
 	if draft.targetKind == api.ScanTargetPaths {
 		if _, targetErr := ValidateSnapshotTargets(ctx, c.snapshots, snapshot, draft.paths); targetErr != nil {
-			_, _ = c.runs.FinalizePendingFailure(ctx, rec.ID, "SCAN_TARGET_SNAPSHOT_MISMATCH", targetErr.Error())
+			c.failPending(ctx, rec.ID, "SCAN_TARGET_SNAPSHOT_MISMATCH", targetErr.Error())
 			return nil, targetErr
 		}
 	}
 	if existing, err := c.reuseDedup(ctx, draft.delegationID, draft.canonicalPath, snapshot.ID, draft.scannerID, draft.categories, draft.paths, draft.reuseKey, draft.supersedes, draft.assessmentID, draft.workflowRunID, draft.sessionID); err != nil {
-		_, _ = c.runs.FinalizePendingFailure(ctx, rec.ID, FailureCommit, err.Error())
+		c.failPending(ctx, rec.ID, FailureCommit, err.Error())
 		return nil, err
 	} else if existing != nil && existing.ID != rec.ID {
 		if _, bindErr := c.runs.BindPublishedSourceSnapshot(ctx, existing.ID, snapshot); bindErr != nil {
-			_, _ = c.runs.FinalizePendingFailure(ctx, rec.ID, FailureCommit, bindErr.Error())
+			c.failPending(ctx, rec.ID, FailureCommit, bindErr.Error())
 			return nil, bindErr
 		}
 		won, supersedeErr := c.runs.MarkPendingSuperseded(ctx, rec.ID, existing.ID)
@@ -405,14 +408,44 @@ func (c *CoordinatorImpl) enqueueWithSnapshotPublish(ctx context.Context, draft 
 		if !won {
 			return nil, fmt.Errorf("scan %s could not be superseded by %s", rec.ID, existing.ID)
 		}
+		c.ReportEnded(ctx, existing.ID)
 		return projectScanContexts(existing, draft.assessmentID, draft.workflowRunID, draft.sessionID), nil
 	}
 	bound, err := c.runs.BindPublishedSourceSnapshot(ctx, rec.ID, snapshot)
 	if err != nil {
-		_, _ = c.runs.FinalizePendingFailure(ctx, rec.ID, FailureCommit, err.Error())
+		c.failPending(ctx, rec.ID, FailureCommit, err.Error())
 		return nil, err
 	}
 	return projectScanContexts(bound, draft.assessmentID, draft.workflowRunID, draft.sessionID), nil
+}
+
+// failPending ends a scan that never reached a scanner.
+func (c *CoordinatorImpl) failPending(ctx context.Context, id, code, message string) {
+	won, err := c.runs.FinalizePendingFailure(ctx, id, code, message)
+	if err != nil {
+		slog.WarnContext(ctx, "record a scan that could not start", "scan_id", id, "error", err)
+		return
+	}
+	if won {
+		c.ReportEnded(ctx, id)
+	}
+}
+
+// ReportEnded passes a scan that has ended to OnEnded, after a commit that ended
+// it or that bound a session to it.
+func (c *CoordinatorImpl) ReportEnded(ctx context.Context, id string) {
+	if c.OnEnded == nil {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	scan, err := c.reads.Get(ctx, id)
+	if err != nil {
+		slog.WarnContext(ctx, "read a scan that may have ended", "scan_id", id, "error", err)
+		return
+	}
+	if scan != nil && StatusTerminal(scan.Status) {
+		c.OnEnded(ctx, *scan)
+	}
 }
 
 func (c *CoordinatorImpl) ensureDraftAssessment(ctx context.Context, draft enqueueDraft, snapshotID string) error {

@@ -79,6 +79,8 @@ type owedModel struct {
 	work, turn *holdPoint
 	// parts is how many rounds the worker still ends with a part.
 	parts atomic.Int32
+	// read is a call a busy session makes once its turn goes on.
+	read *wire.ToolCall
 }
 
 func newOwedModel(kind owedKind, state owedState) *owedModel {
@@ -103,6 +105,9 @@ func (m *owedModel) Complete(ctx context.Context, req modelcall.CompletionReques
 	case m.state == owedBusy:
 		if err := m.turn.pass(ctx); err != nil {
 			return nil, err
+		}
+		if m.read != nil && !slices.ContainsFunc(req.Messages, func(msg wire.Message) bool { return msg.ToolCallID == m.read.ID }) {
+			return &modelcall.Completion{ToolCalls: []wire.ToolCall{*m.read}}, nil
 		}
 	case m.state == owedWaiting && !calledTool(req.Messages, "wait"):
 		condition := "all_workers_idle"
@@ -248,14 +253,7 @@ func startOwedWork(t *testing.T, h *wiring.Harness, m *owedModel) string {
 	}
 	switch m.state {
 	case owedIdle:
-		// A session can stay busy while its worker runs, so its turn is read.
-		loop := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop()
-		testutil.WaitFor(t, "the session's turn has ended", func() bool {
-			var open bool
-			testutil.FailErr(t, "read open turns", h.DB.QueryRowContext(t.Context(),
-				`SELECT EXISTS (SELECT 1 FROM turns WHERE session_id = ? AND status = 'running')`, sess.ID).Scan(&open))
-			return !open && !loop.Admission.PromptExecutionActive(sess.ID) && !loop.Turns.Active(sess.ID)
-		})
+		waitForTurnEnd(t, h, sess.ID)
 	case owedBusy:
 		testutil.Receive(t, "the session's turn is open", m.turn.reached)
 	case owedWaiting:
@@ -264,6 +262,19 @@ func startOwedWork(t *testing.T, h *wiring.Harness, m *owedModel) string {
 		})
 	}
 	return sess.ID
+}
+
+// waitForTurnEnd reads the session's turn: a session can stay busy while its
+// worker runs.
+func waitForTurnEnd(t *testing.T, h *wiring.Harness, sessionID string) {
+	t.Helper()
+	loop := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop()
+	testutil.WaitFor(t, "the session's turn has ended", func() bool {
+		var open bool
+		testutil.FailErr(t, "read open turns", h.DB.QueryRowContext(t.Context(),
+			`SELECT EXISTS (SELECT 1 FROM turns WHERE session_id = ? AND status = 'running')`, sessionID).Scan(&open))
+		return !open && !loop.Admission.PromptExecutionActive(sessionID) && !loop.Turns.Active(sessionID)
+	})
 }
 
 func owedCounts(t *testing.T, h *wiring.Harness, sessionID string) (all, open int) {

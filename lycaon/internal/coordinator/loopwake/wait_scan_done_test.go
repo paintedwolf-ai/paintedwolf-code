@@ -40,23 +40,6 @@ func TestWaitEventMatchesScanDoneRequiresSubscription(t *testing.T) {
 	}
 }
 
-func TestSessionsSleepingOnScanDone(t *testing.T) {
-	loop := NewLoopEngine()
-	deadline := time.Now().UTC().Add(10 * time.Minute)
-	loop.Waits.EnterSleep(context.Background(), "scan-waiter", deadline, "waiting for scan", []WaitTrigger{WaitTriggerTimer, WaitTriggerScanDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
-	loop.Waits.EnterSleep(context.Background(), "worker-waiter", deadline, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
-
-	got := loop.Waits.SessionsSleepingOn(WaitTriggerScanDone)
-	if len(got) != 1 || got[0] != "scan-waiter" {
-		t.Fatalf("SessionsSleepingOn = %v want [scan-waiter]", got)
-	}
-
-	loop.Waits.breakSleep(t.Context(), "scan-waiter", "scan_done", true)
-	if got := loop.Waits.SessionsSleepingOn(WaitTriggerScanDone); len(got) != 0 {
-		t.Fatalf("after break SessionsSleepingOn = %v want empty", got)
-	}
-}
-
 func TestOwedScanBreaksSubscribedSleepOnly(t *testing.T) {
 	loop := NewLoopEngine()
 	deps := loopDepsForTest()
