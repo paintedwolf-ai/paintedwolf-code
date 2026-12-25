@@ -145,7 +145,7 @@ func showOnRecordedResultTx(ctx context.Context, tx *sql.Tx, sessionID, toolCall
 		if err := json.Unmarshal([]byte(message.ToolResultJson.String), &result); err != nil || result.ToolCallID != toolCallID {
 			continue
 		}
-		result.LaterDecision = decision
+		result.AddFurtherDecision(decision)
 		updated, err := json.Marshal(result)
 		if err != nil {
 			return false, err

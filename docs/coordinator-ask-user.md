@@ -48,7 +48,7 @@ A run executing under an inherited Blueprint approval may not ask at all, and th
 
 ## Answer channel
 
-The host gives a text or choice answer to the model in a message of its own that names the question; it is not a message the person typed. Den may make submission feel like a reply, but it submits the request's identity instead of asking the host to infer that later prose is an answer. That makes retries idempotent and leaves everything the model has read as it was sent. A question that a rewind removed takes its answer with it. The message carries option ids or text, the answer time and the run revision; the coordinator branches on ids and treats free text as user-authority content.
+The host gives a text or choice answer to the model in a message of its own with the identity and purpose of the request; it is not a message the person typed. Den may make submission feel like a reply, but it submits the request's identity instead of asking the host to infer that later prose is an answer. That makes retries idempotent and leaves everything the model has read as it was sent. A question that a rewind removed takes its answer with it. The message carries option ids or text and the answer time; the coordinator branches on ids and treats free text as user-authority content.
 
 ### Protected secret responses
 

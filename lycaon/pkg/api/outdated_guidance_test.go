@@ -28,6 +28,9 @@ func guidanceSteps() map[string]func(n int) []Message {
 		"policy feedback": notice(MessageKindCoordinatorGuidance, HostSignalPolicyFeedback),
 		"policy feedback for the next turn": notice(MessageKindCoordinatorGuidance, HostSignalPolicyFeedback,
 			MessageContentPart{Source: ContentSourcePolicyFeedback, Content: `{"retain":"` + PolicyFeedbackRetainNextTurn + `"}`}),
+		"refusal of a withdrawn draft": func(n int) []Message {
+			return notice(MessageKindCoordinatorGuidance, DraftRecoverySignal(id("withdrawn", n), "refusal"))(n)
+		},
 		"request": func(n int) []Message {
 			return []Message{{ID: id("request", n), Role: MessageRoleUser, Origin: MessageOriginUser, Content: "go on"}}
 		},
@@ -103,8 +106,12 @@ func TestASummaryLeavesOutOnlySettledNotices(t *testing.T) {
 		if at != len(kept) {
 			t.Fatalf("%v: the summary holds rows the history does not: %+v", names, kept)
 		}
-		active := 0
-		for _, msg := range kept {
+		active, replied := 0, false
+		for _, msg := range slices.Backward(kept) {
+			if replied && DraftRecoveryTarget(msg) != "" {
+				t.Fatalf("%v: the summary holds a refusal that a reply has settled: %+v", names, msg)
+			}
+			replied = replied || (msg.Role == MessageRoleAssistant && len(msg.ToolCalls) == 0)
 			if IsActiveRepair(msg) {
 				active++
 			}

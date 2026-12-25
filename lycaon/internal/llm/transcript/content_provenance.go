@@ -231,7 +231,7 @@ func resultDecisionParts(msg api.Message) []api.MessageContentPart {
 	if msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
 		return nil
 	}
-	decision := msg.ToolResult.CheckpointDecision
+	decision := msg.ToolResult.AsModelReads().CheckpointDecision
 	if decision == nil {
 		return nil
 	}

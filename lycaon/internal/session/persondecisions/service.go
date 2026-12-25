@@ -5,6 +5,7 @@ package persondecisions
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,14 +16,15 @@ import (
 
 type Store interface {
 	GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error)
-	UndeliveredDecisions(ctx context.Context, sessionID string) ([]api.CheckpointDecisionMeta, error)
+	UndeliveredDecisions(ctx context.Context, sessionID string) ([]store.WaitingDecision, error)
 }
 
 type Transcript interface {
 	Append(context.Context, string, ...api.Message) error
 }
 
-// Answers are the answers to ask_user that no message has taken to the model.
+// Answers are the answers to ask_user that no message has taken to the model,
+// each created when the person gave it.
 type Answers interface {
 	UndeliveredAnswers(ctx context.Context, sessionID string) ([]api.Message, error)
 }
@@ -39,30 +41,31 @@ func New(store Store, transcript Transcript) *Service {
 
 func (m *Service) SetAnswers(answers Answers) { m.answers = answers }
 
-// Take records each waiting decision at the end of the chat and returns the
-// rows it added, as recorded. A decision waits until the chat holds its row.
+// Take records what waits at the end of the chat, in the order it happened, and
+// returns the rows it added, as recorded. It waits until the chat holds its row.
 func (m *Service) Take(ctx context.Context, sessionID string) ([]api.Message, error) {
 	decisions, err := m.store.UndeliveredDecisions(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	var taken []api.Message
+	var waiting []api.Message
 	for _, decision := range decisions {
-		if parts := transcript.CheckpointDecisionParts(decision); len(parts) > 0 {
-			if taken, err = m.record(ctx, sessionID, taken, decisionMessage(decision, parts)); err != nil {
-				return nil, err
-			}
+		if parts := transcript.CheckpointDecisionParts(decision.Decision); len(parts) > 0 {
+			waiting = append(waiting, decisionMessage(decision, parts))
 		}
 	}
-	if m.answers == nil {
-		return taken, nil
+	if m.answers != nil {
+		answers, err := m.answers.UndeliveredAnswers(ctx, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		waiting = append(waiting, answers...)
 	}
-	answers, err := m.answers.UndeliveredAnswers(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	for _, answer := range answers {
-		if taken, err = m.record(ctx, sessionID, taken, answer); err != nil {
+	slices.SortStableFunc(waiting, func(a, b api.Message) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	var taken []api.Message
+	for _, message := range waiting {
+		message.CreatedAt = time.Now().UTC()
+		if taken, err = m.record(ctx, sessionID, taken, message); err != nil {
 			return nil, err
 		}
 	}
@@ -80,15 +83,15 @@ func (m *Service) record(ctx context.Context, sessionID string, taken []api.Mess
 	return append(taken, row), err
 }
 
-func decisionMessage(decision api.CheckpointDecisionMeta, parts []api.MessageContentPart) api.Message {
+func decisionMessage(waiting store.WaitingDecision, parts []api.MessageContentPart) api.Message {
 	content := make([]string, 0, len(parts))
 	for _, part := range parts {
 		content = append(content, part.Content)
 	}
 	return api.Message{
-		ID:   store.DecisionMessageID(decision.CheckpointID),
+		ID:   store.DecisionMessageID(waiting.Decision.CheckpointID),
 		Role: api.MessageRoleUser, Kind: api.MessageKindPersonDecision, Content: strings.Join(content, "\n\n"), ContentParts: parts,
 		Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
-		Visibility: api.MessageVisibilityInternal, CreatedAt: time.Now().UTC(),
+		Visibility: api.MessageVisibilityInternal, CreatedAt: waiting.DecidedAt,
 	}
 }

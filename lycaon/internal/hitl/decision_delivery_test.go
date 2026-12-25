@@ -154,7 +154,7 @@ func TestEveryDecisionOnACallReachesTheModelOnceInOrder(t *testing.T) {
 			}
 			result, err := call.repos.Transcript.GetMessage(call.ctx, call.sessionID, "result")
 			testutil.FailErr(t, "read result", err)
-			if shown := result.ToolResult.NewestDecision(); shown == nil || shown.CheckpointID != call.decided[len(call.decided)-1] {
+			if shown := result.ToolResult.CheckpointDecision; shown == nil || shown.CheckpointID != call.decided[len(call.decided)-1] {
 				t.Fatalf("people see %+v, want the newest decision", shown)
 			}
 		})

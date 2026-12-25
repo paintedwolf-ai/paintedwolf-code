@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
@@ -17,15 +18,21 @@ func DecisionMessageID(checkpointID string) string {
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("late-decision:"+checkpointID)).String()
 }
 
+// WaitingDecision is a decision that no message has taken to the model.
+type WaitingDecision struct {
+	Decision  api.CheckpointDecisionMeta
+	DecidedAt time.Time
+}
+
 // UndeliveredDecisions returns, oldest first, the decisions made after their
 // call's result was recorded that no message has taken to the model. A rewind
 // that removes the call leaves nothing to deliver.
-func (s *sqlTranscript) UndeliveredDecisions(ctx context.Context, sessionID string) ([]api.CheckpointDecisionMeta, error) {
+func (s *sqlTranscript) UndeliveredDecisions(ctx context.Context, sessionID string) ([]WaitingDecision, error) {
 	rows, err := s.core.queries.ListLateCheckpointDecisions(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	var waiting []string
+	var waiting []WaitingDecision
 	for _, row := range rows {
 		if _, err := s.GetMessage(ctx, sessionID, DecisionMessageID(row.CheckpointID)); err == nil {
 			continue
@@ -36,11 +43,20 @@ func (s *sqlTranscript) UndeliveredDecisions(ctx context.Context, sessionID stri
 		if err != nil {
 			return nil, err
 		}
-		if held {
-			waiting = append(waiting, row.DecisionJson)
+		if !held {
+			continue
 		}
+		decisions, err := decodeDecisions([]string{row.DecisionJson})
+		if err != nil {
+			return nil, err
+		}
+		decidedAt, err := db.ParseTime(row.CreatedAt)
+		if err != nil {
+			return nil, fmt.Errorf("read decision time: %w", err)
+		}
+		waiting = append(waiting, WaitingDecision{Decision: decisions[0], DecidedAt: decidedAt})
 	}
-	return decodeDecisions(waiting)
+	return waiting, nil
 }
 
 // HoldsToolCall reports whether the chat still stores a tool call or its

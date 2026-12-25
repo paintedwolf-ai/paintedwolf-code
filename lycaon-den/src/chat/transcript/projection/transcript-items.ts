@@ -147,7 +147,7 @@ function appendToolResultRow(
   };
   const stableId = toolPartStableId(assistantMessageId, call);
   if (renderedToolKeys.has(stableId)) return;
-  const decision = msg.tool_result?.later_decision ?? msg.tool_result?.checkpoint_decision;
+  const decision = msg.tool_result?.checkpoint_decision;
   // A refused check-in reached no one; it stays the call it was.
   if (toolChatItem(toolName) === TOOL_CHAT_ITEM.NOTE && msg.tool_result?.outcome === TOOL_RESULT_OUTCOME.COMPLETED) {
     const recorded = assistant && callIndex >= 0 ? assistant.tool_calls![callIndex] : undefined;

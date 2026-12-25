@@ -44,7 +44,7 @@ type TranscriptRepository interface {
 	GetTranscriptPage(ctx context.Context, id string, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error)
 	GetWorkerJobMessages(ctx context.Context, sessionID, workerJobID string) ([]api.Message, error)
 	LatestWorkerSummaries(ctx context.Context, sessionID string, jobIDs []string) (map[string]messageview.WorkerSummaryProjection, error)
-	UndeliveredDecisions(ctx context.Context, sessionID string) ([]api.CheckpointDecisionMeta, error)
+	UndeliveredDecisions(ctx context.Context, sessionID string) ([]WaitingDecision, error)
 	LastAssistantMessageContent(ctx context.Context, sessionID string) (string, error)
 	LastTurnMessageContent(ctx context.Context, sessionID string) (string, error)
 	ListDraftVersions(ctx context.Context, sessionID, slotID string) ([]api.DraftVersion, error)

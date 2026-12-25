@@ -164,11 +164,10 @@ func carryCheckpointDecisions(msg *api.Message, storedToolResultJSON string) {
 	if err := json.Unmarshal([]byte(storedToolResultJSON), &stored); err != nil {
 		return
 	}
-	if msg.ToolResult.CheckpointDecision == nil {
+	if msg.ToolResult.CheckpointDecision == nil || (stored.FurtherDecision && !msg.ToolResult.FurtherDecision) {
 		msg.ToolResult.CheckpointDecision = stored.CheckpointDecision
-	}
-	if msg.ToolResult.LaterDecision == nil {
-		msg.ToolResult.LaterDecision = stored.LaterDecision
+		msg.ToolResult.RecordedDecision = stored.RecordedDecision
+		msg.ToolResult.FurtherDecision = stored.FurtherDecision
 	}
 }
 
@@ -199,7 +198,7 @@ func takeCallDecisionsTx(ctx context.Context, tx *sql.Tx, sessionID string, msg 
 	}); err != nil || len(decisions) == 1 {
 		return err
 	}
-	msg.ToolResult.LaterDecision = &decisions[len(decisions)-1]
+	msg.ToolResult.AddFurtherDecision(&decisions[len(decisions)-1])
 	return qtx.MarkCallCheckpointDecisionsLate(ctx, db.MarkCallCheckpointDecisionsLateParams{
 		SessionID: sessionID, ToolCallID: toolCallID,
 	})

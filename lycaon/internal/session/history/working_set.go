@@ -263,7 +263,7 @@ func viewEffectiveCoveredThrough(view *store.CompactionView, canonical []api.Mes
 	if view.Continuation != nil {
 		summarized = view.Continuation.ThroughOrd
 	}
-	var maxViewOrd int64
+	var maxViewOrd, lastReplyOrd int64
 	viewByOrd := make(map[int64]api.Message, len(view.Messages))
 	viewByID := make(map[string]api.Message, len(view.Messages))
 	calls := make(map[string]bool)
@@ -279,6 +279,9 @@ func viewEffectiveCoveredThrough(view *store.CompactionView, canonical []api.Mes
 			viewByID[msg.ID] = msg
 		}
 		if msg.Role == api.MessageRoleAssistant {
+			if !api.IsAgentNoteMessage(msg) {
+				lastReplyOrd = max(lastReplyOrd, msg.Ord)
+			}
 			if msg.ID != "" {
 				drafts[msg.ID] = true
 			}
@@ -312,7 +315,8 @@ func viewEffectiveCoveredThrough(view *store.CompactionView, canonical []api.Mes
 				break
 			}
 		}
-		if target := api.DraftRecoveryTarget(msg); target != "" && !drafts[target] {
+		// A refusal waits for its reply: the draft it names, or one behind it.
+		if target := api.DraftRecoveryTarget(msg); target != "" && !drafts[target] && lastReplyOrd < msg.Ord {
 			covered = min(covered, max(summarized, prevOrd))
 			break
 		}

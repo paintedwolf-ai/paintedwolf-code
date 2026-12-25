@@ -43,7 +43,10 @@ func dropOutdatedGuidance(messages []Message) []Message {
 		if isPolicyFeedbackMessage(msg) {
 			return isConsumedPolicyFeedback(msg, i, lastReply, lastDecision)
 		}
-		return answers[DraftRecoveryTarget(msg)] ||
+		// The reply to a refused draft takes the draft's place or, when that
+		// was withdrawn, one behind the refusal.
+		target := DraftRecoveryTarget(msg)
+		return answers[target] || (target != "" && i < lastReply) ||
 			(IsActiveRepair(msg) && i < request-1) ||
 			slices.ContainsFunc(messages[i+1:], func(later Message) bool { return ReplacesGuidance(later, msg) })
 	}

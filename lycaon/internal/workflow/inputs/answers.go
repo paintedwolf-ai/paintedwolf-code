@@ -57,8 +57,8 @@ func (a *answeredAsks) forget(sessionID string) {
 }
 
 // UndeliveredAnswers returns the message for each answer the model has not
-// been given. An answer stays undelivered while the chat holds its question
-// and no message with it.
+// been given, created when the person answered. An answer stays undelivered
+// while the chat holds its question and no message with it.
 func (m *Asks) UndeliveredAnswers(ctx context.Context, sessionID string) ([]api.Message, error) {
 	answers := &m.Cards.answered
 	answers.mu.Lock()
@@ -155,8 +155,10 @@ func answerMessage(ask runstate.CoordinatorAsk) (api.Message, error) {
 	if ask.SecretVariable != "" {
 		body.Usage = secretcap.Usage(ask.SecretVariable, nil).AnyTool
 	}
+	answeredAt := ask.CreatedAt
 	if ask.AnsweredAt != nil {
-		body.AnsweredAt = ask.AnsweredAt.UTC().Format(time.RFC3339Nano)
+		answeredAt = *ask.AnsweredAt
+		body.AnsweredAt = answeredAt.UTC().Format(time.RFC3339Nano)
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -165,7 +167,7 @@ func answerMessage(ask runstate.CoordinatorAsk) (api.Message, error) {
 	return api.Message{
 		ID: answerMessageID(ask), Role: api.MessageRoleUser, Kind: api.MessageKindPersonDecision, Content: string(raw),
 		Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
-		Visibility: api.MessageVisibilityInternal, CreatedAt: time.Now().UTC(),
+		Visibility: api.MessageVisibilityInternal, CreatedAt: answeredAt.UTC(),
 	}, nil
 }
 
