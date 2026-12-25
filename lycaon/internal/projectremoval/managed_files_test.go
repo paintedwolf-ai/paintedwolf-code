@@ -58,7 +58,7 @@ func TestManagedCleanupPersistsAfterPartialRemoval(t *testing.T) {
 		if err != nil || !found || r.Result.ManagedFilesState != "pending" {
 			t.Fatalf("missing durable cleanup before delete: %+v %v", r, err)
 		}
-		return Outcome{}, del(ctx, id, force, progress)
+		return del(ctx, id, force, progress)
 	}
 	result, err := o.Remove(t.Context(), id, req)
 	testutil.FailErr(t, "remove", err)

@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/session/projectcontrol"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
