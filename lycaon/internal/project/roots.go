@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -107,35 +108,34 @@ func primaryFirst(roots []Root) []Root {
 	return out
 }
 
-// IsSingleRootForPath reports whether resolved is p's only attached root.
-func IsSingleRootForPath(p *Project, resolved string) bool {
-	resolved = strings.TrimSpace(resolved)
-	if p == nil || p.IsDraft || resolved == "" || len(p.Roots) != 1 {
+// IsSingleRootForPath reports whether the folder at path is p's only attached root.
+func IsSingleRootForPath(p *Project, path string) bool {
+	if p == nil || strings.TrimSpace(path) == "" || !hasOneAttachedRoot(p) {
 		return false
 	}
-	return p.Roots[0].Kind != RootKindDraft && p.Roots[0].Path == resolved
+	same, _ := folderAt(path).isRoot(p.Roots[0])
+	return same
 }
 
-// FindAllByRootPath returns projects containing resolved as a root, with single-root
-// projects before multi-root projects and registry order preserved within each group.
-func FindAllByRootPath(list []Project, resolved string) []Project {
-	resolved = strings.TrimSpace(resolved)
-	if resolved == "" {
+func hasOneAttachedRoot(p *Project) bool {
+	return !p.IsDraft && len(p.Roots) == 1 && p.Roots[0].Kind != RootKindDraft
+}
+
+// FindAllByRootPath returns the projects that have the folder at path as a root,
+// however links spell it, with single-root projects before multi-root projects
+// and registry order preserved within each group. A root that cannot be resolved
+// is no match.
+func FindAllByRootPath(list []Project, path string) []Project {
+	if strings.TrimSpace(path) == "" {
 		return nil
 	}
+	want := folderAt(path)
 	var single, multi []Project
 	for i := range list {
-		matched := false
-		for _, r := range list[i].Roots {
-			if r.Path == resolved {
-				matched = true
-				break
-			}
-		}
-		if !matched {
+		if !slices.ContainsFunc(list[i].Roots, func(root Root) bool { same, _ := want.isRoot(root); return same }) {
 			continue
 		}
-		if IsSingleRootForPath(&list[i], resolved) {
+		if hasOneAttachedRoot(&list[i]) {
 			single = append(single, list[i])
 		} else {
 			multi = append(multi, list[i])

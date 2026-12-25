@@ -80,29 +80,56 @@ func HasFolder(projects []Project, path string) (bool, error) {
 	if HasPath(projects, path) {
 		return true, nil
 	}
-	want, resolved := fspath.CanonicalPathOrMissing(filepath.Clean(strings.TrimSpace(path)))
+	want := folderAt(path)
 	var unknown string
 	for i := range projects {
 		for _, root := range projects[i].Roots {
-			stored := strings.TrimSpace(root.Path)
-			if stored == "" {
-				continue
-			}
-			folder, ok := fspath.CanonicalPathOrMissing(filepath.Clean(stored))
-			switch {
-			case !ok:
-				unknown = stored
-			case !resolved:
-				unknown = path
-			case folder == want:
+			same, known := want.isRoot(root)
+			if same {
 				return true, nil
+			}
+			if !known {
+				unknown = root.Path
 			}
 		}
 	}
-	if unknown != "" {
-		return false, fmt.Errorf("project root cannot be resolved: %s", unknown)
+	if unknown == "" {
+		return false, nil
 	}
-	return false, nil
+	if !want.resolved {
+		unknown = path
+	}
+	return false, fmt.Errorf("project root cannot be resolved: %s", unknown)
+}
+
+// folder is a path with the directory it names.
+type folder struct {
+	path, canonical string
+	resolved        bool
+}
+
+func folderAt(path string) folder {
+	path = filepath.Clean(strings.TrimSpace(path))
+	canonical, resolved := fspath.CanonicalPathOrMissing(path)
+	return folder{path: path, canonical: canonical, resolved: resolved}
+}
+
+// isRoot reports whether root is this folder, however links spell either. It is
+// not known when one of the two cannot be resolved.
+func (f folder) isRoot(root Root) (same, known bool) {
+	stored := strings.TrimSpace(root.Path)
+	if stored == "" {
+		return false, true
+	}
+	stored = filepath.Clean(stored)
+	if stored == f.path {
+		return true, true
+	}
+	canonical, resolved := fspath.CanonicalPathOrMissing(stored)
+	if !resolved || !f.resolved {
+		return false, false
+	}
+	return canonical == f.canonical, true
 }
 
 func lockCreationRoots(ctx context.Context, id string, params CreateParams) (func(), error) {

@@ -10,17 +10,18 @@ type ProjectLookup interface {
 	ResolveProject(ctx context.Context, projectIDOrDir string) (projectID, projectDir string, claimed bool, err error)
 }
 
-// ResolvedProjectID reports a claimed canonical project ID.
-func ResolvedProjectID(ctx context.Context, lookup ProjectLookup, projectIDOrDir string) (string, bool) {
+// ResolvedProjectID returns a claimed canonical project ID, or "" when no
+// project claims the scope.
+func ResolvedProjectID(ctx context.Context, lookup ProjectLookup, projectIDOrDir string) (string, error) {
 	projectIDOrDir = strings.TrimSpace(projectIDOrDir)
 	if projectIDOrDir == "" || lookup == nil {
-		return "", false
+		return "", nil
 	}
 	id, _, claimed, err := lookup.ResolveProject(ctx, projectIDOrDir)
-	if err != nil || id == "" || !claimed {
-		return "", false
+	if err != nil || !claimed {
+		return "", err
 	}
-	return id, true
+	return id, nil
 }
 
 // PublishKeyFor resolves registered roots to project IDs. Invalid scopes are rejected by the hub.

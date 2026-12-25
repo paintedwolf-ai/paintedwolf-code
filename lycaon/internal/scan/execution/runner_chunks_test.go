@@ -77,7 +77,9 @@ func TestRunInChunksMergesBoundedInvocations(t *testing.T) {
 	if result.Raw != nil {
 		t.Fatal("engine raw output does not merge across invocations")
 	}
-	if _, err := os.Stat(runner.chunkDir(t.Context(), job)); !os.IsNotExist(err) {
+	dir, err := runner.chunkDir(t.Context(), job)
+	testutil.FailErr(t, "find chunk folder", err)
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatal("kept chunks are removed once the scan completes")
 	}
 }
@@ -89,7 +91,9 @@ func TestRunInChunksResumesFromKeptChunksAfterAFailure(t *testing.T) {
 	if _, err := runner.runInChunks(t.Context(), job, req); err == nil {
 		t.Fatal("the second invocation was told to fail")
 	}
-	kept, err := os.ReadDir(runner.chunkDir(t.Context(), job))
+	dir, err := runner.chunkDir(t.Context(), job)
+	testutil.FailErr(t, "find chunk folder", err)
+	kept, err := os.ReadDir(dir)
 	testutil.FailErr(t, "list kept chunks", err)
 	if len(kept) != 1 || kept[0].Name() != "0.json" {
 		t.Fatalf("kept = %v, want the first chunk only", kept)

@@ -151,10 +151,13 @@ func (r *Runner) ingestScanResult(ctx context.Context, job *api.CodeScan, result
 	if landed != nil {
 		touchedPaths = landed.ChangedPaths
 	}
-	evidenceRoot := ""
-	if dir := r.hostDataDir(ctx, job); dir != "" {
-		_ = os.MkdirAll(dir, 0o700)
-		evidenceRoot = dir
+	evidenceRoot, err := r.hostDataDir(ctx, job)
+	if err != nil {
+		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
+		return false
+	}
+	if evidenceRoot != "" {
+		_ = os.MkdirAll(evidenceRoot, 0o700)
 	}
 	rec, err := r.Ingester.Ingest(ctx, scanbase.ScanSourceRegistry, result, scanbase.IngestMeta{
 		ScanID:               job.ID,
