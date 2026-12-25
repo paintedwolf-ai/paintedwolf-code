@@ -99,16 +99,21 @@ func (p *operationPlan) stashPaths(ctx context.Context, dir string) ([]string, e
 			return nil, err
 		}
 	}
-	untracked, err := ResolveOptionalObject(ctx, dir, p.stashOID+"^3")
+	untracked, err := p.stashedUntracked(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	if untracked != "" {
-		if err := gitexec.RunRecords(ctx, dir, []string{"ls-tree", "-r", "--name-only", "-z", untracked, "--"}, p.opts, collect); err != nil {
-			return nil, err
-		}
+	return uniquePaths(append(paths, untracked...)), nil
+}
+
+// stashedUntracked are the files the stash holds that no commit had. Git keeps
+// them in a third parent, and only when there are some.
+func (p *operationPlan) stashedUntracked(ctx context.Context, dir string) ([]string, error) {
+	tree, err := ResolveOptionalObject(ctx, dir, p.stashOID+"^3")
+	if err != nil || tree == "" {
+		return nil, err
 	}
-	return uniquePaths(paths), nil
+	return gitPaths(ctx, dir, "ls-tree", "-r", "--full-tree", "--name-only", "-z", tree)
 }
 
 // update-index consumes all removals and replacements under one index lock.
@@ -160,7 +165,13 @@ func publishIndexDelta(effect gitstate.Effect, dir string, opts gitexec.Opts, be
 		return err
 	}
 	if opts.IndexFile == "" {
-		_, _, _ = gitexec.Change(effect, dir, []string{"update-index", "-q", "--unmerged", "--refresh"}, hermeticOpts(0))
+		refreshIndex(effect, dir, hermeticOpts(0))
 	}
 	return nil
+}
+
+// refreshIndex notes the size and time of the files that hold what the index
+// says, so that Git need not read them again.
+func refreshIndex(effect gitstate.Effect, dir string, opts gitexec.Opts) {
+	_, _, _ = gitexec.Change(effect, dir, []string{"update-index", "-q", "--unmerged", "--refresh"}, opts)
 }

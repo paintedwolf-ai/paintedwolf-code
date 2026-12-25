@@ -22,7 +22,7 @@ func TestGitCommitStagesHumanPolicyWithoutEditingIt(t *testing.T) {
 	}
 	boundary := nativefixture.Boundary(t)
 	tctx := nativefixture.Context(dir)
-	hash, _, err := GitMutations{Git: git.NewManager(), Boundary: boundary}.Commit(t.Context(), tctx, GitCommitRequest{Message: "Record project policy", Paths: paths})
+	hash, _, err := GitMutations{Git: git.NewManagerAt(t.TempDir()), Boundary: boundary}.Commit(t.Context(), tctx, GitCommitRequest{Message: "Record project policy", Paths: paths})
 	testutil.FailErr(t, "commit human policy", err)
 	if hash == "" {
 		t.Fatal("policy commit returned no hash")

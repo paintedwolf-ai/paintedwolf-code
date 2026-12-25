@@ -2,11 +2,13 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitstate"
@@ -55,13 +57,10 @@ func (m *gitCommitManager) Commit(ctx context.Context, projectDir string, opts G
 			paths = append(paths, path)
 		}
 	}
-	switch {
-	case len(paths) > 0:
-		hash, err = commitSelected(effect, dir, opts, paths)
-	case opts.Amend || opts.StagedOnly:
+	if len(paths) == 0 && (opts.Amend || opts.StagedOnly) {
 		hash, err = createCommit(effect, dir, commitArgs(opts), hermeticOpts(0), opts)
-	default:
-		hash, err = commitAll(effect, dir, opts)
+	} else {
+		hash, err = m.commitFiles(effect, dir, opts, paths)
 	}
 	if hash != "" {
 		notifyRepoChange(effect, dir, repochange.HeadMoved)
@@ -69,39 +68,72 @@ func (m *gitCommitManager) Commit(ctx context.Context, projectDir string, opts G
 	return hash, err
 }
 
-// commitAll commits every change in the checkout. It stages in a private index,
-// so a commit that fails keeps what the person had selected.
-func commitAll(effect gitstate.Effect, dir string, opts GitCommitOpts) (string, error) {
+// commitFiles commits the given paths, or every change when there are none, from
+// a private index. A commit that fails keeps what the person had selected. One
+// that is made always gets its index, at the next start if need be: otherwise
+// its files would stand staged to be reverted.
+func (m *gitCommitManager) commitFiles(effect gitstate.Effect, dir string, opts GitCommitOpts, paths []string) (hash string, err error) {
 	scratch, err := gitexec.MakeScratch(effect, "git-commit-index-*")
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
-	lock, err := lockIndex(dir)
+	lock, err := m.lockIndex(dir)
 	if err != nil {
 		return "", err
 	}
-	defer lock.release()
+	defer func() {
+		if settleErr := lock.settle(effect); settleErr != nil {
+			err = errors.Join(err, fmt.Errorf("update index after commit %s: %w", hash, settleErr))
+		}
+	}()
 	private := hermeticOpts(0)
 	private.IndexFile = filepath.Join(scratch, "index")
-	if err := lock.copyTo(private.IndexFile); err != nil {
+	next := private.IndexFile
+	if len(paths) == 0 {
+		err = stageEverything(effect, dir, lock, private)
+	} else {
+		next, err = stageSelected(effect, dir, lock, private, paths)
+	}
+	if err != nil {
 		return "", err
+	}
+	if err := lock.expect(effect, private.IndexFile, next, opts.Amend); err != nil {
+		return "", err
+	}
+	message := filepath.Join(scratch, "message")
+	if _, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.Location{Root: scratch, Rel: "message"},
+		Source:   strings.NewReader(opts.Message),
+		Mode:     0o600,
+	}); err != nil {
+		return "", err
+	}
+	args := []string{"commit", "-F", message}
+	if opts.Sign {
+		args = append(args, "-S")
+	}
+	if opts.Amend {
+		args = append(args, "--amend")
+	}
+	run := private
+	run.Started = lock.begun
+	hash, err = createCommit(effect, dir, args, run, opts)
+	return hash, lock.step(err)
+}
+
+func stageEverything(effect gitstate.Effect, dir string, lock *indexLock, private gitexec.Opts) error {
+	if err := copyIndexFile(lock.Index, private.IndexFile); err != nil {
+		return err
 	}
 	out, code, err := gitexec.Change(effect, dir, []string{"add", "-A"}, private)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if code != 0 {
-		return "", fmt.Errorf("git add failed: %s", strings.TrimSpace(string(out)))
+		return fmt.Errorf("git add failed: %s", strings.TrimSpace(string(out)))
 	}
-	hash, err := createCommit(effect, dir, commitArgs(opts), private, opts)
-	if err != nil {
-		return hash, err
-	}
-	if err := lock.replaceWith(private.IndexFile); err != nil {
-		return hash, fmt.Errorf("update index after commit %s: %w", hash, err)
-	}
-	return hash, nil
+	return nil
 }
 
 func createCommit(effect gitstate.Effect, dir string, args []string, run gitexec.Opts, opts GitCommitOpts) (string, error) {
@@ -126,19 +158,12 @@ func createCommit(effect gitstate.Effect, dir string, args []string, run gitexec
 	return ReadHeadSHA(dir)
 }
 
-// commitSelected builds the commit in a private index seeded from HEAD, so
+// stageSelected prepares the commit in a private index seeded from HEAD, so
 // unrelated staged work stays staged and out of the commit. Selected paths
 // take their working-tree content, except a staged deletion, which wins even
-// when the file remains on disk. After the commit only the selected paths of
-// the live index are updated to the committed entries.
-func commitSelected(effect gitstate.Effect, dir string, opts GitCommitOpts, paths []string) (string, error) {
-	scratch, err := gitexec.MakeScratch(effect, "git-commit-index-*")
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = os.RemoveAll(scratch) }()
-	private := hermeticOpts(0)
-	private.IndexFile = filepath.Join(scratch, "index")
+// when the file remains on disk. It returns the index the checkout gets after
+// the commit: its own, with the committed entries for the selected paths.
+func stageSelected(effect gitstate.Effect, dir string, lock *indexLock, private gitexec.Opts, paths []string) (string, error) {
 	head, err := ResolveOptionalObject(effect, dir, "HEAD^{commit}")
 	if err != nil {
 		return "", err
@@ -156,7 +181,7 @@ func commitSelected(effect gitstate.Effect, dir string, opts GitCommitOpts, path
 	if err != nil {
 		return "", err
 	}
-	if out, code, err := gitexec.Change(effect, dir, append([]string{"--literal-pathspecs", "add", "--"}, paths...), private); err != nil {
+	if out, code, err := gitexec.Change(effect, dir, gitAddArgs(paths...), private); err != nil {
 		return "", err
 	} else if code != 0 {
 		return "", fmt.Errorf("git add failed: %s", strings.TrimSpace(string(out)))
@@ -175,21 +200,16 @@ func commitSelected(effect gitstate.Effect, dir string, opts GitCommitOpts, path
 	if err := publishIndexDelta(effect, dir, private, added, selected); err != nil {
 		return "", err
 	}
-	args := []string{"commit", "-m", opts.Message}
-	if opts.Sign {
-		args = append(args, "-S")
-	}
-	if opts.Amend {
-		args = append(args, "--amend")
-	}
-	hash, err := createCommit(effect, dir, args, private, opts)
-	if err != nil {
+	next := private
+	next.IndexFile += ".next"
+	if err := copyIndexFile(lock.Index, next.IndexFile); err != nil {
 		return "", err
 	}
-	if err := publishIndexDelta(effect, dir, hermeticOpts(0), live, selected); err != nil {
-		return hash, fmt.Errorf("update index after commit %s: %w", hash, err)
+	if err := publishIndexDelta(effect, dir, next, live, selected); err != nil {
+		return "", err
 	}
-	return hash, nil
+	refreshIndex(effect, dir, next)
+	return next.IndexFile, nil
 }
 
 func indexHasPath(index operationIndex, path string) bool {

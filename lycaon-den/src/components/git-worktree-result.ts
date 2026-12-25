@@ -40,13 +40,14 @@ export function formatWorktreeLandResult(
     case "ignored_files_in_the_way":
       return {
         sentence:
-          "The merge would replace files in your project folder that Git ignores. Nothing changed. Move them, then merge again.",
+          "The merge would replace files in your project folder that Git ignores. Nothing changed. Move them to a place that Git ignores as well, then merge again.",
         conflicts: result.conflicts ?? [],
       };
     case "merge_failed":
       return {
-        sentence:
-          "Git could not complete the merge, so nothing was merged. Check that Git has your name and email, then merge again.",
+        sentence: result.git_line
+          ? `Git refused the merge: ${result.git_line}`
+          : "Git refused the merge and gave no reason.",
         conflicts: [],
       };
     case "base_missing":

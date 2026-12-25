@@ -210,8 +210,7 @@ func (p *operationPlan) run(effect gitstate.Effect, dir string) ([]byte, int, er
 		return p.runStash(effect, dir)
 	}
 	if len(p.stage) > 0 {
-		args := append([]string{"--literal-pathspecs", "add", "--"}, p.stage...)
-		out, code, err := gitexec.Change(effect, dir, args, p.opts)
+		out, code, err := gitexec.Change(effect, dir, gitAddArgs(p.stage...), p.opts)
 		if err != nil || code != 0 {
 			return out, code, err
 		}

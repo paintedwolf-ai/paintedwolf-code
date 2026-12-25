@@ -182,6 +182,32 @@ func TestLargeFilesArriveBeforeAnythingChanges(t *testing.T) {
 	}
 }
 
+// With no large file available anywhere, only a pull that moves the branch
+// fetches one: a diverged branch is refused with its own reason, and an ahead
+// branch stays up to date.
+func TestPullThatDoesNotMoveSkipsLargeFiles(t *testing.T) {
+	t.Parallel()
+	s := newLargeFileScene(t)
+	author := largeFileScene{changeScene{mgr: s.mgr, root: s.root, repo: filepath.Join(s.root, "author")}}
+	author.git(t, "checkout", "-q", "main")
+	author.publish(t, "main", "two\n")
+	testutil.FailErr(t, "change the large file here", os.WriteFile(filepath.Join(s.repo, largeFile), []byte("mine\n"), 0o644))
+	s.git(t, "commit", "-q", "-am", "mine")
+	testutil.FailErr(t, "lose local copies", os.RemoveAll(filepath.Join(s.repo, ".git", "lfs", "objects")))
+	testutil.FailErr(t, "lose remote copies", os.RemoveAll(filepath.Join(s.remote(), "lfs", "objects")))
+	head, err := s.mgr.HeadSHA(t.Context(), s.repo)
+	testutil.FailErr(t, "read HEAD", err)
+	var refusal *PullRefusal
+	if err := s.mgr.Pull(t.Context(), s.repo); !errors.As(err, &refusal) || refusal.Reason != PullBranchesDiverged {
+		t.Fatalf("a diverged pull = %v, want its own refusal", err)
+	}
+	author.git(t, "push", "-q", "--force", "origin", "HEAD~1:main")
+	testutil.FailErr(t, "pull while ahead", s.mgr.Pull(t.Context(), s.repo))
+	if after, err := s.mgr.HeadSHA(t.Context(), s.repo); err != nil || after != head {
+		t.Fatalf("pull while ahead moved HEAD to %s (was %s, err %v)", after, head, err)
+	}
+}
+
 // An agent's operation leaves large files as pointers, so one that would write
 // such a file is refused before it changes anything.
 func TestAgentOperationsNeverWriteLargeFiles(t *testing.T) {

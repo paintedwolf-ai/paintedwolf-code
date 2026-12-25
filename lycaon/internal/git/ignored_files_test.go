@@ -64,13 +64,11 @@ func TestNoOperationTakesAnIgnoredFile(t *testing.T) {
 					}
 				}
 				var refused *OperationError
-				if errors.As(err, &refused) {
-					if refused.Reason == ReasonIgnoredFilesInTheWay && len(refused.Paths) == 0 {
-						t.Error("the refusal names no file")
-					}
-					if after := s.state(t); after != before {
-						t.Errorf("a refused change left\n%s\nwant\n%s", after, before)
-					}
+				if errors.As(err, &refused) && refused.Reason == ReasonIgnoredFilesInTheWay && len(refused.Paths) == 0 {
+					t.Error("the refusal names no file")
+				}
+				if after := s.state(t); err != nil && after != before {
+					t.Errorf("a change that ended with %v left\n%s\nwant\n%s", err, after, before)
 				}
 			})
 		}
@@ -183,6 +181,25 @@ func TestIgnoredFilesStopOnlyWhatWouldReplaceThem(t *testing.T) {
 			},
 			run: func(t *testing.T, s changeScene) error {
 				_, err := s.mgr.Operate(t.Context(), s.repo, OperationRequest{Kind: "rebase", Ref: "feature"})
+				return err
+			}},
+		"the person's stash puts back a file the index no longer has": {file: "kept.txt", refused: true,
+			prepare: func(t *testing.T, s changeScene) { untrack(t, s, "kept.txt") },
+			run:     func(t *testing.T, s changeScene) error { return s.mgr.Stash(t.Context(), s.repo, "Work") }},
+		"the agent's stash puts back a file the index no longer has": {file: "kept.txt", refused: true,
+			prepare: func(t *testing.T, s changeScene) { untrack(t, s, "kept.txt") },
+			run: func(t *testing.T, s changeScene) error {
+				_, err := s.mgr.Operate(t.Context(), s.repo, OperationRequest{Kind: "stash", Action: "save", Paths: []string{"kept.txt"}})
+				return err
+			}},
+		"applying a stash that holds it as a new file": {file: "new.txt", refused: true,
+			prepare: func(t *testing.T, s changeScene) {
+				stashed(t, s)
+				s.ignore(t, "new.txt")
+				s.write(t, "new.txt", private)
+			},
+			run: func(t *testing.T, s changeScene) error {
+				_, err := s.mgr.Operate(t.Context(), s.repo, OperationRequest{Kind: "stash", Action: "apply", Ref: "stash@{0}"})
 				return err
 			}},
 		"a branch that only a remote has": {file: "feature.txt", refused: true,

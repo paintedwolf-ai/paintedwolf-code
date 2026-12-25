@@ -276,6 +276,12 @@ func overwrites(ctx context.Context, dir, tree string, paths ...string) (folderW
 	return writes, err
 }
 
+// stashWrites is what saving a stash writes: it puts HEAD back, also for a file
+// that is no longer in the index.
+func stashWrites(ctx context.Context, dir string, paths ...string) (folderWrites, error) {
+	return overwrites(ctx, dir, "HEAD", paths...)
+}
+
 // mergeWrites is what merging source writes. A merge that would conflict is
 // that conflict, found without touching the checkout.
 func mergeWrites(ctx context.Context, dir, source string) (folderWrites, error) {
@@ -345,7 +351,7 @@ func (p *preparedOperation) writtenPaths(ctx context.Context, root, scratch stri
 	if r.indexOnly() || r.Kind == "clean" {
 		return nil, nil
 	}
-	forced := r.Kind == "checkout" && r.Action == "paths" || r.Kind == "stash" && r.Action == "save"
+	forced := r.Kind == "checkout" && r.Action == "paths"
 	if r.Kind == "reset" {
 		switch r.Mode {
 		case "hard":
@@ -369,6 +375,13 @@ func (p *preparedOperation) writtenPaths(ctx context.Context, root, scratch stri
 		if err := add(overwrittenPaths(ctx, root, "", r.Paths...)); err != nil {
 			return nil, err
 		}
+	}
+	if r.Kind == "stash" {
+		if r.Action == "save" {
+			writes, err := stashWrites(ctx, root, r.Paths...)
+			return written, add(writes.paths, err)
+		}
+		return written, add(p.stashedUntracked(ctx, root))
 	}
 	if _, sequence := sequenceKinds[r.Kind]; !sequence || r.Action == actionAbort || p.result.Status == OperationNoOp || p.result.Before.Head == "" {
 		return written, nil

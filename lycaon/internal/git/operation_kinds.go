@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -28,6 +29,17 @@ const (
 	actionSkip     = "skip"
 )
 
+var sequenceActions = []string{actionContinue, actionAbort, actionSkip}
+
+// SequenceActions returns the step-control actions shared by multi-commit operations.
+func SequenceActions() []string { return slices.Clone(sequenceActions) }
+
+func gitAddArgs(paths ...string) []string {
+	return append([]string{"--literal-pathspecs", "add", "--"}, paths...)
+}
+
+var sequenceKindActions = append([]string{""}, sequenceActions...)
+
 // operationActions are the kinds of operation and what each can be asked to do;
 // the empty action starts it.
 var operationActions = map[string][]string{
@@ -38,9 +50,9 @@ var operationActions = map[string][]string{
 	"stage":       {""},
 	"reset":       {""},
 	"clean":       {""},
-	"cherry-pick": {"", actionContinue, actionAbort, actionSkip},
-	"revert":      {"", actionContinue, actionAbort, actionSkip},
-	"rebase":      {"", actionContinue, actionAbort, actionSkip},
+	"cherry-pick": sequenceKindActions,
+	"revert":      sequenceKindActions,
+	"rebase":      sequenceKindActions,
 }
 
 // continuing reports a request that resumes or abandons an interrupted

@@ -109,6 +109,7 @@ func TestIgnoredFilesRuleFindsAChangeThatNeverAsks(t *testing.T) {
 		"a change of the index":    {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"--literal-pathspecs\", \"add\"})", invariantstest.Passes},
 		"a checkout":               {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"checkout\"})", invariantstest.Violates},
 		"a checkout in a helper":   {"gitstate.BeginMutation()\n\thelper(dir)", invariantstest.Violates},
+		"a removed worktree":       {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"worktree\", \"remove\", dir})", invariantstest.Violates},
 		"arguments it cannot read": {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, args)", invariantstest.Violates},
 		"a change handed to it":    {"gitstate.BeginMutation()\n\thanded()", invariantstest.Violates},
 	} {

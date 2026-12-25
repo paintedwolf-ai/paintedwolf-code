@@ -208,7 +208,7 @@ func newUninitializedHarness(t *testing.T) *harness {
 	testutil.FailErr(t, "bundled git", err)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve root", err)
-	owners, err := NewOwners(git.NewManager())
+	owners, err := NewOwners(git.NewManagerAt(t.TempDir()))
 	testutil.FailErr(t, "owners", err)
 	owners.Launch = UnconfinedLaunch
 	boundary := nativefixture.Boundary(t)
