@@ -28,24 +28,17 @@ func (s *liveStreamSubscriber) close() {
 	close(s.frames)
 }
 
+// deliver replaces the frame a slow reader has not taken yet: only the newest
+// one has a use. The hub's lock makes this the only sender.
 func (s *liveStreamSubscriber) deliver(frame Frame) {
 	if s == nil || s.closed {
 		return
 	}
-	if frame.Done {
-		// Queued counts are stale once the draft ends.
-		for len(s.frames) > 0 {
-			select {
-			case <-s.frames:
-			default:
-			}
-		}
-	}
 	select {
-	case s.frames <- frame:
+	case <-s.frames:
 	default:
-		// The next frame carries the current count again.
 	}
+	s.frames <- frame
 }
 
 func newLiveStreamHub() *liveStreamHub {
@@ -63,7 +56,7 @@ func (m *State) Subscribe(messageID string) (<-chan Frame, func()) {
 		close(ch)
 		return ch, func() {}
 	}
-	sub := &liveStreamSubscriber{frames: make(chan Frame, 8)}
+	sub := &liveStreamSubscriber{frames: make(chan Frame, 1)}
 	hub.mu.Lock()
 	if hub.subs[messageID] == nil {
 		hub.subs[messageID] = make(map[*liveStreamSubscriber]struct{})
