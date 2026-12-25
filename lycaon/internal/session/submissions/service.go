@@ -28,7 +28,7 @@ type Submissions interface {
 	FinishPromptSubmission(ctx context.Context, id, claimToken string, status store.PromptSubmissionStatus, resultJSON string, failure store.PromptSubmissionFailure) error
 	GetPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, error)
 	ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error)
-	PromptStored(ctx context.Context, sessionID, submissionID string) (bool, error)
+	OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error)
 	PutPromptSubmission(ctx context.Context, in store.PromptSubmission) (*store.PromptSubmission, bool, error)
 	RecoverPromptSubmissions(ctx context.Context) ([]string, error)
 }

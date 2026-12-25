@@ -101,17 +101,25 @@ func (sub *sqlSubmissions) GetPromptSubmission(ctx context.Context, id string) (
 	return sub.core.promptSubmissionFromRow(ctx, row)
 }
 
-// PromptStored reports whether the transcript holds the message a receipt opens
-// its turn with.
-func (sub *sqlSubmissions) PromptStored(ctx context.Context, sessionID, submissionID string) (bool, error) {
-	_, err := sub.core.queries.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{SessionID: sessionID, ID: submissionID})
+// OpenedReceipts lists the waiting receipts an interrupted turn or a stored
+// message opened with, the given one among them. A receipt that opened nothing
+// yet has none.
+func (sub *sqlSubmissions) OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error) {
+	receipts, err := sub.core.queries.ListRecoveringTurnReceipts(ctx, submissionID)
+	if err != nil {
+		return nil, fmt.Errorf("list the receipts of an interrupted turn: %w", err)
+	}
+	if len(receipts) > 0 {
+		return receipts, nil
+	}
+	_, err = sub.core.queries.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{SessionID: sessionID, ID: submissionID})
 	if db.IsNoRows(err) {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("find the message of a prompt submission: %w", err)
+		return nil, fmt.Errorf("find the message of a prompt submission: %w", err)
 	}
-	return true, nil
+	return []string{submissionID}, nil
 }
 
 func (sub *sqlSubmissions) ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]PromptSubmission, error) {

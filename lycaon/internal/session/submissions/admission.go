@@ -330,14 +330,14 @@ func (m *Service) waitingPromptSubmissionResult(ctx context.Context, targetID st
 }
 
 // waitsAsDraft reports whether a waiting receipt belongs in the editable draft.
-// Once its message is in the transcript, the prompt can no longer be edited,
-// linked, or removed: a restart runs it again as it was sent.
+// Once it opened a turn or its message is stored, the prompt can no longer be
+// edited, linked, or removed: a restart runs it again as it was sent.
 func (m *Service) waitsAsDraft(ctx context.Context, row *store.PromptSubmission, in promptinput.Input) (bool, error) {
 	if !in.RidesQueue() {
 		return false, nil
 	}
-	stored, err := m.submissionStore.PromptStored(ctx, row.SessionID, row.ID)
-	return !stored, err
+	opened, err := m.submissionStore.OpenedReceipts(ctx, row.SessionID, row.ID)
+	return len(opened) == 0, err
 }
 
 func (m *Service) routeWaitingQueueableSubmissions(ctx context.Context, rows []store.PromptSubmission) error {
@@ -369,12 +369,15 @@ func (m *Service) runOrderedPromptSubmission(ctx context.Context, row *store.Pro
 	if err := in.ReadJournal(row.InputJSON); err != nil {
 		return nil, false, m.failUndecodableSubmission(ctx, row.ID, err)
 	}
-	drafts, err := m.waitsAsDraft(ctx, row, in)
+	opened, err := m.submissionStore.OpenedReceipts(ctx, row.SessionID, row.ID)
 	if err != nil {
 		return nil, false, err
 	}
+	if len(opened) > 1 {
+		return nil, false, m.rerunLinkedTurn(ctx, row.SessionID, opened)
+	}
 	lock := m.promptLocks.Acquire(row.SessionID)
-	if drafts {
+	if in.RidesQueue() && len(opened) == 0 {
 		if !lock.TryLock() {
 			if err := m.RouteDraft(ctx, row, in.Text); err != nil {
 				return nil, false, err
@@ -386,6 +389,19 @@ func (m *Service) runOrderedPromptSubmission(ctx context.Context, row *store.Pro
 	}
 	resp, err := m.RunClaimedLocked(ctx, row.ID, lock)
 	return resp, false, err
+}
+
+// rerunLinkedTurn runs an interrupted turn again with all the prompts that were
+// linked into its message, so none of them is asked a second time.
+func (m *Service) rerunLinkedTurn(ctx context.Context, sessionID string, receipts []string) error {
+	claimed, all, err := m.submissionStore.ClaimPromptSubmissions(ctx, receipts)
+	if err != nil {
+		return err
+	}
+	if !all {
+		return fmt.Errorf("the prompts of an interrupted turn are no longer claimable")
+	}
+	return m.runQueuedTurn(ctx, sessionID, claimed)
 }
 
 // RunClaimedLocked releases the held session lock on every return path.
