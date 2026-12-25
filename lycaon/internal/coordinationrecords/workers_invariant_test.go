@@ -389,7 +389,7 @@ func TestReadWorkersStateNeverGuessesIdle(t *testing.T) {
 		t.Fatalf("before close: got %+v, want 1 idle worker", beforeRows)
 	}
 
-	_, err = recStore.CloseWorker(ctx, rootActor, workerrecords.Op{ID: "close-racer"}, w1.WorkerID, "done")
+	_, err = recStore.Close(ctx, rootActor, workerrecords.Op{ID: "close-racer"}, w1.WorkerID, "done")
 	testutil.FailErr(t, "close worker", err)
 
 	afterRows, _, err := readers.Workers(ctx, recordrelations.Request{})
