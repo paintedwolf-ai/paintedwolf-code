@@ -17,6 +17,7 @@ import (
 	"github.com/godbus/dbus/v5"
 	"github.com/lycaon/lycaon/internal/linuxbus"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"golang.org/x/sys/unix"
 )
 
 const credentialProbeEnv = "PW_CREDENTIAL_SERVICE_PROBE"
@@ -131,4 +132,8 @@ func TestLinuxCredentialReadMediationWorksThroughTheAppliedSandbox(t *testing.T)
 	if status.ExitStatus() != 0 || !strings.Contains(output, "credential read confined; mutations and bus administration denied") || service.mutations.Load() != 0 {
 		t.Fatalf("credential mediation failed: exit=%d mutations=%d output=%s", status.ExitStatus(), service.mutations.Load(), output)
 	}
+}
+
+func init() {
+	exchangeNames = func(a, b string) error { return unix.Renameat2(unix.AT_FDCWD, a, unix.AT_FDCWD, b, unix.RENAME_EXCHANGE) }
 }
