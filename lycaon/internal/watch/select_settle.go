@@ -188,72 +188,12 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 		return existing, ok, err
 	}
 
-	var claimed []RecordedMatch
-	var matchIDs, watchIDs []string
-	usedBytes := 0
-	var overflow *OverflowSummary
-
-	heldBack := map[string]bool{}
 	nowStr := now.UTC().Format(time.RFC3339Nano)
-	for i := range regs {
-		reg := &regs[i]
-		pending, err := loadPendingMatchesTx(ctx, tx, reg.WatchID)
-		if err != nil {
-			return SelectResult{}, false, err
-		}
-		if len(pending) == 0 {
-			continue
-		}
-		if overflow != nil && reg.Lifecycle.Overflow != nil {
-			continue
-		}
-		watchClaimed := false
-		may := matchAuthority(ctx, s, *reg)
-		for _, m := range pending {
-			// What cannot be checked now stays pending and holds back nothing else.
-			answer := may(m.SourceKind)
-			if errors.Is(answer.err, ErrSourceUnchecked) {
-				heldBack[reg.WatchID] = true
-				continue
-			}
-			if answer.err != nil {
-				return SelectResult{}, false, answer.err
-			}
-			hasClaim, alreadyAdmitted, existingReceipt, err := presentationClaimStateTx(ctx, tx, owner, m.OccurrenceID)
-			if err != nil {
-				return SelectResult{}, false, err
-			}
-			if alreadyAdmitted {
-				if err := retireAdmittedPendingMatchTx(ctx, tx, reg, m.MatchID, existingReceipt, nowStr); err != nil {
-					return SelectResult{}, false, err
-				}
-				continue
-			}
-			m.Handle = reg.Handle
-			m.SharedPresentation = hasClaim
-			if !answer.allowed || m.Restricted {
-				m = redactRecordedMatch(m, reg.WatchID, answer.reason)
-			}
-			entryBytes := len(m.Evidence) + 64
-			if len(claimed) > 0 && usedBytes+entryBytes > MaxBatchBytes {
-				break
-			}
-			claimed = append(claimed, m)
-			matchIDs = append(matchIDs, m.MatchID)
-			usedBytes += entryBytes
-			watchClaimed = true
-		}
-		if watchClaimed {
-			if reg.Lifecycle.Overflow != nil {
-				if allowed, _, err := everyCondition(*reg, may); err != nil {
-					return SelectResult{}, false, err
-				} else if allowed {
-					overflow = reg.Lifecycle.Overflow
-				}
-			}
-			watchIDs = append(watchIDs, reg.WatchID)
-		}
+	taken, err := takePendingTx(ctx, s, tx, owner, regs, false, nowStr)
+	if err != nil {
+		return SelectResult{}, false, err
 	}
+	claimed, overflow := taken.matches, taken.overflow
 
 	if len(claimed) > 0 {
 		projectID := owner.ProjectID
@@ -267,6 +207,7 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 			return SelectResult{}, false, err
 		}
 		deliveryID := uuid.NewString()
+		matchIDs := taken.matchIDs()
 		for _, id := range matchIDs {
 			if _, err := tx.ExecContext(ctx,
 				`UPDATE watch_matches SET reservation_state = 'delivered', delivery_id = ? WHERE match_id = ?`,
@@ -296,7 +237,7 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 			Winner:         winner,
 			OverflowNotice: overflow,
 		}
-		if err := insertCommittedDeliveryTx(ctx, tx, deliveryID, owner, destKind, destID, matchIDs, watchIDs, res, nowStr); err != nil {
+		if err := insertCommittedDeliveryTx(ctx, tx, deliveryID, owner, destKind, destID, matchIDs, taken.watchIDs(), res, nowStr); err != nil {
 			return SelectResult{}, false, err
 		}
 		return res, true, nil
@@ -307,7 +248,7 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 			continue
 		}
 		// A wait goes on for what is held back, but not past the watch's own expiry.
-		if heldBack[reg.WatchID] && reg.Lifecycle.ExpiresAt.After(now) {
+		if taken.heldBack[reg.WatchID] && reg.Lifecycle.ExpiresAt.After(now) {
 			continue
 		}
 		receiptID := reg.Lifecycle.FinalReceiptID
@@ -325,7 +266,6 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 		}
 		active := activeHandleNames(regs)
 		deliveryID := uuid.NewString()
-		nowStr := now.UTC().Format(time.RFC3339Nano)
 		winner := buildWatchWinner(nil, term, active, receiptID, nil)
 		res := SelectResult{
 			Parked:        false,

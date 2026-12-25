@@ -122,23 +122,26 @@ func TestWhatIsHeldDoesNotGrowWithTheFailure(t *testing.T) {
 					store = &refusingStore{Handle: database}
 					return store
 				})
+				pass := func() int64 {
+					store.asked.Store(0)
+					ws.AskAgain(t.Context())
+					return store.asked.Load()
+				}
+				idle := pass()
 				store.refuses.Store(true)
 				for range times {
 					happens(t, b, owner.SessionID, root)
 				}
 				store.refuses.Store(false)
-				store.asked.Store(0)
-				ws.AskAgain(t.Context())
-				asked := store.asked.Load()
-				ws.AskAgain(t.Context())
-				if again := store.asked.Load() - asked; again != 0 {
-					t.Fatalf("a second pass asked %d times", again)
+				asked := pass()
+				if again := pass(); again != idle {
+					t.Fatalf("a second pass asked %d times, a pass with nothing held %d times", again, idle)
 				}
-				return asked
+				return asked - idle
 			}
 			once, often := askedAfter(1), askedAfter(25)
 			if once == 0 || often != once {
-				t.Fatalf("a pass asks %d times after one failure and %d times after 25", once, often)
+				t.Fatalf("a pass asks %d times more after one failure and %d times more after 25", once, often)
 			}
 		})
 	}

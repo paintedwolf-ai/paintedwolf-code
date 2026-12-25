@@ -365,7 +365,8 @@ func programWinner(programID string, outcome awaitstore.Outcome, report string) 
 }
 
 // receiptWinner is the winner of a program that its receipt tells of. Only the
-// receipt says that it completed or was interrupted; without one that is not known.
+// receipt says that it completed or was interrupted. A receipt without a state is
+// of a program whose end is not known.
 func receiptWinner(ctx context.Context, programID string, receipt tools.ProgramReceipt) awaitstore.Condition {
 	winner := programWinner(programID, awaitstore.OutcomeUnavailable, receipt.Result)
 	switch receipt.State {
@@ -373,7 +374,10 @@ func receiptWinner(ctx context.Context, programID string, receipt tools.ProgramR
 		winner.Outcome = awaitstore.OutcomeCompleted
 	case api.CommandProgramStateInterrupted:
 		winner.Outcome, winner.Code = awaitstore.OutcomeInterrupted, policycode.ToolOwnerInterrupted.String()
-	default:
+	case api.CommandProgramStateRunning, api.CommandProgramStateWaiting:
+		// The host lost the program while it ran or waited for a process it had
+		// started, and no end was recorded. It may have finished since.
+		winner.Outcome = awaitstore.OutcomeUnavailable
 	}
 	if winner.Outcome == awaitstore.OutcomeInterrupted || winner.Outcome == awaitstore.OutcomeCompleted && winner.Report != "" {
 		return winner

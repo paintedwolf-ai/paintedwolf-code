@@ -3,19 +3,21 @@ package command_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -386,5 +388,166 @@ func TestProgramReceiptResultReportsALostProgram(t *testing.T) {
 	<-recorded.settled
 	if strings.Contains(fmt.Sprint(f.Programs(t)), "completed") {
 		t.Fatalf("a lost program settled after reconciliation: %v", f.Programs(t))
+	}
+}
+
+// refusedWatches cannot register the watch of a job.
+type refusedWatches struct{ testDerivedAdapter }
+
+func (refusedWatches) HandoffCommand(context.Context, tools.ToolContext, string, int64) (command.DerivedCommandHandoff, bool, error) {
+	return command.DerivedCommandHandoff{}, false, errors.New("the store does not answer")
+}
+
+// A parked command's receipt says how its foreground ended, whatever its & job
+// does. The job runs on, and the result names it.
+func TestAParkedCommandAnswersForItsForeground(t *testing.T) {
+	const foreground = 300 * time.Second
+	for _, job := range []struct {
+		name   string
+		lasts  time.Duration
+		ended  bool
+		refuse bool
+	}{{name: "no job"}, {name: "job runs", lasts: 900 * time.Second}, {name: "job ended", lasts: 30 * time.Second, ended: true}, {name: "job without a watch", lasts: 900 * time.Second, refuse: true}} {
+		for _, ending := range []string{"by itself", "interrupted", "too late", "lost"} {
+			t.Run(job.name+"/"+ending, func(t *testing.T) {
+				f, watches, _, _, _ := newDerivedWatchProgramHarness(t)
+				if job.refuse {
+					f.Runtime.SetDerivedWatches(refusedWatches{testDerivedAdapter{store: watches}})
+				}
+				f.Configure = func(tc *tools.ToolContext) { tc.Effects.Out = &tools.ToolInvocationOut{} }
+				clock, parking := programtest.NewManualClock(), newRecordingParking()
+				f.Runtime.Clock, f.Runtime.Parking = clock, parking
+				unwind, evaluate := make(chan struct{}), f.Runtime.Evaluate
+				if ending != "too late" {
+					close(unwind)
+				}
+				f.Runtime.Evaluate = func(ctx context.Context, plan commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
+					outcome, err := evaluate(ctx, plan, ports)
+					<-unwind
+					return outcome, err
+				}
+
+				source := fmt.Sprintf("echo out; sleep %d", int(foreground.Seconds()))
+				if job.lasts > 0 {
+					source = fmt.Sprintf("sleep %d & %s", int(job.lasts.Seconds()), source)
+				}
+				_, err := f.CallArgs(t, t.Context(), map[string]any{"command": source})
+				testutil.FailErr(t, "park the command", err)
+				recorded := <-parking.parked
+				armed := func(d time.Duration) func() bool {
+					return func() bool { return slices.Contains(clock.TimersDue(), d) }
+				}
+				testutil.WaitFor(t, "the foreground waits", armed(foreground))
+				var handles []string
+				if job.lasts > 0 {
+					testutil.WaitFor(t, "the job waits", armed(job.lasts))
+					handles = []string{f.Background.ActiveJobs(f.Session)[0].Handle}
+				}
+				left := foreground
+				if job.ended {
+					clock.Advance(job.lasts)
+					left -= job.lasts
+					_, _, err := f.Background.Lifecycle.Wait(t.Context(), f.Session, handles[0])
+					testutil.FailErr(t, "wait for the job", err)
+				}
+
+				want := api.CommandProgramStateInterrupted
+				status, code, stdout := 130, policycode.ToolOwnerInterrupted.String(), "out\n"
+				var got tools.ProgramReceipt
+				switch ending {
+				case "by itself":
+					want, status, code = api.CommandProgramStateCompleted, 0, ""
+					clock.Advance(left)
+					settled := <-recorded.settled
+					testutil.FailErr(t, "settle the command", settled.err)
+					// The end of its own is reported as completed by the route itself.
+					got = tools.ProgramReceipt{State: api.CommandProgramStateCompleted, Result: settled.result}
+				case "interrupted":
+					got = recorded.park.Interrupt(t.Context())
+				case "too late":
+					// Its output is published only when it unwinds.
+					stdout = ""
+					canceled, cancel := context.WithCancel(t.Context())
+					cancel()
+					got = recorded.park.Interrupt(canceled)
+					close(unwind)
+				case "lost":
+					// A restart ends the job with the host, so no job is named.
+					stdout, handles = "", nil
+					unseen, err := f.Runtime.ReceiptResult(t.Context(), f.Session, recorded.park.ProgramID)
+					testutil.FailErr(t, "read the receipts before the restart", err)
+					if !unseen.State.IsActive() || unseen.Result != "" {
+						t.Fatalf("an end that no one saw is told as %+v", unseen)
+					}
+					_, err = f.Recorder.InterruptRunning(t.Context())
+					testutil.FailErr(t, "restart", err)
+					got, err = f.Runtime.ReceiptResult(t.Context(), f.Session, recorded.park.ProgramID)
+					testutil.FailErr(t, "read the receipts after the restart", err)
+				}
+				if got.State != want || got.Result == "" {
+					t.Fatalf("the foreground ended as %+v, want %s", got, want)
+				}
+				outcome := decodeOutcome(t, got.Result)
+				var named []string
+				for _, handoff := range outcome.BackgroundJobs {
+					named = append(named, handoff.Handle)
+					if (handoff.WatchHandle == "") != job.refuse || (handoff.WaitCondition == nil) != job.refuse {
+						t.Fatalf("the job is handed off as %+v", handoff)
+					}
+				}
+				if outcome.Status != status || outcome.StopCode != code || outcome.Stdout != stdout || !slices.Equal(named, handles) {
+					t.Fatalf("the result is %s, want jobs %v", got.Result, handles)
+				}
+				if running := f.Background.ActiveJobs(f.Session); job.lasts > 0 && !job.ended && len(running) != 1 {
+					t.Fatalf("%d jobs run on", len(running))
+				}
+				if ending != "by itself" {
+					f.Runtime.Supervisor.Interrupt(recorded.park.ProgramID)
+					<-recorded.settled
+				}
+			})
+		}
+	}
+}
+
+// A command that runs on under a handle is shown to the person as its foreground
+// ended, also while an & job of it runs.
+func TestAContinuedCommandIsShownAsItsForegroundEnded(t *testing.T) {
+	const foreground, lasts = 300 * time.Second, 900 * time.Second
+	for source, want := range map[string]api.CommandActivityState{
+		"sleep 900 & sleep 300":        api.CommandActivityStateCompleted,
+		"sleep 900 & sleep 300; false": api.CommandActivityStateFailed,
+	} {
+		t.Run(source, func(t *testing.T) {
+			f, _, _, _, _ := newDerivedWatchProgramHarness(t)
+			clock := programtest.NewManualClock()
+			f.Runtime.Clock = clock
+			done := make(chan callResult, 1)
+			go func() {
+				content, err := f.Call(t, t.Context(), source)
+				done <- callResult{content, err}
+			}()
+			testutil.WaitFor(t, "the foreground, the job and the budget are timed", func() bool {
+				due := clock.TimersDue()
+				return slices.Contains(due, foreground) && slices.Contains(due, lasts) && slices.Contains(due, toolcontract.ProgramInlineWait)
+			})
+			clock.Advance(toolcontract.ProgramInlineWait)
+			continued := <-done
+			testutil.FailErr(t, "continue the command", continued.err)
+			var running command.RunningProgramResult
+			testutil.FailErr(t, "decode the continued command", json.Unmarshal([]byte(continued.content), &running))
+			clock.Advance(foreground - toolcontract.ProgramInlineWait)
+			_, _, err := f.Background.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
+			testutil.FailErr(t, "wait for the command", err)
+
+			listed := f.Background.Output.List(t.Context(), f.Session)
+			at := slices.IndexFunc(listed, func(process api.BackgroundProcess) bool { return process.ProcessID == running.Handle })
+			if at < 0 || listed[at].Activity == nil || listed[at].Activity.State != want {
+				t.Fatalf("the command %s is listed in %+v, want %s", running.Handle, listed, want)
+			}
+			if active := f.Background.ActiveJobs(f.Session); len(active) != 1 {
+				t.Fatalf("%d jobs run on", len(active))
+			}
+		})
 	}
 }
