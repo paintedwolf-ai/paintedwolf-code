@@ -42,7 +42,8 @@ BOOTSTRAP = PAYLOAD["setuid_bootstrap"]
 LAUNCH_CATALOG = "protected-launch.json"
 ARCHITECTURES = {"x86_64-unknown-linux-gnu": "x86_64", "aarch64-unknown-linux-gnu": "aarch64"}
 HEX_DIGEST = re.compile(r"^[0-9a-f]{64}$")
-# The Rust crate installed-manifest refuses a manifest beyond these limits; Go's MaxManifestBytes is tested against them.
+# The Rust crate installed-manifest refuses a manifest beyond these limits;
+# Go's MaxManifestBytes is tested against them.
 LIMITS = json.loads((Path(__file__).resolve().parent.parent / "packaging/linux/manifest/limits.json").read_text())
 MAX_MANIFEST_BYTES = LIMITS["max_bytes"]
 MAX_EXECUTABLES = LIMITS["max_executables"]
