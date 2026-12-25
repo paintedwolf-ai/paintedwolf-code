@@ -112,6 +112,35 @@ export function applyBufferSourceResync(projectId: string): void {
   for (const rootId of roots) handlers.onFormatConfigChange?.(rootId);
 }
 
+const WAITING_PATH = "//moving/";
+
+/**
+ * Applies the changes of one host event to matching open buffers. Its renames
+ * are one step, so files that trade places keep their own tabs: a rename onto a
+ * path that another one leaves waits at a name no file can have.
+ */
+export function applyBufferSourceChanges(
+  projectId: string,
+  workspaceKind: SourceWorkspaceKind,
+  changes: readonly SourceChange[],
+  workspaceId?: string,
+): void {
+  const place = (rootId: string, path: string) => `${rootId.trim()}\0${path.trim()}`;
+  const left = new Set(changes.flatMap((change) => change.op === SOURCE_CHANGE_OP.RENAME && change.from_path
+    ? [place(change.from_root_id || change.root_id, change.from_path)] : []));
+  const waiting: SourceChange[] = [];
+  changes.forEach((change, index) => {
+    if (change.op !== SOURCE_CHANGE_OP.RENAME || !left.has(place(change.root_id, change.path))) {
+      applyBufferSourceChanged(projectId, workspaceKind, change, workspaceId);
+      return;
+    }
+    const aside = `${WAITING_PATH}${index}`;
+    applyBufferSourceChanged(projectId, workspaceKind, { ...change, path: aside }, workspaceId);
+    waiting.push({ ...change, from_root_id: undefined, from_path: aside, staying_documents: undefined });
+  });
+  for (const change of waiting) applyBufferSourceChanged(projectId, workspaceKind, change, workspaceId);
+}
+
 /** Applies a source change to matching open buffers. */
 export function applyBufferSourceChanged(
   projectId: string,
@@ -149,7 +178,7 @@ export function applyBufferSourceChanged(
     if (from && to) {
       if (workspaceKind === SOURCE_WORKSPACE_KIND.PROJECT) {
         if (!wsId || underPath(pid, fromRootId, from, workspaceKind, jobId, wsId).length > 0) {
-          retargetOpenFilesUnderPath(pid, fromRootId, from, to, rootId);
+          retargetOpenFilesUnderPath(pid, fromRootId, from, to, rootId, event.staying_documents);
         }
       }
     }

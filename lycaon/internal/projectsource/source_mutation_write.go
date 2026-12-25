@@ -44,7 +44,7 @@ func (s *SourceMutationService) Write(ctx context.Context, operationID string, p
 		}
 		return &sourceMutationPlan{
 			sourceMutationContent:     sourceMutationContent{Encoding: req.Encoding, BaseSHA256: writePlan.BaseSHA256, AfterSHA: writePlan.Result.SHA256, Before: writePlan.Result.Before, After: writePlan.Result.After, AfterSize: int64(len(writePlan.Result.After))},
-			sourceMutationAttribution: sourceMutationAttribution{ProjectID: p.SourceID(), WorkspaceID: p.WorkspaceID(), SessionID: req.SessionID, Turn: req.Turn},
+			sourceMutationAttribution: sourceMutationAttribution{ProjectID: p.SourceID(), WorkspaceID: p.WorkspaceID(), BranchID: p.BranchForRoot(root.ID), SessionID: req.SessionID, Turn: req.Turn},
 			Kind:                      "write",
 			RootID:                    writePlan.Result.RootID,
 			RootPath:                  root.Path,
@@ -183,7 +183,7 @@ func (s *SourceMutationService) Create(ctx context.Context, operationID string, 
 		encoded, _ := json.Marshal(struct{ Path string }{rel})
 		plan := &sourceMutationPlan{
 			sourceMutationRecovery:    sourceMutationRecovery{NativeTrash: &sourceTrashRecovery{}},
-			sourceMutationAttribution: sourceMutationAttribution{ProjectID: p.SourceID(), WorkspaceID: p.WorkspaceID(), SessionID: req.SessionID, Turn: req.Turn},
+			sourceMutationAttribution: sourceMutationAttribution{ProjectID: p.SourceID(), WorkspaceID: p.WorkspaceID(), BranchID: p.BranchForRoot(root.ID), SessionID: req.SessionID, Turn: req.Turn},
 			Kind:                      "create",
 			RootID:                    root.ID,
 			RootPath:                  root.Path,

@@ -38,16 +38,36 @@ func (s *Service) VisitAgentPublications(ctx context.Context, projectID string, 
 }
 
 func (s *Service) publishOneAgentEdit(ctx context.Context, p *project.Project, docID string, expected int64, sessionID string, turn int, toolCallID string) (*Document, error) {
+	return whenFree(ctx, s, func() (*Document, error) {
+		return s.publishAgentDraft(ctx, p, docID, expected, sessionID, turn, toolCallID)
+	})
+}
+
+func (s *Service) publishAgentDraft(ctx context.Context, p *project.Project, docID string, expected int64, sessionID string, turn int, toolCallID string) (*Document, error) {
 	s.ops.RLock()
 	defer s.ops.RUnlock()
 	unlock := s.docLocks.lock(documentLockKey(docID))
 	defer unlock()
-	current, err := s.checked(ctx, docID, p.ID)
+	held, err := s.holdDocument(ctx, p, docID)
 	if err != nil {
 		return nil, err
 	}
-	if current.Revision != expected {
+	defer held.release()
+	current := held.Document
+	seen, err := s.textSeenAt(ctx, current, expected)
+	if err != nil {
+		return nil, err
+	}
+	if !seen {
 		return nil, ErrRevisionConflict
+	}
+	if !current.Dirty && !current.Diverged && current.Revision != expected {
+		// The pending save held this very text.
+		if err := s.replicaProjection(ctx, current, nil); err != nil {
+			return nil, err
+		}
+		s.agentReads.replaceRevision(p.ID, current.ID, expected, current.Revision)
+		return s.withParticipants(ctx, current), nil
 	}
 	if !current.Dirty || current.Diverged || current.BranchID != p.BranchForRoot(current.RootID) {
 		return nil, ErrRevisionConflict
@@ -59,7 +79,7 @@ func (s *Service) publishOneAgentEdit(ctx context.Context, p *project.Project, d
 	if !ok {
 		return nil, ErrRevisionConflict
 	}
-	saved, err := s.saveLocked(ctx, p, current, uuid.NewString(), saveActor{
+	saved, err := s.saveHeld(ctx, p, current, uuid.NewString(), saveActor{
 		Origin:     api.SourceChangeOriginAgent,
 		SessionID:  strings.TrimSpace(sessionID),
 		Turn:       turn,

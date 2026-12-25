@@ -21,6 +21,12 @@ import (
 
 // Save publishes an exact accepted snapshot and deduplicates operation retries.
 func (c savePublisher) Save(ctx context.Context, p *project.Project, id, clientID, operationID, sessionID string, turn int, expected int64) (*Document, error) {
+	return whenFree(ctx, c.s, func() (*Document, error) {
+		return c.save(ctx, p, id, clientID, operationID, sessionID, turn, expected)
+	})
+}
+
+func (c savePublisher) save(ctx context.Context, p *project.Project, id, clientID, operationID, sessionID string, turn int, expected int64) (*Document, error) {
 	s := c.s
 	s.ops.RLock()
 	defer s.ops.RUnlock()
@@ -39,10 +45,11 @@ func (c savePublisher) Save(ctx context.Context, p *project.Project, id, clientI
 	if replay != nil {
 		return s.resumeSave(ctx, p, replay)
 	}
-	current, err := s.checked(ctx, id, p.ID)
+	held, err := s.holdDocument(ctx, p, id)
 	if err != nil {
 		return nil, err
 	}
+	defer held.release()
 	reserved, err := s.store.savePinRevision(ctx, id, actor.ClientID, strings.TrimSpace(operationID))
 	if err != nil {
 		return nil, err
@@ -50,24 +57,22 @@ func (c savePublisher) Save(ctx context.Context, p *project.Project, id, clientI
 	if reserved > 0 && reserved != expected {
 		return nil, ErrOperationConflict
 	}
-	d := current
-	if reserved > 0 || current.Revision != expected {
-		d, err = s.pinnedDocument(ctx, current, expected)
-		if err != nil {
-			return nil, err
-		}
-		// A reservation behind the saved base has nothing left to publish.
-		if d.BaseSHA256 != current.BaseSHA256 || d.Absent != current.Absent {
-			err := ErrRevisionConflict
-			if reserved > 0 {
-				if settleErr := s.settleRejectedReservation(ctx, d, operationID, actor, err); settleErr != nil {
-					return nil, settleErr
-				}
-			}
-			return nil, err
-		}
+	d, err := s.documentAt(ctx, held.Document, expected, reserved > 0)
+	if err != nil {
+		return nil, err
 	}
-	result, err := s.saveLocked(ctx, p, d, operationID, actor)
+	seen, err := s.baseSeenBy(ctx, held.Document, d)
+	if err != nil {
+		return nil, err
+	}
+	var result *Document
+	if seen {
+		d.onBase(held.Document)
+		result, err = s.saveHeld(ctx, p, d, operationID, actor)
+	} else {
+		// A reservation behind the saved base has nothing left to publish.
+		err = ErrRevisionConflict
+	}
 	if err != nil && reserved > 0 {
 		if settleErr := s.settleRejectedReservation(ctx, d, operationID, actor, err); settleErr != nil {
 			return nil, settleErr
@@ -76,18 +81,45 @@ func (c savePublisher) Save(ctx context.Context, p *project.Project, id, clientI
 	return result, err
 }
 
-// saveLocked journals and applies one save of the document's current draft.
-// The caller holds the document lock and has settled who is saving.
-func (c savePublisher) saveLocked(ctx context.Context, p *project.Project, d *Document, operationID string, actor saveActor) (*Document, error) {
+// documentAt is the document with the text its caller saw at revision.
+func (c savePublisher) documentAt(ctx context.Context, current *Document, revision int64, reserved bool) (*Document, error) {
+	if !reserved {
+		seen, err := c.s.textSeenAt(ctx, current, revision)
+		if err != nil {
+			return nil, err
+		}
+		if seen && revision == current.Revision {
+			at := *current
+			return &at, nil
+		}
+		if seen {
+			return c.settledAt(ctx, current, revision)
+		}
+	}
+	return c.pinnedDocument(ctx, current, revision)
+}
+
+// settledAt is the current text under the revision its caller saw it at.
+func (c savePublisher) settledAt(ctx context.Context, current *Document, revision int64) (*Document, error) {
+	at := *current
+	if err := c.s.replicaProjection(ctx, &at, nil); err != nil {
+		return nil, err
+	}
+	checkpoint, err := c.s.publicationCheckpoint(ctx, &at)
+	if err != nil {
+		return nil, err
+	}
+	at.pinnedCheckpoint, at.Revision = checkpoint, revision
+	return &at, nil
+}
+
+// saveHeld journals and applies one save of the text in d. The caller holds the
+// document and has settled who is saving.
+func (c savePublisher) saveHeld(ctx context.Context, p *project.Project, d *Document, operationID string, actor saveActor) (*Document, error) {
 	s := c.s
 	if err := checkWorkspace(p, d); err != nil {
 		return nil, err
 	}
-	release, err := s.reserveDocumentSource(ctx, p, d)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
 	if len(d.CRDTUpdate) == 0 {
 		if err := s.replicaProjection(ctx, d, nil); err != nil {
 			return nil, err
@@ -186,6 +218,7 @@ func (c savePublisher) prepareSaveMutation(ctx context.Context, d *Document, ope
 	if d.Absent {
 		expected = ""
 	} else if before, err = readPublicationPreimage(root, d.Path, parentIdentity); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		_, err = stateWithoutBytes(d.RootID, d.Path, err)
 		return nil, err
 	}
 	content, err := s.serializeDocumentContent(ctx, d, d.Draft, before)
@@ -223,18 +256,17 @@ func (c savePublisher) finishMutation(ctx context.Context, p *project.Project, d
 	}
 	d = current
 	if m.Status == MutationPrepared {
-		result, err := s.publishMutation(ctx, p, d, m)
-		if err != nil {
-			status := MutationFailed
-			if errors.Is(err, projectsource.ErrSourceWriteConflict) {
-				status = MutationConflict
-			}
-			if settleErr := s.settlePublicationFailure(ctx, d, m, status, err); settleErr != nil {
+		state, err := s.publishMutation(ctx, d, m)
+		switch state {
+		case MutationFileApplied:
+		case MutationPrepared:
+			return nil, err
+		default:
+			if settleErr := s.settlePublicationFailure(ctx, d, m, state, err); settleErr != nil {
 				return nil, errors.Join(err, settleErr)
 			}
 			return nil, err
 		}
-		m.AfterSHA256, m.BeforeBytes, m.AfterBytes = result.SHA256, result.Before, result.After
 		m.Status, m.UpdatedAt = MutationFileApplied, time.Now().UTC()
 		if err := s.store.UpdateMutation(ctx, m); err != nil {
 			return nil, err
@@ -249,38 +281,6 @@ func (c savePublisher) finishMutation(ctx context.Context, p *project.Project, d
 		}
 	}
 	return s.mutationResponse(ctx, d, m)
-}
-
-// publishMutation lands the journaled bytes: an exclusive create when the
-// document expected no file, a guarded replacement otherwise.
-func (c savePublisher) publishMutation(ctx context.Context, p *project.Project, d *Document, m *Mutation) (*projectsource.SourceWriteResult, error) {
-	if c.s.beforePublish != nil {
-		c.s.beforePublish(ctx, d, m)
-	}
-	if d.Path != m.Path || d.RootID != m.RootID {
-		return nil, projectsource.ErrSourceWriteConflict
-	}
-	liveP := p
-	if c.s.roots != nil {
-		resolved, err := c.s.projectBranch(ctx, d.ProjectID, d.BranchID)
-		if err != nil {
-			return nil, err
-		}
-		liveP = resolved
-	}
-	if err := checkWorkspace(liveP, d); err != nil {
-		return nil, err
-	}
-	identity, err := c.s.publicationParent(ctx, rootPath(liveP, m.RootID), d)
-	if err != nil {
-		return nil, err
-	}
-	req := projectsource.SourceWriteRequest{Path: m.Path, RootID: m.RootID, Content: m.Content, Encoding: m.Encoding, BaseSHA256: m.ExpectedSHA256, OutsideParentIdentity: identity}
-	liveP = documentProject(liveP, m.RootID)
-	if m.Creates() {
-		return projectsource.ApplySourceWriteCreate(liveP, req)
-	}
-	return projectsource.ApplySourceWriteCAS(ctx, liveP, req)
 }
 
 // Creates reports a publication that expects no file at its path.
@@ -300,7 +300,11 @@ func (c saveCommitter) commit(ctx context.Context, p *project.Project, d *Docume
 	next.SizeBytes = int64(len(m.AfterBytes))
 	savedMixed := textfile.HasMixedEOL(m.Content)
 	next.BaseEOL, next.BaseMixedEOL = m.EOL, savedMixed
-	next.Diverged = !s.mutationMatchesDisk(ctx, m)
+	state, err := s.publicationState(ctx, d, m)
+	if state == MutationPrepared && err != nil {
+		return err
+	}
+	next.Diverged = state != MutationFileApplied
 	next.Absent = false
 	if d.Revision == m.DraftRevision {
 		next.MixedEOL = savedMixed
@@ -390,5 +394,6 @@ func (c saveCommitter) commit(ctx context.Context, p *project.Project, d *Docume
 	*d = next
 	delivery.DeliverCommitted()
 	s.changed(ctx, d, false)
+	s.noteEntry(ctx, p, d)
 	return nil
 }

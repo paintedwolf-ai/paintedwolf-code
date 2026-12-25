@@ -2,6 +2,7 @@ package projectsource
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,7 +135,7 @@ func outsideOpenError(err error) error {
 	case errors.Is(err, os.ErrNotExist):
 		return ErrSourceNotFound
 	case errors.Is(err, os.ErrPermission), errors.Is(err, fseffect.ErrSymlink), errors.Is(err, fseffect.ErrPredicateChanged), errors.Is(err, fseffect.ErrInvalidPath):
-		return ErrSourcePathDenied
+		return fmt.Errorf("%w: %w", ErrSourcePathDenied, err)
 	default:
 		return err
 	}

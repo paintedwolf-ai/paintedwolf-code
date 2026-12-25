@@ -12,7 +12,7 @@ import (
 )
 
 var replaceStages = []struct {
-	At          stage
+	At          Stage
 	Committed   bool
 	Publication PublicationState
 }{
@@ -34,7 +34,7 @@ func TestReplaceFaultMatrixNeverLeavesPartialDestination(t *testing.T) {
 				Location: PathLocation(target),
 				Source:   bytes.NewReader(after),
 				Mode:     0o644,
-			}, func(at stage) error {
+			}, func(at Stage) error {
 				if at == failure.At {
 					return errors.New("fault")
 				}
@@ -68,7 +68,7 @@ func TestReplaceDetectsPostcommitByteMismatch(t *testing.T) {
 		Location: PathLocation(target),
 		Source:   bytes.NewReader([]byte("new\n")),
 		Mode:     0o644,
-	}, func(at stage) error {
+	}, func(at Stage) error {
 		if at == stageDirSynced {
 			return os.WriteFile(target, []byte("corrupt\n"), 0o644)
 		}

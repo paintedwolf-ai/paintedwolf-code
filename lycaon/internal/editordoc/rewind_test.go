@@ -1,6 +1,8 @@
 package editordoc
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -8,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourcerewind"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -80,4 +83,41 @@ func TestSourceRewindSelectivelyUndoesAgentTextAndPreservesSavedHumanText(t *tes
 	if len(versions.Versions) == 0 || versions.Versions[0].Origin != api.SourceChangeOriginUser || versions.Versions[0].Cause != "session_rewind" {
 		t.Fatalf("versions=%+v", versions.Versions)
 	}
+}
+
+// Taking back a rename brings the open document back with its file.
+func TestSourceRewindOfARenameTakesTheDocumentAlong(t *testing.T) {
+	f, ledger := newLedgerAgentFixture(t, map[string]string{"a.txt": "one\n"})
+	ctx := t.Context()
+	sessionID, anchor := "chat-1", uuid.NewString()
+	testdbseed.InsertSession(t, f.store.db, sessionID, f.project.ID)
+	sessions := sessionstore.NewSQL(f.store.db.(db.ReadHandle))
+	testutil.FailErr(t, "append the ask", sessions.Transcript.AppendMessages(ctx, sessionID, api.Message{ID: anchor, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "rename the file"}))
+	document := f.open(t, "a.txt")
+	content := []byte("one\n")
+	testutil.FailErr(t, "rename the file", os.Rename(filepath.Join(f.root, "a.txt"), filepath.Join(f.root, "b.txt")))
+	testutil.FailErr(t, "record the rename", ledger.Record(ctx, sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: f.rootID, Path: "b.txt", FromRootID: f.rootID, FromPath: "a.txt", EntryKind: sourceledger.EntryKindFile},
+		ProjectID:      f.project.ID, FileID: document.FileID, Op: api.SourceChangeOpRename, Origin: api.SourceChangeOriginAgent, SessionID: sessionID, Turn: 1,
+		Before: content, BeforeSHA256: document.BaseSHA256, BeforeSize: int64(len(content)), After: content, AfterSHA256: document.BaseSHA256, AfterSize: int64(len(content)),
+	}))
+	at := func(want string) {
+		t.Helper()
+		d, err := f.store.Get(ctx, document.ID)
+		testutil.FailErr(t, "read the document", err)
+		if d.Path != want || d.Absent || d.Draft != "one\n" || f.disk(t, want) != "one\n" {
+			t.Fatalf("the document is at %s, absent %v, with %q; its file is at %s", d.Path, d.Absent, d.Draft, want)
+		}
+	}
+	at("b.txt")
+	service := &sourcerewind.Service{Planner: ledger.Comparisons, Mutations: projectsource.NewSourceMutationService(f.store.db, ledger), Documents: f.service}
+	plan, err := service.Prepare(ctx, f.project, sessionID, []string{anchor})
+	testutil.FailErr(t, "plan the rewind", err)
+	person, err := f.store.people.HostOwner(ctx)
+	testutil.FailErr(t, "resolve the person", err)
+	plan.PersonID = person.ID
+	testutil.FailErr(t, "rewind", service.Apply(ctx, f.project, plan, func() error { return nil }))
+	at("a.txt")
+	testutil.FailErr(t, "take the rewind back", service.RollbackProject(ctx, f.project, plan, func() error { return nil }))
+	at("b.txt")
 }

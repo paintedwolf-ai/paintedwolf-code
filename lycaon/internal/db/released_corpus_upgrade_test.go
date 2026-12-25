@@ -222,10 +222,12 @@ func sqliteShadowTable(table string) bool {
 // retiredByRegisteredSteps names released tables a registered step replaces,
 // with the successor that carries their rows. SourceNamespace drops
 // source_checkpoint_entries without a successor; checkpoints keep their
-// snapshot identity in source_checkpoints.
+// snapshot identity in source_checkpoints. DocumentEntries settles
+// editor_retargets in the documents themselves.
 var retiredByRegisteredSteps = map[string]string{
 	"delegations":               "workers",
 	"delegation_legs":           "workers",
+	"editor_retargets":          "",
 	"live_model_outputs":        "",
 	"source_branch_heads":       "source_head_entries",
 	"source_checkpoint_entries": "",

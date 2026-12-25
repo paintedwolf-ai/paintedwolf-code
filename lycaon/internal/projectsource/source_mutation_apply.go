@@ -79,7 +79,8 @@ func verifySourceMutationApplied(ctx context.Context, plan *sourceMutationPlan, 
 		}
 		return ErrSourceMutationDiverged
 	case "rename":
-		if sourceMutationPathExists(plan.FromAbs) || !sourceMutationPathExists(plan.ToAbs) {
+		// Another file may have taken the old path since.
+		if !sourceMutationPathExists(plan.ToAbs) || requireSourceIdentity(plan.FromAbs, plan.EntryIdentity) == nil {
 			return ErrSourceMutationDiverged
 		}
 		identity := plan.EntryIdentity

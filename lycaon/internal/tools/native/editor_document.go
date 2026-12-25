@@ -178,6 +178,10 @@ func retryEditorOperation[T any](ctx context.Context, path string, body func() (
 	var err error
 	for attempt := 0; attempt < editorDocumentRetries; attempt++ {
 		out, err = body()
+		var unavailable *tools.EditorFileUnavailable
+		if errors.As(err, &unavailable) {
+			return zero, unavailable.Reject(path)
+		}
 		if !errors.Is(err, tools.ErrEditorDocumentMoved) {
 			return out, err
 		}

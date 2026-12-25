@@ -280,6 +280,7 @@
         "editor_root_detached",
         "source_presentation_effect_changed",
         "source_already_exists",
+        "source_has_unsaved_text",
         "source_cross_root",
         "source_not_empty",
         "source_inventory_pending",
@@ -480,6 +481,7 @@
         ],
         "document_command_unsettled": [
           "internal_error",
+          "source_unavailable",
           "rate_limited",
           "host_fault",
           "unauthorized"
@@ -512,6 +514,7 @@
           "source_write_conflict",
           "editor_revision_conflict",
           "source_already_exists",
+          "source_has_unsaved_text",
           "source_not_empty",
           "source_version_changed",
           "source_history_not_found",
@@ -2931,11 +2934,6 @@
           "prepared",
           "file_applied",
           "diverged"
-        ],
-        "holds_retarget": [
-          "prepared",
-          "file_applied",
-          "committed"
         ],
         "in_flight": [
           "prepared",

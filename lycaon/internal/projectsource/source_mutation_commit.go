@@ -45,51 +45,46 @@ func (s *sourceSettlement) commitOnce(ctx context.Context, row *sourceMutationRo
 	return deliveries[0], nil
 }
 
-func commitSourceMutationTxWithCache(ctx context.Context, tx *sql.Tx, row *sourceMutationRow, response json.RawMessage, completedPlan any, updatedAt time.Time, history *sourceHistoryEntry, quotaBytes int64, prepared sourceledger.PreparedRecording, cache *sourceledger.TxBatchCache, emitEvent, deferJournalUpdate bool) (*sourcefeed.StagedDelivery, error) {
-	var delivery *sourcefeed.StagedDelivery
-	if row.Plan.Changed {
-		var recorded sourceledger.TrackedFile
-		if prepared != nil {
-			var err error
-			if cache != nil {
-				if batchRec, ok := prepared.(sourceledger.BatchPreparedRecording); ok {
-					recorded, err = batchRec.CommitTxWithCache(ctx, tx, cache)
-				} else {
-					recorded, err = prepared.CommitTx(ctx, tx)
-				}
-			} else {
-				recorded, err = prepared.CommitTx(ctx, tx)
-			}
-			if err != nil {
-				return nil, err
-			}
+func commitSourceMutationTxWithCache(ctx context.Context, tx *sql.Tx, row *sourceMutationRow, response json.RawMessage, completedPlan any, updatedAt time.Time, history *sourceHistoryEntry, quotaBytes int64, prepared sourceledger.PreparedRecording, cache *sourceledger.TxBatchCache, deferJournalUpdate bool) (sourceledger.TrackedFile, error) {
+	var recorded sourceledger.TrackedFile
+	if row.Plan.Changed && prepared != nil {
+		var err error
+		if batchRec, ok := prepared.(sourceledger.BatchPreparedRecording); ok && cache != nil {
+			recorded, err = batchRec.CommitTxWithCache(ctx, tx, cache)
+		} else {
+			recorded, err = prepared.CommitTx(ctx, tx)
 		}
-		if emitEvent {
-			changes := row.Plan.sourceChanges()
-			if row.Plan.Kind == "rename" && len(changes) == 1 {
-				if changes[0].EchoSHA256 == "" && recorded.ContentSHA256 != "" {
-					changes[0].EchoSHA256 = recorded.ContentSHA256
-				}
-				if changes[0].EchoGitOID == "" && recorded.ContentGitOID != "" {
-					changes[0].EchoGitOID = recorded.ContentGitOID
-				}
-			}
-			var err error
-			delivery, err = sourcefeed.EmitBatchTx(ctx, tx, changes)
-			if err != nil {
-				return nil, err
-			}
+		if err != nil {
+			return recorded, err
 		}
 	}
 	if err := commitSourceHistoryTx(ctx, tx, row.Plan, history, quotaBytes, updatedAt); err != nil {
-		return nil, err
+		return recorded, err
 	}
 	if deferJournalUpdate {
-		return delivery, nil
+		return recorded, nil
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE source_mutations SET status=?, response_json=?, error=?, updated_at=?, plan_json=COALESCE(?,plan_json) WHERE id=?`,
 		SourceMutationCommitted, nullableSourceResponse(response), "", updatedAt.Format(time.RFC3339Nano), completedPlan, row.ID)
-	return delivery, err
+	return recorded, err
+}
+
+// stageMutationEvent announces one operation. The records of its transaction
+// are complete by then, so the event can say which documents went along.
+func stageMutationEvent(ctx context.Context, tx *sql.Tx, row *sourceMutationRow, recorded sourceledger.TrackedFile) (*sourcefeed.StagedDelivery, error) {
+	if !row.Plan.Changed {
+		return nil, nil
+	}
+	changes := row.Plan.sourceChanges()
+	if row.Plan.Kind == sourcePlanRename && len(changes) == 1 {
+		if changes[0].EchoSHA256 == "" && recorded.ContentSHA256 != "" {
+			changes[0].EchoSHA256 = recorded.ContentSHA256
+		}
+		if changes[0].EchoGitOID == "" && recorded.ContentGitOID != "" {
+			changes[0].EchoGitOID = recorded.ContentGitOID
+		}
+	}
+	return sourcefeed.EmitBatchTx(ctx, tx, changes)
 }
 
 // noteCommitFailure leaves the operation recoverable at file_applied.

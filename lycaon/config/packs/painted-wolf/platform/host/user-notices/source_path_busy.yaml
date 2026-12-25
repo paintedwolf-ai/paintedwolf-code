@@ -1,8 +1,19 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
-title: "File operation in progress"
+context_schema:
+  optional:
+    - path
+title: File operation not finished
 retryable: true
-message: "Another file operation is using this path."
-suggested_action: "Wait for it to finish, then try again. You can keep editing other files."
+message: >-
+  {% if path %}An earlier operation on "{{ path }}" stopped before it was
+  finished. Nothing else was changed.{% else %}Another file operation is using
+  this path.{% endif %}
+suggested_action: >-
+  {% if path %}Try again: the earlier operation is finished first if possible.
+  If it stops again and is listed below the file tree, choose Retry
+  there.{% else %}Wait for it to finish, then try again.{% endif %} You can keep editing other files.
 scenarios:
   - id: default
+  - id: unfinished
+    vars: {path: notes/draft.md}

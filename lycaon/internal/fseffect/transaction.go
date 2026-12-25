@@ -60,6 +60,8 @@ type ReplaceRequest struct {
 	ReviewStaged func(Target, Result) error
 	// BeforeCommit revalidates the destination under the lock.
 	BeforeCommit func(Target, Result) error
+	// AfterStage sees each step as it ends. Its error stops the effect there.
+	AfterStage func(Stage) error
 }
 
 // RemoveRequest describes a descriptor-relative deletion.
@@ -191,7 +193,7 @@ func lockTarget(loc Location) func() {
 
 // Replace atomically commits a stream through one held parent.
 func Replace(req ReplaceRequest) (Result, error) {
-	return replace(req, nil)
+	return replace(req, req.AfterStage)
 }
 
 // PathLocation scopes an effect to a file's immediate parent.
@@ -199,22 +201,22 @@ func PathLocation(abs string) Location {
 	return Location{Root: filepath.Dir(abs), Rel: filepath.Base(abs)}
 }
 
-// stage names one step of Replace. Tests inject faults between stages.
-type stage string
+// Stage names one step of Replace.
+type Stage string
 
 const (
-	stageCreated    stage = "created"
-	stageWritten    stage = "written"
-	stageModeSet    stage = "mode-set"
-	stageFileSynced stage = "file-synced"
-	stageFileClosed stage = "file-closed"
-	stageValidated  stage = "validated"
-	stageRenamed    stage = "renamed"
-	stageDirSynced  stage = "directory-synced"
-	stageVerified   stage = "verified"
+	stageCreated    Stage = "created"
+	stageWritten    Stage = "written"
+	stageModeSet    Stage = "mode-set"
+	stageFileSynced Stage = "file-synced"
+	stageFileClosed Stage = "file-closed"
+	stageValidated  Stage = "validated"
+	stageRenamed    Stage = "renamed"
+	stageDirSynced  Stage = "directory-synced"
+	stageVerified   Stage = "verified"
 )
 
-func injectAt(inject func(stage) error, at stage) error {
+func injectAt(inject func(Stage) error, at Stage) error {
 	if inject == nil {
 		return nil
 	}

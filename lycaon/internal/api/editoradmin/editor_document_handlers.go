@@ -498,6 +498,7 @@ func (s *Handler) writeConfinedDocumentError(w http.ResponseWriter, r *http.Requ
 
 func (s *Handler) writeEditorDocumentError(w http.ResponseWriter, r *http.Request, err error) {
 	var rejected *documentcore.Rejected
+	var unfinished *projectsource.UnfinishedOperationError
 	if errors.As(err, &rejected) {
 		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest,
 			map[string]any{"reject_code": rejected.Code, "reason": "the document update could not be accepted"},
@@ -512,8 +513,12 @@ func (s *Handler) writeEditorDocumentError(w http.ResponseWriter, r *http.Reques
 		s.responses.Fail(w, wire.ApiErrorCodeWorktreeNotFound, "That checkout is not registered for this repository.")
 	case errors.Is(err, worktrees.ErrCheckoutRetired), errors.Is(err, worktrees.ErrCheckoutUnavailable):
 		s.responses.Fail(w, wire.ApiErrorCodeWorktreeUnavailable, "That checkout is no longer available on disk.")
+	case errors.As(err, &unfinished):
+		s.responses.FailDetails(w, wire.ApiErrorCodeSourcePathBusy, map[string]any{"path": unfinished.Path}, unfinished.Error())
 	case errors.Is(err, projectsource.ErrSourceBusy):
 		s.responses.Fail(w, wire.ApiErrorCodeSourcePathBusy, "another file operation is using this path")
+	case errors.Is(err, editordoc.ErrFileUnread):
+		s.responses.Fail(w, wire.ApiErrorCodeSourceUnavailable, "The file can't be read right now, so your changes aren't in it yet. They're kept here. Save again once the file can be read.")
 	case errors.Is(err, editordoc.ErrInvalidEOL):
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "line ending must be lf or crlf")
 	case errors.Is(err, textfile.ErrRawTooLarge), errors.Is(err, textfile.ErrTextTooLarge), errors.Is(err, projectsource.ErrSourceWriteTooLarge):

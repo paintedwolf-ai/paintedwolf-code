@@ -86,11 +86,11 @@ describe("FilesEditor", () => {
       intent: "permanent",
       rootId: "r1",
       rootLabel: "repo",
-      path: "big.bin",
+      fileId: "file-big.bin", path: "big.bin",
     });
     applyFilesBufferLoad(PROJECT, key, {
       ...PROJECT_SOURCE_IDENTITY,
-      file_id: "",
+      file_id: "file-big.bin",
       version_id: "",
       path: "big.bin",
       content: "",
@@ -154,12 +154,12 @@ describe("FilesEditor", () => {
       intent: "permanent",
       rootId: "r1",
       rootLabel: "repo",
-      path: "src/main.ts",
+      fileId: "file-src/main.ts", path: "src/main.ts",
       revealLine: 3,
     });
     applyFilesBufferLoad(PROJECT, key, {
       ...PROJECT_SOURCE_IDENTITY,
-      file_id: "",
+      file_id: "file-src/main.ts",
       version_id: "",
       path: "src/main.ts",
       content: "line1\nline2\nline3 target\nline4\n",
@@ -181,13 +181,13 @@ describe("FilesEditor", () => {
       intent: "permanent",
       rootId: "r1",
       rootLabel: "repo",
-      path: "src/main.ts",
+      fileId: "file-src/main.ts", path: "src/main.ts",
       revealLine: 3,
       revealFocus: true,
     });
     applyFilesBufferLoad(PROJECT, key, {
       ...PROJECT_SOURCE_IDENTITY,
-      file_id: "",
+      file_id: "file-src/main.ts",
       version_id: "",
       path: "src/main.ts",
       content: "line1\nline2\nline3 target\nline4\n",

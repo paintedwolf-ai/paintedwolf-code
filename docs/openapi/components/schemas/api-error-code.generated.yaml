@@ -198,6 +198,7 @@ components:
         - editor_root_detached
         - source_presentation_effect_changed
         - source_already_exists
+        - source_has_unsaved_text
         - source_cross_root
         - source_not_empty
         - source_inventory_pending

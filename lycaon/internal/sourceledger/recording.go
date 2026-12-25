@@ -52,11 +52,11 @@ func (s *Store) RecordBatch(ctx context.Context, inputs []RecordInput) error {
 }
 
 func (s *Store) recordBatchTx(ctx context.Context, q *db.Queries, inputs []preparedRecord) error {
-	_, err := s.recordBatchIdentityTx(ctx, q, inputs, nil)
+	_, err := s.recordBatchIdentityTx(ctx, q, inputs, nil, &movedDocuments{})
 	return err
 }
 
-func (s *Store) recordBatchIdentityTx(ctx context.Context, q *db.Queries, inputs []preparedRecord, cache *TxBatchCache) (TrackedFile, error) {
+func (s *Store) recordBatchIdentityTx(ctx context.Context, q *db.Queries, inputs []preparedRecord, cache *TxBatchCache, documents *movedDocuments) (TrackedFile, error) {
 	if cache != nil && cache.tx != nil && cache.freshOperations && len(inputs) == 1 {
 		if recorded, ok, err := s.bufferCreateEffect(ctx, q, inputs[0], cache); ok || err != nil {
 			return recorded, err
@@ -101,15 +101,21 @@ func (s *Store) recordBatchIdentityTx(ctx context.Context, q *db.Queries, inputs
 	}); err != nil {
 		return recorded, err
 	}
+	if cache != nil {
+		documents = cache.sharedMoves(documents)
+	}
 	for _, in := range inputs {
-		if err := s.recordEffectWithCache(ctx, q, operationID, in, &recorded, cache); err != nil {
+		if err := s.recordEffectWithCache(ctx, q, operationID, in, &recorded, cache, documents); err != nil {
 			return recorded, err
 		}
 		if err := s.referenceMutationChatFile(ctx, q, in.RecordInput, recorded.FileID); err != nil {
 			return recorded, err
 		}
 	}
-	return recorded, nil
+	if cache != nil {
+		return recorded, nil
+	}
+	return recorded, documents.settle(ctx, q)
 }
 
 func (s *Store) bufferCreateEffect(ctx context.Context, q *db.Queries, in preparedRecord, cache *TxBatchCache) (TrackedFile, bool, error) {
@@ -225,7 +231,7 @@ func (s *Store) operationPerson(ctx context.Context, in RecordInput) (string, er
 }
 
 // recordEffectWithCache lands one effect and reports the file and version it produced.
-func (s *Store) recordEffectWithCache(ctx context.Context, q *db.Queries, operationID string, in preparedRecord, recorded *TrackedFile, cache *TxBatchCache) error {
+func (s *Store) recordEffectWithCache(ctx context.Context, q *db.Queries, operationID string, in preparedRecord, recorded *TrackedFile, cache *TxBatchCache, documents *movedDocuments) error {
 	if recovery := in.NativeRecovery; recovery != nil && recovery.Restore && recovery.Key != "" {
 		fileID, err := q.GetSourceRecoveryFile(ctx, db.GetSourceRecoveryFileParams{ProjectID: in.ProjectID, BranchID: in.BranchID.String(), RootID: in.RootID, OperationKey: recovery.Key})
 		if err != nil {
@@ -354,11 +360,7 @@ func (s *Store) recordEffectWithCache(ctx context.Context, q *db.Queries, operat
 	}, cache); err != nil {
 		return err
 	}
-	if in.Op == api.SourceChangeOpRename && in.FromRootID != in.RootID && in.FromPath != "" {
-		if err := db.RetargetEditorDocument(ctx, q, in.ProjectID, in.BranchID.String(), fileID, in.FromRootID, in.FromPath, in.RootID, in.Path, in.TS); err != nil {
-			return err
-		}
-	}
+	documents.follow(in.RecordInput, fileID, priorHead, ordinal)
 	hasAgent, err := recordPublicationAuthorship(ctx, q, beforeVersionID, afterVersionID, effectID, in.RecordInput)
 	if err != nil {
 		return err
@@ -416,6 +418,9 @@ func updateLineAttributionWithState(
 	fileID, effectID string,
 	isNewFile bool,
 ) error {
+	if in.Origin == api.SourceChangeOriginExternal && in.Op == api.SourceChangeOpRename && in.AfterSHA256 == in.BeforeSHA256 {
+		return nil
+	}
 	if in.Origin == api.SourceChangeOriginExternal || in.Op == api.SourceChangeOpDelete {
 		if isNewFile {
 			return nil

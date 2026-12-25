@@ -207,6 +207,7 @@ func (m replicaManager) projectReplica(ctx context.Context, d *Document, vectorF
 
 func (l *LifecycleService) Close(ctx context.Context) error {
 	s := l.s
+	s.closeOnce.Do(func() { close(s.closing) })
 	s.ops.Lock()
 	defer s.ops.Unlock()
 	s.closePresence()

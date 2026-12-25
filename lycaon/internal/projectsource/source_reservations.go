@@ -22,6 +22,13 @@ type SourcePaths struct {
 
 var ErrSourceBusy = errors.New("source path has a file operation in progress")
 
+// PathReserved is ErrSourceBusy for a path another operation holds. Released
+// closes when that operation lets go.
+type PathReserved struct{ Released <-chan struct{} }
+
+func (*PathReserved) Error() string { return ErrSourceBusy.Error() }
+func (*PathReserved) Unwrap() error { return ErrSourceBusy }
+
 // ReserveSourcePath coordinates document publication with lifecycle operations.
 func (s *SourcePaths) ReserveSourcePath(root, path string) (func(), error) {
 	if s == nil {
@@ -31,11 +38,11 @@ func (s *SourcePaths) ReserveSourcePath(root, path string) (func(), error) {
 }
 
 type sourceReservation struct {
-	paths []string
+	paths    []string
+	released chan struct{}
 }
 
-// Path reservations span preparation and publication across user and agent mutations.
-func (s *SourcePaths) reserveSourcePlan(plan sourceMutationPlan) (func(), error) {
+func planPaths(plan sourceMutationPlan) []string {
 	var paths []string
 	var collect func(sourceMutationPlan)
 	collect = func(p sourceMutationPlan) {
@@ -59,18 +66,40 @@ func (s *SourcePaths) reserveSourcePlan(plan sourceMutationPlan) (func(), error)
 		}
 	}
 	collect(plan)
+	return paths
+}
+
+// running reports whether an operation holds a path of the plan.
+func (s *SourcePaths) running(plan sourceMutationPlan) bool {
+	paths := planPaths(plan)
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
+	return s.heldLocked(paths) != nil
+}
+
+// heldLocked is the reservation in the way of the paths, if there is one.
+func (s *SourcePaths) heldLocked(paths []string) *sourceReservation {
 	for held := range s.reservations {
 		for _, a := range held.paths {
 			for _, b := range paths {
 				if overlappingSourcePaths(a, b) {
-					return nil, ErrSourceBusy
+					return held
 				}
 			}
 		}
 	}
-	held := &sourceReservation{paths: paths}
+	return nil
+}
+
+// Path reservations span preparation and publication across user and agent mutations.
+func (s *SourcePaths) reserveSourcePlan(plan sourceMutationPlan) (func(), error) {
+	paths := planPaths(plan)
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	if held := s.heldLocked(paths); held != nil {
+		return nil, &PathReserved{Released: held.released}
+	}
+	held := &sourceReservation{paths: paths, released: make(chan struct{})}
 	if s.reservations == nil {
 		s.reservations = make(map[*sourceReservation]struct{})
 	}
@@ -83,7 +112,7 @@ func (s *SourcePaths) reserveSourcePlan(plan sourceMutationPlan) (func(), error)
 	}
 	return func() {
 		s.stateMu.Lock()
-		delete(s.reservations, held)
+		s.free(held)
 		s.stateMu.Unlock()
 		for _, release := range releasePrivate {
 			release()
@@ -144,11 +173,11 @@ func (s *SourcePaths) reserveBatchEffects(effects []sourceeffect.Plan) (func(), 
 	for held := range s.reservations {
 		for _, a := range held.paths {
 			if seen[a] || ancestors[a] {
-				return nil, ErrSourceBusy
+				return nil, &PathReserved{Released: held.released}
 			}
 			for dir := filepath.ToSlash(filepath.Dir(a)); dir != "." && dir != "/"; dir = filepath.ToSlash(filepath.Dir(dir)) {
 				if seen[dir] {
-					return nil, ErrSourceBusy
+					return nil, &PathReserved{Released: held.released}
 				}
 				if checkedHeldDirs[dir] {
 					break
@@ -157,16 +186,24 @@ func (s *SourcePaths) reserveBatchEffects(effects []sourceeffect.Plan) (func(), 
 			}
 		}
 	}
-	held := &sourceReservation{paths: paths}
+	held := &sourceReservation{paths: paths, released: make(chan struct{})}
 	if s.reservations == nil {
 		s.reservations = make(map[*sourceReservation]struct{})
 	}
 	s.reservations[held] = struct{}{}
 	return func() {
 		s.stateMu.Lock()
-		delete(s.reservations, held)
+		s.free(held)
 		s.stateMu.Unlock()
 	}, nil
+}
+
+// free ends a reservation, once. The caller holds stateMu.
+func (s *SourcePaths) free(held *sourceReservation) {
+	if _, ok := s.reservations[held]; ok {
+		delete(s.reservations, held)
+		close(held.released)
+	}
 }
 
 // Lifecycle history is ordered independently of ordinary document writes.

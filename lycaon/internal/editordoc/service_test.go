@@ -41,7 +41,7 @@ func (f fixedRoots) Get(context.Context, string) (*project.Project, error) { ret
 func TestSourceLifecycleReservationKeepsUnrelatedEditorSavesAvailable(t *testing.T) {
 	f := newAgentFixture(t, map[string]string{"a.txt": "before", "b.txt": "before"})
 	mutations := projectsource.NewSourceMutationService(f.store.db, f.recorder.Store)
-	f.service.SetSourcePaths(mutations.Paths)
+	f.service.SetSourceMutations(mutations)
 	documents := make(map[string]*Document)
 	for _, name := range []string{"a.txt", "b.txt"} {
 		d, err := f.service.Open(t.Context(), f.project, name, f.rootID, "", "window", nil)
@@ -54,24 +54,29 @@ func TestSourceLifecycleReservationKeepsUnrelatedEditorSavesAvailable(t *testing
 	testutil.FailErr(t, "reserve lifecycle source", err)
 	defer release()
 	a, b := documents["a.txt"], documents["b.txt"]
-	id := uuid.NewString()
-	_, err = f.service.Save(t.Context(), f.project, a.ID, "window", id, "", 0, a.Revision)
-	if !errors.Is(err, projectsource.ErrSourceBusy) {
-		t.Fatalf("related save error=%v", err)
-	}
-	if f.disk(t, "a.txt") != "before" {
-		t.Fatal("reserved source changed")
+	waiting := make(chan error, 1)
+	go func() {
+		_, err := f.service.Save(t.Context(), f.project, a.ID, "window", uuid.NewString(), "", 0, a.Revision)
+		waiting <- err
+	}()
+	_, err = f.service.save(t.Context(), f.project, a.ID, "window", uuid.NewString(), "", 0, a.Revision)
+	if !errors.Is(err, projectsource.ErrSourceBusy) || f.disk(t, "a.txt") != "before" {
+		t.Fatalf("a save went past the operation that holds its file: %v", err)
 	}
 	_, err = f.service.Save(t.Context(), f.project, b.ID, "window", uuid.NewString(), "", 0, b.Revision)
 	testutil.FailErr(t, "save unrelated document", err)
 	if f.disk(t, "b.txt") != "after" {
 		t.Fatal("unrelated save did not publish")
 	}
+	select {
+	case err := <-waiting:
+		t.Fatalf("the related save ended while its file was held: %v", err)
+	default:
+	}
 	release()
-	_, err = f.service.Save(t.Context(), f.project, a.ID, "window", id, "", 0, a.Revision)
-	testutil.FailErr(t, "retry after lifecycle releases path", err)
+	testutil.FailErr(t, "save once the file is free", <-waiting)
 	if f.disk(t, "a.txt") != "after" {
-		t.Fatal("retry did not preserve the draft")
+		t.Fatal("the waiting save did not publish the draft")
 	}
 }
 
@@ -211,7 +216,7 @@ func TestObserveAndReloadPreserveExplicitUTF16Decoding(t *testing.T) {
 	}
 }
 
-func TestRecoverRetargetMovesOnlyTheRenamedDocumentSubtree(t *testing.T) {
+func TestFolderMoveTakesOnlyItsOwnDocuments(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.db")
 	root := t.TempDir()
 	projectID, rootID := testdbseed.DefaultProjectID, uuid.NewString()
@@ -221,8 +226,8 @@ func TestRecoverRetargetMovesOnlyTheRenamedDocumentSubtree(t *testing.T) {
 		testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, path), []byte(path), 0o644))
 	}
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
-	sourceHistory4 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	service := New(NewStore(sqlDB), sourceHistory4, sourceHistory4.History, fixedRoots{p: p}, documentcore.New)
+	history := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
+	service := New(NewStore(sqlDB), history, history.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 	ids := map[string]string{}
 	for _, path := range []string{"dir/a.txt", "dir/nested/b.txt", "directory/c.txt"} {
@@ -230,28 +235,16 @@ func TestRecoverRetargetMovesOnlyTheRenamedDocumentSubtree(t *testing.T) {
 		testutil.FailErr(t, "open "+path, err)
 		ids[path] = document.ID
 	}
-	operationID := uuid.NewString()
-	intentID, err := service.PrepareRetarget(t.Context(), p, projectsource.SourceRenamePlan{
-		OperationID: operationID, RootID: rootID, From: "dir", To: "moved",
-	})
-	testutil.FailErr(t, "prepare retarget", err)
-	mutations := projectsource.NewSourceMutationService(sqlDB, nil)
-	_, err = mutations.Rename(t.Context(), operationID, p, projectsource.SourceRenameRequest{RootID: rootID, From: "dir", To: "moved"})
-	testutil.FailErr(t, "rename directory", err)
-	if intentID == "" {
-		t.Fatal("retarget intent id is empty")
-	}
 	var changed []string
-	sourceHistory5 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	recovered := New(NewStore(sqlDB), sourceHistory5, sourceHistory5.History, fixedRoots{p: p}, documentcore.New)
-	closeServiceAtCleanup(t, recovered)
-	recovered.SetOnChange(func(_ context.Context, change Change) {
+	service.SetOnChange(func(_ context.Context, change Change) {
 		changed = append(changed, change.Document.Path)
 	})
-	testutil.FailErr(t, "recover retarget", recovered.Recover(t.Context()))
+	mutations := projectsource.NewSourceMutationService(sqlDB, history)
+	_, err := mutations.Rename(t.Context(), uuid.NewString(), p, projectsource.SourceRenameRequest{RootID: rootID, From: "dir", To: "moved"})
+	testutil.FailErr(t, "rename folder", err)
 	for from, path := range map[string]string{"dir/a.txt": "moved/a.txt", "dir/nested/b.txt": "moved/nested/b.txt", "directory/c.txt": "directory/c.txt"} {
-		document, err := recovered.store.Get(t.Context(), ids[from])
-		testutil.FailErr(t, "read retargeted document", err)
+		document, err := service.store.Get(t.Context(), ids[from])
+		testutil.FailErr(t, "read moved document", err)
 		if document.Path != path {
 			t.Fatalf("document path = %q, want %q", document.Path, path)
 		}

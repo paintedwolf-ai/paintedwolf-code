@@ -7,9 +7,12 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/documentcore"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 )
 
@@ -17,6 +20,14 @@ type Ledger interface {
 	sourceledger.FileTracker
 	Prepare(context.Context, []sourceledger.RecordInput) (sourceledger.PreparedRecording, error)
 	PrepareHeldEdit(context.Context, sourceledger.HeldEdit) (sourceledger.PreparedHeldEdit, error)
+	OnDocumentsMoved(func(context.Context, []db.MovedEditorDocument))
+}
+
+// sourceOperations answers for file operations that are not recorded yet and ends
+// them.
+type sourceOperations interface {
+	UnsettledOperation(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (operationID string, err error)
+	SettleOperation(ctx context.Context, operationID string) error
 }
 
 type serviceCore struct {
@@ -25,11 +36,17 @@ type serviceCore struct {
 	ledger        Ledger
 	history       *sourceledger.History
 	sourcePaths   *projectsource.SourcePaths
+	operations    sourceOperations
+	closing       chan struct{}
+	moved         followedMoves
+	closeOnce     sync.Once
 	roots         RootSource
 	ops           sync.RWMutex
 	docLocks      keyedLocks
 	onChange      func(context.Context, Change)
 	beforePublish func(context.Context, *Document, *Mutation)
+	// afterWriteStage sees each step of a save's file replacement and can stop it there.
+	afterWriteStage func(fseffect.Stage) error
 }
 
 type Service struct {
@@ -95,8 +112,10 @@ type LifecycleService struct {
 type filesystemSynchronizer struct{ s *Service }
 type externalReconciler struct{ s *Service }
 
-func (l *LifecycleService) SetSourcePaths(paths *projectsource.SourcePaths) {
-	l.s.sourcePaths = paths
+// SetSourceMutations makes the documents share their files with the project's
+// file operations.
+func (l *LifecycleService) SetSourceMutations(mutations *projectsource.SourceMutationService) {
+	l.s.sourcePaths, l.s.operations = mutations.Paths, mutations
 }
 
 // Change describes the projection needed after one document transition.
@@ -125,6 +144,7 @@ func New(store *Store, ledger Ledger, history *sourceledger.History, roots RootS
 		serviceCore: serviceCore{
 			replicas: replicaRuntime{newEngine: startEngine},
 			store:    store,
+			closing:  make(chan struct{}),
 			ledger:   ledger,
 			history:  history,
 			roots:    roots,
@@ -152,6 +172,7 @@ func New(store *Store, ledger Ledger, history *sourceledger.History, roots RootS
 	s.LifecycleService.s = s
 	s.filesystemSynchronizer.s = s
 	s.externalReconciler.s = s
+	ledger.OnDocumentsMoved(s.documentsMoved)
 	return s
 }
 
@@ -217,17 +238,22 @@ func (s *Service) CurrentSnapshot(ctx context.Context, projectID, documentID str
 	return s.withParticipants(ctx, &copy), nil
 }
 
-// Open admits an editable document with optional client replica state;
-// source viewers use OpenObserved for all file kinds. A deleted path opens
-// its document in the absent state.
+// Open admits an editable document with optional client replica state. A deleted
+// path opens its document in the absent state.
 func (o documentOpener) Open(ctx context.Context, p *project.Project, path, rootID, decodeAs, clientID string, retained *Retained) (*Document, error) {
 	s := o.s
 	p = documentProject(p, rootID)
-	options := documentOpenOptions{join: true, retained: retained}
 	for attempt := 0; ; attempt++ {
 		observation, err := projectsource.ObserveProjectSource(p, projectsource.SourceReadRequest{Path: path, RootID: rootID, DecodeAs: decodeAs})
 		if errors.Is(err, projectsource.ErrSourceNotFound) {
-			d, absentErr := s.openAbsentDocument(ctx, p, path, rootID, clientID, options)
+			if rel, relErr := projectsource.ResolveAbsentSourcePath(p, rootID, path); relErr == nil {
+				if settled, err := s.settlePlace(ctx, p, rootID, rel); err != nil {
+					return nil, err
+				} else if settled {
+					continue
+				}
+			}
+			d, absentErr := s.openAbsentDocument(ctx, p, path, rootID, clientID, retained)
 			if errors.Is(absentErr, projectsource.ErrSourceExists) && attempt == 0 {
 				continue
 			}
@@ -240,17 +266,16 @@ func (o documentOpener) Open(ctx context.Context, p *project.Project, path, root
 		if err != nil {
 			return nil, err
 		}
+		if settled, err := s.settlePlace(ctx, p, read.RootID, read.Path); err != nil {
+			return nil, err
+		} else if settled {
+			continue
+		}
 		if err := validateDocumentAdmission(read); err != nil {
 			return nil, err
 		}
-		return s.openObservedDocument(ctx, p, observation, read, decodeAs, clientID, options)
+		return s.openObservedDocument(ctx, p, observation, read, decodeAs, clientID, retained)
 	}
-}
-
-// OpenedSource pairs the saved observation with the authoritative live draft.
-type OpenedSource struct {
-	Source   *projectsource.SourceReadResult
-	Document *Document
 }
 
 // Retained identifies a replica the client already holds for the document it expects to open.
@@ -260,32 +285,12 @@ type Retained struct {
 	Vector     []byte
 }
 
-// OpenObserved projects an observed source and opens its live document when the text is editable.
-func (o documentOpener) OpenObserved(ctx context.Context, p *project.Project, observation *projectsource.SourceReadObservation, decodeAs, clientID string, retained *Retained) (*OpenedSource, error) {
-	read, err := observation.Project()
-	if err != nil {
-		return nil, err
-	}
-	opened := &OpenedSource{Source: read}
-	if read.OverLimit || read.Binary || read.Encoding == "" || !read.Writable {
-		return opened, nil
-	}
-	opened.Document, err = o.s.openObservedDocument(ctx, p, observation, read, decodeAs, clientID, documentOpenOptions{requireWritable: true, retained: retained})
-	return opened, err
-}
-
-type documentOpenOptions struct {
-	requireWritable bool
-	join            bool
-	retained        *Retained
-}
-
-func (o documentOpenOptions) projectionVector(d *Document) func(head *ReplicaHead) []byte {
+func (r *Retained) projectionVector(d *Document) func(head *ReplicaHead) []byte {
 	return func(head *ReplicaHead) []byte {
-		if o.retained == nil || o.retained.DocumentID != d.ID || o.retained.Epoch != head.Epoch {
+		if r == nil || r.DocumentID != d.ID || r.Epoch != head.Epoch {
 			return nil
 		}
-		return o.retained.Vector
+		return r.Vector
 	}
 }
 

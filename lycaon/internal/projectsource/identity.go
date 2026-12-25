@@ -32,6 +32,7 @@ type RecoveryStorage interface {
 type ProjectSource interface {
 	SourceID() string
 	SourceRoots() []projectroot.RootRef
+	BranchForRoot(rootID string) sourcebranch.ID
 	WorkspaceID() string
 }
 

@@ -2,6 +2,7 @@ package projectadmin
 
 import (
 	"context"
+	"errors"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"log/slog"
 	"net/http"
@@ -82,6 +83,10 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 		mutationCtx = project.WithForcedLifecycle(mutationCtx)
 	}
 	change, err := s.Registry.DetachRoot(mutationCtx, id, rootID)
+	if unsaved, ok := unsavedTextDependents(err); ok {
+		s.Projects.writeRootBusy(w, unsaved)
+		return
+	}
 	if err != nil {
 		s.responses.ProjectRegistryError(w, r, err)
 		return
@@ -155,6 +160,19 @@ func (s *Roots) withEditorDocumentDependents(ctx context.Context, dependents pro
 		})
 	}
 	return dependents, nil
+}
+
+// unsavedTextDependents names the documents whose unsaved text stopped a removal.
+func unsavedTextDependents(err error) (projectcontrol.RootDependents, bool) {
+	var unsaved *project.UnsavedTextError
+	if !errors.As(err, &unsaved) {
+		return projectcontrol.RootDependents{}, false
+	}
+	var dependents projectcontrol.RootDependents
+	for _, document := range unsaved.Documents {
+		dependents.Documents = append(dependents.Documents, projectcontrol.RootDependentDocument{DocumentID: document.ID, Path: document.Path})
+	}
+	return dependents, true
 }
 
 func (s *Roots) forgetRemovedEditorDocuments(dependents projectcontrol.RootDependents) {

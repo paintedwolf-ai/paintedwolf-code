@@ -263,6 +263,8 @@ func TestDocumentErrorsMapToStructuredCodes(t *testing.T) {
 		{&documentcore.Rejected{Code: "stale_update"}, wire.ApiErrorCodeInvalidRequest},
 		{projectsource.ErrSourceEncodingInvalid, wire.ApiErrorCodeInvalidRequest},
 		{projectsource.ErrSourceBusy, wire.ApiErrorCodeSourcePathBusy},
+		{editordoc.ErrFileUnread, wire.ApiErrorCodeSourceUnavailable},
+		{&projectsource.UnfinishedOperationError{Path: "a.txt"}, wire.ApiErrorCodeSourcePathBusy},
 		{editordoc.ErrInvalidEOL, wire.ApiErrorCodeInvalidRequest},
 		{textfile.ErrRawTooLarge, wire.ApiErrorCodeSourceContentTooLarge},
 		{projectsource.ErrSourceWriteTooLarge, wire.ApiErrorCodeSourceContentTooLarge},

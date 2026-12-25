@@ -241,7 +241,7 @@ func OpenWrite(loc Location, appendMode bool, mode os.FileMode) (*os.File, error
 	return f, nil
 }
 
-func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, Result, error) {
+func stageReplace(req ReplaceRequest, inject func(Stage) error) (*Replacement, Result, error) {
 	if req.ExpectedParentIdentity != "" {
 		return nil, Result{}, ErrUnsupported
 	}

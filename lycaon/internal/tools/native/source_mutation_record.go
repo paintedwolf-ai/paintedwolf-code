@@ -13,12 +13,15 @@ import (
 	"github.com/lycaon/lycaon/internal/contextio"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -52,14 +55,30 @@ func prepareAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation 
 	if err == nil && tctx.Effects.Out != nil {
 		tctx.Effects.Out.OwnerRef = journal.ID()
 	}
-	return journal, err
+	return journal, sourceRefusal(err)
+}
+
+// sourceRefusal gives the agent a code for a refusal that it can act on.
+func sourceRefusal(err error) error {
+	var unsaved *projectsource.UnsavedTextError
+	var unfinished *projectsource.UnfinishedOperationError
+	switch {
+	case errors.As(err, &unsaved):
+		return &toolrejection.ToolReject{Code: policycode.MoveUnsavedText, Data: map[string]any{"path": unsaved.Path}, BeforeEffect: true}
+	case errors.As(err, &unfinished):
+		return &toolrejection.ToolReject{Code: policycode.SourceOperationUnfinished, Data: map[string]any{"path": unfinished.Path}, BeforeEffect: true}
+	}
+	return err
 }
 
 func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, apply func() error) error {
+	reported := false
+	defer sourceeffect.FinishUnreported(ctx, &journal, &reported)
 	err := checkAgentMutationPolicies(ctx, tc, mutation)
 	if err == nil {
 		err = apply()
 	}
+	reported = true
 	return finishAgentMutation(ctx, tc, mutation, journal, err)
 }
 
@@ -102,6 +121,7 @@ type agentMutation struct {
 	Op              api.SourceChangeOp
 	AbsPath         string
 	FromAbsPath     string
+	MovedToAbsPath  string
 	After           []byte
 	Before          []byte
 	BeforeSHA256    string
@@ -232,6 +252,12 @@ func agentCommitInputsWithWorkspace(tctx tools.ToolContext, m agentMutation, wor
 	if m.Op == api.SourceChangeOpRename {
 		// The approval previews the overwritten target; history follows the moved entry.
 		in.Before, in.BeforeSHA256, in.BeforeSize = in.After, in.AfterSHA256, in.AfterSize
+	}
+	if m.MovedToAbsPath != "" {
+		toRoot, to, ok := tctx.RecordedWriteLocation(m.MovedToAbsPath)
+		if toBranch, err := tctx.SourceBranch(toRoot.ID); ok && err == nil {
+			in.MovedTo = &sourceledger.MovedTo{BranchID: toBranch, RootID: toRoot.ID, Path: to}
+		}
 	}
 	isDir := m.IsDir
 	if m.IsDir {

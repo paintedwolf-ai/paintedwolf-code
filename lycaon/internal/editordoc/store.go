@@ -175,7 +175,12 @@ func (s *Store) InsertMutation(ctx context.Context, m *Mutation) error {
 	return s.Tx(ctx, func(tx *sql.Tx) error { return s.InsertMutationTx(ctx, tx, m) })
 }
 
+// InsertMutationTx journals a save. A repeat takes the place of the same save
+// that failed.
 func (s *Store) InsertMutationTx(ctx context.Context, tx *sql.Tx, m *Mutation) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM editor_mutations WHERE id=? AND document_id=? AND status=?`, m.ID, m.DocumentID, MutationFailed); err != nil {
+		return err
+	}
 	if err := s.insertMutation(ctx, tx, m); err != nil {
 		return err
 	}
@@ -233,8 +238,10 @@ func (s *Store) updateMutation(ctx context.Context, x execer, m *Mutation) error
 	return err
 }
 
-func (s *Store) PendingMutations(ctx context.Context) ([]*Mutation, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+mutationColumns+pendingMutationsSQL)
+// PendingMutations lists the unfinished saves of one document, or of every
+// document when documentID is empty.
+func (s *Store) PendingMutations(ctx context.Context, documentID string) ([]*Mutation, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+mutationColumns+pendingMutationsSQL, documentID, documentID)
 	if err != nil {
 		return nil, err
 	}
@@ -253,6 +260,27 @@ func (s *Store) PendingMutations(ctx context.Context) ([]*Mutation, error) {
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// visitCompletedSaves offers a document's completed saves, newest first, until
+// visit declines.
+func (s *Store) visitCompletedSaves(ctx context.Context, documentID string, visit func(*Mutation) (bool, error)) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+mutationColumns+` FROM editor_mutations WHERE document_id=? AND status=?
+ ORDER BY draft_revision DESC, created_at DESC, id DESC`, documentID, MutationComplete)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		m, err := s.scanMutation(ctx, rows)
+		if err != nil {
+			return err
+		}
+		if more, err := visit(m); err != nil || !more {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 func nullableString(value string) any {

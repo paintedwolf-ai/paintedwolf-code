@@ -21,14 +21,14 @@ type ObservedDocument = Awaited<ReturnType<typeof observeEditorDocument>>;
 const projectId = "binding-project";
 const disposers: Array<() => void> = [];
 const change: SourceChange = { root_id: "root", path: "file.ts", op: "write", origin: "agent", changed_at: "2026-10-11T00:00:00Z" };
-function source(content: string): ProjectSourceReadResponse {
-  return { file_id: "", version_id: "version", workspace_id: "workspace", workspace_kind: "project",
-    path: "file.ts", content, over_limit: false, writable: true, binary: false,
+function source(content: string, path = "file.ts"): ProjectSourceReadResponse {
+  return { file_id: `file-${path}`, version_id: "version", workspace_id: "workspace", workspace_kind: "project",
+    path, content, over_limit: false, writable: true, binary: false,
     size_bytes: content.length, sha256: content } as ProjectSourceReadResponse;
 }
 function open(path = "file.ts") {
-  const key = openFilesBuffer(projectId, { rootId: "root", rootLabel: "Root", path, intent: "permanent" });
-  applyFilesBufferLoad(projectId, key, { ...source("original"), path });
+  const key = openFilesBuffer(projectId, { rootId: "root", rootLabel: "Root", path, fileId: `file-${path}`, intent: "permanent" });
+  applyFilesBufferLoad(projectId, key, source("original", path));
   return key;
 }
 function deferred<T>() {

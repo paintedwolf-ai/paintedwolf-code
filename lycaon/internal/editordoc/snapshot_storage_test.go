@@ -94,7 +94,12 @@ func TestSaveReplayAfterRetentionDoesNotPublishAgain(t *testing.T) {
 	testutil.FailErr(t, "reserve save", err)
 	_, err = f.service.Save(t.Context(), f.project, d.ID, "window", operation, "", 0, pin.Revision)
 	testutil.FailErr(t, "complete save with lost acknowledgement", err)
-	_, err = f.store.db.ExecContext(t.Context(), `UPDATE editor_mutations SET created_at='2000-01-01T00:00:00Z' WHERE id=?`, operation)
+	newest, err := f.service.CurrentSnapshot(t.Context(), f.project.ID, d.ID)
+	testutil.FailErr(t, "read saved document", err)
+	newestOperation := uuid.NewString()
+	newest, err = f.service.Save(t.Context(), f.project, d.ID, "window", newestOperation, "", 0, newest.Revision)
+	testutil.FailErr(t, "save again", err)
+	_, err = f.store.db.ExecContext(t.Context(), `UPDATE editor_mutations SET created_at='2000-01-01T00:00:00Z'`)
 	testutil.FailErr(t, "age completed response", err)
 	_, err = db.RunMaintenancePass(t.Context(), f.store.db, db.DefaultRetention(), true)
 	testutil.FailErr(t, "compact old response", err)
@@ -105,6 +110,9 @@ func TestSaveReplayAfterRetentionDoesNotPublishAgain(t *testing.T) {
 	}
 	current, err := f.service.CurrentSnapshot(t.Context(), f.project.ID, d.ID)
 	testutil.FailErr(t, "read current document", err)
+	if seen, err := f.service.textSeenAt(t.Context(), current, newest.Revision-1); err != nil || !seen {
+		t.Fatalf("retention forgot what the newest save published: seen=%t, %v", seen, err)
+	}
 	current, err = f.service.ReplaceSnapshot(t.Context(), d.ID, f.project.ID, SnapshotReplacement{DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: current.Revision}, Content: "new unsaved work", EOL: "lf"})
 	testutil.FailErr(t, "type new work", err)
 	resumedPin, err := f.service.PinSave(t.Context(), f.project.ID, d.ID, "window", operation)

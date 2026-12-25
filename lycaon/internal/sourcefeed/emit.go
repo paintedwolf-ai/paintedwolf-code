@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -26,6 +29,7 @@ type Change struct {
 	ProjectID     string                  `json:",omitempty"`
 	WorkspaceID   string                  `json:",omitempty"`
 	WorkspaceKind api.SourceWorkspaceKind `json:",omitempty"`
+	BranchID      sourcebranch.ID         `json:",omitempty"`
 	RootID        string                  `json:",omitempty"`
 	FromRootID    string                  `json:",omitempty"`
 	Path          string                  `json:",omitempty"`
@@ -47,7 +51,9 @@ type Change struct {
 	EchoGitOID   string      `json:"-"`
 	AfterMode    os.FileMode `json:"-"`
 	HasAfterMode bool        `json:"-"`
-	TS           time.Time   `json:",omitempty"`
+	// staying are the paths of open documents that did not go with a rename.
+	staying []string
+	TS      time.Time `json:",omitempty"`
 }
 
 // Sink delivers source events durably.
@@ -191,13 +197,27 @@ func projectSignal(projectID, workspaceID string, resync, gitChanged bool) (api.
 	}, nil
 }
 
+// EmitProjectBatchTx stages changes in a project's attached roots as one event.
+func EmitProjectBatchTx(ctx context.Context, tx *sql.Tx, projectID string, roots []projectroot.RootRef, changes []Change) (*StagedDelivery, error) {
+	workspaceID := sourceworkspace.ID(projectID, roots)
+	for i := range changes {
+		changes[i].ProjectID, changes[i].WorkspaceID, changes[i].WorkspaceKind = projectID, workspaceID, api.SourceWorkspaceKindProject
+	}
+	return EmitBatchTx(ctx, tx, changes)
+}
+
 // EmitTx stages one source event in the caller's transaction.
 func EmitTx(ctx context.Context, tx *sql.Tx, c Change) (*StagedDelivery, error) {
 	return EmitBatchTx(ctx, tx, []Change{c})
 }
 
-// EmitBatchTx stages one bounded batch in the caller's transaction.
+// EmitBatchTx stages one bounded batch in the caller's transaction, which
+// already holds the records of the changes.
 func EmitBatchTx(ctx context.Context, tx *sql.Tx, changes []Change) (*StagedDelivery, error) {
+	changes, err := withStayingDocuments(ctx, tx, changes)
+	if err != nil {
+		return nil, err
+	}
 	prepared, err := prepareChanges(changes, false)
 	if err != nil {
 		return nil, err
@@ -206,6 +226,27 @@ func EmitBatchTx(ctx context.Context, tx *sql.Tx, changes []Change) (*StagedDeli
 		return nil, nil
 	}
 	return stageDelivery(ctx, tx, prepared)
+}
+
+// withStayingDocuments names the open documents that a recorded rename left at
+// their old path.
+func withStayingDocuments(ctx context.Context, tx *sql.Tx, changes []Change) ([]Change, error) {
+	out := slices.Clone(changes)
+	for i, change := range out {
+		if change.Op != api.SourceChangeOpRename || change.FromPath == "" {
+			continue
+		}
+		from := db.EditorPlace{ProjectID: change.ProjectID, BranchID: change.BranchID.String(), RootID: change.FromRootID, Path: change.FromPath}
+		if from.RootID == "" {
+			from.RootID = change.RootID
+		}
+		paths, err := db.EditorDocumentsLeftAt(ctx, db.New(tx), from)
+		if err != nil {
+			return nil, err
+		}
+		out[i].staying = paths
+	}
+	return out, nil
 }
 
 func stageDelivery(ctx context.Context, tx *sql.Tx, prepared preparedChanges) (*StagedDelivery, error) {
@@ -266,19 +307,20 @@ func (c Change) event() api.SourceChange {
 		}
 	}
 	return api.SourceChange{
-		RootID:      strings.TrimSpace(c.RootID),
-		Path:        filepath.ToSlash(strings.TrimSpace(c.Path)),
-		FromRootID:  strings.TrimSpace(c.FromRootID),
-		FromPath:    filepath.ToSlash(strings.TrimSpace(c.FromPath)),
-		Op:          c.Op,
-		Origin:      c.Origin,
-		IsDir:       isDir,
-		SessionID:   strings.TrimSpace(c.SessionID),
-		WorkerID:    strings.TrimSpace(c.JobID),
-		Turn:        c.Turn,
-		ToolCallID:  strings.TrimSpace(c.ToolCallID),
-		AfterSHA256: strings.TrimSpace(c.AfterSHA256),
-		ChangedAt:   ts,
+		RootID:           strings.TrimSpace(c.RootID),
+		Path:             filepath.ToSlash(strings.TrimSpace(c.Path)),
+		FromRootID:       strings.TrimSpace(c.FromRootID),
+		FromPath:         filepath.ToSlash(strings.TrimSpace(c.FromPath)),
+		StayingDocuments: c.staying,
+		Op:               c.Op,
+		Origin:           c.Origin,
+		IsDir:            isDir,
+		SessionID:        strings.TrimSpace(c.SessionID),
+		WorkerID:         strings.TrimSpace(c.JobID),
+		Turn:             c.Turn,
+		ToolCallID:       strings.TrimSpace(c.ToolCallID),
+		AfterSHA256:      strings.TrimSpace(c.AfterSHA256),
+		ChangedAt:        ts,
 	}
 }
 

@@ -43,10 +43,13 @@ function refusalMessage(error: LycaonApiError, count: number): string {
   if (isApiErrorCodeDocumentTooLarge(error.code)) {
     return `The host refused your last ${edits}: the file would exceed the 4 MiB editor limit. Undo restores the refused text.`;
   }
-  if (error.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND) {
-    return `The host no longer has this document, so your last ${edits} could not be delivered. Undo restores the text.`;
-  }
   return `The host refused your last ${edits} (${error.message}). Undo restores the refused text.`;
+}
+
+const GONE_MESSAGE = "The host no longer has this document, so your latest edits are only in this tab. Copy them before you close it.";
+
+function isDocumentGone(error: unknown): boolean {
+  return error instanceof LycaonApiError && error.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND;
 }
 
 export type ReplicaStatus = "preserving" | "pending" | "accepted" | "error";
@@ -82,6 +85,8 @@ export class DocumentReplica {
   error: string | null = null;
   /** What the host last refused and set aside, until the next accepted delivery. */
   refusal: string | null = null;
+  /** The host has ended this document. Undelivered edits stay in the tab, since nothing can accept them. */
+  gone = false;
   accepted: EditorDocument;
   private readonly budget = new DocumentByteBudget();
   private confirmed: Y.Doc;
@@ -373,7 +378,7 @@ export class DocumentReplica {
   }
 
   private scheduleRecovery(): void {
-    if (!this.ready || this.stopped || this.recoveryTimer || this.recovering) return;
+    if (!this.ready || this.stopped || this.gone || this.recoveryTimer || this.recovering) return;
     const delay = Math.min(60_000, 1500 * 2 ** Math.min(this.recoveryFailures++, 6));
     this.recoveryTimer = setTimeout(() => {
       this.recoveryTimer = undefined;
@@ -700,10 +705,9 @@ export class DocumentReplica {
       } catch (error) {
         if (error instanceof LycaonApiError) {
           if (error.code === API_ERROR_CODE.EDITOR_REPLICA_EPOCH || error.code === API_ERROR_CODE.EDITOR_REPLICA_IDENTITY) await this.synchronize();
-          else if (error instanceof LycaonApiError && isApiErrorCodeDocumentUpdateRefusal(error.code)) {
+          else if (!isDocumentGone(error) && isApiErrorCodeDocumentUpdateRefusal(error.code)) {
             // Every later record depends on this one through its clocks.
             this.retireUnacknowledged(refusalMessage(error, remaining.length + 1));
-            if (error.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND) throw error;
             return;
           }
         }
@@ -835,6 +839,10 @@ export class DocumentReplica {
   private fail(error: unknown): void {
     this.error = error instanceof Error ? error.message : String(error);
     this.status = "error";
+    if (isDocumentGone(error)) {
+      this.gone = true;
+      if (this.pendingCount) this.refusal = GONE_MESSAGE;
+    }
     clearTimeout(this.timer);
     this.timer = undefined;
     this.scheduleRecovery();

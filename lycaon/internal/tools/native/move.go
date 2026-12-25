@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
@@ -114,6 +115,9 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 				continue
 			}
 		}
+		if err := checkMoveDestination(ctx, tctx, srcResolved, dstResolved); err != nil {
+			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
+		}
 		if crossRoot && !canRenameOutsideFile(tctx, srcResolved.Abs, dstResolved.Abs) {
 			// The copy operation stages and reviews the destination before publication.
 			// Remove the source only after that publication succeeds.
@@ -136,7 +140,7 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 				continue
 			}
 			if _, err := (&DeleteTool{Boundary: t.Boundary}).Delete(ctx, DeleteInput{
-				Memory: in.Memory, Paths: []string{pair.From}, Recursive: in.Directories,
+				Memory: in.Memory, Paths: []string{pair.From}, Recursive: in.Directories, movedTo: dstResolved.Abs,
 			}, tctx); err != nil {
 				result.DestinationCopied = append(result.DestinationCopied, FilePair{From: fromSlash, To: toSlash})
 				return result, fmt.Errorf("move %s -> %s after copy: %w", pair.From, pair.To, err)
@@ -198,6 +202,19 @@ func (t *MoveTool) moveSource(ctx context.Context, tctx tools.ToolContext, from 
 		return entry, nil
 	}
 	return resolved, nil
+}
+
+// checkMoveDestination refuses a move onto unsaved text before the move sets
+// aside an entry at the destination or copies anything there.
+func checkMoveDestination(ctx context.Context, tc tools.ToolContext, from, to projectpaths.Resolved) error {
+	if tc.Source.SourceMutations == nil {
+		return nil
+	}
+	record, _, recorded := agentCommitInputs(tc, agentMutation{Op: api.SourceChangeOpRename, AbsPath: to.Abs, FromAbsPath: from.Abs})
+	if !recorded {
+		return nil
+	}
+	return sourceRefusal(tc.Source.SourceMutations.CheckMove(ctx, record, to.Abs))
 }
 
 // Only a rename on one physical history branch can keep the original file ID.

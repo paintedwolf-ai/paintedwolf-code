@@ -55,7 +55,7 @@ Payloads live in a device-wide, content-addressed store, published before the da
 
 Create, rename, move, duplicate and move to Trash form a bounded lifecycle history with Undo and Redo, separate from text undo. Locations are directory identities, so moving a folder changes one relationship without touching its descendants.
 
-- Moves are native renames; Undo moves the same entry back and refuses an occupied destination. A cross-filesystem move holds the original until a verified copy is published.
+- Moves are native renames; Undo moves the same entry back and refuses an occupied destination. The record of a move takes the open documents along in one transaction, whoever moved the file: a person, Undo or Redo, an agent, a worker's result or another program. A destination whose document holds unsaved text is occupied even without a file, so the host refuses its own moves there. When another program moves a file onto it, that text stays, and the moved file's document stays at the old path as absent; the event names it. A cross-filesystem move holds the original until a verified copy is published.
 - Deletion uses the system Trash (Foundation on macOS, the freedesktop.org layout on Linux), never permanent removal as a fallback.
 - An agent's removal inside an attached root moves the entry aside into `.paintedwolf/recovery/` as one undoable action, under a bounded quota.
 - Requests are journaled by operation id. Disconnecting does not cancel one, and startup never replays a deletion that had not started.
@@ -108,7 +108,7 @@ Tool contract: [tools.md § The open document is the file](tools.md#the-open-doc
 
 ### Live buffers
 
-There is one document per branch path. An outside change becomes edits against the document's saved checkpoint and merges with unsaved typing, without asking the person to manage a second draft. A file deleted underneath keeps its document as **absent**, and a save recreates it; a rename underneath is followed. Every window joins the same document through its own replica, so a second window never forks a draft and peers never move each other's selection or undo.
+There is one document per branch path. An outside change becomes edits against the document's saved checkpoint and merges with unsaved typing, without asking the person to manage a second draft. A file deleted underneath keeps its document as **absent**, and a save recreates it; a rename underneath is followed. The document belongs to the file, known by its file system entry, so files that trade places keep their own documents. When unsaved text already waits at the new path, both texts stay: the renamed file's document is then absent at its old path. A program that saves by renaming the old file aside keeps its document at the path; if an observation falls between its two renames, the document goes with the file that was set aside, text included, and returns once that file is gone and its old path has a file again. A program that keeps the file it set aside keeps the document there too. Opening a file first finishes a move that a stop interrupted, or says that the path is busy. Every window joins the same document through its own replica, so a second window never forks a draft and peers never move each other's selection or undo.
 
 ### Document residency and recovery
 

@@ -84,7 +84,7 @@ func (s *Inventory) hasTrackingCheckpoint(ctx context.Context, projectID string)
 
 // recordObservation rechecks the observed head before committing its drift.
 func (s *Inventory) recordObservation(ctx context.Context, projectID string, head db.SourceBranchHeads, after *observedFile, transactionID string, cause observationCause) (bool, error) {
-	prepared, err := s.prepareObservation(ctx, projectID, head, after, transactionID, cause)
+	prepared, err := s.prepareObservation(ctx, projectID, pathDrift{head: head, observed: after}, transactionID, cause)
 	if err != nil {
 		return false, err
 	}
@@ -104,9 +104,12 @@ func (s *Inventory) commitObservation(ctx context.Context, prepared *preparedObs
 	if err != nil {
 		return false, err
 	}
-	landed, err := prepared.commit(ctx, tx, scope)
-	if err != nil || !landed {
-		return landed, err
+	holds, err := prepared.holds(ctx, tx, scope)
+	if err != nil || !holds {
+		return false, err
+	}
+	if _, err := prepared.recording.CommitTx(ctx, tx); err != nil {
+		return false, err
 	}
 	return true, tx.Commit()
 }
@@ -114,10 +117,12 @@ func (s *Inventory) commitObservation(ctx context.Context, prepared *preparedObs
 type preparedObservation struct {
 	projectID string
 	head      db.SourceBranchHeads
-	recording PreparedRecording
+	movedTo   *MovedTo
+	recording BatchPreparedRecording
 }
 
-func (s *Inventory) prepareObservation(ctx context.Context, projectID string, head db.SourceBranchHeads, after *observedFile, transactionID string, cause observationCause) (*preparedObservation, error) {
+func (s *Inventory) prepareObservation(ctx context.Context, projectID string, drift pathDrift, transactionID string, cause observationCause) (*preparedObservation, error) {
+	head, after := drift.head, drift.observed
 	op := api.SourceChangeOpWrite
 	var afterBytes []byte
 	afterSHA := ""
@@ -159,15 +164,23 @@ func (s *Inventory) prepareObservation(ctx context.Context, projectID string, he
 		}(),
 		OperationID: transactionID,
 	})
+	if drift.movedTo != nil {
+		in = movedInput(in, *drift.movedTo)
+	}
 	recording, err := s.writer.prepare(ctx, []RecordInput{in})
 	if err != nil {
 		return nil, err
 	}
-	return &preparedObservation{projectID: projectID, head: head, recording: recording}, nil
+	return &preparedObservation{projectID: projectID, head: head, movedTo: drift.movedTo, recording: recording}, nil
 }
 
-func (p *preparedObservation) commit(ctx context.Context, tx *sql.Tx, scope MutationObservationScope) (bool, error) {
+// holds reports whether the observation still applies: no operation of the host
+// has the path, and the record is the one it was compared with.
+func (p *preparedObservation) holds(ctx context.Context, tx *sql.Tx, scope MutationObservationScope) (bool, error) {
 	if scope != nil && scope.Pending(sourcebranch.ID(p.head.BranchID), p.head.RootID, p.head.Path) {
+		return false, nil
+	}
+	if scope != nil && p.movedTo != nil && scope.Pending(p.movedTo.BranchID, p.movedTo.RootID, p.movedTo.Path) {
 		return false, nil
 	}
 	current, err := db.New(tx).GetSourceBranchHeadByFile(ctx, db.GetSourceBranchHeadByFileParams{ProjectID: p.projectID, BranchID: p.head.BranchID, FileID: p.head.FileID})
@@ -178,11 +191,7 @@ func (p *preparedObservation) commit(ctx context.Context, tx *sql.Tx, scope Muta
 		return false, err
 	}
 	head := p.head
-	if current.State != head.State || current.ContentSha256 != head.ContentSha256 || current.VersionID != head.VersionID || current.Ordinal != head.Ordinal {
-		return false, nil
-	}
-	_, err = p.recording.CommitTx(ctx, tx)
-	return err == nil, err
+	return current.State == head.State && current.ContentSha256 == head.ContentSha256 && current.VersionID == head.VersionID && current.Ordinal == head.Ordinal, nil
 }
 
 // recordWindowAdmissions lands a window's admitted files as one operation per

@@ -63,9 +63,11 @@ func (e agentEditPlanner) replayAgentEdit(ctx context.Context, d *Document, in A
 			if err != nil {
 				return nil, err
 			}
-			if err := s.recoverMutation(ctx, p, mutation); err != nil {
+			held, err := s.holdDocument(ctx, p, d.ID)
+			if err != nil {
 				return nil, err
 			}
+			defer held.release()
 			mutation, err = s.store.Mutation(ctx, in.OperationID)
 			if err != nil {
 				return nil, err

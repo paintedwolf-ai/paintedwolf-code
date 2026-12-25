@@ -15,11 +15,13 @@ type PathRef struct {
 	Path   string
 }
 
-// pathDrift is one tracked head whose file no longer holds its bytes.
+// pathDrift is one tracked head whose file no longer holds its bytes, or is at
+// another place.
 type pathDrift struct {
 	head     db.SourceBranchHeads
 	observed *observedFile
 	rootID   string
+	movedTo  *MovedTo
 }
 
 // ObservePaths records tracked-path drift in one transaction, after observing
@@ -47,6 +49,11 @@ func (s *Inventory) observePaths(ctx context.Context, projectID string, roots []
 		rootPaths[root.ID] = cleanRootPath(root.Path)
 	}
 	var failures []error
+	// A file that moved is no longer a deletion at the path it left.
+	moved, err := s.observeMoves(ctx, projectID, roots, placesAmong(refs), transitionByRoot, actor)
+	if err != nil {
+		failures = append(failures, err)
+	}
 	heads, err := s.observedPathHeads(ctx, projectID, roots, refs)
 	if err != nil {
 		failures = append(failures, err)
@@ -80,10 +87,11 @@ func (s *Inventory) observePaths(ctx context.Context, projectID string, roots []
 		}
 		drifts = append(drifts, pathDrift{head: head, observed: observed, rootID: head.RootID})
 	}
-	recorded, err := s.recordPathDrift(ctx, projectID, roots, drifts, transitionByRoot, actor)
+	landed, err := s.recordPathDrift(ctx, projectID, roots, drifts, transitionByRoot, actor)
 	if err != nil {
 		failures = append(failures, err)
 	}
+	recorded := moved + landed
 	// History moved without a path batch of its own; projections re-read.
 	if recorded > 0 {
 		if err := sourcefeed.EmitProjectSignal(ctx, projectID, rootRefsOf(roots)); err != nil {
@@ -93,7 +101,8 @@ func (s *Inventory) observePaths(ctx context.Context, projectID string, roots []
 	return recorded, errors.Join(failures...)
 }
 
-// recordPathDrift lands one batch of observations in one transaction.
+// recordPathDrift lands one batch of observations in one transaction, with
+// the event about those that moved. It returns how many still held.
 func (s *Inventory) recordPathDrift(ctx context.Context, projectID string, roots []RootSpec, drifts []pathDrift, transitionByRoot map[string]string, actor *Contributor) (int, error) {
 	if len(drifts) == 0 {
 		return 0, nil
@@ -107,7 +116,7 @@ func (s *Inventory) recordPathDrift(ctx context.Context, projectID string, roots
 	}()
 	for _, drift := range drifts {
 		cause.gitTransitionID = transitionByRoot[drift.rootID]
-		item, err := s.prepareObservation(ctx, projectID, drift.head, drift.observed, newID(), cause)
+		item, err := s.prepareObservation(ctx, projectID, drift, newID(), cause)
 		if err != nil {
 			return 0, fmt.Errorf("prepare %s: %w", drift.head.Path, err)
 		}
@@ -124,18 +133,36 @@ func (s *Inventory) recordPathDrift(ctx context.Context, projectID string, roots
 	if err != nil {
 		return 0, err
 	}
-	recorded := 0
-	for _, item := range prepared {
-		landed, err := item.commit(ctx, tx, scope)
-		if err != nil {
+	// Files can change places with each other, so every head is compared before
+	// the first record changes one.
+	holds := make([]bool, len(prepared))
+	for i, item := range prepared {
+		if holds[i], err = item.holds(ctx, tx, scope); err != nil {
+			return 0, fmt.Errorf("compare %s: %w", item.head.Path, err)
+		}
+	}
+	cache := NewTxBatchCache(false)
+	cache.BindTx(tx)
+	var recorded []pathDrift
+	for i, item := range prepared {
+		if !holds[i] {
+			continue
+		}
+		if _, err := item.recording.CommitTxWithCache(ctx, tx, cache); err != nil {
 			return 0, fmt.Errorf("record %s: %w", item.head.Path, err)
 		}
-		if landed {
-			recorded++
-		}
+		recorded = append(recorded, drifts[i])
+	}
+	if err := cache.Flush(ctx, tx); err != nil {
+		return 0, fmt.Errorf("move documents: %w", err)
+	}
+	delivery, err := sourcefeed.EmitProjectBatchTx(ctx, tx, projectID, rootRefsOf(roots), observedMoves(recorded))
+	if err != nil {
+		return 0, fmt.Errorf("announce moves: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	return recorded, nil
+	delivery.DeliverCommitted()
+	return len(recorded), nil
 }

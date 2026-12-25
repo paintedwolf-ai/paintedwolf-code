@@ -183,7 +183,10 @@ func (s *Service) applyFile(ctx context.Context, o *Operation, index int, revers
 	if err != nil {
 		return err
 	}
+	reported := false
+	defer sourceeffect.FinishUnreported(ctx, &pending, &reported)
 	applyErr := transition(f, before, after)
+	reported = true
 	return errors.Join(applyErr, pending.Finish(ctx, applyErr))
 }
 

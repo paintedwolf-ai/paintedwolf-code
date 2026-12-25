@@ -6,7 +6,9 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/documentcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -37,6 +39,26 @@ func (e *EditorFileChanged) Error() string {
 }
 
 func (e *EditorFileChanged) Unwrap() error { return ErrEditorExecutionConflict }
+
+// EditorFileUnavailable reports a document whose file takes no change now: its
+// earlier save, or a move of the file, waits for something a person can repair.
+type EditorFileUnavailable struct {
+	// Code is the refusal an agent sees.
+	Code  policycode.Code
+	Path  string
+	Cause error
+}
+
+func (e *EditorFileUnavailable) Error() string {
+	return "the file at " + e.Path + " is unavailable: " + e.Cause.Error()
+}
+
+func (e *EditorFileUnavailable) Unwrap() []error { return []error{e.Reject(e.Path), e.Cause} }
+
+// Reject is that refusal for the file under its displayed path.
+func (e *EditorFileUnavailable) Reject(path string) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{Code: e.Code, Data: map[string]any{"path": path}}
+}
 
 // EditorAgentCall names the agent tool call that causes a document save.
 type EditorAgentCall struct {

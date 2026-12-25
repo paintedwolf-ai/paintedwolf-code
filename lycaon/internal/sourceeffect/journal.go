@@ -3,6 +3,7 @@ package sourceeffect
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -23,6 +24,8 @@ type Journal interface {
 	RecoveryQuotaBytes() int64
 	CanMoveAside(context.Context, fseffect.Location) (bool, error)
 	InspectRemoval(context.Context, fseffect.Location, Memory) (RemovalSnapshot, error)
+	// CheckMove refuses a move onto unsaved text. target is its destination on disk.
+	CheckMove(ctx context.Context, record sourceledger.RecordInput, target string) error
 	PrepareEffect(context.Context, Plan) (Pending, error)
 	PrepareEffects(context.Context, Memory, []Plan) (PendingEffects, error)
 	SettleEffects(context.Context, []PendingEffects) error
@@ -88,6 +91,18 @@ type Pending interface {
 	Finish(context.Context, error) error
 }
 
+// ErrUnreported is the result of an effect whose change stopped without one.
+var ErrUnreported = errors.New("the file change stopped before it reported a result")
+
+// FinishUnreported ends an effect whose change stopped without a result, as a
+// panic does, so nobody waits for its file. Defer it before the change;
+// reported tells whether Finish was reached.
+func FinishUnreported(ctx context.Context, effect *Pending, reported *bool) {
+	if !*reported && *effect != nil {
+		_ = (*effect).Finish(ctx, ErrUnreported)
+	}
+}
+
 // Plan contains the postcondition and attribution used to recover an effect
 // without repeating the filesystem mutation.
 type Plan struct {
@@ -95,6 +110,9 @@ type Plan struct {
 	Change sourcefeed.Change        `json:"change"`
 	Target fseffect.Location        `json:"target"`
 	From   fseffect.Location        `json:"from,omitempty"`
+	// MovedEntry identifies the entry a rename takes from From, because another
+	// file can take that path before recovery looks. The journal fills it in.
+	MovedEntry string `json:"moved_entry,omitempty"`
 	// MetadataOnly effects cannot be inferred from content after interruption.
 	MetadataOnly bool `json:"metadata_only,omitempty"`
 }

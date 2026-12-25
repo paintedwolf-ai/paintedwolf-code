@@ -32,6 +32,8 @@ import (
 type mutationTarget struct {
 	Abs      string
 	Location fseffect.Location
+	// MovedTo is where the entry was copied when its removal ends a move.
+	MovedTo string
 }
 
 func resolvedMutationTarget(resolved projectpaths.Resolved) mutationTarget {
@@ -73,6 +75,8 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 		BeforeSHA256: hashExistingBytes(before), AfterSHA256: textfile.SHA256(after)}
 	var journal sourceeffect.Pending
 	var delivery *secretcap.PreparedDelivery
+	reported := false
+	defer sourceeffect.FinishUnreported(ctx, &journal, &reported)
 	result, err := fseffect.Replace(fseffect.ReplaceRequest{
 		Location: target.Location, Source: bytes.NewReader(after), Mode: 0o644, PreserveMode: true,
 		ReviewStaged: func(current fseffect.Target, _ fseffect.Result) error {
@@ -119,6 +123,7 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 		delivery.Commit(ctx)
 		observeCommittedWorkerWrite(ctx, tctx, target.Abs, mutation.AfterSHA256, int64(len(after)))
 	}
+	reported = true
 	return finishAgentMutation(ctx, tctx, mutation, journal, err)
 }
 
@@ -313,7 +318,7 @@ func removeAgentPathObserved(ctx context.Context, tctx tools.ToolContext, target
 	if before.release != nil {
 		defer before.release()
 	}
-	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs,
+	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs, MovedToAbsPath: target.MovedTo,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size, IsDir: before.isDir, IsLink: before.isLink}
 	if err := measureAgentRemoval(ctx, tctx, target, &mutation, target.Location.Rel); err != nil {
 		return err
@@ -652,9 +657,15 @@ func publishAgentStreams(ctx context.Context, tc tools.ToolContext, memory *tool
 	}
 	pending, err := tc.Source.SourceMutations.PrepareEffects(ctx, memory, plans)
 	if err != nil {
-		return completions, nil, err
+		return completions, nil, sourceRefusal(err)
 	}
 	ids := pending.IDs()
+	reported := false
+	defer func() {
+		if !reported {
+			pending.Close()
+		}
+	}()
 	var publicationErr error
 	for i, stream := range streams {
 		stream.batchPrepared = true
@@ -669,6 +680,7 @@ func publishAgentStreams(ctx context.Context, tc tools.ToolContext, memory *tool
 		}
 	}
 	err = pending.Record(ctx, completions)
+	reported = true
 	if err != nil {
 		pending.Close()
 		pending = nil
@@ -687,9 +699,7 @@ func publishIndividualStreams(ctx context.Context, tc tools.ToolContext, streams
 	completions := make([]sourceeffect.Completion, len(streams))
 	for i, stream := range streams {
 		completions[i].Attempted = true
-		result, err := stream.publish(ctx, tc)
-		completions[i].Result = result
-		completions[i].Err = finishAgentMutation(ctx, tc, stream.mutation, stream.journal, err)
+		completions[i].Result, completions[i].Err = stream.Commit(ctx, tc)
 		if completions[i].Err != nil {
 			return completions, completions[i].Err
 		}
@@ -699,6 +709,9 @@ func publishIndividualStreams(ctx context.Context, tc tools.ToolContext, streams
 
 // Commit publishes and settles one attributed stream.
 func (s *agentStreamStage) Commit(ctx context.Context, tc tools.ToolContext) (fseffect.Result, error) {
+	reported := false
+	defer sourceeffect.FinishUnreported(ctx, &s.journal, &reported)
 	result, err := s.publish(ctx, tc)
+	reported = true
 	return result, finishAgentMutation(ctx, tc, s.mutation, s.journal, err)
 }

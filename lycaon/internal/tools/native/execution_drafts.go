@@ -40,6 +40,10 @@ func SaveResolvedDrafts(ctx context.Context, tctx tools.ToolContext, resolved pr
 		resolved.ScopeRel, resolved.DisplayPath = changed.Path, address.DisplayPath(changed.Path)
 		return fileChangedConflict(resolved, changed)
 	}
+	var unavailable *tools.EditorFileUnavailable
+	if errors.As(err, &unavailable) {
+		return unavailable.Reject(address.DisplayPath(unavailable.Path))
+	}
 	return err
 }
 

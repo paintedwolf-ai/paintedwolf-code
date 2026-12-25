@@ -31,6 +31,8 @@ type promoteLedgerStub struct {
 	mu         sync.Mutex
 	records    []sourceledger.RecordInput
 	firstWrite []string
+	// fileIDs names the file of each path in the worker's history.
+	fileIDs map[string]string
 }
 
 func (s *promoteLedgerStub) Record(_ context.Context, in sourceledger.RecordInput) error {
@@ -87,8 +89,8 @@ func (s *promoteLedgerStub) RecordBatch(ctx context.Context, inputs []sourceledg
 	return nil
 }
 
-func (s *promoteLedgerStub) JobVersionForPath(context.Context, string, string, string, string) (string, string, error) {
-	return "", "", nil
+func (s *promoteLedgerStub) JobVersionForPath(_ context.Context, _, _, _, path string) (string, string, error) {
+	return s.fileIDs[path], "", nil
 }
 func (s *promoteLedgerStub) JobPathFirstWriteOrder(context.Context, string, string) ([]string, error) {
 	return append([]string(nil), s.firstWrite...), nil
@@ -316,6 +318,8 @@ type editorSyncPromotion struct {
 	rootID  string
 	ledger  *promoteLedgerStub
 	docs    *mockDocumentSynchronizer
+	overlay string
+	task    *api.WorkerTask
 }
 
 func newEditorSyncPromotion(t *testing.T, store *mergeStoreStub) editorSyncPromotion {
@@ -366,7 +370,7 @@ func newEditorSyncPromotion(t *testing.T, store *mergeStoreStub) editorSyncPromo
 		Projects:  projects,
 		Documents: syncStub,
 	}
-	return editorSyncPromotion{svc: svc, primary: primary, rootID: rootID, ledger: ledger, docs: syncStub}
+	return editorSyncPromotion{svc: svc, primary: primary, rootID: rootID, ledger: ledger, docs: syncStub, overlay: overlay, task: task}
 }
 
 func TestPromoteOverlaySynchronizesEditorDocuments(t *testing.T) {
@@ -401,6 +405,31 @@ func TestPromoteOverlaySynchronizesEditorDocuments(t *testing.T) {
 	rec := ledger.records[0]
 	if rec.TextBefore == nil || rec.TextBefore.Revision != 1 || rec.TextAfter == nil || rec.TextAfter.Revision != 2 {
 		t.Fatalf("TextBefore/TextAfter not passed to record: before=%+v after=%+v", rec.TextBefore, rec.TextAfter)
+	}
+}
+
+func TestPromotedMoveIsAnnouncedAsAMove(t *testing.T) {
+	f := newEditorSyncPromotion(t, &mergeStoreStub{})
+	f.svc.Documents = nil
+	f.task.Scope.Paths = []string{"**"}
+	testutil.FailErr(t, "move the file in the worker's folder", os.Rename(filepath.Join(f.overlay, "edited.go"), filepath.Join(f.overlay, "moved.go")))
+	testutil.FailErr(t, "write a new file", os.WriteFile(filepath.Join(f.overlay, "new.go"), []byte("new\n"), 0o644))
+	f.ledger.fileIDs = map[string]string{"edited.go": "file-1", "moved.go": "file-1", "new.go": "file-2"}
+	feed := &captureFeed{}
+	t.Cleanup(sourcefeed.Bind(feed))
+
+	out, err := f.svc.PromoteOverlay(context.Background(), "parent-coord", "job-sync", api.PromoteOverlayInput{})
+	testutil.FailErr(t, "PromoteOverlay", err)
+	if out.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("status=%q want merged", out.Status)
+	}
+	got := map[string]api.SourceChange{}
+	for _, change := range feed.events() {
+		got[change.Path] = change
+	}
+	moved := got["moved.go"]
+	if len(got) != 2 || moved.Op != api.SourceChangeOpRename || moved.FromPath != "edited.go" || moved.FromRootID != f.rootID || got["new.go"].Op != api.SourceChangeOpCreate {
+		t.Fatalf("announced %+v, want edited.go moved to moved.go and new.go created", got)
 	}
 }
 

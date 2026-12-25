@@ -90,7 +90,7 @@ func openReplacementParent(req ReplaceRequest) (*openedParent, error) {
 	return parent, nil
 }
 
-func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, Result, error) {
+func stageReplace(req ReplaceRequest, inject func(Stage) error) (*Replacement, Result, error) {
 	if req.Source == nil {
 		return nil, Result{}, fmt.Errorf("atomic filesystem effect request is incomplete")
 	}

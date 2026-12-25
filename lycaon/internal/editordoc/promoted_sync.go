@@ -102,8 +102,9 @@ func (f filesystemSynchronizer) holdPromotedDocuments(ctx context.Context, p *pr
 			return nil, err
 		}
 		release, err := s.reserveDocumentSource(ctx, p, d)
-		// Another file operation owns the path; observation settles the document after it.
-		if errors.Is(err, projectsource.ErrSourceBusy) {
+		// The document has left the path, or another operation has the file;
+		// observation settles the document after it.
+		if errors.Is(err, projectsource.ErrSourceBusy) || errors.Is(err, ErrNotFound) {
 			continue
 		}
 		if err != nil {
@@ -189,6 +190,7 @@ func (h *promotedDocumentHold) Release(ctx context.Context, committed bool) {
 		if publish {
 			imported[staged.ref] = struct{}{}
 			s.changed(ctx, &staged.replica.next, true)
+			s.noteEntry(ctx, h.project, &staged.replica.next)
 		}
 	}
 	if h.unlockDocs != nil {

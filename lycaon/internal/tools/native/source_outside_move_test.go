@@ -26,6 +26,12 @@ import (
 )
 
 func TestNativeMoveAndAttachKeepFileAndDocumentIdentity(t *testing.T) {
+	for name, open := range map[string]bool{"open document": true, "no document": false} {
+		t.Run(name, func(t *testing.T) { moveOutsideAndAttach(t, open) })
+	}
+}
+
+func moveOutsideAndAttach(t *testing.T, open bool) {
 	ctx := t.Context()
 	st, tctx, inside, outside := outsideNativeFixture(t)
 	database := st.LedgerDB()
@@ -35,12 +41,14 @@ func TestNativeMoveAndAttachKeepFileAndDocumentIdentity(t *testing.T) {
 	original, err := st.TrackFile(ctx, sourceledger.TrackInput{ProjectID: "p1", RootID: "r1", Path: "start.txt",
 		EntryKind: sourceledger.EntryKindFile, SHA256: textfile.SHA256([]byte("original\n")), Content: []byte("original\n"), Size: 9})
 	testutil.FailErr(t, "track original file", err)
-	_, err = database.ExecContext(ctx, `INSERT INTO editor_documents (
-		branch_id, id, project_id, file_id, root_id, path, draft, base_content, base_sha256, encoding,
-		size_bytes, eol, base_eol, dirty, created_at, updated_at, opened_at
-	) VALUES ('', 'doc', 'p1', ?, 'r1', 'start.txt', 'draft', 'original', ?, 'utf-8', 9, 'lf', 'lf', 1, ?, ?, ?)`,
-		original.FileID, textfile.SHA256([]byte("original\n")), now, now, now)
-	testutil.FailErr(t, "seed dirty document", err)
+	if open {
+		_, err = database.ExecContext(ctx, `INSERT INTO editor_documents (
+			branch_id, id, project_id, file_id, root_id, path, draft, base_content, base_sha256, encoding,
+			size_bytes, eol, base_eol, dirty, created_at, updated_at, opened_at
+		) VALUES ('', 'doc', 'p1', ?, 'r1', 'start.txt', 'draft', 'original', ?, 'utf-8', 9, 'lf', 'lf', 1, ?, ?, ?)`,
+			original.FileID, textfile.SHA256([]byte("original\n")), now, now, now)
+		testutil.FailErr(t, "seed dirty document", err)
+	}
 
 	tctx.Files.ApprovedFileAccess = []pathgrant.Path{{Path: fspath.CanonicalPath(moved), Access: pathgrant.AccessWrite}}
 	tool := &MoveTool{Boundary: nativefixture.Boundary(t)}
@@ -58,6 +66,9 @@ func TestNativeMoveAndAttachKeepFileAndDocumentIdentity(t *testing.T) {
 		testutil.FailErr(t, "resolve moved head", err)
 		if head.FileID != original.FileID {
 			t.Fatalf("head identity = %s, want %s", head.FileID, original.FileID)
+		}
+		if !open {
+			return
 		}
 		var docRoot, docPath, docDraft string
 		var dirty bool

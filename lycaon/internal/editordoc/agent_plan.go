@@ -21,8 +21,12 @@ func (e agentEditPlanner) planAgentEdit(ctx context.Context, current *Document, 
 	if err != nil {
 		return nil, err
 	}
+	seen, err := s.textSeenAt(ctx, current, in.ExpectedRevision)
+	if err != nil {
+		return nil, err
+	}
 	var base *Document
-	if in.ExpectedRevision != current.Revision {
+	if !seen {
 		base, err = s.pinnedDocument(ctx, current, in.ExpectedRevision)
 		if err != nil {
 			return nil, err

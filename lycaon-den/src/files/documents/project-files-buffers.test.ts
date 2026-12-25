@@ -21,12 +21,14 @@ function openFixture(path: string) {
     rootId: "r1",
     rootLabel: "repo",
     path,
+    fileId: `file-${path}`,
   });
 }
 
-function loadedResponse(content: string) {
+/** The read that answers for the file of an open tab. */
+function loadedResponse(content: string, key: string) {
   return {
-    file_id: "",
+    file_id: key.slice("file:".length),
     version_id: "",
     workspace_id: "workspace-1",
     workspace_kind: "project" as const,
@@ -47,32 +49,32 @@ describe("project-files-buffers", () => {
 
   it("replaces host language metadata on each source read", () => {
     const key = openFixture("orchard.ts");
-    applyFilesBufferLoad(PROJECT, key, { ...loadedResponse("text"), path: "orchard.ts", language: "typescript" });
+    applyFilesBufferLoad(PROJECT, key, { ...loadedResponse("text", key), path: "orchard.ts", language: "typescript" });
     expect(projectFilesState(PROJECT).byKey[key]?.language).toEqual({ path: "orchard.ts", name: "typescript" });
-    applyFilesBufferLoad(PROJECT, key, { ...loadedResponse("text"), path: "orchard.ts" });
+    applyFilesBufferLoad(PROJECT, key, { ...loadedResponse("text", key), path: "orchard.ts" });
     expect(projectFilesState(PROJECT).byKey[key]?.language).toBeUndefined();
   });
 
   it("rejects refreshes from a closed tab when its path reopens", async () => {
     const key = openFixture("reopened.md");
     const first = required(projectFilesState(PROJECT).byKey[key]);
-    applyFilesBufferLoad(PROJECT, key, loadedResponse("first"));
+    applyFilesBufferLoad(PROJECT, key, loadedResponse("first", key));
     expect(projectFilesState(PROJECT).byKey[key]).toBe(first);
     const revision = first.editRevision;
     await closeFilesBuffer(PROJECT, key);
 
     expect(openFixture("reopened.md")).toBe(key);
-    applyFilesBufferLoad(PROJECT, key, loadedResponse("reopened"));
+    applyFilesBufferLoad(PROJECT, key, loadedResponse("reopened", key));
     const reopened = required(projectFilesState(PROJECT).byKey[key]);
     expect(reopened.editRevision).toBe(revision);
     expect(reopened).not.toBe(first);
-    expect(applyFilesBufferRefresh(PROJECT, key, first, revision, loadedResponse("stale"))).toBe(false);
+    expect(applyFilesBufferRefresh(PROJECT, key, first, revision, loadedResponse("stale", key))).toBe(false);
     expect(filesBufferText(reopened)).toBe("reopened");
   });
 
   it.each(["utf-8", "utf-8-bom", "utf-16le", "utf-16le-bom", "utf-16be", "utf-16be-bom"] as const)("keeps authoritative encoding %s when document metadata changes", (encoding) => {
     const key = openFixture("encoding.txt");
-    applyFilesBufferLoad(PROJECT, key, loadedResponse("text"));
+    applyFilesBufferLoad(PROJECT, key, loadedResponse("text", key));
     const document = {
       fileId: "file", documentId: "document", revision: 2,
       diverged: false, absent: false, heldAgentVersionId: null, encoding,
@@ -103,13 +105,13 @@ describe("project-files-buffers", () => {
       // The presented file is open beside it, not in front of it.
       expect(state.order).toEqual([asked, walked]);
 
-      applyFilesBufferLoad(PROJECT, asked, loadedResponse("asked"));
+      applyFilesBufferLoad(PROJECT, asked, loadedResponse("asked", asked));
       expect(projectFilesState(PROJECT).activeKey).toBe(asked);
     });
 
     it("lets a presentation aim once the reader's file is on screen", () => {
       const asked = openFixture("docs/asked.md");
-      applyFilesBufferLoad(PROJECT, asked, loadedResponse("asked"));
+      applyFilesBufferLoad(PROJECT, asked, loadedResponse("asked", asked));
       const walked = present("docs/walked.md", "presentation");
       expect(focusedFilesBufferKey(PROJECT)).toBe(walked);
     });
@@ -152,11 +154,11 @@ describe("project-files-buffers", () => {
     const stable = openFilesBuffer(PROJECT, {
       intent: "permanent", rootId: "r1", rootLabel: "repo", path: "Cargo.toml", fileId: "file-a",
     });
-    applyFilesBufferLoad(PROJECT, stable, { ...loadedResponse("current text"), path: "Cargo.toml", file_id: "file-a" });
+    applyFilesBufferLoad(PROJECT, stable, { ...loadedResponse("current text", stable), path: "Cargo.toml", file_id: "file-a" });
     if (dirty) applyFilesBufferDraft(PROJECT, stable, "unsaved edits");
     const duplicate = openFixture("alias/Cargo.toml");
     const settled = applyFilesBufferLoad(PROJECT, duplicate, {
-      ...loadedResponse("stale disk content"), path: "Cargo.toml", file_id: "file-a",
+      ...loadedResponse("stale disk content", duplicate), path: "Cargo.toml", file_id: "file-a",
     });
     expect(settled).toBe(stable);
     const state = projectFilesState(PROJECT);
@@ -177,12 +179,13 @@ describe("project-files-buffers", () => {
       fileId: "file-a",
     });
     applyFilesBufferLoad(PROJECT, stable, {
-      ...loadedResponse("hello"),
+      ...loadedResponse("hello", stable),
       file_id: "file-a",
       path: "src/a.ts",
     });
 
-    const reopened = openFixture("src/a.ts");
+    const openAtPath = () => openFilesBuffer(PROJECT, { intent: "permanent", rootId: "r1", rootLabel: "repo", path: "src/a.ts" });
+    const reopened = openAtPath();
     expect(reopened).toBe(stable);
     expect(projectFilesState(PROJECT).order).toEqual([stable]);
     expect(projectFilesState(PROJECT).activeKey).toBe(stable);
@@ -196,7 +199,7 @@ describe("project-files-buffers", () => {
     });
     expect(replacement).not.toBe(stable);
     expect(projectFilesState(PROJECT).order).toEqual([stable, replacement]);
-    expect(openFixture("src/a.ts")).toBe(replacement);
+    expect(openAtPath()).toBe(replacement);
     expect(projectFilesState(PROJECT).order).toEqual([stable, replacement]);
   });
 
@@ -205,8 +208,8 @@ describe("project-files-buffers", () => {
     openFixture("a.ts");
     openFixture("b.ts");
     expect(projectFilesState(PROJECT).order).toEqual([
-      fileBufferKey("r1", "a.ts"),
-      fileBufferKey("r1", "b.ts"),
+      fileBufferKey("r1", "a.ts", undefined, "file-a.ts"),
+      fileBufferKey("r1", "b.ts", undefined, "file-b.ts"),
     ]);
   });
 
@@ -239,7 +242,7 @@ describe("project-files-buffers", () => {
   it("clears loading as soon as the source read lands", () => {
     const key = openFixture("a.ts");
     expect(projectFilesState(PROJECT).byKey[key]!.loading).toBe(true);
-    applyFilesBufferLoad(PROJECT, key, loadedResponse("hello"));
+    applyFilesBufferLoad(PROJECT, key, loadedResponse("hello", key));
     const buf = projectFilesState(PROJECT).byKey[key]!;
     expect(buf.loading).toBe(false);
     expect(filesBufferText(required(buf))).toBe("hello");
@@ -247,16 +250,16 @@ describe("project-files-buffers", () => {
 
   it("keeps a document's dirty indication while its first paint waits for replica adoption", () => {
     const key = openFixture("dirty.ts");
-    applyFilesBufferLoad(PROJECT, key, loadedResponse(""), { text: "host draft", eol: "lf", mixed: false, dirty: true });
+    applyFilesBufferLoad(PROJECT, key, loadedResponse("", key), { text: "host draft", eol: "lf", mixed: false, dirty: true });
     expect(projectFilesState(PROJECT).byKey[key]?.dirty).toBe(true);
-    applyFilesBufferLoad(PROJECT, key, loadedResponse(""), { text: "confirmed base", eol: "lf", mixed: false, dirty: false });
+    applyFilesBufferLoad(PROJECT, key, loadedResponse("", key), { text: "confirmed base", eol: "lf", mixed: false, dirty: false });
     expect(projectFilesState(PROJECT).byKey[key]?.dirty).toBe(true);
   });
 
   it("stores encoding and writable from the read", () => {
     const key = openFixture("bom.txt");
     applyFilesBufferLoad(PROJECT, key, {
-      ...loadedResponse("hello"),
+      ...loadedResponse("hello", key),
       encoding: "utf-8-bom",
       writable: false,
     });
@@ -267,7 +270,7 @@ describe("project-files-buffers", () => {
 
   it("keeps the detected EOL and makes an explicit style change savable", () => {
     const key = openFixture("windows.txt");
-    applyFilesBufferLoad(PROJECT, key, loadedResponse("one\r\ntwo\n"));
+    applyFilesBufferLoad(PROJECT, key, loadedResponse("one\r\ntwo\n", key));
     let buf = projectFilesState(PROJECT).byKey[key]!;
     expect(buf.eol).toBe("lf");
     expect(buf.mixedEol).toBe(true);
@@ -284,8 +287,9 @@ describe("project-files-buffers", () => {
       rootId: "r1",
       rootLabel: "repo",
       path: "windows.txt",
+      fileId: "file-windows.txt",
     });
-    applyFilesBufferLoad(PROJECT, key, loadedResponse("one\ntwo\n"));
+    applyFilesBufferLoad(PROJECT, key, loadedResponse("one\ntwo\n", key));
     expect(projectFilesState(PROJECT).byKey[key]!.preview).toBe(true);
 
     setFilesBufferEol(PROJECT, key, "crlf");
@@ -299,9 +303,10 @@ describe("project-files-buffers", () => {
       intent: "transient",
       rootId: "r1",
       rootLabel: "repo",
+      fileId: "file-a.ts",
       path: "a.ts",
     });
-    applyFilesBufferLoad(PROJECT, key, loadedResponse("same"));
+    applyFilesBufferLoad(PROJECT, key, loadedResponse("same", key));
     expect(projectFilesState(PROJECT).byKey[key]!.preview).toBe(true);
 
     applyFilesBufferEditorDocument(PROJECT, key, {
@@ -336,7 +341,7 @@ describe("project-files-buffers", () => {
 
   it("tracks dirty against loaded base content", () => {
     const key = openFixture("src/a.ts");
-    applyFilesBufferLoad(PROJECT, key, loadedResponse("hello"));
+    applyFilesBufferLoad(PROJECT, key, loadedResponse("hello", key));
     const buf = () => projectFilesState(PROJECT).byKey[key]!;
     expect(buf().loading).toBe(false);
     expect(buf().dirty).toBe(false);
@@ -350,7 +355,7 @@ describe("project-files-buffers", () => {
 
   it("marks typing dirty once and leaves later keystrokes off the store", () => {
     const key = openFixture("src/a.ts");
-    applyFilesBufferLoad(PROJECT, key, loadedResponse("hello"));
+    applyFilesBufferLoad(PROJECT, key, loadedResponse("hello", key));
     const buf = () => projectFilesState(PROJECT).byKey[key]!;
     markFilesBufferTyping(PROJECT, key);
     const revision = buf().editRevision;
@@ -362,7 +367,7 @@ describe("project-files-buffers", () => {
 
   it("save rebases the buffer; discard drops the draft", () => {
     const key = openFixture("src/a.ts");
-    applyFilesBufferLoad(PROJECT, key, loadedResponse("base"));
+    applyFilesBufferLoad(PROJECT, key, loadedResponse("base", key));
     applyFilesBufferDraft(PROJECT, key, "edited");
     const buf = () => projectFilesState(PROJECT).byKey[key]!;
 
@@ -389,7 +394,7 @@ describe("project-files-buffers", () => {
 
   it("rebases a completed save without clobbering newer typing", () => {
     const key = openFixture("src/slow-save.ts");
-    applyFilesBufferLoad(PROJECT, key, loadedResponse("base"));
+    applyFilesBufferLoad(PROJECT, key, loadedResponse("base", key));
     applyFilesBufferDraft(PROJECT, key, "sent");
     const sent = projectFilesState(PROJECT).byKey[key]!;
     const editRevision = sent.editRevision;
@@ -415,7 +420,7 @@ describe("project-files-buffers", () => {
 
   it("discard restores the loaded line-ending shape", () => {
     const key = openFixture("mixed.txt");
-    applyFilesBufferLoad(PROJECT, key, loadedResponse("one\r\ntwo\n"));
+    applyFilesBufferLoad(PROJECT, key, loadedResponse("one\r\ntwo\n", key));
     setFilesBufferEol(PROJECT, key, "crlf");
     discardFilesBufferDraft(PROJECT, key);
 
@@ -435,14 +440,14 @@ describe("project-files-buffers", () => {
     expect(projectFilesState(PROJECT).activeKey).toBe(b);
     expect(projectFilesState(PROJECT).byKey[a]).toBeUndefined();
 
-    applyFilesBufferLoad(PROJECT, b, loadedResponse("x"));
+    applyFilesBufferLoad(PROJECT, b, loadedResponse("x", b));
     markFilesBufferLoading(PROJECT, b);
     expect(projectFilesState(PROJECT).byKey[b]!.loading).toBe(true);
   });
 
   it("materializes pending input and refuses to close without a durable document", async () => {
     const key = openFixture("a.ts");
-    applyFilesBufferLoad(PROJECT, key, loadedResponse("base"));
+    applyFilesBufferLoad(PROJECT, key, loadedResponse("base", key));
     let materializedWhileOpen = false;
     scheduleFilesDraftSync(PROJECT, key, () => {
       materializedWhileOpen = projectFilesState(PROJECT).byKey[key] != null;
@@ -457,15 +462,16 @@ describe("project-files-buffers", () => {
 
   it("treats root scope as every descendant and drops only that root", () => {
     const first = openFixture("src/a.ts");
-    applyFilesBufferLoad(PROJECT, first, loadedResponse("base"));
+    applyFilesBufferLoad(PROJECT, first, loadedResponse("base", first));
     applyFilesBufferDraft(PROJECT, first, "changed");
     const second = openFilesBuffer(PROJECT, {
       intent: "permanent",
       rootId: "r2",
       rootLabel: "docs",
       path: "guide.md",
+      fileId: "file-guide.md",
     });
-    applyFilesBufferLoad(PROJECT, second, loadedResponse("guide"));
+    applyFilesBufferLoad(PROJECT, second, loadedResponse("guide", second));
 
     expect(dirtyFilesBuffersUnderPath(PROJECT, "r1", ".").map((b) => b.key)).toEqual([first]);
     dropFilesBuffersForRoot(PROJECT, "r1");
@@ -518,10 +524,10 @@ describe("project-files-buffers", () => {
 
   it("retargets buffers under a renamed folder", () => {
     const key = openFixture("src/a.ts");
-    applyFilesBufferLoad(PROJECT, key, loadedResponse("x"));
+    applyFilesBufferLoad(PROJECT, key, loadedResponse("x", key));
     applyFilesBufferDraft(PROJECT, key, "dirty");
     retargetFilesBufferStoreUnderPath(PROJECT, "r1", "src", "lib");
-    const next = projectFilesState(PROJECT).byKey[fileBufferKey("r1", "lib/a.ts")];
+    const next = projectFilesState(PROJECT).byKey[key];
     expect(next?.path).toBe("lib/a.ts");
     expect(next?.dirty).toBe(true);
   });
@@ -533,7 +539,7 @@ describe("project-files-buffers", () => {
     const key = openFilesBuffer(PROJECT, {
       intent: "permanent", rootId: "r1", rootLabel: "repo", path, fileId: "stable-file",
     });
-    applyFilesBufferLoad(PROJECT, key, { ...loadedResponse("base"), file_id: "stable-file" });
+    applyFilesBufferLoad(PROJECT, key, { ...loadedResponse("base", key), file_id: "stable-file" });
     applyFilesBufferDraft(PROJECT, key, "unsaved 🐺");
     const retained = projectFilesState(PROJECT).byKey[key]!;
     const { dispose, address } = createRoot((dispose) => ({
@@ -559,7 +565,7 @@ describe("project-files-buffers", () => {
   it("ignores draft updates for non-text buffers", () => {
     const key = openFixture("photo.png");
     applyFilesBufferLoad(PROJECT, key, {
-      file_id: "",
+      file_id: "file-photo.png",
       version_id: "",
       workspace_id: "workspace-1",
       workspace_kind: "project",
@@ -580,14 +586,14 @@ describe("project-files-buffers", () => {
     const key = openFilesBuffer(PROJECT, {
       rootId: "r1",
       rootLabel: "repo",
-      path: "data.bin",
+      fileId: "file-data.bin", path: "data.bin",
       intent: "transient",
       condenseContext: true,
     });
     expect(projectFilesState(PROJECT).byKey[key]!.condenseContext).toBe(true);
 
     applyFilesBufferLoad(PROJECT, key, {
-      file_id: "",
+      file_id: "file-data.bin",
       version_id: "",
       workspace_id: "workspace-1",
       workspace_kind: "project",
@@ -617,7 +623,7 @@ describe("project-files-buffers", () => {
     const key = openFilesBuffer(PROJECT, {
       rootId: "r1",
       rootLabel: "repo",
-      path: "weird.txt",
+      fileId: "file-weird.txt", path: "weird.txt",
       intent: "transient",
       condenseContext: true,
     });
@@ -632,7 +638,7 @@ describe("project-files-buffers", () => {
   it("assigns info kind for over-limit metadata loads", () => {
     const key = openFixture("big.log");
     applyFilesBufferLoad(PROJECT, key, {
-      file_id: "",
+      file_id: "file-weird.txt",
       version_id: "",
       workspace_id: "workspace-1",
       workspace_kind: "project",
@@ -661,6 +667,7 @@ describe("project-files-buffers", () => {
       intent: "transient",
       rootId: "r1",
       rootLabel: "repo",
+      fileId: "file-a.ts",
       path: "a.ts",
     });
     expect(projectFilesState(PROJECT).byKey[a]!.preview).toBe(true);
@@ -692,9 +699,10 @@ describe("project-files-buffers", () => {
       intent: "transient",
       rootId: "r1",
       rootLabel: "repo",
+      fileId: "file-a.ts",
       path: "a.ts",
     });
-    applyFilesBufferLoad(PROJECT, a, loadedResponse("one\ntwo\n"));
+    applyFilesBufferLoad(PROJECT, a, loadedResponse("one\ntwo\n", a));
     expect(projectFilesState(PROJECT).byKey[a]!.preview).toBe(true);
 
     setFilesBufferEol(PROJECT, a, "crlf");
@@ -721,9 +729,10 @@ describe("project-files-buffers", () => {
       intent: "transient",
       rootId: "r1",
       rootLabel: "repo",
+      fileId: "file-a.ts",
       path: "a.ts",
     });
-    applyFilesBufferLoad(PROJECT, key, loadedResponse("base"));
+    applyFilesBufferLoad(PROJECT, key, loadedResponse("base", key));
     expect(projectFilesState(PROJECT).byKey[key]!.preview).toBe(true);
 
     promoteFilesBuffer(PROJECT, key);
@@ -735,9 +744,10 @@ describe("project-files-buffers", () => {
       intent: "transient",
       rootId: "r1",
       rootLabel: "repo",
+      fileId: "file-a.ts",
       path: "a.ts",
     });
-    applyFilesBufferLoad(PROJECT, again, loadedResponse("base"));
+    applyFilesBufferLoad(PROJECT, again, loadedResponse("base", again));
     applyFilesBufferDraft(PROJECT, again, "edited");
     expect(projectFilesState(PROJECT).byKey[again]!.preview).toBe(false);
     expect(projectFilesState(PROJECT).byKey[again]!.dirty).toBe(true);
@@ -746,9 +756,10 @@ describe("project-files-buffers", () => {
       intent: "transient",
       rootId: "r1",
       rootLabel: "repo",
+      fileId: "file-p.ts",
       path: "p.ts",
     });
-    applyFilesBufferLoad(PROJECT, preview, loadedResponse("x"));
+    applyFilesBufferLoad(PROJECT, preview, loadedResponse("x", preview));
     expect(projectFilesState(PROJECT).byKey[preview]!.preview).toBe(true);
     expect(projectFilesState(PROJECT).byKey[preview]!.dirty).toBe(false);
 
@@ -829,7 +840,7 @@ describe("project-files-buffers presentation retention", () => {
 
   it("keeps the settled file painted while the next one loads", () => {
     const first = openFixture("src/a.ts");
-    applyFilesBufferLoad(PROJECT, first, loadedResponse("first"));
+    applyFilesBufferLoad(PROJECT, first, loadedResponse("first", first));
     expect(projectFilesState(PROJECT).activeKey).toBe(first);
 
     const second = openFixture("src/b.ts");
@@ -837,14 +848,14 @@ describe("project-files-buffers presentation retention", () => {
     expect(projectFilesState(PROJECT).pendingKey).toBe(second);
     expect(focusedFilesBufferKey(PROJECT)).toBe(second);
 
-    applyFilesBufferLoad(PROJECT, second, loadedResponse("second"));
+    applyFilesBufferLoad(PROJECT, second, loadedResponse("second", second));
     expect(projectFilesState(PROJECT).activeKey).toBe(second);
     expect(projectFilesState(PROJECT).pendingKey).toBe(null);
   });
 
   it("presents a failed open so its error is the thing on screen", () => {
     const first = openFixture("src/a.ts");
-    applyFilesBufferLoad(PROJECT, first, loadedResponse("first"));
+    applyFilesBufferLoad(PROJECT, first, loadedResponse("first", first));
     const second = openFixture("src/missing.ts");
     expect(projectFilesState(PROJECT).activeKey).toBe(first);
 
@@ -865,7 +876,7 @@ describe("project-files-buffers presentation retention", () => {
     vi.useFakeTimers();
     try {
       const first = openFixture("src/a.ts");
-      applyFilesBufferLoad(PROJECT, first, loadedResponse("first"));
+      applyFilesBufferLoad(PROJECT, first, loadedResponse("first", first));
       const slow = openFixture("src/slow.ts");
       expect(projectFilesState(PROJECT).activeKey).toBe(first);
 
@@ -880,7 +891,7 @@ describe("project-files-buffers presentation retention", () => {
 
   it("presents a version-backed buffer without waiting for a source read", () => {
     const first = openFixture("src/a.ts");
-    applyFilesBufferLoad(PROJECT, first, loadedResponse("first"));
+    applyFilesBufferLoad(PROJECT, first, loadedResponse("first", first));
     const stepped = openFixture("src/b.ts");
     expect(projectFilesState(PROJECT).pendingKey).toBe(stepped);
 
@@ -896,7 +907,7 @@ describe("project-files-buffers presentation retention", () => {
 
   it("holds the settled file when a loading tab is selected explicitly", () => {
     const first = openFixture("src/a.ts");
-    applyFilesBufferLoad(PROJECT, first, loadedResponse("first"));
+    applyFilesBufferLoad(PROJECT, first, loadedResponse("first", first));
     const second = openFixture("src/b.ts");
     expect(projectFilesState(PROJECT).pendingKey).toBe(second);
 

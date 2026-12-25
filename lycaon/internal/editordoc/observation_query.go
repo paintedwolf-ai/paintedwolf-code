@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 )
@@ -63,7 +64,7 @@ func (s *Service) observationQuery(p *project.Project, selection []PathRef) (obs
 func (s *Store) observedDocumentPage(ctx context.Context, q observationQuery, after string) ([]observedDocument, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT d.id FROM editor_documents d
  WHERE d.project_id=? AND d.id>?
- AND (d.dirty=1 OR d.diverged=1 OR d.held_agent_version_id!='' OR d.id IN (SELECT value FROM json_each(?))
+ AND (`+db.UnsavedEditorText+` OR d.diverged=1 OR d.id IN (SELECT value FROM json_each(?))
  OR EXISTS (SELECT 1 FROM editor_document_retention t WHERE t.document_id=d.id))
  AND EXISTS (SELECT 1 FROM json_each(?) scope
  WHERE d.root_id=json_extract(scope.value,'$.root') AND d.branch_id=json_extract(scope.value,'$.branch')

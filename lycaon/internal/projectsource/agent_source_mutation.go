@@ -10,11 +10,13 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -32,8 +34,17 @@ func (m *agentSourceMutation) ID() string { return m.row.ID }
 
 // PrepareEffect records intent before the caller applies the file change.
 func (s *SourceMutationService) PrepareEffect(ctx context.Context, effect sourceeffect.Plan) (sourceeffect.Pending, error) {
+	if s != nil && effect.Record.ProjectID != "" {
+		if err := s.settleStoppedMoves(ctx, effect.Record.ProjectID); err != nil {
+			return nil, err
+		}
+	}
 	pending, err := s.prepareAgentEffect(ctx, effect)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireSettledPaths(ctx, pending.row.ID, pending.row.ProjectID, pending.row.Plan.ledgerInputs(pending.row.ID)); err != nil {
+		pending.release()
 		return nil, err
 	}
 	if err := s.Journal.insert(ctx, pending.row); err != nil {
@@ -102,6 +113,10 @@ func (s *SourceMutationService) prepareAgentEffectOpt(ctx context.Context, effec
 			return nil, err
 		}
 	}
+	if err := s.CheckMove(ctx, effect.Record, effectPath(effect.Target)); err != nil {
+		return nil, err
+	}
+	effect.Change.BranchID = effect.Record.BranchID
 	// The operation ID identifies one admitted filesystem effect.
 	effect.Record.OperationID = id
 	var digestHex string
@@ -129,6 +144,11 @@ func (s *SourceMutationService) prepareAgentEffectOpt(ctx context.Context, effec
 		}
 	}
 	effect.Record.OperationID = id
+	if effect.Record.Op == api.SourceChangeOpRename {
+		if effect.MovedEntry, err = fspath.EntryIdentity(effectPath(effect.From)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
 	effect.Record.TS = now
 	effect.Change.TS = now
 	// Each source change op names the plan kind that records it.
@@ -191,6 +211,10 @@ func (s *SourceMutationService) recoverAgentEffect(ctx context.Context, row *sou
 	return s.settlement.commit(ctx, row)
 }
 
+func effectPath(at fseffect.Location) string {
+	return filepath.Join(at.Root, filepath.FromSlash(at.Rel))
+}
+
 func observeAgentEffect(effect *sourceeffect.Plan) error {
 	if effect.MetadataOnly {
 		return fmt.Errorf("metadata effect has no durable completion marker")
@@ -223,12 +247,11 @@ func observeAgentEffect(effect *sourceeffect.Plan) error {
 		return err
 	}
 	if effect.Record.Op == api.SourceChangeOpRename {
-		file, err := fseffect.OpenRead(effect.From)
-		if err == nil {
-			_ = file.Close()
+		identity, err := fspath.EntryIdentity(effectPath(effect.From))
+		if err == nil && (effect.MovedEntry == "" || fspath.SameEntryAcrossRestart(effect.MovedEntry, identity)) {
 			return fmt.Errorf("rename source still exists")
 		}
-		if !errors.Is(err, os.ErrNotExist) {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}

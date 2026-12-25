@@ -1,0 +1,22 @@
+spec_version: "1.0"
+id: EDITOR_DOCUMENT_FILE_UNREAD
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "EDITOR_DOCUMENT_FILE_UNREAD"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:editor_document
+message: file of an open document cannot be read
+what: 'The file `{{ paintedwolf.path }}` cannot be read, so this call did not change it.'
+cause: 'The host compares the file with the open document before it writes, and the file gave no answer. Text that is not saved yet is kept in the document.'
+why: Writing now could overwrite text nobody has seen.
+fix: Check the permissions of the file and its folder. Once it can be read, repeat the call; a save that is still unfinished finishes first.
+instead: Branch on Code; work on another file, and say that this one cannot be read
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      path: src/main.go
+      profile: implement
+      tool: edit
