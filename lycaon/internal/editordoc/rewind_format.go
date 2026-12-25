@@ -3,6 +3,7 @@ package editordoc
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -17,9 +18,9 @@ type inexactUndo struct{ code string }
 func (e *inexactUndo) Error() string { return "undone file is not known exactly: " + e.code }
 
 var (
-	errFormatUnknown   = &inexactUndo{"earlier_format_unknown"}
-	errVersionUnread   = &inexactUndo{"version_unavailable"}
-	errRewrittenByUndo = &inexactUndo{"later_change"}
+	errFormatUnknown = &inexactUndo{"earlier_format_unknown"}
+	errVersionUnread = &inexactUndo{"version_unavailable"}
+	errUndoRewritten = &inexactUndo{"later_change"}
 )
 
 // undoneFormat follows a file through its changes as if the undone ones had
@@ -30,85 +31,66 @@ type undoneFormat struct {
 	// unmarked is the document's encoding, which names what the bytes of a
 	// version without a byte order mark do not.
 	unmarked string
-
-	ordinal int64
-	version string
-	// passed holds every version on the way, with its format where a later
-	// undo went back to it.
-	passed map[string]*versionFormat
-	versionFormat
+	steps    []sourceledger.RewindStep
+	followedFormat
 }
 
-type versionFormat struct {
+type followedFormat struct {
+	version        string
 	encoding, kept string
 	endings        *textfile.EndingHistory
 }
 
 func (w semanticRewinder) newUndoneFormat(d *Document, file sourceledger.RewindFile) *undoneFormat {
-	return &undoneFormat{history: w.s.history, file: file, unmarked: d.Encoding, passed: map[string]*versionFormat{}}
+	return &undoneFormat{history: w.s.history, file: file, unmarked: d.Encoding}
 }
 
-// follow passes the changes recorded since the last call.
+// follow passes the changes recorded since the last call. It starts again if
+// one of them took back a change that it passed.
 func (f *undoneFormat) follow(ctx context.Context) error {
-	steps, err := f.history.RewindSteps(ctx, f.file, f.ordinal)
-	if err != nil {
+	steps, err := f.history.RewindSteps(ctx, f.file)
+	switch {
+	case errors.Is(err, sourceledger.ErrUndoRewritten):
+		return errUndoRewritten
+	case errors.Is(err, sourceledger.ErrHistoryNotFound):
+		return errFormatUnknown
+	case err != nil:
 		return err
 	}
-	restored := make(map[string]bool)
-	for _, step := range steps {
-		if format, passed := f.passed[step.Restores]; passed && format == nil {
-			*f = undoneFormat{history: f.history, file: f.file, unmarked: f.unmarked, passed: map[string]*versionFormat{}}
-			return f.follow(ctx)
-		}
-		restored[step.Restores] = true
+	passed := len(f.steps)
+	if passed > len(steps) || !slices.Equal(f.steps, steps[:passed]) {
+		passed, f.followedFormat = 0, followedFormat{}
 	}
-	for _, step := range steps {
+	f.steps = steps
+	for _, step := range steps[passed:] {
 		// A state that no recorded change produced was not made by an undone one.
-		if err := f.reach(ctx, step.Before, sourceledger.RewindStep{}, restored); err != nil {
+		if err := f.reach(ctx, step.Before, false); err != nil {
 			return err
 		}
-		if err := f.reach(ctx, step.After, step, restored); err != nil {
+		if err := f.reach(ctx, step.After, step.Undone); err != nil {
 			return err
 		}
-		f.ordinal = step.Ordinal
 	}
 	return nil
 }
 
-func (f *undoneFormat) reach(ctx context.Context, id string, step sourceledger.RewindStep, restored map[string]bool) error {
-	if id == f.version && f.endings != nil {
+func (f *undoneFormat) reach(ctx context.Context, version string, undone bool) error {
+	if f.endings != nil && version == f.version {
 		return nil
 	}
-	text, encoding, err := f.read(ctx, id)
+	text, encoding, err := f.read(ctx, version)
 	if err != nil {
 		return err
 	}
-	earlier := f.passed[step.Restores]
-	switch {
-	case f.endings == nil:
+	if f.endings == nil {
 		f.kept, f.endings = encoding, textfile.NewEndingHistory(text)
-	case earlier != nil:
-		if encoding != f.encoding {
-			f.kept = encoding
-			if earlier.encoding == encoding {
-				f.kept = earlier.kept
-			}
-		}
-		// Taking an undo back writes the undone text anew, out of its inverse's reach.
-		if f.endings.Restore(text, earlier.endings) && step.RollsBack {
-			return errRewrittenByUndo
-		}
-	default:
-		if encoding != f.encoding && !step.Undone {
+	} else {
+		if encoding != f.encoding && !undone {
 			f.kept = encoding
 		}
-		f.endings.Change(text, step.Undone)
+		f.endings.Change(text, undone)
 	}
-	f.version, f.encoding = id, encoding
-	f.passed[id] = nil
-	if restored[id] {
-		f.passed[id] = &versionFormat{encoding: f.encoding, kept: f.kept, endings: f.endings.Clone()}
-	}
+	f.version, f.encoding = version, encoding
 	return nil
 }
 

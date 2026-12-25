@@ -110,6 +110,16 @@ func nextChanges(lines []modelLine, number int) []lineChange {
 	return out
 }
 
+// history follows files through changes, of which the undone ones do not count:
+// a turn that is undone now, one that was undone before, and that undo.
+func history(files []string, changes []lineChange, back map[int]bool) *EndingHistory {
+	h := NewEndingHistory(files[0])
+	for n, c := range changes {
+		h.Change(files[n+1], c.undone || back[n] || c.undoes > 0)
+	}
+	return h
+}
+
 type modelRun struct {
 	t       *testing.T
 	endings [modelLines]string
@@ -119,11 +129,10 @@ type modelRun struct {
 // extend checks what an undo leaves now, and passes to every next change: of an
 // undone turn, of another chat, and the undo of the other chat's last one, which
 // may be an undo itself.
-func (r modelRun) extend(changes []lineChange, states []*EndingHistory, back map[int]bool, path string, left int) {
+func (r modelRun) extend(changes []lineChange, files []string, back map[int]bool, path string, left int) {
 	*r.orders++
-	h := states[len(states)-1]
 	want := modelText(replay(r.endings, changes, func(n int) bool { return !back[n] && !changes[n].undone }))
-	if got, known := h.Apply(strings.ReplaceAll(want, "\r\n", "\n")); !known || got != want {
+	if got, known := history(files, changes, back).Apply(strings.ReplaceAll(want, "\r\n", "\n")); !known || got != want {
 		r.t.Fatalf("%q%s:\nleaves %q, known %v\nwant   %q", r.endings, path, got, known, want)
 	}
 	if left == 0 {
@@ -135,9 +144,8 @@ func (r modelRun) extend(changes []lineChange, states []*EndingHistory, back map
 	for _, change := range nextChanges(present(back, changes), len(changes)) {
 		for _, undone := range []bool{true, false} {
 			change.undone = undone
-			next, h := append(slices.Clone(changes), change), h.Clone()
-			h.Change(modelText(present(back, next)), undone)
-			r.extend(next, append(slices.Clone(states), h), back, fmt.Sprintf("%s %+v", path, change), left-1)
+			next := append(slices.Clone(changes), change)
+			r.extend(next, append(slices.Clone(files), modelText(present(back, next))), back, fmt.Sprintf("%s %+v", path, change), left-1)
 		}
 	}
 	for n := len(changes) - 1; n >= 0; n-- {
@@ -149,10 +157,8 @@ func (r modelRun) extend(changes []lineChange, states []*EndingHistory, back map
 		if again := changes[n].undoes; again > 0 {
 			delete(undo, again-1)
 		}
-		h := h.Clone()
-		h.Restore(modelText(present(undo, changes)), states[n])
 		next := append(slices.Clone(changes), lineChange{undoes: n + 1})
-		r.extend(next, append(slices.Clone(states), h), undo, fmt.Sprintf("%s undo of %d", path, n), left-1)
+		r.extend(next, append(slices.Clone(files), modelText(present(undo, changes))), undo, fmt.Sprintf("%s undo of %d", path, n), left-1)
 		break
 	}
 }
@@ -162,8 +168,7 @@ func TestEndingHistoryIsTheReplayOfTheChangesThatStay(t *testing.T) {
 		t.Run(fmt.Sprintf("%q", endings), func(t *testing.T) {
 			t.Parallel()
 			orders := 0
-			start := NewEndingHistory(modelText(replay(endings, nil, nil)))
-			modelRun{t, endings, &orders}.extend(nil, []*EndingHistory{start}, map[int]bool{}, "", 4)
+			modelRun{t, endings, &orders}.extend(nil, []string{modelText(replay(endings, nil, nil))}, map[int]bool{}, "", 4)
 			t.Logf("%d orders", orders)
 		})
 	}

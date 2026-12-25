@@ -1,6 +1,9 @@
 package textfile
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // unknownEOL marks a line whose ending without the undone changes the history
 // does not show.
@@ -22,9 +25,9 @@ type historyLine struct {
 	removed bool
 	// body and eol are the line without the undone changes.
 	body, eol string
-	// undone marks the text of an undone change. A line that such a change
-	// added is not part of the file without it.
-	undone, added bool
+	// added marks a line that an undone change added. It is not part of the file
+	// without it.
+	added bool
 }
 
 // NewEndingHistory starts at a file that no undone change has reached yet.
@@ -36,47 +39,10 @@ func NewEndingHistory(text string) *EndingHistory {
 	return h
 }
 
-// Clone keeps the present state for a later Restore.
-func (h *EndingHistory) Clone() *EndingHistory {
-	return &EndingHistory{lines: append([]historyLine(nil), h.lines...)}
-}
-
 // Change passes to the file that a change left.
 func (h *EndingHistory) Change(text string, undone bool) {
-	h.step(text, undone, nil)
-}
-
-// Restore passes to the file that an earlier undo left, or the taking back of
-// one, which went back to earlier. The lines it brings back are the ones they were
-// there. It reports whether it wrote text of an undone change anew.
-func (h *EndingHistory) Restore(text string, earlier *EndingHistory) (rewritten bool) {
-	return h.step(text, false, earlier)
-}
-
-type endingStep struct {
-	undone bool
-	// fileEOL is the one ending of the whole file, and keptEOL the one it has
-	// without the undone changes. They are empty where endings differ.
-	fileEOL, keptEOL string
-	// source holds, for a line of the new file, the restored line it is, if any.
-	source    []*historyLine
-	next      []historyLine
-	rewritten bool
-}
-
-func (h *EndingHistory) step(text string, undone bool, earlier *EndingHistory) bool {
 	after := splitRawLines(text)
 	present := h.present()
-	s := endingStep{undone: undone, fileEOL: oneEOL(present, func(l *historyLine) string { return l.now.eol }), keptEOL: h.keptEOL(),
-		source: make([]*historyLine, len(after)), next: make([]historyLine, 0, len(h.lines)+len(after))}
-	if earlier != nil {
-		lines := earlier.present()
-		for j, i := range AlignLines(nowBodies(lines), lineBodies(after)).Before {
-			if i >= 0 && lines[i].now.eol == after[j].eol {
-				s.source[j] = lines[i]
-			}
-		}
-	}
 	places := make([]int, 0, len(present))
 	for i := range h.lines {
 		if !h.lines[i].removed {
@@ -85,79 +51,88 @@ func (h *EndingHistory) step(text string, undone bool, earlier *EndingHistory) b
 	}
 	alignment := AlignLines(nowBodies(present), lineBodies(after))
 	unplaced := alignment.unplaced(len(after))
+	s := endingStep{undone: undone, fileEOL: oneEOL(present, func(l *historyLine) string { return l.now.eol }), keptEOL: h.keptEOL(),
+		next: make([]historyLine, 0, len(h.lines)+len(after))}
 	from, at := 0, 0
-	for j := 0; j <= len(after); j++ {
-		to := len(h.lines)
-		if j < len(after) {
-			if alignment.Before[j] < 0 {
-				continue
-			}
-			to = places[alignment.Before[j]]
+	for j, i := range alignment.Before {
+		if i < 0 {
+			continue
 		}
-		s.gap(h.lines[from:to], after[at:j], s.source[at:j], j > at && unplaced[at])
-		if j < len(after) {
-			line := h.lines[to]
-			line.eol = s.changedEOL(&line, after[j].eol, s.source[j])
-			if line.body == line.now.body {
-				line.body = after[j].body
-			}
-			line.now = after[j]
-			s.next = append(s.next, line)
+		s.gap(h.lines[from:places[i]], after[at:j], j > at && unplaced[at])
+		line := h.lines[places[i]]
+		line.eol = s.changedEOL(&line, after[j].eol)
+		if line.body == line.now.body {
+			line.body = after[j].body
 		}
-		from, at = to+1, j+1
+		line.now = after[j]
+		s.next = append(s.next, line)
+		from, at = places[i]+1, j+1
 	}
+	s.gap(h.lines[from:], after[at:], at < len(after) && unplaced[at])
 	h.lines = s.next
-	return s.rewritten
 }
 
-// gap passes the lines between two unchanged ones. As many new lines as old
-// ones are the same lines with another text.
-func (s *endingStep) gap(old []historyLine, after []rawLine, source []*historyLine, unplaced bool) {
+type endingStep struct {
+	undone bool
+	// fileEOL is the one ending of the whole file, and keptEOL the one it has
+	// without the undone changes. They are empty where endings differ.
+	fileEOL, keptEOL string
+	next             []historyLine
+}
+
+// gap passes the lines between two unchanged ones. A line that one undone change
+// removed and another brings back is the same line.
+func (s *endingStep) gap(old []historyLine, after []rawLine, unplaced bool) {
+	if s.undone {
+		from, at := 0, 0
+		for j, line := range after {
+			i := slices.IndexFunc(old[from:], func(l historyLine) bool { return l.removed && l.body == line.body })
+			if i < 0 {
+				continue
+			}
+			i += from
+			s.changedLines(old[from:i], after[at:j], unplaced)
+			returned := old[i]
+			returned.now, returned.removed = line, false
+			s.next = append(s.next, returned)
+			from, at = i+1, j+1
+		}
+		old, after = old[from:], after[at:]
+	}
+	s.changedLines(old, after, unplaced)
+}
+
+// changedLines passes lines that all changed. As many new ones as old ones are
+// the same lines with another text.
+func (s *endingStep) changedLines(old []historyLine, after []rawLine, unplaced bool) {
 	var replaced []*historyLine
 	for i := range old {
 		if !old[i].removed {
 			replaced = append(replaced, &old[i])
-			s.rewritten = s.rewritten || old[i].undone
 		}
 	}
 	paired := len(replaced) == len(after) && !unplaced
 	added := make([]historyLine, len(after))
-	returned := make(map[int]bool)
 	for j, line := range after {
-		switch {
-		case source[j] != nil:
-			added[j] = *source[j]
-			added[j].now = line
-			for i := range old {
-				if old[i].removed && !returned[i] && old[i].body == line.body {
-					returned[i], added[j].undone = true, true
-					break
-				}
-			}
-			s.rewritten = s.rewritten || added[j].undone
-		case paired:
+		if paired {
 			added[j] = s.changed(*replaced[j], line)
-		default:
+		} else {
 			added[j] = s.added(line, replaced)
 		}
 	}
 	placed := false
-	for i, line := range old {
-		if line.removed {
-			if !returned[i] {
+	for _, line := range old {
+		switch {
+		case line.removed:
+			s.next = append(s.next, line)
+		case paired:
+			s.next, added = append(s.next, added[0]), added[1:]
+		case s.undone:
+			if !line.added {
+				line.body, line.removed, line.now = strings.Clone(line.body), true, rawLine{}
 				s.next = append(s.next, line)
 			}
-			continue
-		}
-		if paired {
-			s.next, added = append(s.next, added[0]), added[1:]
-			continue
-		}
-		if s.undone && !line.added {
-			line.body, line.removed, line.undone, line.now = strings.Clone(line.body), true, true, rawLine{}
-			s.next = append(s.next, line)
-		}
-		if !s.undone && !placed {
+		case !placed:
 			s.next, placed = append(s.next, added...), true
 		}
 	}
@@ -168,9 +143,9 @@ func (s *endingStep) gap(old []historyLine, after []rawLine, source []*historyLi
 
 // changed is a line with another text.
 func (s *endingStep) changed(line historyLine, after rawLine) historyLine {
-	line.eol = s.changedEOL(&line, after.eol, nil)
+	line.eol = s.changedEOL(&line, after.eol)
 	if s.undone {
-		line.body, line.undone = strings.Clone(line.body), true
+		line.body = strings.Clone(line.body)
 	} else {
 		line.body, line.added = after.body, false
 	}
@@ -179,12 +154,10 @@ func (s *endingStep) changed(line historyLine, after rawLine) historyLine {
 }
 
 // changedEOL is the ending of a line that a step passes on with the ending after.
-func (s *endingStep) changedEOL(line *historyLine, after string, source *historyLine) string {
+func (s *endingStep) changedEOL(line *historyLine, after string) string {
 	switch {
 	case s.undone || after == line.now.eol:
 		return line.eol
-	case source != nil:
-		return source.eol
 	case line.now.eol == "":
 		return s.addedEOL(after)
 	}
@@ -194,12 +167,12 @@ func (s *endingStep) changedEOL(line *historyLine, after string, source *history
 // added is a new line. Where it may also be one of the replaced lines, its
 // ending is known if it is the same either way.
 func (s *endingStep) added(after rawLine, replaced []*historyLine) historyLine {
-	line := historyLine{now: after, body: after.body, eol: s.addedEOL(after.eol), undone: s.undone, added: s.undone}
+	line := historyLine{now: after, body: after.body, eol: s.addedEOL(after.eol), added: s.undone}
 	if after.eol == "" {
 		return line
 	}
 	for _, old := range replaced {
-		if eol := s.changedEOL(old, after.eol, nil); eol != "" && eol != line.eol {
+		if eol := s.changedEOL(old, after.eol); eol != "" && eol != line.eol {
 			line.eol = unknownEOL
 		}
 	}

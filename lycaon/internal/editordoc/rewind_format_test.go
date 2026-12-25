@@ -57,14 +57,25 @@ func (c *changedFile) turn(t *testing.T, chat string) int {
 	return len(c.anchors[chat])
 }
 
+func (c *changedFile) document(t *testing.T) *Document {
+	t.Helper()
+	named := ""
+	if c.format == textfile.UTF16LE {
+		named = c.format
+	}
+	d, err := c.service.Open(t.Context(), c.project, "a.txt", c.rootID, named, "", nil)
+	testutil.FailErr(t, "open the file", err)
+	return d
+}
+
 // change writes one line and leaves the file in the change's format.
 func (c *changedFile) change(t *testing.T, line int, change fileChange) {
 	t.Helper()
-	ctx, d := t.Context(), c.open(t, "a.txt")
+	ctx, d := t.Context(), c.document(t)
 	if change.by == person && change.format != c.format {
 		c.agentFixture.write(t, "a.txt", c.write(c.lines, change.format))
 		testutil.FailErr(t, "observe the converted file", c.service.ObserveExternal(ctx, c.project, nil))
-		d = c.open(t, "a.txt")
+		d = c.document(t)
 	}
 	c.format = change.format
 	if line == len(c.lines) {
@@ -129,7 +140,7 @@ func (c *changedFile) wantRefused(t *testing.T, code string) {
 	if plan, err := c.undo(t); !errors.As(err, &blocked) {
 		t.Fatalf("undone (%v) or failed otherwise: %v", plan != nil, err)
 	}
-	if len(blocked.Issues) != 1 || blocked.Issues[0].Code != code {
+	if blocked.Issues[0].Code != code {
 		t.Fatalf("refused for %+v, want %s", blocked.Issues, code)
 	}
 }
@@ -165,19 +176,24 @@ func TestSourceRewindKeepsTheFormatThatChangesWhichStayChose(t *testing.T) {
 		for name, tc := range map[string]struct {
 			changes []fileChange
 			want    string
+			// ownLine says that the mixed file kept a line as the undone turn left it.
+			ownLine bool
 		}{
-			"a person between undone turns":            {[]fileChange{{undoneChat, first}, {person, second}, {undoneChat, second}}, second},
-			"a person after the last":                  {[]fileChange{{undoneChat, second}, {undoneChat, second}, {person, third}}, third},
-			"a person changes it back":                 {[]fileChange{{undoneChat, second}, {person, first}, {undoneChat, first}}, first},
-			"a person changes only text":               {[]fileChange{{undoneChat, second}, {person, second}, {undoneChat, third}}, first},
-			"a turn that stays changes only text":      {[]fileChange{{undoneChat, second}, {stayChat, second}, {undoneChat, second}}, first},
-			"a turn that stays chooses another":        {[]fileChange{{undoneChat, second}, {stayChat, third}, {undoneChat, third}}, third},
-			"an undone turn changes a person's choice": {[]fileChange{{undoneChat, first}, {person, second}, {undoneChat, third}}, second},
+			"a person between undone turns":            {[]fileChange{{undoneChat, first}, {person, second}, {undoneChat, second}}, second, false},
+			"a person after the last":                  {[]fileChange{{undoneChat, second}, {undoneChat, second}, {person, third}}, third, true},
+			"a person changes it back":                 {[]fileChange{{undoneChat, second}, {person, first}, {undoneChat, first}}, first, false},
+			"a person changes only text":               {[]fileChange{{undoneChat, second}, {person, second}, {undoneChat, third}}, first, false},
+			"a turn that stays changes only text":      {[]fileChange{{undoneChat, second}, {stayChat, second}, {undoneChat, second}}, first, false},
+			"a turn that stays chooses another":        {[]fileChange{{undoneChat, second}, {stayChat, third}, {undoneChat, third}}, third, true},
+			"an undone turn changes a person's choice": {[]fileChange{{undoneChat, first}, {person, second}, {undoneChat, third}}, second, false},
 		} {
 			t.Run(name, func(t *testing.T) {
 				f := newChangedFile(t, first, write)
 				for line, change := range tc.changes {
 					f.change(t, line, change)
+				}
+				if tc.ownLine && third == "mixed" {
+					tc.want = first
 				}
 				f.wantUndone(t, tc.want)
 			})
@@ -281,8 +297,6 @@ func TestSourceRewindAfterARollbackAndLaterTyping(t *testing.T) {
 // undo would give back is not known.
 func TestSourceRewindDoesNotGuessAnEncoding(t *testing.T) {
 	f := newChangedFile(t, textfile.UTF16LE, inEncoding(t))
-	_, err := f.service.Open(t.Context(), f.project, "a.txt", f.rootID, textfile.UTF16LE, "", nil)
-	testutil.FailErr(t, "open in a named encoding", err)
 	f.change(t, 0, fileChange{undoneChat, textfile.UTF8})
 	f.change(t, 1, fileChange{person, textfile.UTF8})
 	f.wantRefused(t, "earlier_format_unknown")

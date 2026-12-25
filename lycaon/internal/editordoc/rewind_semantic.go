@@ -83,7 +83,7 @@ func (r *RewindService) ResolveSourceRewind(ctx context.Context, p *project.Proj
 			}
 			if err == nil {
 				// A head that no change of this file recorded stays as it is.
-				err = format.reach(ctx, version.ID, sourceledger.RewindStep{}, nil)
+				err = format.reach(ctx, version.ID, false)
 			}
 			if err == nil {
 				target, err = s.semanticRewindContent(ctx, current, sessionID, anchors, format)
