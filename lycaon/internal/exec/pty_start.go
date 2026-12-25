@@ -33,26 +33,36 @@ func StartPTY(ctx context.Context, name string, args []string, opts PTYOpts) (PT
 		return nil, err
 	}
 
-	cmd, cleanup, err := prepareNativeCommand(ctx, name, args, execOpts, nil, true)
+	main, terminal, err := openPTY(size)
 	if err != nil {
+		guard.release()
+		return nil, err
+	}
+	// The program holds the terminal itself once it has started.
+	defer func() { _ = terminal.Close() }()
+
+	cmd, cleanup, err := prepareNativeCommand(ctx, name, args, execOpts, nil, terminal.Name())
+	if err != nil {
+		_ = main.Close()
 		guard.release()
 		return nil, err
 	}
 	cmd, cleanup, err = superviseCommand(cmd, cleanup, execOpts.ProcessPriority)
 	if err != nil {
+		_ = main.Close()
 		guard.release()
 		return nil, err
 	}
 	if err := confine.ValidateProcessInputs(ctx, cmd); err != nil {
+		_ = main.Close()
 		cleanup()
 		guard.release()
 		return nil, err
 	}
 
 	// The controlling terminal also creates the child process group.
-
-	main, err := startWithPTY(cmd, size)
-	if err != nil {
+	if err := startOnTerminal(cmd, terminal); err != nil {
+		_ = main.Close()
 		cleanup()
 		guard.release()
 		return nil, err

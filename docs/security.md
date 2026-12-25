@@ -132,8 +132,8 @@ Refusals are attributed from structured observations, never command prose: launc
 
 Linux and macOS enforce the same policy. A capability a platform cannot represent fails that launch rather than running unconfined.
 
-- **Linux** isolates more: private PID, IPC and network namespaces and a rebuilt `/dev`. Its seccomp supervisor performs every `connect`, `bind` and `listen` from its own copy of the address, so nothing changed after the decision reaches the kernel. Outside the write roots, a protected location stays closed even when another program replaces or creates it while a command runs; for this the kernel grants the entries beside it one by one, so other files that appear in the same folder meanwhile are unreadable until the next command. The floor is Landlock ABI 3 and unprivileged user namespaces; a missing fact is a typed refusal. Where AppArmor restricts user namespaces, the package's own profile grants them to its executables only.
-- **macOS** allows Mach service lookup broadly minus a short list, a posture limit rather than a boundary. It allows System V shared memory and semaphores so tools such as PostgreSQL run confined; with one machine-wide namespace, a confined command can reach same-user objects its mode admits. Linux runs each launch in a private IPC namespace and has no such reach.
+- **Linux** adds private PID, IPC and network namespaces and a rebuilt `/dev`. Its seccomp supervisor performs every `connect`, `bind` and `listen` from its own address copy, blocking post-check tampering. Outside write roots, protected paths stay closed even if replaced or created mid-run: sibling entries are granted individually, so newly appearing files in that folder stay unreadable until the next command. Floor: Landlock ABI 3 and unprivileged user namespaces (missing facts fail typed; the package's AppArmor profile grants them only to its executables).
+- **macOS** allows Mach service lookup broadly minus a short list (a posture limit, not a boundary) and allows System V shared memory and semaphores for confined tools like PostgreSQL; because the namespace is machine-wide, a confined command can reach same-user objects its mode admits (Linux isolates IPC per launch). A command can open only the terminal it started on and terminals it allocates, under every grant (as Linux's rebuilt `/dev` enforces).
 
 ### Newly downloaded package code
 
@@ -163,7 +163,7 @@ An exact socket may front a daemon with more power than its path suggests: appro
 
 ## Credentials the agent drives
 
-A file card names exactly the path requested, and the person may widen it to any ancestor folder. No folder is refused as too broad: inside every grant, including `/`, the control-plane, protected and agent-policy floors stay closed, and key-material and credential-store paths are granted only by exact path. Those paths come from two detection packs the boundary reads ([floor inputs](detection-packs.md#packs-that-are-floor-inputs)). A write grant allows reading, and approving a missing path creates it. A refused command reports the refused paths; nothing is derived from a containing folder or repository.
+Inside every path grant, including `/`, the control-plane, protected and agent-policy floors stay closed, and key-material and credential-store paths are granted only by exact path. Those paths come from two detection packs the boundary reads ([floor inputs](detection-packs.md#packs-that-are-floor-inputs)). Card scoping, ancestor widening and refusal reporting live in [Path grants](authorization.md#path-grants).
 
 ## Untrusted content (inbound)
 

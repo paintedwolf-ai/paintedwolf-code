@@ -32,7 +32,8 @@ const (
 	// FloorAgentPolicy requires an invocation-specific approval naming the
 	// trust-surface file.
 	FloorAgentPolicy FloorLayer = "agent_policy"
-	// FloorControlPlane protects the launcher, the host state tree, and raw devices.
+	// FloorControlPlane protects the launcher, the host state tree, raw devices,
+	// and the terminals of other programs.
 	FloorControlPlane FloorLayer = "control_plane"
 	// FloorReadConfigured holds per-action and operator read exclusions.
 	FloorReadConfigured FloorLayer = "read_configured"
@@ -40,7 +41,8 @@ const (
 	FloorReadKeyMaterial FloorLayer = "read_key_material"
 	// FloorReadCredentialStore holds the host OS credential store read floor.
 	FloorReadCredentialStore FloorLayer = "os_credential_store"
-	// FloorReadControlPlane holds the host state tree's read floor.
+	// FloorReadControlPlane holds the read floor of the host state tree and of
+	// the terminals of other programs.
 	FloorReadControlPlane FloorLayer = "read_control_plane"
 )
 
@@ -124,7 +126,10 @@ type fsMatch struct {
 	subpath string
 	regex   string
 	except  []string
-	layer   FloorLayer
+	// extension narrows regex to the files macOS has marked with it for the
+	// process that asks.
+	extension string
+	layer     FloorLayer
 	// newFolder leaves an opCreate denial open to a new folder, which leads to
 	// an approved path below it.
 	newFolder bool
@@ -200,105 +205,95 @@ func (r FilesystemRules) render(b *strings.Builder, deny, denyDir string) {
 		b.WriteString(")\n")
 	}
 	if denyDir != "" {
-		r.renderDirectories(b, denyDir)
-	}
-	// These come last: an allow of the directory rules would reopen them.
-	r.renderCreations(b, deny, denyDir)
-}
-
-// renderDirectories writes the directory-creation twins of the write rules.
-func (r FilesystemRules) renderDirectories(b *strings.Builder, denyDir string) {
-	// Directory-typed file-write-create twins let macOS reports distinguish a
-	// refused folder creation from a refused file creation. Because a rule on
-	// the exact operation outranks file-write*, the outside-write-roots rule
-	// excludes every write allow with require-not, and write allows after a
-	// write deny emit matching directory-create allows to preserve precedence.
-	trimmedDenyDir := strings.TrimSpace(denyDir)
-	allowEverywhere := false
-	var allowMatches []fsMatch
-	for _, rule := range r.rules {
-		if rule.op != opWrite || !rule.allow {
-			continue
-		}
-		if rule.everywhere {
-			allowEverywhere = true
-			break
-		}
-		for _, m := range rule.matches {
-			if m.literal != "" || m.regex != "" || strings.TrimSpace(m.subpath) != "" {
-				allowMatches = append(allowMatches, m)
+		// Directory-typed file-write-create twins let macOS reports distinguish a
+		// refused folder creation from a refused file creation. Because a rule on
+		// the exact operation outranks file-write*, the outside-write-roots rule
+		// excludes every write allow with require-not, and write allows after a
+		// write deny emit matching directory-create allows to preserve precedence.
+		trimmedDenyDir := strings.TrimSpace(denyDir)
+		allowEverywhere := false
+		var allowMatches []fsMatch
+		for _, rule := range r.rules {
+			if rule.op != opWrite || !rule.allow {
+				continue
+			}
+			if rule.everywhere {
+				allowEverywhere = true
+				break
+			}
+			for _, m := range rule.matches {
+				if m.literal != "" || m.regex != "" || strings.TrimSpace(m.subpath) != "" {
+					allowMatches = append(allowMatches, m)
+				}
 			}
 		}
-	}
-	if !allowEverywhere {
-		b.WriteString("(deny file-write-create\n")
-		if len(allowMatches) == 0 {
-			b.WriteString("  (vnode-type DIRECTORY)\n")
-		} else {
-			b.WriteString("  (require-all\n    (vnode-type DIRECTORY)\n")
-			for _, m := range allowMatches {
-				b.WriteString("    (require-not\n")
-				m.render(b, "      ")
+		if !allowEverywhere {
+			b.WriteString("(deny file-write-create\n")
+			if len(allowMatches) == 0 {
+				b.WriteString("  (vnode-type DIRECTORY)\n")
+			} else {
+				b.WriteString("  (require-all\n    (vnode-type DIRECTORY)\n")
+				for _, m := range allowMatches {
+					b.WriteString("    (require-not\n")
+					m.render(b, "      ")
+					b.WriteString("    )\n")
+				}
+				b.WriteString("  )\n")
+			}
+			b.WriteString("  " + trimmedDenyDir + "\n)\n")
+		}
+		seenWriteDeny := false
+		for _, rule := range r.rules {
+			if rule.op != opWrite {
+				continue
+			}
+			if rule.allow && !seenWriteDeny {
+				continue
+			}
+			effect, modifier := "allow", ""
+			if !rule.allow {
+				seenWriteDeny = true
+				effect, modifier = "deny", trimmedDenyDir
+			}
+			if rule.everywhere {
+				b.WriteString("(" + effect + " file-write-create\n  (vnode-type DIRECTORY)\n")
+				if modifier != "" {
+					b.WriteString("  " + modifier + "\n")
+				}
+				b.WriteString(")\n")
+				continue
+			}
+			var matches []fsMatch
+			for _, m := range rule.matches {
+				if m.literal != "" || m.regex != "" || strings.TrimSpace(m.subpath) != "" {
+					matches = append(matches, m)
+				}
+			}
+			if len(matches) == 0 {
+				continue
+			}
+			b.WriteString("(" + effect + " file-write-create\n  (require-all\n    (vnode-type DIRECTORY)\n")
+			if len(matches) == 1 {
+				matches[0].render(b, "    ")
+			} else {
+				b.WriteString("    (require-any\n")
+				for _, m := range matches {
+					m.render(b, "      ")
+				}
 				b.WriteString("    )\n")
 			}
 			b.WriteString("  )\n")
-		}
-		b.WriteString("  " + trimmedDenyDir + "\n)\n")
-	}
-	seenWriteDeny := false
-	for _, rule := range r.rules {
-		if rule.op != opWrite {
-			continue
-		}
-		if rule.allow && !seenWriteDeny {
-			continue
-		}
-		effect, modifier := "allow", ""
-		if !rule.allow {
-			seenWriteDeny = true
-			effect, modifier = "deny", trimmedDenyDir
-		}
-		if rule.everywhere {
-			b.WriteString("(" + effect + " file-write-create\n  (vnode-type DIRECTORY)\n")
 			if modifier != "" {
 				b.WriteString("  " + modifier + "\n")
 			}
 			b.WriteString(")\n")
-			continue
 		}
-		var matches []fsMatch
-		for _, m := range rule.matches {
-			if m.literal != "" || m.regex != "" || strings.TrimSpace(m.subpath) != "" {
-				matches = append(matches, m)
-			}
-		}
-		if len(matches) == 0 {
-			continue
-		}
-		b.WriteString("(" + effect + " file-write-create\n  (require-all\n    (vnode-type DIRECTORY)\n")
-		if len(matches) == 1 {
-			matches[0].render(b, "    ")
-		} else {
-			b.WriteString("    (require-any\n")
-			for _, m := range matches {
-				m.render(b, "      ")
-			}
-			b.WriteString("    )\n")
-		}
-		b.WriteString("  )\n")
-		if modifier != "" {
-			b.WriteString("  " + modifier + "\n")
-		}
-		b.WriteString(")\n")
 	}
-}
-
-// renderCreations writes the denials of what may take a name. Seatbelt does not
-// tell a new folder from one that is moved, exchanged or cloned to the name, so
-// a name refuses both or neither. Only the rule for folders carries the folder
-// marker: the report's reader takes it as "a folder was to be created here".
-func (r FilesystemRules) renderCreations(b *strings.Builder, deny, denyDir string) {
-	write := func(m fsMatch, kind, modifier string) {
+	// These come last: an allow of the directory rules would reopen them.
+	// Seatbelt does not tell a new folder from one that is moved, exchanged or
+	// cloned to the name, so a name refuses both or neither. Only the rule for
+	// folders carries the folder marker.
+	writeCreate := func(m fsMatch, kind, modifier string) {
 		b.WriteString("(deny " + opCreate.sbpl() + "\n  (require-all\n    " + kind + "\n")
 		m.render(b, "    ")
 		b.WriteString("  )\n  " + strings.TrimSpace(modifier) + "\n)\n")
@@ -308,9 +303,9 @@ func (r FilesystemRules) renderCreations(b *strings.Builder, deny, denyDir strin
 			continue
 		}
 		for _, m := range rule.matches {
-			write(m, "(require-not (vnode-type DIRECTORY))", deny)
+			writeCreate(m, "(require-not (vnode-type DIRECTORY))", deny)
 			if !m.newFolder {
-				write(m, "(vnode-type DIRECTORY)", denyDir)
+				writeCreate(m, "(vnode-type DIRECTORY)", denyDir)
 			}
 		}
 	}
@@ -320,6 +315,9 @@ func (m fsMatch) render(b *strings.Builder, indent string) {
 	switch {
 	case m.literal != "":
 		b.WriteString(indent + "(literal " + sbplString(m.literal) + ")\n")
+	case m.extension != "":
+		b.WriteString(indent + "(require-all\n" + indent + "  (regex " + sbplString(m.regex) + ")\n")
+		b.WriteString(indent + "  (extension " + sbplString(m.extension) + ")\n" + indent + ")\n")
 	case m.regex != "" && m.subpath != "":
 		b.WriteString(indent + "(require-all\n" + indent + "  (subpath " + sbplString(m.subpath) + ")\n")
 		b.WriteString(indent + "  (regex " + sbplString(m.regex) + ")\n" + indent + ")\n")
@@ -389,6 +387,9 @@ func (r FilesystemRules) verdict(access FilesystemAccess, path, operation string
 
 func (r FilesystemRules) matches(m fsMatch, path string) bool {
 	switch {
+	case m.extension != "":
+		// Only the running process holds the mark.
+		return false
 	case m.literal != "":
 		return PathEqual(path, m.literal)
 	case m.regex != "":
@@ -446,4 +447,30 @@ func (r *FilesystemRules) compilePatterns() error {
 		}
 	}
 	return nil
+}
+
+// macOS keeps the terminals of every window and program of a user in one
+// directory, each open to all of the user's programs.
+const (
+	terminalPattern = "^/dev/ttys"
+	// allocatedTerminal marks a terminal for the process that allocated it and
+	// the processes that one starts.
+	allocatedTerminal = "com.apple.sandbox.pty"
+)
+
+// addTerminalRules lets a command open the terminal it was given and those it
+// allocates. Every other one belongs to another program or to the person, who
+// would see what is written to it and whose typing could be read from it, so
+// no grant opens it.
+func addTerminalRules(rules *FilesystemRules, given string) {
+	own := []fsMatch{{regex: terminalPattern, extension: allocatedTerminal}}
+	if given != "" {
+		own = append(own, fsMatch{literal: given})
+	}
+	rules.add(fsRule{op: opRead, matches: []fsMatch{{regex: terminalPattern, layer: FloorReadControlPlane}}})
+	rules.add(fsRule{op: opRead, allow: true, matches: own})
+	// Finding the name of a held terminal looks through all of them.
+	rules.add(fsRule{op: opReadMetadata, allow: true, matches: []fsMatch{{regex: terminalPattern}}})
+	rules.add(fsRule{op: opWrite, matches: []fsMatch{{regex: terminalPattern, layer: FloorControlPlane}}})
+	rules.add(fsRule{op: opWrite, allow: true, matches: own})
 }
