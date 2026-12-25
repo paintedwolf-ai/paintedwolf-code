@@ -67,14 +67,14 @@ func TestCoordinatorSurfacesWatchPlacementAndPromotionMatrix(t *testing.T) {
 
 	policyEngine := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		ToolLister:       metaSvc,
-		ProjectRootCount: func(context.Context, *api.Session) int { return rootCount },
-		ProjectChat:      func(context.Context, *api.Session) bool { return projectBelongs },
+		ProjectRootCount: func(context.Context, *api.Session) (int, error) { return rootCount, nil },
+		ProjectChat:      func(context.Context, *api.Session) (bool, error) { return projectBelongs, nil },
 	})
 
 	loop := NewPromptLoop(PromptLoopDeps{
 		Context: ContextDeps{
 			Policy:           policyEngine,
-			ProjectRootCount: func(context.Context, *api.Session) int { return rootCount },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return rootCount, nil },
 			LiveResources: func(context.Context, string) toolcontract.ResourcePresence {
 				return toolcontract.ResourcePresence{Watches: activeWatches > 0}
 			},
@@ -193,8 +193,8 @@ func TestWorkerProfilesWatchPruningAndIneligibleProfile(t *testing.T) {
 	var activeWatches bool
 	policyEngine := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		ToolLister:       metaSvc,
-		ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
-		ProjectChat:      func(context.Context, *api.Session) bool { return true },
+		ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
+		ProjectChat:      func(context.Context, *api.Session) (bool, error) { return true, nil },
 	})
 	loop := NewPromptLoop(PromptLoopDeps{
 		Context: ContextDeps{

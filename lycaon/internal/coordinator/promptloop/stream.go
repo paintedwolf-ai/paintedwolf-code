@@ -760,7 +760,10 @@ func (l *modelTurn) collectPromptStream(
 	// The turn budget starts at send; pending approval time is excluded.
 	var budget *llm.CallBudget
 	if l.Context.Deps.Limits != nil {
-		lim := l.Context.Deps.Limits(ctx, sess)
+		lim, err := l.Context.Deps.Limits(ctx, sess)
+		if err != nil {
+			return result, err
+		}
 		budget = llm.NewCallBudget(lim.LLMTurnTimeout())
 		streamCtx = llm.WithCallBudget(ctx, budget)
 		stall = lim.LLMStreamStallTimeout()

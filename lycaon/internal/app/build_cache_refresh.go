@@ -20,7 +20,7 @@ import (
 )
 
 type cacheRefreshLimitsReader interface {
-	Effective(ctx context.Context, sess *wire.Session) settings.SessionLimits
+	Effective(ctx context.Context, sess *wire.Session) (settings.SessionLimits, error)
 }
 
 // cacheRefreshHeadroomGuard serializes spend reads and headroom reservations
@@ -64,7 +64,10 @@ func (g *cacheRefreshHeadroomGuard) spendStateLocked(ctx context.Context, sessio
 			return failClosed, 1, ""
 		}
 	}
-	cfg := g.limits.Effective(ctx, sess)
+	cfg, err := g.limits.Effective(ctx, sess)
+	if err != nil {
+		return failClosed, 1, ""
+	}
 	if !cfg.SpendCeilingEnabled {
 		return cacherefresh.SpendSettings{EnforceCeiling: false}, 0, ""
 	}

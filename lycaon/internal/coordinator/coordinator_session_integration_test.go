@@ -113,9 +113,11 @@ func TestRuntimeAssemblyEngineDirect(t *testing.T) {
 	root := testpath.ModuleRoot()
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	deps := assembly.AssemblyDeps{
-		Prompts:          pe,
-		Injects:          prompts.NewInjectRenderer(pe),
-		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Prompts: pe,
+		Injects: prompts.NewInjectRenderer(pe),
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: &phaseStubCoordinator{phase: "implement", brief: "go"},
 	}
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{

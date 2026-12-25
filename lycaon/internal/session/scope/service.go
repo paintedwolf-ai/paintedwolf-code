@@ -20,21 +20,17 @@ type Store interface {
 	GetWorktreeBinding(context.Context, string) (*store.WorktreeBinding, bool, error)
 }
 
-type Projects interface {
-	Get(context.Context, string) (*project.Project, error)
-}
-
 type Service struct {
 	DataDir  string
 	store    Store
-	projects Projects
+	projects project.Getter
 	trust    *settings.TrustSurfacesStore
 	// history records attachment changes; tool contexts capture its view.
 	history projectroot.History
 }
 
 func New(store Store) *Service                                 { return &Service{store: store} }
-func (m *Service) SetProjects(projects Projects)               { m.projects = projects }
+func (m *Service) SetProjects(projects project.Getter)         { m.projects = projects }
 func (m *Service) SetTrust(trust *settings.TrustSurfacesStore) { m.trust = trust }
 
 // RootHistory is the engine's attachment change record shared by the
@@ -97,30 +93,36 @@ func (m *Service) CheckReady(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-func (m *Service) project(ctx context.Context, projectID string) *project.Project {
+// project returns nil when no project is recorded.
+func (m *Service) project(ctx context.Context, projectID string) (*project.Project, error) {
 	if projectID == "" {
 		p, _ := ctx.Value(prospectiveDraftKey{}).(*project.Project)
-		return p
+		return p, nil
 	}
 	if m == nil || m.projects == nil {
-		return nil
+		return nil, nil
 	}
-	p, err := m.projects.Get(ctx, projectID)
-	if err != nil {
-		return nil
-	}
-	return p
+	p, _, err := project.Read(ctx, m.projects, projectID)
+	return p, err
 }
 
-func (m *Service) ProjectRoots(ctx context.Context, projectID string) []projectroot.RootRef {
-	return project.RootRefsFrom(m.project(ctx, projectID))
+func (m *Service) ProjectRoots(ctx context.Context, projectID string) ([]projectroot.RootRef, error) {
+	p, err := m.project(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return project.RootRefsFrom(p), nil
 }
 
 func (m *Service) Roots(ctx context.Context, sess *api.Session) ([]projectroot.RootRef, error) {
 	if m == nil || sess == nil {
 		return nil, nil
 	}
-	return m.checkedWorktreeRoots(ctx, sess, m.ProjectRoots(ctx, sess.ProjectID))
+	refs, err := m.ProjectRoots(ctx, sess.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	return m.checkedWorktreeRoots(ctx, sess, refs)
 }
 
 func (m *Service) checkedWorktreeRoots(ctx context.Context, sess *api.Session, refs []projectroot.RootRef) ([]projectroot.RootRef, error) {
@@ -149,7 +151,11 @@ func (m *Service) DisplayRoots(ctx context.Context, sessionID string) ([]project
 	if err != nil || sess == nil {
 		return nil, ""
 	}
-	refs := m.project(ctx, sess.ProjectID).SourceRoots()
+	p, err := m.project(ctx, sess.ProjectID)
+	if err != nil {
+		return nil, ""
+	}
+	refs := p.SourceRoots()
 	if binding, bound, err := m.Binding(ctx, sess); err == nil && bound {
 		refs = project.SubstituteWorktreeRoots(refs, binding)
 	}
@@ -194,89 +200,82 @@ func rootPathsFromRefs(refs []projectroot.RootRef) []string {
 	return out
 }
 
-func (m *Service) RootCount(ctx context.Context, sess *api.Session) int {
+func (m *Service) RootCount(ctx context.Context, sess *api.Session) (int, error) {
 	if sess == nil {
-		return 0
+		return 0, nil
 	}
-	return len(m.project(ctx, sess.ProjectID).SourceRoots())
-}
-
-func (m *Service) Project(ctx context.Context, sess *api.Session) (*project.Project, bool) {
-	if m == nil || m.projects == nil || sess == nil {
-		return nil, false
-	}
-	projectID := strings.TrimSpace(sess.ProjectID)
-	if projectID == "" {
-		return nil, false
-	}
-	p, err := m.projects.Get(ctx, projectID)
-	if err != nil || p == nil {
-		return nil, false
-	}
-	return p, true
-}
-
-func (m *Service) BelongsToProject(ctx context.Context, sess *api.Session) bool {
-	p, ok := m.Project(ctx, sess)
-	return ok && p != nil && !p.IsDraft
-}
-
-func (m *Service) Applies(ctx context.Context, surface string, sess *api.Session) bool {
-	if m == nil || m.trust == nil {
-		return false
-	}
-	p, ok := m.Project(ctx, sess)
-	if !ok {
-		return false
-	}
-	return m.trust.Applies(string(surface), *p)
-}
-
-func (m *Service) SettingsPath(ctx context.Context, sess *api.Session) string {
-	if m == nil || sess == nil {
-		return ""
-	}
-	if !m.Applies(ctx, projectcontrib.SurfaceProjectSettings, sess) {
-		return ""
-	}
-	projectDir, err := m.ActivePath(ctx, sess)
+	p, err := m.project(ctx, sess.ProjectID)
 	if err != nil {
-		return ""
+		return 0, err
 	}
-	return projectDir
+	return len(p.SourceRoots()), nil
 }
 
-func (m *Service) SettingsRoots(ctx context.Context, sess *api.Session) []string {
+func (m *Service) Project(ctx context.Context, sess *api.Session) (*project.Project, bool, error) {
+	if m == nil || m.projects == nil || sess == nil {
+		return nil, false, nil
+	}
+	return project.Read(ctx, m.projects, sess.ProjectID)
+}
+
+func (m *Service) BelongsToProject(ctx context.Context, sess *api.Session) (bool, error) {
+	p, found, err := m.Project(ctx, sess)
+	return found && !p.IsDraft, err
+}
+
+// Applies reports whether the project's tree may contribute surface. An error
+// means that is unknown; every settings lookup below passes it on.
+func (m *Service) Applies(ctx context.Context, surface string, sess *api.Session) (bool, error) {
+	if m == nil || m.trust == nil {
+		return false, nil
+	}
+	p, found, err := m.Project(ctx, sess)
+	if err != nil || !found {
+		return false, err
+	}
+	return m.trust.Applies(surface, *p), nil
+}
+
+func (m *Service) SettingsPath(ctx context.Context, sess *api.Session) (string, error) {
+	if m == nil || sess == nil {
+		return "", nil
+	}
+	applies, err := m.Applies(ctx, projectcontrib.SurfaceProjectSettings, sess)
+	if err != nil || !applies {
+		return "", err
+	}
+	return m.ActivePath(ctx, sess)
+}
+
+func (m *Service) SettingsRoots(ctx context.Context, sess *api.Session) ([]string, error) {
 	return m.SurfaceRoots(ctx, projectcontrib.SurfaceProjectSettings, sess)
 }
 
-func (m *Service) PromptRoots(ctx context.Context, sess *api.Session) []string {
+func (m *Service) PromptRoots(ctx context.Context, sess *api.Session) ([]string, error) {
 	return m.SurfaceRoots(ctx, projectcontrib.SurfacePromptOverrides, sess)
 }
 
-func (m *Service) SurfaceRoots(ctx context.Context, surface string, sess *api.Session) []string {
+func (m *Service) SurfaceRoots(ctx context.Context, surface string, sess *api.Session) ([]string, error) {
 	if m == nil || sess == nil {
-		return nil
+		return nil, nil
 	}
-	if !m.Applies(ctx, surface, sess) {
-		return nil
+	applies, err := m.Applies(ctx, surface, sess)
+	if err != nil || !applies {
+		return nil, err
 	}
 	return m.OverlayRoots(ctx, sess)
 }
 
-func (m *Service) OverlayRoots(ctx context.Context, sess *api.Session) []string {
+func (m *Service) OverlayRoots(ctx context.Context, sess *api.Session) ([]string, error) {
 	if m == nil || sess == nil {
-		return nil
+		return nil, nil
 	}
 	refs, err := m.Roots(ctx, sess)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	resolution, err := project.ResolveOverlay(refs, sess.WorkspaceRootID)
-	if err != nil {
-		return nil
-	}
-	return resolution.Paths
+	return resolution.Paths, err
 }
 
 func (m *Service) CheckpointRoot(ctx context.Context, sess *api.Session) string {

@@ -99,9 +99,11 @@ func renderJobGuidanceForRep(t *testing.T, s *promptrender.Stock, rep jobWaitAut
 			promoted, err := hoststate.FreezeTurnAuthorityWithResources(ctx, cs, toolcontract.ResourcePresence{CommandJobs: true})
 			return promoted.Reader, err
 		},
-		SessionView:      func(context.Context, *api.Session) *catalogview.View { return view },
-		Selection:        staticSelection{loaded: cs.Loaded},
-		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		SessionView: func(context.Context, *api.Session) *catalogview.View { return view },
+		Selection:   staticSelection{loaded: cs.Loaded},
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: staticCoordFrame{ctx: runCtx},
 		ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
 			return cs.ImplementState
@@ -114,11 +116,12 @@ func renderJobGuidanceForRep(t *testing.T, s *promptrender.Stock, rep jobWaitAut
 			}
 		},
 		WebSearchEnabled: func() bool { return cs.WebSearch },
-		WorkspaceRoots: func(_ context.Context, s2 *api.Session) ([]map[string]any, int, string, int) {
+		WorkspaceRoots: func(_ context.Context, s2 *api.Session) ([]map[string]any, int, string, int, error) {
 			if s2 == nil || cs.RootCount == 0 || strings.TrimSpace(s2.WorkspacePath) == "" {
-				return nil, 0, "", 0
+				return nil, 0, "", 0, nil
 			}
-			return ensureWorkspaceTopologyDirs(s2.WorkspacePath, cs.RootCount, cs.HasGit, cs.HasAnyGitRoot)
+			roots, count, active, total := ensureWorkspaceTopologyDirs(s2.WorkspacePath, cs.RootCount, cs.HasGit, cs.HasAnyGitRoot)
+			return roots, count, active, total, nil
 		},
 		CommandJobs: func(string) []bgprocess.JobSnapshot { return slices.Clone(jobs) },
 	})

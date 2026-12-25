@@ -2,6 +2,8 @@ package persistence
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -114,7 +116,10 @@ func (b *Runtime) Open(ctx context.Context, dbPath string, startup startupprotoc
 	}
 	b.Sessions = store.NewSQL(b.Database)
 	b.Projects = project.NewSQLRegistry(b.Database)
-	releasePolicyRoots := wireAgentPolicyRoots(ctx, b.Projects)
+	releasePolicyRoots, err := wireAgentPolicyRoots(ctx, b.Projects)
+	if err != nil {
+		return fmt.Errorf("protect agent policy: %w", err)
+	}
 	b.resources.Track("agent-policy-roots", 160, func(context.Context) error { releasePolicyRoots(); return nil })
 	b.SourceLedger = sourceledger.New(b.Database, filepath.Join(b.Directory, enginepaths.SourceContentDirName), sourceledger.Timing{After: time.After})
 	b.SourceLedger.Content.SetGuard(b)
@@ -125,16 +130,21 @@ func (b *Runtime) Open(ctx context.Context, dbPath string, startup startupprotoc
 }
 
 // floorCatalogContent withholds the bytes of files the key-material and
-// credential-store floors protect, so history keeps their identity only.
+// credential-store floors protect, so history keeps their identity only. A path
+// whose root cannot be read or is gone cannot be classified, and is withheld.
 func floorCatalogContent(queries *db.Queries) func(context.Context, string, string, string) bool {
 	return func(ctx context.Context, projectID, rootID, rel string) bool {
 		var abs string
-		if outside, err := queries.GetProjectOutsideRootID(ctx, projectID); err == nil && outside == rootID {
+		outside, err := queries.GetProjectOutsideRootID(ctx, projectID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return true
+		}
+		if err == nil && outside == rootID {
 			abs = projectroot.OutsideAbs(rel)
 		} else {
 			root, err := queries.GetProjectRootByID(ctx, db.GetProjectRootByIDParams{ID: rootID, ProjectID: projectID})
 			if err != nil {
-				return false
+				return true
 			}
 			abs = filepath.Join(root.Path, filepath.FromSlash(rel))
 		}
@@ -158,19 +168,21 @@ type ResourceLifetime interface {
 }
 
 // wireAgentPolicyRoots protects the agent policy of every registered project,
-// which other sessions load while this invocation is rooted elsewhere. A
-// failed read keeps the last roots it saw.
-func wireAgentPolicyRoots(ctx context.Context, registry *project.SQLRegistry) func() {
+// which other sessions load while this invocation is rooted elsewhere. The
+// first read must succeed, so a later failed one keeps the last roots it saw.
+func wireAgentPolicyRoots(ctx context.Context, registry *project.SQLRegistry) (func(), error) {
+	first, err := registry.RootPaths(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var last atomic.Pointer[[]string]
+	last.Store(&first)
 	return confine.SetAgentPolicyRootsSource(func() []string {
 		paths, err := registry.RootPaths(context.WithoutCancel(ctx))
 		if err != nil {
-			if kept := last.Load(); kept != nil {
-				return *kept
-			}
-			return nil
+			return *last.Load()
 		}
 		last.Store(&paths)
 		return paths
-	})
+	}), nil
 }

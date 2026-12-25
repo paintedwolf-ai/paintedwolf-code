@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -26,8 +27,11 @@ func TestCompactionSessionInfoUsesOriginalCurrentRequestForRelevance(t *testing.
 		{Role: api.MessageRoleUser, Content: "host wake", Visibility: api.MessageVisibilityInternal},
 	}
 
-	info := mgr.sessionInfo(context.Background(), sess, originals)
-	if info.MaxToolSpillBytes != mgr.Limits.Effective(t.Context(), sess).MaxToolSpillBytes {
+	info, err := mgr.sessionInfo(context.Background(), sess, originals)
+	testutil.FailErr(t, "session info", err)
+	limits, err := mgr.Limits.Effective(t.Context(), sess)
+	testutil.FailErr(t, "session limits", err)
+	if info.MaxToolSpillBytes != limits.MaxToolSpillBytes {
 		t.Fatal("transcript compaction lost the session spill bound")
 	}
 	if info.LatestUserRequestID != "request" {

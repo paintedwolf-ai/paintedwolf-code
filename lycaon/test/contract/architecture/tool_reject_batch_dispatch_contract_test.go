@@ -46,8 +46,8 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 	loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
 			Tools: reg,
-			Limits: func(context.Context, *api.Session) settings.SessionLimits {
-				return limits
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return limits, nil
 			},
 		},
 		Tools: promptloop.ToolsDeps{HeldCalls: fullHeldRegistry{}, PolicyCode: func(_ context.Context, _, id string) (policycode.Code, bool) {

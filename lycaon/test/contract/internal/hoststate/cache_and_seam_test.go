@@ -347,8 +347,8 @@ func coordinatorSeam(t *testing.T, st hoststate.CoordinatorState, recorder *reco
 	}
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		ToolLister:       exec.Metadata,
-		ProjectRootCount: func(context.Context, *api.Session) int { return st.RootCount },
-		ProjectChat:      func(context.Context, *api.Session) bool { return st.ProjectChat },
+		ProjectRootCount: func(context.Context, *api.Session) (int, error) { return st.RootCount, nil },
+		ProjectChat:      func(context.Context, *api.Session) (bool, error) { return st.ProjectChat, nil },
 	})
 	deps := promptloop.PromptLoopDeps{
 		Model: promptloop.ModelDeps{LLM: recorder},
@@ -358,8 +358,8 @@ func coordinatorSeam(t *testing.T, st hoststate.CoordinatorState, recorder *reco
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: st.SessionMode, Started: true}, nil
 			},
-			Limits: func(context.Context, *api.Session) settings.SessionLimits {
-				return settings.DefaultSessionLimits()
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
 			},
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, out *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				if out != nil {
@@ -371,7 +371,7 @@ func coordinatorSeam(t *testing.T, st hoststate.CoordinatorState, recorder *reco
 				return st.ImplementState
 			},
 			LoadedTools:        func(string) map[string]bool { return maps.Clone(st.Loaded) },
-			ProjectRootCount:   func(context.Context, *api.Session) int { return st.RootCount },
+			ProjectRootCount:   func(context.Context, *api.Session) (int, error) { return st.RootCount, nil },
 			ContextSurfaceDeps: promptloop.ContextSurfaceDeps{WebSearchEnabled: func() bool { return st.WebSearch }},
 		},
 		Projection: promptloop.ProjectionDeps{

@@ -364,6 +364,7 @@ var (
 	ProgressSynthesisReconcileOnly              = Code{"PROGRESS_SYNTHESIS_RECONCILE_ONLY", api.ToolResultUiVisibilityBenign}
 	ProgressTooManyRows                         = Code{"PROGRESS_TOO_MANY_ROWS", api.ToolResultUiVisibilityBenign}
 	ProjectHasNoRoots                           = Code{"PROJECT_HAS_NO_ROOTS", api.ToolResultUiVisibilityNormal}
+	ProjectSettingsUnreadable                   = Code{"PROJECT_SETTINGS_UNREADABLE", api.ToolResultUiVisibilityNormal}
 	PythonCancelled                             = Code{"PYTHON_CANCELLED", api.ToolResultUiVisibilityBenign}
 	PythonMemoryLimitExceeded                   = Code{"PYTHON_MEMORY_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	PythonOutputLimitExceeded                   = Code{"PYTHON_OUTPUT_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}

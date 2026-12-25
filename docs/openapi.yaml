@@ -32371,6 +32371,7 @@ components:
         - model_refused
         - policy_rules_unreadable
         - project_mutation_in_progress
+        - project_settings_unreadable
         - prompt_failed
         - prompt_file_limit
         - provider_context_too_small

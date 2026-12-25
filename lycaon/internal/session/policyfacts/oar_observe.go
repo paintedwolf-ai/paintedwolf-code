@@ -334,7 +334,12 @@ func (m *Service) ObserveMintedCredential(ctx context.Context, sess *api.Session
 	if source == nil {
 		return
 	}
-	hit, ok := source.MintedCredentialRule(hitl.ProposedAction{Scope: hitl.ActionScope{ProjectDir: m.workspace.SettingsPath(ctx, sess),
+	// Device rules still recognize a minted value when the project's cannot be read.
+	settingsDir, err := m.workspace.SettingsPath(ctx, sess)
+	if err != nil {
+		settingsDir = ""
+	}
+	hit, ok := source.MintedCredentialRule(hitl.ProposedAction{Scope: hitl.ActionScope{ProjectDir: settingsDir,
 		SessionID: sess.ID}, Invocation: hitl.ActionInvocation{Tool: tool,
 		Args: args},
 	})

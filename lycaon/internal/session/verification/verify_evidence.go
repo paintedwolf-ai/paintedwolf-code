@@ -226,7 +226,11 @@ func (m *Service) GateState(ctx context.Context, sess *api.Session, history []ap
 	}
 	declared := ""
 	if m.verifyConfig != nil {
-		declared = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(m.workspace.SettingsPath(ctx, sess)))
+		dir, err := m.workspace.SettingsPath(ctx, sess)
+		if err != nil {
+			return false, false, false
+		}
+		declared = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(dir))
 	}
 	bound := boundaryTime(history)
 	currentRevision, currentRootDigest := m.SettledRevision(ctx, m.SourceEvidenceRoot(ctx, sess))
