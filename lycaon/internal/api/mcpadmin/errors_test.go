@@ -96,7 +96,7 @@ func TestMCPFailureNoticesDoNotInventProviderState(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			code := mcp.SyncFailureCode(tc.err)
+			code := mcp.SyncFailure(tc.err).Code
 			if code != tc.code {
 				t.Fatalf("code = %q, want %q", code, tc.code)
 			}

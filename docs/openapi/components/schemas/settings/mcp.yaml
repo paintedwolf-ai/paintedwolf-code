@@ -19,6 +19,9 @@ components:
           x-go-type: "string"
           $ref: ../api-error-code.generated.yaml#/components/schemas/ApiErrorCode
           description: Catalog code when the row failed a trust gate or sync.
+        failure_address:
+          type: string
+          description: Address the failure is about, when `code` names one.
         notice:
           x-go-pointer: true
           $ref: ../common.yaml#/components/schemas/NoticeCopy
@@ -115,6 +118,9 @@ components:
           x-go-type: "string"
           $ref: ../api-error-code.generated.yaml#/components/schemas/ApiErrorCode
           description: Catalog code for the most recent sync failure or RejectedRow reason.
+        failure_address:
+          type: string
+          description: Address the failure is about, when `last_error` names one.
         notice:
           x-go-pointer: true
           $ref: ../common.yaml#/components/schemas/NoticeCopy

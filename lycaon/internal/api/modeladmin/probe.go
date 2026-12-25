@@ -65,6 +65,9 @@ func classifyProviderProbeError(err error, requiresAPIKey bool) (wire.ApiErrorCo
 	if _, ok := failure.AsProviderServer(err); ok {
 		return wire.ApiErrorCodeProviderServerError, "The provider returned a server error."
 	}
+	if refused, ok := httpclient.AsRedirectRefused(err); ok {
+		return wire.ApiErrorCodeEndpointRedirected, failure.RedirectedMessage(refused)
+	}
 	if httpclient.Unreachable(err) {
 		return wire.ApiErrorCodeModelCatalogUnreachable, "Could not reach the provider."
 	}
@@ -87,6 +90,14 @@ func (s *Handler) RefreshModels(w http.ResponseWriter, r *http.Request) {
 	if err := s.service.Registry.RefreshModels(r.Context(), id); err != nil {
 		if _, notConfigured := failure.AsProviderNotConfigured(err); notConfigured {
 			s.responses.Fail(w, wire.ApiErrorCodeProviderNotConfigured, "provider is not configured")
+			return
+		}
+		if refused, ok := httpclient.AsRedirectRefused(err); ok {
+			details := map[string]any{"provider_id": id}
+			if refused.Address != "" {
+				details["address"] = refused.Address
+			}
+			s.responses.FailDetails(w, wire.ApiErrorCodeEndpointRedirected, details, failure.RedirectedMessage(refused))
 			return
 		}
 		if httpclient.Unreachable(err) {
