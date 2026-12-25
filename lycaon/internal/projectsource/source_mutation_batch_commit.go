@@ -126,10 +126,11 @@ func (s *sourceSettlement) commitPreparedRows(ctx context.Context, prepared []pr
 	combinedChanges, combineEvents := collectCombinedSourceChanges(prepared)
 	quotaBytes := s.History.recoveryQuotaBytes()
 	var deferredIDs []string
+	recorded := make([]sourceledger.TrackedFile, len(prepared))
 	for i := range prepared {
 		item := &prepared[i]
 		deferUpdate := len(prepared) > 1 && item.completedPlan == nil && item.row.Plan.AgentEffect != nil && item.history == nil && item.row.Plan.HistoryEntryID == "" && string(item.response) == "{}"
-		item.delivery, err = commitSourceMutationTxWithCache(ctx, tx, item.row, item.response, item.completedPlan, updatedAt, item.history, quotaBytes, item.recording, cache, !combineEvents, deferUpdate)
+		recorded[i], err = commitSourceMutationTxWithCache(ctx, tx, item.row, item.response, item.completedPlan, updatedAt, item.history, quotaBytes, item.recording, cache, deferUpdate)
 		if err != nil {
 			for j := range prepared {
 				prepared[j].row.freshOperation = false
@@ -164,6 +165,16 @@ func (s *sourceSettlement) commitPreparedRows(ctx context.Context, prepared []pr
 			}
 			sb.WriteByte(')')
 			if _, err := tx.ExecContext(ctx, sb.String(), args...); err != nil {
+				for j := range prepared {
+					prepared[j].row.freshOperation = false
+				}
+				return nil, err
+			}
+		}
+	}
+	if !combineEvents {
+		for i := range prepared {
+			if prepared[i].delivery, err = stageMutationEvent(ctx, tx, prepared[i].row, recorded[i]); err != nil {
 				for j := range prepared {
 					prepared[j].row.freshOperation = false
 				}

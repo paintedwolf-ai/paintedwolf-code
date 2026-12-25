@@ -5,16 +5,22 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// movedDocuments collects what one recording did to the editor documents.
+// movedDocuments collects the moves that one transaction records and takes the
+// editor documents along when all of them are known.
 type movedDocuments struct {
+	waiting   []db.EditorDocumentMove
 	documents []db.MovedEditorDocument
 	ctx       func() context.Context
+	// first is the ordinal of the step's first record.
+	first int64
 }
 
 // OnDocumentsMoved reports what a committed recording did to the editor
@@ -23,39 +29,73 @@ func (s *Store) OnDocumentsMoved(fn func(context.Context, []db.MovedEditorDocume
 	s.documentsMoved.Store(&fn)
 }
 
-// follow moves the documents of an entry whose record puts it at another
-// place. A file recorded away from its last place moved, whatever the operation.
-func (d *movedDocuments) follow(ctx context.Context, q *db.Queries, in RecordInput, prior *db.SourceBranchHeads) error {
+// follow notes the move of an entry whose record puts it at another place. A
+// file recorded away from its last place moved, whatever the operation. One
+// whose record already holds the place did not.
+func (d *movedDocuments) follow(in RecordInput, fileID string, prior *db.SourceBranchHeads, ordinal int64) {
+	if d.first == 0 {
+		d.first = ordinal
+	}
 	here := db.EditorPlace{ProjectID: in.ProjectID, BranchID: in.BranchID.String(), RootID: in.RootID, Path: in.Path}
-	move := db.EditorDocumentMove{From: here, To: here, At: in.TS}
+	move := db.EditorDocumentMove{FileID: fileID, From: here, To: here, At: in.TS}
+	if prior != nil {
+		move.Gone = api.SourceVersionState(prior.State) == api.SourceVersionStateAbsent && prior.Ordinal < d.first
+	}
 	switch {
 	case in.Op == api.SourceChangeOpDelete:
 		if in.MovedTo == nil {
-			return nil
+			return
 		}
 		move.To.BranchID, move.To.RootID, move.To.Path = in.MovedTo.BranchID.String(), in.MovedTo.RootID, in.MovedTo.Path
 	case in.Op == api.SourceChangeOpRename && in.FromPath != "":
 		move.From.RootID, move.From.Path = in.FromRootID, in.FromPath
-	case prior != nil && (prior.RootID != in.RootID || prior.Path != in.Path):
+	case prior != nil:
 		move.From.RootID, move.From.Path = prior.RootID, prior.Path
 	default:
-		return nil
+		return
 	}
 	if move.From.RootID == "" {
 		move.From.RootID = in.RootID
 	}
-	root, err := q.GetProjectRootByID(ctx, db.GetProjectRootByIDParams{ID: move.To.RootID, ProjectID: in.ProjectID})
-	if err != nil {
-		return err
+	if move.From != move.To {
+		d.waiting = append(d.waiting, move)
 	}
-	move.To.FoldsCase = confine.FoldsCase(root.Path)
-	documents, err := db.MoveEditorDocuments(ctx, q, move)
-	if err != nil || d == nil || len(documents) == 0 {
+}
+
+// settle moves the documents of every move the transaction has recorded.
+func (d *movedDocuments) settle(ctx context.Context, q *db.Queries) error {
+	moves := d.waiting
+	d.waiting = nil
+	if len(moves) == 0 {
+		return nil
+	}
+	documents, err := db.MoveEditorDocuments(ctx, q, moves, func(place db.EditorPlace) (bool, error) {
+		abs, err := EntryPath(ctx, q, place.ProjectID, place.RootID, place.Path)
+		return err == nil && confine.FoldsCase(filepath.Dir(abs)), err
+	})
+	if err != nil || len(documents) == 0 {
 		return err
 	}
 	d.documents = append(d.documents, documents...)
 	d.ctx = func() context.Context { return context.WithoutCancel(ctx) }
 	return nil
+}
+
+// EntryPath is the host path of an entry in one of the project's folders or
+// outside all of them.
+func EntryPath(ctx context.Context, q *db.Queries, projectID, rootID, rel string) (string, error) {
+	outside, err := q.GetProjectOutsideRootID(ctx, projectID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if err == nil && outside == rootID {
+		return projectroot.OutsideAbs(rel), nil
+	}
+	root, err := q.GetProjectRootByID(ctx, db.GetProjectRootByIDParams{ID: rootID, ProjectID: projectID})
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root.Path, filepath.FromSlash(rel)), nil
 }
 
 // publish reports the moves that the database holds, so a transaction that

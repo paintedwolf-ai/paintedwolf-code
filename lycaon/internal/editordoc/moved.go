@@ -16,6 +16,7 @@ func (r externalReconciler) documentsMoved(ctx context.Context, documents []db.M
 	var removed []string
 	for _, moved := range documents {
 		if moved.Outcome == db.EditorDocumentGaveWay {
+			// The event of the move names the place, which is what windows go by.
 			removed = append(removed, moved.ID)
 			continue
 		}

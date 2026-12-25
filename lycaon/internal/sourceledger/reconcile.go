@@ -104,9 +104,12 @@ func (s *Inventory) commitObservation(ctx context.Context, prepared *preparedObs
 	if err != nil {
 		return false, err
 	}
-	landed, err := prepared.commit(ctx, tx, scope)
-	if err != nil || !landed {
-		return landed, err
+	holds, err := prepared.holds(ctx, tx, scope)
+	if err != nil || !holds {
+		return false, err
+	}
+	if _, err := prepared.recording.CommitTx(ctx, tx); err != nil {
+		return false, err
 	}
 	return true, tx.Commit()
 }
@@ -115,7 +118,7 @@ type preparedObservation struct {
 	projectID string
 	head      db.SourceBranchHeads
 	movedTo   *MovedTo
-	recording PreparedRecording
+	recording BatchPreparedRecording
 }
 
 func (s *Inventory) prepareObservation(ctx context.Context, projectID string, drift pathDrift, transactionID string, cause observationCause) (*preparedObservation, error) {
@@ -171,7 +174,9 @@ func (s *Inventory) prepareObservation(ctx context.Context, projectID string, dr
 	return &preparedObservation{projectID: projectID, head: head, movedTo: drift.movedTo, recording: recording}, nil
 }
 
-func (p *preparedObservation) commit(ctx context.Context, tx *sql.Tx, scope MutationObservationScope) (bool, error) {
+// holds reports whether the observation still applies: no operation of the host
+// has the path, and the record is the one it was compared with.
+func (p *preparedObservation) holds(ctx context.Context, tx *sql.Tx, scope MutationObservationScope) (bool, error) {
 	if scope != nil && scope.Pending(sourcebranch.ID(p.head.BranchID), p.head.RootID, p.head.Path) {
 		return false, nil
 	}
@@ -186,11 +191,7 @@ func (p *preparedObservation) commit(ctx context.Context, tx *sql.Tx, scope Muta
 		return false, err
 	}
 	head := p.head
-	if current.State != head.State || current.ContentSha256 != head.ContentSha256 || current.VersionID != head.VersionID || current.Ordinal != head.Ordinal {
-		return false, nil
-	}
-	_, err = p.recording.CommitTx(ctx, tx)
-	return err == nil, err
+	return current.State == head.State && current.ContentSha256 == head.ContentSha256 && current.VersionID == head.VersionID && current.Ordinal == head.Ordinal, nil
 }
 
 // recordWindowAdmissions lands a window's admitted files as one operation per

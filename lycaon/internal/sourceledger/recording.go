@@ -52,7 +52,7 @@ func (s *Store) RecordBatch(ctx context.Context, inputs []RecordInput) error {
 }
 
 func (s *Store) recordBatchTx(ctx context.Context, q *db.Queries, inputs []preparedRecord) error {
-	_, err := s.recordBatchIdentityTx(ctx, q, inputs, nil, nil)
+	_, err := s.recordBatchIdentityTx(ctx, q, inputs, nil, &movedDocuments{})
 	return err
 }
 
@@ -101,6 +101,9 @@ func (s *Store) recordBatchIdentityTx(ctx context.Context, q *db.Queries, inputs
 	}); err != nil {
 		return recorded, err
 	}
+	if cache != nil {
+		documents = cache.sharedMoves(documents)
+	}
 	for _, in := range inputs {
 		if err := s.recordEffectWithCache(ctx, q, operationID, in, &recorded, cache, documents); err != nil {
 			return recorded, err
@@ -109,7 +112,10 @@ func (s *Store) recordBatchIdentityTx(ctx context.Context, q *db.Queries, inputs
 			return recorded, err
 		}
 	}
-	return recorded, nil
+	if cache != nil {
+		return recorded, nil
+	}
+	return recorded, documents.settle(ctx, q)
 }
 
 func (s *Store) bufferCreateEffect(ctx context.Context, q *db.Queries, in preparedRecord, cache *TxBatchCache) (TrackedFile, bool, error) {
@@ -354,9 +360,7 @@ func (s *Store) recordEffectWithCache(ctx context.Context, q *db.Queries, operat
 	}, cache); err != nil {
 		return err
 	}
-	if err := documents.follow(ctx, q, in.RecordInput, priorHead); err != nil {
-		return err
-	}
+	documents.follow(in.RecordInput, fileID, priorHead, ordinal)
 	hasAgent, err := recordPublicationAuthorship(ctx, q, beforeVersionID, afterVersionID, effectID, in.RecordInput)
 	if err != nil {
 		return err

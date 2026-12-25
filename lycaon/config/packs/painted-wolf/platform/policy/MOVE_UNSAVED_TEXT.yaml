@@ -1,0 +1,28 @@
+spec_version: "1.0"
+id: MOVE_UNSAVED_TEXT
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.worker_leg]
+when: paintedwolf.rejection_code == "MOVE_UNSAVED_TEXT"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:move
+message: move destination holds unsaved text
+what: 'The user has unsaved text open at `{{ paintedwolf.path }}`, so nothing was moved there.'
+cause: The editor holds text for that path which no file has. Listing the folder does not show it.
+why: The move would put another file in the place of text that no file holds.
+fix: Move to another name, or ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to save or discard that text, then repeat the move.
+instead: Branch on Code; pick another destination, and do not create a file at this one
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      path: src/main.go
+      profile: implement
+      tool: move
+  - id: worker_leg
+    vars:
+      path: src/main.go
+      profile: implement
+      tool: move
+      worker_leg: true

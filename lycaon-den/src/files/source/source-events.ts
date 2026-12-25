@@ -2,7 +2,7 @@ import { invalidateSourceHistory, invalidateSourceQueries } from "./source-inval
 import type { SourceChangesEvent } from "../../api/types.ts";
 import { SOURCE_WORKSPACE_KIND } from "../../api/vocab.generated.ts";
 import { noteReviewLanding } from "../review/review-live.ts";
-import { applyBufferSourceChanged, applyBufferSourceResync } from "../documents/buffer-live.ts";
+import { applyBufferSourceChanges, applyBufferSourceResync } from "../documents/buffer-live.ts";
 import { markFileBriefingSourceChanged } from "../components/file-briefing-live.ts";
 import { requestSourceRefresh } from "./source-refresh.ts";
 import { applySourceTreeChanges, requestSourceTreeResync } from "../tree/source-tree-store.ts";
@@ -30,12 +30,11 @@ export function applySourceChangesEvent(event: SourceChangesEvent): void {
     notifyWorkerSourceChanges(pid, event);
   }
   if (projectWorkspace && event.resync) applyBufferSourceResync(pid);
-  for (const change of event.changes) {
-    // Branch and address select the matching buffer.
-    if (!projectWorkspace || !event.resync) {
-      applyBufferSourceChanged(pid, event.workspace_kind, change, event.workspace_id);
-    }
-    if (!projectWorkspace) continue;
+  // Branch and address select the matching buffer.
+  if (!projectWorkspace || !event.resync) {
+    applyBufferSourceChanges(pid, event.workspace_kind, event.changes, event.workspace_id);
+  }
+  for (const change of projectWorkspace ? event.changes : []) {
     markFileBriefingSourceChanged(pid, change);
     // A worker's overlay write lands nothing; its promotion does.
     noteReviewLanding(pid, change);

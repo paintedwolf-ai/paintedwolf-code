@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -111,7 +112,7 @@ func (s *SourceMutationService) prepareAgentEffectOpt(ctx context.Context, effec
 			return nil, err
 		}
 	}
-	if err := s.CheckMove(ctx, effect.Record, effect.Target.Root); err != nil {
+	if err := s.CheckMove(ctx, effect.Record, filepath.Join(effect.Target.Root, filepath.FromSlash(effect.Target.Rel))); err != nil {
 		return nil, err
 	}
 	effect.Change.BranchID = effect.Record.BranchID

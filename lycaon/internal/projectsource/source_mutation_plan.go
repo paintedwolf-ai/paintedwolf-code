@@ -112,10 +112,12 @@ type sourceMutationRow struct {
 	freshOperation                   bool
 	ID, ProjectID, Kind, InputDigest string
 	Plan                             sourceMutationPlan
-	Status                           SourceMutationStatus
-	Response                         json.RawMessage
-	Error                            string
-	CreatedAt, UpdatedAt             time.Time
+	// unread lists the places of a plan that this version cannot decode.
+	unread               []sourceEntry
+	Status               SourceMutationStatus
+	Response             json.RawMessage
+	Error                string
+	CreatedAt, UpdatedAt time.Time
 }
 
 func sourceMutationDigest(value any) (string, error) {

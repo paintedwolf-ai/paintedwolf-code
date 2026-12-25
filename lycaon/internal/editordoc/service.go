@@ -25,6 +25,7 @@ type Ledger interface {
 // sourceOperations answers for file operations that are not recorded yet.
 type sourceOperations interface {
 	UnsettledOperation(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (operationID string, err error)
+	SettleOperation(ctx context.Context, operationID string) error
 }
 
 type serviceCore struct {
@@ -238,6 +239,13 @@ func (o documentOpener) Open(ctx context.Context, p *project.Project, path, root
 	for attempt := 0; ; attempt++ {
 		observation, err := projectsource.ObserveProjectSource(p, projectsource.SourceReadRequest{Path: path, RootID: rootID, DecodeAs: decodeAs})
 		if errors.Is(err, projectsource.ErrSourceNotFound) {
+			if rel, relErr := projectsource.ResolveAbsentSourcePath(p, rootID, path); relErr == nil {
+				if settled, err := s.settlePlace(ctx, p, rootID, rel); err != nil {
+					return nil, err
+				} else if settled {
+					continue
+				}
+			}
 			d, absentErr := s.openAbsentDocument(ctx, p, path, rootID, clientID, options)
 			if errors.Is(absentErr, projectsource.ErrSourceExists) && attempt == 0 {
 				continue
@@ -250,6 +258,11 @@ func (o documentOpener) Open(ctx context.Context, p *project.Project, path, root
 		read, err := observation.Project()
 		if err != nil {
 			return nil, err
+		}
+		if settled, err := s.settlePlace(ctx, p, read.RootID, read.Path); err != nil {
+			return nil, err
+		} else if settled {
+			continue
 		}
 		if err := validateDocumentAdmission(read); err != nil {
 			return nil, err
@@ -273,6 +286,13 @@ type Retained struct {
 
 // OpenObserved projects an observed source and opens its live document when the text is editable.
 func (o documentOpener) OpenObserved(ctx context.Context, p *project.Project, observation *projectsource.SourceReadObservation, decodeAs, clientID string, retained *Retained) (*OpenedSource, error) {
+	settled, err := o.settlePlace(ctx, p, observation.RootID, observation.Path)
+	if err == nil && settled {
+		observation, err = projectsource.ObserveProjectSource(p, projectsource.SourceReadRequest{Path: observation.Path, RootID: observation.RootID, DecodeAs: decodeAs})
+	}
+	if err != nil {
+		return nil, err
+	}
 	read, err := observation.Project()
 	if err != nil {
 		return nil, err

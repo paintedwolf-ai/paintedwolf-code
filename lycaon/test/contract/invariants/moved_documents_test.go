@@ -18,7 +18,8 @@ func TestRecordedMovesTakeDocumentsAlongFailsClosed(t *testing.T) {
 		"lycaon/internal/sourceledger/moved_documents.go": "package sourceledger\n\ntype movedDocuments struct{}\n\nfunc (movedDocuments) follow() {}\n",
 		"lycaon/internal/sourceledger/recording.go": "package sourceledger\n\n" +
 			"func record(d movedDocuments) { transitionDirectoryWithCache(); upsertSourceHead(queries{}); d.follow() }\n",
-		"lycaon/internal/sourceledger/store.go": "package sourceledger\n\nfunc trackFileTx() { upsertSourceHead(queries{}) }\n",
+		"lycaon/internal/sourceledger/store.go":    "package sourceledger\n\nfunc trackFileTx() { upsertSourceHead(queries{}) }\n",
+		"lycaon/internal/sourceledger/prepared.go": "package sourceledger\n\nfunc flushBufferedInserts() string { return `INSERT INTO source_head_entries (file_id) VALUES (?)` }\n",
 	}
 	for name, tc := range map[string]struct {
 		files map[string]string
@@ -29,7 +30,14 @@ func TestRecordedMovesTakeDocumentsAlongFailsClosed(t *testing.T) {
 			"lycaon/internal/sourceledger/recording.go": "package sourceledger\n\nfunc record() { transitionDirectoryWithCache() }\n",
 		}), want: invariantstest.Violates},
 		"the query used elsewhere": {files: invariantstest.With(tree, map[string]string{
-			"lycaon/internal/sourceledger/prepared.go": "package sourceledger\n\nfunc flush(q queries) { q.UpsertSourceHeadEntry() }\n",
+			"lycaon/internal/sourceledger/flush.go": "package sourceledger\n\nfunc flush(q queries) { q.UpsertSourceHeadEntry() }\n",
+		}), want: invariantstest.Violates},
+		"a follow of another type": {files: invariantstest.With(tree, map[string]string{
+			"lycaon/internal/sourceledger/recording.go": "package sourceledger\n\ntype other struct{}\n\nfunc (other) follow() {}\n" +
+				"func record(d other) { transitionDirectoryWithCache(); d.follow() }\n",
+		}), want: invariantstest.Violates},
+		"its own statement": {files: invariantstest.With(tree, map[string]string{
+			"lycaon/internal/sourceledger/other.go": "package sourceledger\n\nfunc land() string { return `INSERT INTO source_head_entries (file_id) VALUES (?)` }\n",
 		}), want: invariantstest.Violates},
 		"stale exemption": {files: invariantstest.With(tree, map[string]string{
 			"lycaon/internal/sourceledger/store.go": "package sourceledger\n",

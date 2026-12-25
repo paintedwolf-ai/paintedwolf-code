@@ -23,11 +23,8 @@ func (s *SourceMutationService) Recover(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
-	rows, err := s.Journal.pending(ctx)
-	if err != nil {
-		return err
-	}
-	var recoveryErr error
+	// An operation that cannot be read does not keep the others from ending.
+	rows, recoveryErr := s.Journal.pending(ctx)
 	for _, row := range rows {
 		if err := s.recoverOne(ctx, row, memory); err != nil {
 			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("recover source mutation %s: %w", row.ID, err))
@@ -35,6 +32,16 @@ func (s *SourceMutationService) Recover(ctx context.Context) error {
 	}
 	scheduleReclamation(s)
 	return errors.Join(recoveryErr, s.WaitReclamation(ctx))
+}
+
+// SettleOperation ends one operation now, as Recover would at the next start. It
+// waits for an operation that still runs. An operation that needs a person stays.
+func (s *SourceMutationService) SettleOperation(ctx context.Context, operationID string) error {
+	memory, err := newSourceOperationMemory()
+	if err != nil {
+		return err
+	}
+	return s.recoverOne(ctx, &sourceMutationRow{ID: operationID}, memory)
 }
 
 func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutationRow, memory sourceeffect.Memory) error {

@@ -137,6 +137,15 @@ func (o documentOpener) OpenByID(ctx context.Context, projectID, documentID, dec
 	}
 	liveP, branchErr := s.projectBranch(ctx, projectID, d.BranchID)
 	if branchErr == nil {
+		settled, err := s.settlePlace(ctx, liveP, d.RootID, d.Path)
+		if err != nil {
+			return nil, err
+		}
+		if settled {
+			if d, err = s.checked(ctx, documentID, projectID); err != nil {
+				return nil, err
+			}
+		}
 		return s.Open(ctx, liveP, d.Path, d.RootID, decodeAs, clientID, retained)
 	}
 	if _, isWT := d.BranchID.WorktreeID(); !isWT || !isCheckoutGone(branchErr) {

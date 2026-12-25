@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -145,16 +146,18 @@ func (s *SourceMutationJournal) pending(ctx context.Context) ([]*sourceMutationR
 		return nil, err
 	}
 	out := make([]*sourceMutationRow, 0, len(ids))
+	var unread error
 	for _, id := range ids {
 		row, found, err := s.load(ctx, id)
 		if err != nil {
-			return nil, err
+			unread = errors.Join(unread, fmt.Errorf("read source mutation %s: %w", id, err))
+			continue
 		}
 		if found {
 			out = append(out, row)
 		}
 	}
-	return out, nil
+	return out, unread
 }
 
 // ObservationScope reads the same durable plans used to recover publication.
@@ -171,50 +174,28 @@ func (s *SourceMutationJournal) ObservationScope(ctx context.Context, tx *sql.Tx
 		if err := rows.Scan(&raw); err != nil {
 			return nil, err
 		}
-		var plan sourceMutationPlan
-		if err := json.Unmarshal([]byte(raw), &plan); err != nil {
-			return nil, fmt.Errorf("decode pending source mutation: %w", err)
-		}
-		pending = append(pending, plan.observationPaths()...)
+		plan, unread := knownPlan(raw)
+		pending = append(append(pending, plan.observationPaths()...), unread...)
 	}
 	return pending, rows.Err()
 }
 
-type pendingMutationPath struct {
-	branch sourcebranch.ID
-	rootID string
-	path   string
+type pendingMutationObservations []sourceEntry
+
+func (held pendingMutationObservations) Pending(branch sourcebranch.ID, rootID, path string) bool {
+	_, pending := overlappingEntry(held, []sourceEntry{{branch, rootID, path}})
+	return pending
 }
 
-type pendingMutationObservations []pendingMutationPath
-
-func (paths pendingMutationObservations) Pending(branch sourcebranch.ID, rootID, path string) bool {
-	for _, pending := range paths {
-		if pending.branch.String() == branch.String() && pending.rootID == rootID && overlappingSourcePaths(pending.path, path) {
-			return true
-		}
-	}
-	return false
-}
-
-func (p sourceMutationPlan) observationPaths() []pendingMutationPath {
+func (p sourceMutationPlan) observationPaths() []sourceEntry {
 	if !p.Changed {
 		return nil
 	}
-	var paths []pendingMutationPath
+	var entries []sourceEntry
 	for _, in := range p.ledgerInputs("") {
-		if in.Path != "" {
-			paths = append(paths, pendingMutationPath{in.BranchID, in.RootID, in.Path})
-		}
-		fromRoot := in.FromRootID
-		if fromRoot == "" {
-			fromRoot = in.RootID
-		}
-		if in.FromPath != "" {
-			paths = append(paths, pendingMutationPath{in.BranchID, fromRoot, in.FromPath})
-		}
+		entries = append(entries, recordEntries(in)...)
 	}
-	return paths
+	return entries
 }
 
 // CommittedSourceResult reads the authoritative filesystem journal after recovery.
