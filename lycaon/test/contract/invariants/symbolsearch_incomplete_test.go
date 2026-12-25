@@ -3,6 +3,7 @@ package invariants_test
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/failclosed"
 	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
@@ -77,7 +78,8 @@ func timedOut() Result {
 			if tc.override != "" {
 				tree["lycaon/internal/symbolsearch/search.go"] = tc.override
 			}
-			invariantstest.AssertTree(t, rule, tree, tc.want)
+			res := invariants.Evaluate(invariantstest.Fixture(t, tree), rule)
+			invariantstest.Expect(t, res, tc.want, 1)
 		})
 	}
 }
