@@ -113,11 +113,11 @@ func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, f
 		// first. Work that finished stays done.
 		if err != nil {
 			if spent.Load() >= ticks {
-				err = &Limit{Instructions: int64(ticks) * sqlite.ProgressInstructions}
+				err = errors.Join(&Limit{Instructions: int64(ticks) * sqlite.ProgressInstructions}, err)
 			} else if e := ctx.Err(); e != nil {
-				err = e
+				err = errors.Join(e, err)
 			} else if limited.Err() != nil {
-				err = &Limit{Time: limit}
+				err = errors.Join(&Limit{Time: limit}, err)
 			}
 		}
 		if clearErr != nil {

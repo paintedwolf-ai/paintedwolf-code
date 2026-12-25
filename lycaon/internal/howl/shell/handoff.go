@@ -26,6 +26,7 @@ type Handoff struct {
 // source read lock. Neither a workspace image nor private receipts are copied.
 func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out Result, err error) {
 	out.Status = 1
+	defer func() { err = stopped(ctx, err) }()
 	if len(from.Args) != 1 || h.Assignment == "" || h.SourceRoot == "" || h.DestinationRoot == "" || h.SourceRoot == h.DestinationRoot || h.Projection[h.SourceRoot] != h.DestinationRoot || h.Table == "" {
 		return out, fail(Admission, "invalid handoff")
 	}

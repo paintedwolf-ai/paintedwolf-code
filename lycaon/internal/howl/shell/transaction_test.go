@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -158,8 +159,8 @@ func TestReaderKeepsItsTransactionAtEveryStep(t *testing.T) {
 }
 
 // Whichever step a write is stopped at, by its time limit or by its caller, the
-// error names the time limit only when that ended it, the database holds exactly
-// what the result says was committed, and the next write finds it free.
+// error says which of the two it was, the database holds exactly what the result
+// says was committed, and the next write finds it free.
 func TestStoppedWriteReportsWhatItSaved(t *testing.T) {
 	const insert = "INSERT INTO saved VALUES(1)"
 	for name, script := range map[string]struct {
@@ -191,8 +192,8 @@ func TestStoppedWriteReportsWhatItSaved(t *testing.T) {
 						cancel()
 						if err != nil {
 							failed++
-							if named := endedBy(err, timeLimit); named != (by == "time") {
-								t.Fatalf("step %d: %v names the time limit: %t, stopped by %s", n, errors.Unwrap(err), named, by)
+							if byTime, byCaller := endedBy(err, timeLimit), Kind(err) == Interrupted; byTime != (by == "time") || byCaller != (by == "caller") {
+								t.Fatalf("step %d, stopped by %s: %v names the time limit: %t, the caller: %t", n, by, errors.Unwrap(err), byTime, byCaller)
 							}
 						}
 						if len(r.Commits) == script.commits {
@@ -211,5 +212,107 @@ func TestStoppedWriteReportsWhatItSaved(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// Whichever operation a caller leaves, and at whichever step, its error says
+// that the caller ended it: while the database opens, while a statement runs and
+// while a table is copied.
+func TestEveryOperationSaysThatItsCallerLeft(t *testing.T) {
+	const peer = "/db/peer.db"
+	key := [32]byte{1}
+	for name, prepare := range map[string]func(*testing.T, *testHost) func(context.Context) error{
+		"run": func(_ *testing.T, h *testHost) func(context.Context) error {
+			return func(ctx context.Context) error {
+				in := transferOwner(h, "run", mainPath)
+				in.Args = append(in.Args, "SELECT caller FROM calls; INSERT INTO queue VALUES(2)")
+				_, err := Run(ctx, in)
+				return err
+			}
+		},
+		"reader": func(_ *testing.T, h *testHost) func(context.Context) error {
+			return func(ctx context.Context) error {
+				r, err := OpenReader(ctx, Invocation{Broker: h, Budget: h, Args: []string{mainPath}})
+				if err != nil {
+					return err
+				}
+				c, err := r.Execute("SELECT caller FROM calls", Parameters{})
+				for row := []any{nil}; err == nil && row != nil; {
+					row, err = c.Next()
+				}
+				return errors.Join(err, r.Close())
+			}
+		},
+		"inspect": func(_ *testing.T, h *testHost) func(context.Context) error {
+			return func(ctx context.Context) error {
+				_, _, err := Tables(ctx, Invocation{Broker: h, Budget: h, Args: []string{mainPath}})
+				return err
+			}
+		},
+		"receipt": func(_ *testing.T, h *testHost) func(context.Context) error {
+			return func(ctx context.Context) error {
+				in := transferOwner(h, "other", mainPath)
+				in.Binding = "reviewed"
+				_, err := Receipt(ctx, in)
+				return err
+			}
+		},
+		"export": func(_ *testing.T, h *testHost) func(context.Context) error {
+			return func(ctx context.Context) error {
+				_, err := Export(ctx, transferOwner(h, "export", mainPath), "queue", io.Discard, key)
+				return err
+			}
+		},
+		"import": func(t *testing.T, h *testHost) func(context.Context) error {
+			var image bytes.Buffer
+			sent, err := Export(t.Context(), transferOwner(h, "export", mainPath), "queue", &image, key)
+			testutil.FailErr(t, "export", err)
+			return func(ctx context.Context) error {
+				_, err := Import(ctx, transferOwner(h, "import", peer), &image, key, sent, 0)
+				return err
+			}
+		},
+		"restore": func(t *testing.T, h *testHost) func(context.Context) error {
+			invoke(t, h, "drop", 0, "", mainPath, "DROP TABLE queue")
+			return func(ctx context.Context) error {
+				_, err := Restore(ctx, transferOwner(h, "restore", mainPath), 2)
+				return err
+			}
+		},
+		"handoff": func(_ *testing.T, h *testHost) func(context.Context) error {
+			return func(ctx context.Context) error {
+				_, err := CopyInvestigation(ctx, transferOwner(h, "source", mainPath), transferOwner(h, "fork", peer), Handoff{
+					Assignment: "claim", SourceRoot: "rootA", DestinationRoot: "rootB", Table: "queue", SourceGeneration: 1, Projection: map[string]string{"rootA": "rootB"},
+				})
+				return err
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			left := 0
+			for n := 1; ; n++ {
+				h := graphHost(t)
+				invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE queue(n)")
+				operate := prepare(t, h)
+				ctx, cancel := context.WithCancel(t.Context())
+				reached := stopAt(h, n, cancel)
+				err := operate(ctx)
+				done := !reached()
+				cancel()
+				if done {
+					testutil.FailErr(t, "without a cancellation", err)
+					break
+				}
+				if err != nil {
+					left++
+					if Kind(err) != Interrupted {
+						t.Fatalf("step %d: %v, want %v", n, Kind(err), Interrupted)
+					}
+				}
+			}
+			if left == 0 {
+				t.Fatal("no step ended the operation")
+			}
+		})
 	}
 }

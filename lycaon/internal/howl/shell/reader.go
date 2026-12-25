@@ -36,19 +36,20 @@ type Parameters struct {
 	Named      map[string]any
 }
 
-func OpenReader(ctx context.Context, in Invocation) (*Reader, error) {
+func OpenReader(ctx context.Context, in Invocation) (_ *Reader, err error) {
 	if len(in.Args) != 1 {
 		return nil, fail(Admission, "single database required")
 	}
+	defer report(ctx, &err)
 	in.Stdout, in.Stderr = io.Discard, io.Discard
 	in.Previews = nil
 	in.AdmitWrite = nil
 	s, err := openWorkspace(ctx, in, in.Args[0], true)
 	if err != nil {
-		return nil, &diagnostic{err}
+		return nil, err
 	}
 	if err = sqlconn.LimitRows(s.store.c, ReaderRowLimit); err != nil {
-		return nil, &diagnostic{errors.Join(err, s.close(ctx))}
+		return nil, errors.Join(err, s.close(ctx))
 	}
 	child, cancel := context.WithCancel(ctx)
 	return &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}, nil
@@ -71,27 +72,23 @@ func (r *Reader) Close() error {
 	}
 	err = errors.Join(err, r.s.store.leases["main"].Validate(r.parent), r.s.close(r.parent))
 	r.s = nil
-	if err != nil {
-		return &diagnostic{err}
-	}
-	return nil
+	report(r.parent, &err)
+	return err
 }
 
 // Rollback implements DB-API rollback, which is a no-op in autocommit.
 // Requests are serialized with the same validation and SQL controls.
-func (r *Reader) Rollback() error {
+func (r *Reader) Rollback() (err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.s == nil || r.active != nil {
 		return fail(Admission, "reader unavailable")
 	}
+	defer report(r.ctx, &err)
 	if r.s.store.autocommit() {
 		return r.s.store.leases["main"].Validate(r.ctx)
 	}
-	if err := r.s.statement(r.ctx, "ROLLBACK", []string{"ROLLBACK"}); err != nil {
-		return &diagnostic{err}
-	}
-	return nil
+	return r.s.statement(r.ctx, "ROLLBACK", []string{"ROLLBACK"})
 }
 
 func (p Parameters) bind(plan *admit.Plan) ([]any, map[string]any, error) {
@@ -187,9 +184,8 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 		s.reader = cur
 		s.params = params
 		defer func() { s.reader = nil; s.params = Parameters{}; s.bindings = nil; s.arguments = nil }()
-		if err := s.statement(r.ctx, text, toks); err != nil {
-			cur.err = &diagnostic{err}
-		}
+		cur.err = s.statement(r.ctx, text, toks)
+		report(r.ctx, &cur.err)
 	}()
 	select {
 	case <-cur.ready:
@@ -290,7 +286,7 @@ func (c *Cursor) Guard(copyPage func() error) error {
 		}
 	default:
 	}
-	return classify(UnknownObject, c.broker.Guard(c.owner.ctx, c.roots, copyPage))
+	return stopped(c.owner.ctx, classify(UnknownObject, c.broker.Guard(c.owner.ctx, c.roots, copyPage)))
 }
 func (c *Cursor) Close() error {
 	c.once.Do(func() { close(c.stop) })
