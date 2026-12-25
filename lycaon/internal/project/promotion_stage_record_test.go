@@ -554,3 +554,118 @@ func TestStageRecordWriteCostForTenThousandFiles(t *testing.T) {
 		t.Fatalf("stage record total_bytes = %d want linear O(n) (< 4 MiB for %d files)", totalBytes, totalFiles)
 	}
 }
+
+// TestQueuedCancelRecoversAfterUnreadableStageState verifies B2: a single
+// failed read of promotion-stage-state.json in queued does not overwrite the
+// state file or mark RemovalRefused, so a subsequent readable cancel succeeds.
+func TestQueuedCancelRecoversAfterUnreadableStageState(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root bypasses chmod 000")
+	}
+	f, reg := newPromotionCrashFixture(t)
+	stopPromotionAt(t, f, reg, string(PromotionStaged), false)
+	reg = f.reopen(t)
+
+	promotion, err := reg.GetPromotion(t.Context(), f.projectID)
+	testutil.FailErr(t, "get queued promotion", err)
+	statePath := stageFilePath(promotion, stageStateFilename)
+	testutil.FailErr(t, "make stage state unreadable", os.Chmod(statePath, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(statePath, 0o600) })
+
+	if _, err := NewPromotionEngine(reg, nil).Cancel(t.Context(), f.projectID); err == nil {
+		t.Fatal("cancel succeeded while stage state file was unreadable")
+	}
+
+	testutil.FailErr(t, "restore stage state permissions", os.Chmod(statePath, 0o600))
+	state, err := loadStageState(promotion)
+	testutil.FailErr(t, "load intact stage state", err)
+	if state.StageID == "" || !state.CopyDone || state.RemovalRefused {
+		t.Fatalf("stage state was corrupted by failed read: %#v", state)
+	}
+
+	_, err = NewPromotionEngine(f.reopen(t), nil).Cancel(t.Context(), f.projectID)
+	testutil.FailErr(t, "readable cancel must succeed", err)
+	assertCanceledDraft(t, f, f.reopen(t))
+}
+
+// TestQueuedCancelRecoversAfterCanceledContextDuringVerification verifies B2:
+// context.Canceled during prepared-copy verification does not mark
+// RemovalRefused or corrupt stage state, so a subsequent cancel succeeds.
+func TestQueuedCancelRecoversAfterCanceledContextDuringVerification(t *testing.T) {
+	f, reg := newPromotionCrashFixture(t)
+	stopPromotionAt(t, f, reg, string(PromotionStaged), false)
+	reg = f.reopen(t)
+
+	promotion, err := reg.GetPromotion(t.Context(), f.projectID)
+	testutil.FailErr(t, "get queued promotion", err)
+
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	wrapped := &promotionWrites{
+		Registry: reg,
+		around: func(write string, done bool) error {
+			if write == writeCancelRequested && done {
+				cancel()
+			}
+			return nil
+		},
+	}
+	if _, err := NewPromotionEngine(wrapped, nil).Cancel(canceledCtx, f.projectID); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled cancel error = %v want context.Canceled", err)
+	}
+
+	state, err := loadStageState(promotion)
+	testutil.FailErr(t, "load stage state after canceled ctx", err)
+	if state.StageID == "" || !state.CopyDone || state.RemovalRefused {
+		t.Fatalf("stage state after canceled ctx = %#v want intact and RemovalRefused=false", state)
+	}
+
+	_, err = NewPromotionEngine(f.reopen(t), nil).Cancel(t.Context(), f.projectID)
+	testutil.FailErr(t, "subsequent cancel must succeed", err)
+	assertCanceledDraft(t, f, f.reopen(t))
+}
+
+// TestCopyFollowsPlanAndFailsImmediatelyWhenSourceChanges verifies B1: when
+// SourcePath changes after the plan is written, CopyTreeExact fails immediately
+// without copying unplanned entries, and both save-again and cancel recover.
+func TestCopyFollowsPlanAndFailsImmediatelyWhenSourceChanges(t *testing.T) {
+	for _, doCancel := range []bool{false, true} {
+		name := "save_again"
+		if doCancel {
+			name = "cancel"
+		}
+		t.Run(name, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t)
+			engine := NewPromotionEngine(reg, nil)
+			engine.stageHooks = &stageTestHooks{
+				onRootCreated: func(string) error {
+					if err := os.WriteFile(filepath.Join(f.source, "idea.txt"), []byte("changed after plan"), 0o600); err != nil {
+						return err
+					}
+					return os.WriteFile(filepath.Join(f.source, "unplanned.txt"), []byte("new"), 0o600)
+				},
+			}
+			if _, err := engine.Run(t.Context(), f.projectID); !errors.Is(err, workspace.ErrCopySourceChanged) {
+				t.Fatalf("stage with mutated source error = %v want ErrCopySourceChanged", err)
+			}
+			stage, _ := promotionPaths(f.projectID, f.destination)
+			if _, statErr := os.Lstat(filepath.Join(stage, "unplanned.txt")); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("unplanned file was copied into stage: %v", statErr)
+			}
+			var err error
+			f.digest, err = workspace.TreeSHA256(t.Context(), f.source)
+			testutil.FailErr(t, "rehash updated draft", err)
+
+			next := NewPromotionEngine(f.reopen(t), nil)
+			if doCancel {
+				_, err = next.Cancel(t.Context(), f.projectID)
+				testutil.FailErr(t, "cancel after plan mismatch", err)
+				assertCanceledDraft(t, f, f.reopen(t))
+			} else {
+				p, err := next.Run(t.Context(), f.projectID)
+				testutil.FailErr(t, "save again after plan mismatch", err)
+				f.requireInstalled(t, p)
+			}
+		})
+	}
+}

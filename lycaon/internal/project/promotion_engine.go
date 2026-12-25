@@ -304,11 +304,11 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 	if err := e.removePreparedCopy(ctx, promotion); err != nil {
 		return err
 	}
-	_, state, recorder, err := planStageCopy(ctx, promotion, e.stageHooks)
+	manifest, rootMode, state, recorder, err := planStageCopy(ctx, promotion, e.stageHooks)
 	if err != nil {
 		return err
 	}
-	if err := workspace.CopyTreeExact(ctx, promotion.SourcePath, promotion.StagePath, recorder); err != nil {
+	if err := workspace.CopyTreeExact(ctx, promotion.SourcePath, promotion.StagePath, manifest.Entries, rootMode, recorder); err != nil {
 		return fmt.Errorf("stage draft workspace: %w", err)
 	}
 	if err := recordStageCopyDone(promotion, state, e.stageHooks); err != nil {

@@ -25,7 +25,7 @@ func TestCopyTreeExactPreservesManifest(t *testing.T) {
 
 	wantHash, err := TreeSHA256(ctx, source)
 	testutil.FailErr(t, "hash source", err)
-	testutil.FailErr(t, "copy exact tree", CopyTreeExact(ctx, source, destination, nil))
+	testutil.FailErr(t, "copy exact tree", CopyTreeExact(ctx, source, destination, nil, 0, nil))
 	gotHash, err := TreeSHA256(ctx, destination)
 	testutil.FailErr(t, "hash destination", err)
 	if gotHash != wantHash {
@@ -91,7 +91,7 @@ func TestCopyTreeExactErrorPreservesFilesPlacedInDestination(t *testing.T) {
 
 	errStop := errors.New("stop mid-copy")
 	theirs := filepath.Join(destination, "theirs.txt")
-	err := CopyTreeExact(t.Context(), source, destination, &CopyTreeRecorder{
+	err := CopyTreeExact(t.Context(), source, destination, nil, 0, &CopyTreeRecorder{
 		AfterChunk: func(_ string, _ int64) error {
 			if writeErr := os.WriteFile(theirs, []byte("keep"), 0o600); writeErr != nil {
 				return writeErr
