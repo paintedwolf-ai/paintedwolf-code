@@ -35,6 +35,7 @@ func QuerySessionWorkerRoundRows(ctx context.Context, sqlDB RoundQuerier, sessio
 		        COALESCE(j.agent_type, ''),
 		        j.status,
 		        COALESCE(j.merge_status, ''),
+		        CASE WHEN json_extract(j.scope_json, '$.mode') = 'write' THEN 1 ELSE 0 END,
 		        COALESCE(j.result_json, ''),
 		        COALESCE(r.worker_id, ''),
 		        COALESCE(w.name, ''),
@@ -63,6 +64,7 @@ func QuerySessionWorkerRoundRows(ctx context.Context, sqlDB RoundQuerier, sessio
 	for rows.Next() {
 		var (
 			id, child, agentType, status, mergeStatus, resultJSON string
+			writeScope                                            int
 			workerRecordID, workerName                            string
 			closedAt                                              string
 			ordinal, nextRound                                    int
@@ -70,7 +72,7 @@ func QuerySessionWorkerRoundRows(ctx context.Context, sqlDB RoundQuerier, sessio
 			resultID, accountedAt, changeState                    string
 		)
 		if err := rows.Scan(
-			&id, &child, &agentType, &status, &mergeStatus, &resultJSON,
+			&id, &child, &agentType, &status, &mergeStatus, &writeScope, &resultJSON,
 			&workerRecordID, &workerName, &closedAt,
 			&ordinal, &settledAt, &checkpointID, &nextRound, &nextRefused,
 			&resultID, &accountedAt, &changeState,
@@ -88,22 +90,23 @@ func QuerySessionWorkerRoundRows(ctx context.Context, sqlDB RoundQuerier, sessio
 		out = append(out, SessionWorkerRoundRow{
 			ChildSessionID: strings.TrimSpace(child),
 			Fact: WorkerRoundFact{
-				WorkerRecordID:    strings.TrimSpace(workerRecordID),
-				WorkerHandle:      strings.TrimSpace(workerName),
-				WorkerClosed:      strings.TrimSpace(closedAt) != "",
-				JobID:             strings.TrimSpace(id),
-				Round:             ordinal,
-				AgentType:         strings.TrimSpace(agentType),
-				Settled:           strings.TrimSpace(settledAt) != "",
-				JobStatus:         jobStatus,
-				ResultID:          strings.TrimSpace(resultID),
-				CheckpointID:      strings.TrimSpace(checkpointID),
-				Result:            parsedResult,
-				NextRound:         nextRound,
-				NextRefused:       api.WorkerRoundNextRefused(strings.TrimSpace(nextRefused)),
-				Accounted:         strings.TrimSpace(accountedAt) != "",
-				ChangeState:       strings.TrimSpace(changeState),
-				HasPendingOverlay: api.WorkerMergeStatus(strings.TrimSpace(mergeStatus)) == api.WorkerMergeStatusPending,
+				WorkerRecordID: strings.TrimSpace(workerRecordID),
+				WorkerHandle:   strings.TrimSpace(workerName),
+				WorkerClosed:   strings.TrimSpace(closedAt) != "",
+				JobID:          strings.TrimSpace(id),
+				Round:          ordinal,
+				AgentType:      strings.TrimSpace(agentType),
+				Settled:        strings.TrimSpace(settledAt) != "",
+				JobStatus:      jobStatus,
+				ResultID:       strings.TrimSpace(resultID),
+				CheckpointID:   strings.TrimSpace(checkpointID),
+				Result:         parsedResult,
+				NextRound:      nextRound,
+				NextRefused:    api.WorkerRoundNextRefused(strings.TrimSpace(nextRefused)),
+				Accounted:      strings.TrimSpace(accountedAt) != "",
+				ChangeState:    strings.TrimSpace(changeState),
+				WriteScope:     writeScope != 0,
+				MergeStatus:    api.WorkerMergeStatus(strings.TrimSpace(mergeStatus)),
 			},
 		})
 	}

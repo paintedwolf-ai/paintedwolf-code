@@ -462,10 +462,10 @@ func boolOrder(b bool) int {
 // coordinator's authority is projected with the live resources, which
 // promote the resources' control tools.
 func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
-	shapes := []string{"running", "watched", "exited", "exited-refused", "held", "running-held"}
+	shapes := []string{"running", "watched", "exited", "exited-refused", "exited-uncounted", "held", "running-held"}
 	jobsFor := func(shape string) ([]bgprocess.JobSnapshot, []heldcall.Running) {
 		running := bgprocess.JobSnapshot{Handle: "cmd-run", Mode: bgprocess.JobModeAwaited, OriginTool: "command", StartedAt: e.now.Add(-30 * time.Second), Timeout: 2 * time.Minute, Stages: []hostcmd.StageResult{{Command: "go test ./..."}}}
-		exited := bgprocess.JobSnapshot{Handle: "cmd-exit", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: e.now.Add(-2 * time.Minute), Exited: true, ExitCode: 1}
+		exited := bgprocess.JobSnapshot{Handle: "cmd-exit", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: e.now.Add(-2 * time.Minute), Exited: true, ExitCode: 1, Refusals: new(0)}
 		held := []heldcall.Running{{Handle: "held-1", Tool: "command", Elapsed: 15 * time.Second}}
 		switch shape {
 		case "running":
@@ -478,7 +478,10 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 		case "exited":
 			return []bgprocess.JobSnapshot{exited}, nil
 		case "exited-refused":
-			exited.Refusals = 2
+			exited.Refusals = new(2)
+			return []bgprocess.JobSnapshot{exited}, nil
+		case "exited-uncounted":
+			exited.Refusals = nil
 			return []bgprocess.JobSnapshot{exited}, nil
 		case "held":
 			return nil, held
@@ -631,6 +634,7 @@ func boardOrientationCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCas
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("secondary", []string{"root.truncated"}, []string{"fits", "truncated"}),
+		indexKnob("holds", []string{"reserved_paths_unread"}, []string{"read", "unread"}),
 	}
 	return []guidanceCase{{
 		unit: "guidance/board-orientation", recipient: interactions.RecipientCoordinator, knobs: knobs,
@@ -643,6 +647,7 @@ func boardOrientationCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCas
 					{Label: "docs", Brief: api.RepoBrief{Languages: []string{"Markdown"}, FileCount: 3}, Truncated: knobValue[int](knobs, set, "secondary") == 1},
 				},
 			}
+			packboard.EnrichSnapshotReservations(&snap, nil, knobValue[int](knobs, set, "holds") == 1)
 			text, err := inject.RenderBoardOrientationInject(ctx, e.inj, cr.auth.Reader, "sess-board-ct09", snap, packboard.InjectScopeFull, false, false, e.now)
 			if err != nil {
 				return guidanceRender{}, err
@@ -770,6 +775,7 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
 		indexKnob("review", []string{"review_handle"}, []string{"none", "result"}),
 		indexKnob("isolation", []string{"requires_isolation"}, []string{"isolated", "shared"}),
+		indexKnob("holds", []string{"reserved_paths_unread"}, []string{"read", "unread"}),
 		{Name: "view", Facts: []string{"view_kind"}, Values: []any{"materialized", "mounted"}},
 		indexKnob("partial", []string{"partial_collections", "item.list"}, []string{"none", "cut"}),
 	}
@@ -781,6 +787,7 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 				LegID: "leg-1", AgentType: wr.ws.AgentID, WorkflowID: "implement", PhaseID: "execute",
 				RequiresIsolation: knobValue[int](knobs, set, "isolation") == 0,
 				LegTools:          wr.auth.Offered, ViewKind: knobValue[string](knobs, set, "view"),
+				ReservedPathsUnread: knobValue[int](knobs, set, "holds") == 1,
 			}
 			if knobValue[int](knobs, set, "review") == 1 {
 				lc.ReviewHandle = "rev-1"

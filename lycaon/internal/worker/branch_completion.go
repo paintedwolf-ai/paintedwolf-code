@@ -85,6 +85,24 @@ type keptChanges struct {
 // keepChanges publishes the checkpoint of a write round that ends without delivering, so its changes
 // stay under its result. The round's view must still be held.
 func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (keptChanges, error) {
+	kept, err := b.publishEndedRound(ctx, task)
+	if err != nil {
+		return leaveUnderDamagedRecord(task.ID, err)
+	}
+	return kept, nil
+}
+
+// leaveUnderDamagedRecord leaves the changes of an ended round in its workspace when a record needed to
+// publish them is damaged. It would be as damaged on the next try, so the round ends without it.
+func leaveUnderDamagedRecord(jobID string, err error) (keptChanges, error) {
+	if !recovery.DamagedRecord(err) {
+		return keptChanges{}, err
+	}
+	workerWorkspaceLog.Warn("ended round's changes stay in its workspace: its records are damaged", "job_id", jobID, "error", err)
+	return keptChanges{stay: true}, nil
+}
+
+func (b *BranchService) publishEndedRound(ctx context.Context, task *api.WorkerTask) (keptChanges, error) {
 	if task == nil || !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" ||
 		strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
 		return keptChanges{}, nil
@@ -126,9 +144,6 @@ func (b *BranchService) publishRound(ctx context.Context, task *api.WorkerTask, 
 	if err != nil || checkpointID == "" {
 		return "", err
 	}
-	if err := session.MarkWorkspaceAtCheckpoint(task, checkpointID); err != nil {
-		workerWorkspaceLog.Warn("failed to mark workspace at published checkpoint", "job_id", task.ID, "checkpoint_id", checkpointID, "error", err)
-	}
 	return checkpointID, nil
 }
 
@@ -138,6 +153,7 @@ func (b *BranchService) recordStoppedChanges(ctx context.Context, task *api.Work
 	if result == nil || result.ChangeReport == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return
 	}
+	defer restateChanges(result, cancellationChanges(*result.ChangeReport))
 	var entries []workercompletion.ChangedEntry
 	present, err := workspace.BranchTreePresent(task.WorkspaceRoot)
 	switch {
@@ -160,6 +176,9 @@ func (b *BranchService) recordStoppedChanges(ctx context.Context, task *api.Work
 	}
 	// Changes that cannot be read are still there.
 	result.ChangeReport.WorkspaceDirty = result.ChangeReport.WorkspaceDirty || kept.stay || err != nil
+	if kept.stay {
+		result.ChangeReport.ChangesInWorkspace = workspaceName(task.WorkspaceRoot)
+	}
 }
 
 // recordRecoveredChanges makes the report say that changes went to the recovery folder. The record
@@ -168,6 +187,7 @@ func (b *BranchService) recordRecoveredChanges(ctx context.Context, task *api.Wo
 	if recovered == nil || result == nil || result.ChangeReport == nil {
 		return
 	}
+	defer restateChanges(result, cancellationChanges(*result.ChangeReport))
 	if len(result.ChangeReport.ChangedPaths) == 0 {
 		roots := b.rootRefs(ctx, task)
 		var entries []workercompletion.ChangedEntry
@@ -179,7 +199,12 @@ func (b *BranchService) recordRecoveredChanges(ctx context.Context, task *api.Wo
 		setReportedChanges(task, result, entries)
 	}
 	result.ChangeReport.WorkspaceDirty = true
-	result.ChangeReport.ChangesInRecoveryFolder = true
+	result.ChangeReport.ChangesInRecoveryFolder, result.ChangeReport.ChangesInWorkspace = true, ""
+}
+
+// restateChanges makes the summary say what the report says now, in place of what it said before.
+func restateChanges(result *api.WorkerResult, before string) {
+	result.Summary = strings.Replace(result.Summary, before, cancellationChanges(*result.ChangeReport), 1)
 }
 
 func setReportedChanges(task *api.WorkerTask, result *api.WorkerResult, entries []workercompletion.ChangedEntry) {
@@ -187,11 +212,9 @@ func setReportedChanges(task *api.WorkerTask, result *api.WorkerResult, entries 
 	if err != nil {
 		workerWorkspaceLog.Warn("stopped round's report has no change summary", "job_id", task.ID, "error", err)
 	}
-	before := cancellationChanges(*result.ChangeReport)
 	result.ChangeReport.ChangedPaths = proof.ChangedPaths
 	result.ChangeReport.Changed = proof.Changed
 	result.ChangeReport.WorkspaceDirty = len(proof.ChangedPaths) > 0
-	result.Summary = strings.Replace(result.Summary, before, cancellationChanges(*result.ChangeReport), 1)
 }
 
 type branchCompletion struct {

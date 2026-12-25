@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -133,7 +132,7 @@ func writeNChanges(t *testing.T, root string, prefix string, n int) {
 	}
 }
 
-func TestI6PreviewAndPromoteApplyZeroManifestEntries(t *testing.T) {
+func TestPreviewsAndLandingReadThePublishedCheckpoint(t *testing.T) {
 	f := newLayeredWorkerFixture(t, nil)
 	task := f.claim(t)
 	completed := f.completeWithChange(t, task, func() {
@@ -171,30 +170,7 @@ func TestI6PreviewAndPromoteApplyZeroManifestEntries(t *testing.T) {
 	}
 }
 
-func TestI6ClearMarkForcesExactRebuildThenSkips(t *testing.T) {
-	f := newLayeredWorkerFixture(t, nil)
-	task := f.claim(t)
-	completed := f.completeWithChange(t, task, func() {
-		writeNChanges(t, task.WorkspaceRoot, "clear", 5)
-	})
-	_, manifest, hasCP, err := session.OpenTaskCheckpointStore(completed, "")
-	testutil.FailErr(t, "open checkpoint", err)
-	if !hasCP || len(manifest.Entries) == 0 {
-		t.Fatalf("expected published checkpoint, hasCP=%v entries=%d", hasCP, len(manifest.Entries))
-	}
-
-	testutil.FailErr(t, "clear mark", session.ClearWorkspaceCheckpointMark(completed))
-
-	svc := newMergeServiceForFixture(t, f)
-
-	_, err = svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
-	testutil.FailErr(t, "preview after clear", err)
-
-	_, err = svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
-	testutil.FailErr(t, "second preview after clear", err)
-}
-
-func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T) {
+func TestASecondRoundPublishesItsOwnCheckpoint(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "eval source", err)
 	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644))
@@ -237,7 +213,7 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 		return branch
 	}
 
-	// Round 1: write, complete (kept/published checkpoint), verify marked.
+	// Round 1: write, complete (published checkpoint).
 	r1 := enqueueAndClaim("job-r1", func() {
 		_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "admit-r1"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-r1", ExecutionTarget: "local"})
 		testutil.FailErr(t, "admit r1", err)
@@ -256,7 +232,7 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 		DataDir: testbaseline.DataDir(t, sqlDB), Workspace: manager,
 	}
 
-	// Round 2 on the same lane: ClaimWorkerBranch must clear cp1's mark BEFORE the worker writes.
+	// Round 2 runs in the same lane.
 	testutil.FailErr(t, "mark r1 delivered", q.MarkOutcomeDelivered(t.Context(), r1.ID))
 	r2 := enqueueAndClaim("job-r2", func() {
 		_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "start-r2"}, w.WorkerID, workerrecords.RoundSpec{
@@ -268,7 +244,7 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 		t.Fatalf("round 2 moved lane: %s -> %s", r1.WorkspaceRoot, r2.WorkspaceRoot)
 	}
 
-	// Complete round 2 -> marks cp2 -> preview succeeds from sealed checkpoint.
+	// It publishes its own checkpoint, and the preview reads that.
 	testutil.FailErr(t, "write r2", os.WriteFile(filepath.Join(r2.WorkspaceRoot, "r2.txt"), []byte("round-2\n"), 0o644))
 	won, err = q.Complete(t.Context(), r2, api.WorkerResult{Status: "complete"})
 	if err != nil || !won {
@@ -286,7 +262,7 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 	}
 }
 
-func TestI6WorkspaceRemovedOrRecreatedBehindHostForcesRebuild(t *testing.T) {
+func TestPreviewLeavesARemovedWorkspaceAlone(t *testing.T) {
 	f := newLayeredWorkerFixture(t, nil)
 	task := f.claim(t)
 	completed := f.completeWithChange(t, task, func() {
@@ -345,7 +321,8 @@ func previewAssessmentSignature(res api.WorkerMergeResult) mergeAssessmentSig {
 	}
 }
 
-func TestI6PropertyPreviewAssessmentMatchesForcedFullSync(t *testing.T) {
+// A preview reads the published checkpoint, so nothing that happens to the workspace changes what it says.
+func TestPreviewSaysTheSameWhateverHappensToTheWorkspace(t *testing.T) {
 	for seed := uint64(1); seed <= 4; seed++ {
 		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
 			rng := rand.New(rand.NewPCG(seed, seed*31+7))
@@ -353,6 +330,13 @@ func TestI6PropertyPreviewAssessmentMatchesForcedFullSync(t *testing.T) {
 			svc := newMergeServiceForFixture(t, f)
 
 			var active *api.WorkerTask
+			var published mergeAssessmentSig
+			preview := func(step int) mergeAssessmentSig {
+				t.Helper()
+				result, err := svc.PreviewForSession(t.Context(), "", active.ID, "", nil)
+				testutil.FailErr(t, fmt.Sprintf("step %d preview", step), err)
+				return previewAssessmentSignature(result)
+			}
 			startNewWorker := func(step int) {
 				t.Helper()
 				task := f.claim(t)
@@ -360,32 +344,23 @@ func TestI6PropertyPreviewAssessmentMatchesForcedFullSync(t *testing.T) {
 					n := 1 + rng.IntN(4)
 					writeNChanges(t, task.WorkspaceRoot, fmt.Sprintf("s%d-w%d", seed, step), n)
 				})
+				published = preview(step)
 			}
 			startNewWorker(0)
 
 			for step := 1; step <= 8; step++ {
 				op := rng.IntN(7)
 				switch op {
-				case 0, 1: // preview and assert equivalence to forced full sync
-					fast, err := svc.PreviewForSession(t.Context(), "", active.ID, "", nil)
-					testutil.FailErr(t, fmt.Sprintf("step %d fast preview", step), err)
-
-					testutil.FailErr(t, "clear mark", session.ClearWorkspaceCheckpointMark(active))
-					forced, err := svc.PreviewForSession(t.Context(), "", active.ID, "", nil)
-					testutil.FailErr(t, fmt.Sprintf("step %d forced preview", step), err)
-
-					sigFast := previewAssessmentSignature(fast)
-					sigForced := previewAssessmentSignature(forced)
-					if !reflect.DeepEqual(sigFast, sigForced) {
-						t.Fatalf("step %d assessment mismatch:\nfast:   %+v\nforced: %+v", step, sigFast, sigForced)
+				case 0, 1:
+					if got := preview(step); !reflect.DeepEqual(got, published) {
+						t.Fatalf("step %d preview changed:\npublished: %+v\nnow:       %+v", step, published, got)
 					}
 				case 2: // simulate restart with workspace removed
 					testutil.FailErr(t, "remove ws", os.RemoveAll(active.WorkspaceRoot))
 				case 3: // simulate workspace recreated empty at same path
 					testutil.FailErr(t, "remove ws for recreate", os.RemoveAll(active.WorkspaceRoot))
 					testutil.FailErr(t, "recreate ws", os.MkdirAll(active.WorkspaceRoot, 0o755))
-				case 4: // simulate workspace mutated behind host's back after clearing mark
-					testutil.FailErr(t, "clear mark", session.ClearWorkspaceCheckpointMark(active))
+				case 4: // simulate workspace mutated behind host's back
 					testutil.FailErr(t, "recreate ws", os.MkdirAll(active.WorkspaceRoot, 0o755))
 					testutil.FailErr(t, "write stray file", os.WriteFile(filepath.Join(active.WorkspaceRoot, "stray.txt"), []byte("unsealed\n"), 0o644))
 				case 5: // promote current worker and claim/complete a new one
@@ -400,36 +375,6 @@ func TestI6PropertyPreviewAssessmentMatchesForcedFullSync(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestI6ClaimRefusesMutationOnNonENOENTInvalidationFailure(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root bypasses directory permission checks")
-	}
-	f := newLayeredWorkerFixture(t, nil)
-	task := f.claim(t)
-	completed := f.completeWithChange(t, task, func() {
-		writeNChanges(t, task.WorkspaceRoot, "inval-claim", 2)
-	})
-	_, _, hasCP, err := session.OpenTaskCheckpointStore(completed, "")
-	testutil.FailErr(t, "open checkpoint", err)
-	if !hasCP {
-		t.Fatal("expected published checkpoint")
-	}
-
-	markDir := filepath.Join(filepath.Dir(session.CheckpointStoreDirForTask(completed)), "workspace-marks")
-	testutil.FailErr(t, "chmod mark dir read-only", os.Chmod(markDir, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(markDir, 0o700) })
-
-	if _, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), completed.ID); !errors.Is(err, ErrWorkerBranchClaimFailed) {
-		t.Fatalf("ClaimWorkerBranch error = %v, want ErrWorkerBranchClaimFailed", err)
-	}
-
-	// Restore mark dir perms: claim succeeds.
-	testutil.FailErr(t, "restore mark dir perms", os.Chmod(markDir, 0o700))
-	if _, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), completed.ID); err != nil {
-		t.Fatalf("ClaimWorkerBranch after restoring perms: %v", err)
 	}
 }
 
@@ -817,8 +762,6 @@ func TestI10EarlierResultOperationsNeverWriteRunningWorkspace(t *testing.T) {
 		testutil.FailErr(t, "r2 delete", os.Remove(filepath.Join(r2.WorkspaceRoot, "delete.txt")))
 		testutil.FailErr(t, "r2 rename", os.Rename(filepath.Join(r2.WorkspaceRoot, "rename.txt"), filepath.Join(r2.WorkspaceRoot, "renamed.txt")))
 		testutil.FailErr(t, "r2 scratch", os.WriteFile(filepath.Join(r2.WorkspaceRoot, "wip.tmp"), []byte("uncheckpointed\n"), 0o644))
-		// Clear checkpoint mark to ensure a missing mark does not trigger workspace rehydration.
-		testutil.FailErr(t, "clear mark", session.ClearWorkspaceCheckpointMark(r1Done))
 
 		before := snapshotWorkspaceTree(t, r2.WorkspaceRoot)
 
@@ -898,7 +841,6 @@ func TestI10EarlierResultOperationsNeverWriteRunningWorkspace(t *testing.T) {
 		r2 := f.startRound(t, "job-mr2", false)
 		testutil.FailErr(t, "r2 primary wip", os.WriteFile(filepath.Join(r2.WorkspaceRoot, primarySub, "main.go"), []byte("package main // r2-wip\n"), 0o644))
 		testutil.FailErr(t, "r2 extra wip", os.WriteFile(filepath.Join(r2.WorkspaceRoot, extraSub, "extra.txt"), []byte("extra-r2-wip\n"), 0o644))
-		testutil.FailErr(t, "clear mark", session.ClearWorkspaceCheckpointMark(r1Done))
 
 		before := snapshotWorkspaceTree(t, r2.WorkspaceRoot)
 		_, err = f.merge.PreviewForSession(t.Context(), "coord", r1Done.ID, "", nil)

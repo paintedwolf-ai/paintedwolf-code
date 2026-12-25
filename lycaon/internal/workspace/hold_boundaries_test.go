@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -221,7 +222,7 @@ func TestAnUnreadRecordKeepsABranchOnlyWhileItMayNameFiles(t *testing.T) {
 func TestDestroyWorkerWorkspaceBoundaries(t *testing.T) {
 	ctx := context.Background()
 	stateRoot := t.TempDir()
-	mgr := &Manager{stateRoot: stateRoot}
+	mgr := &Manager{stateRoot: stateRoot, workMoved: func(context.Context, string, *recovery.InterruptedWorkingRecord) error { return nil }}
 
 	// Negative: nil or empty binding is a safe no-op.
 	testutil.FailErr(t, "destroy nil binding", mgr.DestroyWorkerWorkspace(ctx, nil))

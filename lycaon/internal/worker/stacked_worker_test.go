@@ -399,7 +399,7 @@ func TestStackedChildPrivateGitDivergence(t *testing.T) {
 		t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(fixture.branches))
 		parent := fixture.claim(t)
 		t.Cleanup(func() {
-			_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: parent.ID, Root: parent.WorkspaceRoot})
+			_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: parent.ID, Root: parent.WorkspaceRoot})
 		})
 		if selector != nil {
 			if snap, _, ok := workspace.BranchWorkspaceState(parent.WorkspaceRoot); !ok || snap.Adapter.PreparationKind != adapter.PreparationMounted {
@@ -417,7 +417,7 @@ func TestStackedChildPrivateGitDivergence(t *testing.T) {
 
 		child := fixture.claimChild(t, parent.ID)
 		t.Cleanup(func() {
-			_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot})
+			_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot})
 		})
 		if selector != nil {
 			if snap, _, ok := workspace.BranchWorkspaceState(child.WorkspaceRoot); !ok || snap.Adapter.PreparationKind != adapter.PreparationMounted {

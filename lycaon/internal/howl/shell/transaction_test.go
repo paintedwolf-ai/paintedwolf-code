@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,15 +14,17 @@ import (
 )
 
 // stopAt ends the running statement at the host's n-th step, by its time limit
-// or by its caller. It reports whether that step was reached.
+// or by its caller. It reports whether that step was reached. A reader's
+// statement can settle its memory while the caller still checks access, so two
+// steps can come at once.
 func stopAt(h *testHost, n int, stop func()) (reached func() bool) {
-	steps := 0
+	var steps atomic.Int64
 	h.step = func() {
-		if steps++; steps == n {
+		if steps.Add(1) == int64(n) {
 			stop()
 		}
 	}
-	return func() bool { h.step = nil; return steps >= n }
+	return func() bool { h.step = nil; return steps.Load() >= int64(n) }
 }
 
 // holds asks SQLite itself whether a database is attached.
@@ -34,6 +37,12 @@ func holds(t *testing.T, s *workspaceStore, alias string) (found bool) {
 // A work limit that interrupts a write ends the program's transaction, as in
 // every SQLite client. The host then keeps nothing of it either.
 func TestInterruptedWriteEndsTheTransaction(t *testing.T) {
+	// The clock stands still while SQLite works, so only the work limit can
+	// end the write, however slow the machine is.
+	synctest.Test(t, checkInterruptedWriteEndsTheTransaction)
+}
+
+func checkInterruptedWriteEndsTheTransaction(t *testing.T) {
 	h := graphHost(t)
 	r, err := OpenReader(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{mainPath}})
 	testutil.FailErr(t, "open reader", err)

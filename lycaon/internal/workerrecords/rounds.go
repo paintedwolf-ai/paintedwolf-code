@@ -165,7 +165,7 @@ func AdmissionRefused(err error) bool {
 		return true
 	}
 	return runstate.RunCannotContinue(err) || errors.Is(err, runstate.ErrNotFound) || errors.Is(err, ErrRoundUnsettled) || errors.Is(err, ErrWorkerClosed) ||
-		errors.Is(err, ErrMessageTooLarge) || errors.Is(err, ErrInvalidRound) || errors.Is(err, ErrWorkerNotFound)
+		errors.Is(err, ErrMessageTooLarge) || errors.Is(err, ErrInvalidRound) || errors.Is(err, ErrWorkerNotFound) || errors.Is(err, ErrJobBinding)
 }
 
 func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor Actor, opID, workerID string, spec RoundSpec) (RoundReceipt, error) {
@@ -198,7 +198,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		return RoundReceipt{}, ErrJobBinding
 	}
 	if _, err := q.GetWorkerRoundByJob(ctx, spec.JobID); err == nil {
-		return RoundReceipt{}, ErrJobBinding
+		return RoundReceipt{}, ErrJobHasRound
 	} else if !db.IsNoRows(err) {
 		return RoundReceipt{}, err
 	}
@@ -647,7 +647,7 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 	}); err == nil {
 		out.LatestChangedSettled = &Round{
 			WorkerID: w.ID, Ordinal: changed.Ordinal, JobID: changed.JobID,
-			ResultID: changed.ResultID, SettledAt: changed.SettledAt, CheckpointID: "present",
+			ResultID: changed.ResultID, SettledAt: changed.SettledAt, CheckpointID: changed.CheckpointID,
 		}
 		out.LatestChangedDisp = Disposition{ResultID: changed.ResultID, WorkerID: w.ID, ChangeState: changed.ChangeState}
 	} else if !db.IsNoRows(err) {

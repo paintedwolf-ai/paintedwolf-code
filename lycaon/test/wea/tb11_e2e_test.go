@@ -89,9 +89,6 @@ func (s *stubMergeStore) ReclaimExpiredMergeApply(context.Context, string) (stri
 	return "claim-1", true, nil
 }
 func (s *stubMergeStore) ListMergeApplying(context.Context) ([]string, error) { return nil, nil }
-func (s *stubMergeStore) SetMergeStatus(context.Context, string, api.WorkerMergeStatus) error {
-	return nil
-}
 func (s *stubMergeStore) SetMergeStatuses(context.Context, []worker.MergeStatusUpdate) error {
 	return nil
 }

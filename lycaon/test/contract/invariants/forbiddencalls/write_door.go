@@ -73,6 +73,7 @@ var doorExemptions = []invariants.Exemption{
 	{Key: "cmd/codegen-policy-codes/main.go", Reason: "generates policy code constants in the checkout"},
 	{Key: "cmd/codegen-reader-facts/reader_facts_gen.go", Reason: "generates typed reader facts in the checkout"},
 	{Key: "cmd/codegen-reader-facts/reader_free_gen.go", Reason: "generates the catalog of templates without reader facts in the checkout"},
+	{Key: "cmd/codegen-record-relations/main.go", Reason: "generates the compiled record relations as a Go source file in the checkout"},
 	{Key: "cmd/codegen-theme-tokens/main.go", Reason: "generates theme token definitions in the checkout"},
 	{Key: "cmd/codegen-tool-command-equivalence/paths.go", Reason: "generates command equivalence mappings in the checkout"},
 	{Key: "cmd/codegen-tool-presentation/main.go", Reason: "generates tool presentation definitions in the checkout"},

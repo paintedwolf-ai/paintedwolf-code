@@ -5959,9 +5959,11 @@ type IndexWarmingMeta struct {
 
 // InvestigationOffer
 type InvestigationOffer struct {
-	Owner                 string `json:"owner"`
-	Digest                string `json:"digest"`
-	Worker                string `json:"worker"`
+	Owner  string `json:"owner"`
+	Digest string `json:"digest"`
+	Worker string `json:"worker"`
+	// The worker round that holds or receives the table.
+	Round                 int    `json:"round,omitempty"`
 	Table                 string `json:"table"`
 	Adopt                 bool   `json:"adopt"`
 	SourceGeneration      int64  `json:"source_generation"`
@@ -13247,11 +13249,13 @@ type WorkerChangeReport struct {
 	Changed        *ChangedPathSummary `json:"changed,omitempty"`
 	WorkspaceDirty bool                `json:"workspace_dirty,omitempty"`
 	// A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result.
-	ChangesInRecoveryFolder bool             `json:"changes_in_recovery_folder,omitempty"`
-	MutationTools           []string         `json:"mutation_tools,omitempty"`
-	SurveyTools             []string         `json:"survey_tools,omitempty"`
-	ReceiptCount            int              `json:"receipt_count,omitempty"`
-	DiffStat                []WorkerDiffStat `json:"diff_stat,omitempty"`
+	ChangesInRecoveryFolder bool `json:"changes_in_recovery_folder,omitempty"`
+	// The workspace that alone holds the changes of a worker that was stopped or failed. Absent once a later result or the recovery folder holds them, and when the workspace is gone.
+	ChangesInWorkspace string           `json:"changes_in_workspace,omitempty"`
+	MutationTools      []string         `json:"mutation_tools,omitempty"`
+	SurveyTools        []string         `json:"survey_tools,omitempty"`
+	ReceiptCount       int              `json:"receipt_count,omitempty"`
+	DiffStat           []WorkerDiffStat `json:"diff_stat,omitempty"`
 }
 
 // WorkerCompletionFinding

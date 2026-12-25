@@ -41,6 +41,7 @@ type WorkerWorkspaceManager interface {
 	// RebuildRecoveredBranch reconstructs a tree from its retained checkpoint, and reports false when no
 	// checkpoint applies.
 	RebuildRecoveredBranch(ctx context.Context, root string) (bool, error)
+	ReportMovedWork(report workspace.WorkMoved)
 	StoppedBranchReleaser
 	SpaceReserve
 }
@@ -78,11 +79,6 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 		return nil, ErrWorkerPrerequisitesPending
 	}
 	if strings.TrimSpace(task.WorkspaceRoot) != "" {
-		if task.EffectiveScope().IsWrite() {
-			if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
-				return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
-			}
-		}
 		return task, nil
 	}
 	if !task.EffectiveScope().IsWrite() {
@@ -98,11 +94,6 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	defer stopPreparation()
 	if err := b.provisionWorkerBranch(claimCtx, task); err != nil {
 		return nil, err
-	}
-	if task.EffectiveScope().IsWrite() {
-		if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
-		}
 	}
 	stopPreparation()
 	b.changes.board(ctx, *task, task.ProjectID)
@@ -167,7 +158,7 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 			if err := restoreLane(ctx, ws, root); err != nil {
 				return branchClaimError(err)
 			}
-			return b.bindWorkerBranch(ctx, task, &workspace.Binding{ID: task.ID, Root: root}, workspace.SandboxLayout{}, baselines, ws, false)
+			return b.bindWorkerBranch(ctx, task, &workspace.Binding{ID: task.ID, Root: root}, workspace.SandboxLayout{}, baselines, ws, false, nil)
 		}
 		if err != nil {
 			return branchClaimError(err)
@@ -181,6 +172,16 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 	if err != nil {
 		return branchClaimError(err)
 	}
+	// Capture one consistent trunk snapshot BEFORE creating a fresh trunk branch.
+	// Stacked branches built from a checkpoint have no provable trunk lineage and
+	// stay unanchored (snap == nil) so shared trunk history is withheld.
+	var snap *workspacebaseline.SourceSnapshot
+	if parentCheckpoint == "" {
+		snap, err = baselines.CaptureTrunkSnapshot(ctx, task.ProjectID)
+		if err != nil {
+			return fmt.Errorf("%w: capture trunk snapshot: %w", ErrWorkerBranchClaimFailed, err)
+		}
+	}
 	activeID := strings.TrimSpace(task.WorkspaceRootID)
 	binding, layout, err := createTaskBranch(ctx, ws, roots, activeID, task.ID, parentCheckpoint)
 	if err != nil {
@@ -189,7 +190,11 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 	if binding == nil || strings.TrimSpace(binding.Root) == "" {
 		return ErrWorkerBranchClaimFailed
 	}
-	return b.bindWorkerBranch(ctx, task, binding, layout, baselines, ws, true)
+	if err := workspacebaseline.SaveBranchSourceSnapshot(binding.Root, snap); err != nil {
+		_ = ws.DestroyWorkerWorkspace(context.WithoutCancel(ctx), binding)
+		return fmt.Errorf("%w: persist branch snapshot: %w", ErrWorkerBranchClaimFailed, err)
+	}
+	return b.bindWorkerBranch(ctx, task, binding, layout, baselines, ws, true, snap)
 }
 
 // restoreLane gives the next round a lane with the newest files in it. The tree of a lane whose view was
@@ -201,9 +206,6 @@ func restoreLane(ctx context.Context, ws WorkerWorkspaceManager, root string) er
 	}
 	if present {
 		return nil
-	}
-	if err := session.ClearWorkspaceCheckpointMarkForRoot(root); err != nil {
-		return err
 	}
 	rebuilt, err := ws.RebuildRecoveredBranch(ctx, root)
 	if err != nil {
@@ -218,7 +220,7 @@ func restoreLane(ctx context.Context, ws WorkerWorkspaceManager, root string) er
 // bindWorkerBranch records the branch a job runs in. A branch the job
 // created is released if another claim recorded one first; a worker's lane
 // outlives the job and is never released here.
-func (b *BranchService) bindWorkerBranch(ctx context.Context, task *api.WorkerTask, binding *workspace.Binding, layout workspace.SandboxLayout, baselines *workspacebaseline.Store, ws WorkerWorkspaceManager, owned bool) error {
+func (b *BranchService) bindWorkerBranch(ctx context.Context, task *api.WorkerTask, binding *workspace.Binding, layout workspace.SandboxLayout, baselines *workspacebaseline.Store, ws WorkerWorkspaceManager, owned bool, snap *workspacebaseline.SourceSnapshot) error {
 	if binding == nil || strings.TrimSpace(binding.Root) == "" {
 		return ErrWorkerBranchClaimFailed
 	}
@@ -235,9 +237,14 @@ func (b *BranchService) bindWorkerBranch(ctx context.Context, task *api.WorkerTa
 				return fmt.Errorf("%w: lane roots: %w", ErrWorkerBranchClaimFailed, err)
 			}
 			layout = workspace.SandboxLayout{Roots: roots}
+			loadedSnap, _, err := workspacebaseline.LoadBranchSourceSnapshot(binding.Root)
+			if err != nil {
+				return fmt.Errorf("%w: load branch snapshot: %w", ErrWorkerBranchClaimFailed, err)
+			}
+			snap = loadedSnap
 		}
 		var err error
-		baselinePath, err = baselines.Capture(ctx, task.ID, workspacebaseline.Branch(layout.Roots, binding.Root))
+		baselinePath, err = baselines.CaptureWithSnapshot(ctx, task.ID, workspacebaseline.Branch(layout.Roots, binding.Root), snap)
 		if err != nil {
 			return fmt.Errorf("%w: snapshot workspace: %w", ErrWorkerBranchClaimFailed, err)
 		}
@@ -369,9 +376,6 @@ func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.Wo
 	}
 	if held {
 		return
-	}
-	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
-		workerWorkspaceLog.Warn("failed to clear workspace checkpoint mark before destroy", "job_id", task.ID, "error", err)
 	}
 	if err := ws.DestroyWorkerWorkspace(context.WithoutCancel(ctx), &workspace.Binding{
 		ID: task.ID, Root: task.WorkspaceRoot, Removal: b.endedRoundGrounds(task.ID),

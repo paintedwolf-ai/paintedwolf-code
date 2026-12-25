@@ -172,6 +172,7 @@ func (f *settlementFixture) seedAndClaim(t *testing.T, task api.WorkerTask, revi
 // no gap, no accounting, and runtime-release claim gating.
 func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 	f := newSettlementFixture(t, 4)
+	testdbseed.InsertWorkflowRun(t, f.db, "run-1", "coord", testdbseed.DefaultProjectID)
 	reviewSubj := json.RawMessage(`{"result_id":"res-prev","worker_id":"w-prev","job_id":"job-prev","checkpoint_id":"cp-prev"}`)
 	claimed := f.seedAndClaim(t, api.WorkerTask{
 		ID:              "job-1",
@@ -1139,6 +1140,11 @@ func TestStopAndSettlementInEitherOrder(t *testing.T) {
 		if comp.NextJobID == "" {
 			t.Fatalf("expected continuation round 2")
 		}
+		cancelSvc.Tasks = unreadableJob{WorkerTasks: f.q.reads, id: comp.NextJobID}
+		if _, err := cancelSvc.cancelImmediate(t.Context(), runningSnapshot, "coord", askedByPerson()); !errors.Is(err, errJobUnreadable) {
+			t.Fatalf("cancel with an unreadable next round: err = %v, want the read failure", err)
+		}
+		cancelSvc.Tasks = f.q.reads
 		res, err := cancelSvc.cancelImmediate(t.Context(), runningSnapshot, "coord", askedByPerson())
 		testutil.FailErr(t, "cancelImmediate after race", err)
 		if res.JobID != comp.NextJobID || res.Status != api.WorkerStatusCanceled {

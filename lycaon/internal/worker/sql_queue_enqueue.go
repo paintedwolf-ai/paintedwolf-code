@@ -374,7 +374,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 		return err
 	}
 	q.Branches.recordRecoveredChanges(ctx, task, recovered, result)
-	return commitCanceled(ctx, q, task, result, kept.checkpointID)
+	return commitCanceled(ctx, q, task, result, kept)
 }
 
 // ReleaseAdmitted makes a job enqueued held claimable once its worker round
@@ -411,11 +411,11 @@ func (q *SQLQueue) Hold(ctx context.Context, jobID string) error {
 	return nil
 }
 
-func commitCanceled(ctx context.Context, q *SQLQueue, task *api.WorkerTask, result *api.WorkerResult, checkpointID string) error {
+func commitCanceled(ctx context.Context, q *SQLQueue, task *api.WorkerTask, result *api.WorkerResult, kept keptChanges) error {
 	var won bool
 	var next settlementOutcome
 	if err := q.Branches.retryOnFullDisk(func() (err error) {
-		won, next, err = q.store.cancelJob(ctx, task.ID, result, checkpointID)
+		won, next, err = q.store.cancelJob(ctx, task.ID, result, kept.checkpointID)
 		return err
 	}); err != nil {
 		return err
@@ -423,7 +423,7 @@ func commitCanceled(ctx context.Context, q *SQLQueue, task *api.WorkerTask, resu
 	if !won {
 		return nil
 	}
-	if checkpointID == "" {
+	if kept.checkpointID == "" {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, task.ID)

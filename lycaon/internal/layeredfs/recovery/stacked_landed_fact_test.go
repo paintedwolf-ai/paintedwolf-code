@@ -197,7 +197,7 @@ func TestRebuiltWorkspacePreservesChainedRoundsAndSealsSavedWork(t *testing.T) {
 			testutil.FailErr(t, "record cp2", fx.coord.RecordTransition("worker-chain", view1.ViewID, recovery.PhasePublication, recovery.StateCommitted, "cp2", "publish", nil, false))
 
 			// Saved work across cp1 + cp2 must NOT be reported as unsealed during eviction.
-			evictRep, err := fx.coord.EvictDisposableWorkingMaterial(ctx, "worker-chain", view1.ViewID, view1.BackingDir)
+			evictRep, err := fx.coord.EvictDisposableWorkingMaterial(ctx, "worker-chain", view1.ViewID, view1.BackingDir, nil)
 			testutil.FailErr(t, "evict after chained cp2", err)
 			if evictRep == nil {
 				t.Fatal("expected eviction report")

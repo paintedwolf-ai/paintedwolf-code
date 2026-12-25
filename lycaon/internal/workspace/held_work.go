@@ -33,12 +33,13 @@ func (m *Manager) SettleForRemoval(ctx context.Context, hold *BranchHold, unseal
 // workKeeper checks a tree before it is deleted, and moves what nothing else holds to the recovery folder.
 type workKeeper struct {
 	coordinator func() (*recovery.Coordinator, error)
+	moved       WorkMoved
 	// releases is false for a manager without a state folder, which has no retention to drop.
 	releases bool
 }
 
 func (m *Manager) workKeeper() workKeeper {
-	return workKeeper{coordinator: m.keepingCoordinator, releases: strings.TrimSpace(m.branchRoot) != ""}
+	return workKeeper{coordinator: m.keepingCoordinator, moved: m.workMoved, releases: strings.TrimSpace(m.branchRoot) != ""}
 }
 
 // branchRemoval is a tree about to be deleted and what goes with it.
@@ -50,6 +51,16 @@ type branchRemoval struct {
 	decided string
 	// recovered hears of work that went to the recovery folder. Its error keeps the branch.
 	recovered func(*recovery.InterruptedWorkingRecord) error
+}
+
+func (k workKeeper) report(ctx context.Context, name string, removal branchRemoval, record *recovery.InterruptedWorkingRecord) error {
+	if record == nil {
+		return nil
+	}
+	if err := k.moved(ctx, name, record); err != nil {
+		return err
+	}
+	return removal.report(record)
 }
 
 func (r branchRemoval) report(record *recovery.InterruptedWorkingRecord) error {
@@ -90,7 +101,7 @@ func (k workKeeper) keepWorkOf(ctx context.Context, root string, removal branchR
 			if err != nil {
 				return err
 			}
-			if err := removal.report(record); err != nil {
+			if err := k.report(ctx, name, removal, record); err != nil {
 				return err
 			}
 		}
@@ -101,11 +112,11 @@ func (k workKeeper) keepWorkOf(ctx context.Context, root string, removal branchR
 		if err != nil {
 			return unresolvedRetention(name, delta.viewID, root, err)
 		}
-		if err := removal.report(record); err != nil {
+		if err := k.report(ctx, name, removal, record); err != nil {
 			return err
 		}
 	}
-	return nil
+	return k.moved(ctx, name, nil)
 }
 
 // checkpointHolds reports that every change of a tree is in a checkpoint, and that this checkpoint was

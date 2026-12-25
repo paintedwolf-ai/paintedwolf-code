@@ -439,15 +439,24 @@ func (q *Queries) GetLandedChangeJobID(ctx context.Context, id string) (string, 
 }
 
 const getLatestSettledChangedWorkerRoundBefore = `-- name: GetLatestSettledChangedWorkerRoundBefore :one
-SELECT r.ordinal, r.job_id,
+SELECT r.ordinal, r.job_id, r.checkpoint_id,
        CAST(COALESCE(res.id, '') AS TEXT) AS result_id,
        CAST(COALESCE(r.settled_at, '') AS TEXT) AS settled_at,
        CAST(COALESCE(d.change_state, '') AS TEXT) AS change_state
 FROM worker_rounds r
+JOIN worker_jobs rj ON rj.id = r.job_id
 LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.worker_id = ?1 AND r.ordinal < ?2
-  AND r.settled_at IS NOT NULL AND r.checkpoint_id != ''
+  AND r.settled_at IS NOT NULL
+  AND (
+      r.checkpoint_id != ''
+      OR (json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') NOT IN ('',
+          -- codegen:WorkerMergeStatus=aborted:start
+          'aborted'
+          -- codegen:WorkerMergeStatus=aborted:end
+      ))
+  )
 ORDER BY r.ordinal DESC LIMIT 1
 `
 
@@ -457,11 +466,12 @@ type GetLatestSettledChangedWorkerRoundBeforeParams struct {
 }
 
 type GetLatestSettledChangedWorkerRoundBeforeRow struct {
-	Ordinal     int64  `json:"ordinal"`
-	JobID       string `json:"job_id"`
-	ResultID    string `json:"result_id"`
-	SettledAt   string `json:"settled_at"`
-	ChangeState string `json:"change_state"`
+	Ordinal      int64  `json:"ordinal"`
+	JobID        string `json:"job_id"`
+	CheckpointID string `json:"checkpoint_id"`
+	ResultID     string `json:"result_id"`
+	SettledAt    string `json:"settled_at"`
+	ChangeState  string `json:"change_state"`
 }
 
 func (q *Queries) GetLatestSettledChangedWorkerRoundBefore(ctx context.Context, arg GetLatestSettledChangedWorkerRoundBeforeParams) (GetLatestSettledChangedWorkerRoundBeforeRow, error) {
@@ -470,6 +480,7 @@ func (q *Queries) GetLatestSettledChangedWorkerRoundBefore(ctx context.Context, 
 	err := row.Scan(
 		&i.Ordinal,
 		&i.JobID,
+		&i.CheckpointID,
 		&i.ResultID,
 		&i.SettledAt,
 		&i.ChangeState,
@@ -1049,16 +1060,37 @@ SELECT CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id) AS I
        CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id AND r.review_subject_json != '') AS INTEGER) AS has_reviewer_round,
        CAST(EXISTS (
            SELECT 1 FROM worker_rounds r
+           JOIN worker_jobs rj ON rj.id = r.job_id
            JOIN worker_results res ON res.worker_job_id = r.job_id
            LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-           WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL AND r.checkpoint_id != ''
-             AND COALESCE(d.change_state, '') = ''
+           WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL
+             AND (
+                 (r.checkpoint_id != '' AND COALESCE(d.change_state, '') = '' AND COALESCE(rj.merge_status, '') != 'merged' AND COALESCE(rj.merge_status, '') NOT IN (
+                     -- codegen:WorkerMergeStatus.refused:start
+                     'orphaned', 'rejected'
+                     -- codegen:WorkerMergeStatus.refused:end
+                 ))
+                 OR (r.checkpoint_id = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(d.change_state, '') = '' AND COALESCE(rj.merge_status, '') IN (
+                     -- codegen:WorkerMergeStatus.in_flight:start
+                     'pending', 'applying', 'rebasing'
+                     -- codegen:WorkerMergeStatus.in_flight:end
+                 ))
+             )
        ) AS INTEGER) AS has_open_changes,
        CAST(EXISTS (
            SELECT 1 FROM worker_rounds r
+           JOIN worker_jobs rj ON rj.id = r.job_id
            JOIN worker_results res ON res.worker_job_id = r.job_id
            JOIN worker_result_dispositions d ON d.result_id = res.id
-           WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL AND r.checkpoint_id != ''
+           WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL
+             AND (
+                 r.checkpoint_id != ''
+                 OR (json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') NOT IN ('',
+                     -- codegen:WorkerMergeStatus=aborted:start
+                     'aborted'
+                     -- codegen:WorkerMergeStatus=aborted:end
+                 ))
+             )
              AND d.change_state = 'shelved'
        ) AS INTEGER) AS has_shelved_changes
 FROM workers w

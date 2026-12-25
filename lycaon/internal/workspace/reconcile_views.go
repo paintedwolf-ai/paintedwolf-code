@@ -239,6 +239,11 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 				}
 			}
 		}
+		if report.Interrupted != nil {
+			if err := m.workMoved(ctx, workerID, report.Interrupted); err != nil {
+				slog.WarnContext(ctx, "work of a lost view was moved, but the results do not say so yet", "worker_id", workerID, "err", err)
+			}
+		}
 		logWorkerRecovery(ctx, report)
 		reports = append(reports, report)
 	}
@@ -284,16 +289,14 @@ func (m *Manager) EndBranchWriters(ctx context.Context, root string) error {
 		return nil
 	}
 	owner := jobIDForBranch(root)
-	idents, err := m.recovery.ListMountIdentities(owner)
-	if err != nil {
-		return err
-	}
+	// A damaged record does not keep the programs of the others running.
+	idents, damaged := m.recovery.ListMountIdentities(owner)
 	for _, ident := range idents {
 		if err := m.recovery.SettleRecordedWriters(ctx, owner, ident.ViewID); err != nil {
 			return err
 		}
 	}
-	return nil
+	return damaged
 }
 
 // SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
@@ -337,11 +340,17 @@ func (m *Manager) SettleBranchRuntime(ctx context.Context, root string) (*recove
 			return nil, err
 		}
 	}
-	if report.Interrupted == nil && view.ViewID != "" {
+	interrupted := report.Interrupted
+	if interrupted == nil && view.ViewID != "" {
 		// An engine that started after the view was lost moved its work there already.
-		return m.recovery.InterruptedRecordOfView(owner, view.ViewID)
+		if interrupted, err = m.recovery.InterruptedRecordOfView(owner, view.ViewID); err != nil {
+			return nil, err
+		}
 	}
-	return report.Interrupted, nil
+	if interrupted == nil {
+		return nil, nil
+	}
+	return interrupted, m.workMoved(ctx, owner, interrupted)
 }
 
 func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root string) error {

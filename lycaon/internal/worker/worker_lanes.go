@@ -58,7 +58,7 @@ func (l *WorkerLanes) Prepare(ctx context.Context, task *api.WorkerTask, roots [
 		return "", true, err
 	}
 	binding, err := l.Lanes.Admit(ctx, workerlane.Request{
-		Actor: actor, Op: workerrecords.Op{ID: "lane:" + task.ID}, WorkerID: round.WorkerID, Facts: facts,
+		Actor: actor, Op: workerrecords.Op{ID: "lane:" + task.ID}, ProjectID: task.ProjectID, WorkerID: round.WorkerID, Facts: facts,
 		Roots: roots, ActiveRootID: strings.TrimSpace(task.WorkspaceRootID),
 	})
 	if err != nil {
@@ -90,7 +90,7 @@ func (l *WorkerLanes) Refresh(ctx context.Context, task *api.WorkerTask, roots [
 		ctx = workspace.WithWorkspaceProject(ctx, pid)
 	}
 	_, refreshed, err := l.Lanes.RefreshIdle(ctx, workerlane.Request{
-		Actor: actor, Op: workerrecords.Op{ID: "refresh:" + task.ID}, WorkerID: round.WorkerID, Facts: facts,
+		Actor: actor, Op: workerrecords.Op{ID: "refresh:" + task.ID}, ProjectID: task.ProjectID, WorkerID: round.WorkerID, Facts: facts,
 		Roots: roots, ActiveRootID: strings.TrimSpace(task.WorkspaceRootID),
 	})
 	return refreshed, err

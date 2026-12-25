@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/branchretention"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -60,11 +61,12 @@ func TestTheRoundAfterAStopDeliversFromTheKeptWorkspace(t *testing.T) {
 	}
 	store, err := checkpoint.NewStore(dir)
 	testutil.FailErr(t, "open the checkpoints", err)
-	delivered, err := store.LoadManifest(id)
+	// The stopped round has a result of its own, which the delivery builds on.
+	delivered, err := checkpoint.ResultEntries(id, nil, store.LoadManifest)
 	testutil.FailErr(t, "read the delivery", err)
 	for _, path := range []string{"app.txt", "keep.txt"} {
-		if !slices.ContainsFunc(delivered.Entries, func(e checkpoint.ManifestEntry) bool { return e.Path.Rel == path }) {
-			t.Errorf("the delivery lacks %s: %+v", path, delivered.Entries)
+		if _, ok := delivered[layeredfs.QualifiedPath{RootID: primaryPath.RootID, Rel: path}]; !ok {
+			t.Errorf("the delivery lacks %s: %+v", path, delivered)
 		}
 	}
 }

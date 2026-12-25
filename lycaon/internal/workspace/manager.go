@@ -196,11 +196,19 @@ type Manager struct {
 	views        branchViews
 	claims       branchClaims
 	privateGit   *privategit.Manager
+	workMoved    WorkMoved
 
 	layeredOnce sync.Once
 	services    *layeredServices
 	servicesErr error
 }
+
+// WorkMoved hears that what only a branch held is elsewhere: in the record of the recovery folder, or in
+// checkpoints when there is none. It hears so before the branch goes, and its error keeps the branch.
+type WorkMoved func(ctx context.Context, branch string, record *recovery.InterruptedWorkingRecord) error
+
+// ReportMovedWork names who hears of moved work.
+func (m *Manager) ReportMovedWork(report WorkMoved) { m.workMoved = report }
 
 // NewManager creates worker sandboxes with the selected adapters.
 func NewManager(branchRoot string, selector *adapter.Selector, filesystem Filesystem) *Manager {
@@ -223,6 +231,7 @@ func NewManager(branchRoot string, selector *adapter.Selector, filesystem Filesy
 		incarnations: branchgen.New(),
 		views:        branchViews{byRoot: make(map[string]branchViewState)},
 		claims:       branchClaims{byRoot: make(map[string]branchClaimRecord)},
+		workMoved:    func(context.Context, string, *recovery.InterruptedWorkingRecord) error { return nil },
 	}
 	m.takeBranchRoot()
 	return m

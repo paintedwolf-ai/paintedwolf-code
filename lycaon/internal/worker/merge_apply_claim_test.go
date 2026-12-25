@@ -2,7 +2,9 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,7 +45,7 @@ func TestBeginMergeApplyClaimsPendingOnce(t *testing.T) {
 	if !bound {
 		t.Fatal("expected workspace root CAS to win on an unbound job")
 	}
-	testutil.FailErr(t, "SetMergeStatus", qServices.Promotions.SetMergeStatus(ctx, id, api.WorkerMergeStatusPending))
+	seedPromotionMergeStatus(t, qServices.Promotions, id, api.WorkerMergeStatusPending)
 
 	token, ok, err := qServices.Promotions.BeginMergeApply(ctx, id)
 	testutil.FailErr(t, "BeginMergeApply first", err)
@@ -407,7 +409,7 @@ func newPublishedCheckpointWorker(t *testing.T) publishedCheckpointWorker {
 
 	_, err = sqlStore.SetWorkerWorkspace(ctx, jobID, overlay, baselinePath)
 	testutil.FailErr(t, "SetWorkerWorkspace", err)
-	testutil.FailErr(t, "SetMergeStatus", qServices.Promotions.SetMergeStatus(ctx, jobID, api.WorkerMergeStatusPending))
+	seedPromotionMergeStatus(t, qServices.Promotions, jobID, api.WorkerMergeStatusPending)
 
 	// Tear down the active worker view directory completely after checkpoint publication.
 	testutil.FailErr(t, "RemoveAll overlay view", os.RemoveAll(overlay))
@@ -417,11 +419,39 @@ func newPublishedCheckpointWorker(t *testing.T) publishedCheckpointWorker {
 
 func TestPromotionMutationsRequirePersistence(t *testing.T) {
 	for _, store := range []*PromotionStore{nil, {}} {
-		if err := store.SetMergeStatus(t.Context(), "job", api.WorkerMergeStatusRejected); err == nil {
+		if err := store.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: "job", Status: api.WorkerMergeStatusRejected}}); err == nil {
 			t.Fatal("promotion state mutation accepted absent persistence")
 		}
 		if err := store.ClearWorkerWorkspace(t.Context(), "job"); err == nil {
 			t.Fatal("workspace metadata mutation accepted absent persistence")
 		}
 	}
+}
+
+func seedSQLMergeStatus(t testing.TB, s *SQLStore, jobID string, status api.WorkerMergeStatus) {
+	t.Helper()
+	if err := api.ValidateWorkerMergeStatus(status); err != nil {
+		t.Fatalf("seedSQLMergeStatus(%s, %q): %v", jobID, status, err)
+	}
+	jobID = strings.TrimSpace(jobID)
+	err := s.inTx(t.Context(), func(q *db.Queries, tx *sql.Tx) error {
+		n, err := q.SetWorkerJobMergeStatus(t.Context(), db.SetWorkerJobMergeStatusParams{
+			MergeStatus: db.NullString(string(status)), ID: jobID,
+		})
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return fmt.Errorf("worker %s not found for merge status seed", jobID)
+		}
+		return s.jobs.EnqueueJobEventTx(t.Context(), tx, s.outbox, jobID)
+	})
+	testutil.FailErr(t, "seed merge status "+jobID, err)
+}
+
+func seedPromotionMergeStatus(t testing.TB, p *PromotionStore, jobID string, status api.WorkerMergeStatus) {
+	t.Helper()
+	seedSQLMergeStatus(t, p.store, jobID, status)
+	p.changes.byID(t.Context(), jobID)
+	p.runnable.raise()
 }

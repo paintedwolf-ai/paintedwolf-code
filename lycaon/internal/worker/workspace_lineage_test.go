@@ -4,14 +4,22 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workerlane"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -66,4 +74,145 @@ func TestDecisionBranchStaysAttachedButCannotBePromoted(t *testing.T) {
 	if task.MergeStatus != "" {
 		t.Fatalf("decision branch became promotable with status %q", task.MergeStatus)
 	}
+}
+
+// TestWorkerBranchClaimAndReusePreservesSnapshotLineage proves the repeated-content
+// control through real branch claim and reuse:
+//   - Round 1 claims a worker lane at trunk v1 ("A\n").
+//   - Between claims, trunk advances A (v1) -> B (v2) -> A (v3).
+//   - Round 2 reuses the lane (still holding "A\n" without refresh) and MUST keep
+//     the v1 snapshot identity, withholding v2 (B) and v3 (later A).
+//   - A fresh worker claimed after v3 holds identical bytes ("A\n") with v3 lineage
+//     and sees v3, v2, and v1.
+func TestWorkerBranchClaimAndReusePreservesSnapshotLineage(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	testutil.FailErr(t, "seed main.go A", os.WriteFile(filepath.Join(dir, "main.go"), []byte("A\n"), 0o644))
+
+	sqlDB := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root-id", dir)
+	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
+	now := time.Date(2026, 12, 22, 2, 30, 0, 0, time.UTC)
+	nowStr := timelayout.Format(now)
+	_, err := sqlDB.ExecContext(ctx, `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`,
+		testdbseed.DefaultProjectID, nowStr, nowStr, nowStr)
+	testutil.FailErr(t, "insert child", err)
+
+	ledger := sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{})
+	testutil.FailErr(t, "record trunk v1 A", ledger.Record(ctx, sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: "root-id", Path: "main.go", EntryKind: sourceledger.EntryKindFile},
+		ProjectID:      testdbseed.DefaultProjectID, BranchID: sourcebranch.Trunk, Op: api.SourceChangeOpCreate,
+		Origin: api.SourceChangeOriginUser, After: []byte("A\n"), TS: now,
+	}))
+	v1, err := ledger.History.ResolveHead(ctx, testdbseed.DefaultProjectID, sourcebranch.Trunk, "root-id", "main.go")
+	testutil.FailErr(t, "resolve v1", err)
+
+	q := NewSQLServices(sqlDB, 4).Queue
+	q.Branches.SetBaselineStore(ledger.Baselines)
+	manager := workspace.NewManager(filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	q.Branches.SetWorkerWorkspaceManager(manager)
+	records := workerrecords.New(sqlDB)
+	q.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q.reads)})
+
+	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
+	w, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create-worker"}, workerrecords.WorkerSpec{
+		Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child",
+	})
+	testutil.FailErr(t, "create worker", err)
+
+	enqueue := func(id string) {
+		t.Helper()
+		_, err := q.Enqueue(ctx, api.WorkerTask{
+			ID: id, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+			WorkspacePath: dir, WorkspaceRootID: "root-id", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+			AgentType: "implementer", Prompt: "fix main.go", Brief: "fix main.go",
+		})
+		testutil.FailErr(t, "enqueue "+id, err)
+	}
+	claim := func(id string) *api.WorkerTask {
+		t.Helper()
+		claimed, err := q.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+		testutil.FailErr(t, "claim "+id, err)
+		if claimed == nil || claimed.ID != id {
+			t.Fatalf("claimed %+v, want %s", claimed, id)
+		}
+		branch, err := q.Branches.ClaimWorkerBranch(ctx, id)
+		testutil.FailErr(t, "claim branch "+id, err)
+		branch.ClaimToken = claimed.ClaimToken
+		return branch
+	}
+
+	// 1. Round 1 claims the worker lane at trunk v1 ("A\n"), then fails so the lane is retained unrefreshed.
+	enqueue("job-round-1")
+	_, err = records.AdmitRound(ctx, coord, workerrecords.Op{ID: "admit-1"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-round-1", ExecutionTarget: "local"})
+	testutil.FailErr(t, "admit round 1", err)
+	round1 := claim("job-round-1")
+	won, err := q.Fail(ctx, round1, os.ErrDeadlineExceeded)
+	if err != nil || !won {
+		t.Fatalf("fail round 1: won=%v err=%v", won, err)
+	}
+
+	// 2. Between claims, trunk advances A (v1) -> B (v2) -> A (v3) so disk bytes return to "A\n".
+	testutil.FailErr(t, "write trunk B", os.WriteFile(filepath.Join(dir, "main.go"), []byte("B\n"), 0o644))
+	testutil.FailErr(t, "record trunk v2 B", ledger.Record(ctx, sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: "root-id", Path: "main.go", EntryKind: sourceledger.EntryKindFile},
+		ProjectID:      testdbseed.DefaultProjectID, BranchID: sourcebranch.Trunk, Op: api.SourceChangeOpWrite,
+		Origin: api.SourceChangeOriginUser, Before: []byte("A\n"), After: []byte("B\n"), TS: now.Add(time.Second),
+	}))
+	v2, err := ledger.History.ResolveHead(ctx, testdbseed.DefaultProjectID, sourcebranch.Trunk, "root-id", "main.go")
+	testutil.FailErr(t, "resolve v2", err)
+
+	testutil.FailErr(t, "write trunk A again", os.WriteFile(filepath.Join(dir, "main.go"), []byte("A\n"), 0o644))
+	testutil.FailErr(t, "record trunk v3 A", ledger.Record(ctx, sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: "root-id", Path: "main.go", EntryKind: sourceledger.EntryKindFile},
+		ProjectID:      testdbseed.DefaultProjectID, BranchID: sourcebranch.Trunk, Op: api.SourceChangeOpWrite,
+		Origin: api.SourceChangeOriginUser, Before: []byte("B\n"), After: []byte("A\n"), TS: now.Add(2 * time.Second),
+	}))
+	v3, err := ledger.History.ResolveHead(ctx, testdbseed.DefaultProjectID, sourcebranch.Trunk, "root-id", "main.go")
+	testutil.FailErr(t, "resolve v3", err)
+
+	// 3. Round 2 reuses the same lane (still holding "A\n" from v1, NOT refreshed).
+	enqueue("job-round-2")
+	testutil.FailErr(t, "deliver round 1", q.MarkOutcomeDelivered(ctx, "job-round-1"))
+	_, err = records.AdmitRound(ctx, coord, workerrecords.Op{ID: "admit-2"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-round-2", ExecutionTarget: "local"})
+	testutil.FailErr(t, "admit round 2", err)
+	round2 := claim("job-round-2")
+	if round2.WorkspaceRoot != round1.WorkspaceRoot {
+		t.Fatalf("expected round 2 to reuse lane root %s, got %s", round1.WorkspaceRoot, round2.WorkspaceRoot)
+	}
+
+	// 4. Fresh worker claims a new branch directly from trunk at v3 ("A\n").
+	enqueue("job-fresh")
+	fresh := claim("job-fresh")
+	if fresh.WorkspaceRoot == round1.WorkspaceRoot {
+		t.Fatal("fresh worker unexpectedly reused lane root")
+	}
+
+	reusedBranch, err := sourcebranch.FromKindAndJob(api.SourceWorkspaceKindWorker, "job-round-2")
+	testutil.FailErr(t, "reused branch id", err)
+	freshBranch, err := sourcebranch.FromKindAndJob(api.SourceWorkspaceKindWorker, "job-fresh")
+	testutil.FailErr(t, "fresh branch id", err)
+
+	reusedRoots := []projectroot.RootRef{{ID: "root-id", Label: "root", Path: round2.WorkspaceRoot, IsPrimary: true}}
+	freshRoots := []projectroot.RootRef{{ID: "root-id", Label: "root", Path: fresh.WorkspaceRoot, IsPrimary: true}}
+
+	assertVis := func(label string, br sourcebranch.ID, vid, baselinePath, branchRoot string, roots []projectroot.RootRef, want bool) {
+		t.Helper()
+		got, err := ledger.History.IsVersionVisibleOnBranch(ctx, testdbseed.DefaultProjectID, br, "root-id", "main.go", vid, baselinePath, branchRoot, roots)
+		testutil.FailErr(t, label, err)
+		if got != want {
+			t.Fatalf("%s: got visible=%v want %v", label, got, want)
+		}
+	}
+
+	// Reused worker: identical bytes ("A\n") but original v1 lineage -> v1 visible, v2 (B) and v3 (later A) withheld!
+	assertVis("reused worker sees v1 (original lane creation)", reusedBranch, v1.VersionID, round2.WorkspaceBaselinePath, round2.WorkspaceRoot, reusedRoots, true)
+	assertVis("reused worker withholds v2 (B between claims)", reusedBranch, v2.VersionID, round2.WorkspaceBaselinePath, round2.WorkspaceRoot, reusedRoots, false)
+	assertVis("reused worker withholds v3 (later A between claims)", reusedBranch, v3.VersionID, round2.WorkspaceBaselinePath, round2.WorkspaceRoot, reusedRoots, false)
+
+	// Fresh worker: identical bytes ("A\n") with v3 lineage -> v3, v2 (B), and v1 all visible!
+	assertVis("fresh worker sees v3 (creation snapshot)", freshBranch, v3.VersionID, fresh.WorkspaceBaselinePath, fresh.WorkspaceRoot, freshRoots, true)
+	assertVis("fresh worker sees v2 (ancestor B)", freshBranch, v2.VersionID, fresh.WorkspaceBaselinePath, fresh.WorkspaceRoot, freshRoots, true)
+	assertVis("fresh worker sees v1 (ancestor first A)", freshBranch, v1.VersionID, fresh.WorkspaceBaselinePath, fresh.WorkspaceRoot, freshRoots, true)
 }

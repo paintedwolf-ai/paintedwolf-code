@@ -271,10 +271,12 @@ SELECT worker_results.id
 FROM worker_results
 JOIN worker_attempts ON worker_attempts.id = worker_results.worker_attempt_id
   AND worker_attempts.worker_job_id = worker_results.worker_job_id
+LEFT JOIN worker_result_dispositions ON worker_result_dispositions.result_id = worker_results.id
 WHERE worker_results.worker_job_id = sqlc.arg(worker_job_id)
   AND worker_results.status = sqlc.arg(result_status)
   AND worker_attempts.attempt = sqlc.arg(attempt)
-  AND worker_attempts.status = sqlc.arg(attempt_status);
+  AND worker_attempts.status = sqlc.arg(attempt_status)
+  AND COALESCE(worker_result_dispositions.change_state, '') <> CAST(sqlc.arg(rejected_state) AS TEXT);
 
 -- Terminal transitions use status and claim predicates.
 
@@ -575,8 +577,23 @@ ON CONFLICT(worker_job_id) DO NOTHING;
 -- name: ClearWorkerOutcomeDelivery :exec
 DELETE FROM worker_outcome_deliveries WHERE worker_job_id = ?;
 
+-- The ended rounds whose results say that their changes are still in this workspace.
+-- name: ListWorkerJobsWithChangesInWorkspace :many
+SELECT id FROM worker_jobs
+WHERE status IN (
+    -- codegen:WorkerStatus.unsuccessful:start
+    'failed', 'canceled'
+    -- codegen:WorkerStatus.unsuccessful:end
+) AND json_extract(NULLIF(result_json, ''), '$.change_report.changes_in_workspace') = CAST(sqlc.arg(workspace) AS TEXT)
+ORDER BY created_at, id;
+
 -- name: AmendWorkerJobResult :exec
-UPDATE worker_jobs SET result_json = ? WHERE id = ? AND status IN ('complete', 'failed', 'canceled');
+UPDATE worker_jobs SET result_json = ?
+WHERE id = ? AND status IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+);
 
 -- name: AmendWorkerResult :exec
 UPDATE worker_results SET result_json = ? WHERE worker_job_id = ?;

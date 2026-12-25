@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -589,7 +590,8 @@ func TestInvalidMetadataIsRefusedAndRetainedThroughEveryDeletionPath(t *testing.
 }
 
 // A stop is recorded only once the records of what the worker ran could be read. A record that was not
-// read keeps the stop waiting, and the next try ends it. A damaged one can never be read, so it does not.
+// read keeps the stop waiting, and the next try ends it. A damaged one can never be read, so it holds up
+// neither a stop nor a failure.
 func TestAStopWaitsForRecordsThatWereNotRead(t *testing.T) {
 	records := map[string]func(f *engineFixture, task *api.WorkerTask) string{
 		"journal": func(f *engineFixture, _ *api.WorkerTask) string {
@@ -610,6 +612,8 @@ func TestAStopWaitsForRecordsThatWereNotRead(t *testing.T) {
 	}
 	setup := func(t *testing.T, pattern func(*engineFixture, *api.WorkerTask) string) (*engineFixture, *api.WorkerTask, []string) {
 		f := newEngineFixture(t)
+		f.coordinator = "coord"
+		testdbseed.InsertSession(t, f.database, f.coordinator, testdbseed.DefaultProjectID)
 		task := f.claimMountedWorker()
 		view := f.liveView(task.WorkspaceRoot)
 		mutate(t, view, "checkpoint-A\n")
@@ -646,10 +650,37 @@ func TestAStopWaitsForRecordsThatWereNotRead(t *testing.T) {
 				testutil.FailErr(t, "damage "+path, os.WriteFile(path, []byte("{"), 0o600))
 			}
 			testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
-			if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+			got, _ := f.engine.Tasks.Get(task.ID)
+			if got.Status != api.WorkerStatusCanceled {
 				t.Fatalf("the stopped worker is %s", got.Status)
 			}
+			assertChangesAccountedFor(t, got)
 		})
+		t.Run(name+" damaged in a failed round", func(t *testing.T) {
+			f, task, paths := setup(t, pattern)
+			for _, path := range paths {
+				testutil.FailErr(t, "damage "+path, os.WriteFile(path, []byte("{"), 0o600))
+			}
+			if won, err := f.engine.Queue.Fail(t.Context(), task, errors.New("the round failed")); err != nil || !won {
+				t.Fatalf("fail: won=%v, %v", won, err)
+			}
+			got, _ := f.engine.Tasks.Get(task.ID)
+			if got.Status != api.WorkerStatusFailed {
+				t.Fatalf("the failed worker is %s", got.Status)
+			}
+			assertChangesAccountedFor(t, got)
+		})
+	}
+}
+
+// assertChangesAccountedFor checks that the result of an ended round holds its changes or says where they are.
+func assertChangesAccountedFor(t *testing.T, task *api.WorkerTask) {
+	t.Helper()
+	if task.MergeStatus == api.WorkerMergeStatusPending {
+		return
+	}
+	if task.Result == nil || task.Result.ChangeReport == nil || task.Result.ChangeReport.ChangesInWorkspace == "" && !task.Result.ChangeReport.ChangesInRecoveryFolder {
+		t.Fatalf("the result does not say where the changes are: %+v", task.Result)
 	}
 }
 

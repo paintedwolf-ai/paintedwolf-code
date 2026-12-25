@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -14,7 +15,7 @@ import (
 type WorkerMessageLine struct {
 	Worker      string
 	Seq         int64
-	ReplyToSeq  int64
+	ReplyTo     []int64
 	NeedsReply  bool
 	Body        string
 	ArtifactRef string
@@ -68,16 +69,11 @@ func RenderWorkerMessagesBlock(ctx context.Context, renderer *prompts.InjectRend
 func workerMessageData(lines []WorkerMessageLine, named bool) string {
 	var out []string
 	for _, line := range lines {
-		label := fmt.Sprintf("#%d", line.Seq)
-		if named && strings.TrimSpace(line.Worker) != "" {
-			label = line.Worker + " " + label
+		worker := ""
+		if named {
+			worker = line.Worker
 		}
-		if line.ReplyToSeq > 0 {
-			label += fmt.Sprintf(" (reply to #%d)", line.ReplyToSeq)
-		}
-		if line.NeedsReply {
-			label += " [needs reply]"
-		}
+		label := workerrecords.MessageLabel(worker, line.Seq, line.ReplyTo, line.NeedsReply)
 		body := strings.TrimSpace(line.Body)
 		if ref := strings.TrimSpace(line.ArtifactRef); ref != "" {
 			if body != "" {

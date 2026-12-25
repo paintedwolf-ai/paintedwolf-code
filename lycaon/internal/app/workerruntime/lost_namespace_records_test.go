@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // A view's working log records every namespace change as it happens, so settling a view that was
@@ -72,9 +73,12 @@ func TestSettlingAnUnreleasedViewReportsTheScopeItsWorkingLogNames(t *testing.T)
 		mutate(t, view, "checkpoint-A\n")
 		f.publish(task, view, "cp-A")
 		testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
-		// The only record is the removal's, which keeps the checkpoint nobody decided on.
-		if record := onlyRecord(t, f.engine, task.ID); record.InterruptedOp != "remove_workspace" || record.UnknownScope || !slices.Equal(record.AffectedPaths, []layeredfs.QualifiedPath{primaryPath}) {
-			t.Fatalf("record %+v", record)
+		records, err := f.engine.Recovery.ListInterruptedRecords(task.ID)
+		testutil.FailErr(t, "interrupted records", err)
+		// The stopped round's own result holds the checkpoint until somebody decides on it.
+		got, _ := f.engine.Tasks.Get(task.ID)
+		if len(records) != 0 || got.MergeStatus != api.WorkerMergeStatusPending {
+			t.Fatalf("the round is %+v, records %+v", got, records)
 		}
 	})
 }

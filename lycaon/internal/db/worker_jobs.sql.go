@@ -11,7 +11,12 @@ import (
 )
 
 const amendWorkerJobResult = `-- name: AmendWorkerJobResult :exec
-UPDATE worker_jobs SET result_json = ? WHERE id = ? AND status IN ('complete', 'failed', 'canceled')
+UPDATE worker_jobs SET result_json = ?
+WHERE id = ? AND status IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+)
 `
 
 type AmendWorkerJobResultParams struct {
@@ -541,10 +546,12 @@ SELECT worker_results.id
 FROM worker_results
 JOIN worker_attempts ON worker_attempts.id = worker_results.worker_attempt_id
   AND worker_attempts.worker_job_id = worker_results.worker_job_id
+LEFT JOIN worker_result_dispositions ON worker_result_dispositions.result_id = worker_results.id
 WHERE worker_results.worker_job_id = ?1
   AND worker_results.status = ?2
   AND worker_attempts.attempt = ?3
   AND worker_attempts.status = ?4
+  AND COALESCE(worker_result_dispositions.change_state, '') <> CAST(?5 AS TEXT)
 `
 
 type GetWorkerAttemptResultIDParams struct {
@@ -552,6 +559,7 @@ type GetWorkerAttemptResultIDParams struct {
 	ResultStatus  string `json:"result_status"`
 	Attempt       int64  `json:"attempt"`
 	AttemptStatus string `json:"attempt_status"`
+	RejectedState string `json:"rejected_state"`
 }
 
 // The assignment and its attempt own settlement. Round cards are optional
@@ -562,6 +570,7 @@ func (q *Queries) GetWorkerAttemptResultID(ctx context.Context, arg GetWorkerAtt
 		arg.ResultStatus,
 		arg.Attempt,
 		arg.AttemptStatus,
+		arg.RejectedState,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -2212,6 +2221,40 @@ func (q *Queries) ListWorkerJobsForBranchRetention(ctx context.Context) ([]ListW
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkerJobsWithChangesInWorkspace = `-- name: ListWorkerJobsWithChangesInWorkspace :many
+SELECT id FROM worker_jobs
+WHERE status IN (
+    -- codegen:WorkerStatus.unsuccessful:start
+    'failed', 'canceled'
+    -- codegen:WorkerStatus.unsuccessful:end
+) AND json_extract(NULLIF(result_json, ''), '$.change_report.changes_in_workspace') = CAST(?1 AS TEXT)
+ORDER BY created_at, id
+`
+
+// The ended rounds whose results say that their changes are still in this workspace.
+func (q *Queries) ListWorkerJobsWithChangesInWorkspace(ctx context.Context, workspace string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerJobsWithChangesInWorkspace, workspace)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

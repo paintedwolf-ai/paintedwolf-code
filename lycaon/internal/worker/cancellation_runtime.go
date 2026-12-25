@@ -3,6 +3,8 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -47,7 +49,7 @@ func (b *BranchService) keepStoppedChanges(ctx context.Context, task *api.Worker
 	}
 	if ws := b.workspaces(); ws != nil {
 		if err := ws.EndBranchWriters(ctx, task.WorkspaceRoot); err != nil {
-			return keptChanges{}, err
+			return leaveUnderDamagedRecord(task.ID, err)
 		}
 	}
 	return b.keepChanges(ctx, task)
@@ -114,3 +116,36 @@ func (b *BranchService) amendRecoveredChanges(ctx context.Context, task *api.Wor
 		})
 	})
 }
+
+// changesLeftWorkspace ends what results say about changes that only a workspace holds. The record holds
+// them now, or without one a checkpoint does.
+func (b *BranchService) changesLeftWorkspace(ctx context.Context, name string, record *recovery.InterruptedWorkingRecord) error {
+	jobs, err := b.store.queries.ListWorkerJobsWithChangesInWorkspace(ctx, name)
+	if err != nil {
+		return fmt.Errorf("find results with changes in workspace %s: %w", name, err)
+	}
+	for _, id := range jobs {
+		task, ok, err := b.store.readTask(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		if err := b.retryOnFullDisk(func() error {
+			return b.store.amendResult(ctx, id, func(result *api.WorkerResult) bool {
+				if result.ChangeReport == nil || result.ChangeReport.ChangesInWorkspace != name {
+					return false
+				}
+				result.ChangeReport.ChangesInWorkspace = ""
+				b.recordRecoveredChanges(ctx, task, record, result)
+				return true
+			})
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func workspaceName(root string) string { return filepath.Base(filepath.Clean(root)) }

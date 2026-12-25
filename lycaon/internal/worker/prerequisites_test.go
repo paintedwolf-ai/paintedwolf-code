@@ -173,7 +173,7 @@ func TestProducerPromotionPublishesConsumerReadiness(t *testing.T) {
 	testutil.FailErr(t, "enqueue consumer", err)
 	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET status='complete', result_json='{"status":"complete"}' WHERE id=?`, id)
 	testutil.FailErr(t, "complete producer", err)
-	testutil.FailErr(t, "promote producer", queueServices.Promotions.SetMergeStatus(t.Context(), id, api.WorkerMergeStatusMerged))
+	seedPromotionMergeStatus(t, queueServices.Promotions, id, api.WorkerMergeStatusMerged)
 	var state string
 	err = database.QueryRowContext(t.Context(), `SELECT json_extract(data_json,'$.dependencies[0].state') FROM event_outbox WHERE topic='worker' AND facet=? ORDER BY id DESC LIMIT 1`, cid).Scan(&state)
 	testutil.FailErr(t, "read consumer event", err)
@@ -208,9 +208,6 @@ func TestWorkerMergeStatusBoundaryReadsAndWrites(t *testing.T) {
 	consumerID, err := q.Enqueue(ctx, consumer)
 	testutil.FailErr(t, "enqueue consumer", err)
 
-	if err := prom.SetMergeStatus(ctx, producerID, api.WorkerMergeStatus("bogus_status")); err == nil {
-		t.Fatal("SetMergeStatus accepted unknown status; expected error")
-	}
 	if err := prom.SetMergeStatuses(ctx, []MergeStatusUpdate{{JobID: producerID, Status: api.WorkerMergeStatus("bogus_status")}}); err == nil {
 		t.Fatal("SetMergeStatuses accepted unknown status; expected error")
 	}
@@ -228,7 +225,7 @@ func TestWorkerMergeStatusBoundaryReadsAndWrites(t *testing.T) {
 		t.Fatal("no persisted merge states to round-trip")
 	}
 	for _, valid := range statuses {
-		testutil.FailErr(t, "set valid merge status", prom.SetMergeStatus(ctx, producerID, valid))
+		seedPromotionMergeStatus(t, prom, producerID, valid)
 		row, err := db.New(database).GetWorkerJob(ctx, producerID)
 		testutil.FailErr(t, "get producer row", err)
 		got, err := (jobstate.Reader{}).FromRow(ctx, database, row)
@@ -318,7 +315,7 @@ func TestDependentReleasesWhenFinalCompleteRoundChangedNothing(t *testing.T) {
 		JobID: r1ID, ChangeState: "landed", OperationID: "land-r1", ChangedAt: db.NullString(now),
 	})
 	testutil.FailErr(t, "dispose r1 landed", err)
-	testutil.FailErr(t, "mark r1 merged", svc.Promotions.SetMergeStatus(t.Context(), r1ID, api.WorkerMergeStatusMerged))
+	seedPromotionMergeStatus(t, svc.Promotions, r1ID, api.WorkerMergeStatusMerged)
 
 	var eventState string
 	err = database.QueryRowContext(t.Context(), `SELECT json_extract(data_json,'$.dependencies[0].state') FROM event_outbox WHERE topic='worker' AND facet=? ORDER BY id DESC LIMIT 1`, depID).Scan(&eventState)
@@ -490,7 +487,7 @@ func TestShelvedResultNotifiesOnceAndLandingReleasesDependent(t *testing.T) {
 		JobID: r1ID, ChangeState: "landed", OperationID: "land-r1", ChangedAt: db.NullString(now),
 	})
 	testutil.FailErr(t, "land r1", err)
-	testutil.FailErr(t, "mark r1 merged", svc.Promotions.SetMergeStatus(t.Context(), r1ID, api.WorkerMergeStatusMerged))
+	seedPromotionMergeStatus(t, svc.Promotions, r1ID, api.WorkerMergeStatusMerged)
 
 	bp.Check(t.Context())
 	claimed, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
@@ -772,7 +769,7 @@ func assertReadinessParityScenario(t *testing.T, sc readinessParityScenario) {
 					JobID: jobID, ChangeState: "landed", OperationID: "land-" + jobID, ChangedAt: db.NullString(now),
 				})
 				testutil.FailErr(t, "land shelved lineage "+jobID, err)
-				testutil.FailErr(t, "mark merged "+jobID, svc.Promotions.SetMergeStatus(t.Context(), jobID, api.WorkerMergeStatusMerged))
+				testutil.FailErr(t, "mark merged "+jobID, svc.Promotions.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: jobID, Status: api.WorkerMergeStatusMerged}}))
 			}
 		}
 		afterNext, afterErr := queries.NextPendingWorkerJob(t.Context(), db.NextPendingWorkerJobParams{ExecutionTarget: "local", ProjectID: ""})

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/linediff"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -684,7 +685,7 @@ func allocatedBy(call func()) uint64 {
 
 // Unbounded, a rewrite of this size allocates gigabytes: the edit search is
 // quadratic in the edit depth.
-const largeDiffAllocationLimit = 2 * 4 * sourceHistoryDiffMaxCells
+const largeDiffAllocationLimit = 2 * 4 * linediff.MaxCells
 
 func TestSourceHistoryDiffACDF18LargeRewriteAnswersWithANote(t *testing.T) {
 	const lines = 20_000

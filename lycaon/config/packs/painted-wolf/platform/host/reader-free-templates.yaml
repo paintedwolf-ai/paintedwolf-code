@@ -34,6 +34,7 @@ templates:
   survey/jq-zoom: structural_guidance
   utility/catalog-discovery: structural_guidance
   utility/command-result-missing: structural_guidance
+  utility/reserved-paths-unread: structural_guidance
   utility/source-remove-permanent: structural_guidance
   agents-md: structural_inject
   blueprint: structural_inject

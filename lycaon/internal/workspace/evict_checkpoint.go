@@ -36,9 +36,10 @@ var ErrBranchRetained = errors.New("worker branch is retained")
 // complete verified checkpoint; any other tree evicts on its sealed overlay record.
 func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) error {
 	jobID := jobIDForBranch(branchRoot)
+	held := func() error { return m.workMoved(ctx, jobID, nil) }
 	coord, _, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, os.ErrNotExist) || coord == nil {
-		if evictErr := EvictJobTree(ctx, branchRoot); evictErr != nil {
+		if evictErr := EvictJobTree(ctx, branchRoot, held); evictErr != nil {
 			return evictErr
 		}
 		m.advanceIncarnation(branchRoot)
@@ -69,7 +70,7 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) erro
 	if isMaterializedBranch(branchRoot) {
 		storageAfterRelease, storageNow = journal.BackingDir, ""
 	}
-	if _, err := EvictVerifiedCheckpointBranch(ctx, hold, coord, jobID, journal.ViewID, storageNow); err != nil {
+	if _, err := EvictVerifiedCheckpointBranch(ctx, hold, coord, jobID, journal.ViewID, storageNow, held); err != nil {
 		if errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 			return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 		}
@@ -88,8 +89,9 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) erro
 }
 
 // EvictVerifiedCheckpointBranch evicts a held worker branch tree and disposable working material only
-// when a complete, verified checkpoint in coord can rebuild it.
-func EvictVerifiedCheckpointBranch(ctx context.Context, hold *BranchHold, coord *recovery.Coordinator, workerID, viewID, backingDir string) (*recovery.EvictionReport, error) {
+// when a complete, verified checkpoint in coord can rebuild it. held, if set, hears so before anything is
+// removed, and its error keeps everything.
+func EvictVerifiedCheckpointBranch(ctx context.Context, hold *BranchHold, coord *recovery.Coordinator, workerID, viewID, backingDir string, held func() error) (*recovery.EvictionReport, error) {
 	if coord == nil {
 		return nil, fmt.Errorf("evict checkpoint branch: coordinator is required")
 	}
@@ -104,7 +106,7 @@ func EvictVerifiedCheckpointBranch(ctx context.Context, hold *BranchHold, coord 
 	if err != nil {
 		return nil, err
 	}
-	rep, err := coord.EvictDisposableWorkingMaterial(ctx, workerID, viewID, backingDir)
+	rep, err := coord.EvictDisposableWorkingMaterial(ctx, workerID, viewID, backingDir, held)
 	if err != nil {
 		return nil, err
 	}

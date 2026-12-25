@@ -225,10 +225,10 @@ func (h *nativeWASIHost) dispatch(mem []byte, opID uint32, args []uint64) (actio
 	if h.latch != nil && h.latch.Stopped() {
 		return wasiActionHostStop, wasiErrnoAcces
 	}
-	if err := h.ctx.Err(); err != nil {
+	if h.ctx.Err() != nil {
 		// The run ended before the cancellation watcher reached the guest.
 		if h.latch != nil {
-			h.latch.Trigger(contextEndedStop(err))
+			h.latch.Trigger(contextEndedStop(h.ctx))
 		}
 		return wasiActionHostStop, wasiErrnoAcces
 	}

@@ -19,6 +19,11 @@ func WorkspaceImportAvailable(ctx context.Context, tc tools.ToolContext, b *sand
 	if !b.DatabasePythonAllowed(ctx, tc.Identity.SessionID, tc.ProfileID()) {
 		return false
 	}
+	if len(tc.Source.Roots) == 0 {
+		// A truly rootless session mounts an empty in-memory workspace in
+		// Portable Python, so no project file can shadow stdlib imports.
+		return ctx.Err() == nil
+	}
 	active, err := projectroot.ActiveRoot(tc.Source.Roots, tc.Source.ActiveRootID)
 	if err != nil || active.Outside || active.Path == "" || confine.PathObservationRestricted(active.Path) {
 		return false

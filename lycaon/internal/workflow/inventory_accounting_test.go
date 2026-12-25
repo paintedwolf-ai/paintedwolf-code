@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -137,6 +138,58 @@ func TestCandidateAccountLabelsCandidateDefects(t *testing.T) {
 	} {
 		if _, err := accounting.candidateAccount(t.Context(), run, *phase.ReviewLoop, args, groups); !errors.Is(err, errCandidateInvalid) {
 			t.Errorf("%s: err = %v, want candidate defect", name, err)
+		}
+	}
+}
+
+// A reader's inventory and accounting describe the same scans: the revision one
+// gives is the one the other takes, and findings the reader may not see are
+// neither listed nor counted as covered.
+func TestAccountingFollowsTheReadersInventory(t *testing.T) {
+	mgr, _, blueprints, _ := testManager(t)
+	setTestRegistry(t, mgr, blueprints, conditionstest.Dependencies())
+	run := startReviewLoopRun(t.Context(), t, mgr)
+	scan := func(id, root string, paths ...string) api.CodeScan {
+		s := api.CodeScan{ID: id, CanonicalPath: root, ScannerID: "sast", Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete}
+		for _, path := range paths {
+			s.Findings = append(s.Findings, findingstest.Finding("rule."+path, api.FindingLevelHigh, path, path, 1))
+		}
+		return s
+	}
+	mgr.Coverage.Inventory = workflowFakeInventory{run: []api.CodeScan{
+		scan("scan-a", "/repo/a", "public.go", "private.go"), scan("scan-b", "/repo/b", "other.go"),
+	}}
+	notPrivate := func(rel string) bool { return rel != "private.go" }
+	revisions := map[string]string{}
+	for _, tc := range []struct {
+		name                         string
+		scope                        scanfindings.InventoryScope
+		rows                         int
+		withheld, complete, subtotal bool
+	}{
+		{"every root", scanfindings.InventoryScope{}, 3, false, true, false},
+		{"one root", scanfindings.InventoryScope{RootPath: "/repo/a"}, 2, false, true, true},
+		{"one root in part", scanfindings.InventoryScope{RootPath: "/repo/a", Readable: notPrivate}, 1, true, false, true},
+		{"nothing hidden in the root", scanfindings.InventoryScope{RootPath: "/repo/b", Readable: notPrivate}, 1, false, true, true},
+	} {
+		inventory, settled, err := mgr.Inventory.RunInventory(t.Context(), run.SessionID, tc.scope)
+		testutil.FailErr(t, tc.name+" inventory", err)
+		if !settled || inventory.Withheld != tc.withheld {
+			t.Errorf("%s: settled %v withheld %v, want withheld %v", tc.name, settled, inventory.Withheld, tc.withheld)
+		}
+		preview, err := mgr.Inventory.PreviewAccounting(t.Context(), run.SessionID, tc.scope, scanfindings.SetAside{}, inventory.Revision)
+		testutil.FailErr(t, tc.name+" accounting", err)
+		if len(preview.Groups) != tc.rows || preview.Withheld != tc.withheld || preview.ScopeComplete != tc.complete || preview.IsSubtotal != tc.subtotal {
+			t.Errorf("%s: %d groups withheld %v complete %v subtotal %v, want %+v", tc.name,
+				len(preview.Groups), preview.Withheld, preview.ScopeComplete, preview.IsSubtotal, tc)
+		}
+		if same, seen := revisions[inventory.Revision]; seen {
+			t.Errorf("%s and %s share a revision but not their contents", tc.name, same)
+		}
+		revisions[inventory.Revision] = tc.name
+		_, err = mgr.Inventory.PreviewAccounting(t.Context(), run.SessionID, tc.scope, scanfindings.SetAside{}, "stale")
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ScanInventoryStale {
+			t.Errorf("%s: stale revision err = %v", tc.name, err)
 		}
 	}
 }

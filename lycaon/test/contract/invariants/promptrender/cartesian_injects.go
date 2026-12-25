@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/packboard"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -147,8 +148,9 @@ func runCoordinatorInjectRenders(
 	now := time.Date(2026, 8, 1, 14, 0, 0, 0, time.UTC)
 	jobsBoth := []bgprocess.JobSnapshot{
 		{Handle: "cmd-run", Mode: bgprocess.JobModeAwaited, OriginTool: "command", StartedAt: now.Add(-30 * time.Second), Timeout: 2 * time.Minute, Stages: []hostcmd.StageResult{{Command: "git status"}}},
-		{Handle: "cmd-exit", Mode: bgprocess.JobModeBackground, OriginTool: "verify", StartedAt: now.Add(-2 * time.Minute), Exited: true, ExitCode: 1, Refusals: 2},
-		{Handle: "cmd-clean", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: now.Add(-1 * time.Minute), Exited: true, ExitCode: 0, Refusals: 0},
+		{Handle: "cmd-exit", Mode: bgprocess.JobModeBackground, OriginTool: "verify", StartedAt: now.Add(-2 * time.Minute), Exited: true, ExitCode: 1, Refusals: new(2)},
+		{Handle: "cmd-clean", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: now.Add(-1 * time.Minute), Exited: true, ExitCode: 0, Refusals: new(0)},
+		{Handle: "cmd-lost", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: now.Add(-1 * time.Minute), Exited: true, ExitCode: 1},
 	}
 	heldRunning := []heldcall.Running{{Handle: "held-1", Tool: "ask_user", Elapsed: 15 * time.Second}}
 
@@ -222,7 +224,7 @@ func runCoordinatorInjectRenders(
 				Workers: workerroster.Roster{Rows: []workerroster.Row{{
 					Name: "w-solo", Agent: "implementer", State: workerstate.Working, About: "Second round",
 					Result:                 &workerroster.Result{Handle: "res-2", Disposition: "open"},
-					ResultOps:              workerstate.DeriveResult(workerstate.Facts{Latest: &workerstate.Round{}}, workerstate.ResultFacts{Settled: true, HasCheckpoint: true, Change: workerstate.ResultChangeOpen}),
+					ResultOps:              workerstate.DeriveResult(workerstate.Facts{Latest: &workerstate.Round{}}, workerstate.ResultFacts{Settled: true, Change: workerstate.ResultChangeOpen, Reviewable: true}),
 					EarlierUnresolvedCount: 1,
 					Changed:                workerroster.Paths{Shown: []string{"a.go"}},
 					Read:                   workerroster.Paths{Shown: []string{"a.go"}},
@@ -290,6 +292,30 @@ func runCoordinatorInjectRenders(
 	return renderStructuralInjectVariants(ctx, s, injRenderer, cReps[0], sum)
 }
 
+// scanLimitedBoard is a board whose current scan assessment could not analyze
+// everything it covered.
+func scanLimitedBoard() api.BoardSnapshot {
+	return api.BoardSnapshot{
+		Repo: api.RepoBrief{Languages: []string{"Go"}, FileCount: 10},
+		Scans: &api.BoardScansSlice{CurrentAssessment: &api.BoardScanSummary{
+			AssessmentID:   "pass-limited",
+			WarningSummary: []api.ScanWarningSummary{{Kind: api.ScanWarningKind("timed_out"), Count: 1}},
+		}},
+	}
+}
+
+// folderReader gives reader one active project folder with its databases, which
+// is what a live reader with a folder holds.
+func folderReader(reader prompts.Reader) prompts.Reader {
+	root := projectroot.RootRef{ID: "scanned", Label: "app", Variable: "app", Path: "/work/app", IsPrimary: true}
+	rows, _ := prompts.WorkspaceRootRows([]projectroot.RootRef{root}, root.ID)
+	rows[0]["database_root_generation"] = int64(1)
+	rows[0]["database_candidate"] = prompts.DatabaseCandidate{
+		FolderBinding: prompts.BindFolder(root, reader.ProfileID()), RootGeneration: 1, Operand: `"$db/app.db"`, Records: `"$db/records.db"`,
+	}
+	return reader.WithWorkspaceRoots(rows)
+}
+
 func renderRemainingCoordInjectsForRep(
 	ctx context.Context,
 	s *Stock,
@@ -326,9 +352,10 @@ func renderRemainingCoordInjectsForRep(
 			legend: false,
 			snap:   api.BoardSnapshot{Repo: api.RepoBrief{Languages: []string{"Go"}, FileCount: 10}},
 		},
+		{snap: scanLimitedBoard()},
 	}
 	for _, sb := range snaps {
-		bText, err := inject.RenderBoardOrientationInject(ctx, injRenderer, cr.auth.Reader, "sess-b", sb.snap, packboard.InjectScopeFull, false, sb.legend, now)
+		bText, err := inject.RenderBoardOrientationInject(ctx, injRenderer, folderReader(cr.auth.Reader), "sess-b", sb.snap, packboard.InjectScopeFull, false, sb.legend, now)
 		if err != nil {
 			return err
 		}

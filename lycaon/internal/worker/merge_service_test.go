@@ -83,11 +83,6 @@ func (s *mergeStoreStub) ListMergeApplying(context.Context) ([]string, error) {
 	return nil, nil
 }
 
-func (s *mergeStoreStub) SetMergeStatus(_ context.Context, _ string, status api.WorkerMergeStatus) error {
-	s.status = status
-	return nil
-}
-
 func (s *mergeStoreStub) SetMergeStatuses(_ context.Context, updates []worker.MergeStatusUpdate) error {
 	if len(updates) > 0 {
 		s.status = updates[0].Status

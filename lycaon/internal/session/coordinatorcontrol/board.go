@@ -10,7 +10,7 @@ func (m *Service) ConfigureBoard(builder assembly.BoardSnapshotBuilder, formatte
 	rt, context, workspaces := m.Runtime, m.Context, m.Context.Workspaces
 	rt.SetBoardInject(builder, formatter, func() bool { return context.Frame != nil })
 	rt.Board().SetWorkerRoots(workspaces.BoardRoots)
-	rt.SetActiveReservations(workspaces.ReservationEntries)
+	rt.SetActiveReservations(workspaces.Reservations)
 	rt.SetPromotePathOverlay(promotion.PromotePathBoardLines)
 	rt.SetOverlayMergePlan(promotion.MergePlan())
 }

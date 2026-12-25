@@ -189,12 +189,13 @@ func listClaimsLocked(c *Coordinator) ([]RetentionClaim, error) {
 }
 
 // EvictDisposableWorkingMaterial removes disposable working upper/runtime storage ONLY when a
-// complete retained checkpoint can rebuild the worker's result and no unsealed mutations exist.
-func (c *Coordinator) EvictDisposableWorkingMaterial(ctx context.Context, workerID, viewID, backingDir string) (*EvictionReport, error) {
-	return evictDisposableWorkingMaterial(ctx, c, workerID, viewID, backingDir)
+// complete retained checkpoint can rebuild the worker's result and no unsealed mutations exist. held, if
+// set, hears so before anything is removed, and its error keeps everything.
+func (c *Coordinator) EvictDisposableWorkingMaterial(ctx context.Context, workerID, viewID, backingDir string, held func() error) (*EvictionReport, error) {
+	return evictDisposableWorkingMaterial(ctx, c, workerID, viewID, backingDir, held)
 }
 
-func evictDisposableWorkingMaterial(ctx context.Context, c *Coordinator, workerID, viewID, backingDir string) (*EvictionReport, error) {
+func evictDisposableWorkingMaterial(ctx context.Context, c *Coordinator, workerID, viewID, backingDir string, held func() error) (*EvictionReport, error) {
 	j, err := c.LoadWorkerJournal(workerID)
 	if err != nil {
 		return nil, err
@@ -218,6 +219,11 @@ func evictDisposableWorkingMaterial(ctx context.Context, c *Coordinator, workerI
 	}
 	if hasUnsealedMutationsBeyondCheckpoint(c, backingDir, manifest) {
 		return nil, fmt.Errorf("%w: backing dir has unsealed mutations beyond %s", ErrEvictUnsealedWorkRefused, manifest.CheckpointID)
+	}
+	if held != nil {
+		if err := held(); err != nil {
+			return nil, err
+		}
 	}
 
 	var reclaimed int64

@@ -17058,6 +17058,10 @@ components:
           type: string
         worker:
           type: string
+        round:
+          type: integer
+          minimum: 1
+          description: The worker round that holds or receives the table.
         table:
           type: string
         adopt:
@@ -17542,6 +17546,7 @@ components:
       additionalProperties: false
     BoardDetailLevel:
       type: string
+      description: How much board detail a read renders.
       enum:
         - status
         - compact
@@ -36039,6 +36044,9 @@ components:
         changes_in_recovery_folder:
           type: boolean
           description: A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result.
+        changes_in_workspace:
+          type: string
+          description: The workspace that alone holds the changes of a worker that was stopped or failed. Absent once a later result or the recovery folder holds them, and when the workspace is gone.
         mutation_tools:
           type: array
           items:
@@ -36185,6 +36193,7 @@ components:
         - key_material
         - control_plane_read
         - control_plane_write
+        - records
     PackageIdentityStatus:
       type: string
       description: Registry identity the host resolved for a package target.
