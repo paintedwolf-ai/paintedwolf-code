@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // A mounted view's state lives in memory, so working storage alone would lose the names its bytes
@@ -119,8 +121,25 @@ type workingNode struct {
 	NamespaceAdded  bool              `json:"namespace_added,omitempty"`
 	BackingName     string            `json:"backing_name,omitempty"`
 	GitHostPath     string            `json:"git_host_path,omitempty"`
-	LinkTarget      string            `json:"link_target,omitempty"`
-	Initial         workingInitial    `json:"initial"`
+	// GitHostFile tells the file at GitHostPath from another one that took its name.
+	GitHostFile *hostFile      `json:"git_host_file,omitempty"`
+	LinkTarget  string         `json:"link_target,omitempty"`
+	Initial     workingInitial `json:"initial"`
+}
+
+type hostFile struct {
+	Device uint64 `json:"device"`
+	Inode  uint64 `json:"inode"`
+}
+
+// hostFileAt identifies what lies at path; known is false where the platform has no such identity.
+func hostFileAt(path string) (file hostFile, known bool, err error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return hostFile{}, false, err
+	}
+	seen := fspath.ObserveFile(info)
+	return hostFile{Device: seen.Identity.Device, Inode: seen.Identity.Inode}, seen.Known, nil
 }
 
 type workingInitial struct {
@@ -179,6 +198,11 @@ func (s *viewState) nodeRecord(nid NodeID) workingNode {
 			Xattrs: cloneXattrs(n.initial.xattrs), OriginPath: n.initial.originPath,
 		},
 	}
+	if n.flags.gitHostPath != "" {
+		if file, known, err := hostFileAt(n.flags.gitHostPath); err == nil && known {
+			rec.GitHostFile = &file
+		}
+	}
 	for qpath := range n.paths {
 		rec.Paths = append(rec.Paths, qpath)
 	}
@@ -214,6 +238,9 @@ func (c *Core) endMutation() {
 	clear(c.state.pendingPaths)
 	clear(c.state.pendingNodes)
 	c.state.pendingOps = nil
+	orphans, workDir, baseDir := c.state.orphans, c.backing.workDirFile, c.backing.baseDirFile
+	c.state.orphans = nil
+	defer removeOrphans(workDir, baseDir, orphans)
 	compact := false
 	c.wal.mu.Lock()
 	if c.wal.err != nil {
@@ -242,6 +269,38 @@ func (c *Core) endMutation() {
 	rec.Seq = c.wal.seq
 	if err := c.wal.appendRecord(rec); err != nil {
 		c.wal.abandon(err)
+	}
+}
+
+// orphanBacking hands a node's backing file over for removal; Core.mu is held.
+func (s *viewState) orphanBacking(node *privateNode) {
+	if node.flags.backingName != "" {
+		s.orphans = append(s.orphans, backingOrphan{node: node, name: node.flags.backingName})
+	}
+}
+
+// discardBase forgets a path's base and hands its copy over for removal; Core.mu is held.
+func (s *viewState) discardBase(qpath QualifiedPath) {
+	base, ok := s.basesByPath[qpath]
+	if !ok {
+		return
+	}
+	if base.BackingFile != "" {
+		s.orphans = append(s.orphans, backingOrphan{name: filepath.Base(base.BackingFile)})
+		delete(s.dirtyBackingFiles, base.BackingFile)
+	}
+	s.dropBase(qpath)
+}
+
+func removeOrphans(workDir, baseDir *os.File, orphans []backingOrphan) {
+	for _, orphan := range orphans {
+		if orphan.node == nil {
+			_ = unlinkBackingFile(int(baseDir.Fd()), orphan.name)
+			continue
+		}
+		orphan.node.flags.ioMu.Lock()
+		_ = unlinkBackingFile(int(workDir.Fd()), orphan.name)
+		orphan.node.flags.ioMu.Unlock()
 	}
 }
 

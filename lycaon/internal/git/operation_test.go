@@ -260,39 +260,6 @@ func TestOperationMergeWithoutCommitStaysActiveUntilContinue(t *testing.T) {
 	}
 }
 
-func TestGitLogRevisionRangesAndPaging(t *testing.T) {
-	t.Parallel()
-	dir := operationFixture(t)
-	gittest.Run(t, dir, "checkout", "-b", "feature")
-	for _, message := range []string{"First", "Second"} {
-		operationWrite(t, dir, "shared.txt", message+"\n")
-		gittest.Run(t, dir, "add", "--", "shared.txt")
-		gittest.Run(t, dir, "commit", "-m", message)
-	}
-	gittest.Run(t, dir, "checkout", "main")
-	m := NewManager()
-	commits, err := m.Log(t.Context(), dir, GitLogOpts{Ref: "main..feature", Limit: 1, Offset: 1})
-	testutil.FailErr(t, "history range", err)
-	if len(commits) != 1 || commits[0].Subject != "First" {
-		t.Fatalf("history: %+v", commits)
-	}
-	refs, err := m.RevParse(t.Context(), dir, []string{"feature"})
-	testutil.FailErr(t, "resolve", err)
-	if len(refs) != 1 || !validObjectID(refs[0].SHA) {
-		t.Fatalf("invalid resolved ref: %+v", refs)
-	}
-	for _, ref := range []string{"--all", "HEAD..--all", "HEAD...--all"} {
-		if _, err = m.Log(t.Context(), dir, GitLogOpts{Ref: ref}); err == nil {
-			t.Fatalf("option accepted: %s", ref)
-		}
-	}
-	empty, err := m.Log(t.Context(), dir, GitLogOpts{Ref: "feature..feature"})
-	testutil.FailErr(t, "empty range", err)
-	if len(empty) != 0 {
-		t.Fatal("identical range is not empty")
-	}
-}
-
 func TestOperationReviewsIndexOnlyChanges(t *testing.T) {
 	t.Parallel()
 	dir := operationFixture(t)

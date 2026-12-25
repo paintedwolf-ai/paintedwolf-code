@@ -269,6 +269,8 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		Touches:        r.deps.Sessions.Manager.Workers.Workspaces.Touches,
 		Shown:          shown,
 		ChangedSummary: r.deps.Sessions.Manager.Workers.Digests.ChangedSummary,
+
+		ResultUnreadable: session.ResultUnreadable,
 	}
 	r.deps.Sessions.Manager.SetWorkerRoster(roster.Template)
 	r.deps.Sessions.Manager.Promotion.SetLatestResults(roster.LatestResults)

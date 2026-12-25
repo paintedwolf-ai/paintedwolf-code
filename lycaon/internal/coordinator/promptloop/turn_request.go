@@ -100,35 +100,47 @@ func (l *modelTurn) finishOutboundRequest(
 	return req, sourceRequest
 }
 
-// buildTurnRequest assembles and detaches one provider request.
-func (l *modelTurn) projectRequestReaderAndProcedures(
+// projectRequestReader resolves the request's reader, appends its tool
+// procedures and records the facts that can explain a later change to them.
+func (l *modelTurn) projectRequestReader(
 	ctx context.Context,
 	sess *api.Session,
 	sessionID string,
 	projection TurnTools,
 	callable []tools.ToolMeta,
 	messages []api.Message,
-) (prompts.Reader, []string, []api.Message, error) {
+) (prompts.Reader, modelcall.StandingState, []api.Message, error) {
+	standing := modelcall.StandingState{
+		SurfaceID:   projection.SurfaceID,
+		Activations: l.Context.standingActivations(sess),
+	}
 	readerCtx, readerSpan := observability.BeginBlockingPhase(ctx, observability.PhaseReaderProjection, observability.PhaseOwner{}, nil)
 	reader, readerErr := l.Context.requestReader(readerCtx, sess, projection, callable)
 	if readerErr != nil {
 		readerSpan.End(readerErr)
 		slog.WarnContext(ctx, "request reader unavailable; reader-gated copy omitted", "session_id", sessionID, "error", readerErr)
-		return reader, nil, messages, nil
+		return reader, standing, messages, nil
 	}
-	var procedureTools []string
-	var err error
-	messages, err = l.Tools.appendToolProcedures(readerCtx, sess, reader, messages)
-	if err == nil && l.Context.Deps.ToolProcedureInputs != nil {
-		procedureTools, err = l.Context.Deps.ToolProcedureInputs(readerCtx, reader)
+	messages, err := l.Tools.appendToolProcedures(readerCtx, sess, reader, messages)
+	if inputs := l.Context.Deps.ToolProcedureInputs; inputs != nil {
+		// Asked about once the request was sent, when its own context may be over.
+		judgeCtx := context.WithoutCancel(ctx)
+		standing.ProcedureTools = func(tools []string) []string {
+			participating, err := inputs(judgeCtx, reader, tools)
+			if err != nil {
+				slog.WarnContext(judgeCtx, "tool procedure change left unexplained", "session_id", sessionID, "error", err)
+			}
+			return participating
+		}
 	}
 	readerSpan.End(err)
 	if err != nil {
-		return reader, nil, nil, err
+		return reader, modelcall.StandingState{}, nil, err
 	}
-	return reader, procedureTools, messages, nil
+	return reader, standing, messages, nil
 }
 
+// buildTurnRequest assembles and detaches one provider request.
 func (l *modelTurn) buildTurnRequest(
 	ctx context.Context,
 	sess *api.Session,
@@ -190,15 +202,15 @@ func (l *modelTurn) buildTurnRequest(
 }
 
 type turnCandidate struct {
-	projection     TurnTools
-	turnTools      []tools.ToolMeta
-	callable       []tools.ToolMeta
-	toolPlan       toolsurface.Plan
-	surfaceID      string
-	toolUse        modelcall.ToolUse
-	reader         prompts.Reader
-	procedureTools []string
-	messages       []api.Message
+	projection TurnTools
+	turnTools  []tools.ToolMeta
+	callable   []tools.ToolMeta
+	toolPlan   toolsurface.Plan
+	surfaceID  string
+	toolUse    modelcall.ToolUse
+	reader     prompts.Reader
+	standing   modelcall.StandingState
+	messages   []api.Message
 }
 
 func sortedToolSetKeys(set map[string]bool) []string {
@@ -266,7 +278,7 @@ func (l *modelTurn) buildTurnCandidate(
 		callable = []tools.ToolMeta{}
 	}
 	messages := append([]api.Message(nil), baseMessages...)
-	reader, procedureTools, messages, err := l.projectRequestReaderAndProcedures(ctx, sess, sessionID, projection, callable, messages)
+	reader, standing, messages, err := l.projectRequestReader(ctx, sess, sessionID, projection, callable, messages)
 	if err != nil {
 		return turnCandidate{}, modelcall.CompletionRequest{}, err
 	}
@@ -306,15 +318,15 @@ func (l *modelTurn) buildTurnCandidate(
 		},
 	}
 	return turnCandidate{
-		projection:     projection,
-		turnTools:      turnTools,
-		callable:       callable,
-		toolPlan:       toolPlan,
-		surfaceID:      surfaceID,
-		toolUse:        toolUse,
-		reader:         reader,
-		procedureTools: procedureTools,
-		messages:       messages,
+		projection: projection,
+		turnTools:  turnTools,
+		callable:   callable,
+		toolPlan:   toolPlan,
+		surfaceID:  surfaceID,
+		toolUse:    toolUse,
+		reader:     reader,
+		standing:   standing,
+		messages:   messages,
 	}, req, nil
 }
 
@@ -349,11 +361,7 @@ func (l *modelTurn) finalizeTurnCandidate(
 	req.ToolUse = candidate.toolUse
 	req.Provenance = modelcall.BuildPromptProvenance(req.Messages, req.Tools, sessionID, sess.AgentType, fmt.Sprintf("wf:%d", req.Debug.WorkflowRevision))
 	req.Provenance.ToolSelection = candidate.projection.selection
-	req.Provenance.Standing = modelcall.StandingState{
-		SurfaceID:      candidate.surfaceID,
-		Activations:    l.Context.standingActivations(sess),
-		ProcedureTools: candidate.procedureTools,
-	}
+	req.Provenance.Standing = candidate.standing
 	var policyBinding tools.AgentPolicyBinding
 	if l.Context.Deps.PrepareAgentPolicy != nil {
 		policyCtx, policySpan := observability.BeginBlockingPhase(ctx, observability.PhasePolicyBinding, observability.PhaseOwner{}, nil)

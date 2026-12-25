@@ -134,10 +134,15 @@ func populateCopiedWorktreeTestDouble(t *testing.T, trunkDir, worktreeDoubleDir 
 	testutil.FailErr(t, "populateCopiedWorktreeTestDouble", err)
 }
 
+// copiedWorktree is the folder a view from newMountedViewWithManager serves.
+func copiedWorktree(mgr *Manager, viewID string) string {
+	return filepath.Join(mgr.cfg.BackingDir, "unit-wt-double-"+viewID)
+}
+
 func newMountedViewWithManager(t *testing.T, mgr *Manager, viewID, trunkDir string, authorized ...string) *layeredfs.Core {
 	t.Helper()
 	backing := filepath.Join(mgr.cfg.BackingDir, "core-backing-"+viewID)
-	wtDoubleDir := filepath.Join(mgr.cfg.BackingDir, "unit-wt-double-"+viewID)
+	wtDoubleDir := copiedWorktree(mgr, viewID)
 	testutil.FailErr(t, "mkdir core backing", os.MkdirAll(backing, 0o700))
 	populateCopiedWorktreeTestDouble(t, trunkDir, wtDoubleDir)
 	core, err := layeredfs.New(layeredfs.Config{

@@ -17266,10 +17266,6 @@ components:
         unstaged_count:
           type: integer
           minimum: 0
-        recent_commits:
-          type: array
-          items:
-            type: string
         others:
           type: array
           items:
@@ -43867,6 +43863,7 @@ components:
         - refreshed
         - reset
         - recovering
+        - unreadable
     OverlayMergeSharedPath:
       x-go-generate: true
       type: object
