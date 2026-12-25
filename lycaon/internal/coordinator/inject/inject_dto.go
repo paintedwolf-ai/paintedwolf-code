@@ -60,9 +60,11 @@ type WorkflowRuntimeSnapshot struct {
 	PhaseHumanApproval bool
 	// ReportRating is the rating a report document answers, when the workflow
 	// declares one.
-	CoverageReview    string
-	ReportRating      *ReportRatingView
-	Topology          string
+	CoverageReview string
+	ReportRating   *ReportRatingView
+	Topology       string
+	// WaitsForUnread names the data the run waits for while it cannot be read.
+	WaitsForUnread    string
 	Phases            []WorkflowPhaseRow
 	Blueprint         *BlueprintView
 	BlueprintApproval *BlueprintApprovalView
@@ -143,6 +145,7 @@ type ActiveWorkflowInjectData struct {
 	CompleteWhen          string
 	Topology              string
 	TopologyPhaseID       string
+	WaitsForUnread        string
 	RequiresIsolation     bool
 	CoordinatorBrief      string
 	FanoutPlan            string
@@ -203,6 +206,7 @@ func BuildActiveWorkflowInjectData(frame CoordinatorTurnFrame) ActiveWorkflowInj
 		RunStatus:             strings.TrimSpace(runCtx.RunStatus),
 		CurrentPhase:          strings.TrimSpace(runCtx.CurrentPhase),
 		Topology:              strings.TrimSpace(snap.Topology),
+		WaitsForUnread:        snap.WaitsForUnread,
 		RequiresIsolation:     runCtx.RequiresIsolation,
 		CoordinatorBrief:      strings.TrimSpace(runCtx.CoordinatorBrief),
 		FanoutPlan:            strings.TrimSpace(snap.FanoutPlan),
@@ -365,6 +369,7 @@ func ActiveWorkflowInjectToMap(data ActiveWorkflowInjectData, hints *guidance.Hi
 		"complete_when":           data.CompleteWhen,
 		"topology":                data.Topology,
 		"topology_phase_id":       data.TopologyPhaseID,
+		"waits_for_unread":        data.WaitsForUnread,
 		"requires_isolation":      data.RequiresIsolation,
 		"coordinator_brief":       data.CoordinatorBrief,
 		"fanout_plan":             data.FanoutPlan,

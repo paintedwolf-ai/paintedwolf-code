@@ -315,19 +315,6 @@ func (l *toolBatch) executeToolCallsInTurn(
 	result.history = patchAssistantToolCalls(result.history, assistantMessageID, toolCalls)
 	l.syncAssistantToolCallsOnStore(ctx, sessionID, assistantMessageID, result.history, toolCalls)
 	hasAssistant := strings.TrimSpace(assistantMessageID) != ""
-	if l.Control.Deps.AssertRunnable != nil {
-		if err := l.Control.Deps.AssertRunnable(ctx, sessionID); err != nil {
-			if stopsAnsweredTurn(assistantMessageID, err) {
-				result.breakToolLoop = true
-				return result, nil
-			}
-			return result, err
-		}
-	}
-	var frame inject.CoordinatorTurnFrame
-	var machine inject.Machine
-	ctx, frame, machine = applyTurnStateToToolContext(ctx, &baseToolCtx, history, turnSurfaceID, st)
-	taskAllowlist := taskSpawnAllowlistForTurn(frame)
 	var lastToolTS time.Time
 	assistantCommitted := false
 	commitAssistant := func() error {
@@ -343,6 +330,29 @@ func (l *toolBatch) executeToolCallsInTurn(
 		assistantCommitted = true
 		return nil
 	}
+	// A batch that stops at a failed read ends the turn held; the next turn reads again.
+	stopBatch := func(unread error) (toolBatchOutcome, error) {
+		var err error
+		result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, unread != nil)
+		result.breakToolLoop = unread == nil
+		return result, cmp.Or(err, unread)
+	}
+	if l.Control.Deps.AssertRunnable != nil {
+		if err := l.Control.Deps.AssertRunnable(ctx, sessionID); err != nil {
+			if stopsAnsweredTurn(assistantMessageID, err) {
+				result.breakToolLoop = true
+				return result, nil
+			}
+			if commitErr := commitAssistant(); commitErr != nil {
+				return result, commitErr
+			}
+			return stopBatch(err)
+		}
+	}
+	var frame inject.CoordinatorTurnFrame
+	var machine inject.Machine
+	ctx, frame, machine = applyTurnStateToToolContext(ctx, &baseToolCtx, history, turnSurfaceID, st)
+	taskAllowlist := taskSpawnAllowlistForTurn(frame)
 	// Publication precedes every tool, and the wait guard reads its result. It
 	// also precedes the tool cards, which a reader sees below the note.
 	published, err := l.publishMidTurnText(ctx, sess, sessionID, result.history, assistantMessageID, turnSurfaceID, toolCalls, &lastToolTS, st)
@@ -358,13 +368,6 @@ func (l *toolBatch) executeToolCallsInTurn(
 		var err error
 		result.history, result.turnTools, err = l.closeBatchForHostFault(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, fault)
 		return result, err
-	}
-	// A batch that stops at a failed read ends the turn held; the next turn reads again.
-	stopBatch := func(unread error) (toolBatchOutcome, error) {
-		var err error
-		result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, unread != nil)
-		result.breakToolLoop = unread == nil
-		return result, cmp.Or(err, unread)
 	}
 	startHolds, err := l.Control.batchStartHolds(ctx, sessionID, turnSurfaceID)
 	if err != nil {
@@ -386,7 +389,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 		if len(run) == 1 {
 			tctx, refreshErr := l.toolContextForCall(ctx, sess, baseToolCtx, machine)
 			if refreshErr != nil {
-				return result, refreshErr
+				return stopBatch(refreshErr)
 			}
 			l.refreshOrchestrateTurnState(ctx, sess, frame.RunContext, result.history, baseImpl, baseImplLoaded, &tctx)
 			out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, result.history, run[0], tctx, taskAllowlist, assistantMessageID, frame.RunContext, st != nil && st.proseFinish)
