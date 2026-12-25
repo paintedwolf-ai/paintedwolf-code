@@ -101,8 +101,10 @@ func TestTextAfterCloseReturnsClosed(t *testing.T) {
 	testutil.FailErr(t, "read", err)
 	testutil.FailErr(t, "close", text.Close())
 
+	// readFileText leaves the last block (block 1) cached, so reading offset 0
+	// must load block 0 from t.file and fail with os.ErrClosed.
 	buf := make([]byte, 1)
-	if _, err := text.ReadAt(buf, textBlockBytes); !errors.Is(err, os.ErrClosed) {
+	if _, err := text.ReadAt(buf, 0); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("ReadAt after Close = %v, want os.ErrClosed", err)
 	}
 	if _, err := text.Bytes(); !errors.Is(err, os.ErrClosed) {
@@ -167,7 +169,7 @@ func TestProgramGivesUpTheFilesItRead(t *testing.T) {
 		t.Fatalf("%d files stay open after unlink and failed opens", len(overlay.texts))
 	}
 	for i, text := range store.texts {
-		if _, err := text.ReadAt(make([]byte, 1), textBlockBytes); !errors.Is(err, os.ErrClosed) {
+		if _, err := text.ReadAt(make([]byte, 1), 0); !errors.Is(err, os.ErrClosed) {
 			t.Fatalf("snapshot %d remained open after unlink/failed opens: %v", i, err)
 		}
 	}
@@ -191,7 +193,7 @@ func TestProgramGivesUpTheFilesItRead(t *testing.T) {
 		t.Fatalf("%d files stay open after the program", len(overlay.texts))
 	}
 	for i, text := range store.texts {
-		if _, err := text.ReadAt(make([]byte, 1), textBlockBytes); !errors.Is(err, os.ErrClosed) {
+		if _, err := text.ReadAt(make([]byte, 1), 0); !errors.Is(err, os.ErrClosed) {
 			t.Fatalf("snapshot %d remained open after Close: %v", i, err)
 		}
 	}
