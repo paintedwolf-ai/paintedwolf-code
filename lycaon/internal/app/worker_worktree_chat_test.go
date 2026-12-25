@@ -1,0 +1,433 @@
+package app
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/app/configuration"
+	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/projecttest"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workspace"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+type worktreeChatWorkerFixture struct {
+	cfg        configuration.Config
+	app        *ServeApp
+	repoDir    string
+	foreignDir string
+	wtPath     string
+	proj       *project.Project
+	sess       *wire.Session
+}
+
+func initWorktreeChatRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	testutil.FailErr(t, "write README", os.WriteFile(filepath.Join(dir, "README.md"), []byte("hello\n"), 0o644))
+	gittest.InitCommit(t, dir, "init")
+	abs, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		abs, err = filepath.Abs(dir)
+		testutil.FailErr(t, "abs repo", err)
+	}
+	return abs
+}
+
+func newWorktreeChatWorkerFixture(t *testing.T, withForeign bool) *worktreeChatWorkerFixture {
+	t.Helper()
+	t.Setenv("LYCAON_LLM_MOCK", "1")
+	t.Setenv("LYCAON_API_TOKEN", "test-token")
+
+	cfg := testBuildConfig(t, configlayout.FindModuleRoot())
+	app, err := Build(t.Context(), cfg)
+	testutil.FailErr(t, "Build", err)
+	t.Cleanup(func() {
+		if app != nil {
+			_ = app.Close()
+		}
+	})
+
+	repoDir := initWorktreeChatRepo(t)
+	reg := app.projects.(*project.SQLRegistry)
+	proj, err := projecttest.CreateWithRoot(t.Context(), reg, repoDir)
+	testutil.FailErr(t, "CreateWithRoot", err)
+
+	var foreignDir string
+	if withForeign {
+		foreignDir = initWorktreeChatRepo(t)
+		_, err = reg.AttachRoot(t.Context(), proj.ID, project.AttachRootParams{Path: foreignDir})
+		testutil.FailErr(t, "AttachRoot", err)
+		proj, err = reg.Get(t.Context(), proj.ID)
+		testutil.FailErr(t, "reload project", err)
+	}
+
+	sess, err := app.Sessions.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{
+		Posture:   wire.SessionPostureBuild,
+		ProjectID: proj.ID,
+	}, proj.ID)
+	testutil.FailErr(t, "create session", err)
+
+	gm := git.NewManager()
+	base, err := gm.Branch(t.Context(), repoDir)
+	testutil.FailErr(t, "base branch", err)
+	wtParent, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval wt parent", err)
+	wtPath := filepath.Join(wtParent, "wt-"+sess.ID)
+	branch := "session/" + sess.ID
+	testutil.FailErr(t, "AddWorktree", gm.AddWorktree(t.Context(), repoDir, wtPath, branch, base))
+	testutil.FailErr(t, "PutWorktreeBinding", app.Sessions.Store.Sessions.PutWorktreeBinding(t.Context(), store.WorktreeBinding{
+		SessionID:    sess.ID,
+		ProjectID:    proj.ID,
+		RepoID:       "r-test",
+		Toplevel:     repoDir,
+		WorktreePath: wtPath,
+		Branch:       branch,
+		BaseBranch:   base,
+	}))
+
+	// File that exists ONLY in the chat's worktree, never in the project folder.
+	testutil.FailErr(t, "write wt-only.txt", os.WriteFile(filepath.Join(wtPath, "wt-only.txt"), []byte("only-in-worktree\n"), 0o644))
+	if withForeign {
+		testutil.FailErr(t, "write foreign-only.txt", os.WriteFile(filepath.Join(foreignDir, "foreign-only.txt"), []byte("in-foreign-root\n"), 0o644))
+	}
+
+	return &worktreeChatWorkerFixture{
+		cfg:        cfg,
+		app:        app,
+		repoDir:    repoDir,
+		foreignDir: foreignDir,
+		wtPath:     wtPath,
+		proj:       proj,
+		sess:       sess,
+	}
+}
+
+func (f *worktreeChatWorkerFixture) restart(t *testing.T) {
+	t.Helper()
+	testutil.FailErr(t, "Close app before restart", f.app.Close())
+	reopened, err := Build(t.Context(), f.cfg)
+	testutil.FailErr(t, "Build after restart", err)
+	f.app = reopened
+	t.Cleanup(func() {
+		if reopened != nil {
+			_ = reopened.Close()
+		}
+	})
+}
+
+func (f *worktreeChatWorkerFixture) runTool(t *testing.T, toolName, callID string, args map[string]any) (string, *tools.ToolInvocationOut, error) {
+	t.Helper()
+	tctx, err := f.app.Sessions.Manager.ToolContext.Build(t.Context(), f.sess, toolprofiles.DefaultToolProfileID, inject.Machine{})
+	testutil.FailErr(t, "ToolContext.Build", err)
+	effects := &tools.ToolInvocationOut{}
+	tctx.Identity.ToolCallID = callID
+	tctx.Effects.Out = effects
+	out, err := f.app.ToolRegistry.Run(t.Context(), toolName, args, tctx)
+	return out, effects, err
+}
+
+func (f *worktreeChatWorkerFixture) claimNextAndBranch(t *testing.T, wantJobID string) *wire.WorkerTask {
+	t.Helper()
+	claimed, err := f.app.Workers.Queue.ClaimNext(t.Context(), worker.ClaimRequest{
+		ProjectID:       f.proj.ID,
+		ClaimedBy:       "test-runner",
+		ExecutionTarget: wire.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "ClaimNext", err)
+	if claimed == nil {
+		t.Fatalf("ClaimNext returned nil, want job %s", wantJobID)
+	}
+	if wantJobID != "" && claimed.ID != wantJobID {
+		t.Fatalf("ClaimNext returned %s, want %s", claimed.ID, wantJobID)
+	}
+	branched, err := f.app.Workers.Queue.Branches.ClaimWorkerBranch(t.Context(), claimed.ID)
+	testutil.FailErr(t, "ClaimWorkerBranch", err)
+	branched.ClaimToken = claimed.ClaimToken
+	return branched
+}
+
+func (f *worktreeChatWorkerFixture) completeAndHandle(t *testing.T, task *wire.WorkerTask) string {
+	t.Helper()
+	won, err := f.app.Workers.Queue.Complete(t.Context(), task, wire.WorkerResult{Status: "complete", Summary: "done"})
+	testutil.FailErr(t, "Complete", err)
+	if !won {
+		t.Fatalf("Complete did not win for job %s", task.ID)
+	}
+	names, ok, err := f.app.Workers.Records.NamesByJob(t.Context(), task.ID)
+	testutil.FailErr(t, "NamesByJob", err)
+	if !ok || strings.TrimSpace(names.Handle) == "" {
+		t.Fatalf("NamesByJob(%s) = %+v, ok=%v; want result handle", task.ID, names, ok)
+	}
+	return names.Handle
+}
+
+func worktreeBrief(goal string) map[string]any {
+	return map[string]any{
+		"goal":      goal,
+		"done_when": []any{"Return grounded results."},
+	}
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func TestWorktreeChatWorker_RealPath(t *testing.T) {
+	testutil.SkipIfShort(t, "assembles the full app graph with real git worktrees and worker branches")
+
+	t.Run("single_root_write_worker_sees_worktree_and_lands_in_worktree", func(t *testing.T) {
+		f := newWorktreeChatWorkerFixture(t, false)
+		out, effects, err := f.runTool(t, "task", "call-single-1", map[string]any{
+			"agent_type": "implementer",
+			"name":       "wt-writer",
+			"scope":      map[string]any{"mode": "write"},
+			"brief":      worktreeBrief("add worker-edit.txt"),
+		})
+		if err != nil {
+			t.Fatalf("task tool refused worker in worktree chat: %v (out=%s)", err, out)
+		}
+		if effects.Dispatch == nil || effects.Dispatch.WorkerID == "" {
+			t.Fatalf("task tool produced no dispatch: out=%s", out)
+		}
+		jobID := effects.Dispatch.WorkerID
+		t.Logf("enqueued job=%s out=%s", jobID, out)
+
+		claimed := f.claimNextAndBranch(t, jobID)
+		t.Logf("claimed WorkspacePath=%q WorkspaceRoot=%q", claimed.WorkspacePath, claimed.WorkspaceRoot)
+		if loadedRoots, err := workspace.LoadBranchRoots(claimed.WorkspaceRoot); err == nil {
+			t.Logf("branch LoadBranchRoots=%+v", loadedRoots)
+		}
+
+		sawWTOnly := fileExists(filepath.Join(claimed.WorkspaceRoot, "wt-only.txt"))
+		t.Logf("worker branch sees wt-only.txt = %v", sawWTOnly)
+		if !sawWTOnly {
+			t.Errorf("write worker branch did NOT see wt-only.txt from chat worktree (branch=%s, wt=%s, proj=%s)", claimed.WorkspaceRoot, f.wtPath, f.repoDir)
+		}
+
+		testutil.FailErr(t, "write worker-edit.txt", os.WriteFile(filepath.Join(claimed.WorkspaceRoot, "worker-edit.txt"), []byte("from-worker\n"), 0o644))
+		handle := f.completeAndHandle(t, claimed)
+		t.Logf("completed handle=%s", handle)
+
+		prevOut, _, prevErr := f.runTool(t, "preview_overlay", "call-single-preview", map[string]any{
+			"overlay_id": handle,
+		})
+		t.Logf("preview_overlay err=%v out=%s", prevErr, prevOut)
+		if prevErr != nil {
+			t.Fatalf("preview_overlay failed: %v", prevErr)
+		}
+
+		promOut, _, promErr := f.runTool(t, "promote_overlay", "call-single-promote", map[string]any{
+			"overlay_id": handle,
+		})
+		t.Logf("promote_overlay err=%v out=%s", promErr, promOut)
+		if promErr != nil {
+			t.Fatalf("promote_overlay failed: %v", promErr)
+		}
+
+		inWT := fileExists(filepath.Join(f.wtPath, "worker-edit.txt"))
+		inProj := fileExists(filepath.Join(f.repoDir, "worker-edit.txt"))
+		t.Logf("after promote: worker-edit.txt in worktree=%v, in project folder=%v", inWT, inProj)
+		if !inWT {
+			t.Errorf("worker-edit.txt did NOT land in chat worktree %s", f.wtPath)
+		}
+		if inProj {
+			t.Errorf("worker-edit.txt wrongly landed in project folder %s", f.repoDir)
+		}
+	})
+
+	t.Run("multi_root_project_bound_and_unbound_folders", func(t *testing.T) {
+		f := newWorktreeChatWorkerFixture(t, true)
+		out, effects, err := f.runTool(t, "task", "call-multi-1", map[string]any{
+			"agent_type": "implementer",
+			"name":       "multi-writer",
+			"scope":      map[string]any{"mode": "write"},
+			"brief":      worktreeBrief("edit in multi-root project"),
+		})
+		if err != nil {
+			t.Fatalf("task tool refused multi-root worker: %v (out=%s)", err, out)
+		}
+		jobID := effects.Dispatch.WorkerID
+		claimed := f.claimNextAndBranch(t, jobID)
+
+		loadedRoots, err := workspace.LoadBranchRoots(claimed.WorkspaceRoot)
+		testutil.FailErr(t, "LoadBranchRoots", err)
+		t.Logf("multi-root LoadBranchRoots=%+v", loadedRoots)
+
+		branchRoots, err := workspace.BranchRootRefs(claimed.WorkspaceRoot)
+		testutil.FailErr(t, "BranchRootRefs", err)
+		var primarySub, foreignSub string
+		for _, r := range branchRoots {
+			if r.IsPrimary {
+				primarySub = r.Path
+			} else {
+				foreignSub = r.Path
+			}
+		}
+		sawWTOnly := fileExists(filepath.Join(primarySub, "wt-only.txt"))
+		sawForeign := fileExists(filepath.Join(foreignSub, "foreign-only.txt"))
+		t.Logf("multi-root worker sees wt-only.txt=%v (primarySub=%s), foreign-only.txt=%v (foreignSub=%s)", sawWTOnly, primarySub, sawForeign, foreignSub)
+		if !sawWTOnly {
+			t.Errorf("multi-root worker did NOT see wt-only.txt in primary root")
+		}
+		if !sawForeign {
+			t.Errorf("multi-root worker did NOT see foreign-only.txt in foreign root")
+		}
+
+		testutil.FailErr(t, "write primary edit", os.WriteFile(filepath.Join(primarySub, "multi-primary-edit.txt"), []byte("primary\n"), 0o644))
+		testutil.FailErr(t, "write foreign edit", os.WriteFile(filepath.Join(foreignSub, "multi-foreign-edit.txt"), []byte("foreign\n"), 0o644))
+		handle := f.completeAndHandle(t, claimed)
+
+		_, _, promErr := f.runTool(t, "promote_overlay", "call-multi-promote", map[string]any{"overlay_id": handle})
+		if promErr != nil {
+			t.Fatalf("promote_overlay failed: %v", promErr)
+		}
+		primInWT := fileExists(filepath.Join(f.wtPath, "multi-primary-edit.txt"))
+		primInProj := fileExists(filepath.Join(f.repoDir, "multi-primary-edit.txt"))
+		forInForeign := fileExists(filepath.Join(f.foreignDir, "multi-foreign-edit.txt"))
+		t.Logf("multi-root after promote: primary in wt=%v, primary in proj=%v, foreign in foreignDir=%v", primInWT, primInProj, forInForeign)
+		if !primInWT {
+			t.Errorf("multi-primary-edit.txt did NOT land in worktree %s", f.wtPath)
+		}
+		if primInProj {
+			t.Errorf("multi-primary-edit.txt wrongly landed in project folder %s", f.repoDir)
+		}
+		if !forInForeign {
+			t.Errorf("multi-foreign-edit.txt did NOT land in foreign folder %s", f.foreignDir)
+		}
+	})
+
+	t.Run("stacked_worker_and_reader_with_branch", func(t *testing.T) {
+		f := newWorktreeChatWorkerFixture(t, false)
+		// 1. Parent write worker
+		_, eff1, err := f.runTool(t, "task", "call-stack-parent", map[string]any{
+			"agent_type": "implementer",
+			"name":       "parent-writer",
+			"scope":      map[string]any{"mode": "write"},
+			"brief":      worktreeBrief("write parent.txt"),
+		})
+		testutil.FailErr(t, "spawn parent", err)
+		parentClaimed := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
+		testutil.FailErr(t, "write parent.txt", os.WriteFile(filepath.Join(parentClaimed.WorkspaceRoot, "parent.txt"), []byte("from-parent\n"), 0o644))
+		parentHandle := f.completeAndHandle(t, parentClaimed)
+		t.Logf("parent completed handle=%s", parentHandle)
+
+		// 2. Reader worker with a branch (review_of parentHandle)
+		revOut, revEff, revErr := f.runTool(t, "task", "call-review-1", map[string]any{
+			"agent_type": "repo-researcher",
+			"name":       "wt-reviewer",
+			"scope":      map[string]any{"mode": "read"},
+			"review_of":  parentHandle,
+			"brief":      worktreeBrief("review parent.txt"),
+		})
+		if revErr != nil {
+			t.Fatalf("task tool refused reviewer: %v (out=%s)", revErr, revOut)
+		}
+		revClaimed := f.claimNextAndBranch(t, revEff.Dispatch.WorkerID)
+		revSawWT := fileExists(filepath.Join(revClaimed.WorkspaceRoot, "wt-only.txt"))
+		revSawParent := fileExists(filepath.Join(revClaimed.WorkspaceRoot, "parent.txt"))
+		t.Logf("reviewer branch=%q sees wt-only.txt=%v parent.txt=%v", revClaimed.WorkspaceRoot, revSawWT, revSawParent)
+		if !revSawWT {
+			t.Errorf("reviewer with branch did NOT see wt-only.txt from chat worktree")
+		}
+		if !revSawParent {
+			t.Errorf("reviewer with branch did NOT see parent.txt from sealed result")
+		}
+		_, _ = f.app.Workers.Queue.Complete(t.Context(), revClaimed, wire.WorkerResult{Status: "complete", Summary: "reviewed"})
+
+		// 3. Stacked write worker on parentHandle
+		stackOut, stackEff, stackErr := f.runTool(t, "task", "call-stack-child", map[string]any{
+			"agent_type": "implementer",
+			"name":       "stacked-writer",
+			"scope":      map[string]any{"mode": "write", "base_overlay_id": parentHandle},
+			"brief":      worktreeBrief("write child.txt stacked on parent"),
+		})
+		if stackErr != nil {
+			t.Fatalf("task tool refused stacked worker: %v (out=%s)", stackErr, stackOut)
+		}
+		stackClaimed := f.claimNextAndBranch(t, stackEff.Dispatch.WorkerID)
+		stackSawWT := fileExists(filepath.Join(stackClaimed.WorkspaceRoot, "wt-only.txt"))
+		stackSawParent := fileExists(filepath.Join(stackClaimed.WorkspaceRoot, "parent.txt"))
+		t.Logf("stacked branch=%q sees wt-only.txt=%v parent.txt=%v", stackClaimed.WorkspaceRoot, stackSawWT, stackSawParent)
+		if !stackSawWT {
+			t.Errorf("stacked worker did NOT see wt-only.txt from chat worktree")
+		}
+		if !stackSawParent {
+			t.Errorf("stacked worker did NOT see parent.txt from parent result")
+		}
+
+		testutil.FailErr(t, "write child.txt", os.WriteFile(filepath.Join(stackClaimed.WorkspaceRoot, "child.txt"), []byte("from-child\n"), 0o644))
+		childHandle := f.completeAndHandle(t, stackClaimed)
+
+		_, _, promParentErr := f.runTool(t, "promote_overlay", "call-stack-promote-parent", map[string]any{"overlay_id": parentHandle})
+		testutil.FailErr(t, "promote parent", promParentErr)
+		_, _, promChildErr := f.runTool(t, "promote_overlay", "call-stack-promote-child", map[string]any{"overlay_id": childHandle})
+		testutil.FailErr(t, "promote child", promChildErr)
+
+		parentInWT := fileExists(filepath.Join(f.wtPath, "parent.txt"))
+		parentInProj := fileExists(filepath.Join(f.repoDir, "parent.txt"))
+		childInWT := fileExists(filepath.Join(f.wtPath, "child.txt"))
+		childInProj := fileExists(filepath.Join(f.repoDir, "child.txt"))
+		t.Logf("stacked after promote: parent(wt=%v, proj=%v), child(wt=%v, proj=%v)", parentInWT, parentInProj, childInWT, childInProj)
+		if !parentInWT || !childInWT {
+			t.Errorf("stacked changes did NOT land in worktree (parent=%v child=%v)", parentInWT, childInWT)
+		}
+		if parentInProj || childInProj {
+			t.Errorf("stacked changes wrongly landed in project folder (parent=%v child=%v)", parentInProj, childInProj)
+		}
+	})
+
+	t.Run("across_restart_before_claim_and_before_promote", func(t *testing.T) {
+		f := newWorktreeChatWorkerFixture(t, false)
+		_, effects, err := f.runTool(t, "task", "call-restart-1", map[string]any{
+			"agent_type": "implementer",
+			"name":       "restart-writer",
+			"scope":      map[string]any{"mode": "write"},
+			"brief":      worktreeBrief("write after-restart.txt"),
+		})
+		testutil.FailErr(t, "spawn before restart", err)
+		jobID := effects.Dispatch.WorkerID
+
+		// Restart #1: before claim/branch provisioning.
+		f.restart(t)
+		claimed := f.claimNextAndBranch(t, jobID)
+		sawWTOnly := fileExists(filepath.Join(claimed.WorkspaceRoot, "wt-only.txt"))
+		t.Logf("after restart #1 (before claim): sees wt-only.txt=%v", sawWTOnly)
+		if !sawWTOnly {
+			t.Errorf("worker claimed after restart did NOT see wt-only.txt")
+		}
+
+		testutil.FailErr(t, "write after-restart.txt", os.WriteFile(filepath.Join(claimed.WorkspaceRoot, "after-restart.txt"), []byte("after-restart\n"), 0o644))
+		handle := f.completeAndHandle(t, claimed)
+
+		// Restart #2: after completion, before promote.
+		f.restart(t)
+		_, _, promErr := f.runTool(t, "promote_overlay", "call-restart-promote", map[string]any{"overlay_id": handle})
+		if promErr != nil {
+			t.Fatalf("promote_overlay after restart #2 failed: %v", promErr)
+		}
+
+		inWT := fileExists(filepath.Join(f.wtPath, "after-restart.txt"))
+		inProj := fileExists(filepath.Join(f.repoDir, "after-restart.txt"))
+		t.Logf("after restart #2 promote: after-restart.txt in wt=%v, in proj=%v", inWT, inProj)
+		if !inWT {
+			t.Errorf("after-restart.txt did NOT land in worktree %s", f.wtPath)
+		}
+		if inProj {
+			t.Errorf("after-restart.txt wrongly landed in project folder %s", f.repoDir)
+		}
+	})
+}
+
