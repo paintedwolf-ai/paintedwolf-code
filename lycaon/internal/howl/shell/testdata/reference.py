@@ -59,7 +59,7 @@ for flags, script in [
 for flags in ["-separator : -csv", "-csv -separator :", "-nullvalue NA -csv", "-nullvalue NA -list", "-nullvalue NA -json",
               "-nullvalue NA -column", "-nullvalue NA -line", "-separator : -list", "-separator : -column"]:
     record(flags.split(), "SELECT NULL AS a, 2 AS b;")
-record(["-header"], "CREATE TABLE t(a); INSERT INTO t VALUES(1) RETURNING a; UPDATE t SET a=2 WHERE a>9 RETURNING a; DELETE FROM t;")
+record(["-header"], "CREATE TEMP TABLE t(a); INSERT INTO t VALUES(1) RETURNING a; UPDATE t SET a=2 WHERE a>9 RETURNING a; DELETE FROM t;")
 for flags in ["-column", "-json", "-line"]:
     record(flags.split(), "SELECT abs(-9223372036854775808) AS a;")
 for flags in ["-csv", "-csv -header", "-list", "-line", "-json"]:
