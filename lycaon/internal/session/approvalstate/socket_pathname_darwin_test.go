@@ -36,7 +36,7 @@ func TestKernelPathnameIntentCannotBecomeProcessBoundAuthority(t *testing.T) {
 			t.Fatal("saved pathname intent acquired retained authority")
 		}
 		rows := store.ListGrants("root")
-		if len(rows) != 1 || !rows[0].Unavailable || rows[0].Binding.Mode() != socketref.KernelPathname {
+		if len(rows) != 1 || !rows[0].Unavailable || rows[0].Predicate.Socket == nil || len(rows[0].Predicate.Socket.Targets) != 1 || rows[0].Predicate.Socket.Targets[0].Binding.Mode() != socketref.KernelPathname {
 			t.Fatalf("saved interpretation changed: %+v", rows)
 		}
 		testutil.FailErr(t, "rename original service", os.Rename(path, path+"-old"))
