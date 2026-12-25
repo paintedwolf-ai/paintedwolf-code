@@ -521,7 +521,7 @@ func TestAuthoritativeModelIDNamespaceAcrossKindsAndWindowPrecedence(t *testing.
 		if !ok {
 			t.Fatalf("missing catalog entry %q", id)
 		}
-		p, err := newProviderForEntry(t.Context(), entry, "test-key", entry.HTTPRetry, nil, nil, nil)
+		p, err := newProviderForEntry(t.Context(), entry, "test-key", entry.HTTPRetry, nil)
 		testutil.FailErr(t, "build provider "+id, err)
 		if got := p.Profile().ModelIDNamespace; got != want {
 			t.Fatalf("registry-created %q Profile().ModelIDNamespace = %q, want %q", id, got, want)
