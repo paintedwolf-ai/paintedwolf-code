@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -52,7 +51,7 @@ type Sources struct {
 	Results map[string]Result
 	// Roots are the roots a job's paths are spelled against.
 	Roots func(task api.WorkerTask) []projectroot.RootRef
-	// Stored lists the files the host stored a job's result as changing, by root.
+	// Stored lists what the host stored a job's result as changing, by root.
 	// When it is nil or holds no list, the plan reads the paths the worker reported.
 	Stored func(task api.WorkerTask) ([]Path, bool)
 	// Lineage says what each result carries. When it is nil, each carries only
@@ -64,6 +63,7 @@ type Sources struct {
 // result spells it.
 type Path struct {
 	RootID, Rel, Display string
+	Kind                 PathKind
 }
 
 type pathKey struct{ root, rel string }
@@ -74,7 +74,7 @@ func comparePaths(a, b Path) int {
 	return cmp.Or(cmp.Compare(a.RootID, b.RootID), cmp.Compare(a.Rel, b.Rel))
 }
 
-// SharedPath is a path two or more pending results change.
+// SharedPath is a file that one pending result changes and others touch.
 type SharedPath struct {
 	Path
 	Handles []string
@@ -198,7 +198,9 @@ func Build(sessionID string, tasks []api.WorkerTask, src Sources) Plan {
 		}
 		plan.Entries = append(plan.Entries, entry)
 	}
-	plan.Shared = sharedPaths(plan.listed(func(e Entry) bool { return e.current }))
+	current := plan.listed(func(e Entry) bool { return e.current })
+	touching := touchingOf(current)
+	plan.Shared = sharedPaths(current, touching)
 	for _, e := range plan.listed(func(e Entry) bool { return e.current && !e.whole }) {
 		plan.Partial = append(plan.Partial, e.Handle)
 	}
@@ -207,7 +209,7 @@ func Build(sessionID string, tasks []api.WorkerTask, src Sources) Plan {
 		if src.Judge == nil || !merges[i] && (!src.JudgeLandings || !e.Promotable) {
 			continue
 		}
-		if !src.JudgeUnshared && !src.JudgeLandings && len(plan.Partial) == 0 && !plan.shares(e.Handle) {
+		if !src.JudgeUnshared && !src.JudgeLandings && len(plan.Partial) == 0 && !e.meetsAnother(touching) {
 			e.Order = api.WorkerPromoteOrderIndependent
 			continue
 		}
@@ -239,8 +241,10 @@ func Build(sessionID string, tasks []api.WorkerTask, src Sources) Plan {
 // Waits is why a result cannot land now or, when it can, why it has no place.
 func (e Entry) Waits() Reason { return cmp.Or(e.Needs, e.Reason) }
 
-func (p Plan) shares(handle string) bool {
-	return slices.ContainsFunc(p.Shared, func(s SharedPath) bool { return slices.Contains(s.Handles, handle) })
+func (e Entry) meetsAnother(touching *Touching) bool {
+	return slices.ContainsFunc(e.Paths, func(p Path) bool {
+		return slices.ContainsFunc(touching.By(p), func(handle string) bool { return handle != e.Handle })
+	})
 }
 
 func (p Plan) listed(keep func(Entry) bool) []Entry {
@@ -251,13 +255,15 @@ func (p Plan) listed(keep func(Entry) bool) []Entry {
 func (p Plan) Wire() api.OverlayMergePlan {
 	listed := p.listed(func(e Entry) bool { return e.current && e.finished })
 	out := api.OverlayMergePlan{PendingCount: len(listed), PromoteSequence: p.Sequence}
-	for _, s := range sharedPaths(listed) {
+	for _, s := range sharedPaths(listed, touchingOf(listed)) {
 		out.SharedPaths = append(out.SharedPaths, api.OverlayMergeSharedPath{Path: s.Display, OverlayIDs: s.Handles})
 	}
 	for _, e := range listed {
 		var changed []string
 		for _, path := range e.Paths {
-			changed = append(changed, path.Display)
+			if path.Kind == File {
+				changed = append(changed, path.Display)
+			}
 		}
 		slices.Sort(changed)
 		out.Entries = append(out.Entries, api.OverlayMergePlanEntry{
@@ -344,22 +350,26 @@ func ResolvePaths(roots []projectroot.RootRef, displays []string) []Path {
 	return out
 }
 
-func sharedPaths(entries []Entry) []SharedPath {
-	index := map[pathKey]*SharedPath{}
+func touchingOf(entries []Entry) *Touching {
+	touching := NewTouching()
+	for _, e := range entries {
+		touching.Add(e.Handle, e.Paths)
+	}
+	return touching
+}
+
+func sharedPaths(entries []Entry, touching *Touching) []SharedPath {
+	seen := map[pathKey]bool{}
+	var out []SharedPath
 	for _, e := range entries {
 		for _, p := range e.Paths {
-			row := index[p.key()]
-			if row == nil {
-				row = &SharedPath{Path: p}
-				index[p.key()] = row
+			if p.Kind != File || seen[p.key()] {
+				continue
 			}
-			row.Handles = append(row.Handles, e.Handle)
-		}
-	}
-	var out []SharedPath
-	for _, row := range index {
-		if row.Handles = idset.UnionSorted(nil, row.Handles); len(row.Handles) > 1 {
-			out = append(out, *row)
+			seen[p.key()] = true
+			if handles := touching.By(p); len(handles) > 1 {
+				out = append(out, SharedPath{Path: p, Handles: handles})
+			}
 		}
 	}
 	slices.SortFunc(out, func(a, b SharedPath) int { return comparePaths(a.Path, b.Path) })

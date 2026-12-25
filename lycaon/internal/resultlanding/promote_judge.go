@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -44,7 +44,7 @@ func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.Judge
 			if of.Files != promotionstate.SharedFiles {
 				return files, nil
 			}
-			return s.reader().sharedFiles(ctx, chat, files, chat.kin(ctx, task.ID))
+			return s.reader().sharedFiles(ctx, chat, task, files, chat.kin(ctx, task.ID))
 		})
 		if err != nil {
 			return overlayplan.Judgement{}, err
@@ -72,37 +72,72 @@ func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.Judge
 	}
 }
 
-// sharedFiles keeps the files that landing an open result outside kin may touch.
-func (r resultReader) sharedFiles(ctx context.Context, chat ChatResults, files []string, kin []string) ([]string, error) {
+// sharedFiles keeps the files of a result that an open result outside kin touches.
+func (r resultReader) sharedFiles(ctx context.Context, chat ChatResults, task *api.WorkerTask, files []string, kin []string) ([]string, error) {
+	var shared []string
+	for _, file := range files {
+		by, err := r.touchedBy(ctx, chat, task, file)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(by, func(id string) bool { return !slices.Contains(kin, id) }) {
+			shared = append(shared, file)
+		}
+	}
+	return shared, nil
+}
+
+// touchedBy names the other open results that touch a file of a result, as far
+// as their files can be read.
+func (r resultReader) touchedBy(ctx context.Context, chat ChatResults, task *api.WorkerTask, file string) ([]string, error) {
+	touching, err := r.touching(ctx, chat)
+	if err != nil {
+		return nil, err
+	}
+	file = filepath.ToSlash(strings.TrimSpace(file))
+	at, known := r.filesOf(ctx, chat, task).paths[file]
+	if !known {
+		resolved := r.workspacePaths(ctx, task, []string{file})
+		if len(resolved) == 0 {
+			return nil, nil
+		}
+		at = resolved[0]
+	}
+	return slices.DeleteFunc(touching.By(at), func(id string) bool { return id == task.ID }), nil
+}
+
+// touching knows which open results touch which paths. One whose files cannot be
+// read is not among them.
+func (r resultReader) touching(ctx context.Context, chat ChatResults) (*overlayplan.Touching, error) {
+	if chat.open != nil && chat.open.touching != nil {
+		return chat.open.touching, nil
+	}
 	tasks, err := r.openTasks(ctx, chat)
 	if err != nil {
 		return nil, fmt.Errorf("list the results that files are shared with: %w", err)
 	}
-	var others [][]string
-	for _, task := range tasks {
-		if slices.Contains(kin, task.ID) {
-			continue
-		}
-		if changed, err := r.openFiles(ctx, chat, &task); err == nil {
-			others = append(others, changed)
+	touching := overlayplan.NewTouching()
+	for i := range tasks {
+		if read := r.filesOf(ctx, chat, &tasks[i]); read.err == nil {
+			touching.Add(tasks[i].ID, slices.Collect(maps.Values(read.paths)))
 		}
 	}
-	return slices.DeleteFunc(slices.Clone(files), func(file string) bool {
-		return !slices.ContainsFunc(others, func(changed []string) bool { return touches(changed, file) })
-	}), nil
+	if chat.open != nil {
+		chat.open.touching = touching
+	}
+	return touching, nil
 }
 
-// touches reports whether sorted files hold a path, one above it or one below it.
-func touches(files []string, at string) bool {
-	if below, _ := slices.BinarySearch(files, at+"/"); below < len(files) && strings.HasPrefix(files[below], at+"/") {
-		return true
-	}
-	for ; at != "." && at != "/"; at = path.Dir(at) {
-		if _, ok := slices.BinarySearch(files, at); ok {
-			return true
+// workspacePaths identifies files of a result that no checkpoint stores.
+func (r resultReader) workspacePaths(ctx context.Context, task *api.WorkerTask, files []string) []overlayplan.Path {
+	roots := r.taskRootRefs(ctx, task)
+	paths := overlayplan.ResolvePaths(roots, files)
+	for i := range paths {
+		if len(roots) == 0 {
+			paths[i].RootID = strings.TrimSpace(task.WorkspaceRootID)
 		}
 	}
-	return false
+	return paths
 }
 
 // judgedResults is the chat's results for one answer that is not kept.
@@ -209,6 +244,8 @@ func (r resultReader) openWork(ctx context.Context, chat ChatResults, task *api.
 // readFiles is what reading the files of a result gave.
 type readFiles struct {
 	files []string
+	// paths identify the files by root, under their names in files.
+	paths map[string]overlayplan.Path
 	err   error
 }
 
@@ -222,6 +259,8 @@ type openResults struct {
 	read    bool
 	tasks   []api.WorkerTask
 	files   map[string]readFiles
+	// touching knows what each of them touches, once they were compared.
+	touching *overlayplan.Touching
 	// stacked holds the changes of results over those they build on.
 	stacked  map[string]checkpoint.Manifest
 	landings *landings
@@ -286,18 +325,29 @@ func (r resultReader) openTasks(ctx context.Context, chat ChatResults) ([]api.Wo
 
 // openFiles lists the files an open result changes, sorted.
 func (r resultReader) openFiles(ctx context.Context, chat ChatResults, task *api.WorkerTask) ([]string, error) {
+	read := r.filesOf(ctx, chat, task)
+	return read.files, read.err
+}
+
+// filesOf reads which files a result changes, once for one judgement.
+func (r resultReader) filesOf(ctx context.Context, chat ChatResults, task *api.WorkerTask) readFiles {
 	if chat.open != nil {
 		if held, ok := chat.open.files[task.ID]; ok {
-			return held.files, held.err
+			return held
 		}
 	}
-	files, err := r.jobPromoteFiles(ctx, chat, task)
-	files = slices.Sorted(slices.Values(files))
+	read := readFiles{paths: map[string]overlayplan.Path{}}
+	var paths []overlayplan.Path
+	paths, read.err = r.jobPromoteFiles(ctx, chat, task)
+	for _, p := range paths {
+		read.paths[p.Display] = p
+	}
+	read.files = slices.Sorted(maps.Keys(read.paths))
 	if chat.open != nil {
 		if chat.open.files == nil {
 			chat.open.files = map[string]readFiles{}
 		}
-		chat.open.files[task.ID] = readFiles{files, err}
+		chat.open.files[task.ID] = read
 	}
-	return files, err
+	return read
 }

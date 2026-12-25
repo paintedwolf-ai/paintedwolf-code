@@ -20,7 +20,7 @@ type PlanSources struct {
 	Results func(ctx context.Context, sessionID string) (map[string]overlayplan.Result, error)
 	// Roots are the roots a job's paths are spelled against.
 	Roots func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef
-	// Stored lists the files the host stored a settled job's result as changing.
+	// Stored lists what the host stored a settled job's result as changing.
 	// ok is false when the host holds no list.
 	// round is the checkpoint the job's round published, or empty.
 	Stored func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, round string) (paths []overlayplan.Path, ok bool, err error)

@@ -327,7 +327,7 @@ func (r resultReader) assessCheckpointTask(ctx context.Context, chat ChatResults
 		primary, located := out.primary[rel]
 		primary.unread = primary.unread || !located
 		pc := convertCheckpointConflict(result.contents, primary, conf, rel)
-		if pc.OverlapJobIDs, err = r.overlapJobsForPath(ctx, chat, rel, task.ID); err != nil {
+		if pc.OverlapJobIDs, err = r.touchedBy(ctx, chat, task, rel); err != nil {
 			return PromoteAssessment{}, false, err
 		}
 		out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, pc.OverlapJobIDs)

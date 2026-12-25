@@ -42,13 +42,11 @@ func ResultChanges(ctx context.Context, task *api.WorkerTask, roots []projectroo
 	if err := ctx.Err(); err != nil || task == nil {
 		return nil, false, err
 	}
-	stored := TaskCheckpointID(task, round)
+	manifest, stored, err := resultManifest(task, round)
 	switch {
-	case stored != "":
-		_, manifest, _, err := OpenTaskCheckpointStore(task, stored)
-		if err != nil {
-			return nil, false, err
-		}
+	case err != nil:
+		return nil, false, err
+	case stored:
 		return ManifestChanges(manifest), true, nil
 	case strings.TrimSpace(task.WorkspaceOverlayPath) != "" && strings.TrimSpace(task.WorkspaceBaselinePath) != "":
 		err := workspacebaseline.EachOverlayChange(ctx, task.WorkspaceBaselinePath, task.WorkspaceOverlayPath, roots, func(c workspacebaseline.OverlayChange) error {
@@ -62,6 +60,16 @@ func ResultChanges(ctx context.Context, task *api.WorkerTask, roots []projectroo
 		return nil, false, nil
 	}
 	return listed(changes), true, nil
+}
+
+// resultManifest reads the checkpoint a result is stored in, if it is in one.
+func resultManifest(task *api.WorkerTask, round string) (manifest checkpoint.Manifest, stored bool, err error) {
+	id := TaskCheckpointID(task, round)
+	if id == "" {
+		return manifest, false, nil
+	}
+	_, manifest, _, err = OpenTaskCheckpointStore(task, id)
+	return manifest, err == nil, err
 }
 
 // ManifestChanges lists the paths that the changes in a manifest are about.
@@ -78,7 +86,7 @@ func ManifestChanges(manifest checkpoint.Manifest) []ResultChange {
 func listed(changes []ResultChange) []ResultChange {
 	kept := changes[:0]
 	for _, c := range changes {
-		if c.Rel != "." && !promotionstate.OmitOverlayPromotePath(c.Rel) {
+		if landable(c.Rel) {
 			kept = append(kept, c)
 		}
 	}
@@ -86,9 +94,29 @@ func listed(changes []ResultChange) []ResultChange {
 	return kept
 }
 
-// StoredPaths lists the files a settled result changes, for the landing plan.
-// ok is false when the host holds no list.
+func landable(rel string) bool {
+	return rel != "." && !promotionstate.OmitOverlayPromotePath(rel)
+}
+
+// StoredPaths lists what a settled result changes, for the landing plan. Folders
+// are in it only if a checkpoint stores the result. ok is false when the host
+// holds no list.
 func StoredPaths(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, round string) (paths []overlayplan.Path, ok bool, err error) {
+	if err := ctx.Err(); err != nil || task == nil {
+		return nil, false, err
+	}
+	manifest, stored, err := resultManifest(task, round)
+	if err != nil {
+		return nil, false, err
+	}
+	if stored {
+		for _, e := range manifest.Entries {
+			if p := ManifestPath(e); landable(p.Rel) {
+				paths = append(paths, p)
+			}
+		}
+		return paths, true, nil
+	}
 	changes, ok, err := ResultChanges(ctx, task, roots, round)
 	if err != nil {
 		return nil, false, err
@@ -99,23 +127,42 @@ func StoredPaths(ctx context.Context, task *api.WorkerTask, roots []projectroot.
 	return paths, ok, nil
 }
 
+// ManifestPath is the path of an entry with what the entry makes of it.
+func ManifestPath(e checkpoint.ManifestEntry) overlayplan.Path {
+	p := overlayplan.Path{RootID: e.Path.RootID, Rel: filepath.ToSlash(filepath.Clean(e.Path.Rel))}
+	removed := e.Deleted || e.Kind == layeredfs.EntryAbsent
+	switch {
+	case !holdsNoFile(e.Base.Kind), !removed && e.Kind != layeredfs.EntryDirectory, removed && e.Base.Kind == "":
+		p.Kind = overlayplan.File
+	case removed && e.Base.Kind == layeredfs.EntryDirectory, !removed && e.DirectoryReplaced:
+		p.Kind = overlayplan.RemovedFolder
+	default:
+		p.Kind = overlayplan.Folder
+	}
+	return p
+}
+
+// holdsNoFile reports a path that held a folder or nothing, or is not said to have held a file.
+func holdsNoFile(base layeredfs.EntryKind) bool {
+	return base == layeredfs.EntryAbsent || base == layeredfs.EntryDirectory || base == ""
+}
+
 // checkpointChange is what an entry does to the file at its path. file is false
 // when the path held no file before or after: the manifest records folders too.
 func checkpointChange(e checkpoint.ManifestEntry) (c ResultChange, file bool) {
-	c = ResultChange{RootID: e.Path.RootID, Rel: filepath.ToSlash(filepath.Clean(e.Path.Rel)), Kind: ChangeModified}
-	noFile := func(kind layeredfs.EntryKind) bool {
-		return kind == layeredfs.EntryAbsent || kind == layeredfs.EntryDirectory
-	}
-	removed := e.Deleted || noFile(e.Kind)
-	switch {
-	case noFile(e.Base.Kind) && removed, e.Base.Kind == "" && e.Kind == layeredfs.EntryDirectory:
+	p := ManifestPath(e)
+	if p.Kind != overlayplan.File {
 		return ResultChange{}, false
+	}
+	c = ResultChange{RootID: p.RootID, Rel: p.Rel, Kind: ChangeModified}
+	removed := e.Deleted || e.Kind == layeredfs.EntryAbsent || e.Kind == layeredfs.EntryDirectory
+	switch {
 	case removed:
 		c.Kind = ChangeDeleted
-	case noFile(e.Base.Kind):
-		c.Kind = ChangeAdded
 	case e.Base.Kind == "":
 		c.Kind = ChangeUnknown
+	case holdsNoFile(e.Base.Kind):
+		c.Kind = ChangeAdded
 	}
 	if e.Base.Kind == layeredfs.EntryRegular {
 		c.before = e.Base.SHA256

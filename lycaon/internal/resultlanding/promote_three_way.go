@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -105,28 +105,6 @@ func truncateMergeText(s string) string {
 	return runeclamp.CutBytes(s, max) + "\n" + runeclamp.Marker
 }
 
-// overlapJobsForPath names the other open results that change a file, as far as
-// their files can be read. unreadResults names the rest.
-func (r resultReader) overlapJobsForPath(ctx context.Context, chat ChatResults, path string, skipJobID string) ([]string, error) {
-	tasks, err := r.openTasks(ctx, chat)
-	if err != nil {
-		return nil, fmt.Errorf("list the results a file is shared with: %w", err)
-	}
-	path = filepath.ToSlash(strings.TrimSpace(path))
-	var ids []string
-	for _, task := range tasks {
-		if task.ID == skipJobID {
-			continue
-		}
-		if files, err := r.openFiles(ctx, chat, &task); err == nil {
-			if _, changes := slices.BinarySearch(files, path); changes {
-				ids = append(ids, task.ID)
-			}
-		}
-	}
-	return ids, nil
-}
-
 // unreadResults names the open results whose files cannot be read. Each may
 // change any file.
 func (r resultReader) unreadResults(ctx context.Context, chat ChatResults) ([]string, error) {
@@ -146,13 +124,29 @@ func (r resultReader) unreadResults(ctx context.Context, chat ChatResults) ([]st
 
 // jobPromoteFiles lists the files a job's result changes. Only a result still in
 // its workspace names folders, whose files it reads there.
-func (r resultReader) jobPromoteFiles(ctx context.Context, chat ChatResults, task *api.WorkerTask) ([]string, error) {
+func (r resultReader) jobPromoteFiles(ctx context.Context, chat ChatResults, task *api.WorkerTask) ([]overlayplan.Path, error) {
 	roots := r.taskRootRefs(ctx, task)
 	composed, err := r.resolveComposedResult(ctx, chat, task, roots, "")
-	if err != nil || composed.hasCheckpoint {
-		return composed.paths, err
+	if err != nil {
+		return nil, err
 	}
-	return expandOverlayPromoteFiles(PromoteRootsForTask(task, roots), normalizeMergePaths(ctx, nil, *task, roots, ""))
+	if !composed.hasCheckpoint {
+		files, err := expandOverlayPromoteFiles(PromoteRootsForTask(task, roots), normalizeMergePaths(ctx, nil, *task, roots, ""))
+		return r.workspacePaths(ctx, task, files), err
+	}
+	landing := make(map[string]bool, len(composed.paths))
+	for _, file := range composed.paths {
+		landing[file] = true
+	}
+	var paths []overlayplan.Path
+	for _, entry := range composed.manifest.Entries {
+		if file := session.QualifyCheckpointPath(entry.Path, roots); landing[file] {
+			p := session.ManifestPath(entry)
+			p.Display = file
+			paths = append(paths, p)
+		}
+	}
+	return paths, nil
 }
 
 // assessWorkspaceFiles merges files of a result still in its workspace.
@@ -173,7 +167,7 @@ func (r resultReader) assessWorkspaceFiles(ctx context.Context, chat ChatResults
 			continue
 		}
 		seen[rel] = struct{}{}
-		overlaps, err := r.overlapJobsForPath(ctx, chat, rel, task.ID)
+		overlaps, err := r.touchedBy(ctx, chat, task, rel)
 		if err != nil {
 			return PromoteAssessment{}, err
 		}

@@ -70,13 +70,13 @@ func (r resultReader) enrichAssessmentPromoteOrders(ctx context.Context, chat Ch
 		return err
 	}
 	unread = others(unread)
-	shared, err := r.sharedFiles(ctx, chat, slices.Concat(assessment.CleanPaths, conflictPaths(*assessment)), kin)
+	shared, err := r.sharedFiles(ctx, chat, task, slices.Concat(assessment.CleanPaths, conflictPaths(*assessment)), kin)
 	if err != nil {
 		return err
 	}
 	siblings := map[string][]string{}
 	for _, rel := range shared {
-		ids, err := r.overlapJobsForPath(ctx, chat, rel, task.ID)
+		ids, err := r.touchedBy(ctx, chat, task, rel)
 		if err != nil {
 			return err
 		}
