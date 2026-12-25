@@ -20,8 +20,8 @@ import (
 )
 
 // feedback renders the first native owner rejection through the program
-// feedback boundary, with the program's completed and uncertain effects.
-func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatcher *ProgramDispatcher, stderr io.Writer, evalErr error) (refusal *ProgramRefusal, release func(), err error) {
+// feedback boundary, with the program's effects and unstarted statements.
+func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatcher *ProgramDispatcher, stderr io.Writer, unstarted []commandprogram.UnstartedStatement, evalErr error) (refusal *ProgramRefusal, release func(), err error) {
 	defer func() {
 		if release == nil {
 			release = func() {}
@@ -105,6 +105,7 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 		} else {
 			return nil, nil, evalErr
 		}
+		annotateUnstarted(rejection, run, unstarted)
 		delivery, err := run.executor.Rejections.RenderProgramRefusal(ctx, run.frame, run.memory, run.capture, run.tc, errors.Join(rejection, evalErr), nil, run.recorder)
 		if err != nil {
 			return nil, nil, errors.Join(evalErr, err)
@@ -121,6 +122,7 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 	enrichProgramReject(reject, rejection.operation.Command(), rejection.operation.Invocation().Span)
 	annotateOtherResolvingReferences(reject, run.source, rejection.operation.Invocation().Span, run.commands)
 	annotateLiveSecretVariables(ctx, reject, run)
+	annotateUnstarted(reject, run, unstarted)
 	failedDelivery := func(deliveryErr error) (*ProgramRefusal, func(), error) {
 		var capacity *toolcontract.ProgramMemoryLimitError
 		if !errors.As(deliveryErr, &capacity) && !errors.Is(deliveryErr, context.Canceled) && !errors.Is(deliveryErr, context.DeadlineExceeded) {
@@ -149,6 +151,31 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 		rendered = toolrejection.RenderReject(prepared.Rejection, nil)
 	}
 	return &ProgramRefusal{Code: reject.Code.String(), Feedback: rendered.Error(), Details: prepared.Rejection.Data}, release, nil
+}
+
+// maxUnstartedText bounds a quoted statement; a longer one is named by line.
+const maxUnstartedText = 80
+
+// annotateUnstarted states what the refusal kept from starting: how many
+// statements, and the first one when the submitted program holds it.
+func annotateUnstarted(reject *toolrejection.ToolReject, run *programRun, unstarted []commandprogram.UnstartedStatement) {
+	if reject == nil || len(unstarted) == 0 {
+		return
+	}
+	if reject.Data == nil {
+		reject.Data = map[string]any{}
+	}
+	reject.Data["program_unstarted"] = len(unstarted)
+	if unstarted[0].SourceUnitID != run.root.SourceUnitID {
+		return
+	}
+	span := unstarted[0].Span
+	reject.Data["program_unstarted_line"] = span.Line
+	if span.EndByte <= len(run.source) {
+		if text := run.source[span.StartByte:span.EndByte]; len(text) <= maxUnstartedText && !strings.ContainsAny(text, "`\n") {
+			reject.Data["program_unstarted_text"] = text
+		}
+	}
 }
 
 func annotateAskModeReject(ctx context.Context, run *programRun, reject *toolrejection.ToolReject) {
