@@ -240,12 +240,35 @@ func errnoResult(err error) pathResult {
 	return pathResult{Errno: int(errnoOf(err, unix.EIO))}
 }
 
+// readableHandle exchanges a path handle for one that also reads. The kernel
+// gives a caller no path handle that another process opened. A folder or file
+// serves the same uses through a readable one; for anything else openat2
+// answers as on a kernel that lacks it.
+func readableHandle(fd int) (int, error) {
+	defer func() { _ = unix.Close(fd) }()
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return -1, err
+	}
+	if kind := st.Mode & unix.S_IFMT; kind != unix.S_IFDIR && kind != unix.S_IFREG {
+		return -1, unix.ENOSYS
+	}
+	opened, err := unix.Open("/proc/self/fd/"+strconv.Itoa(fd), unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.EACCES) {
+		return -1, unix.ENOSYS
+	}
+	return opened, err
+}
+
 func (f creationFloors) open(dirfd int, call pathCall) (pathResult, int) {
 	how := unix.OpenHow{Flags: call.Flags, Mode: uint64(call.Mode), Resolve: call.Resolve}
 	writes := call.Flags&unix.O_ACCMODE != unix.O_RDONLY || call.Flags&unix.O_TRUNC != 0
 	if call.Flags&unix.O_CREAT == 0 && !writes {
 		// An openat2 that neither creates nor writes is the caller's own open.
 		fd, err := unix.Openat2(dirfd, call.Path, &how)
+		if err == nil && call.Flags&unix.O_PATH != 0 {
+			fd, err = readableHandle(fd)
+		}
 		return errnoResult(err), fd
 	}
 	p, err := resolveParent(dirfd, call.Path, call.Resolve)
