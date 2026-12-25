@@ -1,4 +1,15 @@
-"""Unified host-local admission decisions shared by execution, status, and trace replay."""
+"""Unified host-local admission decisions shared by execution, status, and trace replay.
+
+Request lifecycle sources of truth:
+- waiting: active flock'd `<request>.lease` (`kind="request"`, `state="queued"`) with no `<request>.batch.json`;
+  derived by `decide_request()` and `verification_advisories.waiting_requests()`.
+- running: `<request>.batch.json` pointing to a live flock'd `<batch>.lease` (`phase="capture"|"execution"`)
+  plus live flock'd `<stage>.resource` files; derived by `decide_request()` and `decide_operation()`.
+- lost: OS kernel releases the flock on `<batch>.lease` or `<stage>.resource` before terminal settlement;
+  derived by `Queue.entries()` -> `recover_abandoned()`, `verification_resources.entries()`, and `subscribe()`.
+- done: sealed `<request>.json` receipt (and `finished.json`) in the batch directory with `<request>.lease`
+  released; derived by `subscribe()`, `verification_jobs`, and `comparison.py`.
+"""
 
 import inspect
 import os
