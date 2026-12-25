@@ -268,17 +268,18 @@ func TestDecideAttributedHostAsksAndCaches(t *testing.T) {
 	}()
 
 	cmd := EgressCommand{SessionID: "web-sess", ToolCallID: "tc"}
-	if !DecideAttributedHTTPRequest(context.Background(), cmd, "provider.test", "", "") {
+	ep := egressproxy.Endpoint{Transport: egressproxy.TransportHTTPRequest, Host: hosttest.Host("provider.test")}
+	if !DecideAttributedEndpoint(context.Background(), cmd, ep) {
 		t.Fatal("approve should allow")
 	}
 	asks = 0
-	if !DecideAttributedHTTPRequest(context.Background(), cmd, "provider.test", "", "") {
+	if !DecideAttributedEndpoint(context.Background(), cmd, ep) {
 		t.Fatal("cached allow")
 	}
 	if asks != 0 {
 		t.Fatalf("must not re-ask cached host, got %d", asks)
 	}
-	if !DecideAttributedHTTPRequest(context.Background(), EgressCommand{SessionID: "web-sess", ToolCallID: "tc-2"}, "provider.test", "", "") {
+	if !DecideAttributedEndpoint(context.Background(), EgressCommand{SessionID: "web-sess", ToolCallID: "tc-2"}, ep) {
 		t.Fatal("second action should allow after its own approval")
 	}
 	if asks != 1 {
@@ -287,8 +288,7 @@ func TestDecideAttributedHostAsksAndCaches(t *testing.T) {
 }
 
 func TestDecideAttributedHostRejectsMalformedEndpoint(t *testing.T) {
-	cmd := EgressCommand{SessionID: "sess", ToolCallID: "call"}
-	if DecideAttributedHTTPRequest(context.Background(), cmd, "bad\n.example", "", "") {
+	if _, err := egressproxy.ParseHTTPEndpoint("bad\n.example", egressproxy.TransportHTTPRequest); err == nil {
 		t.Fatal("malformed attributed endpoint must fail closed")
 	}
 }
@@ -622,7 +622,11 @@ func TestHTTPRequestVerdictIsScopedToThePort(t *testing.T) {
 
 	cmd := EgressCommand{SessionID: "redirect-sess", ToolCallID: "tc-redirect"}
 	for _, hostport := range []string{"api.test:80", "api.test:8443", "api.test:80"} {
-		if !DecideAttributedHTTPRequest(context.Background(), cmd, hostport, http.MethodGet, "/v1") {
+		ep, err := egressproxy.ParseHTTPEndpoint(hostport, egressproxy.TransportHTTPRequest)
+		testutil.FailErr(t, "parse endpoint", err)
+		ep.RequestMethod = http.MethodGet
+		ep.RequestPath = "/v1"
+		if !DecideAttributedEndpoint(context.Background(), cmd, ep) {
 			t.Fatalf("approved request to %s was refused", hostport)
 		}
 	}
@@ -726,7 +730,7 @@ func TestEgressResolverReleasePreservesReplacementAndDrainsApproval(t *testing.T
 	egressBroker.mu.Unlock()
 	dial := make(chan bool, 1)
 	go func() {
-		dial <- DecideAttributedHTTPRequest(ctx, EgressCommand{SessionID: "resolver-owner"}, "approval.test", "", "")
+		dial <- DecideAttributedEndpoint(ctx, EgressCommand{SessionID: "resolver-owner"}, egressproxy.Endpoint{Transport: egressproxy.TransportHTTPRequest, Host: hosttest.Host("approval.test")})
 	}()
 	select {
 	case <-entered:
@@ -758,7 +762,7 @@ func TestEgressResolverReleasePreservesReplacementAndDrainsApproval(t *testing.T
 	if copied(t.Context(), EgressCommand{}, egressproxy.Endpoint{}, nil) {
 		t.Fatal("copied callback authorized after owner close")
 	}
-	if DecideAttributedHTTPRequest(t.Context(), EgressCommand{SessionID: "closed-resolver"}, "after-close.test", "", "") {
+	if DecideAttributedEndpoint(t.Context(), EgressCommand{SessionID: "closed-resolver"}, egressproxy.Endpoint{Transport: egressproxy.TransportHTTPRequest, Host: hosttest.Host("after-close.test")}) {
 		t.Fatal("closed resolver authorized a new dial")
 	}
 	if err := currentRelease(t.Context()); err != nil {

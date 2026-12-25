@@ -88,14 +88,15 @@ func TestAttributedEgressCurrentActionDoesNotCoverSiblingChild(t *testing.T) {
 	}()
 	cmd := EgressCommand{SessionID: "child-session", ToolCallID: "actual-model-call", ActionID: "first-child"}
 	defer ForgetEgressAction(cmd.SessionID, cmd.ActionID)
-	first := DecideAttributedHTTPRequest(t.Context(), cmd, "fixture.invalid", "", "")
-	second := DecideAttributedHTTPRequest(t.Context(), cmd, "fixture.invalid", "", "")
+	ep := egressproxy.Endpoint{Transport: egressproxy.TransportHTTPRequest, Host: hosttest.Host("fixture.invalid")}
+	first := DecideAttributedEndpoint(t.Context(), cmd, ep)
+	second := DecideAttributedEndpoint(t.Context(), cmd, ep)
 	if !first || !second || asks != 1 {
 		t.Fatalf("first child current-action verdict was not retained: asks%d", asks)
 	}
 	cmd.ActionID = "second-child"
 	defer ForgetEgressAction(cmd.SessionID, cmd.ActionID)
-	if !DecideAttributedHTTPRequest(t.Context(), cmd, "fixture.invalid", "", "") || asks != 2 {
+	if !DecideAttributedEndpoint(t.Context(), cmd, ep) || asks != 2 {
 		t.Fatalf("current-action verdict crossed native children: asks%d", asks)
 	}
 }

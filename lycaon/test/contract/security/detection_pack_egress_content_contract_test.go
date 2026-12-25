@@ -165,7 +165,14 @@ func TestDetectionPackConnectHoldComposition(t *testing.T) {
 		return ep.Host.String() == "iam.amazonaws.com"
 	})
 	t.Cleanup(func() { confine.SetEgressResolver(nil) })
-	if !confine.DecideAttributedHTTPRequest(context.Background(), cmd, "iam.amazonaws.com", "", "") {
+	httpEP := func(host string) egressproxy.Endpoint {
+		ep, err := egressproxy.ParseHTTPEndpoint(host, egressproxy.TransportHTTPRequest)
+		if err != nil {
+			t.Fatalf("parse endpoint %q: %v", host, err)
+		}
+		return ep
+	}
+	if !confine.DecideAttributedEndpoint(context.Background(), cmd, httpEP("iam.amazonaws.com")) {
 		t.Fatal("detection hold should park then allow")
 	}
 	if asked != 1 {
@@ -181,7 +188,7 @@ func TestDetectionPackConnectHoldComposition(t *testing.T) {
 		}
 		return confine.EgressRuleResult{}
 	})
-	if confine.DecideAttributedHTTPRequest(context.Background(), confine.EgressCommand{SessionID: "connect-hold-s2"}, "evil.example", "", "") {
+	if confine.DecideAttributedEndpoint(context.Background(), confine.EgressCommand{SessionID: "connect-hold-s2"}, httpEP("evil.example")) {
 		t.Fatal("host deny must win")
 	}
 	if asked != 0 {
@@ -201,7 +208,7 @@ func TestDetectionPackConnectHoldComposition(t *testing.T) {
 		asked++
 		return true
 	})
-	if !confine.DecideAttributedHTTPRequest(context.Background(), confine.EgressCommand{SessionID: "connect-hold-s3"}, "ok.example", "", "") {
+	if !confine.DecideAttributedEndpoint(context.Background(), confine.EgressCommand{SessionID: "connect-hold-s3"}, httpEP("ok.example")) {
 		t.Fatal("approved detection hold should proceed")
 	}
 	if asked != 1 {
@@ -218,13 +225,13 @@ func TestDetectionPackConnectHoldComposition(t *testing.T) {
 		asked++
 		return true
 	})
-	if !confine.DecideAttributedHTTPRequest(context.Background(), confine.EgressCommand{SessionID: "connect-hold-s4"}, "registry.example", "", "") {
+	if !confine.DecideAttributedEndpoint(context.Background(), confine.EgressCommand{SessionID: "connect-hold-s4"}, httpEP("registry.example")) {
 		t.Fatal("first CONNECT should allow after card")
 	}
 	if asked != 1 {
 		t.Fatalf("asked=%d", asked)
 	}
-	if !confine.DecideAttributedHTTPRequest(context.Background(), confine.EgressCommand{SessionID: "connect-hold-s5"}, "registry.example", "", "") {
+	if !confine.DecideAttributedEndpoint(context.Background(), confine.EgressCommand{SessionID: "connect-hold-s5"}, httpEP("registry.example")) {
 		t.Fatal("second approved detection hold should proceed")
 	}
 	if asked != 2 {

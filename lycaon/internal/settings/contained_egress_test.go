@@ -85,14 +85,16 @@ func TestStrictEgressAskComposesOnce(t *testing.T) {
 	t.Cleanup(func() { confine.SetEgressResolver(nil) })
 
 	cmd := confine.EgressCommand{SessionID: "compose-sess", ToolCallID: "tc-1"}
-	if !confine.DecideAttributedHTTPRequest(context.Background(), cmd, "new-host.example", "", "") {
+	ep, err := egressproxy.ParseHTTPEndpoint("new-host.example", egressproxy.TransportHTTPRequest)
+	testutil.FailErr(t, "parse endpoint", err)
+	if !confine.DecideAttributedEndpoint(context.Background(), cmd, ep) {
 		t.Fatal("first Strict host ask should allow")
 	}
 	if asks != 1 {
 		t.Fatalf("first host must ask exactly once, got %d", asks)
 	}
 	asks = 0
-	if !confine.DecideAttributedHTTPRequest(context.Background(), cmd, "new-host.example", "", "") {
+	if !confine.DecideAttributedEndpoint(context.Background(), cmd, ep) {
 		t.Fatal("cached host must still allow")
 	}
 	if asks != 0 {

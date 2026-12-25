@@ -579,21 +579,6 @@ func (b *egressBrokerT) decideEndpointDecision(ctx context.Context, token string
 	return decision
 }
 
-// DecideAttributedHTTPRequest gates an attributed request with pack metadata.
-func DecideAttributedHTTPRequest(ctx context.Context, cmd EgressCommand, host, method, path string) bool {
-	host = strings.TrimSpace(host)
-	if host == "" || strings.TrimSpace(cmd.SessionID) == "" {
-		return true
-	}
-	ep, err := egressproxy.ParseHTTPEndpoint(host, egressproxy.TransportHTTPRequest)
-	if err != nil {
-		return false
-	}
-	ep.RequestMethod = strings.ToUpper(strings.TrimSpace(method))
-	ep.RequestPath = strings.TrimSpace(path)
-	return egressBroker.decideAttributedEndpoint(ctx, cmd, ep)
-}
-
 // DecideAttributedEndpoint gates one transport endpoint for an action. A
 // confined launch of the same action dialing that endpoint reuses the verdict.
 func DecideAttributedEndpoint(ctx context.Context, cmd EgressCommand, ep egressproxy.Endpoint) bool {

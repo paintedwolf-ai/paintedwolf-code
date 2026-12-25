@@ -595,18 +595,7 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 				oracleCmd := target.cmd
 				oracleCmd.ActionID = fmt.Sprintf("%s-oracle-%s", target.cmd.ActionID, transport)
 				mgr.reset()
-				var inAllowed bool
-				if transport == egressproxy.TransportHTTPRequest {
-					inAllowed = confine.DecideAttributedHTTPRequest(
-						t.Context(),
-						oracleCmd,
-						net.JoinHostPort(tEP.Host.String(), strconv.Itoa(int(tEP.Port))),
-						tEP.RequestMethod,
-						tEP.RequestPath,
-					)
-				} else {
-					inAllowed = confine.DecideAttributedEndpoint(t.Context(), oracleCmd, tEP)
-				}
+				inAllowed := confine.DecideAttributedEndpoint(t.Context(), oracleCmd, tEP)
 				inCards := mgr.recorded()
 				confine.ForgetEgressAction(oracleCmd.SessionID, oracleCmd.ActionID)
 
@@ -670,18 +659,7 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 						tEP.RequestPath = ""
 					}
 					mgr.reset()
-					var afterAllowed bool
-					if transport == egressproxy.TransportHTTPRequest {
-						afterAllowed = confine.DecideAttributedHTTPRequest(
-							reviewedCtx,
-							item.cmd,
-							net.JoinHostPort(tEP.Host.String(), strconv.Itoa(int(tEP.Port))),
-							tEP.RequestMethod,
-							tEP.RequestPath,
-						)
-					} else {
-						afterAllowed = confine.DecideAttributedEndpoint(reviewedCtx, item.cmd, tEP)
-					}
+					afterAllowed := confine.DecideAttributedEndpoint(reviewedCtx, item.cmd, tEP)
 					afterCards := mgr.recorded()
 					if !afterAllowed || len(afterCards) != 0 {
 						t.Fatalf("I11 VIOLATION seed=%d iter=%d transport=%s ep=%s:%d: after approving pre-run card, real in-run hop allowed=%v cards=%d (want allowed=true, cards=0)",
