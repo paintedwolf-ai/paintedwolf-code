@@ -174,9 +174,11 @@ func endByExit(t *testing.T, want answer) (int, error) {
 }
 
 // endOfGuard runs a command that ends by itself once it is let go, and may leave a
-// program, under a guard with the given faults.
-func endOfGuard(t *testing.T, want answer, faults func(ops *guardOps, cmd *exec.Cmd, letGo func())) (program int, left error) {
+// program, under a guard with the given faults. It settles the command as a
+// pipeline or a terminal does: nothing else stops it before the release.
+func endOfGuard(t *testing.T, want answer, faults func(ops *guardOps, cmd *exec.Cmd, letGo func())) (int, error) {
 	t.Helper()
+	program := 0
 	dir := t.TempDir()
 	script := `read go`
 	if want != nobody {
@@ -196,6 +198,6 @@ func endOfGuard(t *testing.T, want answer, faults func(ops *guardOps, cmd *exec.
 		}
 	})
 	testutil.FailErr(t, "start the command", group.start())
-	left = group.Wait()
-	return program, left
+	testutil.FailErr(t, "wait for the command", group.guard.wait(cmd))
+	return program, group.guard.release()
 }
