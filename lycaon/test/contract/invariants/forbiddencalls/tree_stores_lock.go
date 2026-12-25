@@ -23,7 +23,7 @@ var treeStoresLock = []invariants.Invariant{{
 					return
 				}
 				for _, hit := range lockedTreeStoreIOCalls(fn, ioFuncs) {
-					r.ReportAt(hit.pos, f.Site(hit.pos), "%s calls %s (filesystem I/O) while TreeStores.mu is held", fn.Name.Name, hit.callee)
+					r.ReportAt(hit.pos, f.RelPath+":"+fn.Name.Name+":"+hit.callee, "%s calls %s (filesystem I/O) while TreeStores.mu is held", fn.Name.Name, hit.callee)
 				}
 			})
 		}

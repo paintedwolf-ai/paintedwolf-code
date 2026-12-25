@@ -146,8 +146,8 @@ func (c *TreeStores) Good(p string) {
 	}
 	res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "tree-stores-mu-forbids-file-io"))
 	invariantstest.Expect(t, res, invariantstest.Violates, 2)
-	invariantstest.ExpectSite(t, res, "internal/sourcecatalog/stores.go:19")
-	invariantstest.ExpectSite(t, res, "internal/sourcecatalog/stores.go:24")
+	invariantstest.ExpectSite(t, res.Violations, "internal/sourcecatalog/stores.go", 19, "internal/sourcecatalog/stores.go:BadDirect:filepath.EvalSymlinks")
+	invariantstest.ExpectSite(t, res.Violations, "internal/sourcecatalog/stores.go", 24, "internal/sourcecatalog/stores.go:BadTransitive:resolveHelper")
 }
 
 // A direct field read fails. The same method may use the accessor.
