@@ -1,0 +1,790 @@
+# Relation catalog: one entry per host record relation served by the record
+# module. Only the platform pack declares relations; a pack that ships this file
+# is refused at load. Columns and their types come from the product DDL,
+# lycaon/internal/howl/schema/schema.sql; an entry names columns only by role.
+# Codegen: ./task codegen:record-relations
+#
+# database      root (each root database) or records (the reserved records database)
+# kind          record kind, the permission axis: session | sandbox | root | coordination | review
+# owner         subsystem owner, from the native-tools.yaml owner vocabulary
+# execution_capability
+#               optional producer-starting capability: command_execution | loopback_probe
+# evidence      kind from guidance/evidence-kinds.yaml with identity and content columns, or kind none
+# untrusted     columns that may carry text the host did not write
+# persistable   rows may be copied into a root database
+# completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision
+# requires      columns a read must pin by equality, each with the relation and
+#               column a host-built example takes a value from (newest by order)
+# fields        fields of the reader's typed result that are not a same-named
+#               column of the relation their declaring type becomes rows of
+#               (a sibling relation's column does not count), keyed by Go type
+#               and JSON name: mapped to a column of this relation (the
+#               fields below it are still accounted), or dropped with the reason
+#               derived | echo | paging | prose | receipt | related | unhomed
+# reader        none: no current tool reads the relation
+# Every entry states either fields or reader.
+
+relations:
+  git_commits:
+    database: root
+    kind: root
+    owner: filesystem
+    evidence: { kind: none }
+    untrusted: [subject]
+    persistable: true
+    completeness: git_history
+    reader: none
+  git_commit_files:
+    database: root
+    kind: root
+    owner: filesystem
+    evidence: { kind: none }
+    untrusted: []
+    persistable: true
+    completeness: git_history
+    reader: none
+  git_refs:
+    database: root
+    kind: root
+    owner: filesystem
+    evidence: { kind: none }
+    untrusted: [name]
+    persistable: true
+    completeness: git_history
+    reader: none
+  git_status:
+    database: root
+    kind: root
+    owner: filesystem
+    evidence: { kind: none }
+    untrusted: []
+    persistable: true
+    completeness: git_history
+    reader: none
+  git_worktree:
+    database: root
+    kind: root
+    owner: filesystem
+    evidence: { kind: none }
+    untrusted: []
+    persistable: true
+    completeness: git_history
+    reader: none
+
+  messages:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: recall, identity: [message_id], content: [body] }
+    untrusted: [body]
+    persistable: false
+    completeness: retained_body
+    fields:
+      - { field: recall.Result.history, column: message_id }
+      - { field: recall.Result.scope_stated, drop: echo }
+      - { field: recall.Result.query_stated, drop: echo }
+      - { field: recall.Result.count, drop: derived }
+      - { field: recall.Result.removed, drop: derived }
+      - { field: recall.Result.facets, drop: derived }
+      - { field: recall.Result.truncated, drop: paging }
+      - { field: recall.Result.issues, drop: prose }
+      - { field: recall.Result.next_action, drop: prose }
+      - { field: recall.Result.receipt, drop: receipt }
+      - { field: recall.Result.next_request, drop: paging }
+      - { field: recall.HistoryPage.format, drop: echo }
+      - { field: recall.HistoryPage.entries, column: message_id }
+      - { field: recall.HistoryPage.next_after_ord, drop: paging }
+      - { field: recall.HistoryPage.next_offset, drop: paging }
+      - { field: recall.HistoryPage.through_ord, drop: paging }
+      - { field: recall.HistoryPage.source_changed, drop: derived }
+      - { field: recall.HistoryPage.recorded, drop: derived }
+      - { field: recall.HistoryEntry.record_request, drop: paging }
+      - { field: recall.HistoryEntry.content, column: body }
+      - { field: recall.HistoryEntry.runes, drop: derived }
+      - { field: recall.HistoryEntry.offset, drop: paging }
+      - { field: recall.HistoryEntry.seq, column: source_seq }
+  message_parts:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: recall, identity: [message_id, part_ord], content: [body] }
+    untrusted: [body]
+    persistable: false
+    completeness: retained_body
+    fields:
+      - { field: recall.HistoryEntry.handles, column: handle_id }
+  observations:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: [snippet]
+    persistable: false
+    completeness: delivery_only
+    fields:
+      - { field: recall.Result.hits, column: handle_id }
+      - { field: recall.Hit.record_request, drop: related }
+      - { field: recall.Hit.handle, column: handle_id }
+      - { field: recall.Hit.hit_id, drop: derived }
+      - { field: recall.Hit.worker, column: worker_id }
+      - { field: recall.Hit.mine, drop: derived }
+      - { field: recall.Hit.observed_at, column: created_at }
+      - { field: recall.Hit.currency, column: is_current }
+      - { field: recall.Hit.body_truncated, column: complete }
+      - { field: recall.Result.resolution, column: resolution }
+  observation_lines:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: recall, identity: [session_id, handle_id, line_no], content: [text] }
+    untrusted: [text]
+    persistable: false
+    completeness: retained_body
+    requires:
+      - { column: handle_id, from: { relation: observations, column: handle_id, order: created_at } }
+    fields:
+      - { field: recall.Hit.body, column: text }
+  held_calls:
+    database: records
+    kind: session
+    owner: held_calls
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    fields:
+      - { field: heldtools.resultPayload.handle, column: held_id }
+      - { field: heldtools.resultPayload.codes, column: rejection_codes }
+      - { field: heldtools.resultPayload.result, column: result_handle }
+
+  source_files:
+    database: root
+    kind: root
+    owner: source_ledger
+    evidence: { kind: none }
+    untrusted: []
+    persistable: true
+    completeness: ledger_window
+    fields:
+      - { field: survey.sourceHistoryResponse.mode, drop: echo }
+      - { field: survey.sourceHistoryResponse.recorded, drop: derived }
+      - { field: survey.sourceHistoryResponse.note, drop: prose }
+      - { field: survey.sourceHistoryResponse.count, drop: derived }
+      - { field: survey.sourceHistoryResponse.truncated, drop: paging }
+      - { field: survey.sourceHistoryResponse.since, drop: unhomed }
+      - { field: survey.sourceHistoryResponse.open_windows, drop: unhomed }
+      - { field: survey.sourceHistoryResponse.tip, column: tip_state }
+      - { field: survey.sourceHistoryResponse.head_sha256_12, column: tip_sha256_12 }
+      - { field: survey.sourceHistoryResponse.paths, column: path }
+      - { field: survey.sourceHistoryResponse.files, column: path }
+      - { field: survey.sourceHistoryResponse.path, column: path }
+      - { field: survey.sourceHistoryResponse.branch, column: branch }
+      - { field: survey.sourceHistoryResponse.unrecorded, column: unrecorded }
+      - { field: survey.sourceHistoryResponse.state, drop: unhomed }
+      - { field: survey.sourceHistoryResponse.content, drop: derived }
+      - { field: survey.sourceHistoryResponse.total_lines, drop: derived }
+      - { field: survey.sourceHistoryResponse.offset, drop: paging }
+      - { field: survey.sourceHistoryResponse.limit, drop: paging }
+      - { field: survey.sourceHistoryResponse.end_line, drop: paging }
+      - { field: survey.sourceHistoryResponse.next_offset, drop: paging }
+      - { field: survey.sourceHistoryResponse.next_before_ordinal, drop: paging }
+      - { field: survey.sourceHistoryTip.state, column: tip_state }
+      - { field: survey.sourceHistoryTip.sha256_12, column: tip_sha256_12 }
+      - { field: survey.sourceHistoryTip.version_id, column: head_version_id }
+      - { field: survey.sourceHistoryOverviewFile.op, drop: derived }
+      - { field: survey.sourceHistoryOverviewFile.actor, column: last_actor }
+      - { field: survey.sourceHistoryOverviewFile.detail, drop: derived }
+      - { field: survey.sourceHistoryOverviewFile.at, drop: derived }
+      - { field: survey.sourceHistoryOverviewFile.effects, column: change_count }
+      - { field: survey.sourceHistoryOverviewFile.version_id, column: current_version_id }
+      - { field: survey.sourceHistoryOverviewFile.window_id, drop: unhomed }
+      - { field: survey.sourceHistoryOverviewFile.during_your_command, drop: unhomed }
+      - { field: surveyreceipt.Receipt.tool, drop: receipt }
+      - { field: surveyreceipt.Receipt.path, drop: receipt }
+      - { field: surveyreceipt.Receipt.paths_touched, drop: receipt }
+      - { field: surveyreceipt.Receipt.bytes_returned, drop: receipt }
+      - { field: surveyreceipt.Receipt.truncated, drop: receipt }
+      - { field: surveyreceipt.Receipt.scope_hash, drop: receipt }
+      - { field: surveyreceipt.Receipt.age, drop: receipt }
+      - { field: surveyreceipt.Receipt.references, drop: receipt }
+      - { field: surveyreceipt.Receipt.source, drop: receipt }
+  source_changes:
+    database: root
+    kind: root
+    owner: source_ledger
+    evidence: { kind: provenance, identity: [epoch, seq], content: [path] }
+    untrusted: []
+    persistable: true
+    completeness: ledger_window
+    fields:
+      - { field: survey.sourceHistoryResponse.effects, column: seq }
+      - { field: survey.sourceHistoryResponse.version_id, column: version_id }
+      - { field: survey.sourceHistoryEffect.ordinal, column: seq }
+      - { field: survey.sourceHistoryEffect.op, column: effect_kind }
+      - { field: survey.sourceHistoryEffect.at, column: timestamp }
+      - { field: survey.sourceHistoryEffect.git, column: git_kind }
+      - { field: survey.sourceHistoryGit.kind, column: git_kind }
+      - { field: survey.sourceHistoryGit.from_ref, column: git_from_ref }
+      - { field: survey.sourceHistoryGit.to_ref, column: git_to_ref }
+      - { field: survey.sourceHistoryGit.from_commit, column: git_from_commit }
+      - { field: survey.sourceHistoryGit.to_commit, column: git_to_commit }
+      - { field: survey.sourceHistoryGit.detail, column: git_detail }
+  source_lines:
+    database: root
+    kind: root
+    owner: source_ledger
+    evidence: { kind: provenance, identity: [root_id, path, start_line], content: [actor] }
+    untrusted: []
+    persistable: true
+    completeness: ledger_window
+    fields:
+      - { field: survey.sourceHistoryResponse.intervals, column: start_line }
+  source_diff:
+    database: root
+    kind: root
+    owner: source_ledger
+    evidence: { kind: provenance, identity: [path, base_version_id, head_version_id, hunk], content: [text] }
+    untrusted: []
+    persistable: true
+    completeness: ledger_window
+    requires:
+      - { column: path, from: { relation: source_changes, column: path, order: seq } }
+      - { column: base_version_id, from: { relation: source_changes, column: parent_version_id, order: seq } }
+      - { column: head_version_id, from: { relation: source_changes, column: version_id, order: seq } }
+    fields:
+      - { field: survey.sourceHistoryResponse.diff, column: text }
+      - { field: survey.sourceHistoryResponse.base_version_id, column: base_version_id }
+
+  workers:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [about, parked_reason]
+    persistable: false
+    completeness: delivery_only
+    fields:
+      - { field: worker.workerHistoryResult.worker, column: name }
+      - { field: worker.workerHistoryResult.scope_mode, drop: related }
+      - { field: worker.workerHistoryResult.brief, column: about }
+      - { field: worker.workerHistoryResult.rounds, drop: related }
+      - { field: worker.workerHistoryResult.messages, drop: related }
+      - { field: worker.workerHistoryResult.before, drop: paging }
+      - { field: worker.workerHistoryResult.before_round, drop: paging }
+  worker_rounds:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [text]
+    persistable: false
+    completeness: delivery_only
+    fields:
+      - { field: worker.workerHistoryMessage.from, column: from_actor }
+  worker_reports:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [brief, suggested_next_task, objectives_met, remaining_risk, findings, finding_dispositions, coverage_gaps, coverage_review, cited_urls, cited_results, evidence_obligations, verification, failure, error]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  worker_paths:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [path]
+    persistable: false
+    completeness: retained_body
+    reader: none
+  path_reservations:
+    database: records
+    kind: coordination
+    owner: handoff
+    evidence: { kind: none }
+    untrusted: [path, leg_label]
+    persistable: false
+    completeness: retained_body
+    reader: none
+  overlay_paths:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [worker_id, path]
+    persistable: false
+    completeness: retained_body
+    reader: none
+  shared_findings:
+    database: records
+    kind: coordination
+    owner: findings
+    evidence: { kind: none }
+    untrusted: [summary, body, ref]
+    persistable: false
+    completeness: delivery_only
+    fields:
+      - { field: board.readFindingsPageResult.findings, column: finding_id }
+      - { field: board.readFindingsPageResult.next_after, drop: paging }
+      - { field: board.readFindingsPageResult.has_more, drop: paging }
+      - { field: api.Finding.id, column: seq }
+      - { field: api.Finding.has_body, drop: derived }
+      - { field: api.Finding.agent, column: agent }
+      - { field: api.Finding.recorded_at, column: created_at }
+
+  review_runs:
+    database: records
+    kind: review
+    owner: board
+    evidence: { kind: none }
+    untrusted: [questions]
+    persistable: false
+    completeness: delivery_only
+    fields:
+      - { field: review.ReviewSummary.run_id, column: run_id }
+  review_assignments:
+    database: records
+    kind: review
+    owner: board
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    fields:
+      - { field: review.reviewAssignmentsResult.assignments, column: assignment_id }
+      - { field: review.reviewAssignmentsResult.next_cursor, drop: paging }
+  review_subjects:
+    database: records
+    kind: review
+    owner: board
+    evidence: { kind: none }
+    untrusted: [facts, candidate, subject]
+    persistable: false
+    completeness: retained_body
+    fields:
+      - { field: review.reviewSubjectResult.next_cursor, drop: paging }
+
+  scan_passes:
+    database: root
+    kind: root
+    owner: scans
+    evidence: { kind: none }
+    untrusted: []
+    persistable: true
+    completeness: retained_body
+    reader: none
+  scan_runs:
+    database: root
+    kind: root
+    owner: scans
+    evidence: { kind: none }
+    untrusted: [error]
+    persistable: true
+    completeness: retained_body
+    fields:
+      - { field: toolapi.ListScansResponse.scans, column: scan_id }
+      - { field: toolapi.ListScansResponse.count, drop: derived }
+      - { field: toolapi.ListScansResponse.hint_code, drop: prose }
+      - { field: toolapi.ListScansResponse.hint, drop: prose }
+      - { field: api.CodeScan.id, column: scan_id }
+      - { field: api.CodeScan.scanner_id, column: scanner }
+      - { field: api.CodeScan.runtime, drop: derived }
+      - { field: api.CodeScan.progress, drop: derived }
+      - { field: api.CodeScan.delta, drop: derived }
+      - { field: api.CodeScan.long_running, drop: derived }
+      - { field: api.CodeScan.status, column: state }
+      - { field: api.CodeScan.assessment_id, column: pass_id }
+      - { field: api.CodeScan.coverage_status, column: coverage_state }
+      - { field: api.CodeScan.execution_manifest, drop: derived }
+      - { field: api.CodeScan.findings_by_kind, drop: derived }
+      - { field: api.CodeScan.unmapped_count, drop: derived }
+      - { field: api.CodeScan.top_locations, drop: derived }
+      - { field: api.CodeScan.agent_budget, drop: paging }
+      - { field: api.CodeScan.supported_query_filters, drop: prose }
+      - { field: api.CodeScan.guidance, drop: prose }
+      - { field: api.CodeScan.findings, drop: related }
+      - { field: api.CodeScan.ignored, drop: related }
+      - { field: api.CodeScan.warnings, drop: related }
+      - { field: api.CodeScan.warning_summary, drop: derived }
+      - { field: api.CodeScan.result, drop: related }
+      - { field: toolapi.ScanPackPerScan.coverage_status, column: coverage_state }
+      - { field: toolapi.ScanPackPerScan.error, column: error }
+      - { field: toolapi.ScanPackToolResult.error, column: error }
+  scan_findings:
+    database: root
+    kind: root
+    owner: scans
+    evidence: { kind: scan, identity: [scan_id, fingerprint], content: [rule_id, summary] }
+    untrusted: [summary]
+    persistable: true
+    completeness: retained_body
+    fields:
+      - { field: api.ScanQueryResponse.findings, column: fingerprint }
+      - { field: api.ScanQueryResponse.guidance, drop: prose }
+      - { field: api.ScanQueryResponse.total_match, drop: derived }
+      - { field: api.ScanQueryResponse.truncated, drop: paging }
+      - { field: api.ScanQueryResponse.next_cursor, drop: paging }
+      - { field: api.ScanQueryResponse.fixed_findings, column: fixed_at }
+      - { field: api.SecurityFinding.message, column: summary }
+      - { field: api.SecurityFinding.locations, column: path }
+      - { field: api.SecurityFinding.fingerprints, column: fingerprint }
+      - { field: api.SecurityFinding.tool, column: scanner }
+      - { field: api.SecurityFinding.properties, column: kind }
+      - { field: api.SecurityFinding.history, column: introduced_at }
+      - { field: api.SecurityFindingDataflow.source, column: dataflow }
+      - { field: api.SecurityFindingDataflow.intermediates, column: dataflow }
+      - { field: api.SecurityFindingDataflow.sink, column: dataflow }
+      - { field: api.SecurityFindingCallTrace.location, column: dataflow }
+      - { field: api.SecurityFindingCallTrace.intermediates, column: dataflow }
+      - { field: api.SecurityFindingCallTrace.callee, column: dataflow }
+      - { field: api.SecurityFindingLocation.uri, column: path }
+      - { field: api.SecurityFindingLocation.start_line, column: line }
+      - { field: api.SecurityFindingLocation.start_column, column: start_column }
+      - { field: api.SecurityFindingLocation.end_line, column: end_line }
+      - { field: api.SecurityFindingLocation.end_column, column: end_column }
+      - { field: api.SecurityFindingFingerprints.primary, column: fingerprint }
+      - { field: api.ToolDescriptor.driver_id, column: scanner }
+      - { field: api.ToolDescriptor.name, drop: derived }
+      - { field: api.ToolDescriptor.version, drop: derived }
+      - { field: api.SecurityFindingProperties.lycaon, column: kind }
+      - { field: api.SecurityFindingLycaonProperties.kind, column: kind }
+      - { field: api.SecurityFindingLycaonProperties.categories, drop: related }
+      - { field: api.SecurityFindingLycaonProperties.advisory, column: advisory_id }
+      - { field: api.SecurityFindingLycaonProperties.hint_code, column: code }
+      - { field: api.SecurityFindingLycaonProperties.disposition, column: state }
+      - { field: api.SecurityFindingLycaonProperties.sources, drop: derived }
+      - { field: api.AdvisoryRef.osv_id, column: advisory_id }
+      - { field: api.AdvisoryRef.kind, drop: derived }
+      - { field: api.AdvisoryRef.cve_ids, drop: derived }
+      - { field: api.AdvisoryRef.ghsa_ids, drop: derived }
+      - { field: api.AdvisoryRef.aliases, drop: derived }
+      - { field: api.AdvisoryRef.package, drop: derived }
+      - { field: api.AdvisoryRef.severity_source, drop: derived }
+      - { field: api.AdvisoryRef.cvss, drop: derived }
+      - { field: api.AdvisoryRef.fixed_versions, drop: derived }
+      - { field: api.AdvisoryRef.urls, drop: derived }
+      - { field: api.SecurityFindingHistory.introduced_at, column: introduced_at }
+      - { field: api.SecurityFindingHistory.introduced_snapshot_id, column: scan_revision }
+      - { field: api.SecurityFindingHistory.introduced_scan_id, column: introduced_scan_id }
+  scan_groups:
+    database: root
+    kind: root
+    owner: scans
+    evidence: { kind: none }
+    untrusted: [message]
+    persistable: true
+    completeness: retained_body
+    fields:
+      - { field: toolapi.ScanGroupsQueryResult.page_contract, drop: paging }
+      - { field: toolapi.ScanGroupsQueryResult.scan_ids, column: scan_id }
+      - { field: toolapi.ScanGroupsQueryResult.groups, column: group_id }
+      - { field: toolapi.ScanGroupsQueryResult.total_match, drop: derived }
+      - { field: toolapi.ScanGroupsQueryResult.offset, drop: paging }
+      - { field: toolapi.ScanGroupsQueryResult.next_offset, drop: paging }
+      - { field: toolapi.ScanGroupsQueryResult.truncated, drop: paging }
+      - { field: findings.FindingGroup.id, column: group_id }
+      - { field: findings.FindingGroup.count, column: finding_count }
+      - { field: findings.FindingGroup.advisory, column: advisory_id }
+      - { field: findings.FindingGroup.locations, drop: related }
+  scan_coverage:
+    database: root
+    kind: root
+    owner: scans
+    evidence: { kind: none }
+    untrusted: [detail]
+    persistable: true
+    completeness: retained_body
+    fields:
+      - { field: toolapi.ScanCoverageQueryResult.scan_ids, column: scan_id }
+      - { field: toolapi.ScanCoverageQueryResult.scope, drop: derived }
+      - { field: toolapi.ScanCoverageQueryResult.locations, column: path }
+      - { field: toolapi.ScanCoverageQueryResult.total_match, drop: derived }
+      - { field: toolapi.ScanCoverageQueryResult.offset, drop: paging }
+      - { field: toolapi.ScanCoverageQueryResult.next_offset, drop: paging }
+      - { field: toolapi.ScanCoverageQueryResult.truncated, drop: paging }
+      - { field: toolapi.CoverageLocation.message, column: detail }
+      - { field: toolapi.CoverageLocation.message_truncated, drop: paging }
+      - { field: toolapi.CoverageLocation.kind, column: warning_kind }
+      - { field: toolapi.CoverageLocation.column, column: start_column }
+  scan_totals:
+    database: root
+    kind: root
+    owner: scans
+    evidence: { kind: scan, identity: [scan_id, severity, state, scanner], content: [finding_count] }
+    untrusted: []
+    persistable: true
+    completeness: retained_body
+    requires:
+      - { column: scan_id, from: { relation: scan_runs, column: scan_id, order: started_at } }
+    fields:
+      - { field: api.CodeScan.findings_count, column: finding_count }
+      - { field: api.CodeScan.findings_by_level, column: severity }
+      - { field: toolapi.ScanPackPerScan.scanner_id, column: scanner }
+      - { field: toolapi.ScanPackPerScan.categories, drop: related }
+      - { field: toolapi.ScanPackPerScan.status, column: state }
+      - { field: toolapi.ScanPackPerScan.findings_count, column: finding_count }
+      - { field: toolapi.ScanPackPerScan.findings_by_level, column: severity }
+      - { field: toolapi.ScanPackPerScan.scan_scope, drop: related }
+      - { field: toolapi.ScanPackPerScan.supported_query_filters, drop: prose }
+      - { field: toolapi.ScanPackPerScan.warnings, drop: related }
+      - { field: toolapi.ScanPackPerScan.warning_summary, drop: derived }
+      - { field: toolapi.ScanPackPerScan.progress, drop: derived }
+      - { field: toolapi.ScanPackPerScan.delta, drop: derived }
+      - { field: toolapi.ScanPackPerScan.guidance_preview, drop: prose }
+  scan_totals_for_pass:
+    database: root
+    kind: root
+    owner: scans
+    evidence: { kind: scan, identity: [pass_id, scan_id, severity, state, scanner], content: [finding_count] }
+    untrusted: []
+    persistable: true
+    completeness: retained_body
+    requires:
+      - { column: pass_id, from: { relation: scan_runs, column: pass_id, order: started_at } }
+    fields:
+      - { field: toolapi.ScanPackToolResult.scan_ids, column: scan_id }
+      - { field: toolapi.ScanPackToolResult.per_scan, column: scanner }
+      - { field: toolapi.ScanPackToolResult.status, drop: derived }
+      - { field: toolapi.ScanPackToolResult.findings_count, column: finding_count }
+      - { field: toolapi.ScanPackToolResult.guidance_preview, drop: prose }
+      - { field: toolapi.ScanPackToolResult.findings_stored, drop: derived }
+      - { field: toolapi.ScanPackToolResult.findings, drop: related }
+      - { field: toolapi.ScanPackToolResult.message, drop: prose }
+      - { field: toolapi.ScanPackToolResult.wait_timed_out, drop: paging }
+  scan_comparison:
+    database: root
+    kind: root
+    owner: scans
+    evidence: { kind: scan, identity: [new_scan_id, fingerprint], content: [change_kind] }
+    untrusted: []
+    persistable: true
+    completeness: retained_body
+    requires:
+      - { column: new_scan_id, from: { relation: scan_runs, column: scan_id, order: started_at } }
+    fields:
+      - { field: scan.Comparison.new_findings, column: change_kind }
+      - { field: scan.Comparison.resolved_findings, column: change_kind }
+      - { field: scan.Comparison.persisted_findings, column: change_kind }
+      - { field: scan.Comparison.new_count, drop: derived }
+      - { field: scan.Comparison.resolved_count, drop: derived }
+      - { field: scan.Comparison.persisted_count, drop: derived }
+      - { field: scan.Comparison.new_by_level, drop: derived }
+      - { field: scan.Comparison.resolved_by_level, drop: derived }
+      - { field: scan.Comparison.truncated, drop: paging }
+  scan_current_assessment:
+    database: root
+    kind: root
+    owner: scans
+    evidence: { kind: none }
+    untrusted: []
+    persistable: true
+    completeness: delivery_only
+    reader: none
+  scan_latest_attempt:
+    database: root
+    kind: root
+    owner: scans
+    evidence: { kind: none }
+    untrusted: []
+    persistable: true
+    completeness: retained_body
+    reader: none
+  scan_accounting:
+    database: root
+    kind: root
+    owner: scans
+    evidence: { kind: none }
+    untrusted: []
+    persistable: true
+    completeness: inventory_revision
+    requires:
+      - { column: selector, from: { relation: scan_groups, column: group_id, order: group_id } }
+      - { column: inventory_revision, from: { relation: scan_groups, column: inventory_revision, order: group_id } }
+    fields:
+      - { field: workflow.InventoryAccountingResult.scan_ids, drop: related }
+      - { field: workflow.InventoryAccountingResult.total_groups, drop: derived }
+      - { field: workflow.InventoryAccountingResult.candidate_state, drop: derived }
+      - { field: workflow.InventoryAccountingResult.candidate_groups, drop: derived }
+      - { field: workflow.InventoryAccountingResult.mixed_location_groups, drop: derived }
+      - { field: workflow.InventoryAccountingResult.accepted_claim_groups, drop: derived }
+      - { field: workflow.InventoryAccountingResult.accepted_set_aside_groups, drop: derived }
+      - { field: workflow.InventoryAccountingResult.unaccounted_groups, drop: derived }
+      - { field: workflow.InventoryAccountingResult.selected_groups, drop: derived }
+      - { field: workflow.InventoryAccountingResult.locationless_groups, drop: derived }
+      - { field: workflow.InventoryAccountingResult.groups, column: group_id }
+      - { field: workflow.InventoryAccountingResult.offset, drop: paging }
+      - { field: workflow.InventoryAccountingResult.next_offset, drop: paging }
+      - { field: workflow.InventoryAccountingResult.truncated, drop: paging }
+      - { field: workflow.InventoryAccountingResult.page_contract, drop: paging }
+      - { field: workflow.InventoryAccountRow.id, column: group_id }
+  scan_status:
+    database: records
+    kind: session
+    owner: scans
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: retained_body
+    reader: none
+
+  host_resources:
+    database: records
+    kind: sandbox
+    owner: processes
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  sandbox_roots:
+    database: records
+    kind: sandbox
+    owner: processes
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  grants:
+    database: records
+    kind: sandbox
+    owner: processes
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  processes:
+    database: records
+    kind: sandbox
+    owner: processes
+    evidence: { kind: none }
+    untrusted: [name]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  listening_ports:
+    database: records
+    kind: sandbox
+    owner: processes
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  system_info:
+    database: records
+    kind: sandbox
+    owner: processes
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  command_results:
+    database: records
+    kind: session
+    owner: processes
+    execution_capability: command_execution
+    evidence: { kind: none }
+    untrusted: [command]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  endpoint_readiness:
+    database: records
+    kind: sandbox
+    owner: processes
+    execution_capability: loopback_probe
+    evidence: { kind: none }
+    untrusted: [target]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  coverage:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  costs:
+    database: records
+    kind: session
+    owner: board
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  cost_pricing:
+    database: records
+    kind: session
+    owner: board
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  workflows:
+    database: records
+    kind: coordination
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: [summary]
+    persistable: false
+    completeness: retained_body
+    fields:
+      - { field: workflow.workflowCatalogSummariesResult.bundled_workflows, column: id }
+      - { field: workflow.workflowCatalogSummariesResult.session_workflows, column: id }
+      - { field: workflow.workflowCatalogSummariesResult.templates, column: id }
+      - { field: api.WorkflowSummary.description, column: summary }
+      - { field: api.WorkflowSummary.scope, column: source }
+      - { field: api.WorkflowSummary.icon, drop: prose }
+      - { field: api.WorkflowSummary.featured, drop: prose }
+      - { field: api.WorkflowRequestSpec.cadence, column: request }
+      - { field: api.WorkflowRequestSpec.question, column: request }
+      - { field: api.WorkflowRequestSpec.default, column: request }
+      - { field: api.WorkflowPresetSummary.id, column: presets }
+      - { field: api.WorkflowPresetSummary.name, column: presets }
+      - { field: api.WorkflowPresetSummary.description, column: presets }
+      - { field: api.WorkflowPresetSummary.trigger, column: presets }
+      - { field: api.WorkflowTemplateSummary.description, column: summary }
+      - { field: api.WorkflowTemplateParameter.type, column: parameters }
+      - { field: api.WorkflowTemplateParameter.required, column: parameters }
+      - { field: api.WorkflowTemplateParameter.default, column: parameters }
+  workflow_run_details:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: [pause_reason, failure_message]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  workflow_phases:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  secrets:
+    database: records
+    kind: sandbox
+    owner: secrets
+    evidence: { kind: secret_lifecycle, identity: [reference], content: [name, state] }
+    untrusted: [purpose, chat_title]
+    persistable: false
+    completeness: delivery_only
+    fields:
+      - { field: native.secretListResult.items, column: reference }
+      - { field: native.secretListResult.count, drop: derived }
+      - { field: native.secretListResult.values_disclosed, drop: derived }
+      - { field: secretcap.Metadata.chat_session_id, drop: unhomed }

@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -52,10 +53,12 @@ func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext
 	}
 	content := []byte(in.Target)
 	op := api.SourceChangeOpCreate
+	changeClass := ""
 	if before.exists {
 		op = api.SourceChangeOpWrite
+		changeClass = sourceledger.ChangeClassSymlinkReplace
 	}
-	change := agentMutation{Memory: in.Memory, Op: op, AbsPath: resolved.Abs, IsLink: true,
+	change := agentMutation{Memory: in.Memory, Op: op, ChangeClass: changeClass, AbsPath: resolved.Abs, IsLink: true,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size,
 		After: content, AfterSHA256: textfile.SHA256(content), AfterSize: int64(len(content))}
 	if err := reviewAgentMutation(ctx, tc, change, loc, fseffect.Location{}, false); err != nil {

@@ -68,9 +68,7 @@ func (r *sqlEvidence) CommitDeliveredSource(ctx context.Context, sessionID strin
 		rec.SetCustodySeq(nextSeq)
 	}
 	if rec.Path != "" {
-		if urls := evidence.ExternalCustodyURLs(metaLedger, evidence.DisplayPathsForRecord(rec)); len(urls) > 0 {
-			evidence.ApplyExternalCustody(&rec, urls)
-		}
+		evidence.ApplyExternalCustody(&rec, evidence.ExternalCustody(metaLedger, evidence.DisplayPathsForRecord(rec)))
 	}
 	if err := supersedePathsForRecord(ctx, q, sessionID, rec.Handle, rec, live); err != nil {
 		return "", err

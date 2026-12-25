@@ -46,7 +46,7 @@ func (fixedJobs) List(context.Context, string, ...api.WorkerStatus) ([]api.Worke
 	return nil, nil
 }
 
-func (fixedJobs) DatabaseAssignment(context.Context, string, string, string) (string, int64, api.WorkerStatus, error) {
+func (fixedJobs) DatabaseAssignment(context.Context, string, string, string, string) (string, int64, api.WorkerStatus, error) {
 	return "", 0, "", nil
 }
 

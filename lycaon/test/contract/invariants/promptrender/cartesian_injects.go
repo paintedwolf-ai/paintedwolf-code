@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/packboard"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -286,6 +287,30 @@ func runCoordinatorInjectRenders(
 	return renderStructuralInjectVariants(ctx, s, injRenderer, cReps[0], sum)
 }
 
+// scanLimitedBoard is a board whose current scan assessment could not analyze
+// everything it covered.
+func scanLimitedBoard() api.BoardSnapshot {
+	return api.BoardSnapshot{
+		Repo: api.RepoBrief{Languages: []string{"Go"}, FileCount: 10},
+		Scans: &api.BoardScansSlice{CurrentAssessment: &api.BoardScanSummary{
+			AssessmentID:   "pass-limited",
+			WarningSummary: []api.ScanWarningSummary{{Kind: api.ScanWarningKind("timed_out"), Count: 1}},
+		}},
+	}
+}
+
+// folderReader gives reader one active project folder with its databases, which
+// is what a live reader with a folder holds.
+func folderReader(reader prompts.Reader) prompts.Reader {
+	root := projectroot.RootRef{ID: "scanned", Label: "app", Variable: "app", Path: "/work/app", IsPrimary: true}
+	rows, _ := prompts.WorkspaceRootRows([]projectroot.RootRef{root}, root.ID)
+	rows[0]["database_root_generation"] = int64(1)
+	rows[0]["database_candidate"] = prompts.DatabaseCandidate{
+		FolderBinding: prompts.BindFolder(root, reader.ProfileID()), RootGeneration: 1, Operand: `"$db/app.db"`, Records: `"$db/records.db"`,
+	}
+	return reader.WithWorkspaceRoots(rows)
+}
+
 func renderRemainingCoordInjectsForRep(
 	ctx context.Context,
 	s *Stock,
@@ -322,9 +347,10 @@ func renderRemainingCoordInjectsForRep(
 			legend: false,
 			snap:   api.BoardSnapshot{Repo: api.RepoBrief{Languages: []string{"Go"}, FileCount: 10}},
 		},
+		{snap: scanLimitedBoard()},
 	}
 	for _, sb := range snaps {
-		bText, err := inject.RenderBoardOrientationInject(ctx, injRenderer, cr.auth.Reader, "sess-b", sb.snap, packboard.InjectScopeFull, false, sb.legend, now)
+		bText, err := inject.RenderBoardOrientationInject(ctx, injRenderer, folderReader(cr.auth.Reader), "sess-b", sb.snap, packboard.InjectScopeFull, false, sb.legend, now)
 		if err != nil {
 			return err
 		}

@@ -19,6 +19,8 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse"
@@ -290,15 +292,17 @@ func TestDatabaseBrokerReadRevocation(t *testing.T) {
 		{ID: "root", Label: "root", Path: f.Dir, IsPrimary: true},
 		{ID: "peer", Label: "peer", Path: peer},
 	}
+	approvalGate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources())
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{Agent: "fixture", ProjectID: "p", SessionID: f.Session},
 		Source:   tools.InvocationSource{Roots: roots, ActiveRootID: "root", SourceWorkspaceKind: api.SourceWorkspaceKindProject},
-		Host:     tools.InvocationHost{Databases: frame, SessionScratchDir: f.ScratchDir, SessionOutputDir: f.OutputDir},
+		Host:     tools.InvocationHost{Databases: frame, RecordsApprovalGate: approvalGate, SessionScratchDir: f.ScratchDir, SessionOutputDir: f.OutputDir},
 	}
 	f.Configure = func(c *tools.ToolContext) {
 		c.Source.Roots = roots
 		c.Source.ActiveRootID = "root"
 		c.Host.Databases = frame
+		c.Host.RecordsApprovalGate = approvalGate
 	}
 	seed := callComposedProgram(t, f, `sqlite3 "$db/root.db" "CREATE TABLE saved(i INTEGER); INSERT INTO saved VALUES (1),(2);"`)
 	if seed.Status != 0 {
@@ -404,7 +408,7 @@ func TestDatabaseOutputRecoversOnlyItsOwnConsumerStop(t *testing.T) {
 func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 	flags := map[shell.ErrorKind]string{
 		shell.ReadOnly: "database_readonly", shell.Syntax: "database_invalid", shell.UnknownObject: "database_invalid",
-		shell.Unsupported: "database_invalid", shell.UnknownName: "database_unknown_name", shell.Uncertain: "database_uncertain", shell.AlreadyPublished: "database_replay",
+		shell.Unsupported: "database_invalid", shell.UnknownName: "", shell.Uncertain: "database_uncertain", shell.AlreadyPublished: "database_replay",
 		shell.Stale: "database_stale", shell.Missing: "database_stale", shell.Recovery: "database_recovery",
 		shell.BudgetExceeded: "database_limit", shell.ReviewDenied: "database_denied", shell.Admission: "database_admission", shell.Execution: "database_execution", shell.Interrupted: "database_interrupted",
 	}
@@ -428,6 +432,9 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 		code, visibility := policycode.CommandDatabaseStopped, api.ToolResultUiVisibilityBenign
 		if unverified[kind] {
 			code, visibility = policycode.CommandDatabaseStateUnverified, api.ToolResultUiVisibilityNormal
+		}
+		if kind == shell.UnknownName {
+			code = policycode.CommandDatabaseNameUnknown
 		}
 		if got := stop.Code.UIVisibility(); got != visibility {
 			t.Fatalf("%s: %s visibility = %s", kind, stop.Code, got)

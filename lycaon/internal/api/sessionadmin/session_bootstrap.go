@@ -55,7 +55,7 @@ func (s *Bootstrap) HandleSessionBootstrap(w http.ResponseWriter, r *http.Reques
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	findingsDigest := findings.BuildDigestFromRows(rows, root)
+	findingsDigest := findings.BuildDigestFromRows(rows)
 	queue := s.Sessions.Chats.Drafts.Snapshot(id)
 	coordinator, err := s.Sessions.Coordinator.Context.RunContext(r.Context(), id)
 	if err != nil {

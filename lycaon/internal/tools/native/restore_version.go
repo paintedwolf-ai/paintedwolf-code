@@ -100,8 +100,8 @@ func (t *RestoreVersionTool) Run(ctx context.Context, args map[string]any, tctx 
 		return restoreAbsentVersion(ctx, tctx, resolved, targetVersionID)
 	}
 
-	targetContent, ok := targetVer.Text()
-	if !ok {
+	targetContent, err := targetVer.Text()
+	if err != nil {
 		return "", &toolrejection.ToolReject{
 			Code: policycode.SourceVersionUnavailable,
 			Data: map[string]any{

@@ -883,7 +883,9 @@ INSERT INTO security_assessments (
     ?6, ?7,
     ?8, ?9
 )
-ON CONFLICT(id) DO NOTHING
+ON CONFLICT(id) DO UPDATE SET source_snapshot_id = excluded.source_snapshot_id
+WHERE security_assessments.source_snapshot_id = ''
+  AND security_assessments.canonical_path = excluded.canonical_path
 `
 
 type InsertSecurityAssessmentParams struct {

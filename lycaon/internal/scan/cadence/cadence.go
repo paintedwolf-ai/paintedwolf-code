@@ -31,9 +31,22 @@ type Service struct {
 	Scopes sourcesnapshot.ScopeProvider
 	// Preempt stops a scan a full pass makes redundant; nil leaves it to finish.
 	Preempt func(ctx context.Context, scanID, reason string)
+	// RootIdentity resolves the logical root ID and incarnation for (projectID,
+	// canonicalPath). When projectID is empty and multiple projects share
+	// canonicalPath, implementations return false. An error means that the
+	// projects could not be read.
+	RootIdentity func(ctx context.Context, projectID, canonicalPath string) (scanbase.RequiredRoot, bool, error)
+	// RootVisible reports whether sessionID is authorized to read rootID's scan
+	// results. Without it no session sees a root. An error means that this could
+	// not be read; nothing is stored for the session then.
+	RootVisible func(ctx context.Context, sessionID, rootID string) (bool, error)
+	// ProofPersistHook is an optional fault-injection / observation hook called
+	// before persisting a durable PassRootProof.
+	ProofPersistHook func(ctx context.Context, proof scanbase.PassRootProof) error
 
-	mu    sync.Mutex
-	roots rootTracker
+	mu                 sync.Mutex
+	roots              rootTracker
+	pendingProofPasses map[string]bool
 }
 
 func New(store *scanbase.SQLStore, coord scanbase.ScanCoordinator, registry scanbase.CodeScannerRegistry, settingsStore *settings.SecurityScannersStore, gates scancfg.GatesConfig, triggers *scanbase.TriggerService) *Service {
@@ -201,6 +214,7 @@ func (c *Service) Tick(ctx context.Context) {
 	for _, root := range dispatcher.dueRoots(ctx) {
 		dispatcher.dispatchRoot(ctx, root)
 	}
+	c.reconcilePendingProofs(ctx)
 }
 
 func drifted(delta, baseline int, cfg scancfg.CadenceConfig) bool {

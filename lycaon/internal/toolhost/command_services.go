@@ -347,6 +347,9 @@ func (r *CommandServices) RecoverProgramPublications(ctx context.Context, output
 
 // setProgramExecutor binds the executor that admits each native child.
 func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
+	if executor != nil {
+		r.reviews = executor.Approvals
+	}
 	if programs := r.programs(); programs != nil {
 		programs.Executor = executor
 		if r.pythonRunner != nil {

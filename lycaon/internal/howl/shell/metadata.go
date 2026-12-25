@@ -87,7 +87,7 @@ func (s *session) metadata(ctx context.Context, db, text string) error {
 	if err != nil {
 		return err
 	}
-	p, err := s.store.policy.CompileMetadata(s.store.c, text, tokens)
+	p, err := s.store.policy.CompileMetadata(ctx, s.store.c, text, tokens)
 	if err != nil {
 		return err
 	}
@@ -127,6 +127,9 @@ func (s *session) listObjects(ctx context.Context, db string) (proof, error) {
 			return nil, err
 		}
 		if strings.HasPrefix(admit.Fold(table), "howl_") || strings.HasPrefix(admit.Fold(table), "sqlite_") {
+			continue
+		}
+		if allowed, _ := s.store.policy.MayRead(db, table); !allowed {
 			continue
 		}
 		visible, err := s.store.objects(ctx, db, table)
