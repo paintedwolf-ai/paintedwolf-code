@@ -208,20 +208,20 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, e
 				if err := s.admitWrite(ctx, p, deps, own); err != nil {
 					return err
 				}
-				return s.restoreTable(ctx, c, t.Table, deps)
+				return restoreTable(ctx, s, c, t.Table, deps)
 			})
 		})
 	})
 }
 
-func (s *session) restoreTable(ctx context.Context, c *sql.Conn, name string, deps proof) error {
+func restoreTable(ctx context.Context, s *session, c *sql.Conn, name string, deps proof) error {
 	p, err := copyTable(ctx, c, s.store.c, name, s.store.policy)
 	if err != nil {
 		return err
 	}
-	return s.recordTransfer(ctx, p, deps)
+	return recordTransfer(ctx, s, p, deps)
 }
-func (s *session) recordTransfer(ctx context.Context, p *admit.Plan, deps proof) error {
+func recordTransfer(ctx context.Context, s *session, p *admit.Plan, deps proof) error {
 	s.store.tx.mark(deps)
 	s.result.recordSources(deps)
 	return s.store.record(ctx, p, deps)

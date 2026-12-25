@@ -73,7 +73,7 @@ func (b *committed) add(d sqlite.SQLitePreUpdateData) {
 
 // remember notes how the tables of a write were saved, before a transaction
 // that stays open changes them.
-func (s *workspaceStore) remember(ctx context.Context, p *admit.Plan, w Write) error {
+func rememberAppends(ctx context.Context, s *workspaceStore, p *admit.Plan, w Write) error {
 	if p.Intent != "" {
 		return nil
 	}
@@ -87,11 +87,11 @@ func (s *workspaceStore) remember(ctx context.Context, p *admit.Plan, w Write) e
 		if s.tx.covered[name] || s.tx.saved[name] != nil {
 			continue
 		}
-		before, err := s.savedLayout(ctx, name, w.Generation+1)
+		before, err := savedLayout(ctx, s, name, w.Generation+1)
 		if err != nil {
 			return err
 		}
-		if before.err = s.watchAppends(ctx); before.err != nil {
+		if before.err = watchAppends(ctx, s); before.err != nil {
 			return before.err
 		}
 		s.tx.saved = maps.Clone(s.tx.saved)
@@ -133,7 +133,7 @@ func renamedTable(t []string) (from, to string, ok bool) {
 	return admit.Identifier(t[n-4]), admit.Identifier(t[n-1]), true
 }
 
-func (s *workspaceStore) watchAppends(ctx context.Context) error {
+func watchAppends(ctx context.Context, s *workspaceStore) error {
 	if s.appends != nil {
 		return nil
 	}
@@ -160,7 +160,7 @@ func (s *workspaceStore) watchAppends(ctx context.Context) error {
 }
 
 // savedLayout describes a table as it is now.
-func (s *workspaceStore) savedLayout(ctx context.Context, name string, generation int64) (*committed, error) {
+func savedLayout(ctx context.Context, s *workspaceStore, name string, generation int64) (*committed, error) {
 	deps, err := s.objects(ctx, "main", name)
 	if err != nil {
 		return nil, err
@@ -197,7 +197,7 @@ func (s *workspaceStore) savedLayout(ctx context.Context, name string, generatio
 // removeAppended takes the rows the open transaction added out of a fresh
 // undo copy. The copy of a table without rowids holds its key columns by
 // position among the stored ones.
-func (s *workspaceStore) removeAppended(ctx context.Context, name string, b *committed, positions []int) error {
+func removeAppended(ctx context.Context, s *workspaceStore, name string, b *committed, positions []int) error {
 	if b.err != nil {
 		return b.err
 	}
@@ -231,7 +231,7 @@ func (s *workspaceStore) removeAppended(ctx context.Context, name string, b *com
 }
 
 // wide lets the host copy the row id beside every column a table may have.
-func wide(ctx context.Context, conns []*sql.Conn, work func() error) (err error) {
+func wide(conns []*sql.Conn, work func() error) (err error) {
 	for _, c := range conns {
 		prior, err := sqlite.Limit(c, lib.SQLITE_LIMIT_COLUMN, hardening.MaxColumns+1)
 		if err != nil {
@@ -245,7 +245,7 @@ func wide(ctx context.Context, conns []*sql.Conn, work func() error) (err error)
 	return work()
 }
 
-func (s *workspaceStore) capture(ctx context.Context, name string, b *committed) (saved bool, _ error) {
+func captureAppended(ctx context.Context, s *workspaceStore, name string, b *committed) (saved bool, _ error) {
 	current, err := storedColumns(ctx, s.c, name)
 	if err != nil {
 		return false, err
@@ -265,12 +265,12 @@ func (s *workspaceStore) capture(ctx context.Context, name string, b *committed)
 	if _, err := s.c.ExecContext(ctx, "CREATE TABLE main."+strings.TrimPrefix(backupDDL(key, b.columns), "CREATE TABLE ")); err != nil {
 		return false, err
 	}
-	err = wide(ctx, []*sql.Conn{s.c}, func() error {
+	err = wide([]*sql.Conn{s.c}, func() error {
 		// #nosec G202 -- quote escapes stored names. Backup names are hex and rowid aliases are fixed.
 		if _, err := s.c.ExecContext(ctx, "INSERT INTO main."+backupName(key)+"("+target+strings.Join(columns, ",")+") SELECT "+strings.Join(source, ",")+" FROM main."+quote(name)); err != nil {
 			return err
 		}
-		if err := s.removeAppended(ctx, key, b, current.at); err != nil {
+		if err := removeAppended(ctx, s, key, b, current.at); err != nil {
 			return err
 		}
 		if err := s.c.QueryRowContext(ctx, "SELECT count(*) FROM main."+backupName(key)).Scan(&b.Rows); err != nil {

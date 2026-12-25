@@ -46,7 +46,7 @@ func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out
 	if source.store.leases["main"].RootID != h.SourceRoot || source.store.policy.Reserved(h.Table) {
 		return out, fail(UnknownObject, "unavailable input")
 	}
-	out, err = source.deliver(ctx, to, h)
+	out, err = deliverHandoff(ctx, source, to, h)
 	if err != nil {
 		out.Status = 1
 	}
@@ -54,7 +54,7 @@ func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out
 }
 
 // deliver copies the assigned table of the open source into the destination.
-func (s *session) deliver(ctx context.Context, to Invocation, h Handoff) (Result, error) {
+func deliverHandoff(ctx context.Context, s *session, to Invocation, h Handoff) (Result, error) {
 	if e := sqlconn.Change(ctx, s.store.c, "BEGIN"); e != nil {
 		return Result{}, e
 	}
@@ -134,7 +134,7 @@ func (s *session) deliver(ctx context.Context, to Invocation, h Handoff) (Result
 				return e
 			}
 			if target == name {
-				return dest.restoreTable(ctx, s.store.c, name, projected)
+				return restoreTable(ctx, dest, s.store.c, name, projected)
 			}
 			plan, e := createTable(ctx, dest.store.c, target, dest.store.policy, renamed)
 			if e == nil {
@@ -143,7 +143,7 @@ func (s *session) deliver(ctx context.Context, to Invocation, h Handoff) (Result
 			if e != nil {
 				return e
 			}
-			return dest.recordTransfer(ctx, plan, projected)
+			return recordTransfer(ctx, dest, plan, projected)
 		})
 	})
 }

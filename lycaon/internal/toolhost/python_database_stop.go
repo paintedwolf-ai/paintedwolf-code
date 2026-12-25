@@ -214,13 +214,6 @@ func settlementFailureDetail(ds *portablepython.DatabaseSettlement) (code policy
 	return code, reason, objects
 }
 
-func settlementKind(ds *portablepython.DatabaseSettlement, reason string) string {
-	if reason != "" {
-		return reason
-	}
-	return string(ds.Outcome)
-}
-
 // settlementReviewPending reports whether a person can still authorize the
 // refused change. Any other approval refusal is final for this invocation.
 func settlementReviewPending(ds *portablepython.DatabaseSettlement) bool {

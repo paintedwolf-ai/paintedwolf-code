@@ -132,7 +132,7 @@ func (s *session) admitWrite(ctx context.Context, p *admit.Plan, deps proof, own
 			return err
 		}
 	} else if !own {
-		if err := s.store.remember(ctx, p, w); err != nil {
+		if err := rememberAppends(ctx, &s.store, p, w); err != nil {
 			return err
 		}
 	}

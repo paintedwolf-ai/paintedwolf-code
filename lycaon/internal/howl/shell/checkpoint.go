@@ -34,11 +34,11 @@ func (s *workspaceStore) checkpoint(ctx context.Context, w Write) error {
 		before := s.tx.saved[name]
 		if before == nil {
 			var err error
-			if before, err = s.savedLayout(ctx, name, generation); err != nil {
+			if before, err = savedLayout(ctx, s, name, generation); err != nil {
 				return err
 			}
 		}
-		saved, err := s.capture(ctx, name, before)
+		saved, err := captureAppended(ctx, s, name, before)
 		if err != nil {
 			return err
 		}
@@ -175,7 +175,7 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 	if !apply {
 		s.store.tx.mark(deps)
 		var got string
-		if err := wide(ctx, []*sql.Conn{s.store.c}, func() (err error) {
+		if err := wide([]*sql.Conn{s.store.c}, func() (err error) {
 			got, err = s.store.preimageDigest(ctx, name, descriptor, columns, m.Rows)
 			return err
 		}); err != nil {
@@ -237,7 +237,7 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 		cols.rowid = ""
 	}
 	var r sql.Result
-	if err := wide(ctx, []*sql.Conn{s.store.c}, func() (err error) {
+	if err := wide([]*sql.Conn{s.store.c}, func() (err error) {
 		// #nosec G202 -- quote escapes object and stored column names. Backup names use fixed hex digits.
 		r, err = s.store.c.ExecContext(ctx, "INSERT INTO main."+quote(m.Table)+"("+strings.Join(cols.all(), ",")+") SELECT "+strings.Join(from, ",")+" FROM main."+backupName(name)+" ORDER BY rowid")
 		return err

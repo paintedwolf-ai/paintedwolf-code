@@ -99,6 +99,7 @@ _error_classes = {
     "limit": QuotaExceededError,
     "integrity": IntegrityError,
     "unsupported": ProgrammingError,
+    "operational": OperationalError,
 }
 
 

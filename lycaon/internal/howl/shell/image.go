@@ -106,7 +106,7 @@ func copyTable(ctx context.Context, from, to *sql.Conn, name string, policy admi
 }
 
 func copyValues(ctx context.Context, from, to *sql.Conn, name, target string) error {
-	if err := wide(ctx, []*sql.Conn{from, to}, func() error { return copyRows(ctx, from, to, name, target) }); err != nil {
+	if err := wide([]*sql.Conn{from, to}, func() error { return copyRows(ctx, from, to, name, target) }); err != nil {
 		return err
 	}
 	var seq bool

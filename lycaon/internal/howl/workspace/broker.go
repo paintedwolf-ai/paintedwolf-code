@@ -300,18 +300,6 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 	return func() { initializing.Delete(path) }, nil
 }
 
-// claimLedger takes the ledger file for one short change. Changes of one
-// directory wait for each other, so none of them is refused as busy.
-func (d *Directory) claimLedger(ctx context.Context) (func(), error) {
-	d.ledgerMu.Lock()
-	free, err := claimWrite(ctx, filepath.Join(d.dir, ledgerName))
-	if err != nil {
-		d.ledgerMu.Unlock()
-		return nil, err
-	}
-	return func() { free(); d.ledgerMu.Unlock() }, nil
-}
-
 // activation reports whether a database is known and whether its file is ready.
 func (d *Directory) activation(ctx context.Context, key, mode string) (ready, known bool, err error) {
 	err = d.useLedger(ctx, mode, func(db *sql.DB) error {
