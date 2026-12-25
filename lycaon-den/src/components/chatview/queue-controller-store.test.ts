@@ -328,6 +328,7 @@ describe("createQueueController with real store and queue actions", () => {
     flush(() => queue.endArrange());
     flush(() => queue.beginArrange());
     expect(queue.arranging()).toBe(true);
+    await flushPromises();
 
     // Resolve A's save while B is still open: host hold must NOT be released.
     hostRevision += 1;

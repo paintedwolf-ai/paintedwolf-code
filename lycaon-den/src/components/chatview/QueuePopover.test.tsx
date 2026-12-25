@@ -372,7 +372,8 @@ describe("QueuePopover", () => {
 
     // Retry Enter (delayed), then click edit on B while A's save is still in flight.
     fireEvent.keyDown(screen.getByTestId("queue-edit-input"), { key: "Enter" });
-    flush(() => fireEvent.click(screen.getAllByTestId("queue-edit")[0]!));
+    const remainingEditButtons = screen.getAllByTestId("queue-edit");
+    flush(() => fireEvent.click(remainingEditButtons[remainingEditButtons.length - 1]!));
     expect(h.onBeginArrange).toHaveBeenCalledTimes(2);
     expect(h.onEndArrange).toHaveBeenCalledTimes(1);
 
