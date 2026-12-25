@@ -48,7 +48,7 @@ func newEditorDocumentsBridge(tc tools.ToolContext) pythondocuments.EditorBridge
 	}
 }
 
-func editorDraftFromDocument(doc tools.EditorDocument) pythondocuments.EditorDraft {
+func editorDraftFromDocument(doc tools.EditorDocumentText) pythondocuments.EditorDraft {
 	return pythondocuments.EditorDraft{
 		DocumentID: doc.ID,
 		Revision:   strconv.FormatInt(doc.Revision, 10),

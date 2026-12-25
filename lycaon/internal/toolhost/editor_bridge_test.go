@@ -510,20 +510,20 @@ func TestPublishDraftReceiptMatchesCaptureAcrossUnsavedNewFileAndCRLF(t *testing
 	cases := []struct {
 		name      string
 		rel       string
-		initial   tools.EditorDocument
+		initial   tools.EditorDocumentText
 		write1    []byte
 		write2    []byte
-		afterEdit func(doc *tools.EditorDocument, content string) (saved bool)
+		afterEdit func(doc *tools.EditorDocumentText, content string) (saved bool)
 	}{
 		{
 			name: "held_unsaved",
 			rel:  "held.txt",
-			initial: tools.EditorDocument{
-				ID: "doc-held", Revision: 1, Text: "original on disk\n", BaseSHA256: origDiskSHA,
+			initial: tools.EditorDocumentText{
+				ID: "doc-held", RootID: "r1", Path: "held.txt", Revision: 1, Text: "original on disk\n", BaseSHA256: origDiskSHA,
 			},
 			write1: []byte("first draft\n"),
 			write2: []byte("second draft\n"),
-			afterEdit: func(doc *tools.EditorDocument, content string) bool {
+			afterEdit: func(doc *tools.EditorDocumentText, content string) bool {
 				doc.Revision++
 				doc.Text = content
 				doc.Dirty = true
@@ -534,12 +534,12 @@ func TestPublishDraftReceiptMatchesCaptureAcrossUnsavedNewFileAndCRLF(t *testing
 		{
 			name: "new_file_unsaved",
 			rel:  "new.txt",
-			initial: tools.EditorDocument{
-				ID: "doc-new", Revision: 1, Text: "", Absent: true,
+			initial: tools.EditorDocumentText{
+				ID: "doc-new", RootID: "r1", Path: "new.txt", Revision: 1, Text: "", Absent: true,
 			},
 			write1: []byte("created first\n"),
 			write2: []byte("created second\n"),
-			afterEdit: func(doc *tools.EditorDocument, content string) bool {
+			afterEdit: func(doc *tools.EditorDocumentText, content string) bool {
 				doc.Revision++
 				doc.Text = content
 				doc.Dirty = true
@@ -550,12 +550,12 @@ func TestPublishDraftReceiptMatchesCaptureAcrossUnsavedNewFileAndCRLF(t *testing
 		{
 			name: "saved_with_crlf",
 			rel:  "crlf.txt",
-			initial: tools.EditorDocument{
-				ID: "doc-crlf", Revision: 1, Text: "line1\n", BaseSHA256: pythondocuments.SHA256Hex([]byte("line1\r\n")),
+			initial: tools.EditorDocumentText{
+				ID: "doc-crlf", RootID: "r1", Path: "crlf.txt", Revision: 1, Text: "line1\n", BaseSHA256: pythondocuments.SHA256Hex([]byte("line1\r\n")),
 			},
 			write1: []byte("a\nb\n"),
 			write2: []byte("a\nb\nc\n"),
-			afterEdit: func(doc *tools.EditorDocument, content string) bool {
+			afterEdit: func(doc *tools.EditorDocumentText, content string) bool {
 				doc.Revision++
 				doc.Text = content
 				doc.Dirty = false
@@ -571,14 +571,13 @@ func TestPublishDraftReceiptMatchesCaptureAcrossUnsavedNewFileAndCRLF(t *testing
 			dir := t.TempDir()
 			docCopy := tcCase.initial
 			key := "r1/" + tcCase.rel
-			docs := &stubEditorDocuments{
-				docs: map[string]*tools.EditorDocument{key: &docCopy},
-			}
-			docs.apply = func(edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
+			docs := newPythonEditorDocsStub()
+			docs.docs[key] = &docCopy
+			docs.applyHook = func(edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
 				cur := docs.docs[key]
 				if edit.ExpectedRevision != cur.Revision {
-					return tools.EditorDocumentApplied{}, &tools.EditorDocumentMovedError{
-						DocumentID: cur.ID, CurrentRevision: cur.Revision, BaseSHA256: cur.BaseSHA256, Absent: cur.Absent,
+					return tools.EditorDocumentApplied{}, &tools.EditorDocumentMoved{
+						DocumentID: cur.ID, Expected: edit.ExpectedRevision, Current: cur.Revision, DiskSHA256: cur.BaseSHA256, Absent: cur.Absent,
 					}
 				}
 				if edit.Pin != nil {
