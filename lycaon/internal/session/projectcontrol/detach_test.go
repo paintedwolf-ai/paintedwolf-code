@@ -32,15 +32,18 @@ func (s *detachSessions) UpdateSession(_ context.Context, id string, fn func(*ap
 }
 
 type detachActions struct {
+	sessions             *detachSessions
 	stopped, idle, kicks []string
 	roots                []string
 }
 
-func (a *detachActions) Abort(_ context.Context, id, _ string) error {
+func (a *detachActions) Abort(ctx context.Context, id, _ string) error {
 	a.stopped = append(a.stopped, id)
-	return nil
+	return a.sessions.UpdateSession(ctx, id, func(sess *api.Session) {
+		sess.Status, sess.IdleDisposition = api.SessionStatusIdle, api.SessionIdleDispositionUserStopped
+	})
 }
-func (a *detachActions) PublishIdle(_ context.Context, id string, _ api.SessionIdleDisposition) {
+func (a *detachActions) PublishIdle(_ context.Context, id string) {
 	a.idle = append(a.idle, id)
 }
 func (a *detachActions) Emit(_ context.Context, id string, _ anchor.ID, _ anchor.Envelope) {
@@ -57,7 +60,7 @@ func (p detachProjects) Get(context.Context, string) (*project.Project, error) {
 
 func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T) {
 	sessions := &detachSessions{sessions: []*api.Session{{ID: "busy", ProjectID: "project", WorkspaceRootID: "one", WorkspacePath: "cached", Status: api.SessionStatusBusy}, {ID: "idle", ProjectID: "project", Status: api.SessionStatusIdle}, {ID: "foreign", ProjectID: "foreign", WorkspacePath: "untouched", Status: api.SessionStatusBusy}, nil}}
-	actions := &detachActions{}
+	actions := &detachActions{sessions: sessions}
 	s := New(sessions, nil, actions, actions, nil, nil, nil, nil)
 	s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "one", Path: t.TempDir(), IsPrimary: true}, {ID: "two", Path: t.TempDir()}}}})
 	s.SetWorkerAbort(actions)
@@ -74,6 +77,9 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	}
 	if !reflect.DeepEqual(actions.stopped, []string{"busy"}) || !reflect.DeepEqual(actions.idle, actions.stopped) || !reflect.DeepEqual(actions.roots, []string{"one", "two"}) || !reflect.DeepEqual(actions.kicks, []string{"busy", "idle"}) {
 		t.Fatalf("actions=%+v", actions)
+	}
+	if got := sessions.sessions[0].IdleDisposition; got != api.SessionIdleDispositionTurnError {
+		t.Fatalf("stopped session states %q", got)
 	}
 	s.ReassignSessionsAfterRootDetach(t.Context(), "project", "one", []projectroot.RootRef{{ID: "two", Path: t.TempDir(), IsPrimary: true}})
 	if !reflect.DeepEqual(sessions.reassign, []string{"project", "one", "two"}) {

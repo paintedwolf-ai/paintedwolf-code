@@ -36,7 +36,7 @@ func (alwaysWithholdPromptLLM) Stream(context.Context, modelcall.CompletionReque
 	return nil, &llm.ModelRequestSecretWithheldError{Guidance: "continue without it"}
 }
 
-func (s *sessionStatusFailStore) SetSessionStatus(context.Context, string, api.SessionStatus) error {
+func (s *sessionStatusFailStore) SetSessionIdle(context.Context, string, api.SessionIdleDisposition) error {
 	return s.err
 }
 

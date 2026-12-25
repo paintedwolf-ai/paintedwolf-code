@@ -732,6 +732,10 @@ export function createAppStore(
           status,
           ...(event.title?.trim() ? { title: event.title.trim() } : {}),
           ui: event.ui ?? draft.currentSession.ui,
+          // An event names the outcome only when a turn ends.
+          idle_disposition: status !== SESSION_STATUS.IDLE
+            ? undefined
+            : "idle_disposition" in event ? event.idle_disposition : draft.currentSession.idle_disposition,
           ...(typeof event.untrusted_content === "boolean"
             ? { untrusted_content: event.untrusted_content }
             : {}),

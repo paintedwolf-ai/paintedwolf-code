@@ -36,7 +36,7 @@ type Stops interface {
 	Abort(context.Context, string, string) error
 }
 type Status interface {
-	PublishIdle(context.Context, string, api.SessionIdleDisposition)
+	PublishIdle(context.Context, string)
 }
 type Admission interface {
 	RoundComplete(context.Context, string) bool

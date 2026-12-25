@@ -32,7 +32,6 @@ import type { AppStore, SidecarStatus } from "../store/app-state-model.ts";
 import type { EventPayloadMap } from "./event-payloads.generated.ts";
 import type { EventEnvelope, EventScope, EventTopic } from "./types.ts";
 import { isSidecarEstablished } from "../platform/connection/sidecar-status.ts";
-import { applyTurnOutcome } from "../chat/recovery/turn-outcome.ts";
 import { invalidateApprovalGrantsCache } from "../settings/security/approval-grants-cache.ts";
 import {
   EVENT_TOPIC_DEN_DISPATCH,
@@ -273,7 +272,6 @@ function dispatchTopic(
       if (appStore && session.status === SESSION_STATUS.IDLE) {
         sweepPendingOnIdle(appStore, session.id);
       }
-      applyTurnOutcome(session);
       break;
     }
     case EVENT_TOPIC.WORKER:

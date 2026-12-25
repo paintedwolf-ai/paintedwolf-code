@@ -1,7 +1,6 @@
 package session
 
 import (
-	"encoding/json"
 	"errors"
 	"testing"
 
@@ -17,13 +16,7 @@ func readTurnOutcome(t *testing.T, st *store.Repositories, sessionID string) api
 	t.Helper()
 	sess, err := store.NewSQL(st.DB()).Sessions.Get(t.Context(), sessionID)
 	testutil.FailErr(t, "read chat", err)
-	raw, err := json.Marshal(sess)
-	testutil.FailErr(t, "encode chat", err)
-	var wire struct {
-		IdleDisposition api.SessionIdleDisposition `json:"idle_disposition"`
-	}
-	testutil.FailErr(t, "decode chat", json.Unmarshal(raw, &wire))
-	return wire.IdleDisposition
+	return sess.IdleDisposition
 }
 
 // However a turn ends, a chat read later states the outcome its idle event did.

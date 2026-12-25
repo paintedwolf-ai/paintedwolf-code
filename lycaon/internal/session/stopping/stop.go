@@ -176,11 +176,11 @@ func (m *Service) stopSessionTree(ctx context.Context, rootID, reason string, op
 	}
 	if !watchReconcileFailed {
 		for _, sess := range tree {
-			if err := m.sessionStore.SetSessionStatus(ctx, sess.ID, api.SessionStatusIdle); err != nil {
+			if err := m.sessionStore.SetSessionIdle(ctx, sess.ID, api.SessionIdleDispositionUserStopped); err != nil {
 				errs = appendStopError(errs, "mark session idle", sess.ID, err)
 			}
 		}
-		m.status.PublishIdle(ctx, rootID, api.SessionIdleDispositionUserStopped)
+		m.status.PublishIdle(ctx, rootID)
 	}
 	m.QueueChecklistReconcileNudge(ctx, rootID)
 	return errors.Join(errs...)

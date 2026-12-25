@@ -870,6 +870,12 @@ CREATE TABLE IF NOT EXISTS sessions (
         scratch_name = '' OR (length(scratch_name) = 10 AND scratch_name NOT GLOB '*[^a-z2-7]*')
     ),
     worker_generation INTEGER NOT NULL DEFAULT 0 CHECK (worker_generation >= 0),
+    -- How the last turn ended; NULL while a turn runs or none has ended.
+    idle_disposition TEXT CHECK (idle_disposition IS NULL OR (status = 'idle' AND idle_disposition IN (
+        -- codegen:SessionIdleDisposition:start
+        'completed', 'user_stopped', 'turn_error', 'interrupted'
+        -- codegen:SessionIdleDisposition:end
+    ))),
     CHECK (
         (provider_id IS NULL AND model IS NULL) OR
         (provider_id IS NOT NULL AND model IS NOT NULL AND

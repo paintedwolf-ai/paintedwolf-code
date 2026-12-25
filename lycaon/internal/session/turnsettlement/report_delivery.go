@@ -72,7 +72,7 @@ func (m *Service) settleReport(ctx context.Context, sess *api.Session, entry *de
 		delivered, err := m.deliverReport(ctx, sess, *entry, facts.ProgressSessionID)
 		if delivered {
 			loop.Nudges.ResetSettlement(sess.ID)
-			m.publishIdle(ctx, sess.ID, api.SessionIdleDispositionCompleted, nil)
+			m.publishIdle(ctx, sess.ID, nil)
 			return loopwake.UserTurnReportDelivered
 		}
 		if err != nil {

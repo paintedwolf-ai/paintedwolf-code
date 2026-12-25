@@ -45,6 +45,7 @@ type SessionRepository interface {
 	SessionTreeMembers(ctx context.Context, rootID string) ([]SessionTreeMember, error)
 	SetMode(ctx context.Context, id string, mode api.SessionMode) (*api.Session, error)
 	SetPostureTx(ctx context.Context, tx *sql.Tx, sessionID string, posture api.SessionPosture) error
+	SetSessionIdle(ctx context.Context, id string, disposition api.SessionIdleDisposition) error
 	SetSessionStatus(ctx context.Context, id string, status api.SessionStatus) error
 	SetSessionStatusEvent(
 		ctx context.Context,

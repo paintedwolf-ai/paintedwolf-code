@@ -1,6 +1,7 @@
 import type { LycaonClient } from "../../api/client.ts";
 import type { Message, RewindSessionResponse } from "../../api/types.ts";
 import type { Project } from "../../api/types.ts";
+import { refreshSessionSnapshot } from "../../api/session-snapshot-refresh.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import {
   clearComposerDocumentAttachments,
@@ -80,6 +81,8 @@ export async function runRewind(
     transcript,
     deps.projects,
   );
+  // The removed turn takes its outcome with it.
+  await refreshSessionSnapshot(deps.appStore, deps.client, deps.sessionId).catch(() => undefined);
 
   const destination = {
     projectId: deps.projectId,

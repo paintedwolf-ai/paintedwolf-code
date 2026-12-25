@@ -83,6 +83,7 @@ describe("runRewind", () => {
         ...extra,
       })),
       listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0 })),
+      getSession: vi.fn(async () => { throw new Error("session unavailable"); }),
     };
     return client as typeof client & LycaonClient;
   }

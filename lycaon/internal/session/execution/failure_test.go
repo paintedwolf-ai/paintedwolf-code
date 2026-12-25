@@ -74,6 +74,6 @@ func TestStatusPublishIdleWithMessageOverride(t *testing.T) {
 	hub := events.NewMemoryHub()
 	status := NewStatus(sessionStore.Sessions, sessionStore.Transcript)
 	status.SetPublisher(&events.Publisher{Hub: hub})
-	status.PublishIdle(t.Context(), sess.ID, api.SessionIdleDispositionCompleted)
-	status.PublishIdleWithMessage(t.Context(), sess.ID, api.SessionIdleDispositionCompleted, "Workflow phase plan is waiting on open gate(s): test (WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT).")
+	status.PublishIdle(t.Context(), sess.ID)
+	status.PublishIdleWithMessage(t.Context(), sess.ID, "Workflow phase plan is waiting on open gate(s): test (WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT).")
 }

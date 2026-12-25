@@ -5,7 +5,6 @@ import { createAppStore } from "../store/app-state.ts";
 import { type AppStore } from "../store/app-state-model.ts";
 import { createNoticeStore, registerNoticePublisher } from "../notices/notice-store.ts";
 import { selectSessionNotices } from "../notices/notice-select.ts";
-import { resetTurnOutcomesForTests, sessionIdleDisposition } from "../chat/recovery/turn-outcome.ts";
 import { resetSessionEventRevisions, subscribeEvents, type EventSubscription } from "./events.ts";
 import type { LLMCallEvent, SessionEvent, SessionHostError } from "./types.ts";
 import { createLycaonClient } from "./client-impl.ts";
@@ -30,7 +29,6 @@ const hostError: SessionHostError = {
 afterEach(() => {
   for (const subscription of subscriptions.splice(0)) void subscription.close();
   registerNoticePublisher(null);
-  resetTurnOutcomesForTests();
 });
 
 function setup(mode: Session["mode"] = "agent", started = true) {
@@ -235,7 +233,7 @@ describe("session event revision ordering", () => {
       status: "idle", title: "Current title", current_turn: 2,
       ui: { pending_workflow_start: null },
     });
-    expect(sessionIdleDisposition(sessionId)).toBe("turn_error");
+    expect(store.state.currentSession?.idle_disposition).toBe("turn_error");
     expect(selectSessionNotices(notices.index(), sessionId)).toHaveLength(1);
   });
 
@@ -284,7 +282,7 @@ describe("session event revision ordering", () => {
     ]);
 
     expect(store.state.currentSession).toMatchObject({ status: "idle", title: "Current title", current_turn: 2, ui });
-    expect(sessionIdleDisposition(sessionId)).toBe("turn_error");
+    expect(store.state.currentSession?.idle_disposition).toBe("turn_error");
     expect(selectSessionNotices(notices.index(), sessionId)).toHaveLength(1);
     expect(dispatched.handler).toHaveBeenCalledOnce();
     expect(dispatched.invalidate).toHaveBeenCalledOnce();
@@ -311,7 +309,7 @@ describe("session event revision ordering", () => {
     expect(store.state.currentSession).toMatchObject({ status: "busy", title: "Current title", current_turn: 2, ui });
     expect(store.state.sessionActivity[sessionId]?.promptSubmissions).toEqual([{ id: "accepted-prompt" }]);
     expect(store.state.pendingSends[sessionId]).toHaveLength(1);
-    expect(sessionIdleDisposition(sessionId)).toBeUndefined();
+    expect(store.state.currentSession?.idle_disposition).toBeUndefined();
     expect(second.handler).not.toHaveBeenCalled();
     expect(second.invalidate).not.toHaveBeenCalled();
   });
