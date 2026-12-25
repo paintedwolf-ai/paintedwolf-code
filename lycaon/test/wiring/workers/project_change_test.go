@@ -1,15 +1,20 @@
 package workers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/project"
@@ -203,71 +208,163 @@ func (p *changingProject) requireClaimRenewed(job string) {
 	})
 }
 
-type duringRemoval struct{}
+// removalRegistry stops a removal once it holds the project and before it looks
+// at the workers. The records of the workers go with a deleted project, so
+// deleting reads them first.
+type removalRegistry struct {
+	project.Registry
+	gate      *project.MutationGate
+	held, met chan struct{}
+	once      sync.Once
+	deleting  func()
+}
 
-// removalRegistry runs what the request carries once the removal holds the
-// project and before it looks at the workers.
-type removalRegistry struct{ project.Registry }
-
-func (r removalRegistry) Get(ctx context.Context, id string) (*project.Project, error) {
-	if during, ok := ctx.Value(duringRemoval{}).(func()); ok {
-		during()
+func (r *removalRegistry) Get(ctx context.Context, id string) (*project.Project, error) {
+	if r.gate.MutationDrained(id) {
+		r.once.Do(func() {
+			close(r.held)
+			select {
+			case <-r.met:
+			case <-ctx.Done():
+			}
+		})
 	}
 	return r.Registry.Get(ctx, id)
+}
+
+func (r *removalRegistry) GetForRemoval(ctx context.Context, id string) (*project.Project, error) {
+	return r.Get(ctx, id)
+}
+
+func (r *removalRegistry) Delete(ctx context.Context, id string) error {
+	r.deleting()
+	return r.Registry.Delete(ctx, id)
+}
+
+// removalOutcome is what a person hears from one removal.
+type removalOutcome struct {
+	removed bool
+	code    string
+	workers int
+	text    string
+}
+
+func (p *changingProject) call(method, path string, body any) []byte {
+	p.t.Helper()
+	raw, err := json.Marshal(body)
+	testutil.FailErr(p.t, "encode the request", err)
+	req := httptest.NewRequestWithContext(p.ctx, method, "/v1/projects/"+p.sess.ProjectID+path, bytes.NewReader(raw))
+	req.Header.Set("Authorization", "Bearer "+p.h.APIToken)
+	req.Header.Set("Content-Type", "application/json")
+	answer := httptest.NewRecorder()
+	p.h.Server.ServeHTTP(answer, req)
+	return answer.Body.Bytes()
+}
+
+func (p *changingProject) decode(raw []byte, out any) {
+	p.t.Helper()
+	if err := json.Unmarshal(raw, out); err != nil {
+		p.t.Fatalf("read the answer %s: %v", raw, err)
+	}
+}
+
+// removeFolder answers only when it is done, so it runs beside the test.
+func (p *changingProject) removeFolder(rootID string, force bool) (outcome func() removalOutcome) {
+	p.t.Helper()
+	answered := make(chan []byte, 1)
+	go func() { answered <- p.call(http.MethodDelete, fmt.Sprintf("/roots/%s?force=%v", rootID, force), nil) }()
+	return func() removalOutcome {
+		p.t.Helper()
+		raw := testutil.Receive(p.t, "the removal answers", answered)
+		var answer struct {
+			Project *api.Project `json:"project"`
+			Code    string       `json:"code"`
+			Details struct {
+				Workers []json.RawMessage `json:"workers"`
+			} `json:"details"`
+		}
+		p.decode(raw, &answer)
+		return removalOutcome{removed: answer.Project != nil && len(answer.Project.Roots) == 0, code: answer.Code, workers: len(answer.Details.Workers), text: string(raw)}
+	}
+}
+
+func (p *changingProject) removeProject(force bool) (outcome func() removalOutcome) {
+	p.t.Helper()
+	var assessment api.ProjectRemovalAssessment
+	p.decode(p.call(http.MethodGet, "/removal-assessment", nil), &assessment)
+	operation := uuid.NewString()
+	p.call(http.MethodPost, "/removals", api.ProjectRemovalRequest{OperationID: operation, AssessmentToken: assessment.AssessmentToken, Force: force})
+	return func() removalOutcome {
+		p.t.Helper()
+		var raw []byte
+		var result api.ProjectRemovalResult
+		testutil.WaitFor(p.t, "the removal ends", func() bool {
+			raw = p.call(http.MethodGet, "/removals/"+operation, nil)
+			p.decode(raw, &result)
+			return result.ProjectState != "unknown"
+		})
+		return removalOutcome{removed: result.ProjectState == "deleted", code: result.FailureCode, workers: result.Workers, text: string(raw)}
+	}
 }
 
 // A removal and the turn that waits for it do not wait for each other: the plain
 // one asks and leaves the worker to run, the forced one ends it before its turn.
 func TestARemovalMeetsAWorkerThatWaitsForIt(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
-	for name, force := range map[string]bool{"plain": false, "forced": true} {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		wholeProject, force bool
+	}{
+		{name: "folder/plain"},
+		{name: "folder/forced", force: true},
+		{name: "project/plain", wholeProject: true},
+		{name: "project/forced", wholeProject: true, force: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			p := newChangingProject(t, reportsAtOnce)
-			roots := p.h.Server.Admin.Project.Roots
-			registered, err := roots.Registry.Get(p.ctx, p.sess.ProjectID)
+			admin := p.h.Server.Admin.Project
+			registered, err := admin.Roots.Registry.Get(p.ctx, p.sess.ProjectID)
 			testutil.FailErr(t, "read the project", err)
-			roots.Registry = removalRegistry{roots.Registry}
+			reg := &removalRegistry{Registry: admin.Roots.Registry, gate: p.gate,
+				held: make(chan struct{}), met: make(chan struct{})}
+			admin.Roots.Registry, admin.Removal.Registry = reg, reg
 			p.h.Start(t)
 
-			var job string
-			during := func() {
-				if job == "" {
-					job = p.startReader()
-					p.awaitTurnAtGate(job)
-				}
+			var outcome func() removalOutcome
+			if tc.wholeProject {
+				outcome = p.removeProject(tc.force)
+			} else {
+				outcome = p.removeFolder(registered.Roots[0].ID, tc.force)
 			}
-			path := "/v1/projects/" + p.sess.ProjectID + "/roots/" + registered.Roots[0].ID
-			if force {
-				path += "?force=true"
-			}
-			req := httptest.NewRequestWithContext(context.WithValue(p.ctx, duringRemoval{}, during), http.MethodDelete, path, nil)
-			req.Header.Set("Authorization", "Bearer "+p.h.APIToken)
-			answer := httptest.NewRecorder()
-			p.h.Server.ServeHTTP(answer, req)
+			testutil.AwaitClosed(t, "the removal holds the project", reg.held)
+			job := p.startReader()
+			p.awaitTurnAtGate(job)
+			var ended api.WorkerStatus
+			var attempts []string
+			note := func() { ended, attempts = p.task(job).Status, p.attempts(job) }
+			reg.deleting = note
+			close(reg.met)
 
-			if force {
-				if answer.Code != http.StatusOK {
-					t.Fatalf("forced removal = %d %s", answer.Code, answer.Body.String())
+			if !tc.force {
+				got := outcome()
+				if got.removed || got.code != string(api.ApiErrorCodeRootBusy) || got.workers != 1 {
+					t.Fatalf("plain removal = %s, want the question to name the worker", got.text)
 				}
-				p.requireOneAttempt(job, api.WorkerStatusCanceled, "canceled")
-				if got := p.calls.Load(); got != 0 {
-					t.Errorf("the stopped worker asked its model %d times, want none", got)
-				}
+				p.requireOneAttempt(job, api.WorkerStatusComplete, "succeeded")
 				return
 			}
-			var busy struct {
-				Code    string `json:"code"`
-				Details struct {
-					Workers []struct {
-						JobID string `json:"job_id"`
-					} `json:"workers"`
-				} `json:"details"`
+			if got := outcome(); !got.removed {
+				t.Fatalf("forced removal = %s, want it done", got.text)
 			}
-			testutil.FailErr(t, "read the answer", json.Unmarshal(answer.Body.Bytes(), &busy))
-			if busy.Code != string(api.ApiErrorCodeRootBusy) || len(busy.Details.Workers) != 1 || busy.Details.Workers[0].JobID != job {
-				t.Fatalf("plain removal = %d %s, want the question to name the worker", answer.Code, answer.Body.String())
+			if !tc.wholeProject {
+				note()
 			}
-			p.requireOneAttempt(job, api.WorkerStatusComplete, "succeeded")
+			if ended != api.WorkerStatusCanceled || !slices.Equal(attempts, []string{"canceled"}) {
+				t.Errorf("worker = %s with attempts %v, want it canceled in its one attempt", ended, attempts)
+			}
+			if got := p.calls.Load(); got != 0 {
+				t.Errorf("the stopped worker asked its model %d times, want none", got)
+			}
 		})
 	}
 }
