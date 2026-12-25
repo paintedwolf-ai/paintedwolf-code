@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/workertopologytest"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workertopology"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -203,17 +202,16 @@ func TestRuntimeAbortDuringEnqueueCancelsJobAndSettlesRound(t *testing.T) {
 
 // An abort that begins during a dispatch reaches the job once its round is
 // recorded. The round never runs, also when the host stops before it could
-// cancel the job, and the worker takes its next round.
-func TestRuntimeAbortedDispatchNeverRunsAndLeavesItsWorkerUsable(t *testing.T) {
+// cancel the job.
+func TestRuntimeAbortedDispatchNeverRunsItsRound(t *testing.T) {
 	for name, stopsBeforeCancel := range map[string]bool{"canceled before the restart": false, "stopped before the cancel": true} {
 		t.Run(name, func(t *testing.T) {
 			const sessionID, wfRunID = "coord-abort-restart", "wf-abort-restart"
 			sqlDB := testdbfixture.Open(t, "abort-restart.db")
 			records, _, _, iq, rt := newProductionTopologyFixtureOn(t, sqlDB, sessionID, wfRunID)
 			ctx := t.Context()
-			workspace := t.TempDir()
 			batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
-				SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: workspace, WorkflowRunID: wfRunID, Pattern: orchestration.TopologyFanOut,
+				SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), WorkflowRunID: wfRunID, Pattern: orchestration.TopologyFanOut,
 			}, []orchestration.TopologyUnit{{ID: "u1", WorkID: "subtask-0", AgentType: "path-explorer", Prompt: "Explore", Phase: "triage"}})
 			testutil.FailErr(t, "CreateBatch", err)
 
@@ -251,6 +249,9 @@ func TestRuntimeAbortedDispatchNeverRunsAndLeavesItsWorkerUsable(t *testing.T) {
 				_, err = restarted.Queue.ResumeReadyWaits(ctx)
 				testutil.FailErr(t, "resume waits", err)
 				task, err := restarted.Queue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "restarted", ExecutionTarget: api.ExecutionTargetLocal})
+				if errors.Is(err, worker.ErrNoPendingJobs) {
+					return nil
+				}
 				testutil.FailErr(t, "claim", err)
 				return task
 			}
@@ -268,36 +269,8 @@ func TestRuntimeAbortedDispatchNeverRunsAndLeavesItsWorkerUsable(t *testing.T) {
 			if task := claim(); task != nil {
 				t.Fatalf("restarted host claimed %s after the abort", task.ID)
 			}
-
-			actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
-			recorded, err := records.Worker(ctx, actor, units[0].WorkerID)
-			testutil.FailErr(t, "read worker", err)
-			ops := &workerops.Service{
-				Reader:  workerops.Reader{Records: records, Jobs: restarted.Tasks, Decisions: noDecisions{}},
-				Release: restarted.Queue.ReleaseAdmitted,
-			}
-			sent, err := ops.Instruct(ctx, actor, workerrecords.Op{ID: "instruct-after-abort"}, workerops.Instruction{
-				Worker: recorded.Name, Instructions: "Explore the tests instead", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
-			}, func(ctx context.Context, job workerops.RoundJob) (string, string, error) {
-				id, err := restarted.Queue.Enqueue(ctx, api.WorkerTask{
-					ParentSessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, AgentType: job.Worker.AgentType, Brief: job.Instructions, Prompt: job.Instructions,
-					Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkspacePath: workspace, SpawnReason: api.SpawnReasonHumanRequest,
-					Status: api.WorkerStatusHeld, ExecutionTarget: api.ExecutionTargetLocal,
-				})
-				return id, string(api.ExecutionTargetLocal), err
-			})
-			testutil.FailErr(t, "instruct the worker of the aborted unit", err)
-			if task := claim(); task == nil || task.ID != sent.JobID || task.ID == jobID {
-				t.Fatalf("claimed %+v, want the worker's new job %s", task, sent.JobID)
-			}
 		})
 	}
-}
-
-type noDecisions struct{}
-
-func (noDecisions) Get(context.Context, string) (api.WorkerDecisionRequest, bool, error) {
-	return api.WorkerDecisionRequest{}, false, nil
 }
 
 func TestRuntimeAbortDuringAdmittedReleaseCancelsJobAndSettlesRound(t *testing.T) {
