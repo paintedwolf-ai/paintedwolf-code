@@ -123,10 +123,13 @@ func (t *tracer) containerWrites(instr ssa.Instruction, written writers) []ssa.V
 		if place, ok := instr.Addr.(*ssa.IndexAddr); ok {
 			return []ssa.Value{place.X}
 		}
+		if base := t.memberStructBase(instr.Addr); base != nil {
+			return []ssa.Value{base}
+		}
 	case ssa.CallInstruction:
 		common := instr.Common()
 		if builtin, ok := common.Value.(*ssa.Builtin); ok {
-			if slices.Contains([]string{"delete", "clear", "copy"}, builtin.Name()) {
+			if slices.Contains([]string{"append", "delete", "clear", "copy"}, builtin.Name()) {
 				return common.Args[:1]
 			}
 			return nil
@@ -155,8 +158,9 @@ func isContainer(typ types.Type) bool {
 	return false
 }
 
-// parameterWriters finds the maps and lists each function changes for its
-// callers, directly or through the functions it calls.
+// parameterWriters finds the container parameters each function changes for its
+// callers, directly, through nested containers, through phis, or through helpers,
+// using the same origin analysis as direct write checks.
 func (t *tracer) parameterWriters(functions []*ssa.Function) writers {
 	out := writers{}
 	for changed := true; changed; {
@@ -165,35 +169,25 @@ func (t *tracer) parameterWriters(functions []*ssa.Function) writers {
 			for _, block := range fn.Blocks {
 				for _, instr := range block.Instrs {
 					for _, target := range t.containerWrites(instr, out) {
-						index := parameterIndex(target)
-						if index < 0 || out[fn][index] {
-							continue
+						for o := range t.ask(target, container, instr) {
+							if o.kind != param || o.aspect != container || o.shallow || out[fn][o.index] {
+								continue
+							}
+							if out[fn] == nil {
+								out[fn] = map[int]bool{}
+							}
+							out[fn][o.index], changed = true, true
 						}
-						if out[fn] == nil {
-							out[fn] = map[int]bool{}
-						}
-						out[fn][index], changed = true, true
 					}
 				}
 			}
 		}
-	}
-	return out
-}
-
-// parameterIndex returns the parameter a container is, or -1.
-func parameterIndex(v ssa.Value) int {
-	switch v := v.(type) {
-	case *ssa.Parameter:
-		return slices.Index(v.Parent().Params, v)
-	case *ssa.Phi:
-		for _, edge := range v.Edges {
-			if p, ok := edge.(*ssa.Parameter); ok {
-				return slices.Index(p.Parent().Params, p)
-			}
+		if t.changed {
+			t.settle()
+			changed = true
 		}
 	}
-	return -1
+	return out
 }
 
 // changes lists what a function writes into refusals and their facts.
@@ -206,8 +200,6 @@ func (t *tracer) changes(fn *ssa.Function, written writers) []change {
 					out = append(out, change{at: instr, pos: store.Pos(), target: field.X, aspect: refusal})
 				} else if t.holdsRefusal(store.Addr) {
 					out = append(out, change{at: instr, pos: store.Pos(), target: store.Addr, aspect: refusal})
-				} else if base := t.memberStructBase(store.Addr); base != nil {
-					out = append(out, change{at: instr, pos: store.Pos(), target: base, aspect: container})
 				}
 			}
 			for _, target := range t.containerWrites(instr, written) {

@@ -294,3 +294,111 @@ func facts(r *toolrejection.ToolReject) map[string]any { return r.Data }
 		})
 	}
 }
+
+func TestRefusalsThroughHelperNestedPhiAndAppend(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, refusalwrites.Family, "refusals-are-changed-only-as-copies")
+	const head = `package owner
+
+import (
+	"maps"
+	"slices"
+
+	"github.com/lycaon/lycaon/internal/toolrejection"
+)
+
+var _, _ = maps.Clone[map[string]any], slices.Clone[[]string]
+
+func mutateNested(facts map[string]any) {
+	if list, ok := facts["items"].([]string); ok {
+		list[0] = "x"
+	}
+}
+
+func copyNested(facts map[string]any) {
+	if list, ok := facts["items"].([]string); ok {
+		cp := slices.Clone(list)
+		cp[0] = "x"
+	}
+}
+
+func mutateNestedThroughShallowClone(facts map[string]any) {
+	cp := maps.Clone(facts)
+	if list, ok := cp["items"].([]string); ok {
+		list[0] = "x"
+	}
+}
+
+func writeChosen(cond bool, a, b map[string]any) {
+	m := a
+	if cond {
+		m = b
+	}
+	m["place"] = 1
+}
+
+func resetList(list []string, x string) []string {
+	return append(list[:0], x)
+}
+`
+	const ownerFile = "internal/owner/owner.go"
+	const funcKey = "github.com/lycaon/lycaon/internal/owner.f"
+	for name, tc := range map[string]struct {
+		source string
+		sites  int
+	}{
+		"nested list written through helper": {
+			source: `func f(r *toolrejection.ToolReject) { mutateNested(r.Data) }`,
+			sites:  1,
+		},
+		"nested list copied before write in helper": {
+			source: `func f(r *toolrejection.ToolReject) { copyNested(r.Data) }`,
+		},
+		"nested list written through helper on cloned refusal": {
+			source: `func f(r *toolrejection.ToolReject) { mutateNested(r.Clone().Data) }`,
+		},
+		"nested list written through shallow clone in helper": {
+			source: `func f(r *toolrejection.ToolReject) { mutateNestedThroughShallowClone(r.Data) }`,
+			sites:  1,
+		},
+		"second parameter of phi written through helper": {
+			source: `func f(cond bool, r *toolrejection.ToolReject) { writeChosen(cond, map[string]any{}, r.Data) }`,
+			sites:  1,
+		},
+		"second parameter of phi copied before helper": {
+			source: `func f(cond bool, r *toolrejection.ToolReject) { writeChosen(cond, map[string]any{}, maps.Clone(r.Data)) }`,
+		},
+		"append overwrites resliced refusal list": {
+			source: `func f(r *toolrejection.ToolReject) { _ = append(r.Redirect.References[:0], "x") }`,
+			sites:  1,
+		},
+		"append on cloned refusal list": {
+			source: `func f(r *toolrejection.ToolReject) { _ = append(slices.Clone(r.Redirect.References)[:0], "x") }`,
+		},
+		"append through helper overwrites refusal list": {
+			source: `func f(r *toolrejection.ToolReject) { _ = resetList(r.Redirect.References, "x") }`,
+			sites:  1,
+		},
+		"append through helper on cloned refusal list": {
+			source: `func f(r *toolrejection.ToolReject) { _ = resetList(slices.Clone(r.Redirect.References), "x") }`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			outcome := invariantstest.Passes
+			if tc.sites > 0 {
+				outcome = invariantstest.Violates
+			}
+			corpus := invariantstest.Fixture(t, map[string]string{
+				"lycaon/internal/toolrejection/tool_reject.go": refusalFixture,
+				"lycaon/" + ownerFile:                          head + "\n" + tc.source + "\n",
+			})
+			defer corpus.Close()
+			result := invariants.Evaluate(corpus, rule)
+			invariantstest.Expect(t, result, outcome, tc.sites)
+			if outcome == invariantstest.Violates {
+				invariantstest.ExpectSite(t, result.Violations, ownerFile, 44, funcKey)
+			}
+		})
+	}
+}

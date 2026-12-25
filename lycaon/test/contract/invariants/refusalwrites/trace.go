@@ -347,8 +347,11 @@ func (t *tracer) found(outer ssa.Value, a aspect, at ssa.Instruction, seen map[v
 	}
 	out := origins{}
 	for o := range t.trace(outer, container, at, seen) {
-		if o.kind == made && o.shallow {
+		switch {
+		case o.kind == made && o.shallow:
 			o = origin{kind: held, why: "whose nested values were not copied with Clone"}
+		case o.kind == param && o.shallow:
+			o.shallow = false
 		}
 		out[o] = true
 	}
@@ -594,7 +597,19 @@ func (t *tracer) result(call *ssa.Call, index int, a aspect, seen map[visit]bool
 	out := origins{}
 	for o := range t.summary(question{fn, index, a}) {
 		if o.kind == param {
-			out.add(t.trace(common.Args[o.index], o.aspect, call, seen))
+			for sub := range t.trace(common.Args[o.index], o.aspect, call, seen) {
+				if o.shallow {
+					switch {
+					case sub.kind == param && sub.aspect == container:
+						sub.shallow = true
+					case sub.isViolation() || (sub.kind == made && sub.shallow):
+						sub = origin{kind: made, shallow: true}
+					default:
+						sub = origin{kind: made}
+					}
+				}
+				out[sub] = true
+			}
 			continue
 		}
 		out[o] = true
@@ -613,12 +628,21 @@ func (t *tracer) standard(call *ssa.Call, a aspect, seen map[visit]bool) origins
 	common := call.Common()
 	if a == container {
 		if (isStandard(common, "maps", "Clone") || isStandard(common, "slices", "Clone")) && len(common.Args) > 0 {
+			out := origins{}
 			for o := range t.trace(common.Args[0], container, call, seen) {
-				if o.isViolation() || (o.kind == made && o.shallow) {
-					return one(origin{kind: made, shallow: true})
+				switch {
+				case o.kind == param && o.aspect == container:
+					out[origin{kind: param, aspect: container, index: o.index, shallow: true}] = true
+				case o.isViolation() || (o.kind == made && o.shallow):
+					out[origin{kind: made, shallow: true}] = true
+				default:
+					out[origin{kind: made}] = true
 				}
 			}
-			return one(origin{kind: made})
+			if len(out) == 0 {
+				return one(origin{kind: made})
+			}
+			return out
 		}
 		return one(origin{kind: foreign})
 	}
