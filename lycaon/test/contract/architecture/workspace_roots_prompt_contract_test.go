@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/scope"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/rootfacts"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -58,7 +59,8 @@ func TestWorkspaceRootsPromptMarksSessionFolderAndOmittedCount(t *testing.T) {
 			}
 			workspace := scope.New(nil)
 			workspace.SetProjects(reg)
-			rows, rootCount, activePath, omitted := workspace.PromptRootRows(ctx, sess)
+			rows, rootCount, activePath, omitted, err := workspace.PromptRootRows(ctx, sess)
+			testutil.FailErr(t, "prompt root rows", err)
 
 			listed := min(tc.rootCount, pongoplain.MaxCollectionItems)
 			if rootCount != tc.rootCount || len(rows) != listed || omitted != tc.rootCount-listed || activePath != active.Path {
