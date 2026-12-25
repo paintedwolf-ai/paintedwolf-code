@@ -14,7 +14,7 @@ func (e *Engine) EndStoppedSessionsTx(ctx context.Context, tx *sql.Tx, sessionID
 		return nil
 	}
 	return e.store.EndSessionsTx(ctx, tx, sessionIDs, TerminalSessionStopped, func(sub *Subscription) DeliveryEnvelope {
-		return e.fires.terminalNotice(sub, TerminalSessionStopped)
+		return e.deliveries.fires.terminalNotice(sub, TerminalSessionStopped)
 	})
 }
 

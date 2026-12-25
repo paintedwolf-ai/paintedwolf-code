@@ -445,7 +445,7 @@ func (e *Engine) EndUnreadable(ctx context.Context, caller RouteContext, handle 
 	}
 	if notice == nil && e.store != nil {
 		e.live.mu.Lock()
-		owed := e.fires.terminalNotice(sub, reason)
+		owed := e.deliveries.fires.terminalNotice(sub, reason)
 		e.live.mu.Unlock()
 		replaced, err := e.store.ReplaceUnreadable(ctx, owed)
 		if err != nil {
