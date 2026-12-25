@@ -2,6 +2,7 @@ package commandprogram
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"slices"
 	"sync"
@@ -34,10 +35,18 @@ func newStatementStarts() *statementStarts {
 	return &statementStarts{begun: map[statementKey]bool{}, behind: map[statementKey]UnstartedStatement{}}
 }
 
-func (f *frame) markBegun(s commandsurface.Statement) {
+// markBegun records the statement once for its run, however often a loop or a
+// call returns to it.
+func (f *frame) markBegun(ctx context.Context, s commandsurface.Statement) error {
+	key := statementKey{f.parent.SourceUnitID, s.ID}
 	f.starts.mu.Lock()
-	defer f.starts.mu.Unlock()
-	f.starts.begun[statementKey{f.parent.SourceUnitID, s.ID}] = true
+	known := f.starts.begun[key]
+	f.starts.begun[key] = true
+	f.starts.mu.Unlock()
+	if known || f.e.ports.Executions == nil {
+		return nil
+	}
+	return f.e.ports.Executions.BeginStatement(ctx, s.ID)
 }
 
 // halted reports that err ends this run here. A stream its reader closed ends

@@ -310,7 +310,10 @@ type NestedCommand interface {
 
 // ExecutionRecorder records an execution the evaluator runs itself before any
 // descendant is dispatched, and settles it with its record once.
+// BeginStatement records that a run came to a statement, which a branch, a
+// loop or an assignment shows by no execution of its own.
 type ExecutionRecorder interface {
+	BeginStatement(context.Context, commandsurface.NodeID) error
 	BeginExecution(context.Context, toolcontract.OperationInvocation, string) error
 	SettleExecution(context.Context, toolcontract.OperationInvocation, ChildRecord) error
 }
