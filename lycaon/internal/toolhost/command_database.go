@@ -147,10 +147,13 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					outcome.EffectCertainty = toolcontract.EffectCompleted
 					outcome.Evidence = toolcontract.OperationEvidence{Owner: spec.Owner, OwnerRef: execution, Kind: "session-database", EvidenceRef: fmt.Sprintf("%s/%d/%d", receipt.OperationID, receipt.Ordinal, receipt.Generation)}
 				}
-				if shell.Kind(err) == shell.Uncertain {
+				// The kind already orders what ended the statement: a caller
+				// that left hides neither an unknown commit nor a limit.
+				reason := shell.Kind(err)
+				if reason == shell.Uncertain {
 					outcome.EffectCertainty = toolcontract.EffectUnknown
 				}
-				if ctx.Err() != nil {
+				if ctx.Err() != nil && (err == nil || reason == shell.Interrupted) {
 					outcome.Terminal = toolcontract.ProducerInterrupted
 					outcome.Status = 130
 					outcome.PublicationEligible = false
@@ -162,7 +165,6 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 						outcome.Status = 1
 						return outcome, witness
 					}
-					reason := shell.Kind(err)
 					cause := DatabaseStop(reason, err, result)
 					if reason == shell.ReviewDenied && gate.Challenged() {
 						cause.Data["database_review"] = true
