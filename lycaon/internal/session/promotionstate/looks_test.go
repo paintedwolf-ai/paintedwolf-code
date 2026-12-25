@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -206,6 +207,8 @@ func TestBoardsOfOtherChatsAreLookedAtMeanwhile(t *testing.T) {
 		service, open, _ := looked(t, l)
 		other := open
 		other.SessionID = "other chat"
+		other.Tasks = slices.Clone(open.Tasks)
+		other.Tasks[0].ParentSessionID = other.SessionID
 		service.Published(open)
 		<-l.started
 		service.Published(other)

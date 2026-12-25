@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/filelock"
@@ -20,7 +22,9 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/odvcencio/gotreesitter"
 )
 
 // Whatever happens between two looks at a result, and however little of it a
@@ -227,6 +231,69 @@ func TestALookHoldsNothing(t *testing.T) {
 		if read(); looks == before {
 			t.Errorf("reading the %s took no look", name)
 		}
+	}
+}
+
+// observed looks with a context that a test gives.
+type observed struct {
+	promotionstate.Landing
+	with func(context.Context) context.Context
+}
+
+func (o observed) Judge(ctx context.Context, open promotionstate.Open, jobIDs []string) (map[string]overlayplan.Judged, error) {
+	return o.Landing.Judge(o.with(ctx), open, jobIDs)
+}
+
+func (o observed) Compose(ctx context.Context, open promotionstate.Open, jobIDs []string) (promotionstate.Composed, error) {
+	return o.Landing.Compose(o.with(ctx), open, jobIDs)
+}
+
+// Results that share files are tried alone and on each other. No text that comes out is
+// parsed twice, and after a change in the project only the texts it makes are.
+func TestALookParsesEachTextOnce(t *testing.T) {
+	h := newHost(t)
+	files := []string{"a.go", "b.go", "c.go"}
+	text := func(file, first, middle, last string) string {
+		return fmt.Sprintf("package looks\n\n// %s\nvar first = %s\n\nvar middle = %s\n\nvar last = %s\n", file, first, middle, last)
+	}
+	one, two := map[string]string{}, map[string]string{}
+	for _, file := range files {
+		write(t, filepath.Join(h.roots["root-a"], file), text(file, "1", "1", "1"))
+		one[file], two[file] = text(file, "2", "1", "1"), text(file, "1", "1", "2")
+	}
+	h.stage(t, "one", nil, one)
+	h.stage(t, "two", nil, two)
+	var mu sync.Mutex
+	parsed := map[string]int{}
+	h.promotion.SetLanding(observed{h.merge, func(ctx context.Context) context.Context {
+		return tsparse.WithParseObserver(ctx, func(_ *gotreesitter.Language, src []byte) {
+			mu.Lock()
+			defer mu.Unlock()
+			parsed[string(src)]++
+		})
+	}})
+	want := map[string]int{}
+	look := func(when, file, middle string) {
+		t.Helper()
+		if got := rows(t, h.readers(coordinator).OverlayConflicts); len(got) != 2*len(files) {
+			t.Fatalf("%s: read %+v", when, got)
+		}
+		if file != "" {
+			want[text(file, "2", middle, "1")], want[text(file, "1", middle, "2")], want[text(file, "2", middle, "2")] = 1, 1, 1
+		}
+	}
+	for _, file := range files[1:] {
+		want[text(file, "2", "1", "1")], want[text(file, "1", "1", "2")], want[text(file, "2", "1", "2")] = 1, 1, 1
+	}
+	look("first", files[0], "1")
+	if !maps.Equal(parsed, want) {
+		t.Errorf("the first look parsed %v, want %v", parsed, want)
+	}
+	look("again", "", "")
+	write(t, filepath.Join(h.roots["root-a"], files[0]), text(files[0], "1", "3", "1"))
+	look("after a change", files[0], "3")
+	if !maps.Equal(parsed, want) {
+		t.Errorf("after a change in the project %v were parsed, want %v", parsed, want)
 	}
 }
 
