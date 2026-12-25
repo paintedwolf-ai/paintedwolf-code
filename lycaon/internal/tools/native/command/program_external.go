@@ -144,14 +144,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	opts.Started = func(pid int) { noteJobProcess(ctx, pid, launchArgv) }
 	async, err := lycexec.StartPipelineAsync(ctx, []lycexec.Stage{{Name: launchArgv[0], Args: launchArgv[1:]}}, opts, nonNilWriter(streams.Output), nonNilWriter(streams.Error))
 	if err != nil {
-		if ctx.Err() != nil {
-			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, errors.Join(ctx.Err(), err)
-		}
-		if errors.Is(err, exec.ErrNotFound) || confine.IsCommandNotFound(err) {
-			_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "bash: %s: command not found\n", argv[0])
-			return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
-		}
-		return externalLaunchFailure(err, toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}), err
+		return l.startFailure(ctx, err, argv[0], nonNilWriter(streams.Error))
 	}
 	logExternalLaunchProvenance(ctx, request.Invocation.Identity.ExecutionID, async.ExecutablePath())
 	if bound.directIPApplied {
@@ -208,6 +201,21 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		return result, errors.Join(waitErr, launchClosure{run.Stages[0]})
 	}
 	return result, waitErr
+}
+
+// startFailure settles a launch whose program did not start.
+func (l ExternalStages) startFailure(ctx context.Context, err error, program string, stderr io.Writer) (toolcontract.ProducerResult, error) {
+	if ctx.Err() != nil {
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, errors.Join(ctx.Err(), err)
+	}
+	if reject := projectpaths.StartFolderReject(ctx, err, l.Cwd.DisplayPath); reject != nil {
+		return externalLaunchFailure(reject, refusedResult(policycode.CwdOutOfScope)), reject
+	}
+	if errors.Is(err, exec.ErrNotFound) || confine.IsCommandNotFound(err) {
+		_, _ = fmt.Fprintf(stderr, "bash: %s: command not found\n", program)
+		return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
+	}
+	return externalLaunchFailure(err, toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}), err
 }
 
 // Installed reports whether the confined launch would find name: the same

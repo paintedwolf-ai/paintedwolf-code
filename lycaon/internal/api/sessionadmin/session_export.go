@@ -1,16 +1,20 @@
 package sessionadmin
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/lycaon/lycaon/internal/pagecursor"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/store"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -36,8 +40,13 @@ func (s *Transcript) HandleExportSessionTranscript(w http.ResponseWriter, r *htt
 		return
 	}
 
-	page, err := s.loadFullTranscriptPage(r.Context(), id)
+	file, err := scratch.OpenAnonymous("", "transcript-export-*")
 	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	defer func() { _ = file.Close() }()
+	if err := s.writeTranscriptExport(r.Context(), file, sess, format); err != nil {
 		if errors.Is(err, store.ErrSessionNotFound) {
 			s.responses.Fail(w, wire.ApiErrorCodeSessionNotFound, "chat not found")
 			return
@@ -45,65 +54,108 @@ func (s *Transcript) HandleExportSessionTranscript(w http.ResponseWriter, r *htt
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	if page.Messages == nil {
-		page.Messages = []wire.Message{}
+	size, err := file.Seek(0, io.SeekEnd)
+	if err == nil {
+		_, err = file.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
 	}
 
+	contentType := "text/markdown; charset=utf-8"
+	if format == "json" {
+		contentType = "application/json"
+	}
 	filename := sanitizeTranscriptExportFilename(sess.Title, sess.ID, format)
 	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
-
-	switch format {
-	case "json":
-		raw, err := json.Marshal(page)
-		if err != nil {
-			s.responses.InternalError(w, r, err)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(raw)
-	default:
-		md := renderTranscriptMarkdown(page.Messages, transcriptMarkdownOpts{
-			Title:      sess.Title,
-			SessionID:  sess.ID,
-			ExportedAt: time.Now().UTC(),
-		})
-		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(md))
-	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, file)
 }
 
-// loadFullTranscriptPage walks GetTranscriptPage windows until the full
-// ascending transcript is collected (same authority as GET .../messages).
-func (s *Transcript) loadFullTranscriptPage(ctx context.Context, id string) (wire.SessionTranscriptPage, error) {
-	q := wire.TranscriptPageQuery{Limit: wire.MaxTranscriptPageLimit}
-	page, err := s.Sessions.Runner.Transcript.GetTranscriptPage(ctx, id, q)
-	if err != nil {
-		return wire.SessionTranscriptPage{}, err
-	}
-	out := wire.SessionTranscriptPage{
-		Messages:   append([]wire.Message(nil), page.Messages...),
-		TurnClocks: page.TurnClocks,
-		TurnLoads:  page.TurnLoads,
-		Watermark:  page.Watermark,
-		OrdBounds:  page.OrdBounds,
-	}
-	for page.BeforeCursor != "" {
-		pos, err := store.MessagePages.Decode(page.BeforeCursor, pagecursor.Scope(id))
-		if err != nil {
-			return wire.SessionTranscriptPage{}, err
+// writeTranscriptExport writes the finished document to a file before any of it
+// is sent: a failed read is then an error response, not a short download, and a
+// slow download does not hold the transcript's read transaction open.
+func (s *Transcript) writeTranscriptExport(ctx context.Context, file io.Writer, sess *wire.Session, format string) error {
+	out := bufio.NewWriter(file)
+	read := s.Sessions.Runner.Transcript.ReadWholeTranscript
+	var err error
+	if format == "json" {
+		document := transcriptJSON{out: out}
+		if err = read(ctx, sess.ID, document.add); err == nil {
+			err = document.finish()
 		}
-		page, err = s.Sessions.Runner.Transcript.GetTranscriptPage(ctx, id, wire.TranscriptPageQuery{
-			Limit:  wire.MaxTranscriptPageLimit,
-			Before: &pos.Ord,
+	} else {
+		var b strings.Builder
+		writeMarkdownPreamble(&b, transcriptMarkdownOpts{Title: sess.Title, SessionID: sess.ID, ExportedAt: time.Now().UTC()})
+		err = read(ctx, sess.ID, func(page wire.SessionTranscriptPage) error {
+			if err := writeMarkdownMessages(&b, page.Messages); err != nil {
+				return err
+			}
+			_, writeErr := out.WriteString(b.String())
+			b.Reset()
+			return writeErr
 		})
-		if err != nil {
-			return wire.SessionTranscriptPage{}, err
-		}
-		out.Messages = append(append([]wire.Message(nil), page.Messages...), out.Messages...)
-		maps.Copy(out.TurnClocks, page.TurnClocks)
-		maps.Copy(out.TurnLoads, page.TurnLoads)
 	}
-	return out, nil
+	if err != nil {
+		return err
+	}
+	return out.Flush()
+}
+
+// transcriptJSON writes batches of one transcript as a single
+// SessionTranscriptPage. Rows are written as they arrive; the facts about the
+// whole page follow them.
+type transcriptJSON struct {
+	out     *bufio.Writer
+	page    wire.SessionTranscriptPage
+	started bool
+	rows    int
+}
+
+const transcriptJSONRows = `{"messages":[`
+
+func (d *transcriptJSON) add(batch wire.SessionTranscriptPage) error {
+	if !d.started {
+		d.started = true
+		if _, err := d.out.WriteString(transcriptJSONRows); err != nil {
+			return err
+		}
+		d.page = batch
+		d.page.Messages = nil
+	} else {
+		maps.Copy(d.page.TurnClocks, batch.TurnClocks)
+		maps.Copy(d.page.TurnLoads, batch.TurnLoads)
+	}
+	for _, msg := range batch.Messages {
+		raw, err := json.Marshal(msg)
+		if err != nil {
+			return err
+		}
+		if d.rows > 0 {
+			if err := d.out.WriteByte(','); err != nil {
+				return err
+			}
+		}
+		if _, err := d.out.Write(raw); err != nil {
+			return err
+		}
+		d.rows++
+	}
+	return nil
+}
+
+func (d *transcriptJSON) finish() error {
+	raw, err := json.Marshal(d.page)
+	if err != nil {
+		return err
+	}
+	rest, ok := bytes.CutPrefix(raw, []byte(transcriptJSONRows))
+	if !ok {
+		return errors.New("transcript page does not start with its messages")
+	}
+	_, err = d.out.Write(rest)
+	return err
 }

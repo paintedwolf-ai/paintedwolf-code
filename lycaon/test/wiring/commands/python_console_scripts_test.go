@@ -13,7 +13,7 @@ import (
 
 func TestPythonBundledMarkdownConsoleScript(t *testing.T) {
 	p := newProgramHost(t)
-	stagedConsoleService(t, p)
+	requirePythonRuntime(t, p.h.Commands.PortablePython())
 	s := p.program(t, "markdown-it guide.md", "")
 	testutil.FailErr(t, "seed markdown document", os.WriteFile(filepath.Join(s.dir, "guide.md"), []byte("# Bundled entry\n"), 0600))
 	testutil.FailErr(t, "execute command", s.prompt(t.Context()))
@@ -25,7 +25,7 @@ func TestPythonBundledMarkdownConsoleScript(t *testing.T) {
 
 func TestPythonBundledConsoleScriptIgnoresWorkspaceMetadataAndModule(t *testing.T) {
 	p := newProgramHost(t)
-	stagedConsoleService(t, p)
+	requirePythonRuntime(t, p.h.Commands.PortablePython())
 	s := p.program(t, "markdown-it guide.md", "")
 	for path, body := range map[string]string{
 		"guide.md":                           "# Bundled entry\n",
@@ -44,19 +44,8 @@ func TestPythonBundledConsoleScriptIgnoresWorkspaceMetadataAndModule(t *testing.
 	}
 }
 
-func stagedConsoleService(t *testing.T, p *programHost) *portablepython.Service {
-	t.Helper()
-	if p.h.Commands.PortablePython() == nil {
-		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" || os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR") != "" || os.Getenv("PW_PORTABLE_PYTHON_ENGINE_DIR") != "" {
-			t.Fatal("staged Python runtime unavailable")
-		}
-		t.Skip("requires the staged Python image and engine")
-	}
-	return p.h.Commands.PortablePython()
-}
-
 func TestPythonBundledPytestConsoleScript(t *testing.T) {
-	svc := stagedConsoleService(t, newProgramHost(t))
+	svc := requirePythonRuntime(t, newProgramHost(t).h.Commands.PortablePython())
 	out, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{Mode: pythonruntime.ModeCLI, CLI: "pytest", Args: []string{"--version"}, ReadOnly: true})
 	testutil.FailErr(t, "run bundled pytest console entry", err)
 	if !out.CleanCompletion || out.ExitCode != 0 || !strings.Contains(out.Stdout, "pytest ") {
@@ -66,7 +55,7 @@ func TestPythonBundledPytestConsoleScript(t *testing.T) {
 
 func TestPythonPytestImportsWorkspacePackage(t *testing.T) {
 	host := newProgramHost(t)
-	stagedConsoleService(t, host)
+	requirePythonRuntime(t, host.h.Commands.PortablePython())
 	for _, tc := range []struct{ name, path, localModule string }{
 		{"nested", "tests/test_pkg.py", ""},
 		{"root", "test_pkg.py", ""},

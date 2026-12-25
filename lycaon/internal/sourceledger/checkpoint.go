@@ -84,9 +84,16 @@ func (s *Checkpoints) CreateStructuralCheckpoint(ctx context.Context, in Structu
 	return s.createCheckpoint(ctx, in)
 }
 
-// EnsureSessionCheckpoint records a chat's task-start boundary once, so a
-// resumed preparation keeps the boundary recorded before it was interrupted.
-func (s *Checkpoints) EnsureSessionCheckpoint(ctx context.Context, projectID, sessionID, label string) error {
+// RecordSessionStart records a chat's task-start boundary inside the transaction
+// that creates the chat, so no chat exists without one.
+func (s *Checkpoints) RecordSessionStart(ctx context.Context, tx *sql.Tx, projectID, sessionID string) error {
+	_, err := insertCheckpoint(ctx, s.queries.WithTx(tx), sessionStartInput(projectID, sessionID))
+	return err
+}
+
+// EnsureSessionStart records the boundary a stored chat lacks, as one from an
+// earlier release can. An existing boundary is kept.
+func (s *Checkpoints) EnsureSessionStart(ctx context.Context, projectID, sessionID string) error {
 	_, err := s.queries.GetSessionStartCheckpoint(ctx, db.GetSessionStartCheckpointParams{ProjectID: projectID, SessionID: sessionID})
 	if err == nil {
 		return nil
@@ -94,10 +101,12 @@ func (s *Checkpoints) EnsureSessionCheckpoint(ctx context.Context, projectID, se
 	if !db.IsNoRows(err) {
 		return err
 	}
-	_, err = s.createCheckpoint(ctx, StructuralCheckpointInput{
-		ProjectID: projectID, Kind: CheckpointSession, Label: label, SessionID: sessionID,
-	})
+	_, err = s.createCheckpoint(ctx, sessionStartInput(projectID, sessionID))
 	return err
+}
+
+func sessionStartInput(projectID, sessionID string) StructuralCheckpointInput {
+	return StructuralCheckpointInput{ProjectID: projectID, Kind: CheckpointSession, Label: "Task start", SessionID: sessionID}
 }
 
 // CreatePin stores a named history boundary.
@@ -144,9 +153,6 @@ func (s *Checkpoints) createCheckpoint(ctx context.Context, in StructuralCheckpo
 	if s == nil {
 		return Checkpoint{}, fmt.Errorf("ledger not configured")
 	}
-	if err := validateCheckpointInput(in); err != nil {
-		return Checkpoint{}, err
-	}
 	s.recordMu.Lock()
 	defer s.recordMu.Unlock()
 
@@ -167,6 +173,21 @@ func (s *Checkpoints) createCheckpoint(ctx context.Context, in StructuralCheckpo
 		if !errors.Is(lookupErr, sql.ErrNoRows) {
 			return Checkpoint{}, lookupErr
 		}
+	}
+	out, err := insertCheckpoint(ctx, q, in)
+	if err != nil {
+		return Checkpoint{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Checkpoint{}, err
+	}
+	return out, nil
+}
+
+// insertCheckpoint writes a boundary at the project's latest recorded change.
+func insertCheckpoint(ctx context.Context, q *db.Queries, in StructuralCheckpointInput) (Checkpoint, error) {
+	if err := validateCheckpointInput(in); err != nil {
+		return Checkpoint{}, err
 	}
 	ordinal, err := q.LatestSourceOrdinal(ctx, in.ProjectID)
 	if err != nil {
@@ -205,9 +226,6 @@ func (s *Checkpoints) createCheckpoint(ctx context.Context, in StructuralCheckpo
 		}); err != nil {
 			return Checkpoint{}, err
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return Checkpoint{}, err
 	}
 	return out, nil
 }
@@ -365,6 +383,3 @@ func (s *Checkpoints) TurnCheckpoint(ctx context.Context, projectID, sessionID s
 	return checkpointFromColumns(row.ID, row.ProjectID, row.Kind, row.Label, row.ParentID,
 		row.SessionID, row.Turn, row.CreatedOrdinal, row.CreatedTs), true, nil
 }
-
-// Effects at or below the first-turn ordinal predate the session.
-// found=false means the session has no recorded turn boundary.

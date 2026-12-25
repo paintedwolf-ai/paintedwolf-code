@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -23,13 +24,7 @@ import (
 )
 
 func TestCommandPythonParityDuplicateScriptAndTempHandoff(t *testing.T) {
-	imageDir := strings.TrimSpace(os.Getenv(portablepython.EnvImageDir))
-	if imageDir == "" {
-		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			t.Fatal("required portable Python image directory is missing")
-		}
-		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; skipping actual end-to-end test")
-	}
+	imageDir := bundledpython.ImageDir(t)
 	receiptSink, err := portablepython.NewFileReceiptStore(t.TempDir())
 	testutil.FailErr(t, "create FileReceiptStore", err)
 	svc, err := portablepython.NewService(context.Background(), portablepython.ServiceConfig{
