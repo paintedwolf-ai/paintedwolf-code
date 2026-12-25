@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 805 |
+| OAR host facts | 806 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 96 |
 | Reader fact families | 6 |
@@ -379,6 +379,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.limit_id` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_LIMIT_EXCEEDED (copy)`, `GREP_MATCH_BUDGET (copy)` |
 | `paintedwolf.limit_observation_known` | `bool` | `internal/oarcopy.PublishDiagnosticKnowledge` (`lycaon/internal/oarcopy/diagnostic_facts.go`, `pure_derivation`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `COMMAND_LIMIT_EXCEEDED (copy)` |
 | `paintedwolf.line` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `JQ_EDIT_LOSSY (copy)`, `REPLACE_LINES_INDENT_MISMATCH (copy)` |
+| `paintedwolf.link_path` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_INTERNALS_WRITE_DENIED (copy)`, `WRITE_SCOPE_DENIED (copy)` |
 | `paintedwolf.listed` | `bool` | `internal/oar.CredentialFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | anchors: `credential.assignment` | `lazy` · `zero_default` · `authoritative` | `CREDENTIAL_LITERAL`, `WEAK_CREDENTIAL_LITERAL`, `WEAK_CREDENTIAL_LITERAL (copy)` |
 | `paintedwolf.live_command_handles` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `BACKGROUND_CAP_REACHED (copy)`, `BACKGROUND_CAP_REACHED (next-steps)`, `COMMAND_CONCURRENCY_CAP_REACHED`, `COMMAND_CONCURRENCY_CAP_REACHED (next-steps)`, `TERMINAL_CAP_REACHED (copy)`, `TERMINAL_CAP_REACHED (next-steps)` |
 | `paintedwolf.live_terminal_ids` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `BACKGROUND_CAP_REACHED (copy)`, `BACKGROUND_CAP_REACHED (next-steps)`, `TERMINAL_CAP_REACHED (copy)`, `TERMINAL_CAP_REACHED (next-steps)` |

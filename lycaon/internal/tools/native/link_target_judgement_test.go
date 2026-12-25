@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/writescope"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // An operation that follows a link is allowed on it exactly when it is allowed
@@ -39,6 +40,10 @@ func TestALinkIsJudgedAsTheFileItNames(t *testing.T) {
 				err = chownAgentPath(t.Context(), tc, target, uid, gid)
 			}
 			return target.Abs, err
+		},
+		"write": func(tc tools.ToolContext, path string) (string, error) {
+			return "", tc.ReviewFileChanges(t.Context(), tools.FileChange{Path: filepath.Join(tc.ActiveRootPath(), path),
+				Preview: api.ApprovalFileChange{Path: path, Operation: string(api.SourceChangeOpWrite)}})
 		},
 		"copy source": func(tc tools.ToolContext, path string) (string, error) {
 			resolved, err := assertMutationFileSource(t.Context(), boundary, tc, path, tc.ProfileID(), "copy",
@@ -74,6 +79,9 @@ func TestALinkIsJudgedAsTheFileItNames(t *testing.T) {
 					linked, linkedErr := follow(tc, filepath.Base(file)+".link")
 					if linked != direct || rejectionCode(linkedErr) != rejectionCode(directErr) || (linkedErr == nil) != (directErr == nil) {
 						t.Errorf("through the link: %q, %v; the file itself: %q, %v", linked, linkedErr, direct, directErr)
+					}
+					if reject := toolrejection.AsToolReject(linkedErr); operation == "write" && reject != nil && reject.Data["link_path"] != filepath.Base(file)+".link" {
+						t.Errorf("the refusal names the link %v", reject.Data["link_path"])
 					}
 				})
 			}
