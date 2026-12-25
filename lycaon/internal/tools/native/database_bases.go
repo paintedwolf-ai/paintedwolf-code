@@ -59,7 +59,7 @@ func publicationFailure(err error) error {
 	}
 	var conflict *ExecutionRevisionConflict
 	rejected := toolrejection.AsToolReject(err)
-	if rejected == nil || errors.As(err, &conflict) || rejected.Code == policycode.TextWriteConflict || rejected.Code == policycode.EditFileTooLarge {
+	if rejected == nil || errors.Is(err, errReadOnlyDestination) || errors.As(err, &conflict) || rejected.Code == policycode.TextWriteConflict || rejected.Code == policycode.EditFileTooLarge {
 		return destinationFailure(err)
 	}
 	return &workspace.SourceError{Reason: workspace.SourceOutOfScope}
