@@ -25,7 +25,9 @@ const (
 )
 
 // AllFaults are the faults a step can meet.
-var AllFaults = []Fault{CrashBefore, CrashAfter, FailBefore, LoseAnswer, LoseAnswerAndRead}
+func AllFaults() []Fault {
+	return []Fault{CrashBefore, CrashAfter, FailBefore, LoseAnswer, LoseAnswerAndRead}
+}
 
 func (f Fault) String() string {
 	return [...]string{"none", "crash before", "crash after", "fail before", "lose answer", "lose answer and read"}[f]

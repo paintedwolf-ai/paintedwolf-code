@@ -53,7 +53,7 @@ func (m *Service) rootAuthority(ctx context.Context, sessionID string) (store.Ro
 		return store.RootAuthority{}, false, nil
 	}
 	root, err := resolver.ResolveEffectiveMode(ctx, sessionID)
-	return root, err == nil && root.RootSessionID != "", err
+	return root, err == nil, err
 }
 
 func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session, settled string) (databaseAssignment, bool, error) {

@@ -22,7 +22,7 @@ func (r recordRoots) HoldRoot(ctx context.Context, sessionID, rootID string) (re
 	if err != nil {
 		return nil, err
 	}
-	if !ok {
+	if !ok || root.RootSessionID == "" {
 		return nil, workspace.ErrUnavailable
 	}
 	name, err := m.databases.SessionName(ctx, root.RootSessionID)

@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -78,6 +79,13 @@ func newFailingWatchHost(t *testing.T, wrap func(*db.Store) db.Handle) (*serveBu
 		VALUES (?, ?, ?, ?, 'implementer', 'running', 'work', 'work', '2026-05-01T10:00:00Z')`,
 		failingJob, testdbseed.DefaultProjectID, parent.ID, failingChild)
 	testutil.FailErr(t, "insert the job", err)
+	actor, records := workerrecords.Actor{SessionID: parent.ID, Role: workerrecords.RoleCoordinator, PrincipalID: parent.ID}, workerrecords.New(database)
+	created, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
+		AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: failingChild,
+	})
+	testutil.FailErr(t, "create the worker", err)
+	_, err = records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "admit"}, created.WorkerID, workerrecords.RoundSpec{JobID: failingJob, ExecutionTarget: "local"})
+	testutil.FailErr(t, "admit the worker's round", err)
 	handle := wrap(database)
 	ws := watch.NewStore(handle, nil, watch.ProjectRootAuthority(handle))
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{LoopWakeDeps: func() loopwake.LoopDeps {

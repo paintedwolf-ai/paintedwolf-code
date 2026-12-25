@@ -134,6 +134,7 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 			}
 			rule := invariants.Invariant{
 				Name:    "fixture-record-write-effect",
+				Claim:   "The fixture service stays within its effect class.",
 				Anchors: []invariants.Anchor{invariants.Package("internal/fx")},
 				Check: func(r *invariants.Run) {
 					forbiddencalls.CheckServiceEffectClass(r, r.Types(), "fixture_rel", svcPath, tc.effect)

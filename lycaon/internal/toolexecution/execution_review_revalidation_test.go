@@ -312,7 +312,7 @@ func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	approvals := settings.NewRuleApprovalGate(w.rules, settingstest.EmptySources())
 	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), []sandbox.ToolProfile{{
 		ID: "implement", Tools: map[string]bool{committingTool: true, tool: true}, CommandEffects: toolcontract.AllCommandEffects(),
-		Records: recordrelations.Kinds(), RecordWriteOperations: recordcommitstest.Operations,
+		Records: recordrelations.Kinds(), RecordWriteOperations: recordcommitstest.Operations(),
 	}})
 	registry := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register the committing tool", registry.Register(committingTool, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {

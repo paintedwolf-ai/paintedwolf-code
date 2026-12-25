@@ -836,7 +836,7 @@ func recordWriteFixture(t *testing.T) (*programtest.Fixture, *recordcommitstest.
 			Tools:                 map[string]bool{"command": true},
 			CommandEffects:        toolcontract.AllCommandEffects(),
 			Records:               []recordrelations.Kind{"session", "root", "coordination", "sandbox"},
-			RecordWriteOperations: recordcommitstest.Operations,
+			RecordWriteOperations: recordcommitstest.Operations(),
 		}}
 	})
 	bench := recordcommitstest.New(t, f.Session)

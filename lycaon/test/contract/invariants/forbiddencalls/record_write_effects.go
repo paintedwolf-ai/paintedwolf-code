@@ -10,7 +10,8 @@ import (
 )
 
 var recordWriteEffects = []invariants.Invariant{{
-	Name: "record-write-services-stay-within-effect-class",
+	Name:  "record-write-services-stay-within-effect-class",
+	Claim: "A service that writes records reaches no effect beyond the class its relation declares, so the approval of a write covers everything it does.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/recordrelations", "All"),
 	},

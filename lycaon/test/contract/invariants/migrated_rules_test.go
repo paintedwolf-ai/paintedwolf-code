@@ -93,6 +93,16 @@ import (
 	})), check)
 	invariantstest.Expect(t, result, invariantstest.Violates, 2)
 	invariantstest.ExpectSite(t, result.Violations, "internal/tools/native/command/command_test.go", 5, "internal/tools/native/command/command_test.go:<package>")
+	result = invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
+		"lycaon/internal/tools/native/command/output.go": `package command
+import _ "github.com/lycaon/lycaon/internal/tools/native/command/window"
+`,
+		"lycaon/internal/tools/native/command/window/window.go": `package window
+import _ "github.com/lycaon/lycaon/internal/tools/native/survey"
+`,
+	})), check)
+	invariantstest.Expect(t, result, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, result.Violations, "internal/tools/native/command/window/window.go", 2, "internal/tools/native/command/window/window.go:<package>")
 }
 
 func TestGitDoorChecksPackageInitializers(t *testing.T) {
