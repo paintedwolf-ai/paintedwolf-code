@@ -105,7 +105,7 @@ func TestCopyByteBudgetCannotOverflowToEmptySuccess(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(root, "b"))
 	testutil.FailErr(t, "read destination", err)
 	if string(got) != "complete bytes" {
-		t.Fatalf("copy silently truncated: %q (%s)", got, output)
+		t.Fatalf("copy silently truncated: %q (%+v)", got, output)
 	}
 }
 
