@@ -66,7 +66,7 @@ func TestPythonFilesHaveTheOriginOfWhatTheProgramRead(t *testing.T) {
 	t.Run("piped", func(t *testing.T) {
 		f := originFixture(t)
 		usePython(f, svc)
-		runOriginCommand(t, f, `cat page.txt | markdown-it > new.html`, false)
+		runOriginCommand(t, f, `markdown-it page.txt | cat > new.html`, false)
 		assertFileOrigins(t, f, map[string]string{"new.html": pageURL})
 	})
 }
