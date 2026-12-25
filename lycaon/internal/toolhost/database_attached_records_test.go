@@ -12,9 +12,11 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -168,31 +170,42 @@ func runVersioned(t *testing.T, f *programtest.Fixture, script string) command.P
 	return got
 }
 
-// The version paths a query returns open in the command that ran it, hold what
-// was written, and their version_id is one restore_version takes.
+// A path a row returns is the operand of the next program as it stands, whichever
+// way it gets there. The answer is the file or the reason it cannot be read.
 func TestCommandOpensTheVersionsItsQueryNames(t *testing.T) {
 	f := versionedFixture(t)
-	runVersioned(t, f, `printf 'one\ntwo\n' > a.txt`)
+	runVersioned(t, f, `printf 'one\ntwo\n' > a.txt; printf 'key\n' > secret.txt`)
 	runVersioned(t, f, `printf 'one\nTWO\n' > a.txt`)
-	column := func(name string) string {
-		return `$(sqlite3 "$db/root.db" "SELECT ` + name + ` FROM source_changes WHERE path = 'a.txt' ORDER BY seq LIMIT 1")`
+	column := func(relation, name, where string) string {
+		return `v=$(sqlite3 "$db/root.db" "SELECT ` + name + ` FROM ` + relation + ` WHERE ` + where + ` LIMIT 1"); `
 	}
-	open := `v=` + column("version_path") + `; `
-	for script, want := range map[string]string{
-		open + `cat "$v"`:                      "one\ntwo\n",
-		open + `sed -n 2p "$v"`:                "two\n",
-		`cat @output/versions/head/root/a.txt`: "one\nTWO\n",
-	} {
-		if got := runVersioned(t, f, script); got.Stdout != want {
-			t.Errorf("%s: %q, want %q", script, got.Stdout, want)
+	rows := []struct{ name, set, want string }{
+		{"version_path", column("source_changes", "version_path", "path = 'a.txt' ORDER BY seq"), "one\ntwo\n"},
+		{"parent_version_path", column("source_changes", "parent_version_path", "path = 'a.txt' ORDER BY seq DESC"), "one\ntwo\n"},
+		{"head_path", column("source_files", "head_path", "path = 'a.txt'"), "one\nTWO\n"},
+		{"typed", `v="$output/versions/head/root/a.txt"; `, "one\nTWO\n"},
+	}
+	ways := map[string]string{
+		"argument":          `cat "$v"`,
+		"redirect":          `cat < "$v"`,
+		"xargs":             `printf '%s\n' "$v" | xargs cat`,
+		"installed program": `external -- /bin/cat "$v"`,
+		"installed, xargs":  `printf '%s\n' "$v" | xargs /bin/cat`,
+	}
+	for _, row := range rows {
+		for way, open := range ways {
+			if got := callComposedProgram(t, f, row.set+open); got.Stdout != row.want || got.Status != 0 {
+				t.Errorf("%s, %s: status=%d stdout=%q stderr=%q refusal=%+v, want %q", row.name, way, got.Status, got.Stdout, got.Stderr, got.Refusal, row.want)
+			}
 		}
 	}
-	diff := callComposedProgram(t, f, open+`diff "$v" a.txt`)
+	first := rows[0].set
+	diff := callComposedProgram(t, f, first+`diff "$v" a.txt`)
 	if diff.Status != 1 || !strings.Contains(diff.Stdout, "two\n") || !strings.Contains(diff.Stdout, "TWO\n") {
 		t.Errorf("diff of a version and the working file: status=%d stdout=%q stderr=%q", diff.Status, diff.Stdout, diff.Stderr)
 	}
 
-	id := strings.TrimSpace(runVersioned(t, f, `echo "`+column("version_id")+`"`).Stdout)
+	id := strings.TrimSpace(runVersioned(t, f, column("source_changes", "version_id", "path = 'a.txt' ORDER BY seq")+`echo "$v"`).Stdout)
 	restore := &native.RestoreVersionTool{Boundary: f.Boundary}
 	raw, err := f.Invoke(t, t.Context(), "restore_version", map[string]any{"path": "a.txt", "version_id": id}, restore.Run)
 	testutil.FailErr(t, "restore version "+id, err)
@@ -201,6 +214,22 @@ func TestCommandOpensTheVersionsItsQueryNames(t *testing.T) {
 	if string(restored) != "one\ntwo\n" {
 		t.Errorf("restored %q, want the first version (%s)", restored, raw)
 	}
+
+	refused := func(name, set string) {
+		t.Helper()
+		for way, open := range ways {
+			if got := callComposedProgram(t, f, set+open); got.StopCode == "" || strings.Contains(got.Stdout, "key") {
+				t.Errorf("%s, %s: status=%d stop=%q stdout=%q stderr=%q, want the reason", name, way, got.Status, got.StopCode, got.Stdout, got.Stderr)
+			}
+		}
+	}
+	refused("not retained", `v="$output/versions/gone/root/a.txt"; `)
+	effects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec)
+	testutil.FailErr(t, "compile profile effects", err)
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+		return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true}, ReadGlobs: []string{"a.txt"}, CommandEffects: effects}}
+	})
+	refused("not readable by rule", column("source_changes", "version_path", "path = 'secret.txt'"))
 }
 
 // The programs that change a mode or replace a file with a link record the
