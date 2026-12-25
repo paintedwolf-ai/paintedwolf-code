@@ -70,6 +70,7 @@ import (
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/promptcachesim"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func testBuildConfig(t *testing.T, configRoot string) configuration.Config {
