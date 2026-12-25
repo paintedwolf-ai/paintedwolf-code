@@ -5,7 +5,6 @@ import type {
   SourceCommitRestoreResponse,
   SourceComparisonRestoreResponse,
   SourceComparisonSelector,
-  SourceEncoding,
   SourceTip,
   SourceVersionRestoreResponse,
 } from "../../api/types.ts";
@@ -29,41 +28,6 @@ type FileMutationFailure =
 export type FileMutationOutcome =
   | { ok: true; undo: FileVersionTarget; label: string }
   | FileMutationFailure;
-
-type FilePutResult =
-  | { ok: true; sha256: string }
-  | FileMutationFailure;
-
-export async function writeFileContent(
-  client: LycaonClient,
-  projectId: string,
-  args: {
-    rootId: string;
-    path: string;
-    content: string;
-    encoding: SourceEncoding;
-    baseSha256: string;
-  },
-  sessionId?: string,
-): Promise<FilePutResult> {
-  try {
-    const res = await client.replaceProjectSource(
-      projectId,
-      {
-        operation_id: crypto.randomUUID(),
-        path: args.path,
-        root_id: args.rootId,
-        content: args.content,
-        encoding: args.encoding,
-        base_sha256: args.baseSha256,
-      },
-      sessionId,
-    );
-    return { ok: true, sha256: res.sha256 };
-  } catch (err) {
-    return fileMutationError(err, "File update failed");
-  }
-}
 
 export function fileMutationError(
   err: unknown,

@@ -6,7 +6,6 @@ import {
   restoreCommitState,
   restoreComparisonStart,
   restoreFileVersion,
-  writeFileContent,
 } from "./file-mutations.ts";
 
 const base: SourceTip = { state: "content", sha256: "seen-sha" };
@@ -55,16 +54,5 @@ describe.each(Object.entries(restores))("restoring %s", (_name, restore) => {
   it("says why the host kept the file as it is", async () => {
     const { run } = restore(async () => { throw new LycaonApiError("Exact content is unavailable", 422, "source_version_unavailable"); });
     expect(await run()).toEqual({ ok: false, conflict: false, error: "Exact content is unavailable" });
-  });
-});
-
-describe("writing a file", () => {
-  it("maps 409 to conflict without blind retry", async () => {
-    const replaceProjectSource = vi.fn().mockRejectedValue(new LycaonApiError("Conflict", 409, "source_mutation_diverged"));
-    const res = await writeFileContent(stubClient({ replaceProjectSource }), "p1", {
-      rootId: "r1", path: "a.ts", content: "x\n", encoding: "utf-8", baseSha256: "old",
-    });
-    expect(res).toEqual({ ok: false, conflict: true });
-    expect(replaceProjectSource).toHaveBeenCalledTimes(1);
   });
 });
