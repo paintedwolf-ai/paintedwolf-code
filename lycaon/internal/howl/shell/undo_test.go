@@ -175,9 +175,9 @@ func TestUndoAfterRename(t *testing.T) {
 	}
 
 	for name, text := range map[string]string{
-		"empty renamed away": "BEGIN; ALTER TABLE e RENAME TO spare; ALTER TABLE t RENAME TO e; DELETE FROM e; COMMIT;",
+		"empty renamed away":                          "BEGIN; ALTER TABLE e RENAME TO spare; ALTER TABLE t RENAME TO e; DELETE FROM e; COMMIT;",
 		"empty renamed away after savepoint rollback": "BEGIN; SAVEPOINT s; ALTER TABLE e RENAME TO spare; ALTER TABLE t RENAME TO e; DELETE FROM e; ROLLBACK TO s; ALTER TABLE e RENAME TO spare; ALTER TABLE t RENAME TO e; DELETE FROM e; COMMIT;",
-		"rename rolled back before delete": "BEGIN; SAVEPOINT s; ALTER TABLE e RENAME TO spare; ALTER TABLE t RENAME TO e; ROLLBACK TO s; DELETE FROM t; COMMIT;",
+		"rename rolled back before delete":            "BEGIN; SAVEPOINT s; ALTER TABLE e RENAME TO spare; ALTER TABLE t RENAME TO e; ROLLBACK TO s; DELETE FROM t; COMMIT;",
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := graphHost(t)
