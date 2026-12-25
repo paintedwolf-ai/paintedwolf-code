@@ -45,7 +45,7 @@ func TestReadableRelationsCanHaveRows(t *testing.T) {
 				row[i] = own[column]
 			}
 			allowed, refusal := reach.CanReadObject(string(rel.Name), rel.Database == recordrelations.RootDatabase)
-			if has := len(reach.FilterRows(rel.Name, [][]any{row}, "")) == 1; allowed != has {
+			if has := len(reach.FilterReadRows(rel.Name, []recordrelations.ReadRow{{Values: row}}, "")) == 1; allowed != has {
 				t.Errorf("%s: %s readable=%t, its own row arrives=%t", name, rel.Name, allowed, has)
 			}
 			if !allowed && (refusal.Reason == "" || refusal.Reader != "coordinator") {
