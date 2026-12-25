@@ -24,14 +24,10 @@ and the scripts it names; this page explains why they are shaped that way.
 | Performance | `cmd/lycaon-perf`, Go benchmarks | Resource stability, recovery and bounded work at scale; latency is reported, not gated |
 | Coordinator benchmark | `scripts/coordinator-benchmark/` | Opt-in paid runs of candidate models, graded on environment outcomes ([coordinator benchmark](coordinator-benchmark.md)) |
 
-A test belongs in the cheapest layer that can prove its promise. A repository
-scan passes while behavior is broken; an end-to-end journey proving a parser
-branch makes every edit wait on a slow tier and fails far from the cause.
-
-The OpenAPI tree under `docs/openapi/**` is the hand-edited wire source,
-checked against generated Go and TypeScript in both directions as drawn below.
-Every spec definition must be reachable from `root.yaml`: unreferenced source
-never enters the bundle, so every generated-output check would be blind to it.
+A test belongs in the cheapest layer that can prove its promise. The OpenAPI
+tree under `docs/openapi/**` is the hand-edited wire source, checked against
+generated Go and TypeScript in both directions; every spec definition must be
+reachable from `root.yaml`.
 
 ```mermaid
 flowchart LR
@@ -48,34 +44,24 @@ flowchart LR
   and `LYCAON_LLM_MOCK=1`. Live runs belong to the coordinator benchmark and
   need separate authorization.
 - **Every test is reached.** Each test runs in a scheduled tier or is named,
-  with a reason, in the plan's `not_run` set. `scripts/ci_policy/tier_reach`
-  fails on a test whose build tags, platform, `-short` skip, environment gate or
-  name filter no run satisfies, and on a not-run entry that some run reaches. A
-  test no run reaches proves nothing while looking like coverage.
-- **A missing dependency fails, it does not skip.** A suite that needs a
-  provisioned host (applied Seatbelt, a staged scanner engine) derives its gated
-  inventory from source; hosted lanes set the `*_REQUIRED` flags, so an
-  unconfined runner fails rather than passing by covering nothing.
-- **Invoke the production transition.** A test-local copy of settlement or
-  retention logic is not lifecycle coverage.
-- **No tests on markdown prose.** A `docs/**.md` page is written for a reader;
-  parsing it turns an editorial choice into a build break. `docs/openapi/**` is
-  the exception because it is the wire source.
+  with a reason, in the plan's `not_run` set (`scripts/ci_policy/tier_reach`).
+- **A missing dependency fails, never skips.** Provisioned-host suites derive
+  their gated inventory from source; hosted lanes set `*_REQUIRED` flags so an
+  unconfined runner fails rather than silently skipping.
+- **Invoke the production transition.** Do not test a test-local copy of
+  settlement or retention logic.
+- **No tests on markdown prose** (except `docs/openapi/**`, the wire source).
 - **Assert behavior and typed results, never product wording.**
-- **No time-based waits.** Tests wait on events (`testutil.WaitFor`, `Receive`,
-  `AwaitClosed`), run in a `synctest` bubble, or use fake timers. A fixed sleep
-  or a real-clock assertion fails on a loaded host and passes on a fast one.
-  `test:fail-messages:check` enforces this for Go and `scripts/testclock/check.py`
-  for Python, TypeScript and Rust.
+- **No time-based waits.** Wait on events (`testutil.WaitFor`, `Receive`,
+  `AwaitClosed`), `synctest`, or fake timers. Enforced by
+  `test:fail-messages:check` (Go) and `scripts/testclock/check.py` (Python,
+  TypeScript, Rust).
 - **Scale sweeps are separate from boundary proofs.** Routine tests cover first
-  and late pages at small sizes; `./task test:stress` repeats the assertions at
-  large sizes. Never shrink a fixture below a real page, spill or byte-limit
-  boundary to save time.
-- **Fixtures are committed and offline.** A test keyed to a path outside the
-  repository runs on one machine and skips everywhere else.
+  and late pages at small sizes without shrinking below real page, spill or
+  byte-limit boundaries; `./task test:stress` repeats at large sizes.
+- **Fixtures are committed and offline.** Never key tests to host-local paths.
 - **Races are product failures.** See [concurrency and type floors](#concurrency-and-type-floors).
-- **Fix causes.** No test is parked, retried or labelled flaky; a deterministic
-  failure is fixed in the product or the test.
+- **Fix causes.** Never park, retry or label deterministic failures flaky.
 
 ### Prompt-cache qualification
 
@@ -119,96 +105,66 @@ stub hosts; none asserts on workflow text.
 
 ## Reference userlands
 
-Command conformance compares the command language with real userlands, not
-with expectations written by hand. `lycaon/test/referenceuserland` defines GNU,
-BSD (FreeBSD utilities ported to Linux) and busybox images and the one runner
-every consumer uses. `userlands.json` pins every base image, package and source
-archive, and records a digest of each image's file tree per architecture; an
-image is tagged only when it reproduces that digest, so a tagged image is the
-reproduced one. Programs run in a fresh, offline container with a fixed
-environment and user, and a result is the status, both output streams as exact
-bytes, and the final state of tracked paths. The BSD image carries glibc's
-regular expressions and locale, so a spelling only macOS implements is covered
-by golden tests instead.
+Command conformance compares the command language against real userlands.
+`lycaon/test/referenceuserland` defines GNU, BSD (FreeBSD utilities on Linux)
+and busybox images pinned by `userlands.json` (each tagged only when its file
+tree reproduces the recorded per-architecture digest). Programs run in a fresh,
+offline container with fixed environment and user, capturing status, exact
+output bytes and tracked paths. macOS-only spellings use golden tests.
 
 ### Command conformance
 
-Each case in `lycaon/test/commandconformance` is a program, its starting
-workspace, the paths that count and the userlands that implement every spelling
-it uses. The command entry passes when status, output and tracked files equal
-one of those userlands. Only deliberate differences are normalized (`pipefail`
-and `globstar` always on, the project path standing for `/workspace`, shell
-error prefixes); the pipefail treatment of a producer ended by SIGPIPE is
-checked exactly instead. A differential case must finish with no refusal and no
-fallback to an installed program. Results the command language defines itself
-are contract cases in `lycaon/test/wiring/conformance`.
+Each case in `lycaon/test/commandconformance` specifies a program, workspace,
+tracked paths and compatible userlands, passing when status, output and tracked
+files match one of them. Only deliberate differences are normalized (`pipefail`
+and `globstar` on, project path for `/workspace`, shell error prefixes);
+SIGPIPE under `pipefail` is checked exactly, with no refusals or host fallbacks.
+Command-language contracts live in `lycaon/test/wiring/conformance`.
 
-Stored snapshots carry the digest of each case and its images, so editing a
-case means capturing it again. Ordinary suites compare with snapshots and need
-no Docker; the live lane reruns the corpus and seeded generated programs in the
-images, reduces any mismatch to a minimal program, and adds the fix's
-regression to the permanent corpus.
+Ordinary suites compare against digest-verified snapshots without Docker; the
+live lane reruns the corpus and generated programs in images and reduces
+mismatches into permanent regressions.
 
 ## Size budgets and changed coverage
 
-Agents write code and prompt copy fast. These checks shape it through feedback
-an agent meets while it works: a warning as an artifact approaches its limit,
-then a stop for a change that leaves a touched artifact past it.
+Size budgets and changed coverage provide early feedback on touched artifacts
+(see [AGENTS.md](../AGENTS.md#testing)).
 
 ### Size budgets
 
-`./task budgets` measures code (file, directory and Go type sizes, and local
-TypeScript imports) and handwritten documentation (words) against
+`./task budgets` measures code (file, directory, Go type receiver totals across
+files/platforms, and local TypeScript imports) and docs (words) against
 [`maintainability-budgets.yaml`](../lycaon/test/contract/maintainability-budgets.yaml),
 and rendered prompts against
-[`prompt-budgets.yaml`](../lycaon/config/packs/painted-wolf/platform/host/prompt-budgets.yaml).
-Go type measures sum receiver methods across files and platform variants, so
-splitting a file cannot hide concentration. The Go contract and issue tracker share
-the [category catalog](../lycaon/test/contract/maintainability/categories.json).
+[`prompt-budgets.yaml`](../lycaon/config/packs/painted-wolf/platform/host/prompt-budgets.yaml),
+sharing the [category catalog](../lycaon/test/contract/maintainability/categories.json).
 
-- A **warning** line asks for architectural review after merge and never blocks
-  admission. Test files only warn, so a scenario is written for its reader
-  rather than compressed to fit.
-- A **hard limit** rejects a new or growing artifact past it. Unchanged legacy
-  excess is tracked, not failed.
-- An **exception** under
+- **Warnings** trigger post-merge architectural review and never block
+  admission; test files only warn.
+- **Hard limits** block new or growing excess; unchanged legacy excess is
+  tracked, not failed.
+- **Exceptions** under
   [`maintainability-exceptions/`](../lycaon/test/contract/maintainability-exceptions/)
-  gives one artifact an explicit cap and reason; exceeding the cap always fails.
-- **Prompt limits are absolute**, because they protect the model window.
-  Instruction units are measured individually because each rides wherever its
-  tools go, and each turn kind's widest static prompt is checked against the
-  window.
+  set an explicit cap and reason; exceeding the cap always fails.
+- **Prompt limits are absolute**, protecting the model window for each
+  instruction unit and each turn kind's widest static prompt.
 
-A change touches a file it edits, a directory whose membership it changes, and
-a Go type whose declaration or methods it edits; editing a helper beside a large
-type does not make the change answer for the type. `PW_BUDGETS_INSPECT="<path>"
-./task budgets` reports an artifact as if touched, so look before editing
-something large. Fix a failure by splitting along a real seam or trimming the
-copy it names; raise a category limit only when the whole category should
-change. Post-merge cleanup tracking is driven by the nightly report
-(`scripts/ci_policy/budget_*.py`).
+Changes touch edited files, directories with membership changes, and Go types
+whose declarations or methods change. Run `PW_BUDGETS_INSPECT="<path>" ./task budgets`
+before editing large artifacts. Fix failures by splitting along a real seam or
+trimming copy; nightly `scripts/ci_policy/budget_*.py` drives post-merge tracking.
 
 #### Architectural review decisions
 
-A warning measures concentration; it does not prescribe a package boundary.
-Review cohesion, dependencies, operation contracts and state lifetimes, then
-record the decision as a JSON file under
-`lycaon/test/contract/maintainability-reviews/`; the format and its validation
-are in `lycaon/test/contract/internal/sizebudget/review.go`.
-
-- A retained warning records its rationale, a measured ceiling, a structural
-  shape where applicable, and fingerprints of the focused contracts that
-  support it.
-- Growth past the ceiling or a changed contract renews review; reconsider the
-  decision and verify those contracts rather than raising the ceiling or
-  refreshing fingerprints.
-- Records for removed artifacts fail validation, and a rename needs an explicit
-  decision. A review never relaxes a hard limit.
-
-Directories under `lycaon/internal` with many member packages also declare
-their character (subsystem, family or container) in
-[`structure/declarations.yaml`](../lycaon/test/contract/structure/declarations.yaml),
-so an accreting boundary states what it is instead of growing silently.
+Warnings measure concentration without prescribing a split. Review cohesion,
+dependencies, contracts and state lifetimes, then record a JSON decision under
+`lycaon/test/contract/maintainability-reviews/` (validated by
+`lycaon/test/contract/internal/sizebudget/review.go`). Retained warnings record
+rationale, measured ceiling, structural shape and contract fingerprints; growth
+past the ceiling or a changed contract renews review. Removed artifacts fail
+validation, renames need explicit decisions, and reviews never relax hard
+limits. Large `lycaon/internal` directories declare their character in
+[`structure/declarations.yaml`](../lycaon/test/contract/structure/declarations.yaml).
 
 ### Changed coverage
 
