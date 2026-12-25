@@ -296,7 +296,7 @@ func (sub *sqlSubmissions) FailRefusedPromptsTx(ctx context.Context, tx *sql.Tx,
 		if PromptSubmissionStatus(row.Status) == PromptSubmissionFailed {
 			continue
 		}
-		if err := finishPromptSubmission(ctx, q, row.ID, row.ClaimToken.String, PromptSubmissionFailed, "", failure); err != nil {
+		if err := finishPromptSubmission(ctx, q, row.ID, row.ClaimToken, PromptSubmissionFailed, "", failure); err != nil {
 			return err
 		}
 	}
