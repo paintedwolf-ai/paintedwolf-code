@@ -142,7 +142,7 @@ LIMIT 256;
 -- name: SettleInvocationReceipt :execrows
 UPDATE invocation_receipts
 SET status = ?,
-	owner_started = CASE WHEN sqlc.arg(mark_owner_started) = 1 THEN 1 ELSE owner_started END,
+	owner_started = MAX(owner_started, ?),
 	invoked = ?, evidence_kind = ?, evidence_ref = ?, owner_ref = ?,
 	failure_code = ?, failure_class = ?, failure_retryable = ?, failure_owner_ref = ?,
 	isolation_code = ?, isolation_disposition = ?,
