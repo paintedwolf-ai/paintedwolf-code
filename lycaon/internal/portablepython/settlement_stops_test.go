@@ -200,9 +200,13 @@ func changeShapes() []change {
 	var out []change
 	for _, databases := range []int{0, 1, 3} {
 		for _, shape := range files {
-			if shape.databases = databases; databases > 0 || shape.files != "" {
-				out = append(out, shape)
+			// One database goes with the simple changes: its steps are the first
+			// ones of three.
+			if databases == 0 && shape.files == "" || databases == 1 && len(shape.after) > 1 {
+				continue
 			}
+			shape.databases = databases
+			out = append(out, shape)
 		}
 	}
 	return out
@@ -513,7 +517,11 @@ func (e *changedEngine) requireWhole(t *testing.T, want bool) {
 
 // eachStep runs check once for every step of every shape of change.
 func eachStep(t *testing.T, check func(t *testing.T, svc *portablepython.Service, shape change, step int)) {
-	for _, shape := range changeShapes() {
+	eachStepOf(t, changeShapes(), check)
+}
+
+func eachStepOf(t *testing.T, shapes []change, check func(t *testing.T, svc *portablepython.Service, shape change, step int)) {
+	for _, shape := range shapes {
 		t.Run(shape.String(), func(t *testing.T) {
 			t.Parallel()
 			svc := newRealPortablePythonService(t)
@@ -581,14 +589,15 @@ func TestAStoppedSettlementArrivesWholeOrNotAtAll(t *testing.T) {
 // A command that opens a database first sees what the program saved, without a
 // start of the engine that finished it.
 func TestAStoppedDatabaseIsWholeBeforeItIsRead(t *testing.T) {
-	eachStep(t, func(t *testing.T, svc *portablepython.Service, shape change, step int) {
+	shapes := slices.DeleteFunc(changeShapes(), func(c change) bool { return c.databases == 0 })
+	eachStepOf(t, shapes, func(t *testing.T, svc *portablepython.Service, shape change, step int) {
 		chat := newChangedChat(t, svc, shape)
 		engine := chat.start(t, &interruption{at: step, stopped: true})
 		_, _ = engine.runChange(t)
 		engine.stop(t)
 		again := chat.start(t, &interruption{})
 		defer again.stop(t)
-		if saved := again.saved(t); len(saved) > 0 && slices.Contains(saved, chat.count(t, "SELECT count(*) FROM python_settlements") != 1) {
+		if saved := again.saved(t); len(saved) != shape.databases || slices.Contains(saved, chat.count(t, "SELECT count(*) FROM python_settlements") != 1) {
 			t.Fatalf("databases hold the change: %v", saved)
 		}
 	})
