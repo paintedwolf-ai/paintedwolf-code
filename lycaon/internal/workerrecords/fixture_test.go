@@ -72,7 +72,7 @@ func (f *fixture) insertJob(t *testing.T, id, parent, child, status string) {
 	}
 	holdReason := ""
 	if status == string(api.WorkerStatusHeld) {
-		holdReason = "round_admission"
+		holdReason = "round"
 	}
 	_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (
 			id, project_id, parent_session_id, child_session_id, agent_type, status, hold_reason, prompt, brief, created_at
