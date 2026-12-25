@@ -12,7 +12,7 @@ import (
 )
 
 func commitQueueMutation() error            { return nil }
-func commitQueueRemoval(bool) error         { return nil }
+func commitQueueRemoval() (bool, error)     { return false, nil }
 func commitQueueTurn([]api.QueueItem) error { return nil }
 
 func appendQueueItem(s *Store, sessionID, itemID, text string) api.QueueDraft {
@@ -147,8 +147,8 @@ func TestDurableMutationFailureLeavesDraftUnpublished(t *testing.T) {
 	s := New()
 	draft := appendQueueItem(s, "sess", "", "a")
 	wantErr := errors.New("receipt store unavailable")
-	if _, err := s.Remove("sess", draft.Revision, []string{draft.QueueItems[0].ID}, func(bool) error {
-		return wantErr
+	if _, err := s.Remove("sess", draft.Revision, []string{draft.QueueItems[0].ID}, func() (bool, error) {
+		return false, wantErr
 	}); !errors.Is(err, wantErr) {
 		t.Fatalf("Remove error = %v, want %v", err, wantErr)
 	}

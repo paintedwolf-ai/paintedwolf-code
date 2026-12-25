@@ -270,13 +270,13 @@ func (s *Store) setGroup(sessionID string, expectedRevision uint64, ids []string
 }
 
 // Remove commits receipt changes before publishing the draft revision.
-// When the removal empties the draft, commit receives emptied=true and the
-// pause is cleared together with the removal.
-func (s *Store) Remove(sessionID string, expectedRevision uint64, ids []string, commit func(emptied bool) error) (api.QueueDraft, error) {
+// commit reports whether the same transaction released the stored queue pause
+// because no queued prompt remained in storage; memory takes over that answer.
+func (s *Store) Remove(sessionID string, expectedRevision uint64, ids []string, commit func() (bool, error)) (api.QueueDraft, error) {
 	if commit == nil {
 		return s.Snapshot(sessionID), fmt.Errorf("queue: removal commit required")
 	}
-	var emptied bool
+	var target *draft
 	return s.mutateCommitted(sessionID, expectedRevision, false, func(d *draft) error {
 		if err := d.requireEditable(); err != nil {
 			return err
@@ -302,12 +302,18 @@ func (s *Store) Remove(sessionID string, expectedRevision uint64, ids []string, 
 			delete(d.admissionSeq, id)
 		}
 		d.normalizeGroups()
-		emptied = len(d.items) == 0
-		if emptied {
-			d.hold, d.holdRead, d.arranging = false, true, false
+		target = d
+		return nil
+	}, func() error {
+		released, err := commit()
+		if err != nil {
+			return err
+		}
+		if released {
+			target.hold, target.holdRead, target.arranging = false, true, false
 		}
 		return nil
-	}, func() error { return commit(emptied) })
+	})
 }
 
 // UpdateText commits receipt input before publishing the draft revision.

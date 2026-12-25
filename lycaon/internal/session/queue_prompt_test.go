@@ -1143,3 +1143,81 @@ func TestStopDoesNotRestorePauseEndedBeforeTakeBack(t *testing.T) {
 		t.Fatal("stored hold unexpectedly true after person ended it")
 	}
 }
+
+// If Stop returns prompt A and stores the pause, then listing fails so only
+// prompt B is shown in memory, removing B must not end the pause because A
+// still waits on disk.
+func TestRemovingLastVisiblePromptKeepsPauseWhenAnotherWaitsOnDisk(t *testing.T) {
+	ctx := t.Context()
+	repos := storetest.New(t, testdbseed.DefaultProjectID)
+	listed := &failingQueuedList{SubmissionRepository: repos.Submissions}
+	repos.Submissions = listed
+	mgr := newTestManagerWithStore(t, repos)
+	sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, t.TempDir())
+
+	promptA, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "Prompt A.", promptinput.Input{TurnKind: turnkind.User, Text: "Prompt A."})
+	testutil.FailErr(t, "admit A", err)
+	testutil.FailErr(t, "route A", mgr.Submissions.RouteDraft(ctx, promptA, "Prompt A."))
+	promptB, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "Prompt B.", promptinput.Input{TurnKind: turnkind.User, Text: "Prompt B."})
+	testutil.FailErr(t, "admit B", err)
+	testutil.FailErr(t, "route B", mgr.Submissions.RouteDraft(ctx, promptB, "Prompt B."))
+
+	// Claim A to start before its turn opens; only B remains in memory.
+	_, ok, err := mgr.Resources.Queue.TakeNextTurn(sess.ID, func(items []api.QueueItem) error {
+		_, claimed, claimErr := repos.Submissions.ClaimPromptSubmissions(ctx, []string{items[0].ID})
+		if claimErr != nil {
+			return claimErr
+		}
+		if !claimed {
+			return errors.New("prompt A not claimed")
+		}
+		return nil
+	})
+	testutil.FailErr(t, "take A to start", err)
+	if !ok {
+		t.Fatal("prompt A was not taken")
+	}
+
+	// Stop returns A and stores the pause, then the list read fails so only B
+	// stays visible in the draft.
+	listed.broken = true
+	if err := mgr.Stops.Abort(ctx, sess.ID, "user stopped"); err == nil {
+		t.Fatal("stop succeeded despite failing queued list read")
+	}
+	listed.broken = false
+
+	// Removing B empties the in-memory draft, but A still waits in the store.
+	before := mgr.Chats.Drafts.Snapshot(sess.ID)
+	afterRemove, err := mgr.Chats.Drafts.Remove(ctx, sess.ID, before.Revision, []string{promptB.ID})
+	testutil.FailErr(t, "remove B", err)
+	if !afterRemove.Hold {
+		t.Fatalf("removing B cleared hold while A still waited: %+v", afterRemove)
+	}
+	held, err := repos.Submissions.QueueHeld(ctx, sess.ID)
+	testutil.FailErr(t, "read stored hold after removing B", err)
+	if !held {
+		t.Fatal("stored hold cleared while A still waited on disk")
+	}
+
+	// After a restart, A must still wait until the person resumes.
+	after := newTestManagerWithStore(t, repos)
+	_, err = after.Submissions.RecoverPromptSubmissions(ctx)
+	testutil.FailErr(t, "recover after restart", err)
+	testutil.FailErr(t, "drain after restart", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+	if asked := userTexts(t, repos, sess.ID); len(asked) != 0 {
+		t.Fatalf("prompt A ran after restart without resume: %q", asked)
+	}
+	draft := after.Chats.Drafts.Snapshot(sess.ID)
+	if !draft.Hold || len(draft.QueueItems) != 1 || draft.QueueItems[0].ID != promptA.ID {
+		t.Fatalf("draft after restart = %+v, want held with prompt A", draft)
+	}
+
+	_, err = after.Chats.Drafts.SetHold(ctx, sess.ID, draft.Revision, false)
+	testutil.FailErr(t, "resume after restart", err)
+	testutil.FailErr(t, "drain after resume", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+	if asked := userTexts(t, repos, sess.ID); !slices.Equal(asked, []string{"Prompt A."}) {
+		t.Fatalf("asked after resume = %q, want [\"Prompt A.\"]", asked)
+	}
+}

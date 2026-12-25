@@ -18,8 +18,7 @@ type Sessions interface {
 }
 
 type Submissions interface {
-	CancelQueuedPromptSubmissions(ctx context.Context, ids []string) error
-	CancelQueuedPromptSubmissionsAndReleaseHold(ctx context.Context, sessionID string, ids []string) error
+	CancelQueuedPromptSubmissionsInSession(ctx context.Context, sessionID string, ids []string) (bool, error)
 	GetPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, error)
 	OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error)
 	QueueHeld(ctx context.Context, sessionID string) (bool, error)
@@ -98,18 +97,15 @@ func (m *Service) Unlink(ctx context.Context, id string, expectedRevision uint64
 	return draft, err
 }
 
-// Remove drops items and resolves their admission receipts. Removing the last
-// waiting prompt releases the stored pause in the same transaction.
+// Remove drops items and resolves their admission receipts. The store
+// transaction checks whether any queued prompt remains for the session and
+// releases the stored pause only if none does; memory takes over that answer.
 func (m *Service) Remove(ctx context.Context, id string, expectedRevision uint64, itemIDs []string) (api.QueueDraft, error) {
-	draft, err := m.queue.Remove(id, expectedRevision, itemIDs, func(emptied bool) error {
+	draft, err := m.queue.Remove(id, expectedRevision, itemIDs, func() (bool, error) {
 		if m == nil || m.submissionStore == nil {
-			return nil
+			return false, nil
 		}
-		removeCtx := context.WithoutCancel(ctx)
-		if emptied {
-			return m.submissionStore.CancelQueuedPromptSubmissionsAndReleaseHold(removeCtx, id, itemIDs)
-		}
-		return m.submissionStore.CancelQueuedPromptSubmissions(removeCtx, itemIDs)
+		return m.submissionStore.CancelQueuedPromptSubmissionsInSession(context.WithoutCancel(ctx), id, itemIDs)
 	})
 	if err != nil {
 		return draft, err

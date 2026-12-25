@@ -49,7 +49,7 @@ func TestPendingReadDuringEveryReceiptCommit(t *testing.T) {
 			case "cancel":
 				_, err = s.CancelSend("session", d.Revision, commitTurn)
 			case "remove":
-				_, err = s.Remove("session", d.Revision, []string{"item"}, func(bool) error { return commit() })
+				_, err = s.Remove("session", d.Revision, []string{"item"}, func() (bool, error) { return true, commit() })
 			case "edit":
 				_, err = s.UpdateText("session", d.Revision, "item", "updated", commit)
 			}

@@ -377,21 +377,22 @@ func (sub *sqlSubmissions) updateQueuedInputs(
 
 // CancelQueuedPromptSubmissions resolves one queue edit atomically.
 func (sub *sqlSubmissions) CancelQueuedPromptSubmissions(ctx context.Context, ids []string) error {
-	return sub.cancelQueuedSubmissions(ctx, "", false, ids)
+	_, err := sub.cancelQueuedSubmissions(ctx, "", ids)
+	return err
 }
 
-// CancelQueuedPromptSubmissionsAndReleaseHold cancels queued receipts and
-// releases the session's queue hold in one transaction when the removal empties
-// the queue.
-func (sub *sqlSubmissions) CancelQueuedPromptSubmissionsAndReleaseHold(ctx context.Context, sessionID string, ids []string) error {
-	return sub.cancelQueuedSubmissions(ctx, sessionID, true, ids)
+// CancelQueuedPromptSubmissionsInSession cancels queued receipts and, if no
+// queued user prompts remain for sessionID in the same transaction, releases
+// the session's queue hold. It returns whether the hold was released.
+func (sub *sqlSubmissions) CancelQueuedPromptSubmissionsInSession(ctx context.Context, sessionID string, ids []string) (bool, error) {
+	return sub.cancelQueuedSubmissions(ctx, sessionID, ids)
 }
 
-func (sub *sqlSubmissions) cancelQueuedSubmissions(ctx context.Context, sessionID string, releaseHold bool, ids []string) error {
+func (sub *sqlSubmissions) cancelQueuedSubmissions(ctx context.Context, sessionID string, ids []string) (bool, error) {
 	s := sub.core
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin queued prompt cancellation: %w", err)
+		return false, fmt.Errorf("begin queued prompt cancellation: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	queries := s.queries.WithTx(tx)
@@ -401,21 +402,29 @@ func (sub *sqlSubmissions) cancelQueuedSubmissions(ctx context.Context, sessionI
 			CompletedAt: db.NullString(now),
 			ID:          id,
 		}); err != nil {
-			return fmt.Errorf("cancel queued prompt submission %s: %w", id, err)
+			return false, fmt.Errorf("cancel queued prompt submission %s: %w", id, err)
 		}
 	}
 	if err := interruptCanceledTurns(ctx, queries); err != nil {
-		return err
+		return false, err
 	}
-	if releaseHold {
-		if err := queries.ReleaseSessionQueue(ctx, sessionID); err != nil {
-			return fmt.Errorf("release the queue after removing the last prompt: %w", err)
+	released := false
+	if sessionID != "" {
+		remaining, err := queries.ListQueuedUserPromptSubmissionsBySession(ctx, sessionID)
+		if err != nil {
+			return false, fmt.Errorf("check remaining queued prompts for session: %w", err)
+		}
+		if len(remaining) == 0 {
+			if err := queries.ReleaseSessionQueue(ctx, sessionID); err != nil {
+				return false, fmt.Errorf("release the queue after removing the last prompt: %w", err)
+			}
+			released = true
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit queued prompt cancellations: %w", err)
+		return false, fmt.Errorf("commit queued prompt cancellations: %w", err)
 	}
-	return nil
+	return released, nil
 }
 
 // interruptCanceledTurns ends the interrupted turns whose prompts were canceled
