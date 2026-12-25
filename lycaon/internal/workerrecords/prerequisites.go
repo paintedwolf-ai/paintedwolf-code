@@ -82,3 +82,36 @@ func (s *Store) Dependencies(ctx context.Context, actor Actor, workerID string) 
 	}
 	return out, nil
 }
+
+// BaseResultByJob returns the base result handle recorded in worker_dependencies
+// for the worker owning jobID, or "" when the job has no worker or no base dependency.
+func (s *Store) BaseResultByJob(ctx context.Context, jobID string) (string, error) {
+	round, ok, err := s.RoundByJob(ctx, jobID)
+	if err != nil || !ok {
+		return "", err
+	}
+	rows, err := s.q.ListWorkerDependencies(ctx, round.WorkerID)
+	if err != nil {
+		return "", err
+	}
+	for _, d := range rows {
+		if d.BaseResultID.Valid && strings.TrimSpace(d.BaseResultID.String) != "" {
+			return strings.TrimSpace(d.BaseResultID.String), nil
+		}
+	}
+	return "", nil
+}
+
+// ClearBaseDependency removes a worker's recorded base dependency once a fresh
+// lane starts from live trunk without stacking on the landed base.
+func (s *Store) ClearBaseDependency(ctx context.Context, actor Actor, workerID string) error {
+	if err := actor.check(); err != nil {
+		return err
+	}
+	w, _, err := loadWorker(ctx, s.q, actor, workerID)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `DELETE FROM worker_dependencies WHERE worker_id = ? AND dependency_key = 'base'`, w.ID)
+	return err
+}

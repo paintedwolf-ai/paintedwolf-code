@@ -4,12 +4,42 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// ValidateWorkspaceRoots checks a recorded folder list as a whole:
+// an empty list (older jobs) is valid; any non-empty list must give every
+// entry a non-empty id and path, unique ids, and exactly one primary folder.
+func ValidateWorkspaceRoots(roots []api.WorkerJobRoot) error {
+	if len(roots) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(roots))
+	primaries := 0
+	for i, r := range roots {
+		id := strings.TrimSpace(r.ID)
+		path := strings.TrimSpace(r.Path)
+		if id == "" || path == "" {
+			return fmt.Errorf("workspace root %d missing id or path", i)
+		}
+		if _, dup := seen[id]; dup {
+			return fmt.Errorf("duplicate workspace root id %q", id)
+		}
+		seen[id] = struct{}{}
+		if r.IsPrimary {
+			primaries++
+		}
+	}
+	if primaries != 1 {
+		return fmt.Errorf("workspace roots must name exactly one primary folder, got %d", primaries)
+	}
+	return nil
+}
 
 // FromRow maps a generated worker_jobs row onto the wire type.
 func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJobs) (*api.WorkerTask, error) {
@@ -45,6 +75,9 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	_ = db.UnmarshalJSON(r.FilesJson, &task.Files)
 	if r.WorkspaceRootsJson != "" {
 		if err := json.Unmarshal([]byte(r.WorkspaceRootsJson), &task.WorkspaceRoots); err != nil {
+			return nil, fmt.Errorf("worker job %s workspace roots: %w", r.ID, err)
+		}
+		if err := ValidateWorkspaceRoots(task.WorkspaceRoots); err != nil {
 			return nil, fmt.Errorf("worker job %s workspace roots: %w", r.ID, err)
 		}
 	}

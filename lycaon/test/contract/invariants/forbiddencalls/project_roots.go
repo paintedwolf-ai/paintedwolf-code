@@ -73,28 +73,30 @@ var projectRoots = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Lane admission and next-round checks read a stacked worker's base from
-	// worker_dependencies via FactsFor, never from TaskScope.BaseOverlayID.
+	// Outside the start-request readers that validate and record the caller's
+	// initial base_overlay_id, nothing in internal/worker or internal/workerlane
+	// reads TaskScope.BaseOverlayID; worker_dependencies is the single source.
 	Name: "lane-base-from-worker-dependencies",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/workerlane", "Service.FactsFor"),
 		invariants.GoPath("internal/worker/worker_lanes.go"),
-		invariants.GoPath("internal/worker/worker_tools.go"),
+		invariants.GoPath("internal/worker/promote_output.go"),
+	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/worker/task_worker.go:resolveTaskBaseResultID", Reason: "Start-request reader translating caller base_overlay_id into worker_dependencies"},
+		{Key: "internal/worker/task_worker.go:bindReviewSubject", Reason: "Start-request validation rejecting base_overlay_id on review workers"},
+		{Key: "internal/worker/task_worker.go:resolveTaskAddresses", Reason: "Start-request address resolution of caller base_overlay_id handle"},
+		{Key: "internal/worker/session_page.go:validatePrerequisites", Reason: "Start-request validation rejecting after_workers alongside base_overlay_id"},
 	},
 	Check: func(r *invariants.Run) {
-		laneFiles := map[string]bool{
-			"internal/worker/worker_lanes.go":    true,
-			"internal/worker/worker_tools.go":    true,
-			"internal/worker/workspace_claim.go": true,
-		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/workerlane", "internal/worker") {
-			if invariants.Under(f, "internal/worker") && !laneFiles[f.Rel] {
-				continue
-			}
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				sel, ok := n.(*ast.SelectorExpr)
 				if ok && sel.Sel.Name == "BaseOverlayID" {
-					r.ReportAt(sel.Pos(), "reads BaseOverlayID for lane admission; read the recorded base from worker_dependencies via FactsFor")
+					if r.Exempt(f.Site(sel.Pos())) {
+						return true
+					}
+					r.ReportAt(sel.Pos(), "reads BaseOverlayID outside start-request validation; read the recorded base from worker_dependencies")
 				}
 				return true
 			})

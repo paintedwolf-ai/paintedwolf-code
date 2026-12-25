@@ -856,21 +856,22 @@ func TestLaneBaseFromWorkerDependenciesInvariant(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "lane-base-from-worker-dependencies")
 	base := map[string]string{
-		"lycaon/internal/workerlane/facts.go":    "package workerlane\ntype Service struct{}\nfunc (*Service) FactsFor() {}\n",
-		"lycaon/internal/worker/worker_lanes.go": "package worker\nfunc assign() {}\n",
-		"lycaon/internal/worker/worker_tools.go": "package worker\nfunc check() {}\n",
+		"lycaon/internal/workerlane/facts.go":      "package workerlane\ntype Service struct{}\nfunc (*Service) FactsFor() {}\n",
+		"lycaon/internal/worker/worker_lanes.go":   "package worker\nfunc assign() {}\n",
+		"lycaon/internal/worker/promote_output.go": "package worker\nfunc childOverlaysOf() {}\n",
+		"lycaon/internal/worker/task_worker.go":    "package worker\ntype scope struct{ BaseOverlayID string }\nfunc resolveTaskBaseResultID(s scope) string { return s.BaseOverlayID }\n",
 	}
-	t.Run("clean", func(t *testing.T) {
+	t.Run("clean with exempt start reader", func(t *testing.T) {
 		t.Parallel()
 		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, base), rule), invariantstest.Passes, 0)
 	})
-	t.Run("reads BaseOverlayID in worker_lanes", func(t *testing.T) {
+	t.Run("reads BaseOverlayID in promote_output", func(t *testing.T) {
 		t.Parallel()
 		files := invariantstest.With(base, map[string]string{
-			"lycaon/internal/worker/worker_lanes.go": "package worker\ntype scope struct{ BaseOverlayID string }\nfunc assign(s scope) string { return s.BaseOverlayID }\n",
+			"lycaon/internal/worker/promote_output.go": "package worker\ntype scope struct{ BaseOverlayID string }\nfunc childOverlaysOf(s scope) string { return s.BaseOverlayID }\n",
 		})
 		res := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 		invariantstest.Expect(t, res, invariantstest.Violates, 1)
-		invariantstest.ExpectSite(t, res.Violations, "internal/worker/worker_lanes.go", 3, "")
+		invariantstest.ExpectSite(t, res.Violations, "internal/worker/promote_output.go", 3, "")
 	})
 }

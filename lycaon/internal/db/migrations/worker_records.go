@@ -319,18 +319,24 @@ func migrateWorkerDependencies(ctx context.Context, tx *sql.Tx) error {
 		WHERE cr.worker_id != pr.worker_id`); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO worker_dependencies (worker_id, dependency_key, base_result_id, operation_id, created_at)
-		SELECT cr.worker_id, 'base', br.id, 'migration:base:' || c.id, c.created_at
+	_, err := tx.ExecContext(ctx, `WITH base_jobs AS (
+		SELECT c.id, c.created_at,
+			CASE WHEN json_valid(c.scope_json)
+				THEN COALESCE(json_extract(c.scope_json, '$.base_overlay_id'), '')
+				ELSE ''
+			END AS base_ref
 		FROM worker_jobs c
-		JOIN worker_rounds cr ON cr.job_id = c.id
-		JOIN worker_results br ON br.worker_job_id = json_extract(c.scope_json, '$.base_overlay_id')
-			OR br.id = json_extract(c.scope_json, '$.base_overlay_id')
-		JOIN worker_rounds bround ON bround.job_id = br.worker_job_id
-		JOIN workers cw ON cw.id = cr.worker_id
-		JOIN workers bw ON bw.id = bround.worker_id AND bw.session_id = cw.session_id
 		WHERE c.status IN ('pending', 'held', 'running', 'waiting')
-		  AND json_valid(c.scope_json)
-		  AND COALESCE(json_extract(c.scope_json, '$.base_overlay_id'), '') != ''`)
+	)
+	INSERT OR IGNORE INTO worker_dependencies (worker_id, dependency_key, base_result_id, operation_id, created_at)
+	SELECT cr.worker_id, 'base', br.id, 'migration:base:' || bj.id, bj.created_at
+	FROM base_jobs bj
+	JOIN worker_rounds cr ON cr.job_id = bj.id
+	JOIN worker_results br ON br.worker_job_id = bj.base_ref OR br.id = bj.base_ref
+	JOIN worker_rounds bround ON bround.job_id = br.worker_job_id
+	JOIN workers cw ON cw.id = cr.worker_id
+	JOIN workers bw ON bw.id = bround.worker_id AND bw.session_id = cw.session_id
+	WHERE bj.base_ref != ''`)
 	return err
 }
 

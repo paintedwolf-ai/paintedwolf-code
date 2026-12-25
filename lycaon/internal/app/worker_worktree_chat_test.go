@@ -233,6 +233,9 @@ func TestWorktreeChatWorker_RealPath(t *testing.T) {
 	t.Run("stacked_worker_base_open_and_closed_keeps_base", testWorktreeChatStackedBaseOpenAndClosedKeepsBase)
 	t.Run("planned_worker_with_base_records_base_dependency", testWorktreeChatPlannedWorkerWithBaseKeepsBase)
 	t.Run("stacked_child_with_open_parent_validates_parent_folder", testWorktreeChatStackedOpenParentValidatesParentFolder)
+	t.Run("stacked_round2_after_zero_edit_tracks_base_on_reject", testWorktreeChatStackedRound2TracksBaseOnReject)
+	t.Run("stacked_round2_after_zero_edit_tracks_base_on_land_and_clears_on_fresh_lane", testWorktreeChatStackedRound2TracksBaseOnLandAndClearsOnFreshLane)
+	t.Run("damaged_workspace_roots_refused_at_claim_and_landing", testWorktreeChatDamagedWorkspaceRootsRefusedAtClaimAndLanding)
 }
 
 func requireWorktreeRejectCode(t *testing.T, err error, want policycode.Code) *toolrejection.ToolReject {
@@ -1330,5 +1333,133 @@ func testWorktreeChatPlannedWorkerWithBaseKeepsBase(t *testing.T) {
 	c2 := f.claimNextAndBranch(t, eff2.Dispatch.WorkerID)
 	if !fileExists(filepath.Join(c2.WorkspaceRoot, "base-only.txt")) {
 		t.Errorf("planned worker round 2 lost base-only.txt after rejection")
+	}
+}
+
+func testWorktreeChatStackedRound2TracksBaseOnReject(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, false)
+	baseHandle := f.spawnBaseResult(t, "r2-rej")
+
+	_, eff1, err := f.runTool(t, "task", "call-sr2-r1", map[string]any{
+		"agent_type": "implementer",
+		"name":       "stacked-r2-rej",
+		"scope":      map[string]any{"mode": "write", "base_overlay_id": baseHandle},
+		"brief":      worktreeBrief("round 1 changes nothing"),
+	})
+	testutil.FailErr(t, "spawn stacked r1", err)
+	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
+	_ = f.completeAndHandle(t, c1)
+
+	eff2, err := f.instructWorker(t, "stacked-r2-rej", 1, "call-sr2-r2", "round 2 changes b2.txt")
+	testutil.FailErr(t, "instruct stacked r2", err)
+	c2 := f.claimNextAndBranch(t, eff2.Dispatch.WorkerID)
+	testutil.FailErr(t, "write b2.txt", os.WriteFile(filepath.Join(c2.WorkspaceRoot, "b2.txt"), []byte("from-b2\n"), 0o644))
+	_ = f.completeAndHandle(t, c2)
+
+	// Rejecting base A must also dispose stacked worker B's round 2 (which has no Scope.BaseOverlayID).
+	if _, _, rejErr := f.runTool(t, "reject_overlay", "call-sr2-rej-base", map[string]any{"overlay_id": baseHandle, "reason": "drop base"}); rejErr != nil {
+		t.Fatalf("reject base failed: %v", rejErr)
+	}
+	b2Task, ok := f.app.Workers.Queue.Get(c2.ID)
+	if !ok || b2Task == nil {
+		t.Fatalf("read b2 task: ok=%v", ok)
+	}
+	if b2Task.MergeStatus == wire.WorkerMergeStatusPending {
+		t.Fatalf("stacked round 2 stayed pending after base rejection: status=%q", b2Task.MergeStatus)
+	}
+}
+
+func testWorktreeChatStackedRound2TracksBaseOnLandAndClearsOnFreshLane(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, false)
+	baseHandle := f.spawnBaseResult(t, "r2-land")
+
+	_, eff1, err := f.runTool(t, "task", "call-sl2-r1", map[string]any{
+		"agent_type": "implementer",
+		"name":       "stacked-r2-land",
+		"scope":      map[string]any{"mode": "write", "base_overlay_id": baseHandle},
+		"brief":      worktreeBrief("round 1 changes nothing"),
+	})
+	testutil.FailErr(t, "spawn stacked r1", err)
+	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
+	_ = f.completeAndHandle(t, c1)
+
+	eff2, err := f.instructWorker(t, "stacked-r2-land", 1, "call-sl2-r2", "round 2 changes b2-land.txt")
+	testutil.FailErr(t, "instruct stacked r2", err)
+	c2 := f.claimNextAndBranch(t, eff2.Dispatch.WorkerID)
+	testutil.FailErr(t, "write b2-land.txt", os.WriteFile(filepath.Join(c2.WorkspaceRoot, "b2-land.txt"), []byte("from-b2\n"), 0o644))
+	h2 := f.completeAndHandle(t, c2)
+
+	// Base A lands; B's round 2 is still linked via worker_dependencies and lands cleanly.
+	if _, _, promErr := f.runTool(t, "promote_overlay", "call-sl2-prom-base", map[string]any{"overlay_id": baseHandle}); promErr != nil {
+		t.Fatalf("promote base failed: %v", promErr)
+	}
+	if baseRes, err := f.app.Workers.Records.BaseResultByJob(t.Context(), c2.ID); err != nil || baseRes != baseHandle {
+		t.Fatalf("BaseResultByJob(c2) before fresh lane = (%q, %v), want %q", baseRes, err, baseHandle)
+	}
+	if _, _, promErr := f.runTool(t, "promote_overlay", "call-sl2-prom-b2", map[string]any{"overlay_id": h2}); promErr != nil {
+		t.Fatalf("promote b2 failed: %v", promErr)
+	}
+
+	// Next round starts a fresh lane from live trunk after both landed, clearing the old base dependency.
+	eff3, err := f.instructWorker(t, "stacked-r2-land", 2, "call-sl2-r3", "round 3 on fresh lane")
+	testutil.FailErr(t, "instruct stacked r3", err)
+	c3 := f.claimNextAndBranch(t, eff3.Dispatch.WorkerID)
+	if baseRes, err := f.app.Workers.Records.BaseResultByJob(t.Context(), c3.ID); err != nil || baseRes != "" {
+		t.Fatalf("BaseResultByJob(c3) after fresh lane = (%q, %v), want empty", baseRes, err)
+	}
+}
+
+func testWorktreeChatDamagedWorkspaceRootsRefusedAtClaimAndLanding(t *testing.T) {
+	cases := []struct {
+		name string
+		json func(primary string) string
+	}{
+		{
+			name: "two_folders_one_missing_path",
+			json: func(primary string) string {
+				return `[{"id":"root-primary","label":"repo","path":` + `"` + primary + `"` + `,"is_primary":true},{"id":"root-second","label":"foreign","path":""}]`
+			},
+		},
+		{
+			name: "single_empty_object",
+			json: func(string) string { return `[{}]` },
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+"_at_claim", func(t *testing.T) {
+			f := newWorktreeChatWorkerFixture(t, true)
+			_, eff, err := f.runTool(t, "task", "call-dmg-claim-"+tc.name, map[string]any{
+				"agent_type": "implementer",
+				"name":       "dmg-claim-" + tc.name,
+				"scope":      map[string]any{"mode": "write"},
+				"brief":      worktreeBrief("damaged roots before claim"),
+			})
+			testutil.FailErr(t, "spawn", err)
+			_, err = f.app.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_roots_json = ? WHERE id = ?`, tc.json(f.wtPath), eff.Dispatch.WorkerID)
+			testutil.FailErr(t, "corrupt workspace_roots_json", err)
+			if _, err := f.app.Workers.Queue.Branches.ClaimWorkerBranch(t.Context(), eff.Dispatch.WorkerID); err == nil {
+				t.Fatalf("expected ClaimWorkerBranch to refuse damaged workspace_roots_json (%s)", tc.name)
+			}
+		})
+
+		t.Run(tc.name+"_at_landing", func(t *testing.T) {
+			f := newWorktreeChatWorkerFixture(t, true)
+			_, eff, err := f.runTool(t, "task", "call-dmg-land-"+tc.name, map[string]any{
+				"agent_type": "implementer",
+				"name":       "dmg-land-" + tc.name,
+				"scope":      map[string]any{"mode": "write"},
+				"brief":      worktreeBrief("damaged roots before landing"),
+			})
+			testutil.FailErr(t, "spawn", err)
+			c := f.claimNextAndBranch(t, eff.Dispatch.WorkerID)
+			testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(c.WorkspaceRoot, "dmg.txt"), []byte("x\n"), 0o644))
+			handle := f.completeAndHandle(t, c)
+			_, err = f.app.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_roots_json = ? WHERE id = ?`, tc.json(f.wtPath), c.ID)
+			testutil.FailErr(t, "corrupt workspace_roots_json", err)
+			if _, _, promErr := f.runTool(t, "promote_overlay", "call-dmg-prom-"+tc.name, map[string]any{"overlay_id": handle}); promErr == nil {
+				t.Fatalf("expected promote_overlay to refuse damaged workspace_roots_json (%s)", tc.name)
+			}
+		})
 	}
 }

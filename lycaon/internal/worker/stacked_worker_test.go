@@ -22,18 +22,56 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (f *layeredWorkerFixture) enqueueStacked(t *testing.T, baseID string) (string, error) {
 	t.Helper()
-	id, err := f.queue.Enqueue(t.Context(), api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.source, WorkspaceRootID: "root-id",
+	ctx := t.Context()
+	id, err := f.queue.Enqueue(ctx, api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.source, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go", "child.go"}, BaseOverlayID: baseID},
 		AgentType: "implementer", Prompt: "Extend main.go", Brief: "Extend main.go",
 	})
 	testutil.FailErr(t, "enqueue stacked", err)
-	if _, err := f.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}); err != nil {
+	if baseID != "" {
+		records := workerrecords.New(f.db)
+		f.queue.Branches.SetWorkerLanes(&WorkerLanes{Records: records})
+		if f.db != nil {
+			testdbseed.InsertSession(t, f.db, "stacked-coord", testdbseed.DefaultProjectID)
+			_, _ = f.db.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = 'stacked-coord' WHERE id IN (?, ?) AND COALESCE(parent_session_id, '') = ''`, baseID, id)
+		}
+		actor := workerrecords.Actor{SessionID: "stacked-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "stacked-coord"}
+		baseHandle := "res-" + baseID
+		if names, ok, _ := records.NamesByJob(ctx, baseID); ok && names.Handle != "" {
+			baseHandle = names.Handle
+		} else {
+			if baseTask, ok := f.queue.Get(baseID); ok && baseTask != nil {
+				bw, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "base-w-" + baseID}, workerrecords.WorkerSpec{
+					Name: "base-" + baseID, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
+				})
+				if err == nil {
+					_, _ = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "base-r-" + baseID}, bw.WorkerID, workerrecords.RoundSpec{
+						JobID: baseID, ExecutionTarget: "local",
+					})
+					_, cpID, _ := workspace.BranchCheckpoint(baseTask.WorkspaceRoot)
+					_, _ = records.SettleRound(ctx, actor, workerrecords.Op{ID: "base-s-" + baseID}, baseID, workerrecords.RoundSettlement{
+						ResultID: baseHandle, CheckpointID: cpID,
+					})
+				}
+			}
+		}
+		cw, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "child-w-" + id}, workerrecords.WorkerSpec{
+			Name: "child-" + id, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, BaseResultID: baseHandle,
+		})
+		if err == nil {
+			_, _ = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "child-r-" + id}, cw.WorkerID, workerrecords.RoundSpec{
+				JobID: id, ExecutionTarget: "local", BaseResultID: baseHandle,
+			})
+		}
+	}
+	if _, err := f.queue.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}); err != nil {
 		return id, err
 	}
 	return id, nil

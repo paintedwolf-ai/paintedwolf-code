@@ -957,24 +957,38 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 		}
 	})
 
-	t.Run("workspace root conversions skip incomplete entries", func(t *testing.T) {
-		if got := workerWorkspaceRoots(nil); got != nil {
-			t.Fatalf("workerWorkspaceRoots(nil) = %+v, want nil", got)
+	t.Run("workspace root conversions validate whole list and reject incomplete entries", func(t *testing.T) {
+		if got, err := workerWorkspaceRoots(nil); err != nil || got != nil {
+			t.Fatalf("workerWorkspaceRoots(nil) = (%+v, %v), want (nil, nil)", got, err)
 		}
-		converted := workerWorkspaceRoots([]projectroot.RootRef{
-			{ID: "", Path: realDir},
-			{ID: "r1", Path: " "},
+		if _, err := workerWorkspaceRoots([]projectroot.RootRef{
+			{ID: "r1", Label: "repo", Path: realDir, IsPrimary: true},
+			{ID: "r2", Path: " "},
+		}); err == nil {
+			t.Fatal("expected workerWorkspaceRoots to reject entry missing path")
+		}
+		if _, err := workerWorkspaceRoots([]projectroot.RootRef{
+			{ID: "", Path: realDir, IsPrimary: true},
+		}); err == nil {
+			t.Fatal("expected workerWorkspaceRoots to reject entry missing id")
+		}
+		converted, err := workerWorkspaceRoots([]projectroot.RootRef{
 			{ID: "r1", Label: "repo", Path: realDir, IsPrimary: true},
 		})
+		testutil.FailErr(t, "workerWorkspaceRoots valid", err)
 		if len(converted) != 1 || converted[0].ID != "r1" || converted[0].Path != realDir {
 			t.Fatalf("workerWorkspaceRoots = %+v", converted)
 		}
 		if got := rootRefsFromTask(nil); got != nil {
 			t.Fatalf("rootRefsFromTask(nil) = %+v, want nil", got)
 		}
+		if refs := rootRefsFromTask([]api.WorkerJobRoot{
+			{ID: "r1", Label: "repo", Path: realDir, IsPrimary: true},
+			{ID: "r2", Path: " "},
+		}); refs != nil {
+			t.Fatalf("rootRefsFromTask with incomplete entry = %+v, want nil", refs)
+		}
 		refs := rootRefsFromTask([]api.WorkerJobRoot{
-			{ID: "", Path: realDir},
-			{ID: "r1", Path: " "},
 			{ID: "r1", Label: "repo", Path: realDir, IsPrimary: true},
 		})
 		if len(refs) != 1 || refs[0].ID != "r1" || refs[0].Path != realDir {

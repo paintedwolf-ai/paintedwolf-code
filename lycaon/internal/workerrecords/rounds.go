@@ -117,10 +117,26 @@ func (s *Store) AdmitRound(ctx context.Context, actor Actor, op Op, workerID str
 			return RoundReceipt{}, err
 		}
 		if spec.BaseResultID != "" {
-			if err := q.InsertWorkerDependency(ctx, db.InsertWorkerDependencyParams{
-				WorkerID: w.ID, BaseResultID: nullString(spec.BaseResultID), OperationID: op.ID, CreatedAt: now,
-			}); err != nil && !db.IsUniqueConstraint(err) {
-				return RoundReceipt{}, err
+			existingDeps, depErr := q.ListWorkerDependencies(ctx, w.ID)
+			if depErr != nil {
+				return RoundReceipt{}, depErr
+			}
+			var existingBase string
+			for _, d := range existingDeps {
+				if d.BaseResultID.Valid && strings.TrimSpace(d.BaseResultID.String) != "" {
+					existingBase = strings.TrimSpace(d.BaseResultID.String)
+					break
+				}
+			}
+			switch {
+			case existingBase == "":
+				if err := q.InsertWorkerDependency(ctx, db.InsertWorkerDependencyParams{
+					WorkerID: w.ID, BaseResultID: nullString(spec.BaseResultID), OperationID: op.ID, CreatedAt: now,
+				}); err != nil {
+					return RoundReceipt{}, err
+				}
+			case existingBase != spec.BaseResultID:
+				return RoundReceipt{}, ErrInvalidRound
 			}
 		}
 		return RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID}, nil

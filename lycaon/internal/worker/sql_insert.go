@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -76,6 +77,9 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 	}
 	workspaceRootsJSON := ""
 	if len(task.WorkspaceRoots) > 0 {
+		if err := jobstate.ValidateWorkspaceRoots(task.WorkspaceRoots); err != nil {
+			return fmt.Errorf("worker task %s workspace roots: %w", task.ID, err)
+		}
 		rawRoots, err := db.MarshalJSON(task.WorkspaceRoots)
 		if err != nil {
 			return err

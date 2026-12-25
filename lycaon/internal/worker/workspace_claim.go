@@ -148,7 +148,21 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 		// A reviewer has no view but its subject's.
 		return fmt.Errorf("%w: review view unavailable", ErrWorkerBranchClaimFailed)
 	}
-	parentCheckpoint, err := stackedParentCheckpoint(ctx, task, roots, b.store.getTask, ws)
+	parentCheckpoint, err := stackedParentCheckpoint(ctx, task, roots, func(c context.Context, t *api.WorkerTask) (string, error) {
+		if lanes == nil || lanes.Records == nil || t == nil {
+			return "", nil
+		}
+		baseRes, err := lanes.Records.BaseResultByJob(c, t.ID)
+		if err != nil || baseRes == "" {
+			return "", err
+		}
+		actor := workerrecords.Actor{SessionID: t.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: t.ParentSessionID}
+		ref, err := lanes.Records.ResultAnyState(c, actor, baseRes)
+		if err != nil {
+			return "", err
+		}
+		return ref.JobID, nil
+	}, b.store.getTask, ws)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 	}

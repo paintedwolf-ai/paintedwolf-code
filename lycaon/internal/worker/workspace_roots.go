@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -50,46 +51,39 @@ func TaskRootRefs(ctx context.Context, task *api.WorkerTask, projects ProjectSto
 	}}
 }
 
-func workerWorkspaceRoots(refs []projectroot.RootRef) []api.WorkerJobRoot {
+func workerWorkspaceRoots(refs []projectroot.RootRef) ([]api.WorkerJobRoot, error) {
 	if len(refs) == 0 {
-		return nil
+		return nil, nil
 	}
 	out := make([]api.WorkerJobRoot, 0, len(refs))
 	for _, r := range refs {
-		path := strings.TrimSpace(r.Path)
-		id := strings.TrimSpace(r.ID)
-		if path == "" || id == "" {
-			continue
-		}
 		out = append(out, api.WorkerJobRoot{
-			ID:        id,
+			ID:        strings.TrimSpace(r.ID),
 			Label:     r.Label,
 			Variable:  r.Variable,
-			Path:      path,
+			Path:      strings.TrimSpace(r.Path),
 			IsPrimary: r.IsPrimary,
 			External:  r.External,
 			Outside:   r.Outside,
 		})
 	}
-	return out
+	if err := jobstate.ValidateWorkspaceRoots(out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func rootRefsFromTask(roots []api.WorkerJobRoot) []projectroot.RootRef {
-	if len(roots) == 0 {
+	if len(roots) == 0 || jobstate.ValidateWorkspaceRoots(roots) != nil {
 		return nil
 	}
 	out := make([]projectroot.RootRef, 0, len(roots))
 	for _, r := range roots {
-		path := strings.TrimSpace(r.Path)
-		id := strings.TrimSpace(r.ID)
-		if path == "" || id == "" {
-			continue
-		}
 		out = append(out, projectroot.RootRef{
-			ID:        id,
+			ID:        strings.TrimSpace(r.ID),
 			Label:     r.Label,
 			Variable:  r.Variable,
-			Path:      path,
+			Path:      strings.TrimSpace(r.Path),
 			IsPrimary: r.IsPrimary,
 			External:  r.External,
 			Outside:   r.Outside,

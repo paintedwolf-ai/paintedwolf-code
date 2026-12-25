@@ -270,6 +270,11 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	}); err != nil {
 		return Binding{}, err
 	}
+	if sel.FromCheckpoint == "" && req.Facts.BaseResultID != "" {
+		if err := s.records.ClearBaseDependency(ctx, req.Actor, req.WorkerID); err != nil {
+			return Binding{}, err
+		}
+	}
 	if hadLane && previous.Root != "" && previous.Root != binding.Root {
 		// Retention refuses a branch that holds the only copy of a result
 		// or unsettled work; the lane has already moved on either way.
