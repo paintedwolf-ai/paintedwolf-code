@@ -90,7 +90,7 @@ func (h *history) nextStart(worker int) (string, bool) {
 	case api.WorkerMergeStatusRejected, api.WorkerMergeStatusOrphaned:
 		start, err := h.lineage().BuildOn(last.result.JobID)
 		if err != nil {
-			h.t.Fatal(err)
+			h.t.Fatalf("find where the round after %s starts: %v", last.result.JobID, err)
 		}
 		h.checkRestart(last, start)
 		return start, true
@@ -159,7 +159,7 @@ func (h *history) land(job string, interrupt bool) {
 	h.checkLandings(job)
 	line, err := h.lineage().Of(job)
 	if err != nil {
-		h.t.Fatal(err)
+		h.t.Fatalf("read the lineage of %s: %v", job, err)
 	}
 	want := resultlineage.Block("")
 	switch {
@@ -379,7 +379,7 @@ func TestAStartLeavesOutOnlyRejectedWork(t *testing.T) {
 		from := len(open)
 		if start != "" {
 			if _, err := fmt.Sscanf(start, "cp-%d", &from); err != nil {
-				t.Fatal(err)
+				t.Fatalf("read the round number of checkpoint %q: %v", start, err)
 			}
 		}
 		if from > len(open) || from > 0 && !open[from-1].IsRefused() || slices.ContainsFunc(open[from:], api.WorkerMergeStatus.IsRefused) {

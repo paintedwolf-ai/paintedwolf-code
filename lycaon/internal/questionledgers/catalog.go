@@ -31,7 +31,8 @@ const (
 	OutcomeSucceeded  TaskOutcome = "succeeded"
 )
 
-var taskOutcomes = []TaskOutcome{
+// TaskOutcomes lists every outcome a finished task can have.
+var TaskOutcomes = []TaskOutcome{
 	OutcomeLost,
 	OutcomeFailed,
 	OutcomeNotRun,
@@ -41,12 +42,9 @@ var taskOutcomes = []TaskOutcome{
 	OutcomeSucceeded,
 }
 
-// TaskOutcomes lists every outcome a finished task can have.
-func TaskOutcomes() []TaskOutcome { return slices.Clone(taskOutcomes) }
-
 // ValidTaskOutcome reports whether o is in the closed tasks.outcome vocabulary.
 func ValidTaskOutcome(o string) bool {
-	return slices.Contains(taskOutcomes, TaskOutcome(o))
+	return slices.Contains(TaskOutcomes, TaskOutcome(o))
 }
 
 // RequirementState is the closed shared vocabulary for requirements.state.
@@ -60,15 +58,13 @@ const (
 	ReqVoid    RequirementState = "void"
 )
 
-var requirementStates = []RequirementState{ReqBlocked, ReqUnknown, ReqOpen, ReqMet, ReqVoid}
-
 // RequirementStates lists every state a requirement can have.
-func RequirementStates() []RequirementState { return slices.Clone(requirementStates) }
+var RequirementStates = []RequirementState{ReqBlocked, ReqUnknown, ReqOpen, ReqMet, ReqVoid}
 
 // ValidRequirementState reports whether s is in the closed requirements.state
 // vocabulary.
 func ValidRequirementState(s string) bool {
-	return slices.Contains(requirementStates, RequirementState(s))
+	return slices.Contains(RequirementStates, RequirementState(s))
 }
 
 // TaskMapping is the catalog mapping of a host status into tasks columns.
