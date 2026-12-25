@@ -199,6 +199,21 @@ func TestPublishingWaitsForNoLook(t *testing.T) {
 	})
 }
 
+// A long look at one chat holds up no other chat's board.
+func TestBoardsOfOtherChatsAreLookedAtMeanwhile(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		l := &looker{hold: make(chan struct{})}
+		service, open, _ := looked(t, l)
+		other := open
+		other.SessionID = "other chat"
+		service.Published(open)
+		<-l.started
+		service.Published(other)
+		<-l.started
+		close(l.hold)
+	})
+}
+
 // A look for a board ends with its chat, and with the engine.
 func TestALookForABoardEndsWithItsChat(t *testing.T) {
 	for name, end := range map[string]func(*promotionstate.Service){

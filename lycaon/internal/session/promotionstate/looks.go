@@ -60,15 +60,15 @@ type looks struct {
 	answers scopedstore.LRU[answer]
 	running map[string][]*look
 	// wanted are the chats whose boards wait for an answer, by what was last read
-	// of them, and queue their order.
-	wanted          map[string]Open
-	queue           []string
-	working, closed bool
+	// of them, and served those that something looks at for their board.
+	wanted map[string]Open
+	served map[string]bool
+	closed bool
 }
 
 func newLooks() *looks {
 	life, end := context.WithCancel(context.Background())
-	return &looks{life: life, end: end, running: map[string][]*look{}, wanted: map[string]Open{}}
+	return &looks{life: life, end: end, running: map[string][]*look{}, wanted: map[string]Open{}, served: map[string]bool{}}
 }
 
 // judge answers for the results as they are when it is asked. It keeps to the last
@@ -143,34 +143,27 @@ func (s *looks) published(open Open, plan overlayplan.Plan) map[string]overlaypl
 	if s.closed {
 		return nil
 	}
-	if _, waits := s.wanted[open.SessionID]; !waits {
-		s.queue = append(s.queue, open.SessionID)
-	}
 	s.wanted[open.SessionID] = open
-	if !s.working {
-		s.working = true
-		s.looking.Go(s.work)
+	if !s.served[open.SessionID] {
+		s.served[open.SessionID] = true
+		s.looking.Go(func() { s.serve(open.SessionID) })
 	}
 	return nil
 }
 
-// work looks at the chats whose boards wait for an answer, one after the other.
-func (s *looks) work() {
+// serve looks at one chat until its board waits for no answer. Each chat has its
+// own, so that a long look keeps no other board waiting.
+func (s *looks) serve(sessionID string) {
 	for {
 		s.mu.Lock()
-		if len(s.queue) == 0 || s.closed {
-			s.working = false
+		open, waits := s.wanted[sessionID]
+		delete(s.wanted, sessionID)
+		if !waits || s.closed {
+			delete(s.served, sessionID)
 			s.mu.Unlock()
 			return
 		}
-		sessionID := s.queue[0]
-		open, waits := s.wanted[sessionID]
-		s.queue = s.queue[1:]
-		delete(s.wanted, sessionID)
 		s.mu.Unlock()
-		if !waits {
-			continue
-		}
 		if _, err := s.judge(s.life, open, open.Overlaps()); err == nil && s.republish != nil {
 			s.republish(s.life, open.Tasks[0].ProjectID, sessionID)
 		}

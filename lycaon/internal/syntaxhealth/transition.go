@@ -3,6 +3,7 @@ package syntaxhealth
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
@@ -32,7 +33,18 @@ func EvaluateFinal(ctx context.Context, filename string, after []byte) Change {
 	if overridden(ctx) {
 		return Change{Transition: TransitionAllowed, After: Report{Status: StatusOverridden}}
 	}
-	analyze := func() Report { return Analyze(ctx, "", filename, after, tsparse.Validation) }
+	analyze := func() Report {
+		// Someone waits to see how a result lands. One file holds a processor at a
+		// time, so results with many files take turns. A canceled wait analyzes
+		// nothing: Analyze reports the cancellation.
+		release, err := backgroundwork.Process().Acquire(ctx, backgroundwork.Request{
+			Priority: backgroundwork.PriorityInteractive, Resources: []backgroundwork.Resource{backgroundwork.ResourceCPU},
+		})
+		if err == nil {
+			defer release()
+		}
+		return Analyze(ctx, "", filename, after, tsparse.Validation)
+	}
 	var report Report
 	if ctx.Err() != nil {
 		report = analyze()

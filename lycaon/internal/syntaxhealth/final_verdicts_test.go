@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"testing/synctest"
 
+	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
@@ -59,4 +61,30 @@ func TestVerdictsLeastRecentlyAskedForGoFirst(t *testing.T) {
 	if got := fmt.Sprint(parsed); got != "map[a:1 b:2 c:1]" || len(verdicts.known) != 2 || verdicts.used.Len() != 2 {
 		t.Fatalf("parsed %s and kept %d, %d", got, len(verdicts.known), verdicts.used.Len())
 	}
+}
+
+// Results are looked at for many chats at once, and their parses share the processors.
+func TestAFinalParseWaitsForAFreeProcessor(t *testing.T) {
+	src := []byte("package waits\n\nfunc onlyThere() {}\n")
+	synctest.Test(t, func(t *testing.T) {
+		broker, cpu := backgroundwork.Process(), backgroundwork.ResourceCPU
+		release, err := broker.Acquire(t.Context(), backgroundwork.Request{
+			Resources: []backgroundwork.Resource{cpu},
+			Units:     map[backgroundwork.Resource]int{cpu: int(broker.Capacity()[string(cpu)])},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		done := make(chan Change, 1)
+		go func() { done <- EvaluateFinal(t.Context(), "a.go", src) }()
+		synctest.Wait()
+		if len(done) != 0 {
+			t.Error("a file was parsed while every processor was taken")
+		}
+		release()
+		if got := <-done; got.Transition != TransitionAllowed {
+			t.Errorf("with a free processor: %+v", got)
+		}
+	})
 }
