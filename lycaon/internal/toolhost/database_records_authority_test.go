@@ -508,7 +508,7 @@ func TestRecordsOneDecisionPerCommandMatrix(t *testing.T) {
 		approve    bool
 		tighten    bool
 		wantStatus int
-		wantCards  int64
+		wantCards  int32
 		wantRev    int64
 		wantCoord  int64
 	}
