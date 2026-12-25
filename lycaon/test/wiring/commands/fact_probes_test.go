@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -245,25 +246,37 @@ func offeredPrograms(t *testing.T, rule *oar.Rule) (programs []offeredProgram, u
 	return programs, unfilled
 }
 
-// nameExampleDatabase gives the folder's database the name its example uses. It
-// is named after its project root; records.db is the host's own.
-func nameExampleDatabase(t *testing.T, s *replaySession, examples map[string]any) {
+// nameExampleFolder gives the session's folder the name its example uses, for
+// the folder's variable and for its database. records.db is the host's own.
+func nameExampleFolder(t *testing.T, s *replaySession, examples map[string]any) {
 	t.Helper()
 	database, _ := examples["database_discovery"].(string)
-	operand := path.Base(strings.Trim(database, `"`))
-	if database == "" || operand == workspace.RecordsName {
+	name := strings.TrimSuffix(path.Base(strings.Trim(database, `"`)), ".db")
+	if folder, _, cited := citedExample(examples); cited {
+		name = folder
+	} else if database == "" || name+".db" == workspace.RecordsName {
 		return
 	}
-	name := strings.TrimSuffix(operand, ".db")
-	_, err := s.h.DB.ExecContext(t.Context(), "UPDATE project_roots SET label = ? WHERE project_id = ?", name, s.project)
-	testutil.FailErr(t, "name example database", err)
+	_, err := s.h.DB.ExecContext(t.Context(), "UPDATE project_roots SET label = ?, variable = ? WHERE project_id = ?", name, name, s.project)
+	testutil.FailErr(t, "name example folder", err)
+}
+
+// citedExample splits the file an example cites into its folder's variable and
+// its path there.
+func citedExample(examples map[string]any) (folder, file string, ok bool) {
+	cited, _ := examples["citation_file"].(string)
+	return projectroot.ParseVariablePrefix(strings.Trim(cited, `"`))
 }
 
 // seedExamples makes what the examples name exist: a file when the path has an
 // extension, otherwise a directory with one inside, and a relation.
 func seedExamples(t *testing.T, s *replaySession, examples map[string]any) {
 	t.Helper()
-	if named, _ := examples["path"].(string); named != "" && named != "." {
+	named, _ := examples["path"].(string)
+	if _, file, cited := citedExample(examples); cited {
+		named = file
+	}
+	if named != "" && named != "." {
 		file := filepath.Join(s.dir, filepath.FromSlash(named))
 		if filepath.Ext(named) == "" {
 			file = filepath.Join(file, "notes.txt")
@@ -315,7 +328,7 @@ func TestOfferedProgramsParseAndRun(t *testing.T) {
 			ran[program.source] = true
 			t.Run(program.source, func(t *testing.T) {
 				s := p.replay(t)
-				nameExampleDatabase(t, s, program.examples)
+				nameExampleFolder(t, s, program.examples)
 				seedExamples(t, s, program.examples)
 				runToSuccess(t, s, program.source)
 			})
