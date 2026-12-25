@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -18,13 +20,13 @@ import (
 const ledgerName = "bindings.sqlite"
 
 // openLedger opens the saved ledger once no write is unfinished. A folder
-// without one answers fs.ErrNotExist unless create is set.
+// without one answers fs.ErrNotExist.
 func openLedger(ctx context.Context, dir string, mode string) (*sql.DB, error) {
 	saved, err := savedLedger(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	if !saved && mode != "rwc" {
+	if !saved {
 		return nil, os.ErrNotExist
 	}
 	uri, err := ledgerURI(filepath.Join(dir, ledgerName), mode)
@@ -131,11 +133,10 @@ func (d *Directory) open(ctx context.Context) error {
 		}
 	}
 	d.info = info
-	db, err := sql.Open("sqlite", ":memory:?_pragma=trusted_schema(0)&_pragma=temp_store(2)")
+	db, err := memoryDB()
 	if err != nil {
 		return err
 	}
-	db.SetMaxOpenConns(1)
 	defer func() {
 		if d.ledger == nil {
 			_ = db.Close()
@@ -226,7 +227,7 @@ func (d *Directory) validLocked() error {
 	}
 	for path, expected := range map[string]os.FileInfo{d.dir: d.info, filepath.Join(d.dir, ledgerName): d.stored} {
 		current, err := os.Lstat(path)
-		if expected == nil && (errors.Is(err, os.ErrNotExist) || err == nil && path != d.dir && neverWritten(current)) {
+		if expected == nil && errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
@@ -264,8 +265,8 @@ func (d *Directory) pin(ctx context.Context, write bool) (func(), error) {
 			d.info = info
 		}
 		if d.stored == nil {
-			if err := d.useLedger(ctx, "rwc", func(db *sql.DB) error { _, err := OpenLedger(ctx, db); return err }); err != nil {
-				return nil, err
+			if err := d.inTurn(ctx, "rw", func() error { return createLedger(ctx, d.dir) }); err != nil {
+				return nil, Unreadable(err)
 			}
 			stored, err := os.Lstat(filepath.Join(d.dir, ledgerName))
 			if err != nil {
@@ -357,7 +358,8 @@ func (d *Directory) useLedger(ctx context.Context, mode string, use func(*sql.DB
 
 // savedLedger reports whether a chat's folder holds a ledger, after it settled
 // a write that did not finish. The ledger is created whole before the first
-// database, so an absent or empty one alone in its folder was never created.
+// database, so an empty one is damage, and beside a database a missing one is
+// a loss.
 func savedLedger(ctx context.Context, dir string) (bool, error) {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
 		return false, unreadable("invalid database folder")
@@ -374,33 +376,66 @@ func savedLedger(ctx context.Context, dir string) (bool, error) {
 		return false, err
 	}
 	info, err = os.Lstat(path)
-	if err == nil && !neverWritten(info) {
+	if err == nil {
 		if !privateFile(path, info) {
 			return false, unreadable("ledger is not a private file")
 		}
+		if info.Size() == 0 {
+			return false, corrupt("empty ledger")
+		}
 		return true, nil
 	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
-	empty := err == nil
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return false, err
 	}
-	for _, e := range entries {
-		if e.Name() == ledgerName {
-			continue
+	for _, entry := range entries {
+		if filepath.Ext(entry.Name()) == ".sqlite" {
+			return false, unreadable("missing ledger")
 		}
-		if empty {
-			return false, corrupt("empty ledger")
-		}
-		return false, unreadable("missing ledger")
 	}
 	return false, nil
 }
 
-func neverWritten(info os.FileInfo) bool { return info.Mode().IsRegular() && info.Size() == 0 }
+// createLedger publishes an empty ledger in one step, so that the file is
+// complete whenever it exists.
+func createLedger(ctx context.Context, dir string) error {
+	db, err := memoryDB()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := OpenLedger(ctx, db); err != nil {
+		return err
+	}
+	content, err := sqlconn.Serialize(ctx, db)
+	if err != nil {
+		return err
+	}
+	_, err = fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.Location{Root: dir, Rel: ledgerName},
+		Source:   bytes.NewReader(content), Mode: 0o600,
+		BeforeCommit: func(fseffect.Target, fseffect.Result) error {
+			saved, err := savedLedger(ctx, dir)
+			if err == nil && saved {
+				err = unreadable("database folder was replaced")
+			}
+			return err
+		},
+	})
+	return err
+}
+
+func memoryDB() (*sql.DB, error) {
+	db, err := sql.Open("sqlite", ":memory:?_pragma=trusted_schema(0)&_pragma=temp_store(2)")
+	if err == nil {
+		db.SetMaxOpenConns(1)
+	}
+	return db, err
+}
 
 // SyntaxCache retains syntax by immutable file digest, actor and read scope,
 // never a live source or query result. Closing the owning directory drains it.

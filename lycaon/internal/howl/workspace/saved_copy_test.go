@@ -20,11 +20,10 @@ import (
 func saveChat(t *testing.T, dir string, databases ...string) {
 	t.Helper()
 	testutil.FailErr(t, "chat folder", os.MkdirAll(dir, 0o700))
-	ledger, err := openLedger(t.Context(), dir, "rwc")
+	testutil.FailErr(t, "create ledger", createLedger(t.Context(), dir))
+	ledger, err := openLedger(t.Context(), dir, "rw")
 	testutil.FailErr(t, "ledger", err)
 	defer func() { _ = ledger.Close() }()
-	_, err = OpenLedger(t.Context(), ledger)
-	testutil.FailErr(t, "ledger tables", err)
 	for _, name := range databases {
 		_, err := ledger.ExecContext(t.Context(), "INSERT INTO activations VALUES(?,1)", name)
 		testutil.FailErr(t, "record database", err)
@@ -154,7 +153,7 @@ func TestCopyAndWriteExcludeEachOther(t *testing.T) {
 	free, err = claimFile(t.Context(), filepath.Join(chat, ledgerName), true)
 	testutil.FailErr(t, "ledger copy in progress", err)
 	defer free()
-	for mode, want := range map[string]error{"ro": nil, "rw": context.Canceled, "rwc": context.Canceled} {
+	for mode, want := range map[string]error{"ro": nil, "rw": context.Canceled} {
 		ran := false
 		if err := d.inTurn(canceled, mode, func() error { ran = true; return nil }); !errors.Is(err, want) || ran != (want == nil) {
 			t.Errorf("%s during a copy of the ledger: ran %t, %v", mode, ran, err)
