@@ -98,7 +98,11 @@ func TestInterruptedInvocationBeforeDuringAndAfterWork(t *testing.T) {
 
 					switch stage {
 					case "before_start":
-						<-enteredHook
+						select {
+						case <-enteredHook:
+						case runErr := <-done:
+							t.Fatalf("loop ended before hook ran: %v", runErr)
+						}
 						switch mode {
 						case "restart":
 							count, err := recorder.InterruptRunning(t.Context())
@@ -119,7 +123,11 @@ func TestInterruptedInvocationBeforeDuringAndAfterWork(t *testing.T) {
 						}
 						<-done
 					case "during_work":
-						<-enteredHandler
+						select {
+						case <-enteredHandler:
+						case runErr := <-done:
+							t.Fatalf("loop ended before handler ran: %v", runErr)
+						}
 						switch mode {
 						case "restart":
 							count, err := recorder.InterruptRunning(t.Context())
