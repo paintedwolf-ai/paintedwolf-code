@@ -36,11 +36,17 @@ function mount() {
   const client = stubClient({ reviewSessionDatabaseArchive: review });
   noteHostInfo(testHostInfo(), client);
   const key = requestKey(client, crypto.randomUUID(), session, row.root_id)!;
-  render(() => <DatabaseArchiveActions requestKey={key} client={client} sessionId={session} row={row} />);
+  const show = () => render(() => <DatabaseArchiveActions requestKey={key} client={client} sessionId={session} row={row} />);
+  let view = show();
+  rebuild = () => { view.unmount(); view = show(); flush(); };
   fireEvent.click(screen.getByRole("button", { name: "Files and recovery" }));
   flush();
   return review;
 }
+/** Replaces the mounted row, as a refresh of the list does. */
+let rebuild = () => {};
+const sectionOpen = () => screen.queryByRole("button", { name: "Review recovery" }) !== null
+  || screen.queryByRole("button", { name: /Approve|Check transfer/ }) !== null;
 
 it("waits for an accepted native save grant before fetching and publishing exact SQLite bytes", async () => {
   const original = Blob.prototype.arrayBuffer;
@@ -72,6 +78,38 @@ it("waits for an accepted native save grant before fetching and publishing exact
   } finally {
     Blob.prototype.arrayBuffer = original;
   }
+});
+
+it.each<[string, (review: ReturnType<typeof mount>) => Promise<unknown>]>([
+  ["a review", async () => { await click("Review recovery"); await screen.findByRole("button", { name: "Approve restore" }); }],
+  ["a refused review", async (review) => {
+    review.mockRejectedValueOnce(new LycaonApiError("", 400, "invalid_request"));
+    await click("Review recovery");
+    await waitFor(() => expect(screen.getByRole("status").textContent).not.toBe(""));
+  }],
+  ["a finished restore", async () => {
+    await click("Review recovery");
+    await click("Approve restore");
+    await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/^Committed at generation 4/));
+  }],
+])("opens and closes the section only when the person does, after %s", async (_name, act) => {
+  const review = mount();
+  await act(review);
+  for (const built of [() => {}, rebuild]) {
+    built();
+    expect(sectionOpen()).toBe(true);
+  }
+  await click("Files and recovery");
+  flush();
+  expect(sectionOpen()).toBe(false);
+  await click("Files and recovery");
+  flush();
+  expect(sectionOpen()).toBe(true);
+  // Letting the review go leaves the section as it is.
+  await click("Review recovery");
+  await click("Dismiss review");
+  flush();
+  expect(sectionOpen()).toBe(true);
 });
 
 it("checks an uncertain restore without a second destructive approval", async () => {

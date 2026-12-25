@@ -190,6 +190,38 @@ it("keeps an archive review and its operation across refreshes of the reviewed d
   expect(screen.queryByRole("button", { name: "Check transfer receipt" })).toBeNull();
 });
 
+it("says how a recovery ended until the person has read the list again", async () => {
+  const { refresh } = mountArchive();
+  await click("Databases");
+  await click("Files and recovery");
+  await click("Review recovery");
+  await click("Approve restore");
+  const saved = `Committed at generation ${row.generation + 1}.`;
+  await screen.findByText(new RegExp(`^${saved} Refresh`));
+  await refresh({ generation: row.generation + 1 });
+  expect(screen.queryByText(new RegExp(`^${saved}`))).toBeNull();
+});
+
+it("keeps what became of a recovery in sight while the chat can only read", async () => {
+  const { archive, refresh } = mountArchive();
+  await click("Databases");
+  await click("Files and recovery");
+  await click("Review recovery");
+  let lose!: (error: Error) => void;
+  archive.mockImplementationOnce(() => new Promise((_resolve, reject) => { lose = reject; }));
+  await click("Approve restore");
+  const standing = () => screen.getAllByRole("status").map((node) => node.textContent).join("");
+  const running = (await screen.findByRole("button", { name: /…$/ })).textContent!;
+  await refresh({ read_only: true });
+  await waitFor(() => expect(standing()).toBe(running));
+  lose(new Error("reply lost"));
+  await waitFor(() => expect(standing()).toMatch(/can be checked/));
+  expect(screen.queryByRole("button", { name: /Check transfer|Review recovery/ })).toBeNull();
+  await refresh({ read_only: false });
+  await click("Check transfer receipt");
+  await waitFor(() => expect(standing()).toMatch(/^Committed at/));
+});
+
 it.each<[string, Partial<SessionDatabase>, string]>([
   ["changed", { generation: row.generation + 1 }, sessionId],
   ["replaced", { root_id: crypto.randomUUID() }, sessionId],

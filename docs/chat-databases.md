@@ -87,7 +87,7 @@ Databases live in the app's own data directory under `session-databases`, one fo
 | Clear in Settings | Deletes the saved investigations of every chat that is not running |
 | Delete the chat | Deletes its databases |
 
-Export, import and recovery show what they will do first and apply only to the state that was shown. When the answer to an approved import or recovery is lost, the person can ask for its receipt until the app window closes, also after a reconnect to the same host. Nobody on another host, in another chat or as another person sees it.
+Export, import and recovery show what they will do first and apply only to the state that was shown. When the answer to an approved import, recovery or copy of a worker's table is lost, the person can ask for its receipt until the app window closes, also after a reconnect to the same host. A receipt check can be made only while the chat may save; in Ask mode the row says how the request stands. While the change is still being saved, a check says so and settles nothing. Nobody on another host, in another chat or as another person sees the request.
 
 Saved investigations are a storage group of their own in Settings. The group is marked as one that cannot be rebuilt, and the confirmation says so before anything is deleted.
 
