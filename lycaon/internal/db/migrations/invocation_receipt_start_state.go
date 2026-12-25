@@ -6,7 +6,6 @@ import (
 	_ "embed"
 	"fmt"
 	"math"
-	"strings"
 )
 
 //go:embed invocation_receipt_start_state.go
@@ -36,40 +35,13 @@ const (
 )
 
 func applyInvocationReceiptStartState(ctx context.Context, tx *sql.Tx) error {
-	columns, err := tableColumns(ctx, tx, "invocation_receipts")
-	if err != nil {
-		return err
-	}
-	triggers, err := suspendTriggers(ctx, tx, "invocation_receipts")
-	if err != nil {
-		return err
-	}
-	views, err := suspendViews(ctx, tx)
-	if err != nil {
-		return err
-	}
-	var ddl string
-	if err := tx.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type='table' AND name='invocation_receipts'`).Scan(&ddl); err != nil {
-		return err
-	}
-	tail, err := replaceOnce(ddl[strings.IndexByte(ddl, '('):], invocationReceiptInvokedReleased, invocationReceiptInvokedNext)
-	if err != nil {
-		return err
-	}
-	if tail, err = replaceOnce(tail, invocationReceiptSettledAt, invocationReceiptStartCheck); err != nil {
-		return err
-	}
-	indexes, err := tableIndexes(ctx, tx, "invocation_receipts")
-	if err != nil {
-		return err
-	}
-	statement := fmt.Sprintf(string(invocationReceiptStartStateRebuildSQL),
-		"invocation_receipts_rebuild", "invocation_receipts", tail,
-		strings.Join(columns, ", "), invocationReceiptOwnerBackfill)
-	if _, err := tx.ExecContext(ctx, statement); err != nil {
-		return fmt.Errorf("rebuild invocation_receipts: %w", err)
-	}
-	return restoreSchemaObjects(ctx, tx, append(append(indexes, views...), triggers...))
+	return rebuildTableWithBackfill(ctx, tx, "invocation_receipts", invocationReceiptStartStateRebuildSQL, invocationReceiptOwnerBackfill, func(tail string) (string, error) {
+		var err error
+		if tail, err = replaceOnce(tail, invocationReceiptInvokedReleased, invocationReceiptInvokedNext); err != nil {
+			return "", err
+		}
+		return replaceOnce(tail, invocationReceiptSettledAt, invocationReceiptStartCheck)
+	})
 }
 
 func invocationReceiptStartStateWrites(ctx context.Context, store DBTX, _ uint64) (uint64, error) {

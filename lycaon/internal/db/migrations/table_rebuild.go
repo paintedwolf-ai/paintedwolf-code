@@ -3,6 +3,7 @@ package migrations
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -94,23 +95,8 @@ func rebuildTable(ctx context.Context, tx *sql.Tx, table string, edit func(tail 
 	if err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT sql FROM sqlite_master WHERE tbl_name=? AND type='index' AND sql IS NOT NULL ORDER BY name`, table)
+	indexes, err := tableIndexes(ctx, tx, table)
 	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	var indexes []string
-	for rows.Next() {
-		var definition string
-		if err := rows.Scan(&definition); err != nil {
-			return err
-		}
-		indexes = append(indexes, definition)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if err := rows.Close(); err != nil {
 		return err
 	}
 	statement := fmt.Sprintf(string(outsideRebuildSQL), table+"_rebuild", table, tail)
@@ -126,4 +112,84 @@ func replaceOnce(definition, old, replacement string) (string, error) {
 		return "", fmt.Errorf("definition differs from its expected shape at %q", old)
 	}
 	return strings.Replace(definition, old, replacement, 1), nil
+}
+
+// rebuildTableWithBackfill recreates table from its stored definition using
+// rebuildSQL after edit rewrites the column list, suspending and restoring
+// dependent triggers, views, and indexes.
+func rebuildTableWithBackfill(
+	ctx context.Context,
+	tx *sql.Tx,
+	table string,
+	rebuildSQL []byte,
+	backfill string,
+	edit func(tail string) (string, error),
+) error {
+	var ddl string
+	if err := tx.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&ddl); err != nil {
+		return err
+	}
+	open := strings.IndexByte(ddl, '(')
+	if open < 0 {
+		return fmt.Errorf("%s has no definition", table)
+	}
+	tail, err := edit(ddl[open:])
+	if err != nil {
+		return err
+	}
+	columns, err := tableColumns(ctx, tx, table)
+	if err != nil {
+		return err
+	}
+	triggers, err := suspendTriggers(ctx, tx, table)
+	if err != nil {
+		return err
+	}
+	views, err := suspendViews(ctx, tx)
+	if err != nil {
+		return err
+	}
+	indexes, err := tableIndexes(ctx, tx, table)
+	if err != nil {
+		return err
+	}
+	statement := fmt.Sprintf(string(rebuildSQL), table+"_rebuild", table, tail, strings.Join(columns, ", "), backfill)
+	if _, err := tx.ExecContext(ctx, statement); err != nil {
+		return fmt.Errorf("rebuild %s: %w", table, err)
+	}
+	return restoreSchemaObjects(ctx, tx, append(append(indexes, views...), triggers...))
+}
+
+func tableColumns(ctx context.Context, tx *sql.Tx, table string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM pragma_table_info(?) ORDER BY cid`, table)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var columns []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		columns = append(columns, `"`+strings.ReplaceAll(name, `"`, `""`)+`"`)
+	}
+	return columns, errors.Join(rows.Err(), rows.Close())
+}
+
+func tableIndexes(ctx context.Context, tx *sql.Tx, table string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT sql FROM sqlite_master WHERE tbl_name=? AND type='index' AND sql IS NOT NULL ORDER BY name`, table)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var indexes []string
+	for rows.Next() {
+		var definition string
+		if err := rows.Scan(&definition); err != nil {
+			return nil, err
+		}
+		indexes = append(indexes, definition)
+	}
+	return indexes, errors.Join(rows.Err(), rows.Close())
 }
