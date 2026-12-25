@@ -41,7 +41,7 @@ type StatementStarts struct {
 	// origin is the statement a background job runs, zero for the program.
 	origin statementPlace
 	mu     sync.Mutex
-	begun  map[statementKey]int
+	begun  map[statementKey]bool
 	places map[statementKey]statementPlace
 	// handed holds the statements this run gave to a background job, whose own
 	// record says whether they began.
@@ -63,38 +63,105 @@ type leftStatement struct {
 }
 
 func newStatementStarts(unit string, origin toolcontract.SourceSpan) *StatementStarts {
-	return &StatementStarts{unit: unit, origin: statementPlace{unit, origin}, begun: map[statementKey]int{}, places: map[statementKey]statementPlace{}, handed: map[statementPlace]bool{}, behind: map[statementKey]leftStatement{}}
+	return &StatementStarts{unit: unit, origin: statementPlace{unit, origin}, begun: map[statementKey]bool{}, places: map[statementKey]statementPlace{}, handed: map[statementPlace]bool{}, behind: map[statementKey]leftStatement{}}
 }
 
-// markBegun records the statement once for its run, however often a loop or a
-// call returns to it.
-func (f *frame) markBegun(ctx context.Context, s commandsurface.Statement) error {
-	key, place := statementKey{f.parent.SourceUnitID, s.ID}, statementPlace{f.parent.SourceUnitID, s.Span}
-	f.starts.mu.Lock()
-	first := f.starts.begun[key] == 0
-	if s.Background {
-		f.starts.handed[place], first = true, false
-	} else {
-		f.starts.begun[key]++
-		f.starts.places[key] = place
+// statementStart is one run's arrival at a statement. The statement begins once
+// it is certain that the files around it open: at the arrival if they are open
+// already, else when its operation has its streams, when a part of it begins, or
+// when it ends without one of them having been refused. Memory and ledger learn
+// of it at that point, so neither ever takes it back.
+type statementStart struct {
+	starts    *StatementStarts
+	recorder  ExecutionRecorder
+	around    descriptorFrame
+	key       statementKey
+	place     statementPlace
+	enclosing *statementStart
+	begun     bool
+}
+
+func (f *frame) arrive(ctx context.Context, s commandsurface.Statement) (*statementStart, error) {
+	unit := f.parent.SourceUnitID
+	start := &statementStart{starts: f.starts, recorder: f.e.ports.Executions, around: f.io, key: statementKey{unit, s.ID}, place: statementPlace{unit, s.Span}, enclosing: f.start}
+	if !f.io.settled() {
+		return start, nil
 	}
+	return start, start.begin(ctx)
+}
+
+// begin records the statement and those around it, once for their run however
+// often a loop or a call returns to them.
+func (s *statementStart) begin(ctx context.Context) error {
+	for ; s != nil; s = s.enclosing {
+		s.starts.mu.Lock()
+		known, first := s.begun, !s.starts.begun[s.key]
+		s.begun, s.starts.begun[s.key], s.starts.places[s.key] = true, true, s.place
+		s.starts.mu.Unlock()
+		if known {
+			return nil
+		}
+		if !first || s.recorder == nil {
+			continue
+		}
+		if err := s.recorder.ReachNode(ctx, s.key.node); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// heldBack reports that a file around the statement was refused before the
+// statement began.
+func (s *statementStart) heldBack() bool {
+	if s == nil || !s.around.refused() {
+		return false
+	}
+	s.starts.mu.Lock()
+	defer s.starts.mu.Unlock()
+	return !s.begun
+}
+
+func (s *statementStart) end(ctx context.Context) error {
+	if s.heldBack() {
+		return nil
+	}
+	return s.begin(ctx)
+}
+
+// reachPart records that the run came to a substitution or a redirection, and
+// with it to the statement it is part of.
+func (f *frame) reachPart(ctx context.Context, part commandsurface.SyntaxLocation) error {
+	if err := f.start.begin(ctx); err != nil {
+		return err
+	}
+	key := statementKey{f.parent.SourceUnitID, part.ID}
+	f.starts.mu.Lock()
+	first := !f.starts.begun[key]
+	f.starts.begun[key] = true
 	f.starts.mu.Unlock()
 	if !first || f.e.ports.Executions == nil {
 		return nil
 	}
-	return f.e.ports.Executions.BeginStatement(ctx, s.ID)
+	return f.e.ports.Executions.ReachNode(ctx, part.ID)
+}
+
+// handOver records that a background job runs the statement.
+func (s *StatementStarts) handOver(place statementPlace) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.handed[place] = true
 }
 
 // operationStreams are the descriptors of one statement's operation.
 type operationStreams struct {
 	descriptorFrame
-	frame     *frame
+	start     *statementStart
 	statement commandsurface.Statement
-	held      sync.Once
 }
 
 func (f *frame) streamsFor(s commandsurface.Statement) *operationStreams {
-	return &operationStreams{descriptorFrame: f.io, frame: f, statement: s}
+	return &operationStreams{descriptorFrame: f.io, start: f.start, statement: s}
 }
 
 // enclosing is the descriptors without the statement's own redirects, whose
@@ -107,32 +174,11 @@ func (o *operationStreams) enclosing() descriptorFrame {
 	return d
 }
 
-// holdBack takes back that the statement began: its operation needed a file an
-// enclosing group could not open. If a substitution of it already ran, it did
-// begin.
-func (o *operationStreams) holdBack() {
-	starts, unit := o.frame.starts, o.frame.parent.SourceUnitID
-	starts.mu.Lock()
-	defer starts.mu.Unlock()
-	for _, inner := range commandsurface.ExecutionLocations([]commandsurface.Statement{o.statement}) {
-		if inner.ID != o.statement.ID && starts.begun[statementKey{unit, inner.ID}] > 0 {
-			return
-		}
-	}
-	starts.begun[statementKey{unit, o.statement.ID}]--
-}
-
-func (o *operationStreams) CheckOutputAdmission(ctx context.Context) error {
-	if err := o.enclosing().CheckOutputAdmission(ctx); err != nil {
-		o.held.Do(o.holdBack)
-		return err
-	}
-	return o.descriptorFrame.CheckOutputAdmission(ctx)
-}
-
 func (o *operationStreams) PrepareStreams(ctx context.Context) (Streams, error) {
 	if _, err := o.enclosing().PrepareStreams(ctx); err != nil {
-		o.held.Do(o.holdBack)
+		return Streams{}, err
+	}
+	if err := o.start.begin(ctx); err != nil {
 		return Streams{}, err
 	}
 	return o.descriptorFrame.PrepareStreams(ctx)
@@ -148,8 +194,12 @@ func (f *frame) halted(err error) bool {
 	return stopped || !errors.Is(err, ErrConsumerClosed)
 }
 
-// leave records statements the halted run does not come to.
+// leave records statements the halted run does not come to. Those of a statement
+// that was held back are left with it.
 func (f *frame) leave(statements ...commandsurface.Statement) {
+	if f.start.heldBack() {
+		return
+	}
 	f.leaveAs(leftStatement{shared: f.inSharedText()}, statements)
 }
 
@@ -206,7 +256,7 @@ func undecided(branch *commandsurface.Conditional) []commandsurface.Statement {
 func (s *StatementStarts) began(key statementKey) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.begun[key] > 0
+	return s.begun[key]
 }
 
 // JobStarts is a background job as the program that started it sees it.
@@ -276,7 +326,7 @@ func (s *StatementStarts) read(begun map[statementPlace]bool) []leftStatement {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for key, place := range s.places {
-		if s.begun[key] > 0 {
+		if s.begun[key] {
 			begun[place] = true
 		}
 	}

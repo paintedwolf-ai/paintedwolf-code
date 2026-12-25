@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
@@ -117,17 +118,7 @@ func TestReceiptStatesWhichStatementsBegan(t *testing.T) {
 			f := newProgramFixture(t)
 			raw, err := f.call(t, t.Context(), source)
 			testutil.FailErr(t, "call", err)
-			rows, err := f.Database.QueryContext(t.Context(), "SELECT start_byte, end_byte, state FROM invocation_program_nodes WHERE program_id=?", decodeOutcome(t, raw).ProgramID)
-			testutil.FailErr(t, "read the statements", err)
-			defer func() { _ = rows.Close() }()
-			got := map[string]string{}
-			for rows.Next() {
-				var start, end int
-				var state string
-				testutil.FailErr(t, "read a statement", rows.Scan(&start, &end, &state))
-				got[strings.TrimRight(source[start:end], "; &")] = state
-			}
-			testutil.FailErr(t, "read every statement", rows.Err())
+			got := storedStates(t, f.Database, decodeOutcome(t, raw).ProgramID, source)
 			for text, state := range want {
 				if got[text] != state {
 					t.Errorf("%q is %q, want %q (all: %v)", text, got[text], state, got)
@@ -171,6 +162,63 @@ func TestCommandsRunWhereverAWordExpands(t *testing.T) {
 				"SELECT COUNT(*) FROM invocation_program_nodes WHERE program_id=? AND state='reached'", out.ProgramID).Scan(&reached))
 			if reached < 2 {
 				t.Errorf("%d statements reached, want the program's own and the command inside it: %s", reached, raw)
+			}
+		})
+	}
+}
+
+func storedStates(t *testing.T, database *db.Store, programID, source string) map[string]string {
+	t.Helper()
+	rows, err := database.QueryContext(t.Context(), "SELECT start_byte, end_byte, state FROM invocation_program_nodes WHERE program_id=?", programID)
+	testutil.FailErr(t, "read the statements", err)
+	defer func() { _ = rows.Close() }()
+	states := map[string]string{}
+	for rows.Next() {
+		var start, end int
+		var state string
+		testutil.FailErr(t, "read a statement", rows.Scan(&start, &end, &state))
+		states[strings.TrimRight(source[start:end], "; &")] = state
+	}
+	testutil.FailErr(t, "read every statement", rows.Err())
+	return states
+}
+
+// TestRefusalAndReceiptAgreeOnARefusedFile covers what a group's refused file
+// keeps from starting, for every way its first statement can run: the refusal
+// and the receipt say the same of each statement.
+func TestRefusalAndReceiptAgreeOnARefusedFile(t *testing.T) {
+	for _, tc := range []struct {
+		group, first      string
+		count             int
+		began, notStarted []string
+	}{
+		{"{ echo one; echo two; }", "echo one", 3, nil, []string{"echo one", "echo two"}},
+		{"{ cat notes.txt; echo two; }", "cat notes.txt", 3, nil, []string{"cat notes.txt", "echo two"}},
+		{"{ x=1; echo two; }", "x=1", 3, nil, []string{"x=1", "echo two"}},
+		{"{ { echo one; }; echo two; }", "{ echo one; }", 3, nil, []string{"{ echo one; }", "echo one", "echo two"}},
+		{"{ echo $(cat notes.txt); echo two; }", "echo two", 2, []string{"echo $(cat notes.txt)", "$(cat notes.txt)", "cat notes.txt"}, []string{"echo two"}},
+		{"for n in 1 2; do echo $n; echo two; done", "echo $n", 3, nil, []string{"echo $n", "echo two"}},
+	} {
+		t.Run(tc.group, func(t *testing.T) {
+			f := newAskComposedFixture(t)
+			testutil.FailErr(t, "write notes", os.WriteFile(filepath.Join(f.Dir, "notes.txt"), []byte("alpha\n"), 0o644))
+			source := "pwd; " + tc.group + " > new.txt; pwd"
+			raw, err := f.Call(t, t.Context(), source)
+			testutil.FailErr(t, "call", err)
+			out := decodeOutcome(t, raw)
+			if out.Refusal == nil {
+				t.Fatalf("no refusal: %s", raw)
+			}
+			if first, count := out.Refusal.Details["program_unstarted_first"], out.Refusal.Details["program_unstarted"]; first != tc.first || fmt.Sprint(count) != fmt.Sprint(tc.count) {
+				t.Errorf("the refusal names %v first of %v, want %q of %d", first, count, tc.first, tc.count)
+			}
+			got := storedStates(t, f.Database, out.ProgramID, source)
+			for state, texts := range map[string][]string{"reached": append(tc.began, tc.group+" > new.txt"), "not_started": tc.notStarted} {
+				for _, text := range texts {
+					if got[text] != state {
+						t.Errorf("%q is %q, want %q (all: %v)", text, got[text], state, got)
+					}
+				}
 			}
 		})
 	}
