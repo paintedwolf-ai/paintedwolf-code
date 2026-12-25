@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/worktrees"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
@@ -82,6 +83,8 @@ func TestGitWorktreeTargetsStatusDiffCommitDiscardCursorAndRemoval(t *testing.T)
 	testutil.FailErr(t, "write second.txt", os.WriteFile(filepath.Join(primaryRoot, "second.txt"), []byte("base-2\n"), 0o644))
 	contractfixture.RunGitIn(t, primaryRoot, "add", "shared.txt", "second.txt")
 	contractfixture.RunGitIn(t, primaryRoot, "commit", "-m", "seed shared files")
+	// The host may have read the status between these commands.
+	srv.Admin.Git.Board.StatusCache.InvalidateWithSource(primaryRoot, repochange.SourceWatcher)
 	primaryHead := strings.TrimSpace(gittest.Run(t, primaryRoot, "rev-parse", "HEAD"))
 
 	sibParent := gitrepo.CanonicalDir(t.TempDir())
