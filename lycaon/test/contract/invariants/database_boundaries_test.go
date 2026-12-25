@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
 	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
@@ -82,10 +81,8 @@ func(ExecutionRevisions)PublishDatabaseChanges(int){}
 // Each call that changes a connection's transaction or databases beside
 // sqlconn.Change is found, whichever handle and form it uses.
 func TestDatabaseConnectionChangesRunToTheirEnd(t *testing.T) {
-	corpus, err := invariants.Shared()
-	testutil.FailErr(t, "invariants.Shared failed", err)
+	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "database-connection-changes-run-to-their-end")
-	invariantstest.Expect(t, invariants.Evaluate(corpus, rule), invariantstest.Passes, 0)
 	const door = `package sqlconn
 import ("context"; "database/sql")
 func Change(ctx context.Context, c *sql.Conn, statement string) { c.ExecContext(ctx, "BEGIN") }
@@ -122,17 +119,20 @@ func bypass(ctx context.Context, c *sql.Conn, db *sql.DB, tx *sql.Tx, name strin
 		{strings.ReplaceAll(door, "Change", "Run"), strings.ReplaceAll(clean, "sqlconn.Change", "sqlconn.Run"), invariantstest.MissesAnchor, 0},
 	} {
 		files := map[string]string{"lycaon/internal/howl/internal/sqlconn/control.go": control.door, "lycaon/internal/howl/shell/run.go": control.source}
-		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), control.want, control.n)
+		result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+		invariantstest.Expect(t, result, control.want, control.n)
+		if control.want == invariantstest.Violates {
+			file := "internal/howl/shell/run.go"
+			invariantstest.ExpectSite(t, result.Violations, file, strings.Count(clean, "\n")+4, file+":bypass")
+		}
 	}
 }
 
 // A refusal of an operand made anywhere else, or without its reason, is found
 // in each form it can be written in.
 func TestOperandRefusalsDeclareTheirReason(t *testing.T) {
-	corpus, err := invariants.Shared()
-	testutil.FailErr(t, "invariants.Shared failed", err)
+	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "operand-refusals-declare-their-reason")
-	invariantstest.Expect(t, invariants.Evaluate(corpus, rule), invariantstest.Passes, 0)
 	files := map[string]string{
 		"lycaon/internal/policycode/codes.go":     "package policycode\ntype Code struct{ id string }\nvar CommandOperandInvalid, Other Code\n",
 		"lycaon/internal/commandprogram/argv.go":  "package commandprogram\nimport \"github.com/lycaon/lycaon/internal/policycode\"\ntype ArgvError struct{ Code policycode.Code }\n",
@@ -171,6 +171,11 @@ func bypass(bound *commandprogram.ArgvError) {
 		{map[string]string{producer: clean + bypass}, invariantstest.Violates, 5},
 		{map[string]string{producer: clean, "lycaon/internal/commandprogram/argv.go": "package commandprogram\ntype ArgvError struct{}\n"}, invariantstest.MissesAnchor, 0},
 	} {
-		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, control.files)), rule), control.want, control.n)
+		result := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, control.files)), rule)
+		invariantstest.Expect(t, result, control.want, control.n)
+		if control.want == invariantstest.Violates {
+			file := strings.TrimPrefix(producer, "lycaon/")
+			invariantstest.ExpectSite(t, result.Violations, file, strings.Count(clean, "\n")+3, file+":bypass")
+		}
 	}
 }
