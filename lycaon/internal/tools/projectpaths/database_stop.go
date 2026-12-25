@@ -100,6 +100,8 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			for k, v := range coded.RejectData() {
 				data[k] = v
 			}
+			// Other tools raise the same codes, so the text asks who did.
+			data["database_query"] = true
 		}
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
