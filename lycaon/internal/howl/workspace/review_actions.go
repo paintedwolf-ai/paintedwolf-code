@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
@@ -30,13 +31,22 @@ func (s ReviewState) Offers(action ReviewAction) bool { return slices.Contains(s
 // this reason. The other states belong to SQL commands.
 func (s ReviewState) ofSource(reason relation.ReviewReason) bool {
 	switch s {
-	case ReviewPending, ReviewReady, ReviewCanceled, ReviewApplying, ReviewApplied, ReviewPartial:
+	case ReviewPending, ReviewReady, ReviewCanceled, ReviewApplying, ReviewApplied:
 		return reason == ""
+	case ReviewPartial:
+		return reason == "" || reason == "apply_failed"
 	case ReviewUnconfirmed:
 		return reason == relation.ReasonInspectSourceLedger
 	case ReviewFailed:
-		return reason == relation.ReasonCannotValidateSource || reason == relation.ReasonSourceChanged || reason == relation.ReasonNoPublication
+		return reason == relation.ReasonCannotValidateSource ||
+			reason == relation.ReasonSourceChanged ||
+			reason == relation.ReasonNoPublication ||
+			strings.HasPrefix(string(reason), "stale_source:") ||
+			reason == "apply_failed" || reason == "apply_busy" || reason == "apply_unavailable" || reason == "quota_exceeded" || reason == "interrupted"
 	case ReviewRefused:
+		if strings.HasPrefix(string(reason), "stale_source:") || strings.HasPrefix(string(reason), "plan_already_") || reason == "missing_file" || reason == "apply_unavailable" || reason == "invalid_plan" {
+			return true
+		}
 		return slices.Contains(relation.AllReviewReasonValues(), reason) && !ReviewUnconfirmed.ofSource(reason) && !ReviewFailed.ofSource(reason)
 	case ReviewAwaitingApproval, ReviewAuthorized, ReviewDeclined:
 	}

@@ -420,25 +420,25 @@ func TestAnUndeliveredReviewIsReported(t *testing.T) {
 		Outcome:      portablepython.DatabasePublished,
 		RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished, Reason: string(shell.Execution)}},
 	}, &pythonruntime.SettlementReport{Published: []pythonruntime.PublishedChange{{}}})
-	if got == nil || got.Code != policycode.CommandDatabaseStopped || got.Data["database_execution"] != true || got.Data["database_commits"] != int64(1) {
+	if got == nil || got.Code != policycode.CommandDatabaseStopped || got.Data["database_reason"] != string(shell.Execution) || got.Data["database_commits"] != int64(1) {
 		t.Fatalf("stop %+v", got)
 	}
 }
 
 func TestDatabaseStopHandlesConflictAndUnsupportedShape(t *testing.T) {
 	t.Parallel()
-	shape := DatabaseStop(shell.Unsupported, &shell.UnsupportedShapeError{
+	shape := projectpaths.DatabaseStop(shell.Unsupported, &shell.UnsupportedShapeError{
 		Reason: shell.ShapeNullableKey,
 		Object: "events",
 	}, shell.Result{})
 	if shape.Code != policycode.CommandDatabaseShapeUnsupported || shape.Data["database_shape_nullable_key"] != true || !slices.Equal(shape.Data["database_objects"].([]string), []string{"events"}) {
 		t.Fatalf("unexpected shape stop: %+v", shape)
 	}
-	conflict := DatabaseStop(shell.Stale, &shell.ConflictError{
+	conflict := projectpaths.DatabaseStop(shell.Stale, &shell.ConflictError{
 		Reason:  "changeset_conflict",
 		Objects: []string{"notes"},
 	}, shell.Result{})
-	if conflict.Code != policycode.CommandDatabaseStopped || conflict.Data["database_conflict"] != true || conflict.Data["database_kind"] != "changeset_conflict" || !slices.Equal(conflict.Data["database_objects"].([]string), []string{"notes"}) {
+	if conflict.Code != policycode.CommandDatabaseStopped || conflict.Data["database_conflict"] != true || conflict.Data["database_reason"] != string(shell.Execution) || !slices.Equal(conflict.Data["database_objects"].([]string), []string{"notes"}) {
 		t.Fatalf("unexpected conflict stop: %+v", conflict)
 	}
 }

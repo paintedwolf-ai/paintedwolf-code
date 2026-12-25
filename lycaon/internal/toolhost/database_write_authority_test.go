@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/portablepython"
@@ -54,7 +55,7 @@ type pythonWriteFixture struct {
 	ctx      context.Context
 	registry *databaseRegistry
 	frame    *workspace.Frame
-	open     func(context.Context, string) (portablepython.Databases, error)
+	open     func(context.Context, string) portablepython.Databases
 	entries  map[string]workspace.Entry
 }
 
@@ -125,8 +126,8 @@ func newPythonWriteFixture(t *testing.T) pythonWriteFixture {
 func TestPythonDatabasesAdmitWrite(t *testing.T) {
 	fx := newPythonWriteFixture(t)
 	reachCtx, reg := fx.ctx, fx.registry
-	dbs, err := fx.open(reachCtx, "exec-admit-1")
-	testutil.FailErr(t, "open databases", err)
+	dbs := fx.open(reachCtx, "exec-admit-1")
+	testutil.FailErr(t, "open databases", dbs.Fault)
 	if dbs.OperationID != "exec-admit-1" || dbs.AdmitWrite == nil {
 		t.Fatalf("unexpected Databases metadata: op=%q admit=%v", dbs.OperationID, dbs.AdmitWrite != nil)
 	}
@@ -172,8 +173,8 @@ func TestPythonApprovalAcrossExecutions(t *testing.T) {
 	execution := 0
 	run := func(writes ...shell.Write) error {
 		execution++
-		dbs, err := fx.open(fx.ctx, fmt.Sprintf("execution-%d", execution))
-		testutil.FailErr(t, "open databases", err)
+		dbs := fx.open(fx.ctx, fmt.Sprintf("execution-%d", execution))
+		testutil.FailErr(t, "open databases", dbs.Fault)
 		defer dbs.Close()
 		for _, w := range writes {
 			for _, e := range fx.entries {
@@ -189,7 +190,7 @@ func TestPythonApprovalAcrossExecutions(t *testing.T) {
 		return nil
 	}
 	change := func(root, digest string) shell.Write {
-		return shell.Write{RootID: fx.entries[root].Key, Digest: digest, Generation: 1, Destructive: true, Objects: []string{"t"}, Effects: map[string]string{"t": "update"}}
+		return shell.Write{RootID: fx.entries[root].Key, Digest: digest, Generation: 1, Destructive: true, Objects: []string{"t"}, Effects: map[string]schema.WriteEffect{"t": schema.EffectUpdate}}
 	}
 	approve := func(root string) {
 		t.Helper()

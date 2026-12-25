@@ -313,7 +313,7 @@ func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
 	}
 
 	plan := listAsOwner()
-	if plan.ProposalID == "" || plan.State != "approval" || plan.Files != 1 {
+	if plan.ProposalID == "" || plan.State != "awaiting_approval" || plan.Files != 1 {
 		t.Fatalf("unexpected pending plan: %+v", plan)
 	}
 	if len(plan.Impacts) != 1 || plan.Impacts[0].ExistingRows != 2 || plan.Impacts[0].ResultingRows != 1 {
@@ -325,7 +325,7 @@ func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
 
 	// Decline removes the pending challenge; retrying posts a fresh pending challenge.
 	declined := reviewAsOwner(plan.ProposalID, plan.Digest, "decline")
-	if declined.Plan.State != "Declined" || declined.Plan.Review.Digest != reviewDigest {
+	if declined.Plan.State != "declined" || declined.Plan.Review.Digest != reviewDigest {
 		t.Fatalf("unexpected declined result: %+v", declined)
 	}
 	if afterDecline := listAsOwner(); afterDecline.ProposalID != "" {

@@ -643,7 +643,9 @@ type mergingEditorDocsStub struct {
 func (s *mergingEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.lastBaseSHA = edit.BaseSHA256
+	if edit.Pin != nil {
+		s.lastBaseSHA = edit.Pin.BaseSHA256
+	}
 	for _, doc := range s.docs {
 		if doc.ID != edit.DocumentID {
 			continue
@@ -654,7 +656,7 @@ func (s *mergingEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, edit
 			doc.Text = s.mergedText
 			s.mergedText = ""
 		} else {
-			doc.Text = edit.NewText
+			doc.Text = edit.Content
 		}
 		if s.saved {
 			doc.BaseSHA256 = pythondocuments.SHA256Hex([]byte(doc.Text))
