@@ -12,7 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -78,12 +77,17 @@ func failedEffect(res git.OperationResult) toolcontract.EffectCertainty {
 func settleRestoreError(err error, stderr io.Writer) (toolcontract.ProducerResult, error) {
 	var precondition *git.OperationError
 	if errors.As(err, &precondition) {
-		return settleMutationError(&toolrejection.ToolReject{
-			Code: policycode.GitOperationPrecondition,
-			Data: map[string]any{"reason": precondition.Reason, "paths": precondition.Paths, "tool": "git_restore"},
-		}, toolcontract.EffectNone)
+		reject := preconditionReject(precondition)
+		reject.Data["tool"] = "git_restore"
+		return settleMutationError(reject, toolcontract.EffectNone)
 	}
 	return settleGitError(err, stderr, toolcontract.EffectNone)
+}
+
+func preconditionReject(precondition *git.OperationError) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{Code: precondition.Code(), Data: map[string]any{
+		"reason": precondition.Reason, "paths": precondition.Paths, "path": strings.Join(precondition.Paths, ", "),
+	}}
 }
 
 func settleGitError(err error, stderr io.Writer, certainty toolcontract.EffectCertainty) (toolcontract.ProducerResult, error) {
@@ -93,6 +97,10 @@ func settleGitError(err error, stderr io.Writer, certainty toolcontract.EffectCe
 	var pathErr *projectpaths.PathError
 	if errors.As(err, &pathErr) {
 		return settleMutationError(err, certainty)
+	}
+	var precondition *git.OperationError
+	if errors.Is(err, git.ErrUnsafeGitStorage) && errors.As(err, &precondition) {
+		return settleMutationError(preconditionReject(precondition), certainty)
 	}
 	writeLine(stderr, "fatal: "+err.Error())
 	return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: certainty}, nil

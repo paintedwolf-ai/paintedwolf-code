@@ -132,9 +132,10 @@ func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) e
 
 func (p *preparedOperation) captureMetadata(repo gitrepo.Repo) error {
 	paths := append(repo.LocalConfigFiles(), filepath.Join(repo.CommonDir, "info", "attributes"), filepath.Join(repo.CommonDir, "logs", "refs", "stash"))
-	for _, name := range []string{"HEAD", "index", "MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "ORIG_HEAD", "MERGE_AUTOSTASH", "AUTO_MERGE", "info/sparse-checkout"} {
+	for _, name := range []string{"HEAD", "index", "MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "ORIG_HEAD", "MERGE_AUTOSTASH", "AUTO_MERGE"} {
 		paths = append(paths, filepath.Join(repo.GitDir, name))
 	}
+	paths = append(paths, filepath.Join(repo.WorktreeStorageDir(), "info", "sparse-checkout"))
 	for _, path := range paths {
 		if err := p.capture(path); err != nil {
 			return err

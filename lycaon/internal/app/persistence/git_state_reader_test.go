@@ -53,3 +53,16 @@ func TestLedgerGitPositionIsReadFromTables(t *testing.T) {
 		t.Fatalf("committed repository position=%+v, want %s", got, want)
 	}
 }
+
+func TestLedgerGitPositionIsReadInACheckoutWithLinkedStorage(t *testing.T) {
+	source, dir := t.TempDir(), filepath.Join(t.TempDir(), "workdir")
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(source, "a.txt"), []byte("one\n"), 0600))
+	gittest.InitCommit(t, source, "Initial")
+	gittest.NewWorkdir(t, source, dir)
+	gittest.Run(t, dir, "checkout", "-b", "other")
+	gittest.Run(t, dir, "commit", "--allow-empty", "-m", "Second")
+	want := strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "HEAD"))
+	if got := (gitStateReader{}).HeadState(t.Context(), dir); got.Repo != gitstate.RepoPresent || got.HeadCommit != want || got.HeadRef != "other" {
+		t.Fatalf("position=%+v, want %s on other", got, want)
+	}
+}

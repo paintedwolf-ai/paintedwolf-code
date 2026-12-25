@@ -25,6 +25,14 @@ type Repo struct {
 	GitDir string
 	// CommonDir holds refs, objects, and configuration shared by worktrees.
 	CommonDir string
+	// RegistryDir is the Git directory in which Git registers worktrees made from here.
+	// It is not CommonDir where the storage is linked.
+	RegistryDir string
+}
+
+// WorktreesDir holds one administrative directory for each registered worktree.
+func (r Repo) WorktreesDir() string {
+	return filepath.Join(r.RegistryDir, "worktrees")
 }
 
 // IsRoot reports whether dir holds a .git entry.
@@ -110,7 +118,8 @@ func repoAt(root string) Repo {
 	if repo.GitDir == "" {
 		return repo
 	}
-	repo.CommonDir = readCommonDir(repo.GitDir)
+	repo.RegistryDir = readRegistryDir(repo.GitDir)
+	repo.CommonDir = SharedGitDir(repo.RegistryDir)
 	return repo
 }
 
@@ -308,11 +317,24 @@ func GitDirFromPointer(root, contents string) string {
 	return resolveAgainst(root, path)
 }
 
-// readCommonDir resolves the shared git directory for gitDir. No commondir file means an
-// ordinary repository, where gitDir is its own common dir. A commondir that exists and does
-// not resolve returns "" rather than gitDir, which would name a config the repository does
-// not read.
+// readCommonDir resolves the shared git directory for gitDir, or "" when it does not
+// resolve: gitDir itself would then name a config the repository does not read.
 func readCommonDir(gitDir string) string {
+	return SharedGitDir(readRegistryDir(gitDir))
+}
+
+// SharedGitDir returns the directory that holds the storage of a Git directory: the one
+// it is linked to, or itself.
+func SharedGitDir(gitDir string) string {
+	if shared := linkedCommonDir(gitDir); shared != "" {
+		return shared
+	}
+	return gitDir
+}
+
+// readRegistryDir follows the commondir file of a linked worktree. Without one it is
+// gitDir itself; one that does not resolve returns "".
+func readRegistryDir(gitDir string) string {
 	line, exists, ok := readOptionalSingleLine(filepath.Join(gitDir, "commondir"))
 	if !exists {
 		return gitDir
@@ -321,6 +343,39 @@ func readCommonDir(gitDir string) string {
 		return ""
 	}
 	return CommonDirFromPointer(gitDir, line)
+}
+
+// linkedCommonDir returns the Git directory that holds the storage of gitDir, or "" when
+// gitDir has its own. git-new-workdir links each part to the same name in that directory.
+func linkedCommonDir(gitDir string) string {
+	if gitDir == "" {
+		return ""
+	}
+	common := ""
+	for _, name := range []string{"config", "info", "objects", "packed-refs", "refs"} {
+		link, err := os.Readlink(filepath.Join(gitDir, name))
+		if err != nil {
+			return ""
+		}
+		target := resolveAgainst(gitDir, link)
+		if filepath.Base(target) != name || common != "" && filepath.Dir(target) != common {
+			return ""
+		}
+		common = filepath.Dir(target)
+	}
+	if !isBareRepository(common) {
+		return ""
+	}
+	return common
+}
+
+// WorktreeStorageDir holds what lies in refs and info for one work tree only, such as
+// refs/bisect. Work trees with linked storage share that too.
+func (r Repo) WorktreeStorageDir() string {
+	if linkedCommonDir(r.GitDir) != "" {
+		return r.CommonDir
+	}
+	return r.GitDir
 }
 
 func readOptionalSingleLine(path string) (line string, exists, ok bool) {

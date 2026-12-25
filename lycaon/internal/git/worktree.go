@@ -233,7 +233,7 @@ func (m *gitBranchManager) RemoveStaleWorktreeRegistration(ctx context.Context, 
 	if !ok || repo.CommonDir == "" {
 		return fmt.Errorf("%w: %s", ErrNotRepository, dir)
 	}
-	worktreesAdminRoot := filepath.Join(repo.CommonDir, "worktrees")
+	worktreesAdminRoot := repo.WorktreesDir()
 	entries, err := os.ReadDir(worktreesAdminRoot)
 	if os.IsNotExist(err) {
 		return nil

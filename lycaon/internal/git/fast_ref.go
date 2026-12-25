@@ -178,7 +178,7 @@ func FullReference(ref string) bool {
 func looseThenPacked(repo gitrepo.Repo, ref string, packed func(commonDir, ref string) (string, error)) (string, error) {
 	home := repo.CommonDir
 	if isPerWorktreeRef(ref) {
-		home = repo.GitDir
+		home = repo.WorktreeStorageDir()
 	}
 	value, found, err := readLooseRef(home, ref)
 	if err != nil || found {
@@ -204,7 +204,8 @@ func keepsReferencesInFiles(repo gitrepo.Repo) bool {
 }
 
 // readLooseRef refuses links, also on the way to the file, so that nothing outside
-// the repository is read.
+// the repository is read. A link in place of the file whose text is the full name of a
+// reference is a symref: Git writes HEAD so with core.preferSymlinkRefs.
 func readLooseRef(home, ref string) (value string, found bool, err error) {
 	root, err := os.OpenRoot(home)
 	if err != nil {
@@ -213,7 +214,8 @@ func readLooseRef(home, ref string) (value string, found bool, err error) {
 	defer func() { _ = root.Close() }()
 	var info fs.FileInfo
 	part := ""
-	for _, name := range strings.Split(ref, "/") {
+	names := strings.Split(ref, "/")
+	for i, name := range names {
 		part = filepath.Join(part, name)
 		info, err = root.Lstat(part)
 		if noSuchFile(err) {
@@ -223,7 +225,10 @@ func readLooseRef(home, ref string) (value string, found bool, err error) {
 			return "", false, err
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
-			return "", false, fmt.Errorf("%w: %s", ErrUnsafeGitStorage, part)
+			if target, err := root.Readlink(part); err == nil && i == len(names)-1 && FullReference(target) {
+				return "ref: " + target, true, nil
+			}
+			return "", false, &linkError{path: part}
 		}
 	}
 	if info.IsDir() {
@@ -255,6 +260,17 @@ func readLooseRef(home, ref string) (value string, found bool, err error) {
 	return value, true, nil
 }
 
+// linkError refuses a link in the storage of the repository that leads elsewhere.
+type linkError struct{ path string }
+
+func (e *linkError) Error() string {
+	return "the repository's " + e.path + " is a link that leads out of the repository"
+}
+
+func (e *linkError) Unwrap() []error {
+	return []error{ErrUnsafeGitStorage, operationRefusal("link_leads_out_of_repository", ".git/"+filepath.ToSlash(e.path))}
+}
+
 // noSuchFile also covers a path below a file: beside the branch docs there can be
 // no loose docs/new.
 func noSuchFile(err error) bool {
@@ -277,7 +293,7 @@ func scanPackedRefs(commonDir string, visit func(line string) bool) (bool, error
 		return false, err
 	}
 	if info.Mode()&fs.ModeSymlink != 0 {
-		return false, fmt.Errorf("%w: packed-refs", ErrUnsafeGitStorage)
+		return false, &linkError{path: "packed-refs"}
 	}
 	if !info.Mode().IsRegular() {
 		return false, fmt.Errorf("packed-refs is not a regular file")

@@ -158,6 +158,14 @@ func TestReferencesAreReadAsGitReadsThem(t *testing.T) {
 			gittest.Run(t, dir, "symbolic-ref", "refs/heads/alias", "refs/heads/main")
 			gittest.Run(t, dir, "symbolic-ref", "HEAD", "refs/heads/alias")
 		}},
+		// With core.preferSymlinkRefs, Git writes the name as the text of a link.
+		{"written as links", func(t *testing.T, dir string) {
+			for name, target := range map[string]string{"HEAD": "refs/heads/alias", "refs/heads/alias": "refs/heads/main"} {
+				file := filepath.Join(dir, ".git", filepath.FromSlash(name))
+				testutil.FailErr(t, "remove reference", os.RemoveAll(file))
+				testutil.FailErr(t, "write reference as a link", os.Symlink(target, file))
+			}
+		}},
 	}
 	references := []string{
 		"refs/heads/main", "refs/heads/docs", "refs/heads/doc", "refs/heads/docs/a.md", "refs/heads/docs/",

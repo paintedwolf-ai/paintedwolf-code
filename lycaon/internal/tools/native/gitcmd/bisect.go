@@ -163,6 +163,17 @@ func (b *bisect) start() (int, error) {
 	}
 	start := b.state.Start
 	if !b.state.Active {
+		marks, err := git.BisectMarks(b.ctx, b.root)
+		if err != nil {
+			return 0, err
+		}
+		if len(marks) > 0 {
+			refs := make([]string, len(marks))
+			for i, mark := range marks {
+				refs[i] = mark.Ref
+			}
+			return 0, preconditionReject(&git.OperationError{Reason: "marks_of_another_bisect", Paths: refs})
+		}
 		if start, err = git.BisectStart(b.ctx, b.root); err != nil {
 			return 0, err
 		}
@@ -365,10 +376,25 @@ func (b *bisect) checkout(req git.OperationRequest) (int, error) {
 }
 
 // reset returns to the session's start, or to COMMIT, then clears the
-// session.
+// session. Without a session it clears marks that start would refuse, and names
+// their objects so that they can be set again.
 func (b *bisect) reset(commit string) (int, error) {
 	if !b.state.Active {
-		writeLine(b.out, "We are not bisecting.")
+		marks, err := git.BisectMarks(b.ctx, b.root)
+		if err != nil {
+			return 0, err
+		}
+		if len(marks) == 0 || commit != "" {
+			writeLine(b.out, "We are not bisecting.")
+			return 0, nil
+		}
+		b.effects = true
+		if err := git.ClearBisect(b.ctx, b.root); err != nil {
+			return 0, err
+		}
+		for _, mark := range marks {
+			fmt.Fprintf(b.out, "Deleted %s (was %s).\n", mark.Ref, mark.Object)
+		}
 		return 0, nil
 	}
 	target := b.state.Start

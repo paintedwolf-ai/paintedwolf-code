@@ -24,7 +24,7 @@ func (r gitStateReader) HeadState(ctx context.Context, rootAbs string) gitstate.
 	}
 	head, _, err := git.ResolveFullRef(ctx, rootAbs, "HEAD")
 	if err != nil {
-		return gitstate.State{Repo: gitstate.RepoUnreadable}
+		return gitstate.State{Repo: gitstate.RepoUnreadable, Reason: err.Error()}
 	}
 	// A branch without commits still names itself: a repository with an empty
 	// position, not an unreadable one.

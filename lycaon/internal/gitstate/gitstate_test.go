@@ -29,8 +29,34 @@ func TestClassifyRepoLifecycle(t *testing.T) {
 	if len(gone) != 1 || gone[0].Kind != api.SourceGitChangeRepoGone || gone[0].FromCommit != "aaa" {
 		t.Fatalf("gone = %+v", gone)
 	}
-	if got := Classify(State{Repo: RepoAbsent}, State{Repo: RepoUnreadable}, time.Time{}, nil); len(got) != 0 {
-		t.Fatalf("absent-to-unreadable narrated: %+v", got)
+}
+
+// A repository that cannot be read is not gone, and what moved meanwhile is told
+// once it can be read again.
+func TestClassifyAroundAPositionThatCannotBeRead(t *testing.T) {
+	unread := State{Repo: RepoUnreadable, HeadCommit: "aaa", HeadRef: "main"}
+	log := []RefLogEntry{{Commit: "bbb", Subject: "commit: go on"}, {Commit: "aaa", Subject: "commit: earlier"}}
+	for name, tc := range map[string]struct {
+		prev, next State
+		want       []api.SourceGitChangeKind
+	}{
+		"no longer readable":      {repoAt("aaa", "main"), unread, nil},
+		"readable and unmoved":    {unread, repoAt("aaa", "main"), nil},
+		"readable and moved":      {unread, repoAt("bbb", "main"), []api.SourceGitChangeKind{api.SourceGitChangeCommit}},
+		"removed":                 {unread, State{Repo: RepoAbsent}, []api.SourceGitChangeKind{api.SourceGitChangeRepoGone}},
+		"never read, then read":   {State{Repo: RepoUnreadable}, repoAt("aaa", "main"), nil},
+		"never read, and removed": {State{Repo: RepoUnreadable}, State{Repo: RepoAbsent}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var kinds []api.SourceGitChangeKind
+			got := Classify(tc.prev, tc.next, time.Time{}, log)
+			for _, transition := range got {
+				kinds = append(kinds, transition.Kind)
+			}
+			if !slices.Equal(kinds, tc.want) {
+				t.Fatalf("transitions = %+v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -177,13 +203,14 @@ func TestClassifyAfterAPositionWithoutACommit(t *testing.T) {
 	}{
 		"first commits of the repository": {"main", []RefLogEntry{second, first}, []api.SourceGitChangeKind{commit, commit}},
 		"a new branch beside others":      {"new", []RefLogEntry{second, first, older}, []api.SourceGitChangeKind{commit, commit}},
-		"nothing since":                   {"main", []RefLogEntry{older}, nil},
+		"a commit dated before":           {"main", []RefLogEntry{older}, []api.SourceGitChangeKind{unknown}},
 		"no log":                          {"main", nil, []api.SourceGitChangeKind{unknown}},
 		"commits that were not seen":      {"main", []RefLogEntry{second, older}, []api.SourceGitChangeKind{unknown}},
 		"back to another branch":          {"new", []RefLogEntry{entry("checkout: moving from new to main"), older}, []api.SourceGitChangeKind{unknown}},
 		"first commit by a pull":          {"new", []RefLogEntry{entry("pull: Fast-forward"), older}, []api.SourceGitChangeKind{unknown}},
 		"first commit by a reset":         {"new", []RefLogEntry{entry("reset: moving to main"), older}, []api.SourceGitChangeKind{unknown}},
 		"never read":                      {unreadBranch, []RefLogEntry{second, older}, nil},
+		"never read, nothing since":       {unreadBranch, []RefLogEntry{older}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			next := repoAt("ccc", "main")

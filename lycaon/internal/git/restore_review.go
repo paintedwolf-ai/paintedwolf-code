@@ -88,24 +88,20 @@ func prepareRestoreReview(ctx context.Context, dir, source string, staged, workt
 	if err != nil {
 		return nil, err
 	}
+	repo, err := discoverRepo(dir)
+	if err != nil {
+		return nil, err
+	}
 	scratch, err := gitexec.MakeScratch(ctx, "restore-review-*")
 	if err != nil {
 		return nil, err
 	}
 	r := &restoreReview{source: strings.TrimSpace(string(frozen)), indexTree: strings.TrimSpace(string(indexTree)), scratch: scratch}
 	r.inputs = make(map[string]RestoreContent)
-	for _, flag := range []string{"--git-common-dir", "--git-dir"} {
-		raw, err := restoreGit(ctx, dir, hermeticOpts(0), "rev-parse", "--path-format=absolute", flag)
-		if err != nil {
+	for _, path := range append(repo.LocalConfigFiles(), filepath.Join(repo.CommonDir, "info", "attributes")) {
+		if err := r.captureInput(path); err != nil {
 			r.close()
 			return nil, err
-		}
-		gitDir := gitLine(raw)
-		for _, suffix := range []string{"config", "config.worktree", "info/attributes"} {
-			if err := r.captureInput(filepath.Join(gitDir, suffix)); err != nil {
-				r.close()
-				return nil, err
-			}
 		}
 	}
 	if err := r.prepareFiles(ctx, dir, staged, worktree, paths); err != nil {

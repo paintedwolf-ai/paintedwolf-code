@@ -21,11 +21,13 @@ const (
 )
 
 // State is one root's observed git position. HeadRef is the short branch name,
-// empty when HEAD is detached or no repository is present.
+// empty when HEAD is detached or no repository is present. A repository that cannot
+// be read keeps the position last seen; Reason says what stands in the way.
 type State struct {
 	Repo       RepoState
 	HeadCommit string
 	HeadRef    string
+	Reason     string
 }
 
 // Equal reports whether two observations describe the same position.
@@ -58,8 +60,7 @@ const MaxTransitionsPerObservation = 16
 // Classify explains how a root moved from prev to next, returning transitions
 // oldest first. The reflog lists HEAD entries newest first. A movement the
 // reflog cannot explain yields one unknown transition; an empty result means
-// the position did not move, or that prev, observed at the time since, missed the
-// commit that was there.
+// that the position did not move or is not known. since is when prev was observed.
 func Classify(prev, next State, since time.Time, reflog []RefLogEntry) []Transition {
 	if prev.Equal(next) {
 		return nil
@@ -67,14 +68,15 @@ func Classify(prev, next State, since time.Time, reflog []RefLogEntry) []Transit
 	if lifecycle := classifyLifecycle(prev, next); lifecycle != nil {
 		return lifecycle
 	}
+	prev.Repo = next.Repo
+	if prev.Equal(next) {
+		return nil
+	}
 	if prev.HeadCommit == next.HeadCommit {
 		return []Transition{classifyRefOnlyChange(prev, next, reflog)}
 	}
-	if prev.HeadCommit == "" && len(reflog) > 0 {
+	if prev.HeadCommit == "" {
 		reflog = EntriesSince(since, reflog)
-		if len(reflog) == 0 {
-			return []Transition{}
-		}
 	}
 	explaining, found := explainingEntries(prev, reflog)
 	if !found && prev.HeadCommit == "" && prev.HeadRef == unreadBranch {
@@ -92,19 +94,22 @@ func Classify(prev, next State, since time.Time, reflog []RefLogEntry) []Transit
 	return expandEntries(prev, next, explaining)
 }
 
-// classifyLifecycle covers repository appearance and disappearance.
+// classifyLifecycle covers repository appearance and disappearance. Nil leaves two
+// positions to compare. What cannot be read is neither: the position seen before
+// stands until the next one is read.
 func classifyLifecycle(prev, next State) []Transition {
-	prevPresent, nextPresent := prev.Repo == RepoPresent, next.Repo == RepoPresent
 	switch {
-	case !prevPresent && !nextPresent:
-		// Absent to unreadable (or back) is not a movement worth narrating.
+	case next.Repo == RepoUnreadable:
 		return []Transition{}
-	case !prevPresent && nextPresent:
+	case prev.Repo == RepoAbsent:
 		return []Transition{{
 			Kind:     api.SourceGitChangeRepoAppeared,
 			ToCommit: next.HeadCommit, ToRef: next.HeadRef,
 		}}
-	case prevPresent && !nextPresent:
+	case prev.HeadCommit == "" && prev.HeadRef == "":
+		// It was never read.
+		return []Transition{}
+	case next.Repo == RepoAbsent:
 		return []Transition{{
 			Kind:       api.SourceGitChangeRepoGone,
 			FromCommit: prev.HeadCommit, FromRef: prev.HeadRef,

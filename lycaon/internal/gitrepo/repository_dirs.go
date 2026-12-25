@@ -53,12 +53,14 @@ func RepositoryDirs(path string) (own, shared []string, ok bool) {
 }
 
 func isBareRepository(path string) bool {
-	for _, name := range []string{"HEAD", "objects", "refs"} {
+	for _, name := range []string{"objects", "refs"} {
 		if _, err := os.Stat(filepath.Join(path, name)); err != nil {
 			return false
 		}
 	}
-	return true
+	// HEAD can be a link that names a branch without leading to a file.
+	_, err := os.Lstat(filepath.Join(path, "HEAD"))
+	return err == nil
 }
 
 // alternates lists the object stores objects/info/alternates names, each

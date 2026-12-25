@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
 func runGit(t *testing.T, dir string, args ...string) string {
@@ -187,4 +188,28 @@ func makeRegistrationRelative(t *testing.T, checkout string) {
 	testutil.FailErr(t, "rel back", err)
 	testutil.FailErr(t, "write relative .git", os.WriteFile(dotGit, []byte("gitdir: "+filepath.ToSlash(relAdmin)+"\n"), 0o644))
 	testutil.FailErr(t, "write relative gitdir", os.WriteFile(filepath.Join(adminDir, "gitdir"), []byte(filepath.ToSlash(relBack)+"\n"), 0o644))
+}
+
+func TestACheckoutWithLinkedStorageIsRegisteredWithItsSource(t *testing.T) {
+	t.Parallel()
+	base := canonicalTempDir(t)
+	source, dir := filepath.Join(base, "source"), filepath.Join(base, "workdir")
+	initCommittedRepo(t, source)
+	gittest.NewWorkdir(t, source, dir)
+	commonDir, _, _, ok := gitrepo.CommonRepository(dir)
+	if !ok || commonDir != filepath.Join(source, ".git") {
+		t.Fatalf("shared Git directory = %q, %t", commonDir, ok)
+	}
+	worktree := filepath.Join(base, "worktree")
+	runGit(t, dir, "worktree", "add", "-b", "work", worktree)
+	for checkout, want := range map[string]gitrepo.RegisteredCheckout{
+		source:   {Kind: gitrepo.CheckoutPrimary, AdminDir: filepath.Join(source, ".git")},
+		dir:      {Kind: gitrepo.CheckoutPrimary, AdminDir: filepath.Join(dir, ".git")},
+		worktree: {Kind: gitrepo.CheckoutLinked, AdminDir: filepath.Join(dir, ".git", "worktrees", "worktree")},
+	} {
+		reg, ok := gitrepo.ContainingRegisteredCheckout(checkout)
+		if !ok || reg.Kind != want.Kind || reg.CommonDir != commonDir || reg.AdminDir != want.AdminDir {
+			t.Fatalf("%s: got (%+v, %t)", checkout, reg, ok)
+		}
+	}
 }

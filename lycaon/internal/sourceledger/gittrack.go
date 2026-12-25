@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -91,12 +92,24 @@ func (s *Git) observeRootGitState(ctx context.Context, projectID string, root Ro
 		HeadCommit: prevRow.HeadCommit,
 		HeadRef:    prevRow.HeadRef,
 	}
+	observed := now.Format(time.RFC3339Nano)
+	if next.Repo == gitstate.RepoUnreadable {
+		if prev.Repo == gitstate.RepoAbsent {
+			// A repository being created appears once it can be read.
+			return "", nil
+		}
+		// The next position that can be read is compared with the one last seen.
+		next.HeadCommit, next.HeadRef, observed = prev.HeadCommit, prev.HeadRef, prevRow.ObservedTs
+	}
 	if prev.Equal(next) {
 		return "", nil
 	}
+	if next.Repo == gitstate.RepoUnreadable {
+		slog.WarnContext(ctx, "the Git position of a folder cannot be read", "project_id", projectID, "root_id", root.ID, "reason", next.Reason)
+	}
 	// The reflog read is external work and stays outside any transaction.
 	var reflog []gitstate.RefLogEntry
-	if prev.Repo == gitstate.RepoPresent && next.Repo == gitstate.RepoPresent {
+	if prev.Repo != gitstate.RepoAbsent && next.Repo == gitstate.RepoPresent {
 		if entries, logErr := s.gitReader.RefLogHead(ctx, root.Path, gitstate.MaxTransitionsPerObservation*4); logErr == nil {
 			reflog = entries
 		}
@@ -107,7 +120,7 @@ func (s *Git) observeRootGitState(ctx context.Context, projectID string, root Ro
 		return "", fmt.Errorf("read the time of a Git position: %w", err)
 	}
 	transitions := gitstate.Classify(prev, next, since, reflog)
-	return s.commitGitTransitions(ctx, projectID, root.ID, prevRow, next, transitions, now, attribution)
+	return s.commitGitTransitions(ctx, projectID, root.ID, prevRow, next, transitions, observed, attribution)
 }
 
 // A concurrent head update makes this pass a no-op.
@@ -117,7 +130,7 @@ func (s *Git) commitGitTransitions(
 	prevRow db.GetSourceGitHeadRow,
 	next gitstate.State,
 	transitions []gitstate.Transition,
-	now time.Time,
+	observed string,
 	attribution gitAttribution,
 ) (string, error) {
 	s.recordMu.Lock()
@@ -150,7 +163,7 @@ func (s *Git) commitGitTransitions(
 			FromCommit: transition.FromCommit, ToCommit: transition.ToCommit,
 			FromRef: transition.FromRef, ToRef: transition.ToRef,
 			Detail: transition.Detail, Ordinal: ordinal,
-			ObservedTs: now.Format(time.RFC3339Nano),
+			ObservedTs: observed,
 			SessionID:  attribution.actor.SessionID, Turn: int64(attribution.actor.Turn),
 			ToolCallID: attribution.actor.ToolCallID, ToolName: attribution.actor.ToolName,
 			CommandWindowID: db.NullString(attribution.commandWindowID),
@@ -161,7 +174,7 @@ func (s *Git) commitGitTransitions(
 	if err := q.UpsertSourceGitHead(ctx, db.UpsertSourceGitHeadParams{
 		ProjectID: projectID, BranchID: prevRow.BranchID, RootID: rootID, RepoState: string(next.Repo),
 		HeadCommit: next.HeadCommit, HeadRef: next.HeadRef,
-		ObservedTs: now.Format(time.RFC3339Nano),
+		ObservedTs: observed,
 	}); err != nil {
 		return "", err
 	}

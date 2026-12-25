@@ -9,10 +9,10 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:git_operation_precondition
 message: Git operation precondition failed
-what: '{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}'
+what: '{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% elif paintedwolf.rejection_reason == "link_leads_out_of_repository" %}A part of this repository’s Git storage is a link that leads out of the repository. Git would read and change what is there, so nothing was done.{% elif paintedwolf.rejection_reason == "marks_of_another_bisect" %}This checkout holds marks of a bisect that was not started here. A new bisect would overwrite them, so nothing was done.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}'
 cause: '{{ paintedwolf.rejection_reason }}{% if paintedwolf.path %} — {{ paintedwolf.path }}{% endif %}'
 why: Repository state and reviewed file contents must still match before Git changes them.
-fix: '{% if paintedwolf.git_addressed_session_required %}Return the required repository operation to the coordinator with the worker’s actual results. Do not perform the operation through another tool or alter the worker’s branch ownership.{% else %}Inspect the repository status and reported details, resolve the named condition within the task’s authority, and make a fresh request.{% endif %}'
+fix: '{% if paintedwolf.git_addressed_session_required %}Return the required repository operation to the coordinator with the worker’s actual results. Do not perform the operation through another tool or alter the worker’s branch ownership.{% elif paintedwolf.rejection_reason == "link_leads_out_of_repository" %}Leave the link as it is and report which path it is. Files can still be read and edited here. A checkout made with `git worktree add` shares branches with another one without such a link, and Git works there.{% elif paintedwolf.rejection_reason == "marks_of_another_bisect" %}Bisect in a checkout made with `git worktree add`, which has marks of its own. Or clear these marks with `git bisect reset` and start again, if no other bisect needs them any more.{% else %}Inspect the repository status and reported details, resolve the named condition within the task’s authority, and make a fresh request.{% endif %}'
 instead: Keep the current repository state until the precondition is resolved.
 x-paintedwolf-scenarios:
   - id: stale
@@ -21,6 +21,18 @@ x-paintedwolf-scenarios:
       profile: coordinator
       reason: repository_changed_during_review
       path: README.md
+  - id: link
+    vars:
+      tool: git_checkout
+      profile: coordinator
+      reason: link_leads_out_of_repository
+      path: .git/refs
+  - id: bisect
+    vars:
+      tool: command
+      profile: coordinator
+      reason: marks_of_another_bisect
+      path: refs/bisect/bad
   - id: worker
     vars:
       tool: git_checkout

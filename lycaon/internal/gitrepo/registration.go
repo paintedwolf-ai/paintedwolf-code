@@ -84,10 +84,11 @@ func VerifyRegisteredCheckout(commonDir, candidateDir string) (RegisteredCheckou
 	}
 
 	if dotInfo, statErr := os.Stat(dot); statErr == nil && dotInfo.IsDir() {
-		if !os.SameFile(dotInfo, commonInfo) || isMarkedBare(commonCanon) {
+		adminCanon := CanonicalDir(dot)
+		if !os.SameFile(dotInfo, commonInfo) && linkedCommonDir(adminCanon) == "" || isMarkedBare(commonCanon) {
 			return RegisteredCheckout{}, false
 		}
-		resolvedCommon := readCommonDir(commonCanon)
+		resolvedCommon := readCommonDir(adminCanon)
 		resolvedCommonInfo, commonErr := os.Stat(resolvedCommon)
 		if commonErr != nil || !os.SameFile(resolvedCommonInfo, commonInfo) {
 			return RegisteredCheckout{}, false
@@ -98,15 +99,16 @@ func VerifyRegisteredCheckout(commonDir, candidateDir string) (RegisteredCheckou
 				return RegisteredCheckout{}, false
 			}
 		}
-		id := entryIdentity(commonCanon)
+		// Git takes a checkout with a Git directory of its own for the primary one,
+		// also when the storage in it is linked.
 		return RegisteredCheckout{
 			Kind:             CheckoutPrimary,
 			Root:             candidateCanon,
-			AdminDir:         commonCanon,
+			AdminDir:         adminCanon,
 			CommonDir:        commonCanon,
 			Available:        true,
-			CommonIdentity:   id,
-			AdminIdentity:    id,
+			CommonIdentity:   entryIdentity(commonCanon),
+			AdminIdentity:    entryIdentity(adminCanon),
 			WorktreeIdentity: entryIdentity(candidateCanon),
 		}, true
 	}
@@ -130,15 +132,6 @@ func VerifyRegisteredCheckout(commonDir, candidateDir string) (RegisteredCheckou
 	if err != nil || !adminInfo.IsDir() {
 		return RegisteredCheckout{}, false
 	}
-	worktreesParentInfo, err := os.Stat(filepath.Join(commonCanon, "worktrees"))
-	if err != nil || !worktreesParentInfo.IsDir() {
-		return RegisteredCheckout{}, false
-	}
-	adminParentInfo, err := os.Stat(filepath.Dir(adminCanon))
-	if err != nil || !os.SameFile(worktreesParentInfo, adminParentInfo) || os.SameFile(adminInfo, worktreesParentInfo) {
-		return RegisteredCheckout{}, false
-	}
-
 	commondirFile := filepath.Join(adminCanon, "commondir")
 	if info, lstatErr := os.Lstat(commondirFile); lstatErr != nil || !info.Mode().IsRegular() {
 		return RegisteredCheckout{}, false
@@ -146,6 +139,15 @@ func VerifyRegisteredCheckout(commonDir, candidateDir string) (RegisteredCheckou
 	resolvedCommon := readCommonDir(adminCanon)
 	resolvedCommonInfo, err := os.Stat(resolvedCommon)
 	if err != nil || !os.SameFile(resolvedCommonInfo, commonInfo) {
+		return RegisteredCheckout{}, false
+	}
+
+	worktreesParentInfo, err := os.Stat(filepath.Join(readRegistryDir(adminCanon), "worktrees"))
+	if err != nil || !worktreesParentInfo.IsDir() {
+		return RegisteredCheckout{}, false
+	}
+	adminParentInfo, err := os.Stat(filepath.Dir(adminCanon))
+	if err != nil || !os.SameFile(worktreesParentInfo, adminParentInfo) || os.SameFile(adminInfo, worktreesParentInfo) {
 		return RegisteredCheckout{}, false
 	}
 
@@ -405,7 +407,12 @@ func ContainingRegisteredCheckout(path string) (RegisteredCheckout, bool) {
 
 // ReadCheckoutHead reads branch and detached HEAD state directly from adminDir/HEAD.
 func ReadCheckoutHead(commonDir, adminDir string) (branch, headSHA string, detached bool) {
-	line, exists, valid := readOptionalSingleLine(filepath.Join(adminDir, "HEAD"))
+	head := filepath.Join(adminDir, "HEAD")
+	line, exists, valid := readOptionalSingleLine(head)
+	// Git can write the name of the branch as a link.
+	if name, err := os.Readlink(head); err == nil && strings.HasPrefix(name, "refs/") {
+		line, exists, valid = "ref: "+name, true, true
+	}
 	if !exists || !valid || line == "" {
 		return "", "", false
 	}
