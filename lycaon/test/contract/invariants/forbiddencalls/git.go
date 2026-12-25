@@ -290,7 +290,7 @@ var gitChanges = []invariants.Invariant{{
 		{Key: "internal/git:gitBranchManager.InitCommand", Reason: "init writes only the new Git folder"},
 		{Key: "internal/git:gitBranchManager.RemoveWorktree", Reason: "removes a worktree directory, never checks out files"},
 		{Key: "internal/git:changeBisect", Reason: "writes only bisect session files and refs"},
-		{Key: "internal/git:Manager.Operate", Reason: "agent operations leave large files as pointers and refuse operations that would write LFS files"},
+		{Key: "internal/git:preparedOperation.apply", Reason: "agent operations leave large files as pointers and refuse operations that would write LFS files"},
 	},
 	Check: func(r *invariants.Run) {
 		begin := invariants.Identity{Pkg: gitstatePkg, Name: "BeginMutation"}

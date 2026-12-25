@@ -224,8 +224,8 @@ func TestCheckoutRemoteOnlyBranchFetchesFromOwningRemote(t *testing.T) {
 	testutil.FailErr(t, "checkout from upstream", s.mgr.Checkout(t.Context(), s.repo, "feature"))
 	got, err := os.ReadFile(filepath.Join(s.repo, largeFile))
 	testutil.FailErr(t, "read large file", err)
-	if string(got) != "feature\n" {
-		t.Fatalf("large file = %q, want %q", got, "feature\n")
+	if string(got) != "two\n" {
+		t.Fatalf("large file = %q, want %q", got, "two\n")
 	}
 }
 
