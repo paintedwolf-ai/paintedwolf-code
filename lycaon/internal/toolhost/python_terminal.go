@@ -56,20 +56,22 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 	return reject
 }
 
-// pythonEffects counts what a program changed: files, databases and requests.
+// pythonEffects counts what a program changed outside itself: files, databases,
+// requests that were answered, and its shared temporary folder.
 func pythonEffects(resp *portablepython.ToolResponse) (completed, uncertain int64) {
 	changes := programChanges{databases: resp.Databases, files: resp.Settlement}
 	completed, uncertain = changes.saved()+changes.held(), changes.unresolved()
-	if resp.AdmissionEvidence == nil {
-		return completed, uncertain
-	}
-	for _, request := range resp.AdmissionEvidence.HTTPRecords() {
-		switch {
-		case request.PartialFailure:
-			uncertain++
-		case request.Status != 0 && request.Error == "":
-			completed++
+	if resp.AdmissionEvidence != nil {
+		for _, request := range resp.AdmissionEvidence.HTTPRecords() {
+			if request.EffectCertainty == toolcontract.EffectCompleted {
+				completed++
+			} else if request.Uncertain() {
+				uncertain++
+			}
 		}
+	}
+	if resp.SharedTempChanged {
+		completed++
 	}
 	return completed, uncertain
 }

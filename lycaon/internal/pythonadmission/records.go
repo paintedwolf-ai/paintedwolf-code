@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // AdmissionRecord captures one reached host operation's pinned identity,
@@ -62,8 +63,16 @@ type HTTPRecord struct {
 	BodyComplete   bool                       `json:"body_complete"`
 	ClosedByGuest  bool                       `json:"closed_by_guest,omitempty"`
 	PartialFailure bool                       `json:"partial_failure,omitempty"`
-	Error          string                     `json:"error,omitempty"`
-	RecordedAt     time.Time                  `json:"recorded_at"`
+	// EffectCertainty is what the request is known to have done at its servers.
+	EffectCertainty toolcontract.EffectCertainty `json:"effect_certainty,omitempty"`
+	Error           string                       `json:"error,omitempty"`
+	RecordedAt      time.Time                    `json:"recorded_at"`
+}
+
+// Uncertain reports whether the request may have been acted on and nobody knows.
+// A record that does not say what it did is uncertain.
+func (r HTTPRecord) Uncertain() bool {
+	return r.EffectCertainty != toolcontract.EffectCompleted && r.EffectCertainty != toolcontract.EffectNone
 }
 
 // PreviewListenerRecord captures the lifecycle and identity of a supervised

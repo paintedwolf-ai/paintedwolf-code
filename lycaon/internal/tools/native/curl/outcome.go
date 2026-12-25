@@ -17,50 +17,51 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-// curlFailure is an ordinary curl exit: an HTTP or transport outcome the
-// program may handle, with the effect certainty the owner's facts establish.
+// curlFailure is an ordinary curl exit the program may handle.
 type curlFailure struct {
-	code      int
-	message   string
-	certainty toolcontract.EffectCertainty
-	cause     error
+	code    int
+	message string
+	cause   error
 }
 
 func (f *curlFailure) Error() string { return fmt.Sprintf("curl: (%d) %s", f.code, f.message) }
 func (f *curlFailure) Unwrap() error { return f.cause }
 
-// TransportOutcome classifies a failed exchange as curl's exit status and the
-// producer outcome a program child settles with. A request that may have
-// reached the server without a response is an unknown effect: it is reported,
-// never replayed, and program recovery sends no retry.
-func TransportOutcome(err error) (int, toolcontract.ProducerResult) {
-	f := classify(err)
-	terminal := toolcontract.ProducerFailed
-	if errors.Is(err, context.Canceled) {
-		terminal = toolcontract.ProducerInterrupted
+// effect is what this run did at its servers. An answer that arrived stays an
+// effect whatever fails afterwards; a failed exchange follows the shared rule;
+// without either nothing was sent.
+func (inv *invocation) effect(err error) toolcontract.EffectCertainty {
+	if inv.exchange != nil {
+		return toolcontract.EffectCompleted
 	}
-	return f.code, toolcontract.ProducerResult{Status: f.code, Terminal: terminal, EffectCertainty: f.certainty}
+	return outboundhttp.EffectCertainty(err)
 }
 
-// classify maps the owner's exchange facts to curl's exit codes: 6 DNS,
-// 7 connect, 18 partial body, 28 timeout, 47 redirects, 52 no reply, 56
-// receive failure (including a peer's TLS alert, such as a refused client
-// certificate), 60 peer certificate verification, 63 size ceiling.
-func classify(err error) *curlFailure {
+// classify names a failure as curl does. Once the answer has arrived, all that
+// is left to do is to write it.
+func (inv *invocation) classify(err error) *curlFailure {
 	var failure *curlFailure
 	if errors.As(err, &failure) {
 		return failure
 	}
-	cause := err
+	if inv.exchange != nil {
+		return &curlFailure{code: 23, message: "Failure writing output to destination"}
+	}
+	return describe(err)
+}
+
+// describe maps the owner's exchange facts to curl's exit codes: 2 failed
+// before a request started, 6 DNS, 7 connect, 18 partial body, 28 timeout, 47
+// redirects, 52 no reply, 56 receive failure (including a peer's TLS alert, such
+// as a refused client certificate), 60 peer certificate verification, 63 size
+// ceiling.
+func describe(cause error) *curlFailure {
 	var transport *httpaction.TransportFailure
-	if errors.As(err, &transport) {
+	if errors.As(cause, &transport) {
 		cause = transport.Cause
 	}
 	var exchange *outboundhttp.ExchangeError
-	started, received := false, false
-	if errors.As(cause, &exchange) {
-		started, received = exchange.RequestsStarted > 0, exchange.ResponsesReceived > 0
-	}
+	started := errors.As(cause, &exchange) && exchange.RequestsStarted > 0
 	var dns *net.DNSError
 	var op *net.OpError
 	var tlsFault *outboundhttp.TLSFault
@@ -71,41 +72,31 @@ func classify(err error) *curlFailure {
 	// crypto/tls reports a peer's alert as the "remote error" operation.
 	alert := op != nil && op.Op == "remote error"
 	timeout := errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, os.ErrDeadlineExceeded) || isTimeout(cause)
-	// After the first byte of a hop may have left, the outcome is unknown until
-	// that hop's response arrives; completed earlier redirect hops remain completed.
-	unsent := toolcontract.EffectNone
-	if received {
-		unsent = toolcontract.EffectCompleted
-	}
-	afterSend := toolcontract.EffectUnknown
-	if received && (exchange == nil || exchange.RequestsStarted <= exchange.ResponsesReceived) {
-		afterSend = toolcontract.EffectCompleted
-	}
 	switch {
 	case errors.As(cause, &dns):
-		return &curlFailure{code: 6, message: "Could not resolve host: " + dns.Name, certainty: unsent, cause: err}
+		return &curlFailure{code: 6, message: "Could not resolve host: " + dns.Name}
 	case dial && timeout:
-		return &curlFailure{code: 28, message: "Connection timed out", certainty: unsent, cause: err}
+		return &curlFailure{code: 28, message: "Connection timed out"}
 	case dial:
-		return &curlFailure{code: 7, message: "Failed to connect", certainty: unsent, cause: err}
+		return &curlFailure{code: 7, message: "Failed to connect"}
 	case errors.As(cause, &tlsFault):
-		return &curlFailure{code: 60, message: "SSL certificate problem: " + tlsFault.Reason, certainty: unsent, cause: err}
+		return &curlFailure{code: 60, message: "SSL certificate problem: " + tlsFault.Reason}
 	case errors.As(cause, &redirect) && redirect.LimitExceeded:
-		return &curlFailure{code: 47, message: "Maximum redirects followed", certainty: afterSend, cause: err}
+		return &curlFailure{code: 47, message: "Maximum redirects followed"}
 	case errors.As(cause, &oversized):
-		return &curlFailure{code: 63, message: "Maximum file size exceeded", certainty: toolcontract.EffectCompleted, cause: err}
+		return &curlFailure{code: 63, message: "Maximum file size exceeded"}
 	case errors.As(cause, &partial):
-		return &curlFailure{code: 18, message: "Transferred a partial file", certainty: toolcontract.EffectCompleted, cause: err}
+		return &curlFailure{code: 18, message: "Transferred a partial file"}
 	case timeout:
-		return &curlFailure{code: 28, message: "Operation timed out", certainty: afterSend, cause: err}
+		return &curlFailure{code: 28, message: "Operation timed out"}
 	case alert:
-		return &curlFailure{code: 56, message: "Failure when receiving data from the peer: " + op.Error(), certainty: afterSend, cause: err}
-	case started && !received:
-		return &curlFailure{code: 52, message: "Empty reply from server", certainty: toolcontract.EffectUnknown, cause: err}
+		return &curlFailure{code: 56, message: "Failure when receiving data from the peer: " + op.Error()}
+	case started && exchange.ResponsesReceived == 0:
+		return &curlFailure{code: 52, message: "Empty reply from server"}
 	case !started:
-		return &curlFailure{code: 7, message: "Failed to connect", certainty: unsent, cause: err}
+		return &curlFailure{code: 2, message: "Failed initialization"}
 	}
-	return &curlFailure{code: 56, message: "Failure when receiving data from the peer", certainty: afterSend, cause: err}
+	return &curlFailure{code: 56, message: "Failure when receiving data from the peer"}
 }
 
 func isTimeout(err error) bool {
@@ -119,7 +110,7 @@ func isTimeout(err error) bool {
 func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {
 	if err == nil {
 		if err = inv.writeOut(0); err == nil {
-			return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectCompleted,
+			return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: inv.effect(nil),
 				Evidence: inv.evidence()}, nil
 		}
 		return inv.failure(err)
@@ -129,40 +120,10 @@ func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {
 	return result, err
 }
 
-func preWireFailure(err error) bool {
-	var dns *net.DNSError
-	var op *net.OpError
-	var tlsFault *outboundhttp.TLSFault
-	if errors.As(err, &dns) || errors.As(err, &tlsFault) {
-		return true
-	}
-	return errors.As(err, &op) && op.Op == "dial"
-}
-
-func exchangeCertainty(err error) toolcontract.EffectCertainty {
-	var exchange *outboundhttp.ExchangeError
-	if !errors.As(err, &exchange) || exchange.RequestsStarted <= 0 {
-		return toolcontract.EffectNone
-	}
-	if exchange.RequestsStarted > exchange.ResponsesReceived {
-		if preWireFailure(err) {
-			if exchange.ResponsesReceived > 0 {
-				return toolcontract.EffectCompleted
-			}
-			return toolcontract.EffectNone
-		}
-		return toolcontract.EffectUnknown
-	}
-	if exchange.ResponsesReceived > 0 {
-		return toolcontract.EffectCompleted
-	}
-	return toolcontract.EffectNone
-}
-
 // failure settles an unsuccessful run as a host refusal or curl's exit.
 func (inv *invocation) failure(err error) (toolcontract.ProducerResult, error) {
 	var hopRefusal *httpaction.HopRefusal
-	if _, denied := egressgate.Denied(inv.ctx); denied || errors.As(err, &hopRefusal) || (errors.Is(err, context.Canceled) && exchangeCertainty(err) != toolcontract.EffectUnknown) {
+	if _, denied := egressgate.Denied(inv.ctx); denied || errors.As(err, &hopRefusal) || (errors.Is(err, context.Canceled) && inv.effect(err) != toolcontract.EffectUnknown) {
 		return inv.refused(err, 7)
 	}
 	var transport *httpaction.TransportFailure
@@ -175,25 +136,28 @@ func (inv *invocation) failure(err error) (toolcontract.ProducerResult, error) {
 			return inv.refused(err, 2)
 		}
 	}
-	code, result := TransportOutcome(err)
-	if failure == nil || failure.message == "" {
-		failure = classify(err)
-	}
+	failure = inv.classify(err)
 	if !inv.opts.silent || inv.opts.showError {
-		_, _ = fmt.Fprintf(inv.stderr, "curl: (%d) %s\n", code, inv.jarOutput.Text(failure.message))
+		_, _ = fmt.Fprintf(inv.stderr, "curl: (%d) %s\n", failure.code, inv.jarOutput.Text(failure.message))
 	}
-	result.Evidence = inv.evidence()
-	return result, err
+	terminal := toolcontract.ProducerFailed
+	if errors.Is(err, context.Canceled) {
+		terminal = toolcontract.ProducerInterrupted
+	}
+	return toolcontract.ProducerResult{Status: failure.code, Terminal: terminal, EffectCertainty: inv.effect(err), Evidence: inv.evidence()}, err
 }
 
 func (inv *invocation) refused(err error, code int) (toolcontract.ProducerResult, error) {
-	stop := policycode.CommandOperandInvalid
+	stop, subject := policycode.CommandOperandInvalid, inv.opts.url
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		stop = reject.Code
+		if path, ok := reject.Data["path"].(string); ok && path != "" {
+			subject = path
+		}
 	}
 	var pathErr *projectpaths.PathError
 	if errors.As(err, &pathErr) {
-		stop = pathErr.Code
+		stop, subject = pathErr.Code, pathErr.Operand
 		if toolrejection.AsToolReject(err) == nil {
 			reason := pathErr.Error()
 			if pathErr.Cause != nil {
@@ -205,10 +169,7 @@ func (inv *invocation) refused(err error, code int) (toolcontract.ProducerResult
 			}})
 		}
 	}
-	certainty := exchangeCertainty(err)
-	if certainty == toolcontract.EffectNone && inv.exchange != nil {
-		certainty = toolcontract.EffectCompleted
-	}
+	certainty := inv.effect(err)
 	var ev toolcontract.OperationEvidence
 	if certainty != toolcontract.EffectNone {
 		ev = inv.evidence()
@@ -216,7 +177,7 @@ func (inv *invocation) refused(err error, code int) (toolcontract.ProducerResult
 	if errors.Is(err, context.Canceled) {
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: certainty, Evidence: ev}, err
 	}
-	_, _ = fmt.Fprintf(inv.stderr, "curl: %s [%s]\n", inv.opts.url, stop)
+	_, _ = fmt.Fprintf(inv.stderr, "curl: %s [%s]\n", subject, stop)
 	return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerRefused, StopCode: stop, EffectCertainty: certainty, Evidence: ev}, err
 }
 
@@ -225,11 +186,14 @@ func (inv *invocation) refused(err error, code int) (toolcontract.ProducerResult
 func (inv *invocation) evidence() toolcontract.OperationEvidence {
 	evidence := toolcontract.OperationEvidence{Owner: "outbound_http", Kind: "http_exchange"}
 	var refs []string
-	if inv.transfer.SentBytes > 0 {
+	if inv.transfer.SentSHA256 != "" {
 		refs = append(refs, "sent:sha256:"+inv.transfer.SentSHA256)
 	}
 	if inv.transfer.ReceivedSHA256 != "" {
-		refs = append(refs, "received:sha256:"+inv.transfer.ReceivedSHA256, "emitted:sha256:"+inv.transfer.EmittedSHA256)
+		refs = append(refs, "received:sha256:"+inv.transfer.ReceivedSHA256)
+	}
+	if inv.transfer.EmittedSHA256 != "" {
+		refs = append(refs, "emitted:sha256:"+inv.transfer.EmittedSHA256)
 	}
 	if ex := inv.exchange; ex != nil {
 		for _, receipt := range ex.RedactionReceipts {
