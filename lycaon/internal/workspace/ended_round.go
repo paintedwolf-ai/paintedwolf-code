@@ -148,11 +148,15 @@ func entryAbsent(err error) bool {
 }
 
 func unresolvedRetention(jobID, viewID, root string, err error) error {
+	reason := fmt.Sprintf("the workspace stays, because its files could not be kept: %v", err)
+	if errors.Is(err, syscall.ENOSPC) {
+		reason = fmt.Sprintf("the workspace stays, because its volume has no room to keep its files; free some space and open the project again: %v", err)
+	}
 	return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
 		WorkerID: jobID, ViewID: viewID, Disposition: recovery.RuntimeUnresolved, Reason: recovery.ReasonSalvageFailed,
 		Err: &recovery.UnresolvedSettlementError{
 			WorkerID: jobID, ViewID: viewID, RetainedCustody: true, RetainedStorageRefs: []string{root},
-			Reason: fmt.Sprintf("keep the changed paths of a worker's workspace: %v", err), Cause: err,
+			Reason: reason, Cause: err,
 		},
 	}}
 }
