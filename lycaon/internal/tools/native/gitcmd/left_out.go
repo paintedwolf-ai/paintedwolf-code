@@ -261,7 +261,8 @@ func (r leavingRead) listTree(ctx context.Context, out io.Writer) ([]byte, int, 
 
 func (r leavingRead) catFile(ctx context.Context, out io.Writer) ([]byte, int, error) {
 	if has(r.p.Argv, "-p") {
-		shown, err := r.shownObject(ctx, r.args[len(r.args)-1])
+		at := slices.IndexFunc(r.args[1:], func(word string) bool { return !strings.HasPrefix(word, "-") })
+		shown, err := r.shownObject(ctx, r.args[1+at])
 		if err != nil {
 			return nil, 0, err
 		}
