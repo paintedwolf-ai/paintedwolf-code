@@ -58,11 +58,13 @@ func TestStoppingKeepsTheExitedLeaderUntilItsStubbornChildIsKilled(t *testing.T)
 
 // Nobody could stop a program that has no identity, so it is not started.
 func TestAProgramWithoutAnIdentityDoesNotStayStarted(t *testing.T) {
-	cmd := exec.Command("/bin/sh", "-c", "read _ # "+unidentified) // the shell itself, so that its arguments stay
+	cmd := exec.Command("/bin/sh", "-c", "read _")
 	stdin, err := cmd.StdinPipe()
 	testutil.FailErr(t, "give it something to wait for", err)
 	defer func() { _ = stdin.Close() }()
+	nobodyIdentified.Store(true)
 	started, err := StartDetached(cmd, time.Hour)
+	nobodyIdentified.Store(false)
 	if err == nil {
 		t.Cleanup(func() { _ = cmd.Process.Kill() })
 		t.Fatalf("program %d started without an identity", started.PID())

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
@@ -21,9 +22,11 @@ const (
 	stopRefused  = "stop-is-refused"
 	stopIgnored  = "stop-is-ignored"
 	stopUnlisted = "stop-finds-no-table"
-	// A program that names this one cannot be identified.
-	unidentified = "has-no-identity"
 )
+
+// nobodyIdentified makes every look for a process's identity fail. A new program
+// shows its arguments only once it is loaded, too late to choose it by them.
+var nobodyIdentified atomic.Bool
 
 // Every end in this test binary runs on these operations, the re-executed
 // supervisor and companion included.
@@ -44,7 +47,7 @@ func instrumentPlatform() bool {
 		ops.sessionMembers = failingTable(members)
 		identify := ops.incarnationOf
 		ops.incarnationOf = func(pid int) (osprocess.Incarnation, bool) {
-			if argumentsName(osprocess.Incarnation{PID: pid}, unidentified) {
+			if nobodyIdentified.Load() {
 				return osprocess.Incarnation{}, false
 			}
 			return identify(pid)
