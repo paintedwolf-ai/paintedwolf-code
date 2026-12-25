@@ -21,6 +21,11 @@ func TestUpgradeSettlesInterruptedDocumentMoves(t *testing.T) {
 		{operation: "aside", status: "committed", from: "left.txt", to: "aside.txt", plan: `{}`},
 		{operation: "right", status: "committed", from: "right.txt", to: "left.txt", plan: `{}`},
 		{operation: "left", status: "committed", from: "aside.txt", to: "right.txt", plan: `{}`},
+		{operation: "away", status: "committed", from: "home.txt", to: "abroad.txt", plan: `{}`},
+		{operation: "back", status: "committed", from: "abroad.txt", to: "home.txt", plan: `{}`},
+		{operation: "chain-1", status: "committed", from: "one.txt", to: "two.txt", plan: `{}`},
+		{operation: "chain-2", status: "prepared", from: "two.txt", to: "three.txt", plan: `{}`},
+		{operation: "chain-3", status: "committed", from: "three.txt", to: "four.txt", plan: `{}`},
 		{operation: "refused", status: "failed", from: "kept.txt", to: "other.txt", plan: `{}`},
 		{operation: "worktree", status: "file_applied", from: "a.txt", to: "b.txt", branch: "worktree:w1", plan: `{"kind":"rename"}`, planned: "worktree:w1"},
 		{operation: "worktree, unread", status: "prepared", from: "a.txt", to: "c.txt", branch: "worktree:w1", plan: ``},
@@ -34,6 +39,9 @@ func TestUpgradeSettlesInterruptedDocumentMoves(t *testing.T) {
 		{"holder", "später/taken.txt", early, "später/taken.txt"},
 		{"left", "left.txt", early, "right.txt"},
 		{"right", "right.txt", early, "left.txt"},
+		{"returned", "home.txt", early, "home.txt"},
+		{"halted", "one.txt", early, "two.txt"},
+		{"ahead", "three.txt", early, "four.txt"},
 		{"refused", "kept.txt", early, "kept.txt"},
 	}
 	upgraded := 0
