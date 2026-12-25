@@ -1477,6 +1477,9 @@
           "authorize",
           "decline"
         ],
+        "pending": [
+          "cancel"
+        ],
         "ready": [
           "inspect",
           "apply",
@@ -1547,12 +1550,8 @@
           "ready",
           "applying",
           "applied",
-          "partial"
-        ],
-        "undecided": [
-          "pending",
-          "ready",
-          "applying"
+          "partial",
+          "unconfirmed"
         ]
       }
     },

@@ -46,6 +46,21 @@ func ReviewActionAwaitingApprovalValues() []ReviewAction {
 	return []ReviewAction{ActionAuthorize, ActionDecline}
 }
 
+// IsPending reports whether the value is in the pending group: A person can do
+// it with a request that has no proposal yet.
+func (v ReviewAction) IsPending() bool {
+	switch v {
+	case ActionCancel:
+		return true
+	}
+	return false
+}
+
+// ReviewActionPendingValues returns the pending group in vocab order.
+func ReviewActionPendingValues() []ReviewAction {
+	return []ReviewAction{ActionCancel}
+}
+
 // IsReady reports whether the value is in the ready group: A person can do it
 // with a proposal whose changes were checked.
 func (v ReviewAction) IsReady() bool {

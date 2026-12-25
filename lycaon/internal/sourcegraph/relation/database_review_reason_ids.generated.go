@@ -75,7 +75,8 @@ func AllReviewReasonValues() []ReviewReason {
 }
 
 // IsUndecided reports whether the value is in the undecided group: It does not
-// show what the source holds, so a saved proposal stays open.
+// show what the source holds, so a proposal that is ready stays open. A
+// request that meets it before it has a proposal is refused.
 func (v ReviewReason) IsUndecided() bool {
 	switch v {
 	case ReasonIncompleteInventory, ReasonIncompleteSource, ReasonIncompleteRecheck, ReasonDestinationScope, ReasonDestinationReadOnly, ReasonDestinationTooLarge, ReasonDestinationUnavailable:
