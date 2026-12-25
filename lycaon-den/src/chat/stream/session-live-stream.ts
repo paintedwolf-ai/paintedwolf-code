@@ -1,11 +1,12 @@
 import type { LycaonClient } from "../../api/client.ts";
 import { readSSE } from "../../api/events-sse.ts";
-import { requireSuccessfulResponse } from "../../api/http.ts";
+import { LycaonApiError, requireSuccessfulResponse } from "../../api/http.ts";
 import { createReconnectBackoff } from "../../api/reconnect-backoff.ts";
 import type { Message, PromptStreamChunk } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { createLiveChunkBatch } from "./live-chunk-batch.ts";
-import { MESSAGE_LIVE_STATUS, MESSAGE_ROLE } from "../../api/vocab.generated.ts";
+import { isSessionNotFoundError } from "../session/session-not-found.ts";
+import { API_ERROR_CODE, MESSAGE_LIVE_STATUS, MESSAGE_ROLE } from "../../api/vocab.generated.ts";
 
 export type LiveStreamChunk = Partial<PromptStreamChunk>;
 
@@ -64,7 +65,12 @@ type LiveStreamFollow = {
   signal: AbortSignal;
 };
 
-/** Follow a message until the host says it is done or the signal aborts. */
+/** Whether the host no longer has the message, so that no later read can succeed. */
+function isMissingStream(error: unknown): boolean {
+  return isSessionNotFoundError(error) || (error instanceof LycaonApiError && error.code === API_ERROR_CODE.MESSAGE_NOT_FOUND);
+}
+
+/** Follow a message until the host says it is done, no longer has it, or the signal aborts. */
 export async function followSessionLiveStream(opts: LiveStreamFollow): Promise<void> {
   const { signal, target } = opts;
   if (!target.sessionId.trim() || !target.messageId.trim()) return;
@@ -72,8 +78,8 @@ export async function followSessionLiveStream(opts: LiveStreamFollow): Promise<v
   signal.addEventListener("abort", backoff.wake, { once: true });
   try {
     while (!signal.aborted) {
-      // An error and an end without `done` both interrupt the stream. The next one opens with the whole content.
-      const done = await readSessionLiveStream(opts, backoff.reset).catch(() => false);
+      // An error and an end without `done` both interrupt the stream. The next one opens with the present state.
+      const done = await readSessionLiveStream(opts, backoff.reset).catch(isMissingStream);
       if (done || signal.aborted) return;
       await backoff.wait(backoff.fail());
     }
