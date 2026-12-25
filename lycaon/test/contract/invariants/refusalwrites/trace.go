@@ -188,7 +188,7 @@ func (t *tracer) initial(v ssa.Value, a aspect, at ssa.Instruction, seen map[vis
 	case *ssa.Alloc:
 		return t.allocated(v, a, seen)
 	case *ssa.FieldAddr:
-		return t.embedded(v, a, seen)
+		return t.embedded(v, a)
 	case *ssa.MakeMap, *ssa.MakeSlice:
 		return one(origin{kind: made})
 	case *ssa.Phi:
@@ -337,7 +337,7 @@ func (t *tracer) allocated(v *ssa.Alloc, a aspect, seen map[visit]bool) origins 
 }
 
 // embedded covers a refusal that is a field of another value.
-func (t *tracer) embedded(v *ssa.FieldAddr, a aspect, seen map[visit]bool) origins {
+func (t *tracer) embedded(v *ssa.FieldAddr, a aspect) origins {
 	outer := v.X
 	for {
 		field, ok := outer.(*ssa.FieldAddr)
