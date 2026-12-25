@@ -154,6 +154,96 @@ func agentPolicySpecs(roots []string) []HardDenyWriteSpec {
 	return out
 }
 
+// policyLookups are the names the loaders pass on their way to project
+// configuration, inside the roots a program may write.
+type policyLookups struct {
+	// folders lie above a location. What takes such a name brings its content along.
+	folders []string
+	// links are locations that were themselves links; the content they led to
+	// is protected where it lies.
+	links []string
+}
+
+func agentPolicyLookups(roots, writeRoots []string) policyLookups {
+	var out policyLookups
+	seen := map[string]bool{}
+	links := map[string]string{}
+	add := func(list *[]string, name string) {
+		if !seen[name] {
+			seen[name] = true
+			*list = append(*list, name)
+		}
+	}
+	for _, root := range agentPolicyRoots(roots) {
+		_, err := os.Lstat(root)
+		missing := os.IsNotExist(err)
+		for _, location := range protectedpath.AgentPolicyLocations() {
+			if location.Name != "" {
+				continue
+			}
+			for _, step := range lookupSteps(location.Path(root), links) {
+				switch {
+				case !underAny(filepath.Dir(step.name), writeRoots):
+				case step.last && step.link:
+					add(&out.links, step.name)
+				case step.last:
+				case missing && PathAtOrUnder(root, step.name):
+					// A project that is not there yet has still to be made.
+				default:
+					add(&out.folders, step.name)
+				}
+			}
+		}
+	}
+	return out
+}
+
+type lookupStep struct {
+	name string
+	// last is set where nothing remains to be looked up below the name.
+	last, link bool
+}
+
+// lookupSteps lists every directory entry the lookup of an absolute path
+// passes, following links as the kernel does. links remembers each entry's
+// target, empty for anything but a link.
+func lookupSteps(path string, links map[string]string) []lookupStep {
+	const separator = string(filepath.Separator)
+	var steps []lookupStep
+	rest := strings.Split(filepath.Clean(path), separator)
+	at := separator
+	for followed := 0; len(rest) > 0; {
+		part := rest[0]
+		rest = rest[1:]
+		if part == "" || part == "." {
+			continue
+		}
+		if part == ".." {
+			at = filepath.Dir(at)
+			continue
+		}
+		name := filepath.Join(at, part)
+		target, known := links[name]
+		if !known {
+			target, _ = os.Readlink(name)
+			links[name] = target
+		}
+		steps = append(steps, lookupStep{name: name, last: len(rest) == 0, link: target != ""})
+		if target == "" {
+			at = name
+			continue
+		}
+		if followed++; followed > 40 {
+			break
+		}
+		if filepath.IsAbs(target) {
+			at = separator
+		}
+		rest = append(strings.Split(target, separator), rest...)
+	}
+	return steps
+}
+
 func resolveUnderCanonicalRoot(root, full string, memo, dirCanon map[string]string, absent map[string]bool) string {
 	if c, ok := memo[full]; ok {
 		return c

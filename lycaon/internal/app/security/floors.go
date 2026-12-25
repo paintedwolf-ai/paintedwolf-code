@@ -7,12 +7,16 @@ import (
 	"github.com/lycaon/lycaon/internal/detectionpack"
 )
 
-// LoadFloors loads key-material and credential-store paths.
+// LoadFloors loads key-material and credential-store paths and checks the
+// catalog of refusals the sandbox does not report.
 func (b *Detections) LoadFloors() error {
 	if err := b.installKeyMaterial(); err != nil {
 		return err
 	}
-	return b.installCredentialStores()
+	if err := b.installCredentialStores(); err != nil {
+		return err
+	}
+	return confine.CheckHarmlessRefusals()
 }
 
 // installKeyMaterial installs the key-material floor and its OS credential
