@@ -7,13 +7,14 @@ package api
 type WorkerRoundNextRefused string
 
 const (
-	WorkerRoundNextRefusedSpendLimit         WorkerRoundNextRefused = "spend_limit"
-	WorkerRoundNextRefusedWorkflowStopped    WorkerRoundNextRefused = "workflow_stopped"
-	WorkerRoundNextRefusedApprovalWithdrawn  WorkerRoundNextRefused = "approval_withdrawn"
-	WorkerRoundNextRefusedResultsWaiting     WorkerRoundNextRefused = "results_waiting"
-	WorkerRoundNextRefusedResultUnsealed     WorkerRoundNextRefused = "result_unsealed"
-	WorkerRoundNextRefusedWriteOverlap       WorkerRoundNextRefused = "write_overlap"
-	WorkerRoundNextRefusedCoordinationDenied WorkerRoundNextRefused = "coordination_denied"
+	WorkerRoundNextRefusedSpendLimit                  WorkerRoundNextRefused = "spend_limit"
+	WorkerRoundNextRefusedWorkflowStopped             WorkerRoundNextRefused = "workflow_stopped"
+	WorkerRoundNextRefusedApprovalWithdrawn           WorkerRoundNextRefused = "approval_withdrawn"
+	WorkerRoundNextRefusedResultsWaiting              WorkerRoundNextRefused = "results_waiting"
+	WorkerRoundNextRefusedResultUnsealed              WorkerRoundNextRefused = "result_unsealed"
+	WorkerRoundNextRefusedWriteOverlap                WorkerRoundNextRefused = "write_overlap"
+	WorkerRoundNextRefusedCoordinationDenied          WorkerRoundNextRefused = "coordination_denied"
+	WorkerRoundNextRefusedCoordinationProfileRequired WorkerRoundNextRefused = "coordination_profile_required"
 )
 
 var allWorkerRoundNextRefusedValues = []WorkerRoundNextRefused{
@@ -24,6 +25,7 @@ var allWorkerRoundNextRefusedValues = []WorkerRoundNextRefused{
 	WorkerRoundNextRefusedResultUnsealed,
 	WorkerRoundNextRefusedWriteOverlap,
 	WorkerRoundNextRefusedCoordinationDenied,
+	WorkerRoundNextRefusedCoordinationProfileRequired,
 }
 
 // AllWorkerRoundNextRefusedValues returns every WorkerRoundNextRefused in vocab order.

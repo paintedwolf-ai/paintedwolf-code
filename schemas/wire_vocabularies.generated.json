@@ -3669,7 +3669,8 @@
         "results_waiting",
         "result_unsealed",
         "write_overlap",
-        "coordination_denied"
+        "coordination_denied",
+        "coordination_profile_required"
       ]
     },
     "WorkerStatus": {
