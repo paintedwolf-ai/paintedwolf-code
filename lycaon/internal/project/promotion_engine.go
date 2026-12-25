@@ -308,7 +308,7 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 		return err
 	}
 	state, recorder := newStageRecorder(promotion, e.copyAfterChunk)
-	if err := workspace.CopyTreeExactRecorded(ctx, promotion.SourcePath, promotion.StagePath, recorder); err != nil {
+	if err := workspace.CopyTreeExact(ctx, promotion.SourcePath, promotion.StagePath, recorder); err != nil {
 		return fmt.Errorf("stage draft workspace: %w", err)
 	}
 	sourceDigest, err := workspace.TreeSHA256(ctx, promotion.SourcePath)
