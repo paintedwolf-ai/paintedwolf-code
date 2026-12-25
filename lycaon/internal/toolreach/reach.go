@@ -194,9 +194,6 @@ func (r Request) Known() bool { return r.known }
 // OfferedNames returns the frozen schema names.
 func (r Request) OfferedNames() []string { return slices.Clone(r.offered) }
 
-// Plan returns the frozen availability plan.
-func (r Request) Plan() toolsurface.Plan { return r.plan }
-
 // Status classifies one tool on this request.
 func (r Request) Status(tool string) Status {
 	if !r.known {

@@ -544,16 +544,7 @@ func (w *structuralSegmentWriter) Read(ctx context.Context, id uint64) ([]byte, 
 	return segment.bytes.Read(ctx, local)
 }
 
-func (w *structuralSegmentWriter) Seal() error {
-	_, err := w.freeze(false)
-	return err
-}
-
 func (w *structuralSegmentWriter) Freeze() (map[uint32]*structuralSegment, error) {
-	return w.freeze(true)
-}
-
-func (w *structuralSegmentWriter) freeze(retain bool) (map[uint32]*structuralSegment, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed {
@@ -567,16 +558,11 @@ func (w *structuralSegmentWriter) freeze(retain bool) (map[uint32]*structuralSeg
 			}
 			return nil, err
 		}
-		if retain {
-			segment.retain()
-			retained[id] = segment
-		}
+		segment.retain()
+		retained[id] = segment
 	}
 	w.current = nil
 	w.currentID = 0
-	if !retain {
-		return nil, nil
-	}
 	return retained, nil
 }
 

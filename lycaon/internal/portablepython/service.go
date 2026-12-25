@@ -354,12 +354,6 @@ func (s *Service) RuntimeInfo() pythonruntime.RuntimeInfo {
 // holding overflow stdout/stderr artifacts.
 func (s *Service) RetainedStore() *pythonevidence.RetainedArtifactStore { return s.retainedStore }
 
-// StreamPort returns the durable RetainedStreamPort, if configured.
-func (s *Service) StreamPort() pythonevidence.RetainedStreamPort { return s.streamPort }
-
-// ReceiptSink returns the durable ReceiptSink configured on this Service.
-func (s *Service) ReceiptSink() pythonevidence.ReceiptSink { return s.receiptSink }
-
 // ReceiptStore returns the durable SQLite Python receipt store configured on this Service.
 func (s *Service) ReceiptStore() pythonevidence.ReceiptStore {
 	s.receiptStoreMu.RLock()

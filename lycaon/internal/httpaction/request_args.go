@@ -26,7 +26,6 @@ const (
 	// maxRequestBody bounds in-memory or form-assembled bodies.
 	maxRequestBody = limits.HTTPRequestBodyBytes
 	maxFormParts   = 64
-	maxQueryParams = 64
 )
 
 // requestBody is the assembled body and its optional origin path.

@@ -24,8 +24,6 @@ type Kind string
 const (
 	// KindChoice picks one labelled option.
 	KindChoice Kind = "choice"
-	// KindScore places the state on an ordinal rubric.
-	KindScore Kind = "score"
 	// KindNoul answers a yes/no question with P(true).
 	KindNoul Kind = "noul"
 	// KindMulti answers every labelled option as its own yes/no.
