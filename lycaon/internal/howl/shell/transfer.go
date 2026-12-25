@@ -120,11 +120,12 @@ func Export(ctx context.Context, in Invocation, table string, output io.Writer, 
 		if err := sqlconn.Change(ctx, s.store.c, "COMMIT"); err != nil {
 			return err
 		}
-		t = Transfer{Sources: deps.ordered(), RootID: s.store.leases["main"].RootID, Table: name, Generation: s.store.generations["main"]}
+		sources, rootID, gen := deps.ordered(), s.store.leases["main"].RootID, s.store.generations["main"]
+		t = Transfer{Sources: sources, RootID: rootID, Table: name, Generation: gen}
 		if b, err = sealTransfer(&t, b, key); err != nil {
 			return err
 		}
-		if err := s.approve(ctx, Write{Sources: t.Sources, SQL: "EXPORT " + quote(table) + " " + t.Digest, RootID: t.RootID, Generation: t.Generation, Digest: t.Digest, Objects: []string{table}}); err != nil {
+		if err := s.approve(ctx, Write{Sources: sources, SQL: "EXPORT " + quote(table) + " " + t.Digest, RootID: rootID, Generation: gen, Objects: []string{table}}); err != nil {
 			return err
 		}
 		for len(b) > 0 {

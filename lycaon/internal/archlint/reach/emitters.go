@@ -181,7 +181,7 @@ func (e *Emitters) loadPolicies(root, rel string) error {
 				e.codes[hintCode] = code
 			}
 			return nil
-		case path.Base(name) == "policy-passages.yaml":
+		case (dir == "host" || strings.HasSuffix(dir, "/host")) && path.Base(name) == "policy-passages.yaml":
 			raw, err := packs.ReadFile(name)
 			if err != nil {
 				return err

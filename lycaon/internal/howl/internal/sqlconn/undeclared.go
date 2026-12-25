@@ -12,7 +12,7 @@ var errUndeclared = errors.New("the host no longer declares this relation")
 // host no longer declares. SQLite connects a table before it drops it, so
 // refusing the connection would keep the name for ever. It cannot be read.
 func Undeclared(c vtab.Context) (vtab.Table, error) {
-	return undeclared{}, c.Declare("CREATE TABLE undeclared(gone PRIMARY KEY)")
+	return undeclared{}, c.Declare("CREATE TABLE undeclared(gone)")
 }
 
 type undeclared struct{}
