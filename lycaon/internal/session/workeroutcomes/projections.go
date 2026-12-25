@@ -34,7 +34,6 @@ type WorkProjection struct {
 	ApprovalWaitCount           int
 	AskingCount                 int
 	HeldOnPrerequisiteCount     int
-	RunPausedCount              int
 	ActionablePrerequisiteCount int
 	PendingDeliveryCount        int
 	UnaccountedCount            int
@@ -161,7 +160,6 @@ func (r ParentReading) Work() WorkProjection {
 		case workerstate.Waiting:
 			if w.Reason == workerstate.ReasonRunPaused {
 				workerOutstanding = true
-				p.RunPausedCount++
 				break
 			}
 			p.HeldOnPrerequisiteCount++

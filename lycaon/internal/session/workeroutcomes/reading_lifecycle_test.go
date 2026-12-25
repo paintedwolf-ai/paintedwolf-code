@@ -362,8 +362,20 @@ func TestParentReadingPrerequisitesAndDeliveryExclusion(t *testing.T) {
 			if ws := r.WholeSetWait(""); ws.Satisfied || ws.InterruptReason != workeroutcomes.WaitInterruptNone {
 				t.Errorf("held for %s: whole-set = %+v, want it to stay open", reason, ws)
 			}
-			if got, want := r.Work().RunPausedCount == 1, reason == workerstate.HeldByPause; got != want {
-				t.Errorf("held for %s: work = %+v", reason, r.Work())
+			work := r.Work()
+			wantPaused := reason == workerstate.HeldByPause
+			wantHeld := 0
+			if !wantPaused {
+				wantHeld = 1
+			}
+			var gotPaused bool
+			for _, w := range r.Workers {
+				if w.Key.WorkerID == again {
+					gotPaused = w.Reason == workerstate.ReasonRunPaused
+				}
+			}
+			if work.OutstandingCount != 1 || work.HeldOnPrerequisiteCount != wantHeld || gotPaused != wantPaused {
+				t.Errorf("held for %s: work = %+v gotPaused = %t wantPaused = %t", reason, work, gotPaused, wantPaused)
 			}
 		}
 		f.settleJob(t, again, 1, held, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
