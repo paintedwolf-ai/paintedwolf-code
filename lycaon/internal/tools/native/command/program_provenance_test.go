@@ -337,7 +337,7 @@ func TestARedirectReplacesOrJoinsTheOriginOfItsFile(t *testing.T) {
 			redirect := &trackedStagedOutput{StagedOutput: publishedOutput{published: commandprogram.OutputPublished{PublishedRevision: tc.revision, Appended: tc.appends}, err: tc.err}, run: run, path: "out.txt"}
 			for _, urls := range tc.writes {
 				tracker := run.beginOpTracker()
-				tracker.addNetworkRead(urls)
+				tracker.addOrigins(urls)
 				run.finishOpTracker(t.Context(), tracker, outputStreamClass{redirect: redirect}, true, outputStreamClass{}, false)
 			}
 			if got := run.provenance.origins.entries["out.txt"].urls; !slices.Equal(got, []string{before}) {
