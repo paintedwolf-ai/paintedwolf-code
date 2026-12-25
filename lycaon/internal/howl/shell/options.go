@@ -15,9 +15,28 @@ type Options struct {
 }
 type format struct {
 	mode      string
-	header    bool
+	headers   headerRule
 	sep, null string
 }
+
+// headerRule says when list, csv and column output has a header.
+type headerRule int
+
+const (
+	// headersByMode is the start: only column output has one.
+	headersByMode headerRule = iota
+	headersNever
+	headersAlways
+	// headersWithRows is what .headers on asks for: none above an empty result.
+	headersWithRows
+)
+
+func (f format) header() bool {
+	return f.headers == headersAlways || f.headers == headersWithRows || f.headers == headersByMode && f.mode == "column"
+}
+
+// headerAlone reports that an empty result has its header too.
+func (f format) headerAlone() bool { return f.header() && f.headers != headersWithRows }
 
 func Parse(args []string) (Options, error) {
 	opts := Options{format: format{mode: "list", sep: "|"}}
@@ -37,8 +56,10 @@ func Parse(args []string) (Options, error) {
 		case "batch", "bail":
 		case "readonly":
 			opts.ReadOnly = true
-		case "header", "noheader":
-			opts.header = flag == "header"
+		case "header":
+			opts.headers = headersAlways
+		case "noheader":
+			opts.headers = headersNever
 		case "separator", "nullvalue":
 			if len(args) == 0 {
 				return opts, fmt.Errorf("missing operand for %s", arg)
@@ -69,8 +90,7 @@ func (f *format) setMode(mode string) error {
 		return errors.New("unsupported SQLite mode")
 	}
 	f.mode = mode
-	f.header = mode == "column"
-	f.sep = "|"
+	f.sep, f.null = "|", ""
 	if mode == "csv" {
 		f.sep = ","
 	}

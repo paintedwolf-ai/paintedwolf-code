@@ -218,7 +218,11 @@ func (s *session) dot(ctx context.Context, line string) error {
 	case ".separator":
 		s.opts.sep = act.separator
 	case ".headers":
-		s.opts.header = act.header
+		if act.header {
+			s.opts.headers = headersWithRows
+		} else {
+			s.opts.headers = headersNever
+		}
 	}
 	return nil
 }
