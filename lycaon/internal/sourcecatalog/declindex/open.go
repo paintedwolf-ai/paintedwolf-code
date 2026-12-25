@@ -21,11 +21,9 @@ type rootFileOpener struct {
 	fallback atomic.Bool
 
 	// beforeOpen is a test-only hook invoked after pre-open Lstat and right
-	// before Open in openRegularInRoot.
-	beforeOpen func(fsPath string)
-	// openHook is a test-only hook that can return a transient open error
-	// without mutating the target file's metadata on disk.
-	openHook func(fsPath string) error
+	// before Open in openRegularInRoot. Returning a non-nil error simulates a
+	// transient open failure without mutating the target file on disk.
+	beforeOpen func(fsPath string) error
 }
 
 // newRootFileOpener creates an opener anchored to osRoot. Callers must invoke
@@ -52,10 +50,7 @@ func (o *rootFileOpener) Close() error {
 func openRegularInRoot(osRoot *os.Root, opener *rootFileOpener, fsPath string) (*os.File, error) {
 	if opener != nil {
 		if opener.beforeOpen != nil {
-			opener.beforeOpen(fsPath)
-		}
-		if opener.openHook != nil {
-			if err := opener.openHook(fsPath); err != nil {
+			if err := opener.beforeOpen(fsPath); err != nil {
 				return nil, err
 			}
 		}
