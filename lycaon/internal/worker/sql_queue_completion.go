@@ -50,12 +50,8 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	if err != nil || !completion.Committed {
 		return false, err
 	}
-	switch {
-	case completion.Suspended:
-	case teardown:
+	if teardown && !completion.Suspended {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
-	case checkpointID != "":
-		q.Branches.roundSaved(ctx, task)
 	}
 	q.changes.byID(ctx, jobID)
 	if completion.NextJobID != "" {
@@ -146,7 +142,9 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if !won {
 		return false, nil
 	}
-	q.Branches.leaveEndedWorkspace(ctx, task, kept)
+	if kept.checkpointID == "" {
+		q.Branches.destroyWorkerWorkspace(ctx, task)
+	}
 	q.changes.byID(ctx, claimed.ID)
 	if next.nextJobID != "" {
 		q.changes.byID(ctx, next.nextJobID)

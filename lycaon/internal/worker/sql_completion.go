@@ -368,6 +368,17 @@ func (s *SQLStore) amendResult(ctx context.Context, id string, amend func(*api.W
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := s.amendResultTx(ctx, tx, id, amend); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.notify()
+	return nil
+}
+
+func (s *SQLStore) amendResultTx(ctx context.Context, tx *sql.Tx, id string, amend func(*api.WorkerResult) bool) error {
 	q := s.queries.WithTx(tx)
 	job, err := q.GetWorkerJob(ctx, id)
 	if err != nil {
@@ -390,12 +401,24 @@ func (s *SQLStore) amendResult(ctx context.Context, id string, amend func(*api.W
 	if err := q.AmendWorkerResult(ctx, db.AmendWorkerResultParams{ResultJson: resultJSON, WorkerJobID: id}); err != nil {
 		return err
 	}
-	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, id); err != nil {
-		return err
+	return s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, id)
+}
+
+// saveWorkspaceChangesTx ends what earlier results say about changes that only a workspace holds, now that
+// a round of it is recorded with a checkpoint, which holds everything in there.
+func (s *SQLStore) saveWorkspaceChangesTx(ctx context.Context, tx *sql.Tx, workspaceRoot string) error {
+	name := workspaceName(workspaceRoot)
+	jobs, err := s.queries.WithTx(tx).ListWorkerJobsWithChangesInWorkspace(ctx, name)
+	if err != nil {
+		return fmt.Errorf("find results with changes in workspace %s: %w", name, err)
 	}
-	if err := tx.Commit(); err != nil {
-		return err
+	for _, id := range jobs {
+		if err := s.amendResultTx(ctx, tx, id, func(result *api.WorkerResult) bool {
+			result.ChangeReport.ChangesInWorkspace = ""
+			return true
+		}); err != nil {
+			return err
+		}
 	}
-	s.notify()
 	return nil
 }

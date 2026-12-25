@@ -180,7 +180,7 @@ func (b *BranchService) recordStoppedChanges(ctx context.Context, task *api.Work
 	// Changes that cannot be read are still there.
 	result.ChangeReport.WorkspaceDirty = result.ChangeReport.WorkspaceDirty || kept.stay || err != nil
 	if kept.stay {
-		result.ChangeReport.ChangesInWorkspace = workspaceName(task)
+		result.ChangeReport.ChangesInWorkspace = workspaceName(task.WorkspaceRoot)
 	}
 }
 

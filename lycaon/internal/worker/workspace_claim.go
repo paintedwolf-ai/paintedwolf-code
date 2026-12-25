@@ -353,15 +353,6 @@ func (b *BranchService) overlayDivergesFromProject(ctx context.Context, task *ap
 	return err != nil || len(paths) > 0
 }
 
-// leaveEndedWorkspace removes the workspace of a round that ended without a checkpoint to keep.
-func (b *BranchService) leaveEndedWorkspace(ctx context.Context, task *api.WorkerTask, kept keptChanges) {
-	if kept.checkpointID != "" {
-		b.roundSaved(ctx, task)
-		return
-	}
-	b.destroyWorkerWorkspace(ctx, task)
-}
-
 func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.WorkerTask) {
 	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return

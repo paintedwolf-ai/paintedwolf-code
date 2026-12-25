@@ -2233,19 +2233,12 @@ WHERE status IN (
     'failed', 'canceled'
     -- codegen:WorkerStatus.unsuccessful:end
 ) AND json_extract(NULLIF(result_json, ''), '$.change_report.changes_in_workspace') = CAST(?1 AS TEXT)
-  AND (CAST(?2 AS TEXT) = ''
-    OR created_at <= (SELECT last.created_at FROM worker_jobs last WHERE last.id = CAST(?2 AS TEXT)))
 ORDER BY created_at, id
 `
 
-type ListWorkerJobsWithChangesInWorkspaceParams struct {
-	Workspace  string `json:"workspace"`
-	ThroughJob string `json:"through_job"`
-}
-
-// The ended rounds whose results say that their changes are still in this workspace, up to one round or all.
-func (q *Queries) ListWorkerJobsWithChangesInWorkspace(ctx context.Context, arg ListWorkerJobsWithChangesInWorkspaceParams) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listWorkerJobsWithChangesInWorkspace, arg.Workspace, arg.ThroughJob)
+// The ended rounds whose results say that their changes are still in this workspace.
+func (q *Queries) ListWorkerJobsWithChangesInWorkspace(ctx context.Context, workspace string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerJobsWithChangesInWorkspace, workspace)
 	if err != nil {
 		return nil, err
 	}

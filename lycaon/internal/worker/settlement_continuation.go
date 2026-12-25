@@ -118,6 +118,11 @@ func (s *SQLStore) settleWorkerRoundTx(
 	if err != nil {
 		return settlementOutcome{}, err
 	}
+	if checkpointID != "" {
+		if err := s.saveWorkspaceChangesTx(ctx, tx, settledTask.WorkspaceRoot); err != nil {
+			return settlementOutcome{}, err
+		}
+	}
 
 	legStatus := ""
 	if result.CompletionReport != nil {

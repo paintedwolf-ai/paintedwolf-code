@@ -117,21 +117,10 @@ func (b *BranchService) amendRecoveredChanges(ctx context.Context, task *api.Wor
 	})
 }
 
-// changesLeftWorkspace ends what results say about changes that are still in a workspace. The record holds
+// changesLeftWorkspace ends what results say about changes that only a workspace holds. The record holds
 // them now, or without one a checkpoint does.
 func (b *BranchService) changesLeftWorkspace(ctx context.Context, name string, record *recovery.InterruptedWorkingRecord) error {
-	return b.endChangesInWorkspace(ctx, name, "", record)
-}
-
-// roundSaved ends it for the rounds up to one whose checkpoint holds everything its workspace held.
-func (b *BranchService) roundSaved(ctx context.Context, task *api.WorkerTask) {
-	if err := b.endChangesInWorkspace(context.WithoutCancel(ctx), workspaceName(task), task.ID, nil); err != nil {
-		workerWorkspaceLog.Warn("earlier results still say that their changes are only in the workspace", "job_id", task.ID, "error", err)
-	}
-}
-
-func (b *BranchService) endChangesInWorkspace(ctx context.Context, name, throughJob string, record *recovery.InterruptedWorkingRecord) error {
-	jobs, err := b.store.queries.ListWorkerJobsWithChangesInWorkspace(ctx, db.ListWorkerJobsWithChangesInWorkspaceParams{Workspace: name, ThroughJob: throughJob})
+	jobs, err := b.store.queries.ListWorkerJobsWithChangesInWorkspace(ctx, name)
 	if err != nil {
 		return fmt.Errorf("find results with changes in workspace %s: %w", name, err)
 	}
@@ -159,6 +148,4 @@ func (b *BranchService) endChangesInWorkspace(ctx context.Context, name, through
 	return nil
 }
 
-func workspaceName(task *api.WorkerTask) string {
-	return filepath.Base(filepath.Clean(task.WorkspaceRoot))
-}
+func workspaceName(root string) string { return filepath.Base(filepath.Clean(root)) }
