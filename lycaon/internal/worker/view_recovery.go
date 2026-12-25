@@ -51,7 +51,10 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, tasks Wo
 		}
 		task, err := recoveredTask(ctx, tasks, report.WorkerID)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("find the round of worker view %s: %w", report.WorkerID, err), fenceUnresolvedTask(ctx, queue, report.WorkerID))
+			// The branch of a single job has that job's name, so the job can be stopped unread.
+			if stopped, stopErr := stopByHost(ctx, queue, report.WorkerID); !stopped {
+				errs = append(errs, fmt.Errorf("find the round of worker view %s: %w", report.WorkerID, errors.Join(err, stopErr)))
+			}
 			continue
 		}
 		if task == nil {
@@ -110,8 +113,12 @@ func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches Worker
 // fenceUnresolvedTask stops any claim. Cancellation recovery then retries settlement until the
 // job can finish without deleting what custody still protects.
 func fenceUnresolvedTask(ctx context.Context, queue WorkerQueue, jobID string) error {
-	_, err := queue.RequestCancellation(ctx, jobID, workerrecords.NewStop(workerrecords.StopByHost, ""))
+	_, err := stopByHost(ctx, queue, jobID)
 	return err
+}
+
+func stopByHost(ctx context.Context, queue WorkerQueue, jobID string) (bool, error) {
+	return queue.RequestCancellation(ctx, jobID, workerrecords.NewStop(workerrecords.StopByHost, ""))
 }
 
 func failRecoveredTask(ctx context.Context, queue WorkerQueue, task *api.WorkerTask, failure *ViewRecoveryError) error {

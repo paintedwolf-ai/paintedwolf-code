@@ -47,7 +47,7 @@ func (b *BranchService) keepStoppedChanges(ctx context.Context, task *api.Worker
 	}
 	if ws := b.workspaces(); ws != nil {
 		if err := ws.EndBranchWriters(ctx, task.WorkspaceRoot); err != nil {
-			return keptChanges{}, err
+			return leaveUnderDamagedRecord(task.ID, err)
 		}
 	}
 	return b.keepChanges(ctx, task)

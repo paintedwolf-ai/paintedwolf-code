@@ -589,7 +589,8 @@ func TestInvalidMetadataIsRefusedAndRetainedThroughEveryDeletionPath(t *testing.
 }
 
 // A stop is recorded only once the records of what the worker ran could be read. A record that was not
-// read keeps the stop waiting, and the next try ends it. A damaged one can never be read, so it does not.
+// read keeps the stop waiting, and the next try ends it. A damaged one can never be read, so it holds up
+// neither a stop nor a failure.
 func TestAStopWaitsForRecordsThatWereNotRead(t *testing.T) {
 	records := map[string]func(f *engineFixture, task *api.WorkerTask) string{
 		"journal": func(f *engineFixture, _ *api.WorkerTask) string {
@@ -648,6 +649,18 @@ func TestAStopWaitsForRecordsThatWereNotRead(t *testing.T) {
 			testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 			if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
 				t.Fatalf("the stopped worker is %s", got.Status)
+			}
+		})
+		t.Run(name+" damaged in a failed round", func(t *testing.T) {
+			f, task, paths := setup(t, pattern)
+			for _, path := range paths {
+				testutil.FailErr(t, "damage "+path, os.WriteFile(path, []byte("{"), 0o600))
+			}
+			if won, err := f.engine.Queue.Fail(t.Context(), task, errors.New("the round failed")); err != nil || !won {
+				t.Fatalf("fail: won=%v, %v", won, err)
+			}
+			if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusFailed {
+				t.Fatalf("the failed worker is %s", got.Status)
 			}
 		})
 	}

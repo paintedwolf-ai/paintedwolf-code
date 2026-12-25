@@ -277,10 +277,15 @@ func RefusedReport(workerID, viewID string, err error) WorkerRuntimeReport {
 
 func (r WorkerRuntimeReport) refuse(err error) WorkerRuntimeReport {
 	r.Disposition, r.Reason, r.Err = RuntimeRefused, ReasonRecordsUnread, err
-	if errors.Is(err, ErrCorruptRecoveryMetadata) || errors.Is(err, ErrUnsupportedFormatVersion) || errors.Is(err, adapter.ErrInvalidConnectionRecord) {
+	if DamagedRecord(err) {
 		r.Reason = ReasonInvalidMetadata
 	}
 	return r
+}
+
+// DamagedRecord reports that a record was read and cannot be used, so reading it again does not help.
+func DamagedRecord(err error) bool {
+	return errors.Is(err, ErrCorruptRecoveryMetadata) || errors.Is(err, ErrUnsupportedFormatVersion) || errors.Is(err, adapter.ErrInvalidConnectionRecord)
 }
 
 // ReleaseWorkerResult drops the retention of a worker whose result has been promoted or

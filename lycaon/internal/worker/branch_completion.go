@@ -85,6 +85,24 @@ type keptChanges struct {
 // keepChanges publishes the checkpoint of a write round that ends without delivering, so its changes
 // stay under its result. The round's view must still be held.
 func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (keptChanges, error) {
+	kept, err := b.publishEndedRound(ctx, task)
+	if err != nil {
+		return leaveUnderDamagedRecord(task.ID, err)
+	}
+	return kept, nil
+}
+
+// leaveUnderDamagedRecord leaves the changes of an ended round in its workspace when a record needed to
+// publish them is damaged. It would be as damaged on the next try, so the round ends without it.
+func leaveUnderDamagedRecord(jobID string, err error) (keptChanges, error) {
+	if !recovery.DamagedRecord(err) {
+		return keptChanges{}, err
+	}
+	workerWorkspaceLog.Warn("ended round's changes stay in its workspace: its records are damaged", "job_id", jobID, "error", err)
+	return keptChanges{stay: true}, nil
+}
+
+func (b *BranchService) publishEndedRound(ctx context.Context, task *api.WorkerTask) (keptChanges, error) {
 	if task == nil || !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" ||
 		strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
 		return keptChanges{}, nil

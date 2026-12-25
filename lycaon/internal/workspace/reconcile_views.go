@@ -284,16 +284,14 @@ func (m *Manager) EndBranchWriters(ctx context.Context, root string) error {
 		return nil
 	}
 	owner := jobIDForBranch(root)
-	idents, err := m.recovery.ListMountIdentities(owner)
-	if err != nil {
-		return err
-	}
+	// A damaged record does not keep the programs of the others running.
+	idents, damaged := m.recovery.ListMountIdentities(owner)
 	for _, ident := range idents {
 		if err := m.recovery.SettleRecordedWriters(ctx, owner, ident.ViewID); err != nil {
 			return err
 		}
 	}
-	return nil
+	return damaged
 }
 
 // SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view

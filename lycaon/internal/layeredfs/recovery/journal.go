@@ -247,6 +247,7 @@ func (c *Coordinator) ListMountIdentities(workerID string) ([]MountIdentityRecor
 	}
 	prefix := workerID + "__"
 	var out []MountIdentityRecord
+	var damaged error
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
@@ -257,14 +258,15 @@ func (c *Coordinator) ListMountIdentities(workerID string) ([]MountIdentityRecor
 		}
 		var rec MountIdentityRecord
 		if err := decodeVersionedJSON(raw, &rec); err != nil {
-			return nil, err
+			damaged = errors.Join(damaged, fmt.Errorf("mount record %s: %w", entry.Name(), err))
+			continue
 		}
 		// Worker ids may themselves contain the separator, so the prefix only narrows.
 		if rec.WorkerID == workerID {
 			out = append(out, rec)
 		}
 	}
-	return out, nil
+	return out, damaged
 }
 
 // RemoveMountIdentity deletes a settled worker view's mount identity record.

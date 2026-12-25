@@ -201,6 +201,11 @@ func (f *engineFixture) publish(task *api.WorkerTask, view *adapter.PreparedView
 	_, err := publisher.Publish(f.t.Context(), checkpoint.PublishRequest{CheckpointID: checkpointID})
 	testutil.FailErr(f.t, "publish", err)
 	testutil.FailErr(f.t, "record publication", f.engine.Recovery.RecordTransition(task.ID, view.ViewID, recovery.PhasePublication, recovery.StateCommitted, checkpointID, "publish", nil, false))
+	metaDir := enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)
+	meta, err := workspace.LoadJobMeta(metaDir)
+	testutil.FailErr(f.t, "read the branch's record", err)
+	meta.LastPublishedCheckpointID, meta.CheckpointStoreDir = checkpointID, checkpointStore(f).RootDir()
+	testutil.FailErr(f.t, "name the checkpoint in the branch's record", workspace.WriteJobMeta(metaDir, meta))
 }
 
 func (f *engineFixture) publisher(task *api.WorkerTask, view *adapter.PreparedView) *checkpoint.Publisher {

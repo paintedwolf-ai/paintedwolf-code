@@ -172,6 +172,7 @@ func (f *settlementFixture) seedAndClaim(t *testing.T, task api.WorkerTask, revi
 // no gap, no accounting, and runtime-release claim gating.
 func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 	f := newSettlementFixture(t, 4)
+	testdbseed.InsertWorkflowRun(t, f.db, "run-1", "coord", testdbseed.DefaultProjectID)
 	reviewSubj := json.RawMessage(`{"result_id":"res-prev","worker_id":"w-prev","job_id":"job-prev","checkpoint_id":"cp-prev"}`)
 	claimed := f.seedAndClaim(t, api.WorkerTask{
 		ID:              "job-1",
