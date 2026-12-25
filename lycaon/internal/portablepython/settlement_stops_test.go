@@ -871,25 +871,28 @@ func TestResumePreservesDecidedFilesOnTransientReadFailure(t *testing.T) {
 }
 
 func TestSettlementResumeKeepsUnavailableFolderOpenAndWritesReadyFolder(t *testing.T) {
-	svc := settlementService(t)
-	newTwoRootChat := func(t *testing.T, twoRoots bool) (*changedChat, string, string) {
+	svc := newRealPortablePythonService(t)
+	newTwoRootChat := func(t *testing.T) (*changedChat, string, string) {
 		t.Helper()
 		dirA := t.TempDir()
 		dirB := t.TempDir()
-		chat := newChangedChat(t, svc, changeShape{files: 1})
-		chat.root = dirA
+		chat := newChangedChat(t, svc, change{})
 		return chat, dirA, dirB
 	}
 
 	t.Run("two_folders_one_unavailable_once", func(t *testing.T) {
-		chat, dirA, dirB := newTwoRootChat(t, true)
-		first := chat.start(t, &interruption{at: 2, stopped: true})
-		first.request.Roots = []pythondocuments.HostRootConfig{
-			{ID: "r1", Label: "r1", GuestPath: "/r1", Dir: dirA, Default: true},
-			{ID: "r2", Label: "r2", GuestPath: "/r2", Dir: dirB},
+		chat, dirA, dirB := newTwoRootChat(t)
+		at := &interruption{at: 2, stopped: true}
+		first := chat.start(t, at)
+		bothRoots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dirA}, {ID: "r2", Dir: dirB}}
+		first.request.Roots = bothRoots
+		first.request.RootSpecs = []pythondocuments.RootSpec{
+			{ID: "r1", Label: "r1", GuestPath: "/r1", Default: true},
+			{ID: "r2", Label: "r2", GuestPath: "/r2"},
 		}
+		first.request.MutationDoor = interruptedDoor{native.NewPythonMutationDoor(tools.ToolContext{}, bothRoots), at}
 		first.request.Code = "open('/r1/a.txt', 'w').write('from-r1')\nopen('/r2/b.txt', 'w').write('from-r2')\n"
-		_, _ = first.svc.Execute(t.Context(), first.request)
+		_, _ = first.service.Execute(t.Context(), first.request)
 		first.stop(t)
 		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps WHERE finished = 0"); n != 2 {
 			t.Fatalf("expected 2 open steps with content after stop, got %d", n)
@@ -897,9 +900,9 @@ func TestSettlementResumeKeepsUnavailableFolderOpenAndWritesReadyFolder(t *testi
 
 		// First resume: r1 unavailable, r2 ready -> r2 written, r1 stays open with content.
 		partial := chat.start(t, &interruption{})
-		partial.request.Roots = []pythondocuments.HostRootConfig{
-			{ID: "r2", Label: "r2", GuestPath: "/r2", Dir: dirB, Default: true},
-		}
+		r2Only := []pythondocuments.HostRootConfig{{ID: "r2", Dir: dirB}}
+		partial.request.Roots = r2Only
+		partial.request.MutationDoor = native.NewPythonMutationDoor(tools.ToolContext{}, r2Only)
 		partial.store.SetPlaces(portablepython.SettlementPlaces{
 			Databases: func(context.Context, portablepython.SettlementRecord) (workspace.Placer, error) {
 				return partial.directory, nil
@@ -934,10 +937,8 @@ func TestSettlementResumeKeepsUnavailableFolderOpenAndWritesReadyFolder(t *testi
 		// Second resume: both folders ready -> r1 finishes.
 		healthy := chat.start(t, &interruption{})
 		defer healthy.stop(t)
-		healthy.request.Roots = []pythondocuments.HostRootConfig{
-			{ID: "r1", Label: "r1", GuestPath: "/r1", Dir: dirA, Default: true},
-			{ID: "r2", Label: "r2", GuestPath: "/r2", Dir: dirB},
-		}
+		healthy.request.Roots = bothRoots
+		healthy.request.MutationDoor = native.NewPythonMutationDoor(tools.ToolContext{}, bothRoots)
 		testutil.FailErr(t, "healthy resume", healthy.store.Resume(t.Context(), ""))
 		gotA, err := os.ReadFile(filepath.Join(dirA, "a.txt"))
 		testutil.FailErr(t, "read r1/a.txt", err)
@@ -950,13 +951,17 @@ func TestSettlementResumeKeepsUnavailableFolderOpenAndWritesReadyFolder(t *testi
 	})
 
 	t.Run("one_folder_unavailable_once", func(t *testing.T) {
-		chat, dirA, _ := newTwoRootChat(t, false)
-		first := chat.start(t, &interruption{at: 2, stopped: true})
-		first.request.Roots = []pythondocuments.HostRootConfig{
-			{ID: "r1", Label: "r1", GuestPath: "/r1", Dir: dirA, Default: true},
+		chat, dirA, _ := newTwoRootChat(t)
+		at := &interruption{at: 2, stopped: true}
+		first := chat.start(t, at)
+		r1Only := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dirA}}
+		first.request.Roots = r1Only
+		first.request.RootSpecs = []pythondocuments.RootSpec{
+			{ID: "r1", Label: "r1", GuestPath: "/r1", Default: true},
 		}
+		first.request.MutationDoor = interruptedDoor{native.NewPythonMutationDoor(tools.ToolContext{}, r1Only), at}
 		first.request.Code = "open('/r1/only.txt', 'w').write('only-r1')\n"
-		_, _ = first.svc.Execute(t.Context(), first.request)
+		_, _ = first.service.Execute(t.Context(), first.request)
 		first.stop(t)
 		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps WHERE finished = 0"); n != 1 {
 			t.Fatalf("expected 1 open step with content after stop, got %d", n)
@@ -987,9 +992,8 @@ func TestSettlementResumeKeepsUnavailableFolderOpenAndWritesReadyFolder(t *testi
 		// Second resume: folder is ready -> file is written.
 		healthy := chat.start(t, &interruption{})
 		defer healthy.stop(t)
-		healthy.request.Roots = []pythondocuments.HostRootConfig{
-			{ID: "r1", Label: "r1", GuestPath: "/r1", Dir: dirA, Default: true},
-		}
+		healthy.request.Roots = r1Only
+		healthy.request.MutationDoor = native.NewPythonMutationDoor(tools.ToolContext{}, r1Only)
 		testutil.FailErr(t, "healthy resume", healthy.store.Resume(t.Context(), ""))
 		got, err := os.ReadFile(filepath.Join(dirA, "only.txt"))
 		testutil.FailErr(t, "read r1/only.txt", err)
