@@ -215,3 +215,67 @@ func TestBeginKeepsTheLedgerWhileToolsAreUnread(t *testing.T) {
 		t.Fatalf("unread turn = %+v, %v; preload %+v", decision, err, ledger.Preload(sess.ID))
 	}
 }
+
+// A tool that has no readable policy text is still observed, without a
+// description that could stand for another tool's.
+func TestAnUnreadPolicyNamesNoDescription(t *testing.T) {
+	sess := &api.Session{ID: "session", WorkspacePath: "/repo"}
+	svc := &Service{policy: func() toolpolicy.Engine { return staticPolicy{metas: allCoordinatorTestMetas()} }}
+	describe := func() string {
+		return svc.toolDescription(t.Context(), sess, "coordinator", "implement_investigate", "command")
+	}
+	if got := describe(); got != "command" {
+		t.Fatalf("description = %q", got)
+	}
+	svc.policy = func() toolpolicy.Engine { return unreadPolicy{err: errors.New("store cannot be read")} }
+	if got := describe(); got != "" {
+		t.Fatalf("description from an unread policy = %q", got)
+	}
+}
+
+// A turn that cannot be opened with a known set of tools opens with none and
+// leaves the ledger as it was.
+func TestBeginOpensNoTurnWithoutItsTools(t *testing.T) {
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	for name, tc := range map[string]struct {
+		ctx     context.Context
+		surface string
+	}{
+		"canceled":        {canceled, "implement_investigate"},
+		"unknown surface": {t.Context(), "no_such_surface"},
+	} {
+		svc := &Service{
+			Ledger: turnload.NewLedger(),
+			policy: func() toolpolicy.Engine { return staticPolicy{metas: allCoordinatorTestMetas()} },
+		}
+		sess := &api.Session{ID: "session", WorkspacePath: "/repo"}
+		decision, err := svc.Begin(tc.ctx, sess, promptinput.Input{Text: "go"}, nil, nil, tc.surface, "coordinator", "u1")
+		if decision != nil || err == nil || svc.Ledger.TurnMessageID(sess.ID) != "" {
+			t.Errorf("%s: turn = %+v, %v", name, decision, err)
+		}
+	}
+}
+
+// A worker whose assignment is unknown decides nothing, and still keeps every
+// tool its policy gives it.
+func TestAWorkerWithoutItsAssignmentKeepsItsTools(t *testing.T) {
+	repo := &decisionReceiptStore{}
+	svc := &Service{
+		sessionStore: repo, turnStore: repo,
+		Ledger: turnload.NewLedger(),
+		policy: func() toolpolicy.Engine {
+			return staticPolicy{metas: []tools.ToolMeta{{Name: "read"}, {Name: "web_search", Deferred: true}}}
+		},
+	}
+	sess := &api.Session{ID: "worker", ParentSessionID: "chat", AgentType: "explore", WorkspacePath: "/repo"}
+	surf, cards, err := svc.turnToolSets(t.Context(), sess, "explore_readonly", "", 1)
+	testutil.FailErr(t, "list the worker's tools", err)
+	if !slices.Equal(surf.Immediate, []string{"read"}) || !slices.Equal(surf.Loadable, []string{"web_search"}) || len(cards) != 1 {
+		t.Fatalf("worker tools = %+v, cards %+v", surf, cards)
+	}
+	decision, err := svc.Begin(t.Context(), sess, promptinput.Input{Text: "go", WorkerJobID: "unknown"}, nil, nil, "", "explore_readonly", "u1")
+	if decision != nil || err != nil || svc.Ledger.TurnMessageID(sess.ID) != "u1" {
+		t.Fatalf("turn = %+v, %v; opening %q", decision, err, svc.Ledger.TurnMessageID(sess.ID))
+	}
+}

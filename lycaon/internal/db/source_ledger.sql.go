@@ -225,35 +225,6 @@ func (q *Queries) DeleteUnreferencedEndedSourceCommandWindows(ctx context.Contex
 	return result.RowsAffected()
 }
 
-const earliestTurnCheckpointForSession = `-- name: EarliestTurnCheckpointForSession :one
-SELECT id, project_id, kind, label, parent_id, session_id, turn,
-       created_ordinal, created_ts FROM source_checkpoints
-WHERE project_id = ? AND kind = 'turn' AND session_id = ?
-ORDER BY created_ordinal ASC, created_ts ASC LIMIT 1
-`
-
-type EarliestTurnCheckpointForSessionParams struct {
-	ProjectID string `json:"project_id"`
-	SessionID string `json:"session_id"`
-}
-
-func (q *Queries) EarliestTurnCheckpointForSession(ctx context.Context, arg EarliestTurnCheckpointForSessionParams) (SourceCheckpoints, error) {
-	row := q.db.QueryRowContext(ctx, earliestTurnCheckpointForSession, arg.ProjectID, arg.SessionID)
-	var i SourceCheckpoints
-	err := row.Scan(
-		&i.ID,
-		&i.ProjectID,
-		&i.Kind,
-		&i.Label,
-		&i.ParentID,
-		&i.SessionID,
-		&i.Turn,
-		&i.CreatedOrdinal,
-		&i.CreatedTs,
-	)
-	return i, err
-}
-
 const endSourceCommandWindow = `-- name: EndSourceCommandWindow :exec
 UPDATE source_command_windows
 SET state = 'ended', admission_mode = ?, ended_ts = ?
@@ -5037,6 +5008,38 @@ func (q *Queries) RequeueSourceAgentPresentations(ctx context.Context, arg Reque
 		arg.ThroughOrdinal,
 	)
 	return err
+}
+
+const sessionActivityStart = `-- name: SessionActivityStart :one
+SELECT id, project_id, kind, label, parent_id, session_id, turn,
+       created_ordinal, created_ts FROM source_checkpoints
+WHERE project_id = ? AND session_id = ? AND session_id != ''
+ORDER BY turn != 1, turn, created_ordinal, created_ts LIMIT 1
+`
+
+type SessionActivityStartParams struct {
+	ProjectID string `json:"project_id"`
+	SessionID string `json:"session_id"`
+}
+
+// SessionActivityStart is where a chat's own work starts: its first turn, or
+// its creation (turn 0) when that turn's boundary was not recorded. A later turn
+// stands in only for a chat that has neither.
+func (q *Queries) SessionActivityStart(ctx context.Context, arg SessionActivityStartParams) (SourceCheckpoints, error) {
+	row := q.db.QueryRowContext(ctx, sessionActivityStart, arg.ProjectID, arg.SessionID)
+	var i SourceCheckpoints
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.Kind,
+		&i.Label,
+		&i.ParentID,
+		&i.SessionID,
+		&i.Turn,
+		&i.CreatedOrdinal,
+		&i.CreatedTs,
+	)
+	return i, err
 }
 
 const sessionHasHostSignal = `-- name: SessionHasHostSignal :one
