@@ -43,7 +43,7 @@ type Scope struct {
 	controlPlane *confine.ControlPlane
 
 	mu   sync.Mutex
-	own  *scopedstore.LRU[[]gitignore.Pattern]
+	own  *scopedstore.LRU[directoryRules]
 	dirs map[string]dirDecision
 }
 
@@ -71,7 +71,7 @@ func New(root string, opts Options) *Scope {
 		root:     root,
 		plane:    opts.Plane,
 		identity: hex.EncodeToString(digest[:]),
-		own:      scopedstore.New[[]gitignore.Pattern](scopeIgnoreDirectoryLimit),
+		own:      scopedstore.New[directoryRules](scopeIgnoreDirectoryLimit),
 		dirs:     make(map[string]dirDecision),
 	}
 	s.floor = patternsAtAnyDepth(opts.Floor)
@@ -249,20 +249,46 @@ func (s *Scope) decideLocked(rel string, isDir bool) (string, bool) {
 
 func (s *Scope) ignoredLocked(segments []string, isDir bool) bool {
 	stack := make([][]gitignore.Pattern, 0, len(segments))
-	stack = append(stack, s.ownLocked("."))
+	stack = append(stack, s.ownLocked(".").patterns)
 	for i := 1; i < len(segments); i++ {
-		stack = append(stack, s.ownLocked(strings.Join(segments[:i], "/")))
+		stack = append(stack, s.ownLocked(strings.Join(segments[:i], "/")).patterns)
 	}
 	return lastMatch(stack, segments, isDir) == gitignore.Exclude
 }
 
-func (s *Scope) ownLocked(relDir string) []gitignore.Pattern {
-	if patterns, ok := s.own.Load(relDir); ok {
-		return patterns
+func (s *Scope) ownLocked(relDir string) directoryRules {
+	if rules, ok := s.own.Load(relDir); ok {
+		return rules
 	}
-	patterns := directoryPatterns(s.root, relDir)
-	s.own.Store(relDir, patterns)
-	return patterns
+	rules := readDirectoryRules(s.root, relDir)
+	s.own.Store(relDir, rules)
+	return rules
+}
+
+// UnreadRules names the topmost folder at or above relDir whose ignore rules
+// apply here and could not be read, with the error; it returns no error when
+// every rule for relDir is known.
+func (s *Scope) UnreadRules(relDir string) (dir string, err error) {
+	if !s.plane.IgnoreFiles {
+		return "", nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ownLocked(".").err; err != nil {
+		return ".", err
+	}
+	relDir = cleanRel(relDir)
+	if relDir == "." {
+		return "", nil
+	}
+	segments := strings.Split(relDir, "/")
+	for i := range segments {
+		dir := strings.Join(segments[:i+1], "/")
+		if err := s.ownLocked(dir).err; err != nil {
+			return dir, err
+		}
+	}
+	return "", nil
 }
 
 // Any match counts, including negated patterns; the caller determines inclusion or exclusion.

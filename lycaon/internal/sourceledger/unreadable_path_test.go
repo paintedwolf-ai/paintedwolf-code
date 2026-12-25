@@ -104,3 +104,78 @@ func TestAnUnreadablePathIsNeitherChangedNorGone(t *testing.T) {
 		}
 	}
 }
+
+// Once an unreadable path is gone, nothing about it is unknown any more, and a
+// file created there is recorded even when no readable file changed meanwhile.
+func TestAFileCreatedWhereAnUnreadableOneWasIsRecorded(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	for _, locked := range []string{"dir/new.txt", "dir/.gitignore", "dir"} {
+		t.Run(locked, func(t *testing.T) {
+			store, ctx, root := openLedgerOnDisk(t)
+			insertChat(t, store, ctx, "s1", "")
+			writeRootFile(t, root, "open.txt", "one\n")
+			writeRootFile(t, root, "dir/new.txt", "old\n")
+			writeRootFile(t, root, "dir/.gitignore", "other\n")
+			target := filepath.Join(root, filepath.FromSlash(locked))
+			testutil.FailErr(t, "lock "+locked, os.Chmod(target, 0))
+			t.Cleanup(func() { _ = os.Chmod(target, 0o700) })
+			deliverWrites(ctx, root, locked)
+			forceTestPass(t, store, ctx, root)
+			testutil.FailErr(t, "unlock "+locked, os.Chmod(target, 0o700))
+			testutil.FailErr(t, "remove the folder", os.RemoveAll(filepath.Join(root, "dir")))
+			deliverWrites(ctx, root, "dir")
+			forceTestPass(t, store, ctx, root)
+
+			window := openTestWindow(t, store, ctx, root, "make")
+			writeRootFile(t, root, "dir/new.txt", "new\n")
+			deliverWrites(ctx, root, "dir")
+			closeAndSettle(t, ctx, window)
+			if effect, recorded := windowEffects(t, store, ctx, window.ID)["dir/new.txt"]; !recorded || effect.Op != api.SourceChangeOpCreate {
+				t.Fatalf("the created file = %+v (%t), want a creation", effect, recorded)
+			}
+		})
+	}
+}
+
+// A change made while no window may claim it is recorded as an outside change,
+// also when its file could not be read for a while; nothing is recorded twice.
+func TestAnUnclaimedChangeIsRecordedOnceItsFileCanBeRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	store, ctx, root := openLedgerOnDisk(t)
+	for _, file := range []string{"locked.txt", "gone.txt"} {
+		writeRootFile(t, root, file, "one\n")
+	}
+	window, release := programWindow(t, store, ctx, root)
+	release()
+	awaitIdle(t, window)
+
+	locked := filepath.Join(root, "locked.txt")
+	testutil.FailErr(t, "lock", os.Chmod(locked, 0))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o640) })
+	testutil.FailErr(t, "remove", os.Remove(filepath.Join(root, "gone.txt")))
+	deliverWrites(ctx, root, "locked.txt", "gone.txt")
+	forceTestPass(t, store, ctx, root)
+	forceTestPass(t, store, ctx, root)
+	testutil.FailErr(t, "unlock", os.Chmod(locked, 0o640))
+	writeRootFile(t, root, "locked.txt", "two\n")
+	deliverWrites(ctx, root, "locked.txt")
+	forceTestPass(t, store, ctx, root)
+
+	walk, err := store.Walk.QueryWalk(ctx, "p1", Baseline{}, 200, 0, CommitLens{})
+	testutil.FailErr(t, "query walk", err)
+	recorded := map[string]int{}
+	for _, file := range walk.Files {
+		for _, effect := range file.Effects {
+			recorded[effect.Path+" "+string(effect.Op)]++
+		}
+	}
+	if len(recorded) != 2 || recorded["locked.txt "+string(api.SourceChangeOpWrite)] != 1 || recorded["gone.txt "+string(api.SourceChangeOpDelete)] != 1 {
+		t.Fatalf("recorded = %v, want one write and one deletion", recorded)
+	}
+	wantOutsideEffect(t, newestEffects(t, store, ctx), "locked.txt")
+	closeAndSettle(t, ctx, window)
+}

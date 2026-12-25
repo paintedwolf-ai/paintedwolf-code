@@ -5,14 +5,23 @@ import "path"
 // Comparison tells a file that was looked for from one that was not.
 type Comparison struct {
 	beforeGaps, afterGaps map[treePath]bool
+	// hides is set when end could not observe a path that start may hold.
+	hides bool
 }
 
 type treePath struct{ root, rel string }
 
 // Compare reads what each generation left out.
 func Compare(start, end Snapshot) Comparison {
-	return Comparison{beforeGaps: boundaryPaths(start.Boundaries), afterGaps: boundaryPaths(end.Boundaries)}
+	c := Comparison{beforeGaps: boundaryPaths(start.Boundaries), afterGaps: boundaryPaths(end.Boundaries)}
+	for _, gap := range end.Unobserved() {
+		c.hides = c.hides || !underGap(treePath{gap.RootPath, gap.Path}, c.beforeGaps)
+	}
+	return c
 }
+
+// Hides reports that end leaves unanswered whether a path of start changed.
+func (c Comparison) Hides() bool { return c.hides }
 
 func boundaryPaths(boundaries []Boundary) map[treePath]bool {
 	if len(boundaries) == 0 {
@@ -30,20 +39,20 @@ func boundaryPaths(boundaries []Boundary) map[treePath]bool {
 func (c Comparison) Observed(change Change) bool {
 	switch {
 	case change.Before == nil:
-		return !underBoundary(change, c.beforeGaps)
+		return !underGap(treePath{change.RootPath(), change.Path()}, c.beforeGaps)
 	case change.After == nil:
-		return !underBoundary(change, c.afterGaps)
+		return !underGap(treePath{change.RootPath(), change.Path()}, c.afterGaps)
 	default:
 		return true
 	}
 }
 
-func underBoundary(change Change, gaps map[treePath]bool) bool {
+func underGap(at treePath, gaps map[treePath]bool) bool {
 	if len(gaps) == 0 {
 		return false
 	}
-	for rel := change.Path(); ; rel = path.Dir(rel) {
-		if gaps[treePath{change.RootPath(), rel}] {
+	for rel := at.rel; ; rel = path.Dir(rel) {
+		if gaps[treePath{at.root, rel}] {
 			return true
 		}
 		if rel == "." {

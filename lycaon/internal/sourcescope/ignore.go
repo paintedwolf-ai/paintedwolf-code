@@ -4,13 +4,16 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/sha256"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // Ignore rules apply even outside a repository.
@@ -40,35 +43,42 @@ var ignoreFiles = struct {
 // maxIgnoreFileBytes caps a single ignore file read.
 var maxIgnoreFileBytes int64 = 1 << 20
 
-// Unreadable, non-regular, symlinked, or oversized ignore files contribute no patterns.
-func ignorePatternsFromRoot(root *os.Root, rel string, domain []string) []gitignore.Pattern {
+// directoryRules are the ignore rules a folder declares itself. An error means
+// that it has rules which could not be read, so nothing below it can be decided.
+type directoryRules struct {
+	patterns []gitignore.Pattern
+	err      error
+}
+
+// An absent, linked or non-regular ignore file declares no rule.
+func ignorePatternsFromRoot(root *os.Root, rel string, domain []string) ([]gitignore.Pattern, error) {
 	cleanRel := filepath.Clean(filepath.FromSlash(rel))
 	if cleanRel == "." || !filepath.IsLocal(cleanRel) {
-		return nil
+		return nil, nil
 	}
 	linfo, err := root.Lstat(cleanRel)
-	if err != nil || linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() || linfo.Size() > maxIgnoreFileBytes {
-		return nil
-	}
-	f, err := root.Open(cleanRel)
 	if err != nil {
-		return nil
+		if fspath.Gone(err) || behindLink(root, cleanRel) {
+			return nil, nil
+		}
+		return nil, err
 	}
-	defer func() { _ = f.Close() }()
-	finfo, err := f.Stat()
-	if err != nil || !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) || finfo.Size() > maxIgnoreFileBytes {
-		return nil
+	if !linfo.Mode().IsRegular() {
+		return nil, nil
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxIgnoreFileBytes+1))
-	if err != nil || int64(len(data)) > maxIgnoreFileBytes {
-		return nil
+	data, err := readIgnoreFile(root, cleanRel, linfo)
+	if fspath.Gone(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	key := ignoreCacheKey{digest: sha256.Sum256(data), domain: strings.Join(domain, "/")}
 	ignoreFiles.mu.Lock()
 	cached, ok := ignoreFiles.files[key]
 	ignoreFiles.mu.Unlock()
 	if ok {
-		return cached
+		return cached, nil
 	}
 	patterns := parseIgnore(data, domain)
 	ignoreFiles.mu.Lock()
@@ -77,7 +87,41 @@ func ignorePatternsFromRoot(root *os.Root, rel string, domain []string) []gitign
 	}
 	ignoreFiles.files[key] = patterns
 	ignoreFiles.mu.Unlock()
-	return patterns
+	return patterns, nil
+}
+
+func readIgnoreFile(root *os.Root, rel string, found os.FileInfo) ([]byte, error) {
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(found, opened) {
+		return nil, fmt.Errorf("%s was replaced while it was read", filepath.ToSlash(rel))
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxIgnoreFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxIgnoreFileBytes {
+		return nil, fmt.Errorf("%s is larger than %d bytes", filepath.ToSlash(rel), maxIgnoreFileBytes)
+	}
+	return data, nil
+}
+
+// behindLink reports that a folder on the way to rel is a link, which no rule
+// is read through.
+func behindLink(root *os.Root, rel string) bool {
+	for dir := filepath.Dir(rel); dir != "."; dir = filepath.Dir(dir) {
+		if info, err := root.Lstat(dir); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func parseIgnore(data []byte, domain []string) []gitignore.Pattern {
@@ -94,10 +138,11 @@ func parseIgnore(data []byte, domain []string) []gitignore.Pattern {
 	return out
 }
 
-func directoryPatterns(rootAbs, relDir string) []gitignore.Pattern {
+func readDirectoryRules(rootAbs, relDir string) directoryRules {
 	root, err := os.OpenRoot(rootAbs)
 	if err != nil {
-		return nil
+		// A walk of the root meets the same error and reports it.
+		return directoryRules{}
 	}
 	defer func() { _ = root.Close() }()
 	baseRel := ""
@@ -106,12 +151,18 @@ func directoryPatterns(rootAbs, relDir string) []gitignore.Pattern {
 		baseRel = filepath.FromSlash(relDir)
 		domain = strings.Split(relDir, "/")
 	}
-	var out []gitignore.Pattern
-	if relDir == "." || relDir == "" {
-		out = append(out, ignorePatternsFromRoot(root, repoLocalExclude, nil)...)
+	files := []string{filepath.Join(baseRel, gitIgnoreName), filepath.Join(baseRel, plainIgnore)}
+	if baseRel == "" {
+		files = append([]string{repoLocalExclude}, files...)
 	}
-	out = append(out, ignorePatternsFromRoot(root, filepath.Join(baseRel, gitIgnoreName), domain)...)
-	out = append(out, ignorePatternsFromRoot(root, filepath.Join(baseRel, plainIgnore), domain)...)
+	var out directoryRules
+	for _, file := range files {
+		patterns, err := ignorePatternsFromRoot(root, file, domain)
+		if err != nil && out.err == nil {
+			out.err = err
+		}
+		out.patterns = append(out.patterns, patterns...)
+	}
 	return out
 }
 

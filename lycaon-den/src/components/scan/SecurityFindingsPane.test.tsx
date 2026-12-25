@@ -116,7 +116,7 @@ const emptyLedgerCounts = {
 const completeOverview: SecurityOverview = {
   project_id: "proj-1",
   enabled: true,
-  baseline: { snapshot_id: "snap-1", created_at: "2026-01-01T09:41:00Z", file_count: 10, unobserved_directories: 0 },
+  baseline: { snapshot_id: "snap-1", created_at: "2026-01-01T09:41:00Z", file_count: 10, unobserved_paths: 0 },
   last_full: { assessment_id: "a0", requested_at: "2026-01-02T13:00:00Z", started_at: "2026-01-02T13:00:00Z", completed_at: "2026-01-02T14:02:00Z", coverage_status: "complete", members: [] },
   scanners: [
     { id: "opengrep-sast", label: "Static analysis", categories: ["sast"], available: true, running: false, watching: true, pass_superseded: false },
@@ -1157,7 +1157,7 @@ describe("SecurityFindingsPane", () => {
   it("qualifies a bounded pass", async () => {
     client.getProjectSecurity.mockResolvedValue({
       ...completeOverview,
-      baseline: { ...completeOverview.baseline!, unobserved_directories: 2 },
+      baseline: { ...completeOverview.baseline!, unobserved_paths: 2 },
       last_full: { ...completeOverview.last_full!, coverage_status: "bounded" },
     });
     await renderPane();

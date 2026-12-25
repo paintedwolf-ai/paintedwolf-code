@@ -6,11 +6,13 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcescope"
@@ -313,13 +315,18 @@ func (s *Store) applyPath(ctx context.Context, req Request, c *rootCandidate, re
 		return err
 	}
 	switch {
-	case Gone(statErr):
+	case fspath.Gone(statErr):
 		return nil
 	case statErr != nil:
 		c.boundaries[rel] = (&TreeError{Path: abs, Cause: statErr}).Boundary(c.root.Path, rel)
 		return nil //nolint:nilerr // the boundary carries the error
 	case !c.scope.AdmitPath(rel, info.IsDir()):
 		return nil
+	}
+	if unread, ok := unreadRules(c.root, c.scope, path.Dir(rel)); ok {
+		return s.leaveOut(ctx, req, c, unread)
+	}
+	switch {
 	case info.Mode().IsRegular():
 		return s.captureInto(ctx, req, c, fileRef{Path: rel, Abs: abs})
 	case !info.IsDir():
@@ -332,7 +339,7 @@ func (s *Store) applyPath(ctx context.Context, req Request, c *rootCandidate, re
 	switch {
 	case errors.As(err, &unread) && unread.Path == abs:
 		// The folder was locked, or went away after it was found.
-		if !Gone(unread.Cause) {
+		if !fspath.Gone(unread.Cause) {
 			c.boundaries[rel] = unread.Boundary(c.root.Path, rel)
 		}
 	case err != nil:
@@ -341,6 +348,21 @@ func (s *Store) applyPath(ctx context.Context, req Request, c *rootCandidate, re
 	for _, b := range boundaries {
 		c.boundaries[b.Path] = b
 	}
+	return nil
+}
+
+// leaveOut puts a folder's boundary in place of everything held below it.
+func (s *Store) leaveOut(ctx context.Context, req Request, c *rootCandidate, folder Boundary) error {
+	if held, ok := c.boundaries[folder.Path]; ok && held.Reason == folder.Reason {
+		return nil
+	}
+	if folder.Path == "." {
+		return s.resurvey(ctx, req, c, SurveyPhaseResurvey, SurveyOverflow)
+	}
+	if err := c.drop(ctx, s, folder.Path); err != nil {
+		return err
+	}
+	c.boundaries[folder.Path] = folder
 	return nil
 }
 

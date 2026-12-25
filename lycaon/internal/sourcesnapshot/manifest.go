@@ -311,6 +311,17 @@ func manifestHash(chunks []manifestChunk) string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
+// observationHash names what was found together with what was left out, so a
+// path that can be read again is never taken for one that still cannot.
+func observationHash(content string, boundaries []Boundary) string {
+	hash := sha256.New()
+	_, _ = hash.Write([]byte("painted-wolf-source-observation-v1\x00" + content + "\x00"))
+	for _, b := range boundaries {
+		_, _ = hash.Write([]byte(b.RootPath + "\x00" + b.Path + "\x00" + string(b.Reason) + "\x00"))
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
 func snapshotHash(roots []Root, manifests []string) string {
 	hash := sha256.New()
 	_, _ = hash.Write([]byte("painted-wolf-source-snapshot-v3\x00"))
