@@ -422,7 +422,7 @@ func (s credentialScanner) walkAnchoredDir(
 	if err := root.evidence.ReadFolder(rel, dir.listing); err != nil {
 		return qualifyAnchoredPathError(rel, err)
 	}
-	subdirs, err := s.streamAnchoredDirEntries(ctx, root, &dir, rel, batch, stats, seen)
+	subdirs, err := s.streamAnchoredDirEntries(ctx, root, &dir, rel, batch, seen)
 	dir.closeListing()
 	if err != nil {
 		return err
@@ -458,7 +458,6 @@ func (s credentialScanner) streamAnchoredDirEntries(
 	dir *walkDirectory,
 	rel string,
 	batch *credentialBatch,
-	stats *credentialStepStats,
 	seen map[string]bool,
 ) ([]childDirEntry, error) {
 	var subdirs []childDirEntry
@@ -471,7 +470,7 @@ func (s credentialScanner) streamAnchoredDirEntries(
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			child, err := s.processAnchoredEntry(ctx, root, dir, rel, entry, batch, stats, seen)
+			child, err := s.processAnchoredEntry(ctx, root, dir, rel, entry, batch, seen)
 			if err != nil {
 				return nil, err
 			}
@@ -498,7 +497,6 @@ func (s credentialScanner) processAnchoredEntry(
 	rel string,
 	entry fs.DirEntry,
 	batch *credentialBatch,
-	stats *credentialStepStats,
 	seen map[string]bool,
 ) (childDirEntry, error) {
 	name := entry.Name()

@@ -63,6 +63,12 @@ func TestInventoryFindsEveryChangeOnDisk(t *testing.T) {
 	expect("a link replaced a folder", "AGENTS.md", "pkg/AGENTS.md")
 	testutil.FailErr(t, "delete file", os.Remove(filepath.Join(root, "pkg/AGENTS.md")))
 	expect("a deletion", "AGENTS.md")
+	testutil.FailErr(t, "remove root file", os.Remove(filepath.Join(root, "AGENTS.md")))
+	writeGuidance(t, root, "AGENTS.md/AGENTS.md", "nested")
+	expect("a folder replaced a file", "AGENTS.md/AGENTS.md")
+	testutil.FailErr(t, "remove folder", os.RemoveAll(filepath.Join(root, "AGENTS.md")))
+	writeGuidance(t, root, "AGENTS.md", "restored")
+	expect("a file replaced a folder", "AGENTS.md")
 }
 
 // Once the folders have settled, a scan lists none of them, and a change makes
