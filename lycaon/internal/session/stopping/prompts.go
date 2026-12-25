@@ -41,7 +41,9 @@ func (m *Service) settlePrompts(ctx context.Context, sessionID string, keepDraft
 
 func (m *Service) settleWaiting(ctx context.Context, sessionID string, keepDrafts bool) (stoppedPrompts, error) {
 	var kept stoppedPrompts
-	returned, err := m.submissionStore.ReturnUnopenedPromptSubmissions(ctx, sessionID)
+	returned, err := m.submissionStore.ReturnUnopenedPromptSubmissions(ctx, sessionID, func(inputJSON string) bool {
+		return keepDrafts && promptinput.JournalRidesQueue(inputJSON)
+	})
 	if err != nil {
 		return kept, err
 	}

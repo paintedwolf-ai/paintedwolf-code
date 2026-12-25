@@ -198,6 +198,9 @@ func TestAStoppedPromptStandsInTheChatOrInTheDraft(t *testing.T) {
 				testutil.FailErr(t, "recover the prompts", err)
 				testutil.FailErr(t, "drain after a restart", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
 				checkEachTextStandsOnce(t, "after a restart", after, repos, sess.ID, kind.texts)
+				if step != stepSent && step != stepWaiting && !slices.Equal(userTexts(t, repos, sess.ID), chat) {
+					t.Errorf("a restart started a stopped prompt: %q", userTexts(t, repos, sess.ID))
+				}
 			})
 		}
 	}

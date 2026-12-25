@@ -21,12 +21,24 @@ type Store struct {
 	awaiting sync.Map // session ID -> map[item ID]struct{}
 }
 
+// Holder is who made a queue wait for the person.
+type Holder string
+
+const (
+	// HeldByPerson is a queue the person paused.
+	HeldByPerson Holder = "person"
+	// HeldByStop is a queue whose head a stop took back.
+	HeldByStop Holder = "stop"
+)
+
 type draft struct {
 	items        []api.QueueItem
 	admissionSeq map[string]int64
-	hold         bool
-	sending      []string
-	revision     uint64
+	// hold projects the stored hold; holdRead reports that it was read or
+	// written since the app started.
+	hold, holdRead bool
+	sending        []string
+	revision       uint64
 }
 
 var ErrRevisionConflict = errors.New("queue draft revision conflict")
@@ -346,14 +358,36 @@ func (s *Store) MoveFront(sessionID string, expectedRevision uint64, ids []strin
 }
 
 // SetHold toggles the drain-hold flag, suppressing round-end draining while the user edits.
-func (s *Store) SetHold(sessionID string, expectedRevision uint64, hold bool) (api.QueueDraft, error) {
-	return s.mutate(sessionID, expectedRevision, true, func(d *draft) error {
+// commit stores the change first.
+func (s *Store) SetHold(sessionID string, expectedRevision uint64, hold bool, commit func() error) (api.QueueDraft, error) {
+	return s.mutateCommitted(sessionID, expectedRevision, true, func(d *draft) error {
 		if err := d.requireEditable(); err != nil {
 			return err
 		}
-		d.hold = hold
+		d.hold, d.holdRead = hold, true
 		return nil
-	})
+	}, commit)
+}
+
+// Held reports whether the queue waits for the person. The first call after the
+// app started reads the stored hold; while that fails, the queue counts as held.
+func (s *Store) Held(sessionID string, read func() (bool, error)) (bool, error) {
+	s.mu.Lock()
+	defer s.finishMutation(sessionID)
+	d := s.ensure(sessionID)
+	if d.holdRead {
+		return d.hold, nil
+	}
+	hold, err := read()
+	if err != nil {
+		hold = true
+	}
+	if d.hold != hold {
+		d.hold = hold
+		d.revision++
+	}
+	d.holdRead = err == nil
+	return d.hold, err
 }
 
 // ReturnTurn puts the prompts of a turn that never opened back at the front, as
@@ -374,7 +408,7 @@ func (s *Store) ReturnTurn(sessionID string, ids []string) api.QueueDraft {
 	}
 	rest := slices.DeleteFunc(d.items, func(item api.QueueItem) bool { return slices.Contains(ids, item.ID) })
 	d.items = slices.Concat(turn, rest)
-	d.hold = true
+	d.hold, d.holdRead = true, true
 	d.normalizeGroups()
 	return d.bump()
 }
@@ -396,7 +430,7 @@ func (s *Store) RequestSend(
 		if len(d.items) == 0 {
 			return ErrNothingToSend
 		}
-		d.hold = false
+		d.hold, d.holdRead = false, true
 		d.sending = d.headGroupIDs()
 		reserved = d.itemsByID(d.sending)
 		return nil
@@ -482,7 +516,7 @@ func (s *Store) CancelAll(sessionID string) api.QueueDraft {
 	d := s.ensure(sessionID)
 	d.items = nil
 	d.admissionSeq = make(map[string]int64)
-	d.hold = false
+	d.hold, d.holdRead = false, true
 	d.sending = nil
 	d.revision++
 	return d.snapshot()
@@ -542,7 +576,7 @@ func (d *draft) clone() *draft {
 	}
 	return &draft{
 		items: append([]api.QueueItem(nil), d.items...), admissionSeq: admissionSeq,
-		hold: d.hold, sending: append([]string(nil), d.sending...), revision: d.revision,
+		hold: d.hold, holdRead: d.holdRead, sending: append([]string(nil), d.sending...), revision: d.revision,
 	}
 }
 

@@ -1,6 +1,8 @@
 package session
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -8,11 +10,62 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/session/promptinput"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// unreadableHold fails every read of a stored hold while broken is set.
+type unreadableHold struct {
+	store.SubmissionRepository
+	broken bool
+}
+
+func (u *unreadableHold) QueueHeld(ctx context.Context, sessionID string) (bool, error) {
+	if u.broken {
+		return false, errors.New("the hold cannot be read")
+	}
+	return u.SubmissionRepository.QueueHeld(ctx, sessionID)
+}
+
+// A queue whose hold cannot be read waits and says so; once it can be read, it
+// goes on as it was left.
+func TestAQueueWithAnUnreadableHoldWaits(t *testing.T) {
+	for _, paused := range []bool{true, false} {
+		t.Run(fmt.Sprintf("paused=%v", paused), func(t *testing.T) {
+			ctx := t.Context()
+			repos := storetest.New(t, testdbseed.DefaultProjectID)
+			holds := &unreadableHold{SubmissionRepository: repos.Submissions}
+			repos.Submissions = holds
+			mgr := newTestManagerWithStore(t, repos)
+			sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, t.TempDir())
+			row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "prompt", promptinput.Input{TurnKind: turnkind.User, Text: "Read main.go."})
+			testutil.FailErr(t, "admit the prompt", err)
+			testutil.FailErr(t, "place the draft", mgr.Submissions.RouteDraft(ctx, row, "Read main.go."))
+			_, err = mgr.Chats.Drafts.SetHold(ctx, sess.ID, mgr.Chats.Drafts.Snapshot(sess.ID).Revision, paused)
+			testutil.FailErr(t, "set the pause", err)
+
+			after := newTestManagerWithStore(t, repos)
+			for _, broken := range []bool{true, false} {
+				holds.broken = broken
+				testutil.FailErr(t, "drain", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+				waits := broken || paused
+				draft := after.Chats.Drafts.Snapshot(sess.ID)
+				if draft.Hold != waits || (len(draft.QueueItems) == 1) != waits {
+					t.Errorf("unreadable=%v: queue = %+v, want it to wait: %v", broken, draft, waits)
+				}
+				if asked := userTexts(t, repos, sess.ID); (len(asked) == 0) != waits {
+					t.Errorf("unreadable=%v: asked %q", broken, asked)
+				}
+			}
+		})
+	}
+}
 
 // A queue that a person paused starts nothing until the person lets it go,
 // however often the app restarts in between.
@@ -36,17 +89,7 @@ func TestAPausedQueueStaysPausedAcrossRestarts(t *testing.T) {
 				_, err = mgr.Chats.Drafts.SetHold(ctx, sess.ID, mgr.Chats.Drafts.Snapshot(sess.ID).Revision, paused)
 				testutil.FailErr(t, "set the pause", err)
 
-				asked := func() []string {
-					messages, err := repos.Transcript.GetMessages(ctx, sess.ID)
-					testutil.FailErr(t, "read the messages", err)
-					var got []string
-					for _, message := range messages {
-						if api.IsUserInstructionMessage(message) {
-							got = append(got, message.Content)
-						}
-					}
-					return got
-				}
+				asked := func() []string { return userTexts(t, repos, sess.ID) }
 				start := func() {
 					mgr = newTestManagerWithStore(t, repos)
 					_, err := mgr.Submissions.RecoverPromptSubmissions(ctx)

@@ -3570,23 +3570,28 @@ WHERE session_id = ? AND status = 'running' AND origin = 'user'
   AND NOT EXISTS (
       SELECT 1 FROM messages
       WHERE messages.session_id = prompt_submissions.session_id AND messages.id = prompt_submissions.id)
-RETURNING id
+RETURNING id, input_json
 `
 
+type ReturnUnopenedPromptSubmissionsRow struct {
+	ID        string `json:"id"`
+	InputJson string `json:"input_json"`
+}
+
 // A stopped prompt that had opened no turn and stored no message waits again.
-func (q *Queries) ReturnUnopenedPromptSubmissions(ctx context.Context, sessionID string) ([]string, error) {
+func (q *Queries) ReturnUnopenedPromptSubmissions(ctx context.Context, sessionID string) ([]ReturnUnopenedPromptSubmissionsRow, error) {
 	rows, err := q.db.QueryContext(ctx, returnUnopenedPromptSubmissions, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ReturnUnopenedPromptSubmissionsRow
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var i ReturnUnopenedPromptSubmissionsRow
+		if err := rows.Scan(&i.ID, &i.InputJson); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

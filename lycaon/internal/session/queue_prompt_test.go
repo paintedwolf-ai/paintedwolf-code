@@ -519,7 +519,7 @@ func TestDrainQueuedNextTurnRespectsHold(t *testing.T) {
 	const id = "sess-hold"
 
 	draft := mgr.Resources.Queue.AppendOrdered(id, "", testutil.HostOwner().ID, "queued", 0, time.Time{}, nil)
-	if _, err := mgr.Resources.Queue.SetHold(id, draft.Revision, true); err != nil {
+	if _, err := mgr.Resources.Queue.SetHold(id, draft.Revision, true, nil); err != nil {
 		testutil.FailErr(t, "hold queue", err)
 	}
 

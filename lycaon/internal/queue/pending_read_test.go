@@ -16,7 +16,7 @@ func TestPendingReadDuringEveryReceiptCommit(t *testing.T) {
 			held := operation == "reserve" || operation == "remove" || operation == "edit"
 			if held {
 				var err error
-				d, err = s.SetHold("session", d.Revision, true)
+				d, err = s.SetHold("session", d.Revision, true, nil)
 				testutil.FailErr(t, "hold draft", err)
 			}
 			if operation == "send" || operation == "cancel" {
@@ -65,7 +65,7 @@ func TestPublishedHoldTracksAppendRemoveAndClear(t *testing.T) {
 	for _, clear := range []string{"cancel all", "clear"} {
 		t.Run(clear, func(t *testing.T) {
 			s := New()
-			_, err := s.SetHold("session", 0, true)
+			_, err := s.SetHold("session", 0, true, nil)
 			testutil.FailErr(t, "hold empty draft", err)
 			appendQueueItem(s, "session", "a", "first")
 			d := appendQueueItem(s, "session", "b", "second")

@@ -691,7 +691,7 @@ WHERE session_id = ? AND status = 'running' AND origin = 'user'
   AND NOT EXISTS (
       SELECT 1 FROM messages
       WHERE messages.session_id = prompt_submissions.session_id AND messages.id = prompt_submissions.id)
-RETURNING id;
+RETURNING id, input_json;
 
 -- name: RequeueRunningUserPromptSubmissions :exec
 UPDATE prompt_submissions

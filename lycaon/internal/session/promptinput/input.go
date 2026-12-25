@@ -60,6 +60,12 @@ func (in *Input) ReadJournal(data string) error {
 	return decodeJournal(data, in)
 }
 
+// JournalRidesQueue reports a stored input that can ride the next-turn draft.
+func JournalRidesQueue(data string) bool {
+	var in Input
+	return in.ReadJournal(data) == nil && in.RidesQueue()
+}
+
 // SubmissionMessageID is the persisted admission identity shared by coalesced inputs.
 func (in Input) SubmissionMessageID() string {
 	if id := strings.TrimSpace(in.SubmissionID); id != "" {

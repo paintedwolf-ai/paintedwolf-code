@@ -1436,6 +1436,11 @@ type PythonReceipts struct {
 	CompletedAt string `json:"completed_at"`
 }
 
+type QueueHolds struct {
+	SessionID string `json:"session_id"`
+	HeldBy    string `json:"held_by"`
+}
+
 type RecoveryStorage struct {
 	Owner string `json:"owner"`
 	State string `json:"state"`

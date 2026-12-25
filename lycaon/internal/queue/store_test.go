@@ -240,14 +240,14 @@ func TestHoldSuppressesDrain(t *testing.T) {
 	s := New()
 	appendQueueItem(s, "sess", "", "a")
 	draft := s.Snapshot("sess")
-	held, err := s.SetHold("sess", draft.Revision, true)
+	held, err := s.SetHold("sess", draft.Revision, true, nil)
 	if err != nil {
 		testutil.FailErr(t, "hold", err)
 	}
 	if _, ok, err := s.TakeNextTurn("sess", commitQueueTurn); err != nil || ok {
 		t.Fatal("hold should suppress drain")
 	}
-	if _, err := s.SetHold("sess", held.Revision, false); err != nil {
+	if _, err := s.SetHold("sess", held.Revision, false, nil); err != nil {
 		testutil.FailErr(t, "release hold", err)
 	}
 	if _, ok, err := s.TakeNextTurn("sess", commitQueueTurn); err != nil || !ok {
@@ -534,7 +534,7 @@ func TestAwaitsPersonOnlyWhileHeldWithNothingReserved(t *testing.T) {
 	if s.AwaitsPerson("sess", "a") {
 		t.Fatal("an unheld draft item drains without a person")
 	}
-	d, err := s.SetHold("sess", d.Revision, true)
+	d, err := s.SetHold("sess", d.Revision, true, nil)
 	testutil.FailErr(t, "hold draft", err)
 	if !s.AwaitsPerson("sess", "a") || !s.AwaitsPerson("sess", "b") {
 		t.Fatal("held draft items wait on the person editing them")

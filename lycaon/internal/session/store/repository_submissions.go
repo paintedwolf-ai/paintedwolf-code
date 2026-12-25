@@ -18,7 +18,9 @@ type SubmissionRepository interface {
 	ListUnsettledUserPromptSubmissionIDs(ctx context.Context, sessionID string) ([]string, error)
 	OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error)
 	PutPromptSubmission(ctx context.Context, in PromptSubmission) (*PromptSubmission, bool, error)
-	ReturnUnopenedPromptSubmissions(ctx context.Context, sessionID string) ([]string, error)
+	QueueHeld(ctx context.Context, sessionID string) (bool, error)
+	ReturnUnopenedPromptSubmissions(ctx context.Context, sessionID string, holds func(inputJSON string) bool) ([]string, error)
+	SetQueueHold(ctx context.Context, sessionID string, hold bool) error
 	SettleSentPromptsTx(ctx context.Context, tx *sql.Tx, ids []string) error
 	RecoverPromptSubmissions(ctx context.Context) ([]string, error)
 	UpdateQueuedPromptSubmissionInputs(

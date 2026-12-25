@@ -21,6 +21,7 @@ type Submissions interface {
 	CancelQueuedPromptSubmissions(ctx context.Context, ids []string) error
 	GetPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, error)
 	OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error)
+	SetQueueHold(ctx context.Context, sessionID string, hold bool) error
 	UpdateQueuedPromptSubmissionInputs(
 		ctx context.Context,
 		updates []store.PromptSubmissionInputUpdate,
@@ -48,8 +49,7 @@ func (s *Service) Publish(ctx context.Context, sessionID string, revision uint64
 // One that opened a turn, whose message is stored, or that carries more than
 // text cannot be edited, linked, or removed there.
 func (m *Service) WaitsAsDraft(ctx context.Context, row *store.PromptSubmission) (bool, error) {
-	var in promptinput.Input
-	if in.ReadJournal(row.InputJSON) != nil || !in.RidesQueue() {
+	if !promptinput.JournalRidesQueue(row.InputJSON) {
 		return false, nil
 	}
 	opened, err := m.submissionStore.OpenedReceipts(ctx, row.SessionID, row.ID)
@@ -154,7 +154,9 @@ func (m *Service) updateQueuedSubmissionText(ctx context.Context, submissionID, 
 
 // SetHold toggles the drain-hold flag.
 func (m *Service) SetHold(ctx context.Context, id string, expectedRevision uint64, hold bool) (api.QueueDraft, error) {
-	draft, err := m.queue.SetHold(id, expectedRevision, hold)
+	draft, err := m.queue.SetHold(id, expectedRevision, hold, func() error {
+		return m.submissionStore.SetQueueHold(context.WithoutCancel(ctx), id, hold)
+	})
 	if err == nil {
 		m.Publish(ctx, id, draft.Revision)
 		m.publishState(context.WithoutCancel(ctx), id)
@@ -178,10 +180,12 @@ func (m *Service) Send(ctx context.Context, id string, expectedRevision uint64) 
 		return m.Snapshot(id), err
 	}
 	draft, err := m.queue.RequestSend(id, expectedRevision, func(items []api.QueueItem) error {
-		if sess.Status != api.SessionStatusBusy {
-			return nil
+		if sess.Status == api.SessionStatusBusy {
+			if err := m.setContinuation(context.WithoutCancel(ctx), items, true); err != nil {
+				return err
+			}
 		}
-		return m.setContinuation(context.WithoutCancel(ctx), items, true)
+		return m.submissionStore.SetQueueHold(context.WithoutCancel(ctx), id, false)
 	})
 	if err != nil {
 		return draft, err
