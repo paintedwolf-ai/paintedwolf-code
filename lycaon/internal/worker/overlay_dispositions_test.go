@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -834,6 +835,91 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		})
 		if got, want := overlayHashTree(t, f.primary), overlayHashTree(t, expected); got != want {
 			t.Fatalf("primary tree after resolved sequence = %s, want %s", got, want)
+		}
+	})
+}
+
+func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
+	ctx := t.Context()
+	realDir := t.TempDir()
+	otherDir := t.TempDir()
+	linkDir := filepath.Join(t.TempDir(), "linked-root")
+	testutil.FailErr(t, "symlink target", os.Symlink(realDir, linkDir))
+	missingDir := filepath.Join(t.TempDir(), "gone")
+
+	t.Run("missing target folder fails closed", func(t *testing.T) {
+		svc := &MergeService{}
+		err := svc.validatePromoteTargets(ctx, &api.WorkerTask{ID: "j1"}, []projectroot.RootRef{
+			{ID: "out", Path: missingDir, Outside: true},
+			{ID: "blank", Path: "   "},
+			{ID: "r1", Path: missingDir},
+		})
+		if !errors.Is(err, ErrPromoteTargetUnavailable) {
+			t.Fatalf("validatePromoteTargets(missing) = %v, want ErrPromoteTargetUnavailable", err)
+		}
+	})
+
+	t.Run("legacy job without recorded roots verifies against chat roots", func(t *testing.T) {
+		legacyTask := &api.WorkerTask{ID: "j-legacy", ParentSessionID: "chat-1"}
+		roots := []projectroot.RootRef{
+			{ID: "out", Path: missingDir, Outside: true},
+			{ID: "r1", Path: realDir},
+		}
+
+		matching := &MergeService{
+			SessionRoots: func(context.Context, string) ([]projectroot.RootRef, error) {
+				return []projectroot.RootRef{{ID: "r1", Path: linkDir}}, nil
+			},
+		}
+		if err := matching.validatePromoteTargets(ctx, legacyTask, roots); err != nil {
+			t.Fatalf("validatePromoteTargets(symlink match) = %v, want nil", err)
+		}
+
+		mismatched := &MergeService{
+			SessionRoots: func(context.Context, string) ([]projectroot.RootRef, error) {
+				return []projectroot.RootRef{{ID: "r1", Path: otherDir}}, nil
+			},
+		}
+		if err := mismatched.validatePromoteTargets(ctx, legacyTask, roots); !errors.Is(err, ErrPromoteTargetMismatch) {
+			t.Fatalf("validatePromoteTargets(mismatch) = %v, want ErrPromoteTargetMismatch", err)
+		}
+
+		errored := &MergeService{
+			SessionRoots: func(context.Context, string) ([]projectroot.RootRef, error) {
+				return nil, errors.New("session gone")
+			},
+		}
+		if err := errored.validatePromoteTargets(ctx, legacyTask, roots); !errors.Is(err, ErrPromoteTargetUnavailable) {
+			t.Fatalf("validatePromoteTargets(session error) = %v, want ErrPromoteTargetUnavailable", err)
+		}
+
+		if got := firstNonOutsideRootPath([]projectroot.RootRef{{ID: "out", Path: realDir, Outside: true}}); got != "" {
+			t.Fatalf("firstNonOutsideRootPath(outside only) = %q, want empty", got)
+		}
+	})
+
+	t.Run("workspace root conversions skip incomplete entries", func(t *testing.T) {
+		if got := workerWorkspaceRoots(nil); got != nil {
+			t.Fatalf("workerWorkspaceRoots(nil) = %+v, want nil", got)
+		}
+		converted := workerWorkspaceRoots([]projectroot.RootRef{
+			{ID: "", Path: realDir},
+			{ID: "r1", Path: " "},
+			{ID: "r1", Label: "repo", Path: realDir, IsPrimary: true},
+		})
+		if len(converted) != 1 || converted[0].ID != "r1" || converted[0].Path != realDir {
+			t.Fatalf("workerWorkspaceRoots = %+v", converted)
+		}
+		if got := rootRefsFromTask(nil); got != nil {
+			t.Fatalf("rootRefsFromTask(nil) = %+v, want nil", got)
+		}
+		refs := rootRefsFromTask([]api.WorkerJobRoot{
+			{ID: "", Path: realDir},
+			{ID: "r1", Path: " "},
+			{ID: "r1", Label: "repo", Path: realDir, IsPrimary: true},
+		})
+		if len(refs) != 1 || refs[0].ID != "r1" || refs[0].Path != realDir {
+			t.Fatalf("rootRefsFromTask = %+v", refs)
 		}
 	})
 }
