@@ -425,8 +425,8 @@ func TestLatestResultsKeepsFailedRoundOpenAfterChangeFreeRound(t *testing.T) {
 
 	boardRows, err := f.source.Board(t.Context(), "coord")
 	testutil.FailErr(t, "board", err)
-	if len(boardRows) != 1 || boardRows[0].Name != "fixer" || !boardRows[0].OpenChanges {
-		t.Fatalf("board = %+v, want fixer with OpenChanges=true", boardRows)
+	if len(boardRows) != 1 || boardRows[0].Name != "fixer" || !slices.Contains(boardRows[0].ChangedPaths, "pkg/a.go") {
+		t.Fatalf("board = %+v, want fixer with ChangedPaths containing pkg/a.go", boardRows)
 	}
 
 	latestMap, err := f.source.LatestResults(t.Context(), "coord")
