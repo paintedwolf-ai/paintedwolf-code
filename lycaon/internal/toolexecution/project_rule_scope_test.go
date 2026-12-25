@@ -48,7 +48,7 @@ func TestAProjectsOwnRulesJudgeEveryActionOfACall(t *testing.T) {
 		"rules:\n  - category: tool\n    pattern: command\n    effect: deny\n  - category: records\n    pattern: root\n    effect: deny\n"), 0o600))
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "open the device's rules", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close the device's rules", store.Close()) })
+	t.Cleanup(store.Close)
 	rules := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 
 	tc := tools.ToolContext{
