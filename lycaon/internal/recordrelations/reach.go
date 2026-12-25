@@ -325,15 +325,103 @@ func (r Reach) CheckWidening(rel Name, scopeVal string) *NotAvailableError {
 	}
 }
 
+// workerNarrowedIDs maps every relation whose rows narrow to the asking worker
+// by definition to the exact-id columns that can address one record. A worker
+// query without one of these equalities reads its own rows without a withheld
+// gap; an exact-id lookup naming another worker's record reports withheld.
+var workerNarrowedIDs = map[Name][]string{
+	Workers:        {"worker_id", "latest_task_id", "child_session_id"},
+	WorkerRounds:   {"worker_id", "overlay_id", "result_handle"},
+	WorkerReports:  {"task_id"},
+	WorkerPaths:    {"task_id"},
+	OverlayPaths:   {"overlay_id", "worker_id"},
+	ReviewSubjects: {"assignment_id"},
+}
+
+// WorkerNarrowedRelations returns every relation that narrows to the asking
+// worker by definition, in name order.
+func WorkerNarrowedRelations() []Name {
+	out := make([]Name, 0, len(workerNarrowedIDs))
+	for rel := range workerNarrowedIDs {
+		out = append(out, rel)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// WorkerNarrowedIDColumns returns the exact-id columns for a worker-narrowed
+// relation, or nil if rel does not narrow to the asking worker.
+func WorkerNarrowedIDColumns(rel Name) []string {
+	cols := workerNarrowedIDs[rel]
+	if len(cols) == 0 {
+		return nil
+	}
+	return slices.Clone(cols)
+}
+
+// IsWorkerNarrowed reports whether rel narrows to the asking worker by definition.
+func IsWorkerNarrowed(rel Name) bool {
+	_, ok := workerNarrowedIDs[rel]
+	return ok
+}
+
+// AsksWorkerRecordByID reports whether req addresses a worker-narrowed relation
+// by at least one of its exact identifier columns.
+func AsksWorkerRecordByID(rel Name, req Request) bool {
+	for _, col := range workerNarrowedIDs[rel] {
+		if v, ok := req.Equal[col].(string); ok && strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// MatchesRequestedWorkerRecordID reports whether req asks for rel by one or
+// more exact-id columns and every requested exact-id value matches ids.
+func MatchesRequestedWorkerRecordID(rel Name, req Request, ids map[string]string) bool {
+	matched := false
+	for _, col := range workerNarrowedIDs[rel] {
+		v, ok := req.Equal[col].(string)
+		if !ok || strings.TrimSpace(v) == "" {
+			continue
+		}
+		if strings.TrimSpace(ids[col]) != v {
+			return false
+		}
+		matched = true
+	}
+	return matched
+}
+
+// WithheldWorkerRecord returns the single anonymized withheld gap when a
+// worker-narrowed relation excluded a row matching an exact-id lookup.
+// Non-id queries return nil because those relations hold the worker's own rows
+// by definition.
+func WithheldWorkerRecord(rel Name, req Request, excluded bool) []Incomplete {
+	if !excluded || !AsksWorkerRecordByID(rel, req) {
+		return nil
+	}
+	return []Incomplete{{Reason: ReasonWithheld, Subject: string(rel), Count: 1}}
+}
+
 // FilterReadRows enforces the topology rule of rel's record kind before rows
 // reach SQLite. A pushed equality may reduce reader work, never widen permitted rows.
 func (r Reach) FilterReadRows(rel Name, rows []ReadRow, scopeVal string) []ReadRow {
+	out, _ := r.FilterReadRowsForRequest(rel, rows, Request{}, scopeVal)
+	return out
+}
+
+// FilterReadRowsForRequest enforces the topology rule of rel's record kind and
+// reports whether the caller should be told that rows were withheld. For
+// relations that narrow to the asking worker by definition, dropping another
+// worker's rows reports withheld only when req asked by an exact id.
+func (r Reach) FilterReadRowsForRequest(rel Name, rows []ReadRow, req Request, scopeVal string) ([]ReadRow, bool) {
 	if len(rows) == 0 {
-		return rows
+		return rows, false
 	}
 	meta, ok := Lookup(string(rel))
 	if !ok {
-		return rows
+		return rows, false
 	}
 	cols := authorityColumns{
 		session:    slices.Index(meta.Columns, "session_id"),
@@ -345,12 +433,22 @@ func (r Reach) FilterReadRows(rel Name, rows []ReadRow, scopeVal string) []ReadR
 	}
 	widened := rel == Observations && !r.Topology.IsWorker && (scopeVal == "project" || scopeVal == "all")
 	out := make([]ReadRow, 0, len(rows))
+	droppedOther := false
+	droppedWorker := false
 	for _, row := range rows {
-		if r.rowPermitted(meta, row.Values, cols, widened) {
+		permitted, workerOnly := r.rowReachDecision(meta, row.Values, cols, widened)
+		if permitted {
 			out = append(out, row)
+			continue
+		}
+		if workerOnly {
+			droppedWorker = true
+		} else {
+			droppedOther = true
 		}
 	}
-	return out
+	withheld := droppedOther || (droppedWorker && AsksWorkerRecordByID(rel, req))
+	return out, withheld
 }
 
 // authorityColumns holds the position of each identity a row can carry, or -1.
@@ -366,67 +464,68 @@ func textAt(row []any, idx int) string {
 	return s
 }
 
-func (r Reach) rowPermitted(meta Relation, row []any, cols authorityColumns, widened bool) bool {
+func (r Reach) rowReachDecision(meta Relation, row []any, cols authorityColumns, widened bool) (permitted bool, workerOnly bool) {
 	top := r.Topology
 	// Visible-root filter applies whenever a row carries a root_id and VisibleRoots is configured.
 	if cols.root >= 0 && top.VisibleRoots != nil {
 		if rid := textAt(row, cols.root); rid != "" && !top.VisibleRoots[rid] {
-			return false
+			return false, false
 		}
 	}
 	sid := textAt(row, cols.session)
 	wid := textAt(row, cols.worker)
+	narrowed := top.IsWorker && IsWorkerNarrowed(meta.Name)
 	switch meta.Kind {
 	case SessionKind:
 		if widened {
-			return true
+			return true, false
 		}
 		if !top.ownsSessionAndWorker(cols.session >= 0, sid, wid) {
-			return false
+			return false, false
 		}
 		if top.IsWorker {
 			if lid := textAt(row, cols.leg); lid != "" && !top.ownsLeg(lid) {
-				return false
+				return false, false
 			}
 		}
 	case CoordinationKind:
 		if meta.Name == SharedFindings {
-			return true
+			return true, false
 		}
 		if top.IsWorker && cols.worker >= 0 && !top.ownsWorker(wid) {
-			return false
+			return false, narrowed
 		}
 		if !top.ownsSessionAndWorker(false, sid, wid) {
-			return false
+			return false, narrowed
 		}
 		if top.IsWorker {
 			if lid := textAt(row, cols.leg); lid != "" && !top.ownsLeg(lid) {
-				return false
+				return false, narrowed
 			}
 		}
 	case ReviewKind:
 		if top.IsWorker {
 			if cols.assignment < 0 || top.ReviewAssignments == nil {
-				return false
+				return false, narrowed
 			}
 			if aid := textAt(row, cols.assignment); aid == "" || !top.ReviewAssignments[aid] {
-				return false
+				return false, narrowed
 			}
 		}
 		if !top.ownsSessionAndWorker(false, sid, wid) {
-			return false
+			return false, narrowed
 		}
 	case SandboxKind:
 		if cols.sandbox >= 0 && !top.ownsSandbox(textAt(row, cols.sandbox)) {
-			return false
+			return false, false
 		}
 		if !top.ownsSessionAndWorker(cols.session >= 0, sid, wid) {
-			return false
+			return false, false
 		}
 	case RootKind:
 		// Visible-root filter already enforced above.
 	}
-	return true
+	return true, false
 }
 
 func (top Topology) ownsSessionAndWorker(requireSession bool, sid, wid string) bool {

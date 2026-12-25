@@ -481,3 +481,82 @@ func TestSourceHistoryACDF21MoveKeepsWhatAProgramDidBeforeIt(t *testing.T) {
 		t.Fatalf("generated = %+v, want the file shown as created", generated)
 	}
 }
+
+type workerSourceFileRow struct {
+	Path              string  `json:"path"`
+	Branch            *string `json:"branch"`
+	TipState          *string `json:"tip_state"`
+	LastActor         *string `json:"last_actor"`
+	ChangeCount       int64   `json:"change_count"`
+	Unrecorded        int64   `json:"unrecorded"`
+	Settled           int64   `json:"settled"`
+	CurrentVersionID  *string `json:"current_version_id"`
+	HeadVersionID     *string `json:"head_version_id"`
+	BaselineVersionID *string `json:"baseline_version_id"`
+}
+
+func decodeWorkerSourceFiles(t *testing.T, results map[string]string, callID string) []workerSourceFileRow {
+	t.Helper()
+	raw, ok := results[callID]
+	if !ok {
+		t.Fatalf("no result for %s in %v", callID, results)
+	}
+	start, end := strings.Index(raw, "["), strings.LastIndex(raw, "]")
+	if start < 0 || end < start {
+		t.Fatalf("%s result = %q, want a JSON array", callID, raw)
+	}
+	var rows []workerSourceFileRow
+	testutil.FailErr(t, "decode "+callID, json.Unmarshal([]byte(raw[start:end+1]), &rows))
+	return rows
+}
+
+func TestSourceFilesUnrecordedMatchesSourceHistory(t *testing.T) {
+	jobID, results := runWorkerScript(t, orchestration.ProfileImplementer, writeScope(),
+		api.ToolCall{ID: "load", Name: "request_tools", Args: map[string]any{"need": "source_history"}},
+		generatorCall("generate"),
+		historyCall("overview", map[string]any{}),
+		commandCall("source_files", `sqlite3 -readonly -json "$db"/????????-*.db "SELECT path, branch, tip_state, last_actor, change_count, unrecorded, settled, current_version_id, head_version_id, baseline_version_id FROM source_files ORDER BY path"`),
+	)
+	overview := decodeWorkerHistory(t, results, "overview")
+	sqlRows := decodeWorkerSourceFiles(t, results, "source_files")
+
+	if !overview.Recorded || overview.Branch != jobID || len(overview.Files) != 3 {
+		t.Fatalf("source_history overview = %+v, want 3 unrecorded rows on branch %s", overview, jobID)
+	}
+	if len(sqlRows) != len(overview.Files) {
+		t.Fatalf("source_files rows = %+v (%d), source_history files = %+v (%d)", sqlRows, len(sqlRows), overview.Files, len(overview.Files))
+	}
+
+	histByPath := make(map[string]workerHistoryRow, len(overview.Files))
+	for _, h := range overview.Files {
+		histByPath[h.Path] = h
+	}
+	for _, r := range sqlRows {
+		h, ok := histByPath[r.Path]
+		if !ok {
+			t.Fatalf("source_files path %q missing from source_history (%+v); sqlRows=%+v", r.Path, overview.Files, sqlRows)
+		}
+		wantTip := "content"
+		if h.Op == "delete" {
+			wantTip = "absent"
+		}
+		if r.Branch == nil || *r.Branch != overview.Branch {
+			t.Fatalf("path %q: source_files.branch = %v, source_history.branch = %q", r.Path, r.Branch, overview.Branch)
+		}
+		if (r.Unrecorded == 1) != h.Unrecorded || r.Unrecorded != 1 {
+			t.Fatalf("path %q: source_files.unrecorded = %d, source_history.unrecorded = %t", r.Path, r.Unrecorded, h.Unrecorded)
+		}
+		if r.TipState == nil || *r.TipState != wantTip {
+			t.Fatalf("path %q: source_files.tip_state = %v, want %q for source_history.op = %q", r.Path, r.TipState, wantTip, h.Op)
+		}
+		if r.LastActor == nil || *r.LastActor != "unknown" || h.Actor != "" {
+			t.Fatalf("path %q: source_files.last_actor = %v, source_history.actor = %q", r.Path, r.LastActor, h.Actor)
+		}
+		if r.ChangeCount != 0 || r.Settled != 1 {
+			t.Fatalf("path %q: change_count=%d settled=%d, want 0 and 1", r.Path, r.ChangeCount, r.Settled)
+		}
+		if r.CurrentVersionID != nil || r.HeadVersionID != nil || r.BaselineVersionID != nil || h.VersionID != "" {
+			t.Fatalf("path %q: versions = (%v, %v, %v), source_history.version_id = %q", r.Path, r.CurrentVersionID, r.HeadVersionID, r.BaselineVersionID, h.VersionID)
+		}
+	}
+}

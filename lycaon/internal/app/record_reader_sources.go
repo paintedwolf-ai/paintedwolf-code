@@ -179,6 +179,7 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 	}
 
 	var authorizedHandles map[string]bool
+	peerOwners := map[string]string{}
 	if s.isWorker {
 		workerActor := actor
 		if s.childSessionID != "" {
@@ -207,7 +208,16 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 			}
 		}
 		for _, task := range tasks {
-			if strings.TrimSpace(task.WorkerRecordID) != s.workerID && !ownedJobs[strings.TrimSpace(task.ID)] {
+			wid := strings.TrimSpace(task.WorkerRecordID)
+			if wid != s.workerID && !ownedJobs[strings.TrimSpace(task.ID)] {
+				if wid != "" {
+					if h := strings.TrimSpace(task.ResultHandle); h != "" {
+						peerOwners[h] = wid
+					}
+					if ov := strings.TrimSpace(task.OverlayID); ov != "" {
+						peerOwners[ov] = wid
+					}
+				}
 				continue
 			}
 			if h := strings.TrimSpace(task.ResultHandle); h != "" {
@@ -228,6 +238,12 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 		// Prove worker ownership from positive task/round bindings before calling
 		// Result so denied peers neither leak nor affect completeness.
 		if s.isWorker && !authorizedHandles[overlayID] {
+			if owner := peerOwners[overlayID]; owner != "" {
+				out = append(out, coordinationrecords.OverlayPathEntry{
+					OverlayID: overlayID,
+					WorkerID:  owner,
+				})
+			}
 			continue
 		}
 		resRef, err := s.records.Result(ctx, actor, overlayID)

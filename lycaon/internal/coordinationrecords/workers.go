@@ -40,18 +40,18 @@ func AttentionRank(state string) *int64 {
 	}
 }
 
-func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkersRow, error) {
+func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkersRow, []recordrelations.Incomplete, error) {
 	if d.IsWorker && strings.TrimSpace(d.WorkerID) == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	sessionID := d.effectiveRootSession()
 	boardWorkers, err := d.Workers.BoardWorkers(ctx, sessionID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	recs, err := d.Workers.WorkerRecords(ctx, sessionID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	recByID := make(map[string]workerrecords.Worker, len(recs))
 	recByChild := make(map[string]workerrecords.Worker, len(recs))
@@ -63,6 +63,7 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 	}
 	filterID, _ := req.Equal["worker_id"].(string)
 	out := make([]recordrelations.WorkersRow, 0, len(boardWorkers))
+	excludedByID := false
 	for _, bw := range boardWorkers {
 		wid := strings.TrimSpace(bw.WorkerID)
 		if wid == "" && bw.ChildSessionID != "" {
@@ -76,6 +77,13 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			continue
 		}
 		if d.IsWorker && wid != d.WorkerID {
+			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.Workers, req, map[string]string{
+				"worker_id":        wid,
+				"latest_task_id":   bw.LatestJobID,
+				"child_session_id": bw.ChildSessionID,
+			}) {
+				excludedByID = true
+			}
 			continue
 		}
 		rec := recByID[wid]
@@ -127,32 +135,55 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].WorkerId < out[j].WorkerId })
-	return out, nil
+	return out, recordrelations.WithheldWorkerRecord(recordrelations.Workers, req, excludedByID), nil
 }
 
 // readWorkerRounds reads round messages without accounting for any pending result.
-func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerRoundsRow, error) {
+func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerRoundsRow, []recordrelations.Incomplete, error) {
 	workerID := strings.TrimSpace(d.WorkerID)
 	if d.IsWorker && workerID == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	sessionID := d.effectiveRootSession()
 	recs, err := d.Workers.WorkerRecords(ctx, sessionID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	filterID, _ := req.Equal["worker_id"].(string)
+	filterOverlay, _ := req.Equal["overlay_id"].(string)
+	filterResult, _ := req.Equal["result_handle"].(string)
 	var out []recordrelations.WorkerRoundsRow
+	excludedByID := false
 	for _, w := range recs {
 		if filterID != "" && w.ID != filterID {
 			continue
 		}
 		if d.IsWorker && w.ID != workerID {
+			if filterOverlay == "" && filterResult == "" {
+				if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerRounds, req, map[string]string{"worker_id": w.ID}) {
+					excludedByID = true
+				}
+				continue
+			}
+			rounds, _, err := d.Workers.WorkerRounds(ctx, w.ID)
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, r := range rounds {
+				if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerRounds, req, map[string]string{
+					"worker_id":     w.ID,
+					"overlay_id":    r.ResultID,
+					"result_handle": r.ResultID,
+				}) {
+					excludedByID = true
+					break
+				}
+			}
 			continue
 		}
 		rounds, msgs, err := d.Workers.WorkerRounds(ctx, w.ID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		roundByOrd := make(map[int64]workerrecords.Round, len(rounds))
 		for _, r := range rounds {
@@ -192,28 +223,32 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 		}
 		return out[i].Seq < out[j].Seq
 	})
-	return out, nil
+	return out, recordrelations.WithheldWorkerRecord(recordrelations.WorkerRounds, req, excludedByID), nil
 }
 
-func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerReportsRow, error) {
+func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerReportsRow, []recordrelations.Incomplete, error) {
 	workerID := strings.TrimSpace(d.WorkerID)
 	if d.IsWorker && workerID == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	tasks, err := d.Workers.WorkerTasks(ctx, d.effectiveRootSession())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	filterTaskID, _ := req.Equal["task_id"].(string)
 	var out []recordrelations.WorkerReportsRow
+	excludedByID := false
 	for _, task := range tasks {
 		if filterTaskID != "" && task.ID != filterTaskID {
 			continue
 		}
-		if d.IsWorker && strings.TrimSpace(task.WorkerRecordID) != workerID {
+		if task.Result == nil && task.Failure == nil && task.Error == "" {
 			continue
 		}
-		if task.Result == nil && task.Failure == nil && task.Error == "" {
+		if d.IsWorker && strings.TrimSpace(task.WorkerRecordID) != workerID {
+			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerReports, req, map[string]string{"task_id": task.ID}) {
+				excludedByID = true
+			}
 			continue
 		}
 		row := recordrelations.WorkerReportsRow{
@@ -256,7 +291,7 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].TaskId < out[j].TaskId })
-	return out, nil
+	return out, recordrelations.WithheldWorkerRecord(recordrelations.WorkerReports, req, excludedByID), nil
 }
 
 func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerPathsRow, []recordrelations.Incomplete, error) {
@@ -307,11 +342,15 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 			})
 		}
 	}
+	excludedByID := false
 	for _, task := range tasks {
 		if filterTaskID != "" && task.ID != filterTaskID {
 			continue
 		}
 		if d.IsWorker && strings.TrimSpace(task.WorkerRecordID) != workerID {
+			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerPaths, req, map[string]string{"task_id": task.ID}) {
+				excludedByID = true
+			}
 			continue
 		}
 		rootID := strings.TrimSpace(task.WorkspaceRootID)
@@ -343,6 +382,9 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 		}
 		return out[i].Kind < out[j].Kind
 	})
+	if gaps := recordrelations.WithheldWorkerRecord(recordrelations.WorkerPaths, req, excludedByID); len(gaps) > 0 {
+		return out, gaps, nil
+	}
 	return out, d.gap(recordrelations.ReasonWithheld, hidden), nil
 }
 

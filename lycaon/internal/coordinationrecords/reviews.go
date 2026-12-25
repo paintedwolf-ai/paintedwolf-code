@@ -88,7 +88,7 @@ func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Reques
 	if d.ActiveRunErr != nil {
 		return nil, nil, d.ActiveRunErr
 	}
-	if d.IsWorker {
+	if d.IsWorker && !recordrelations.AsksWorkerRecordByID(recordrelations.ReviewSubjects, req) {
 		// Fail closed: worker review projection requires complete worker, job,
 		// active-run, and assignment identities; missing any identity never broadens scope.
 		if strings.TrimSpace(d.WorkerID) == "" || strings.TrimSpace(d.WorkerJobID) == "" || strings.TrimSpace(d.ActiveRunID) == "" || len(d.ReviewAssignments) == 0 {
@@ -102,11 +102,17 @@ func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Reques
 	filterAssign, _ := req.Equal["assignment_id"].(string)
 	out := make([]recordrelations.ReviewSubjectsRow, 0, len(items))
 	hidden := false
+	excludedByID := false
 	for _, s := range items {
-		if !d.reviewSubjectPermitted(s) {
+		if filterAssign != "" && s.AssignmentID != filterAssign {
 			continue
 		}
-		if filterAssign != "" && s.AssignmentID != filterAssign {
+		if !d.reviewSubjectPermitted(s) {
+			if d.IsWorker && recordrelations.MatchesRequestedWorkerRecordID(recordrelations.ReviewSubjects, req, map[string]string{
+				"assignment_id": s.AssignmentID,
+			}) {
+				excludedByID = true
+			}
 			continue
 		}
 		authFacts := d.projectAuthorizedFacts(s.Facts)
@@ -124,6 +130,9 @@ func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Reques
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].AssignmentId < out[j].AssignmentId })
+	if gaps := recordrelations.WithheldWorkerRecord(recordrelations.ReviewSubjects, req, excludedByID); len(gaps) > 0 {
+		return out, gaps, nil
+	}
 	return out, d.gap(recordrelations.ReasonWithheld, hidden), nil
 }
 

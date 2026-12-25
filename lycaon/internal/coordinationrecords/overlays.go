@@ -26,13 +26,13 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 	seen := map[key]bool{}
 	var out []recordrelations.OverlayPathsRow
 	hidden := false
+	excludedByID := false
 
 	for _, e := range entries {
 		overlayID := strings.TrimSpace(e.OverlayID)
 		workerID := strings.TrimSpace(e.WorkerID)
 		rootID := strings.TrimSpace(e.RootID)
-		p := cleanOverlayPath(e.Path)
-		if overlayID == "" || workerID == "" || p == "" {
+		if overlayID == "" || workerID == "" {
 			continue
 		}
 		if filterOverlay != "" && overlayID != filterOverlay {
@@ -41,10 +41,20 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		if filterWorker != "" && workerID != filterWorker {
 			continue
 		}
-		if filterRoot != "" && rootID != filterRoot {
+		if d.IsWorker && workerID != d.WorkerID {
+			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.OverlayPaths, req, map[string]string{
+				"overlay_id": overlayID,
+				"worker_id":  workerID,
+			}) {
+				excludedByID = true
+			}
 			continue
 		}
-		if d.IsWorker && workerID != d.WorkerID {
+		p := cleanOverlayPath(e.Path)
+		if p == "" {
+			continue
+		}
+		if filterRoot != "" && rootID != filterRoot {
 			continue
 		}
 		if d.VisibleRoots != nil && rootID != "" && !d.VisibleRoots[rootID] {
@@ -79,6 +89,9 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		}
 		return out[i].Path < out[j].Path
 	})
+	if gaps := recordrelations.WithheldWorkerRecord(recordrelations.OverlayPaths, req, excludedByID); len(gaps) > 0 {
+		return out, gaps, nil
+	}
 	return out, d.gap(recordrelations.ReasonWithheld, hidden), nil
 }
 
