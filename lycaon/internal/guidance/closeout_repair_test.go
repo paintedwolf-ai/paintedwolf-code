@@ -62,11 +62,12 @@ func TestUnverifiableCitationNamesItsFile(t *testing.T) {
 		citation citationmd.Citation
 		want     string
 	}{
-		"session folder":        {citationmd.Citation{Path: "main.go", Line: 9}, `"$app/main.go"`},
-		"other attached folder": {citationmd.Citation{Path: "@docs/guide $1.md", Line: 9}, `"$docs_folder/guide \$1.md"`},
-		"record of a file":      {citationmd.Citation{Handle: "read#1", Line: 9}, `"$app/main.go"`},
-		"file that is gone":     {citationmd.Citation{Path: "gone.go", Line: 9}, ""},
-		"record of no file":     {citationmd.Citation{Handle: "command#1", Line: 9}, ""},
+		"session folder":         {citationmd.Citation{Path: "main.go", Line: 9}, `"$app/main.go"`},
+		"other attached folder":  {citationmd.Citation{Path: "@docs/guide $1.md", Line: 9}, `"$docs_folder/guide \$1.md"`},
+		"record of a file":       {citationmd.Citation{Handle: "read#1", Line: 9}, `"$app/main.go"`},
+		"file that is gone":      {citationmd.Citation{Path: "gone.go", Line: 9}, ""},
+		"folder nobody attached": {citationmd.Citation{Path: "@other/main.go", Line: 9}, ""},
+		"record of no file":      {citationmd.Citation{Handle: "command#1", Line: 9}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			draft := CloseoutDraft{Occurrences: []DraftOccurrence{{Occurrence: citationmd.Occurrence{Index: 1, Citation: &tc.citation}, Owner: DraftFieldSynthesis}}}
