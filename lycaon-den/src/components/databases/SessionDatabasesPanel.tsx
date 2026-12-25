@@ -131,9 +131,9 @@ export function SessionDatabasesPanel(props: Props) {
                   <For each={plan.impacts}>{(impact) => (
                     <p><bdi>{impact.table}</bdi> · {impact.effect} · Existing rows {impact.existing_rows}<Show when={impact.resulting_rows !== undefined}> · Rows after the change {impact.resulting_rows}</Show></p>
                   )}</For>
-                  <Show when={plan.review} fallback={
+                  <Show keyed when={plan.review} fallback={
                     <p>A filter can match every row. Saving requires a recovery checkpoint. A successful change replaces the previous checkpoint.</p>
-                  }>{(review) => <StagedReviewContent projectId={props.projectId} review={review()} />}</Show>
+                  }>{(review) => <StagedReviewContent projectId={props.projectId} review={review} />}</Show>
                   <Show when={plan.state === "approval" && !row.read_only && row.generation === plan.generation && plan.impacts.length > 0}>
                     <DenButton variant="primary" compact disabled={busy()} onClick={() => void decide(row, plan, "authorize")}>
                       Authorize one retry
