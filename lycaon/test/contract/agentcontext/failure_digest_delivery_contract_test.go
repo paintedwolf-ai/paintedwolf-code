@@ -80,11 +80,10 @@ func TestFailureDigestSurvivesTheMergedTailAndProcessFinishedKick(t *testing.T) 
 	contractcheck.FailErr(t, "read rendered digest", err)
 
 	// The status line arrives last when its pipe is read after stdout's, the order that costs the digest most.
-	ring := bgprocess.NewRingBuffer(bgprocess.DefaultRingBufferBytes)
-	ring.Append("stdout", stdout.Bytes())
-	ring.Append("stderr", stderr.Bytes())
-	chunks, _, _ := ring.ReadSince(0)
-	body := bgprocess.RenderChunks(chunks)
+	body := bgprocess.RenderChunks([]bgprocess.OutputChunk{
+		{Stream: "stdout", Text: stdout.String()},
+		{Stream: "stderr", Text: stderr.String(), Cursor: int64(stdout.Len())},
+	})
 	if tail := bgprocess.CutTail(body, bgprocess.DefaultTailBytes); !strings.Contains(tail, string(digest)) {
 		t.Fatalf("AC-VER-01: the %d-byte inline tail lost the digest", bgprocess.DefaultTailBytes)
 	}
