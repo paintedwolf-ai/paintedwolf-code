@@ -112,6 +112,17 @@ func (s *stubEditorDocs) OpenDocument(_ context.Context, _ string, _ sourcebranc
 	return *doc, true, nil
 }
 
+func (s *stubEditorDocs) ReadPinnedDocument(_ context.Context, _, documentID string, revision int64) (tools.EditorDocumentText, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, doc := range s.docs {
+		if doc.ID == documentID && doc.Revision == revision {
+			return *doc, nil
+		}
+	}
+	return tools.EditorDocumentText{}, os.ErrNotExist
+}
+
 func (s *stubEditorDocs) PreviewAgentEdits(_ context.Context, _ string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
