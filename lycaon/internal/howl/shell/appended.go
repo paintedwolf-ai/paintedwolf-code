@@ -26,48 +26,132 @@ const appendedBytes = 1 << 20
 type committed struct {
 	preimage
 	columns int
-	// Rows with a rowid are added in runs. Other tables name them by key.
-	key  []int
-	runs [][2]int64
-	keys [][]any
-	held int
-	err  error
+	// key holds key column positions for tables without an addressable rowid.
+	key []int
 }
 
-func (b *committed) add(d sqlite.SQLitePreUpdateData) {
-	if d.Op != lib.SQLITE_INSERT || b.err != nil {
+type tableAppends struct {
+	runs [][2]int64
+	keys [][]any
+}
+
+// appended tracks the rows an open transaction added across all remembered
+// tables under one shared byte limit.
+type appended struct {
+	tables map[*committed]*tableAppends
+	held   int
+	err    error
+}
+
+type tableMark struct {
+	runs    int
+	lastEnd int64
+	keys    int
+}
+
+type appendMark struct {
+	tables map[*committed]tableMark
+	held   int
+	err    error
+}
+
+func (a *appended) table(b *committed) *tableAppends {
+	if a.tables == nil {
+		a.tables = map[*committed]*tableAppends{}
+	}
+	ta := &tableAppends{}
+	a.tables[b] = ta
+	return ta
+}
+
+func (a *appended) add(b *committed, d sqlite.SQLitePreUpdateData) {
+	if d.Op != lib.SQLITE_INSERT || a.err != nil {
 		return
 	}
+	ta := a.tables[b]
 	if b.RowID {
-		if n := len(b.runs); n > 0 && b.runs[n-1][1]+1 == d.NewRowID {
-			b.runs[n-1][1] = d.NewRowID
-			return
-		}
-		b.runs = append(b.runs, [2]int64{d.NewRowID, d.NewRowID})
-		b.held += 16
-	} else {
-		row := make([]any, d.Count())
-		if err := d.New(row...); err != nil {
-			b.err = err
-			return
-		}
-		key := make([]any, len(b.key))
-		for i, column := range b.key {
-			key[i] = row[column]
-			b.held += 32
-			switch v := key[i].(type) {
-			case string:
-				b.held += len(v)
-			case []byte:
-				key[i] = slices.Clone(v)
-				b.held += len(v)
+		if ta != nil {
+			if n := len(ta.runs); n > 0 && ta.runs[n-1][1]+1 == d.NewRowID {
+				ta.runs[n-1][1] = d.NewRowID
+				return
 			}
 		}
-		b.keys = append(b.keys, key)
+		if a.held+16 > appendedBytes {
+			a.err = fail(BudgetExceeded, "too many scattered rows added before a destructive change")
+			return
+		}
+		if ta == nil {
+			ta = a.table(b)
+		}
+		ta.runs = append(ta.runs, [2]int64{d.NewRowID, d.NewRowID})
+		a.held += 16
+		return
 	}
-	if b.held > appendedBytes {
-		b.runs, b.keys = nil, nil
-		b.err = fail(BudgetExceeded, "too many scattered rows added before a destructive change")
+	row := make([]any, d.Count())
+	if err := d.New(row...); err != nil {
+		a.err = err
+		return
+	}
+	cost := 0
+	for _, column := range b.key {
+		cost += 32
+		switch v := row[column].(type) {
+		case string:
+			cost += len(v)
+		case []byte:
+			cost += len(v)
+		}
+	}
+	if a.held+cost > appendedBytes {
+		a.err = fail(BudgetExceeded, "too many scattered rows added before a destructive change")
+		return
+	}
+	key := make([]any, len(b.key))
+	for i, column := range b.key {
+		if raw, ok := row[column].([]byte); ok {
+			key[i] = slices.Clone(raw)
+		} else {
+			key[i] = row[column]
+		}
+	}
+	if ta == nil {
+		ta = a.table(b)
+	}
+	ta.keys = append(ta.keys, key)
+	a.held += cost
+}
+
+func (a *appended) snapshot() appendMark {
+	m := appendMark{held: a.held, err: a.err}
+	if len(a.tables) == 0 {
+		return m
+	}
+	m.tables = make(map[*committed]tableMark, len(a.tables))
+	for b, ta := range a.tables {
+		tm := tableMark{runs: len(ta.runs), keys: len(ta.keys)}
+		if tm.runs > 0 {
+			tm.lastEnd = ta.runs[tm.runs-1][1]
+		}
+		m.tables[b] = tm
+	}
+	return m
+}
+
+func (a *appended) restore(m appendMark) {
+	a.held = m.held
+	a.err = m.err
+	for b, ta := range a.tables {
+		tm, ok := m.tables[b]
+		if !ok {
+			delete(a.tables, b)
+			continue
+		}
+		ta.runs = ta.runs[:tm.runs]
+		if tm.runs > 0 {
+			ta.runs[tm.runs-1][1] = tm.lastEnd
+		}
+		clear(ta.keys[tm.keys:])
+		ta.keys = ta.keys[:tm.keys]
 	}
 }
 
@@ -87,12 +171,22 @@ func (s *workspaceStore) remember(ctx context.Context, p *admit.Plan, w Write) e
 		if s.tx.covered[name] || s.tx.saved[name] != nil {
 			continue
 		}
+		if w.PriorRows[name] == 0 {
+			s.tx.cover(name)
+			continue
+		}
 		before, err := s.savedLayout(ctx, name, w.Generation+1)
 		if err != nil {
 			return err
 		}
-		if before.err = s.watchAppends(ctx); before.err != nil {
-			return before.err
+		if !before.RowID && len(before.key) == 0 {
+			if err := s.checkpointOne(ctx, name, before); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := s.watchAppends(ctx); err != nil {
+			return err
 		}
 		s.tx.saved = maps.Clone(s.tx.saved)
 		if s.tx.saved == nil {
@@ -151,8 +245,12 @@ func (s *workspaceStore) watchAppends(ctx context.Context) error {
 			if d.DatabaseName != "main" {
 				return
 			}
-			if before := s.tx.saved[admit.Fold(d.TableName)]; before != nil {
-				before.add(d)
+			name := admit.Fold(d.TableName)
+			if s.tx.covered[name] {
+				return
+			}
+			if before := s.tx.saved[name]; before != nil {
+				s.tx.appends.add(before, d)
 			}
 		})
 		return nil
@@ -198,17 +296,21 @@ func (s *workspaceStore) savedLayout(ctx context.Context, name string, generatio
 // undo copy. The copy of a table without rowids holds its key columns by
 // position among the stored ones.
 func (s *workspaceStore) removeAppended(ctx context.Context, name string, b *committed, positions []int) error {
-	if b.err != nil {
-		return b.err
+	if s.tx.appends.err != nil {
+		return s.tx.appends.err
+	}
+	ta := s.tx.appends.tables[b]
+	if ta == nil {
+		return nil
 	}
 	backup := "main." + backupName(name)
-	for _, run := range b.runs {
+	for _, run := range ta.runs {
 		// #nosec G202 -- backupName uses a fixed prefix and a hex digest.
 		if _, err := s.c.ExecContext(ctx, "DELETE FROM "+backup+" WHERE rowid BETWEEN ? AND ?", run[0], run[1]); err != nil {
 			return err
 		}
 	}
-	if len(b.keys) == 0 {
+	if len(ta.keys) == 0 {
 		return nil
 	}
 	list, match := make([]string, len(positions)), make([]string, len(positions))
@@ -220,7 +322,7 @@ func (s *workspaceStore) removeAppended(ctx context.Context, name string, b *com
 	if _, err := s.c.ExecContext(ctx, "CREATE INDEX "+index+" ON "+backupName(name)+"("+strings.Join(list, ",")+")"); err != nil {
 		return err
 	}
-	for _, key := range b.keys {
+	for _, key := range ta.keys {
 		// #nosec G202 -- backupName uses a fixed prefix and a hex digest.
 		if _, err := s.c.ExecContext(ctx, "DELETE FROM "+backup+" WHERE "+strings.Join(match, " AND "), key...); err != nil {
 			return err
@@ -273,31 +375,34 @@ func (s *workspaceStore) capture(ctx context.Context, name string, b *committed)
 	if _, err := s.c.ExecContext(ctx, "CREATE TABLE main."+strings.TrimPrefix(backupDDL(key, b.columns), "CREATE TABLE ")); err != nil {
 		return false, err
 	}
+	meta := b.preimage
 	err = wide([]*sql.Conn{s.c}, func() error {
 		// #nosec G202 -- quote escapes stored names. Backup names are hex and rowid aliases are fixed.
 		if _, err := s.c.ExecContext(ctx, "INSERT INTO main."+backupName(key)+"("+target+strings.Join(columns, ",")+") SELECT "+strings.Join(source, ",")+" FROM main."+quote(name)); err != nil {
 			return err
 		}
-		if err := s.removeAppended(ctx, key, b, current.at); err != nil {
+		if s.tx.saved[name] == b {
+			if err := s.removeAppended(ctx, key, b, current.at); err != nil {
+				return err
+			}
+		}
+		if err := s.c.QueryRowContext(ctx, "SELECT count(*) FROM main."+backupName(key)).Scan(&meta.Rows); err != nil {
 			return err
 		}
-		if err := s.c.QueryRowContext(ctx, "SELECT count(*) FROM main."+backupName(key)).Scan(&b.Rows); err != nil {
-			return err
-		}
-		if b.Rows == 0 {
+		if meta.Rows == 0 {
 			_, err := s.c.ExecContext(ctx, "DROP TABLE main."+backupName(key))
 			return err
 		}
-		descriptor, err := json.Marshal(b.preimage)
+		descriptor, err := json.Marshal(meta)
 		if err != nil {
 			return err
 		}
-		digest, err := s.preimageDigest(ctx, key, string(descriptor), b.columns, b.Rows)
+		digest, err := s.preimageDigest(ctx, key, string(descriptor), b.columns, meta.Rows)
 		if err != nil {
 			return err
 		}
-		_, err = s.c.ExecContext(ctx, "INSERT INTO main.howl_checkpoint VALUES(?,?,?,?,?)", key, b.Generation, digest, b.columns, string(descriptor))
+		_, err = s.c.ExecContext(ctx, "INSERT INTO main.howl_checkpoint VALUES(?,?,?,?,?)", key, meta.Generation, digest, b.columns, string(descriptor))
 		return err
 	})
-	return b.Rows != 0, err
+	return meta.Rows != 0, err
 }

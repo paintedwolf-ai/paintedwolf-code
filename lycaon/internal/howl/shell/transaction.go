@@ -21,10 +21,12 @@ type transaction struct {
 	// Both are replaced, never changed, so a mark can keep them.
 	saved   map[string]*committed
 	covered map[string]bool
+	appends appended
 }
 type mark struct {
 	saved    map[string]*committed
 	covered  map[string]bool
+	appends  appendMark
 	affected int64
 	output   int
 	name     string
@@ -247,13 +249,14 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 		}
 		saved := proof{}
 		saved.merge(tx.deps)
-		tx.marks = append(tx.marks, mark{saved: tx.saved, covered: tx.covered, affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending)})
+		tx.marks = append(tx.marks, mark{saved: tx.saved, covered: tx.covered, appends: tx.appends.snapshot(), affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending)})
 	case "SAVEPOINT ROLLBACK":
 		m := tx.marks[index]
 		tx.affected = m.affected
 		s.discard(m.output)
 		tx.dirty = m.dirty
 		tx.saved, tx.covered = m.saved, m.covered
+		tx.appends.restore(m.appends)
 		tx.deps = proof{}
 		tx.deps.merge(m.deps)
 		tx.marks = tx.marks[:index+1]
