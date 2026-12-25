@@ -632,6 +632,12 @@ host_facts:
  - name: paintedwolf.database_limit
    type: bool
    diagnostic: true
+ - name: paintedwolf.database_limit_instructions
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_seconds
+   type: int
+   diagnostic: true
  - name: paintedwolf.database_partial
    type: bool
    diagnostic: true

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -441,6 +442,12 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 			if _, set := stop.Data[flag]; set != (flag == want) {
 				t.Fatalf("%s: %s set=%v in %v", kind, flag, set, stop.Data)
 			}
+		}
+	}
+	for _, reached := range []shell.Limit{{Time: 15 * time.Second}, {Instructions: 25_000_000}} {
+		stop := DatabaseStop(shell.BudgetExceeded, &shell.StatementError{Index: 1, Err: &reached}, shell.Result{})
+		if stop.Data["database_limit_seconds"] != int64(reached.Time/time.Second) || stop.Data["database_limit_instructions"] != reached.Instructions {
+			t.Fatalf("facts of %v: %v", &reached, stop.Data)
 		}
 	}
 	bare := DatabaseStop(shell.Stale, errors.New("lease lost"), shell.Result{})

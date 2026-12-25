@@ -146,8 +146,8 @@ func TestReaderKeepsItsTransactionAtEveryStep(t *testing.T) {
 }
 
 // Whichever step a write is stopped at, by its time limit or by its caller, the
-// database holds exactly what the result says was committed, and the next write
-// finds it free.
+// error says which of the two it was, the database holds exactly what the result
+// says was committed, and the next write finds it free.
 func TestStoppedWriteReportsWhatItSaved(t *testing.T) {
 	const insert = "INSERT INTO saved VALUES(1)"
 	for name, script := range map[string]struct {
@@ -167,6 +167,7 @@ func TestStoppedWriteReportsWhatItSaved(t *testing.T) {
 					rows := 0
 					invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE saved(n)")
 					failed := 0
+					ended := map[string]ErrorKind{"time": BudgetExceeded, "caller": Interrupted}[by]
 					for n := 1; ; n++ {
 						ctx, cancel := context.WithCancel(t.Context())
 						stop := func() { time.Sleep(sqlconn.StatementDeadline + time.Second) }
@@ -179,6 +180,9 @@ func TestStoppedWriteReportsWhatItSaved(t *testing.T) {
 						cancel()
 						if err != nil {
 							failed++
+							if Kind(err) != ended {
+								t.Fatalf("step %d: stopped as %v, want %v", n, Kind(err), ended)
+							}
 						}
 						if len(r.Commits) == script.commits {
 							rows++

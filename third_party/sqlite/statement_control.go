@@ -14,6 +14,10 @@ var ErrRowLimit = errors.New("SQLite result row limit")
 // values and bounds the variable-width bytes copied out by each Next call.
 func (c *conn) SetRawRowLimit(n int) { c.rowLimit = n }
 
+// ProgressInstructions is how many virtual machine instructions SQLite runs
+// between two calls of the statement's progress hook.
+const ProgressInstructions = 1000
+
 // SetStatementProgress joins the driver's cancellation hook on a dedicated
 // connection. Return true to interrupt. Pass nil after statement finalization.
 func (c *conn) SetStatementProgress(stop func() bool) {
@@ -27,7 +31,7 @@ func (c *conn) SetStatementProgress(stop func() bool) {
 		c.canceledRegistered = true
 	}
 	c.canceled.Store(0)
-	sqlite3.Xsqlite3_progress_handler(c.tls, c.db, 1000, cFuncPointer(canceledProgress), c.db)
+	sqlite3.Xsqlite3_progress_handler(c.tls, c.db, ProgressInstructions, cFuncPointer(canceledProgress), c.db)
 }
 
 func (c *conn) StatementEffects() (int64, int64) {

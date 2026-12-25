@@ -50,7 +50,8 @@ func checkProgressUntilClose(t *testing.T) {
 			}
 			return rows.Err()
 		})
-		if !errors.Is(err, ErrBudget) || seen >= 50000 {
+		var reached *Limit
+		if !errors.As(err, &reached) || *reached != (Limit{Instructions: 12 * sqlite.ProgressInstructions}) || seen >= 50000 {
 			t.Fatalf("%s fetched %d rows: %v", q, seen, err)
 		}
 		if q == "SELECT i FROM seq" && seen == 0 {
@@ -222,8 +223,18 @@ func TestMeterStopsAtItsDeadline(t *testing.T) {
 			var n int
 			return c.QueryRowContext(ctx, "SELECT 1").Scan(&n)
 		})
-		if waited := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || waited != StatementDeadline {
-			t.Fatalf("stopped after %v with %v, want %v after %v", waited, err, context.DeadlineExceeded, StatementDeadline)
+		var reached *Limit
+		if waited := time.Since(start); !errors.As(err, &reached) || *reached != (Limit{Time: StatementDeadline}) || waited != StatementDeadline {
+			t.Fatalf("stopped after %v with %v, want its own limit after %v", waited, err, StatementDeadline)
+		}
+		short, cancel := context.WithTimeout(t.Context(), StatementDeadline/2)
+		defer cancel()
+		err = Meter(short, c, StatementDeadline, func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		if errors.As(err, &reached) || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("caller's time ended: %v, want %v", err, context.DeadlineExceeded)
 		}
 		checkUnmetered(t, c)
 	})

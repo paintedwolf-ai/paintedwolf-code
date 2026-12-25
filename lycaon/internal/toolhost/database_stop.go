@@ -2,6 +2,8 @@ package toolhost
 
 import (
 	"errors"
+	"maps"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -52,6 +54,10 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		code = policycode.CommandDatabaseStateUnverified
 	case shell.BudgetExceeded:
 		data["database_limit"] = true
+		var limit *shell.Limit
+		if errors.As(err, &limit) {
+			maps.Copy(data, map[string]any{"database_limit_seconds": int64(limit.Time / time.Second), "database_limit_instructions": limit.Instructions})
+		}
 	case shell.ReviewDenied:
 		data["database_denied"] = true
 	case shell.Admission:
