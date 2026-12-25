@@ -4,6 +4,7 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 	"sync"
 
@@ -29,19 +30,39 @@ type State struct {
 	generations map[string]uint64
 	active      map[string]*Flight
 	gates       map[string]*admissionGate
+	// chats keeps the chat of each session once read; it never changes.
+	chats map[string]string
 }
 
-func New(store tree.Reader) *State { return &State{store: store} }
+func New(store tree.Reader) *State {
+	return &State{store: store, chats: make(map[string]string)}
+}
 
-func (m *State) RootID(ctx context.Context, sessionID string) string {
+func (m *State) chat(ctx context.Context, sessionID string) (string, error) {
 	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" || m == nil || m.store == nil {
-		return sessionID
+	m.mu.Lock()
+	rootID, known := m.chats[sessionID]
+	m.mu.Unlock()
+	if known {
+		return rootID, nil
 	}
-	if root := strings.TrimSpace(tree.RootID(ctx, m.store, sessionID)); root != "" {
-		return root
+	rootID, err := tree.RootOf(ctx, m.store, sessionID)
+	if err != nil {
+		return "", err
 	}
-	return sessionID
+	m.Know(sessionID, rootID)
+	return rootID, nil
+}
+
+// Know takes a session's chat from a caller that has read it, so that waiting
+// work needs no read to begin.
+func (m *State) Know(sessionID, rootID string) {
+	if rootID == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.chats[strings.TrimSpace(sessionID)] = rootID
 }
 
 type admissionGate struct {
@@ -87,7 +108,10 @@ func (m *State) Finish(rootID string, flight *Flight, err error) {
 }
 
 func (m *State) Capture(ctx context.Context, sessionID string) (Turn, error) {
-	rootID := m.RootID(ctx, sessionID)
+	rootID, err := m.chat(ctx, sessionID)
+	if err != nil {
+		return Turn{}, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.active[rootID] != nil {
@@ -105,11 +129,27 @@ func (m *State) MayDrain(token Turn) bool {
 	return m.active[token.root] == nil && m.generations[token.root] == token.generation
 }
 
-func (m *State) InProgress(ctx context.Context, sessionID string) bool {
-	rootID := m.RootID(ctx, sessionID)
-	if m == nil {
-		return false
+// InProgress reports whether the chat of a session is stopping. It reads only
+// while some chat is stopping, for a session that never took a turn or work here.
+func (m *State) InProgress(ctx context.Context, sessionID string) (bool, error) {
+	if m == nil || !m.anyStopping() {
+		return false, nil
 	}
+	rootID, err := m.chat(ctx, sessionID)
+	if err != nil {
+		return false, err
+	}
+	return m.Stopping(rootID), nil
+}
+
+func (m *State) anyStopping() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.active) > 0
+}
+
+// Stopping reports whether a chat is stopping, for a caller that holds its id.
+func (m *State) Stopping(rootID string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.active[rootID] != nil
@@ -117,17 +157,17 @@ func (m *State) InProgress(ctx context.Context, sessionID string) bool {
 
 // WithSessionTreeAdmission serializes new work against session stop.
 func (m *State) WithSessionTreeAdmission(ctx context.Context, sessionID string, fn func() error) error {
-	rootID := m.RootID(ctx, sessionID)
+	rootID, err := m.chat(ctx, sessionID)
+	if err != nil {
+		return err
+	}
 	gate := m.retainGate(rootID)
 	defer m.releaseGate(rootID, gate)
 	gate.mu.RLock()
 	defer gate.mu.RUnlock()
-	m.mu.Lock()
-	if m.active[rootID] != nil {
-		m.mu.Unlock()
+	if m.Stopping(rootID) {
 		return ErrStopping
 	}
-	m.mu.Unlock()
 	return fn()
 }
 
@@ -137,6 +177,7 @@ func (m *State) Forget(sessionID string) {
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	m.mu.Lock()
+	maps.DeleteFunc(m.chats, func(id, chat string) bool { return id == sessionID || chat == sessionID })
 	if m.active[sessionID] == nil {
 		delete(m.generations, sessionID)
 		if gate := m.gates[sessionID]; gate != nil && gate.refs == 0 {
@@ -177,7 +218,7 @@ func (m *State) Commit(ctx context.Context, rootID string, transition func(conte
 	defer m.releaseGate(rootID, gate)
 	gate.mu.Lock()
 	defer gate.mu.Unlock()
-	if m.InProgress(ctx, rootID) {
+	if m.Stopping(rootID) {
 		return nil, ErrStopping
 	}
 	// Only a committed decision advances the turn generation.

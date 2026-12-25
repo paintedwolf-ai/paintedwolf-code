@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type workerMintRule struct{}
@@ -29,7 +28,8 @@ func TestMintedWorkerOutputIsRememberedInItsParentChat(t *testing.T) {
 	testdbseed.InsertChildSession(t, db, "worker", "root")
 	_, err := db.ExecContext(t.Context(), "UPDATE sessions SET agent_type = 'implementer' WHERE id = 'worker'")
 	testutil.FailErr(t, "attach worker", err)
-	host := session.NewHost(store.NewSQL(db), session.Models{Limits: settings.DefaultSessionLimits()}, nil)
+	sessions := store.NewSQL(db)
+	host := session.NewHost(sessions, session.Models{Limits: settings.DefaultSessionLimits()}, nil)
 	host.ToolPolicy.SetMintedCredentialSource(func() policyfacts.MintedCredentialSource { return workerMintRule{} })
 	const value = "0123456789abcdef0123456789abcdef01234567"
 	calls := 0
@@ -40,7 +40,9 @@ func TestMintedWorkerOutputIsRememberedInItsParentChat(t *testing.T) {
 		}
 	})
 	for _, id := range []string{"other", "worker"} {
-		host.ToolPolicy.ObserveMintedCredential(t.Context(), &api.Session{ID: id}, "command", nil, "Access token was successfully created: "+value)
+		sess, err := sessions.Get(t.Context(), id)
+		testutil.FailErr(t, "read session", err)
+		host.ToolPolicy.ObserveMintedCredential(t.Context(), sess, "command", nil, "Access token was successfully created: "+value)
 	}
 	if calls != 1 {
 		t.Fatalf("remembered output %d times", calls)

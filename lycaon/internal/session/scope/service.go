@@ -2,6 +2,7 @@ package scope
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/git"
@@ -52,11 +53,15 @@ func (m *Service) Binding(ctx context.Context, sess *api.Session) (project.Bindi
 	if m == nil || m.store == nil || sess == nil {
 		return project.Binding{}, false, nil
 	}
-	bindingSessionID := strings.TrimSpace(sess.ID)
-	if sess.IsWorkerChild() {
-		bindingSessionID = sessiontree.RootID(ctx, m.store, bindingSessionID)
+	chatID := sessiontree.Root(sess)
+	if chatID == "" && sess.ID == "" {
+		// A chat that has not begun has no worktree.
+		return project.Binding{}, false, nil
 	}
-	row, ok, err := m.store.GetWorktreeBinding(ctx, bindingSessionID)
+	if chatID == "" {
+		return project.Binding{}, false, fmt.Errorf("session %s names no chat", sess.ID)
+	}
+	row, ok, err := m.store.GetWorktreeBinding(ctx, chatID)
 	if err != nil {
 		return project.Binding{}, false, err
 	}

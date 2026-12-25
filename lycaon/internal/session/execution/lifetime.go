@@ -2,7 +2,6 @@ package execution
 
 import (
 	"context"
-
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -11,6 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
+	"github.com/lycaon/lycaon/internal/session/tree"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Lifetime owns prompt exclusion, cancellation, and the project runtime lease.
@@ -41,9 +42,11 @@ func (m *Lifetime) ClaimTurn(projectID, turnID string) func() {
 	return m.projectLiveness.ClaimTurn(projectID, turnID)
 }
 
-func (m *Lifetime) Attach(parent context.Context, sessionID string) context.Context {
+// Attach makes a turn stoppable. A turn that cannot tell whether its chat is
+// stopping does not begin.
+func (m *Lifetime) Attach(parent context.Context, sessionID string) (context.Context, error) {
 	if m == nil {
-		return parent
+		return parent, nil
 	}
 	ctx, cancel := context.WithCancelCause(parent)
 	// The stop context ignores the turn deadline.
@@ -53,10 +56,22 @@ func (m *Lifetime) Attach(parent context.Context, sessionID string) context.Cont
 		stopCancel()
 	})
 	// Catch stop beginning before cancellation registration.
-	if m.Gate != nil && m.Gate.InProgress(parent, sessionID) {
-		m.CancelByUser(sessionID)
+	if m.Gate != nil {
+		if stopping, err := m.Gate.InProgress(parent, sessionID); err != nil {
+			m.Cancel(sessionID)
+			return nil, err
+		} else if stopping {
+			m.CancelByUser(sessionID)
+		}
 	}
-	return hitl.WithStopContext(ctx, stop)
+	return hitl.WithStopContext(ctx, stop), nil
+}
+
+// Know lets a running turn see a stop of its chat, and settle, without a read.
+func (m *Lifetime) Know(sess *api.Session) {
+	if m != nil && m.Gate != nil && sess != nil {
+		m.Gate.Know(sess.ID, tree.Root(sess))
+	}
 }
 
 var ErrUserCancelled = lifecycle.ErrUserStopped

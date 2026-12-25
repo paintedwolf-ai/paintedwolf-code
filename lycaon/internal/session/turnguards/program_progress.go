@@ -29,7 +29,7 @@ func (m *Service) ProgramProgressState(ctx context.Context, sessionID string) (p
 }
 
 func (m *Service) progressPrerequisitesWithSnapshot(ctx context.Context, sess *api.Session) (progress.PrerequisiteState, progress.Snapshot) {
-	root := sessiontree.RootID(ctx, m.store, sess.ID)
+	root := sessiontree.Root(sess)
 	var snapshot progress.Snapshot
 	if m.progress != nil {
 		snapshot, _ = m.progress.Snapshot(ctx, root)

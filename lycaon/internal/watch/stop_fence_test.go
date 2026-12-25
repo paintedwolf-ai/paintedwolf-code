@@ -278,3 +278,37 @@ func TestHumanCancelSelectedWaitVsIdleWakeAndRestartStopReconcile(t *testing.T) 
 		t.Fatalf("restart recovery left watch non-canceled: %+v", racedView)
 	}
 }
+
+// While it is unknown whether the chat is stopping, no watch starts and no
+// output is handed over; both go on once the answer can be read.
+func TestWatchesWaitForAnUnreadStop(t *testing.T) {
+	store, _, _, owner := openTestWatchStore(t)
+	unread := errors.New("store unavailable")
+	var failed error
+	store.SetTreeStoppingFunc(func(context.Context, string) (bool, error) { return false, failed })
+	register := func() error {
+		_, err := store.Register(t.Context(), RegisterRequest{
+			Owner: owner, Delivery: DeliveryCollect, Repeat: true,
+			Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone}},
+		})
+		return err
+	}
+	collect := func() error {
+		_, _, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:unread"})
+		return err
+	}
+	stopped := func() error {
+		_, err := store.IsSessionStopped(t.Context(), owner.SessionID)
+		return err
+	}
+	for name, ask := range map[string]func() error{"register": register, "collect": collect, "ask": stopped} {
+		failed = unread
+		if err := ask(); !errors.Is(err, unread) {
+			t.Errorf("%s with an unread stop: %v", name, err)
+		}
+		failed = nil
+		if err := ask(); err != nil {
+			t.Errorf("%s with the stop readable: %v", name, err)
+		}
+	}
+}

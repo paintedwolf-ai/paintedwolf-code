@@ -46,7 +46,7 @@ type Store struct {
 	onLeaseWake           LeaseWakeFunc
 	wakeGate              AmbientWakeGate
 	wakes                 wakeWorkers
-	treeStopping          func(sessionID string) bool
+	treeStopping          func(ctx context.Context, sessionID string) (bool, error)
 	onProcessKickTransfer func(sessionID, handle string)
 	onProcessObserve      func(sessionID, handle string)
 	matchReceiptMint      MatchReceiptMint
@@ -249,7 +249,7 @@ func (s *Store) SetAmbientWakeGate(gate AmbientWakeGate) {
 	s.mu.Unlock()
 }
 
-func (s *Store) SetTreeStoppingFunc(fn func(sessionID string) bool) {
+func (s *Store) SetTreeStoppingFunc(fn func(ctx context.Context, sessionID string) (bool, error)) {
 	if s == nil {
 		return
 	}
@@ -258,14 +258,25 @@ func (s *Store) SetTreeStoppingFunc(fn func(sessionID string) bool) {
 	s.mu.Unlock()
 }
 
-func isTreeStopping(s *Store, sessionID string) bool {
+func isTreeStopping(ctx context.Context, s *Store, sessionID string) (bool, error) {
 	if s == nil || strings.TrimSpace(sessionID) == "" {
-		return false
+		return false, nil
 	}
 	s.mu.RLock()
 	fn := s.treeStopping
 	s.mu.RUnlock()
-	return fn != nil && fn(strings.TrimSpace(sessionID))
+	if fn == nil {
+		return false, nil
+	}
+	return fn(ctx, strings.TrimSpace(sessionID))
+}
+
+// isStoppedOrStopping joins the stored stop with one still under way.
+func isStoppedOrStopping(ctx context.Context, tx *sql.Tx, s *Store, sessionID string) (bool, error) {
+	if stopped, err := isStoppedTx(ctx, tx, sessionID); err != nil || stopped {
+		return stopped, err
+	}
+	return isTreeStopping(ctx, s, sessionID)
 }
 
 func (s *Store) TriggerAmbientWake(ctx context.Context, sessionID string) (bool, error) {

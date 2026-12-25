@@ -40,7 +40,7 @@ func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api
 	if strings.TrimSpace(currentRev) == "" || strings.TrimSpace(currentRoot) == "" {
 		return nil
 	}
-	rootID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
+	rootID := sessiontree.Root(sess)
 	if strings.TrimSpace(rootID) == "" {
 		rootID = sess.ID
 	}

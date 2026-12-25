@@ -13,7 +13,9 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/execution"
+	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/turnclock"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -23,7 +25,7 @@ import (
 
 type stubGate struct{ inProgress bool }
 
-func (g stubGate) InProgress(context.Context, string) bool { return g.inProgress }
+func (g stubGate) InProgress(context.Context, string) (bool, error) { return g.inProgress, nil }
 
 type stubWorkflowPhases struct{}
 
@@ -95,6 +97,99 @@ func TestFinishAndSettlePendingPreservesCloseoutBlockedWithoutFailingTurn(t *tes
 	testutil.FailErr(t, "read settled session", err)
 	if updated.Status != api.SessionStatusIdle {
 		t.Fatalf("session status = %s, want idle", updated.Status)
+	}
+}
+
+type unreadGate struct{ err error }
+
+func (g *unreadGate) InProgress(context.Context, string) (bool, error) { return false, g.err }
+
+type unreadableChats struct {
+	loopwakeSessions
+	err error
+}
+
+func (c *unreadableChats) Get(ctx context.Context, id string) (*api.Session, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
+	return c.loopwakeSessions.Get(ctx, id)
+}
+
+func busySettlement(t *testing.T, gate func(*store.Repositories) Gate) (*Service, *store.Repositories, string) {
+	t.Helper()
+	sessionStore := storetest.New(t, "proj-1")
+	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, "proj-1")
+	testutil.FailErr(t, "create session", err)
+	testutil.FailErr(t, "mark session busy", sessionStore.Sessions.SetSessionStatus(t.Context(), sess.ID, api.SessionStatusBusy))
+	status := execution.NewStatus(sessionStore.Sessions, sessionStore.Transcript)
+	status.SetPublisher(&events.Publisher{Hub: events.NewMemoryHub()})
+	svc := New(sessionStore.Sessions, gate(sessionStore), &promptstate.MutexRegistry{}, status, nil, &batchcontrol.Service{})
+	svc.SetRuntime(coordinator.NewRuntime(coordinator.RuntimeDeps{}))
+	return svc, sessionStore, sess.ID
+}
+
+// A running turn knows its chat, so its own end settles it: whether it is
+// stopping needs no read, also while another chat stops.
+func TestARunningTurnSettlesWithoutReadingItsChat(t *testing.T) {
+	ctx := t.Context()
+	chats := &unreadableChats{}
+	var gate *lifecycle.State
+	svc, sessionStore, id := busySettlement(t, func(st *store.Repositories) Gate {
+		chats.loopwakeSessions = st.Sessions
+		gate = lifecycle.New(chats)
+		return gate
+	})
+	sess, err := sessionStore.Sessions.Get(ctx, id)
+	testutil.FailErr(t, "read session", err)
+	(&execution.Lifetime{Gate: gate}).Know(sess)
+	chats.err = errors.New("store cannot be read")
+	gate.Begin("another chat")
+
+	svc.Begin(id)
+	testutil.FailErr(t, "finish turn", svc.Finish(ctx, id, false, false, ""))
+	testutil.FailErr(t, "settle turn", svc.SettlePending(ctx, id))
+	settled, err := sessionStore.Sessions.Get(ctx, id)
+	testutil.FailErr(t, "read settled session", err)
+	if settled.Status != api.SessionStatusIdle || svc.Pending(id) {
+		t.Fatalf("session is %s, pending %v", settled.Status, svc.Pending(id))
+	}
+}
+
+// A settlement that cannot learn whether its chat is stopping keeps its place
+// through every stop that ends before the store works again. The blocked
+// settlement of an exhausted read recovery waits the same way.
+func TestTheEndOfAStopSettlesWhatWaitedForIt(t *testing.T) {
+	ctx := t.Context()
+	for name, settle := range map[string]func(*Service, string) error{
+		"finished turn": func(svc *Service, id string) error {
+			svc.Begin(id)
+			return errors.Join(svc.Finish(ctx, id, false, false, ""), svc.SettlePending(ctx, id))
+		},
+		"exhausted recovery": func(svc *Service, id string) error {
+			return svc.SettleBlocked(ctx, id, api.SessionIdleDispositionTurnError, ReadFailureCode)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gate := &unreadGate{err: errors.New("store cannot be read")}
+			svc, sessionStore, id := busySettlement(t, func(*store.Repositories) Gate { return gate })
+			if err := settle(svc, id); !errors.Is(err, gate.err) {
+				t.Fatalf("settle while the stop is not known: %v", err)
+			}
+			svc.SettleAfterStop(ctx)
+			held, err := sessionStore.Sessions.Get(ctx, id)
+			testutil.FailErr(t, "read held session", err)
+			if held.Status != api.SessionStatusBusy || !svc.Pending(id) {
+				t.Fatalf("session is %s, pending %v, before the store could be read", held.Status, svc.Pending(id))
+			}
+			gate.err = nil
+			svc.SettleAfterStop(ctx)
+			settled, err := sessionStore.Sessions.Get(ctx, id)
+			testutil.FailErr(t, "read settled session", err)
+			if settled.Status != api.SessionStatusIdle || svc.Pending(id) {
+				t.Fatalf("session is %s, pending %v", settled.Status, svc.Pending(id))
+			}
+		})
 	}
 }
 

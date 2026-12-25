@@ -456,12 +456,20 @@ func (m *Service) failUndecodableSubmission(ctx context.Context, submissionID st
 	return errors.Join(decodeErr, finishErr)
 }
 
-// RecoverPromptSubmissions resolves work interrupted by host exit.
-func (m *Service) RecoverPromptSubmissions(ctx context.Context) ([]string, error) {
+// RecoverPromptSubmissions resolves work interrupted by host exit. The chat of
+// each prompt comes with it, so that none has to be read before its turn.
+func (m *Service) RecoverPromptSubmissions(ctx context.Context) ([]store.QueuedPrompt, error) {
 	if m == nil || (m.sessionStore == nil || m.submissionStore == nil || m.people == nil) {
 		return nil, fmt.Errorf("prompt manager unavailable")
 	}
-	return m.submissionStore.RecoverPromptSubmissions(ctx)
+	queued, err := m.submissionStore.RecoverPromptSubmissions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, prompt := range queued {
+		m.Gate.Know(prompt.SessionID, prompt.ChatID)
+	}
+	return queued, nil
 }
 
 func (m *Service) GetPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, error) {

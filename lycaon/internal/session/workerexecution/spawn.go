@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -65,6 +66,7 @@ func (m *Service) SpawnChild(ctx context.Context, parentID string, req api.Spawn
 	if err != nil {
 		return nil, err
 	}
+	m.gate.Know(child.ID, tree.Root(child))
 	return child, nil
 }
 

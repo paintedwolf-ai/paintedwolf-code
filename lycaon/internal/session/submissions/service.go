@@ -29,7 +29,7 @@ type Submissions interface {
 	GetPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, error)
 	ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error)
 	PutPromptSubmission(ctx context.Context, in store.PromptSubmission) (*store.PromptSubmission, bool, error)
-	RecoverPromptSubmissions(ctx context.Context) ([]string, error)
+	RecoverPromptSubmissions(ctx context.Context) ([]store.QueuedPrompt, error)
 }
 
 type People interface {

@@ -1,6 +1,8 @@
 package scope
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/project"
@@ -49,5 +51,31 @@ func TestBoundChatToolRootsMatchTheWorkspaceRoots(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+type unreadSessions struct{ fakeScopeStore }
+
+func (unreadSessions) Get(context.Context, string) (*api.Session, error) {
+	return nil, errors.New("store unavailable")
+}
+
+// A worker at any depth works in its chat's worktree, never in the project's own
+// folder because the sessions above it could not be read.
+func TestAWorkerIsBoundToItsChatsWorktreeWithoutReadingTheTree(t *testing.T) {
+	bound := map[string]*store.WorktreeBinding{"chat": {WorktreeID: "w1", SessionID: "chat", WorktreePath: "/worktree"}}
+	svc := New(unreadSessions{fakeScopeStore{bindings: bound}})
+	for _, sess := range []*api.Session{
+		{ID: "chat"},
+		{ID: "worker", ParentSessionID: "chat", RootSessionID: "chat"},
+		{ID: "nested", ParentSessionID: "worker", RootSessionID: "chat"},
+	} {
+		binding, ok, err := svc.Binding(t.Context(), sess)
+		if err != nil || !ok || binding.WorktreePath != "/worktree" {
+			t.Errorf("%s: binding %+v, bound %v, %v", sess.ID, binding, ok, err)
+		}
+	}
+	if _, _, err := svc.Binding(t.Context(), &api.Session{ID: "lost", ParentSessionID: "worker"}); err == nil {
+		t.Error("a worker that names no chat counts as unbound")
 	}
 }

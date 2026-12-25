@@ -2,9 +2,9 @@ package spendguard
 
 import (
 	"context"
+	"fmt"
 	"github.com/lycaon/lycaon/internal/cost"
 	"log/slog"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -20,20 +20,19 @@ type Costs interface {
 	ClearSpendWarning(context.Context, string) error
 }
 type Service struct {
-	store    tree.Reader
 	limits   Limits
 	cost     Costs
 	runSpend func(context.Context, string) (cost.RunSpend, error)
 }
 
-func New(store tree.Reader, limits Limits, costs Costs) *Service {
-	return &Service{store: store, limits: limits, cost: costs}
+func New(limits Limits, costs Costs) *Service {
+	return &Service{limits: limits, cost: costs}
 }
 func (s *Service) ClaimWarning(ctx context.Context, sess *api.Session, ceilingUSD float64) bool {
 	if s == nil || s.cost == nil || sess == nil || sess.IsWorkerChild() || ceilingUSD <= 0 {
 		return false
 	}
-	scopeID := s.scopeID(ctx, sess.ID, sess)
+	scopeID := tree.Root(sess)
 	claimed, err := s.cost.ClaimSpendWarning(ctx, scopeID, ceilingUSD)
 	if err != nil {
 		slog.WarnContext(ctx, "claim spend warning", "session_id", scopeID, "error", err)
@@ -94,6 +93,9 @@ func (m *Service) State(ctx context.Context, sessionID string, sess *api.Session
 	if m == nil {
 		return CeilingState{}, nil
 	}
+	if tree.Root(sess) == "" {
+		return CeilingState{}, fmt.Errorf("session %s names no chat to count spending for", sessionID)
+	}
 	cfg := m.limits.Effective(ctx, sess)
 	var execution CeilingState
 	if m.runSpend != nil {
@@ -112,7 +114,7 @@ func (m *Service) State(ctx context.Context, sessionID string, sess *api.Session
 	if m.cost == nil || !cfg.SpendCeilingEnabled || cfg.SessionSpendCeilingUSD <= 0 {
 		return execution, nil
 	}
-	summary, err := m.cost.Summary(ctx, api.CostScopeSession, m.scopeID(ctx, sessionID, sess), "")
+	summary, err := m.cost.Summary(ctx, api.CostScopeSession, tree.Root(sess), "")
 	if err != nil {
 		return CeilingState{}, err
 	}
@@ -160,15 +162,4 @@ func (m *Service) Check(ctx context.Context, sessionID string, sess *api.Session
 		return st.ReachedError()
 	}
 	return nil
-}
-
-// scopeID resolves the root billing scope.
-func (m *Service) scopeID(ctx context.Context, sessionID string, sess *api.Session) string {
-	if sess != nil && strings.TrimSpace(sess.ParentSessionID) == "" {
-		return sessionID
-	}
-	if root := tree.RootID(ctx, m.store, sessionID); strings.TrimSpace(root) != "" {
-		return root
-	}
-	return sessionID
 }

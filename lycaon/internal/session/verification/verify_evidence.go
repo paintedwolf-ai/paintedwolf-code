@@ -216,7 +216,7 @@ func (m *Service) GateState(ctx context.Context, sess *api.Session, history []ap
 	if m == nil || m.evidenceStore == nil || sess == nil {
 		return false, false, false
 	}
-	runID := strings.TrimSpace(sessiontree.RootID(ctx, m.sessionStore, sess.ID))
+	runID := strings.TrimSpace(sessiontree.Root(sess))
 	if runID == "" {
 		return false, false, false
 	}
