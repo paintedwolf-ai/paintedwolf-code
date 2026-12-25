@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -37,11 +38,23 @@ type stopAtTurn struct {
 	step promptStep
 	stop func()
 	once sync.Once
+	// reached says that a turn came to the step.
+	reached atomic.Bool
+}
+
+// checkReached fails, after a drain, if no turn came to the step: then nothing
+// has asked for the stop.
+func (s *stopAtTurn) checkReached(t *testing.T) {
+	t.Helper()
+	if !s.reached.Load() {
+		t.Fatalf("no turn came to %q", s.step)
+	}
 }
 
 func (s *stopAtTurn) reach(ctx context.Context, step promptStep) {
 	if step == s.step {
 		s.once.Do(func() {
+			s.reached.Store(true)
 			go s.stop()
 			<-ctx.Done()
 		})
@@ -171,7 +184,8 @@ func TestAStoppedPromptStandsInTheChatOrInTheDraft(t *testing.T) {
 					<-stopBegun.begun
 					lock.Unlock()
 				default:
-					go drain()
+					drain()
+					turns.checkReached(t)
 				}
 				testutil.FailErr(t, "stop", <-stopped)
 				<-drained

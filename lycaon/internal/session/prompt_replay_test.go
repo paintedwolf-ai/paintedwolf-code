@@ -379,6 +379,7 @@ func TestAStopDuringTheSecondRunLeavesEachTextOnce(t *testing.T) {
 				stopped := make(chan error, 1)
 				after.turns.step, after.turns.stop = step, func() { stopped <- after.Stops.Abort(ctx, after.session, "user stopped") }
 				after.Submissions.DrainQueue(ctx, after.session)
+				after.turns.checkReached(t)
 				testutil.FailErr(t, "stop", <-stopped)
 				after.checkSettled(t, "after the stop", after.Host, texts)
 				testutil.FailErr(t, "stop again", after.Stops.Abort(ctx, after.session, "user stopped"))
