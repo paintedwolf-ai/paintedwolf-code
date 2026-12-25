@@ -1114,3 +1114,85 @@ func TestRefusedSentContinuationAfterRestartIsNotContinuation(t *testing.T) {
 		})
 	}
 }
+
+func TestRefusedLinkedPairStaysPendingWhenMessageInsertFails(t *testing.T) {
+	ctx := t.Context()
+	repos := storetest.New(t, testdbseed.DefaultProjectID)
+	tracker := costtest.NewTracker(t, stubSpendPricer{})
+	lim := settings.DefaultSessionLimits()
+	lim.SpendCeilingEnabled = true
+	lim.SessionSpendCeilingUSD = 5
+	mgr := NewHost(repos, Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: lim, Cost: tracker}, toolstest.NewRegistry())
+
+	sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, t.TempDir())
+	testutil.FailErr(t, "mark session busy", repos.Sessions.UpdateSession(ctx, sess.ID, func(current *api.Session) {
+		current.Status = api.SessionStatusBusy
+	}))
+
+	firstText := "First linked prompt."
+	secondText := "Second linked prompt."
+	row1, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), firstText, promptinput.Input{TurnKind: turnkind.User, Text: firstText})
+	testutil.FailErr(t, "admit first prompt", err)
+	testutil.FailErr(t, "place first draft", mgr.Submissions.RouteDraft(ctx, row1, firstText))
+	row2, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), secondText, promptinput.Input{TurnKind: turnkind.User, Text: secondText})
+	testutil.FailErr(t, "admit second prompt", err)
+	testutil.FailErr(t, "place second draft", mgr.Submissions.RouteDraft(ctx, row2, secondText))
+
+	draft := mgr.Chats.Drafts.Snapshot(sess.ID)
+	_, err = mgr.Chats.Drafts.Link(ctx, sess.ID, draft.Revision, []string{row1.ID, row2.ID})
+	testutil.FailErr(t, "link drafts", err)
+
+	testutil.FailErr(t, "mark session idle", repos.Sessions.UpdateSession(ctx, sess.ID, func(current *api.Session) {
+		current.Status = api.SessionStatusIdle
+	}))
+	recordSessionSpend(t, tracker, sess.ID, 6)
+
+	_, err = repos.DB().ExecContext(ctx, `CREATE TRIGGER no_turn BEFORE INSERT ON turns BEGIN SELECT RAISE(ABORT, 'no turn opens'); END`)
+	testutil.FailErr(t, "keep turns from opening", err)
+	_, err = repos.DB().ExecContext(ctx, `CREATE TRIGGER no_message BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'message insert fails'); END`)
+	testutil.FailErr(t, "fail message insert", err)
+
+	testutil.FailErr(t, "drain refused linked pair", mgr.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+
+	msgs, err := repos.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "read transcript after failed refusal write", err)
+	if len(msgs) != 0 {
+		t.Fatalf("messages = %+v, want none after rolled-back refusal write", msgs)
+	}
+	for i, id := range []string{row1.ID, row2.ID} {
+		stored, err := repos.Submissions.GetPromptSubmission(ctx, id)
+		testutil.FailErr(t, "read receipt after failed refusal write", err)
+		if stored.Status != store.PromptSubmissionRunning {
+			t.Fatalf("receipt %d status = %s, want running (unclosed pending recovery)", i, stored.Status)
+		}
+	}
+
+	// Simulate restart: drop fault triggers and recover submissions into the queue.
+	_, err = repos.DB().ExecContext(ctx, `DROP TRIGGER no_message; DROP TRIGGER no_turn;`)
+	testutil.FailErr(t, "drop fault triggers", err)
+	after := NewHost(repos, Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: lim, Cost: tracker}, toolstest.NewRegistry())
+	_, err = after.Submissions.RecoverPromptSubmissions(ctx)
+	testutil.FailErr(t, "recover after restart", err)
+
+	for i, id := range []string{row1.ID, row2.ID} {
+		stored, err := repos.Submissions.GetPromptSubmission(ctx, id)
+		testutil.FailErr(t, "read receipt after restart", err)
+		if stored.Status != store.PromptSubmissionQueued {
+			t.Fatalf("receipt %d status after restart = %s, want queued", i, stored.Status)
+		}
+	}
+	recovered := after.Chats.Drafts.Snapshot(sess.ID)
+	if len(recovered.QueueItems) != 2 {
+		t.Fatalf("recovered queue items = %d, want 2: %+v", len(recovered.QueueItems), recovered.QueueItems)
+	}
+	if recovered.QueueItems[0].ID != row1.ID || recovered.QueueItems[1].ID != row2.ID {
+		t.Fatalf("recovered order = [%s, %s], want [%s, %s]",
+			recovered.QueueItems[0].ID, recovered.QueueItems[1].ID, row1.ID, row2.ID)
+	}
+	if recovered.QueueItems[0].GroupID == "" || recovered.QueueItems[0].GroupID != recovered.QueueItems[1].GroupID {
+		t.Fatalf("recovered link groups = [%q, %q], want same non-empty group",
+			recovered.QueueItems[0].GroupID, recovered.QueueItems[1].GroupID)
+	}
+}

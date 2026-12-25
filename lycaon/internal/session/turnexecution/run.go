@@ -269,7 +269,10 @@ func (m *Service) refuseTurn(ctx context.Context, id string, sess *api.Session, 
 				return m.submissions.FailRefusedPromptsTx(ctx, tx, ids, failure)
 			}
 		}
-		return errors.Join(refusal, err, m.Transcript.PreserveAcceptedPrompt(ctx, id, in, settle))
+		if preserveErr := m.Transcript.PreserveAcceptedPrompt(ctx, id, in, settle); preserveErr != nil {
+			return errors.Join(refusal, err, preserveErr, store.ErrSettlementPending)
+		}
+		return errors.Join(refusal, err)
 	}
 	refusal = errors.Join(refusal, m.Transcript.PreserveAcceptedPrompt(ctx, id, in, nil))
 	return errors.Join(refusal, m.Turns.Finish(ctx, turn, "", nil, refusal))
