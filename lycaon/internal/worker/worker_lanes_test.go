@@ -724,8 +724,8 @@ func newRetainedLaneFixture(t *testing.T, initialFiles map[string][]byte, multiR
 	}
 
 	merge := &MergeService{
-		Queue: q, Branches: q.Branches, Store: services.Promotions,
-		Sessions: q, DataDir: dataDir, Workspace: manager, Lanes: lanes, Projects: projects,
+		Queue: services.Tasks, Branches: q.Branches, Store: services.Promotions,
+		Sessions: services.Tasks, DataDir: dataDir, Workspace: manager, Lanes: lanes, Projects: projects,
 	}
 	return &retainedLaneFixture{
 		source: source, extraRoot: extraRoot, roots: roots, db: sqlDB, queue: q,

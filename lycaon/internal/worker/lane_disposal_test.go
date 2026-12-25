@@ -712,7 +712,7 @@ func testI21KeepTheirsMissingCheckpointPath(t *testing.T) {
 // unrelated or refreshed results untouched.
 func TestI35RejectionFollowsActualBaseTransitively(t *testing.T) {
 	f := newWorkerToolsFixture(t)
-	merge := &MergeService{Queue: f.queue, Branches: f.queue.Branches, Store: f.promotions, Sessions: f.queue, DataDir: t.TempDir()}
+	merge := &MergeService{Queue: f.queue.reads, Branches: f.queue.Branches, Store: f.promotions, Sessions: f.queue.reads, DataDir: t.TempDir()}
 
 	// Worker A: round 1 (job-a1) -> round 2 (job-a2) on same lane.
 	f.deliverWith(t, "job-a1", "cp-a1")

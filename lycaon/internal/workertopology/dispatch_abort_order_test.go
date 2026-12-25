@@ -251,7 +251,7 @@ func (f *topoFixture) requireEnded() {
 // to report to its coordinator.
 func (f *topoFixture) requireOutcomesOnlyOfRounds() {
 	f.t.Helper()
-	pending, err := f.sql.ListPendingOutcomes(f.t.Context())
+	pending, err := f.tasks.ListPendingOutcomes(f.t.Context())
 	testutil.FailErr(f.t, "pending outcomes", err)
 	began := 0
 	for _, u := range f.units {

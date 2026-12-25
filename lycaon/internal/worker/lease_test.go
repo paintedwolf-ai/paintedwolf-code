@@ -165,7 +165,7 @@ func TestExpiredClaimRetryWakesClaimer(t *testing.T) {
 
 func TestProviderOutageDelaysWorkerClaimsAcrossRestart(t *testing.T) {
 	ctx := t.Context()
-	db := testdbfixture.Open(t, "queue.store.db")
+	db := testdbfixture.Open(t, "queue.db")
 	testdbseed.InsertSession(t, db, "parent", testdbseed.DefaultProjectID)
 	now := time.Now()
 	open := func() *SQLQueue {

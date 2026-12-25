@@ -18,7 +18,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func newOrderedFixture(t *testing.T) (*db.Store, *worker.SQLServices, *workerrecords.Store, *workerops.Service, workerrecords.Actor, workerrecords.Actor, string) {
+func newOrderedFixture(t *testing.T) (*db.Store, worker.SQLServices, *workerrecords.Store, *workerops.Service, workerrecords.Actor, workerrecords.Actor, string) {
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, "send_settlement.db")
 	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
@@ -228,7 +228,7 @@ func TestInstructStartsRoundWhenSettlementCommitsBeforeAppend(t *testing.T) {
 
 	var completeErr error
 	svc.Reader.Jobs = &settlingOnSecondRead{
-		Jobs: q,
+		Jobs: services.Tasks,
 		settle: func() {
 			_, completeErr = q.Complete(t.Context(), claimed, api.WorkerResult{
 				Status:           string(api.WorkerSummaryStatusComplete),
