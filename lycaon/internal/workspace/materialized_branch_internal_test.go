@@ -3,8 +3,10 @@ package workspace
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -285,6 +287,67 @@ func TestRestartReDerivesChangesAndRepositoryState(t *testing.T) {
 		t.Fatalf("the worker's commit left the checkpoint: refs=%v want %s", manifest.PrivateGit.Refs, commit)
 	}
 	testutil.FailErr(t, "destroy", next.DestroyWorkerWorkspace(t.Context(), &Binding{ID: "job-restart", Root: root}))
+}
+
+// In a linked worktree and in a submodule .git is a file that names the repository.
+func TestAWorkerReopensWhereDotGitIsAFile(t *testing.T) {
+	for name, project := range map[string]func(t *testing.T, repository string) string{
+		"linked worktree": func(t *testing.T, repository string) string {
+			linked := filepath.Join(filepath.Dir(repository), "linked")
+			gittest.Run(t, repository, "worktree", "add", "-q", "-b", "topic", linked)
+			return linked
+		},
+		"submodule": func(t *testing.T, repository string) string {
+			library := filepath.Join(filepath.Dir(repository), "library")
+			testutil.FailErr(t, "mkdir", os.Mkdir(library, 0o755))
+			testutil.FailErr(t, "write", os.WriteFile(filepath.Join(library, "lib.go"), []byte("package lib\n"), 0o644))
+			gittest.InitCommit(t, library, "library")
+			gittest.Run(t, repository, "-c", "protocol.file.allow=always", "submodule", "add", "-q", library, "lib")
+			gittest.CommitAll(t, repository, "add the library")
+			return repository
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			parent, err := filepath.EvalSymlinks(t.TempDir())
+			testutil.FailErr(t, "resolve", err)
+			repository := filepath.Join(parent, "repository")
+			testutil.FailErr(t, "mkdir", os.Mkdir(repository, 0o755))
+			testutil.FailErr(t, "write", os.WriteFile(filepath.Join(repository, "main.go"), []byte("package main\n"), 0o644))
+			gittest.InitCommit(t, repository, "initial")
+			source := project(t, repository)
+
+			branches := t.TempDir()
+			const job = "job-reopen"
+			first := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+			binding, err := first.CreateWorkerWorkspace(t.Context(), source, job)
+			testutil.FailErr(t, "create", err)
+			root := binding.Root
+			testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(root, "main.go"), []byte("package edited\n"), 0o644))
+			gittest.Run(t, root, "add", "main.go")
+			gittest.Run(t, root, "commit", "-q", "-m", "worker commit")
+			commit := strings.TrimSpace(gittest.Run(t, root, "rev-parse", "HEAD"))
+
+			releaseBranchClaimState(root)
+			sharedBranchViews.Delete(filepath.Clean(root))
+			next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+			_, err = next.RecoverWorkerViews(t.Context())
+			testutil.FailErr(t, "reopen the worker", err)
+			handled, err := PublishBranchCheckpoint(t.Context(), root)
+			testutil.FailErr(t, "publish after reopening", err)
+			storeDir, checkpointID, ok := BranchCheckpoint(root)
+			if !handled || !ok {
+				t.Fatalf("the reopened worker published nothing: handled %t, checkpoint %t", handled, ok)
+			}
+			store, err := checkpoint.NewStore(storeDir)
+			testutil.FailErr(t, "open store", err)
+			manifest, err := store.LoadManifest(checkpointID)
+			testutil.FailErr(t, "load manifest", err)
+			if !slices.Contains(slices.Collect(maps.Values(manifest.PrivateGit.Refs)), commit) {
+				t.Fatalf("the worker's commit left the checkpoint: refs=%v want %s", manifest.PrivateGit.Refs, commit)
+			}
+			testutil.FailErr(t, "destroy", next.DestroyWorkerWorkspace(t.Context(), &Binding{ID: job, Root: root}))
+		})
+	}
 }
 
 func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
