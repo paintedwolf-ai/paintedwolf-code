@@ -153,14 +153,36 @@ func (sub *sqlSubmissions) InterruptRunningPromptSubmissionsBySession(ctx contex
 	return nil
 }
 
-// ReturnUnopenedPromptSubmissions lets the prompts wait again that a stop met
-// between their claim and their turn, and returns them.
-func (sub *sqlSubmissions) ReturnUnopenedPromptSubmissions(ctx context.Context, sessionID string) ([]string, error) {
-	ids, err := sub.core.queries.ReturnUnopenedPromptSubmissions(ctx, sessionID)
+// ReturnStoppedPromptSubmissions lets every claimed prompt wait again that a stop
+// met before its turn was at work. It returns those that had opened nothing; the
+// others wait to run an interrupted turn again.
+func (sub *sqlSubmissions) ReturnStoppedPromptSubmissions(ctx context.Context, sessionID string) ([]string, error) {
+	tx, err := sub.core.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("return the prompts that opened no turn: %w", err)
+		return nil, fmt.Errorf("begin the return of stopped prompts: %w", err)
 	}
-	return ids, nil
+	defer func() { _ = tx.Rollback() }()
+	queries := sub.core.queries.WithTx(tx)
+	pending, err := queries.ListPendingPromptOpenings(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list what the stopped prompts opened: %w", err)
+	}
+	var unopened []string
+	for _, row := range pending {
+		if row.Status != string(PromptSubmissionRunning) || row.Opening != "" && row.TurnStatus != string(TurnStatusRecovering) {
+			continue
+		}
+		if err := queries.ReturnPromptSubmission(ctx, row.ID); err != nil {
+			return nil, fmt.Errorf("return stopped prompt %s: %w", row.ID, err)
+		}
+		if row.Opening == "" {
+			unopened = append(unopened, row.ID)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit the return of stopped prompts: %w", err)
+	}
+	return unopened, nil
 }
 
 // RecoverPromptSubmissions returns runnable queued user turns.

@@ -232,11 +232,25 @@ func (m *Service) checkTurnAdmission(ctx context.Context, id string, sess *api.S
 
 	if err := m.Spend.Check(ctx, id, sess); err != nil {
 		if errors.Is(err, spendguard.ErrCeiling) {
-			return errors.Join(err, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in))
+			return m.refuseTurn(context.WithoutCancel(ctx), id, sess, in, err)
 		}
 		slog.WarnContext(ctx, "check spend ceiling", "session_id", id, "error", err)
 	}
 	return nil
+}
+
+// refuseTurn keeps a refused prompt in the chat. It opens the turn first, because
+// only a turn tells which prompts one message was sent with, and ends it.
+func (m *Service) refuseTurn(ctx context.Context, id string, sess *api.Session, in promptinput.Input, refusal error) error {
+	if in.IsHostTurn() || in.SubmissionMessageID() == "" {
+		return refusal
+	}
+	turn, err := m.Turns.Begin(ctx, sess, in)
+	if err != nil {
+		return errors.Join(refusal, err)
+	}
+	refusal = errors.Join(refusal, m.Transcript.PreserveAcceptedPrompt(ctx, id, in))
+	return errors.Join(refusal, m.Turns.Finish(ctx, turn, "", nil, refusal))
 }
 
 func (m *Service) finishTurn(ctx context.Context, execution store.TurnExecution, outputID string, resp *promptresult.Result, runErr error, outcome *actionoutcome.Turn) (*promptresult.Result, error) {

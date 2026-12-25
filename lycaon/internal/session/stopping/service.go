@@ -28,7 +28,7 @@ type Submissions interface {
 	InterruptRunningPromptSubmissionsBySession(ctx context.Context, sessionID string) error
 	ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error)
 	OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error)
-	ReturnUnopenedPromptSubmissions(ctx context.Context, sessionID string) ([]string, error)
+	ReturnStoppedPromptSubmissions(ctx context.Context, sessionID string) ([]string, error)
 }
 
 // Service drains stopped runtimes before recording workflow and idle boundaries.

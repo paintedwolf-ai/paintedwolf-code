@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -90,13 +91,19 @@ func (*begunStop) ReconcileStoppedWatches(context.Context, []string) (int, error
 // a draft again that only the person starts.
 func TestAStoppedPromptStandsInTheChatOrInTheDraft(t *testing.T) {
 	kinds := []struct {
-		name     string
-		texts    []string
-		pointing bool
+		name  string
+		texts []string
+		// request is how many of them are asked first, as one message.
+		request int
+		// reversed drafts were put in another order before they were linked.
+		reversed, pointing bool
 	}{
-		{name: "one draft", texts: replayTexts[:1]},
-		{name: "linked drafts", texts: replayTexts[:2]},
-		{name: "pointing at a file", texts: []string{pointingText}, pointing: true},
+		{name: "one draft", texts: replayTexts[:1], request: 1},
+		{name: "linked drafts", texts: replayTexts[:2], request: 2},
+		{name: "linked in another order", texts: replayTexts, request: 3, reversed: true},
+		{name: "linked command first", texts: []string{"/plan the parser.", replayTexts[0]}, request: 1},
+		{name: "linked command in the middle", texts: []string{replayTexts[0], "/plan the parser.", replayTexts[1]}, request: 1},
+		{name: "pointing at a file", texts: []string{pointingText}, request: 1, pointing: true},
 	}
 	for _, kind := range kinds {
 		for _, step := range []promptStep{stepSent, stepWaiting, stepTaken, stepOpening, stepOpened, stepStored} {
@@ -132,8 +139,15 @@ func TestAStoppedPromptStandsInTheChatOrInTheDraft(t *testing.T) {
 						testutil.FailErr(t, "place the draft", mgr.Submissions.RouteDraft(ctx, row, text))
 					}
 				}
+				texts := slices.Clone(kind.texts)
 				if len(ids) > 1 && step != stepSent {
 					draft := mgr.Chats.Drafts.Snapshot(sess.ID)
+					if kind.reversed {
+						slices.Reverse(ids)
+						slices.Reverse(texts)
+						draft, err = mgr.Chats.Drafts.Reorder(ctx, sess.ID, draft.Revision, ids)
+						testutil.FailErr(t, "reorder the drafts", err)
+					}
 					_, err = mgr.Chats.Drafts.Link(ctx, sess.ID, draft.Revision, ids)
 					testutil.FailErr(t, "link the drafts", err)
 				}
@@ -167,8 +181,15 @@ func TestAStoppedPromptStandsInTheChatOrInTheDraft(t *testing.T) {
 				checkEachTextStandsOnce(t, "after the stop", mgr, repos, sess.ID, kind.texts)
 				opened := step == stepOpened || step == stepStored
 				draft := mgr.Chats.Drafts.Snapshot(sess.ID)
-				if isDraft := len(draft.QueueItems) > 0; isDraft != (!opened && !kind.pointing) {
-					t.Errorf("after the stop the draft is %+v", draft)
+				if returned := (step == stepTaken || step == stepOpening) && !kind.pointing; draft.Hold != returned {
+					t.Errorf("after the stop the draft is %+v, want it held: %v", draft, returned)
+				}
+				stands := userTexts(t, repos, sess.ID)
+				for _, item := range draft.QueueItems {
+					stands = append(stands, item.Text)
+				}
+				if got, want := strings.Join(stands, "\n\n"), strings.Join(texts, "\n\n"); got != want {
+					t.Errorf("after the stop the prompts stand as %q, want %q", got, want)
 				}
 				wantStatus := store.PromptSubmissionQueued
 				switch {
@@ -177,7 +198,7 @@ func TestAStoppedPromptStandsInTheChatOrInTheDraft(t *testing.T) {
 				case kind.pointing:
 					wantStatus = store.PromptSubmissionCanceled
 				}
-				for _, id := range ids {
+				for _, id := range ids[:kind.request] {
 					row, err := repos.Submissions.GetPromptSubmission(ctx, id)
 					testutil.FailErr(t, "read the receipt", err)
 					if row.Status != wantStatus {
@@ -189,7 +210,7 @@ func TestAStoppedPromptStandsInTheChatOrInTheDraft(t *testing.T) {
 				chat := userTexts(t, repos, sess.ID)
 				mgr.Submissions.DrainQueue(ctx, sess.ID)
 				checkEachTextStandsOnce(t, "after the next drain", mgr, repos, sess.ID, kind.texts)
-				if step != stepSent && step != stepWaiting && !slices.Equal(userTexts(t, repos, sess.ID), chat) {
+				if (draft.Hold || opened && kind.request == len(ids)) && !slices.Equal(userTexts(t, repos, sess.ID), chat) {
 					t.Errorf("a stopped prompt started again: %q", userTexts(t, repos, sess.ID))
 				}
 

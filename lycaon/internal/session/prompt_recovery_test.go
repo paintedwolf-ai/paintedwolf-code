@@ -247,6 +247,14 @@ func TestAcceptedPromptsSurviveCeilingReachedBeforeExecution(t *testing.T) {
 				}
 				_, _ = manager.Submissions.RunPromptSubmission(t.Context(), row.ID)
 			}
+			// The host may die after the text was kept and before the receipts closed.
+			_, err = sqlStore.DB().ExecContext(t.Context(), `UPDATE prompt_submissions SET status = 'running', completed_at = NULL`)
+			testutil.FailErr(t, "reopen the receipts", err)
+			_, err = sqlStore.Turns.RecoverTurns(t.Context())
+			testutil.FailErr(t, "recover the turns", err)
+			if waiting, err := sqlStore.Submissions.RecoverPromptSubmissions(t.Context()); err != nil || len(waiting) != 0 {
+				t.Fatalf("a refused prompt waits again after a restart: %v, %v", waiting, err)
+			}
 			messages, err := sqlStore.Transcript.GetMessages(t.Context(), sess.ID)
 			testutil.FailErr(t, "read retained input", err)
 			if len(messages) != 1 || messages[0].ID != rows[0].ID || messages[0].Content != strings.Join(texts, "\n\n") {

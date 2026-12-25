@@ -268,7 +268,11 @@ func (m *Service) dispatchPromptSubmissions(ctx context.Context, sessionID, targ
 			}
 			return Result(row)
 		}
-		if err := m.routeWaitingQueueableSubmissions(ctx, queued[1:]); err != nil {
+		drafts := queued[1:]
+		if m.queue != nil && m.queue.Snapshot(sessionID).Hold {
+			drafts = queued
+		}
+		if err := m.routeWaitingQueueableSubmissions(ctx, drafts); err != nil {
 			return nil, err
 		}
 		force := m.queue != nil && m.queue.Snapshot(sessionID).Sending

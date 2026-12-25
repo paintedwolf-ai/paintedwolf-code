@@ -3560,41 +3560,15 @@ func (q *Queries) RequeueRunningUserPromptSubmissions(ctx context.Context) error
 	return err
 }
 
-const returnUnopenedPromptSubmissions = `-- name: ReturnUnopenedPromptSubmissions :many
+const returnPromptSubmission = `-- name: ReturnPromptSubmission :exec
 UPDATE prompt_submissions
 SET status = 'queued', claim_token = NULL, started_at = NULL
-WHERE session_id = ? AND status = 'running' AND origin = 'user'
-  AND NOT EXISTS (
-      SELECT 1 FROM turn_submissions
-      WHERE turn_submissions.submission_id = prompt_submissions.id)
-  AND NOT EXISTS (
-      SELECT 1 FROM messages
-      WHERE messages.session_id = prompt_submissions.session_id AND messages.id = prompt_submissions.id)
-RETURNING id
+WHERE id = ? AND status = 'running'
 `
 
-// A stopped prompt that had opened no turn and stored no message waits again.
-func (q *Queries) ReturnUnopenedPromptSubmissions(ctx context.Context, sessionID string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, returnUnopenedPromptSubmissions, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+func (q *Queries) ReturnPromptSubmission(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, returnPromptSubmission, id)
+	return err
 }
 
 const sessionByScratchName = `-- name: SessionByScratchName :one

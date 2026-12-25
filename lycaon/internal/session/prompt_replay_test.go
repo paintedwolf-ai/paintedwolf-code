@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
+	"github.com/lycaon/lycaon/internal/slash"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -25,6 +26,8 @@ import (
 // sent ones had followed inside it, and the rest were still drafts.
 type crash struct {
 	linked, sent int
+	// reversed linked prompts had been put in another order than they were sent.
+	reversed bool
 	// claimed drafts had been taken for a turn that had not opened.
 	claimed int
 	// stored reports whether the opening message was written.
@@ -45,6 +48,9 @@ func everyCrash(prompts int) []crash {
 			continue
 		}
 		crashes = append(crashes, crash{linked: linked}, crash{claimed: linked})
+		if linked > 1 {
+			crashes = append(crashes, crash{linked: linked, reversed: true}, crash{linked: linked, reversed: true, stored: true})
+		}
 		for _, end := range store.AllTurnStatusValues() {
 			if end.IsUnpublished() {
 				continue
@@ -62,6 +68,7 @@ type restarted struct {
 	repos   *store.Repositories
 	session string
 	workers *queueRoundWorkerQueue
+	turns   *stopAtTurn
 	// ids are the prompts in order: the asked ones, the drafts, and one that
 	// points at a file and so is never a draft.
 	ids   []string
@@ -98,9 +105,14 @@ func (c crash) restart(t *testing.T, texts []string) *restarted {
 		testutil.FailErr(t, "claim the drafts", err)
 	}
 	if c.linked > 0 {
-		claims, _, err := repos.Submissions.ClaimPromptSubmissions(ctx, after.ids[:c.linked])
+		order, linked := slices.Clone(after.ids[:c.linked]), slices.Clone(inputs[:c.linked])
+		if c.reversed {
+			slices.Reverse(order)
+			slices.Reverse(linked)
+		}
+		claims, _, err := repos.Submissions.ClaimPromptSubmissions(ctx, order)
 		testutil.FailErr(t, "claim the opening prompts", err)
-		opening := promptinput.Coalesce(inputs[:c.linked])
+		opening := promptinput.Coalesce(linked)
 		turn, err := before.Runner.Turns.Begin(ctx, sess, opening)
 		testutil.FailErr(t, "begin the turn", err)
 		if c.stored {
@@ -125,6 +137,8 @@ func (c crash) restart(t *testing.T, texts []string) *restarted {
 
 	_, err = repos.Turns.RecoverTurns(ctx)
 	testutil.FailErr(t, "recover the turn", err)
+	after.turns = &stopAtTurn{TurnRepository: repos.Turns}
+	repos.Turns = after.turns
 	after.Host = newTestManagerWithStore(t, repos)
 	after.workers = &queueRoundWorkerQueue{jobs: []api.WorkerTask{{
 		ID: "job", ParentSessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID,
@@ -243,6 +257,11 @@ func checkEachTextStandsOnce(t *testing.T, when string, mgr *Host, repos *store.
 		if n := strings.Count(strings.Join(slices.Concat(chat, draft), "\n"), text); n != 1 {
 			t.Errorf("%s, %q stands %d times, want once: chat %q, draft %q", when, text, n, chat, draft)
 		}
+		if _, command := slash.ParseCommand(text); command && slices.ContainsFunc(chat, func(message string) bool {
+			return message != text && strings.Contains(message, text)
+		}) {
+			t.Errorf("%s, the command %q was asked together with another prompt: %q", when, text, chat)
+		}
 	}
 }
 
@@ -258,14 +277,69 @@ func TestAStopTakesBackEveryPromptThatIsNotADraft(t *testing.T) {
 			if got, want := after.receipts(t), crash.wantReceipts(after, taken, store.PromptSubmissionQueued, taken); !slices.Equal(got, want) {
 				t.Errorf("after the stop the prompts are %v, want %v", got, want)
 			}
-			checkEachTextStandsOnce(t, "after the stop", after.Host, after.repos, after.session, append(slices.Clone(replayTexts), pointingText))
-			var open int
-			testutil.FailErr(t, "count the turns still to run", after.repos.DB().QueryRowContext(t.Context(),
-				`SELECT count(*) FROM turns WHERE session_id = ? AND status = 'recovering'`, after.session).Scan(&open))
-			if open != 0 {
-				t.Errorf("%d turns still wait to run after the stop", open)
-			}
+			after.checkSettled(t, "after the stop", after.Host, append(slices.Clone(replayTexts), pointingText))
 		})
+	}
+}
+
+// checkSettled fails unless each text stands once, what was asked stands as it
+// was sent, and no interrupted turn still waits to run.
+func (r *restarted) checkSettled(t *testing.T, when string, mgr *Host, texts []string) {
+	t.Helper()
+	checkEachTextStandsOnce(t, when, mgr, r.repos, r.session, texts)
+	chat := userTexts(t, r.repos, r.session)
+	for _, asked := range r.want {
+		if !slices.Contains(chat, asked) {
+			t.Errorf("%s, the chat lacks %q as it was sent: %q", when, asked, chat)
+		}
+	}
+	var open int
+	testutil.FailErr(t, "count the turns still to run", r.repos.DB().QueryRowContext(t.Context(),
+		`SELECT count(*) FROM turns WHERE session_id = ? AND status = 'recovering'`, r.session).Scan(&open))
+	if open != 0 {
+		t.Errorf("%s, %d turns still wait to run", when, open)
+	}
+}
+
+// A stop can meet the prompts as they start again after a crash. Each text stands
+// once then, and through a second stop, another prompt and another restart.
+func TestAStopDuringTheSecondRunLeavesEachTextOnce(t *testing.T) {
+	const later = "One more thing."
+	for _, crash := range everyCrash(len(replayTexts)) {
+		for _, step := range []promptStep{stepOpening, stepOpened, stepStored} {
+			t.Run(fmt.Sprintf("%+v/%s", crash, step), func(t *testing.T) {
+				ctx := t.Context()
+				after := crash.restart(t, replayTexts)
+				after.workers.jobs = nil
+				texts := append(slices.Clone(replayTexts), pointingText)
+				stopped := make(chan error, 1)
+				after.turns.step, after.turns.stop = step, func() { stopped <- after.Stops.Abort(ctx, after.session, "user stopped") }
+				after.Submissions.DrainQueue(ctx, after.session)
+				testutil.FailErr(t, "stop", <-stopped)
+				after.checkSettled(t, "after the stop", after.Host, texts)
+				testutil.FailErr(t, "stop again", after.Stops.Abort(ctx, after.session, "user stopped"))
+				after.checkSettled(t, "after a second stop", after.Host, texts)
+
+				row, _, err := after.Submissions.AdmitPrompt(ctx, after.session, uuid.NewString(), later, promptinput.Input{TurnKind: turnkind.User, Text: later})
+				testutil.FailErr(t, "admit another prompt", err)
+				testutil.FailErr(t, "place it", after.Submissions.RouteDraft(ctx, row, later))
+				chat, held := userTexts(t, after.repos, after.session), after.Chats.Drafts.Snapshot(after.session).Hold
+				after.Submissions.DrainQueue(ctx, after.session)
+				if now := userTexts(t, after.repos, after.session); held && !slices.Equal(now, chat) {
+					t.Errorf("another prompt started the held ones: %q, before %q", now, chat)
+				}
+				texts = append(texts, later)
+				after.checkSettled(t, "after another prompt", after.Host, texts)
+
+				_, err = after.repos.Turns.RecoverTurns(ctx)
+				testutil.FailErr(t, "recover the turns", err)
+				again := newTestManagerWithStore(t, after.repos)
+				_, err = again.Submissions.RecoverPromptSubmissions(ctx)
+				testutil.FailErr(t, "recover the prompts", err)
+				testutil.FailErr(t, "drain after another restart", again.Submissions.DrainPromptSubmissions(ctx, after.session))
+				after.checkSettled(t, "after another restart", again, texts)
+			})
+		}
 	}
 }
 
