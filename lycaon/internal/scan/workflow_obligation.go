@@ -204,7 +204,7 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 	)
 	for i := range scans {
 		s := &scans[i]
-		if repeatedByNewestPass(*s, passes) {
+		if repeatedByLaterPass(*s, passes) {
 			continue
 		}
 		scanIDs = append(scanIDs, s.ID)
@@ -284,12 +284,21 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 	return out, nil
 }
 
-// repeatedByNewestPass reports an interrupted scan whose scanner the run's newest pass scans again.
-func repeatedByNewestPass(scan api.CodeScan, passes []FullPass) bool {
+// repeatedByLaterPass reports an interrupted scan whose scanner a later pass of
+// the run scans again. passes is ordered newest first.
+func repeatedByLaterPass(scan api.CodeScan, passes []FullPass) bool {
 	if len(passes) == 0 || !WorkStillOwed(scan) {
 		return false
 	}
-	return slices.Contains(passes[0].ScannerIDs(), scan.ScannerID) && !slices.Contains(passes[0].ScanIDs(), scan.ID)
+	for _, pass := range passes {
+		if slices.Contains(pass.ScanIDs(), scan.ID) {
+			return false
+		}
+		if pass.Covers([]string{scan.ScannerID}) {
+			return true
+		}
+	}
+	return false
 }
 
 func WorkflowEvidenceDigest(ledger WorkflowRunScanLister) func(ctx context.Context, workflowRunID string) string {
