@@ -78,7 +78,7 @@ func (f *movedFolder) saveState(t *testing.T, p *project.Project, path string) (
 	testutil.FailErr(t, "save checkpoint files", os.MkdirAll(files, 0o700))
 	session, err := f.sessions.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: p.ID}, p.ID)
 	testutil.FailErr(t, "create session", err)
-	key := enginepaths.ProjectKey(path)
+	key := enginepaths.SavedRootKey(path)
 	testutil.FailErr(t, "save checkpoint", f.sessions.Checkpoints.PutCheckpoint(t.Context(), key, session.ID, "anchor", "2026-01-01T00:00:00Z", "{}", nil))
 	folder, now := fspath.CanonicalPath(path), time.Now().UTC()
 	testutil.FailErr(t, "save scan demand", f.scans.Series.UpsertSeries(t.Context(), scan.SeriesRow{
@@ -148,6 +148,30 @@ func TestFolderStateOutlivesTheFirstOfTwoPaths(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A project that gives up one of two paths to a folder keeps what it saved under
+// that path, also when another project puts a new folder there and leaves again.
+func TestGivenUpPathKeepsWhatItsProjectSaved(t *testing.T) {
+	f := newMovedFolder(t)
+	_, err := f.registry.AttachRoot(t.Context(), f.first.ID, project.AttachRootParams{Path: f.path})
+	testutil.FailErr(t, "attach new path", err)
+	checkpoint, _ := f.saveState(t, f.first, f.oldPath)
+	kept := func(when string) {
+		t.Helper()
+		if _, rewind := checkpoint(); !rewind {
+			t.Fatalf("%s: the checkpoint is gone", when)
+		}
+	}
+	f.detach(t, f.first, f.oldPath)
+	kept("old path given up")
+	testutil.FailErr(t, "remove link", os.Remove(f.oldPath))
+	testutil.FailErr(t, "put a new folder there", os.Mkdir(f.oldPath, 0o700))
+	other := f.create(t, "other", f.oldPath)
+	other, err = f.registry.Get(t.Context(), other.ID)
+	testutil.FailErr(t, "read project", err)
+	f.detach(t, other, f.oldPath)
+	kept("a new folder at the old path came and went")
 }
 
 // While a root cannot be read nobody knows which folder it names, so the folder

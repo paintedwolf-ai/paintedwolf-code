@@ -139,9 +139,9 @@ func SessionCheckpointsRootUnder(stateRoot string) string {
 	return filepath.Join(strings.TrimSpace(stateRoot), SessionCheckpointsDirName)
 }
 
-// ProjectCheckpointDir returns checkpoint storage keyed by source root.
+// ProjectCheckpointDir returns checkpoint storage keyed by a source root's stored path.
 func ProjectCheckpointDir(checkpointRoot, projectDir string) string {
-	return filepath.Join(strings.TrimSpace(checkpointRoot), ProjectKey(projectDir))
+	return filepath.Join(strings.TrimSpace(checkpointRoot), SavedRootKey(projectDir))
 }
 
 // ActionWorkRootUnder holds private staging directories for active tool invocations.
