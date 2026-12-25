@@ -532,10 +532,8 @@ func TestWorktreeQualificationSaveBarrierExternalContinuityAndLifecycle(t *testi
 		}, http.StatusOK)
 
 		// Managed bind and return-and-remove while inspecting another checkout preserve unrelated stale registrations.
-		discovered, ok := gitrepo.Discover(primaryDir)
-		if !ok {
-			t.Fatal("discover primary repo")
-		}
+		discovered, err := gitrepo.Discover(primaryDir)
+		testutil.FailErr(t, "discover primary repo", err)
 		staleAdminGitdir := filepath.Join(discovered.CommonDir, "worktrees", "wt-stale-external", "gitdir")
 		if _, err := os.Stat(staleAdminGitdir); err != nil {
 			t.Fatalf("expected unrelated stale registration before bind/remove: %v", err)

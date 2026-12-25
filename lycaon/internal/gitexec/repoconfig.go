@@ -71,8 +71,8 @@ var executableSubsectionFamilies = []executableSubsectionFamily{
 
 // auditRepoConfig rejects executable settings from the discovered repository.
 func (e execution) auditRepoConfig(ctx context.Context, dir string) error {
-	repo, inRepo := gitrepo.Discover(dir)
-	if !inRepo {
+	repo, err := gitrepo.Discover(dir)
+	if errors.Is(err, gitrepo.ErrNotRepository) {
 		return nil
 	}
 	cacheKey, needsAudit := repoAuditCacheKey(repo)

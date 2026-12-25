@@ -12,10 +12,13 @@ import (
 )
 
 func TestReferenceStateComesFromOrdinaryFilesOnly(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "HEAD")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "HEAD")
 	testutil.FailErr(t, "write HEAD", os.WriteFile(path, []byte("ref: refs/heads/main\n"), 0o600))
+	surfaces := refSurfaces{gitDir: dir, commonDir: dir}
 	gittest.RequireOrdinaryFile(t, path, 0, func() string {
-		if readRefFileState(path).exists {
+		state, err := surfaces.read(path, readRefFile)
+		if err == nil && state.own.exists {
 			return "present"
 		}
 		return ""

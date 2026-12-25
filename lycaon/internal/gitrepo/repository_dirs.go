@@ -3,11 +3,15 @@ package gitrepo
 import (
 	"bufio"
 	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // maxAlternateDepth matches Git's own limit on chained alternates.
@@ -16,27 +20,24 @@ const maxAlternateDepth = 5
 // RepositoryDirs are the directories Git uses when it opens path as a
 // repository, symlinks resolved: own holds its git directory, the common
 // directory a linked worktree shares and the object store; shared holds every
-// alternate object store, which Git only reads. ok is false when path is
-// neither a work tree nor a bare repository.
-func RepositoryDirs(path string) (own, shared []string, ok bool) {
+// alternate object store, which Git only reads. The error is ErrNotRepository
+// when path is neither a work tree nor a bare repository.
+func RepositoryDirs(path string) (own, shared []string, err error) {
 	path = filepath.Clean(path)
-	gitDir := ""
-	dot := filepath.Join(path, dotGit)
 	// Git follows a .git symlink, to a directory or to a gitfile.
-	switch info, err := os.Stat(dot); {
-	case err == nil && info.Mode().IsRegular():
-		gitDir = readGitDirPointer(path, dot)
-	case err == nil && info.IsDir():
-		gitDir = dot
-	case isBareRepository(path):
+	gitDir, err := gitDirAt(path)
+	if err != nil {
+		if _, statErr := os.Stat(WorktreeEntry(path)); !errors.Is(statErr, fs.ErrNotExist) && !errors.Is(statErr, syscall.ENOTDIR) {
+			return nil, nil, err
+		}
+		if !isBareRepository(path) {
+			return nil, nil, ErrNotRepository
+		}
 		gitDir = path
 	}
-	if gitDir == "" {
-		return nil, nil, false
-	}
-	commonDir := readCommonDir(gitDir)
-	if commonDir == "" {
-		return nil, nil, false
+	commonDir, err := readCommonDir(gitDir)
+	if err != nil {
+		return nil, nil, err
 	}
 	add := func(list *[]string, dir string) {
 		if resolved, err := filepath.EvalSymlinks(dir); err == nil && !slices.Contains(own, resolved) && !slices.Contains(shared, resolved) {
@@ -50,7 +51,10 @@ func RepositoryDirs(path string) (own, shared []string, ok bool) {
 	for _, alternate := range alternates(objects, 0) {
 		add(&shared, alternate)
 	}
-	return own, shared, len(own) > 0
+	if len(own) == 0 {
+		return nil, nil, fmt.Errorf("resolve the directories of %s", path)
+	}
+	return own, shared, nil
 }
 
 func isBareRepository(path string) bool {

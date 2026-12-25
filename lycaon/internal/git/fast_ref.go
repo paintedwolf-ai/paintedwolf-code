@@ -149,12 +149,9 @@ func ReadAheadBehind(projectDir string) (AheadBehind, error) {
 
 // discoverRepo searches ancestors and separates worktree state from shared state.
 func discoverRepo(projectDir string) (gitrepo.Repo, error) {
-	repo, ok := gitrepo.Discover(projectDir)
-	if !ok {
-		return gitrepo.Repo{}, fmt.Errorf("%w: %s", ErrNotRepository, projectDir)
-	}
-	if repo.GitDir == "" || repo.CommonDir == "" {
-		return gitrepo.Repo{}, fmt.Errorf("unresolved git directory layout for repository %s", repo.Root)
+	repo, err := gitrepo.Discover(projectDir)
+	if err != nil {
+		return gitrepo.Repo{}, fmt.Errorf("%w: %s", err, projectDir)
 	}
 	return repo, nil
 }

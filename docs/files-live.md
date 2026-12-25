@@ -70,7 +70,7 @@ Every project has an **outside namespace**, a root with no folder that addresses
 
 **Observation never waits on a walk.** The watcher binds to each root when the project opens, and each root reports coverage as `live`, `partial`, `faulted` or `unwatched`. On macOS a recursive FSEvents stream covers a root at once. On Linux inotify registers each directory, so a tree past the system's watch limit reports partial coverage and its unwatched directories are revalidated periodically.
 
-**Git and files land together.** Ref surfaces are watched, and the watcher waits while Git holds the index lock, so a checkout's files and its ref movement arrive in one batch.
+**Git and files land together.** Ref surfaces are watched, and the watcher waits while Git holds the index lock, so a checkout's files and its ref movement arrive in one batch. All open checkouts of a repository share one watch of its branches, tags and remote branches. What no watch covers is compared whenever Git status is read. Refs in Git's `reftable` format are not followed.
 
 Worker workspaces refresh only on typed triggers: disclosure, a worker change event, a finished round or a new incarnation. Reading a worker's files never renews its retention or rebuilds it.
 

@@ -7,7 +7,6 @@ import (
 
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -22,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/toolcontext"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -174,7 +174,7 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 		WebSearch:             r.webSearch(),
 		ApprovalPosture:       src.Profiles.ProjectApprovalPosture(ctx, sess),
 		CommandExternalHidden: src.Profiles.CommandExternalHidden(),
-		IsRepo:                isRepo,
+		IsRepo:                gitrepo.MayHold,
 	}
 	if r.PythonServices != nil {
 		obs.PythonServices = r.PythonServices()
@@ -227,13 +227,4 @@ func gitFacts(roots []projectroot.RootRef, sess *api.Session, branchRoot string,
 		hasAnyGit = probe(root.Path)
 	}
 	return hasGit, hasAnyGit
-}
-
-func isRepo(path string) bool {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return false
-	}
-	_, ok := gitrepo.Discover(path)
-	return ok
 }

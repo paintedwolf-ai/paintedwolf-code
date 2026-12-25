@@ -38,8 +38,8 @@ func TestRepositoryIsReadFromOrdinaryFilesOnly(t *testing.T) {
 		return ""
 	}
 	sharedCommon := func() string {
-		repo, ok := gitrepo.Discover(linked)
-		return when(ok && repo.CommonDir == common)
+		repo, err := gitrepo.Discover(linked)
+		return when(err == nil && repo.CommonDir == common)
 	}
 	registered := func() string {
 		_, ok := gitrepo.VerifyRegisteredCheckout(common, linked)

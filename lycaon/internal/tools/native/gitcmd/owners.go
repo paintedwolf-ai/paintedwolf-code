@@ -337,7 +337,9 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 		ctx = gitexec.WithAgentLaunch(ctx, gitexec.AgentLaunch{Plan: plan, Workspace: tc.Host.ActionWorkspace})
 	}
 	p.bindWorktreeDrafts(tc)
-	ctx = reportRepositoryRead(ctx, p.commandDir())
+	if ctx, err = reportRepositoryRead(ctx, p.command.spec.Name, p.commandDir()); err != nil {
+		return settle(0, err, p.command.spec.Name)
+	}
 	if _, ok := mutateForms[p.command.spec.Name]; ok {
 		return invokeMutation(ctx, p, tc, streams)
 	}

@@ -52,9 +52,9 @@ type BisectStep struct {
 var bisectFiles = []string{"BISECT_START", "BISECT_TERMS", "BISECT_NAMES", "BISECT_LOG", "BISECT_EXPECTED_REV", "BISECT_ANCESTORS_OK", "BISECT_RUN", "BISECT_FIRST_PARENT", "BISECT_HEAD"}
 
 func bisectPath(_ context.Context, dir, name string) (string, error) {
-	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.GitDir == "" {
-		return "", ErrNotRepository
+	repo, err := gitrepo.Discover(dir)
+	if err != nil {
+		return "", err
 	}
 	return filepath.Join(repo.GitDir, name), nil
 }
@@ -114,8 +114,8 @@ func ReadBisect(ctx context.Context, dir string) (BisectState, error) {
 // readBisectRefsFast reports false when Git has to answer. A ref that is no
 // ordinary file is an error, as Git would wait for a pipe there.
 func readBisectRefsFast(dir string, state *BisectState) (bool, error) {
-	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.CommonDir == "" {
+	repo, err := gitrepo.Discover(dir)
+	if err != nil || repo.CommonDir == "" {
 		return false, nil
 	}
 	if hasBisect, err := packedRefsHave(repo.CommonDir, "refs/bisect/"); err != nil || hasBisect {
@@ -191,9 +191,9 @@ func WriteBisect(ctx context.Context, dir string, files map[string]string, appen
 			return err
 		}
 	}
-	repo, hasRepo := gitrepo.Discover(dir)
+	repo, repoErr := gitrepo.Discover(dir)
 	for ref, oid := range refs {
-		if hasRepo && repo.CommonDir != "" && strings.HasPrefix(ref, "refs/bisect/") && !strings.Contains(ref, "..") && validObjectID(oid) {
+		if repoErr == nil && strings.HasPrefix(ref, "refs/bisect/") && !strings.Contains(ref, "..") && validObjectID(oid) {
 			if _, err := fseffect.Replace(fseffect.ReplaceRequest{Location: fseffect.Location{Root: repo.CommonDir, Rel: filepath.FromSlash(ref)}, Source: strings.NewReader(oid + "\n"), Mode: 0o644, DirMode: 0o755, PreserveMode: true}); err == nil {
 				continue
 			}
@@ -243,8 +243,8 @@ func ClearBisect(ctx context.Context, dir string) error {
 var clearBisectRefsAfterReadDir func()
 
 func clearBisectRefsFast(dir string) bool {
-	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.CommonDir == "" {
+	repo, err := gitrepo.Discover(dir)
+	if err != nil {
 		return false
 	}
 	if hasBisect, err := packedRefsHave(repo.CommonDir, "refs/bisect/"); err != nil || hasBisect {
@@ -443,7 +443,7 @@ var commitSubjectCache sync.Map // string -> string
 // commit HEAD is detached at.
 func BisectStart(ctx context.Context, dir string) (string, error) {
 	if ctx.Err() == nil {
-		if repo, ok := gitrepo.Discover(dir); ok && repo.GitDir != "" {
+		if repo, err := gitrepo.Discover(dir); err == nil && repo.GitDir != "" {
 			if raw, err := gitrepo.File(filepath.Join(repo.GitDir, "HEAD")).Read(gitrepo.MaxRefBytes); err == nil {
 				line := strings.TrimSpace(string(raw))
 				if ref, ok := strings.CutPrefix(line, "ref:"); ok {
