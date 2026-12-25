@@ -1438,7 +1438,6 @@ type PythonReceipts struct {
 
 type QueueHolds struct {
 	SessionID string `json:"session_id"`
-	HeldBy    string `json:"held_by"`
 }
 
 type RecoveryStorage struct {

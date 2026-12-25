@@ -10,18 +10,12 @@ import (
 )
 
 const holdSessionQueue = `-- name: HoldSessionQueue :exec
-INSERT INTO queue_holds (session_id, held_by) VALUES (?, ?)
+INSERT INTO queue_holds (session_id) VALUES (?)
 ON CONFLICT(session_id) DO NOTHING
 `
 
-type HoldSessionQueueParams struct {
-	SessionID string `json:"session_id"`
-	HeldBy    string `json:"held_by"`
-}
-
-// A queue that is held already keeps who held it.
-func (q *Queries) HoldSessionQueue(ctx context.Context, arg HoldSessionQueueParams) error {
-	_, err := q.db.ExecContext(ctx, holdSessionQueue, arg.SessionID, arg.HeldBy)
+func (q *Queries) HoldSessionQueue(ctx context.Context, sessionID string) error {
+	_, err := q.db.ExecContext(ctx, holdSessionQueue, sessionID)
 	return err
 }
 

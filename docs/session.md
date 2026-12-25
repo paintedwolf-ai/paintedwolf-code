@@ -38,7 +38,7 @@ An explicit `wait()` result is a durable delivery obligation that retries until 
 
 The host publishes `idle` with one terminal disposition only at that boundary; a client never infers completion from a model call ending or a lull in tools. When admitted human direction will run next, `Session.prompt_pending` is already true on that idle event ([Host contract](host-contract.md#2-prompt-loop-sequence)).
 
-Stop is a root-session barrier: it blocks admission, converges turns and descendants, settles receipts, and only then reports `user_stopped`. With a next-turn queue, Stop preserves the queue and dispatches its head, because queued direction is the person's reason to stop. A prompt that Stop meets after it was taken from the queue and before its turn opened goes back to the front of the queue, which then holds until the person sends it. A hold, whether the person paused the queue or Stop did, is stored with who set it, so a restart starts nothing that was held. Convergence is bounded, so a tool that never unwinds cannot hold the session.
+Stop is a root-session barrier: it blocks admission, converges turns and descendants, settles receipts, and only then reports `user_stopped`. With a next-turn queue, Stop preserves the queue and dispatches its head, because queued direction is the person's reason to stop. A prompt that Stop meets after it was taken from the queue and before its turn opened goes back to the front of the queue, which then holds until the person sends it. A hold, whether the person paused the queue or Stop did, is stored, so a restart starts nothing that was held. Convergence is bounded, so a tool that never unwinds cannot hold the session.
 
 ### View context
 

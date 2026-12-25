@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/queue"
 )
 
 // ListOperationPromptAttachmentRetentions returns one operation's claims.
@@ -193,7 +192,7 @@ func (sub *sqlSubmissions) ReturnStoppedPromptSubmissions(ctx context.Context, s
 		}
 	}
 	if held {
-		if err := queries.HoldSessionQueue(ctx, db.HoldSessionQueueParams{SessionID: sessionID, HeldBy: string(queue.HeldByStop)}); err != nil {
+		if err := queries.HoldSessionQueue(ctx, sessionID); err != nil {
 			return nil, fmt.Errorf("hold the queue of stopped prompts: %w", err)
 		}
 	}
@@ -216,7 +215,7 @@ func (sub *sqlSubmissions) QueueHeld(ctx context.Context, sessionID string) (boo
 func (sub *sqlSubmissions) SetQueueHold(ctx context.Context, sessionID string, hold bool) error {
 	var err error
 	if hold {
-		err = sub.core.queries.HoldSessionQueue(ctx, db.HoldSessionQueueParams{SessionID: sessionID, HeldBy: string(queue.HeldByPerson)})
+		err = sub.core.queries.HoldSessionQueue(ctx, sessionID)
 	} else {
 		err = sub.core.queries.ReleaseSessionQueue(ctx, sessionID)
 	}

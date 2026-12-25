@@ -23,16 +23,6 @@ type Store struct {
 	awaiting sync.Map // session ID -> map[item ID]struct{}
 }
 
-// Holder is who made a queue wait for the person.
-type Holder string
-
-const (
-	// HeldByPerson is a queue the person paused.
-	HeldByPerson Holder = "person"
-	// HeldByStop is a queue whose head a stop took back.
-	HeldByStop Holder = "stop"
-)
-
 type draft struct {
 	items        []api.QueueItem
 	admissionSeq map[string]int64
