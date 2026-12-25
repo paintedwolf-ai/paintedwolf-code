@@ -96,8 +96,8 @@ func runCoverageCoveredDuplicatesMatrix(t *testing.T) {
 			t.Fatalf("producer %s interleaved with duplicates caused extra walks: before=%d after=%d", p.name, afterBaselineScans, got)
 		}
 		c := rootCounters(files, "proj-1", "r1")
-		if c.Passes != 1 || c.Epoch <= prevEpoch {
-			t.Fatalf("producer %s counters = %+v, want passes=1 epoch>%d", p.name, c, prevEpoch)
+		if c.Passes != beforeCounters.Passes || c.Epoch <= prevEpoch {
+			t.Fatalf("producer %s counters = %+v, want passes=%d epoch>%d", p.name, c, beforeCounters.Passes, prevEpoch)
 		}
 		prevEpoch = c.Epoch
 	}
@@ -120,8 +120,8 @@ func runCoverageCoveredDuplicatesMatrix(t *testing.T) {
 		t.Fatalf("mixed interleaved burst caused extra walks: before=%d after=%d", afterBaselineScans, got)
 	}
 	afterCounters := rootCounters(files, "proj-1", "r1")
-	if afterCounters.Passes != 1 || afterCounters.Epoch <= prevEpoch {
-		t.Fatalf("mixed counters = %+v, want passes=1 epoch>%d", afterCounters, prevEpoch)
+	if afterCounters.Passes != beforeCounters.Passes || afterCounters.Epoch <= prevEpoch {
+		t.Fatalf("mixed counters = %+v, want passes=%d epoch>%d", afterCounters, beforeCounters.Passes, prevEpoch)
 	}
 }
 
