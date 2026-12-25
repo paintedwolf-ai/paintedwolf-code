@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/db/migrations/grantrewrite"
 )
 
 //go:embed local_port_grant.sql
@@ -16,7 +18,7 @@ var localPortGrantSQL []byte
 //go:embed local_port_grant.go
 var localPortGrantGo []byte
 
-//go:embed local_port_grant_rewrite.go
+//go:embed grantrewrite/local_port_grant.go
 var localPortGrantRewriteGo []byte
 
 func localPortGrantSource() []byte {
@@ -109,7 +111,7 @@ FROM chat_grants ORDER BY chat_session_id ASC, checkpoint_id ASC, id ASC`)
 	var keptOrder []mergeKey
 
 	addEntry := func(r chatGrantRow, dm map[string]any, body, digest string, changed, isInsert bool) {
-		spec, isPort := localPortSpecFromDeltaMap(dm)
+		spec, isPort := grantrewrite.LocalPortSpecFromDeltaMap(dm)
 		if !isPort {
 			if changed && !isInsert {
 				nonPortUpdates = append(nonPortUpdates, keptPortEntry{
@@ -120,7 +122,7 @@ FROM chat_grants ORDER BY chat_session_id ASC, checkpoint_id ASC, id ASC`)
 		}
 		mk := mergeKey{chatSessionID: r.chatSessionID, checkpointID: r.checkpointID, anyPort: spec.AnyPort, port: spec.Port}
 		if prev, exists := keptByPort[mk]; exists {
-			mergeLocalPortDeltaMaps(prev.deltaMap, dm)
+			grantrewrite.MergeLocalPortDeltaMaps(prev.deltaMap, dm)
 			prev.expiresAt = earlierNullExpiry(prev.expiresAt, r.expiresAt)
 			prev.changed = true
 			if !isInsert {
@@ -137,13 +139,13 @@ FROM chat_grants ORDER BY chat_session_id ASC, checkpoint_id ASC, id ASC`)
 	}
 
 	for _, r := range all {
-		rewrittenList, changed, err := rewriteLocalPortDeltaJSON([]byte(r.deltaJSON))
+		rewrittenList, changed, err := grantrewrite.LocalPortDeltaJSON([]byte(r.deltaJSON))
 		if err != nil {
 			return fmt.Errorf("chat_grant %s: %w", r.id, err)
 		}
 		newBody, newDigest, bodyChanged := r.authorityBody, r.authorityDigest, false
 		if r.authorityFormat == "native_approval_authority_v1" && r.authorityBody != "" {
-			nb, nd, bc, err := rewriteLocalPortNativeAuthorityBody(r.authorityBody)
+			nb, nd, bc, err := grantrewrite.LocalPortNativeAuthorityBody(r.authorityBody)
 			if err != nil {
 				return fmt.Errorf("chat_grant %s authority_body: %w", r.id, err)
 			}
@@ -227,7 +229,7 @@ func rewriteLocalPortCheckpointsTable(ctx context.Context, tx *sql.Tx) error {
 			newPayload := item.payloadJSON
 			payloadChanged := false
 			if item.payloadJSON.Valid && strings.TrimSpace(item.payloadJSON.String) != "" {
-				np, pc, err := rewriteLocalPortCheckpointPayloadJSON([]byte(item.payloadJSON.String))
+				np, pc, err := grantrewrite.LocalPortCheckpointPayloadJSON([]byte(item.payloadJSON.String))
 				if err != nil {
 					return fmt.Errorf("checkpoint %s payload_json: %w", item.id, err)
 				}
@@ -238,7 +240,7 @@ func rewriteLocalPortCheckpointsTable(ctx context.Context, tx *sql.Tx) error {
 			}
 			newBody, newDigest, bodyChanged := item.authorityBody, item.authorityDigest, false
 			if item.authorityFormat == "native_approval_authority_v1" && item.authorityBody != "" {
-				nb, nd, bc, err := rewriteLocalPortNativeAuthorityBody(item.authorityBody)
+				nb, nd, bc, err := grantrewrite.LocalPortNativeAuthorityBody(item.authorityBody)
 				if err != nil {
 					return fmt.Errorf("checkpoint %s authority_body: %w", item.id, err)
 				}
@@ -268,7 +270,7 @@ func rewriteLocalPortApprovalOperationsTable(ctx context.Context, tx *sql.Tx) er
 		for _, item := range batch {
 			newOption, optChanged := item.optionJSON, false
 			if strings.TrimSpace(item.optionJSON) != "" {
-				no, oc, err := rewriteLocalPortOptionJSON([]byte(item.optionJSON))
+				no, oc, err := grantrewrite.LocalPortOptionJSON([]byte(item.optionJSON))
 				if err != nil {
 					return fmt.Errorf("approval_operation %s option_json: %w", item.checkpointID, err)
 				}
@@ -278,7 +280,7 @@ func rewriteLocalPortApprovalOperationsTable(ctx context.Context, tx *sql.Tx) er
 			}
 			newBody, newDigest, bodyChanged := item.authorityBody, item.authorityDigest, false
 			if item.authorityFormat == "native_approval_authority_v1" && item.authorityBody != "" {
-				nb, nd, bc, err := rewriteLocalPortNativeAuthorityBody(item.authorityBody)
+				nb, nd, bc, err := grantrewrite.LocalPortNativeAuthorityBody(item.authorityBody)
 				if err != nil {
 					return fmt.Errorf("approval_operation %s authority_body: %w", item.checkpointID, err)
 				}

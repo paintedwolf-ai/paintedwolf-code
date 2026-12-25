@@ -1,4 +1,4 @@
-package migrations
+package grantrewrite
 
 import (
 	"bytes"
@@ -38,7 +38,7 @@ func canonicalMigrationPath(raw string) string {
 	return fspath.CanonicalPath(path)
 }
 
-func deltaKindFromJSON(raw string) string {
+func DeltaKindFromJSON(raw string) string {
 	var d struct {
 		Kind string `json:"kind"`
 	}
@@ -46,7 +46,7 @@ func deltaKindFromJSON(raw string) string {
 	return d.Kind
 }
 
-func genericGrantPathKeyJSON(raw []byte) string {
+func GenericGrantPathKeyJSON(raw []byte) string {
 	var d map[string]any
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return ""
@@ -79,7 +79,7 @@ func genericGrantPathKeyMap(d map[string]any) string {
 	return fmt.Sprintf("%s\x00%s\x00%t", p, access, tree)
 }
 
-func rewriteDeltaJSON(raw []byte) ([][]byte, bool, error) {
+func PathDeltaJSON(raw []byte) ([][]byte, bool, error) {
 	var m map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -378,7 +378,7 @@ func rewriteOptionMap(opt map[string]any) (bool, error) {
 	return changed, nil
 }
 
-func rewriteOptionJSON(raw []byte) ([]byte, bool, error) {
+func PathOptionJSON(raw []byte) ([]byte, bool, error) {
 	var opt map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -393,7 +393,7 @@ func rewriteOptionJSON(raw []byte) ([]byte, bool, error) {
 	return enc, true, err
 }
 
-func rewriteCheckpointPayloadJSON(raw []byte) ([]byte, bool, error) {
+func PathCheckpointPayloadJSON(raw []byte) ([]byte, bool, error) {
 	var payload map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -432,7 +432,7 @@ func rewriteCheckpointPayloadJSON(raw []byte) ([]byte, bool, error) {
 // rewriteNativeAuthorityBody decodes a native_approval_authority_v1 envelope,
 // rewrites every option's authority deltas, re-encodes canonically, and returns
 // the updated body and recomputed SHA-256 hex digest.
-func rewriteNativeAuthorityBody(body string) (string, string, bool, error) {
+func PathNativeAuthorityBody(body string) (string, string, bool, error) {
 	val, err := decodeNativeAuthorityEnvelope(body)
 	if err != nil {
 		return "", "", false, err
