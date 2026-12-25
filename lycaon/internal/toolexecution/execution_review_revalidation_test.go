@@ -193,7 +193,7 @@ func (s standsFor) Act(recordrelations.WriteRequest) (string, map[string]any, er
 // that was given is not asked for again. This holds for every tool that a
 // declared record operation stands for.
 func TestARecordCommitFollowsTheRulesOfItsToolUntilItIsApplied(t *testing.T) {
-	const allow, ask, deny = settings.ApprovalEffectAllow, settings.ApprovalEffectAsk, settings.ApprovalEffectDeny
+	const ask, deny = settings.ApprovalEffectAsk, settings.ApprovalEffectDeny
 	for _, relation := range recordrelations.All() {
 		if relation.Write == nil {
 			continue
@@ -208,9 +208,9 @@ func TestARecordCommitFollowsTheRulesOfItsToolUntilItIsApplied(t *testing.T) {
 				}{
 					"denied while the card is open": {first: ask, asked: deny, cards: 1},
 					"denied during the wait":        {first: ask, held: deny, cards: 1},
-					"a question since the wait":     {first: allow, held: ask, cards: 1},
+					"a question since the wait":     {first: noRule, held: ask, cards: 1},
 					"nothing changes":               {first: ask, held: ask, cards: 1},
-					"nothing is asked":              {first: allow, held: allow},
+					"nothing is asked":              {first: noRule, held: noRule},
 				} {
 					t.Run(op.ID+"/"+tool+"/"+name, func(t *testing.T) {
 						w := newRuledCommit(t, tool)
@@ -278,7 +278,11 @@ type ruledCommit struct {
 	held       chan struct{}
 }
 
-const committingTool = "read"
+const (
+	committingTool = "read"
+	// noRule leaves a tool to the defaults, which allow it.
+	noRule settings.ApprovalEffect = "no rule"
+)
 
 func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	t.Helper()
@@ -336,10 +340,11 @@ func findingRow(name string) []recordrelations.WriteRequest {
 
 func (w *ruledCommit) rule(t *testing.T, effect settings.ApprovalEffect) {
 	t.Helper()
-	testutil.FailErr(t, "set the rule", w.rules.PutProject(w.root, settings.ApprovalConfig{Rules: []settings.ApprovalRule{
-		{Category: settings.ApprovalCategoryTool, Pattern: committingTool, Effect: settings.ApprovalEffectAllow},
-		{Category: settings.ApprovalCategoryTool, Pattern: w.tool, Effect: effect},
-	}}))
+	var config settings.ApprovalConfig
+	if effect != noRule {
+		config.Rules = []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: w.tool, Effect: effect}}
+	}
+	testutil.FailErr(t, "set the rule", w.rules.PutProject(w.root, config))
 }
 
 // hold leaves an earlier commit unfinished until release is called.
