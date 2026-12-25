@@ -37,9 +37,9 @@ func (c *Coordinator) PreserveChangedWorkingFiles(workerID, viewID, diag string,
 	}, func() (salvagedWork, error) {
 		work := salvagedWork{op: treeRemovalOp, paths: make([]layeredfs.QualifiedPath, 0, len(changed)), removedNext: true}
 		for _, file := range changed {
-			rel := filepath.Join(file.Path.RootID, filepath.FromSlash(file.Path.Rel))
-			if file.Path.RootID == "" || file.Path.Rel == "" || !filepath.IsLocal(rel) {
-				return work, fmt.Errorf("%w: changed path %q in root %q", ErrCorruptRecoveryMetadata, file.Path.Rel, file.Path.RootID)
+			rel, err := changedFilePlace(file.Path)
+			if err != nil {
+				return work, err
 			}
 			work.paths = append(work.paths, file.Path)
 			if file.Source == "" {
@@ -50,11 +50,20 @@ func (c *Coordinator) PreserveChangedWorkingFiles(workerID, viewID, diag string,
 				return work, err
 			}
 			if !info.IsDir() {
-				work.entries = append(work.entries, salvagedEntry{src: file.Source, rel: filepath.Join(changedFilesDirName, rel), info: info})
+				work.entries = append(work.entries, salvagedEntry{src: file.Source, rel: rel, info: info})
 			}
 		}
 		return work, nil
 	})
+}
+
+// changedFilePlace is where a quarantine keeps a changed file.
+func changedFilePlace(path layeredfs.QualifiedPath) (string, error) {
+	rel := filepath.Join(path.RootID, filepath.FromSlash(path.Rel))
+	if path.RootID == "" || path.Rel == "" || !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("%w: changed path %q in root %q", ErrCorruptRecoveryMetadata, path.Rel, path.RootID)
+	}
+	return filepath.Join(changedFilesDirName, rel), nil
 }
 
 // PreserveWholeWorkingTree retains a tree whose changes cannot be listed, so nothing

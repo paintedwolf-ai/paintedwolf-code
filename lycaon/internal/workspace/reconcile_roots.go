@@ -226,11 +226,12 @@ func removeUnownedBranch(
 		releaseFileLocks()
 		return false, nil, nil
 	}
-	if err := settleBeforeRemoval(ctx, settle, jobID, root); err != nil {
+	consent, err := settleBeforeRemoval(ctx, settle, jobID, root)
+	if err != nil {
 		releaseFileLocks()
 		return false, err, nil
 	}
-	if err := removeJobSandboxTreeAndMeta(root); err != nil {
+	if err := consent.removeBranch(); err != nil {
 		releaseFileLocks()
 		return false, nil, err
 	}

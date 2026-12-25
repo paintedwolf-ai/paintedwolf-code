@@ -26,6 +26,10 @@ type placementFixture struct {
 	mgr   *Manager
 }
 
+func (f *placementFixture) settle(ctx context.Context, _, root string) (RemovalConsent, error) {
+	return f.mgr.SettleForRemoval(ctx, root, nil)
+}
+
 func newPlacementFixture(t *testing.T, filesystem Filesystem) placementFixture {
 	t.Helper()
 	state, err := filepath.EvalSymlinks(t.TempDir())
@@ -449,7 +453,7 @@ func TestEjectedVolumeKeepsRecordsAndTheWorkerRecoversOnRemount(t *testing.T) {
 		[]projectroot.RootRef{{ID: "primary", Label: "primary", Path: project, IsPrimary: true}}, "primary", "job"); !errors.Is(err, ErrBranchVolumeUnavailable) {
 		t.Fatalf("reclaim err = %v", err)
 	}
-	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, nil, func(context.Context) (map[string]struct{}, error) {
+	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, fixture.settle, func(context.Context) (map[string]struct{}, error) {
 		return map[string]struct{}{}, nil
 	})
 	testutil.FailErr(t, "reconcile while ejected", err)
@@ -517,7 +521,7 @@ func TestPlacedBranchIsFoundByRetentionAndLifecycle(t *testing.T) {
 	if !restored {
 		t.Fatal("restore did not run")
 	}
-	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, nil, func(context.Context) (map[string]struct{}, error) {
+	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, fixture.settle, func(context.Context) (map[string]struct{}, error) {
 		return map[string]struct{}{}, nil
 	})
 	testutil.FailErr(t, "reconcile", err)
@@ -558,7 +562,7 @@ func TestStateFolderTreeWinsOverAStaleRecordAfterRestore(t *testing.T) {
 	if physical != restored {
 		t.Fatalf("physical = %s, want the restored tree %s", physical, restored)
 	}
-	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, nil, func(context.Context) (map[string]struct{}, error) {
+	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, fixture.settle, func(context.Context) (map[string]struct{}, error) {
 		return map[string]struct{}{"job": {}}, nil
 	})
 	testutil.FailErr(t, "reconcile", err)

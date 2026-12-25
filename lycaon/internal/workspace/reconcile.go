@@ -18,7 +18,7 @@ import (
 // SandboxSettler proves nothing recorded can still reach a worker's data and that its
 // work is held outside the sandbox. An error keeps the sandbox, and the settler retains the
 // state a later retry resumes from.
-type SandboxSettler func(ctx context.Context, jobID, root string) error
+type SandboxSettler func(ctx context.Context, jobID, root string) (RemovalConsent, error)
 
 // ReconcileStaleSandboxes removes branch trees whose directory name current state does not
 // retain, settling each one first. A blocked candidate is kept and reported; the rest proceed.
@@ -121,11 +121,12 @@ func reconcileStaleSandboxCandidate(
 		releaseFileLocks()
 		return false, nil, nil
 	}
-	if err := settleBeforeRemoval(ctx, settle, dir.jobID, dir.root); err != nil {
+	consent, err := settleBeforeRemoval(ctx, settle, dir.jobID, dir.root)
+	if err != nil {
 		releaseFileLocks()
 		return false, err, nil
 	}
-	if err := removeJobSandboxTreeAndMeta(dir.root); err != nil {
+	if err := consent.removeBranch(); err != nil {
 		releaseFileLocks()
 		return false, nil, err
 	}
@@ -142,13 +143,18 @@ func reconcileStaleSandboxCandidate(
 	return true, nil, nil
 }
 
-func settleBeforeRemoval(ctx context.Context, settle SandboxSettler, jobID, root string) error {
+func settleBeforeRemoval(ctx context.Context, settle SandboxSettler, jobID, root string) (RemovalConsent, error) {
+	consent, err := RemovalConsent{}, errNoRemovalConsent
 	if settle != nil {
-		if err := settle(ctx, jobID, root); err != nil {
-			return fmt.Errorf("settle worker %s before removal: %w", jobID, err)
-		}
+		consent, err = settle(ctx, jobID, root)
 	}
-	return RefuseMountedBranch(root)
+	if err == nil {
+		err = RefuseMountedBranch(root)
+	}
+	if err != nil {
+		return RemovalConsent{}, fmt.Errorf("settle worker %s before removal: %w", jobID, err)
+	}
+	return consent, nil
 }
 
 // ErrBranchMounted refuses to delete through a filesystem still mounted in a branch tree.
@@ -317,9 +323,9 @@ func reconcileOrphanMetaCandidate(
 		releaseProvision()
 		return false, nil
 	}
-	if err := os.RemoveAll(meta.root); err != nil {
+	if err := removeBranchRecord(jobRoot); err != nil {
 		releaseProvision()
-		return false, fmt.Errorf("remove orphan sandbox meta %s: %w", meta.root, err)
+		return false, err
 	}
 	releaseProvision()
 	removeBranchLocks(jobRoot)
@@ -332,24 +338,6 @@ func reconcileOrphanMetaCandidate(
 		"path", meta.root,
 	)
 	return true, nil
-}
-
-func removeJobSandboxTreeAndMeta(root string) error {
-	root = strings.TrimSpace(root)
-	if root == "" {
-		return fmt.Errorf("sandbox root required")
-	}
-	if err := RefuseMountedBranch(root); err != nil {
-		return err
-	}
-	meta := enginepaths.MetaDirForBranchRoot(root)
-	if err := os.RemoveAll(root); err != nil {
-		return fmt.Errorf("remove stale sandbox %s: %w", root, err)
-	}
-	if err := os.RemoveAll(meta); err != nil {
-		return fmt.Errorf("remove stale sandbox meta %s: %w", meta, err)
-	}
-	return nil
 }
 
 func sandboxDirModTime(root string) (time.Time, error) {

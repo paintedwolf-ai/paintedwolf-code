@@ -163,9 +163,12 @@ func (m *Manager) createPlacedSkeleton(ctx context.Context, logicalRoot, branchR
 			return nil, errors.Join(err, forgetPlacedBranch(ctx, m.stateRoot, branchRoot))
 		}
 	}
-	binding, err := m.createBranchSkeleton(ctx, branchRoot, layout, jobID)
+	binding, _, err := m.createBranchSkeleton(ctx, branchRoot, layout, jobID)
 	if err != nil {
-		return nil, errors.Join(err, forgetPlacedBranch(ctx, m.stateRoot, branchRoot))
+		if _, statErr := os.Lstat(branchRoot); errors.Is(statErr, os.ErrNotExist) {
+			err = errors.Join(err, forgetPlacedBranch(ctx, m.stateRoot, branchRoot))
+		}
+		return nil, err
 	}
 	return binding, nil
 }
@@ -184,7 +187,9 @@ func forgetPlacedBranch(ctx context.Context, stateRoot, branchRoot string) error
 	logical := filepath.Join(enginepaths.WorkerBranchesRootUnder(stateRoot), projectKey, jobID)
 	// A tree here came from restore, and this layout record is its own.
 	if _, err := os.Lstat(logical); os.IsNotExist(err) {
-		_ = os.RemoveAll(enginepaths.MetaDirForBranchRoot(logical))
+		if err := removeBranchRecord(logical); err != nil {
+			return err
+		}
 		removeBranchLocks(logical)
 	}
 	return workerplacement.ForgetBranch(ctx, stateRoot, projectKey, jobID)

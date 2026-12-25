@@ -233,10 +233,13 @@ func (m *Manager) settleEvictedMaterializedView(ctx context.Context, branchRoot 
 	}
 	m.forgetBranchViews(clean)
 	releaseBranchClaimState(clean)
-	return os.RemoveAll(filepath.Join(enginepaths.MetaDirForBranchRoot(clean), "backing"))
+	return removeRecordPart(clean, branchBackingDirName)
 }
 
 const materializedGitFormat = 1
+
+// branchBackingDirName holds a view's private storage beside the branch's record.
+const branchBackingDirName = "backing"
 
 type materializedGitRecord struct {
 	Format int                   `json:"format"`
@@ -425,8 +428,8 @@ func (m *Manager) reopenMaterializedBranch(ctx context.Context, branchRoot, jobI
 	}
 	eager := adapter.NewEagerCopyAdapter()
 	// The tree holds the result; the old backing only held what the last capture derived from it.
-	backing := filepath.Join(metaDir, "backing")
-	if err := os.RemoveAll(backing); err != nil {
+	backing := filepath.Join(metaDir, branchBackingDirName)
+	if err := removeRecordPart(branchRoot, branchBackingDirName); err != nil {
 		return nil, err
 	}
 	layout, err := layoutFromJobMeta(meta)

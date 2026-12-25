@@ -298,46 +298,50 @@ func forgetSettledBranchClaim(branchRoot string) {
 	releaseBranchClaimState(branchRoot)
 }
 
+// createBranchSkeleton replaces what is at branchRoot by an empty branch. The consent it returns lets
+// the caller take that branch back.
 func (m *Manager) createBranchSkeleton(
 	ctx context.Context,
 	branchRoot string,
 	layout SandboxLayout,
 	jobID string,
-) (*Binding, error) {
+) (*Binding, RemovalConsent, error) {
 	if err := m.refuseLiveBranchView(branchRoot, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-		return nil, err
+		return nil, RemovalConsent{}, err
 	}
 	if err := os.MkdirAll(filepath.Dir(branchRoot), 0o700); err != nil {
-		return nil, classifyProvisionError(err)
+		return nil, RemovalConsent{}, classifyProvisionError(err)
 	}
-	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
-	_ = os.RemoveAll(metaDir)
-	if err := os.RemoveAll(branchRoot); err != nil {
-		return nil, classifyProvisionError(err)
+	consent, err := m.keepUnheldWork(ctx, branchRemoval{root: branchRoot}) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if err != nil {
+		return nil, RemovalConsent{}, err
 	}
+	if err := consent.removeBranch(); err != nil {
+		return nil, RemovalConsent{}, classifyProvisionError(err)
+	}
+	if err := fillBranchSkeleton(branchRoot, layout); err != nil {
+		return nil, RemovalConsent{}, errors.Join(err, consent.removeBranch())
+	}
+	reportPreparation(ctx, PreparationProgress{Stage: "branch_created"})
+	return &Binding{ID: jobID, Root: branchRoot}, consent, nil
+}
+
+func fillBranchSkeleton(branchRoot string, layout SandboxLayout) error {
 	if err := os.MkdirAll(branchRoot, 0o750); err != nil {
-		return nil, classifyProvisionError(err)
+		return classifyProvisionError(err)
 	}
 	if len(layout.Roots) > 1 {
 		for _, root := range layout.Roots {
 			dir, err := projectroot.BranchDirForID(root.ID)
 			if err != nil {
-				_ = os.RemoveAll(branchRoot)
-				return nil, err
+				return err
 			}
 			if err := os.MkdirAll(filepath.Join(branchRoot, dir), 0o750); err != nil {
-				_ = os.RemoveAll(branchRoot)
-				return nil, classifyProvisionError(err)
+				return classifyProvisionError(err)
 			}
 		}
 	}
-	if err := WriteJobMeta(metaDir, jobMetaFromLayout(layout)); err != nil {
-		_ = os.RemoveAll(branchRoot)
-		_ = os.RemoveAll(metaDir)
-		return nil, err
-	}
-	reportPreparation(ctx, PreparationProgress{Stage: "branch_created"})
-	return &Binding{ID: jobID, Root: branchRoot}, nil
+	return WriteJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot), jobMetaFromLayout(layout))
 }
 
 func validateBranchDirectories(branchRoot string, layout SandboxLayout) error {

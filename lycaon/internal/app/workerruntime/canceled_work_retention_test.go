@@ -315,7 +315,7 @@ func TestAnExpiredCallerDoesNotRetainTheWholeTree(t *testing.T) {
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := f.engine.Workspace.SettleForRemoval(ctx, task.ID, task.WorkspaceRoot, nil); !errors.Is(err, context.Canceled) {
+	if _, err := f.engine.Workspace.SettleForRemoval(ctx, task.WorkspaceRoot, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("a canceled removal went on: %v", err)
 	}
 	testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
@@ -429,7 +429,8 @@ func TestRetentionRetriesAcrossARestartWithoutDuplicating(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
-	testutil.FailErr(t, "retain", f.engine.Workspace.SettleForRemoval(t.Context(), task.ID, task.WorkspaceRoot, nil))
+	_, err := f.engine.Workspace.SettleForRemoval(t.Context(), task.WorkspaceRoot, nil)
+	testutil.FailErr(t, "retain", err)
 
 	engine := f.boot()
 	testutil.FailErr(t, "cancel on the next engine", engine.Queue.Cancel(t.Context(), task.ID, nil))
@@ -443,7 +444,8 @@ func TestWorkDoneAfterARetentionIsRetainedToo(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "first attempt\n")
-	testutil.FailErr(t, "retain", f.engine.Workspace.SettleForRemoval(t.Context(), task.ID, task.WorkspaceRoot, nil))
+	_, err := f.engine.Workspace.SettleForRemoval(t.Context(), task.WorkspaceRoot, nil)
+	testutil.FailErr(t, "retain", err)
 	writeTreeFile(t, task.WorkspaceRoot, "second.txt", "second attempt\n")
 
 	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))

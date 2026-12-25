@@ -2,8 +2,10 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -27,14 +29,16 @@ func EvictJobTree(ctx context.Context, branchRoot string) error {
 		return err
 	}
 	defer releaseUse()
-	if err := refuseUnheldWork(ctx, branchRoot); err != nil {
+	consent, err := refuseUnheldWork(ctx, branchRoot)
+	if err != nil {
 		return err
 	}
-	return removeEvictedTree(ctx, branchRoot)
+	return removeEvictedTree(ctx, consent)
 }
 
-// removeEvictedTree requires the caller's exclusive use lease and refuseUnheldWork's consent.
-func removeEvictedTree(ctx context.Context, branchRoot string) error {
+// removeEvictedTree requires the caller's exclusive use lease.
+func removeEvictedTree(ctx context.Context, consent RemovalConsent) error {
+	branchRoot := consent.root
 	releaseProvision, err := acquireWorkspaceProvisionLock(ctx, branchRoot)
 	if err != nil {
 		return err
@@ -54,12 +58,12 @@ func removeEvictedTree(ctx context.Context, branchRoot string) error {
 			return err
 		}
 	}
-	if err := os.RemoveAll(branchRoot); err != nil {
+	if err := consent.removeTree(); err != nil {
 		return fmt.Errorf("evict worker branch: %w", err)
 	}
 	// A rebuild materializes a fresh base, so the old one only holds space. Its bytes that mattered
 	// are in the checkpoint: a capture stores the base of every file that changed.
-	if err := os.RemoveAll(enginepaths.PristineTreeForBranchRoot(branchRoot)); err != nil {
+	if err := removeRecordPart(branchRoot, filepath.Base(enginepaths.PristineTreeForBranchRoot(branchRoot))); err != nil {
 		return fmt.Errorf("evict worker branch: %w", err)
 	}
 	if err := os.Remove(enginepaths.StatManifestForBranchRoot(branchRoot)); err != nil && !os.IsNotExist(err) {
@@ -97,13 +101,12 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	binding, err := m.createBranchSkeleton(ctx, branchRoot, layout, jobIDForBranch(branchRoot))
+	binding, consent, err := m.createBranchSkeleton(ctx, branchRoot, layout, jobIDForBranch(branchRoot))
 	if err != nil {
 		return SandboxLayout{}, err
 	}
 	if err := restore(ctx, layout, binding.Root); err != nil {
-		_ = os.RemoveAll(binding.Root)
-		return SandboxLayout{}, err
+		return SandboxLayout{}, errors.Join(err, consent.removeTree())
 	}
 	if err := markSnapshotComplete(enginepaths.MetaDirForBranchRoot(binding.Root)); err != nil {
 		return SandboxLayout{}, err

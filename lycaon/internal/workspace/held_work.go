@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	pathpkg "path"
 	"path/filepath"
@@ -21,70 +22,129 @@ import (
 )
 
 // SettleForRemoval settles a branch's runtime and keeps what only its tree holds. Reconciliation deletes
-// a branch only after this; DestroyWorkerWorkspace takes the same steps itself. An error means that the
-// tree stays.
-func (m *Manager) SettleForRemoval(ctx context.Context, jobID, root string, unsealed *UnsealedBaseline) error {
-	if err := m.SettleBranchRuntime(ctx, jobID, root); err != nil {
-		return err
+// a branch only with this consent; it drops no retention, so what names a checkpoint now names it later.
+func (m *Manager) SettleForRemoval(ctx context.Context, root string, unsealed *UnsealedBaseline) (RemovalConsent, error) {
+	if err := m.SettleBranchRuntime(ctx, root); err != nil {
+		return RemovalConsent{}, err
 	}
-	return m.keepUnheldWork(ctx, jobID, root, unsealed) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	return m.keepUnheldWork(ctx, branchRemoval{root: root, unsealed: unsealed}) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 }
 
-// keepUnheldWork is the one condition for deleting a branch tree. A tree equal to its checkpoint may go;
-// what differs goes to the recovery folder first.
-func (m *Manager) keepUnheldWork(ctx context.Context, jobID, root string, unsealed *UnsealedBaseline) error {
-	delta, err := treeDeltaOf(ctx, root)
+// branchRemoval is a tree about to be deleted and what goes with it.
+type branchRemoval struct {
+	root     string
+	unsealed *UnsealedBaseline
+	// releases says that the branch's retention is dropped too, so its checkpoint may lose its content.
+	releases bool
+	// decided says that the branch's last checkpoint was landed or rejected.
+	decided bool
+}
+
+// keepUnheldWork is the one condition for deleting a branch tree. A tree equal to a checkpoint that
+// stays may go; what differs, or would go with its checkpoint, goes to the recovery folder first.
+func (m *Manager) keepUnheldWork(ctx context.Context, removal branchRemoval) (RemovalConsent, error) {
+	name := jobIDForBranch(removal.root)
+	delta, err := treeDeltaOf(ctx, removal.root)
 	if err != nil {
-		return unresolvedRetention(jobID, jobID, root, err)
+		return RemovalConsent{}, unresolvedRetention(name, name, removal.root, err)
 	}
-	if delta.earlierFormat && unsealed != nil {
-		delta.changed, delta.unlisted = changedSinceBaseline(ctx, root, delta.meta, *unsealed)
-	} else if !delta.compared {
-		return nil
+	if delta.earlierFormat && removal.unsealed != nil {
+		delta.compared = true
+		delta.changed, delta.unlisted = changedSinceBaseline(ctx, removal.root, delta.meta, *removal.unsealed)
 	}
-	if delta.unlisted == nil {
-		checkpointed, ok := loadCheckpointedFiles(root, delta.meta)
-		if len(delta.changed) == 0 || (ok && checkpointed.hold(delta.changed)) {
-			return nil
+	if delta.compared {
+		held, err := m.checkpointHolds(ctx, removal, delta)
+		if err != nil {
+			return RemovalConsent{}, unresolvedRetention(name, delta.viewID, removal.root, err)
+		}
+		if !held {
+			if err := m.keepTree(ctx, name, removal.root, delta); err != nil {
+				return RemovalConsent{}, err
+			}
 		}
 	}
-	return m.keepTree(ctx, jobID, root, delta)
+	if !delta.complete && removal.releases && !removal.decided {
+		// The tree did not have the whole result, so the checkpoint may be all there is of it.
+		if err := m.keepReleasedCheckpoint(ctx, name); err != nil {
+			return RemovalConsent{}, unresolvedRetention(name, delta.viewID, removal.root, err)
+		}
+	}
+	return RemovalConsent{root: removal.root}, nil
+}
+
+// checkpointHolds reports that every change of a tree is in a checkpoint, and that this checkpoint was
+// decided on or is still named by something after the removal.
+func (m *Manager) checkpointHolds(ctx context.Context, removal branchRemoval, delta treeDelta) (bool, error) {
+	if delta.unlisted != nil || len(delta.changed) == 0 {
+		return delta.unlisted == nil, nil
+	}
+	checkpointed, ok := loadCheckpointedFiles(removal.root, delta.meta)
+	if !ok || !checkpointed.hold(delta.changed) {
+		return false, nil
+	}
+	if removal.decided {
+		return true, nil
+	}
+	coord, err := m.keepingCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if err != nil {
+		return false, err
+	}
+	released := ""
+	if removal.releases {
+		released = jobIDForBranch(removal.root)
+	}
+	return coord.CheckpointOutlives(ctx, strings.TrimSpace(delta.meta.LastPublishedCheckpointID), released)
+}
+
+// keepReleasedCheckpoint keeps the content of a checkpoint that nothing names after its worker's
+// retention is dropped.
+func (m *Manager) keepReleasedCheckpoint(ctx context.Context, name string) error {
+	if strings.TrimSpace(m.branchRoot) == "" {
+		return nil // releaseBranchRetention drops nothing then.
+	}
+	services, err := m.layered() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if err != nil {
+		return err
+	}
+	_, err = services.recovery.PreserveReleasedCheckpoint(ctx, name, "result of a worker's workspace that was removed before anyone decided on it")
+	return err
 }
 
 // refuseUnheldWork is the condition for evicting a tree that is rebuilt from its checkpoint later. Work
 // the checkpoint does not have would be missing from the rebuilt tree, so such a tree stays.
-func refuseUnheldWork(ctx context.Context, root string) error {
+func refuseUnheldWork(ctx context.Context, root string) (RemovalConsent, error) {
 	delta, err := treeDeltaOf(ctx, root)
 	if err == nil {
 		err = delta.unlisted
 	}
 	if err != nil {
-		return fmt.Errorf("%w: compare the tree with its checkpoint: %w", ErrBranchRetained, err)
+		return RemovalConsent{}, fmt.Errorf("%w: compare the tree with its checkpoint: %w", ErrBranchRetained, err)
 	}
 	if !delta.compared {
-		return nil
+		return RemovalConsent{root: root}, nil
 	}
 	checkpointed, ok := loadCheckpointedFiles(root, delta.meta)
-	if !ok {
-		if len(delta.changed) == 0 {
-			return nil
-		}
-		return fmt.Errorf("%w: no readable checkpoint holds the changes of the tree", ErrBranchRetained)
+	if !ok && len(delta.changed) > 0 {
+		return RemovalConsent{}, fmt.Errorf("%w: no readable checkpoint holds the changes of the tree", ErrBranchRetained)
 	}
-	if !checkpointed.hold(delta.changed) || !checkpointed.rebuild(root, delta.meta, delta.changed) {
-		return fmt.Errorf("%w: the tree is not what its checkpoint would rebuild", ErrBranchRetained)
+	if ok && (!checkpointed.hold(delta.changed) || !checkpointed.rebuild(root, delta.meta, delta.changed)) {
+		return RemovalConsent{}, fmt.Errorf("%w: the tree is not what its checkpoint would rebuild", ErrBranchRetained)
 	}
-	return nil
+	return RemovalConsent{root: root}, nil
 }
 
-// treeDelta is what a copied tree holds beyond its base.
+var errPlainFilesInMountedBranch = errors.New("a branch without its mounted view holds plain files")
+
+// treeDelta is what a branch tree holds beyond its base.
 type treeDelta struct {
 	meta   JobMeta
 	viewID string
 	// compared is false for a tree that holds nothing of its own: an absent one, one no worker was given
-	// or whose removal had begun, a mounted view, whose settlement keeps its work, and a tree of an
-	// earlier format, whose result is its sealed overlay.
+	// or whose removal had begun, an empty mount point, whose view's settlement kept its work, and a tree
+	// of an earlier format, whose result is its sealed overlay.
 	compared bool
+	// complete says that the tree has the whole result of its worker.
+	complete bool
 	// earlierFormat says that only the job's baseline could list the tree's changes.
 	earlierFormat bool
 	changed       []recovery.ChangedWorkingFile
@@ -109,16 +169,46 @@ func treeDeltaOf(ctx context.Context, root string) (treeDelta, error) {
 	if delta.viewID == "" {
 		delta.viewID = jobIDForBranch(root)
 	}
-	if !meta.SnapshotComplete || meta.PreparationKind == adapter.PreparationMounted {
+	if meta.PreparationKind == adapter.PreparationMounted {
+		if err := RefuseMountedBranch(root); err != nil {
+			return treeDelta{}, err
+		}
+		// Whatever wrote here after the view was gone wrote past every record of the worker.
+		plain, err := holdsFiles(root)
+		if err != nil {
+			return treeDelta{}, err
+		}
+		if plain {
+			delta.compared, delta.unlisted = true, errPlainFilesInMountedBranch
+		}
+		return delta, nil
+	}
+	if !meta.SnapshotComplete {
 		return delta, nil
 	}
 	if meta.SelectionReason == "" {
 		delta.earlierFormat = true
 		return delta, nil
 	}
-	delta.compared = true
+	delta.compared, delta.complete = true, true
 	delta.changed, delta.unlisted = materializedChangedWorkingFiles(ctx, root)
 	return delta, ctx.Err()
+}
+
+// holdsFiles reports that a tree has any entry besides directories.
+func holdsFiles(root string) (bool, error) {
+	found := false
+	err := filepath.WalkDir(root, func(_ string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		found = true
+		return filepath.SkipAll
+	})
+	return found, err
 }
 
 // checkpointedFiles is what a branch's checkpoints hold beyond the base of its tree.
@@ -128,45 +218,25 @@ type checkpointedFiles map[layeredfs.QualifiedPath]checkpoint.ManifestEntry
 // an earlier checkpoint of the branch, that one too. ok is false without a readable checkpoint, which
 // holds nothing.
 func loadCheckpointedFiles(root string, meta JobMeta) (files checkpointedFiles, ok bool) {
-	pending := []string{strings.TrimSpace(meta.LastPublishedCheckpointID)}
-	if pending[0] == "" {
+	last := strings.TrimSpace(meta.LastPublishedCheckpointID)
+	if last == "" {
 		return nil, false
 	}
-	files = checkpointedFiles{}
-	seen := map[string]bool{}
-	for _, base := range meta.ParentCheckpointIDs {
-		seen[base] = true
-	}
-	for len(pending) > 0 {
-		id := pending[0]
-		pending = pending[1:]
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
+	files, err := checkpoint.ResultEntries(last, meta.ParentCheckpointIDs, func(id string) (checkpoint.Manifest, error) {
 		storeDir := branchCheckpointStoreDir(root, meta, id)
 		if storeDir == "" {
-			return nil, false
+			return checkpoint.Manifest{}, checkpoint.ErrCheckpointNotFound
 		}
 		store, err := checkpoint.NewStore(storeDir)
 		if err != nil {
-			return nil, false
+			return checkpoint.Manifest{}, err
 		}
-		manifest, err := store.LoadManifest(id)
-		if err != nil {
-			return nil, false
-		}
-		for _, entry := range manifest.Entries {
-			if _, newer := files[entry.Path]; !newer {
-				files[entry.Path] = entry
-			}
-		}
-		pending = append(pending, manifest.ParentCheckpoints...)
-	}
-	return files, true
+		return store.LoadManifest(id)
+	})
+	return files, err == nil
 }
 
-// hold reports that every changed file is checkpointed as it is now.
+// hold reports that every changed file is checkpointed as it is now, and every deletion as a deletion.
 func (f checkpointedFiles) hold(changed []recovery.ChangedWorkingFile) bool {
 	return !slices.ContainsFunc(changed, func(file recovery.ChangedWorkingFile) bool {
 		entry, ok := f[file.Path]
@@ -278,7 +348,7 @@ func materializedChangedWorkingFiles(ctx context.Context, branchRoot string) ([]
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	defer func() { _ = removeRecordPart(branchRoot, filepath.Base(dir)) }()
 	reader := adapter.NewEagerCopyAdapter()
 	view, err := reader.Reopen(ctx, adapter.ReopenRequest{
 		ViewID: filepath.Base(branchRoot) + "-" + filepath.Base(dir), RuntimeDir: dir, BackingDir: filepath.Join(dir, "backing"),

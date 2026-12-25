@@ -2,8 +2,6 @@ package workspace
 
 import (
 	"context"
-	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -37,17 +35,25 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 		return err
 	}
 	jobID := jobIDForBranch(root)
-	if !isMaterializedBranch(root) {
-		// Settling a mounted view keeps the work that only its storage has.
-		if err := m.SettleBranchRuntime(ctx, jobID, root); err != nil {
+	materialized := isMaterializedBranch(root)
+	if !materialized {
+		// Settling a mounted view keeps the work that only its storage has. The tree can be judged once
+		// nothing is mounted there.
+		if err := m.SettleBranchRuntime(ctx, root); err != nil {
+			return err
+		}
+		if err := m.releaseBranchRuntime(binding, root, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 			return err
 		}
 	}
-	if err := m.keepUnheldWork(ctx, jobID, root, binding.Unsealed); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	consent, err := m.keepUnheldWork(ctx, branchRemoval{root: root, unsealed: binding.Unsealed, releases: true, decided: binding.Decided}) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if err != nil {
 		return err
 	}
-	if err := m.releaseBranchRuntime(binding, root, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-		return err
+	if materialized {
+		if err := m.releaseBranchRuntime(binding, root, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+			return err
+		}
 	}
 	if err := RefuseMountedBranch(root); err != nil {
 		return err
@@ -56,7 +62,7 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 		return err
 	}
 	releaseBranchClaimState(root)
-	err := errors.Join(os.RemoveAll(enginepaths.MetaDirForBranchRoot(root)), os.RemoveAll(root))
+	err = consent.removeBranch()
 	removeBranchLocks(root)
 	if err != nil {
 		return err

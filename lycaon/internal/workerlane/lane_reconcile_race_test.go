@@ -102,8 +102,9 @@ func newRealReconcileFixture(t *testing.T) *realReconcileFixture {
 	staleMeta := enginepaths.MetaDirForBranchRoot(staleRoot)
 	testutil.FailErr(t, "mkdir stale tree", os.MkdirAll(staleRoot, 0o755))
 	testutil.FailErr(t, "write stale file", os.WriteFile(filepath.Join(staleRoot, "old.txt"), []byte("stale"), 0o644))
-	testutil.FailErr(t, "mkdir stale meta", os.MkdirAll(staleMeta, 0o700))
-	testutil.FailErr(t, "write stale meta", os.WriteFile(filepath.Join(staleMeta, "state.json"), []byte(`{"strategy":"direct_copy"}`), 0o600))
+	testutil.FailErr(t, "write stale meta", workspace.WriteJobMeta(staleMeta, workspace.JobMeta{Roots: []workspace.JobMetaRoot{
+		{ID: projectroot.SingleRootID, Path: primaryDir, Label: "project", IsPrimary: true},
+	}}))
 
 	return &realReconcileFixture{
 		sandboxRoot: sandboxRoot,
@@ -181,11 +182,11 @@ func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir,
-			func(_ context.Context, jobID, _ string) error {
+			func(ctx context.Context, jobID, root string) (workspace.RemovalConsent, error) {
 				settledMu.Lock()
 				settled[jobID]++
 				settledMu.Unlock()
-				return nil
+				return f.mgr.SettleForRemoval(ctx, root, nil)
 			},
 			func(ctx context.Context) (map[string]struct{}, error) {
 				res, err := f.loadRetainedBranches(ctx)
@@ -291,11 +292,11 @@ func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *te
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir,
-			func(_ context.Context, jobID, _ string) error {
+			func(ctx context.Context, jobID, root string) (workspace.RemovalConsent, error) {
 				settledMu.Lock()
 				settled[jobID]++
 				settledMu.Unlock()
-				return nil
+				return f.mgr.SettleForRemoval(ctx, root, nil)
 			},
 			func(ctx context.Context) (map[string]struct{}, error) {
 				res, err := f.loadRetainedBranches(ctx)
@@ -389,7 +390,10 @@ func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 	go func() {
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
-			t.Context(), f.sandboxRoot, f.primaryDir, nil,
+			t.Context(), f.sandboxRoot, f.primaryDir,
+			func(ctx context.Context, _, root string) (workspace.RemovalConsent, error) {
+				return f.mgr.SettleForRemoval(ctx, root, nil)
+			},
 			func(ctx context.Context) (map[string]struct{}, error) {
 				res, err := f.loadRetainedBranches(ctx)
 				if snapshotCalls.Add(1) == 1 {

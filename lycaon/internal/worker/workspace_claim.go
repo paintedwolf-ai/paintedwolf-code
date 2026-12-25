@@ -156,6 +156,9 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 			if err != nil {
 				return branchClaimError(err)
 			}
+			if err := restoreLane(ctx, ws, root); err != nil {
+				return branchClaimError(err)
+			}
 			return b.bindWorkerBranch(ctx, task, &workspace.Binding{ID: task.ID, Root: root}, workspace.SandboxLayout{}, baselines, ws, false)
 		}
 		if err != nil {
@@ -179,6 +182,29 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 		return ErrWorkerBranchClaimFailed
 	}
 	return b.bindWorkerBranch(ctx, task, binding, layout, baselines, ws, true)
+}
+
+// restoreLane gives the next round a lane with the newest files in it. The tree of a lane whose view was
+// released, or that retention reclaimed, is rebuilt from its last checkpoint.
+func restoreLane(ctx context.Context, ws WorkerWorkspaceManager, root string) error {
+	present, err := workspace.BranchTreePresent(root)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrWorkerBranchUnread, err)
+	}
+	if present {
+		return nil
+	}
+	if err := session.ClearWorkspaceCheckpointMarkForRoot(root); err != nil {
+		return err
+	}
+	if rebuilder, ok := ws.(CheckpointBranchRebuilder); ok {
+		if rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root); err != nil {
+			return fmt.Errorf("rebuild the worker's workspace: %w", err)
+		} else if rebuilt {
+			return nil
+		}
+	}
+	return ErrWorkerBranchGone
 }
 
 // bindWorkerBranch records the branch a job runs in. A branch the job

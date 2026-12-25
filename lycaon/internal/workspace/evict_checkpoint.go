@@ -89,14 +89,15 @@ func EvictVerifiedCheckpointBranch(ctx context.Context, branchRoot string, coord
 	if err := RefuseMountedBranch(branchRoot); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
-	if err := refuseUnheldWork(ctx, branchRoot); err != nil {
+	consent, err := refuseUnheldWork(ctx, branchRoot)
+	if err != nil {
 		return nil, err
 	}
 	rep, err := coord.EvictDisposableWorkingMaterial(ctx, workerID, viewID, backingDir)
 	if err != nil {
 		return nil, err
 	}
-	return rep, removeEvictedTree(ctx, branchRoot)
+	return rep, removeEvictedTree(ctx, consent)
 }
 
 // RebuildWorkerWorkspaceFromCheckpoint recreates an evicted branch tree at branchRoot and

@@ -141,6 +141,8 @@ type Binding struct {
 	Preparation Preparation
 	// Unsealed is set on removal, for a tree whose changes no overlay holds.
 	Unsealed *UnsealedBaseline
+	// Decided is set on removal, for a branch whose last checkpoint was landed or rejected.
+	Decided bool
 }
 
 // UnsealedBaseline names the base of a tree of an earlier format, which records none of its own.

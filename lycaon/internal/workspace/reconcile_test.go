@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -25,6 +26,14 @@ func seedSandbox(t *testing.T, sandboxRoot, primary, jobID string) string {
 	return dir
 }
 
+// settler gives reconciliation the consent of a workspace manager.
+func settler(branchRoot string) workspace.SandboxSettler {
+	manager := workspace.NewManager(branchRoot, adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter()), workspace.Filesystem{})
+	return func(ctx context.Context, _, root string) (workspace.RemovalConsent, error) {
+		return manager.SettleForRemoval(ctx, root, nil)
+	}
+}
+
 func retainedJobIDs(ids map[string]struct{}) func(context.Context) (map[string]struct{}, error) {
 	return func(context.Context) (map[string]struct{}, error) { return ids, nil }
 }
@@ -36,7 +45,7 @@ func TestReconcileStaleSandboxesRemovesOrphans(t *testing.T) {
 	keep := seedSandbox(t, sandboxRoot, primary, "keep-id")
 
 	retain := map[string]struct{}{"keep-id": {}}
-	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, retainedJobIDs(retain))
+	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, settler(sandboxRoot), retainedJobIDs(retain))
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d want 1", removed)
@@ -56,7 +65,7 @@ func TestReconcileStaleSandboxesIgnoresConcurrentCreate(t *testing.T) {
 	created := ""
 
 	removed, err := workspace.ReconcileStaleSandboxes(
-		context.Background(), sandboxRoot, primary, nil,
+		context.Background(), sandboxRoot, primary, settler(sandboxRoot),
 		func(context.Context) (map[string]struct{}, error) {
 			created = seedSandbox(t, sandboxRoot, primary, "new-id")
 			return nil, nil
@@ -81,7 +90,7 @@ func TestReconcileStaleSandboxesScopedPerProject(t *testing.T) {
 	other := seedSandbox(t, sandboxRoot, projB, "b-job")
 	seedSandbox(t, sandboxRoot, projA, "a-job")
 
-	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, projA, nil, retainedJobIDs(nil))
+	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, projA, settler(sandboxRoot), retainedJobIDs(nil))
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d want 1 (project A only)", removed)
@@ -95,12 +104,9 @@ func seedSandboxPair(t *testing.T, sandboxRoot, primary, jobID string) (jobDir, 
 	t.Helper()
 	jobDir = seedSandbox(t, sandboxRoot, primary, jobID)
 	metaDir = enginepaths.MetaDirForBranchRoot(jobDir)
-	if err := os.MkdirAll(metaDir, 0o700); err != nil {
-		testutil.FailErr(t, "mkdir meta", err)
-	}
-	if err := os.WriteFile(filepath.Join(metaDir, "state.json"), []byte(`{"strategy":"direct_copy"}`), 0o600); err != nil {
-		testutil.FailErr(t, "write meta", err)
-	}
+	testutil.FailErr(t, "write meta", workspace.WriteJobMeta(metaDir, workspace.JobMeta{Roots: []workspace.JobMetaRoot{
+		{ID: projectroot.SingleRootID, Path: primary, Label: "project", IsPrimary: true},
+	}}))
 	return jobDir, metaDir
 }
 
@@ -110,7 +116,7 @@ func TestReconcileStaleSandboxesRemovesJobAndMetaTogether(t *testing.T) {
 	staleJob, staleMeta := seedSandboxPair(t, sandboxRoot, primary, "stale-id")
 	keepJob, keepMeta := seedSandboxPair(t, sandboxRoot, primary, "keep-id")
 
-	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, retainedJobIDs(map[string]struct{}{"keep-id": {}}))
+	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, settler(sandboxRoot), retainedJobIDs(map[string]struct{}{"keep-id": {}}))
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d want 1", removed)
@@ -134,7 +140,7 @@ func TestReconcileStaleSandboxesDoesNotTreatMetaAsJob(t *testing.T) {
 	primary := t.TempDir()
 	job, meta := seedSandboxPair(t, sandboxRoot, primary, "81157094-653f-4496-b675-dcf887c2d4b4")
 
-	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, retainedJobIDs(map[string]struct{}{
+	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, settler(sandboxRoot), retainedJobIDs(map[string]struct{}{
 		"81157094-653f-4496-b675-dcf887c2d4b4": {},
 	}))
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)
@@ -161,7 +167,7 @@ func TestReconcileStaleSandboxesRemovesOrphanMeta(t *testing.T) {
 		testutil.FailErr(t, "remove job tree", err)
 	}
 
-	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, retainedJobIDs(nil))
+	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, settler(sandboxRoot), retainedJobIDs(nil))
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d want 1 orphan meta", removed)

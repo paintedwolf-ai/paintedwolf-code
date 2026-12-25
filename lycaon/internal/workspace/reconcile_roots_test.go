@@ -25,7 +25,7 @@ func TestReconcileSandboxRootsRemovesUnregisteredProjects(t *testing.T) {
 	stray := filepath.Join(branchRoot, "not-a-project-key")
 	testutil.FailErr(t, "mkdir stray", os.MkdirAll(stray, 0o755))
 
-	removed, err := workspace.ReconcileSandboxRoots(context.Background(), branchRoot, []string{live}, nil, retainedJobIDs(nil))
+	removed, err := workspace.ReconcileSandboxRoots(context.Background(), branchRoot, []string{live}, settler(branchRoot), retainedJobIDs(nil))
 	testutil.FailErr(t, "ReconcileSandboxRoots", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d, want the orphan branch tree", removed)
@@ -58,7 +58,7 @@ func TestReconcileSandboxRootsPreservesRetainedHistoryAfterProjectMoves(t *testi
 	testutil.FailErr(t, "write retained topology", os.WriteFile(metaPath, []byte("retained topology"), 0o600))
 	testutil.FailErr(t, "evict sealed tree", os.RemoveAll(sealed))
 	jobs := map[string]struct{}{"sealed": {}, "unsealed": {}}
-	_, err := workspace.ReconcileSandboxRoots(t.Context(), branchRoot, []string{currentProject}, nil, retainedJobIDs(jobs))
+	_, err := workspace.ReconcileSandboxRoots(t.Context(), branchRoot, []string{currentProject}, settler(branchRoot), retainedJobIDs(jobs))
 	testutil.FailErr(t, "reconcile relocated project", err)
 	body, err := os.ReadFile(metaPath)
 	testutil.FailErr(t, "read retained topology", err)
@@ -73,7 +73,7 @@ func TestReconcileSandboxRootsPreservesRetainedHistoryAfterProjectMoves(t *testi
 			t.Fatalf("unretained worker path remains %s: %v", path, err)
 		}
 	}
-	_, err = workspace.ReconcileSandboxRoots(t.Context(), branchRoot, []string{currentProject}, nil, retainedJobIDs(nil))
+	_, err = workspace.ReconcileSandboxRoots(t.Context(), branchRoot, []string{currentProject}, settler(branchRoot), retainedJobIDs(nil))
 	testutil.FailErr(t, "reconcile deleted history", err)
 	if _, err := os.Stat(filepath.Dir(sealed)); !os.IsNotExist(err) {
 		t.Fatalf("unreferenced branch bucket remains: %v", err)
@@ -88,7 +88,7 @@ func TestReconcileSandboxRootsLoadsOwnershipAfterEnumeratingCandidates(t *testin
 		publishedAfterEnumeration = seedSandbox(t, branches, prior, "published-later")
 		return map[string]struct{}{"provisioning": {}}, nil
 	}
-	_, err := workspace.ReconcileSandboxRoots(t.Context(), branches, nil, nil, load)
+	_, err := workspace.ReconcileSandboxRoots(t.Context(), branches, nil, settler(branches), load)
 	testutil.FailErr(t, "reconcile provisioning interleaving", err)
 	for _, path := range []string{job, publishedAfterEnumeration} {
 		if _, err := os.Stat(path); err != nil {
@@ -112,7 +112,7 @@ func TestReconcileSandboxRootsDefersHeldBranchLocks(t *testing.T) {
 			}
 			before, err := os.Stat(job + suffix)
 			testutil.FailErr(t, "stat held lock", err)
-			_, err = workspace.ReconcileSandboxRoots(t.Context(), branches, nil, nil, retainedJobIDs(nil))
+			_, err = workspace.ReconcileSandboxRoots(t.Context(), branches, nil, settler(branches), retainedJobIDs(nil))
 			testutil.FailErr(t, "defer held branch", err)
 			for _, path := range []string{job, meta} {
 				if _, err := os.Stat(path); err != nil {
@@ -125,7 +125,7 @@ func TestReconcileSandboxRootsDefersHeldBranchLocks(t *testing.T) {
 				t.Fatal("held coordination lock was replaced")
 			}
 			testutil.FailErr(t, "release branch coordination lock", filelock.Unlock(lock))
-			_, err = workspace.ReconcileSandboxRoots(t.Context(), branches, nil, nil, retainedJobIDs(nil))
+			_, err = workspace.ReconcileSandboxRoots(t.Context(), branches, nil, settler(branches), retainedJobIDs(nil))
 			testutil.FailErr(t, "reclaim released orphan", err)
 			if _, err := os.Stat(job); !os.IsNotExist(err) {
 				t.Fatalf("released orphan remains: %v", err)

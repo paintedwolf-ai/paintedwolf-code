@@ -21,10 +21,11 @@ import (
 var errNoRecoveryCoordinator = errors.New("no recovery coordinator to retain work in")
 
 // ReleaseStoppedBranch proves that a stopped worker's view and programs are gone. Files that cannot be
-// read or moved do not hold up the stop: they stay in the branch, and its removal asks again. The view
-// is gone then, so a branch that stays is offered to its next round, which could not publish otherwise.
+// read or moved do not hold up the stop: they stay in the branch, and its removal asks again. A record
+// that was not read does: its view or programs may still run, so the stop stays open and is tried again.
+// A branch that stays is offered to its next round, which could not publish otherwise.
 func (m *Manager) ReleaseStoppedBranch(ctx context.Context, jobID, root string, stays bool) error {
-	if err := m.SettleBranchRuntime(ctx, jobID, root); err != nil {
+	if err := m.SettleBranchRuntime(ctx, root); err != nil {
 		var blocked *recovery.RuntimeBlockedError
 		if !errors.As(err, &blocked) || !blocked.Report.OnlyFilesUnsettled() {
 			return err

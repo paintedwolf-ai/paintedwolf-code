@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -36,9 +37,7 @@ func discoverRecordedViews(ctx context.Context, branchRoot string) ([]discovered
 	for _, tree := range trees {
 		view, ok, err := recordedViewForBranch(branchRoot, tree.JobID, tree.Root)
 		if err != nil {
-			refused = append(refused, recovery.WorkerRuntimeReport{
-				WorkerID: tree.JobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
-			})
+			refused = append(refused, recovery.RefusedReport(tree.JobID, "", err))
 			seen[tree.JobID] = struct{}{}
 			continue
 		}
@@ -85,9 +84,7 @@ func discoverOrphanConnections(branchRoot string, seen map[string]struct{}) ([]d
 			runtimeViewDir := filepath.Join(runtimeBase, project.Name(), entry.Name())
 			connections, err := adapter.LoadRecordedConnections(runtimeViewDir)
 			if err != nil {
-				refused = append(refused, recovery.WorkerRuntimeReport{
-					WorkerID: entry.Name(), Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
-				})
+				refused = append(refused, recovery.RefusedReport(entry.Name(), "", err))
 				continue
 			}
 			if len(connections) == 0 {
@@ -192,10 +189,7 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 	for _, found := range discovered {
 		gone, err := adoptUnlessReleased(coord, found.view)
 		if err != nil {
-			reports = append(reports, recovery.WorkerRuntimeReport{
-				WorkerID: found.view.WorkerID, ViewID: found.view.ViewID, Disposition: recovery.RuntimeRefused,
-				Reason: recovery.ReasonInvalidMetadata, Err: err,
-			})
+			reports = append(reports, recovery.RefusedReport(found.view.WorkerID, found.view.ViewID, err))
 			refused[found.view.WorkerID] = struct{}{}
 			continue
 		}
@@ -260,36 +254,42 @@ func markBranchNeedsRebuild(root string) error {
 	return WriteJobMeta(metaDir, meta)
 }
 
-// SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
-// this process serves releases through its adapter; anything else settles by recorded identity.
-func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) error {
+// SettleBranchRuntime proves a branch's runtime is gone before its data may be deleted. A view
+// this process serves releases through its adapter; anything else settles by recorded identity. The
+// branch names its records, because a lane outlives the jobs in it.
+func (m *Manager) SettleBranchRuntime(ctx context.Context, root string) error {
 	if m.recovery == nil {
 		return nil
 	}
 	if isMaterializedBranch(root) {
 		return m.settleMaterializedRuntime(ctx, root)
 	}
-	view, recorded, err := recordedViewForBranch(m.branchRoot, jobID, root)
+	name := jobIDForBranch(root)
+	view, recorded, err := recordedViewForBranch(m.branchRoot, name, root)
 	if err != nil {
-		return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
-			WorkerID: jobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
-		}}
+		return &recovery.RuntimeBlockedError{Report: recovery.RefusedReport(name, "", err)}
 	}
 	if recorded {
 		if _, err := adoptUnlessReleased(m.recovery, view); err != nil {
-			return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
-				WorkerID: jobID, ViewID: view.ViewID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
-			}}
+			return &recovery.RuntimeBlockedError{Report: recovery.RefusedReport(name, view.ViewID, err)}
 		}
 	}
-	if err := m.releaseLiveJournaledViews(ctx, jobID, root); err != nil {
+	if err := m.releaseLiveJournaledViews(ctx, name, root); err != nil {
 		return err
 	}
-	report := m.recovery.RecoverWorkerRuntime(ctx, jobID)
+	report := m.recovery.RecoverWorkerRuntime(ctx, name)
 	if !report.Deletable() {
 		return &recovery.RuntimeBlockedError{Report: report}
 	}
-	return nil
+	if !recorded {
+		return nil
+	}
+	// The content left with the view, so whoever uses the branch next rebuilds it.
+	err = markBranchNeedsRebuild(root)
+	if errors.Is(err, syscall.ENOSPC) && m.ReleaseSpaceReserve() {
+		err = markBranchNeedsRebuild(root)
+	}
+	return err
 }
 
 func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root string) error {
@@ -297,9 +297,7 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
-		return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
-			WorkerID: jobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
-		}}
+		return &recovery.RuntimeBlockedError{Report: recovery.RefusedReport(jobID, "", err)}
 	}
 	key := filepath.Clean(root)
 	m.viewsMu.Lock()
@@ -326,7 +324,8 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 // RebuildRecoveredBranch reconstructs a branch from its worker's last published checkpoint on
 // whichever adapter selection now chooses. It reports false when no checkpoint could apply, so
 // the caller's other rebuild source still gets its turn.
-func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string) (bool, error) {
+func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool, error) {
+	jobID := jobIDForBranch(root)
 	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, os.ErrNotExist) || coord == nil {
 		return false, nil
@@ -363,6 +362,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 			ViewID: viewID, RuntimeDir: runtimeDir, BackingDir: filepath.Join(runtimeDir, viewID+".backing"),
 			PristineDir: enginepaths.PristineTreeForBranchRoot(root), StatManifestPath: enginepaths.StatManifestForBranchRoot(root),
 			CopyBudget: choice.CopyBudget, SelectionFacts: choice.Selection, CloneFile: m.filesystem.CloneFile,
+			QuiesceHook: viewWritersHeldByBarrier, FlushClientHook: viewWritersHeldByBarrier,
 			HiddenPaths: m.hiddenEnginePaths(),
 			HiddenNames: m.hiddenEngineNames(),
 		}

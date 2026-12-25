@@ -248,18 +248,12 @@ func loadInterruptedRecordLocked(c *Coordinator, id string) (*InterruptedWorking
 
 // copyWorkingFile reads a file even if the worker removed its read permission, and leaves its mode as
 // it was.
-func copyWorkingFile(src, dst string, mode fs.FileMode) (written int64, err error) {
-	if mode&0o400 == 0 {
-		if err := os.Chmod(src, mode|0o400); err != nil {
-			return 0, err
-		}
-		defer func() { err = errors.Join(err, os.Chmod(src, mode)) }()
-	}
-	in, err := os.Open(src)
+func copyWorkingFile(src, dst string) (written int64, err error) {
+	in, closeIn, err := openClosedFile(src)
 	if err != nil {
 		return 0, err
 	}
-	defer func() { _ = in.Close() }()
+	defer func() { err = errors.Join(err, closeIn()) }()
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return 0, err
