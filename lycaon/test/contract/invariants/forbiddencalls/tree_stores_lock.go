@@ -55,8 +55,15 @@ var treeStoreForbiddenIO = map[string]bool{
 	"os.WriteFile":          true,
 }
 
-// sourceCatalogIOFuncs returns the set of package-level and method names in
-// internal/sourcecatalog that reach a forbidden filesystem call transitively.
+func sourceCatalogFuncKey(fn *ast.FuncDecl) string {
+	if fn.Recv == nil || len(fn.Recv.List) == 0 {
+		return fn.Name.Name
+	}
+	return invariants.TypeName(fn.Recv.List[0].Type) + "." + fn.Name.Name
+}
+
+// sourceCatalogIOFuncs returns the set of qualified function/method keys in
+// internal/sourcecatalog that reach a forbidden filesystem call synchronously.
 func sourceCatalogIOFuncs(files []*invariants.GoFile) map[string]bool {
 	direct := map[string]bool{}
 	edges := map[string][]string{}
@@ -65,7 +72,14 @@ func sourceCatalogIOFuncs(files []*invariants.GoFile) map[string]bool {
 			if fn.Body == nil {
 				return
 			}
-			name := fn.Name.Name
+			key := sourceCatalogFuncKey(fn)
+			recvName, recvType := "", ""
+			if fn.Recv != nil && len(fn.Recv.List) > 0 {
+				recvType = invariants.TypeName(fn.Recv.List[0].Type)
+				if len(fn.Recv.List[0].Names) > 0 {
+					recvName = fn.Recv.List[0].Names[0].Name
+				}
+			}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				switch n.(type) {
 				case *ast.GoStmt, *ast.FuncLit:
@@ -79,12 +93,21 @@ func sourceCatalogIOFuncs(files []*invariants.GoFile) map[string]bool {
 				case *ast.SelectorExpr:
 					q := exprString(fun)
 					if treeStoreForbiddenIO[q] {
-						direct[name] = true
-					} else {
-						edges[name] = append(edges[name], fun.Sel.Name)
+						direct[key] = true
+						return true
+					}
+					x := exprString(fun.X)
+					if recvName != "" && x == recvName {
+						edges[key] = append(edges[key], recvType+"."+fun.Sel.Name)
+					} else if recvName != "" && x == recvName+".places" {
+						edges[key] = append(edges[key], "rootPlaces."+fun.Sel.Name)
+					} else if x == "places" {
+						edges[key] = append(edges[key], "rootPlaces."+fun.Sel.Name)
+					} else if x == "core" {
+						edges[key] = append(edges[key], "storeCore."+fun.Sel.Name)
 					}
 				case *ast.Ident:
-					edges[name] = append(edges[name], fun.Name)
+					edges[key] = append(edges[key], fun.Name)
 				}
 				return true
 			})
@@ -148,8 +171,20 @@ func lockedTreeStoreIOCalls(fn *ast.FuncDecl, ioFuncs map[string]bool) []treeSto
 				if locked {
 					if treeStoreForbiddenIO[q] {
 						out = append(out, treeStoreIOHit{pos: node.Pos(), callee: q})
-					} else if ioFuncs[fun.Sel.Name] {
-						out = append(out, treeStoreIOHit{pos: node.Pos(), callee: fun.Sel.Name})
+						return true
+					}
+					x := exprString(fun.X)
+					var target string
+					switch x {
+					case recv:
+						target = "TreeStores." + fun.Sel.Name
+					case recv + ".places", "places":
+						target = "rootPlaces." + fun.Sel.Name
+					case "core":
+						target = "storeCore." + fun.Sel.Name
+					}
+					if target != "" && ioFuncs[target] {
+						out = append(out, treeStoreIOHit{pos: node.Pos(), callee: target})
 					}
 				}
 			case *ast.Ident:
