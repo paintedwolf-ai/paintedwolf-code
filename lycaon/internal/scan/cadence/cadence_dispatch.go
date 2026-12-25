@@ -45,6 +45,19 @@ var scanWork = workcount.For("scan")
 // dispatchRoot gives due scanners one source generation and requeues failed claims.
 func (d rootDispatcher) dispatchRoot(ctx context.Context, canonical string) ([]*api.CodeScan, []dispatchFailure) {
 	claims := claimBook(d)
+	used, known := d.c.inUse(ctx, canonical)
+	switch {
+	case !known:
+		if err := claims.postpone(ctx, canonical, cadenceCfg(d.c).ReconcileInterval()); err != nil {
+			slog.WarnContext(ctx, "postpone scan series", "path", canonical, "error", err)
+		}
+		return nil, nil
+	case !used:
+		if err := d.c.forgetUnused(ctx, canonical, d.c.roots.cancelDispatches); err != nil {
+			slog.WarnContext(ctx, "forget scan demand of an unused folder", "path", canonical, "error", err)
+		}
+		return nil, nil
+	}
 	claimed, err := claims.claimDueSeries(ctx, canonical)
 	if err != nil {
 		claims.cleanupDispatches(ctx, claimed)

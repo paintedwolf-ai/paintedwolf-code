@@ -8,7 +8,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/project"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -121,5 +120,5 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 		}
 		s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, p)
 	}
-	return errors.Join(left.Err(), s.Roots.ScanCadence.ReconcileDraftRoots(ctx, enginepaths.DraftsRootUnder(s.Roots.DataDir), s.Roots.rootStillAttached))
+	return errors.Join(left.Err(), s.Roots.ScanCadence.ReconcileRoots(ctx))
 }

@@ -50,10 +50,12 @@ func newMovedFolder(t *testing.T) *movedFolder {
 		testutil.FailErr(t, "create folder", os.MkdirAll(dir, 0o700))
 	}
 	f.registry, f.scans = project.NewSQLRegistry(f.sessions.DB()), scan.NewSQLStore(f.sessions.DB())
+	cadence := scancadence.New(f.scans, nil, nil, nil, scancfg.DefaultGatesConfig(), nil)
+	cadence.InUse = project.FolderInUse(f.sessions.DB(), f.registry)
 	f.srv = hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{
 		Core:    hostapi.CoreDependencies{Database: f.sessions.DB(), Store: f.sessions, Projects: f.registry},
 		Storage: hostapi.StorageDependencies{DataDir: f.dataDir},
-		Scans:   hostapi.ScansDependencies{ScanCadence: scancadence.New(f.scans, nil, nil, nil, scancfg.DefaultGatesConfig(), nil)},
+		Scans:   hostapi.ScansDependencies{ScanCadence: cadence},
 	}), nil, hostapi.TestAPIToken)
 	contractfixture.StopBackgroundOnCleanup(t, f.srv)
 	f.first = f.create(t, "first", f.oldPath)
