@@ -35,8 +35,6 @@ type CoreDeps struct {
 	SourceSnapshots         SourceSnapshotReader
 	ScanProactiveCategories []api.ScanCategory
 	SecurityScannersEnabled func() bool
-	GroundingBlocked        func(ctx context.Context, sessionID string) (bool, error)
-	DoomLoopExceeded        func(ctx context.Context, sessionID string) (bool, error)
 	ApprovalDenied          func(ctx context.Context, sessionID string) (bool, error)
 }
 
@@ -57,10 +55,7 @@ func RegisterCoreConditions(reg *ConditionRegistry, deps CoreDeps) error {
 	if err := registerCoreTools(reg); err != nil {
 		return err
 	}
-	if err := registerCoreSpawnGuards(reg, deps); err != nil {
-		return err
-	}
-	if err := registerCoreGrounding(reg, deps); err != nil {
+	if err := registerCoreSpawnGuards(reg); err != nil {
 		return err
 	}
 	if err := registerCoreEvidence(reg, deps); err != nil {
@@ -224,27 +219,20 @@ func registerCoreTools(reg *ConditionRegistry) error {
 	})
 }
 
-func registerCoreSpawnGuards(reg *ConditionRegistry, deps CoreDeps) error {
+func registerCoreSpawnGuards(reg *ConditionRegistry) error {
 	if err := reg.Register("disallowed_agent", func(ec EvalContext) (bool, error) {
 		return matchDisallowedAgent(ec), nil
 	}); err != nil {
 		return err
 	}
-	return reg.Register("doom_loop_exceeded", func(ec EvalContext) (bool, error) {
-		if deps.DoomLoopExceeded == nil || ec.SessionID == "" {
-			return false, nil
+	// Released names the host has no fact for. A workflow that uses one still
+	// loads, and the condition never holds.
+	for _, name := range []string{"doom_loop_exceeded", "grounding_blocked"} {
+		if err := reg.Register(name, func(EvalContext) (bool, error) { return false, nil }); err != nil {
+			return err
 		}
-		return deps.DoomLoopExceeded(ec.Ctx, ec.SessionID)
-	})
-}
-
-func registerCoreGrounding(reg *ConditionRegistry, deps CoreDeps) error {
-	return reg.Register("grounding_blocked", func(ec EvalContext) (bool, error) {
-		if deps.GroundingBlocked == nil || ec.SessionID == "" {
-			return false, nil
-		}
-		return deps.GroundingBlocked(ec.Ctx, ec.SessionID)
-	})
+	}
+	return nil
 }
 
 func registerCoreEvidence(reg *ConditionRegistry, deps CoreDeps) error {
@@ -338,11 +326,7 @@ func evidenceRunID(ec EvalContext) string {
 }
 
 func gateSatisfiedInVars(vars map[string]any, gate string) bool {
-	gates := nestedMap(vars, "gates")
-	if gates == nil {
-		return false
-	}
-	return BoolVar(gates, gate)
+	return BoolVar(nestedMap(vars, "gates"), gate)
 }
 
 func registerCoreHostGuards(reg *ConditionRegistry, deps CoreDeps) error {

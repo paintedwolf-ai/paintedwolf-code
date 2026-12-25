@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -111,10 +112,10 @@ func (m *Service) evaluateFinishEligibility(
 		inputs = sr.Parent.EligibilityInputs(progressVersion, runID, intentID)
 	}
 
-	var reportPhaseActive bool
+	var reportPhase workflowfacts.ReportPhase
+	var reportPhaseErr error
 	if m.workflows != nil && m.workflows.Policy != nil {
-		phaseState := m.workflows.Policy.ActivePhaseGuardState(ctx, sess.ID)
-		reportPhaseActive = phaseState.ReportPhaseDeclared && !phaseState.ReportCloseoutPending
+		reportPhase, reportPhaseErr = m.workflows.Policy.ReportPhase(ctx, sess.ID)
 	}
 	var blockedVerificationRowIDs map[string]struct{}
 	if m.Verification != nil {
@@ -137,7 +138,8 @@ func (m *Service) evaluateFinishEligibility(
 		WorkerChild:               sess.IsWorkerChild(),
 		AskMode:                   sess.Mode == api.SessionModeAsk,
 		PendingUserInput:          implState.PendingUserInput,
-		ReportPhaseActive:         reportPhaseActive,
+		ReportPhaseActive:         reportPhase.Declared && !reportPhase.Ahead,
+		ReportPhaseReadFailed:     reportPhaseErr != nil,
 		BlockedVerificationRowIDs: blockedVerificationRowIDs,
 	}
 	decision := workeroutcomes.EvaluateReportEligibility(req)

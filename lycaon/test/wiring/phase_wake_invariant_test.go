@@ -83,6 +83,10 @@ func (g *armedPhaseGates) PhaseGateMet(ctx context.Context, m workflowdef.Manife
 	return g.next.PhaseGateMet(ctx, m, run, vars)
 }
 
+func (g *armedPhaseGates) GateLeaves(ctx context.Context, def workflowdef.PhaseDef, run *wire.WorkflowRun, vars map[string]any, names []string) []workflowgates.GateLeaf {
+	return g.next.GateLeaves(ctx, def, run, vars, names)
+}
+
 func (g *armedPhaseGates) arm(runID, phase string) func() {
 	g.mu.Lock()
 	g.runID, g.phase = runID, phase

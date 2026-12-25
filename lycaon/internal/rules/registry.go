@@ -13,28 +13,22 @@ func RegisterRuleConditions(reg *conditions.ConditionRegistry) error {
 	}
 	type entry struct {
 		name string
-		fn   func(EvalContext, StubValidator) (bool, error)
+		fn   func(EvalContext) (bool, error)
 	}
 	entries := []entry{
-		{"stub_valid", func(_ EvalContext, stub StubValidator) (bool, error) {
-			return stub.Valid(), nil
-		}},
-		{"stub_invalid", func(_ EvalContext, stub StubValidator) (bool, error) {
-			return !stub.Valid(), nil
-		}},
-		{"tool_is_workflow_advance", func(e EvalContext, _ StubValidator) (bool, error) {
+		{"tool_is_workflow_advance", func(e EvalContext) (bool, error) {
 			return e.ToolName == toolcontract.ToolWorkflowAdvance, nil
 		}},
-		{"tool_is_workflow_transition", func(e EvalContext, _ StubValidator) (bool, error) {
+		{"tool_is_workflow_transition", func(e EvalContext) (bool, error) {
 			return e.ToolName == toolcontract.ToolWorkflowTransition, nil
 		}},
-		{"research_task", func(e EvalContext, _ StubValidator) (bool, error) {
+		{"research_task", func(e EvalContext) (bool, error) {
 			return isResearchAgentTask(e.ToolArgs), nil
 		}},
-		{"critic_task", func(e EvalContext, _ StubValidator) (bool, error) {
+		{"critic_task", func(e EvalContext) (bool, error) {
 			return isCriticAgentTask(e.ToolArgs), nil
 		}},
-		{"pack_runner_task", func(e EvalContext, _ StubValidator) (bool, error) {
+		{"pack_runner_task", func(e EvalContext) (bool, error) {
 			return fileChangingWorkerTask(e.ToolName, e.ToolArgs), nil
 		}},
 	}
@@ -42,23 +36,24 @@ func RegisterRuleConditions(reg *conditions.ConditionRegistry) error {
 		name := ent.name
 		evalFn := ent.fn
 		if err := reg.Register(name, func(wctx conditions.EvalContext) (bool, error) {
-			re := EvalContext{EvalContext: wctx}
-			return evalFn(re, stubFromEval(re))
+			return evalFn(EvalContext{EvalContext: wctx})
 		}); err != nil {
 			return err
 		}
 	}
 	for _, pair := range []struct {
-		name string
-		leaf string
+		name    string
+		leaf    string
+		negated bool
 	}{
-		{"plan_not_approved", "human_approval"},
-		{"handoff_not_ready", "implement_workflow_ready"},
+		{"stub_valid", "plan_stub_valid", false},
+		{"stub_invalid", "plan_stub_valid", true},
+		{"plan_not_approved", "human_approval", true},
+		{"handoff_not_ready", "implement_workflow_ready", true},
 	} {
-		leaf := pair.leaf
 		if err := reg.Register(pair.name, func(wctx conditions.EvalContext) (bool, error) {
-			ok, err := reg.Evaluate(leaf, wctx)
-			return err == nil && !ok, err
+			ok, err := reg.Evaluate(pair.leaf, wctx)
+			return err == nil && ok != pair.negated, err
 		}); err != nil {
 			return err
 		}

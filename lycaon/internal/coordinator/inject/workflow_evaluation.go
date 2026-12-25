@@ -24,19 +24,19 @@ func WorkflowEvaluation(frame CoordinatorTurnFrame) feedback.WorkflowEvaluationC
 			continue
 		}
 		out.CurrentGatesKnown = false
-		out.CurrentGatesPassed = false
+		out.CurrentGatesPassed = true
 		out.FailedLeaves = nil
 		for _, gate := range phase.Gates {
 			if gate.Dormant {
 				continue
 			}
 			out.CurrentGatesKnown = true
-			if gate.Satisfied {
-				continue
+			out.CurrentGatesPassed = out.CurrentGatesPassed && gate.Satisfied
+			if gate.open() {
+				out.FailedLeaves = append(out.FailedLeaves, gate.ID)
 			}
-			out.FailedLeaves = append(out.FailedLeaves, gate.ID)
 		}
-		out.CurrentGatesPassed = out.CurrentGatesKnown && len(out.FailedLeaves) == 0
+		out.CurrentGatesPassed = out.CurrentGatesPassed && out.CurrentGatesKnown
 		break
 	}
 	return out

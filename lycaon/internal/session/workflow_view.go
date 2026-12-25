@@ -49,17 +49,18 @@ type WorkflowRuns interface {
 type WorkflowPolicy interface {
 	PolicySnapshot(context.Context, string) (toolpolicy.WorkflowSnapshot, error)
 	AssertSessionRunnable(ctx context.Context, sessionID string) error
-	CurrentPhase(ctx context.Context, sessionID string) string
+	CurrentPhase(ctx context.Context, sessionID string) (string, error)
 	ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) bool
-	ActivePhaseGuardState(ctx context.Context, sessionID string) workflowfacts.WorkflowPhaseGuardState
-	ActiveReviewVerdictPending(ctx context.Context, sessionID string) bool
+	ReportPhase(ctx context.Context, sessionID string) (workflowfacts.ReportPhase, error)
+	PendingObligations(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error)
+	ActiveReviewVerdictPending(ctx context.Context, sessionID string) (bool, error)
 	ActiveCloseoutGateState(ctx context.Context, sessionID string) (workflowfacts.WorkflowCloseoutGateState, error)
 	AssertSessionCompletion(context.Context, string) error
 	AllowedAgents(ctx context.Context, sessionID string) []string
 	ActiveManifest(ctx context.Context, sessionID string) (workflowfacts.ActiveWorkflowManifest, bool)
 	ResolvedRequest(ctx context.Context, sessionID string) (workflowfacts.ResolvedWorkflowRequest, error)
 	ScaffoldVarsForSession(ctx context.Context, sessionID string) (map[string]any, error)
-	ActivePhaseRequiresEvidence(ctx context.Context, sessionID, evidenceType string) bool
+	ActivePhaseRequiresEvidence(ctx context.Context, sessionID, evidenceType string) (bool, error)
 }
 
 type WorkflowAmbient interface {

@@ -13883,10 +13883,12 @@ type WorkflowRunUi struct {
 	// Selected workflow definition, including versions retired from the start catalog.
 	Definition *WorkflowSummary `json:"definition,omitempty"`
 	// Host-projected activity label from the active workflow manifest phase.
-	CurrentPhaseLabel     string                `json:"current_phase_label"`
-	HumanApprovalAwaiting bool                  `json:"human_approval_awaiting,omitempty"`
-	Request               *WorkflowRequestSpec  `json:"request,omitempty"`
-	RequestState          *WorkflowRequestState `json:"request_state,omitempty"`
+	CurrentPhaseLabel     string `json:"current_phase_label"`
+	HumanApprovalAwaiting bool   `json:"human_approval_awaiting,omitempty"`
+	// What the current Blueprint still needs before it can be approved. Absent when nothing is missing, or when the phase asks for no approval.
+	BlueprintMissing []string              `json:"blueprint_missing,omitempty"`
+	Request          *WorkflowRequestSpec  `json:"request,omitempty"`
+	RequestState     *WorkflowRequestState `json:"request_state,omitempty"`
 	// Host-authorized document download after the workflow stored its enabled report and reached a terminal state: an accepted report completes the run, and one the host did not accept fails it with `REPORT_NOT_ACCEPTED`.
 	ReportAvailable bool `json:"report_available,omitempty"`
 	// The current phase is the workflow's last. A run rests here with status still "running" until the next advance finds no target, so a client that paints activity from the phase label must stop when this is true.

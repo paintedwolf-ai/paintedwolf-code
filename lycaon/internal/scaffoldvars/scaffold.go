@@ -38,44 +38,21 @@ func pendingBucketPhase(vars map[string]any, bucketKey string) (string, bool) {
 	return "", false
 }
 
-// HumanApprovalAwaitingSincePath holds when the current approval wait opened.
+// HumanApprovalAwaitingSincePath holds when the run entered the phase that asks
+// for approval.
 const HumanApprovalAwaitingSincePath = "human_approval.awaiting_since"
 
-// HumanApprovalAwaitingSince reports when the current approval wait opened.
+// HumanApprovalAwaitingSince reports when the run entered the phase that asks
+// for approval.
 func HumanApprovalAwaitingSince(vars map[string]any) (time.Time, bool) {
-	bucket, _ := vars["human_approval"].(map[string]any)
-	raw := strings.TrimSpace(varString(bucket["awaiting_since"]))
+	section, field, _ := strings.Cut(HumanApprovalAwaitingSincePath, ".")
+	bucket, _ := vars[section].(map[string]any)
+	raw := strings.TrimSpace(varString(bucket[field]))
 	if raw == "" {
 		return time.Time{}, false
 	}
 	at, err := time.Parse(time.RFC3339Nano, raw)
 	return at, err == nil
-}
-
-// HumanApprovalAwaiting reports whether human_approval is active and ready but
-// not yet issued against a recorded blueprint hash.
-func HumanApprovalAwaiting(vars map[string]any) bool {
-	bucket, _ := vars["human_approval"].(map[string]any)
-	if bucket == nil {
-		return false
-	}
-	if !varTruthy(bucket["active"]) || !varTruthy(bucket["ready"]) {
-		return false
-	}
-	if strings.TrimSpace(varString(bucket["blueprint_path"])) == "" {
-		return false
-	}
-	if varTruthy(bucket["issued"]) {
-		if strings.TrimSpace(varString(bucket["blueprint_hash"])) != "" {
-			return false
-		}
-	}
-	return true
-}
-
-func varTruthy(v any) bool {
-	b, ok := v.(bool)
-	return ok && b
 }
 
 func varString(v any) string {

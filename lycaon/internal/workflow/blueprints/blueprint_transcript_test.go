@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -34,7 +35,7 @@ func TestSyncBlueprintTranscriptPreservesOrdOnPatch(t *testing.T) {
 	}
 	ordBefore := blueprintRow.Ord
 
-	body := "v2 body"
+	body := conditionstest.PlanWithTasks + "\nRevised.\n"
 	current, err := blueprintMgr.Get(ctx, run.ProjectID, run.BlueprintPath)
 	testutil.FailErr(t, "Get before patch", err)
 	updated, err := blueprintMgr.Store.UpdateContent(ctx, run.ProjectID, run.BlueprintPath, body, blueprint.ContentDigest(current.Content))
@@ -62,12 +63,16 @@ func TestSyncBlueprintTranscriptPreservesOrdOnPatch(t *testing.T) {
 }
 
 func TestTriggerPhaseEnterSyncsBlueprintApprovalTranscriptForAnyPhaseName(t *testing.T) {
-	mgr, _, _, projectDir := testManagerWithRegistry(t)
+	mgr, _, blueprintMgr, projectDir := testManagerWithRegistry(t)
 	ctx := t.Context()
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
 		WorkflowID: "options", WorkflowVersion: "1.0.1",
 	})
 	testutil.FailErr(t, "StartHuman options", err)
+
+	content := "---\nstatus: draft\ncriterion: minimal surface\nwinner: package function\n---\nKeep the package API.\n"
+	_, err = blueprintMgr.Update(ctx, run.ProjectID, run.BlueprintPath, &content, nil)
+	testutil.FailErr(t, "write the selection", err)
 
 	manifest, err := mgr.Resolver.ForRun(ctx, run)
 	testutil.FailErr(t, "manifestForRun", err)
@@ -77,8 +82,8 @@ func TestTriggerPhaseEnterSyncsBlueprintApprovalTranscriptForAnyPhaseName(t *tes
 	}
 	run.CurrentPhase = approvalPhase.ID
 	testutil.FailErr(t, "Store.Update select phase", mgr.Store.State.Update(ctx, run))
-	vars := runstate.SetHumanApprovalReady(runstate.StampHumanApprovalPhase(nil, approvalPhase.HumanApproval, run.BlueprintPath), true)
-	testutil.FailErr(t, "Store.UpdateVars approval ready", mgr.Store.State.UpdateVars(ctx, run, projectDir, vars))
+	vars := runstate.StampHumanApprovalPhase(nil, approvalPhase.HumanApproval, run.BlueprintPath)
+	testutil.FailErr(t, "Store.UpdateVars approval phase", mgr.Store.State.UpdateVars(ctx, run, projectDir, vars))
 
 	mgr.Phases.Entries.Trigger(ctx, run, projectDir, approvalPhase)
 	msgs, err := mgr.TranscriptStore.GetMessages(ctx, run.SessionID)
@@ -92,8 +97,6 @@ func TestTriggerPhaseEnterSyncsBlueprintApprovalTranscriptForAnyPhaseName(t *tes
 		t.Fatalf("approval transcript meta = %+v", blueprintRow.Blueprint)
 	}
 }
-
-// A terminal run leaves a decision record without an active approval.
 
 func findBlueprintTranscriptMessage(messages []api.Message, path string) (api.Message, bool) {
 	for i := len(messages) - 1; i >= 0; i-- {

@@ -3,11 +3,10 @@ package runtime
 import (
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
-	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
+	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -104,20 +103,17 @@ func (m *Snapshots) Project(
 		if next, ok := manifest.ResolveAdvanceTargetForRun(active, def.ID); ok {
 			row.Next = next
 		}
-		gateSnaps := make([]workflowpresentation.PhaseGateSnapshot, 0, len(def.Gates))
-		for _, gate := range def.Gates {
-			gateSnaps = append(gateSnaps, workflowpresentation.PhaseGateSnapshot{
-				ID:        gate,
-				Satisfied: m.gateLeafSatisfied(ctx, active, def, vars, gate),
-				Dormant:   !m.gateLeafApplicable(ctx, active, def, vars, gate),
-			})
-		}
-		for _, gs := range gateSnaps {
-			row.Gates = append(row.Gates, inject.WorkflowGateState{
-				ID:        gs.ID,
-				Satisfied: gs.Satisfied,
-				Dormant:   gs.Dormant,
-			})
+		gates := m.Checks.PhaseGates(ctx, active, def, vars)
+		gateSnaps := make([]workflowpresentation.PhaseGateSnapshot, 0, len(gates))
+		for _, check := range gates {
+			gate := workflowpresentation.PhaseGateSnapshot{
+				ID:        check.ID,
+				Satisfied: check.State == workflowphases.CheckMet,
+				Unread:    check.State == workflowphases.CheckUnknown,
+				Dormant:   check.Dormant,
+			}
+			gateSnaps = append(gateSnaps, gate)
+			row.Gates = append(row.Gates, inject.WorkflowGateState(gate))
 		}
 		if def.ID == active.CurrentPhase {
 			currentGates = gateSnaps
@@ -154,57 +150,9 @@ func (m *Snapshots) Project(
 	return snap
 }
 
-func (m *Snapshots) gateLeafApplicable(ctx context.Context, run *api.WorkflowRun, def workflowdef.PhaseDef, vars map[string]any, gate string) bool {
-	gate = strings.TrimSpace(gate)
-	if gate == "" || m == nil || m.Registry == nil || run == nil {
-		return true
-	}
-	var sess *api.Session
-	if m.Sessions != nil && run.SessionID != "" {
-		sess, _ = m.Sessions.Get(ctx, run.SessionID)
-	}
-	ec := conditions.EvalContextFromRun(ctx, sess, run, vars)
-	ec.Phase = def.ID
-	ec.PhaseDeclaresHumanApproval = def.HumanApproval != nil
-	ec.BindTopologyStage = def.BindTopologyStage
-	ec.BindParallelGroup = append([]string(nil), def.BindParallelGroup...)
-	applicable, err := m.Registry.Applicable(gate, ec)
-	if err != nil {
-		return true
-	}
-	return applicable
-}
-
-// gateLeafSatisfied uses live evaluation for advance parity.
-func (m *Snapshots) gateLeafSatisfied(ctx context.Context, run *api.WorkflowRun, def workflowdef.PhaseDef, vars map[string]any, gate string) bool {
-	gate = strings.TrimSpace(gate)
-	if gate == "" {
-		return true
-	}
-	if m != nil && m.Registry != nil && run != nil {
-		var sess *api.Session
-		if m.Sessions != nil && run.SessionID != "" {
-			sess, _ = m.Sessions.Get(ctx, run.SessionID)
-		}
-		ec := conditions.EvalContextFromRun(ctx, sess, run, vars)
-		ec.Phase = def.ID
-		ec.PhaseDeclaresHumanApproval = def.HumanApproval != nil
-		ec.BindTopologyStage = def.BindTopologyStage
-		ec.BindParallelGroup = append([]string(nil), def.BindParallelGroup...)
-		ok, err := m.Registry.Evaluate(gate, ec)
-		if err == nil {
-			return ok
-		}
-		if !conditions.IsUnknownCondition(err) {
-			return false
-		}
-	}
-	return workflowgates.SatisfiedInVars(vars, gate)
-}
-
 type Snapshots struct {
 	Sessions  Sessions
-	Registry  *conditions.ConditionRegistry
+	Checks    PhaseChecks
 	Approvals ApprovalState
 	Coverage  CoverageFacts
 	Verdicts  workflowpresentation.ReviewEvidenceLister

@@ -3,11 +3,11 @@ package phases
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/tools"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -64,7 +64,7 @@ func RegisterAdvanceTool(reg *tools.DefaultRegistry, runs *Service) error {
 		if err != nil {
 			return "", err
 		}
-		if scaffoldvars.HasPendingUserInput(vars) {
+		if inputPending(vars, TransitionRequest{Actor: workflowdef.TransitionActorCoordinator}) {
 			return marshalAdvanceToolResult(tctx.Effects.Out, advanceBlockedPendingInput(vars, active.CurrentPhase))
 		}
 		manifest, err := runs.Resolver.ForRun(ctx, active)
@@ -99,7 +99,14 @@ func RegisterAdvanceTool(reg *tools.DefaultRegistry, runs *Service) error {
 			}
 		}
 		commandCtx := runstate.WithCommandOperation(runstate.WithExpectedRevision(ctx, active.Revision), tctx.Identity.ToolCallID)
-		run, err := runs.Advance(withAskRound(commandCtx, tctx.Source.AskMode), active.ID)
+		run, err := runs.advance(withAskRound(commandCtx, tctx.Source.AskMode), active.ID, workflowdef.TransitionActorCoordinator)
+		if errors.Is(err, runstate.ErrTransitionPendingInput) {
+			// The question arrived after the variables read above.
+			if vars, err = runs.Runs.GetScaffoldVars(ctx, active.ID); err != nil {
+				return "", err
+			}
+			return marshalAdvanceToolResult(tctx.Effects.Out, advanceBlockedPendingInput(vars, active.CurrentPhase))
+		}
 		return marshalAdvanceToolOutcome(tctx.Effects.Out, run, askWorkflowToolError(err, "workflow_advance"))
 	}); err != nil {
 		return err

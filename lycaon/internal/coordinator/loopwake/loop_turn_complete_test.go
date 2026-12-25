@@ -105,7 +105,7 @@ func (s humanApprovalParkWF) ActiveBySession(context.Context, string) (*api.Work
 }
 
 func (s humanApprovalParkWF) GetScaffoldVars(context.Context, string) (map[string]any, error) {
-	return map[string]any{"human_approval": map[string]any{"active": true, "ready": true}}, nil
+	return map[string]any{"human_approval": map[string]any{"active": true}}, nil
 }
 
 func (s humanApprovalParkWF) HumanApprovalAwaiting(context.Context, string) (bool, error) {

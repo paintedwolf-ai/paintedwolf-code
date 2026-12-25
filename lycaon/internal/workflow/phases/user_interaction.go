@@ -70,22 +70,9 @@ func (m *Service) advanceTopologyBoundPhaseIfReady(ctx context.Context, runID, s
 	if !bound {
 		return run, nil
 	}
-	vars, err := m.Runs.GetScaffoldVars(ctx, runID)
-	if err != nil {
-		return nil, err
+	evaluation := m.EvaluateTransition(ctx, run, TransitionRequest{Actor: TransitionActorHost, AskRound: inAskRound(ctx)})
+	if check, refused := evaluation.refusal(); refused && check.Kind.IsPhaseGate() {
+		return run, nil
 	}
-	okGate, _, err := m.gateEvaluator().PhaseGateMet(ctx, manifest, run, vars)
-	if err != nil || !okGate {
-		return run, nil //nolint:nilerr // gate failure is not fatal for topology host advance hook
-	}
-	return m.Advance(ctx, runID)
+	return m.advance(ctx, runID, TransitionActorHost)
 }
-
-// SyncHumanApproval records approval evidence and advances satisfied gates.
-
-// validateHumanApprovalReady refreshes readiness without satisfying the gate.
-
-// recordHumanApproval persists approval under the run-vars lock, then advances unlocked.
-// It bypasses StampRunVars because a document-bound approval commits vars and the
-// approval record in one transaction (CommitBlueprintApproval); like StampRunVars,
-// it loads the run inside the lock so the compare-and-set carries no pre-lock revision.

@@ -18,10 +18,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// TestGateStateWatcherLag proves GB10 I9 (Decisions 098 & 099, first case
-// GB07-F3): an authoritative verification gate must never pass a stale receipt
-// while watcher delivery is held back after an external edit, and must flip
-// cleanly once flushed.
+// A verification gate never passes a stale receipt while watcher delivery is
+// held back after an external edit, and asks for a repair once it is delivered.
 func TestGateStateWatcherLagInvariant(t *testing.T) {
 	ctx := t.Context()
 	sessions := storetest.New(t, testdbseed.DefaultProjectID)
@@ -53,7 +51,7 @@ func TestGateStateWatcherLagInvariant(t *testing.T) {
 	testutil.FailErr(t, "append user message", sessions.Transcript.AppendMessages(ctx, sess.ID, history[0]))
 
 	// Baseline control: before external edit, GateState passes.
-	passed, repair, unverified := m.GateState(ctx, sess, history)
+	passed, repair, unverified, _ := m.GateState(ctx, sess, history)
 	if !passed || repair || unverified {
 		t.Fatalf("baseline GateState = (passed=%v, repair=%v, unverified=%v), want (true, false, false)", passed, repair, unverified)
 	}
@@ -65,21 +63,19 @@ func TestGateStateWatcherLagInvariant(t *testing.T) {
 
 	// 3. Evaluate authoritative gates while the watcher event is still held back:
 	// neither GateState nor WorkflowSourceVerifyPassed may pass the stale receipt.
-	lagPassed, lagRepair, lagUnverified := m.GateState(ctx, sess, history)
+	lagPassed, lagRepair, lagUnverified, _ := m.GateState(ctx, sess, history)
 	if lagPassed {
-		t.Fatalf("GB07-F3 false accept: GateState passed stale receipt while watcher delivery was held back (passed=%v, repair=%v, unverified=%v)",
+		t.Fatalf("GateState passed stale receipt while watcher delivery was held back (passed=%v, repair=%v, unverified=%v)",
 			lagPassed, lagRepair, lagUnverified)
 	}
-	wfPassed, err := m.WorkflowSourceVerifyPassed(ctx, sess.ID)
-	testutil.FailErr(t, "WorkflowSourceVerifyPassed during watcher lag", err)
-	if wfPassed {
-		t.Fatalf("GB07-F3 false accept: WorkflowSourceVerifyPassed returned true while watcher delivery was held back")
+	if wfPassed, _ := m.WorkflowSourceVerifyPassed(ctx, sess.ID); wfPassed {
+		t.Fatalf("WorkflowSourceVerifyPassed returned true while watcher delivery was held back")
 	}
 
 	// 4. Release debounce and flush watcher: gate must now report stale/repair.
 	restore()
 	repochangetest.Touch(t, sess.WorkspacePath)
-	afterPassed, afterRepair, afterUnverified := m.GateState(ctx, sess, history)
+	afterPassed, afterRepair, afterUnverified, _ := m.GateState(ctx, sess, history)
 	if afterPassed || !afterRepair {
 		t.Fatalf("post-flush GateState = (passed=%v, repair=%v, unverified=%v), want (false, true, false)",
 			afterPassed, afterRepair, afterUnverified)

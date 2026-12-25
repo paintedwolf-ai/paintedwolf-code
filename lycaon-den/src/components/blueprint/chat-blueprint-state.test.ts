@@ -145,6 +145,23 @@ describe("createChatBlueprintState", () => {
     } finally { dispose(); }
   });
 
+  it("shows what the blueprint lacks until a run update no longer names it", async () => {
+    const [run, setRun] = createSignal<WorkflowRun>({
+      ...planRun,
+      ui: { ...planUi, human_approval_awaiting: false, blueprint_missing: ["Goal", "Approach"] },
+    });
+    const { state, dispose } = createBlueprintState({ catalogRun: run });
+    try {
+      await Promise.resolve();
+      for (const name of ["Goal", "Approach"]) expect(state.blueprintWarningFor(BLUEPRINT_PATH)).toContain(name);
+      expect(state.canApprove()).toBe(false);
+      setRun({ ...run(), ui: { ...planUi, human_approval_awaiting: true } });
+      await Promise.resolve();
+      expect(state.warning()).toBeNull();
+      expect(state.canApprove()).toBe(true);
+    } finally { dispose(); }
+  });
+
     it("rejects by ending the run and closing the workspace", () => {
     const reasons: (string | undefined)[] = [];
     const { state, dispose } = createBlueprintState({

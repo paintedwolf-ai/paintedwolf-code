@@ -4,16 +4,12 @@ import (
 	"context"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/conditions"
-	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
-	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -31,7 +27,7 @@ func TestApplyPhaseOnEnterKeepsPostureAsPostCommitEffect(t *testing.T) {
 	before, err := sessStore.Sessions.Get(context.Background(), "s1")
 	testutil.FailErr(t, "sessStore.Get before", err)
 	vars, err := workflowphases.ApplyPhaseOnEnter(context.Background(), workflowphases.PhaseEnterRequest{
-		Sessions: sessStore.Sessions, SessionID: "s1", Manifest: manifest, PhaseID: "implement",
+		SessionID: "s1", Manifest: manifest, PhaseID: "implement",
 	})
 	testutil.FailErr(t, "workflowphases.ApplyPhaseOnEnter failed", err)
 	if vars == nil {
@@ -143,44 +139,6 @@ func TestApplyPhaseOnEnterInvalidExecutionMode(t *testing.T) {
 	}
 }
 
-func TestRefreshHumanApprovalReadyStubOnly(t *testing.T) {
-	const lockedReadiness = "plan_stub_valid"
-	planBody := conditionstest.PlanStub
-	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
-		BlueprintGet: func(_ context.Context, planID string) (*api.Blueprint, error) {
-			if planID == "empty-plan" {
-				return &api.Blueprint{Path: planID, Content: ""}, nil
-			}
-			if planID == "valid-plan" {
-				return &api.Blueprint{Path: planID, Content: planBody}, nil
-			}
-			return nil, nil
-		},
-	})
-	testutil.FailErr(t, "conditions.NewDefaultRegistry failed", err)
-
-	def := workflowdef.PhaseDef{
-		ID: "approve",
-		HumanApproval: &workflowdef.HumanApprovalConfig{
-			Readiness: lockedReadiness,
-		},
-	}
-
-	t.Run("empty plan => not ready", func(t *testing.T) {
-		vars := workflowphases.RefreshHumanApprovalReady(context.Background(), reg, def, nil, "empty-plan", "")
-		if conditions.DotPathTruthy(vars, "human_approval.ready") {
-			t.Fatalf("human_approval.ready = true with empty plan; vars=%v", vars)
-		}
-	})
-
-	t.Run("valid plan => ready", func(t *testing.T) {
-		vars := workflowphases.RefreshHumanApprovalReady(context.Background(), reg, def, nil, "valid-plan", "")
-		if !conditions.DotPathTruthy(vars, "human_approval.ready") {
-			t.Fatalf("human_approval.ready = false with valid plan; vars=%v", vars)
-		}
-	})
-}
-
 // Phase entry leaves nested maps owned by the caller untouched.
 func TestApplyPhaseOnEnterDoesNotMutateSharedNestedVars(t *testing.T) {
 	manifest := workflowdef.Manifest{
@@ -203,17 +161,5 @@ func TestApplyPhaseOnEnterDoesNotMutateSharedNestedVars(t *testing.T) {
 	}
 	if len(sharedFeedback) != 1 {
 		t.Fatalf("shared user_feedback bucket unexpectedly grew: %v", sharedFeedback)
-	}
-}
-
-func TestHumanApprovalAwaitingRequiresReady(t *testing.T) {
-	vars := runstate.SetHostVar(nil, "human_approval.active", true)
-	vars = runstate.SetHostVar(vars, "human_approval.blueprint_path", "bp.md")
-	if scaffoldvars.HumanApprovalAwaiting(vars) {
-		t.Fatal("active without ready must not await")
-	}
-	vars = runstate.SetHumanApprovalReady(vars, true)
-	if !scaffoldvars.HumanApprovalAwaiting(vars) {
-		t.Fatal("active + ready must await")
 	}
 }

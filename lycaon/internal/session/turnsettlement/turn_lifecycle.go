@@ -542,12 +542,13 @@ func (m *Service) settlePendingLocked(ctx context.Context, sessionID string) (er
 	return err, false
 }
 
-// Active workflow phases keep the timer backstop armed.
+// DisarmInactiveWorkflow drops the timer backstop of a session known to have no
+// active workflow phase.
 func (m *Service) DisarmInactiveWorkflow(ctx context.Context, sessionID string) {
 	if m == nil || m.workflows == nil {
 		return
 	}
-	if m.workflows.Policy.CurrentPhase(ctx, sessionID) != "" {
+	if phase, err := m.workflows.Policy.CurrentPhase(ctx, sessionID); err != nil || phase != "" {
 		return
 	}
 	m.runtime.CoordinatorLoop().Waits.DisarmTimerBackstop(ctx, sessionID)

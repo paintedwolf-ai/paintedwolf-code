@@ -1,6 +1,7 @@
 package conditions
 
 import (
+	"context"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -116,14 +117,14 @@ func TestWorkerCycleReadyRequiresIdleCycle(t *testing.T) {
 
 func TestChildRunCompleteAndFailed(t *testing.T) {
 	reg := delegateTestRegistry(t, RegistryDeps{
-		ChildRunStatus: func(parentRunID string) (string, bool) {
+		ChildRunStatus: func(_ context.Context, parentRunID string) (string, error) {
 			if parentRunID == "run-ok" {
-				return string(api.WorkflowRunStatusComplete), true
+				return string(api.WorkflowRunStatusComplete), nil
 			}
 			if parentRunID == "run-bad" {
-				return "failed", true
+				return "failed", nil
 			}
-			return "", false
+			return "", nil
 		},
 	})
 	ok, err := reg.Evaluate("child_run_complete", EvalContext{WorkflowRunID: "run-ok"})

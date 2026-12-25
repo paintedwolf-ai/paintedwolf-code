@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestResearchSatisfiedWhenResearchPhaseSkipped(t *testing.T) {
@@ -23,13 +22,13 @@ func TestResearchSatisfiedWhenResearchPhaseSkipped(t *testing.T) {
 
 func TestPlanDomainPredicatesEvaluateState(t *testing.T) {
 	deps := conditions.RegistryDeps{
-		BlueprintGet: func(_ context.Context, _ string) (*api.Blueprint, error) {
-			return &api.Blueprint{Content: conditionstest.PlanWithReviewDepth}, nil
+		BlueprintContent: func(context.Context, string, string) (string, error) {
+			return conditionstest.PlanWithReviewDepth, nil
 		},
 	}
 	reg, err := conditions.NewDefaultRegistry(deps)
 	testutil.FailErr(t, "build conditions registry", err)
-	ec := conditions.EvalContext{BlueprintPath: "p1"}
+	ec := conditions.EvalContext{BlueprintPath: "p1", ProjectDir: "project"}
 
 	cases := []struct {
 		id   string
@@ -51,14 +50,14 @@ func TestPlanDomainPredicatesEvaluateState(t *testing.T) {
 
 	incompleteStub := "---\nresearch_depth: none\n---\n## Goal\n\nx\n\n## Assumptions\n\nx\n"
 	incompleteDeps := conditions.RegistryDeps{
-		BlueprintGet: func(_ context.Context, _ string) (*api.Blueprint, error) {
-			return &api.Blueprint{Content: incompleteStub}, nil
+		BlueprintContent: func(context.Context, string, string) (string, error) {
+			return incompleteStub, nil
 		},
 	}
 	regIncomplete, err := conditions.NewDefaultRegistry(incompleteDeps)
 	testutil.FailErr(t, "build conditions registry", err)
 	for _, id := range []string{"scope_missing", "breaking_missing", "review_depth_missing"} {
-		ok, err := regIncomplete.Evaluate(id, conditions.EvalContext{BlueprintPath: "p1"})
+		ok, err := regIncomplete.Evaluate(id, conditions.EvalContext{BlueprintPath: "p1", ProjectDir: "project"})
 		if err != nil {
 			t.Fatalf("%s err=%v", id, err)
 		}

@@ -3264,6 +3264,55 @@
         ]
       }
     },
+    "TransitionCheckKind": {
+      "values": [
+        "revision",
+        "run_status",
+        "child_run",
+        "manifest",
+        "target",
+        "actor",
+        "ask_phase",
+        "scaffold",
+        "user_input",
+        "gate",
+        "human_approval",
+        "obligation",
+        "entry"
+      ],
+      "groups": {
+        "phase_gate": [
+          "gate",
+          "human_approval",
+          "obligation"
+        ]
+      }
+    },
+    "TransitionCheckState": {
+      "values": [
+        "met",
+        "open",
+        "blocked",
+        "unknown"
+      ]
+    },
+    "TransitionReason": {
+      "values": [
+        "not_runnable",
+        "ask_phase_restricted",
+        "manifest_unavailable",
+        "scaffold_unavailable",
+        "pending_input",
+        "gate_unmet",
+        "child_gate_unmet",
+        "target_entry_unmet",
+        "obligation_held",
+        "human_approval_pending",
+        "child_run_open",
+        "target_not_found",
+        "evaluation_failed"
+      ]
+    },
     "TurnCancellationSource": {
       "values": [
         "user",

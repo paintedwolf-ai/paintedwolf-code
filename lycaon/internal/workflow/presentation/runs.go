@@ -3,7 +3,6 @@ package presentation
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -55,7 +54,13 @@ func (m *Runs) ComputeRunUI(ctx context.Context, run *api.WorkflowRun) (*api.Wor
 		vars = v
 		ui.RequestState, _ = runstate.RequestStateFromVars(vars)
 		m.Asks.ReconcileCoordinatorAskProjection(ctx, run.SessionID, vars)
-		ui.HumanApprovalAwaiting = scaffoldvars.HumanApprovalAwaiting(vars) && phase.HumanApproval != nil && runstate.RunHasBlueprint(run)
+		if approval, err := m.Approvals.CurrentApproval(ctx, run, vars); err != nil {
+			// The run view stays; an approval that cannot be evaluated is not offered.
+			slog.WarnContext(ctx, "evaluate workflow approval", "run_id", run.ID, "error", err)
+		} else {
+			ui.HumanApprovalAwaiting = approval.Awaiting()
+			ui.BlueprintMissing = approval.Missing
+		}
 		if pf, ok := runstate.PendingFeedbackFromVars(vars); ok {
 			ui.PendingFeedback = &pf
 		}
@@ -90,11 +95,6 @@ func (m *Runs) topologyLegsUI(ctx context.Context, run *api.WorkflowRun, manifes
 	}
 	return legs
 }
-
-// runAwaitsHumanApproval combines persisted approval state with the phase definition.
-// The result is valid only when err is nil.
-
-// currentPhaseHasHumanApproval checks the phase shape, not persisted approval vars.
 
 func (m *Runs) attachChoiceTransitionsFromManifest(ctx context.Context, run *api.WorkflowRun, ui *api.WorkflowRunUi, vars map[string]any, manifest workflowdef.Manifest) error {
 	def, ok := manifest.PhaseByID(run.CurrentPhase)
@@ -195,4 +195,5 @@ type Runs struct {
 	TopologyLegs    TopologyLegSource
 	Obligations     ObligationStatus
 	Choices         ChoiceTransitions
+	Approvals       HumanApprovals
 }
