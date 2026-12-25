@@ -123,14 +123,29 @@ func tagTreeWithQuery(w *treeWalk, q *gotreesitter.Query, tree *gotreesitter.Tre
 	}
 	recovered := tree.RootNode().HasErrorOrMissing()
 	var tags []gotreesitter.Tag
+	add := func(m gotreesitter.QueryMatch) {
+		if tag := extractTagFromMatch(m, w.src); tag.Kind != "" {
+			tags = append(tags, tag)
+		}
+	}
+	var unsure []gotreesitter.QueryMatch
 	cursor := q.Exec(tree.RootNode(), w.lang, w.src)
 	for m, more := cursor.NextMatch(); more && !w.ended(); m, more = cursor.NextMatch() {
-		if recovered && !recognized(m, w) {
+		if !recovered {
+			add(m)
 			continue
 		}
-		tag := extractTagFromMatch(m, w.src)
-		if tag.Kind != "" {
-			tags = append(tags, tag)
+		unsure = append(unsure, m)
+		if definition, name := definitionAndName(m); definition != nil {
+			w.addName(definition, name)
+		}
+	}
+	for _, m := range unsure {
+		if w.ended() {
+			break
+		}
+		if recognized(m, w) {
+			add(m)
 		}
 	}
 	return tags
@@ -138,9 +153,11 @@ func tagTreeWithQuery(w *treeWalk, q *gotreesitter.Query, tree *gotreesitter.Tre
 
 func extractTagFromMatch(m gotreesitter.QueryMatch, source []byte) gotreesitter.Tag {
 	var tag gotreesitter.Tag
+	named := false
 	for _, c := range m.Captures {
 		switch {
 		case c.Name == "name":
+			named = true
 			tag.Name = c.Node.Text(source)
 			tag.NameRange = c.Node.Range()
 		case strings.HasPrefix(c.Name, "definition.") || strings.HasPrefix(c.Name, "reference."):
@@ -148,7 +165,11 @@ func extractTagFromMatch(m gotreesitter.QueryMatch, source []byte) gotreesitter.
 			tag.Range = c.Node.Range()
 		}
 	}
-	if tag.Kind != "" && tag.Name == "" {
+	if named && tag.Name == "" {
+		// The parser made up a name that the text does not have.
+		return gotreesitter.Tag{}
+	}
+	if tag.Kind != "" && !named {
 		tag.Name = string(source[tag.Range.StartByte:tag.Range.EndByte])
 		tag.NameRange = tag.Range
 	}

@@ -106,9 +106,8 @@ func leftUnscanned(reason IncompleteReason, parserVersion string) DeclarationRes
 
 // Enumerate returns verified source declarations for key/req, driving discovery
 // from pinned catalog coverage when clean, warming missing or stale files in
-// cancellable bounded batches using root-relative held reads, overlaying
-// session-scoped unsaved drafts without writing them to shared storage, and
-// returning rows in canonical readtags order without interactive caps.
+// cancellable bounded batches using root-relative held reads, and returning
+// rows in canonical readtags order without interactive caps.
 func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (DeclarationResult, error) {
 	if err := ctx.Err(); err != nil {
 		return DeclarationResult{}, err
@@ -500,7 +499,7 @@ func (r *DeclarationResult) addFileIssue(relPath string, state DeclarationState,
 	case DeclarationStateComplete, DeclarationStateEmpty:
 		return
 	case DeclarationStatePartial:
-		reason = ReasonSyntaxError
+		reason = ReasonPartlyRead
 	case DeclarationStateError:
 		reason = ReasonParseOrReadError
 		r.Retry = true

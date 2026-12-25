@@ -66,7 +66,7 @@ func (e *stubDeclExtractor) ExtractDeclarations(ctx context.Context, relPath str
 			return declindex.DeclarationExtraction{
 				Supported:    true,
 				Declarations: decls,
-				SyntaxError:  true,
+				Final:        true,
 				Err:          errors.New("syntax error"),
 			}
 		} else if strings.HasPrefix(trimmed, "TIMEOUT") {
@@ -1028,7 +1028,7 @@ func (idx *bulkDeclarationIndex) DiscoverFiles(context.Context) ([]declindex.Dis
 }
 
 // Verify bounded exact and prefix queries on a clean, watched 100k inventory,
-// including complete 250-hit delivery and isolation of session drafts.
+// including complete 250-hit delivery.
 func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r-100k")
 	writeDeclFile(t, root.Path, "seed.go", "DECL function Seed\n")

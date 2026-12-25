@@ -90,6 +90,17 @@ func (f *Failure) Incomplete() bool {
 	}
 }
 
+// Final reports a stop that the bytes decide, so that unchanged bytes meet it
+// again. Time, memory and a caller's end can differ the next time.
+func (f *Failure) Final() bool {
+	switch gotreesitter.ParseStopReason(f.Reason) {
+	case gotreesitter.ParseStopIterationLimit, gotreesitter.ParseStopStackDepthLimit, gotreesitter.ParseStopNodeLimit:
+		return true
+	default:
+		return false
+	}
+}
+
 // canceled reports a parse its caller or the parser itself canceled.
 func (f *Failure) canceled() bool {
 	return f.Reason == ReasonCanceled || f.Reason == ReasonDeadline || f.Reason == string(gotreesitter.ParseStopCancelled)

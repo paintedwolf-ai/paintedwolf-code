@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
@@ -13,11 +14,41 @@ import (
 // TreeFacts owns its output. A grammar with no registered query has
 // HasTagger=false, distinct from a successful query with zero matches.
 // For a file with a parse error it holds the declarations that were recognized;
-// syntaxhealth says whether there can be more.
+// FaultLine says whether there can be more.
 type TreeFacts struct {
 	HasTagger   bool
 	Tags        []gotreesitter.Tag
 	Definitions []DefinitionSpan
+}
+
+// FaultLine is the line of the first text that the parser skipped or the first
+// part that it missed, and 0 for a tree without either. Declarations read from
+// a tree with one can be too few.
+func FaultLine(ctx context.Context, tree *gotreesitter.Tree) int {
+	if tree == nil || !tree.RootNode().HasErrorOrMissing() {
+		return 0
+	}
+	w := newTreeWalk(ctx, "", tree)
+	pending, lineEnds := []*gotreesitter.Node{tree.RootNode()}, 0
+	for len(pending) > 0 {
+		node := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		switch {
+		case node.IsMissing() && node.Type(w.lang) == "\n":
+			// Some grammars end each line with it, and the last line may lack it.
+			lineEnds++
+		case node.IsError() || node.IsMissing():
+			return int(node.StartPoint().Row) + 1
+		}
+		behind := len(pending)
+		pending = slices.AppendSeq(pending, w.children(node))
+		slices.Reverse(pending[behind:])
+	}
+	if lineEnds == 0 {
+		// The tree knows of a fault that no node shows.
+		return int(tree.RootNode().StartPoint().Row) + 1
+	}
+	return 0
 }
 
 // AnalyzeTree borrows a live, exclusively held tree for the duration of the

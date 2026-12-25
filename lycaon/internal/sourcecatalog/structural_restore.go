@@ -15,6 +15,14 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
+// sharesStructure reports whether the listed folders of this tree may come from
+// an earlier run or another store. The changes of a tree inside another root are
+// counted there, so nothing here shows that its folders still hold; it is listed
+// again.
+func (s *indexStore) sharesStructure() bool {
+	return !s.root.Scoped() && repochange.DirWatched(s.root.Path, ".")
+}
+
 // Matching directory stamps permit reuse; concurrent invalidations take precedence.
 func (s *indexStore) restoreStructure(ctx context.Context) (bool, []string) {
 	s.mu.Lock()
@@ -22,7 +30,7 @@ func (s *indexStore) restoreStructure(ctx context.Context) (bool, []string) {
 	empty := s.structure.directories.Len() == 0
 	s.mu.Unlock()
 	// A change between the check and the watch registration would go unseen.
-	if !empty || !repochange.DirWatched(s.root.Path, ".") {
+	if !empty || !s.sharesStructure() {
 		return false, nil
 	}
 	started := time.Now()
@@ -69,7 +77,7 @@ func (s *indexStore) restoreStructure(ctx context.Context) (bool, []string) {
 	s.mu.Lock()
 	if !s.pins.drained && s.structure.id < headGeneration-1 && s.structure.directories.Len() == 0 {
 		generation.id = s.structure.id + 1
-		if len(stale) == 0 && repochange.DirWatched(s.root.Path, ".") {
+		if len(stale) == 0 && s.sharesStructure() {
 			generation.verifiedEpoch = verifyEpoch
 		}
 		if err := s.copySpace.ReserveCopy(generation.copyPlan, defaultTreeStorePolicy().maxBytes); err == nil {

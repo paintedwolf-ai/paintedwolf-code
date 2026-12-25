@@ -144,8 +144,8 @@ type FileDeclarations struct {
 	Symbols []SourceSymbol
 	Content string
 	SHA256  string
-	// Problem says why declarations can be missing: the file has a syntax error
-	// or cannot be used. It is empty when all of them are known.
+	// Problem says why declarations can be missing: a part of the file could not
+	// be read, or none of it. It is empty when all of them are known.
 	Problem string
 }
 
@@ -163,7 +163,7 @@ func ReadSourceDeclarations(ctx context.Context, p ProjectSource, rootID, rel st
 	if err = cmp.Or(err, ctx.Err()); err != nil {
 		return FileDeclarations{Problem: err.Error()}
 	}
-	out := FileDeclarations{Symbols: symbols[:min(len(symbols), SourceSymbolsMaxEntries)], Content: read.Content, SHA256: read.SHA256}
+	out := FileDeclarations{Symbols: symbols, Content: read.Content, SHA256: read.SHA256}
 	if broken != nil {
 		out.Problem = broken.Error()
 	}

@@ -2,6 +2,7 @@ package repomap_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -36,5 +37,45 @@ func TestWalksVisitEachNodeOnce(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Nor does one statement take more than its share, however many names it has.
+func TestOneStatementIsReadOnce(t *testing.T) {
+	for _, tc := range []struct{ file, head, name, between, tail string }{
+		{"a.ts", "const ", "a%d = 1", ", ", ";\nfunction (\n"},
+		{"a.tsx", "const ", "a%d = 1", ", ", ";\nfunction (\n"},
+		{"a.go", "package p\n\nvar ", "a%d", ", ", " int\n\nfunc (\n"},
+		{"a.go", "package p\n\nconst ", "a%d", ", ", " = f()\n\nfunc (\n"},
+		{"a.c", "typedef int ", "a%d", ", ", ";\nint f(\n"},
+		{"Makefile", "", "a%d", " ", ":\n\techo\n\nifeq (\n"},
+	} {
+		t.Run(tc.file+"/"+strings.TrimSpace(tc.head), func(t *testing.T) {
+			read := func(count int) (visits, names int) {
+				list := make([]string, count)
+				for i := range list {
+					list[i] = fmt.Sprintf(tc.name, i)
+				}
+				text := []byte(tc.head + strings.Join(list, tc.between) + tc.tail)
+				entry := filekind.Detect(t.Context(), filekind.DetectReq{Filename: tc.file, HeadSample: text, Mode: filekind.DepthDeep}).Grammar
+				tree, err := tsparse.Parse(t.Context(), entry.Language(), text, tsparse.Analysis)
+				testutil.FailErr(t, "parse", err)
+				defer tree.Release()
+				if !tree.RootNode().HasErrorOrMissing() {
+					t.Fatal("the text must be broken")
+				}
+				facts, err := repomap.AnalyzeTree(t.Context(), *entry, tree)
+				testutil.FailErr(t, "read definitions", err)
+				return repomap.NodeVisits(t.Context(), *entry, tree), len(facts.Definitions)
+			}
+			short, few := read(16)
+			long, many := read(64)
+			if few != 16 || many != 64 {
+				t.Errorf("%d of 16 and %d of 64 names count", few, many)
+			}
+			if limit := 5*short + 64; long > limit {
+				t.Errorf("visits %d nodes for 16 names, and %d for 64", short, long)
+			}
+		})
 	}
 }

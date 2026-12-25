@@ -16,7 +16,8 @@ type treeWalk struct {
 	src   []byte
 	ended func() bool
 	// visits counts the nodes that a loop looked at.
-	visits int
+	visits      int
+	definitions map[*gotreesitter.Node]*definitionFacts
 }
 
 func newTreeWalk(ctx context.Context, name string, tree *gotreesitter.Tree) *treeWalk {

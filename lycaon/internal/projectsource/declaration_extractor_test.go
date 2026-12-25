@@ -231,7 +231,7 @@ func TestDefaultDeclarationExtractorConcurrentSafe(t *testing.T) {
 func TestExtractorKeepsRecognizedDeclarationsOfABrokenFile(t *testing.T) {
 	got := DefaultDeclarationExtractor().ExtractDeclarations(t.Context(), "a.go",
 		[]byte("package p\n\nfunc Before() {}\n\nfunc Broken() {\n\tx := = 1\n}\n"))
-	if !got.Supported || !got.SyntaxError || got.Err == nil {
+	if !got.Supported || !got.Final || got.Err == nil {
 		t.Fatalf("extraction = %+v, want a syntax error", got)
 	}
 	names := make([]string, len(got.Declarations))
