@@ -43,8 +43,8 @@ type worktreeWatcher struct {
 	reported        bool
 	faulted         bool
 	closed          bool
-	startup  watchStartup
-	folders  folderRegistration
+	startup watchStartup
+	folders folderRegistration
 	// overflowed holds between a dropped event window and the resync that
 	// closes it; overflows counts the windows for diagnostics.
 	overflowed bool

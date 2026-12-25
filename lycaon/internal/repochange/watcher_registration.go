@@ -213,6 +213,7 @@ func (p *registrationPass) finish(ctx context.Context, listed bool) {
 	var delivered <-chan struct{}
 	var reserved Epoch
 	if p.added && w.debounce != nil {
+		//nolint:contextcheck // opening resync belongs to the watcher lifecycle, not a caller's SeedExisting context
 		delivered, reserved = w.debounce.NotifyOpeningResync(w.loopContext, w.root, w.incarnation)
 	}
 	w.mu.Lock()
