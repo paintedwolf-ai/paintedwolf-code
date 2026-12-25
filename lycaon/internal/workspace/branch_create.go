@@ -6,68 +6,28 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter/viewconfine"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
-	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/observation"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/workcount"
 )
-
-type branchClaimRecord struct {
-	claimed *claim.ClaimedView
-	state   claim.WorkspaceStateSnapshot
-	layered *branchLayeredView
-	// reopen rebuilds the view of a materialized branch an earlier process left.
-	reopen func(context.Context) (*branchLayeredView, error)
-}
-
-var (
-	branchClaimsMu    sync.RWMutex
-	branchClaimStates = make(map[string]branchClaimRecord)
-)
-
-func recordBranchClaimState(branchRoot string, cv *claim.ClaimedView, snap claim.WorkspaceStateSnapshot, layered *branchLayeredView) {
-	branchClaimsMu.Lock()
-	branchClaimStates[filepath.Clean(branchRoot)] = branchClaimRecord{claimed: cv, state: snap, layered: layered}
-	branchClaimsMu.Unlock()
-}
-
-func releaseBranchClaimState(branchRoot string) {
-	branchClaimsMu.Lock()
-	delete(branchClaimStates, filepath.Clean(branchRoot))
-	branchClaimsMu.Unlock()
-}
 
 // BranchViewBoundary reads what a process of this branch must not reach, as of each launch: its own
 // view's boundary and every live view's listener, since another view's may start after this worker did.
 func BranchViewBoundary(branchRoot string) func() confine.ViewBoundary {
 	clean := filepath.Clean(branchRoot)
 	return func() confine.ViewBoundary {
-		branchClaimsMu.RLock()
-		defer branchClaimsMu.RUnlock()
 		var ports []uint16
 		var boundary confine.ViewBoundary
-		for root, rec := range branchClaimStates {
-			if rec.claimed == nil || rec.claimed.Prepared == nil {
-				continue
-			}
-			view := viewconfine.Boundary(rec.claimed.Prepared)
-			ports = append(ports, view.DeniedLoopbackPorts...)
-			if root == clean {
-				boundary = view
-				if len(view.ReopenedPaths) > 0 {
-					// A multi-root branch holds its mounts below this directory.
-					boundary.ReopenedPaths = append(boundary.ReopenedPaths, clean)
-				}
+		for _, m := range liveManagers() {
+			viewPorts, own, held := m.claims.viewBoundary(clean)
+			ports = append(ports, viewPorts...)
+			if held {
+				boundary = own
 			}
 		}
 		boundary.DeniedLoopbackPorts = ports
@@ -78,9 +38,7 @@ func BranchViewBoundary(branchRoot string) func() confine.ViewBoundary {
 // BranchWorkspaceState returns the typed WorkspaceStateSnapshot and DispatchWorkspaceReceipt for a branch.
 func BranchWorkspaceState(branchRoot string) (claim.WorkspaceStateSnapshot, claim.DispatchWorkspaceReceipt, bool) {
 	clean := filepath.Clean(branchRoot)
-	branchClaimsMu.RLock()
-	rec, ok := branchClaimStates[clean]
-	branchClaimsMu.RUnlock()
+	rec, ok := liveClaim(clean)
 	if ok {
 		return rec.state, claim.BuildReceipt(rec.state), true
 	}
@@ -90,58 +48,6 @@ func BranchWorkspaceState(branchRoot string) (claim.WorkspaceStateSnapshot, clai
 	}
 	snap := snapshotFromJobMeta(clean, meta)
 	return snap, claim.BuildReceipt(snap), true
-}
-
-const provisionLockSuffix = ".provision.lock"
-
-func tryWorkspaceProvisionLock(branchRoot string) (func(), error) {
-	file, err := filelock.Open(branchRoot + provisionLockSuffix)
-	if err != nil {
-		return nil, err
-	}
-	held, err := filelock.TryExclusive(file)
-	if err != nil || !held {
-		_ = file.Close()
-		if err != nil {
-			return nil, err
-		}
-		return nil, ErrBranchInUse
-	}
-	return func() {
-		_ = filelock.Unlock(file)
-		_ = file.Close()
-	}, nil
-}
-
-func acquireWorkspaceProvisionLock(ctx context.Context, branchRoot string) (func(), error) {
-	file, err := filelock.Open(branchRoot + provisionLockSuffix)
-	if err != nil {
-		return nil, err
-	}
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	tick := workcount.StartPoll(ctx, "workspace.acquireWorkspaceProvisionLock", 10*time.Millisecond)
-	defer tick.Stop()
-	for {
-		held, lockErr := filelock.TryExclusive(file)
-		if lockErr != nil {
-			_ = file.Close()
-			return nil, lockErr
-		}
-		if held {
-			return func() {
-				_ = filelock.Unlock(file)
-				_ = file.Close()
-			}, nil
-		}
-		select {
-		case <-ctx.Done():
-			_ = file.Close()
-			return nil, ctx.Err()
-		case <-ticker.C:
-			tick.Wake()
-		}
-	}
 }
 
 func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Binding, sources []projectroot.RootRef, choice WorkspaceStrategySelection, parents recovery.StackedParents) (*adapter.PreparedView, *claim.ClaimedView, error) {
@@ -193,7 +99,7 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 		},
 	}, choice.Adapter, choice.Probe)
 	if err != nil {
-		recordBranchClaimState(binding.Root, nil, snap, nil)
+		m.claims.record(binding.Root, branchClaimRecord{state: snap})
 		return nil, nil, err
 	}
 	if len(sources) > 1 {
@@ -205,7 +111,7 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 	if err != nil {
 		return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
 	}
-	recordBranchClaimState(binding.Root, cv, snap, layered)
+	m.claims.record(binding.Root, branchClaimRecord{claimed: cv, state: snap, layered: layered})
 	return cv.Prepared, cv, nil
 }
 
@@ -241,7 +147,7 @@ func (m *Manager) adoptRecoveredMountedView(ctx context.Context, branchRoot, job
 	if err != nil {
 		return errors.Join(err, rollBackClaim(ctx, services, jobID, view.ViewID))
 	}
-	recordBranchClaimState(branchRoot, cv, cv.State, layered)
+	m.claims.record(branchRoot, branchClaimRecord{claimed: cv, state: cv.State, layered: layered})
 	return nil
 }
 
@@ -263,9 +169,7 @@ func (m *Manager) refuseLiveBranchView(branchRoot, jobID string) error {
 	if services.coordinator.SettlementUnresolved(jobID) {
 		return fmt.Errorf("%w: view %q", claim.ErrSettlementUnresolved, jobID)
 	}
-	branchClaimsMu.RLock()
-	rec := branchClaimStates[filepath.Clean(branchRoot)]
-	branchClaimsMu.RUnlock()
+	rec, _ := m.claims.of(branchRoot)
 	if rec.layered == nil {
 		return nil
 	}
@@ -273,71 +177,61 @@ func (m *Manager) refuseLiveBranchView(branchRoot, jobID string) error {
 		if err := settleMaterializedBranchView(context.Background(), rec.layered); err != nil {
 			return err
 		}
-		m.forgetBranchViews(branchRoot)
-		releaseBranchClaimState(branchRoot)
+		m.views.forget(branchRoot)
+		m.claims.forget(branchRoot)
 		return nil
 	}
 	if supervisor, ok := rec.claimed.Adapter.(adapter.MountSupervisor); ok && rec.layered.services == services && supervisor.IsViewActive(rec.layered.viewID) {
 		return ErrBranchInUse
 	}
-	forgetSettledBranchClaim(branchRoot)
+	m.claims.forgetSettled(branchRoot)
 	return nil
 }
 
-// forgetSettledBranchClaim drops the live records of a view another path settled through its adapter.
-func forgetSettledBranchClaim(branchRoot string) {
-	branchClaimsMu.RLock()
-	rec := branchClaimStates[filepath.Clean(branchRoot)]
-	branchClaimsMu.RUnlock()
-	if rec.layered != nil {
-		if rec.layered.engine != nil {
-			consumer.UnregisterEngine(rec.layered.engine)
-		}
-		rec.layered.services.coordinator.ForgetSettledView(rec.layered.viewID)
-	}
-	releaseBranchClaimState(branchRoot)
-}
-
+// createBranchSkeleton replaces what is at the held place by an empty branch. The consent it returns lets
+// the caller take that branch back.
 func (m *Manager) createBranchSkeleton(
 	ctx context.Context,
-	branchRoot string,
+	hold *BranchHold,
 	layout SandboxLayout,
-	jobID string,
-) (*Binding, error) {
+) (*Binding, RemovalConsent, error) {
+	branchRoot, jobID := hold.Root(), hold.JobID()
 	if err := m.refuseLiveBranchView(branchRoot, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-		return nil, err
+		return nil, RemovalConsent{}, err
 	}
 	if err := os.MkdirAll(filepath.Dir(branchRoot), 0o700); err != nil {
-		return nil, classifyProvisionError(err)
+		return nil, RemovalConsent{}, classifyProvisionError(err)
 	}
-	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
-	_ = os.RemoveAll(metaDir)
-	if err := os.RemoveAll(branchRoot); err != nil {
-		return nil, classifyProvisionError(err)
+	consent, err := m.consentToRemoval(ctx, hold, nil, branchRemoval{})
+	if err != nil {
+		return nil, RemovalConsent{}, classifyProvisionError(err)
 	}
+	if err := consent.removeBranch(); err != nil {
+		return nil, RemovalConsent{}, classifyProvisionError(err)
+	}
+	if err := fillBranchSkeleton(branchRoot, layout); err != nil {
+		return nil, RemovalConsent{}, errors.Join(err, consent.removeBranch())
+	}
+	reportPreparation(ctx, PreparationProgress{Stage: "branch_created"})
+	return &Binding{ID: jobID, Root: branchRoot}, consent, nil
+}
+
+func fillBranchSkeleton(branchRoot string, layout SandboxLayout) error {
 	if err := os.MkdirAll(branchRoot, 0o750); err != nil {
-		return nil, classifyProvisionError(err)
+		return classifyProvisionError(err)
 	}
 	if len(layout.Roots) > 1 {
 		for _, root := range layout.Roots {
 			dir, err := projectroot.BranchDirForID(root.ID)
 			if err != nil {
-				_ = os.RemoveAll(branchRoot)
-				return nil, err
+				return err
 			}
 			if err := os.MkdirAll(filepath.Join(branchRoot, dir), 0o750); err != nil {
-				_ = os.RemoveAll(branchRoot)
-				return nil, classifyProvisionError(err)
+				return classifyProvisionError(err)
 			}
 		}
 	}
-	if err := WriteJobMeta(metaDir, jobMetaFromLayout(layout)); err != nil {
-		_ = os.RemoveAll(branchRoot)
-		_ = os.RemoveAll(metaDir)
-		return nil, err
-	}
-	reportPreparation(ctx, PreparationProgress{Stage: "branch_created"})
-	return &Binding{ID: jobID, Root: branchRoot}, nil
+	return WriteJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot), jobMetaFromLayout(layout))
 }
 
 func validateBranchDirectories(branchRoot string, layout SandboxLayout) error {

@@ -26,6 +26,10 @@ import (
 type jobs map[string]*api.WorkerTask
 
 func (j jobs) Get(id string) (*api.WorkerTask, bool) { t, ok := j[id]; return t, ok }
+func (j jobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, ok := j.Get(id)
+	return task, ok, nil
+}
 
 type decisions map[string]api.WorkerDecisionRequest
 
@@ -43,7 +47,7 @@ type fixture struct {
 	coord          workerrecords.Actor
 	workerID       string
 	enqueued       []workerops.RoundJob
-	woken          []string
+	asked          int
 	released       []string
 	observedRounds map[string]int64
 }
@@ -62,9 +66,9 @@ func newFixture(t *testing.T) *fixture {
 		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}}
 	f.svc = &workerops.Service{
 		Reader: workerops.Reader{Records: records, Jobs: f.jobs, Decisions: f.dec},
-		WakeParked: func(_ context.Context, jobID string) error {
-			f.woken = append(f.woken, jobID)
-			return nil
+		ResumeReadyWaits: func(context.Context) (int, error) {
+			f.asked++
+			return 0, nil
 		},
 		Release: func(_ context.Context, jobID string) error {
 			f.released = append(f.released, jobID)
@@ -236,8 +240,8 @@ func TestEveryQueuedInstructionAsksForTheWake(t *testing.T) {
 			testutil.FailErr(t, "admit", err)
 			receipt, err := f.instruct(t, "send", workerops.Instruction{Worker: "surveyor", Instructions: "the server is up now"}, f.enqueue("unused"))
 			testutil.FailErr(t, "instruct", err)
-			if receipt.Outcome != api.WorkerInstructOutcomeQueued || !reflect.DeepEqual(f.woken, []string{"job-1"}) {
-				t.Fatalf("receipt = %+v woken = %v", receipt, f.woken)
+			if receipt.Outcome != api.WorkerInstructOutcomeQueued || f.asked != 1 {
+				t.Fatalf("receipt = %+v, asked for ready waits %d times", receipt, f.asked)
 			}
 		})
 	}
@@ -374,8 +378,8 @@ func TestInstructReplaysItsFirstReceipt(t *testing.T) {
 		t.Fatalf("queued = %+v, replayed = %+v", queued, replayed)
 	}
 	// The first call may have stopped before it asked.
-	if !reflect.DeepEqual(f.woken, []string{"job-2", "job-2"}) {
-		t.Fatalf("woken = %v", f.woken)
+	if f.asked != 2 {
+		t.Fatalf("asked for ready waits %d times", f.asked)
 	}
 }
 
@@ -466,6 +470,50 @@ func TestWaitingOnAPrerequisiteAndWithdrawal(t *testing.T) {
 	}
 	if v := f.state(t); v.State != workerstate.Closed {
 		t.Fatalf("after withdrawal: %+v", v)
+	}
+}
+
+// unreadJob is a store in which one job cannot be read.
+type unreadJob struct {
+	jobs
+	id string
+}
+
+func (j unreadJob) Get(id string) (*api.WorkerTask, bool) {
+	if id == j.id {
+		return nil, false
+	}
+	return j.jobs.Get(id)
+}
+
+func (j unreadJob) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+	if id == j.id {
+		return nil, false, errors.New("job unreadable")
+	}
+	return j.jobs.ReadTask(ctx, id)
+}
+
+// A worker has no state while its round's job or that job's producer cannot be
+// read, so nothing calls it waiting on a prerequisite that has been met.
+func TestAnUnreadJobGivesItsWorkerNoState(t *testing.T) {
+	f := newFixture(t)
+	f.job(t, "producer-job", api.WorkerStatusComplete, "complete")
+	f.job(t, "job-1", api.WorkerStatusPending, "")
+	f.jobs["producer-job"].Result.Status = "complete"
+	f.jobs["job-1"].AfterWorkers = []string{"producer-job"}
+	_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
+	testutil.FailErr(t, "admit", err)
+	w, err := f.records.Worker(t.Context(), f.coord, f.workerID)
+	testutil.FailErr(t, "worker", err)
+	for _, unread := range []string{"producer-job", "job-1"} {
+		reader := f.svc.Reader
+		reader.Jobs = unreadJob{jobs: f.jobs, id: unread}
+		if snap, err := reader.Read(t.Context(), f.coord, w); err == nil {
+			t.Fatalf("with %s unread the worker is %+v", unread, snap.View)
+		}
+	}
+	if v := f.state(t); v.State != workerstate.Working || v.Reason != workerstate.ReasonQueued {
+		t.Fatalf("with both jobs readable: %+v", v)
 	}
 }
 

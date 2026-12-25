@@ -13,16 +13,10 @@ import (
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
-	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // branchLastUsedFile lives in the .meta sibling so the stamp outlives the tree.
 const branchLastUsedFile = "LAST_USED"
-
-const branchUseLockSuffix = ".use.lock"
-
-// ErrBranchInUse reports a branch tree some reader currently holds.
-var ErrBranchInUse = errors.New("worker branch is in use")
 
 // TouchBranchUse records that something read or extended the branch tree now.
 func TouchBranchUse(branchRoot string) {
@@ -79,9 +73,9 @@ func branchUseLock(branchRoot string) *sync.RWMutex {
 	return lock
 }
 
-// AcquireBranchUse takes a shared lease on the branch tree. Eviction cannot
-// proceed while any lease is held, so readers hold one for as long as they
-// read. The wait is bounded only by ctx.
+// AcquireBranchUse takes a shared lease on the branch tree. No removal goes on
+// while any lease is held, so readers hold one for as long as they read. The
+// wait is bounded only by ctx.
 func AcquireBranchUse(ctx context.Context, branchRoot string) (release func(), err error) {
 	branchRoot, err = cleanBranchRoot(branchRoot)
 	if err != nil {
@@ -91,95 +85,51 @@ func AcquireBranchUse(ctx context.Context, branchRoot string) (release func(), e
 		return nil, err
 	}
 	inProcess := branchUseLock(branchRoot)
-	inProcess.RLock()
-	file, err := filelock.Open(branchRoot + branchUseLockSuffix)
-	if err != nil {
-		inProcess.RUnlock()
-		return nil, err
-	}
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	tick := workcount.StartPoll(ctx, "workspace.AcquireBranchUse", 10*time.Millisecond)
-	defer tick.Stop()
-	for {
-		held, lockErr := filelock.TryShared(file)
-		if lockErr != nil {
-			_ = file.Close()
+	file, err := waitForLockFile(ctx, func() (*os.File, error) {
+		if !inProcess.TryRLock() {
+			return nil, ErrBranchInUse
+		}
+		file, err := lockFileAt(branchRoot+branchUseLockSuffix, filelock.TryShared)
+		if err != nil {
 			inProcess.RUnlock()
-			return nil, lockErr
 		}
-		if held {
-			return func() {
-				_ = filelock.Unlock(file)
-				_ = file.Close()
-				inProcess.RUnlock()
-			}, nil
-		}
-		select {
-		case <-ctx.Done():
-			_ = file.Close()
-			inProcess.RUnlock()
-			return nil, ctx.Err()
-		case <-ticker.C:
-			tick.Wake()
-		}
-	}
-}
-
-// tryExclusiveBranchUse takes the lease exclusively without waiting; a held
-// lease means the tree is in use and eviction steps aside.
-func tryExclusiveBranchUse(branchRoot string) (release func(), err error) {
-	if err := branchVolumeAvailable(branchRoot); err != nil {
-		return nil, err
-	}
-	inProcess := branchUseLock(branchRoot)
-	if !inProcess.TryLock() {
-		return nil, ErrBranchInUse
-	}
-	file, err := filelock.Open(branchRoot + branchUseLockSuffix)
+		return file, err
+	})
 	if err != nil {
-		inProcess.Unlock()
 		return nil, err
-	}
-	held, err := filelock.TryExclusive(file)
-	if err != nil {
-		_ = file.Close()
-		inProcess.Unlock()
-		return nil, err
-	}
-	if !held {
-		_ = file.Close()
-		inProcess.Unlock()
-		return nil, ErrBranchInUse
 	}
 	return func() {
 		_ = filelock.Unlock(file)
 		_ = file.Close()
-		inProcess.Unlock()
+		inProcess.RUnlock()
 	}, nil
-}
-
-// removeBranchLocks drops the lock files that sit beside a branch tree.
-func removeBranchLocks(branchRoot string) {
-	_ = os.Remove(branchRoot + branchUseLockSuffix)
-	_ = os.Remove(branchRoot + provisionLockSuffix)
 }
 
 // BranchTreePresent reports whether the branch tree is on disk and, when it
 // carries an eviction record, that the record says the snapshot is complete.
-// A tree with no record was never evicted and reads as present.
-func BranchTreePresent(branchRoot string) bool {
+// A tree with no record was never evicted and reads as present. An error
+// leaves it unknown whether the tree is there.
+func BranchTreePresent(branchRoot string) (bool, error) {
 	branchRoot, err := cleanBranchRoot(branchRoot)
 	if err != nil {
-		return false
+		return false, err
 	}
 	info, err := os.Lstat(branchRoot)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return false
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return false, nil
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	if err != nil {
-		return errors.Is(err, os.ErrNotExist)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
 	}
-	return meta.SnapshotComplete
+	if err != nil {
+		return false, err
+	}
+	return meta.SnapshotComplete, nil
 }

@@ -2,8 +2,7 @@ package workspace
 
 import (
 	"context"
-	"errors"
-	"os"
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -24,36 +23,48 @@ func (m *Manager) CreateWorkerWorkspace(ctx context.Context, primaryDir, jobID s
 	return binding, err
 }
 
-// DestroyWorkerWorkspace releases a branch's views, proves no mount remains in it, drops its retention,
-// deletes it and forgets its placement. Any failure keeps the branch and its metadata: the view is still
-// in custody, and recursive removal through a live mount would delete the worker's result. A branch on
-// an absent volume keeps its record until the volume returns.
+// DestroyWorkerWorkspace takes the branch from everyone else, settles its runtime, keeps what only its
+// tree holds, drops its retention, deletes it and forgets its placement. Any failure keeps the branch and
+// its record, and reconciliation removes it later. A branch on an absent volume keeps its record until the
+// volume returns.
 func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) error {
 	if binding == nil || strings.TrimSpace(binding.Root) == "" {
 		return nil
 	}
-	root := strings.TrimSpace(binding.Root)
-	if err := branchVolumeAvailable(root); err != nil {
+	hold, err := HoldBranch(binding.Root)
+	if err != nil {
 		return err
 	}
-	jobID := jobIDForBranch(root)
-	if err := m.releaseBranchRuntime(binding, root, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-		return err
+	defer hold.Release()
+	return m.destroyHeldBranch(ctx, hold, binding)
+}
+
+func (m *Manager) destroyHeldBranch(ctx context.Context, hold *BranchHold, binding *Binding) error {
+	root, jobID := hold.Root(), hold.JobID()
+	removal := branchRemoval{releases: true}
+	if binding.Removal != nil {
+		grounds, err := binding.Removal(ctx)
+		if err != nil {
+			return err
+		}
+		if grounds.InUse {
+			return fmt.Errorf("%w: %s", ErrBranchInUse, jobID)
+		}
+		removal.unsealed, removal.decided = grounds.Unsealed, grounds.DecidedCheckpoint
 	}
-	if err := RefuseMountedBranch(root); err != nil {
+	consent, err := m.consentToRemoval(ctx, hold, binding, removal)
+	if err != nil {
 		return err
 	}
 	if err := m.releaseBranchRetention(jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		return err
 	}
-	releaseBranchClaimState(root)
-	err := errors.Join(os.RemoveAll(enginepaths.MetaDirForBranchRoot(root)), os.RemoveAll(root))
-	removeBranchLocks(root)
-	if err != nil {
+	m.claims.forget(root)
+	if err := consent.removeBranch(); err != nil {
 		return err
 	}
 	m.advanceIncarnation(root)
-	return forgetPlacedBranch(ctx, m.stateRoot, root)
+	return forgetRemovedBranch(ctx, m.stateRoot, hold)
 }
 
 func (m *Manager) releaseBranchRuntime(binding *Binding, root, jobID string) error {
@@ -62,7 +73,7 @@ func (m *Manager) releaseBranchRuntime(binding *Binding, root, jobID string) err
 		return err
 	}
 	if mounted {
-		m.forgetBranchViews(root)
+		m.views.forget(root)
 		return nil
 	}
 	settled, err := m.releaseBranchViews(root)
@@ -91,9 +102,7 @@ func (m *Manager) releaseBranchRetention(jobID string) error {
 // settleMountedBranch releases the branch's mounted view when it has one. On failure the caller must
 // keep the branch and its metadata: the view is still in custody, and the directory may still be a mount.
 func (m *Manager) settleMountedBranch(branchRoot, jobID string) (bool, error) {
-	branchClaimsMu.RLock()
-	rec, ok := branchClaimStates[filepath.Clean(branchRoot)]
-	branchClaimsMu.RUnlock()
+	rec, ok := m.claims.of(branchRoot)
 	if ok && rec.layered != nil {
 		return true, settleBranchLayeredView(context.Background(), branchRoot, rec.layered)
 	}
@@ -110,7 +119,7 @@ func (m *Manager) settleMountedBranch(branchRoot, jobID string) (bool, error) {
 	return true, services.coordinator.ReleaseWorkerView(context.Background(), jobID, services.retention)
 }
 
-func markSnapshotCompleteWithClaim(branchRoot string, choice WorkspaceStrategySelection, view *adapter.PreparedView, cv *claim.ClaimedView, hints []string) error {
+func markSnapshotCompleteWithClaim(claims *branchClaims, branchRoot string, choice WorkspaceStrategySelection, view *adapter.PreparedView, cv *claim.ClaimedView, hints []string) error {
 	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
 	meta, err := LoadJobMeta(metaDir)
 	if err != nil {
@@ -139,7 +148,7 @@ func markSnapshotCompleteWithClaim(branchRoot string, choice WorkspaceStrategySe
 			meta.ParentCheckpointIDs = append([]string(nil), cv.Metadata.Checkpoints.ParentCheckpointIDs...)
 		}
 	} else {
-		recordBranchClaimState(branchRoot, nil, snapshotFromJobMeta(branchRoot, meta), nil)
+		claims.record(branchRoot, branchClaimRecord{state: snapshotFromJobMeta(branchRoot, meta)})
 	}
 	return WriteJobMeta(metaDir, meta)
 }

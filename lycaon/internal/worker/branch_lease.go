@@ -28,6 +28,8 @@ var (
 	ErrWorkerBranchUnavailable = errors.New("worker branch is unavailable")
 	ErrWorkerBranchCleared     = errors.New("worker branch tree is cleared")
 	ErrWorkerBranchGone        = errors.New("worker branch tree is gone")
+	// ErrWorkerBranchUnread leaves it unknown whether the job or its branch tree exists.
+	ErrWorkerBranchUnread = errors.New("worker branch could not be read")
 )
 
 // BranchLeaseOptions controls side effects when leasing an existing branch.
@@ -79,7 +81,7 @@ func (l *BranchLease) Release() {
 // CheckpointBranchRebuilder reconstructs a tree from its worker's retained checkpoint, and
 // reports false when no checkpoint applies.
 type CheckpointBranchRebuilder interface {
-	RebuildRecoveredBranch(ctx context.Context, root, jobID string) (bool, error)
+	RebuildRecoveredBranch(ctx context.Context, root string) (bool, error)
 }
 
 // EvictBranch applies the workspace recovery rules before reclaiming a sealed tree.
@@ -121,7 +123,12 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 	if err != nil {
 		return nil, BranchEnsureReport{}, err
 	}
-	if workspace.BranchTreePresent(root) {
+	present, err := workspace.BranchTreePresent(root)
+	if err != nil {
+		release()
+		return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnread, task.ID, err)
+	}
+	if present {
 		workspace.TouchBranchUse(root)
 		return &BranchLease{Root: root, release: release}, BranchEnsureReport{Rebuilt: false}, nil
 	}
@@ -130,7 +137,7 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 			release()
 			return nil, BranchEnsureReport{}, fmt.Errorf("clear checkpoint mark before rebuild %s: %w", task.ID, err)
 		}
-		rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root, task.ID)
+		rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root)
 		if err != nil {
 			release()
 			return nil, BranchEnsureReport{}, fmt.Errorf("rebuild worker branch %s from checkpoint: %w", task.ID, err)
@@ -212,7 +219,12 @@ func LeaseExistingBranch(ctx context.Context, task *api.WorkerTask, opts BranchL
 	if err != nil {
 		return nil, err
 	}
-	if workspace.BranchTreePresent(root) {
+	present, err := workspace.BranchTreePresent(root)
+	if err != nil {
+		release()
+		return nil, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnread, task.ID, err)
+	}
+	if present {
 		if opts.Touch {
 			workspace.TouchBranchUse(root)
 		}
@@ -232,7 +244,7 @@ type BranchJob struct {
 	// Branch names the job's branch directory: the job's own, or the lane
 	// of the worker whose round it ran.
 	Branch string
-	// Sealed reports a completed overlay whose changes are on record, so its
+	// Sealed reports an ended job whose undecided changes are on record, so its
 	// tree can be reclaimed and rebuilt.
 	Sealed bool
 }
@@ -243,7 +255,7 @@ func branchHasPublishedCheckpoint(branchRoot string) bool {
 }
 
 func branchJobSealed(status api.WorkerStatus, mergeStatus api.WorkerMergeStatus, overlayPath, branchRoot string) bool {
-	if status != api.WorkerStatusComplete || (strings.TrimSpace(overlayPath) == "" && !branchHasPublishedCheckpoint(branchRoot)) {
+	if !status.IsTerminal() || (strings.TrimSpace(overlayPath) == "" && !branchHasPublishedCheckpoint(branchRoot)) {
 		return false
 	}
 	switch mergeStatus {
@@ -387,18 +399,27 @@ func (s *MergeService) releaseMergeClaim(ctx context.Context, claim *mergeApplyC
 	return s.Store.ReleaseMergeApply(cleanupCtx, claim.jobID, claim.token)
 }
 
-func (s *MergeService) teardownBranch(ctx context.Context, task *api.WorkerTask) error {
-	if s == nil || s.Workspace == nil || task == nil || s.Lanes.Holds(ctx, task) {
+// teardownBranch removes the branch of a job whose checkpoint was landed or rejected. A worker's lane
+// stays, and so does what the branch has beyond that checkpoint. A branch that someone still reads stays
+// for reconciliation, so the caller, which holds the lock of all decisions, waits for nobody. A removal
+// that has begun runs to its end, however long the tree takes to compare.
+func (s *MergeService) teardownBranch(ctx context.Context, task *api.WorkerTask, decided string) error {
+	if s == nil || s.Workspace == nil || task == nil {
 		return nil
 	}
-	cleanupCtx, cancel := promoteCleanupContext(ctx)
-	defer cancel()
-	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
-		slog.WarnContext(cleanupCtx, "failed to clear workspace checkpoint mark before teardown", "job_id", task.ID, "error", err)
+	if held, err := s.Lanes.Holds(ctx, task); err != nil || held {
+		return err
 	}
-	return s.Workspace.DestroyWorkerWorkspace(cleanupCtx, &workspace.Binding{
+	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
+		slog.WarnContext(ctx, "failed to clear workspace checkpoint mark before teardown", "job_id", task.ID, "error", err)
+	}
+	return s.Workspace.DestroyWorkerWorkspace(context.WithoutCancel(ctx), &workspace.Binding{
 		ID:   task.ID,
 		Root: task.WorkspaceRoot,
+		Removal: func(ctx context.Context) (workspace.RemovalGrounds, error) {
+			held, err := s.Lanes.Holds(ctx, task)
+			return workspace.RemovalGrounds{InUse: held, DecidedCheckpoint: decided}, err
+		},
 	})
 }
 

@@ -214,7 +214,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.ToolPolicy.SetSources(store.Sessions, store.Evidence, m.Workspace, m.Coordinator.Feedback, m.Coordinator.Loading.Ledger)
 	turnHistory := history.New(store.Sessions, store.Transcript, store.Compaction, gate, m.Workspace, m.Limits, router, m.Profiles.RecallAvailable)
 	m.Admission = turnadmission.New(store.Sessions, store.Submissions, gate, m.Workspace, turnTurns, queueStore)
-	m.Submissions = submissions.New(store.Sessions, store.Submissions, store.People, queueStore, gate, recovery, turnSpend, drafts, turnSubmissionState, &turnExecution.Prompt, m.Admission.RunLocked, turnTranscript.AppendContinuation, m.Admission.RoundComplete, turnTurns.HostTurnBlocked)
+	m.Submissions = submissions.New(store.Sessions, store.Submissions, store.People, queueStore, gate, recovery, turnSpend, drafts, turnSubmissionState, &turnExecution.Prompt, m.Admission.RunLocked, turnTranscript.AppendContinuation, m.Admission.RoundComplete, turnTurns.HostTurnBlockedStatus)
 	if svc != nil {
 		var policy sessionlimits.ModelPolicySource
 		var windows llm.ContextLengthLookup
@@ -268,12 +268,10 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	turnSettlement.Clocks = turnClocks
 	m.Coordinator.Nudges = turnnudges.New(m.Coordinator.Loading.Ledger, turnSpend)
 	turnInstructions := instructions.New(store.Sessions, store.Transcript, turnTranscript, captures, m.Coordinator.Guidance.DeliverPending)
-	turnInstructions.SetWaitEnds(func(ctx context.Context, sessionID string) []string {
-		var texts []string
-		for _, ended := range m.Coordinator.Runtime.CoordinatorLoop().Deliveries.TakeEndedWaits(ctx, sessionID) {
-			texts = append(texts, loopwake.WaitEndedText(ended))
-		}
-		return texts
+	turnInstructions.SetWaitEnds(func(ctx context.Context, sessionID string, show func(messageID, text string) error) error {
+		return m.Coordinator.Runtime.CoordinatorLoop().Deliveries.DeliverEndedWaits(ctx, sessionID, func(ended loopwake.EndedWait) error {
+			return show(ended.MessageID, loopwake.WaitEndedText(ended.Condition))
+		})
 	})
 	m.Runner = turnexecution.New(store.Sessions, store.Turns, svc, turnexecution.Components{Execution: turnExecution, Workspace: m.Workspace, Spend: turnSpend, Transcript: turnTranscript, Turns: turnTurns, Chats: m.Chats, SubmissionState: turnSubmissionState, Settlement: turnSettlement, Clocks: turnClocks, Closeouts: turnCloseouts, Guidance: m.Coordinator.Guidance, Curation: turnCuration, Status: turnStatus, Instructions: turnInstructions, Preparation: turnPreparation, Authorization: turnAuthorization, History: turnHistory, PostTurn: turnPostTurn, ToolResults: interruptions})
 	m.ReaderFacts = readerfacts.New(readerfacts.Sources{Catalog: &m.Catalog, Profiles: m.Profiles, Workspace: m.Workspace, Workspaces: m.Workers.Workspaces, ToolContext: m.ToolContext})

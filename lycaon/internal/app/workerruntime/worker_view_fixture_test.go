@@ -67,7 +67,8 @@ func (s *connectionScript) calls() []string {
 }
 
 // engineFixture is one installation on disk; boot constructs a fresh engine process's objects
-// over it, sharing nothing in memory with the one before.
+// over it. The new workspace manager holds no claim and no view of the one before; the package registries
+// of branch engines and of copied trees keep theirs.
 type engineFixture struct {
 	t         *testing.T
 	database  *db.Store

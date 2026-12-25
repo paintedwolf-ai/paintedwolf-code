@@ -2,10 +2,10 @@ package worker
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
@@ -16,17 +16,13 @@ type SpaceReserveReleaser interface {
 
 var _ SpaceReserveReleaser = (*workspace.Manager)(nil)
 
-// WorkerRuntimeSettler proves a worker's view and writers are gone before cancellation commits.
-type WorkerRuntimeSettler interface {
-	SettleBranchRuntime(ctx context.Context, jobID, root string) error
+// StoppedBranchReleaser proves that a stopped worker's view and programs are gone before the stop
+// commits. A branch that stays can publish again in its next round.
+type StoppedBranchReleaser interface {
+	ReleaseStoppedBranch(ctx context.Context, jobID, root string, stays bool) error
 }
 
-// CanceledWorkRetainer keeps a canceled worker's unpromoted bytes before its tree is deleted.
-type CanceledWorkRetainer interface {
-	RetainCanceledWork(ctx context.Context, jobID, root, baselinePath string, primary projectroot.RootRef) error
-}
-
-var _ CanceledWorkRetainer = (*workspace.Manager)(nil)
+var _ StoppedBranchReleaser = (*workspace.Manager)(nil)
 
 // retryOnFullDisk gives a cancellation write one more try with the reserve freed. A worker that
 // filled the volume the database shares must still be cancelable, or nothing can free the space.
@@ -44,27 +40,26 @@ func (b *BranchService) retryOnFullDisk(write func() error) error {
 	return err
 }
 
-// settleCanceledRuntime runs on every cancellation path because each one finishes here. On
-// failure the job stays cancel-requested, so maintenance retries it and its data stays put.
-func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string) error {
-	task, ok := b.store.getTask(ctx, jobID)
+// releaseStoppedRuntime runs on every cancellation path because each one finishes here. On failure the
+// job stays cancel-requested and maintenance retries it. Files are never such a failure: they stay
+// where they are, and the round ends.
+func (b *BranchService) releaseStoppedRuntime(ctx context.Context, jobID string) error {
+	task, ok, err := b.store.readTask(ctx, jobID)
+	if err != nil {
+		return fmt.Errorf("read worker %s to release its workspace: %w", jobID, err)
+	}
 	if !ok || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return nil
+	}
+	held, err := b.holdsLane(ctx, task)
+	if err != nil {
+		return err
 	}
 	b.mu.Lock()
 	ws := b.workerWorkspace
 	b.mu.Unlock()
-	if settler, ok := ws.(WorkerRuntimeSettler); ok {
-		if err := settler.SettleBranchRuntime(ctx, jobID, task.WorkspaceRoot); err != nil {
-			return err
-		}
+	if releaser, ok := ws.(StoppedBranchReleaser); ok {
+		return releaser.ReleaseStoppedBranch(ctx, jobID, task.WorkspaceRoot, held)
 	}
-	if err := workspace.RefuseMountedBranch(task.WorkspaceRoot); err != nil {
-		return err
-	}
-	if retainer, ok := ws.(CanceledWorkRetainer); ok {
-		primary := projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true}
-		return retainer.RetainCanceledWork(ctx, jobID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary)
-	}
-	return nil
+	return workspace.RefuseMountedBranch(task.WorkspaceRoot)
 }

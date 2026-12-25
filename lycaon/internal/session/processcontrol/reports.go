@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/watch"
 )
@@ -34,6 +35,28 @@ func (m *Service) recordReport(ctx context.Context, sessionID string, fact watch
 		slog.ErrorContext(ctx, "publish command completion", "session_id", sessionID, "handle", fact.Handle, "err", err)
 	}
 	return observed, err
+}
+
+// recordOrHold takes a command's end to the session until all of it is told
+// or the session is gone. record runs again from the start after a failure.
+func (m *Service) recordOrHold(ctx context.Context, sessionID string, fact watch.ProcessCompletionFact, record func(context.Context) error) {
+	if m.watches == nil {
+		_ = record(ctx)
+		return
+	}
+	m.watches.RecordOrHold(ctx, watch.Happening{
+		Key: "command:" + sessionID + ":" + fact.OccurrenceID, Session: sessionID,
+		Record: func(ctx context.Context) error {
+			err := record(ctx)
+			if err == nil {
+				return nil
+			}
+			if _, readErr := m.store.Get(ctx, sessionID); errors.Is(readErr, store.ErrSessionNotFound) {
+				return nil
+			}
+			return err
+		},
+	})
 }
 
 // ProcessCompletion reads the terminal fact for one exact session handle.
