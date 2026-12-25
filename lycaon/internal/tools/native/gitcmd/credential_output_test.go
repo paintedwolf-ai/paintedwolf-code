@@ -45,7 +45,7 @@ func TestGitOutputRecordsTheCredentialFilesItShows(t *testing.T) {
 		{"git", "cat-file", "-p", "HEAD:.env"}, {"git", "cat-file", "-s", "HEAD:.env"}, {"git", "cat-file", "-p", "HEAD~1:sub dir/.env.local"},
 		// Blame dates an uncommitted line with the current time, so only -s reads the working tree.
 		{"git", "blame", "HEAD", "--", ".env"}, {"git", "blame", "-s", ".env"}, {"git", "blame", "--porcelain", "HEAD", "--", ".env"}, {"git", "blame", "-L", "2,2", "HEAD~1", "--", ".env"}, {"git", "blame", "notes.txt"},
-		{"git", "grep", "value"}, {"git", "grep", "-l", "value"}, {"git", "grep", "value", "HEAD"}, {"git", "grep", "value", "HEAD~1", "--", "gone"}, {"git", "grep", "--cached", "value"},
+		{"git", "grep", "value"}, {"git", "grep", "value", "HEAD"}, {"git", "grep", "value", "HEAD~1", "--", "gone"}, {"git", "grep", "--cached", "value"},
 	}
 	shown := map[string]bool{}
 	for _, words := range forms {
@@ -90,5 +90,46 @@ func TestGitOutputRecordsTheCredentialFilesItShows(t *testing.T) {
 		if !shown[file] {
 			t.Errorf("no form showed %s", file)
 		}
+	}
+}
+
+// Quiet, name-only, count, and binary git grep matches reveal whether a
+// credential file matched, so each records the credential read and delivers
+// nothing when recording fails.
+func TestGitGrepSummaryAndBinaryMatchesRecordCredentialFiles(t *testing.T) {
+	t.Parallel()
+	h := newEmptyHarness(t)
+	h.write(".env", "TOKEN=secret-grep-value\n")
+	h.write("binary/.env", "TOKEN=binary-secret-value\x00tail\n")
+	h.git("add", "-A")
+	h.git("commit", "-q", "-m", "add credential files")
+
+	for _, tc := range []struct {
+		name string
+		argv []string
+		file string
+		want string
+	}{
+		{"quiet", []string{"git", "grep", "-q", "secret-grep-value", "--", ".env"}, ".env", "secret-grep-value"},
+		{"names", []string{"git", "grep", "-l", "secret-grep-value", "--", ".env"}, ".env", "secret-grep-value"},
+		{"count", []string{"git", "grep", "-c", "secret-grep-value", "--", ".env"}, ".env", "secret-grep-value"},
+		{"binary", []string{"git", "grep", "binary-secret-value", "--", "binary/.env"}, "binary/.env", "binary-secret-value"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := &nativefixture.CredentialReads{}
+			h.tc.Effects.CredentialFiles = reads
+			got := h.exec(tc.argv...)
+			testutil.FailErr(t, tc.name, got.err)
+			if !strings.Contains(reads.Content(tc.file), tc.want) {
+				t.Fatalf("%s did not record %s; files=%v content=%q", tc.name, tc.file, reads.Files(), reads.Content(tc.file))
+			}
+
+			refused := errors.New("record refused")
+			h.tc.Effects.CredentialFiles = &nativefixture.CredentialReads{Refuse: refused}
+			blocked := h.exec(tc.argv...)
+			if !errors.Is(blocked.err, refused) || blocked.stdout != "" {
+				t.Fatalf("%s without record: stdout=%q err=%v", tc.name, blocked.stdout, blocked.err)
+			}
+		})
 	}
 }

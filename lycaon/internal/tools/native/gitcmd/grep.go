@@ -358,6 +358,10 @@ func (g *gitGrep) match(source grepSource, rel string, content []byte) error {
 			return nil
 		}
 		count++
+		if shown != nil {
+			shown.content.Write(line.Text)
+			shown.content.WriteByte('\n')
+		}
 		if g.mode != "" || binary {
 			return nil
 		}
@@ -372,10 +376,6 @@ func (g *gitGrep) match(source grepSource, rel string, content []byte) error {
 		}
 		record.Write(line.Text)
 		record.WriteByte('\n')
-		if shown != nil {
-			shown.content.Write(line.Text)
-			shown.content.WriteByte('\n')
-		}
 		_, err := out.Write(record.Bytes())
 		return err
 	})

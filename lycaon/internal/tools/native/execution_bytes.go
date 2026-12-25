@@ -191,11 +191,7 @@ func (e ExecutionRevisions) OpenBoundWalkedStream(ctx context.Context, tctx tool
 }
 
 func isProtectedStreamPath(tctx tools.ToolContext, resolved projectpaths.Resolved, catalog *CatalogObservation) bool {
-	classified := resolved.Abs
-	if _, rel, ok := tctx.SourceLocation(resolved.Abs); ok {
-		classified = rel
-	}
-	if protectedpath.IsCredentialFile(classified) {
+	if _, ok := tctx.CredentialPath(resolved.Abs); ok {
 		return true
 	}
 	if resolved.ScopeRel != "" && protectedpath.IsCredentialFile(resolved.ScopeRel) {
