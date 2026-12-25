@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -30,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // reviewWorld is a chat with one folder, its database and its source history.
@@ -124,7 +126,7 @@ func (w reviewWorld) decide(t *testing.T, around func(workspace.Publish) workspa
 	if len(items) != 1 || items[0].State != workspace.ReviewReady {
 		t.Fatalf("proposals %+v", items)
 	}
-	reviews, err := toolhost.PersonDatabaseReviews(ctx, tc, w.entry, w.revisions, items[0].Intent.SnapshotID)
+	reviews, err := toolhost.PersonDatabaseReviews(tc, w.entry, w.revisions)
 	testutil.FailErr(t, "open the proposal", err)
 	publish := w.revisions.PublishDatabaseChanges(tc, w.entry, func(string, []string) (func(), error) { return func() {}, nil })
 	item := items[0]
@@ -211,7 +213,7 @@ func TestNewerProposalOutlivesARefusedPublication(t *testing.T) {
 			return
 		}
 		first := items[1]
-		reviews, err := toolhost.PersonDatabaseReviews(ctx, tc, w.entry, w.revisions, first.Intent.SnapshotID)
+		reviews, err := toolhost.PersonDatabaseReviews(tc, w.entry, w.revisions)
 		if err != nil {
 			failure = err
 			return
@@ -309,17 +311,19 @@ var reviewProducers = map[relation.ReviewReason]struct {
 	},
 	relation.ReasonCannotValidateSource: {
 		request: renaming("Callee", "Next"), state: workspace.ReviewFailed,
-		// What the chat may read keeps changing while the proposal is made.
+		// Another program edits the file after it was analyzed.
 		before: func(t *testing.T, w reviewWorld) {
-			profile, saved, looked := w.f.defaultProfile, w.saved(t), 0
-			w.f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
-				current := profile
+			drafts, configure, saved := &draftsBesideEdits{workspaceDrafts: newWorkspaceDrafts()}, w.f.Configure, w.saved(t)
+			drafts.looked = func() {
 				if saved(workspace.ReviewPending) {
-					looked++
-					current.ReadGlobs = []string{"**", fmt.Sprintf("other%d/**", looked)}
+					w.write(t, "source.go", reviewedSource+"func Added(){}\n")
 				}
-				return []sandbox.ToolProfile{current}
-			})
+			}
+			w.f.Configure = func(tc *tools.ToolContext) {
+				configure(tc)
+				tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
+				tc.Source.EditorDocuments = drafts
+			}
 		},
 	},
 	relation.ReasonDestinationScope: {
@@ -379,6 +383,18 @@ var reviewProducers = map[relation.ReviewReason]struct {
 			})
 		},
 	},
+}
+
+// draftsBesideEdits calls looked whenever the host asks for one file's draft,
+// which it does for each destination of a proposal.
+type draftsBesideEdits struct {
+	*workspaceDrafts
+	looked func()
+}
+
+func (d *draftsBesideEdits) OpenDocument(ctx context.Context, project string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
+	d.looked()
+	return d.workspaceDrafts.OpenDocument(ctx, project, branch, rootID, path)
 }
 
 // Each reason a proposal can carry comes out of the real request, proposal

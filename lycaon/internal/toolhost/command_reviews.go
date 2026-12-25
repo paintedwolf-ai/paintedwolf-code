@@ -14,12 +14,20 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
+// sourceReader opens the source for the reading that a request names. A request
+// can outlast the command that made it, and is checked under its own reading.
+type sourceReader func(ctx context.Context, snapshot string) (shell.Broker, error)
+
 // Reopen the source after SQL commit. The graph validates the snapshot and
 // binding set; the host independently acquires exact destination revisions.
-func databaseReviews(tc tools.ToolContext, entry workspace.Entry, broker shell.Broker, revisions native.ExecutionRevisions, allow bool) (*workspace.Reviews, error) {
+func databaseReviews(tc tools.ToolContext, entry workspace.Entry, read sourceReader, revisions native.ExecutionRevisions, allow bool) (*workspace.Reviews, error) {
 	var propose workspace.Propose
 	if allow && !tc.Source.ReadOnly && !tc.Source.AskMode {
 		propose = func(ctx context.Context, in relation.Intent) (_ relation.Preview, _ []string, proposalErr error) {
+			broker, err := read(ctx, in.SnapshotID)
+			if err != nil {
+				return relation.Preview{}, nil, err
+			}
 			path := filepath.Join(projectpaths.DatabaseDir(tc), entry.Name)
 			lease, err := broker.Open(ctx, path, true)
 			if err != nil {
@@ -55,13 +63,11 @@ func databaseReviews(tc tools.ToolContext, entry workspace.Entry, broker shell.B
 // PersonDatabaseReviews opens a fresh graph view for a stored intent after
 // the human review surface has verified ownership and resolved current rights.
 // A review compares source alone, so it needs no authority over records.
-func PersonDatabaseReviews(ctx context.Context, tc tools.ToolContext, entry workspace.Entry, revisions native.ExecutionRevisions, snapshot string) (*workspace.Reviews, error) {
-	if revisions.Memory == nil || revisions.Boundary == nil || snapshot == "" || tc.Source.AskMode || tc.Source.ReadOnly {
+func PersonDatabaseReviews(tc tools.ToolContext, entry workspace.Entry, revisions native.ExecutionRevisions) (*workspace.Reviews, error) {
+	if revisions.Memory == nil || revisions.Boundary == nil || tc.Source.AskMode || tc.Source.ReadOnly {
 		return nil, workspace.ErrUnavailable
 	}
-	broker, err := sourceBroker(ctx, tc, revisions.Boundary, nil, revisions.Memory, tc.Host.Databases, sourceparse.New(), projectpaths.DatabaseBudget{Memory: revisions.Memory}, snapshot, false)
-	if err != nil {
-		return nil, err
-	}
-	return databaseReviews(tc, entry, broker, revisions, true)
+	return databaseReviews(tc, entry, func(ctx context.Context, snapshot string) (shell.Broker, error) {
+		return sourceBroker(ctx, tc, revisions.Boundary, nil, revisions.Memory, tc.Host.Databases, sourceparse.New(), projectpaths.DatabaseBudget{Memory: revisions.Memory}, snapshot, false)
+	}, revisions, true)
 }

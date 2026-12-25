@@ -605,7 +605,7 @@ func (j *databaseReviewJourney) applyAndUndo(t *testing.T, ctx context.Context, 
 		t.Fatal("missing preview")
 	}
 	item := stored[0]
-	owner, err := toolhost.PersonDatabaseReviews(ctx, tc, entry, revisions, item.Intent.SnapshotID)
+	owner, err := toolhost.PersonDatabaseReviews(tc, entry, revisions)
 	testutil.FailErr(t, "reopen", err)
 	defer owner.Close()
 	preview, err := owner.Inspect(ctx, item.Intent.PlanID, item.Digest)

@@ -200,8 +200,8 @@ func (d *unreadableDrafts) OpenDocument(ctx context.Context, project string, bra
 	return d.workspaceDrafts.OpenDocument(ctx, project, branch, rootID, path)
 }
 
-// A destination the host fails to read refuses nothing: once it can be read,
-// the same change is ready for review.
+// A destination the host fails to read refuses nothing. The saved request waits,
+// and the next command that can read it makes it ready for review.
 func TestUnreadDestinationRefusesNoChange(t *testing.T) {
 	f := newComposedProgramFixture(t)
 	ctx := t.Context()
@@ -228,9 +228,6 @@ func TestUnreadDestinationRefusesNoChange(t *testing.T) {
 		t.Fatalf("while drafts cannot be read: %+v refusal=%+v", got, got.Refusal)
 	}
 	drafts.failed = false
-	if got := callComposedProgram(t, f, rename); got.Status != 0 {
-		t.Fatalf("change: %+v refusal=%+v", got, got.Refusal)
-	}
 	if got := callComposedProgram(t, f, states); got.Status != 0 || got.Stdout != "0|1\n" {
 		t.Fatalf("once drafts can be read: %+v refusal=%+v", got, got.Refusal)
 	}
