@@ -70,15 +70,6 @@ func advisoryIDIndex(advisory *api.AdvisoryRef) string {
 }
 
 func projectIntroduced(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string) error {
-	return projectPresent(ctx, qtx, scan, finding, observedAt, api.FindingLedgerReopened)
-}
-
-// projectReturned opens a finding that never left as far as any scan proved.
-func projectReturned(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string) error {
-	return projectPresent(ctx, qtx, scan, finding, observedAt, api.FindingLedgerOpen)
-}
-
-func projectPresent(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string, returned api.FindingLedgerState) error {
 	facts, err := ledgerFactsFor(finding)
 	if err != nil {
 		return err
@@ -103,8 +94,17 @@ func projectPresent(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, fi
 		ScanID:        scan.ID,
 		SnapshotID:    scan.SourceSnapshotID,
 		FindingJson:   facts.FindingJSON,
-		ReturnedState: string(returned),
 	})
+}
+
+// projectReturned opens a finding that never left as far as any scan proved.
+func projectReturned(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string) error {
+	if err := qtx.ReturnScanFindingLedgerUnseen(ctx, db.ReturnScanFindingLedgerUnseenParams{
+		CanonicalPath: scan.CanonicalPath, ScannerID: scan.ScannerID, Fingerprint: FindingIdentity(finding),
+	}); err != nil {
+		return err
+	}
+	return projectIntroduced(ctx, qtx, scan, finding, observedAt)
 }
 
 // projectFixed records full coverage of the finding, whether the scan covered

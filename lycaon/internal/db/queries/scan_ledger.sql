@@ -20,7 +20,7 @@ INSERT INTO scan_finding_ledger (
     sqlc.arg(finding_json)
 )
 ON CONFLICT(canonical_path, scanner_id, fingerprint) DO UPDATE SET
-    state = CASE WHEN scan_finding_ledger.state = 'fixed' THEN sqlc.arg(returned_state) ELSE scan_finding_ledger.state END,
+    state = CASE WHEN scan_finding_ledger.state = 'fixed' THEN 'reopened' ELSE scan_finding_ledger.state END,
     level = excluded.level,
     level_rank = excluded.level_rank,
     kind = excluded.kind,
@@ -38,6 +38,11 @@ ON CONFLICT(canonical_path, scanner_id, fingerprint) DO UPDATE SET
     left_execution = '',
     finding_json = excluded.finding_json
 WHERE excluded.last_event_at >= scan_finding_ledger.last_event_at;
+
+-- An absence that proved nothing never closed the finding.
+-- name: ReturnScanFindingLedgerUnseen :exec
+UPDATE scan_finding_ledger SET state = 'open'
+WHERE canonical_path = ? AND scanner_id = ? AND fingerprint = ? AND state = 'fixed';
 
 -- name: MarkScanFindingLedgerFixed :exec
 UPDATE scan_finding_ledger
