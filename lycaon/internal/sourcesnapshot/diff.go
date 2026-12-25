@@ -82,7 +82,7 @@ func (c *manifestCursor) head(ctx context.Context) (*Entry, error) {
 		if c.next >= len(c.layout) {
 			return nil, nil
 		}
-		entries, err := c.store.chunkEntries(ctx, c.layout[c.next].id, c.rootPath)
+		entries, err := readChunkEntries(ctx, c.store.queries, c.layout[c.next].id, c.rootPath)
 		if err != nil {
 			return nil, err
 		}

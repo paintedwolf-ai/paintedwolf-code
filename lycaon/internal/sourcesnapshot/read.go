@@ -290,7 +290,7 @@ func (s *Store) forEachManifestEntry(ctx context.Context, manifest, rootPath str
 		return err
 	}
 	for _, chunk := range layout {
-		entries, err := s.chunkEntries(ctx, chunk.id, rootPath)
+		entries, err := readChunkEntries(ctx, s.queries, chunk.id, rootPath)
 		if err != nil {
 			return err
 		}
@@ -318,8 +318,8 @@ func (s *Store) manifestLayout(ctx context.Context, manifest string) ([]manifest
 	return out, nil
 }
 
-func (s *Store) chunkEntries(ctx context.Context, chunkID, rootPath string) ([]Entry, error) {
-	rows, err := s.queries.ListSourceManifestChunkEntries(ctx, chunkID)
+func readChunkEntries(ctx context.Context, q *db.Queries, chunkID, rootPath string) ([]Entry, error) {
+	rows, err := q.ListSourceManifestChunkEntries(ctx, chunkID)
 	if err != nil {
 		return nil, err
 	}

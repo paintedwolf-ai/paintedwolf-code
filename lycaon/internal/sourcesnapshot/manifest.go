@@ -226,7 +226,7 @@ func (b *manifestBuilder) buildFromBase(ctx context.Context, base []manifestChun
 			b.reuse(chunk)
 			continue
 		}
-		entries, err := b.store.chunkEntries(ctx, chunk.id, "")
+		entries, err := readChunkEntries(ctx, b.store.queries, chunk.id, "")
 		if err != nil {
 			return rootManifest{}, err
 		}
