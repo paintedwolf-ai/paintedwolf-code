@@ -88,11 +88,36 @@ func missingChangesStop(tool string, programs ...programChanges) *toolrejection.
 	if restore {
 		data["database_restore_available"] = true
 	}
-	for fact, names := range named {
-		slices.Sort(names)
-		data[fact] = slices.Compact(names)
+	if names := compactNames(named["changes_waiting"]); len(names) > 0 {
+		data["changes_waiting"] = names
+	}
+	if names := compactNames(named["changes_replaced"]); len(names) > 0 {
+		data["changes_replaced"] = names
+	}
+	if names := compactNames(named["changes_conflicted"]); len(names) > 0 {
+		data["changes_conflicted"] = names
+	}
+	if names := compactNames(named["changes_unmerged"]); len(names) > 0 {
+		data["changes_unmerged"] = names
+	}
+	if names := compactNames(named["changes_unsaved"]); len(names) > 0 {
+		data["changes_unsaved"] = names
+	}
+	if names := compactNames(named["changes_unresolved"]); len(names) > 0 {
+		data["changes_unresolved"] = names
+	}
+	if names := compactNames(named["changes_failed"]); len(names) > 0 {
+		data["changes_failed"] = names
 	}
 	return &toolrejection.ToolReject{Code: policycode.CommandChangesIncomplete, Data: data, NoFallback: true}
+}
+
+func compactNames(names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 func (p programChanges) nameMissing(named map[string][]string) {

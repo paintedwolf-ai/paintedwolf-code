@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -167,6 +166,8 @@ func (r *Reviews) decideClaimed(ctx context.Context, item Review, digest string,
 			return r.reconcileApplying(ctx, current.Intent.PlanID, current.Digest)
 		}
 		return r.decideLocked(ctx, current, ReviewApplying, publish)
+	case ReviewPending, ReviewReady, ReviewRefused, ReviewUnconfirmed, ReviewCanceled, ReviewAwaitingApproval, ReviewAuthorized, ReviewDeclined:
+		return Review{}, ErrStale
 	default:
 		return Review{}, ErrStale
 	}
@@ -242,9 +243,6 @@ func (r *Reviews) currentFrom(ctx context.Context, item Review, from ReviewState
 	case err != nil || fresh.State != ReviewReady || fresh.Digest != item.Digest:
 		item.State, item.Reason = ReviewFailed, relation.ReasonSourceChanged
 		item.MovedSources = slices.Clone(fresh.MovedSources)
-		if len(item.MovedSources) > 0 {
-			item.Reason = relation.ReviewReason("stale_source:" + strings.Join(item.MovedSources, ","))
-		}
 		return r.save(ctx, item, from)
 	}
 	return fresh, nil

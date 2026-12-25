@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"modernc.org/sqlite"
 )
@@ -87,7 +88,7 @@ func (h *held) take(ctx context.Context, db *heldDatabase, reserved *int64) erro
 		return ErrBusy
 	}
 	db.free = append(db.free, func() { initializing.Delete(committed) })
-	if ready, _, err := d.activation(ctx, key, "ro"); err != nil || ready {
+	if ready, err := d.activation(ctx, key, "ro"); err != nil || ready {
 		return ErrUnavailable // A database that had a file has lost it.
 	}
 	return d.announce(ctx, key)
@@ -291,7 +292,7 @@ func (d *Directory) place(ctx context.Context, live *liveFile, image shell.Prepa
 	if err := d.observeImage(image.RootID, info); err != nil {
 		return err
 	}
-	ready, _, err := d.activation(ctx, image.RootID, "ro")
+	ready, err := d.activation(ctx, image.RootID, "ro")
 	if err != nil {
 		return err
 	}
@@ -341,7 +342,7 @@ func (d *Directory) seize(ctx context.Context, key, mode string) (_ *liveFile, e
 		return nil, err
 	}
 	// Exclusive locking mode keeps the lock after the transaction that took it.
-	_, err = live.conn.ExecContext(ctx, "PRAGMA synchronous=FULL; PRAGMA main.locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT")
+	err = sqlconn.Change(ctx, live.conn, "PRAGMA synchronous=FULL; PRAGMA main.locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT")
 	return live, err
 }
 

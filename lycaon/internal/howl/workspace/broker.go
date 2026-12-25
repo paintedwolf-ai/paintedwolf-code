@@ -300,8 +300,8 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 	return func() { initializing.Delete(path) }, nil
 }
 
-// activation reports whether a database is known and whether its file is ready.
-func (d *Directory) activation(ctx context.Context, key, mode string) (ready, known bool, err error) {
+// activation reports whether a database file is ready.
+func (d *Directory) activation(ctx context.Context, key, mode string) (ready bool, err error) {
 	err = d.useLedger(ctx, mode, func(db *sql.DB) error {
 		qErr := db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE owner=?", key).Scan(&ready)
 		if errors.Is(qErr, sql.ErrNoRows) {
@@ -310,10 +310,9 @@ func (d *Directory) activation(ctx context.Context, key, mode string) (ready, kn
 		if qErr != nil {
 			return ErrUnavailable
 		}
-		known = true
 		return nil
 	})
-	return ready, known, err
+	return ready, err
 }
 
 // announce records that a database will get its file. Until activated confirms

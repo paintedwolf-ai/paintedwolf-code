@@ -7,7 +7,6 @@ import (
 	"errors"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -30,37 +29,26 @@ func structuredFailureReason(err error) string {
 	}
 }
 
-// reviewStates says of every state of a request whether work is left on it.
-// A ready plan waits for a decision, which is no work.
-var reviewStates = map[ReviewState]struct{ open, ended bool }{
-	ReviewReady:    {},
-	ReviewPending:  {open: true},
-	ReviewApplying: {open: true},
-	ReviewApplied:  {ended: true},
-	ReviewRefused:  {ended: true},
-	ReviewFailed:   {ended: true},
-	ReviewPartial:     {ended: true},
-	ReviewUnconfirmed: {ended: true},
-	ReviewCanceled:    {ended: true},
-}
+func applyReceiptReason(code string) relation.ReviewReason { return relation.ReviewReason(code) }
 
 // openReviewStates lists, as JSON, the states of a request with work left.
-var openReviewStates = func() string {
-	var open []string
-	for state, kind := range reviewStates {
-		if kind.open {
-			open = append(open, strconv.Quote(string(state)))
-		}
-	}
-	return "[" + strings.Join(open, ",") + "]"
-}()
+var openReviewStates = "[" + strconv.Quote(string(ReviewPending)) + "," + strconv.Quote(string(ReviewApplying)) + "]"
 
-func isTerminalReviewState(state ReviewState) bool { return reviewStates[state].ended }
+func isTerminalReviewState(state ReviewState) bool {
+	switch state {
+	case ReviewApplied, ReviewRefused, ReviewFailed, ReviewPartial, ReviewUnconfirmed, ReviewCanceled:
+		return true
+	case ReviewPending, ReviewReady, ReviewApplying, ReviewAwaitingApproval, ReviewAuthorized, ReviewDeclined:
+		return false
+	default:
+		return false
+	}
+}
 
 func durableOutcomeError(planID string, rec Review, err error) error {
-	state := rec.State
+	state := string(rec.State)
 	if state == "" {
-		state = ReviewFailed
+		state = string(ReviewFailed)
 	}
 	reason := string(rec.Reason)
 	if reason == "" {
@@ -68,7 +56,7 @@ func durableOutcomeError(planID string, rec Review, err error) error {
 	}
 	return &shell.IntentOutcomeError{
 		PlanID:       planID,
-		State:        string(state),
+		State:        state,
 		Reason:       reason,
 		MovedSources: slices.Clone(rec.MovedSources),
 		Durable:      true,
@@ -153,7 +141,7 @@ func (r *Reviews) claimApply(ctx context.Context, in relation.Intent) (applyClai
 			return nil
 		}
 		if in.Apply.PlanID == "" || in.Apply.Digest == "" {
-			rec := Review{Intent: in, State: ReviewRefused, Reason: "apply_unavailable"}
+			rec := Review{Intent: in, State: ReviewRefused, Reason: applyReceiptReason("apply_unavailable")}
 			if err := r.upsertReceiptInTx(ctx, tx, rec); err != nil {
 				return err
 			}
@@ -165,7 +153,7 @@ func (r *Reviews) claimApply(ctx context.Context, in relation.Intent) (applyClai
 			return err
 		}
 		if !hasTarget || targetPlan.Digest != in.Apply.Digest {
-			rec := Review{Intent: in, State: ReviewRefused, Reason: "invalid_plan"}
+			rec := Review{Intent: in, State: ReviewRefused, Reason: applyReceiptReason("invalid_plan")}
 			if err := r.upsertReceiptInTx(ctx, tx, rec); err != nil {
 				return err
 			}
@@ -175,7 +163,7 @@ func (r *Reviews) claimApply(ctx context.Context, in relation.Intent) (applyClai
 		switch targetPlan.State {
 		case ReviewReady:
 			if r.publish == nil {
-				rec := Review{Intent: in, State: ReviewRefused, Reason: "apply_unavailable"}
+				rec := Review{Intent: in, State: ReviewRefused, Reason: applyReceiptReason("apply_unavailable")}
 				if err := r.upsertReceiptInTx(ctx, tx, rec); err != nil {
 					return err
 				}
@@ -206,7 +194,7 @@ func (r *Reviews) claimApply(ctx context.Context, in relation.Intent) (applyClai
 
 		case ReviewApplying:
 			if targetPlan.ClaimedBy != in.PlanID {
-				rec := Review{Intent: in, State: ReviewRefused, Reason: "plan_already_applying"}
+				rec := Review{Intent: in, State: ReviewRefused, Reason: applyReceiptReason("plan_already_applying")}
 				if err := r.upsertReceiptInTx(ctx, tx, rec); err != nil {
 					return err
 				}
@@ -224,7 +212,7 @@ func (r *Reviews) claimApply(ctx context.Context, in relation.Intent) (applyClai
 			}
 			return nil
 
-		default:
+		case ReviewPending, ReviewApplied, ReviewRefused, ReviewFailed, ReviewPartial, ReviewUnconfirmed, ReviewCanceled, ReviewAwaitingApproval, ReviewAuthorized, ReviewDeclined:
 			if targetPlan.ClaimedBy == in.PlanID {
 				// Target already reached terminal state (e.g. crash before apply receipt save).
 				// Sync receipt from target's terminal outcome without replaying.
@@ -240,12 +228,14 @@ func (r *Reviews) claimApply(ctx context.Context, in relation.Intent) (applyClai
 				out = applyClaim{kind: applyAlreadyTerminal, receipt: rec, target: targetPlan}
 				return nil
 			}
-			rec := Review{Intent: in, State: ReviewRefused, Reason: relation.ReviewReason("plan_already_" + string(targetPlan.State))}
+			rec := Review{Intent: in, State: ReviewRefused, Reason: applyReceiptReason("plan_already_" + string(targetPlan.State))}
 			if err := r.upsertReceiptInTx(ctx, tx, rec); err != nil {
 				return err
 			}
 			out = applyClaim{kind: applyRefusedNow, receipt: rec, err: ErrStale}
 			return nil
+		default:
+			return ErrUnavailable
 		}
 	})
 	return out, err
@@ -327,7 +317,7 @@ func (r *Reviews) RecoverPending(ctx context.Context) error {
 			"SELECT plan,state,payload FROM reviews WHERE owner=? AND state IN (SELECT value FROM json_each(?)) ORDER BY rowid ASC",
 			r.entry.Key, openReviewStates)
 		if err != nil {
-			return ErrUnavailable
+			return err
 		}
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {

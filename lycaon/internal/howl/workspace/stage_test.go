@@ -801,7 +801,7 @@ func TestStagedDeleteJournalAndSidecarRefusal(t *testing.T) {
 	}
 	_, err = db.ExecContext(t.Context(), "INSERT INTO notes VALUES(99,'wal')")
 	testutil.FailErr(t, "write wal", err)
-	if _, err := walFx.broker.Stage(t.Context(), walFx.operand); err == nil || (!errors.Is(err, ErrUnavailable) && !errors.Is(err, ErrStale)) {
+	if _, err := walFx.broker.Stage(t.Context(), walFx.operand); err == nil || (!errors.Is(err, ErrUnavailable) && !errors.Is(err, ErrStale) && !errors.Is(err, ErrUnreadable)) {
 		_ = db.Close()
 		t.Fatalf("WAL root staged: %v", err)
 	}

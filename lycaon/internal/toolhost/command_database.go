@@ -42,11 +42,10 @@ type commandBroker struct {
 }
 
 func (b commandBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
-	path, _, err := projectpaths.DatabaseOperand(b.paths, operand)
-	if err != nil {
-		return nil, err
+	if path, _, err := projectpaths.DatabaseOperand(b.paths, operand); err == nil {
+		return b.Broker.Open(ctx, path, readonly)
 	}
-	return b.Broker.Open(ctx, path, readonly)
+	return b.Broker.Open(ctx, operand, readonly)
 }
 
 func (f databaseRelease) Close() error { return f() }

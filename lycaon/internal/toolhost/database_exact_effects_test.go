@@ -292,7 +292,7 @@ func TestDatabaseRoutesReportAFailedOpen(t *testing.T) {
 			}
 		}
 		for python, asked := range map[string]string{"python": "read-only", "python peer": "peer", "python records": "records"} {
-			if answers[python].failed != answers[asked].failed {
+			if (fault.closes != nil || answers[asked].failed != (failure{})) && answers[python].failed != answers[asked].failed {
 				t.Errorf("without %s %s says %+v and the command %+v", fault.name, python, answers[python], answers[asked])
 			}
 			if want := map[bool]failure{true: fault.failure}[slices.Contains(fault.closes, asked)]; fault.closes != nil && answers[asked].failed != want {

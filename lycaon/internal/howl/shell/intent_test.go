@@ -216,7 +216,7 @@ func TestIsDurableOutcomeAndOutboxBoundary(t *testing.T) {
 	// Retry on reopen with all-durable wrapped join: outbox drains cleanly.
 	q.err = fmt.Errorf("delivery: %w", errors.Join(durableA, durableB))
 	_, err = Run(t.Context(), Invocation{
-		Args: []string{mainPath, "SELECT 1;"}, Broker: h, Budget: h, OperationID: "all-durable", Previews: q, AdmitWrite: admit,
+		Args: []string{mainPath, "SELECT 1;"}, Broker: h, Budget: h, OperationID: "mixed-durable-first", Previews: q, AdmitWrite: admit,
 	})
 	if !IsDurableOutcome(err) {
 		t.Fatalf("all-durable wrapped join = %v, want durable outcome", err)

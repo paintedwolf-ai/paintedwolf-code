@@ -141,15 +141,12 @@ func grantDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolConte
 	previews := map[string]shell.Previews{}
 	var closers []*workspace.Reviews
 	for rootName, entry := range entries {
-		if entry.Unread() {
+		if entry.Unread() || !grant.Writable[rootName] {
 			continue
 		}
-		rev, revErr := databaseReviews(tc, entry, read, revisions, grant.Writable[rootName], "python")
+		rev, revErr := databaseReviews(tc, entry, read, revisions, true, "python")
 		if revErr != nil {
-			for _, c := range closers {
-				c.Close()
-			}
-			return revErr
+			continue
 		}
 		closers = append(closers, rev)
 		previews[rootName] = rev

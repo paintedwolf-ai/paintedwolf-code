@@ -218,7 +218,7 @@ with sqlite3.connect("$db/root.db") as db:
 		answer func(portablepython.ToolResponse) string
 	}{
 		{query, 1, func(out portablepython.ToolResponse) string {
-			_, message, _ := strings.Cut(out.Stderr, "HostRefusalError: ")
+			_, message, _ := strings.Cut(out.Stderr, "QuotaExceededError: ")
 			return message
 		}},
 		{handled, 0, func(out portablepython.ToolResponse) string { return out.Stdout }},

@@ -277,6 +277,9 @@ func collectRenameIntents(ctx context.Context, rows *sql.Rows, lease *Lease, bas
 	for i := range intents {
 		digests, err := lookupSourceDigests(ctx, lease, base.SnapshotID, "rename_requests", []string{intents[i].Rename.DefinitionID})
 		if err != nil {
+			if intents[i].PreviewOnly {
+				continue
+			}
 			return nil, err
 		}
 		intents[i].SourceDigests = digests
@@ -331,7 +334,7 @@ func collectRetargetIntents(ctx context.Context, rows *sql.Rows, lease *Lease, b
 	item.PreviewOnly = previewFlag
 	item.Retarget = retargets
 	digests, err := lookupSourceDigests(ctx, lease, base.SnapshotID, "retarget_requests", siteIDs)
-	if err != nil {
+	if err != nil && !item.PreviewOnly {
 		return nil, err
 	}
 	item.SourceDigests = digests

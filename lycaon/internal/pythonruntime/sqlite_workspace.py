@@ -33,14 +33,6 @@ class PartialResultWarning(UserWarning):
     """The rows are valid, but the host could not read every row there is."""
 
 
-class HostRefusalError(OperationalError):
-    """Managed database refusal carrying the structured host code."""
-
-    def __init__(self, message, host_code=""):
-        super().__init__(message)
-        self.host_code = host_code
-
-
 class ReadOnlyError(OperationalError):
     """The managed database is read-only for this invocation."""
 
@@ -99,7 +91,6 @@ _error_classes = {
     "limit": QuotaExceededError,
     "integrity": IntegrityError,
     "unsupported": ProgrammingError,
-    "operational": OperationalError,
 }
 
 
@@ -108,13 +99,9 @@ def _raise_host_error(result):
     if kind == "partial" or result.get("error") == "partial":
         raise PartialResultError(_words["partial"])
     code = result.get("code") or ""
-    if kind in _error_classes:
-        exc = _error_classes[kind](result["error"])
-        exc.host_code = code or result["error"]
-        raise exc
-    if code:
-        raise HostRefusalError(result["error"], host_code=code)
-    raise DatabaseError(_words.get(result["error"], result["error"]))
+    exc = _error_classes.get(kind, OperationalError)(_words.get(result["error"], result["error"]))
+    exc.host_code = code or result["error"]
+    raise exc
 
 
 def _request(action, **fields):

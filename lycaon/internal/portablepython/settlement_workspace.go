@@ -106,7 +106,7 @@ func (s *Service) settledWorkspaceFor(
 	overlay *pythondocuments.OverlayAdapter,
 	observer *pythonadmission.AdmissionObserver,
 	inv *pythonruntime.Invocation,
-) (*settledWorkspace, error) {
+) *settledWorkspace {
 	run := &settlement{
 		id: inv.ExecutionID, call: req.Settlement.Call, store: s.settlements(), overlay: overlay, review: req.Settlement.ReviewFiles,
 	}
@@ -134,5 +134,5 @@ func (s *Service) settledWorkspaceFor(
 		}
 	}
 	run.scope = settlementScope(req, rootSpecs, databases)
-	return w, nil
+	return w
 }

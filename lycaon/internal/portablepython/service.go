@@ -781,10 +781,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if tempHostFS != nil {
 		inv.TempHostFS = tempHostFS
 	}
-	workspace, err := s.settledWorkspaceFor(execCtx, req, rootSpecs, overlay, observer, &inv)
-	if err != nil {
-		return nil, err
-	}
+	workspace := s.settledWorkspaceFor(execCtx, req, rootSpecs, overlay, observer, &inv)
 	startedAt := s.clock.Now().UTC()
 	res, err := func() (*pythonruntime.ExecutionResult, error) {
 		defer guestHTTPAdapter.CloseAll()

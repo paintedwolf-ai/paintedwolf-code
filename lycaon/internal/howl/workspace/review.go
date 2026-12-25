@@ -155,9 +155,6 @@ func (r *Reviews) proposal(ctx context.Context, in relation.Intent) (Review, err
 	}
 	result := Review{Intent: in, State: ReviewRefused, Reason: p.Reason, MovedSources: slices.Clone(p.MovedSources)}
 	if p.Reason != "" {
-		if len(result.MovedSources) > 0 {
-			result.Reason = relation.ReviewReason("stale_source:" + strings.Join(result.MovedSources, ","))
-		}
 		return result, nil
 	}
 	if len(in.SourceDigests) > 0 {
@@ -169,7 +166,7 @@ func (r *Reviews) proposal(ctx context.Context, in relation.Intent) (Review, err
 		}
 		if len(movedSet) > 0 {
 			moved := slices.Sorted(maps.Keys(movedSet))
-			return Review{Intent: in, State: ReviewRefused, Reason: relation.ReviewReason("stale_source:" + strings.Join(moved, ",")), MovedSources: moved}, nil
+			return Review{Intent: in, State: ReviewRefused, Reason: relation.ReasonSourceChanged, MovedSources: moved}, nil
 		}
 	}
 	if p.Digest == "" || len(p.Hunks) == 0 {
@@ -391,12 +388,14 @@ func (r *Reviews) Enqueue(ctx context.Context, waiting []relation.Intent) map[st
 					left[in.PlanID] = getErr
 				}
 			}
-		default:
+		case ReviewApplied, ReviewRefused, ReviewFailed, ReviewPartial, ReviewUnconfirmed, ReviewCanceled, ReviewAwaitingApproval, ReviewAuthorized, ReviewDeclined:
 			if !in.PreviewOnly {
 				if prior, getErr := r.get(ctx, in.PlanID); getErr == nil {
 					left[in.PlanID] = &shell.IntentOutcomeError{PlanID: in.PlanID, State: string(prior.State), Reason: string(prior.Reason), MovedSources: prior.MovedSources, Durable: true}
 				}
 			}
+		default:
+			left[in.PlanID] = ErrUnavailable
 		}
 	}
 	return left

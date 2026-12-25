@@ -59,7 +59,7 @@ func (d *PythonMutationDoor) WriteLanded(req pythondocuments.PublishWriteRequest
 
 func removalLanded(root pythondocuments.HostRootConfig, target pythonruntime.CanonicalTarget) (pythondocuments.PublishResult, bool) {
 	return pythondocuments.PublishResult{
-		CommittedRevision: pythondocuments.DocumentRevision{RootID: target.RootID, Branch: target.Branch, Absent: true},
+		CommittedRevision: pythondocuments.DocumentRevision{RootID: target.RootID, DocumentID: target.DocumentID, Branch: target.Branch, Absent: true},
 	}, entryAbsent(root, target)
 }
 

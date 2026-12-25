@@ -8,7 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-const makeRename = "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('pinned','x','better');"
+const makeRename = "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) VALUES('pinned','x','better',1);"
 
 func requestInvocation(h *testHost, q *queue, operation string, args ...string) Invocation {
 	in := Invocation{Broker: h, Budget: h, Args: append([]string{mainPath}, args...), OperationID: operation, AdmitWrite: admitAll}
@@ -72,7 +72,7 @@ func invokePreviews(t *testing.T, h *testHost, q *queue, text string) {
 func TestRequestSurvivesDeathBeforeDelivery(t *testing.T) {
 	kinds := map[string]string{
 		"rename":   makeRename,
-		"retarget": "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id) VALUES('pinned','a','b','c')",
+		"retarget": "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id,preview) VALUES('pinned','a','b','c',1)",
 	}
 	if kind := childPhase(); kind != "" {
 		h := openChildHost(t)

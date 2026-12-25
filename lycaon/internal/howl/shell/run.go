@@ -311,7 +311,7 @@ func (s *session) perform(ctx context.Context, p *admit.Plan, deps proof) error 
 			return err
 		}
 		if p.Intent != "" && deps.incomplete() {
-			return errors.New("incomplete edit selection")
+			return fail(IncompleteSelection, "incomplete edit selection")
 		}
 		return s.write(ctx, p, deps)
 	})
