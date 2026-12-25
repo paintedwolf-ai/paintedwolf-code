@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -267,13 +268,13 @@ func TestBusDeliveryMatchesSymlinkedRootAcrossAliasesAndRepoint(t *testing.T) {
 	if paths := indexedPaths(t, waitIndex(t, catalog, linkRoot), FileScope{}); len(paths) != 1 {
 		t.Fatalf("initial index = %v, want 1 path", paths)
 	}
-	list, _, err := catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
+	list, settled, err := catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
 	testutil.FailErr(t, "initial catalog observe", err)
-	if len(list.Entries) != 1 {
-		t.Fatalf("initial catalog entries = %d, want 1", len(list.Entries))
+	if len(list.Entries) != 1 || !settled {
+		t.Fatalf("initial catalog entries = %d settled = %v, want 1 settled", len(list.Entries), settled)
 	}
-	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot}); !settled {
-		t.Fatal("initial catalog list did not settle")
+	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot}); settled {
+		t.Fatal("CurrentSettled claimed settled for a root behind an unwatched symlink")
 	}
 	if resolveCalls.Load() == 0 {
 		t.Fatal("expected symlink resolution during root open")
@@ -302,13 +303,10 @@ func TestBusDeliveryMatchesSymlinkedRootAcrossAliasesAndRepoint(t *testing.T) {
 		if paths := indexedPaths(t, waitIndex(t, catalog, linkRoot), FileScope{}); len(paths) != tc.wantCount {
 			t.Fatalf("case %d (%s): index = %v, want %d paths", i, tc.file, paths, tc.wantCount)
 		}
-		list, _, err := catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
+		list, settled, err := catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
 		testutil.FailErr(t, "observe after "+tc.file, err)
-		if len(list.Entries) != tc.wantCount {
-			t.Fatalf("case %d (%s): catalog entries = %d, want %d", i, tc.file, len(list.Entries), tc.wantCount)
-		}
-		if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot}); !settled {
-			t.Fatalf("case %d (%s): catalog list did not settle after bus delivery", i, tc.file)
+		if len(list.Entries) != tc.wantCount || !settled {
+			t.Fatalf("case %d (%s): catalog entries = %d settled = %v, want %d settled", i, tc.file, len(list.Entries), settled, tc.wantCount)
 		}
 	}
 
@@ -336,13 +334,10 @@ func TestBusDeliveryMatchesSymlinkedRootAcrossAliasesAndRepoint(t *testing.T) {
 	if len(paths) != 2 || paths[0] != "second.txt" || paths[1] != "third.txt" {
 		t.Fatalf("index after repointing open store = %v, want [second.txt third.txt]", paths)
 	}
-	list, _, err = catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
+	list, settled, err = catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
 	testutil.FailErr(t, "observe after repoint", err)
-	if len(list.Entries) != 2 {
-		t.Fatalf("catalog entries after repoint = %d, want 2", len(list.Entries))
-	}
-	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot}); !settled {
-		t.Fatal("catalog list did not settle on new folder after repoint")
+	if len(list.Entries) != 2 || !settled {
+		t.Fatalf("catalog entries after repoint = %d settled = %v, want 2 settled", len(list.Entries), settled)
 	}
 	realBCanon, err := filepath.EvalSymlinks(realB)
 	testutil.FailErr(t, "eval realB", err)
@@ -361,13 +356,76 @@ func TestBusDeliveryMatchesSymlinkedRootAcrossAliasesAndRepoint(t *testing.T) {
 	if len(paths) != 3 {
 		t.Fatalf("index after change in new folder = %v, want 3 paths", paths)
 	}
-	list, _, err = catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
+	list, settled, err = catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
 	testutil.FailErr(t, "observe after change in new folder", err)
-	if len(list.Entries) != 3 {
-		t.Fatalf("catalog entries after change in new folder = %d, want 3", len(list.Entries))
+	if len(list.Entries) != 3 || !settled {
+		t.Fatalf("catalog entries after change in new folder = %d settled = %v, want 3 settled", len(list.Entries), settled)
 	}
-	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot}); !settled {
-		t.Fatal("catalog list did not settle after change in new folder")
+}
+
+// Repointing a symlinked root without any bus change must not leave CurrentSettled
+// or ObserveWithin serving the old folder as settled — both directly and when an
+// index query runs in between.
+func TestSilentSymlinkRepointNoticedWithoutBusEvent(t *testing.T) {
+	catalog := New()
+	catalog.Trees.treeDir = t.TempDir()
+	t.Cleanup(catalog.follow())
+
+	base := t.TempDir()
+	realA := filepath.Join(base, "real-a")
+	realB := filepath.Join(base, "real-b")
+	realC := filepath.Join(base, "real-c")
+	for _, dir := range []string{realA, realB, realC} {
+		testutil.FailErr(t, "mkdir "+dir, os.MkdirAll(dir, 0o755))
+	}
+	writeIndexFile(t, realA, "a.txt", "a")
+	writeIndexFile(t, realB, "b.txt", "b")
+	writeIndexFile(t, realC, "c.txt", "c")
+
+	// Watch the target directories so their epochs stay unchanged and coverage is complete.
+	repochangetest.Acquire(t)
+	repochangetest.Watch(t, realA)
+	repochangetest.Watch(t, realB)
+	repochangetest.Watch(t, realC)
+
+	link := filepath.Join(base, "link")
+	testutil.FailErr(t, "symlink link -> real-a", os.Symlink(realA, link))
+	linkRoot := Root{ID: "link", Path: link}
+
+	list, settled, err := catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
+	testutil.FailErr(t, "initial observe", err)
+	if !settled || len(list.Entries) != 1 || list.Entries[0].Path != "a.txt" {
+		t.Fatalf("initial observe = %v settled=%v, want [a.txt] settled", list.Entries, settled)
+	}
+
+	// 1. Repoint link -> realB, report nothing on the bus, and ask both CurrentSettled and ObserveWithin.
+	testutil.FailErr(t, "remove link -> real-a", os.Remove(link))
+	testutil.FailErr(t, "symlink link -> real-b", os.Symlink(realB, link))
+
+	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot}); settled {
+		t.Fatal("CurrentSettled returned settled on old folder after silent symlink repoint")
+	}
+	list, settled, err = catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
+	testutil.FailErr(t, "observe after silent repoint to real-b", err)
+	if !settled || len(list.Entries) != 1 || list.Entries[0].Path != "b.txt" {
+		t.Fatalf("observe after silent repoint to real-b = %v settled=%v, want [b.txt] settled", list.Entries, settled)
+	}
+
+	// 2. Repoint link -> realC, report nothing on the bus, run an index query in between,
+	// then ask both CurrentSettled and ObserveWithin.
+	testutil.FailErr(t, "remove link -> real-b", os.Remove(link))
+	testutil.FailErr(t, "symlink link -> real-c", os.Symlink(realC, link))
+
+	if paths := indexedPaths(t, waitIndex(t, catalog, linkRoot), FileScope{}); len(paths) != 1 || paths[0] != "c.txt" {
+		t.Fatalf("index after silent repoint to real-c = %v, want [c.txt]", paths)
+	}
+	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot}); settled {
+		t.Fatal("CurrentSettled returned settled on old folder after silent repoint with index query")
+	}
+	list, settled, err = catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
+	testutil.FailErr(t, "observe after silent repoint to real-c", err)
+	if !settled || len(list.Entries) != 1 || list.Entries[0].Path != "c.txt" {
+		t.Fatalf("observe after silent repoint to real-c = %v settled=%v, want [c.txt] settled", list.Entries, settled)
 	}
 }
 

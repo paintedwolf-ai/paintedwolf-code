@@ -1,6 +1,7 @@
 package sourcecatalog
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sync"
@@ -16,8 +17,9 @@ type PhysicalDir string
 // rootPlaces is the single in-memory owner of each root path's resolved
 // physical directory. It never performs filesystem access.
 type rootPlaces struct {
-	mu     sync.RWMutex
-	byRoot map[string]PhysicalDir
+	mu       sync.RWMutex
+	byRoot   map[string]PhysicalDir
+	checking map[string]struct{}
 }
 
 func (p *rootPlaces) known(rootPath string) PhysicalDir {
@@ -83,6 +85,52 @@ func (p *rootPlaces) clear() {
 	}
 	p.mu.Lock()
 	p.byRoot = nil
+	p.checking = nil
+	p.mu.Unlock()
+}
+
+// isBehindLink reports whether rootPath's resolved physical directory is
+// unknown or differs from rootPath itself (so an unwatched symlink sits in
+// rootPath and can be repointed without a change event).
+func (p *rootPlaces) isBehindLink(rootPath string) bool {
+	cleaned := cleanAbs(rootPath)
+	if cleaned == "" {
+		return false
+	}
+	phys := p.known(cleaned)
+	return phys == "" || string(phys) != cleaned
+}
+
+func (p *rootPlaces) beginCheck(rootPath string) bool {
+	if p == nil {
+		return false
+	}
+	cleaned := cleanAbs(rootPath)
+	if cleaned == "" {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.checking == nil {
+		p.checking = make(map[string]struct{})
+	}
+	if _, active := p.checking[cleaned]; active {
+		return false
+	}
+	p.checking[cleaned] = struct{}{}
+	return true
+}
+
+func (p *rootPlaces) endCheck(rootPath string) {
+	if p == nil {
+		return
+	}
+	cleaned := cleanAbs(rootPath)
+	if cleaned == "" {
+		return
+	}
+	p.mu.Lock()
+	delete(p.checking, cleaned)
 	p.mu.Unlock()
 }
 
@@ -165,6 +213,72 @@ func (c *TreeStores) resolveAndNotePhysicalDir(rootPath string) (PhysicalDir, bo
 		c.notePhysicalPlace(rootPath, phys)
 	}
 	return phys, ok
+}
+
+// needsLinkCheck reports whether root (or its watch root) sits behind an
+// unwatched symlink whose target could be repointed without a change event.
+func (c *TreeStores) needsLinkCheck(root Root) bool {
+	if c == nil {
+		return false
+	}
+	if c.places.isBehindLink(root.Path) {
+		return true
+	}
+	if watchRoot := root.watchRoot(); watchRoot != root.Path {
+		return c.places.isBehindLink(watchRoot)
+	}
+	return false
+}
+
+// startPlaceCheck triggers a coalesced asynchronous resolution of root's
+// physical directory without waiting or holding store locks.
+func (c *TreeStores) startPlaceCheck(root Root) {
+	if c == nil {
+		return
+	}
+	paths := []string{root.Path}
+	if watchRoot := root.watchRoot(); watchRoot != root.Path {
+		paths = append(paths, watchRoot)
+	}
+	for _, p := range paths {
+		if !c.places.beginCheck(p) {
+			continue
+		}
+		go func(target string) {
+			defer c.places.endCheck(target)
+			_, _ = c.resolveAndNotePhysicalDir(target)
+		}(p)
+	}
+}
+
+// resolveRootsWithin resolves each root's physical directory (and watch root
+// when different) outside every lock, bounded by ctx. It reports whether every
+// root's place was freshly resolved within ctx.
+func (c *TreeStores) resolveRootsWithin(ctx context.Context, roots []Root) bool {
+	if c == nil {
+		return true
+	}
+	done := make(chan bool, 1)
+	go func() {
+		okAll := true
+		for _, root := range roots {
+			if _, ok := c.resolveAndNotePhysicalDir(root.Path); !ok {
+				okAll = false
+			}
+			if watchRoot := root.watchRoot(); watchRoot != root.Path {
+				if _, ok := c.resolveAndNotePhysicalDir(watchRoot); !ok {
+					okAll = false
+				}
+			}
+		}
+		done <- okAll
+	}()
+	select {
+	case ok := <-done:
+		return ok
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // treeChangesForKnownPlaces maps eventPhys's changed paths onto indexRoot using

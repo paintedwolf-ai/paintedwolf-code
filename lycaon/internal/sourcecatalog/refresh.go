@@ -235,7 +235,7 @@ func (c *Catalog) CurrentSettled(ctx context.Context, projectID string, roots []
 	if err != nil {
 		return Snapshot{State: StateFailed, Error: err.Error()}, false
 	}
-	current, settled, _ := c.currentSettlement(ctx, projectID, cleaned)
+	current, settled, _ := c.currentSettlement(ctx, projectID, cleaned, false)
 	return current, settled
 }
 
@@ -272,19 +272,20 @@ func (c *Catalog) ObserveWithin(ctx context.Context, projectID string, roots []R
 	if err != nil {
 		return Snapshot{State: StateFailed, Error: err.Error()}, false, err
 	}
-	current, settled, builds := c.currentSettlement(ctx, projectID, cleaned)
+	joinCtx, cancel := context.WithTimeout(ctx, grace)
+	defer cancel()
+	placesVerified := c.Trees.resolveRootsWithin(joinCtx, cleaned)
+	current, settled, builds := c.currentSettlement(ctx, projectID, cleaned, placesVerified)
 	if settled {
 		return current, true, nil
 	}
-	joinCtx, cancel := context.WithTimeout(ctx, grace)
-	defer cancel()
 	joined, err := c.joinBuilds(joinCtx, projectID, cleaned, builds)
 	if joined.State != StateReady {
 		return joined, false, err
 	}
 	// The next build of a moving generation belongs to the next read.
 	if err == nil && !joined.Moving {
-		if current, settled, _ = c.currentSettlement(ctx, projectID, cleaned); settled {
+		if current, settled, _ = c.currentSettlement(ctx, projectID, cleaned, placesVerified); settled {
 			return current, true, nil
 		}
 	}
@@ -330,7 +331,7 @@ func (c *Catalog) joinBuilds(ctx context.Context, projectID string, roots []Root
 // currentSettlement reads the published generations and reports whether all of
 // them are settled. It starts the build of each cold or stale root, returned in
 // the order of roots, and marks a generation it finds overtaken for the next.
-func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots []Root) (Snapshot, bool, []*rootBuild) {
+func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots []Root, placesVerified bool) (Snapshot, bool, []*rootBuild) {
 	parts := make([]Snapshot, len(roots))
 	builds := make([]*rootBuild, len(roots))
 	settled := true
@@ -346,6 +347,11 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 			continue
 		}
 		parts[i] = part
+		if !placesVerified && c.Trees.needsLinkCheck(root) {
+			settled = false
+			c.Trees.startPlaceCheck(root)
+			continue
+		}
 		rKey, wKey = c.recordPhysicalKeys(projectID, root)
 		complete := repochange.CoverageByKey(wKey).Complete
 		epoch, ok := part.Epochs[root.ID]
