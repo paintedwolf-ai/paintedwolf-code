@@ -1,14 +1,17 @@
 package scan
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	scanignore "github.com/lycaon/lycaon/internal/scan/ignores"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -16,8 +19,21 @@ import (
 // that the scan found nothing.
 var ErrUnreadable = errors.New("stored scan cannot be read")
 
+// UnreadableError names the part of a scan that cannot be decoded.
+type UnreadableError struct {
+	ScanID string
+	Part   string
+	Err    error
+}
+
+func (e *UnreadableError) Error() string {
+	return fmt.Sprintf("scan %s %s: %v: %v", e.ScanID, e.Part, ErrUnreadable, e.Err)
+}
+
+func (e *UnreadableError) Unwrap() []error { return []error{ErrUnreadable, e.Err} }
+
 func unreadable(scanID, part string, err error) error {
-	return fmt.Errorf("scan %s %s: %w: %w", scanID, part, ErrUnreadable, err)
+	return &UnreadableError{ScanID: scanID, Part: part, Err: err}
 }
 
 // decodeStored decodes a stored JSON value. An empty value leaves target alone.
@@ -27,6 +43,120 @@ func decodeStored(scanID, part, raw string, target any) error {
 	}
 	if err := json.Unmarshal([]byte(raw), target); err != nil {
 		return unreadable(scanID, part, err)
+	}
+	return nil
+}
+
+// storedPart is one encoded column of a scan's state.
+type storedPart struct {
+	name   string
+	raw    *string
+	decode func(raw string) error
+	// none is stored when an ended scan drops a part that cannot be decoded.
+	none string
+}
+
+func jsonPart(name string, raw *string, target any, none string) storedPart {
+	return storedPart{name: name, raw: raw, none: none, decode: func(raw string) error {
+		return json.Unmarshal([]byte(raw), target)
+	}}
+}
+
+func timePart(name string, raw *string, set func(time.Time), none string) storedPart {
+	return storedPart{name: name, raw: raw, none: none, decode: func(raw string) error {
+		at, err := db.ParseTime(raw)
+		if err == nil {
+			set(at)
+		}
+		return err
+	}}
+}
+
+func decodeParts(scanID string, parts []storedPart) error {
+	for _, part := range parts {
+		if *part.raw == "" {
+			continue
+		}
+		if err := part.decode(*part.raw); err != nil {
+			return unreadable(scanID, part.name, err)
+		}
+	}
+	return nil
+}
+
+// dropUnreadable empties the parts that cannot be decoded and names them.
+func dropUnreadable(parts []storedPart) []string {
+	var dropped []string
+	for _, part := range parts {
+		if *part.raw != "" && part.decode(*part.raw) != nil {
+			*part.raw = part.none
+			dropped = append(dropped, part.name)
+		}
+	}
+	return dropped
+}
+
+// stateParts lists the encoded columns of row that scan's state is read from.
+func stateParts(row *db.CodeScans, scan *api.CodeScan) []storedPart {
+	optional := func(target **time.Time) func(time.Time) {
+		return func(at time.Time) { *target = &at }
+	}
+	return []storedPart{
+		jsonPart("categories", &row.CategoriesJson, &scan.Categories, "[]"),
+		jsonPart("runtime", &row.RuntimeJson, &scan.Runtime, ""),
+		jsonPart("progress", &row.ProgressJson, &scan.Progress, ""),
+		timePart("creation time", &row.CreatedAt, func(at time.Time) { scan.CreatedAt = at }, timelayout.Format(time.Now().UTC())),
+		timePart("start time", &row.StartedAt.String, optional(&scan.StartedAt), ""),
+		timePart("long-running time", &row.LongRunningAt.String, optional(&scan.LongRunningAt), ""),
+		timePart("end time", &row.CompletedAt.String, optional(&scan.CompletedAt), ""),
+		timePart("heartbeat time", &row.HeartbeatAt.String, optional(&scan.HeartbeatAt), ""),
+		timePart("lease time", &row.LeaseExpiresAt.String, optional(&scan.LeaseExpiresAt), ""),
+	}
+}
+
+// targetParts lists the encoded columns of facts that name what a scan covers.
+func targetParts(facts *db.GetScanRunFactsRow, scan *api.CodeScan) []storedPart {
+	return []storedPart{
+		jsonPart("target files", &facts.TargetPathsJson, &scan.TargetPaths, "[]"),
+		jsonPart("deleted files", &facts.DeletedPathsJson, &scan.DeletedPaths, "[]"),
+		jsonPart("execution manifest", &facts.ExecutionManifestJson, &scan.ExecutionManifest, "{}"),
+	}
+}
+
+// dropUnreadableStateTx empties what cannot be read of a scan that ends without
+// a result, so that everybody can read how it ended.
+func dropUnreadableStateTx(ctx context.Context, q *db.Queries, id string) error {
+	row, err := q.GetCodeScan(ctx, id)
+	if err != nil {
+		return err
+	}
+	var scan api.CodeScan
+	dropped := dropUnreadable(stateParts(&row, &scan))
+	if len(dropped) > 0 {
+		if err := q.ReplaceScanState(ctx, db.ReplaceScanStateParams{
+			CategoriesJson: row.CategoriesJson, RuntimeJson: row.RuntimeJson, ProgressJson: row.ProgressJson,
+			CreatedAt: row.CreatedAt, StartedAt: db.NullString(row.StartedAt.String),
+			LongRunningAt: db.NullString(row.LongRunningAt.String), HeartbeatAt: db.NullString(row.HeartbeatAt.String),
+			LeaseExpiresAt: db.NullString(row.LeaseExpiresAt.String), ID: id,
+		}); err != nil {
+			return err
+		}
+	}
+	facts, err := q.GetScanRunFacts(ctx, id)
+	if err != nil {
+		return fmt.Errorf("scan %s authority facts: %w", id, err)
+	}
+	if target := dropUnreadable(targetParts(&facts, &scan)); len(target) > 0 {
+		if err := q.ReplaceScanRunTarget(ctx, db.ReplaceScanRunTargetParams{
+			TargetPathsJson: facts.TargetPathsJson, DeletedPathsJson: facts.DeletedPathsJson,
+			ExecutionManifestJson: facts.ExecutionManifestJson, ScanID: id,
+		}); err != nil {
+			return err
+		}
+		dropped = append(dropped, target...)
+	}
+	if len(dropped) > 0 {
+		slog.WarnContext(ctx, "ended scan had unreadable parts", "scan_id", id, "parts", dropped)
 	}
 	return nil
 }
@@ -78,42 +208,8 @@ func scanStateFromRow(r db.CodeScans) (*api.CodeScan, error) {
 
 		SupportedQueryFilters: QueryFilterNames(),
 	}
-	for _, field := range []struct {
-		part, raw string
-		target    any
-	}{
-		{"categories", r.CategoriesJson, &scan.Categories},
-		{"runtime", r.RuntimeJson, &scan.Runtime},
-		{"progress", r.ProgressJson, &scan.Progress},
-	} {
-		if err := decodeStored(r.ID, field.part, field.raw, field.target); err != nil {
-			return nil, err
-		}
-	}
-	createdAt, err := db.ParseTime(r.CreatedAt)
-	if err != nil {
-		return nil, unreadable(r.ID, "creation time", err)
-	}
-	scan.CreatedAt = createdAt
-	for _, field := range []struct {
-		part   string
-		raw    string
-		target **time.Time
-	}{
-		{"start time", db.StringFromNull(r.StartedAt), &scan.StartedAt},
-		{"long-running time", db.StringFromNull(r.LongRunningAt), &scan.LongRunningAt},
-		{"end time", db.StringFromNull(r.CompletedAt), &scan.CompletedAt},
-		{"heartbeat time", db.StringFromNull(r.HeartbeatAt), &scan.HeartbeatAt},
-		{"lease time", db.StringFromNull(r.LeaseExpiresAt), &scan.LeaseExpiresAt},
-	} {
-		if field.raw == "" {
-			continue
-		}
-		at, err := db.ParseTime(field.raw)
-		if err != nil {
-			return nil, unreadable(r.ID, field.part, err)
-		}
-		*field.target = &at
+	if err := decodeParts(r.ID, stateParts(&r, &scan)); err != nil {
+		return nil, err
 	}
 	scan.LongRunning = scan.LongRunningAt != nil
 	return &scan, nil

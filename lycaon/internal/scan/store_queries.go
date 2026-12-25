@@ -85,13 +85,9 @@ func (s *ReadStore) OpenScansForPath(ctx context.Context, canonicalPath string) 
 	return s.scansFromRows(ctx, rows)
 }
 
-// ListOpen returns every pending or running scan.
-func (s *ReadStore) ListOpen(ctx context.Context) ([]api.CodeScan, error) {
-	rows, err := s.tx.queries.ListOpenScans(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.scansFromRows(ctx, rows)
+// ListOpenIDs names every pending or running scan.
+func (s *ReadStore) ListOpenIDs(ctx context.Context) ([]string, error) {
+	return s.tx.queries.ListOpenScanIDs(ctx)
 }
 
 // ListByCanonicalPath returns scans for one canonical path.

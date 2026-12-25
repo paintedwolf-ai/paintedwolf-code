@@ -273,6 +273,9 @@ func hydrateScanFacts(ctx context.Context, handle db.DBTX, scan *api.CodeScan) e
 	}
 	facts, err := db.New(handle).GetScanRunFacts(ctx, scan.ID)
 	if err != nil {
+		if db.IsNoRows(err) {
+			return unreadable(scan.ID, "record", err)
+		}
 		return fmt.Errorf("scan %s authority facts: %w", scan.ID, err)
 	}
 	scan.AssessmentID = facts.AssessmentID
@@ -284,17 +287,12 @@ func hydrateScanFacts(ctx context.Context, handle db.DBTX, scan *api.CodeScan) e
 	scan.FindingSetID = facts.FindingSetID
 	scan.TargetKind = api.ScanTargetKind(facts.TargetKind)
 	scan.CoverageStatus = api.ScanCoverageStatus(facts.CoverageStatus)
-	if err := decodeStored(scan.ID, "target files", facts.TargetPathsJson, &scan.TargetPaths); err != nil {
+	if err := decodeParts(scan.ID, targetParts(&facts, scan)); err != nil {
 		return err
 	}
-	if err := decodeStored(scan.ID, "deleted files", facts.DeletedPathsJson, &scan.DeletedPaths); err != nil {
-		return err
+	if scan.ExecutionManifest == nil {
+		scan.ExecutionManifest = &api.ScanExecutionManifest{}
 	}
-	var manifest api.ScanExecutionManifest
-	if err := decodeStored(scan.ID, "execution manifest", facts.ExecutionManifestJson, &manifest); err != nil {
-		return err
-	}
-	scan.ExecutionManifest = &manifest
 	return nil
 }
 
@@ -414,20 +412,18 @@ func (s *RunStore) FinalizeFailure(ctx context.Context, claimed *api.CodeScan, s
 		if changed != 1 {
 			return nil
 		}
-		if err := qtx.SetScanRunFailure(ctx, db.SetScanRunFailureParams{
-			CoverageStatus: string(api.ScanCoverageUnavailable),
-			FailureCode:    strings.TrimSpace(code), ScanID: claimed.ID,
-		}); err != nil {
-			return err
-		}
 		won = true
-		return s.tx.emitScanTx(ctx, tx, claimed.ID)
+		return s.tx.endWithoutResultTx(ctx, tx, claimed.ID, strings.TrimSpace(code))
 	})
 	return won && err == nil, err
 }
 
 // FinalizePendingFailure records a typed failure before a job is claimed.
 func (s *RunStore) FinalizePendingFailure(ctx context.Context, id, code, message string) (bool, error) {
+	return s.endPending(ctx, id, api.CodeScanStatusFailed, code, message)
+}
+
+func (s *RunStore) endPending(ctx context.Context, id string, status api.CodeScanStatus, code, message string) (bool, error) {
 	id = strings.TrimSpace(id)
 	code = strings.TrimSpace(code)
 	if id == "" || code == "" {
@@ -435,22 +431,31 @@ func (s *RunStore) FinalizePendingFailure(ctx context.Context, id, code, message
 	}
 	won := false
 	err := s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
-		changed, err := qtx.MarkPendingScanFailed(ctx, db.MarkPendingScanFailedParams{
-			Error:       db.NullString(strings.TrimSpace(message)),
+		changed, err := qtx.EndPendingScan(ctx, db.EndPendingScanParams{
+			Status: string(status), Error: db.NullString(strings.TrimSpace(message)),
 			CompletedAt: db.NullString(timelayout.Format(time.Now().UTC())), ID: id,
 		})
 		if err != nil || changed != 1 {
 			return err
 		}
-		if err := qtx.SetScanRunFailure(ctx, db.SetScanRunFailureParams{
-			CoverageStatus: string(api.ScanCoverageUnavailable), FailureCode: code, ScanID: id,
-		}); err != nil {
-			return err
-		}
 		won = true
-		return s.tx.emitScanTx(ctx, tx, id)
+		return s.tx.endWithoutResultTx(ctx, tx, id, code)
 	})
 	return won && err == nil, err
+}
+
+// endWithoutResultTx records why a scan ended without a result and publishes it.
+func (s *transactions) endWithoutResultTx(ctx context.Context, tx *sql.Tx, id, code string) error {
+	qtx := s.queries.WithTx(tx)
+	if err := dropUnreadableStateTx(ctx, qtx, id); err != nil {
+		return err
+	}
+	if err := qtx.SetScanRunFailure(ctx, db.SetScanRunFailureParams{
+		CoverageStatus: string(api.ScanCoverageUnavailable), FailureCode: code, ScanID: id,
+	}); err != nil {
+		return err
+	}
+	return s.emitScanTx(ctx, tx, id)
 }
 
 func commitFindingSetTx(ctx context.Context, tx *sql.Tx, scan *api.CodeScan, findings []api.SecurityFinding, warnings []api.ScanWarning, coverage api.ScanCoverageStatus) (string, []api.SecurityFinding, api.ScanCoverageStatus, error) {

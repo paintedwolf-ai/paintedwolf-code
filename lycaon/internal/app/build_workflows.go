@@ -130,12 +130,12 @@ func (b *serveBuilder) seedHostPowerWork() error {
 	for i := range openWorkers {
 		b.settings.Power.SetActive("worker:"+openWorkers[i].ID, true)
 	}
-	openScans, err := b.scanning.Store.Reads.ListOpen(b.startup.ctx)
+	openScans, err := b.scanning.Store.Reads.ListOpenIDs(b.startup.ctx)
 	if err != nil {
 		return fmt.Errorf("seed host power from scans: %w", err)
 	}
-	for i := range openScans {
-		b.settings.Power.SetActive("scan:"+openScans[i].ID, true)
+	for _, id := range openScans {
+		b.settings.Power.SetActive("scan:"+id, true)
 	}
 	return nil
 }
