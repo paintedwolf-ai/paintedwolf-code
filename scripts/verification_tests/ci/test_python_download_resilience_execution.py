@@ -153,7 +153,57 @@ class DownloadResilienceTests(unittest.TestCase):
             )
             self.assertEqual(body, payload)
             self.assertEqual(len(server.requests), 4)
-            self.assertEqual(sleeps, [1.0, 3.0, 2.0])
+            self.assertEqual(sleeps, [1.0, 3.0, 4.0])
+
+    def test_retry_after_is_floor_for_growing_backoff_within_budget(self):
+        for label, retry_after, expected_sleeps in (
+            ("zero", "0", [1.0, 2.0, 4.0]),
+            ("one", "1", [1.0, 2.0, 4.0]),
+            ("two", "2", [2.0, 2.0, 4.0]),
+            ("absent", None, [1.0, 2.0, 4.0]),
+        ):
+            def handle(req, _attempt, hdr=retry_after):
+                req.send_response(503)
+                if hdr is not None:
+                    req.send_header("Retry-After", hdr)
+                req.send_header("Content-Length", "0")
+                req.end_headers()
+
+            clock = _Clock()
+            sleeps: list[float] = []
+            with self.subTest(case=label), _FixtureServer(handle) as server:
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    dl.fetch_bytes(
+                        server.url + "/floor",
+                        total_timeout=60.0,
+                        sleep=lambda s: (sleeps.append(s), clock.advance(s)),
+                        monotonic=clock.now,
+                        jitter=lambda d: d,
+                    )
+                self.assertEqual(ctx.exception.code, 503)
+                self.assertEqual(len(server.requests), 4)
+                self.assertEqual(sleeps, expected_sleeps)
+
+        def handle_zero(req, _attempt):
+            req.send_response(503)
+            req.send_header("Retry-After", "0")
+            req.send_header("Content-Length", "0")
+            req.end_headers()
+
+        clock = _Clock()
+        sleeps = []
+        with self.subTest(case="backoff-exceeds-budget"), _FixtureServer(handle_zero) as server:
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                dl.fetch_bytes(
+                    server.url + "/budget",
+                    total_timeout=3.0,
+                    sleep=lambda s: (sleeps.append(s), clock.advance(s)),
+                    monotonic=clock.now,
+                    jitter=lambda d: d,
+                )
+            self.assertEqual(ctx.exception.code, 503)
+            self.assertEqual(len(server.requests), 2)
+            self.assertEqual(sleeps, [1.0])
 
     def test_retry_after_exceeding_remaining_budget_stops_immediately(self):
         for header_value in ("120", "9999999999999", "9" * 400):
