@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -110,7 +111,11 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 	if alreadyOrphaned {
 		mergeStatus = api.WorkerMergeStatusOrphaned
 	}
-	if !suspended {
+	if suspended {
+		if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerQuestion, id); err != nil {
+			return JobCompletion{}, err
+		}
+	} else {
 		resultID := uuid.NewString()
 		if err := q.InsertWorkerResult(ctx, db.InsertWorkerResultParams{
 			ID: resultID, WorkerJobID: id, Status: "complete", ResultJson: resultJSON,
@@ -140,6 +145,11 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 		}
 		if alreadyOrphaned {
 			if err := disposeWorkerRound(ctx, q, id, api.WorkerMergeStatusOrphaned, ""); err != nil {
+				return JobCompletion{}, err
+			}
+		}
+		if !next.coordinatorKnows {
+			if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerResult, id); err != nil {
 				return JobCompletion{}, err
 			}
 		}
@@ -263,6 +273,9 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: keptCheckpoint, JobID: claimed.ID}); err != nil {
 		return false, err
 	}
+	if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerResult, claimed.ID); err != nil {
+		return false, err
+	}
 	if alreadyOrphaned {
 		if _, err := q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{
 			MergeStatus: db.NullString(string(api.WorkerMergeStatusOrphaned)), ID: claimed.ID,
@@ -292,6 +305,9 @@ func endJobTx(ctx context.Context, tx *sql.Tx, q *db.Queries, finish questionled
 		return err
 	}
 	if err := q.DeleteWorkerDecisionByJob(ctx, finish.JobID); err != nil {
+		return err
+	}
+	if err := owedresults.WithdrawQuestionTx(ctx, tx, finish.JobID); err != nil {
 		return err
 	}
 	at := timelayout.Format(now)

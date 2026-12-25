@@ -34,6 +34,8 @@ type Workers struct {
 	EventsDB        interface {
 		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
 	}
+	// Owed starts the turn a terminal job's open row asks for.
+	Owed            *Owed
 	OnWatchTerminal func(ctx context.Context, parentID, completingJobID string)
 	OnWatchRunning  func(ctx context.Context, parentID, jobID, workerName string, kind watchkind.WorkerEvent, outcome, occID, summary string)
 }
@@ -47,10 +49,11 @@ func (m *Workers) Terminal(ctx context.Context, parentID, completingJobID string
 	m.Batch.DisarmTerminal(ctx, parentID)
 	m.Settlement.ReconcileSandbox(ctx, parentID)
 	m.Admission.MaybePromote(ctx, parentID)
-	m.Digests.Forget(completingJobID)
+	m.Digests.ForgetChanged(completingJobID)
 	if m.OnWatchTerminal != nil {
 		m.OnWatchTerminal(ctx, parentID, completingJobID)
 	}
+	m.Owed.Ask(ctx, parentID)
 }
 
 // RoundNotice records a notice about a worker's running round and tells its
@@ -163,23 +166,4 @@ func (m *Workers) MessageNeedsReply(ctx context.Context, parentID, jobID string)
 		m.OnWatchRunning(ctx, parentID, strings.TrimSpace(jobID), workerName, watchkind.WorkerEventMessage, "message", occ, "")
 	}
 	m.Runtime.CoordinatorLoop().Nudges.NudgeWorkerMessage(ctx, parentID, strings.TrimSpace(jobID))
-}
-
-func (m *Workers) AfterTerminal(
-	ctx context.Context,
-	parentID, completingJobID string,
-	env anchor.Envelope,
-) {
-	if m == nil || strings.TrimSpace(parentID) == "" || strings.TrimSpace(completingJobID) == "" {
-		return
-	}
-	_ = m.Runtime.CoordinatorLoop().Nudges.NudgeAfterWorkerJobTerminal(
-		ctx,
-		parentID,
-		completingJobID,
-		anchor.WorkerTaskFinished,
-		anchor.WorkerTaskFinished,
-		"",
-		env,
-	)
 }

@@ -43,13 +43,6 @@ const (
 	WorkerBlockerSandbox    WorkerBlockerClass = "sandbox"
 )
 
-// WorkerResultStatusReactable reports whether a terminal result wakes the
-// coordinator. A result that declares no status wakes it too.
-func WorkerResultStatusReactable(status string) bool {
-	status = strings.TrimSpace(status)
-	return status == "" || WorkerSummaryStatus(status).IsReactable()
-}
-
 // WorkerTaskCharter is a bounded worker assignment.
 type WorkerTaskCharter struct {
 	SharedContext string             `json:"shared_context,omitempty"`

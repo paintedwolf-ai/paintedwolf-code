@@ -1,6 +1,7 @@
 package kick
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 )
@@ -65,23 +66,15 @@ func (q *sessionKickQueue) pushLatest(item kickQueueItem, leases *atomic.Uint64)
 
 // Subjectless guidance covers all subjects of its kind.
 func (item kickQueueItem) covers(other kickQueueItem) bool {
-	return item.kickID == other.kickID && (item.subject == "" ||
-		(item.subject == other.subject && item.meta.workerAttempt >= other.meta.workerAttempt))
+	return item.kickID == other.kickID && (item.subject == "" || item.subject == other.subject)
 }
 
 func (q *sessionKickQueue) pushLocked(item kickQueueItem) {
 	if q.staged != nil && q.staged.covers(item) {
 		return
 	}
-	// Only unstaged guidance may be replaced. A rendered lease owns its acknowledgment.
-	for i, existing := range q.items {
-		if existing.covers(item) {
-			return
-		}
-		if item.subject != "" && item.covers(existing) {
-			q.items[i] = item
-			return
-		}
+	if slices.ContainsFunc(q.items, func(existing kickQueueItem) bool { return existing.covers(item) }) {
+		return
 	}
 	if len(q.items) >= MaxQueuedGuidance {
 		q.items = q.items[1:]

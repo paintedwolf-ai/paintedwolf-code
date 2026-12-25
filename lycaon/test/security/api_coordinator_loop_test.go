@@ -313,6 +313,7 @@ func TestCoordinatorWakeFacts(t *testing.T) {
 		store.PromptSubmissionFailed, "", store.PromptSubmissionFailure{Code: "fixture_failed", Message: "private diagnostic input"}))
 	execution, err := h.Store.Turns.BeginTurn(ctx, store.TurnStart{
 		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: `{}`,
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, h.Store.DB(), sess.ID, string(store.TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin turn", err)
 	_, err = h.Store.Turns.FinishTurn(ctx, execution.Turn.ID, execution.Attempt.ID, store.TurnStatusInterrupted, "", "", "private diagnostic input")

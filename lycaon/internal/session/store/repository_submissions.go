@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 )
 
 // SubmissionRepository persists admitted prompt receipts and claims.
@@ -14,8 +15,12 @@ type SubmissionRepository interface {
 	InterruptPromptSubmissionsBySession(ctx context.Context, sessionID string) error
 	InterruptRunningPromptSubmissionsBySession(ctx context.Context, sessionID string) error
 	ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]PromptSubmission, error)
+	ListRunnablePromptSubmissions(ctx context.Context, sessionID string) ([]PromptSubmission, error)
 	ListUnsettledUserPromptSubmissionIDs(ctx context.Context, sessionID string) ([]string, error)
+	OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error)
 	PutPromptSubmission(ctx context.Context, in PromptSubmission) (*PromptSubmission, bool, error)
+	ReturnStoppedPromptSubmissions(ctx context.Context, sessionID string) ([]string, error)
+	SettleSentPromptsTx(ctx context.Context, tx *sql.Tx, ids []string) error
 	RecoverPromptSubmissions(ctx context.Context) ([]string, error)
 	UpdateQueuedPromptSubmissionInputs(
 		ctx context.Context,

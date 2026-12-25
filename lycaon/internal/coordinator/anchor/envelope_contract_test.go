@@ -223,6 +223,8 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 		"held_call_handle": true, "held_call_tool": true, "held_call_outcome": true,
 		// The worker message page counts the messages it carries.
 		"message_count": true,
+		// The kick renderer adds the finished round of a worker's notice.
+		"worker_result": true,
 		// The worker round frame names its round, what it carries and, on a
 		// later round, its starting point, bounds, earlier results and running subscriptions.
 		"round": true, "started_by": true, "has_brief": true, "instruction_count": true,

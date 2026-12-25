@@ -8,13 +8,22 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 )
 
-// LatestTurnStatus reads the session turn head, including a resumed execution.
-func (t *sqlTurns) LatestTurnStatus(ctx context.Context, sessionID string) (TurnStatus, error) {
-	status, err := t.core.queries.GetLatestTurnStatus(ctx, strings.TrimSpace(sessionID))
+// TurnState is where the session's latest turn stands.
+type TurnState struct {
+	Status    TurnStatus
+	Origin    TurnOrigin
+	StoppedBy TurnStop
+}
+
+// LatestTurnState reads the session turn head, including a resumed execution.
+func (t *sqlTurns) LatestTurnState(ctx context.Context, sessionID string) (TurnState, error) {
+	row, err := t.core.queries.GetLatestTurnState(ctx, strings.TrimSpace(sessionID))
 	if db.IsNoRows(err) {
-		return "", nil
+		return TurnState{}, nil
 	}
-	return TurnStatus(status), err
+	return TurnState{
+		Status: TurnStatus(row.Status), Origin: TurnOrigin(row.Origin), StoppedBy: TurnStop(row.StoppedBy),
+	}, err
 }
 
 // LatestCompletedTurnOutcome reads only the current head. A newly started turn supersedes the old result.

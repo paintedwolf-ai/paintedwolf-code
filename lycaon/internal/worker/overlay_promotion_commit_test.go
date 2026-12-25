@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -708,15 +707,15 @@ type overlayOutcomeTracker struct {
 	onProject   func()
 }
 
-func (o *overlayOutcomeTracker) TaskByID(id string) (workeroutcomes.SummaryInput, bool) {
+func (o *overlayOutcomeTracker) TaskByID(_ context.Context, id string) (workeroutcomes.SummaryInput, bool, error) {
 	task, ok := o.queue.reads.Get(id)
 	if !ok || task == nil {
-		return workeroutcomes.SummaryInput{}, false
+		return workeroutcomes.SummaryInput{}, false, nil
 	}
 	return workeroutcomes.SummaryInput{
 		ParentSessionID: task.ParentSessionID,
 		ProjectID:       task.ProjectID,
-	}, true
+	}, true, nil
 }
 
 func (o *overlayOutcomeTracker) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, res api.WorkerResult) (string, error) {
@@ -745,22 +744,12 @@ func (o *overlayOutcomeTracker) RecordTerminalProof(context.Context, string, str
 	return nil
 }
 
-func (o *overlayOutcomeTracker) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
-	return anchor.Envelope{}
-}
-
 func (o *overlayOutcomeTracker) Terminal(context.Context, string, string) {
 	o.mu.Lock()
 	o.delivered++
 	o.mu.Unlock()
 }
 
-func (o *overlayOutcomeTracker) AfterTerminal(context.Context, string, string, anchor.Envelope) {}
-func (o *overlayOutcomeTracker) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {
-}
-func (o *overlayOutcomeTracker) ShouldNudge(context.Context, string, string, string) bool {
-	return false
-}
 func (o *overlayOutcomeTracker) Arm(context.Context, string, string) {}
 
 type overlayFailAckQueue struct {
@@ -1086,7 +1075,7 @@ func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	f.reopen(t)
 	exec := &overlayBarrierExecutor{}
 	tracker := &overlayOutcomeTracker{queue: f.svcs.Queue}
-	bridge := &SessionOutcomeBridge{Workers: tracker, Loop: tracker, Results: tracker, State: tracker, Closure: tracker}
+	bridge := &SessionOutcomeBridge{Workers: tracker, Results: tracker, Closure: tracker}
 	poller := NewLocalWorkerPoller(f.svcs.Queue, f.svcs.Queue.reads, exec, DefaultWorkersConfig(), bridge)
 	testutil.FailErr(t, "maintain after restart", poller.maintain(ctx))
 
@@ -1191,7 +1180,7 @@ func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 
 	// Side 1: crash during parent projection (ProjectResult fails before RecordTerminalProof / ack).
 	tracker1 := &overlayOutcomeTracker{queue: f.svcs.Queue, projectErr: errors.New("crash during parent projection")}
-	bridge1 := &SessionOutcomeBridge{Workers: tracker1, Loop: tracker1, Results: tracker1, State: tracker1, Closure: tracker1}
+	bridge1 := &SessionOutcomeBridge{Workers: tracker1, Results: tracker1, Closure: tracker1}
 	poller1 := NewLocalWorkerPoller(f.svcs.Queue, f.svcs.Tasks, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge1)
 	if err := poller1.Outcomes.DeliverPending(ctx); err == nil {
 		t.Fatal("expected projection failure")
@@ -1215,7 +1204,7 @@ func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 	failAckQ := &overlayFailAckQueue{SQLQueue: f.svcs.Queue}
 	failAckQ.failAck.Store(true)
 	tracker2 := &overlayOutcomeTracker{queue: f.svcs.Queue}
-	bridge2 := &SessionOutcomeBridge{Workers: tracker2, Loop: tracker2, Results: tracker2, State: tracker2, Closure: tracker2}
+	bridge2 := &SessionOutcomeBridge{Workers: tracker2, Results: tracker2, Closure: tracker2}
 	poller2 := NewLocalWorkerPoller(failAckQ, failAckQ.reads, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge2)
 	if err := poller2.Outcomes.DeliverPending(ctx); err == nil {
 		t.Fatal("expected ack failure")
@@ -1227,7 +1216,7 @@ func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 	// Restart again: pending outcome replays cleanly, marks delivered, and result handle stays intact.
 	f.reopen(t)
 	tracker3 := &overlayOutcomeTracker{queue: f.svcs.Queue}
-	bridge3 := &SessionOutcomeBridge{Workers: tracker3, Loop: tracker3, Results: tracker3, State: tracker3, Closure: tracker3}
+	bridge3 := &SessionOutcomeBridge{Workers: tracker3, Results: tracker3, Closure: tracker3}
 	poller3 := NewLocalWorkerPoller(f.svcs.Queue, f.svcs.Tasks, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge3)
 	testutil.FailErr(t, "DeliverPending after restart 2", poller3.Outcomes.DeliverPending(ctx))
 	if tracker3.projections != 1 || tracker3.proofs != 1 || tracker3.delivered != 1 {

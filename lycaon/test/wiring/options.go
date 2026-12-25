@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/mcp"
+	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/webresearch"
@@ -29,6 +30,7 @@ type options struct {
 	autoCompleteLegs        bool
 	replaceManifests        map[string]workflowdef.Manifest
 	useBundledScanners      bool
+	scanner                 scan.CodeScanner
 	coordinatorLoopDisabled bool
 	productionCostPricer    bool
 	secretMatcher           *secretmatch.Matcher
@@ -160,6 +162,11 @@ func WithAutoCompleteLegs() Option {
 	return func(o *options) {
 		o.autoCompleteLegs = true
 	}
+}
+
+// WithScanner replaces the harness's mock scanner.
+func WithScanner(scanner scan.CodeScanner) Option {
+	return func(o *options) { o.scanner = scanner }
 }
 
 // WithBundledScanners uses the bundled registry in security end-to-end tests.

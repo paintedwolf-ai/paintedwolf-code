@@ -1,7 +1,8 @@
-package wiring
+package recovery
 
 import (
 	"bufio"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -22,12 +23,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	hostexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/session/promptassembly"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 // storeDump is every row of every table keyed by its primary key, read
@@ -200,7 +203,7 @@ func killAndBoot(t *testing.T, points []string, storeTemplate []byte) []crashPoi
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			run := &runs[i]
-			if err := writeDatabaseBaseline(filepath.Join(run.dir, crashStore), storeTemplate); err != nil {
+			if err := wiring.WriteDatabaseBaseline(filepath.Join(run.dir, crashStore), storeTemplate); err != nil {
 				run.err = fmt.Errorf("copy empty store template: %w", err)
 				return
 			}
@@ -601,9 +604,23 @@ func (c *commitTracer) commit(label string) {
 
 const crashAssistantNote = "Reading the notes."
 
-// crashTurnScript is one model output with a tool call, then the closing answer.
-func crashTurnScript() *stackScriptLLM {
-	return &stackScriptLLM{steps: []stackStep{commandStep(crashAssistantNote, "cat notes.txt")}}
+// crashTurnModel answers a turn with one tool call, then the closing answer.
+type crashTurnModel struct{ calls atomic.Int32 }
+
+func (m *crashTurnModel) Complete(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	if len(req.Tools) == 0 {
+		return &modelcall.Completion{Content: "Chat."}, nil
+	}
+	if m.calls.Add(1) > 1 {
+		return &modelcall.Completion{Content: "Finished."}, nil
+	}
+	out := toolCall("call-1", "command", map[string]any{"command": "cat notes.txt"})
+	out.Content = crashAssistantNote
+	return out, nil
+}
+
+func (m *crashTurnModel) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	return streamed(m.Complete(ctx, req))
 }
 
 // runTurnChild drives one turn on dir and exits: at the named commit point, or
@@ -612,11 +629,11 @@ func runTurnChild(t *testing.T, dir, killAt string) {
 	tracer := newCommitTracer(t, killAt, filepath.Join(dir, crashLog))
 	disableScanCadence(t, dir)
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
-	h := BuildForTestAt(t, dir, WithLLMClient(crashTurnScript()), WithStoreCommitObserver(tracer.observe))
+	h := wiring.BuildForTestAt(t, dir, wiring.WithLLMClient(&crashTurnModel{}), wiring.WithStoreCommitObserver(tracer.observe))
 	if killAt == "" {
 		commandPath := []byte(hostexec.ResolvedPathValue())
 		testutil.FailErr(t, "record reference command PATH", os.WriteFile(filepath.Join(dir, crashCommandPath), commandPath, 0o600))
-		cloneDatabaseBaseline(t, filepath.Join(dir, crashStoreTemplate))
+		wiring.CloneDatabaseBaseline(t, filepath.Join(dir, crashStoreTemplate))
 	}
 	project := h.ProjectDir(t, "project")
 	// The project's settle capability is the fixture's, not the host's: a
@@ -625,7 +642,7 @@ func runTurnChild(t *testing.T, dir, killAt string) {
 	testutil.FailErr(t, "seed notes", os.WriteFile(filepath.Join(project, "notes.txt"), []byte("first note\nsecond note\n"), 0o644))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, project)
 	testutil.FailErr(t, "create session", err)
-	AttachDefaultAmbient(t, h, t.Context(), sess.ID)
+	wiring.AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 	testutil.FailErr(t, "record session", os.WriteFile(filepath.Join(dir, crashSession), []byte(sess.ID), 0o600))
 	settleProjectWatch(t, project, func() {
 		credentials := h.Sessions.Manager.ToolContext.CredentialFiles
@@ -636,7 +653,7 @@ func runTurnChild(t *testing.T, dir, killAt string) {
 	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Read the notes.")
 	testutil.FailErr(t, "prompt", err)
 	// The turn ends with the session's idle commit, after Prompt returns.
-	WaitForSessionIdleGate(t, h, t.Context(), sess.ID)
+	wiring.WaitForSessionIdleGate(t, h, t.Context(), sess.ID)
 	waitForOutboxDrained(t, h)
 	tracer.armed.Store(false)
 	os.Exit(finishedExit)
@@ -677,14 +694,14 @@ func runBootChild(t *testing.T, dir string) {
 	t.Setenv("LYCAON_STORE_RETENTION", "0")
 	boot := func(name, dump string) {
 		t.Run(name, func(t *testing.T) {
-			opts := []Option{WithLLMClient(crashTurnScript())}
+			opts := []wiring.Option{wiring.WithLLMClient(&crashTurnModel{})}
 			var stagingDeletes chan struct{}
 			if dump == crashBoot1 && len(staging) > 0 {
 				// The crashed turn's staging belongs to the background snapshot sweep.
 				stagingDeletes = make(chan struct{}, 1)
 				opts = append(opts, observeCrashStagingDeletes(stagingDeletes))
 			}
-			h := BuildForTestAt(t, dir, opts...)
+			h := wiring.BuildForTestAt(t, dir, opts...)
 			h.Start(t)
 			waitForOutboxDrained(t, h)
 			if stagingDeletes != nil {
@@ -712,7 +729,7 @@ type promptLine struct {
 	Codes      []string        `json:"codes,omitempty"`
 }
 
-func assembledPrompt(t *testing.T, h *Harness, dir string) []promptLine {
+func assembledPrompt(t *testing.T, h *wiring.Harness, dir string) []promptLine {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(dir, crashSession))
 	testutil.FailErr(t, "read session id", err)
@@ -759,8 +776,14 @@ type crashChild struct {
 // runCrashChild runs this binary in mode on dir; it is safe to call from any
 // goroutine.
 func runCrashChild(mode, dir, killAt string) (crashChild, error) {
-	child := exec.Command(os.Args[0], "-test.run=^TestTurnSurvivesKillAtEveryCommitPoint$", "-test.count=1", "-test.v")
-	child.Env = append(os.Environ(), crashModeEnv+"="+mode, crashDirEnv+"="+dir, crashAtEnv+"="+killAt)
+	return runChildTest("TestTurnSurvivesKillAtEveryCommitPoint", mode+" at "+killAt,
+		crashModeEnv+"="+mode, crashDirEnv+"="+dir, crashAtEnv+"="+killAt)
+}
+
+// runChildTest runs one test of this binary in a process of its own.
+func runChildTest(test, step string, env ...string) (crashChild, error) {
+	child := exec.Command(os.Args[0], "-test.run=^"+test+"$", "-test.count=1", "-test.v")
+	child.Env = append(os.Environ(), env...)
 	output, err := child.CombinedOutput()
 	var exited *exec.ExitError
 	switch {
@@ -769,7 +792,7 @@ func runCrashChild(mode, dir, killAt string) (crashChild, error) {
 	case errors.As(err, &exited):
 		return crashChild{code: exited.ExitCode(), output: string(output)}, nil
 	}
-	return crashChild{}, fmt.Errorf("%s child at %q: %w\n%s", mode, killAt, err, output)
+	return crashChild{}, fmt.Errorf("child %s: %w\n%s", step, err, output)
 }
 
 func readCommitPoints(t *testing.T, dir string) []string {
@@ -788,7 +811,7 @@ func readCommitPoints(t *testing.T, dir string) []string {
 
 // waitForOutboxDrained returns once delivery has emptied the outbox; the test
 // deadline bounds it.
-func waitForOutboxDrained(t *testing.T, h *Harness) {
+func waitForOutboxDrained(t *testing.T, h *wiring.Harness) {
 	t.Helper()
 	for {
 		var queued int

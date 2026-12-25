@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -67,8 +68,11 @@ func (m *Service) HasRequest(ctx context.Context, sess *api.Session, history []a
 }
 
 // A watch supplies its own request. Its visible prompt anchors receipts without
-// ranking the host text as a person's instruction.
+// ranking the host text as a person's instruction. A request answered on its card
+// opens there. A prompt that only attaches something opens a request without text,
+// unless the chat has one with text.
 func requestOpening(history []api.Message, request workflowfacts.ResolvedWorkflowRequest, recovery bool) (string, string) {
+	wordless := ""
 	for i := len(history) - 1; i >= 0; i-- {
 		msg := history[i]
 		if msg.Kind == api.MessageKindStandingWatchPrompt && msg.Origin == api.MessageOriginHost && api.IsUserIntentMessage(msg) &&
@@ -81,6 +85,9 @@ func requestOpening(history []api.Message, request workflowfacts.ResolvedWorkflo
 		if request.RunID != "" && msg.WorkflowRunID != request.RunID {
 			continue
 		}
+		if card := msg.WorkflowFeedback; card != nil && card.PhaseID == runstate.WorkflowRequestFeedbackID && card.Answer != "" && request.Text != "" {
+			return msg.ID, request.Text
+		}
 		// Recovery resumes the visible turn. A wake may reuse a later direction.
 		if recovery && !api.IsUserIntentMessage(msg) {
 			continue
@@ -88,9 +95,12 @@ func requestOpening(history []api.Message, request workflowfacts.ResolvedWorkflo
 		if isUserInstruction(msg) {
 			return msg.ID, strings.TrimSpace(api.MessageUserInstructionContent(msg))
 		}
+		if wordless == "" && api.IsUserInstructionMessage(msg) {
+			wordless = strings.TrimSpace(msg.ID)
+		}
 	}
 	if request.Text == "" {
-		return "", ""
+		return wordless, ""
 	}
 	return request.OpeningMessageID, request.Text
 }

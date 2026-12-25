@@ -28,7 +28,7 @@ func TestSetModePublishesRootLifecycleAndRejectsWorkerChanges(t *testing.T) {
 	testutil.FailErr(t, "create Ask chat", err)
 	worker, err := sessions.Sessions.CreateChild(ctx, root, api.SpawnChildRequest{AgentType: "repo-researcher"})
 	testutil.FailErr(t, "create worker chat", err)
-	_, err = sessions.Turns.BeginTurn(ctx, store.TurnStart{SessionID: root.ID, ProjectID: root.ProjectID, Origin: store.TurnOriginUser})
+	_, err = sessions.Turns.BeginTurn(ctx, store.TurnStart{SessionID: root.ID, ProjectID: root.ProjectID, Origin: store.TurnOriginUser, SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, sessions.DB(), root.ID, string(store.TurnOriginUser))}})
 	testutil.FailErr(t, "begin Ask turn", err)
 	testutil.FailErr(t, "deliver setup events", outbox.Wait(ctx))
 

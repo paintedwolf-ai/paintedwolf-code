@@ -19,11 +19,13 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/guidancedelivery"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -397,23 +399,24 @@ func seedArgs(labels ...string) map[string]any {
 
 func deliverRealWorkerKick(t *testing.T, h fittedSessionHarness, jobID, digest string, result *anchor.FinishedWorker) {
 	t.Helper()
-	h.jobs.deliver(t, h.mgr, h.sess.ID, jobID, digest, result)
+	h.jobs.deliver(t, h, jobID, digest, result)
 }
 
 // settledAttempt is the job claim each delivered worker result settles.
 const settledAttempt = 1
 
-// settledRounds reports each delivered worker's settled round to its
-// coordinator, as the worker roster does, so worker guidance can tie a result
-// to the live claim.
+// settledRounds reports each finished worker round to its coordinator, as the
+// worker roster does, so worker guidance can tie a result to the live claim.
 type settledRounds struct {
 	mu      sync.Mutex
 	notices map[string]anchor.FinishedWorker
+	digests map[string]string
 }
 
 func newSettledRounds(mgr *session.Host) *settledRounds {
-	r := &settledRounds{notices: map[string]anchor.FinishedWorker{}}
+	r := &settledRounds{notices: map[string]anchor.FinishedWorker{}, digests: map[string]string{}}
 	mgr.SetWorkerResultNotices(r.notice)
+	mgr.Coordinator.Guidance.PresentOwed(owedresults.KindWorkerResult, r.present)
 	return r
 }
 
@@ -427,23 +430,42 @@ func (r *settledRounds) notice(_ context.Context, jobID string) (*anchor.Finishe
 	return &notice, settledAttempt, nil
 }
 
-// deliver settles the job's round and delivers its result under that claim.
-// Without a result the round settles unacknowledged.
-func (r *settledRounds) deliver(t *testing.T, mgr *session.Host, sessionID, jobID, digest string, result *anchor.FinishedWorker) {
+func (r *settledRounds) present(_ context.Context, _ string, entry guidancedelivery.OwedEntry) (guidancedelivery.OwedNotice, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return guidancedelivery.OwedNotice{
+		Anchor:    anchor.WorkerTaskFinished,
+		Envelope:  anchor.Envelope{Subject: entry.SourceID, WorkerDigest: r.digests[entry.SourceID], WorkerAttempt: settledAttempt},
+		WorkerJob: entry.SourceID,
+		Result:    r.notices[entry.SourceID].Vars(),
+	}, nil
+}
+
+// deliver finishes the job, which leaves its session owed the result, and shows
+// what is owed. Without a result the round settles unacknowledged.
+func (r *settledRounds) deliver(t *testing.T, h fittedSessionHarness, jobID, digest string, result *anchor.FinishedWorker) {
 	t.Helper()
 	notice := anchor.FinishedWorker{Worker: "implementer", LegStatus: "complete", Disposition: "none", Acknowledged: false}
 	if result != nil {
 		notice = *result
 	}
 	r.mu.Lock()
-	r.notices[jobID] = notice
+	r.notices[jobID], r.digests[jobID] = notice, digest
 	r.mu.Unlock()
-	mgr.Coordinator.Guidance.Emit(t.Context(), sessionID, anchor.WorkerTaskFinished, anchor.Envelope{
-		Subject:       jobID,
-		WorkerDigest:  digest,
-		WorkerAttempt: settledAttempt,
-	})
-	testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(t.Context(), sessionID))
+	stored, err := json.Marshal(wire.WorkerResult{Status: notice.LegStatus, Summary: digest})
+	testutil.FailErr(t, "encode worker result", err)
+	now := time.Now().UTC()
+	tx, err := h.store.DB().BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin finished job", err)
+	_, err = tx.ExecContext(t.Context(), `
+		INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, result_json, created_at)
+		VALUES(?, ?, ?, 'implementer', 'complete', 'p', 'b', ?, ?)`,
+		jobID, testdbseed.DefaultProjectID, h.sess.ID, string(stored), now.Format(time.RFC3339Nano))
+	testutil.FailErr(t, "finish job", err)
+	testutil.FailErr(t, "owe the result", owedresults.OpenTx(t.Context(), tx, h.sess.ID,
+		owedresults.Occurrence{Kind: owedresults.KindWorkerResult, SourceID: jobID, Attempt: settledAttempt}, now))
+	testutil.FailErr(t, "commit finished job", tx.Commit())
+	testutil.FailErr(t, "DeliverPending", h.mgr.Coordinator.Guidance.DeliverPending(t.Context(), h.sess.ID, nil))
 }
 
 func appendResolvedWake(t *testing.T, h fittedSessionHarness) {

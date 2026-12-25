@@ -245,3 +245,20 @@ func InsertWorkerRound(t testing.TB, sqlDB store, jobID string) {
 	_, err = sqlDB.ExecContext(t.Context(), `UPDATE workers SET next_round_ordinal = next_round_ordinal + 1 WHERE id = ?`, workerID)
 	testutil.FailErr(t, "advance the worker's rounds", err)
 }
+
+// InsertPromptReceipt seeds the claimed receipt that a turn of the given origin
+// begins from, and returns its ID.
+func InsertPromptReceipt(t testing.TB, sqlDB store, sessionID, origin string) string {
+	t.Helper()
+	id, now := uuid.NewString(), formatTime(time.Now().UTC())
+	_, err := sqlDB.ExecContext(t.Context(), `
+		INSERT INTO prompt_submissions (
+			id, session_id, admission_seq, project_id, input_digest, input_json, status, claim_token, created_at, started_at, origin, submitted_by
+		)
+		SELECT ?1, id, (SELECT COALESCE(MAX(admission_seq), 0) + 1 FROM prompt_submissions WHERE session_id = ?2),
+			project_id, 'digest', '{}', 'running', ?1, ?3, ?3, ?4, CASE WHEN ?4 = 'user' THEN owner_person_id END
+		FROM sessions WHERE id = ?2
+	`, id, sessionID, now, origin)
+	testutil.FailErr(t, "insert prompt receipt", err)
+	return id
+}

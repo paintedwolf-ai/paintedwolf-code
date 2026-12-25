@@ -24,7 +24,6 @@ type observedWakeEvent struct {
 	Anchor  anchor.ID
 	Reason  string
 	Subject string
-	ScanID  string
 }
 
 type wakeRecorder struct {
@@ -83,7 +82,7 @@ func attachRecorder(deps *LoopDeps) *wakeRecorder {
 		return nil, nil
 	}
 	deps.QueueInform = func(_ context.Context, _ string, inform anchor.ID, env anchor.Envelope) {
-		rec.record(observedWakeEvent{Channel: "inform", Anchor: inform, Reason: string(inform), Subject: env.Subject, ScanID: env.ScanID})
+		rec.record(observedWakeEvent{Channel: "inform", Anchor: inform, Reason: string(inform), Subject: env.Subject})
 	}
 	return rec
 }
@@ -106,6 +105,23 @@ func assertExactWake(t *testing.T, name string, rec *wakeRecorder, wantAnchor an
 	}
 	if len(evs) > 1 {
 		t.Fatalf("%s: observed %d duplicate/extra wakes (all=%+v), want 1", name, len(evs)-1, evs)
+	}
+}
+
+// openTurn keeps the session's turn open until the test ends.
+func openTurn(t *testing.T, loop *LoopEngine, sessionID string) {
+	t.Helper()
+	t.Cleanup(loop.Admission.BeginPromptExecution(context.Background(), sessionID))
+}
+
+// assertQueuedOwedWake fails unless the open turn keeps the one wake that shows
+// the session what it is owed.
+func assertQueuedOwedWake(t *testing.T, loop *LoopEngine, rec *wakeRecorder, sessionID string, want OwedResult) {
+	t.Helper()
+	queued := loop.Nudges.sessionPendingQueue(sessionID)
+	pending, ok := queued.peek()
+	if !ok || !pending.owed || pending.wake != want.Wake || pending.legID != want.Subject || len(rec.snapshot()) != 0 {
+		t.Fatalf("queued wake = %+v ok=%v events=%+v, want one for %+v", pending, ok, rec.snapshot(), want)
 	}
 }
 
@@ -198,6 +214,7 @@ func TestReleasedWaitTimeoutRacingCompletion(t *testing.T) {
 	t.Cleanup(func() { loop.ForgetSession(ctx, "s05") })
 	deps := busyWaitLoopDeps()
 	rec := attachRecorder(&deps)
+	owed := trackOwed(&deps)
 	loop.SetDeps(deps)
 	res, err := runReleasedWait(t, loop, nil, "s05", map[string]any{
 		"timeout_ms": 60_000,
@@ -207,11 +224,12 @@ func TestReleasedWaitTimeoutRacingCompletion(t *testing.T) {
 	if res.Status != "parked" {
 		t.Fatalf("status = %q, want parked", res.Status)
 	}
-	loop.Nudges.NudgeAfterWorkerJobTerminal(ctx, "s05", "job-race", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+	openTurn(t, loop, "s05")
+	owed.finish(t, loop, "s05", finishedWorker("job-race"))
 	if loop.Waits.IsSleeping("s05") {
 		t.Fatal("expected s05 sleep to end on worker completion")
 	}
-	assertExactWake(t, "timeout_racing_completion", rec, anchor.WorkerTaskFinished)
+	assertQueuedOwedWake(t, loop, rec, "s05", finishedWorker("job-race"))
 }
 
 // Budget request: feedback/budget wake resolves parked wait once.
@@ -252,6 +270,7 @@ func TestReleasedWaitOverlayPriority(t *testing.T) {
 	deps := busyWaitLoopDeps()
 	deps.HostWakeOverlayPromoteDue = func(context.Context, string) bool { return true }
 	rec := attachRecorder(&deps)
+	owed := trackOwed(&deps)
 	loop.SetDeps(deps)
 	res, err := runReleasedWait(t, loop, nil, "s07", map[string]any{
 		"conditions": []any{
@@ -263,11 +282,12 @@ func TestReleasedWaitOverlayPriority(t *testing.T) {
 	if res.Status != "parked" || len(res.Conditions) != 2 || res.Conditions[1].Kind != "overlay_promote_pending" {
 		t.Fatalf("overlay_priority initial res = %+v", res)
 	}
-	loop.Nudges.NudgeAfterWorkerJobTerminal(ctx, "s07", "job-overlay", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+	openTurn(t, loop, "s07")
+	owed.finish(t, loop, "s07", finishedWorker("job-overlay"))
 	if loop.Waits.IsSleeping("s07") {
 		t.Fatal("expected s07 sleep to end with overlay_promote_pending priority")
 	}
-	assertExactWake(t, "overlay_priority", rec, anchor.WorkerTaskFinished)
+	assertQueuedOwedWake(t, loop, rec, "s07", finishedWorker("job-overlay"))
 }
 
 // Zero handles: wait with no conditions uses default timer/worker subscription.
@@ -317,6 +337,7 @@ func TestReleasedWaitTwoScansOneFinishes(t *testing.T) {
 	deps.ParentWorkerReading = idleParentReading
 	deps.ScanCycleOpen = func(context.Context, string) bool { return true }
 	rec := attachRecorder(&deps)
+	owed := trackOwed(&deps)
 	loop.SetDeps(deps)
 	res, err := runReleasedWait(t, loop, nil, "s10", map[string]any{
 		"conditions": []any{map[string]any{"kind": "scan_done"}},
@@ -325,14 +346,12 @@ func TestReleasedWaitTwoScansOneFinishes(t *testing.T) {
 	if res.Status != "parked" {
 		t.Fatalf("status = %q, want parked", res.Status)
 	}
-	loop.Nudges.NudgeScanFinished(ctx, "s10", "scan-1", anchor.Envelope{ScanID: "scan-1", ScanStatus: "complete"})
+	openTurn(t, loop, "s10")
+	owed.finish(t, loop, "s10", finishedScan("scan-1"))
 	if loop.Waits.IsSleeping("s10") {
 		t.Fatal("expected s10 to wake on first finishing scan")
 	}
-	assertExactWake(t, "two_scans_one_finishes", rec, anchor.ScanFinished)
-	if rec.snapshot()[0].ScanID != "scan-1" {
-		t.Fatalf("woke scan_id = %q, want scan-1", rec.snapshot()[0].ScanID)
-	}
+	assertQueuedOwedWake(t, loop, rec, "s10", finishedScan("scan-1"))
 }
 
 // Dispatched workers idle with every result accounted: all_workers_idle satisfies immediately.
@@ -361,6 +380,7 @@ func TestReleasedWaitWorkerReusedSecondJob(t *testing.T) {
 	deps := busyWaitLoopDeps()
 	deps.WorkerName = func(context.Context, string) string { return "worker-alpha" }
 	rec := attachRecorder(&deps)
+	owed := trackOwed(&deps)
 	loop.SetDeps(deps)
 	res, err := runReleasedWait(t, loop, nil, "s12", map[string]any{
 		"conditions": []any{map[string]any{"kind": "next_worker_done", "handles": []any{"worker-alpha"}}},
@@ -369,11 +389,12 @@ func TestReleasedWaitWorkerReusedSecondJob(t *testing.T) {
 	if res.Status != "parked" {
 		t.Fatalf("status = %q, want parked", res.Status)
 	}
-	loop.Nudges.NudgeAfterWorkerJobTerminal(ctx, "s12", "job-2-of-worker-alpha", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+	openTurn(t, loop, "s12")
+	owed.finish(t, loop, "s12", finishedWorker("job-2-of-worker-alpha"))
 	if loop.Waits.IsSleeping("s12") {
 		t.Fatal("expected s12 to wake when reused worker-alpha finished job-2")
 	}
-	assertExactWake(t, "worker_reused_second_job", rec, anchor.WorkerTaskFinished)
+	assertQueuedOwedWake(t, loop, rec, "s12", finishedWorker("job-2-of-worker-alpha"))
 }
 
 // A refusal while the process keeps running: released evaluator wakes on ProcessRefused.
@@ -427,14 +448,19 @@ func TestReleasedWaitLeaseRecoveredAcrossRestart(t *testing.T) {
 	t.Cleanup(func() { loop2.ForgetSession(ctx, "s14") })
 	deps2 := busyWaitLoopDeps()
 	rec2 := attachRecorder(&deps2)
+	owed := trackOwed(&deps2)
 	loop2.SetDeps(deps2)
+	loop2.Subscriptions.SetWaitStore(waitStore)
 	testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(ctx, loop2.Subscriptions, waitStore))
 	if !loop2.Waits.IsSleeping("s14") {
 		t.Fatal("expected s14 to be sleeping after RecoverWaitLeases")
 	}
-	loop2.Nudges.NudgeAfterWorkerJobTerminal(ctx, "s14", "job-after-restart", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+	openTurn(t, loop2, "s14")
+	owed.finish(t, loop2, "s14", finishedWorker("job-after-restart"))
 	if loop2.Waits.IsSleeping("s14") {
 		t.Fatal("expected recovered s14 sleep to end on worker completion")
 	}
-	assertExactWake(t, "lease_recovered_across_restart", rec2, anchor.WorkerTaskFinished)
+	if winner, ready := loop2.Deliveries.waitWinner("s14"); !ready || winner.Condition.Kind != string(WaitTriggerNextWorkerDone) || len(rec2.snapshot()) != 0 {
+		t.Fatalf("recovered wait resumption = %+v ready=%v events=%+v", winner, ready, rec2.snapshot())
+	}
 }

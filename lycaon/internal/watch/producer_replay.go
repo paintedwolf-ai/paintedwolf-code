@@ -53,15 +53,12 @@ func replayProducerFacts(ctx context.Context, s *Store, reg Registration) error 
 	}
 	for _, fact := range facts {
 		handle, _ := fact.Evidence["handle"].(string)
-		var decision PresentationDecision
-		_, matched, err := recordObservation(ctx, s, reg.WatchID, fact, map[string]string{"process_done:" + handle: fact.OccurrenceID}, &decision)
+		_, matched, err := s.RecordMatch(ctx, reg.WatchID, fact, map[string]string{"process_done:" + handle: fact.OccurrenceID})
 		if err != nil {
 			return err
 		}
 		if matched {
-			if decision.TransferredKick {
-				notifyProcessKickTransfer(s, reg.Owner.SessionID, handle)
-			}
+			notifyProcessKickTransfer(s, reg.Owner.SessionID, handle)
 			notifyProcessObserve(s, reg.Owner.SessionID, handle)
 			if !req.Repeat {
 				return nil
@@ -101,7 +98,7 @@ func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, sna
 			handle, _ := fact.Evidence["worker"].(string)
 			cursors = map[string]string{decisionStatusCursorKey(handle): decisionStatusOpen}
 		}
-		if _, matched, err := recordObservation(ctx, s, reg.WatchID, fact, cursors, &PresentationDecision{}); err != nil || (matched && !reg.Lifecycle.Repeat) {
+		if _, matched, err := s.RecordMatch(ctx, reg.WatchID, fact, cursors); err != nil || (matched && !reg.Lifecycle.Repeat) {
 			return err
 		}
 	}

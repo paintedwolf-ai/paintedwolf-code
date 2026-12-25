@@ -36,7 +36,7 @@ func TestRecoveryJournalsPreserveDeviceReplay(t *testing.T) {
 	legacy.InputJSON = private
 	_, _, err = st.Submissions.PutPromptSubmission(ctx, legacy)
 	testutil.FailErr(t, "admit earlier prompt", err)
-	oldTurn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: private})
+	oldTurn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: private, SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(TurnOriginUser))}})
 	testutil.FailErr(t, "begin earlier turn", err)
 	_, err = st.DB().ExecContext(ctx, "UPDATE prompt_submissions SET input_json=? WHERE id=?", private, legacy.ID)
 	testutil.FailErr(t, "seed legacy submission", err)
@@ -77,7 +77,7 @@ func TestRecoveryJournalsPreserveDeviceReplay(t *testing.T) {
 	if !changed {
 		t.Fatal("missing queue edit")
 	}
-	turn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: private})
+	turn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: private, SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(TurnOriginUser))}})
 	testutil.FailErr(t, "begin turn", err)
 	replay, err := st.Submissions.GetPromptSubmission(ctx, sub.ID)
 	testutil.FailErr(t, "reopen same-device prompt", err)

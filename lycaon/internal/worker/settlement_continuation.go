@@ -88,6 +88,9 @@ type settlementOutcome struct {
 	nextJobID   string
 	nextRound   int64
 	nextRefused api.WorkerRoundNextRefused
+	// coordinatorKnows reports a round the coordinator stopped or redirected
+	// itself, with no refused instruction to tell it about.
+	coordinatorKnows bool
 }
 
 func (s *SQLStore) settleWorkerRoundTx(
@@ -181,6 +184,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 	}
 
 	decision := workerstate.DecideSettlement(facts)
+	coordinatorKnows := facts.JobCanceled && w.StoppedByCoordinator != 0 && decision.Refused == ""
 	if !decision.AdmitNext || s.records == nil {
 		if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
 			SettledAt:    db.NullString(completedAt),
@@ -191,16 +195,14 @@ func (s *SQLStore) settleWorkerRoundTx(
 		}); err != nil {
 			return settlementOutcome{}, err
 		}
-		// The coordinator knows how a round it stopped itself ended. A refused
-		// instruction is news to it.
-		if facts.JobCanceled && w.StoppedByCoordinator != 0 && decision.Refused == "" {
+		if coordinatorKnows {
 			if _, err := q.AccountWorkerResultsByJob(ctx, db.AccountWorkerResultsByJobParams{
 				OperationID: "settlement:" + jobID + ":stopped", AccountedAt: db.NullString(completedAt), JobID: jobID,
 			}); err != nil {
 				return settlementOutcome{}, err
 			}
 		}
-		return settlementOutcome{nextRefused: decision.Refused}, nil
+		return settlementOutcome{nextRefused: decision.Refused, coordinatorKnows: coordinatorKnows}, nil
 	}
 
 	nextJobID := NextRoundJobID(jobID)
@@ -245,7 +247,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, nextJobID); err != nil {
 		return settlementOutcome{}, err
 	}
-	return settlementOutcome{nextJobID: nextJobID, nextRound: receipt.Ordinal}, nil
+	return settlementOutcome{nextJobID: nextJobID, nextRound: receipt.Ordinal, coordinatorKnows: coordinatorKnows}, nil
 }
 
 func buildContinuationTask(settled *api.WorkerTask, nextJobID string) api.WorkerTask {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -28,6 +29,9 @@ func truncateMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, sessionID, 
 		return 0, nil, nil, err
 	}
 	if err := qtx.DeleteCompactionView(ctx, sessionID); err != nil {
+		return 0, nil, nil, err
+	}
+	if err := owedresults.ReopenForRewindTx(ctx, tx, sessionID, anchorOrd); err != nil {
 		return 0, nil, nil, err
 	}
 	pendingRows, err := qtx.ListSessionPendingCompactionSpillRefs(ctx, sessionID)

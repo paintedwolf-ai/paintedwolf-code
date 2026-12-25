@@ -784,10 +784,6 @@ func TestOpenOutcomeFollowedByCompletionThroughPersistenceTranscriptAndNotices(t
 	if len(tail1) != 1 || tail1[0].WorkerID != "job-open-1" {
 		t.Fatalf("round 1 live tail = %+v, want live instruction for job-open-1", tail1)
 	}
-	notices1 := workercompletion.CurrentWorkerNotices(append(append([]api.Message(nil), afterRound1...), tail1...))
-	if len(notices1) != 1 || notices1[0] != kick1.ID {
-		t.Fatalf("round 1 CurrentWorkerNotices = %v, want [%s]", notices1, kick1.ID)
-	}
 
 	// Coordinator replies, then spawns follow-up Round 2 on the same child session that finishes complete.
 	testutil.FailErr(t, "append assistant turn", messages.Transcript.AppendMessages(t.Context(), parent.ID, api.Message{
@@ -841,9 +837,5 @@ func TestOpenOutcomeFollowedByCompletionThroughPersistenceTranscriptAndNotices(t
 	tail2 := api.LiveHostSignalTailMessages(afterRound2)
 	if len(tail2) != 1 || tail2[0].WorkerID != "job-complete-2" {
 		t.Fatalf("round 2 live tail = %+v, want live instruction for job-complete-2", tail2)
-	}
-	notices2 := workercompletion.CurrentWorkerNotices(append(append([]api.Message(nil), afterRound2...), tail2...))
-	if len(notices2) != 1 || notices2[0] != kick2.ID {
-		t.Fatalf("round 2 CurrentWorkerNotices = %v, want [%s]", notices2, kick2.ID)
 	}
 }

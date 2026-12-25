@@ -137,7 +137,15 @@ func (r *Runtime) OnWorkflowPhaseReenter(ctx context.Context, rc *workflowphases
 		slog.WarnContext(ctx, "phase re-enter kick is not a catalog anchor", "session_id", rc.SessionID, "phase", def.ID, "kick", kickID)
 		return
 	}
-	r.deps.Sessions.Manager.Coordinator.Guidance.Emit(ctx, rc.SessionID, id, r.deps.Sessions.Manager.Workers.Results.EnvelopeForTerminal(ctx, rc.SessionID, ""))
+	if id == anchor.WorkerTaskFinished || id == anchor.LegFinished {
+		// The session's owed row shows the finished worker.
+		return
+	}
+	env, err := r.deps.Sessions.Manager.Workers.Results.EnvelopeForTerminal(ctx, rc.SessionID, "")
+	if err != nil {
+		slog.WarnContext(ctx, "emit phase re-enter kick without its worker's facts", "session_id", rc.SessionID, "phase", def.ID, "error", err)
+	}
+	r.deps.Sessions.Manager.Coordinator.Guidance.Emit(ctx, rc.SessionID, id, env)
 }
 
 // OnWorkflowPhaseAutoAdvanced manages coordinator nudges and topology starts on auto-advance.

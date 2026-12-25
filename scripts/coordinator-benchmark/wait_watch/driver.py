@@ -239,11 +239,7 @@ def _observe_product_identities(storage_snap: dict[str, Any]) -> tuple[dict[str,
     else:
         limitations.append("product_occurrence_id_not_exposed_in_storage")
 
-    claims = tables.get("watch_presentation_claims") or []
-    if claims and claims[-1].get("claim_id"):
-        ids["claim_id"] = str(claims[-1]["claim_id"])
-        refs["claim_id"] = f"storage:watch_presentation_claims:{claims[-1]['claim_id']}"
-    elif ids["lease_id"]:
+    if ids["lease_id"]:
         ids["claim_id"] = ids["lease_id"]
         refs["claim_id"] = f"storage:wait_leases:{ids['lease_id']}"
     else:

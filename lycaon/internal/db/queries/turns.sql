@@ -20,6 +20,24 @@ FROM turns
 JOIN turn_submissions ON turn_submissions.turn_id = turns.id
 WHERE turn_submissions.submission_id = ? AND turns.status = 'recovering';
 
+-- What each pending prompt opened: its turn, which every message of several
+-- prompts has, or the message stored under its own id. Empty when it opened
+-- nothing yet.
+-- name: ListPendingPromptOpenings :many
+SELECT receipt.id, receipt.status,
+       CAST(COALESCE(member.turn_id, message.id, '') AS TEXT) AS opening,
+       CAST(COALESCE(turns.status, '') AS TEXT) AS turn_status
+FROM prompt_submissions receipt
+LEFT JOIN turn_submissions member ON member.submission_id = receipt.id
+LEFT JOIN turns ON turns.id = member.turn_id
+LEFT JOIN messages message ON message.session_id = receipt.session_id AND message.id = receipt.id
+WHERE receipt.session_id = ? AND receipt.status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND receipt.origin = 'user'
+ORDER BY member.position, receipt.admission_seq;
+
 -- name: InsertTurn :exec
 INSERT INTO turns (
     id, session_id, project_id, origin, input_json, status, revision,
@@ -41,7 +59,7 @@ INSERT INTO worker_turns (worker_job_id, turn_id) VALUES (?, ?);
 -- name: GetTurn :one
 SELECT id, session_id, project_id, origin, input_json, status, revision,
        active_attempt_id, final_output_id, result_json, error,
-       created_at, updated_at, completed_at, progressed_at
+       created_at, updated_at, completed_at, progressed_at, stopped_by, loss_recovered
 FROM turns
 WHERE id = ?;
 
@@ -51,7 +69,8 @@ SELECT COALESCE(MAX(attempt), 0) + 1 FROM turn_attempts WHERE turn_id = ?;
 -- name: ResumeTurn :execrows
 UPDATE turns
 SET status = 'running', revision = revision + 1, active_attempt_id = ?,
-    error = '', updated_at = ?, completed_at = NULL
+    error = '', updated_at = ?, completed_at = NULL, stopped_by = '',
+    loss_recovered = CASE WHEN status = 'recovering' THEN loss_recovered ELSE 0 END
 WHERE id = ? AND status IN (
     -- codegen:TurnStatus.resumable:start
     'recovering', 'failed', 'interrupted'
@@ -140,6 +159,7 @@ SET status = sqlc.arg(status), revision = revision + 1,
     final_output_id = NULLIF(sqlc.arg(final_output_id), ''),
     result_json = NULLIF(sqlc.arg(result_json), ''), error = sqlc.arg(error),
     updated_at = sqlc.arg(updated_at), completed_at = sqlc.arg(completed_at),
+    stopped_by = sqlc.arg(stopped_by),
     progressed_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND active_attempt_id = sqlc.arg(active_attempt_id) AND status = 'running';
 
@@ -170,23 +190,37 @@ WHERE status = 'running' AND phase = 'finalizing'
       WHERE turns.active_attempt_id = turn_attempts.id AND turns.status = 'complete'
   );
 
--- name: CompleteSubmissionsForRecoveredTurns :exec
+-- name: CloseSubmissionsOfEndedTurns :exec
 UPDATE prompt_submissions
-SET status = 'complete',
+SET status = (
+        SELECT turns.status
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
     result_json = (
         SELECT turns.result_json
         FROM turn_submissions
         JOIN turns ON turns.id = turn_submissions.turn_id
         WHERE turn_submissions.submission_id = prompt_submissions.id
-          AND turns.status = 'complete'
     ),
-    error = '', completed_at = ?
+    error = (
+        SELECT turns.error
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
+    completed_at = ?
 WHERE status = 'running' AND EXISTS (
     SELECT 1
     FROM turn_submissions
     JOIN turns ON turns.id = turn_submissions.turn_id
     WHERE turn_submissions.submission_id = prompt_submissions.id
-      AND turns.status = 'complete'
+      AND turns.status NOT IN (
+          -- codegen:TurnStatus.unpublished:start
+          'running', 'recovering'
+          -- codegen:TurnStatus.unpublished:end
+      )
 );
 
 -- name: InterruptRunningTurnAttempts :exec
@@ -195,26 +229,34 @@ SET status = 'interrupted', error = 'host stopped during turn execution',
     updated_at = ?, completed_at = ?
 WHERE status = 'running';
 
+-- A turn the app lost runs again once; a turn lost again while recovered waits
+-- for the person. A closeout or grounding turn belongs to its worker job's
+-- claim, which runs it again. The app's own exit interrupted the last host turn
+-- on purpose, so that one always continues.
 -- name: RecoverRunningTurns :exec
 UPDATE turns
-SET status = CASE WHEN origin IN (
+SET status = CASE WHEN status = 'interrupted' OR (loss_recovered = 0 AND origin IN (
     -- codegen:TurnOrigin.resumable:start
-    'user', 'worker'
+    'user', 'loop_wake', 'worker'
     -- codegen:TurnOrigin.resumable:end
-) THEN 'recovering' ELSE 'interrupted' END,
+)) THEN 'recovering' ELSE 'interrupted' END,
     revision = revision + 1, updated_at = ?,
-    completed_at = CASE WHEN origin IN (
+    completed_at = CASE WHEN status = 'interrupted' OR (loss_recovered = 0 AND origin IN (
         -- codegen:TurnOrigin.resumable:start
-        'user', 'worker'
+        'user', 'loop_wake', 'worker'
         -- codegen:TurnOrigin.resumable:end
-    ) THEN NULL ELSE ? END,
-    error = 'host stopped during turn execution'
-WHERE status = 'running';
+    )) THEN NULL ELSE ? END,
+    error = 'host stopped during turn execution',
+    stopped_by = CASE WHEN status = 'running' THEN 'app_loss' ELSE stopped_by END,
+    loss_recovered = CASE WHEN status = 'running' THEN 1 ELSE loss_recovered END
+WHERE status = 'running'
+   OR (origin = 'loop_wake' AND status = 'interrupted' AND stopped_by = 'app_exit'
+       AND EXISTS (SELECT 1 FROM session_turn_heads head WHERE head.turn_id = turns.id));
 
 -- name: ListRecoveringTurns :many
 SELECT id, session_id, project_id, origin, input_json, status, revision,
        active_attempt_id, final_output_id, result_json, error,
-       created_at, updated_at, completed_at, progressed_at
+       created_at, updated_at, completed_at, progressed_at, stopped_by, loss_recovered
 FROM turns
 WHERE status = 'recovering'
 ORDER BY created_at, id
@@ -236,8 +278,16 @@ WHERE turns.session_id = sqlc.arg(target_session_id) AND turns.id IN (
       AND message.session_id = sqlc.arg(target_session_id) AND message.ord >= sqlc.arg(ord)
 );
 
--- name: GetLatestTurnStatus :one
-SELECT turn.status FROM session_turn_heads head
+-- A job whose turn the app lost twice is not claimed again.
+-- name: WorkerJobTurnLostAgain :one
+SELECT EXISTS (
+    SELECT 1 FROM worker_turns link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.worker_job_id = ? AND turn.origin = 'worker'
+      AND turn.status = 'interrupted' AND turn.stopped_by = 'app_loss'
+);
+
+-- name: GetLatestTurnState :one
+SELECT turn.status, turn.origin, turn.stopped_by FROM session_turn_heads head
 JOIN turns turn ON turn.id = head.turn_id
 WHERE head.session_id = ?;
 

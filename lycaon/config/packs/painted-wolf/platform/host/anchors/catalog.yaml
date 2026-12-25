@@ -51,6 +51,7 @@ anchors:
         batch_phase: { type: string }
         pending_overlays: { type: int }
         partial_workers: { type: int }
+        worker_result: { type: object }
     dedup:
       key: leg_finished
       omit_inform_when: [board_reinjected]
@@ -181,7 +182,7 @@ anchors:
 
   - id: scan.finished
     title: Scan finished
-    description: Security scan reaches terminal while an agent waits on scan_done.
+    description: Security scan reaches terminal in a session that has not been shown it.
     trigger_class: wait_trigger
     surface: coordinator
     planes: [inform]

@@ -16,7 +16,7 @@ type Sessions interface {
 }
 
 type SubmissionsStore interface {
-	ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error)
+	ListRunnablePromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error)
 }
 type Workspace interface {
 	CheckReady(context.Context, string) error

@@ -200,9 +200,6 @@ type waitMatchInput struct {
 	OverlayPromoteDue bool
 	// NeedsDecision unblocks the coordinator before sibling work settles.
 	NeedsDecision bool
-	// CompletionNotOwed marks a completing job whose completion is already
-	// settled at wake admission time so it cannot satisfy a parked wait.
-	CompletionNotOwed bool
 }
 
 func (in waitMatchInput) wholeSetUnknown() bool {
@@ -247,9 +244,6 @@ func waitEventMatches(triggers []WaitTrigger, in waitMatchInput) bool {
 		_, ok := runningWorkerCondition(set, in.WorkerHandles, in.workerHandle(in.Subject))
 		return ok
 	case anchor.WorkerTaskFinished, anchor.LegFinished:
-		if in.CompletionNotOwed {
-			return false
-		}
 		if in.OverlayPromoteDue {
 			if _, ok := set[WaitTriggerOverlayPromote]; ok {
 				return true
@@ -333,9 +327,6 @@ func waitConditionForWake(triggers []WaitTrigger, in waitMatchInput) (awaitstore
 		trigger, ok := runningWorkerCondition(set, in.WorkerHandles, handle)
 		return awaitstore.Condition{Kind: string(trigger), Handles: []string{handle}, Outcome: outcome}, ok
 	case anchor.WorkerTaskFinished, anchor.LegFinished:
-		if in.CompletionNotOwed {
-			return awaitstore.Condition{}, false
-		}
 		if in.OverlayPromoteDue {
 			if _, ok := set[WaitTriggerOverlayPromote]; ok {
 				return awaitstore.Condition{Kind: string(WaitTriggerOverlayPromote), Outcome: awaitstore.OutcomeSatisfied}, true
@@ -457,4 +448,6 @@ type HostWakeActionableInput struct {
 	Env             anchor.Envelope
 	// PostTurnDrain marks wakes released after a host prompt.
 	PostTurnDrain bool
+	// Owed marks a wake for a result the session has not been shown.
+	Owed bool
 }

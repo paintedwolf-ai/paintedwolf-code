@@ -3,6 +3,7 @@ package workeroutcomes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 
@@ -32,11 +33,8 @@ type SessionLimits interface {
 	Effective(context.Context, *api.Session) settings.SessionLimits
 }
 
-type WorkerPresentation func(ctx context.Context, sessionID, jobID string) (attempt int, presented bool, err error)
-
 type Results struct {
-	presentation   WorkerPresentation
-	tasks          TaskReader
+	tasks          JobReader
 	summaries      SummaryProjection
 	cancellations  CancellationProjection
 	proofs         TerminalProofs
@@ -56,8 +54,7 @@ type Results struct {
 type ResultNotices func(ctx context.Context, jobID string) (notice *anchor.FinishedWorker, attempt int, err error)
 
 type ResultPorts struct {
-	Presentation   WorkerPresentation
-	Tasks          TaskReader
+	Tasks          JobReader
 	Summaries      SummaryProjection
 	Cancellations  CancellationProjection
 	Proofs         TerminalProofs
@@ -70,10 +67,10 @@ type ResultPorts struct {
 }
 
 func NewResults(ports ResultPorts) *Results {
-	return &Results{presentation: ports.Presentation, tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, digests: ports.Digests, sessions: ports.Sessions, limits: ports.Limits, closure: ports.Closure}
+	return &Results{tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, digests: ports.Digests, sessions: ports.Sessions, limits: ports.Limits, closure: ports.Closure}
 }
 func (m *Results) SetSummaries(summaries SummaryProjection) { m.summaries = summaries }
-func (m *Results) SetWorkers(tasks TaskReader)              { m.tasks = tasks }
+func (m *Results) SetWorkers(tasks JobReader)               { m.tasks = tasks }
 func (m *Results) SetProofs(proofs TerminalProofs)          { m.proofs = proofs }
 func (m *Results) SetDecisions(decisions WorkerDecisions)   { m.decisions = decisions }
 func (m *Results) SetWorkflowSource(source ActiveWorkflow)  { m.workflowSource = source }
@@ -107,35 +104,37 @@ func (m *Results) RecordTerminalProof(ctx context.Context, parentID, jobID, stat
 	if strings.TrimSpace(jobID) == "" {
 		return nil
 	}
-	if summary := m.workerSummaryStatusForJob(ctx, parentID, jobID); summary != "" {
+	summary, err := m.workerSummaryStatusForJob(ctx, parentID, jobID)
+	if err != nil {
+		return err
+	}
+	if summary != "" {
 		status = summary
 	}
 	return m.proofs.RecordWorkerTerminalProof(ctx, parentID, jobID, status)
 }
 
-func (m *Results) workerSummaryStatusForJob(ctx context.Context, parentID, jobID string) string {
-	if m == nil {
-		return ""
-	}
+func (m *Results) workerSummaryStatusForJob(ctx context.Context, parentID, jobID string) (string, error) {
 	tags, err := m.summaries.Tags(ctx, parentID)
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("read the worker's summary status: %w", err)
 	}
 	jobID = strings.TrimSpace(jobID)
 	for _, tag := range tags {
 		if strings.TrimSpace(tag.WorkerID) == jobID {
-			return strings.TrimSpace(string(tag.Status))
+			return strings.TrimSpace(string(tag.Status)), nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // EnvelopeForTerminal builds terminal worker identity and digest references;
-// result facts are read live at wake admission and kick delivery.
-func (m *Results) EnvelopeForTerminal(ctx context.Context, sessionID, completingJobID string) anchor.Envelope {
+// result facts are read live at wake admission and kick delivery. With an error
+// it returns what it could read.
+func (m *Results) EnvelopeForTerminal(ctx context.Context, sessionID, completingJobID string) (anchor.Envelope, error) {
 	var env anchor.Envelope
 	if m == nil {
-		return env
+		return env, nil
 	}
 	jobID := strings.TrimSpace(completingJobID)
 	if jobID == "" {
@@ -143,24 +142,25 @@ func (m *Results) EnvelopeForTerminal(ctx context.Context, sessionID, completing
 		jobID = m.workerCycleCompletingJobID(ctx, sessionID)
 	}
 	if jobID == "" {
-		return env
+		return env, nil
 	}
 	env.Subject = jobID
-	if task, ok := m.TaskByID(jobID); ok {
+	task, err := m.readJob(ctx, jobID)
+	if task != nil {
 		env.CompletedAt = task.CompletedAt
 	}
-	if digest := m.digests.Take(jobID); digest != "" {
+	if digest := m.digests.Digest(jobID); digest != "" {
 		env.WorkerDigest = digest
 	}
 	if m.decisions != nil {
-		req, ok, err := m.decisions.GetByJob(ctx, jobID)
-		if err != nil {
-			slog.WarnContext(ctx, "load worker decision for coordinator envelope", "job_id", jobID, "error", err)
+		req, ok, decisionErr := m.decisions.GetByJob(ctx, jobID)
+		if decisionErr != nil {
+			err = errors.Join(err, fmt.Errorf("read worker decision for %s: %w", jobID, decisionErr))
 		} else if ok {
 			env.WithWorkerDecision(req, m.workerName(ctx, jobID))
 		}
 	}
-	return env
+	return env, err
 }
 
 // workerCycleCompletingJobID returns completing_job_id from active-run worker_cycle scaffold vars.
@@ -184,14 +184,23 @@ func (m *Results) workerCycleCompletingJobID(ctx context.Context, sessionID stri
 	return strings.TrimSpace(jobID)
 }
 
-// TaskByID returns a worker job snapshot for outcome bridging.
-func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
+// readJob returns the job, or nil when there is none by that ID.
+func (m *Results) readJob(ctx context.Context, jobID string) (*api.WorkerTask, error) {
 	if m == nil || m.tasks == nil {
-		return SummaryInput{}, false
+		return nil, nil
 	}
-	task, ok := m.tasks.Get(jobID)
-	if !ok {
-		return SummaryInput{}, false
+	task, _, err := m.tasks.ReadTask(ctx, jobID)
+	if err != nil {
+		return nil, fmt.Errorf("read worker job %s: %w", jobID, err)
+	}
+	return task, nil
+}
+
+// TaskByID returns a worker job snapshot for outcome bridging.
+func (m *Results) TaskByID(ctx context.Context, jobID string) (SummaryInput, bool, error) {
+	task, err := m.readJob(ctx, jobID)
+	if err != nil || task == nil {
+		return SummaryInput{}, false, err
 	}
 	out := SummaryInput{
 		JobID:           task.ID,
@@ -217,7 +226,7 @@ func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
 		out.Report = workercompletion.ReportFromWire(task.Result.CompletionReport)
 		out.GroundingOut = task.Result.Grounding
 	}
-	return out, true
+	return out, true, nil
 }
 
 // ProjectResult projects a committed result to the parent transcript.
@@ -269,16 +278,13 @@ func (m *Results) ProjectFailure(ctx context.Context, task SummaryInput, failure
 
 // RoundRunning reports whether a job's round is still running, which keeps
 // its round notices actionable.
-func (m *Results) RoundRunning(jobID string) bool {
+func (m *Results) RoundRunning(ctx context.Context, jobID string) (bool, error) {
 	jobID = strings.TrimSpace(jobID)
 	if m == nil || m.tasks == nil || jobID == "" {
-		return true
+		return true, nil
 	}
-	task, ok := m.tasks.Get(jobID)
-	if !ok || task == nil {
-		return false
-	}
-	return task.Status.IsExecuting()
+	task, err := m.readJob(ctx, jobID)
+	return task != nil && task.Status.IsExecuting(), err
 }
 
 func (m *Results) workerName(ctx context.Context, jobID string) string {

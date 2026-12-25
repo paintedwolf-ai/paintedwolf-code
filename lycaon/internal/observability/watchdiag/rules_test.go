@@ -44,27 +44,6 @@ func cleanWatchObservation(base time.Time) Observation {
 				EvidenceRef: "ev-deliv-1",
 			},
 		},
-		Presentations: []PresentationFact{
-			{
-				ClaimID:         "claim-1",
-				WatchID:         "watch-clean-1",
-				Handle:          "bg-proc-1",
-				OccurrenceID:    "process_done:bg-proc-1",
-				OwnerSessionID:  "11111111-2222-3333-4444-555555555555",
-				RoutedSessionID: "11111111-2222-3333-4444-555555555555",
-				Kind:            "direct_wait",
-				Committed:       true,
-				TurnID:          "turn-1",
-				ClockDomain:     ClockDomainManual,
-				OwningSource: OwningSource{
-					Component:   "watch_presentation",
-					Phase:       "presentation_claim_commit",
-					ClockDomain: ClockDomainManual,
-					EvidenceRef: "ev-claim-1",
-				},
-				EvidenceRef: "ev-claim-1",
-			},
-		},
 		PublicationPhases: []PublicationPhaseFact{
 			{
 				SessionID:    "11111111-2222-3333-4444-555555555555",
@@ -137,8 +116,6 @@ func TestEvaluateInjectedContradictions(t *testing.T) {
 
 	t.Run("wrong_recipient_worker_job_id", func(t *testing.T) { assertWatchWrongRecipientWorkerJobId(t, base, evalAt) })
 
-	t.Run("duplicate_committed_presentation", func(t *testing.T) { assertWatchDuplicateCommittedPresentation(t, base, evalAt) })
-
 	t.Run("terminal_delivery_before_report_missing_phase", func(t *testing.T) { assertWatchTerminalDeliveryBeforeReportMissingPhase(t, base, evalAt) })
 
 	t.Run("terminal_delivery_before_report_premature_order", func(t *testing.T) { assertWatchTerminalDeliveryBeforeReportPrematureOrder(t, base, evalAt) })
@@ -146,7 +123,7 @@ func TestEvaluateInjectedContradictions(t *testing.T) {
 	t.Run("watch_turn_past_stop_fence_epoch", func(t *testing.T) { assertWatchWatchTurnPastStopFenceEpoch(t, base, evalAt) })
 
 	t.Run("watch_turn_past_stop_fence_timestamp", func(t *testing.T) { assertWatchWatchTurnPastStopFenceTimestamp(t, base, evalAt) })
-	t.Run("duplicate_committed_delivery_separate_from_presentations", func(t *testing.T) { assertWatchDuplicateCommittedDeliverySeparateFromPresentations(t, base, evalAt) })
+	t.Run("duplicate_committed_delivery", func(t *testing.T) { assertWatchDuplicateCommittedDelivery(t, base, evalAt) })
 
 	t.Run("truncated_or_incomplete_observation_reports_incomplete", func(t *testing.T) { assertWatchTruncatedOrIncompleteObservationReportsIncomplete(t, base, evalAt) })
 }
@@ -180,9 +157,7 @@ func assertWatchWrongRecipientWorkerJobId(t *testing.T, base, evalAt time.Time) 
 	obs := cleanWatchObservation(base)
 	obs.WorkerJobID = "job-owner-1"
 	obs.Deliveries[0].OwnerWorkerJobID = "job-owner-1"
-	obs.Deliveries[0].RoutedWorkerJobID = "job-owner-1"
-	obs.Presentations[0].OwnerWorkerJobID = "job-owner-1"
-	obs.Presentations[0].RoutedWorkerJobID = "job-wrong-2"
+	obs.Deliveries[0].RoutedWorkerJobID = "job-wrong-2"
 
 	findings := Evaluate(obs, evalAt)
 	if len(findings) != 1 {
@@ -192,48 +167,11 @@ func assertWatchWrongRecipientWorkerJobId(t *testing.T, base, evalAt time.Time) 
 	if f.RuleID != RuleWrongRecipient || f.Disposition != DispositionContradiction {
 		t.Fatalf("unexpected finding: %+v", f)
 	}
-	if f.Reason != "worker_job_id_mismatch" || f.ClaimID != "claim-1" {
+	if f.Reason != "worker_job_id_mismatch" {
 		t.Fatalf("unexpected worker job mismatch finding: %+v", f)
 	}
 	if f.Expected["owner_worker_job_id"] != "job-owner-1" || f.Observed["routed_worker_job_id"] != "job-wrong-2" {
 		t.Fatalf("unexpected expected/observed: expected=%+v observed=%+v", f.Expected, f.Observed)
-	}
-}
-
-func assertWatchDuplicateCommittedPresentation(t *testing.T, base, evalAt time.Time) {
-	obs := cleanWatchObservation(base)
-	obs.Presentations = append(obs.Presentations, PresentationFact{
-		ClaimID:         "claim-dup-2",
-		WatchID:         "watch-clean-1",
-		Handle:          "bg-proc-1",
-		OccurrenceID:    "process_done:bg-proc-1",
-		OwnerSessionID:  obs.SessionID,
-		RoutedSessionID: obs.SessionID,
-		Kind:            "watch_evidence",
-		Committed:       true,
-		TurnID:          "turn-2",
-		ClockDomain:     ClockDomainSystem,
-		OwningSource: OwningSource{
-			Component:   "watch_presentation",
-			Phase:       "presentation_claim_commit",
-			ClockDomain: ClockDomainSystem,
-			EvidenceRef: "ev-claim-2",
-		},
-		EvidenceRef: "ev-claim-2",
-	})
-	findings := Evaluate(obs, evalAt)
-	if len(findings) != 1 {
-		t.Fatalf("expected 1 finding, got %+v", findings)
-	}
-	f := findings[0]
-	if f.RuleID != RuleDuplicateCommittedPresentation || f.Disposition != DispositionContradiction {
-		t.Fatalf("unexpected finding: %+v", f)
-	}
-	if len(f.Sources) != 2 || f.Sources[0].ClaimID != "claim-1" || f.Sources[1].ClaimID != "claim-dup-2" {
-		t.Fatalf("expected both committed presentation sources, got %+v", f.Sources)
-	}
-	if f.Observed["max_committed_count"] != 2 {
-		t.Fatalf("expected max_committed_count=2, got %+v", f.Observed)
 	}
 }
 
@@ -344,7 +282,7 @@ func assertWatchWatchTurnPastStopFenceTimestamp(t *testing.T, base, evalAt time.
 	}
 }
 
-func assertWatchDuplicateCommittedDeliverySeparateFromPresentations(t *testing.T, base, evalAt time.Time) {
+func assertWatchDuplicateCommittedDelivery(t *testing.T, base, evalAt time.Time) {
 	obs := cleanWatchObservation(base)
 	obs.Deliveries = append(obs.Deliveries, DeliveryFact{
 		DeliveryID:      "deliv-dup-2",
@@ -381,20 +319,12 @@ func TestEvaluateZeroFalsePositivesOnBenignEvents(t *testing.T) {
 	base := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 	evalAt := base.Add(20 * time.Second)
 
-	t.Run("healthy_lag_uncommitted_delivery_and_claim", func(t *testing.T) {
+	t.Run("healthy_lag_uncommitted_delivery", func(t *testing.T) {
 		obs := cleanWatchObservation(base)
 		obs.LagPending = true
 		obs.Deliveries[0].Committed = false
 		obs.PublicationPhases = nil
-		obs.Presentations = append(obs.Presentations, PresentationFact{
-			ClaimID:         "claim-queued",
-			WatchID:         obs.WatchID,
-			Handle:          obs.Handle,
-			OccurrenceID:    "process_done:bg-proc-1",
-			OwnerSessionID:  obs.SessionID,
-			RoutedSessionID: obs.SessionID,
-			Committed:       false,
-		})
+
 		if got := Evaluate(obs, evalAt); len(got) != 0 {
 			t.Fatalf("healthy lag raised findings: %+v", got)
 		}
@@ -409,39 +339,9 @@ func TestEvaluateZeroFalsePositivesOnBenignEvents(t *testing.T) {
 		}
 	})
 
-	t.Run("late_receipt_lookup_and_history_reread", func(t *testing.T) {
-		obs := cleanWatchObservation(base)
-		obs.Presentations = append(obs.Presentations,
-			PresentationFact{
-				ClaimID:             "claim-1",
-				WatchID:             obs.WatchID,
-				Handle:              obs.Handle,
-				OccurrenceID:        "process_done:bg-proc-1",
-				OwnerSessionID:      obs.SessionID,
-				RoutedSessionID:     obs.SessionID,
-				Committed:           true,
-				IsLateReceiptLookup: true,
-			},
-			PresentationFact{
-				ClaimID:         "claim-1",
-				WatchID:         obs.WatchID,
-				Handle:          obs.Handle,
-				OccurrenceID:    "process_done:bg-proc-1",
-				OwnerSessionID:  obs.SessionID,
-				RoutedSessionID: obs.SessionID,
-				Committed:       true,
-				IsHistoryReread: true,
-			},
-		)
-		if got := Evaluate(obs, evalAt); len(got) != 0 {
-			t.Fatalf("late receipt lookup / history reread raised findings: %+v", got)
-		}
-	})
-
 	t.Run("healthy_coalescing", func(t *testing.T) {
 		obs := cleanWatchObservation(base)
 		obs.CoalescedCount = 4
-		obs.Presentations[0].CoalescedFrom = []string{"occ-1", "occ-2", "occ-3", "occ-4"}
 		if got := Evaluate(obs, evalAt); len(got) != 0 {
 			t.Fatalf("healthy coalescing raised findings: %+v", got)
 		}
@@ -450,16 +350,7 @@ func TestEvaluateZeroFalsePositivesOnBenignEvents(t *testing.T) {
 	t.Run("sse_reconnect_repaint", func(t *testing.T) {
 		obs := cleanWatchObservation(base)
 		obs.ReconnectRepaint = true
-		obs.Presentations = append(obs.Presentations, PresentationFact{
-			ClaimID:            "claim-1",
-			WatchID:            obs.WatchID,
-			Handle:             obs.Handle,
-			OccurrenceID:       "process_done:bg-proc-1",
-			OwnerSessionID:     obs.SessionID,
-			RoutedSessionID:    obs.SessionID,
-			Committed:          true,
-			IsReconnectRepaint: true,
-		})
+
 		if got := Evaluate(obs, evalAt); len(got) != 0 {
 			t.Fatalf("SSE reconnect repaint raised findings: %+v", got)
 		}

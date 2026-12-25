@@ -28,6 +28,7 @@ export const MESSAGE_KIND_MODEL_HISTORY: Readonly<Record<MessageKind, "included"
   "worker_continuation": "included",
   "worker_decision_answer": "included",
   "closeout_blocked": "excluded",
+  "prompt_not_restored": "excluded",
 };
 
 /** What Den draws for rows of a kind: a transcript item kind, or hidden. */
@@ -85,4 +86,5 @@ export const MESSAGE_KIND_DEN_PRESENTATION: Readonly<Record<MessageKind, Message
   "worker_continuation": "hidden",
   "worker_decision_answer": "workflow_feedback",
   "closeout_blocked": "host_notice",
+  "prompt_not_restored": "host_notice",
 };

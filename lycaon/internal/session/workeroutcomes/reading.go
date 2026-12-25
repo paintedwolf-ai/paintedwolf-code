@@ -99,7 +99,7 @@ func resolveGenerationReader(req ReadParentRequest) ParentGenerationReader {
 	return taskGenerationReader(req.Ledger)
 }
 
-func taskGenerationReader(tasks TaskReader) ParentGenerationReader {
+func taskGenerationReader(tasks any) ParentGenerationReader {
 	if gr, ok := tasks.(ParentGenerationReader); ok {
 		return gr
 	}

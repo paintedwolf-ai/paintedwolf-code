@@ -9,7 +9,7 @@ tier: builtin
 invariants:
   trigger_class: manifest_on_reenter
   fires_in:
-  - implement work→work re-enter (manifest on_reenter.inject_kick)
+  - the first opening after a worker finishes, fails or asks
   optional_vars:
   - evidence_digest
   - last_worker_decision_request

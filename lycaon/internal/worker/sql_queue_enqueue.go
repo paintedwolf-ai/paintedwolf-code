@@ -321,6 +321,11 @@ func requestWorkerStopByJob(ctx context.Context, q *SQLQueue, jobID string) (uns
 	return unsettledJobID, raced, err
 }
 
+func (q *SQLQueue) TurnLostAgain(ctx context.Context, jobID string) (bool, error) {
+	lost, err := q.store.queries.WorkerJobTurnLostAgain(ctx, jobID)
+	return lost != 0, err
+}
+
 // RequestClaimCancellation preserves a stopped attempt when runtime cleanup must be retried.
 func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
 	if claimed == nil || claimed.ClaimToken == "" {

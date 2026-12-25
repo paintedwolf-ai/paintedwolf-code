@@ -321,13 +321,14 @@ func TestQueuedReceiptClaimDoesNotDeadlockSessionSeenPublication(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	execution, err := st.Turns.BeginTurn(t.Context(), store.TurnStart{
 		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(store.TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin turn", err)
 	finished, err := st.Turns.FinishTurn(t.Context(), execution.Turn.ID, execution.Attempt.ID, store.TurnStatusComplete, "", "{}", "")
 	testutil.FailErr(t, "finish turn", err)
 	row, _, err := manager.Submissions.AdmitPrompt(t.Context(), sess.ID, uuid.NewString(), "queued", promptinput.Input{TurnKind: turnkind.User, Text: "queued"})
 	testutil.FailErr(t, "admit queued prompt", err)
-	manager.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "queued", row.AdmissionSeq, row.CreatedAt)
+	manager.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "queued", row.AdmissionSeq, row.CreatedAt, nil)
 	pending := &gatedPromptPending{manager: manager, writerHeld: make(chan struct{}), queueHeld: make(chan struct{})}
 	st.SetPromptPending(pending)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)

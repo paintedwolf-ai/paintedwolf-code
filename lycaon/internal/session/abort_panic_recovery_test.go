@@ -17,8 +17,10 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
+	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -109,17 +111,17 @@ func TestAbortStopsEntireSessionTreeAndClearsQueuedTurns(t *testing.T) {
 	testutil.FailErr(t, "create root", err)
 	child, err := st.Sessions.CreateChild(ctx, root, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create child", err)
-	const queuedReceiptID = "queued-child-turn"
+	const queuedReceiptID = "queued-root-turn"
 	_, _, err = st.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{
-		ID: queuedReceiptID, SessionID: child.ID, ProjectID: child.ProjectID,
-		InputDigest: "digest", InputJSON: `{"text":"next turn"}`,
-		Origin: store.PromptSubmissionOriginUser, SubmittedBy: child.OwnerPersonID,
+		ID: queuedReceiptID, SessionID: root.ID, ProjectID: root.ProjectID,
+		InputDigest: "digest", InputJSON: `{"turn_kind":"user","text":"next turn"}`,
+		Origin: store.PromptSubmissionOriginUser, SubmittedBy: root.OwnerPersonID,
 	})
 	testutil.FailErr(t, "put queued prompt receipt", err)
 	const runningReceiptID = "running-root-turn"
 	_, _, err = st.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{
 		ID: runningReceiptID, SessionID: root.ID, ProjectID: root.ProjectID,
-		InputDigest: "running-digest", InputJSON: `{"text":"active turn"}`,
+		InputDigest: "running-digest", InputJSON: `{"turn_kind":"user","text":"active turn"}`,
 		Origin: store.PromptSubmissionOriginUser, SubmittedBy: root.OwnerPersonID,
 	})
 	testutil.FailErr(t, "put running prompt receipt", err)
@@ -128,12 +130,12 @@ func TestAbortStopsEntireSessionTreeAndClearsQueuedTurns(t *testing.T) {
 	if !claimed {
 		t.Fatal("running prompt receipt was not claimed")
 	}
-	beforeQueueRevision := map[string]uint64{}
+	_, err = mgr.Runner.Turns.Begin(ctx, root, promptinput.Input{TurnKind: turnkind.User, Text: "active turn", SubmissionID: runningReceiptID})
+	testutil.FailErr(t, "open the running turn", err)
 	for _, id := range []string{root.ID, child.ID} {
 		testutil.FailErr(t, "mark tree busy", st.Sessions.SetSessionStatus(ctx, id, api.SessionStatusBusy))
-		mgr.Resources.Queue.AppendOrdered(id, "queued-"+id, testutil.HostOwner().ID, "next turn", 0, time.Time{})
-		beforeQueueRevision[id] = mgr.Chats.Drafts.Snapshot(id).Revision
 	}
+	before := mgr.Resources.Queue.AppendOrdered(root.ID, queuedReceiptID, testutil.HostOwner().ID, "next turn", 0, time.Time{}, nil)
 
 	testutil.FailErr(t, "abort child tree", mgr.Stops.Abort(ctx, child.ID, "user stopped"))
 	for _, id := range []string{root.ID, child.ID} {
@@ -142,11 +144,9 @@ func TestAbortStopsEntireSessionTreeAndClearsQueuedTurns(t *testing.T) {
 		if sess.Status != api.SessionStatusIdle {
 			t.Fatalf("session %s status = %q, want idle", id, sess.Status)
 		}
-		if draft := mgr.Chats.Drafts.Snapshot(id); len(draft.QueueItems) != 0 {
-			t.Fatalf("session %s queue = %+v, want empty", id, draft)
-		} else if draft.Revision <= beforeQueueRevision[id] {
-			t.Fatalf("session %s queue revision = %d, want newer than %d", id, draft.Revision, beforeQueueRevision[id])
-		}
+	}
+	if draft := mgr.Chats.Drafts.Snapshot(root.ID); len(draft.QueueItems) != 0 || draft.Revision <= before.Revision {
+		t.Fatalf("root queue = %+v, want empty and newer than revision %d", draft, before.Revision)
 	}
 	if len(abort.sessions) != 4 {
 		t.Fatalf("worker abort sessions = %v, want initial and final sweeps for root and child", abort.sessions)
@@ -187,16 +187,16 @@ func TestAbortRetainsAddressedQueuedTurn(t *testing.T) {
 	const queuedReceiptID = "queued-new-direction"
 	_, _, err = st.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{
 		ID: queuedReceiptID, SessionID: sess.ID, ProjectID: sess.ProjectID,
-		InputDigest: "queued-digest", InputJSON: `{"text":"use the new direction"}`,
+		InputDigest: "queued-digest", InputJSON: `{"turn_kind":"user","text":"use the new direction"}`,
 		Origin: store.PromptSubmissionOriginUser, SubmittedBy: sess.OwnerPersonID,
 	})
 	testutil.FailErr(t, "put queued prompt receipt", err)
-	draft := mgr.Resources.Queue.AppendOrdered(sess.ID, queuedReceiptID, testutil.HostOwner().ID, "use the new direction", 1, time.Now())
+	draft := mgr.Resources.Queue.AppendOrdered(sess.ID, queuedReceiptID, testutil.HostOwner().ID, "use the new direction", 1, time.Now(), nil)
 
 	const runningReceiptID = "running-old-direction"
 	_, _, err = st.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{
 		ID: runningReceiptID, SessionID: sess.ID, ProjectID: sess.ProjectID,
-		InputDigest: "running-digest", InputJSON: `{"text":"old direction"}`,
+		InputDigest: "running-digest", InputJSON: `{"turn_kind":"user","text":"old direction"}`,
 		Origin: store.PromptSubmissionOriginUser, SubmittedBy: sess.OwnerPersonID,
 	})
 	testutil.FailErr(t, "put running prompt receipt", err)
@@ -205,6 +205,8 @@ func TestAbortRetainsAddressedQueuedTurn(t *testing.T) {
 	if !claimed {
 		t.Fatal("running prompt receipt was not claimed")
 	}
+	_, err = mgr.Runner.Turns.Begin(ctx, sess, promptinput.Input{TurnKind: turnkind.User, Text: "old direction", SubmissionID: runningReceiptID})
+	testutil.FailErr(t, "open the running turn", err)
 
 	testutil.FailErr(t, "abort with queued direction", mgr.Stops.Abort(ctx, sess.ID, "use queued direction"))
 	if after := mgr.Chats.Drafts.Snapshot(sess.ID); after.Revision != draft.Revision || len(after.QueueItems) != 1 || after.QueueItems[0].ID != queuedReceiptID {
@@ -312,7 +314,7 @@ func TestStopInterruptsStreamingTurnWithUserAttribution(t *testing.T) {
 	if err := <-done; !errors.Is(err, lifecycle.ErrStopping) {
 		t.Fatalf("stopped prompt returned %v", err)
 	}
-	status, err := st.Turns.LatestTurnStatus(ctx, sess.ID)
+	last, err := st.Turns.LatestTurnState(ctx, sess.ID)
 	testutil.FailErr(t, "read turn journal", err)
 	var message string
 	testutil.FailErr(t, "read persisted interruption attribution", st.DB().QueryRowContext(ctx, "SELECT error FROM turns WHERE session_id=?", sess.ID).Scan(&message))
@@ -320,7 +322,7 @@ func TestStopInterruptsStreamingTurnWithUserAttribution(t *testing.T) {
 		t.Fatalf("failure reports=%d journal reason=%s", failures.Load(), message)
 	}
 	turns := mgr.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Turns.Snapshot()
-	if status != store.TurnStatusInterrupted || len(turns) != 1 || turns[0].Outcome != api.TurnOutcomeKindCanceled || turns[0].CanceledBy != api.TurnCancellationSourceUser {
-		t.Fatalf("journal=%s outcomes=%+v", status, turns)
+	if last.Status != store.TurnStatusInterrupted || last.StoppedBy != store.TurnStopPerson || len(turns) != 1 || turns[0].Outcome != api.TurnOutcomeKindCanceled || turns[0].CanceledBy != api.TurnCancellationSourceUser {
+		t.Fatalf("journal=%s outcomes=%+v", last.Status, turns)
 	}
 }

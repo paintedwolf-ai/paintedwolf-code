@@ -4,11 +4,12 @@ go_package: lycaon/internal/session/store
 go_const_prefix: TurnOrigin
 description: The machine boundary that admitted a durable turn.
 groups:
-  resumable: A person or a worker waits on the turn, so a host stop leaves it recovering instead of interrupted.
+  resumable: A host stop leaves the turn recovering instead of interrupted, because a person, a worker or an unshown result waits on it.
 values:
   - id: user
     groups: [resumable]
   - id: loop_wake
+    groups: [resumable]
   - id: worker
     groups: [resumable]
   - id: worker_closeout

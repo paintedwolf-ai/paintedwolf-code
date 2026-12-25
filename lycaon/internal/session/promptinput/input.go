@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -50,6 +51,9 @@ type Input struct {
 	// Continuation delivers explicit user direction inside the open visible turn.
 	Continuation bool                `json:"continuation,omitempty"`
 	Recovery     *api.PromptRecovery `json:"recovery,omitempty"`
+	// ShowsResults names, by kind, the finished sources whose report the text
+	// carries. Recording the text closes what the session is owed for them.
+	ShowsResults map[owedresults.Kind][]string `json:"shows_results,omitempty"`
 }
 
 // ReadJournal restores the input for replay or asks for re-entry on a new device.
@@ -126,6 +130,13 @@ var draftFields = api.DeclareFields[Input](api.FieldSet{
 	"Continuation":   "coalesced drafts keep it",
 	"SourceContext":  "a view without locations is ambient; locations are checked first",
 })
+
+// JournalRidesQueue reports whether a stored input can ride the next-turn
+// draft. One that cannot be read has no text to edit there.
+func JournalRidesQueue(data string) bool {
+	var in Input
+	return in.ReadJournal(data) == nil && in.RidesQueue()
+}
 
 // RidesQueue reports a text-only input that can ride the next-turn draft.
 func (in Input) RidesQueue() bool {

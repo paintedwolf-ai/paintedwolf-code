@@ -2283,7 +2283,8 @@
         "worker_assignment",
         "worker_continuation",
         "worker_decision_answer",
-        "closeout_blocked"
+        "closeout_blocked",
+        "prompt_not_restored"
       ],
       "groups": {
         "live_host_signal": [
@@ -3285,6 +3286,7 @@
       "groups": {
         "resumable": [
           "user",
+          "loop_wake",
           "worker"
         ]
       }
@@ -3482,12 +3484,6 @@
           "job"
         ]
       }
-    },
-    "WatchPresentationState": {
-      "values": [
-        "queued",
-        "admitted"
-      ]
     },
     "WatchReservationState": {
       "values": [
@@ -3742,13 +3738,6 @@
           "failed",
           "canceled",
           "open"
-        ],
-        "reactable": [
-          "complete",
-          "partial",
-          "failed",
-          "open",
-          "needs_decision"
         ],
         "resumable": [
           "held",

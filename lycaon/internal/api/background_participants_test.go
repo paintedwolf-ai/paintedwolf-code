@@ -154,7 +154,7 @@ type stubAdmissionSubmissions struct {
 	queued []sessionstore.PromptSubmission
 }
 
-func (s *stubAdmissionSubmissions) ListQueuedUserPromptSubmissions(context.Context, string) ([]sessionstore.PromptSubmission, error) {
+func (s *stubAdmissionSubmissions) ListRunnablePromptSubmissions(context.Context, string) ([]sessionstore.PromptSubmission, error) {
 	return s.queued, nil
 }
 

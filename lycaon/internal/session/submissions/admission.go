@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
@@ -210,18 +212,22 @@ func (m *Service) RunPromptSubmission(ctx context.Context, submissionID string) 
 		defer unlock()
 		return m.dispatchPromptSubmissions(ctx, row.SessionID, row.ID)
 	}
+	drafts, err := m.Drafts.WaitsAsDraft(ctx, row)
+	if err != nil {
+		return nil, err
+	}
 	held := DispatchHeld(ctx, row.SessionID)
 	var dispatch *promptstate.Lock
 	if !held {
 		dispatch = m.dispatch.Acquire(row.SessionID)
 	}
-	if in.RidesQueue() && !held && !dispatch.TryLock() {
+	if drafts && !held && !dispatch.TryLock() {
 		if err := m.RouteDraft(ctx, row, in.Text); err != nil {
 			return nil, err
 		}
-		return &promptresult.Result{}, nil
+		return m.waitingPromptSubmissionResult(ctx, row.ID)
 	}
-	if !held && !in.RidesQueue() {
+	if !held && !drafts {
 		dispatch.Lock()
 	}
 	if !held {
@@ -246,7 +252,7 @@ func (m *Service) dispatchPromptSubmissions(ctx context.Context, sessionID, targ
 	ctx = context.WithValue(ctx, promptSubmissionDispatchLoopContextKey{}, true)
 	var targetFailure error
 	for {
-		queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, sessionID)
+		queued, err := m.submissionStore.ListRunnablePromptSubmissions(ctx, sessionID)
 		if err != nil {
 			return nil, err
 		}
@@ -263,17 +269,28 @@ func (m *Service) dispatchPromptSubmissions(ctx context.Context, sessionID, targ
 			}
 			return Result(row)
 		}
-		if err := m.routeWaitingQueueableSubmissions(ctx, queued[1:]); err != nil {
+		drafts := queued[1:]
+		if m.queue != nil && m.queue.Snapshot(sessionID).Hold {
+			drafts = queued
+		}
+		if err := m.routeWaitingQueueableSubmissions(ctx, drafts); err != nil {
 			return nil, err
 		}
 		force := m.queue != nil && m.queue.Snapshot(sessionID).Sending
-		if !force && !m.roundComplete(ctx, sessionID) {
-			if err := m.routeWaitingQueueableSubmissions(ctx, queued); err != nil {
-				return nil, err
-			}
-			return m.waitingPromptSubmissionResult(ctx, targetID)
-		}
 		head := &queued[0]
+		if !force && !m.roundComplete(ctx, sessionID) {
+			// A host turn that a restart cut off is part of the open round, which may
+			// wait for what that turn does. Only what the person sent waits for the
+			// round.
+			host := slices.IndexFunc(queued, func(row store.PromptSubmission) bool { return row.Origin.HostInitiated() })
+			if host < 0 {
+				if err := m.routeWaitingQueueableSubmissions(ctx, queued); err != nil {
+					return nil, err
+				}
+				return m.waitingPromptSubmissionResult(ctx, targetID)
+			}
+			head = &queued[host]
+		}
 		if m.queue != nil && m.queue.Has(sessionID, head.ID) {
 			dispatchable, dispatchErr := m.HeadDispatchable(ctx, sessionID)
 			if dispatchErr != nil {
@@ -332,7 +349,14 @@ func (m *Service) routeWaitingQueueableSubmissions(ctx context.Context, rows []s
 			continue
 		}
 		var in promptinput.Input
-		if err := in.ReadJournal(row.InputJSON); err != nil || !in.RidesQueue() {
+		if err := in.ReadJournal(row.InputJSON); err != nil {
+			continue
+		}
+		drafts, err := m.Drafts.WaitsAsDraft(ctx, row)
+		if err != nil {
+			return err
+		}
+		if !drafts {
 			continue
 		}
 		if err := m.RouteDraft(ctx, row, in.Text); err != nil {
@@ -347,8 +371,15 @@ func (m *Service) runOrderedPromptSubmission(ctx context.Context, row *store.Pro
 	if err := in.ReadJournal(row.InputJSON); err != nil {
 		return nil, false, m.failUndecodableSubmission(ctx, row.ID, err)
 	}
+	opened, err := m.submissionStore.OpenedReceipts(ctx, row.SessionID, row.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(opened) > 1 {
+		return nil, false, m.rerunLinkedTurn(ctx, row.SessionID, opened)
+	}
 	lock := m.promptLocks.Acquire(row.SessionID)
-	if in.RidesQueue() {
+	if in.RidesQueue() && len(opened) == 0 {
 		if !lock.TryLock() {
 			if err := m.RouteDraft(ctx, row, in.Text); err != nil {
 				return nil, false, err
@@ -362,9 +393,64 @@ func (m *Service) runOrderedPromptSubmission(ctx context.Context, row *store.Pro
 	return resp, false, err
 }
 
+// rerunLinkedTurn runs an interrupted turn again with all the prompts that were
+// linked into its message, so none of them is asked a second time.
+func (m *Service) rerunLinkedTurn(ctx context.Context, sessionID string, receipts []string) error {
+	var claimed []store.PromptSubmission
+	var all bool
+	turn, err := m.claimFromDraft(ctx, sessionID, receipts, func() (ok bool, err error) {
+		claimed, all, err = m.submissionStore.ClaimPromptSubmissions(ctx, receipts)
+		return all, err
+	})
+	if err != nil {
+		return err
+	}
+	if !all {
+		return fmt.Errorf("the prompts of an interrupted turn are no longer claimable")
+	}
+	return m.runQueuedTurn(ctx, turn, sessionID, claimed)
+}
+
+// claimPrompt takes one waiting prompt for a turn, out of the draft too.
+func (m *Service) claimPrompt(ctx context.Context, submissionID string) (row *store.PromptSubmission, turn lifecycle.Turn, claimed bool, err error) {
+	waiting, err := m.submissionStore.GetPromptSubmission(ctx, submissionID)
+	if err != nil {
+		return nil, turn, false, err
+	}
+	turn, err = m.claimFromDraft(ctx, waiting.SessionID, []string{submissionID}, func() (bool, error) {
+		row, claimed, err = m.submissionStore.ClaimPromptSubmission(ctx, submissionID)
+		return claimed, err
+	})
+	return row, turn, claimed, err
+}
+
+// claimFromDraft claims behind the gate that a stop closes: a stop that has
+// begun leaves the prompts where they wait.
+func (m *Service) claimFromDraft(ctx context.Context, sessionID string, ids []string, claim func() (bool, error)) (lifecycle.Turn, error) {
+	var removed bool
+	turn, err := m.Gate.Take(ctx, sessionID, func() (err error) {
+		if m.queue == nil {
+			_, err = claim()
+			return err
+		}
+		removed, err = m.queue.Claim(sessionID, ids, claim)
+		return err
+	})
+	if removed {
+		m.Drafts.Publish(ctx, sessionID, m.queue.Snapshot(sessionID).Revision)
+	}
+	return turn, err
+}
+
+// leftToStop reports a claimed prompt whose turn a stop refused before it
+// opened. The stop began after the claim, so it settles the receipt itself.
+func (m *Service) leftToStop(turn lifecycle.Turn, dispatch *submissionstate.Dispatch, runErr error) bool {
+	return runErr != nil && !dispatch.Began() && !dispatch.StopsItself() && !m.Gate.MayDrain(turn)
+}
+
 // RunClaimedLocked releases the held session lock on every return path.
 func (m *Service) RunClaimedLocked(ctx context.Context, submissionID string, lock *promptstate.Lock) (*promptresult.Result, error) {
-	row, claimed, err := m.submissionStore.ClaimPromptSubmission(ctx, submissionID)
+	row, turn, claimed, err := m.claimPrompt(ctx, submissionID)
 	if err != nil {
 		lock.Unlock()
 		return nil, err
@@ -397,7 +483,10 @@ func (m *Service) RunClaimedLocked(ctx context.Context, submissionID string, loc
 		runCtx = context.WithValue(ctx, userPromptReceiptContextKey{}, true)
 	}
 	runCtx, dispatch := submissionstate.WithDispatch(runCtx, row.ID)
-	resp, runErr := m.execute(runCtx, row.SessionID, in, lock)
+	resp, runErr := m.execute(runCtx, turn, row.SessionID, in, lock)
+	if m.leftToStop(turn, dispatch, runErr) {
+		return resp, runErr
+	}
 	if closeErr := m.finishSubmission(ctx, row, resp, runErr); closeErr != nil {
 		return nil, errors.Join(runErr, closeErr)
 	}
@@ -424,7 +513,7 @@ func (m *Service) AbandonPromptSubmission(ctx context.Context, submissionID stri
 	if m == nil || (m.sessionStore == nil || m.submissionStore == nil || m.people == nil) {
 		return fmt.Errorf("prompt manager unavailable")
 	}
-	row, claimed, err := m.submissionStore.ClaimPromptSubmission(ctx, submissionID)
+	row, _, claimed, err := m.claimPrompt(ctx, submissionID)
 	if err != nil || !claimed {
 		return err
 	}
@@ -442,7 +531,7 @@ func (m *Service) AbandonPromptSubmission(ctx context.Context, submissionID stri
 
 // failUndecodableSubmission prevents recovery from retrying invalid stored input.
 func (m *Service) failUndecodableSubmission(ctx context.Context, submissionID string, decodeErr error) error {
-	row, claimed, err := m.submissionStore.ClaimPromptSubmission(ctx, submissionID)
+	row, _, claimed, err := m.claimPrompt(ctx, submissionID)
 	if err != nil {
 		return errors.Join(decodeErr, err)
 	}

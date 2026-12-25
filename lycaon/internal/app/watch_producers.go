@@ -107,13 +107,12 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 		}
 		if mgr.Coordinator.Scans != nil {
 			mgr.Coordinator.Scans.WatchSessions = watchStore.LiveScanWatchSessions
-			mgr.Coordinator.Scans.OnWatchScanFinished = func(ctx context.Context, sessionID string, scan api.CodeScan) bool {
+			mgr.Coordinator.Scans.OnWatchScanFinished = func(ctx context.Context, sessionID string, scan api.CodeScan) {
 				fact, ok := scanCompletionFact(scan)
 				if !ok {
-					return false
+					return
 				}
-				claimed, _ := watchStore.RecordScanDone(ctx, sessionID, fact)
-				return claimed
+				_, _ = watchStore.RecordScanDone(ctx, sessionID, fact)
 			}
 		}
 	}
@@ -153,7 +152,7 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 	bridge.OnJobSettled = func(ctx context.Context, childSessionID, jobID string) error {
 		return settleJobWatches(ctx, b, watchStore, childSessionID, jobID)
 	}
-	bridge.OnWorkerWatchTerminal = func(ctx context.Context, parentSessionID, jobID, status, summary string) bool {
+	bridge.OnWorkerWatchTerminal = func(ctx context.Context, parentSessionID, jobID, status, summary string) {
 		_, workerName := resolveWorkerParentAndName(b, ctx, jobID, "")
 		var outcome awaitstore.Outcome
 		switch api.WorkerSummaryStatus(status) {
@@ -164,10 +163,10 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 		case api.WorkerSummaryStatusNeedsDecision:
 			outcome = awaitstore.OutcomeNeedsDecision
 		default:
-			return false
+			return
 		}
 		facts, _ := coordinatorLevelFacts(b, ctx, parentSessionID, jobID)
-		claimed, _ := watchStore.RecordWorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{
+		_, _ = watchStore.RecordWorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{
 			Kind:                     watchkind.WorkerEventTerminal,
 			WorkerHandle:             workerName,
 			JobID:                    jobID,
@@ -183,7 +182,6 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 			ParentGeneration:         facts.generation,
 			HasParentGeneration:      facts.hasGeneration,
 		})
-		return claimed
 	}
 }
 

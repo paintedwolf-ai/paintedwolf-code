@@ -7,6 +7,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/owedresults"
 )
 
 func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscriptions, store *awaitstore.Store) error {
@@ -31,7 +32,27 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 		}
 		leases.After = []string{publications.Name}
 	}
-	return b.registerRecovery(leases)
+	if err := b.registerRecovery(leases); err != nil {
+		return err
+	}
+	return b.registerRecovery(bootrecovery.Entry{
+		Name: "owed-results", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+		// A resumed submission or wait shows what it covers itself.
+		After: []string{"prompt-submissions", leases.Name},
+		Run:   b.askOwedSessions,
+	})
+}
+
+// askOwedSessions starts the turns the last process left owed.
+func (b *serveBuilder) askOwedSessions(ctx context.Context) error {
+	sessions, err := owedresults.SessionsToAsk(ctx, b.storage.Database)
+	if err != nil {
+		return err
+	}
+	for _, sessionID := range sessions {
+		b.sessions.Manager.Coordinator.Owed.Ask(ctx, sessionID)
+	}
+	return nil
 }
 
 func (b *serveBuilder) programOutputDirectory(ctx context.Context, sessionID string) (string, error) {

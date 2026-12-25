@@ -223,18 +223,6 @@ func (k *KickEngine) TakePendingKickIDUnless(sessionID string, skip KickSkip) st
 	return k.sessionKickQueue(sessionID).stage(skip, &k.nextLease)
 }
 
-// StagedSubject returns the subject of the currently staged kick, if any.
-func (k *KickEngine) StagedSubject(sessionID string) string {
-	if k == nil || strings.TrimSpace(sessionID) == "" {
-		return ""
-	}
-	item := k.sessionKickQueue(sessionID).stagedItem()
-	if item == nil {
-		return ""
-	}
-	return item.subject
-}
-
 // PendingKickIDsUnless drops the kicks skip reports and lists the rest in
 // the order a turn delivers them.
 func (k *KickEngine) PendingKickIDsUnless(sessionID string, skip KickSkip) []string {
@@ -286,36 +274,40 @@ func (k *KickEngine) RenderPendingNudgeParts(
 		queue.dropStaged(item)
 		return RenderedKick{}, 0, false, nil
 	}
-	// A kick with no reader renders its host marker, which carries no data.
-	layout := item.meta.renderTarget.parts
-	if !live.Reader.Valid() {
-		layout = PartsInstruction
-	}
-	delim := ""
-	if layout == PartsInstructionThenWorkerData {
-		delim = kickPartBoundary
-	}
-	var raw string
-	var err error
-	if item.eager {
-		raw, err = k.renderEagerKick(ctx, sessionID, item.kickID, item.meta, item.eagerData, live.Reader, delim)
-	} else {
-		renderCtx := live
-		renderCtx.splitPartsDelim = delim
-		raw, err = k.renderCoordinatorKick(ctx, sessionID, item.kickID, item.meta, renderCtx)
-	}
-	if err != nil {
-		return RenderedKick{}, 0, false, err
-	}
-	rendered, err := kickParts(item.kickID, raw, layout)
+	rendered, err := renderKickParts(item.kickID, item.meta, live, func(live CoordinatorKickRenderContext) (string, error) {
+		if item.eager {
+			return k.renderEagerKick(ctx, sessionID, item.kickID, item.meta, item.eagerData, live.Reader, live.splitPartsDelim)
+		}
+		return k.renderCoordinatorKick(ctx, sessionID, item.kickID, item.meta, live)
+	})
 	if err != nil {
 		return RenderedKick{}, 0, false, err
 	}
 	return rendered, item.lease, true, nil
 }
 
+// renderKickParts renders a kick in the layout its catalog entry declares.
+func renderKickParts(kickID string, meta kickMeta, live CoordinatorKickRenderContext, render func(CoordinatorKickRenderContext) (string, error)) (RenderedKick, error) {
+	// A kick with no reader renders its host marker, which carries no data.
+	layout := meta.renderTarget.parts
+	if !live.Reader.Valid() {
+		layout = PartsInstruction
+	}
+	if layout == PartsInstructionThenWorkerData {
+		live.splitPartsDelim = kickPartBoundary
+	}
+	raw, err := render(live)
+	if err != nil {
+		return RenderedKick{}, err
+	}
+	return kickParts(kickID, raw, layout)
+}
+
 // kickPartBoundary separates a kick's instruction from its worker data.
 const kickPartBoundary = "\x1ePW_KICK_PART_SPLIT\x1e"
+
+// HostMarker is what a kick reads as when nothing renders its copy.
+func HostMarker(kickID string) RenderedKick { return instructionKick("[host:" + kickID + "]") }
 
 func instructionKick(text string) RenderedKick {
 	return RenderedKick{Text: text, Parts: []api.MessageContentPart{{

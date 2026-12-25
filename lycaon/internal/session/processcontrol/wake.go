@@ -129,23 +129,22 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		env.CommandExitObservation = completion.ExitObservation
 	}
 
+	var watched []watch.RecordedMatch
+	if m.watches != nil {
+		watched, _ = m.watches.RecordProcessDone(ctx, completion.SessionID, fact)
+	}
 	if m.waits != nil && m.nudges != nil && m.waits.SessionSleepingOnProcess(completion.SessionID, completion.Handle) {
-		m.claimDirectProcessWait(ctx, completion.SessionID, occID, handle, fact)
 		if m.nudgeProcessWait(ctx, completion.SessionID, completion.Handle, anchor.ProcessFinished, env) {
 			return
 		}
 	}
 
-	if m.watches != nil {
-		pres, _ := m.watches.RecordProcessCompletion(ctx, completion.SessionID, fact)
-		if pres.TransferredKick {
-			m.dropQueuedProcessKick(completion.SessionID, handle)
-		}
-		if pres.Claimed {
-			completion.ExitObservation.Observe()
-			m.observe(ctx, completion.SessionID, handle)
-			return
-		}
+	if len(watched) > 0 {
+		// The matched watch tells the session itself.
+		m.dropQueuedProcessKick(completion.SessionID, handle)
+		completion.ExitObservation.Observe()
+		m.observe(ctx, completion.SessionID, handle)
+		return
 	}
 
 	// A stop reports the exit, not refusals the job met before it.
@@ -154,12 +153,6 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		return
 	}
 	if sess == nil || !sess.IsWorkerChild() {
-		if m.watches != nil {
-			dec, err := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(completion.SessionID), occID, watch.ClaimFallbackKick, false, "")
-			if err == nil && !dec.Granted {
-				return
-			}
-		}
 		m.Guidance.Emit(ctx, completion.SessionID, anchor.ProcessFinished, env)
 	}
 }
@@ -196,17 +189,6 @@ func observeProcessReportDelivery(sessionID, handle, occID, evidenceRef string, 
 			},
 		},
 	})
-}
-
-func (m *Service) claimDirectProcessWait(ctx context.Context, sessionID, occID, handle string, fact watch.ProcessCompletionFact) {
-	if m.watches == nil {
-		return
-	}
-	dec, _ := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(sessionID), occID, watch.ClaimDirectWait, true, "direct_wait:"+handle)
-	if dec.TransferredKick {
-		m.dropQueuedProcessKick(sessionID, handle)
-	}
-	_, _ = m.watches.RecordProcessCompletion(ctx, sessionID, fact)
 }
 
 func (m *Service) dropQueuedProcessKick(sessionID, handle string) {

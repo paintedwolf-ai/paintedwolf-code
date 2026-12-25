@@ -166,7 +166,7 @@ func (s *SQLStore) CommitPromotion(ctx context.Context, jobID, claimToken string
 		case !db.IsNoRows(lookupErr):
 			return lookupErr
 		default:
-			if err := insertLandedChangeTx(ctx, q, plan); err != nil {
+			if err := insertLandedChangeTx(ctx, tx, plan); err != nil {
 				return err
 			}
 		}

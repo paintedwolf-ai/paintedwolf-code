@@ -28,6 +28,7 @@ type Admission struct {
 	Turns           *HostTurns
 	Nudges          *Nudges
 	Facts           *SessionFacts
+	Owed            *OwedTurns
 	Waits           *Waits
 }
 
@@ -57,7 +58,9 @@ func (l *Admission) BeginPromptExecution(ctx context.Context, sessionID string) 
 		if !l.promptExecution.CompareAndDelete(sessionID, token) {
 			return
 		}
-		l.Nudges.schedulePendingDrain(context.WithoutCancel(ctx), sessionID, true)
+		ctx := context.WithoutCancel(ctx)
+		l.Owed.Ask(ctx, sessionID)
+		l.Nudges.schedulePendingDrain(ctx, sessionID, true)
 	}
 }
 func (l *Admission) PromptExecutionActive(sessionID string) bool {

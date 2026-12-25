@@ -92,11 +92,13 @@ func (m *Journal) Finish(
 	ctx = context.WithoutCancel(ctx) // A canceled turn still needs its durable terminal record.
 	status := store.TurnStatusComplete
 	failure := ""
+	stoppedBy := store.TurnStop("")
 	if runErr != nil {
 		status = store.TurnStatusFailed
 		failure = runErr.Error()
-		if lifecycle.CancellationSource(runErr) != "" {
+		if source := lifecycle.CancellationSource(runErr); source != "" {
 			status = store.TurnStatusInterrupted
+			stoppedBy = turnStop(source)
 		}
 	}
 	resultJSON := ""
@@ -109,9 +111,20 @@ func (m *Journal) Finish(
 	}
 	if err := m.store.SettleTurn(
 		ctx, execution.Turn.ID, execution.Attempt.ID, status,
-		strings.TrimSpace(finalOutputID), resultJSON, failure,
+		strings.TrimSpace(finalOutputID), resultJSON, failure, stoppedBy,
 	); err != nil {
 		return fmt.Errorf("%w: %w", store.ErrSettlementPending, err)
 	}
 	return nil
+}
+
+func turnStop(source api.TurnCancellationSource) store.TurnStop {
+	switch source {
+	case api.TurnCancellationSourceUser:
+		return store.TurnStopPerson
+	case api.TurnCancellationSourceShutdown:
+		return store.TurnStopAppExit
+	case api.TurnCancellationSourceHost:
+	}
+	return ""
 }

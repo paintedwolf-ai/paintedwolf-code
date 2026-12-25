@@ -208,18 +208,18 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 		}
 		watchClaimed := false
 		for _, m := range pending {
-			hasClaim, alreadyAdmitted, existingReceipt, err := presentationClaimStateTx(ctx, tx, owner, m.OccurrenceID)
+			shownBy, shown, err := shownTx(ctx, tx, owner, m)
 			if err != nil {
 				return SelectResult{}, false, err
 			}
-			if alreadyAdmitted {
-				if err := retireAdmittedPendingMatchTx(ctx, tx, reg, m.MatchID, existingReceipt, nowStr); err != nil {
+			if shown {
+				if err := retireShownMatchTx(ctx, tx, reg, m.MatchID, shownBy, nowStr); err != nil {
 					return SelectResult{}, false, err
 				}
 				continue
 			}
 			m.Handle = reg.Handle
-			m.SharedPresentation = hasClaim
+			m.SharedPresentation = tellsOfFinish(m)
 			entryBytes := len(m.Evidence) + 64
 			if len(claimed) > 0 && usedBytes+entryBytes > MaxBatchBytes {
 				break
@@ -259,13 +259,6 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 				`UPDATE watch_matches SET reservation_state = 'delivered', delivery_id = ? WHERE match_id = ?`,
 				deliveryID, id); err != nil {
 				return SelectResult{}, false, err
-			}
-		}
-		for _, m := range claimed {
-			if m.SharedPresentation {
-				if err := admitPresentation(ctx, tx, owner, m.OccurrenceID, deliveryID); err != nil {
-					return SelectResult{}, false, err
-				}
 			}
 		}
 		for i := range regs {

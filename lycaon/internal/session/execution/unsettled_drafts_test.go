@@ -33,7 +33,7 @@ func TestRecoveryWithdrawsUnsettledLiveDrafts(t *testing.T) {
 				recovery := NewRecovery(st.Sessions, st.Turns, transcript.New(st.Sessions, st.Transcript, st.Turns, st.People, nil), NewStatus(st.Sessions, st.Transcript), nil, nil)
 				sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 				testutil.FailErr(t, "create session", err)
-				turn, err := st.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+				turn, err := st.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(store.TurnOriginUser))}})
 				testutil.FailErr(t, "begin turn", err)
 				live := func(id string) api.Message {
 					return api.Message{ID: id, Role: api.MessageRoleAssistant, DraftStatus: api.DraftStatusLive, Visibility: api.MessageVisibilityInternal}
@@ -84,7 +84,7 @@ func TestRecoveryWithdrawsDraftAfterFencingUnpublishedOutput(t *testing.T) {
 			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create session", err)
 			testutil.FailErr(t, "mark session busy", st.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
-			turn, err := st.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+			turn, err := st.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(store.TurnOriginUser))}})
 			testutil.FailErr(t, "begin turn", err)
 			placeholder := api.Message{ID: "unpublished-draft", Role: api.MessageRoleAssistant, DraftStatus: api.DraftStatusLive, Visibility: api.MessageVisibilityInternal}
 			testutil.FailErr(t, "append streamed reservation", st.Transcript.AppendMessages(ctx, sess.ID, placeholder))
@@ -116,14 +116,14 @@ func TestRecoveryWithdrawsDraftAfterFencingUnpublishedOutput(t *testing.T) {
 				} else {
 					testutil.FailErr(t, "recover boot", recovery.RecoverOrphanedTurns(ctx))
 				}
-				status, err := st.Turns.LatestTurnStatus(ctx, sess.ID)
+				last, err := st.Turns.LatestTurnState(ctx, sess.ID)
 				testutil.FailErr(t, "read fenced turn", err)
 				state, err := st.Sessions.Get(ctx, sess.ID)
 				testutil.FailErr(t, "read recovered session", err)
 				draft, err := st.Transcript.GetMessage(ctx, sess.ID, placeholder.ID)
 				testutil.FailErr(t, "read acknowledged draft", err)
-				if status != store.TurnStatusInterrupted || state.Status != api.SessionStatusIdle || draft.DraftStatus != api.DraftStatusWithdrawn || api.IsPromptHistoryMessage(draft) {
-					t.Fatalf("recovered turn=%s session=%s draft=%s in prompt=%t", status, state.Status, draft.DraftStatus, api.IsPromptHistoryMessage(draft))
+				if last.Status != store.TurnStatusInterrupted || state.Status != api.SessionStatusIdle || draft.DraftStatus != api.DraftStatusWithdrawn || api.IsPromptHistoryMessage(draft) {
+					t.Fatalf("recovered turn=%s session=%s draft=%s in prompt=%t", last.Status, state.Status, draft.DraftStatus, api.IsPromptHistoryMessage(draft))
 				}
 				if seq != 0 && draft.Seq != seq {
 					t.Fatalf("repeated recovery advanced draft sequence from %d to %d", seq, draft.Seq)

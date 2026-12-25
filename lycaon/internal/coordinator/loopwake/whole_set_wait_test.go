@@ -125,6 +125,13 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 	return h
 }
 
+// trackOwed gives the harness loop a ledger of owed results.
+func (h *wholeSetHarness) trackOwed() *owedLedger {
+	owed := trackOwed(&h.deps)
+	h.loop.SetDeps(h.deps)
+	return owed
+}
+
 func (h *wholeSetHarness) bumpGen() int64 {
 	h.t.Helper()
 	tx, err := h.db.BeginTx(h.t.Context(), nil)

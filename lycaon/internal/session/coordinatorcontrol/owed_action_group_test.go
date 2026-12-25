@@ -1,4 +1,4 @@
-package guidancedelivery
+package coordinatorcontrol
 
 import (
 	"testing"
@@ -33,7 +33,7 @@ func TestWorkerFinishedActionGroupPreservesDistinctDispositionsInBothOrders(t *t
 		t.Helper()
 		seen := map[string]bool{}
 		for _, item := range seq {
-			group := workerFinishedActionGroup(item.rc)
+			group := workerActionGroup(item.rc)
 			suppressed := group != "" && seen[group]
 			if suppressed != item.want {
 				t.Fatalf("%s/%s: suppressed=%v, want %v (group=%q)", name, item.label, suppressed, item.want, group)

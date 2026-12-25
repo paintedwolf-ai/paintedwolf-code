@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/app/workflows"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -110,6 +111,10 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 	b.workflows.Manager.Coverage.Inventory = workflowScanInventory{store: b.scanning.Store}
 	b.sessions.Manager.SetReportDocumentChecker(b.workflows.Manager.Reports)
 	b.sessions.Manager.Coordinator.Scans.Evidence = b.workflows.Manager.Coverage
+	b.sessions.Manager.Coordinator.Owed.Scan = b.scanning.Store.Reads.Get
+	b.sessions.Manager.Coordinator.Scans.OwedSessions = func(ctx context.Context, scanID string) ([]string, error) {
+		return owedresults.SessionsOwedScan(ctx, b.storage.Database, scanID)
+	}
 
 	b.events.BindWorkers(b.workerRuntime.Tasks)
 	b.workerRuntime.Queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: b.workflows.Manager.Policy, Tasks: b.workflows.Manager.Fanout})

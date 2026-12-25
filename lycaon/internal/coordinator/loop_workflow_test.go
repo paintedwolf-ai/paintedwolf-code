@@ -3,7 +3,6 @@ package coordinator_test
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
@@ -171,7 +170,7 @@ func TestLoopShouldLoopWakeIgnoresApprovePhaseName(t *testing.T) {
 	}
 }
 
-func TestLoopScheduleLegFinished(t *testing.T) {
+func TestLoopQueuesGuidanceWhileBusy(t *testing.T) {
 	engine := loopwake.NewLoopEngine()
 	kicked := false
 	deps := loopwake.LoopDeps{
@@ -186,19 +185,13 @@ func TestLoopScheduleLegFinished(t *testing.T) {
 	deps.WorkflowSource = loopWorkflowDomains(stubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "implement"},
 	})
-	var informed anchor.Envelope
-	deps.QueueInform = func(_ context.Context, _ string, _ anchor.ID, env anchor.Envelope) {
+	deps.QueueInform = func(_ context.Context, _ string, _ anchor.ID, _ anchor.Envelope) {
 		kicked = true
-		informed = env
 	}
 	engine.SetDeps(deps)
-	engine.Nudges.NudgeLegFinished(context.Background(), "s1", time.Now(), "leg-1", 1, "res-1", true)
+	engine.Nudges.Nudge(context.Background(), "s1", anchor.FeedbackPending, anchor.FeedbackPending, "", anchor.Envelope{})
 	if !kicked {
-		t.Fatal("expected leg finished kick while session busy")
-	}
-	// The kick names the leg so a recall for omitted detail can address it.
-	if got, _ := informed.Vars["leg_id"].(string); got != "leg-1" {
-		t.Fatalf("leg finished envelope leg_id = %q, want leg-1", got)
+		t.Fatal("expected queued guidance while session busy")
 	}
 }
 

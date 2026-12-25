@@ -1,0 +1,228 @@
+// Package owedresults keeps the one durable fact that a session has not been
+// shown a finished result. The transaction that settles a worker job or a scan
+// opens a row; the transaction that writes the message showing it closes the
+// row. The result itself stays in its own record.
+package owedresults
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
+)
+
+// Kind is what finished.
+type Kind string
+
+const (
+	KindWorkerResult   Kind = "worker_result"
+	KindWorkerQuestion Kind = "worker_question"
+	KindScan           Kind = "scan"
+	KindProcess        Kind = "process"
+)
+
+// ClosedBy is what showed a result.
+type ClosedBy string
+
+const (
+	ClosedByOpening      ClosedBy = "opening"
+	ClosedByWait         ClosedBy = "wait"
+	ClosedByRead         ClosedBy = "read"
+	ClosedBySubscription ClosedBy = "subscription"
+)
+
+// Occurrence names one finish of one source. Attempt tells the finishes of a
+// source that runs again apart; it is 0 for a scan.
+type Occurrence struct {
+	Kind     Kind
+	SourceID string
+	Attempt  int64
+}
+
+// Row is a result the session has not been shown.
+type Row struct {
+	Occurrence
+	OpenedAt time.Time
+	// StartsTurn is false for a command's end, for a row an upgrade or a rewind
+	// left owed, and while the session is stopped.
+	StartsTurn bool
+	// WorkerID and Round name the round a worker's row settled. Both are zero
+	// for a job that runs no worker round.
+	WorkerID string
+	Round    int64
+	// OutcomeHandled reports that the host finished its own steps for the job.
+	OutcomeHandled bool
+}
+
+// Open lists what the session is owed, oldest first.
+func Open(ctx context.Context, conn db.DBTX, sessionID string) ([]Row, error) {
+	stored, err := db.New(conn).ListOpenOwedResults(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list owed results: %w", err)
+	}
+	rows := make([]Row, 0, len(stored))
+	for _, row := range stored {
+		openedAt, err := db.ParseTime(row.OpenedAt)
+		if err != nil {
+			return nil, fmt.Errorf("owed %s %s: %w", row.Kind, row.SourceID, err)
+		}
+		rows = append(rows, Row{
+			Occurrence: Occurrence{Kind: Kind(row.Kind), SourceID: row.SourceID, Attempt: row.Attempt},
+			OpenedAt:   openedAt, StartsTurn: row.StartsTurn != 0,
+			WorkerID: row.WorkerID, Round: row.RoundOrdinal,
+			OutcomeHandled: row.OutcomeHandled != 0,
+		})
+	}
+	return rows, nil
+}
+
+// SessionsToAsk lists the sessions with an open row that may start a turn.
+func SessionsToAsk(ctx context.Context, conn db.DBTX) ([]string, error) {
+	return db.New(conn).ListSessionsOwedTurn(ctx)
+}
+
+// SessionsOwedScan lists the sessions not yet shown the scan's result.
+func SessionsOwedScan(ctx context.Context, conn db.DBTX, scanID string) ([]string, error) {
+	return db.New(conn).ListSessionsOwedScan(ctx, scanID)
+}
+
+// JobRecorded reports whether the session was ever owed the job's result. It
+// was not when its coordinator stopped the job.
+func JobRecorded(ctx context.Context, conn db.DBTX, sessionID, workerJobID string) (bool, error) {
+	recorded, err := db.New(conn).OwedJobRecorded(ctx, db.OwedJobRecordedParams{SessionID: sessionID, WorkerJobID: workerJobID})
+	return recorded != 0, err
+}
+
+// ShownTx reports whether the source's latest finish was shown to the session,
+// and names the message that showed it.
+func ShownTx(ctx context.Context, tx *sql.Tx, sessionID string, kind Kind, sourceID string) (string, bool, error) {
+	ref, err := db.New(tx).LatestOwedResultRef(ctx, db.LatestOwedResultRefParams{
+		SessionID: sessionID, Kind: string(kind), SourceID: sourceID,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read owed %s %s: %w", kind, sourceID, err)
+	}
+	return ref.String, ref.Valid, nil
+}
+
+// OpenTx records that the session is owed the occurrence. An occurrence already
+// recorded stays as it is.
+func OpenTx(ctx context.Context, tx *sql.Tx, sessionID string, occurrence Occurrence, at time.Time) error {
+	return openTx(ctx, tx, sessionID, occurrence, true, at)
+}
+
+// OpenProcessTx records that the session is owed the end of one attempt of a
+// command, in the transaction that records the end. Recording the same end
+// again changes nothing. It starts no turn: the next turn shows it.
+func OpenProcessTx(ctx context.Context, tx *sql.Tx, sessionID, handle string, attempt int64, at time.Time) error {
+	if attempt < 1 {
+		return fmt.Errorf("owed command %s needs its attempt", handle)
+	}
+	return openTx(ctx, tx, sessionID, Occurrence{Kind: KindProcess, SourceID: handle, Attempt: attempt}, false, at)
+}
+
+func openTx(ctx context.Context, tx *sql.Tx, sessionID string, occurrence Occurrence, startsTurn bool, at time.Time) error {
+	if strings.TrimSpace(sessionID) == "" {
+		return fmt.Errorf("owed result needs a session")
+	}
+	row := db.OpenOwedResultParams{
+		SessionID: sessionID, Kind: string(occurrence.Kind), SourceID: occurrence.SourceID,
+		Attempt: occurrence.Attempt, OpenedAt: timelayout.Format(at),
+	}
+	if startsTurn {
+		row.StartsTurn = 1
+	}
+	return db.New(tx).OpenOwedResult(ctx, row)
+}
+
+// OpenScanTx records that every session bound to the scan is owed its result.
+func OpenScanTx(ctx context.Context, tx *sql.Tx, scanID string, at time.Time) error {
+	return db.New(tx).OpenOwedScanResults(ctx, db.OpenOwedScanResultsParams{
+		OpenedAt: timelayout.Format(at), ScanID: scanID,
+	})
+}
+
+// CloseTx closes the occurrences in the transaction that shows them and returns
+// those it closed. One missing from the return was shown elsewhere, so the
+// caller must not show it.
+func CloseTx(ctx context.Context, tx *sql.Tx, sessionID string, by ClosedBy, ref string, occurrences []Occurrence) ([]Occurrence, error) {
+	if strings.TrimSpace(ref) == "" {
+		return nil, fmt.Errorf("closing owed results needs the message that shows them")
+	}
+	q := db.New(tx)
+	closedAt := db.NullString(timelayout.Format(time.Now().UTC()))
+	var closed []Occurrence
+	for _, occurrence := range occurrences {
+		rows, err := q.CloseOwedResult(ctx, db.CloseOwedResultParams{
+			ClosedAt: closedAt, ClosedBy: db.NullString(string(by)), ClosedRef: db.NullString(ref),
+			SessionID: sessionID, Kind: string(occurrence.Kind), SourceID: occurrence.SourceID, Attempt: occurrence.Attempt,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("close owed %s %s: %w", occurrence.Kind, occurrence.SourceID, err)
+		}
+		if rows == 1 {
+			closed = append(closed, occurrence)
+		}
+	}
+	return closed, nil
+}
+
+// OpenWorkerTx owes the coordinator that started the job its result or its
+// question, in the transaction that records either.
+func OpenWorkerTx(ctx context.Context, tx *sql.Tx, kind Kind, workerJobID string) error {
+	subject, err := db.New(tx).GetWorkerCompletionSubject(ctx, workerJobID)
+	if err != nil {
+		return err
+	}
+	parent := strings.TrimSpace(subject.ParentSessionID)
+	if parent == "" {
+		return nil
+	}
+	return OpenTx(ctx, tx, parent, Occurrence{Kind: kind, SourceID: workerJobID, Attempt: subject.Attempt}, time.Now().UTC())
+}
+
+// WithdrawQuestionTx drops the job's unshown question in the transaction that
+// answers or clears it.
+func WithdrawQuestionTx(ctx context.Context, tx *sql.Tx, workerJobID string) error {
+	return db.New(tx).WithdrawOwedQuestion(ctx, workerJobID)
+}
+
+// Names reports whether sources, listed by kind, include the occurrence's.
+func Names(sources map[Kind][]string, occurrence Occurrence) bool {
+	return slices.Contains(sources[occurrence.Kind], occurrence.SourceID)
+}
+
+// CloseSourcesTx closes the open rows of the named sources, for a delivery that
+// knows what finished but not which attempt. It returns what it closed.
+func CloseSourcesTx(ctx context.Context, tx *sql.Tx, sessionID string, by ClosedBy, ref string, sources map[Kind][]string) ([]Occurrence, error) {
+	rows, err := Open(ctx, tx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	var shown []Occurrence
+	for _, row := range rows {
+		if Names(sources, row.Occurrence) {
+			shown = append(shown, row.Occurrence)
+		}
+	}
+	if len(shown) == 0 {
+		return nil, nil
+	}
+	return CloseTx(ctx, tx, sessionID, by, ref, shown)
+}
+
+// ReopenForRewindTx reopens what the session was shown only in messages the
+// rewind to anchorOrd removes, when the work itself started before the anchor.
+// It must run while those messages still exist. Reopened rows start no turn.
+func ReopenForRewindTx(ctx context.Context, tx *sql.Tx, sessionID string, anchorOrd int64) error {
+	return db.New(tx).ReopenOwedResultsForRewind(ctx, db.ReopenOwedResultsForRewindParams{SessionID: sessionID, AnchorOrd: anchorOrd})
+}

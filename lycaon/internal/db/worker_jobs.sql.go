@@ -471,7 +471,8 @@ SELECT CAST(COALESCE(j.parent_session_id, '') AS TEXT) AS parent_session_id,
        CAST(COALESCE(j.child_session_id, '') AS TEXT) AS child_session_id,
        CAST(COALESCE(j.leg_id, '') AS TEXT) AS leg_id,
        CAST(COALESCE(j.delegation_id, '') AS TEXT) AS delegation_id,
-       CAST(COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = j.id), 0) AS INTEGER) AS round
+       CAST(COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = j.id), 0) AS INTEGER) AS round,
+       j.attempt
 FROM worker_jobs j
 WHERE j.id = ?
 `
@@ -482,6 +483,7 @@ type GetWorkerCompletionSubjectRow struct {
 	LegID           string `json:"leg_id"`
 	DelegationID    string `json:"delegation_id"`
 	Round           int64  `json:"round"`
+	Attempt         int64  `json:"attempt"`
 }
 
 func (q *Queries) GetWorkerCompletionSubject(ctx context.Context, id string) (GetWorkerCompletionSubjectRow, error) {
@@ -493,6 +495,7 @@ func (q *Queries) GetWorkerCompletionSubject(ctx context.Context, id string) (Ge
 		&i.LegID,
 		&i.DelegationID,
 		&i.Round,
+		&i.Attempt,
 	)
 	return i, err
 }

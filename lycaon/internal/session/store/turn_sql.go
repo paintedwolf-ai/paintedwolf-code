@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +23,19 @@ func (t *sqlTurns) BeginTurn(ctx context.Context, in TurnStart) (TurnExecution, 
 	return beginTurnSQL(ctx, t.core, in)
 }
 
+// ErrTurnUnrecoverable refuses a turn that a restart could not find again.
+var ErrTurnUnrecoverable = errors.New("a turn needs the receipt or the worker job that a restart finds it by")
+
+// findableAfterRestart reports whether recovery can run the turn again. It finds
+// the turn of a person or a loop wake by its receipt, and a worker's by its job
+// or by a receipt.
+func (in TurnStart) findableAfterRestart() bool {
+	if slices.ContainsFunc(in.SubmissionIDs, func(id string) bool { return strings.TrimSpace(id) != "" }) {
+		return true
+	}
+	return in.Origin != TurnOriginUser && in.Origin != TurnOriginLoopWake && strings.TrimSpace(in.WorkerJobID) != ""
+}
+
 func beginTurnSQL(ctx context.Context, s *sqlCore, in TurnStart) (TurnExecution, error) {
 	if s == nil || s.db == nil {
 		return TurnExecution{}, fmt.Errorf("turn store unavailable")
@@ -33,6 +48,9 @@ func beginTurnSQL(ctx context.Context, s *sqlCore, in TurnStart) (TurnExecution,
 	in.ProjectID = strings.TrimSpace(in.ProjectID)
 	if in.SessionID == "" || in.ProjectID == "" || !validTurnOrigin(in.Origin) {
 		return TurnExecution{}, fmt.Errorf("turn session, project, and origin are required")
+	}
+	if !in.findableAfterRestart() {
+		return TurnExecution{}, ErrTurnUnrecoverable
 	}
 	protected, err := s.protectJournal(ctx, "turn", in.ID, in.ProjectID, in.SessionID, in.InputJSON)
 	if err != nil {
@@ -249,7 +267,6 @@ func settleModelOutputSQL(ctx context.Context, s *sqlCore, out ModelOutput) (Mod
 	defer func() { _ = tx.Rollback() }()
 	q := s.queries.WithTx(tx)
 	_, lookupErr := q.GetModelOutput(ctx, out.ID)
-	replay := lookupErr == nil
 	if db.IsNoRows(lookupErr) {
 		active, err := q.SessionHasActiveTurnAttempt(ctx, db.SessionHasActiveTurnAttemptParams{
 			SessionID: out.SessionID, AttemptID: db.NullString(out.TurnAttemptID),
@@ -282,10 +299,6 @@ func settleModelOutputSQL(ctx context.Context, s *sqlCore, out ModelOutput) (Mod
 		return ModelOutput{}, fmt.Errorf("model output id %s reused with different content or identity", out.ID)
 	}
 	committed := out
-	committed.WorkerResults, err = settleWorkerPresentations(ctx, q, out, replay)
-	if err != nil {
-		return ModelOutput{}, err
-	}
 	committed.CreatedAt, err = db.ParseTime(committedRow.CreatedAt)
 	if err != nil {
 		return ModelOutput{}, err

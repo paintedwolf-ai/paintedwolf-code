@@ -27,7 +27,7 @@ func TestProjectReasoningSurvivesRelocatedBackupRestore(t *testing.T) {
 	history.SetDataDir(source)
 	session, err := history.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create retained chat", err)
-	turn, err := history.Turns.BeginTurn(t.Context(), store.TurnStart{SessionID: session.ID, ProjectID: session.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+	turn, err := history.Turns.BeginTurn(t.Context(), store.TurnStart{SessionID: session.ID, ProjectID: session.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, history.DB(), session.ID, string(store.TurnOriginUser))}})
 	testutil.FailErr(t, "begin retained turn", err)
 	want := &api.ModelReasoning{ProviderID: "provider", Model: "model", Text: "Inspect the declaration.", Details: []json.RawMessage{json.RawMessage(`{"type":"thinking","thinking":"Inspect the declaration.","signature":"original-signature"}`)}}
 	reasoning, err := json.Marshal(want)

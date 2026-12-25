@@ -1,4 +1,4 @@
-package wiring
+package recovery
 
 import (
 	"encoding/json"
@@ -6,10 +6,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
-func observeCrashStagingDeletes(deleting chan<- struct{}) Option {
-	return WithStoreCommitObserver(func(writes []db.TableWrite) {
+func observeCrashStagingDeletes(deleting chan<- struct{}) wiring.Option {
+	return wiring.WithStoreCommitObserver(func(writes []db.TableWrite) {
 		for _, write := range writes {
 			if write.Table != "source_manifest_staging" || write.Op != "delete" {
 				continue
@@ -23,7 +24,7 @@ func observeCrashStagingDeletes(deleting chan<- struct{}) Option {
 	})
 }
 
-func waitForCrashStaging(t *testing.T, h *Harness, crashed map[string]string, deleting <-chan struct{}) {
+func waitForCrashStaging(t *testing.T, h *wiring.Harness, crashed map[string]string, deleting <-chan struct{}) {
 	t.Helper()
 	type stagingKey struct {
 		BuildID string `json:"build_id"`

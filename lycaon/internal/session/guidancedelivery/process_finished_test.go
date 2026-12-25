@@ -2,6 +2,7 @@ package guidancedelivery
 
 import (
 	"context"
+	"database/sql"
 	"io"
 	"slices"
 	"testing"
@@ -16,18 +17,15 @@ import (
 
 type recordedSignals []string
 
+func (r *recordedSignals) AppendWith(ctx context.Context, sessionID string, _ func(*sql.Tx) error, messages ...api.Message) error {
+	return r.Append(ctx, sessionID, messages...)
+}
+
 func (r *recordedSignals) Append(_ context.Context, _ string, messages ...api.Message) error {
 	for _, msg := range messages {
 		*r = append(*r, msg.HostSignalID)
 	}
 	return nil
-}
-
-func (r *recordedSignals) AppendWorkerNotice(ctx context.Context, session string, message api.Message, _ api.WorkerResultRef) (api.Message, error) {
-	if err := r.Append(ctx, session, message); err != nil {
-		return api.Message{}, err
-	}
-	return message, nil
 }
 
 func TestDeliverPendingObservesOneExitAndKeepsSeparateRefusals(t *testing.T) {
@@ -72,7 +70,7 @@ func TestDeliverPendingObservesOneExitAndKeepsSeparateRefusals(t *testing.T) {
 		Subject: jobs[0], CommandRefusalDigest: "unshown_refusals=1",
 	})
 	for range 2 {
-		testutil.FailErr(t, "deliver queued guidance", svc.DeliverPending(t.Context(), session))
+		testutil.FailErr(t, "deliver queued guidance", svc.DeliverPending(t.Context(), session, nil))
 	}
 	want := []string{anchor.ProcessFinished.String(), anchor.ProcessRefused.String()}
 	if !slices.Equal(signals, want) {
@@ -83,9 +81,8 @@ func TestDeliverPendingObservesOneExitAndKeepsSeparateRefusals(t *testing.T) {
 	}
 }
 
-func TestDropSubjectAndKickAdmittedObserver(t *testing.T) {
+func TestDroppedSubjectIsNotDelivered(t *testing.T) {
 	var nilSvc *Service
-	nilSvc.SetKickAdmittedObserver(func(context.Context, string, string, string, string) {})
 	if nilSvc.DropSubject("s1", anchor.ProcessFinished, "bg-1") {
 		t.Fatal("nil Service reported dropped subject")
 	}
@@ -96,13 +93,6 @@ func TestDropSubjectAndKickAdmittedObserver(t *testing.T) {
 	svc := &Service{transcript: &signals}
 	svc.Bind(kicks, anchor.NewBus(kicks))
 	testutil.FailErr(t, "install anchor registry", svc.InstallAnchorRegistry())
-
-	var admitted []string
-	svc.SetKickAdmittedObserver(func(_ context.Context, sessionID, kickID, subject, receiptID string) {
-		if receiptID != "" {
-			admitted = append(admitted, sessionID+":"+kickID+":"+subject)
-		}
-	})
 
 	svc.Emit(t.Context(), "s1", anchor.ProcessFinished, anchor.Envelope{
 		Subject: "bg-drop", CommandCompletionDigest: "handle=bg-drop",
@@ -117,8 +107,8 @@ func TestDropSubjectAndKickAdmittedObserver(t *testing.T) {
 		t.Fatal("unexpected drop for unmapped anchor ID")
 	}
 
-	testutil.FailErr(t, "deliver kept kick", svc.DeliverPending(t.Context(), "s1"))
-	if len(admitted) != 1 || admitted[0] != "s1:coordinator-process-finished:bg-keep" {
-		t.Fatalf("admitted observer = %v, want [s1:coordinator-process-finished:bg-keep]", admitted)
+	testutil.FailErr(t, "deliver kept kick", svc.DeliverPending(t.Context(), "s1", nil))
+	if want := []string{anchor.ProcessFinished.String()}; !slices.Equal(signals, want) {
+		t.Fatalf("delivered signals = %v, want %v", signals, want)
 	}
 }

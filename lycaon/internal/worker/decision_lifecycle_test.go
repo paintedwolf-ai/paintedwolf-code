@@ -66,21 +66,15 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 	t.Helper()
 	ctx := t.Context()
 	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: queue.reads, Decisions: decisions, Digests: workeroutcomes.NewDigests()})
-	sink := &invariantMockSessions{}
-	bridge := SessionOutcomeBridge{Workers: sink, State: sink, Closure: sink, Results: results}
-	deliver := func(status api.WorkerSummaryStatus, claim *api.WorkerTask) {
+	checkNotice := func(status api.WorkerSummaryStatus, claim *api.WorkerTask) {
 		t.Helper()
-		input, ok := results.TaskByID(held.ID)
-		if !ok {
-			t.Fatal("worker task unavailable")
-		}
-		bridge.scheduleParentWake(ctx, input, held.ID, string(status))
-		env := sink.terminalEnvelope
-		if env.Subject != held.ID || env.WorkerAttempt != claim.Attempt || env.HasWorkerDecision() != (status == api.WorkerSummaryStatusNeedsDecision) {
+		env, err := results.EnvelopeForTerminal(ctx, held.ParentSessionID, held.ID)
+		testutil.FailErr(t, "read the worker's envelope", err)
+		if env.Subject != held.ID || env.HasWorkerDecision() != (status == api.WorkerSummaryStatusNeedsDecision) {
 			t.Fatalf("attempt %d guidance = %+v", claim.Attempt, env)
 		}
 	}
-	deliver(api.WorkerSummaryStatusNeedsDecision, held)
+	checkNotice(api.WorkerSummaryStatusNeedsDecision, held)
 	reads := 0
 	results.SetResultNotices(func(ctx context.Context, id string) (*anchor.FinishedWorker, int, error) {
 		reads++
@@ -121,7 +115,7 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 	if !won {
 		t.Fatal("resumed claim lost")
 	}
-	deliver(api.WorkerSummaryStatusComplete, claim)
+	checkNotice(api.WorkerSummaryStatusComplete, claim)
 }
 
 func TestDecisionResolutionDistinguishesJobStateFromChangedQuestion(t *testing.T) {

@@ -127,10 +127,10 @@ func TestCoordinatorTurnRecoversOnceFromLengthTruncatedToolCall(t *testing.T) {
 		t.Fatalf("requests = %d, want 2", len(client.requests))
 	}
 
-	status, err := sessionStore.Turns.LatestTurnStatus(ctx, sess.ID)
-	testutil.FailErr(t, "LatestTurnStatus", err)
-	if status != store.TurnStatusComplete {
-		t.Fatalf("turn status = %q, want %q", status, store.TurnStatusComplete)
+	last, err := sessionStore.Turns.LatestTurnState(ctx, sess.ID)
+	testutil.FailErr(t, "LatestTurnState", err)
+	if last.Status != store.TurnStatusComplete {
+		t.Fatalf("turn status = %q, want %q", last.Status, store.TurnStatusComplete)
 	}
 }
 
@@ -191,10 +191,10 @@ func TestCoordinatorTurnSecondLengthTruncationRecordsTypedOutcomeWithoutFailedTu
 		t.Fatal("expected a visible terminal notice")
 	}
 
-	status, err := sessionStore.Turns.LatestTurnStatus(ctx, sess.ID)
-	testutil.FailErr(t, "LatestTurnStatus", err)
-	if status != store.TurnStatusComplete {
-		t.Fatalf("turn status = %q, want %q", status, store.TurnStatusComplete)
+	last, err := sessionStore.Turns.LatestTurnState(ctx, sess.ID)
+	testutil.FailErr(t, "LatestTurnState", err)
+	if last.Status != store.TurnStatusComplete {
+		t.Fatalf("turn status = %q, want %q", last.Status, store.TurnStatusComplete)
 	}
 }
 
@@ -212,7 +212,7 @@ func TestSavedNoRetryTurnFencesOnlyItsOwnWorkflowRetry(t *testing.T) {
 	const receipt = `{"outcome":"output_truncated","output_truncated":{"finish_reason":"length","max_tokens":16384,"no_automatic_retry":true,"tool_name":"update_progress"}}`
 	capTurn := func() store.Turn {
 		t.Helper()
-		start, err := repos.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+		start, err := repos.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, repos.DB(), sess.ID, string(store.TurnOriginUser))}})
 		testutil.FailErr(t, "begin saved last turn", err)
 		last, err := repos.Turns.FinishTurn(ctx, start.Turn.ID, start.Attempt.ID, store.TurnStatusComplete, "", receipt, "")
 		testutil.FailErr(t, "finish capped turn", err)

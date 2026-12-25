@@ -150,12 +150,14 @@ func TestQueuedProcessEventsRetainHandlesAndSettleOnlyMatchingWait(t *testing.T)
 
 func TestQueuedWakeRetainsDecisionAndBatchIdentity(t *testing.T) {
 	f := newQueuedWaitFixture(t)
+	owed := trackOwed(&f.deps)
+	f.loop.SetDeps(f.deps)
 	finish := f.loop.Admission.BeginPromptExecution(t.Context(), "session")
 	env := anchor.Envelope{BatchSeq: 3, BatchSeqSet: true}
 	env.WithWorkerDecision(api.WorkerDecisionRequest{WorkerID: "job", Question: "Choose scope"}, "fixer")
-	f.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), "session", "job", anchor.WorkerTaskFinished, "", "leg", env)
+	owed.finish(t, f.loop, "session", OwedResult{Wake: anchor.WorkerTaskFinished, Subject: "job", Env: env, EndsWait: true, StartsTurn: true})
 	pending, ok := f.loop.Nudges.sessionPendingQueue("session").peek()
-	if !ok || pending.completingJobID != "job" || pending.legID != "leg" || !pending.env.HasWorkerDecision() || pending.env.BatchSeq != 3 {
+	if !ok || pending.completingJobID != "job" || pending.legID != "job" || !pending.env.HasWorkerDecision() || pending.env.BatchSeq != 3 {
 		t.Fatalf("queued wake lost its identity: %+v", pending)
 	}
 	f.drain(t, finish)

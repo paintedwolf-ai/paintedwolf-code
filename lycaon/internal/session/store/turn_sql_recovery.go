@@ -13,7 +13,7 @@ import (
 // FinishTurn atomically settles the active attempt and turn head.
 func (t *sqlTurns) FinishTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string) (Turn, error) {
 	var turn Turn
-	err := finishTurnSQL(ctx, t.core, turnID, attemptID, status, finalOutputID, resultJSON, failure, &turn)
+	err := finishTurnSQL(ctx, t.core, turnID, attemptID, status, finalOutputID, resultJSON, failure, "", &turn)
 	if err != nil {
 		return Turn{}, err
 	}
@@ -21,16 +21,16 @@ func (t *sqlTurns) FinishTurn(ctx context.Context, turnID, attemptID string, sta
 }
 
 // SettleTurn records a terminal outcome without opening protected prompt content.
-func (t *sqlTurns) SettleTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string) error {
+func (t *sqlTurns) SettleTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string, stoppedBy TurnStop) error {
 	lease, err := acquireTurnStorage(ctx)
 	if err != nil {
 		return err
 	}
 	defer lease.Release()
-	return finishTurnSQL(ctx, t.core, turnID, attemptID, status, finalOutputID, resultJSON, failure, nil)
+	return finishTurnSQL(ctx, t.core, turnID, attemptID, status, finalOutputID, resultJSON, failure, stoppedBy, nil)
 }
 
-func finishTurnSQL(ctx context.Context, s *sqlCore, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string, readback *Turn) error {
+func finishTurnSQL(ctx context.Context, s *sqlCore, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string, stoppedBy TurnStop, readback *Turn) error {
 	if status != TurnStatusComplete && status != TurnStatusFailed && status != TurnStatusInterrupted {
 		return fmt.Errorf("invalid terminal turn status %q", status)
 	}
@@ -55,7 +55,7 @@ func finishTurnSQL(ctx context.Context, s *sqlCore, turnID, attemptID string, st
 	rows, err = q.FinishTurnHead(ctx, db.FinishTurnHeadParams{
 		Status: string(status), FinalOutputID: finalOutputID, ResultJson: resultJSON,
 		Error: failure, UpdatedAt: finishedAt, CompletedAt: db.NullString(finishedAt),
-		ID: turnID, ActiveAttemptID: db.NullString(attemptID),
+		StoppedBy: string(stoppedBy), ID: turnID, ActiveAttemptID: db.NullString(attemptID),
 	})
 	if err != nil {
 		return err
@@ -76,7 +76,8 @@ func finishTurnSQL(ctx context.Context, s *sqlCore, turnID, attemptID string, st
 	return tx.Commit()
 }
 
-// RecoverTurns fences attempts abandoned by process loss.
+// RecoverTurns fences attempts abandoned by process loss and marks the turns that
+// run again.
 func (t *sqlTurns) RecoverTurns(ctx context.Context) ([]Turn, error) {
 	return recoverTurnsSQL(ctx, t.core)
 }
@@ -104,7 +105,7 @@ func recoverTurnsSQL(ctx context.Context, s *sqlCore) ([]Turn, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if err := q.CompleteSubmissionsForRecoveredTurns(ctx, timestamp); err != nil {
+	if err := q.CloseSubmissionsOfEndedTurns(ctx, timestamp); err != nil {
 		return nil, err
 	}
 	if err := q.InterruptRunningTurnAttempts(ctx, db.InterruptRunningTurnAttemptsParams{
@@ -166,7 +167,7 @@ func recoverTurnsForSessionSQL(ctx context.Context, s *sqlCore, sessionID string
 	}); err != nil {
 		return nil, err
 	}
-	if err := q.CompleteSubmissionsForRecoveredTurnsForSession(ctx, db.CompleteSubmissionsForRecoveredTurnsForSessionParams{
+	if err := q.CloseSubmissionsOfEndedTurnsForSession(ctx, db.CloseSubmissionsOfEndedTurnsForSessionParams{
 		CompletedAt: timestamp, SessionID: sessionID,
 	}); err != nil {
 		return nil, err

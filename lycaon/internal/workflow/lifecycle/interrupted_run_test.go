@@ -42,21 +42,11 @@ func TestReconcileOrphanedRunsSkipsAmbientSessionCreate(t *testing.T) {
 		t.Fatalf("active run = %v want ambient %q", active, ambient.ID)
 	}
 
-	testutil.FailErr(t, "StampAndAppendMessages", mgr.Transcript.StampAndAppendMessages(ctx, sess.ID, api.Message{
-		Role:    api.MessageRoleUser,
-		Content: "Tell me about this repo",
-	}))
-	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
-	testutil.FailErr(t, "GetMessages", err)
-	for _, msg := range msgs {
-		if msg.Role == api.MessageRoleUser && msg.Content == "Tell me about this repo" {
-			if msg.WorkflowRunID != ambient.ID {
-				t.Fatalf("user workflow_run_id = %q want ambient %q", msg.WorkflowRunID, ambient.ID)
-			}
-			return
-		}
+	rows := []api.Message{{Role: api.MessageRoleUser, Content: "Tell me about this repo"}}
+	testutil.FailErr(t, "stamp the row", mgr.Transcript.StampMessages(ctx, sess.ID, rows))
+	if rows[0].WorkflowRunID != ambient.ID {
+		t.Fatalf("user workflow_run_id = %q want ambient %q", rows[0].WorkflowRunID, ambient.ID)
 	}
-	t.Fatal("expected stamped user message")
 }
 
 // Child implement@ shares attach policy session_create but is not the ambient
