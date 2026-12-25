@@ -258,8 +258,8 @@ func TestReproducedSourcePostTurnEndToEnd(t *testing.T) {
 		if len(reqs) != 5 {
 			t.Fatalf("LLM requests after turn 3 = %d, want 5", len(reqs))
 		}
-		if turn3Delivered := extractPolicyFeedbackByCode(t, reqs[4].Messages, reproducedSourceRuleID); len(turn3Delivered) != 0 {
-			t.Fatalf("turn 3 request nudges = %d, want 0 (retired after turn 2 final answer)", len(turn3Delivered))
+		if turn3Delivered := extractPolicyFeedbackByCode(t, reqs[4].Messages, reproducedSourceRuleID); len(turn3Delivered) != 1 {
+			t.Fatalf("turn 3 request nudges = %d, want the one that turn 2 carried", len(turn3Delivered))
 		}
 	})
 

@@ -84,17 +84,8 @@ func (s *SQLStore) commitApprovalOperation(
 	committed.Result = result
 	committed.ResolvedAt = &resolvedAt
 	committed.Resolution = &resolution
-	if err := stageCheckpointDecisionTx(ctx, tx, committed, DecisionStatusApproved); err != nil {
+	if err := recordCheckpointDecisionTx(ctx, tx, committed, DecisionStatusApproved); err != nil {
 		return false, err
-	}
-	applied, err := patchCheckpointDecisionTx(ctx, tx, committed, DecisionStatusApproved)
-	if err != nil {
-		return false, err
-	}
-	if applied {
-		if err := deleteCheckpointDecisionStampTx(ctx, tx, committed); err != nil {
-			return false, err
-		}
 	}
 	if seal != nil {
 		if err := seal(tx); err != nil {
@@ -114,59 +105,54 @@ func (s *SQLStore) commitApprovalOperation(
 	return viaOutbox, nil
 }
 
-func stageCheckpointDecisionTx(ctx context.Context, tx *sql.Tx, row StoredCheckpoint, status DecisionStatus) error {
+// recordCheckpointDecisionTx stages a decision for the model. The first one
+// made before the call's result is recorded goes with that result; every other
+// one gets its own message.
+func recordCheckpointDecisionTx(ctx context.Context, tx *sql.Tx, row StoredCheckpoint, status DecisionStatus) error {
 	toolCallID := checkpointToolCallID(row)
 	if toolCallID == "" {
 		return nil
 	}
-	raw, err := json.Marshal(checkpointDecisionMeta(row, status))
+	decision := checkpointDecisionMeta(row, status)
+	afterResult, err := showOnRecordedResultTx(ctx, tx, row.SessionID, toolCallID, &decision)
 	if err != nil {
 		return err
 	}
-	return db.New(tx).UpsertCheckpointDecisionStamp(ctx, db.UpsertCheckpointDecisionStampParams{
-		SessionID: row.SessionID, ToolCallID: toolCallID,
-		DecisionJson: string(raw), CreatedAt: timelayout.Format(time.Now().UTC()),
+	raw, err := json.Marshal(decision)
+	if err != nil {
+		return err
+	}
+	var late int64
+	if afterResult {
+		late = 1
+	}
+	return db.New(tx).InsertCheckpointDecisionStamp(ctx, db.InsertCheckpointDecisionStampParams{
+		SessionID: row.SessionID, CheckpointID: row.ID, ToolCallID: toolCallID, DecisionJson: string(raw),
+		AfterResult: late, CreatedAt: timelayout.Format(time.Now().UTC()),
 	})
 }
 
-func deleteCheckpointDecisionStampTx(ctx context.Context, tx *sql.Tx, row StoredCheckpoint) error {
-	toolCallID := checkpointToolCallID(row)
-	if toolCallID == "" {
-		return nil
-	}
-	return db.New(tx).DeleteCheckpointDecisionStamp(ctx, db.DeleteCheckpointDecisionStampParams{
-		SessionID: row.SessionID, ToolCallID: toolCallID,
-	})
-}
-
-func patchCheckpointDecisionTx(ctx context.Context, tx *sql.Tx, row StoredCheckpoint, status DecisionStatus) (bool, error) {
-	toolCallID := checkpointToolCallID(row)
-	if toolCallID == "" {
-		return false, nil
-	}
+// showOnRecordedResultTx shows people the decision on the call's result and
+// reports whether that result is recorded. What the model reads of it stays.
+func showOnRecordedResultTx(ctx context.Context, tx *sql.Tx, sessionID, toolCallID string, decision *api.CheckpointDecisionMeta) (bool, error) {
 	qtx := db.New(tx)
-	rows, err := qtx.ListSessionToolResults(ctx, row.SessionID)
+	rows, err := qtx.ListSessionToolResults(ctx, sessionID)
 	if err != nil {
 		return false, err
 	}
 	for _, message := range rows {
-		raw := message.ToolResultJson.String
 		var result api.ToolResult
-		if err := json.Unmarshal([]byte(raw), &result); err != nil || result.ToolCallID != toolCallID {
+		if err := json.Unmarshal([]byte(message.ToolResultJson.String), &result); err != nil || result.ToolCallID != toolCallID {
 			continue
 		}
-		decision := checkpointDecisionMeta(row, status)
-		result.CheckpointDecision = &decision
+		result.AddFurtherDecision(decision)
 		updated, err := json.Marshal(result)
 		if err != nil {
 			return false, err
 		}
-		if err := qtx.UpdateMessageToolResult(ctx, db.UpdateMessageToolResultParams{
-			ToolResultJson: db.NullString(string(updated)), ID: message.ID, SessionID: row.SessionID,
-		}); err != nil {
-			return false, err
-		}
-		return true, nil
+		return true, qtx.UpdateMessageToolResult(ctx, db.UpdateMessageToolResultParams{
+			ToolResultJson: db.NullString(string(updated)), ID: message.ID, SessionID: sessionID,
+		})
 	}
 	return false, nil
 }

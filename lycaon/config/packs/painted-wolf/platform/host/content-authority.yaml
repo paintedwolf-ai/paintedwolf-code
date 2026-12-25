@@ -39,6 +39,6 @@ checkpoint_rejection: >-
 
 # An access decision settles one invocation while the original task continues.
 checkpoint_approval: >-
-  The approval resolves this tool invocation's access decision. Continue the
-  original task from the tool result, checking any remaining deliverables and
+  The approval settles access for the operation above. Continue the original
+  task from its tool result, checking any remaining deliverables and
   verification before reporting completion.

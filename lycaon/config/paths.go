@@ -54,6 +54,7 @@ const (
 	CoordinatorFlow     = PlatformHost + "/coordinator-flow.yaml"
 	ContentAuthority    = PlatformHost + "/content-authority.yaml"
 	DesignKitUsage      = PlatformHost + "/design-kit-usage.yaml"
+	SecretUsage         = PlatformHost + "/secret-usage.yaml"
 	CoordinatorSurface  = PlatformHost + "/coordinator-surfaces.yaml"
 	Decisions           = PlatformHost + "/decisions.yaml"
 	DecisionRelease     = PlatformHost + "/decision-release.json"
@@ -209,6 +210,7 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	CoordinatorFlow:          {},
 	ContentAuthority:         {},
 	DesignKitUsage:           {},
+	SecretUsage:              {},
 	CoordinatorSurface:       {},
 	Decisions:                {},
 	SurfaceProfiles:          {},

@@ -82,7 +82,7 @@ func CanonicalRowDigest(m api.Message) ([sha256.Size]byte, error) {
 		Authority:            m.Authority,
 		Visibility:           m.Visibility,
 		ToolCalls:            m.ToolCalls,
-		ToolResult:           m.ToolResult,
+		ToolResult:           m.ToolResult.AsModelReads(),
 		Artifacts:            m.ArtifactIDs,
 		Reasoning:            m.ModelReasoning,
 		CompactionCheckpoint: m.CompactionCheckpoint,
