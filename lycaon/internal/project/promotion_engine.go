@@ -24,10 +24,37 @@ var (
 type PromotionEngine struct {
 	registry Registry
 	initGit  func(context.Context, string) error
+	files    promotionFiles
 }
 
+// promotionFiles are the steps that decide whether the copy survives a power
+// loss. A phase is recorded only once the files it stands for are on the disk.
+type promotionFiles interface {
+	// FlushTree makes a complete tree stable.
+	FlushTree(ctx context.Context, path string) error
+	// FlushFolder makes the names in one folder stable.
+	FlushFolder(path string) error
+	Rename(from, to string) error
+}
+
+type diskPromotionFiles struct{}
+
+func (diskPromotionFiles) FlushTree(ctx context.Context, path string) error {
+	return workspace.FlushTree(ctx, path)
+}
+
+func (diskPromotionFiles) FlushFolder(path string) error {
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(fseffect.SyncDirectory(root, "."), root.Close())
+}
+
+func (diskPromotionFiles) Rename(from, to string) error { return os.Rename(from, to) }
+
 func NewPromotionEngine(registry Registry, initGit func(context.Context, string) error) *PromotionEngine {
-	return &PromotionEngine{registry: registry, initGit: initGit}
+	return &PromotionEngine{registry: registry, initGit: initGit, files: diskPromotionFiles{}}
 }
 
 // PromotionStepError is a phase failure recorded on the promotion intent. The
@@ -267,6 +294,12 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 	if err != nil {
 		return fmt.Errorf("hash staged workspace: %w", err)
 	}
+	if err := e.files.FlushTree(ctx, promotion.StagePath); err != nil {
+		return fmt.Errorf("flush staged workspace: %w", err)
+	}
+	if err := e.files.FlushFolder(filepath.Dir(promotion.StagePath)); err != nil {
+		return fmt.Errorf("flush the folder of the staged workspace: %w", err)
+	}
 	_, err = e.registry.AdvancePromotion(
 		ctx, promotion.ProjectID, PromotionQueued, PromotionStaged, sourceDigest, digest, PromotionRecoveryNone,
 	)
@@ -298,11 +331,11 @@ func (e *PromotionEngine) install(ctx context.Context, promotion *Promotion) err
 		if _, err := resolvePromotionDestination(promotion.DestinationPath); err != nil {
 			return err
 		}
-		if err := os.Rename(promotion.DestinationPath, promotion.ReservationPath); err != nil {
+		if err := e.files.Rename(promotion.DestinationPath, promotion.ReservationPath); err != nil {
 			return fmt.Errorf("reserve destination: %w", err)
 		}
-		if err := os.Rename(promotion.StagePath, promotion.DestinationPath); err != nil {
-			_ = os.Rename(promotion.ReservationPath, promotion.DestinationPath)
+		if err := e.files.Rename(promotion.StagePath, promotion.DestinationPath); err != nil {
+			_ = e.files.Rename(promotion.ReservationPath, promotion.DestinationPath)
 			return fmt.Errorf("install staged workspace: %w", err)
 		}
 	case stageExists && reservationExists && !destinationExists:
@@ -313,7 +346,7 @@ func (e *PromotionEngine) install(ctx context.Context, promotion *Promotion) err
 		if digest != promotion.ManifestSHA256 {
 			return fmt.Errorf("staged workspace changed before install")
 		}
-		if err := os.Rename(promotion.StagePath, promotion.DestinationPath); err != nil {
+		if err := e.files.Rename(promotion.StagePath, promotion.DestinationPath); err != nil {
 			return fmt.Errorf("finish staged workspace install: %w", err)
 		}
 	case !stageExists && reservationExists && destinationExists:
@@ -329,6 +362,9 @@ func (e *PromotionEngine) install(ctx context.Context, promotion *Promotion) err
 	}
 	if digest != promotion.ManifestSHA256 {
 		return fmt.Errorf("installed workspace does not match staged manifest")
+	}
+	if err := e.files.FlushFolder(filepath.Dir(promotion.DestinationPath)); err != nil {
+		return fmt.Errorf("flush the folder of the installed workspace: %w", err)
 	}
 	_, err = e.registry.AdvancePromotion(
 		ctx, promotion.ProjectID, PromotionStaged, PromotionInstalled,

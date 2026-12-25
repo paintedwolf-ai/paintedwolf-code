@@ -141,7 +141,8 @@ func (m *Host) LoopbackProvenance() LoopbackProvenanceResolver {
 }
 
 // announceEndedWork tells turn admission when work that kept a project busy has
-// ended, so that a save waiting for it starts.
+// ended, so that a save waiting for it starts. Admission sees the end of a turn
+// and of a chat's round, workers included, by itself.
 func (m *Host) announceEndedWork() {
 	m.Processes.SetCommandEnded(m.Admission.ProjectWorkEnded)
 	m.Chats.SetOnDeleted(m.Admission.ProjectWorkEnded)

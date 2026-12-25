@@ -7,7 +7,8 @@ type PromotionWait = NonNullable<ProjectPromotion["waiting_for"]>;
 const PROMOTION_STOP_COPY = {
   draft_changed: "The files in the draft folder changed during the save.",
   destination_not_empty: "The chosen folder is no longer empty.",
-  cleanup_failed: "The old draft folder could not be removed.",
+  cleanup_failed:
+    "The old draft folder could not be removed. If Retry does not help, make sure your files are in the project's folder, delete the old draft folder, then retry.",
   step_failed: "The save could not be finished.",
   store_failed: "The project's records could not be updated.",
 } as const satisfies Record<PromotionStop, string>;

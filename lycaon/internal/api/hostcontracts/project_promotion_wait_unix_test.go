@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 
 	hostapi "github.com/lycaon/lycaon/internal/api"
@@ -18,28 +19,50 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
+	"gopkg.in/yaml.v3"
 )
 
 // projectWork is the work of a project's workers.
-type projectWork struct{ tasks []wire.WorkerTask }
+type projectWork struct {
+	mu    sync.Mutex
+	tasks []wire.WorkerTask
+}
+
+func (w *projectWork) set(tasks ...wire.WorkerTask) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.tasks = tasks
+}
 
 func (w *projectWork) List(_ context.Context, _ string, statuses ...wire.WorkerStatus) ([]wire.WorkerTask, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	return slices.DeleteFunc(slices.Clone(w.tasks), func(task wire.WorkerTask) bool {
 		return !slices.Contains(statuses, task.Status)
 	}), nil
 }
 
-func (w *projectWork) PromoteOverlay(context.Context, string, string, wire.PromoteOverlayInput) (wire.WorkerMergeResult, error) {
-	w.tasks = nil
-	return wire.WorkerMergeResult{Status: wire.WorkerMergeStatusMerged}, nil
+// chatModel is the model of the project's chat; each call runs during first.
+type chatModel struct {
+	*llm.MockProvider
+	during func(context.Context)
 }
 
-func (w *projectWork) RejectOverlay(context.Context, string, string, string) (wire.OverlayRejectOutcome, error) {
-	w.tasks = nil
-	return wire.OverlayRejectOutcome{}, nil
+func (m chatModel) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	m.during(ctx)
+	return m.MockProvider.Complete(ctx, req)
+}
+
+func (m chatModel) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	m.during(ctx)
+	return m.MockProvider.Stream(ctx, req)
 }
 
 type busyProject struct {
@@ -47,6 +70,7 @@ type busyProject struct {
 	srv         *hostapi.Server
 	store       db.Handle
 	project     *project.Project
+	host        *session.Host
 	session     *wire.Session
 	work        *projectWork
 	processes   *bgprocess.Registry
@@ -62,7 +86,8 @@ func newBusyProject(t *testing.T) *busyProject {
 		b.store = deps.Core.Store.DB()
 	})
 	b.srv = srv
-	host := srv.Admin.Project.Promotion.Sessions
+	b.host = srv.Admin.Project.Promotion.Sessions
+	host := b.host
 	b.processes = bgprocess.NewRegistry(bgprocess.Config{MaxBackground: 1}, bgprocess.Hooks{
 		Complete: func(ctx context.Context, completion bgprocess.Completion) {
 			host.Processes.HandleCommandCompletion(ctx, completion)
@@ -72,7 +97,6 @@ func newBusyProject(t *testing.T) *busyProject {
 	t.Cleanup(func() { _ = b.processes.Lifecycle.Close(context.WithoutCancel(t.Context())) })
 	host.SetBackgroundRegistry(b.processes)
 	host.ProjectControl.SetWorkers(b.work)
-	host.ProjectControl.SetOverlayPromoter(b.work)
 
 	p, err := reg.Create(t.Context(), project.CreateParams{Draft: true})
 	testutil.FailErr(t, "create draft", err)
@@ -90,10 +114,27 @@ func (b *busyProject) setChat(status string) {
 }
 
 func (b *busyProject) giveWorker(status wire.WorkerStatus, merge wire.WorkerMergeStatus) {
-	b.work.tasks = []wire.WorkerTask{{
+	b.work.set(wire.WorkerTask{
 		ID: "job", ProjectID: b.project.ID, ParentSessionID: b.session.ID, Status: status, MergeStatus: merge,
 		OverlayID: "overlay", WorkspaceRoot: b.TempDir(), WorkspaceRootID: b.project.Roots[0].ID, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite},
-	}}
+	})
+}
+
+// startTurn runs a turn of the chat, whose model calls during, and returns what
+// waits for its end.
+func (b *busyProject) startTurn(during func(context.Context)) (wait func()) {
+	b.Helper()
+	b.host.Coordinator.Model.LLM = chatModel{MockProvider: llm.NewMockProvider(nil), during: during}
+	ended := make(chan error, 1)
+	go func() {
+		_, err := b.host.Submissions.Prompt(b.Context(), b.session.ID, "hello")
+		ended <- err
+	}()
+	return func() {
+		b.Helper()
+		testutil.FailErr(b.T, "run the turn", <-ended)
+		b.host.Coordinator.WaitForTurns(b.Context())
+	}
 }
 
 func (b *busyProject) startServer() (handle string) {
@@ -172,43 +213,52 @@ func (b *busyProject) requireNotSaved() {
 	}
 }
 
-// projectUses are the ways a project is in use; each begins one and returns its end.
-var projectUses = []struct {
+// projectUse begins one use of a project and returns its end.
+type projectUse struct {
 	name, waitsFor string
 	begin          func(*busyProject) (end func())
-}{
+}
+
+// projectUses are the ways a project is in use. Each ends as in the product, so
+// that nothing here tells the save about it.
+var projectUses = []projectUse{
 	{"request", "in_use", func(b *busyProject) func() {
 		release, err := b.srv.Admin.Project.Promotion.MutationGate.BeginRuntime(b.project.ID)
 		testutil.FailErr(b.T, "begin a request", err)
 		return release
 	}},
 	{"chat", "chat", func(b *busyProject) func() {
-		b.setChat("busy")
+		started, answer := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		wait := b.startTurn(func(context.Context) {
+			once.Do(func() { close(started) })
+			<-answer
+		})
+		<-started
 		return func() {
-			b.setChat("idle")
-			b.srv.Admin.Project.Promotion.Sessions.Admission.MaybePromote(b.Context(), b.session.ID)
+			close(answer)
+			wait()
 		}
 	}},
 	{"stopped chat", "chat", func(b *busyProject) func() {
 		b.setChat("busy")
 		return func() {
-			err := b.srv.Admin.Project.Promotion.Sessions.Stops.Abort(b.Context(), b.session.ID, "stopped by the person")
+			err := b.host.Stops.Abort(b.Context(), b.session.ID, "stopped by the person")
 			testutil.FailErr(b.T, "stop the chat", err)
 		}
 	}},
 	{"worker", "worker", func(b *busyProject) func() {
 		b.giveWorker(wire.WorkerStatusRunning, "")
 		return func() {
-			b.work.tasks = nil
-			b.srv.Admin.Project.Promotion.Sessions.Coordinator.Workers.Terminal(b.Context(), b.session.ID, "job")
+			b.work.set()
+			outcomes := &worker.SessionOutcomeBridge{Workers: b.host.Coordinator.Workers}
+			outcomes.OnOutcomeDelivered(b.Context(), wire.WorkerTask{ID: "job", ParentSessionID: b.session.ID})
 		}
 	}},
 	{"changes of a worker", "changes", func(b *busyProject) func() {
 		b.giveWorker(wire.WorkerStatusComplete, wire.WorkerMergeStatusPending)
-		return func() {
-			_, err := b.srv.Admin.Project.Promotion.Sessions.ProjectControl.RejectOverlay(b.Context(), b.session.ID, "overlay", "not wanted")
-			testutil.FailErr(b.T, "set the changes aside", err)
-		}
+		// The chat decides about them in a turn.
+		return func() { b.startTurn(func(context.Context) { b.work.set() })() }
 	}},
 	{"command", "command", func(b *busyProject) func() {
 		handle := b.startServer()
@@ -217,13 +267,40 @@ var projectUses = []struct {
 	{"command of a deleted chat", "command", func(b *busyProject) func() {
 		b.startServer()
 		return func() {
-			err := b.srv.Admin.Project.Promotion.Sessions.Chats.Delete(b.Context(), b.session.ID)
+			err := b.host.Chats.Delete(b.Context(), b.session.ID)
 			testutil.FailErr(b.T, "delete the chat", err)
 		}
 	}},
 }
 
+// declaredWaits are the names that the wire contract has for what a save waits for.
+func declaredWaits(t *testing.T) []string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(testutil.CheckoutRoot(t), "docs", "openapi.yaml"))
+	testutil.FailErr(t, "read the wire contract", err)
+	var spec struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]struct {
+					Enum []string `yaml:"enum"`
+				} `yaml:"properties"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	testutil.FailErr(t, "parse the wire contract", yaml.Unmarshal(raw, &spec))
+	return spec.Components.Schemas["ProjectPromotion"].Properties["waiting_for"].Enum
+}
+
 func TestSaveWaitsForWhateverUsesTheProject(t *testing.T) {
+	declared := declaredWaits(t)
+	if len(declared) == 0 {
+		t.Fatal("the wire contract names nothing that a save waits for")
+	}
+	for _, wait := range declared {
+		if !slices.ContainsFunc(projectUses, func(use projectUse) bool { return use.waitsFor == wait }) {
+			t.Errorf("no use of a project here makes a save wait for %q", wait)
+		}
+	}
 	for _, use := range projectUses {
 		t.Run(use.name, func(t *testing.T) {
 			b := newBusyProject(t)
