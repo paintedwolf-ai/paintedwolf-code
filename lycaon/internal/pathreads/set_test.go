@@ -29,8 +29,12 @@ func TestSetRecognizesWhatCanChangeAResult(t *testing.T) {
 	if !s.Complete() {
 		t.Error("a set of known paths is not complete")
 	}
-	testutil.FailErr(t, "record an unknown read", s.Add(Unknown, ""))
+	Observer(s.Add).Repository()
+	if !s.Repository() || !s.Complete() {
+		t.Error("the repository's state is not recorded as something that is followed")
+	}
+	Observer(s.Add).Unfollowed()
 	if s.Complete() {
-		t.Error("a set with an unknown read is complete")
+		t.Error("a set with something that is not followed is complete")
 	}
 }

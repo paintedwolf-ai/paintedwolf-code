@@ -48,6 +48,12 @@ func (o Observer) Listing(path string) error { return o.report(Listing, path) }
 // returns only a refusal.
 func (o Observer) Child(path string) error { return refusal(o.Exact(Entry, path)) }
 
+// Repository reports that the result depends on the repository's state.
+func (o Observer) Repository() { _ = o.Exact(Repository, "") }
+
+// Unfollowed reports that the result depends on something no notice comes for.
+func (o Observer) Unfollowed() { _ = o.Exact(Unknown, "") }
+
 func (o Observer) report(kind Kind, path string) error {
 	if o == nil {
 		return nil

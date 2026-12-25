@@ -48,8 +48,6 @@ func (t Target) Key() string {
 type Ran struct {
 	Outcome Outcome
 	Result  *Result
-	// Repository is a result that also depends on the repository's state.
-	Repository bool
 }
 
 // Config connects a Host to what runs, stores and follows.
@@ -386,12 +384,15 @@ func (h *Host) run(ctx context.Context, key string, e *entry) {
 		h.cfg.Unfollow(key)
 		return
 	}
-	e.reads, e.repository = all, ran.Repository
+	e.reads = all
+	e.repository = slices.ContainsFunc(all, (*pathreads.Set).Repository)
 	if overtaken {
 		e.runner.Changed()
 	}
 	ended := e.runner.Finish(ran.Outcome, ran.Result, h.cfg.Now())
-	if followed != nil || !reads.Complete() {
+	if !reads.Complete() {
+		ended = e.runner.endAll(EndUnfollowed)
+	} else if followed != nil {
 		ended = e.runner.endAll(EndTooManyInputs)
 	}
 	for id, reason := range ended {

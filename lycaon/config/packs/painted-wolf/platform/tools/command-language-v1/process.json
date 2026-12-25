@@ -40,7 +40,8 @@
           "mode": "default",
           "requires": [
             "session-resource-read"
-          ]
+          ],
+          "result_from": "host"
         }
       ],
       "platform_capabilities": [
@@ -129,7 +130,8 @@
           "requires": [
             "session-resource-read",
             "await-owned-job"
-          ]
+          ],
+          "result_from": "host"
         }
       ],
       "platform_capabilities": [
@@ -400,7 +402,8 @@
           "mode": "default",
           "requires": [
             "session-resource-read"
-          ]
+          ],
+          "result_from": "host"
         }
       ],
       "platform_capabilities": [
@@ -555,7 +558,8 @@
           "mode": "default",
           "requires": [
             "session-resource-read"
-          ]
+          ],
+          "result_from": "host"
         }
       ],
       "platform_capabilities": [
@@ -845,7 +849,8 @@
           "mode": "default",
           "requires": [
             "session-resource-read"
-          ]
+          ],
+          "result_from": "host"
         }
       ],
       "platform_capabilities": [
@@ -998,7 +1003,8 @@
           "requires": [
             "child-dispatch"
           ],
-          "mode": "always"
+          "mode": "always",
+          "result_from": "child"
         }
       ],
       "platform_capabilities": [
@@ -1090,7 +1096,8 @@
           "requires": [
             "child-dispatch"
           ],
-          "mode": "always"
+          "mode": "always",
+          "result_from": "child"
         }
       ],
       "platform_capabilities": [

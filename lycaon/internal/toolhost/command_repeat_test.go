@@ -141,3 +141,46 @@ func folderContent(t *testing.T, dir string) [][]byte {
 	}
 	return out
 }
+
+// Every way to a result that no path stands for is told to who follows the run.
+func TestRepeatedCommandTellsWhatItsResultDependsOn(t *testing.T) {
+	const files, repository, unfollowed = "files", "repository", "unfollowed"
+	for source, want := range map[string]string{
+		"cat b.txt; [[ -f b.txt ]] && stat -c %Y b.txt": files,
+		"jq -n '1'":                              files,
+		"jq -n 'def now: 1; now'":                files,
+		"awk 'BEGIN { srand(1); print rand() }'": files,
+		"find . -newermt 2020-01-01":             files,
+		"git status":                             repository,
+		"jq -n now":                              unfollowed,
+		"jq -n '$ENV.HOME'":                      unfollowed,
+		"yq -n now":                              unfollowed,
+		"awk 'BEGIN { srand() }'":                unfollowed,
+		"find . -newermt yesterday":              unfollowed,
+		"find . -mmin -5":                        unfollowed,
+		"ls -lu":                                 unfollowed,
+		"stat b.txt":                             unfollowed,
+		"stat -c %X b.txt":                       unfollowed,
+		"diff -u - b.txt < b.txt":                unfollowed,
+		"eval date":                              unfollowed,
+		"timeout 5 date":                         unfollowed,
+		"time cat b.txt":                         unfollowed,
+		"echo +%s | xargs date":                  unfollowed,
+	} {
+		t.Run(source, func(t *testing.T) {
+			f := newRepeatFixture(t)
+			var reads pathreads.Set
+			f.repeat(t, pathreads.WithObserver(t.Context(), reads.Add), source)
+			got := files
+			if reads.Repository() {
+				got = repository
+			}
+			if !reads.Complete() {
+				got = unfollowed
+			}
+			if got != want {
+				t.Fatalf("depends on %s, want %s", got, want)
+			}
+		})
+	}
+}

@@ -6,6 +6,8 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/itchyny/gojq"
 )
@@ -33,12 +35,22 @@ type ProgramOptions struct {
 	Inputs gojq.Iter
 	// Environ is the NAME=value list $ENV presents; nil presents none.
 	Environ []string
+	// Unfollowed learns that the query reads the time or the environment.
+	Unfollowed func()
 	// Stderr receives debug and stderr messages; nil discards them.
 	Stderr io.Writer
 	// Position names the current input for input_filename and
 	// input_line_number; nil reports null and 0.
 	Position func() (name any, line int)
 }
+
+var followedNow = sync.OnceValue(func() *gojq.Query {
+	q, err := gojq.Parse("def now: _now; .")
+	if err != nil {
+		panic(err)
+	}
+	return q
+})
 
 // CompileProgram parses and compiles query once.
 func CompileProgram(query string, options ProgramOptions) (*Program, error) {
@@ -52,8 +64,23 @@ func CompileProgram(query string, options ProgramOptions) (*Program, error) {
 		names[i] = "$" + strings.TrimPrefix(v.Name, "$")
 		values[i] = gojq.FromGo(v.Value)
 	}
-	environ := options.Environ
-	compilerOptions := append([]gojq.CompilerOption{gojq.WithEnvironLoader(func() []string { return environ })}, queryDiagnostics(options)...)
+	unfollowed := options.Unfollowed
+	if unfollowed == nil {
+		unfollowed = func() {}
+	} else {
+		// gojq's own now cannot be replaced, only hidden by a definition.
+		q.FuncDefs = append(slices.Clone(followedNow().FuncDefs), q.FuncDefs...)
+	}
+	compilerOptions := append([]gojq.CompilerOption{
+		gojq.WithEnvironLoader(func() []string {
+			unfollowed()
+			return options.Environ
+		}),
+		gojq.WithFunction("_now", 0, 0, func(any, []any) any {
+			unfollowed()
+			return float64(time.Now().UnixNano()) / 1e9
+		}),
+	}, queryDiagnostics(options)...)
 	if len(names) > 0 {
 		compilerOptions = append(compilerOptions, gojq.WithVariables(names))
 	}

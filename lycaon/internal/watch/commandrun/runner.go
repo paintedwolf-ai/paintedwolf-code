@@ -52,6 +52,8 @@ const (
 	EndCeilingExceeded EndReason = "ceiling_exceeded"
 	// EndTooManyInputs is a run that read more than can be followed.
 	EndTooManyInputs EndReason = "budget"
+	// EndUnfollowed is a result that depends on something no notice comes for.
+	EndUnfollowed EndReason = "no_dependency_model"
 )
 
 // Result is what a completed run left.

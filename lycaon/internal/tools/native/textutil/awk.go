@@ -12,7 +12,9 @@ import (
 
 	"github.com/benhoyt/goawk/interp"
 	"github.com/benhoyt/goawk/parser"
+
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/pathreads"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -140,6 +142,8 @@ func awkInspect(inv *invocation, word commandprogram.Field, program *parser.Prog
 			expected = "getline from standard input or the current record only"
 		case "output-file":
 			expected = "output to standard output; redirect the command instead"
+		case "clock":
+			pathreads.From(inv.ctx).Unfollowed()
 		case "regex":
 			if bad := re2OnlySyntax(construct.Regex); bad != "" {
 				expected = "POSIX ERE regex literals; " + bad + " is RE2 syntax"

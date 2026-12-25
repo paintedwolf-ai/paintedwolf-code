@@ -20,7 +20,11 @@ const (
 	Entry Kind = iota + 1
 	// Listing is which names a folder holds.
 	Listing
-	// Unknown is a read whose path could not be told.
+	// Repository is the state of the project's repository, which has its own
+	// notice of a change.
+	Repository
+	// Unknown is a read whose path could not be told, or anything else no
+	// notice comes for, such as the time.
 	Unknown
 )
 
@@ -32,8 +36,8 @@ type Set struct {
 	// above holds every folder on the way to a path.
 	above map[string]struct{}
 	// stamps holds what each path was just before its first read.
-	stamps  map[string]fspath.FileObservation
-	unknown bool
+	stamps              map[string]fspath.FileObservation
+	repository, unknown bool
 }
 
 // Add records one read. It is an observer that refuses nothing.
@@ -43,6 +47,10 @@ func (s *Set) Add(kind Kind, path string) error {
 	if s.entries == nil {
 		s.entries, s.listings, s.above = map[string]struct{}{}, map[string]struct{}{}, map[string]struct{}{}
 		s.stamps = map[string]fspath.FileObservation{}
+	}
+	if kind == Repository {
+		s.repository = true
+		return nil
 	}
 	if kind == Unknown || !filepath.IsAbs(path) {
 		s.unknown = true
@@ -68,8 +76,15 @@ func (s *Set) Add(kind Kind, path string) error {
 	}
 }
 
-// Complete reports whether every read is recorded. A program with a read that
-// is not cannot be run again on a change.
+// Repository reports whether the result depends on the repository's state.
+func (s *Set) Repository() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.repository
+}
+
+// Complete reports whether a notice comes for everything the result depends
+// on. Only such a program can be run again on a change.
 func (s *Set) Complete() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

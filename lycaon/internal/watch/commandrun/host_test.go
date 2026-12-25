@@ -320,3 +320,18 @@ func TestAReadThatCannotBeFollowedEndsTheSubscription(t *testing.T) {
 		}
 	})
 }
+
+func TestAResultNoNoticeComesForEndsTheSubscription(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.during = func(ctx context.Context, _ int) { pathreads.From(ctx).Unfollowed() }
+		defer w.start(t)()
+		w.host.Subscribe("one", w.target, 100)
+		settled()
+		view := w.host.Subscribe("one", w.target, 100)
+		w.host.Seen("one", view)
+		if view = w.host.Subscribe("one", w.target, 100); view.Ends != EndUnfollowed {
+			t.Errorf("view %+v", view)
+		}
+	})
+}

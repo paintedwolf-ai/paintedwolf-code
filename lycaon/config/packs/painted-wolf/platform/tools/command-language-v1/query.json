@@ -168,7 +168,8 @@
             {
               "read_only_authority": true
             }
-          ]
+          ],
+          "result_from": "records"
         },
         {
           "requires": [
@@ -512,7 +513,8 @@
           "requires": [
             "read"
           ],
-          "mode": "always"
+          "mode": "always",
+          "result_from": "files"
         }
       ],
       "platform_capabilities": [
@@ -957,7 +959,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "files"
         },
         {
           "requires": [

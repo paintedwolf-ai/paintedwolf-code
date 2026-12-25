@@ -2,11 +2,13 @@ package literal
 
 import (
 	"os/user"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/pathreads"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -230,6 +232,10 @@ func runStat(inv *invocation) error {
 	parsed, bad, ok := parseStatFormat(format, directives)
 	if !ok {
 		return inv.usage(bad, "catalogued stat directive")
+	}
+	if slices.ContainsFunc(parsed, func(p statPart) bool { return p.directive == "x" || p.directive == "X" }) {
+		// Reading a file moves its access time without a notice.
+		pathreads.From(inv.ctx).Unfollowed()
 	}
 	operands := inv.operands()
 	if len(operands) == 0 {

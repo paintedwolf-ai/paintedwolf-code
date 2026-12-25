@@ -305,7 +305,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -602,7 +603,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -999,7 +1001,16 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository",
+          "host_result_when": [
+            {
+              "any_option": [
+                "--since",
+                "--until"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -1239,7 +1250,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -1432,7 +1444,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -1685,7 +1698,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         },
         {
           "requires": [
@@ -1862,7 +1876,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         },
         {
           "requires": [
@@ -2117,7 +2132,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -2335,7 +2351,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -2491,7 +2508,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -2639,7 +2657,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -2824,7 +2843,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -2964,7 +2984,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -3111,7 +3132,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -3330,7 +3352,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -3673,7 +3696,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -3924,7 +3948,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -4129,7 +4154,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -4308,7 +4334,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -4548,7 +4575,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -4741,7 +4769,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -4966,7 +4995,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -5214,7 +5244,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -5554,7 +5585,8 @@
                 "-3"
               ]
             }
-          ]
+          ],
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -5956,7 +5988,8 @@
                 "-n"
               ]
             }
-          ]
+          ],
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -6187,7 +6220,8 @@
                 "-n"
               ]
             }
-          ]
+          ],
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -7078,7 +7112,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -7242,7 +7277,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -7392,7 +7428,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -7541,7 +7578,8 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "result_from": "repository"
         }
       ],
       "platform_capabilities": [
@@ -11004,7 +11042,8 @@
           "requires": [
             "bound-child-effect-set"
           ],
-          "mode": "selected-subcommand"
+          "mode": "selected-subcommand",
+          "result_from": "child"
         }
       ],
       "platform_capabilities": [

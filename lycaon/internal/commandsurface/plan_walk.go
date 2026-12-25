@@ -14,6 +14,14 @@ func WalkSimpleCommands(stmts []Statement, visit func(SimpleCommand)) {
 	w.walkStmts(stmts)
 }
 
+// DeclaredFunctions names every function declared anywhere in stmts.
+func DeclaredFunctions(stmts []Statement) map[string]bool {
+	names := map[string]bool{}
+	w := simpleCommandWalker{visit: func(SimpleCommand) {}, declare: func(name string) { names[name] = true }}
+	w.walkStmts(stmts)
+	return names
+}
+
 // StaticWordText returns the literal text of word when it contains only
 // statically known literal/quoted parts (no expansions or substitutions).
 func StaticWordText(word DeferredWord) (string, bool) {
@@ -50,7 +58,8 @@ func appendStaticWordPart(b *strings.Builder, node WordNode) bool {
 }
 
 type simpleCommandWalker struct {
-	visit func(SimpleCommand)
+	visit   func(SimpleCommand)
+	declare func(name string)
 }
 
 func (w simpleCommandWalker) walkStmts(list []Statement) {
@@ -116,6 +125,9 @@ func (w simpleCommandWalker) walkStmt(stmt Statement) {
 		}
 		w.walkStmts(cmd.Body)
 	case FunctionDeclaration:
+		if w.declare != nil {
+			w.declare(cmd.Name)
+		}
 		w.walkStmt(cmd.Body)
 	case TestExpression:
 		w.walkTest(cmd.Expression)

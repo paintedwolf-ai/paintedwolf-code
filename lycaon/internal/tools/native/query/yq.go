@@ -10,12 +10,15 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/mikefarah/yq/v4/pkg/yqlib"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/pathreads"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/mikefarah/yq/v4/pkg/yqlib"
 )
 
 // yqlib keeps its preferences, expression parser and filename state in
@@ -62,6 +65,10 @@ func runYq(inv *invocation) error {
 	}
 	yqEvaluation.Lock()
 	defer yqEvaluation.Unlock()
+	yqlib.Now = func() time.Time {
+		pathreads.From(inv.ctx).Unfollowed()
+		return time.Now()
+	}
 	if inv.flag("-i") {
 		return run.inPlace()
 	}

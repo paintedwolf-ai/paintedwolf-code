@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/pathreads"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
@@ -119,6 +120,7 @@ func (inv *invocation) diffSide(field commandprogram.Field, newFile bool) (diffS
 	side := diffSide{field: field, label: operand}
 	if operand == "-" {
 		side.modTime = time.Now().UTC()
+		pathreads.From(inv.ctx).Unfollowed()
 		return side, true, nil
 	}
 	if field.ProcessSubstitution().IsInput() {

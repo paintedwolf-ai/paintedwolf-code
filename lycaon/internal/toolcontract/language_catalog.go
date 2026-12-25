@@ -141,6 +141,11 @@ type EffectRequirement struct {
 	// When selects this mode; the one mode without conditions is the default.
 	When        []ModeCondition    `json:"when,omitempty"`
 	Alternative *EffectAlternative `json:"alternative,omitempty"`
+	// ResultFrom is where a read-only mode's result comes from.
+	ResultFrom ResultSource `json:"result_from,omitempty"`
+	// HostResultWhen selects the forms whose result comes from the host
+	// instead, such as an age that grows while nothing changes.
+	HostResultWhen []ModeCondition `json:"host_result_when,omitempty"`
 }
 
 // ReuseReference separates existing operation evidence from new CLI qualification.
@@ -321,6 +326,7 @@ func cloneCommandSpecification(c CommandSpecification) CommandSpecification {
 		for i, e := range c.Effects {
 			e.Requires = cloneStringSlice(e.Requires)
 			e.When = cloneModeConditions(e.When)
+			e.HostResultWhen = cloneModeConditions(e.HostResultWhen)
 			if e.Alternative != nil {
 				alt := *e.Alternative
 				alt.DropOptions = cloneStringSlice(alt.DropOptions)
