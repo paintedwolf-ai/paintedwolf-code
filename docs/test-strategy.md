@@ -80,15 +80,12 @@ flowchart LR
 ### Prompt-cache qualification
 
 Host workloads check budget fit, recall and marker placement against durable
-state and serialized provider requests. The offline simulator compares reuse
-and modeled input cost against frozen captures. Missing rates stay unpriced.
-To record captures, run `./task test:digest -- ./test/wiring/promptcache -run TestHostWorkloadMatrix`
-with `PW_CANDIDATE_PAIRED_CAPTURE_DIR` set to an absolute directory; each cell
-writes one file there. Record the base from its own checkout, into another directory.
-Run `./task test:prompt-cache:qualify -- -base DIR -candidate DIR [-negative DIR]`
-to check each step's reusable tokens, the per-cell cost limit
-([`CellCostLimit`](../lycaon/test/wiring/promptcache/qualify/qualify.go)), the
-suite cost ceiling and rejection of each negative control.
+state and serialized provider requests. To record what they send, run
+`./task test:digest -- ./test/wiring/promptcache -run TestHostWorkloadMatrix`
+with `PW_CANDIDATE_PAIRED_CAPTURE_DIR` set to an absolute directory, once for the
+base's checkout and once for the candidate's. `./task test:prompt-cache:qualify`
+compares the two offline by its declared
+[checks](../lycaon/test/wiring/promptcache/qualify/qualify.go). Missing rates stay unpriced.
 
 ### Engine work counts
 
