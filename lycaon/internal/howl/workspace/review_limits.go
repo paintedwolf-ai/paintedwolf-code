@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
@@ -139,8 +140,15 @@ func (r *Reviews) decode(b []byte, id string, state ReviewState) (Review, error)
 	} else if len(item.Preview.Hunks) != 0 || len(item.Bases) != 0 || state != ReviewRefused && state != ReviewFailed {
 		return Review{}, corrupt("invalid saved proposal")
 	}
-	if len(item.Results) != 0 && len(item.Results) != len(item.Bases) {
-		return Review{}, corrupt("invalid publication results")
+	if len(item.Results) != 0 {
+		if len(item.Results) != len(item.Bases) {
+			return Review{}, corrupt("invalid publication results")
+		}
+		for _, res := range item.Results {
+			if !slices.Contains(allFileResultValues, res) {
+				return Review{}, corrupt("invalid publication results")
+			}
+		}
 	}
 	item.State = state
 	return item, nil

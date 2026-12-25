@@ -44,9 +44,6 @@ func (r *Reviews) Reconcile(ctx context.Context, id, digest string, observe Obse
 		if len(item.JournalIDs) != len(item.Bases) {
 			return Review{}, corrupt("invalid publication references")
 		}
-		if len(item.Results) != 0 && len(item.Results) != len(item.Bases) {
-			return Review{}, corrupt("invalid publication outcomes")
-		}
 		results := make([]FileResult, len(item.JournalIDs))
 		seen := map[string]bool{}
 		for i, journal := range item.JournalIDs {
