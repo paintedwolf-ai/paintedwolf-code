@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -438,10 +439,16 @@ func writeProcessAllows(b *strings.Builder, processControl bool) {
 	b.WriteString("(allow pseudo-tty)\n")
 }
 
-// writeBrowserAllows adds the one thing Chromium needs beyond a command: its
-// processes find each other through a port the first one registers.
+// writeBrowserAllows adds the two narrow allowances Chromium needs beyond a
+// command on macOS: its processes find each other through a port the first one
+// registers, and NSTemporaryDirectory() (_CS_DARWIN_USER_TEMP_DIR) ignores
+// TMPDIR when staging download files.
 func writeBrowserAllows(b *strings.Builder) {
 	b.WriteString("(allow mach-register (global-name-regex " + sbplString(`^[A-Za-z0-9.-]+\.MachPortRendezvousServer\.[0-9]+$`) + "))\n")
+	if tmp := fspath.CanonicalPath(platformUserTemp()); tmp != "" {
+		pattern := "^" + regexp.QuoteMeta(strings.TrimRight(tmp, "/")) + `/\.org\.chromium\.Chromium\.[^/]+$`
+		b.WriteString("(allow file-write* (regex " + sbplString(pattern) + "))\n")
+	}
 }
 
 func writeFilesystemRules(b *strings.Builder, c Confinement, deny, denyDir string) error {
