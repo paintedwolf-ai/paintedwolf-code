@@ -3,10 +3,12 @@ package persistence
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
 func TestLedgerGitPositionDistinguishesAbsentUnbornCommittedAndBrokenRepositories(t *testing.T) {
@@ -34,5 +36,20 @@ func TestLedgerGitPositionDistinguishesAbsentUnbornCommittedAndBrokenRepositorie
 	testutil.FailErr(t, "remove unreadable head", os.Remove(filepath.Join(gitDir, "HEAD")))
 	if got := reader.HeadState(t.Context(), root); got.Repo != gitstate.RepoUnreadable || got.HeadCommit != "" {
 		t.Fatalf("broken repository was reported absent or committed:%+v", got)
+	}
+}
+
+func TestLedgerGitPositionIsReadFromTables(t *testing.T) {
+	root := t.TempDir()
+	reader := gitStateReader{}
+	gittest.Run(t, root, "init", "--ref-format=reftable")
+	if got := reader.HeadState(t.Context(), root); got.Repo != gitstate.RepoPresent || got.HeadCommit != "" {
+		t.Fatalf("unborn repository position=%+v", got)
+	}
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, "a.txt"), []byte("one\n"), 0600))
+	gittest.CommitAll(t, root, "Initial")
+	want := strings.TrimSpace(gittest.Run(t, root, "rev-parse", "HEAD"))
+	if got := reader.HeadState(t.Context(), root); got.Repo != gitstate.RepoPresent || got.HeadCommit != want {
+		t.Fatalf("committed repository position=%+v, want %s", got, want)
 	}
 }

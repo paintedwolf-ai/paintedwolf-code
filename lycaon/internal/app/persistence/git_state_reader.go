@@ -11,8 +11,8 @@ import (
 )
 
 // gitStateReader observes live repository positions for the source ledger's
-// transition minting: subprocess-free .git reads for position, the git engine
-// for the reflog.
+// transition minting: .git reads for position where they can tell, the git engine
+// otherwise and for the reflog.
 type gitStateReader struct {
 	mgr *git.Manager
 }
@@ -24,14 +24,14 @@ func (r gitStateReader) HeadState(ctx context.Context, rootAbs string) gitstate.
 		return gitstate.State{Repo: gitstate.RepoAbsent}
 	}
 	head, err := git.ReadHeadSHA(rootAbs)
-	if err != nil {
-		// An unborn branch (init, no commits) still names itself: a repository
-		// with an empty position, not an unreadable one.
-		if branch, branchErr := git.ReadBranch(rootAbs); branchErr == nil && errors.Is(err, git.ErrRefNotFound) {
-			return gitstate.State{Repo: gitstate.RepoPresent, HeadRef: branch}
+	if err != nil && !errors.Is(err, git.ErrRefNotFound) {
+		// Only Git can say what the files do not tell.
+		if head, err = git.ResolveOptionalObject(ctx, rootAbs, "HEAD"); err != nil {
+			return gitstate.State{Repo: gitstate.RepoUnreadable}
 		}
-		return gitstate.State{Repo: gitstate.RepoUnreadable}
 	}
+	// A branch without commits still names itself: a repository with an empty
+	// position, not an unreadable one.
 	branch, _ := git.ReadBranch(rootAbs)
 	return gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: head, HeadRef: branch}
 }
