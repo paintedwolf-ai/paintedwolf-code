@@ -1,6 +1,7 @@
 package workerrecords_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -159,7 +160,16 @@ func TestWorkerSnapshotIsolatesConcurrentRoundSettlement(t *testing.T) {
 func TestMessageCountsIsolatesConcurrentQuestion(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
-	w, child, _ := f.createAdmitted(t, "alpha", "child-alpha", "job-1")
+	child := f.childActor(t, "child-counts")
+	w, err := f.store.CreateWorker(ctx, f.coord, workerrecords.Op{ID: "create-counts"}, workerrecords.WorkerSpec{
+		Name: "counts", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: child.SessionID,
+	})
+	testutil.FailErr(t, "create worker", err)
+	f.insertJob(t, "job-counts", coordSession, child.SessionID, "running")
+	_, err = f.store.AdmitRound(ctx, f.coord, workerrecords.Op{ID: "admit-counts"}, w.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-counts", ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit round", err)
 
 	injected := false
 	var injectErr error
