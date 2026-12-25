@@ -46,6 +46,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 	}
 	deny := func() { s.responses.InvalidField(w, "digest", "database transfer unavailable or changed") }
 	var req wire.DatabaseArchiveRequest
+	// Losing the view of a database settles nothing about a commit made in it.
 	fail := func(err error) {
 		switch {
 		case s.databaseFailure(w, r, err):
@@ -55,8 +56,6 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 			deny()
 		}
 	}
-	// Losing the view of a database settles nothing about a commit made in it.
-	unavailable := func() { fail(workspace.ErrUnavailable) }
 	ctx := sandbox.WithSessionID(r.Context(), sess.ID)
 	maxWire := int64(base64.StdEncoding.EncodedLen(shell.ImageBytes)) + 4096
 	n := r.ContentLength
@@ -81,7 +80,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		return
 	}
 	if sess.Mode == wire.SessionModeAsk {
-		unavailable()
+		fail(workspace.ErrUnavailable)
 		return
 	}
 	if uuid.Validate(req.OperationID) != nil || len(req.RootID) > 256 || utf8.RuneCountInString(req.Table) > wire.DatabaseArchiveRequestTableMaxLength || len(req.Digest) > wire.DatabaseArchiveRequestDigestMaxLength || len(req.Image) > wire.DatabaseArchiveRequestImageMaxLength {
@@ -119,7 +118,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		}
 	}
 	if entry.Key == "" {
-		unavailable()
+		fail(workspace.ErrUnavailable)
 		return
 	}
 	// Reserve the response before any publication. Export bodies carry
