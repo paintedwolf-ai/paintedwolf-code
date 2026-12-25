@@ -69,22 +69,6 @@ func (q *Queries) GetFinding(ctx context.Context, arg GetFindingParams) (GetFind
 	return i, err
 }
 
-const getFindingBatchReceipt = `-- name: GetFindingBatchReceipt :one
-SELECT input_digest, response_json FROM command_invocations WHERE operation_id = ?
-`
-
-type GetFindingBatchReceiptRow struct {
-	InputDigest  string `json:"input_digest"`
-	ResponseJson string `json:"response_json"`
-}
-
-func (q *Queries) GetFindingBatchReceipt(ctx context.Context, operationID string) (GetFindingBatchReceiptRow, error) {
-	row := q.db.QueryRowContext(ctx, getFindingBatchReceipt, operationID)
-	var i GetFindingBatchReceiptRow
-	err := row.Scan(&i.InputDigest, &i.ResponseJson)
-	return i, err
-}
-
 const insertFinding = `-- name: InsertFinding :execrows
 
 INSERT INTO findings (session_id, agent, summary, ref, body, created_at)
@@ -118,57 +102,6 @@ func (q *Queries) InsertFinding(ctx context.Context, arg InsertFindingParams) (i
 		return 0, err
 	}
 	return result.RowsAffected()
-}
-
-const insertFindingBatchReceipt = `-- name: InsertFindingBatchReceipt :exec
-INSERT INTO command_invocations (operation_id, input_digest, response_json, created_at)
-VALUES (?, ?, ?, ?)
-`
-
-type InsertFindingBatchReceiptParams struct {
-	OperationID  string `json:"operation_id"`
-	InputDigest  string `json:"input_digest"`
-	ResponseJson string `json:"response_json"`
-	CreatedAt    string `json:"created_at"`
-}
-
-func (q *Queries) InsertFindingBatchReceipt(ctx context.Context, arg InsertFindingBatchReceiptParams) error {
-	_, err := q.db.ExecContext(ctx, insertFindingBatchReceipt,
-		arg.OperationID,
-		arg.InputDigest,
-		arg.ResponseJson,
-		arg.CreatedAt,
-	)
-	return err
-}
-
-const insertFindingRow = `-- name: InsertFindingRow :one
-INSERT INTO findings (session_id, agent, summary, ref, body, created_at)
-VALUES (?, ?, ?, ?, ?, ?)
-RETURNING id
-`
-
-type InsertFindingRowParams struct {
-	SessionID string `json:"session_id"`
-	Agent     string `json:"agent"`
-	Summary   string `json:"summary"`
-	Ref       string `json:"ref"`
-	Body      string `json:"body"`
-	CreatedAt string `json:"created_at"`
-}
-
-func (q *Queries) InsertFindingRow(ctx context.Context, arg InsertFindingRowParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, insertFindingRow,
-		arg.SessionID,
-		arg.Agent,
-		arg.Summary,
-		arg.Ref,
-		arg.Body,
-		arg.CreatedAt,
-	)
-	var id int64
-	err := row.Scan(&id)
-	return id, err
 }
 
 const latestWorkerFindingDelivery = `-- name: LatestWorkerFindingDelivery :one

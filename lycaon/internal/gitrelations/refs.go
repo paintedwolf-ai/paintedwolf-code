@@ -168,6 +168,8 @@ func parseForEachRefZ(rootID string, raw []byte, view actorView) ([]recordrelati
 			Kind:   kind,
 			Sha:    sha,
 			IsHead: isHead,
+
+			RowUntrusted: true,
 		})
 	}
 	return rows, false

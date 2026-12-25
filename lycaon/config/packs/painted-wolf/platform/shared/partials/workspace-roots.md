@@ -4,7 +4,7 @@ No folder is attached. File and shell tools stay off until the user attaches one
 Workspace folders
 {% include "partials/workspace-folders.md" with folders=workspace_roots %}{% if session_scratch_dir %}  • $scratch (scratch)
 {% endif %}{% if workspace_roots_omitted_count > 0 %}
-{{ workspace_roots_omitted_count }} additional folders are omitted from this prompt view; use the workspace tools for the complete set.
+Additional folders omitted from this prompt view: {{ workspace_roots_omitted_count }}; use the workspace tools for the complete set.
 {% endif %}
 {% include "partials/multi-root-addressing.md" %}
 {% endif %}

@@ -125,6 +125,7 @@ func (d sourceDiscovery) object(ctx context.Context, o admit.Object, metadataOnl
 			}
 		}
 		return false, nil
+	case schema.View, schema.Index, schema.Catalog, schema.Intent:
 	}
 	for db := range d.store.policy.Schemas {
 		if db == schema.CatalogSchema || o.DB != "" && o.DB != db {

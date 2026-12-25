@@ -262,6 +262,48 @@ func TestEpochCoverageCallResolutionIgnoresUnimportedMethods(t *testing.T) {
 			},
 			want: invariantstest.Passes,
 		},
+		"platform file with unrelated shadow and imported guard": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n",
+				"lycaon/internal/probe/optional.go": `//go:build optional
+
+package probe
+
+import (
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/guard"
+	"github.com/lycaon/lycaon/internal/repochange"
+)
+
+func fresh(root string, epoch any) bool {
+	root = strings.TrimSpace(root)
+	if strings := len(root); strings == 0 {
+		return false
+	}
+	return guard.Check(root) && repochange.EpochCurrent(root, epoch)
+}
+`,
+			},
+			want: invariantstest.Passes,
+		},
+		"platform file with shadowed guard": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n",
+				"lycaon/internal/probe/optional.go": `//go:build optional
+
+package probe
+
+import "github.com/lycaon/lycaon/internal/guard"
+
+func check(root string) bool {
+	guard := struct{ Check func(string) bool }{guard.Check}
+	return guard.Check(root)
+}
+`,
+			},
+			want: invariantstest.Unresolved,
+		},
 		"imported package function delegation": {
 			extra: map[string]string{
 				"lycaon/internal/probe/probe.go": "package probe\n\nimport (\n\t\"github.com/lycaon/lycaon/internal/guard\"\n\t\"github.com/lycaon/lycaon/internal/repochange\"\n)\n\n" +
@@ -715,6 +757,16 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			},
 			file: "internal/coordinator/loopwake/waits.go",
 			line: 10,
+		},
+		{
+			name: "a test decides alone whether Python is required",
+			rule: "bundled-python-requirement-has-one-reader",
+			files: map[string]string{
+				"lycaon/internal/testutil/bundledpython/bundledpython.go": "package bundledpython\n\nimport \"os\"\n\nfunc Required() bool { return os.Getenv(\"PW_REQUIRE_NATIVE_QUAL\") == \"1\" }\n",
+				"lycaon/internal/app/app_test.go":                         "package app\n\nimport \"os\"\n\nvar other = os.Getenv(\"HOME\")\nvar required = os.Getenv(\"PW_REQUIRE_NATIVE_QUAL\")\n",
+			},
+			file: "internal/app/app_test.go",
+			line: 6,
 		},
 		{
 			name: "context.WithValue value use",

@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -58,6 +59,24 @@ func ListSelectedScanners(ctx context.Context, registry CodeScannerRegistry, pro
 		return projectRegistry.ListForProject(ctx, projectDir, categories...)
 	}
 	return registry.List(categories...)
+}
+
+// ErrSelectionUnread means that it is not known which scanners are selected.
+var ErrSelectionUnread = errors.New("the selected scanners are not known")
+
+// SelectedScannerIDs names the scanners a new pass of projectDir would use. The
+// registry gives no scanners also when it could not read its settings, so an
+// empty selection is not known.
+func SelectedScannerIDs(ctx context.Context, registry CodeScannerRegistry, projectDir string) ([]string, error) {
+	selected := ListSelectedScanners(ctx, registry, projectDir)
+	if len(selected) == 0 {
+		return nil, ErrSelectionUnread
+	}
+	ids := make([]string, 0, len(selected))
+	for _, scanner := range selected {
+		ids = append(ids, scanner.ID)
+	}
+	return ids, nil
 }
 
 // SelectedScannerContract resolves the selected scanner definition.

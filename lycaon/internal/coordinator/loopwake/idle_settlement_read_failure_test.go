@@ -51,3 +51,24 @@ func TestIdleSettlementReadFailureTakesReadRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestIdleSettlementSurvivesDrainWithoutSuccessor(t *testing.T) {
+	h := newWholeSetHarness(t, "idle-drain")
+	facts := TurnSettlementFacts{Origin: TurnOriginHost}
+	h.loop.Waits.idleArmHook = func(phase string) {
+		if phase == "after_register" {
+			h.loop.Nudges.pendingDrain.Store(h.sessionID, struct{}{})
+		}
+	}
+	got := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, facts)
+	if got != UserTurnSettleOnQuiescence || h.loop.Waits.IsSleeping(h.sessionID) {
+		t.Fatalf("overlapping drain left continuation %v, sleeping %t", got, h.loop.Waits.IsSleeping(h.sessionID))
+	}
+
+	h.loop.Waits.idleArmHook = nil
+	h.loop.Nudges.pendingDrain.Delete(h.sessionID)
+	got = h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, facts)
+	if got != UserTurnSettled || !h.loop.Waits.IsSleeping(h.sessionID) || h.promptCount.Load() != 0 {
+		t.Fatalf("empty drain left continuation %v, sleeping %t, prompts %d", got, h.loop.Waits.IsSleeping(h.sessionID), h.promptCount.Load())
+	}
+}

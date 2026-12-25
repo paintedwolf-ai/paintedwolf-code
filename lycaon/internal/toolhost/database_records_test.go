@@ -34,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -243,10 +244,9 @@ func requireRecordsRefusals(t *testing.T, f *programtest.Fixture, launches *atom
 // truly rootless session (empty Source.Roots) without widening writable authority.
 func TestRecordsEntrySideBySideCommandPythonAndRecovery(t *testing.T) {
 	image, err := portablepython.DiscoverImageDir()
-	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
-		t.Skip("staged portable Python image unavailable")
+	if err != nil {
+		bundledpython.Missing(t, false, err)
 	}
-	testutil.FailErr(t, "discover verified guest", err)
 	py, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open guest", err)
 	defer func() { testutil.FailErr(t, "close guest", py.Close(t.Context())) }()
@@ -508,13 +508,13 @@ with sqlite3.connect(dbdir / "records.db") as rec:
         rec.execute("ATTACH DATABASE ? AS peer", (str(dbdir / "peer.db"),))
         raise AssertionError("narrowed guest attached peer.db")
     except sqlite3.DatabaseError as err:
-        assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
+        assert getattr(err, "host_code", "") == "COMMAND_DATABASE_NAME_UNKNOWN", repr(err)
 try:
     with sqlite3.connect(dbdir / "peer.db") as pdb:
         pdb.execute("SELECT count(*) FROM files").fetchall()
     raise AssertionError("narrowed guest reached peer.db")
 except sqlite3.DatabaseError as err:
-    assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
+    assert getattr(err, "host_code", "") == "COMMAND_DATABASE_NAME_UNKNOWN", repr(err)
 print("narrow-ok")
 `
 	if out := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": narrowCode}); out.Stdout != "narrow-ok\n" || out.Workspace.Partial != 0 || out.Workspace.Refused != 5 {
@@ -695,12 +695,12 @@ func (p *provenanceCapture) StageProgramPublication(ctx context.Context, target 
 	return p.ProgramProvenance.StageProgramPublication(ctx, target, prov)
 }
 
-// TestF25CommandPipelineUntrustedMarkingAndScreening proves through the real
+// TestCommandPipelineUntrustedMarkingAndScreening proves through the real
 // command runtime (sqlite3 direct, sqlite3 | jq pipeline, and indirect CTE)
 // that untrusted record rows with untrusted columns mark ProgramHTTPProvenance
 // untrusted and undergo final-delivery secret screening, while unmarked
 // controls (trusted column only, clean local row) stay unmarked.
-func TestF25CommandPipelineUntrustedMarkingAndScreening(t *testing.T) {
+func TestCommandPipelineUntrustedMarkingAndScreening(t *testing.T) {
 	const syntheticSecret = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
 	webSnip := "web snippet " + syntheticSecret
 	localSnip := "local clean snippet"

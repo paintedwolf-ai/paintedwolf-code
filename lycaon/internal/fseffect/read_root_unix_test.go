@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -59,6 +60,37 @@ func TestReadRootServesConcurrentReads(t *testing.T) {
 		t.Fatalf("file opened before close read %q", b)
 	}
 	_ = kept.Close()
+}
+
+// Whoever lists a directory through a held root sees all of it, whatever other
+// readers of the same root have listed or are listing.
+func TestReadRootListsADirectoryInFullForEveryReader(t *testing.T) {
+	dir := t.TempDir()
+	want := []string{"a", "b", "sub"}
+	for _, name := range want {
+		testutil.FailErr(t, "seed", os.MkdirAll(filepath.Join(dir, "sub", name), 0o755))
+		testutil.FailErr(t, "seed", os.MkdirAll(filepath.Join(dir, name), 0o755))
+	}
+	root, err := fseffect.OpenReadRoot(dir)
+	testutil.FailErr(t, "open read root", err)
+	defer func() { _ = root.Close() }()
+	for _, open := range []func(string) (*os.File, error){root.Open, root.OpenExact} {
+		for _, rel := range []string{".", "sub"} {
+			first, err := open(rel)
+			testutil.FailErr(t, "open "+rel, err)
+			second, err := open(rel)
+			testutil.FailErr(t, "open "+rel+" again", err)
+			for _, reader := range []*os.File{first, second} {
+				got, err := reader.Readdirnames(-1)
+				testutil.FailErr(t, "list "+rel, err)
+				slices.Sort(got)
+				if !slices.Equal(got, want) {
+					t.Errorf("a reader of %s listed %q, want %q", rel, got, want)
+				}
+				_ = reader.Close()
+			}
+		}
+	}
 }
 
 // Reads through a held root refuse the same escapes OpenRead refuses.

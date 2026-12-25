@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -183,7 +184,7 @@ func TestCredentialPureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 			}
 			correlatedRootStruct := false
 			for _, ev := range coldSharedEvs {
-				if ev.Kind != repochange.WorktreeChanged || ev.Source != repochange.SourceWatcher ||
+				if ev.Kind != repochange.WorktreeChanged || !slices.Contains(ev.Sources(), repochange.SourceWatcher) ||
 					ev.ProducerCause != repochange.CauseWatcherEvent || ev.WorktreeEpoch <= rec.InputEpoch ||
 					ev.FirstWorktreeEpoch > rec.EndEpoch {
 					continue

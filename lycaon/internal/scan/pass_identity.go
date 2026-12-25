@@ -141,6 +141,16 @@ func (s *FullPassStore) NextStartOrder(ctx context.Context) (int64, error) {
 	return s.tx.queries.NextFullPassStartOrder(ctx)
 }
 
+// FrozenRootAt returns the root a pass froze for canonicalPath. The pass keeps
+// the folder of each root, so a later change of the project cannot change the answer.
+func FrozenRootAt(frozen []RequiredRoot, canonicalPath string) (RequiredRoot, bool) {
+	i := slices.IndexFunc(frozen, func(r RequiredRoot) bool { return r.CanonicalPath != "" && r.CanonicalPath == canonicalPath })
+	if i < 0 {
+		return RequiredRoot{}, false
+	}
+	return frozen[i], true
+}
+
 // RequiredRootsEqual reports whether a and b describe the exact same set of
 // frozen required roots, incarnations, and project bindings (independent of
 // slice order or dispatch-bound snapshot IDs).
@@ -186,7 +196,7 @@ func (s *FullPassStore) BindPassRootSnapshot(ctx context.Context, passID, canoni
 		}
 		var parsed []RequiredRoot
 		if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-			return fmt.Errorf("%w: pass %s: %v", ErrCorruptPassRoots, passID, err)
+			return fmt.Errorf("%w: pass %s: %w", ErrCorruptPassRoots, passID, err)
 		}
 		validated, err := ValidateRequiredRoots(parsed)
 		if err != nil {
@@ -222,22 +232,28 @@ func (s *FullPassStore) RequiredRootsForPass(ctx context.Context, passID string)
 	if s == nil || s.tx.db == nil || strings.TrimSpace(passID) == "" {
 		return nil, false, nil
 	}
-	raw, err := s.tx.queries.GetFullPassRequiredRoots(ctx, strings.TrimSpace(passID))
+	roots, err := frozenRoots(ctx, s.tx.queries, strings.TrimSpace(passID))
+	return roots, len(roots) > 0, err
+}
+
+// frozenRoots reads the roots a pass was recorded with, none for an unknown pass.
+func frozenRoots(ctx context.Context, queries *db.Queries, passID string) ([]RequiredRoot, error) {
+	raw, err := queries.GetFullPassRequiredRoots(ctx, passID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	var parsed []RequiredRoot
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		return nil, false, fmt.Errorf("%w: pass %s: %v", ErrCorruptPassRoots, passID, err)
+		return nil, fmt.Errorf("%w: pass %s: %w", ErrCorruptPassRoots, passID, err)
 	}
 	validated, err := ValidateRequiredRoots(parsed)
 	if err != nil {
-		return nil, false, fmt.Errorf("pass %s: %w", passID, err)
+		return nil, fmt.Errorf("pass %s: %w", passID, err)
 	}
-	return validated, len(validated) > 0, nil
+	return validated, nil
 }
 
 // RecordPassRootProof persists one root's proof completion state for passID.
@@ -284,13 +300,15 @@ func (s *FullPassStore) ListPassRootProofs(ctx context.Context, passID string) (
 // Authoritative SQL pass scope predicate and precedence shared across
 // ListPassesForScope, ResolveScanPassForScope, and ListScopedScans.
 const (
-	passEffectiveTimeSQL  = `CASE WHEN p.started_at != '' THEN p.started_at ELSE p.requested_at END`
-	passScopePredicateSQL = `EXISTS (
+	passEffectiveTimeSQL = `CASE WHEN p.started_at != '' THEN p.started_at ELSE p.requested_at END`
+	// A pass recorded without its roots belongs, like a scan outside every pass,
+	// to its folder.
+	passScopePredicateSQL = `(EXISTS (
 			SELECT 1 FROM json_each(p.required_roots_json) je
 			WHERE json_extract(je.value, '$.project_id') = ?
 			  AND json_extract(je.value, '$.root_id') = ?
 			  AND (? = '' OR json_extract(je.value, '$.incarnation') = ?)
-		)`
+		) OR p.canonical_path = ? AND p.required_roots_json = '[]')`
 	// A changed folder is scanned for whoever works in it, outside any pass, so
 	// such a scan belongs to the folder and names no pass.
 	outsidePassSQL = `NOT EXISTS (
@@ -328,28 +346,21 @@ func (s *FullPassStore) ListPassesForProject(ctx context.Context, projectID stri
 		ORDER BY `+passOrderBySQL, projectID)
 }
 
-// ListPassesForRoot returns durable scan passes whose frozen required_roots
-// include rootID in SQL without decoding unrelated roots, ordered started_at DESC,
-// start_order DESC, pass_id DESC.
-func (s *FullPassStore) ListPassesForRoot(ctx context.Context, rootID string) ([]PassRecord, error) {
-	rootID = strings.TrimSpace(rootID)
-	if s == nil || s.tx.db == nil || rootID == "" {
+// PassIDsWithoutRoots names the passes over a folder that were recorded without
+// their roots, so the project they were made for is not known.
+func (s *FullPassStore) PassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error) {
+	canonicalPath = strings.TrimSpace(canonicalPath)
+	if s == nil || s.tx.db == nil || canonicalPath == "" {
 		return nil, nil
 	}
-	return s.queryPassRecords(ctx, `
-		SELECT p.id, p.scanners_json, p.requested_at, p.started_at, p.required_roots_json, p.start_order
-		FROM security_full_passes p
-		WHERE EXISTS (
-			SELECT 1 FROM json_each(p.required_roots_json) je
-			WHERE json_extract(je.value, '$.root_id') = ?
-		)
-		ORDER BY `+passOrderBySQL, rootID)
+	return s.tx.queries.ListFullPassIDsWithoutRoots(ctx, canonicalPath)
 }
 
 // ListPassesForScope returns durable scan passes matching (projectID, rootID,
-// incarnation) directly in SQL without decoding unrelated projects or roots,
+// incarnation), and the folder's passes without roots, directly in SQL without
+// decoding unrelated projects or roots,
 // ordered started_at DESC, start_order DESC, pass_id DESC.
-func (s *FullPassStore) ListPassesForScope(ctx context.Context, projectID, rootID, incarnation string) ([]PassRecord, error) {
+func (s *FullPassStore) ListPassesForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]PassRecord, error) {
 	projectID = strings.TrimSpace(projectID)
 	rootID = strings.TrimSpace(rootID)
 	incarnation = strings.TrimSpace(incarnation)
@@ -360,7 +371,7 @@ func (s *FullPassStore) ListPassesForScope(ctx context.Context, projectID, rootI
 		SELECT p.id, p.scanners_json, p.requested_at, p.started_at, p.required_roots_json, p.start_order
 		FROM security_full_passes p
 		WHERE `+passScopePredicateSQL+`
-		ORDER BY `+passOrderBySQL, projectID, rootID, incarnation, incarnation)
+		ORDER BY `+passOrderBySQL, projectID, rootID, incarnation, incarnation, strings.TrimSpace(canonicalPath))
 }
 
 // ResolveScanPassForScope performs a single bounded SQL lookup at the durable
@@ -371,7 +382,7 @@ func (s *FullPassStore) ListPassesForScope(ctx context.Context, projectID, rootI
 // start_order DESC, id DESC without scanning unrelated passes or hydrating
 // findings. A scan outside every pass resolves to no pass ID; the caller checks
 // its folder.
-func (s *FullPassStore) ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, scanID string) (string, bool, error) {
+func (s *FullPassStore) ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error) {
 	projectID = strings.TrimSpace(projectID)
 	rootID = strings.TrimSpace(rootID)
 	incarnation = strings.TrimSpace(incarnation)
@@ -392,7 +403,7 @@ func (s *FullPassStore) ResolveScanPassForScope(ctx context.Context, projectID, 
 		WHERE `+passScopePredicateSQL+`
 		ORDER BY `+passOrderBySQL+`
 		LIMIT 1`,
-		scanID, scanID, projectID, rootID, incarnation, incarnation,
+		scanID, scanID, projectID, rootID, incarnation, incarnation, strings.TrimSpace(canonicalPath),
 	).Scan(&passID)
 	if errors.Is(err, sql.ErrNoRows) {
 		var outside bool
@@ -457,7 +468,7 @@ func (s *FullPassStore) ListScopedScans(ctx context.Context, projectID, rootID, 
 		)
 		ORDER BY `+passPrecedenceSQL("ord_time", "start_order", "pass_id")+`, created_at DESC, scan_id DESC
 		LIMIT ?`,
-		projectID, rootID, incarnation, incarnation, canonicalPath, canonicalPath, limit+1,
+		projectID, rootID, incarnation, incarnation, canonicalPath, canonicalPath, canonicalPath, limit+1,
 	)
 	if err != nil {
 		return nil, false, err
@@ -548,7 +559,7 @@ func (s *FullPassStore) queryPassRecords(ctx context.Context, query string, args
 	for _, r := range raw {
 		var parsed []RequiredRoot
 		if err := json.Unmarshal([]byte(r.rootsJSON), &parsed); err != nil {
-			return nil, fmt.Errorf("%w: pass %s: %v", ErrCorruptPassRoots, r.id, err)
+			return nil, fmt.Errorf("%w: pass %s: %w", ErrCorruptPassRoots, r.id, err)
 		}
 		reqRoots, err := ValidateRequiredRoots(parsed)
 		if err != nil {

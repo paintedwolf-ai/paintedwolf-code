@@ -38,8 +38,8 @@ func (b bindingCase) check(t *testing.T) {
 		if b.lang == "vue" {
 			trees += 3
 		} // script setup and both event expressions
-		if int(c.p.ParseCount()) != trees {
-			t.Fatalf("reread syntax for %s: %d", b.lang, c.p.ParseCount())
+		if int(c.parses.Load()) != trees {
+			t.Fatalf("reread syntax for %s: %d", b.lang, c.parses.Load())
 		}
 	}
 }
@@ -227,8 +227,8 @@ func TestInitializerOwnerIsNamedWithoutChangingPackageResolution(t *testing.T) {
 			t.Fatalf("unnamed warm owner: %q", got)
 		}
 	}
-	if c.p.ParseCount() != 3 {
-		t.Fatalf("initializer query reparsed %d sources", c.p.ParseCount())
+	if c.parses.Load() != 3 {
+		t.Fatalf("initializer query reparsed %d sources", c.parses.Load())
 	}
 }
 

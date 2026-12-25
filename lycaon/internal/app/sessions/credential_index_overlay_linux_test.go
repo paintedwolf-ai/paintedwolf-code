@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -51,7 +52,7 @@ func TestCredentialOverlayNativeSiblingLifecycle(t *testing.T) {
 			var events atomic.Int64
 			var passed atomic.Bool
 			observe := func(_ context.Context, ev repochange.Event) {
-				if ev.Source != repochange.SourceWatcher || !sameCredentialRootDir(ev.ProjectDir, root) {
+				if !slices.Contains(ev.Sources(), repochange.SourceWatcher) || !sameCredentialRootDir(ev.ProjectDir, root) {
 					return
 				}
 				for _, change := range ev.Changes {

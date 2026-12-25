@@ -318,10 +318,7 @@ func vtabCreateTrampoline(tls *libc.TLS, db uintptr, pAux uintptr, argc int32, a
 			return err
 		}
 		defer libc.Xfree(tls, zSchema)
-		if rc := sqlite3.Xsqlite3_declare_vtab(tls, db, zSchema); rc != sqlite3.SQLITE_OK {
-			return fmt.Errorf("declare_vtab failed: rc=%d", rc)
-		}
-		return nil
+		return declareVtab(tls, db, zSchema)
 	}, func() error {
 		return vtabConfig(tls, db, sqlite3.SQLITE_VTAB_CONSTRAINT_SUPPORT, 1)
 	}, func(op int32, args ...int32) error {
@@ -366,10 +363,7 @@ func vtabConnectTrampoline(tls *libc.TLS, db uintptr, pAux uintptr, argc int32, 
 			return err
 		}
 		defer libc.Xfree(tls, zSchema)
-		if rc := sqlite3.Xsqlite3_declare_vtab(tls, db, zSchema); rc != sqlite3.SQLITE_OK {
-			return fmt.Errorf("declare_vtab failed: rc=%d", rc)
-		}
-		return nil
+		return declareVtab(tls, db, zSchema)
 	}, func() error {
 		return vtabConfig(tls, db, sqlite3.SQLITE_VTAB_CONSTRAINT_SUPPORT, 1)
 	}, func(op int32, args ...int32) error {

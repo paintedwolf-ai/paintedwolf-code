@@ -139,15 +139,15 @@ func readSnapshotHashes(t *testing.T, ctx context.Context, store *Store, snapsho
 	return got
 }
 
-func setupCommandWindowStartLedger(t *testing.T, ctx context.Context, watch bool, quietWait time.Duration) (*Store, string) {
+func setupCommandWindowStartLedger(t *testing.T, ctx context.Context, watch func(testing.TB, string), quietWait time.Duration) (*Store, string) {
 	t.Helper()
 	ledger := openDiskLedger(t)
 	store, root := ledger.store, ledger.root
 	t.Cleanup(func() { _ = store.Snapshots.Close() })
 	store.Commands.startQuietWait = quietWait
 	writeRootFile(t, root, "seed.go", "package seed\n")
-	if watch {
-		repochangetest.Watch(t, root)
+	if watch != nil {
+		watch(t, root)
 	}
 	forceTestPass(t, store, ctx, root)
 	return store, root
@@ -170,7 +170,7 @@ func assertStartSnapshotFileHash(t *testing.T, ctx context.Context, store *Store
 func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testing.T) {
 	t.Run("proven watched root uses incremental capture without timed wait", func(t *testing.T) {
 		ctx := t.Context()
-		store, root := setupCommandWindowStartLedger(t, ctx, true, sourcesnapshot.QuietWait)
+		store, root := setupCommandWindowStartLedger(t, ctx, repochangetest.Watch, sourcesnapshot.QuietWait)
 
 		recorder := recordedInventoryRequest{store.Commands.inventory, make(chan InventoryRequest, 1)}
 		store.Commands.inventory = recorder
@@ -200,7 +200,7 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 
 	t.Run("watched root with blocked delivery forces authoritative read despite trusted coverage", func(t *testing.T) {
 		ctx := t.Context()
-		store, root := setupCommandWindowStartLedger(t, ctx, true, 120*time.Millisecond)
+		store, root := setupCommandWindowStartLedger(t, ctx, repochangetest.Watch, 120*time.Millisecond)
 		prevState, err := store.Inventory.InventoryState(ctx, "p1", inventoryBranch(onDiskRoots(root)), 0)
 		testutil.FailErr(t, "seed inventory state", err)
 		if prevState.SnapshotID == "" {
@@ -245,10 +245,7 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 	t.Run("unproven barrier forces authoritative read without timed wait", func(t *testing.T) {
 		ctx := t.Context()
 		repochangetest.DisableSentinel(t)
-		store, root := setupCommandWindowStartLedger(t, ctx, true, sourcesnapshot.QuietWait)
-
-		restoreDebounce := repochange.UseDebounce(ctx, 10*time.Second)
-		t.Cleanup(restoreDebounce)
+		store, root := setupCommandWindowStartLedger(t, ctx, repochangetest.Watch, sourcesnapshot.QuietWait)
 
 		recorder := recordedInventoryRequest{store.Commands.inventory, make(chan InventoryRequest, 1)}
 		store.Commands.inventory = recorder
@@ -269,7 +266,7 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 
 	t.Run("unwatched root forces authoritative read", func(t *testing.T) {
 		ctx := t.Context()
-		store, root := setupCommandWindowStartLedger(t, ctx, false, sourcesnapshot.QuietWait)
+		store, root := setupCommandWindowStartLedger(t, ctx, nil, sourcesnapshot.QuietWait)
 
 		recorder := recordedInventoryRequest{store.Commands.inventory, make(chan InventoryRequest, 1)}
 		store.Commands.inventory = recorder
@@ -304,16 +301,11 @@ func TestEnsureInventoryVerifyContentCoalescingAndSuspension(t *testing.T) {
 		t.Cleanup(func() { _ = store.Snapshots.Close() })
 
 		writeRootFile(t, root, "seed.go", "package seed\n")
-		repochangetest.Watch(t, root)
+		watchDelayed(t, root)
 		roots := onDiskRoots(root)
 		testutil.FailErr(t, "seed inventory", store.Inventory.EnsureInventory(ctx, InventoryRequest{
 			ProjectID: "p1", RootsGeneration: 1, Roots: roots, Force: true, Wait: true,
 		}))
-
-		// Hold debounce so disk writes are not delivered via watcher deltas;
-		// only an authoritative VerifyContent pass can observe them.
-		restoreDebounce := repochange.UseDebounce(ctx, 10*time.Second)
-		t.Cleanup(restoreDebounce)
 
 		pass1Entered := make(chan struct{})
 		releasePass1 := make(chan struct{})
@@ -339,7 +331,7 @@ func TestEnsureInventoryVerifyContentCoalescingAndSuspension(t *testing.T) {
 		}()
 		testutil.AwaitClosed(t, "VerifyStat pass enters", pass1Entered)
 
-		// Land a new write while pass 1 is still active and debounce is held.
+		// Only the covering pass can see this write.
 		writeRootFile(t, root, "written_during_stat_pass.go", "package during\n")
 
 		// Command-start authoritative request joins the active VerifyStat job.
@@ -442,31 +434,29 @@ func TestEnsureInventoryVerifyContentCoalescingAndSuspension(t *testing.T) {
 	})
 }
 
-// TestAuthoritativeBoundariesDoNotReuseStaleInventoryOnDelayedEvent proves that
-// when a watcher event is delayed (leaving ChangeToken unchanged), authoritative
-// boundaries (command window start, command window close, and VerificationState)
-// cannot treat an old inventory as fresh on an unproven barrier, while
-// non-forced scheduling-hint calls keep intentionally bounded reuse.
+func watchDelayed(t testing.TB, root string) {
+	t.Helper()
+	repochangetest.ControlStream(t, root, repochange.SettleUnproven)
+	repochangetest.Watch(t, root)
+}
+
+// Complete coverage alone cannot prove that a disk edit has reached the watcher.
 func TestAuthoritativeBoundariesDoNotReuseStaleInventoryOnDelayedEvent(t *testing.T) {
 	ctx := t.Context()
-	repochangetest.DisableSentinel(t)
-	store, root := setupCommandWindowStartLedger(t, ctx, true, sourcesnapshot.QuietWait)
+	store, root := setupCommandWindowStartLedger(t, ctx, watchDelayed, sourcesnapshot.QuietWait)
 	roots := onDiskRoots(root)
-
-	// Hold debounce so subsequent disk edits do not advance ChangeToken.
-	restoreDebounce := repochange.UseDebounce(ctx, 10*time.Second)
-	t.Cleanup(restoreDebounce)
-
-	beforeToken := sourcesnapshot.ChangeToken(snapshotRoots(roots))
 	beforeState, err := store.Inventory.InventoryState(ctx, "p1", inventoryBranch(roots), 0)
 	testutil.FailErr(t, "before state", err)
 
-	// Edit on disk while debounce holds the watcher event (ChangeToken unchanged).
-	writeRootFile(t, root, "delayed_start.go", "package delayed // start\n")
-	if gotToken := sourcesnapshot.ChangeToken(snapshotRoots(roots)); gotToken != beforeToken {
-		t.Fatalf("ChangeToken moved while debounce was held: got %q, want %q", gotToken, beforeToken)
+	edit := func(path, body string) {
+		t.Helper()
+		before := sourcesnapshot.ChangeToken(snapshotRoots(roots))
+		writeRootFile(t, root, path, body)
+		if got := sourcesnapshot.ChangeToken(snapshotRoots(roots)); got != before {
+			t.Fatalf("ChangeToken moved before delivery of %s: got %q, want %q", path, got, before)
+		}
 	}
-
+	edit("delayed_start.go", "package delayed // start\n")
 	// 1. Command window start (authoritative boundary) must not reuse old inventory.
 	window := openTestWindow(t, store, ctx, root, "echo delayed")
 	startSnap := window.window.currentStart()
@@ -477,7 +467,7 @@ func TestAuthoritativeBoundariesDoNotReuseStaleInventoryOnDelayedEvent(t *testin
 
 	// 2. Edit again during the command with ChangeToken still held; close
 	// settlement must observe the edit rather than reusing the start inventory.
-	writeRootFile(t, root, "delayed_close.go", "package delayed // close\n")
+	edit("delayed_close.go", "package delayed // close\n")
 	closeAndSettle(t, ctx, window)
 	afterClose, err := store.Inventory.InventoryState(ctx, "p1", inventoryBranch(roots), 0)
 	testutil.FailErr(t, "after close state", err)
@@ -492,7 +482,7 @@ func TestAuthoritativeBoundariesDoNotReuseStaleInventoryOnDelayedEvent(t *testin
 	if revBefore == "" || rootDigest == "" {
 		t.Fatalf("SettledVerificationState before delayed edit = (%q, %q), want non-empty", revBefore, rootDigest)
 	}
-	writeRootFile(t, root, "delayed_verify.go", "package delayed // verify\n")
+	edit("delayed_verify.go", "package delayed // verify\n")
 	revAfter, rootDigestAfter := SettledVerificationState(ctx, store.Inventory, root)
 	if revAfter == "" || revAfter == revBefore || rootDigestAfter != rootDigest {
 		t.Fatalf("SettledVerificationState after delayed edit = (%q, %q), want new revision on %q (before=%q)",

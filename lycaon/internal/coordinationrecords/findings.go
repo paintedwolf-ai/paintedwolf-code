@@ -8,11 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
-// FindingID formats the stable finding_id text key for a session finding sequence.
-func FindingID(rootSession string, seq int64) string {
-	return findings.FormatFindingID(rootSession, seq)
-}
-
 func (d Deps) readSharedFindings(ctx context.Context, req recordrelations.Request) ([]recordrelations.SharedFindingsRow, error) {
 	rootSession := d.effectiveRootSession()
 	if rootSession == "" {
@@ -26,7 +21,7 @@ func (d Deps) readSharedFindings(ctx context.Context, req recordrelations.Reques
 	filterID, hasID := req.Equal["finding_id"].(string)
 	out := make([]recordrelations.SharedFindingsRow, 0, len(items))
 	for _, f := range items {
-		fid := FindingID(rootSession, f.ID)
+		fid := findings.FormatFindingID(rootSession, f.ID)
 		if hasSeq && f.ID != filterSeq {
 			continue
 		}

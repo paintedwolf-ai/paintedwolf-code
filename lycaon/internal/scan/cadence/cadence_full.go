@@ -2,6 +2,7 @@ package cadence
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -84,7 +85,10 @@ func (f fullPassAdmission) resolveRequiredRoots(ctx context.Context, allPaths []
 		}
 		roots := make([]scanbase.RequiredRoot, 0, len(allPaths))
 		for _, cp := range allPaths {
-			r, ok := f.c.RootIdentity(ctx, bind.ProjectID, cp)
+			r, ok, err := f.c.RootIdentity(ctx, bind.ProjectID, cp)
+			if err != nil {
+				return nil, err
+			}
 			if !ok || r.RootID == "" {
 				return nil, fmt.Errorf("cannot resolve root identity for %s in project %q", cp, bind.ProjectID)
 			}
@@ -98,7 +102,11 @@ func (f fullPassAdmission) resolveRequiredRoots(ctx context.Context, allPaths []
 	}
 	canonical := allPaths[0]
 	if f.c.RootIdentity != nil {
-		if r, ok := f.c.RootIdentity(ctx, bind.ProjectID, canonical); ok && r.RootID != "" {
+		r, ok, err := f.c.RootIdentity(ctx, bind.ProjectID, canonical)
+		if err != nil {
+			return nil, err
+		}
+		if ok && r.RootID != "" {
 			if r.ProjectID == "" {
 				r.ProjectID = bind.ProjectID
 			}
@@ -130,6 +138,10 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, al
 	// requested scope; never join an incompatible single-root or cross-project pass.
 	if open := newestUnfinishedPass(passes); open != nil {
 		openRoots, _, rErr := f.c.fullPasses.RequiredRootsForPass(ctx, open.ID)
+		// A pass whose own roots are corrupt cannot be joined; a new one replaces it.
+		if rErr != nil && !errors.Is(rErr, scanbase.ErrCorruptPassRoots) {
+			return "", rErr
+		}
 		if rErr == nil && scanbase.RequiredRootsEqual(openRoots, validatedRoots) {
 			if !passStarting(*open, series) && len(allPaths) == 1 {
 				widened, err := f.c.fullPasses.WidenFullPass(ctx, open.ID, unionSorted(open.ScannerIDs(), members))

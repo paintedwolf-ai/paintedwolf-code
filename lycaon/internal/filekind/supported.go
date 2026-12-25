@@ -16,7 +16,7 @@ type grammarSupport struct {
 	EmbeddedScripts      bool   `yaml:"embedded_scripts"`
 }
 
-var supportCatalog = sync.OnceValue(func() []grammarSupport {
+var supportCatalog = sync.OnceValue(func() map[string]grammarSupport {
 	entries, err := loadGrammarSupport(config.ReadEmbedded)
 	if err != nil {
 		panic(err)
@@ -24,10 +24,9 @@ var supportCatalog = sync.OnceValue(func() []grammarSupport {
 	return entries
 })
 
-// loadGrammarSupport reads the grammar support catalog, refusing a name the
-// grammar registry does not hold, a repeated name, and an entry that declares
-// no support.
-func loadGrammarSupport(read func(config.Rel) ([]byte, error)) ([]grammarSupport, error) {
+// loadGrammarSupport reads the grammar support catalog by grammar name. It
+// refuses an entry that is unregistered, repeated or without support.
+func loadGrammarSupport(read func(config.Rel) ([]byte, error)) (map[string]grammarSupport, error) {
 	raw, err := read(config.GrammarSupport)
 	if err != nil {
 		return nil, err
@@ -38,29 +37,24 @@ func loadGrammarSupport(read func(config.Rel) ([]byte, error)) ([]grammarSupport
 	if err := config.DecodeYAML(raw, &doc); err != nil {
 		return nil, fmt.Errorf("grammar support: %w", err)
 	}
-	for i, entry := range doc.Grammars {
+	entries := make(map[string]grammarSupport, len(doc.Grammars))
+	for _, entry := range doc.Grammars {
 		registered := grammars.DetectLanguageByName(entry.Name)
 		if registered == nil || registered.Name != entry.Name {
 			return nil, fmt.Errorf("grammar support: %q is not a registered grammar", entry.Name)
 		}
-		if slices.ContainsFunc(doc.Grammars[:i], func(prior grammarSupport) bool { return prior.Name == entry.Name }) {
+		if _, repeated := entries[entry.Name]; repeated {
 			return nil, fmt.Errorf("grammar support: %q is repeated", entry.Name)
 		}
 		if !entry.StructuralNavigation && !entry.EmbeddedScripts {
 			return nil, fmt.Errorf("grammar support: %q declares no support", entry.Name)
 		}
+		entries[entry.Name] = entry
 	}
-	return doc.Grammars, nil
+	return entries, nil
 }
 
-func supportFor(name string) grammarSupport {
-	for _, entry := range supportCatalog() {
-		if entry.Name == name {
-			return entry
-		}
-	}
-	return grammarSupport{}
-}
+func supportFor(name string) grammarSupport { return supportCatalog()[name] }
 
 // SupportedLanguages returns the grammars editor navigation offers, sorted.
 func SupportedLanguages() []string {

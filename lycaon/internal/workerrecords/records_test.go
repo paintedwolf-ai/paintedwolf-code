@@ -192,6 +192,19 @@ func TestPreparationsAppendInOrder(t *testing.T) {
 	wantErr(t, "another session", err, workerrecords.ErrWorkerNotFound)
 }
 
+// Only the operation that closed a worker may claim it, also when it is replayed.
+func TestOnlyTheClosingOperationClaimsTheClose(t *testing.T) {
+	f := newFixture(t)
+	w, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")
+	f.settle(t, "job-1", "")
+	for range 2 {
+		_, err := f.store.Close(t.Context(), f.coord, op("first"), w.WorkerID, "withdrawn")
+		testutil.FailErr(t, "close", err)
+		_, err = f.store.Close(t.Context(), f.coord, op("second"), w.WorkerID, "withdrawn")
+		wantErr(t, "close by another operation", err, workerrecords.ErrWorkerClosed)
+	}
+}
+
 func TestClosedWorkerKeepsHistoryAndRefusesWork(t *testing.T) {
 	f := newFixture(t)
 	w, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")

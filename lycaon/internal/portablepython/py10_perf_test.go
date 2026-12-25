@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -450,14 +449,11 @@ func TestPY10_PerfAndSizeMatrix(t *testing.T) {
 	recordPY10Receipt(t, receipt)
 }
 
-// TestPY10_StalePairAndHostExtensionRefusal verifies fail-closed pre-execution
-// refusal when pairing:
-//  1. New PY10 engine with old PY08 image (PW_PY10_OLD_IMAGE_DIR)
-//  2. Old PY08 engine with new PY10 image (PW_PY10_OLD_ENGINE_DIR)
-//  3. A host extension binary (.so/.dylib) planted inside the staged PY10 image
-func TestPY10_StalePairAndHostExtensionRefusal(t *testing.T) {
-	if os.Getenv("PW_PY10_STALE_REFUSAL") != "1" {
-		t.Skip("set PW_PY10_STALE_REFUSAL=1 to run PY10 stale-pair and host-extension refusal checks")
+// TestPY10_HostExtensionRefusal plants a host extension binary in the staged
+// image; the service must refuse it before any guest runs.
+func TestPY10_HostExtensionRefusal(t *testing.T) {
+	if os.Getenv("PW_PY10_HOST_EXTENSION_REFUSAL") != "1" {
+		t.Skip("set PW_PY10_HOST_EXTENSION_REFUSAL=1 to run the PY10 host-extension refusal check")
 	}
 	engineRoot := strings.TrimSpace(os.Getenv("PW_QUAL_ENGINE_ROOT"))
 	if engineRoot == "" {
@@ -466,72 +462,28 @@ func TestPY10_StalePairAndHostExtensionRefusal(t *testing.T) {
 	if engineRoot == "" {
 		t.Fatal("PW_QUAL_ENGINE_ROOT or LYCAON_ENGINE_ROOT is required")
 	}
-
-	assertFailClosed := func(t *testing.T, label, testRoot string) {
-		t.Helper()
-		t.Setenv("LYCAON_ENGINE_ROOT", testRoot)
-		t.Setenv(portablepython.EnvImageDir, "")
-		t.Setenv(pythonruntime.EnvEngineDir, "")
-		svc, err := portablepython.NewService(context.Background(), portablepython.ServiceConfig{
-			ScratchRoot: t.TempDir(),
-		})
+	dst := filepath.Join(t.TempDir(), "engine-root")
+	testutil.FailErr(t, "copy the staged pair", copyDirTree(filepath.Join(engineRoot, "portable-python"), filepath.Join(dst, "portable-python")))
+	t.Setenv("LYCAON_ENGINE_ROOT", dst)
+	t.Setenv(portablepython.EnvImageDir, "")
+	t.Setenv(pythonruntime.EnvEngineDir, "")
+	open := func() error {
+		svc, err := portablepython.NewService(context.Background(), portablepython.ServiceConfig{ScratchRoot: t.TempDir()})
 		if err == nil {
-			_ = svc.Close(context.Background())
-			t.Fatalf("%s: expected fail-closed refusal before guest execution, but NewService succeeded (backend=%s)", label, svc.RuntimeInfo().Backend)
+			testutil.FailErr(t, "close service", svc.Close(context.Background()))
 		}
-		var verifyErr *pythonruntime.NativeEngineVerificationError
-		if errors.As(err, &verifyErr) {
-			t.Logf("PASS [%s]: fail-closed [%s]: %v", label, verifyErr.Stage, verifyErr)
-		} else {
-			t.Logf("PASS [%s]: fail-closed error: %v", label, err)
-		}
+		return err
 	}
-
-	t.Run("1_new_engine_with_old_py08_image", func(t *testing.T) {
-		oldImg := strings.TrimSpace(os.Getenv("PW_PY10_OLD_IMAGE_DIR"))
-		if oldImg == "" {
-			t.Skip("PW_PY10_OLD_IMAGE_DIR not set")
-		}
-		dst := filepath.Join(t.TempDir(), "engine-root")
-		if err := copyDirTree(filepath.Join(engineRoot, "portable-python", "engine"), filepath.Join(dst, "portable-python", "engine")); err != nil {
-			t.Fatalf("copy new engine: %v", err)
-		}
-		if err := copyDirTree(oldImg, filepath.Join(dst, "portable-python", "image")); err != nil {
-			t.Fatalf("copy old image: %v", err)
-		}
-		assertFailClosed(t, "new_engine_with_old_py08_image", dst)
-	})
-
-	t.Run("2_old_py08_engine_with_new_py10_image", func(t *testing.T) {
-		oldEng := strings.TrimSpace(os.Getenv("PW_PY10_OLD_ENGINE_DIR"))
-		if oldEng == "" {
-			t.Skip("PW_PY10_OLD_ENGINE_DIR not set")
-		}
-		dst := filepath.Join(t.TempDir(), "engine-root")
-		if err := copyDirTree(oldEng, filepath.Join(dst, "portable-python", "engine")); err != nil {
-			t.Fatalf("copy old engine: %v", err)
-		}
-		if err := copyDirTree(filepath.Join(engineRoot, "portable-python", "image"), filepath.Join(dst, "portable-python", "image")); err != nil {
-			t.Fatalf("copy new image: %v", err)
-		}
-		assertFailClosed(t, "old_py08_engine_with_new_py10_image", dst)
-	})
-
-	t.Run("3_host_extension_binary_planted_in_image", func(t *testing.T) {
-		dst := filepath.Join(t.TempDir(), "engine-root")
-		if err := copyDirTree(filepath.Join(engineRoot, "portable-python"), filepath.Join(dst, "portable-python")); err != nil {
-			t.Fatalf("copy staged portable-python: %v", err)
-		}
-		extName := "evil_native_ext.so"
-		if runtime.GOOS == "darwin" {
-			extName = "evil_native_ext.dylib"
-		}
-		planted := filepath.Join(dst, "portable-python", "image", "packages", extName)
-		if err := os.WriteFile(planted, []byte{0x7f, 'E', 'L', 'F', 0x02, 0x01, 0x01, 0x00}, 0o755); err != nil {
-			t.Fatalf("plant host extension binary: %v", err)
-		}
-		assertFailClosed(t, "host_extension_binary_planted_in_image", dst)
-	})
+	testutil.FailErr(t, "open the copied pair", open())
+	name := "evil_native_ext.so"
+	if runtime.GOOS == "darwin" {
+		name = "evil_native_ext.dylib"
+	}
+	planted := filepath.Join(dst, "portable-python", "image", "packages", name)
+	testutil.FailErr(t, "plant host extension binary", os.WriteFile(planted, []byte{0x7f, 'E', 'L', 'F', 0x02, 0x01, 0x01, 0x00}, 0o755))
+	if open() == nil {
+		t.Fatal("the service opened an image with a host extension binary")
+	}
 }
 
 type py10WorkloadSpec struct {

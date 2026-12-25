@@ -33,6 +33,9 @@ func TestPythonManagedRecipientReview(t *testing.T) {
 func checkManagedRecipientReview(t *testing.T, frontend, mode string) {
 	t.Helper()
 	run, sess := newSecretSinkRun(t)
+	if frontend == "python" {
+		requirePythonHTTPRuntime(t, run)
+	}
 	scope := secretcap.ScopeProject
 	if mode == "silent" {
 		scope = secretcap.ScopeChat
@@ -158,6 +161,7 @@ func checkRecipientAdmission(t *testing.T, origin string) {
 
 func TestPythonManagedDeliveryBeforeBody(t *testing.T) {
 	run, sess := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
 	header := run.generatedReference(t, sess, secretcap.ScopeChat)
 	svc := run.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets
 	body, err := svc.Put(t.Context(), secretcap.PutRequest{ProjectID: sess.ProjectID, ChatSessionID: run.session, SessionID: run.session, OperationID: uuid.NewString(), Name: "body", Purpose: "test body delivery", Scope: secretcap.ScopeChat, Origin: secretcap.OriginGenerated, Value: "separate-body-fixture", Format: secretcap.FormatAlphanumeric, EntropyBits: 128})
@@ -189,6 +193,7 @@ print("headers-only")`
 
 func TestPythonManagedErrorAfterDelivery(t *testing.T) {
 	run, sess := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
 	ref := run.generatedReference(t, sess, secretcap.ScopeChat)
 	var received atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

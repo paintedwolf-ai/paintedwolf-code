@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -92,6 +93,9 @@ func (s *Store) AdmitRound(ctx context.Context, actor Actor, op Op, workerID str
 		}
 		if job.ParentSessionID != w.SessionID || (job.ChildSessionID != "" && w.ChildSessionID.Valid && job.ChildSessionID != w.ChildSessionID.String) {
 			return RoundReceipt{}, ErrJobBinding
+		}
+		if err := runstate.RequireOpenRun(ctx, q, job.WorkflowRunID); err != nil {
+			return RoundReceipt{}, err
 		}
 		if _, err := q.GetWorkerRoundByJob(ctx, spec.JobID); err == nil {
 			return RoundReceipt{}, ErrJobBinding
@@ -200,6 +204,9 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 		}
 		if job.ParentSessionID != w.SessionID || !w.ChildSessionID.Valid || (job.ChildSessionID != "" && job.ChildSessionID != w.ChildSessionID.String) {
 			return RoundStartReceipt{}, ErrJobBinding
+		}
+		if err := runstate.RequireOpenRun(ctx, q, job.WorkflowRunID); err != nil {
+			return RoundStartReceipt{}, err
 		}
 		if _, err := q.GetWorkerRoundByJob(ctx, start.JobID); err == nil {
 			return RoundStartReceipt{}, ErrJobBinding

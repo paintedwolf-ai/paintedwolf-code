@@ -31,6 +31,7 @@ func TestLocalDataGetAndClear(t *testing.T) {
 	testutil.FailErr(t, "write fetch", os.WriteFile(filepath.Join(fetchDir, "a"), []byte("body"), 0o600))
 
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: storetest.New(t, testdbseed.DefaultProjectID)}, Storage: hostapi.StorageDependencies{DataDir: base}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 	// Construct readers before installing opaque preservation canaries.
 	protected := localdatatest.SeedProtected(t, base)
 
@@ -102,6 +103,7 @@ func TestExtensionCacheClearReplacesDerivedCatalog(t *testing.T) {
 	deps := hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: storetest.New(t, testdbseed.DefaultProjectID)}, Storage: hostapi.StorageDependencies{DataDir: base}}
 	contractfixture.WithExtensionOwner(t)(&deps)
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, deps), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 	desired := extpacks.EmptyDesired()
 	unit := extpacks.GuidanceUnitID("coordinator-gate-blocked")
 	desired.Disabled = []string{unit}
@@ -145,6 +147,7 @@ func TestExtensionCacheClearsWithoutOwner(t *testing.T) {
 	testutil.FailErr(t, "write extension body", os.WriteFile(filepath.Join(cache, "body"), []byte("cached"), 0o600))
 
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: storetest.New(t, testdbseed.DefaultProjectID)}, Storage: hostapi.StorageDependencies{DataDir: base}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 	body, err := json.Marshal(wire.LocalDataClearRequest{Buckets: []wire.LocalDataBucketId{wire.LocalDataBucketId(localdata.BucketExtensionCache)}})
 	testutil.FailErr(t, "encode clear request", err)
 	response := httptest.NewRecorder()
@@ -160,6 +163,7 @@ func TestExtensionCacheClearsWithoutOwner(t *testing.T) {
 func TestLocalDataUnknownBucket400(t *testing.T) {
 	base := t.TempDir()
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: storetest.New(t, testdbseed.DefaultProjectID)}, Storage: hostapi.StorageDependencies{DataDir: base}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	body := []byte(`{"buckets":["not_a_real_bucket"]}`)
 	req := contractfixture.NewAuthedRequest(http.MethodPost, "/v1/local-data/clear", bytes.NewReader(body))
@@ -174,6 +178,7 @@ func TestLocalDataUnknownBucket400(t *testing.T) {
 func TestLocalDataEmptyBuckets400(t *testing.T) {
 	base := t.TempDir()
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: storetest.New(t, testdbseed.DefaultProjectID)}, Storage: hostapi.StorageDependencies{DataDir: base}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	body := []byte(`{"buckets":[]}`)
 	req := contractfixture.NewAuthedRequest(http.MethodPost, "/v1/local-data/clear", bytes.NewReader(body))

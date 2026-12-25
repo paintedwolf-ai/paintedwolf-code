@@ -46,6 +46,7 @@ func (b *rootBinder) readSourceFiles(ctx context.Context, req recordrelations.Re
 		settled bool
 	}
 	byFile := make(map[string]*fileAgg, len(effects))
+	byPath := make(map[string]*fileAgg, len(effects))
 	order := make([]string, 0, len(effects))
 	for _, eff := range effects {
 		if eff.RootID != b.cfg.Root.ID {
@@ -61,6 +62,12 @@ func (b *rootBinder) readSourceFiles(ctx context.Context, req recordrelations.Re
 			if err == nil && head.State != api.SourceVersionStateAbsent && head.RootID == b.cfg.Root.ID && head.Path != "" {
 				relPath = head.Path
 			}
+			// A file deleted from this path and made again is one changed path.
+			if later := byPath[relPath]; later != nil {
+				later.count++
+				byFile[eff.FileID] = later
+				continue
+			}
 			settled := true
 			if eff.CommandWindowID != "" && openWin[eff.CommandWindowID] {
 				settled = false
@@ -74,10 +81,13 @@ func (b *rootBinder) readSourceFiles(ctx context.Context, req recordrelations.Re
 				settled: settled,
 			}
 			byFile[eff.FileID] = agg
+			byPath[relPath] = agg
 			order = append(order, eff.FileID)
 		} else {
 			agg.count++
-			agg.oldest = eff
+			if eff.FileID == agg.fileID {
+				agg.oldest = eff
+			}
 			if eff.CommandWindowID != "" && openWin[eff.CommandWindowID] {
 				agg.settled = false
 			}
@@ -90,24 +100,34 @@ func (b *rootBinder) readSourceFiles(ctx context.Context, req recordrelations.Re
 	}
 	recordedPaths := make(map[string]bool, len(order))
 	rows := make([]recordrelations.SourceFilesRow, 0, len(order))
+	hidden := pathFilter != "" && !readable(pathFilter)
 	for _, fileID := range order {
 		agg := byFile[fileID]
 		recordedPaths[agg.path] = true
 		if agg.newest.FromPath != "" {
 			recordedPaths[agg.newest.FromPath] = true
 		}
-		if pathFilter != "" && agg.path != pathFilter || !readable(agg.path) {
+		if pathFilter != "" && agg.path != pathFilter {
 			continue
 		}
-		row, err := b.buildSourceFileRow(ctx, agg.fileID, agg.path, agg.newest, agg.oldest, agg.count, agg.settled)
+		if !readable(agg.path) {
+			hidden = true
+			continue
+		}
+		baseline, err := pathBaselineVersion(ctx, b.cfg.History.Files, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, agg.path, floor, agg.oldest.BeforeVersionID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("source_files baseline: %w", err)
+		}
+		row, err := b.buildSourceFileRow(ctx, agg.fileID, agg.path, agg.newest, baseline, readable, agg.count, agg.settled)
 		if err != nil {
 			return nil, nil, err
 		}
 		rows = append(rows, row)
 	}
 
-	if b.cfg.WorkspaceKind == api.SourceWorkspaceKindWorker && b.cfg.History.Tree != nil {
-		unrecRows, err := b.workerUnrecordedFileRows(ctx, pathFilter, recordedPaths, readable)
+	comparedTree := b.cfg.WorkspaceKind == api.SourceWorkspaceKindWorker && b.cfg.History.Tree != nil
+	if comparedTree {
+		unrecRows, hiddenRows, err := b.workerUnrecordedFileRows(ctx, pathFilter, recordedPaths, readable)
 		if err != nil {
 			treeGaps, err := treeGap(ctx, err, b.label())
 			if err != nil {
@@ -116,6 +136,16 @@ func (b *rootBinder) readSourceFiles(ctx context.Context, req recordrelations.Re
 			gaps = append(gaps, treeGaps...)
 		}
 		rows = append(rows, unrecRows...)
+		hidden = hidden || hiddenRows
+	}
+	if hidden {
+		gaps = append(gaps, b.withheld())
+	} else if pathFilter != "" && len(rows) == 0 && !comparedTree {
+		unrecordedPath, err := b.pathGap(ctx, pathFilter)
+		if err != nil {
+			return nil, nil, err
+		}
+		gaps = append(gaps, unrecordedPath...)
 	}
 	return rows, gaps, nil
 }
@@ -141,7 +171,9 @@ func (b *rootBinder) effectsAfter(ctx context.Context, floor int64) ([]sourceled
 func (b *rootBinder) buildSourceFileRow(
 	ctx context.Context,
 	fileID, relPath string,
-	newest, oldest sourceledger.Effect,
+	newest sourceledger.Effect,
+	baselineVID string,
+	readable func(string) bool,
 	count int64,
 	settled bool,
 ) (recordrelations.SourceFilesRow, error) {
@@ -159,14 +191,18 @@ func (b *rootBinder) buildSourceFileRow(
 	if currentVID == "" {
 		currentVID = headVID
 	}
-	baselineVID := oldest.BeforeVersionID
-	headPath, err := b.retainedVersionPath(ctx, headVID, VersionSelectorHead, relPath)
+	stored, err := b.storedVersions(ctx, []string{headVID, baselineVID})
 	if err != nil {
 		return recordrelations.SourceFilesRow{}, err
 	}
-	baselinePath, err := b.retainedVersionPath(ctx, baselineVID, VersionSelectorBaseline, relPath)
-	if err != nil {
-		return recordrelations.SourceFilesRow{}, err
+	baselineSelector, baselineRel := VersionSelectorBaseline, relPath
+	if from := stored[baselineVID].Path; from != "" && from != relPath {
+		// The baseline of a moved file is read by its version, at its old path.
+		baselineSelector, baselineRel = baselineVID, from
+	}
+	var baselinePath *string
+	if readable(baselineRel) {
+		baselinePath = b.storedVersionPath(stored, baselineVID, baselineSelector, baselineRel)
 	}
 	settledInt := int64(0)
 	if settled {
@@ -181,7 +217,7 @@ func (b *rootBinder) buildSourceFileRow(
 		BaselineVersionId: optString(baselineVID),
 		TipState:          optString(tipState),
 		TipSha25612:       optString(tipSHA),
-		HeadPath:          headPath,
+		HeadPath:          b.storedVersionPath(stored, headVID, VersionSelectorHead, relPath),
 		BaselinePath:      baselinePath,
 		LastActor:         optString(string(newest.ActorClassFor(b.cfg.SessionID))),
 		ChangeCount:       count,
@@ -195,7 +231,7 @@ func (b *rootBinder) workerUnrecordedFileRows(
 	pathFilter string,
 	recordedPaths map[string]bool,
 	readable func(string) bool,
-) ([]recordrelations.SourceFilesRow, error) {
+) (rows []recordrelations.SourceFilesRow, hidden bool, err error) {
 	budget := b.cfg.TreeBudget
 	if budget == 0 {
 		budget = sourceledger.WindowSettleBudget
@@ -204,26 +240,29 @@ func (b *rootBinder) workerUnrecordedFileRows(
 	defer cancel()
 	changes, err := b.cfg.History.Tree.TreeChanges(tctx, b.cfg.WorkerTree)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	branchStr := b.cfg.Branch.String()
-	var out []recordrelations.SourceFilesRow
 	for _, ch := range changes {
-		rootID, rel, ok := splitBaselineKey(b.cfg.AllRoots, b.cfg.Root, ch.Path)
-		if !ok || rootID != b.cfg.Root.ID {
+		rootID, rel := splitBaselineKey(b.cfg.AllRoots, b.cfg.Root, ch.Path)
+		if rootID != b.cfg.Root.ID {
 			continue
 		}
 		if recordedPaths[rel] {
 			continue
 		}
-		if pathFilter != "" && rel != pathFilter || !readable(rel) {
+		if pathFilter != "" && rel != pathFilter {
+			continue
+		}
+		if !readable(rel) {
+			hidden = true
 			continue
 		}
 		tipState := "content"
 		if ch.Kind == workspacebaseline.ChangeDeleted {
 			tipState = "absent"
 		}
-		out = append(out, recordrelations.SourceFilesRow{
+		rows = append(rows, recordrelations.SourceFilesRow{
 			RootId:      b.cfg.Root.ID,
 			Path:        rel,
 			Branch:      optString(branchStr),
@@ -234,25 +273,25 @@ func (b *rootBinder) workerUnrecordedFileRows(
 			Settled:     1,
 		})
 	}
-	return out, nil
+	return rows, hidden, nil
 }
 
-func splitBaselineKey(roots []projectroot.RootRef, thisRoot projectroot.RootRef, key string) (string, string, bool) {
+func splitBaselineKey(roots []projectroot.RootRef, thisRoot projectroot.RootRef, key string) (string, string) {
 	for _, r := range roots {
 		if r.IsPrimary || r.Label == "" {
 			continue
 		}
 		if rest, ok := strings.CutPrefix(key, "@"+r.Label+"/"); ok {
-			return r.ID, rest, true
+			return r.ID, rest
 		}
 	}
 	if thisRoot.IsPrimary {
-		return thisRoot.ID, key, true
+		return thisRoot.ID, key
 	}
 	for _, r := range roots {
 		if r.IsPrimary {
-			return r.ID, key, true
+			return r.ID, key
 		}
 	}
-	return thisRoot.ID, key, true
+	return thisRoot.ID, key
 }

@@ -122,8 +122,16 @@ var ddlFunctions = []string{
 	"sqlite_rename_test",
 }
 
+// GraphModule and RecordModule are the virtual table modules a managed
+// connection registers behind its graph and record relations.
+const (
+	GraphModule  = "graph"
+	RecordModule = "record"
+)
+
 var approvedModules = []string{
-	"howl_graph",
+	GraphModule,
+	RecordModule,
 	"json_each",
 	"json_tree",
 }

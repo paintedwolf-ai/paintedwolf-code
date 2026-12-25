@@ -12,12 +12,13 @@ REPORT_ENV = "PW_TEST_REPORT_SECONDS"
 # A binary's own Go timeout falls this long before the watchdog, so Go's timeout stacks print and the
 # exec wrapper settles the package's children before the watchdog signals anything.
 BINARY_LEAD_SECONDS = 30
+# Go durations are signed nanoseconds.
+GO_DURATION_LIMIT_SECONDS = (1 << 63) / 1_000_000_000
 
 
 def positive_seconds(value):
     seconds = float(value)
-    # Go represents the timeout as signed nanoseconds.
-    if not 0 < seconds < (1 << 63) / 1_000_000_000:
+    if not 0 < seconds < GO_DURATION_LIMIT_SECONDS:
         raise ValueError("watchdog timeout must be a positive duration representable in nanoseconds")
     return seconds
 

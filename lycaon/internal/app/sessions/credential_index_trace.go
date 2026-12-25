@@ -286,7 +286,15 @@ func worktreeProducerReason(ev repochange.Event) credentialProducerReason {
 			break
 		}
 	}
-	switch ev.Source {
+	sources := ev.Sources()
+	if len(sources) > 1 {
+		return reasonMixed
+	}
+	var source repochange.Source
+	if len(sources) == 1 {
+		source = sources[0]
+	}
+	switch source {
 	case repochange.SourceWatcher:
 		if hasResync {
 			return reasonWatcherResync

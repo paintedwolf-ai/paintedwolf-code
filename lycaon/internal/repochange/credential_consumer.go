@@ -496,7 +496,7 @@ func (w *worktreeWatcher) addAnchoredDirFor(path string, dir *os.File, info os.F
 		}
 		return addFailed
 	}
-	w.watchLimit = false
+	w.watchLimit.reached = false
 	w.watched[path] = cost
 	if w.watchOwners == nil {
 		w.watchOwners = map[string]watchConsumers{}
@@ -666,7 +666,7 @@ func (w *worktreeWatcher) recordCredFailed(path string, liveLoss bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.cred.seedFailed = true
-	if w.watchLimit {
+	if w.watchLimit.reached {
 		w.recordCredExhaustedLocked(path, liveLoss)
 		return
 	}
@@ -703,9 +703,9 @@ func (w *worktreeWatcher) credentialCoverage() CredentialWatchCoverage {
 		failed++
 	}
 	missing := exhausted + failed
-	live := healthy && rootWatched && !w.closed && !w.faulted && !w.overflowed && !w.startup.starting && !w.startup.openingPending && w.cred.registered
-	complete := live && missing == 0 && !w.watchLimit
-	stableIncomplete := live && !complete && failed == 0 && (exhausted > 0 || w.watchLimit)
+	live := healthy && rootWatched && !w.closed && !w.faulted && !w.overflow.open && !w.startup.starting && !w.startup.openingPending && w.cred.registered
+	complete := live && missing == 0 && !w.watchLimit.reached
+	stableIncomplete := live && !complete && failed == 0 && (exhausted > 0 || w.watchLimit.reached)
 	return CredentialWatchCoverage{
 		Root:             w.root,
 		Watching:         !w.closed,
@@ -714,7 +714,7 @@ func (w *worktreeWatcher) credentialCoverage() CredentialWatchCoverage {
 		Ready:            w.startup.ready,
 		Complete:         complete,
 		Faulted:          w.faulted || !healthy,
-		Overflowed:       w.overflowed,
+		Overflowed:       w.overflow.open,
 		StableIncomplete: stableIncomplete,
 		LossEpoch:        w.lossEpoch,
 		Incarnation:      w.incarnation,

@@ -25,7 +25,7 @@ type repositoryFacts struct {
 	flags                           []standingpatterns.FlagCount
 	repoMs, gitMs, scansMs, flagsMs int64
 	gitCacheHit                     bool
-	changeSignal                    repochange.Source
+	changeSignal                    []repochange.Source
 }
 
 func (b *SnapshotBuilder) repositoryFacts(ctx context.Context, project, workspace string, roots []projectroot.RootRef) (*repositoryFacts, bool, error) {

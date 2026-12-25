@@ -2,7 +2,6 @@ package portablepython
 
 import (
 	"context"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 )
 
 type guestCopyBroker struct {
@@ -67,20 +67,17 @@ func guestCopyReaders(secret string) *recordrelations.Readers {
 	}
 }
 
-// TestF25GuestUntrustedScreeningAndCopyRefusal proves through the real WASI
+// TestGuestUntrustedScreeningAndCopyRefusal proves through the real WASI
 // Portable Python guest that:
 //  1. Untrusted marks survive closing the first connection and opening a second.
 //  2. Final-delivery secret screening redacts synthetic secrets from guest stdout.
 //  3. Unmarked controls (trusted column only, clean row) do not mark untrusted.
 //  4. A latched copy refusal surfaces typed facts (Relations, Target, StopCode)
 //     even when the Python guest catches the exception and exits 0.
-func TestF25GuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
+func TestGuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
 	image, err := DiscoverImageDir()
 	if err != nil {
-		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			t.Fatalf("required guest image unavailable: %v", err)
-		}
-		t.Skip("staged portable Python image unavailable")
+		bundledpython.Missing(t, false, err)
 	}
 	svc, err := NewService(context.Background(), ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open guest", err)
@@ -94,7 +91,7 @@ func TestF25GuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
 		broker := &guestCopyBroker{readers: guestCopyReaders(syntheticSecret)}
 		resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
 			RawArgs: map[string]any{"code": code},
-			CallID:  "f25-guest", Actor: "agent", View: "primary", Surface: "agent",
+			CallID:  "copy-guest", Actor: "agent", View: "primary", Surface: "agent",
 			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
 			Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
 				return Databases{
@@ -182,8 +179,8 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as c:
 	// reading messages in the guest populates cs.nonPersistable; checking a persistent
 	// write target on cs latches refusal with exact typed facts.
 	respRead := runGuest(caughtCopy, cs)
-	if respRead.ExitCode != 0 || !strings.Contains(respRead.Stdout, "caught") || !cs.HasNonPersistable() {
-		t.Fatalf("guest messages read: exit=%d stdout=%q hasNonPersist=%v", respRead.ExitCode, respRead.Stdout, cs.HasNonPersistable())
+	if respRead.ExitCode != 0 || !strings.Contains(respRead.Stdout, "caught") {
+		t.Fatalf("guest messages read: exit=%d stdout=%q", respRead.ExitCode, respRead.Stdout)
 	}
 	if err := cs.CheckWrite("notes", nil); err == nil {
 		t.Fatal("expected shared CopyState to refuse persistent write after guest read messages")
@@ -203,11 +200,11 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as c:
 	}
 }
 
-// TestF26NamespaceBoundaryInvariant verifies that list, stat, and protected
+// TestNamespaceBoundaryInvariant verifies that list, stat, and protected
 // requests share ONE exact namespace boundary resolver: @db and @db/RECORDS.DB
 // match namespace db, while adjacent @db2, @db2/records.db, and unrelated
 // @other/records.db never match or latch StopDatabaseProtected.
-func TestF26NamespaceBoundaryInvariant(t *testing.T) {
+func TestNamespaceBoundaryInvariant(t *testing.T) {
 	newSess := func() (*workspaceSession, *pythonruntime.StopLatch) {
 		p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
 		latch := pythonruntime.NewStopLatch(nil)

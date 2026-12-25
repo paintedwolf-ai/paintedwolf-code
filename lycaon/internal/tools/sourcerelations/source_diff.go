@@ -2,9 +2,11 @@ package sourcerelations
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/linediff"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -36,66 +38,86 @@ func (b *rootBinder) diffRows(ctx context.Context, req recordrelations.Request) 
 		return nil, nil, err
 	}
 	if !readable(relPath) {
-		return nil, nil, nil
+		return nil, []recordrelations.Incomplete{b.withheld()}, nil
 	}
 	if b.cfg.History.Comparison == nil {
 		return nil, []recordrelations.Incomplete{{Reason: recordrelations.ReasonLedgerUnavailable, Subject: relPath, Count: 1}}, nil
 	}
 
-	baseVID, err := b.resolveDiffSelector(ctx, relPath, baseSel)
+	baseVID, err := b.resolveDiffSelector(ctx, relPath, baseSel, readable)
 	if err != nil {
-		if isHistoryMissing(err) {
-			return b.workerTreeDiffRows(ctx, relPath)
-		}
-		return nil, nil, err
+		return b.unresolvedDiff(ctx, relPath, baseSel, headSel, err)
 	}
-	headVID, err := b.resolveDiffSelector(ctx, relPath, headSel)
+	headVID, err := b.resolveDiffSelector(ctx, relPath, headSel, readable)
 	if err != nil {
-		if isHistoryMissing(err) {
-			return b.workerTreeDiffRows(ctx, relPath)
-		}
-		return nil, nil, err
+		return b.unresolvedDiff(ctx, relPath, baseSel, headSel, err)
 	}
-
-	var comp sourceledger.Comparison
-	if baseVID != "" && headVID != "" {
-		comp, err = b.cfg.History.Comparison.CompareVersionPair(ctx, b.cfg.ProjectID, baseVID, headVID)
-	} else if headVID != "" {
-		comp, err = b.cfg.History.Comparison.CompareVersions(ctx, b.cfg.ProjectID, headVID)
-	} else {
-		return b.workerTreeDiffRows(ctx, relPath)
-	}
+	comp, err := b.cfg.History.Comparison.CompareVersionPair(ctx, b.cfg.ProjectID, baseVID, headVID)
 	if err != nil {
-		if isHistoryMissing(err) {
-			return b.workerTreeDiffRows(ctx, relPath)
+		return b.unresolvedDiff(ctx, relPath, baseSel, headSel, err)
+	}
+	for _, side := range []sourceledger.ComparisonSide{comp.Before, comp.After} {
+		// A file moved this session has its old path on one side.
+		if side.RootID != "" && side.RootID != b.cfg.Root.ID || side.Path != "" && !readable(side.Path) {
+			return nil, []recordrelations.Incomplete{b.withheld()}, nil
 		}
-		return nil, nil, fmt.Errorf("source_diff compare: %w", err)
+		if !hasComparableText(side) {
+			return nil, []recordrelations.Incomplete{{Reason: recordrelations.ReasonLedgerUnavailable, Subject: relPath, Count: 1}}, nil
+		}
 	}
-	if comp.After.RootID != "" && comp.After.RootID != b.cfg.Root.ID {
-		return nil, nil, nil
-	}
-	if comp.Before.RootID != "" && comp.Before.RootID != b.cfg.Root.ID {
-		return nil, nil, nil
-	}
-	if (comp.After.Path != "" && comp.After.Path != relPath) || (comp.Before.Path != "" && comp.Before.Path != relPath) {
-		return nil, nil, nil
-	}
-
-	lineActors, err := b.lineActorMap(ctx, relPath)
+	actors, err := b.lineActors(ctx, headVID)
 	if err != nil {
 		return nil, nil, err
 	}
-	return buildAttributedDiffRows(comp.Before.Content, comp.After.Content, lineActors), nil, nil
+	return diffRowsOf(relPath, comp.Before.Content, comp.After.Content, actors)
 }
 
-func (b *rootBinder) resolveDiffSelector(ctx context.Context, relPath, sel string) (string, error) {
+// unresolvedDiff answers a read whose version could not be read. The worker's
+// own tree answers only for the states it is: baseline and head.
+func (b *rootBinder) unresolvedDiff(ctx context.Context, relPath, baseSel, headSel string, err error) ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
+	if !isHistoryMissing(err) {
+		return nil, nil, fmt.Errorf("source_diff versions: %w", err)
+	}
+	base, head := diffSelectorOf(baseSel), diffSelectorOf(headSel)
+	if b.cfg.WorkspaceKind != api.SourceWorkspaceKindWorker || b.cfg.History.Tree == nil || base == "" || head == "" {
+		return nil, []recordrelations.Incomplete{unrecorded(relPath)}, nil
+	}
+	if base == head {
+		return nil, nil, nil
+	}
+	return b.workerTreeDiffRows(ctx, relPath, base == VersionSelectorHead)
+}
+
+// diffSelectorOf is the state a selector names, or empty for a version id.
+func diffSelectorOf(sel string) string {
 	switch sel {
-	case "", VersionSelectorHead, "current":
-		head, err := b.cfg.History.Files.ResolveHead(ctx, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, relPath)
-		if err != nil {
-			return "", err
-		}
-		return head.VersionID, nil
+	case "", "current", VersionSelectorHead:
+		return VersionSelectorHead
+	case VersionSelectorBaseline:
+		return VersionSelectorBaseline
+	}
+	return ""
+}
+
+// hasComparableText is false for a side whose bytes are binary or not kept,
+// which would otherwise compare as an empty file.
+func hasComparableText(side sourceledger.ComparisonSide) bool {
+	switch side.Availability {
+	case api.SourceContentAvailabilityAvailable, api.SourceContentAvailabilityAbsent, api.SourceContentAvailabilityDirectory:
+		return true
+	case api.SourceContentAvailabilityUnavailable, api.SourceContentAvailabilityNotCaptured,
+		api.SourceContentAvailabilityBinary, api.SourceContentAvailabilityUnresolved:
+	}
+	return false
+}
+
+// resolveDiffSelector names the version one side of a diff compares. It is
+// empty for a side on which the file did not exist.
+func (b *rootBinder) resolveDiffSelector(ctx context.Context, relPath, sel string, readable func(string) bool) (string, error) {
+	switch diffSelectorOf(sel) {
+	case VersionSelectorHead:
+		current, err := resolveRecordedFile(ctx, b.cfg.History.Files, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, relPath)
+		return current.versionID, err
 	case VersionSelectorBaseline:
 		floor, known, err := b.sessionFloor(ctx)
 		if err != nil {
@@ -104,57 +126,84 @@ func (b *rootBinder) resolveDiffSelector(ctx context.Context, relPath, sel strin
 		if !known {
 			return "", sourceledger.ErrHistoryNotFound
 		}
-		bounds, found, err := b.cfg.History.Files.OldestPathEffectAfterOnBranch(ctx, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, relPath, floor)
-		if err != nil {
-			return "", err
-		}
-		if found && bounds.BeforeVersionID != "" {
-			return bounds.BeforeVersionID, nil
-		}
-		head, err := b.cfg.History.Files.ResolveHead(ctx, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, relPath)
-		if err != nil {
-			return "", err
-		}
-		return head.VersionID, nil
-	default:
-		ver, err := b.cfg.History.Files.ReadRestorableVersion(ctx, b.cfg.ProjectID, sel)
-		if err != nil {
-			return "", err
-		}
-		visible, err := checkBranchLineage(ctx, b.cfg.History.Files, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, relPath, ver,
-			b.cfg.WorkerTree.BaselinePath, b.cfg.WorkerTree.BranchRoot, b.cfg.AllRoots)
-		if err != nil {
-			return "", err
+		return sessionBaselineVersion(ctx, b.cfg.History.Files, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, relPath, floor)
+	}
+	version, err := b.cfg.History.Files.ReadRestorableVersion(ctx, b.cfg.ProjectID, sel)
+	if errors.Is(err, sourceledger.ErrVersionUnavailable) {
+		// Only a version of this path may be told to exist.
+		visible, visErr := b.versionVisible(ctx, relPath, sel)
+		if visErr != nil {
+			return "", visErr
 		}
 		if !visible {
-			return "", sourceledger.ErrHistoryNotFound
+			err = sourceledger.ErrHistoryNotFound
 		}
-		return sel, nil
 	}
+	if isHistoryMissing(err) {
+		return "", versionError(relPath, sel, err)
+	}
+	if err != nil {
+		return "", err
+	}
+	ofPath, err := b.versionOfPath(ctx, relPath, version, readable)
+	if err != nil {
+		return "", err
+	}
+	if !ofPath {
+		return "", versionError(relPath, sel, sourceledger.ErrHistoryNotFound)
+	}
+	return sel, nil
 }
 
-func (b *rootBinder) lineActorMap(ctx context.Context, relPath string) (map[int]string, error) {
-	res, err := b.cfg.History.Files.QueryAttribution(ctx, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, relPath)
-	if isHistoryMissing(err) || err == nil && res.FileID == "" {
-		return nil, nil
+// versionOfPath reports whether a version belongs to the file at relPath,
+// also under the path it had before a move.
+func (b *rootBinder) versionOfPath(ctx context.Context, relPath string, version sourceledger.RestorableVersion, readable func(string) bool) (bool, error) {
+	if version.RootID != b.cfg.Root.ID || !readable(version.Path) {
+		return false, nil
 	}
+	if version.Path != relPath {
+		current, err := resolveRecordedFile(ctx, b.cfg.History.Files, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, relPath)
+		if isHistoryMissing(err) || err == nil && current.fileID != version.FileID {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return b.versionVisible(ctx, version.Path, version.ID)
+}
+
+func (b *rootBinder) versionVisible(ctx context.Context, relPath, versionID string) (bool, error) {
+	return b.cfg.History.Files.IsVersionVisibleOnBranch(ctx, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, relPath, versionID,
+		b.cfg.WorkerTree.BaselinePath, b.cfg.WorkerTree.BranchRoot, b.cfg.AllRoots)
+}
+
+// lineActors names who wrote each line of a version. It is nil when the
+// version's authors are not recorded.
+func (b *rootBinder) lineActors(ctx context.Context, versionID string) (func(line int) string, error) {
+	res, known, err := b.cfg.History.Files.VersionAttribution(ctx, b.cfg.ProjectID, versionID)
 	if err != nil {
 		return nil, fmt.Errorf("source_diff attribution: %w", err)
 	}
-	out := make(map[int]string, len(res.Intervals)*4)
+	if !known {
+		return nil, nil
+	}
+	actors := map[int]string{}
 	for _, iv := range res.Intervals {
 		actor := string(sourceledger.ClassifyActor(iv.Origin, iv.SessionID, b.cfg.SessionID))
-		for ln := iv.StartLine; ln <= iv.EndLine; ln++ {
-			out[ln] = actor
+		for line := iv.StartLine; line <= iv.EndLine; line++ {
+			actors[line] = actor
 		}
 	}
-	return out, nil
+	return func(line int) string {
+		if actor := actors[line]; actor != "" {
+			return actor
+		}
+		return string(sourceledger.ActorUnknown)
+	}, nil
 }
 
-func (b *rootBinder) workerTreeDiffRows(ctx context.Context, relPath string) ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
-	if b.cfg.WorkspaceKind != api.SourceWorkspaceKindWorker || b.cfg.History.Tree == nil {
-		return nil, []recordrelations.Incomplete{unrecorded(relPath)}, nil
-	}
+func (b *rootBinder) workerTreeDiffRows(ctx context.Context, relPath string, reversed bool) ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
 	budget := b.cfg.TreeBudget
 	if budget == 0 {
 		budget = sourceledger.WindowSettleBudget
@@ -167,24 +216,31 @@ func (b *rootBinder) workerTreeDiffRows(ctx context.Context, relPath string) ([]
 		gaps, err := treeGap(ctx, err, relPath)
 		return nil, gaps, err
 	}
-	if cmp.Absent || (cmp.HasBefore && cmp.HasAfter && cmp.Before == cmp.After) {
+	if cmp.Absent {
 		return nil, nil, nil
 	}
-	return buildAttributedDiffRows(cmp.Before, cmp.After, nil), nil, nil
+	if reversed {
+		cmp.Before, cmp.After = cmp.After, cmp.Before
+	}
+	return diffRowsOf(relPath, cmp.Before, cmp.After, nil)
 }
 
-// buildAttributedDiffRows computes a line-level Myers/LCS diff grouped into
-// contiguous hunks with per-line actor attribution.
-func buildAttributedDiffRows(before, after string, lineActors map[int]string) []recordrelations.SourceDiffRow {
-	oldLines := splitDiffLines(before)
-	newLines := splitDiffLines(after)
-	ops := diffLineOps(oldLines, newLines)
-
+// diffRowsOf compares two texts line by line and numbers each run of changed
+// lines as one hunk. Only an added line has an author: a removed one is not in
+// the compared version.
+func diffRowsOf(relPath, before, after string, actors func(line int) string) ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
+	oldLines, newLines := diffLines(before), diffLines(after)
+	script, err := linediff.Script(oldLines, newLines, nil, linediff.MaxCells)
+	if errors.Is(err, linediff.ErrTooLarge) {
+		return nil, []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: relPath, Count: 1}}, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("source_diff lines: %w", err)
+	}
 	var rows []recordrelations.SourceDiffRow
-	hunk := int64(0)
-	inHunk := false
-	for _, op := range ops {
-		if op.kind == " " {
+	hunk, inHunk := int64(0), false
+	for _, op := range script {
+		if op.Tag == ' ' {
 			inHunk = false
 			continue
 		}
@@ -192,103 +248,31 @@ func buildAttributedDiffRows(before, after string, lineActors map[int]string) []
 			hunk++
 			inHunk = true
 		}
-		var oldLine, newLine *int64
-		var actor *string
-		if op.oldLine > 0 {
-			v := int64(op.oldLine)
-			oldLine = &v
-		}
-		if op.newLine > 0 {
-			v := int64(op.newLine)
-			newLine = &v
-			if a := lineActors[op.newLine]; a != "" {
-				actor = &a
-			} else {
-				u := string(sourceledger.ActorUnknown)
-				actor = &u
-			}
+		row := recordrelations.SourceDiffRow{Hunk: hunk, Op: string(op.Tag)}
+		if op.Tag == '-' {
+			row.OldLine, row.Text = lineNumber(op.Old), strings.TrimSuffix(oldLines[op.Old], "\n")
 		} else {
-			u := string(sourceledger.ActorUnknown)
-			actor = &u
+			row.NewLine, row.Text = lineNumber(op.New), strings.TrimSuffix(newLines[op.New], "\n")
+			if actors != nil {
+				row.Actor = optString(actors(op.New + 1))
+			}
 		}
-		rows = append(rows, recordrelations.SourceDiffRow{
-			Hunk:    hunk,
-			OldLine: oldLine,
-			NewLine: newLine,
-			Op:      op.kind,
-			Actor:   actor,
-			Text:    op.text,
-		})
+		rows = append(rows, row)
 	}
-	return rows
+	return rows, nil, nil
 }
 
-type diffOp struct {
-	kind    string
-	oldLine int
-	newLine int
-	text    string
+func lineNumber(index int) *int64 {
+	line := int64(index) + 1
+	return &line
 }
 
-func splitDiffLines(s string) []string {
-	if s == "" {
-		return nil
-	}
-	lines := strings.Split(s, "\n")
-	if len(lines) > 0 && lines[len(lines)-1] == "" {
+// diffLines keeps each line's newline, so a last line that only gained or lost
+// its newline is a changed line.
+func diffLines(text string) []string {
+	lines := strings.SplitAfter(text, "\n")
+	if lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
 	}
 	return lines
-}
-
-func diffLineOps(a, b []string) []diffOp {
-	n, m := len(a), len(b)
-	// Bound DP table size; fall back to delete-all + insert-all for huge files.
-	if int64(n)*int64(m) > 4<<20 {
-		out := make([]diffOp, 0, n+m)
-		for i, line := range a {
-			out = append(out, diffOp{kind: "-", oldLine: i + 1, text: line})
-		}
-		for j, line := range b {
-			out = append(out, diffOp{kind: "+", newLine: j + 1, text: line})
-		}
-		return out
-	}
-	dp := make([][]int, n+1)
-	for i := range dp {
-		dp[i] = make([]int, m+1)
-	}
-	for i := n - 1; i >= 0; i-- {
-		for j := m - 1; j >= 0; j-- {
-			if a[i] == b[j] {
-				dp[i][j] = dp[i+1][j+1] + 1
-			} else if dp[i+1][j] >= dp[i][j+1] {
-				dp[i][j] = dp[i+1][j]
-			} else {
-				dp[i][j] = dp[i][j+1]
-			}
-		}
-	}
-	var out []diffOp
-	i, j := 0, 0
-	for i < n && j < m {
-		if a[i] == b[j] {
-			out = append(out, diffOp{kind: " ", oldLine: i + 1, newLine: j + 1, text: a[i]})
-			i++
-			j++
-		} else if dp[i+1][j] >= dp[i][j+1] {
-			out = append(out, diffOp{kind: "-", oldLine: i + 1, text: a[i]})
-			i++
-		} else {
-			out = append(out, diffOp{kind: "+", newLine: j + 1, text: b[j]})
-			j++
-		}
-	}
-	for ; i < n; i++ {
-		out = append(out, diffOp{kind: "-", oldLine: i + 1, text: a[i]})
-	}
-	for ; j < m; j++ {
-		out = append(out, diffOp{kind: "+", newLine: j + 1, text: b[j]})
-	}
-	return out
 }

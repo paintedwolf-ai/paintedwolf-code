@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/toolcontext"
 	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -40,6 +39,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -185,7 +185,10 @@ func exerciseFreshAsk(t *testing.T, ctx context.Context, f *databaseFixture, hom
 			t.Fatalf("%s: %+v", probe.script, outcome)
 		}
 	}
-	exerciseDatabaseRecovery(t, ctx, f)
+	// Recovery follows the shipped text through the active catalog and
+	// through one named by the caller.
+	t.Run("recovery/active", func(t *testing.T) { runDatabaseRecovery(t, ctx, f, nil) })
+	t.Run("recovery/named", func(t *testing.T) { runDatabaseRecovery(t, ctx, f, extpackstest.StockCatalog(t)) })
 	// Scope identity separates saved investigations. Confirm token binding
 	// in this empty view before staging the independent write journey.
 	effective := sandbox.ToolProfile{ID: "fixture", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects(), ReadGlobs: []string{".", "{self}/**", "{job}/**", "source.go"}}
@@ -272,7 +275,7 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 		return nil, prompts.DatabaseClaim{}, ""
 	}
 	if route == "ask" {
-		t.Run("reference-cli", func(t *testing.T) { verifyCallerCLI(t, f, reader, claim.Operand) })
+		t.Run("reference-cli", func(t *testing.T) { verifyCallerCLI(t, f, engine, claim.Operand) })
 	}
 	var example string
 	for i, segment := range strings.Split(rendered, "`") {
@@ -294,7 +297,8 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 	t.Helper()
 	f, service, peer, latest := j.f, j.service, j.peer, j.latest
 	retained := databaseCacheBudget(t)
-	frame := service.DatabaseFrame(ctx, sess, "fixture")
+	frame, err := service.DatabaseFrame(ctx, sess, "fixture")
+	testutil.FailErr(t, "database frame", err)
 	candidate, ok := rows[0]["database_candidate"].(prompts.DatabaseCandidate)
 	if !ok || candidate.RootGeneration != frame.Epoch() || candidate.Operand != claim.Operand || candidate.RootID != "root" {
 		t.Fatal("cue does not identify current root", candidate)
@@ -428,13 +432,15 @@ func (j *databaseJourney) restrictedPeer(t *testing.T, ctx context.Context, sess
 
 	// A disappearing peer must fail closed for that reader only. Recreating
 	// a directory with the same path cannot revive an outstanding lease.
-	beforeMove := service.DatabaseFrame(ctx, sess, "fixture")
+	beforeMove, err := service.DatabaseFrame(ctx, sess, "fixture")
+	testutil.FailErr(t, "database frame", err)
 	peerEntry, err := beforeMove.Lookup("peer.db")
 	testutil.FailErr(t, "peer binding", err)
 	rootEntry, err := beforeMove.Lookup("root.db")
 	testutil.FailErr(t, "main binding", err)
 	testutil.FailErr(t, "move peer", os.Rename(peer, peer+".away"))
-	during := service.DatabaseFrame(ctx, sess, "fixture")
+	during, err := service.DatabaseFrame(ctx, sess, "fixture")
+	testutil.FailErr(t, "database frame", err)
 	if _, err := during.Lookup("peer.db"); err == nil {
 		t.Fatal("missing directory still offered")
 	}
@@ -590,7 +596,6 @@ func (j *databaseReviewJourney) applyAndUndo(t *testing.T, ctx context.Context, 
 		t.Fatal("missing preview")
 	}
 	item := stored[0]
-	tc.Host.RecordsApprovalGate = settings.NewRuleApprovalGate(nil, settingstest.EmptySources())
 	owner, err := toolhost.PersonDatabaseReviews(ctx, tc, entry, revisions, item.Intent.SnapshotID)
 	testutil.FailErr(t, "reopen", err)
 	defer owner.Close()
@@ -750,7 +755,8 @@ func (j *databaseReviewJourney) rename(t *testing.T, ctx context.Context) {
 	if err := frame.Guard(ctx, []string{entry.Key}, func() error { t.Fatal("revoked publication"); return nil }); err == nil {
 		t.Fatal("stale publication allowed")
 	}
-	renewed := service.DatabaseFrame(ctx, sess, "fixture")
+	renewed, err := service.DatabaseFrame(ctx, sess, "fixture")
+	testutil.FailErr(t, "database frame", err)
 	if renewed == nil || renewed.Epoch() <= frame.Epoch() {
 		t.Fatal("missing new epoch")
 	}

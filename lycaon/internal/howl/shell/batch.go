@@ -3,6 +3,7 @@ package shell
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"strings"
 
@@ -16,7 +17,7 @@ type batch struct {
 	text                                   strings.Builder
 	quote                                  byte
 	lineComment, blockComment, hasSQL, bol bool
-	read, lexed                            int
+	read                                   int
 	onDot                                  func(line string) error
 	onStmt                                 func(text string, toks []string) error
 }
@@ -42,13 +43,22 @@ func (b *batch) push(ch byte) error {
 	b.bol = ch == '\n'
 	return nil
 }
-func (b *batch) take(ch byte) bool {
+
+// take adds the next byte to the statement if it is ch. The end of the input
+// is no match; any other read error ends the script, because Peek has already
+// consumed it.
+func (b *batch) take(ch byte) (bool, error) {
 	p, err := b.src.Peek(1)
-	if err != nil || p[0] != ch {
-		return false
+	if errors.Is(err, io.EOF) {
+		return false, nil
 	}
-	_, _ = b.src.ReadByte()
-	return true
+	if err != nil || p[0] != ch {
+		return false, err
+	}
+	if _, err := b.src.ReadByte(); err != nil {
+		return false, err
+	}
+	return true, b.push(ch)
 }
 func (b *batch) run(ctx context.Context, s *session) error {
 	for {
@@ -56,7 +66,7 @@ func (b *batch) run(ctx context.Context, s *session) error {
 			return err
 		}
 		ch, err := b.src.ReadByte()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
@@ -72,7 +82,7 @@ func (b *batch) run(ctx context.Context, s *session) error {
 					break
 				}
 				ch, err = b.src.ReadByte()
-				if err == io.EOF {
+				if errors.Is(err, io.EOF) {
 					break
 				}
 				if err != nil {
@@ -97,36 +107,40 @@ func (b *batch) run(ctx context.Context, s *session) error {
 		}
 		switch {
 		case b.blockComment:
-			if ch == '*' && b.take('/') {
-				b.blockComment = false
-				if err := b.push('/'); err != nil {
+			if ch == '*' {
+				closed, err := b.take('/')
+				if err != nil {
 					return err
 				}
+				b.blockComment = !closed
 			}
 		case b.lineComment:
 			if ch == '\n' {
 				b.lineComment = false
 			}
 		case b.quote != 0:
-			if ch == b.quote {
-				if ch != ']' && b.take(ch) {
-					if err := b.push(ch); err != nil {
-						return err
-					}
-				} else {
-					b.quote = 0
+			if ch != b.quote {
+				break
+			}
+			doubled := false
+			if ch != ']' {
+				if doubled, err = b.take(ch); err != nil {
+					return err
 				}
 			}
-		case ch == '/' && b.take('*'):
-			b.blockComment = true
-			if err := b.push('*'); err != nil {
+			if !doubled {
+				b.quote = 0
+			}
+		case ch == '/':
+			if b.blockComment, err = b.take('*'); err != nil {
 				return err
 			}
-		case ch == '-' && b.take('-'):
-			b.lineComment = true
-			if err := b.push('-'); err != nil {
+			b.hasSQL = b.hasSQL || !b.blockComment
+		case ch == '-':
+			if b.lineComment, err = b.take('-'); err != nil {
 				return err
 			}
+			b.hasSQL = b.hasSQL || !b.lineComment
 		case ch == ';':
 			if err := b.flush(ctx, s, true); err != nil {
 				return err
@@ -148,7 +162,6 @@ func (b *batch) run(ctx context.Context, s *session) error {
 }
 func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
 	text := b.text.String()
-	b.lexed += len(text)
 	toks, complete, err := sqlconn.Lex(s.store.c, text)
 	if err != nil {
 		return err

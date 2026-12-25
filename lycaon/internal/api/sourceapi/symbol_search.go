@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/symbolsearch"
 )
 
@@ -225,7 +226,6 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 			Count:  deferredFiles,
 			Limit:  int(symbolRevalidateByteLimit),
 		})
-		result.Incomplete = true
 	}
 	if !symbolEpochsCurrent(entry.stamp) {
 		entry.reset("", nil)
@@ -253,7 +253,7 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 	if e.beforeRetain != nil {
 		e.beforeRetain()
 	}
-	if !result.Incomplete {
+	if !result.Incomplete() {
 		// Completed searches do not retain disposable resume state; subsequent
 		// requests re-validate live file bytes instead of replaying stale hits.
 		entry.reset("", nil)
@@ -332,7 +332,7 @@ func logSymbolSearchDone(projectID string, result symbolsearch.Result, started t
 		"project_id", projectID,
 		"symbols", len(result.Symbols),
 		"limited", result.Limited,
-		"incomplete", result.Incomplete,
+		"incomplete", result.Incomplete(),
 		"passes", strings.Join(passes, " "),
 	)
 }
@@ -392,7 +392,8 @@ func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileSco
 				return nil, false, err
 			}
 			if res.Incomplete {
-				if onColdRoot != nil && !slices.Contains(res.IncompleteReasons, "warm_only_warming") {
+				// Scanning again helps neither a running scan nor an unproven folder.
+				if onColdRoot != nil && !slices.Contains(res.IncompleteReasons, declindex.ReasonWarming) && !slices.Contains(res.IncompleteReasons, declindex.ReasonUnproven) {
 					onColdRoot(catRoot)
 				}
 				return nil, false, nil
