@@ -346,7 +346,7 @@ func TestWholeTreeRetentionFailureKeepsTheTree(t *testing.T) {
 	assertStoppedWithItsFiles(t, f, task)
 }
 
-// A tree with no coordinator to hold its work is never deleted silently.
+// A manager that was given no coordinator keeps the work of a tree in a recovery folder of its own.
 func TestAStopWithoutARecoveryCoordinatorLosesNothing(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMaterializedWorker()
@@ -355,6 +355,9 @@ func TestAStopWithoutARecoveryCoordinatorLosesNothing(t *testing.T) {
 	f.engine.Queue.Branches.SetWorkerWorkspaceManager(unrecorded)
 
 	testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+	own, err := unrecorded.CheckpointCoordinator()
+	testutil.FailErr(t, "open the manager's recovery folder", err)
+	f.engine.Recovery = own
 	if got := f.keptChange(task, "app.txt"); got != "unpromoted edit\n" {
 		t.Fatalf("kept %q", got)
 	}

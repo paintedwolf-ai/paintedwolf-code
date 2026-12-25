@@ -510,8 +510,14 @@ func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	if claims := unresolvedClaims(t, engine, task.ID); len(claims) != 0 {
 		t.Fatalf("settled custody claims remain %+v", claims)
 	}
-	if records, err := engine.Recovery.ListInterruptedRecords(task.ID); err != nil || len(records) != 1 || !quarantineHolds(t, records[0].QuarantineDir, "unsealed\n") {
-		t.Fatalf("unsealed work after cancellation: %+v err=%v", records, err)
+	// The view died with its engine, so the stop cannot seal the last write into a checkpoint. Both that
+	// write and the undecided checkpoint go to the recovery folder.
+	records, err := engine.Recovery.ListInterruptedRecords(task.ID)
+	testutil.FailErr(t, "interrupted records", err)
+	for _, want := range []string{"unsealed\n", "checkpoint-A\n"} {
+		if !slices.ContainsFunc(records, func(r recovery.InterruptedWorkingRecord) bool { return quarantineHolds(t, r.QuarantineDir, want) }) {
+			t.Fatalf("%q is not in the recovery folder after cancellation: %+v", want, records)
+		}
 	}
 	if _, err := engine.Recovery.VerifyCheckpointReconstructible(t.Context(), "cp-A"); err != nil {
 		t.Fatalf("release deleted the retained checkpoint: %v", err)
