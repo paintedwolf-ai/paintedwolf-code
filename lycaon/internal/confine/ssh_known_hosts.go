@@ -80,7 +80,7 @@ func MediatedKnownHostsFiles(c Confinement) []string {
 	return out
 }
 
-func addSSHKnownHostsAccess(rules *FilesystemRules, c Confinement) error {
+func addSSHKnownHostsAccess(rules *FilesystemRules, c Confinement, denied []string) error {
 	state, err := configdir.Root()
 	if err != nil {
 		return err
@@ -96,7 +96,7 @@ func addSSHKnownHostsAccess(rules *FilesystemRules, c Confinement) error {
 		rules.add(fsRule{op: opWrite, allow: true, matches: literalMatches([]string{path}, "")})
 	}
 	rules.add(fsRule{op: opRead, allow: true, matches: literalMatches(readable, "")})
-	parents := traversalAncestors(controlPlaneReadDenyRootsResolved(), readable)
+	parents := traversalAncestors(denied, readable)
 	rules.add(fsRule{op: opReadMetadata, allow: true, matches: literalMatches(parents, "")})
 	return nil
 }

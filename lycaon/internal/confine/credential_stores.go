@@ -176,10 +176,8 @@ func (s OSCredentialStores) declaresDarwinKeychains() (lexicalDir, canonicalDir 
 	if !PathEqual(canonicalDir, expectedCanonical) {
 		return "", "", false
 	}
-	for _, root := range controlPlaneReadDenyRootsResolved() {
-		if PathAtOrUnder(lexicalDir, root) || PathAtOrUnder(canonicalDir, root) {
-			return "", "", false
-		}
+	if plane := CurrentControlPlane(); plane.Covers(lexicalDir) || plane.Covers(canonicalDir) {
+		return "", "", false
 	}
 	return lexicalDir, canonicalDir, true
 }
@@ -233,18 +231,13 @@ func darwinLoginKeychainMetadataDirs(stores OSCredentialStores) []string {
 // credentialStoreReadRoots returns the declared readable OS credential store
 // directories admitted read-only when CredentialStore is granted.
 func credentialStoreReadRoots(stores OSCredentialStores) []string {
-	controlRoots := controlPlaneReadDenyRootsResolved()
+	plane := CurrentControlPlane()
 	seen := map[string]bool{}
 	var out []string
 	add := func(p string) {
 		p = strings.TrimSpace(p)
-		if p == "" || seen[p] {
+		if p == "" || seen[p] || plane.Covers(p) {
 			return
-		}
-		for _, root := range controlRoots {
-			if PathAtOrUnder(p, root) {
-				return
-			}
 		}
 		seen[p] = true
 		out = append(out, p)

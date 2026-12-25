@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/linuxbus"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/linuxbus"
 	"github.com/lycaon/lycaon/internal/socketref"
 
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -232,12 +233,8 @@ func validateCredentialStoreDBusSocket(candidate string, uid int) (string, bool)
 		}
 		checkPaths = append(checkPaths, filepath.Clean(linkTarget))
 	}
-	for _, root := range controlPlaneReadDenyRootsResolved() {
-		for _, p := range checkPaths {
-			if PathAtOrUnder(p, root) {
-				return "", false
-			}
-		}
+	if slices.ContainsFunc(checkPaths, CurrentControlPlane().Covers) {
+		return "", false
 	}
 	for _, root := range KeyMaterialReadDenyPaths() {
 		for _, p := range checkPaths {

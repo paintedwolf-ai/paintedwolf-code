@@ -7,8 +7,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
-
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 // Write-root validation codes are shared by every entry point.
@@ -31,30 +31,49 @@ func ControlPlaneTree(path string) bool {
 }
 
 func controlPlaneContains(canonicalPath string) bool {
-	return underAny(canonicalPath, controlPlaneReadDenyRootsResolved()) &&
-		!underAny(canonicalPath, resolveEach(agentWorkspaceRootsUnderControlPlane()))
+	return CurrentControlPlane().Contains(canonicalPath)
 }
 
 // ControlPlane is a snapshot of the control-plane layout for callers that ask
 // about many paths at once.
 type ControlPlane struct {
-	// Tops are the state tree and each registered worker placement folder.
+	// Tops are the state tree, first, and each present worker placement folder.
 	Tops []string
+	// PlacementsErr says why the placement folders could not be listed. Tops
+	// then holds the state tree alone, and a single path is recognized by the
+	// folder name the engine gives them.
+	PlacementsErr error
 	// Workspaces are the agent workspaces inside Tops, which are not control plane.
 	Workspaces []string
 }
 
-// CurrentControlPlane resolves the layout from current host facts.
+// CurrentControlPlane resolves the layout from current host facts. It resolves
+// live on every call: the config dir may be a symlink retargeted at runtime.
 func CurrentControlPlane() ControlPlane {
+	dir, err := configdir.Root()
+	if err != nil || strings.TrimSpace(dir) == "" {
+		return ControlPlane{}
+	}
+	tops := []string{dir}
+	folders, err := workerplacement.PresentFolders(dir)
+	for _, folder := range folders {
+		tops = append(tops, folder.Path)
+	}
 	return ControlPlane{
-		Tops:       controlPlaneReadDenyRootsResolved(),
+		Tops: resolveEach(tops), PlacementsErr: err,
 		Workspaces: resolveEach(agentWorkspaceRootsUnderControlPlane()),
 	}
 }
 
+// Covers reports whether canonical path p lies in the state tree or a worker
+// placement folder, agent workspaces included.
+func (c ControlPlane) Covers(p string) bool {
+	return underAny(p, c.Tops) || c.PlacementsErr != nil && enginepaths.WorkerPlacementFolderOf(p) != ""
+}
+
 // Contains reports whether canonical path p is control plane.
 func (c ControlPlane) Contains(p string) bool {
-	return !underAny(p, c.Workspaces) && underAny(p, c.Tops)
+	return !underAny(p, c.Workspaces) && c.Covers(p)
 }
 
 // Meets reports whether canonical path p is, contains or lies inside control plane.

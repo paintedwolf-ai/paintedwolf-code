@@ -16,11 +16,10 @@ import (
 // addControlPlaneReadFloor keeps directory read grants from exposing control
 // data nested within the approved path. The invocation's own session scratch
 // stays readable; other sessions' scratch remains behind the floor.
-func addControlPlaneReadFloor(rules *FilesystemRules, c Confinement) {
+func addControlPlaneReadFloor(rules *FilesystemRules, c Confinement, denied []string) {
 	if secretReadDenyDisabled() {
 		return
 	}
-	denied := controlPlaneReadDenyRootsResolved()
 	if len(denied) == 0 {
 		return
 	}
@@ -28,7 +27,7 @@ func addControlPlaneReadFloor(rules *FilesystemRules, c Confinement) {
 	allowed := append(workspaceReadAllowBacks(c), resolveEach(c.ReadRoots)...)
 	allowed = append(allowed, ordinaryGrantedReadRoots(c)...)
 	allowed = append(allowed, c.privateWorkRoots()...)
-	addManagedReadRoots(rules, append(subpathMatches(denied, FloorReadControlPlane), readDenyMatches(c)...), allowed)
+	addManagedReadRoots(rules, append(subpathMatches(denied, FloorReadControlPlane), readDenyMatches(c, denied)...), allowed)
 	var matches []fsMatch
 	reachable := append([]string(nil), allowed...)
 	for _, g := range protectedReadGrantsSurvivingControlPlane(c, denied) {
@@ -198,7 +197,7 @@ func WorkerReadDenyRoots(writeLeg bool) []string {
 	if err != nil || strings.TrimSpace(dir) == "" {
 		return nil
 	}
-	out := []string{enginepaths.WorkerBranchesRootUnder(dir)}
+	out := append([]string{enginepaths.WorkerBranchesRootUnder(dir)}, reachablePlacementBranches(dir)...)
 	if writeLeg {
 		out = append(out, enginepaths.SessionWorktreesRootUnder(dir), enginepaths.DraftsRootUnder(dir))
 	}
@@ -249,7 +248,7 @@ func SecretReadDenyRoots() []string {
 	if secretReadDenyDisabled() {
 		return nil
 	}
-	return resolveEach(append(controlPlaneReadDenyRoots(), configuredReadDenyRoots()...))
+	return append(CurrentControlPlane().Tops, resolveEach(configuredReadDenyRoots())...)
 }
 
 func configuredReadDenyRoots() []string {
@@ -307,41 +306,19 @@ func agentWorkspaceRootsUnderControlPlane() []string {
 	if err != nil || strings.TrimSpace(dir) == "" {
 		return nil
 	}
-	roots := enginepaths.AgentWorkspaceRootsUnder(dir)
-	for _, folder := range placementFolders(dir) {
+	return append(enginepaths.AgentWorkspaceRootsUnder(dir), reachablePlacementBranches(dir)...)
+}
+
+// reachablePlacementBranches lists the branch folders on other volumes that are
+// reopened inside the control plane. While they cannot be listed none is
+// reopened, so the empty list is the stricter side.
+func reachablePlacementBranches(stateRoot string) []string {
+	folders, _ := workerplacement.AvailableFolders(stateRoot)
+	var roots []string
+	for _, folder := range folders {
 		roots = append(roots, folder.BranchesRoot())
 	}
 	return roots
-}
-
-// placementFolders are reachable worker branch folders on other volumes. A folder
-// on an absent volume has nothing to protect, and its path cannot be resolved.
-func placementFolders(stateRoot string) []workerplacement.Folder {
-	folders, err := workerplacement.AvailableFolders(stateRoot)
-	if err != nil {
-		return nil
-	}
-	return folders
-}
-
-// controlPlaneReadDenyRoots returns the host-managed configuration tree.
-func controlPlaneReadDenyRoots() []string {
-	dir, err := configdir.Root()
-	if err != nil || strings.TrimSpace(dir) == "" {
-		return nil
-	}
-	roots := []string{dir}
-	for _, folder := range placementFolders(dir) {
-		roots = append(roots, folder.Path)
-	}
-	return roots
-}
-
-// controlPlaneReadDenyRootsResolved canonicalizes the state-tree roots. It
-// resolves live on every call: the config dir may be a symlink retargeted at
-// runtime, and classification must recheck it rather than retain a stale root.
-func controlPlaneReadDenyRootsResolved() []string {
-	return resolveEach(controlPlaneReadDenyRoots())
 }
 
 // resolveEach canonicalizes missing paths through their existing ancestor.

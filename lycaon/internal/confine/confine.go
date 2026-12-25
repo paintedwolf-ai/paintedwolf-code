@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/helperprocess"
 	"github.com/lycaon/lycaon/internal/lineage"
@@ -481,8 +480,12 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	if err := requireReadFloorResolvable(); err != nil {
 		return rules, err
 	}
+	plane := CurrentControlPlane()
+	if plane.PlacementsErr != nil {
+		return rules, fmt.Errorf("confine: worker folders unresolvable: %w", plane.PlacementsErr)
+	}
 	rules.add(fsRule{op: opRead, allow: true, everywhere: true})
-	deny := readDenyMatches(c)
+	deny := readDenyMatches(c, plane.Tops)
 	if len(deny) > 0 {
 		// Denying file-read* blocks metadata probes too; frameworks such as
 		// macOS Security stat a store before opening it and exit without a
@@ -530,7 +533,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 			rules.add(fsRule{op: opReadMetadata, allow: true, matches: literalMatches(ancestors, "")})
 		}
 	}
-	addControlPlaneReadFloor(&rules, c)
+	addControlPlaneReadFloor(&rules, c, plane.Tops)
 	// Device sinks complement ordinary write roots.
 	sinks := subpathMatches(writeRoots, "")
 	sinks = append(sinks,
@@ -552,7 +555,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	rules.add(denySpecRule(specs, FloorBaseline, FloorProtected))
 	rules.add(fsRule{op: opWrite, allow: true, matches: subpathMatches(resolveEach(c.GrantedWriteRoots), "")})
 	rules.add(fsRule{op: opWrite, allow: true, matches: literalMatches(grantedWriteFileSpellings(c.GrantedPaths.WriteFiles), "")})
-	rules.add(fsRule{op: opWrite, allow: true, matches: subpathMatches(workspaceAllowBacks(c), "")})
+	rules.add(fsRule{op: opWrite, allow: true, matches: subpathMatches(workspaceAllowBacks(c, plane.Tops), "")})
 	// The view floor precedes the protected floors, so reopening a worker's own roots never lifts them.
 	addViewStorageFloor(&rules, c.View)
 	rules.add(denySpecRule(specs, FloorProtected))
@@ -565,13 +568,13 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		{regex: "^/dev/disk", layer: FloorControlPlane},
 		{regex: "^/dev/rdisk", layer: FloorControlPlane},
 	}})
-	if err := addSSHKnownHostsAccess(&rules, c); err != nil {
+	if err := addSSHKnownHostsAccess(&rules, c, plane.Tops); err != nil {
 		return rules, err
 	}
 	closeViewStorage(&rules, c.View)
-	addControlPlaneAccess(&rules, c)
+	addControlPlaneAccess(&rules, c, plane.Tops)
 	// An ordinary directory grant must not move a control-plane parent.
-	pins := controlPlaneAncestorPins(writeRoots, controlPlaneReadDenyRootsResolved())
+	pins := controlPlaneAncestorPins(writeRoots, plane.Tops)
 	rules.add(fsRule{op: opUnlink, matches: literalMatches(pins, FloorControlPlane)})
 	if err := rules.checkStringLengths(); err != nil {
 		return rules, err
@@ -581,10 +584,10 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 }
 
 // readDenyMatches lists the read floor with the layer each entry protects.
-func readDenyMatches(c Confinement) []fsMatch {
+func readDenyMatches(c Confinement, controlTops []string) []fsMatch {
 	var out []fsMatch
 	if !secretReadDenyDisabled() {
-		out = append(out, subpathMatches(resolveEach(controlPlaneReadDenyRoots()), FloorReadControlPlane)...)
+		out = append(out, subpathMatches(controlTops, FloorReadControlPlane)...)
 		for _, e := range filepath.SplitList(strings.TrimSpace(os.Getenv("LYCAON_SANDBOX_DENY_READ"))) {
 			if strings.TrimSpace(e) != "" {
 				out = append(out, subpathMatches(resolveEach([]string{e}), FloorReadConfigured)...)
@@ -625,15 +628,7 @@ func denySpecRule(specs []HardDenyWriteSpec, layers ...FloorLayer) fsRule {
 }
 
 // workspaceAllowBacks re-allows validated control-plane workspaces.
-func workspaceAllowBacks(c Confinement) []string {
-	dir, err := configdir.Root()
-	if err != nil || strings.TrimSpace(dir) == "" {
-		return nil
-	}
-	controls := []string{fspath.CanonicalPath(dir)}
-	for _, folder := range placementFolders(dir) {
-		controls = append(controls, fspath.CanonicalPath(folder.Path))
-	}
+func workspaceAllowBacks(c Confinement, controlTops []string) []string {
 	var backs []string
 	candidates := append(append([]string(nil), c.Roots...), c.GrantedWriteRoots...)
 	candidates = append(candidates, c.privateWorkRoots()...)
@@ -642,7 +637,7 @@ func workspaceAllowBacks(c Confinement) []string {
 			continue
 		}
 		p := fspath.CanonicalPath(r)
-		for _, control := range controls {
+		for _, control := range controlTops {
 			if pathUnderTree(p, control) {
 				backs = append(backs, p)
 				break

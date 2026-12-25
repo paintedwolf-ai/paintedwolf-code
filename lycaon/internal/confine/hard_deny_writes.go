@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/socketref"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 // HardDenyWriteSpec describes one protected write target and its override layer.
@@ -80,7 +81,11 @@ func HardDenyWriteSpecs(c Confinement) ([]HardDenyWriteSpec, error) {
 			Layer: FloorControlPlane, Subpath: fspath.CanonicalPath(userDir),
 			ExceptSubpaths: exceptions,
 		})
-		for _, folder := range placementFolders(userDir) {
+		folders, err := workerplacement.PresentFolders(userDir)
+		if err != nil {
+			return nil, fmt.Errorf("resolve worker folders for hard-deny: %w", err)
+		}
+		for _, folder := range folders {
 			canonical := fspath.CanonicalPath(folder.Path)
 			out = append(out, HardDenyWriteSpec{Layer: FloorBaseline, Subpath: canonical})
 			out = append(out, HardDenyWriteSpec{Layer: FloorControlPlane, Subpath: canonical, ExceptSubpaths: exceptions})

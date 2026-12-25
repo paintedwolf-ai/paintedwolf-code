@@ -4,6 +4,7 @@ package confine_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,9 +15,11 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 type placementGrantFixture struct {
+	state  string
 	parent string
 	folder string
 	branch string
@@ -50,7 +53,7 @@ func newPlacementGrantFixture(t *testing.T) placementGrantFixture {
 		"folders":        []map[string]any{{"id": "placement", "path": folder, "volume_root": parent, "kind": "volume_root"}},
 		"branches":       map[string]string{},
 	})
-	return placementGrantFixture{parent: parent, folder: folder, branch: branch, other: other, marker: marker}
+	return placementGrantFixture{state: state, parent: parent, folder: folder, branch: branch, other: other, marker: marker}
 }
 
 func TestPlacementFolderIsCoveredLikeTheStateFolder(t *testing.T) {
@@ -120,6 +123,68 @@ func TestAbsentPlacementFolderAddsNoRules(t *testing.T) {
 	for _, spec := range specs {
 		if spec.Subpath == f.folder {
 			t.Fatalf("rule for an absent folder: %+v", spec)
+		}
+	}
+}
+
+// A damaged list leaves the folders unknown: nothing starts without their rules,
+// and a single path is still recognized.
+func TestUnreadableFolderListKeepsWorkerFoldersClosed(t *testing.T) {
+	f := newPlacementGrantFixture(t)
+	testutil.FailErr(t, "damage registry", os.WriteFile(filepath.Join(f.state, enginepaths.WorkerPlacementsFileName), []byte("{"), 0o600))
+
+	if specs, err := confine.HardDenyWriteSpecs(confine.Confinement{Roots: []string{t.TempDir()}}); err == nil {
+		t.Fatalf("write rules without the worker folders: %+v", specs)
+	}
+	if err := confine.BuildFilesystemRules(confine.Confinement{Roots: []string{t.TempDir()}}); !errors.Is(err, workerplacement.ErrUnknownRegistryFormat) {
+		t.Fatalf("rules without the worker folders: err = %v", err)
+	}
+	requireWorkerFolderClosed(t, f)
+	ordinary := filepath.Join(f.parent, "notes.txt")
+	if confine.ControlPlaneTree(ordinary) || confine.ControlPlanePathDenied(ordinary, false, "", "") || confine.ControlPlanePathDenied(ordinary, true, "", "") {
+		t.Fatal("a path outside every worker folder is refused")
+	}
+}
+
+func TestUnreadableMarkerKeepsWorkerFolderProtected(t *testing.T) {
+	f := newPlacementGrantFixture(t)
+	testutil.FailErr(t, "damage marker", os.WriteFile(f.marker, []byte("{"), 0o600))
+
+	requireWorkerFolderClosed(t, f)
+	specs, err := confine.HardDenyWriteSpecs(confine.Confinement{Roots: []string{t.TempDir()}})
+	testutil.FailErr(t, "hard deny", err)
+	if !slices.ContainsFunc(specs, func(spec confine.HardDenyWriteSpec) bool {
+		return spec.Layer == confine.FloorControlPlane && spec.Subpath == f.folder
+	}) {
+		t.Fatalf("the folder lost its write rule: %+v", specs)
+	}
+}
+
+func TestWorkerReadsOnlyItsOwnCopyInAPlacementFolder(t *testing.T) {
+	f := newPlacementGrantFixture(t)
+	rules := confine.BoundaryOf(&confine.Confinement{
+		Roots: []string{f.branch}, ReadRoots: []string{f.branch}, ReadDenyPaths: confine.WorkerReadDenyRoots(true),
+	}).Filesystem
+	for path, want := range map[string]bool{filepath.Join(f.branch, "a.go"): true, filepath.Join(f.other, "a.go"): false} {
+		if verdict := rules.Verdict(confine.AccessRead, path); verdict.Allowed != want {
+			t.Errorf("read %s: %+v, want allowed=%v", path, verdict, want)
+		}
+	}
+}
+
+func requireWorkerFolderClosed(t *testing.T, f placementGrantFixture) {
+	t.Helper()
+	for name, path := range map[string]string{"marker": f.marker, "branch": filepath.Join(f.other, "a.go")} {
+		if !confine.ControlPlaneTree(path) {
+			t.Errorf("%s is not control plane", name)
+		}
+		for _, write := range []bool{false, true} {
+			if !confine.ControlPlanePathDenied(path, write, "", "") {
+				t.Errorf("%s is open, write=%v", name, write)
+			}
+		}
+		if refused, _ := confine.GrantedWriteRootRefused(path); !refused {
+			t.Errorf("a grant for the %s is accepted", name)
 		}
 	}
 }
