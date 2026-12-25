@@ -39,7 +39,7 @@ type StoppedBranchRelease struct {
 // read or moved do not hold up the stop: they stay in the branch, and its removal asks again. The view
 // is gone then, so a branch that stays is offered to its next round, which could not publish otherwise.
 func (m *Manager) ReleaseStoppedBranch(ctx context.Context, jobID, root string, stays bool) (StoppedBranchRelease, error) {
-	rel, err := m.settleBranchRuntime(ctx, jobID, root)
+	rel, err := settleBranchRuntime(ctx, m, jobID, root)
 	if err != nil {
 		var blocked *recovery.RuntimeBlockedError
 		if !errors.As(err, &blocked) || !blocked.Report.OnlyFilesUnsettled() {

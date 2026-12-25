@@ -141,12 +141,13 @@ func loadStatManifest(path string) (statManifestHeader, []statRecord, error) {
 	}
 }
 
-// HasStatManifest reports whether path holds a manifest, so a caller can tell a materialized branch
-// this engine prepared from one an earlier format left, which keeps its baseline. Errors other than
-// absence are returned so callers never mistake an unreadable manifest for an absent one.
+// HasStatManifest reports whether path holds a readable manifest, so a caller can tell a materialized
+// branch this engine prepared from one an earlier format left, which keeps its baseline. Errors other
+// than absence are returned so callers never mistake an unreadable manifest for an absent one.
 func HasStatManifest(path string) (bool, error) {
-	_, err := os.Lstat(path)
+	f, err := os.Open(path)
 	if err == nil {
+		_ = f.Close()
 		return true, nil
 	}
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {

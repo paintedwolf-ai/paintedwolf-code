@@ -409,3 +409,34 @@ func TestCancellationStopsACopyInsideAFile(t *testing.T) {
 		t.Fatalf("canceled tree remains: %v", statErr)
 	}
 }
+
+func TestHasStatManifestThreeOutcomes(t *testing.T) {
+	dir := t.TempDir()
+	present := filepath.Join(dir, "stat-manifest")
+	testutil.FailErr(t, "write manifest", os.WriteFile(present, []byte("{}\n"), 0o600))
+
+	has, err := HasStatManifest(present)
+	if err != nil || !has {
+		t.Fatalf("present manifest = (%v, %v), want (true, nil)", has, err)
+	}
+
+	has, err = HasStatManifest(filepath.Join(dir, "missing"))
+	if err != nil || has {
+		t.Fatalf("missing manifest = (%v, %v), want (false, nil)", has, err)
+	}
+
+	has, err = HasStatManifest(filepath.Join(present, "child"))
+	if err != nil || has {
+		t.Fatalf("non-dir parent manifest = (%v, %v), want (false, nil)", has, err)
+	}
+
+	if os.Geteuid() == 0 {
+		t.Skip("chmod 000 does not block root reads")
+	}
+	t.Cleanup(func() { _ = os.Chmod(present, 0o600) })
+	testutil.FailErr(t, "chmod unreadable", os.Chmod(present, 0o000))
+	has, err = HasStatManifest(present)
+	if err == nil || has {
+		t.Fatalf("unreadable manifest = (%v, %v), want (false, non-nil error)", has, err)
+	}
+}

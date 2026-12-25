@@ -339,10 +339,12 @@ func TestStoppedCopyWithUnreadableStatManifestOffersChangesOnNextStart(t *testin
 	}
 	const edit = "unreadable manifest edit\n"
 	full := false
+	publishHits := 0
 	f := newEngineFixture(t)
 	f.selector = materializedSelector()
 	f.faults = func(phase recovery.TransitionPhase, _ string) error {
 		if full && phase == recovery.PhasePublication {
+			publishHits++
 			return syscall.ENOSPC
 		}
 		return nil
@@ -353,13 +355,18 @@ func TestStoppedCopyWithUnreadableStatManifestOffersChangesOnNextStart(t *testin
 	writeTreeFile(t, round.WorkspaceRoot, "app.txt", edit)
 
 	manifest := enginepaths.StatManifestForBranchRoot(round.WorkspaceRoot)
-	manifestDir := filepath.Dir(manifest)
-	t.Cleanup(func() { _ = os.Chmod(manifestDir, 0o700) })
+	t.Cleanup(func() { _ = os.Chmod(manifest, 0o600) })
 
 	full = true
-	testutil.FailErr(t, "make manifest unreadable", os.Chmod(manifestDir, 0o000))
+	testutil.FailErr(t, "make manifest unreadable", os.Chmod(manifest, 0o000))
 	testutil.FailErr(t, "stop with unreadable manifest", w.engine.Queue.Cancel(t.Context(), round.ID, nil))
-	testutil.FailErr(t, "restore manifest permissions", os.Chmod(manifestDir, 0o700))
+	if publishHits == 0 {
+		t.Fatal("cancel did not reach publication before releasing the stopped branch")
+	}
+	if w.engine.Workspaces.BranchHasView(round.WorkspaceRoot) {
+		t.Fatal("stopped branch still has a live view; unreadable manifest path was not exercised")
+	}
+	testutil.FailErr(t, "restore manifest permissions", os.Chmod(manifest, 0o600))
 
 	ended, ok := w.engine.Queue.Get(round.ID)
 	if !ok || ended.Status != api.WorkerStatusCanceled || ended.MergeStatus != api.WorkerMergeStatusAborted ||

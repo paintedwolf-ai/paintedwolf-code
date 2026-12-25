@@ -281,11 +281,11 @@ func (m *Manager) EndBranchWriters(ctx context.Context, root string) error {
 // SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
 // this process serves releases through its adapter; anything else settles by recorded identity.
 func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) error {
-	_, err := m.settleBranchRuntime(ctx, jobID, root)
+	_, err := settleBranchRuntime(ctx, m, jobID, root)
 	return err
 }
 
-func (m *Manager) settleBranchRuntime(ctx context.Context, jobID, root string) (StoppedBranchRelease, error) {
+func settleBranchRuntime(ctx context.Context, m *Manager, jobID, root string) (StoppedBranchRelease, error) {
 	if m.recovery == nil {
 		return StoppedBranchRelease{Files: StoppedFilesNone}, nil
 	}
