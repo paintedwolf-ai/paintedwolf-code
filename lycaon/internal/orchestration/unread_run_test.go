@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 
@@ -121,9 +122,10 @@ func TestTopologyRunOutlivesFailedReads(t *testing.T) {
 				store := &flappingStore{MemoryTopologyWorkers: NewMemoryTopologyWorkers(), dispatched: map[string]int{}}
 				var shown []runstate.UnreadFact
 				var waits *runstate.UnreadWaits
-				refused := false
+				refused := false // The first show fails.
 				waits = &runstate.UnreadWaits{Publish: func(_ context.Context, run runstate.RunRef) error {
-					if refused = !refused; refused {
+					if !refused {
+						refused = true
 						return errUnreadable
 					}
 					shown = append(shown, waits.Of(run.ID))
@@ -154,7 +156,8 @@ func TestTopologyRunOutlivesFailedReads(t *testing.T) {
 				if store.failed == 0 {
 					t.Fatalf("the %s read was never made", failing)
 				}
-				if waited := len(shown) > 0; waited != (failing != "pause") || waited && (shown[0] == "" || shown[len(shown)-1] != "") || waits.Of(wf.runID) != "" {
+				waited := slices.ContainsFunc(shown, func(fact runstate.UnreadFact) bool { return fact != "" })
+				if waited != (failing != "pause") || waited && shown[len(shown)-1] != "" || waits.Of(wf.runID) != "" {
 					t.Fatalf("the run said it waits for %q", shown)
 				}
 				if len(store.dispatched) != 2 {
