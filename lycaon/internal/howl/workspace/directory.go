@@ -183,7 +183,7 @@ func (d *Directory) copyNames(ctx context.Context, db *sql.DB, mode, to, from st
 	if err != nil {
 		return err
 	}
-	if _, err := conn.ExecContext(ctx, "ATTACH DATABASE ? AS durable", uri); err != nil {
+	if err := sqlconn.Change(ctx, conn, "ATTACH DATABASE ? AS durable", uri); err != nil {
 		return err
 	}
 	defer func() {
