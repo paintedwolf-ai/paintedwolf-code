@@ -25,7 +25,9 @@ func TestCopyTreeExactPreservesManifest(t *testing.T) {
 
 	wantHash, err := TreeSHA256(ctx, source)
 	testutil.FailErr(t, "hash source", err)
-	testutil.FailErr(t, "copy exact tree", CopyTreeExact(ctx, source, destination, nil, 0, nil))
+	plan, rootMode, err := PlanTreeExact(ctx, source)
+	testutil.FailErr(t, "plan exact tree", err)
+	testutil.FailErr(t, "copy exact tree", CopyTreeExact(ctx, source, destination, plan, rootMode, nil))
 	gotHash, err := TreeSHA256(ctx, destination)
 	testutil.FailErr(t, "hash destination", err)
 	if gotHash != wantHash {
@@ -91,7 +93,9 @@ func TestCopyTreeExactErrorPreservesFilesPlacedInDestination(t *testing.T) {
 
 	errStop := errors.New("stop mid-copy")
 	theirs := filepath.Join(destination, "theirs.txt")
-	err := CopyTreeExact(t.Context(), source, destination, nil, 0, &CopyTreeRecorder{
+	plan, rootMode, err := PlanTreeExact(t.Context(), source)
+	testutil.FailErr(t, "plan exact tree", err)
+	err = CopyTreeExact(t.Context(), source, destination, plan, rootMode, &CopyTreeRecorder{
 		AfterChunk: func(_ string, _ int64) error {
 			if writeErr := os.WriteFile(theirs, []byte("keep"), 0o600); writeErr != nil {
 				return writeErr
@@ -104,5 +108,20 @@ func TestCopyTreeExactErrorPreservesFilesPlacedInDestination(t *testing.T) {
 	}
 	if got, readErr := os.ReadFile(theirs); readErr != nil || string(got) != "keep" {
 		t.Fatalf("file placed in destination during failed copy = %q err=%v", got, readErr)
+	}
+}
+
+func TestCopyTreeExactEmptyPlanDoesNotRewalkSource(t *testing.T) {
+	parent := t.TempDir()
+	source := filepath.Join(parent, "source")
+	destination := filepath.Join(parent, "destination")
+	testutil.FailErr(t, "create source", os.Mkdir(source, 0o700))
+	plan, rootMode, err := PlanTreeExact(t.Context(), source)
+	testutil.FailErr(t, "plan empty source", err)
+	testutil.FailErr(t, "write late file", os.WriteFile(filepath.Join(source, "late.txt"), []byte("unplanned"), 0o600))
+
+	testutil.FailErr(t, "copy empty plan", CopyTreeExact(t.Context(), source, destination, plan, rootMode, nil))
+	if _, statErr := os.Lstat(filepath.Join(destination, "late.txt")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("unplanned file was copied for empty plan: %v", statErr)
 	}
 }

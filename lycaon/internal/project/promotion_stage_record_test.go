@@ -669,3 +669,43 @@ func TestCopyFollowsPlanAndFailsImmediatelyWhenSourceChanges(t *testing.T) {
 		})
 	}
 }
+
+func TestEmptyDraftUnplannedFileIsNotCopiedAndRecovers(t *testing.T) {
+	for _, doCancel := range []bool{false, true} {
+		name := "save_again"
+		if doCancel {
+			name = "cancel"
+		}
+		t.Run(name, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t)
+			testutil.FailErr(t, "empty the draft", os.Remove(filepath.Join(f.source, "idea.txt")))
+			engine := NewPromotionEngine(reg, nil)
+			engine.stageHooks = &stageTestHooks{
+				onRootCreated: func(string) error {
+					return os.WriteFile(filepath.Join(f.source, "appeared.txt"), []byte("after plan"), 0o600)
+				},
+			}
+			if _, err := engine.Run(t.Context(), f.projectID); err == nil {
+				t.Fatal("stage with file added to empty draft succeeded, want source-changed error")
+			}
+			stage, _ := promotionPaths(f.projectID, f.destination)
+			if _, statErr := os.Lstat(filepath.Join(stage, "appeared.txt")); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("unplanned file was copied into empty draft stage: %v", statErr)
+			}
+			var err error
+			f.digest, err = workspace.TreeSHA256(t.Context(), f.source)
+			testutil.FailErr(t, "rehash updated draft", err)
+
+			next := NewPromotionEngine(f.reopen(t), nil)
+			if doCancel {
+				_, err = next.Cancel(t.Context(), f.projectID)
+				testutil.FailErr(t, "cancel after empty-draft change", err)
+				assertCanceledDraft(t, f, f.reopen(t))
+			} else {
+				p, err := next.Run(t.Context(), f.projectID)
+				testutil.FailErr(t, "save again after empty-draft change", err)
+				f.requireInstalled(t, p)
+			}
+		})
+	}
+}

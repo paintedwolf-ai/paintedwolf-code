@@ -113,8 +113,8 @@ func hashFileInRoot(root *os.Root, rel string) (string, int64, error) {
 }
 
 // CopyTreeExact copies exactly the planned entries from source into a new
-// destination, notifying rec (when non-nil) as entries are written. When plan
-// is nil it plans source first. If any source entry differs from plan, it stops
+// destination, notifying rec (when non-nil) as entries are written. An empty
+// plan copies no entries. If any source entry differs from plan, it stops
 // immediately with ErrCopySourceChanged. On error it leaves destination in
 // place rather than removing files that may have appeared there.
 func CopyTreeExact(
@@ -124,13 +124,6 @@ func CopyTreeExact(
 	rootMode os.FileMode,
 	rec *CopyTreeRecorder,
 ) error {
-	if plan == nil {
-		var err error
-		plan, rootMode, err = PlanTreeExact(ctx, source)
-		if err != nil {
-			return err
-		}
-	}
 	if _, err := os.Lstat(destination); err == nil {
 		return fmt.Errorf("destination already exists: %s", destination)
 	} else if !os.IsNotExist(err) {
