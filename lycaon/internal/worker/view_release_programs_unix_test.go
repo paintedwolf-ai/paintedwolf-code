@@ -169,7 +169,10 @@ func TestTheNextEngineEndsProgramsLeftInEveryWorkersFolder(t *testing.T) {
 					if left := writers[task.ID].Phase().MayRun(); left != unknown {
 						t.Errorf("a program still writes into folder %d: %t (start: %v)", i, left, err)
 					}
-					if held := isJobCancellationRequested(t.Context(), fixture.queue, task.ID); held != unknown {
+					// A mounted view without a result is given up, which ends its worker. One that is held does not end.
+					current, known := fixture.queue.Get(task.ID)
+					held := known && !current.Status.IsTerminal() && isJobCancellationRequested(t.Context(), fixture.queue, task.ID)
+					if held != unknown {
 						t.Errorf("worker %d is held: %t, want %t (start: %v)", i, held, unknown, err)
 					}
 					if kind == "copied" {
