@@ -9,8 +9,6 @@ import { APPROVAL_GRANT_CATEGORY, APPROVAL_GRANT_SCOPE, APPROVAL_TARGET_KIND } f
 
 export type GrantCategoryFilter = "all" | ApprovalGrantCategory;
 
-type SavedApprovalPathScope = "tree" | "exact" | "unspecified";
-
 export type SavedApprovalRowView = {
   subject: string;
   secondary?: string;
@@ -19,8 +17,6 @@ export type SavedApprovalRowView = {
   scope: string;
   recipients: readonly string[];
   isActionSet: boolean;
-  pathScope?: SavedApprovalPathScope;
-  authorizedPath?: string;
 };
 
 function detailString(
@@ -89,11 +85,7 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
     const pathTarget = targets.find((t) => t.kind === APPROVAL_TARGET_KIND.PATH) ?? primary;
     const path = detailString(pathTarget?.details, "path") ?? grant.subject.title;
     const resolvedPath = detailString(pathTarget?.details, "resolved_path");
-    const authorizedPath =
-      resolvedPath && resolvedPath !== path ? resolvedPath : undefined;
     const tree = detailBoolean(pathTarget?.details, "tree");
-    const pathScope: SavedApprovalPathScope =
-      tree === true ? "tree" : tree === false ? "exact" : "unspecified";
     const access =
       detailString(pathTarget?.details, "access") === "read"
         ? SAVED_APPROVALS_COPY.pathReadAccess
@@ -102,8 +94,8 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
     if (tree !== undefined) {
       parts.push(pathScopeLabel(path, tree));
     }
-    if (authorizedPath) {
-      parts.push(`${SAVED_APPROVALS_COPY.pathAuthorizedScope} ${authorizedPath}`);
+    if (resolvedPath && resolvedPath !== path) {
+      parts.push(`${SAVED_APPROVALS_COPY.pathAuthorizedScope} ${resolvedPath}`);
     }
     return {
       subject: path,
@@ -113,8 +105,6 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
       scope,
       recipients: [],
       isActionSet: false,
-      pathScope,
-      authorizedPath,
     };
   }
 

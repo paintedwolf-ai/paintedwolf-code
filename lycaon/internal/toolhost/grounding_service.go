@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/grounding"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -31,51 +32,29 @@ type GroundingService struct {
 // in block mode / on escalation; in warn mode it queues a guidance nudge and allows
 // the finding.
 func (s *GroundingService) AuditFinding(ctx context.Context, summary, ref string, tctx tools.ToolContext) error {
-	if s == nil {
-		return nil
-	}
-	mode := s.Config.WriteGroundingMode()
-	if mode == grounding.ModeOff {
+	if s == nil || s.Config.WriteGroundingMode() == grounding.ModeOff {
 		return nil
 	}
 	sessionID := strings.TrimSpace(tctx.Identity.SessionID)
 	if sessionID == "" {
 		return nil
 	}
-	if s.State != nil && s.State.IsEscalated(sessionID) && s.Config.CircuitBreaker.Blocks() {
-		return findingReject(policycode.FindingUngrounded, true, map[string]any{"reason": "grounding_escalated"})
+	if s.escalated(sessionID) {
+		return escalatedReject()
 	}
 	if s.Ledger == nil {
 		return nil
 	}
-	ev, err := s.Ledger.LoadLedger(ctx, sessionID)
+	eval, ev, err := s.evaluateFinding(ctx, sessionID, summary, ref, tctx)
 	if err != nil {
 		return err
 	}
-	eval := guidance.EvaluateFindingSummary(tctx.ActiveRootPath(), summary, ref, ev)
+	blocked := s.countFinding(sessionID, eval.Grounded)
 	if eval.Grounded {
-		if s.State != nil {
-			state := s.State.Get(sessionID)
-			grounding.ResetUngroundedStreak(&state)
-			s.State.Set(sessionID, state)
-		}
 		return nil
 	}
-	if s.State != nil {
-		state := s.State.Get(sessionID)
-		grounding.ApplyUngroundedWarning(
-			&state,
-			s.Config.CircuitBreaker.MaxUngroundedWarnings,
-			s.Config.CircuitBreaker.MaxConsecutiveUngrounded,
-			s.Config.CircuitBreaker.Blocks(),
-		)
-		s.State.Set(sessionID, state)
-		blocked := state.Escalated && s.Config.CircuitBreaker.Blocks()
-		if blocked || mode == grounding.ModeBlock {
-			return findingReject(eval.Code, blocked, guidance.GroundingHintData(eval.Offenders, ev))
-		}
-	} else if mode == grounding.ModeBlock {
-		return findingReject(eval.Code, false, guidance.GroundingHintData(eval.Offenders, ev))
+	if blocked || s.Config.WriteGroundingMode() == grounding.ModeBlock {
+		return findingReject(eval.Code, blocked, guidance.GroundingHintData(eval.Offenders, ev))
 	}
 	if s.Nudger != nil {
 		s.Nudger.QueueNudge(ctx, sessionID, eval.Code.String(), guidance.OffenderHintData(eval.Offenders))
@@ -84,20 +63,64 @@ func (s *GroundingService) AuditFinding(ctx context.Context, summary, ref string
 }
 
 // AuditFindingRow grounds a finding written as a row. Its reference must be one
-// the author has observed in every grounding mode, and AuditFinding applies to it
-// as to the tool's.
-func (s *GroundingService) AuditFindingRow(ctx context.Context, summary, ref string, tctx tools.ToolContext) error {
+// the author has observed in every grounding mode. Outside mode off it counts
+// toward the breaker as the tool's findings do, refused or not, but once: not
+// again when the same row is judged after a wait.
+func (s *GroundingService) AuditFindingRow(ctx context.Context, summary, ref string, again bool, tctx tools.ToolContext) error {
 	if s == nil || s.Ledger == nil {
 		return errors.New("the evidence of this session is not available")
 	}
-	ev, err := s.Ledger.LoadLedger(ctx, strings.TrimSpace(tctx.Identity.SessionID))
+	sessionID := strings.TrimSpace(tctx.Identity.SessionID)
+	counted := s.Config.WriteGroundingMode() != grounding.ModeOff
+	if counted && s.escalated(sessionID) {
+		return escalatedReject()
+	}
+	eval, _, err := s.evaluateFinding(ctx, sessionID, summary, ref, tctx)
 	if err != nil {
 		return err
 	}
-	if !guidance.EvaluateFindingSummary(tctx.ActiveRootPath(), summary, ref, ev).Grounded {
-		return findingReject(policycode.FindingUngrounded, false, map[string]any{"reason": "reference_unobserved", "ref": ref})
+	blocked := counted && !again && s.countFinding(sessionID, eval.Grounded)
+	if eval.Grounded {
+		return nil
 	}
-	return s.AuditFinding(ctx, summary, ref, tctx)
+	return findingReject(eval.Code, blocked, map[string]any{"reason": "reference_unobserved", "ref": ref})
+}
+
+func (s *GroundingService) evaluateFinding(ctx context.Context, sessionID, summary, ref string, tctx tools.ToolContext) (guidance.FindingGroundingEval, evidence.Ledger, error) {
+	ev, err := s.Ledger.LoadLedger(ctx, sessionID)
+	if err != nil {
+		return guidance.FindingGroundingEval{}, ev, err
+	}
+	return guidance.EvaluateFindingSummary(tctx.ActiveRootPath(), summary, ref, ev), ev, nil
+}
+
+func (s *GroundingService) escalated(sessionID string) bool {
+	return s.State != nil && s.State.IsEscalated(sessionID) && s.Config.CircuitBreaker.Blocks()
+}
+
+// countFinding records one finding with the breaker and reports whether the
+// breaker blocks it.
+func (s *GroundingService) countFinding(sessionID string, grounded bool) bool {
+	if s.State == nil {
+		return false
+	}
+	state := s.State.Get(sessionID)
+	if grounded {
+		grounding.ResetUngroundedStreak(&state)
+	} else {
+		grounding.ApplyUngroundedWarning(
+			&state,
+			s.Config.CircuitBreaker.MaxUngroundedWarnings,
+			s.Config.CircuitBreaker.MaxConsecutiveUngrounded,
+			s.Config.CircuitBreaker.Blocks(),
+		)
+	}
+	s.State.Set(sessionID, state)
+	return !grounded && state.Escalated && s.Config.CircuitBreaker.Blocks()
+}
+
+func escalatedReject() error {
+	return findingReject(policycode.FindingUngrounded, true, map[string]any{"reason": "grounding_escalated"})
 }
 
 func findingReject(code policycode.Code, blocked bool, data map[string]any) error {

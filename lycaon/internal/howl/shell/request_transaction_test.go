@@ -3,11 +3,13 @@ package shell
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
@@ -18,6 +20,10 @@ type writableRecordsHost struct {
 	bench             *recordcommitstest.Bench
 	reach             *recordrelations.Reach
 	forceReadOnlyMain bool
+	// more adds readers to the bench's.
+	more func(*recordrelations.Readers)
+	// unpublished fails the publication of a project commit.
+	unpublished error
 }
 
 func (h *writableRecordsHost) Open(ctx context.Context, op string, ro bool) (*Lease, error) {
@@ -29,6 +35,9 @@ func (h *writableRecordsHost) Open(ctx context.Context, op string, ro bool) (*Le
 		if h.forceReadOnlyMain {
 			l.ReadOnly = true
 		}
+		if h.unpublished != nil {
+			l.Publish = func(context.Context, int64, func() error) error { return h.unpublished }
+		}
 		l.Reach = h.reach
 		return l, nil
 	}
@@ -36,13 +45,17 @@ func (h *writableRecordsHost) Open(ctx context.Context, op string, ro bool) (*Le
 	valid := func(ctx context.Context, id string) error {
 		return h.Guard(ctx, []string{id}, func() error { return nil })
 	}
+	readers := h.bench.Readers()
+	if h.more != nil {
+		h.more(readers)
+	}
 	return &Lease{
 		RootID:        "records",
 		New:           true,
 		Memory:        true,
 		ReadOnly:      true,
 		Records:       true,
-		RecordReaders: h.bench.Readers(),
+		RecordReaders: readers,
 		Reach:         h.reach,
 		Authorize:     valid,
 		Validate:      func(ctx context.Context) error { return valid(ctx, "records") },
@@ -154,6 +167,61 @@ func TestRecordsTransactionStagingReadBackSavepointRollbackAndCommit(t *testing.
 	do("INSERT INTO shared_findings(summary, body) VALUES ('discarded', 'b')")
 	do("ROLLBACK")
 	applied("s1", "s3")
+}
+
+// Each connection of a call has its own transaction. What one commits, rolls
+// back or undoes to a savepoint leaves the open rows of the other alone.
+func TestRecordsTransactionBelongsToItsConnection(t *testing.T) {
+	h := newRecordsHost(t)
+	records := h.requests(recordcommitstest.Relations()).Begin("call")
+	a, b := h.session(t, "op-a", records), h.session(t, "op-b", records)
+	defer func() { testutil.FailErr(t, "close", errors.Join(a.Close(), b.Close())) }()
+	insert := func(name string) string {
+		return "INSERT INTO shared_findings(summary, body) VALUES ('" + name + "', 'b')"
+	}
+	for i, step := range []struct {
+		conn    *Reader
+		sql     string
+		applied []string
+	}{
+		{a, "BEGIN", nil},
+		{a, insert("a1"), nil},
+		{b, "BEGIN", nil},
+		{b, insert("b1"), nil},
+		{b, "COMMIT", []string{"b1"}},
+		{b, "BEGIN", []string{"b1"}},
+		{b, insert("b2"), []string{"b1"}},
+		{b, "ROLLBACK", []string{"b1"}},
+		{a, "COMMIT", []string{"b1", "a1"}},
+	} {
+		_, err := executeAll(step.conn, step.sql)
+		testutil.FailErr(t, step.sql, err)
+		if got := h.bench.Effects(recordcommitstest.Findings, ""); !slices.Equal(got, step.applied) {
+			t.Fatalf("after step %d applied %v, want %v", i, got, step.applied)
+		}
+	}
+}
+
+// Rows that share a transaction with project tables exist only if the project's
+// commit does.
+func TestRecordsTransactionFollowsItsProjectCommit(t *testing.T) {
+	h := newRecordsHost(t)
+	_, _, err := h.run("table", recordcommitstest.Relations(), mainPath, "CREATE TABLE kept(n)")
+	testutil.FailErr(t, "project table", err)
+	both := "ATTACH '" + recordsPath + "' AS records; BEGIN; INSERT INTO main.kept VALUES (1); INSERT INTO records.shared_findings(summary, body) VALUES ('s', 'b'); COMMIT"
+	h.unpublished = errors.New("revoked")
+	if _, _, err := h.run("lost", recordcommitstest.Relations(), mainPath, both); !errors.Is(err, h.unpublished) {
+		t.Fatalf("unpublished commit: %v", err)
+	}
+	h.unpublished = nil
+	if got := h.bench.Effects(recordcommitstest.Findings, ""); len(got) != 0 {
+		t.Fatalf("applied %v without its project commit", got)
+	}
+	_, _, err = h.run("kept", recordcommitstest.Relations(), mainPath, both)
+	testutil.FailErr(t, "published commit", err)
+	if got := h.bench.Effects(recordcommitstest.Findings, ""); !slices.Equal(got, []string{"s"}) {
+		t.Fatalf("applied %v", got)
+	}
 }
 
 func TestRecordsTransactionShellRunAutocommitAndAttachedRecords(t *testing.T) {
@@ -273,6 +341,80 @@ func TestRecordsTransactionCopyRefusalDiscardsOpenTxPreservesPriorCommit(t *test
 	}
 	if got := h.bench.Effects(recordcommitstest.Findings, ""); !slices.Equal(got, []string{"before"}) {
 		t.Fatalf("applied %v, want only the earlier commit", got)
+	}
+}
+
+// Saved text that a write hands back has the consequence it has after a SELECT:
+// the program may not keep it in a project table. What a write only looks up to
+// find its rows, and text the agent has just written itself, stays without consequence.
+func TestTextAWriteReturnsIsReadLikeASelect(t *testing.T) {
+	relations := editFinding(func(op *recordrelations.WriteOperation) {
+		op.PermanentRows = false
+		op.Forms = append(op.Forms, recordrelations.WriteFormSpec{Kind: recordrelations.WriteFormUpdate, Columns: []string{"summary", "body", "ref"}})
+	})
+	const saved = "(SELECT body FROM records.shared_findings WHERE summary = 'saved')"
+	for name, tc := range map[string]struct {
+		sql     string
+		refused bool
+	}{
+		"select":                  {"SELECT " + saved, true},
+		"insert returning saved":  {"INSERT INTO records.shared_findings(summary, body) VALUES ('new', 'b') RETURNING " + saved, true},
+		"insert, then select":     {"BEGIN; INSERT INTO records.shared_findings(summary, body) SELECT 'copy', body FROM records.shared_findings WHERE summary = 'saved'; SELECT body FROM records.shared_findings WHERE finding_id = 'id-3'; COMMIT", true},
+		"update, then select":     {"BEGIN; INSERT INTO records.shared_findings(summary, body) VALUES ('new', 'b'); UPDATE records.shared_findings SET body = " + saved + " WHERE finding_id = 'id-3'; SELECT body FROM records.shared_findings WHERE finding_id = 'id-3'; COMMIT", true},
+		"its own text":            {"BEGIN; INSERT INTO records.shared_findings(summary, body) VALUES ('new', 'b'); SELECT body FROM records.shared_findings WHERE finding_id = 'id-3'; COMMIT", false},
+		"insert returning its id": {"INSERT INTO records.shared_findings(summary, body) VALUES ('new', 'b') RETURNING finding_id", false},
+		"update":                  {"UPDATE records.shared_findings SET summary = 'x' WHERE summary = 'saved'", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newRecordsHost(t)
+			_, _, err := h.run("seed", relations, recordsPath, "INSERT INTO shared_findings(summary, body) VALUES ('saved', 'text'); INSERT INTO shared_findings(summary, body) VALUES ('other', 'text')")
+			testutil.FailErr(t, "seed", err)
+			_, _, err = h.run("table", relations, mainPath, "CREATE TABLE kept(body TEXT)")
+			testutil.FailErr(t, "project table", err)
+			_, _, err = h.run("keep", relations, mainPath, "ATTACH '"+recordsPath+"' AS records; "+tc.sql+"; INSERT INTO main.kept VALUES ('text')")
+			if refused := Kind(err) == RecordsCopyRefused; refused != tc.refused || !refused && err != nil {
+				t.Fatalf("saving after it: %q %v, want refused = %v", Kind(err), err, tc.refused)
+			}
+		})
+	}
+}
+
+// A service is told whether a row's text may be another's, because the call read
+// text this app did not author.
+func TestARequestSaysWhetherItsTextIsCopied(t *testing.T) {
+	const own = "INSERT INTO records.shared_findings(summary, body) VALUES ('new', 'mine')"
+	for name, tc := range map[string]struct {
+		sql    string
+		copied []bool
+		// trusted means that the saved rows are in the session's own words.
+		trusted bool
+	}{
+		"its own words":            {sql: own, copied: []bool{false}},
+		"from a trusted column":    {sql: "INSERT INTO records.shared_findings(summary, body) SELECT 'new', finding_id FROM records.shared_findings", copied: []bool{false}},
+		"after untrusted text":     {sql: "INSERT INTO records.shared_findings(summary, body) SELECT 'copy', body FROM records.shared_findings; " + own, copied: []bool{true, true}},
+		"from the relation itself": {sql: "INSERT INTO records.shared_findings(summary, body) SELECT 'new', body FROM records.shared_findings", copied: []bool{true}},
+		"each statement its own":   {sql: "BEGIN; " + own + "; INSERT INTO records.shared_findings(summary, body) SELECT 'copy', body FROM records.shared_findings WHERE summary = 'saved'; COMMIT", copied: []bool{false, true}},
+		"from its own saved rows":  {sql: "INSERT INTO records.shared_findings(summary, body) SELECT 'new', body FROM records.shared_findings", copied: []bool{false}, trusted: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newRecordsHost(t)
+			h.bench.Untrusted = !tc.trusted
+			_, _, err := h.run("seed", recordcommitstest.Relations(), recordsPath, "INSERT INTO shared_findings(summary, body) VALUES ('saved', 'text')")
+			testutil.FailErr(t, "seed", err)
+			var copied []bool
+			reqs := h.requests(recordcommitstest.Relations())
+			reqs.Approve = func(_ context.Context, requests []recordrelations.WriteRequest) (string, error) {
+				for _, r := range requests {
+					copied = append(copied, r.Copied)
+				}
+				return "", nil
+			}
+			_, _, err = h.runWith("write", reqs, mainPath, "ATTACH '"+recordsPath+"' AS records; "+tc.sql)
+			testutil.FailErr(t, "write", err)
+			if !slices.Equal(copied, tc.copied) {
+				t.Fatalf("copied = %v, want %v", copied, tc.copied)
+			}
+		})
 	}
 }
 
@@ -422,7 +564,9 @@ func TestRecordsTransactionExplicitNullIsNotTheDefault(t *testing.T) {
 	if len(bodies) != 2 || bodies["omitted"] != "default" || bodies["null"] != nil {
 		t.Fatalf("bodies %v", bodies)
 	}
-	if _, _, err := h.run("required", relations, recordsPath, "INSERT INTO host_resources(name, kind) VALUES ('no kind', NULL)"); err == nil || h.bench.Records("required") != 0 {
+	_, _, err = h.run("required", relations, recordsPath, "INSERT INTO host_resources(name, kind) VALUES ('no kind', NULL)")
+	refused, ok := RecordsCodedReject(err)
+	if !ok || refused.RejectCode() != policycode.ToolArgsInvalid || refused.RejectData()["field"] != "kind" || h.bench.Records("required") != 0 {
 		t.Fatalf("NULL in a required column: %v with %d records", err, h.bench.Records("required"))
 	}
 }
@@ -454,13 +598,13 @@ func TestRecordsTransactionAuthorizesEachRow(t *testing.T) {
 		t.Fatalf("records %+v", res.Records)
 	}
 
-	h.reach.DeniedWriteOperations = map[string]bool{"host_resources.share": true}
+	delete(h.reach.WriteOperations, "host_resources.share")
 	_, _, err = h.run("denied", relations, recordsPath, rows)
 	if invalid, ok := PlanInvalidRefusal(err); !ok || invalid.Reason != string(recordrelations.ReasonOperationDenied) || h.bench.Records("denied") != 0 {
 		t.Fatalf("denied second row: %v with %d records", err, h.bench.Records("denied"))
 	}
 	resources("denied")
-	h.reach.DeniedWriteOperations = nil
+	h.reach.WriteOperations["host_resources.share"] = true
 
 	_, _, err = h.run("unknown", relations, recordsPath, "INSERT INTO host_resources(name, kind) VALUES ('other', 'other')")
 	if invalid, ok := PlanInvalidRefusal(err); !ok || invalid.Reason != string(recordrelations.ReasonUnknownOperation) {

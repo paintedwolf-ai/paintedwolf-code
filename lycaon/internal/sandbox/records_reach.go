@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"maps"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -44,9 +45,7 @@ func ProfileReach(
 	topology recordrelations.Topology,
 ) recordrelations.Reach {
 	kinds := profileKinds(live)
-	writeKinds := profileWriteKinds(live, kinds)
-	allowedOps := profileAllowedWriteOps(live)
-	deniedOps := profileDeniedWriteOps(live)
+	writes := live.WriteOperations()
 	if frozen != nil {
 		frozenKinds := profileKinds(*frozen)
 		for k := range kinds {
@@ -54,24 +53,16 @@ func ProfileReach(
 				delete(kinds, k)
 			}
 		}
-		frozenWriteKinds := profileWriteKinds(*frozen, frozenKinds)
-		for k := range writeKinds {
-			if !frozenWriteKinds[k] || !kinds[k] {
-				delete(writeKinds, k)
-			}
-		}
-		allowedOps = intersectOpMaps(allowedOps, profileAllowedWriteOps(*frozen))
-		deniedOps = unionOpMaps(deniedOps, profileDeniedWriteOps(*frozen))
+		frozenWrites := frozen.WriteOperations()
+		maps.DeleteFunc(writes, func(op string, _ bool) bool { return !frozenWrites[op] })
 	}
 	var deniedKinds map[recordrelations.Kind]bool
 	for k, isDenied := range denied {
 		if isDenied {
-			// Under Decision 276, a coordination deny rule preserves an
-			// already-admitted worker's in-flight read and non-new-round write
-			// access while barring new rounds.
+			// A rule against coordination bars new rounds. A worker that already
+			// runs keeps reading its records and reporting its work.
 			if !(k == recordrelations.CoordinationKind && topology.IsWorker) {
 				delete(kinds, k)
-				delete(writeKinds, k)
 			}
 			if deniedKinds == nil {
 				deniedKinds = map[recordrelations.Kind]bool{}
@@ -113,17 +104,15 @@ func ProfileReach(
 	}
 
 	return recordrelations.Reach{
-		Kinds:                  kinds,
-		WriteKinds:             writeKinds,
-		AllowedWriteOperations: allowedOps,
-		DeniedWriteOperations:  deniedOps,
-		DeniedKinds:            deniedKinds,
-		AskKinds:               askKinds,
-		CommandScope:           scope,
-		RootRelations:          rootRelations,
-		CommandExecution:       cmdExec,
-		LoopbackProbe:          loopbackProbe,
-		Topology:               topology,
+		Kinds:            kinds,
+		WriteOperations:  writes,
+		DeniedKinds:      deniedKinds,
+		AskKinds:         askKinds,
+		CommandScope:     scope,
+		RootRelations:    rootRelations,
+		CommandExecution: cmdExec,
+		LoopbackProbe:    loopbackProbe,
+		Topology:         topology,
 	}
 }
 
@@ -138,78 +127,30 @@ func profileKinds(p ToolProfile) map[recordrelations.Kind]bool {
 	return out
 }
 
-// profileWriteKinds derives effective write kinds solely from explicit
-// p.RecordWrites intersected with readKinds. Absent write grants confer no
-// write authority (explicit grants supersede any default write assumption).
-func profileWriteKinds(p ToolProfile, readKinds map[recordrelations.Kind]bool) map[recordrelations.Kind]bool {
-	out := make(map[recordrelations.Kind]bool, len(p.RecordWrites))
-	for _, k := range p.RecordWrites {
-		if readKinds[k] {
-			out[k] = true
-		}
-	}
-	return out
+// WriteOperations is what the profile may write of the host records: the
+// operations that stand for a tool it grants, and those it names itself. A
+// denied operation is in neither.
+func (p ToolProfile) WriteOperations() map[string]bool {
+	return p.writeOperations(recordrelations.All())
 }
 
-func profileAllowedWriteOps(p ToolProfile) map[string]bool {
-	if p.RecordWriteOperations == nil {
-		return nil
-	}
+func (p ToolProfile) writeOperations(relations []recordrelations.Relation) map[string]bool {
 	out := make(map[string]bool, len(p.RecordWriteOperations))
 	for _, op := range p.RecordWriteOperations {
 		out[op] = true
 	}
-	return out
-}
-
-func profileDeniedWriteOps(p ToolProfile) map[string]bool {
-	if len(p.DenyRecordWriteOperations) == 0 {
-		return nil
+	for _, rel := range relations {
+		if rel.Write == nil {
+			continue
+		}
+		for _, op := range rel.Write.Operations {
+			if slices.ContainsFunc(op.ReleasedTools, p.ToolAllowed) {
+				out[op.ID] = true
+			}
+		}
 	}
-	out := make(map[string]bool, len(p.DenyRecordWriteOperations))
 	for _, op := range p.DenyRecordWriteOperations {
-		out[op] = true
-	}
-	return out
-}
-
-func intersectOpMaps(a, b map[string]bool) map[string]bool {
-	if a == nil && b == nil {
-		return nil
-	}
-	if a == nil {
-		out := make(map[string]bool, len(b))
-		for k, v := range b {
-			out[k] = v
-		}
-		return out
-	}
-	if b == nil {
-		return a
-	}
-	out := map[string]bool{}
-	for k := range a {
-		if b[k] {
-			out[k] = true
-		}
-	}
-	return out
-}
-
-func unionOpMaps(a, b map[string]bool) map[string]bool {
-	if len(a) == 0 && len(b) == 0 {
-		return nil
-	}
-	out := make(map[string]bool, len(a)+len(b))
-	for k, v := range a {
-		if v {
-			out[k] = true
-		}
-	}
-	for k, v := range b {
-		if v {
-			out[k] = true
-		}
+		delete(out, op)
 	}
 	return out
 }

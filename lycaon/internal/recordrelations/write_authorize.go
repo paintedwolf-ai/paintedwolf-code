@@ -18,22 +18,6 @@ const (
 	WriteContextTrigger          WriteContext = "trigger"
 )
 
-// allWriteContexts lists every execution context in the authority matrix.
-var allWriteContexts = []WriteContext{
-	WriteContextForegroundSQLite,
-	WriteContextForegroundPython,
-	WriteContextBackgroundJob,
-	WriteContextSavedView,
-	WriteContextWait,
-	WriteContextSubscribe,
-	WriteContextTrigger,
-}
-
-// WriteContexts returns a copy of every execution context in the matrix.
-func WriteContexts() []WriteContext {
-	return slices.Clone(allWriteContexts)
-}
-
 // AdmitsWrite reports whether ctx is an interactive foreground context that may
 // stage record writes.
 func (c WriteContext) AdmitsWrite() bool {
@@ -47,17 +31,6 @@ const (
 	WriteModeNormal WriteMode = "normal"
 	WriteModeAsk    WriteMode = "ask"
 )
-
-// allWriteModes lists every session mode in the authority matrix.
-var allWriteModes = []WriteMode{
-	WriteModeNormal,
-	WriteModeAsk,
-}
-
-// WriteModes returns a copy of every session mode in the authority matrix.
-func WriteModes() []WriteMode {
-	return slices.Clone(allWriteModes)
-}
 
 // admits reports whether op may be asked for at all in mode m.
 func (m WriteMode) admits(op WriteOperation) bool {
@@ -73,11 +46,6 @@ func (m WriteMode) admits(op WriteOperation) bool {
 // opens reports whether mode m leaves any operation of w to ask for.
 func (m WriteMode) opens(w *WriteSpec) bool {
 	return m == WriteModeNormal || w != nil && slices.ContainsFunc(w.Operations, m.admits)
-}
-
-// ValidWriteMode reports whether m is one of the closed session write modes.
-func ValidWriteMode(m WriteMode) bool {
-	return slices.Contains(allWriteModes, m)
 }
 
 // WriteRefusalReason says why a write was refused before its service saw it.
@@ -103,6 +71,11 @@ const (
 	// ReasonReferenceNotFound is also the answer for a row the actor may not
 	// read, so that a refusal does not tell that it exists.
 	ReasonReferenceNotFound WriteRefusalReason = "reference_not_found"
+	// A service refuses a changed worker that is gone, and a bound below zero.
+	ReasonWorkerNotFound      WriteRefusalReason = "worker_not_found"
+	ReasonInvalidResultsAhead WriteRefusalReason = "invalid_results_ahead"
+	// ReasonResultUnknown is a result that this session has no worker for.
+	ReasonResultUnknown WriteRefusalReason = "result_unknown"
 )
 
 // WriteAttempt is one row a statement wants to write. Policy lives on Reach;
@@ -244,10 +217,10 @@ func (r Reach) operationRefusal(rel Relation, op WriteOperation) WriteRefusalRea
 	if r.DeniedKinds[rel.Kind] && (rel.Kind != CoordinationKind || !r.Topology.IsWorker || op.OpensNewRound) {
 		return ReasonRoleDenied
 	}
-	if !r.AllowedWriteKind(rel.Kind) {
+	if !r.AllowedKind(rel.Kind) {
 		return ReasonWithheldKind
 	}
-	if !r.AllowedWriteOperation(rel.Kind, op.ID) {
+	if !r.WriteOperations[op.ID] {
 		return ReasonOperationDenied
 	}
 	return ""
@@ -277,6 +250,27 @@ func (r Reach) MayState(rel Relation, form WriteFormKind, cols []string, mode Wr
 				return r.Topology.holds(rule) && reason == ""
 			})
 	})
+}
+
+// Refuses decides again whether a row that was admitted as one operation of rel
+// is open to this actor in mode.
+func (r Reach) Refuses(rel Relation, request WriteRequest, mode WriteMode) error {
+	reason := ReasonUnknownOperation
+	if rel.Write != nil {
+		for _, op := range rel.Write.Operations {
+			if op.ID != request.Operation {
+				continue
+			}
+			if reason = r.operationRefusal(rel, op); reason == "" && !mode.admits(op) {
+				reason = ReasonReadOnlyMode
+			}
+		}
+	}
+	if reason == "" {
+		return nil
+	}
+	id, _ := request.ID.(string)
+	return &RequestInvalidError{Table: string(rel.Name), Reason: string(reason), RowID: id}
 }
 
 func (r Reach) opens(rel Relation, op WriteOperation, mode WriteMode, serves func(service string) bool) bool {

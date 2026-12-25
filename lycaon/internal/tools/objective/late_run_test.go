@@ -67,7 +67,7 @@ func TestALateRunSettlesTheCheckItWasStartedFor(t *testing.T) {
 	}}
 	testutil.FailErr(t, "settle the run", settler.SettleProgram(t.Context(), nil, checker, tc, TerminalOutcome{ProgramID: "prog-late", State: "completed"}))
 
-	checks, err := store.Checks(t.Context(), "sess-1")
+	_, checks, err := store.Plan(t.Context(), "sess-1")
 	testutil.FailErr(t, "read checks", err)
 	if len(checks) != 2 || checks[0].Record.Decision.Status != api.VerificationDecisionVerified || checks[0].Record.Decision.ReceiptID != "child-late" {
 		t.Fatalf("checks = %+v, want the first one verified", checks)

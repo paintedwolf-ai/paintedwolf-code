@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -54,8 +55,10 @@ type Worker struct {
 	StopRequestedAt   string                `json:"stop_requested_at,omitempty"`
 	StopRequestedSeq  int64                 `json:"stop_requested_seq,omitempty"`
 	StopReason        string                `json:"stop_reason,omitempty"`
-	CreatedAt         string                `json:"created_at"`
-	UpdatedAt         string                `json:"updated_at,omitempty"`
+	// TextCopied means the assignment holds text that its coordinator copied.
+	TextCopied bool   `json:"text_copied,omitempty"`
+	CreatedAt  string `json:"created_at"`
+	UpdatedAt  string `json:"updated_at,omitempty"`
 }
 
 func workerFromRow(w db.Workers) Worker {
@@ -69,15 +72,16 @@ func workerFromRow(w db.Workers) Worker {
 		ClosedAt: w.ClosedAt.String, ClosedReason: w.ClosedReason,
 		NextRoundOrdinal: w.NextRoundOrdinal, NextMessageSeq: w.NextMessageSeq,
 		ResultsAhead: w.ResultsAhead, StopRequestedAt: w.StopRequestedAt.String, StopRequestedSeq: w.StopRequestedSeq.Int64, StopReason: w.StopReason,
-		CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
+		TextCopied: w.TextCopied != 0,
+		CreatedAt:  w.CreatedAt, UpdatedAt: w.UpdatedAt,
 	}
 }
 
 // WorkerSpec describes a new worker. An empty Name derives one from the agent
 // and a per-session counter.
 type WorkerSpec struct {
-	// ID names the worker when its caller already has. Empty mints one.
-	ID                string                `json:"id,omitempty"`
+	// WorkerID is the ID its caller already gave the worker. Empty mints one.
+	WorkerID          string                `json:"worker_id,omitempty"`
 	Name              string                `json:"name,omitempty"`
 	AgentType         string                `json:"agent_type"`
 	ScopeMode         string                `json:"scope_mode"`
@@ -131,7 +135,7 @@ func (s *Store) CreateWorker(ctx context.Context, actor Actor, op Op, spec Worke
 		} else if !db.IsNoRows(err) {
 			return WorkerReceipt{}, err
 		}
-		id := spec.ID
+		id := spec.WorkerID
 		if id == "" {
 			id = uuid.Must(uuid.NewV7()).String()
 		}
@@ -335,14 +339,15 @@ type CloseReceipt struct {
 	ClosedAt string `json:"closed_at"`
 }
 
-// Close ends a worker's use: a withdrawn plan leg, or a worker whose session
-// can no longer be used. Its history stays readable.
 // Close reasons the host writes itself.
 const (
 	CloseSuperseded = "superseded"
 	CloseWithdrawn  = "withdrawn"
 )
 
+// Close ends a worker's use: a withdrawn plan leg, or a worker whose session
+// can no longer be used. Its history stays readable. A closed worker is refused,
+// so a receipt shows that its operation closed the worker.
 func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason string) (CloseReceipt, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
@@ -361,6 +366,16 @@ func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason 
 		now := s.stamp()
 		return CloseReceipt{WorkerID: w.ID, ClosedAt: now}, closeWorker(ctx, q, w.ID, actor.PrincipalID, reason, now)
 	})
+}
+
+// WithdrawPlanned closes a planned worker that is no longer wanted and reports whether
+// it did: a worker somebody else closed first is already gone.
+func (s *Store) WithdrawPlanned(ctx context.Context, actor Actor, op Op, workerID string) (bool, error) {
+	_, err := s.Close(ctx, actor, op, workerID, CloseWithdrawn)
+	if errors.Is(err, ErrWorkerClosed) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func closeWorker(ctx context.Context, q *db.Queries, workerID, closedBy, reason, now string) error {
@@ -455,6 +470,16 @@ func (s *Store) SetResultsAhead(ctx context.Context, actor Actor, op Op, workerI
 		}
 		return ResultsAheadReceipt{WorkerID: w.ID, Name: w.Name, ResultsAhead: resultsAhead}, nil
 	})
+}
+
+// TextCopied reports whether the worker that jobID runs was assigned copied
+// text.
+func (s *Store) TextCopied(ctx context.Context, jobID string) (bool, error) {
+	copied, err := s.q.WorkerTextCopied(ctx, jobID)
+	if db.IsNoRows(err) {
+		return false, nil
+	}
+	return copied != 0, err
 }
 
 // RequestStop records a stop request and its reason on the worker's row and

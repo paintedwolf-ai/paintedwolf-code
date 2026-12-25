@@ -36,7 +36,9 @@ func ProgressHandler(store progress.Store, scopeKey ProgressScopeKey, reconcilia
 				BeforeEffect: true,
 			}
 		}
-		result, err := store.Apply(ctx, root, mutation, progress.ApplyOptions{TurnID: tctx.Turn.UserIntentID,
+		result, err := store.Apply(ctx, root, mutation, progress.ApplyOptions{
+			TurnID:      tctx.Turn.UserIntentID,
+			ReportTurn:  progress.OnReportTurn(tctx.Turn.TurnSurfaceID),
 			PrincipalID: root,
 			Reconciler:  reconciliation,
 		})

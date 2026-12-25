@@ -1,0 +1,7 @@
+steps:
+  - when: 'paintedwolf.database_relation == "workers" && (paintedwolf.change_not_permitted || paintedwolf.change_in_background)'
+    tool: "task"
+    say: "To start a worker, use {% if load %}{{ load }}, then {% endif %}{{ call }}."
+  - when: 'paintedwolf.database_relation == "workers" && (paintedwolf.change_not_permitted || paintedwolf.change_in_background)'
+    tool: "worker_cancel"
+    say: "To stop one, use {% if load %}{{ load }}, then {% endif %}{{ call }}."

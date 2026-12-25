@@ -20,7 +20,7 @@ func decisionFailureFixture(t *testing.T) (*db.Store, *SQLDecisionResolver, api.
 	t.Helper()
 	database := testdbfixture.Open(t, "decision.db")
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, database, "child", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "child", "parent")
 	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
 		VALUES ('job', ?, 'parent', 'child', 'implementer', 'held', 'work', 'work', ?)`, testdbseed.DefaultProjectID, time.Now().UTC().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "seed held job", err)

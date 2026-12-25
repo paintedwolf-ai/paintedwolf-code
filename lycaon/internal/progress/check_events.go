@@ -106,8 +106,8 @@ func WriteCheckTx(ctx context.Context, tx *sql.Tx, check *VerificationRecord, ne
 		return fmt.Errorf("%w: number %d", ErrCheckConflict, check.CheckID)
 	}
 	attempts := slices.Clone(check.History[len(was.Record.History):])
-	if replacedCheckHas(recorded, check, attempts) {
-		return fmt.Errorf("%w: number %d has a receipt of the check it replaced", ErrCheckConflict, check.CheckID)
+	if anotherCheckHas(recorded, check, attempts) {
+		return fmt.Errorf("%w: number %d has a receipt of another check", ErrCheckConflict, check.CheckID)
 	}
 	for i := range attempts {
 		if attempts[i].verificationID, err = w.record(ctx, check.Objective, attempts[i]); err != nil {
@@ -139,12 +139,12 @@ func continues(was, now []VerificationAttempt) bool {
 	return true
 }
 
-// replacedCheckHas reports whether an earlier check of the same item already
-// holds one of the attempts. What it observed is older than the new check.
-func replacedCheckHas(recorded []Check, check *VerificationRecord, attempts []VerificationAttempt) bool {
-	return slices.ContainsFunc(recorded, func(prior Check) bool {
-		return prior.ItemID == check.Objective.ItemID && prior.Record.CheckID < check.CheckID &&
-			slices.ContainsFunc(prior.Record.History, func(held VerificationAttempt) bool {
+// anotherCheckHas reports whether another check of the same item already holds
+// one of the attempts, whichever of the two was declared first.
+func anotherCheckHas(recorded []Check, check *VerificationRecord, attempts []VerificationAttempt) bool {
+	return slices.ContainsFunc(recorded, func(other Check) bool {
+		return other.ItemID == check.Objective.ItemID && other.Record.CheckID != check.CheckID &&
+			slices.ContainsFunc(other.Record.History, func(held VerificationAttempt) bool {
 				return slices.ContainsFunc(attempts, func(a VerificationAttempt) bool {
 					return a.Observation.ReceiptID == held.Observation.ReceiptID
 				})

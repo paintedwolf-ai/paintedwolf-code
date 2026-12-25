@@ -13,16 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
-// DecisionTransition names the closed lifecycle transitions recorded in
-// worker_decision_log.
-type DecisionTransition string
-
-const (
-	DecisionOpened   DecisionTransition = "opened"
-	DecisionAnswered DecisionTransition = "answered"
-	DecisionCleared  DecisionTransition = "cleared"
-)
-
 // DecisionOpenInput describes an immutable worker decision request being opened.
 type DecisionOpenInput struct {
 	DecisionID      string

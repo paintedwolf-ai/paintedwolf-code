@@ -227,6 +227,33 @@ func TestCheckWritesRefuseWhatTheEvidenceDoesNotSupport(t *testing.T) {
 	}
 }
 
+// A receipt belongs to one check of an item, whichever of its checks is written
+// first. What a refused write tried is not there after the store is reopened.
+func TestAReceiptBelongsToOneCheckOfAnItem(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "checks.db")
+	store := testdbfixture.OpenPath(t, path)
+	holders := map[string]int{"earlier": 0, "later": 1}
+	for session, holder := range holders {
+		testdbseed.InsertSession(t, store, session, testdbseed.DefaultProjectID)
+		checks := []*VerificationRecord{newCheck(session, "p1", 1), newCheck(session, "p1", 2)}
+		held := observed(checks[holder], "r1", "0", checks[holder].Objective.Artifact)
+		testutil.FailErr(t, "record the receipt", writeCheckEvents(t, store, 3, append(checks, held)...))
+		other := checks[1-holder]
+		if err := writeCheckEvents(t, store, 3, observed(other, "r1", "0", other.Objective.Artifact)); !errors.Is(err, ErrCheckConflict) {
+			t.Errorf("the %s check has the receipt, the other one got it too: %v", session, err)
+		}
+	}
+	testutil.FailErr(t, "close store", store.Close())
+	store = testdbfixture.OpenPath(t, path)
+	for session, holder := range holders {
+		for i, check := range readChecks(t, store, session) {
+			if has := len(check.Record.History) == 1; has != (i == holder) || len(check.Record.History) > 1 {
+				t.Errorf("%s: check %d holds %+v", session, i+1, check.Record.History)
+			}
+		}
+	}
+}
+
 // Checks are read whatever epoch the ledger is in, and leave no text
 // behind when their session is deleted.
 func TestChecksLiveAsLongAsTheirSession(t *testing.T) {

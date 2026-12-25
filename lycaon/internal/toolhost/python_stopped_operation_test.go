@@ -72,7 +72,7 @@ func TestPythonGuestStoppedOperationAtEntries(t *testing.T) {
 	}
 	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open portable Python", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close portable Python", svc.Close(t.Context())) })
+	t.Cleanup(func() { testutil.FailErr(t, "close portable Python", svc.Close(context.WithoutCancel(t.Context()))) })
 	for _, probe := range []struct {
 		name, statement, operation string
 		http                       bool

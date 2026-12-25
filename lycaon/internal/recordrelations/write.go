@@ -53,19 +53,6 @@ const (
 	WriteFormDelete       WriteFormKind = "delete"
 )
 
-// allWriteForms lists every form in the write-form catalog.
-var allWriteForms = []WriteFormKind{
-	WriteFormInsert,
-	WriteFormInsertSelect,
-	WriteFormUpdate,
-	WriteFormDelete,
-}
-
-// WriteForms returns a copy of every form in the write-form catalog.
-func WriteForms() []WriteFormKind {
-	return slices.Clone(allWriteForms)
-}
-
 // WriteFormSpec is one admitted write form on a relation. For WriteFormUpdate,
 // Columns lists the exact agent-writable columns that may be updated.
 type WriteFormSpec struct {
@@ -152,7 +139,9 @@ var validColumnShapes = []ColumnShape{ShapeText, ShapeInteger, ShapeJSON}
 // WriteColumnSpec declares one column's authority and optional semantic shape.
 type WriteColumnSpec struct {
 	Authority ColumnAuthority `yaml:"authority"`
-	Shape     ColumnShape     `yaml:"shape,omitempty"`
+	// Shape is checked when the catalog is generated: one column name has one
+	// shape in every relation.
+	Shape ColumnShape `yaml:"shape,omitempty" archlint:"unread"`
 	// References names the existing row that a value of this column stands for.
 	// The value is refused unless the actor can read that row.
 	References *ColumnReference `yaml:"references,omitempty"`
@@ -257,10 +246,11 @@ var validAskRules = []AskRule{AskNone, AskReadScope, AskAllowed}
 
 // WriteDiscriminator selects between operations on the same relation and form
 // by a closed set of typed string values on an agent column (for example
-// secret vs ordinary user questions).
+// secret vs ordinary user questions). Without values of its own it stands for
+// every value of its column.
 type WriteDiscriminator struct {
 	Column string   `yaml:"column"`
-	Values []string `yaml:"values"`
+	Values []string `yaml:"values,omitempty"`
 }
 
 // WriteOperation is one typed operation variant in a relation's write block.
@@ -276,7 +266,10 @@ type WriteOperation struct {
 	Ask           AskRule             `yaml:"ask,omitempty"`
 	StableKey     []string            `yaml:"stable_key,omitempty"`
 	IDColumn      string              `yaml:"id_column,omitempty"`
-	Defaults      map[string]any      `yaml:"defaults,omitempty"`
+	// KeyAtCommit marks an insert whose row may turn out to be an existing one, so
+	// its host key is known, and RETURNING gives it, only once it has applied.
+	KeyAtCommit bool           `yaml:"key_at_commit,omitempty"`
+	Defaults    map[string]any `yaml:"defaults,omitempty"`
 	// PermanentRows and ImmutableRows say why the operation has no delete and
 	// no update form.
 	PermanentRows      bool `yaml:"permanent_rows,omitempty"`
@@ -287,6 +280,21 @@ type WriteOperation struct {
 	// write permission this catalog operation supersedes. Overlay translation
 	// joins released selectors directly to these validated operation IDs.
 	ReleasedTools []string `yaml:"released_tools,omitempty"`
+}
+
+// Tool is the tool whose call a row of the operation stands for. It is empty
+// unless the declaration names exactly one.
+func (op WriteOperation) Tool() string {
+	if len(op.ReleasedTools) != 1 {
+		return ""
+	}
+	return op.ReleasedTools[0]
+}
+
+func (op WriteOperation) inserts() bool {
+	return slices.ContainsFunc(op.Forms, func(f WriteFormSpec) bool {
+		return f.Kind == WriteFormInsert || f.Kind == WriteFormInsertSelect
+	})
 }
 
 // WriteSpec declares how a relation may be written. It names no profile, role
@@ -510,17 +518,22 @@ var rowIdentityColumns = map[string]bool{
 	"held_id":       true,
 }
 
-// IsAlwaysHostColumn reports whether col is a host-authority column. An agent
-// may write it at most as a reference to an existing row, or as a state with
-// closed values.
-func IsAlwaysHostColumn(col string) bool {
-	return alwaysHostColumns[col]
-}
-
 // opens reports whether the declaration lets an agent write an always-host
 // column: a reference to an existing row, or a state whose values are closed.
 func (c WriteColumnSpec) opens(col string) bool {
 	return c.References != nil && rowIdentityColumns[col] || col == "state" && len(c.Values) > 0
+}
+
+// resolve gives a discriminator without values those of its column.
+func (w *WriteSpec) resolve() {
+	if w == nil {
+		return
+	}
+	for _, op := range w.Operations {
+		if d := op.Discriminator; d != nil && len(d.Values) == 0 {
+			d.Values = slices.Clone(w.Columns[d.Column].Values)
+		}
+	}
 }
 
 func (w *WriteSpec) validate() error {
@@ -616,6 +629,9 @@ func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec)
 				return fmt.Errorf("write operation %q discriminator %q repeats value %q", op.ID, col, v)
 			}
 			seenVal[v] = true
+			if len(spec.Values) > 0 && !slices.Contains(spec.Values, v) {
+				return fmt.Errorf("write operation %q discriminator %q names %q, which the column does not take", op.ID, col, v)
+			}
 		}
 	}
 	if !slices.Contains(validSettlePoints, op.Settles) {
@@ -635,6 +651,11 @@ func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec)
 		if !ok || spec.Authority != ColumnHost {
 			return fmt.Errorf("write operation %q id_column %q must be a declared host column", op.ID, op.IDColumn)
 		}
+	}
+	if known := op.IDColumn != "" || !op.inserts() || !slices.ContainsFunc(op.StableKey, func(col string) bool {
+		return cols[col].Authority == ColumnHost
+	}); known == op.KeyAtCommit {
+		return fmt.Errorf("write operation %q needs exactly one of id_column and key_at_commit for a key the host gives", op.ID)
 	}
 	for _, col := range op.StableKey {
 		if _, ok := cols[col]; !ok {
@@ -706,4 +727,31 @@ func discriminatorsDisjoint(a, b *WriteDiscriminator) bool {
 		}
 	}
 	return true
+}
+
+// Statements lists the statements the relation takes, with the columns that
+// each update may set.
+func (w *WriteSpec) Statements() []string {
+	if w == nil {
+		return nil
+	}
+	var out []string
+	for _, op := range w.Operations {
+		for _, form := range op.Forms {
+			text := ""
+			switch form.Kind {
+			case WriteFormInsert:
+				text = "`INSERT`"
+			case WriteFormUpdate:
+				text = "`UPDATE (" + strings.Join(form.Columns, ", ") + ")`"
+			case WriteFormDelete:
+				text = "`DELETE`"
+			case WriteFormInsertSelect:
+			}
+			if text != "" && !slices.Contains(out, text) {
+				out = append(out, text)
+			}
+		}
+	}
+	return out
 }

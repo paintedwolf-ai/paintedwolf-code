@@ -81,12 +81,12 @@ func TestRecordWritePolicyAndOverlays(t *testing.T) {
 	if !ok {
 		t.Fatal("RecordsReach returned !ok for narrowed implement")
 	}
-	if reach.AllowedWriteOperation(recordrelations.CoordinationKind, "path_reservations.reserve") ||
-		reach.AllowedWriteOperation(recordrelations.CoordinationKind, "workers.insert") {
-		t.Fatal("v1.0.2 overlay must remove path_reservations.reserve and workers.insert")
+	for _, op := range []string{"path_reservations.reserve", "path_reservations.release", "workers.insert"} {
+		if !slices.Contains(narrowed.DenyRecordWriteOperations, op) {
+			t.Errorf("v1.0.2 overlay must remove %s", op)
+		}
 	}
-	if !reach.AllowedWriteOperation(recordrelations.CoordinationKind, "deliveries.insert") ||
-		!reach.AllowedWriteOperation(recordrelations.CoordinationKind, "shared_findings.insert") {
+	if slices.Contains(narrowed.DenyRecordWriteOperations, "deliveries.insert") || !reach.WriteOperations["shared_findings.insert"] {
 		t.Fatal("v1.0.2 overlay must retain deliveries.insert and shared_findings.insert")
 	}
 
@@ -103,8 +103,8 @@ func TestRecordWritePolicyAndOverlays(t *testing.T) {
 	if !ok {
 		t.Fatal("RecordsReach returned !ok for denied coordination worker")
 	}
-	if !deniedWorkerReach.DeniedKinds[recordrelations.CoordinationKind] || !deniedWorkerReach.AllowedWriteKind(recordrelations.CoordinationKind) {
-		t.Fatalf("in-flight worker should retain coordination write kind: %+v", deniedWorkerReach)
+	if !deniedWorkerReach.DeniedKinds[recordrelations.CoordinationKind] || !deniedWorkerReach.AllowedKind(recordrelations.CoordinationKind) || !deniedWorkerReach.WriteOperations["shared_findings.insert"] {
+		t.Fatalf("a running worker keeps its writes: %+v", deniedWorkerReach)
 	}
 
 	coordTopo := recordrelations.Topology{SessionID: "s-coord", ChildWorkerSessions: map[string]string{"w1": "s1"}}
@@ -119,7 +119,7 @@ func TestRecordWritePolicyAndOverlays(t *testing.T) {
 	if !ok {
 		t.Fatal("RecordsReach returned !ok for denied coordination coordinator")
 	}
-	if !deniedCoordReach.DeniedKinds[recordrelations.CoordinationKind] || deniedCoordReach.AllowedWriteKind(recordrelations.CoordinationKind) {
-		t.Fatalf("coordinator under coordination deny must lose coordination write kind: %+v", deniedCoordReach)
+	if !deniedCoordReach.DeniedKinds[recordrelations.CoordinationKind] || deniedCoordReach.AllowedKind(recordrelations.CoordinationKind) {
+		t.Fatalf("a coordinator under a coordination deny loses the records: %+v", deniedCoordReach)
 	}
 }

@@ -60,7 +60,7 @@ type Module struct {
 	sessionCoverage        []CoverageRecord
 	failure                error
 	staging                *stagingState
-	baseReadCount          map[string]int
+	savedReadCount         map[string]int
 	// Calls counts reader calls in the current statement.
 	Calls int
 }
@@ -277,17 +277,17 @@ func (m *Module) BeginStatement(ctx context.Context, statement int) {
 	m.statementCoverageReads = nil
 	m.Calls = 0
 	m.failure = nil
-	m.baseReadCount = map[string]int{}
+	m.savedReadCount = map[string]int{}
 }
 
-// ReadBaseRows reports whether the current statement read at least one row
-// from the backing host reader for relation (as opposed to only reading back
-// its own staged rows).
-func (m *Module) ReadBaseRows(relation string) bool {
-	if m == nil || m.baseReadCount == nil {
+// ReadSavedRows reports whether the current statement read a saved row of
+// relation, or a staged row that may hold the text of one. The agent's own
+// staged text is not among them.
+func (m *Module) ReadSavedRows(relation string) bool {
+	if m == nil || m.savedReadCount == nil {
 		return false
 	}
-	return m.baseReadCount[strings.ToLower(relation)] > 0
+	return m.savedReadCount[strings.ToLower(relation)] > 0
 }
 
 // StatementCoverage returns the typed incompleteness records recorded during
@@ -398,6 +398,9 @@ type table struct {
 	rel   relation
 }
 
+// rowidColumn is the number SQLite gives the rowid in a constraint.
+const rowidColumn = -1
+
 // costMissing keeps a plan without a required value last. When SQLite has
 // no other plan, Filter reports the missing value instead of reading.
 const costMissing = 1e12
@@ -408,8 +411,19 @@ func (t *table) BestIndex(info *vtab.IndexInfo) error {
 	pinned := map[int]bool{}
 	var used []string
 	arg := 0
+	_, writable := t.writable()
 	for i, c := range info.Constraints {
-		if !c.Usable || c.Op != vtab.OpEQ || pinned[c.Column] || c.Column < 0 || c.Column >= len(t.rel.object.Columns) {
+		if !c.Usable || c.Op != vtab.OpEQ || pinned[c.Column] || c.Column >= len(t.rel.object.Columns) {
+			continue
+		}
+		if c.Column == rowidColumn && writable {
+			pinned[c.Column] = true
+			info.Constraints[i].ArgIndex = arg
+			arg++
+			used = append(used, strconv.Itoa(c.Column))
+			continue
+		}
+		if c.Column < 0 {
 			continue
 		}
 		if t.rel.object.Columns[c.Column].Type == "TEXT" && c.Collation != "" && c.Collation != "BINARY" {
@@ -481,6 +495,13 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	if idxStr != "" {
 		for i, field := range strings.Split(idxStr, ",") {
 			col, err := strconv.Atoi(field)
+			if err == nil && col == rowidColumn && i < len(vals) {
+				rowid, _ := vals[i].(int64)
+				if c.showInserted(rowid) {
+					return nil
+				}
+				continue
+			}
 			if err != nil || col < 0 || col >= len(cols) || i >= len(vals) {
 				return errors.New("invalid record filter")
 			}
@@ -561,8 +582,8 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			}
 			t.m.reads[key] = rows
 		}
-		if len(rows) > 0 && t.m.baseReadCount != nil {
-			t.m.baseReadCount[strings.ToLower(t.rel.object.Name)] += len(rows)
+		if len(rows) > 0 && t.m.savedReadCount != nil {
+			t.m.savedReadCount[strings.ToLower(t.rel.object.Name)] += len(rows)
 		}
 	}
 	c.rows, c.rowIDs = t.overlayStagedRows(rows)
@@ -574,6 +595,29 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		c.args[i] = req.Equal[name]
 	}
 	return nil
+}
+
+// showInserted makes the row that this transaction inserted under rowid the only
+// one. Looking it up reads no saved row.
+func (c *cursor) showInserted(rowid int64) bool {
+	t := c.t
+	at := slices.IndexFunc(t.m.staging.mutations, func(r stagedRow) bool {
+		return r.on(t, rowid) && r.Op == recordrelations.RequestInsert
+	})
+	if at < 0 {
+		return false
+	}
+	row := t.m.staging.mutations[at]
+	if row.fromSaved {
+		t.m.savedReadCount[strings.ToLower(t.rel.object.Name)]++
+	}
+	values := make([]any, len(t.rel.catalog.Columns))
+	for i, col := range t.rel.catalog.Columns {
+		values[i] = recordrelations.CloneScalar(row.Values[col])
+	}
+	c.rows, c.rowIDs = []recordrelations.ReadRow{{Values: values}}, []int64{rowid}
+	c.offset, c.args, c.untrustedEligible = 0, nil, false
+	return true
 }
 
 func (t *table) hasUntrustedRead() bool {

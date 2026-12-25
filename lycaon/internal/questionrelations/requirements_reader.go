@@ -193,8 +193,10 @@ func readDecisionRequirements(ctx context.Context, rc ReaderContext, sessionID, 
 			state, reason = questionledgers.ReqMet, "answered"
 		case questionledgers.DecisionCleared:
 			state, reason = questionledgers.ReqVoid, "cleared"
-		default:
+		case questionledgers.DecisionOpened:
 			state, reason = questionledgers.ReqOpen, "awaiting_answer"
+		default:
+			return nil, fmt.Errorf("decision %s has unknown transition %q", d.DecisionID, d.LatestState)
 		}
 		out = append(out, recordrelations.RequirementsRow{
 			Id:      d.DecisionID,

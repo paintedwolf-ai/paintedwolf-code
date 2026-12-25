@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -41,12 +42,11 @@ func (e *OverlayTranslationError) Error() string {
 	return fmt.Sprintf("records overlay selector %q: %s", e.Selector, e.Reason)
 }
 
-// RecordsOverlay is a profile or project overlay that may only narrow records,
-// record_writes, and record_write_operations, or deny released tools whose
-// selectors translate once at load into validated catalog operation IDs.
+// RecordsOverlay is a profile or project overlay. Records and
+// RecordWriteOperations list what is left of a profile's own; the denials take
+// away. The tools it denies also take away the operations that stand for them.
 type RecordsOverlay struct {
 	Records                   []recordrelations.Kind `yaml:"records,omitempty"`
-	RecordWrites              []recordrelations.Kind `yaml:"record_writes,omitempty"`
 	RecordWriteOperations     []string               `yaml:"record_write_operations,omitempty"`
 	DenyRecordWriteOperations []string               `yaml:"deny_record_write_operations,omitempty"`
 	DenyTools                 []string               `yaml:"deny_tools,omitempty"`
@@ -60,9 +60,6 @@ func ParseRecordsOverlay(data []byte) (RecordsOverlay, error) {
 		return RecordsOverlay{}, fmt.Errorf("records overlay: %w", err)
 	}
 	if err := validateOverlayKinds("records", ov.Records); err != nil {
-		return RecordsOverlay{}, err
-	}
-	if err := validateOverlayKinds("record_writes", ov.RecordWrites); err != nil {
 		return RecordsOverlay{}, err
 	}
 	return ov, nil
@@ -82,16 +79,12 @@ func validateOverlayKinds(field string, kinds []recordrelations.Kind) error {
 	return nil
 }
 
-// TranslateReleasedSelectors expands each released selector (including globs
-// such as handoff_* and state_*) strictly against the frozen v1.0.2 tool
-// inventory using matchToolPattern, then maps each match through the single
-// authoritative catalog-closed mapping from ResolveReleasedToolOperations.
-// Neither newly added live contracts nor future retirements expand the frozen
-// wildcard set. Current live denials remain separate and are preserved.
+// TranslateReleasedSelectors returns the record operations that stand for the
+// v1.0.2 tools the selectors match. A glob matches the tools of that release
+// only, so later tools never widen it.
 //
 // unknown lists the selectors that name no released tool, no current tool and
-// no command. v1.0.2 loaded a profile with such a selector, so an installed
-// profile keeps it; a records overlay, which is new, refuses it.
+// no command. They deny nothing, so whoever wrote one has to be told.
 func TranslateReleasedSelectors(
 	selectors []string,
 	inventory []string,
@@ -199,16 +192,15 @@ func TranslateReleasedSelectors(
 	return operations, unknown, nil
 }
 
-// NarrowProfileRecords applies overlay to base using the compiled relation
-// catalog and retired tool registry, enforcing that overlays only narrow
-// records, record_writes, and operation permissions and never widen authority.
+// NarrowProfileRecords applies overlay to base with the compiled relation
+// catalog and the retired tools. What the overlay lists and base does not have
+// is not added.
 func NarrowProfileRecords(base ToolProfile, overlay RecordsOverlay) (ToolProfile, error) {
 	return NarrowProfileRecordsWithCatalog(base, overlay, nil, nil, toolcontract.Retired)
 }
 
-// NarrowProfileRecordsWithCatalog applies overlay to base using the supplied
-// released tool inventory, relation catalog, and retirement lookup, preserving
-// explicit empty slices distinctly from omitted (nil) grants.
+// NarrowProfileRecordsWithCatalog is NarrowProfileRecords with the supplied
+// released tools, relation catalog and retired tools.
 func NarrowProfileRecordsWithCatalog(
 	base ToolProfile,
 	overlay RecordsOverlay,
@@ -223,114 +215,51 @@ func NarrowProfileRecordsWithCatalog(
 	if err != nil {
 		return ToolProfile{}, err
 	}
-
-	for _, op := range overlay.RecordWriteOperations {
+	for _, op := range slices.Concat(overlay.RecordWriteOperations, overlay.DenyRecordWriteOperations) {
 		if !validOps[op] {
 			return ToolProfile{}, fmt.Errorf("records overlay: unknown write operation %q", op)
 		}
 	}
-	for _, op := range overlay.DenyRecordWriteOperations {
-		if !validOps[op] {
-			return ToolProfile{}, fmt.Errorf("records overlay: unknown denied write operation %q", op)
-		}
-	}
-
-	baseRead := profileKinds(base)
-	baseWrite := profileWriteKinds(base, baseRead)
-
-	nextRead := make(map[recordrelations.Kind]bool, len(baseRead))
-	for k := range baseRead {
-		nextRead[k] = true
-	}
-	readChanged := false
-	if overlay.Records != nil {
-		readChanged = true
-		allowed := make(map[recordrelations.Kind]bool, len(overlay.Records))
-		for _, k := range overlay.Records {
-			if !baseRead[k] {
-				return ToolProfile{}, fmt.Errorf("records overlay cannot add read kind %q to profile %q", k, base.ID)
-			}
-			allowed[k] = true
-		}
-		nextRead = allowed
-	}
-
-	nextWrite := make(map[recordrelations.Kind]bool, len(baseWrite))
-	for k := range baseWrite {
-		if nextRead[k] {
-			nextWrite[k] = true
-		}
-	}
-	writeChanged := readChanged
-	if overlay.RecordWrites != nil {
-		writeChanged = true
-		allowed := make(map[recordrelations.Kind]bool, len(overlay.RecordWrites))
-		for _, k := range overlay.RecordWrites {
-			if !baseWrite[k] {
-				return ToolProfile{}, fmt.Errorf("records overlay cannot add write kind %q to profile %q", k, base.ID)
-			}
-			if !nextRead[k] {
-				return ToolProfile{}, fmt.Errorf("records overlay write kind %q is outside effective records on profile %q", k, base.ID)
-			}
-			allowed[k] = true
-		}
-		nextWrite = allowed
-	}
-
-	nextOps := slices.Clone(base.RecordWriteOperations)
-	if overlay.RecordWriteOperations != nil {
-		if base.RecordWriteOperations != nil {
-			for _, op := range overlay.RecordWriteOperations {
-				if !slices.Contains(base.RecordWriteOperations, op) {
-					return ToolProfile{}, fmt.Errorf("records overlay cannot add write operation %q to profile %q", op, base.ID)
-				}
-			}
-		}
-		nextOps = slices.Clone(overlay.RecordWriteOperations)
-		sort.Strings(nextOps)
-	}
-
-	translatedDeniedOps, unknown, err := TranslateReleasedSelectors(overlay.DenyTools, inventory, relations, lookup)
+	denied, unknown, err := TranslateReleasedSelectors(overlay.DenyTools, inventory, relations, lookup)
 	if err != nil {
 		return ToolProfile{}, err
 	}
 	if len(unknown) > 0 {
-		return ToolProfile{}, &OverlayTranslationError{
-			Selector: unknown[0],
-			Reason:   OverlayErrUnknownSelector,
-			Detail:   "selector names no tool of v1.0.2, no current tool and no command",
-		}
-	}
-	nextDeniedOps := mergeUniqueSorted(base.DenyRecordWriteOperations, overlay.DenyRecordWriteOperations, translatedDeniedOps)
-
-	// Intersect explicit allowlist with newly denied operations.
-	if nextOps != nil && len(nextDeniedOps) > 0 {
-		filtered := make([]string, 0, len(nextOps))
-		for _, op := range nextOps {
-			if !slices.Contains(nextDeniedOps, op) {
-				filtered = append(filtered, op)
-			}
-		}
-		nextOps = filtered
+		return ToolProfile{}, unknownDenial(unknown[0])
 	}
 
 	out := base
-	if readChanged {
-		out.Records = sortedKinds(nextRead)
-	} else {
-		out.Records = slices.Clone(base.Records)
+	out.Records = slices.Clone(base.Records)
+	if overlay.Records != nil {
+		kinds := profileKinds(base)
+		maps.DeleteFunc(kinds, func(k recordrelations.Kind, _ bool) bool { return !slices.Contains(overlay.Records, k) })
+		out.Records = sortedKinds(kinds)
 	}
-	if writeChanged {
-		out.RecordWrites = sortedKinds(nextWrite)
-	} else {
-		out.RecordWrites = slices.Clone(base.RecordWrites)
+	if overlay.RecordWriteOperations != nil {
+		for op := range base.writeOperations(relations) {
+			if !slices.Contains(overlay.RecordWriteOperations, op) {
+				denied = append(denied, op)
+			}
+		}
 	}
-	out.RecordWriteOperations = nextOps
-	out.DenyRecordWriteOperations = nextDeniedOps
-	if len(overlay.DenyTools) > 0 {
-		out.DenyTools = append(slices.Clone(base.DenyTools), overlay.DenyTools...)
-	}
+	out.RecordWriteOperations = slices.Clone(base.RecordWriteOperations)
+	out.DenyRecordWriteOperations = mergeUniqueSorted(base.DenyRecordWriteOperations, overlay.DenyRecordWriteOperations, denied)
+	out.DenyTools = slices.Concat(base.DenyTools, overlay.DenyTools)
 	return out, nil
+}
+
+// WithoutRecordWrites is the profile when nobody can tell what it may write.
+func (p ToolProfile) WithoutRecordWrites() ToolProfile {
+	p.DenyRecordWriteOperations = mergeUniqueSorted(p.DenyRecordWriteOperations, slices.Collect(maps.Keys(p.WriteOperations())))
+	return p
+}
+
+func unknownDenial(selector string) error {
+	return &OverlayTranslationError{
+		Selector: selector,
+		Reason:   OverlayErrUnknownSelector,
+		Detail:   "selector names no tool of v1.0.2, no current tool and no command",
+	}
 }
 
 func mergeUniqueSorted(lists ...[]string) []string {

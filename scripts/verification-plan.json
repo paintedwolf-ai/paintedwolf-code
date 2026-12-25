@@ -2141,7 +2141,8 @@
         "lycaon/internal/watchkind/kinds.generated.go",
         "lycaon/pkg/api/watch_condition_kinds.generated.go",
         "docs/openapi/components/schemas/watch-condition-kind.generated.yaml",
-        "lycaon/internal/secretmatch/http_arguments.generated.go"
+        "lycaon/internal/secretmatch/http_arguments.generated.go",
+        "lycaon/internal/progress/check_limits.generated.go"
       ]
     },
     "codegen:worker-branch-tools:check": {

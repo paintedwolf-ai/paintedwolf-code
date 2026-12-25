@@ -284,6 +284,7 @@ func (e Entry) validate() error {
 		}
 		seen[f.Field] = true
 	}
+	e.Write.resolve()
 	if err := e.Write.validate(); err != nil {
 		return err
 	}

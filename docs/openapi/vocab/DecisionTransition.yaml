@@ -1,0 +1,9 @@
+# DecisionTransition: stored in worker_decision_log.transition.
+name: DecisionTransition
+go_package: lycaon/internal/questionledgers
+go_const_prefix: Decision
+description: One step in the life of a worker's decision request.
+values:
+  - id: opened
+  - id: answered
+  - id: cleared

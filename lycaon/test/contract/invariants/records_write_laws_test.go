@@ -26,27 +26,9 @@ func TestRecordWriteDeclarationLaws(t *testing.T) {
 	profileNames := map[string]bool{}
 	for _, p := range profiles {
 		profileNames[p.ID] = true
-		// Law 1a: shipped profiles declare record_writes explicitly.
-		if p.RecordWrites == nil {
-			t.Errorf("shipped profile %q omits explicit record_writes declaration", p.ID)
-		}
-		// Law 1b: every profile's record_writes: is among its records:.
-		readSet := recordrelations.AllKinds()
-		if p.Records != nil {
-			readSet = map[recordrelations.Kind]bool{}
-			for _, k := range p.Records {
-				if !recordrelations.ValidKind(k) {
-					t.Errorf("profile %q has invalid records kind %q", p.ID, k)
-				}
-				readSet[k] = true
-			}
-		}
-		for _, wk := range p.RecordWrites {
-			if !recordrelations.ValidKind(wk) {
-				t.Errorf("profile %q has invalid record_writes kind %q", p.ID, wk)
-			}
-			if !readSet[wk] {
-				t.Errorf("profile %q declares record_writes kind %q outside its records", p.ID, wk)
+		for _, k := range p.Records {
+			if !recordrelations.ValidKind(k) {
+				t.Errorf("profile %q has invalid records kind %q", p.ID, k)
 			}
 		}
 	}
@@ -129,10 +111,6 @@ func TestRecordWriteDeclarationLaws(t *testing.T) {
 				continue
 			}
 			if spec.Authority == recordrelations.ColumnAgent {
-				// The host decides what a reference or a closed value may be.
-				if recordrelations.IsAlwaysHostColumn(col) && spec.References == nil && len(spec.Values) == 0 {
-					t.Errorf("relation %s declares authority column %s as agent", rel.Name, col)
-				}
 				if requiresCols[reachKey{rel.Name, col}] {
 					t.Errorf("relation %s declares reach-key column %s as agent", rel.Name, col)
 				}
