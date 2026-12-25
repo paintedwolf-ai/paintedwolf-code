@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/pathreads"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -456,6 +457,22 @@ func selectEffectMode(spec toolcontract.CommandSpecification, requested string) 
 	return ""
 }
 
+// announceResultSource tells who follows this run what a reached operation's
+// result depends on, unless it announces that itself as it reads.
+func announceResultSource(ctx context.Context, spec toolcontract.CommandSpecification, mode string, argv commandprogram.Fields) {
+	reads := pathreads.From(ctx)
+	if reads == nil {
+		return
+	}
+	switch commandmode.ResultSource(spec, mode, argv) {
+	case toolcontract.ResultFromRepository:
+		reads.Repository()
+	case toolcontract.ResultFromHost, toolcontract.ResultFromRecords:
+		reads.Unfollowed()
+	case toolcontract.ResultFromFiles, toolcontract.ResultFromProgram, toolcontract.ResultFromChild:
+	}
+}
+
 // programPublicationTool is offered to programs with its structured
 // definition, because accepted document publication binds that definition.
 const programPublicationTool = "write"
@@ -744,3 +761,8 @@ func (c *childEffects) childSpec(argv []string) (toolcontract.CommandSpecificati
 	spec, ok := c.commands[argv[0]]
 	return spec, ok
 }
+
+var _ commandprogram.DirectoryFrame = (*ProgramDispatcher)(nil)
+
+// Directory is this frame's absolute working directory, which PWD holds.
+func (d *ProgramDispatcher) Directory() string { return d.paths.Directory() }

@@ -211,7 +211,8 @@
                 "-t"
               ]
             }
-          ]
+          ],
+          "result_from": "files"
         },
         {
           "requires": [
@@ -421,7 +422,8 @@
                 "-p"
               ]
             }
-          ]
+          ],
+          "result_from": "files"
         },
         {
           "requires": [
@@ -822,7 +824,8 @@
                 "-c"
               ]
             }
-          ]
+          ],
+          "result_from": "files"
         },
         {
           "requires": [
@@ -1013,7 +1016,8 @@
             {
               "max_operands": 0
             }
-          ]
+          ],
+          "result_from": "files"
         },
         {
           "requires": [
@@ -1120,7 +1124,8 @@
           "mode": "default",
           "requires": [
             "read"
-          ]
+          ],
+          "result_from": "files"
         }
       ],
       "platform_capabilities": [

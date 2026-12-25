@@ -842,13 +842,14 @@ relations:
     evidence: { kind: none }
     untrusted: [command]
     persistable: false
-    completeness: delivery_only
+    completeness: ledger_window
     reader: none
     watch:
       kind: state
+      target: command
       revision_scope: session
       revision_inputs:
-        - { store: process_registry, contract: observed }
+        - { store: command_runs, contract: observed }
       keys:
         - { columns: [rerun_key], stability: stable, disclosure: retained }
   endpoint_readiness:
@@ -863,6 +864,7 @@ relations:
     reader: none
     watch:
       kind: state
+      target: target
       revision_scope: session
       revision_inputs:
         - { store: endpoint_prober, contract: observed }

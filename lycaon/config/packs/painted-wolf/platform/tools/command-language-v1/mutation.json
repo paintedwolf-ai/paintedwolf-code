@@ -1852,7 +1852,8 @@
                 "--dry-run"
               ]
             }
-          ]
+          ],
+          "result_from": "files"
         }
       ],
       "platform_capabilities": [
@@ -2115,7 +2116,8 @@
                 "--dry-run"
               ]
             }
-          ]
+          ],
+          "result_from": "files"
         }
       ],
       "platform_capabilities": [

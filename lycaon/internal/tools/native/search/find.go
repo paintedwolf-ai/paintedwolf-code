@@ -8,13 +8,15 @@ import (
 	"strings"
 	"time"
 
+	"mvdan.cc/sh/v3/pattern"
+
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/pathreads"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/datetext"
-	"mvdan.cc/sh/v3/pattern"
 )
 
 // Boolean nodes short-circuit before reaching predicates or actions.
@@ -438,6 +440,10 @@ func (r *findRun) newerTest(key, value string) (*findNode, error) {
 		if err != nil {
 			inv.fail(false, "I cannot figure out how to interpret '%s' as a date or time", value)
 			return nil, errFindAbort
+		}
+		if later, err := datetext.Parse(value, r.now.AddDate(0, 0, 1), datetext.Zone(inv.request.Environment)); err != nil || !later.Equal(reference) {
+			// A date such as "yesterday" moves with the time.
+			pathreads.From(inv.ctx).Unfollowed()
 		}
 		return &findNode{op: "primary", test: func(_ *findRun, e entry) (bool, error) {
 			return entryTime(e.stat).After(reference), nil

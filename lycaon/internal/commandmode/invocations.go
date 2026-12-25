@@ -47,6 +47,21 @@ func ChildArgv(binder commandprogram.ArgvBinder, spec toolcontract.CommandSpecif
 	return nil, false
 }
 
+// PrefixedArgv is the argv that a prefix command such as timeout runs, without
+// the prefix's own options and operands.
+func PrefixedArgv(name string, bound commandprogram.BoundArgv) commandprogram.Fields {
+	operands := bound.Operands()
+	switch name {
+	case "timeout":
+		if len(operands) > 1 {
+			return operands[1:]
+		}
+	case "nohup":
+		return operands
+	}
+	return nil
+}
+
 var backtickedSpan = regexp.MustCompile("`([^`\n]+)`")
 
 // MutatingMixedModeInvocationsIn scans backticked command invocations in

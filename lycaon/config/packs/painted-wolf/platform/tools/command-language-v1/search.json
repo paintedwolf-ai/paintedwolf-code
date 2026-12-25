@@ -557,7 +557,8 @@
           "requires": [
             "read"
           ],
-          "mode": "always"
+          "mode": "always",
+          "result_from": "files"
         }
       ],
       "platform_capabilities": [
@@ -1110,7 +1111,15 @@
           "requires": [
             "read"
           ],
-          "mode": "always"
+          "mode": "always",
+          "result_from": "files",
+          "host_result_when": [
+            {
+              "any_option": [
+                "--json"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -1864,7 +1873,26 @@
           "requires": [
             "read"
           ],
-          "mode": "default-predicates-print"
+          "mode": "default-predicates-print",
+          "result_from": "files",
+          "host_result_when": [
+            {
+              "any_option": [
+                "-mtime",
+                "-mmin",
+                "-atime",
+                "-amin",
+                "-ctime",
+                "-cmin",
+                "-neweraa",
+                "-neweram",
+                "-newerac",
+                "-newerat",
+                "-newerma",
+                "-newerca"
+              ]
+            }
+          ]
         },
         {
           "requires": [
@@ -1897,6 +1925,25 @@
             {
               "any_option": [
                 "-exec"
+              ]
+            }
+          ],
+          "result_from": "child",
+          "host_result_when": [
+            {
+              "any_option": [
+                "-mtime",
+                "-mmin",
+                "-atime",
+                "-amin",
+                "-ctime",
+                "-cmin",
+                "-neweraa",
+                "-neweram",
+                "-newerac",
+                "-newerat",
+                "-newerma",
+                "-newerca"
               ]
             }
           ]
@@ -2141,7 +2188,8 @@
           "requires": [
             "read"
           ],
-          "mode": "always"
+          "mode": "always",
+          "result_from": "files"
         }
       ],
       "platform_capabilities": [

@@ -117,7 +117,8 @@ func (e *programEnding) releaseNotices() {
 
 // attend returns completion, parks an explicit wait, or exposes a running
 // program after the foreground budget.
-func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (string, error) {
+func (r *ProgramRuntime) attend(e *programEvaluation) (string, error) {
+	callCtx := e.call.caller
 	ending := &programEnding{done: make(chan struct{})}
 	lifetime := &programLifetime{release: e.release}
 	e.release = lifetime.settled
@@ -420,12 +421,11 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 	return string(content), err
 }
 
-// finish evaluates, settles and projects the program's terminal facts.
-func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error) {
-	run, ctx := e.run, e.ctx
-	defer e.call.end()
+// evaluate runs the program under supervision.
+func (r *ProgramRuntime) evaluate(e *programEvaluation) (commandprogram.ProgramOutcome, toolcontract.ProducerResult, error) {
+	run := e.run
 	var evaluated commandprogram.ProgramOutcome
-	result, evalErr := r.Supervisor.RunProgram(ctx, run.root, func(ctx context.Context) (toolcontract.ProducerResult, error) {
+	result, evalErr := r.Supervisor.RunProgram(e.ctx, run.root, func(ctx context.Context) (toolcontract.ProducerResult, error) {
 		var err error
 		evaluated, err = r.Evaluate(ctx, e.plan, e.ports)
 		if err != nil && evaluated.Stop != nil && evaluated.Stop.Kind == commandprogram.StopOwner && evaluated.Stop.Result.StopCode.IsZero() {
@@ -437,7 +437,15 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	e.park.settle()
 	// Attribution ends with evaluation: a detached job must not hold other
 	// sessions' attribution or claim a person's edits for its whole life.
-	run.window.settle(ctx)
+	run.window.settle(e.ctx)
+	return evaluated, result, evalErr
+}
+
+// finish evaluates, settles and projects the program's terminal facts.
+func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error) {
+	run, ctx := e.run, e.ctx
+	defer e.call.end()
+	evaluated, result, evalErr := r.evaluate(e)
 	settled := make(chan error, 1)
 	lifetime := &programLifetime{release: e.release}
 	defer lifetime.callerDone()

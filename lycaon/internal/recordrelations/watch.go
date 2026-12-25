@@ -129,9 +129,12 @@ type Watch struct {
 	Retention          int                    `yaml:"retention,omitempty"`
 	SinceOpen          *WatchSinceOpen        `yaml:"since_open,omitempty"`
 	Enrich             []WatchEnrich          `yaml:"enrich,omitempty"`
-	Keys               []WatchKey             `yaml:"keys,omitempty"`
-	SnapshotScoped     []string               `yaml:"snapshot_scoped,omitempty"`
-	Kinds              []WatchKindEntry       `yaml:"kinds,omitempty"`
+	// Target is the column a subscription must bind, because the host observes
+	// only what a subscription names.
+	Target         string           `yaml:"target,omitempty"`
+	Keys           []WatchKey       `yaml:"keys,omitempty"`
+	SnapshotScoped []string         `yaml:"snapshot_scoped,omitempty"`
+	Kinds          []WatchKindEntry `yaml:"kinds,omitempty"`
 }
 
 func (w *Watch) validate() error {
@@ -215,6 +218,9 @@ func (w *Watch) namedColumns() []string {
 	}
 	for _, k := range w.Keys {
 		cols = append(cols, k.Columns...)
+	}
+	if w.Target != "" {
+		cols = append(cols, w.Target)
 	}
 	cols = append(cols, w.SnapshotScoped...)
 	for _, e := range w.Enrich {

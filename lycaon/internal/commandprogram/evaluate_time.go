@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/pathreads"
 )
 
 // runTimed runs the pipeline after time and reports its real, user and system
@@ -15,6 +16,7 @@ import (
 // reported when reaped. Native operations have no processor time of their
 // own in the host process, so they count zero and the outcome says so.
 func runTimed(ctx context.Context, f *frame, s commandsurface.Statement, c commandsurface.TimedCommand) (signal, error) {
+	pathreads.From(ctx).Unfollowed()
 	clock := f.e.clock()
 	account := &ProcessTimes{enclosing: f.times}
 	start := clock.Now()

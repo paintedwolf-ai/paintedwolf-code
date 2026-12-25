@@ -36,6 +36,9 @@ func WithCheckpointExecution(ctx context.Context, wait func(context.Context, str
 // WaitForCheckpoint polls until the checkpoint leaves pending, on WaitContext.
 // A poller that observes waits sees the whole blocked interval.
 func WaitForCheckpoint(ctx context.Context, poller checkpointPoller, checkpointID string) (result *CheckpointResponse, err error) {
+	if err := MayAsk(ctx); err != nil {
+		return nil, err
+	}
 	defer beginHumanWait(ctx)()
 	if wait, ok := ctx.Value(checkpointExecutionKey{}).(func(context.Context, string) (func(context.Context) error, error)); ok {
 		resume, waitErr := wait(ctx, checkpointID)

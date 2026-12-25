@@ -143,6 +143,7 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 	}
 	definition := definitions[spec.Name]
 	mode := selectEffectMode(spec, request.EffectMode)
+	announceResultSource(ctx, spec, mode, request.Argv)
 	bound, err := toolcontract.BindOperation(definition, request.Invocation, spec.Name, mode, d.effects.effectSet(ctx, spec, mode, request))
 	if err != nil {
 		return ownerFailure(err), err

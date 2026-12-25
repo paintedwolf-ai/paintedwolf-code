@@ -12,6 +12,8 @@ import (
 // call's cancellation until the call parks.
 type programCall struct {
 	ctx context.Context
+	// caller is the call's own context; it may end while the program goes on.
+	caller context.Context
 	// started is the program's start on the runtime clock.
 	started time.Time
 	park    *programPark
@@ -21,7 +23,7 @@ type programCall struct {
 
 func (r *ProgramRuntime) newProgramCall(ctx context.Context) (context.Context, *programCall) {
 	clock := r.clock()
-	call := &programCall{started: clock.Now()}
+	call := &programCall{caller: ctx, started: clock.Now()}
 	call.park = newProgramPark(clock, call, r.parkThreshold())
 	programCtx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 	call.detach = context.AfterFunc(ctx, func() { cancel(context.Cause(ctx)) })

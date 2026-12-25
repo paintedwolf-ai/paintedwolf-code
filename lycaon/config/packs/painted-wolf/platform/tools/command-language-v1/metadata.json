@@ -317,7 +317,15 @@
           "requires": [
             "read"
           ],
-          "mode": "always"
+          "mode": "always",
+          "result_from": "files",
+          "host_result_when": [
+            {
+              "any_option": [
+                "-u"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -480,7 +488,8 @@
           "requires": [
             "read"
           ],
-          "mode": "always"
+          "mode": "always",
+          "result_from": "files"
         }
       ],
       "platform_capabilities": [
@@ -625,7 +634,8 @@
           "requires": [
             "read"
           ],
-          "mode": "always"
+          "mode": "always",
+          "result_from": "files"
         }
       ],
       "platform_capabilities": [
@@ -843,7 +853,8 @@
           "requires": [
             "read"
           ],
-          "mode": "always"
+          "mode": "always",
+          "result_from": "files"
         }
       ],
       "platform_capabilities": [
@@ -1051,7 +1062,8 @@
           "requires": [
             "read"
           ],
-          "mode": "always"
+          "mode": "always",
+          "result_from": "files"
         }
       ],
       "platform_capabilities": [
@@ -1190,7 +1202,8 @@
           "requires": [
             "read"
           ],
-          "mode": "always"
+          "mode": "always",
+          "result_from": "host"
         }
       ],
       "platform_capabilities": [
@@ -1340,7 +1353,8 @@
           "requires": [
             "read"
           ],
-          "mode": "always"
+          "mode": "always",
+          "result_from": "files"
         }
       ],
       "platform_capabilities": [

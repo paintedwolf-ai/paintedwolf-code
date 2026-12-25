@@ -6,7 +6,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/pathnotice"
-	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/pathreads"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 )
@@ -44,7 +44,7 @@ func (f *followedPaths) begin(ctx context.Context, sub *queryengine.Subscription
 	}
 	f.mu.Unlock()
 	full := false
-	ctx = recordrelations.WithFollower(ctx, func(path string) error {
+	ctx = pathreads.WithObserver(ctx, func(_ pathreads.Kind, path string) error {
 		_, err := set.Arm(path)
 		if errors.Is(err, pathnotice.ErrLimit) {
 			full = true

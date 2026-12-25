@@ -16,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/pathreads"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -119,6 +120,9 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 	}
 	rel := cleanRelPath(target.RelPath)
 	abs := filepath.Join(root.Dir, filepath.FromSlash(rel))
+	if err := pathreads.From(ctx).Entry(abs); err != nil {
+		return DocumentSnapshot{Target: target}, pythonruntime.ErrnoEIO
+	}
 	linfo, lstatErr := os.Lstat(abs)
 	dir := lstatErr == nil && linfo.IsDir()
 	if root.AdmitPath != nil && root.AdmitPath(ctx, rel, false, dir) != nil {
@@ -289,6 +293,9 @@ func (s *HostDocumentStore) StatDocument(ctx context.Context, target pythonrunti
 		if root.AdmitPath != nil && root.AdmitPath(ctx, rel, false, true) != nil {
 			return DocumentSnapshot{Target: target}, pythonruntime.ErrnoEACCES
 		}
+		if err := pathreads.From(ctx).Entry(root.Dir); err != nil {
+			return DocumentSnapshot{Target: target}, pythonruntime.ErrnoEIO
+		}
 		info, err := os.Stat(root.Dir)
 		if err != nil {
 			return DocumentSnapshot{Target: target}, mapOSErrno(err)
@@ -320,6 +327,9 @@ func (s *HostDocumentStore) ListDir(ctx context.Context, target pythonruntime.Ca
 	if root.AdmitPath != nil && root.AdmitPath(ctx, rel, false, true) != nil {
 		return nil, pythonruntime.ErrnoEACCES
 	}
+	if err := pathreads.From(ctx).Listing(filepath.Join(root.Dir, filepath.FromSlash(rel))); err != nil {
+		return nil, pythonruntime.ErrnoEIO
+	}
 	readRoot, err := fseffect.OpenReadRoot(root.Dir)
 	if err != nil {
 		return nil, mapOSErrno(err)
@@ -337,10 +347,18 @@ func (s *HostDocumentStore) ListDir(ctx context.Context, target pythonruntime.Ca
 	out := make([]pythonruntime.DirEntry, 0, len(entries))
 	for _, e := range entries {
 		child := path.Join(rel, e.Name())
-		if e.Type()&os.ModeSymlink != 0 && root.AdmitListLink != nil {
-			if root.AdmitListLink(child) != nil {
-				continue
-			}
+		if root.AdmitPath != nil && root.AdmitPath(ctx, child, false, e.IsDir()) != nil {
+			continue
+		}
+		link := e.Type()&os.ModeSymlink != 0 && root.AdmitListLink != nil
+		if link && root.AdmitListLink(child) != nil {
+			continue
+		}
+		// The listing tells each entry's mode, and whether a link leads anywhere.
+		if err := pathreads.From(ctx).Entry(filepath.Join(root.Dir, filepath.FromSlash(child))); err != nil {
+			return nil, pythonruntime.ErrnoEIO
+		}
+		if link {
 			if _, statErr := readRoot.Stat(filepath.FromSlash(child), true, nil); statErr != nil {
 				if errors.Is(statErr, fs.ErrNotExist) ||
 					errors.Is(statErr, fseffect.ErrSymlink) ||
@@ -349,9 +367,6 @@ func (s *HostDocumentStore) ListDir(ctx context.Context, target pythonruntime.Ca
 				}
 				return nil, mapOSErrno(statErr)
 			}
-		}
-		if root.AdmitPath != nil && root.AdmitPath(ctx, child, false, e.IsDir()) != nil {
-			continue
 		}
 		info, ierr := e.Info()
 		var mode fs.FileMode

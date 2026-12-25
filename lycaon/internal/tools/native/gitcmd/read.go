@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/pathreads"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -23,6 +26,7 @@ type command struct {
 	config                []string
 	args                  []string
 	beforeDash, afterDash []string
+	movesWithTime         bool
 }
 
 // allowedConfig are the -c overrides a command may set, keyed by lowercase
@@ -67,7 +71,7 @@ func (c *command) configValue(key string) string {
 // after the subcommand; only global options are taken apart.
 func parseCommand(spec toolcontract.CommandSpecification, argv commandprogram.Fields, bound commandprogram.BoundArgv) (*command, error) {
 	names := strings.Fields(spec.Name)
-	c := &command{spec: spec}
+	c := &command{spec: spec, movesWithTime: movesWithTime(bound)}
 	i := 1
 	for i < len(argv) && argv[i].Value != names[1] {
 		word := argv[i].Value
@@ -275,6 +279,36 @@ func formatPlaceholders(spec toolcontract.CommandSpecification, bound commandpro
 	return nil
 }
 
+// movesWithTime reports a revision, date format or placeholder that Git reads
+// against the present time.
+func movesWithTime(bound commandprogram.BoundArgv) bool {
+	for _, option := range bound.Options("--date") {
+		for _, value := range option.Values {
+			if strings.HasPrefix(value.Value, "relative") || strings.HasPrefix(value.Value, "human") {
+				return true
+			}
+		}
+	}
+	for _, option := range bound.Options("--format") {
+		for _, value := range option.Values {
+			for _, placeholder := range []string{"%ar", "%cr", "%ah", "%ch", ":relative", ":human"} {
+				if strings.Contains(value.Value, placeholder) {
+					return true
+				}
+			}
+		}
+	}
+	return slices.ContainsFunc(bound.Operands().Values(), func(revision string) bool {
+		_, selector, found := strings.Cut(revision, "@{")
+		selector, _, _ = strings.Cut(selector, "}")
+		if !found || slices.Contains([]string{"u", "upstream", "push"}, strings.ToLower(selector)) {
+			return false
+		}
+		_, err := strconv.Atoi(selector)
+		return err != nil
+	})
+}
+
 func has(bound commandprogram.BoundArgv, key string) bool {
 	_, ok := bound.Last(key)
 	return ok
@@ -289,6 +323,9 @@ func operandInvalid(spec toolcontract.CommandSpecification, word, expected strin
 // Git's own fatal messages and status 128 stand for a missing -C directory
 // or a directory outside any repository.
 func (p Prepared) run(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (int, error) {
+	if p.command.movesWithTime {
+		pathreads.From(ctx).Unfollowed()
+	}
 	stderr := streams.Error
 	if stderr == nil {
 		stderr = io.Discard

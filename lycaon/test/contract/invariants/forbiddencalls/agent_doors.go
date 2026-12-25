@@ -150,7 +150,50 @@ var agentDoors = []invariants.Invariant{{
 			}, rawFilesystemTargets...)
 		}
 	},
+}, {
+	// A run of a read-only command is repeated when something it read changes.
+	// Paths bound by ProgramPaths report their reads; a direct open does not.
+	Name:    "read-only-commands-read-through-bound-paths",
+	Anchors: []invariants.Anchor{invariants.Decl("internal/tools/projectpaths", "BoundPath"), invariants.Func("internal/pathreads", "WithObserver")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/tools/native/search/walk.go:readRoot", Reason: "opens a project root to hold it; folders and files below it are bound and report themselves"},
+		{Key: "internal/tools/native/search/worktree_catalog.go:resolveDir", Reason: "chooses which index describes a file that is already reported; the result does not depend on it"},
+	},
+	Check: func(r *invariants.Run) {
+		for _, f := range r.GoFiles(invariants.Production, readOnlyCommandPackages...) {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if !r.Exempt(f.Site(ref.Pos)) {
+					r.Report("%s uses %s: bind the path with ProgramPaths and read through it", f.Site(ref.Pos), ref.Object)
+				}
+			}, unreportedReadTargets...)
+		}
+	},
 }}
+
+// readOnlyCommandPackages hold the commands that read and change nothing.
+var readOnlyCommandPackages = []string{
+	"internal/tools/native/literal",
+	"internal/tools/native/search",
+	"internal/tools/native/textutil",
+	"internal/tools/native/jq",
+	"internal/tools/native/query",
+}
+
+var unreportedReadTargets = []invariants.Identity{
+	{Pkg: "os", Name: "Stat"},
+	{Pkg: "os", Name: "Lstat"},
+	{Pkg: "os", Name: "Readlink"},
+	{Pkg: "os", Name: "ReadDir"},
+	{Pkg: "github.com/lycaon/lycaon/internal/fseffect", Name: "OpenRead"},
+	{Pkg: "github.com/lycaon/lycaon/internal/fseffect", Name: "OpenReadRoot"},
+	{Pkg: nativeSourceviewPkg, Name: "ReadContentCapped"},
+	{Pkg: nativeSourceviewPkg, Name: "ReadContentCappedFromRoot"},
+	{Pkg: nativeSourceviewPkg, Name: "ReadContentWithStatCapped"},
+	{Pkg: nativeSourceviewPkg, Name: "ReadTextDocument"},
+	{Pkg: nativeSourceviewPkg, Name: "ReadTextDocumentWithStat"},
+}
+
+const nativeSourceviewPkg = "github.com/lycaon/lycaon/internal/tools/native/sourceview"
 
 const extpacksPkg = "github.com/lycaon/lycaon/internal/extpacks"
 

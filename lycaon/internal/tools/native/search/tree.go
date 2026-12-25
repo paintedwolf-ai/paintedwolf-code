@@ -48,7 +48,7 @@ const (
 
 func runTree(inv *invocation) error {
 	r := &treeRun{inv: inv, walker: newWalker(inv), full: inv.flag("-f"), json: inv.flag("-J"), level: -1,
-		selection: treeSelection{all: inv.flag("-a"), dirsOnly: inv.flag("-d"), gitignore: inv.flag("--gitignore"), ignores: ignoreScopes{}}}
+		selection: treeSelection{all: inv.flag("-a"), dirsOnly: inv.flag("-d"), gitignore: inv.flag("--gitignore"), ignores: newIgnoreScopes(inv.ctx)}}
 	defer r.walker.close()
 	if value, ok := inv.value("-L"); ok {
 		level, err := strconv.Atoi(value)
@@ -153,7 +153,11 @@ func (r *treeRun) list(dir entry, display string, depth int) ([]treeNode, bool, 
 	}
 	var out []treeNode
 	for _, child := range children {
-		if !r.selection.admit(child) {
+		admitted, err := r.selection.admit(child)
+		if err != nil {
+			return nil, false, err
+		}
+		if !admitted {
 			continue
 		}
 		node := treeNode{e: child, display: child.name}
@@ -179,21 +183,17 @@ func (r *treeRun) list(dir entry, display string, depth int) ([]treeNode, bool, 
 }
 
 // admit decides one walked entry.
-func (s treeSelection) admit(e entry) bool {
+func (s treeSelection) admit(e entry) (bool, error) {
 	matches := func(re *regexp.Regexp) bool { return re.MatchString(e.name) }
 	switch {
-	case !s.all && strings.HasPrefix(e.name, "."):
-		return false
-	case s.dirsOnly && !e.dir():
-		return false
-	case slices.ContainsFunc(s.exclude, matches):
-		return false
+	case !s.all && strings.HasPrefix(e.name, "."), s.dirsOnly && !e.dir(), slices.ContainsFunc(s.exclude, matches):
+		return false, nil
 	case len(s.include) > 0 && !e.dir() && !slices.ContainsFunc(s.include, matches):
-		return false
-	case s.gitignore && !s.ignores.admit(e):
-		return false
+		return false, nil
+	case s.gitignore:
+		return s.ignores.admit(e)
 	}
-	return true
+	return true, nil
 }
 
 func (r *treeRun) report() string {

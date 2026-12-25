@@ -9,7 +9,7 @@ import (
 // execution, at the start of the statement that contains it.
 type Construct struct {
 	// Kind is "system", "output-pipe", "input-pipe", "getline-file",
-	// "output-file" or "regex".
+	// "output-file", "clock" or "regex".
 	Kind string
 	// Regex is the literal pattern text of a "regex" construct.
 	Regex  string
@@ -18,8 +18,8 @@ type Construct struct {
 }
 
 // Constructs lists every system() call, command pipe in either direction,
-// getline from a file, print or printf redirection to a file, and regex
-// literal, in source order. It inspects the parsed program only.
+// getline from a file, print or printf redirection to a file, srand() from the
+// clock, and regex literal, in source order. It inspects the parsed program only.
 func (p *Program) Constructs() []Construct {
 	v := &inspector{}
 	for _, stmts := range p.Begin {
@@ -56,6 +56,9 @@ func (v *inspector) Visit(node ast.Node) ast.Visitor {
 	case *ast.CallExpr:
 		if n.Func == lexer.F_SYSTEM {
 			v.add("system", "")
+		}
+		if n.Func == lexer.F_SRAND && len(n.Args) == 0 {
+			v.add("clock", "")
 		}
 	case *ast.GetlineExpr:
 		if n.Command != nil {

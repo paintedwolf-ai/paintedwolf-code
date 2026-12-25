@@ -143,6 +143,7 @@ func relationToSpec(r recordrelations.Relation) sqlshape.RelationSpec {
 	spec.CoalesceNewest = w.Coalesce == "newest"
 	spec.SubscriptionScoped = w.SubscriptionScoped
 	spec.SnapshotScoped = slices.Clone(w.SnapshotScoped)
+	spec.RequiresTarget, spec.TargetColumn = w.Target != "", w.Target
 
 	for _, inp := range w.RevisionInputs {
 		spec.RevisionInputs = append(spec.RevisionInputs, revisionInput(inp))

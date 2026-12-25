@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
+	"github.com/lycaon/lycaon/internal/pathreads"
 )
 
 // Ignore rules apply even outside a repository.
@@ -94,10 +95,10 @@ func parseIgnore(data []byte, domain []string) []gitignore.Pattern {
 	return out
 }
 
-func directoryPatterns(rootAbs, relDir string) []gitignore.Pattern {
+func directoryPatterns(rootAbs, relDir string, reads pathreads.Observer) ([]gitignore.Pattern, error) {
 	root, err := os.OpenRoot(rootAbs)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	defer func() { _ = root.Close() }()
 	baseRel := ""
@@ -107,12 +108,17 @@ func directoryPatterns(rootAbs, relDir string) []gitignore.Pattern {
 		domain = strings.Split(relDir, "/")
 	}
 	var out []gitignore.Pattern
-	if relDir == "." || relDir == "" {
-		out = append(out, ignorePatternsFromRoot(root, repoLocalExclude, nil)...)
+	files := []string{filepath.Join(baseRel, gitIgnoreName), filepath.Join(baseRel, plainIgnore)}
+	if baseRel == "" {
+		files = append([]string{repoLocalExclude}, files...)
 	}
-	out = append(out, ignorePatternsFromRoot(root, filepath.Join(baseRel, gitIgnoreName), domain)...)
-	out = append(out, ignorePatternsFromRoot(root, filepath.Join(baseRel, plainIgnore), domain)...)
-	return out
+	for _, file := range files {
+		if err := reads.Entry(filepath.Join(rootAbs, file)); err != nil {
+			return nil, err
+		}
+		out = append(out, ignorePatternsFromRoot(root, file, domain)...)
+	}
+	return out, nil
 }
 
 // Deeper files and later patterns take precedence.

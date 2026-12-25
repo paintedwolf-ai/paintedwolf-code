@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/tools"
 	"io"
 	"strconv"
 	"strings"
@@ -14,6 +13,8 @@ import (
 	"github.com/itchyny/gojq"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/pathreads"
+	"github.com/lycaon/lycaon/internal/tools"
 	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
@@ -108,7 +109,7 @@ func runJqProgram(inv *invocation, dialect jqDialect) error {
 		inv.status = jqUsage
 		return nil
 	}
-	program, err := nativejq.CompileProgram(args.query, nativejq.ProgramOptions{Variables: variables, Inputs: stream, Environ: inv.request.Environment, Stderr: inv.stderr, Position: stream.current})
+	program, err := nativejq.CompileProgram(args.query, nativejq.ProgramOptions{Variables: variables, Inputs: stream, Environ: inv.request.Environment, Stderr: inv.stderr, Position: stream.current, Unfollowed: pathreads.From(inv.ctx).Unfollowed})
 	if err != nil {
 		_, _ = fmt.Fprintf(inv.stderr, "jq: error: %s\njq: 1 compile error\n", err)
 		inv.status = jqCompile

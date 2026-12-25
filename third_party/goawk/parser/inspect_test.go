@@ -10,7 +10,7 @@ import (
 func TestConstructsListsRefusableFeaturesInSourceOrder(t *testing.T) {
 	src := `BEGIN { system("x") }
 /re+/ { print > "f"; printf "%s" | "sort"; "cmd" | getline; getline v < "file" }
-function g() { print >> "f" }`
+function g() { print >> "f"; srand(1); srand() }`
 	program, err := parser.ParseProgram([]byte(src), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -22,7 +22,7 @@ function g() { print >> "f" }`
 			t.Fatalf("construct without a position: %+v", c)
 		}
 	}
-	want := []string{"system:", "regex:re+", "output-file:", "output-pipe:", "input-pipe:", "getline-file:", "output-file:"}
+	want := []string{"system:", "regex:re+", "output-file:", "output-pipe:", "input-pipe:", "getline-file:", "output-file:", "clock:"}
 	if !reflect.DeepEqual(kinds, want) {
 		t.Fatalf("constructs %q, want %q", kinds, want)
 	}

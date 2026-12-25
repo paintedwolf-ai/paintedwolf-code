@@ -139,3 +139,18 @@ func curlModeFromBound(spec toolcontract.CommandSpecification, bound commandprog
 	}
 	return CurlTransferMode(managedCookies, hasCaptures, dests...)
 }
+
+// ResultSource returns what the result of a bound read-only form depends on, or
+// "" for a mode that does more than read. Words that do not bind have the host
+// as their source if the mode has any form that does.
+func ResultSource(spec toolcontract.CommandSpecification, mode string, argv commandprogram.Fields) toolcontract.ResultSource {
+	effect, ok := spec.Effect(mode)
+	if !ok || len(effect.HostResultWhen) == 0 {
+		return effect.ResultFrom
+	}
+	bound, err := BindSearchArgv(spec, argv)
+	if err != nil {
+		return toolcontract.ResultFromHost
+	}
+	return effect.ResultSource(Facts(bound))
+}

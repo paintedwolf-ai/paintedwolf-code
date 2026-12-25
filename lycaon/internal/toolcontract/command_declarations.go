@@ -316,7 +316,10 @@ func (c CommandSpecification) validateDeclarations() error {
 	}
 	var whens [][]ModeCondition
 	for _, effect := range c.Effects {
-		whens = append(whens, effect.When)
+		whens = append(whens, effect.When, effect.HostResultWhen)
+		if err := effect.validateResultSource(); err != nil {
+			return fmt.Errorf("command %q: %w", c.Name, err)
+		}
 	}
 	for _, mode := range c.OperationModes {
 		whens = append(whens, mode.When)

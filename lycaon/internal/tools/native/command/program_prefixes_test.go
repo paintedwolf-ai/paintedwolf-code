@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -65,7 +66,7 @@ func TestPrefixedCommandIsTheInnerArgv(t *testing.T) {
 		spec := specs[argv[0].Value]
 		bound, err := commandprogram.CatalogBinder{}.Bind(spec, argv)
 		testutil.FailErr(t, "bind "+tc.argv, err)
-		if got := strings.Join(prefixedCommand(spec.Name, bound).Values(), " "); got != tc.inner {
+		if got := strings.Join(commandmode.PrefixedArgv(spec.Name, bound).Values(), " "); got != tc.inner {
 			t.Errorf("%q inner = %q, want %q", tc.argv, got, tc.inner)
 		}
 	}
