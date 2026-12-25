@@ -84,16 +84,7 @@ The reference is stable while values are versioned: replacing a value keeps the 
 
 Credential files (`.env`, keys, cloud and registry configuration) are indexed per root, and their values become exact screening evidence for the project. A value the model wrote into one from its own arguments, recorded at the write, is not harvested back, because a card would ask the person to approve the model's own output.
 
-[`credential-files.yaml`](../lycaon/config/packs/painted-wolf/security/host/credential-files.yaml) is the only list of names judged in any folder, compared without regard to letter case and through links. Places in the home folder such as `~/.ssh` stand in the ask catalog and the detection packs. At Balanced and Strict:
-
-- Writing any listed file asks, also inside a project. Reading a private key, a key store or a credential file asks as well, `.kube/config` and `.docker/config.json` included. Reading `.npmrc` or `.pypirc` does not, because tools read them on ordinary runs and their values are screened.
-- Examples without values ask for nothing. Only a `.env` name may carry `example` or `sample` in its middle; `www.example.com.pem` is a key.
-- A `.pem` or `id_*` file that holds only certificates, public keys or parameters is read without a question. One that holds a private key, or that does not show what it is, asks.
-- A folder with a listed name, such as `src/credentials`, asks for nothing.
-- A public key such as `id_ed25519.pub` asks for nothing unless a private key is stored under that name.
-- `certifi/cacert.pem` is read freely. Writing it asks, because it decides which servers a program trusts.
-
-Registered are bindings such as `NAME=value`, the strings of a JSON or YAML document and the body of a PEM private key. The published text fields of a JSON credential file, such as `token_uri`, stay out. Key stores such as `*.p12` are not opened, so their values are not known to screening. While the other files cannot be indexed, tool calls in the project are refused, so no program reads such a file unscreened; a file over the size limit is named in the message.
+[`credential-files.yaml`](../lycaon/config/packs/painted-wolf/security/host/credential-files.yaml) is the single case-insensitive list of credential file names, groups, and exemptions; oversized files are named in coverage errors.
 
 - **Opening a workspace.** A repeated opening notification costs no extra walk when the same watcher has continuously covered the root since the recorded opening. Missing provenance, a new boot or lost events require reconciliation before admission.
 - **Changes.** Unrelated content edits can advance the event counter without a directory walk. The index groups overlapping structural changes into one walk per affected subtree. Changes arriving after that batch remain pending.

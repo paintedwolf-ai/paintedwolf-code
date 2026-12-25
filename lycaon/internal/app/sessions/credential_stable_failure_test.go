@@ -147,8 +147,12 @@ func coverageJoinFailurePass(t *testing.T, files *credentialFiles, joined <-chan
 func coverageCheckCoverageError(t *testing.T, err error, reason string) {
 	t.Helper()
 	var issue *projectroot.CoverageIssue
-	if !errors.As(err, &issue) || issue.Reason != reason || strings.Contains(err.Error(), "protected-fixture") || strings.Contains(err.Error(), ".env") {
-		t.Fatalf("unexpected or unsafe coverage failure (%T)", err)
+	leakedName := strings.Contains(err.Error(), ".env")
+	if reason == projectroot.CoverageReasonOversizedFile {
+		leakedName = !leakedName
+	}
+	if !errors.As(err, &issue) || issue.Reason != reason || strings.Contains(err.Error(), "protected-fixture") || leakedName {
+		t.Fatalf("unexpected or unsafe coverage failure (%T): %v", err, err)
 	}
 }
 

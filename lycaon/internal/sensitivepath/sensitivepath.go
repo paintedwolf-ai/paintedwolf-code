@@ -83,7 +83,7 @@ type Match struct {
 // the absolute path is not such a file: a folder is judged by what is in it,
 // and certificates and public keys are no secret.
 func (m Match) saysNothingOf(path string) bool {
-	return m.readName && (isFolder(path) || m.unlessPublic && protectedpath.StoresOnlyPublicParts(path))
+	return isFolder(path) || m.readName && m.unlessPublic && protectedpath.StoresOnlyPublicParts(path)
 }
 
 func isFolder(path string) bool {
