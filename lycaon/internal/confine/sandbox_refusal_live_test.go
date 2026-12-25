@@ -379,6 +379,7 @@ func TestDirectoryCreationRefusalIsIdentifiedAcrossLocations(t *testing.T) {
 	const (
 		mkdirScript = "import os, sys\nos.mkdir(sys.argv[1])\n"
 		fileScript  = "import os, sys\nfd = os.open(sys.argv[1], os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)\nos.close(fd)\n"
+		fromInside  = "import os, sys\nos.chdir(os.path.dirname(sys.argv[1]))\nsys.argv[1] = os.path.basename(sys.argv[1])\n"
 	)
 
 	t.Run("inside writable root succeeds", func(t *testing.T) {
@@ -413,6 +414,8 @@ func TestDirectoryCreationRefusalIsIdentifiedAcrossLocations(t *testing.T) {
 		}{
 			{name: "folder", script: mkdirScript, directory: true},
 			{name: "file", script: fileScript, directory: false},
+			{name: "folder-from-inside", script: fromInside + mkdirScript, directory: true},
+			{name: "file-from-inside", script: fromInside + fileScript, directory: false},
 		} {
 			t.Run(place.name+"/"+tc.name, func(t *testing.T) {
 				target := filepath.Join(place.dir, "probe-"+tc.name)
