@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
@@ -89,7 +90,8 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 	f := newRoutesFixture(t, nil)
 	ctx := t.Context()
 	wfMgr := f.handler.RunControl.Workflows
-	sess := f.createSession(t)
+	sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureOrchestrate)
+	testutil.FailErr(t, "CreateForProject", err)
 
 	sqlDB := f.sessions.DB()
 	records := workerrecords.New(sqlDB)
@@ -157,6 +159,9 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
+		},
+		ParentWorkerReading: func(_ context.Context, s *wire.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ParentReading{CoordinatorSessionID: s.ID, Known: true}, nil
 		},
 		WorkflowSource: &loopwake.WorkflowDomains{
 			Runs:        wfMgr.Store.Runs,
