@@ -162,8 +162,15 @@ func TestEveryReaderSeesHowResultsMergeNow(t *testing.T) {
 func TestAFolderAnotherResultReplacesOrdersThem(t *testing.T) {
 	h := newHost(t)
 	write(t, filepath.Join(h.roots["root-a"], "listed.txt"), "one\ntwo\nthree\n")
+	write(t, filepath.Join(h.roots["root-a"], "made", "before.txt"), "before\n")
 	fills := h.handle(t, h.stage(t, "fills", nil, map[string]string{"listed.txt": "zero\none\ntwo\nthree\n", "made/inside.txt": "inside\n"}))
-	replaces := h.handle(t, h.stage(t, "replaces", nil, map[string]string{"listed.txt": "one\ntwo\nthree\nfour\n", "made": "a file\n"}))
+	w := h.hire(t, "replaces")
+	h.start(t, w, nil)
+	write(t, h.edit(t, w, "root-a", "listed.txt"), "one\ntwo\nthree\nfour\n")
+	testutil.FailErr(t, "remove folder", os.RemoveAll(h.edit(t, w, "root-a", "made")))
+	write(t, h.edit(t, w, "root-a", "made"), "a file\n")
+	h.finish(t, w)
+	replaces := h.handle(t, w)
 	other := map[string]string{fills: replaces, replaces: fills}
 	tasks, err := h.services.Tasks.ListBySession(t.Context(), "", coordinator)
 	testutil.FailErr(t, "list tasks", err)
