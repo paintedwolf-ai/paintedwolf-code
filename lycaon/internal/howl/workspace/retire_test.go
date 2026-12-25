@@ -127,6 +127,11 @@ func TestCanceledRequestLeavesDatabasesOpen(t *testing.T) {
 	for round := range 2 {
 		for cut := range checks {
 			_, canceled := save(cut)
+			var attached int
+			testutil.FailErr(t, "list databases", d.ledger.db.QueryRowContext(t.Context(), "SELECT count(*) FROM pragma_database_list WHERE name='durable'").Scan(&attached))
+			if attached != 0 {
+				t.Fatalf("round %d, canceled at check %d of %d (%v): the saved names stay attached", round, cut, checks, canceled)
+			}
 			if _, err := save(plenty); err != nil {
 				t.Fatalf("round %d, canceled at check %d of %d (%v): the next request: %v", round, cut, checks, canceled, err)
 			}

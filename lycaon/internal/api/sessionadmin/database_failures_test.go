@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -67,6 +69,28 @@ func TestDatabaseFailureHasOneAnswerForEachCause(t *testing.T) {
 				t.Fatalf("answer = %d %s", rec.Code, rec.Body.String())
 			}
 		})
+	}
+}
+
+// A person reads the notice, not the handler's own words. Each reason to leave
+// the source alone has a notice of its own, because each needs another step.
+func TestSourceRefusalNoticeSaysWhy(t *testing.T) {
+	cfg, err := usernotice.LoadNoticeDir(filepath.Join("..", "..", "..", "config", "packs", "painted-wolf", "platform", "host", "user-notices"))
+	testutil.FailErr(t, "load notices", err)
+	s := Lifecycle{responses: &httpio.Responder{Logger: slog.New(slog.DiscardHandler), Notices: usernotice.NewCatalog(cfg)}}
+	said := map[string]relation.ReviewReason{}
+	for _, reason := range []relation.ReviewReason{"", relation.ReasonDestinationScope, relation.ReasonDestinationReadOnly, relation.ReasonDestinationTooLarge, relation.ReasonDestinationUnavailable, relation.ReasonIncompleteSource} {
+		rec := httptest.NewRecorder()
+		s.databaseFailure(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil), &workspace.SourceError{Reason: reason})
+		var failure wire.ErrorResponse
+		testutil.FailErr(t, "decode answer", json.Unmarshal(rec.Body.Bytes(), &failure))
+		if failure.Message == "" || failure.Details["reason"] != string(reason) {
+			t.Errorf("reason %q: %s", reason, rec.Body.String())
+		}
+		if other, repeated := said[failure.Message]; repeated {
+			t.Errorf("reasons %q and %q read the same", reason, other)
+		}
+		said[failure.Message] = reason
 	}
 }
 

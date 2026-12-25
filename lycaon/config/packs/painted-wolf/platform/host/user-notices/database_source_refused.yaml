@@ -1,11 +1,45 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
+title: Source files not changed
+message: >-
+  {% if reason == "destination_read_only" -%}
+  A file in this proposal is read-only.
+  {%- elif reason == "destination_scope" -%}
+  This chat may not change a file in this proposal.
+  {%- elif reason == "destination_too_large" -%}
+  A file in this proposal is larger than the editing limit.
+  {%- elif reason == "destination_unavailable" -%}
+  A file in this proposal is not available to this chat.
+  {%- elif reason == "incomplete_source" -%}
+  The source could not be analyzed in full, so this proposal could not be
+  checked against it.
+  {%- else -%}
+  The source files of this proposal cannot be changed now.
+  {%- endif %}
+suggested_action: >-
+  {% if reason == "destination_read_only" -%}
+  Make the file writable, then apply the proposal again.
+  {%- else -%}
+  Open the proposal to see its state.
+  {%- endif %}
 context_schema:
   optional:
     - reason
-title: Source files not changed
-message: The source files of this proposal cannot be changed now.
-suggested_action: Open the proposal to see its state.
 scenarios:
   - id: default
     vars: {}
+  - id: read_only
+    vars:
+      reason: destination_read_only
+  - id: scope
+    vars:
+      reason: destination_scope
+  - id: too_large
+    vars:
+      reason: destination_too_large
+  - id: unavailable
+    vars:
+      reason: destination_unavailable
+  - id: incomplete_source
+    vars:
+      reason: incomplete_source

@@ -27,7 +27,7 @@ func (s *Lifecycle) databaseFailure(w http.ResponseWriter, r *http.Request, err 
 	kind := shell.Kind(err)
 	switch {
 	case changing:
-		s.responses.FailDetails(w, wire.ApiErrorCodeDatabaseSourceRefused, map[string]any{"reason": source.Reason}, "the source files of the proposal cannot be changed or checked now")
+		s.responses.FailDetails(w, wire.ApiErrorCodeDatabaseSourceRefused, map[string]any{"reason": string(source.Reason)}, "the proposal cannot change its files yet")
 	case errors.Is(err, workspace.ErrConflict):
 		s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id was already used for a different database operation")
 	case kind == shell.Uncertain || kind == shell.AlreadyPublished:
@@ -63,7 +63,7 @@ type databaseOperation struct{ session, id string }
 func (s *Lifecycle) beginDatabaseOperation(w http.ResponseWriter, session, id string) (end func(), ok bool) {
 	key := databaseOperation{session: session, id: id}
 	if _, running := s.databaseOperations.LoadOrStore(key, struct{}{}); running {
-		s.responses.Fail(w, wire.ApiErrorCodeDatabaseCommitUnconfirmed, "the change is still being saved; check it again in a moment")
+		s.responses.Fail(w, wire.ApiErrorCodeDatabaseCommitUnconfirmed, "the change may still be saved; check it before starting another one")
 		return nil, false
 	}
 	return func() { s.databaseOperations.Delete(key) }, true
