@@ -129,7 +129,7 @@ func (p *watchQueryPump) Run(ctx context.Context) error {
 			if !ok {
 				return errWatchEventsClosed
 			}
-			if stores := observedStoresForEvent(event.Topic); len(stores) > 0 && (event.Topic != wire.EventTopicEditorDocument || p.changesDraft(event)) {
+			if stores := observedStoresForEvent(event); len(stores) > 0 && (event.Topic != wire.EventTopicEditorDocument || p.changesDraft(event)) {
 				p.observe(stores, p.scopes(ctx, event))
 			}
 		case <-p.wake:
@@ -164,7 +164,7 @@ func (p *watchQueryPump) drainAndStep(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		for _, row := range rows {
+		for _, row := range p.byProject(ctx, rows) {
 			p.engine.SignalHostAdvance(row)
 		}
 		if len(rows) < watchQueryWakeBatch {

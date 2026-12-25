@@ -178,6 +178,9 @@ func (c workConnector) Connect(ctx context.Context) (driver.Conn, error) {
 		if conn.observe != nil || conn.revTracker != nil {
 			conn.writes = append(conn.writes, TableWrite{Table: d.TableName, Op: preUpdateOps[d.Op]})
 		}
+		if conn.revTracker != nil {
+			conn.notePlace(strings.ToLower(d.TableName), preUpdateOps[d.Op], &d)
+		}
 	})
 	inner.RegisterCommitHook(func() int32 {
 		// Fail-closed invariant: no write to a watched table may ever commit
@@ -214,8 +217,11 @@ type workConn struct {
 	unobservedWriteAborted bool
 	txCausalIDs            []string
 	// writes are the open transaction's table writes, kept only when observed.
-	writes     []TableWrite
-	statements statementCache
+	writes []TableWrite
+	// places are where the open transaction's watched rows can be seen.
+	places       map[string]*touchedPlaces
+	placeColumns placeColumns
+	statements   statementCache
 }
 
 func (c *workConn) settle(committed bool) {
@@ -227,6 +233,7 @@ func (c *workConn) settle(committed bool) {
 		c.observe(c.writes)
 	}
 	c.writes = c.writes[:0]
+	clear(c.places)
 	if committed {
 		changed := c.changed - c.settled
 		processWork.noteCommit(changed)

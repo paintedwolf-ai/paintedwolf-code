@@ -125,13 +125,16 @@ func (b *serveBuilder) followProjectFiles(ctx context.Context, projectID string)
 }
 
 const (
-	sourceCatalogStore = "source_catalog"
-	repositoryStore    = "repository"
+	sourceCatalogStore  = "source_catalog"
+	repositoryStore     = "repository"
+	repositoryRefsStore = "repository_refs"
 )
 
 // observedStoresForEvent lists the observed stores an event advances.
-func observedStoresForEvent(topic wire.EventTopic) []string {
-	return slices.DeleteFunc(observedStores(), func(store string) bool { return !eventTopicAdvancesObservedStore(topic, store) })
+func observedStoresForEvent(event wire.EventEnvelope) []string {
+	return slices.DeleteFunc(observedStores(), func(store string) bool {
+		return !eventTopicAdvancesObservedStore(event.Topic, store) || store == repositoryRefsStore && changesOnlyFiles(event)
+	})
 }
 
 // observedStores lists the stores the catalog's watch contracts observe through
@@ -161,6 +164,8 @@ func eventTopicAdvancesObservedStore(topic wire.EventTopic, store string) bool {
 		return topic == wire.EventTopicSourceChanged || topic == wire.EventTopicSourceOperation || topic == wire.EventTopicSourceIndex
 	case repositoryStore:
 		return topic == wire.EventTopicSourceChanged || topic == wire.EventTopicSourceOperation || topic == wire.EventTopicEditorDocument
+	case repositoryRefsStore:
+		return topic == wire.EventTopicSourceChanged || topic == wire.EventTopicSourceOperation
 	default:
 		return false
 	}

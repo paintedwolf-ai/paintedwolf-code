@@ -1,12 +1,14 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -68,6 +70,57 @@ func TestSubscriptionScopesFollowSharedFiles(t *testing.T) {
 		}
 		if !slices.Equal(reached, tc.want) {
 			t.Errorf("%s reached %v, want %v", tc.name, reached, tc.want)
+		}
+	}
+}
+
+// A scan in a folder reaches the projects that hold the folder and those that
+// share any folder with one of them. A folder that nobody holds reaches all.
+func TestWatchedScansReachTheProjectsOfTheirFolder(t *testing.T) {
+	folder := func(name string) project.Root { return project.Root{ID: name, Path: filepath.Join(t.TempDir(), name)} }
+	shared, second, apart, outside := folder("shared"), folder("second"), folder("apart"), project.Root{ID: "outside"}
+	projects := []project.Project{
+		{ID: "p", Roots: []project.Root{shared, outside}},
+		{ID: "both", Roots: []project.Root{shared, second, outside}},
+		{ID: "apart", Roots: []project.Root{apart, outside}},
+	}
+	pump := &watchQueryPump{projects: func(context.Context) ([]project.Project, error) { return projects, nil }}
+	for _, tc := range []struct {
+		row  db.WakeWorkRow
+		want []string
+	}{
+		{db.WakeWorkRow{Folder: second.Path}, []string{"p", "both"}},
+		{db.WakeWorkRow{Folder: apart.Path}, []string{"apart"}},
+		{db.WakeWorkRow{Folder: filepath.Join(t.TempDir(), "gone")}, []string{""}},
+		{db.WakeWorkRow{ProjectID: "p"}, []string{"p"}},
+		{db.WakeWorkRow{}, []string{""}},
+	} {
+		var reached []string
+		for _, row := range pump.byProject(t.Context(), []db.WakeWorkRow{tc.row}) {
+			reached = append(reached, row.ProjectID)
+		}
+		if !slices.Equal(reached, tc.want) {
+			t.Errorf("%+v reached %q, want %q", tc.row, reached, tc.want)
+		}
+	}
+}
+
+// A file's change leaves the branches alone, so it wakes git_status and not
+// git_refs. A moved branch and an event that lost its detail wake both.
+func TestWatchedRefsChangeOnlyWithTheRepository(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data string
+		refs bool
+	}{
+		{"file", `{"project_id":"p","changes":[{"root_id":"r","path":"a"}]}`, false},
+		{"commit", `{"project_id":"p","git_changed":true}`, true},
+		{"resync", `{"project_id":"p","resync":true}`, true},
+		{"unreadable", `{`, true},
+	} {
+		stores := observedStoresForEvent(wire.EventEnvelope{Topic: wire.EventTopicSourceChanged, Data: []byte(tc.data)})
+		if !slices.Contains(stores, repositoryStore) || slices.Contains(stores, repositoryRefsStore) != tc.refs {
+			t.Errorf("%s advances %v", tc.name, stores)
 		}
 	}
 }

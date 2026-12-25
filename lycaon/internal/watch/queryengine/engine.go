@@ -565,6 +565,7 @@ func (e *Engine) SignalHostAdvance(row db.WakeWorkRow) {
 		Store:          StoreKey{Database: HostStoreDatabase, Store: row.Store, Table: row.Table},
 		Revision:       row.Revision,
 		CausalWatchIDs: row.CausalWatchIDs,
+		ProjectID:      row.ProjectID,
 	})
 }
 
