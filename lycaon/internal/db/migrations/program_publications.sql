@@ -36,4 +36,4 @@ CREATE TABLE invocation_program_publication_pages (
     page_index INTEGER NOT NULL CHECK (page_index >= 0),
     page_json TEXT NOT NULL CHECK (json_valid(page_json) AND length(CAST(page_json AS BLOB)) <= 1048576),
     PRIMARY KEY (program_id, page_index)
-) STRICT;
+) WITHOUT ROWID, STRICT;
