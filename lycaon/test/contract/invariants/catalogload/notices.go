@@ -129,7 +129,7 @@ var noticeClosure = []invariants.Invariant{{
 	// transcript notice.
 	Name:    "user-notice-transcript-closure",
 	Claim:   "Transcript stop notices and visible transcript notices must agree.",
-	Anchors: []invariants.Anchor{invariants.Named("internal/session/stopping", "PromptNotRestoredCode")},
+	Anchors: []invariants.Anchor{invariants.Package("internal/session/stopping")},
 	Check: func(r *invariants.Run) {
 		pos := r.Declaration("internal/session/stopping", "PromptNotRestoredCode").Pos
 		raised := map[string]token.Pos{stopping.PromptNotRestoredCode: pos}
