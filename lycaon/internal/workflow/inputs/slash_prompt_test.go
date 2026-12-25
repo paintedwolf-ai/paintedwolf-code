@@ -174,3 +174,22 @@ func TestSlashExitEchoesSubmissionIDAndStampsRun(t *testing.T) {
 		t.Fatalf("workflow_run_id = %q want %q", row.WorkflowRunID, active.ID)
 	}
 }
+
+func TestSlashExitStillExitsWhenItsMessageIsStored(t *testing.T) {
+	mgr, sessionID, _, _ := testWorkflowManager(t)
+	ctx := t.Context()
+	_, _, err := mgr.Slash.TrySlashPrompt(ctx, sessionID, "/plan", uuid.NewString())
+	testutil.FailErr(t, "start the workflow", err)
+	exitID := uuid.NewString()
+	testutil.FailErr(t, "store the message", mgr.Transcript.StampAndAppendMessages(ctx, sessionID, api.Message{
+		ID: exitID, Role: api.MessageRoleUser, Content: "/exit",
+	}))
+
+	_, handled, err := mgr.Slash.TrySlashPrompt(ctx, sessionID, "/exit", exitID)
+	testutil.FailErr(t, "run the command again", err)
+	active, err := mgr.Store.Runs.ActiveBySession(ctx, sessionID)
+	testutil.FailErr(t, "read the active workflow", err)
+	if !handled || active != nil {
+		t.Fatalf("handled = %v, active workflow = %+v after the exit ran again", handled, active)
+	}
+}

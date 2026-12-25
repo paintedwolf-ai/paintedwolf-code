@@ -51,14 +51,6 @@ func (m *Service) append(ctx context.Context, sessionID string, msgs []api.Messa
 	return nil
 }
 
-func (m *Service) AppendMessage(ctx context.Context, sessionID string, msg api.Message) (api.Message, error) {
-	rows := []api.Message{msg}
-	if err := m.Append(ctx, sessionID, rows...); err != nil {
-		return api.Message{}, err
-	}
-	return rows[0], nil
-}
-
 func (m *Service) Update(ctx context.Context, sessionID, messageID string, msg api.Message) error {
 	return m.updateWithGuard(ctx, sessionID, messageID, msg, nil)
 }
