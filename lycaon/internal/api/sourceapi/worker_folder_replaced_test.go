@@ -68,7 +68,14 @@ func TestOpenWorkerFolderSurvivesItsReplacement(t *testing.T) {
 				Kind: "tree", ClientID: "window:replaced", WorkspaceID: p.WorkspaceID(),
 				Intent: wire.SourceTreeIntent{ChatID: chat.ID, IncludeWorkers: true},
 			}, chatLocationProjection{}, workers)
-			t.Cleanup(view.close)
+			deadlocked := false
+			t.Cleanup(func() {
+				if deadlocked {
+					view.cancel()
+					return
+				}
+				view.close()
+			})
 
 			key := workeridentity.WorkspaceKey(p.ID, "", jobID)
 			lists := func(path string) func() bool {
@@ -99,6 +106,7 @@ func TestOpenWorkerFolderSurvivesItsReplacement(t *testing.T) {
 			case err := <-shown:
 				testutil.FailErr(t, "show workers again", err)
 			case <-ctx.Done():
+				deadlocked = true
 				t.Fatal("the view waits for itself while it mounts the replaced folder")
 			}
 
