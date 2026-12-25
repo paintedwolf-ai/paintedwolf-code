@@ -2422,6 +2422,14 @@ type Turns struct {
 	ProgressedAt    string         `json:"progressed_at"`
 }
 
+type UndecidedWorkerOverlays struct {
+	ID               string         `json:"id"`
+	ProjectID        string         `json:"project_id"`
+	ParentSessionID  sql.NullString `json:"parent_session_id"`
+	WorkspaceRelpath string         `json:"workspace_relpath"`
+	CreatedAt        string         `json:"created_at"`
+}
+
 type VaultUnlocks struct {
 	ID            string         `json:"id"`
 	ProjectID     string         `json:"project_id"`

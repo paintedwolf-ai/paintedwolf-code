@@ -1406,8 +1406,7 @@ func (q *Queries) ListParkedWorkerWaits(ctx context.Context) ([]ListParkedWorker
 }
 
 const listPendingOverlayWorkerJobs = `-- name: ListPendingOverlayWorkerJobs :many
-SELECT id, parent_session_id FROM worker_jobs
-WHERE status = 'complete' AND merge_status = 'pending'
+SELECT id, parent_session_id FROM undecided_worker_overlays
 ORDER BY created_at, id
 `
 
@@ -1416,7 +1415,7 @@ type ListPendingOverlayWorkerJobsRow struct {
 	ParentSessionID sql.NullString `json:"parent_session_id"`
 }
 
-// ListPendingOverlayWorkerJobs names completed jobs whose overlay awaits promotion.
+// ListPendingOverlayWorkerJobs names jobs whose overlay awaits a decision.
 func (q *Queries) ListPendingOverlayWorkerJobs(ctx context.Context) ([]ListPendingOverlayWorkerJobsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listPendingOverlayWorkerJobs)
 	if err != nil {
@@ -1529,12 +1528,9 @@ func (q *Queries) ListPendingWorkerOutcomeIDsByParent(ctx context.Context, arg L
 }
 
 const listPendingWorkerOverlayIDsByParent = `-- name: ListPendingWorkerOverlayIDsByParent :many
-SELECT id FROM worker_jobs
+SELECT id FROM undecided_worker_overlays
 WHERE project_id = ?1
   AND parent_session_id = ?2
-  AND status = 'complete'
-  AND merge_status = 'pending'
-  AND workspace_relpath IS NOT NULL
   AND workspace_relpath != ''
 ORDER BY created_at, id
 `
