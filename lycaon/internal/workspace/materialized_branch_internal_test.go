@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -285,6 +286,100 @@ func TestRestartReDerivesChangesAndRepositoryState(t *testing.T) {
 		t.Fatalf("the worker's commit left the checkpoint: refs=%v want %s", manifest.PrivateGit.Refs, commit)
 	}
 	testutil.FailErr(t, "destroy", next.DestroyWorkerWorkspace(t.Context(), &Binding{ID: "job-restart", Root: root}))
+}
+
+// A finished round's result is asked for by the id its round stored. After the checkpoints are lost, the
+// start may give that id back only to the content it stood for.
+func TestALostCheckpointComesBackOnlyWithItsOwnContent(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(t *testing.T, root string)
+		back   bool
+	}{
+		"untouched": {func(*testing.T, string) {}, true},
+		"a file has other content": {func(t *testing.T, root string) {
+			testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(root, "main.go"), []byte("package later1\n"), 0o644))
+		}, false},
+		"a file has another mode": {func(t *testing.T, root string) {
+			testutil.FailErr(t, "chmod", os.Chmod(filepath.Join(root, "main.go"), 0o755))
+		}, false},
+		"a deleted file is there again": {func(t *testing.T, root string) {
+			testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "gone.go"), []byte("package gone\n"), 0o644))
+		}, false},
+		"a branch has another commit": {func(t *testing.T, root string) {
+			gittest.Run(t, root, "commit", "-q", "--allow-empty", "-m", "later")
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			source := materializedSource(t)
+			gittest.InitCommit(t, source, "initial")
+			branches := t.TempDir()
+			first := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+			binding, err := first.CreateWorkerWorkspace(t.Context(), source, "job-lost")
+			testutil.FailErr(t, "create", err)
+			root := binding.Root
+			testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(root, "main.go"), []byte("package edited\n"), 0o644))
+			testutil.FailErr(t, "delete", os.Remove(filepath.Join(root, "gone.go")))
+			gittest.Run(t, root, "add", "main.go")
+			gittest.Run(t, root, "commit", "-q", "-m", "worker commit")
+			if sealed, err := PublishBranchCheckpoint(t.Context(), root); err != nil || !sealed {
+				t.Fatalf("finish the round: sealed=%t err=%v", sealed, err)
+			}
+			storeDir, stored, ok := BranchCheckpoint(root)
+			if !ok {
+				t.Fatal("the round published no checkpoint")
+			}
+			before := checkpointContent(t, storeDir, stored)
+
+			releaseBranchClaimState(root)
+			sharedBranchViews.Delete(filepath.Clean(root))
+			testutil.FailErr(t, "lose the checkpoints", os.RemoveAll(storeDir))
+			tc.change(t, root)
+			next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+			_, err = next.RecoverWorkerViews(t.Context())
+			testutil.FailErr(t, "start again", err)
+
+			_, named, ok := BranchCheckpoint(root)
+			if !ok || (named == stored) != tc.back {
+				t.Fatalf("the folder names checkpoint %q after the start, want the round's %q back: %t", named, stored, tc.back)
+			}
+			store, err := checkpoint.NewStore(storeDir)
+			testutil.FailErr(t, "open store", err)
+			if _, err := store.LoadManifest(named); err != nil {
+				t.Fatalf("load the named checkpoint: %v", err)
+			}
+			if !tc.back {
+				if _, err := os.Stat(filepath.Join(storeDir, "checkpoints", stored)); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("other content stands under the round's checkpoint: %v", err)
+				}
+			} else if after := checkpointContent(t, storeDir, stored); !reflect.DeepEqual(after, before) {
+				t.Fatalf("the checkpoint came back with other content:\n before %+v\n after  %+v", before, after)
+			}
+			testutil.FailErr(t, "destroy", next.DestroyWorkerWorkspace(t.Context(), &Binding{ID: "job-lost", Root: root}))
+		})
+	}
+}
+
+// checkpointContent reads what a checkpoint hands over: each path's bytes and mode, and its refs.
+func checkpointContent(t *testing.T, storeDir, id string) map[string]string {
+	t.Helper()
+	store, err := checkpoint.NewStore(storeDir)
+	testutil.FailErr(t, "open store", err)
+	manifest, err := store.LoadManifest(id)
+	testutil.FailErr(t, "load manifest", err)
+	content := map[string]string{"HEAD": manifest.PrivateGit.HeadRef}
+	for ref, oid := range manifest.PrivateGit.Refs {
+		content[ref] = oid
+	}
+	for _, entry := range manifest.Entries {
+		if entry.Deleted {
+			content[entry.Path.Rel] = "deleted"
+			continue
+		}
+		raw, err := store.ReadBlob(entry.Final.SHA256)
+		testutil.FailErr(t, "read "+entry.Path.Rel, err)
+		content[entry.Path.Rel] = entry.Final.Mode.String() + " " + string(raw)
+	}
+	return content
 }
 
 func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
