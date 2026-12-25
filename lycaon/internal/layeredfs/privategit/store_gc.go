@@ -425,7 +425,7 @@ func (s *RetainedObjectStore) ReleaseOrphanedCheckpointLeases(
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := loadPersistedLeasesFromDiskLocked(nil, s); err != nil {
+	if err := loadPersistedLeasesLocked(s, nil); err != nil {
 		return nil, err
 	}
 	var ids []string
