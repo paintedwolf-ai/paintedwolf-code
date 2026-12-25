@@ -9,35 +9,51 @@ import (
 
 func TestRefusalNoticePublishesOnlyUnshownRefusals(t *testing.T) {
 	var notices []RefusalNotice
-	r := NewRegistry(DefaultConfig(), Hooks{Refused: func(_ context.Context, notice RefusalNotice) bool {
+	r := NewRegistry(DefaultConfig(), Hooks{Refused: func(_ context.Context, notice RefusalNotice) {
 		notices = append(notices, notice)
-		return true
 	}})
+	lease := &recordingLease{}
 	proc := &Process{
 		Handle: "job", SessionID: "session", running: true, mode: JobModeBackground,
-		processIOState:          processIOState{originTool: "command"},
-		processConfinementState: processConfinementState{boundary: confine.Boundary{Applied: true}},
+		processIOState: processIOState{originTool: "command"},
+		processConfinementState: processConfinementState{
+			boundary: confine.Boundary{Applied: true},
+			program:  programStages{live: []StageLease{lease}},
+		},
 	}
 	r.jobs.sessions[proc.SessionID] = map[string]*Process{proc.Handle: proc}
-	refusals := confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
-		{Operation: "network-bind", Target: "/tmp/first.sock", Count: 1, Recovery: confine.RecoverHostExecution},
-	}}
-	r.Output.publishRefusalSnapshot(t.Context(), proc, refusals)
-	r.Output.publishRefusalSnapshot(t.Context(), proc, refusals)
-	if len(notices) != 1 || notices[0].Unshown != 1 || notices[0].Handle != proc.Handle || !notices[0].Observation.Running {
+	lease.refuse("network-bind", "/tmp/first.sock", confine.RecoverHostExecution)
+	r.Output.offerRefusals(t.Context(), proc)
+	if len(notices) != 1 || notices[0].Handle != proc.Handle {
 		t.Fatalf("first refusal notices = %+v", notices)
 	}
-	refusals.Refusals = append(refusals.Refusals, confine.SandboxRefusal{Operation: "signal", Count: 1, Recovery: confine.RecoverProcessControl})
+	obs, total, unshown, ok := r.RefusalObservation(proc.SessionID, proc.Handle)
+	if !ok || total != 1 || unshown != 1 || !obs.Running {
+		t.Fatalf("first RefusalObservation = (%+v, total=%d, unshown=%d, ok=%v)", obs, total, unshown, ok)
+	}
+	// Offering does not advance the watermark; confirming delivery does.
+	if proc.refusals.count() != 0 {
+		t.Fatalf("offer advanced watermark to %d", proc.refusals.count())
+	}
+	r.Output.ConfirmRefusalsDelivered(proc.SessionID, proc.Handle, 1)
+	r.Output.offerRefusals(t.Context(), proc)
+	if len(notices) != 1 {
+		t.Fatalf("already delivered refusal produced %d notices", len(notices))
+	}
+	lease.refuse("signal", "", confine.RecoverProcessControl)
 	r.Output.NoteRefusalsShown(proc.SessionID, proc.Handle, 2)
 	r.Output.NoteRefusalsShown(proc.SessionID, proc.Handle, 1)
-	r.Output.publishRefusalSnapshot(t.Context(), proc, refusals)
+	r.Output.offerRefusals(t.Context(), proc)
 	if len(notices) != 1 {
 		t.Fatalf("already shown refusal produced %d notices", len(notices))
 	}
-	refusals.Refusals = append(refusals.Refusals, confine.SandboxRefusal{Operation: "network-bind", Target: "/tmp/next.sock", Count: 1, Recovery: confine.RecoverHostExecution})
-	r.Output.publishRefusalSnapshot(t.Context(), proc, refusals)
-	if len(notices) != 2 || notices[1].Unshown != 1 || len(notices[1].Observation.Refusals.Refusals) != 3 {
+	lease.refuse("network-bind", "/tmp/next.sock", confine.RecoverHostExecution)
+	r.Output.offerRefusals(t.Context(), proc)
+	if len(notices) != 2 {
 		t.Fatalf("later refusal notices = %+v", notices)
+	}
+	if _, total, unshown, ok := r.RefusalObservation(proc.SessionID, proc.Handle); !ok || total != 3 || unshown != 1 {
+		t.Fatalf("later RefusalObservation = (total=%d, unshown=%d, ok=%v)", total, unshown, ok)
 	}
 }
 
@@ -52,12 +68,14 @@ func TestRefusalNoticeStaysQuietForInvisibleOrEndedJobs(t *testing.T) {
 		{"ended", &Process{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := NewRegistry(DefaultConfig(), Hooks{Refused: func(context.Context, RefusalNotice) bool {
+			r := NewRegistry(DefaultConfig(), Hooks{Refused: func(context.Context, RefusalNotice) {
 				t.Fatal("invisible or ended job published a refusal notice")
-				return false
 			}})
-			r.Output.publishRefusalSnapshot(t.Context(), tc.proc, confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{Operation: "signal", Count: 1}}})
-			if tc.proc.refusalsShown != 0 {
+			lease := &recordingLease{}
+			lease.refuse("signal", "", confine.RecoverProcessControl)
+			tc.proc.program.live = []StageLease{lease}
+			r.Output.offerRefusals(t.Context(), tc.proc)
+			if tc.proc.refusals.count() != 0 {
 				t.Fatal("suppressed notice consumed an unshown refusal")
 			}
 		})
@@ -65,7 +83,7 @@ func TestRefusalNoticeStaysQuietForInvisibleOrEndedJobs(t *testing.T) {
 }
 
 func TestRefusalNoticeCoalescesOneBurst(t *testing.T) {
-	r := NewRegistry(DefaultConfig(), Hooks{Refused: func(context.Context, RefusalNotice) bool { return true }})
+	r := NewRegistry(DefaultConfig(), Hooks{Refused: func(context.Context, RefusalNotice) {}})
 	proc := &Process{running: true}
 	r.Output.refusalObserved(t.Context(), proc)
 	r.jobs.mu.Lock()
@@ -91,52 +109,50 @@ func TestRefusalNoticeRetainsDetachedProcessContext(t *testing.T) {
 	process := context.WithoutCancel(request)
 	cancel()
 	var published context.Context
-	r := NewRegistry(DefaultConfig(), Hooks{Refused: func(ctx context.Context, _ RefusalNotice) bool {
+	r := NewRegistry(DefaultConfig(), Hooks{Refused: func(ctx context.Context, _ RefusalNotice) {
 		published = ctx
-		return true
 	}})
-	proc := &Process{running: true}
-	r.Output.publishRefusalSnapshot(process, proc, confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{Operation: "signal", Count: 1}}})
+	lease := &recordingLease{}
+	lease.refuse("signal", "", confine.RecoverProcessControl)
+	proc := &Process{running: true, processConfinementState: processConfinementState{program: programStages{live: []StageLease{lease}}}}
+	r.Output.offerRefusals(process, proc)
 	if published == nil || published.Value(contextKey{}) != "process-owner" || published.Err() != nil {
 		t.Fatalf("refusal notice lost its process context: %v", published)
 	}
 }
 
-func TestRefusalNoticeKeepsUnshownWhenPublisherRejects(t *testing.T) {
-	accept := false
+func TestConfirmRefusalsDeliveredImmediatelyOffersRemainder(t *testing.T) {
 	var notices []RefusalNotice
-	r := NewRegistry(DefaultConfig(), Hooks{Refused: func(_ context.Context, notice RefusalNotice) bool {
+	r := NewRegistry(DefaultConfig(), Hooks{Refused: func(_ context.Context, notice RefusalNotice) {
 		notices = append(notices, notice)
-		return accept
 	}})
+	lease := &recordingLease{}
 	proc := &Process{
 		Handle: "job", SessionID: "session", running: true, mode: JobModeBackground,
-		processIOState:          processIOState{originTool: "command"},
-		processConfinementState: processConfinementState{boundary: confine.Boundary{Applied: true}},
+		processIOState: processIOState{originTool: "command"},
+		processConfinementState: processConfinementState{
+			boundary: confine.Boundary{Applied: true},
+			program:  programStages{live: []StageLease{lease}},
+		},
 	}
 	r.jobs.sessions[proc.SessionID] = map[string]*Process{proc.Handle: proc}
-	refusals := confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
-		{Operation: "network-bind", Target: "/tmp/first.sock", Count: 1, Recovery: confine.RecoverHostExecution},
-	}}
-	// First offer is rejected: refusalsShown must stay 0 so the same state is offered again.
-	r.Output.publishRefusalSnapshot(t.Context(), proc, refusals)
-	if len(notices) != 1 || proc.refusalsShown != 0 {
-		t.Fatalf("rejected offer consumed refusals: notices=%d shown=%d", len(notices), proc.refusalsShown)
+	lease.refuse("network-bind", "/tmp/first.sock", confine.RecoverHostExecution)
+	lease.refuse("network-bind", "/tmp/second.sock", confine.RecoverHostExecution)
+
+	// Confirming delivery of only the first refusal immediately offers a notice for the second.
+	r.Output.ConfirmRefusalsDelivered(proc.SessionID, proc.Handle, 1)
+	if len(notices) != 1 || proc.refusals.count() != 1 {
+		t.Fatalf("remainder offer = %d notices, shown=%d, want 1/1", len(notices), proc.refusals.count())
 	}
-	// Second offer is accepted: refusalsShown advances and a third offer stays quiet.
-	accept = true
-	r.Output.publishRefusalSnapshot(t.Context(), proc, refusals)
-	r.Output.publishRefusalSnapshot(t.Context(), proc, refusals)
-	if len(notices) != 2 || notices[1].Unshown != 1 || proc.refusalsShown != 1 {
-		t.Fatalf("accepted offer state: notices=%d unshown=%d shown=%d", len(notices), notices[1].Unshown, proc.refusalsShown)
+	// Confirming delivery of both leaves nothing unshown and emits no extra notice.
+	r.Output.ConfirmRefusalsDelivered(proc.SessionID, proc.Handle, 2)
+	if len(notices) != 1 || proc.refusals.count() != 2 {
+		t.Fatalf("settled delivery = %d notices, shown=%d, want 1/2", len(notices), proc.refusals.count())
 	}
-	if _, _, ok := (*Registry)(nil).RefusalObservation(proc.SessionID, proc.Handle); ok {
+	if _, _, _, ok := (*Registry)(nil).RefusalObservation(proc.SessionID, proc.Handle); ok {
 		t.Fatal("nil Registry.RefusalObservation returned ok=true")
 	}
-	if _, _, ok := r.RefusalObservation(proc.SessionID, "missing"); ok {
+	if _, _, _, ok := r.RefusalObservation(proc.SessionID, "missing"); ok {
 		t.Fatal("missing handle RefusalObservation returned ok=true")
-	}
-	if _, _, ok := r.RefusalObservation(proc.SessionID, proc.Handle); !ok {
-		t.Fatal("known handle RefusalObservation returned ok=false")
 	}
 }

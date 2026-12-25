@@ -167,6 +167,9 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 				pending.recordLeaseRefusal(settleErr)
 				return true, false
 			}
+			if wake == anchor.ProcessRefused && env.CommandExitObservation != nil {
+				env.CommandExitObservation.Observe()
+			}
 			l.settleRefreshLease(lease)
 			pending.ticket.Record(api.WakeStateRoutedToWait, "", "", lease.ID)
 			l.Waits.breakSleep(ctx, sessionID, string(wake), true)
@@ -216,6 +219,9 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		if err != nil || !won {
 			pending.recordLeaseRefusal(err)
 			return true, false
+		}
+		if wake == anchor.ProcessRefused && env.CommandExitObservation != nil {
+			env.CommandExitObservation.Observe()
 		}
 		l.settleRefreshLease(lease)
 		activity := l.Waits.beginWaitDelivery(ctx, sessionID, lease.ToolCallID)

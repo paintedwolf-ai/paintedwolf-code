@@ -42,14 +42,6 @@ func (m *Service) Emit(ctx context.Context, sessionID string, id anchor.ID, env 
 	m.anchors.Emit(ctx, sessionID, id, env)
 }
 
-// EmitQueued queues guidance for the next prompt and reports whether it entered the queue.
-func (m *Service) EmitQueued(ctx context.Context, sessionID string, id anchor.ID, env anchor.Envelope) bool {
-	if m == nil {
-		return false
-	}
-	return m.anchors.EmitQueued(ctx, sessionID, id, env)
-}
-
 // EmitMatch queues guidance with selector facts.
 func (m *Service) EmitMatch(ctx context.Context, sessionID string, id anchor.ID, env anchor.Envelope, match anchor.MatchContext) {
 	m.anchors.EmitMatch(ctx, sessionID, id, env, match)

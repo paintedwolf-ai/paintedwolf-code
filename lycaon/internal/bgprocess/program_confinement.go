@@ -52,7 +52,7 @@ func (proc *Process) seed(history ProgramHistory) {
 	for _, transport := range history.GitTransports {
 		proc.program.transports = append(proc.program.transports, transport.Clone())
 	}
-	proc.refusalsShown = history.RefusalsShown
+	proc.refusals.advance(history.RefusalsShown)
 }
 
 // programStages gathers a program job's stage confinement: live leases while

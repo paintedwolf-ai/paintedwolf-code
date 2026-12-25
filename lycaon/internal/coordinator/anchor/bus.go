@@ -68,48 +68,39 @@ func (b *Bus) Kicks() *kick.KickEngine {
 
 // Emit queues an inform for the surface its session reads on.
 func (b *Bus) Emit(ctx context.Context, sessionID string, id ID, partial Envelope) {
-	_ = b.EmitQueued(ctx, sessionID, id, partial)
-}
-
-// EmitQueued queues an inform for the session and reports whether it entered the queue.
-func (b *Bus) EmitQueued(ctx context.Context, sessionID string, id ID, partial Envelope) bool {
 	sessionID = strings.TrimSpace(sessionID)
 	if b == nil || sessionID == "" {
-		return false
+		return
 	}
-	return b.emitMatchQueued(ctx, sessionID, id, partial, MatchContext{Surface: b.surfaceFor(ctx, sessionID, id)})
+	b.EmitMatch(ctx, sessionID, id, partial, MatchContext{Surface: b.surfaceFor(ctx, sessionID, id)})
 }
 
 // EmitMatch queues an inform with selector facts.
 func (b *Bus) EmitMatch(ctx context.Context, sessionID string, id ID, partial Envelope, match MatchContext) {
-	_ = b.emitMatchQueued(ctx, sessionID, id, partial, match)
-}
-
-func (b *Bus) emitMatchQueued(ctx context.Context, sessionID string, id ID, partial Envelope, match MatchContext) bool {
 	if b == nil || b.kicks == nil {
-		return false
+		return
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" || id == "" {
-		return false
+		return
 	}
 	if _, ok := ParseID(string(id)); !ok {
-		return false
+		return
 	}
 	match.SessionID = sessionID
 	reg := b.registryFor(ctx, sessionID)
 	if reg == nil {
-		return false
+		return
 	}
 	binding, err := reg.ResolveInform(id, match)
 	if err != nil {
 		// A run context without its workflow version is a host defect, not
 		// something the model can repair.
 		slog.ErrorContext(ctx, "anchor inform unresolved", "anchor", string(id), "session_id", sessionID, "error", err)
-		return false
+		return
 	}
 	if binding == nil || binding.Render == "" {
-		return false
+		return
 	}
 	gc := oar.NewGuardContext()
 	gc.Session.Phase = match.Phase
@@ -117,13 +108,14 @@ func (b *Bus) emitMatchQueued(ctx context.Context, sessionID string, id ID, part
 	gc.Session.PermissionProfile = match.Profile
 	gc.Session.SessionPosture = match.SessionPosture
 	if !reg.WhenMatches(binding, gc) {
-		return false
+		return
 	}
 	opts := append(partial.KickOptions(), targetKickOption(binding, reg))
 	if id == PhaseEntered || id == ProjectRootsChanged || id == ProjectPostureChanged {
-		return b.kicks.QueueDeferredLatest(sessionID, id.String(), binding.Render, opts...)
+		b.kicks.QueueDeferredLatest(sessionID, id.String(), binding.Render, opts...)
+		return
 	}
-	return b.kicks.QueueDeferred(sessionID, binding.Render, opts...)
+	b.kicks.QueueDeferred(sessionID, binding.Render, opts...)
 }
 
 func targetKickOption(binding *Binding, reg *Registry) kick.KickOption {

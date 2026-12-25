@@ -402,7 +402,7 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	exitCode := proc.exitCode
 	activity := proc.settledActivityLocked()
 	confinement := proc.confinementLocked()
-	shown := proc.refusalsShown
+	shown := proc.refusals.count()
 	originTool := proc.originTool
 	sessionID := proc.SessionID
 	publish := r.publish

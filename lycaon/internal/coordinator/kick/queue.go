@@ -30,28 +30,28 @@ type sessionKickQueue struct {
 // MaxQueuedGuidance bounds one session's queued kicks; the oldest is evicted.
 const MaxQueuedGuidance = 32
 
-func (q *sessionKickQueue) push(item kickQueueItem) bool {
+func (q *sessionKickQueue) push(item kickQueueItem) {
 	if item.kickID == "" {
-		return false
+		return
 	}
 	if !item.deferred && item.nudge == "" {
-		return false
+		return
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return q.pushLocked(item)
+	q.pushLocked(item)
 }
 
-func (q *sessionKickQueue) pushLatest(item kickQueueItem, leases *atomic.Uint64) bool {
+func (q *sessionKickQueue) pushLatest(item kickQueueItem, leases *atomic.Uint64) {
 	if item.kickID == "" || item.latestKey == "" {
-		return false
+		return
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	item.lease = leases.Add(1)
 	if q.staged != nil && q.staged.latestKey == item.latestKey {
 		q.staged = &item
-		return true
+		return
 	}
 	kept := q.items[:0]
 	for _, existing := range q.items {
@@ -60,7 +60,7 @@ func (q *sessionKickQueue) pushLatest(item kickQueueItem, leases *atomic.Uint64)
 		}
 	}
 	q.items = kept
-	return q.pushLocked(item)
+	q.pushLocked(item)
 }
 
 // Subjectless guidance covers all subjects of its kind.
@@ -69,28 +69,24 @@ func (item kickQueueItem) covers(other kickQueueItem) bool {
 		(item.subject == other.subject && item.meta.workerAttempt >= other.meta.workerAttempt))
 }
 
-// pushLocked reports whether item will still be told: true if added, replaced
-// an unstaged item, or covered by one not yet rendered; false if covered by an
-// already-staged item whose text is already made.
-func (q *sessionKickQueue) pushLocked(item kickQueueItem) bool {
+func (q *sessionKickQueue) pushLocked(item kickQueueItem) {
 	if q.staged != nil && q.staged.covers(item) {
-		return false
+		return
 	}
 	// Only unstaged guidance may be replaced. A rendered lease owns its acknowledgment.
 	for i, existing := range q.items {
 		if existing.covers(item) {
-			return true
+			return
 		}
 		if item.subject != "" && item.covers(existing) {
 			q.items[i] = item
-			return true
+			return
 		}
 	}
 	if len(q.items) >= MaxQueuedGuidance {
 		q.items = q.items[1:]
 	}
 	q.items = append(q.items, item)
-	return true
 }
 
 func (q *sessionKickQueue) peek() (kickQueueItem, bool) {
@@ -317,16 +313,18 @@ func (q *sessionKickQueue) dropStaged(item *kickQueueItem) {
 
 func (q *sessionKickQueue) ack(lease uint64) string {
 	q.mu.Lock()
-	defer q.mu.Unlock()
+	var observation DeliveryObservation
+	var subject string
 	if q.staged != nil && q.staged.lease == lease {
-		subject := q.staged.subject
-		if observation := q.staged.meta.observation; observation != nil {
-			observation.Observe()
-		}
+		subject = q.staged.subject
+		observation = q.staged.meta.observation
 		q.staged = nil
-		return subject
 	}
-	return ""
+	q.mu.Unlock()
+	if observation != nil {
+		observation.Observe()
+	}
+	return subject
 }
 
 // latest returns the kick held under latestKey, staged or queued.

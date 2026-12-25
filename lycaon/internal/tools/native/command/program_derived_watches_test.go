@@ -66,11 +66,6 @@ func (e *derivedWatchTestEnv) Emit(_ context.Context, _ string, id anchor.ID, en
 	e.emitted = append(e.emitted, string(id)+":"+env.Subject)
 }
 
-func (e *derivedWatchTestEnv) EmitQueued(ctx context.Context, sessionID string, id anchor.ID, env anchor.Envelope) bool {
-	e.Emit(ctx, sessionID, id, env)
-	return true
-}
-
 func (e *derivedWatchTestEnv) DropSubject(_ string, _ anchor.ID, subject string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -134,8 +129,8 @@ func newDerivedWatchProgramHarness(t *testing.T) (*programtest.Fixture, *watch.S
 		Complete: func(ctx context.Context, completion bgprocess.Completion) {
 			procSvc.HandleCommandCompletion(ctx, completion)
 		},
-		Refused: func(ctx context.Context, notice bgprocess.RefusalNotice) bool {
-			return procSvc.HandleCommandRefusal(ctx, notice)
+		Refused: func(ctx context.Context, notice bgprocess.RefusalNotice) {
+			procSvc.HandleCommandRefusal(ctx, notice)
 		},
 	})
 	registry.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))

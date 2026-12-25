@@ -28,7 +28,6 @@ type ToolPolicy interface {
 }
 type Guidance interface {
 	Emit(context.Context, string, anchor.ID, anchor.Envelope)
-	EmitQueued(context.Context, string, anchor.ID, anchor.Envelope) bool
 }
 type SubjectDropper interface {
 	DropSubject(sessionID string, id anchor.ID, subject string) bool

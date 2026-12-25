@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -206,16 +207,55 @@ func (m *Service) dropQueuedProcessKick(sessionID, handle string) {
 	}
 }
 
-// HandleCommandRefusal reports unshown refusals and wakes a matching process wait.
-// It returns true only once a wait or the guidance queue has accepted the report.
-func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.RefusalNotice) bool {
-	if m == nil || strings.TrimSpace(notice.SessionID) == "" {
+// refusalDelivery ties one offered refusal notice to the exact count rendered
+// into the text that reaches the model, advancing the watermark only on ack or
+// settled wait delivery.
+type refusalDelivery struct {
+	bg        *bgprocess.Registry
+	sessionID string
+	handle    string
+	delivered atomic.Int32
+}
+
+func (d *refusalDelivery) recordRendered(total int) {
+	for {
+		cur := d.delivered.Load()
+		if int32(total) <= cur || d.delivered.CompareAndSwap(cur, int32(total)) {
+			return
+		}
+	}
+}
+
+func (d *refusalDelivery) Observe() {
+	if d == nil || d.bg == nil {
+		return
+	}
+	if shown := int(d.delivered.Load()); shown > 0 {
+		d.bg.Output.ConfirmRefusalsDelivered(d.sessionID, d.handle, shown)
+	}
+}
+
+func (d *refusalDelivery) Observed() bool {
+	if d == nil || d.bg == nil {
 		return false
 	}
+	// Once the job leaves the registry (its completion already reported all
+	// refusals) or every refusal has already been delivered, suppress the kick.
+	_, total, unshown, ok := d.bg.RefusalObservation(d.sessionID, d.handle)
+	return !ok || (total > 0 && unshown <= 0)
+}
+
+// HandleCommandRefusal reports unshown refusals and wakes a matching process wait.
+func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.RefusalNotice) {
+	if m == nil || strings.TrimSpace(notice.SessionID) == "" {
+		return
+	}
+	delivery := &refusalDelivery{bg: m.Background, sessionID: notice.SessionID, handle: notice.Handle}
 	env := anchor.Envelope{
-		Subject: strings.TrimSpace(notice.Handle),
+		Subject:                strings.TrimSpace(notice.Handle),
+		CommandExitObservation: delivery,
 		CommandRefusal: func(renderCtx context.Context) string {
-			return m.renderCommandRefusal(renderCtx, notice)
+			return m.renderCommandRefusal(renderCtx, notice, delivery)
 		},
 	}
 	if m.nudges != nil {
@@ -223,33 +263,38 @@ func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.Ref
 			if state, reason, ok := ticket.State(); ok {
 				switch state {
 				case api.WakeStateRoutedToWait, api.WakeStateQueued, api.WakeStateDeferred, api.WakeStateDelivered, api.WakeStateConsumed:
-					return true
+					return
 				case api.WakeStateDropped:
 					if reason == api.WakeReasonUserStopped || reason == api.WakeReasonSessionClosed {
-						return false
+						return
 					}
 				case api.WakeStateReceived, api.WakeStateHeld, api.WakeStateSkipped, api.WakeStateDenied, api.WakeStateSuperseded:
 					// Not taken by a wait; fall through to queue guidance.
 				default:
-					return false
+					return
 				}
 			}
 		}
 	}
 	if m.Guidance == nil {
-		return false
+		return
 	}
-	return m.Guidance.EmitQueued(ctx, notice.SessionID, anchor.ProcessRefused, env)
+	m.Guidance.Emit(ctx, notice.SessionID, anchor.ProcessRefused, env)
 }
 
-func (m *Service) renderCommandRefusal(ctx context.Context, notice bgprocess.RefusalNotice) string {
+func (m *Service) renderCommandRefusal(ctx context.Context, notice bgprocess.RefusalNotice, delivery *refusalDelivery) string {
 	status, known := m.refusalJobStatus(notice.SessionID, notice.Handle)
-	obs := notice.Observation
-	unshown := notice.Unshown
-	if liveObs, liveCount, ok := m.refusalObservation(notice.SessionID, notice.Handle); ok && liveCount > 0 {
+	var obs confine.Observation
+	var unshown int
+	if m.Background != nil {
+		liveObs, total, remaining, ok := m.Background.RefusalObservation(notice.SessionID, notice.Handle)
+		if !ok || (total > 0 && remaining <= 0) {
+			return ""
+		}
 		obs = liveObs
-		if delta := liveCount - notice.ShownBefore; delta > unshown {
-			unshown = delta
+		unshown = remaining
+		if delivery != nil && total > 0 {
+			delivery.recordRendered(total)
 		}
 	}
 	obs.Running = status.Running
@@ -261,13 +306,6 @@ func (m *Service) renderCommandRefusal(ctx context.Context, notice bgprocess.Ref
 		}
 	}
 	return digest
-}
-
-func (m *Service) refusalObservation(sessionID, handle string) (confine.Observation, int, bool) {
-	if m == nil || m.Background == nil {
-		return confine.Observation{}, 0, false
-	}
-	return m.Background.RefusalObservation(sessionID, handle)
 }
 
 func (m *Service) refusalJobStatus(sessionID, handle string) (bgprocess.JobStatus, bool) {
