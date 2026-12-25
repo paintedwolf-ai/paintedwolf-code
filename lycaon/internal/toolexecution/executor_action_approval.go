@@ -39,7 +39,7 @@ func (e *Approvals) awaitApproval(
 			Args:               args,
 			Files:              append(filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation), policyWritePaths(confReq)...),
 			ResolvedFiles:      append(ResolvedApprovalFiles(tool, args, tc), policyWritePaths(confReq)...),
-			Places:             approvalPlaces(ctx, tool, args, tc, policyWritePaths(confReq)),
+			Places:             approvalPlaces(tool, args, tc, policyWritePaths(confReq)),
 			NativePathTargets:  nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation),
 			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 			ActionID:           tc.EffectActionID(),
@@ -154,6 +154,8 @@ func (e *Approvals) answerForAction(ctx context.Context, action hitl.ProposedAct
 			Who:       copy.Who,
 			IfWrong:   copy.IfWrong,
 			AllowLine: copy.AllowLine,
+
+			ProgramRead: copy.ProgramRead,
 		}
 	}
 	title := fmt.Sprintf("Approve %s", tool)
@@ -193,6 +195,11 @@ func (e *Approvals) answerForAction(ctx context.Context, action hitl.ProposedAct
 	if hitl.CheckpointAuthorizes(final) {
 		approveSecretPermission(tc.Effects.Secrets, permission)
 		recordAuthorizedCheckpoint(ctx, action, final)
+		// A lasting answer installed a grant, which a person can revoke while
+		// the program runs.
+		if review.Plan == nil && len(final.Result.GrantIDs) == 0 && explanation != nil && explanation.ProgramRead != nil {
+			tc.Files.ProgramReads.Open(hitl.ProgramReads(action, decision))
+		}
 	}
 	return final, nil
 }

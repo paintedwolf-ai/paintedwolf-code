@@ -361,44 +361,44 @@ func grantedPathCoversTarget(
 	if targetPath == "" {
 		return false
 	}
-	now := time.Now()
 	reqAccess := pathgrant.AccessRead
 	if target.Mode == gate.ModeWrite {
 		reqAccess = pathgrant.AccessWrite
 	}
-	matches := func(grant hitl.ApprovalGrant) bool {
-		p := grant.Predicate.Path
-		if p == nil || strings.TrimSpace(p.Path) == "" {
-			return false
-		}
-		if grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
-			return false
-		}
-		if !GrantScopeApplies(grant, action) {
-			return false
-		}
-		// Sensitive targets require an exact path grant.
-		if target.Sensitive || target.ProtectedSubject {
-			if p.Tree {
-				return false
-			}
-			return pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: p.Path, Access: p.Access, Tree: false}, targetPath, reqAccess)
-		}
-		return pathgrant.CoversCanonicalTarget(*p, targetPath, reqAccess)
-	}
-	if g.grants != nil {
-		for _, grant := range g.grants.live(action.Scope.ChatSession()) {
-			if matches(grant) {
-				return true
+	for _, grant := range g.pathGrants(durable, action) {
+		// Changing a sensitive target requires an exact path grant.
+		if (target.Sensitive || target.ProtectedSubject) && grant.Tree {
+			if reqAccess == pathgrant.AccessWrite || !g.folderOpens(pathgrant.Canonical(grant.Path), targetPath) {
+				continue
 			}
 		}
-	}
-	for _, grant := range durable {
-		if matches(grant.ToDomain()) {
+		if pathgrant.CoversCanonicalTarget(grant, targetPath, reqAccess) {
 			return true
 		}
 	}
 	return false
+}
+
+// pathGrants lists the live and the lasting path grants that apply to action.
+func (g *RuleApprovalGate) pathGrants(durable []ApprovalGrant, action hitl.ProposedAction) []pathgrant.Path {
+	now := time.Now()
+	var paths []pathgrant.Path
+	add := func(grant hitl.ApprovalGrant) {
+		p := grant.Predicate.Path
+		if p == nil || strings.TrimSpace(p.Path) == "" || grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) || !GrantScopeApplies(grant, action) {
+			return
+		}
+		paths = append(paths, *p)
+	}
+	if g.grants != nil {
+		for _, grant := range g.grants.live(action.Scope.ChatSession()) {
+			add(grant)
+		}
+	}
+	for _, grant := range durable {
+		add(grant.ToDomain())
+	}
+	return paths
 }
 
 func writeRootGrantCovers(g *RuleApprovalGate, durable []ApprovalGrant, action hitl.ProposedAction) bool {

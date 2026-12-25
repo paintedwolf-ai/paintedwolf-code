@@ -11,6 +11,7 @@ type BoundOperation struct {
 	mode        string
 	effects     CommandEffects
 	publication PublicationKind
+	namesOnly   bool
 }
 
 func BindOperation(definition OperationDefinition, invocation OperationInvocation, command, mode string, child *CommandEffects) (BoundOperation, error) {
@@ -37,7 +38,7 @@ func BindOperation(definition OperationDefinition, invocation OperationInvocatio
 						effects &^= commandEffectBit(CommandReadOnly)
 					}
 				}
-				return BoundOperation{definition: definition, invocation: invocation, command: command, mode: mode, effects: effects}, nil
+				return BoundOperation{definition: definition, invocation: invocation, command: command, mode: mode, effects: effects, namesOnly: requirement.NamesOnly()}, nil
 			}
 		}
 	}
@@ -79,6 +80,9 @@ func (b BoundOperation) Invocation() OperationInvocation { return b.invocation }
 func (b BoundOperation) Command() string                 { return b.command }
 func (b BoundOperation) Mode() string                    { return b.mode }
 func (b BoundOperation) Effects() CommandEffects         { return b.effects }
+
+// NamesOnly reports whether the operation shows files without their content.
+func (b BoundOperation) NamesOnly() bool { return b.namesOnly }
 
 // PublicationKind identifies host preparation and syntax redirects independently
 // of lexical utility commands. These are reached write-owner bindings.

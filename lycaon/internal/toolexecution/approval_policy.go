@@ -113,7 +113,7 @@ func (e *Executor) stageDenyRule(ctx context.Context, tool, profileID string, ar
 	if e.Approvals.approvalGate == nil {
 		return nil
 	}
-	eval := e.Boundary.preInvokePolicyContext(ctx, tool, profileID, args, tc, confReq)
+	eval := e.Boundary.preInvokePolicyContext(tool, profileID, args, tc, confReq)
 	// A deny on the entry that reaches the stage refuses it too, whether or
 	// not the stage binds a native operation.
 	eval.EntryTool = tc.Invocation.EntryTool
@@ -188,7 +188,7 @@ func nativePathTargetsFromArgs(tool string, args map[string]any, native *toolcon
 	targets := []hitl.NativePathTarget{}
 	for _, path := range paths.Reads {
 		if path != "" {
-			targets = append(targets, hitl.NativePathTarget{Path: path})
+			targets = append(targets, hitl.NativePathTarget{Path: path, NamesOnly: native != nil && native.NamesOnly()})
 		}
 	}
 	for _, path := range paths.Writes {

@@ -13,7 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// fileReadReview builds the question a call asks at each file it opens. A file
+// fileReadReview builds the question about path rules that a call asks at each
+// file it opens. What a sensitive place asks came before the opening. A file
 // the call's own card already named is answered by that card.
 func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext) tools.FileReadReviewer {
 	if e.Approvals.approvalGate == nil {
@@ -33,14 +34,15 @@ func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[str
 	var asking sync.Mutex
 	return func(ctx context.Context, approved []pathgrant.Path, paths []string) error {
 		holds := rules()
-		if holds == nil {
+		if holds == nil || !holds.Ruled {
 			return nil
 		}
 		var files []string
 		var places []projectroot.FilePlaces
 		for _, path := range paths {
-			own := placesOfRead(placer(), path)
-			if _, held := holds.Of(path, own); held && !slices.Contains(files, path) {
+			own := placesOfRead(path, placer().Of)
+			file := hitl.FoundFile{Path: fspath.CanonicalPath(path), Named: path, Places: own}
+			if held, _ := holds.Of(file); held.Rule != "" && !slices.Contains(files, path) {
 				files, places = append(files, path), append(places, own)
 			}
 		}

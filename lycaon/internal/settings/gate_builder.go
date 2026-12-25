@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
 var (
@@ -70,8 +69,8 @@ func (d *DeferredGate) Evaluate(ctx context.Context, action hitl.ProposedAction)
 func (d *DeferredGate) ReadHolds(ctx context.Context, action hitl.ProposedAction) *hitl.ReadHolds {
 	inner := d.inner()
 	if inner == nil {
-		return &hitl.ReadHolds{Key: "unsealed", Of: func(string, projectroot.FilePlaces) (hitl.ApprovalRuleMatch, bool) {
-			return hitl.ApprovalRuleMatch{}, true
+		return &hitl.ReadHolds{Key: "unsealed", Of: func(hitl.FoundFile) (hitl.HeldRead, bool) {
+			return hitl.HeldRead{}, true
 		}}
 	}
 	return inner.ReadHolds(ctx, action)

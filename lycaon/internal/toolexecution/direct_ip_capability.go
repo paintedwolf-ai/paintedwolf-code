@@ -42,12 +42,12 @@ type directIPApprovalReview struct {
 }
 
 func (e *Capabilities) buildDirectIPApprovalReview(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, declared []string) directIPApprovalReview {
-	action, lease := DirectIPReview(ctx, tool, args, tc, declared, e.Boundary.overlayWriteRoots(ctx, tc))
+	action, lease := DirectIPReview(tool, args, tc, declared, e.Boundary.overlayWriteRoots(ctx, tc))
 	return directIPApprovalReview{Action: action, Lease: lease}
 }
 
 // DirectIPReview is the exact-action identity a direct-IP card and lease share.
-func DirectIPReview(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, declared, overlayWriteRoots []string) (hitl.ProposedAction, hitl.DirectIPLease) {
+func DirectIPReview(tool string, args map[string]any, tc tools.ToolContext, declared, overlayWriteRoots []string) (hitl.ProposedAction, hitl.DirectIPLease) {
 	rootSession := tc.ChatSessionID()
 	confInputs := tools.ActionConfineInputsForContext(tc, overlayWriteRoots)
 	confInputs.DirectIP = true
@@ -61,7 +61,7 @@ func DirectIPReview(ctx context.Context, tool string, args map[string]any, tc to
 			Args:          args,
 			Files:         filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation),
 			ResolvedFiles: ResolvedApprovalFiles(tool, args, tc),
-			Places:        approvalPlaces(ctx, tool, args, tc, nil),
+			Places:        approvalPlaces(tool, args, tc, nil),
 			ActionID:      tc.EffectActionID(),
 		},
 		Presentation: hitl.ActionPresentation{

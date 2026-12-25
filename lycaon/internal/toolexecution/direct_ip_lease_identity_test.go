@@ -17,7 +17,7 @@ func directIPLeaseFor(t *testing.T, args map[string]any, declared []string) hitl
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root-1", Path: "/tmp/proj", IsPrimary: true}},
 			ActiveRootID: "root-1"},
 	}
-	_, lease := DirectIPReview(t.Context(), "command", args, tctx, declared, nil)
+	_, lease := DirectIPReview("command", args, tctx, declared, nil)
 	return lease
 }
 

@@ -147,7 +147,7 @@ func (e *Capabilities) preflightSocketCapability(
 		confInputs.DirectIPDeclared = capReq.DirectIP.DeclaredDestinations
 	}
 	confReq := hitl.ActionConfineRequest(confInputs)
-	action := socketCapabilityProposedAction(ctx, tool, args, tc, chatSession, merged, confReq)
+	action := socketCapabilityProposedAction(tool, args, tc, chatSession, merged, confReq)
 	actionDigest := hitl.GrantKey(action).String()
 	if actionDigest == "" {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, toolrejection.ApprovalPlanInvalid())
@@ -241,7 +241,6 @@ func requestedSocketPaths(tc tools.ToolContext, args map[string]any, capReq *cap
 // active root when relative. Socket resolution refuses what stays relative.
 
 func socketCapabilityProposedAction(
-	ctx context.Context,
 	tool string,
 	args map[string]any,
 	tc tools.ToolContext,
@@ -260,7 +259,7 @@ func socketCapabilityProposedAction(
 			Args:          args,
 			Files:         filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation),
 			ResolvedFiles: ResolvedApprovalFiles(tool, args, tc),
-			Places:        approvalPlaces(ctx, tool, args, tc, nil),
+			Places:        approvalPlaces(tool, args, tc, nil),
 			ActionID:      tc.EffectActionID(),
 		},
 		Presentation: hitl.ActionPresentation{

@@ -1,10 +1,6 @@
 package toolexecution
 
 import (
-	"context"
-	"os"
-	"slices"
-
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -29,11 +25,10 @@ func ResolvedApprovalFiles(tool string, args map[string]any, tc tools.ToolContex
 }
 
 // approvalPlaces tells where each file of an invocation lies, in the order of
-// Files. A folder read by an operation that writes is read with its contents.
-func approvalPlaces(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, policyWrites []string) []projectroot.FilePlaces {
+// Files. What a call finds inside a folder it reads is judged as it is found.
+func approvalPlaces(tool string, args map[string]any, tc tools.ToolContext, policyWrites []string) []projectroot.FilePlaces {
 	files := filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation)
 	targets := nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation)
-	writes := slices.ContainsFunc(targets, func(target hitl.NativePathTarget) bool { return target.Write })
 	placer := tools.NewFilePlacer(tc)
 	out := make([]projectroot.FilePlaces, 0, len(files)+len(policyWrites))
 	for i, path := range files {
@@ -44,12 +39,7 @@ func approvalPlaces(ctx context.Context, tool string, args map[string]any, tc to
 		}
 		places := projectroot.FilePlaces{Own: placer.Of(abs)}
 		if i >= len(targets) || !targets[i].Write {
-			places = placesOfRead(placer, abs)
-		}
-		if writes && i < len(targets) && !targets[i].Write {
-			if info, err := os.Stat(abs); err == nil && info.IsDir() {
-				places.Within = placer.Contents(ctx, abs, abs)
-			}
+			places = placesOfRead(abs, placer.Of)
 		}
 		out = append(out, places)
 	}
@@ -62,9 +52,9 @@ func approvalPlaces(ctx context.Context, tool string, args map[string]any, tc to
 // placesOfRead tells where the contents read from the file at abs belong. The
 // host cannot tell it for an object in a repository's storage, so that counts
 // as covered by every rule.
-func placesOfRead(placer tools.FilePlacer, abs string) projectroot.FilePlaces {
+func placesOfRead(abs string, of func(string) []projectroot.Place) projectroot.FilePlaces {
 	if _, stored := gitrepo.StoredObject(abs); stored {
 		return projectroot.FilePlaces{Own: []projectroot.Place{hitl.UnplacedFile(abs)}, Within: func(yield func([]projectroot.Place) bool) { yield(nil) }}
 	}
-	return projectroot.FilePlaces{Own: placer.Of(abs)}
+	return projectroot.FilePlaces{Own: of(abs)}
 }

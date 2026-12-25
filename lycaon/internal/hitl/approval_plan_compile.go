@@ -229,6 +229,10 @@ func filesystemPathSubjects(action ProposedAction, req CheckpointRequest) ([]pat
 }
 
 func compiledPathAccessPlan(subjects []pathgrant.Subject, action, displayAction ProposedAction, req CheckpointRequest, rules []ApprovalRuleMatch) (*ApprovalPlan, error) {
+	var programRead *OptionCopy
+	if req.Explanation != nil {
+		programRead = req.Explanation.ProgramRead
+	}
 	return PathAccessPlan(
 		subjects,
 		action,
@@ -240,6 +244,7 @@ func compiledPathAccessPlan(subjects []pathgrant.Subject, action, displayAction 
 			req.ConsequenceCode,
 			rules,
 		),
+		WithPathProgramRead(programRead),
 		WithPathQuietOptions(checkpointQuietOptions(action, req)),
 	)
 }

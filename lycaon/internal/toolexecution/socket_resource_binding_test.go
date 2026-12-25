@@ -172,7 +172,7 @@ func TestDirectIPApprovalOffersChatStop(t *testing.T) {
 		"command":            "python3 rates.py",
 		"capability_request": map[string]any{"direct_ip": map[string]any{"declared_destinations": []any{declared[0]}}},
 	}
-	action, lease := DirectIPReview(t.Context(), "command", args, tc, declared, nil)
+	action, lease := DirectIPReview("command", args, tc, declared, nil)
 	approval, err := resourceSocketGate{}.Evaluate(ctx, action)
 	testutil.FailErr(t, "evaluate the explicit approval request", err)
 	testutil.FailErr(t, "direct-network approval", executor.Capabilities.awaitDirectIPCapability(ctx, action, lease, tc, approval))

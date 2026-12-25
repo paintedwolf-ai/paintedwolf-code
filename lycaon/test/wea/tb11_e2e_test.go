@@ -109,9 +109,7 @@ func (s *stubMergeStore) ClearWorkerWorkspace(context.Context, string) error { r
 // post-execution lifecycle is exercised end-to-end.
 type tb11ApprovalGate struct{}
 
-func (tb11ApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
-	return nil
-}
+func (tb11ApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds { return nil }
 
 func (tb11ApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return &hitl.ApprovalResult{

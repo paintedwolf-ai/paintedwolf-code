@@ -34,14 +34,12 @@ func TestCurrentActionCoverageIsExactAndDirectional(t *testing.T) {
 		{"no tree authority", []pathgrant.Path{{Path: path, Access: pathgrant.AccessWrite, Tree: true}}, gate.FileTarget{Path: path, Mode: gate.ModeWrite}, false},
 		{"folder read", []pathgrant.Path{{Path: dir, Access: pathgrant.AccessRead, Tree: true}}, gate.FileTarget{Path: dir, Mode: gate.ModeRead}, true},
 		{"file in a folder read", []pathgrant.Path{{Path: dir, Access: pathgrant.AccessRead, Tree: true}}, gate.FileTarget{Path: path, Mode: gate.ModeRead}, true},
-		{"sensitive file in a folder read", []pathgrant.Path{{Path: dir, Access: pathgrant.AccessRead, Tree: true}}, gate.FileTarget{Path: path, Mode: gate.ModeRead, Sensitive: true}, false},
-		{"protected file in a folder read", []pathgrant.Path{{Path: dir, Access: pathgrant.AccessRead, Tree: true}}, gate.FileTarget{Path: path, Mode: gate.ModeRead, ProtectedSubject: true}, false},
 		{"folder read refuses write", []pathgrant.Path{{Path: dir, Access: pathgrant.AccessRead, Tree: true}}, gate.FileTarget{Path: path, Mode: gate.ModeWrite}, false},
 		{"absent", nil, gate.FileTarget{Path: path, Mode: gate.ModeWrite}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{ApprovedFileAccess: tc.access}}
-			if got := currentActionCoversTarget(action, &tc.target); got != tc.covered {
+			if got := ladderGate(t).currentActionCoversTarget(action, &tc.target); got != tc.covered {
 				t.Fatalf("exact action coverage = %v, want %v", got, tc.covered)
 			}
 		})

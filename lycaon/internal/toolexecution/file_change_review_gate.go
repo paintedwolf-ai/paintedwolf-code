@@ -10,6 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -50,6 +52,30 @@ func reviewedAs(action *hitl.ProposedAction, args map[string]any, tc tools.ToolC
 		review.ActionKey = hitl.ActionKeyForCurrentReview(*action)
 		action.Invocation.CurrentActionReview = review
 	}
+}
+
+// leftOutFiles returns what the call's walks pass over. What lies in a place the
+// call changes stays in: its question covers the place with its contents.
+func (e *Boundary) leftOutFiles(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext) sandbox.LeftOutFiles {
+	if e.Approvals.approvalGate == nil {
+		return nil
+	}
+	var changes []string
+	for _, target := range nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation) {
+		if path, err := tools.ApprovalFilePath(tc, target.Path); err == nil && target.Write {
+			changes = append(changes, path)
+		}
+	}
+	// Stored listings outlive the call that asked for them.
+	ctx = context.WithoutCancel(ctx)
+	placer := sync.OnceValue(func() tools.FilePlacer { return tools.NewFilePlacer(tc) })
+	places := func(entry string) projectroot.FilePlaces { return placesOfRead(entry, placer().OfFound) }
+	return tools.NewLeftOutFiles(tc, changes, places, func() *hitl.ReadHolds {
+		confReq := e.actionConfineRequest(ctx, tc)
+		action := callAction(tool, args, tc, confReq)
+		reviewedAs(&action, args, tc, confReq)
+		return e.Approvals.approvalGate.ReadHolds(ctx, action)
+	})
 }
 
 // fileChangeReviews builds the review of prepared changes for one call, and the

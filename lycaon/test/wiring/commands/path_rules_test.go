@@ -151,9 +151,7 @@ func coveredCalls() []coveredCall {
 		seen[tpl.args["command"]] = true
 		calls = append(calls, coveredCall{pathTemplate: tpl})
 	}
-	for covers, program := range map[string]string{
-		"delete a folder above": "rm -r '{d}'", "move a folder above": "mv '{d}' elsewhere", "copy a folder above": "cp -r '{d}' elsewhere",
-	} {
+	for covers, program := range map[string]string{"delete a folder above": "rm -r '{d}'", "move a folder above": "mv '{d}' elsewhere"} {
 		calls = append(calls, coveredCall{above: true, pathTemplate: pathTemplate{covers: covers, tool: "command", args: map[string]any{"command": program}}})
 	}
 	add := func(form string, tracked bool) {

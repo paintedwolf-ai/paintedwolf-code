@@ -68,6 +68,19 @@ func (p FilePlacer) Of(path string) []projectroot.Place {
 	return places
 }
 
+// OfFound is Of for an entry a listing gave, at its canonical path.
+func (p FilePlacer) OfFound(entry string) []projectroot.Place {
+	info, err := os.Lstat(entry)
+	if err != nil || info.Mode()&fs.ModeSymlink != 0 {
+		return p.Of(entry)
+	}
+	places := p.at(entry)
+	for i := range places {
+		places[i].Folder = info.IsDir()
+	}
+	return places
+}
+
 // Contents yields the places that files of the folders at from have, or get,
 // below the folder at end. It yields none for a folder it cannot read through;
 // a folder that is not there holds no file. The folders are read once, when the

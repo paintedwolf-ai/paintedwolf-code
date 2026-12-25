@@ -86,7 +86,7 @@ func CoverageReadsOf(path string) string { return "reads of `" + path + "`" }
 
 // CoverageReadsOfTree is folder-and-descendants read coverage.
 func CoverageReadsOfTree(path string) string {
-	return "reads of `" + path + "` and files under it"
+	return "reads of `" + path + "` and files under it, except files that need their own question"
 }
 
 // CoverageWritesTo is exact-path write coverage.
