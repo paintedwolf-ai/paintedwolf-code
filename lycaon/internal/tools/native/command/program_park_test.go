@@ -320,6 +320,13 @@ func TestProgramParkInterruptReportsAProgramThatDoesNotUnwind(t *testing.T) {
 		<-recorded.settled
 	}()
 
+	// Receipts without an end are no result until the host interrupts the program.
+	unended, err := f.Runtime.ReceiptResult(t.Context(), f.Session, recorded.park.ProgramID)
+	testutil.FailErr(t, "read the receipts of a program that goes on", err)
+	if !unended.State.IsActive() || unended.Result != "" {
+		t.Fatalf("a program that goes on is told as %+v", unended)
+	}
+
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	abandoned := decodeOutcome(t, recorded.park.Interrupt(canceled).Result)

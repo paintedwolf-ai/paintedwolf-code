@@ -80,7 +80,7 @@ func recordObservation(ctx context.Context, s *Store, watchID string, input Matc
 	if err != nil {
 		return RecordedMatch{}, false, err
 	}
-	allowed, _, authorityErr := checkWatchAuthority(s, ctx, checked.restsOn(input.SourceKind))
+	allowed, _, authorityErr := checkWatchAuthority(s, ctx, checked, input.SourceKind)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return RecordedMatch{}, false, err

@@ -375,7 +375,7 @@ func receiptWinner(ctx context.Context, programID string, receipt tools.ProgramR
 		winner.Outcome, winner.Code = awaitstore.OutcomeInterrupted, policycode.ToolOwnerInterrupted.String()
 	default:
 	}
-	if winner.Report != "" || winner.Outcome == awaitstore.OutcomeInterrupted {
+	if winner.Outcome == awaitstore.OutcomeInterrupted || winner.Outcome == awaitstore.OutcomeCompleted && winner.Report != "" {
 		return winner
 	}
 	report, err := guidance.RenderGuidance(ctx, "utility/command-result-missing", map[string]any{"completed": winner.Outcome == awaitstore.OutcomeCompleted})

@@ -30,7 +30,7 @@ var ErrProgramUnreported = errors.New("program has no receipts")
 // ProgramReceipt is how a program ended. The zero value says that it is not known.
 type ProgramReceipt struct {
 	State api.CommandProgramState
-	// Result is empty for a completed program whose output is not published yet.
+	// Result is empty while a completed program's output is not published, and when no end is recorded.
 	Result string
 }
 

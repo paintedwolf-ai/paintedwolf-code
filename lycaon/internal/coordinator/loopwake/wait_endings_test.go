@@ -13,6 +13,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -623,8 +624,16 @@ func TestALostCommandEndsAsItsReceiptsSay(t *testing.T) {
 						if want == awaitstore.OutcomeInterrupted {
 							code = policycode.ToolOwnerInterrupted.String()
 						}
+						// Without a known end, what the receipts hold is no result, and the
+						// report says what to check.
+						report := endingResult
+						if want == awaitstore.OutcomeUnavailable || !published {
+							var err error
+							report, err = guidance.RenderGuidance(t.Context(), "utility/command-result-missing", map[string]any{"completed": want == awaitstore.OutcomeCompleted})
+							testutil.FailErr(t, "render the notice", err)
+						}
 						winner := f.continues(leaseID)
-						if winner.Outcome != want || winner.Code != code || (winner.Report == endingResult) != (published && unread < 2) || winner.Report == "" {
+						if winner.Outcome != want || winner.Code != code || winner.Report != report {
 							t.Fatalf("after %d failed reads the lost command ended with %+v", unread, winner)
 						}
 						if reads != min(unread+1, 2) || f.stops != 0 {

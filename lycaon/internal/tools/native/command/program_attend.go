@@ -278,13 +278,10 @@ func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, 
 	case <-ctx.Done():
 	case <-expired:
 	}
-	receipt, err := r.ReceiptResult(context.WithoutCancel(ctx), run.tc.Identity.SessionID, run.root.Identity.ProgramID)
+	receipt, err := r.programReceipt(context.WithoutCancel(ctx), run.tc.Identity.SessionID, run.root.Identity.ProgramID, true)
 	if err != nil {
 		slog.WarnContext(ctx, "how an interrupted program ended cannot be read", "program_id", run.root.Identity.ProgramID, "error", err)
 		return tools.ProgramReceipt{}
-	}
-	if receipt.State == api.CommandProgramStateRunning || receipt.State == api.CommandProgramStateWaiting {
-		receipt.State = api.CommandProgramStateInterrupted
 	}
 	return receipt
 }
@@ -331,6 +328,13 @@ func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink,
 // a program whose live result the host no longer holds, such as one a restart
 // interrupted. A program without receipts returns tools.ErrProgramUnreported.
 func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID string) (tools.ProgramReceipt, error) {
+	return r.programReceipt(ctx, sessionID, programID, false)
+}
+
+// programReceipt reads a program's receipts. With interrupted set, the host has
+// just interrupted it, so receipts that record no end are of an interruption.
+// Without it they are of no known end, and have no result.
+func (r *ProgramRuntime) programReceipt(ctx context.Context, sessionID, programID string, interrupted bool) (tools.ProgramReceipt, error) {
 	if r == nil || r.Recorder == nil {
 		return tools.ProgramReceipt{}, fmt.Errorf("%w: command program runtime is not configured", tools.ErrProgramUnreported)
 	}
@@ -349,6 +353,13 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 		if pending {
 			return tools.ProgramReceipt{State: api.CommandProgramStateCompleted}, nil
 		}
+	}
+	ended := projection.Program.State
+	if ended.IsActive() {
+		if !interrupted {
+			return tools.ProgramReceipt{State: ended}, nil
+		}
+		ended = api.CommandProgramStateInterrupted
 	}
 	outcome := ProgramOutcome{
 		ProgramID: programID, DetailRef: projection.DetailReference, State: projection.Program.State, Status: 130, StopCode: projection.Program.StopCode,
@@ -378,11 +389,11 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 	if status := projection.Program.StatusCode; status != nil {
 		outcome.Status = *status
 	}
-	if outcome.StopCode == "" && outcome.State != api.CommandProgramStateCompleted {
+	if outcome.StopCode == "" && ended == api.CommandProgramStateInterrupted {
 		outcome.StopCode = policycode.ToolOwnerInterrupted.String()
 	}
 	content, err := literaljson.Marshal(outcome)
-	return tools.ProgramReceipt{State: outcome.State, Result: string(content)}, err
+	return tools.ProgramReceipt{State: ended, Result: string(content)}, err
 }
 
 // finish evaluates, settles and projects the program's terminal facts.
