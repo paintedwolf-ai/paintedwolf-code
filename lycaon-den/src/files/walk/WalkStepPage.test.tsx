@@ -208,7 +208,7 @@ describe("WalkStepPage", () => {
     mount(step);
 
     const coverage = screen.getByTestId("walk-page-coverage");
-    expect(coverage.textContent).toContain("Changes in these folders are unknown");
+    expect(coverage.textContent).toContain("Changes here are unknown");
     expect(coverage.textContent).toContain("generated/large · too many entries in one folder");
     expect(coverage.textContent).toContain("3 more");
     expect(screen.queryByTestId("walk-page-file")).toBeNull();
