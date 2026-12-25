@@ -328,7 +328,11 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 				f.touches[jobID] = []string{"recent/round45.go"}
 			}
 		}
-		f.settle(t, longW, jobID, "", nil)
+		cp := ""
+		if i == 45 {
+			cp = "cp-lh-45"
+		}
+		f.settle(t, longW, jobID, cp, nil)
 		if i < 45 {
 			_, _ = f.records.AccountResult(t.Context(), f.coord, workerrecords.Op{ID: fmt.Sprintf("acct-lh-%02d", i)}, "result-"+jobID)
 		}
@@ -397,22 +401,28 @@ func TestLatestResultsKeepsFailedRoundOpenAfterChangeFreeRound(t *testing.T) {
 	f := newFixture(t)
 	w := f.worker(t, "fixer", "implementer")
 
-	// Round 1 fails with open changes (checkpoint recorded).
-	f.admit(t, w, "job-r1", api.WorkerStatusFailed)
+	// Round 1 starts running, fails with open changes (checkpoint recorded).
+	f.admit(t, w, "job-r1", api.WorkerStatusRunning)
+	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'failed', merge_status = 'pending' WHERE id = 'job-r1'`)
+	testutil.FailErr(t, "mark job-r1 failed", err)
+	f.jobs["job-r1"].Status = api.WorkerStatusFailed
 	f.jobs["job-r1"].MergeStatus = api.WorkerMergeStatusPending
 	f.jobs["job-r1"].Result = &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"pkg/a.go"}}}
 	f.settle(t, w, "job-r1", "cp-r1", []string{"pkg/a.go"})
 	const res1 = "result-job-r1"
 
-	// Round 2 completes without recording any changes (no checkpoint).
-	_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-		VALUES ('job-r2', ?, 'coord', 'child-fixer', 'implementer', 'complete', 'p', 'b', ?)`, testdbseed.DefaultProjectID, now())
+	// Round 2 starts running, then completes without recording any changes (no checkpoint).
+	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES ('job-r2', ?, 'coord', 'child-fixer', 'implementer', 'running', 'p', 'b', ?)`, testdbseed.DefaultProjectID, now())
 	testutil.FailErr(t, "insert job-r2", err)
-	f.jobs["job-r2"] = &api.WorkerTask{ID: "job-r2", ParentSessionID: "coord", Status: api.WorkerStatusComplete}
+	f.jobs["job-r2"] = &api.WorkerTask{ID: "job-r2", ParentSessionID: "coord", Status: api.WorkerStatusRunning}
 	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "start-r2"}, w, workerrecords.RoundSpec{
 		JobID: "job-r2", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "check",
 	})
 	testutil.FailErr(t, "admit r2", err)
+	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete' WHERE id = 'job-r2'`)
+	testutil.FailErr(t, "mark job-r2 complete", err)
+	f.jobs["job-r2"].Status = api.WorkerStatusComplete
 	f.settle(t, w, "job-r2", "", nil)
 
 	latestMap, err := f.source.LatestResults(t.Context(), "coord")
