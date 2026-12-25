@@ -1,0 +1,9 @@
+id: coordinator
+description: Coordinator tools without recall or a way to query the records
+command_effects: [read_only]
+tools:
+  read_findings: sticky
+  task: sticky
+  update_progress: sticky
+  web_search: sticky
+  fetch_url: sticky

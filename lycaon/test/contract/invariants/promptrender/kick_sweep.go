@@ -360,6 +360,10 @@ func closeoutCauseEnvelopes(kick string) []map[string]any {
 func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	out := append(kickEnvelopeVariants(reg, kick), map[string]any{})
 	out = append(out, closeoutCauseEnvelopes(kick)...)
+	if kick == "coordinator-leg-finished" {
+		// The producer names the leg on every surface, the host-advanced ones too.
+		out = append(out, map[string]any{"leg_id": "leg-alpha"})
+	}
 	if kick == "session-agent-enabled" {
 		out = append(out,
 			map[string]any{"has_running_jobs": true, "has_active_workers": true},
