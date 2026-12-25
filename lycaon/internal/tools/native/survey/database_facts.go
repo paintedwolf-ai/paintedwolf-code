@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
@@ -132,8 +133,9 @@ func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, unwat
 func (v *DatabaseView) factQuery() (sourcecatalog.DeclarationQuery, declindex.FactQuery) {
 	return sourcecatalog.DeclarationQuery{
 			ProjectID: v.Tools.Identity.ProjectID, Root: sourcecatalog.Root{ID: v.Root.ID, Path: v.Root.Path},
-			Scope:  sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
-			Admits: func(name string) bool { return v.admits(scanSelection{}, name, false) && !filekind.NamesOther(name) },
+			Scope:     sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
+			Extractor: projectsource.DefaultDeclarationExtractor(),
+			Admits:    func(name string) bool { return v.admits(scanSelection{}, name, false) && !filekind.NamesOther(name) },
 		}, declindex.FactQuery{
 			AdmitsDir: func(name string) bool { return v.admits(scanSelection{}, name, true) },
 			AdmitsKey: v.Scope.Key + "\x00" + v.ignored.Identity(),

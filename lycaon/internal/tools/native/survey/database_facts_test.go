@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/howl/schema"
-	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -41,7 +40,6 @@ func TestStoredFactsListWhatTheProjectLists(t *testing.T) {
 
 	catalog := sourcecatalog.New()
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
-	catalog.Trees.SetDeclarationExtractor(projectsource.DefaultDeclarationExtractor())
 	objects, err := schema.Objects()
 	testutil.FailErr(t, "schema", err)
 	pathColumn := map[string]int{}
@@ -103,7 +101,6 @@ func TestFirstReadingSaysHowFarItIs(t *testing.T) {
 	}
 	catalog := sourcecatalog.New()
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
-	catalog.Trees.SetDeclarationExtractor(projectsource.DefaultDeclarationExtractor())
 	view, _, _ := scopedSource(t, root, tc)
 	view.Catalog = catalog
 	ctx, stop := context.WithCancel(t.Context())
@@ -138,7 +135,6 @@ func TestLateReportsKeepStoredFacts(t *testing.T) {
 					v, _, _ := scopedSource(t, root, tc)
 					v.Catalog = sourcecatalog.New()
 					t.Cleanup(func() { testutil.FailErr(t, "drain catalog", v.Catalog.Drain(context.Background())) })
-					v.Catalog.Trees.SetDeclarationExtractor(projectsource.DefaultDeclarationExtractor())
 					v.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus { return status }
 					report := func() {
 						if changed {
@@ -155,7 +151,9 @@ func TestLateReportsKeepStoredFacts(t *testing.T) {
 								decls, declErr := facts.Decls(h.ID)
 								err = errors.Join(err, declErr)
 								for _, d := range decls {
-									names = append(names, d.Name)
+									if d.Name != h.Path { // The file as a module.
+										names = append(names, d.Name)
+									}
 								}
 							}
 							if during {
