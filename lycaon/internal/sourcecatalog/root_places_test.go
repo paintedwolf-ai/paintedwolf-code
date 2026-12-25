@@ -220,7 +220,7 @@ func TestFailedRootResolutionStaysUnknownAndRetries(t *testing.T) {
 
 	_, err := catalog.Trees.indexStore(t.Context(), "p", linkRoot)
 	testutil.FailErr(t, "open store while resolve fails", err)
-	if initialPhys := catalog.Trees.knownPlace(linkRoot.Path); initialPhys != "" {
+	if initialPhys := catalog.Trees.places.known(linkRoot.Path); initialPhys != "" {
 		t.Fatalf("failed resolve cached physical place = %q, want empty (unknown)", initialPhys)
 	}
 
@@ -229,7 +229,7 @@ func TestFailedRootResolutionStaysUnknownAndRetries(t *testing.T) {
 	_ = waitIndex(t, catalog, linkRoot)
 	realCanon, err := filepath.EvalSymlinks(realDir)
 	testutil.FailErr(t, "eval realDir", err)
-	if learnedPhys := catalog.Trees.knownPlace(linkRoot.Path); string(learnedPhys) != filepath.Clean(realCanon) {
+	if learnedPhys := catalog.Trees.places.known(linkRoot.Path); string(learnedPhys) != filepath.Clean(realCanon) {
 		t.Fatalf("retried physical place = %q, want %q", learnedPhys, filepath.Clean(realCanon))
 	}
 }
@@ -341,7 +341,7 @@ func TestBusDeliveryMatchesSymlinkedRootAcrossAliasesAndRepoint(t *testing.T) {
 	}
 	realBCanon, err := filepath.EvalSymlinks(realB)
 	testutil.FailErr(t, "eval realB", err)
-	if renewedPhys := catalog.Trees.knownPlace(linkRoot.Path); string(renewedPhys) != filepath.Clean(realBCanon) {
+	if renewedPhys := catalog.Trees.places.known(linkRoot.Path); string(renewedPhys) != filepath.Clean(realBCanon) {
 		t.Fatalf("renewed physical place = %q, want %q", renewedPhys, filepath.Clean(realBCanon))
 	}
 

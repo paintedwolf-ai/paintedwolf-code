@@ -26,7 +26,7 @@ func (c *Catalog) InvalidateRootChange(rootPath string, contentPaths []string, s
 func (c *Catalog) resolveEventRoot(rootPath string) string {
 	if c != nil {
 		if phys, ok := c.Trees.resolvePhysicalDir(rootPath); ok {
-			if old := c.Trees.knownPlace(rootPath); old != "" && old != phys {
+			if old := c.Trees.places.known(rootPath); old != "" && old != phys {
 				c.Trees.notePhysicalPlace(rootPath, phys)
 			}
 			return string(phys)
@@ -93,7 +93,7 @@ func (c *Catalog) observeRecords(rootPhys string) {
 	defer c.mu.Unlock()
 	for _, rec := range c.records {
 		for _, root := range rec.roots {
-			if c.Trees.rootKey(root.Path) != rootPhys {
+			if c.Trees.places.key(root.Path) != rootPhys {
 				continue
 			}
 			rec.observed = epoch
@@ -155,7 +155,7 @@ func (c *Catalog) markRootStale(rootPath string, advanceRevision bool, paths ...
 	for _, rec := range c.records {
 		for _, root := range rec.roots {
 			// A subtree generation hears its attached root's changes below it.
-			changed, relevant := treeChangesForKnownPlaces(rootPath, root.Path, c.Trees.knownPlace(root.Path), paths)
+			changed, relevant := treeChangesForKnownPlaces(rootPath, root.Path, c.Trees.places.known(root.Path), paths)
 			if !relevant {
 				continue
 			}

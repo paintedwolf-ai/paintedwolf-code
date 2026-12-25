@@ -131,7 +131,7 @@ func (c *Catalog) observedEpoch(key string) repochange.Epoch {
 }
 
 func (c *Catalog) recordPhysicalKeys(_ string, root Root) (string, string) {
-	return c.Trees.rootKey(root.Path), c.Trees.watchKey(root)
+	return c.Trees.places.key(root.Path), c.Trees.places.watchKey(root)
 }
 
 func (c *Catalog) claim(ctx context.Context, key, projectID string, roots []Root) claimResult {
@@ -274,7 +274,7 @@ func (c *Catalog) ObserveWithin(ctx context.Context, projectID string, roots []R
 	}
 	joinCtx, cancel := context.WithTimeout(ctx, grace)
 	defer cancel()
-	placesVerified := c.Trees.resolveRootsWithin(joinCtx, cleaned)
+	placesVerified := c.Trees.places.resolveWithin(joinCtx, cleaned, c.Trees.resolveAndNotePhysicalDir)
 	current, settled, builds := c.currentSettlement(ctx, projectID, cleaned, placesVerified)
 	if settled {
 		return current, true, nil
@@ -347,9 +347,9 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 			continue
 		}
 		parts[i] = part
-		if !placesVerified && c.Trees.needsLinkCheck(root) {
+		if !placesVerified && c.Trees.places.needsLinkCheck(root) {
 			settled = false
-			c.Trees.startPlaceCheck(root)
+			c.Trees.places.startCheck(root, c.Trees.resolveAndNotePhysicalDir)
 			continue
 		}
 		rKey, wKey = c.recordPhysicalKeys(projectID, root)

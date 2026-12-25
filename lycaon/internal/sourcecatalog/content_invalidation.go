@@ -9,7 +9,7 @@ func (c *TreeStores) invalidateContent(rootPath string) {
 		if !ok {
 			continue
 		}
-		if _, relevant := treeChangesForKnownPlaces(rootPath, index.root.Path, c.knownPlace(index.root.Path), []string{"."}); relevant {
+		if _, relevant := treeChangesForKnownPlaces(rootPath, index.root.Path, c.places.known(index.root.Path), []string{"."}); relevant {
 			stores = append(stores, index)
 		}
 	}

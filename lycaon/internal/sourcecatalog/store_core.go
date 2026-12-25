@@ -481,7 +481,7 @@ func refreshStore(ctx context.Context, s projectionStore, trees *TreeStores, epo
 	for {
 		if err == nil {
 			core.mu.Lock()
-			needPhys := core.full || trees.knownPlace(core.root.Path) == "" || trees.knownPlace(core.root.watchRoot()) == ""
+			needPhys := core.full || trees.places.known(core.root.Path) == "" || trees.places.known(core.root.watchRoot()) == ""
 			core.mu.Unlock()
 			if needPhys {
 				_, _ = trees.resolveAndNotePhysicalDir(core.root.Path)
@@ -608,7 +608,7 @@ func (c *TreeStores) invalidateTrees(rootPath string, paths []string, through re
 	for _, s := range c.trees {
 		core := s.core()
 		core.mu.Lock()
-		changed, relevant := treeChangesForKnownPlaces(rootPath, core.root.Path, c.knownPlace(core.root.Path), paths)
+		changed, relevant := treeChangesForKnownPlaces(rootPath, core.root.Path, c.places.known(core.root.Path), paths)
 		if !relevant {
 			core.mu.Unlock()
 			continue
@@ -652,7 +652,7 @@ func (c *TreeStores) adoptTreeEpoch(rootPath string) {
 	for _, s := range c.trees {
 		core := s.core()
 		core.mu.Lock()
-		if _, relevant := treeChangesForKnownPlaces(rootPath, core.root.Path, c.knownPlace(core.root.Path), []string{"."}); !relevant {
+		if _, relevant := treeChangesForKnownPlaces(rootPath, core.root.Path, c.places.known(core.root.Path), []string{"."}); !relevant {
 			core.mu.Unlock()
 			continue
 		}

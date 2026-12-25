@@ -147,7 +147,7 @@ func New() *Catalog {
 	}
 	catalog.Trees = &TreeStores{broker: backgroundwork.Process(), limit: defaultRootRecordLimit + defaultScopedRecordLimit}
 	catalog.Trees.onPlaceMoved = catalog.onRootMoved
-	catalog.Literals.cache.knownPlace = catalog.Trees.knownPlace
+	catalog.Literals.cache.knownPlace = catalog.Trees.places.known
 	catalog.Literals.cache.resolveRoot = func(path string) (PhysicalDir, bool) {
 		return catalog.Trees.resolveAndNotePhysicalDir(path)
 	}
@@ -186,7 +186,7 @@ func (c *Catalog) follow() (stop func()) {
 // delivery adopts the epoch.
 func (c *Catalog) observeRepoChange(_ context.Context, event repochange.Event) {
 	if event.ProjectDir != "" && event.PhysicalDir != "" {
-		if old := c.Trees.knownPlace(event.ProjectDir); old != "" && string(old) != cleanAbs(event.PhysicalDir) {
+		if old := c.Trees.places.known(event.ProjectDir); old != "" && string(old) != cleanAbs(event.PhysicalDir) {
 			c.Trees.notePhysicalPlace(event.ProjectDir, PhysicalDir(event.PhysicalDir))
 		}
 	}
@@ -347,7 +347,7 @@ func (c *TreeStores) declManager() *declindex.Manager {
 			},
 			NextMetadataEntry: nextMetadataEntry,
 			ResolveRoot: func(rootPath string) {
-				if c.knownPlace(rootPath) == "" {
+				if c.places.known(rootPath) == "" {
 					_, _ = c.resolveAndNotePhysicalDir(rootPath)
 				}
 			},
@@ -598,7 +598,7 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 
 func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {
 	c.declManager().Invalidate(func(storeRootPath string) ([]string, bool) {
-		return treeChangesForKnownPlaces(rootPath, storeRootPath, c.knownPlace(storeRootPath), paths)
+		return treeChangesForKnownPlaces(rootPath, storeRootPath, c.places.known(storeRootPath), paths)
 	})
 }
 
