@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -196,16 +197,33 @@ func (p *LocalWorkerPoller) deliverPendingOutcomes(ctx context.Context) error {
 		return nil
 	}
 	tasks, err := p.Queue.ListPendingOutcomes(ctx)
-	if err != nil {
-		return err
-	}
-	var failures []error
+	failures := []error{p.leaveOutDamaged(ctx, err)}
 	for i := range tasks {
+		p.damaged.Read(tasks[i].ID)
 		if err := p.deliverOutcome(ctx, tasks[i]); err != nil {
 			failures = append(failures, err)
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// leaveOutDamaged takes the damaged jobs out of what kept outcomes from being
+// read. The rest is asked for again with the next pass.
+func (p *LocalWorkerPoller) leaveOutDamaged(ctx context.Context, err error) error {
+	var unread unreadOutcomesError
+	if !errors.As(err, &unread) {
+		return err
+	}
+	var unanswered []error
+	for _, outcome := range unread {
+		if !db.IsDamaged(outcome.cause) {
+			unanswered = append(unanswered, outcome)
+			continue
+		}
+		p.damaged.LeaveOut(ctx, outcome.jobID, "a worker's result cannot be read and is left out until its job is repaired",
+			"job_id", outcome.jobID, "error", outcome.cause)
+	}
+	return errors.Join(unanswered...)
 }
 
 // committedResult is the result a settled job delivers. A stored result

@@ -250,72 +250,12 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 		return CollectedBatch{}, false, err
 	}
 
-	var claimed []RecordedMatch
-	var matchIDs, watchIDs []string
-	var overflow *OverflowSummary
-	owner := SessionOwner(sessionID)
 	nowStr := now.UTC().Format(time.RFC3339Nano)
-	usedBytes := 0
-	for _, reg := range regs {
-		if len(claimed) == 0 && reg.Lifecycle.Delivery != DeliveryWake {
-			break
-		}
-		pending, err := loadPendingMatchesTx(ctx, tx, reg.WatchID)
-		if err != nil {
-			return CollectedBatch{}, false, err
-		}
-		if len(pending) == 0 {
-			continue
-		}
-		may := matchAuthority(ctx, s, reg)
-		if overflow != nil && reg.Lifecycle.Overflow != nil {
-			continue
-		}
-		took := false
-		for _, m := range pending {
-			if m.Restricted {
-				continue
-			}
-			// What cannot be checked now stays pending and holds back nothing else.
-			answer := may(m.SourceKind)
-			if answer.err != nil && !errors.Is(answer.err, ErrSourceUnchecked) {
-				return CollectedBatch{}, false, answer.err
-			}
-			if !answer.allowed || answer.err != nil {
-				continue
-			}
-			hasClaim, alreadyAdmitted, existingReceipt, err := presentationClaimStateTx(ctx, tx, owner, m.OccurrenceID)
-			if err != nil {
-				return CollectedBatch{}, false, err
-			}
-			if alreadyAdmitted {
-				if err := retireAdmittedPendingMatchTx(ctx, tx, &reg, m.MatchID, existingReceipt, nowStr); err != nil {
-					return CollectedBatch{}, false, err
-				}
-				continue
-			}
-			m.Handle = reg.Handle
-			m.SharedPresentation = hasClaim
-			entryBytes := len(m.Evidence) + 64
-			if len(claimed) > 0 && usedBytes+entryBytes > MaxBatchBytes {
-				break
-			}
-			claimed = append(claimed, m)
-			matchIDs = append(matchIDs, m.MatchID)
-			usedBytes += entryBytes
-			took = true
-		}
-		if took {
-			if reg.Lifecycle.Overflow != nil {
-				if allowed, _, err := everyCondition(reg, may); err != nil {
-					return CollectedBatch{}, false, err
-				} else if allowed {
-					overflow = reg.Lifecycle.Overflow
-				}
-			}
-			watchIDs = append(watchIDs, reg.WatchID)
-		}
+	taken, err := takePendingTx(ctx, s, tx, SessionOwner(sessionID), regs, true, nowStr)
+	if err != nil {
+		return CollectedBatch{}, false, err
 	}
+	claimed, matchIDs := taken.matches, taken.matchIDs()
 	if len(claimed) == 0 {
 		return CollectedBatch{}, false, nil
 	}
@@ -338,14 +278,14 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 		DeliveryID:    deliveryID,
 		RequestKey:    deliveryID,
 		Matches:       claimed,
-		Overflow:      overflow,
+		Overflow:      taken.overflow,
 		ActiveHandles: activeHandleNames(regs),
 	}
 	mJSON, err := json.Marshal(matchIDs)
 	if err != nil {
 		return CollectedBatch{}, false, err
 	}
-	wJSON, err := json.Marshal(watchIDs)
+	wJSON, err := json.Marshal(taken.watchIDs())
 	if err != nil {
 		return CollectedBatch{}, false, err
 	}

@@ -27,7 +27,8 @@ var ErrWaitEnded = errors.New("program wait ended before it parked")
 // gives the same answer.
 var ErrProgramUnreported = errors.New("program has no receipts")
 
-// ProgramReceipt is how a program ended. The zero value says that it is not known.
+// ProgramReceipt is how a program's foreground ended; Result names the jobs it
+// did not wait for. An active state or none says that its end is not known.
 type ProgramReceipt struct {
 	State api.CommandProgramState
 	// Result is empty while a completed program's output is not published, and when no end is recorded.
