@@ -77,8 +77,8 @@ func storedScope(scope sandbox.CompiledReadScope, base string, pruneNested bool)
 	return stored
 }
 
-// noteLeftOut reports what a stored tree at root left out at or below base.
-func noteLeftOut(ctx context.Context, r *sourcecatalog.SummaryReader, root, base string) error {
+// noteLeftOut reports what a stored tree at catalogRoot left out at or below base.
+func noteLeftOut(ctx context.Context, r *sourcecatalog.SummaryReader, catalogRoot, base string) error {
 	files := sandbox.LeftOutFilesFrom(ctx)
 	if files == nil {
 		return nil
@@ -88,7 +88,7 @@ func noteLeftOut(ctx context.Context, r *sourcecatalog.SummaryReader, root, base
 		return err
 	}
 	for _, rel := range paths {
-		files.Leave(filepath.Join(root, filepath.FromSlash(rel)))
+		files.Leave(filepath.Join(catalogRoot, filepath.FromSlash(rel)))
 	}
 	return nil
 }

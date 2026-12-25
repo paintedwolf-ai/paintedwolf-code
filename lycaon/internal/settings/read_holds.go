@@ -34,7 +34,7 @@ func (g *RuleApprovalGate) ReadHolds(ctx context.Context, action hitl.ProposedAc
 			if !found.special(path, named) {
 				return hitl.HeldRead{}, false
 			}
-			match, _ := g.sources.Locations.Match(path, sensitivepath.ModeRead)
+			match, _ := g.sources.Locations.ClassifyResolved(path, sensitivepath.ModeRead)
 			held := hitl.HeldRead{Location: match.Title}
 			// A list kept past the call must not follow approvals its key does not name.
 			if g.readHoldsKey(policy, g.openedReads(policy, action)) != key {
@@ -94,7 +94,7 @@ func (g *RuleApprovalGate) openedReads(policy actionPolicy, action hitl.Proposed
 func (g *RuleApprovalGate) readHoldsKey(policy actionPolicy, opened []pathgrant.Path) string {
 	var special []pathgrant.Path
 	for _, place := range opened {
-		if _, ok := g.sources.Locations.Match(place.Path, sensitivepath.ModeRead); ok {
+		if _, ok := g.sources.Locations.ClassifyResolved(place.Path, sensitivepath.ModeRead); ok {
 			special = append(special, place)
 		}
 	}
