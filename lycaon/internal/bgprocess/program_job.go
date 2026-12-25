@@ -134,6 +134,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		settleCtx := context.WithoutCancel(ctx)
 		r.Output.settle(settleCtx, proc, jobExit{
 			code: exitCode, stopCode: settled.ProgramStop.Code, failure: hostcmd.ExecFailureOf(err), at: finishedAt,
+			unstarted:   settled.ProgramStop.Unstarted,
 			observation: settled.Observation,
 			publish: func() {
 				proc.activityState = settled.ActivityState

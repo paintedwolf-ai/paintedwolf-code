@@ -103,9 +103,10 @@ type jobExit struct {
 	code     int
 	signal   string
 	timedOut bool
-	stopCode string
-	failure  *hostcmd.ExecFailure
-	at       time.Time
+	stopCode  string
+	failure   *hostcmd.ExecFailure
+	unstarted UnstartedStatements
+	at        time.Time
 	// observation is what a program's own stages say about its boundary.
 	observation *confine.Observation
 	// publish sets the facts that only this kind of job has.
@@ -151,6 +152,13 @@ func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 	}
 	end.Signal, end.At = exit.signal, exit.at
 	end.Refusals = confinement.SettledRefusals(ctx).Counted()
+	end.NotStartedCount = new(exit.unstarted.Count)
+	if first := exit.unstarted.First; first != "" {
+		// Text that cannot be screened is left out; the count stays.
+		if screened, err := r.ProjectCapturedText(ctx, proc.ProjectID, proc.RootSessionID, proc.SessionID, "unstarted statement", first); err == nil {
+			end.NotStarted = screened
+		}
+	}
 	if failure != "" {
 		end.Failure = r.ScreenCommand(ctx, processCaptureScope(proc), failure)
 	}

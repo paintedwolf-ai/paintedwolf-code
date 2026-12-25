@@ -69,6 +69,11 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 					if end != nil {
 						final := *end
 						final.At, final.Refusals = started.Add(time.Minute), []*int{nil, new(2)}[number/2%2]
+						if number%2 == 0 {
+							final.NotStarted, final.NotStartedCount = "make test", new(3)
+						} else {
+							final.NotStartedCount = new(0)
+						}
 						if written {
 							_, err := store.End(t.Context(), run, final)
 							testutil.FailErr(t, "record end", err)
@@ -80,6 +85,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 						task.State, task.SubState, task.Outcome, task.Reason = processruns.TaskDone, final.SubState, final.Outcome, final.Reason
 						detail.EndedAt, detail.Refusals, detail.Unrecorded = new(final.At), final.Refusals, !written
 						detail.ExitCode, detail.Signal, detail.Reason, detail.Failure = final.ExitCode, final.Signal, final.Reason, final.Failure
+						detail.NotStarted, detail.NotStartedCount = final.NotStarted, final.NotStartedCount
 					}
 					wantTasks, wantDetails = append(wantTasks, task), append(wantDetails, detail)
 				}
@@ -136,7 +142,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 		return processruns.ReadDetails(t.Context(), tx, "session", live, 9*time.Second)
 	})
 	for _, detail := range details {
-		if detail.Reason == processruns.ReasonEndUnknown && (detail.Quiet != nil || detail.Refusals != nil || detail.EndedAt != nil) {
+		if detail.Reason == processruns.ReasonEndUnknown && (detail.Quiet != nil || detail.Refusals != nil || detail.EndedAt != nil || detail.NotStarted != "" || detail.NotStartedCount != nil) {
 			t.Fatalf("lost run reports what nobody saw: %+v", detail)
 		}
 	}

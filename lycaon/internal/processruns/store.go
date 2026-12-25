@@ -101,12 +101,13 @@ func (s *Store) writeEnd(ctx context.Context, run Run, end End) (bool, error) {
 	}
 	result, err := s.database.ExecContext(ctx, `
 		UPDATE process_runs
-		SET ended_at = ?, outcome = ?, sub_state = ?, reason = ?, failure = ?, exit_code = ?, signal = ?, refusals = ?
+		SET ended_at = ?, outcome = ?, sub_state = ?, reason = ?, failure = ?, exit_code = ?, signal = ?, refusals = ?, not_started = ?, not_started_count = ?
 		WHERE handle = ? AND attempt = ? AND incarnation = ? AND outcome IS NULL
 	`, timelayout.Format(end.At), end.Outcome, end.SubState,
 		sql.NullString{String: string(end.Reason), Valid: end.Reason != ""},
 		sql.NullString{String: end.Failure, Valid: end.Failure != ""}, exitCode,
 		sql.NullString{String: end.Signal, Valid: end.Signal != ""}, end.Refusals,
+		sql.NullString{String: end.NotStarted, Valid: end.NotStarted != ""}, end.NotStartedCount,
 		run.Handle, run.Attempt, s.incarnation)
 	if err != nil {
 		return false, fmt.Errorf("record process end: %w", err)

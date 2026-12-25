@@ -685,3 +685,112 @@ func TestQuietFollowsTheWriteClock(t *testing.T) {
 		t.Fatalf("details = %+v, err = %v, want 90000 ms of quiet", rows, err)
 	}
 }
+
+// A stopped job records the first statement it never started and how many were
+// left, screens secrets out of that text, and keeps both across a restart.
+func TestProcessDetailsReportsUnstartedStatements(t *testing.T) {
+	const secret = "sk-proj-0123456789abcdef0123456789abcdef"
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{
+			Secret:         secret,
+			RuleID:         secretmatch.ManagedRuleID,
+			Title:          secretmatch.ManagedRuleTitle,
+			Source:         secretmatch.SourceRememberedMatch,
+			NonDisclosable: true,
+		}}
+	})
+	f := newFixture(t, bgprocess.DefaultConfig())
+	f.jobs.Output.SetCaptureProjector(captureprojection.New(matcher, nil))
+
+	ready, release := make(chan struct{}), make(chan struct{})
+	running, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID: "session", CommandLine: "serve",
+		Run: func(_ context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			close(ready)
+			<-release
+			return bgprocess.ProgramJobResult{}, nil
+		},
+	})
+	testutil.FailErr(t, "start running job", err)
+	<-ready
+	defer close(release)
+
+	stopped, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID: "session", CommandLine: "build && make test && deploy",
+		Run: func(_ context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			return bgprocess.ProgramJobResult{
+				ExitCode: 1,
+				ProgramStop: bgprocess.ProgramStop{
+					Code:      "COMMAND_STOPPED",
+					Unstarted: bgprocess.UnstartedStatements{First: "make test", Count: 2},
+				},
+			}, nil
+		},
+	})
+	testutil.FailErr(t, "start stopped job", err)
+	_, _, err = f.jobs.Lifecycle.Wait(t.Context(), "session", stopped)
+	testutil.FailErr(t, "wait stopped job", err)
+
+	redacted, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID: "session", CommandLine: "step1 && deploy",
+		Run: func(_ context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			return bgprocess.ProgramJobResult{
+				ExitCode: 1,
+				ProgramStop: bgprocess.ProgramStop{
+					Code:      "COMMAND_STOPPED",
+					Unstarted: bgprocess.UnstartedStatements{First: "deploy --token " + secret, Count: 3},
+				},
+			}, nil
+		},
+	})
+	testutil.FailErr(t, "start redacted job", err)
+	_, _, err = f.jobs.Lifecycle.Wait(t.Context(), "session", redacted)
+	testutil.FailErr(t, "wait redacted job", err)
+
+	finished := f.run(t, "done\n")
+
+	byID := func(rows []recordrelations.ProcessDetailsRow) map[string]recordrelations.ProcessDetailsRow {
+		out := make(map[string]recordrelations.ProcessDetailsRow, len(rows))
+		for _, row := range rows {
+			out[row.Id] = row
+		}
+		return out
+	}
+
+	rows, gaps, err := f.readers("session").ProcessDetails(t.Context(), recordrelations.Request{})
+	if err != nil || len(gaps) != 0 {
+		t.Fatalf("read process_details: err=%v gaps=%+v", err, gaps)
+	}
+	got := byID(rows)
+	if got[running].NotStarted != nil || got[running].NotStartedCount != nil {
+		t.Fatalf("running job reported unstarted: %+v", got[running])
+	}
+	if got[stopped].NotStarted == nil || *got[stopped].NotStarted != "make test" || got[stopped].NotStartedCount == nil || *got[stopped].NotStartedCount != 2 {
+		t.Fatalf("stopped job = %+v, want not_started=%q not_started_count=2", got[stopped], "make test")
+	}
+	if got[redacted].NotStartedCount == nil || *got[redacted].NotStartedCount != 3 {
+		t.Fatalf("redacted job count = %+v, want 3", got[redacted])
+	}
+	if got[redacted].NotStarted == nil || strings.Contains(*got[redacted].NotStarted, secret) {
+		t.Fatalf("redacted job leaked secret or dropped screened text: %+v", got[redacted])
+	}
+	if got[finished].NotStarted != nil || got[finished].NotStartedCount == nil || *got[finished].NotStartedCount != 0 {
+		t.Fatalf("finished job = %+v, want not_started=nil not_started_count=0", got[finished])
+	}
+
+	// After a restart, stored unstarted statements survive and the lost running job stays NULL.
+	restarted := startApp(t, f.database, "boot-2", bgprocess.DefaultConfig())
+	testutil.FailErr(t, "recover lost", processruns.New(f.database, "boot-2", func(_ context.Context, start processruns.Start) string { return start.Command }).RecoverLost(t.Context()))
+	after, gaps, err := restarted.readers("session").ProcessDetails(t.Context(), recordrelations.Request{})
+	if err != nil || len(gaps) != 0 {
+		t.Fatalf("after restart: err=%v gaps=%+v", err, gaps)
+	}
+	afterByID := byID(after)
+	if afterByID[stopped].NotStarted == nil || *afterByID[stopped].NotStarted != "make test" || afterByID[stopped].NotStartedCount == nil || *afterByID[stopped].NotStartedCount != 2 {
+		t.Fatalf("after restart stopped job = %+v, want not_started=%q not_started_count=2", afterByID[stopped], "make test")
+	}
+	if afterByID[running].NotStarted != nil || afterByID[running].NotStartedCount != nil {
+		t.Fatalf("after restart lost job reported unstarted: %+v", afterByID[running])
+	}
+}

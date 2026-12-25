@@ -45,8 +45,9 @@ func (s *source) processDetails(ctx context.Context, req recordrelations.Request
 		rows[i] = recordrelations.ProcessDetailsRow{
 			Id: d.ID, Incarnation: d.Incarnation, Mode: d.Mode, Command: d.Command,
 			ExitCode: integer(d.ExitCode), Signal: optional(d.Signal), Refusals: integer(d.Refusals),
-			Reason: optional(string(d.Reason)), Failure: optional(d.Failure), StartedAt: timelayout.Format(d.StartedAt),
-			RowUntrusted: true,
+			Reason: optional(string(d.Reason)), Failure: optional(d.Failure),
+			NotStarted: optional(d.NotStarted), NotStartedCount: integer(d.NotStartedCount),
+			StartedAt: timelayout.Format(d.StartedAt), RowUntrusted: true,
 		}
 		if d.EndedAt != nil {
 			rows[i].EndedAt = new(timelayout.Format(*d.EndedAt))

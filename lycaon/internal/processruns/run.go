@@ -84,7 +84,12 @@ type End struct {
 	Signal string
 	// Refusals is nil when reports of them were lost.
 	Refusals *int
-	At       time.Time
+	// NotStarted is the screened first statement a stop kept from starting.
+	NotStarted string
+	// NotStartedCount is how many statements a stop kept from starting, or nil
+	// when not recorded.
+	NotStartedCount *int
+	At              time.Time
 }
 
 // Exited ends a run that finished on its own.

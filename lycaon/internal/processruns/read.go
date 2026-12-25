@@ -45,9 +45,11 @@ type Details struct {
 	// Refusals is nil when nobody counted them to the end: for a lost job, when
 	// reports were lost, and while the job runs, which only its host can count.
 	Refusals  *int
-	Reason    Reason
-	Failure   string
-	StartedAt time.Time
+	Reason          Reason
+	Failure         string
+	NotStarted      string
+	NotStartedCount *int
+	StartedAt       time.Time
 	// EndedAt is nil also for a lost job, whose end nobody saw.
 	EndedAt *time.Time
 	// Unrecorded means the database does not hold the end yet.
@@ -97,7 +99,7 @@ func Tasks(ctx context.Context, tx *sql.Tx, sessionID string, live map[string]Li
 func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[string]Live, now time.Duration) ([]Details, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT handle, incarnation, mode, command, exit_code, COALESCE(signal, ''), refusals,
-			COALESCE(reason, ''), COALESCE(failure, ''), started_at, ended_at, COALESCE(sub_state, '')`+
+			COALESCE(reason, ''), COALESCE(failure, ''), COALESCE(not_started, ''), not_started_count, started_at, ended_at, COALESCE(sub_state, '')`+
 		currentAttempts, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("read process details: %w", err)
@@ -106,15 +108,16 @@ func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[str
 	var all []Details
 	for rows.Next() {
 		var (
-			d         Details
-			exitCode  sql.NullInt64
-			recorded  sql.NullInt64
-			startedAt string
-			endedAt   sql.NullString
-			subState  SubState
+			d               Details
+			exitCode        sql.NullInt64
+			recorded        sql.NullInt64
+			notStartedCount sql.NullInt64
+			startedAt       string
+			endedAt         sql.NullString
+			subState        SubState
 		)
 		if err := rows.Scan(&d.ID, &d.Incarnation, &d.Mode, &d.Command, &exitCode, &d.Signal, &recorded,
-			&d.Reason, &d.Failure, &startedAt, &endedAt, &subState); err != nil {
+			&d.Reason, &d.Failure, &d.NotStarted, &notStartedCount, &startedAt, &endedAt, &subState); err != nil {
 			return nil, fmt.Errorf("read process detail: %w", err)
 		}
 		if exitCode.Valid {
@@ -134,13 +137,18 @@ func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[str
 		run, tracked := live[d.ID]
 		switch {
 		case subState == SubStateLost:
+			d.NotStarted = ""
 		case endedAt.Valid:
 			if recorded.Valid {
 				d.Refusals = new(int(recorded.Int64))
 			}
+			if notStartedCount.Valid {
+				d.NotStartedCount = new(int(notStartedCount.Int64))
+			}
 		case run.End != nil:
 			end := *run.End
 			d.ExitCode, d.Signal, d.Reason, d.Failure = end.ExitCode, end.Signal, end.Reason, end.Failure
+			d.NotStarted, d.NotStartedCount = end.NotStarted, end.NotStartedCount
 			d.Refusals, d.EndedAt, d.Unrecorded = end.Refusals, &end.At, true
 		}
 		if tracked && run.LastWrite != nil && subState != SubStateLost {
