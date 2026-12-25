@@ -101,6 +101,21 @@ const (
 	DeclarationFileGapMissing DeclarationFileGapKind = "missing"
 )
 
+// Final reports whether this state settles a file's declarations for its
+// current bytes (complete, empty, partial syntax error, or oversized).
+// Non-final states (such as transient read or parser errors) are never
+// persisted under the file's revision and are retried via owedReads.
+func (s DeclarationState) Final() bool {
+	switch s {
+	case DeclarationStateComplete, DeclarationStateEmpty, DeclarationStatePartial, DeclarationStateOversized:
+		return true
+	case DeclarationStateError:
+		return false
+	default:
+		return false
+	}
+}
+
 // GapKind maps a file's declaration state to the coverage gap it causes.
 func (s DeclarationState) GapKind() DeclarationFileGapKind {
 	switch s {
@@ -281,9 +296,10 @@ type fileRecord struct {
 	// another program holds unflushed in a memory map.
 	settled       bool
 	parserVersion string
-	state         DeclarationState
-	errorMsg      string
-	writeGen      uint64
+	state            DeclarationState
+	errorMsg         string
+	incompleteReason string
+	writeGen         uint64
 }
 
 // fileUpdate describes one scanned file ready for pre-publish recheck and commit.
@@ -292,9 +308,10 @@ type fileUpdate struct {
 	revisionKey   string
 	contentSHA256 string
 	settled       bool
-	state         DeclarationState
-	errorMsg      string
-	writeGen      uint64
+	state            DeclarationState
+	errorMsg         string
+	incompleteReason string
+	writeGen         uint64
 	rows          []DeclarationRow
 	// openedInfo and readBytes are held for pre-publish identity/revision recheck.
 	openedInfo os.FileInfo

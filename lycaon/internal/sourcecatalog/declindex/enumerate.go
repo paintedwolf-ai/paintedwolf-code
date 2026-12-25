@@ -172,20 +172,8 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	}
 
 	proof := currentProof(ctx, req, cleanIdx)
-	if seq, ok := store.matchesCoverage(proof, meta, req); ok {
-		res, err := finalizeResult(ctx, db, store, req, extractor, parserVersion, reconciled{revision: meta.revision}, meta.totalFiles, subtree, drafts, draftPaths, nil, nil, true, admit)
-		if err != nil {
-			return res, err
-		}
-		// Never replay after reserving rows. On expiry, discard the whole
-		// answer without charging the caller's row budget a second time.
-		if !m.revalidateCoverage(ctx, db, store, req, cleanIdx, proof, meta, seq) {
-			if err := ctx.Err(); err != nil {
-				return DeclarationResult{}, err
-			}
-			return DeclarationResult{}, pagedview.ErrExpired
-		}
-		return res, nil
+	if seq, snapshotID, owed, ok := store.matchesCoverage(proof, meta, req); ok {
+		return m.enumerateCovered(ctx, db, store, req, extractor, parserVersion, cleanIdx, proof, meta, seq, snapshotID, owed, subtree, drafts, draftPaths, admit)
 	}
 
 	// Discover the broad authoritative file set (HumanAudience, IncludeHidden=true)
@@ -254,6 +242,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		}
 	}
 
+	priorDiscoveryIncomplete := discoveryIncomplete
 	state := reconciled{revision: meta.revision, incomplete: discoveryIncomplete, reasons: incompleteReasons}
 	state, err = m.reconcileStore(
 		ctx, db, store, osRoot, opener, req, extractor, parserVersion,
@@ -273,16 +262,25 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		}, err
 	}
 
-	if proof.valid() && !req.WarmOnly && !state.incomplete &&
+	if proof.valid() && !req.WarmOnly && !priorDiscoveryIncomplete &&
+		!slices.Contains(state.reasons, "authority_revoked") &&
 		subtree == "." && len(drafts) == 0 && !m.isRootFenced(req.ProjectID, store.rootPath) {
 		complete := !skippedByAdmits
 		if catalogClean {
 			complete = (req.Admits == nil && req.AdmitsDir == nil) || len(admittedSet) == len(broadSet)
 		}
 		if (complete || req.AdmitsCacheKey != "") && currentProof(ctx, req, cleanIdx) == proof {
+			var owedReads []string
+			if len(state.unpublished) > 0 {
+				owedReads = make([]string, 0, len(state.unpublished))
+				for _, pe := range state.unpublished {
+					owedReads = append(owedReads, pe.Path)
+				}
+			}
 			store.recordCoverage(coverageSnapshot{
 				proof: proof, parserVersion: parserVersion, revision: state.revision, verifiedSeq: verifiedSeq,
 				verifiedScope: req.Scope.Mask(), completeRoot: complete, admitsCacheKey: req.AdmitsCacheKey,
+				owedReads: owedReads,
 			})
 		}
 	}
@@ -361,7 +359,7 @@ func (m *Manager) reconcileStore(
 	if maxBytes <= 0 {
 		maxBytes = maxDeclarationFileBytes
 	}
-	stored := persistedRows{osRoot: osRoot, opener: opener, stampOf: m.stampOf, floorOf: m.changeFloor, maxBytes: maxBytes, keepFailures: req.WarmOnly}
+	stored := persistedRows{osRoot: osRoot, opener: opener, stampOf: m.stampOf, floorOf: m.changeFloor, maxBytes: maxBytes}
 	stale, reused, settled, err := partitionStaleFiles(ctx, stored, broadFiles, admittedSet, draftPaths, existing, parserVersion, boundedWorkers(req.BackgroundWarm))
 	if err != nil {
 		return state, err
@@ -548,13 +546,18 @@ func finalizeResult(
 	if fastWarmPath {
 		// O(1) file count from decl_meta + partial-index scan of ONLY errored/oversized
 		// files, so the whole decl_files table is never read here.
-		result.FilesReused = max(0, metaTotalFiles-len(draftPaths))
+		if state.reused == 0 && state.scanned == 0 {
+			result.FilesReused = max(0, metaTotalFiles-len(draftPaths))
+		}
 		issues, err := loadFileIssues(ctx, db)
 		if err != nil {
 			return DeclarationResult{}, err
 		}
 		for _, item := range issues {
 			if _, shadowed := draftPaths[item.path]; shadowed {
+				continue
+			}
+			if _, reported := outdated[item.path]; reported {
 				continue
 			}
 			if !PathInSubtree(item.path, subtree) || !admit.file(item.path) {
@@ -687,12 +690,163 @@ func overlayDrafts(
 	return rows, nil
 }
 
+func (m *Manager) enumerateCovered(
+	ctx context.Context,
+	db *sql.DB,
+	store *Store,
+	req Query,
+	extractor DeclarationExtractor,
+	parserVersion string,
+	cleanIdx CleanIndex,
+	proof coverageProof,
+	meta metaRecord,
+	seq uint64,
+	snapshotID uint64,
+	owed []string,
+	subtree string,
+	drafts map[string][]byte,
+	draftPaths map[string]struct{},
+	admit admission,
+) (DeclarationResult, error) {
+	var toScan []DiscoveredFile
+	if len(owed) > 0 {
+		toScan = make([]DiscoveredFile, 0, len(owed))
+		for _, p := range owed {
+			if _, shadowed := draftPaths[p]; shadowed {
+				continue
+			}
+			if !PathInSubtree(p, subtree) || !admit.file(p) {
+				continue
+			}
+			toScan = append(toScan, DiscoveredFile{Path: p})
+		}
+	}
+	if len(toScan) == 0 {
+		res, err := finalizeResult(ctx, db, store, req, extractor, parserVersion, reconciled{revision: meta.revision}, meta.totalFiles, subtree, drafts, draftPaths, nil, nil, true, admit)
+		if err != nil {
+			return res, err
+		}
+		// Never replay after reserving rows. On expiry, discard the whole
+		// answer without charging the caller's row budget a second time.
+		if !m.revalidateCoverage(ctx, db, store, req, cleanIdx, proof, meta, seq) {
+			if err := ctx.Err(); err != nil {
+				return DeclarationResult{}, err
+			}
+			return DeclarationResult{}, pagedview.ErrExpired
+		}
+		return res, nil
+	}
+	if req.WarmOnly {
+		state := reconciled{revision: meta.revision}
+		state.leaveUnscanned("warm_only_uncovered")
+		res, err := finalizeResult(ctx, db, store, req, extractor, parserVersion, state, meta.totalFiles, subtree, drafts, draftPaths, nil, nil, true, admit)
+		if err != nil {
+			return res, err
+		}
+		if !m.revalidateCoverage(ctx, db, store, req, cleanIdx, proof, meta, seq) {
+			if err := ctx.Err(); err != nil {
+				return DeclarationResult{}, err
+			}
+			return DeclarationResult{}, pagedview.ErrExpired
+		}
+		return res, nil
+	}
+
+	osRoot, openRootErr := os.OpenRoot(store.rootPath)
+	if openRootErr != nil {
+		if errors.Is(openRootErr, os.ErrNotExist) {
+			return DeclarationResult{}, pagedview.ErrExpired
+		}
+		return DeclarationResult{}, openRootErr
+	}
+	defer func() { _ = osRoot.Close() }()
+	opener := newRootFileOpener(osRoot)
+	opener.rootID = store.rootID
+	defer func() { _ = opener.Close() }()
+
+	maxBytes := req.MaxFileBytes
+	if maxBytes <= 0 {
+		maxBytes = maxDeclarationFileBytes
+	}
+	batchSize := req.MaxFilesPerBatch
+	if batchSize <= 0 {
+		if req.BackgroundWarm {
+			batchSize = 16
+		} else {
+			batchSize = defaultDeclForegroundBatchSize
+		}
+	}
+	stored := persistedRows{osRoot: osRoot, opener: opener, stampOf: m.stampOf, floorOf: m.changeFloor, maxBytes: maxBytes}
+	scanGen := store.nextGeneration()
+	scanned, rev, pubErrs, pubReasons, scanErr := scanBatches(
+		ctx, m, store, db, stored, admit, parserVersion, scanGen, false,
+		extractor, toScan, batchSize, req.BackgroundWarm,
+	)
+	revision := meta.revision
+	totalFiles := meta.totalFiles
+	if rev > 0 {
+		revision = rev
+		if curMeta, metaErr := readMeta(ctx, db); metaErr == nil {
+			totalFiles = curMeta.totalFiles
+		}
+	}
+	if scanErr != nil {
+		return DeclarationResult{
+			FilesScanned:      scanned,
+			ParserVersion:     parserVersion,
+			Revision:          revision,
+			Unscanned:         true,
+			Incomplete:        true,
+			IncompleteReasons: pubReasons,
+		}, scanErr
+	}
+
+	failed := make(map[string]struct{}, len(pubErrs))
+	for _, pe := range pubErrs {
+		failed[pe.Path] = struct{}{}
+	}
+	resolvedPaths := make([]string, 0, len(toScan))
+	for _, f := range toScan {
+		if _, ok := failed[f.Path]; !ok {
+			resolvedPaths = append(resolvedPaths, f.Path)
+		}
+	}
+	store.updateCoverageOwed(snapshotID, seq, revision, resolvedPaths)
+
+	state := reconciled{
+		revision:    revision,
+		scanned:     scanned,
+		reused:      max(0, totalFiles-len(draftPaths)-len(resolvedPaths)),
+		unpublished: pubErrs,
+	}
+	if len(pubErrs) > 0 {
+		state.leaveUnscanned(pubReasons...)
+	}
+	res, err := finalizeResult(
+		ctx, db, store, req, extractor, parserVersion, state, totalFiles,
+		subtree, drafts, draftPaths, nil, nil, true, admit,
+	)
+	if err != nil {
+		return res, err
+	}
+	updatedMeta := meta
+	updatedMeta.revision = revision
+	updatedMeta.totalFiles = totalFiles
+	if !m.revalidateCoverage(ctx, db, store, req, cleanIdx, proof, updatedMeta, seq) {
+		if err := ctx.Err(); err != nil {
+			return DeclarationResult{}, err
+		}
+		return DeclarationResult{}, pagedview.ErrExpired
+	}
+	return res, nil
+}
+
 func (m *Manager) revalidateCoverage(ctx context.Context, db *sql.DB, store *Store, req Query, idx CleanIndex, proof coverageProof, meta metaRecord, seq uint64) bool {
 	current, err := readMeta(ctx, db)
 	if err != nil || current.parserVersion != meta.parserVersion || current.revision != meta.revision ||
 		currentProof(ctx, req, idx) != proof || m.isRootFenced(req.ProjectID, store.rootPath) {
 		return false
 	}
-	verified, ok := store.matchesCoverage(proof, current, req)
+	verified, _, _, ok := store.matchesCoverage(proof, current, req)
 	return ok && verified == seq
 }

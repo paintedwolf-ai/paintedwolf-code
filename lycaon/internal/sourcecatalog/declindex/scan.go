@@ -221,6 +221,9 @@ func recheckChunk(
 	recheckReasons := make([]string, len(updates))
 	fsIndexes := make([]int, 0, len(updates))
 	for i, u := range updates {
+		if !u.state.Final() {
+			continue
+		}
 		if u.openedInfo == nil {
 			continue
 		}
@@ -241,6 +244,15 @@ func recheckChunk(
 	var pubErrors []DeclarationFileError
 	var pubReasons []string
 	for i, u := range updates {
+		if !u.state.Final() {
+			pubErrors = append(pubErrors, DeclarationFileError{Path: u.path, State: u.state, Error: u.errorMsg})
+			reason := u.incompleteReason
+			if reason == "" {
+				reason = "parse_or_read_error"
+			}
+			pubReasons = appendUniqueReason(pubReasons, reason)
+			continue
+		}
 		if recheckErrs[i] != nil {
 			pubErrors = append(pubErrors, DeclarationFileError{Path: u.path, State: DeclarationStateError, Error: failureText(recheckErrs[i])})
 			pubReasons = appendUniqueReason(pubReasons, recheckReasons[i])
@@ -345,22 +357,31 @@ func scanOneFile(
 ) fileUpdate {
 	osRoot, opener, stampOf, maxBytes := stored.osRoot, stored.opener, stored.stampOf, stored.maxBytes
 	u := fileUpdate{path: f.Path, revisionKey: f.RevisionKey, writeGen: writeGen}
-	failed := func(msg string) fileUpdate {
-		u.state, u.errorMsg = DeclarationStateError, msg
+	failed := func(reason, msg string) fileUpdate {
+		u.state, u.errorMsg, u.incompleteReason = DeclarationStateError, msg, reason
 		return u
+	}
+	errReason := func(err error) string {
+		if errors.Is(err, os.ErrPermission) {
+			return "permission_denied"
+		}
+		if isSymlinkOrEscapeErr(err) {
+			return "symlink_or_nonregular"
+		}
+		return "parse_or_read_error"
 	}
 	fsPath := filepath.FromSlash(f.Path)
 	lstatInfo, err := lstatInRoot(osRoot, opener, fsPath)
 	if err != nil {
-		return failed(failureText(err))
+		return failed(errReason(err), failureText(err))
 	}
 	u.revisionKey = FormatRevisionKey(lstatInfo, stampOf(lstatInfo))
 	if lstatInfo.Mode()&os.ModeSymlink != 0 || !lstatInfo.Mode().IsRegular() {
-		return failed("symlink or non-regular file refused")
+		return failed("symlink_or_nonregular", "symlink or non-regular file refused")
 	}
 	file, err := openRegularInRoot(osRoot, opener, fsPath)
 	if err != nil {
-		return failed(failureText(err))
+		return failed(errReason(err), failureText(err))
 	}
 	defer func() { _ = file.Close() }()
 
@@ -368,18 +389,18 @@ func scanOneFile(
 	floor := stored.floorOf(file)
 	openedInfo, err := file.Stat()
 	if err != nil {
-		return failed(failureText(err))
+		return failed(errReason(err), failureText(err))
 	}
 	settled := floor.Settles(fspath.ObserveFile(openedInfo))
 	u.revisionKey = FormatRevisionKey(openedInfo, stampOf(openedInfo))
 	if !openedInfo.Mode().IsRegular() || !sameRootFile(lstatInfo, openedInfo) {
-		return failed("file identity changed during open")
+		return failed("concurrent_modification", "file identity changed during open")
 	}
 
 	// The limit applies to the bytes read, since a file can grow after its stat.
 	data, err := readFileBounded(file, openedInfo.Size(), maxBytes)
 	if err != nil {
-		return failed(failureText(err))
+		return failed(errReason(err), failureText(err))
 	}
 	digest := contentSHA256Hex(data)
 	if int64(len(data)) > maxBytes {
@@ -400,8 +421,9 @@ func scanOneFile(
 		return fileUpdate{}
 	}
 	u.state, u.errorMsg = ext.outcome()
-	if u.state == DeclarationStateError {
-		// Without a digest a scan tries the file again.
+	if !u.state.Final() {
+		// Non-final parser failure: leave unpublished so owedReads retries it.
+		u.incompleteReason = "parse_or_read_error"
 		return u
 	}
 	u.contentSHA256, u.settled = digest, settled

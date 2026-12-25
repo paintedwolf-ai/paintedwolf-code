@@ -885,3 +885,179 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 		t.Fatalf("decl_rows after mixed recheck publish: validCount=%d staleCount=%d, want 1 and 0", validCount, staleCount)
 	}
 }
+
+type scriptedExtractor struct {
+	base  *testVersionedExtractor
+	calls func(relPath string)
+	fail  func(relPath string) (DeclarationExtraction, bool)
+}
+
+func (e *scriptedExtractor) ParserVersion() string { return e.base.ParserVersion() }
+
+func (e *scriptedExtractor) Provides(ctx context.Context, relPath string, content []byte) bool {
+	return e.base.Provides(ctx, relPath, content)
+}
+
+func (e *scriptedExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
+	if e.calls != nil {
+		e.calls(relPath)
+	}
+	if e.fail != nil {
+		if res, handled := e.fail(relPath); handled {
+			return res
+		}
+	}
+	return e.base.ExtractDeclarations(ctx, relPath, content)
+}
+
+func TestTransientExtractorFailureRetriesUnderValidCoverage(t *testing.T) {
+	root := t.TempDir()
+	storeDir := t.TempDir()
+	testutil.FailErr(t, "write healthy.go", os.WriteFile(filepath.Join(root, "healthy.go"), []byte("DECL function Healthy\n"), 0o600))
+	testutil.FailErr(t, "write flaky.go", os.WriteFile(filepath.Join(root, "flaky.go"), []byte("DECL function Flaky\n"), 0o600))
+
+	mgr := NewManager(Host{
+		DirPath: func() (string, error) { return storeDir, nil },
+	})
+	t.Cleanup(func() { mgr.Clear(context.Background()) })
+
+	var failFlaky atomic.Bool
+	failFlaky.Store(true)
+	var healthyCalls, flakyCalls atomic.Int32
+	extractor := &scriptedExtractor{
+		base: &testVersionedExtractor{version: "v1"},
+		calls: func(relPath string) {
+			switch relPath {
+			case "healthy.go":
+				healthyCalls.Add(1)
+			case "flaky.go":
+				flakyCalls.Add(1)
+			}
+		},
+		fail: func(relPath string) (DeclarationExtraction, bool) {
+			if relPath == "flaky.go" && failFlaky.Load() {
+				return DeclarationExtraction{Supported: true, Err: errors.New("parser timeout")}, true
+			}
+			return DeclarationExtraction{}, false
+		},
+	}
+
+	q := Query{
+		ProjectID: "p1",
+		RootID:    "r1",
+		RootPath:  root,
+		Scope:     Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor: extractor,
+		WatchState: func(context.Context) WatchProof {
+			return WatchProof{WatchRoot: root, WatchEpoch: 1, BootID: "boot-1", Epoch: 1, Opened: 1, Valid: true}
+		},
+	}
+
+	first, err := mgr.Enumerate(t.Context(), "root-1", q)
+	testutil.FailErr(t, "first enumerate", err)
+	if !first.Incomplete || len(first.Errors) != 1 || first.Errors[0].Path != "flaky.go" || first.Errors[0].State != DeclarationStateError {
+		t.Fatalf("first enumerate = incomplete:%v errs:%+v, want flaky.go error", first.Incomplete, first.Errors)
+	}
+	if len(first.Rows) != 1 || first.Rows[0].Name != "Healthy" {
+		t.Fatalf("first enumerate Rows = %+v, want [Healthy]", first.Rows)
+	}
+
+	// Clear the transient parser failure without changing any file or watch proof.
+	failFlaky.Store(false)
+	second, err := mgr.Enumerate(t.Context(), "root-1", q)
+	testutil.FailErr(t, "second enumerate", err)
+	if second.TreeWalks != 0 || second.FilesScanned != 1 {
+		t.Fatalf("second enumerate TreeWalks=%d FilesScanned=%d, want 0 and 1", second.TreeWalks, second.FilesScanned)
+	}
+	if second.Incomplete || len(second.Errors) != 0 || len(second.Rows) != 2 {
+		t.Fatalf("second enumerate = incomplete:%v errs:%+v rows:%+v, want complete with 2 rows", second.Incomplete, second.Errors, second.Rows)
+	}
+	if healthyCalls.Load() != 1 || flakyCalls.Load() != 2 {
+		t.Fatalf("extract calls after recovery = healthy:%d flaky:%d, want 1 and 2", healthyCalls.Load(), flakyCalls.Load())
+	}
+
+	// Third query hits the pure coverage fast path with zero reads.
+	third, err := mgr.Enumerate(t.Context(), "root-1", q)
+	testutil.FailErr(t, "third enumerate", err)
+	if third.TreeWalks != 0 || third.FilesScanned != 0 || third.Incomplete || len(third.Rows) != 2 {
+		t.Fatalf("third enumerate = walks:%d scanned:%d incomplete:%v rows:%d, want 0, 0, false, 2", third.TreeWalks, third.FilesScanned, third.Incomplete, len(third.Rows))
+	}
+	if healthyCalls.Load() != 1 || flakyCalls.Load() != 2 {
+		t.Fatalf("extract calls after fast path = healthy:%d flaky:%d, want 1 and 2", healthyCalls.Load(), flakyCalls.Load())
+	}
+}
+
+func TestPerpetualExtractorFailureDoesNotRereadHealthyFiles(t *testing.T) {
+	root := t.TempDir()
+	storeDir := t.TempDir()
+	testutil.FailErr(t, "write healthy.go", os.WriteFile(filepath.Join(root, "healthy.go"), []byte("DECL function Healthy\n"), 0o600))
+	testutil.FailErr(t, "write syntax.go", os.WriteFile(filepath.Join(root, "syntax.go"), []byte("SYNTAX_BROKEN\n"), 0o600))
+	testutil.FailErr(t, "write failing.go", os.WriteFile(filepath.Join(root, "failing.go"), []byte("DECL function NeverParsed\n"), 0o600))
+
+	mgr := NewManager(Host{
+		DirPath: func() (string, error) { return storeDir, nil },
+	})
+	t.Cleanup(func() { mgr.Clear(context.Background()) })
+
+	var healthyCalls, syntaxCalls, failingCalls atomic.Int32
+	extractor := &scriptedExtractor{
+		base: &testVersionedExtractor{version: "v1"},
+		calls: func(relPath string) {
+			switch relPath {
+			case "healthy.go":
+				healthyCalls.Add(1)
+			case "syntax.go":
+				syntaxCalls.Add(1)
+			case "failing.go":
+				failingCalls.Add(1)
+			}
+		},
+		fail: func(relPath string) (DeclarationExtraction, bool) {
+			switch relPath {
+			case "syntax.go":
+				return DeclarationExtraction{Supported: true, SyntaxError: true, Err: errors.New("unexpected token")}, true
+			case "failing.go":
+				return DeclarationExtraction{Supported: true, Err: errors.New("parser timeout")}, true
+			default:
+				return DeclarationExtraction{}, false
+			}
+		},
+	}
+
+	q := Query{
+		ProjectID: "p1",
+		RootID:    "r1",
+		RootPath:  root,
+		Scope:     Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor: extractor,
+		WatchState: func(context.Context) WatchProof {
+			return WatchProof{WatchRoot: root, WatchEpoch: 1, BootID: "boot-1", Epoch: 1, Opened: 1, Valid: true}
+		},
+	}
+
+	r1, err := mgr.Enumerate(t.Context(), "root-1", q)
+	testutil.FailErr(t, "first enumerate", err)
+	if !r1.Incomplete || len(r1.Rows) != 1 || r1.Rows[0].Name != "Healthy" || len(r1.Errors) != 2 {
+		t.Fatalf("first enumerate = incomplete:%v rows:%+v errs:%+v", r1.Incomplete, r1.Rows, r1.Errors)
+	}
+
+	for attempt := 2; attempt <= 3; attempt++ {
+		r, err := mgr.Enumerate(t.Context(), "root-1", q)
+		testutil.FailErr(t, fmt.Sprintf("enumerate attempt %d", attempt), err)
+		if r.TreeWalks != 0 || r.FilesScanned != 1 {
+			t.Fatalf("attempt %d TreeWalks=%d FilesScanned=%d, want 0 and 1", attempt, r.TreeWalks, r.FilesScanned)
+		}
+		if !r.Incomplete || len(r.Rows) != 1 || r.Rows[0].Name != "Healthy" || len(r.Errors) != 2 {
+			t.Fatalf("attempt %d = incomplete:%v rows:%+v errs:%+v", attempt, r.Incomplete, r.Rows, r.Errors)
+		}
+		if healthyCalls.Load() != 1 {
+			t.Fatalf("attempt %d healthyCalls = %d, want 1 (healthy file must not be re-read)", attempt, healthyCalls.Load())
+		}
+		if syntaxCalls.Load() != 1 {
+			t.Fatalf("attempt %d syntaxCalls = %d, want 1 (syntax error is final and stays persisted)", attempt, syntaxCalls.Load())
+		}
+		if failingCalls.Load() != int32(attempt) {
+			t.Fatalf("attempt %d failingCalls = %d, want %d", attempt, failingCalls.Load(), attempt)
+		}
+	}
+}

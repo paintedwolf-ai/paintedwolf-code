@@ -145,8 +145,8 @@ func (m *Manager) QueryWarmWithSummary(
 		return WarmDeclarationPrefixResult{}, false, err
 	}
 	proof := currentProof(ctx, req, cleanIdx)
-	snapVerifiedSeq, matched := store.matchesCoverage(proof, meta, req)
-	if !matched {
+	snapVerifiedSeq, _, owed, matched := store.matchesCoverage(proof, meta, req)
+	if !matched || len(owed) > 0 {
 		return WarmDeclarationPrefixResult{}, false, nil
 	}
 	cacheKey := declWarmSummaryKey{
