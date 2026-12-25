@@ -78,12 +78,12 @@ func registryDepsForTests(mgr *RunManager, blueprintMgr *blueprint.Manager, base
 	}
 	if base.ChildRunStatus == nil && mgr != nil && mgr.Store != nil {
 		store := mgr.Store
-		base.ChildRunStatus = func(parentRunID string) (string, bool) {
-			child, err := store.Runs.LatestChildByParentRunID(context.Background(), parentRunID)
+		base.ChildRunStatus = func(ctx context.Context, parentRunID string) (string, error) {
+			child, err := store.Runs.LatestChildByParentRunID(ctx, parentRunID)
 			if err != nil || child == nil || !child.Status.IsTerminal() {
-				return "", false
+				return "", err
 			}
-			return string(child.Status), true
+			return string(child.Status), nil
 		}
 	}
 	return base
