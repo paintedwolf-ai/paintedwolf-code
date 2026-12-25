@@ -109,6 +109,7 @@ func (p *interp) resetCore() {
 	p.fields = nil
 	p.fieldBacking = ""
 	p.lineBytes = 0
+	p.heldBytes = nil
 	p.arrayHighWater = nil
 	p.fieldsIsTrueStr = nil
 	p.numFields = num(0)

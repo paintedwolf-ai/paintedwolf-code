@@ -21,6 +21,7 @@ const (
 // An AWK value (these are passed around by value)
 type value struct {
 	typ     valueType // Type of value
+	record  bool      // Storage came with a record or getline, not charged when made
 	s       string    // String value (for typeStr and typeNumStr)
 	backing string    // Full backing retained by a field or substring
 	n       float64   // Numeric value (for typeNum)
@@ -315,7 +316,27 @@ func borrowedString(text string, source value) value {
 	}
 	v := str(text)
 	v.backing = backing
+	v.record = source.record
 	return v
+}
+
+// recordValue is a value whose storage nothing has charged yet. Whoever keeps
+// it past the next record does.
+func recordValue(v value) value {
+	v.record = true
+	return v
+}
+
+// uncharged is the size of the storage v keeps and nothing charged when it
+// was made.
+func (v value) uncharged() int {
+	if !v.record {
+		return 0
+	}
+	if v.backing != "" {
+		return len(v.backing)
+	}
+	return len(v.s)
 }
 
 func transformedString(text string, source value) value {

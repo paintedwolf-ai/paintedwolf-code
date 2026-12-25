@@ -299,7 +299,10 @@ host-facing entry points:
   `sprintf`/`printf` (bounded by literal bytes, widths, precisions and argument
   sizes before formatting), fields and record text a field number asks for
   (`NF = n`, `$n = value`), `sub`/`gsub` results, `toupper`/`tolower`, `split`
-  and new array elements. `Retain` reconciles the same allocation ledger between
+  and new array elements. A record is replaced, not added, so a rebuilt one is
+  charged for growth only; whatever goes on holding a record is charged for it:
+  an existing element when it is stored, and globals, locals, arguments and
+  operands before the next record is made or read. `Retain` reconciles the same allocation ledger between
   completed input records against reachable globals, array keys and values,
   active stack values and fields. Fields and substrings keep their actual full
   backing string in the existing value owner; assignments, calls and returns

@@ -84,6 +84,7 @@ type interp struct {
 	noExec         bool
 	budget         Budget
 	lineBytes      int
+	heldBytes      []int
 	maxInputRecord int
 	arrayHighWater []int
 	noFileWrites   bool
@@ -860,12 +861,13 @@ func (p *interp) setVarByName(name, value string) error {
 
 // Set special variable by index to given value
 func (p *interp) setSpecial(index int, v value) error {
-	if v.backing != "" {
+	if v.backing != "" || v.record {
 		if err := p.allocate(len(v.s)); err != nil {
 			return err
 		}
 		v.s = strings.Clone(v.s)
 		v.backing = ""
+		v.record = false
 	}
 	switch index {
 	case ast.V_NF:
@@ -1014,9 +1016,9 @@ func (p *interp) setArrayValue(scope resolver.Scope, arrayIndex int, index strin
 func (p *interp) getField(index int) value {
 	if index == 0 {
 		if p.lineIsTrueStr {
-			return str(p.line)
+			return recordValue(str(p.line))
 		} else {
-			return numStr(p.line)
+			return recordValue(numStr(p.line))
 		}
 	}
 	p.ensureFields()
@@ -1030,10 +1032,10 @@ func (p *interp) getField(index int) value {
 		return str("")
 	}
 	if p.fieldsIsTrueStr[index-1] {
-		v := borrowedString(p.fields[index-1], str(p.fieldBacking))
+		v := borrowedString(p.fields[index-1], recordValue(str(p.fieldBacking)))
 		return v
 	} else {
-		v := borrowedString(p.fields[index-1], str(p.fieldBacking))
+		v := borrowedString(p.fields[index-1], recordValue(str(p.fieldBacking)))
 		v.typ = typeNumStr
 		return v
 	}

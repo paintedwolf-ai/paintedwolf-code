@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/interp/budget.go
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,189 @@
 +package interp
 +
 +import "strings"
@@ -30,11 +30,15 @@
 +	return p.budget.Allocate(n)
 +}
 +
-+// assignElement charges a new element's key and value before storing it.
++// assignElement charges a new element's key and value before storing it. In an
++// element that exists, a record takes the place of the value before, so only
++// growth is charged; any other string was charged when it was made.
 +func (p *interp) assignElement(array map[string]value, key string, v value) error {
 +	n := len(key)
-+	if _, exists := array[key]; !exists {
++	if old, exists := array[key]; !exists {
 +		n += elementOverhead + len(v.s) + len(v.backing)
++	} else if growth := v.uncharged() - old.uncharged(); growth > 0 {
++		n += growth
 +	}
 +	if err := p.allocate(n); err != nil {
 +		return err
@@ -77,9 +81,45 @@
 +// fieldBytes is one field's string header and its string flag.
 +const fieldBytes = 17
 +
-+// allocateLine charges a record rebuilt from its fields. Each rebuilt record
-+// replaces the one before, so only growth past the longest is charged.
++// chargeHeldRecords runs before a new record is made or read. It charges the
++// records that globals and the stack still hold: locals, arguments and
++// operands of every active call. A slot holds one value at a time, so only
++// growth past the largest it has held is charged. An array element charges a
++// record when it is stored.
++func (p *interp) chargeHeldRecords() error {
++	if p.budget == nil {
++		return nil
++	}
++	n := 0
++	if slots := len(p.globals) + p.sp; slots > len(p.heldBytes) {
++		n += 8 * (2*slots - len(p.heldBytes))
++		grown := make([]int, 2*slots)
++		copy(grown, p.heldBytes)
++		p.heldBytes = grown
++	}
++	hold := func(held []int, values []value) {
++		for i, v := range values {
++			if size := v.uncharged(); size > held[i] {
++				n += size - held[i]
++				held[i] = size
++			}
++		}
++	}
++	hold(p.heldBytes, p.globals)
++	hold(p.heldBytes[len(p.globals):], p.stack[:p.sp])
++	if n == 0 {
++		return nil
++	}
++	return p.allocate(n)
++}
++
++// allocateLine charges a record rebuilt from its fields. The record before is
++// charged by whatever still holds it, so only growth past the longest rebuilt
++// one is charged here.
 +func (p *interp) allocateLine(n int) error {
++	if err := p.chargeHeldRecords(); err != nil {
++		return err
++	}
 +	if n <= p.lineBytes {
 +		return nil
 +	}
@@ -152,7 +192,7 @@
 +}
 --- /dev/null
 +++ b/interp/budget_test.go
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,214 @@
 +package interp_test
 +
 +import (
@@ -263,6 +303,52 @@
 +	rebuild := `{ NF = 1000 } { for (i = 1; i <= NF; i++) $i = "x" }`
 +	if _, err := run(t, rebuild, &countingBudget{maxSteps: 1 << 20, maxBytes: 64 * fields}); err != nil {
 +		t.Errorf("%s: %v", rebuild, err)
++	}
++}
++
++// A record rebuilt from its fields is charged by whatever goes on holding it,
++// once for each holder. A program that lets go of each one pays for one.
++func TestBudgetMetersTheRecordsAProgramKeeps(t *testing.T) {
++	const size, records = 10000, 100
++	record := fmt.Sprintf(`$0 = sprintf("%%%ds", "")`, size)
++	loop := func(body string) string {
++		return fmt.Sprintf(`BEGIN { %s; for (i = 0; i < %d; i++) a[i] = ""; for (i = 0; i < %d; i++) { $1 = i; %s } }`, record, records, records, body)
++	}
++	recursion := func(function string) string {
++		return fmt.Sprintf(`%s BEGIN { %s; r(%d) }`, function, record, records)
++	}
++	globals := make([]string, records)
++	for i := range globals {
++		globals[i] = fmt.Sprintf("$1 = %d; x%d = $0", i, i)
++	}
++	for _, c := range []struct {
++		name, src string
++		kept      bool
++	}{
++		{"new elements", loop("b[i] = $0"), true},
++		{"existing elements", loop("a[i] = $0"), true},
++		{"parts of the record", loop("a[i] = substr($0, 1, 1)"), true},
++		{"elements through a variable", loop("x = $0; a[i] = x"), true},
++		{"globals", fmt.Sprintf(`BEGIN { %s; %s }`, record, strings.Join(globals, "; ")), true},
++		{"locals", recursion(`function r(n, x) { $1 = n; x = $0; if (n) r(n - 1) }`), true},
++		{"arguments", recursion(`function r(n, x) { $1 = n; if (n) r(n - 1, $0) }`), true},
++		{"operands", recursion(`function r(n) { $1 = n; return n ? $0 == r(n - 1) : 0 }`), true},
++		{"fields", loop("$(i + 2) = $0"), true},
++		{"nothing", loop(""), false},
++		{"nothing after a look", loop("n += length($0)"), false},
++		{"the last in a global", loop("x = $0"), false},
++		{"the last in an element", loop("a[0] = $0"), false},
++		{"the last in a local", "function f(x) { x = $0 } " + loop("f()"), false},
++	} {
++		t.Run(c.name, func(t *testing.T) {
++			_, err := run(t, c.src, &countingBudget{maxSteps: 1 << 20, maxBytes: size * records / 2})
++			if c.kept && !errors.Is(err, errBudget) {
++				t.Errorf("%s kept %d records of %d bytes on half of that: %v", c.src, records, size, err)
++			}
++			if !c.kept && err != nil {
++				t.Errorf("%s: %v", c.src, err)
++			}
++		})
 +	}
 +}
 +
@@ -403,7 +489,7 @@
  
 --- a/interp/interp.go
 +++ b/interp/interp.go
-@@ -70,25 +70,29 @@
+@@ -70,25 +70,30 @@
  
  type interp struct {
  	// Input/output
@@ -440,6 +526,7 @@
 +	noExec         bool
 +	budget         Budget
 +	lineBytes      int
++	heldBytes      []int
 +	maxInputRecord int
 +	arrayHighWater []int
 +	noFileWrites   bool
@@ -452,7 +539,7 @@
  
  	// Scalars, arrays, and function state
  	globals       []value
-@@ -109,6 +113,7 @@
+@@ -109,6 +114,7 @@
  	lineNum         value
  	fileLineNum     value
  	fields          []string
@@ -460,7 +547,7 @@
  	fieldsIsTrueStr []bool
  	numFields       value
  	haveFields      bool
-@@ -259,6 +264,11 @@
+@@ -259,6 +265,11 @@
  	NoFileWrites bool
  	NoFileReads  bool
  
@@ -472,7 +559,7 @@
  	// Exec args used to run system shell. Typically, this will
  	// be {"/bin/sh", "-c"}
  	ShellCommand []string
-@@ -576,6 +586,11 @@
+@@ -576,6 +587,11 @@
  
  	// Set up I/O structures
  	p.noExec = config.NoExec
@@ -484,7 +571,7 @@
  	p.noFileWrites = config.NoFileWrites
  	p.noFileReads = config.NoFileReads
  	p.stdin = config.Stdin
-@@ -704,6 +719,9 @@
+@@ -704,6 +720,9 @@
  	var inRange []bool
  lineLoop:
  	for {
@@ -494,21 +581,22 @@
  		// Read and setup next line of input
  		line, err := p.nextLine()
  		if err == io.EOF {
-@@ -842,6 +860,13 @@
+@@ -842,6 +861,14 @@
  
  // Set special variable by index to given value
  func (p *interp) setSpecial(index int, v value) error {
-+	if v.backing != "" {
++	if v.backing != "" || v.record {
 +		if err := p.allocate(len(v.s)); err != nil {
 +			return err
 +		}
 +		v.s = strings.Clone(v.s)
 +		v.backing = ""
++		v.record = false
 +	}
  	switch index {
  	case ast.V_NF:
  		numFields := int(v.num())
-@@ -854,14 +879,20 @@
+@@ -854,14 +881,20 @@
  		p.ensureFields()
  		p.numFields = v
  		if numFields < len(p.fields) {
@@ -533,22 +621,34 @@
  		p.lineIsTrueStr = true
  	case ast.V_NR:
  		p.lineNum = v
-@@ -999,9 +1030,12 @@
+@@ -983,9 +1016,9 @@
+ func (p *interp) getField(index int) value {
+ 	if index == 0 {
+ 		if p.lineIsTrueStr {
+-			return str(p.line)
++			return recordValue(str(p.line))
+ 		} else {
+-			return numStr(p.line)
++			return recordValue(numStr(p.line))
+ 		}
+ 	}
+ 	p.ensureFields()
+@@ -999,9 +1032,12 @@
  		return str("")
  	}
  	if p.fieldsIsTrueStr[index-1] {
 -		return str(p.fields[index-1])
-+		v := borrowedString(p.fields[index-1], str(p.fieldBacking))
++		v := borrowedString(p.fields[index-1], recordValue(str(p.fieldBacking)))
 +		return v
  	} else {
 -		return numStr(p.fields[index-1])
-+		v := borrowedString(p.fields[index-1], str(p.fieldBacking))
++		v := borrowedString(p.fields[index-1], recordValue(str(p.fieldBacking)))
 +		v.typ = typeNumStr
 +		return v
  	}
  }
  
-@@ -1026,6 +1060,10 @@
+@@ -1026,6 +1062,10 @@
  
  // Sets a single field, equivalent to "$index = value"
  func (p *interp) setField(index int, value string) error {
@@ -559,7 +659,7 @@
  	if index == 0 {
  		p.setLine(value, true)
  		return nil
-@@ -1041,28 +1079,46 @@
+@@ -1041,28 +1081,46 @@
  			return nil
  		}
  	}
@@ -613,7 +713,7 @@
  	}
  }
  
-@@ -1112,7 +1168,7 @@
+@@ -1112,7 +1170,7 @@
  	re.Longest() // other awks use leftmost-longest matching
  	// Dumb, non-LRU cache: just cache the first N regexes
  	if len(p.regexCache) < maxCachedRegexes {
@@ -708,7 +808,7 @@
  		}
 --- /dev/null
 +++ b/interp/live_budget.go
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,68 @@
 +package interp
 +
 +import "fmt"
@@ -739,7 +839,7 @@
 +		copy(high, p.arrayHighWater)
 +		p.arrayHighWater = high
 +	}
-+	bytes := cap(p.arrays)*8 + cap(p.localArrays)*24 + cap(p.globals)*48 + cap(p.stack)*48 + cap(p.fields)*16 + cap(p.fieldsIsTrueStr) + cap(p.arrayHighWater)*8
++	bytes := cap(p.arrays)*8 + cap(p.localArrays)*24 + cap(p.globals)*48 + cap(p.stack)*48 + cap(p.fields)*16 + cap(p.fieldsIsTrueStr) + cap(p.arrayHighWater)*8 + cap(p.heldBytes)*8
 +	count := func(values []value) {
 +		for _, v := range values {
 +			bytes += len(v.s) + len(v.backing)
@@ -772,16 +872,20 @@
 +		bytes += len(key)
 +	}
 +	p.lineBytes = 0
++	for i := range p.heldBytes {
++		p.heldBytes[i] = 0
++	}
 +	return p.budget.Retain(bytes)
 +}
 --- a/interp/newexecute.go
 +++ b/interp/newexecute.go
-@@ -107,6 +107,9 @@
+@@ -107,6 +107,10 @@
  	p.lineNum = num(0)
  	p.fileLineNum = num(0)
  	p.fields = nil
 +	p.fieldBacking = ""
 +	p.lineBytes = 0
++	p.heldBytes = nil
 +	p.arrayHighWater = nil
  	p.fieldsIsTrueStr = nil
  	p.numFields = num(0)
@@ -877,7 +981,7 @@
 +}
 --- a/interp/value.go
 +++ b/interp/value.go
-@@ -20,9 +20,10 @@
+@@ -20,9 +20,11 @@
  
  // An AWK value (these are passed around by value)
  type value struct {
@@ -885,13 +989,14 @@
 -	s   string    // String value (for typeStr and typeNumStr)
 -	n   float64   // Numeric value (for typeNum)
 +	typ     valueType // Type of value
++	record  bool      // Storage came with a record or getline, not charged when made
 +	s       string    // String value (for typeStr and typeNumStr)
 +	backing string    // Full backing retained by a field or substring
 +	n       float64   // Numeric value (for typeNum)
  }
  
  // Create a new null value
-@@ -304,3 +305,22 @@
+@@ -304,3 +306,42 @@
  func isHexDigit(c byte) bool {
  	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
  }
@@ -905,7 +1010,27 @@
 +	}
 +	v := str(text)
 +	v.backing = backing
++	v.record = source.record
 +	return v
++}
++
++// recordValue is a value whose storage nothing has charged yet. Whoever keeps
++// it past the next record does.
++func recordValue(v value) value {
++	v.record = true
++	return v
++}
++
++// uncharged is the size of the storage v keeps and nothing charged when it
++// was made.
++func (v value) uncharged() int {
++	if !v.record {
++		return 0
++	}
++	if v.backing != "" {
++		return len(v.backing)
++	}
++	return len(v.s)
 +}
 +
 +func transformedString(text string, source value) value {
@@ -1182,12 +1307,39 @@
  			p.arrays = p.arrays[:oldArraysLen]
  
  			if r, ok := err.(returnValue); ok {
+@@ -865,7 +954,7 @@
+ 				return err
+ 			}
+ 			if ret == 1 {
+-				p.globals[index] = numStr(line)
++				p.globals[index] = recordValue(numStr(line))
+ 			}
+ 			p.push(num(ret))
+ 
+@@ -879,7 +968,7 @@
+ 				return err
+ 			}
+ 			if ret == 1 {
+-				p.frame[index] = numStr(line)
++				p.frame[index] = recordValue(numStr(line))
+ 			}
+ 			p.push(num(ret))
+ 
+@@ -893,7 +982,7 @@
+ 				return err
+ 			}
+ 			if ret == 1 {
+-				err := p.setSpecial(int(index), numStr(line))
++				err := p.setSpecial(int(index), recordValue(numStr(line)))
+ 				if err != nil {
+ 					return err
+ 				}
 @@ -913,7 +1002,9 @@
  			index := p.toString(p.peekTop())
  			if ret == 1 {
  				array := p.array(resolver.Scope(arrayScope), int(arrayIndex))
 -				array[index] = numStr(line)
-+				if err := p.assignElement(array, index, numStr(line)); err != nil {
++				if err := p.assignElement(array, index, recordValue(numStr(line))); err != nil {
 +					return err
 +				}
  			}
@@ -1287,6 +1439,16 @@
  // Stack operations follow. These should be inlined. Instead of just push and
  // pop, for efficiency we have custom operations for when we're replacing the
  // top of stack without changing the stack pointer. Primarily this avoids the
+@@ -1244,6 +1338,9 @@
+ // of a line, and returns the result. If the result is 1 (success in AWK), the
+ // caller will set the target to the returned string.
+ func (p *interp) getline(redirect lexer.Token) (float64, string, error) {
++	if err := p.chargeHeldRecords(); err != nil {
++		return 0, "", err
++	}
+ 	switch redirect {
+ 	case lexer.PIPE: // redirect from command
+ 		name := p.toString(p.pop())
 --- /dev/null
 +++ b/parser/inspect.go
 @@ -0,0 +1,86 @@

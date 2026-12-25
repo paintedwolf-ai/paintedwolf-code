@@ -954,7 +954,7 @@ func (p *interp) execute(code []compiler.Opcode) error {
 				return err
 			}
 			if ret == 1 {
-				p.globals[index] = numStr(line)
+				p.globals[index] = recordValue(numStr(line))
 			}
 			p.push(num(ret))
 
@@ -968,7 +968,7 @@ func (p *interp) execute(code []compiler.Opcode) error {
 				return err
 			}
 			if ret == 1 {
-				p.frame[index] = numStr(line)
+				p.frame[index] = recordValue(numStr(line))
 			}
 			p.push(num(ret))
 
@@ -982,7 +982,7 @@ func (p *interp) execute(code []compiler.Opcode) error {
 				return err
 			}
 			if ret == 1 {
-				err := p.setSpecial(int(index), numStr(line))
+				err := p.setSpecial(int(index), recordValue(numStr(line)))
 				if err != nil {
 					return err
 				}
@@ -1002,7 +1002,7 @@ func (p *interp) execute(code []compiler.Opcode) error {
 			index := p.toString(p.peekTop())
 			if ret == 1 {
 				array := p.array(resolver.Scope(arrayScope), int(arrayIndex))
-				if err := p.assignElement(array, index, numStr(line)); err != nil {
+				if err := p.assignElement(array, index, recordValue(numStr(line))); err != nil {
 					return err
 				}
 			}
@@ -1338,6 +1338,9 @@ func (p *interp) peekSlice(n int) []value {
 // of a line, and returns the result. If the result is 1 (success in AWK), the
 // caller will set the target to the returned string.
 func (p *interp) getline(redirect lexer.Token) (float64, string, error) {
+	if err := p.chargeHeldRecords(); err != nil {
+		return 0, "", err
+	}
 	switch redirect {
 	case lexer.PIPE: // redirect from command
 		name := p.toString(p.pop())
