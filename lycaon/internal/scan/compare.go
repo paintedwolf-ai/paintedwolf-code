@@ -30,6 +30,20 @@ func (e *CompareReject) Error() string {
 	return e.Code.String()
 }
 
+func (e *CompareReject) RejectCode() policycode.Code {
+	if e == nil {
+		return policycode.Code{}
+	}
+	return e.Code
+}
+
+func (e *CompareReject) RejectData() map[string]any {
+	if e == nil {
+		return nil
+	}
+	return e.Data
+}
+
 // An omitted baseline selects the preceding compatible complete scan.
 func ResolveCompareBaseline(ctx context.Context, coord ScanCoordinator, oldScanID, newScanID string) (string, error) {
 	if coord == nil {

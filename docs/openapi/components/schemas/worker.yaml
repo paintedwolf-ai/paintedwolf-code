@@ -305,6 +305,7 @@ components:
       - parked
       - approval_wait
       - prerequisite
+      - run_paused
       - result_unaccounted
       - changes_unresolved
       - no_report

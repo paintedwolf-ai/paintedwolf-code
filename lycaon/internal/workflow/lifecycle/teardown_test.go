@@ -29,7 +29,7 @@ func (s *teardownStopStub) SettleWorkerCancellationsByRunID(context.Context, str
 	return s.err
 }
 
-func (s *teardownStopStub) HoldPendingWorkersByRunID(context.Context, string, string) error {
+func (s *teardownStopStub) ReportWorkersHeldByPause(context.Context, string, string) error {
 	s.held++
 	return s.err
 }

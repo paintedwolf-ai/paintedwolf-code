@@ -13,8 +13,11 @@ import (
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -121,6 +124,15 @@ func (d *ProgramDispatcher) RegisterSourceUnit(ctx context.Context, _ toolcontra
 	}
 	sourceRef := invocation.ProgramSourceReference(d.run.root.Identity.ProgramID)
 	return d.run.recorder.RegisterSourceUnit(ctx, d.run.root.Identity.ProgramID, toolcontract.ProgramSource{UnitID: unitID, Pin: source.Pin, DetailReference: sourceRef}, nodes)
+}
+
+// ReachNode records in the program ledger that a run came to a statement or a
+// part of one.
+func (d *ProgramDispatcher) ReachNode(ctx context.Context, node commandsurface.NodeID) error {
+	if d.run.recorder == nil {
+		return nil
+	}
+	return d.run.recorder.ReachNode(context.WithoutCancel(ctx), d.run.root.Identity.ProgramID, string(node))
 }
 
 // BeginExecution records an execution the evaluator runs itself. A catalog
@@ -267,7 +279,126 @@ func (d *ProgramDispatcher) Redirections() (commandprogram.InputRedirection, com
 	}
 	forkPaths := d.paths.Fork()
 	in, out := d.redirections(forkPaths, d.publication.admission())
-	return d.publication.wrapInput(in, forkPaths), d.publication.wrapOutput(out, forkPaths)
+	wrappedIn := d.publication.wrapInput(in, forkPaths)
+	wrappedOut := d.publication.wrapOutput(out, forkPaths)
+	if reader, only := d.recordsOnly(context.Background()); only {
+		return recordsScopedInput{inner: wrappedIn, paths: forkPaths, reader: reader}, recordsScopedOutput{reader: reader}
+	}
+	return wrappedIn, wrappedOut
+}
+
+// recordsOnly reports whether this frame's profile may only read records.
+func (d *ProgramDispatcher) recordsOnly(ctx context.Context) (reader string, only bool) {
+	if d == nil || d.run == nil || d.run.executor == nil {
+		return "", false
+	}
+	return d.run.executor.Metadata.ProfileCommandScope(ctx, d.run.tc.Identity.SessionID, d.run.tc.ProfileID())
+}
+
+func recordsScopeCommand(name string) bool {
+	_, ok := recordrelations.LookupRecordsCommandForm(name)
+	return ok
+}
+
+func recordsScopeReject(cmd, reader string) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{
+		Code: policycode.CommandRecordsNotAvailable,
+		Data: map[string]any{
+			"command":        cmd,
+			"records_kind":   string(recordrelations.RootKind),
+			"records_reader": reader,
+		},
+		NoFallback: true,
+	}
+}
+
+func isAdmittedSkillPath(ctx context.Context, paths *projectpaths.ProgramPaths, raw string) bool {
+	if paths == nil || strings.TrimSpace(raw) == "" {
+		return false
+	}
+	skillRoots := paths.ToolContext().Files.ReadRoots
+	if len(skillRoots) == 0 {
+		return false
+	}
+	bound, err := paths.Bind(ctx, raw, false)
+	if err != nil || bound.Null || strings.TrimSpace(bound.Resolved.Abs) == "" {
+		return false
+	}
+	canonicalTarget := fspath.CanonicalPath(bound.Resolved.Abs)
+	for _, root := range skillRoots {
+		canonicalRoot := fspath.CanonicalPath(root)
+		if canonicalRoot != "" && confine.PathAtOrUnder(canonicalTarget, canonicalRoot) {
+			return true
+		}
+	}
+	return false
+}
+
+func checkRecordsScopePrepared(
+	ctx context.Context,
+	d *ProgramDispatcher,
+	spec toolcontract.CommandSpecification,
+	mode string,
+	request commandprogram.OperationRequest,
+	prepared NativePrepared,
+	reader string,
+) error {
+	form, ok := recordrelations.LookupRecordsCommandForm(spec.Name)
+	if !ok {
+		return recordsScopeReject(spec.Name, reader)
+	}
+	if form.ManagedDatabaseOnly {
+		if d.DeviceOperand(spec, request.Argv) || mode != "query" {
+			return recordsScopeReject(spec.Name, reader)
+		}
+		return nil
+	}
+	if form.RequireQuietFlag {
+		bound, err := d.binder.Bind(spec, request.Argv)
+		if err != nil {
+			return recordsScopeReject(spec.Name, reader)
+		}
+		if len(bound.Options("-n")) == 0 || len(bound.Options("-i")) > 0 || len(bound.Options("-I")) > 0 ||
+			mode == "-i" || mode == "w-files" || mode == "w-command" {
+			return recordsScopeReject(spec.Name, reader)
+		}
+	}
+	if form.SkillReadOnlyTargets {
+		for _, target := range prepared.Review.PathTargets {
+			if target.Write || !isAdmittedSkillPath(ctx, d.paths, target.Path) {
+				return recordsScopeReject(spec.Name, reader)
+			}
+		}
+	}
+	return nil
+}
+
+type recordsScopedInput struct {
+	inner  commandprogram.InputRedirection
+	paths  *projectpaths.ProgramPaths
+	reader string
+}
+
+func (r recordsScopedInput) OpenInput(ctx context.Context, dest commandprogram.InputDestination) (io.ReadCloser, error) {
+	if !isAdmittedSkillPath(ctx, r.paths, dest.Target.Value) {
+		return nil, recordsScopeReject("redirect", r.reader)
+	}
+	if r.inner == nil {
+		return nil, recordsScopeReject("redirect", r.reader)
+	}
+	return r.inner.OpenInput(ctx, dest)
+}
+
+type recordsScopedOutput struct {
+	reader string
+}
+
+func (r recordsScopedOutput) Open(context.Context, commandprogram.OutputDestination) (commandprogram.StagedOutput, error) {
+	return nil, recordsScopeReject("redirect", r.reader)
+}
+
+func (r recordsScopedOutput) CheckOutput(context.Context, commandprogram.OutputDestination) error {
+	return recordsScopeReject("redirect", r.reader)
 }
 
 // NativeBindings reports whether a program binds a name to a native owner.
@@ -290,7 +421,7 @@ func (d *ProgramDispatcher) NativeBound(name string) bool {
 }
 
 func (d *ProgramDispatcher) BaseEnvironment() []string {
-	return d.run.baseEnv
+	return d.run.launch.environment
 }
 
 type trackingWriter struct {

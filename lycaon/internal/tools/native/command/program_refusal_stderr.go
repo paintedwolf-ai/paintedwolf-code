@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -50,11 +51,9 @@ func catalogShellReason(code, command string, facts map[string]any) string {
 	if !ok {
 		return ""
 	}
-	data := make(map[string]any, len(facts)+2)
-	for key, value := range facts {
-		data[key] = value
-	}
-	data["command"] = command
+	// A refusal passed on by another command names the one it refused.
+	data := map[string]any{"command": command}
+	maps.Copy(data, facts)
 	data["rejection_code"] = code
 	what, cause, _ := guidance.RenderHintFields(context.Background(), code, entry, data, nil)
 	if cause = strings.TrimSpace(cause); cause != "" {

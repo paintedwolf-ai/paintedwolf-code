@@ -64,14 +64,6 @@ func (b *FindingBudget) Echo() *api.ScanAgentBudget {
 	}
 }
 
-// MaxHintsPerInjection returns the guidance cap for agent injection.
-func (b *FindingBudget) MaxHintsPerInjection() int {
-	if b == nil {
-		return 8
-	}
-	return b.cfg.MaxHintsPerInjection
-}
-
 // Apply filters, ranks, dedupes, and caps findings.
 func (b *FindingBudget) Apply(findings []api.SecurityFinding, touchedPaths []string) BudgetResult {
 	if b == nil {

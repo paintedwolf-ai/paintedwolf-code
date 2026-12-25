@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -135,7 +136,7 @@ func awaitDeliveryHeld(ctx context.Context, entered <-chan struct{}, release fun
 // Set the barrier result before starting the watch.
 func ControlStream(t testing.TB, root string, barrier repochange.SettleStatus) {
 	t.Helper()
-	key := repochange.PhysicalKey(root)
+	key := fspath.CanonicalPath(root)
 	controlledMu.Lock()
 	defer controlledMu.Unlock()
 	control := controlledRoots[key]

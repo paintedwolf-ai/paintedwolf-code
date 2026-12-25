@@ -521,7 +521,7 @@ func TestI11ConfinedProxyPreRunMatchesDecideVerdictEndpointProperty(t *testing.T
 
 			resolverCalls.Store(0)
 			lastResolverRule, lastResolverDet = nil, nil
-			verdict := egressBroker.decideVerdictEndpoint(t.Context(), token, tEP)
+			verdict, _ := egressBroker.decideVerdictEndpoint(t.Context(), token, tEP)
 
 			egressBroker.mu.Lock()
 			delete(egressBroker.tokens, token)
@@ -558,7 +558,7 @@ func TestI11ConfinedProxyPreRunMatchesDecideVerdictEndpointProperty(t *testing.T
 			for _, transport := range egressproxy.AllTransports() {
 				tEP := egressproxy.Endpoint{Host: host, Port: port, Transport: transport}
 				resolverCalls.Store(0)
-				verdict := egressBroker.decideVerdictEndpoint(t.Context(), token, tEP)
+				verdict, _ := egressBroker.decideVerdictEndpoint(t.Context(), token, tEP)
 				if !verdict.Allowed || resolverCalls.Load() != 0 {
 					t.Fatalf("I11 PROXY VIOLATION seed=%d iter=%d transport=%s ep=%s:%d: after pre-run approval decideVerdictEndpoint=(allow=%v resolverCalls=%d), want allow=true resolverCalls=0",
 						seed, iter, transport, host, port, verdict.Allowed, resolverCalls.Load())

@@ -43,8 +43,7 @@ func (c *Directories) NewTreeOverlay(ctx context.Context, projectID string, root
 	}
 	return &TreeOverlay{rows: rows}, nil
 }
-func (o *TreeOverlay) ID() string { return o.rows.id }
-func (o *TreeOverlay) Close()     { o.rows.Close() }
+func (o *TreeOverlay) Close() { o.rows.Close() }
 
 func (o *TreeOverlay) Add(ctx context.Context, nodes []OverlayNode) error {
 	if len(nodes) > pagedview.MaxRows {

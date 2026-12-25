@@ -39,13 +39,7 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, tasks Work
 		if !ok || task.Status != api.WorkerStatusRunning || isJobCancellationRequested(ctx, queue, tasks, id) || jobstate.LeaseHeld(task.LeaseExpiresAt, time.Now()) {
 			continue
 		}
-		var won bool
-		var err error
-		if task.Attempt < maxWorkerExecutionAttempts {
-			won, err = queue.Retry(ctx, task, errors.New(workerClaimExpiredError))
-		} else {
-			won, err = queue.Fail(ctx, task, errors.New(workerClaimExpiredError))
-		}
+		won, _, err := settleFailedClaim(ctx, queue, tasks, task, errors.New(workerClaimExpiredError))
 		if errors.Is(err, lifecycle.ErrStopping) {
 			won, err = queue.RequestClaimCancellation(ctx, task)
 			if err == nil && won {

@@ -2,7 +2,6 @@ id: security-reviewer
 name: Security reviewer
 description: Read-only security review — scanner-finding triage and threat-model survey of assets, entry points, and trust boundaries.
 tool_profile: explore_readonly
-exec_mode: none
 skills:
   - triage-security-findings
   - survey-a-threat-model

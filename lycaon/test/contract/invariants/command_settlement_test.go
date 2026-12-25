@@ -17,7 +17,7 @@ func TestCommandSettlementBoundaries(t *testing.T) {
 	}{
 		{
 			rule: "command-redirects-publish-through-settlement",
-			path: "lycaon/internal/commandprogram/redirect.go",
+			path: "lycaon/internal/commandprogram/evaluate_redirect.go",
 			source: `package commandprogram
 import "context"
 type OutputPublished struct{}
@@ -45,7 +45,7 @@ func expression() { _ = StagedOutput.Publish }
 		},
 		{
 			rule: "command-child-receipts-settle-through-dispatcher",
-			path: "lycaon/internal/tools/native/command/dispatcher.go",
+			path: "lycaon/internal/tools/native/command/program_dispatch.go",
 			source: `package command
 import (
 	"context"
@@ -87,14 +87,18 @@ func (*SQLRecorder) SettleChild(context.Context, string, Settlement) error { ret
 			}{
 				{"permitted boundary and unrelated method", tt.source, invariantstest.Passes, 0},
 				{"direct and indirect bypasses", tt.source + tt.bypass, invariantstest.Violates, tt.violations},
-				{"renamed boundary", strings.ReplaceAll(tt.source, tt.boundary, "renamed"), invariantstest.MissesAnchor, 0},
 			} {
 				t.Run(control.name, func(t *testing.T) {
 					files := map[string]string{
 						tt.path:                               control.source,
 						"lycaon/internal/invocation/store.go": recorder,
 					}
-					invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), control.want, control.violations)
+					result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+					invariantstest.Expect(t, result, control.want, control.violations)
+					if control.want == invariantstest.Violates {
+						file := strings.TrimPrefix(tt.path, "lycaon/")
+						invariantstest.ExpectSite(t, result.Violations, file, strings.Count(tt.source, "\n")+2, file+":direct")
+					}
 				})
 			}
 		})

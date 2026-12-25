@@ -57,6 +57,9 @@ type Endpoint struct {
 	Port          uint16
 	RequestMethod string // plain HTTP only; empty for CONNECT and SOCKS
 	RequestPath   string // escaped path without query; plain HTTP only
+	// Attempt is the number the decider gave this attempt. It comes back with
+	// the attempt's outcome.
+	Attempt uint64
 }
 
 // ParseHTTPEndpoint parses host or host:port for an HTTP front door.

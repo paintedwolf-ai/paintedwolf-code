@@ -3,24 +3,27 @@ package shell
 import (
 	"bytes"
 	"context"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // Reports from a dirty transaction (including RETURNING and changes()) can
 // claim work that is later rolled back. Hold only this output until commit.
 // Normal SELECT output retains direct backpressure and first-row cancellation.
 type pendingOutput struct {
-	data    []byte
-	deps    proof
-	release func()
+	data     []byte
+	mappings []toolcontract.StreamSourceMapping
+	deps     proof
+	release  func()
 }
 
-func (s *session) hold(ctx context.Context, deps proof, b []byte) error {
+func (s *session) hold(ctx context.Context, deps proof, b []byte, mappings []toolcontract.StreamSourceMapping) error {
 	// Account for the slice, reservation and frame alongside the bytes.
 	release, err := s.store.in.Budget.Reserve(ctx, s.store.leases["main"].RootID, int64(len(b)+192))
 	if err != nil {
 		return err
 	}
-	s.pending = append(s.pending, pendingOutput{bytes.Clone(b), deps, release})
+	s.pending = append(s.pending, pendingOutput{bytes.Clone(b), append([]toolcontract.StreamSourceMapping(nil), mappings...), deps, release})
 	s.bytes += len(b)
 	return nil
 }
@@ -39,7 +42,7 @@ func (s *session) flush(ctx context.Context) error {
 	for i, packet := range s.pending {
 		s.bytes -= len(packet.data)
 		s.pending[i].data = nil
-		if err := s.emit(ctx, packet.deps, packet.data); err != nil {
+		if err := s.emit(ctx, packet.deps, packet.data, packet.mappings); err != nil {
 			return err
 		}
 	}
@@ -57,13 +60,14 @@ const (
 )
 
 type rowDelivery struct {
-	emit    func([]byte) error
-	started bool
-	rows    int
-	pending []byte
+	emit            func([]byte, []toolcontract.StreamSourceMapping) error
+	started         bool
+	rows            int
+	pending         []byte
+	pendingMappings []toolcontract.StreamSourceMapping
 }
 
-func (d *rowDelivery) row(data []byte) error {
+func (d *rowDelivery) row(data []byte, mappings ...toolcontract.StreamSourceMapping) error {
 	if d.rows > 0 && len(d.pending)+len(data) > deliveryBytes {
 		if err := d.flush(); err != nil {
 			return err
@@ -71,11 +75,22 @@ func (d *rowDelivery) row(data []byte) error {
 	}
 	if !d.started || len(data) >= deliveryBytes {
 		d.started = true
+		emitted := int64(0)
 		for len(data) > 0 {
 			n := min(len(data), deliveryBytes)
-			if err := d.emit(data[:n]); err != nil {
+			var chunkMappings []toolcontract.StreamSourceMapping
+			if n == len(data) && len(mappings) > 0 {
+				chunkMappings = make([]toolcontract.StreamSourceMapping, len(mappings))
+				for i, m := range mappings {
+					m.OutputStartByte -= emitted
+					m.OutputEndByte -= emitted
+					chunkMappings[i] = m
+				}
+			}
+			if err := d.emit(data[:n], chunkMappings); err != nil {
 				return err
 			}
+			emitted += int64(n)
 			data = data[n:]
 		}
 		return nil
@@ -83,7 +98,13 @@ func (d *rowDelivery) row(data []byte) error {
 	if d.pending == nil {
 		d.pending = make([]byte, 0, deliveryBytes)
 	}
+	base := int64(len(d.pending))
 	d.pending = append(d.pending, data...)
+	for _, m := range mappings {
+		m.OutputStartByte += base
+		m.OutputEndByte += base
+		d.pendingMappings = append(d.pendingMappings, m)
+	}
 	d.rows++
 	if d.rows == deliveryRows || len(d.pending) == deliveryBytes {
 		return d.flush()
@@ -96,7 +117,9 @@ func (d *rowDelivery) flush() error {
 		return nil
 	}
 	data := d.pending
+	mappings := d.pendingMappings
 	d.pending = d.pending[:0]
+	d.pendingMappings = d.pendingMappings[:0]
 	d.rows = 0
-	return d.emit(data)
+	return d.emit(data, mappings)
 }

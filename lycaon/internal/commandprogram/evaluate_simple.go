@@ -282,8 +282,15 @@ func (f *frame) predicates() PredicateRuntime {
 }
 
 func (f *frame) testExpression(ctx context.Context, s commandsurface.Statement, c commandsurface.TestExpression) error {
-	return f.inProcess(ctx, s, "[[", func(ctx context.Context, inv toolcontract.OperationInvocation) (toolcontract.ProducerResult, error) {
+	// A word that could not be expanded leaves no answer to settle as a status.
+	var unexpanded error
+	err := f.inProcess(ctx, s, "[[", func(ctx context.Context, inv toolcontract.OperationInvocation) (toolcontract.ProducerResult, error) {
 		res, err := f.predicates().TestExpression(ctx, inv, c)
+		var substitution *SubstitutionError
+		if errors.As(err, &substitution) {
+			unexpanded = f.expansionRefusal(s.SyntaxLocation, err)
+			return ownerResult(err), unexpanded
+		}
 		var expErr *ExpansionError
 		if errors.As(err, &expErr) {
 			if expErr.Span.EndByte == 0 {
@@ -293,6 +300,10 @@ func (f *frame) testExpression(ctx context.Context, s commandsurface.Statement, 
 		}
 		return res, err
 	})
+	if err == nil {
+		err = unexpanded
+	}
+	return err
 }
 
 // inProcess runs a native host builtin as its own dynamic execution.
@@ -380,7 +391,7 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 		return f.expansionRefusal(s.SyntaxLocation, err)
 	}
 	defer releaseEnvironment()
-	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: f.io,
+	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: f.streamsFor(s),
 		Process: ChildProcess{Limits: f.state.limits.pinned(), Times: f.times}}
 	var result toolcontract.ProducerResult
 	if !launches && gap == nil {

@@ -146,7 +146,8 @@ func filterSSHStageRefusals(
 		}
 	}
 
-	return confine.SandboxRefusals{Witness: refusals.Witness, Refusals: kept, Omitted: refusals.Omitted}, probed
+	refusals.Refusals = kept
+	return refusals, probed
 }
 
 func selectBlockedKnownHostsGrant(refusals confine.SandboxRefusals, inv sshproxy.DirectSSHInvocation) string {
