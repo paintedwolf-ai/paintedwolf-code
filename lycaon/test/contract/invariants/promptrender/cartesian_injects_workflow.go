@@ -484,9 +484,10 @@ func workerLegContexts(offered []string) []inject.WorkerLegContext {
 			ViewKind:       "materialized",
 		},
 		{
-			RequiresIsolation: false,
-			ReviewHandle:      "rev-2",
-			ViewKind:          "mounted",
+			RequiresIsolation:   false,
+			ReservedPathsUnread: true,
+			ReviewHandle:        "rev-2",
+			ViewKind:            "mounted",
 		},
 	}
 }

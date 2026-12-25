@@ -1942,46 +1942,6 @@ func (q *Queries) ListSessionAuthoredFiles(ctx context.Context, arg ListSessionA
 	return items, nil
 }
 
-const listSourceAttributedPaths = `-- name: ListSourceAttributedPaths :many
-SELECT h.path FROM source_branch_heads h
-WHERE h.project_id = ? AND h.branch_id = ? AND h.root_id = ? AND h.state != 'absent'
-  AND (EXISTS (
-        SELECT 1 FROM source_line_attr a
-        WHERE a.project_id = h.project_id AND a.branch_id = h.branch_id AND a.file_id = h.file_id
-    ) OR EXISTS (SELECT 1 FROM source_version_text_states s WHERE s.version_id = h.version_id))
-ORDER BY h.path
-`
-
-type ListSourceAttributedPathsParams struct {
-	ProjectID string `json:"project_id"`
-	BranchID  string `json:"branch_id"`
-	RootID    string `json:"root_id"`
-}
-
-// Files whose present lines have a recorded author.
-func (q *Queries) ListSourceAttributedPaths(ctx context.Context, arg ListSourceAttributedPathsParams) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listSourceAttributedPaths, arg.ProjectID, arg.BranchID, arg.RootID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
-			return nil, err
-		}
-		items = append(items, path)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listSourceBlobGitOIDs = `-- name: ListSourceBlobGitOIDs :many
 WITH page AS (
     SELECT CAST(?1 AS TEXT) AS shas
@@ -4201,6 +4161,41 @@ func (q *Queries) ListSourceLineAttrForFile(ctx context.Context, arg ListSourceL
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSourcePresentFiles = `-- name: ListSourcePresentFiles :many
+SELECT path FROM source_branch_heads
+WHERE project_id = ? AND branch_id = ? AND root_id = ? AND state = 'content'
+ORDER BY path
+`
+
+type ListSourcePresentFilesParams struct {
+	ProjectID string `json:"project_id"`
+	BranchID  string `json:"branch_id"`
+	RootID    string `json:"root_id"`
+}
+
+func (q *Queries) ListSourcePresentFiles(ctx context.Context, arg ListSourcePresentFilesParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSourcePresentFiles, arg.ProjectID, arg.BranchID, arg.RootID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		items = append(items, path)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

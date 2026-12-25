@@ -346,24 +346,6 @@ func (s *FullPassStore) ListPassesForProject(ctx context.Context, projectID stri
 		ORDER BY `+passOrderBySQL, projectID)
 }
 
-// ListPassesForRoot returns durable scan passes whose frozen required_roots
-// include rootID in SQL without decoding unrelated roots, ordered started_at DESC,
-// start_order DESC, pass_id DESC.
-func (s *FullPassStore) ListPassesForRoot(ctx context.Context, rootID string) ([]PassRecord, error) {
-	rootID = strings.TrimSpace(rootID)
-	if s == nil || s.tx.db == nil || rootID == "" {
-		return nil, nil
-	}
-	return s.queryPassRecords(ctx, `
-		SELECT p.id, p.scanners_json, p.requested_at, p.started_at, p.required_roots_json, p.start_order
-		FROM security_full_passes p
-		WHERE EXISTS (
-			SELECT 1 FROM json_each(p.required_roots_json) je
-			WHERE json_extract(je.value, '$.root_id') = ?
-		)
-		ORDER BY `+passOrderBySQL, rootID)
-}
-
 // PassIDsWithoutRoots names the passes over a folder that were recorded without
 // their roots, so the project they were made for is not known.
 func (s *FullPassStore) PassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error) {

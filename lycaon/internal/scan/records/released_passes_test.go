@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -65,7 +66,7 @@ func readReleasedPass(t *testing.T, seed string) (map[string]string, []recordrel
 	prov.BindRoot(readers, scope, "session")
 	got := map[string]string{}
 	var gaps []recordrelations.CoverageEntry
-	prov.BindSession(readers, sessionScope(scanrecords.SessionSummaryScope{ProjectID: scope.ProjectID, SessionID: "session", Authorized: true, Folders: []string{releasedFolder}}))
+	prov.BindSession(readers, sessionScope(scanrecords.SessionSummaryScope{ProjectID: scope.ProjectID, SessionID: "session", Authorized: true, Folders: []scanfindings.InventoryScope{{RootPath: releasedFolder}}}))
 	for _, query := range append(slices.Clone(releasedPassQueries), releasedStatusQuery) {
 		out, res, err := recordtest.Query(t.Context(), readers, query == releasedStatusQuery, query)
 		testutil.FailErr(t, query, err)

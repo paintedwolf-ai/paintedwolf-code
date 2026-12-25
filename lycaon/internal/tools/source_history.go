@@ -75,7 +75,7 @@ type SourceFileHistory interface {
 	// VersionAttribution reports false when the authors of a version's lines
 	// are not recorded.
 	VersionAttribution(ctx context.Context, projectID, versionID string) (sourceledger.AttributionResult, bool, error)
-	AttributedPaths(ctx context.Context, projectID string, branch sourcebranch.ID, rootID string) ([]string, error)
+	PresentFiles(ctx context.Context, projectID string, branch sourcebranch.ID, rootID string) ([]string, error)
 	StoredVersions(ctx context.Context, projectID string, versionIDs []string) (map[string]sourceledger.StoredVersion, error)
 	ReadRestorableVersion(context.Context, string, string) (sourceledger.RestorableVersion, error)
 	QueryFileVersions(context.Context, string, string, int, int64) (sourceledger.FileVersionsResult, error)

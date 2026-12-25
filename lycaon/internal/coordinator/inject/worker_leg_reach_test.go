@@ -12,16 +12,21 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// A worker is sent to the findings relation when it can read it, to the findings
-// tool when it has that instead, and to neither when it has none.
+// A worker is sent one way to the detail of findings and to further ones: the
+// findings tool when it has that, else the findings relation when it can read
+// it, else none.
 func TestPeerFindingsOfferOnlyReachableDetail(t *testing.T) {
-	leg := inject.WorkerLegContext{LegID: "leg-1", HasPeerFindings: true}
+	leg := inject.WorkerLegContext{
+		LegID: "leg-1", RequiresIsolation: true, SiblingNotesMore: true, SiblingNotesAfter: 7,
+		SiblingNotes: []inject.SiblingNote{{ID: 7, HasBody: true, Summary: "retained"}},
+	}
 	for name, tc := range map[string]struct {
 		kind           recordrelations.Kind
 		withheld       bool
 		relation, tool bool
 	}{
-		"findings relation": {kind: recordrelations.CoordinationKind, relation: true},
+		"both":              {kind: recordrelations.CoordinationKind, tool: true},
+		"findings relation": {kind: recordrelations.CoordinationKind, withheld: true, relation: true},
 		"findings tool":     {kind: recordrelations.SessionKind, tool: true},
 		"neither":           {kind: recordrelations.SessionKind, withheld: true},
 	} {

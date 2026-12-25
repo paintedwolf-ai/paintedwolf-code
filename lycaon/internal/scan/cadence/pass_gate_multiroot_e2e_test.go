@@ -335,8 +335,8 @@ func TestPassWithoutASessionOrWorkflowSettlesComplete(t *testing.T) {
 	testutil.FailErr(t, "RequestFull unbound", err)
 	f.settle(t, f.claim(t, pass.ID), "sast.unbound", "main.go", 1)
 
-	passes, err := f.store.FullPasses.ListPassesForRoot(t.Context(), "root-p1-app")
-	testutil.FailErr(t, "ListPassesForRoot unbound", err)
+	passes, err := f.store.FullPasses.ListPassesForScope(t.Context(), "proj-1", "root-p1-app", "", f.dirApp)
+	testutil.FailErr(t, "list the folder's passes", err)
 	found := false
 	for _, p := range passes {
 		if p.PassID == pass.ID {
@@ -347,7 +347,7 @@ func TestPassWithoutASessionOrWorkflowSettlesComplete(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("unbound pass %s not found in ListPassesForRoot", pass.ID)
+		t.Fatalf("unbound pass %s is missing from its folder", pass.ID)
 	}
 }
 

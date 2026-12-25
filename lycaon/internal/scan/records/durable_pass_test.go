@@ -55,7 +55,7 @@ func TestDurablePassLifecycleAndWorkflowGateProofs(t *testing.T) {
 
 	// Query through real FullPassStore -> scan_current_assessment() must stay P1,
 	// scan_latest_attempt() must be P2, and P2 must preserve both frozen required roots.
-	passes, err := scanStore.FullPasses.ListPassesForRoot(ctx, "root-a")
+	passes, err := scanStore.FullPasses.ListPassesForScope(ctx, "proj-a", "root-a", "inc-a1", "/repo/a")
 	testutil.FailErr(t, "list passes for root-a", err)
 	if len(passes) != 2 || passes[0].PassID != "pass-2" || passes[0].Complete || len(passes[0].RequiredRoots) != 2 {
 		t.Fatalf("unexpected P2 after restart: %+v", passes)

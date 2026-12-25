@@ -69,14 +69,14 @@ func TestBindWorkerSubtreePopulatesAuthoritativeLineage(t *testing.T) {
 		},
 	}
 	obsMeta, _ := recordrelations.Lookup(string(recordrelations.Observations))
-	makeObs := func(h, sid, wid string) []any {
+	makeObs := func(h, sid, wid string) recordrelations.ReadRow {
 		row := make([]any, len(obsMeta.Columns))
 		row[slices.Index(obsMeta.Columns, "handle_id")] = h
 		row[slices.Index(obsMeta.Columns, "session_id")] = sid
 		row[slices.Index(obsMeta.Columns, "worker_id")] = wid
-		return row
+		return recordrelations.ReadRow{Values: row}
 	}
-	rows := [][]any{
+	rows := []recordrelations.ReadRow{
 		makeObs("h-root", "sess-root", ""),
 		makeObs("h-child-a", "sess-child-a", "w-child-a"),
 		makeObs("h-child-b", "sess-child-b", "w-child-b"),
@@ -86,8 +86,8 @@ func TestBindWorkerSubtreePopulatesAuthoritativeLineage(t *testing.T) {
 		makeObs("h-unrelated", "sess-other", "w-other"),
 		makeObs("h-foreign-sess-known-worker", "sess-other", "w-child-a"),
 	}
-	got := reach.FilterRows(recordrelations.Observations, rows, "")
-	if len(got) != 4 || got[0][0] != "h-root" || got[1][0] != "h-child-a" || got[2][0] != "h-child-b" || got[3][0] != "h-grandchild" {
+	got := reach.FilterReadRows(recordrelations.Observations, rows, "")
+	if len(got) != 4 || got[0].Values[0] != "h-root" || got[1].Values[0] != "h-child-a" || got[2].Values[0] != "h-child-b" || got[3].Values[0] != "h-grandchild" {
 		t.Fatalf("producer-bound root filtered = %v, want [h-root h-child-a h-child-b h-grandchild]", got)
 	}
 }

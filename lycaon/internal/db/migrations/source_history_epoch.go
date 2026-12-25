@@ -12,11 +12,14 @@ import (
 //go:embed source_history_epoch.sql
 var sourceHistoryEpochSQL []byte
 
+//go:embed source_history_epoch.go
+var sourceHistoryEpochImplementation []byte
+
 // SourceHistoryEpoch adds the opaque source-history epoch on projects and
 // records epoch and change_class on source_effects.
 func SourceHistoryEpoch() Part {
 	return Part{
-		Source:   sourceHistoryEpochSQL,
+		Source:   append(append([]byte(nil), sourceHistoryEpochSQL...), sourceHistoryEpochImplementation...),
 		Apply:    migrateSourceHistoryEpoch,
 		Validate: validateSourceHistoryEpoch,
 		Writes:   sourceHistoryEpochWrites,

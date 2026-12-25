@@ -22,8 +22,8 @@ func (e *CopyRefusedError) Error() string {
 }
 
 // CopyState tracks non-persistable record reads, untrusted row fetches, and
-// latched copy refusals across every connection, prepared statement, and
-// cursor of one host invocation.
+// latched copy refusals across every connection and cursor of one host
+// invocation.
 type CopyState struct {
 	mu             sync.Mutex
 	nonPersistable map[string]bool
@@ -50,17 +50,6 @@ func (cs *CopyState) RecordRead(relation string) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	cs.nonPersistable[string(rel.Name)] = true
-}
-
-// HasNonPersistable reports whether the invocation has read any
-// non-persistable host record relation.
-func (cs *CopyState) HasNonPersistable() bool {
-	if cs == nil {
-		return false
-	}
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	return len(cs.nonPersistable) > 0
 }
 
 // MarkUntrusted latches untrusted output marking for this invocation.

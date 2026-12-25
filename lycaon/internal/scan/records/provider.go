@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -52,8 +53,24 @@ type SessionSummaryScope struct {
 	ProjectID  string
 	SessionID  string
 	Authorized bool
-	// Folders are the canonical paths of the project's folders.
-	Folders []string
+	// Folders are the project's folders, each with what the reader may see of
+	// it. Findings of any other folder are withheld from the counts.
+	Folders []scanfindings.InventoryScope
+}
+
+// narrow keeps what the reader may see of a pass's scans, and reports whether
+// it left anything out.
+func (s SessionSummaryScope) narrow(scans []api.CodeScan) (kept []api.CodeScan, withheld bool) {
+	for _, scan := range scans {
+		i := slices.IndexFunc(s.Folders, func(folder scanfindings.InventoryScope) bool { return folder.RootPath == scan.CanonicalPath })
+		if i < 0 {
+			withheld = withheld || scan.FindingsCount > 0 || len(scan.Findings) > 0
+			continue
+		}
+		visible, dropped := s.Folders[i].Scan(scan)
+		kept, withheld = append(kept, visible), withheld || dropped
+	}
+	return kept, withheld
 }
 
 // PassStore supplies durable frozen pass metadata, owner-scoped pass and scan
@@ -89,6 +106,8 @@ type AccountingPreview struct {
 	Withheld          bool
 	IsSubtotal        bool
 	Rows              []AccountingRow
+	// Scans are the run's ended scans of the root, as the reader sees them.
+	Scans []api.CodeScan
 }
 
 // RunInventory names the scans of a session's active workflow run that one

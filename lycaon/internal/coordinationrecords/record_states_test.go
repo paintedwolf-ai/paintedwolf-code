@@ -2,11 +2,14 @@ package coordinationrecords_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
+	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil/recordtest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
@@ -181,5 +184,106 @@ func TestCoordinationRecordsKeepTheirOwnersFacts(t *testing.T) {
 	})
 	recordtest.CheckAnswers(t, bind(deps), false, []recordtest.Answer{
 		{State: "main checkout", SQL: "SELECT branch FROM git_worktree"},
+	})
+}
+
+// emptySources hold nothing, or cannot be read when err is set.
+type emptySources struct {
+	findings.Store
+	err error
+}
+
+func (e emptySources) BoardWorkers(context.Context, string) ([]api.BoardWorker, error) {
+	return nil, e.err
+}
+
+func (e emptySources) WorkerTasks(context.Context, string) ([]api.WorkerTask, error) {
+	return nil, e.err
+}
+
+func (e emptySources) WorkerRecords(context.Context, string) ([]workerrecords.Worker, error) {
+	return nil, e.err
+}
+
+func (e emptySources) WorkerRounds(context.Context, string) ([]workerrecords.Round, []workerrecords.Message, error) {
+	return nil, nil, e.err
+}
+
+func (e emptySources) Reservations(context.Context, string) ([]api.BoardReservationEntry, error) {
+	return nil, e.err
+}
+
+func (e emptySources) OverlayPaths(context.Context, string) ([]coordinationrecords.OverlayPathEntry, error) {
+	return nil, e.err
+}
+
+func (e emptySources) List(context.Context, string, int) ([]findings.Finding, error) {
+	return nil, e.err
+}
+
+func (e emptySources) Summary(context.Context, api.CostScope, string, string) (api.CostSummary, error) {
+	return api.CostSummary{}, e.err
+}
+
+type emptyReviews struct{ err error }
+
+func (e emptyReviews) Runs(context.Context, string) ([]coordinationrecords.ReviewRunRecord, error) {
+	return nil, e.err
+}
+
+func (e emptyReviews) Assignments(context.Context, string) ([]coordinationrecords.ReviewAssignmentRecord, error) {
+	return nil, e.err
+}
+
+func (e emptyReviews) Subjects(context.Context, string) ([]coordinationrecords.ReviewSubjectRecord, error) {
+	return nil, e.err
+}
+
+type emptyRuns struct{ err error }
+
+func (e emptyRuns) Runs(context.Context, string) ([]api.WorkflowRun, error) { return nil, e.err }
+
+func (e emptyRuns) Phases(context.Context, string) ([]coordinationrecords.WorkflowPhaseRecord, error) {
+	return nil, e.err
+}
+
+type emptyDrafts struct {
+	workflowdrafts.Store
+	err error
+}
+
+func (e emptyDrafts) ListBySession(context.Context, string) ([]workflowdrafts.Record, error) {
+	return nil, e.err
+}
+
+type emptySecrets struct{ err error }
+
+func (e emptySecrets) List(context.Context, string, string) ([]secretcap.Metadata, error) {
+	return nil, e.err
+}
+
+// Every coordination relation tells a source without records from one that
+// cannot be read: the first is an empty answer, the second fails.
+func TestEveryCoordinationRelationTellsUnreadFromEmpty(t *testing.T) {
+	const nothing, unread = "nothing recorded", "source unreadable"
+	owners := []string{"workers", "handoff", "worker_merge", "findings", "board", "workflows", "secrets"}
+	table := map[recordrelations.Name]map[string]recordtest.Answer{}
+	for _, rel := range recordrelations.All() {
+		sql := "SELECT * FROM " + string(rel.Name)
+		table[rel.Name] = map[string]recordtest.Answer{nothing: {SQL: sql}, unread: {SQL: sql, Fails: true}}
+	}
+	// A chat without cost has its parts, each with zero.
+	table[recordrelations.Costs][nothing] = recordtest.Answer{SQL: "SELECT part, estimated_nano_usd FROM costs", Rows: 4, First: "total|0"}
+	recordtest.CheckEveryState(t, owners, []string{nothing, unread}, table, func(_ recordrelations.Name, state string) *recordrelations.Readers {
+		var err error
+		if state == unread {
+			err = errors.New("store unread")
+		}
+		sources, readers := emptySources{err: err}, &recordrelations.Readers{}
+		coordinationrecords.Bind(readers, coordinationrecords.Deps{
+			SessionID: "s1", Workers: sources, Overlays: sources, Findings: sources, Costs: sources, Reviews: emptyReviews{err},
+			WorkflowRuns: emptyRuns{err}, WorkflowDrafts: emptyDrafts{err: err}, Secrets: emptySecrets{err},
+		})
+		return readers
 	})
 }

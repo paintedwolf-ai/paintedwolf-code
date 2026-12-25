@@ -176,7 +176,7 @@ func (f *fakeSourceLedger) ResolveHeadByFile(context.Context, string, sourcebran
 func (f *fakeSourceLedger) TurnCheckpoint(context.Context, string, string, int) (sourceledger.Checkpoint, bool, error) {
 	return sourceledger.Checkpoint{}, false, nil
 }
-func (f *fakeSourceLedger) AttributedPaths(context.Context, string, sourcebranch.ID, string) ([]string, error) {
+func (f *fakeSourceLedger) PresentFiles(context.Context, string, sourcebranch.ID, string) ([]string, error) {
 	return nil, nil
 }
 

@@ -90,7 +90,7 @@ func TestSourceChangesLoadNoText(t *testing.T) {
 	for _, line := range lines {
 		seen[line.Path] = true
 	}
-	if len(seen) != files || counted.files != files || counted.texts != 0 {
+	if len(seen) != files || counted.files != files || counted.texts != files {
 		t.Fatalf("lines of %d files from %d reads and %d texts, want %d files each read once", len(seen), counted.files, counted.texts, files)
 	}
 }

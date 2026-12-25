@@ -18,13 +18,37 @@ import (
 
 // Answer is what one statement must say about a record in some state.
 // Lacks is the reason the answer is incomplete, empty for a complete one.
-// Refused is the code of a statement that must not answer at all.
+// Refused is the code of a statement that must not answer at all, and Fails
+// means that it must end in an error. Never says why the state cannot occur.
 type Answer struct {
 	State, SQL string
 	Rows       int
 	First      string
 	Lacks      recordrelations.IncompleteReason
 	Refused    policycode.Code
+	Fails      bool
+	Never      string
+}
+
+// CheckEveryState runs a table that says for every relation of the owners how
+// it answers in each state of its source, or why that state cannot occur.
+func CheckEveryState(t *testing.T, owners, states []string, table map[recordrelations.Name]map[string]Answer, readers func(recordrelations.Name, string) *recordrelations.Readers) {
+	t.Helper()
+	for _, rel := range recordrelations.All() {
+		if !slices.Contains(owners, rel.Owner) {
+			continue
+		}
+		for _, state := range states {
+			answer, ok := table[rel.Name][state]
+			switch {
+			case !ok:
+				t.Errorf("%s: nothing says how it answers when %s", rel.Name, state)
+			case answer.Never == "":
+				answer.State = state
+				CheckAnswers(t, readers(rel.Name, state), rel.Database == recordrelations.RecordsDatabase, []Answer{answer})
+			}
+		}
+	}
 }
 
 // CheckAnswers runs each statement. An empty complete answer passes only
@@ -38,6 +62,12 @@ func CheckAnswers(t *testing.T, readers *recordrelations.Readers, recordsOnly bo
 				var coded recordrelations.CodedError
 				if !errors.As(err, &coded) || coded.RejectCode() != tc.Refused || out != "" {
 					t.Fatalf("answered %q, err %v; want %s", out, err, tc.Refused)
+				}
+				return
+			}
+			if tc.Fails {
+				if err == nil || out != "" {
+					t.Fatalf("answered %q, err %v; want an error", out, err)
 				}
 				return
 			}
