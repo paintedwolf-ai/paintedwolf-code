@@ -74,7 +74,7 @@ func BuildBoardSummary(snap api.BoardSnapshot) string {
 	}
 	if conflicts > 0 {
 		parts = append(parts, fmt.Sprintf("%d path(s) in conflict", conflicts))
-	} else if slices.ContainsFunc(api.AllWorkerMergeStatusValues(), func(s api.WorkerMergeStatus) bool { return s.IsUnclaimed() && merges[s] > 0 }) {
+	} else if slices.ContainsFunc(api.WorkerMergeStatusUnclaimedValues(), func(s api.WorkerMergeStatus) bool { return merges[s] > 0 }) {
 		parts = append(parts, "promote or reject pending overlays")
 	}
 	return strings.Join(parts, ". ") + "."

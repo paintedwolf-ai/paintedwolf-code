@@ -222,8 +222,8 @@ func deliver(t *testing.T, tracker *Tracker, topic api.EventTopic, payload any) 
 func TestWorkerDraftsProgressAndSettle(t *testing.T) {
 	selected := 0
 	for _, landing := range api.WorkerMergeStatusInFlightValues() {
-		// Pending is the ready edge before the first attempt.
-		if landing == api.WorkerMergeStatusPending {
+		// These are ready: nothing lands them yet.
+		if landing.IsUnclaimed() {
 			continue
 		}
 		for _, end := range api.AllWorkerMergeStatusValues() {
@@ -287,6 +287,12 @@ func verifyWorkerDraftLifecycle(t *testing.T, landing, end api.WorkerMergeStatus
 	advance("future")
 	if got := state(); got != api.AgentWorkerDraftStateReady {
 		t.Fatalf("unknown phase changed ready draft to %s", got)
+	}
+	for _, waiting := range api.WorkerMergeStatusUnclaimedValues() {
+		advance(waiting)
+		if got := state(); got != api.AgentWorkerDraftStateReady {
+			t.Fatalf("while %s state = %s", waiting, got)
+		}
 	}
 	advance(landing)
 	if got := state(); got != api.AgentWorkerDraftStateLanding {

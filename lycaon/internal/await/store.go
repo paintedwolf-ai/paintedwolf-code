@@ -162,10 +162,8 @@ func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, er
 		}
 	}
 	var unclaimed []any
-	for _, status := range api.AllWorkerMergeStatusValues() {
-		if status.IsUnclaimed() {
-			unclaimed = append(unclaimed, string(status))
-		}
+	for _, status := range api.WorkerMergeStatusUnclaimedValues() {
+		unclaimed = append(unclaimed, string(status))
 	}
 	args := slices.Concat(unsettled, settled, []any{string(api.WorkerStatusComplete)}, unclaimed)
 	rows, err := s.DB.QueryContext(ctx, `
