@@ -374,32 +374,30 @@ func resolveOptionalObjectFast(ctx context.Context, dir, ref string) (string, bo
 		return "", false, nil
 	}
 	if strings.HasPrefix(base, "refs/") && !strings.Contains(base, "..") {
-		repo, err := gitrepo.Discover(dir)
-		if err != nil {
-			return "", false, nil
-		}
-		looseGit, _ := readRestoreContent(filepath.Join(repo.GitDir, filepath.FromSlash(base)))
-		looseCommon, _ := readRestoreContent(filepath.Join(repo.CommonDir, filepath.FromSlash(base)))
-		oid := strings.TrimSpace(string(looseGit.Bytes))
-		if !validObjectID(oid) {
-			oid = strings.TrimSpace(string(looseCommon.Bytes))
-		}
-		if !validObjectID(oid) {
-			oid, _ = resolvePackedRef(repo.CommonDir, base)
-		}
-		if validObjectID(oid) {
-			kind, _, ok, lErr := readLooseGitObject(dir, oid)
-			if lErr != nil {
-				return "", false, lErr
+		if repo, err := gitrepo.Discover(dir); err == nil {
+			looseGit, _ := readRestoreContent(filepath.Join(repo.GitDir, filepath.FromSlash(base)))
+			looseCommon, _ := readRestoreContent(filepath.Join(repo.CommonDir, filepath.FromSlash(base)))
+			oid := strings.TrimSpace(string(looseGit.Bytes))
+			if !validObjectID(oid) {
+				oid = strings.TrimSpace(string(looseCommon.Bytes))
 			}
-			if ok && (!commitOnly || kind == "commit") {
-				return oid, true, nil
+			if !validObjectID(oid) {
+				oid, _ = resolvePackedRef(repo.CommonDir, base)
 			}
-			return "", false, nil
-		}
-		packed, _ := readRestoreContent(filepath.Join(repo.CommonDir, "packed-refs"))
-		if !looseGit.Exists && !looseCommon.Exists && !bytes.Contains(packed.Bytes, []byte(base)) {
-			return "", true, nil
+			if validObjectID(oid) {
+				kind, _, ok, lErr := readLooseGitObject(dir, oid)
+				if lErr != nil {
+					return "", false, lErr
+				}
+				if ok && (!commitOnly || kind == "commit") {
+					return oid, true, nil
+				}
+				return "", false, nil
+			}
+			packed, _ := readRestoreContent(filepath.Join(repo.CommonDir, "packed-refs"))
+			if !looseGit.Exists && !looseCommon.Exists && !bytes.Contains(packed.Bytes, []byte(base)) {
+				return "", true, nil
+			}
 		}
 	}
 	return "", false, nil

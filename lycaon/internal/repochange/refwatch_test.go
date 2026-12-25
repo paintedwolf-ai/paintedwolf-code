@@ -223,6 +223,7 @@ func TestRefWatchFollowsARepositoryThatWasReplaced(t *testing.T) {
 			headMoved.Add(1)
 		case repochange.RefsChanged:
 			tagged.Add(1)
+		case repochange.WorktreeChanged, repochange.IndexChanged:
 		}
 	}))
 	ensureLiveRoot(t, dir)

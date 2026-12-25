@@ -271,10 +271,16 @@ type freshState struct {
 func (r *orderedRun) fresh() (found []freshState) {
 	f := newRepositoryFixture(r.t)
 	f.watches.recursive = r.watches.recursive
+	opened := make([]*refObserver, 0, len(r.checkouts))
+	defer func() {
+		for _, refs := range opened {
+			refs.close()
+		}
+	}()
 	for _, checkout := range r.checkouts {
 		refs := &refObserver{root: checkout.root, repositories: f.watches, work: &f.work}
 		refs.arm(r.t.Context())
-		defer refs.close()
+		opened = append(opened, refs)
 		found = append(found, freshState{known: knownState(refs), complete: refs.complete(), failed: refs.lookFailed()})
 	}
 	return found
@@ -285,6 +291,7 @@ func (r *orderedRun) fresh() (found []freshState) {
 // a fresh reading finds. Once everything can be read, one read of Git state
 // makes the coverage complete again and reports a difference from the start.
 func TestCompleteCoverageMeansAFreshReadingFindsTheSame(t *testing.T) {
+	t.Parallel()
 	const steps = 3
 	var mu sync.Mutex
 	reports := map[string]int{}
@@ -384,12 +391,16 @@ func runOrder(t *testing.T, tree orderedTree, watch string, sequence []orderedSt
 		folder := filepath.Dir(r.path)
 		f.refuseFolders(func(path string) bool { return path == folder || path == r.path })
 	}
+	defer func() {
+		for _, checkout := range r.checkouts {
+			checkout.close()
+		}
+	}()
 	for _, root := range tree.roots {
 		w := &worktreeWatcher{root: root, refs: refObserver{root: root, repositories: f.watches, work: &f.work}}
 		r.registry.byDir[root] = w
 		r.checkouts = append(r.checkouts, &w.refs)
 		w.refs.arm(t.Context())
-		defer w.refs.close()
 	}
 	start := make([]string, len(r.checkouts))
 	for i, checkout := range r.checkouts {
