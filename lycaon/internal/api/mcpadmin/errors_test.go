@@ -80,8 +80,8 @@ func TestWriteMCPAdminErrorAndSignInNoticeCarryFailureAddress(t *testing.T) {
 	s := testHandler(t)
 	const addr = "https://mcp.example.com/auth"
 	for _, tc := range []struct {
-		code         wire.ApiErrorCode
-		wantAddress  bool
+		code        wire.ApiErrorCode
+		wantAddress bool
 	}{
 		{wire.ApiErrorCodeEndpointRedirected, true},
 		{wire.ApiErrorCodeMcpSignInAddressRefused, true},
