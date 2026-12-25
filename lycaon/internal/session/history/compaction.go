@@ -392,37 +392,7 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 		ProviderID:           sess.ProviderID,
 		WorkingSetStartOrd:   activeWorkingSetStart(originals, activeTurnAllocation(m.compactionConfig(ctx, sess)), m.cutoffs.heldWorkingSet(sess.ID)),
 	}
-	info.ReadSource = func(ctx context.Context, messageID string) (api.Message, bool, error) {
-		row, err := m.transcriptStore.GetMessage(ctx, sess.ID, messageID)
-		if errors.Is(err, store.ErrMessageNotFound) {
-			return api.Message{}, false, nil
-		}
-		return row, err == nil, err
-	}
-	info.ReadSourcesAfter = func(ctx context.Context, afterOrd, throughOrd int64, limit int) ([]api.Message, int64, error) {
-		if limit <= 0 {
-			limit = UncompactedLimit
-		}
-		page, err := m.transcriptStore.ReadMessageWindow(ctx, sess.ID, messageview.MessageWindow{
-			After:    true,
-			AfterOrd: afterOrd,
-			Limit:    limit + 1,
-		})
-		if err != nil {
-			return nil, 0, err
-		}
-		var out []api.Message
-		for _, msg := range page {
-			if msg.Ord > throughOrd {
-				break
-			}
-			if len(out) >= limit {
-				return out, msg.Ord, nil
-			}
-			out = append(out, msg)
-		}
-		return out, 0, nil
-	}
+	bindTranscriptSourceReaders(m.transcriptStore, sess.ID, &info)
 	info.ProviderID, info.Model = m.Model(ctx, sess)
 	info.ModelIDNamespace, info.ProviderNamespaceKnown = m.Limits.ProviderNamespace(info.ProviderID)
 	if m.scratch != nil {
@@ -445,6 +415,40 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 		info.LatestUserRequestID = request.ID
 	}
 	return info, nil
+}
+
+func bindTranscriptSourceReaders(transcriptStore Transcript, sessionID string, info *compaction.SessionInfo) {
+	info.ReadSource = func(ctx context.Context, messageID string) (api.Message, bool, error) {
+		row, err := transcriptStore.GetMessage(ctx, sessionID, messageID)
+		if errors.Is(err, store.ErrMessageNotFound) {
+			return api.Message{}, false, nil
+		}
+		return row, err == nil, err
+	}
+	info.ReadSourcesAfter = func(ctx context.Context, afterOrd, throughOrd int64, limit int) ([]api.Message, int64, error) {
+		if limit <= 0 {
+			limit = UncompactedLimit
+		}
+		page, err := transcriptStore.ReadMessageWindow(ctx, sessionID, messageview.MessageWindow{
+			After:    true,
+			AfterOrd: afterOrd,
+			Limit:    limit + 1,
+		})
+		if err != nil {
+			return nil, 0, err
+		}
+		var out []api.Message
+		for _, msg := range page {
+			if msg.Ord > throughOrd {
+				break
+			}
+			if len(out) >= limit {
+				return out, msg.Ord, nil
+			}
+			out = append(out, msg)
+		}
+		return out, 0, nil
+	}
 }
 
 // model uses the same routed selection as the receiving coordinator.
