@@ -11,11 +11,17 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 )
 
-// heldBranches are the folders that engine start could not settle, each with what
-// recovers it: a program of an earlier engine may still use the folder, or a record
-// of it cannot be read. A folder is held for every job that would run in it, not only
-// for the one that was running.
-var heldBranches sync.Map // branch root -> func(context.Context) error
+// heldBranch is a folder that engine start could not settle: a program of an earlier
+// engine may still use it, or a record of it cannot be read. It is held for every job
+// that would run in it, not only for the one that was running.
+type heldBranch struct {
+	mu      sync.Mutex
+	recover func(context.Context) error
+	// failure is what the last recovery failed with, reported once and not every round.
+	failure string
+}
+
+var heldBranches sync.Map // branch root -> *heldBranch
 
 // BranchHeld reports whether a branch still waits for its recovery. It only looks.
 func BranchHeld(branchRoot string) bool {
@@ -24,14 +30,20 @@ func BranchHeld(branchRoot string) bool {
 }
 
 // RecoverHeldBranches recovers and frees every held branch in which no program is
-// left. The queue's maintenance calls it, one round at a time; nobody waits for it.
+// left. The queue's maintenance calls it; nobody waits for it. It returns only
+// failures that the round before did not have.
 func RecoverHeldBranches(ctx context.Context) error {
 	var errs []error
-	heldBranches.Range(func(root, recoverHeld any) bool {
-		err := recoverHeld.(func(context.Context) error)(ctx)
-		if err == nil {
-			heldBranches.Delete(root)
-		} else if !errors.Is(err, ErrBranchInUse) {
+	heldBranches.Range(func(root, value any) bool {
+		held := value.(*heldBranch)
+		held.mu.Lock()
+		defer held.mu.Unlock()
+		err := held.recover(ctx)
+		switch {
+		case err == nil:
+			heldBranches.CompareAndDelete(root, value)
+		case !errors.Is(err, ErrBranchInUse) && err.Error() != held.failure:
+			held.failure = err.Error()
 			errs = append(errs, err)
 		}
 		return ctx.Err() == nil
@@ -51,7 +63,7 @@ func holdUnrecovered(trees []JobTree, reports []recovery.WorkerRuntimeReport, re
 		if report.Deletable() || !ok {
 			continue
 		}
-		heldBranches.Store(root, func(ctx context.Context) error { return recoverHeld(ctx, root) })
+		heldBranches.Store(root, &heldBranch{recover: func(ctx context.Context) error { return recoverHeld(ctx, root) }})
 	}
 }
 
@@ -78,10 +90,10 @@ func (m *Manager) recoverHeldBranch(ctx context.Context, root string) error {
 			}
 		}
 		report := coord.RecoverWorkerRuntime(ctx, string(enginepaths.BranchNameOf(root)))
-		logWorkerRecovery(ctx, report)
 		if !report.Deletable() {
 			return &recovery.RuntimeBlockedError{Report: report}
 		}
+		logWorkerRecovery(ctx, report)
 	}
 	if mounted {
 		return markBranchNeedsRebuild(root)
