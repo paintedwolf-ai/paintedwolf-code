@@ -469,7 +469,7 @@ func announceResultSource(ctx context.Context, spec toolcontract.CommandSpecific
 		reads.Repository()
 	case toolcontract.ResultFromHost, toolcontract.ResultFromRecords:
 		reads.Unfollowed()
-	case toolcontract.ResultFromFiles, toolcontract.ResultFromChild:
+	case toolcontract.ResultFromFiles, toolcontract.ResultFromProgram, toolcontract.ResultFromChild:
 	}
 }
 

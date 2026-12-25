@@ -94,7 +94,7 @@
               "read_only_authority": true
             }
           ],
-          "result_from": "files"
+          "result_from": "program"
         },
         {
           "mode": "default",

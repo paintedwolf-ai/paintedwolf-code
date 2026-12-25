@@ -112,6 +112,9 @@ func TestRepeatedFailureEndsEverySubscription(t *testing.T) {
 		"authority lost": {1, func(r *Runner) map[string]EndReason {
 			return r.Finish(OutcomeAuthorityLost, nil, time.Unix(1, 0))
 		}, EndAuthorityLost},
+		"a fault of the host": {1, func(r *Runner) map[string]EndReason {
+			return r.Finish(OutcomeHostError, nil, time.Unix(1, 0))
+		}, EndHostError},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := &Runner{}
@@ -143,7 +146,7 @@ func FuzzRunnerSettles(f *testing.F) {
 		r := &Runner{}
 		ids := []string{"a", "b", "c"}
 		after := map[string]int64{}
-		outcomes := []Outcome{OutcomeCompleted, OutcomeCompleted, OutcomeCompleted, OutcomeRefused, OutcomeCanceled, OutcomeResourceLimit, OutcomeIncomplete}
+		outcomes := []Outcome{OutcomeCompleted, OutcomeCompleted, OutcomeCompleted, OutcomeRefused, OutcomeCanceled, OutcomeResourceLimit, OutcomeIncomplete, OutcomeHostError}
 		end := func(ended map[string]EndReason) {
 			for id := range ended {
 				r.Unsubscribe(id)

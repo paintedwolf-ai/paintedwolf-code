@@ -34,6 +34,9 @@ const (
 	OutcomeResourceLimit Outcome = "resource_limit"
 	// OutcomeIncomplete is a run that the end of the host cut off.
 	OutcomeIncomplete Outcome = "incomplete"
+	// OutcomeHostError is a fault of the host. It says nothing about the
+	// command.
+	OutcomeHostError Outcome = "host_error"
 )
 
 // cutOff reports whether the run stopped before it read everything.
@@ -54,6 +57,8 @@ const (
 	EndTooManyInputs EndReason = "budget"
 	// EndUnfollowed is a result that depends on something no notice comes for.
 	EndUnfollowed EndReason = "no_dependency_model"
+	// EndHostError is a fault of the host while it ran the command.
+	EndHostError EndReason = "host_error"
 )
 
 // Result is what a completed run left.
@@ -191,6 +196,8 @@ func (r *Runner) Finish(outcome Outcome, result *Result, at time.Time) map[strin
 		r.Wanted = r.Wanted || r.anyUnanswered()
 	case OutcomeCeiling:
 		return r.endAll(EndCeilingExceeded)
+	case OutcomeHostError:
+		return r.endAll(EndHostError)
 	case OutcomeAuthorityLost:
 		return r.endAll(EndAuthorityLost)
 	case OutcomeCanceled, OutcomeIncomplete:

@@ -14,6 +14,9 @@ const (
 	// ResultFromFiles is the paths the operation announces as it reads them,
 	// or none.
 	ResultFromFiles ResultSource = "files"
+	// ResultFromProgram is the paths a program of the project opens. Whether it
+	// also uses the time or chance is not known.
+	ResultFromProgram ResultSource = "program"
 	// ResultFromRepository is a repository's objects, refs, index and files.
 	ResultFromRepository ResultSource = "repository"
 	// ResultFromRecords is the app's own records.
@@ -25,7 +28,7 @@ const (
 	ResultFromHost ResultSource = "host"
 )
 
-var resultSources = []ResultSource{ResultFromFiles, ResultFromRepository, ResultFromRecords, ResultFromChild, ResultFromHost}
+var resultSources = []ResultSource{ResultFromFiles, ResultFromProgram, ResultFromRepository, ResultFromRecords, ResultFromChild, ResultFromHost}
 
 // ResultSource returns what the result of a bound form of this mode depends on.
 func (r EffectRequirement) ResultSource(facts ModeFacts) ResultSource {

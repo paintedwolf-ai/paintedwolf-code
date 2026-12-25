@@ -1,6 +1,7 @@
 package commandmode
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -8,12 +9,13 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestFindUnwatchable(t *testing.T) {
+func TestJudgeWatch(t *testing.T) {
 	for source, want := range map[string]Unwatchable{
 		"cat a.txt | sort | uniq -c":            {},
 		"git status --porcelain":                {},
 		"git -C sub log --oneline":              {},
 		"pytest -q tests":                       {},
+		"cat a.txt && timeout 5 pytest":         {},
 		"env -i A=1 cat a.txt":                  {},
 		"find . -name '*.go' -exec wc -l {} +":  {},
 		"check() { cat a.txt; }; check":         {},
@@ -37,8 +39,12 @@ func TestFindUnwatchable(t *testing.T) {
 		program, err := commandsurfacetest.Admit(t, []byte(source), commandsurface.ParseOptions{SourceName: "fixture.pw"})
 		testutil.FailErr(t, "parse "+source, err)
 		var got Unwatchable
-		if found := FindUnwatchable(t.Context(), program.View(t).Statements); found != nil {
-			got = *found
+		judged := JudgeWatch(t.Context(), program.View(t).Statements)
+		if judged.Unwatchable != nil {
+			got = *judged.Unwatchable
+		}
+		if (judged.OnlyPaths != "") != strings.Contains(source, "pytest") {
+			t.Errorf("%s: only paths %q", source, judged.OnlyPaths)
 		}
 		if got != want {
 			t.Errorf("%s: %+v, want %+v", source, got, want)

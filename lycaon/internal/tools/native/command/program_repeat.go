@@ -42,8 +42,8 @@ func (r *ProgramRuntime) Repeat(ctx context.Context, key []byte, command, cwd st
 	if err == nil {
 		return ran
 	}
-	outcome, known := repeatOutcome(ctx, err)
-	if !known {
+	outcome := repeatOutcome(ctx, err)
+	if outcome == commandrun.OutcomeHostError {
 		slog.ErrorContext(ctx, "a watched command could not run", "session_id", tc.Identity.SessionID, "error", err)
 	}
 	return commandrun.Ran{Outcome: outcome}
@@ -76,10 +76,8 @@ func (r *ProgramRuntime) repeat(ctx context.Context, key []byte, command, cwd st
 	if err != nil {
 		return ran, err
 	}
-	if stop := evaluated.Stop; stop != nil && stop.Result.StopCode.IsZero() {
-		return ran, fmt.Errorf("the command stopped at %s", stop.Kind)
-	} else if stop != nil {
-		return ran, toolrejection.RejectInvalidArguments(stop.Result.StopCode, nil)
+	if stop := evaluated.Stop; stop != nil {
+		return ran, repeatStop(stop)
 	}
 	digests, err := repeatDigests(key, e)
 	if err != nil {
@@ -162,30 +160,44 @@ func repeatDigests(key []byte, e *programEvaluation) (*commandrun.Result, error)
 	return result, nil
 }
 
-// repeatOutcome says how a run without a result ended. known is false for a
-// failure of the host itself, which only a later change can try again.
-func repeatOutcome(ctx context.Context, err error) (outcome commandrun.Outcome, known bool) {
+func repeatStop(stop *commandprogram.HostStop) error {
+	if !stop.Result.StopCode.IsZero() {
+		return toolrejection.RejectInvalidArguments(stop.Result.StopCode, nil)
+	}
+	switch stop.Kind {
+	case commandprogram.StopInterrupted:
+		return ErrProgramInterrupted
+	case commandprogram.StopAuthority:
+		return toolrejection.RejectInvalidArguments(policycode.CommandEffectNotAllowed, nil)
+	default:
+		return fmt.Errorf("the command stopped at %s", stop.Kind)
+	}
+}
+
+// repeatOutcome says how a run without a result ended. A failure that no
+// refusal explains is the host's own.
+func repeatOutcome(ctx context.Context, err error) commandrun.Outcome {
 	if ctx.Err() != nil {
 		if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
-			return commandrun.OutcomeResourceLimit, true
+			return commandrun.OutcomeResourceLimit
 		}
-		return commandrun.OutcomeCanceled, true
+		return commandrun.OutcomeCanceled
 	}
 	if errors.Is(err, ErrProgramStopped) || errors.Is(err, ErrProgramInterrupted) || errors.Is(err, errSupervisorLost) {
-		return commandrun.OutcomeCanceled, true
+		return commandrun.OutcomeCanceled
 	}
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil {
-		return commandrun.OutcomeRefused, false
+		return commandrun.OutcomeHostError
 	}
 	switch reject.Code {
 	case policycode.CommandEffectNotAllowed, policycode.CoordinatorOrchestrateWriteDenied:
-		return commandrun.OutcomeCeiling, true
+		return commandrun.OutcomeCeiling
 	case policycode.CommandGlobBudgetExceeded, policycode.PythonWorkLimitExceeded, policycode.PythonMemoryLimitExceeded, policycode.PythonOutputLimitExceeded:
-		return commandrun.OutcomeResourceLimit, true
+		return commandrun.OutcomeResourceLimit
 	}
 	if programResourceRefusal(reject) {
-		return commandrun.OutcomeResourceLimit, true
+		return commandrun.OutcomeResourceLimit
 	}
-	return commandrun.OutcomeRefused, true
+	return commandrun.OutcomeRefused
 }
