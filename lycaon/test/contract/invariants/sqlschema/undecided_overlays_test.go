@@ -1,6 +1,9 @@
 package sqlschema
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestFindSQLCompletePendingJoin(t *testing.T) {
 	t.Parallel()
@@ -13,6 +16,17 @@ func TestFindSQLCompletePendingJoin(t *testing.T) {
 		if findSQLCompletePendingJoinOffset(sql) < 0 {
 			t.Errorf("expected failing SQL to be caught: %s", sql)
 		}
+	}
+	multiBranch := "SELECT id FROM worker_jobs WHERE status = 'complete'\n" +
+		"UNION ALL\n" +
+		"SELECT id FROM worker_jobs WHERE merge_status = 'pending'\n" +
+		"   OR status = 'complete' AND merge_status = 'pending'\n"
+	got := findSQLCompletePendingJoinOffset(multiBranch)
+	want := strings.LastIndex(multiBranch, " status = 'complete'")
+	if got != want {
+		t.Errorf("multi-branch offset = %d (line %d), want %d (line %d)",
+			got, 1+strings.Count(multiBranch[:max(got, 0)], "\n"),
+			want, 1+strings.Count(multiBranch[:want], "\n"))
 	}
 	passing := []string{
 		`SELECT id FROM undecided_worker_overlays ORDER BY created_at, id`,

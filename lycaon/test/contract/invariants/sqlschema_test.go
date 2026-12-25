@@ -173,6 +173,7 @@ func WorkerTaskOverlayOpen(task *WorkerTask) bool {
 	for name, tc := range map[string]struct {
 		files map[string]string
 		want  invariantstest.Outcome
+		site  invariants.Finding
 	}{
 		"passing Go uses merge status alone": {
 			files: base(map[string]string{
@@ -185,12 +186,14 @@ func WorkerTaskOverlayOpen(task *WorkerTask) bool {
 				"lycaon/internal/sample/check.go": "package sample\n\nimport \"github.com/lycaon/lycaon/pkg/api\"\n\nfunc pending(t api.WorkerTask) bool { return t.Status == api.WorkerStatusComplete && t.MergeStatus == api.WorkerMergeStatusPending }\n",
 			}),
 			want: invariantstest.Violates,
+			site: invariants.Finding{File: "internal/sample/check.go", Line: 5, Key: "internal/sample/check.go:pending"},
 		},
 		"failing SQL joins complete with pending": {
 			files: base(map[string]string{
 				"lycaon/internal/db/queries/sample.sql": "SELECT id FROM worker_jobs WHERE status = 'complete' AND merge_status = 'pending';\n",
 			}),
 			want: invariantstest.Violates,
+			site: invariants.Finding{File: "lycaon/internal/db/queries/sample.sql", Line: 1, Key: "lycaon/internal/db/queries/sample.sql:complete-and-pending"},
 		},
 		"passing SQL queries view": {
 			files: base(map[string]string{
@@ -201,7 +204,11 @@ func WorkerTaskOverlayOpen(task *WorkerTask) bool {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule), tc.want, 1)
+			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
+			invariantstest.Expect(t, result, tc.want, 1)
+			if tc.want == invariantstest.Violates {
+				invariantstest.ExpectSite(t, result.Violations, tc.site.File, tc.site.Line, tc.site.Key)
+			}
 		})
 	}
 }

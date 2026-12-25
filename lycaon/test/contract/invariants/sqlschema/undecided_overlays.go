@@ -38,7 +38,7 @@ func undecidedChangesIgnoreRoundOutcome(r *invariants.Run) {
 	}, invariants.Source...)
 	for _, f := range files {
 		invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, text string) {
-			if finding := findSQLCompletePendingJoin(text); finding != "" {
+			if findSQLCompletePendingJoinOffset(text) >= 0 {
 				r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "SQL joins complete worker status with pending merge_status; query undecided_worker_overlays instead")
 			}
 		})
@@ -53,11 +53,16 @@ func checkSQLUndecidedOverlay(r *invariants.Run, rel, text string) {
 	}
 }
 
-func findSQLCompletePendingJoin(sql string) string {
-	if findSQLCompletePendingJoinOffset(sql) >= 0 {
-		return "joins status = 'complete' with pending merge_status"
+func splitSpans(text string, sep *regexp.Regexp) [][2]int {
+	matches := sep.FindAllStringIndex(text, -1)
+	spans := make([][2]int, 0, len(matches)+1)
+	start := 0
+	for _, m := range matches {
+		spans = append(spans, [2]int{start, m[0]})
+		start = m[1]
 	}
-	return ""
+	spans = append(spans, [2]int{start, len(text)})
+	return spans
 }
 
 func findSQLCompletePendingJoinOffset(sql string) int {
@@ -69,18 +74,20 @@ func findSQLCompletePendingJoinOffset(sql string) int {
 		if !sqlCompleteStatusRe.MatchString(stmt) || !sqlPendingMergeRe.MatchString(stmt) {
 			continue
 		}
-		branchPos := stmtOffset
-		for _, branch := range sqlUnionSplitRe.Split(stmt, -1) {
+		for _, branchSpan := range splitSpans(stmt, sqlUnionSplitRe) {
+			branch := stmt[branchSpan[0]:branchSpan[1]]
 			whereIdx := sqlWhereSplitRe.FindStringIndex(branch)
-			if whereIdx != nil {
-				clause := branch[whereIdx[1]:]
-				for _, conj := range sqlOrSplitRe.Split(clause, -1) {
-					if m := sqlCompleteStatusRe.FindStringIndex(conj); m != nil && sqlPendingMergeRe.MatchString(conj) {
-						return branchPos + whereIdx[1] + m[0]
-					}
+			if whereIdx == nil {
+				continue
+			}
+			clauseStart := stmtOffset + branchSpan[0] + whereIdx[1]
+			clause := branch[whereIdx[1]:]
+			for _, conjSpan := range splitSpans(clause, sqlOrSplitRe) {
+				conj := clause[conjSpan[0]:conjSpan[1]]
+				if m := sqlCompleteStatusRe.FindStringIndex(conj); m != nil && sqlPendingMergeRe.MatchString(conj) {
+					return clauseStart + conjSpan[0] + m[0]
 				}
 			}
-			branchPos += len(branch)
 		}
 	}
 	return -1
