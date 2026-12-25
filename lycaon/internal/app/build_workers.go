@@ -10,7 +10,7 @@ import (
 )
 
 func (b *serveBuilder) wireWorkers() error {
-	return b.workerRuntime.BuildWorkers(b.startup.ctx, workerruntime.Dependencies{
+	err := b.workerRuntime.BuildWorkers(b.startup.ctx, workerruntime.Dependencies{
 		Git:       b.git.mgr,
 		Workflows: b.workflows,
 		Sessions:  b.sessions,
@@ -35,4 +35,9 @@ func (b *serveBuilder) wireWorkers() error {
 			return nil
 		},
 	})
+	if err != nil {
+		return err
+	}
+	b.startup.resources.Track("worker-branch-root", 160, func(context.Context) error { b.workerRuntime.Workspace.GiveUpBranchRoot(); return nil })
+	return nil
 }
