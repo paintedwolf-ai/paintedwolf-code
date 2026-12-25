@@ -26,7 +26,7 @@ func resolvePickerTurnProfile(
 	sess *api.Session,
 	history []api.Message,
 	userPrompt string,
-	state ...ImplementSessionState,
+	state ...surface.ImplementSessionState,
 ) surface.TurnProfile {
 	switch userPrompt {
 	case surface.HostLoopWakeSentinel:
