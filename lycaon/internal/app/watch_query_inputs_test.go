@@ -145,7 +145,7 @@ func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 
 // newWatchedApp builds the host with a session that has rows in every relation
 // of the host store, and returns the session's tools.
-func newWatchedApp(t *testing.T, reads *tableReads) (*ServeApp, project.Project, tools.ToolContext) {
+func newWatchedApp(t *testing.T, reads *tableReads) (*ServeApp, *project.Project, tools.ToolContext) {
 	t.Helper()
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
