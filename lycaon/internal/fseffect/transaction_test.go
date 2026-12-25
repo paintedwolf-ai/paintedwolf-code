@@ -514,8 +514,8 @@ func TestCreateExclusivePublishesWholeOrReturnsExist(t *testing.T) {
 		DirMode:  0o755,
 	})
 	testutil.FailErr(t, "CreateExclusive first write", err)
-	if res.Publication != fseffect.PublicationDurable {
-		t.Fatalf("Publication = %v, want PublicationDurable", res.Publication)
+	if res.Publication != fseffect.PublicationVerified {
+		t.Fatalf("Publication = %v, want PublicationVerified", res.Publication)
 	}
 	got, err := os.ReadFile(filepath.Join(root, "leases", "lease-checkpoint-000001.json"))
 	testutil.FailErr(t, "read created file", err)
