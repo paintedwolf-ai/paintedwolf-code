@@ -106,7 +106,7 @@ func (m *owedModel) Complete(ctx context.Context, req modelcall.CompletionReques
 		if err := m.turn.pass(ctx); err != nil {
 			return nil, err
 		}
-		if m.read != nil && !slices.ContainsFunc(req.Messages, func(msg wire.Message) bool { return msg.ToolCallID == m.read.ID }) {
+		if m.read != nil && !calledTool(req.Messages, m.read.Name) {
 			return &modelcall.Completion{ToolCalls: []wire.ToolCall{*m.read}}, nil
 		}
 	case m.state == owedWaiting && !calledTool(req.Messages, "wait"):

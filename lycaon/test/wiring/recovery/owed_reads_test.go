@@ -53,7 +53,7 @@ func TestAnEndAToolResultShowsStartsNoTurn(t *testing.T) {
 				var byRead, hostTurns int
 				testutil.FailErr(t, "count what the read settled", h.DB.QueryRowContext(t.Context(), `SELECT
 					(SELECT count(*) FROM owed_results owed JOIN messages shown ON shown.id = owed.closed_ref
-					 WHERE owed.session_id = ?1 AND owed.closed_by = ?2 AND shown.tool_call_id = 'read-end'),
+					 WHERE owed.session_id = ?1 AND owed.closed_by = ?2 AND shown.tool_result_call_id = 'read-end'),
 					(SELECT count(*) FROM turns WHERE session_id = ?1 AND origin != 'user')`, session, owedresults.ClosedByRead).Scan(&byRead, &hostTurns))
 				if settled := read.shows && ended; settled != (byRead == 1) || settled != (hostTurns == 0) {
 					t.Fatalf("the read settled %d results and %d turns followed", byRead, hostTurns)
