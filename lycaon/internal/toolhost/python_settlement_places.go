@@ -2,12 +2,12 @@ package toolhost
 
 import (
 	"context"
-	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
-	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -30,18 +30,42 @@ func (r *CommandServices) BindPythonChanges(places PythonChangePlaces) {
 		Databases: func(ctx context.Context, record portablepython.SettlementRecord) (workspace.Placer, error) {
 			return places.Databases(ctx, record.Scope.SessionID)
 		},
-		Files: func(ctx context.Context, record portablepython.SettlementRecord) (pythondocuments.DocumentStore, error) {
+		Files: func(ctx context.Context, record portablepython.SettlementRecord) (portablepython.SettlementFiles, error) {
 			tc, err := places.ToolContext(ctx, record.Scope.SessionID, record.Call.Profile)
 			if err != nil {
-				return nil, err
+				return portablepython.SettlementFiles{}, err
 			}
 			tc.Identity.ToolCallID, tc.Identity.MessageID, tc.Identity.UserTurn = record.Call.ToolCallID, record.Call.MessageID, record.Call.Turn
 			_, boundary, http, secrets := r.pythonRunner.snapshot()
-			request, _ := buildPortablePythonRequest(ctx, boundary, http, secrets, tc, "python", false)
-			if len(request.Roots) == 0 {
-				return nil, fmt.Errorf("session %s has no project folder: %w", record.Scope.SessionID, portablepython.ErrSettlementPlaceGone)
+			request, layout := buildPortablePythonRequest(ctx, boundary, http, secrets, tc, "python", false)
+			readyRoots := make(map[string]bool, len(request.Roots))
+			for _, root := range request.Roots {
+				readyRoots[root.ID] = true
 			}
-			return request.DocumentStore(), nil
+			knownRoots := make(map[string]bool, len(tc.Source.Roots)+2)
+			for _, root := range tc.Source.Roots {
+				if !root.Outside && root.ID != "" {
+					knownRoots[root.ID] = true
+				}
+			}
+			if strings.TrimSpace(tc.Host.SessionScratchDir) != "" {
+				knownRoots[projectroot.VirtualScratchLabel] = true
+			}
+			if strings.TrimSpace(tc.Host.SessionOutputDir) != "" {
+				knownRoots[projectroot.VirtualOutputLabel] = true
+			}
+			return portablepython.SettlementFiles{
+				Store: request.DocumentStore(),
+				RootState: func(rootID string) portablepython.SettlementRootState {
+					if readyRoots[rootID] {
+						return portablepython.SettlementRootReady
+					}
+					if layout.UnavailableRoots[rootID] != nil || knownRoots[rootID] {
+						return portablepython.SettlementRootUnavailable
+					}
+					return portablepython.SettlementRootGone
+				},
+			}, nil
 		},
 	})
 }
