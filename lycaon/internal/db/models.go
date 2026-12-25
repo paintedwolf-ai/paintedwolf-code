@@ -916,6 +916,12 @@ type InvocationProgramProgress struct {
 	SettledAt               sql.NullString `json:"settled_at"`
 }
 
+type InvocationProgramPublicationPages struct {
+	ProgramID string `json:"program_id"`
+	PageIndex int64  `json:"page_index"`
+	PageJson  string `json:"page_json"`
+}
+
 type InvocationProgramPublications struct {
 	ProgramID           string `json:"program_id"`
 	SessionID           string `json:"session_id"`

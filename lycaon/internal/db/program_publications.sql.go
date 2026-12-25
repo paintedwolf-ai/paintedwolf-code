@@ -52,6 +52,16 @@ func (q *Queries) CommitProgramPublication(ctx context.Context, arg CommitProgra
 	return result.RowsAffected()
 }
 
+const deleteProgramPublicationPages = `-- name: DeleteProgramPublicationPages :exec
+DELETE FROM invocation_program_publication_pages
+WHERE program_id = ?1
+`
+
+func (q *Queries) DeleteProgramPublicationPages(ctx context.Context, programID string) error {
+	_, err := q.db.ExecContext(ctx, deleteProgramPublicationPages, programID)
+	return err
+}
+
 const getProgramPublication = `-- name: GetProgramPublication :one
 SELECT state, intent_json, intent_digest, primary_custody_start, shared_custody_start
 FROM invocation_program_publications
@@ -82,6 +92,57 @@ func (q *Queries) GetProgramPublication(ctx context.Context, arg GetProgramPubli
 		&i.SharedCustodyStart,
 	)
 	return i, err
+}
+
+const insertProgramPublicationPage = `-- name: InsertProgramPublicationPage :exec
+INSERT INTO invocation_program_publication_pages (program_id, page_index, page_json)
+VALUES (?1, ?2, ?3)
+`
+
+type InsertProgramPublicationPageParams struct {
+	ProgramID string `json:"program_id"`
+	PageIndex int64  `json:"page_index"`
+	PageJson  string `json:"page_json"`
+}
+
+func (q *Queries) InsertProgramPublicationPage(ctx context.Context, arg InsertProgramPublicationPageParams) error {
+	_, err := q.db.ExecContext(ctx, insertProgramPublicationPage, arg.ProgramID, arg.PageIndex, arg.PageJson)
+	return err
+}
+
+const listProgramPublicationPages = `-- name: ListProgramPublicationPages :many
+SELECT page_index, page_json
+FROM invocation_program_publication_pages
+WHERE program_id = ?1
+ORDER BY page_index
+`
+
+type ListProgramPublicationPagesRow struct {
+	PageIndex int64  `json:"page_index"`
+	PageJson  string `json:"page_json"`
+}
+
+func (q *Queries) ListProgramPublicationPages(ctx context.Context, programID string) ([]ListProgramPublicationPagesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listProgramPublicationPages, programID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProgramPublicationPagesRow
+	for rows.Next() {
+		var i ListProgramPublicationPagesRow
+		if err := rows.Scan(&i.PageIndex, &i.PageJson); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listRecoverableProgramPublications = `-- name: ListRecoverableProgramPublications :many
