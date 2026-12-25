@@ -159,30 +159,25 @@ func countStageReports(target string, refused confine.SandboxRefusals, transport
 	return n
 }
 
-// reportTransports lets every program of f run Git once before its first stage
-// and once after its last.
-func (f *programFixture) reportTransports() {
-	owners, evaluate := f.Runtime.Owners, f.Runtime.Evaluate
-	var program tools.ToolContext
-	f.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
-		program = tc
-		program.Effects.RetainGitTransport = nil
-		return owners(tc, paths, memory, admission)
-	}
-	runGit := func(ctx context.Context, id string) error {
-		_, release, err := command.BindAgentLaunch(ctx, program, "git", "git ls-remote origin", nil)
-		if err == nil {
-			release(ctx, tools.AgentLaunchOutcome{GitTransport: &confine.GitTransportObservation{ExecutionID: id, Cause: confine.GitTransportCauseEndpointDenied}})
+// gitTransportOperation is a fixture owner that runs the bundled Git, whose
+// transport the host reports.
+func gitTransportOperation() command.NativeOperation {
+	op := firstLineOperation()
+	prepare := op.Prepare
+	op.Prepare = func(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+		prepared, err := prepare(ctx, paths, dispatch, request)
+		invoke := prepared.Invoke
+		prepared.Invoke = func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+			_, release, err := command.BindAgentLaunch(ctx, tc, "git", "git ls-remote origin", nil)
+			if err != nil {
+				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+			}
+			release(ctx, tools.AgentLaunchOutcome{GitTransport: &confine.GitTransportObservation{Cause: confine.GitTransportCauseEndpointDenied}})
+			return invoke(ctx, tc, streams)
 		}
-		return err
+		return prepared, err
 	}
-	f.Runtime.Evaluate = func(ctx context.Context, plan commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
-		if err := runGit(ctx, "first"); err != nil {
-			return commandprogram.ProgramOutcome{}, err
-		}
-		outcome, err := evaluate(ctx, plan, ports)
-		return outcome, errors.Join(err, runGit(ctx, "last"))
-	}
+	return op
 }
 
 // What the stages of a command report counts the same when it finishes in the
@@ -203,8 +198,9 @@ func TestReportsOfACommandCountTheSameAsAJob(t *testing.T) {
 		})
 		registry.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 		t.Cleanup(func() { _ = registry.Lifecycle.Close(context.WithoutCancel(t.Context())) })
-		f = &programFixture{programtest.New(t, programtest.Options{Background: registry})}
-		f.reportTransports()
+		f = &programFixture{programtest.New(t, programtest.Options{Background: registry, Natives: func(string) map[string]command.NativeOperation {
+			return map[string]command.NativeOperation{"head": gitTransportOperation()}
+		}})}
 		effects = &tools.ToolInvocationOut{}
 		f.Configure = func(tc *tools.ToolContext) { tc.Effects.Out = effects }
 		reached, release = filepath.Join(f.Dir, "reached"), filepath.Join(f.Dir, "release")
@@ -212,7 +208,8 @@ func TestReportsOfACommandCountTheSameAsAJob(t *testing.T) {
 			testutil.FailErr(t, "release", os.WriteFile(release, nil, 0o600))
 		}
 		refused := `external -- /bin/sh -c 'printf no > "$1"; true' sh ` + outside
-		source = refused + "; " + refused + `; external -- /bin/sh -c 'printf x > "$1"; while [ ! -e "$2" ]; do sleep 0.01; done' sh ` + reached + " " + release
+		git := `printf 'x\n' | head -n 1`
+		source = git + "; " + refused + "; " + refused + `; external -- /bin/sh -c 'printf x > "$1"; while [ ! -e "$2" ]; do sleep 0.01; done' sh ` + reached + " " + release + "; " + git
 		return f, effects, ended, source, reached, release
 	}
 	inCall := func(effects *tools.ToolInvocationOut) stageReports {
@@ -227,7 +224,7 @@ func TestReportsOfACommandCountTheSameAsAJob(t *testing.T) {
 	if whole.refusals == 0 || whole.transports != 2 {
 		t.Fatalf("the call shows %+v of %+v", whole, effects.Facts.Confine)
 	}
-	// The last Git runs when the command is released.
+	// The second Git runs when the command is released.
 	soFar := stageReports{refusals: whole.refusals, transports: 1}
 
 	f, effects, ended, source, reached, release := start(t, true)
