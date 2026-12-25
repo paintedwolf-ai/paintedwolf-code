@@ -185,7 +185,12 @@ func activeWorkflowFrames() []inject.CoordinatorTurnFrame {
 		{
 			Roster: &inject.AgentRoster{
 				Effective: []string{"skeptic", "code-reviewer"},
-				Excluded:  []inject.ExcludedAgent{{Name: "implementer", Code: "SURFACE_READ_ONLY"}},
+				Excluded: []inject.ExcludedAgent{{
+					Name:          "implementer",
+					Code:          inject.RosterExcludeLane,
+					SurfaceLane:   "review",
+					DeclaredLanes: []string{"implement"},
+				}},
 			},
 			RunContext: api.CoordinatorRunContext{
 				WorkflowID: "security-survey", WorkflowVersion: "3.0.0", RunID: "run-1", RunStatus: "running",
@@ -309,7 +314,7 @@ func renderStructuralInjectVariants(
 		{"worker-round", map[string]any{"has_brief": true, "instruction_count": 2, "workspace": "refreshed", "prior_change": "shelved", "earlier_results": []string{"r1", "r2"}}},
 		{"worker-round", map[string]any{"has_brief": true, "instruction_count": 0, "workspace": "reset", "prior_change": "open"}},
 		{"worker-round", map[string]any{"has_brief": false, "workspace": "retained", "prior_change": "none"}},
-		{"worker-round", map[string]any{"has_brief": false, "workspace": "fresh", "prior_change": "none"}},
+		{"worker-round", map[string]any{"has_brief": false, "workspace": "restarted", "prior_change": "none"}},
 	}
 	for i, tc := range cases {
 		out, err := injRenderer.Render(ctx, tc.ref, tc.data)
@@ -510,7 +515,7 @@ func renderWorkerAssignmentAndPreamble(
 			"scan_inventory": "2 scanners active", "coverage_assignment": `{"obligations":1}`, "coverage_required": true,
 			"worker_name": "w-alpha", "round_instructions": "Focus on edge cases", "view_kind": "materialized",
 			"scope_has_git": wr.ws.HasGit, "agent_type": wr.ws.AgentID, "worker_job_id": "job-1",
-			"charter": spawn.FormatCharter(api.WorkerTaskCharter{
+			"charter": spawn.CharterRows(api.WorkerTaskCharter{
 				Goal: "Complete assigned slice", SharedContext: "Repo uses Go 1.24",
 				KnownFacts: []string{"Fact 1"}, Constraints: []string{"Stay in scope"},
 				DoneWhen: []string{"Verified"}, ContextRefs: []string{"AGENTS.md"},
@@ -525,13 +530,15 @@ func renderWorkerAssignmentAndPreamble(
 				{"filename": "note.txt", "mime": "text/plain", "path": "@attachment/note.txt", "kind": "text", "hint": "text"},
 			},
 			"recorded_verdicts": []map[string]any{{"phase": "claims", "evidence_key": "survey_claims", "fields": []map[string]any{{"name": "status", "value": "pass"}}}},
-			"elisions":          []string{"1 symbol omitted"},
+			"elisions": []map[string]any{
+				{"list": inject.CutListOutlineSymbols, "subject": "internal/a/a.go", "shown": 2, "omitted": 1, "total": 3},
+			},
 		},
 		{
-			"charter": spawn.FormatCharter(api.WorkerTaskCharter{Goal: "Read scope", DoneWhen: []string{"Summarized"}}), "scope_mode": "read", "scope_has_git": true,
+			"charter": spawn.CharterRows(api.WorkerTaskCharter{Goal: "Read scope", DoneWhen: []string{"Summarized"}}), "scope_mode": "read", "scope_has_git": true,
 		},
 		{
-			"charter": spawn.FormatCharter(api.WorkerTaskCharter{Goal: "Minimal", DoneWhen: []string{"Done"}}),
+			"charter": spawn.CharterRows(api.WorkerTaskCharter{Goal: "Minimal", DoneWhen: []string{"Done"}}),
 		},
 	}
 	for aIdx, av := range assignVariants {

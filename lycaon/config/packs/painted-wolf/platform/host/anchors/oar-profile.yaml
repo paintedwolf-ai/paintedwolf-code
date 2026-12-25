@@ -2511,3 +2511,15 @@ host_facts:
    type: bool
    observation: True when the coordinator flow table selects a surface admitting product writes once all workers finish and all results settle.
    diagnostic: true
+ - name: paintedwolf.result_change
+   type: string
+   observation: Change disposition of the named worker result (none, open, landed, rejected, or shelved).
+   diagnostic: true
+ - name: paintedwolf.later_round_unsettled
+   type: bool
+   observation: True when a later round of the worker has not settled.
+   diagnostic: true
+ - name: paintedwolf.promotion_in_flight
+   type: bool
+   observation: True when a promotion or recovery is in flight on the named result's lineage.
+   diagnostic: true

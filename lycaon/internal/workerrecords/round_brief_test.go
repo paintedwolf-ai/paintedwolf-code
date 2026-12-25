@@ -24,8 +24,8 @@ func TestEachRoundKeepsTheBriefItWasAdmittedWith(t *testing.T) {
 	start := func(jobID, brief string) {
 		t.Helper()
 		f.insertJob(t, jobID, coordSession, "child-1", "pending")
-		_, err := f.store.StartRound(t.Context(), f.coord, op("start-"+jobID), w.WorkerID,
-			workerrecords.RoundStart{JobID: jobID, ExecutionTarget: "local", Instruction: "continue", Goal: brief})
+		_, err := f.store.AdmitRound(t.Context(), f.coord, op("start-"+jobID), w.WorkerID,
+			workerrecords.RoundSpec{JobID: jobID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "continue", Goal: brief})
 		testutil.FailErr(t, "start "+jobID, err)
 	}
 	setBrief := func(id, brief string) {
@@ -60,5 +60,41 @@ func TestEachRoundKeepsTheBriefItWasAdmittedWith(t *testing.T) {
 		if !ok || byJob.Brief != want[round.JobID] {
 			t.Fatalf("round by job %s = %+v ok=%v", round.JobID, byJob, ok)
 		}
+	}
+}
+
+// A round's frame says that the result before it was blocked, and fails when
+// that result cannot be read: a frame without it would say it was not blocked.
+func TestARoundsFrameReadsTheResultBeforeIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		result, leg string
+		fails       bool
+	}{
+		"blocked":    {result: `{"status":"partial","completion_report":{"leg_status":"blocked"}}`, leg: "blocked"},
+		"complete":   {result: `{"status":"complete","completion_report":{"leg_status":"complete"}}`},
+		"unreadable": {result: `[]`, fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			w, child := f.workerWithRound(t, "fixer", "child-1", "job-1")
+			f.insertResult(t, "result-1", "job-1")
+			_, err := f.db.ExecContext(t.Context(), `UPDATE worker_results SET result_json = ? WHERE id = 'result-1'`, tc.result)
+			testutil.FailErr(t, "store the result", err)
+			f.settle(t, "job-1", "")
+			f.insertJob(t, "job-2", coordSession, "child-1", "running")
+			_, err = f.store.AdmitRound(t.Context(), f.coord, op("admit-job-2"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", ExecutionTarget: "local"})
+			testutil.FailErr(t, "admit the next round", err)
+			frame, ok, err := f.store.RoundFrame(t.Context(), child)
+			if tc.fails {
+				if err == nil {
+					t.Fatalf("frame %+v without an error", frame)
+				}
+				return
+			}
+			testutil.FailErr(t, "read the frame", err)
+			if !ok || frame.PriorLegStatus != tc.leg {
+				t.Fatalf("frame found %v, leg status %q, want %q", ok, frame.PriorLegStatus, tc.leg)
+			}
+		})
 	}
 }

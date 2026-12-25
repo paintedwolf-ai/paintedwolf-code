@@ -413,3 +413,46 @@ func TestCancellationStopsACopyInsideAFile(t *testing.T) {
 		t.Fatalf("canceled tree remains: %v", statErr)
 	}
 }
+
+func TestReconcileCoreEntriesAlignsPrivateEntriesAndWhiteouts(t *testing.T) {
+	source := t.TempDir()
+	testutil.FailErr(t, "write keep", os.WriteFile(filepath.Join(source, "keep.txt"), []byte("base"), 0o644))
+	testutil.FailErr(t, "write gone", os.WriteFile(filepath.Join(source, "gone.txt"), []byte("original"), 0o644))
+
+	adp, view := prepareClonedView(t, "reconcile-core", source)
+
+	// Baseline scan records initial disk stats so gone.txt is not visited on the next scan.
+	captureView(t, adp, "reconcile-core")
+
+	// Seed Core with nested private entries absent from disk (two depths + sibling tie-break)
+	// and a whiteout for gone.txt even though gone.txt remains untouched on disk.
+	_, err := view.Core.Mkdir(layeredfs.QualifiedPath{RootID: "repo", Rel: "extra"}, 0o755)
+	testutil.FailErr(t, "mkdir extra", err)
+	_, err = view.Core.Mkdir(layeredfs.QualifiedPath{RootID: "repo", Rel: "extra/deep"}, 0o755)
+	testutil.FailErr(t, "mkdir extra/deep", err)
+	_, err = view.Core.WriteFile(layeredfs.QualifiedPath{RootID: "repo", Rel: "extra/a.txt"}, []byte("a"), 0o644)
+	testutil.FailErr(t, "write extra/a.txt", err)
+	_, err = view.Core.WriteFile(layeredfs.QualifiedPath{RootID: "repo", Rel: "extra/b.txt"}, []byte("b"), 0o644)
+	testutil.FailErr(t, "write extra/b.txt", err)
+	_, err = view.Core.WriteFile(layeredfs.QualifiedPath{RootID: "repo", Rel: "extra/deep/c.txt"}, []byte("c"), 0o644)
+	testutil.FailErr(t, "write extra/deep/c.txt", err)
+	testutil.FailErr(t, "whiteout gone.txt", view.Core.Unlink(layeredfs.QualifiedPath{RootID: "repo", Rel: "gone.txt"}, false))
+
+	captureView(t, adp, "reconcile-core")
+
+	changes, err := view.Core.EnumerateChanges(false)
+	testutil.FailErr(t, "enumerate", err)
+	for _, ce := range changes {
+		if ce.Path.Rel == "gone.txt" && (ce.Deleted || ce.Kind == layeredfs.EntryAbsent) {
+			t.Fatalf("gone.txt remained whiteout after reconcile: %+v", ce)
+		}
+		if !(ce.Deleted || ce.Kind == layeredfs.EntryAbsent) && (ce.Path.Rel == "extra" || ce.Path.Rel == "extra/deep" || ce.Path.Rel == "extra/a.txt" || ce.Path.Rel == "extra/b.txt" || ce.Path.Rel == "extra/deep/c.txt") {
+			t.Fatalf("absent private entry %q remained present in Core: %+v", ce.Path.Rel, ce)
+		}
+	}
+	got, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: "repo", Rel: "gone.txt"})
+	testutil.FailErr(t, "read restored gone.txt", err)
+	if string(got) != "original" {
+		t.Fatalf("restored gone.txt = %q, want %q", string(got), "original")
+	}
+}

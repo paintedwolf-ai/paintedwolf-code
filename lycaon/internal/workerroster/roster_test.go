@@ -206,13 +206,11 @@ func TestRosterIsBounded(t *testing.T) {
 }
 
 // A settled round's notice names its worker, result handle, report status,
-// changed paths, and the instructions that missed the round.
+// and changed paths.
 func TestResultNoticeDescribesTheSettledRound(t *testing.T) {
 	f := newFixture(t)
 	fixer := f.worker(t, "fixer", "implementer")
 	f.admit(t, fixer, "job-f1", api.WorkerStatusRunning)
-	_, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "late"}, fixer, workerrecords.MessageSpec{Body: "check the encoder too"})
-	testutil.FailErr(t, "queue instruction", err)
 	f.settle(t, fixer, "job-f1", "checkpoint-f1", []string{"src/enc.go"})
 
 	notice, _, err := f.source.ResultNotice(t.Context(), "job-f1")
@@ -220,8 +218,8 @@ func TestResultNoticeDescribesTheSettledRound(t *testing.T) {
 	if notice == nil || notice["worker"] != "fixer" || notice["result_handle"] != "result-job-f1" || notice["leg_status"] != "complete" {
 		t.Fatalf("notice = %+v", notice)
 	}
-	if !slices.Equal(notice["changed"].([]string), []string{"src/enc.go"}) || !slices.Equal(notice["not_applied"].([]string), []string{"check the encoder too"}) {
-		t.Fatalf("notice paths/instructions = %+v", notice)
+	if !slices.Equal(notice["changed"].([]string), []string{"src/enc.go"}) {
+		t.Fatalf("notice paths = %+v", notice)
 	}
 	if got, _, err := f.source.ResultNotice(t.Context(), "job-unknown"); got != nil || err != nil {
 		t.Fatalf("job without a round: notice=%v err=%v", got, err)
@@ -321,8 +319,8 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 				VALUES (?, ?, 'coord', 'child-long-history', 'implementer', 'running', 'p', 'b', ?)`, jobID, testdbseed.DefaultProjectID, now())
 			testutil.FailErr(t, "insert lh job", jErr)
 			f.jobs[jobID] = &api.WorkerTask{ID: jobID, ParentSessionID: "coord", Status: api.WorkerStatusRunning}
-			_, sErr := f.records.StartRound(t.Context(), f.coord, workerrecords.Op{ID: fmt.Sprintf("start-lh-%02d", i)}, longW, workerrecords.RoundStart{
-				JobID: jobID, ExecutionTarget: "local", Instruction: fmt.Sprintf("lh %d", i),
+			_, sErr := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: fmt.Sprintf("start-lh-%02d", i)}, longW, workerrecords.RoundSpec{
+				JobID: jobID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: fmt.Sprintf("lh %d", i),
 			})
 			testutil.FailErr(t, "start lh round", sErr)
 			if i == 45 {

@@ -221,6 +221,13 @@ func (m *Service) DisposeRuntime(ctx context.Context, id string) error {
 	return m.resources.Dispose(ctx, resourcelifecycle.SessionScope(id))
 }
 
+func (m *Service) ResetRuntime(ctx context.Context, id string) error {
+	if m == nil || m.resources == nil {
+		return nil
+	}
+	return m.resources.Reset(ctx, resourcelifecycle.SessionScope(id))
+}
+
 func (m *Service) ReleaseRuntime(ctx context.Context, id string) error {
 	if m == nil || m.resources == nil {
 		return nil

@@ -67,9 +67,13 @@ func salvageIfInterruptedOrUnsealed(
 	prevViewID, prevBacking string,
 	manifest checkpoint.Manifest,
 ) (*InterruptedWorkingRecord, error) {
-	hasUnsealed := hasUnsealedMutationsBeyondCheckpoint(prevBacking, manifest)
+	hasUnsealed := hasUnsealedMutationsBeyondCheckpoint(c, prevBacking, manifest)
 	if j.ActivePhase == "" && !hasUnsealed && !j.ActiveUnknownScope {
-		if existing, _ := c.ListInterruptedRecords(j.WorkerID); len(existing) > 0 {
+		existing, err := c.ListInterruptedRecords(j.WorkerID)
+		if err != nil {
+			return nil, err
+		}
+		if len(existing) > 0 {
 			last := existing[len(existing)-1]
 			if prevViewID == "" || last.ViewID == prevViewID {
 				return &last, nil
@@ -126,16 +130,106 @@ func reconstructViewFromManifest(
 	prepReq adapter.PrepareRequest,
 	manifest checkpoint.Manifest,
 ) (*adapter.PreparedView, error) {
-	if len(manifest.ParentCheckpoints) > 0 && len(prepReq.ParentLayers) == 0 {
-		layers, _, err := c.OpenCheckpointChainLayers(ctx, manifest.ParentCheckpoints)
-		if err != nil {
-			return nil, err
-		}
-		prepReq.ParentLayers = layers
+	sameLane, extParentIDs, err := splitLaneAndExternalParents(c, manifest)
+	if err != nil {
+		return nil, err
 	}
+	var extManifests []checkpoint.Manifest
+	if len(extParentIDs) > 0 {
+		layers, manifests, lErr := c.OpenCheckpointChainLayers(ctx, extParentIDs)
+		if lErr != nil {
+			return nil, lErr
+		}
+		extManifests = manifests
+		if len(prepReq.ParentLayers) == 0 {
+			prepReq.ParentLayers = layers
+		}
+	}
+	composed := composeSameLaneManifest(sameLane)
 	return prepareRecoveredView(ctx, c, workerID, newViewID, adp, prepReq, func(view *adapter.PreparedView) error {
-		return c.ApplyCheckpointToView(ctx, view, manifest)
+		if view.Facts.PreparationKind == adapter.PreparationMaterialized && len(extManifests) > 0 {
+			if err := c.OverlayParentChainOnMaterializedView(view, extManifests); err != nil {
+				return err
+			}
+		}
+		return c.ApplyCheckpointToView(ctx, view, composed)
 	})
+}
+
+// splitLaneAndExternalParents walks tip's parent chain, separating same-worker
+// lane checkpoints (returned oldest-to-newest) from external parent checkpoint IDs
+// that form the lane's starting base.
+func splitLaneAndExternalParents(c *Coordinator, tip checkpoint.Manifest) ([]checkpoint.Manifest, []string, error) {
+	if c == nil || c.cfg.CheckpointStore == nil || tip.CheckpointID == "" {
+		return []checkpoint.Manifest{tip}, append([]string(nil), tip.ParentCheckpoints...), nil
+	}
+	seen := map[string]bool{tip.CheckpointID: true}
+	newestToOldest := []checkpoint.Manifest{tip}
+	var extIDs []string
+	extSeen := map[string]bool{}
+	queue := append([]string(nil), tip.ParentCheckpoints...)
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		if id == "" || seen[id] {
+			continue
+		}
+		m, err := c.cfg.CheckpointStore.LoadManifest(id)
+		if err != nil {
+			return nil, nil, err
+		}
+		if m.WorkerID != tip.WorkerID {
+			if !extSeen[id] {
+				extSeen[id] = true
+				extIDs = append(extIDs, id)
+			}
+			continue
+		}
+		seen[id] = true
+		newestToOldest = append(newestToOldest, m)
+		queue = append(queue, m.ParentCheckpoints...)
+	}
+	for i, j := 0, len(newestToOldest)-1; i < j; i, j = i+1, j-1 {
+		newestToOldest[i], newestToOldest[j] = newestToOldest[j], newestToOldest[i]
+	}
+	return newestToOldest, extIDs, nil
+}
+
+// composeSameLaneManifest folds oldest-to-newest same-lane delta checkpoints
+// into one cumulative manifest measured from the lane's starting base.
+func composeSameLaneManifest(sameLane []checkpoint.Manifest) checkpoint.Manifest {
+	if len(sameLane) == 0 {
+		return checkpoint.Manifest{}
+	}
+	if len(sameLane) == 1 {
+		return sameLane[0]
+	}
+	tip := sameLane[len(sameLane)-1]
+	byPath := make(map[layeredfs.QualifiedPath]checkpoint.ManifestEntry)
+	order := make([]layeredfs.QualifiedPath, 0)
+	for _, m := range sameLane {
+		for _, e := range m.Entries {
+			if prev, exists := byPath[e.Path]; !exists {
+				byPath[e.Path] = e
+				order = append(order, e.Path)
+			} else {
+				updated := e
+				updated.Base = prev.Base
+				baseIsDir := prev.Base.Kind == layeredfs.EntryDirectory
+				finalIsDir := !updated.Deleted && updated.Kind == layeredfs.EntryDirectory
+				finalAbsent := updated.Deleted || updated.Kind == layeredfs.EntryAbsent
+				updated.DirectoryReplaced = !finalAbsent && ((baseIsDir && !finalIsDir) || (!baseIsDir && prev.Base.Kind != layeredfs.EntryAbsent && finalIsDir))
+				byPath[e.Path] = updated
+			}
+		}
+	}
+	entries := make([]checkpoint.ManifestEntry, 0, len(order))
+	for _, p := range order {
+		entries = append(entries, byPath[p])
+	}
+	composed := tip
+	composed.Entries = entries
+	return composed
 }
 
 // prepareRecoveredView prepares a worker's next view, binds its private Git, lets fill bring it to

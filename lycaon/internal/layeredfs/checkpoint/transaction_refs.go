@@ -28,7 +28,7 @@ func (txn *Transaction) prepareRefs(m Manifest, targetRoots map[string]string, p
 	var undo []refUndo
 	if len(m.PrivateGit.Refs) > 0 && repositoryPresent(targetRoots[primaryID]) {
 		txn.journal.Checkpoint.PrimaryRootID = primaryID
-		refs, err := txn.rootRefUndo(m, primaryID, targetRoots[primaryID], m.PrivateGit.Refs)
+		refs, err := txn.rootRefUndo(m, primaryID, targetRoots[primaryID], m.PrivateGit.Refs, m.PrivateGit.PriorLandedRefs)
 		if err != nil {
 			return nil, err
 		}
@@ -42,7 +42,7 @@ func (txn *Transaction) prepareRefs(m Manifest, targetRoots map[string]string, p
 		if !repositoryPresent(dir) {
 			continue
 		}
-		refs, err := txn.rootRefUndo(m, rootID, dir, m.PrivateGit.Roots[rootID].Refs)
+		refs, err := txn.rootRefUndo(m, rootID, dir, m.PrivateGit.Roots[rootID].Refs, m.PrivateGit.Roots[rootID].PriorLandedRefs)
 		if err != nil {
 			return nil, err
 		}
@@ -51,7 +51,7 @@ func (txn *Transaction) prepareRefs(m Manifest, targetRoots map[string]string, p
 	return undo, nil
 }
 
-func (txn *Transaction) rootRefUndo(m Manifest, rootID, dir string, named map[string]string) ([]refUndo, error) {
+func (txn *Transaction) rootRefUndo(m Manifest, rootID, dir string, named, priorLanded map[string]string) ([]refUndo, error) {
 	gitDir, common, err := txn.resolveRootGitDirs(rootID, dir)
 	if err != nil {
 		return nil, err
@@ -70,10 +70,15 @@ func (txn *Transaction) rootRefUndo(m Manifest, rootID, dir string, named map[st
 		if !isHexOID(oid) || isAllZeroOID(oid) {
 			return nil, fmt.Errorf("checkpoint: invalid ref object")
 		}
-		for _, ref := range []string{"refs/lycaon/workers/" + m.WorkerID + "/" + suffix, "refs/lycaon/checkpoints/" + m.CheckpointID + "/" + suffix} {
+		expectedPrior := strings.ToLower(strings.TrimSpace(priorLanded[name]))
+		workerRef := "refs/lycaon/workers/" + m.WorkerID + "/" + suffix
+		checkpointRef := "refs/lycaon/checkpoints/" + m.CheckpointID + "/" + suffix
+		for _, ref := range []string{workerRef, checkpointRef} {
 			old := resolveExistingGitRefWithPacked(common, gitDir, ref, packed)
 			if old != "" && old != oid {
-				return nil, ErrCheckpointRefConflict
+				if ref != workerRef || expectedPrior == "" || old != expectedPrior {
+					return nil, ErrCheckpointRefConflict
+				}
 			}
 			refs = append(refs, refUndo{RootID: rootID, Name: ref, Before: old, After: oid})
 		}

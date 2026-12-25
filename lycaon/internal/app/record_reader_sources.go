@@ -95,7 +95,7 @@ func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string
 	}
 	var msgs []workerrecords.Message
 	for before := int64(0); ; before = msgs[len(msgs)-1].Seq {
-		page, err := s.records.History(ctx, actor, workerID, before, workerrecords.MaxPageMessages)
+		page, err := s.records.Messages.History(ctx, actor, workerID, before, workerrecords.MaxPageMessages)
 		if err != nil {
 			return nil, nil, err
 		}

@@ -2,6 +2,7 @@ package inject
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -15,31 +16,79 @@ import (
 // delivery and through compaction, until the round delivers.
 type WorkerRoundFrame struct {
 	Ordinal      int64
+	StartedBy    string
 	Charter      api.WorkerTaskCharter
 	Instructions []WorkerMessageLine
 	// Workspace and PriorChange describe a later round's starting point.
 	Workspace   string
 	PriorChange string
 	// EarlierResults are the worker's settled results, oldest first.
-	EarlierResults []string
+	EarlierResults   []string
+	DeliveredResult  string
+	PriorLegStatus   string
+	ResultsAhead     int64
+	UnhandledResults int64
+	// CarriedSubscriptions are the subscriptions the round has running.
+	CarriedSubscriptions []string
+}
+
+// RenderWorkerCharter renders one worker charter whole through the pack's
+// worker-charter template.
+func RenderWorkerCharter(ctx context.Context, renderer *prompts.InjectRenderer, charter api.WorkerTaskCharter) (string, error) {
+	rows := spawn.CharterRows(trimWorkerCharter(charter))
+	if len(rows) == 0 {
+		return "", nil
+	}
+	if renderer == nil {
+		return "", fmt.Errorf("worker charter inject renderer not configured")
+	}
+	rendered, err := anchor.RenderInform(ctx, anchor.InjectWorkerCharter, anchor.MatchContext{Surface: "worker"}, renderer, map[string]any{"charter": rows})
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(rendered), nil
 }
 
 // RenderWorkerRoundBlock renders host framing for the round and, as a
 // separate part, the charter and instructions the coordinator wrote.
-func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, frame WorkerRoundFrame) WorkerMessagesBlock {
-	brief := ""
-	if frame.Charter.Goal != "" {
-		brief = spawn.FormatCharter(frame.Charter)
+func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, frame WorkerRoundFrame) (WorkerMessagesBlock, error) {
+	brief, err := RenderWorkerCharter(ctx, renderer, frame.Charter)
+	if err != nil {
+		return WorkerMessagesBlock{}, fmt.Errorf("render worker round charter: %w", err)
 	}
-	if renderer == nil || (brief == "" && len(frame.Instructions) == 0) {
-		return WorkerMessagesBlock{}
+	if brief == "" && len(frame.Instructions) == 0 {
+		return WorkerMessagesBlock{}, nil
+	}
+	if renderer == nil {
+		return WorkerMessagesBlock{}, fmt.Errorf("worker round inject renderer not configured")
+	}
+	resultsAhead := frame.ResultsAhead
+	if resultsAhead < 0 {
+		resultsAhead = 0
+	}
+	unhandled := frame.UnhandledResults
+	if unhandled < 0 {
+		unhandled = 0
+	}
+	var carried []string
+	for _, handle := range frame.CarriedSubscriptions {
+		if s := strings.TrimSpace(handle); s != "" {
+			carried = append(carried, s)
+		}
 	}
 	header, err := anchor.RenderInform(ctx, anchor.InjectWorkerRound, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, map[string]any{
-		"round": frame.Ordinal, "has_brief": brief != "", "instruction_count": len(frame.Instructions),
+		"round": frame.Ordinal, "started_by": frame.StartedBy, "has_brief": brief != "", "instruction_count": len(frame.Instructions),
 		"workspace": frame.Workspace, "prior_change": frame.PriorChange, "earlier_results": frame.EarlierResults,
+		"results_ahead": resultsAhead, "unhandled_results": unhandled,
+		"next_result_reaches_limit": unhandled >= resultsAhead,
+		"carried_subscriptions":     carried,
 	})
-	if err != nil || strings.TrimSpace(header) == "" {
-		return WorkerMessagesBlock{}
+	if err != nil {
+		return WorkerMessagesBlock{}, fmt.Errorf("render worker round header: %w", err)
+	}
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return WorkerMessagesBlock{}, fmt.Errorf("worker round header rendered empty")
 	}
 	var data []string
 	if brief != "" {
@@ -48,5 +97,5 @@ func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRendere
 	if len(frame.Instructions) > 0 {
 		data = append(data, "Instructions this round:\n"+workerMessageData(frame.Instructions, false))
 	}
-	return WorkerMessagesBlock{Header: strings.TrimSpace(header), Messages: strings.Join(data, "\n\n")}
+	return WorkerMessagesBlock{Header: header, Messages: strings.Join(data, "\n\n")}, nil
 }

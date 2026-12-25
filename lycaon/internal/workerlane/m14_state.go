@@ -21,11 +21,13 @@ type M14State struct {
 	Jobs JobLookup
 	// BranchState returns a branch's recorded claim snapshot.
 	BranchState func(root string) (claim.WorkspaceStateSnapshot, bool)
+	// BranchOrigin reads where a branch started and whether it can return.
+	BranchOrigin func(root string) (workspace.BranchOrigin, error)
 }
 
 // NewM14State reads branch state from the workspace package.
 func NewM14State(jobs JobLookup) M14State {
-	return M14State{Jobs: jobs, BranchState: workspace.BranchWorkspaceState}
+	return M14State{Jobs: jobs, BranchOrigin: workspace.ReadBranchOrigin, BranchState: workspace.BranchWorkspaceState}
 }
 
 // PromotionUnsettled reports a landing still applying or rebasing.
@@ -52,6 +54,11 @@ func (s M14State) Readiness(_ context.Context, root string) (bool, error) {
 		return false, nil
 	}
 	return snap.Readiness == claim.StateRecoveryRequired || snap.Readiness == claim.StateFailedPreparation, nil
+}
+
+// Origin reads where a lane branch started from its own record.
+func (s M14State) Origin(_ context.Context, root string) (workspace.BranchOrigin, error) {
+	return s.BranchOrigin(root)
 }
 
 var _ LaneState = M14State{}

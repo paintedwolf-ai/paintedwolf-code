@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -75,7 +76,10 @@ type programEvaluation struct {
 }
 
 type programSettlement struct {
-	outcome         ProgramOutcome
+	outcome ProgramOutcome
+	// foreground is how the foreground ended; the outcome's state stays active
+	// while a job of the program runs.
+	foreground      api.CommandProgramState
 	comparison      bool
 	unstarted       bgprocess.UnstartedStatements
 	releaseFeedback func()
@@ -86,6 +90,10 @@ type programEnding struct {
 	done       chan struct{}
 	settlement programSettlement
 	err        error
+	// jobs hands off the jobs the program leaves, once for all its routes.
+	jobs func() []ProgramBackgroundJob
+	// continued holds once the program runs on as a job of its own.
+	continued  atomic.Bool
 	finishedAt time.Time
 	personWait time.Duration
 	encodeOnce sync.Once
@@ -100,7 +108,9 @@ func (e *programEnding) content() (string, error) {
 	}
 	e.encodeOnce.Do(func() {
 		defer e.releaseNotices()
-		out, err := literaljson.Marshal(e.settlement.outcome)
+		outcome := e.settlement.outcome
+		outcome.BackgroundJobs = e.jobs()
+		out, err := literaljson.Marshal(outcome)
 		if err != nil {
 			e.encodeErr = fmt.Errorf("command program encode: %w", err)
 			return
@@ -120,6 +130,9 @@ func (e *programEnding) releaseNotices() {
 // program after the foreground budget.
 func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (string, error) {
 	ending := &programEnding{done: make(chan struct{})}
+	ending.jobs = sync.OnceValue(func() []ProgramBackgroundJob {
+		return handoffBackgroundJobs(callCtx, r.Supervisor, r.DerivedWatches, e, !ending.continued.Load())
+	})
 	lifetime := &programLifetime{release: e.release}
 	e.release = lifetime.settled
 	defer lifetime.callerDone()
@@ -178,9 +191,6 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	r.reviewProgramPathRefusals(callCtx, e.run)
 	stateObservation(e.callTC, e.run.window.fact())
 	stateProgramFeedback(e)
-	if ending.err == nil {
-		handoffBackgroundJobs(callCtx, r.Supervisor, r.DerivedWatches, e, &ending.settlement.outcome)
-	}
 	return ending.content()
 }
 
@@ -245,7 +255,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	parked, err := r.Parking.ParkProgram(callCtx, e.callTC, tools.ProgramPark{
 		ProgramID: programID, Reason: reason,
 		Claim:     claim,
-		Interrupt: func(ctx context.Context) string { return r.interruptProgram(ctx, run, ending) },
+		Interrupt: func(ctx context.Context) tools.ProgramReceipt { return r.interruptProgram(ctx, run, ending) },
 	})
 	if err != nil {
 		e.park.release()
@@ -287,26 +297,52 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 }
 
 // interruptProgram stops a parked program at its waiting statement and
-// returns its result. A program that does not unwind within the grace is
+// returns how it ended. A program that does not unwind within the grace is
 // reported from its receipts.
-func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, ending *programEnding) string {
-	r.Supervisor.Interrupt(run.root.Identity.ProgramID)
+func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, ending *programEnding) tools.ProgramReceipt {
+	if interruptForeground(ctx, r.Supervisor, r.clock(), run.root.Identity.ProgramID, ending) {
+		if content, err := ending.content(); err == nil {
+			return tools.ProgramReceipt{State: foregroundEnd(ending.settlement.outcome.State, ending.settlement.foreground), Result: content}
+		}
+	}
+	outcome, published, err := recordedOutcome(context.WithoutCancel(ctx), r.Recorder, run.tc.Identity.SessionID, run.root.Identity.ProgramID)
+	if err != nil {
+		slog.WarnContext(ctx, "how an interrupted program ended cannot be read", "program_id", run.root.Identity.ProgramID, "error", err)
+		return tools.ProgramReceipt{}
+	}
+	outcome.BackgroundJobs = ending.jobs()
+	receipt, err := recordedReceipt(outcome, published, api.CommandProgramStateInterrupted)
+	if err != nil {
+		slog.WarnContext(ctx, "an interrupted program's result cannot be written", "program_id", run.root.Identity.ProgramID, "error", err)
+	}
+	return receipt
+}
+
+// interruptForeground interrupts a program's foreground and reports whether it
+// ended within the grace.
+func interruptForeground(ctx context.Context, supervisor *ProgramSupervisor, clock commandprogram.Clock, programID string, ending *programEnding) bool {
+	supervisor.Interrupt(programID)
 	expired := make(chan struct{})
-	stop := r.clock().AfterFunc(interruptGrace, func() { close(expired) })
+	stop := clock.AfterFunc(interruptGrace, func() { close(expired) })
 	defer stop()
 	select {
 	case <-ending.done:
-		if content, err := ending.content(); err == nil {
-			return content
-		}
+		return true
 	case <-ctx.Done():
 	case <-expired:
 	}
-	result, err := r.ReceiptResult(context.WithoutCancel(ctx), run.tc.Identity.SessionID, run.root.Identity.ProgramID)
-	if err != nil {
-		return ""
+	return false
+}
+
+// foregroundEnd is how a program's foreground ended. The stored state stays
+// active until its last job ends, so seen, which is how the host saw the
+// foreground end, answers for it until then. An active answer means that no one
+// saw it end.
+func foregroundEnd(stored, seen api.CommandProgramState) api.CommandProgramState {
+	if stored.IsActive() && seen != "" {
+		return seen
 	}
-	return result
+	return stored
 }
 
 func (r *ProgramRuntime) recordDetachedSettlement(ctx context.Context, run *programRun, ending *programEnding) {
@@ -347,25 +383,52 @@ func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink,
 	})
 }
 
-// ReceiptResult is a program's result as its durable receipts record it, for
+// ReceiptResult is how a program ended as its durable receipts record it, for
 // a program whose live result the host no longer holds, such as one a restart
-// interrupted.
-func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID string) (string, error) {
+// interrupted. A program without receipts returns tools.ErrProgramUnreported.
+func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID string) (tools.ProgramReceipt, error) {
 	if r == nil || r.Recorder == nil {
-		return "", fmt.Errorf("command program runtime is not configured")
+		return tools.ProgramReceipt{}, fmt.Errorf("%w: command program runtime is not configured", tools.ErrProgramUnreported)
 	}
-	projection, err := r.Recorder.ProjectProgram(ctx, sessionID, programID, receiptNonzeroExecutions)
+	outcome, published, err := recordedOutcome(ctx, r.Recorder, sessionID, programID)
 	if err != nil {
-		return "", err
+		return tools.ProgramReceipt{}, err
 	}
+	return recordedReceipt(outcome, published, "")
+}
+
+// recordedReceipt is the answer of a program's stored outcome. It has a result
+// if the foreground ended, as stored or as seen by the host, and its output is
+// published.
+func recordedReceipt(outcome ProgramOutcome, published bool, seen api.CommandProgramState) (tools.ProgramReceipt, error) {
+	ended := foregroundEnd(outcome.State, seen)
+	if ended.IsActive() || !published {
+		return tools.ProgramReceipt{State: ended}, nil
+	}
+	if outcome.StopCode == "" && ended == api.CommandProgramStateInterrupted {
+		outcome.StopCode = policycode.ToolOwnerInterrupted.String()
+	}
+	content, err := literaljson.Marshal(outcome)
+	return tools.ProgramReceipt{State: ended, Result: string(content)}, err
+}
+
+// recordedOutcome reads a program's outcome from its receipts, and whether the
+// output of a completed program is published.
+func recordedOutcome(ctx context.Context, recorder *invocation.SQLRecorder, sessionID, programID string) (ProgramOutcome, bool, error) {
+	projection, err := recorder.ProjectProgram(ctx, sessionID, programID, receiptNonzeroExecutions)
+	if errors.Is(err, invocation.ErrProgramNotFound) {
+		return ProgramOutcome{}, false, fmt.Errorf("%w: %w", tools.ErrProgramUnreported, err)
+	}
+	if err != nil {
+		return ProgramOutcome{}, false, err
+	}
+	published := true
 	if projection.Program.State == api.CommandProgramStateCompleted {
-		pending, err := r.Recorder.ProgramPublicationPending(ctx, sessionID, programID)
+		pending, err := recorder.ProgramPublicationPending(ctx, sessionID, programID)
 		if err != nil {
-			return "", err
+			return ProgramOutcome{}, false, err
 		}
-		if pending {
-			return "", fmt.Errorf("command program %s output publication is pending", programID)
-		}
+		published = !pending
 	}
 	outcome := ProgramOutcome{
 		ProgramID: programID, DetailRef: projection.DetailReference, State: projection.Program.State, Status: 130, StopCode: projection.Program.StopCode,
@@ -376,7 +439,7 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 	for _, child := range projection.Nonzero {
 		observed, err := projectNonzeroExecution(programID, child)
 		if err != nil {
-			return "", err
+			return ProgramOutcome{}, false, err
 		}
 		outcome.NonzeroExecutions = append(outcome.NonzeroExecutions, observed)
 	}
@@ -395,11 +458,7 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 	if status := projection.Program.StatusCode; status != nil {
 		outcome.Status = *status
 	}
-	if outcome.StopCode == "" && outcome.State != api.CommandProgramStateCompleted {
-		outcome.StopCode = policycode.ToolOwnerInterrupted.String()
-	}
-	content, err := literaljson.Marshal(outcome)
-	return string(content), err
+	return outcome, published, nil
 }
 
 // finish evaluates, settles and projects the program's terminal facts.
@@ -492,7 +551,10 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	} else {
 		delayed.onOutcome(ctx, outcome)
 	}
-	settlement := programSettlement{outcome: outcome, unstarted: unstarted, comparison: result.PublicationEligible && result.PublicationBasis == toolcontract.NativeComparisonPublication}
+	settlement := programSettlement{
+		outcome: outcome, unstarted: unstarted, foreground: foregroundSettlement(run, result, evaluated, false).State,
+		comparison: result.PublicationEligible && result.PublicationBasis == toolcontract.NativeComparisonPublication,
+	}
 	if refusal != nil {
 		settlement.releaseFeedback = sync.OnceFunc(releaseFeedback)
 	} else {

@@ -50,7 +50,10 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 	defer func() {
 		out.primary = promotePrimarySnapshot{content: primaryBytes, exists: primaryExists, mode: primaryMode}
 	}()
-	branchAvailable := session.OverlayWorkspaceAvailable(task)
+	branchAvailable, err := session.OverlayWorkspaceAvailable(task)
+	if err != nil {
+		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: "unreadable merge inputs"}}
+	}
 	var branchBytes []byte
 	branchPresent := false
 	if branchAvailable {
@@ -164,7 +167,11 @@ func (s *MergeService) overlapJobsForPath(ctx context.Context, sessionID, path s
 		if task.ID == skipJobID {
 			continue
 		}
-		for _, root := range s.jobPromotePaths(ctx, &task, "") {
+		roots, pErr := s.jobPromotePaths(ctx, &task, "")
+		if pErr != nil {
+			continue
+		}
+		for _, root := range roots {
 			promote := PromoteRootsForTask(&task, s.taskRootRefs(ctx, &task))
 			files, err := expandOverlayPromoteFiles(promote, []string{root})
 			if err != nil {

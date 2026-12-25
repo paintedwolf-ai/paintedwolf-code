@@ -150,6 +150,9 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 			RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())), WorkflowRunID: db.NullString(run.ID),
 		})
 	}
+	if err == nil && (mutation.Workers.CancelRunning || mutation.Workers.CancelAll) {
+		err = recordRunStops(ctx, queries, run)
+	}
 	if err != nil {
 		return err
 	}

@@ -11,7 +11,7 @@ import (
 type PromotionStore struct {
 	store    *SQLStore
 	changes  *jobChanges
-	runnable *runnableSignal
+	runnable *wakeSignal
 }
 
 // BeginMergeApply atomically leases a pending branch for apply.
@@ -39,7 +39,7 @@ func (p *PromotionStore) ReleaseMergeApply(ctx context.Context, jobID, claimToke
 		return err
 	}
 	p.changes.byID(ctx, jobID)
-	p.runnable.NotifyRunnable()
+	p.runnable.raise()
 	return nil
 }
 
@@ -76,7 +76,7 @@ func (p *PromotionStore) SetMergeStatus(ctx context.Context, jobID string, statu
 		return err
 	}
 	p.changes.byID(ctx, jobID)
-	p.runnable.NotifyRunnable()
+	p.runnable.raise()
 	return nil
 }
 
@@ -88,7 +88,7 @@ func (p *PromotionStore) SetMergeStatuses(ctx context.Context, updates []MergeSt
 	if err := p.store.SetMergeStatuses(ctx, updates); err != nil {
 		return err
 	}
-	p.runnable.NotifyRunnable()
+	p.runnable.raise()
 	for _, update := range updates {
 		p.changes.byID(ctx, update.JobID)
 	}
@@ -103,6 +103,15 @@ func (p *PromotionStore) LaterRounds(ctx context.Context, jobID string) ([]strin
 	return p.store.LaterRounds(ctx, jobID)
 }
 
+// RejectedCheckpointAncestor reports whether checkpointID belongs to a rejected
+// or orphaned result in sessionID.
+func (p *PromotionStore) RejectedCheckpointAncestor(ctx context.Context, sessionID, checkpointID string) (string, bool, error) {
+	if p == nil || p.store == nil {
+		return "", false, fmt.Errorf("promotion store not configured")
+	}
+	return p.store.RejectedCheckpointAncestor(ctx, sessionID, checkpointID)
+}
+
 // CommitPromotion finalizes one landed promotion under its lease.
 func (p *PromotionStore) CommitPromotion(ctx context.Context, jobID, claimToken string, commit PromotionCommit) error {
 	if p == nil || p.store == nil {
@@ -112,7 +121,7 @@ func (p *PromotionStore) CommitPromotion(ctx context.Context, jobID, claimToken 
 		return err
 	}
 	p.changes.byID(ctx, jobID)
-	p.runnable.NotifyRunnable()
+	p.runnable.raise()
 	for _, update := range commit.ChildStatuses {
 		p.changes.byID(ctx, update.JobID)
 	}
@@ -128,6 +137,6 @@ func (p *PromotionStore) ClearWorkerWorkspace(ctx context.Context, jobID string)
 		return err
 	}
 	p.changes.byID(ctx, jobID)
-	p.runnable.NotifyRunnable()
+	p.runnable.raise()
 	return nil
 }

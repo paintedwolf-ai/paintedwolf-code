@@ -26,7 +26,7 @@ func (c *Coordinator) CollectGarbage(ctx context.Context) (*GarbageCollectionRep
 
 func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionReport, error) {
 	report := &GarbageCollectionReport{}
-	refs, err := collectReferences(c)
+	refs, err := collectReferences(c, "")
 	if err == nil {
 		report.RetainedCheckpoints = slices.Sorted(maps.Keys(refs.checkpoints))
 		report.RetainedBlobs = slices.Sorted(maps.Keys(refs.blobs))
@@ -115,7 +115,18 @@ func (r *references) addBlobs(shas ...string) {
 	}
 }
 
-func collectReferences(c *Coordinator) (*references, error) {
+// CheckpointOutlives reports that something still names a checkpoint, so collection keeps its content.
+// With a releasedWorker it answers for the time after ReleaseWorkerResult of that worker.
+func (c *Coordinator) CheckpointOutlives(checkpointID, releasedWorker string) (bool, error) {
+	refs, err := collectReferences(c, releasedWorker)
+	if err != nil {
+		return false, err
+	}
+	return refs.checkpoints[checkpointID], nil
+}
+
+// collectReferences leaves out what ReleaseWorkerResult of releasedWorker would drop.
+func collectReferences(c *Coordinator, releasedWorker string) (*references, error) {
 	refs := &references{checkpoints: make(map[string]bool), blobs: make(map[string]bool)}
 	claims, err := c.ListClaims()
 	if err != nil {
@@ -123,10 +134,13 @@ func collectReferences(c *Coordinator) (*references, error) {
 	}
 	var queue []string
 	for _, cl := range claims {
+		if releasedWorker != "" && cl.WorkerID == releasedWorker && cl.Kind.ReleasedWithWorkerResult() {
+			continue
+		}
 		queue = append(queue, cl.CheckpointIDs...)
 		refs.addBlobs(cl.Blobs...)
 	}
-	fromJournals, err := journalCheckpoints(c)
+	fromJournals, err := journalCheckpoints(c, releasedWorker)
 	if err != nil {
 		return nil, err
 	}
@@ -158,8 +172,8 @@ func collectReferences(c *Coordinator) (*references, error) {
 	return refs, nil
 }
 
-// journalCheckpoints returns the checkpoints worker journals name.
-func journalCheckpoints(c *Coordinator) ([]string, error) {
+// journalCheckpoints returns the checkpoints that the journals of workers other than releasedWorker name.
+func journalCheckpoints(c *Coordinator, releasedWorker string) ([]string, error) {
 	entries, err := os.ReadDir(c.journalsDir)
 	if err != nil {
 		return nil, err
@@ -171,6 +185,9 @@ func journalCheckpoints(c *Coordinator) ([]string, error) {
 			continue
 		}
 		workerID := strings.TrimSuffix(d.Name(), ".json")
+		if workerID == releasedWorker {
+			continue
+		}
 		j, err := c.LoadWorkerJournal(workerID)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("read journal of worker %s: %w", workerID, err))
@@ -197,9 +214,16 @@ func collectManifestBlobs(m checkpoint.Manifest, refBlobs map[string]bool) {
 	}
 }
 
-func hasUnsealedMutationsBeyondCheckpoint(backingDir string, m checkpoint.Manifest) bool {
+func hasUnsealedMutationsBeyondCheckpoint(c *Coordinator, backingDir string, m checkpoint.Manifest) bool {
 	if strings.TrimSpace(backingDir) == "" {
 		return false
+	}
+	if m.CheckpointID != "" && c != nil && c.cfg.CheckpointStore != nil {
+		sameLane, _, err := splitLaneAndExternalParents(c, m)
+		if err != nil {
+			return true
+		}
+		m = composeSameLaneManifest(sameLane)
 	}
 	byPath := make(map[layeredfs.QualifiedPath]checkpoint.ManifestEntry, len(m.Entries))
 	manifestSHAs := make(map[string]bool, len(m.Entries))

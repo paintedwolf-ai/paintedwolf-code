@@ -9,12 +9,14 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type fakeState struct {
 	unsettled map[string]bool
 	recovery  bool
+	origin    workspace.BranchOrigin
 }
 
 func (s fakeState) PromotionUnsettled(_ context.Context, jobID string) (bool, error) {
@@ -23,6 +25,10 @@ func (s fakeState) PromotionUnsettled(_ context.Context, jobID string) (bool, er
 
 func (s fakeState) Readiness(context.Context, string) (bool, error) {
 	return s.recovery, nil
+}
+
+func (s fakeState) Origin(context.Context, string) (workspace.BranchOrigin, error) {
+	return s.origin, nil
 }
 
 func (f *roundFixture) facts(t *testing.T, state fakeState, a workerlane.Assignment) workerlane.Facts {
@@ -141,6 +147,52 @@ func (j jobLookup) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool
 	return task, ok, nil
 }
 
+// After a rejection the lane goes back to what its branch records it started
+// from, also in a round whose assignment names no base, and never to one of
+// the worker's own rejected results.
+func TestARejectionReturnsTheLaneToItsRecordedStart(t *testing.T) {
+	f := newRoundFixture(t)
+	stacked := fakeState{origin: workspace.BranchOrigin{Chain: []string{"cp-base", "cp-below"}}}
+	_, err := f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "reject-1"}, "result-1", workerrecords.Change{State: workerrecords.ChangeRejected})
+	testutil.FailErr(t, "reject", err)
+	if sel := workerlane.Select(f.facts(t, stacked, workerlane.Assignment{Write: true})); sel.Action != workerlane.ActionReset || sel.FromCheckpoint != "cp-base" {
+		t.Fatalf("after the first rejection = %+v", sel)
+	}
+
+	f.round(t, "job-2", "result-2", "cp-job-2")
+	_, err = f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "reject-2"}, "result-2", workerrecords.Change{State: workerrecords.ChangeRejected})
+	testutil.FailErr(t, "reject again", err)
+	onRejected := fakeState{origin: workspace.BranchOrigin{Chain: []string{"cp-job-1", "cp-base"}}}
+	if sel := workerlane.Select(f.facts(t, onRejected, workerlane.Assignment{Write: true})); sel.Action != workerlane.ActionReset || sel.FromCheckpoint != "cp-base" {
+		t.Fatalf("a lane that started from a rejected result = %+v", sel)
+	}
+}
+
+// A lane whose tree left with its view is prepared again from where it started,
+// also when it had followed a landing or a rejection.
+func TestALostLaneIsPreparedAgain(t *testing.T) {
+	f := newRoundFixture(t)
+	write := workerlane.Assignment{Write: true}
+	lost := fakeState{origin: workspace.BranchOrigin{Lost: true, Chain: []string{"cp-start"}}}
+	_, err := f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "reject-1"}, "result-1", workerrecords.Change{State: workerrecords.ChangeRejected})
+	testutil.FailErr(t, "reject", err)
+	reset, err := f.lanes.Admit(t.Context(), workerlane.Request{Actor: f.actor, Op: workerrecords.Op{ID: "reset"}, WorkerID: f.workerID, Facts: f.facts(t, fakeState{}, write)})
+	testutil.FailErr(t, "reset", err)
+
+	facts := f.facts(t, lost, write)
+	if sel := workerlane.Select(facts); sel.Action != workerlane.ActionPrepare || sel.FromCheckpoint != "cp-start" {
+		t.Fatalf("selection = %+v", sel)
+	}
+	again, err := f.lanes.Admit(t.Context(), workerlane.Request{Actor: f.actor, Op: workerrecords.Op{ID: "again"}, WorkerID: f.workerID, Facts: facts})
+	testutil.FailErr(t, "prepare again", err)
+	if again.Generation != reset.Generation+1 || again.Root == reset.Root {
+		t.Fatalf("lost lane %+v was bound again: %+v", reset, again)
+	}
+	if after := f.facts(t, fakeState{}, write); workerlane.Select(after).Action != workerlane.ActionKeep {
+		t.Fatalf("the new lane was not kept: %+v", after)
+	}
+}
+
 // A round without changes leaves the lane as it was: a rejection of the
 // earlier result still decides the next round's lane.
 func TestRoundsWithoutChangesDoNotHideARejection(t *testing.T) {
@@ -154,5 +206,43 @@ func TestRoundsWithoutChangesDoNotHideARejection(t *testing.T) {
 	}
 	if sel := workerlane.Select(got); sel.Action == workerlane.ActionKeep {
 		t.Fatalf("a rejected lane was kept: %+v", sel)
+	}
+}
+
+// Refresh after a landing is conditional on the worker having no later round
+// unsettled or holding an open change.
+func TestLandedRefreshSkippedWhenLaterRoundOpenOrUnsettled(t *testing.T) {
+	f := newRoundFixture(t)
+	_, err := f.db.ExecContext(t.Context(), `INSERT INTO landed_changes (id, worker_job_id, canonical_path, created_at) VALUES ('landed-job-1', 'job-1', '/repo', '2026-11-12T00:00:00Z')`)
+	testutil.FailErr(t, "landing receipt", err)
+	_, err = f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "land-1"}, "result-1", workerrecords.Change{State: workerrecords.ChangeLanded, LandedChangeID: "landed-job-1"})
+	testutil.FailErr(t, "land round 1", err)
+
+	// Start round 2 unsettled: RefreshIdle must refuse while round 2 is unsettled.
+	f.round(t, "job-2", "", "")
+	got := f.facts(t, fakeState{}, workerlane.Assignment{Write: true})
+	_, refreshed, err := f.lanes.RefreshIdle(t.Context(), workerlane.Request{
+		Actor: f.actor, Op: workerrecords.Op{ID: "refresh-unsettled"}, WorkerID: f.workerID, Facts: got,
+	})
+	testutil.FailErr(t, "refresh while unsettled", err)
+	if refreshed {
+		t.Fatal("RefreshIdle refreshed while round 2 was unsettled")
+	}
+
+	// Settle round 2 with its own open checkpoint: kept, not refreshed.
+	f.settleRound(t, "job-2", "result-2", "cp-job-2")
+	got = f.facts(t, fakeState{}, workerlane.Assignment{Write: true})
+	if sel := workerlane.Select(got); sel.Action != workerlane.ActionKeep {
+		t.Fatalf("landed round 1 with open round 2 selected %+v, want keep", sel)
+	}
+
+	// Once round 2 also lands (no open change remains), refresh is selected.
+	_, err = f.db.ExecContext(t.Context(), `INSERT INTO landed_changes (id, worker_job_id, canonical_path, created_at) VALUES ('landed-job-2', 'job-2', '/repo', '2026-11-12T00:01:00Z')`)
+	testutil.FailErr(t, "landing receipt 2", err)
+	_, err = f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "land-2"}, "result-2", workerrecords.Change{State: workerrecords.ChangeLanded, LandedChangeID: "landed-job-2"})
+	testutil.FailErr(t, "land round 2", err)
+	got = f.facts(t, fakeState{}, workerlane.Assignment{Write: true})
+	if sel := workerlane.Select(got); sel.Action != workerlane.ActionRefresh {
+		t.Fatalf("after both rounds landed selected %+v, want refresh", sel)
 	}
 }

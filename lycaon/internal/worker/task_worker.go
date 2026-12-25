@@ -40,14 +40,22 @@ func replayTaskCall(ctx context.Context, deps TaskToolDeps, tctx tools.ToolConte
 	}
 	if prior.HoldReason == string(workerstate.HeldForRound) {
 		err = workerops.StartHeldJob(ctx, deps.Queue, prior.ID, record)
-	} else {
-		err = record()
+	} else if err = record(); err == nil {
+		err = deps.Queue.ReleaseAdmitted(ctx, prior.ID)
 	}
 	if err != nil {
-		return "", true, runstate.RefuseToolCall("task", err)
+		return "", true, taskStartReject(name, err)
 	}
-	out, err := taskEnqueueOutput(tctx, scope, *prior, name)
+	out, err := taskEnqueueOutput(tctx, scope, *prior, name, api.ResultWorkerState{})
 	return out, true, err
+}
+
+// taskStartReject refuses a task call whose worker did not start.
+func taskStartReject(worker string, err error) error {
+	if errors.Is(err, workerops.ErrRoundCanceled) {
+		return roundCanceledReject("task", worker)
+	}
+	return runstate.RefuseToolCall("task", err)
 }
 
 func parseTaskFilesArg(args map[string]any) []string {

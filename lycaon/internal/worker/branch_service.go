@@ -41,6 +41,16 @@ func (b *BranchService) SetWorkerWorkspaceManager(ws WorkerWorkspaceManager) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.workerWorkspace = ws
+	if ws != nil {
+		ws.ReportMovedWork(b.changesLeftWorkspace)
+	}
+}
+
+// workspaces is nil in a queue without worker workspaces.
+func (b *BranchService) workspaces() WorkerWorkspaceManager {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.workerWorkspace
 }
 
 // SetWorkerLanes runs worker rounds' write jobs in their workers' lanes.

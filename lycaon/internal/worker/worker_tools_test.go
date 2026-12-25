@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
-	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -71,16 +70,23 @@ func newWorkerToolsFixture(t *testing.T) *workerToolsFixture {
 	testutil.FailErr(t, "create worker", err)
 	f.workerID = w.WorkerID
 	f.ops = &workerops.Service{
-		Reader:     workerops.Reader{Records: f.records, Jobs: f.queue.reads, Decisions: f.decisions},
-		Agents:     prompts.AgentMutationCapable,
-		WakeParked: func(context.Context, string) error { return nil },
-		Held:       f.queue,
+		Reader:           workerops.Reader{Records: f.records, Jobs: f.queue.reads, Decisions: f.decisions},
+		Agents:           prompts.AgentMutationCapable,
+		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
+		Held:             f.queue,
 	}
-	testutil.FailErr(t, "register", RegisterWorkerTools(f.reg, WorkerToolDeps{Ops: f.ops, Queue: f.queue, Tasks: f.queue.reads, Plan: plantest.New(t, plantest.Deps(f.records))}))
+	testutil.FailErr(t, "register", RegisterWorkerTools(f.reg, WorkerToolDeps{Ops: f.ops, Queue: f.queue, Tasks: f.queue.reads, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt}))
 	return f
 }
 
 // deliver runs one round on jobID to a complete report.
+
+func testComposePrompt(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+	if task != nil && task.Prompt != "" {
+		return task.Prompt, nil
+	}
+	return brief.Goal, nil
+}
 func (f *workerToolsFixture) deliver(t *testing.T, jobID string) { f.deliverWith(t, jobID, "") }
 
 // deliverWith delivers a round whose changes published checkpoint; a
@@ -100,6 +106,7 @@ func (f *workerToolsFixture) deliverWith(t *testing.T, jobID, checkpoint string)
 	testutil.FailErr(t, "complete job", err)
 	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-"+jobID, jobID, now)
 	testutil.FailErr(t, "insert result", err)
+	testutil.FailErr(t, "mark outcome delivered", f.queue.MarkOutcomeDelivered(t.Context(), jobID))
 	if checkpoint != "" {
 		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'pending' WHERE id = ?`, jobID)
 		testutil.FailErr(t, "pending changes", err)
@@ -172,6 +179,37 @@ func TestInstructWorkerStartsTheNextRoundOnce(t *testing.T) {
 	}
 }
 
+func TestInstructWorkerWithNewBriefPassesUpdatedCharter(t *testing.T) {
+	f := newWorkerToolsFixture(t)
+	f.deliver(t, "job-1")
+	var gotCharter api.WorkerTaskCharter
+	var gotInstructions string
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register", RegisterWorkerTools(reg, WorkerToolDeps{
+		Ops: f.ops, Queue: f.queue, Tasks: f.queue.reads, Plan: plantest.New(t, plantest.Deps(f.records)),
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+			gotCharter = brief
+			gotInstructions = task.Prompt
+			return brief.Goal + "\n\n" + task.Prompt, nil
+		},
+	}))
+	args := map[string]any{
+		"worker":       "surveyor",
+		"brief":        "Audit error handling paths",
+		"instructions": "Start with parser.go",
+	}
+	_, err := reg.Run(t.Context(), InstructWorkerTool, args, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-brief-1"},
+		Turn:     tools.InvocationTurn{TurnWorkerRoster: f.observedRoster(t)},
+		Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+	})
+	testutil.FailErr(t, "instruct with brief", err)
+	if gotCharter.Goal != "Audit error handling paths" || gotInstructions != "Start with parser.go" {
+		t.Fatalf("got charter=%+v instructions=%q", gotCharter, gotInstructions)
+	}
+}
+
 func countJobs(t *testing.T, database *db.Store) int {
 	t.Helper()
 	var n int
@@ -188,6 +226,10 @@ func TestWorkerToolRejections(t *testing.T) {
 	wantReject(t, err, "WORKER_TYPE_UNAVAILABLE")
 	_, err = f.run(t, ShelveOverlayTool, "call-3", map[string]any{"overlay_id": "result-job-1", "reason": "later"})
 	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
+	var changeReject *toolrejection.ToolReject
+	if !errors.As(err, &changeReject) || changeReject.Data["result_change"] != "none" || changeReject.Data["later_round_unsettled"] != false || changeReject.Data["promotion_in_flight"] != false {
+		t.Fatalf("RESULT_CHANGES_NOT_ADMITTED data = %v, want result_change=none later_round_unsettled=false promotion_in_flight=false", changeReject.Data)
+	}
 	_, err = f.run(t, ShelveOverlayTool, "call-4", map[string]any{"overlay_id": "result-missing", "reason": "later"})
 	wantReject(t, err, "RESULT_HANDLE_UNKNOWN")
 
@@ -201,6 +243,17 @@ func TestWorkerToolRejections(t *testing.T) {
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Data["worker"] != "surveyor" || reject.Data["job_id"] != nil {
 		t.Fatalf("refusal data = %v, want the worker and no job", reject.Data)
+	}
+	// Oversized instruction to a working worker is refused with WORKER_MESSAGE_TOO_LARGE and stores nothing.
+	testutil.FailErr(t, "clear decision", f.decisions.Clear(t.Context(), "child"))
+	_, err = f.run(t, InstructWorkerTool, "call-7", map[string]any{
+		"worker":       "surveyor",
+		"instructions": strings.Repeat("x", workerrecords.MaxMessageBodyBytes+1),
+	})
+	wantReject(t, err, "WORKER_MESSAGE_TOO_LARGE")
+	var overReject *toolrejection.ToolReject
+	if !errors.As(err, &overReject) || overReject.Data["rejection_field"] != "instructions" || overReject.Data["cap"] != workerrecords.MaxMessageBodyBytes {
+		t.Fatalf("oversized refusal data = %+v", overReject)
 	}
 }
 
@@ -402,7 +455,7 @@ func TestTaskStartsANamedWorker(t *testing.T) {
 	f := newWorkerToolsFixture(t)
 	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
 		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
-		Plan: plantest.New(t, plantest.Deps(f.records)),
+		Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
 	}))
 	args := map[string]any{"agent_type": "repo-researcher", "name": "scout", "scope": map[string]any{"mode": "read"},
 		"brief": map[string]any{"goal": "Map the parser", "done_when": []any{"Entry points listed"}}}
@@ -570,11 +623,39 @@ func (f *workerToolsFixture) settleRound(t *testing.T, workerID, jobID string) {
 	testutil.FailErr(t, "complete job", err)
 	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-"+jobID, jobID, now)
 	testutil.FailErr(t, "insert result", err)
+	testutil.FailErr(t, "mark outcome delivered", f.queue.MarkOutcomeDelivered(t.Context(), jobID))
 	n, err := db.New(f.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), JobID: jobID})
 	if err == nil && n != 1 {
 		t.Fatalf("settle %s touched %d rounds", jobID, n)
 	}
 	testutil.FailErr(t, "settle", err)
+}
+
+type unreadableStoppedWorker struct{ *workerops.Service }
+
+func (unreadableStoppedWorker) WorkerStoppedWithWorkLeft(context.Context, workerrecords.Actor, string) (string, bool, error) {
+	return "", false, errors.New("database read failed")
+}
+
+// The review is admitted before its subject's worker is read, so a failed read is part of the reply.
+func TestReviewStartsAndReportsAnUnreadableSubjectWorker(t *testing.T) {
+	f := newWorkerToolsFixture(t)
+	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
+		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records,
+		Reviews: unreadableStoppedWorker{f.ops}, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
+	}))
+	f.deliverWith(t, "job-1", "cp-1")
+	out, err := f.run(t, "task", "review", map[string]any{"agent_type": "repo-researcher", "name": "checker", "scope": map[string]any{"mode": "read"},
+		"review_of": "result-job-1", "brief": map[string]any{"goal": "Review the change", "done_when": []any{"Findings reported"}}})
+	testutil.FailErr(t, "review", err)
+	var reply struct {
+		Status string `json:"status"`
+		api.ResultWorkerState
+	}
+	testutil.FailErr(t, "decode", json.Unmarshal([]byte(out), &reply))
+	if reply.Status != "enqueued" || reply.ResultWorkerState != (api.ResultWorkerState{Worker: "checker", WorkerStateUnavailable: true}) {
+		t.Fatalf("reply = %s", out)
+	}
 }
 
 // A review binds the exact result it names and accounts for it; only a
@@ -586,7 +667,7 @@ func TestTaskStartsAReviewerOnASealedResult(t *testing.T) {
 	f.ops.Accounted = func(_ string, jobs []string) { accounted = append(accounted, jobs...) }
 	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
 		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(),
-		WorkerRecords: f.records, Reviews: f.ops, Plan: plantest.New(t, plantest.Deps(f.records)),
+		WorkerRecords: f.records, Reviews: f.ops, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
 	}))
 	review := func(call, handle string, extra map[string]any) error {
 		args := map[string]any{"agent_type": "repo-researcher", "name": "checker-" + call, "scope": map[string]any{"mode": "read"},
@@ -730,7 +811,7 @@ func TestWorkerHistoryToolPagesBeforeRoundAndBeforePreservingUnread(t *testing.T
 		t.Fatal("expected rejection on non-positive before_round")
 	}
 
-	unread, err := f.records.OpenPageBounded(t.Context(), f.coord, f.workerID, 0, 5, workerrecords.MaxHistoryPageBytes)
+	unread, err := f.records.Messages.ListOutstanding(t.Context(), f.coord, f.workerID, workerrecords.OutstandingOptions{Limit: 5, MaxBytes: workerrecords.MaxHistoryPageBytes})
 	testutil.FailErr(t, "unread page", err)
 	if len(unread.Messages) != 5 {
 		t.Fatalf("worker_history cleared unread messages: got %d", len(unread.Messages))
@@ -844,9 +925,8 @@ func TestWorkerCancelStatesGracefulAndFinalCardFacts(t *testing.T) {
 	t.Run("graceful cancel states cancellation_requested", func(t *testing.T) {
 		f := newWorkerToolsFixture(t)
 		startRunningRound(t, f, "job-graceful")
-		graceful := workerresults.NewGracefulCancel()
 		testutil.FailErr(t, "register cancel", RegisterWorkerCancelTool(f.reg, CancelToolDeps{
-			Cancel:  &CancelService{Queue: f.queue, Tasks: f.queue.reads, Graceful: graceful},
+			Cancel:  &CancelService{Queue: f.queue, Tasks: f.queue.reads},
 			Workers: f.ops,
 		}))
 		effects := &tools.ToolInvocationOut{}
@@ -865,6 +945,8 @@ func TestWorkerCancelStatesGracefulAndFinalCardFacts(t *testing.T) {
 	t.Run("immediate cancel states canceled", func(t *testing.T) {
 		f := newWorkerToolsFixture(t)
 		startRunningRound(t, f, "job-immediate")
+		_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'pending' WHERE id = 'job-immediate'`)
+		testutil.FailErr(t, "return the round to the queue", err)
 		testutil.FailErr(t, "register cancel", RegisterWorkerCancelTool(f.reg, CancelToolDeps{
 			Cancel:  &CancelService{Queue: f.queue, Tasks: f.queue.reads},
 			Workers: f.ops,
@@ -875,7 +957,7 @@ func TestWorkerCancelStatesGracefulAndFinalCardFacts(t *testing.T) {
 			Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}},
 			Effects:  tools.InvocationEffects{Out: effects},
 		}
-		_, err := f.reg.Run(t.Context(), "worker_cancel", map[string]any{"worker": "surveyor", "reason": "done"}, tctx)
+		_, err = f.reg.Run(t.Context(), "worker_cancel", map[string]any{"worker": "surveyor", "reason": "done"}, tctx)
 		testutil.FailErr(t, "immediate worker_cancel", err)
 		if len(effects.CardFacts) != 1 || effects.CardFacts[0].Kind != api.ActionFactResult || effects.CardFacts[0].Outcome != "canceled" {
 			t.Fatalf("immediate cancel card facts = %+v, want result{outcome:canceled}", effects.CardFacts)
@@ -1018,4 +1100,112 @@ func TestWorkerHistoryIsAccountedByRecordRelations(t *testing.T) {
 		recordrelations.Workers,
 		recordrelations.WorkerRounds,
 	)
+}
+
+// refusingQueue refuses the next start of a held job.
+type refusingQueue struct {
+	*SQLQueue
+	refuse error
+}
+
+func (q *refusingQueue) ReleaseAdmitted(ctx context.Context, jobID string) error {
+	if err := q.refuse; err != nil {
+		q.refuse = nil
+		return err
+	}
+	return q.SQLQueue.ReleaseAdmitted(ctx, jobID)
+}
+
+// A repeated call opens no second round, and says that the first one runs or
+// ran only while its job is not canceled.
+func TestARepeatedCallAnswersFromTheJobAsItStands(t *testing.T) {
+	task := map[string]any{"agent_type": "repo-researcher", "name": "scout", "scope": map[string]any{"mode": "read"},
+		"brief": map[string]any{"goal": "Map the parser", "done_when": []any{"Entry points listed"}}}
+	type step = func(*testing.T, *workerToolsFixture, string)
+	calls := map[string]struct {
+		tool, worker string
+		args         map[string]any
+		receipts     bool
+	}{
+		"instruct_worker":          {tool: InstructWorkerTool, worker: "surveyor", args: map[string]any{"worker": "surveyor", "instructions": "look again"}},
+		"task":                     {tool: "task", worker: "scout", args: task},
+		"task with stored receipt": {tool: "task", worker: "scout", args: task, receipts: true},
+	}
+	claim := func(t *testing.T, f *workerToolsFixture, jobID string) {
+		t.Helper()
+		claimed, err := f.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal})
+		testutil.FailErr(t, "claim", err)
+		if claimed == nil || claimed.ID != jobID {
+			t.Fatalf("claimed %+v, want %s", claimed, jobID)
+		}
+	}
+	cancel := func(t *testing.T, f *workerToolsFixture, jobID string) {
+		t.Helper()
+		testutil.FailErr(t, "cancel", f.queue.Cancel(t.Context(), jobID, nil))
+	}
+	complete := func(t *testing.T, f *workerToolsFixture, jobID string) {
+		t.Helper()
+		f.settleRound(t, "", jobID)
+	}
+	since := map[string]struct {
+		refuse error
+		then   []step
+		want   api.WorkerStatus
+	}{
+		"nothing":               {want: api.WorkerStatusPending},
+		"it runs":               {then: []step{claim}, want: api.WorkerStatusRunning},
+		"it is complete":        {then: []step{claim, complete}, want: api.WorkerStatusComplete},
+		"canceled in line":      {then: []step{cancel}, want: api.WorkerStatusCanceled},
+		"canceled while it ran": {then: []step{claim, cancel}, want: api.WorkerStatusCanceled},
+		"its start was refused": {refuse: errors.New("the queue refused"), want: api.WorkerStatusCanceled},
+	}
+	for name, call := range calls {
+		for event, after := range since {
+			t.Run(name+"/"+event, func(t *testing.T) {
+				f := newWorkerToolsFixture(t)
+				queue := &refusingQueue{SQLQueue: f.queue, refuse: after.refuse}
+				f.ops.Held = queue
+				deps := TaskToolDeps{Queue: queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
+					Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt}
+				if call.receipts {
+					deps.TaskReceipt = f.queue.reads.TaskReceipt
+				}
+				testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, deps))
+				f.deliver(t, "job-1")
+				if _, err := f.run(t, call.tool, "call-1", call.args); !errors.Is(err, after.refuse) {
+					t.Fatalf("first call = %v, want %v", err, after.refuse)
+				}
+				var jobID string
+				testutil.FailErr(t, "find the job", f.db.QueryRowContext(t.Context(), `SELECT id FROM worker_jobs WHERE id != 'job-1'`).Scan(&jobID))
+				for _, then := range after.then {
+					then(t, f, jobID)
+				}
+
+				out, err := f.run(t, call.tool, "call-1", call.args)
+				job, ok := f.queue.reads.Get(jobID)
+				if !ok || job.Status != after.want || countJobs(t, f.db) != 2 {
+					t.Fatalf("job after the repeated call = %+v (jobs %d), want %s and no other job", job, countJobs(t, f.db), after.want)
+				}
+				if job.Status == api.WorkerStatusCanceled {
+					if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.WorkerRoundCanceled {
+						t.Fatalf("repeated call for a canceled round = %s, %v", out, err)
+					}
+					return
+				}
+				testutil.FailErr(t, "repeated call", err)
+				if call.tool != InstructWorkerTool {
+					return
+				}
+				var receipt workerops.Receipt
+				testutil.FailErr(t, "decode", json.Unmarshal([]byte(out), &receipt))
+				w, err := f.records.Resolve(t.Context(), f.coord, call.worker)
+				testutil.FailErr(t, "resolve", err)
+				now, err := f.ops.Reader.Read(t.Context(), f.coord, w)
+				testutil.FailErr(t, "read", err)
+				if receipt.State != now.View.State {
+					t.Fatalf("repeated call says %q, the worker is %q", receipt.State, now.View.State)
+				}
+			})
+		}
+	}
 }

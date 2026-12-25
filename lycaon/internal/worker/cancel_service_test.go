@@ -47,7 +47,6 @@ func TestCancelServiceReturnsChangeReportAndEnvelope(t *testing.T) {
 		Queue:         queue,
 		Tasks:         queue.reads,
 		Events:        mgr.Coordinator.Workers,
-		Graceful:      mgr.Workers.Cancel,
 		Cancellations: mgr.Workers.Cancellations,
 		Reports: ChangeReportDeps{
 			Messages: func(context.Context, string) ([]api.Message, error) { return nil, nil },
@@ -192,7 +191,7 @@ func TestAbortAllWorkersBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
 	// While the worker goroutine is still unwinding, the job remains running with
 	// cancellation requested and maintenance does not block or double-settle it.
 	during, ok := q.reads.Get(id)
-	if !ok || during.Status != api.WorkerStatusRunning || !isJobCancellationRequested(t.Context(), q, q.reads, id) {
+	if !ok || during.Status != api.WorkerStatusRunning || !stopRequested(t, q, id) {
 		t.Fatalf("worker during slow unwind = %+v, want running with cancellation requested", during)
 	}
 	expireCancellationClaim(t, q, id)
@@ -250,7 +249,7 @@ func TestRunStopServiceBoundsSlowWorkflowWorkerAndPollerSettlesLateExit(t *testi
 	testutil.FailErr(t, "SettleWorkerCancellationsByRunID after timeout", svc.SettleWorkerCancellationsByRunID(t.Context(), "run-slow", "workflow stopped"))
 
 	during, ok := q.reads.Get(id)
-	if !ok || during.Status != api.WorkerStatusRunning || !isJobCancellationRequested(t.Context(), q, q.reads, id) {
+	if !ok || during.Status != api.WorkerStatusRunning || !stopRequested(t, q, id) {
 		t.Fatalf("workflow worker during slow unwind = %+v, want running with cancellation requested", during)
 	}
 

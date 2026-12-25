@@ -1,20 +1,26 @@
 package worker
 
 import (
-	"errors"
+	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
+	"io/fs"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
-	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -84,12 +90,13 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("fail round 1: won=%v err=%v", won, err)
 	}
+	testutil.FailErr(t, "mark job-1 delivered", q.MarkOutcomeDelivered(t.Context(), "job-1"))
 	if _, err := os.Stat(filepath.Join(first.WorkspaceRoot, "notes.txt")); err != nil {
 		t.Fatalf("a failed round destroyed its worker's lane: %v", err)
 	}
 
 	enqueue("job-2")
-	_, err = records.StartRound(t.Context(), coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "finish the fix"})
+	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "finish the fix"})
 	testutil.FailErr(t, "start round 2", err)
 	second := claim("job-2")
 	if second.WorkspaceRoot != first.WorkspaceRoot {
@@ -104,26 +111,6 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	if solo.WorkspaceRoot == first.WorkspaceRoot {
 		t.Fatal("a job outside any worker round took the worker's lane")
 	}
-}
-
-func setWorkerApplyManifestEntryHook(fn func(*checkpoint.Store, string, checkpoint.ManifestEntry, func() error) error) func() {
-	var ptr *func(*checkpoint.Store, string, checkpoint.ManifestEntry, func() error) error
-	if fn != nil {
-		ptr = &fn
-	}
-	prev := session.ApplyManifestEntryHookForTest.Swap(ptr)
-	return func() { session.ApplyManifestEntryHookForTest.Store(prev) }
-}
-
-func countWorkerSyncApplies(t *testing.T) *atomic.Int64 {
-	t.Helper()
-	var applied atomic.Int64
-	restore := setWorkerApplyManifestEntryHook(func(_ *checkpoint.Store, _ string, _ checkpoint.ManifestEntry, apply func() error) error {
-		applied.Add(1)
-		return apply()
-	})
-	t.Cleanup(restore)
-	return &applied
 }
 
 func newMergeServiceForFixture(t *testing.T, f *layeredWorkerFixture) *MergeService {
@@ -145,7 +132,7 @@ func writeNChanges(t *testing.T, root string, prefix string, n int) {
 	}
 }
 
-func TestI6PreviewAndPromoteApplyZeroManifestEntries(t *testing.T) {
+func TestPreviewsAndLandingReadThePublishedCheckpoint(t *testing.T) {
 	f := newLayeredWorkerFixture(t, nil)
 	task := f.claim(t)
 	completed := f.completeWithChange(t, task, func() {
@@ -159,15 +146,11 @@ func TestI6PreviewAndPromoteApplyZeroManifestEntries(t *testing.T) {
 	}
 
 	svc := newMergeServiceForFixture(t, f)
-	applied := countWorkerSyncApplies(t)
 
 	prev1, err := svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
 	testutil.FailErr(t, "preview 1", err)
 	if prev1.Status != api.WorkerMergeStatusPending {
 		t.Fatalf("preview 1 status = %s, want pending", prev1.Status)
-	}
-	if got := applied.Load(); got != 0 {
-		t.Fatalf("preview 1 applied %d manifest entries, want 0", got)
 	}
 
 	prev2, err := svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
@@ -175,17 +158,11 @@ func TestI6PreviewAndPromoteApplyZeroManifestEntries(t *testing.T) {
 	if prev2.Status != api.WorkerMergeStatusPending {
 		t.Fatalf("preview 2 status = %s, want pending", prev2.Status)
 	}
-	if got := applied.Load(); got != 0 {
-		t.Fatalf("preview 2 applied %d manifest entries, want 0", got)
-	}
 
 	promoted, err := svc.PromoteOverlay(t.Context(), "", completed.ID, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "promote", err)
 	if promoted.Status != api.WorkerMergeStatusMerged {
 		t.Fatalf("promote status = %s, want merged", promoted.Status)
-	}
-	if got := applied.Load(); got != 0 {
-		t.Fatalf("preview+preview+promote applied %d manifest entries, want 0", got)
 	}
 	assertFileHolds(t, filepath.Join(f.source, "change-00.txt"), "content-change-0\n")
 	if _, err := os.Lstat(filepath.Join(f.source, "gone.go")); !os.IsNotExist(err) {
@@ -193,38 +170,7 @@ func TestI6PreviewAndPromoteApplyZeroManifestEntries(t *testing.T) {
 	}
 }
 
-func TestI6ClearMarkForcesExactRebuildThenSkips(t *testing.T) {
-	f := newLayeredWorkerFixture(t, nil)
-	task := f.claim(t)
-	completed := f.completeWithChange(t, task, func() {
-		writeNChanges(t, task.WorkspaceRoot, "clear", 5)
-	})
-	_, manifest, hasCP, err := session.OpenTaskCheckpointStore(completed, "")
-	testutil.FailErr(t, "open checkpoint", err)
-	if !hasCP || len(manifest.Entries) == 0 {
-		t.Fatalf("expected published checkpoint, hasCP=%v entries=%d", hasCP, len(manifest.Entries))
-	}
-
-	testutil.FailErr(t, "clear mark", session.ClearWorkspaceCheckpointMark(completed))
-
-	svc := newMergeServiceForFixture(t, f)
-	applied := countWorkerSyncApplies(t)
-
-	_, err = svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
-	testutil.FailErr(t, "preview after clear", err)
-	if got := applied.Load(); got != int64(len(manifest.Entries)) {
-		t.Fatalf("preview after clear applied %d entries, want exact manifest count %d", got, len(manifest.Entries))
-	}
-
-	applied.Store(0)
-	_, err = svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
-	testutil.FailErr(t, "second preview after clear", err)
-	if got := applied.Load(); got != 0 {
-		t.Fatalf("second preview applied %d entries, want 0", got)
-	}
-}
-
-func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T) {
+func TestASecondRoundPublishesItsOwnCheckpoint(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "eval source", err)
 	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644))
@@ -267,7 +213,7 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 		return branch
 	}
 
-	// Round 1: write, complete (kept/published checkpoint), verify marked.
+	// Round 1: write, complete (published checkpoint).
 	r1 := enqueueAndClaim("job-r1", func() {
 		_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "admit-r1"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-r1", ExecutionTarget: "local"})
 		testutil.FailErr(t, "admit r1", err)
@@ -285,32 +231,20 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 		Queue: q.reads, Branches: q.Branches, Store: services.Promotions,
 		DataDir: testbaseline.DataDir(t, sqlDB), Workspace: manager,
 	}
-	applied := countWorkerSyncApplies(t)
-	testutil.FailErr(t, "sync r1 skips when marked", session.SyncTaskCheckpointToWorkspace(r1, svc.taskRootRefs(t.Context(), r1)))
-	if got := applied.Load(); got != 0 {
-		t.Fatalf("round 1 sync after completion applied %d entries, want 0", got)
-	}
 
-	// Round 2 on the same lane: ClaimWorkerBranch must clear cp1's mark BEFORE the worker writes.
+	// Round 2 runs in the same lane.
+	testutil.FailErr(t, "mark r1 delivered", q.MarkOutcomeDelivered(t.Context(), r1.ID))
 	r2 := enqueueAndClaim("job-r2", func() {
-		_, err := records.StartRound(t.Context(), coord, workerrecords.Op{ID: "start-r2"}, w.WorkerID, workerrecords.RoundStart{
-			JobID: "job-r2", ExecutionTarget: "local", Instruction: "round 2",
+		_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "start-r2"}, w.WorkerID, workerrecords.RoundSpec{
+			JobID: "job-r2", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "round 2",
 		})
 		testutil.FailErr(t, "start r2", err)
 	})
 	if r2.WorkspaceRoot != r1.WorkspaceRoot {
 		t.Fatalf("round 2 moved lane: %s -> %s", r1.WorkspaceRoot, r2.WorkspaceRoot)
 	}
-	// Proving cp1's mark was cleared by ClaimWorkerBranch: a sync for cp1 must apply entries now.
-	applied.Store(0)
-	testutil.FailErr(t, "sync after r2 claim rebuilds", session.SyncTaskCheckpointToWorkspace(r1, svc.taskRootRefs(t.Context(), r1)))
-	if got := applied.Load(); got == 0 {
-		t.Fatal("ClaimWorkerBranch for round 2 failed to clear round 1's checkpoint mark")
-	}
-	// Re-clear mark as round 2 writes and completes.
-	testutil.FailErr(t, "clear before r2 write", session.ClearWorkspaceCheckpointMark(r2))
 
-	// Complete round 2 -> marks cp2 -> preview applies 0 entries.
+	// It publishes its own checkpoint, and the preview reads that.
 	testutil.FailErr(t, "write r2", os.WriteFile(filepath.Join(r2.WorkspaceRoot, "r2.txt"), []byte("round-2\n"), 0o644))
 	won, err = q.Complete(t.Context(), r2, api.WorkerResult{Status: "complete"})
 	if err != nil || !won {
@@ -321,60 +255,45 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 		t.Fatalf("round 2 checkpoint = %q (cp1=%q, ok=%v)", cp2, cp1, ok)
 	}
 
-	applied.Store(0)
 	prev, err := svc.PreviewForSession(t.Context(), "coord", r2.ID, "", nil)
 	testutil.FailErr(t, "preview r2", err)
 	if prev.Status != api.WorkerMergeStatusPending {
 		t.Fatalf("preview r2 status = %s, want pending", prev.Status)
 	}
-	if got := applied.Load(); got != 0 {
-		t.Fatalf("preview r2 applied %d entries, want 0", got)
-	}
 }
 
-func TestI6WorkspaceRemovedOrRecreatedBehindHostForcesRebuild(t *testing.T) {
+func TestPreviewLeavesARemovedWorkspaceAlone(t *testing.T) {
 	f := newLayeredWorkerFixture(t, nil)
 	task := f.claim(t)
 	completed := f.completeWithChange(t, task, func() {
 		writeNChanges(t, task.WorkspaceRoot, "gone-dir", 4)
 	})
-	_, manifest, hasCP, err := session.OpenTaskCheckpointStore(completed, "")
+	_, _, hasCP, err := session.OpenTaskCheckpointStore(completed, "")
 	testutil.FailErr(t, "open checkpoint", err)
 	if !hasCP {
 		t.Fatal("expected checkpoint")
 	}
 
 	svc := newMergeServiceForFixture(t, f)
-	applied := countWorkerSyncApplies(t)
 
-	// Subcase 1: directory removed behind host's back.
+	// Subcase 1: directory removed behind host's back; preview reads the sealed
+	// checkpoint directly without recreating or writing into the workspace.
 	testutil.FailErr(t, "remove workspace", os.RemoveAll(completed.WorkspaceRoot))
 	_, err = svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
 	testutil.FailErr(t, "preview after removal", err)
-	if got := applied.Load(); got != int64(len(manifest.Entries)) {
-		t.Fatalf("preview after removal applied %d entries, want %d", got, len(manifest.Entries))
-	}
-	applied.Store(0)
-	_, err = svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
-	testutil.FailErr(t, "second preview after removal", err)
-	if got := applied.Load(); got != 0 {
-		t.Fatalf("second preview after removal applied %d entries, want 0", got)
+	if _, statErr := os.Lstat(completed.WorkspaceRoot); !os.IsNotExist(statErr) {
+		t.Fatalf("preview recreated removed workspace: err=%v", statErr)
 	}
 
-	// Subcase 2: directory removed and recreated at the exact same path.
-	testutil.FailErr(t, "remove for recreate", os.RemoveAll(completed.WorkspaceRoot))
+	// Subcase 2: directory recreated empty at the exact same path; preview still
+	// reads the sealed checkpoint without writing into the workspace.
 	testutil.FailErr(t, "recreate at same path", os.MkdirAll(completed.WorkspaceRoot, 0o755))
-	applied.Store(0)
 	_, err = svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
 	testutil.FailErr(t, "preview after recreate", err)
-	if got := applied.Load(); got != int64(len(manifest.Entries)) {
-		t.Fatalf("preview after recreate applied %d entries, want %d", got, len(manifest.Entries))
-	}
-	applied.Store(0)
-	_, err = svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
-	testutil.FailErr(t, "second preview after recreate", err)
-	if got := applied.Load(); got != 0 {
-		t.Fatalf("second preview after recreate applied %d entries, want 0", got)
+	entries, readErr := os.ReadDir(completed.WorkspaceRoot)
+	testutil.FailErr(t, "readdir recreated workspace", readErr)
+	if len(entries) != 0 {
+		t.Fatalf("preview wrote %d entries into recreated workspace, want 0", len(entries))
 	}
 }
 
@@ -402,7 +321,8 @@ func previewAssessmentSignature(res api.WorkerMergeResult) mergeAssessmentSig {
 	}
 }
 
-func TestI6PropertyPreviewAssessmentMatchesForcedFullSync(t *testing.T) {
+// A preview reads the published checkpoint, so nothing that happens to the workspace changes what it says.
+func TestPreviewSaysTheSameWhateverHappensToTheWorkspace(t *testing.T) {
 	for seed := uint64(1); seed <= 4; seed++ {
 		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
 			rng := rand.New(rand.NewPCG(seed, seed*31+7))
@@ -410,6 +330,13 @@ func TestI6PropertyPreviewAssessmentMatchesForcedFullSync(t *testing.T) {
 			svc := newMergeServiceForFixture(t, f)
 
 			var active *api.WorkerTask
+			var published mergeAssessmentSig
+			preview := func(step int) mergeAssessmentSig {
+				t.Helper()
+				result, err := svc.PreviewForSession(t.Context(), "", active.ID, "", nil)
+				testutil.FailErr(t, fmt.Sprintf("step %d preview", step), err)
+				return previewAssessmentSignature(result)
+			}
 			startNewWorker := func(step int) {
 				t.Helper()
 				task := f.claim(t)
@@ -417,42 +344,25 @@ func TestI6PropertyPreviewAssessmentMatchesForcedFullSync(t *testing.T) {
 					n := 1 + rng.IntN(4)
 					writeNChanges(t, task.WorkspaceRoot, fmt.Sprintf("s%d-w%d", seed, step), n)
 				})
+				published = preview(step)
 			}
 			startNewWorker(0)
 
 			for step := 1; step <= 8; step++ {
 				op := rng.IntN(7)
 				switch op {
-				case 0, 1: // preview and assert equivalence to forced full sync
-					fast, err := svc.PreviewForSession(t.Context(), "", active.ID, "", nil)
-					testutil.FailErr(t, fmt.Sprintf("step %d fast preview", step), err)
-
-					testutil.FailErr(t, "clear mark", session.ClearWorkspaceCheckpointMark(active))
-					forced, err := svc.PreviewForSession(t.Context(), "", active.ID, "", nil)
-					testutil.FailErr(t, fmt.Sprintf("step %d forced preview", step), err)
-
-					sigFast := previewAssessmentSignature(fast)
-					sigForced := previewAssessmentSignature(forced)
-					if !reflect.DeepEqual(sigFast, sigForced) {
-						t.Fatalf("step %d assessment mismatch:\nfast:   %+v\nforced: %+v", step, sigFast, sigForced)
+				case 0, 1:
+					if got := preview(step); !reflect.DeepEqual(got, published) {
+						t.Fatalf("step %d preview changed:\npublished: %+v\nnow:       %+v", step, published, got)
 					}
 				case 2: // simulate restart with workspace removed
 					testutil.FailErr(t, "remove ws", os.RemoveAll(active.WorkspaceRoot))
 				case 3: // simulate workspace recreated empty at same path
 					testutil.FailErr(t, "remove ws for recreate", os.RemoveAll(active.WorkspaceRoot))
 					testutil.FailErr(t, "recreate ws", os.MkdirAll(active.WorkspaceRoot, 0o755))
-				case 4: // simulate partial sync failure after clearing mark
-					testutil.FailErr(t, "clear mark", session.ClearWorkspaceCheckpointMark(active))
-					errInjected := errors.New("partial sync fault")
-					var calls atomic.Int64
-					restore := setWorkerApplyManifestEntryHook(func(_ *checkpoint.Store, _ string, _ checkpoint.ManifestEntry, apply func() error) error {
-						if calls.Add(1) == 1 {
-							return apply()
-						}
-						return errInjected
-					})
-					_ = session.SyncTaskCheckpointToWorkspace(active, svc.taskRootRefs(t.Context(), active))
-					restore()
+				case 4: // simulate workspace mutated behind host's back
+					testutil.FailErr(t, "recreate ws", os.MkdirAll(active.WorkspaceRoot, 0o755))
+					testutil.FailErr(t, "write stray file", os.WriteFile(filepath.Join(active.WorkspaceRoot, "stray.txt"), []byte("unsealed\n"), 0o644))
 				case 5: // promote current worker and claim/complete a new one
 					promoted, err := svc.PromoteOverlay(t.Context(), "", active.ID, api.PromoteOverlayInput{})
 					testutil.FailErr(t, fmt.Sprintf("step %d promote", step), err)
@@ -465,47 +375,6 @@ func TestI6PropertyPreviewAssessmentMatchesForcedFullSync(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestI6ClaimRefusesMutationOnNonENOENTInvalidationFailure(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root bypasses directory permission checks")
-	}
-	f := newLayeredWorkerFixture(t, nil)
-	task := f.claim(t)
-	completed := f.completeWithChange(t, task, func() {
-		writeNChanges(t, task.WorkspaceRoot, "inval-claim", 2)
-	})
-	_, manifest, hasCP, err := session.OpenTaskCheckpointStore(completed, "")
-	testutil.FailErr(t, "open checkpoint", err)
-	if !hasCP {
-		t.Fatal("expected published checkpoint")
-	}
-	svc := newMergeServiceForFixture(t, f)
-	applied := countWorkerSyncApplies(t)
-	testutil.FailErr(t, "sync skips when marked", session.SyncTaskCheckpointToWorkspace(completed, svc.taskRootRefs(t.Context(), completed)))
-	if got := applied.Load(); got != 0 {
-		t.Fatalf("expected completed workspace to be marked (applied %d entries)", got)
-	}
-
-	markDir := filepath.Join(filepath.Dir(session.CheckpointStoreDirForTask(completed)), "workspace-marks")
-	testutil.FailErr(t, "chmod mark dir read-only", os.Chmod(markDir, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(markDir, 0o700) })
-
-	if _, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), completed.ID); !errors.Is(err, ErrWorkerBranchClaimFailed) {
-		t.Fatalf("ClaimWorkerBranch error = %v, want ErrWorkerBranchClaimFailed", err)
-	}
-
-	// Restore mark dir perms: old mark must still be unusable (sync forces full rebuild) and claim succeeds.
-	testutil.FailErr(t, "restore mark dir perms", os.Chmod(markDir, 0o700))
-	applied.Store(0)
-	testutil.FailErr(t, "sync after failed clear rebuilds", session.SyncTaskCheckpointToWorkspace(completed, svc.taskRootRefs(t.Context(), completed)))
-	if got := applied.Load(); got != int64(len(manifest.Entries)) {
-		t.Fatalf("sync after failed clear applied %d entries, want full rebuild %d", got, len(manifest.Entries))
-	}
-	if _, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), completed.ID); err != nil {
-		t.Fatalf("ClaimWorkerBranch after restoring perms: %v", err)
 	}
 }
 
@@ -533,16 +402,12 @@ func TestOverlayStackCrossPRInteractions(t *testing.T) {
 	}
 
 	svc := newMergeServiceForFixture(t, f)
-	applied := countWorkerSyncApplies(t)
 
-	// 1. Preview reuses marked checkpoint workspace (#3275: 0 manifest entries applied).
+	// 1. Preview reads sealed checkpoint directly without mutating the workspace.
 	prev, err := svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
 	testutil.FailErr(t, "preview", err)
 	if prev.Status != api.WorkerMergeStatusPending {
 		t.Fatalf("preview status = %s, want pending", prev.Status)
-	}
-	if got := applied.Load(); got != 0 {
-		t.Fatalf("preview applied %d manifest entries, want 0", got)
 	}
 
 	// 2. Promote without drop hits #3274 syntax refusal even alongside #3273 large file;
@@ -564,14 +429,13 @@ func TestOverlayStackCrossPRInteractions(t *testing.T) {
 	}
 
 	// 3. Mutate workspace state between preview and promote (recreate empty dir at same path);
-	// #3275 must detect stale identity and fall back to rebuilding every manifest entry.
+	// promote still reads the sealed checkpoint without writing into the workspace.
 	testutil.FailErr(t, "remove ws", os.RemoveAll(completed.WorkspaceRoot))
 	testutil.FailErr(t, "recreate ws", os.MkdirAll(completed.WorkspaceRoot, 0o755))
-	applied.Store(0)
 
 	// 4. Retry promote with honest folder drop (#3277) for "build":
-	// fallback rebuild runs (#3275), build/ is honestly dropped (#3277),
-	// main.go + assets/big.txt land on primary, and OverlayPromotion stays bounded (#3273).
+	// build/ is honestly dropped (#3277), main.go + assets/big.txt land on primary,
+	// and OverlayPromotion stays bounded (#3273).
 	promoted, err := svc.PromoteOverlay(t.Context(), "", completed.ID, api.PromoteOverlayInput{
 		Resolutions: []api.WorkerPromoteResolution{
 			{Path: "build", Action: api.WorkerPromoteResolutionActionDrop},
@@ -580,9 +444,6 @@ func TestOverlayStackCrossPRInteractions(t *testing.T) {
 	testutil.FailErr(t, "promote with drop after workspace recreate", err)
 	if promoted.Status != api.WorkerMergeStatusMerged {
 		t.Fatalf("promote status = %s, want merged", promoted.Status)
-	}
-	if got := applied.Load(); got != int64(len(manifest.Entries)) {
-		t.Fatalf("fallback rebuild applied %d entries, want exact manifest count %d", got, len(manifest.Entries))
 	}
 	assertFileHolds(t, filepath.Join(f.source, "main.go"), updatedMain)
 	assertFileHolds(t, filepath.Join(f.source, "assets", "big.txt"), largeBody)
@@ -617,4 +478,464 @@ func TestOverlayStackCrossPRInteractions(t *testing.T) {
 	if promoted.OverlayPromotion.FilesOmitted != 1 {
 		t.Fatalf("OverlayPromotion.FilesOmitted = %d, want 1 (assets/big.txt omitted)", promoted.OverlayPromotion.FilesOmitted)
 	}
+}
+
+type workspaceSnapshot map[string]workspaceEntry
+
+type workspaceEntry struct {
+	mode       fs.FileMode
+	content    []byte
+	linkTarget string
+}
+
+func snapshotWorkingFiles(t *testing.T, root string) workspaceSnapshot {
+	t.Helper()
+	snap := make(workspaceSnapshot)
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if p == root {
+			return nil
+		}
+		if d.Name() == ".git" {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		info, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		entry := workspaceEntry{mode: info.Mode()}
+		switch {
+		case info.Mode()&os.ModeSymlink != 0:
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			entry.linkTarget = target
+		case info.Mode().IsRegular():
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			entry.content = data
+		}
+		snap[rel] = entry
+		return nil
+	})
+	testutil.FailErr(t, "snapshot working files "+root, err)
+	return snap
+}
+
+func snapshotWorkspaceTree(t *testing.T, root string) workspaceSnapshot {
+	t.Helper()
+	snap := make(workspaceSnapshot)
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if p == root {
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		info, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		entry := workspaceEntry{mode: info.Mode()}
+		switch {
+		case info.Mode()&os.ModeSymlink != 0:
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			entry.linkTarget = target
+		case info.Mode().IsRegular():
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			entry.content = raw
+		}
+		snap[rel] = entry
+		return nil
+	})
+	testutil.FailErr(t, "snapshot workspace", err)
+	return snap
+}
+
+func assertTreeByteIdentical(t *testing.T, label string, before, after workspaceSnapshot) {
+	t.Helper()
+	if len(before) != len(after) {
+		t.Fatalf("%s: entry count changed %d -> %d (want=%v got=%v)", label, len(before), len(after), slices.Sorted(maps.Keys(before)), slices.Sorted(maps.Keys(after)))
+	}
+	for rel, b := range before {
+		a, ok := after[rel]
+		if !ok {
+			t.Fatalf("%s: path %q vanished", label, rel)
+		}
+		if a.mode != b.mode || a.linkTarget != b.linkTarget || !bytes.Equal(a.content, b.content) {
+			t.Fatalf("%s: path %q mutated (mode %v->%v, link %q->%q, bytes %d->%d)",
+				label, rel, b.mode, a.mode, b.linkTarget, a.linkTarget, len(b.content), len(a.content))
+		}
+	}
+}
+
+type retainedLaneFixture struct {
+	source     string
+	extraRoot  string
+	roots      []projectroot.RootRef
+	db         *db.Store
+	queue      *SQLQueue
+	promotions *PromotionStore
+	manager    *workspace.Manager
+	records    *workerrecords.Store
+	lanes      *WorkerLanes
+	merge      *MergeService
+	coord      workerrecords.Actor
+	workerID   string
+	dataDir    string
+}
+
+func newRetainedLaneFixture(t *testing.T, initialFiles map[string][]byte, multiRoot bool) *retainedLaneFixture {
+	t.Helper()
+	source, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval source", err)
+	for rel, data := range initialFiles {
+		full := filepath.Join(source, filepath.FromSlash(rel))
+		testutil.FailErr(t, "mkdir "+rel, os.MkdirAll(filepath.Dir(full), 0o755))
+		testutil.FailErr(t, "seed "+rel, os.WriteFile(full, data, 0o644))
+	}
+	sqlDB := testdbfixture.Open(t, "retained-lane.db")
+	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root-id", source)
+	roots := []projectroot.RootRef{{ID: "root-id", Label: "primary", Path: source, IsPrimary: true}}
+
+	var extraRoot string
+	if multiRoot {
+		extraRoot, err = filepath.EvalSymlinks(t.TempDir())
+		testutil.FailErr(t, "eval extra root", err)
+		testutil.FailErr(t, "seed extra root", os.WriteFile(filepath.Join(extraRoot, "extra.txt"), []byte("extra-v0\n"), 0o644))
+		testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "extra-id", extraRoot)
+		roots = append(roots, projectroot.RootRef{ID: "extra-id", Label: "extra", Path: extraRoot, IsPrimary: false})
+	}
+
+	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
+	now := timelayout.Format(time.Now().UTC())
+	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
+	testutil.FailErr(t, "insert child session", err)
+
+	services := NewSQLServices(sqlDB, 4)
+	q := services.Queue
+	dataDir := testbaseline.DataDir(t, sqlDB)
+	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
+	manager := workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	q.Branches.SetWorkerWorkspaceManager(manager)
+	records := workerrecords.New(sqlDB)
+	lanes := &WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q.reads)}
+	q.Branches.SetWorkerLanes(lanes)
+
+	session.SetRoundCheckpoints(func(jobID string) (string, bool) {
+		r, ok, rErr := records.RoundByJob(context.Background(), jobID)
+		if rErr != nil || !ok {
+			return "", false
+		}
+		return r.CheckpointID, r.CheckpointID != ""
+	})
+	t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
+
+	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
+	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create-worker"}, workerrecords.WorkerSpec{
+		Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child",
+	})
+	testutil.FailErr(t, "create worker", err)
+
+	var projects ProjectStore
+	if multiRoot {
+		projects = project.NewSQLRegistry(sqlDB)
+		q.Branches.SetProjectStore(projects)
+	}
+
+	merge := &MergeService{
+		Queue: services.Tasks, Branches: q.Branches, Store: services.Promotions,
+		Sessions: services.Tasks, DataDir: dataDir, Workspace: manager, Lanes: lanes, Projects: projects,
+	}
+	return &retainedLaneFixture{
+		source: source, extraRoot: extraRoot, roots: roots, db: sqlDB, queue: q,
+		promotions: services.Promotions, manager: manager, records: records,
+		lanes: lanes, merge: merge, coord: coord, workerID: w.WorkerID, dataDir: dataDir,
+	}
+}
+
+func (f *retainedLaneFixture) startRound(t *testing.T, jobID string, first bool) *api.WorkerTask {
+	t.Helper()
+	_, err := f.queue.Enqueue(t.Context(), api.WorkerTask{
+		ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+		WorkspacePath: f.source, WorkspaceRootID: "root-id", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+		AgentType: "implementer", Prompt: "round " + jobID, Brief: "round " + jobID,
+	})
+	testutil.FailErr(t, "enqueue "+jobID, err)
+	if first {
+		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-" + jobID}, f.workerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
+	} else {
+		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "start-" + jobID}, f.workerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local", Instruction: "next " + jobID})
+	}
+	testutil.FailErr(t, "admit/start "+jobID, err)
+	claimed, err := f.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim "+jobID, err)
+	if claimed == nil || claimed.ID != jobID {
+		t.Fatalf("claimed %+v, want %s", claimed, jobID)
+	}
+	branch, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), jobID)
+	testutil.FailErr(t, "claim branch "+jobID, err)
+	branch.ClaimToken = claimed.ClaimToken
+	return branch
+}
+
+func (f *retainedLaneFixture) completeRound(t *testing.T, task *api.WorkerTask) *api.WorkerTask {
+	t.Helper()
+	won, err := f.queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete"})
+	if err != nil || !won {
+		t.Fatalf("complete %s: won=%v err=%v", task.ID, won, err)
+	}
+	// The worker's next round starts once the coordinator has this outcome.
+	testutil.FailErr(t, "deliver outcome "+task.ID, f.queue.MarkOutcomeDelivered(t.Context(), task.ID))
+	done, ok := f.queue.reads.Get(task.ID)
+	if !ok || done == nil {
+		t.Fatalf("completed task %s missing", task.ID)
+	}
+	return done
+}
+
+func (f *retainedLaneFixture) restartEngine(t *testing.T) {
+	t.Helper()
+	nextMgr := workspace.NewManager(filepath.Join(f.dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	_, err := nextMgr.RecoverWorkerViews(t.Context())
+	testutil.FailErr(t, "recover worker views after restart", err)
+	f.manager = nextMgr
+	f.queue.Branches.SetWorkerWorkspaceManager(nextMgr)
+	f.lanes = &WorkerLanes{Lanes: workerlane.New(nextMgr, f.records), Records: f.records, State: workerlane.NewM14State(f.queue.reads)}
+	f.queue.Branches.SetWorkerLanes(f.lanes)
+	f.merge.Workspace = nextMgr
+	f.merge.Lanes = f.lanes
+}
+
+// Invariant I10: preview, review, failed landing, successful landing, and
+// recovery from an interrupted landing of an earlier result leave the running
+// round's workspace byte-identical, including uncheckpointed edits, deleted and
+// renamed paths, binary files, multiple roots, and a missing checkpoint mark.
+func TestI10EarlierResultOperationsNeverWriteRunningWorkspace(t *testing.T) {
+	t.Run("single-root full lifecycle", func(t *testing.T) {
+		f := newRetainedLaneFixture(t, map[string][]byte{
+			"main.go":    []byte("package main\nfunc a() {}\n"),
+			"keep.txt":   []byte("keep-v0\n"),
+			"delete.txt": []byte("delete-v0\n"),
+			"rename.txt": []byte("rename-v0\n"),
+		}, false)
+
+		// Round 1 makes changes and delivers.
+		r1 := f.startRound(t, "job-r1", true)
+		testutil.FailErr(t, "r1 main.go", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "main.go"), []byte("package main\nfunc a() { /* r1 */ }\n"), 0o644))
+		testutil.FailErr(t, "r1 bin", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "data.bin"), []byte{0x00, 0x01, 0x02, 0xff}, 0o644))
+		r1Done := f.completeRound(t, r1)
+
+		// Round 2 starts on the same retained lane and makes uncheckpointed edits:
+		// edits main.go, writes new binary bytes, deletes delete.txt, renames rename.txt.
+		r2 := f.startRound(t, "job-r2", false)
+		if r2.WorkspaceRoot != r1.WorkspaceRoot {
+			t.Fatalf("round 2 moved lane: %s -> %s", r1.WorkspaceRoot, r2.WorkspaceRoot)
+		}
+		testutil.FailErr(t, "r2 edit main.go", os.WriteFile(filepath.Join(r2.WorkspaceRoot, "main.go"), []byte("package main\nfunc a() { /* r2-wip */ }\n"), 0o644))
+		testutil.FailErr(t, "r2 edit bin", os.WriteFile(filepath.Join(r2.WorkspaceRoot, "data.bin"), []byte{0xde, 0xad, 0xbe, 0xef, 0x00}, 0o644))
+		testutil.FailErr(t, "r2 delete", os.Remove(filepath.Join(r2.WorkspaceRoot, "delete.txt")))
+		testutil.FailErr(t, "r2 rename", os.Rename(filepath.Join(r2.WorkspaceRoot, "rename.txt"), filepath.Join(r2.WorkspaceRoot, "renamed.txt")))
+		testutil.FailErr(t, "r2 scratch", os.WriteFile(filepath.Join(r2.WorkspaceRoot, "wip.tmp"), []byte("uncheckpointed\n"), 0o644))
+
+		before := snapshotWorkspaceTree(t, r2.WorkspaceRoot)
+
+		// 1. Preview of Round 1.
+		prev, err := f.merge.PreviewForSession(t.Context(), "coord", r1Done.ID, "", nil)
+		testutil.FailErr(t, "preview r1", err)
+		if prev.Status != api.WorkerMergeStatusPending {
+			t.Fatalf("preview r1 status = %s", prev.Status)
+		}
+		assertTreeByteIdentical(t, "after preview", before, snapshotWorkspaceTree(t, r2.WorkspaceRoot))
+
+		// 2. Review inspection of Round 1.
+		_, err = session.InspectOverlayChanges(t.Context(), r1Done, f.roots, "")
+		testutil.FailErr(t, "inspect changes r1", err)
+		_, err = session.InspectOverlayChangedEntries(t.Context(), r1Done, f.roots, "")
+		testutil.FailErr(t, "inspect entries r1", err)
+		assertTreeByteIdentical(t, "after review inspection", before, snapshotWorkspaceTree(t, r2.WorkspaceRoot))
+
+		// 3. Failed landing of Round 1 (injected SQL commit fault).
+		_, err = f.db.ExecContext(t.Context(), `CREATE TRIGGER fail_r1_commit BEFORE UPDATE OF merge_status ON worker_jobs WHEN NEW.merge_status='merged' BEGIN SELECT RAISE(ABORT, 'injected'); END`)
+		testutil.FailErr(t, "install fault trigger", err)
+		if _, err := f.merge.PromoteOverlay(t.Context(), "coord", r1Done.ID, api.PromoteOverlayInput{}); err == nil {
+			t.Fatal("expected failed promote under fault trigger")
+		}
+		_, err = f.db.ExecContext(t.Context(), `DROP TRIGGER fail_r1_commit`)
+		testutil.FailErr(t, "drop fault trigger", err)
+		assertTreeByteIdentical(t, "after failed landing", before, snapshotWorkspaceTree(t, r2.WorkspaceRoot))
+
+		// 4. Recovery from an interrupted landing of Round 1.
+		hook := &stackedPromotionHook{crash: true}
+		f.merge.Scans = hook
+		crashDuring(t, func() { _, _ = f.merge.PromoteOverlay(t.Context(), "coord", r1Done.ID, api.PromoteOverlayInput{}) })
+		hook.crash = false
+		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, r1Done.ID)
+		testutil.FailErr(t, "expire lease", err)
+		testutil.FailErr(t, "recover orphaned apply", f.merge.RecoverOrphanedMergeApplies(t.Context()))
+		assertTreeByteIdentical(t, "after interrupted landing recovery", before, snapshotWorkspaceTree(t, r2.WorkspaceRoot))
+
+		// 5. Successful landing of Round 1 while Round 2 is still running.
+		f.merge.Scans = nil
+		promoted, err := f.merge.PromoteOverlay(t.Context(), "coord", r1Done.ID, api.PromoteOverlayInput{})
+		testutil.FailErr(t, "promote r1 while r2 running", err)
+		if promoted.Status != api.WorkerMergeStatusMerged {
+			t.Fatalf("promote r1 status = %s, want merged", promoted.Status)
+		}
+		assertTreeByteIdentical(t, "after successful landing", before, snapshotWorkspaceTree(t, r2.WorkspaceRoot))
+
+		// Project received Round 1's sealed changes (not Round 2's WIP).
+		assertFileHolds(t, filepath.Join(f.source, "main.go"), "package main\nfunc a() { /* r1 */ }\n")
+		gotBin, err := os.ReadFile(filepath.Join(f.source, "data.bin"))
+		testutil.FailErr(t, "read project data.bin", err)
+		if !bytes.Equal(gotBin, []byte{0x00, 0x01, 0x02, 0xff}) {
+			t.Fatalf("project data.bin = %x, want r1 bytes", gotBin)
+		}
+		// RefreshIdle must refuse while Round 2 is unsettled.
+		refreshed, err := f.lanes.Refresh(t.Context(), r1Done, f.roots)
+		testutil.FailErr(t, "refresh while unsettled", err)
+		if refreshed {
+			t.Fatal("RefreshIdle refreshed the lane while round 2 was unsettled")
+		}
+		assertTreeByteIdentical(t, "after refused refresh", before, snapshotWorkspaceTree(t, r2.WorkspaceRoot))
+	})
+
+	t.Run("multi-root isolation", func(t *testing.T) {
+		f := newRetainedLaneFixture(t, map[string][]byte{
+			"main.go": []byte("package main\n"),
+		}, true)
+		r1 := f.startRound(t, "job-mr1", true)
+		primarySub, err := projectroot.BranchDirForID("root-id")
+		testutil.FailErr(t, "primary branch dir", err)
+		extraSub, err := projectroot.BranchDirForID("extra-id")
+		testutil.FailErr(t, "extra branch dir", err)
+		testutil.FailErr(t, "r1 primary edit", os.WriteFile(filepath.Join(r1.WorkspaceRoot, primarySub, "main.go"), []byte("package main // r1\n"), 0o644))
+		testutil.FailErr(t, "r1 extra edit", os.WriteFile(filepath.Join(r1.WorkspaceRoot, extraSub, "extra.txt"), []byte("extra-r1\n"), 0o644))
+		r1Done := f.completeRound(t, r1)
+
+		r2 := f.startRound(t, "job-mr2", false)
+		testutil.FailErr(t, "r2 primary wip", os.WriteFile(filepath.Join(r2.WorkspaceRoot, primarySub, "main.go"), []byte("package main // r2-wip\n"), 0o644))
+		testutil.FailErr(t, "r2 extra wip", os.WriteFile(filepath.Join(r2.WorkspaceRoot, extraSub, "extra.txt"), []byte("extra-r2-wip\n"), 0o644))
+
+		before := snapshotWorkspaceTree(t, r2.WorkspaceRoot)
+		_, err = f.merge.PreviewForSession(t.Context(), "coord", r1Done.ID, "", nil)
+		testutil.FailErr(t, "preview multi-root r1", err)
+		assertTreeByteIdentical(t, "multi-root after preview", before, snapshotWorkspaceTree(t, r2.WorkspaceRoot))
+
+		promoted, err := f.merge.PromoteOverlay(t.Context(), "coord", r1Done.ID, api.PromoteOverlayInput{})
+		testutil.FailErr(t, "promote multi-root r1", err)
+		if promoted.Status != api.WorkerMergeStatusMerged {
+			t.Fatalf("multi-root promote status = %s", promoted.Status)
+		}
+		assertTreeByteIdentical(t, "multi-root after promote", before, snapshotWorkspaceTree(t, r2.WorkspaceRoot))
+		assertFileHolds(t, filepath.Join(f.source, "main.go"), "package main // r1\n")
+		assertFileHolds(t, filepath.Join(f.extraRoot, "extra.txt"), "extra-r1\n")
+	})
+}
+
+// Invariant I4: For every round of a worker with unlanded earlier results,
+// the files a result records as changed are exactly those that differ from
+// the previous result (read from the entries of the result's own sealed
+// checkpoint, not the workspace compared with the project).
+func TestI4ResultRecordsFilesChangedSincePreviousResult(t *testing.T) {
+	initial := map[string][]byte{
+		"a.go": []byte("package p\n\nconst A = 1\n"),
+		"b.go": []byte("package p\n\nconst B = 1\n"),
+	}
+	f := newRetainedLaneFixture(t, initial, false)
+
+	loadStoredResult := func(t *testing.T, jobID string) api.WorkerResult {
+		t.Helper()
+		var raw string
+		err := f.db.QueryRowContext(t.Context(), `SELECT result_json FROM worker_results WHERE worker_job_id = ?`, jobID).Scan(&raw)
+		testutil.FailErr(t, "query worker_results "+jobID, err)
+		var res api.WorkerResult
+		testutil.FailErr(t, "unmarshal worker_results "+jobID, json.Unmarshal([]byte(raw), &res))
+		return res
+	}
+
+	assertChanged := func(t *testing.T, label string, task *api.WorkerTask, want []string) {
+		t.Helper()
+		if task == nil || task.Result == nil || task.Result.ChangeReport == nil {
+			t.Fatalf("%s: Result.ChangeReport is nil, want changed=%v", label, want)
+		}
+		got := task.Result.ChangeReport.ChangedPaths
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: task.Result.ChangeReport.ChangedPaths = %v, want %v", label, got, want)
+		}
+		if task.Result.ChangeReport.WorkspaceDirty != (len(want) > 0) {
+			t.Fatalf("%s: WorkspaceDirty = %v, want %v", label, task.Result.ChangeReport.WorkspaceDirty, len(want) > 0)
+		}
+		stored := loadStoredResult(t, task.ID)
+		if stored.ChangeReport == nil || !slices.Equal(stored.ChangeReport.ChangedPaths, want) {
+			t.Fatalf("%s: stored worker_results ChangeReport = %+v, want %v", label, stored.ChangeReport, want)
+		}
+	}
+
+	// Round 1: changes a.go (stays unlanded).
+	r1 := f.startRound(t, "job-1", true)
+	testutil.FailErr(t, "r1 write a.go", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "a.go"), []byte("package p\n\nconst A = 2\n"), 0o644))
+	r1Done := f.completeRound(t, r1)
+	assertChanged(t, "round 1 (edit a.go)", r1Done, []string{"a.go"})
+
+	// Round 2: changes b.go while a.go is still unlanded. Must record ONLY b.go.
+	r2 := f.startRound(t, "job-2", false)
+	testutil.FailErr(t, "r2 write b.go", os.WriteFile(filepath.Join(r2.WorkspaceRoot, "b.go"), []byte("package p\n\nconst B = 2\n"), 0o644))
+	r2Done := f.completeRound(t, r2)
+	assertChanged(t, "round 2 (edit b.go, a.go unlanded)", r2Done, []string{"b.go"})
+
+	// Round 3: changes nothing while a.go and b.go are still unlanded. Must record nothing.
+	r3 := f.startRound(t, "job-3", false)
+	r3Done := f.completeRound(t, r3)
+	assertChanged(t, "round 3 (no changes, a.go & b.go unlanded)", r3Done, nil)
+
+	// Round 4: reverts a.go back to its original content while b.go stays unlanded.
+	// Differs from round 3 on a.go only.
+	r4 := f.startRound(t, "job-4", false)
+	testutil.FailErr(t, "r4 revert a.go", os.WriteFile(filepath.Join(r4.WorkspaceRoot, "a.go"), initial["a.go"], 0o644))
+	r4Done := f.completeRound(t, r4)
+	assertChanged(t, "round 4 (revert a.go)", r4Done, []string{"a.go"})
+
+	stop := func(jobID string) *api.WorkerTask {
+		t.Helper()
+		testutil.FailErr(t, "stop "+jobID, f.queue.FinishCanceled(t.Context(), jobID, nil))
+		testutil.FailErr(t, "deliver outcome "+jobID, f.queue.MarkOutcomeDelivered(t.Context(), jobID))
+		stopped, ok := f.queue.reads.Get(jobID)
+		if !ok {
+			t.Fatalf("stopped round %s is gone", jobID)
+		}
+		return stopped
+	}
+
+	// Round 5 is stopped after an edit, round 6 before one.
+	r5 := f.startRound(t, "job-5", false)
+	testutil.FailErr(t, "r5 write a.go", os.WriteFile(filepath.Join(r5.WorkspaceRoot, "a.go"), []byte("package p\n\nconst A = 5\n"), 0o644))
+	assertChanged(t, "round 5 (stopped after editing a.go)", stop(r5.ID), []string{"a.go"})
+	r6 := f.startRound(t, "job-6", false)
+	assertChanged(t, "round 6 (stopped with no changes)", stop(r6.ID), nil)
 }

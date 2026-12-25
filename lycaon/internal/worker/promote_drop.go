@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -188,22 +190,30 @@ func slashParent(p string) string {
 	return p[:idx]
 }
 
+func checkpointDirectoryEntries(manifest checkpoint.Manifest, roots []projectroot.RootRef, allowed map[string]struct{}) map[string]promoteDirEntryKind {
+	out := map[string]promoteDirEntryKind{}
+	for _, entry := range manifest.Entries {
+		rel := session.QualifyCheckpointPath(entry.Path, roots)
+		if _, ok := allowed[rel]; !ok {
+			continue
+		}
+		if !entry.Deleted && entry.Kind == layeredfs.EntryDirectory {
+			out[rel] = promoteDirPresent
+		}
+	}
+	return out
+}
+
 func promoteDirectoryEntries(work promoteWork, allowed map[string]struct{}) map[string]promoteDirEntryKind {
 	if work.task == nil {
 		return nil
 	}
 	out := map[string]promoteDirEntryKind{}
+	if work.effectiveManifest != nil {
+		return checkpointDirectoryEntries(*work.effectiveManifest, work.roots, allowed)
+	}
 	if _, manifest, hasCheckpoint, err := session.OpenTaskCheckpointStore(work.task, work.checkpointID); err == nil && hasCheckpoint {
-		for _, entry := range manifest.Entries {
-			rel := session.QualifyCheckpointPath(entry.Path, work.roots)
-			if _, ok := allowed[rel]; !ok {
-				continue
-			}
-			if !entry.Deleted && entry.Kind == layeredfs.EntryDirectory {
-				out[rel] = promoteDirPresent
-			}
-		}
-		return out
+		return checkpointDirectoryEntries(manifest, work.roots, allowed)
 	}
 	promote := PromoteRootsForTask(work.task, work.roots)
 	for p := range allowed {

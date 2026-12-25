@@ -195,7 +195,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 		t.Fatalf("the parent worker did not get a mounted view: %+v", snap.Adapter)
 	}
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: parent.ID, Root: parent.WorkspaceRoot})
+		_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: parent.ID, Root: parent.WorkspaceRoot})
 	})
 	completed := fixture.completeWithChange(t, parent, func() { write(t, parent, "main.go", "package parent\n") })
 	_, parentManifest, published, err := session.OpenTaskCheckpointStore(completed, "")
@@ -208,7 +208,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 
 	child := fixture.claimChild(t, parent.ID)
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot})
+		_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot})
 	})
 	view := requireMountedView(t, fixture.selector, child.WorkspaceRoot)
 	seen, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: view.PrimaryRootID, Rel: "main.go"})
@@ -329,7 +329,7 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 	manager := workspace.NewManager(branches, selector, workspace.Filesystem{}).WithPrivateGit(privateGit)
 	binding, _, err := manager.CreateWorkerBranch(workspace.WithWorkspaceProject(t.Context(), testdbseed.DefaultProjectID), roots, "p", "job-roots")
 	testutil.FailErr(t, "create branch", err)
-	t.Cleanup(func() { _ = manager.DestroyWorkerWorkspace(t.Context(), binding) })
+	t.Cleanup(func() { _ = manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding) })
 	if binding.Selection.Facts.PreparationKind != adapter.PreparationMounted {
 		t.Fatalf("a host that mounts did not mount this worker: %+v", binding.Selection.Facts)
 	}
@@ -356,9 +356,9 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 		t.Fatalf("private commit reached the source repository early: %v", statErr)
 	}
 
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), binding.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), binding.Root)
 	testutil.FailErr(t, "publish", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("mounted branch was not published")
 	}
 	task := &api.WorkerTask{ID: binding.ID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: roots[0].Path, WorkspaceRoot: binding.Root}
@@ -389,4 +389,62 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 	if refs := gittest.Run(t, roots[1].Path, "for-each-ref", "refs/lycaon"); refs != "" {
 		t.Fatalf("rollback left refs in the secondary root: %q", refs)
 	}
+}
+
+func TestStackedChildPrivateGitDivergence(t *testing.T) {
+	runCase := func(t *testing.T, selector *adapter.Selector) {
+		t.Helper()
+		fixture := newLayeredWorkerFixture(t, selector)
+		// Worker storage sits under the engine's state root, as it does in production.
+		t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(fixture.branches))
+		parent := fixture.claim(t)
+		t.Cleanup(func() {
+			_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: parent.ID, Root: parent.WorkspaceRoot})
+		})
+		if selector != nil {
+			if snap, ok := workspace.BranchWorkspaceState(parent.WorkspaceRoot); !ok || snap.Adapter.PreparationKind != adapter.PreparationMounted {
+				t.Fatalf("the parent worker did not get a mounted view: %+v", snap.Adapter)
+			}
+		}
+		parentClean, err := workspace.BranchHasPrivateGitDivergence(t.Context(), parent.WorkspaceRoot)
+		testutil.FailErr(t, "BranchHasPrivateGitDivergence clean parent", err)
+		if parentClean {
+			t.Fatal("clean parent reported private Git divergence")
+		}
+		fixture.completeWithChange(t, parent, func() {
+			gittest.Run(t, parent.WorkspaceRoot, "commit", "--allow-empty", "-m", "parent commit")
+		})
+
+		child := fixture.claimChild(t, parent.ID)
+		t.Cleanup(func() {
+			_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot})
+		})
+		if selector != nil {
+			if snap, ok := workspace.BranchWorkspaceState(child.WorkspaceRoot); !ok || snap.Adapter.PreparationKind != adapter.PreparationMounted {
+				t.Fatalf("the child worker did not get a mounted view: %+v", snap.Adapter)
+			}
+		}
+		diverged, err := workspace.BranchHasPrivateGitDivergence(t.Context(), child.WorkspaceRoot)
+		testutil.FailErr(t, "BranchHasPrivateGitDivergence unchanged child", err)
+		if diverged {
+			t.Fatal("stacked child that did nothing reported private Git divergence")
+		}
+
+		gittest.Run(t, child.WorkspaceRoot, "commit", "--allow-empty", "-m", "child commit")
+		diverged, err = workspace.BranchHasPrivateGitDivergence(t.Context(), child.WorkspaceRoot)
+		testutil.FailErr(t, "BranchHasPrivateGitDivergence child commit", err)
+		if !diverged {
+			t.Fatal("stacked child with its own commit did not report private Git divergence")
+		}
+	}
+
+	t.Run("materialized", func(t *testing.T) {
+		runCase(t, nil)
+	})
+	t.Run("real mount", func(t *testing.T) {
+		selector := workspace.HostSelector()
+		selector.BudgetFor = adaptertest.ZeroBudget
+		skipWithoutMount(t, selector)
+		runCase(t, selector)
+	})
 }

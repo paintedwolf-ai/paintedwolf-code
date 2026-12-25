@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -184,26 +185,14 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 		OverlayID: overlayID,
 		Reason:    strings.TrimSpace(reason),
 	}
-	children, err := s.childOverlaysOf(ctx, sessionID, overlayID)
+	closure, err := s.collectRejectionClosure(ctx, sessionID, overlayID, task, later)
 	if err != nil {
 		return out, err
 	}
-	updates := []MergeStatusUpdate{{JobID: overlayID, Status: api.WorkerMergeStatusRejected}}
-	seen := map[string]bool{overlayID: true}
-	// Later rounds of the worker carried these changes in its lane.
-	for _, id := range later {
-		seen[id] = true
-		updates = append(updates, MergeStatusUpdate{JobID: id, Status: api.WorkerMergeStatusRejected})
-		out.Later = append(out.Later, id)
-	}
-	for _, child := range children {
-		if seen[child.ID] {
-			continue
-		}
-		seen[child.ID] = true
-		updates = append(updates, MergeStatusUpdate{JobID: child.ID, Status: api.WorkerMergeStatusOrphaned})
-		out.Orphaned = append(out.Orphaned, child.ID)
-	}
+	updates := closure.updates
+	out.Later = closure.later
+	out.Orphaned = closure.orphaned
+	_, rejected, _ := workspace.BranchCheckpoint(task.WorkspaceRoot)
 	if s.Store != nil {
 		commitCtx, cancel := promoteCleanupContext(ctx)
 		err := s.Store.SetMergeStatuses(commitCtx, updates)
@@ -216,7 +205,7 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 		s.reviews.replace(update.JobID, nil)
 	}
 	s.clearReconcilePaths(sessionID)
-	if err := s.teardownBranch(ctx, task); err != nil {
+	if err := s.teardownBranch(ctx, task, rejected); err != nil {
 		slog.WarnContext(ctx, "rejected overlay cleanup deferred", "overlay_id", overlayID, "err", err)
 	} else if s.Store != nil {
 		cleanupCtx, cancel := promoteCleanupContext(ctx)
@@ -313,7 +302,10 @@ func (s *MergeService) assessChildRebase(ctx context.Context, sessionID string, 
 		return PromoteAssessment{}, err
 	}
 	defer lease.Release()
-	paths := s.jobPromotePaths(ctx, &child, "")
+	paths, err := s.jobPromotePaths(ctx, &child, "")
+	if err != nil {
+		return PromoteAssessment{}, err
+	}
 	return s.assessMerge(ctx, sessionID, &child, paths, "", nil)
 }
 

@@ -154,7 +154,9 @@ func TestWaitLeaseRetiresWhenTimerFires(t *testing.T) {
 	loop := NewLoopEngine()
 	deps := leaseTestDeps(rec)
 	// Denied timer wakes retire the lease.
-	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
+	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
+		return api.WakeReasonNonActionable, nil
+	}
 	loop.SetDeps(deps)
 
 	loop.Waits.EnterSleep(
@@ -256,10 +258,9 @@ func TestDisarmingLastSubscriptionEndsTheWait(t *testing.T) {
 	leaseMatchesSleep(t, "after disarm to empty", loop, rec, "sess")
 
 	// The ended wait accepts later worker wakes.
-	if !loop.Subscriptions.waitWakeAccepted(
-		context.Background(), "sess", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished,
-		"", "job-1", anchor.Envelope{},
-	) {
+	if _, accepted, _ := loop.Subscriptions.waitWakeAccepted(t.Context(), "sess", pendingLoopWake{
+		wake: anchor.WorkerTaskFinished, inform: anchor.WorkerTaskFinished, completingJobID: "job-1",
+	}); !accepted {
 		t.Fatal("a wake must be accepted once the wait has ended")
 	}
 }

@@ -47,7 +47,7 @@ func TestI15_PreCommitFaultAndStoreReopenPreservesZeroEffects(t *testing.T) {
 	reloadedRaw, err := host2.runtime.Commands.ProgramReceiptResult(ctx, env.sessionID, outcome.ProgramID)
 	testutil.FailErr(t, "read receipt after reopen", err)
 	var reloaded command.ProgramOutcome
-	testutil.FailErr(t, "decode reloaded receipt", json.Unmarshal([]byte(reloadedRaw), &reloaded))
+	testutil.FailErr(t, "decode reloaded receipt", json.Unmarshal([]byte(reloadedRaw.Result), &reloaded))
 	if reloaded.ProgramID != outcome.ProgramID || reloaded.Status == 0 || reloaded.CompletedEffects != 0 || host2.programCount(t) != 1 {
 		t.Fatalf("reloaded precommit receipt = %+v count=%d", reloaded, host2.programCount(t))
 	}
@@ -108,8 +108,8 @@ func TestI15_PostCommitPreDeliveryFaultSeamAndRepeatedRecoveryCardinality(t *tes
 	err = host1.database.QueryRowContext(ctx, `SELECT id FROM invocation_programs`).Scan(&programID)
 	testutil.FailErr(t, "query program id", err)
 	// Pending publication must remain distinct from a completed result.
-	if pendingRaw, pendingErr := host1.runtime.Commands.ProgramReceiptResult(ctx, env.sessionID, programID); pendingErr == nil || pendingRaw != "" {
-		t.Fatalf("pending publication fabricated completion: %q / %v", pendingRaw, pendingErr)
+	if pendingRaw, pendingErr := host1.runtime.Commands.ProgramReceiptResult(ctx, env.sessionID, programID); pendingErr != nil || pendingRaw.State != "completed" || pendingRaw.Result != "" {
+		t.Fatalf("pending publication fabricated completion: %+v / %v", pendingRaw, pendingErr)
 	}
 
 	_, err = host1.database.ExecContext(ctx, `DROP TRIGGER i15_abort_delivery`)
@@ -139,7 +139,7 @@ func TestI15_PostCommitPreDeliveryFaultSeamAndRepeatedRecoveryCardinality(t *tes
 	reloadedRaw, err := host2.runtime.Commands.ProgramReceiptResult(ctx, env.sessionID, programID)
 	testutil.FailErr(t, "read recovered receipt", err)
 	var reloaded command.ProgramOutcome
-	testutil.FailErr(t, "decode recovered receipt", json.Unmarshal([]byte(reloadedRaw), &reloaded))
+	testutil.FailErr(t, "decode recovered receipt", json.Unmarshal([]byte(reloadedRaw.Result), &reloaded))
 	if reloaded.ProgramID != programID || reloaded.State != "completed" || reloaded.Status != 0 || len(reloaded.Outputs) != 1 {
 		t.Fatalf("recovered receipt mismatch: %+v", reloaded)
 	}
@@ -191,7 +191,7 @@ func TestI15_LiveReconnectWithoutRestartPreservesFileAndHTTPCardinality(t *testi
 		recRaw, rErr := host.runtime.Commands.ProgramReceiptResult(ctx, env.sessionID, first.ProgramID)
 		testutil.FailErr(t, fmt.Sprintf("reconnect read %d", i+1), rErr)
 		var rec command.ProgramOutcome
-		testutil.FailErr(t, "decode reconnect receipt", json.Unmarshal([]byte(recRaw), &rec))
+		testutil.FailErr(t, "decode reconnect receipt", json.Unmarshal([]byte(recRaw.Result), &rec))
 		if rec.ProgramID != first.ProgramID || rec.State != "completed" || rec.Status != 0 {
 			t.Fatalf("reconnect receipt %d = %+v", i+1, rec)
 		}

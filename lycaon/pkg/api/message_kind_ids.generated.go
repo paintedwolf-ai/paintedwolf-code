@@ -51,6 +51,9 @@ const (
 	// MessageKindWorkerAssignment tags a coordinator's brief or instruction
 	// applied to a worker round.
 	MessageKindWorkerAssignment MessageKind = "worker_assignment"
+	// MessageKindWorkerContinuation tags the host's continuation entry that opens
+	// a worker round admitted at settlement.
+	MessageKindWorkerContinuation MessageKind = "worker_continuation"
 	// MessageKindWorkerDecisionAnswer tags the answer to a worker's
 	// request_decision; workflow_feedback carries the question, the answer and who
 	// gave it.
@@ -82,6 +85,7 @@ var allMessageKindValues = []MessageKind{
 	MessageKindHostSecretRedactionNotice,
 	MessageKindUserContinuation,
 	MessageKindWorkerAssignment,
+	MessageKindWorkerContinuation,
 	MessageKindWorkerDecisionAnswer,
 	MessageKindCloseoutBlocked,
 }
@@ -145,6 +149,7 @@ var messageKindExcludedFromModelHistory = map[MessageKind]bool{
 	MessageKindHostSecretRedactionNotice: false,
 	MessageKindUserContinuation:          false,
 	MessageKindWorkerAssignment:          false,
+	MessageKindWorkerContinuation:        false,
 	MessageKindWorkerDecisionAnswer:      false,
 	MessageKindCloseoutBlocked:           true,
 }
@@ -177,6 +182,7 @@ var messageKindHiddenFromPerson = map[MessageKind]bool{
 	MessageKindHostSecretRedactionNotice: true,
 	MessageKindUserContinuation:          false,
 	MessageKindWorkerAssignment:          false,
+	MessageKindWorkerContinuation:        true,
 	MessageKindWorkerDecisionAnswer:      false,
 	MessageKindCloseoutBlocked:           false,
 }
@@ -194,6 +200,7 @@ var messageKindHostTurnOrigin = map[MessageKind]string{
 	MessageKindHostNudge:           "grounding_retry",
 	MessageKindStandingWatchPrompt: "loop_wake",
 	MessageKindHostLoopWake:        "loop_wake",
+	MessageKindWorkerContinuation:  "worker",
 }
 
 // HostTurnOrigin returns the TurnOrigin of a host turn opened with kind k,

@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -44,8 +46,18 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, tasks Wo
 	}
 	var errs []error
 	for _, report := range reports {
-		task, ok := tasks.Get(report.WorkerID)
-		if !ok || task == nil || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
+		if report.Deletable() && !report.HadRuntime {
+			continue
+		}
+		task, err := recoveredTask(ctx, tasks, report.WorkerID)
+		if err != nil {
+			// The branch of a single job has that job's name, so the job can be stopped unread.
+			if stopped, stopErr := stopByHost(ctx, queue, report.WorkerID); !stopped {
+				errs = append(errs, fmt.Errorf("find the round of worker view %s: %w", report.WorkerID, errors.Join(err, stopErr)))
+			}
+			continue
+		}
+		if task == nil {
 			continue
 		}
 		if err := settleRecoveredTask(ctx, queue, branches, task, report); err != nil {
@@ -55,17 +67,42 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, tasks Wo
 	return errors.Join(errs...)
 }
 
+// recoveredTask returns the unfinished job in a recovered branch. A branch has the name of its job, or of
+// its worker's lane, which every round of the worker uses.
+func recoveredTask(ctx context.Context, tasks WorkerTasks, branch string) (*api.WorkerTask, error) {
+	task, ok, err := tasks.ReadTask(ctx, branch)
+	if err != nil {
+		return nil, err
+	}
+	if ok && task != nil {
+		if task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
+			return nil, nil
+		}
+		return task, nil
+	}
+	jobs, err := tasks.List(ctx, "", api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusPending)
+	if err != nil {
+		return nil, err
+	}
+	for i := range jobs {
+		if root := strings.TrimSpace(jobs[i].WorkspaceRoot); root != "" && filepath.Base(root) == branch {
+			return &jobs[i], nil
+		}
+	}
+	return nil, nil
+}
+
 func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches WorkerBranches, task *api.WorkerTask, report recovery.WorkerRuntimeReport) error {
 	if !report.Deletable() {
 		return fenceUnresolvedTask(ctx, queue, task.ID)
-	}
-	if !report.HadRuntime {
-		return nil
 	}
 	if report.Reason != recovery.ReasonRecovered {
 		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: report.Reason, Cause: report.Err})
 	}
 	_, lease, _, err := branches.EnsureWorkerBranch(ctx, task.ID)
+	if errors.Is(err, ErrWorkerBranchUnread) {
+		return fenceUnresolvedTask(ctx, queue, task.ID)
+	}
 	if err != nil {
 		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: recovery.ReasonCheckpointUnusable, Cause: err})
 	}
@@ -76,8 +113,12 @@ func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches Worker
 // fenceUnresolvedTask stops any claim. Cancellation recovery then retries settlement until the
 // job can finish without deleting what custody still protects.
 func fenceUnresolvedTask(ctx context.Context, queue WorkerQueue, jobID string) error {
-	_, err := queue.RequestCancellation(ctx, jobID)
+	_, err := stopByHost(ctx, queue, jobID)
 	return err
+}
+
+func stopByHost(ctx context.Context, queue WorkerQueue, jobID string) (bool, error) {
+	return queue.RequestCancellation(ctx, jobID, workerrecords.NewStop(workerrecords.StopByHost, ""))
 }
 
 func failRecoveredTask(ctx context.Context, queue WorkerQueue, task *api.WorkerTask, failure *ViewRecoveryError) error {

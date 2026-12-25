@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,6 +14,85 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
+
+// LiveGitState is a read-only snapshot of a managed view's private Git refs,
+// HEAD, and index digest, used to detect commit-only rounds without importing
+// objects or recording a checkpoint lease.
+type LiveGitState struct {
+	HeadRef            string
+	Refs               map[string]string
+	IndexDigest        string
+	ChangedFromInitial bool
+}
+
+// InspectGitState reads the current private Git state for viewID without
+// mutating the retained object store. ok is false if the view has no
+// initialized private repository.
+func (m *Manager) InspectGitState(ctx context.Context, viewID string) (LiveGitState, bool, error) {
+	view, err := getManagedView(m, viewID)
+	if err != nil {
+		return LiveGitState{}, false, nil //nolint:nilerr // An unmanaged view has no initialized private repository.
+	}
+	view.mu.Lock()
+	repo := view.repos["."]
+	if repo == nil {
+		lookup, err := establishedRepoLocked(m, view, ".") //nolint:contextcheck // Hydration checks durable local metadata synchronously.
+		if err != nil {
+			view.mu.Unlock()
+			return LiveGitState{}, false, err
+		}
+		if lookup.established {
+			repo = view.repos["."]
+		}
+	}
+	if repo == nil || repo.metrics.State != StateReady || repo.privateGitDir == "" {
+		view.mu.Unlock()
+		return LiveGitState{}, false, nil
+	}
+	privGitDir := repo.privateGitDir
+	initialHead := repo.initialHeadOID
+	initialRefs := maps.Clone(repo.initialRefs)
+	view.mu.Unlock()
+
+	if err := syncViewGitOverlay(view); err != nil {
+		return LiveGitState{}, true, err
+	}
+	headSym, headOID, _, err := resolveHeadState(privGitDir)
+	if err != nil {
+		return LiveGitState{}, true, err
+	}
+	_, currentRefs, idxDigest, err := collectCapturedRefAndIndexOIDs(ctx, privGitDir)
+	if err != nil {
+		return LiveGitState{}, true, err
+	}
+	branches := filterBranchRefs(currentRefs)
+	headRef := headSym
+	if headRef == "" {
+		headRef = headOID
+	}
+	// A durable record written before initial refs were kept has no starting ref
+	// map, so its refs cannot show a change; HEAD and the stash still can.
+	changed := headOID != initialHead ||
+		(len(initialRefs) > 0 && !maps.Equal(currentRefs, initialRefs)) ||
+		resolveRefInGitDir(privGitDir, "refs/stash") != ""
+	return LiveGitState{
+		HeadRef:            headRef,
+		Refs:               branches,
+		IndexDigest:        idxDigest,
+		ChangedFromInitial: changed,
+	}, true, nil
+}
+
+func filterBranchRefs(all map[string]string) map[string]string {
+	branches := make(map[string]string)
+	for ref, oid := range all {
+		if strings.HasPrefix(ref, "refs/tags/") || strings.HasPrefix(ref, "refs/stash") {
+			continue
+		}
+		branches[ref] = oid
+	}
+	return branches
+}
 
 // CaptureCheckpointGitState captures a coherent CheckpointGitState (HEAD, detached HEAD,
 // refs, deleted refs, tags, stashes, index, config) and imports any new private objects
@@ -86,7 +166,7 @@ func captureCheckpointGitState(
 		return nil, err
 	}
 
-	tipOIDs, currentRefs, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
+	tipOIDs, currentRefs, idxDigest, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
 	if err != nil {
 		return nil, err
 	}
@@ -158,6 +238,7 @@ func captureCheckpointGitState(
 		DeletedRefs:  deletedRefs,
 		Tags:         tags,
 		Stashes:      stashes,
+		IndexDigest:  idxDigest,
 		Artifact: CheckpointGitArtifacts{
 			IndexBytes:      idxBytes,
 			ConfigBytes:     cfgBytes,
@@ -172,6 +253,79 @@ func captureCheckpointGitState(
 	m.checkpoints[checkpointID] = cp
 	m.mu.Unlock()
 	return cp, nil
+}
+
+// HasDivergence reports whether the primary or any secondary root repository
+// for viewID (the repositories that checkpoint publication and landing import)
+// has diverged from its initial state (for example, a commit-only round that
+// did not modify working-tree files).
+func (m *Manager) HasDivergence(ctx context.Context, viewID string) (bool, error) {
+	if diverged, err := m.viewHasDivergence(ctx, viewID); err != nil || diverged {
+		return diverged, err
+	}
+	for _, secondary := range m.SecondaryViews(viewID) {
+		if diverged, err := m.viewHasDivergence(ctx, secondary); err != nil || diverged {
+			return diverged, err
+		}
+	}
+	return false, nil
+}
+
+// RecordInitialState snapshots the current HEAD and refs of viewID (and any
+// secondary root views) as the starting baseline in memory and in the durable
+// repository records. Stacked worker preparation calls this after applying the
+// parent's private Git snapshot so inherited parent commits do not count as
+// divergence made by the child.
+func (m *Manager) RecordInitialState(ctx context.Context, viewID string) error {
+	if err := m.recordViewInitialState(ctx, viewID); err != nil {
+		return err
+	}
+	for _, secondary := range m.SecondaryViews(viewID) {
+		if err := m.recordViewInitialState(ctx, secondary); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *Manager) recordViewInitialState(ctx context.Context, viewID string) error {
+	view, err := getManagedView(m, viewID)
+	if err != nil {
+		// An unmanaged view has no private git repository to baseline.
+		return nil
+	}
+	if err := syncViewGitOverlay(view); err != nil {
+		return err
+	}
+	view.mu.Lock()
+	defer view.mu.Unlock()
+	repo := view.repos["."]
+	if repo == nil || repo.metrics.State != StateReady || repo.privateGitDir == "" {
+		return nil
+	}
+	_, headOID, _, err := resolveHeadState(repo.privateGitDir)
+	if err != nil {
+		return err
+	}
+	_, currentRefs, _, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
+	if err != nil {
+		return err
+	}
+	repo.initialHeadOID = headOID
+	repo.initialRefs = maps.Clone(currentRefs)
+	return writeDurableRepoRecord(m, view, viewID, durableRepoRecord{
+		RepoRel:        ".",
+		Status:         repoStatusEstablished,
+		PrivateGitDir:  repo.privateGitDir,
+		LeaseID:        repo.leaseID,
+		InitialHeadOID: headOID,
+		InitialRefs:    currentRefs,
+	})
+}
+
+func (m *Manager) viewHasDivergence(ctx context.Context, viewID string) (bool, error) {
+	state, _, err := m.InspectGitState(ctx, viewID)
+	return state.ChangedFromInitial, err
 }
 
 // VerifyCheckpointHistory verifies that all objects referenced by a retained checkpoint
@@ -369,7 +523,7 @@ func (m *Manager) ExportCheckpointObjects(ctx context.Context, viewID string, st
 	if revisions.Len() == 0 {
 		return nil
 	}
-	for _, oid := range exportBoundary(ctx, view, repo.privateGitDir, state.InitialRefs) {
+	for _, oid := range exportBoundary(ctx, view, repo.privateGitDir) {
 		fmt.Fprintf(&revisions, "^%s\n", oid)
 	}
 	if err := os.MkdirAll(filepath.Join(dst, "pack"), 0o700); err != nil {
@@ -384,16 +538,13 @@ func (m *Manager) ExportCheckpointObjects(ctx context.Context, viewID string, st
 }
 
 // exportBoundary is what the destination already holds: its current ref tips that the private
-// repository also has. History the destination has since deleted travels with the checkpoint. A
-// destination that cannot be read leaves the tips the view started from.
-func exportBoundary(ctx context.Context, view *managedView, privateGitDir string, initial map[string]string) []string {
-	fallback := make([]string, 0, len(initial))
-	for _, oid := range initial {
-		fallback = append(fallback, oid)
-	}
+// repository also has. History the destination has since deleted travels with the checkpoint.
+// When the destination cannot be read, return no boundary so the full reachable history is
+// exported instead of risking the omission of unlanded parent commits recorded in InitialRefs.
+func exportBoundary(ctx context.Context, view *managedView, privateGitDir string) []string {
 	out, code, err := gitexec.Run(ctx, view.trunkDir, []string{"for-each-ref", "--format=%(objectname)"}, gitexec.Opts{Profile: gitexec.ProfileHermetic})
 	if err != nil || code != 0 {
-		return fallback
+		return nil
 	}
 	var query bytes.Buffer
 	seen := map[string]bool{}
@@ -410,7 +561,7 @@ func exportBoundary(ctx context.Context, view *managedView, privateGitDir string
 	_, code, err = gitexec.RunTo(ctx, privateGitDir, []string{"--git-dir=" + privateGitDir, "cat-file", "--batch-check=%(objectname)"},
 		gitexec.Opts{Profile: gitexec.ProfileHermetic, Input: query.Bytes()}, &present)
 	if err != nil || code != 0 {
-		return fallback
+		return nil
 	}
 	var boundary []string
 	for line := range strings.SplitSeq(present.String(), "\n") {

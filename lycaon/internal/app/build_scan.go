@@ -29,17 +29,17 @@ func (b *serveBuilder) wireScan() error {
 			owed, oErr := b.scanning.Store.FullPasses.FullPassOwedForSession(ctx, sessionID)
 			return oErr != nil || owed
 		},
-		Requested: func(ctx context.Context, sessionID, scanID string) bool {
+		Requested: func(ctx context.Context, sessionID, scanID string) (bool, error) {
 			requested, qErr := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID)
 			if qErr != nil {
-				return false
+				return false, qErr
 			}
 			for _, requestedScan := range requested {
 				if requestedScan.ID == scanID {
-					return true
+					return true, nil
 				}
 			}
-			return false
+			return false, nil
 		},
 	}
 	b.sessions.Manager.SetScanGuidance(b.scanning.Guidance)

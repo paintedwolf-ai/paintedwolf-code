@@ -155,6 +155,19 @@ func (r *failingReads) ReadTask(ctx context.Context, jobID string) (*api.WorkerT
 	return r.WorkerTasks.ReadTask(ctx, jobID)
 }
 
+// unreadableJob fails every read of one job.
+type unreadableJob struct {
+	WorkerTasks
+	id string
+}
+
+func (r unreadableJob) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
+	if jobID == r.id {
+		return nil, false, errJobUnreadable
+	}
+	return r.WorkerTasks.ReadTask(ctx, jobID)
+}
+
 type recordedCancellations []string
 
 func (r *recordedCancellations) Append(_ context.Context, _ string, in workeroutcomes.CancellationInput) error {
@@ -183,16 +196,6 @@ func TestJobIsNotEndedFromAFailedRead(t *testing.T) {
 			return func(ctx context.Context) error {
 				return service.cancelTask(ctx, api.WorkerTask{ID: jobID, ParentSessionID: "parent", Status: api.WorkerStatusPending}, reason)
 			}, func() int { return len(*records) }
-		},
-		"the report is compiled": func(queue *SQLQueue, reads *failingReads, jobID string) (func(context.Context) error, func() int) {
-			reports := 0
-			return func(ctx context.Context) error {
-				result, err := cancellationResultForJob(ctx, reads, jobID, ChangeReportDeps{})
-				if result != nil {
-					reports++
-				}
-				return err
-			}, func() int { return reports }
 		},
 		"its runtime is released": func(queue *SQLQueue, reads *failingReads, jobID string) (func(context.Context) error, func() int) {
 			executor := &parkedRuntimeExecutor{}

@@ -52,12 +52,13 @@ func WorkerResultStatusReactable(status string) bool {
 
 // WorkerTaskCharter is a bounded worker assignment.
 type WorkerTaskCharter struct {
-	SharedContext string   `json:"shared_context,omitempty"`
-	Goal          string   `json:"goal"`
-	KnownFacts    []string `json:"known_facts,omitempty"`
-	Constraints   []string `json:"constraints,omitempty"`
-	DoneWhen      []string `json:"done_when"`
-	ContextRefs   []string `json:"context_refs,omitempty"`
+	SharedContext string             `json:"shared_context,omitempty"`
+	Goal          string             `json:"goal"`
+	KnownFacts    []string           `json:"known_facts,omitempty"`
+	Constraints   []string           `json:"constraints,omitempty"`
+	DoneWhen      []string           `json:"done_when"`
+	ContextRefs   []string           `json:"context_refs,omitempty"`
+	Supplement    *WorkerTaskCharter `json:"supplement,omitempty"`
 }
 
 // ResolveExecutionTarget applies the documented local target only to an
@@ -270,6 +271,10 @@ type WorkerMergeResult struct {
 	Error             string                        `json:"error,omitempty"`
 	// Rebased lists children rebased after this overlay lands.
 	Rebased []OverlayRebaseOutcome `json:"rebased,omitempty"`
+	// CarriedJobIDs are the earlier pending jobs of the same worker landed with this result.
+	CarriedJobIDs []string `json:"-"`
+	// CarriedResults are the earlier result handles of the same worker landed with this result.
+	CarriedResults []string `json:"carried_results,omitempty"`
 	// SourceEvidence describes current verification requirements.
 	SourceEvidence *WorkerSourceEvidence `json:"source_evidence,omitempty"`
 }
@@ -298,6 +303,15 @@ type OverlayRejectOutcome struct {
 	Later []string `json:"later_overlay_ids,omitempty"`
 	// Orphaned names the stacked results the rejection orphaned.
 	Orphaned []string `json:"orphaned_overlay_ids,omitempty"`
+	ResultWorkerState
+}
+
+// ResultWorkerState tells a coordinator that acted on a result whether its worker stopped before
+// finishing. WorkerStateUnavailable means that the worker could not be read.
+type ResultWorkerState struct {
+	Worker                    string `json:"worker,omitempty"`
+	WorkerStoppedWithWorkLeft bool   `json:"worker_stopped_with_work_left,omitempty"`
+	WorkerStateUnavailable    bool   `json:"worker_state_unavailable,omitempty"`
 }
 
 // WorkspaceNotClonableReason says why a worker branch cannot clone its source.
@@ -523,7 +537,53 @@ type WorkerSourceEvidence struct {
 	EvidenceRefs     []string `json:"evidence_refs,omitempty"`
 }
 
-// WorkerOutputReady reports a successful result whose writes are available on primary.
+// WorkerAssignmentFacts holds the facts that decide whether a producer's
+// assignment is ready for its dependents.
+type WorkerAssignmentFacts struct {
+	LatestJob            *WorkerTask `json:"-"`
+	LatestRoundUnsettled bool        `json:"-"`
+	HasUnlandedChanges   bool        `json:"-"`
+	// LatestChangedState is the change state of the producer's latest settled
+	// result that changed anything: "", "landed", "open", "shelved", or "rejected".
+	LatestChangedState string `json:"-"`
+}
+
+// WorkerAssignmentReady reports whether a producer's assignment is complete
+// and all of its changes have landed, including when its final round changed
+// nothing. A producer whose latest result that changed anything was not landed
+// (for example, rejected) is not ready even if a later round changed nothing.
+func WorkerAssignmentReady(facts WorkerAssignmentFacts) bool {
+	if facts.LatestRoundUnsettled || facts.HasUnlandedChanges {
+		return false
+	}
+	if facts.LatestChangedState != "" && facts.LatestChangedState != "landed" {
+		return false
+	}
+	return WorkerOutputReady(facts.LatestJob)
+}
+
+// WorkerAssignmentState distinguishes ready, waiting, and blocked producers.
+func WorkerAssignmentState(facts WorkerAssignmentFacts) WorkerDependencyState {
+	if WorkerAssignmentReady(facts) {
+		return WorkerDependencyStateReady
+	}
+	if facts.LatestRoundUnsettled {
+		return WorkerDependencyStateWaiting
+	}
+	state := WorkerOutputState(facts.LatestJob)
+	if state == WorkerDependencyStateReady {
+		if facts.LatestChangedState == "rejected" {
+			return WorkerDependencyStateBlocked
+		}
+		if facts.HasUnlandedChanges || (facts.LatestChangedState != "" && facts.LatestChangedState != "landed") {
+			return WorkerDependencyStateWaiting
+		}
+	}
+	return state
+}
+
+// WorkerOutputReady reports a successful result whose writes are available on
+// primary, including a completed write round that changed nothing.
 func WorkerOutputReady(task *WorkerTask) bool {
 	if task == nil || task.Status != WorkerStatusComplete || task.Result == nil {
 		return false
@@ -531,7 +591,7 @@ func WorkerOutputReady(task *WorkerTask) bool {
 	if !WorkerSummaryStatus(task.Result.Status).IsSucceeded() {
 		return false
 	}
-	return !task.EffectiveScope().IsWrite() || task.MergeStatus == WorkerMergeStatusMerged
+	return !task.EffectiveScope().IsWrite() || task.MergeStatus.IsAvailable()
 }
 
 // WorkerOutputState distinguishes work in progress from outcomes requiring intervention.
@@ -549,7 +609,7 @@ func WorkerOutputState(task *WorkerTask) WorkerDependencyState {
 		if task.Result == nil || !WorkerSummaryStatus(task.Result.Status).IsSucceeded() {
 			return WorkerDependencyStateBlocked
 		}
-		if task.MergeStatus.IsUnlanded() {
+		if task.MergeStatus.IsRefused() {
 			return WorkerDependencyStateBlocked
 		}
 	}

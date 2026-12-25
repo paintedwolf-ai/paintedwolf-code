@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -180,7 +181,7 @@ func runWorkerLifecyclePhase(t *testing.T, root, phase string, mounted, sourceCo
 	t.Cleanup(func() {
 		lease.Release()
 		if !cleaned {
-			testutil.FailErr(t, "cleanup failed lifecycle", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
+			testutil.FailErr(t, "cleanup failed lifecycle", manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
 		}
 	})
 	assertFileHolds(t, filepath.Join(task.WorkspaceRoot, "main.go"), "package worker\n")

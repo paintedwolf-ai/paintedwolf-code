@@ -123,9 +123,11 @@ func DrainPendingWorkerJobs(ctx context.Context, h *Harness, projectID, parentSe
 		return errors.New("harness worker queue or session manager missing")
 	}
 	exec := WiringWorkerExecutor(h)
-	bridge := &worker.SessionOutcomeBridge{Workers: h.Sessions.Manager.Coordinator.Workers, Loop: h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges, Results: h.Sessions.Manager.Workers.Results, State: h.Sessions.Manager.Workers.State, Closure: h.Sessions.Manager.Coordinator.ProgressClosure}
 	for {
 		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := h.Workers.Outcomes.DeliverPending(ctx); err != nil {
 			return err
 		}
 		task, err := h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{
@@ -170,13 +172,6 @@ func DrainPendingWorkerJobs(ctx context.Context, h *Harness, projectID, parentSe
 		if !won {
 			return worker.ErrClaimLost
 		}
-		if err := bridge.OnWorkerComplete(ctx, task.ID, result); err != nil {
-			return err
-		}
-		if err := h.Workers.Queue.MarkOutcomeDelivered(ctx, task.ID); err != nil {
-			return err
-		}
-		bridge.OnOutcomeDelivered(ctx, *task)
 	}
 }
 
@@ -227,7 +222,7 @@ func workerQueueQuiescent(ctx context.Context, h *Harness, projectID string) boo
 		if len(job.AfterWorkers) == 0 || h.Workers.Records == nil {
 			return false
 		}
-		waiting, wErr := workerops.PrerequisitePending(ctx, h.Workers.Records.LatestRoundJob, h.Workers.Tasks.Get, job)
+		waiting, wErr := workerops.PrerequisitePending(ctx, h.Workers.Records.ProducerStateForJob, h.Workers.Tasks.ReadTask, job)
 		if wErr != nil || !waiting {
 			return false
 		}

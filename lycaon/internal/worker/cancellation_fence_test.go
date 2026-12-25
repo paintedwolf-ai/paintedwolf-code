@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -192,7 +193,7 @@ func TestCancellationIntentSurvivesInterruptedRuntimeCleanup(t *testing.T) {
 					testutil.FailErr(t, "park worker", err)
 				}
 			}
-			_, err := q.RequestCancellation(t.Context(), id)
+			_, err := q.RequestCancellation(t.Context(), id, askedByPerson())
 			testutil.FailErr(t, "persist stop intent", err)
 			if state == "running" {
 				expireCancellationClaim(t, q, id)
@@ -346,6 +347,13 @@ func TestStopFailureRetainsCancellationIntent(t *testing.T) {
 
 }
 
+func stopRequested(t *testing.T, queue *SQLQueue, jobID string) bool {
+	t.Helper()
+	state, err := readJobStopState(t.Context(), queue, queue.reads, jobID)
+	testutil.FailErr(t, "read stop state", err)
+	return state.fenced
+}
+
 func expireCancellationClaim(t *testing.T, q *SQLQueue, id string) {
 	t.Helper()
 	past := time.Now().Add(-time.Minute).UTC()
@@ -437,6 +445,10 @@ func TestCancellationFencesRetainDeadlinesAndSeparateReleaseTimeouts(t *testing.
 	}
 }
 
+func askedByPerson() workerrecords.Stop {
+	return workerrecords.NewStop(workerrecords.StopByPerson, "")
+}
+
 func TestInvestigationAssignmentTransaction(t *testing.T) {
 	ctx := t.Context()
 	q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "manager", "reviewer", "next")
@@ -526,7 +538,7 @@ func TestInvestigationAssignmentTransaction(t *testing.T) {
 	current.Status = api.WorkerStatusComplete
 	var result string
 	if err := q.store.db.QueryRowContext(ctx, "SELECT id FROM worker_results WHERE worker_job_id=?", current.ID).Scan(&result); err != nil {
-		testutil.FailErr(t, "q.db.QueryRowContext failed", err)
+		testutil.FailErr(t, "q.store.db.QueryRowContext failed", err)
 	}
 	require(current, result, true)
 	require(current, "foreign", false)

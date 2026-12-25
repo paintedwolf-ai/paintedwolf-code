@@ -262,7 +262,7 @@ func (m *Service) StopRuntime(ctx context.Context, sess store.SessionTreeMember,
 		}
 	}
 	if isWorkerChild {
-		errs = appendStopError(errs, "dispose runtime", sess.ID, m.chats.DisposeRuntime(ctx, sess.ID))
+		errs = appendStopError(errs, "reset runtime", sess.ID, m.chats.ResetRuntime(ctx, sess.ID))
 	} else {
 		errs = appendStopError(errs, "release runtime", sess.ID, m.chats.ReleaseRuntime(ctx, sess.ID))
 	}

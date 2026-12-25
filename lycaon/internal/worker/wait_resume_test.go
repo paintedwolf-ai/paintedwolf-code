@@ -10,6 +10,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -158,7 +159,7 @@ func TestWaitsDoNotSpendAttempts(t *testing.T) {
 						t.Fatalf("resumed %d", resumed)
 					}
 				}
-				_, returned, err := settleFailedClaim(t.Context(), queue, queue.reads, claimCancellationWorker(t, queue), outage)
+				_, returned, err := settleFailedClaim(t.Context(), queue, queue.reads, claimCancellationWorker(t, queue), outage, func() error { return nil })
 				testutil.FailErr(t, "settle failed claim", err)
 				if want := failed < maxWorkerExecutionAttempts-1; returned != want {
 					t.Fatalf("returned to the queue: %v, want %v", returned, want)
@@ -230,6 +231,50 @@ func TestSQLQueueCanceledWaitCannotResume(t *testing.T) {
 	}
 }
 
+// A worker that waits is parked, not prompted again, when the attempt that
+// began its wait could not read it.
+func TestAWaitingWorkerIsNotPromptedAgainAfterAFailedRead(t *testing.T) {
+	database := &testdbfixture.FailOnce{Handle: testdbfixture.Open(t, "store.db")}
+	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
+	queue := NewSQLServices(database, 1).Queue
+	jobID, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+		AgentType: "implementer", Prompt: "wait for service", Brief: "Wait for service",
+		ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue the worker", err)
+	waits := &awaitstore.Store{DB: database}
+	runner := &fakePromptRunner{prompt: func(ctx context.Context, sessionID, _ string) (*promptresult.Result, error) {
+		_, err := waits.Arm(ctx, awaitstore.Lease{
+			SessionID: sessionID, RootSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, WorkerJobID: jobID,
+			ToolCallID: "wait-call", ProfileID: "implement", Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"command-1"}}},
+		})
+		database.Arm("wait_leases", 1)
+		return &promptresult.Result{MessageID: "msg-1"}, err
+	}}
+	executor := newTestWorkerExecutor(t, runner)
+	executor.ChildSessions, executor.Waits = queue, waits
+	attempt := func() (api.WorkerResult, error) {
+		claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+		testutil.FailErr(t, "claim the worker", err)
+		result, err := executor.Execute(t.Context(), *claimed, WorkerRunContext{ProjectDir: "/p"})
+		if err != nil {
+			_, _, settleErr := settleFailedClaim(t.Context(), queue, queue.reads, claimed, err, func() error { return nil })
+			testutil.FailErr(t, "settle the attempt", settleErr)
+		}
+		return result, err
+	}
+	if _, err := attempt(); !testdbfixture.IsArmedFailure(err) {
+		t.Fatalf("the first attempt ended with %v", err)
+	}
+	result, err := attempt()
+	testutil.FailErr(t, "run the second attempt", err)
+	if result.Status != string(api.WorkerStatusWaiting) || len(runner.promptCalls) != 1 {
+		t.Fatalf("after %d prompts the worker is %q", len(runner.promptCalls), result.Status)
+	}
+}
+
 type parkingExecutor struct{}
 
 func (parkingExecutor) Execute(context.Context, api.WorkerTask, WorkerRunContext) (api.WorkerResult, error) {
@@ -238,26 +283,32 @@ func (parkingExecutor) Execute(context.Context, api.WorkerTask, WorkerRunContext
 
 func (parkingExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error { return nil }
 
-// The poller reports a parked job only once its parked state is stored, so
-// what it finds unread was not found by the instruction's sender.
-func TestPollerReportsAJobOnceItIsParked(t *testing.T) {
+// askedWaitLoop notes how the queue's jobs stand each time it is asked for endings.
+type askedWaitLoop struct{ asked func() }
+
+func (l askedWaitLoop) AskAgain(context.Context)             { l.asked() }
+func (askedWaitLoop) StopCommands(context.Context, []string) {}
+func (askedWaitLoop) Resumed(context.Context, []string)      {}
+
+// The poller asks which waits are over once a job's parked state is stored, so
+// an instruction that came before it is not left to the next maintenance.
+func TestPollerAsksForReadyWaitsOnceAJobIsParked(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 	poller := NewLocalWorkerPoller(queue, queue.reads, parkingExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
-	reported := map[string]api.WorkerStatus{}
-	poller.Parked = func(_ context.Context, jobID string) error {
-		if task, ok := queue.reads.Get(jobID); ok {
-			reported[jobID] = task.Status
-		}
-		return nil
-	}
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
 		Prompt: "wait", Brief: "Wait", AgentType: "implementer", ParentSessionID: "parent",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
 	testutil.FailErr(t, "enqueue", err)
+	var seen []api.WorkerStatus
+	queue.SetWaitLoop(askedWaitLoop{asked: func() {
+		if task, found, err := queue.reads.ReadTask(t.Context(), jobID); err == nil && found {
+			seen = append(seen, task.Status)
+		}
+	}})
 	poller.claimAvailable(t.Context())
 	poller.inflight.Wait()
-	if len(reported) != 1 || reported[jobID] != api.WorkerStatusWaiting {
-		t.Fatalf("reported %v, want %s waiting", reported, jobID)
+	if len(seen) != 1 || seen[0] != api.WorkerStatusWaiting {
+		t.Fatalf("asked with the job %v, want once and waiting", seen)
 	}
 }

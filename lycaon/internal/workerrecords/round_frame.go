@@ -3,7 +3,10 @@ package workerrecords
 import (
 	"container/list"
 	"context"
+	"encoding/json"
+	"fmt"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -15,6 +18,9 @@ const (
 	WorkspaceRetained  = "retained"
 	WorkspaceRefreshed = "refreshed"
 	WorkspaceReset     = "reset"
+	// WorkspaceRestarted is a workspace prepared for this round, because the
+	// last one ended before any of its work was kept.
+	WorkspaceRestarted = "restarted"
 )
 
 // Bounds keep a worker's round frame and its resident cache bounded across
@@ -30,10 +36,13 @@ const (
 // task charter, the instructions the round received, and on a later round
 // how its workspace was prepared and what became of its last changes.
 type RoundFrame struct {
+	WorkerID     string
 	Ordinal      int64
+	JobID        string
+	StartedBy    api.WorkerRoundStartedBy
 	Charter      api.WorkerTaskCharter
 	Instructions []Message
-	// Workspace is retained, refreshed or reset; empty on a first round.
+	// Workspace is retained, refreshed, reset or restarted; empty on a first round.
 	Workspace string
 	// PriorChange is landed, rejected, shelved or open for the latest
 	// earlier round that changed files; empty when none did.
@@ -41,27 +50,47 @@ type RoundFrame struct {
 	// EarlierResults are the handles of the worker's settled rounds, oldest
 	// first: the results a later report may cite.
 	EarlierResults []string
+	// DeliveredResult is the result handle just delivered when this round
+	// started as a continuation; empty otherwise.
+	DeliveredResult string
+	// PriorLegStatus is the last settled result's leg_status when this round
+	// follows a blocked result; empty otherwise.
+	PriorLegStatus string
+	// ResultsAhead is the worker's current bound on unhandled results.
+	ResultsAhead int64
+	// UnhandledResults is the count of this worker's results neither accounted
+	// for nor landed, rejected, or shelved.
+	UnhandledResults int64
 }
 
 func cloneRoundFrame(f RoundFrame) RoundFrame {
 	f.Instructions = append([]Message(nil), f.Instructions...)
+	for i := range f.Instructions {
+		f.Instructions[i].ReplyTo = append([]int64(nil), f.Instructions[i].ReplyTo...)
+	}
 	f.EarlierResults = append([]string(nil), f.EarlierResults...)
 	f.Charter = normalizeCharter(f.Charter)
 	return f
 }
 
 type roundFrameRevKey struct {
-	WorkerID       string
-	UpdatedAt      string
-	Charter        string
-	NextRoundOrd   int64
-	NextMessageSeq int64
-	RoundOrdinal   int64
-	PrepGeneration int64
-	PrepCreatedAt  string
-	PriorResultID  string
-	PriorSettledAt string
-	PriorChange    string
+	WorkerID         string
+	UpdatedAt        string
+	Charter          string
+	NextRoundOrd     int64
+	NextMessageSeq   int64
+	RoundOrdinal     int64
+	RoundJobID       string
+	StartedBy        string
+	PrepGeneration   int64
+	PrepCreatedAt    string
+	PriorResultID    string
+	PriorSettledAt   string
+	PriorChange      string
+	DeliveredResult  string
+	PriorLegStatus   string
+	ResultsAhead     int64
+	UnhandledResults int64
 }
 
 type roundFrameCacheEntry struct {
@@ -170,13 +199,21 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	if err != nil {
 		return RoundFrame{}, false, err
 	}
+	unhandled, err := s.q.CountWorkerUnhandledResults(ctx, w.ID)
+	if err != nil {
+		return RoundFrame{}, false, err
+	}
 	rev := roundFrameRevKey{
-		WorkerID:       w.ID,
-		UpdatedAt:      w.UpdatedAt,
-		Charter:        charter,
-		NextRoundOrd:   w.NextRoundOrdinal,
-		NextMessageSeq: w.NextMessageSeq,
-		RoundOrdinal:   current.Ordinal,
+		WorkerID:         w.ID,
+		UpdatedAt:        w.UpdatedAt,
+		Charter:          charter,
+		NextRoundOrd:     w.NextRoundOrdinal,
+		NextMessageSeq:   w.NextMessageSeq,
+		RoundOrdinal:     current.Ordinal,
+		RoundJobID:       current.JobID,
+		StartedBy:        current.StartedBy,
+		ResultsAhead:     w.ResultsAhead,
+		UnhandledResults: unhandled,
 	}
 	if current.Ordinal > 1 {
 		prior, pErr := s.q.GetLatestSettledChangedWorkerRoundBefore(ctx, db.GetLatestSettledChangedWorkerRoundBeforeParams{
@@ -190,6 +227,24 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 			rev.PriorSettledAt = prior.SettledAt
 			rev.PriorChange = prior.ChangeState
 		}
+		latestRes, lrErr := s.q.GetLatestSettledWorkerResultBefore(ctx, db.GetLatestSettledWorkerResultBeforeParams{
+			WorkerID: w.ID, BeforeOrdinal: current.Ordinal,
+		})
+		if lrErr != nil && !db.IsNoRows(lrErr) {
+			return RoundFrame{}, false, lrErr
+		}
+		if lrErr == nil {
+			if api.WorkerRoundStartedBy(current.StartedBy) == api.WorkerRoundStartedByContinuation {
+				rev.DeliveredResult = latestRes.ResultID
+			}
+			legStatus, err := resultLegStatus(latestRes.ResultJson)
+			if err != nil {
+				return RoundFrame{}, false, fmt.Errorf("decode result %s: %w", latestRes.ResultID, err)
+			}
+			if legStatus == "blocked" {
+				rev.PriorLegStatus = legStatus
+			}
+		}
 		prep, prepErr := s.q.GetLatestWorkerWorkspacePreparation(ctx, w.ID)
 		if prepErr != nil && !db.IsNoRows(prepErr) {
 			return RoundFrame{}, false, prepErr
@@ -202,14 +257,34 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	if cached, ok := s.frameCache.get(rev); ok {
 		return cached, true, nil
 	}
-	frame := RoundFrame{Ordinal: current.Ordinal, Charter: w.Charter}
-	rows, err := s.q.ListRoundInstructionsAfter(ctx, db.ListRoundInstructionsAfterParams{
-		WorkerID: w.ID, RoundOrdinal: nullInt(current.Ordinal), AfterSeq: 0,
+	frame := RoundFrame{
+		WorkerID:         w.ID,
+		Ordinal:          current.Ordinal,
+		JobID:            current.JobID,
+		StartedBy:        api.WorkerRoundStartedBy(current.StartedBy),
+		Charter:          w.Charter,
+		PriorChange:      rev.PriorChange,
+		DeliveredResult:  rev.DeliveredResult,
+		PriorLegStatus:   rev.PriorLegStatus,
+		ResultsAhead:     w.ResultsAhead,
+		UnhandledResults: unhandled,
+	}
+	rows, err := s.q.ListWorkerRoundOpeningMessages(ctx, db.ListWorkerRoundOpeningMessagesParams{
+		WorkerID: w.ID, Round: current.Ordinal,
 	})
 	if err != nil {
 		return RoundFrame{}, false, err
 	}
-	frame.Instructions = boundRoundInstructions(rows)
+	openings := make([]Message, 0, len(rows))
+	for _, r := range rows {
+		openings = append(openings, messageFromRow(r))
+	}
+	if err := attachReplyMetadata(ctx, s.q, w.ID, openings); err != nil {
+		return RoundFrame{}, false, err
+	}
+	if len(openings) > 0 {
+		frame.Instructions = openings
+	}
 	if current.Ordinal > 1 {
 		ids, err := s.q.ListRecentSettledWorkerResultIDsBefore(ctx, db.ListRecentSettledWorkerResultIDsBeforeParams{
 			WorkerID: w.ID, BeforeOrdinal: current.Ordinal, PageLimit: MaxFrameEarlierResults,
@@ -226,6 +301,9 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 			}
 		}
 		frame.Workspace = WorkspaceRetained
+		if rev.PrepCreatedAt > current.CreatedAt {
+			frame.Workspace = WorkspaceRestarted
+		}
 		// A preparation made after the earlier change settled was this round's.
 		if rev.PrepCreatedAt != "" && rev.PriorSettledAt != "" && rev.PrepCreatedAt > rev.PriorSettledAt {
 			switch frame.PriorChange {
@@ -240,42 +318,9 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	return frame, true, nil
 }
 
-// boundRoundInstructions keeps the round's starting instruction and the newest
-// instructions within count and byte limits so extreme instruction bursts
-// cannot overflow the frame.
-func boundRoundInstructions(rows []db.WorkerMessages) []Message {
-	if len(rows) == 0 {
-		return nil
-	}
-	msgs := make([]Message, 0, len(rows))
-	for _, r := range rows {
-		msgs = append(msgs, messageFromRow(r))
-	}
-	if len(msgs) > MaxFrameInstructions {
-		tail := msgs[len(msgs)-(MaxFrameInstructions-1):]
-		msgs = append([]Message{msgs[0]}, tail...)
-	}
-	if len(msgs) <= 1 {
-		return msgs
-	}
-	first := msgs[0]
-	budget := MaxFrameInstructionBytes - messageByteLen(first)
-	if budget <= 0 {
-		return []Message{first, msgs[len(msgs)-1]}
-	}
-	var tail []Message
-	used := 0
-	for i := len(msgs) - 1; i >= 1; i-- {
-		sz := messageByteLen(msgs[i])
-		if len(tail) > 0 && used+sz > budget {
-			break
-		}
-		tail = append(tail, msgs[i])
-		used += sz
-	}
-	slices.Reverse(tail)
-	return append([]Message{first}, tail...)
-}
+// frameInstructionsHeaderBytes is the framing prefix rendered ahead of a round
+// frame's instruction list ("Instructions this round:\n").
+const frameInstructionsHeaderBytes = len("Instructions this round:\n")
 
 // EarlierResults lists up to MaxFrameEarlierResults handles of the settled
 // rounds of the worker whose child session the actor runs in, oldest first.
@@ -292,4 +337,18 @@ func (s *Store) EarlierResults(ctx context.Context, actor Actor) ([]string, erro
 	}
 	slices.Reverse(ids)
 	return ids, nil
+}
+
+func resultLegStatus(raw string) (string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return "", nil
+	}
+	var res api.WorkerResult
+	if err := json.Unmarshal([]byte(raw), &res); err != nil {
+		return "", err
+	}
+	if res.CompletionReport == nil {
+		return "", nil
+	}
+	return string(res.CompletionReport.LegStatus), nil
 }
