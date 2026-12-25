@@ -156,33 +156,8 @@ func ContextFromPromptError(err error) map[string]any {
 		}
 		return out
 	}
-	if nr, ok := runstate.IsNotRunnable(err); ok && nr != nil {
-		out := map[string]any{}
-		if reason := strings.TrimSpace(nr.Reason); reason != "" {
-			out["reason"] = reason
-		}
-		if status := strings.TrimSpace(string(nr.Status)); status != "" {
-			out["status"] = status
-		}
-		if runID := strings.TrimSpace(nr.RunID); runID != "" {
-			out["run_id"] = runID
-		}
+	if out, ok := workflowErrorContext(err); ok {
 		return out
-	}
-	var unavailable *runstate.WorkflowVersionUnavailableError
-	if errors.As(err, &unavailable) && unavailable != nil {
-		out := map[string]any{}
-		if id := strings.TrimSpace(unavailable.WorkflowID); id != "" {
-			out["workflow_id"] = id
-		}
-		if version := strings.TrimSpace(unavailable.Version); version != "" {
-			out["version"] = version
-		}
-		return out
-	}
-	var missing *workflowdef.PhaseMissingError
-	if errors.As(err, &missing) {
-		return map[string]any{"workflow_id": missing.WorkflowID, "version": missing.Version, "phase": missing.Phase}
 	}
 	var fault hostFaultNotice
 	if errors.As(err, &fault) && fault != nil {
@@ -213,6 +188,38 @@ func ContextFromPromptError(err error) map[string]any {
 		out["detail"] = detail
 	}
 	return out
+}
+
+func workflowErrorContext(err error) (map[string]any, bool) {
+	if nr, ok := runstate.IsNotRunnable(err); ok && nr != nil {
+		out := map[string]any{}
+		if reason := strings.TrimSpace(nr.Reason); reason != "" {
+			out["reason"] = reason
+		}
+		if status := strings.TrimSpace(string(nr.Status)); status != "" {
+			out["status"] = status
+		}
+		if runID := strings.TrimSpace(nr.RunID); runID != "" {
+			out["run_id"] = runID
+		}
+		return out, true
+	}
+	var unavailable *runstate.WorkflowVersionUnavailableError
+	if errors.As(err, &unavailable) && unavailable != nil {
+		out := map[string]any{}
+		if id := strings.TrimSpace(unavailable.WorkflowID); id != "" {
+			out["workflow_id"] = id
+		}
+		if version := strings.TrimSpace(unavailable.Version); version != "" {
+			out["version"] = version
+		}
+		return out, true
+	}
+	var missing *workflowdef.PhaseMissingError
+	if errors.As(err, &missing) {
+		return map[string]any{"workflow_id": missing.WorkflowID, "version": missing.Version, "phase": missing.Phase}, true
+	}
+	return nil, false
 }
 
 // SpendCeilingContext is the session_spend_ceiling_reached render context an
