@@ -244,3 +244,54 @@ func TestOneCardNamesAndOpensEveryFile(t *testing.T) {
 		}
 	}
 }
+
+// A program that got every answer it asked for does its work: nothing the
+// person just allowed is refused afterwards. OUT is a folder outside the
+// attached one, which holds a file, a folder and a file in that.
+func TestNoApprovedProgramIsRefused(t *testing.T) {
+	p := newProgramHost(t, gate.PostureBalanced)
+	for _, tc := range []struct {
+		command string
+		says    string
+		after   map[string]string
+	}{
+		{command: "ls OUT", says: "a.txt"},
+		{command: "ls -R OUT", says: "b.txt"},
+		{command: "grep -rn alpha OUT", says: "b.txt"},
+		{command: "rg -n alpha OUT", says: "b.txt"},
+		{command: "find OUT -name '*.txt'", says: "b.txt"},
+		{command: "find OUT -name '*.txt' -exec cat {} +", says: "alpha"},
+		{command: "diff -r OUT/sub OUT/sub && echo same", says: "same"},
+		{command: "du -s OUT", says: "OUT"},
+		{command: "ls OUT; grep -rn alpha OUT; find OUT -name '*.txt'", says: "b.txt"},
+		{command: "grep -rn alpha OUT && cat OUT/sub/b.txt", says: "alpha"},
+		{command: "cd OUT && grep -rn alpha .", says: "b.txt"},
+		{command: "rm -r OUT/sub", after: map[string]string{"sub/b.txt": gone, "a.txt": "alpha\n"}},
+		{command: "mv OUT/sub OUT/moved", after: map[string]string{"sub": gone, "moved/b.txt": "alpha\n"}},
+		{command: "mkdir -p OUT/new/deep && echo beta > OUT/new/deep/c.txt", after: map[string]string{"new/deep/c.txt": "beta\n"}},
+		{command: "cp plain.txt OUT/sub", after: map[string]string{"sub/plain.txt": "alpha\n"}},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			outside := outsideCommandFolder(t)
+			testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Join(outside, "sub"), 0o755))
+			for _, path := range []string{"a.txt", "sub/b.txt"} {
+				testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(outside, path), []byte("alpha\n"), 0o644))
+			}
+			_, s := savedFolder(t, p, strings.ReplaceAll(tc.command, "OUT", outside), "")
+			plans := allowEveryCard(t, s)
+			if len(plans) == 0 {
+				t.Error("a folder outside was opened and nobody was asked")
+			}
+			outcome := s.outcome(t, "program-1")
+			if outcome.State != "completed" || outcome.Status != 0 || outcome.StopCode != "" || outcome.Refusal != nil {
+				t.Errorf("refused after %d answers: %+v %+v", len(plans), outcome, outcome.Refusal)
+			}
+			if says := strings.ReplaceAll(tc.says, "OUT", outside); !strings.Contains(outcome.Stdout, says) {
+				t.Errorf("the output %q lacks %q", outcome.Stdout, says)
+			}
+			for path, want := range tc.after {
+				requireFileState(t, filepath.Join(outside, path), want)
+			}
+		})
+	}
+}

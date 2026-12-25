@@ -20,14 +20,22 @@ func (g *RuleApprovalGate) currentActionFileAccess(action hitl.ProposedAction) [
 			mode = pathgrant.AccessWrite
 		}
 		access = append(access, pathgrant.Path{
-			Path: pathgrant.Canonical(target.Path), Access: mode,
+			Path: pathgrant.Canonical(target.Path), Access: mode, Tree: mode == pathgrant.AccessRead && readsFolder(action, target),
 		})
 	}
 	return access
 }
 
+// readsFolder reports a folder on the card. Its answer opens what is in it, as
+// the card says and as an answer that lasts longer does.
+func readsFolder(action hitl.ProposedAction, target *gate.FileTarget) bool {
+	subject, err := pathgrant.FileToolSubject(action.Invocation.Tool, target.Path, pathgrant.AccessRead, target.Exists)
+	return err == nil && subject.Folder
+}
+
 // Current-action authority covers the same exact directional subject during
 // prepared effect review, without becoming a reusable grant or covering other gates.
+// A folder approved for reading also covers the ordinary files in it.
 func currentActionCoversTarget(action hitl.ProposedAction, target *gate.FileTarget) bool {
 	canonicalTarget := pathgrant.Canonical(target.Path)
 	if canonicalTarget == "" {
@@ -38,14 +46,11 @@ func currentActionCoversTarget(action hitl.ProposedAction, target *gate.FileTarg
 		want = pathgrant.AccessWrite
 	}
 	for _, access := range action.Invocation.ApprovedFileAccess {
-		if access.Tree {
+		if access.Tree && access.Access != pathgrant.AccessRead {
 			continue
 		}
-		if pathgrant.CoversCanonicalTarget(pathgrant.Path{
-			Path:   access.Path,
-			Access: access.Access,
-			Tree:   false,
-		}, canonicalTarget, want) {
+		access.Tree = access.Tree && !target.Sensitive && !target.ProtectedSubject
+		if pathgrant.CoversCanonicalTarget(access, canonicalTarget, want) {
 			return true
 		}
 	}
