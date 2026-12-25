@@ -19,7 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -129,7 +129,7 @@ func TestWorkerScopeFactsAcrossAssignmentAndPreamble(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			scope := api.TaskScope{Mode: tc.mode, Paths: tc.paths}
-			preamble := worker.BuildWorkerTaskPreambleData(root, []string{"src/**", "new/**"}, &scope)
+			preamble := taskbrief.BuildPreambleData(root, []string{"src/**", "new/**"}, &scope)
 			assignment := inject.BuildWorkerTaskAssignmentData(t.Context(), inject.WorkerTaskAssignmentInput{ProjectDir: root, Scope: scope, HasGit: true})
 			if !slices.Equal(preamble.TouchPaths, []string{"src/**"}) || preamble.ScopeAbsent != tc.absent {
 				t.Fatalf("touch paths=%v absent=%v, want only existing touch paths and absent=%v", preamble.TouchPaths, preamble.ScopeAbsent, tc.absent)

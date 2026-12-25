@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -174,22 +175,22 @@ func parseAfterWorkers(args map[string]any) ([]string, error) {
 		for _, v := range values {
 			s, ok := v.(string)
 			if !ok {
-				return nil, invalidTaskCharter("after_workers", "expected_worker_names")
+				return nil, taskbrief.Invalid("after_workers", "expected_worker_names")
 			}
 			ids = append(ids, strings.TrimSpace(s))
 		}
 	case []string:
 		ids = append(ids, values...)
 	default:
-		return nil, invalidTaskCharter("after_workers", "expected_worker_names")
+		return nil, taskbrief.Invalid("after_workers", "expected_worker_names")
 	}
 	if len(ids) > MaxWorkerPrerequisites {
-		return nil, invalidTaskCharter("after_workers", "too_many_prerequisites")
+		return nil, taskbrief.Invalid("after_workers", "too_many_prerequisites")
 	}
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		if id == "" || seen[id] {
-			return nil, invalidTaskCharter("after_workers", "empty_or_repeated_worker_name")
+			return nil, taskbrief.Invalid("after_workers", "empty_or_repeated_worker_name")
 		}
 		seen[id] = true
 	}
@@ -204,13 +205,13 @@ func validatePrerequisites(ctx context.Context, task api.WorkerTask, get func(st
 		return nil
 	}
 	if len(task.AfterWorkers) > MaxWorkerPrerequisites || task.ChildSessionID != "" || task.EffectiveScope().BaseOverlayID != "" {
-		return invalidTaskCharter("after_workers", "requires_fresh_primary_workspace")
+		return taskbrief.Invalid("after_workers", "requires_fresh_primary_workspace")
 	}
 	seen := make(map[string]bool, len(task.AfterWorkers))
 	for _, id := range task.AfterWorkers {
 		upstream, ok := get(id)
 		if !ok || upstream == nil || id == task.ID || seen[id] || upstream.ParentSessionID != task.ParentSessionID || upstream.ProjectID != task.ProjectID || upstream.WorkspaceRootID != task.WorkspaceRootID || upstream.PrimaryRootPath() != task.PrimaryRootPath() {
-			return invalidTaskCharter("after_workers", "requires_distinct_existing_sibling_jobs_in_same_root")
+			return taskbrief.Invalid("after_workers", "requires_distinct_existing_sibling_jobs_in_same_root")
 		}
 		seen[id] = true
 	}
