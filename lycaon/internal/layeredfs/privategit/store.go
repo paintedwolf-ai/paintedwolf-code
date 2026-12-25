@@ -463,7 +463,7 @@ func loadPersistedLeasesAtStartupLocked(ctx context.Context, s *RetainedObjectSt
 	leasesDir := filepath.Join(s.rootDir, "leases")
 	entries, err := os.ReadDir(leasesDir)
 	if err != nil {
-		slog.Warn("privategit: unreadable leases directory at startup; retaining objects until repaired", "path", leasesDir, "err", err)
+		slog.WarnContext(ctx, "privategit: unreadable leases directory at startup; retaining objects until repaired", "path", leasesDir, "err", err)
 		s.unreadableLeases = true
 		return nil
 	}
@@ -478,7 +478,7 @@ func loadPersistedLeasesAtStartupLocked(ctx context.Context, s *RetainedObjectSt
 		}
 		entryPath := filepath.Join(leasesDir, name)
 		if entry.IsDir() || !strings.HasSuffix(name, ".json") {
-			slog.Warn("privategit: invalid entry in leases directory at startup; retaining objects until repaired", "path", entryPath)
+			slog.WarnContext(ctx, "privategit: invalid entry in leases directory at startup; retaining objects until repaired", "path", entryPath)
 			s.unreadableLeases = true
 			continue
 		}
@@ -488,7 +488,7 @@ func loadPersistedLeasesAtStartupLocked(ctx context.Context, s *RetainedObjectSt
 		}
 		rec, seq, err := decodeAndValidatePersistedLeaseFile(entryPath, leaseID)
 		if err != nil {
-			slog.Warn("privategit: unreadable lease file at startup; retaining objects until repaired", "path", entryPath, "err", err)
+			slog.WarnContext(ctx, "privategit: unreadable lease file at startup; retaining objects until repaired", "path", entryPath, "err", err)
 			s.unreadableLeases = true
 			continue
 		}
