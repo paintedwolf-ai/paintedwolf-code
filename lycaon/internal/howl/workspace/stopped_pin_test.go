@@ -184,8 +184,8 @@ func TestRestartAfterUnfinishedCreation(t *testing.T) {
 		"empty beside a database":   {map[string][]byte{ledgerName: {}, "a.sqlite": content}, shell.Recovery},
 		"missing beside a database": {map[string][]byte{"a.sqlite": content}, shell.Unreadable},
 		"empty with a journal":      {map[string][]byte{ledgerName: {}, ledgerName + "-journal": {1}}, shell.Recovery},
-		"no database":               {map[string][]byte{ledgerName: []byte("not a database")}, shell.Recovery},
-		"cut off":                   {map[string][]byte{ledgerName: content[:len(content)/2]}, shell.Recovery},
+		"no database":               {map[string][]byte{ledgerName: []byte("not a database")}, shell.Unreadable},
+		"cut off":                   {map[string][]byte{ledgerName: content[:len(content)/2]}, shell.Unreadable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "private")
