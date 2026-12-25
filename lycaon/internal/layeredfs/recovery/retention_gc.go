@@ -194,6 +194,34 @@ func listClaimsLocked(c *Coordinator) ([]RetentionClaim, error) {
 	return out, nil
 }
 
+// listReadableClaims returns every decodable claim, skipping unreadable files so one corrupt
+// claim of another worker does not block releasing an unrelated worker's own claims.
+func (c *Coordinator) listReadableClaims() ([]RetentionClaim, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entries, err := os.ReadDir(c.retentionDir)
+	if err != nil {
+		return nil, err
+	}
+	var out []RetentionClaim
+	for _, d := range entries {
+		if d.IsDir() || !strings.HasSuffix(d.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(c.retentionDir, d.Name()))
+		if err != nil {
+			continue
+		}
+		var cl RetentionClaim
+		if err := decodeVersionedJSON(raw, &cl); err != nil {
+			continue
+		}
+		out = append(out, cl)
+	}
+	slices.SortFunc(out, func(a, b RetentionClaim) int { return strings.Compare(a.ClaimID, b.ClaimID) })
+	return out, nil
+}
+
 // EvictDisposableWorkingMaterial removes disposable working upper/runtime storage ONLY when a
 // complete retained checkpoint can rebuild the worker's result and no unsealed mutations exist.
 func (c *Coordinator) EvictDisposableWorkingMaterial(ctx context.Context, workerID, viewID, backingDir string) (*EvictionReport, error) {

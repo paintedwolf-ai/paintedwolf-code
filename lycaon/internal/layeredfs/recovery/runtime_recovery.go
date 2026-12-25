@@ -301,7 +301,7 @@ func (c *Coordinator) ReleaseWorkerResult(workerID string) error {
 	if len(idents) > 0 {
 		return fmt.Errorf("%w: worker %s still has %d recorded views", ErrUnresolvedSettlement, workerID, len(idents))
 	}
-	claims, err := c.ListClaims()
+	claims, err := c.listReadableClaims()
 	if err != nil {
 		return err
 	}
@@ -320,7 +320,7 @@ func (c *Coordinator) ReleaseWorkerResult(workerID string) error {
 
 // releaseStackedClaims drops what a materialized stacked child held on its parents.
 func (c *Coordinator) releaseStackedClaims(workerID string) error {
-	claims, err := c.ListClaims()
+	claims, err := c.listReadableClaims()
 	if err != nil {
 		return err
 	}

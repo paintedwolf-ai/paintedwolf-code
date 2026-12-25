@@ -35,7 +35,7 @@ func discoverRecordedViews(ctx context.Context, branchRoot string) ([]discovered
 	var refused []recovery.WorkerRuntimeReport
 	seen := make(map[string]struct{})
 	for _, tree := range trees {
-		view, ok, err := recordedViewForBranch(branchRoot, tree.JobID, tree.Root)
+		view, ok, err := recordedViewForBranch(ctx, branchRoot, tree.JobID, tree.Root)
 		if err != nil {
 			refused = append(refused, recovery.RefusedReport(tree.JobID, "", err))
 			seen[tree.JobID] = struct{}{}
@@ -108,35 +108,44 @@ func connectionMountPaths(connections []adapter.RecordedConnection) []string {
 	return paths
 }
 
-// brokenRecordOfNothing reports a record that can never be read again beside neither a tree nor a mounted
-// view's files. Such a branch goes like one without a record: what recovery holds for its worker has
-// records of its own. A read that only failed this time, or any file left, keeps the branch.
-func brokenRecordOfNothing(branchRoot, root string, readErr error) (bool, error) {
+// brokenRecordOfNothing reports a record that can never be read again beside neither files in the tree
+// nor a mounted view's files. Such a branch goes like one without a record: what recovery holds for its
+// worker has records of its own. A read that only failed this time, or any file left, keeps the branch.
+func brokenRecordOfNothing(ctx context.Context, branchRoot, root string, readErr error) (bool, error) {
 	if !errors.Is(readErr, recovery.ErrCorruptRecoveryMetadata) {
 		return false, nil
 	}
 	projectKey, name := branchIdentity(root)
-	for _, place := range []string{root, filepath.Join(branchRoot, adapterRuntimeDirName, projectKey, name)} {
-		_, err := os.Lstat(place)
-		if err == nil {
-			return false, nil
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return false, err
-		}
+	viewDir := filepath.Join(branchRoot, adapterRuntimeDirName, projectKey, name)
+	if _, err := os.Lstat(viewDir); err == nil {
+		return false, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, err
 	}
-	return true, nil
+	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	} else if err != nil {
+		return false, err
+	}
+	if err := RefuseMountedBranch(root); err != nil {
+		return false, err
+	}
+	hasFiles, err := holdsFiles(ctx, root)
+	if err != nil {
+		return false, nil //nolint:nilerr // An unreadable tree stays; the caller returns the corrupt-record error.
+	}
+	return !hasFiles, nil
 }
 
 // recordedViewForBranch reports a branch's mounted view from its job metadata. Materialized
 // trees need no settlement: nothing but their own tree holds their state.
-func recordedViewForBranch(branchRoot, jobID, root string) (recovery.RecordedView, bool, error) {
+func recordedViewForBranch(ctx context.Context, branchRoot, jobID, root string) (recovery.RecordedView, bool, error) {
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
 	if errors.Is(err, os.ErrNotExist) {
 		return recovery.RecordedView{}, false, nil
 	}
 	if err != nil {
-		if empty, placeErr := brokenRecordOfNothing(branchRoot, root, err); placeErr != nil || empty {
+		if empty, placeErr := brokenRecordOfNothing(ctx, branchRoot, root, err); placeErr != nil || empty {
 			return recovery.RecordedView{}, false, placeErr
 		}
 		return recovery.RecordedView{}, false, err
@@ -293,7 +302,7 @@ func (m *Manager) SettleBranchRuntime(ctx context.Context, root string) error {
 		return m.settleMaterializedRuntime(ctx, root)
 	}
 	name := jobIDForBranch(root)
-	view, recorded, err := recordedViewForBranch(m.branchRoot, name, root)
+	view, recorded, err := recordedViewForBranch(ctx, m.branchRoot, name, root)
 	if err != nil {
 		return &recovery.RuntimeBlockedError{Report: recovery.RefusedReport(name, "", err)}
 	}
