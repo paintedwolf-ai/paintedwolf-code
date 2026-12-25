@@ -361,9 +361,23 @@ func TestRefusedCancelLeavesAnInterruptedInstallInPlace(t *testing.T) {
 			for _, place := range places {
 				before[place], _ = fspath.EntryIdentity(place)
 			}
-			engine := NewPromotionEngine(f.reopen(t), nil)
+			reg = f.reopen(t)
+			engine := NewPromotionEngine(reg, nil)
 			if _, err := engine.Cancel(t.Context(), f.projectID); err == nil {
 				t.Fatal("cancel accepted a changed copy")
+			}
+			named := ""
+			if before[f.destination] == "" {
+				named = stage
+			}
+			one, err := reg.Get(t.Context(), f.projectID)
+			testutil.FailErr(t, "read project", err)
+			all, err := reg.List(t.Context())
+			testutil.FailErr(t, "list projects", err)
+			for _, p := range []Project{*one, all[0]} {
+				if p.LeftoverDraft != named || p.Promotion.RecoveryCode != PromotionRecoveryStepFailed {
+					t.Errorf("project names %q (%s), want %q", p.LeftoverDraft, p.Promotion.RecoveryCode, named)
+				}
 			}
 			for _, place := range places {
 				after, _ := fspath.EntryIdentity(place)
@@ -376,7 +390,7 @@ func TestRefusedCancelLeavesAnInterruptedInstallInPlace(t *testing.T) {
 			}
 			p, err := engine.Cancel(t.Context(), f.projectID)
 			testutil.FailErr(t, "cancel", err)
-			if empty, err := dirIsEmpty(f.destination); !p.IsDraft || p.Promotion != nil || err != nil || !empty {
+			if empty, err := dirIsEmpty(f.destination); !p.IsDraft || p.Promotion != nil || p.LeftoverDraft != "" || err != nil || !empty {
 				t.Fatalf("canceled project = %#v, chosen folder empty = %t, %v", p, empty, err)
 			}
 		})

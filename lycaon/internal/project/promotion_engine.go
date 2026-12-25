@@ -186,22 +186,28 @@ func (e *PromotionEngine) Run(ctx context.Context, projectID string) (*Project, 
 			}
 		}
 		if err != nil {
-			if isPromotionStoreFailure(err) {
-				return nil, err
-			}
-			code := promotionRecoveryCode(err)
-			if _, advErr := e.registry.AdvancePromotion(
-				context.WithoutCancel(ctx), projectID, promotion.Phase, promotion.Phase,
-				promotion.SourceSHA256, promotion.ManifestSHA256, code,
-			); advErr != nil && !isWhollyExemptBookkeepingError(advErr) {
-				return nil, fmt.Errorf("record promotion failure (%w): %w", err, advErr)
-			}
-			return nil, &PromotionStepError{Phase: promotion.Phase, Code: code, Err: err}
+			return nil, e.recordStop(ctx, promotion, err)
 		}
 		if p != nil && p.Promotion == nil {
 			return p, nil
 		}
 	}
+}
+
+// recordStop keeps the phase of a promotion that a step could not finish, with
+// the reason, and returns the error its caller reports.
+func (e *PromotionEngine) recordStop(ctx context.Context, promotion *Promotion, err error) error {
+	if isPromotionStoreFailure(err) {
+		return err
+	}
+	code := promotionRecoveryCode(err)
+	if _, advErr := e.registry.AdvancePromotion(
+		context.WithoutCancel(ctx), promotion.ProjectID, promotion.Phase, promotion.Phase,
+		promotion.SourceSHA256, promotion.ManifestSHA256, code,
+	); advErr != nil && !isWhollyExemptBookkeepingError(advErr) {
+		return fmt.Errorf("record promotion failure (%w): %w", err, advErr)
+	}
+	return &PromotionStepError{Phase: promotion.Phase, Code: code, Err: err}
 }
 
 // Cancel removes an uncommitted intent and restores the chosen empty folder.
@@ -215,20 +221,19 @@ func (e *PromotionEngine) Cancel(ctx context.Context, projectID string) (*Projec
 	}
 	switch promotion.Phase {
 	case PromotionQueued:
-		if err := restoreDestinationAfterInterruptedStage(promotion); err != nil {
-			return nil, err
-		}
-		if err := os.RemoveAll(promotion.StagePath); err != nil {
-			return nil, err
+		err = restoreDestinationAfterInterruptedStage(promotion)
+		if err == nil {
+			err = os.RemoveAll(promotion.StagePath)
 		}
 	case PromotionStaged, PromotionInstalled:
-		if err := rollbackInstall(ctx, promotion); err != nil {
-			return nil, err
-		}
+		err = rollbackInstall(ctx, promotion)
 	case PromotionCommitted:
 		return nil, fmt.Errorf("%w: committed promotion cannot be canceled", ErrPromotionPhase)
 	default:
 		return nil, fmt.Errorf("%w: unknown phase %q", ErrPromotionPhase, promotion.Phase)
+	}
+	if err != nil {
+		return nil, e.recordStop(ctx, promotion, err)
 	}
 	return e.registry.CancelPromotion(ctx, projectID)
 }
