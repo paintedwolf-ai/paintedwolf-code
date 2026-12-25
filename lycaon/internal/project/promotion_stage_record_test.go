@@ -273,3 +273,88 @@ func verifyStageAction(
 		t.Fatalf("leftover draft = %q want %q", got.LeftoverDraft, stage)
 	}
 }
+
+// TestPromotionCancelDoesNotBlockWriteTransactionOnDiskLookup verifies that
+// recording a cancel or stop in SQLite never inspects project folders inside
+// the write transaction: a hung disk lookup does not block other chats' DB
+// writes, the cancel is durably saved across a restart, and LeftoverDraft is
+// reported afterwards when the project is read outside any transaction.
+func TestPromotionCancelDoesNotBlockWriteTransactionOnDiskLookup(t *testing.T) {
+	f, reg := newPromotionCrashFixture(t)
+	stopPromotionAt(t, f, reg, string(PromotionStaged), true)
+	reg = f.reopen(t)
+
+	other, err := reg.Create(t.Context(), CreateParams{Draft: true})
+	testutil.FailErr(t, "create second project", err)
+
+	stage, _ := promotionPaths(f.projectID, f.destination)
+	testutil.FailErr(t, "add user file to stage", os.WriteFile(filepath.Join(stage, "theirs.txt"), []byte("keep"), 0o600))
+
+	entered := make(chan struct{})
+	unblock := make(chan struct{})
+	reg.leftoverDraftFn = func(p *Project) (string, error) {
+		if p.ID == f.projectID {
+			select {
+			case <-entered:
+			default:
+				close(entered)
+			}
+			<-unblock
+		}
+		return leftoverDraft(p)
+	}
+
+	// Start a read that blocks on the hung disk lookup outside any write tx.
+	getDone := make(chan *Project, 1)
+	getErrCh := make(chan error, 1)
+	go func() {
+		p, getErr := reg.Get(t.Context(), f.projectID)
+		getErrCh <- getErr
+		getDone <- p
+	}()
+	<-entered
+
+	// Recording the cancel and stop must commit immediately without touching disk.
+	updated, err := reg.RequestPromotionCancel(t.Context(), f.projectID)
+	testutil.FailErr(t, "request cancel while disk lookup is hung", err)
+	if !updated.CancelRequested {
+		t.Fatal("expected cancel_requested to be recorded")
+	}
+	stopped, err := reg.RecordPromotionStop(t.Context(), f.projectID, PromotionStaged, PromotionRecoveryStepFailed)
+	testutil.FailErr(t, "record stop while disk lookup is hung", err)
+	if stopped.RecoveryCode != PromotionRecoveryStepFailed {
+		t.Fatalf("recovery code = %q want %q", stopped.RecoveryCode, PromotionRecoveryStepFailed)
+	}
+
+	// Another chat/project can still write to the database without blocking.
+	newName := "other chat still writes"
+	patched, err := reg.Patch(t.Context(), other.ID, PatchParams{Name: &newName})
+	testutil.FailErr(t, "write second project while disk lookup is hung", err)
+	if patched.Name != newName {
+		t.Fatalf("second project name = %q want %q", patched.Name, newName)
+	}
+
+	// Unblock the hung read before reopening the store, and confirm both the
+	// cancel and the second project's write survived a restart and LeftoverDraft
+	// is reported outside the transaction.
+	close(unblock)
+	testutil.FailErr(t, "unblocked get", <-getErrCh)
+	<-getDone
+
+	reopened := f.reopen(t)
+	stored, err := reopened.GetPromotion(t.Context(), f.projectID)
+	testutil.FailErr(t, "read promotion after restart", err)
+	if !stored.CancelRequested || stored.RecoveryCode != PromotionRecoveryStepFailed {
+		t.Fatalf("stored promotion after restart = %#v want cancel_requested=true step_failed", stored)
+	}
+	after, err := reopened.Get(t.Context(), f.projectID)
+	testutil.FailErr(t, "read project after restart", err)
+	if after.LeftoverDraft != stage {
+		t.Fatalf("leftover draft after restart = %q want %q", after.LeftoverDraft, stage)
+	}
+	otherAfter, err := reopened.Get(t.Context(), other.ID)
+	testutil.FailErr(t, "read second project after restart", err)
+	if otherAfter.Name != newName {
+		t.Fatalf("second project after restart = %q want %q", otherAfter.Name, newName)
+	}
+}
