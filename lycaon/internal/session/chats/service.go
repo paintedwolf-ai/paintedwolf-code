@@ -37,8 +37,6 @@ type Sessions interface {
 	UpdateSession(ctx context.Context, id string, fn func(*api.Session)) error
 }
 
-type Policy interface {
-}
 type Workers interface {
 	AbortAllWorkers(context.Context, string, string, string) error
 }
@@ -55,7 +53,6 @@ type Service struct {
 	Drafts     *draftqueue.Service
 
 	sessionStore  Sessions
-	policy        Policy
 	prompt        *promptstate.MutexRegistry
 	queue         *queue.Store
 	resources     *resourcelifecycle.Registry
@@ -66,8 +63,8 @@ type Service struct {
 	onUnavailable func(ctx context.Context, sessionID string)
 }
 
-func New(sessionStore Sessions, policy Policy, prompt *promptstate.MutexRegistry, queue *queue.Store, resources *resourcelifecycle.Registry, l Lifecycle) *Service {
-	return &Service{sessionStore: sessionStore, policy: policy, prompt: prompt, queue: queue, resources: resources, Gate: l.Gate, Captures: l.Captures, Naming: l.Naming, Research: l.Research, Protection: l.Protection, Recovery: l.Recovery, Rewinds: l.Rewinds, Drafts: l.Drafts}
+func New(sessionStore Sessions, prompt *promptstate.MutexRegistry, queue *queue.Store, resources *resourcelifecycle.Registry, l Lifecycle) *Service {
+	return &Service{sessionStore: sessionStore, prompt: prompt, queue: queue, resources: resources, Gate: l.Gate, Captures: l.Captures, Naming: l.Naming, Research: l.Research, Protection: l.Protection, Recovery: l.Recovery, Rewinds: l.Rewinds, Drafts: l.Drafts}
 }
 
 func (m *Service) SetWorkers(workers Workers)                 { m.workers = workers }

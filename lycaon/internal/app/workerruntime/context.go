@@ -26,8 +26,7 @@ import (
 func (r *Runtime) configureWorkflow(deps Dependencies) error {
 	deps.Sessions.Manager.SetWorkflowDomains(&session.WorkflowDomains{
 		Runs: deps.Workflows.Store.Runs, Policy: deps.Workflows.Manager.Policy,
-		Ambient: deps.Workflows.Manager.Ambient, Blueprints: deps.Workflows.Manager.Blueprints,
-		Batch: deps.Workflows.Manager.Batch, Slash: deps.Workflows.Manager.Slash,
+		Ambient: deps.Workflows.Manager.Ambient, Batch: deps.Workflows.Manager.Batch, Slash: deps.Workflows.Manager.Slash,
 		Requests: deps.Workflows.Manager.Requests, Feedback: deps.Workflows.Manager.Feedback,
 		Transcript: deps.Workflows.Manager.Transcript, Asks: deps.Workflows.Manager.Asks,
 		Fanout: deps.Workflows.Manager.Fanout, Phases: deps.Workflows.Manager.Phases,

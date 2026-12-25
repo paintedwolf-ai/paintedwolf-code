@@ -2,7 +2,7 @@ package watch
 
 import "testing"
 
-func TestOnlyAdmittedUnsettledRunsAreIsActive(t *testing.T) {
+func TestOnlyAdmittedUnsettledRunsAreActive(t *testing.T) {
 	statuses := []WatchRunStatus{RunPending, RunQueued, RunRunning, RunWaitingForOwner, RunCompleted, RunFailed, RunFenced,
 		RunCanceled, RunSkippedOverlap, RunSkippedUnchanged, RunSkippedDailyCap, RunSkippedBusy, RunMissed}
 	for _, status := range statuses {
