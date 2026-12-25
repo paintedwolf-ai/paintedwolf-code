@@ -193,7 +193,8 @@ func TestReleasedPassStaysInItsFolder(t *testing.T) {
 	for _, query := range releasedPassQueries[:4] {
 		out, res, err := recordtest.Query(t.Context(), readers, false, query)
 		testutil.FailErr(t, query, err)
-		if strings.TrimSpace(out) != "" || len(res.Coverage) != 0 {
+		// All that is known about that folder is that nothing scanned it.
+		if strings.TrimSpace(out) != "" || slices.ContainsFunc(res.Coverage, func(gap recordrelations.CoverageEntry) bool { return gap.Reason != recordrelations.ReasonNotStarted }) {
 			t.Fatalf("%s = %q with %+v in another folder", query, out, res.Coverage)
 		}
 	}

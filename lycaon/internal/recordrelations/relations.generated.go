@@ -944,14 +944,14 @@ func (r SystemInfoRow) isUntrusted() bool { return false }
 // WorkerPathsRow is one row of worker_paths.
 type WorkerPathsRow struct {
 	TaskId string
-	RootId string
+	RootId *string
 	Path   string
 	Kind   string
 	// RowUntrusted marks whether this row carries untrusted content.
 	RowUntrusted bool
 }
 
-func (r WorkerPathsRow) values() []any     { return []any{r.TaskId, r.RootId, r.Path, r.Kind} }
+func (r WorkerPathsRow) values() []any     { return []any{r.TaskId, text(r.RootId), r.Path, r.Kind} }
 func (r WorkerPathsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // WorkerReportsRow is one row of worker_reports.
