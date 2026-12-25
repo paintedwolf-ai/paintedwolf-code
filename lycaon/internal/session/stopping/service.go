@@ -24,17 +24,18 @@ type Sessions interface {
 
 type Submissions interface {
 	CancelQueuedPromptSubmissions(ctx context.Context, ids []string) error
-	GetPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, error)
 	InterruptPromptSubmissionsBySession(ctx context.Context, sessionID string) error
 	InterruptRunningPromptSubmissionsBySession(ctx context.Context, sessionID string) error
-	ListRunnablePromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error)
+	ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error)
 	OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error)
+	ReturnStoppedPromptSubmissions(ctx context.Context, sessionID string) ([]string, error)
 }
 
 // Service drains stopped runtimes before recording workflow and idle boundaries.
 type Service struct {
 	sessionStore         Sessions
 	submissionStore      Submissions
+	transcript           Transcript
 	gate                 *lifecycle.State
 	execution            *execution.Lifetime
 	chats                *chats.Service
@@ -48,13 +49,14 @@ type Service struct {
 	checkpointStop       CheckpointStop
 	watchStop            WatchStop
 	progress             progress.Store
+	promptNotRestored    string
 	turnReleaseTimeout   time.Duration
 	workerReleaseTimeout time.Duration
 }
 
-func New(sessionStore Sessions, submissionStore Submissions, gate *lifecycle.State, execution *execution.Lifetime, chats *chats.Service, queue *queue.Store, drafts *draftqueue.Service, interruptions *execution.Recovery, status *execution.Status) *Service {
+func New(sessionStore Sessions, submissionStore Submissions, transcript Transcript, gate *lifecycle.State, execution *execution.Lifetime, chats *chats.Service, queue *queue.Store, drafts *draftqueue.Service, interruptions *execution.Recovery, status *execution.Status) *Service {
 	return &Service{
-		sessionStore: sessionStore, submissionStore: submissionStore,
+		sessionStore: sessionStore, submissionStore: submissionStore, transcript: transcript,
 		gate:                 gate,
 		execution:            execution,
 		chats:                chats,

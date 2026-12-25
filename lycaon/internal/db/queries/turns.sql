@@ -20,15 +20,23 @@ FROM turns
 JOIN turn_submissions ON turn_submissions.turn_id = turns.id
 WHERE turn_submissions.submission_id = ? AND turns.status = 'recovering';
 
--- An interrupted turn runs again with every receipt it opened with.
--- name: ListRecoveringTurnReceipts :many
-SELECT receipt.id
-FROM turn_submissions member
-JOIN turns ON turns.id = member.turn_id
-JOIN turn_submissions opening ON opening.turn_id = member.turn_id
-JOIN prompt_submissions receipt ON receipt.id = opening.submission_id
-WHERE member.submission_id = ? AND turns.status = 'recovering' AND receipt.status = 'queued'
-ORDER BY opening.position;
+-- What each pending prompt opened: its turn, which every message of several
+-- prompts has, or the message stored under its own id. Empty when it opened
+-- nothing yet.
+-- name: ListPendingPromptOpenings :many
+SELECT receipt.id, receipt.status,
+       CAST(COALESCE(member.turn_id, message.id, '') AS TEXT) AS opening,
+       CAST(COALESCE(turns.status, '') AS TEXT) AS turn_status
+FROM prompt_submissions receipt
+LEFT JOIN turn_submissions member ON member.submission_id = receipt.id
+LEFT JOIN turns ON turns.id = member.turn_id
+LEFT JOIN messages message ON message.session_id = receipt.session_id AND message.id = receipt.id
+WHERE receipt.session_id = ? AND receipt.status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND receipt.origin = 'user'
+ORDER BY member.position, receipt.admission_seq;
 
 -- name: InsertTurn :exec
 INSERT INTO turns (
@@ -182,23 +190,37 @@ WHERE status = 'running' AND phase = 'finalizing'
       WHERE turns.active_attempt_id = turn_attempts.id AND turns.status = 'complete'
   );
 
--- name: CompleteSubmissionsForRecoveredTurns :exec
+-- name: CloseSubmissionsOfEndedTurns :exec
 UPDATE prompt_submissions
-SET status = 'complete',
+SET status = (
+        SELECT turns.status
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
     result_json = (
         SELECT turns.result_json
         FROM turn_submissions
         JOIN turns ON turns.id = turn_submissions.turn_id
         WHERE turn_submissions.submission_id = prompt_submissions.id
-          AND turns.status = 'complete'
     ),
-    error = '', completed_at = ?
+    error = (
+        SELECT turns.error
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
+    completed_at = ?
 WHERE status = 'running' AND EXISTS (
     SELECT 1
     FROM turn_submissions
     JOIN turns ON turns.id = turn_submissions.turn_id
     WHERE turn_submissions.submission_id = prompt_submissions.id
-      AND turns.status = 'complete'
+      AND turns.status NOT IN (
+          -- codegen:TurnStatus.unpublished:start
+          'running', 'recovering'
+          -- codegen:TurnStatus.unpublished:end
+      )
 );
 
 -- name: InterruptRunningTurnAttempts :exec

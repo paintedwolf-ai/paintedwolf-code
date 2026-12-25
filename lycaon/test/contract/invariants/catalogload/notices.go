@@ -1,6 +1,7 @@
 package catalogload
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/preflight"
+	"github.com/lycaon/lycaon/internal/session/stopping"
 	"github.com/lycaon/lycaon/internal/session/turnsettlement"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -99,6 +101,18 @@ var noticeClosure = []invariants.Invariant{{
 		surfaceClosure(r, "closeout_blocked", raised, noticeSurfaceCodes(notices(r), "closeout_blocked"), func(string) bool { return false })
 	},
 }, {
+	// Every notice a stop leaves in the chat has visible copy, and every
+	// transcript notice is one a stop leaves.
+	Name:    "user-notice-transcript-closure",
+	Anchors: []invariants.Anchor{invariants.Func("internal/session/stopping", "NoticeCodes")},
+	Check: func(r *invariants.Run) {
+		raised := map[string]bool{}
+		for _, code := range stopping.NoticeCodes() {
+			raised[code] = true
+		}
+		surfaceClosure(r, "transcript", raised, noticeSurfaceCodes(notices(r), "transcript"), func(string) bool { return false })
+	},
+}, {
 	// HTTP notices are raised by handlers or handed to them as typed values;
 	// a few are raised outside writeError by design.
 	Name:    "user-notice-http-closure",
@@ -134,7 +148,7 @@ var noticeClosure = []invariants.Invariant{{
 				r.Report("the ledger declares %s, which has no user notice", code)
 			}
 		}
-		for _, code := range turnsettlement.NoticeCodes() {
+		for _, code := range slices.Concat(turnsettlement.NoticeCodes(), stopping.NoticeCodes()) {
 			declared[code] = true
 		}
 		for code := range cfg.UserNotices {

@@ -119,6 +119,9 @@ func (sub *sqlSubmissions) InterruptPromptSubmissionsBySession(ctx context.Conte
 	}); err != nil {
 		return fmt.Errorf("cancel queued prompt submissions for session: %w", err)
 	}
+	if err := interruptCanceledTurns(ctx, queries); err != nil {
+		return err
+	}
 	if _, err := queries.InterruptRunningPromptSubmissionsBySession(ctx, db.InterruptRunningPromptSubmissionsBySessionParams{
 		CompletedAt: now, SessionID: sessionID,
 	}); err != nil {
@@ -148,6 +151,47 @@ func (sub *sqlSubmissions) InterruptRunningPromptSubmissionsBySession(ctx contex
 		return fmt.Errorf("commit running prompt interruption: %w", err)
 	}
 	return nil
+}
+
+// ReturnStoppedPromptSubmissions lets every claimed prompt wait again that a stop
+// met before its turn was at work. It returns those that had opened nothing; the
+// others wait to run an interrupted turn again. A waiting host turn has no text
+// of a person to keep, so it is canceled here and its turn ends.
+func (sub *sqlSubmissions) ReturnStoppedPromptSubmissions(ctx context.Context, sessionID string) ([]string, error) {
+	tx, err := sub.core.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin the return of stopped prompts: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	queries := sub.core.queries.WithTx(tx)
+	if _, err := queries.CancelQueuedHostPromptSubmissionsBySession(ctx, db.CancelQueuedHostPromptSubmissionsBySessionParams{
+		CompletedAt: db.NullString(time.Now().UTC().Format(time.RFC3339Nano)), SessionID: sessionID,
+	}); err != nil {
+		return nil, fmt.Errorf("cancel waiting host turns: %w", err)
+	}
+	if err := interruptCanceledTurns(ctx, queries); err != nil {
+		return nil, err
+	}
+	pending, err := queries.ListPendingPromptOpenings(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list what the stopped prompts opened: %w", err)
+	}
+	var unopened []string
+	for _, row := range pending {
+		if row.Status != string(PromptSubmissionRunning) || row.Opening != "" && row.TurnStatus != string(TurnStatusRecovering) {
+			continue
+		}
+		if err := queries.ReturnPromptSubmission(ctx, row.ID); err != nil {
+			return nil, fmt.Errorf("return stopped prompt %s: %w", row.ID, err)
+		}
+		if row.Opening == "" {
+			unopened = append(unopened, row.ID)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit the return of stopped prompts: %w", err)
+	}
+	return unopened, nil
 }
 
 // RecoverPromptSubmissions returns the person prompts and host turns that run

@@ -1327,6 +1327,7 @@ export const MESSAGE_KIND_GROUPS = {
   worker_continuation: [],
   worker_decision_answer: [],
   closeout_blocked: ["structured_host_remedy"],
+  prompt_not_restored: [],
 } as const satisfies Record<MessageKind, readonly MessageKindGroup[]>;
 
 /** Whether value is a MessageKind this build knows. */

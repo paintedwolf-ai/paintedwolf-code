@@ -29,6 +29,25 @@ func (q *Queries) BumpSessionTranscriptSeq(ctx context.Context, id string) error
 	return err
 }
 
+const cancelQueuedHostPromptSubmissionsBySession = `-- name: CancelQueuedHostPromptSubmissionsBySession :execrows
+UPDATE prompt_submissions
+SET status = 'canceled', error = 'session stopped before the host turn ran', completed_at = ?
+WHERE session_id = ? AND status = 'queued' AND origin != 'user'
+`
+
+type CancelQueuedHostPromptSubmissionsBySessionParams struct {
+	CompletedAt sql.NullString `json:"completed_at"`
+	SessionID   string         `json:"session_id"`
+}
+
+func (q *Queries) CancelQueuedHostPromptSubmissionsBySession(ctx context.Context, arg CancelQueuedHostPromptSubmissionsBySessionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, cancelQueuedHostPromptSubmissionsBySession, arg.CompletedAt, arg.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const cancelQueuedPromptSubmission = `-- name: CancelQueuedPromptSubmission :execrows
 UPDATE prompt_submissions
 SET status = 'canceled', error = 'removed from the next-turn queue before it ran', completed_at = ?
@@ -3609,6 +3628,17 @@ WHERE status = 'running' AND origin = 'user'
 
 func (q *Queries) RequeueRunningUserPromptSubmissions(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, requeueRunningUserPromptSubmissions)
+	return err
+}
+
+const returnPromptSubmission = `-- name: ReturnPromptSubmission :exec
+UPDATE prompt_submissions
+SET status = 'queued', claim_token = NULL, started_at = NULL
+WHERE id = ? AND status = 'running'
+`
+
+func (q *Queries) ReturnPromptSubmission(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, returnPromptSubmission, id)
 	return err
 }
 

@@ -1,13 +1,16 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 // PutPromptSubmission inserts or replays one admission receipt.
@@ -103,30 +106,52 @@ func (sub *sqlSubmissions) GetPromptSubmission(ctx context.Context, id string) (
 }
 
 // OpenedReceipts lists the waiting receipts an interrupted turn or a stored
-// message opened with, the given one among them. A receipt that opened nothing
-// yet has none.
+// message opened with, in its order, the given one among them. A receipt that
+// opened nothing yet has none.
 func (sub *sqlSubmissions) OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error) {
-	receipts, err := sub.core.queries.ListRecoveringTurnReceipts(ctx, submissionID)
+	pending, err := sub.core.queries.ListPendingPromptOpenings(ctx, sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("list the receipts of an interrupted turn: %w", err)
+		return nil, fmt.Errorf("list what the pending prompts opened: %w", err)
 	}
-	if len(receipts) > 0 {
-		return receipts, nil
-	}
-	_, err = sub.core.queries.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{SessionID: sessionID, ID: submissionID})
-	if db.IsNoRows(err) {
+	at := slices.IndexFunc(pending, func(row db.ListPendingPromptOpeningsRow) bool { return row.ID == submissionID })
+	if at < 0 || pending[at].Opening == "" {
 		return nil, nil
 	}
-	if err != nil {
-		return nil, fmt.Errorf("find the message of a prompt submission: %w", err)
+	var receipts []string
+	for _, row := range pending {
+		if row.Opening == pending[at].Opening && row.Status == string(PromptSubmissionQueued) {
+			receipts = append(receipts, row.ID)
+		}
 	}
-	return []string{submissionID}, nil
+	return receipts, nil
+}
+
+// ListQueuedUserPromptSubmissions lists the waiting prompts of people, in
+// admission order, and no host turn.
+func (sub *sqlSubmissions) ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]PromptSubmission, error) {
+	pending, err := sub.core.queries.ListPendingPromptOpenings(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list the pending prompts: %w", err)
+	}
+	var waiting []PromptSubmission
+	for _, row := range pending {
+		if row.Status != string(PromptSubmissionQueued) {
+			continue
+		}
+		prompt, err := sub.GetPromptSubmission(ctx, row.ID)
+		if err != nil {
+			return nil, err
+		}
+		waiting = append(waiting, *prompt)
+	}
+	slices.SortFunc(waiting, func(a, b PromptSubmission) int { return cmp.Compare(a.AdmissionSeq, b.AdmissionSeq) })
+	return waiting, nil
 }
 
 func (sub *sqlSubmissions) ListRunnablePromptSubmissions(ctx context.Context, sessionID string) ([]PromptSubmission, error) {
 	rows, err := sub.core.queries.ListRunnablePromptSubmissionsBySession(ctx, sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("list queued user prompt submissions: %w", err)
+		return nil, fmt.Errorf("list runnable prompt submissions: %w", err)
 	}
 	out := make([]PromptSubmission, 0, len(rows))
 	for _, row := range rows {
@@ -367,8 +392,20 @@ func (sub *sqlSubmissions) CancelQueuedPromptSubmissions(ctx context.Context, id
 			return fmt.Errorf("cancel queued prompt submission %s: %w", id, err)
 		}
 	}
+	if err := interruptCanceledTurns(ctx, queries); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit queued prompt cancellations: %w", err)
+	}
+	return nil
+}
+
+// interruptCanceledTurns ends the interrupted turns whose prompts were canceled
+// in the same transaction, so none of them reads as work still to come.
+func interruptCanceledTurns(ctx context.Context, queries *db.Queries) error {
+	if err := queries.InterruptTurnsOfCanceledSubmissions(ctx, timelayout.Format(time.Now().UTC())); err != nil {
+		return fmt.Errorf("end the turns of canceled prompts: %w", err)
 	}
 	return nil
 }

@@ -4,10 +4,13 @@ package queue
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/lycaon/lycaon/internal/slash"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -26,6 +29,8 @@ type draft struct {
 	hold         bool
 	sending      []string
 	revision     uint64
+	// taken lists the prompts of the latest claimed turn in its order.
+	taken []string
 }
 
 var ErrRevisionConflict = errors.New("queue draft revision conflict")
@@ -63,7 +68,7 @@ func New() *Store {
 }
 
 // AppendOrdered inserts a receipt at its durable admission position.
-func (s *Store) AppendOrdered(sessionID, itemID, submittedBy, text string, admissionSeq int64, createdAt time.Time) api.QueueDraft {
+func (s *Store) AppendOrdered(sessionID, itemID, submittedBy, text string, admissionSeq int64, createdAt time.Time, waiting func() bool) api.QueueDraft {
 	s.mu.Lock()
 	defer s.finishMutation(sessionID)
 	if itemID == "" {
@@ -77,6 +82,9 @@ func (s *Store) AppendOrdered(sessionID, itemID, submittedBy, text string, admis
 		if it.ID == itemID {
 			return d.snapshot()
 		}
+	}
+	if waiting != nil && !waiting() {
+		return d.snapshot()
 	}
 	if admissionSeq <= 0 {
 		for _, seq := range d.admissionSeq {
@@ -104,6 +112,31 @@ func (s *Store) AppendOrdered(sessionID, itemID, submittedBy, text string, admis
 	d.admissionSeq[itemID] = admissionSeq
 	d.normalizeGroups()
 	return d.bump()
+}
+
+// Claim runs commit, which takes waiting prompts for a turn, and removes them
+// from the draft when it did. AppendOrdered asks under the same lock whether a
+// prompt still waits, so a prompt is taken or a draft, never both.
+func (s *Store) Claim(sessionID string, ids []string, commit func() (bool, error)) (removed bool, err error) {
+	s.mu.Lock()
+	defer s.finishMutation(sessionID)
+	taken, err := commit()
+	d := s.sessions[sessionID]
+	if err != nil || !taken || d == nil {
+		return false, err
+	}
+	before := len(d.items)
+	d.items = slices.DeleteFunc(d.items, func(item api.QueueItem) bool { return slices.Contains(ids, item.ID) })
+	if len(d.items) == before {
+		return false, nil
+	}
+	d.sending = slices.DeleteFunc(d.sending, func(id string) bool { return slices.Contains(ids, id) })
+	for _, id := range ids {
+		delete(d.admissionSeq, id)
+	}
+	d.normalizeGroups()
+	d.revision++
+	return true, nil
 }
 
 // Has reports whether the session's draft currently holds the given item id.
@@ -327,6 +360,33 @@ func (s *Store) SetHold(sessionID string, expectedRevision uint64, hold bool) (a
 	})
 }
 
+// ReturnTurn puts the prompts of a turn that never opened back at the front, as
+// one turn in the order it was taken in, and holds the draft so that only the
+// person starts it again.
+func (s *Store) ReturnTurn(sessionID string, ids []string) api.QueueDraft {
+	s.mu.Lock()
+	defer s.finishMutation(sessionID)
+	d := s.ensure(sessionID)
+	if len(ids) == 0 {
+		return d.snapshot()
+	}
+	turn := d.itemsByID(ids)
+	slices.SortStableFunc(turn, func(a, b api.QueueItem) int {
+		return slices.Index(d.taken, a.ID) - slices.Index(d.taken, b.ID)
+	})
+	if len(turn) > 1 {
+		group := uuid.NewString()
+		for i := range turn {
+			turn[i].GroupID = group
+		}
+	}
+	rest := slices.DeleteFunc(d.items, func(item api.QueueItem) bool { return slices.Contains(ids, item.ID) })
+	d.items = slices.Concat(turn, rest)
+	d.hold = true
+	d.normalizeGroups()
+	return d.bump()
+}
+
 // RequestSend durably reserves the head group for in-turn delivery.
 func (s *Store) RequestSend(
 	sessionID string,
@@ -345,7 +405,7 @@ func (s *Store) RequestSend(
 			return ErrNothingToSend
 		}
 		d.hold = false
-		d.sending = d.headGroupIDs()
+		d.sending = d.nextRequest()
 		reserved = d.itemsByID(d.sending)
 		return nil
 	}, func() error { return commit(reserved) })
@@ -382,7 +442,7 @@ func (s *Store) TakeSendTurn(sessionID string, commit func([]api.QueueItem) erro
 	if !exists || len(d.sending) == 0 {
 		return nil, false, nil
 	}
-	return d.takeIDs(commit)
+	return d.takeIDs(d.sending, commit)
 }
 
 // TakeNextTurn commits receipts before removing the draft turn.
@@ -397,30 +457,9 @@ func (s *Store) TakeNextTurn(sessionID string, commit func([]api.QueueItem) erro
 		return nil, false, nil
 	}
 	if len(d.sending) > 0 {
-		return d.takeIDs(commit)
+		return d.takeIDs(d.sending, commit)
 	}
-	group := d.items[0].GroupID
-	keep := make([]api.QueueItem, 0, len(d.items))
-	for _, it := range d.items {
-		if group != "" && it.GroupID == group {
-			items = append(items, it)
-			continue
-		}
-		if group == "" && it.ID == d.items[0].ID {
-			items = append(items, it)
-			continue
-		}
-		keep = append(keep, it)
-	}
-	if err := commit(items); err != nil {
-		return nil, false, err
-	}
-	d.items = keep
-	for _, item := range items {
-		delete(d.admissionSeq, item.ID)
-	}
-	d.revision++
-	return items, true, nil
+	return d.takeIDs(d.nextRequest(), commit)
 }
 
 // CancelAll empties a live draft and advances its observer revision.
@@ -490,7 +529,7 @@ func (d *draft) clone() *draft {
 	}
 	return &draft{
 		items: append([]api.QueueItem(nil), d.items...), admissionSeq: admissionSeq,
-		hold: d.hold, sending: append([]string(nil), d.sending...), revision: d.revision,
+		hold: d.hold, sending: append([]string(nil), d.sending...), taken: d.taken, revision: d.revision,
 	}
 }
 
@@ -501,16 +540,26 @@ func (d *draft) requireEditable() error {
 	return nil
 }
 
-func (d *draft) headGroupIDs() []string {
+// nextRequest names the prompts that are asked next as one message: the head and
+// what is linked to it. A slash command is always a request of its own, so what
+// is linked behind it follows as the next one.
+func (d *draft) nextRequest() []string {
 	if len(d.items) == 0 {
 		return nil
 	}
-	group := d.items[0].GroupID
-	ids := make([]string, 0, 1)
-	for _, item := range d.items {
-		if (group == "" && item.ID == d.items[0].ID) || (group != "" && item.GroupID == group) {
-			ids = append(ids, item.ID)
+	head := d.items[0]
+	ids := []string{head.ID}
+	if _, command := slash.ParseCommand(head.Text); command || head.GroupID == "" {
+		return ids
+	}
+	for _, item := range d.items[1:] {
+		if item.GroupID != head.GroupID {
+			continue
 		}
+		if _, command := slash.ParseCommand(item.Text); command {
+			break
+		}
+		ids = append(ids, item.ID)
 	}
 	return ids
 }
@@ -529,31 +578,21 @@ func (d *draft) itemsByID(ids []string) []api.QueueItem {
 	return items
 }
 
-func (d *draft) takeIDs(commit func([]api.QueueItem) error) ([]api.QueueItem, bool, error) {
-	want := make(map[string]struct{}, len(d.sending))
-	for _, id := range d.sending {
-		want[id] = struct{}{}
-	}
-	items := make([]api.QueueItem, 0, len(want))
-	keep := make([]api.QueueItem, 0, len(d.items)-len(want))
-	for _, item := range d.items {
-		if _, ok := want[item.ID]; ok {
-			items = append(items, item)
-			continue
-		}
-		keep = append(keep, item)
-	}
-	if len(items) != len(want) {
+func (d *draft) takeIDs(ids []string, commit func([]api.QueueItem) error) ([]api.QueueItem, bool, error) {
+	items := d.itemsByID(ids)
+	if len(items) != len(ids) {
 		return nil, false, fmt.Errorf("queue: reserved send group is incomplete")
 	}
 	if err := commit(items); err != nil {
 		return nil, false, err
 	}
-	d.items = keep
-	for _, item := range items {
-		delete(d.admissionSeq, item.ID)
+	d.items = slices.DeleteFunc(d.items, func(item api.QueueItem) bool { return slices.Contains(ids, item.ID) })
+	for _, id := range ids {
+		delete(d.admissionSeq, id)
 	}
+	d.taken = ids
 	d.sending = nil
+	d.normalizeGroups()
 	d.revision++
 	return items, true, nil
 }

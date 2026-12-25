@@ -16,6 +16,7 @@ type Sessions interface {
 
 type Transcript interface {
 	AppendMessages(ctx context.Context, id string, msgs ...api.Message) error
+	GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error)
 	MessageEventsOutboxed() bool
 }
 
@@ -76,14 +77,6 @@ func (m *Messages) PublishPatch(ctx context.Context, sessionID string, msg api.M
 		return
 	}
 	m.Events.PublishMessagePatch(ctx, key, sessionID, msg)
-}
-
-// StampAndAppendMessages appends messages stamped with the active run.
-func (m *Messages) StampAndAppendMessages(ctx context.Context, sessionID string, msgs ...api.Message) error {
-	if err := m.StampMessages(ctx, sessionID, msgs); err != nil {
-		return err
-	}
-	return m.TranscriptStore.AppendMessages(ctx, sessionID, msgs...)
 }
 
 // StampMessages sets workflow_run_id on messages while a run is active.

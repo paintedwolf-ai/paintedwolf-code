@@ -669,6 +669,11 @@ UPDATE prompt_submissions
 SET input_json = ?
 WHERE id = ? AND status = 'queued';
 
+-- name: CancelQueuedHostPromptSubmissionsBySession :execrows
+UPDATE prompt_submissions
+SET status = 'canceled', error = 'session stopped before the host turn ran', completed_at = ?
+WHERE session_id = ? AND status = 'queued' AND origin != 'user';
+
 -- name: CancelQueuedPromptSubmission :execrows
 UPDATE prompt_submissions
 SET status = 'canceled', error = 'removed from the next-turn queue before it ran', completed_at = ?
@@ -683,6 +688,11 @@ WHERE session_id = ? AND status = 'queued';
 UPDATE prompt_submissions
 SET status = 'interrupted', error = 'session stopped while provider work was in flight', completed_at = ?
 WHERE session_id = ? AND status = 'running';
+
+-- name: ReturnPromptSubmission :exec
+UPDATE prompt_submissions
+SET status = 'queued', claim_token = NULL, started_at = NULL
+WHERE id = ? AND status = 'running';
 
 -- name: RequeueRunningUserPromptSubmissions :exec
 UPDATE prompt_submissions

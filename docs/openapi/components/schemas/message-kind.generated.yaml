@@ -28,3 +28,4 @@ components:
         - worker_continuation
         - worker_decision_answer
         - closeout_blocked
+        - prompt_not_restored

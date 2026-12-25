@@ -2283,7 +2283,8 @@
         "worker_assignment",
         "worker_continuation",
         "worker_decision_answer",
-        "closeout_blocked"
+        "closeout_blocked",
+        "prompt_not_restored"
       ],
       "groups": {
         "live_host_signal": [

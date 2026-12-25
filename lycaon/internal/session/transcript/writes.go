@@ -10,16 +10,22 @@ import (
 )
 
 func (m *Service) Append(ctx context.Context, sessionID string, msgs ...api.Message) error {
-	return m.append(ctx, sessionID, msgs, nil)
+	return m.append(ctx, sessionID, msgs, func(stamped []api.Message) error {
+		return m.transcriptStore.AppendMessages(ctx, sessionID, stamped...)
+	})
 }
 
 // AppendWith appends msgs in one transaction with commit; an error from commit
 // writes neither.
 func (m *Service) AppendWith(ctx context.Context, sessionID string, commit func(*sql.Tx) error, msgs ...api.Message) error {
-	return m.append(ctx, sessionID, msgs, commit)
+	return m.append(ctx, sessionID, msgs, func(stamped []api.Message) error {
+		return m.transcriptStore.AppendMessagesWith(ctx, sessionID, func(tx *sql.Tx) ([]api.Message, error) {
+			return stamped, commit(tx)
+		})
+	})
 }
 
-func (m *Service) append(ctx context.Context, sessionID string, msgs []api.Message, commit func(*sql.Tx) error) error {
+func (m *Service) append(ctx context.Context, sessionID string, msgs []api.Message, write func([]api.Message) error) error {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) {
 		return fmt.Errorf("session store not configured")
 	}
@@ -35,14 +41,7 @@ func (m *Service) append(ctx context.Context, sessionID string, msgs []api.Messa
 			return err
 		}
 	}
-	if commit == nil {
-		err = m.transcriptStore.AppendMessages(ctx, sessionID, stamped...)
-	} else {
-		err = m.transcriptStore.AppendMessagesWith(ctx, sessionID, func(tx *sql.Tx) ([]api.Message, error) {
-			return stamped, commit(tx)
-		})
-	}
-	if err != nil {
+	if err := write(stamped); err != nil {
 		return err
 	}
 	copy(msgs, stamped)
