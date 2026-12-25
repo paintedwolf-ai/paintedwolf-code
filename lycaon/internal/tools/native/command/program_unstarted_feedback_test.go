@@ -56,9 +56,9 @@ func TestRefusalStatesWhatItKeptFromStarting(t *testing.T) {
 // its own result names what its refusal left.
 func TestJobResultStatesItsOwnRest(t *testing.T) {
 	f := newAskComposedFixture(t)
-	raw, err := f.Call(t, t.Context(), "{ mkdir new; pwd; cat notes.txt; } & pwd")
+	_, err := f.Call(t, t.Context(), "{ mkdir new; pwd; cat notes.txt; } & pwd")
 	testutil.FailErr(t, "call", err)
-	jobs := decodeOutcome(t, raw).BackgroundJobs
+	jobs := f.Background.LedgerJobs(f.Session)
 	if len(jobs) != 1 {
 		t.Fatalf("background jobs = %+v", jobs)
 	}
