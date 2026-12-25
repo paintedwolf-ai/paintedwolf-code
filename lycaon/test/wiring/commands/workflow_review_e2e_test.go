@@ -12,10 +12,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/turnsettlement"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/worker"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -203,6 +205,21 @@ func (r *unreadCaller) Get(ctx context.Context, id string) (*wire.WorkflowRun, e
 	return r.RunsRepository.Get(ctx, id)
 }
 
+// readThen reads path, changes it with one call and finishes.
+func readThen(path, tool string, args map[string]any) *llmtest.KickDrivenMock {
+	var calls atomic.Int32
+	return llmtest.NewKickDrivenMock(llmtest.KickDrivenConfig{Fallback: func(context.Context, llmtest.Snapshot) modelcall.Completion {
+		switch calls.Add(1) {
+		case 1:
+			return modelcall.Completion{ToolCalls: []wire.ToolCall{{ID: uuid.NewString(), Name: "command", Args: map[string]any{"command": "cat " + path}}}}
+		case 2:
+			return modelcall.Completion{ToolCalls: []wire.ToolCall{{ID: uuid.NewString(), Name: tool, Args: args}}}
+		default:
+			return modelcall.Completion{Content: "Finished."}
+		}
+	}})
+}
+
 // While the review of a calling workflow cannot be read, no way of writing lands
 // a change or asks a person. The turn ends held, and the next one asks again.
 func TestUnreadWorkflowReviewHoldsTheTurn(t *testing.T) {
@@ -213,6 +230,8 @@ func TestUnreadWorkflowReviewHoldsTheTurn(t *testing.T) {
 	manager := s.h.Workflows.Manager
 	_, err := manager.Children.InvokeChild(t.Context(), caller.ID, workflowdef.InvokeWorkflowSpec{WorkflowID: called.ID, Version: called.Version, Blueprint: workflowdef.ChildBlueprintNone})
 	testutil.FailErr(t, "call workflow", err)
+	// The checklist belongs to the run the chat is in.
+	s.h.SeedProgress(t, t.Context(), s.session)
 	runs := &unreadCaller{RunsRepository: manager.Policy.Runs, run: caller.ID}
 	manager.Policy.Runs = runs
 
@@ -229,9 +248,7 @@ func TestUnreadWorkflowReviewHoldsTheTurn(t *testing.T) {
 				runs.armed.Store(true)
 				path := who + "-" + tool + ".go"
 				testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(s.dir, path), []byte(before), 0o644))
-				host.models.use(s.session, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
-					Pattern: "write the file", ToolCalls: []llm.MockToolCall{{ID: uuid.NewString(), Name: tool, Args: args(path)}}, FollowUpText: "Finished.",
-				}}}))
+				host.models.use(s.session, readThen(path, tool, args(path)))
 				changing := func() string { return s.session }
 				if who == "chat" {
 					held, err := s.h.Sessions.Manager.Submissions.Prompt(t.Context(), s.session, "write the file")
