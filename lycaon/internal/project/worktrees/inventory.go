@@ -308,14 +308,17 @@ func VerifyLiveCheckout(ctx context.Context, database db.Handle, projectID, chec
 	commonDir := c.CommonDir
 	if commonDir == "" {
 		var ok bool
-		commonDir, _, _, ok = gitrepo.CommonRepository(c.Toplevel)
-		if !ok {
-			return c, ErrCheckoutUnavailable
+		if commonDir, _, _, ok = gitrepo.CommonRepository(c.Toplevel); !ok {
+			// The check below tells a missing repository from an unreadable one.
+			commonDir = gitrepo.WorktreeEntry(c.Toplevel)
 		}
 	}
-	verified, ok := gitrepo.VerifyRegisteredCheckout(commonDir, c.WorktreePath)
-	if !ok {
+	verified, err := gitrepo.VerifyRegisteredCheckout(commonDir, c.WorktreePath)
+	if errors.Is(err, gitrepo.ErrNotRegistered) {
 		return c, ErrCheckoutUnavailable
+	}
+	if err != nil {
+		return c, unread(err)
 	}
 	// If registration evidence was recorded, verify incarnation continuity before serving reads or saves.
 	if c.AdminDir != "" && verified.AdminDir != canonicalPath(c.AdminDir) {

@@ -25,6 +25,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -207,6 +208,31 @@ func TestWorktreeRemovalRefusesUnavailableBlockerEvidence(t *testing.T) {
 				t.Fatalf("managed checkout disappeared after incomplete blocker lookup: %v", err)
 			}
 		})
+	}
+}
+
+func TestWorktreeRemovalStopsOnAnUnreadableRegistration(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permissions do not bind this user")
+	}
+	srv, _, projectID := contractfixture.NewWorktreeTestServer(t)
+	sess, _, view := contractfixture.CreateBoundSession(t, srv, projectID)
+	admin := strings.TrimSpace(gittest.Run(t, view.Path, "rev-parse", "--absolute-git-dir"))
+	for _, path := range []string{filepath.Join(view.Path, ".git"), filepath.Join(admin, "gitdir")} {
+		info, err := os.Lstat(path)
+		testutil.FailErr(t, "stat registration", err)
+		testutil.FailErr(t, "take the permissions", os.Chmod(path, 0))
+		response := contractfixture.RemoveWorktree(t, srv, sess.ID)
+		testutil.FailErr(t, "give the permissions back", os.Chmod(path, info.Mode().Perm()))
+		if code := contractfixture.DecodeErr(t, response).Code; code != wire.ApiErrorCodeWorktreeUnreadable {
+			t.Errorf("%s unreadable = %d %s", filepath.Base(path), response.Code, response.Body.String())
+		}
+		if _, err := os.Stat(view.Path); err != nil {
+			t.Fatalf("the worktree is gone: %v", err)
+		}
+	}
+	if response := contractfixture.RemoveWorktree(t, srv, sess.ID); response.Code != http.StatusNoContent {
+		t.Errorf("removal of the readable worktree = %d %s", response.Code, response.Body.String())
 	}
 }
 

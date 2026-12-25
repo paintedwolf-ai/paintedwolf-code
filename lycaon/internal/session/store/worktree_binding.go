@@ -92,7 +92,7 @@ func (s *sqlSessions) PutWorktreeBinding(ctx context.Context, b WorktreeBinding)
 	var reg gitrepo.RegisteredCheckout
 	var hasLiveEvidence bool
 	if commonDir, _, _, ok := gitrepo.CommonRepository(toplevel); ok && commonDir != "" && worktreePath != "" {
-		if verified, verifiedOK := gitrepo.VerifyRegisteredCheckout(commonDir, worktreePath); verifiedOK {
+		if verified, verifyErr := gitrepo.VerifyRegisteredCheckout(commonDir, worktreePath); verifyErr == nil {
 			reg = verified
 			hasLiveEvidence = true
 			if verified.Root != "" {

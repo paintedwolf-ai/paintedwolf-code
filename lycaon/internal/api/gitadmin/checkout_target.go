@@ -3,6 +3,7 @@ package gitadmin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -275,9 +276,12 @@ func lookupImplicitCheckout(
 	if !ok || bare || commonDir == "" {
 		return worktrees.Checkout{}, nil
 	}
-	reg, ok := gitrepo.VerifyRegisteredCheckout(commonDir, targetCanon)
-	if !ok {
+	reg, err := gitrepo.VerifyRegisteredCheckout(commonDir, targetCanon)
+	if errors.Is(err, gitrepo.ErrNotRegistered) {
 		return worktrees.Checkout{}, nil
+	}
+	if err != nil {
+		return worktrees.Checkout{}, fmt.Errorf("%w: %w", worktrees.ErrCheckoutUnread, err)
 	}
 	c, _, err := s.Worktrees.EnsureRegisteredCheckout(ctx, worktrees.RepoSpec{
 		ProjectID: projectID,

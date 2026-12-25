@@ -324,33 +324,38 @@ func readCommonDir(gitDir string) string {
 }
 
 func readOptionalSingleLine(path string) (line string, exists, ok bool) {
+	line, err := readSingleLine(path)
+	return line, !errors.Is(err, fs.ErrNotExist), err == nil
+}
+
+// errMalformedLine means the file was read and does not hold one line.
+var errMalformedLine = errors.New("metadata file does not hold one line")
+
+func readSingleLine(path string) (string, error) {
 	// #nosec G304 -- path is a fixed metadata file inside a discovered git directory.
 	f, err := os.Open(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", false, false
-	}
 	if err != nil {
-		return "", true, false
+		return "", err
 	}
 	defer func() { _ = f.Close() }()
 	var buf [maxMetadataLineBytes + 1]byte
 	n, err := io.ReadFull(f, buf[:])
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return "", true, false
+		return "", err
 	}
 	if n > maxMetadataLineBytes {
-		return "", true, false
+		return "", errMalformedLine
 	}
 	raw := string(buf[:n])
 	first, rest, cut := strings.Cut(raw, "\n")
 	if cut && strings.Trim(rest, "\r\n") != "" {
-		return "", true, false
+		return "", errMalformedLine
 	}
 	first = strings.TrimSuffix(first, "\r")
 	if strings.TrimSpace(first) == "" {
-		return "", true, false
+		return "", errMalformedLine
 	}
-	return first, true, true
+	return first, nil
 }
 
 // CommonDirFromPointer resolves the contents of commondir against its Git directory.

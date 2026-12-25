@@ -3,6 +3,7 @@ package worktrees
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
@@ -29,6 +30,7 @@ func (inv *Inventory) reconcileRepository(ctx context.Context, spec RepoSpec) ([
 
 	observed := make([]observedCheckout, 0, len(entries))
 	seenPaths := make(map[string]struct{}, len(entries))
+	unreadPaths := make(map[string]struct{})
 	for _, entry := range entries {
 		if entry.Bare {
 			// Bare common repositories expose only working directories as editable checkouts.
@@ -42,6 +44,10 @@ func (inv *Inventory) reconcileRepository(ctx context.Context, spec RepoSpec) ([
 			continue
 		}
 		seenPaths[inspected.Root] = struct{}{}
+		if inspected.Unread {
+			unreadPaths[inspected.Root] = struct{}{}
+			continue
+		}
 		observed = append(observed, observedCheckout{
 			entry:   entry,
 			inspect: inspected,
@@ -72,6 +78,16 @@ func (inv *Inventory) reconcileRepository(ctx context.Context, spec RepoSpec) ([
 		return nil, err
 	}
 
+	// A checkout that cannot be read keeps its record as it is. Git leaves one
+	// out of its list when it cannot read where it lies.
+	existing = slices.DeleteFunc(existing, func(row db.SourceWorktrees) bool {
+		path := canonicalPath(row.WorktreePath)
+		if _, listed := seenPaths[path]; !listed {
+			return inv.inspector(commonDir, path).Unread
+		}
+		_, unread := unreadPaths[path]
+		return unread
+	})
 	plan := matchCheckouts(spec, toplevel, existing, observed, witnessMap, pendingMoves)
 
 	// 1. Retire rows that disappeared or lost continuity first so partial unique indexes stay clear.
