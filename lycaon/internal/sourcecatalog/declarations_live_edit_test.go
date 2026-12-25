@@ -76,6 +76,7 @@ func TestLiveWatcherRefreshesDeclarationsAcrossEditModes(t *testing.T) {
 
 	catalog := New()
 	catalog.Trees.treeDir = t.TempDir()
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
 	t.Cleanup(catalog.follow())
 	repochangetest.Watch(t, rootDir)
 	if !repochange.Coverage(rootDir).Watching {
