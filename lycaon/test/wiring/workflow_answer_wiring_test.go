@@ -58,7 +58,11 @@ func TestAnswerToAWorkflowReachesTheNextModelRequest(t *testing.T) {
 			phase.ID, phase.ActivityLabel, phase.Next, phase.AdvanceWhenGateMet = "ask", "Asking", "work", api.AdvanceWhenGateMetAuto
 			h.RegisterManifest(workflowdef.FinalizeManifest(workflowdef.Manifest{
 				ID: "asks-first", Version: "1.0.0", Request: cell.request,
-				PhaseDefs: []workflowdef.PhaseDef{phase, {ID: "work", ActivityLabel: "Working", CompleteWhen: "orchestration_complete", Terminal: true}},
+				PhaseDefs: []workflowdef.PhaseDef{
+					phase,
+					{ID: "work", ActivityLabel: "Working", CompleteWhen: "orchestration_complete", Next: "done"},
+					{ID: "done", ActivityLabel: "Done", Terminal: true},
+				},
 			}))
 			ctx := h.OwnerCtx(t, t.Context())
 			sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, t.TempDir())
@@ -92,10 +96,12 @@ func TestAnswerToAWorkflowReachesTheNextModelRequest(t *testing.T) {
 				t.Fatalf("answer returned %d: %s", out.Code, out.Body.String())
 			}
 
-			waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			waitCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
-			_, err = recorder.AwaitRequest(waitCtx, prior)
-			testutil.FailErr(t, "await next model request", err)
+			if _, err = recorder.AwaitRequest(waitCtx, prior); err != nil {
+				wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()
+				t.Fatalf("await next model request: %v; wakes=%+v", err, wakes)
+			}
 			WaitForSessionIdleGate(t, h, waitCtx, sess.ID)
 			parts := append([]string{cell.question, comment}, cell.answer...)
 			var read strings.Builder
