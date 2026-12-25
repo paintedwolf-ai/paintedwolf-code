@@ -91,9 +91,9 @@ func (p toolResultProjection) withCode(code policycode.Code) toolResultProjectio
 type toolInvocation struct {
 	content string
 	// outputBanner is the host notice the output fit appended to content.
-	outputBanner string
-	facts        guidance.ToolResultFacts
-	reject       *guidance.Refusal
+	outputBanner   string
+	facts          guidance.ToolResultFacts
+	reject         *guidance.Refusal
 	invoked        bool
 	invokedUnknown bool
 	// hostAnswered marks a result produced before the subsystem owner ran.
