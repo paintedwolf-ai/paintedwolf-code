@@ -27,11 +27,6 @@ type ReconcilePorts = {
   resubscribeForeground(appStore: AppStore): void;
 };
 export function createConnectionReconcile(host: Pick<ConnectionHost, "generation" | "client" | "connection" | "assertCurrent" | "handshake">, ports: ReconcilePorts) {
-  /** Read-only project registry for actions that resolve path → id. */
-  function projectsRegistry(): readonly Project[] {
-    return ports.projects()?.state.projects ?? [];
-  }
-
   /** The host answered that a chat is gone: retire it and leave its conversation. */
   function handleSessionGone(scope: SessionScope): void {
     ports.retire()?.session(scope);
@@ -56,7 +51,7 @@ export function createConnectionReconcile(host: Pick<ConnectionHost, "generation
     }
     host.assertCurrent(generation, client);
     if (appStore.state.currentSession?.id) {
-      await reconcileActiveScope(appStore, client, projectsRegistry(), {
+      await reconcileActiveScope(appStore, client, {
         onSessionGone: handleSessionGone,
         shouldApply: () => generation === host.generation && host.client === client,
       }).catch(() => undefined);
@@ -189,7 +184,7 @@ export function createConnectionReconcile(host: Pick<ConnectionHost, "generation
       if (revisionChanged || hostInfo.hostChanged) {
         await reconcileAfterStoreRevisionChange(appStore, client);
       } else if (appStore.state.currentSession?.id) {
-        await reconcileActiveScope(appStore, client, projectsRegistry(), {
+        await reconcileActiveScope(appStore, client, {
           onSessionGone: handleSessionGone,
           shouldApply: () => generation === host.generation && host.client === client,
         }).catch(() => undefined);
@@ -199,5 +194,5 @@ export function createConnectionReconcile(host: Pick<ConnectionHost, "generation
     }
   }
 
-  return { projectsRegistry, handleSessionGone, reconcileActiveShellProject, syncProjectsFromBackend, reconcileAfterStoreRevisionChange, reconnect };
+  return { handleSessionGone, reconcileActiveShellProject, syncProjectsFromBackend, reconcileAfterStoreRevisionChange, reconnect };
 }

@@ -8,7 +8,6 @@ import { createAppStore } from "../../store/app-state.ts";
 import { createProjectsStore } from "../../store/projects-store.ts";
 import { reconcileActiveScope } from "./session-reconcile.ts";
 import { LycaonApiError } from "../../api/http.ts";
-import { emptyProjects } from "../../test/projects-fixture.ts";
 import type { ActivityEvent, Message, Session, SessionBootstrap } from "../../api/types.ts";
 
 function bootstrap(
@@ -51,8 +50,9 @@ describe("reconcileActiveScope", () => {
       getActiveWorkflowRun: async () => undefined,
       listSessionWorkflowRuns: async () => ({ runs: [] }),
       listWorkflows: async () => [],
+      listBlueprints: async () => [],
     });
-    await reconcileActiveScope(store, client, []);
+    await reconcileActiveScope(store, client);
     expect(store.state.currentSession).toMatchObject({ mode: "agent", started: true });
     expect(store.state.chatHydrationLock).toBeUndefined();
   });
@@ -64,7 +64,7 @@ describe("reconcileActiveScope", () => {
     let finish!: (value: SessionBootstrap) => void;
     let current = true;
     const client = stubClient({ getSessionBootstrap: () => new Promise(resolve => { finish = resolve; }) });
-    const reading = reconcileActiveScope(store, client, [], { shouldApply: () => current });
+    const reading = reconcileActiveScope(store, client, { shouldApply: () => current });
     current = false;
     const incoming: Message = { id: "old-message", role: "assistant", origin: "model", authority: "none", trust_tier: "trusted", content: "Old host reply", created_at: "t", seq: 1 };
     finish(bootstrap({ ...session, title: "Old host title" }, [incoming], 1));
@@ -89,11 +89,11 @@ describe("reconcileActiveScope", () => {
         listSessionWorkflowRuns: async () => ({ runs: [] }),
         listWorkflows: async () => [], listBlueprints: async () => [],
       });
-      await reconcileActiveScope(store, client, []);
+      await reconcileActiveScope(store, client);
       expect(store.state.sessionActivity.s1?.activities).toBeUndefined();
       expect(store.state.sessionActivity.other?.activities?.old).toBeDefined();
       snapshot.activities = [{ ...lease, activity_id: "current" }];
-      await reconcileActiveScope(store, client, []);
+      await reconcileActiveScope(store, client);
       expect(Object.keys(store.state.sessionActivity.s1?.activities ?? {})).toEqual(["current"]);
       // A real wake lease remains live across an idle session snapshot.
       expect(store.state.currentSession?.status).toBe("idle");
@@ -108,7 +108,7 @@ describe("reconcileActiveScope", () => {
     let finish!: () => void;
     const started = new Promise<void>((resolve) => { entered = resolve; });
     const persistence = new Promise<void>((resolve) => { finish = resolve; });
-    const old = reconcileActiveScope(store, stubClient({ getSessionBootstrap: async () => { throw new LycaonApiError("Missing", 404, "session_not_found"); } }), [], {
+    const old = reconcileActiveScope(store, stubClient({ getSessionBootstrap: async () => { throw new LycaonApiError("Missing", 404, "session_not_found"); } }), {
       onSessionGone: async () => { entered(); await persistence; },
       shouldApply: () => true,
     });
@@ -136,8 +136,8 @@ describe("reconcileActiveScope", () => {
       listWorkflows: async () => [],
       listBlueprints: async () => [],
     });
-    const oldRead = reconcileActiveScope(store, clientFor(oldResponse), []);
-    const newRead = reconcileActiveScope(store, clientFor(newResponse), []);
+    const oldRead = reconcileActiveScope(store, clientFor(oldResponse));
+    const newRead = reconcileActiveScope(store, clientFor(newResponse));
     if (olderFirst) {
       finishOld(bootstrap({ ...session, title: "Old" }));
       await oldRead;
@@ -163,7 +163,7 @@ describe("reconcileActiveScope", () => {
     store.actions.setCurrentSession(session);
     let finish!: (value: SessionBootstrap) => void;
     const response = new Promise<SessionBootstrap>((resolve) => { finish = resolve; });
-    const old = reconcileActiveScope(store, stubClient({ getSessionBootstrap: () => response }), []);
+    const old = reconcileActiveScope(store, stubClient({ getSessionBootstrap: () => response }));
     store.actions.setCurrentSession({ ...session, id: "s2" });
     store.actions.setCurrentSession({ ...session, title: "Reopened" });
     finish(bootstrap({ ...session, title: "Old" }));
@@ -193,7 +193,7 @@ describe("reconcileActiveScope", () => {
       listWorkflows: vi.fn(async () => []),
       listBlueprints: vi.fn(async () => []),
     });
-    await reconcileActiveScope(store, client, [wireProject("/tmp/p", session.project_id)]);
+    await reconcileActiveScope(store, client);
     expect(store.state.chatHydrationLock).toBeUndefined();
     expect(store.state.messages[0]?.content).toBe("hello");
     expect(store.state.boardLoad.state).toBe("loading");
@@ -290,7 +290,7 @@ describe("reconcileActiveScope", () => {
       listBlueprints: vi.fn(async () => []),
     });
 
-    await reconcileActiveScope(store, client, emptyProjects);
+    await reconcileActiveScope(store, client);
 
     expect(store.state.currentSession?.status).toBe("busy");
     expect(store.state.messages).toHaveLength(1);
@@ -322,7 +322,7 @@ describe("reconcileActiveScope", () => {
     });
 
     await expect(
-      reconcileActiveScope(store, client, emptyProjects, {
+      reconcileActiveScope(store, client, {
         onSessionGone: gone,
       }),
     ).rejects.toBeInstanceOf(LycaonApiError);
@@ -402,7 +402,7 @@ describe("reconcileActiveScope", () => {
       listBlueprints: vi.fn(async () => []),
     });
 
-    const reconcile = reconcileActiveScope(store, client, emptyProjects, {
+    const reconcile = reconcileActiveScope(store, client, {
     });
     expect(store.state.chatHydrationLock).toBe("sess-1");
     expect(store.state.messages).toHaveLength(1);
@@ -469,7 +469,7 @@ describe("reconcileActiveScope", () => {
       listBlueprints: vi.fn(async () => []),
     });
 
-    const stale = reconcileActiveScope(store, client, emptyProjects, {
+    const stale = reconcileActiveScope(store, client, {
     });
     expect(store.state.chatHydrationLock).toBe("sess-a");
 
@@ -527,7 +527,7 @@ describe("reconcileActiveScope", () => {
       getBoard: vi.fn(async () => ({ tasks: [], updated_at: "t" })),
     });
 
-    await reconcileActiveScope(store, client, emptyProjects);
+    await reconcileActiveScope(store, client);
     expect(client.getSessionBootstrap).not.toHaveBeenCalled();
     expect(store.state.chatHydrationLock).toBe("sess-b");
   });
@@ -556,7 +556,7 @@ describe("reconcileActiveScope", () => {
       getBoard: vi.fn(async () => ({ tasks: [], updated_at: "t" })),
     });
 
-    await reconcileActiveScope(store, client, emptyProjects);
+    await reconcileActiveScope(store, client);
     expect(client.getSessionBootstrap).not.toHaveBeenCalled();
     expect(store.state.chatHydrationLock).toBe("*");
   });
@@ -601,7 +601,7 @@ describe("reconcileActiveScope", () => {
       listBlueprints: vi.fn(async () => []),
     });
 
-    await reconcileActiveScope(store, client, emptyProjects, {
+    await reconcileActiveScope(store, client, {
       fromSessionSwitch: true,
     });
     expect(client.getSessionBootstrap).toHaveBeenCalled();
@@ -667,7 +667,7 @@ describe("reconcileActiveScope", () => {
       listBlueprints: vi.fn(async () => []),
     });
 
-    await reconcileActiveScope(store, client, emptyProjects);
+    await reconcileActiveScope(store, client);
     expect(store.state.pendingCheckpoints).toHaveLength(1);
   });
 
@@ -728,7 +728,7 @@ describe("reconcileActiveScope", () => {
         listBlueprints: vi.fn(async () => []),
       });
 
-      const cursor = await reconcileActiveScope(store, client, emptyProjects, {
+      const cursor = await reconcileActiveScope(store, client, {
         fromSessionSwitch: true,
       });
 
@@ -788,7 +788,7 @@ describe("reconcileActiveScope", () => {
     });
 
     await expect(
-      reconcileActiveScope(store, client, emptyProjects, {
+      reconcileActiveScope(store, client, {
         fromSessionSwitch: true,
       }),
     ).rejects.toThrow("workflow lookup failed");

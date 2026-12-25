@@ -177,7 +177,6 @@ export function ChatViewTranscript(options: TranscriptOptions) {
                         }
                         checkpointClient={connectedClient()}
                         checkpointAppStore={props.appStore}
-                        projectDir={props.projectDir}
                         projectId={props.projectId}
                         rootRefs={
                           (

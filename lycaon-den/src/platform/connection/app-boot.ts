@@ -85,7 +85,6 @@ export type AppBootStores = {
 function bootSessionSwitchDeps(
   shell: ShellStore,
   appStore: AppStore,
-  projects: ProjectsStore,
 ): SessionSwitchDeps {
   return {
     returnToHome: () => shell.clearToHome({ preservePersistedSelection: true }),
@@ -104,7 +103,7 @@ function bootSessionSwitchDeps(
       }),
     setConnected: () => shell.setConnection("connected"),
     prepareProject: (projectId) =>
-      prepareProjectScope(appStore, projects, projectId),
+      prepareProjectScope(appStore, projectId),
     snapshotSessionChat: () => cacheSessionChatFromStore(appStore),
     restoreCachedSessionChat: (scope) =>
       restoreCachedSessionChat(appStore, {
@@ -196,11 +195,9 @@ async function reconcileBootScope(stores: AppBootStores, signal?: AbortSignal): 
   try {
     const session = stores.appStore.state.currentSession;
     const sessionId = session?.id?.trim();
-    const projectDir = session?.workspace_path?.trim();
     const sessionProjectId = session?.project_id?.trim();
     if (
       !sessionId ||
-      !projectDir ||
       sessionId !== fg.sessionId ||
       (sessionProjectId && sessionProjectId !== projectId)
     ) {
@@ -209,7 +206,6 @@ async function reconcileBootScope(stores: AppBootStores, signal?: AbortSignal): 
     await reconcileActiveScope(
       stores.appStore,
       client,
-      stores.projects.state.projects,
       { shouldApply: () => !signal?.aborted },
     );
   } catch (err) {
@@ -267,7 +263,7 @@ async function restoreLastActiveProject(stores: AppBootStores, signal?: AbortSig
     (row) => row.projectId === projectId,
   );
   const targetSessionId = savedSessionId ?? recent?.sessionId;
-  const deps = bootSessionSwitchDeps(stores.shell, stores.appStore, stores.projects);
+  const deps = bootSessionSwitchDeps(stores.shell, stores.appStore);
 
   if (targetSessionId) {
     const scope = { projectId, sessionId: targetSessionId };
@@ -286,7 +282,6 @@ async function restoreLastActiveProject(stores: AppBootStores, signal?: AbortSig
           stores.appStore,
           client,
           scope.sessionId,
-          stores.projects.state.projects,
           stores.recents,
           { projectId: scope.projectId, shouldApply },
         );
@@ -321,21 +316,17 @@ async function restoreLastActiveProject(stores: AppBootStores, signal?: AbortSig
           stores.appStore,
           client,
           scope.sessionId,
-          stores.projects.state.projects,
           { projectId: scope.projectId, shouldApply },
           stores.recents,
         ),
       );
     },
     afterEnrich: (scope) => {
-      const projectDir = stores.appStore.state.currentSession?.workspace_path;
-      if (projectDir) {
-        // The board and its git read land with the workspace.
-        void workspacePreparation(scope.projectId).run(
-          "session-board",
-          () => refreshCreatedSessionBoard(stores.appStore, client, stores.projects, projectDir, scope.sessionId),
-        );
-      }
+      // The board and its git read land with the workspace.
+      void workspacePreparation(scope.projectId).run(
+        "session-board",
+        () => refreshCreatedSessionBoard(stores.appStore, client, stores.projects, scope.projectId, scope.sessionId),
+      );
     },
     onOpened: (scope) => recordCreatedSessionInRecents(stores.recents, scope),
   });
@@ -347,7 +338,7 @@ async function restoreRequestedSession(
 ): Promise<void> {
   const client = getLycaonClient();
   if (!client || !stores.projects.byId(scope.projectId)) return;
-  const deps = bootSessionSwitchDeps(stores.shell, stores.appStore, stores.projects);
+  const deps = bootSessionSwitchDeps(stores.shell, stores.appStore);
   await runResumeSession({
     generation: shellSessionSwitchGeneration,
     scope,
@@ -359,7 +350,6 @@ async function restoreRequestedSession(
         stores.appStore,
         client,
         scope.sessionId,
-        stores.projects.state.projects,
         stores.recents,
         { projectId: scope.projectId, shouldApply },
       );

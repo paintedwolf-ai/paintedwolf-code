@@ -99,7 +99,7 @@ function createBlueprintState(overrides: {
     const state = createChatBlueprintState({
       appStore: overrides.appStore ?? minimalStore(),
       sessionId: () => "sess-1",
-      projectDir: () => "/repo",
+      projectId: () => "project-1",
       catalogRun: overrides.catalogRun ?? (() => planRun),
       catalog: overrides.catalog ?? (() => planCatalog),
       workflowsOpen: () => false,

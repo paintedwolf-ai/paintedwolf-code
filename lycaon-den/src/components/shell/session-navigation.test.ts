@@ -9,7 +9,7 @@ import { LycaonApiError } from "../../api/http.ts";
 const seams = vi.hoisted(() => ({ update: vi.fn(), hydrate: vi.fn(), create: vi.fn(), report: vi.fn(), retire: vi.fn() }));
 vi.mock("../../platform/connection/app-connection.ts", () => ({ getLycaonClient: () => ({ updateSession: seams.update }),
   getEntityRetire: () => ({ session: seams.retire }), noticeReporterFor: () => ({ reportError: seams.report }),
-  projectEventsAreSubscribed: () => true, subscribeProjectEvents: vi.fn(), waitForProjectEvents: vi.fn(async () => true) }));
+  subscribeProjectEvents: vi.fn(), waitForProjectEvents: vi.fn(async () => true) }));
 vi.mock("../../chat/session/session-lifecycle.ts", async (original) => ({
   ...(await original<typeof import("../../chat/session/session-lifecycle.ts")>()),
   resumeChatSession: seams.hydrate,
@@ -58,7 +58,7 @@ describe("shell session navigation", () => {
   it("runs same-project and cross-project hydration through the session switch service", async () => {
     const { navigation, shell, appStore, projectSessions } = mountNavigation();
     expect(projectSessions.setProject).toHaveBeenCalledWith("project");
-    seams.hydrate.mockImplementation(async (store: ReturnType<typeof createAppStore>, _client, sessionId: string, _projects, _recents, options: { projectId: string }) => {
+    seams.hydrate.mockImplementation(async (store: ReturnType<typeof createAppStore>, _client, sessionId: string, _recents, options: { projectId: string }) => {
       store.actions.setCurrentSession({ id: sessionId, project_id: options.projectId, status: "idle" } as never);
       store.actions.installTranscriptBaseline(sessionId, [], 0);
     });

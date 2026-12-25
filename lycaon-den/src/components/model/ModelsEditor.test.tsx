@@ -2,13 +2,10 @@ import { stubClient } from "../../test/client-fixture.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { ModelsEditor } from "./ModelsEditor.tsx";
-import { createAppStore } from "../../store/app-state.ts";
-import { createSettingsStore } from "../../store/settings-store.ts";
+import { createProjectSettingsStore, createSettingsStore, type ProjectSettingsStore, type SettingsState } from "../../store/settings-store.ts";
 import type { ModelPolicy, ModelPolicyPatch, ProviderMeta } from "../../api/types.ts";
 import type { LycaonClient } from "../../api/client.ts";
-import { mockProjectsStore } from "../../test/projects-fixture.ts";
 import { providerModel } from "../../test/provider-fixtures.ts";
-import { wireProject } from "../../api/mocks/project-fixture.ts";
 
 const catalog: ProviderMeta[] = [
   {
@@ -73,7 +70,11 @@ function mockClient(overrides: Partial<LycaonClient> = {}) {
   });
 }
 
-function saveAssignments(store: ReturnType<typeof createSettingsStore>) {
+function projectStore(initial: SettingsState): ProjectSettingsStore {
+  return createProjectSettingsStore("proj-1", createSettingsStore(initial), initial);
+}
+
+function saveAssignments(store: ProjectSettingsStore) {
   return vi.fn(async (patch: ModelPolicyPatch): Promise<ModelPolicy> => {
     const current = store.state.modelPolicy;
     if (!current) throw new Error("Missing project policy");
@@ -87,17 +88,13 @@ function saveAssignments(store: ReturnType<typeof createSettingsStore>) {
 }
 
 function renderEditor(
-  settingsStore: ReturnType<typeof createSettingsStore>,
+  settingsStore: ProjectSettingsStore,
   client: LycaonClient = mockClient(),
 ) {
-  const appStore = createAppStore();
   return render(() => (
     <ModelsEditor
-      projects={mockProjectsStore([wireProject("/tmp/demo")])}
       client={client}
-      appStore={appStore}
       settingsStore={settingsStore}
-      projectDir="/tmp/demo"
     />
   ));
 }
@@ -117,7 +114,7 @@ describe("ModelsEditor", () => {
       lite: { provider_id: "", model: "" },
       agent_pool: { selection: "first", models: [] },
     };
-    const settingsStore = createSettingsStore({
+    const settingsStore = projectStore({
       providers: catalog,
       modelPolicy: emptyPolicy,
     });
@@ -144,7 +141,7 @@ describe("ModelsEditor", () => {
   it("edits only the selected project role even when device roles are unavailable", async () => {
     const empty: ModelPolicy = { agent_pool: { selection: "round_robin", models: [] } };
     const stale = { provider_id: "removed", model: "missing" };
-    const settingsStore = createSettingsStore({ providers: catalog, modelPolicy: empty });
+    const settingsStore = projectStore({ providers: catalog, modelPolicy: empty });
     const save = saveAssignments(settingsStore);
     const client = mockClient({
       getModelPolicySettings: vi.fn().mockResolvedValue({
@@ -171,7 +168,7 @@ describe("ModelsEditor", () => {
   });
 
   it("shows summarizer model slot when override is on", async () => {
-    const settingsStore = createSettingsStore({
+    const settingsStore = projectStore({
       providers: catalog,
       modelPolicy: policy,
     });
@@ -184,7 +181,7 @@ describe("ModelsEditor", () => {
   });
 
   it("shows role and worker pickers when override is on", async () => {
-    const settingsStore = createSettingsStore({
+    const settingsStore = projectStore({
       providers: catalog,
       modelPolicy: policy,
     });
@@ -204,7 +201,7 @@ describe("ModelsEditor", () => {
   });
 
   it("shows the saved coordinator model in the picker", async () => {
-    const settingsStore = createSettingsStore({
+    const settingsStore = projectStore({
       providers: catalog,
       modelPolicy: policy,
     });
@@ -219,7 +216,7 @@ describe("ModelsEditor", () => {
   });
 
   it("reveals worker pool controls and auto-saves when the pool toggle is on", async () => {
-    const settingsStore = createSettingsStore({
+    const settingsStore = projectStore({
       providers: catalog,
       modelPolicy: policy,
     });
@@ -250,7 +247,7 @@ describe("ModelsEditor", () => {
   });
 
   it("auto-saves lite model slot changes", async () => {
-    const settingsStore = createSettingsStore({
+    const settingsStore = projectStore({
       providers: catalog,
       modelPolicy: policy,
     });
@@ -278,7 +275,7 @@ describe("ModelsEditor", () => {
 
   it("keeps ModelPolicyPanel mounted across successive field edits", async () => {
     // Use a fresh policy because the settings store mutates its input object.
-    const settingsStore = createSettingsStore({
+    const settingsStore = projectStore({
       providers: catalog,
       modelPolicy: {
         coordinator: { provider_id: "openai", model: "gpt-4o-mini" },
@@ -322,7 +319,7 @@ describe("ModelsEditor", () => {
   });
 
   it("does not persist when the provider list changes", async () => {
-    const settingsStore = createSettingsStore({
+    const settingsStore = projectStore({
       providers: catalog,
       modelPolicy: policy,
     });

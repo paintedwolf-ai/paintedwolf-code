@@ -29,7 +29,6 @@ import { resumeChatSession } from "./session-lifecycle.ts";
 import { SESSION_CREATE_PENDING_ID } from "./session-scope.ts";
 import { createSessionSwitchGeneration, runResumeSession } from "./session-switch.ts";
 import { withBootstrap } from "./session-lifecycle-test-fixture.ts";
-import { emptyProjects } from "../../test/projects-fixture.ts";
 
 let durableDoc: DenAppStateV1 = { ...EMPTY_APP_STATE_V1 };
 
@@ -185,7 +184,7 @@ describe("session selection persistence across switches and lifecycle", () => {
       deps: makeDeps(appStore, shell),
       hasClient: true,
       hydrate: async ({ shouldApply, signal }) => {
-        await resumeChatSession(appStore, gatedClient, "sess-a", emptyProjects, recents, {
+        await resumeChatSession(appStore, gatedClient, "sess-a", recents, {
           projectId,
           shouldApply,
           signal,
@@ -253,7 +252,7 @@ describe("session selection persistence across switches and lifecycle", () => {
       deps: makeDeps(appStore, shell),
       hasClient: true,
       hydrate: async ({ shouldApply, signal }) => {
-        await resumeChatSession(appStore, gatedClient, "sess-c", emptyProjects, recents, {
+        await resumeChatSession(appStore, gatedClient, "sess-c", recents, {
           projectId,
           shouldApply,
           signal,
@@ -377,7 +376,7 @@ describe("session selection persistence across switches and lifecycle", () => {
       deps,
       hasClient: true,
       hydrate: async ({ shouldApply, signal }) => {
-        await resumeChatSession(appStore, gatedClient, "sess-b", emptyProjects, recents, {
+        await resumeChatSession(appStore, gatedClient, "sess-b", recents, {
           projectId,
           shouldApply,
           signal,
@@ -394,7 +393,7 @@ describe("session selection persistence across switches and lifecycle", () => {
       deps,
       hasClient: true,
       hydrate: async ({ shouldApply, signal }) => {
-        await resumeChatSession(appStore, gatedClient, "sess-c", emptyProjects, recents, {
+        await resumeChatSession(appStore, gatedClient, "sess-c", recents, {
           projectId,
           shouldApply,
           signal,
@@ -455,7 +454,7 @@ describe("session selection persistence across switches and lifecycle", () => {
       deps: makeDeps(appStore, shell),
       hasClient: true,
       hydrate: async ({ shouldApply, signal }) => {
-        await resumeChatSession(appStore, foreignClient, "sess-foreign", emptyProjects, recents, {
+        await resumeChatSession(appStore, foreignClient, "sess-foreign", recents, {
           projectId,
           shouldApply,
           signal,
@@ -509,7 +508,7 @@ describe("session selection persistence across switches and lifecycle", () => {
     );
 
     await expect(
-      resumeChatSession(appStore, client, "sess-foreign", emptyProjects, recents, {
+      resumeChatSession(appStore, client, "sess-foreign", recents, {
         projectId: "proj-1",
       }),
     ).rejects.toThrow(/belongs to project proj-other, expected proj-1/);
@@ -658,7 +657,7 @@ describe("session selection persistence across switches and lifecycle", () => {
         cleanupCompletedAfterC = cCompleted;
       },
       hydrate: async ({ shouldApply, signal }) => {
-        await resumeChatSession(appStore, client, "sess-a", emptyProjects, recents, {
+        await resumeChatSession(appStore, client, "sess-a", recents, {
           projectId,
           shouldApply,
           signal,
@@ -675,7 +674,7 @@ describe("session selection persistence across switches and lifecycle", () => {
       deps,
       hasClient: true,
       hydrate: async ({ shouldApply, signal }) => {
-        await resumeChatSession(appStore, client, "sess-c", emptyProjects, recents, {
+        await resumeChatSession(appStore, client, "sess-c", recents, {
           projectId,
           shouldApply,
           signal,

@@ -1,7 +1,5 @@
 import type { LycaonClient } from "../api/client.ts";
-import type { Project } from "../api/types.ts";
 import type { SettingsStore } from "../store/settings-store.ts";
-import { resolveEditorSettingsScope } from "./settings-scope.ts";
 
 export async function refreshProviders(
   store: SettingsStore,
@@ -25,19 +23,11 @@ export async function refreshProviderKinds(
 export async function refreshModelPolicy(
   store: SettingsStore,
   client: LycaonClient,
-  projects: readonly Project[],
   shouldApply: () => boolean,
-  projectDir?: string,
-  alwaysProjectScope?: boolean,
 ): Promise<void> {
-  const { projectId } = resolveEditorSettingsScope(
-    alwaysProjectScope,
-    projectDir,
-    projects,
-  );
   const [policy, effectivePolicy] = await Promise.all([
-    client.getModelPolicySettings(projectId),
-    client.getModelPolicySettings(projectId, true),
+    client.getModelPolicySettings(store.projectId),
+    client.getModelPolicySettings(store.projectId, true),
   ]);
   if (shouldApply()) store.actions.setModelPolicy(policy, effectivePolicy);
 }
@@ -72,13 +62,10 @@ export function isSettingsStorePanel(
 export async function loadSettingsPanel(
   store: SettingsStore,
   client: LycaonClient,
-  projects: readonly Project[],
   panel: SettingsStorePanel,
-  projectDir?: string,
-  opts?: { alwaysProjectScope?: boolean },
 ): Promise<void> {
+  const { projectId } = store;
   await store.load(client, panel, async () => {
-    const { projectId } = resolveEditorSettingsScope(opts?.alwaysProjectScope, projectDir, projects);
     switch (panel) {
       case "providers": {
         const [providers, modelRuleWarnings, modelPolicy, effectiveModelPolicy] = await Promise.all([
@@ -137,9 +124,7 @@ const SETTINGS_SLICE_TARGETS = {
 export async function refreshSettingsSlices(
   store: SettingsStore,
   client: LycaonClient,
-  projects: readonly Project[],
   slices: readonly SettingsInvalidationSlice[],
-  projectDir?: string,
 ): Promise<void> {
   store.invalidate();
   const panels = new Set<SettingsStorePanel>();
@@ -150,7 +135,7 @@ export async function refreshSettingsSlices(
     if (target.refreshEffectiveLimits) needsEffectiveLimits = true;
   }
   await Promise.all([
-    ...[...panels].map((panel) => loadSettingsPanel(store, client, projects, panel, projectDir)),
+    ...[...panels].map((panel) => loadSettingsPanel(store, client, panel)),
     ...(needsEffectiveLimits ? [refreshEffectiveLimits(store, client)] : []),
   ]);
 }

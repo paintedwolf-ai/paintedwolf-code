@@ -78,7 +78,7 @@ function refresh(host: ReturnType<typeof chatHost>, outcome: Outcome): (() => Pr
   });
   let done = Promise.resolve<unknown>(undefined);
   return [
-    async () => { done = reconcileActiveScope(host.store, client, []).catch(() => undefined); },
+    async () => { done = reconcileActiveScope(host.store, client).catch(() => undefined); },
     async () => {
       if (outcome === "bootstrap fails") bootstrap.reject(new Error("offline"));
       else bootstrap.resolve(host.snapshot());

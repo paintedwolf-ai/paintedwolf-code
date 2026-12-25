@@ -12,7 +12,6 @@ export type ChatViewProps = {
   recents: RecentsStore;
   projects: ProjectsStore;
   projectId: string;
-  projectDir: string;
   sessionId: string;
   hasInitialPrompt: boolean;
   /** False while this chat is a hidden resident surface. */

@@ -1,6 +1,6 @@
 import type { LycaonClient } from "../../api/client.ts";
 import { captureBackendReadGuard } from "../../api/session-snapshot-refresh.ts";
-import type { Project, SessionTranscriptPage } from "../../api/types.ts";
+import type { SessionTranscriptPage } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { reconcilePendingOnBaseline } from "../send/pending-sends.ts";
 import { syncWorkersFromSessionTranscript } from "../worker/workers-model.ts";
@@ -16,9 +16,8 @@ export async function applySessionTranscriptSnapshot(
   appStore: AppStore,
   client: LycaonClient,
   sessionId: string,
-  projectDir: string,
+  projectId: string,
   transcript: SessionTranscriptPage,
-  projects: readonly Project[],
   shouldApply: () => boolean = () => true,
 ): Promise<void> {
   const epoch = appStore.state.sessionViewEpoch;
@@ -28,8 +27,7 @@ export async function applySessionTranscriptSnapshot(
     appStore,
     client,
     sessionId,
-    projectDir,
-    projects,
+    projectId,
   );
   // The fresh workflow snapshot wins revision conflicts.
   const authoritativeRuns = new Map(

@@ -336,10 +336,9 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
                   {({ client }) => (
                     <CheckpointCards
                       appStore={props.appStore}
-                      projects={props.projects}
                       client={client}
+                      projectId={props.projectId}
                       sessionId={props.sessionId}
-                      projectDir={props.projectDir}
                       onFocusReturn={() => setCheckpointRefocusPulse((n) => n + 1)}
                     />
                   )}

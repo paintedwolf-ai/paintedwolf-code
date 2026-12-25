@@ -110,7 +110,6 @@ function mountChat(options: { client?: ClientStubs; session?: Partial<Session>; 
         recents={createRecentsStore()}
         projects={mockProjectsStore([wireProject("/tmp/p", PROJECT)])}
         projectId={destination().project}
-        projectDir="/tmp/p"
         sessionId={destination().session}
         hasInitialPrompt={false}
         surfaceActive={surfaceActive()}

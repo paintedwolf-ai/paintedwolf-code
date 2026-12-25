@@ -4,7 +4,6 @@ import {
   expect,
   it,
 } from "vitest";
-import { wireProject } from "../api/mocks/project-fixture.ts";
 
 import {
   createAppStore,
@@ -218,16 +217,5 @@ describe("createAppStore", () => {
   it("has no notices slice", () => {
     const store = createAppStore();
     expect("notices" in store.state).toBe(false);
-  });
-});
-
-describe("projectIdForPath", () => {
-  it("matches project path to registry id", async () => {
-    const { projectIdForPath } = await import("./app-state.ts");
-    const id = projectIdForPath(
-      [wireProject("/tmp/proj", "uuid-1")],
-      "/tmp/proj/",
-    );
-    expect(id).toBe("uuid-1");
   });
 });

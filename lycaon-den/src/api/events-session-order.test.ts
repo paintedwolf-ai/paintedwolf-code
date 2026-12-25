@@ -183,7 +183,7 @@ describe("session event revision ordering", () => {
       abortSession: () => new Promise<Session>((resolve) => { resolveAbort = resolve; }),
       listWorkers,
     });
-    const aborting = stopChatActivity(store, client, sessionId, projectId, "/project", []);
+    const aborting = stopChatActivity(store, client, sessionId, projectId);
     await deliver(store, kind === "LLM only" ? [] : [{ revision: 2, data: { status: "busy", title: "New turn", current_turn: 2 } }], false, true, {
       call_id: "new-call", session_id: sessionId, provider: "mock", model: "mock", status: "active", tokens: {},
     });

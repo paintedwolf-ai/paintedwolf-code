@@ -9,7 +9,6 @@ import { createProjectsStore } from "../../store/projects-store.ts";
 import { syncChatPrefsFromSnapshot } from "../../settings/chat/chat-prefs.ts";
 import type { BlueprintSummary, Message, WorkflowRun, WorkflowSummary } from "../../api/types.ts";
 import { mergeWorkflowRunsFromMessages, refreshWorkflowCatalog, refreshWorkflowState, startWorkflowForSession, exitActiveWorkflow } from "./workflow-actions.ts";
-import { emptyProjects } from "../../test/projects-fixture.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { setDraftSessionMode } from "../session/session-mode-state.ts";
 import { applySessionTranscriptSnapshot } from "../session/session-transcript-hydrate.ts";
@@ -42,8 +41,9 @@ it("binds the current draft mode when starting a workflow by request", async () 
     getActiveWorkflowRun: async () => undefined,
     listSessionWorkflowRuns: async () => ({ runs: [] }),
     listWorkflows: async () => [],
+    listBlueprints: async () => [],
   });
-  await startWorkflowForSession(store, client, "s1", "/project", [], {
+  await startWorkflowForSession(store, client, "s1", "p1", {
     operation_id: "read-workflow", workflow_id: "inspect", workflow_version: "1",
   });
   expect(startWorkflowRun).toHaveBeenCalledWith("s1", {
@@ -107,8 +107,8 @@ describe("refreshWorkflowState", () => {
     let finish!: (run: WorkflowRun) => void;
     const active = new Promise<WorkflowRun>((resolve) => { finish = resolve; });
     const options = { catalog: false, history: false, blueprints: false };
-    const foreground = refreshWorkflowState(store, stubClient({ getActiveWorkflowRun: () => active }), "b", "/project", [], options);
-    await refreshWorkflowState(store, stubClient({ getActiveWorkflowRun: async () => undefined }), "a", "/project", [], options);
+    const foreground = refreshWorkflowState(store, stubClient({ getActiveWorkflowRun: () => active }), "b", "p1", options);
+    await refreshWorkflowState(store, stubClient({ getActiveWorkflowRun: async () => undefined }), "a", "p1", options);
     finish({ ...terminalRun, session_id: "b", id: "foreground" });
     await foreground;
     expect(store.state.activeWorkflowRun?.id).toBe("foreground");
@@ -128,7 +128,8 @@ describe("refreshWorkflowState", () => {
       getActiveWorkflowRun: () => active,
       listSessionWorkflowRuns: async () => ({ runs: [oldRun] }),
       listWorkflows: async () => [plan],
-    }), "s1", "/project", { messages: [], watermark: 1, turn_clocks: {}, turn_loads: {} }, []);
+      listBlueprints: async () => [],
+    }), "s1", "p1", { messages: [], watermark: 1, turn_clocks: {}, turn_loads: {} });
     store.actions.applyWorkflowRunEvent({ run: { ...oldRun, revision: 2, status: "paused" } });
     finish(oldRun);
     await hydrating;
@@ -174,7 +175,8 @@ describe("refreshWorkflowState", () => {
       getActiveWorkflowRun: () => active,
       listSessionWorkflowRuns: async () => ({ runs: [oldRun] }),
       listWorkflows: async () => [plan],
-    }), "s1", "/project", []);
+      listBlueprints: async () => [],
+    }), "s1", "p1");
     store.actions.applyWorkflowRunEvent({ run: { ...oldRun, revision: 2, status: "paused" } });
     finish(oldRun);
     await refreshing;
@@ -198,7 +200,8 @@ describe("refreshWorkflowState", () => {
       getActiveWorkflowRun: () => active,
       listSessionWorkflowRuns: async () => ({ runs: [oldRun] }),
       listWorkflows: async () => [stalePlan],
-    }), "s1", "/project", []);
+      listBlueprints: async () => [],
+    }), "s1", "p1");
     store.actions.applyWorkflowRunEvent({ run: { ...oldRun, revision: 2, status: "paused" } });
     resetSessionSnapshotReads(store.actions);
     finish(oldRun);
@@ -223,10 +226,11 @@ describe("refreshWorkflowState", () => {
       getActiveWorkflowRun: () => active,
       listSessionWorkflowRuns: async () => ({ runs: [oldRun] }),
       listWorkflows: async () => [olderPlan],
-    }), "s1", "/project", []);
+      listBlueprints: async () => [],
+    }), "s1", "p1");
     await refreshWorkflowCatalog(store, stubClient({
       listWorkflows: async () => [newerPlan],
-    }), "s1", "/project", []);
+    }), "s1", "p1");
     store.actions.applyWorkflowRunEvent({ run: { ...oldRun, revision: 2, status: "paused" } });
     finish(oldRun);
     await olderRefresh;
@@ -248,7 +252,7 @@ describe("refreshWorkflowState", () => {
     let finish!: (run: WorkflowRun) => void;
     const active = new Promise<WorkflowRun>((resolve) => { finish = resolve; });
     const refreshing = refreshWorkflowState(store, stubClient({ getActiveWorkflowRun: () => active }),
-      "s1", "/project", [], { catalog: false, history: false, blueprints: false });
+      "s1", "p1", { catalog: false, history: false, blueprints: false });
     const updated = { ...oldRun, revision: 2, status: "paused" as const };
     store.actions.applyWorkflowRunEvent({ run: updated });
     finish(oldRun);
@@ -295,7 +299,7 @@ describe("refreshWorkflowState", () => {
       listBlueprints: vi.fn().mockResolvedValue([]),
     });
 
-    await refreshWorkflowState(appStore, client, "sess-1", "/tmp/p", emptyProjects, {
+    await refreshWorkflowState(appStore, client, "sess-1", "proj-1", {
       catalog: false,
       history: false,
       blueprints: false,
@@ -321,7 +325,7 @@ describe("refreshWorkflowState", () => {
       listBlueprints: vi.fn().mockResolvedValue([]),
     });
 
-    await refreshWorkflowState(appStore, client, "sess-1", "/tmp/p", emptyProjects);
+    await refreshWorkflowState(appStore, client, "sess-1", "p1");
     expect(appStore.state.workflowCatalog).toEqual([existing]);
   });
 });
@@ -376,7 +380,6 @@ describe("refreshWorkflowCatalog", () => {
       blueprints: [blueprintEntry],
     });
     const epochBefore = store.state.workflowEventEpoch;
-    const projects = [wireProject("/tmp/p", "proj-1")];
     const client = stubClient({
       getActiveWorkflowRun: vi.fn(),
       listSessionWorkflowRuns: vi.fn(),
@@ -384,7 +387,7 @@ describe("refreshWorkflowCatalog", () => {
       listWorkflows: vi.fn().mockResolvedValue([planEntry]),
     });
 
-    await refreshWorkflowCatalog(store, client, "sess-1", "/tmp/p", projects);
+    await refreshWorkflowCatalog(store, client, "sess-1", "proj-1");
 
     expect(client.listWorkflows).toHaveBeenCalledWith({ projectId: "proj-1", sessionId: "sess-1" });
     expect(client.getActiveWorkflowRun).not.toHaveBeenCalled();
@@ -400,7 +403,6 @@ describe("refreshWorkflowCatalog", () => {
   it("does not supersede an in-flight full refreshWorkflowState and preserves newer catalog", async () => {
     const store = createAppStore();
     store.actions.setCurrentSession(sessionFixture("sess-1", "proj-1"));
-    const projects = [wireProject("/tmp/p", "proj-1")];
 
     const fullActive = deferred<WorkflowRun>();
     const fullRuns = deferred<{ runs: WorkflowRun[] }>();
@@ -421,8 +423,8 @@ describe("refreshWorkflowCatalog", () => {
       listWorkflows: vi.fn(() => pickerCatalog.promise),
     });
 
-    const fullRefresh = refreshWorkflowState(store, fullClient, "sess-1", "/tmp/p", projects);
-    const pickerRefresh = refreshWorkflowCatalog(store, pickerClient, "sess-1", "/tmp/p", projects);
+    const fullRefresh = refreshWorkflowState(store, fullClient, "sess-1", "proj-1");
+    const pickerRefresh = refreshWorkflowCatalog(store, pickerClient, "sess-1", "proj-1");
 
     pickerCatalog.resolve([reviewEntry]);
     await pickerRefresh;
@@ -445,7 +447,6 @@ describe("refreshWorkflowCatalog", () => {
   it("ignores a stale picker catalog response after a newer full refresh completes", async () => {
     const store = createAppStore();
     store.actions.setCurrentSession(sessionFixture("sess-1", "proj-1"));
-    const projects = [wireProject("/tmp/p", "proj-1")];
 
     const stalePicker = deferred<WorkflowSummary[]>();
     const pickerClient = stubClient({
@@ -459,8 +460,8 @@ describe("refreshWorkflowCatalog", () => {
       listBlueprints: vi.fn().mockResolvedValue([blueprintEntry]),
     });
 
-    const pickerRefresh = refreshWorkflowCatalog(store, pickerClient, "sess-1", "/tmp/p", projects);
-    await refreshWorkflowState(store, fullClient, "sess-1", "/tmp/p", projects);
+    const pickerRefresh = refreshWorkflowCatalog(store, pickerClient, "sess-1", "proj-1");
+    await refreshWorkflowState(store, fullClient, "sess-1", "proj-1");
     expect(store.state.workflowCatalog).toEqual([reviewEntry]);
 
     stalePicker.resolve([planEntry]);
@@ -474,7 +475,6 @@ describe("refreshWorkflowCatalog", () => {
   it("does not abort in-flight transcript hydration when picker loads catalog", async () => {
     const store = createAppStore();
     store.actions.setCurrentSession(sessionFixture("sess-1", "proj-1"));
-    const projects = [wireProject("/tmp/p", "proj-1")];
     const activeRun = deferred<WorkflowRun>();
     const hydrateCatalog = deferred<WorkflowSummary[]>();
     const pickerCatalog = deferred<WorkflowSummary[]>();
@@ -493,11 +493,10 @@ describe("refreshWorkflowCatalog", () => {
       store,
       hydrateClient,
       "sess-1",
-      "/tmp/p",
+      "proj-1",
       { messages: [], watermark: 4, turn_clocks: {}, turn_loads: {} },
-      projects,
     );
-    const pickerRefresh = refreshWorkflowCatalog(store, pickerClient, "sess-1", "/tmp/p", projects);
+    const pickerRefresh = refreshWorkflowCatalog(store, pickerClient, "sess-1", "proj-1");
 
     pickerCatalog.resolve([reviewEntry]);
     await pickerRefresh;
@@ -517,13 +516,12 @@ describe("refreshWorkflowCatalog", () => {
   it("ignores stale catalog response after session switch", async () => {
     const store = createAppStore();
     store.actions.setCurrentSession(sessionFixture("sess-1", "proj-1"));
-    const projects = [wireProject("/tmp/p", "proj-1")];
     const pendingCatalog = deferred<WorkflowSummary[]>();
     const client = stubClient({
       listWorkflows: vi.fn(() => pendingCatalog.promise),
     });
 
-    const refreshing = refreshWorkflowCatalog(store, client, "sess-1", "/tmp/p", projects);
+    const refreshing = refreshWorkflowCatalog(store, client, "sess-1", "proj-1");
     store.actions.setCurrentSession(sessionFixture("sess-2", "proj-2"));
     store.actions.setCurrentSession(sessionFixture("sess-1", "proj-1"));
 
@@ -536,13 +534,12 @@ describe("refreshWorkflowCatalog", () => {
   it("ignores stale catalog response after backend reset", async () => {
     const store = createAppStore();
     store.actions.setCurrentSession(sessionFixture("sess-1", "proj-1"));
-    const projects = [wireProject("/tmp/p", "proj-1")];
     const pendingCatalog = deferred<WorkflowSummary[]>();
     const client = stubClient({
       listWorkflows: vi.fn(() => pendingCatalog.promise),
     });
 
-    const refreshing = refreshWorkflowCatalog(store, client, "sess-1", "/tmp/p", projects);
+    const refreshing = refreshWorkflowCatalog(store, client, "sess-1", "proj-1");
     resetSessionSnapshotReads(store.actions);
 
     pendingCatalog.resolve([planEntry]);
@@ -565,7 +562,7 @@ describe("refreshWorkflowCatalog", () => {
       listWorkflows: vi.fn(() => pendingCatalog.promise),
     });
 
-    const refreshing = refreshWorkflowCatalog(store, client, "sess-1", "/tmp/p", [wireProject("/tmp/p", "proj-1")]);
+    const refreshing = refreshWorkflowCatalog(store, client, "sess-1", "proj-1");
     pendingCatalog.reject(new Error("transient catalog error"));
     await refreshing;
 
@@ -598,7 +595,7 @@ describe("startWorkflowForSession", () => {
       listBlueprints: vi.fn().mockResolvedValue([]),
     });
 
-    await startWorkflowForSession(appStore, client, "s1", "/tmp/p", emptyProjects, {
+    await startWorkflowForSession(appStore, client, "s1", "p1", {
       workflow_id: "plan",
       workflow_version: "1.0.0",
     });
@@ -626,8 +623,8 @@ describe("workflow mutation backend changes", () => {
       getActiveWorkflowRun: vi.fn(),
     });
     const pending = action === "start"
-      ? startWorkflowForSession(store, client, "s1", "/project", [], { workflow_id: "implement", workflow_version: "1.0.0" })
-      : exitActiveWorkflow(store, client, "s1", "/project", [], undefined, terminalRun);
+      ? startWorkflowForSession(store, client, "s1", "p1", { workflow_id: "implement", workflow_version: "1.0.0" })
+      : exitActiveWorkflow(store, client, "s1", "p1", undefined, terminalRun);
     resetSessionSnapshotReads(store.actions);
     finish(terminalRun);
     await expect(pending).resolves.toEqual(terminalRun);
@@ -654,7 +651,7 @@ describe("exitActiveWorkflow on a stale view", () => {
       .mockResolvedValueOnce(exited);
     const client = exitClient(exitWorkflowRun, advanced);
 
-    await expect(exitActiveWorkflow(createAppStore(), client, "s1", "/project", [], undefined, planRun)).resolves.toEqual(exited);
+    await expect(exitActiveWorkflow(createAppStore(), client, "s1", "p1", undefined, planRun)).resolves.toEqual(exited);
     expect(exitWorkflowRun.mock.calls.map(([id, body]) => [id, body.expected_revision])).toEqual([["run-plan", 2], ["run-plan", 5]]);
   });
 
@@ -663,7 +660,7 @@ describe("exitActiveWorkflow on a stale view", () => {
     const exitWorkflowRun = vi.fn().mockRejectedValue(new LycaonApiError("ended", 409, "workflow_run_not_active"));
     const client = exitClient(exitWorkflowRun, ended);
 
-    await expect(exitActiveWorkflow(createAppStore(), client, "s1", "/project", [], undefined, planRun)).resolves.toEqual(ended);
+    await expect(exitActiveWorkflow(createAppStore(), client, "s1", "p1", undefined, planRun)).resolves.toEqual(ended);
     expect(exitWorkflowRun).toHaveBeenCalledTimes(1);
   });
 
@@ -691,7 +688,7 @@ describe("exitActiveWorkflow on a stale view", () => {
       activeWorkflowRun: ambient, workflowRuns: [ambient], workflowCatalog: [], blueprints: [],
     });
 
-    await expect(exitActiveWorkflow(store, client, "s1", "/project", [])).resolves.toEqual(exited);
+    await expect(exitActiveWorkflow(store, client, "s1", "p1")).resolves.toEqual(exited);
     expect(exitWorkflowRun.mock.calls.map(([id, body]) => [id, body.expected_revision])).toEqual([["run-ambient", 1], ["run-plan", 7]]);
   });
 
@@ -711,7 +708,7 @@ describe("exitActiveWorkflow on a stale view", () => {
       activeWorkflowRun: ambient, workflowRuns: [ambient], workflowCatalog: [], blueprints: [],
     });
 
-    await expect(exitActiveWorkflow(store, client, "s1", "/project", [])).resolves.toBeNull();
+    await expect(exitActiveWorkflow(store, client, "s1", "p1")).resolves.toBeNull();
     expect(exitWorkflowRun).toHaveBeenCalledTimes(1);
   });
 
@@ -719,7 +716,7 @@ describe("exitActiveWorkflow on a stale view", () => {
     const refusal = new LycaonApiError("denied", 403, "forbidden");
     const client = exitClient(vi.fn().mockRejectedValue(refusal), planRun);
 
-    await expect(exitActiveWorkflow(createAppStore(), client, "s1", "/project", [], undefined, planRun)).rejects.toBe(refusal);
+    await expect(exitActiveWorkflow(createAppStore(), client, "s1", "p1", undefined, planRun)).rejects.toBe(refusal);
     expect(client.getWorkflowRun).not.toHaveBeenCalled();
   });
 });

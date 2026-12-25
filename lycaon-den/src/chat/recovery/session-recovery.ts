@@ -45,7 +45,6 @@ export type RunRewindDeps = {
   appStore: AppStore;
   projectId: string;
   sessionId: string;
-  projectDir: string;
   projects: readonly Project[];
 };
 
@@ -76,9 +75,8 @@ export async function runRewind(
     deps.appStore,
     deps.client,
     deps.sessionId,
-    deps.projectDir,
+    deps.projectId,
     transcript,
-    deps.projects,
   );
 
   const destination = {

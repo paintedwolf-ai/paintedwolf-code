@@ -35,7 +35,6 @@ let connectFailureNotices = false;
 
 const invalidation = new ConnectionInvalidation({
   client: host.getClient,
-  projects: () => projectsRegistry(),
   settings: () => services?.settings ?? null,
   costs: () => services?.costs ?? null,
 });
@@ -54,7 +53,6 @@ const events = createConnectionEvents({
   recents: () => services?.recents ?? null,
   retire: () => services?.retire ?? null,
 });
-export const projectsRegistry = reconcile.projectsRegistry;
 export const handleSessionGone = reconcile.handleSessionGone;
 export const getLycaonClient = host.getClient;
 export function captureConnectionGuard(client: LycaonClient): () => boolean {
@@ -68,7 +66,6 @@ export const onAttentionEvent = events.onAttentionEvent;
 export const onCLIOpenEvent = events.onCLIOpenEvent;
 export const onAttentionResync = events.onAttentionResync;
 export const onSessionEvent = events.onSessionEvent;
-export const projectEventsAreSubscribed = events.projectEventsAreSubscribed;
 export const waitForProjectEvents = events.waitForProjectEvents;
 export function subscribeProjectEvents(app: AppStore, projectId: string): void {
   assertBoundAppStore(app);
@@ -303,7 +300,7 @@ async function connectAppBackendInner(
     markSidecarConnected(appStore);
     resubscribeForegroundProjectEvents(appStore);
     if (appStore.state.currentSession?.id) {
-      await reconcileActiveScope(appStore, client, projectsRegistry(), {
+      await reconcileActiveScope(appStore, client, {
         onSessionGone: handleSessionGone,
         shouldApply: () => generation === host.generation && host.client === client,
       });

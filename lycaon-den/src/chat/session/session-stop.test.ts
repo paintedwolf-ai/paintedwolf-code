@@ -9,7 +9,6 @@ import { createNoticeStore } from "../../notices/notice-store.ts";
 import { selectSessionNotices } from "../../notices/notice-select.ts";
 import { stopChatActivity } from "./session-lifecycle.ts";
 import type { Session } from "../../api/types.ts";
-import { emptyProjects } from "../../test/projects-fixture.ts";
 import { testProjectsStore } from "./session-lifecycle-test-fixture.ts";
 
 describe("stopChatActivity", () => {
@@ -38,7 +37,7 @@ describe("stopChatActivity", () => {
     let answer!: (session: Session) => void;
     const listWorkers = vi.fn().mockResolvedValue([]);
     const client = stubClient({ abortSession: () => new Promise<Session>((resolve) => { answer = resolve; }), listWorkers });
-    const stopping = stopChatActivity(appStore, client, "s1", "p1", "/tmp/p", emptyProjects);
+    const stopping = stopChatActivity(appStore, client, "s1", "p1");
     resetSessionSnapshotReads(appStore.actions);
     appStore.actions.setSessionStopping("s1", true);
     answer(idleSession("s1", "/tmp/p"));
@@ -57,7 +56,7 @@ describe("stopChatActivity", () => {
       abortSession: () => new Promise<Session>((resolve) => { resolveAbort = resolve; }),
       listWorkers,
     });
-    const aborting = stopChatActivity(appStore, client, "s1", "p1", "/tmp/p", emptyProjects);
+    const aborting = stopChatActivity(appStore, client, "s1", "p1");
     appStore.actions.setCurrentSession(busySession("s2", "/tmp/p"));
     appStore.actions.setCurrentSession({ ...busySession("s1", "/tmp/p"), title: "Reopened" });
     resolveAbort(idleSession("s1", "/tmp/p"));
@@ -84,7 +83,7 @@ describe("stopChatActivity", () => {
     const listWorkers = vi.fn().mockResolvedValue([]);
     const client = stubClient({ abortSession: abort, listWorkers });
 
-    await stopChatActivity(appStore, client, "s1", "p1", "/tmp/p", emptyProjects);
+    await stopChatActivity(appStore, client, "s1", "p1");
 
     expect(abort).toHaveBeenCalledWith("s1");
     expect(appStore.state.currentSession?.status).toBe("idle");
@@ -101,7 +100,7 @@ describe("stopChatActivity", () => {
       listWorkers: vi.fn().mockResolvedValue([]),
     });
 
-    await stopChatActivity(appStore, client, "s1", "p1", "/tmp/p", emptyProjects);
+    await stopChatActivity(appStore, client, "s1", "p1");
 
     expect(abort).toHaveBeenCalledWith("s1");
     // Superseded hydration leaves the current session intact.
@@ -121,7 +120,7 @@ describe("stopChatActivity", () => {
       tokens: {},
     });
 
-    await stopChatActivity(appStore, null, "s1", "p1", "/tmp/p", emptyProjects);
+    await stopChatActivity(appStore, null, "s1", "p1");
 
     expect(appStore.state.sessionActivity["s1"]?.promptSubmissions).toEqual([{ id: "submission-1" }]);
     expect(appStore.state.sessionActivity["s1"]?.llmTurn?.status).toBe("active");
@@ -139,7 +138,7 @@ describe("stopChatActivity", () => {
       listWorkers: vi.fn().mockResolvedValue([]),
     });
 
-    await stopChatActivity(appStore, client, "s1", "p1", "/tmp/p", emptyProjects);
+    await stopChatActivity(appStore, client, "s1", "p1");
 
     expect(abort).toHaveBeenCalledWith("s1");
     // Scoped to the chat that failed to stop, not to whichever chat is in front.
@@ -151,8 +150,6 @@ describe("stopChatActivity", () => {
   it("refreshes session workers after a successful abort", async () => {
     const appStore = createAppStore();
     appStore.actions.setCurrentSession(busySession("s1", "/tmp/p"));
-    const projectRows = [wireProject("/tmp/p", "proj-1")];
-    bindAppConnection(connectionServicesFixture({ projects: testProjectsStore(projectRows) }));
 
     const listWorkers = vi.fn().mockResolvedValue([]);
     const client = stubClient({
@@ -160,9 +157,9 @@ describe("stopChatActivity", () => {
       listWorkers,
     });
 
-    await stopChatActivity(appStore, client, "s1", "p1", "/tmp/p", projectRows);
+    await stopChatActivity(appStore, client, "s1", "p1");
 
-    expect(listWorkers).toHaveBeenCalledWith("proj-1", { sessionId: "s1", scope: "family" });
+    expect(listWorkers).toHaveBeenCalledWith("p1", { sessionId: "s1", scope: "family" });
   });
 
   it("a disconnected stop does not clear llm turn chrome", async () => {
@@ -176,7 +173,7 @@ describe("stopChatActivity", () => {
       tokens: {},
     });
 
-    await stopChatActivity(appStore, null, "s1", "p1", "/tmp/p", emptyProjects);
+    await stopChatActivity(appStore, null, "s1", "p1");
 
     expect(appStore.state.sessionActivity["s1"]?.llmTurn?.status).toBe("active");
   });
@@ -224,7 +221,7 @@ describe("stopChatActivity", () => {
       listBlueprints: vi.fn().mockResolvedValue([]),
     });
 
-    await stopChatActivity(appStore, client, "s1", "p1", "/tmp/p", emptyProjects);
+    await stopChatActivity(appStore, client, "s1", "p1");
 
     expect(abort).toHaveBeenCalledWith("s1");
 		expect(cancelWorkflowRun).not.toHaveBeenCalled();
@@ -242,9 +239,9 @@ describe("stopChatActivity", () => {
       listWorkers: vi.fn().mockResolvedValue([]),
     });
 
-    const first = stopChatActivity(appStore, client, "s1", "p1", "/tmp/p", emptyProjects);
+    const first = stopChatActivity(appStore, client, "s1", "p1");
     expect(appStore.state.sessionActivity["s1"]?.stopping).toBe(true);
-    await stopChatActivity(appStore, client, "s1", "p1", "/tmp/p", emptyProjects);
+    await stopChatActivity(appStore, client, "s1", "p1");
     expect(abortSession).toHaveBeenCalledTimes(1);
 
     resolveAbort(idleSession("s1", "/tmp/p"));
@@ -280,7 +277,7 @@ describe("stopChatActivity", () => {
       cancelWorkflowRun,
     });
 
-    await stopChatActivity(appStore, client, "s1", "p1", "/tmp/p", emptyProjects);
+    await stopChatActivity(appStore, client, "s1", "p1");
 
     expect(cancelWorkflowRun).not.toHaveBeenCalled();
   });

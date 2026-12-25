@@ -25,6 +25,7 @@ function makeController(hold = false, onSend?: () => void) {
   return createRoot((dispose) => {
     onTestFinished(dispose);
     return createQueueController({
+      projectId: () => "project",
       appStore: {
         state: { queueDraft: { queue_items: [], hold, sending: false, revision: 1 } },
       } as unknown as AppStore,
@@ -86,6 +87,7 @@ describe("createQueueController", () => {
     const queue = createRoot((d) => {
       dispose = d;
       return createQueueController({
+        projectId: () => "project",
         appStore: { state: { queueDraft: { queue_items: [], hold: false, sending: false, revision: 1 } } } as unknown as AppStore,
         sessionId: () => "sess-1",
       });

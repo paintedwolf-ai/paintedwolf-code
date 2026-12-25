@@ -5,8 +5,6 @@ import type { WorkflowSummary } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { stubClient } from "../../test/client-fixture.ts";
-import { emptyProjects } from "../../test/projects-fixture.ts";
-import { wireProject } from "../../api/mocks/project-fixture.ts";
 
 vi.mock("../../platform/connection/app-connection.ts", () => ({
   getLycaonClient: () => null,
@@ -28,17 +26,16 @@ describe("createChatWorkflowState", () => {
     const workflow = mountWorkflow({
       appStore: {
         state: {
-          currentSession: { ui: { pending_workflow_start: proposal } },
+          currentSession: { id: "sess-1", ui: { pending_workflow_start: proposal } },
           workflowCatalog: [],
         },
       } as unknown as AppStore,
       sessionId: () => "sess-1",
-      projectDir: () => "/repo",
+      projectId: () => "proj-1",
       catalogRun: () => null,
       workflowsOpen: () => false,
       setWorkflowsOpen: vi.fn(),
       scrollToRun: vi.fn(),
-      projects: emptyProjects,
       clientOrThrow: () => {
         throw new Error("no client");
       },
@@ -51,18 +48,18 @@ describe("createChatWorkflowState", () => {
       appStore: {
         state: {
           currentSession: {
+            id: "sess-1",
             ui: { pending_workflow_start: { workflow_id: "plan" } },
           },
           workflowCatalog: [],
         },
       } as unknown as AppStore,
       sessionId: () => "sess-1",
-      projectDir: () => "/repo",
+      projectId: () => "proj-1",
       catalogRun: () => null,
       workflowsOpen: () => false,
       setWorkflowsOpen: vi.fn(),
       scrollToRun: vi.fn(),
-      projects: emptyProjects,
       clientOrThrow: () => {
         throw new Error("no client");
       },
@@ -81,12 +78,11 @@ describe("createChatWorkflowState", () => {
         },
       } as unknown as AppStore,
       sessionId: () => "sess-1",
-      projectDir: () => "/repo",
+      projectId: () => "proj-1",
       catalogRun: () => null,
       workflowsOpen: () => false,
       setWorkflowsOpen: vi.fn(),
       scrollToRun: vi.fn(),
-      projects: emptyProjects,
       clientOrThrow: () => {
         throw new Error("no client");
       },
@@ -127,12 +123,11 @@ describe("createChatWorkflowState", () => {
         },
       } as unknown as AppStore,
       sessionId: () => "sess-1",
-      projectDir: () => "/repo",
+      projectId: () => "proj-1",
       catalogRun: () => null,
       workflowsOpen: () => open,
       setWorkflowsOpen,
       scrollToRun: vi.fn(),
-      projects: emptyProjects,
       clientOrThrow: () => {
         throw new Error("no client");
       },
@@ -163,12 +158,11 @@ describe("createChatWorkflowState", () => {
         },
       } as unknown as AppStore,
       sessionId: () => "sess-new",
-      projectDir: () => "/repo",
+      projectId: () => "proj-1",
       catalogRun: () => catalogRun() as never,
       workflowsOpen: () => false,
       setWorkflowsOpen: vi.fn(),
       scrollToRun: vi.fn(),
-      projects: emptyProjects,
       clientOrThrow: () => {
         throw new Error("no client");
       },
@@ -195,9 +189,8 @@ describe("createChatWorkflowState", () => {
         },
         actions: {},
       } as unknown as AppStore,
-      projects: emptyProjects,
       sessionId: () => "session",
-      projectDir: () => "/repo",
+      projectId: () => "proj-1",
       catalogRun: () => null,
       workflowsOpen: () => true,
       setWorkflowsOpen: vi.fn(),
@@ -230,7 +223,7 @@ describe("createChatWorkflowState", () => {
       activity_at: "t",
       updated_at: "t",
     });
-    const [projectDir, setProjectDir] = createSignal("/repo-a");
+    const [projectId, setProjectId] = createSignal("proj-1");
     let resolveCatalog!: (items: WorkflowSummary[]) => void;
     const pendingCatalog = new Promise<WorkflowSummary[]>((resolve) => {
       resolveCatalog = resolve;
@@ -246,9 +239,8 @@ describe("createChatWorkflowState", () => {
     let currentClient = clientA;
     const workflow = mountWorkflow({
       appStore,
-      projects: [wireProject("/repo-a", "proj-1")],
       sessionId: () => "sess-1",
-      projectDir,
+      projectId,
       catalogRun: () => null,
       workflowsOpen: () => false,
       setWorkflowsOpen: vi.fn(),
@@ -260,7 +252,7 @@ describe("createChatWorkflowState", () => {
     expect(clientA.listWorkflows).toHaveBeenCalledWith({ projectId: "proj-1", sessionId: "sess-1" });
     expect(clientA.getActiveWorkflowRun).not.toHaveBeenCalled();
 
-    setProjectDir("/repo-b");
+    setProjectId("proj-2");
     currentClient = clientB;
     resolveCatalog([{ id: "plan", version: "1.0.0", name: "Plan", trigger: "/plan" }]);
     await Promise.resolve();
@@ -299,9 +291,8 @@ describe("createChatWorkflowState", () => {
     });
     const workflow = mountWorkflow({
       appStore,
-      projects: [wireProject("/repo-a", "proj-1")],
       sessionId: () => "sess-1",
-      projectDir: () => "/repo-a",
+      projectId: () => "proj-1",
       catalogRun: () => null,
       workflowsOpen: () => open,
       setWorkflowsOpen,
@@ -340,9 +331,8 @@ describe("createChatWorkflowState", () => {
     });
     const workflow = mountWorkflow({
       appStore,
-      projects: [wireProject("/repo-a", "proj-1")],
       sessionId,
-      projectDir: () => "/repo-a",
+      projectId: () => "proj-1",
       catalogRun: () => null,
       workflowsOpen: () => open,
       setWorkflowsOpen,
@@ -392,9 +382,8 @@ describe("createChatWorkflowState", () => {
     let open = false;
     const workflow = mountWorkflow({
       appStore,
-      projects: [wireProject("/repo-a", "proj-1")],
       sessionId: () => "sess-1",
-      projectDir: () => "/repo-a",
+      projectId: () => "proj-1",
       catalogRun: () => null,
       workflowsOpen: () => open,
       setWorkflowsOpen: (next) => {
