@@ -877,16 +877,16 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 			{ID: "r1", Label: "repo", Path: unreadableDir, IsPrimary: true},
 		}, "", []string{"a.go"})
 		rej := overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
-		if rej.Data["root_status"] != "unreadable" || rej.Data["reason"] == "" {
-			t.Fatalf("unreadable target data = %+v, want root_status=unreadable with reason", rej.Data)
+		if rej.Data["root_status"] != "inaccessible" || rej.Data["reason"] == "" {
+			t.Fatalf("inaccessible target data = %+v, want root_status=inaccessible with reason", rej.Data)
 		}
 
 		err = svc.validatePromoteTargets(ctx, "j-file", &api.WorkerTask{ID: "j-file"}, []projectroot.RootRef{
 			{ID: "r1", Label: "repo", Path: regularFile, IsPrimary: true},
 		}, "", []string{"a.go"})
 		rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
-		if rej.Data["root_status"] != "not_directory" {
-			t.Fatalf("not_directory target data = %+v, want root_status=not_directory", rej.Data)
+		if rej.Data["root_status"] != "not a directory" {
+			t.Fatalf("not a directory target data = %+v, want root_status='not a directory'", rej.Data)
 		}
 	})
 
@@ -931,7 +931,7 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 		}
 		err = errored.validatePromoteTargets(ctx, legacyTask.ID, legacyTask, twoRoots, "", []string{"primary.go"})
 		rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
-		if rej.Data["root_status"] != "session_unresolved" {
+		if rej.Data["root_status"] != "unavailable" {
 			t.Fatalf("session error data = %+v", rej.Data)
 		}
 
@@ -942,7 +942,7 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 		}
 		err = empty.validatePromoteTargets(ctx, legacyTask.ID, legacyTask, twoRoots, "", []string{"primary.go"})
 		rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
-		if rej.Data["root_status"] != "session_unresolved" {
+		if rej.Data["root_status"] != "unavailable" {
 			t.Fatalf("empty session roots data = %+v", rej.Data)
 		}
 

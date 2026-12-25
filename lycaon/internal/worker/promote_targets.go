@@ -33,7 +33,7 @@ func (s *MergeService) validatePromoteTargets(
 		}
 		st, err := os.Stat(target)
 		if err != nil {
-			status, reason := "unreadable", err.Error()
+			status, reason := "inaccessible", err.Error()
 			if errors.Is(err, os.ErrNotExist) {
 				status, reason = "missing", ""
 			}
@@ -50,7 +50,7 @@ func (s *MergeService) validatePromoteTargets(
 				"job_id":      overlayID,
 				"path":        target,
 				"root_label":  promoteRootLabel(r),
-				"root_status": "not_directory",
+				"root_status": "not a directory",
 			})
 		}
 	}
@@ -63,7 +63,7 @@ func (s *MergeService) validatePromoteTargets(
 			"job_id":      overlayID,
 			"path":        firstNonOutsideRootPath(touched),
 			"root_label":  promoteRootLabel(touched[0]),
-			"root_status": "session_unresolved",
+			"root_status": "unavailable",
 			"reason":      err.Error(),
 		})
 	}
@@ -72,7 +72,7 @@ func (s *MergeService) validatePromoteTargets(
 			"job_id":      overlayID,
 			"path":        firstNonOutsideRootPath(touched),
 			"root_label":  promoteRootLabel(touched[0]),
-			"root_status": "session_unresolved",
+			"root_status": "unavailable",
 			"reason":      "chat has no resolved workspace folders",
 		})
 	}
