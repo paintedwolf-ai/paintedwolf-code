@@ -82,19 +82,22 @@ func (t *ReasonTable) References() []string {
 	return slices.Sorted(maps.Keys(refs))
 }
 
-// BindReasonWords returns facts with the words the table gives this
-// occurrence's reason. An occurrence without a reason has none.
-func BindReasonWords(t *ReasonTable, facts map[string]any) map[string]any {
-	if t == nil {
-		return facts
-	}
-	reason, _ := facts[t.Fact].(string)
-	words := t.Words[reason]
+// BindWords returns facts with the pack's words for this occurrence: those the
+// table gives its reason and every shared passage. Loading a policy already
+// refuses one whose passages cannot be read.
+func BindWords(t *ReasonTable, facts map[string]any) map[string]any {
 	out := maps.Clone(facts)
 	if out == nil {
 		out = map[string]any{}
 	}
-	out[ReasonCauseFact] = strings.TrimSpace(oarcore.RenderCopy(words.Cause, facts))
-	out[ReasonFixFact] = strings.TrimSpace(oarcore.RenderCopy(words.Fix, facts))
+	if t != nil {
+		reason, _ := facts[t.Fact].(string)
+		out[ReasonCauseFact] = strings.TrimSpace(oarcore.RenderCopy(t.Words[reason].Cause, facts))
+		out[ReasonFixFact] = strings.TrimSpace(oarcore.RenderCopy(t.Words[reason].Fix, facts))
+	}
+	passages, _ := LoadPassages()
+	for fact, text := range passages {
+		out[fact] = strings.TrimSpace(oarcore.RenderCopy(text, facts))
+	}
 	return out
 }

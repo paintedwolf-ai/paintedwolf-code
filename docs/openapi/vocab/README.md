@@ -32,6 +32,8 @@ one definition of their codes.
 
 One code can have several causes that need different words. The host then gives one value from a declared vocabulary, and the policy has an entry with a cause and a fix for each value in `x-paintedwolf-reasons`. Its copy binds `paintedwolf.reason_cause` and `paintedwolf.reason_fix`, which resolve to the entry of the occurrence. Loading refuses a value without an entry, an entry without a value and a scenario with a value that the vocabulary does not have.
 
+Words that several policies show stand once in the pack's `policy-passages.yaml`, under the fact that binds them. A policy that binds one requires the facts it reads.
+
 A set of booleans, or a sentence as a fact, would let two causes be true at once and put words into Go. A new cause is one line in the vocabulary and one entry in the policy, and a test must reach it through a real host path.
 
 Text that a program inside the runtime shows, such as the exceptions of Python's `sqlite3` module about a session database, also comes from the pack: the module names an entry by key.

@@ -66,6 +66,7 @@ const (
 	HostResources       = PlatformHost + "/host-resources.yaml"
 	PathScopes          = PlatformHost + "/path-scopes.yaml"
 	PythonExamples      = PlatformHost + "/python-examples.yaml"
+	PolicyPassages      = PlatformHost + "/policy-passages.yaml"
 	PythonGuidance      = PlatformHost + "/python-guidance.yaml"
 	UserPath            = PlatformHost + "/user-path.yaml"
 	PromptBudgets       = PlatformHost + "/prompt-budgets.yaml"
@@ -220,6 +221,7 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	HostResources:            {},
 	PathScopes:               {},
 	PythonExamples:           {},
+	PolicyPassages:           {},
 	PythonGuidance:           {},
 	UserPath:                 {},
 	PromptBudgets:            {},
