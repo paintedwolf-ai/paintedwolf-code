@@ -117,6 +117,7 @@ describe("savedApprovalRowView for sockets", () => {
       for (const second of states) {
         const view = savedApprovalRowView(
           grant({
+            id: "sockets",
             category: "socket_path",
             subject: {
               kind: "socket_set",
