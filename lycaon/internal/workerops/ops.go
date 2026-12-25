@@ -49,13 +49,14 @@ func refusal(snap Snapshot, op workerstate.Operation) *Refusal {
 	r := &Refusal{Worker: snap.Worker.Name, Op: op, View: snap.View, WorkflowWorkID: snap.Worker.WorkflowWorkID}
 	for i := len(snap.Rounds) - 1; i >= 0; i-- {
 		round := snap.Rounds[i]
-		if round.ResultID == "" || round.CheckpointID == "" {
+		change := snap.RoundChange(round)
+		if round.ResultID == "" || change == workerstate.ResultChangeNone {
 			continue
 		}
 		if r.ChangedResult == "" {
 			r.ChangedResult = round.ResultID
 		}
-		if snap.Dispositions[round.ResultID].ChangeState == "" {
+		if change == workerstate.ResultChangeOpen {
 			r.ChangedResult = round.ResultID
 			break
 		}
@@ -373,11 +374,12 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 		ops := workerstate.DeriveResult(snap.Facts, rf)
 		changed := false
 		for _, r := range snap.Rounds {
+			change := snap.RoundChange(r)
 			if r.ResultID == ref.ResultID {
-				changed = r.CheckpointID != ""
+				changed = change != workerstate.ResultChangeNone
 				break
 			}
-			if r.ResultID != "" && r.CheckpointID != "" && snap.Dispositions[r.ResultID].ChangeState == "" {
+			if r.ResultID != "" && change == workerstate.ResultChangeOpen {
 				carried = append(carried, r)
 			}
 		}

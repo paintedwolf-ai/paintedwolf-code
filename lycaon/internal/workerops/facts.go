@@ -49,6 +49,7 @@ type Snapshot struct {
 	Worker               workerrecords.Worker
 	Rounds               []workerrecords.Round
 	Dispositions         map[string]workerrecords.Disposition
+	RoundChanges         map[string]workerstate.ResultChange
 	Facts                workerstate.Facts
 	View                 workerstate.View
 	LatestResultRound    *workerrecords.Round
@@ -76,13 +77,27 @@ func (s Snapshot) LatestResult() (workerrecords.Round, bool) {
 	return workerrecords.Round{}, false
 }
 
+// RoundChange returns the derived change state for a settled round of snap.
+func (s Snapshot) RoundChange(round workerrecords.Round) workerstate.ResultChange {
+	if round.ResultID == "" {
+		return workerstate.ResultChangeNone
+	}
+	if s.RoundChanges != nil {
+		return s.RoundChanges[round.ResultID]
+	}
+	return workerstate.RoundChange(workerstate.RoundChangeFacts{
+		HasCheckpoint: round.CheckpointID != "",
+		ChangeState:   s.Dispositions[round.ResultID].ChangeState,
+	})
+}
+
 // LatestChanged returns the newest settled round that recorded file changes.
 func (s Snapshot) LatestChanged() (workerrecords.Round, bool) {
 	if s.LatestChangedSettled != nil {
 		return *s.LatestChangedSettled, true
 	}
 	for i := len(s.Rounds) - 1; i >= 0; i-- {
-		if s.Rounds[i].SettledAt != "" && s.Rounds[i].CheckpointID != "" && s.Rounds[i].ResultID != "" {
+		if s.Rounds[i].SettledAt != "" && s.Rounds[i].ResultID != "" && s.RoundChange(s.Rounds[i]) != workerstate.ResultChangeNone {
 			return s.Rounds[i], true
 		}
 	}
@@ -91,7 +106,11 @@ func (s Snapshot) LatestChanged() (workerrecords.Round, bool) {
 
 // Read derives one worker's state.
 func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker) (Snapshot, error) {
-	snap := Snapshot{Worker: w, Dispositions: map[string]workerrecords.Disposition{}}
+	snap := Snapshot{
+		Worker:       w,
+		Dispositions: map[string]workerrecords.Disposition{},
+		RoundChanges: map[string]workerstate.ResultChange{},
+	}
 	rounds, err := r.Records.Rounds(ctx, actor, w.ID)
 	if err != nil {
 		return Snapshot{}, err
@@ -127,7 +146,9 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) && d.AccountedAt == "" && !workeroutcomes.TaskResultStanding(&job).CarriesOn() {
 			f.UnaccountedComplete = true
 		}
-		switch roundChange(round, job, d) {
+		change := roundChange(round, job, d)
+		snap.RoundChanges[round.ResultID] = change
+		switch change {
 		case workerstate.ResultChangeOpen:
 			f.OpenChanges = true
 		case workerstate.ResultChangeShelved:
@@ -449,9 +470,10 @@ func (r Reader) ResultFacts(ctx context.Context, snap Snapshot, resultID string)
 	}
 	change := roundChange(round, job, disp)
 	rf := workerstate.ResultFacts{
-		Settled:   round.SettledAt != "",
-		Change:    change,
-		Accounted: disp.AccountedAt != "",
+		Settled:    round.SettledAt != "",
+		Change:     change,
+		Reviewable: round.CheckpointID != "",
+		Accounted:  disp.AccountedAt != "",
 	}
 	for _, later := range snap.Rounds[idx+1:] {
 		if later.SettledAt == "" {
@@ -519,6 +541,6 @@ func roundChange(round workerrecords.Round, job api.WorkerTask, disp workerrecor
 		HasCheckpoint: round.CheckpointID != "",
 		ChangeState:   disp.ChangeState,
 		WriteScope:    job.EffectiveScope().IsWrite(),
-		MergeStatus:   string(job.MergeStatus),
+		MergeStatus:   api.WorkerMergeStatus(strings.TrimSpace(string(job.MergeStatus))),
 	})
 }

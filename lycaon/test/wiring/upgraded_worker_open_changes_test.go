@@ -179,6 +179,9 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 		if !snap.Facts.OpenChanges || snap.View.State != workerstate.Delivered {
 			t.Fatalf("%s: Read facts.OpenChanges=%t view=%+v, want delivered with OpenChanges=true", label, snap.Facts.OpenChanges, snap.View)
 		}
+		if lc, ok := snap.LatestChanged(); !ok || lc.ResultID != resultID {
+			t.Fatalf("%s: snap.LatestChanged() = (%+v, %t), want result %s", label, lc, ok, resultID)
+		}
 		bounded, err := ops.Reader.ReadBounded(ctx, coord, w, 0)
 		testutil.FailErr(t, label+" Reader.ReadBounded", err)
 		if !bounded.Facts.OpenChanges || bounded.View.State != workerstate.Delivered {
@@ -186,10 +189,13 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 		}
 		admitted, err := ops.Reader.ResultOps(ctx, snap, resultID)
 		testutil.FailErr(t, label+" ResultOps", err)
-		for _, want := range []workerstate.Operation{workerstate.OpPreview, workerstate.OpPromote, workerstate.OpReject, workerstate.OpShelve, workerstate.OpReview} {
+		for _, want := range []workerstate.Operation{workerstate.OpPreview, workerstate.OpPromote, workerstate.OpReject, workerstate.OpShelve} {
 			if !slices.Contains(admitted, want) {
 				t.Fatalf("%s: ResultOps=%v missing %s", label, admitted, want)
 			}
+		}
+		if slices.Contains(admitted, workerstate.OpReview) {
+			t.Fatalf("%s: ResultOps=%v unexpectedly admits OpReview without checkpoint", label, admitted)
 		}
 		rounds, err := workeroutcomes.QuerySessionWorkerRounds(ctx, store, "parent-up")
 		testutil.FailErr(t, label+" QuerySessionWorkerRounds", err)
@@ -208,6 +214,30 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 		}
 	}
 
+	assertClearedEverywhere := func(label, jobID, wantState string) {
+		t.Helper()
+		wid := workerIDByJob(jobID)
+		var hasUnlanded int
+		var latestState string
+		testutil.FailErr(t, label+" view", store.QueryRowContext(ctx,
+			`SELECT has_unlanded_changes, latest_changed_state FROM worker_assignment_state WHERE worker_id = ?`, wid).Scan(&hasUnlanded, &latestState))
+		if hasUnlanded != 0 || latestState != wantState {
+			t.Fatalf("%s: worker_assignment_state = (unlanded=%d, latest=%q), want (0, %q)", label, hasUnlanded, latestState, wantState)
+		}
+		summary, err := recStore.ReadStateSummary(ctx, coord, wid)
+		testutil.FailErr(t, label+" ReadStateSummary", err)
+		if summary.HasOpenChanges || summary.HasShelvedChanges {
+			t.Fatalf("%s: ReadStateSummary open=%t shelved=%t, want both false", label, summary.HasOpenChanges, summary.HasShelvedChanges)
+		}
+		rounds, err := workeroutcomes.QuerySessionWorkerRounds(ctx, store, "parent-up")
+		testutil.FailErr(t, label+" QuerySessionWorkerRounds", err)
+		for _, o := range workeroutcomes.DeriveWorkerOutcomes(rounds) {
+			if o.WorkerRecordID == wid && o.HasOpenChanges {
+				t.Fatalf("%s: DeriveWorkerOutcomes=%+v, want HasOpenChanges=false", label, o)
+			}
+		}
+	}
+
 	// 1. Both upgraded pending 1.0.x jobs must report open changes across every reader.
 	assertPendingEverywhere("upgraded pending j-promote", "j-promote", "r-promote")
 	assertPendingEverywhere("upgraded pending j-reject", "j-reject", "r-reject")
@@ -222,6 +252,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	// 2. Promote r-promote through the coordinator tool; file lands and dependent j-dep starts.
 	_, err = reg.Run(ctx, "promote_overlay", map[string]any{"overlay_id": "r-promote"}, tctx)
 	testutil.FailErr(t, "promote_overlay r-promote", err)
+	assertClearedEverywhere("after promote j-promote", "j-promote", "landed")
 
 	gotApp, err := os.ReadFile(filepath.Join(primaryDir, "app.txt"))
 	testutil.FailErr(t, "read landed app.txt", err)
@@ -236,9 +267,28 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 		t.Fatalf("claimed after promote = %+v, want j-dep", claimedDep)
 	}
 
-	// 3. Reject r-reject through the coordinator tool; file is untouched and open changes clear.
+	// 3. Shelve r-reject through workerops, confirm view and summary agree on shelved,
+	// then reject through the coordinator tool; file is untouched and open changes clear.
+	_, err = ops.Shelve(ctx, coord, workerrecords.Op{ID: "shelve-r-reject"}, "r-reject", "defer for review")
+	testutil.FailErr(t, "Shelve r-reject", err)
+	{
+		wid := workerIDByJob("j-reject")
+		var hasUnlanded int
+		var latestState string
+		testutil.FailErr(t, "shelved view", store.QueryRowContext(ctx,
+			`SELECT has_unlanded_changes, latest_changed_state FROM worker_assignment_state WHERE worker_id = ?`, wid).Scan(&hasUnlanded, &latestState))
+		if hasUnlanded != 1 || latestState != "shelved" {
+			t.Fatalf("shelved j-reject: worker_assignment_state = (unlanded=%d, latest=%q), want (1, shelved)", hasUnlanded, latestState)
+		}
+		summary, err := recStore.ReadStateSummary(ctx, coord, wid)
+		testutil.FailErr(t, "shelved ReadStateSummary", err)
+		if summary.HasOpenChanges || !summary.HasShelvedChanges {
+			t.Fatalf("shelved j-reject: ReadStateSummary open=%t shelved=%t, want (false, true)", summary.HasOpenChanges, summary.HasShelvedChanges)
+		}
+	}
 	_, err = reg.Run(ctx, "reject_overlay", map[string]any{"overlay_id": "r-reject", "reason": "not needed"}, tctx)
 	testutil.FailErr(t, "reject_overlay r-reject", err)
+	assertClearedEverywhere("after reject j-reject", "j-reject", "rejected")
 	gotOther, err := os.ReadFile(filepath.Join(primaryDir, "other.txt"))
 	testutil.FailErr(t, "read untouched other.txt", err)
 	if string(gotOther) != "base-other\n" {

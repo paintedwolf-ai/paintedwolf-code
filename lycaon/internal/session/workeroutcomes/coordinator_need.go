@@ -31,10 +31,9 @@ type WorkerRoundFact struct {
 	NextRound         int
 	NextRefused       api.WorkerRoundNextRefused
 	Accounted         bool
-	ChangeState       string
-	WriteScope        bool
-	MergeStatus       api.WorkerMergeStatus
-	HasPendingOverlay bool
+	ChangeState string
+	WriteScope  bool
+	MergeStatus api.WorkerMergeStatus
 }
 
 // WorkerCoordinatorNeed is the per-worker derivation from worker records of
@@ -78,17 +77,11 @@ func roundIsUnsettled(r WorkerRoundFact) bool {
 }
 
 func roundHasOpenChanges(r WorkerRoundFact) bool {
-	writeScope := r.WriteScope
-	mergeStatus := strings.TrimSpace(string(r.MergeStatus))
-	if r.HasPendingOverlay && mergeStatus == "" {
-		writeScope = true
-		mergeStatus = string(api.WorkerMergeStatusPending)
-	}
 	return workerstate.RoundChange(workerstate.RoundChangeFacts{
 		HasCheckpoint: strings.TrimSpace(r.CheckpointID) != "",
 		ChangeState:   strings.TrimSpace(r.ChangeState),
-		WriteScope:    writeScope,
-		MergeStatus:   mergeStatus,
+		WriteScope:    r.WriteScope,
+		MergeStatus:   api.WorkerMergeStatus(strings.TrimSpace(string(r.MergeStatus))),
 	}) == workerstate.ResultChangeOpen
 }
 

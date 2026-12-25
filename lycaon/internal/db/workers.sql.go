@@ -1065,7 +1065,7 @@ SELECT CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id) AS I
            LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
            WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL
              AND (
-                 (r.checkpoint_id != '' AND COALESCE(d.change_state, '') = '' AND COALESCE(rj.merge_status, '') NOT IN (
+                 (r.checkpoint_id != '' AND COALESCE(d.change_state, '') = '' AND COALESCE(rj.merge_status, '') != 'merged' AND COALESCE(rj.merge_status, '') NOT IN (
                      -- codegen:WorkerMergeStatus.refused:start
                      'orphaned', 'rejected'
                      -- codegen:WorkerMergeStatus.refused:end

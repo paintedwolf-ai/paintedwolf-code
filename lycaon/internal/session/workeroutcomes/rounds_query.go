@@ -105,9 +105,8 @@ func QuerySessionWorkerRoundRows(ctx context.Context, sqlDB RoundQuerier, sessio
 				NextRefused:       api.WorkerRoundNextRefused(strings.TrimSpace(nextRefused)),
 				Accounted:         strings.TrimSpace(accountedAt) != "",
 				ChangeState:       strings.TrimSpace(changeState),
-				WriteScope:        writeScope != 0,
-				MergeStatus:       api.WorkerMergeStatus(strings.TrimSpace(mergeStatus)),
-				HasPendingOverlay: jobStatus == api.WorkerStatusComplete && strings.TrimSpace(mergeStatus) == string(api.WorkerMergeStatusPending),
+				WriteScope:  writeScope != 0,
+				MergeStatus: api.WorkerMergeStatus(strings.TrimSpace(mergeStatus)),
 			},
 		})
 	}

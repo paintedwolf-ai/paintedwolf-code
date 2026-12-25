@@ -224,7 +224,7 @@ func runCoordinatorInjectRenders(
 				Workers: workerroster.Roster{Rows: []workerroster.Row{{
 					Name: "w-solo", Agent: "implementer", State: workerstate.Working, About: "Second round",
 					Result:                 &workerroster.Result{Handle: "res-2", Disposition: "open"},
-					ResultOps:              workerstate.DeriveResult(workerstate.Facts{Latest: &workerstate.Round{}}, workerstate.ResultFacts{Settled: true, Change: workerstate.ResultChangeOpen}),
+					ResultOps:              workerstate.DeriveResult(workerstate.Facts{Latest: &workerstate.Round{}}, workerstate.ResultFacts{Settled: true, Change: workerstate.ResultChangeOpen, Reviewable: true}),
 					EarlierUnresolvedCount: 1,
 					Changed:                workerroster.Paths{Shown: []string{"a.go"}},
 					Read:                   workerroster.Paths{Shown: []string{"a.go"}},

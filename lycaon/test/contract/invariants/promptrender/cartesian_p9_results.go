@@ -43,6 +43,7 @@ func p9TurnStateMatrixInputs(reader prompts.Reader) []inject.TurnStateInjectInpu
 					ops := workerstate.DeriveResult(wv.facts, workerstate.ResultFacts{
 						Settled:           true,
 						Change:            change,
+						Reviewable:        change != workerstate.ResultChangeNone,
 						Accounted:         accounted,
 						PromotionInFlight: inFlight,
 					})
@@ -125,6 +126,7 @@ func runP35ResultChangesNotAdmittedMatrix(
 					rf := workerstate.ResultFacts{
 						Settled:             true,
 						Change:              change,
+						Reviewable:          change != workerstate.ResultChangeNone,
 						LaterRoundUnsettled: wc.laterUnsettled,
 						PromotionInFlight:   inFlight,
 					}
