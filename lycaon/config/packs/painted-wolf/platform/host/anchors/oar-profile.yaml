@@ -1184,9 +1184,6 @@ host_facts:
  - name: paintedwolf.max_dimension
    type: int
    diagnostic: true
- - name: paintedwolf.max_pairs
-   type: int
-   diagnostic: true
  - name: paintedwolf.can_page_close
    type: bool
  - name: paintedwolf.mcp_probe_in_flight
