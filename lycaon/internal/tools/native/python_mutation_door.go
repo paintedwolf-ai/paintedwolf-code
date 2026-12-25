@@ -230,11 +230,11 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 
 	if req.HasModifiedBytes {
 		writeRes, err := d.ApplyFile(ctx, pythondocuments.PublishWriteRequest{
-			Target:        req.Target,
-			BaseRevision:  req.TargetBaseRevision,
-			Bytes:         req.Bytes,
-			Mode:          req.Mode,
-			Create:        req.TargetBaseRevision.Absent,
+			Target:              req.Target,
+			BaseRevision:        req.TargetBaseRevision,
+			Bytes:               req.Bytes,
+			Mode:                req.Mode,
+			Create:              req.TargetBaseRevision.Absent,
 			OriginURLs:          req.OriginURLs,
 			HasOriginURLs:       req.HasOriginURLs,
 			PreservedOriginPath: req.PreservedOriginPath,

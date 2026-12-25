@@ -197,14 +197,14 @@ func newNodeFromSnapshot(snap DocumentSnapshot, kind nodeKind, fallbackTime time
 		inode = snap.Inode
 	}
 	return &overlayNode{
-		kind:       kind,
-		target:     snap.Target,
-		data:       data,
-		mode:       snap.Mode,
-		accessTime: baseAt,
-		modTime:    baseMt,
-		dev:        snap.Dev,
-		inode:      inode,
+		kind:            kind,
+		target:          snap.Target,
+		data:            data,
+		mode:            snap.Mode,
+		accessTime:      baseAt,
+		modTime:         baseMt,
+		dev:             snap.Dev,
+		inode:           inode,
 		linkTarget:      snap.LinkTarget,
 		hostPath:        snap.HostPath,
 		keptHostContent: kind == nodeFile,
