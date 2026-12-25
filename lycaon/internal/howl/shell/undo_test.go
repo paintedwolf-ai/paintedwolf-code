@@ -40,6 +40,9 @@ func TestUndoReturnsCommittedState(t *testing.T) {
 		"SAVEPOINT s; INSERT INTO t(id,a,b) VALUES(50,'x',1); DELETE FROM t; ROLLBACK TO s; INSERT INTO t(id,a,b) VALUES(51,'x',1);",
 		"SAVEPOINT s; DROP TABLE t; CREATE TABLE t(id,a,b); ROLLBACK TO s;",
 		"INSERT INTO t(id,a,b) VALUES(50,'x',1); ALTER TABLE t RENAME COLUMN b TO bb;",
+		"INSERT INTO t(id,a,b) VALUES(3,'three',3); SAVEPOINT s; DELETE FROM t WHERE id=1; INSERT INTO t(id,a,b) VALUES(1,'one',x'00ff'); ROLLBACK TO s;",
+		"INSERT INTO t(id,a,b) VALUES(3,'three',3); SAVEPOINT s1; INSERT INTO t(id,a,b) VALUES(4,'four',4); SAVEPOINT s2; DELETE FROM t WHERE id=1; INSERT INTO t(id,a,b) VALUES(1,'one',x'00ff'); ROLLBACK TO s2; DELETE FROM t WHERE id=2; INSERT INTO t(id,a,b) VALUES(2,'two',NULL); ROLLBACK TO s1;",
+		"INSERT INTO t(id,a,b) VALUES(3,'three',3); SAVEPOINT s; REPLACE INTO t(id,a,b) VALUES(1,'one',x'00ff'); ROLLBACK TO s;",
 	} {
 		for _, destroy := range []string{"DELETE FROM t", "UPDATE t SET a='changed'", "DROP TABLE t"} {
 			for shape, create := range shapes {
@@ -56,6 +59,67 @@ func TestUndoReturnsCommittedState(t *testing.T) {
 			}
 		}
 	}
+
+	const shadowedDump = `SELECT sql FROM sqlite_schema WHERE tbl_name='t' ORDER BY name; SELECT "rowid",typeof("rowid"),"_rowid_",quote("oid") FROM t ORDER BY "rowid","_rowid_",quote("oid");`
+	for _, before := range []string{
+		"",
+		"INSERT INTO t VALUES(1,'one',x'00ff'),(3,'three',3);",
+		"SAVEPOINT s; INSERT INTO t VALUES(1,'one',x'00ff'); ROLLBACK TO s; INSERT INTO t VALUES(4,'four',4);",
+		`INSERT INTO t VALUES(3,'three',3); SAVEPOINT s; DELETE FROM t WHERE "rowid"=1; INSERT INTO t VALUES(1,'one',x'00ff'); ROLLBACK TO s;`,
+	} {
+		for _, destroy := range []string{"DELETE FROM t", `UPDATE t SET "_rowid_"='changed'`, "DROP TABLE t"} {
+			t.Run(fmt.Sprintf("shadowed_rowid/%s/%s", before, destroy), func(t *testing.T) {
+				h := graphHost(t)
+				invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE t(rowid, _rowid_, oid); INSERT INTO t VALUES(1,'one',x'00ff'),(1,'one',x'00ff'),(2,'two',NULL)")
+				var saved bytes.Buffer
+				_, err := Run(t.Context(), Invocation{Args: []string{"-readonly", mainPath, shadowedDump}, Broker: h, Budget: h, Stdout: &saved})
+				testutil.FailErr(t, "dump", err)
+				invoke(t, h, "change", 0, "", mainPath, "BEGIN;"+before+destroy+"; COMMIT;")
+				undo(t, h, "undo", 3)
+				invoke(t, h, "restored", 0, saved.String(), "-readonly", mainPath, shadowedDump)
+			})
+		}
+	}
+}
+
+// Appended-row tracking shares one 1 MiB budget across all tables in a
+// transaction, and rolling back to a savepoint clears any overflow past it.
+func TestUndoAppendsLimitSharedAcrossTables(t *testing.T) {
+	const setup = `
+		CREATE TABLE t1(k TEXT PRIMARY KEY) WITHOUT ROWID;
+		CREATE TABLE t2(k TEXT PRIMARY KEY) WITHOUT ROWID;
+		CREATE TABLE t3(k TEXT PRIMARY KEY) WITHOUT ROWID;
+		INSERT INTO t1 VALUES('seed1');
+		INSERT INTO t2 VALUES('seed2');
+		INSERT INTO t3 VALUES('seed3');`
+	// Each table adds 100 keys of ~4 KiB (~404 KiB each: below 1 MiB alone,
+	// above 1 MiB across all three tables together).
+	fill := func(table string) string {
+		return fmt.Sprintf("WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<100) INSERT INTO %s SELECT printf('%%04d',i)||hex(zeroblob(2000)) FROM seq;", table)
+	}
+
+	t.Run("combined overflow fails destructive capture", func(t *testing.T) {
+		h := graphHost(t)
+		invoke(t, h, "seed", 0, "", mainPath, "BEGIN;"+setup+"COMMIT;")
+		_, err := Run(t.Context(), Invocation{
+			Args:        []string{mainPath, "BEGIN;" + fill("t1") + fill("t2") + fill("t3") + "DELETE FROM t1; COMMIT;"},
+			Broker:      h,
+			Budget:      h,
+			AdmitWrite:  func(context.Context, Write) error { return nil },
+			OperationID: "overflow",
+		})
+		if Kind(err) != BudgetExceeded {
+			t.Fatalf("combined overflow err = %v (kind %s), want %s", err, Kind(err), BudgetExceeded)
+		}
+	})
+
+	t.Run("savepoint rollback clears overflow", func(t *testing.T) {
+		h := graphHost(t)
+		invoke(t, h, "seed", 0, "", mainPath, "BEGIN;"+setup+"COMMIT;")
+		r := invoke(t, h, "change", 0, "", mainPath, "BEGIN;"+fill("t1")+fill("t2")+"SAVEPOINT s;"+fill("t3")+"ROLLBACK TO s; DELETE FROM t1; COMMIT;")
+		undo(t, h, "undo", r.Commits[len(r.Commits)-1].Generation)
+		invoke(t, h, "restored", 0, "seed1\n", "-readonly", mainPath, "SELECT k FROM t1 ORDER BY k")
+	})
 }
 
 // A transaction that takes nothing saved away leaves the undo of the one
