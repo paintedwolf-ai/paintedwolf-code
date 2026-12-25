@@ -1,10 +1,12 @@
 package checkpoint
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"sort"
 	"sync"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 )
@@ -99,6 +101,23 @@ func (r *targetRoot) Open(name string) (*os.File, error) {
 func (r *targetRoot) OpenFile(name string, flag int, perm fs.FileMode) (*os.File, error) {
 	r.ops.add("open")
 	return r.root.OpenFile(name, flag, perm)
+}
+
+// names lists a folder. One that is absent or may not be listed has no names to tell.
+func (r *targetRoot) names(folder string) ([]string, error) {
+	dir, err := r.Open(folder)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.ENOTDIR) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	names, err := dir.Readdirnames(-1)
+	if errors.Is(err, syscall.ENOTDIR) {
+		return nil, nil
+	}
+	return names, err
 }
 
 func (r *targetRoot) ReadFile(name string) ([]byte, error) {

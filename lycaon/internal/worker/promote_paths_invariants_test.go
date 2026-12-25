@@ -5,22 +5,29 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math/rand"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testvolume"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -30,12 +37,17 @@ type dropTestHarness struct {
 	service *MergeService
 	task    *api.WorkerTask
 	jobID   string
+	db      *db.Store
 }
 
 func newDropTestHarness(t *testing.T, seedSource func(source string), mutateWorker func(branch string)) dropTestHarness {
 	t.Helper()
+	return newDropTestHarnessIn(t, t.TempDir(), seedSource, mutateWorker)
+}
+
+func newDropTestHarnessIn(t *testing.T, source string, seedSource func(source string), mutateWorker func(branch string)) dropTestHarness {
+	t.Helper()
 	ctx := t.Context()
-	source := t.TempDir()
 	if seedSource != nil {
 		seedSource(source)
 	}
@@ -90,7 +102,7 @@ func newDropTestHarness(t *testing.T, seedSource func(source string), mutateWork
 		Store:    queueServices.Promotions,
 		DataDir:  dataDir,
 	}
-	return dropTestHarness{source: source, service: svc, task: task, jobID: id}
+	return dropTestHarness{source: source, service: svc, task: task, jobID: id, db: database}
 }
 
 func (h dropTestHarness) promoteWithDrops(t *testing.T, drops ...string) api.WorkerMergeResult {
@@ -114,8 +126,8 @@ func (h dropTestHarness) promoteWithDrops(t *testing.T, drops ...string) api.Wor
 
 type pathSnapshot struct {
 	Exists  bool
-	Kind    string // "file", "dir", "other"
-	Bytes   []byte
+	Kind    string // "file", "dir", "link", "other"
+	Bytes   []byte // a link's target
 	Mode    fs.FileMode
 	Entries []string // sorted child names for dirs
 }
@@ -157,6 +169,12 @@ func snapshotTree(t *testing.T, root string) map[string]pathSnapshot {
 				return err
 			}
 			ps.Bytes = raw
+		case info.Mode()&fs.ModeSymlink != 0:
+			target, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			ps.Kind, ps.Bytes = "link", []byte(target)
 		default:
 			ps.Kind = "other"
 		}
@@ -193,7 +211,7 @@ func assertPathSnapshotEqual(t *testing.T, path string, want, got pathSnapshot) 
 	if want.Mode != got.Mode {
 		t.Fatalf("path %q mode changed: before=%o after=%o", path, want.Mode, got.Mode)
 	}
-	if want.Kind == "file" && !bytes.Equal(want.Bytes, got.Bytes) {
+	if !bytes.Equal(want.Bytes, got.Bytes) {
 		t.Fatalf("path %q bytes changed: before=%q after=%q", path, string(want.Bytes), string(got.Bytes))
 	}
 }
@@ -738,6 +756,343 @@ func TestDropIsHonestI4Property(t *testing.T) {
 			}
 		})
 	}
+}
+
+// landingCase is one place, cNNNN/out/p, that the worker and the project each left in some state,
+// and the choices made for it and for a second path: a file in it, or its other spelling.
+type landingCase struct {
+	base, worker, project string
+	choice, second        api.WorkerPromoteResolutionAction
+}
+
+const (
+	landingUnchanged = "unchanged"
+	landingAbsent    = "absent"
+	landingFile      = "file"
+	landingFolder    = "folder"
+	landingLink      = "link"
+	landingRespelled = "respelled"
+	// landingOuterGone means that the folder around the place is gone.
+	landingOuterGone = "outer folder gone"
+	landingMerged    = "merged by the choice"
+)
+
+func (c landingCase) secondPath() string {
+	if c.worker == landingRespelled {
+		return "P"
+	}
+	return "p/a"
+}
+
+func landingCases(choice api.WorkerPromoteResolutionAction) []landingCase {
+	choices := []api.WorkerPromoteResolutionAction{"", api.WorkerPromoteResolutionActionKeepOurs, api.WorkerPromoteResolutionActionKeepTheirs, api.WorkerPromoteResolutionActionDrop, api.WorkerPromoteResolutionActionKeepBoth}
+	var cases []landingCase
+	for _, base := range []string{landingAbsent, landingFile, landingFolder, landingLink} {
+		for _, worker := range []string{landingAbsent, landingFile, landingFolder, landingLink, landingRespelled, landingOuterGone} {
+			for _, project := range []string{landingUnchanged, landingAbsent, landingFile, landingFolder, landingLink} {
+				if base == landingAbsent && (worker == landingAbsent || worker == landingRespelled) {
+					continue
+				}
+				seconds := choices[:1]
+				if base == landingFolder || worker == landingFolder || worker == landingRespelled {
+					seconds = choices
+				}
+				for _, second := range seconds {
+					cases = append(cases, landingCase{base: base, worker: worker, project: project, choice: choice, second: second})
+				}
+			}
+		}
+	}
+	return cases
+}
+
+// makeLandingState leaves one side of a case at dir.
+func makeLandingState(t *testing.T, dir, was, state, who string) {
+	t.Helper()
+	place := filepath.Join(dir, "out", "p")
+	switch state {
+	case landingUnchanged:
+		return
+	case landingOuterGone:
+		testutil.FailErr(t, "remove outer folder", os.RemoveAll(filepath.Join(dir, "out")))
+		return
+	case landingRespelled:
+		testutil.FailErr(t, "respell", os.Rename(place, filepath.Join(dir, "out", "P")))
+		return
+	}
+	if state != was || state == landingLink {
+		testutil.FailErr(t, "remove", os.RemoveAll(place))
+	}
+	switch state {
+	case landingFile:
+		writeFile(t, dir, "out/p", who+" p\n", 0o644)
+	case landingFolder:
+		writeFile(t, dir, "out/p/a", who+" a\n", 0o644)
+		writeFile(t, dir, "out/p/"+who+"/c", who+" c\n", 0o600)
+	case landingLink:
+		testutil.FailErr(t, "link", os.Symlink("to-"+who, place))
+	}
+}
+
+// Whatever a worker and the project did to a place, and whatever is chosen for it: a landing keeps
+// what was kept as it was, takes away and changes only what the worker's result names, and lands
+// nothing where it is refused. Undone, it leaves the project as it was.
+func TestLandingChangesOnlyWhatItNames(t *testing.T) {
+	name := func(s string) string { return s }
+	if layeredfs.ProbeNameFolding(t.TempDir()).Case {
+		name = strings.ToLower
+	}
+	landingChangesOnlyWhatItNames(t, func(t *testing.T) string { return t.TempDir() }, name)
+}
+
+// The same on a volume that takes two spellings for one name.
+func TestLandingChangesOnlyWhatItNamesWhereCaseIsIgnored(t *testing.T) {
+	if layeredfs.ProbeNameFolding(t.TempDir()).Case {
+		t.Skip("the volume ignores case by itself")
+	}
+	volume, ran := testvolume.New(t, testvolume.Folding)
+	if ran {
+		return
+	}
+	if !layeredfs.ProbeNameFolding(volume.Dir(t, "probe")).Case {
+		t.Skip("this volume does not ignore case")
+	}
+	landingChangesOnlyWhatItNames(t, func(t *testing.T) string {
+		dir := volume.Dir(t, filepath.Base(t.Name()))
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		return dir
+	}, strings.ToLower)
+}
+
+func landingChangesOnlyWhatItNames(t *testing.T, project func(*testing.T) string, name func(string) string) {
+	for _, choice := range []api.WorkerPromoteResolutionAction{"", api.WorkerPromoteResolutionActionKeepOurs, api.WorkerPromoteResolutionActionKeepTheirs, api.WorkerPromoteResolutionActionDrop, api.WorkerPromoteResolutionActionKeepBoth} {
+		t.Run("choice_"+string(choice), func(t *testing.T) { landCases(t, project(t), landingCases(choice), name) })
+	}
+}
+
+func landCases(t *testing.T, source string, cases []landingCase, name func(string) string) {
+	folder := func(i int) string { return fmt.Sprintf("c%04d", i) }
+	var worker map[string]pathSnapshot
+	h := newDropTestHarnessIn(t, source, func(src string) {
+		for i, c := range cases {
+			writeFile(t, src, folder(i)+"/out/k", "k\n", 0o644)
+			makeLandingState(t, filepath.Join(src, folder(i)), landingAbsent, c.base, "base")
+		}
+	}, func(branch string) {
+		for i, c := range cases {
+			makeLandingState(t, filepath.Join(branch, folder(i)), c.base, c.worker, "worker")
+		}
+		worker = snapshotTree(t, branch)
+	})
+	for i, c := range cases {
+		makeLandingState(t, filepath.Join(source, folder(i)), c.base, c.project, "project")
+	}
+	before := snapshotTree(t, source)
+	named := map[string]bool{}
+	for _, path := range session.OverlayWorkspaceChangedPaths(t.Context(), h.task, nil, "") {
+		named[path] = true
+	}
+
+	// at finds a path of the project by any spelling that is one name with it.
+	at := func(snapshot map[string]pathSnapshot, path string) pathSnapshot {
+		for _, spelling := range []string{path, strings.Replace(path, "/out/P", "/out/p", 1), strings.Replace(path, "/out/p", "/out/P", 1)} {
+			if found := snapshot[spelling]; found.Exists && name(spelling) == name(path) {
+				return found
+			}
+		}
+		return pathSnapshot{}
+	}
+	refused := map[int]bool{}
+	sent := map[string]api.WorkerPromoteResolutionAction{}
+	attempt := func() (api.WorkerMergeResult, error) {
+		var resolutions []api.WorkerPromoteResolution
+		for i, c := range cases {
+			if refused[i] {
+				resolutions = append(resolutions, api.WorkerPromoteResolution{Path: folder(i), Action: api.WorkerPromoteResolutionActionDrop})
+				continue
+			}
+			for path, choice := range c.choices(folder(i)) {
+				if choice != api.WorkerPromoteResolutionActionDrop && !named[path] {
+					continue
+				}
+				resolution := api.WorkerPromoteResolution{Path: path, Action: choice}
+				if choice == api.WorkerPromoteResolutionActionKeepBoth {
+					// Merged content has no place in a folder.
+					if at(before, path).Kind == "dir" {
+						continue
+					}
+					resolution.Content = landingMerged
+				}
+				sent[path] = choice
+				resolutions = append(resolutions, resolution)
+			}
+		}
+		return h.service.PromoteOverlay(t.Context(), "parent", h.jobID, api.PromoteOverlayInput{Resolutions: resolutions})
+	}
+	// A landing whose commit is refused is undone. It shows each refused case before the one landing
+	// that a result has.
+	_, err := h.db.ExecContext(t.Context(), `CREATE TRIGGER refuse_landing BEFORE UPDATE OF merge_status ON worker_jobs WHEN NEW.merge_status = 'merged' BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`)
+	testutil.FailErr(t, "refuse commits", err)
+	for {
+		out, err := attempt()
+		if err == nil {
+			t.Fatal("the landing was committed although its commit is refused")
+		}
+		after := snapshotTree(t, source)
+		if !reflect.DeepEqual(before, after) {
+			for path := range before {
+				assertPathSnapshotEqual(t, path, before[path], after[path])
+			}
+			t.Fatalf("an undone landing left more than there was: %v", err)
+		}
+		if len(out.Conflicts) == 0 {
+			if !strings.Contains(err.Error(), "refused by the test") {
+				t.Fatalf("a landing was refused without naming a path: %v", err)
+			}
+			break
+		}
+		known := len(refused)
+		for _, conflict := range out.Conflicts {
+			i, err := strconv.Atoi(conflict.Path[1:5])
+			testutil.FailErr(t, "case of "+conflict.Path, err)
+			if c := cases[i]; c.choice != "" && c.secondPath() == "p/a" && !named[folder(i)+"/out/p/a"] && named[folder(i)+"/out/p"] && len(c.choices(folder(i))) == 1 && before[folder(i)+"/out/p"].Kind != "dir" {
+				t.Errorf("%+v: the choice made for its one changed path is refused: %v", c, conflict.Summary)
+			}
+			refused[i] = true
+		}
+		if len(refused) == known {
+			t.Fatalf("a dropped case still stops the landing: %+v", out.Conflicts)
+		}
+	}
+	_, err = h.db.ExecContext(t.Context(), `DROP TRIGGER refuse_landing`)
+	testutil.FailErr(t, "allow commits", err)
+	out, err := attempt()
+	testutil.FailErr(t, "land", err)
+	after := snapshotTree(t, source)
+	_, dropped := assertReceiptInvariants(t, out)
+
+	same := func(path string) bool {
+		return reflect.DeepEqual(withoutEntries(before[path]), withoutEntries(after[path]))
+	}
+	// What is named may lie in a folder that is a link, and brings the folders around it.
+	names, around := map[string]bool{}, map[string]bool{}
+	for path := range named {
+		lies := []string{path}
+		for link := filepath.Dir(path); link != "."; link = filepath.Dir(link) {
+			for _, side := range []map[string]pathSnapshot{before, after} {
+				if place := at(side, link); place.Kind == "link" {
+					lies = append(lies, filepath.Join(filepath.Dir(link), string(place.Bytes), strings.TrimPrefix(path, link)))
+				}
+			}
+		}
+		for _, place := range lies {
+			names[name(place)] = true
+			if !at(after, place).Exists && !after[place].Exists {
+				continue
+			}
+			for folder := filepath.Dir(place); folder != "."; folder = filepath.Dir(folder) {
+				around[name(folder)] = true
+			}
+		}
+	}
+	paths := slices.Collect(maps.Keys(before))
+	for path := range after {
+		if !before[path].Exists {
+			paths = append(paths, path)
+		}
+	}
+	for _, path := range paths {
+		if path == "." || same(path) {
+			continue
+		}
+		i, err := strconv.Atoi(path[1:5])
+		testutil.FailErr(t, "case of "+path, err)
+		state := fmt.Sprintf("%+v: %s was %s %q and is %s %q", cases[i], path, before[path].Kind, before[path].Bytes, after[path].Kind, after[path].Bytes)
+		if refused[i] {
+			t.Errorf("a refused case landed: %s", state)
+			continue
+		}
+		madeAround := !before[path].Exists && after[path].Kind == "dir" && around[name(path)]
+		if !names[name(path)] && !madeAround {
+			t.Errorf("a landing changed what the result does not name: %s", state)
+		}
+		if dropped[path] && !madeAround {
+			t.Errorf("a path reported as dropped changed: %s", state)
+		}
+		for above := path; above != "."; above = filepath.Dir(above) {
+			choice, made := sent[above]
+			// Keeping a folder that the project has says nothing of the paths in it. Dropping one does.
+			if !made || (above != path && choice == api.WorkerPromoteResolutionActionKeepOurs && at(before, above).Kind == "dir") {
+				continue
+			}
+			if choice == api.WorkerPromoteResolutionActionKeepOurs || choice == api.WorkerPromoteResolutionActionDrop {
+				t.Errorf("a kept path changed: %s", state)
+			}
+			break
+		}
+	}
+	assertLandingCaseChoices(t, cases, name, named, sent, refused, before, worker, after, at)
+	t.Logf("%d cases, %d refused", len(cases), len(refused))
+}
+
+func assertLandingCaseChoices(
+	t *testing.T,
+	cases []landingCase,
+	name func(string) string,
+	named map[string]bool,
+	sent map[string]api.WorkerPromoteResolutionAction,
+	refused map[int]bool,
+	before, worker, after map[string]pathSnapshot,
+	at func(map[string]pathSnapshot, string) pathSnapshot,
+) {
+	t.Helper()
+	keeps := func(choice api.WorkerPromoteResolutionAction) bool {
+		return choice == api.WorkerPromoteResolutionActionKeepOurs || choice == api.WorkerPromoteResolutionActionDrop
+	}
+	for i, c := range cases {
+		folder := fmt.Sprintf("c%04d", i)
+		path := folder + "/out/p"
+		other := folder + "/out/P"
+		first, choseFirst := sent[path]
+		second, choseSecond := sent[other]
+		if name(path) == name(other) && choseFirst && choseSecond && first != second && !(keeps(first) && keeps(second)) && !refused[i] {
+			t.Errorf("%+v: two different choices for one file were taken for one", c)
+		}
+		if refused[i] || !named[path] || c.second != "" {
+			continue
+		}
+		switch c.choice {
+		case api.WorkerPromoteResolutionActionKeepTheirs:
+			if want, got := at(worker, path), at(after, path); want.Kind != got.Kind || !bytes.Equal(want.Bytes, got.Bytes) {
+				t.Errorf("%+v: the worker's %s %q was chosen and %s %q landed", c, want.Kind, want.Bytes, got.Kind, got.Bytes)
+			}
+		case api.WorkerPromoteResolutionActionKeepBoth:
+			if got := at(after, path); at(before, path).Kind != "dir" && string(got.Bytes) != landingMerged {
+				t.Errorf("%+v: merged content was chosen and %s %q landed", c, got.Kind, got.Bytes)
+			}
+		case api.WorkerPromoteResolutionActionDrop, api.WorkerPromoteResolutionActionKeepOurs:
+			if want, got := withoutEntries(at(before, path)), withoutEntries(at(after, path)); want.Kind != got.Kind || !bytes.Equal(want.Bytes, got.Bytes) {
+				t.Errorf("%+v: the project's %s %q was kept and %s %q landed", c, want.Kind, want.Bytes, got.Kind, got.Bytes)
+			}
+		}
+	}
+}
+
+func (c landingCase) choices(folder string) map[string]api.WorkerPromoteResolutionAction {
+	out := map[string]api.WorkerPromoteResolutionAction{}
+	if c.choice != "" {
+		out[folder+"/out/p"] = c.choice
+	}
+	if c.second != "" {
+		out[folder+"/out/"+c.secondPath()] = c.second
+	}
+	return out
+}
+
+// withoutEntries is a folder's own state; what is in it is compared by its own path.
+func withoutEntries(path pathSnapshot) pathSnapshot {
+	path.Entries = nil
+	return path
 }
 
 // TestDropReceiptEvidenceSample emits a human-readable receipt and before/after tree
