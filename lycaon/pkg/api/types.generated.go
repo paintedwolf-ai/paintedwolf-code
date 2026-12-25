@@ -13512,7 +13512,9 @@ type WorkflowEvent struct {
 	// applies the run from the stream rather than a refetch that races the
 	// `message` rows naming it. Absent on events that are not a run
 	// transition (persisted manifest, gate pending).
-	Run               *WorkflowRun          `json:"run,omitempty"`
+	Run *WorkflowRun `json:"run,omitempty"`
+	// The record of `workflow_run_id` cannot be read, so the event carries no run. What a client knows of the run is its last known state; an event with the run follows once it can be read.
+	RunUnread         bool                  `json:"run_unread,omitempty"`
 	PreviousPhase     string                `json:"previous_phase,omitempty"`
 	Phase             string                `json:"phase,omitempty"`
 	Status            string                `json:"status,omitempty"`
@@ -13705,7 +13707,9 @@ type WorkflowRunUi struct {
 	// Host-authorized document download after the workflow stored its enabled report and reached a terminal state: an accepted report completes the run, and one the host did not accept fails it with `REPORT_NOT_ACCEPTED`.
 	ReportAvailable bool `json:"report_available,omitempty"`
 	// The current phase is the workflow's last. A run rests here with status still "running" until the next advance finds no target, so a client that paints activity from the phase label must stop when this is true.
-	PhaseTerminal   bool             `json:"phase_terminal,omitempty"`
+	PhaseTerminal bool `json:"phase_terminal,omitempty"`
+	// The run waits because this part of its data cannot be read: its own state or its workers. Absent once a read works again. The run can be canceled meanwhile.
+	WaitsForUnread  string           `json:"waits_for_unread,omitempty"`
 	PlanRevisionAt  *time.Time       `json:"plan_revision_at,omitempty"`
 	PendingFeedback *PendingFeedback `json:"pending_feedback,omitempty"`
 	// Human-actor choice leaves on the current phase (manifest order). Coordinator-only edges are omitted. armed reflects optional when: readiness.

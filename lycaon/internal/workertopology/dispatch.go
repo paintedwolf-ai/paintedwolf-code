@@ -32,7 +32,7 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 	}
 	r.mu.Unlock()
 	if !ok || !foundUnit {
-		return nil, fmt.Errorf("topology unit %q not found in batch %q", unitID, batchID)
+		return nil, fmt.Errorf("%w: unit %q in batch %q", orchestration.ErrTopologyUnitNotFound, unitID, batchID)
 	}
 	if batchCopy.Status == orchestration.TopologyBatchAborted {
 		return nil, fmt.Errorf("topology batch %q is aborted", batchID)
@@ -92,6 +92,7 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 		return nil, err
 	}
 
+	unitCopy.JobID, unitCopy.Status = jobID, api.LegStatusDispatched
 	r.mu.Lock()
 	for i := range r.units[batchID] {
 		if r.units[batchID][i].ID == unitID {
@@ -101,7 +102,7 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 		}
 	}
 	r.mu.Unlock()
-	return r.GetUnit(ctx, batchID, unitID)
+	return &unitCopy, nil
 }
 
 func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error {
@@ -113,7 +114,7 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 	b, ok := r.batches[strings.TrimSpace(batchID)]
 	if !ok {
 		r.mu.Unlock()
-		return fmt.Errorf("topology batch %q not found", batchID)
+		return fmt.Errorf("%w: batch %q", orchestration.ErrTopologyUnitNotFound, batchID)
 	}
 	b.Status = computeBatchStatus(units, b.Status)
 	if b.Status != orchestration.TopologyBatchActive {
@@ -201,7 +202,11 @@ func (r *Runtime) projectWorkerUnit(
 	latest := rounds[len(rounds)-1]
 	jobID = latest.JobID
 	if r.Queue != nil && jobID != "" {
-		if task, ok := r.Queue.Get(jobID); ok && task != nil {
+		task, ok, err := r.Queue.ReadTask(ctx, jobID)
+		if err != nil {
+			return "", "", "", "", "", err
+		}
+		if ok {
 			wsID = task.WorkspaceRootID
 			wsRoot = task.WorkspaceRoot
 			switch task.Status {
@@ -224,13 +229,8 @@ func (r *Runtime) projectWorkerUnit(
 			}
 		}
 	}
-	if latest.SettledAt != "" {
-		if latest.ResultID != "" {
-			return api.LegStatusComplete, "", jobID, wsID, wsRoot, nil
-		}
-		return api.LegStatusCanceled, "", jobID, wsID, wsRoot, nil
-	}
-	return api.LegStatusRunning, "", jobID, wsID, wsRoot, nil
+	// Only the job says how its round ended; a failed one has a result too.
+	return "", "", "", "", "", fmt.Errorf("%w: worker %q has no job %q", orchestration.ErrTopologyUnitNotFound, w.ID, jobID)
 }
 
 func computeBatchStatus(units []orchestration.TopologyUnit, current orchestration.TopologyBatchStatus) orchestration.TopologyBatchStatus {

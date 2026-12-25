@@ -301,12 +301,14 @@ func (m *Service) convergeEnteredPhases(ctx context.Context, run *api.WorkflowRu
 		return run, nil
 	}
 	for range manifest.Phases {
-		def, ok := manifest.PhaseByID(run.CurrentPhase)
-		if !ok || !def.HasOnEnterObligations() {
+		def, err := manifest.CurrentPhase(run)
+		if err != nil {
+			return nil, err
+		}
+		if !def.HasOnEnterObligations() {
 			return run, nil
 		}
 		previousPhase := run.CurrentPhase
-		var err error
 		run, err = m.tryAutoAdvanceOne(ctx, run.ID)
 		if err != nil {
 			return nil, err
@@ -364,12 +366,13 @@ func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string) (*api.Wor
 	if !ok {
 		return run, nil
 	}
-	if def, ok := manifest.PhaseForRun(run, run.CurrentPhase); ok {
-		if workflowdef.EffectiveAdvancePolicy(manifest, def) == api.AdvanceWhenGateMetCoordinator {
-			if !conditions.DotPathTruthy(vars, "phase_skipped."+run.CurrentPhase) {
-				return run, nil
-			}
-		}
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return nil, err
+	}
+	if workflowdef.EffectiveAdvancePolicy(manifest, def) == api.AdvanceWhenGateMetCoordinator &&
+		!conditions.DotPathTruthy(vars, "phase_skipped."+run.CurrentPhase) {
+		return run, nil
 	}
 	return m.advanceToNextPhase(ctx, run, manifest, vars, true, unlockVars)
 }
