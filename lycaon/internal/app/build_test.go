@@ -70,7 +70,6 @@ import (
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/promptcachesim"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func testBuildConfig(t *testing.T, configRoot string) configuration.Config {
@@ -1064,7 +1063,7 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 		ProgramID: "prog-e2e", Reason: "running long test suite",
 		Claim: func() bool { return true },
 		Interrupt: func(context.Context) tools.ProgramReceipt {
-			return tools.ProgramReceipt{State: api.CommandProgramStateInterrupted, Result: "interrupted"}
+			return tools.ProgramReceipt{State: wire.CommandProgramStateInterrupted, Result: "interrupted"}
 		},
 	})
 	testutil.FailErr(t, "park program", err)
@@ -1365,7 +1364,7 @@ func setupCoordParkedHost(
 		p, parkErr := loopwake.ProgramParking{Subscriptions: loopRef.Subscriptions}.ParkProgram(ctx, tc, tools.ProgramPark{
 			ProgramID: "prog-slow-build", Reason: "running build suite",
 			Claim: func() bool { return true }, Interrupt: func(context.Context) tools.ProgramReceipt {
-				return tools.ProgramReceipt{State: api.CommandProgramStateInterrupted, Result: "interrupted"}
+				return tools.ProgramReceipt{State: wire.CommandProgramStateInterrupted, Result: "interrupted"}
 			},
 		})
 		if parkErr != nil {
