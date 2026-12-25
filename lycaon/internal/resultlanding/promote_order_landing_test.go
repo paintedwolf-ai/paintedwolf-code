@@ -113,12 +113,14 @@ type landingAdvice struct {
 }
 
 // inTurn lands the rivals on held, and stops at one that does not land.
-func (a landingAdvice) inTurn(rivals ...int) (on checkpoint.FileVersion, ok bool) {
-	on, ok = a.held, true
+func (a landingAdvice) inTurn(rivals ...int) (checkpoint.FileVersion, bool) {
+	on := a.held
 	for _, rival := range rivals {
-		if on, ok = a.lands(rival, on); !ok {
-			return on, false
+		next, ok := a.lands(rival, on)
+		if !ok {
+			return next, false
 		}
+		on = next
 	}
 	return on, true
 }

@@ -32,8 +32,9 @@ func (e *PreviewRefusedError) RejectCode() policycode.Code {
 		return policycode.OverlayPreviewBaseMissing
 	case promotionstate.ComposeTooMany, promotionstate.ComposeTooLarge:
 		return policycode.OverlayPreviewTooLarge
+	default:
+		return policycode.OverlayPreviewUnavailable
 	}
-	return policycode.OverlayPreviewUnavailable
 }
 
 func (e *PreviewRefusedError) RejectData() map[string]any {
@@ -89,12 +90,14 @@ func (r reader) resultPreview(ctx context.Context, req recordrelations.Request) 
 	}
 	for i, result := range composed.Results {
 		for _, file := range result.Files {
-			status := StatusClean
+			var status string
 			switch file.Needs {
 			case overlayplan.NeedsResolution:
 				status = StatusConflict
 			case overlayplan.NeedsValidSyntax:
 				status = StatusInvalidSyntax
+			default:
+				status = StatusClean
 			}
 			out = append(out, recordrelations.ResultPreviewRow{
 				PreviewId: composed.ID, Position: int64(i + 1), OverlayId: plan.byJob[result.JobID].ResultID, Lands: flag(result.Lands),

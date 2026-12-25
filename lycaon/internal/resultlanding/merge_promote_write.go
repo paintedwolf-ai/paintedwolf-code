@@ -340,7 +340,8 @@ func (r resultReader) assessCheckpointTask(ctx context.Context, chat ChatResults
 			out.CleanPaths = append(out.CleanPaths, rel)
 		}
 	}
-	return out, true, r.enrichAssessmentPromoteOrders(ctx, chat, task, &out)
+	err = r.enrichAssessmentPromoteOrders(ctx, chat, task, &out)
+	return out, true, err
 }
 
 func convertCheckpointConflict(store checkpoint.Contents, prim promotePrimarySnapshot, conf checkpoint.PromotionConflict, rel string) PromoteConflict {

@@ -212,7 +212,8 @@ func (r resultReader) assessWorkspaceFiles(ctx context.Context, chat ChatResults
 			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Body: merge.Result.Body})
 		}
 	}
-	return out, r.enrichAssessmentPromoteOrders(ctx, chat, task, &out)
+	err = r.enrichAssessmentPromoteOrders(ctx, chat, task, &out)
+	return out, err
 }
 
 // projectSnapshot is the project's file now.
