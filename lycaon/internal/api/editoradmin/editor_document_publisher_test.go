@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -19,6 +20,23 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 type failingPublishHub struct {
 	events.ReplayHub
@@ -106,9 +124,8 @@ func TestPublishEditorDocumentContinuesAfterRequestCanceledOnSave(t *testing.T) 
 }
 
 func TestPublishEditorDocumentChangeReportsReadFailureAndPublishesFallback(t *testing.T) {
-	f := newEditorFixture(t)
-	var logged bytes.Buffer
-	f.h.responses.Logger = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	var logged syncBuffer
+	f := newEditorFixture(t, withLogger(slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))))
 
 	updates, unsubscribe, err := f.h.Events.Subscribe(t.Context(), events.Subscription{
 		Project: f.project.ID,
@@ -145,9 +162,8 @@ func TestPublishEditorDocumentChangeReportsReadFailureAndPublishesFallback(t *te
 
 func TestPublishEditorDocumentReportsReadAndHubFailures(t *testing.T) {
 	t.Run("missing snapshot without fallback logs failure", func(t *testing.T) {
-		f := newEditorFixture(t)
-		var logged bytes.Buffer
-		f.h.responses.Logger = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		var logged syncBuffer
+		f := newEditorFixture(t, withLogger(slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))))
 
 		f.h.PublishEditorDocument(t.Context(), f.project.ID, uuid.NewString(), false)
 		f.h.PublishEditorDocumentChange(t.Context(), editordoc.Change{})
@@ -158,12 +174,15 @@ func TestPublishEditorDocumentReportsReadAndHubFailures(t *testing.T) {
 	})
 
 	t.Run("hub publish error logs failure", func(t *testing.T) {
-		f := newEditorFixture(t)
-		opened := f.open(t, "a.txt", "window")
-		var logged bytes.Buffer
-		f.h.responses.Logger = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		var logged syncBuffer
 		cause := errors.New("hub unavailable")
-		f.h.Events = failingPublishHub{ReplayHub: f.h.Events, err: cause}
+		f := newEditorFixture(t,
+			withLogger(slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))),
+			withEventHubWrapper(func(base events.ReplayHub) events.ReplayHub {
+				return failingPublishHub{ReplayHub: base, err: cause}
+			}),
+		)
+		opened := f.open(t, "a.txt", "window")
 
 		f.h.PublishEditorDocument(t.Context(), f.project.ID, opened.ID, false)
 
