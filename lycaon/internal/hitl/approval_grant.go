@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -115,10 +114,8 @@ type ApprovalGrant struct {
 	SecretNames      []string                `json:"secret_names,omitempty"`
 	Unavailable      bool                    `json:"-"`
 	Source           string                  `json:"source,omitempty"`
-	// GrantedByPersonID and GrantedByPolicy name whoever approved the grant:
-	// exactly one is set once the grant is installed.
-	GrantedByPersonID string                      `json:"granted_by_person_id,omitempty"`
-	GrantedByPolicy   *authzledger.PolicyIdentity `json:"granted_by_policy,omitempty"`
+	// GrantedByPersonID names the person who approved the grant, once it is installed.
+	GrantedByPersonID string `json:"granted_by_person_id,omitempty"`
 	// OwnerOperationID confines rollback to the operation that installed the grant.
 	OwnerOperationID string `json:"-"`
 	// DirectoryIdentity binds a created-directory chat grant to its realized inode.
@@ -135,9 +132,9 @@ func (g ApprovalGrant) SocketTargets() []ApprovalSocketTarget {
 	return slices.Clone(g.Predicate.Socket.Targets)
 }
 
-// Granted reports whether the grant names the person or policy that approved it.
+// Granted reports whether the grant names the person who approved it.
 func (g ApprovalGrant) Granted() bool {
-	return (strings.TrimSpace(g.GrantedByPersonID) != "") != (g.GrantedByPolicy != nil && g.GrantedByPolicy.Complete())
+	return strings.TrimSpace(g.GrantedByPersonID) != ""
 }
 
 // DayRungTTLSeconds is the one-day rung lifetime.

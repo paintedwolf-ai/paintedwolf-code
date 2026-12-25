@@ -25,6 +25,7 @@ grants:
     pattern: allowed.example
     title: Allow host
     scope: device
+    granted_by_person_id: person-1
 `
 
 func incompatibleSecretLease(expires time.Time, unknownField bool) string {
@@ -34,6 +35,7 @@ func incompatibleSecretLease(expires time.Time, unknownField bool) string {
     project_id: project-id
     pattern: %s
     title: Allow for 1 hour
+    granted_by_person_id: person-1
     expires_at: %s
     secret_destination_id: provider
     secret_fingerprints: [sf1_one]
@@ -127,6 +129,7 @@ func TestLocalPortYAMLRefusesMissingPortAndPortZeroWithoutMutation(t *testing.T)
     local_port:
       listen: true
     title: Allow on this device
+    granted_by_person_id: person-1
     coverage: listening on any local port
 `,
 		},
@@ -141,6 +144,7 @@ func TestLocalPortYAMLRefusesMissingPortAndPortZeroWithoutMutation(t *testing.T)
       port: 0
       connect: true
     title: Allow on this device
+    granted_by_person_id: person-1
     coverage: connecting to local port 0
 `,
 		},
@@ -156,6 +160,7 @@ func TestLocalPortYAMLRefusesMissingPortAndPortZeroWithoutMutation(t *testing.T)
       any_port: true
       listen: true
     title: Allow on this device
+    granted_by_person_id: person-1
     coverage: listening on local port 8080
 `,
 		},
@@ -169,6 +174,7 @@ func TestLocalPortYAMLRefusesMissingPortAndPortZeroWithoutMutation(t *testing.T)
     local_port:
       port: 8080
     title: Allow on this device
+    granted_by_person_id: person-1
     coverage: local port 8080
 `,
 		},
@@ -205,6 +211,7 @@ func TestLocalPortYAMLRefusesMissingPortAndPortZeroWithoutMutation(t *testing.T)
       any_port: true
       listen: true
     title: Allow on this device
+    granted_by_person_id: person-1
     coverage: listening on any local port
   - id: good_specific_port
     scope: device
@@ -214,6 +221,7 @@ func TestLocalPortYAMLRefusesMissingPortAndPortZeroWithoutMutation(t *testing.T)
       port: 8765
       connect: true
     title: Allow on this device
+    granted_by_person_id: person-1
     coverage: connecting to local port 8765
 `)
 	testutil.FailErr(t, "write valid approvals.yaml", os.WriteFile(validPath, validYAML, 0o600))

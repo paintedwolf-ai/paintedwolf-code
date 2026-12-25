@@ -83,7 +83,7 @@ func TestDirectIPCategoryIsNotDurableOrPolicy(t *testing.T) {
 	}
 	err := validateApprovalConfig(ApprovalConfig{Grants: []ApprovalGrant{{
 		ID: "grant_x", Scope: hitl.ApprovalGrantScopeProject, ProjectDir: "/tmp/proj",
-		Category: ApprovalCategory(hitl.ApprovalGrantCategoryDirectIP), Pattern: "a\x00b\x00c", Title: "x",
+		Category: ApprovalCategory(hitl.ApprovalGrantCategoryDirectIP), Pattern: "a\x00b\x00c", Title: "x", GrantedByPersonID: "person-1",
 	}}})
 	if err == nil {
 		t.Fatal("a persisted direct_ip grant validated")

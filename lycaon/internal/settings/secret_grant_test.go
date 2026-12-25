@@ -84,7 +84,7 @@ func TestSecretGrantRejectsPatternDrift(t *testing.T) {
 	err := validateApprovalConfig(ApprovalConfig{Grants: []ApprovalGrant{{
 		ID: "grant-drift", Scope: hitl.ApprovalGrantScopeProject,
 		Category: ApprovalCategorySecret, Pattern: "wrong", ProjectID: "project-id", ProjectDir: "/project",
-		Title: "Allow for 1 hour", ExpiresAt: &expires,
+		Title: "Allow for 1 hour", ExpiresAt: &expires, GrantedByPersonID: "person-1",
 		SecretFingerprints: []string{"sf1_one"},
 	}}})
 	if err == nil {
@@ -98,7 +98,7 @@ func TestSecretGrantRequiresCanonicalProjectID(t *testing.T) {
 	err := validateApprovalConfig(ApprovalConfig{Grants: []ApprovalGrant{{
 		ID: "grant-no-project", Scope: hitl.ApprovalGrantScopeProject,
 		Category: ApprovalCategorySecret, Pattern: secretmatch.FingerprintDigest(fingerprints), ProjectDir: "/project",
-		Title: "Allow for 1 hour", ExpiresAt: &expires,
+		Title: "Allow for 1 hour", ExpiresAt: &expires, GrantedByPersonID: "person-1",
 		SecretFingerprints: []string{"sf1_one"},
 	}}})
 	if err == nil {
@@ -110,7 +110,7 @@ func TestSecretGrantRejectsNonCanonicalFingerprint(t *testing.T) {
 	expires := time.Now().UTC().Add(time.Hour)
 	err := validateApprovalConfig(ApprovalConfig{Grants: []ApprovalGrant{{
 		ID: "grant-bad-fingerprint", Scope: hitl.ApprovalGrantScopeProject,
-		Category: ApprovalCategorySecret, ProjectID: "project-id", ProjectDir: "/project", Title: "Allow for 1 hour", ExpiresAt: &expires,
+		Category: ApprovalCategorySecret, ProjectID: "project-id", ProjectDir: "/project", Title: "Allow for 1 hour", ExpiresAt: &expires, GrantedByPersonID: "person-1",
 		SecretFingerprints: []string{"sf1_one", " "},
 	}}})
 	if err == nil {
