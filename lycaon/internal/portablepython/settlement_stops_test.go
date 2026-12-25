@@ -269,6 +269,7 @@ type changedChat struct {
 	registry                          *stagedRegistry
 	document                          *openDocument
 	service                           *portablepython.Service
+	commands                          int
 }
 
 func newChangedChat(t *testing.T, svc *portablepython.Service, c change) *changedChat {
@@ -321,7 +322,6 @@ type changedEngine struct {
 	store     *portablepython.SettlementStore
 	databases portablepython.Databases
 	request   portablepython.ToolRequest
-	commands  int
 }
 
 func (c *changedChat) start(t *testing.T, at *interruption) *changedEngine {
@@ -410,7 +410,7 @@ func (e *changedEngine) query(ctx context.Context, i int, query string) (string,
 	e.commands++
 	_, err := shell.Run(ctx, shell.Invocation{
 		Args: []string{e.databases.Roots[e.databases.Order[i]], query}, Broker: e.databases.Broker.(interruptedBroker).Broker, Budget: e.databases.Budget,
-		OperationID: fmt.Sprintf("command-%p-%d", e, e.commands), Stdout: &out, AdmitWrite: func(context.Context, shell.Write) error { return nil },
+		OperationID: fmt.Sprintf("command-%d", e.commands), Stdout: &out, AdmitWrite: func(context.Context, shell.Write) error { return nil },
 	})
 	return strings.TrimSpace(out.String()), err
 }
