@@ -21,54 +21,41 @@ type statementKey struct {
 	node commandsurface.NodeID
 }
 
-// statementStarts holds which statements began and which ones a stop left
-// behind. A statement a loop or function began earlier is never left behind.
+// statementStarts holds which statements one run began and which ones its stop
+// left behind. The foreground program is one run and each background job
+// another, so a function both call belongs to each on its own.
 type statementStarts struct {
 	mu     sync.Mutex
 	begun  map[statementKey]bool
-	behind map[statementKey]leftStatement
+	behind map[statementKey]UnstartedStatement
 }
 
-type leftStatement struct {
-	UnstartedStatement
-	// shared marks function and sourced statements, which a job can still run.
-	shared bool
+func newStatementStarts() *statementStarts {
+	return &statementStarts{begun: map[statementKey]bool{}, behind: map[statementKey]UnstartedStatement{}}
 }
 
 func (f *frame) markBegun(s commandsurface.Statement) {
-	starts := &f.e.starts
-	starts.mu.Lock()
-	defer starts.mu.Unlock()
-	if starts.begun == nil {
-		starts.begun = map[statementKey]bool{}
-	}
-	starts.begun[statementKey{f.parent.SourceUnitID, s.ID}] = true
+	f.starts.mu.Lock()
+	defer f.starts.mu.Unlock()
+	f.starts.begun[statementKey{f.parent.SourceUnitID, s.ID}] = true
 }
 
-// halted reports that err ends the foreground program here. A
-// background job reports its own end, and a stream its reader closed ends
-// without stopping the program.
+// halted reports that err ends this run here. A stream its reader closed ends
+// without stopping the run.
 func (f *frame) halted(err error) bool {
-	if err == nil || f.job || f.state.latch.Contained() {
+	if err == nil || f.state.latch.Contained() {
 		return false
 	}
 	_, stopped := f.state.latch.Stop()
 	return stopped || !errors.Is(err, ErrConsumerClosed)
 }
 
-// leave records statements the halted program does not come to.
+// leave records statements the halted run does not come to.
 func (f *frame) leave(statements ...commandsurface.Statement) {
-	starts := &f.e.starts
-	starts.mu.Lock()
-	defer starts.mu.Unlock()
-	if starts.behind == nil {
-		starts.behind = map[statementKey]leftStatement{}
-	}
+	f.starts.mu.Lock()
+	defer f.starts.mu.Unlock()
 	for _, s := range statements {
-		starts.behind[statementKey{f.parent.SourceUnitID, s.ID}] = leftStatement{
-			UnstartedStatement: UnstartedStatement{SourceUnitID: f.parent.SourceUnitID, Span: s.Span},
-			shared:             f.functions > 0 || f.sources > 0,
-		}
+		f.starts.behind[statementKey{f.parent.SourceUnitID, s.ID}] = UnstartedStatement{SourceUnitID: f.parent.SourceUnitID, Span: s.Span}
 	}
 }
 
@@ -124,25 +111,36 @@ func (s *statementStarts) began(unit string, list []commandsurface.Statement) bo
 	return slices.ContainsFunc(list, func(v commandsurface.Statement) bool { return s.begun[statementKey{unit, v.ID}] })
 }
 
-// unstarted lists what the stop left behind in source order, the submitted
-// program first.
-func (s *statementStarts) unstarted(program string, jobs bool) []UnstartedStatement {
+// unstarted lists what the run left behind in source order, the statements of
+// its own source unit first. A statement an earlier loop pass or call began is
+// not among them.
+func (s *statementStarts) unstarted(unit string) []UnstartedStatement {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []UnstartedStatement
 	for key, left := range s.behind {
-		if !s.begun[key] && (!left.shared || !jobs) {
-			out = append(out, left.UnstartedStatement)
+		if !s.begun[key] {
+			out = append(out, left)
 		}
-	}
-	rank := func(v UnstartedStatement) int {
-		if v.SourceUnitID == program {
-			return 0
-		}
-		return 1
 	}
 	slices.SortFunc(out, func(a, b UnstartedStatement) int {
-		return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(a.SourceUnitID, b.SourceUnitID), cmp.Compare(a.Span.StartByte, b.Span.StartByte))
+		if (a.SourceUnitID == unit) != (b.SourceUnitID == unit) {
+			if a.SourceUnitID == unit {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(cmp.Compare(a.SourceUnitID, b.SourceUnitID), cmp.Compare(a.Span.StartByte, b.Span.StartByte))
 	})
 	return out
 }
+
+// StoppedJobError is a background job's stop with the statements it left
+// unstarted.
+type StoppedJobError struct {
+	Unstarted []UnstartedStatement
+	Err       error
+}
+
+func (e *StoppedJobError) Error() string { return e.Err.Error() }
+func (e *StoppedJobError) Unwrap() error { return e.Err }
