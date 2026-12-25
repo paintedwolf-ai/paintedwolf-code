@@ -13,7 +13,7 @@ message: this operation cannot reach the protected path
 what: 'This operation would reach the app''s own state through {{ paintedwolf.path }}.'
 cause: This operation lacks a one-use approval for the exact protected file.
 why: The app uses those files to decide what tools may do.
-fix: For an eligible file, declare the exact read_path or write_root in a command capability request. Use Files or Settings for other protected operations.
+fix: For an eligible file, declare the exact read_path or write_root in a command capability request. The person can do other protected operations in Files or Settings.
 instead: Ask the person{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to export the needed content or change the app settings.
 x-paintedwolf-scenarios:
   - id: read_path

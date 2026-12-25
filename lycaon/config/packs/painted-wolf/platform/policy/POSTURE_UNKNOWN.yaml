@@ -12,8 +12,8 @@ message: The session posture has no registered rules
 what: The host could not find the rules for this session's posture.
 cause: The session names a posture that the posture catalog does not register.
 why: Tool calls are checked against the posture's rules, and without them the host cannot admit the call.
-fix: Ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to choose one of the registered session postures, then continue.
-instead: Continue after the session has a registered posture.
+fix: "{% if paintedwolf.worker_leg %}Stop and report this refusal to your coordinator, which can start a new worker.{% else %}Tell the user that this chat cannot continue. A new chat works once its mode is chosen.{% endif %}"
+instead: Do not retry; each tool call in this session gets the same refusal
 x-paintedwolf-scenarios:
   - id: default
     vars:

@@ -87,6 +87,6 @@ Do not infer collision mode from task prose — ask the human.
 ./task extensions -- own <unit-id> <pack-id> …
 ```
 
-Linked-folder (`kind: path`) installs do not copy bodies into the cache. After edits: **Reload from disk** in Settings → Extensions, or `./task extensions -- reload <pack-id>`. Inspect effective units and diagnostics before declaring the contribution active. Open sessions may need a new turn after reload.
+Linked-folder (`kind: path`) installs do not copy bodies into the cache. After edits, the user can choose **Reload from disk** in Settings → Extensions, or run `./task extensions -- reload <pack-id>`. Inspect effective units and diagnostics before declaring the contribution active. Open sessions may need a new turn after reload.
 
 Optional read-only verify verbs in the shipped app: `pw rules test` and `pw prompts render`.

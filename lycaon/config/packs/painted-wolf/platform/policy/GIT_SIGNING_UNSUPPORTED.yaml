@@ -3,7 +3,7 @@ id: GIT_SIGNING_UNSUPPORTED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.operation, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.operation, paintedwolf.rejection_code, paintedwolf.worker_leg]
 when: paintedwolf.operation == "git_commit" && paintedwolf.rejection_code == "GIT_SIGNING_UNSUPPORTED"
 effect: block
 x-paintedwolf-category: recoverable
@@ -12,10 +12,15 @@ message: git signing unsupported
 what: This action asked for a signed commit or tag; signing is not supported yet.
 cause: No signing program resolves here, and this host brokers no key material.
 why: A clear failure beats a silent unsigned commit.
-fix: Create the signed commit or tag from your terminal, then continue.
-instead: Commit or tag from your terminal; do not retry unsigned here
+fix: Ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to create the signed commit or tag in their terminal, then continue.
+instead: Do not retry unsigned here
 x-paintedwolf-scenarios:
   - id: commit
     vars:
       profile: implement
       tool: git_commit
+  - id: worker_leg
+    vars:
+      profile: implement
+      tool: git_commit
+      worker_leg: true

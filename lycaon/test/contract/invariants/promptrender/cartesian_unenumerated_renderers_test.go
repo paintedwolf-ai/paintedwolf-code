@@ -119,7 +119,7 @@ func TestBlueprintInjectCartesianWitness(t *testing.T) {
 }
 
 // GAP-17: turnnudges.Service.SecretWithheld positive delivery (with & without user guidance)
-// and non-trigger negative cases (worker session, nil session, nil service).
+// for chats and workers, and non-trigger negative cases (nil session, nil service).
 func TestSecretWithheldNudgeCartesianWitness(t *testing.T) {
 	t.Parallel()
 	t.Cleanup(hoststate.HoldAuthorityMemos())
@@ -167,11 +167,13 @@ func TestSecretWithheldNudgeCartesianWitness(t *testing.T) {
 		t.Errorf("empty-guidance nudge should omit user-guidance clause:\n%s", noGuidance.Content)
 	}
 
-	// Negative non-triggers: worker child session, nil session, nil service.
+	// A worker's own request can be withheld, so it gets the same notice.
 	workerSess := &api.Session{ID: "worker-child", ParentSessionID: "coord-secret-withheld"}
-	if got := svc.SecretWithheld(t.Context(), workerSess, auth.Reader, "ignored"); !got.Empty() {
-		t.Errorf("worker session should not receive coordinator-scoped SecretWithheld nudge, got %+v", got)
+	if got := svc.SecretWithheld(t.Context(), workerSess, auth.Reader, "use a mock fixture token instead"); got.Content != withGuidance.Content {
+		t.Errorf("a worker's notice = %q, want the chat's %q", got.Content, withGuidance.Content)
 	}
+
+	// Negative non-triggers: nil session, nil service.
 	if got := svc.SecretWithheld(t.Context(), nil, auth.Reader, "ignored"); !got.Empty() {
 		t.Errorf("nil session should not receive SecretWithheld nudge, got %+v", got)
 	}

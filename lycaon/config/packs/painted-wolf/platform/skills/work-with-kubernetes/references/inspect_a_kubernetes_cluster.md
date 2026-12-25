@@ -4,7 +4,7 @@ Use this workflow to answer "what is the cluster doing and why" with captured, r
 
 ## Workflow
 
-1. Confirm where you are before reading anything. Run `kubectl config current-context` and report the context and namespace you will inspect. Never assume the current context is the intended one; if it looks like a shared or production cluster, say so and confirm the target with the user first.
+1. Confirm where you are before reading anything. Run `kubectl config current-context` and report the context and namespace you will inspect. Never assume the current context is the intended one; if it looks like a shared or production cluster, say so and confirm the target with the user{% if not is_coordinator %} through your coordinator{% endif %} first.
 2. Scope every command with an explicit `--namespace` (or `--all-namespaces` when the question is cluster-wide). Implicit namespace defaults are a classic source of wrong conclusions.
 3. Triage in the standard chain — `get` for state, `describe` for conditions and recent messages, `events` sorted by time for causes, `logs` for the workload's own account. Use `logs -p` for the previous container when a pod is crash-looping.
 4. Capture evidence as `-o yaml` or `-o json` output of the specific objects that support the conclusion, plus the exact command that produced them. Summaries without the underlying object state do not ground a diagnosis.
