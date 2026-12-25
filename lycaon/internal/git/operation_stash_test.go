@@ -153,10 +153,19 @@ func TestStashOperationKeepsWhatAnotherCommandDoesToTheList(t *testing.T) {
 							want.Step = StashApplied
 						}
 					case last == drop && name == "drop":
-						want.PutBack, status = left[0].OID, OperationFailed
+						// Both our entry and Git's named entry are gone: nobody knows which
+						// command took which, so report it with commands to list again and
+						// put nothing back automatically.
+						want.Lost, status = left, OperationFailed
 					}
-					if result.Status != status || result.Stash.Step != want.Step || result.Stash.PutBack != want.PutBack || len(result.Stash.Lost) != 0 {
+					if result.Status != status || result.Stash.Step != want.Step || result.Stash.PutBack != want.PutBack || !slices.Equal(stashObjects(result.Stash.Lost), stashObjects(want.Lost)) {
 						t.Fatalf("result = %s %+v, want %s %+v: %s", result.Status, result.Stash, status, want, result.Diagnostics)
+					}
+					if len(result.Stash.Lost) > 0 {
+						if after := listStashes(t, dir); len(after) != 0 {
+							t.Fatalf("entries before bringBack = %+v, want none listed back automatically", after)
+						}
+						bringBack(t, dir, result.Stash)
 					}
 					if want.Step == StashDropped {
 						left = slices.DeleteFunc(left, func(entry StashEntry) bool { return entry.OID == own })
@@ -223,6 +232,15 @@ func TestFailedStashOperationSaysHowFarItCame(t *testing.T) {
 					stashPath(t, dir, "unrelated.txt", "later\n")
 					gittest.Run(t, dir, "stash", "store", "-m", "again", own)
 					stashPath(t, dir, "unrelated.txt", "last\n")
+					return nil
+				}}}
+			},
+			status: OperationFailed, step: StashApplied, kept: true, text: "stashed\n",
+		},
+		"the entry is listed again at the old position": {
+			prepare: func(t *testing.T, dir, own string) []gitStep {
+				return []gitStep{{before: "stash apply"}, {before: "reflog show", act: func() error {
+					gittest.Run(t, dir, "stash", "store", "-m", "again", own)
 					return nil
 				}}}
 			},

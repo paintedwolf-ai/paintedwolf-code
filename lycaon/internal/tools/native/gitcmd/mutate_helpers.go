@@ -19,7 +19,7 @@ import (
 
 func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out *meteredOutput, stderr io.Writer, quiet bool, err error) (toolcontract.ProducerResult, error) {
 	if err != nil {
-		return settleGitError(err, stderr, failedEffect(res))
+		return settleGitError(err, stderr, res.Effect())
 	}
 	reportObjectFlow(ctx, p, res.Paths)
 	diag := strings.TrimSpace(res.Diagnostics)
@@ -31,47 +31,30 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 	case git.OperationConflicts:
 		writeLine(stderr, diag)
 		code := max(res.ExitCode, 1)
-		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectCompleted}, nil
+		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: res.Effect()}, nil
 	case git.OperationFailed:
 		writeLine(stderr, diag)
 		code := max(res.ExitCode, 1)
-		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: failedEffect(res)}, nil
+		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: res.Effect()}, nil
 	case git.OperationNoOp:
 		if !quiet && diag != "" {
 			writeLine(diagnostics, diag)
 		}
 		if out.err != nil {
-			return settleMutationError(out.err, toolcontract.EffectNone)
+			return settleMutationError(out.err, res.Effect())
 		}
-		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
+		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: res.Effect()}, nil
 	case git.OperationCompleted:
 		if !quiet && diag != "" {
 			writeLine(diagnostics, diag)
 		}
 		if out.err != nil {
-			return settleMutationError(out.err, toolcontract.EffectCompleted)
+			return settleMutationError(out.err, res.Effect())
 		}
-		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectCompleted}, nil
+		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: res.Effect()}, nil
 	default:
 		return settleMutationError(fmt.Errorf("git operation ended with undeclared status %q", res.Status), toolcontract.EffectUnknown)
 	}
-}
-
-// failedEffect is what an operation that failed is known to have done.
-func failedEffect(res git.OperationResult) toolcontract.EffectCertainty {
-	switch res.Stash.Step {
-	case git.StashUntouched:
-		if res.Stash.PutBack != "" || res.Stash.NotPutBack {
-			// Git dropped the entry of another command instead.
-			return toolcontract.EffectCompleted
-		}
-		return toolcontract.EffectNone
-	case git.StashPartlyApplied, git.StashApplied, git.StashDropped:
-		return toolcontract.EffectCompleted
-	case git.StashStillListed, git.StashDropUnknown:
-		return toolcontract.EffectUnknown
-	}
-	return toolcontract.EffectUnknown
 }
 
 func settleRestoreError(err error, stderr io.Writer) (toolcontract.ProducerResult, error) {

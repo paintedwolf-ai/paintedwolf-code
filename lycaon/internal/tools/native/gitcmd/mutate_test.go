@@ -1,7 +1,9 @@
 package gitcmd
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -518,5 +520,43 @@ func TestStashPopReportsAnEntryItCouldNotDrop(t *testing.T) {
 	testutil.FailErr(t, "find the applied file", err)
 	if got := h.git("rev-parse", "stash@{0}"); got != entry {
 		t.Fatalf("stash entry = %q, want %q", got, entry)
+	}
+}
+
+func TestSettleOperateReportsOperationEffect(t *testing.T) {
+	t.Parallel()
+	before := git.RepositoryState{Branch: "main", Head: "aaa", Index: "idx1"}
+	changed := git.RepositoryState{Branch: "topic", Head: "bbb", Index: "idx2"}
+	for name, tc := range map[string]struct {
+		res  git.OperationResult
+		err  error
+		want toolcontract.EffectCertainty
+	}{
+		"recording fails after completion": {
+			res:  git.OperationResult{Attempted: true, Status: git.OperationCompleted, Before: before, After: changed, AfterObserved: true},
+			err:  errors.New("record Git history: closed"),
+			want: toolcontract.EffectCompleted,
+		},
+		"command fails after a change": {
+			res:  git.OperationResult{Attempted: true, Status: git.OperationFailed, ExitCode: 1, Before: before, After: changed, AfterObserved: true},
+			want: toolcontract.EffectCompleted,
+		},
+		"command fails without a change": {
+			res:  git.OperationResult{Attempted: true, Status: git.OperationFailed, ExitCode: 1, Before: before, After: before, AfterObserved: true},
+			want: toolcontract.EffectNone,
+		},
+		"unreadable post-state": {
+			res:  git.OperationResult{Attempted: true, Status: git.OperationFailed, Before: before, AfterObserved: false},
+			err:  errors.New("effect attempted; final Git state unavailable"),
+			want: toolcontract.EffectUnknown,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var outBuf, errBuf bytes.Buffer
+			got, _ := settleOperate(t.Context(), Prepared{}, tc.res, &meteredOutput{ctx: t.Context(), w: &outBuf}, &errBuf, false, tc.err)
+			if got.EffectCertainty != tc.want {
+				t.Fatalf("EffectCertainty = %q, want %q", got.EffectCertainty, tc.want)
+			}
+		})
 	}
 }

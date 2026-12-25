@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,7 +24,8 @@ type operationPlan struct {
 	opts     gitexec.Opts
 	stashOID string
 	// stashEntry is the reflog selector of the entry to drop.
-	stashEntry  string
+	stashEntry    string
+	stashReviewed []StashEntry
 	stashResult StashResult
 }
 
@@ -189,7 +191,7 @@ func (p *operationPlan) stash(ctx context.Context, dir string) error {
 			p.args = append(p.args, oid)
 		}
 		if r.Action != "apply" {
-			if p.stashEntry, err = stashSelector(ctx, dir, oid, r.Ref); err != nil {
+			if p.stashEntry, p.stashReviewed, err = stashSelector(ctx, dir, oid, r.Ref); err != nil {
 				return err
 			}
 		}
@@ -250,7 +252,7 @@ func (p *operationPlan) validateRefs(ctx context.Context, dir string) error {
 		if err != nil {
 			return err
 		}
-		selector, err := selectStash(entries, p.stashOID, p.request.Ref)
+		selector, err := selectStash(entries, p.stashReviewed, p.stashOID, p.request.Ref)
 		if err != nil || selector != p.stashEntry {
 			return operationRefusal("stash_changed_during_review")
 		}
@@ -258,27 +260,27 @@ func (p *operationPlan) validateRefs(ctx context.Context, dir string) error {
 	return nil
 }
 
-func stashSelector(ctx context.Context, dir, oid, requested string) (string, error) {
+func stashSelector(ctx context.Context, dir, oid, requested string) (string, []StashEntry, error) {
 	entries, err := readStashes(ctx, dir)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return selectStash(entries, oid, requested)
+	selector, err := selectStash(entries, entries, oid, requested)
+	return selector, entries, err
 }
 
-func selectStash(entries []StashEntry, oid, requested string) (string, error) {
-	for _, entry := range entries {
-		if entry.OID == oid && entry.Ref == requested {
-			return entry.Ref, nil
+func selectStash(entries, reviewed []StashEntry, oid, requested string) (string, error) {
+	if reviewed == nil || slices.Equal(entries, reviewed) {
+		for _, entry := range entries {
+			if entry.OID == oid && entry.Ref == requested {
+				return entry.Ref, nil
+			}
 		}
 	}
 	selector := ""
 	for _, entry := range entries {
 		if entry.OID != oid {
 			continue
-		}
-		if requested == entry.Ref {
-			return entry.Ref, nil
 		}
 		if selector != "" {
 			return "", operationRefusal("ambiguous_stash_identity")

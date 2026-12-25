@@ -133,7 +133,7 @@ func (p *operationPlan) dropStash(ctx context.Context, dir string) ([]byte, int,
 		p.stashResult.Step = StashDropped
 		return nil, 0, nil
 	}
-	selector, err := selectStash(entries, p.stashOID, p.stashEntry)
+	selector, err := selectStash(entries, p.stashReviewed, p.stashOID, p.stashEntry)
 	if err != nil {
 		return nil, -1, err
 	}
@@ -183,9 +183,9 @@ func (p *operationPlan) dropSelectedStash(ctx context.Context, dir string, befor
 			out = nil
 		}
 		return out, 0, nil
-	case len(gone) == 1 && gone[0].OID == named:
-		// Git looked this entry up and it is gone, so this drop took it, whatever
-		// became of the selected entry.
+	case !own && len(gone) == 1 && gone[0].OID == named:
+		// Git looked this entry up and it is gone while ours is still listed,
+		// so this drop took it.
 		err = errors.Join(err, p.putBackStash(ctx, dir, gone[0]))
 	default:
 		// Other commands drop entries too. Nothing says which one this drop took,

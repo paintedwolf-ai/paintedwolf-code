@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // OperationRequest describes a local repository effect, never arbitrary argv.
@@ -86,6 +87,48 @@ type OperationResult struct {
 	Diagnostics   string          `json:"diagnostics,omitempty"`
 	// Stash is what a stash operation did once it was attempted.
 	Stash StashResult `json:"-"`
+}
+
+// Effect reports what is known about whether this operation changed repository state.
+func (r OperationResult) Effect() toolcontract.EffectCertainty {
+	if !r.Attempted {
+		return toolcontract.EffectNone
+	}
+	switch r.Status {
+	case OperationCompleted, OperationConflicts:
+		return toolcontract.EffectCompleted
+	case OperationNoOp:
+		return toolcontract.EffectNone
+	}
+	if !r.AfterObserved {
+		if effect, known := r.stashEffect(); known && effect == toolcontract.EffectCompleted {
+			return toolcontract.EffectCompleted
+		}
+		return toolcontract.EffectUnknown
+	}
+	if !reflect.DeepEqual(r.Before, r.After) {
+		return toolcontract.EffectCompleted
+	}
+	if effect, known := r.stashEffect(); known {
+		return effect
+	}
+	return toolcontract.EffectNone
+}
+
+func (r OperationResult) stashEffect() (toolcontract.EffectCertainty, bool) {
+	switch r.Stash.Step {
+	case StashUntouched:
+		if r.Stash.PutBack != "" || r.Stash.NotPutBack {
+			// Git dropped the entry of another command instead.
+			return toolcontract.EffectCompleted, true
+		}
+		return toolcontract.EffectNone, false
+	case StashPartlyApplied, StashApplied, StashDropped:
+		return toolcontract.EffectCompleted, true
+	case StashStillListed, StashDropUnknown:
+		return toolcontract.EffectUnknown, true
+	}
+	return toolcontract.EffectUnknown, true
 }
 
 // OperationError is a structured precondition, not a classification of Git stderr.
