@@ -80,6 +80,7 @@ func (m *Manager) pathAllowed(rel string, scope Scope) bool {
 
 // StoreFor returns or creates the declaration Store for a canonical root key.
 func (m *Manager) StoreFor(key, projectID, rootID, rootPath string) (*Store, error) {
+	var existingStore *Store
 	m.mu.Lock()
 	if m.stores == nil {
 		m.stores = make(map[string]*Store)
@@ -91,11 +92,16 @@ func (m *Manager) StoreFor(key, projectID, rootID, rootPath string) (*Store, err
 		}
 		if !existing.IsRetired() {
 			existing.lastUsedNano.Store(time.Now().UnixNano())
-			m.mu.Unlock()
-			return existing, nil
+			existingStore = existing
 		}
 	}
 	m.mu.Unlock()
+	if existingStore != nil {
+		if m.host.ResolveRoot != nil {
+			m.host.ResolveRoot(rootPath)
+		}
+		return existingStore, nil
+	}
 
 	dir, err := m.host.DirPath()
 	if err != nil {
@@ -103,6 +109,9 @@ func (m *Manager) StoreFor(key, projectID, rootID, rootPath string) (*Store, err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
+	}
+	if m.host.ResolveRoot != nil {
+		m.host.ResolveRoot(rootPath)
 	}
 	sum := sha256.Sum256([]byte(schema + "\x00" + key))
 	file := filepath.Join(dir, hex.EncodeToString(sum[:])+declarationFileSuffix)

@@ -310,7 +310,7 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 		opening = OpeningProvenance{}
 	}
 	d.bus.notify(ctx, Event{
-		ProjectDir: ent.projectDir, Kind: WorktreeChanged, Changes: worktreeChanges(ent.changes),
+		ProjectDir: ent.projectDir, PhysicalDir: key, Kind: WorktreeChanged, Changes: worktreeChanges(ent.changes),
 		ProducerCause: ent.cause, DebounceCollapsed: ent.collapsed, FirstWorktreeEpoch: first,
 		WorktreeEpoch: last.Value, EpochBootID: last.BootID, Opening: opening,
 	})
@@ -322,7 +322,7 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 		first = ent.epoch.Value
 	}
 	d.bus.notify(ctx, Event{
-		ProjectDir: ent.projectDir, Kind: WorktreeChanged, Changes: worktreeChanges(ent.after),
+		ProjectDir: ent.projectDir, PhysicalDir: key, Kind: WorktreeChanged, Changes: worktreeChanges(ent.after),
 		ProducerCause: ent.afterCause, FirstWorktreeEpoch: first,
 		WorktreeEpoch: ent.epoch.Value, EpochBootID: ent.epoch.BootID,
 	})

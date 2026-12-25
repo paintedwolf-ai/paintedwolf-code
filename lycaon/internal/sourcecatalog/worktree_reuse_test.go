@@ -28,11 +28,11 @@ func TestSubrootInvalidationMappingAndCollectionRefusal(t *testing.T) {
 	writeIndexFile(t, root.Path, "sub/item.go", string(body))
 
 	subRoot := filepath.Join(root.Path, "sub")
-	whole, ok := treeChangesForRoot(subRoot, root.Path, nil)
+	whole, ok := treeChangesForKnownPlaces(subRoot, root.Path, "", nil)
 	if !ok || !slices.Equal(whole, []string{"sub"}) {
 		t.Fatalf("whole subroot mapping = %v (%v), want [sub]", whole, ok)
 	}
-	scoped, ok := treeChangesForRoot(subRoot, root.Path, []string{
+	scoped, ok := treeChangesForKnownPlaces(subRoot, root.Path, "", []string{
 		"item.go",
 		".",
 		"../outside.go",

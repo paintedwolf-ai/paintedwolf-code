@@ -59,6 +59,27 @@ func IsPrivatePath(path string) bool {
 	return heldPrivateTreeLocked(path)
 }
 
+// IsPrivatePathByKey reports whether rel under a pre-resolved physical rootKey
+// falls inside a private staging or recovery tree, without touching the filesystem.
+func IsPrivatePathByKey(rootKey, rel string) bool {
+	if rootKey == "" {
+		return false
+	}
+	abs := filepath.Join(rootKey, filepath.FromSlash(rel))
+	if fseffect.IsStaging(filepath.Dir(abs), filepath.Base(abs)) {
+		return true
+	}
+	if settingsoverlay.HasRecoverySegment(abs) {
+		return true
+	}
+	privateTrees.RLock()
+	defer privateTrees.RUnlock()
+	if len(privateTrees.paths) == 0 {
+		return false
+	}
+	return heldPrivateTreeLocked(filepath.ToSlash(abs))
+}
+
 func heldPrivateTreeLocked(path string) bool {
 	for root := range privateTrees.paths {
 		if path == root || strings.HasPrefix(path, root+"/") {

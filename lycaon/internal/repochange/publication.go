@@ -17,9 +17,18 @@ var publicationSeq atomic.Uint64
 // say that observers know about it.
 func Delivering(root, tree string) bool { return Delivery(root, tree) != nil }
 
+// DeliveringByKey reports Delivering for pre-resolved physical directory keys
+// without touching the filesystem.
+func DeliveringByKey(rootKey, treeKey string) bool { return DeliveryByKey(rootKey, treeKey) != nil }
+
 // Delivery returns the end of one change that Delivering counts, or nil.
 func Delivery(root, tree string) <-chan struct{} {
-	rootKey, treeKey := physicalDir(root), physicalDir(tree)
+	return DeliveryByKey(physicalDir(root), physicalDir(tree))
+}
+
+// DeliveryByKey returns Delivery for pre-resolved physical directory keys
+// without touching the filesystem.
+func DeliveryByKey(rootKey, treeKey string) <-chan struct{} {
 	rel, ok := relWithinRoot(rootKey, treeKey)
 	if !ok {
 		rel = "."

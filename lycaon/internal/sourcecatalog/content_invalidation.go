@@ -5,7 +5,11 @@ func (c *TreeStores) invalidateContent(rootPath string) {
 	c.mu.Lock()
 	var stores []*indexStore
 	for _, store := range c.trees {
-		if index, ok := store.(*indexStore); ok && cleanAbs(index.root.Path) == rootPath {
+		index, ok := store.(*indexStore)
+		if !ok {
+			continue
+		}
+		if _, relevant := treeChangesForKnownPlaces(rootPath, index.root.Path, c.places.known(index.root.Path), []string{"."}); relevant {
 			stores = append(stores, index)
 		}
 	}

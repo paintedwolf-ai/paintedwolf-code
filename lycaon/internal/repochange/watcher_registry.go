@@ -145,6 +145,10 @@ type WatchCoverage struct {
 // Coverage reports one root's watch registration state.
 func Coverage(root string) WatchCoverage { return processWatchers().Coverage(root) }
 
+// CoverageByKey reports watch registration state for a pre-resolved physical
+// directory key without touching the filesystem.
+func CoverageByKey(key string) WatchCoverage { return processWatchers().coverageByKey(key) }
+
 // NotifyCoverageResync tells observers whose state predates root's watch that
 // they may have missed changes. A healthy watch stamps the resync with its
 // opening: every change after it reaches observers as an event.
@@ -173,7 +177,10 @@ func (r *watcherRegistry) NotifyCoverageResync(ctx context.Context, root string)
 
 // Coverage reports one root's watch registration state.
 func (r *watcherRegistry) Coverage(root string) WatchCoverage {
-	key := canonicalDir(root)
+	return r.coverageByKey(canonicalDir(root))
+}
+
+func (r *watcherRegistry) coverageByKey(key string) WatchCoverage {
 	out := WatchCoverage{Root: key}
 	if r == nil || key == "" {
 		return out

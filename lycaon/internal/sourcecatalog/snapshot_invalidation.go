@@ -2,7 +2,6 @@ package sourcecatalog
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"time"
 
@@ -10,77 +9,91 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
-// InvalidateProject marks every generation for projectID stale.
-func (c *Catalog) InvalidateProject(projectID string) {
-	if c == nil {
-		return
-	}
-	projectID = strings.TrimSpace(projectID)
-	roots := make(map[string]struct{})
-	c.Trees.mu.Lock()
-	for _, s := range c.Trees.trees {
-		if core := s.core(); core.projectID == projectID {
-			roots[core.root.Path] = struct{}{}
-		}
-	}
-	c.Trees.mu.Unlock()
-	c.mu.Lock()
-	for _, rec := range c.records {
-		if rec.projectID == projectID {
-			rec.stale = true
-			rec.mustAdvanceRevision = true
-			rec.fullReconcile = true
-			for _, root := range rec.roots {
-				roots[root.Path] = struct{}{}
-			}
-		}
-	}
-	c.mu.Unlock()
-	for root := range roots {
-		c.Trees.invalidateTrees(root, nil, repochange.Epoch{})
-		c.Literals.cache.invalidate(root, nil)
-		c.Trees.invalidateContent(root)
-	}
-}
-
 // InvalidateRoot marks generations containing rootPath stale.
 func (c *Catalog) InvalidateRoot(rootPath string, paths ...string) {
 	c.InvalidateRootChange(rootPath, paths, repochange.StructuralPathSet{Paths: paths, Full: len(paths) == 0})
 }
 
 func (c *Catalog) InvalidateRootChange(rootPath string, contentPaths []string, structural repochange.StructuralPathSet) {
-	rootPath = c.invalidateRootContent(rootPath, contentPaths)
-	if rootPath == "" {
+	rootPhys := c.invalidateRootContent(c.resolveEventRoot(rootPath), contentPaths)
+	if rootPhys == "" {
 		return
 	}
-	c.invalidateRootStructure(rootPath, structural)
-	c.adoptEpoch(rootPath)
+	c.invalidateRootStructure(rootPhys, structural)
+	c.adoptEpoch(rootPhys)
 }
 
-// adoptEpoch takes over rootPath's current epoch for each generation with
-// nothing pending. While a change that may touch it is on its way, a
-// generation keeps its epoch; the end of the delivery calls again.
-func (c *Catalog) adoptEpoch(rootPath string) {
-	rootPath = cleanAbs(rootPath)
+func (c *Catalog) resolveEventRoot(rootPath string) string {
+	if c != nil {
+		if phys, ok := c.Trees.resolvePhysicalDir(rootPath); ok {
+			if old := c.Trees.places.known(rootPath); old != "" && old != phys {
+				c.Trees.notePhysicalPlace(rootPath, phys)
+			}
+			return string(phys)
+		}
+	}
+	return cleanAbs(rootPath)
+}
+
+func (c *Catalog) onRecordRootMoved(rootPath string) {
 	if c == nil || rootPath == "" {
-		return
-	}
-	c.observeRecords(rootPath)
-	c.Trees.adoptTreeEpoch(rootPath)
-}
-
-// observeRecords marks rootPath's current epoch classified. A generation with
-// nothing pending adopts it, so a change that left the tree alone costs no walk.
-func (c *Catalog) observeRecords(rootPath string) {
-	epoch := repochange.CurrentEpoch(rootPath)
-	if repochange.Delivering(rootPath, rootPath) {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, rec := range c.records {
 		for _, root := range rec.roots {
-			if cleanAbs(root.Path) != rootPath {
+			if cleanAbs(root.Path) != rootPath && cleanAbs(root.watchRoot()) != rootPath {
+				continue
+			}
+			rec.stale = true
+			rec.fullReconcile = true
+			rec.dirtyPaths = nil
+			rec.mustAdvanceRevision = true
+			rec.observed = repochange.Epoch{}
+			rec.snapshot.Epochs = nil
+			break
+		}
+	}
+}
+
+func (c *Catalog) invalidateRootResolved(rootPhys string, paths ...string) {
+	c.invalidateRootChangeResolved(rootPhys, paths, repochange.StructuralPathSet{Paths: paths, Full: len(paths) == 0})
+}
+
+func (c *Catalog) invalidateRootChangeResolved(rootPhys string, contentPaths []string, structural repochange.StructuralPathSet) {
+	rootPhys = c.invalidateRootContent(rootPhys, contentPaths)
+	if rootPhys == "" {
+		return
+	}
+	c.invalidateRootStructure(rootPhys, structural)
+	c.adoptEpoch(rootPhys)
+}
+
+// adoptEpoch takes over rootPhys's current epoch for each generation with
+// nothing pending. While a change that may touch it is on its way, a
+// generation keeps its epoch; the end of the delivery calls again.
+func (c *Catalog) adoptEpoch(rootPhys string) {
+	rootPhys = cleanAbs(rootPhys)
+	if c == nil || rootPhys == "" {
+		return
+	}
+	c.observeRecords(rootPhys)
+	c.Trees.adoptTreeEpoch(rootPhys)
+}
+
+// observeRecords marks rootPhys's current epoch classified. A generation with
+// nothing pending adopts it, so a change that left the tree alone costs no walk.
+func (c *Catalog) observeRecords(rootPhys string) {
+	epoch := repochange.CurrentEpochByKey(rootPhys)
+	if repochange.DeliveringByKey(rootPhys, rootPhys) {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, rec := range c.records {
+		for _, root := range rec.roots {
+			if c.Trees.places.key(root.Path) != rootPhys {
 				continue
 			}
 			rec.observed = epoch
@@ -142,7 +155,7 @@ func (c *Catalog) markRootStale(rootPath string, advanceRevision bool, paths ...
 	for _, rec := range c.records {
 		for _, root := range rec.roots {
 			// A subtree generation hears its attached root's changes below it.
-			changed, relevant := treeChangesForRoot(rootPath, root.Path, paths)
+			changed, relevant := treeChangesForKnownPlaces(rootPath, root.Path, c.Trees.places.known(root.Path), paths)
 			if !relevant {
 				continue
 			}

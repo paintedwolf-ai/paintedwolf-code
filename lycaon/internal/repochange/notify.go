@@ -80,7 +80,9 @@ func defaultProducerCause(source Source, changes []WorktreeChange) ProducerCause
 type Event struct {
 	// ProjectDir is the repo root (absolute) whose state changed.
 	ProjectDir string
-	Kind       Kind
+	// PhysicalDir is ProjectDir resolved through symlinks once at the bus edge.
+	PhysicalDir string
+	Kind        Kind
 	// Paths are the changed paths for WorktreeChanged; empty for HeadMoved.
 	Paths []string
 	// Changes classifies WorktreeChanged paths from structured producer facts.
@@ -309,3 +311,7 @@ func CurrentEpochByKey(key string) Epoch { return sharedBus.epochs.current(key) 
 
 // EpochCurrent reports whether root still has the supplied generation.
 func EpochCurrent(root string, epoch Epoch) bool { return CurrentEpoch(root) == epoch }
+
+// EpochCurrentByKey reports whether a pre-resolved physical key still has the
+// supplied generation without touching the filesystem.
+func EpochCurrentByKey(key string, epoch Epoch) bool { return CurrentEpochByKey(key) == epoch }

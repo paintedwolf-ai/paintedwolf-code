@@ -170,7 +170,7 @@ func scanBatches(
 		}
 
 		updates, chunkScanned, cancelErr := scanChunk(
-			ctx, osRoot, opener, chunk, currentFiles, parserVersion, verifiedSeq, scanGen, maxBytes, extractor, m.stampOf, scanWorkers,
+			ctx, osRoot, opener, chunk, currentFiles, parserVersion, verifiedSeq, scanGen, maxBytes, extractor, m.stampOf, m.nextMetadataEntry, scanWorkers,
 		)
 		scanned += chunkScanned
 
@@ -200,13 +200,18 @@ func scanChunk(
 	maxBytes int64,
 	extractor DeclarationExtractor,
 	stampOf func(os.FileInfo) FileStamp,
+	nextEntry func(context.Context, string) error,
 	workers int,
 ) ([]fileUpdate, int, error) {
 	if workers <= 1 || len(chunk) <= 1 {
 		updates := make([]fileUpdate, 0, len(chunk))
 		scanned := 0
 		for _, f := range chunk {
-			if err := ctx.Err(); err != nil {
+			if nextEntry != nil {
+				if err := nextEntry(ctx, filepath.Join(osRoot.Name(), filepath.FromSlash(f.Path))); err != nil {
+					return updates, scanned, err
+				}
+			} else if err := ctx.Err(); err != nil {
 				return updates, scanned, err
 			}
 			if rec, ok := currentFiles[f.Path]; ok &&

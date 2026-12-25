@@ -137,6 +137,8 @@ func (s *indexStore) contentBuilds() []*contentBuild {
 }
 
 // Search enrichment excludes VCS metadata independently of structural discovery.
+// Runs in memory under TreeStores.mu/core.mu without filesystem access; boundary
+// checks that stat the tree run during the store's own reconciliation pass.
 func (s *indexStore) scopeChanges(changed []string) ([]string, bool) {
 	if len(changed) == 0 {
 		return nil, true
@@ -145,10 +147,10 @@ func (s *indexStore) scopeChanges(changed []string) ([]string, bool) {
 	if !valid {
 		return nil, true
 	}
-	policy := s.walkPolicy()
+	rootKey := s.rootKey()
 	kept := paths[:0]
 	for _, rel := range paths {
-		if policy.boundaryPath(rel, true) == "" && !skippedIndexPath(rel) && validateObservationDirectory(s.root, rel) == nil {
+		if !skippedIndexPath(rel) && validateObservationDirectoryInMemory(s.root, rootKey, rel) == nil {
 			kept = append(kept, rel)
 		}
 	}
@@ -194,6 +196,10 @@ func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root
 		return nil, err
 	}
 	root = cleaned[0]
+	_, _ = c.resolveAndNotePhysicalDir(root.Path)
+	if watchRoot := root.watchRoot(); watchRoot != root.Path {
+		_, _ = c.resolveAndNotePhysicalDir(watchRoot)
+	}
 	policy := c.policyFor(ctx, root.Path).forRoot(root)
 	if err := policy.scope.Err(); err != nil {
 		return nil, err
@@ -220,7 +226,9 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 		c.trees = make(map[string]projectionStore)
 	}
 	if found, ok := c.trees[key].(*indexStore); ok && found != nil {
+		found.mu.Lock()
 		found.lastUsed = time.Now()
+		found.mu.Unlock()
 		return found, storeAdmission{}, nil
 	}
 	dir, err := c.treeDirPath()
@@ -240,7 +248,7 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 		return nil, storeAdmission{gate: gate}, nil
 	}
 	s := &indexStore{stores: c, structureFile: structureFile, storeCore: storeCore{
-		instance: pageCacheSerial.Add(1), projectID: projectID, root: root, file: file,
+		instance: pageCacheSerial.Add(1), projectID: projectID, root: root, places: &c.places, file: file,
 		full: true, lastUsed: time.Now(), policy: policy,
 	}}
 	s.invalidateObservationsLocked(nil)

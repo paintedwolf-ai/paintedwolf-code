@@ -14,6 +14,7 @@ import (
 type navigationResources struct {
 	mu      sync.Mutex
 	root    *os.Root
+	closing []*os.Root
 	users   int
 	idle    chan struct{}
 	retired bool
@@ -48,11 +49,37 @@ func (n *navigationResources) release() {
 	defer n.mu.Unlock()
 	n.users--
 	if n.users == 0 {
+		n.closeDetachedLocked()
 		if n.retired {
 			n.closeLocked()
 		}
 		close(n.idle)
 	}
+}
+
+func (n *navigationResources) closeDetachedLocked() {
+	for _, r := range n.closing {
+		_ = r.Close()
+	}
+	n.closing = nil
+}
+
+// Detach clears the cached root descriptor so the next Acquire opens a fresh
+// one. When no readers are active it returns the old descriptor for the caller
+// to close outside store locks; otherwise the last reader closes it on release.
+func (n *navigationResources) Detach() *os.Root {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	old := n.root
+	if old == nil {
+		return nil
+	}
+	n.root = nil
+	if n.users == 0 {
+		return old
+	}
+	n.closing = append(n.closing, old)
+	return nil
 }
 
 func (n *navigationResources) closeLocked() {

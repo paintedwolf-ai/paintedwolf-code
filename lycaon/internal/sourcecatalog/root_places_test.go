@@ -1,0 +1,617 @@
+package sourcecatalog
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+// A project whose root resolution and drive accesses block must not hold
+// TreeStores.mu or stall another project from opening, searching, or receiving
+// change deliveries — including when a delivery arrives FOR the stuck project.
+func TestBlockedRootResolutionAndDeliveryDoNotStallOtherProjects(t *testing.T) {
+	catalog, healthy := indexFixture(t)
+	writeIndexFile(t, healthy.Path, "a.txt", "alpha")
+
+	stuckDir := t.TempDir()
+	stuckRoot := Root{ID: "stuck", Path: stuckDir}
+	writeIndexFile(t, stuckDir, "stuck.txt", "before")
+	stuckClean := cleanAbs(stuckDir)
+
+	// First open the stuck store while the drive still answers so it sits in
+	// c.trees and receives deliveries.
+	_ = waitIndex(t, catalog, stuckRoot)
+	stuckPhys, err := filepath.EvalSymlinks(stuckDir)
+	testutil.FailErr(t, "eval stuckDir", err)
+	stuckPhys = filepath.Clean(stuckPhys)
+
+	// Now simulate the stuck drive becoming unresponsive on EVERY file access
+	// (resolution, volumes, and walks).
+	entered := make(chan struct{}, 4)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unlock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unlock)
+
+	blockIfStuck := func(path string) {
+		if cleanAbs(path) == stuckClean {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-release
+		}
+	}
+	catalog.Trees.resolveRoot = func(path string) (string, error) {
+		blockIfStuck(path)
+		return filepath.EvalSymlinks(path)
+	}
+	catalog.Trees.volumes = func(dir string) fspath.Volumes {
+		blockIfStuck(dir)
+		return fspath.NewVolumes([]string{"/", stuckClean}, dir)
+	}
+	origBuild := catalog.build
+	catalog.build = func(ctx context.Context, roots []Root, policy walkPolicy) (Snapshot, error) {
+		for _, r := range roots {
+			blockIfStuck(r.Path)
+		}
+		return origBuild(ctx, roots, policy)
+	}
+
+	// Start a second open of a summary store on the stuck root that blocks in
+	// resolveRoot outside TreeStores.mu.
+	stuckOpenDone := make(chan error, 1)
+	go func() {
+		r, _, err := catalog.Trees.OpenSummary(t.Context(), "project-stuck", stuckRoot, TreeScope{Key: "summary"}, 0)
+		if r != nil {
+			_ = r.Close()
+		}
+		stuckOpenDone <- err
+	}()
+	<-entered
+
+	// Deliver a change FOR the stuck root itself through the bus observer path:
+	// synchronous delivery must not block on the stuck drive or hold TreeStores.mu
+	// across file I/O.
+	catalog.observeRepoChange(t.Context(), repochange.Event{
+		ProjectDir:  stuckRoot.Path,
+		PhysicalDir: stuckPhys,
+		Kind:        repochange.WorktreeChanged,
+		Paths:       []string{"stuck.txt"},
+	})
+	catalog.adoptEpoch(stuckPhys)
+
+	// Meanwhile, project-healthy opens, searches, and receives its own changes.
+	list, _, err := catalog.ObserveWithin(t.Context(), "project-healthy", []Root{healthy}, time.Minute)
+	testutil.FailErr(t, "observe healthy project", err)
+	if len(list.Entries) != 1 {
+		t.Fatalf("healthy list = %+v, want 1 entry", list.Entries)
+	}
+	if paths := indexedPaths(t, waitIndex(t, catalog, healthy), FileScope{}); len(paths) != 1 {
+		t.Fatalf("healthy index = %v, want 1 path", paths)
+	}
+
+	writeIndexFile(t, healthy.Path, "b.txt", "beta")
+	catalog.InvalidateRootChange(healthy.Path, []string{"b.txt"}, repochange.StructuralPathSet{Paths: []string{"b.txt"}})
+	catalog.Trees.adoptTreeEpoch(healthy.Path)
+
+	if paths := indexedPaths(t, waitIndex(t, catalog, healthy), FileScope{}); len(paths) != 2 {
+		t.Fatalf("healthy index after delivery = %v, want 2 paths", paths)
+	}
+
+	unlock()
+	testutil.FailErr(t, "finish unblocked stuck summary open", <-stuckOpenDone)
+}
+
+// CurrentSettled must return immediately without touching a stuck drive
+// (neither symlink resolution, volume discovery, nor walk); physical-place
+// resolution belongs to the background build it starts.
+func TestCurrentSettledDoesNotWaitForBlockedRootResolution(t *testing.T) {
+	catalog := New()
+	catalog.Trees.treeDir = t.TempDir()
+	stuckDir := t.TempDir()
+	stuckRoot := Root{ID: "stuck", Path: stuckDir}
+	writeIndexFile(t, stuckDir, "one.txt", "1")
+	stuckClean := cleanAbs(stuckDir)
+
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unlock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unlock)
+
+	blockIfStuck := func(path string) {
+		if cleanAbs(path) == stuckClean {
+			<-release
+		}
+	}
+	catalog.Trees.resolveRoot = func(path string) (string, error) {
+		blockIfStuck(path)
+		return filepath.EvalSymlinks(path)
+	}
+	catalog.Trees.volumes = func(dir string) fspath.Volumes {
+		blockIfStuck(dir)
+		return fspath.NewVolumes([]string{"/", stuckClean}, dir)
+	}
+	origBuild := catalog.build
+	catalog.build = func(ctx context.Context, roots []Root, policy walkPolicy) (Snapshot, error) {
+		for _, r := range roots {
+			blockIfStuck(r.Path)
+		}
+		return origBuild(ctx, roots, policy)
+	}
+
+	// Call CurrentSettled synchronously while every drive access to stuckDir is
+	// blocked on release. It must return immediately without touching the drive.
+	_, settled := catalog.CurrentSettled(t.Context(), "p-stuck", []Root{stuckRoot})
+	if settled {
+		t.Fatal("cold CurrentSettled reported settled while build is blocked")
+	}
+	unlock()
+
+	// Warm the root while the drive answers, then block every drive access again:
+	// CurrentSettled must still return immediately using the known physical keys.
+	_, _, err := catalog.ObserveWithin(t.Context(), "p-stuck", []Root{stuckRoot}, time.Minute)
+	testutil.FailErr(t, "warm stuck root", err)
+
+	release2 := make(chan struct{})
+	var release2Once sync.Once
+	unlock2 := func() { release2Once.Do(func() { close(release2) }) }
+	t.Cleanup(unlock2)
+	blockAgain := func(path string) {
+		if cleanAbs(path) == stuckClean {
+			<-release2
+		}
+	}
+	catalog.Trees.resolveRoot = func(path string) (string, error) {
+		blockAgain(path)
+		return filepath.EvalSymlinks(path)
+	}
+	catalog.Trees.volumes = func(dir string) fspath.Volumes {
+		blockAgain(dir)
+		return fspath.NewVolumes([]string{"/", stuckClean}, dir)
+	}
+	catalog.build = func(ctx context.Context, roots []Root, policy walkPolicy) (Snapshot, error) {
+		for _, r := range roots {
+			blockAgain(r.Path)
+		}
+		return origBuild(ctx, roots, policy)
+	}
+	if _, settled := catalog.CurrentSettled(t.Context(), "p-stuck", []Root{stuckRoot}); !settled {
+		t.Fatal("warm CurrentSettled did not report settled using known physical keys")
+	}
+	unlock2()
+}
+
+// A failed EvalSymlinks leaves the root's physical place unknown rather than
+// caching the unresolved lexical path, so a drive that recovers is resolved on
+// the next refresh and deliveries under the real path match.
+func TestFailedRootResolutionStaysUnknownAndRetries(t *testing.T) {
+	catalog := New()
+	catalog.Trees.treeDir = t.TempDir()
+
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real")
+	testutil.FailErr(t, "mkdir real", os.MkdirAll(realDir, 0o755))
+	writeIndexFile(t, realDir, "one.txt", "1")
+	linkPath := filepath.Join(base, "link")
+	testutil.FailErr(t, "symlink real", os.Symlink(realDir, linkPath))
+	linkRoot := Root{ID: "link", Path: linkPath}
+
+	var failResolve atomic.Bool
+	failResolve.Store(true)
+	catalog.Trees.resolveRoot = func(path string) (string, error) {
+		if failResolve.Load() {
+			return "", errors.New("drive temporarily unavailable")
+		}
+		return filepath.EvalSymlinks(path)
+	}
+
+	_, err := catalog.Trees.indexStore(t.Context(), "p", linkRoot)
+	testutil.FailErr(t, "open store while resolve fails", err)
+	if initialPhys := catalog.Trees.places.known(linkRoot.Path); initialPhys != "" {
+		t.Fatalf("failed resolve cached physical place = %q, want empty (unknown)", initialPhys)
+	}
+
+	// Once the drive answers, the store's refresh retries and learns the real path.
+	failResolve.Store(false)
+	_ = waitIndex(t, catalog, linkRoot)
+	realCanon, err := filepath.EvalSymlinks(realDir)
+	testutil.FailErr(t, "eval realDir", err)
+	if learnedPhys := catalog.Trees.places.known(linkRoot.Path); string(learnedPhys) != filepath.Clean(realCanon) {
+		t.Fatalf("retried physical place = %q, want %q", learnedPhys, filepath.Clean(realCanon))
+	}
+}
+
+// Through the real repochange bus, a root attached via a symlink matches
+// changes reported under that link, under the real path, and under a second
+// symlink without resolving symlinks inside delivery; the catalog list settles
+// afterward; and repointing the symlink while the store is open updates the
+// store's physical place and runs a full pass.
+func TestBusDeliveryMatchesSymlinkedRootAcrossAliasesAndRepoint(t *testing.T) {
+	catalog := New()
+	catalog.Trees.treeDir = t.TempDir()
+	t.Cleanup(catalog.follow())
+
+	base := t.TempDir()
+	realA := filepath.Join(base, "real-a")
+	realB := filepath.Join(base, "real-b")
+	testutil.FailErr(t, "mkdir real-a", os.MkdirAll(realA, 0o755))
+	testutil.FailErr(t, "mkdir real-b", os.MkdirAll(realB, 0o755))
+	writeIndexFile(t, realA, "first.txt", "one")
+	writeIndexFile(t, realB, "second.txt", "two")
+
+	link1 := filepath.Join(base, "link-1")
+	link2 := filepath.Join(base, "link-2")
+	testutil.FailErr(t, "symlink link1 -> real-a", os.Symlink(realA, link1))
+	testutil.FailErr(t, "symlink link2 -> real-a", os.Symlink(realA, link2))
+	linkRoot := Root{ID: "link", Path: link1}
+
+	var resolveCalls atomic.Int32
+	catalog.Trees.resolveRoot = func(path string) (string, error) {
+		resolveCalls.Add(1)
+		return filepath.EvalSymlinks(path)
+	}
+
+	// Initial index and catalog list warm up under link1.
+	if paths := indexedPaths(t, waitIndex(t, catalog, linkRoot), FileScope{}); len(paths) != 1 {
+		t.Fatalf("initial index = %v, want 1 path", paths)
+	}
+	list, settled, err := catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
+	testutil.FailErr(t, "initial catalog observe", err)
+	if len(list.Entries) != 1 || !settled {
+		t.Fatalf("initial catalog entries = %d settled = %v, want 1 settled", len(list.Entries), settled)
+	}
+	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot}); settled {
+		t.Fatal("CurrentSettled claimed settled for a root behind an unwatched symlink")
+	}
+	if resolveCalls.Load() == 0 {
+		t.Fatal("expected symlink resolution during root open")
+	}
+
+	// Report changes through the real bus under link1, realA, and link2.
+	for i, tc := range []struct {
+		reportDir string
+		file      string
+		wantCount int
+	}{
+		{link1, "from-link1.txt", 2},
+		{realA, "from-real.txt", 3},
+		{link2, "from-link2.txt", 4},
+	} {
+		writeIndexFile(t, realA, tc.file, "v")
+		callsBefore := resolveCalls.Load()
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: tc.reportDir,
+			Kind:       repochange.WorktreeChanged,
+			Paths:      []string{tc.file},
+		})
+		if got := resolveCalls.Load(); got != callsBefore {
+			t.Fatalf("case %d (%s): bus delivery invoked resolveRoot %d times, want 0", i, tc.file, got-callsBefore)
+		}
+		if paths := indexedPaths(t, waitIndex(t, catalog, linkRoot), FileScope{}); len(paths) != tc.wantCount {
+			t.Fatalf("case %d (%s): index = %v, want %d paths", i, tc.file, paths, tc.wantCount)
+		}
+		list, settled, err := catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
+		testutil.FailErr(t, "observe after "+tc.file, err)
+		if len(list.Entries) != tc.wantCount || !settled {
+			t.Fatalf("case %d (%s): catalog entries = %d settled = %v, want %d settled", i, tc.file, len(list.Entries), settled, tc.wantCount)
+		}
+	}
+
+	// Repoint link1 -> realB while the store and file list stay open (without ReleaseTreeRoot).
+	testutil.FailErr(t, "remove old symlink", os.Remove(link1))
+	testutil.FailErr(t, "symlink link1 -> real-b", os.Symlink(realB, link1))
+
+	// A bus event whose reported name is link1 but whose real place is now realB
+	// proves the symlink moved and invalidates both the tree store and file list.
+	writeIndexFile(t, realB, "third.txt", "three")
+	callsBefore := resolveCalls.Load()
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: link1,
+		Kind:       repochange.WorktreeChanged,
+		Paths:      []string{"third.txt"},
+	})
+	if got := resolveCalls.Load(); got != callsBefore {
+		t.Fatalf("repoint bus delivery invoked resolveRoot %d times, want 0", got-callsBefore)
+	}
+	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot}); settled {
+		t.Fatal("catalog list stayed settled on old folder after symlink repoint")
+	}
+
+	paths := indexedPaths(t, waitIndex(t, catalog, linkRoot), FileScope{})
+	if len(paths) != 2 || paths[0] != "second.txt" || paths[1] != "third.txt" {
+		t.Fatalf("index after repointing open store = %v, want [second.txt third.txt]", paths)
+	}
+	list, settled, err = catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
+	testutil.FailErr(t, "observe after repoint", err)
+	if len(list.Entries) != 2 || !settled {
+		t.Fatalf("catalog entries after repoint = %d settled = %v, want 2 settled", len(list.Entries), settled)
+	}
+	realBCanon, err := filepath.EvalSymlinks(realB)
+	testutil.FailErr(t, "eval realB", err)
+	if renewedPhys := catalog.Trees.places.known(linkRoot.Path); string(renewedPhys) != filepath.Clean(realBCanon) {
+		t.Fatalf("renewed physical place = %q, want %q", renewedPhys, filepath.Clean(realBCanon))
+	}
+
+	// A subsequent change reported under realB reaches both the index and the file list.
+	writeIndexFile(t, realB, "fourth.txt", "four")
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: realB,
+		Kind:       repochange.WorktreeChanged,
+		Paths:      []string{"fourth.txt"},
+	})
+	paths = indexedPaths(t, waitIndex(t, catalog, linkRoot), FileScope{})
+	if len(paths) != 3 {
+		t.Fatalf("index after change in new folder = %v, want 3 paths", paths)
+	}
+	list, settled, err = catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
+	testutil.FailErr(t, "observe after change in new folder", err)
+	if len(list.Entries) != 3 || !settled {
+		t.Fatalf("catalog entries after change in new folder = %d settled = %v, want 3 settled", len(list.Entries), settled)
+	}
+}
+
+// Repointing a symlinked root without any bus change must not leave CurrentSettled
+// or ObserveWithin serving the old folder as settled — both directly and when an
+// index query runs in between.
+func TestSilentSymlinkRepointNoticedWithoutBusEvent(t *testing.T) {
+	catalog := New()
+	catalog.Trees.treeDir = t.TempDir()
+	t.Cleanup(catalog.follow())
+
+	base := t.TempDir()
+	realA := filepath.Join(base, "real-a")
+	realB := filepath.Join(base, "real-b")
+	realC := filepath.Join(base, "real-c")
+	for _, dir := range []string{realA, realB, realC} {
+		testutil.FailErr(t, "mkdir "+dir, os.MkdirAll(dir, 0o755))
+	}
+	writeIndexFile(t, realA, "a.txt", "a")
+	writeIndexFile(t, realB, "b.txt", "b")
+	writeIndexFile(t, realC, "c.txt", "c")
+
+	// Watch the target directories so their epochs stay unchanged and coverage is complete.
+	repochangetest.Acquire(t)
+	repochangetest.Watch(t, realA)
+	repochangetest.Watch(t, realB)
+	repochangetest.Watch(t, realC)
+
+	link := filepath.Join(base, "link")
+	testutil.FailErr(t, "symlink link -> real-a", os.Symlink(realA, link))
+	linkRoot := Root{ID: "link", Path: link}
+
+	list, settled, err := catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
+	testutil.FailErr(t, "initial observe", err)
+	if !settled || len(list.Entries) != 1 || list.Entries[0].Path != "a.txt" {
+		t.Fatalf("initial observe = %v settled=%v, want [a.txt] settled", list.Entries, settled)
+	}
+
+	// 1. Repoint link -> realB, report nothing on the bus, and ask both CurrentSettled and ObserveWithin.
+	testutil.FailErr(t, "remove link -> real-a", os.Remove(link))
+	testutil.FailErr(t, "symlink link -> real-b", os.Symlink(realB, link))
+
+	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot}); settled {
+		t.Fatal("CurrentSettled returned settled on old folder after silent symlink repoint")
+	}
+	list, settled, err = catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
+	testutil.FailErr(t, "observe after silent repoint to real-b", err)
+	if !settled || len(list.Entries) != 1 || list.Entries[0].Path != "b.txt" {
+		t.Fatalf("observe after silent repoint to real-b = %v settled=%v, want [b.txt] settled", list.Entries, settled)
+	}
+
+	// 2. Repoint link -> realC, report nothing on the bus, run an index query in between,
+	// then ask both CurrentSettled and ObserveWithin.
+	testutil.FailErr(t, "remove link -> real-b", os.Remove(link))
+	testutil.FailErr(t, "symlink link -> real-c", os.Symlink(realC, link))
+
+	if paths := indexedPaths(t, waitIndex(t, catalog, linkRoot), FileScope{}); len(paths) != 1 || paths[0] != "c.txt" {
+		t.Fatalf("index after silent repoint to real-c = %v, want [c.txt]", paths)
+	}
+	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot}); settled {
+		t.Fatal("CurrentSettled returned settled on old folder after silent repoint with index query")
+	}
+	list, settled, err = catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
+	testutil.FailErr(t, "observe after silent repoint to real-c", err)
+	if !settled || len(list.Entries) != 1 || list.Entries[0].Path != "c.txt" {
+		t.Fatalf("observe after silent repoint to real-c = %v settled=%v, want [c.txt] settled", list.Entries, settled)
+	}
+}
+
+// For a symlinked root without complete watcher coverage, asking only
+// CurrentSettled still schedules reconciliation after the incomplete-coverage
+// TTL elapses so the next build picks up a changed file. Also verifies that
+// repeated CurrentSettled and ObserveWithin calls against a hung drive share
+// one running check per folder.
+func TestCurrentSettledReconcilesSymlinkedRootWithoutCompleteCoverage(t *testing.T) {
+	catalog := New()
+	catalog.Trees.treeDir = t.TempDir()
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	catalog.now = func() time.Time { return now }
+
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real")
+	testutil.FailErr(t, "mkdir real", os.MkdirAll(realDir, 0o755))
+	writeIndexFile(t, realDir, "one.txt", "1")
+	link := filepath.Join(base, "link")
+	testutil.FailErr(t, "symlink link -> real", os.Symlink(realDir, link))
+	linkRoot := Root{ID: "link", Path: link}
+
+	// Warm initial snapshot without any watcher (incomplete coverage).
+	first, settled, err := catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
+	testutil.FailErr(t, "initial observe", err)
+	if !settled || len(first.Entries) != 1 {
+		t.Fatalf("initial observe = %d entries settled=%v, want 1 settled", len(first.Entries), settled)
+	}
+
+	// Write a new file, advance past incompleteCoverageTTL, and ask ONLY CurrentSettled.
+	writeIndexFile(t, realDir, "two.txt", "2")
+	now = now.Add(incompleteCoverageTTL + time.Second)
+	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot}); settled {
+		t.Fatal("CurrentSettled claimed settled on stale symlinked root without complete coverage")
+	}
+
+	// The next CurrentSettled starts the requested rebuild; wait for it to finish
+	// and verify the new file is present.
+	testutil.WaitFor(t, "rebuild picks up two.txt via CurrentSettled", func() bool {
+		snap, _ := catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot})
+		return len(snap.Entries) == 2
+	})
+
+	// One running check per folder when the drive hangs: multiple CurrentSettled
+	// and timed-out ObserveWithin calls invoke resolveRoot only once.
+	var calls atomic.Int32
+	block := make(chan struct{})
+	t.Cleanup(func() { close(block) })
+	hungDir := filepath.Join(base, "hung")
+	testutil.FailErr(t, "mkdir hung", os.MkdirAll(hungDir, 0o755))
+	hungRoot := Root{ID: "hung", Path: hungDir}
+	catalog.Trees.resolveRoot = func(path string) (string, error) {
+		if cleanAbs(path) == cleanAbs(hungDir) {
+			calls.Add(1)
+			<-block
+			return cleanAbs(hungDir), nil
+		}
+		return filepath.EvalSymlinks(path)
+	}
+	catalog.Trees.places.startCheck(hungRoot, catalog.Trees.resolveAndNotePhysicalDir)
+	catalog.Trees.places.startCheck(hungRoot, catalog.Trees.resolveAndNotePhysicalDir)
+	shortCtx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if catalog.Trees.places.resolveWithin(shortCtx, []Root{hungRoot}, catalog.Trees.resolveAndNotePhysicalDir) {
+		t.Fatal("resolveWithin reported true on hung drive")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("hung root resolve calls = %d, want 1 shared check", got)
+	}
+}
+
+// A running content build for a root opened through a symlink is invalidated
+// when a change arrives through the bus under the root's real directory.
+func TestInvalidateContentMatchesSymlinkedRootDuringBuild(t *testing.T) {
+	catalog := New()
+	catalog.Trees.treeDir = t.TempDir()
+	t.Cleanup(catalog.follow())
+
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real")
+	testutil.FailErr(t, "mkdir real", os.MkdirAll(realDir, 0o755))
+	writeIndexFile(t, realDir, "one.txt", "alpha")
+	linkPath := filepath.Join(base, "link")
+	testutil.FailErr(t, "symlink real", os.Symlink(realDir, linkPath))
+	linkRoot := Root{ID: "link", Path: linkPath}
+
+	_ = waitIndex(t, catalog, linkRoot)
+	store, err := catalog.Trees.indexStore(t.Context(), "p", linkRoot)
+	testutil.FailErr(t, "get symlink store", err)
+
+	build := &contentBuild{done: make(chan struct{})}
+	store.mu.Lock()
+	if store.content == nil {
+		store.content = make(map[string]*contentBuild)
+	}
+	store.content["in-flight"] = build
+	store.mu.Unlock()
+	t.Cleanup(func() {
+		close(build.done)
+		store.mu.Lock()
+		delete(store.content, "in-flight")
+		store.mu.Unlock()
+	})
+
+	writeIndexFile(t, realDir, "one.txt", "beta")
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: realDir,
+		Kind:       repochange.WorktreeChanged,
+		Paths:      []string{"one.txt"},
+	})
+
+	store.mu.Lock()
+	invalidated := build.invalidated
+	store.mu.Unlock()
+	if !invalidated {
+		t.Fatal("running content build for symlinked root was not invalidated by bus change under real path")
+	}
+}
+
+type blockingDeclExtractor struct {
+	matchRel string
+	entered  chan struct{}
+	release  <-chan struct{}
+}
+
+func (e *blockingDeclExtractor) ParserVersion() string { return "test-v1" }
+
+func (e *blockingDeclExtractor) ExtractDeclarations(_ context.Context, relPath string, _ []byte) declindex.DeclarationExtraction {
+	if relPath == e.matchRel {
+		select {
+		case e.entered <- struct{}{}:
+		default:
+		}
+		<-e.release
+	}
+	return declindex.DeclarationExtraction{Supported: true}
+}
+
+// Background declaration warming uses the same per-volume metadata accounting
+// as the other walkers: when the walk enters a folder on another volume, it
+// releases the project's own volume and holds the nested volume instead.
+func TestDeclarationWarmSwitchesVolumeOnNestedMount(t *testing.T) {
+	catalog, root := indexFixture(t)
+	shareDir := filepath.Join(root.Path, "share")
+	writeIndexFile(t, root.Path, "root.go", "package root\n")
+	writeIndexFile(t, shareDir, "nested.go", "package share\n")
+
+	broker := backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
+		backgroundwork.ResourceMetadata: {Total: 1, PerVolume: true},
+	})
+	catalog.Trees.broker = broker
+	catalog.Trees.volumes = func(dir string) fspath.Volumes {
+		return fspath.NewVolumes([]string{"/", shareDir}, dir)
+	}
+
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unlock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unlock)
+
+	ext := &blockingDeclExtractor{matchRel: "share/nested.go", entered: entered, release: release}
+	catalog.Trees.WarmDeclarations(t.Context(), "p", root, FileScope{}, ext)
+
+	<-entered
+
+	free := func(volume string) bool {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		rel, err := broker.Acquire(ctx, backgroundwork.Request{
+			Volume:    volume,
+			Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+		})
+		if err == nil {
+			rel()
+		}
+		return err == nil
+	}
+
+	if !free("/") {
+		t.Fatal("root volume '/' is still held while declindex is scanning nested mount")
+	}
+	if free(shareDir) {
+		t.Fatal("nested volume is not held while declindex is scanning inside it")
+	}
+
+	unlock()
+	testutil.FailErr(t, "drain declarations", catalog.Trees.drainDeclarations(t.Context()))
+}

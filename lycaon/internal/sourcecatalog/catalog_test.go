@@ -345,7 +345,7 @@ func TestCatalogKeepsLastReadyGenerationWhenRefreshFails(t *testing.T) {
 	testutil.FailErr(t, "build generation", err)
 
 	testutil.FailErr(t, "remove root", os.RemoveAll(root))
-	catalog.InvalidateProject("p1")
+	catalog.InvalidateRoot(root)
 	current, _ := catalog.CurrentSettled(t.Context(), "p1", roots)
 	if current.State != StateReady || current.Revision != ready.Revision {
 		t.Fatalf("stale generation = %+v, want ready revision %d", current, ready.Revision)

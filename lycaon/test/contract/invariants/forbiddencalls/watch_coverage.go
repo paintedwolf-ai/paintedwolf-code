@@ -20,7 +20,9 @@ var watchCoverage = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{
 		invariants.Decl("internal/repochange", "Epoch"),
 		invariants.Func("internal/repochange", "EpochCurrent"),
+		invariants.Func("internal/repochange", "EpochCurrentByKey"),
 		invariants.Func("internal/repochange", "Coverage"),
+		invariants.Func("internal/repochange", "CoverageByKey"),
 		invariants.Func("internal/repochange", "DirWatched"),
 		invariants.Func("internal/sourcesnapshot", "ChangeToken"),
 	},
@@ -77,10 +79,10 @@ func epochFuncs(r *invariants.Run) []*epochFunc {
 func (fn *epochFunc) visitCall(callee invariants.Identity, pos token.Pos) {
 	if callee.Pkg == repochangePath && callee.Recv == "" {
 		switch callee.Name {
-		case "EpochCurrent":
+		case "EpochCurrent", "EpochCurrentByKey":
 			fn.trusts = pos
 			return
-		case "Coverage", "DirWatched":
+		case "Coverage", "CoverageByKey", "DirWatched":
 			fn.covered = true
 			return
 		}
@@ -225,6 +227,7 @@ var epochTrustExemptions = []invariants.Exemption{
 	{Key: "internal/repochange/opening_provenance.go:Event.PureOpening", Reason: "verifies boot identity consistency on an event's opening provenance; cache consumers separately verify observation coverage"},
 	{Key: "internal/repochange/epoch_continuity.go:Event.ContiguousAfter", Reason: "checks event stream continuity; consumers separately verify observation coverage"},
 	{Key: "internal/repochange/notify.go:EpochCurrent", Reason: "the primitive itself; coverage is a separate question its callers ask"},
+	{Key: "internal/repochange/notify.go:EpochCurrentByKey", Reason: "the key-based primitive itself; coverage is a separate question its callers ask"},
 	{Key: "internal/sourcecatalog/declindex/enumerate.go:Manager.enumerateStore", Reason: "records coverage only if the proof did not change during the scan; Catalog builds that proof after repochange.Coverage and hands it over through Query.WatchState"},
 	{Key: "internal/sourcecatalog/declindex/enumerate.go:Manager.revalidateCoverage", Reason: "asks for a new proof and compares it with the one the answer used; Catalog builds both after repochange.Coverage and hands them over through Query.WatchState"},
 	{Key: "internal/sourcecatalog/declindex/store.go:Store.matchesCoverage", Reason: "requires a valid proof before it compares; Catalog makes a watch proof valid only after repochange.Coverage and hands it over through Query.WatchState"},

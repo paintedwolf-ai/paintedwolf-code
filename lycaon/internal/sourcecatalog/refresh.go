@@ -62,6 +62,10 @@ func (c *Catalog) joinBuild(ctx context.Context, projectID string, root Root, bu
 // runRootBuild detaches admitted walks from request cancellation.
 func (c *Catalog) runRootBuild(ctx context.Context, projectID string, root Root, key string, build *rootBuild) {
 	started := time.Now()
+	_, _ = c.Trees.resolveAndNotePhysicalDir(root.Path)
+	if watchRoot := root.watchRoot(); watchRoot != root.Path {
+		_, _ = c.Trees.resolveAndNotePhysicalDir(watchRoot)
+	}
 	snapshot, buildErr := c.buildRoot(ctx, projectID, root, &build.readers)
 	if buildErr != nil {
 		slog.WarnContext(ctx, "source catalog root walk failed",
@@ -124,6 +128,10 @@ func (c *Catalog) observedEpoch(key string) repochange.Epoch {
 		return rec.observed
 	}
 	return repochange.Epoch{}
+}
+
+func (c *Catalog) recordPhysicalKeys(_ string, root Root) (string, string) {
+	return c.Trees.places.key(root.Path), c.Trees.places.watchKey(root)
 }
 
 func (c *Catalog) claim(ctx context.Context, key, projectID string, roots []Root) claimResult {
@@ -227,7 +235,7 @@ func (c *Catalog) CurrentSettled(ctx context.Context, projectID string, roots []
 	if err != nil {
 		return Snapshot{State: StateFailed, Error: err.Error()}, false
 	}
-	current, settled, _ := c.currentSettlement(ctx, projectID, cleaned)
+	current, settled, _ := c.currentSettlement(ctx, projectID, cleaned, false)
 	return current, settled
 }
 
@@ -264,19 +272,20 @@ func (c *Catalog) ObserveWithin(ctx context.Context, projectID string, roots []R
 	if err != nil {
 		return Snapshot{State: StateFailed, Error: err.Error()}, false, err
 	}
-	current, settled, builds := c.currentSettlement(ctx, projectID, cleaned)
+	joinCtx, cancel := context.WithTimeout(ctx, grace)
+	defer cancel()
+	placesVerified := c.Trees.places.resolveWithin(joinCtx, cleaned, c.Trees.resolveAndNotePhysicalDir)
+	current, settled, builds := c.currentSettlement(ctx, projectID, cleaned, placesVerified)
 	if settled {
 		return current, true, nil
 	}
-	joinCtx, cancel := context.WithTimeout(ctx, grace)
-	defer cancel()
 	joined, err := c.joinBuilds(joinCtx, projectID, cleaned, builds)
 	if joined.State != StateReady {
 		return joined, false, err
 	}
 	// The next build of a moving generation belongs to the next read.
 	if err == nil && !joined.Moving {
-		if current, settled, _ = c.currentSettlement(ctx, projectID, cleaned); settled {
+		if current, settled, _ = c.currentSettlement(ctx, projectID, cleaned, placesVerified); settled {
 			return current, true, nil
 		}
 	}
@@ -322,14 +331,15 @@ func (c *Catalog) joinBuilds(ctx context.Context, projectID string, roots []Root
 // currentSettlement reads the published generations and reports whether all of
 // them are settled. It starts the build of each cold or stale root, returned in
 // the order of roots, and marks a generation it finds overtaken for the next.
-func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots []Root) (Snapshot, bool, []*rootBuild) {
+func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots []Root, placesVerified bool) (Snapshot, bool, []*rootBuild) {
 	parts := make([]Snapshot, len(roots))
 	builds := make([]*rootBuild, len(roots))
 	settled := true
 	for i, root := range roots {
 		// Asked before the generation is read: a delivery that ends in between
 		// has marked it stale.
-		delivering := repochange.Delivering(root.watchRoot(), root.Path)
+		rKey, wKey := c.recordPhysicalKeys(projectID, root)
+		delivering := repochange.DeliveringByKey(wKey, rKey)
 		part, build := c.startBuild(ctx, projectID, root)
 		if build != nil {
 			settled = false
@@ -337,9 +347,14 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 			continue
 		}
 		parts[i] = part
-		complete := repochange.Coverage(root.watchRoot()).Complete
+		if !placesVerified && c.Trees.places.needsLinkCheck(root) {
+			settled = false
+			c.Trees.places.startCheck(root, c.Trees.resolveAndNotePhysicalDir)
+		}
+		rKey, wKey = c.recordPhysicalKeys(projectID, root)
+		complete := repochange.CoverageByKey(wKey).Complete
 		epoch, ok := part.Epochs[root.ID]
-		if delivering || !ok || !repochange.EpochCurrent(root.Path, epoch) {
+		if delivering || !ok || !repochange.EpochCurrentByKey(rKey, epoch) {
 			// With complete coverage the watcher has delivered, or is delivering,
 			// every change behind the advance; they decide what is reconciled.
 			settled = false

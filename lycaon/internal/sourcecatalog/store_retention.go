@@ -192,6 +192,7 @@ func (c *TreeStores) ClearTreeStores(ctx context.Context, clearStorage func() er
 	c.mu.Lock()
 	c.trees = nil
 	c.mu.Unlock()
+	c.places.clear()
 	c.clearDeclarationStores(ctx)
 	if clearStorage == nil {
 		return nil
@@ -218,6 +219,7 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	retirement := c.beginRootRetirement("", rootPath)
 	c.treeLifecycle.Unlock()
 	defer c.closeGate(gate)
+	c.places.forget(rootPath)
 	c.releaseDeclarationRoot(ctx, rootPath)
 	return retirement.finish(ctx)
 }
@@ -554,7 +556,12 @@ type TreeStores struct {
 	// volumes reads the mounts below a root; nil reads the system's.
 	volumes func(string) fspath.Volumes
 	// watch opens a root's change watch; nil leaves roots unwatched.
-	watch           func(context.Context, string) error
+	watch func(context.Context, string) error
+	// resolveRoot overrides filepath.EvalSymlinks in tests; nil uses filepath.EvalSymlinks.
+	resolveRoot func(string) (string, error)
+	// places is the single owner of each root path's resolved physical directory.
+	places          rootPlaces
+	onPlaceMoved    func(rootPath string, oldPhys, newPhys PhysicalDir)
 	Directories     *Directories
 	scopesMu        sync.RWMutex
 	scopes          ScopeProvider

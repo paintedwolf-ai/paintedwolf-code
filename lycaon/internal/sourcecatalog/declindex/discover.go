@@ -44,8 +44,18 @@ func discoverFilesFromRoot(
 	admitsDir func(string) bool,
 	pathAllowed func(string, Scope) bool,
 	stampOf func(os.FileInfo) FileStamp,
+	nextEntry func(context.Context, string) error,
 	skipRegularLstat bool,
 ) ([]DiscoveredFile, []DeclarationFileError, bool, []IncompleteReason, bool, error) {
+	advance := func(rel string) error {
+		if nextEntry == nil {
+			return ctx.Err()
+		}
+		if rel == "" || rel == "." {
+			return nextEntry(ctx, osRoot.Name())
+		}
+		return nextEntry(ctx, filepath.Join(osRoot.Name(), filepath.FromSlash(rel)))
+	}
 	startRel := "."
 	if subtree != "" && subtree != "." {
 		startRel = subtree
@@ -53,6 +63,9 @@ func discoverFilesFromRoot(
 			!callerAdmitsFile(startRel, scope, boundary, admits, admitsDir, pathAllowed) {
 			return nil, nil, false, nil, false, nil
 		}
+	}
+	if err := advance(startRel); err != nil {
+		return nil, nil, false, nil, false, err
 	}
 	info, err := osRoot.Lstat(filepath.FromSlash(startRel))
 	if err != nil {
@@ -91,11 +104,11 @@ func discoverFilesFromRoot(
 		boundaryCache   = make(map[string]bool)
 	)
 	for len(stack) > 0 {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, false, nil, false, err
-		}
 		dirRel := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
+		if err := advance(dirRel); err != nil {
+			return nil, nil, false, nil, false, err
+		}
 
 		dirFile, openErr := osRoot.Open(filepath.FromSlash(dirRel))
 		if openErr != nil {
@@ -148,6 +161,9 @@ func discoverFilesFromRoot(
 			if skipRegularLstat && d.Type().IsRegular() {
 				out = append(out, DiscoveredFile{Path: childRel})
 				continue
+			}
+			if err := advance(childRel); err != nil {
+				return nil, nil, false, nil, false, err
 			}
 			fi, infoErr := osRoot.Lstat(filepath.FromSlash(childRel))
 			if infoErr != nil {
