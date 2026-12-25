@@ -19,11 +19,12 @@ func TestRepositoryIsReadFromOrdinaryFilesOnly(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve the test folder", err)
 	main, linked := filepath.Join(base, "main"), filepath.Join(base, "linked")
-	bare, borrower := filepath.Join(base, "bare.git"), filepath.Join(base, "borrower")
+	bare, bareTree, borrower := filepath.Join(base, "bare.git"), filepath.Join(base, "bare-tree"), filepath.Join(base, "borrower")
 	testutil.FailErr(t, "create the project", os.Mkdir(main, 0o700))
 	initCommittedRepo(t, main)
 	runGit(t, main, "worktree", "add", "-b", "side", linked)
 	runGit(t, base, "clone", "--bare", main, bare)
+	runGit(t, bare, "worktree", "add", "--detach", bareTree)
 	runGit(t, base, "clone", "--shared", main, borrower)
 	testutil.FailErr(t, "write the exclusions", gitrepo.EnsureRecoveryExcluded(main))
 	common := filepath.Join(main, ".git")
@@ -69,7 +70,7 @@ func TestRepositoryIsReadFromOrdinaryFilesOnly(t *testing.T) {
 			return commit
 		}},
 		"configuration": {filepath.Join(bare, "config"), gitrepo.MaxConfigBytes, func() string {
-			_, _, isBare, _ := gitrepo.CommonRepository(bare)
+			_, _, isBare, _ := gitrepo.CommonRepository(bareTree)
 			return when(isBare)
 		}},
 		"alternates": {filepath.Join(borrower, ".git", "objects", "info", "alternates"), gitrepo.MaxConfigBytes, func() string {
