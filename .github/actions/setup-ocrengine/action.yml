@@ -43,7 +43,7 @@ runs:
       env:
         CACHE_KEY: ${{ steps.identity.outputs.cache-key }}
       run: |
-        echo "::warning::Required input cache missing: ocrengine (expected key ${CACHE_KEY}). No cached OCR engine was available on main (absent or evicted); downloading the pinned release and traineddata." >&2
+        echo "::warning::Required input cache missing: ocrengine (expected key ${CACHE_KEY}). No cached OCR engine was available on main (absent or evicted); downloading the pinned release archive." >&2
 
     - name: Stage and verify pinned OCR engine
       if: inputs.lookup-only != 'true'

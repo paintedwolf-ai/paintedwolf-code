@@ -69,7 +69,7 @@ class OCRLanguagePayloadTests(unittest.TestCase):
             result = subprocess.run(command, env=environment, text=True, capture_output=True)
             self.assertNotEqual(result.returncode, 0, "an altered extra language was accepted as verified")
 
-    def test_offline_supplemental_import_is_verified_before_replacing_destination(self):
+    def test_offline_archive_import_verifies_every_language_before_replacing_destination(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "scripts").mkdir()
@@ -83,38 +83,47 @@ class OCRLanguagePayloadTests(unittest.TestCase):
             binary.write_bytes(b"#!/bin/sh\nexit 0\n")
             binary.chmod(0o755)
             (producer / "VERSION").write_text("fixture")
-            models = root / "models"
-            models.mkdir()
             entries = []
             for language in ("eng", "osd", "deu"):
-                payload = (models if language == "deu" else producer / "tessdata") / (language + ".traineddata")
+                payload = producer / "tessdata" / (language + ".traineddata")
                 payload.write_bytes(language.encode())
-                source = "    source: tessdata-fast\n" if language == "deu" else ""
-                entries.append(f"  {language}_traineddata:\n{source}    sha256: {hashlib.sha256(payload.read_bytes()).hexdigest()}\n    bytes: 3\n")
+                entries.append(f"  {language}_traineddata:\n    sha256: {hashlib.sha256(payload.read_bytes()).hexdigest()}\n    bytes: 3\n")
             archive = root / "producer.tar.gz"
             with tarfile.open(archive, "w:gz") as stream:
                 stream.add(producer, arcname="ocr")
-            pin = ("engine_version: fixture\nproducer:\n  repository: fixture/ocr\n  tag: vfixture\n"
-                   "trained_data_source:\n  repository: tesseract-ocr/tessdata_fast\n  commit: " + "a" * 40 +
-                   "\nrecognition_languages: [eng, deu]\ntrained_data:\n" + "".join(entries) +
-                   "platforms:\n  linux-amd64:\n    url: https://github.com/fixture/ocr/releases/download/vfixture/engine.tar.gz\n"
-                   "    sha256: " + hashlib.sha256(archive.read_bytes()).hexdigest() +
-                   f"\n    bytes: {archive.stat().st_size}\n    binary_sha256: " + hashlib.sha256(binary.read_bytes()).hexdigest() +
-                   f"\n    binary_bytes: {binary.stat().st_size}\n")
-            (pin_dir / "pin.yaml").write_text(pin)
+
+            def write_pin(target_archive):
+                pin = ("engine_version: fixture\nproducer:\n  repository: fixture/ocr\n  tag: vfixture\n"
+                       "recognition_languages: [eng, deu]\ntrained_data:\n" + "".join(entries) +
+                       "platforms:\n  linux-amd64:\n    url: https://github.com/fixture/ocr/releases/download/vfixture/engine.tar.gz\n"
+                       "    sha256: " + hashlib.sha256(target_archive.read_bytes()).hexdigest() +
+                       f"\n    bytes: {target_archive.stat().st_size}\n    binary_sha256: " + hashlib.sha256(binary.read_bytes()).hexdigest() +
+                       f"\n    binary_bytes: {binary.stat().st_size}\n")
+                (pin_dir / "pin.yaml").write_text(pin)
+
+            write_pin(archive)
             destination = root / "staged"
             command = ["bash", str(root / "scripts/ocrengine-fetch.sh"), "--target", "x86_64-unknown-linux-gnu",
-                       "--archive", str(archive), "--trained-data-dir", str(models)]
+                       "--archive", str(archive)]
             environment = {**os.environ, "OCRENGINE_DEST": str(destination)}
             result = subprocess.run(command, env=environment, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((destination / "tessdata/deu.traineddata").read_bytes(), b"deu")
+
+            # An archive whose bundled model differs from or omits a pinned language fails without overwriting destination.
             (destination / "VERSION").write_text("previous")
-            (models / "deu.traineddata").write_bytes(b"bad")
+            (producer / "tessdata/deu.traineddata").write_bytes(b"bad")
+            with tarfile.open(archive, "w:gz") as stream:
+                stream.add(producer, arcname="ocr")
+            write_pin(archive)
             result = subprocess.run(command, env=environment, text=True, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual((destination / "VERSION").read_text(), "previous")
-            (models / "deu.traineddata").unlink()
+
+            (producer / "tessdata/deu.traineddata").unlink()
+            with tarfile.open(archive, "w:gz") as stream:
+                stream.add(producer, arcname="ocr")
+            write_pin(archive)
             result = subprocess.run(command, env=environment, text=True, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual((destination / "VERSION").read_text(), "previous")
@@ -142,15 +151,13 @@ class OCRLanguagePayloadTests(unittest.TestCase):
             for language in ("eng", "osd", "deu"):
                 payload = cache_dir / ("tessdata/" + language + ".traineddata")
                 payload.write_bytes(language.encode())
-                source = "    source: tessdata-fast\n" if language == "deu" else ""
                 entries.append(
-                    f"  {language}_traineddata:\n{source}    sha256: {hashlib.sha256(payload.read_bytes()).hexdigest()}\n"
+                    f"  {language}_traineddata:\n    sha256: {hashlib.sha256(payload.read_bytes()).hexdigest()}\n"
                     f"    bytes: 3\n"
                 )
             pin = (
                 "engine_version: fixture\nproducer:\n  repository: fixture/ocr\n  tag: vfixture\n"
-                "trained_data_source:\n  repository: tesseract-ocr/tessdata_fast\n  commit: " + "a" * 40 +
-                "\nrecognition_languages: [eng, deu]\ntrained_data:\n" + "".join(entries) +
+                "recognition_languages: [eng, deu]\ntrained_data:\n" + "".join(entries) +
                 "platforms:\n  linux-amd64:\n    url: https://github.com/fixture/ocr/releases/download/vfixture/engine.tar.gz\n"
                 "    sha256: " + "b" * 64 + "\n    bytes: 1\n    binary_sha256: " +
                 hashlib.sha256(binary.read_bytes()).hexdigest() + f"\n    binary_bytes: {binary.stat().st_size}\n"
