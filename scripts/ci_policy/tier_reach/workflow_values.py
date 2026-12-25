@@ -3,13 +3,44 @@ run can tell."""
 
 import re
 
+from verification_plan import CATALOG
+
+ROOT = CATALOG.parent.parent
 TOKEN = re.compile(r"\s*(?:(?P<text>'(?:[^']|'')*')|(?P<number>-?\d+(?:\.\d+)?)|(?P<operator>&&|\|\||==|!=|[!(),])"
                    r"|(?P<name>[A-Za-z_][\w.*-]*))")
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
+OUTPUT_FILE = re.compile(r"\$\{?GITHUB_OUTPUT\b")
+# A line whose text says which outputs it writes: `echo "a=1" >> "$GITHUB_OUTPUT"`, or the end of a `{ ...; }` group.
+WRITTEN_OUT = re.compile(r"\s*(?:echo|printf|\})\s")
+
+
+def written(value):
+    """The text GitHub passes for a YAML scalar."""
+    if value is None:
+        return ""
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
+def writes(step, name):
+    """Whether the step can write the output. Only a step that shows its outputs can rule one out: a program it
+    calls may write to the file unseen."""
+    used = str(step.get("uses", ""))
+    if used.startswith("./"):
+        action = next((ROOT / used).glob("action.y*ml")).read_text()
+        import yaml
+        return name in yaml.safe_load(action).get("outputs", {})
+    if used:
+        return True
+    script = str(step.get("run", ""))
+    if re.search(rf"(?<![\w-]){re.escape(name)}(?:=|<<)", script):
+        return True
+    lines = [line for line in script.splitlines() if OUTPUT_FILE.search(line)]
+    return not lines or any(not WRITTEN_OUT.match(line) for line in lines)
 
 
 class Values:
-    """Expressions of one job's steps, read with the contexts a row fixes; every other context is unknown."""
+    """Expressions of one job's steps, read with the contexts a row fixes; every other context is unknown.
+    A job without a known row passes None for it."""
 
     def __init__(self, row, inputs, runner_os, steps):
         self.row = row
@@ -22,17 +53,17 @@ class Values:
 
     def text(self, value):
         """A string with its expressions replaced, or None when one of them is unknown."""
-        parts = EXPRESSION.split(str(value))
+        parts = EXPRESSION.split(written(value))
         for index in range(1, len(parts), 2):
             found = self.evaluate(parts[index])
             if found is None:
                 return None
-            parts[index] = str(found).lower() if isinstance(found, bool) else str(found)
+            parts[index] = written(found)
         return "".join(parts)
 
     def runs(self, step):
-        """Whether the row's job runs the step; None when only a run can tell."""
-        condition = str(step.get("if", "true")).strip()
+        """Whether the condition of a step or job lets it run; None when only a run can tell."""
+        condition = written(step.get("if", True)).strip()
         whole = EXPRESSION.fullmatch(condition)
         found = self.evaluate(whole.group(1) if whole else condition)
         return None if found is None else bool(found)
@@ -106,6 +137,8 @@ class Values:
     def context(self, name):
         root, _, rest = name.partition(".")
         if root == "matrix":
+            if self.row is None:
+                return None
             value = self.row.get(rest, "")
             return value if isinstance(value, (str, bool, int)) else None
         if root == "inputs":
@@ -113,7 +146,11 @@ class Values:
         if name == "runner.os":
             return self.runner_os
         step, _, field = rest.partition(".")
-        if root == "steps" and field.startswith("outputs.") and step in self.steps:
+        if root == "steps" and field.startswith("outputs."):
+            if step not in self.steps:
+                raise ValueError(f"the job has no step {step!r} for {name}")
+            if not writes(self.steps[step], field.removeprefix("outputs.")):
+                raise ValueError(f"the step never writes {name}")
             return "" if self.runs(self.steps[step]) is False else None
         return None
 

@@ -79,7 +79,7 @@ var compiled = []Relation{
 	{Name: ObservationLines, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "recall", Identity: []string{"session_id", "handle_id", "line_no"}, Content: []string{"text"}}, Untrusted: []string{"text"}, Persistable: false, Completeness: "retained_body", Requires: []Require{{Column: "handle_id", From: Source{Relation: "observations", Column: "handle_id", Order: "created_at"}}}, Columns: []string{"handle_id", "session_id", "line_no", "text"}, Arguments: nil},
 	{Name: Observations, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"snippet"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"handle_id", "session_id", "message_id", "worker_id", "agent_type", "leg_id", "run_id", "tool", "operation", "kind", "root_id", "path", "line", "end_line", "url", "status", "exit_code", "rejection_code", "untrusted", "trust", "verified", "resolution", "is_current", "line_count", "complete", "snippet", "created_at"}, Arguments: []string{"scope"}},
 	{Name: OverlayPaths, Database: "records", Kind: "coordination", Owner: "worker_merge", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"worker_id", "path"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"overlay_id", "worker_id", "root_id", "path", "change_kind", "complete"}, Arguments: nil},
-	{Name: PathReservations, Database: "records", Kind: "coordination", Owner: "handoff", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path", "leg_label"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"path", "task_id", "leg_label"}, Arguments: nil},
+	{Name: PathReservations, Database: "records", Kind: "coordination", Owner: "handoff", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path", "leg_label"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"path", "root_id", "task_id", "leg_label"}, Arguments: nil},
 	{Name: Processes, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"name"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"pid", "ppid", "name", "state", "owned", "job_id", "started_at"}, Arguments: nil},
 	{Name: ReviewAssignments, Database: "records", Kind: "review", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"assignment_id", "run_id", "work_id", "agent", "purpose", "job_status", "revision", "predecessor_job_ids"}, Arguments: nil},
 	{Name: ReviewRuns, Database: "records", Kind: "review", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"questions"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"run_id", "phase", "revision", "work_ids", "questions", "review_prerequisite"}, Arguments: nil},
@@ -94,7 +94,7 @@ var compiled = []Relation{
 	{Name: ScanLatestAttempt, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "retained_body", Requires: nil, Columns: []string{"pass_id", "started_at", "required_roots", "state", "complete"}, Arguments: nil},
 	{Name: ScanPasses, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "retained_body", Requires: nil, Columns: []string{"pass_id", "started_at", "required_roots", "state", "complete"}, Arguments: nil},
 	{Name: ScanRuns, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"error"}, Persistable: true, Completeness: "retained_body", Requires: nil, Columns: []string{"scan_id", "pass_id", "scanner", "root_id", "canonical_path", "state", "coverage_state", "fingerprint_scheme", "target_kind", "target_paths", "deleted_paths", "categories", "scan_scope", "finding_set_id", "execution_fingerprint", "source_capture_quality", "source_admission_mode", "findings_stored", "findings_merged", "failure_code", "error", "head_sha", "source_snapshot_id", "replacement_scan_id", "workflow_run_id", "delegation_id", "session_id", "trigger", "detail_pruned_at", "long_running_at", "created_at", "started_at", "completed_at"}, Arguments: nil},
-	{Name: ScanStatus, Database: "records", Kind: "session", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "ledger_window", Requires: nil, Columns: []string{"pass_id", "started_at", "state", "complete", "current_assessment", "latest_attempt", "severity", "open_count"}, Arguments: nil},
+	{Name: ScanStatus, Database: "records", Kind: "session", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"pass_id", "started_at", "state", "complete", "current_assessment", "latest_attempt", "severity", "open_count"}, Arguments: nil},
 	{Name: ScanTotals, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "scan", Identity: []string{"scan_id", "severity", "state", "scanner"}, Content: []string{"finding_count"}}, Untrusted: nil, Persistable: true, Completeness: "retained_body", Requires: []Require{{Column: "scan_id", From: Source{Relation: "scan_runs", Column: "scan_id", Order: "started_at"}}}, Columns: []string{"root_id", "severity", "state", "finding_count", "scanner", "pass_phase", "scope_complete", "withheld", "is_subtotal", "proof_digest"}, Arguments: []string{"scan_id"}},
 	{Name: ScanTotalsForPass, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "scan", Identity: []string{"pass_id", "scan_id", "severity", "state", "scanner"}, Content: []string{"finding_count"}}, Untrusted: nil, Persistable: true, Completeness: "retained_body", Requires: []Require{{Column: "pass_id", From: Source{Relation: "scan_runs", Column: "pass_id", Order: "started_at"}}}, Columns: []string{"root_id", "scan_id", "severity", "state", "finding_count", "scanner", "pass_phase", "scope_complete", "withheld", "is_subtotal", "proof_digest"}, Arguments: []string{"pass_id"}},
 	{Name: Secrets, Database: "records", Kind: "sandbox", Owner: "secrets", ExecutionCapability: "", Evidence: Evidence{Kind: "secret_lifecycle", Identity: []string{"reference"}, Content: []string{"name", "state"}}, Untrusted: []string{"purpose", "chat_title"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"reference", "name", "variable", "purpose", "scope", "chat_title", "chat_deleted", "origin", "custody", "format", "entropy_bits", "state", "version", "created_at", "agent_use_ends_at", "value_replaced_at", "last_used_at", "use_count", "last_revealed_at", "reveal_count"}, Arguments: nil},
@@ -436,13 +436,16 @@ func (r OverlayPathsRow) isUntrusted() bool { return r.RowUntrusted }
 // PathReservationsRow is one row of path_reservations.
 type PathReservationsRow struct {
 	Path     string
+	RootId   *string
 	TaskId   string
 	LegLabel *string
 	// RowUntrusted marks whether this row carries untrusted content.
 	RowUntrusted bool
 }
 
-func (r PathReservationsRow) values() []any     { return []any{r.Path, r.TaskId, text(r.LegLabel)} }
+func (r PathReservationsRow) values() []any {
+	return []any{r.Path, text(r.RootId), r.TaskId, text(r.LegLabel)}
+}
 func (r PathReservationsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // ProcessesRow is one row of processes.
@@ -941,14 +944,14 @@ func (r SystemInfoRow) isUntrusted() bool { return false }
 // WorkerPathsRow is one row of worker_paths.
 type WorkerPathsRow struct {
 	TaskId string
-	RootId string
+	RootId *string
 	Path   string
 	Kind   string
 	// RowUntrusted marks whether this row carries untrusted content.
 	RowUntrusted bool
 }
 
-func (r WorkerPathsRow) values() []any     { return []any{r.TaskId, r.RootId, r.Path, r.Kind} }
+func (r WorkerPathsRow) values() []any     { return []any{r.TaskId, text(r.RootId), r.Path, r.Kind} }
 func (r WorkerPathsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // WorkerReportsRow is one row of worker_reports.

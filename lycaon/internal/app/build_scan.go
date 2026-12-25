@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -61,6 +62,9 @@ func (b *serveBuilder) wireScan() error {
 		Coordinator: b.scanning.Coordinator,
 		Passes:      b.scanning.Store.FullPasses,
 		Accounting:  workflowAccountingAdapter{inv: b.workflows.Manager.Inventory},
+		Selected: func(ctx context.Context, canonicalPath string) ([]string, error) {
+			return scanbase.SelectedScannerIDs(ctx, b.scanning.Registry, canonicalPath)
+		},
 		ScannedDigest: func(ctx context.Context, revision, rootPath, path string) string {
 			snapshots := b.storage.SourceLedger.Snapshots
 			entry, found, err := snapshots.Lookup(ctx, revision, rootPath, path)

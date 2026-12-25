@@ -104,7 +104,7 @@ DRIFT = {
                  'inputs': ['lycaon/config/packs/*', 'schemas/registry.json']},
     'bindings': {'run': ['codegen:bindings:check'], 'generators': ['./cmd/codegen-bindings', './cmd/codegen-index'],
                  'inputs': ['lycaon-den/src/bindings.generated.ts']},
-    'corpus': {'run': ['test:digest', '--', './test/contract/release', '--named-tests', 'test:digest/corpus'],
+    'corpus': {'run': ['test:digest', '--', '--named-tests', 'test:digest/corpus'],
                'inputs': ['lycaon/internal/db/*']},
 }
 CORPUS = ['./task', *DRIFT['corpus']['run']]
@@ -156,8 +156,7 @@ class ReadyDriftTests(unittest.TestCase):
                              [['./task', 'build', 'codegen:registry:check'], CORPUS])
 
     def test_live_plan_selects_both_drift_classes_from_their_sources(self):
-        corpus = ['./task', 'test:digest', '--', './test/contract/release',
-                  '--named-tests', 'test:digest/release-candidate-corpus']
+        corpus = ['./task', 'test:digest', '--', '--named-tests', 'test:digest/release-candidate-corpus']
         with patch('ci_policy.impact.go_scope', return_value=[]), \
                 patch('ci_policy.native_admission.commands', return_value=[]):
             for path in ('lycaon/internal/db/schema.sql', 'lycaon/internal/db/migrations/v9.go'):
