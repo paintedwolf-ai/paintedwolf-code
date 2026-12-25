@@ -28,7 +28,11 @@ func TestMockLLMReceivesWorkflowFilteredTools(t *testing.T) {
 	workflows, err := workflowdef.RegistryFromDirs("")
 	testutil.FailErr(t, "load bundled workflows", err)
 	specFix.Workflow.Resolver.Overlay = workflows
-	_, err = specFix.Workflow.Starts.StartHuman(t.Context(), specFix.Sess.ID, api.StartWorkflowRunRequest{WorkflowID: "plan"})
+	plan, ok := workflows.FindTriggerMatch("/plan")
+	if !ok {
+		t.Fatal("no bundled workflow starts from /plan")
+	}
+	_, err = specFix.Workflow.Starts.StartHuman(t.Context(), specFix.Sess.ID, api.StartWorkflowRunRequest{WorkflowID: plan.Manifest.ID, WorkflowVersion: plan.Manifest.Version})
 	testutil.FailErr(t, "start spec workflow", err)
 	specFix.Mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
 	if _, err := specFix.Mgr.Submissions.Prompt(context.Background(), specFix.Sess.ID, "hello"); err != nil {
