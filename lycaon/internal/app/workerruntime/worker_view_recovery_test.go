@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/branchretention"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -262,8 +263,13 @@ func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	if claims := unresolvedClaims(t, engine, task.ID); len(claims) != 1 {
 		t.Fatalf("unresolved custody claims %+v", claims)
 	}
-	if !treePresent(t, task.WorkspaceRoot) {
+	layout, err := workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot))
+	testutil.FailErr(t, "read branch record", err)
+	if !layout.SnapshotComplete {
 		t.Fatal("an unresolved branch must not be marked for rebuild")
+	}
+	if treePresent(t, task.WorkspaceRoot) {
+		t.Fatal("a mount that the earlier engine left passes for the worker's files")
 	}
 	fenced, ok := engine.Queue.Get(task.ID)
 	if !ok || fenced.Status != api.WorkerStatusRunning {
