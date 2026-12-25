@@ -21,7 +21,8 @@ func BarrierCallbacks(adp adapter.Adapter, viewID string) checkpoint.BarrierCall
 	}
 }
 
-// LiveView returns the view selector's adapters currently hold as viewID.
+// LiveView returns the view held as viewID by a fake *Mounted adapter on
+// selector. Real mounted views must be looked up via workspace.LookupBranchPreparedView.
 func LiveView(selector *adapter.Selector, viewID string) (*adapter.PreparedView, bool) {
 	for _, adp := range []adapter.Adapter{selector.LinuxAdapter, selector.DarwinAdapter} {
 		mounted, ok := adp.(*Mounted)

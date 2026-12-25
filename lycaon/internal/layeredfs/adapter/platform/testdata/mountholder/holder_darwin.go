@@ -13,7 +13,7 @@ import (
 )
 
 func prepareView(request adapter.PrepareRequest) (*nfsdarwin.Adapter, *adapter.PreparedView, func(*adapter.PreparedView), error) {
-	request.QuiesceHook, request.FlushClientHook = nfsdarwin.adaptertest.NoHook, nfsdarwin.adaptertest.NoHook
+	request.QuiesceHook, request.FlushClientHook = adaptertest.NoHook, adaptertest.NoHook
 	adp := nfsdarwin.New(nfsdarwin.Config{})
 	view, err := adp.Prepare(context.Background(), request)
 	return adp, view, keepThreadsInOwnMount, err
