@@ -17,16 +17,24 @@ type CommandOutput struct {
 	Stream      string
 }
 
-func (o CommandOutput) Path() (string, error) {
+func (o CommandOutput) publishedPath() (string, bool) {
 	valid := func(id string) bool { return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, `/\`) }
 	validStream := o.Stream == "stdout" || o.Stream == "stderr" || (o.Stream == "effects" && o.ExecutionID == "")
 	if !valid(o.ProgramID) || (o.ExecutionID != "" && !valid(o.ExecutionID)) || !validStream {
-		return "", fseffect.ErrInvalidPath
+		return "", false
 	}
 	if o.ExecutionID != "" {
-		return o.ProgramID + "/" + o.ExecutionID + "." + o.Stream, nil
+		return o.ProgramID + "/" + o.ExecutionID + "." + o.Stream, true
 	}
-	return o.ProgramID + "." + o.Stream, nil
+	return o.ProgramID + "." + o.Stream, true
+}
+
+func (o CommandOutput) Path() (string, error) {
+	path, ok := o.publishedPath()
+	if !ok {
+		return "", fseffect.ErrInvalidPath
+	}
+	return path, nil
 }
 
 // ParseCommandOutput reads the identity of a published copy from its Path.
@@ -63,11 +71,11 @@ func PublishCommandOutput(outputDir string, output CommandOutput, content io.Rea
 // RemoveCommandOutput deletes a published copy. Streams that are never published
 // and copies that are gone already need nothing.
 func RemoveCommandOutput(outputDir string, output CommandOutput) error {
-	path, err := output.Path()
-	if err != nil || outputDir == "" {
+	path, ok := output.publishedPath()
+	if !ok || outputDir == "" {
 		return nil
 	}
-	err = fseffect.Remove(fseffect.RemoveRequest{Location: fseffect.Location{Root: outputDir, Rel: filepath.FromSlash(path)}})
+	err := fseffect.Remove(fseffect.RemoveRequest{Location: fseffect.Location{Root: outputDir, Rel: filepath.FromSlash(path)}})
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}

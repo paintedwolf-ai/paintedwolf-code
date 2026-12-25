@@ -49,7 +49,7 @@ func TestCommandOutputNeverBlocksTheNextCommand(t *testing.T) {
 							if err != nil {
 								return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
 							}
-							_, _ = fmt.Fprintf(streams.Stdout, "%d %s\n", n, operand)
+							_, _ = fmt.Fprintf(streams.Output, "%d %s\n", n, operand)
 							return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true}, nil
 						}}, nil
 					}},
@@ -85,9 +85,9 @@ func TestCommandOutputNeverBlocksTheNextCommand(t *testing.T) {
 		t.Fatalf("printed only %d bytes", printed)
 	}
 
-	_, err := f.Call(t, t.Context(), fmt.Sprintf(`wc -c "%s"`, paths[len(paths)-2]))
+	_, err := f.Call(t, t.Context(), fmt.Sprintf("wc -c %q", paths[len(paths)-2]))
 	testutil.FailErr(t, "read the output of the step before", err)
-	out, err := f.Call(t, t.Context(), fmt.Sprintf(`wc -c "%s"`, paths[0]))
+	out, err := f.Call(t, t.Context(), fmt.Sprintf("wc -c %q", paths[0]))
 	var code string
 	var details map[string]any
 	if reject := toolrejection.AsToolReject(err); reject != nil {
