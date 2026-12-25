@@ -1,13 +1,14 @@
 package layeredfs
 
 import (
-	"github.com/lycaon/lycaon/internal/fspath"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 type gitOverlayItem struct {
@@ -154,13 +155,7 @@ func (c *Core) SyncGitOverlayTo(rootID, repoRel, privGitDir string) error {
 		}
 		c.state.unmarkDeleted(qp)
 		delete(c.state.transient, qp)
-		if base, ok := c.state.basesByPath[qp]; ok {
-			if base.BackingFile != "" && c.backing.baseDirFile != nil {
-				_ = unlinkBackingFile(int(c.backing.baseDirFile.Fd()), filepath.Base(base.BackingFile))
-				delete(c.state.dirtyBackingFiles, base.BackingFile)
-			}
-			c.state.dropBase(qp)
-		}
+		c.state.discardBase(qp)
 	}
 
 	var items []gitOverlayItem
@@ -191,13 +186,7 @@ func (c *Core) SyncGitOverlayTo(rootID, repoRel, privGitDir string) error {
 		if isRepoRoot {
 			c.state.dropPrivatePath(qp)
 			delete(c.state.transient, qp)
-			if base, ok := c.state.basesByPath[qp]; ok {
-				if base.BackingFile != "" && c.backing.baseDirFile != nil {
-					_ = unlinkBackingFile(int(c.backing.baseDirFile.Fd()), filepath.Base(base.BackingFile))
-					delete(c.state.dirtyBackingFiles, base.BackingFile)
-				}
-				c.state.dropBase(qp)
-			}
+			c.state.discardBase(qp)
 			delete(node.paths, qp)
 			if len(node.paths) == 0 {
 				node.flags.unlinked = true
@@ -236,27 +225,15 @@ func (c *Core) SyncGitOverlayTo(rootID, repoRel, privGitDir string) error {
 			}
 		}
 
+		keepIdentityLocked(c, node, qp, target)
 		c.state.dropPrivatePath(qp)
 		delete(c.state.transient, qp)
-		if base, ok := c.state.basesByPath[qp]; ok {
-			if base.BackingFile != "" && c.backing.baseDirFile != nil {
-				_ = unlinkBackingFile(int(c.backing.baseDirFile.Fd()), filepath.Base(base.BackingFile))
-				delete(c.state.dirtyBackingFiles, base.BackingFile)
-			}
-			c.state.dropBase(qp)
-		}
+		c.state.discardBase(qp)
 		delete(node.paths, qp)
 		if len(node.paths) == 0 {
 			node.flags.unlinked = true
 			if !hasOpenHandlesForNodeLocked(c, node.id) {
-				if node.flags.backingName != "" && c.backing.workDirFile != nil {
-					_ = unlinkBackingFile(int(c.backing.workDirFile.Fd()), node.flags.backingName)
-				} else if node.flags.backingPath != "" && node.flags.gitHostPath == "" && filepath.Clean(node.flags.backingPath) != filepath.Clean(target) {
-					_ = os.Remove(node.flags.backingPath)
-				}
-				if node.flags.backingPath != "" {
-					delete(c.state.dirtyBackingFiles, node.flags.backingPath)
-				}
+				c.state.orphanBacking(node)
 				reclaimNodeLocked(c, node)
 			}
 		}

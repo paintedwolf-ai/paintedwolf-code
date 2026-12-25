@@ -16,7 +16,7 @@ func GitHistoryContext(ctx context.Context, tc ToolContext) (context.Context, er
 		return ctx, nil
 	}
 	writeRoot := strings.TrimSpace(HostWriteRoot(tc))
-	privWorktree, managed, err := privategit.WorkerViewFolder(nil, writeRoot, tc.Identity.WorkerJobID)
+	privWorktree, managed, err := privategit.WorkerViewFolder(nil, writeRoot, WorkerFolderName(tc))
 	if err != nil {
 		return nil, err
 	}

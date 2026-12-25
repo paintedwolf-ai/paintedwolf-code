@@ -176,6 +176,7 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 			RuntimeDir:     filepath.Join(m.branchRoot, adapterRuntimeDirName, projKey),
 			BackingDir:     filepath.Join(metaDir, "backing"),
 			MetadataPath:   filepath.Join(metaDir, "view-metadata.json"),
+			BranchDir:      binding.Root,
 			TargetRootDirs: targetDirs,
 		},
 		Grants:              grants,
@@ -195,11 +196,6 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 	if err != nil {
 		recordBranchClaimState(binding.Root, nil, snap, nil)
 		return nil, nil, err
-	}
-	if len(sources) > 1 {
-		if err := services.privateGit.BindViewBranch(binding.ID, binding.Root); err != nil {
-			return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
-		}
 	}
 	layered, err := bindViewConsumer(binding.Root, cv, projectID, tracker, services)
 	if err != nil {

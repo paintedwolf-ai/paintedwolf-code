@@ -203,7 +203,7 @@ func (r *openedRepo) unchanged() error {
 func (r *openedRepo) tips(ctx context.Context, store *RetainedObjectStore) ([]string, map[string]string, error) {
 	refs, err := r.refs()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, because(CauseRepositoryUnreadable, err)
 	}
 	var oids []string
 	seen := make(map[string]struct{}, len(refs))
@@ -218,7 +218,7 @@ func (r *openedRepo) tips(ctx context.Context, store *RetainedObjectStore) ([]st
 	}
 	head, err := r.head()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, because(CauseRepositoryUnreadable, err)
 	}
 	if head.oid != "" {
 		add(head.oid)
@@ -310,7 +310,7 @@ func (r *openedRepo) indexOIDs(ctx context.Context, store *RetainedObjectStore) 
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, because(CauseRepositoryUnreadable, err)
 	}
 	check, err := newCheckRepo(store.ObjectsDir())
 	if err != nil {
@@ -322,12 +322,12 @@ func (r *openedRepo) indexOIDs(ctx context.Context, store *RetainedObjectStore) 
 	}
 	shared, err := SharedIndexNames(r.root.FS())
 	if err != nil {
-		return nil, err
+		return nil, because(CauseRepositoryUnreadable, err)
 	}
 	for _, name := range shared {
 		raw, _, err := readBoundedRegularFromRoot(r.root, name, maxGitIndexBytes)
 		if err != nil {
-			return nil, err
+			return nil, because(CauseRepositoryUnreadable, err)
 		}
 		if err := check.addFile(name, raw); err != nil {
 			return nil, err
@@ -354,5 +354,5 @@ func (r *openedRepo) retain(ctx context.Context, store *RetainedObjectStore, tip
 	if err != nil {
 		return metrics, nil, err
 	}
-	return metrics, reachable, r.unchanged()
+	return metrics, reachable, because(CauseRepositoryUnreadable, r.unchanged())
 }

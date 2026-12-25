@@ -1,8 +1,10 @@
 package layeredfs
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -21,10 +23,10 @@ type gitInPlace struct {
 }
 
 func (g gitInPlace) ResolveMutableGitTarget(rel string) (string, bool, bool, error) {
-	if rel != ".git" && !strings.HasPrefix(rel, ".git/") {
-		return "", false, false, nil
+	if rel == ".git" || strings.HasPrefix(rel, ".git/") || rel == "nested/.git" || strings.HasPrefix(rel, "nested/.git/") {
+		return filepath.Join(g.trunk, filepath.FromSlash(rel)), rel == ".git" || rel == "nested/.git", true, nil
 	}
-	return filepath.Join(g.trunk, filepath.FromSlash(rel)), rel == ".git", true, nil
+	return "", false, false, nil
 }
 
 func (f logFixture) withGitInPlace(c *Core) *Core {
@@ -112,6 +114,18 @@ func TestAStopBeforeTheRecordLeavesTheFolderBeforeOrAfterTheStep(t *testing.T) {
 			_, err := c.WriteFile(primary(folder+"/moved"), []byte("new"), 0o644)
 			return err
 		},
+		"symlink": func(c *Core, folder string) error {
+			_, err := c.Symlink("first", primary(folder+"/moved"))
+			return err
+		},
+		"mkdir": func(c *Core, folder string) error {
+			_, err := c.Mkdir(primary(folder+"/moved"), 0o755)
+			return err
+		},
+		"truncate": func(c *Core, folder string) error {
+			_, err := c.Truncate(primary(folder+"/first"), 1)
+			return err
+		},
 		"rename folder": func(c *Core, folder string) error {
 			return c.Rename(primary(folder), primary(filepath.Dir(folder)+"/renamed"))
 		},
@@ -150,6 +164,30 @@ func TestAStopBeforeTheRecordLeavesTheFolderBeforeOrAfterTheStep(t *testing.T) {
 			}
 		}
 	}
+	t.Run("rename folder with a nested repository", func(t *testing.T) {
+		f := newLogFixture(t, map[string]string{"nested/src.txt": "src", "nested/.git/HEAD": "ref: refs/heads/main\n"})
+		c := f.withGitInPlace(f.open(t))
+		for file, content := range map[string]string{"first": "one", "other": "two"} {
+			_, err := c.WriteFile(primary("nested/.git/"+file), []byte(content), 0o644)
+			testutil.FailErr(t, "write", err)
+		}
+		before := tree(t, c)
+		log := filepath.Join(f.backing, "journal", workingLogName)
+		recorded, err := os.Stat(log)
+		testutil.FailErr(t, "stat log", err)
+		kept := keepWorkingFiles(t, f.backing)
+		testutil.FailErr(t, "rename folder with a nested repository", c.Rename(primary("nested"), primary("renamed")))
+		after := tree(t, c)
+		exit(c)
+		kept()
+		testutil.FailErr(t, "drop the step's record", os.Truncate(log, recorded.Size()))
+
+		c, _ = f.resume(t)
+		f.withGitInPlace(c)
+		if got := tree(t, c); !reflect.DeepEqual(got, before) && !reflect.DeepEqual(got, after) {
+			t.Fatalf("resumed as %v, neither %v nor %v", got, before, after)
+		}
+	})
 }
 
 // keepWorkingFiles returns what puts back the working files a step removed. The view removes such a
@@ -168,6 +206,63 @@ func keepWorkingFiles(t *testing.T, backing string) func() {
 				testutil.FailErr(t, "put a working file back", err)
 			}
 		}
+	}
+}
+
+// A stop while the record is being written leaves the log without it, so the working file the step
+// did away with has to be there still. The record goes through a pipe that cannot hold all of it.
+func TestAWorkingFileStaysUntilTheLogHasTheStep(t *testing.T) {
+	f := newLogFixture(t, nil)
+	c := f.open(t)
+	t.Cleanup(func() { _ = c.ReleaseView() })
+	for file, content := range map[string]string{"first": "one", "other": "two"} {
+		_, err := c.WriteFile(primary(file), []byte(content), 0o644)
+		testutil.FailErr(t, "write", err)
+	}
+	const recordAtLeast = 1 << 20
+	testutil.FailErr(t, "set attribute", c.SetXattr(primary("other"), "user.large", make([]byte, recordAtLeast), true))
+	working := func() (names []string) {
+		t.Helper()
+		entries, err := os.ReadDir(filepath.Join(f.backing, "working"))
+		testutil.FailErr(t, "list working files", err)
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		return names
+	}
+	before := working()
+
+	record, log, err := os.Pipe()
+	testutil.FailErr(t, "pipe", err)
+	defer func() { _ = record.Close() }()
+	c.wal.close()
+	c.wal.mu.Lock()
+	c.wal.file = log
+	c.wal.mu.Unlock()
+	replaced := make(chan error, 1)
+	go func() {
+		err := c.Rename(primary("other"), primary("first"))
+		if err != nil {
+			_ = log.Close()
+		}
+		replaced <- err
+	}()
+
+	header := make([]byte, workingRecordHeader)
+	_, err = io.ReadFull(record, header)
+	testutil.FailErr(t, "read the record's start", err)
+	size := int64(binary.BigEndian.Uint32(header))
+	if size < recordAtLeast {
+		t.Fatalf("a record of %d bytes fits into the pipe", size)
+	}
+	if got := working(); !reflect.DeepEqual(got, before) {
+		t.Errorf("working files while the record is written: %v, before the step %v", got, before)
+	}
+	_, err = io.CopyN(io.Discard, record, size)
+	testutil.FailErr(t, "read the record", err)
+	testutil.FailErr(t, "replace", <-replaced)
+	if got := working(); len(got) != len(before)-1 {
+		t.Errorf("working files after the step: %v, before it %v", got, before)
 	}
 }
 
