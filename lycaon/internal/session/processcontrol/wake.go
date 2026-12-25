@@ -214,24 +214,53 @@ func (m *Service) dropQueuedProcessKick(sessionID, handle string) {
 }
 
 // HandleCommandRefusal reports unshown refusals and wakes a matching process wait.
-func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.RefusalNotice) {
+// It returns true only once a wait or the guidance queue has accepted the report.
+func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.RefusalNotice) bool {
 	if m == nil || strings.TrimSpace(notice.SessionID) == "" {
-		return
+		return false
 	}
-	sess, err := m.store.Get(ctx, notice.SessionID)
-	if err != nil || sess == nil {
-		return
+	render := func(renderCtx context.Context) string {
+		return m.renderCommandRefusal(renderCtx, notice)
 	}
-	digest := m.withPostToolGuidance(ctx, sess, notice.OriginTool, commandRefusalDigest(notice),
-		guidance.ToolResultFacts{Confine: notice.Observation})
 	env := anchor.Envelope{
 		Subject:              strings.TrimSpace(notice.Handle),
-		CommandRefusalDigest: digest,
+		CommandRefusalDigest: render(ctx),
+		CommandRefusalRender: render,
 	}
 	if m.nudgeProcessWait(ctx, notice.SessionID, notice.Handle, anchor.ProcessRefused, env) {
-		return
+		return true
+	}
+	if enqueuer, ok := m.Guidance.(interface {
+		EmitQueued(context.Context, string, anchor.ID, anchor.Envelope) bool
+	}); ok {
+		return enqueuer.EmitQueued(ctx, notice.SessionID, anchor.ProcessRefused, env)
+	}
+	if m.Guidance == nil {
+		return false
 	}
 	m.Guidance.Emit(ctx, notice.SessionID, anchor.ProcessRefused, env)
+	return true
+}
+
+func (m *Service) renderCommandRefusal(ctx context.Context, notice bgprocess.RefusalNotice) string {
+	status, known := m.refusalJobStatus(notice.SessionID, notice.Handle)
+	obs := notice.Observation
+	obs.Running = status.Running
+	digest := commandRefusalDigest(notice, status, known)
+	if m.store != nil && m.ToolPolicy != nil {
+		if sess, err := m.store.Get(ctx, notice.SessionID); err == nil && sess != nil {
+			digest = m.withPostToolGuidance(ctx, sess, notice.OriginTool, digest,
+				guidance.ToolResultFacts{Confine: obs})
+		}
+	}
+	return digest
+}
+
+func (m *Service) refusalJobStatus(sessionID, handle string) (bgprocess.JobStatus, bool) {
+	if m == nil || m.Background == nil {
+		return bgprocess.JobStatus{Running: true}, true
+	}
+	return m.Background.JobStatus(sessionID, handle)
 }
 
 // withPostToolGuidance appends the policy guidance the observation raises for
@@ -297,10 +326,19 @@ func CommandCompletionDigest(completion bgprocess.Completion) string {
 	return digest
 }
 
-func commandRefusalDigest(notice bgprocess.RefusalNotice) string {
+func commandRefusalDigest(notice bgprocess.RefusalNotice, status bgprocess.JobStatus, known bool) string {
 	const maxCommandBytes = 1024
-	digest := fmt.Sprintf("handle=%s tool=%s mode=%s state=running elapsed=%s unshown_refusals=%d",
-		notice.Handle, notice.OriginTool, notice.Mode,
+	stateField := "state=unknown"
+	switch {
+	case status.Running:
+		stateField = "state=running"
+	case known && status.HasExit:
+		stateField = fmt.Sprintf("state=finished termination=%s exit_code=%d", status.TerminationReason, status.ExitCode)
+	case known:
+		stateField = "state=finished"
+	}
+	digest := fmt.Sprintf("handle=%s tool=%s mode=%s %s elapsed=%s unshown_refusals=%d",
+		notice.Handle, notice.OriginTool, notice.Mode, stateField,
 		time.Since(notice.StartedAt).Round(time.Millisecond), notice.Unshown)
 	if len(notice.Stages) > 0 {
 		digest += "\ncommand=" + truncateUTF8Head(notice.Stages[0].Command, maxCommandBytes)

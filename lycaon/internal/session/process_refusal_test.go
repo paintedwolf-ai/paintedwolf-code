@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/events"
+	hostexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -447,6 +448,133 @@ func TestHeldTerminalBuildRecovery(t *testing.T) {
 			if facts.HasCode(policycode.SandboxTerminalOperationRefused) != observed || strings.Contains(result, "only the failed step") != (observed && tc.external) {
 				t.Fatalf("unexpected terminal recovery: %s", result)
 			}
+		})
+	}
+}
+
+// TestQueuedRefusalReflectsLiveCommandExitAtWorkerDelivery verifies that when a
+// command finishes between a refusal notice and turn delivery (both with and
+// without a wait already taking the completion), the worker receives the
+// refusal with the command's ended state rather than state=running.
+func TestQueuedRefusalReflectsLiveCommandExitAtWorkerDelivery(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		waitTakesFinish bool
+	}{
+		{"ended before delivery", false},
+		{"end already taken by wait", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
+			mgr := NewHost(sessionStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
+			mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+			mgr.Processes.ToolPolicy = newPostToolGuidanceManager(t).ToolPolicy
+
+			parent, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create parent session", err)
+			worker, err := sessionStore.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
+			testutil.FailErr(t, "create worker session", err)
+
+			completed := make(chan bgprocess.Completion, 1)
+			bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
+				Complete: func(cctx context.Context, c bgprocess.Completion) {
+					mgr.Processes.HandleCommandCompletion(cctx, c)
+					completed <- c
+				},
+				Refused: mgr.Processes.HandleCommandRefusal,
+			})
+			t.Cleanup(func() { _ = bg.Lifecycle.Close(context.Background()) })
+			mgr.SetBackgroundRegistry(bg)
+
+			handle, err := bg.StartPipeline(ctx, bgprocess.PipelineSpec{
+				SessionID:  worker.ID,
+				ProjectID:  testdbseed.DefaultProjectID,
+				Mode:       bgprocess.JobModeBackground,
+				OriginTool: "command",
+				Runner:     hostcmd.NewRunner(),
+				Request: hostcmd.Request{
+					Launch:     hostexec.HostLaunch("refusal live exit fixture"),
+					ProjectDir: t.TempDir(),
+					Stages:     []hostexec.Stage{{Name: "sh", Args: []string{"-c", "sleep 30"}}},
+				},
+			})
+			testutil.FailErr(t, "start background command", err)
+
+			// Refusal arrives while command is running and worker is not waiting yet.
+			accepted := mgr.Processes.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
+				SessionID:   worker.ID,
+				Handle:      handle,
+				OriginTool:  "command",
+				Mode:        bgprocess.JobModeBackground,
+				StartedAt:   time.Now(),
+				Unshown:     1,
+				Stages:      []hostcmd.StageResult{{Command: "sleep 30"}},
+				Observation: refusalObservation(),
+			})
+			if !accepted {
+				t.Fatal("queued refusal was not accepted")
+			}
+
+			loop := mgr.Coordinator.Runtime.CoordinatorLoop()
+			waitTookEnd := make(chan anchor.Envelope, 1)
+			if tc.waitTakesFinish {
+				deps := mgr.Coordinator.Loop.Build()
+				deps.HostWakeActionable = func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason { return "" }
+				deps.QueueInform = func(_ context.Context, _ string, inform anchor.ID, env anchor.Envelope) {
+					if inform == anchor.ProcessFinished {
+						waitTookEnd <- env
+					}
+				}
+				loop.SetDeps(deps)
+				loop.Waits.EnterSleep(ctx, worker.ID, time.Time{}, "waiting for command end",
+					[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone}, []string{handle},
+					loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
+			}
+
+			// Stop the command so it ends before the worker's next turn opens.
+			_, err = bg.Lifecycle.Stop(worker.ID, handle, bgprocess.TerminationStoppedByAgent)
+			testutil.FailErr(t, "stop command", err)
+			select {
+			case <-completed:
+			case <-ctx.Done():
+				t.Fatal("command completion did not fire")
+			}
+			if tc.waitTakesFinish {
+				select {
+				case <-waitTookEnd:
+				case <-ctx.Done():
+					t.Fatal("wait did not take command completion")
+				}
+			}
+
+			// Deliver queued guidance at the worker's next turn and inspect what the worker receives.
+			testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(ctx, worker.ID))
+			msgs, err := sessionStore.Transcript.GetMessages(ctx, worker.ID)
+			testutil.FailErr(t, "get worker transcript", err)
+			var refusalMsg string
+			for _, m := range msgs {
+				if strings.Contains(m.Content, "sandbox_refusals:") {
+					refusalMsg = m.Content
+					break
+				}
+			}
+			if refusalMsg == "" {
+				t.Fatalf("worker did not receive refusal report; transcript=%+v", msgs)
+			}
+			if !strings.Contains(refusalMsg, "state=finished") {
+				t.Fatalf("delivered refusal did not report finished state: %s", refusalMsg)
+			}
+			if strings.Contains(refusalMsg, "state=running") {
+				t.Fatalf("delivered refusal reported state=running after command ended: %s", refusalMsg)
+			}
+			if strings.Contains(refusalMsg, "Do not start replacement work while this job is running") {
+				t.Fatalf("delivered refusal told worker the ended job is still running: %s", refusalMsg)
+			}
+			if strings.Contains(refusalMsg, "A running command job reported a sandbox refusal") {
+				t.Fatalf("delivered refusal header claimed ended job is running: %s", refusalMsg)
+			}
+			loop.Turns.WaitForAsyncTurns(ctx)
 		})
 	}
 }

@@ -3,6 +3,7 @@ package processcontrol
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -650,5 +651,99 @@ func TestWorkerCommandCompletionAndRefusalNotices(t *testing.T) {
 	})
 	if len(base.wakes) != 2 {
 		t.Fatalf("finished worker was woken by late notice: wakes=%v", base.wakes)
+	}
+}
+
+type failOnceSessionStore struct {
+	failOnce bool
+	sess     *api.Session
+}
+
+func (s *failOnceSessionStore) Get(context.Context, string) (*api.Session, error) {
+	if s.failOnce {
+		s.failOnce = false
+		return nil, errors.New("chat store unavailable")
+	}
+	return s.sess, nil
+}
+
+// TestHandleCommandRefusalDeliversWithoutChatWithAndWithoutWait verifies that a
+// transient chat-read failure drops only added policy advice, still wakes a
+// waiting session or queues the refusal, and returns false when nothing took it.
+func TestHandleCommandRefusalDeliversWithoutChatWithAndWithoutWait(t *testing.T) {
+	ctx := t.Context()
+	obs := confine.Observation{
+		Applied: true,
+		Running: true,
+		Refusals: confine.SandboxRefusals{
+			Witness:  confine.WitnessKernel,
+			Refusals: []confine.SandboxRefusal{{Operation: "network-bind", Target: "/tmp/u.sock", Count: 1, Recovery: confine.RecoverHostExecution}},
+		},
+	}
+	notice := bgprocess.RefusalNotice{
+		SessionID: "worker-session", Handle: "handle", OriginTool: "command",
+		Mode: bgprocess.JobModeBackground, StartedAt: time.Now(), Unshown: 1, Observation: obs,
+	}
+
+	// 1. With a matching wait and unreadable chat: wakes wait without added advice.
+	baseWait := &completionFixture{waiting: true}
+	var wokenEnv anchor.Envelope
+	storeWait := &failOnceSessionStore{failOnce: true, sess: &api.Session{ID: "worker-session"}}
+	svcWait := New(testdbfixture.Open(t, "refusal-wait.db"), storeWait, baseWait, baseWait, baseWait)
+	svcWait.SetLoop(baseWait, captureRefusalNudge{base: baseWait, onRefused: func(env anchor.Envelope) { wokenEnv = env }})
+	if !svcWait.HandleCommandRefusal(ctx, notice) {
+		t.Fatal("HandleCommandRefusal returned false when wait accepted refusal without chat")
+	}
+	if len(baseWait.wakes) != 1 || baseWait.wakes[0] != anchor.ProcessRefused {
+		t.Fatalf("wakes = %v, want [process.refused]", baseWait.wakes)
+	}
+	if !strings.Contains(wokenEnv.CommandRefusalDigest, "sandbox_refusals:") || strings.Contains(wokenEnv.CommandRefusalDigest, "policy guidance") {
+		t.Fatalf("wait refusal digest without chat = %q", wokenEnv.CommandRefusalDigest)
+	}
+
+	// 2. Without a wait and unreadable chat once: queues refusal; at delivery when
+	// chat is readable again, CommandRefusalRender includes the added advice.
+	baseQueue := &completionFixture{waiting: false}
+	storeQueue := &failOnceSessionStore{failOnce: true, sess: &api.Session{ID: "worker-session"}}
+	svcQueue := New(testdbfixture.Open(t, "refusal-queue.db"), storeQueue, baseQueue, baseQueue, baseQueue)
+	svcQueue.SetLoop(baseQueue, baseQueue)
+	if !svcQueue.HandleCommandRefusal(ctx, notice) {
+		t.Fatal("HandleCommandRefusal returned false when queue accepted refusal without chat")
+	}
+	if len(baseQueue.emitted) != 1 || baseQueue.emitted[0] != anchor.ProcessRefused {
+		t.Fatalf("emitted = %v, want [process.refused]", baseQueue.emitted)
+	}
+	env := baseQueue.envelopes[0]
+	if !strings.Contains(env.CommandRefusalDigest, "sandbox_refusals:") || strings.Contains(env.CommandRefusalDigest, "policy guidance") {
+		t.Fatalf("initial queued digest without chat = %q", env.CommandRefusalDigest)
+	}
+	if env.CommandRefusalRender == nil {
+		t.Fatal("queued refusal envelope omitted live CommandRefusalRender")
+	}
+	delivered := env.CommandRefusalRender(ctx)
+	if !strings.Contains(delivered, "sandbox_refusals:") || !strings.Contains(delivered, "policy guidance") {
+		t.Fatalf("delivered refusal after chat recovered = %q", delivered)
+	}
+
+	// 3. Neither wait nor guidance queue available: returns false so refusals stay unshown.
+	svcNone := New(testdbfixture.Open(t, "refusal-none.db"), storeQueue, baseQueue, baseQueue, nil)
+	if svcNone.HandleCommandRefusal(ctx, notice) {
+		t.Fatal("HandleCommandRefusal returned true when neither wait nor queue took it")
+	}
+}
+
+type captureRefusalNudge struct {
+	base      *completionFixture
+	onRefused func(anchor.Envelope)
+}
+
+func (c captureRefusalNudge) NudgeProcessFinished(ctx context.Context, s, h string, env anchor.Envelope) {
+	c.base.NudgeProcessFinished(ctx, s, h, env)
+}
+
+func (c captureRefusalNudge) NudgeProcessRefused(ctx context.Context, s, h string, env anchor.Envelope) {
+	c.base.NudgeProcessRefused(ctx, s, h, env)
+	if c.onRefused != nil {
+		c.onRefused(env)
 	}
 }

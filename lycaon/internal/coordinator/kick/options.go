@@ -73,6 +73,7 @@ type kickMeta struct {
 	evidenceDigest        string
 	commandCompletion     string
 	commandRefusal        string
+	commandRefusalRender  func(context.Context) string
 	observation           DeliveryObservation
 	topologyOutput        string
 	promotedPaths         []string
@@ -135,10 +136,18 @@ func WithDeliveryObservation(observation DeliveryObservation) KickOption {
 	return func(m *kickMeta) { m.observation = observation }
 }
 
-// WithCommandRefusal passes a running job's refusal report into process-refused guidance.
+// WithCommandRefusal passes a job's refusal report into process-refused guidance.
 func WithCommandRefusal(report string) KickOption {
 	return func(m *kickMeta) {
 		m.commandRefusal = strings.TrimSpace(report)
+	}
+}
+
+// WithCommandRefusalRender evaluates the refusal report at delivery time so
+// the job's state reflects what is known when the turn opens.
+func WithCommandRefusalRender(render func(context.Context) string) KickOption {
+	return func(m *kickMeta) {
+		m.commandRefusalRender = render
 	}
 }
 
@@ -378,23 +387,24 @@ func WithVars(data map[string]any) KickOption {
 
 func cloneKickMeta(m kickMeta) kickMeta {
 	out := kickMeta{
-		subject:           m.subject,
-		workerDigest:      m.workerDigest,
-		workerAttempt:     m.workerAttempt,
-		evidenceDigest:    m.evidenceDigest,
-		commandCompletion: m.commandCompletion,
-		commandRefusal:    m.commandRefusal,
-		observation:       m.observation,
-		topologyOutput:    m.topologyOutput,
-		scanID:            m.scanID,
-		scanStatus:        m.scanStatus,
-		scanCategories:    m.scanCategories,
-		scanFindingsCount: m.scanFindingsCount,
-		batchSeq:          m.batchSeq,
-		batchSeqSet:       m.batchSeqSet,
-		fanoutPlanText:    m.fanoutPlanText,
-		maxFanoutLegs:     m.maxFanoutLegs,
-		renderTarget:      m.renderTarget,
+		subject:              m.subject,
+		workerDigest:         m.workerDigest,
+		workerAttempt:        m.workerAttempt,
+		evidenceDigest:       m.evidenceDigest,
+		commandCompletion:    m.commandCompletion,
+		commandRefusal:       m.commandRefusal,
+		commandRefusalRender: m.commandRefusalRender,
+		observation:          m.observation,
+		topologyOutput:       m.topologyOutput,
+		scanID:               m.scanID,
+		scanStatus:           m.scanStatus,
+		scanCategories:       m.scanCategories,
+		scanFindingsCount:    m.scanFindingsCount,
+		batchSeq:             m.batchSeq,
+		batchSeqSet:          m.batchSeqSet,
+		fanoutPlanText:       m.fanoutPlanText,
+		maxFanoutLegs:        m.maxFanoutLegs,
+		renderTarget:         m.renderTarget,
 	}
 	if m.completedAt != nil {
 		t := m.completedAt.UTC()

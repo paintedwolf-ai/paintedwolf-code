@@ -1,6 +1,7 @@
 package anchor
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -26,8 +27,10 @@ type Envelope struct {
 	EvidenceDigest          string
 	CommandCompletionDigest string
 	CommandExitObservation  kick.DeliveryObservation
-	// CommandRefusalDigest reports what the kernel refused a running job.
+	// CommandRefusalDigest reports what the kernel refused a command job.
 	CommandRefusalDigest string
+	// CommandRefusalRender computes the refusal report at delivery time.
+	CommandRefusalRender func(context.Context) string
 	TopologyOutput       string
 	PromotedPaths        []string
 	ScanID               string
@@ -73,6 +76,9 @@ func (e Envelope) KickOptions() []kick.KickOption {
 	}
 	if d := strings.TrimSpace(e.CommandRefusalDigest); d != "" {
 		opts = append(opts, kick.WithCommandRefusal(d))
+	}
+	if e.CommandRefusalRender != nil {
+		opts = append(opts, kick.WithCommandRefusalRender(e.CommandRefusalRender))
 	}
 	if d := strings.TrimSpace(e.TopologyOutput); d != "" {
 		opts = append(opts, kick.WithTopologyOutput(d))

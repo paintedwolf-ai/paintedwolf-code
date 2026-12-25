@@ -111,6 +111,36 @@ func (r *Registry) RequireRunning(sessionID, handle string) error {
 	return nil
 }
 
+// JobStatus summarizes a job's current lifecycle state for live delivery.
+type JobStatus struct {
+	Running           bool
+	HasExit           bool
+	TerminationReason TerminationReason
+	ExitCode          int
+}
+
+// JobStatus reports the job's current lifecycle state without reading output.
+func (r *Registry) JobStatus(sessionID, handle string) (JobStatus, bool) {
+	if r == nil {
+		return JobStatus{}, false
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	proc := r.jobs.sessions[strings.TrimSpace(sessionID)][strings.TrimSpace(handle)]
+	if proc == nil {
+		return JobStatus{}, false
+	}
+	st := JobStatus{
+		Running:  proc.running,
+		HasExit:  proc.hasExit,
+		ExitCode: proc.exitCode,
+	}
+	if proc.hasExit {
+		st.TerminationReason = proc.reason
+	}
+	return st, true
+}
+
 // State reports ownership and liveness without reading command output.
 func (r *Registry) State(sessionID, handle string) (known, running bool) {
 	if r == nil {

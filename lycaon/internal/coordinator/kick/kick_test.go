@@ -169,7 +169,7 @@ func TestWithLegCompletedAtZeroIsNoop(t *testing.T) {
 func TestBuildKickRenderDataPreservesCapturedPromotedPaths(t *testing.T) {
 	meta := kickMeta{}
 	WithPromotedPaths([]string{"captured.go"})(&meta)
-	data := buildKickRenderData(meta, CoordinatorKickRenderContext{PromotedPaths: []string{"live.go"}}, time.Now().UTC())
+	data := buildKickRenderData(t.Context(), meta, CoordinatorKickRenderContext{PromotedPaths: []string{"live.go"}}, time.Now().UTC())
 	paths, ok := data["promoted_paths"].([]string)
 	if !ok || len(paths) != 1 || paths[0] != "captured.go" {
 		t.Fatalf("promoted paths = %#v, want captured event paths", data["promoted_paths"])

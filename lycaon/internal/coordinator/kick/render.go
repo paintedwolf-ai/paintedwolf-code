@@ -28,7 +28,7 @@ func (m kickMeta) forObservation(live CoordinatorKickRenderContext) kickMeta {
 	return m
 }
 
-func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now time.Time) map[string]any {
+func buildKickRenderData(ctx context.Context, meta kickMeta, live CoordinatorKickRenderContext, now time.Time) map[string]any {
 	meta = meta.forObservation(live)
 	data := map[string]any{}
 	if live.WorkflowID != "" {
@@ -54,7 +54,11 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 	if meta.commandCompletion != "" {
 		data["command_completion"] = meta.commandCompletion
 	}
-	if meta.commandRefusal != "" {
+	if meta.commandRefusalRender != nil {
+		if rendered := strings.TrimSpace(meta.commandRefusalRender(ctx)); rendered != "" {
+			data["command_refusal"] = rendered
+		}
+	} else if meta.commandRefusal != "" {
 		data["command_refusal"] = meta.commandRefusal
 	}
 	if meta.topologyOutput != "" {
@@ -171,7 +175,7 @@ func (k *KickEngine) renderCoordinatorKick(ctx context.Context, sessionID, kickI
 	if !live.Reader.Valid() {
 		return unreadKick(ctx, kickID), nil
 	}
-	data := buildKickRenderData(meta, live, time.Now().UTC())
+	data := buildKickRenderData(ctx, meta, live, time.Now().UTC())
 	if err := prompts.MergeCoordinatorKickVarsForTools(data, live.Reader); err != nil {
 		return "", fmt.Errorf("kick policy vars: %w", err)
 	}

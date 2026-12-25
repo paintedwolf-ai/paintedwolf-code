@@ -50,7 +50,10 @@ func newNoticeRecorder() *noticeRecorder {
 	return &noticeRecorder{notices: make(chan RefusalNotice, 8)}
 }
 
-func (n *noticeRecorder) publish(_ context.Context, notice RefusalNotice) { n.notices <- notice }
+func (n *noticeRecorder) publish(_ context.Context, notice RefusalNotice) bool {
+	n.notices <- notice
+	return true
+}
 
 func (n *noticeRecorder) next(t *testing.T) RefusalNotice {
 	t.Helper()

@@ -27,8 +27,9 @@ type RefusalNotice struct {
 	Unshown int
 }
 
-// RefusalPublisher receives refusal notices for visible running jobs.
-type RefusalPublisher func(ctx context.Context, notice RefusalNotice)
+// RefusalPublisher receives refusal notices for visible running jobs and
+// reports whether a wait or queue accepted the notice.
+type RefusalPublisher func(ctx context.Context, notice RefusalNotice) bool
 
 func (r *Output) watchRefusals(ctx context.Context, proc *Process) {
 	proc.facts.Action.OnRefusal(func() { r.refusalObserved(ctx, proc) })
@@ -62,13 +63,13 @@ func (r *Output) publishRefusalSnapshot(ctx context.Context, proc *Process, refu
 		r.jobs.mu.Unlock()
 		return
 	}
+	shown := len(refusals.Refusals)
 	notice := RefusalNotice{
 		Handle: proc.Handle, SessionID: proc.SessionID, ProjectID: proc.ProjectID,
 		OriginTool: proc.originTool, ToolCallID: proc.toolCallID, Mode: proc.mode,
 		StartedAt: proc.startedAt, Stages: append([]hostcmd.StageResult(nil), proc.Stages...),
-		Unshown: len(refusals.Refusals) - proc.refusalsShown,
+		Unshown: shown - proc.refusalsShown,
 	}
-	proc.refusalsShown = len(refusals.Refusals)
 	confinement, publish := proc.confinementLocked(), r.refused
 	r.jobs.mu.Unlock()
 	notice.Observation = confine.StampRefusal(notice.OriginTool, notice.SessionID, confinement.Boundary, confine.RefusalContext{
@@ -77,7 +78,12 @@ func (r *Output) publishRefusalSnapshot(ctx context.Context, proc *Process, refu
 		Running:                true,
 		Refusals:               refusals,
 	}).Observation
-	publish(ctx, notice)
+	if !publish(ctx, notice) {
+		return
+	}
+	r.jobs.mu.Lock()
+	proc.refusalsShown = max(proc.refusalsShown, shown)
+	r.jobs.mu.Unlock()
 }
 
 // NoteRefusalsShown advances the notice watermark after a tool result.

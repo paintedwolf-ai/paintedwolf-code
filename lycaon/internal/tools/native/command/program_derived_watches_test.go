@@ -129,8 +129,8 @@ func newDerivedWatchProgramHarness(t *testing.T) (*programtest.Fixture, *watch.S
 		Complete: func(ctx context.Context, completion bgprocess.Completion) {
 			procSvc.HandleCommandCompletion(ctx, completion)
 		},
-		Refused: func(ctx context.Context, notice bgprocess.RefusalNotice) {
-			procSvc.HandleCommandRefusal(ctx, notice)
+		Refused: func(ctx context.Context, notice bgprocess.RefusalNotice) bool {
+			return procSvc.HandleCommandRefusal(ctx, notice)
 		},
 	})
 	registry.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))

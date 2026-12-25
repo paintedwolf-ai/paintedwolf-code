@@ -71,7 +71,10 @@ func continueAsJob(t *testing.T, registry *bgprocess.Registry, tracker *stageTra
 
 func refusalNotices() (bgprocess.Hooks, chan bgprocess.RefusalNotice) {
 	notices := make(chan bgprocess.RefusalNotice, 8)
-	return bgprocess.Hooks{Refused: func(_ context.Context, notice bgprocess.RefusalNotice) { notices <- notice }}, notices
+	return bgprocess.Hooks{Refused: func(_ context.Context, notice bgprocess.RefusalNotice) bool {
+		notices <- notice
+		return true
+	}}, notices
 }
 
 func nextNotice(t *testing.T, notices chan bgprocess.RefusalNotice) bgprocess.RefusalNotice {
