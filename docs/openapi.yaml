@@ -35641,6 +35641,7 @@ components:
         - result_unsealed
         - write_overlap
         - coordination_denied
+        - coordination_profile_required
     NavigationStatus:
       type: string
       enum:

@@ -387,10 +387,12 @@ func (b *serveBuilder) resolveSessionToolProfile(ctx context.Context, sessionID 
 	}
 	agentType := orchestration.ProfileCoordinator
 	if b.storage.Sessions != nil && b.storage.Sessions.Sessions != nil && strings.TrimSpace(sessionID) != "" {
-		if sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID); err == nil && sess != nil {
-			if a := strings.TrimSpace(sess.AgentType); a != "" {
-				agentType = a
-			}
+		sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID)
+		if err != nil || sess == nil {
+			return "", false
+		}
+		if a := strings.TrimSpace(sess.AgentType); a != "" {
+			agentType = a
 		}
 	}
 	def, err := b.agents.Registry.Get(agentType)

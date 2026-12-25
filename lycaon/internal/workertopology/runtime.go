@@ -36,6 +36,20 @@ type Runtime struct {
 	byWorkflowRun map[string]string
 }
 
+// CallerProfile returns the tool profile that the session's coordinator runs
+// under. A profile that cannot be resolved is an error, never an empty answer.
+func (r *Runtime) CallerProfile(ctx context.Context, sessionID string) (string, error) {
+	if r.ResolveCallerProfile == nil {
+		return "", &workeradmission.CoordinationAuthorityUnavailableError{Reason: "caller_profile_resolver_unavailable"}
+	}
+	profile, ok := r.ResolveCallerProfile(ctx, sessionID)
+	profile = strings.TrimSpace(profile)
+	if !ok || profile == "" {
+		return "", &workeradmission.CoordinationAuthorityUnavailableError{Reason: "caller_profile_unresolved", Profile: profile}
+	}
+	return profile, nil
+}
+
 type batchCoord struct {
 	mu                sync.Mutex
 	changed           chan struct{}
