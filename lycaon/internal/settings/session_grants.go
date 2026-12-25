@@ -480,11 +480,16 @@ func hostResourceGrantApplies(grant hitl.ApprovalGrant, action hitl.ProposedActi
 
 // GrantScopeApplies is the device / project / chat binding shared by typed overlays.
 func GrantScopeApplies(grant hitl.ApprovalGrant, action hitl.ProposedAction) bool {
-	if grant.Scope == hitl.ApprovalGrantScopeOnce ||
-		grant.Scope == hitl.ApprovalGrantScopeChat && strings.TrimSpace(grant.ChatSessionID) != strings.TrimSpace(action.Scope.ChatSession()) {
+	switch grant.Scope {
+	case hitl.ApprovalGrantScopeChat:
+		return strings.TrimSpace(grant.ChatSessionID) != "" &&
+			strings.TrimSpace(grant.ChatSessionID) == strings.TrimSpace(action.Scope.ChatSession()) &&
+			grant.HoldsIn(action.Scope.ProjectID)
+	case hitl.ApprovalGrantScopeProject, hitl.ApprovalGrantScopeDevice:
+		return grant.HoldsIn(action.Scope.ProjectID)
+	default:
 		return false
 	}
-	return grant.HoldsIn(action.Scope.ProjectID)
 }
 
 func addHostResourcePattern(covered map[string]struct{}, pattern string) {

@@ -165,3 +165,19 @@ func TestDeviceOffersAreGivenByTheirKind(t *testing.T) {
 		}
 	}
 }
+
+// Empty or unknown grant scopes never match an action.
+func TestGrantScopeAppliesRejectsEmptyAndUnknownScopes(t *testing.T) {
+	action := hitl.ProposedAction{Scope: hitl.ActionScope{SessionID: "chat-1", ProjectID: "proj-1"}}
+	for _, scope := range []hitl.ApprovalGrantScope{"", "unknown", hitl.ApprovalGrantScopeOnce} {
+		grant := hitl.ApprovalGrant{Scope: scope, ProjectID: "proj-1", ChatSessionID: "chat-1"}
+		if GrantScopeApplies(grant, action) {
+			t.Errorf("GrantScopeApplies(%q) = true, want false", scope)
+		}
+		emptyAction := hitl.ProposedAction{}
+		emptyGrant := hitl.ApprovalGrant{Scope: scope}
+		if GrantScopeApplies(emptyGrant, emptyAction) {
+			t.Errorf("GrantScopeApplies(%q) with empty project/chat = true, want false", scope)
+		}
+	}
+}
