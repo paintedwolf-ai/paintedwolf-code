@@ -35,7 +35,7 @@ func TestTurnHeldByAnUnreadApprovalGoesOnWithTheNextWake(t *testing.T) {
 		approvals.armed.Store(true)
 		return []api.ToolCall{{ID: "call-held", Name: "read", Args: map[string]any{"paths": []any{"README.md"}}}}
 	}}}}
-	h := BuildForTest(t, WithLLMClient(script))
+	h := BuildForTest(t, WithLLMClient(script), WithoutCoordinatorLoop())
 	ctx := h.OwnerCtx(t, t.Context())
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "held"))
 	testutil.FailErr(t, "create session", err)

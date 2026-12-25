@@ -167,7 +167,7 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	}()
 	finishPromptRegistered = true
 	if runnable != nil {
-		if err := m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in); err != nil {
+		if err := m.Transcript.KeepUserMessage(context.WithoutCancel(ctx), id, in); err != nil {
 			return nil, err
 		}
 		return nil, runnable
