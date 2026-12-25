@@ -22,8 +22,8 @@ import (
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/gitstate"
-	"github.com/lycaon/lycaon/internal/literaljson"
 	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // IndexLockedError reports a lock on the index that is not ours to remove.
