@@ -41,12 +41,12 @@ func (r failingProjectRegistry) Get(context.Context, string) (*project.Project, 
 
 func TestScanRootsVisibleUsesSessionToolProfile(t *testing.T) {
 	ctx := t.Context()
-	sqlDB := testdbfixture.OpenMemory(t)
+	sqlDB := testdbfixture.Open(t, "scan-roots")
 	projects := project.NewSQLRegistry(sqlDB)
 	rootDir := t.TempDir()
 	proj, err := projects.Create(ctx, project.CreateParams{
 		Name:  "scan-roots-profile",
-		Roots: []project.CreateRootParams{{Path: rootDir}},
+		Roots: []project.AttachRootParams{{Path: rootDir}},
 	})
 	testutil.FailErr(t, "create project", err)
 	rootID := proj.Roots[0].ID
@@ -62,13 +62,15 @@ func TestScanRootsVisibleUsesSessionToolProfile(t *testing.T) {
 	testutil.FailErr(t, "create coordinator session", err)
 
 	workerSess, err := repos.Sessions.Create(ctx, wire.CreateSessionRequest{
-		ProjectID:       proj.ID,
-		Posture:         wire.SessionPostureBuild,
-		ParentSessionID: coordSess.ID,
-		AgentType:       "implementer",
-		WorkspaceRootID: rootID,
+		ProjectID: proj.ID,
+		Posture:   wire.SessionPostureBuild,
 	}, proj.ID)
 	testutil.FailErr(t, "create worker session", err)
+	testutil.FailErr(t, "configure worker session", repos.Sessions.UpdateSession(ctx, workerSess.ID, func(s *wire.Session) {
+		s.ParentSessionID = coordSess.ID
+		s.AgentType = "implementer"
+		s.WorkspaceRootID = rootID
+	}))
 
 	newBoundary := func(profileID string) *toolhost.Runtime {
 		return &toolhost.Runtime{
@@ -145,7 +147,7 @@ func TestScanRootsVisibleUsesSessionToolProfile(t *testing.T) {
 		cat := sessioncatalog.New(nil)
 		cat.SetCatalogViewCache(catalogview.NewCache(t.TempDir(), nil))
 		cat.SetProjects(failingProjectRegistry{err: catalogErr})
-		profSvc := profiles.New(repos.Sessions, cat, workspace)
+		profSvc := profiles.New(repos.Sessions, &cat, workspace)
 		r := scanRoots{
 			projects: projects,
 			sessions: repos.Sessions,
