@@ -259,6 +259,12 @@ func verifyChangeCells(t *testing.T, cell stateCell, snap workerops.Snapshot, ha
 
 func assertResultRefusalMatches(t *testing.T, err error, view workerstate.View, wantOps []workerstate.Operation, wantOp workerstate.Operation) {
 	t.Helper()
+	if view.State == workerstate.Closed {
+		if !errors.Is(err, workerrecords.ErrWorkerClosed) {
+			t.Fatalf("%s on a closed worker's result = %v, want %v", wantOp, err, workerrecords.ErrWorkerClosed)
+		}
+		return
+	}
 	var refusal *workerops.Refusal
 	if !errors.As(err, &refusal) {
 		t.Fatalf("err = %v, want *workerops.Refusal for %s in %+v", err, wantOp, view)

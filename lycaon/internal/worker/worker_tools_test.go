@@ -1139,6 +1139,8 @@ func TestAWorkerThatNeverOpenedAChatTakesItsNextInstruction(t *testing.T) {
 				if got := effects.Facts.FeedbackFor(policycode.WorkerStartedInNewChat).Details["unseen_rounds"]; got != int64(1) {
 					t.Fatalf("unseen rounds = %v, want the one round the new chat does not hold", got)
 				}
+				// The next round waits until the coordinator has heard how the last one ended.
+				testutil.FailErr(t, "deliver the outcome", f.queue.MarkOutcomeDelivered(t.Context(), jobID))
 				next := claimCancellationWorker(t, f.queue)
 				if next == nil || next.ID == jobID || next.ID != effects.Dispatch.WorkerID || next.ChildSessionID != "" {
 					t.Fatalf("claimed %+v, want the new job %s without a chat", next, effects.Dispatch.WorkerID)

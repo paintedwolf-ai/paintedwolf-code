@@ -67,7 +67,7 @@ func TestAStopEndsTheRoundOfADamagedWorkerChat(t *testing.T) {
 // damageChat gives the chat a root that is not its parent's, so its mode cannot be read.
 func (f *workerFlow) damageChat(chat string) {
 	f.t.Helper()
-	other, err := f.h.CreateHarnessSession(f.t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, f.dir)
+	other, err := f.h.Store.Sessions.Create(f.ctx, api.CreateSessionRequest{ProjectID: f.sess.ProjectID, Posture: api.SessionPostureBuild}, f.sess.ProjectID)
 	testutil.FailErr(f.t, "create an unrelated chat", err)
 	_, err = f.h.Store.DB().ExecContext(f.ctx, "DROP TRIGGER sessions_lineage_immutable")
 	testutil.FailErr(f.t, "allow the damage", err)
