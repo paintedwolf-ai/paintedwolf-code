@@ -339,14 +339,3 @@ func StructExempt(goName string) bool {
 	_, ok := StructOneOfCarrier[goName]
 	return ok
 }
-
-func StructExemptions() map[string]string {
-	out := make(map[string]string, len(StructGoInternal)+len(StructOneOfCarrier))
-	for name, reason := range StructGoInternal {
-		out[name] = reason
-	}
-	for name, reason := range StructOneOfCarrier {
-		out[name] = reason
-	}
-	return out
-}

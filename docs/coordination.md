@@ -68,7 +68,7 @@ Host wakes and worker completions belong to the existing batch. A partial worker
 
 `task` creates a worker with a role, a session-unique name, a brief and a read or write scope. It may wait on named sibling workers, stack onto a pending write result, or start a read-only reviewer bound to one exact result.
 
-Each round is one job on the worker's child session and workspace; every claim appends a fenced attempt. Transient failures retry within a bounded policy; other failures settle the round at once. An idle worker keeps its conversation and workspace, so follow-on work goes back to the worker that knows the area.
+Each round is one job on the worker's child session and workspace; every claim appends a fenced attempt. Transient failures retry within a bounded policy, and an attempt that ended in a wait or in a question to the coordinator does not count; other failures settle the round at once. A report the host accepted ends the model's work: whatever stops the job after that, later attempts only settle it. An idle worker keeps its conversation and workspace, so follow-on work goes back to the worker that knows the area.
 
 **Collaboration** never blocks the sender: a worker messages the coordinator, and an instruction reaches a working worker before its next model call or starts a new round for an idle one. **Obligation** blocks: a worker's decision request suspends it in `asking` with its workspace held, and the coordinator's answer resumes the same round. Instructions are refused while a worker is asking, so the question is answered rather than bypassed.
 

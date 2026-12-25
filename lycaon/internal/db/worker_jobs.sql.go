@@ -320,6 +320,23 @@ func (q *Queries) CountRunningWorkerJobs(ctx context.Context, executionTarget st
 	return count, err
 }
 
+const countWorkerAttemptsAfter = `-- name: CountWorkerAttemptsAfter :one
+SELECT COUNT(*) FROM worker_attempts
+WHERE worker_job_id = ?1 AND status != 'suspended' AND started_at > ?2
+`
+
+type CountWorkerAttemptsAfterParams struct {
+	WorkerJobID string `json:"worker_job_id"`
+	After       string `json:"after"`
+}
+
+func (q *Queries) CountWorkerAttemptsAfter(ctx context.Context, arg CountWorkerAttemptsAfterParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countWorkerAttemptsAfter, arg.WorkerJobID, arg.After)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const expireWorkerWaitLeases = `-- name: ExpireWorkerWaitLeases :execrows
 UPDATE wait_leases
 SET status = 'timed_out', winner_json = '{"kind":"timer"}',
@@ -964,8 +981,8 @@ func (q *Queries) InsertWorkerResult(ctx context.Context, arg InsertWorkerResult
 	return err
 }
 
-const lastFailedWorkerAcceptedReport = `-- name: LastFailedWorkerAcceptedReport :one
-SELECT CAST(json_extract(m.tool_result_json,'$.worker_report') AS TEXT) AS acceptance
+const latestAcceptedWorkerReport = `-- name: LatestAcceptedWorkerReport :one
+SELECT CAST(json_extract(m.tool_result_json,'$.worker_report') AS TEXT) AS acceptance, m.ts AS accepted_at
 FROM messages m JOIN worker_jobs w ON m.session_id = w.child_session_id AND m.worker_job_id = w.id
 WHERE w.id = ?1 AND m.role = 'tool'
   AND json_extract(m.tool_result_json, '$.tool') = 'complete_leg'
@@ -974,11 +991,16 @@ WHERE w.id = ?1 AND m.role = 'tool'
 ORDER BY m.ord DESC LIMIT 1
 `
 
-func (q *Queries) LastFailedWorkerAcceptedReport(ctx context.Context, jobID string) (string, error) {
-	row := q.db.QueryRowContext(ctx, lastFailedWorkerAcceptedReport, jobID)
-	var acceptance string
-	err := row.Scan(&acceptance)
-	return acceptance, err
+type LatestAcceptedWorkerReportRow struct {
+	Acceptance string `json:"acceptance"`
+	AcceptedAt string `json:"accepted_at"`
+}
+
+func (q *Queries) LatestAcceptedWorkerReport(ctx context.Context, jobID string) (LatestAcceptedWorkerReportRow, error) {
+	row := q.db.QueryRowContext(ctx, latestAcceptedWorkerReport, jobID)
+	var i LatestAcceptedWorkerReportRow
+	err := row.Scan(&i.Acceptance, &i.AcceptedAt)
+	return i, err
 }
 
 const listBlockedWorkerPrerequisites = `-- name: ListBlockedWorkerPrerequisites :many

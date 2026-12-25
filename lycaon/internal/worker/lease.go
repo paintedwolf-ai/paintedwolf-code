@@ -47,13 +47,8 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, tasks Work
 		} else if state.stopped {
 			continue
 		}
-		var won bool
-		var err error
-		if task.Attempt < maxWorkerExecutionAttempts {
-			won, err = queue.Retry(ctx, task, errors.New(workerClaimExpiredError))
-		} else {
-			won, err = queue.Fail(ctx, task, errors.New(workerClaimExpiredError))
-		}
+		// Whoever held the claim no longer renews it, so nobody here has programs to end.
+		won, _, err := settleFailedClaim(ctx, queue, tasks, task, errors.New(workerClaimExpiredError), func() error { return nil })
 		if errors.Is(err, lifecycle.ErrStopping) {
 			won, err = queue.RequestClaimCancellation(ctx, task)
 			if err == nil && won {

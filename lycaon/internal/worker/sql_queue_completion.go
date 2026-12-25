@@ -116,7 +116,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if err != nil || !current {
 		return false, err
 	}
-	msg, failure := q.executionFailure(claimed, runErr, false)
+	msg, failure, _ := executionFailure(q.failureCatalog, runErr)
 	task := claimed
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
 		if loaded, ok := q.store.getTask(ctx, claimed.ID); ok && loaded != nil {
@@ -165,7 +165,14 @@ func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, r
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
-	msg, failure := q.executionFailure(claimed, runErr, true)
+	msg, failure, outage := executionFailure(q.failureCatalog, runErr)
+	if outage {
+		spent, _, err := q.reads.AttemptsSpent(ctx, claimed.ID)
+		if err != nil {
+			return false, err
+		}
+		failure.RetryNotBeforeMs = q.store.now().Add(outagePause(claimed, spent, runErr)).UnixMilli()
+	}
 	won, err := q.store.RetryJob(ctx, claimed, msg, failure)
 	if err != nil || !won {
 		return won, err

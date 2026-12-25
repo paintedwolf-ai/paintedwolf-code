@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -203,14 +204,8 @@ func checkCreateBindings(ctx context.Context, q *db.Queries, sessionID string, s
 			return err
 		}
 	}
-	if spec.WorkflowRunID != "" {
-		owner, err := q.GetWorkflowRunSessionID(ctx, spec.WorkflowRunID)
-		if db.IsNoRows(err) || (err == nil && owner != sessionID) {
-			return ErrBindingInvalid
-		}
-		if err != nil {
-			return err
-		}
+	if err := checkRun(ctx, q, sessionID, spec.WorkflowRunID); err != nil {
+		return err
 	}
 	if spec.WorkflowWorkID == "" {
 		return nil
@@ -231,6 +226,21 @@ func checkCreateBindings(ctx context.Context, q *db.Queries, sessionID string, s
 		}
 	}
 	return nil
+}
+
+// checkRun confirms the run belongs to the session and still takes workers.
+func checkRun(ctx context.Context, q *db.Queries, sessionID, runID string) error {
+	if runID == "" {
+		return nil
+	}
+	owner, err := q.GetWorkflowRunSessionID(ctx, runID)
+	if db.IsNoRows(err) || (err == nil && owner != sessionID) {
+		return ErrBindingInvalid
+	}
+	if err != nil {
+		return err
+	}
+	return runstate.RequireOpenRun(ctx, q, runID)
 }
 
 func checkChildSession(ctx context.Context, q *db.Queries, sessionID, childSessionID string) error {
@@ -342,7 +352,7 @@ func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason 
 	if reason == "" {
 		return CloseReceipt{}, ErrReasonRequired
 	}
-	return run(ctx, s, actor, op, db.WorkerOperationCloseWorker, []string{workerID, reason}, func(q *db.Queries, _ *sql.Tx) (CloseReceipt, error) {
+	return run(ctx, s, actor, op, "close_worker", []string{workerID, reason}, func(q *db.Queries, _ *sql.Tx) (CloseReceipt, error) {
 		w, err := coordinatorWorker(ctx, q, actor, workerID)
 		if err != nil {
 			return CloseReceipt{}, err
@@ -374,6 +384,30 @@ func (s *Store) Withdraw(ctx context.Context, actor Actor, op Op, workerID strin
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// WithdrawPlanned closes every worker of a run that has started no round, with
+// the queries of the caller's transaction.
+func WithdrawPlanned(ctx context.Context, q *db.Queries, runID, at string) error {
+	if err := q.DeletePlannedRunWorkerProducerDependencies(ctx, nullString(runID)); err != nil {
+		return err
+	}
+	return q.ClosePlannedRunWorkers(ctx, db.ClosePlannedRunWorkersParams{
+		ClosedAt: nullString(at), ClosedReason: CloseWithdrawn, WorkflowRunID: nullString(runID),
+	})
+}
+
+// WithdrawPlannedOfRun is WithdrawPlanned in a transaction of its own.
+func (s *Store) WithdrawPlannedOfRun(ctx context.Context, runID string) error {
+	tx, err := s.handle.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := WithdrawPlanned(ctx, s.q.WithTx(tx), runID, s.stamp()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Discard removes a worker that never ran a round, with the receipt of the
@@ -530,14 +564,8 @@ func (s *Store) UpdatePlanned(ctx context.Context, actor Actor, op Op, workerID 
 		if err != nil {
 			return Worker{}, err
 		}
-		if spec.WorkflowRunID != "" {
-			owner, oErr := q.GetWorkflowRunSessionID(ctx, spec.WorkflowRunID)
-			if db.IsNoRows(oErr) || (oErr == nil && owner != w.SessionID) {
-				return Worker{}, ErrBindingInvalid
-			}
-			if oErr != nil {
-				return Worker{}, oErr
-			}
+		if err := checkRun(ctx, q, w.SessionID, spec.WorkflowRunID); err != nil {
+			return Worker{}, err
 		}
 		now := s.stamp()
 		var runID sql.NullString

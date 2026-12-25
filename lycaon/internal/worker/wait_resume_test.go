@@ -2,12 +2,14 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"testing"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -119,6 +121,59 @@ func TestSQLQueueExpiresWorkerWaitDeadlineAtomically(t *testing.T) {
 	testutil.FailErr(t, "read timeout winner", err)
 	if !ok || winner.Kind != "timer" {
 		t.Fatalf("timeout winner = %+v ok=%v", winner, ok)
+	}
+}
+
+// A worker may wait as often as it needs: only attempts that failed count
+// against its budget and lengthen the pause before the next.
+func TestWaitsDoNotSpendAttempts(t *testing.T) {
+	outage := &failure.ProviderServerError{ProviderID: "route", Status: 502}
+	for failed := 0; failed < maxWorkerExecutionAttempts; failed++ {
+		pauses := map[int]int64{}
+		for _, waits := range []int{0, 2, 5} {
+			t.Run(fmt.Sprintf("%d failed, %d waits", failed, waits), func(t *testing.T) {
+				queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent", "child")
+				now := time.Now()
+				queue.store.now = func() time.Time { return now }
+				leases := &awaitstore.Store{DB: queue.store.db}
+				id := enqueueCancellationWorker(t, queue)
+				testutil.FailErr(t, "bind child", queue.SetChildSessionID(t.Context(), id, "child"))
+				for range failed {
+					_, err := queue.Retry(t.Context(), claimCancellationWorker(t, queue), errors.New("transient"))
+					testutil.FailErr(t, "retry", err)
+				}
+				for wait := range waits {
+					task := claimCancellationWorker(t, queue)
+					condition := awaitstore.Condition{Kind: "process_done", Handles: []string{"command"}}
+					lease, err := leases.Arm(t.Context(), awaitstore.Lease{SessionID: "child", RootSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
+						WorkerJobID: id, ToolCallID: fmt.Sprintf("wait-%d", wait), ProfileID: "implement", Conditions: []awaitstore.Condition{condition}})
+					testutil.FailErr(t, "arm wait", err)
+					_, err = queue.Park(t.Context(), task)
+					testutil.FailErr(t, "park", err)
+					_, err = leases.SettleLease(t.Context(), lease.ID, "resolved", condition)
+					testutil.FailErr(t, "settle wait", err)
+					resumed, err := queue.ResumeReadyWaits(t.Context())
+					testutil.FailErr(t, "resume", err)
+					if resumed != 1 {
+						t.Fatalf("resumed %d", resumed)
+					}
+				}
+				_, returned, err := settleFailedClaim(t.Context(), queue, queue.reads, claimCancellationWorker(t, queue), outage, func() error { return nil })
+				testutil.FailErr(t, "settle failed claim", err)
+				if want := failed < maxWorkerExecutionAttempts-1; returned != want {
+					t.Fatalf("returned to the queue: %v, want %v", returned, want)
+				}
+				if !returned {
+					return
+				}
+				job, _ := queue.reads.Get(id)
+				// Whole pauses compare; the jitter below two seconds is per claim.
+				pauses[waits] = (job.Failure.RetryNotBeforeMs - now.UnixMilli()) / 10_000
+				if pauses[waits] != pauses[0] {
+					t.Fatalf("pause %d0 s, without waits %d0 s", pauses[waits], pauses[0])
+				}
+			})
+		}
 	}
 }
 

@@ -411,7 +411,7 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 		}
 		settleCtx, cancel := terminalOutcomeContext(parentCtx)
 		defer cancel()
-		p.failRound(settleCtx, task, terminalFailure, err)
+		p.settleFailedAttempt(settleCtx, task, err)
 		return
 	}
 	execCtx, stopHeartbeat := p.workerClaimContext(parentCtx, task)
@@ -446,13 +446,7 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 		workerPollerLog.Warn("worker execute failed", "job_id", task.ID, "agent_type", task.AgentType, "err", err)
 		settleCtx, cancel := terminalOutcomeContext(parentCtx)
 		defer cancel()
-		if workerAttemptRetryable(task, err) {
-			if won, _ := p.commitTerminal(settleCtx, task, terminalAttemptRetry, func() (bool, error) { return p.Queue.Retry(settleCtx, task, err) }); won {
-				workerPollerLog.Info("worker attempt returned to queue", "job_id", task.ID, "agent_type", task.AgentType, "attempt", task.Attempt)
-			}
-			return
-		}
-		p.failRound(settleCtx, task, terminalFailure, err)
+		p.settleFailedAttempt(settleCtx, task, err)
 		return
 	}
 	if strings.TrimSpace(result.Status) == string(api.WorkerStatusWaiting) {
@@ -486,16 +480,7 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 			"job_id", task.ID, "agent_type", task.AgentType, "error", commitErr)
 		failCtx, cancelFail := terminalOutcomeContext(parentCtx)
 		defer cancelFail()
-		if workerAttemptRetryable(task, commitErr) {
-			if retryWon, _ := p.commitTerminal(failCtx, task, terminalCompletionRetry, func() (bool, error) {
-				return p.Queue.Retry(failCtx, task, commitErr)
-			}); retryWon {
-				workerPollerLog.Info("worker attempt returned to queue after completion failure",
-					"job_id", task.ID, "agent_type", task.AgentType, "attempt", task.Attempt)
-			}
-			return
-		}
-		p.failRound(failCtx, task, terminalCompletionFailure, commitErr)
+		p.settleFailedAttempt(failCtx, task, commitErr)
 		return
 	}
 	workerPollerLog.Info("worker execute complete",
@@ -504,6 +489,27 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 		"status", result.Status,
 	)
 	p.publishCommittedOutcome(settleCtx, task.ID)
+}
+
+// settleFailedAttempt returns the job to the queue, or fails it and publishes that. A failure first ends
+// the round's background programs; while they cannot be ended the claim is left to expire, and recovery
+// settles the job.
+func (p *LocalWorkerPoller) settleFailedAttempt(ctx context.Context, task *api.WorkerTask, runErr error) {
+	var returned bool
+	won, _ := p.commitTerminal(ctx, task, terminalFailedAttempt, func() (won bool, err error) {
+		won, returned, err = settleFailedClaim(ctx, p.Queue, p.Tasks, task, runErr, func() error {
+			releaseCtx := bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted)
+			return p.Executor.AbortWorkerRuntime(releaseCtx, *task)
+		})
+		return won, err
+	})
+	switch {
+	case !won:
+	case returned:
+		workerPollerLog.Info("worker attempt returned to queue", "job_id", task.ID, "agent_type", task.AgentType, "attempt", task.Attempt)
+	default:
+		p.publishCommittedOutcome(ctx, task.ID)
+	}
 }
 
 // Cancellation releases retained runtime after execution exits and before workspace cleanup.
@@ -561,11 +567,8 @@ func (p *LocalWorkerPoller) claimCancellationSettlement(ctx context.Context, tas
 type terminalAction string
 
 const (
-	terminalFailure            terminalAction = "failure"
-	terminalAttemptRetry       terminalAction = "attempt retry"
+	terminalFailedAttempt      terminalAction = "failed attempt"
 	terminalCompletion         terminalAction = "completion"
-	terminalCompletionRetry    terminalAction = "completion retry"
-	terminalCompletionFailure  terminalAction = "completion failure"
 	terminalCancellationIntent terminalAction = "cancellation intent"
 	terminalCancellation       terminalAction = "cancellation"
 )
@@ -678,23 +681,7 @@ func (p *LocalWorkerPoller) recoverExecute(ctx context.Context, task *api.Worker
 		return
 	}
 	if cur, ok := p.Tasks.Get(task.ID); !ok || cur.Status == api.WorkerStatusRunning {
-		p.failRound(settleCtx, task, terminalFailure, err)
-	}
-}
-
-// failRound ends the round's background programs, so that they cannot write
-// while its files are saved, and records the failure. When they cannot be ended
-// the claim is left to expire, and recovery settles the job.
-func (p *LocalWorkerPoller) failRound(ctx context.Context, task *api.WorkerTask, action terminalAction, cause error) {
-	releaseCtx := bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted)
-	if err := p.Executor.AbortWorkerRuntime(releaseCtx, *task); err != nil {
-		workerPollerLog.Warn("failed worker runtime release deferred", "job_id", task.ID, "error", err)
-		return
-	}
-	if won, _ := p.commitTerminal(ctx, task, action, func() (bool, error) {
-		return p.Queue.Fail(ctx, task, cause)
-	}); won {
-		p.publishCommittedOutcome(ctx, task.ID)
+		p.settleFailedAttempt(settleCtx, task, &PermanentExecutionError{Err: err})
 	}
 }
 

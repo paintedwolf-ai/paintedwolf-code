@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -192,17 +191,10 @@ func recheckContinuationAdmission(ctx context.Context, store *SQLStore, task *ap
 
 // Cancel aborts or settles a canceled worker.
 func (q *SQLQueue) Cancel(ctx context.Context, jobID string, result *api.WorkerResult) error {
-	_, err := q.CancelTransition(ctx, jobID, result, nil)
-	return err
-}
-
-// CancelTransition aborts or settles a canceled worker and reports whether this
-// call won the cancellation transition.
-func (q *SQLQueue) CancelTransition(ctx context.Context, jobID string, result *api.WorkerResult, abort *workerrecords.JobAbort) (bool, error) {
 	if err := q.StopExecution(ctx, jobID); err != nil {
-		return false, err
+		return err
 	}
-	return finishCanceledTransition(ctx, q, jobID, result, abort)
+	return q.FinishCanceled(ctx, jobID, result)
 }
 
 // StopExecution retains the workspace until runtime has released it.
@@ -334,28 +326,22 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 	return won, err
 }
 
-// FinishCanceled records cancellation after execution exits and its runtime settled.
+// FinishCanceled settles a stopped round. What it changed is published while its view is held, so
+// the changes stay with its result; then the runtime is released and the result recorded.
 func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
-	_, err := finishCanceledTransition(ctx, q, jobID, result, nil)
-	return err
-}
-
-// finishCanceledTransition settles a stopped round. What it changed is published while its view is
-// held, so the changes stay with its result; then the runtime is released and the result recorded.
-func finishCanceledTransition(ctx context.Context, q *SQLQueue, jobID string, result *api.WorkerResult, abort *workerrecords.JobAbort) (bool, error) {
 	task, ok, err := q.reads.ReadTask(ctx, jobID)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if !ok {
-		return false, fmt.Errorf("job not found: %s", jobID)
+		return fmt.Errorf("job not found: %s", jobID)
 	}
 	if task.Status.IsTerminal() {
-		return false, nil
+		return nil
 	}
 	kept, err := q.Branches.keepStoppedChanges(ctx, task)
 	if err != nil {
-		return false, err
+		return err
 	}
 	q.mu.Lock()
 	deps := q.cancelReports
@@ -363,7 +349,7 @@ func finishCanceledTransition(ctx context.Context, q *SQLQueue, jobID string, re
 	if result == nil {
 		stop, err := workerrecords.ReadJobStop(ctx, q.store.queries, jobID)
 		if err != nil {
-			return false, err
+			return err
 		}
 		reason := ""
 		if stop != nil {
@@ -378,10 +364,10 @@ func finishCanceledTransition(ctx context.Context, q *SQLQueue, jobID string, re
 	q.Branches.recordStoppedChanges(ctx, task, kept, result)
 	recovered, err := q.Branches.releaseStoppedRuntime(ctx, task)
 	if err != nil {
-		return false, err
+		return err
 	}
 	q.Branches.recordRecoveredChanges(ctx, task, recovered, result)
-	return commitCanceled(ctx, q, task, result, kept.checkpointID, abort)
+	return commitCanceled(ctx, q, task, result, kept.checkpointID)
 }
 
 // ReleaseAdmitted makes a job enqueued held claimable once its worker round
@@ -415,17 +401,17 @@ func (q *SQLQueue) Hold(ctx context.Context, jobID string) error {
 	return nil
 }
 
-func commitCanceled(ctx context.Context, q *SQLQueue, task *api.WorkerTask, result *api.WorkerResult, checkpointID string, abort *workerrecords.JobAbort) (bool, error) {
+func commitCanceled(ctx context.Context, q *SQLQueue, task *api.WorkerTask, result *api.WorkerResult, checkpointID string) error {
 	var won bool
 	var next settlementOutcome
 	if err := q.Branches.retryOnFullDisk(func() (err error) {
-		won, next, err = q.store.cancelJob(ctx, task.ID, result, checkpointID, abort)
+		won, next, err = q.store.cancelJob(ctx, task.ID, result, checkpointID)
 		return err
 	}); err != nil {
-		return false, err
+		return err
 	}
 	if !won {
-		return false, nil
+		return nil
 	}
 	if checkpointID == "" {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
@@ -435,5 +421,5 @@ func commitCanceled(ctx context.Context, q *SQLQueue, task *api.WorkerTask, resu
 		q.changes.byID(ctx, next.nextJobID)
 	}
 	q.outcomes.raise()
-	return true, nil
+	return nil
 }
