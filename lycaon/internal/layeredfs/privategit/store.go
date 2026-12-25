@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -173,9 +174,9 @@ func (s *RetainedObjectStore) RetainForView(viewID string, oids []string) (strin
 	return createStoreLease(s, LeaseView, viewID, oids)
 }
 
-// RetainForCheckpoint creates an immutable checkpoint retention lease.
+// RetainForCheckpoint creates or extends the single checkpoint retention lease for checkpointID.
 func (s *RetainedObjectStore) RetainForCheckpoint(checkpointID string, oids []string) (string, error) {
-	return createStoreLease(s, LeaseCheckpoint, checkpointID, oids)
+	return retainCheckpointLease(s, checkpointID, oids)
 }
 
 // RetainForStackedChild creates an active lease for a stacked child workspace over a checkpoint.
@@ -183,14 +184,7 @@ func (s *RetainedObjectStore) RetainForStackedChild(childViewID, parentCheckpoin
 	return createStoreLease(s, LeaseStackedChild, childViewID+":"+parentCheckpointID, oids)
 }
 
-func createStoreLease(s *RetainedObjectStore, kind LeaseKind, holder string, oids []string) (string, error) {
-	if strings.TrimSpace(holder) == "" {
-		return "", fmt.Errorf("privategit: lease holder is required")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.nextLease++
-	id := fmt.Sprintf("lease-%s-%06d", kind, s.nextLease)
+func resolveLeaseTargetsLocked(s *RetainedObjectStore, oids []string) (map[string]struct{}, map[string]struct{}) {
 	oidSet := make(map[string]struct{}, len(oids))
 	packSet := make(map[string]struct{})
 	for _, raw := range oids {
@@ -228,6 +222,63 @@ func createStoreLease(s *RetainedObjectStore, kind LeaseKind, holder string, oid
 			packSet[packName] = struct{}{}
 		}
 	}
+	return oidSet, packSet
+}
+
+func retainCheckpointLease(s *RetainedObjectStore, checkpointID string, oids []string) (string, error) {
+	if strings.TrimSpace(checkpointID) == "" {
+		return "", fmt.Errorf("privategit: lease holder is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	oidSet, packSet := resolveLeaseTargetsLocked(s, oids)
+	var existing *leaseRecord
+	for _, rec := range s.leases {
+		if rec != nil && rec.kind == LeaseCheckpoint && rec.holder == checkpointID {
+			if existing == nil || rec.id < existing.id {
+				existing = rec
+			}
+		}
+	}
+	if existing == nil {
+		return createStoreLeaseLocked(s, LeaseCheckpoint, checkpointID, oidSet, packSet)
+	}
+	updated := &leaseRecord{
+		id:     existing.id,
+		kind:   existing.kind,
+		holder: existing.holder,
+		oids:   maps.Clone(existing.oids),
+		packs:  maps.Clone(existing.packs),
+	}
+	if updated.oids == nil {
+		updated.oids = make(map[string]struct{}, len(oidSet))
+	}
+	if updated.packs == nil {
+		updated.packs = make(map[string]struct{}, len(packSet))
+	}
+	maps.Copy(updated.oids, oidSet)
+	maps.Copy(updated.packs, packSet)
+	if err := persistStoreLeaseRecordLocked(s, updated); err != nil {
+		return "", err
+	}
+	s.leases[existing.id] = updated
+	delete(s.releasedLeases, existing.id)
+	return existing.id, nil
+}
+
+func createStoreLease(s *RetainedObjectStore, kind LeaseKind, holder string, oids []string) (string, error) {
+	if strings.TrimSpace(holder) == "" {
+		return "", fmt.Errorf("privategit: lease holder is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	oidSet, packSet := resolveLeaseTargetsLocked(s, oids)
+	return createStoreLeaseLocked(s, kind, holder, oidSet, packSet)
+}
+
+func createStoreLeaseLocked(s *RetainedObjectStore, kind LeaseKind, holder string, oidSet, packSet map[string]struct{}) (string, error) {
+	s.nextLease++
+	id := fmt.Sprintf("lease-%s-%06d", kind, s.nextLease)
 	rec := &leaseRecord{
 		id:     id,
 		kind:   kind,
@@ -247,12 +298,16 @@ func createStoreLease(s *RetainedObjectStore, kind LeaseKind, holder string, oid
 func (s *RetainedObjectStore) ReleaseLease(leaseID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return releaseLeaseLocked(s, leaseID)
+}
+
+func releaseLeaseLocked(s *RetainedObjectStore, leaseID string) error {
 	if _, ok := parseValidLeaseID(leaseID, ""); !ok {
-		return fmt.Errorf("privategit: unknown or already released lease %q", leaseID)
+		return fmt.Errorf("%w: unknown or already released lease %q", ErrLeaseNotFound, leaseID)
 	}
 	_, inMem := s.leases[leaseID]
 	if _, wasReleased := s.releasedLeases[leaseID]; wasReleased && !inMem {
-		return fmt.Errorf("privategit: unknown or already released lease %q", leaseID)
+		return fmt.Errorf("%w: unknown or already released lease %q", ErrLeaseNotFound, leaseID)
 	}
 	removeFn := s.removeLeaseRecordFn
 	if removeFn == nil {
@@ -264,7 +319,7 @@ func (s *RetainedObjectStore) ReleaseLease(leaseID string) error {
 			return fmt.Errorf("privategit: remove persisted lease %q: %w", leaseID, diskErr)
 		}
 		if !inMem {
-			return fmt.Errorf("privategit: unknown or already released lease %q", leaseID)
+			return fmt.Errorf("%w: unknown or already released lease %q", ErrLeaseNotFound, leaseID)
 		}
 	}
 	delete(s.leases, leaseID)
