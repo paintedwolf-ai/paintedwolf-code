@@ -159,3 +159,41 @@ func TestComposingProgressReconnectAndRetirement(t *testing.T) {
 		t.Fatalf("after retirement=%+v", got)
 	}
 }
+
+// A reader that has not yet taken Done from an ended attempt still receives
+// Done when a new attempt starts under the same message ID, while a reader
+// subscribed for the new attempt receives its counts and its own Done.
+func TestDoneBelongsToTheEndedAttempt(t *testing.T) {
+	const sessionID, messageID = "chat", "draft"
+	mgr := New()
+
+	first, unsubFirst := mgr.Subscribe(messageID)
+	mgr.SetActive(sessionID, messageID, 1)
+	mgr.CacheComposing(sessionID, messageID, 32)
+	mgr.Finish(sessionID)
+
+	second, unsubSecond := mgr.Subscribe(messageID)
+	defer unsubSecond()
+	mgr.SetActive(sessionID, messageID, 2)
+	mgr.CacheComposing(sessionID, messageID, 64)
+
+	if frame := <-first; !frame.Done || frame.ComposingTokens != 0 {
+		t.Fatalf("first reader got %+v, want Done from ended attempt", frame)
+	}
+	select {
+	case extra := <-first:
+		t.Fatalf("first reader received extra frame %+v from new attempt", extra)
+	default:
+	}
+
+	if frame := <-second; frame.Done || frame.ComposingTokens != 64 {
+		t.Fatalf("second reader got %+v, want count 64 from new attempt", frame)
+	}
+
+	// Unsubscribing the already-removed reader must be harmless and not disturb the new attempt.
+	unsubFirst()
+	mgr.Finish(sessionID)
+	if frame := <-second; !frame.Done {
+		t.Fatalf("second reader got %+v, want Done", frame)
+	}
+}

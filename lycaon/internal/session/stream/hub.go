@@ -98,5 +98,9 @@ func (m *State) signalDone(messageID string) {
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
 	delete(hub.composing, messageID)
-	hub.deliver(messageID, Frame{Done: true})
+	subs := hub.subs[messageID]
+	delete(hub.subs, messageID)
+	for sub := range subs {
+		sub.deliver(Frame{Done: true})
+	}
 }
