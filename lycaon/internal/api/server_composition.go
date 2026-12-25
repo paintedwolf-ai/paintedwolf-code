@@ -217,10 +217,7 @@ func (s *Server) observeDependencies(deps Dependencies) {
 	}
 	deps.Source.EditorDocuments.SetOnChange(func(ctx context.Context, change editordoc.Change) {
 		s.Routes.Activity.EditorDocumentChanged(ctx, change)
-		if change.Document == nil {
-			return
-		}
-		s.Sources.Editor.PublishEditorDocument(ctx, change.Document.ProjectID, change.Document.ID, change.ContentChanged)
+		s.Sources.Editor.PublishEditorDocumentChange(ctx, change)
 	})
 }
 
