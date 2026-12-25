@@ -3,7 +3,6 @@ package queryengine
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"slices"
 )
 
@@ -15,20 +14,20 @@ func (e *Engine) EndStoppedSessionsTx(ctx context.Context, tx *sql.Tx, sessionID
 		return nil
 	}
 	return e.store.EndSessionsTx(ctx, tx, sessionIDs, TerminalSessionStopped, func(sub *Subscription) DeliveryEnvelope {
-		return e.buildOwedTerminalNotice(sub, TerminalSessionStopped)
+		return e.fires.terminalNotice(sub, TerminalSessionStopped)
 	})
 }
 
 // SessionsStopped follows a committed EndStoppedSessionsTx in memory and offers
 // what the ended subscriptions still owe. Repeating it changes nothing.
 func (e *Engine) SessionsStopped(ctx context.Context, sessionIDs []string) error {
-	e.mu.Lock()
-	for _, sub := range e.subsByID {
+	e.live.mu.Lock()
+	for _, sub := range e.live.byID {
 		if sub.State != StateTerminal && slices.Contains(sessionIDs, sub.Route.SessionID) {
-			e.terminateLocked(sub, TerminalSessionStopped)
+			e.live.terminateLocked(sub, TerminalSessionStopped)
 		}
 	}
-	e.mu.Unlock()
+	e.live.mu.Unlock()
 	if e.store == nil {
 		return nil
 	}
@@ -40,24 +39,9 @@ func (e *Engine) SessionsStopped(ctx context.Context, sessionIDs []string) error
 		if !slices.Contains(sessionIDs, env.RecipientSessionID) {
 			continue
 		}
-		if sub, ok := e.Subscription(env.WatchID); ok {
-			e.deliverOrRetry(ctx, sub, env)
+		if sub, ok := e.live.byWatch(env.WatchID); ok {
+			e.deliveries.offer(ctx, sub, env)
 		}
 	}
 	return nil
-}
-
-// adoptStoredEnd ends sub in memory for the reason the store gives, when err
-// says that it has ended there.
-func (e *Engine) adoptStoredEnd(sub *Subscription, err error) bool {
-	var ended *endedError
-	if !errors.As(err, &ended) {
-		return false
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if sub.State != StateTerminal {
-		e.terminateLocked(sub, ended.reason)
-	}
-	return true
 }

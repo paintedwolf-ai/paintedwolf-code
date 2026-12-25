@@ -76,6 +76,25 @@ func TestEveryRowIsToldOnceWithinTheByteLimits(t *testing.T) {
 	}
 }
 
+// What the source kept from before the registration is told to its end, also when
+// nothing is written afterwards.
+func TestARetainedBacklogIsToldWithoutAnotherWrite(t *testing.T) {
+	for _, rows := range []int{0, 1, OccurrencePageSize, OccurrencePageSize + 1, 3 * OccurrencePageSize} {
+		t.Run(fmt.Sprint(rows), func(t *testing.T) {
+			j := newJourney(t, sqlshape.ModeOccurrence)
+			j.since = sqlshape.SinceRetained
+			for range rows {
+				j.write()
+			}
+			j.register()
+			j.settle()
+			if !slices.Equal(j.told, upTo(rows)) {
+				t.Fatalf("told %d rows of %d", len(j.told), rows)
+			}
+		})
+	}
+}
+
 // A fire that is read while the engine counts what is unread gives the held
 // watch its turn.
 func TestAFireReadDuringTheCountIsNotMissed(t *testing.T) {

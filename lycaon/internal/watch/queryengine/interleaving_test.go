@@ -44,6 +44,8 @@ type journey struct {
 	wide int
 	// kept leaves the fires unread.
 	kept bool
+	// since says where a watch for occurrences starts.
+	since sqlshape.Since
 	// repeats makes a condition tell again each time it starts to hold.
 	repeats bool
 	// elapsed also meets the condition once this much time passed since the last
@@ -301,7 +303,7 @@ func (j *journey) register() {
 		case sqlshape.ModeChange:
 			in.Request.On, in.Request.Keys = []sqlshape.Transition{sqlshape.TransitionAdded}, []string{"id"}
 		case sqlshape.ModeOccurrence:
-			in.Request.SQL = "SELECT seq, epoch FROM source"
+			in.Request.SQL, in.Request.Since = "SELECT seq, epoch FROM source", j.since
 		case sqlshape.ModeSatisfied:
 		}
 		if j.elapsed > 0 {

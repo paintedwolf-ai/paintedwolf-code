@@ -586,9 +586,9 @@ INSERT INTO watch_query_subscriptions (
 		sub.Route.ProjectID, sub.Route.SessionID, sub.Route.OwnerID, sub.Route.Role, sub.Route.VisibilityFingerprint, sub.Route.RootID, sub.Route.BaselineID, f.includedResultsJSON, sub.CatalogVersion,
 		sub.Request.SQL, f.normalized, sub.Request.Database, string(sub.Request.Mode), f.paramsJSON, f.attachedJSON, f.onJSON, f.keysJSON, string(sub.Request.Since),
 		boolToInt(sub.Repeat), string(deliveryMode), f.expiresAt, boolToInt(sub.Standing), string(sub.State), string(sub.Terminal),
-		f.posJSON, boolToInt(sub.Complete), boolToInt(sub.Armed), f.msJSON, f.keyedJSON, hex.EncodeToString(sub.ResultDigest[:]),
-		sub.OccurrenceEpoch, sub.ExaminedThrough, sub.DeliveredThrough, f.pendingJSON,
-		sub.ConsecutiveSQLFailures, sub.ContentionRetryIdx, sub.AnchorTime.UTC().Format(time.RFC3339Nano), sub.LastEvalID, sub.LastBootID, f.now,
+		f.posJSON, boolToInt(sub.Complete), boolToInt(sub.Armed), f.msJSON, f.keyedJSON, hex.EncodeToString(sub.Baseline.Digest[:]),
+		sub.Occurrences.Epoch, sub.Occurrences.ExaminedThrough, sub.Occurrences.DeliveredThrough, f.pendingJSON,
+		sub.Retry.SQLFailures, sub.Retry.Contentions, sub.AnchorTime.UTC().Format(time.RFC3339Nano), sub.LastEvalID, sub.LastBootID, f.now,
 	)
 	return err
 }
@@ -627,9 +627,9 @@ UPDATE watch_query_subscriptions SET
     updated_at = ?23
 WHERE watch_id = ?24 AND state != 'terminal'`,
 		sub.Route.VisibilityFingerprint, sub.Route.RootID, sub.Route.BaselineID, f.includedResultsJSON, sub.CatalogVersion, string(sub.State), string(sub.Terminal),
-		f.posJSON, boolToInt(sub.Complete), boolToInt(sub.Armed), f.msJSON, f.keyedJSON, hex.EncodeToString(sub.ResultDigest[:]),
-		sub.OccurrenceEpoch, sub.ExaminedThrough, sub.DeliveredThrough, f.pendingJSON,
-		sub.ConsecutiveSQLFailures, sub.ContentionRetryIdx, sub.AnchorTime.UTC().Format(time.RFC3339Nano), sub.LastEvalID, sub.LastBootID, f.now,
+		f.posJSON, boolToInt(sub.Complete), boolToInt(sub.Armed), f.msJSON, f.keyedJSON, hex.EncodeToString(sub.Baseline.Digest[:]),
+		sub.Occurrences.Epoch, sub.Occurrences.ExaminedThrough, sub.Occurrences.DeliveredThrough, f.pendingJSON,
+		sub.Retry.SQLFailures, sub.Retry.Contentions, sub.AnchorTime.UTC().Format(time.RFC3339Nano), sub.LastEvalID, sub.LastBootID, f.now,
 		sub.WatchID,
 	)
 	if err != nil {

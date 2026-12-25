@@ -521,9 +521,9 @@ func TestDefaultRetainPendingFactsAndDurableOwedTerminalNotice(t *testing.T) {
 	if sub.State == StateTerminal {
 		t.Fatalf("live sub must NOT become terminal when CancelWithNoticeAtomic failed")
 	}
-	if !sub.PendingEval || sub.PendingVisReason != VisReadGrantChanged || sub.PendingNewRoute == nil || sub.PendingNewRoute.VisibilityFingerprint != "vis-revoked" {
+	if !sub.Pending.Eval || sub.Pending.VisReason != VisReadGrantChanged || sub.Pending.NewRoute == nil || sub.Pending.NewRoute.VisibilityFingerprint != "vis-revoked" {
 		t.Fatalf("defer MUST retain full pending visibility facts on failed terminal cancel, got pending=%v vis=%q route=%+v",
-			sub.PendingEval, sub.PendingVisReason, sub.PendingNewRoute)
+			sub.Pending.Eval, sub.Pending.VisReason, sub.Pending.NewRoute)
 	}
 
 	// 2. Store heals, but delivery transport fails: terminal state + owed notice

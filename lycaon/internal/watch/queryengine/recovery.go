@@ -3,7 +3,6 @@ package queryengine
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/watch"
@@ -20,7 +19,7 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 	if e.store == nil {
 		return 0, nil
 	}
-	if e.evaluator == nil || e.catalog == nil {
+	if e.authority.evaluator == nil || e.authority.catalog == nil {
 		return 0, ErrAuthorityUnavailable
 	}
 	subs, err := e.store.LoadSubscriptions(ctx)
@@ -51,11 +50,11 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 		return live, err
 	}
 	for _, env := range fires {
-		if sub, ok := e.Subscription(env.WatchID); ok {
-			e.deliverOrRetry(ctx, sub, env)
+		if sub, ok := e.live.byWatch(env.WatchID); ok {
+			e.deliveries.offer(ctx, sub, env)
 		}
 	}
-	e.scheduled()
+	e.live.scheduled()
 	return live, nil
 }
 
@@ -65,35 +64,35 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 // indexed, so that a wait finds the fires it still owes; taking one rechecks
 // authority. The watch of a wait ends, since its program is gone.
 func (e *Engine) restoreSubscription(ctx context.Context, sub *Subscription) error {
-	e.mu.Lock()
-	e.indexLocked(sub)
+	e.live.mu.Lock()
+	e.live.addLocked(sub)
 	if sub.State == StateTerminal {
-		e.mu.Unlock()
+		e.live.mu.Unlock()
 		return nil
 	}
 	if sub.DeliveryMode == DeliverToWait {
-		e.mu.Unlock()
+		e.live.mu.Unlock()
 		return e.Cancel(ctx, sub.WatchID)
 	}
 	if sub.Unreadable != nil {
-		e.mu.Unlock()
+		e.live.mu.Unlock()
 		slog.ErrorContext(ctx, "restore watched query", "watch_id", sub.WatchID, "error", sub.Unreadable)
-		_, err := e.endWithNotice(ctx, sub, TerminalUnreadable)
+		_, err := e.deliveries.storeEnd(ctx, sub, TerminalUnreadable)
 		return err
 	}
 	if !sub.ExpiresAt.IsZero() {
-		e.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, sub.ExpiresAt)
+		e.live.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, sub.ExpiresAt)
 	}
-	sub.PendingEval = true
-	e.mu.Unlock()
+	sub.Pending.Eval = true
+	e.live.mu.Unlock()
 
 	err := e.admit(ctx, sub)
 	switch {
 	case errors.Is(err, ErrAuthorityRevoked):
-		_, err := e.endWithNotice(ctx, sub, revocationReason(err))
+		_, err := e.deliveries.storeEnd(ctx, sub, revocationReason(err))
 		return err
 	case err != nil:
-		e.postpone(sub)
+		e.live.postpone(sub)
 	}
 	return nil
 }
@@ -101,10 +100,10 @@ func (e *Engine) restoreSubscription(ctx context.Context, sub *Subscription) err
 // admitRestored readmits a restored subscription whose authority could not be
 // read before. It returns false while that lasts and when the authority is gone.
 func (e *Engine) admitRestored(ctx context.Context, watchID string) bool {
-	e.mu.Lock()
-	sub := e.subsByID[watchID]
+	e.live.mu.Lock()
+	sub := e.live.byID[watchID]
 	admitted := sub != nil && sub.Analysis != nil
-	e.mu.Unlock()
+	e.live.mu.Unlock()
 	if sub == nil || admitted {
 		return admitted
 	}
@@ -113,69 +112,24 @@ func (e *Engine) admitRestored(ctx context.Context, watchID string) bool {
 		return true
 	}
 	// Set first, so that an end that cannot be stored is not tried at once.
-	e.postpone(sub)
-	e.handleAuthorityFailure(ctx, sub, err)
+	e.live.postpone(sub)
+	e.evaluations.authorityFailed(ctx, sub, err)
 	return false
 }
 
 // admit rechecks a restored subscription against its live route.
 func (e *Engine) admit(ctx context.Context, sub *Subscription) error {
-	route, err := e.resolveLiveRoute(ctx, sub)
+	route, err := e.authority.route(ctx, sub)
 	if err != nil {
 		return err
 	}
-	analysis, err := e.readmit(ctx, route, sub.Request)
+	analysis, err := e.authority.readmit(ctx, route, sub.Request)
 	if err != nil {
 		return err
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	e.live.mu.Lock()
+	defer e.live.mu.Unlock()
 	sub.Analysis = analysis
 	sub.StatementHash = StatementHashWithDB(sub.Request.Database, analysis.NormalizedSQL, analysis.Mode, sub.Request.Params, sub.Request.Attached)
 	return nil
-}
-
-// postpone leaves sub as it is until its authority may be readable again.
-func (e *Engine) postpone(sub *Subscription) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	sub.RetryAt = e.clock.Now().Add(retryDelays[len(retryDelays)-1])
-}
-
-func revocationReason(err error) TerminalReason {
-	if errors.Is(err, errRelationRemoved) {
-		return TerminalRelationRemoved
-	}
-	return TerminalAuthorityLost
-}
-
-func (e *Engine) resolveLiveRoute(ctx context.Context, sub *Subscription) (RouteContext, error) {
-	if e.liveRouteResolver != nil {
-		return e.liveRouteResolver(ctx, sub)
-	}
-	return sub.Route, nil
-}
-
-func (e *Engine) buildOwedTerminalNotice(sub *Subscription, reason TerminalReason) DeliveryEnvelope {
-	mode := sub.Request.Mode
-	if sub.Analysis != nil {
-		mode = sub.Analysis.Mode
-	}
-	return DeliveryEnvelope{
-		Handle:                sub.Handle,
-		WatchID:               sub.WatchID,
-		StatementHash:         sub.StatementHash,
-		Mode:                  mode,
-		Reason:                DeliveryTerminal,
-		TerminalReason:        reason,
-		ExceededLimit:         sub.exceededLimit,
-		PositionToken:         opaquePositionToken(sub.Position, sub.LastEvalID),
-		Complete:              sub.Complete,
-		VisibilityFingerprint: sub.Route.VisibilityFingerprint,
-		RecipientSessionID:    sub.Route.SessionID,
-		RecipientOwnerID:      sub.Route.OwnerID,
-		CapturedBootID:        e.bootID,
-		PresentationID:        fmt.Sprintf("pres_term_%s_%s", sub.WatchID, reason),
-		DeliveredAt:           e.clock.Now(),
-	}
 }

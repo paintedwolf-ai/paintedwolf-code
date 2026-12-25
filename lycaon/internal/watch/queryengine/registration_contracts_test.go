@@ -614,25 +614,25 @@ func TestAnUndeliveredFireIsReauthorizedAndKeptUntilItIsTaken(t *testing.T) {
 	}
 
 	liveErr = ErrAuthorityOutage
-	eng.deliverOrRetry(ctx, sub, insert("pres-park-1"))
+	eng.deliveries.offer(ctx, sub, insert("pres-park-1"))
 	if len(sub.Undelivered) != 1 || len(delivered) != 0 {
 		t.Fatalf("after an outage %d fires wait and %d were delivered", len(sub.Undelivered), len(delivered))
 	}
 	liveErr = nil
 	failDelivery.Store(true)
-	eng.retryDeliveries(ctx, "w-park")
+	eng.deliveries.retry(ctx, "w-park")
 	if len(sub.Undelivered) != 1 || len(delivered) != 0 {
 		t.Fatalf("after a failed delivery %d fires wait and %d were delivered", len(sub.Undelivered), len(delivered))
 	}
 	failDelivery.Store(false)
-	eng.retryDeliveries(ctx, "w-park")
+	eng.deliveries.retry(ctx, "w-park")
 	if len(sub.Undelivered) != 0 || len(delivered) != 1 {
 		t.Fatalf("after recovery %d fires wait and %d were delivered", len(sub.Undelivered), len(delivered))
 	}
 
 	liveErr = ErrAuthorityRevoked
-	eng.deliverOrRetry(ctx, sub, insert("pres-park-revoked"))
-	if len(sub.Undelivered) != 0 || len(delivered) != 1 || !sub.PendingEval {
-		t.Fatalf("a revoked fire: %d wait, %d delivered, evaluation pending %t", len(sub.Undelivered), len(delivered), sub.PendingEval)
+	eng.deliveries.offer(ctx, sub, insert("pres-park-revoked"))
+	if len(sub.Undelivered) != 0 || len(delivered) != 1 || !sub.Pending.Eval {
+		t.Fatalf("a revoked fire: %d wait, %d delivered, evaluation pending %t", len(sub.Undelivered), len(delivered), sub.Pending.Eval)
 	}
 }

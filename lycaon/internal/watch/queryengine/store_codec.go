@@ -85,8 +85,8 @@ func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
 	}
 	f.posJSON = string(b)
 
-	msMap := make(map[string]int, len(sub.Multiset))
-	for h, c := range sub.Multiset {
+	msMap := make(map[string]int, len(sub.Baseline.Rows))
+	for h, c := range sub.Baseline.Rows {
 		msMap[hex.EncodeToString(h[:])] = c
 	}
 	b, err = json.Marshal(msMap)
@@ -95,8 +95,8 @@ func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
 	}
 	f.msJSON = string(b)
 
-	keyedMap := make(map[string]persistedKeyedEntry, len(sub.Keyed))
-	for kh, ke := range sub.Keyed {
+	keyedMap := make(map[string]persistedKeyedEntry, len(sub.Baseline.Keyed))
+	for kh, ke := range sub.Baseline.Keyed {
 		keyedMap[hex.EncodeToString(kh[:])] = persistedKeyedEntry{
 			RowHash:   hex.EncodeToString(ke.RowHash[:]),
 			KeyValues: ke.KeyValues,
@@ -108,8 +108,8 @@ func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
 	}
 	f.keyedJSON = string(b)
 
-	pending := make([]Row, len(sub.PendingOccRows))
-	for i, r := range sub.PendingOccRows {
+	pending := make([]Row, len(sub.Occurrences.Owed))
+	for i, r := range sub.Occurrences.Owed {
 		// Never persist raw row bodies in watch_query_subscriptions.pending_occ_json;
 		// keep only durable occurrence key metadata.
 		pending[i] = Row{
@@ -195,7 +195,7 @@ func prepareEnvelopeForPersistence(ctx context.Context, tx Execer, env DeliveryE
 // scanSubscriptionRow reads one stored subscription. One whose stored state does
 // not decode is returned with the reason in Unreadable.
 func scanSubscriptionRow(rows *sql.Rows) (*Subscription, error) {
-	sub := &Subscription{Position: NewPositionVector(), Multiset: RowMultiset{}, Keyed: KeyedMap{}}
+	sub := &Subscription{Position: NewPositionVector(), Baseline: Baseline{Rows: RowMultiset{}, Keyed: KeyedMap{}}}
 	var modeStr, sinceStr, stateStr, termStr string
 	var includedRaw, paramsRaw, attachedRaw, onRaw, keysRaw, posRaw, msRaw, keyedRaw, digestHex, pendingRaw string
 	var repeatInt, standingInt, completeInt, armedInt int
@@ -206,8 +206,8 @@ func scanSubscriptionRow(rows *sql.Rows) (*Subscription, error) {
 		&sub.Request.SQL, &sub.Request.Database, &modeStr, &paramsRaw, &attachedRaw, &onRaw, &keysRaw, &sinceStr,
 		&repeatInt, &sub.DeliveryMode, &expiresRaw, &standingInt, &stateStr, &termStr,
 		&posRaw, &completeInt, &armedInt, &msRaw, &keyedRaw, &digestHex,
-		&sub.OccurrenceEpoch, &sub.ExaminedThrough, &sub.DeliveredThrough, &pendingRaw,
-		&sub.ConsecutiveSQLFailures, &sub.ContentionRetryIdx, &anchorRaw, &sub.LastEvalID, &sub.LastBootID, &sub.Paused,
+		&sub.Occurrences.Epoch, &sub.Occurrences.ExaminedThrough, &sub.Occurrences.DeliveredThrough, &pendingRaw,
+		&sub.Retry.SQLFailures, &sub.Retry.Contentions, &anchorRaw, &sub.LastEvalID, &sub.LastBootID, &sub.Paused,
 	}
 	if err := rows.Scan(dest...); err != nil {
 		return nil, fmt.Errorf("scan subscription: %w", err)
@@ -271,7 +271,7 @@ func scanSubscriptionRow(rows *sql.Rows) (*Subscription, error) {
 			}
 			var h [32]byte
 			copy(h[:], b)
-			sub.Multiset[h] = c
+			sub.Baseline.Rows[h] = c
 		}
 		var keyedMap map[string]persistedKeyedEntry
 		if err := json.Unmarshal([]byte(keyedRaw), &keyedMap); err != nil {
@@ -286,16 +286,16 @@ func scanSubscriptionRow(rows *sql.Rows) (*Subscription, error) {
 			var kh, rh [32]byte
 			copy(kh[:], kb)
 			copy(rh[:], rb)
-			sub.Keyed[kh] = KeyedEntry{RowHash: rh, KeyValues: ke.KeyValues}
+			sub.Baseline.Keyed[kh] = KeyedEntry{RowHash: rh, KeyValues: ke.KeyValues}
 		}
 		if digestHex != "" {
 			b, err := hex.DecodeString(digestHex)
 			if err != nil || len(b) != 32 {
 				return fmt.Errorf("malformed result_digest for %s", sub.WatchID)
 			}
-			copy(sub.ResultDigest[:], b)
+			copy(sub.Baseline.Digest[:], b)
 		}
-		if err := json.Unmarshal([]byte(pendingRaw), &sub.PendingOccRows); err != nil {
+		if err := json.Unmarshal([]byte(pendingRaw), &sub.Occurrences.Owed); err != nil {
 			return fmt.Errorf("malformed pending_occ_json for %s: %w", sub.WatchID, err)
 		}
 		return nil

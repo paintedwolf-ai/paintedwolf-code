@@ -87,7 +87,7 @@ func TestASlowStatementHoldsUpNoOtherSession(t *testing.T) {
 }
 
 func (e *Engine) turnCount() int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return len(e.turnsLocked().sessions)
+	e.live.mu.Lock()
+	defer e.live.mu.Unlock()
+	return len(e.live.turnsLocked().sessions)
 }

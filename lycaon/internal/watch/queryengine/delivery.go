@@ -3,132 +3,96 @@ package queryengine
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
-	"strings"
 
-	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/watch"
 )
 
-// ErrAuthorityUnavailable is returned when a durable restore or a delivery
-// lacks an authoritative evaluator or catalog binding (fail closed).
-var ErrAuthorityUnavailable = errors.New("authoritative evaluator or catalog binding unavailable")
-
-// ErrAuthorityOutage distinguishes a transient storage/resolver outage from
-// durable revocation so live subscriptions are neither disclosed nor destroyed.
-var ErrAuthorityOutage = errors.New("authority resolver temporarily unavailable")
-
-// ErrAuthorityRevoked signals durable loss of principal, grant, profile,
-// workspace, or root authority for a subscription.
-var ErrAuthorityRevoked = errors.New("subscription authority revoked")
-
-// errRelationRemoved is the revocation of a statement whose relation is gone.
-var errRelationRemoved = fmt.Errorf("%w: relation removed", ErrAuthorityRevoked)
-
-// ErrVisibilityChanged is returned when the fires that wait were captured under
-// another visibility than their reader has now.
-var ErrVisibilityChanged = errors.New("waiting fires were captured under another visibility")
-
-// ErrScreeningUnavailable is returned when secret screening authority is
-// missing; persistable rows must never be retained unscreened.
-var ErrScreeningUnavailable = errors.New("secret screening authority unavailable")
-
-// UnservedOutage reports the relations of a compiled statement that no owner
-// serves at the moment. The statement passed its reader's reach.
-func UnservedOutage(auth sqlshape.AuthorizerFacts) error {
-	if len(auth.Unserved) == 0 {
-		return nil
-	}
-	return fmt.Errorf("%w: no owner serves %s", ErrAuthorityOutage, strings.Join(auth.Unserved, ", "))
+// deliveries offers fires to their readers and keeps those that could not be
+// offered. It stores the end of a subscription with the notice that it owes.
+type deliveries struct {
+	live       *roster
+	authority  authority
+	fires      fireBuilder
+	store      DurableStore
+	retained   RetainedBodyStore
+	arbiter    PresentationArbiter
+	onDelivery func(DeliveryEnvelope) error
 }
 
-// readmit rechecks that route may still read what req reads. Only an answer
-// revokes: a check that failed says neither yes nor no, and is an outage.
-func (e *Engine) readmit(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest) (*sqlshape.Analysis, error) {
-	if e.evaluator == nil || e.catalog == nil {
-		return nil, ErrAuthorityUnavailable
+// offer keeps a fire that could not be offered and names when it is
+// tried again.
+func (d *deliveries) offer(ctx context.Context, sub *Subscription, fires ...DeliveryEnvelope) {
+	var undelivered []DeliveryEnvelope
+	for _, env := range fires {
+		if err := d.offerOne(ctx, sub, env); err != nil {
+			undelivered = append(undelivered, env)
+		}
 	}
-	req.ReAdmission = true
-	auth, err := e.evaluator.Authorize(ctx, route, req)
+	if len(undelivered) == 0 {
+		return
+	}
+	d.live.mu.Lock()
+	// Another fire may have failed while these were tried; these are older.
+	sub.Undelivered = append(undelivered, sub.Undelivered...)
+	d.live.deadlines.Upsert(watch.KindSubscriptionDelivery, sub.WatchID, d.live.clock.Now().Add(retryDelays[len(retryDelays)-1]))
+	d.live.mu.Unlock()
+	d.live.scheduled()
+}
+
+func (d *deliveries) retry(ctx context.Context, watchID string) {
+	d.live.mu.Lock()
+	sub := d.live.byID[watchID]
+	if sub == nil {
+		d.live.mu.Unlock()
+		return
+	}
+	fires := sub.Undelivered
+	sub.Undelivered = nil
+	d.live.mu.Unlock()
+	d.offer(ctx, sub, fires...)
+}
+
+// offerOne offers one fire under its presentation ID. An error means that the
+// fire is still owed and the next attempt offers it under the same ID.
+func (d *deliveries) offerOne(ctx context.Context, sub *Subscription, env DeliveryEnvelope) error {
+	d.live.mu.Lock()
+	withdrawn := sub.State == StateTerminal && sub.Terminal.withdrawsFires() && env.Reason != DeliveryTerminal
+	d.live.mu.Unlock()
+	if withdrawn {
+		return d.withdraw(ctx, env)
+	}
+	prepared, offer, err := d.prepare(ctx, sub, env)
+	if errors.Is(err, ErrAuthorityRevoked) {
+		prepared, offer, err = d.withholdRevoked(ctx, sub, env)
+	}
+	if err != nil || !offer {
+		return err
+	}
 	switch {
-	case isAuthorityFailure(err):
-		return nil, err
-	case err != nil:
-		return nil, fmt.Errorf("%w: %w", ErrAuthorityOutage, err)
-	case len(auth.Removed) > 0:
-		return nil, errRelationRemoved
+	case d.arbiter != nil:
+		err = d.arbiter.Present(ctx, prepared.PresentationID, prepared)
+	case d.onDelivery != nil:
+		err = d.onDelivery(prepared)
 	}
-	if err := UnservedOutage(auth); err != nil {
-		return nil, err
+	if err != nil {
+		return err
 	}
-	analysis, refusal := sqlshape.Analyze(req, e.catalog, auth)
-	switch {
-	case refusal == nil:
-		return analysis, nil
-	case refusal.Reason == sqlshape.RefusalRelationRemoved:
-		return nil, errRelationRemoved
-	default:
-		return nil, fmt.Errorf("%w: %w", ErrAuthorityRevoked, refusal)
-	}
+	return d.settle(ctx, prepared)
 }
 
-// buildEnvelope describes one fire with the rows it is about, as many as fit. The
-// caller commits it together with the evaluation that produced it.
-func (e *Engine) buildEnvelope(
-	sub *Subscription,
-	snap EvalSnapshot,
-	reason DeliveryReason,
-	rows []Row,
-	change *ChangeDescription,
-	overflow *OverflowNotice,
-) DeliveryEnvelope {
-	told, size := fittingRows(rows)
-	var columns []string
-	if told > 0 {
-		columns = snap.Columns
-	}
-	total := len(rows)
-	rows = rows[:told]
-	return DeliveryEnvelope{
-		RowBytes:              size,
-		OmittedCount:          total - told,
-		Handle:                sub.Handle,
-		WatchID:               sub.WatchID,
-		StatementHash:         sub.StatementHash,
-		Mode:                  sub.Analysis.Mode,
-		Reason:                reason,
-		PositionToken:         opaquePositionToken(snap.Position, sub.LastEvalID),
-		Complete:              snap.Complete,
-		TotalCount:            total,
-		DeliveredCount:        len(rows),
-		Change:                change,
-		Overflow:              overflow,
-		Columns:               columns,
-		Rows:                  rows,
-		Untrusted:             slices.ContainsFunc(rows, func(r Row) bool { return r.Untrusted }),
-		VisibilityFingerprint: sub.Route.VisibilityFingerprint,
-		RecipientSessionID:    sub.Route.SessionID,
-		RecipientOwnerID:      sub.Route.OwnerID,
-		CapturedBootID:        e.bootID,
-		PresentationID:        fmt.Sprintf("pres_%s_%s", sub.WatchID, uuid.NewString()),
-		DeliveredAt:           e.clock.Now(),
-	}
-}
-
-// prepareDelivery rechecks authority and visibility before a fire is offered
+// prepare rechecks authority and visibility before a fire is offered
 // and loads its rows. It returns false when an evaluation under the narrower
 // visibility replaces the fire.
-func (e *Engine) prepareDelivery(ctx context.Context, sub *Subscription, env DeliveryEnvelope) (DeliveryEnvelope, bool, error) {
+func (d *deliveries) prepare(ctx context.Context, sub *Subscription, env DeliveryEnvelope) (DeliveryEnvelope, bool, error) {
 	if env.Reason == DeliveryTerminal {
 		return env, true, nil
 	}
-	route, err := e.resolveLiveRoute(ctx, sub)
+	route, err := d.authority.route(ctx, sub)
 	if err != nil {
 		return env, false, err
 	}
-	if _, err := e.readmit(ctx, route, sub.Request); err != nil {
+	if _, err := d.authority.readmit(ctx, route, sub.Request); err != nil {
 		return env, false, err
 	}
 	if env.Reason != DeliveryBasisChanged {
@@ -136,10 +100,10 @@ func (e *Engine) prepareDelivery(ctx context.Context, sub *Subscription, env Del
 			return env, false, ErrAuthorityRevoked
 		}
 		if route.VisibilityFingerprint != env.VisibilityFingerprint {
-			return e.withholdNarrowed(ctx, sub, env, route)
+			return d.withholdNarrowed(ctx, sub, env, route)
 		}
 	}
-	if err := loadRetainedRows(ctx, e.retained, &env); err != nil {
+	if err := loadRetainedRows(ctx, d.retained, &env); err != nil {
 		return env, false, err
 	}
 	return env, true, nil
@@ -148,206 +112,166 @@ func (e *Engine) prepareDelivery(ctx context.Context, sub *Subscription, env Del
 // withholdNarrowed keeps back a fire captured under another visibility. A live
 // subscription evaluates again and replaces it; one that has ended says that its
 // basis changed.
-func (e *Engine) withholdNarrowed(ctx context.Context, sub *Subscription, env DeliveryEnvelope, route RouteContext) (DeliveryEnvelope, bool, error) {
-	if e.reconsider(sub) {
+func (d *deliveries) withholdNarrowed(ctx context.Context, sub *Subscription, env DeliveryEnvelope, route RouteContext) (DeliveryEnvelope, bool, error) {
+	if d.live.reconsider(sub) {
 		return env, false, nil
 	}
 	notice := basisChangedInPlace(env, route)
-	if e.store != nil {
-		if err := e.store.ReplaceFireWithNotice(ctx, notice); err != nil {
+	if d.store != nil {
+		if err := d.store.ReplaceFireWithNotice(ctx, notice); err != nil {
 			return env, false, err
 		}
 	}
 	return notice, true, nil
-}
-
-// reconsider has a live subscription evaluate again under what its reader may
-// see now. It returns false for one that has ended.
-func (e *Engine) reconsider(sub *Subscription) bool {
-	e.mu.Lock()
-	live := sub.State != StateTerminal
-	if live {
-		sub.PendingEval = true
-		sub.Full = false
-	}
-	e.mu.Unlock()
-	if live {
-		e.scheduled()
-	}
-	return live
-}
-
-func basisChangedInPlace(env DeliveryEnvelope, route RouteContext) DeliveryEnvelope {
-	env.Reason, env.VisibilityReason = DeliveryBasisChanged, VisReadGrantChanged
-	env.Columns, env.Rows, env.RetainedBodyHandle, env.OccurrenceKeys = nil, nil, "", nil
-	env.TotalCount, env.DeliveredCount, env.CompactedCount, env.OmittedCount, env.RowBytes = 0, 0, 0, 0, 0
-	env.Change, env.Overflow, env.Missed = nil, nil, nil
-	env.VisibilityFingerprint = route.VisibilityFingerprint
-	return env
-}
-
-// ReconsiderFires replaces the waiting fires of handle that its reader may no
-// longer see as they are: a live subscription evaluates again, and one that has
-// ended says that its basis changed.
-func (e *Engine) ReconsiderFires(ctx context.Context, reader RouteContext, handle string) error {
-	sub, err := e.AuthorizeHandle(ctx, reader, handle)
-	if err != nil {
-		return err
-	}
-	if e.reconsider(sub) || e.store == nil {
-		return nil
-	}
-	fires, err := e.staleFires(ctx, sub.WatchID, reader.VisibilityFingerprint)
-	if err != nil {
-		return err
-	}
-	for _, env := range fires {
-		if err := e.store.ReplaceFireWithNotice(ctx, basisChangedInPlace(env, reader)); err != nil {
-			return err
-		}
-	}
-	e.collectAgain(reader.SessionID)
-	return nil
-}
-
-// ReconsiderVisibility evaluates again every subscription whose reader sees
-// more or less than at its last evaluation. A wider view may already hold the
-// answer, and no data advance would tell.
-func (e *Engine) ReconsiderVisibility(ctx context.Context) {
-	e.mu.Lock()
-	var live []*Subscription
-	for _, id := range e.order {
-		if sub := e.subsByID[id]; sub != nil && sub.State != StateTerminal {
-			live = append(live, sub)
-		}
-	}
-	e.mu.Unlock()
-	changed := false
-	for _, sub := range live {
-		route, err := e.resolveLiveRoute(ctx, sub)
-		e.mu.Lock()
-		// An unreadable authority is settled by the evaluation, which retries it.
-		if err != nil || route.VisibilityFingerprint != sub.Route.VisibilityFingerprint {
-			sub.PendingEval = true
-			changed = true
-		}
-		e.mu.Unlock()
-	}
-	if changed {
-		e.scheduled()
-	}
 }
 
 // withholdRevoked drops a fire that its reader may no longer see. A live
 // subscription evaluates again and ends with its notice; one that has ended
 // says so in place of the fire.
-func (e *Engine) withholdRevoked(ctx context.Context, sub *Subscription, env DeliveryEnvelope) (DeliveryEnvelope, bool, error) {
-	e.mu.Lock()
+func (d *deliveries) withholdRevoked(ctx context.Context, sub *Subscription, env DeliveryEnvelope) (DeliveryEnvelope, bool, error) {
+	d.live.mu.Lock()
 	ended := sub.State == StateTerminal
-	e.mu.Unlock()
+	d.live.mu.Unlock()
 	if !ended {
-		if err := e.withdraw(ctx, env); err != nil {
+		if err := d.withdraw(ctx, env); err != nil {
 			return env, false, err
 		}
-		e.mu.Lock()
-		sub.PendingEval = true
-		e.mu.Unlock()
-		e.scheduled()
+		d.live.mu.Lock()
+		sub.Pending.Eval = true
+		d.live.mu.Unlock()
+		d.live.scheduled()
 		return env, false, nil
 	}
-	if err := e.dropRows(ctx, env); err != nil {
+	if err := d.dropRows(ctx, env); err != nil {
 		return env, false, err
 	}
-	notice := e.buildOwedTerminalNotice(sub, TerminalAuthorityLost)
+	notice := d.fires.terminalNotice(sub, TerminalAuthorityLost)
 	notice.PresentationID = env.PresentationID
 	return notice, true, nil
 }
 
-func (e *Engine) dropRows(ctx context.Context, env DeliveryEnvelope) error {
-	if env.RetainedBodyHandle == "" || e.retained == nil {
-		return nil
+// withdraw removes a fire that was never offered.
+func (d *deliveries) withdraw(ctx context.Context, env DeliveryEnvelope) error {
+	if err := d.dropRows(ctx, env); err != nil {
+		return err
 	}
-	return e.retained.DeleteRetainedRows(ctx, env.RetainedBodyHandle)
+	if err := d.settle(ctx, env); err != nil {
+		return err
+	}
+	d.live.lookAgain(env.Handle)
+	return nil
 }
 
-// withdraw removes a fire that was never offered.
-func (e *Engine) withdraw(ctx context.Context, env DeliveryEnvelope) error {
-	if err := e.dropRows(ctx, env); err != nil {
-		return err
+func (d *deliveries) dropRows(ctx context.Context, env DeliveryEnvelope) error {
+	if env.RetainedBodyHandle == "" || d.retained == nil {
+		return nil
 	}
-	if err := e.settle(ctx, env); err != nil {
-		return err
-	}
-	e.lookAgain(env.Handle)
-	return nil
+	return d.retained.DeleteRetainedRows(ctx, env.RetainedBodyHandle)
 }
 
 // settle records that the engine is done with a fire. A fire offered to its
 // reader stays until a message shows it.
-func (e *Engine) settle(ctx context.Context, env DeliveryEnvelope) error {
-	if e.store == nil || env.PresentationID == "" {
+func (d *deliveries) settle(ctx context.Context, env DeliveryEnvelope) error {
+	if d.store == nil || env.PresentationID == "" {
 		return nil
 	}
-	return e.store.CommitPresentation(ctx, env.PresentationID)
+	return d.store.CommitPresentation(ctx, env.PresentationID)
 }
 
-// deliver offers one fire under its presentation ID. An error means that the
-// fire is still owed and the next attempt offers it under the same ID.
-func (e *Engine) deliver(ctx context.Context, sub *Subscription, env DeliveryEnvelope) error {
-	e.mu.Lock()
-	withdrawn := sub.State == StateTerminal && sub.Terminal.withdrawsFires() && env.Reason != DeliveryTerminal
-	e.mu.Unlock()
-	if withdrawn {
-		return e.withdraw(ctx, env)
+// stale returns the unshown fires of a watch that were captured under
+// another visibility. One that a wait holds is being shown and stays.
+func (d *deliveries) stale(ctx context.Context, watchID, fingerprint string) ([]DeliveryEnvelope, error) {
+	if d.store == nil {
+		return nil, nil
 	}
-	prepared, offer, err := e.prepareDelivery(ctx, sub, env)
-	if errors.Is(err, ErrAuthorityRevoked) {
-		prepared, offer, err = e.withholdRevoked(ctx, sub, env)
-	}
-	if err != nil || !offer {
-		return err
-	}
-	switch {
-	case e.arbiter != nil:
-		err = e.arbiter.Present(ctx, prepared.PresentationID, prepared)
-	case e.onDelivery != nil:
-		err = e.onDelivery(prepared)
-	}
-	if err != nil {
-		return err
-	}
-	return e.settle(ctx, prepared)
+	fires, err := d.store.FiresUnderOtherVisibility(ctx, watchID, fingerprint)
+	return slices.DeleteFunc(fires, func(env DeliveryEnvelope) bool {
+		return env.Reason == DeliveryTerminal || env.Reason == DeliveryBasisChanged || d.arbiter != nil && !d.arbiter.TakeBack(env.PresentationID)
+	}), err
 }
 
-// deliverOrRetry keeps a fire that could not be offered and names when it is
-// tried again.
-func (e *Engine) deliverOrRetry(ctx context.Context, sub *Subscription, fires ...DeliveryEnvelope) {
-	var undelivered []DeliveryEnvelope
+// takeBack undoes on cand what these fires had settled. It returns the
+// fires to delete and the bytes of their rows.
+func (d *deliveries) takeBack(ctx context.Context, cand *Subscription, fires []DeliveryEnvelope) (takenBack []string, freed int64, err error) {
 	for _, env := range fires {
-		if err := e.deliver(ctx, sub, env); err != nil {
-			undelivered = append(undelivered, env)
+		switch env.Reason {
+		case DeliverySatisfied:
+			cand.Armed = true
+		case DeliveryOccurrences:
+			if err := loadRetainedRows(ctx, d.retained, &env); err != nil {
+				return nil, 0, err
+			}
+			cand.Occurrences.Owed = append(cand.Occurrences.Owed, env.Rows...)
+			for _, key := range env.OccurrenceKeys {
+				cand.Occurrences.Owed = append(cand.Occurrences.Owed, Row{OccurrenceEpoch: key.Epoch, OccurrenceSeq: key.Seq})
+			}
+		case DeliveryChanged, DeliveryEpochReset, DeliveryOverflow, DeliveryEndOfOutput, DeliveryBasisChanged, DeliveryTerminal:
+		}
+		takenBack = append(takenBack, env.PresentationID)
+		freed += env.RowBytes
+	}
+	return takenBack, freed, nil
+}
+
+// end durably persists terminal state together with the owed
+// terminal notice before mutating live sub, then attempts immediate delivery.
+// If store persistence fails it returns false so the caller's defer retains
+// uncommitted pending facts; a notice that is not delivered is tried again, also
+// after a restart.
+func (d *deliveries) end(ctx context.Context, sub *Subscription, reason TerminalReason) bool {
+	notice, err := d.storeEnd(ctx, sub, reason)
+	if err != nil {
+		return false
+	}
+	if notice != nil {
+		d.offer(ctx, sub, *notice)
+	}
+	return true
+}
+
+// storeEnd stores the end of sub with the notice it owes and returns the
+// notice, or none when sub had already ended or was deleted with its session.
+func (d *deliveries) storeEnd(ctx context.Context, sub *Subscription, reason TerminalReason) (*DeliveryEnvelope, error) {
+	d.live.mu.Lock()
+	if sub.State == StateTerminal {
+		d.live.mu.Unlock()
+		return nil, nil
+	}
+	notice := d.fires.terminalNotice(sub, reason)
+	d.live.mu.Unlock()
+
+	if d.store != nil {
+		err := d.store.CancelWithNoticeAtomic(ctx, sub.WatchID, reason, &notice)
+		if errors.Is(err, ErrSubscriptionGone) {
+			d.live.forget(sub)
+			return nil, nil
+		}
+		if d.live.adoptStoredEnd(sub, err) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
-	if len(undelivered) == 0 {
-		return
+
+	d.live.mu.Lock()
+	ended := sub.State == StateTerminal
+	if !ended {
+		d.live.terminateLocked(sub, reason)
 	}
-	e.mu.Lock()
-	// Another fire may have failed while these were tried; these are older.
-	sub.Undelivered = append(undelivered, sub.Undelivered...)
-	e.deadlines.Upsert(watch.KindSubscriptionDelivery, sub.WatchID, e.clock.Now().Add(retryDelays[len(retryDelays)-1]))
-	e.mu.Unlock()
-	e.scheduled()
+	d.live.mu.Unlock()
+	d.forgetWithdrawn(ctx, sub)
+	if ended {
+		return nil, nil
+	}
+	return &notice, nil
 }
 
-func (e *Engine) retryDeliveries(ctx context.Context, watchID string) {
-	e.mu.Lock()
-	sub := e.subsByID[watchID]
-	if sub == nil {
-		e.mu.Unlock()
-		return
+// forgetWithdrawn drops what is kept in memory of the fires that the end of sub
+// took back, and gives the session's other subscriptions the room.
+func (d *deliveries) forgetWithdrawn(ctx context.Context, sub *Subscription) {
+	if d.arbiter != nil {
+		d.arbiter.ForgetWithdrawn(ctx, sub.WatchID)
 	}
-	fires := sub.Undelivered
-	sub.Undelivered = nil
-	e.mu.Unlock()
-	e.deliverOrRetry(ctx, sub, fires...)
+	d.live.collectAgain(sub.Route.SessionID)
 }

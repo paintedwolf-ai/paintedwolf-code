@@ -84,15 +84,15 @@ func TestWithheldKindsNeitherHideNorInventALoss(t *testing.T) {
 				if len(before.Rows) != scans || before.OldestRetainedSeq != 1 {
 					t.Fatalf("before the loss: %+v", before)
 				}
-				sub.OccurrenceEpoch, sub.ExaminedThrough = before.OccurrenceEpoch, before.Rows[lost.examined-1].OccurrenceSeq
+				sub.Occurrences.Epoch, sub.Occurrences.ExaminedThrough = before.OccurrenceEpoch, before.Rows[lost.examined-1].OccurrenceSeq
 				_, err = f.store.ExecContext(ctx, `DELETE FROM event_log WHERE global_seq <= ?`, lastOfScan[lost.dropped])
 				testutil.FailErr(t, "drop events", err)
 
 				after := look(sub, atStart.then)
 				// Another view has numbers of its own, and is read from its beginning.
-				anew := after.OccurrenceEpoch != sub.OccurrenceEpoch
+				anew := after.OccurrenceEpoch != sub.Occurrences.Epoch
 				if anew && slices.Equal(atStart.first, atStart.then) {
-					t.Fatalf("the same rights changed the epoch from %q to %q", sub.OccurrenceEpoch, after.OccurrenceEpoch)
+					t.Fatalf("the same rights changed the epoch from %q to %q", sub.Occurrences.Epoch, after.OccurrenceEpoch)
 				}
 				examined := lost.examined
 				if anew {
@@ -101,7 +101,7 @@ func TestWithheldKindsNeitherHideNorInventALoss(t *testing.T) {
 				if got, want := len(after.Rows), scans-max(examined, lost.dropped); got != want {
 					t.Errorf("%d scans are new, want %d: %+v", got, want, after)
 				}
-				from := sub.ExaminedThrough
+				from := sub.Occurrences.ExaminedThrough
 				if anew {
 					from = 0
 				}

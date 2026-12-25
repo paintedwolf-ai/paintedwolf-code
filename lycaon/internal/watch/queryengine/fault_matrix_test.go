@@ -162,8 +162,8 @@ func TestEvaluationFaultMatrixPreservesLiveStateAndRecovers(t *testing.T) {
 	eng.StepScheduler(t.Context())
 
 	sub, _ := eng.Subscription("w-oneshot")
-	if sub.State != StateArmed || !sub.Armed || !sub.PendingEval || len(deliveries) != 0 {
-		t.Fatalf("failed commit mutated live one-shot: state=%q armed=%v pending=%v deliveries=%d", sub.State, sub.Armed, sub.PendingEval, len(deliveries))
+	if sub.State != StateArmed || !sub.Armed || !sub.Pending.Eval || len(deliveries) != 0 {
+		t.Fatalf("failed commit mutated live one-shot: state=%q armed=%v pending=%v deliveries=%d", sub.State, sub.Armed, sub.Pending.Eval, len(deliveries))
 	}
 
 	// Clear CommitEvaluationAtomic fault, inject CommitPresentation fault -> commits durably, presentation uncommitted.
@@ -218,17 +218,17 @@ func TestEvaluationFaultMatrixPreservesLiveStateAndRecovers(t *testing.T) {
 	engOcc.StepScheduler(t.Context())
 
 	occSub, _ := engOcc.Subscription("w-occ-fault")
-	if occSub.ExaminedThrough != 0 || occSub.DeliveredThrough != 0 || !occSub.PendingEval || len(occDeliveries) != 0 {
+	if occSub.Occurrences.ExaminedThrough != 0 || occSub.Occurrences.DeliveredThrough != 0 || !occSub.Pending.Eval || len(occDeliveries) != 0 {
 		t.Fatalf("failed commit advanced occurrence cursor: examined=%d delivered=%d pending=%v deliveries=%d",
-			occSub.ExaminedThrough, occSub.DeliveredThrough, occSub.PendingEval, len(occDeliveries))
+			occSub.Occurrences.ExaminedThrough, occSub.Occurrences.DeliveredThrough, occSub.Pending.Eval, len(occDeliveries))
 	}
 
 	fStore.failCommitEval = nil
 	clk.Advance(retryDelays[0])
 	engOcc.StepScheduler(t.Context())
-	if occSub.ExaminedThrough != 1 || occSub.DeliveredThrough != 1 || len(occDeliveries) != 1 {
+	if occSub.Occurrences.ExaminedThrough != 1 || occSub.Occurrences.DeliveredThrough != 1 || len(occDeliveries) != 1 {
 		t.Fatalf("retry did not commit/deliver occurrence: examined=%d delivered=%d deliveries=%d",
-			occSub.ExaminedThrough, occSub.DeliveredThrough, len(occDeliveries))
+			occSub.Occurrences.ExaminedThrough, occSub.Occurrences.DeliveredThrough, len(occDeliveries))
 	}
 
 	// Case C: RestoreFromStore must not ignore CancelAtomic error when terminating a revoked watch.
@@ -487,8 +487,8 @@ func TestFailedKeyAccessPreservesBaselineAndPositionUntilRecovery(t *testing.T) 
 	eng.StepScheduler(t.Context())
 
 	sub, _ := eng.Subscription("w-key")
-	if gotRev := sub.Position.Entries[StoreKey{Store: "main", Table: "scan_findings"}]; gotRev != 1 || !sub.PendingEval || len(deliveries) != 0 {
-		t.Fatalf("key error advanced position or dropped pending work: rev=%d pending=%v deliveries=%d", gotRev, sub.PendingEval, len(deliveries))
+	if gotRev := sub.Position.Entries[StoreKey{Store: "main", Table: "scan_findings"}]; gotRev != 1 || !sub.Pending.Eval || len(deliveries) != 0 {
+		t.Fatalf("key error advanced position or dropped pending work: rev=%d pending=%v deliveries=%d", gotRev, sub.Pending.Eval, len(deliveries))
 	}
 
 	// Unlock key provider: retry computes exact diff (added=1) against intact prior baseline.

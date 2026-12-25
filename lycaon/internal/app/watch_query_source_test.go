@@ -579,8 +579,8 @@ func TestAnOccurrenceBacklogIsReadInPages(t *testing.T) {
 	req := f.request("$db/records.db", "SELECT seq, epoch FROM events WHERE seq <> ?; ")
 	req.Mode, req.Params = sqlshape.ModeOccurrence, []sqlshape.ParamValue{sqlshape.IntParam(15)}
 	sub := f.subscription(t, req)
-	sub.OccurrenceEpoch, sub.ExaminedThrough = "e1", 10
-	sub.PendingOccRows = []queryengine.Row{{OccurrenceEpoch: "e1", OccurrenceSeq: 3}}
+	sub.Occurrences.Epoch, sub.Occurrences.ExaminedThrough = "e1", 10
+	sub.Occurrences.Owed = []queryengine.Row{{OccurrenceEpoch: "e1", OccurrenceSeq: 3}}
 
 	want := []int64{3}
 	for seq := int64(11); seq <= last; seq++ {
@@ -600,7 +600,7 @@ func TestAnOccurrenceBacklogIsReadInPages(t *testing.T) {
 		}
 		got = append(got, occurrenceNumbers(snap)...)
 		if more = snap.HasMorePages; more {
-			sub.ExaminedThrough, sub.PendingOccRows = got[len(got)-1], nil
+			sub.Occurrences.ExaminedThrough, sub.Occurrences.Owed = got[len(got)-1], nil
 		}
 	}
 	if !slices.Equal(got, want) {
@@ -617,7 +617,7 @@ func TestAWakeReadsOnlyNewEvents(t *testing.T) {
 	req := f.request("$db/records.db", "SELECT seq, epoch FROM events WHERE kind = 'worker_finished'")
 	req.Mode = sqlshape.ModeOccurrence
 	sub := f.subscription(t, req)
-	sub.OccurrenceEpoch, sub.ExaminedThrough = "e1", examined
+	sub.Occurrences.Epoch, sub.Occurrences.ExaminedThrough = "e1", examined
 	for _, step := range []struct {
 		name string
 		log  keptEvents
@@ -629,7 +629,7 @@ func TestAWakeReadsOnlyNewEvents(t *testing.T) {
 		{"one new is gone", keptEvents{epoch: "e1", oldest: examined + 2, latest: examined + 2}, nil, []int64{examined + 2}},
 		{"numbered anew", keptEvents{epoch: "e2", oldest: 1, latest: 5}, nil, []int64{1, 2, 3, 4, 5}},
 	} {
-		*log, sub.PendingOccRows = step.log, step.owed
+		*log, sub.Occurrences.Owed = step.log, step.owed
 		snap, err := f.evaluator.Evaluate(t.Context(), f.route, sub)
 		testutil.FailErr(t, step.name, err)
 		if got := occurrenceNumbers(snap); !slices.Equal(got, step.want) || snap.OccurrenceEpoch != step.log.epoch ||
