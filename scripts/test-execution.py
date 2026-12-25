@@ -509,7 +509,6 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
     parent = queue.inherited_entry()
     if parent is not None:
         if thinmint_plan is not None:
-            from verification_resources import demand
             parent_admission = queue.inherited_admission(parent)
             _assert_within_parent(name, spec, parent_admission)
             ceiling = min(int(parent_admission["workers"]), worker_budget(os.environ))
