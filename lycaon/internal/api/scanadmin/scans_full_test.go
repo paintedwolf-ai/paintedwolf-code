@@ -77,7 +77,7 @@ func TestUpdateAndDeleteScannerApplySelection(t *testing.T) {
 	}
 
 	patchW := httptest.NewRecorder()
-	patchBody := `{"engine":"custom-sca","scope_kind":"full_tree","command":["true"],"output_parser":"sarif","categories":["sca"],"runtime":{"soft_limit_ms":60000,"hard_limit_ms":120000,"cpu_units":1,"parallelism":1}}`
+	patchBody := `{"engine":"custom-sca","scope_kind":"dependencies","command":["true"],"output_parser":"sarif","categories":["sca"],"runtime":{"soft_limit_ms":60000,"hard_limit_ms":120000,"cpu_units":1,"parallelism":1}}`
 	patchR := withScannerID(httptest.NewRequest(http.MethodPatch, "/v1/scanners/lycaon-sca", strings.NewReader(patchBody)), "lycaon-sca")
 	patchR.Header.Set("Content-Type", "application/json")
 	h.HandleUpdateScanner(patchW, patchR)
