@@ -20,6 +20,7 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		ExecutionTarget:  api.ExecutionTarget(r.ExecutionTarget),
 		AgentType:        r.AgentType,
 		Status:           api.WorkerStatus(r.Status),
+		HoldReason:       r.HoldReason,
 		WorkspaceRootID:  db.StringFromNull(r.WorkspaceRootID),
 		OverlayID:        db.StringFromNull(r.OverlayID),
 		DelegationID:     db.StringFromNull(r.DelegationID),
@@ -82,10 +83,6 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		return nil, err
 	}
 	task.StartedAt, err = db.TimePtrFromNull(r.StartedAt)
-	if err != nil {
-		return nil, err
-	}
-	task.HeartbeatAt, err = db.TimePtrFromNull(r.HeartbeatAt)
 	if err != nil {
 		return nil, err
 	}

@@ -342,17 +342,6 @@ func (a *EagerCopyAdapter) IsDirectoryBase(viewID string, path layeredfs.Qualifi
 	return ok && rec.Kind == layeredfs.EntryDirectory
 }
 
-// LastCaptureStats reports what the view's most recent capture or change listing did.
-func (a *EagerCopyAdapter) LastCaptureStats(viewID string) (CaptureStats, bool) {
-	st, ok := lookupEagerViewState(viewID)
-	if !ok {
-		return CaptureStats{}, false
-	}
-	st.syncMu.Lock()
-	defer st.syncMu.Unlock()
-	return st.capture.stats, true
-}
-
 func lookupEagerViewState(viewID string) (*eagerViewState, bool) {
 	if v, ok := sharedEagerViews.Load(viewID); ok {
 		return v.(*eagerViewState), true

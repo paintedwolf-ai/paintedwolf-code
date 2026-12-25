@@ -62,8 +62,7 @@ func TestReleaseAndSnapshotPropagatePostRenameDirSyncFailure(t *testing.T) {
 
 	failJournalDirSync.Store(false)
 	testutil.FailErr(t, "ReleaseView after clearing journal_dir_sync EIO", c.ReleaseView())
-	snap, err := c.LoadPersistedJournal()
-	testutil.FailErr(t, "load persisted journal", err)
+	snap := persistedJournal(t, c.cfg.BackingDir)
 	if len(snap.Changes) != 1 {
 		t.Fatalf("expected 1 persisted change, got %d", len(snap.Changes))
 	}
@@ -114,8 +113,7 @@ func TestConcurrentSnapshotJournalAndRelease(t *testing.T) {
 	testutil.FailErr(t, "ReleaseView after concurrent snapshots", c.ReleaseView())
 	assertNoJournalTempFiles(t, filepath.Join(backingDir, "journal"))
 
-	snap, err := c.LoadPersistedJournal()
-	testutil.FailErr(t, "load persisted journal", err)
+	snap := persistedJournal(t, c.cfg.BackingDir)
 	if len(snap.Changes) != 1 || snap.Changes[0].Path != qp {
 		t.Fatalf("unexpected persisted changes: %+v", snap.Changes)
 	}
@@ -239,8 +237,7 @@ func testReleaseHashReadFailureAndConcurrentCallers(t *testing.T) {
 	// Subsequent idempotent ReleaseView call after successful release returns nil.
 	testutil.FailErr(t, "idempotent ReleaseView after success", c.ReleaseView())
 
-	snap, err := c.LoadPersistedJournal()
-	testutil.FailErr(t, "load persisted journal after retry", err)
+	snap := persistedJournal(t, c.cfg.BackingDir)
 	if len(snap.Changes) != 1 || snap.Changes[0].Path != qp {
 		t.Fatalf("expected 1 persisted change for hello.txt, got %+v", snap.Changes)
 	}
@@ -306,8 +303,7 @@ func testReleaseJournalWriteAndHandleSyncFailure(t *testing.T) {
 	testutil.FailErr(t, "retry ReleaseView after clearing ENOSPC", c.ReleaseView())
 	assertNoJournalTempFiles(t, filepath.Join(backingDir, "journal"))
 
-	snap, err := c.LoadPersistedJournal()
-	testutil.FailErr(t, "load persisted journal", err)
+	snap := persistedJournal(t, c.cfg.BackingDir)
 	if len(snap.Changes) != 1 || snap.Changes[0].Path != qp {
 		t.Fatalf("expected persisted change for open.txt, got %+v", snap.Changes)
 	}

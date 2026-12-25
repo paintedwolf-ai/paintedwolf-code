@@ -108,7 +108,7 @@ func (s *MergeService) resolveComposedResult(ctx context.Context, task *api.Work
 	}
 	effective := manifest
 	if len(manifest.ParentCheckpoints) > 0 {
-		plan, _, pErr := s.stackedPromotionPlan(ctx, task, roots, manifest, promoter)
+		plan, _, pErr := s.stackedPromotionPlan(ctx, task, roots, manifest, promoter, nil)
 		if pErr != nil {
 			return composedPromoteResult{}, pErr
 		}

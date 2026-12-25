@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -203,11 +204,13 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	if entriesErr == nil {
 		attachOverlayChangedEntries(&out, entries, mergePaths)
 	}
-	assessment, err := s.assessMerge(ctx, sessionID, task, mergePaths, checkpointID)
+	assessment, err := s.assessMerge(ctx, sessionID, task, mergePaths, checkpointID, nil)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
-	fillMergeResult(&out, assessment, opts)
+	if err := fillMergeResult(ctx, &out, assessment, opts); err != nil {
+		return api.WorkerMergeResult{}, err
+	}
 	s.attachPromoteSpill(out.SpillHostDir, jobID, &out, assessment)
 	s.registerReconcilePaths(sessionID, assessment)
 	enrichMergeChangedPaths(&out, *task, s.reports(), ctx)
@@ -295,11 +298,12 @@ func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.Worke
 	out.SourceEvidence = ev
 }
 
-func (s *MergeService) assessMerge(ctx context.Context, sessionID string, task *api.WorkerTask, mergePaths []string, checkpointID string) (PromoteAssessment, error) {
+// assessMerge assesses mergePaths, given the choices already made for a checkpoint's paths.
+func (s *MergeService) assessMerge(ctx context.Context, sessionID string, task *api.WorkerTask, mergePaths []string, checkpointID string, choices map[string]checkpoint.ConflictResolution) (PromoteAssessment, error) {
 	if task == nil {
 		return PromoteAssessment{}, nil
 	}
-	if assessment, ok, err := assessCheckpointTask(ctx, s, sessionID, task, mergePaths, checkpointID); ok || err != nil {
+	if assessment, ok, err := assessCheckpointTask(ctx, s, sessionID, task, mergePaths, checkpointID, choices); ok || err != nil {
 		return assessment, err
 	}
 	return AssessPromotePaths3Way(ctx, s, sessionID, task, mergePaths)

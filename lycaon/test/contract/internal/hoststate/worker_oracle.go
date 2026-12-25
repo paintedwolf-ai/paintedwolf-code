@@ -241,7 +241,6 @@ func WorkerReaderForSession(ctx context.Context, sessionState CoordinatorState, 
 	ws := WorkerState{
 		AgentID:               target.ID,
 		ToolProfile:           target.ToolProfile,
-		ExecMode:              target.ExecMode,
 		Posture:               sessionState.Posture,
 		BranchView:            bv,
 		RootCount:             sessionState.RootCount,

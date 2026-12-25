@@ -1340,6 +1340,8 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     -- When the run reached its terminal status; set exactly when it has one.
     completed_at TEXT,
     review_revision INTEGER NOT NULL DEFAULT 0 CHECK (review_revision >= 0),
+    -- Set by a pause that lets no worker start until the run goes on.
+    holds_workers INTEGER NOT NULL DEFAULT 0 CHECK (holds_workers IN (0, 1)),
     CHECK (
         (completed_at IS NOT NULL) = (status IN (
             -- codegen:WorkflowRunStatus.terminal:start
@@ -2077,7 +2079,7 @@ CREATE TABLE IF NOT EXISTS invocation_program_nodes (
     column_number INTEGER NOT NULL CHECK (column_number > 0),
     state TEXT NOT NULL DEFAULT 'not_started' CHECK (state IN (
         -- codegen:InvocationProgramNodeState:start
-        'not_started', 'reached', 'untaken'
+        'not_started', 'reached'
         -- codegen:InvocationProgramNodeState:end
     )),
     PRIMARY KEY (program_id, node_id),
@@ -2353,7 +2355,12 @@ CREATE TABLE IF NOT EXISTS worker_jobs (
     cancel_requested_at TEXT,
     merge_claim_token TEXT,
     merge_heartbeat_at TEXT,
-    merge_lease_expires_at TEXT
+    merge_lease_expires_at TEXT,
+    -- What a held job waits for; '' exactly when the job is not held.
+    hold_reason TEXT NOT NULL DEFAULT '' CHECK (hold_reason IN ('',
+        -- values:internal/workerstate.HoldReason
+        'round', 'pause', 'decision'
+    )) CHECK ((hold_reason != '') = (status = 'held'))
 ) STRICT;
 
 CREATE INDEX idx_worker_jobs_cancellation ON worker_jobs(status, lease_expires_at)
@@ -6866,3 +6873,21 @@ CREATE TABLE IF NOT EXISTS process_runs (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_process_runs_session ON process_runs(session_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_process_runs_open ON process_runs(incarnation) WHERE outcome IS NULL;
+
+-- A run whose pause holds its workers has no pending job: whatever makes a job
+-- ready meanwhile leaves it held for the pause.
+CREATE TRIGGER worker_jobs_held_by_pause_insert AFTER INSERT ON worker_jobs
+WHEN NEW.status = 'pending' AND EXISTS (SELECT 1 FROM workflow_runs WHERE id = NEW.workflow_run_id AND holds_workers = 1)
+BEGIN UPDATE worker_jobs SET status = 'held', hold_reason = 'pause' WHERE id = NEW.id; END;
+CREATE TRIGGER worker_jobs_held_by_pause_update AFTER UPDATE OF status ON worker_jobs
+WHEN NEW.status = 'pending' AND EXISTS (SELECT 1 FROM workflow_runs WHERE id = NEW.workflow_run_id AND holds_workers = 1)
+BEGIN UPDATE worker_jobs SET status = 'held', hold_reason = 'pause' WHERE id = NEW.id; END;
+-- Only a paused run holds its workers. Whatever ends the pause, the run going on
+-- or ending, lets them go in the same write.
+CREATE TRIGGER workflow_runs_release_workers AFTER UPDATE OF status, holds_workers ON workflow_runs
+WHEN NEW.holds_workers = 1 AND NEW.status != 'paused'
+BEGIN
+    UPDATE workflow_runs SET holds_workers = 0 WHERE id = NEW.id;
+    UPDATE worker_jobs SET status = 'pending', hold_reason = ''
+    WHERE workflow_run_id = NEW.id AND hold_reason = 'pause' AND cancel_requested_at IS NULL;
+END;

@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/fuselinux"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/testutil/mappedfile"
@@ -53,7 +54,7 @@ func TestCheckpointBarrierHookAndDirtyMmapFlushContract(t *testing.T) {
 
 	// 2. QuiesceHook present but missing FlushClientHook must fail with WritersQuiesced=true,
 	// WritableMappingsFlushed=false.
-	if err := adp.SetBarrierHooks(viewID, fuselinux.NoopQuiesceHook, nil); err != nil {
+	if err := adp.SetBarrierHooks(viewID, adaptertest.NoHook, nil); err != nil {
 		t.Fatalf("SetBarrierHooks: %v", err)
 	}
 	rec2, _, err := adp.CheckpointBarrier(t.Context(), viewID)
@@ -69,7 +70,7 @@ func TestCheckpointBarrierHookAndDirtyMmapFlushContract(t *testing.T) {
 		t.Fatalf("write mapping: %v", err)
 	}
 
-	if err := adp.SetBarrierHooks(viewID, fuselinux.NoopQuiesceHook, func(_ context.Context, _ string) error {
+	if err := adp.SetBarrierHooks(viewID, adaptertest.NoHook, func(_ context.Context, _ string) error {
 		return mapping.Sync()
 	}); err != nil {
 		t.Fatalf("SetBarrierHooks with mmap sync: %v", err)
@@ -100,9 +101,7 @@ func TestCheckpointBarrierHookAndDirtyMmapFlushContract(t *testing.T) {
 	pub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
 		Core: prep.Core, Store: cpStore, WorkerID: "w-mmap", TaskID: "t-mmap", ProjectID: "p-mmap", SourceGeneration: "g1",
 		SelectedRoots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: trunkDir, IsPrimary: true}},
-		Callbacks: checkpoint.BarrierCallbacks{
-			FlushClientDirtyData: func(ctx context.Context) error { return adp.FlushClientData(ctx, viewID) },
-		},
+		Callbacks:     adaptertest.BarrierCallbacks(adp, viewID),
 	})
 	if err != nil {
 		t.Fatalf("NewPublisher: %v", err)
@@ -140,7 +139,7 @@ func TestReleaseRetainsStateOnUnmountAndRuntimeCleanupFailureAndSucceedsOnRetry(
 	const viewID = "view-release-retry"
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: viewID, BackingDir: backingDir, RuntimeDir: runtimeDir,
-		QuiesceHook: fuselinux.NoopQuiesceHook, FlushClientHook: fuselinux.NoWritableMappingsFlushHook,
+		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 	})
 	if err != nil {

@@ -35,19 +35,18 @@ func BranchViewBoundary(branchRoot string) func() confine.ViewBoundary {
 	}
 }
 
-// BranchWorkspaceState returns the typed WorkspaceStateSnapshot and DispatchWorkspaceReceipt for a branch.
-func BranchWorkspaceState(branchRoot string) (claim.WorkspaceStateSnapshot, claim.DispatchWorkspaceReceipt, bool) {
+// BranchWorkspaceState returns the typed WorkspaceStateSnapshot of a branch.
+func BranchWorkspaceState(branchRoot string) (claim.WorkspaceStateSnapshot, bool) {
 	clean := filepath.Clean(branchRoot)
 	rec, ok := liveClaim(clean)
 	if ok {
-		return rec.state, claim.BuildReceipt(rec.state), true
+		return rec.state, true
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
 	if err != nil {
-		return claim.WorkspaceStateSnapshot{}, claim.DispatchWorkspaceReceipt{}, false
+		return claim.WorkspaceStateSnapshot{}, false
 	}
-	snap := snapshotFromJobMeta(clean, meta)
-	return snap, claim.BuildReceipt(snap), true
+	return snapshotFromJobMeta(clean, meta), true
 }
 
 func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Binding, sources []projectroot.RootRef, choice WorkspaceStrategySelection, parents recovery.StackedParents) (*adapter.PreparedView, *claim.ClaimedView, error) {

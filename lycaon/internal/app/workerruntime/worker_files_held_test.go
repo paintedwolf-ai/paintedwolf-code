@@ -157,7 +157,7 @@ func (w *keptWorker) view(task *api.WorkerTask) *adapter.PreparedView {
 	if !ok || !w.kind.mounted {
 		return nil
 	}
-	_, view, _ := w.views.AdapterForView(state.Identity.ViewID)
+	_, view, _ := w.bound.AdapterForView(state.Identity.ViewID)
 	return view
 }
 

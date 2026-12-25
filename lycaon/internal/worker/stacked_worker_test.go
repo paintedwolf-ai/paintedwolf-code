@@ -79,7 +79,7 @@ func assertFileHolds(t *testing.T, path, want string) {
 func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T) {
 	fixture := newLayeredWorkerFixture(t, nil)
 	parent := fixture.claim(t)
-	snap, _, ok := workspace.BranchWorkspaceState(parent.WorkspaceRoot)
+	snap, ok := workspace.BranchWorkspaceState(parent.WorkspaceRoot)
 	if !ok || snap.Adapter.PreparationKind != adapter.PreparationMaterialized {
 		t.Fatalf("expected a materialized parent: %+v", snap)
 	}
@@ -191,7 +191,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 	// Worker storage sits under the engine's state root, as it does in production.
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(fixture.branches))
 	parent := fixture.claim(t)
-	if snap, _, ok := workspace.BranchWorkspaceState(parent.WorkspaceRoot); !ok || snap.Adapter.PreparationKind != adapter.PreparationMounted {
+	if snap, ok := workspace.BranchWorkspaceState(parent.WorkspaceRoot); !ok || snap.Adapter.PreparationKind != adapter.PreparationMounted {
 		t.Fatalf("the parent worker did not get a mounted view: %+v", snap.Adapter)
 	}
 	t.Cleanup(func() {
@@ -210,7 +210,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 	t.Cleanup(func() {
 		_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot})
 	})
-	view := requireMountedView(t, fixture.views, child.WorkspaceRoot)
+	view := requireMountedView(t, fixture.selector, child.WorkspaceRoot)
 	seen, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: view.PrimaryRootID, Rel: "main.go"})
 	testutil.FailErr(t, "read through child view", err)
 	if string(seen) != "package parent\n" {
@@ -292,7 +292,7 @@ func TestStackedWorkerClaimsAndPromotesThroughTheOneTransaction(t *testing.T) {
 	t.Run("fixture view", func(t *testing.T) {
 		selector := fixtureMountedSelector()
 		testStackedWorkerPromotion(t, selector, func(t *testing.T, task *api.WorkerTask, rel, content string) {
-			writeThroughClaimedView(t, selector.Registry, task, rel, content)
+			writeThroughClaimedView(t, selector, task, rel, content)
 		})
 	})
 	t.Run("real mount", func(t *testing.T) {
@@ -377,7 +377,7 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 
 	txn, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(base, "tx"), ID: "roots"})
 	testutil.FailErr(t, "begin", err)
-	testutil.FailErr(t, "apply", session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, ""))
+	testutil.FailErr(t, "apply", session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, "", nil))
 	imported := gittest.Run(t, roots[1].Path, "for-each-ref", "--format=%(objectname)", "refs/lycaon/workers/"+binding.ID)
 	if !strings.Contains(imported, commit) {
 		t.Fatalf("secondary ref not imported: %q", imported)

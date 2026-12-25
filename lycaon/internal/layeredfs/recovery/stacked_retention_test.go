@@ -82,9 +82,6 @@ func TestStackedWorkerParentContinuationEvictionAndBothPromotionOrders(t *testin
 	_, _ = parentView.Core.WriteFile(qpApp, []byte("package main // parent-diverged-later\n"), 0o644)
 	_ = parentView.Core.Unlink(qpParentOnly, false)
 
-	if err := fx.coord.EvictCheckpoint(ctx, "cp-parent-A"); !errors.Is(err, recovery.ErrEvictReferencedCheckpoint) {
-		t.Fatalf("expected ErrEvictReferencedCheckpoint while stacked child pins parent, got %v", err)
-	}
 	gcRep, err := fx.coord.CollectGarbage(ctx)
 	if err != nil || !slices.Contains(gcRep.RetainedCheckpoints, "cp-parent-A") {
 		t.Fatalf("expected cp-parent-A retained by GC, got %+v err=%v", gcRep, err)
@@ -301,7 +298,7 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CollectGarbage: %v", err)
 	}
-	if !slices.Contains(gcRep.CollectedBlobs, orphanSHA) || !slices.Contains(gcRep.CollectedStagedCheckpoints, "cp-orphan-tmp") {
+	if !slices.Contains(gcRep.CollectedBlobs, orphanSHA) || !slices.Contains(gcRep.CollectedCheckpoints, "cp-orphan-tmp") {
 		t.Fatalf("expected orphan blob and staged checkpoint collected, got %+v", gcRep)
 	}
 	for _, e := range pubRes.Manifest.Entries {

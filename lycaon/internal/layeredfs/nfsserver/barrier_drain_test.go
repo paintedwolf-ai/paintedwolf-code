@@ -10,9 +10,6 @@ import (
 func TestBarrierDrainGatesItsViewUntilReleased(t *testing.T) {
 	env := newTestEnv(t, nil)
 	env.createViewAndExport(t, "view-a", true)
-	if got := env.Server.ResetUnstableState(); env.Server.WriteVerifier() != got {
-		t.Fatal("the write verifier is not the one a reset reported")
-	}
 
 	release, err := env.Server.BeginBarrierDrain(t.Context(), "view-a")
 	if err != nil {

@@ -129,6 +129,26 @@ func removeInventoryEntry(c *Coordinator, id string) error {
 	return writeAtomicJSON(c, c.cfg.RootDir, "inventory.json", inv)
 }
 
+func checkpointInventoryID(checkpointID string) string { return "inv-checkpoint-" + checkpointID }
+
+// forgetCollectedCheckpoints drops the inventory entries of checkpoints outside referenced.
+func forgetCollectedCheckpoints(c *Coordinator, referenced map[string]bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	inv, err := loadInventoryLocked(c)
+	if err != nil {
+		return err
+	}
+	kept := slices.DeleteFunc(slices.Clone(inv.Entries), func(e InventoryEntry) bool {
+		return e.ID == checkpointInventoryID(e.CheckpointID) && !referenced[e.CheckpointID]
+	})
+	if len(kept) == len(inv.Entries) {
+		return nil
+	}
+	inv.Entries, inv.UpdatedAt = kept, time.Now().UTC()
+	return writeAtomicJSON(c, c.cfg.RootDir, "inventory.json", inv)
+}
+
 // ListInterruptedRecords loads all salvaged InterruptedWorkingRecords for workerID.
 func (c *Coordinator) ListInterruptedRecords(workerID string) ([]InterruptedWorkingRecord, error) {
 	return listInterruptedRecords(c, workerID)

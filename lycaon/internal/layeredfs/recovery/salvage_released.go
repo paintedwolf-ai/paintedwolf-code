@@ -1,7 +1,6 @@
 package recovery
 
 import (
-	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -15,7 +14,7 @@ import (
 // PreserveReleasedCheckpoint keeps the files of a worker's last checkpoint in the recovery folder if
 // nothing names that checkpoint once ReleaseWorkerResult has run. It copies them, because another
 // checkpoint can share the content.
-func (c *Coordinator) PreserveReleasedCheckpoint(ctx context.Context, workerID, diag string) (*InterruptedWorkingRecord, error) {
+func (c *Coordinator) PreserveReleasedCheckpoint(workerID, diag string) (*InterruptedWorkingRecord, error) {
 	j, err := c.LoadWorkerJournal(workerID)
 	if errors.Is(err, os.ErrNotExist) || (err == nil && j.LastPublishedCheckpointID == "") {
 		return nil, nil
@@ -23,7 +22,7 @@ func (c *Coordinator) PreserveReleasedCheckpoint(ctx context.Context, workerID, 
 	if err != nil {
 		return nil, err
 	}
-	outlives, err := c.CheckpointOutlives(ctx, j.LastPublishedCheckpointID, workerID)
+	outlives, err := c.CheckpointOutlives(j.LastPublishedCheckpointID, workerID)
 	if err != nil || outlives {
 		return nil, err
 	}

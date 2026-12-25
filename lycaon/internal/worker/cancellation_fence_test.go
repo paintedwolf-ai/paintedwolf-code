@@ -28,8 +28,12 @@ func cancellationQueue(t *testing.T) *SQLQueue {
 }
 
 func enqueueCancellationWorker(t *testing.T, q WorkerQueue) string {
+	return enqueueCancellationWorkerIn(t, q, api.WorkerStatusPending)
+}
+
+func enqueueCancellationWorkerIn(t *testing.T, q WorkerQueue, status api.WorkerStatus) string {
 	t.Helper()
-	id, err := q.Enqueue(t.Context(), api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
+	id, err := q.Enqueue(t.Context(), api.WorkerTask{Status: status, ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "enqueue cancellation worker", err)
 	return id
 }
@@ -177,16 +181,17 @@ func TestCancellationIntentSurvivesInterruptedRuntimeCleanup(t *testing.T) {
 	for _, state := range []string{"pending", "running", "waiting", "held"} {
 		t.Run(state, func(t *testing.T) {
 			q := cancellationQueue(t)
-			id := enqueueCancellationWorker(t, q)
+			admitted := api.WorkerStatusPending
+			if state == "held" {
+				admitted = api.WorkerStatusHeld
+			}
+			id := enqueueCancellationWorkerIn(t, q, admitted)
 			if state == "running" || state == "waiting" {
 				task := claimCancellationWorker(t, q)
 				if state == "waiting" {
 					_, err := q.Park(t.Context(), task)
 					testutil.FailErr(t, "park worker", err)
 				}
-			}
-			if state == "held" {
-				testutil.FailErr(t, "hold worker", q.Hold(t.Context(), id))
 			}
 			_, err := q.RequestCancellation(t.Context(), id, askedByPerson())
 			testutil.FailErr(t, "persist stop intent", err)

@@ -16,7 +16,6 @@ import (
 type fakeState struct {
 	unsettled map[string]bool
 	recovery  bool
-	holders   bool
 	origin    workspace.BranchOrigin
 }
 
@@ -24,8 +23,8 @@ func (s fakeState) PromotionUnsettled(_ context.Context, jobID string) (bool, er
 	return s.unsettled[jobID], nil
 }
 
-func (s fakeState) Readiness(context.Context, string) (bool, bool, error) {
-	return s.recovery, s.holders, nil
+func (s fakeState) Readiness(context.Context, string) (bool, error) {
+	return s.recovery, nil
 }
 
 func (s fakeState) Origin(context.Context, string) (workspace.BranchOrigin, error) {
@@ -111,8 +110,7 @@ func TestM14StateReadsMergeAndClaimState(t *testing.T) {
 	jobs := map[string]*api.WorkerTask{"applying": {MergeStatus: api.WorkerMergeStatusApplying}, "merged": {MergeStatus: api.WorkerMergeStatusMerged}, "unreadable": nil}
 	snaps := map[string]claim.WorkspaceStateSnapshot{
 		"recovering": {Readiness: claim.StateRecoveryRequired},
-		"busy":       {Readiness: claim.StateReady, Command: claim.CommandRunning},
-		"ready":      {Readiness: claim.StateReady, Command: claim.CommandIdle},
+		"ready":      {Readiness: claim.StateReady},
 	}
 	state := workerlane.M14State{
 		Jobs: jobLookup(jobs),
@@ -129,10 +127,9 @@ func TestM14StateReadsMergeAndClaimState(t *testing.T) {
 	if _, err := state.PromotionUnsettled(t.Context(), "unreadable"); !errors.Is(err, errJobUnreadable) {
 		t.Fatalf("PromotionUnsettled of an unreadable job = %v, want its read failure", err)
 	}
-	for root, want := range map[string][2]bool{"recovering": {true, false}, "busy": {false, true}, "ready": {false, false}, "unknown": {false, false}} {
-		recovery, holders, _ := state.Readiness(t.Context(), root)
-		if [2]bool{recovery, holders} != want {
-			t.Fatalf("Readiness(%s) = %v %v", root, recovery, holders)
+	for root, want := range map[string]bool{"recovering": true, "ready": false, "unknown": false} {
+		if got, err := state.Readiness(t.Context(), root); err != nil || got != want {
+			t.Fatalf("Readiness(%s) = %v, %v", root, got, err)
 		}
 	}
 }

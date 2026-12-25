@@ -254,6 +254,9 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 			recordSiblingOverlap(rel)
 		}
 	}
+	if err := out.refuseSharedTargets(promote, task); err != nil {
+		return PromoteAssessment{}, err
+	}
 	enrichAssessmentPromoteOrders(ctx, svc, sessionID, task, &out)
 	return out, nil
 }

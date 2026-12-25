@@ -28,7 +28,6 @@ type Role string
 const (
 	RoleCoordinator Role = "coordinator"
 	RoleWorker      Role = "worker"
-	RolePerson      Role = "person"
 	RoleHost        Role = "host"
 )
 

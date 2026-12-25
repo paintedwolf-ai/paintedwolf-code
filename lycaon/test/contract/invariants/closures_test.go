@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/closure"
 	"github.com/lycaon/lycaon/test/contract/invariants/enumclosure"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
@@ -64,4 +65,121 @@ func TestRulesNameMovedPaths(t *testing.T) {
 			}.checkKey(t, closure.Family, tc.key)
 		})
 	}
+}
+
+const commandPlan = "lycaon/internal/commandsurface/plan.go"
+
+// The plan's types decide which fields a walk has to enter: directly, behind
+// a node interface, or through a type of its own.
+func TestPlanWalksEnterWhateverHoldsACommand(t *testing.T) {
+	t.Parallel()
+	const types = `package commandsurface
+
+type Statement struct {
+	Command CommandNode
+	Line    int
+}
+type CommandNode interface{ commandNode() }
+type Simple struct {
+	Name  string
+	Words []Word
+}
+type Test struct{ Operand *Word }
+type Named struct{ Name string }
+type Word struct{ Parts []Part }
+type Part interface{ part() }
+type Substitution struct{ Statements []Statement }
+
+func (Simple) commandNode()  {}
+func (Test) commandNode()    {}
+func (Named) commandNode()   {}
+func (Substitution) part()   {}
+`
+	const clone = `
+func cloneStatements(list []Statement) { WalkPlan(list) }
+`
+	const walk = `
+func WalkPlan(list []Statement) {
+	for _, s := range list {
+		switch c := s.Command.(type) {
+		case Simple:
+			words(c.Words)
+		case Test:
+			words([]Word{*c.Operand})
+		}
+	}
+}
+func words(list []Word) {
+	for _, w := range list {
+		for _, p := range w.Parts {
+			WalkPlan(p.(Substitution).Statements)
+		}
+	}
+}
+`
+	rule := invariantstest.Rule(t, closure.Family, "plan-walks-enter-whatever-holds-a-command")
+	for name, tc := range map[string]struct {
+		source   string
+		sites    int
+		key, row string
+	}{
+		"every holder entered":       {source: types + clone + walk},
+		"a kind left out":            {types + clone + strings.Replace(walk, "words([]Word{*c.Operand})", "", 1), 2, "WalkPlan:Test.Operand", "Operand *Word"},
+		"a new field of a kind":      {strings.Replace(types, "Name  string\n", "Name  string\n\tArray []Word\n", 1) + clone + walk, 2, "WalkPlan:Simple.Array", "Array []Word"},
+		"a copy that shares a field": {types + "\nfunc cloneStatements(list []Statement) { _ = list[0].Command }\n" + walk, 4, "cloneStatements:Word.Parts", "Parts []Part"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			expectPlanSites(t, rule, tc.source, tc.sites, tc.key, tc.row)
+		})
+	}
+}
+
+// A field that no form reaches is reported, whichever type it is on.
+func TestReferenceFormsCoverTheGrammar(t *testing.T) {
+	t.Parallel()
+	const types = `package commandsurface
+
+type Statement struct{ Command CommandNode }
+type CommandNode interface{ commandNode() }
+type SimpleCommand struct{ Words []DeferredWord }
+type DeferredWord struct{ Parts []WordNode }
+type WordNode interface{ wordNode() }
+type ParameterPart struct {
+	Name     string
+	Argument *DeferredWord
+}
+
+func (SimpleCommand) commandNode() {}
+func (ParameterPart) wordNode()    {}
+`
+	rule := invariantstest.Rule(t, closure.Family, "reference-forms-cover-the-grammar")
+	for name, tc := range map[string]struct {
+		source   string
+		sites    int
+		key, row string
+	}{
+		"places the forms reach": {source: types},
+		"a new place":            {strings.Replace(types, "Argument *DeferredWord", "Argument, Default *DeferredWord", 1), 1, "ParameterPart.Default", "Default *DeferredWord"},
+		"a new kind":             {types + "\ntype Loop struct{ Until []Statement }\n\nfunc (Loop) commandNode() {}\n", 1, "Loop.Until", "Until []Statement"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			expectPlanSites(t, rule, tc.source, tc.sites, tc.key, tc.row)
+		})
+	}
+}
+
+// expectPlanSites checks a rule against one version of the plan's types: how
+// many fields it reports, and that one of them is the field declared at row.
+func expectPlanSites(t *testing.T, rule invariants.Invariant, source string, sites int, key, row string) {
+	t.Helper()
+	result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{commandPlan: source}), rule)
+	if sites == 0 {
+		invariantstest.Expect(t, result, invariantstest.Passes, 0)
+		return
+	}
+	invariantstest.Expect(t, result, invariantstest.Violates, sites)
+	before, _, _ := strings.Cut(source, row)
+	invariantstest.ExpectSite(t, result.Violations, strings.TrimPrefix(commandPlan, "lycaon/"), strings.Count(before, "\n")+1, key)
 }

@@ -175,7 +175,7 @@ func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
 				Catalog:  realCatalog,
 			}
 			tctx := nativefixture.Context(dir)
-			raw, err := tool.Run(ctx, map[string]any{"path": ".", "task": "inspect cold tree"}, tctx)
+			raw, err := briefingJSON(ctx, tool, SummarizeRequest{Task: "inspect cold tree", Path: "."}, tctx)
 			if err != nil {
 				t.Fatalf("instance %d cold summarize returned unexpected error: %v", i, err)
 			}
@@ -351,7 +351,7 @@ func assertCF07G01DiscoveryRoutes(t *testing.T, ctx context.Context, summary *cf
 	coldCaps := summarize.DefaultCaps()
 	coldCaps.Gather.IndexWaitMs = 0
 	coldSumTool := &SummarizeTool{Boundary: boundary, Caps: coldCaps, Catalog: sumCatalog, treeOpener: coldTrees}
-	coldSumRaw, err := coldSumTool.Run(ctx, map[string]any{"path": ".", "task": "inspect cold tree"}, tctx)
+	coldSumRaw, err := briefingJSON(ctx, coldSumTool, SummarizeRequest{Task: "inspect cold tree", Path: "."}, tctx)
 	testutil.FailErr(t, "SummarizeTool.Run cold", err)
 	coldResp := decodeSummarizeResponse(t, coldSumRaw)
 	if coldTrees.opened == 0 || coldResp.Coverage.CatalogState != "warming" || !coldResp.Coverage.CatalogRefreshing {
@@ -362,7 +362,7 @@ func assertCF07G01DiscoveryRoutes(t *testing.T, ctx context.Context, summary *cf
 	readyCaps := summarize.DefaultCaps()
 	readyCaps.Gather.IndexWaitMs = 30_000
 	readySumTool := &SummarizeTool{Boundary: boundary, Caps: readyCaps, Catalog: sumCatalog, treeOpener: coldTrees}
-	readySumRaw, err := readySumTool.Run(ctx, map[string]any{"path": ".", "task": "inspect ready tree"}, tctx)
+	readySumRaw, err := briefingJSON(ctx, readySumTool, SummarizeRequest{Task: "inspect ready tree", Path: "."}, tctx)
 	testutil.FailErr(t, "SummarizeTool.Run ready", err)
 	readyResp := decodeSummarizeResponse(t, readySumRaw)
 	if readyResp.Coverage.CatalogState != "ready" || readyResp.Coverage.CatalogRefreshing || readyResp.Gather.Candidates == 0 {

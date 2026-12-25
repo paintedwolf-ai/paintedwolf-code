@@ -227,15 +227,6 @@ func (s *History) QueryFileEffects(
 	return out, nil
 }
 
-// LatestFileEffect returns the branch's newest effect; found=false means provenance is unknown.
-func (s *History) LatestFileEffect(ctx context.Context, projectID string, branch sourcebranch.ID, fileID string) (Effect, bool, error) {
-	res, err := s.QueryFileEffects(ctx, projectID, branch, fileID, 0, 0, 1)
-	if err != nil || len(res.Effects) == 0 {
-		return Effect{}, false, err
-	}
-	return res.Effects[0], true, nil
-}
-
 func checkpointFromColumns(
 	id, projectID, kind, label, parentID, sessionID string,
 	turn, createdOrdinal int64,

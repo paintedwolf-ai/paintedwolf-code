@@ -178,7 +178,6 @@ func (c *Coordinator) recordStackedLandings(req StackedPromotionRequest, plan *S
 	if err := req.Transaction.JoinRecords(paths...); err != nil {
 		return err
 	}
-	promotedDigests := buildPromotedTargetDigests(plan.EffectiveManifest, req.TargetRoots)
 	recordedTargets := checkpoint.NormalizeTargetRoots(req.TargetRoots)
 	for _, landedCP := range landed {
 		if err := c.RecordCheckpointLanded(LandingReceipt{
@@ -189,7 +188,6 @@ func (c *Coordinator) recordStackedLandings(req StackedPromotionRequest, plan *S
 			TaskID:            plan.EffectiveManifest.TaskID,
 			ProjectID:         plan.EffectiveManifest.ProjectID,
 			ParentCheckpoints: plan.EffectiveManifest.ParentCheckpoints,
-			PromotedDigests:   promotedDigests,
 			TargetRoots:       recordedTargets,
 			ImportedRefs:      rec.ImportedRefs,
 			LandedAt:          time.Now().UTC(),

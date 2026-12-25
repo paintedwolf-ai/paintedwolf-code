@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -27,7 +29,6 @@ const (
 	credentialFailureNone credentialFailureKind = iota
 	credentialFailureDenied
 	credentialFailureOversized
-	credentialFailureCoverage
 	// credentialFailureCapacity is a root whose anchor the descriptor budget
 	// refused; it waits for re-admission once capacity frees.
 	credentialFailureCapacity
@@ -76,6 +77,51 @@ func (e *credentialOversizeBlocked) ProbeChanged() bool {
 	return false
 }
 
+// anchoredLstatByComponents stats rel component by component from rootHandle
+// without following any intermediate or leaf symlinks.
+func anchoredLstatByComponents(rootHandle *os.Root, rel string) (fs.FileInfo, error) {
+	rel = filepath.ToSlash(filepath.Clean(rel))
+	if rel == "." || rel == "" {
+		return rootHandle.Stat(".")
+	}
+	segments := strings.Split(rel, "/")
+	cur := rootHandle
+	ownCur := false
+	defer func() {
+		if ownCur && cur != nil {
+			_ = cur.Close()
+		}
+	}()
+	curRel := ""
+	for idx, seg := range segments {
+		if curRel == "" {
+			curRel = seg
+		} else {
+			curRel = curRel + "/" + seg
+		}
+		info, err := cur.Lstat(seg)
+		if err != nil {
+			return nil, qualifyAnchoredPathError(curRel, err)
+		}
+		if idx == len(segments)-1 {
+			return info, nil
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return nil, fs.ErrNotExist
+		}
+		nextRoot, _, err := openVerifiedChildDir(cur, seg)
+		if err != nil {
+			return nil, qualifyAnchoredPathError(curRel, err)
+		}
+		if ownCur {
+			_ = cur.Close()
+		}
+		cur = nextRoot
+		ownCur = true
+	}
+	return nil, fs.ErrNotExist
+}
+
 // revalidateBlocked probes idle blocked roots outside i.mu so a restored
 // permission or shrunk/removed oversized file schedules one shared full retry.
 func (i *credentialIndex) revalidateBlocked(rows []db.ProjectRoots) {
@@ -105,8 +151,7 @@ func (i *credentialIndex) revalidateBlocked(rows []db.ProjectRoots) {
 				root.err = nil
 				root.failure.kind = credentialFailureNone
 				root.ready = false
-				root.full = true
-				root.fullReq = credentialFullRequest{reason: reasonFullRequested, cause: causeProbeRecovered}
+				root.requestFull(reasonProbeRecovered)
 			}
 		}
 		i.mu.Unlock()
@@ -142,8 +187,7 @@ func (i *credentialIndex) revalidateRootBlocked(root *credentialRoot) bool {
 		root.err = nil
 		root.failure.kind = credentialFailureNone
 		root.ready = false
-		root.full = true
-		root.fullReq = credentialFullRequest{reason: reasonFullRequested, cause: causeProbeRecovered}
+		root.requestFull(reasonProbeRecovered)
 		return true
 	}
 	return false
@@ -171,20 +215,12 @@ func safeCoverageIssueForRoot(root *credentialRoot) error {
 			Cause:   projectroot.ErrCoverageOversized,
 		}
 	}
-	if errors.Is(root.err, errCredentialCoverageLost) {
+	if errors.Is(root.err, projectroot.ErrCoverageUnavailable) {
 		return &projectroot.CoverageIssue{
-			Message:   fmt.Sprintf("File watcher coverage was lost while screening project root %q. Model requests and tools that require screening are paused. Retry once filesystem watching stabilizes.", root.label),
-			Reason:    projectroot.CoverageReasonCoverageLost,
-			Retryable: true,
-			Cause:     errCredentialCoverageLost,
-		}
-	}
-	if errors.Is(root.err, errCredentialCoverageUnavailable) {
-		return &projectroot.CoverageIssue{
-			Message:   fmt.Sprintf("File watcher coverage is unavailable for project root %q. Model requests and tools that require screening are paused. Retry once filesystem watching is available.", root.label),
+			Message:   fmt.Sprintf("Project root %q could not be opened for credential screening because too many files are open. Model requests and tools that require screening are paused. Retry in a moment.", root.label),
 			Reason:    projectroot.CoverageReasonCoverageUnavailable,
 			Retryable: true,
-			Cause:     errCredentialCoverageUnavailable,
+			Cause:     projectroot.ErrCoverageUnavailable,
 		}
 	}
 	if errors.Is(root.err, projectroot.ErrCoverageStorage) {

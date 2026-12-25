@@ -113,10 +113,6 @@ func TestDebouncerDoesNotCoverAnInterleavedPublicationBetweenChanges(t *testing.
 	}))
 
 	d.NotifyWorktree(t.Context(), dir, []string{"first.txt"}, SourceWatcher)
-	done := PublicationAfterByKey(PhysicalKey(dir), prior)
-	if done == nil {
-		t.Fatal("accepted burst has no publication")
-	}
 	first := CurrentEpoch(dir)
 	Notify(t.Context(), Event{ProjectDir: dir, Kind: WorktreeChanged, Paths: []string{"interleaved.txt"}})
 	mu.Lock()
@@ -132,10 +128,5 @@ func TestDebouncerDoesNotCoverAnInterleavedPublicationBetweenChanges(t *testing.
 	mu.Unlock()
 	if event.WorktreeEpoch != interleaved+1 || event.ContiguousAfter(prior) {
 		t.Fatalf("burst %+v claimed the interleaved generation %d", event, interleaved)
-	}
-	select {
-	case <-done:
-	default:
-		t.Fatal("the delivered burst did not settle its publication")
 	}
 }

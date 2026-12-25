@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -29,7 +30,7 @@ import (
 // begin; the next engine exposes only the complete checkpoint and preserves interrupted work.
 func TestRestartAfterCrashInEveryPhaseExposesOnlyCompleteCheckpoints(t *testing.T) {
 	for _, phase := range []recovery.TransitionPhase{
-		recovery.PhasePreparation, recovery.PhaseActiveMutation, recovery.PhaseBarrierFlush, recovery.PhasePublication,
+		recovery.PhasePreparation, recovery.PhaseActiveMutation, recovery.PhasePublication,
 		recovery.PhaseRefImport, recovery.PhaseFilePromotion, recovery.PhaseRelease,
 	} {
 		t.Run(string(phase), func(t *testing.T) {
@@ -568,7 +569,7 @@ func TestInvalidMetadataIsRefusedAndRetainedThroughEveryDeletionPath(t *testing.
 	f := newEngineFixture(t)
 	task := f.claimMountedWorker()
 	journalFromBranch(f, task)
-	path := filepath.Join(f.engine.Recovery.RootDir(), "journals", task.ID+".json")
+	path := filepath.Join(enginepaths.WorkerRecoveryRootUnder(f.stateRoot), "state", "journals", task.ID+".json")
 	future := []byte(`{"format_version":99,"worker_id":"` + task.ID + `","project_id":"p"}`)
 	testutil.FailErr(t, "seed future journal", os.WriteFile(path, future, 0o600))
 
@@ -812,7 +813,7 @@ func TestSettlingALiveViewWithdrawsItsEngine(t *testing.T) {
 	if _, ok := consumer.LookupBranchEngine(task.WorkspaceRoot); ok {
 		t.Fatal("settlement left the engine registered")
 	}
-	if _, _, live := f.views.AdapterForView(viewID); live {
+	if _, live := adaptertest.LiveView(f.bound, viewID); live {
 		t.Fatal("settlement left the view registered")
 	}
 }

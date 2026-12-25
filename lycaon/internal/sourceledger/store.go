@@ -190,10 +190,6 @@ type JobHistory interface {
 	JobVersionForPath(context.Context, string, string, string, string) (string, string, error)
 }
 
-type JobVersionResolver interface {
-	JobVersionForPath(context.Context, string, string, string, string) (string, string, error)
-}
-
 type AuthorshipReader interface {
 	SessionAuthoredPaths(context.Context, string, string, string) ([]string, error)
 }

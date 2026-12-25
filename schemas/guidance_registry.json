@@ -598,7 +598,7 @@
       "summary": "{% if paintedwolf.revision_change_observed %}{{ paintedwolf.path }} no longer matches its captured revision.{% else %}The captured revision could not be used{% if paintedwolf.path %} at {{ paintedwolf.path }}{% endif %}.{% endif %} Publication at this path was refused."
     },
     "COMMAND_SCRATCH_OPERAND_RETIRED": {
-      "branch_instruction": "Use \"$scratch\" or \"$scratch\"/\u003cpath\u003e in command source",
+      "branch_instruction": "{% if paintedwolf.runs_as_written %}Set `cwd` to `$scratch` and use paths relative to it{% else %}Use \"$scratch\" or \"$scratch\"/\u003cpath\u003e in command source{% endif %}",
       "category": "recoverable",
       "emit": "guard:tool",
       "summary": "The unquoted command word {{ paintedwolf.retired_word }} is no longer expanded in command source; nothing ran."
@@ -1442,7 +1442,7 @@
       "branch_instruction": "Branch on Code INSTRUCT_WORKER_WAITING; do not retry the same call",
       "category": "recoverable",
       "emit": "guard:instruct_worker",
-      "summary": "The worker has not started; it is waiting on a prerequisite."
+      "summary": "{% if paintedwolf.worker_run_paused %}The worker is held; its workflow run is paused.{% else %}The worker has not started; it is waiting on a prerequisite.{% endif %}"
     },
     "INVEST_CITATIONS_REQUIRED": {
       "branch_instruction": "The preserved report remains untraced and marked host_assembled. Attached observations do not establish that they support its claims.",
@@ -2483,7 +2483,7 @@
       "summary": "Tried to deliver the closing synthesis while the active review_loop phase's evidence gate is still open."
     },
     "ROOT_NOT_ATTACHED": {
-      "branch_instruction": "{% if paintedwolf.address_in_command %}Address the folder with its current $variable{% else %}Address the folder by its current @label{% endif %}",
+      "branch_instruction": "{% if paintedwolf.address_in_command %}{% if paintedwolf.runs_as_written %}Set `cwd` to the folder and use relative paths{% else %}Address the folder with its current $variable{% endif %}{% else %}Address the folder by its current @label{% endif %}",
       "category": "recoverable",
       "emit": "guard:path",
       "summary": "{{ paintedwolf.path }} names folder {{ paintedwolf.root_label }}, which was {{ paintedwolf.root_status }}."
