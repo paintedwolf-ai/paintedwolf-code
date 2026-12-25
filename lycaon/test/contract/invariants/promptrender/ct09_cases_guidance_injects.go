@@ -184,6 +184,7 @@ func rejectCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) 
 		indexKnob("rep", []string{casegen.AnyFact}, labels),
 		{Name: "command_state", Facts: []string{"execution", "execution.not_started", "execution.active", "execution.observed"}, Values: []any{"", "not_started", "active", "observed"}},
 		{Name: "command_effects", Facts: []string{"execution.has_effects"}, Values: []any{1, 0}},
+		{Name: "command_unstarted", Facts: []string{"execution.unstarted_first", "execution.unstarted_more"}, Values: []any{0, 1, 3}},
 	}
 	formatter := guidance.NewStaticRejectFormatter(hints)
 	return []guidanceCase{{
@@ -208,6 +209,9 @@ func rejectCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) 
 				details = map[string]any{
 					"tool": "command", "command_execution": state, "program_executed_children": started,
 					"program_completed_effects": completed, "program_uncertain_effects": 0,
+				}
+				if unstarted := knobValue[int](knobs, set, "command_unstarted"); unstarted > 0 {
+					details["program_unstarted"], details["program_unstarted_first"] = unstarted, "make test"
 				}
 			}
 			text, err := guidance.RenderPolicyCopy(ctx, code, effect, map[string]string{"what": "The call was refused.", "cause": "A rule matched.", "fix": "Adjust the call."}, details)
