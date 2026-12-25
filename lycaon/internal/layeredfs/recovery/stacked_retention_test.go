@@ -300,7 +300,7 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CollectGarbage: %v", err)
 	}
-	if !slices.Contains(gcRep.CollectedBlobs, orphanSHA) || !slices.Contains(gcRep.CollectedStagedCheckpoints, "cp-orphan-tmp") {
+	if !slices.Contains(gcRep.CollectedBlobs, orphanSHA) || !slices.Contains(gcRep.CollectedCheckpoints, "cp-orphan-tmp") {
 		t.Fatalf("expected orphan blob and staged checkpoint collected, got %+v", gcRep)
 	}
 	for _, e := range pubRes.Manifest.Entries {

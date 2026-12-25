@@ -259,6 +259,31 @@ func writeAtomicJSONOrText(dir, name string, raw []byte, mode fs.FileMode) error
 	return err
 }
 
+// RemoveCheckpoint removes a checkpoint's folder and retention record. Its blobs stay, because
+// another checkpoint may share them.
+func (s *Store) RemoveCheckpoint(checkpointID string) error {
+	if !isSafeStoreID(checkpointID) {
+		return fmt.Errorf("%w: invalid checkpoint id %q", ErrInvalidManifest, checkpointID)
+	}
+	latest, err := s.LatestCheckpointID()
+	if err != nil && !errors.Is(err, ErrCheckpointNotFound) {
+		return err
+	}
+	if latest == checkpointID {
+		if err := os.Remove(filepath.Join(s.rootDir, "latest")); err != nil {
+			return err
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(s.checkpointsDir, checkpointID)); err != nil {
+		return err
+	}
+	err = os.Remove(filepath.Join(s.retentionDir, checkpointID+".json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 func syncDir(dirPath string) error {
 	df, err := os.Open(dirPath)
 	if err != nil {
