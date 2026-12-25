@@ -325,10 +325,10 @@ func boolOrder(b bool) int {
 // coordinator's authority is projected with the live resources, which
 // promote the resources' control tools.
 func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
-	shapes := []string{"running", "watched", "exited", "exited-refused", "held", "running-held"}
+	shapes := []string{"running", "watched", "exited", "exited-refused", "exited-uncounted", "held", "running-held"}
 	jobsFor := func(shape string) ([]bgprocess.JobSnapshot, []heldcall.Running) {
 		running := bgprocess.JobSnapshot{Handle: "cmd-run", Mode: bgprocess.JobModeAwaited, OriginTool: "command", StartedAt: e.now.Add(-30 * time.Second), Timeout: 2 * time.Minute, Stages: []hostcmd.StageResult{{Command: "go test ./..."}}}
-		exited := bgprocess.JobSnapshot{Handle: "cmd-exit", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: e.now.Add(-2 * time.Minute), Exited: true, ExitCode: 1}
+		exited := bgprocess.JobSnapshot{Handle: "cmd-exit", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: e.now.Add(-2 * time.Minute), Exited: true, ExitCode: 1, Refusals: new(0)}
 		held := []heldcall.Running{{Handle: "held-1", Tool: "command", Elapsed: 15 * time.Second}}
 		switch shape {
 		case "running":
@@ -341,7 +341,10 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 		case "exited":
 			return []bgprocess.JobSnapshot{exited}, nil
 		case "exited-refused":
-			exited.Refusals = 2
+			exited.Refusals = new(2)
+			return []bgprocess.JobSnapshot{exited}, nil
+		case "exited-uncounted":
+			exited.Refusals = nil
 			return []bgprocess.JobSnapshot{exited}, nil
 		case "held":
 			return nil, held
