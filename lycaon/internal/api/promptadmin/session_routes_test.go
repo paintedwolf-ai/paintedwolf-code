@@ -198,6 +198,59 @@ func TestResumeClearsUnfinishedArrangeHoldThroughQueueAPI(t *testing.T) {
 	})
 }
 
+func TestTransientArrangeHoldIgnoresRevisionChangesThroughQueueAPI(t *testing.T) {
+	ctx := t.Context()
+	s := newSessionRoutes(t)
+	queuePath := "/v1/sessions/" + s.sessionID + "/queue"
+
+	first, _, err := s.sessions.Submissions.AdmitPrompt(ctx, s.sessionID, uuid.NewString(), "First.", promptinput.Input{
+		TurnKind: turnkind.User,
+		Text:     "First.",
+	})
+	testutil.FailErr(t, "admit first prompt", err)
+	testutil.FailErr(t, "route first draft", s.sessions.Submissions.RouteDraft(ctx, first, "First."))
+
+	revBeforeArrange := s.sessions.Chats.Drafts.Snapshot(s.sessionID).Revision
+	arrangeResp := s.serve(t, http.MethodPatch, queuePath, fmt.Sprintf(`{"op":"hold","hold":true,"transient":true,"expected_revision":%d}`, revBeforeArrange))
+	if arrangeResp.Code != http.StatusOK {
+		t.Fatalf("arrange hold status = %d body = %s", arrangeResp.Code, arrangeResp.Body.String())
+	}
+	var arranging wire.QueueDraft
+	testutil.FailErr(t, "decode arrange draft", json.Unmarshal(arrangeResp.Body.Bytes(), &arranging))
+	if !arranging.Hold {
+		t.Fatalf("arrange draft = %+v, want Hold=true", arranging)
+	}
+
+	// Queue a second prompt while arranging, advancing the host's list revision.
+	second, _, err := s.sessions.Submissions.AdmitPrompt(ctx, s.sessionID, uuid.NewString(), "Second.", promptinput.Input{
+		TurnKind: turnkind.User,
+		Text:     "Second.",
+	})
+	testutil.FailErr(t, "admit second prompt", err)
+	testutil.FailErr(t, "route second draft", s.sessions.Submissions.RouteDraft(ctx, second, "Second."))
+	if got := s.sessions.Chats.Drafts.Snapshot(s.sessionID).Revision; got <= arranging.Revision {
+		t.Fatalf("revision did not advance after queuing second prompt: %d <= %d", got, arranging.Revision)
+	}
+
+	// Release with the stale pre-append revision; transient release must succeed.
+	releaseResp := s.serve(t, http.MethodPatch, queuePath, fmt.Sprintf(`{"op":"hold","hold":false,"transient":true,"expected_revision":%d}`, arranging.Revision))
+	if releaseResp.Code != http.StatusOK {
+		t.Fatalf("transient release status = %d body = %s", releaseResp.Code, releaseResp.Body.String())
+	}
+	var released wire.QueueDraft
+	testutil.FailErr(t, "decode released draft", json.Unmarshal(releaseResp.Body.Bytes(), &released))
+	if released.Hold {
+		t.Fatalf("released draft = %+v, want Hold=false", released)
+	}
+
+	for _, id := range []string{first.ID, second.ID} {
+		testutil.WaitFor(t, "queued prompt "+id+" completes after transient release", func() bool {
+			stored, getErr := s.store.Submissions.GetPromptSubmission(ctx, id)
+			return getErr == nil && stored != nil && stored.Status == sessionstore.PromptSubmissionComplete
+		})
+	}
+}
+
 func itoa[T ~int | ~int64 | ~uint64](v T) string {
 	b, _ := json.Marshal(v)
 	return string(b)

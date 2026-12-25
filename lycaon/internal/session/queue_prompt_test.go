@@ -987,7 +987,7 @@ func TestArrangeHoldEndsOnRestartWhilePreservingPause(t *testing.T) {
 			draft, err := mgr.Chats.Drafts.SetHold(ctx, sess.ID, mgr.Chats.Drafts.Snapshot(sess.ID).Revision, paused)
 			testutil.FailErr(t, "set initial pause", err)
 
-			draft, err = mgr.Chats.Drafts.SetTransientHold(ctx, sess.ID, draft.Revision, true)
+			draft, err = mgr.Chats.Drafts.SetTransientHold(ctx, sess.ID, true)
 			testutil.FailErr(t, "begin arrange hold", err)
 			if !draft.Hold {
 				t.Fatal("arrange hold did not mark draft held")

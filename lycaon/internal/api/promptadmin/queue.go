@@ -72,7 +72,7 @@ func (s *Queue) HandleUpdateSessionQueue(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		if req.Transient {
-			draft, err = s.Sessions.Chats.Drafts.SetTransientHold(ctx, id, req.ExpectedRevision, *req.Hold)
+			draft, err = s.Sessions.Chats.Drafts.SetTransientHold(ctx, id, *req.Hold)
 		} else {
 			draft, err = s.Sessions.Chats.Drafts.SetHold(ctx, id, req.ExpectedRevision, *req.Hold)
 		}

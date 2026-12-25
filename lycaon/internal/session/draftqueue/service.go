@@ -173,8 +173,8 @@ func (m *Service) SetHold(ctx context.Context, id string, expectedRevision uint6
 }
 
 // SetTransientHold toggles the in-memory arrange hold without storing a pause.
-func (m *Service) SetTransientHold(ctx context.Context, id string, expectedRevision uint64, hold bool) (api.QueueDraft, error) {
-	draft, err := m.queue.SetTransientHold(id, expectedRevision, hold)
+func (m *Service) SetTransientHold(ctx context.Context, id string, hold bool) (api.QueueDraft, error) {
+	draft, err := m.queue.SetTransientHold(id, hold)
 	if err == nil {
 		m.Publish(ctx, id, draft.Revision)
 		m.publishState(context.WithoutCancel(ctx), id)

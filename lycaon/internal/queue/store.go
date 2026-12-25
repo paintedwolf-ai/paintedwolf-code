@@ -382,15 +382,21 @@ func (s *Store) SetHold(sessionID string, expectedRevision uint64, hold bool, co
 }
 
 // SetTransientHold toggles the in-memory arrange hold without touching the
-// stored pause.
-func (s *Store) SetTransientHold(sessionID string, expectedRevision uint64, hold bool) (api.QueueDraft, error) {
-	return s.mutate(sessionID, expectedRevision, true, func(d *draft) error {
+// stored pause or checking the caller's list revision.
+func (s *Store) SetTransientHold(sessionID string, hold bool) (api.QueueDraft, error) {
+	s.mu.Lock()
+	defer s.finishMutation(sessionID)
+	d := s.ensure(sessionID)
+	if hold {
 		if err := d.requireEditable(); err != nil {
-			return err
+			return d.snapshot(), err
 		}
-		d.arranging = hold
-		return nil
-	})
+	}
+	if d.arranging == hold {
+		return d.snapshot(), nil
+	}
+	d.arranging = hold
+	return d.bump(), nil
 }
 
 // Held reports whether the queue waits for the person. The first call after the
