@@ -11,7 +11,7 @@ import (
 
 // A saved database connects each relation when a statement first names it. What
 // that takes is no part of the statement, whose reads are its own columns in the
-// database it names.
+// database it names, or in the first that SQLite finds when it names none.
 func TestReadSetIsTheStatementsOwn(t *testing.T) {
 	const peerPath = "/db/peer.db"
 	h := graphHost(t)
@@ -34,12 +34,18 @@ func TestReadSetIsTheStatementsOwn(t *testing.T) {
 			continue
 		}
 		column := object.Columns[len(object.Columns)-1].Name
-		for _, alias := range []string{"peer", "main"} {
-			plan, err := s.store.policy.Compile(t.Context(), s.store.c, `SELECT "`+column+`" FROM `+alias+"."+object.Name, []string{"SELECT"})
-			testutil.FailErr(t, "compile a read of "+alias+"."+object.Name, err)
-			own := admit.Object{DB: alias, Name: object.Name}
-			if len(plan.Reads) != 1 || !maps.Equal(plan.Reads[own], map[string]bool{column: true}) {
-				t.Errorf("reads of %s.%s = %v, want its %s only", alias, object.Name, plan.Reads, column)
+		for _, read := range []struct{ alias, from, selected, column string }{
+			{"peer", "peer." + object.Name, `"` + column + `"`, column},
+			{"main", "main." + object.Name, `"` + column + `"`, column},
+			{"peer", "peer." + object.Name, "count(*)", ""},
+			{"main", object.Name, "count(*)", ""},
+		} {
+			sql := "SELECT " + read.selected + " FROM " + read.from
+			plan, err := s.store.policy.Compile(t.Context(), s.store.c, sql, []string{"SELECT"})
+			testutil.FailErr(t, "compile "+sql, err)
+			own := admit.Object{DB: read.alias, Name: object.Name}
+			if len(plan.Reads) != 1 || !maps.Equal(plan.Reads[own], map[string]bool{read.column: true}) {
+				t.Errorf("reads of %q = %v, want those of %s only", sql, plan.Reads, read.alias)
 			}
 		}
 	}

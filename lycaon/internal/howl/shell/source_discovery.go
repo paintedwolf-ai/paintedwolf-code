@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -106,9 +105,11 @@ func (d sourceDiscovery) find(ctx context.Context, p *admit.Plan) (proof, omissi
 // comes from the source graph, which has to be loaded to know.
 func (d sourceDiscovery) object(ctx context.Context, o admit.Object, metadataOnly bool, deps proof) (loads bool, err error) {
 	if o.Name == "coverage" {
-		aliases, err := d.recordCoverage(o.DB)
-		if err != nil || len(aliases) > 0 {
-			return false, errors.Join(err, d.coverage(aliases, deps))
+		if !d.store.policy.Schemas[o.DB] {
+			return false, fail(UnknownObject, "unknown schema")
+		}
+		if d.records.HasBoundTable(o.DB, "coverage") {
+			return false, d.coverage(o.DB, deps)
 		}
 	}
 	switch d.store.policy.Object(o.DB, o.Name).Kind {
@@ -119,10 +120,8 @@ func (d sourceDiscovery) object(ctx context.Context, o admit.Object, metadataOnl
 		if !metadataOnly {
 			return true, nil
 		}
-		for alias, l := range d.store.leases {
-			if o.DB == "" || o.DB == alias {
-				deps.add(Source{Root: l.RootID, Relation: "workspace"})
-			}
+		if l := d.store.leases[o.DB]; l != nil {
+			deps.add(Source{Root: l.RootID, Relation: "workspace"})
 		}
 		return false, nil
 	case schema.View, schema.Index, schema.Catalog, schema.Intent:
@@ -140,38 +139,13 @@ func (d sourceDiscovery) object(ctx context.Context, o admit.Object, metadataOnl
 	return false, nil
 }
 
-// recordCoverage returns the schemas whose record coverage a read of coverage
-// means, or none when it means the source graph's.
-func (d sourceDiscovery) recordCoverage(db string) ([]string, error) {
-	if db != "" {
-		if !d.store.policy.Schemas[db] {
-			return nil, fail(UnknownObject, "unknown schema")
-		}
-		if d.records.HasBoundTable(db, "coverage") {
-			return []string{db}, nil
-		}
-		return nil, nil
+// coverage adds the record gaps that alias lists and what they rest on.
+func (d sourceDiscovery) coverage(alias string, deps proof) error {
+	l, ok := d.store.leases[alias]
+	if !ok || l.RootID == "" {
+		return fail(UnknownObject, "unresolved coverage authority")
 	}
-	if d.records.HasBoundTable("main", "coverage") {
-		return []string{"main"}, nil
-	}
-	if d.store.policy.Object("", "coverage").Kind == schema.Graph {
-		return nil, nil
-	}
-	return d.records.BoundTableAliases("coverage"), nil
-}
-
-func (d sourceDiscovery) coverage(aliases []string, deps proof) error {
-	for _, alias := range aliases {
-		l, ok := d.store.leases[alias]
-		if !ok || l.RootID == "" {
-			return fail(UnknownObject, "unresolved coverage authority")
-		}
-		deps.add(Source{Root: l.RootID, Snapshot: d.records.ReadSnapshot(alias), Relation: "coverage"})
-	}
-	if len(aliases) == 0 {
-		return nil
-	}
+	deps.add(Source{Root: l.RootID, Snapshot: d.records.ReadSnapshot(alias), Relation: "coverage"})
 	return deps.addCoverage(d.records.SessionCoverage())
 }
 
@@ -179,18 +153,16 @@ func (d sourceDiscovery) coverage(aliases []string, deps proof) error {
 // Persistable relations read from the records entry belong to the destination
 // root, so any reader of that root can read their lineage.
 func (d sourceDiscovery) record(o admit.Object, deps proof) {
-	rel, known := recordrelations.Lookup(o.Name)
-	main := d.store.leases["main"]
-	for alias, l := range d.store.leases {
-		if o.DB != "" && o.DB != alias {
-			continue
-		}
-		rootID := l.RootID
-		if l.Records && known && rel.Persistable && main != nil && !main.Records {
-			rootID = main.RootID
-		}
-		deps.add(Source{Root: rootID, Snapshot: d.records.ReadSnapshot(alias), Relation: o.Name})
+	l := d.store.leases[o.DB]
+	if l == nil {
+		return
 	}
+	rootID := l.RootID
+	rel, known := recordrelations.Lookup(o.Name)
+	if main := d.store.leases["main"]; l.Records && known && rel.Persistable && main != nil && !main.Records {
+		rootID = main.RootID
+	}
+	deps.add(Source{Root: rootID, Snapshot: d.records.ReadSnapshot(o.DB), Relation: o.Name})
 }
 
 // graph loads the demanded source relations of each schema and adds what the

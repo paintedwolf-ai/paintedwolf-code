@@ -59,7 +59,7 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 		return rowCreditPlan{}
 	}
 	shape := admit.ClassifySelect(p)
-	readEvidence := evidenceRelationsRead(p, shape, servedBy)
+	readEvidence := evidenceRelationsRead(p, servedBy)
 	if len(readEvidence) == 0 {
 		return rowCreditPlan{}
 	}
@@ -135,7 +135,7 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 	}
 	tableKey := admit.Fold(string(rel.Name))
 	ref, ok := shape.Tables[tableKey]
-	count, nullable := ref.CountForSchema(cand.db, p.Unqualified(tableKey, servedBy(tableKey)) == cand.db)
+	count, nullable := ref.CountForSchema(cand.db, p.Unqualified(tableKey) == cand.db)
 	// A view hides how often it reads the relation, so its identity and content
 	// columns can come from different rows.
 	throughView := p.ThroughView[admit.Object{DB: cand.db, Name: tableKey}]
@@ -183,27 +183,13 @@ func addEvidenceRead(reads []evidenceRead, rel recordrelations.Relation, db stri
 	return append(reads, evidenceRead{relation: rel, servedBy: db})
 }
 
-func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, servedBy func(name string) []string) []evidenceRead {
+func evidenceRelationsRead(p *admit.Plan, servedBy func(name string) []string) []evidenceRead {
 	var out []evidenceRead
-	add := func(name, db string) {
-		if rel, ok := recordrelations.Lookup(name); ok && rel.Evidence.Kind != "" && rel.Evidence.Kind != "none" {
-			out = addEvidenceRead(out, rel, db)
-		}
-	}
 	for obj := range p.Reads {
-		if db := admit.Fold(obj.DB); slices.Contains(servedBy(obj.Name), db) {
-			add(obj.Name, db)
-		}
-	}
-	// SQLite names no database for a table whose columns are not read, such as
-	// SELECT count(*) FROM messages, so its place comes from the FROM clause.
-	for name, ref := range shape.Tables {
-		served := servedBy(name)
-		unqualified := p.Unqualified(name, served)
-		for _, db := range served {
-			if count, _ := ref.CountForSchema(db, db == unqualified); count > 0 {
-				add(name, db)
-			}
+		db := admit.Fold(obj.DB)
+		rel, ok := recordrelations.Lookup(obj.Name)
+		if ok && rel.Evidence.Kind != "" && rel.Evidence.Kind != "none" && slices.Contains(servedBy(obj.Name), db) {
+			out = addEvidenceRead(out, rel, db)
 		}
 	}
 	slices.SortFunc(out, func(a, b evidenceRead) int {
