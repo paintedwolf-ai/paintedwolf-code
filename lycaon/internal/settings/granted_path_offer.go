@@ -62,6 +62,9 @@ func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decis
 			ReaskWhen:   opt.ReaskWhen,
 			Subject:     gate.ReusePredicate,
 			Group:       opt.Group,
+			Disabled:    opt.Disabled,
+			Note:        opt.Note,
+			Authority:   opt.Authority,
 		}
 		if opt.Disabled {
 			offers = append(offers, hitl.DisabledOffer(offer, opt.Note))
@@ -71,7 +74,7 @@ func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decis
 			continue
 		}
 		offer.Grant = *opt.Authority[0].Grant
-		offer.ID, offer.TTLSeconds, offer.Authority = offer.Grant.ID, offer.Grant.TTLSeconds, opt.Authority
+		offer.ID, offer.TTLSeconds = offer.Grant.ID, offer.Grant.TTLSeconds
 		offers = append(offers, offer)
 	}
 	return offers
