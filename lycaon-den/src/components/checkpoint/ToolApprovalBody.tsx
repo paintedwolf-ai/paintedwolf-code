@@ -34,6 +34,7 @@ import {
   APPROVAL_SECRET_ORIGIN_KIND,
   APPROVAL_SUBJECT_KIND,
   LOOPBACK_HOLDER_KIND,
+  PACKAGE_IDENTITY_STATUS,
 } from "../../api/vocab.generated.ts";
 
 function approvalLocationRows(loc: {
@@ -160,7 +161,7 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
     const identity = status !== undefined && Object.hasOwn(PACKAGE_IDENTITY_LINE, status)
       ? PACKAGE_IDENTITY_LINE[status]
       : copy.packageIdentity.unknown;
-    const facts: string[] = status === "private_registry" && typeof detail.registry === "string"
+    const facts: string[] = status === PACKAGE_IDENTITY_STATUS.PRIVATE_REGISTRY && typeof detail.registry === "string"
       ? [detail.registry, identity]
       : [identity];
     if (typeof detail.age_days === "number" && detail.age_days >= 0) {

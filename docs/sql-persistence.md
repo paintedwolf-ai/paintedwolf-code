@@ -18,7 +18,7 @@ Large bytes are content-addressed objects beside SQLite, not table rows. A rebui
 
 The claim (`internal/hostlock`) records the identity of the engine's lock file and store file. A job that judges files by database rows is only correct while the store path still names the same files; a renamed or replaced data directory breaks that pairing. The serve loop stops the engine when the claim is lost, and destructive maintenance (blob reclaim, orphan sweep, source object maintenance, store-coupled reconcile) verifies the claim first and refuses without it.
 
-A missing row proves nothing about a file: the store may be new, or an older copy than the files beside it. Files kept outside the store are therefore removed only when the store records that their subject ended, or holds a `removed_records` row for it. Triggers write that row whenever a session, worker job, worker or scan is deleted, cascades included. A file whose subject the store has never held stays.
+A missing row proves nothing: the store may be new or older than files beside it. External files are removed only when the store records that their subject ended, or holds a `removed_records` row written by delete triggers (cascades included). Unrecorded subjects stay.
 
 ## Driver and connection policy
 
@@ -34,7 +34,7 @@ Startup checks schema and recorded health without scanning history; SQLite recov
 
 Confirmed damage writes a quarantine record bound to the physical database file, so it survives restart and a replaced store does not inherit it, and the app restarts into the recovery surface. The tradeoff is deliberate: the app serves before a whole-file audit completes, relying on SQLite's crash guarantees rather than treating a full scan as crash recovery.
 
-A missing database is damage too when the work it described is still there. If `store.db` is missing or empty while a store-coupled directory holds files, or a journal remains without its store, startup refuses to create a new database and opens the same recovery surface. A new installation, or one that holds only device configuration, starts normally.
+A missing or empty `store.db` is damage when store-coupled directories still hold files or a journal remains without its store; startup refuses to create a fresh database and opens recovery. New or config-only installations start normally.
 
 ## Schema
 
@@ -144,9 +144,9 @@ Every durable-history class defaults to keeping history forever. Age and byte-bu
 
 Backups use SQLite's online backup API and are verified before publication; WAL sidecars are never copied. Before an application or schema change, startup captures a self-contained recovery point; a capture failure leaves the live store untouched.
 
-A backup is the durable installation minus what must be reacquired or configured separately: credentials, MCP definitions and OAuth state, extension desired state, live process tokens, caches and code-loading control files. Durable user choices such as approvals, limits, preferences, imported detection packs and the person's own rule lists are restored. A backup from an earlier format says nothing about device files it could not hold, so restoring it leaves those as they are. The manifest records the format, product and schema identity, exact replacement scope and file hashes; a manifest is a claim, and the extracted bytes are validated independently.
+A backup is the durable installation minus what must be reacquired or configured separately: credentials, MCP definitions and OAuth state, extension desired state, live process tokens, caches and code-loading control files. Durable user choices—approvals, limits, preferences, imported detection packs, and personal rule lists—are restored; earlier-format backups leave device files they could not hold untouched. The manifest records format, product and schema identity, exact replacement scope, and file hashes; extracted bytes are validated independently.
 
-Restore never replaces blindly. The host stages and validates the whole archive, including SQLite integrity and retained references, upgrades only the staged copy from a recognized released schema, creates a recovery copy, and applies the snapshot at the next startup. An interrupted or failed apply continues at a later startup from the staged decision and what is on disk; recorded progress saves work only where the disk confirms it. The restore is complete once the removal of its marker is durable, and staging left behind is cleaned up at a later startup. A failed apply is recoverable: recovery offers restore, a recovery snapshot or a fresh start, and keeps the pre-image the transaction displaced. Which builds can restore a backup: [Compatibility](compatibility.md#backup--restore).
+Restore never replaces blindly. The host stages and validates the whole archive, including SQLite integrity and retained references, upgrades only the staged copy from a recognized released schema, creates a recovery copy, and applies the snapshot at the next startup. An interrupted apply resumes at the next startup from the staged decision and disk state, using recorded progress only where disk confirms it. Restore completes once marker removal is durable; leftover staging clears on a later startup. A failed apply is recoverable: recovery offers restore, a recovery snapshot or a fresh start, and keeps the pre-image the transaction displaced. Which builds can restore a backup: [Compatibility](compatibility.md#backup--restore).
 
 The application captures recovery snapshots for upgrades; it does not schedule backups. Device backup belongs to the operating system or the person's backup service.
 
@@ -163,5 +163,5 @@ Generated query code (`./task db:sqlc`) serves static SQL that maps cleanly to d
 - Store shape, not the marker, decides whether a store is served; unknown shapes are refused without mutation.
 - Durable facts and rebuildable projections stay distinguishable; deletes follow declared lifetimes.
 - Files are deleted on the strength of database rows only while the store claim verifies.
-- A project's files and drafts are deleted only by its recorded removal. A project the database does not list proves nothing, because the database may be new or older than the files.
+- Project files and drafts are deleted only by recorded removal; absence from the database proves nothing.
 - Maintenance and in-process filtering are bounded before reading user-scale data.
