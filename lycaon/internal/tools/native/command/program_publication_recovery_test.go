@@ -352,7 +352,7 @@ func TestAbandonedPreparingPublicationAgesOut(t *testing.T) {
 		// Simulate a crash between attaching output and StageProgramPublication:
 		// program is settled (or running), output is present, publication is still preparing.
 		_, err := f.Database.ExecContext(ctx, `INSERT INTO invocation_receipts (id, project_id, session_id, tool_call_id, tool_name, contract_digest, args_digest, owner, lifecycle, reversibility, evidence_policy, recovery_policy, status, started_at)
-			VALUES ('rec-crash', ?, ?, 'call-crash', 'command', 'c', 'a', 'o', 'read_only', 'reversible', 'result', 'none', 'running', '2026-01-01T00:00:00Z')`, f.Project, f.Session)
+			VALUES ('rec-crash', (SELECT project_id FROM sessions WHERE id=?), ?, 'call-crash', 'command', 'c', 'a', 'o', 'read_only', 'reversible', 'result', 'none', 'running', '2026-01-01T00:00:00Z')`, f.Session, f.Session)
 		testutil.FailErr(t, "seed crashed receipt", err)
 		_, err = f.Database.ExecContext(ctx, `INSERT INTO invocation_programs (id, parent_receipt_id, root_execution_id, language_version, catalog_digest, source_unit_id, source_digest, source_ref, source_exact, plan_ref, syntax_validated, state, started_at, settled_at)
 			VALUES ('prog-crash', 'rec-crash', 'exec-crash', 1, 'cat', 'u', 'src', 'ref', 1, 'p', 1, 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')`)
