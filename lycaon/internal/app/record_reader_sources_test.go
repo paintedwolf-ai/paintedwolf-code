@@ -292,7 +292,8 @@ func (s stubScanInventory) Scan(_ context.Context, id string) (*api.CodeScan, er
 //   - binds paths through canonical projectroot owner and positive task bindings;
 //   - handles overlapping roots in either order;
 //   - shows a plain path whose folder is not recorded without one;
-//   - binds a scan's path to the scan's folder and shows only files the reader may read;
+//   - binds a scan's path to the scan's folder as it stands, a leading @ included, and
+//     shows only files the reader may read;
 //   - rejects unbound @label qualified paths and traversal escapes;
 //   - preserves legitimate punctuation (including ':') and legitimate rootless facts;
 //   - preserves authorized structured candidate items without carrying opaque subject across redaction;
@@ -357,6 +358,10 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 					{ID: "ob-scan-both", Kind: "source_changed", Paths: []string{"both.go"}, Scans: []string{"scan-vis", "scan-hid"}},
 					{ID: "ob-scan-denied", Kind: "source_changed", Paths: []string{"denied.go"}, Scans: []string{"scan-vis"}},
 					{ID: "ob-scan-gone", Kind: "source_changed", Paths: []string{"gone.go"}, Scans: []string{"scan-gone"}},
+					{ID: "ob-scan-at", Kind: "source_changed", Paths: []string{"@types/a.d.ts"}, Scans: []string{"scan-vis"}},
+					{ID: "ob-scan-label", Kind: "source_changed", Paths: []string{"@vis/closed.go"}, Scans: []string{"scan-hid"}},
+					{ID: "ob-scan-labels", Kind: "source_changed", Paths: []string{"@vis/half-open.go"}, Scans: []string{"scan-vis", "scan-hid"}},
+					{ID: "ob-scan-folder", Kind: "source_changed", Paths: []string{"."}, Scans: []string{"scan-vis"}},
 					{ID: "ob-rootless", Kind: "policy", Subject: "legitimate rootless policy check"},
 				},
 			},
@@ -445,9 +450,9 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 	if !strings.Contains(*s.Facts, `"path":"dir/file:v2.go"`) {
 		t.Fatalf("legitimate colon punctuation in filename was mangled or dropped: %s", *s.Facts)
 	}
-	for _, forbidden := range []string{"root-hid", "shared.go", "unresolved-task-subject", "opaque-unbound-subject", "escape.go", "outside.go", "opaque-visible-subject", "far.go", "both.go", "denied.go", "gone.go"} {
+	for _, forbidden := range []string{"root-hid", "shared.go", "unresolved-task-subject", "opaque-unbound-subject", "escape.go", "outside.go", "opaque-visible-subject", "far.go", "both.go", "denied.go", "gone.go", "closed.go", "half-open.go"} {
 		if strings.Contains(*s.Facts, forbidden) || strings.Contains(s.Subject, forbidden) {
-			t.Fatalf("forbidden token %q leaked into review subject: facts=%s subject=%s", forbidden, *s.Facts, s.Subject)
+			t.Errorf("forbidden token %q leaked into review subject: facts=%s subject=%s", forbidden, *s.Facts, s.Subject)
 		}
 	}
 	for _, folderless := range []string{`{"id":"ob-unbound","kind":"worker_scope","path":"unbound.go"}`, `{"id":"ob-unresolved-task","kind":"worker_scope","path":"partial.go"}`} {
@@ -455,8 +460,10 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 			t.Fatalf("path without a recorded folder missing: %s in %s", folderless, *s.Facts)
 		}
 	}
-	if want := `{"id":"ob-scan-vis","kind":"source_changed","root_id":"root-vis","path":"scanned.go"}`; !strings.Contains(*s.Facts, want) {
-		t.Fatalf("path of a scan without its folder: want %s in %s", want, *s.Facts)
+	for id, path := range map[string]string{"ob-scan-vis": "scanned.go", "ob-scan-at": "@types/a.d.ts", "ob-scan-folder": "."} {
+		if want := fmt.Sprintf(`{"id":%q,"kind":"source_changed","root_id":"root-vis","path":%q}`, id, path); !strings.Contains(*s.Facts, want) {
+			t.Errorf("path of a scan without its folder: want %s in %s", want, *s.Facts)
+		}
 	}
 	if !strings.Contains(*s.Facts, "legitimate rootless policy check") {
 		t.Fatalf("legitimate rootless fact missing: %s", *s.Facts)
