@@ -318,16 +318,17 @@ func TestUnsavedTextInOtherLetterCaseHoldsItsPlaceWhereNamesFold(t *testing.T) {
 				f.write(t, paths.waiting, "file\n")
 				waiting := f.typeInto(t, f.open(t, paths.waiting).ID, "waiting\n")
 				place := func(path string) db.EditorPlace {
-					return db.EditorPlace{ProjectID: f.project.ID, RootID: f.rootID, Path: path, FoldsCase: folds}
+					return db.EditorPlace{ProjectID: f.project.ID, RootID: f.rootID, Path: path}
 				}
-				held, err := db.UnsavedTextAt(t.Context(), f.store.db, place(paths.asked), "a.txt")
+				held, err := db.UnsavedTextAt(t.Context(), f.store.db, place(paths.asked), folds, "a.txt")
 				testutil.FailErr(t, "ask for unsaved text", err)
 				if found := slices.Equal(held, []string{paths.waiting}); found != folds || !folds && len(held) != 0 {
 					t.Fatalf("unsaved text at %s: %q", paths.asked, held)
 				}
 
 				testutil.FailErr(t, "move the document", f.store.Tx(t.Context(), func(tx *sql.Tx) error {
-					_, err := db.MoveEditorDocuments(t.Context(), db.New(tx), db.EditorDocumentMove{From: place("a.txt"), To: place(paths.arriving), At: time.Now()})
+					_, err := db.MoveEditorDocuments(t.Context(), db.New(tx), []db.EditorDocumentMove{{FileID: f.document(t).FileID, From: place("a.txt"), To: place(paths.arriving), At: time.Now()}},
+						func(db.EditorPlace) (bool, error) { return folds, nil })
 					return err
 				}))
 				want := paths.arriving

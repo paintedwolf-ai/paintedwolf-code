@@ -42,6 +42,13 @@ func DocumentEntries() Part {
 // opened after the rename, which belongs to another file. Unfinished saves go
 // with their document.
 func settleEditorRetargets(ctx context.Context, tx *sql.Tx) error {
+	// The first released plans name no branch; only the note says in which
+	// worktree a rename ran. The host records an unfinished one there.
+	if _, err := tx.ExecContext(ctx, `UPDATE source_mutations AS m SET plan_json=json_set(m.plan_json, '$.branch_id', r.branch_id)
+ FROM editor_retargets r WHERE r.source_operation_id=m.id AND r.project_id=m.project_id AND r.branch_id<>'' AND m.status<>'committed'
+ AND CASE WHEN json_valid(m.plan_json) THEN COALESCE(json_extract(m.plan_json, '$.branch_id'), '')='' END`); err != nil {
+		return fmt.Errorf("name the branch of an unfinished rename: %w", err)
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT r.project_id, r.branch_id, r.root_id, r.from_path, r.to_path, r.created_at
  FROM editor_retargets r JOIN source_mutations m ON m.id=r.source_operation_id AND m.project_id=r.project_id
  WHERE m.status='committed' ORDER BY r.rowid`)

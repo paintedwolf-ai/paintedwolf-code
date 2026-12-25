@@ -77,7 +77,7 @@ type placedEditorDocument struct {
 	stays bool
 }
 
-func (d *placedEditorDocument) moves() bool { return d.order > 0 && !d.stays }
+func (d *placedEditorDocument) moves() bool { return d.order > 0 && !d.stays && d.now != d.start }
 
 func (d *placedEditorDocument) place() EditorPlace {
 	if d.stays {

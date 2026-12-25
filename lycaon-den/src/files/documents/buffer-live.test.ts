@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SourceChange } from "../../api/types.ts";
 import {
   applyBufferSourceChanged as applyBufferSourceChangedImpl,
+  applyBufferSourceChanges,
   applyBufferSourceResync,
   setBufferLiveHandlers,
 } from "./buffer-live.ts";
@@ -286,6 +287,28 @@ describe("buffer-live lifecycle + divergence", () => {
     const state = projectFilesState(PROJECT);
     expect(Object.values(state.byKey).map((buf) => buf.path).sort()).toEqual(["lib/a.ts", "src/taken.ts"]);
     expect(filesBufferText(state.byKey[stays]!)).toBe("unsaved");
+  });
+
+  it.each([
+    { name: "files that trade places", files: ["a.ts", "b.ts"], renames: [["a.ts", "b.ts"], ["b.ts", "a.ts"]], after: { "a.ts": "b.ts", "b.ts": "a.ts" } },
+    { name: "a chain", files: ["a.ts", "b.ts"], renames: [["a.ts", "b.ts"], ["b.ts", "c.ts"]], after: { "a.ts": "b.ts", "b.ts": "c.ts" } },
+    { name: "a chain, last one first", files: ["a.ts", "b.ts"], renames: [["b.ts", "c.ts"], ["a.ts", "b.ts"]], after: { "a.ts": "b.ts", "b.ts": "c.ts" } },
+  ])("keeps every tab with its text through $name in one event", ({ files, renames, after }) => {
+    for (const file of files) applyFilesBufferDraft(PROJECT, openLoaded(file, "body"), `typed in ${file}`);
+    applyBufferSourceChanges(PROJECT, "project", renames.map(([from_path, path]) => evt({ op: "rename", path: path!, from_path })));
+
+    const open = Object.values(projectFilesState(PROJECT).byKey).map((buf) => [filesBufferText(buf), buf.path]);
+    expect(Object.fromEntries(open)).toEqual(Object.fromEntries(Object.entries(after).map(([file, path]) => [`typed in ${file}`, path])));
+  });
+
+  it("closes the tab whose document gave way to the arriving file", () => {
+    openLoaded("b.ts", "saved b");
+    applyFilesBufferDraft(PROJECT, openLoaded("a.ts", "saved a"), "typed in a");
+    applyBufferSourceChanged(PROJECT, evt({ op: "rename", path: "b.ts", from_path: "a.ts" }));
+
+    const state = projectFilesState(PROJECT);
+    expect(state.order).toHaveLength(1);
+    expect(Object.values(state.byKey).map((buf) => [buf.path, filesBufferText(buf)])).toEqual([["b.ts", "typed in a"]]);
   });
 
   it("moves a dirty buffer to the destination root", () => {

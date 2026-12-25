@@ -14,11 +14,13 @@ func TestUpgradeSettlesInterruptedDocumentMoves(t *testing.T) {
 	testutil.SkipIfRace(t, "single-goroutine corpus replay; test:full runs it")
 	const early, noted, late = "2026-10-02T12:00:00.5Z", "2026-10-02T12:00:00.51Z", "2026-10-02T12:00:00.512Z"
 	// The operations of the notes, in the order in which they were written.
-	notes := []struct{ operation, status, from, to string }{
-		{"file-1", "committed", "first.txt", "second.txt"},
-		{"file-2", "committed", "second.txt", "third.txt"},
-		{"folder", "committed", "früher", "später"},
-		{"refused", "failed", "kept.txt", "other.txt"},
+	notes := []struct{ operation, status, from, to, branch, plan, planned string }{
+		{operation: "file-1", status: "committed", from: "first.txt", to: "second.txt", plan: `{}`},
+		{operation: "file-2", status: "committed", from: "second.txt", to: "third.txt", plan: `{}`},
+		{operation: "folder", status: "committed", from: "früher", to: "später", plan: `{}`},
+		{operation: "refused", status: "failed", from: "kept.txt", to: "other.txt", plan: `{}`},
+		{operation: "worktree", status: "file_applied", from: "a.txt", to: "b.txt", branch: "worktree:w1", plan: `{"kind":"rename"}`, planned: "worktree:w1"},
+		{operation: "worktree, unread", status: "prepared", from: "a.txt", to: "c.txt", branch: "worktree:w1", plan: ``},
 	}
 	documents := []struct{ id, path, created, want string }{
 		{"twice", "first.txt", early, "third.txt"},
@@ -52,10 +54,10 @@ func TestUpgradeSettlesInterruptedDocumentMoves(t *testing.T) {
  SELECT branch_id,'save-'||id,'digest',id,project_id,file_id,root_id,path,'','',encoding,draft,revision,eol,'prepared',created_at,created_at,'agent' FROM editor_documents WHERE id=?`, document.id)
 		}
 		for _, note := range notes {
-			exec(`INSERT INTO source_mutations(id,project_id,kind,input_digest,plan_json,status,response_json,created_at,updated_at) VALUES(?,?,'rename','digest','{}',?,'{}',?,?)`,
-				note.operation, project, note.status, noted, noted)
-			exec(`INSERT INTO editor_retargets(branch_id,id,project_id,root_id,source_operation_id,from_path,to_path,created_at) VALUES('',?,?,?,?,?,?,?)`,
-				"note-"+note.operation, project, root, note.operation, note.from, note.to, noted)
+			exec(`INSERT INTO source_mutations(id,project_id,kind,input_digest,plan_json,status,response_json,created_at,updated_at) VALUES(?,?,'rename','digest',?,?,'{}',?,?)`,
+				note.operation, project, note.plan, note.status, noted, noted)
+			exec(`INSERT INTO editor_retargets(branch_id,id,project_id,root_id,source_operation_id,from_path,to_path,created_at) VALUES(?,?,?,?,?,?,?,?)`,
+				note.branch, "note-"+note.operation, project, root, note.operation, note.from, note.to, noted)
 		}
 		var file string
 		testutil.FailErr(t, "locate corpus copy", store.QueryRowContext(t.Context(), `SELECT file FROM pragma_database_list WHERE name='main'`).Scan(&file))
@@ -70,6 +72,14 @@ func TestUpgradeSettlesInterruptedDocumentMoves(t *testing.T) {
 				`SELECT d.path, d.draft, m.path FROM editor_documents d JOIN editor_mutations m ON m.document_id=d.id WHERE d.id=?`, document.id).Scan(&place, &draft, &save))
 			if place != document.want || save != document.want || draft != "unsaved "+document.id {
 				t.Errorf("%s: document %s is at %s with %q, its save at %s; want %s", path, document.id, place, draft, save, document.want)
+			}
+		}
+		for _, note := range notes {
+			var branch string
+			testutil.FailErr(t, "read the plan of "+note.operation, current.QueryRowContext(t.Context(),
+				`SELECT CASE WHEN json_valid(plan_json) THEN COALESCE(json_extract(plan_json,'$.branch_id'),'') ELSE '' END FROM source_mutations WHERE id=?`, note.operation).Scan(&branch))
+			if branch != note.planned {
+				t.Errorf("%s: the rename %s is planned in branch %q, want %q", path, note.operation, branch, note.planned)
 			}
 		}
 		testutil.FailErr(t, "close upgraded store", current.Close())

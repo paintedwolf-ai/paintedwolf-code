@@ -97,6 +97,9 @@ type Plan struct {
 	Change sourcefeed.Change        `json:"change"`
 	Target fseffect.Location        `json:"target"`
 	From   fseffect.Location        `json:"from,omitempty"`
+	// MovedEntry identifies the entry a rename takes from From, because another
+	// file can take that path before recovery looks. The journal fills it in.
+	MovedEntry string `json:"moved_entry,omitempty"`
 	// MetadataOnly effects cannot be inferred from content after interruption.
 	MetadataOnly bool `json:"metadata_only,omitempty"`
 }
