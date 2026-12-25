@@ -655,12 +655,6 @@ SET state = 'ended',
 WHERE worker_id = sqlc.arg(worker_id)
   AND state = 'waiting';
 
--- name: ListWorkerReplyRequests :many
-SELECT worker_id, seq, state, closed_by, closed_at, answer_seq
-FROM worker_reply_requests
-WHERE worker_id = sqlc.arg(worker_id)
-ORDER BY seq;
-
 -- name: ListWorkerReplyRequestsRange :many
 SELECT worker_id, seq, state, closed_by, closed_at, answer_seq
 FROM worker_reply_requests
