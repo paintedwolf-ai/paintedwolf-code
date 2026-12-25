@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SourceChange } from "../../api/types.ts";
 import {
   applyBufferSourceChanges,
-  applyBufferSourceChanges,
   applyBufferSourceResync,
   setBufferLiveHandlers,
 } from "./buffer-live.ts";
