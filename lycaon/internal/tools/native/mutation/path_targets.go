@@ -1,6 +1,8 @@
 package mutation
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -127,6 +129,24 @@ func mutationPathTargets(argv commandprogram.BoundArgv) []commandprogram.PathTar
 		option("--path", true)
 	case "code-rewrite":
 		option("--path", !flag("--dry-run"))
+	}
+	return targets
+}
+
+// folderEntryTargets names the files a copy or move makes in an existing
+// folder, so that the question about the command names them too.
+func folderEntryTargets(argv commandprogram.BoundArgv, cwd string) []commandprogram.PathTarget {
+	operands := argv.Operands().Values()
+	if argv.Command != "cp" && argv.Command != "mv" || len(operands) < 2 {
+		return nil
+	}
+	dest := operands[len(operands)-1]
+	if info, err := os.Stat(inDir(cwd, dest)); err != nil || !info.IsDir() {
+		return nil
+	}
+	targets := make([]commandprogram.PathTarget, 0, len(operands)-1)
+	for _, source := range operands[:len(operands)-1] {
+		targets = append(targets, commandprogram.PathTarget{Path: inDir(dest, filepath.Base(inDir(cwd, source))), Write: true})
 	}
 	return targets
 }

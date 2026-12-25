@@ -121,3 +121,38 @@ func TestEveryCommandAsksOnceForAFileOutside(t *testing.T) {
 		}
 	}
 }
+
+// A command that carries a file's content elsewhere reads it. For a sensitive
+// file in the project that is one question, and it comes before the content is
+// taken.
+func TestCarryingASensitiveFileElsewhereAsksOnce(t *testing.T) {
+	p := newProgramHost(t, gate.PostureBalanced)
+	for command, made := range map[string]string{
+		"cp FILE kept":                  "kept",
+		"cp FILE into":                  "into/.env",
+		"cp FILE b.txt into":            "into/.env",
+		"ln -s FILE link; cp link kept": "kept",
+		"tar -cf kept.tar FILE":         "kept.tar",
+		"zip -q kept.zip FILE":          "kept.zip",
+		"cat FILE > kept":               "kept",
+	} {
+		for _, decline := range []bool{false, true} {
+			t.Run(command+map[bool]string{false: "/allow", true: "/decline"}[decline], func(t *testing.T) {
+				folder, s := savedFolder(t, p, strings.ReplaceAll(command, "FILE", ".env"), "")
+				testutil.FailErr(t, "seed the file", os.WriteFile(filepath.Join(folder, ".env"), []byte("alpha\n"), 0o644))
+				testutil.FailErr(t, "seed a second file", os.WriteFile(filepath.Join(folder, "b.txt"), []byte("beta\n"), 0o644))
+				if strings.HasSuffix(command, " into") {
+					testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(folder, "into"), 0o755))
+				}
+				plans := answerEveryCard(t, s, decline, func() {})
+				if len(plans) != 1 {
+					t.Errorf("%d approvals, want 1: %v", len(plans), asked(plans))
+				}
+				info, err := os.Stat(filepath.Join(folder, made))
+				if carried := err == nil && info.Size() > 0; carried == decline {
+					t.Errorf("declined %t, and %s has the content: %t; %+v", decline, made, carried, s.outcome(t, "program-1"))
+				}
+			})
+		}
+	}
+}

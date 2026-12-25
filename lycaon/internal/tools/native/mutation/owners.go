@@ -136,7 +136,7 @@ type Program struct {
 }
 
 // Prepare binds a reached command through the catalog option grammar. It
-// reads and writes nothing. The request names the catalog command.
+// opens and writes nothing. The request names the catalog command.
 func (o *Owners) Prepare(program Program, request commandprogram.OperationRequest) (Prepared, error) {
 	if err := request.Validate(); err != nil {
 		return Prepared{}, err
@@ -155,7 +155,7 @@ func (o *Owners) Prepare(program Program, request commandprogram.OperationReques
 	}
 	review := bound.Review(o.ops[command])
 	review.ValueSinks = secretSinkOptions[command]
-	review.PathTargets = mutationPathTargets(bound)
+	review.PathTargets = append(mutationPathTargets(bound), folderEntryTargets(bound, program.Paths.Cwd().Abs)...)
 	return Prepared{Operation: o.ops[command], Mode: mutationMode(spec, bound), Argv: bound, Review: review, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil
 }
 
