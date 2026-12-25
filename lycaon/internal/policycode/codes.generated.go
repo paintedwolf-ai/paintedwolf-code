@@ -647,6 +647,7 @@ var (
 	WorkerEvidenceHandleUnknown                 = Code{"WORKER_EVIDENCE_HANDLE_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	WorkerExcerptHandleMismatch                 = Code{"WORKER_EXCERPT_HANDLE_MISMATCH", api.ToolResultUiVisibilityBenign}
 	WorkerImplementNoArtifact                   = Code{"WORKER_IMPLEMENT_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}
+	WorkerLaneWorkspaceMismatch                 = Code{"WORKER_LANE_WORKSPACE_MISMATCH", api.ToolResultUiVisibilityBenign}
 	WorkerNameUnknown                           = Code{"WORKER_NAME_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	WorkerReportRequired                        = Code{"WORKER_REPORT_REQUIRED", api.ToolResultUiVisibilityBenign}
 	WorkerResultStatusMissing                   = Code{"WORKER_RESULT_STATUS_MISSING", api.ToolResultUiVisibilityNormal}

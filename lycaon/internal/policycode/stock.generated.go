@@ -710,6 +710,7 @@ var stock = map[string]Code{
 	"WORKER_EVIDENCE_HANDLE_UNKNOWN":                   {"WORKER_EVIDENCE_HANDLE_UNKNOWN", api.ToolResultUiVisibilityBenign},
 	"WORKER_EXCERPT_HANDLE_MISMATCH":                   {"WORKER_EXCERPT_HANDLE_MISMATCH", api.ToolResultUiVisibilityBenign},
 	"WORKER_IMPLEMENT_NO_ARTIFACT":                     {"WORKER_IMPLEMENT_NO_ARTIFACT", api.ToolResultUiVisibilityBenign},
+	"WORKER_LANE_WORKSPACE_MISMATCH":                   {"WORKER_LANE_WORKSPACE_MISMATCH", api.ToolResultUiVisibilityBenign},
 	"WORKER_NAME_UNKNOWN":                              {"WORKER_NAME_UNKNOWN", api.ToolResultUiVisibilityBenign},
 	"WORKER_REPORT_REQUIRED":                           {"WORKER_REPORT_REQUIRED", api.ToolResultUiVisibilityBenign},
 	"WORKER_RESULT_STATUS_MISSING":                     {"WORKER_RESULT_STATUS_MISSING", api.ToolResultUiVisibilityNormal},

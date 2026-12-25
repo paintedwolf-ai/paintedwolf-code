@@ -3767,6 +3767,12 @@
       "emit": "guard:worker",
       "summary": "An attempted file mutation has no confirmed artifact in this worker's completion evidence."
     },
+    "WORKER_LANE_WORKSPACE_MISMATCH": {
+      "branch_instruction": "Branch on Code; settle the existing work or start a new worker for the new folder",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}This worker{% endif %} cannot start another round in this chat's current workspace because its lane still holds unsettled work for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}."
+    },
     "WORKER_NAME_UNKNOWN": {
       "branch_instruction": "Branch on Code WORKER_NAME_UNKNOWN; do not retry the same call",
       "category": "recoverable",
