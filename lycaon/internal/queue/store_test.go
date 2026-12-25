@@ -2,6 +2,8 @@ package queue
 
 import (
 	"errors"
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -13,7 +15,7 @@ func commitQueueMutation() error            { return nil }
 func commitQueueTurn([]api.QueueItem) error { return nil }
 
 func appendQueueItem(s *Store, sessionID, itemID, text string) api.QueueDraft {
-	return s.AppendOrdered(sessionID, itemID, "person-1", text, 0, time.Time{})
+	return s.AppendOrdered(sessionID, itemID, "person-1", text, 0, time.Time{}, nil)
 }
 
 func TestAppendAndSnapshot(t *testing.T) {
@@ -37,8 +39,8 @@ func TestAppendAndSnapshot(t *testing.T) {
 func TestAppendOrderedUsesDurableAdmissionOrder(t *testing.T) {
 	s := New()
 	base := time.Date(2026, 8, 17, 12, 0, 0, 0, time.UTC)
-	s.AppendOrdered("sess", "later", "person-1", "second", 2, base.Add(-time.Hour))
-	draft := s.AppendOrdered("sess", "earlier", "person-1", "first", 1, base)
+	s.AppendOrdered("sess", "later", "person-1", "second", 2, base.Add(-time.Hour), nil)
+	draft := s.AppendOrdered("sess", "earlier", "person-1", "first", 1, base, nil)
 
 	if len(draft.QueueItems) != 2 || draft.QueueItems[0].ID != "earlier" || draft.QueueItems[1].ID != "later" {
 		t.Fatalf("durable order = %+v, want earlier then later", draft.QueueItems)
@@ -48,12 +50,12 @@ func TestAppendOrderedUsesDurableAdmissionOrder(t *testing.T) {
 func TestAppendOrderedDissolvesSplitGroup(t *testing.T) {
 	s := New()
 	base := time.Date(2026, 8, 17, 12, 0, 0, 0, time.UTC)
-	s.AppendOrdered("sess", "first", "person-1", "first", 1, base)
-	draft := s.AppendOrdered("sess", "third", "person-1", "third", 3, base)
+	s.AppendOrdered("sess", "first", "person-1", "first", 1, base, nil)
+	draft := s.AppendOrdered("sess", "third", "person-1", "third", 3, base, nil)
 	if _, err := s.Link("sess", draft.Revision, []string{"first", "third"}); err != nil {
 		testutil.FailErr(t, "link", err)
 	}
-	draft = s.AppendOrdered("sess", "second", "person-1", "second", 2, base)
+	draft = s.AppendOrdered("sess", "second", "person-1", "second", 2, base, nil)
 
 	for _, item := range draft.QueueItems {
 		if item.GroupID != "" {
@@ -210,6 +212,54 @@ func TestTakeNextTurnLinkedCoalesces(t *testing.T) {
 	testutil.FailErr(t, "take remaining turn", err)
 	if !ok || len(rest) != 1 || rest[0].Text != "c" {
 		t.Fatalf("remaining take: ok=%v items=%+v", ok, rest)
+	}
+}
+
+// Linked prompts are asked together, but a slash command always alone: whatever
+// stands beside it is a request before or after it, in the same order.
+func TestALinkedCommandIsARequestOfItsOwn(t *testing.T) {
+	texts := []string{"a", "/plan b", "c", "/exit"}
+	for _, reserve := range []bool{false, true} {
+		for n := range 4 * 4 * 4 {
+			linked := []string{texts[n%4], texts[n/4%4], texts[n/16]}
+			t.Run(fmt.Sprintf("%q reserved=%v", linked, reserve), func(t *testing.T) {
+				s := New()
+				var ids []string
+				for i, text := range linked {
+					ids = append(ids, fmt.Sprint(i))
+					appendQueueItem(s, "sess", ids[i], text)
+				}
+				_, err := s.Link("sess", s.Snapshot("sess").Revision, ids)
+				testutil.FailErr(t, "link", err)
+				var want, got [][]string
+				for _, text := range linked {
+					last := len(want) - 1
+					if last < 0 || text[0] == '/' || want[last][0][0] == '/' {
+						want = append(want, []string{text})
+					} else {
+						want[last] = append(want[last], text)
+					}
+				}
+				for len(s.Snapshot("sess").QueueItems) > 0 {
+					take := s.TakeNextTurn
+					if reserve {
+						_, err := s.RequestSend("sess", s.Snapshot("sess").Revision, commitQueueTurn)
+						testutil.FailErr(t, "reserve", err)
+						take = s.TakeSendTurn
+					}
+					items, _, err := take("sess", commitQueueTurn)
+					testutil.FailErr(t, "take", err)
+					var request []string
+					for _, item := range items {
+						request = append(request, item.Text)
+					}
+					got = append(got, request)
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("requests = %q, want %q", got, want)
+				}
+			})
+		}
 	}
 }
 
@@ -448,8 +498,8 @@ func TestRequestSendCommitFailureLeavesDraftEditable(t *testing.T) {
 
 func TestCancelSendReleasesTheReservationAndReopensEditing(t *testing.T) {
 	s := New()
-	s.AppendOrdered("s1", "a", "person-1", "first", 1, time.Time{})
-	s.AppendOrdered("s1", "b", "person-1", "second", 2, time.Time{})
+	s.AppendOrdered("s1", "a", "person-1", "first", 1, time.Time{}, nil)
+	s.AppendOrdered("s1", "b", "person-1", "second", 2, time.Time{}, nil)
 	draft, err := s.RequestSend("s1", s.Snapshot("s1").Revision, func([]api.QueueItem) error { return nil })
 	if err != nil {
 		t.Fatalf("RequestSend: %v", err)
@@ -488,7 +538,7 @@ func TestCancelSendReleasesTheReservationAndReopensEditing(t *testing.T) {
 
 func TestCancelSendWithoutAReservationIsRefused(t *testing.T) {
 	s := New()
-	s.AppendOrdered("s1", "a", "person-1", "first", 1, time.Time{})
+	s.AppendOrdered("s1", "a", "person-1", "first", 1, time.Time{}, nil)
 	if _, err := s.CancelSend("s1", s.Snapshot("s1").Revision, func([]api.QueueItem) error { return nil }); !errors.Is(err, ErrNoSendToCancel) {
 		t.Fatalf("cancel with no reservation = %v want ErrNoSendToCancel", err)
 	}
@@ -499,7 +549,7 @@ func TestSendRejectionsCarryTypedSentinels(t *testing.T) {
 	if _, err := s.RequestSend("missing", 0, func([]api.QueueItem) error { return nil }); !errors.Is(err, ErrNoDraft) {
 		t.Fatalf("send with no draft = %v want ErrNoDraft", err)
 	}
-	s.AppendOrdered("s1", "a", "person-1", "first", 1, time.Time{})
+	s.AppendOrdered("s1", "a", "person-1", "first", 1, time.Time{}, nil)
 	draft, err := s.RequestSend("s1", s.Snapshot("s1").Revision, func([]api.QueueItem) error { return nil })
 	if err != nil {
 		t.Fatalf("RequestSend: %v", err)
@@ -511,8 +561,8 @@ func TestSendRejectionsCarryTypedSentinels(t *testing.T) {
 
 func TestLinkRefusesItemsFromDifferentSenders(t *testing.T) {
 	s := New()
-	s.AppendOrdered("s1", "a", "person-1", "first", 1, time.Time{})
-	draft := s.AppendOrdered("s1", "b", "person-2", "second", 2, time.Time{})
+	s.AppendOrdered("s1", "a", "person-1", "first", 1, time.Time{}, nil)
+	draft := s.AppendOrdered("s1", "b", "person-2", "second", 2, time.Time{}, nil)
 	if _, err := s.Link("s1", draft.Revision, []string{"a", "b"}); !errors.Is(err, ErrLinkAcrossSenders) {
 		t.Fatalf("link across senders err=%v want ErrLinkAcrossSenders", err)
 	}

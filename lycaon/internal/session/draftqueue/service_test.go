@@ -39,7 +39,7 @@ func TestInlineEditRefusalLeavesDraftAndRevisionUnchanged(t *testing.T) {
 	}{{"corrupt receipt", "{", nil, true}, {"receipt read canceled", string(raw), context.Canceled, true}, {"receipt no longer queued", string(raw), nil, false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			q := queue.New()
-			draft := q.AppendOrdered("session", "submission", "person", "original", 0, time.Time{})
+			draft := q.AppendOrdered("session", "submission", "person", "original", 0, time.Time{}, nil)
 			service := New(nil, editedReceipt{row: &store.PromptSubmission{InputJSON: tc.input}, err: tc.err, editable: tc.editable}, q, func(context.Context, string) { t.Fatal("refused edit published state") })
 			_, err := service.UpdateText(t.Context(), "session", draft.Revision, "submission", "replacement")
 			if err == nil {

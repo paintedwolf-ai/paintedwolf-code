@@ -2566,7 +2566,8 @@
         "user_continuation",
         "worker_assignment",
         "worker_decision_answer",
-        "closeout_blocked"
+        "closeout_blocked",
+        "prompt_not_restored"
       ],
       "groups": {
         "live_host_signal": [

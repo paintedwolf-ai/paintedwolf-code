@@ -57,21 +57,15 @@ func TestAppendAndAppendContinuationStampCanonicalOrdinals(t *testing.T) {
 		t.Fatalf("stamped slice row = (ord=%d, seq=%d), want (1, 1)", rows[0].Ord, rows[0].Seq)
 	}
 
-	single, err := svc.AppendMessage(t.Context(), sess.ID, api.Message{ID: "m2", Role: api.MessageRoleAssistant, Content: "second"})
-	testutil.FailErr(t, "append single message", err)
-	if single.Ord != 2 || single.Seq != 2 {
-		t.Fatalf("stamped single row = (ord=%d, seq=%d), want (2, 2)", single.Ord, single.Seq)
-	}
-
-	cont, err := svc.AppendContinuation(t.Context(), sess.ID, promptinput.Input{TurnKind: turnkind.User, SubmissionID: "sub-3", Text: "continue"})
+	cont, err := svc.AppendContinuation(t.Context(), sess.ID, promptinput.Input{TurnKind: turnkind.User, SubmissionID: "sub-3", Text: "continue"}, nil)
 	testutil.FailErr(t, "append continuation", err)
-	if cont.Ord != 3 || cont.Seq != 3 {
-		t.Fatalf("continuation row = (ord=%d, seq=%d), want (3, 3)", cont.Ord, cont.Seq)
+	if cont.Ord != 2 || cont.Seq != 2 {
+		t.Fatalf("continuation row = (ord=%d, seq=%d), want (2, 2)", cont.Ord, cont.Seq)
 	}
 
-	retry, err := svc.AppendContinuation(t.Context(), sess.ID, promptinput.Input{TurnKind: turnkind.User, SubmissionID: "sub-3", Text: "continue"})
+	retry, err := svc.AppendContinuation(t.Context(), sess.ID, promptinput.Input{TurnKind: turnkind.User, SubmissionID: "sub-3", Text: "continue"}, nil)
 	testutil.FailErr(t, "idempotent continuation retry", err)
-	if retry.Ord != 3 || retry.Seq != 3 {
-		t.Fatalf("idempotent continuation row = (ord=%d, seq=%d), want (3, 3)", retry.Ord, retry.Seq)
+	if retry.Ord != 2 || retry.Seq != 2 {
+		t.Fatalf("idempotent continuation row = (ord=%d, seq=%d), want (2, 2)", retry.Ord, retry.Seq)
 	}
 }

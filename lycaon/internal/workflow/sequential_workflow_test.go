@@ -31,24 +31,14 @@ func TestStartRejectsUntilExit(t *testing.T) {
 }
 
 func TestMessageStampDuringRun(t *testing.T) {
-	mgr, store, _, _ := testManagerWithRegistry(t)
+	mgr, _, _, _ := testManagerWithRegistry(t)
 	ctx := context.Background()
 	run, err := startRun(ctx, mgr, "sess-1", "plan", "1.0.1")
 	testutil.FailErr(t, "startRun failed", err)
-	msg := api.Message{Role: api.MessageRoleUser, Content: "hello"}
-	if err := mgr.Transcript.StampAndAppendMessages(ctx, "sess-1", msg); err != nil {
-		testutil.FailErr(t, "mgr.Transcript.StampAndAppendMessages failed", err)
-	}
-	msgs, err := store.Transcript.GetMessages(ctx, "sess-1")
-	testutil.FailErr(t, "store.GetMessages failed", err)
-	var stamped bool
-	for _, m := range msgs {
-		if m.Content == "hello" && m.WorkflowRunID == run.ID {
-			stamped = true
-		}
-	}
-	if !stamped {
-		t.Fatal("expected workflow_run_id on prompt message")
+	rows := []api.Message{{Role: api.MessageRoleUser, Content: "hello"}}
+	testutil.FailErr(t, "stamp the row", mgr.Transcript.StampMessages(ctx, "sess-1", rows))
+	if rows[0].WorkflowRunID != run.ID {
+		t.Fatalf("workflow_run_id = %q, want %q", rows[0].WorkflowRunID, run.ID)
 	}
 }
 

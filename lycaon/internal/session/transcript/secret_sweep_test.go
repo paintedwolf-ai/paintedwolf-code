@@ -22,10 +22,11 @@ func openScreenedTranscript(t *testing.T) (*Service, string) {
 func TestApplyTrackedUserMessagePreservesNewerOpening(t *testing.T) {
 	ctx := t.Context()
 	svc, sessionID := openScreenedTranscript(t)
-	before, err := svc.AppendMessage(ctx, sessionID, api.Message{
+	rows := []api.Message{{
 		ID: "opening", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "screened opening",
-	})
-	testutil.FailErr(t, "write opening message", err)
+	}}
+	testutil.FailErr(t, "write opening message", svc.Append(ctx, sessionID, rows...))
+	before := rows[0]
 	tracked := before
 	tracked.Content = "opening with managed reference"
 	tracked.HostSecretRedaction = api.NewHostSecretRedactionMeta([]api.RedactedSpan{{

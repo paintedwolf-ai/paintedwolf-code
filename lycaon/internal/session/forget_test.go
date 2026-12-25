@@ -87,7 +87,7 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	m.Resources.Authority.Writes = writeRootRuntime
 	writeRootRuntime.Begin(sid, "/opt/cache", "call-1")
 
-	m.Resources.Queue.AppendOrdered(sid, "", testutil.HostOwner().ID, "queued follow-up", 0, time.Time{})
+	m.Resources.Queue.AppendOrdered(sid, "", testutil.HostOwner().ID, "queued follow-up", 0, time.Time{}, nil)
 	progress.TurnStarted(sid)
 
 	m.Resources.Dispose(t.Context(), sid)

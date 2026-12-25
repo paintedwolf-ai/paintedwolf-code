@@ -155,6 +155,9 @@ func (b *serveBuilder) wireServer() error {
 	if err := b.sessions.Manager.Runner.Settlement.SetNotices(b.server.UserNotices); err != nil {
 		return fmt.Errorf("user notices: %w", err)
 	}
+	if err := b.sessions.Manager.Stops.SetNotices(b.server.UserNotices); err != nil {
+		return fmt.Errorf("user notices: %w", err)
+	}
 	homeDir, err := configdir.UserConfigDir()
 	if err != nil {
 		return fmt.Errorf("extension subsystem owner: %w", err)

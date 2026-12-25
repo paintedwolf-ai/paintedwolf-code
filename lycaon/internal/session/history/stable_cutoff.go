@@ -220,6 +220,7 @@ type cutoffState struct {
 	coveredID         string
 	change            string
 	limitingDimension string
+	notices           []coverageNoticeSnapshot
 	prev              *cutoffState
 }
 
@@ -266,11 +267,11 @@ func (t *cutoffTracker) update(sessionID string, key cutoffKey, rows []api.Messa
 	case !found:
 		st = cutoffState{key: key, change: cutoffRebuilt}
 	case st.key.generation != key.generation:
-		st = cutoffState{key: key, change: cutoffViewChanged, prev: &prevCopy}
+		st = cutoffState{key: key, change: cutoffViewChanged, notices: prevCopy.notices, prev: &prevCopy}
 	case st.key != key:
-		st = cutoffState{key: key, change: cutoffConfigChanged, prev: &prevCopy}
+		st = cutoffState{key: key, change: cutoffConfigChanged, notices: prevCopy.notices, prev: &prevCopy}
 	case !st.lineageHolds(rows):
-		st = cutoffState{key: key, change: cutoffLineageChanged, prev: &prevCopy}
+		st = cutoffState{key: key, change: cutoffLineageChanged, notices: prevCopy.notices, prev: &prevCopy}
 	default:
 		if st.prev == nil {
 			st.prev = &prevCopy
@@ -296,9 +297,11 @@ func (t *cutoffTracker) takeFactsAndReceipts(sessionID string, view *store.Compa
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	st, found := t.sessions.Load(sessionID)
-	omissions := disjointOmissionIntervals(original, fitted)
+	curNotices := snapshotCoverageNotices(fitted)
+	fitOmissions := disjointOmissionIntervals(original, fitted)
+	omissions := fittedOmissionIntervals(fitOmissions, curNotices)
 	if !found {
-		if view == nil && len(omissions) == 0 {
+		if view == nil && len(omissions) == 0 && len(curNotices) == 0 {
 			return modelcall.HistoryCutFacts{}, nil
 		}
 		facts := modelcall.HistoryCutFacts{Omissions: omissions}
@@ -307,17 +310,20 @@ func (t *cutoffTracker) takeFactsAndReceipts(sessionID string, view *store.Compa
 			facts.CoveredThroughOrd = view.CoveredThroughOrd
 			facts.CoveredThroughID = view.CoveredThroughID
 		}
-		return facts, buildCutoffReceipts(cutoffState{}, cutoffState{key: cutoffKey{generation: facts.Generation}}, view, omissions, fitted)
+		cur := cutoffState{key: cutoffKey{generation: facts.Generation}, notices: curNotices}
+		return facts, buildCutoffReceipts(cutoffState{}, cur, view, fitOmissions, curNotices, fitted)
 	}
 	var prev cutoffState
 	if st.prev != nil {
 		prev = *st.prev
+	} else {
+		prev.notices = st.notices
 	}
 	if view != nil {
 		st.coveredOrd = view.CoveredThroughOrd
 		st.coveredID = view.CoveredThroughID
 	}
-	receipts := buildCutoffReceipts(prev, st, view, omissions, fitted)
+	receipts := buildCutoffReceipts(prev, st, view, fitOmissions, curNotices, fitted)
 	facts := modelcall.HistoryCutFacts{
 		Generation:        st.key.generation,
 		CoveredThroughOrd: st.coveredOrd,
@@ -330,6 +336,7 @@ func (t *cutoffTracker) takeFactsAndReceipts(sessionID string, view *store.Compa
 		LimitingDimension: st.limitingDimension,
 		Omissions:         omissions,
 	}
+	st.notices = curNotices
 	st.change = ""
 	st.limitingDimension = ""
 	st.prev = nil
