@@ -150,17 +150,17 @@ func rowRefusal(r recordrelations.WriteRequest, err error) error {
 	if code, data := policyRefusal(err); !code.IsZero() {
 		return &recordrelations.RequestRefusedError{Relation: r.Relation, Position: r.Position, Code: code, Data: data}
 	}
-	var reason string
+	var reason recordrelations.WriteRefusalReason
 	switch {
 	case errors.Is(err, workerrecords.ErrWorkerNotFound):
-		reason = "worker_not_found"
+		reason = recordrelations.ReasonWorkerNotFound
 	case errors.Is(err, workerrecords.ErrInvalidResultsAhead):
-		reason = "invalid_results_ahead"
+		reason = recordrelations.ReasonInvalidResultsAhead
 	default:
 		return err
 	}
 	id, _ := r.Before["worker_id"].(string)
-	return &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: reason, RowID: id}
+	return &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: string(reason), RowID: id}
 }
 
 // policyRefusal returns the code and facts with which a tool or the policy
@@ -274,11 +274,16 @@ func (w *WorkerRows) start(ctx context.Context, tx *sql.Tx, r recordrelations.Wr
 	return recordcommits.RowResult{RowID: out.WorkerID, Changed: true, Outcome: out.Outcome, Round: out.Round, JobID: out.JobID, Facts: facts}, nil
 }
 
+// update carries out the one operation that the statement was authorized for.
 func (w *WorkerRows) update(ctx context.Context, tx *sql.Tx, c recordcommits.Commit, r recordrelations.WriteRequest) (recordcommits.RowResult, error) {
 	id, _ := r.Before["worker_id"].(string)
 	op := workerrecords.Op{ID: fmt.Sprintf("workers:%s:%s/%d/%d", c.SessionID, c.OperationID, c.Position, r.Position)}
 	out := recordcommits.RowResult{RowID: id}
-	if value, given := r.Values["results_ahead"]; given && value != r.Before["results_ahead"] {
+	if !slices.Contains(r.Columns, "stop") {
+		value := r.Values["results_ahead"]
+		if value == r.Before["results_ahead"] {
+			return out, nil
+		}
 		ahead, ok := value.(int64)
 		if !ok {
 			return out, workerrecords.ErrInvalidResultsAhead
@@ -287,12 +292,10 @@ func (w *WorkerRows) update(ctx context.Context, tx *sql.Tx, c recordcommits.Com
 			return out, err
 		}
 		out.Changed = true
-	}
-	if r.Values["stop"] != stopRequested {
 		return out, nil
 	}
 	reason, _ := r.Values["stop_reason"].(string)
-	stop, err := w.stops.Workers.StopTx(ctx, tx, rowActor(c), workerrecords.Op{ID: op.ID + ":stop"}, id, reason)
+	stop, err := w.stops.Workers.StopTx(ctx, tx, rowActor(c), op, id, reason)
 	if err != nil {
 		name, _ := r.Before["name"].(string)
 		return out, ToolRejectFromError("worker_cancel", name, "", err)

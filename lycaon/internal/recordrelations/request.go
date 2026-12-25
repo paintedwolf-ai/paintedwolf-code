@@ -194,12 +194,14 @@ func (e *RequestRefusedError) Error() string {
 // RejectCode returns the policy code.
 func (e *RequestRefusedError) RejectCode() policycode.Code { return e.Code }
 
-// RejectData returns the code's facts and the row they are about.
+// RejectData returns the code's facts and the row they are about. The tool is
+// the one that ran the statement, never the one that shares the code.
 func (e *RequestRefusedError) RejectData() map[string]any {
 	data := maps.Clone(e.Data)
 	if data == nil {
 		data = map[string]any{}
 	}
+	delete(data, "tool")
 	data["database_relation"], data["database_row"] = string(e.Relation), e.Position
 	return data
 }

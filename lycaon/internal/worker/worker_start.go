@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -278,9 +279,12 @@ func (s *WorkerStarts) completeWorker(ctx context.Context, req StartRequest, nam
 		p.New.ScopeMode = workerrecords.ScopeWrite
 	}
 	if root := strings.TrimSpace(task.PrimaryRootPath()); root != "" && s.deps.HeadSHA != nil {
-		if sha, err := s.deps.HeadSHA.HeadSHA(ctx, root); err == nil {
-			p.New.BaseSHA = strings.TrimSpace(sha)
+		// A folder without Git, or without a commit yet, has no base.
+		sha, err := s.deps.HeadSHA.HeadSHA(ctx, root)
+		if err != nil && !errors.Is(err, git.ErrNotRepository) && !errors.Is(err, git.ErrRefNotFound) {
+			return fmt.Errorf("read the commit that the worker starts from: %w", err)
 		}
+		p.New.BaseSHA = strings.TrimSpace(sha)
 	}
 	if task.WorkflowRunID == "" || task.WorkflowWorkID == "" {
 		return nil

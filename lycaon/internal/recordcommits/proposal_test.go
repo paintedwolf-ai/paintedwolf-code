@@ -7,7 +7,6 @@ import (
 	"errors"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -63,30 +62,6 @@ func (o *observed) Committed(_ context.Context, _ recordcommits.Commit, rows []r
 func preparedBy(p recordcommits.Preparer) recordcommits.Admission {
 	return func(context.Context, []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
 		return map[string]recordcommits.Preparer{recordcommitstest.Findings: p}, nil
-	}
-}
-
-// sized prepares one value of a given size.
-type sized int
-
-func (n sized) Prepare(_ context.Context, _ recordcommits.Commit, requests []recordrelations.WriteRequest) ([]json.RawMessage, error) {
-	out := make([]json.RawMessage, len(requests))
-	out[len(out)-1] = json.RawMessage(`"` + strings.Repeat("a", int(n)-2) + `"`)
-	return out, nil
-}
-
-// A prepared value past the limit refuses the commit before the approval and
-// names its row.
-func TestPreparedValueHasALimit(t *testing.T) {
-	b := recordcommitstest.New(t, "s")
-	call := b.Store.Begin("s", "call", "worker")
-	two := slices.Concat(finding("one"), finding("two"))
-	_, err := call.Propose(t.Context(), "fits", two, preparedBy(sized(recordcommits.MaxPrepared)))
-	testutil.FailErr(t, "at the limit", err)
-	_, err = call.Propose(t.Context(), "op", two, preparedBy(sized(recordcommits.MaxPrepared+1)))
-	var refused *recordrelations.RequestRefusedError
-	if !errors.As(err, &refused) || refused.Position != 2 || refused.Data["limit_bytes"] != int64(recordcommits.MaxPrepared) {
-		t.Fatalf("past the limit: %v", err)
 	}
 }
 

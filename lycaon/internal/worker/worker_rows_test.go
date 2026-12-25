@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -38,6 +39,7 @@ type rowsFixture struct {
 	// What the host decides from, which a test may change at any time.
 	webOff, planWithdrawn, ask, noFolders, copied bool
 	head                                          string
+	headErr                                       error
 	guard                                         func(earlier []api.WorkerTask) error
 }
 
@@ -47,7 +49,12 @@ func (f *rowsFixture) IsApproved(context.Context, string, string) (bool, error) 
 }
 
 // HeadSHA is the commit that the fixture's folder has checked out.
-func (f *rowsFixture) HeadSHA(context.Context, string) (string, error) { return f.head, nil }
+func (f *rowsFixture) HeadSHA(context.Context, string) (string, error) {
+	if f.headErr != nil {
+		return "", f.headErr
+	}
+	return f.head, nil
+}
 
 func newRowsFixture(t *testing.T) *rowsFixture {
 	t.Helper()
@@ -369,7 +376,7 @@ func (f *rowsFixture) stop(t *testing.T, call, name, reason string) error {
 	c := f.store().Begin("coord", call, "coordinator")
 	p, err := c.Propose(t.Context(), "op-"+call, []recordrelations.WriteRequest{{
 		Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestUpdate, Settles: recordrelations.SettleCommit,
-		Before: map[string]any{"worker_id": w.ID, "name": w.Name, "stop": nil}, Values: map[string]any{"stop": stopRequested, "stop_reason": reason},
+		Columns: []string{"stop", "stop_reason"}, Before: map[string]any{"worker_id": w.ID, "name": w.Name, "stop": nil}, Values: map[string]any{"stop": stopRequested, "stop_reason": reason},
 	}}, f.admission(call))
 	if err != nil {
 		return err
@@ -476,7 +483,7 @@ func TestUpdatedResultsAheadStartsAndStopsNothing(t *testing.T) {
 	c := f.store().Begin("coord", "call", "coordinator")
 	p, err := c.Propose(t.Context(), "op", []recordrelations.WriteRequest{{
 		Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestUpdate, Settles: recordrelations.SettleCommit,
-		Before: map[string]any{"worker_id": f.workerID, "results_ahead": before.ResultsAhead}, Values: map[string]any{"results_ahead": before.ResultsAhead + 4},
+		Columns: []string{"results_ahead"}, Before: map[string]any{"worker_id": f.workerID, "results_ahead": before.ResultsAhead}, Values: map[string]any{"results_ahead": before.ResultsAhead + 4},
 	}}, f.admission("call"))
 	testutil.FailErr(t, "propose", err)
 	_, err = c.Commit(t.Context(), p)
@@ -489,6 +496,26 @@ func TestUpdatedResultsAheadStartsAndStopsNothing(t *testing.T) {
 	after.ResultsAhead, after.UpdatedAt = before.ResultsAhead, before.UpdatedAt
 	if !reflect.DeepEqual(after, before) {
 		t.Fatalf("changed\n%+v\nto\n%+v", before, after)
+	}
+}
+
+// A folder without Git or without a commit has no base. A base that cannot be
+// read is not the same: nothing starts.
+func TestAWorkerStartsFromAKnownCommitOrNone(t *testing.T) {
+	broken := errors.New("disk error")
+	for name, tc := range map[string]struct{ read, want error }{
+		"no repository": {git.ErrNotRepository, nil},
+		"no commit":     {git.ErrRefNotFound, nil},
+		"unreadable":    {broken, broken},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRowsFixture(t)
+			f.headErr = tc.read
+			_, err := f.run(t, "task", "call", map[string]any{"agent_type": "repo-researcher", "brief": map[string]any{"goal": "look", "done_when": []any{"seen"}}})
+			if !errors.Is(err, tc.want) || (countJobs(t, f.db) == 1) != (tc.want == nil) {
+				t.Fatalf("start: %v, %d jobs", err, countJobs(t, f.db))
+			}
+		})
 	}
 }
 

@@ -43,8 +43,6 @@ const (
 	// Unchanged means the rows already held what was asked for.
 	StatusUnchanged Status = "unchanged"
 	StatusRefused   Status = "refused"
-	// Discarded means a person ended a record that could not be settled.
-	StatusDiscarded Status = "discarded"
 )
 
 // RowResult is what became of one request.
@@ -74,8 +72,6 @@ type Outcome struct {
 	Column   string      `json:"column,omitempty"`
 	// Refused is a refusal with a policy code.
 	Refused *recordrelations.RequestRefusedError `json:"refused,omitempty"`
-	// By is the person who discarded the record.
-	By string `json:"by,omitempty"`
 }
 
 // reasonCommitRefused is the end part's reason when its commit part was refused.

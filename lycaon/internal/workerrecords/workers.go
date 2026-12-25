@@ -55,8 +55,10 @@ type Worker struct {
 	StopRequestedAt   string                `json:"stop_requested_at,omitempty"`
 	StopRequestedSeq  int64                 `json:"stop_requested_seq,omitempty"`
 	StopReason        string                `json:"stop_reason,omitempty"`
-	CreatedAt         string                `json:"created_at"`
-	UpdatedAt         string                `json:"updated_at,omitempty"`
+	// TextCopied means the assignment holds text that its coordinator copied.
+	TextCopied bool   `json:"text_copied,omitempty"`
+	CreatedAt  string `json:"created_at"`
+	UpdatedAt  string `json:"updated_at,omitempty"`
 }
 
 func workerFromRow(w db.Workers) Worker {
@@ -70,7 +72,8 @@ func workerFromRow(w db.Workers) Worker {
 		ClosedAt: w.ClosedAt.String, ClosedReason: w.ClosedReason,
 		NextRoundOrdinal: w.NextRoundOrdinal, NextMessageSeq: w.NextMessageSeq,
 		ResultsAhead: w.ResultsAhead, StopRequestedAt: w.StopRequestedAt.String, StopRequestedSeq: w.StopRequestedSeq.Int64, StopReason: w.StopReason,
-		CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
+		TextCopied: w.TextCopied != 0,
+		CreatedAt:  w.CreatedAt, UpdatedAt: w.UpdatedAt,
 	}
 }
 

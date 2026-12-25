@@ -33,6 +33,8 @@ flowchart TD
 
 **One card per tool call.** Every pre-run gate contributes its items to one plan and the host asks once. A command program's declarations are reviewed once per call, not per step. Only what the call discovers while running, such as an unseen host, asks later.
 
+**One card per commit of host records.** A row that starts or stops a worker is judged by the rules for `task` or `worker_cancel`, whichever it stands for, so writing SQL neither widens nor avoids them. A commit whose rows need an answer shows them all on one card and changes nothing until it is given. What can change while the card is open, such as the mode, the profile, the folders or the plan, is decided again when the commit is applied.
+
 **Coalescing and suppression.** An open card joins only actions with the same opaque grant key and held subject, and its answer covers exactly the actions it held when the person answered. A rejection stops the held action and suppresses another ask for the same operation under the same user intent. New visible user input, including direction attached to a rejection, ends that suppression. Direction never installs authority.
 
 ## Approval policy and leases

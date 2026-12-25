@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
@@ -86,10 +85,6 @@ func (p *Proposal) Approved(approvalID string) {
 	p.commit.Approval, p.waited = approvalID, approvalID != ""
 }
 
-// MaxPrepared bounds the bytes of one prepared value. A record keeps it until
-// the commit settles.
-const MaxPrepared = 256 << 10
-
 // running fails once the call has ended or its session was stopped.
 func (c *Call) running() error {
 	c.store.mu.Lock()
@@ -144,12 +139,6 @@ func (p *Proposal) prepare(ctx context.Context) error {
 			return fmt.Errorf("record service %q prepared %d of %d requests", name, len(prepared), len(own))
 		}
 		for i, r := range own {
-			if size := len(prepared[i]); size > MaxPrepared {
-				return &recordrelations.RequestRefusedError{
-					Relation: r.Relation, Position: r.Position, Code: policycode.ToolArgsInvalid,
-					Data: map[string]any{"limit_bytes": int64(MaxPrepared), "bytes": int64(size)},
-				}
-			}
 			p.requests[r.Position-1].Prepared = bytes.Clone(prepared[i])
 		}
 	}
