@@ -3,7 +3,9 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 
@@ -126,8 +128,41 @@ type MergeService struct {
 func (s *MergeService) PreviewForSession(ctx context.Context, sessionID, jobID, detail string, paths []string) (api.WorkerMergeResult, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 	out, err := s.previewForSession(ctx, sessionID, jobID, detail, paths)
+	err = s.refuseUnreadableResult(ctx, jobID, err)
 	s.nameOverlaps(ctx, &out)
 	return out, err
+}
+
+// CheckPendingResults opens every result that still waits for a decision, so that one that can no
+// longer be read shows on its worker before somebody tries to land it.
+func (s *MergeService) CheckPendingResults(ctx context.Context) error {
+	pending, err := s.Sessions.ListPendingOverlayPromote(ctx, "")
+	if err != nil {
+		return err
+	}
+	for i := range pending {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, _, _, err := session.OpenTaskCheckpointStore(&pending[i], ""); err != nil {
+			slog.WarnContext(ctx, "pending worker result cannot be read", "job_id", pending[i].ID, "err", err)
+		}
+	}
+	return nil
+}
+
+// refuseUnreadableResult says what is left of a result whose saved copy is gone.
+func (s *MergeService) refuseUnreadableResult(ctx context.Context, jobID string, err error) error {
+	var unreadable *session.ResultUnreadableError
+	if !errors.As(err, &unreadable) {
+		return err
+	}
+	slog.WarnContext(ctx, "worker result cannot be read", "job_id", jobID, "err", err)
+	data := map[string]any{"job_id": strings.TrimSpace(jobID)}
+	if info, statErr := os.Stat(unreadable.WorkspaceRoot); statErr == nil && info.IsDir() {
+		data["path"] = unreadable.WorkspaceRoot
+	}
+	return s.reject(ctx, policycode.OverlayResultUnreadable, data)
 }
 
 func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, detail string, paths []string) (api.WorkerMergeResult, error) {

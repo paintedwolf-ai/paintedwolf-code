@@ -193,6 +193,79 @@ func TestI6PreviewAndPromoteApplyZeroManifestEntries(t *testing.T) {
 	}
 }
 
+// A result whose saved copy is damaged is refused by name before anything is landed, and says where the
+// worker's files are as long as they are there.
+func TestAResultThatCannotBeReadIsRefusedByName(t *testing.T) {
+	firstBlob := func(t *testing.T, store *checkpoint.Store, manifest checkpoint.Manifest) string {
+		for _, entry := range manifest.Entries {
+			if entry.Final.SHA256 != "" {
+				return store.BlobPath(entry.Final.SHA256)
+			}
+		}
+		t.Fatal("the result holds no file")
+		return ""
+	}
+	replace := func(t *testing.T, path string) {
+		testutil.FailErr(t, "remove "+path, os.Remove(path))
+		testutil.FailErr(t, "damage "+path, os.WriteFile(path, []byte("{"), 0o600))
+	}
+	for name, damage := range map[string]func(*testing.T, *checkpoint.Store, checkpoint.Manifest){
+		"checkpoint missing": func(t *testing.T, store *checkpoint.Store, m checkpoint.Manifest) {
+			testutil.FailErr(t, "remove", os.RemoveAll(filepath.Join(store.RootDir(), "checkpoints", m.CheckpointID)))
+		},
+		"checkpoint damaged": func(t *testing.T, store *checkpoint.Store, m checkpoint.Manifest) {
+			replace(t, filepath.Join(store.RootDir(), "checkpoints", m.CheckpointID, "manifest.json"))
+		},
+		"content missing": func(t *testing.T, store *checkpoint.Store, m checkpoint.Manifest) {
+			testutil.FailErr(t, "remove", os.Remove(firstBlob(t, store, m)))
+		},
+		"content damaged": func(t *testing.T, store *checkpoint.Store, m checkpoint.Manifest) {
+			replace(t, firstBlob(t, store, m))
+		},
+	} {
+		for _, folderGone := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, folder gone %t", name, folderGone), func(t *testing.T) {
+				f := newLayeredWorkerFixture(t, nil)
+				task := f.claim(t)
+				completed := f.completeWithChange(t, task, func() { writeNChanges(t, task.WorkspaceRoot, "lost", 2) })
+				store, manifest, _, err := session.OpenTaskCheckpointStore(completed, "")
+				testutil.FailErr(t, "open the result", err)
+				if session.ResultUnreadable(completed.ID) {
+					t.Fatal("a sound result counts as damaged")
+				}
+				damage(t, store, manifest)
+				if folderGone {
+					testutil.FailErr(t, "remove the folder", os.RemoveAll(completed.WorkspaceRoot))
+				}
+				svc := newMergeServiceForFixture(t, f)
+				svc.Sessions = f.queue
+				testutil.FailErr(t, "check at the start", svc.CheckPendingResults(t.Context()))
+				if !session.ResultUnreadable(completed.ID) {
+					t.Fatal("the start did not notice the damage")
+				}
+				_, previewErr := svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
+				_, promoteErr := svc.PromoteOverlay(t.Context(), "", completed.ID, api.PromoteOverlayInput{})
+				for step, err := range map[string]error{"preview": previewErr, "landing": promoteErr} {
+					var refused *toolrejection.ToolReject
+					if !errors.As(err, &refused) || refused.Code != policycode.OverlayResultUnreadable {
+						t.Fatalf("%s: %v, want %s", step, err, policycode.OverlayResultUnreadable)
+					}
+					if got, named := refused.Data["path"]; named == folderGone || (named && got != completed.WorkspaceRoot) {
+						t.Fatalf("%s names the folder %v, gone %t", step, got, folderGone)
+					}
+				}
+				after, ok := f.queue.Get(completed.ID)
+				if !ok || after.MergeStatus != api.WorkerMergeStatusPending {
+					t.Fatalf("the refused result changed its state: %+v", after)
+				}
+				if _, err := os.Lstat(filepath.Join(f.source, "lost-00.txt")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("a refused landing wrote to the project: %v", err)
+				}
+			})
+		}
+	}
+}
+
 func TestI6ClearMarkForcesExactRebuildThenSkips(t *testing.T) {
 	f := newLayeredWorkerFixture(t, nil)
 	task := f.claim(t)
@@ -319,6 +392,15 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 	_, cp2, ok := workspace.BranchCheckpoint(r2.WorkspaceRoot)
 	if !ok || cp2 == "" || cp2 == cp1 {
 		t.Fatalf("round 2 checkpoint = %q (cp1=%q, ok=%v)", cp2, cp1, ok)
+	}
+	_, manifest, _, err := session.OpenTaskCheckpointStore(r2, cp2)
+	testutil.FailErr(t, "open round 2's result", err)
+	held := map[string]bool{}
+	for _, entry := range manifest.Entries {
+		held[entry.Path.Rel] = true
+	}
+	if !held["r1.txt"] || !held["r2.txt"] {
+		t.Fatalf("round 2's result holds %v, want what both rounds changed", held)
 	}
 
 	applied.Store(0)

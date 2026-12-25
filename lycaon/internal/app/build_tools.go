@@ -303,6 +303,12 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}); err != nil {
 		return err
 	}
+	if err := b.registerRecovery(bootrecovery.Entry{
+		Name: "pending-worker-results", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+		After: []string{"worker-merge-applies"}, Run: workerMergeSvc.CheckPendingResults,
+	}); err != nil {
+		return err
+	}
 	if err := worker.RegisterWorkerCancelTool(b.execution.Host.Registry, worker.CancelToolDeps{
 		Cancel:  b.workerRuntime.Cancel,
 		Workers: workerOps,

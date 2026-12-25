@@ -43866,6 +43866,7 @@ components:
         - refreshed
         - reset
         - recovering
+        - unreadable
     OverlayMergeSharedPath:
       x-go-generate: true
       type: object

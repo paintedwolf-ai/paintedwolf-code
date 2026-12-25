@@ -13,6 +13,7 @@ const (
 	WorkerRosterWorkspaceStateRefreshed  WorkerRosterWorkspaceState = "refreshed"
 	WorkerRosterWorkspaceStateReset      WorkerRosterWorkspaceState = "reset"
 	WorkerRosterWorkspaceStateRecovering WorkerRosterWorkspaceState = "recovering"
+	WorkerRosterWorkspaceStateUnreadable WorkerRosterWorkspaceState = "unreadable"
 )
 
 var allWorkerRosterWorkspaceStateValues = []WorkerRosterWorkspaceState{
@@ -22,6 +23,7 @@ var allWorkerRosterWorkspaceStateValues = []WorkerRosterWorkspaceState{
 	WorkerRosterWorkspaceStateRefreshed,
 	WorkerRosterWorkspaceStateReset,
 	WorkerRosterWorkspaceStateRecovering,
+	WorkerRosterWorkspaceStateUnreadable,
 }
 
 // AllWorkerRosterWorkspaceStateValues returns every WorkerRosterWorkspaceState in vocab order.

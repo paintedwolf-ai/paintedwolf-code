@@ -1896,6 +1896,12 @@
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}The worker{% endif %} is working on a later round that builds on {% if paintedwolf.overlay_id %}result `{{ paintedwolf.overlay_id }}`{% else %}this result{% endif %}"
     },
+    "OVERLAY_RESULT_UNREADABLE": {
+      "branch_instruction": "Continue with work that does not need these changes.",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} was not opened. Nothing changed in the project."
+    },
     "PAGE_CAP_REACHED": {
       "branch_instruction": "Preserve needed page state while resolving the capacity limit",
       "category": "recoverable",

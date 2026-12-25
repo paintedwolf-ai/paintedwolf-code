@@ -331,6 +331,7 @@ var (
 	OverlayPromoteSyntaxUnhealthy               = Code{"OVERLAY_PROMOTE_SYNTAX_UNHEALTHY", api.ToolResultUiVisibilityBenign}
 	OverlayRebaseConflict                       = Code{"OVERLAY_REBASE_CONFLICT", api.ToolResultUiVisibilityBenign}
 	OverlayRejectWorkerWorking                  = Code{"OVERLAY_REJECT_WORKER_WORKING", api.ToolResultUiVisibilityBenign}
+	OverlayResultUnreadable                     = Code{"OVERLAY_RESULT_UNREADABLE", api.ToolResultUiVisibilityBenign}
 	PageCapReached                              = Code{"PAGE_CAP_REACHED", api.ToolResultUiVisibilityBenign}
 	PageIdRequired                              = Code{"PAGE_ID_REQUIRED", api.ToolResultUiVisibilityBenign}
 	PageMeasureUngrounded                       = Code{"PAGE_MEASURE_UNGROUNDED", api.ToolResultUiVisibilityBenign}
