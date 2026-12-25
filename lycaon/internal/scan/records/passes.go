@@ -1,7 +1,6 @@
 package records
 
 import (
-	"cmp"
 	"context"
 	"slices"
 
@@ -11,18 +10,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
-
-func sortPassesDesc(passes []scanbase.PassRecord) {
-	slices.SortFunc(passes, func(a, b scanbase.PassRecord) int {
-		if c := cmp.Compare(b.StartedAt, a.StartedAt); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(b.StartOrder, a.StartOrder); c != 0 {
-			return c
-		}
-		return cmp.Compare(b.PassID, a.PassID)
-	})
-}
 
 func encodeRequiredRoots(roots []scanbase.RequiredRoot) string {
 	if len(roots) == 0 {
@@ -74,7 +61,6 @@ func (p *Provider) loadRootPasses(ctx context.Context, scope RootScope) ([]scanb
 		}
 		out = append(out, pass)
 	}
-	sortPassesDesc(out)
 	return out, nil
 }
 
@@ -162,7 +148,6 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 	passes := slices.DeleteFunc(allPasses, func(pass scanbase.PassRecord) bool {
 		return pass.ProjectID != scope.ProjectID || len(pass.RequiredRoots) == 0
 	})
-	sortPassesDesc(passes)
 	current := slices.IndexFunc(passes, func(pass scanbase.PassRecord) bool { return pass.Complete })
 	var rows []recordrelations.ScanStatusRow
 	var unrooted, unscanned int64

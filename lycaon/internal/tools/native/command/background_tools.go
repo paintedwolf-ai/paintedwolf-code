@@ -58,6 +58,7 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 	payload := observeBackgroundOutput(tctx, out, snapshot.Confinement, snapshot.TerminationReason, snapshot.SettledProcesses)
 	payload.ExecFailure = snapshot.Failure
 	payload.ProgramStopCode = snapshot.ProgramStopCode
+	payload.NotStarted, payload.NotStartedCount = snapshot.Unstarted.First, snapshot.Unstarted.Count
 	t.Registry.Output.NoteRefusalsShown(tctx.Identity.SessionID, handle, len(payload.SandboxRefusals))
 	encoded, err := literaljson.Marshal(payload)
 	if err != nil {
@@ -169,6 +170,8 @@ type commandOutputResult struct {
 	// ExecFailure is the run error the exit status does not carry.
 	ExecFailure      *hostcmd.ExecFailure `json:"exec_failure,omitempty"`
 	ProgramStopCode  string               `json:"program_stop_code,omitempty"`
+	NotStarted       string               `json:"not_started,omitempty"`
+	NotStartedCount  int                  `json:"not_started_count,omitempty"`
 	SettledProcesses int                  `json:"settled_processes,omitempty"`
 	Network          []confine.EgressHost `json:"network,omitempty"`
 	confine.Report

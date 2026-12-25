@@ -13,6 +13,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // fakeRefusalSource echoes host markers unless muted.
@@ -368,16 +370,10 @@ func TestDistinctRefusalsAreCountedExactlyOrNotKnown(t *testing.T) {
 // action's when it is younger or gone.
 func TestAShortenedReportNobodyCanPlaceIsLost(t *testing.T) {
 	gone, young := exec.CommandContext(t.Context(), "true"), exec.CommandContext(t.Context(), "cat")
-	if err := gone.Run(); err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "run the process that is gone", gone.Run())
 	stdin, err := young.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := young.Start(); err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "open the young process's input", err)
+	testutil.FailErr(t, "start the young process", young.Start())
 	t.Cleanup(func() { _, _ = stdin.Close(), young.Wait() })
 	for _, tt := range []struct {
 		name  string

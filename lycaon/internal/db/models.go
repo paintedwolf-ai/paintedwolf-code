@@ -1351,21 +1351,20 @@ type ProcessRuns struct {
 }
 
 type ProjectPromotions struct {
-	ProjectID       string `json:"project_id"`
-	RootID          string `json:"root_id"`
-	SourcePath      string `json:"source_path"`
-	DestinationPath string `json:"destination_path"`
-	StagePath       string `json:"stage_path"`
-	ReservationPath string `json:"reservation_path"`
-	InitGit         int64  `json:"init_git"`
-	Phase           string `json:"phase"`
-	SourceSha256    string `json:"source_sha256"`
-	ManifestSha256  string `json:"manifest_sha256"`
-	CreatedAt       string `json:"created_at"`
-	UpdatedAt       string `json:"updated_at"`
-	DraftIdentity   string `json:"draft_identity"`
-	DraftMoved      int64  `json:"draft_moved"`
-	RecoveryCode    string `json:"recovery_code"`
+	ProjectID           string `json:"project_id"`
+	RootID              string `json:"root_id"`
+	SourcePath          string `json:"source_path"`
+	DestinationPath     string `json:"destination_path"`
+	StagePath           string `json:"stage_path"`
+	ReservationPath     string `json:"reservation_path"`
+	InitGit             int64  `json:"init_git"`
+	Phase               string `json:"phase"`
+	SourceSha256        string `json:"source_sha256"`
+	ManifestSha256      string `json:"manifest_sha256"`
+	CreatedAt           string `json:"created_at"`
+	UpdatedAt           string `json:"updated_at"`
+	DestinationIdentity string `json:"destination_identity"`
+	RecoveryCode        string `json:"recovery_code"`
 }
 
 type ProjectRemovals struct {

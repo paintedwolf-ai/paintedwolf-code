@@ -42,8 +42,16 @@ type ProgramJobSpec struct {
 
 // ProgramStop carries the evaluator's terminal decision and its rendered feedback.
 type ProgramStop struct {
-	Code     string
-	Feedback string
+	Code      string
+	Feedback  string
+	Unstarted UnstartedStatements
+}
+
+// UnstartedStatements names what a stop kept from starting: the first
+// statement and how many there are.
+type UnstartedStatements struct {
+	First string
+	Count int
 }
 
 // ProgramJobResult carries host notice facts separately from command bytes.
@@ -132,6 +140,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 				if settled.ExitAlreadyObserved {
 					proc.exitObservationLocked().Observe()
 				}
+				proc.unstarted = settled.ProgramStop.Unstarted
 				proc.resources.programStop = settled.ProgramStop
 				proc.resources.releaseNotices = settled.ReleaseNotices
 				proc.programReceipt = settled.ProgramReceipt

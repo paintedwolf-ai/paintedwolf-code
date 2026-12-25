@@ -3,6 +3,8 @@ package commandsurface
 import (
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // hereDocumentElision replaces one here-document body and its terminator.
@@ -23,19 +25,8 @@ func (s Statement) DisplayText(source []byte) (string, error) {
 	}
 	if len(elided) > 0 {
 		// A here-document statement's span ends at its last body, which may
-		// follow later statements on the header line; the header ends at the
-		// statement's own command and redirect words.
-		end = start
-		if s.Command != nil {
-			end = max(end, s.Command.syntaxLocation().Span.EndByte)
-		}
-		for _, r := range s.Redirects {
-			stop := r.Span.EndByte
-			if r.HereDocument != nil {
-				stop = r.Target.Span.EndByte
-			}
-			end = max(end, stop)
-		}
+		// follow later statements on the header line.
+		end = s.HeaderSpan().EndByte
 	}
 	if start < 0 || start > end || end > len(source) {
 		return "", fmt.Errorf("statement span %d..%d is outside the %d-byte source", start, end, len(source))
@@ -51,4 +42,22 @@ func (s Statement) DisplayText(source []byte) (string, error) {
 	}
 	out.Write(source[at:end])
 	return out.String(), nil
+}
+
+// HeaderSpan is the statement's own command and redirect words, without a
+// terminator and without here-document bodies.
+func (s Statement) HeaderSpan() toolcontract.SourceSpan {
+	span := s.Span
+	span.EndByte = span.StartByte
+	if s.Command != nil {
+		span.EndByte = max(span.EndByte, s.Command.syntaxLocation().Span.EndByte)
+	}
+	for _, r := range s.Redirects {
+		stop := r.Span.EndByte
+		if r.HereDocument != nil {
+			stop = r.Target.Span.EndByte
+		}
+		span.EndByte = max(span.EndByte, stop)
+	}
+	return span
 }

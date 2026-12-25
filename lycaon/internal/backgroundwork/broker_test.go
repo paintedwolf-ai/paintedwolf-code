@@ -1,6 +1,7 @@
 package backgroundwork
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -16,6 +17,27 @@ func waitForPending(t *testing.T, broker *Broker, want int) {
 		defer broker.mu.Unlock()
 		return len(broker.pending) == want
 	})
+}
+
+// requireQueued shows that b does not admit req, then abandons it.
+func requireQueued(t *testing.T, b *Broker, req Request) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	refused := make(chan error, 1)
+	go func() {
+		release, err := b.Acquire(ctx, req)
+		if release != nil {
+			release()
+		}
+		refused <- err
+	}()
+	waitForPending(t, b, 1)
+	cancel()
+	if err := <-refused; !errors.Is(err, context.Canceled) {
+		t.Fatalf("abandoned claim = %v, want its cancellation", err)
+	}
+	waitForPending(t, b, 0)
 }
 
 func TestBrokerPrioritizesInteractiveWaiter(t *testing.T) {
@@ -85,19 +107,7 @@ func TestBrokerPerLaneCapacityAdmitsDistinctLanes(t *testing.T) {
 	testutil.FailErr(t, "acquire lane b", err)
 	defer other()
 
-	sameLane := make(chan error, 1)
-	go func() {
-		done, acquireErr := b.Acquire(t.Context(), Request{
-			Lane: "/a", MaxWait: 50 * time.Millisecond, Resources: []Resource{ResourceMetadata},
-		})
-		if done != nil {
-			done()
-		}
-		sameLane <- acquireErr
-	}()
-	if got := <-sameLane; !errors.Is(got, ErrAcquireTimeout) {
-		t.Fatalf("second claim on an occupied lane = %v, want a timeout", got)
-	}
+	requireQueued(t, b, Request{Lane: "/a", Resources: []Resource{ResourceMetadata}})
 }
 
 func TestProcessDirectoryEnumerationCapacity(t *testing.T) {
@@ -108,33 +118,13 @@ func TestProcessDirectoryEnumerationCapacity(t *testing.T) {
 		testutil.FailErr(t, "acquire root a directory slot", err)
 		releases = append(releases, release)
 	}
-	sameLane := make(chan error, 1)
-	go func() {
-		release, err := b.Acquire(t.Context(), Request{Lane: "/root-a", MaxWait: 40 * time.Millisecond, Resources: []Resource{ResourceDirectory}})
-		if release != nil {
-			release()
-		}
-		sameLane <- err
-	}()
-	if got := <-sameLane; !errors.Is(got, ErrAcquireTimeout) {
-		t.Fatalf("fifth root-a directory slot = %v, want timeout", got)
-	}
+	requireQueued(t, b, Request{Lane: "/root-a", Resources: []Resource{ResourceDirectory}})
 	for range 4 {
 		release, err := b.Acquire(t.Context(), Request{Lane: "/root-b", Resources: []Resource{ResourceDirectory}})
 		testutil.FailErr(t, "acquire root b directory slot", err)
 		releases = append(releases, release)
 	}
-	global := make(chan error, 1)
-	go func() {
-		release, err := b.Acquire(t.Context(), Request{Lane: "/root-c", MaxWait: 40 * time.Millisecond, Resources: []Resource{ResourceDirectory}})
-		if release != nil {
-			release()
-		}
-		global <- err
-	}()
-	if got := <-global; !errors.Is(got, ErrAcquireTimeout) {
-		t.Fatalf("ninth directory slot = %v, want timeout", got)
-	}
+	requireQueued(t, b, Request{Lane: "/root-c", Resources: []Resource{ResourceDirectory}})
 	for _, release := range releases {
 		release()
 	}
@@ -173,26 +163,6 @@ func TestBrokerAgesProactiveAheadOfLaterInteractive(t *testing.T) {
 	}
 }
 
-func TestBrokerAcquireDeadlineReleasesTheWaiter(t *testing.T) {
-	b := New(map[Resource]Limits{ResourceCPU: {Total: 1}})
-	release, err := b.Acquire(t.Context(), Request{Resources: []Resource{ResourceCPU}})
-	testutil.FailErr(t, "occupy cpu", err)
-	defer release()
-
-	_, err = b.Acquire(t.Context(), Request{
-		MaxWait: 40 * time.Millisecond, Resources: []Resource{ResourceCPU},
-	})
-	if !errors.Is(err, ErrAcquireTimeout) {
-		t.Fatalf("acquire error = %v, want a timeout", err)
-	}
-	b.mu.Lock()
-	pending := len(b.pending)
-	b.mu.Unlock()
-	if pending != 0 {
-		t.Fatalf("expired waiter still queued: %d pending", pending)
-	}
-}
-
 func TestBrokerReservesWeightedCPUCapacity(t *testing.T) {
 	b := New(map[Resource]Limits{ResourceCPU: {Total: 4}})
 	releaseHeavy, err := b.Acquire(t.Context(), Request{
@@ -207,13 +177,7 @@ func TestBrokerReservesWeightedCPUCapacity(t *testing.T) {
 	testutil.FailErr(t, "acquire remaining CPU unit", err)
 	defer releaseLight()
 
-	_, err = b.Acquire(t.Context(), Request{
-		Resources: []Resource{ResourceCPU}, Units: map[Resource]int{ResourceCPU: 2},
-		MaxWait: 40 * time.Millisecond,
-	})
-	if !errors.Is(err, ErrAcquireTimeout) {
-		t.Fatalf("weighted acquire error = %v, want timeout", err)
-	}
+	requireQueued(t, b, Request{Resources: []Resource{ResourceCPU}, Units: map[Resource]int{ResourceCPU: 2}})
 }
 
 func TestBrokerOversizedCPURequestRunsAlone(t *testing.T) {

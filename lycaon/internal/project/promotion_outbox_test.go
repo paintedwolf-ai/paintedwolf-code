@@ -54,10 +54,8 @@ func TestPromotionWritesCommitWithTheirEventAndOnlyInTheirState(t *testing.T) {
 	}{
 		{"staged", advance(project.PromotionQueued, project.PromotionStaged), []int{0}},
 		{"installed", advance(project.PromotionStaged, project.PromotionInstalled), []int{1}},
-		{"committed", func() error { _, err := reg.CommitPromotion(ctx, p.ID); return err }, []int{2}},
-		{"draft identity", func() error { return reg.RecordPromotionDraftIdentity(ctx, p.ID, identity) }, []int{3}},
-		{"draft moved", func() error { return reg.MarkPromotionDraftMoved(ctx, p.ID) }, []int{4}},
-		{"deleted", func() error { return reg.DeletePromotion(ctx, p.ID) }, []int{3, 4, 5}},
+		{"committed", func() error { _, err := reg.CommitPromotion(ctx, p.ID, identity); return err }, []int{2}},
+		{"deleted", func() error { return reg.DeletePromotion(ctx, p.ID) }, []int{3}},
 		{"canceled", func() error { _, err := reg.CancelPromotion(ctx, p.ID); return err }, []int{0, 1, 2}},
 	}
 	type state struct {
@@ -90,13 +88,13 @@ func TestPromotionWritesCommitWithTheirEventAndOnlyInTheirState(t *testing.T) {
 			t.Fatalf("refused %s changed %#v to %#v", name, before, after)
 		}
 	}
-	for position := range 7 {
+	for position := range 5 {
 		for _, write := range writes {
 			if !slices.Contains(write.allowed, position) {
 				requireRefused(write.name, write.run, project.ErrPromotionPhase, project.ErrPromotionNotFound)
 			}
 		}
-		if position == 6 {
+		if position == 4 {
 			break
 		}
 		write := writes[position]
@@ -110,8 +108,7 @@ func TestPromotionWritesCommitWithTheirEventAndOnlyInTheirState(t *testing.T) {
 			t.Fatalf("%s wrote %d events want 1", write.name, len(after.events)-len(before.events))
 		}
 		if event := after.events[len(after.events)-1]; strings.Contains(event, identity) {
-			t.Fatalf("%s announced the draft's file identity: %s", write.name, event)
+			t.Fatalf("%s announced a folder's identity: %s", write.name, event)
 		}
 	}
-	requireRefused("blank draft identity", func() error { return reg.RecordPromotionDraftIdentity(ctx, p.ID, " ") }, project.ErrPromotionPhase)
 }

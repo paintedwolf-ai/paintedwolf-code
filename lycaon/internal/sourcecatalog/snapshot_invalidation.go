@@ -79,7 +79,7 @@ func (c *Catalog) observeRecords(rootPath string) {
 				continue
 			}
 			rec.observed = epoch
-			if _, pinned := rec.snapshot.Epochs[root.ID]; pinned && !rec.building && !rec.stale {
+			if _, pinned := rec.snapshot.Epochs[root.ID]; pinned && rec.build == nil && !rec.stale {
 				rec.snapshot = rec.snapshot.pinnedAt(root.ID, epoch)
 			}
 			break
@@ -151,7 +151,7 @@ func (c *Catalog) markRootStale(rootPath string, advanceRevision bool, paths ...
 				// Unobserved descendants do not invalidate this generation. A walk
 				// in flight keeps every path: its boundaries are not known yet.
 				observed := changed
-				if !rec.building {
+				if rec.build == nil {
 					observed = rec.snapshot.observedChanges(root, changed)
 				}
 				if len(observed) == 0 {
@@ -232,7 +232,7 @@ func (c *Catalog) evictOldestLocked(keep string, filter poolFilter) bool {
 	var oldestKey string
 	var oldest time.Time
 	for key, rec := range c.records {
-		if key == keep || rec.building {
+		if key == keep || rec.build != nil {
 			continue
 		}
 		if filter.match && rec.scoped != filter.scoped {

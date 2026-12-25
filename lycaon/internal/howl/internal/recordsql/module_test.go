@@ -470,3 +470,57 @@ func TestLowerBoundsReachTheReader(t *testing.T) {
 		}
 	}
 }
+
+// The reader stops at any limit it is told, so a limit told beside a lower
+// bound would lose rows that the statement keeps.
+func TestABoundedStatementKeepsItsLimitFromTheReader(t *testing.T) {
+	var asked recordrelations.Request
+	readers := &recordrelations.Readers{Output: func(_ context.Context, req recordrelations.Request) ([]recordrelations.OutputRow, []recordrelations.Incomplete, error) {
+		asked = req
+		rows := make([]recordrelations.OutputRow, 0, 9)
+		for i := range int64(9) {
+			rows = append(rows, recordrelations.OutputRow{Seq: i, Epoch: "e", TaskId: "t", Offset: i, EndOffset: i + 1, Text: "x"})
+		}
+		if req.First != nil {
+			if len(req.First.By) > 0 && req.First.By[0].Desc {
+				slices.Reverse(rows)
+			}
+			rows = rows[:min(req.First.Count, int64(len(rows)))]
+		}
+		return rows, nil, nil
+	}}
+	m, c := openRecordsWithReaders(t, readers)
+	m.Begin(t.Context())
+	_, err := c.ExecContext(t.Context(), "CREATE TEMP TABLE plain AS SELECT * FROM output")
+	testutil.FailErr(t, "copy rows", err)
+	m.End()
+	offsets := func(relation, rest string) (got []int64) {
+		t.Helper()
+		m.Begin(t.Context())
+		defer m.End()
+		rows, err := c.QueryContext(t.Context(), `SELECT "offset" FROM `+relation+rest)
+		testutil.FailErr(t, rest, err)
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var offset int64
+			testutil.FailErr(t, "scan "+rest, rows.Scan(&offset))
+			got = append(got, offset)
+		}
+		testutil.FailErr(t, "read "+rest, rows.Err())
+		return got
+	}
+	for _, where := range []string{"", ` WHERE "offset" > 4`, ` WHERE "offset" >= 4`, ` WHERE "offset" > 2 AND end_offset > 5`, ` WHERE task_id = 't' AND "offset" > 4`} {
+		for _, order := range []string{"", ` ORDER BY "offset"`, ` ORDER BY "offset" DESC`} {
+			for _, limit := range []string{" LIMIT 3", " LIMIT 3 OFFSET 2", " LIMIT 20"} {
+				rest := where + order + limit
+				asked = recordrelations.Request{}
+				if got, want := offsets("output", rest), offsets("temp.plain", rest); !slices.Equal(got, want) {
+					t.Fatalf("%s: rows %v, want %v", rest, got, want)
+				}
+				if bounded := where != ""; bounded != (len(asked.Above) > 0) || bounded == (asked.First != nil) {
+					t.Fatalf("%s: the reader was told %+v", rest, asked)
+				}
+			}
+		}
+	}
+}
