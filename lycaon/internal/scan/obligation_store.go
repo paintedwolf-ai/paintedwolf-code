@@ -120,7 +120,7 @@ func (s *RunStore) CancelPendingScans(ctx context.Context, reason string) ([]api
 		for _, id := range ids {
 			if err := qtx.SetScanRunFailure(ctx, db.SetScanRunFailureParams{
 				CoverageStatus: string(api.ScanCoverageUnavailable),
-				FailureCode:    "SCAN_CANCELED", ScanID: id,
+				FailureCode:    FailureCanceled, ScanID: id,
 			}); err != nil {
 				return err
 			}

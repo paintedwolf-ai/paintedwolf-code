@@ -293,6 +293,11 @@ func restartCadence(t *testing.T, cadence *Service, store *scanbase.SQLStore) (*
 
 func endOpenScans(t *testing.T, store *scanbase.SQLStore, status api.CodeScanStatus) []api.CodeScan {
 	t.Helper()
+	return endOpenScansFor(t, store, status, "")
+}
+
+func endOpenScansFor(t *testing.T, store *scanbase.SQLStore, status api.CodeScanStatus, code string) []api.CodeScan {
+	t.Helper()
 	if status == api.CodeScanStatusSuperseded {
 		return supersedePendingScans(t, store)
 	}
@@ -307,7 +312,7 @@ func endOpenScans(t *testing.T, store *scanbase.SQLStore, status api.CodeScanSta
 		if status == api.CodeScanStatusComplete {
 			won, err = store.Runs.MarkComplete(t.Context(), claimed, &scanoutput.Result{})
 		} else {
-			won, err = store.Runs.FinalizeFailure(t.Context(), claimed, status, "", string(status))
+			won, err = store.Runs.FinalizeFailure(t.Context(), claimed, status, code, string(status))
 		}
 		testutil.FailErr(t, "end scan", err)
 		if !won {

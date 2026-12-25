@@ -92,6 +92,38 @@ func TestWorkflowObligationStatusCountsThePassItAskedFor(t *testing.T) {
 	}
 }
 
+func TestWorkflowObligationStatusIgnoresStaggeredInterruptedScansRepeatedByLaterPasses(t *testing.T) {
+	s1Interrupted := api.CodeScan{ID: "s1-1", ScannerID: "lycaon-sast", Status: api.CodeScanStatusCanceled, FailureCode: FailureInterrupted, Error: "interrupted"}
+	s2Interrupted := api.CodeScan{ID: "s2-1", ScannerID: "lycaon-sca", Status: api.CodeScanStatusCanceled, FailureCode: FailureInterrupted, Error: "interrupted"}
+	s1Retry := api.CodeScan{ID: "s1-2", ScannerID: "lycaon-sast", Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete}
+	s2Retry := api.CodeScan{ID: "s2-2", ScannerID: "lycaon-sca", Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete}
+
+	// Newest first: pass-3 retries s2, pass-2 retries s1, pass-1 held both interrupted scans.
+	passes := []FullPass{
+		{ID: "pass-3", Members: []FullPassMember{{ScannerID: "lycaon-sca", Phase: api.FullPassMemberStarted, Scan: &s2Retry}}},
+		{ID: "pass-2", Members: []FullPassMember{{ScannerID: "lycaon-sast", Phase: api.FullPassMemberStarted, Scan: &s1Retry}}},
+		{ID: "pass-1", Members: []FullPassMember{
+			{ScannerID: "lycaon-sast", Phase: api.FullPassMemberStarted, Scan: &s1Interrupted},
+			{ScannerID: "lycaon-sca", Phase: api.FullPassMemberStarted, Scan: &s2Interrupted},
+		}},
+	}
+	ledger := stubWorkflowScanLedger{
+		scans:  []api.CodeScan{s1Interrupted, s2Interrupted, s1Retry, s2Retry},
+		passes: passes,
+	}
+	obligation := &WorkflowObligation{
+		Reads: ledger, Passes: ledger,
+		Params: func(context.Context, string, string, string) (map[string]any, error) {
+			return map[string]any{"categories": []any{"security"}, "full": true}, nil
+		},
+	}
+	got, err := obligation.Status(context.Background(), "run-1", "ingest")
+	testutil.FailErr(t, "status", err)
+	if got.Status != api.ObligationStatusComplete || got.Error != "" {
+		t.Fatalf("status = %#v, want complete after both retry passes succeed", got)
+	}
+}
+
 func TestWorkflowObligationStatus(t *testing.T) {
 	tests := []struct {
 		name       string

@@ -81,10 +81,6 @@ type scanExecution struct {
 	preempted string
 }
 
-// PreemptedCode records a scan the scan plane stopped because work it asked
-// for later covers everything the scan would have.
-const PreemptedCode = "SCAN_PREEMPTED"
-
 // Preempt stops one scan the scan plane no longer needs: a running scan is
 // canceled with the reason, a pending one fails before any runner claims it.
 // Either way the scan settles through the ordinary terminal path.
@@ -102,7 +98,7 @@ func (r *Runner) Preempt(ctx context.Context, scanID, reason string) {
 	if execution != nil {
 		return
 	}
-	won, err := r.runs.FinalizePendingFailure(ctx, scanID, PreemptedCode, reason)
+	won, err := r.runs.FinalizePendingFailure(ctx, scanID, scanbase.FailurePreempted, reason)
 	if err != nil || !won {
 		if err != nil {
 			slog.WarnContext(ctx, "preempt pending scan", "scan_id", scanID, "error", err)
