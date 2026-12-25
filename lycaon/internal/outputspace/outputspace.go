@@ -68,6 +68,13 @@ func (s *Space) Connect(ctx context.Context, remove Remover) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.remove = remove
+	return s.finishUnfinished(ctx)
+}
+
+func (s *Space) finishUnfinished(ctx context.Context) error {
+	if s.database == nil || s.remove == nil {
+		return nil
+	}
 	items, err := s.list(ctx, unfinishedSQL)
 	if err != nil {
 		return fmt.Errorf("list output that was being released: %w", err)
@@ -140,6 +147,16 @@ func (s *Space) admit(ctx context.Context, account *int64, ceiling, bytes int64)
 func (s *Space) makeRoom(ctx context.Context, ceiling, reserved int64) error {
 	if s.database == nil || s.kept >= 0 && s.kept+reserved <= ceiling {
 		return nil
+	}
+	if err := s.database.QueryRowContext(ctx, keptSQL, s.session).Scan(&s.kept); err != nil {
+		s.kept = -1
+		return fmt.Errorf("count the chat's kept output: %w", err)
+	}
+	if s.kept+reserved <= ceiling {
+		return nil
+	}
+	if err := s.finishUnfinished(ctx); err != nil {
+		return err
 	}
 	if err := s.database.QueryRowContext(ctx, keptSQL, s.session).Scan(&s.kept); err != nil {
 		s.kept = -1
@@ -230,7 +247,9 @@ func (s *Space) finish(ctx context.Context, items []item) {
 			slog.WarnContext(ctx, "released output is still on disk", "session_id", s.session, "output_id", gone.id, "error", err)
 			continue
 		}
-		s.kept -= gone.bytes
+		if s.kept >= 0 {
+			s.kept -= gone.bytes
+		}
 	}
 }
 

@@ -209,3 +209,39 @@ func TestNilDatabaseSpaceReportsNothingReleased(t *testing.T) {
 		t.Fatal("nil database reported output released")
 	}
 }
+
+func TestFailedReleaseIsRetriedBeforeEvictingNewerOutput(t *testing.T) {
+	c := newChat(t)
+	c.keep(t, "old", start.Add(1*time.Second).Format(time.RFC3339Nano), 50)
+	c.keep(t, "newer", start.Add(2*time.Second).Format(time.RFC3339Nano), 30)
+	c.step(t, 3)
+	c.step(t, 4)
+
+	failOnce := true
+	var removed []string
+	space := c.open(t, func(_ context.Context, id string) error {
+		removed = append(removed, id)
+		if id == "old" && failOnce {
+			failOnce = false
+			return errors.New("temporary disk error")
+		}
+		return nil
+	})
+
+	if _, err := space.ReserveText(t.Context(), 40); err == nil {
+		t.Fatal("first request succeeded while deletion of old output failed")
+	}
+	if got, want := c.states(t), "newer present 30, old releasing 50"; got != want {
+		t.Fatalf("after failed release: states %s; want %s", got, want)
+	}
+
+	release, err := space.ReserveText(t.Context(), 40)
+	testutil.FailErr(t, "second request retries failed release", err)
+	release()
+	if got, want := c.states(t), "newer present 30, old released 0"; got != want {
+		t.Fatalf("after retry: states %s; want %s", got, want)
+	}
+	if !slices.Equal(removed, []string{"old", "old"}) {
+		t.Fatalf("removed = %v, want [old old] (newer must not be evicted)", removed)
+	}
+}
