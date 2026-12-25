@@ -28,7 +28,7 @@ class ComparisonExecutionTests(support.BatchFixture):
             ],
         }
         self.save_catalog()
-        for key in ("PW_TEST_CHECKOUT_CACHE", "CARGO_BUILD_JOBS", "OPENGREP_CACHE_DIR",
+        for key in ("GOTOOLCHAIN", "PW_TEST_CHECKOUT_CACHE", "CARGO_BUILD_JOBS", "OPENGREP_CACHE_DIR",
                     "OPENGREP_STAGE_DIR", "RUST_TEST_THREADS"):
             self.env.pop(key, None)
         self.go_root = self.root / "fake-goroot"
