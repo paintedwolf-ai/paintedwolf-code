@@ -13,7 +13,43 @@ type sarifRun struct {
 	Tool        sarif.Tool        `json:"tool"`
 	Invocations []sarifInvocation `json:"invocations"`
 	// Results is nil when the tool never began its analysis.
-	Results *[]*sarif.Result `json:"results"`
+	Results *[]*sarifResult `json:"results"`
+}
+
+// sarifLocation avoids go-sarif's uint Location.ID; SARIF 2.1.0 defaults id to -1.
+type sarifLocation struct {
+	PhysicalLocation *sarif.PhysicalLocation `json:"physicalLocation"`
+}
+
+func sarifToLocations(in []*sarifLocation) []*sarif.Location {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]*sarif.Location, 0, len(in))
+	for _, loc := range in {
+		if loc == nil {
+			out = append(out, nil)
+			continue
+		}
+		out = append(out, &sarif.Location{PhysicalLocation: loc.PhysicalLocation})
+	}
+	return out
+}
+
+type sarifResult struct {
+	sarif.Result
+	Locations        []*sarifLocation `json:"locations"`
+	RelatedLocations []*sarifLocation `json:"relatedLocations"`
+}
+
+func (r *sarifResult) toSARIF() *sarif.Result {
+	if r == nil {
+		return nil
+	}
+	res := r.Result
+	res.Locations = sarifToLocations(r.Locations)
+	res.RelatedLocations = sarifToLocations(r.RelatedLocations)
+	return &res
 }
 
 type sarifInvocation struct {
@@ -23,9 +59,9 @@ type sarifInvocation struct {
 }
 
 type sarifNotification struct {
-	Level     string            `json:"level"`
-	Message   sarif.Message     `json:"message"`
-	Locations []*sarif.Location `json:"locations"`
+	Level     string           `json:"level"`
+	Message   sarif.Message    `json:"message"`
+	Locations []*sarifLocation `json:"locations"`
 }
 
 // mayOmitResults applies SARIF's meaning of a notification level: an error or
@@ -40,7 +76,7 @@ func (n sarifNotification) mayOmitResults() bool {
 }
 
 func (n sarifNotification) warning() api.ScanWarning {
-	location := sarifLocations(n.Locations)[0]
+	location := sarifLocations(sarifToLocations(n.Locations))[0]
 	return api.ScanWarning{
 		Kind: api.ScanWarningTargetUnscanned, File: location.URI,
 		Message:   strings.TrimSpace(derefString(n.Message.Text)),

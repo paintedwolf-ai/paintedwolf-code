@@ -93,7 +93,11 @@ func (s *historySeries) record(id string, target api.ScanTargetKind, admission s
 	s.t.Helper()
 	job := authorityScan(id, "assessment-"+id, s.root, "snapshot-"+id, "sast", target, nil)
 	job.ExecutionFingerprint, job.SourceAdmissionMode = "execution-1", string(admission)
-	testutil.FailErr(s.t, "insert scan", s.store.Runs.Insert(s.t.Context(), job, []string{"a.go", "b.go"}, ""))
+	baseSnapshot := ""
+	if target == api.ScanTargetPaths {
+		baseSnapshot = "snapshot-first"
+	}
+	testutil.FailErr(s.t, "insert scan", s.store.Runs.Insert(s.t.Context(), job, []string{"a.go", "b.go"}, baseSnapshot))
 	claimed, err := s.store.Runs.ClaimNext(s.t.Context())
 	testutil.FailErr(s.t, "claim scan", err)
 	result.FindingsCount = len(result.Findings)

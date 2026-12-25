@@ -114,15 +114,15 @@ func projectFixed(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, find
 }
 
 func projectUnseen(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string) error {
+	return projectAbsent(ctx, qtx, scan, finding, observedAt, scan.CoverageStatus)
+}
+
+func projectAbsent(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string, coverage api.ScanCoverageStatus) error {
 	switch scan.CoverageStatus {
 	case "", api.ScanCoverageComplete, api.ScanCoverageBounded, api.ScanCoveragePartial, api.ScanCoverageUnavailable:
 	default:
 		return fmt.Errorf("scan ledger: unknown coverage status %q", scan.CoverageStatus)
 	}
-	return projectAbsent(ctx, qtx, scan, finding, observedAt, scan.CoverageStatus)
-}
-
-func projectAbsent(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string, coverage api.ScanCoverageStatus) error {
 	return qtx.MarkScanFindingLedgerFixed(ctx, db.MarkScanFindingLedgerFixedParams{
 		ObservedAt:     observedAt,
 		ScanID:         scan.ID,

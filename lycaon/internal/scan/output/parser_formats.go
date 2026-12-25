@@ -38,7 +38,11 @@ func (sarifParser) Parse(raw []byte) (*Result, error) {
 		}
 		failed = failed || parsed.failed()
 		result.Warnings = append(result.Warnings, parsed.gaps()...)
-		run := &sarif.Run{Tool: parsed.Tool, Results: *parsed.Results}
+		results := make([]*sarif.Result, 0, len(*parsed.Results))
+		for _, res := range *parsed.Results {
+			results = append(results, res.toSARIF())
+		}
+		run := &sarif.Run{Tool: parsed.Tool, Results: results}
 		tool := sarifToolDescriptor(run)
 		for _, res := range run.Results {
 			finding, err := sarifResultToFinding(res, run, tool)
