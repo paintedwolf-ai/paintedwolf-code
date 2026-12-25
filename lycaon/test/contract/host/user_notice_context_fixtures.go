@@ -75,8 +75,16 @@ func preflightDetailFixtures(t testingT) map[string]map[string]any {
 		return true, map[string]string{"reason": "timeout", "provider_id": "ollama-1"}
 	}
 
+	recoveryUnsettled := base()
+	recoveryUnsettled.UnsettledRecovery = func(context.Context) preflight.Unsettled {
+		return preflight.Unsettled{
+			Items:      []preflight.UnsettledItem{{ID: "chat-1", Name: "Plan the release"}},
+			Recoveries: []string{"session turns"},
+		}
+	}
+
 	out := map[string]map[string]any{}
-	for _, env := range []preflight.Env{belowFloor, unreadable, fileLimit, liteDown} {
+	for _, env := range []preflight.Env{belowFloor, unreadable, fileLimit, liteDown, recoveryUnsettled} {
 		results, _ := preflight.Default().Run(context.Background(), env)
 		for _, res := range results {
 			if res.Code == "" {

@@ -76,6 +76,45 @@ func TestDecorateMCPProviderAttachesNotice(t *testing.T) {
 	}
 }
 
+func TestWriteMCPAdminErrorAndSignInNoticeCarryFailureAddress(t *testing.T) {
+	s := testHandler(t)
+	for _, code := range []wire.ApiErrorCode{
+		wire.ApiErrorCodeEndpointRedirected,
+		wire.ApiErrorCodeMcpSignInAddressRefused,
+		wire.ApiErrorCodeMcpSignInAddressUnknown,
+		wire.ApiErrorCodeMcpSignInDeclined,
+		wire.ApiErrorCodeMcpSignInExpired,
+	} {
+		t.Run(string(code), func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			s.writeMCPAdminError(rec, httptest.NewRequest(http.MethodPost, "/v1/mcp/providers", nil), &mcp.AdminError{
+				Code:       string(code),
+				ProviderID: "remote-mcp",
+				Address:    "https://mcp.example.com/auth",
+			})
+			var resp wire.ErrorResponse
+			testutil.FailErr(t, "decode", json.Unmarshal(rec.Body.Bytes(), &resp))
+			if resp.Code != code {
+				t.Fatalf("code = %q, want %q", resp.Code, code)
+			}
+			if resp.Title == "" || resp.Message == "" {
+				t.Fatalf("incomplete notice for %s: %+v", code, resp)
+			}
+		})
+	}
+
+	row := s.decorateMCPProvider(wire.McpProvider{
+		ID:             "remote-mcp",
+		FailureAddress: "https://mcp.example.com/auth",
+		SignIn: &wire.McpSignIn{
+			Code: string(wire.ApiErrorCodeMcpSignInExpired),
+		},
+	})
+	if row.SignIn == nil || row.SignIn.Notice == nil || row.SignIn.Notice.Title == "" || row.SignIn.Notice.Message == "" {
+		t.Fatalf("expected rendered sign-in notice, got %+v", row.SignIn)
+	}
+}
+
 func TestMCPFailureNoticesDoNotInventProviderState(t *testing.T) {
 	s := testHandler(t)
 	cases := []struct {

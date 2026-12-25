@@ -1,6 +1,7 @@
 package promptadmin
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/blobstore"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/bytebound"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -107,5 +109,30 @@ func TestAttachmentStoreUsesDurableRetentionWithoutMarker(t *testing.T) {
 	testutil.FailErr(t, "attempt to discard retained attachment", err)
 	if _, err := attachmentStore.Resolve(retained.ID); err != nil {
 		t.Fatalf("retained attachment was discarded: %v", err)
+	}
+}
+
+type failingRetentionList struct {
+	store.AttachmentRepository
+	err error
+}
+
+func (f failingRetentionList) ListOperationPromptAttachmentRetentions(context.Context, string) ([]store.PromptAttachmentRetention, error) {
+	return nil, f.err
+}
+
+func TestRecoverPromptSubmissionsReportsUnsettledItemsOnUnreadRetention(t *testing.T) {
+	server, sessions, attachmentStore, sess := newPromptAttachmentRecoveryFixture(t)
+	operationID, _ := admitRetainedAttachment(t, sessions, attachmentStore, sess)
+	boom := errors.New("retention store unreadable")
+	server.Attachments.AttachmentBlobs = failingRetentionList{sessions.Attachments, boom}
+	exec := &Execution{
+		Attachments: server.Attachments,
+		Sessions:    server.Submission.Sessions,
+	}
+	err := exec.RecoverPromptSubmissions(t.Context())
+	var itemErr *bootrecovery.ItemError
+	if !errors.As(err, &itemErr) || itemErr.Kind != bootrecovery.ItemPrompt || itemErr.ID != operationID || !errors.Is(err, boom) {
+		t.Fatalf("RecoverPromptSubmissions err = %v, want unsettled prompt %s wrapping %v", err, operationID, boom)
 	}
 }

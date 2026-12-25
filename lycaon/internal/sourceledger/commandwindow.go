@@ -435,7 +435,9 @@ func (s *Commands) closeCommandWindow(ctx context.Context, w *openCommandWindow)
 	go func() {
 		defer finish()
 		if !idle {
-			s.awaitSettlePeriod(background, nil)
+			if err := s.awaitSettlePeriod(background, nil); err != nil {
+				slog.WarnContext(background, "command window settle wait", "window_id", w.id, "err", err)
+			}
 		}
 		// A pass that hangs must not leave a closed window claiming drift forever.
 		settling, cancel := context.WithTimeout(background, windowSettlePassBudget)
@@ -449,14 +451,17 @@ func (s *Commands) closeCommandWindow(ctx context.Context, w *openCommandWindow)
 
 // awaitSettlePeriod returns once trailing watcher events have had time to arrive,
 // stop closed, or ctx ended.
-func (s *Commands) awaitSettlePeriod(ctx context.Context, stop <-chan struct{}) {
+func (s *Commands) awaitSettlePeriod(ctx context.Context, stop <-chan struct{}) error {
 	s.windowsMu.Lock()
 	elapsed := s.windowSettle()
 	s.windowsMu.Unlock()
 	select {
 	case <-elapsed:
+		return nil
 	case <-stop:
+		return nil
 	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

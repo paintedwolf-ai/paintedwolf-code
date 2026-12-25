@@ -131,7 +131,16 @@ func endGrace(w *openCommandWindow) {
 // changes, run the pass that lands them while the window may still claim them,
 // and only then stop claiming. A new hold or the close takes over at any point.
 func (s *Commands) quiesceWindow(ctx context.Context, w *openCommandWindow, quiet chan struct{}) {
-	s.awaitSettlePeriod(ctx, quiet)
+	if err := s.awaitSettlePeriod(ctx, quiet); err != nil {
+		s.windowsMu.Lock()
+		defer s.windowsMu.Unlock()
+		if w.quiet != quiet {
+			return
+		}
+		w.quiet, w.active, w.incomplete = nil, false, true
+		slog.WarnContext(ctx, "command window settle grace", "window_id", w.id, "err", err)
+		return
+	}
 	select {
 	case <-quiet:
 		return

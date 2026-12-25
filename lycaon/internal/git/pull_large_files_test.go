@@ -17,10 +17,9 @@ func TestPullFetchesLargeFilesBeforeItChangesTheCheckout(t *testing.T) {
 	other := t.TempDir()
 	testutil.FailErr(t, "write another git-lfs", os.WriteFile(filepath.Join(other, "git-lfs"), []byte("#!/bin/sh\nexit 1\n"), 0o755))
 	t.Setenv("PATH", other+string(filepath.ListSeparator)+os.Getenv("PATH"))
-	bare := filepath.Join(t.TempDir(), "origin.git")
-	gitx(t, "", "init", "-q", "--bare", "-b", "main", bare)
-	url := "file://" + bare
-	author, reader := t.TempDir(), filepath.Join(t.TempDir(), "reader")
+	bareParent, author, readerParent := t.TempDir(), t.TempDir(), t.TempDir()
+	bare := filepath.Join(bareParent, "origin.git")
+	reader := filepath.Join(readerParent, "reader")
 	runIn := func(dir string, args ...string) {
 		t.Helper()
 		opts := hermeticOpts(0)
@@ -29,6 +28,8 @@ func TestPullFetchesLargeFilesBeforeItChangesTheCheckout(t *testing.T) {
 			t.Fatalf("git %v: %d %v %s", args, code, err, out)
 		}
 	}
+	runIn(bareParent, "init", "-q", "--bare", "-b", "main", bare)
+	url := "file://" + bare
 	run := func(args ...string) {
 		t.Helper()
 		runIn(author, args...)
@@ -50,7 +51,7 @@ func TestPullFetchesLargeFilesBeforeItChangesTheCheckout(t *testing.T) {
 	run("init", "-q", "-b", "main")
 	run("remote", "add", "origin", url)
 	publish("one\n")
-	gitx(t, "", "clone", "-q", url, reader)
+	runIn(readerParent, "clone", "-q", url, reader)
 	read := func(name string) string {
 		t.Helper()
 		content, err := os.ReadFile(filepath.Join(reader, name))

@@ -1,5 +1,6 @@
 """The tier check finds every Go test no tier runs, and only those."""
 import copy
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -249,6 +250,36 @@ class TierReachTests(unittest.TestCase):
         some = run("some", goos="darwin", name="^TestState$")
         self.assertIn("1 of its tests, such as TestOtherState,", found(linux, some)[0])
         self.assertEqual(found(some, named={"mac/mac_test.go:TestOtherState"}), [])
+
+    def test_main_reports_packages_missing_a_macos_run(self):
+        linux = [run("linux")]
+        covered = [run("linux"), run("mac", goos="darwin", packages=("./mac",))]
+        with (
+            patch.object(tier_reach, "module_path", return_value=MODULE),
+            patch.object(tier_reach, "load_workflows", return_value={}),
+            patch.object(tier_reach, "Index", return_value=self.index),
+            patch.object(tier_reach, "not_run", return_value=(set(), set(), set())),
+            patch.object(tier_reach, "unreached", return_value=[]),
+            patch.object(tier_reach, "missing_rust", return_value=[]),
+        ):
+            stderr = io.StringIO()
+            with (
+                patch.object(tier_reach, "lane_runs", return_value=linux),
+                patch.object(tier_reach, "workflow_runs", return_value=[]),
+                patch("sys.stderr", stderr),
+            ):
+                self.assertEqual(tier_reach.main(), 1)
+            self.assertIn("lycaon/mac: no macOS run reaches", stderr.getvalue())
+            self.assertIn("1 packages need a macOS run", stderr.getvalue())
+
+            stderr = io.StringIO()
+            with (
+                patch.object(tier_reach, "lane_runs", return_value=covered),
+                patch.object(tier_reach, "workflow_runs", return_value=[]),
+                patch("sys.stderr", stderr),
+            ):
+                self.assertEqual(tier_reach.main(), 0)
+            self.assertEqual(stderr.getvalue(), "")
 
     def test_platform_switch_and_raced_tags_are_judged_per_run(self):
         self.assertIn("TestLinuxOnlyBySwitch", self.verdicts([run("mac", goos="darwin")]))
