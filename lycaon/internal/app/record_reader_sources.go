@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
@@ -383,7 +384,7 @@ func (s appReviewSource) Subjects(ctx context.Context, sessionID string) ([]coor
 	if err != nil {
 		return nil, err
 	}
-	taskRootByID := map[string]string{}
+	places := &reviewPathPlaces{source: s, taskRoots: map[string]string{}, scanRoots: map[string]string{}, filters: map[string]func(string) bool{}}
 	if s.assignments.WorkerTasks != nil {
 		tasks, err := s.assignments.WorkerTasks(ctx, run.ID)
 		if err != nil {
@@ -391,84 +392,134 @@ func (s appReviewSource) Subjects(ctx context.Context, sessionID string) ([]coor
 		}
 		for _, task := range tasks {
 			if rid := strings.TrimSpace(task.WorkspaceRootID); rid != "" {
-				taskRootByID[task.ID] = rid
+				places.taskRoots[task.ID] = rid
 			}
 		}
 	}
 	out := make([]coordinationrecords.ReviewSubjectRecord, 0, len(bindings))
 	for _, binding := range bindings {
-		out = append(out, projectReviewBindingSubject(binding, taskRootByID, s.roots))
+		subject, err := projectReviewBindingSubject(ctx, binding, places)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, subject)
 	}
 	return out, nil
 }
 
-func projectReviewBindingSubject(
-	binding reviewcoverage.Binding,
-	taskRootByID map[string]string,
-	roots []projectroot.RootRef,
-) coordinationrecords.ReviewSubjectRecord {
-	type boundPath struct {
-		rootID    string
-		path      string
-		taskRoots []string
-	}
-	factPathsByID := map[string][]boundPath{}
-	factRootless := map[string]bool{}
-	var facts []coordinationrecords.ReviewSubjectFact
+// reviewPathPlaces answers where the paths of a review's facts are, from the
+// tasks and scans that the facts name.
+type reviewPathPlaces struct {
+	source    appReviewSource
+	taskRoots map[string]string
+	scanRoots map[string]string
+	filters   map[string]func(string) bool
+}
 
-	appendFacts := func(src []reviewcoverage.Fact) {
-		for _, f := range src {
-			if len(f.Paths) == 0 {
-				factRootless[f.ID] = true
-				facts = append(facts, coordinationrecords.ReviewSubjectFact{
-					ID:     f.ID,
-					Kind:   f.Kind,
-					Detail: f.Subject,
-				})
-				continue
+// scanRoot names the folder a scan read. A scan that is gone, or that read a
+// folder outside roots, answers with a name no root has: its paths stay hidden.
+func (p *reviewPathPlaces) scanRoot(ctx context.Context, scanID string) (string, error) {
+	if root, ok := p.scanRoots[scanID]; ok {
+		return root, nil
+	}
+	root := "scan " + scanID
+	if coverage := p.source.assignments.Coverage; coverage != nil && coverage.Inventory != nil {
+		scan, err := coverage.Inventory.Scan(ctx, scanID)
+		if err != nil {
+			return "", err
+		}
+		if scan != nil {
+			i := slices.IndexFunc(p.source.roots, func(ref projectroot.RootRef) bool {
+				return !ref.Outside && ref.ID != "" && scanRootPath(ref.Path) == scan.CanonicalPath
+			})
+			if i >= 0 {
+				root = p.source.roots[i].ID
 			}
-			var taskRoots []string
-			for _, id := range f.Tasks {
-				if folder := taskRootByID[id]; folder != "" {
-					taskRoots = append(taskRoots, folder)
-				}
-			}
-			bound := make([]boundPath, 0, len(f.Paths))
-			for _, raw := range f.Paths {
-				rid, rel := resolveReviewPathRoot(raw, f.Tasks, taskRootByID, roots)
-				if rel == "" {
-					continue
-				}
-				bound = append(bound, boundPath{rootID: rid, path: rel, taskRoots: taskRoots})
-				// Path-bearing facts omit opaque Subject text so partial redaction
-				// across roots cannot leak excluded-root prose.
-				facts = append(facts, coordinationrecords.ReviewSubjectFact{
-					ID:        f.ID,
-					Kind:      f.Kind,
-					RootID:    rid,
-					Path:      rel,
-					TaskRoots: taskRoots,
-				})
-			}
-			factPathsByID[f.ID] = bound
 		}
 	}
-	appendFacts(binding.Subject.Facts.Obligations)
-	appendFacts(binding.Subject.Facts.Gaps)
+	p.scanRoots[scanID] = root
+	return root, nil
+}
+
+// readable asks the reader's profile for a file, as scan_coverage does.
+func (p *reviewPathPlaces) readable(ctx context.Context, rootID, rel string) (bool, error) {
+	filter, ok := p.filters[rootID]
+	if !ok {
+		root, known := projectroot.RootRefByID(p.source.roots, rootID)
+		if !known || p.source.readable == nil {
+			return false, nil
+		}
+		var err error
+		if filter, err = p.source.readable(root)(ctx); err != nil {
+			return false, err
+		}
+		p.filters[rootID] = filter
+	}
+	return filter(rel), nil
+}
+
+// place binds one path of a fact and says what the reader's reach depends on.
+func (p *reviewPathPlaces) place(ctx context.Context, fact reviewcoverage.Fact, raw string) (coordinationrecords.ReviewPath, error) {
+	folders := make([]string, 0, len(fact.Tasks)+len(fact.Scans))
+	for _, id := range fact.Tasks {
+		folders = append(folders, p.taskRoots[id])
+	}
+	var scanned []string
+	for _, id := range fact.Scans {
+		root, err := p.scanRoot(ctx, id)
+		if err != nil {
+			return coordinationrecords.ReviewPath{}, err
+		}
+		scanned = append(scanned, root)
+	}
+	folders = append(folders, scanned...)
+	rootID, rel := resolveReviewPathRoot(raw, folders, p.source.roots)
+	if rel == "" {
+		return coordinationrecords.ReviewPath{Path: raw, Withheld: true}, nil
+	}
+	out := coordinationrecords.ReviewPath{RootID: rootID, Path: rel, Folders: slices.DeleteFunc(folders, func(id string) bool { return id == "" })}
+	if rootID != "" && len(scanned) > 0 {
+		scanned = []string{rootID}
+	}
+	for _, id := range scanned {
+		readable, err := p.readable(ctx, id, rel)
+		if err != nil {
+			return coordinationrecords.ReviewPath{}, err
+		}
+		out.Withheld = out.Withheld || !readable
+	}
+	return out, nil
+}
+
+func projectReviewBindingSubject(ctx context.Context, binding reviewcoverage.Binding, places *reviewPathPlaces) (coordinationrecords.ReviewSubjectRecord, error) {
+	factPathsByID := map[string][]coordinationrecords.ReviewPath{}
+	factRootless := map[string]bool{}
+	var facts []coordinationrecords.ReviewSubjectFact
+	for _, f := range slices.Concat(binding.Subject.Facts.Obligations, binding.Subject.Facts.Gaps) {
+		if len(f.Paths) == 0 {
+			factRootless[f.ID] = true
+			facts = append(facts, coordinationrecords.ReviewSubjectFact{ID: f.ID, Kind: f.Kind, Detail: f.Subject})
+			continue
+		}
+		for _, raw := range f.Paths {
+			place, err := places.place(ctx, f, raw)
+			if err != nil {
+				return coordinationrecords.ReviewSubjectRecord{}, err
+			}
+			factPathsByID[f.ID] = append(factPathsByID[f.ID], place)
+			// Path-bearing facts omit opaque Subject text so partial redaction
+			// across roots cannot leak excluded-root prose.
+			facts = append(facts, coordinationrecords.ReviewSubjectFact{ID: f.ID, Kind: f.Kind, ReviewPath: place})
+		}
+	}
 
 	cand := coordinationrecords.ReviewSubjectCandidate{
 		Revision: binding.Subject.Candidate.Revision,
 	}
 	for _, a := range binding.Subject.Candidate.Assessments {
-		if paths, ok := factPathsByID[a.ID]; ok && len(paths) > 0 {
-			for _, bp := range paths {
-				cand.Items = append(cand.Items, coordinationrecords.ReviewCandidateItem{
-					ID:          a.ID,
-					Disposition: a.Disposition,
-					RootID:      bp.rootID,
-					Path:        bp.path,
-					TaskRoots:   bp.taskRoots,
-				})
+		if paths := factPathsByID[a.ID]; len(paths) > 0 {
+			for _, place := range paths {
+				cand.Items = append(cand.Items, coordinationrecords.ReviewCandidateItem{ID: a.ID, Disposition: a.Disposition, ReviewPath: place})
 			}
 			continue
 		}
@@ -490,33 +541,24 @@ func projectReviewBindingSubject(
 		Revision:         binding.Subject.Facts.Revision,
 		Facts:            facts,
 		Candidate:        cand,
-	}
+	}, nil
 }
 
 // resolveReviewPathRoot binds a review fact path to its root. A bare path
-// belongs to the root every one of taskIDs ran in, or to none.
-func resolveReviewPathRoot(
-	raw string,
-	taskIDs []string,
-	taskRootByID map[string]string,
-	roots []projectroot.RootRef,
-) (rootID, rel string) {
+// belongs to the one root all of folders name, or to none.
+func resolveReviewPathRoot(raw string, folders []string, roots []projectroot.RootRef) (rootID, rel string) {
 	rootID, rel, bare := projectroot.BindRecordedPath(roots, raw)
 	if !bare {
 		return rootID, rel
 	}
-	var resolved string
-	for _, tid := range taskIDs {
-		rid := strings.TrimSpace(taskRootByID[tid])
-		if rid == "" || resolved != "" && resolved != rid {
-			return "", rel
-		}
-		resolved = rid
-	}
-	if _, ok := projectroot.RootRefByID(roots, resolved); !ok {
+	folders = slices.Compact(slices.Sorted(slices.Values(folders)))
+	if len(folders) != 1 {
 		return "", rel
 	}
-	return resolved, rel
+	if _, ok := projectroot.RootRefByID(roots, folders[0]); !ok {
+		return "", rel
+	}
+	return folders[0], rel
 }
 
 type appWorkflowRunSource struct {

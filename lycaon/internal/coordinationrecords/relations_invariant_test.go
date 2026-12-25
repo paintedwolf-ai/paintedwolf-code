@@ -96,19 +96,19 @@ func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 				JobID:        "job-rev-1",
 				Purpose:      "check auth",
 				Facts: []ReviewSubjectFact{
-					{ID: "f-vis", Kind: "obligation", RootID: "root-visible", Path: "main.go", Detail: "visible root"},
-					{ID: "f-hid", Kind: "obligation", RootID: "root-hidden", Path: "main.go", Detail: "hidden root"},
-					{ID: "f-shared-path", Kind: "obligation", Path: "unbound/secret.go", Detail: "one task in a hidden folder", TaskRoots: []string{"root-visible", "root-hidden"}},
-					{ID: "f-folderless", Kind: "obligation", Path: "folderless.go"},
+					{ID: "f-vis", Kind: "obligation", ReviewPath: ReviewPath{RootID: "root-visible", Path: "main.go"}, Detail: "visible root"},
+					{ID: "f-hid", Kind: "obligation", ReviewPath: ReviewPath{RootID: "root-hidden", Path: "main.go"}, Detail: "hidden root"},
+					{ID: "f-shared-path", Kind: "obligation", ReviewPath: ReviewPath{Path: "unbound/secret.go", Folders: []string{"root-visible", "root-hidden"}}, Detail: "one task in a hidden folder"},
+					{ID: "f-folderless", Kind: "obligation", ReviewPath: ReviewPath{Path: "folderless.go"}},
 					{ID: "f-opaque", Kind: "note", Detail: "opaque prose mentioning main.go must survive intact"},
 				},
 				Candidate: ReviewSubjectCandidate{
 					Summary: "review candidate mentions main.go",
 					Items: []ReviewCandidateItem{
-						{RootID: "root-visible", Path: "main.go", Note: "ok"},
-						{RootID: "root-hidden", Path: "secret.go", Note: "withheld"},
-						{Path: "unbound-cand.go", Note: "withheld", TaskRoots: []string{"root-hidden"}},
-						{Path: "folderless-cand.go"},
+						{ReviewPath: ReviewPath{RootID: "root-visible", Path: "main.go"}, Note: "ok"},
+						{ReviewPath: ReviewPath{RootID: "root-hidden", Path: "secret.go"}, Note: "withheld"},
+						{ReviewPath: ReviewPath{Path: "unbound-cand.go", Folders: []string{"root-hidden"}}, Note: "withheld"},
+						{ReviewPath: ReviewPath{Path: "folderless-cand.go"}},
 					},
 				},
 			},
@@ -234,8 +234,8 @@ func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 // and by nothing else.
 func TestAPathSharedByTasksIsHiddenByOneFolderOutOfReach(t *testing.T) {
 	for name, tc := range map[string]struct {
-		taskRoots []string
-		visible   bool
+		folders []string
+		visible bool
 	}{
 		"no folder recorded":        {nil, true},
 		"one in reach":              {[]string{"near"}, true},
@@ -249,8 +249,8 @@ func TestAPathSharedByTasksIsHiddenByOneFolderOutOfReach(t *testing.T) {
 			SessionID: "sess-coord", ActiveRunID: "run-1", VisibleRoots: map[string]bool{"near": true, "also-near": true},
 			Reviews: &stubReviewSource{subjects: []ReviewSubjectRecord{{
 				AssignmentID: "assign-1", RunID: "run-1",
-				Facts:     []ReviewSubjectFact{{ID: "f", Kind: "obligation", Path: "shared.go", TaskRoots: tc.taskRoots}},
-				Candidate: ReviewSubjectCandidate{Items: []ReviewCandidateItem{{ID: "f", Path: "shared.go", TaskRoots: tc.taskRoots}}},
+				Facts:     []ReviewSubjectFact{{ID: "f", Kind: "obligation", ReviewPath: ReviewPath{Path: "shared.go", Folders: tc.folders}}},
+				Candidate: ReviewSubjectCandidate{Items: []ReviewCandidateItem{{ID: "f", ReviewPath: ReviewPath{Path: "shared.go", Folders: tc.folders}}}},
 			}}},
 		})
 		rows, gaps, err := readers.ReviewSubjects(t.Context(), recordrelations.Request{})

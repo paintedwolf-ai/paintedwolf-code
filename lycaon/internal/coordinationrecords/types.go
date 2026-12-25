@@ -42,28 +42,32 @@ type ReviewAssignmentRecord struct {
 	PredecessorJobIDs []string
 }
 
-// ReviewSubjectFact is one structured fact inside a review subject, bound to
-// its owning root when it references a repository path.
-type ReviewSubjectFact struct {
-	ID     string `json:"id"`
-	Kind   string `json:"kind"`
+// ReviewPath is a path of a review with its folder, or alone when that is not
+// recorded. The fields outside the JSON only decide who may read it.
+type ReviewPath struct {
 	RootID string `json:"root_id,omitempty"`
 	Path   string `json:"path,omitempty"`
+	// Folders are the recorded folders of the tasks and scans behind a path
+	// without a RootID.
+	Folders []string `json:"-"`
+	// Withheld marks a path in no folder, or one the reader's profile hides.
+	Withheld bool `json:"-"`
+}
+
+// ReviewSubjectFact is one structured fact of a review subject.
+type ReviewSubjectFact struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	ReviewPath
 	Detail string `json:"detail,omitempty"`
-	// TaskRoots are the recorded folders of the tasks behind a path without a
-	// RootID.
-	TaskRoots []string `json:"-"`
 }
 
 // ReviewCandidateItem is one structured candidate entry bound to its root.
 type ReviewCandidateItem struct {
 	ID          string `json:"id,omitempty"`
 	Disposition string `json:"disposition,omitempty"`
-	RootID      string `json:"root_id,omitempty"`
-	Path        string `json:"path,omitempty"`
-	Note        string `json:"note,omitempty"`
-	// TaskRoots are as in ReviewSubjectFact.
-	TaskRoots []string `json:"-"`
+	ReviewPath
+	Note string `json:"note,omitempty"`
 }
 
 // ReviewSubjectCandidate is the structured candidate summary of a review subject.
