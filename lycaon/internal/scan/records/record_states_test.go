@@ -292,7 +292,7 @@ func TestEveryScanRelationAnswersInEveryState(t *testing.T) {
 		pruned: {SQL: comparison, Lacks: gone}, hidden: {SQL: comparison, Lacks: withheld},
 	}
 	table[recordrelations.ScanAccounting] = map[string]recordtest.Answer{
-		nothing: {SQL: "SELECT status FROM scan_accounting()", Refused: policycode.ScanAccountingNotInWorkflow},
+		nothing: {SQL: "SELECT status FROM scan_accounting('', 'rev-1')", Refused: policycode.ScanAccountingNotInWorkflow},
 		running: {Never: "a workflow run is accounted for only once its scans have ended"},
 		failed:  {SQL: accounting(failed), Lacks: noResult}, canceled: {SQL: accounting(canceled), Lacks: noResult},
 		pruned: {SQL: accounting(pruned), Lacks: gone}, hidden: {SQL: accounting(hidden), Rows: 1, Lacks: withheld},
