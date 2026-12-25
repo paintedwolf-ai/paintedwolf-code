@@ -3,6 +3,7 @@ package coordinationrecords
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 
@@ -547,23 +548,45 @@ func resolveWorkerPathRoot(raw, taskRootID string, roots []projectroot.RootRef) 
 	return taskRootID, rel
 }
 
-func (d Deps) readPathReservations(ctx context.Context, req recordrelations.Request) ([]recordrelations.PathReservationsRow, error) {
-	entries, err := d.Workers.Reservations(ctx, d.effectiveRootSession())
-	if err != nil {
-		return nil, err
+func (d Deps) reservationScopeSessions() []string {
+	var scopes []string
+	if own := d.readerSession(); own != "" {
+		scopes = append(scopes, own)
 	}
-	filterTaskID, _ := req.Equal["task_id"].(string)
-	out := make([]recordrelations.PathReservationsRow, 0, len(entries))
-	for _, e := range entries {
-		if filterTaskID != "" && e.JobID != filterTaskID {
-			continue
+	if d.IsWorker {
+		if parent := d.selfParentSession(); parent != "" && !slices.Contains(scopes, parent) {
+			scopes = append(scopes, parent)
 		}
-		out = append(out, recordrelations.PathReservationsRow{
-			Path:         e.Path,
-			TaskId:       e.JobID,
-			LegLabel:     strPtr(e.LegLabel),
-			RowUntrusted: true,
-		})
+	}
+	return scopes
+}
+
+func (d Deps) readPathReservations(ctx context.Context, req recordrelations.Request) ([]recordrelations.PathReservationsRow, error) {
+	filterTaskID, _ := req.Equal["task_id"].(string)
+	type resKey struct{ path, taskID string }
+	seen := map[resKey]bool{}
+	var out []recordrelations.PathReservationsRow
+	for _, scope := range d.reservationScopeSessions() {
+		entries, err := d.Workers.Reservations(ctx, scope)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			if filterTaskID != "" && e.JobID != filterTaskID {
+				continue
+			}
+			k := resKey{path: e.Path, taskID: e.JobID}
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			out = append(out, recordrelations.PathReservationsRow{
+				Path:         e.Path,
+				TaskId:       e.JobID,
+				LegLabel:     strPtr(e.LegLabel),
+				RowUntrusted: true,
+			})
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Path != out[j].Path {

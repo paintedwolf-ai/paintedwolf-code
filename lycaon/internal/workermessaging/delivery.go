@@ -45,63 +45,87 @@ func coordinatorActor(sess *api.Session) workerrecords.Actor {
 // request: as a worker, the running round's non-opening instructions; as a
 // coordinator, fair byte-bounded slices across the workers this session
 // started, ordered by oldest unread message. A worker that has started workers
-// of its own receives both sides.
+// of its own shares one request allowance fairly across both sides.
 func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) ([]assembly.MessageDelivery, error) {
 	if d == nil || d.Records == nil || sess == nil {
 		return nil, nil
 	}
-	var pages []assembly.MessageDelivery
-	if sess.IsWorkerChild() {
-		workerPage, ok, err := d.prepareWorkerMessages(ctx, sess)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			pages = append(pages, workerPage)
-		}
-	}
-	coordPage, ok, err := d.prepareCoordinatorMessages(ctx, sess)
+	pending, err := d.Records.Messages.PendingCoordinatorMessageWorkers(ctx, coordinatorActor(sess))
 	if err != nil {
 		return nil, err
 	}
-	if ok {
+	if !sess.IsWorkerChild() {
+		coordPage, _, ok, err := d.prepareCoordinatorMessages(ctx, sess, pending, maxCoordinatorLines, maxCoordinatorBytes)
+		if err != nil || !ok {
+			return nil, err
+		}
+		return []assembly.MessageDelivery{coordPage}, nil
+	}
+	if len(pending) == 0 {
+		workerPage, _, ok, err := d.prepareWorkerMessages(ctx, sess, workerrecords.MaxPageMessages, maxCoordinatorBytes)
+		if err != nil || !ok {
+			return nil, err
+		}
+		return []assembly.MessageDelivery{workerPage}, nil
+	}
+	workerPage, workerBytes, workerOK, err := d.prepareWorkerMessages(ctx, sess, maxCoordinatorLines/2, maxCoordinatorBytes/2)
+	if err != nil {
+		return nil, err
+	}
+	coordLineCap := maxCoordinatorLines - len(workerPage.Lines)
+	coordByteCap := maxCoordinatorBytes - workerBytes
+	coordPage, coordBytes, coordOK, err := d.prepareCoordinatorMessages(ctx, sess, pending, coordLineCap, coordByteCap)
+	if err != nil {
+		return nil, err
+	}
+	if workerOK && workerPage.More {
+		remLines := maxCoordinatorLines - len(coordPage.Lines)
+		remBytes := maxCoordinatorBytes - coordBytes
+		if remLines > len(workerPage.Lines) && remBytes > workerBytes {
+			workerPage, _, workerOK, err = d.prepareWorkerMessages(ctx, sess, remLines, remBytes)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	var pages []assembly.MessageDelivery
+	if workerOK {
+		pages = append(pages, workerPage)
+	}
+	if coordOK {
 		pages = append(pages, coordPage)
 	}
 	return pages, nil
 }
 
-func (d *Delivery) prepareWorkerMessages(ctx context.Context, sess *api.Session) (assembly.MessageDelivery, bool, error) {
+func (d *Delivery) prepareWorkerMessages(ctx context.Context, sess *api.Session, maxLines, maxBytes int) (assembly.MessageDelivery, int, bool, error) {
 	actor := workerActor(sess)
 	w, err := d.Records.Self(ctx, actor)
 	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
-		return assembly.MessageDelivery{}, false, nil
+		return assembly.MessageDelivery{}, 0, false, nil
 	}
 	if err != nil {
-		return assembly.MessageDelivery{}, false, err
+		return assembly.MessageDelivery{}, 0, false, err
 	}
 	out := assembly.MessageDelivery{Recipient: inject.RecipientWorker}
-	_, err = d.collectOutstanding(ctx, actor, w.ID, w.Name, workerrecords.OutstandingOptions{
-		Limit:                workerrecords.MaxPageMessages,
-		MaxBytes:             maxCoordinatorBytes,
+	addedBytes, err := d.collectOutstanding(ctx, actor, w.ID, w.Name, workerrecords.OutstandingOptions{
+		Limit:                maxLines,
+		MaxBytes:             maxBytes,
 		ExcludeRoundOpenings: true,
 	}, &out)
 	if err != nil {
-		return assembly.MessageDelivery{}, false, err
+		return assembly.MessageDelivery{}, 0, false, err
 	}
-	return out, len(out.Lines) > 0 || out.More, nil
+	return out, addedBytes, len(out.Lines) > 0 || out.More, nil
 }
 
-func (d *Delivery) prepareCoordinatorMessages(ctx context.Context, sess *api.Session) (assembly.MessageDelivery, bool, error) {
+func (d *Delivery) prepareCoordinatorMessages(ctx context.Context, sess *api.Session, pending []workerrecords.Worker, maxLines, maxBytes int) (assembly.MessageDelivery, int, bool, error) {
 	actor := coordinatorActor(sess)
-	pending, err := d.Records.Messages.PendingCoordinatorMessageWorkers(ctx, actor)
-	if err != nil {
-		return assembly.MessageDelivery{}, false, err
-	}
 	out := assembly.MessageDelivery{Recipient: inject.RecipientCoordinator}
 	usedBytes := 0
 	for i, w := range pending {
-		remLines := maxCoordinatorLines - len(out.Lines)
-		remBytes := maxCoordinatorBytes - usedBytes
+		remLines := maxLines - len(out.Lines)
+		remBytes := maxBytes - usedBytes
 		if remLines <= 0 || remBytes <= 0 {
 			out.More = true
 			break
@@ -124,7 +148,7 @@ func (d *Delivery) prepareCoordinatorMessages(ctx context.Context, sess *api.Ses
 			MaxBytes: byteQuota,
 		}, &out)
 		if err != nil {
-			return assembly.MessageDelivery{}, false, err
+			return assembly.MessageDelivery{}, 0, false, err
 		}
 		if addedBytes == 0 && byteQuota < avail {
 			out.More = prevMore
@@ -133,14 +157,14 @@ func (d *Delivery) prepareCoordinatorMessages(ctx context.Context, sess *api.Ses
 				MaxBytes: avail,
 			}, &out)
 			if err != nil {
-				return assembly.MessageDelivery{}, false, err
+				return assembly.MessageDelivery{}, 0, false, err
 			}
 		}
 		if addedBytes > 0 {
 			usedBytes += sep + addedBytes
 		}
 	}
-	return out, len(out.Lines) > 0 || out.More, nil
+	return out, usedBytes, len(out.Lines) > 0 || out.More, nil
 }
 
 func (d *Delivery) collectOutstanding(ctx context.Context, actor workerrecords.Actor, workerID, workerName string, opts workerrecords.OutstandingOptions, out *assembly.MessageDelivery) (int, error) {
@@ -178,24 +202,30 @@ func (d *Delivery) collectOutstanding(ctx context.Context, actor workerrecords.A
 }
 
 // CommitMessages records read facts for the exact messages shown in an
-// answered request, each as the side of the session that receives it.
+// answered request in a single transaction, checking the recipient for each side.
 func (d *Delivery) CommitMessages(ctx context.Context, sessionID, responseID string, pending []assembly.PendingMessageRead) error {
 	if d == nil || d.Records == nil {
 		return nil
 	}
+	var batches []workerrecords.ActorOutcomes
 	for _, side := range []struct {
 		recipient inject.WorkerMessageRecipient
 		role      workerrecords.Role
 	}{{inject.RecipientWorker, workerrecords.RoleWorker}, {inject.RecipientCoordinator, workerrecords.RoleCoordinator}} {
 		actor := workerrecords.Actor{SessionID: sessionID, Role: side.role, PrincipalID: sessionID}
-		if err := d.commitReceived(ctx, actor, side.recipient, responseID, pending); err != nil {
+		outcomes, err := d.outcomesForRecipient(ctx, actor, side.recipient, pending)
+		if err != nil {
 			return err
 		}
+		if len(outcomes.Presented)+len(outcomes.Queried)+len(outcomes.Screened) > 0 {
+			batches = append(batches, workerrecords.ActorOutcomes{Actor: actor, Outcomes: outcomes})
+		}
 	}
-	return nil
+	_, err := d.Records.Messages.RecordActorOutcomes(ctx, batches, responseID)
+	return err
 }
 
-func (d *Delivery) commitReceived(ctx context.Context, actor workerrecords.Actor, recipient inject.WorkerMessageRecipient, responseID string, pending []assembly.PendingMessageRead) error {
+func (d *Delivery) outcomesForRecipient(ctx context.Context, actor workerrecords.Actor, recipient inject.WorkerMessageRecipient, pending []assembly.PendingMessageRead) (workerrecords.MessageOutcomes, error) {
 	var outcomes workerrecords.MessageOutcomes
 	for _, item := range pending {
 		if item.Recipient != recipient {
@@ -214,13 +244,12 @@ func (d *Delivery) commitReceived(ctx context.Context, actor workerrecords.Actor
 	// A command result stays in later requests, so most repeat settled messages.
 	var err error
 	if outcomes.Queried, err = d.Records.Messages.NotRead(ctx, actor, outcomes.Queried); err != nil {
-		return err
+		return workerrecords.MessageOutcomes{}, err
 	}
 	if outcomes.Screened, err = d.Records.Messages.NotRead(ctx, actor, outcomes.Screened); err != nil {
-		return err
+		return workerrecords.MessageOutcomes{}, err
 	}
-	_, err = d.Records.Messages.RecordOutcomes(ctx, actor, outcomes, responseID)
-	return err
+	return outcomes, nil
 }
 
 // Unread keeps the messages that sessionID receives as a coordinator and has

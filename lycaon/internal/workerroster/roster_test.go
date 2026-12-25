@@ -387,3 +387,52 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 		t.Fatalf("latest results missing long-history: %+v", latestMap)
 	}
 }
+
+func TestBoardCountsIsolateConcurrentQuestion(t *testing.T) {
+	f := newFixture(t)
+	wID := f.worker(t, "alpha", "implementer")
+	f.admit(t, wID, "job-alpha-1", api.WorkerStatusRunning)
+	childActor := workerrecords.Actor{SessionID: "child-alpha", Role: workerrecords.RoleWorker, PrincipalID: "child-alpha"}
+
+	injected := false
+	var injectErr error
+	f.records.SetSnapshotHook(func(step string) {
+		if step != "after_unread" || injected {
+			return
+		}
+		injected = true
+		done := make(chan error, 1)
+		go func() {
+			_, err := f.records.AppendMessage(context.Background(), childActor, workerrecords.Op{ID: "q-concurrent"}, wID, workerrecords.MessageSpec{
+				Body: "first question", NeedsReply: true,
+			})
+			done <- err
+		}()
+		injectErr = <-done
+	})
+	defer f.records.SetSnapshotHook(nil)
+
+	rows, err := f.source.Board(t.Context(), "coord")
+	testutil.FailErr(t, "board during concurrent question", err)
+	testutil.FailErr(t, "concurrent question append", injectErr)
+	if !injected {
+		t.Fatalf("expected snapshot hook after_unread to run")
+	}
+	if len(rows) != 1 {
+		t.Fatalf("board rows = %d, want 1", len(rows))
+	}
+	if rows[0].UnreadMessageCount != 0 || rows[0].RepliesWaiting != 0 {
+		t.Fatalf("board row saw split state: unread=%d waiting=%d (want 0, 0)", rows[0].UnreadMessageCount, rows[0].RepliesWaiting)
+	}
+	revBefore := rows[0].MessageHistoryRevision
+
+	after, err := f.source.Board(t.Context(), "coord")
+	testutil.FailErr(t, "board after concurrent question", err)
+	if len(after) != 1 {
+		t.Fatalf("board rows after = %d, want 1", len(after))
+	}
+	if after[0].UnreadMessageCount != 1 || after[0].RepliesWaiting != 1 || after[0].MessageHistoryRevision <= revBefore {
+		t.Fatalf("board row after = unread:%d waiting:%d rev:%d (want 1, 1, >%d)",
+			after[0].UnreadMessageCount, after[0].RepliesWaiting, after[0].MessageHistoryRevision, revBefore)
+	}
+}

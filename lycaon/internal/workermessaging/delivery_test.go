@@ -377,3 +377,113 @@ func TestWorkerWithOwnWorkersReceivesBothSidesAndCommitsBoth(t *testing.T) {
 		t.Fatalf("grandchild page = %+v", gcPage)
 	}
 }
+
+func TestCommitMessagesRollsBackFirstSideWhenSecondFails(t *testing.T) {
+	f := newDeliveryFixture(t)
+	now := timelayout.Format(time.Now().UTC())
+	testdbseed.InsertSession(t, f.db, "grandchild", testdbseed.DefaultProjectID)
+	_, err := f.db.ExecContext(t.Context(), `UPDATE sessions SET parent_session_id = 'child' WHERE id = 'grandchild'`)
+	testutil.FailErr(t, "link grandchild", err)
+	coordinating := workerrecords.Actor{SessionID: "child", Role: workerrecords.RoleCoordinator, PrincipalID: "child"}
+	grandchild := workerrecords.Actor{SessionID: "grandchild", Role: workerrecords.RoleWorker, PrincipalID: "grandchild"}
+	own, err := f.records.CreateWorker(t.Context(), coordinating, workerrecords.Op{ID: "create-gc"}, workerrecords.WorkerSpec{
+		Name: "reader", AgentType: "implementer", ScopeMode: "read", ChildSessionID: "grandchild",
+	})
+	testutil.FailErr(t, "create nested worker", err)
+	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES ('job-gc', ?, 'child', 'grandchild', 'implementer', 'running', 'p', 'b', ?)`, testdbseed.DefaultProjectID, now)
+	testutil.FailErr(t, "insert grandchild job", err)
+	_, err = f.records.AdmitRound(t.Context(), coordinating, workerrecords.Op{ID: "admit-gc"}, own.WorkerID, workerrecords.RoundSpec{JobID: "job-gc", ExecutionTarget: "local"})
+	testutil.FailErr(t, "admit grandchild round", err)
+
+	f.send(t, f.coord, "in-parent", "do not lose this instruction", false)
+	_, err = f.records.AppendMessage(t.Context(), grandchild, workerrecords.Op{ID: "out-gc"}, own.WorkerID, workerrecords.MessageSpec{
+		Body: "sub-worker report", NeedsReply: true,
+	})
+	testutil.FailErr(t, "grandchild report", err)
+
+	childSession := &api.Session{ID: "child", ParentSessionID: "coord"}
+	pages, err := f.delivery.PrepareMessages(t.Context(), childSession)
+	testutil.FailErr(t, "prepare both sides", err)
+	if len(pages) != 2 {
+		t.Fatalf("got %d pages, want 2", len(pages))
+	}
+
+	// Valid worker-side read followed by a failing coordinator-side read must roll back both.
+	badPending := append([]assembly.PendingMessageRead{}, pages[0].Pending...)
+	badPending = append(badPending, assembly.PendingMessageRead{
+		WorkerID:  own.WorkerID,
+		Seq:       9999,
+		Recipient: inject.RecipientCoordinator,
+		Outcome:   assembly.MessagePresented,
+	})
+	if err := f.delivery.CommitMessages(t.Context(), "child", "resp-fail", badPending); err == nil {
+		t.Fatalf("CommitMessages err = nil, want failure on bad second side")
+	}
+
+	replay, err := f.delivery.PrepareMessages(t.Context(), childSession)
+	testutil.FailErr(t, "prepare after failed commit", err)
+	if len(replay) != 2 {
+		t.Fatalf("replay got %d pages, want 2: %+v", len(replay), replay)
+	}
+	if len(replay[0].Lines) != 1 || replay[0].Lines[0].Body != "do not lose this instruction" {
+		t.Fatalf("worker side lost after failed second side: %+v", replay[0])
+	}
+	if len(replay[1].Lines) != 1 || replay[1].Lines[0].Body != "sub-worker report" {
+		t.Fatalf("coordinator side missing after failed commit: %+v", replay[1])
+	}
+}
+
+func TestPrepareMessagesSharesOneRequestBudgetFairlyAcrossBothSides(t *testing.T) {
+	f := newDeliveryFixture(t)
+	now := timelayout.Format(time.Now().UTC())
+	testdbseed.InsertSession(t, f.db, "grandchild", testdbseed.DefaultProjectID)
+	_, err := f.db.ExecContext(t.Context(), `UPDATE sessions SET parent_session_id = 'child' WHERE id = 'grandchild'`)
+	testutil.FailErr(t, "link grandchild", err)
+	coordinating := workerrecords.Actor{SessionID: "child", Role: workerrecords.RoleCoordinator, PrincipalID: "child"}
+	grandchild := workerrecords.Actor{SessionID: "grandchild", Role: workerrecords.RoleWorker, PrincipalID: "grandchild"}
+	own, err := f.records.CreateWorker(t.Context(), coordinating, workerrecords.Op{ID: "create-gc-budget"}, workerrecords.WorkerSpec{
+		Name: "reader", AgentType: "implementer", ScopeMode: "read", ChildSessionID: "grandchild",
+	})
+	testutil.FailErr(t, "create nested worker", err)
+	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES ('job-gc-b', ?, 'child', 'grandchild', 'implementer', 'running', 'p', 'b', ?)`, testdbseed.DefaultProjectID, now)
+	testutil.FailErr(t, "insert grandchild job", err)
+	_, err = f.records.AdmitRound(t.Context(), coordinating, workerrecords.Op{ID: "admit-gc-b"}, own.WorkerID, workerrecords.RoundSpec{JobID: "job-gc-b", ExecutionTarget: "local"})
+	testutil.FailErr(t, "admit grandchild round", err)
+
+	body := strings.Repeat("x", 900)
+	for i := 1; i <= 20; i++ {
+		f.send(t, f.coord, fmt.Sprintf("w-%d", i), fmt.Sprintf("parent-%02d %s", i, body), false)
+		_, err := f.records.AppendMessage(t.Context(), grandchild, workerrecords.Op{ID: fmt.Sprintf("gc-%d", i)}, own.WorkerID, workerrecords.MessageSpec{
+			Body: fmt.Sprintf("sub-%02d %s", i, body),
+		})
+		testutil.FailErr(t, "append grandchild msg", err)
+	}
+
+	childSession := &api.Session{ID: "child", ParentSessionID: "coord"}
+	pages, err := f.delivery.PrepareMessages(t.Context(), childSession)
+	testutil.FailErr(t, "prepare shared budget", err)
+	if len(pages) != 2 {
+		t.Fatalf("got %d pages, want 2", len(pages))
+	}
+	totalLines := len(pages[0].Lines) + len(pages[1].Lines)
+	if totalLines > 32 {
+		t.Fatalf("total lines = %d (%d + %d), want <= 32", totalLines, len(pages[0].Lines), len(pages[1].Lines))
+	}
+	if len(pages[0].Lines) == 0 || len(pages[1].Lines) == 0 {
+		t.Fatalf("expected fair share for both sides, got worker=%d coord=%d", len(pages[0].Lines), len(pages[1].Lines))
+	}
+	if !pages[0].More || !pages[1].More {
+		t.Fatalf("expected More=true on both sides when capped, got worker=%v coord=%v", pages[0].More, pages[1].More)
+	}
+	totalBytes := 0
+	for _, p := range pages {
+		for _, l := range p.Lines {
+			totalBytes += len(l.Body)
+		}
+	}
+	if totalBytes > workerrecords.MaxHistoryPageBytes {
+		t.Fatalf("total body bytes = %d, want <= %d", totalBytes, workerrecords.MaxHistoryPageBytes)
+	}
+}

@@ -206,6 +206,13 @@ type MessageOutcomes struct {
 	Screened  []MessageRef
 }
 
+// ActorOutcomes pairs one recipient actor with the message outcomes recorded
+// for that side of a response.
+type ActorOutcomes struct {
+	Actor    Actor
+	Outcomes MessageOutcomes
+}
+
 var messageReadWrites = workcount.For("worker_message_reads")
 
 // RecordOutcomes writes one answered request's reads and blocks in one
@@ -216,7 +223,24 @@ func (m *Messages) RecordOutcomes(ctx context.Context, actor Actor, outcomes Mes
 	if err := actor.check(); err != nil {
 		return 0, err
 	}
-	if len(outcomes.Presented)+len(outcomes.Queried)+len(outcomes.Screened) == 0 {
+	return m.RecordActorOutcomes(ctx, []ActorOutcomes{{Actor: actor, Outcomes: outcomes}}, ref)
+}
+
+// RecordActorOutcomes writes every side of one answered request in a single
+// transaction so a failure on one side never leaves another side marked read.
+// Every message must exist and be addressed to its batch actor's side.
+func (m *Messages) RecordActorOutcomes(ctx context.Context, batches []ActorOutcomes, ref string) (int, error) {
+	nonEmpty := 0
+	for _, b := range batches {
+		if len(b.Outcomes.Presented)+len(b.Outcomes.Queried)+len(b.Outcomes.Screened) == 0 {
+			continue
+		}
+		if err := b.Actor.check(); err != nil {
+			return 0, err
+		}
+		nonEmpty++
+	}
+	if nonEmpty == 0 {
 		return 0, nil
 	}
 	tx, err := m.handle.BeginTx(ctx, nil)
@@ -224,30 +248,38 @@ func (m *Messages) RecordOutcomes(ctx context.Context, actor Actor, outcomes Mes
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	w := outcomeWriter{q: m.q.WithTx(tx), actor: actor, now: m.stamp(), ref: strings.TrimSpace(ref), workers: map[string]outcomeWorker{}}
+	q := m.q.WithTx(tx)
+	now := m.stamp()
+	trimmedRef := strings.TrimSpace(ref)
 	written := map[ReadSource]int64{}
-	settled := map[MessageRef]bool{}
 	total := 0
-	for _, reads := range []struct {
-		source ReadSource
-		refs   []MessageRef
-	}{{ReadSourcePresented, outcomes.Presented}, {ReadSourceQuery, outcomes.Queried}} {
-		for _, item := range reads.refs {
-			n, err := w.read(ctx, item, reads.source)
-			if err != nil {
-				return 0, err
-			}
-			settled[item] = true
-			written[reads.source] += n
-			total += int(n)
-		}
-	}
-	for _, item := range outcomes.Screened {
-		if settled[item] {
+	for _, b := range batches {
+		if len(b.Outcomes.Presented)+len(b.Outcomes.Queried)+len(b.Outcomes.Screened) == 0 {
 			continue
 		}
-		if err := w.block(ctx, item); err != nil {
-			return 0, err
+		w := outcomeWriter{q: q, actor: b.Actor, now: now, ref: trimmedRef, workers: map[string]outcomeWorker{}}
+		settled := map[MessageRef]bool{}
+		for _, reads := range []struct {
+			source ReadSource
+			refs   []MessageRef
+		}{{ReadSourcePresented, b.Outcomes.Presented}, {ReadSourceQuery, b.Outcomes.Queried}} {
+			for _, item := range reads.refs {
+				n, err := w.read(ctx, item, reads.source)
+				if err != nil {
+					return 0, err
+				}
+				settled[item] = true
+				written[reads.source] += n
+				total += int(n)
+			}
+		}
+		for _, item := range b.Outcomes.Screened {
+			if settled[item] {
+				continue
+			}
+			if err := w.block(ctx, item); err != nil {
+				return 0, err
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {

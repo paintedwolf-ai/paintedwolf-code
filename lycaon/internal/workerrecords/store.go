@@ -133,16 +133,21 @@ func beginReadTx(ctx context.Context, handle db.Handle) (*sql.Tx, error) {
 }
 
 // WorkerSnapshot holds a consistent point-in-time view of one worker's rounds,
-// message history (with reply metadata), and per-message read/opening states.
+// message history (with reply metadata), per-message read/opening states, and
+// coordinator message counters.
 type WorkerSnapshot struct {
-	Rounds        []Round
-	Messages      []Message
-	MessageStates map[int64]MessageState
+	Rounds                 []Round
+	Messages               []Message
+	MessageStates          map[int64]MessageState
+	UnreadCoordinatorCount int
+	RepliesWaiting         int
+	MessageHistoryRevision int64
 }
 
 // WorkerSnapshot reads rounds, all message history pages (with reply metadata),
-// and per-message read/opening states for workerID inside a single read
-// transaction so rounds, messages, reply state, and read state always agree.
+// per-message read/opening states, and message counters for workerID inside a
+// single read transaction so rounds, messages, reply state, read state, and
+// roster counts always agree.
 func (s *Store) WorkerSnapshot(ctx context.Context, actor Actor, workerID string) (WorkerSnapshot, error) {
 	if err := actor.check(); err != nil {
 		return WorkerSnapshot{}, err
@@ -153,7 +158,7 @@ func (s *Store) WorkerSnapshot(ctx context.Context, actor Actor, workerID string
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
-	w, _, err := loadWorker(ctx, q, actor, workerID)
+	w, sd, err := loadWorker(ctx, q, actor, workerID)
 	if err != nil {
 		return WorkerSnapshot{}, err
 	}
@@ -182,11 +187,48 @@ func (s *Store) WorkerSnapshot(ctx context.Context, actor Actor, workerID string
 	if err != nil {
 		return WorkerSnapshot{}, err
 	}
+	var unreadCount, repliesWaiting int
+	if sd == sideCoordinator {
+		n, err := q.CountUnreadCoordinatorWorkerMessages(ctx, db.CountUnreadCoordinatorWorkerMessagesParams{
+			WorkerID: w.ID, ReaderSessionID: actor.SessionID,
+		})
+		if err != nil {
+			return WorkerSnapshot{}, err
+		}
+		unreadCount = int(n)
+		if s.snapshotHook != nil {
+			s.snapshotHook("after_unread")
+		}
+		rw, err := q.CountWaitingCoordinatorReplyRequests(ctx, w.ID)
+		if err != nil {
+			return WorkerSnapshot{}, err
+		}
+		repliesWaiting = int(rw)
+	}
+	historyRev, err := q.GetWorkerMessageHistoryRevision(ctx, w.ID)
+	if err != nil {
+		return WorkerSnapshot{}, err
+	}
 	return WorkerSnapshot{
-		Rounds:        rounds,
-		Messages:      msgs,
-		MessageStates: states,
+		Rounds:                 rounds,
+		Messages:               msgs,
+		MessageStates:          states,
+		UnreadCoordinatorCount: unreadCount,
+		RepliesWaiting:         repliesWaiting,
+		MessageHistoryRevision: historyRev,
 	}, nil
+}
+
+// SetSnapshotHook installs a test callback invoked between read stages inside
+// WorkerSnapshot, Messages.History, and Messages.HistoryBounded.
+func (s *Store) SetSnapshotHook(fn func(step string)) {
+	if s == nil {
+		return
+	}
+	s.snapshotHook = fn
+	if s.Messages != nil {
+		s.Messages.snapshotHook = fn
+	}
 }
 
 func (s *Store) stamp() string { return timelayout.Format(s.now()) }

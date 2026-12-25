@@ -29,15 +29,3 @@ func (s *Store) RoundFrameCacheStats() (hits, misses uint64) {
 	defer s.frameCache.mu.Unlock()
 	return s.frameCache.hits, s.frameCache.misses
 }
-
-// SetSnapshotHook installs a test-only callback invoked between read stages
-// inside WorkerSnapshot, Messages.History, and Messages.HistoryBounded.
-func (s *Store) SetSnapshotHook(fn func(step string)) {
-	if s == nil {
-		return
-	}
-	s.snapshotHook = fn
-	if s.Messages != nil {
-		s.Messages.snapshotHook = fn
-	}
-}
