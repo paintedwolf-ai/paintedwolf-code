@@ -43,30 +43,49 @@ func (v *DatabaseView) ReadFacts(ctx context.Context, q relation.Question, read 
 	if err := v.validateScope(ctx); err != nil {
 		return false, err
 	}
-	first := v.files == nil
+	first, unwatched := v.files == nil, false
 	for attempt := range 2 {
-		err = v.readFacts(ctx, q, read)
-		current := repochange.EpochCurrent(v.Root.Path, v.epoch)
-		if first && (err != nil || !current) {
+		err = v.readFacts(ctx, q, unwatched, read)
+		if err == nil {
+			err = v.confirmFacts(ctx)
+		}
+		if first && err != nil {
 			v.resetScan()
 		}
 		if ctx.Err() != nil {
 			return false, cmp.Or(err, ctx.Err())
 		}
-		switch {
-		case errors.Is(err, declindex.ErrUnfilled), errors.Is(err, errNotListed), errors.Is(err, pagedview.ErrExpired):
-			return false, nil
-		case err != nil || current:
-			return err == nil, err
-		}
-		if !first || attempt > 0 {
+		// Whatever ended the proof of the watch, the files themselves can still
+		// be compared. Only a first statement may start over on changed ones.
+		unwatched = errors.Is(err, pagedview.ErrExpired)
+		if attempt > 0 || !unwatched && (!first || !errors.Is(err, graph.ErrRevoked)) {
 			break
 		}
 	}
-	return false, graph.ErrRevoked
+	if errors.Is(err, declindex.ErrUnfilled) || errors.Is(err, errNotListed) || errors.Is(err, pagedview.ErrExpired) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
-func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, read func([]graph.File, bool, *filefacts.Reader) error) error {
+// confirmFacts is confirmRead for stored facts: when the change counter moved,
+// the files that they answered for are compared with the disk.
+func (v *DatabaseView) confirmFacts(ctx context.Context) error {
+	epoch := repochange.CurrentEpoch(v.Root.Path)
+	if epoch == v.epoch {
+		return nil
+	}
+	if err := v.verifyRead(ctx, nil); err != nil {
+		return err
+	}
+	if err := v.readFacts(ctx, relation.Question{}, true, func([]graph.File, bool, *filefacts.Reader) error { return nil }); err != nil {
+		return err
+	}
+	v.epoch = epoch
+	return nil
+}
+
+func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, unwatched bool, read func([]graph.File, bool, *filefacts.Reader) error) error {
 	v.ensureScope()
 	if err := v.ignored.Err(); err != nil {
 		return err
@@ -80,7 +99,7 @@ func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, read 
 	}
 	sel := v.resolve(scanSelection{prefix: q.Prefix})
 	query, facts := v.factQuery()
-	facts.Drafts, facts.Unwatched, facts.MaxUnread = drafts, !v.catalogProven, maxUnreadFacts
+	facts.Drafts, facts.Unwatched, facts.MaxUnread = drafts, unwatched || !v.catalogProven, maxUnreadFacts
 	var filling *relation.Filling
 	res, err := v.Catalog.Trees.ReadFacts(ctx, query, facts, func(s declindex.FactSnapshot) error {
 		filling = nil
