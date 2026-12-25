@@ -172,13 +172,10 @@ func (w *openChangeWorld) beginMerge(jobs *worker.SQLStore) {
 // writeInterruptedMerge leaves the merged file and the record of a crash.
 func (w *openChangeWorld) writeInterruptedMerge(dir string) {
 	w.t.Helper()
-	host, err := project.EnsureHostDataDir(testbaseline.DataDir(w.t, w.h.Store.DB()), w.project.ID)
-	testutil.FailErr(w.t, "open host data", err)
-	name := sha256.Sum256([]byte(w.job))
-	records := filepath.Join(host, "promote-transactions")
-	testutil.FailErr(w.t, "create merge records", os.MkdirAll(records, 0o700))
+	record := w.mergeRecord()
+	testutil.FailErr(w.t, "create merge records", os.MkdirAll(filepath.Dir(record), 0o700))
 	txn, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{
-		Dir: filepath.Join(records, hex.EncodeToString(name[:])+".tx"),
+		Dir: record,
 		ID:  "job-" + hex.EncodeToString([]byte(w.job)),
 	})
 	testutil.FailErr(w.t, "begin the merge", err)
@@ -188,11 +185,42 @@ func (w *openChangeWorld) writeInterruptedMerge(dir string) {
 	}}))
 }
 
+// mergeRecord is where the merge of the change keeps its transaction.
+func (w *openChangeWorld) mergeRecord() string {
+	w.t.Helper()
+	host, err := project.EnsureHostDataDir(testbaseline.DataDir(w.t, w.h.Store.DB()), w.project.ID)
+	testutil.FailErr(w.t, "open host data", err)
+	name := sha256.Sum256([]byte(w.job))
+	return filepath.Join(host, "promote-transactions", hex.EncodeToString(name[:])+".tx")
+}
+
+func (w *openChangeWorld) damageMergeRecord() {
+	w.t.Helper()
+	journal := filepath.Join(w.mergeRecord(), "transaction.json")
+	if _, err := os.Stat(journal); err != nil {
+		w.t.Fatalf("the merge has no record to damage: %v", err)
+	}
+	testutil.FailErr(w.t, "damage the merge record", os.WriteFile(journal, []byte("{"), 0o600))
+}
+
+// refuseClosing runs act while no change can be closed.
+func (w *openChangeWorld) refuseClosing(act func()) {
+	w.t.Helper()
+	w.exec("refuse the closing", `CREATE TRIGGER refuse_closing BEFORE UPDATE OF merge_status ON worker_jobs
+		WHEN NEW.merge_status = 'rejected' BEGIN SELECT RAISE(ABORT, 'closing refused'); END`)
+	act()
+	w.exec("allow the closing", `DROP TRIGGER refuse_closing`)
+}
+
 func (w *openChangeWorld) lapseClaim() {
 	w.t.Helper()
-	_, err := w.h.Store.DB().ExecContext(w.t.Context(),
-		`UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, w.job)
-	testutil.FailErr(w.t, "let the claim lapse", err)
+	w.exec("let the claim lapse", `UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, w.job)
+}
+
+func (w *openChangeWorld) exec(step, statement string, args ...any) {
+	w.t.Helper()
+	_, err := w.h.Store.DB().ExecContext(w.t.Context(), statement, args...)
+	testutil.FailErr(w.t, step, err)
 }
 
 func (w *openChangeWorld) call(method, path, body string, want int) []byte {
@@ -284,6 +312,61 @@ func TestRemovalHeedsEveryOpenChange(t *testing.T) {
 				t.Errorf("change after the forced removal = %q; want it given up", got.MergeStatus)
 			}
 			w.requireFilesTold(plain, forced)
+		})
+	}
+}
+
+// A change that cannot be closed keeps the folder or project, and the answer
+// still names the files that its merge left changed.
+func TestRemovalNamesMergedFilesWhenAChangeCannotBeClosed(t *testing.T) {
+	h := wiring.BuildForTest(t)
+	httpSrv := httptest.NewServer(h.Server)
+	t.Cleanup(httpSrv.Close)
+	for _, c := range []openChangeCase{
+		{change: claimExpired, status: wire.WorkerStatusComplete, folders: 1},
+		{change: claimBeyondRollback, status: wire.WorkerStatusComplete, folders: 1},
+		{change: claimExpired, status: wire.WorkerStatusComplete, folders: 1, wholeProject: true},
+		{change: claimBeyondRollback, status: wire.WorkerStatusComplete, folders: 1, wholeProject: true},
+	} {
+		t.Run(c.String(), func(t *testing.T) {
+			w := newOpenChangeWorld(t, h, httpSrv.URL, c)
+			var kept removalAnswer
+			w.refuseClosing(func() { kept = w.remove(true) })
+			w.requireStays("forced removal that cannot close the change", kept)
+			if c.change == claimBeyondRollback {
+				w.lapseClaim()
+			}
+			forced := w.remove(true)
+			if !forced.removed {
+				t.Fatalf("next forced removal: %s; want it done", forced.text)
+			}
+			w.requireFilesTold(kept, forced)
+		})
+	}
+}
+
+// Without a readable record nothing can be restored or named, so the change must
+// not come back as an ordinary one: its merge stays an interrupted one.
+func TestAChangeWithAnUnreadableMergeRecordIsNotReopened(t *testing.T) {
+	h := wiring.BuildForTest(t)
+	httpSrv := httptest.NewServer(h.Server)
+	t.Cleanup(httpSrv.Close)
+	for _, wholeProject := range []bool{false, true} {
+		c := openChangeCase{change: claimExpired, status: wire.WorkerStatusComplete, folders: 1, wholeProject: wholeProject}
+		t.Run(c.String(), func(t *testing.T) {
+			w := newOpenChangeWorld(t, h, httpSrv.URL, c)
+			w.damageMergeRecord()
+			w.refuseClosing(func() { w.requireStays("forced removal that cannot close the change", w.remove(true)) })
+			if got, ok := h.Workers.Queue.Get(w.job); !ok || got.MergeStatus != wire.WorkerMergeStatusApplying {
+				t.Fatalf("change = %+v; want its merge still open", got)
+			}
+			w.lapseClaim()
+			if forced := w.remove(true); !forced.removed {
+				t.Fatalf("next forced removal: %s; want it done", forced.text)
+			}
+			if got, err := os.ReadFile(w.note); err != nil || string(got) != noteMerged {
+				t.Errorf("note = %q, %v; want it left as merged", got, err)
+			}
 		})
 	}
 }

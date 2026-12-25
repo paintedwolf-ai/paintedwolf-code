@@ -1,6 +1,7 @@
 package projectcontrol
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -23,6 +25,23 @@ type removalWorld struct {
 	abortStops          bool
 	rejected            []string
 	orphaned            []string
+	// merged names the files that each change leaves behind; recorded are the
+	// files that were recorded, and recordErr refuses the record.
+	merged    map[string][]string
+	recorded  []string
+	recordErr error
+}
+
+func (w *removalWorld) LeftByInterruptedMerge(_ context.Context, id string) ([]string, error) {
+	return w.merged[id], nil
+}
+
+func (w *removalWorld) record(files []string) error {
+	if len(files) == 0 {
+		return nil
+	}
+	w.recorded = append(w.recorded, files...)
+	return w.recordErr
 }
 
 func (w *removalWorld) List(_ context.Context, _ string, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
@@ -48,9 +67,9 @@ func (w *removalWorld) AbortWorkersForProject(ctx context.Context, project, _ st
 	return w.AbortWorkersForRoot(ctx, project, "", nil, "")
 }
 
-func (w *removalWorld) GiveUpOverlay(_ context.Context, id, _ string) (api.OverlayRejectOutcome, error) {
-	if w.rejectErr != nil {
-		return api.OverlayRejectOutcome{}, w.rejectErr
+func (w *removalWorld) GiveUpOverlay(_ context.Context, id, _ string, leaves func([]string) error) (api.OverlayRejectOutcome, error) {
+	if err := errors.Join(leaves(w.merged[id]), w.rejectErr); err != nil {
+		return api.OverlayRejectOutcome{MergedFiles: w.merged[id]}, err
 	}
 	w.rejected = append(w.rejected, id)
 	closed := append([]string{id}, w.orphaned...)
@@ -59,7 +78,65 @@ func (w *removalWorld) GiveUpOverlay(_ context.Context, id, _ string) (api.Overl
 			w.tasks[i].MergeStatus = api.WorkerMergeStatusRejected
 		}
 	}
-	return api.OverlayRejectOutcome{OverlayID: id, Orphaned: w.orphaned}, nil
+	return api.OverlayRejectOutcome{OverlayID: id, Orphaned: w.orphaned, MergedFiles: w.merged[id]}, nil
+}
+
+func (w *removalWorld) service(t *testing.T) *Service {
+	t.Helper()
+	for i := range w.tasks {
+		w.tasks[i].ParentSessionID, w.tasks[i].WorkspaceRootID = "session", "root"
+	}
+	s := New(&detachSessions{}, nil, nil, w, w, w, w)
+	s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "root", Path: t.TempDir(), IsPrimary: true}}}})
+	s.SetWorkers(w)
+	s.SetWorkerAbort(w)
+	s.SetOpenChanges(w)
+	return s
+}
+
+// The files that a merge leaves changed are recorded before any change closes,
+// those of a change that goes with another one too. Unrecorded, nothing closes.
+func TestLeftFilesAreRecordedBeforeAChangeCloses(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	t.Cleanup(func() { guidance.SetGuidanceRenderer(nil) })
+	refused := errors.New("refused")
+	for name, tc := range map[string]struct{ recordErr, rejectErr error }{
+		"closed":           {},
+		"not recorded":     {recordErr: refused},
+		"cannot be closed": {rejectErr: refused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := &removalWorld{abortStops: true, orphaned: []string{"child"}, recordErr: tc.recordErr, rejectErr: tc.rejectErr,
+				merged: map[string][]string{"base": {"a.txt"}, "child": {"b.txt"}},
+				tasks: []api.WorkerTask{
+					{ID: "base", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusApplying},
+					{ID: "child", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusApplying},
+				}}
+			s := w.service(t)
+			before, err := s.RootDependents(t.Context(), "project", "root")
+			testutil.FailErr(t, "list the work", err)
+			_, err = s.ForceCancelForRootDetach(t.Context(), "project", "root", before, func(files []string) error {
+				if len(w.rejected) > 0 && len(w.recorded) < 2 {
+					t.Error("a change closed before its files were recorded")
+				}
+				return w.record(files)
+			})
+			if want := cmp.Or(tc.recordErr, tc.rejectErr); !errors.Is(err, want) {
+				t.Fatalf("removal = %v; want %v", err, want)
+			}
+			for _, file := range []string{"a.txt", "b.txt"} {
+				if !slices.Contains(w.recorded, file) {
+					t.Errorf("recorded = %q; want %s", w.recorded, file)
+				}
+			}
+			if tc.recordErr != nil && len(w.rejected) > 0 {
+				t.Errorf("closed = %q without a record", w.rejected)
+			}
+			if left, inUse := errors.AsType[*StillInUseError](err); inUse && !slices.Equal(left.MergedFiles(), []string{"a.txt", "b.txt"}) {
+				t.Errorf("files of what is left = %q; want both", left.MergedFiles())
+			}
+		})
+	}
 }
 
 // A forced removal succeeds only once nothing uses the folder. Otherwise it
@@ -115,20 +192,13 @@ func TestForcedRemovalEndsWorkOrNamesIt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := &tc.world
-			for i := range w.tasks {
-				w.tasks[i].ParentSessionID, w.tasks[i].WorkspaceRootID = "session", "root"
-			}
-			s := New(&detachSessions{}, nil, nil, w, w, w, w)
-			s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "root", Path: t.TempDir(), IsPrimary: true}}}})
-			s.SetWorkers(w)
-			s.SetWorkerAbort(w)
-			s.SetOpenChanges(w)
+			s := w.service(t)
 			before, err := s.RootDependents(t.Context(), "project", "root")
 			if err != nil || !before.HasAny() {
 				t.Fatalf("dependents = %+v, %v; want the work of the folder", before, err)
 			}
 
-			ended, err := s.ForceCancelForRootDetach(t.Context(), "project", "root", before)
+			ended, err := s.ForceCancelForRootDetach(t.Context(), "project", "root", before, w.record)
 			if !slices.Equal(w.rejected, tc.rejected) {
 				t.Errorf("rejected = %v; want %v", w.rejected, tc.rejected)
 			}

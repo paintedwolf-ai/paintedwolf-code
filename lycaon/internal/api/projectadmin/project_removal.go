@@ -2,9 +2,11 @@ package projectadmin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -19,18 +21,24 @@ import (
 // path. It captures s, so call it once the handler is at its final address.
 func (s *Removal) InitProjectRemoval() {
 	s.Owner = &projectremoval.Owner{
-		Run: s.background.Go, Projects: s.Registry, Store: projectremoval.NewStore(s.Database), Delete: s.remove,
+		Run: s.background.Go, Projects: s.Registry, Store: projectremoval.NewStore(s.Database), Delete: s.remove, FollowUp: s.followUp,
 		Extensions: s.Extensions.Owner,
 		Managed:    projectremoval.ManagedFiles{DataDir: s.DataDir},
 		SuggestionsApply: func(p project.Project) bool {
 			return s.Settings.TrustSurfaces.Applies(projectcontrib.SurfaceExtensionSuggestions, p)
 		},
 	}
+}
+
+// ResumeRemovals settles interrupted removals beside the start: neither one that
+// cannot be settled nor a chat that cannot be told holds up serving.
+func (s *Removal) ResumeRemovals(context.Context) error {
 	s.background.Go(s.background.Context(), func(ctx context.Context) {
 		if err := s.Owner.Recover(ctx); err != nil {
 			slog.ErrorContext(ctx, "recover interrupted project removals", "err", err)
 		}
 	})
+	return nil
 }
 
 func (s *Removal) HandleAssessProjectRemoval(w http.ResponseWriter, r *http.Request) {
@@ -50,12 +58,17 @@ func (s *Removal) HandleAssessProjectRemoval(w http.ResponseWriter, r *http.Requ
 
 func (s *Removal) HandleCreateProjectRemoval(w http.ResponseWriter, r *http.Request) {
 	var req wire.ProjectRemovalRequest
-	if err := httpio.DecodeJSON(w, r, &req); err != nil {
+	var raw map[string]json.RawMessage
+	if err := httpio.DecodeJSONWithRaw(w, r, &req, &raw); err != nil {
 		s.responses.DecodeError(w, r, err)
 		return
 	}
 	if _, err := uuid.Parse(req.OperationID); err != nil {
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "The operation_id must be a UUID.")
+		return
+	}
+	if !namesFolderOrOmitsIt(raw, req.RootID) {
+		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "The root_id must be the UUID of a folder. Leave the field out to delete the project.")
 		return
 	}
 	result, err := s.Owner.Remove(r.Context(), chi.URLParam(r, "id"), req)
@@ -64,6 +77,19 @@ func (s *Removal) HandleCreateProjectRemoval(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	httpio.WriteJSON(w, http.StatusAccepted, result)
+}
+
+// namesFolderOrOmitsIt reports whether a folder field that is present names a
+// folder. Read as absent, an empty one would delete the whole project. Field
+// names match as the decoder matches them, whatever their case.
+func namesFolderOrOmitsIt(raw map[string]json.RawMessage, rootID string) bool {
+	for name := range raw {
+		if strings.EqualFold(name, "root_id") {
+			_, err := uuid.Parse(rootID)
+			return err == nil
+		}
+	}
+	return true
 }
 
 // HandleGetProjectRemoval reads a removal after its project is gone, so the

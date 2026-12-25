@@ -2608,7 +2608,7 @@ paths:
               $ref: '#/components/schemas/ProjectRemovalRequest'
       responses:
         '202':
-          description: Durably accepted operation with live progress, or its settled outcome
+          description: Durably accepted operation with live progress, or its settled outcome. While the same removal already runs, the answer is that operation under its own operation_id.
           content:
             application/json:
               schema:
@@ -37749,7 +37749,7 @@ components:
         root_id:
           type: string
           format: uuid
-          description: Folder to remove from the project. Without it, the whole project is deleted. A folder removal takes no extensions.
+          description: Folder to remove from the project. Without this field, the whole project is deleted; an empty or null one is refused. A folder removal takes no extensions.
         assessment_token:
           type: string
         remove_extensions:

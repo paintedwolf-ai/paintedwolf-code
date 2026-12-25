@@ -27,8 +27,9 @@ export type RemovalTiming = {
 /** A whole project, or one of its folders. */
 type RemovalSubject = {
   projectId: string;
-  rootId?: string;
-  /** Builds the first request; a retry of an unconfirmed removal skips it. */
+  /** A folder is always sent by its id, so that a missing one can never mean the project. */
+  target: { kind: "project" } | { kind: "folder"; rootId: string };
+  /** Builds the first request; skipped when the outcome of an earlier removal is found. */
   begin: () => Promise<Omit<ProjectRemovalRequest, "operation_id" | "root_id">>;
   question: (
     result: ProjectRemovalResult,
@@ -59,6 +60,12 @@ export async function runningCommands(client: RemovalClient, projectId: string) 
   }
 }
 
+function isUnknownRemoval(error: unknown): boolean {
+  const cause = error instanceof Error ? error.cause : undefined;
+  return cause instanceof LycaonApiError &&
+    (cause.code === API_ERROR_CODE.PROJECT_REMOVAL_NOT_FOUND || cause.code === API_ERROR_CODE.PROJECT_NOT_FOUND);
+}
+
 /**
  * Accepts a removal, reads it until it settles, and asks the person again while
  * work keeps the subject. Resolves to null when the person keeps it.
@@ -68,15 +75,16 @@ export function createRemovalOperation(options: RemovalTiming & {
   /** Runs one attempt apart from other changes of the project's folders. */
   exclusive?: (attempt: () => Promise<ProjectRemovalResult>) => Promise<ProjectRemovalResult>;
 }) {
-  // An uncertain transport result keeps its identity for an exact retry.
+  // Removals whose outcome could not be read. The next attempt looks for it and
+  // never sends the request again: what it would end may have changed since.
   const pending = new Map<string, ProjectRemovalRequest>();
   const newID = options.operationId ?? (() => crypto.randomUUID());
   const pause = options.pause ?? statusPause;
   const exclusive = options.exclusive ?? ((attempt) => attempt());
 
   return async (client: RemovalClient, subject: RemovalSubject): Promise<SettledRemoval | null> => {
-    const { projectId, rootId } = subject;
-    const key = rootId ? `${projectId}/${rootId}` : projectId;
+    const { projectId, target } = subject;
+    const key = target.kind === "folder" ? `${projectId}/${target.rootId}` : projectId;
 
     const readStatus = async (operationId: string) => {
       let unanswered = 0;
@@ -95,6 +103,23 @@ export function createRemovalOperation(options: RemovalTiming & {
       }
     };
 
+    const follow = async (request: ProjectRemovalRequest, accepted: ProjectRemovalResult) => {
+      let result = accepted;
+      let lastProgress = "";
+      // The host answers with the removal that already runs for the same subject.
+      const operationId = accepted.operation_id;
+      if (result.progress) pending.set(key, { ...request, operation_id: operationId });
+      while (result.progress) {
+        const current = JSON.stringify(result.progress);
+        if (current !== lastProgress) subject.progress?.(result.progress);
+        lastProgress = current;
+        await pause(0);
+        result = await readStatus(operationId);
+      }
+      pending.delete(key);
+      return result;
+    };
+
     const accept = async (request: ProjectRemovalRequest) => {
       pending.set(key, request);
       try {
@@ -109,18 +134,17 @@ export function createRemovalOperation(options: RemovalTiming & {
       }
     };
 
-    const settle = async (request: ProjectRemovalRequest) => {
-      let result = await accept(request);
-      let lastProgress = "";
-      while (result.progress) {
-        const current = JSON.stringify(result.progress);
-        if (current !== lastProgress) subject.progress?.(result.progress);
-        lastProgress = current;
-        await pause(0);
-        result = await readStatus(request.operation_id);
+    const settle = async (request: ProjectRemovalRequest) => follow(request, await accept(request));
+
+    /** The outcome of an earlier removal, or null when the host never got the request. */
+    const earlier = async (request: ProjectRemovalRequest) => {
+      try {
+        return await follow(request, await readStatus(request.operation_id));
+      } catch (error) {
+        if (!isUnknownRemoval(error)) throw error;
+        pending.delete(key);
+        return null;
       }
-      pending.delete(key);
-      return result;
     };
 
     /** Asks again whenever the running commands changed while the question was open. */
@@ -138,9 +162,17 @@ export function createRemovalOperation(options: RemovalTiming & {
     };
 
     const told = new Set<string>();
-    let request: ProjectRemovalRequest = pending.get(key) ??
-      { ...(await subject.begin()), operation_id: newID(), ...(rootId ? { root_id: rootId } : {}) };
-    let result = await exclusive(() => settle(request));
+    const open = pending.get(key);
+    const found = open ? await exclusive(() => earlier(open)) : null;
+    let request: ProjectRemovalRequest;
+    let result: ProjectRemovalResult;
+    if (open && found) {
+      [request, result] = [open, found];
+    } else {
+      const root = target.kind === "folder" ? { root_id: target.rootId } : {};
+      request = { ...(await subject.begin()), operation_id: newID(), ...root };
+      result = await exclusive(() => settle(request));
+    }
     while (result.failure_code === API_ERROR_CODE.ROOT_BUSY) {
       result.merged_files?.forEach((file) => told.add(file));
       if (!(await confirmed(result, request.force))) return null;

@@ -74,30 +74,24 @@ func (s *Removal) dependents(ctx context.Context, removal projectremoval.Removal
 	return found, err
 }
 
-// endDependents ends the work of a forced removal and records what it leaves.
+// endDependents ends the work of a forced removal, which records what it leaves.
 func (s *Removal) endDependents(ctx context.Context, removal projectremoval.Removal, dependents projectcontrol.RootDependents) (projectcontrol.RootDependents, error) {
 	if !dependents.HasAny() {
 		return projectcontrol.RootDependents{}, nil
 	}
-	if err := removal.LeavesChanged(dependents.MergedFiles()); err != nil {
-		return projectcontrol.RootDependents{}, err
-	}
 	var ended projectcontrol.RootDependents
 	var err error
 	if removal.RootID != "" {
-		ended, err = s.Sessions.ProjectControl.ForceCancelForRootDetach(ctx, removal.ProjectID, removal.RootID, dependents)
+		ended, err = s.Sessions.ProjectControl.ForceCancelForRootDetach(ctx, removal.ProjectID, removal.RootID, dependents, removal.LeavesChanged)
 	} else {
-		ended, err = s.Sessions.ProjectControl.ForceCancelForProjectDelete(ctx, removal.ProjectID, dependents)
+		ended, err = s.Sessions.ProjectControl.ForceCancelForProjectDelete(ctx, removal.ProjectID, dependents, removal.LeavesChanged)
 	}
 	if left, ok := errors.AsType[*projectcontrol.StillInUseError](err); ok {
 		slog.WarnContext(ctx, "work did not end for a forced removal", "project_id", removal.ProjectID, "root_id", removal.RootID, "error", err)
 		left.Dependents.Documents = dependents.Documents
 		return ended, s.stillInUse(ctx, removal, *left)
 	}
-	if err != nil {
-		return ended, err
-	}
-	return ended, removal.LeavesChanged(ended.MergedFiles())
+	return ended, err
 }
 
 // awaitAdmittedTurns waits for them in a forced removal; otherwise they refuse it.

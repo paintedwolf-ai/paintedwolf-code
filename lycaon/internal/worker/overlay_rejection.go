@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -30,8 +31,10 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 // GiveUpOverlay closes an open overlay because its folder or project goes,
 // whether or not its chat still exists. A merge that a crash interrupted is
 // rolled back first. Where that is refused its files stay as they are, and the
-// outcome names them. Only a merge that still runs is refused.
-func (s *MergeService) GiveUpOverlay(ctx context.Context, overlayID, reason string) (api.OverlayRejectOutcome, error) {
+// outcome names them, also next to an error; leaves gets them before the change
+// is closed, and its error keeps the change. Only a merge that still runs is
+// refused.
+func (s *MergeService) GiveUpOverlay(ctx context.Context, overlayID, reason string, leaves func([]string) error) (api.OverlayRejectOutcome, error) {
 	return s.withLockedOverlay(ctx, overlayID, func(ctx context.Context, task *api.WorkerTask) (api.OverlayRejectOutcome, error) {
 		if task.MergeStatus.IsUnclaimed() {
 			return s.closeOverlay(ctx, task, reason, "")
@@ -46,13 +49,19 @@ func (s *MergeService) GiveUpOverlay(ctx context.Context, overlayID, reason stri
 		if !lapsed {
 			return api.OverlayRejectOutcome{}, s.rejectNotPending(ctx, task)
 		}
-		merged, err := s.endInterruptedMerge(ctx, task)
+		restored, merged, err := s.endInterruptedMerge(ctx, task)
 		if err != nil {
 			return api.OverlayRejectOutcome{}, err
 		}
+		if err := leaves(merged); err != nil {
+			return api.OverlayRejectOutcome{MergedFiles: merged}, err
+		}
 		out, err := s.closeOverlay(ctx, task, reason, claim)
 		if err != nil {
-			return out, err
+			if restored {
+				err = errors.Join(err, s.reopenRestoredMerge(ctx, task.ID, claim))
+			}
+			return api.OverlayRejectOutcome{MergedFiles: merged}, err
 		}
 		out.MergedFiles = merged
 		if err := removePromoteRecords(s.hostDataDirFor(task), task.ID); err != nil {
@@ -63,18 +72,28 @@ func (s *MergeService) GiveUpOverlay(ctx context.Context, overlayID, reason stri
 }
 
 // endInterruptedMerge restores the files of a merge whose claim the caller took
-// over, or names the ones it had to leave changed.
-func (s *MergeService) endInterruptedMerge(ctx context.Context, task *api.WorkerTask) ([]string, error) {
+// over. Where it cannot, it names the ones it left changed, as far as the record
+// of the merge can still be read.
+func (s *MergeService) endInterruptedMerge(ctx context.Context, task *api.WorkerTask) (restored bool, left []string, err error) {
 	roots := s.taskRootRefs(ctx, task)
 	promote, dir := PromoteRootsForTask(task, roots), s.hostDataDirFor(task)
 	if _, err := recoverPromoteTransaction(ctx, dir, task.ID, promote, task); err != nil {
 		if ctx.Err() != nil {
-			return nil, context.Cause(ctx)
+			return false, nil, context.Cause(ctx)
 		}
 		slog.WarnContext(ctx, "interrupted merge cannot be rolled back; its files stay as they are", "job_id", task.ID, "err", err)
-		return displayPaths(roots, inspectPromoteTransaction(dir, task.ID, promote, task).Changed), nil
+		return false, displayPaths(roots, inspectPromoteTransaction(dir, task.ID, promote, task).Changed), nil
 	}
-	return nil, nil
+	return true, nil, nil
+}
+
+// reopenRestoredMerge ends the claim on a change that could not be closed, so
+// that the next attempt need not wait for it to lapse. A merge that was not
+// restored stays an interrupted one, so that the next attempt treats it as such.
+func (s *MergeService) reopenRestoredMerge(ctx context.Context, jobID, claim string) error {
+	cleanupCtx, cancel := promoteCleanupContext(ctx)
+	defer cancel()
+	return s.Store.ReleaseMergeApply(cleanupCtx, jobID, claim)
 }
 
 // LeftByInterruptedMerge names the files that a crash during this overlay's

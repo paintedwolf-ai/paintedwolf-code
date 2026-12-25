@@ -2,9 +2,11 @@ package projectcontrol
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -33,9 +35,11 @@ func (s *detachSessions) UpdateSession(_ context.Context, id string, fn func(*ap
 }
 
 type detachActions struct {
-	sessions             *detachSessions
-	stopped, idle, kicks []string
-	roots, projects      []string
+	sessions        *detachSessions
+	stopped, idle   []string
+	roots, projects []string
+	noticeErr       map[string]error
+	notices         []savedNotice
 }
 
 func (a *detachActions) Abort(_ context.Context, id, _ string) error {
@@ -50,8 +54,15 @@ func (a *detachActions) Abort(_ context.Context, id, _ string) error {
 func (a *detachActions) PublishIdle(_ context.Context, id string, _ api.SessionIdleDisposition) {
 	a.idle = append(a.idle, id)
 }
-func (a *detachActions) Emit(_ context.Context, id string, _ anchor.ID, _ anchor.Envelope) {
-	a.kicks = append(a.kicks, id)
+
+type savedNotice struct {
+	chat, message    string
+	workers, changes int
+}
+
+func (a *detachActions) SaveNotice(_ context.Context, chat, message string, _ anchor.ID, vars map[string]any) error {
+	a.notices = append(a.notices, savedNotice{chat, message, len(vars["workers"].([]map[string]any)), len(vars["overlays"].([]map[string]any))})
+	return a.noticeErr[chat]
 }
 func (a *detachActions) AbortWorkersForRoot(_ context.Context, _, root string, _ []projectroot.RootRef, _ string) error {
 	a.roots = append(a.roots, root)
@@ -73,7 +84,6 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	s := New(sessions, actions, actions, nil, nil, nil, nil)
 	s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "one", Path: t.TempDir(), IsPrimary: true}, {ID: "two", Path: t.TempDir()}}}})
 	s.SetWorkerAbort(actions)
-	s.SetAnchors(actions)
 	deps, err := s.ProjectDependents(t.Context(), "project")
 	if err != nil || len(deps.Sessions) != 1 || deps.Sessions[0].SessionID != "busy" {
 		t.Fatalf("dependents=%+v err=%v", deps, err)
@@ -81,20 +91,11 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	if !deps.HasAny() || len(deps.Details()["sessions"].([]map[string]any)) != 1 {
 		t.Fatal("dependency details lost busy session")
 	}
-	if _, err = s.ForceCancelForProjectDelete(t.Context(), "project", deps); err != nil {
+	if _, err = s.ForceCancelForProjectDelete(t.Context(), "project", deps, func([]string) error { return nil }); err != nil {
 		t.Fatalf("s.ForceCancelForProjectDelete failed: %v", err)
 	}
 	if !reflect.DeepEqual(actions.stopped, []string{"busy"}) || !reflect.DeepEqual(actions.idle, actions.stopped) || !reflect.DeepEqual(actions.projects, []string{"project"}) {
 		t.Fatalf("actions=%+v", actions)
-	}
-	testutil.FailErr(t, "report only a stopped turn", s.EnqueueRootDetachCanceledKick(t.Context(), "project", "one", "One", deps))
-	if len(actions.kicks) != 0 {
-		t.Fatalf("a stopped turn alone told %v", actions.kicks)
-	}
-	deps.Workers = []RootDependentWorker{{JobID: "worker", SessionID: "busy"}}
-	testutil.FailErr(t, "report the ended work", s.EnqueueRootDetachCanceledKick(t.Context(), "project", "one", "One", deps))
-	if !reflect.DeepEqual(actions.kicks, []string{"busy", "idle"}) {
-		t.Fatalf("kicks=%v", actions.kicks)
 	}
 	s.ReassignSessionsAfterRootDetach(t.Context(), "project", "one", []projectroot.RootRef{{ID: "two", Path: t.TempDir(), IsPrimary: true}})
 	if !reflect.DeepEqual(sessions.reassign, []string{"project", "one", "two"}) {
@@ -103,6 +104,44 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	s.InvalidateSessionWorkspacePaths(t.Context(), "project")
 	if sessions.sessions[0].WorkspacePath != "" || sessions.sessions[2].WorkspacePath != "untouched" {
 		t.Fatal("workspace invalidation crossed project")
+	}
+}
+
+// Every chat of the project hears once of the work that ended with a folder:
+// the one it belongs to by name, the others that some did. A chat that cannot
+// be told keeps none of the others from it.
+func TestChatsHearOfTheWorkThatEndedWithAFolder(t *testing.T) {
+	sessions := &detachSessions{sessions: []*api.Session{
+		{ID: "had work", ProjectID: "project"}, {ID: "its worker", ProjectID: "project", ParentSessionID: "had work"},
+		{ID: "had none", ProjectID: "project"}, {ID: "foreign", ProjectID: "foreign"},
+	}}
+	actions := &detachActions{sessions: sessions}
+	s := New(sessions, actions, actions, nil, nil, nil, nil)
+	s.SetNotices(actions)
+	none, err := s.NoticesOfEndedWork(t.Context(), "project", RootDependents{Sessions: []RootDependentSession{{SessionID: "had work"}}})
+	if err != nil || len(none) != 0 {
+		t.Fatalf("a stopped turn alone tells %+v, %v", none, err)
+	}
+	chats, err := s.NoticesOfEndedWork(t.Context(), "project", RootDependents{
+		Workers:  []RootDependentWorker{{JobID: "a", SessionID: "had work"}, {JobID: "b", SessionID: "its worker"}},
+		Overlays: []RootDependentOverlay{{JobID: "c", SessionID: "had work"}, {JobID: "d"}},
+	})
+	testutil.FailErr(t, "sort the ended work", err)
+	operation := uuid.NewString()
+	refused := errors.New("refused")
+	actions.noticeErr = map[string]error{"had work": refused}
+	if err := s.TellChatsOfRemovedFolder(t.Context(), operation, "One", chats); !errors.Is(err, refused) {
+		t.Fatalf("a chat that cannot be told = %v; want its error", err)
+	}
+	first := actions.notices
+	actions.notices, actions.noticeErr = nil, nil
+	testutil.FailErr(t, "tell the chats again", s.TellChatsOfRemovedFolder(t.Context(), operation, "One", chats))
+	if len(first) != 2 || first[0].chat != "had work" || first[0].workers != 2 || first[0].changes != 1 ||
+		first[1].chat != "had none" || first[1].workers+first[1].changes != 0 || first[0].message == first[1].message {
+		t.Fatalf("told = %+v", first)
+	}
+	if !reflect.DeepEqual(first, actions.notices) {
+		t.Fatalf("a repetition says %+v; want the same messages as %+v", actions.notices, first)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extensionstate"
+	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/project"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -38,7 +39,7 @@ type Failure struct {
 	Documents, Sessions, Workers, Overlays int
 	// FailedOverlays and CanceledOverlays say how the workers of Overlays ended.
 	FailedOverlays, CanceledOverlays int
-	// MergedFiles replaces what the removal recorded, unless it is nil.
+	// MergedFiles adds to what the removal recorded.
 	MergedFiles         []string
 	BackgroundProcesses []wire.ProjectBackgroundProcess
 }
@@ -55,11 +56,13 @@ type Owner struct {
 	Extensions       *extensionstate.Owner
 	SuggestionsApply func(project.Project) bool
 	Delete           func(context.Context, Removal) error
-	Run              func(context.Context, func(context.Context))
-	Store            *Store
-	mu               sync.Mutex
-	activeMu         sync.RWMutex
-	active           map[string]wire.ProjectRemovalResult
+	// FollowUp does what a finished removal owes. It can run again after it failed or was cut off.
+	FollowUp func(context.Context, wire.ProjectRemovalResult, FollowUp) error
+	Run      func(context.Context, func(context.Context))
+	Store    *Store
+	mu       sync.Mutex
+	activeMu sync.RWMutex
+	active   map[string]wire.ProjectRemovalResult
 }
 
 func (o *Owner) Result(ctx context.Context, projectID, operationID string) (wire.ProjectRemovalResult, error) {
@@ -78,7 +81,8 @@ func (o *Owner) Result(ctx context.Context, projectID, operationID string) (wire
 	if !found || row.ProjectID != projectID {
 		return wire.ProjectRemovalResult{}, ErrOperationNotFound
 	}
-	return o.replay(ctx, row)
+	row, err = o.replay(ctx, row)
+	return row.Result, err
 }
 
 // Remove durably accepts an operation; its work belongs to the server's tracked runner.
@@ -129,11 +133,15 @@ func (o *Owner) accept(ctx context.Context, projectID string, req wire.ProjectRe
 		if live, ok := o.live(projectID, req.OperationID); ok {
 			return acceptedRemoval{result: live}, nil
 		}
-		replay, err := o.replay(ctx, row)
-		return acceptedRemoval{result: replay}, err
+		row, err = o.replay(ctx, row)
+		return acceptedRemoval{result: row.Result}, err
 	}
-	// A running operation keeps the project's lifecycle; a new id is refused, not recorded as a failure.
-	if o.liveForProject(projectID) {
+	// A client that forgot its operation finds it again by asking for the same
+	// removal. Any other one is refused while the project changes, and not recorded.
+	if running, ok := o.liveForProject(projectID); ok {
+		if running.RootID == req.RootID {
+			return acceptedRemoval{result: running}, nil
+		}
 		return acceptedRemoval{}, fmt.Errorf("project removal already running: %w", project.ErrProjectBusy)
 	}
 	assessment, err := o.reviewSelection(ctx, projectID, req)
@@ -156,14 +164,15 @@ func (o *Owner) accept(ctx context.Context, projectID string, req wire.ProjectRe
 	return acceptedRemoval{result: result, assessment: assessment, request: req, start: true}, nil
 }
 
-func (o *Owner) execute(ctx context.Context, projectID string, req wire.ProjectRemovalRequest, assessment wire.ProjectRemovalAssessment, result wire.ProjectRemovalResult) (wire.ProjectRemovalResult, error) {
+func (o *Owner) execute(ctx context.Context, projectID string, req wire.ProjectRemovalRequest, assessment wire.ProjectRemovalAssessment, accepted wire.ProjectRemovalResult) (wire.ProjectRemovalResult, error) {
 	// Receipts outlive runner cancellation: a run stopped by shutdown still records the observed state.
 	receiptCtx := context.WithoutCancel(ctx)
-	if result.ManagedFilesState == wire.ManagedFilesStatePending {
+	row := record{ProjectID: projectID, Result: accepted}
+	if row.Result.ManagedFilesState == wire.ManagedFilesStatePending {
 		if err := o.Managed.Prepare(ctx, projectID, req.OperationID); err != nil {
-			result = o.deletionFailure(receiptCtx, result, err)
-			result.ManagedFilesState = wire.ManagedFilesStateRetained
-			return result, o.Store.save(receiptCtx, result, true)
+			row.Result = o.deletionFailure(receiptCtx, row.Result, err)
+			row.Result.ManagedFilesState = wire.ManagedFilesStateRetained
+			return o.finish(ctx, row)
 		}
 	}
 	var work db.WorkTally
@@ -171,36 +180,41 @@ func (o *Owner) execute(ctx context.Context, projectID string, req wire.ProjectR
 		ProjectID: projectID, RootID: req.RootID, Force: req.Force,
 		Progress: func(progress wire.ProjectRemovalProgress) { o.progress(req.OperationID, progress) },
 		LeavesChanged: func(files []string) error {
-			if slices.Equal(result.MergedFiles, files) {
+			all := idset.UnionSorted(row.Result.MergedFiles, files)
+			if slices.Equal(row.Result.MergedFiles, all) {
 				return nil
 			}
-			result.MergedFiles = files
-			return o.Store.save(receiptCtx, result, false)
+			row.Result.MergedFiles = all
+			return o.Store.save(receiptCtx, row)
+		},
+		Owes: func(owed FollowUp) error {
+			row.FollowUp = &owed
+			return o.Store.save(receiptCtx, row)
 		},
 	})
 	if err != nil {
 		slog.WarnContext(ctx, "project removal did not complete", "project_id", projectID, "operation_id", req.OperationID, "err", err)
-		result = o.deletionFailure(receiptCtx, result, err)
-		o.settleManagedFiles(receiptCtx, &result)
-		return result, o.Store.save(receiptCtx, result, true)
+		row.Result = o.deletionFailure(receiptCtx, row.Result, err)
+		o.settleManagedFiles(receiptCtx, &row.Result)
+		return o.finish(ctx, row)
 	}
 	if req.RootID != "" {
-		result.ProjectState, result.RootState = "retained", "removed"
-		return result, o.Store.save(receiptCtx, result, true)
+		row.Result.ProjectState, row.Result.RootState = "retained", "removed"
+		return o.finish(ctx, row)
 	}
 	observability.RecordWork("project.remove", work.Work().Counters())
-	result.ProjectState = "deleted"
-	o.settleManagedFiles(receiptCtx, &result)
+	row.Result.ProjectState = "deleted"
+	o.settleManagedFiles(receiptCtx, &row.Result)
 	if len(req.RemoveExtensions) == 0 {
-		return result, o.Store.save(receiptCtx, result, true)
+		return o.finish(ctx, row)
 	}
-	result.CleanupState = "interrupted"
-	if err := o.Store.save(receiptCtx, result, false); err != nil {
-		return result, err
+	row.Result.CleanupState = "interrupted"
+	if err := o.Store.save(receiptCtx, row); err != nil {
+		return row.Result, err
 	}
 	o.progress(req.OperationID, wire.ProjectRemovalProgress{Phase: "extensions"})
-	result = o.cleanup(ctx, assessment, req, result)
-	return result, o.Store.save(receiptCtx, result, true)
+	row.Result = o.cleanup(ctx, assessment, req, row.Result)
+	return o.finish(ctx, row)
 }
 
 func (o *Owner) deletionFailure(ctx context.Context, result wire.ProjectRemovalResult, cause error) wire.ProjectRemovalResult {
@@ -223,9 +237,7 @@ func (o *Owner) deletionFailure(ctx context.Context, result wire.ProjectRemovalR
 		result.FailureCode, result.Reason = string(failure.Code), failure.Message
 		result.Documents, result.Sessions, result.Workers, result.Overlays = failure.Documents, failure.Sessions, failure.Workers, failure.Overlays
 		result.FailedOverlays, result.CanceledOverlays = failure.FailedOverlays, failure.CanceledOverlays
-		if failure.MergedFiles != nil {
-			result.MergedFiles = failure.MergedFiles
-		}
+		result.MergedFiles = idset.UnionSorted(result.MergedFiles, failure.MergedFiles)
 		if len(failure.BackgroundProcesses) > 0 {
 			result.BackgroundProcesses = append([]wire.ProjectBackgroundProcess(nil), failure.BackgroundProcesses...)
 		}

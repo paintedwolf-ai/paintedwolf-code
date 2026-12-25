@@ -52,20 +52,27 @@ func (s *Removal) removeRoot(ctx context.Context, removal projectremoval.Removal
 	if removal.Force {
 		mutationCtx = project.WithForcedLifecycle(mutationCtx)
 	}
+	chats, err := s.Sessions.ProjectControl.NoticesOfEndedWork(ctx, id, ended)
+	if err != nil {
+		return err
+	}
+	owed := projectremoval.FollowUp{Label: detached.Label, Chats: chats}
+	if detached.Path != "" {
+		owed.Paths = []string{detached.Path}
+	}
+	if err := removal.Owes(owed); err != nil {
+		return err
+	}
 	change, err := s.Registry.DetachRoot(mutationCtx, id, rootID)
 	if err != nil {
 		return err
 	}
-	s.Roots.finishRootRemoval(ctx, change, detached, dependents, ended)
+	s.Roots.finishRootRemoval(ctx, change, detached, dependents)
 	return nil
 }
 
-func (s *Roots) finishRootRemoval(ctx context.Context, change *project.RootChange, detached project.Root, dependents, ended projectcontrol.RootDependents) {
+func (s *Roots) finishRootRemoval(ctx context.Context, change *project.RootChange, detached project.Root, dependents projectcontrol.RootDependents) {
 	id := change.After.ID
-	// The folder is gone: a shutdown must not lose what its chats have to hear.
-	if err := s.Sessions.ProjectControl.EnqueueRootDetachCanceledKick(context.WithoutCancel(ctx), id, detached.ID, detached.Label, ended); err != nil {
-		slog.WarnContext(ctx, "report work ended with a removed folder", "project_id", id, "error", err)
-	}
 	s.forgetRemovedEditorDocuments(dependents)
 	s.sourceViews.InvalidateProjectSourceViews(id)
 	_ = s.sourceWatch.RebindProjectWatch(ctx, change.After)
@@ -86,10 +93,6 @@ func (s *Roots) finishRootRemoval(ctx context.Context, change *project.RootChang
 			}
 		}
 		s.Settings.Verify.ClearProposal(path)
-		// No session can rewind into a folder that its project no longer has.
-		if err := s.removeRootCheckpoints(ctx, id, path); err != nil {
-			slog.WarnContext(ctx, "remove session checkpoints on root detach", "path", path, "err", err)
-		}
 	}
 	if len(project.ObservationRoots(change.After)) > 0 {
 		s.Verification.detectVerifyAsync(ctx, id)

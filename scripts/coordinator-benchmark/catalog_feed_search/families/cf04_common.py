@@ -289,6 +289,8 @@ class CF04SidecarClient:
 
     def detach_root(self, project_id: str, root_id: str, *, force: bool = True, max_wait_s: float = 60.0) -> HTTPResponse:
         """Removes a folder and returns the outcome once it settles, or the last answer when it does not."""
+        if not root_id:
+            raise ValueError("a folder removal needs the folder's id")
         path = f"/v1/projects/{project_id}/removals"
         operation_id = str(uuid.uuid4())
         answer = self.raw_call("POST", path, {

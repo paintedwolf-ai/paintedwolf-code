@@ -36,7 +36,10 @@ paths:
               $ref: ../../components/schemas/project/removal.yaml#/components/schemas/ProjectRemovalRequest
       responses:
         '202':
-          description: Durably accepted operation with live progress, or its settled outcome
+          description: >-
+            Durably accepted operation with live progress, or its settled outcome.
+            While the same removal already runs, the answer is that operation
+            under its own operation_id.
           content:
             application/json:
               schema:

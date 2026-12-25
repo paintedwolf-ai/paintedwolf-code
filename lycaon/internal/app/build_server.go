@@ -266,6 +266,13 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 	}); err != nil {
 		return err
 	}
+	// The chats that a removal still has to tell need the whole runtime.
+	if err := b.registerRecovery(bootrecovery.Entry{
+		Name: "project-removals", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
+		Run: b.server.Server.Admin.Project.Removal.ResumeRemovals,
+	}); err != nil {
+		return err
+	}
 	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "source-file-requests", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
 		After: []string{"source-mutations", "editor-documents"}, Run: b.server.Server.Sources.Mutations.RecoverFileOperations,

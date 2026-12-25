@@ -7472,7 +7472,7 @@ type ProjectRemovalReason struct {
 // ProjectRemovalRequest
 type ProjectRemovalRequest struct {
 	OperationID string `json:"operation_id"`
-	// Folder to remove from the project. Without it, the whole project is deleted. A folder removal takes no extensions.
+	// Folder to remove from the project. Without this field, the whole project is deleted; an empty or null one is refused. A folder removal takes no extensions.
 	RootID           string   `json:"root_id,omitempty"`
 	AssessmentToken  string   `json:"assessment_token"`
 	RemoveExtensions []string `json:"remove_extensions"`

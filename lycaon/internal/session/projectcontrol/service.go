@@ -52,7 +52,8 @@ type Anchors interface {
 
 // OpenChanges ends the changes of workers whose folder or project goes.
 type OpenChanges interface {
-	GiveUpOverlay(ctx context.Context, overlayID, reason string) (api.OverlayRejectOutcome, error)
+	// leaves records files that stay changed before the change is closed.
+	GiveUpOverlay(ctx context.Context, overlayID, reason string, leaves func([]string) error) (api.OverlayRejectOutcome, error)
 	LeftByInterruptedMerge(ctx context.Context, overlayID string) ([]string, error)
 }
 
@@ -68,6 +69,7 @@ type Service struct {
 	instructions              Instructions
 	transcript                Transcript
 	anchors                   Anchors
+	notices                   Notices
 	changes                   OpenChanges
 	rootHistory               *projectroot.History
 	pendingRootBaselines      sync.Map

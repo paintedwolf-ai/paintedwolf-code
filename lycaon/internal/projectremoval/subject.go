@@ -17,9 +17,11 @@ type Removal struct {
 	Force  bool
 	// Progress reports how far the removal has come.
 	Progress func(wire.ProjectRemovalProgress)
-	// LeavesChanged records the files that interrupted merges leave changed. Call it
-	// before their changes are closed: from then on only this record names them.
+	// LeavesChanged adds files that interrupted merges leave changed to the record.
+	// Call it before their changes are closed: from then on only the record names them.
 	LeavesChanged func(files []string) error
+	// Owes records the follow-up. Call it before the folder or project goes.
+	Owes func(FollowUp) error
 }
 
 // reviewRoot refuses a folder removal that could never succeed.

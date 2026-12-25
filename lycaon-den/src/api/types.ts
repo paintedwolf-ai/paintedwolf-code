@@ -14706,7 +14706,7 @@ export interface components {
             operation_id: string;
             /**
              * Format: uuid
-             * @description Folder to remove from the project. Without it, the whole project is deleted. A folder removal takes no extensions.
+             * @description Folder to remove from the project. Without this field, the whole project is deleted; an empty or null one is refused. A folder removal takes no extensions.
              */
             root_id?: string;
             assessment_token: string;
@@ -22728,7 +22728,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Durably accepted operation with live progress, or its settled outcome */
+            /** @description Durably accepted operation with live progress, or its settled outcome. While the same removal already runs, the answer is that operation under its own operation_id. */
             202: {
                 headers: {
                     [name: string]: unknown;

@@ -174,7 +174,7 @@ export function createProjectLifecycle(options: {
     await prepareFilesRootDetach(projectId, rootId);
     const settled = await removeFolder(client, {
       projectId,
-      rootId,
+      target: { kind: "folder", rootId },
       begin: async () => ({ assessment_token: "", remove_extensions: [], force: false }),
       question: (result, commands, kept) => ({
         ...removalQuestion("folder", result, commands, kept),

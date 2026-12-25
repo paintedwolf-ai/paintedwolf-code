@@ -70,6 +70,9 @@ func (s *Removal) deleteProject(ctx context.Context, removal projectremoval.Remo
 	if err != nil {
 		return err
 	}
+	if err := removal.Owes(projectremoval.FollowUp{Paths: removedRootPaths}); err != nil {
+		return err
+	}
 	removal.Progress(wire.ProjectRemovalProgress{Phase: "project_data"})
 	if err := s.Registry.Delete(mutationCtx, id); err != nil {
 		return err
@@ -86,23 +89,13 @@ func (s *Removal) deleteProject(ctx context.Context, removal projectremoval.Remo
 		}
 	}
 	removal.Progress(wire.ProjectRemovalProgress{Phase: "files"})
-	s.finishProjectDeletion(ctx, p, dependents, removedRootPaths)
+	s.finishProjectDeletion(ctx, id, dependents, removedRootPaths)
 	return nil
 }
 
-func (s *Removal) finishProjectDeletion(ctx context.Context, p *project.Project, dependents projectcontrol.RootDependents, removedRootPaths []string) {
-	id := p.ID
+func (s *Removal) finishProjectDeletion(ctx context.Context, id string, dependents projectcontrol.RootDependents, removedRootPaths []string) {
 	s.Roots.forgetRemovedEditorDocuments(dependents)
 	s.sourceViews.InvalidateProjectSourceViews(id)
 	s.Roots.releaseUnattachedSourceRoots(ctx, removedRootPaths)
-	// Project deletion removes only engine-managed storage.
-	if err := project.RemoveDraftScratch(s.DataDir, id); err != nil {
-		slog.WarnContext(ctx, "remove project draft scratch", "project_id", id, "err", err)
-	}
-	for _, root := range p.Roots {
-		if err := s.Roots.removeRootCheckpoints(ctx, id, root.Path); err != nil {
-			slog.WarnContext(ctx, "remove session checkpoints on project delete", "path", root.Path, "err", err)
-		}
-	}
 	s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventDeleted, &project.Project{ID: id})
 }

@@ -23,7 +23,7 @@ type stubOverlayRejecter struct {
 	rejectErr error
 }
 
-func (s *stubOverlayRejecter) GiveUpOverlay(context.Context, string, string) (api.OverlayRejectOutcome, error) {
+func (s *stubOverlayRejecter) GiveUpOverlay(context.Context, string, string, func([]string) error) (api.OverlayRejectOutcome, error) {
 	return s.rejectOut, s.rejectErr
 }
 
@@ -67,7 +67,7 @@ func TestManagerRejectOverlayAppendsHostEventAndParentRejectedBanner(t *testing.
 	}
 	mgr, sessionID := setupHostEventManager(t, stub)
 
-	out, err := mgr.ProjectControl.GiveUpChange(context.Background(), sessionID, "ov-grep", "superseded")
+	out, err := mgr.ProjectControl.GiveUpChange(context.Background(), sessionID, "ov-grep", "superseded", nil)
 	if err != nil {
 		t.Fatalf("RejectOverlay: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestManagerRejectOverlayRetriesProjectPromotion(t *testing.T) {
 		retriedProjectID = projectID
 	})
 
-	_, err := mgr.ProjectControl.GiveUpChange(context.Background(), sessionID, "overlay-1", "not needed")
+	_, err := mgr.ProjectControl.GiveUpChange(context.Background(), sessionID, "overlay-1", "not needed", nil)
 	testutil.FailErr(t, "resolve overlay", err)
 	if retriedProjectID != testdbseed.DefaultProjectID {
 		t.Fatalf("retried project = %q want %q", retriedProjectID, testdbseed.DefaultProjectID)

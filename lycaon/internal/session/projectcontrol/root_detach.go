@@ -4,12 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -17,7 +16,6 @@ import (
 
 const (
 	rootDetachReason    = "folder removal"
-	rootDetachedReason  = "folder removed"
 	projectDeleteReason = "project deletion"
 )
 
@@ -25,15 +23,16 @@ const (
 // or project stays until a later attempt ends it.
 type StillInUseError struct {
 	Dependents RootDependents
-	// GivenUp are the changes that the attempt did close.
-	GivenUp []RootDependentOverlay
-	Err     error
+	// LeftFiles are the files that the attempt found an interrupted merge to
+	// leave changed, whether or not it then closed the change.
+	LeftFiles []string
+	Err       error
 }
 
-// MergedFiles names the files that interrupted merges leave changed, of the
-// changes given up and of the ones still open.
+// MergedFiles names the files that interrupted merges leave changed, those of
+// the attempt and those of the changes still open.
 func (e *StillInUseError) MergedFiles() []string {
-	return mergedFiles(slices.Concat(e.GivenUp, e.Dependents.Overlays))
+	return idset.UnionSorted(e.LeftFiles, e.Dependents.MergedFiles())
 }
 
 func (e *StillInUseError) Error() string {
@@ -46,8 +45,9 @@ func (e *StillInUseError) Error() string {
 func (e *StillInUseError) Unwrap() error { return e.Err }
 
 // ForceCancelForRootDetach ends every dependent of a root and returns the ended
-// work. An error leaves the root to stay.
-func (m *Service) ForceCancelForRootDetach(ctx context.Context, projectID, rootID string, dependents RootDependents) (RootDependents, error) {
+// work. An error leaves the root to stay. leaves records files that interrupted
+// merges leave changed, before the changes that name them are closed.
+func (m *Service) ForceCancelForRootDetach(ctx context.Context, projectID, rootID string, dependents RootDependents, leaves func([]string) error) (RootDependents, error) {
 	if m == nil {
 		return RootDependents{}, fmt.Errorf("session manager not configured")
 	}
@@ -72,12 +72,14 @@ func (m *Service) ForceCancelForRootDetach(ctx context.Context, projectID, rootI
 			return m.workerAbort.AbortWorkersForRoot(ctx, projectID, detached.ID, roots, reason)
 		},
 		inventory: func(ctx context.Context) (RootDependents, error) { return m.RootDependents(ctx, projectID, rootID) },
+		leaves:    leaves,
 	}, dependents)
 }
 
 // ForceCancelForProjectDelete ends every dependent of a project before it is
 // deleted and returns the ended work. An error leaves the project to stay.
-func (m *Service) ForceCancelForProjectDelete(ctx context.Context, projectID string, dependents RootDependents) (RootDependents, error) {
+// leaves is called as for a folder.
+func (m *Service) ForceCancelForProjectDelete(ctx context.Context, projectID string, dependents RootDependents, leaves func([]string) error) (RootDependents, error) {
 	if m == nil {
 		return RootDependents{}, fmt.Errorf("session manager not configured")
 	}
@@ -92,6 +94,7 @@ func (m *Service) ForceCancelForProjectDelete(ctx context.Context, projectID str
 			return m.workerAbort.AbortWorkersForProject(ctx, projectID, projectDeleteReason)
 		},
 		inventory: func(ctx context.Context) (RootDependents, error) { return m.ProjectDependents(ctx, projectID) },
+		leaves:    leaves,
 	}, dependents)
 }
 
@@ -114,6 +117,7 @@ type forcedRemoval struct {
 	termination bgprocess.TerminationReason
 	stopWorkers func(context.Context) error
 	inventory   func(context.Context) (RootDependents, error)
+	leaves      func([]string) error
 }
 
 func (m *Service) forceCancelDependents(ctx context.Context, removal forcedRemoval, dependents RootDependents) (RootDependents, error) {
@@ -128,13 +132,17 @@ func (m *Service) forceCancelDependents(ctx context.Context, removal forcedRemov
 	if err != nil {
 		return RootDependents{}, errors.Join(append(errs, err)...)
 	}
-	givenUp, err := m.giveUpChanges(ctx, open.Overlays, removal.reason)
+	// Closing a change also closes the ones built on it, whose files only this list names.
+	if err := removal.leaves(open.MergedFiles()); err != nil {
+		return RootDependents{}, errors.Join(append(errs, err)...)
+	}
+	givenUp, leftFiles, err := m.giveUpChanges(ctx, open.Overlays, removal)
 	errs = append(errs, err, m.stopCommands(ctx, removal, dependents.BackgroundProcesses))
 
 	left, err := removal.inventory(ctx)
 	if err := errors.Join(append(errs, err)...); left.HasAny() || err != nil {
-		if left.HasAny() || len(mergedFiles(givenUp)) > 0 {
-			err = &StillInUseError{Dependents: left, GivenUp: givenUp, Err: err}
+		if left.HasAny() || len(leftFiles) > 0 {
+			err = &StillInUseError{Dependents: left, LeftFiles: leftFiles, Err: err}
 		}
 		return RootDependents{}, err
 	}
@@ -173,15 +181,18 @@ func (m *Service) stopTurns(ctx context.Context, sessions []RootDependentSession
 	return errors.Join(errs...)
 }
 
-// giveUpChanges rejects open changes and returns the ones it closed. Rejecting
-// one also closes the changes built on it.
-func (m *Service) giveUpChanges(ctx context.Context, open []RootDependentOverlay, reason string) ([]RootDependentOverlay, error) {
+// giveUpChanges rejects open changes and returns the ones it closed, and the
+// files that interrupted merges leave changed. Rejecting one also closes the
+// changes built on it.
+func (m *Service) giveUpChanges(ctx context.Context, open []RootDependentOverlay, removal forcedRemoval) ([]RootDependentOverlay, []string, error) {
 	var closed []RootDependentOverlay
+	var leftFiles []string
 	var errs []error
 	withAnother := map[string]bool{}
 	for _, change := range open {
-		if !withAnother[change.JobID] {
-			out, err := m.GiveUpChange(ctx, change.SessionID, change.OverlayID, reason)
+		gone := withAnother[change.JobID]
+		if !gone {
+			out, err := m.GiveUpChange(ctx, change.SessionID, change.OverlayID, removal.reason, removal.leaves)
 			change.MergedFiles = out.MergedFiles
 			for _, id := range slices.Concat(out.Orphaned, out.Later) {
 				withAnother[id] = true
@@ -190,13 +201,14 @@ func (m *Service) giveUpChanges(ctx context.Context, open []RootDependentOverlay
 				errs = append(errs, fmt.Errorf("give up change %s: %w", change.OverlayID, err))
 			}
 			// The change can be closed although its chat did not hear of it.
-			if out.OverlayID == "" {
-				continue
-			}
+			gone = out.OverlayID != ""
 		}
-		closed = append(closed, change)
+		leftFiles = append(leftFiles, change.MergedFiles...)
+		if gone {
+			closed = append(closed, change)
+		}
 	}
-	return closed, errors.Join(errs...)
+	return closed, leftFiles, errors.Join(errs...)
 }
 
 func (m *Service) stopCommands(ctx context.Context, removal forcedRemoval, commands []RootDependentBackgroundProcess) error {
@@ -229,44 +241,4 @@ func (m *Service) projectSessionIDs(ctx context.Context, projectID string) (map[
 		}
 	}
 	return out, nil
-}
-
-// EnqueueRootDetachCanceledKick tells the project's chats which workers and
-// changes ended with a removed folder. A stopped turn is recorded in its chat.
-func (m *Service) EnqueueRootDetachCanceledKick(ctx context.Context, projectID, rootID, label string, ended RootDependents) error {
-	if len(ended.Workers) == 0 && len(ended.Overlays) == 0 {
-		return nil
-	}
-	sessions, err := m.projectSessionIDs(ctx, projectID)
-	if err != nil {
-		return err
-	}
-	workers := make([]map[string]any, 0, len(ended.Workers))
-	for _, w := range ended.Workers {
-		workers = append(workers, map[string]any{
-			"worker":     m.names.Name(ctx, w.JobID),
-			"session_id": w.SessionID,
-			"agent_type": w.AgentType,
-			"reason":     rootDetachedReason,
-		})
-	}
-	overlays := make([]map[string]any, 0, len(ended.Overlays))
-	for _, o := range ended.Overlays {
-		overlays = append(overlays, map[string]any{
-			"worker":     m.names.Name(ctx, o.JobID),
-			"session_id": o.SessionID,
-			"files":      o.MergedFiles,
-		})
-	}
-	data := map[string]any{
-		"root_id":  rootID,
-		"label":    label,
-		"workers":  workers,
-		"overlays": overlays,
-		"reason":   rootDetachedReason,
-	}
-	for _, id := range slices.Sorted(maps.Keys(sessions)) {
-		m.anchors.Emit(ctx, id, anchor.ProjectRootDetachCanceled, anchor.Envelope{Vars: data})
-	}
-	return nil
 }

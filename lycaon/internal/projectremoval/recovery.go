@@ -3,55 +3,67 @@ package projectremoval
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/project"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// Recover settles abandoned receipts without replaying deletion or extension effects.
+// Recover settles abandoned receipts without replaying deletion or extension
+// effects, and does the follow-up that a removal still owes. A record that it
+// cannot settle keeps no other one from it.
 func (o *Owner) Recover(ctx context.Context) error {
 	after := ""
+	var failed []error
 	for {
 		ids, err := o.Store.unsettled(ctx, after)
 		if err != nil || len(ids) == 0 {
-			return err
+			return errors.Join(append(failed, err)...)
 		}
 		for _, id := range ids {
-			if err := o.recoverOperation(ctx, id); err != nil {
-				return err
+			row, err := o.recoverOperation(ctx, id)
+			if err == nil && row.FollowUp != nil && row.FollowUp.Due {
+				_, err = o.finish(ctx, row)
+			}
+			if err != nil {
+				failed = append(failed, fmt.Errorf("removal %s: %w", id, err))
 			}
 		}
 		after = ids[len(ids)-1]
 	}
 }
 
-func (o *Owner) recoverOperation(ctx context.Context, id string) error {
+func (o *Owner) recoverOperation(ctx context.Context, id string) (record, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	row, found, err := o.Store.read(ctx, id)
 	if err != nil || !found {
-		return err
+		return record{}, err
 	}
 	if _, active := o.live(row.ProjectID, id); active {
-		return nil
+		return record{}, nil
 	}
-	_, err = o.replay(ctx, row)
-	return err
+	return o.replay(ctx, row)
 }
 
-func (o *Owner) replay(ctx context.Context, row record) (wire.ProjectRemovalResult, error) {
+// replay answers from a record that no run holds. An interrupted removal gets
+// the outcome that the registry shows; a follow-up it owes is left to Recover.
+func (o *Owner) replay(ctx context.Context, row record) (record, error) {
 	if row.Settled {
 		if row.Result.ManagedFilesState == wire.ManagedFilesStatePending {
 			o.settleManagedFiles(ctx, &row.Result)
 			if row.Result.ManagedFilesState != wire.ManagedFilesStatePending {
-				return row.Result, o.Store.save(ctx, row.Result, true)
+				return row, o.Store.save(ctx, row)
 			}
 		}
-		return row.Result, nil
+		return row, nil
+	}
+	if row.FollowUp != nil && row.FollowUp.Due {
+		return row, nil
 	}
 	if err := o.observe(ctx, &row.Result); err != nil {
-		return row.Result, err
+		return row, err
 	}
 	o.settleManagedFiles(ctx, &row.Result)
 	row.Result.Progress = nil
@@ -64,7 +76,8 @@ func (o *Owner) replay(ctx context.Context, row record) (wire.ProjectRemovalResu
 	if removed(row.Result) {
 		row.Result.Reason = reasons.stoppedRemoved
 	}
-	return row.Result, o.Store.save(ctx, row.Result, true)
+	row.conclude()
+	return row, o.Store.save(ctx, row)
 }
 
 func (s *Store) unsettled(ctx context.Context, after string) ([]string, error) {

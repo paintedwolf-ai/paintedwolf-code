@@ -201,18 +201,41 @@ describe("removing a folder", () => {
     await vi.runAllTimersAsync();
     await done;
     expect(seams.lookup).toHaveBeenCalledTimes(2);
-    expect(seams.lookup).toHaveBeenLastCalledWith("project", f.requests()[0]?.operation_id);
+    expect(seams.lookup).toHaveBeenLastCalledWith("project", running.operation_id);
     expect(f.upsert).not.toHaveBeenCalled();
   });
 
-  it("repeats the same request after an outcome that could not be read", async () => {
+  it("shows the outcome of an earlier removal instead of sending it again", async () => {
     const f = folders();
-    seams.remove.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(folderRemoval());
-    seams.lookup.mockRejectedValueOnce(new Error("offline"));
+    seams.remove.mockRejectedValueOnce(new Error("offline"));
+    seams.lookup.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(folderRemoval());
     await expect(f.remove()).rejects.toMatchObject({ kind: "folder_removal_unconfirmed" });
     await f.remove();
-    expect(f.requests()[1]).toEqual(f.requests()[0]);
+    expect(f.requests()).toHaveLength(1);
+    expect(seams.lookup).toHaveBeenLastCalledWith("project", f.requests()[0]?.operation_id);
     expect(f.upsert).toHaveBeenCalledOnce();
+  });
+
+  it("asks anew when the host never got a forced removal", async () => {
+    const f = folders();
+    const unknown = new LycaonApiError("Project removal operation not found.", 404, "project_removal_not_found");
+    seams.remove.mockResolvedValueOnce(busyFolder({ workers: 1 })).mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(busyFolder({ workers: 2 })).mockResolvedValueOnce(folderRemoval());
+    seams.lookup.mockRejectedValue(unknown);
+    await expect(f.remove()).rejects.toMatchObject({ kind: "folder_removal_unconfirmed" });
+    await f.remove();
+    expect(f.requests().map(({ force }) => force)).toEqual([false, true, false, true]);
+    expect(new Set(f.requests().map(({ operation_id }) => operation_id)).size).toBe(4);
+    expect(f.questions()).toHaveLength(2);
+    expect(f.questions()[1]).not.toBe(f.questions()[0]);
+    expect(f.upsert).toHaveBeenCalledOnce();
+  });
+
+  it("sends a folder without an id as one, never as the project", async () => {
+    const f = folders();
+    seams.remove.mockResolvedValueOnce(folderRemoval());
+    await f.lifecycle.detachProjectRoot("project", "");
+    expect(f.requests()[0]).toHaveProperty("root_id", "");
   });
 
   it("reports a refusal and a recorded failure with their own text", async () => {

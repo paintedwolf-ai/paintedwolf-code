@@ -23,16 +23,16 @@ func (m *Service) SetOpenChanges(changes OpenChanges) {
 
 // GiveUpChange closes an open change and records it, with the changes built on
 // it, in the chat it came from. A change whose chat is deleted has no sessionID.
-func (m *Service) GiveUpChange(ctx context.Context, sessionID, overlayID, reason string) (api.OverlayRejectOutcome, error) {
+func (m *Service) GiveUpChange(ctx context.Context, sessionID, overlayID, reason string, leaves func([]string) error) (api.OverlayRejectOutcome, error) {
 	if m == nil || m.changes == nil {
 		return api.OverlayRejectOutcome{}, fmt.Errorf("giving up changes not configured")
 	}
 	sessionID, overlayID = strings.TrimSpace(sessionID), strings.TrimSpace(overlayID)
 	if sessionID == "" {
-		return m.changes.GiveUpOverlay(ctx, overlayID, reason)
+		return m.changes.GiveUpOverlay(ctx, overlayID, reason, leaves)
 	}
 	m.batch.Reconcile(ctx, sessionID)
-	out, err := m.changes.GiveUpOverlay(ctx, overlayID, reason)
+	out, err := m.changes.GiveUpOverlay(ctx, overlayID, reason, leaves)
 	if err != nil {
 		return out, err
 	}

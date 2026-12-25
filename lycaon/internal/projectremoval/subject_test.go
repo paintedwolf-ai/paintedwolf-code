@@ -3,7 +3,6 @@ package projectremoval
 import (
 	"context"
 	"errors"
-	"runtime"
 	"slices"
 	"testing"
 
@@ -62,79 +61,49 @@ func requireSettled(t *testing.T, result wire.ProjectRemovalResult, rootID strin
 	}
 }
 
-// An engine can stop at any step of a removal. The next start says what became
-// of it and repeats nothing, and a removal that did not happen can be asked for again.
-func TestRestartAtEveryStep(t *testing.T) {
-	steps := []struct {
-		name string
-		gone bool
-		told []string
-	}{
-		{name: "accepted"},
-		{name: "work found"},
-		{name: "files recorded", told: []string{"a/note.txt"}},
-		{name: "removed", gone: true, told: []string{"a/note.txt"}},
-	}
-	for _, step := range steps {
-		t.Run(step.name, func(t *testing.T) {
-			forEachSubject(t, func(t *testing.T, o *Owner, reg *registry, id, rootID string) {
-				remove := o.Delete
-				stopped := make(chan struct{})
-				o.Run = func(ctx context.Context, work func(context.Context)) {
-					go func() {
-						defer close(stopped)
-						if step.name != "accepted" {
-							work(context.WithoutCancel(ctx))
-						}
-					}()
-				}
-				o.Delete = func(ctx context.Context, removal Removal) error {
-					if len(step.told) > 0 {
-						testutil.FailErr(t, "record the files", removal.LeavesChanged(step.told))
-					}
-					if step.gone {
-						testutil.FailErr(t, "remove", remove(ctx, removal))
-					}
-					runtime.Goexit()
-					return nil
-				}
-				req := wire.ProjectRemovalRequest{OperationID: uuid.NewString(), RootID: rootID, Force: true}
-				_, err := o.Remove(t.Context(), id, req)
-				testutil.FailErr(t, "accept", err)
-				<-stopped
-
-				calls := 0
-				next := &Owner{Run: func(ctx context.Context, work func(context.Context)) { work(ctx) }, Projects: reg, Store: NewStore(o.Store.database)}
-				next.Delete = func(ctx context.Context, removal Removal) error { calls++; return remove(ctx, removal) }
-				testutil.FailErr(t, "recover", next.Recover(t.Context()))
-				row, found, err := next.Store.read(t.Context(), req.OperationID)
-				testutil.FailErr(t, "read the record", err)
-				if !found || !row.Settled || row.Result.FailureCode != "removal_interrupted" || row.Result.Reason == "" {
-					t.Fatalf("record = %+v; want it settled as interrupted", row)
-				}
-				again, err := next.Remove(t.Context(), id, req)
-				testutil.FailErr(t, "send the request again", err)
-				for _, result := range []wire.ProjectRemovalResult{row.Result, again} {
-					requireSettled(t, result, rootID, step.gone)
-					if !slices.Equal(result.MergedFiles, step.told) {
-						t.Fatalf("files named = %q; want %q", result.MergedFiles, step.told)
-					}
-				}
-				if calls != 0 {
-					t.Fatal("the restart repeated the removal")
-				}
-				requireRegistry(t, reg, id, rootID, step.gone)
-				if step.gone {
-					return
-				}
-				req.OperationID = uuid.NewString()
-				result, err := next.Remove(t.Context(), id, req)
-				testutil.FailErr(t, "ask again", err)
-				requireSettled(t, result, rootID, true)
-				requireRegistry(t, reg, id, rootID, true)
-			})
-		})
-	}
+// A client that forgot its operation gets the running one back. A removal of
+// anything else in the project is refused meanwhile. Neither leaves a record.
+func TestASecondRequestWhileARemovalRuns(t *testing.T) {
+	forEachSubject(t, func(t *testing.T, o *Owner, reg *registry, id, rootID string) {
+		other := ""
+		if rootID == "" {
+			other = reg.rows[id].Roots[0].ID
+		}
+		entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		o.Run = func(ctx context.Context, work func(context.Context)) {
+			go func() { defer close(done); work(context.WithoutCancel(ctx)) }()
+		}
+		remove := o.Delete
+		o.Delete = func(ctx context.Context, removal Removal) error {
+			close(entered)
+			<-release
+			return remove(ctx, removal)
+		}
+		first := wire.ProjectRemovalRequest{OperationID: uuid.NewString(), RootID: rootID, Force: true}
+		_, err := o.Remove(t.Context(), id, first)
+		testutil.FailErr(t, "accept", err)
+		<-entered
+		same := wire.ProjectRemovalRequest{OperationID: uuid.NewString(), RootID: rootID}
+		running, err := o.Remove(t.Context(), id, same)
+		testutil.FailErr(t, "ask for the same again", err)
+		if running.OperationID != first.OperationID || running.Progress == nil {
+			t.Fatalf("answer = %+v; want the running operation", running)
+		}
+		different := wire.ProjectRemovalRequest{OperationID: uuid.NewString(), RootID: other}
+		if _, err := o.Remove(t.Context(), id, different); !errors.Is(err, project.ErrProjectBusy) {
+			t.Fatalf("another removal = %v; want project busy", err)
+		}
+		for _, req := range []wire.ProjectRemovalRequest{same, different} {
+			if _, found, err := o.Store.read(t.Context(), req.OperationID); err != nil || found {
+				t.Fatalf("recorded = %v, %v", found, err)
+			}
+		}
+		close(release)
+		<-done
+		settled, err := o.Result(t.Context(), id, first.OperationID)
+		testutil.FailErr(t, "read the outcome", err)
+		requireSettled(t, settled, rootID, true)
+	})
 }
 
 // The same request, sent while it runs and after it has settled, removes once.

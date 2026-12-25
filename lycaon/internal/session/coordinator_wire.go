@@ -106,6 +106,7 @@ func bindCoordinatorRuntime(m *Host, store *sessionstore.Repositories) {
 	m.Processes.SetLoop(runtime.CoordinatorLoop().Waits, runtime.CoordinatorLoop().Nudges)
 	m.Admission.SetLoop(runtime.CoordinatorLoop().Nudges, runtime.CoordinatorLoop().Cycles)
 	m.ProjectControl.SetAnchors(runtime.Anchors())
+	m.ProjectControl.SetNotices(m.Coordinator.Guidance)
 	m.Coordinator.Nudges.SetSurface(runtime)
 	m.ReaderFacts.Bind(m.Coordinator.Context.WebSearchEnabled, m.Coordinator.Context.AllowedAgents)
 	m.Coordinator.Guidance.SetRequestReader(m.Coordinator.Context.NextRequestReader)

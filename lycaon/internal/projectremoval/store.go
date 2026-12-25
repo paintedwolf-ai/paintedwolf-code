@@ -15,7 +15,21 @@ type record struct {
 	ProjectID string
 	Request   string
 	Result    wire.ProjectRemovalResult
-	Settled   bool
+	// FollowUp is nil when the removal owes nothing.
+	FollowUp *FollowUp
+	Settled  bool
+}
+
+// stored is the outcome as the database keeps it. Requests are answered from
+// the embedded result alone.
+type stored struct {
+	wire.ProjectRemovalResult
+	FollowUp *FollowUp `json:"follow_up,omitempty"`
+}
+
+func (r record) encode() (string, error) {
+	encoded, err := json.Marshal(stored{ProjectRemovalResult: r.Result, FollowUp: r.FollowUp})
+	return string(encoded), err
 }
 
 // Store retains operation identity independently of deleted project rows.
@@ -37,24 +51,26 @@ func (s *Store) read(ctx context.Context, id string) (record, bool, error) {
 	if err != nil {
 		return row, false, err
 	}
-	err = json.Unmarshal([]byte(result), &row.Result)
+	var kept stored
+	err = json.Unmarshal([]byte(result), &kept)
+	row.Result, row.FollowUp = kept.ProjectRemovalResult, kept.FollowUp
 	return row, err == nil, err
 }
 
 func (s *Store) begin(ctx context.Context, row record) error {
-	result, err := json.Marshal(row.Result)
+	result, err := row.encode()
 	if err != nil {
 		return err
 	}
-	_, err = s.database.ExecContext(ctx, `INSERT INTO project_removals(operation_id, project_id, request_json, result_json, created_at) VALUES(?,?,?,?,?)`, row.Result.OperationID, row.ProjectID, row.Request, string(result), time.Now().UTC().Format(time.RFC3339Nano))
+	_, err = s.database.ExecContext(ctx, `INSERT INTO project_removals(operation_id, project_id, request_json, result_json, created_at) VALUES(?,?,?,?,?)`, row.Result.OperationID, row.ProjectID, row.Request, result, time.Now().UTC().Format(time.RFC3339Nano))
 	return err
 }
 
-func (s *Store) save(ctx context.Context, result wire.ProjectRemovalResult, settled bool) error {
-	encoded, err := json.Marshal(result)
+func (s *Store) save(ctx context.Context, row record) error {
+	encoded, err := row.encode()
 	if err != nil {
 		return err
 	}
-	_, err = s.database.ExecContext(ctx, `UPDATE project_removals SET result_json=?, settled=? WHERE operation_id=?`, string(encoded), settled, result.OperationID)
+	_, err = s.database.ExecContext(ctx, `UPDATE project_removals SET result_json=?, settled=? WHERE operation_id=?`, encoded, row.Settled, row.Result.OperationID)
 	return err
 }

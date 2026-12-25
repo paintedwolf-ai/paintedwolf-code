@@ -76,6 +76,7 @@ export function createProjectRemoval(options: RemovalTiming & {
     try {
       const settled = await removeProject(client, {
         projectId,
+        target: { kind: "project" },
         begin: async () => {
           await options.prepare(projectId);
           const reviewed = await review(client, projectId, opts);

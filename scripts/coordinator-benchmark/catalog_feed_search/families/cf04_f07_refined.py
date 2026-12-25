@@ -106,6 +106,8 @@ def run_linux_inode_detach_check(engine_bin: Path, d1_worktree: Path) -> dict[st
                 for r in att.json_body.get("roots") or []:
                     if isinstance(r, dict) and str(Path(str(r.get("path") or "")).resolve()) == str(root1.resolve()):
                         rid1 = str(r["id"])
+            if not rid1:
+                raise RuntimeError(f"attached folder is missing from the answer: {att.json_body}")
             wait_root_watch_state(client, pid, rid1, {"live", "partial"}, max_wait_s=10.0)
             wait_catalog_settled(client.driver, pid, rid1, max_wait_s=10.0, poll_interval_s=0.05)
             time.sleep(0.5)

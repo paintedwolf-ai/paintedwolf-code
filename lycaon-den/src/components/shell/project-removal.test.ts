@@ -121,9 +121,28 @@ describe("project removal controller",()=>{
   });
   it("keeps the operation identity when both responses are lost",async()=>{
     const f=setup();f.client.createProjectRemoval.mockRejectedValueOnce(new Error("offline"));f.client.getProjectRemoval.mockRejectedValueOnce(new Error("offline"));await f.remove("p");await f.remove("p");
-    expect(f.client.createProjectRemoval.mock.calls[0]).toEqual(f.client.createProjectRemoval.mock.calls[1]);expect(f.client.assessProjectRemoval).toHaveBeenCalledOnce();
+    expect(f.client.createProjectRemoval).toHaveBeenCalledOnce();expect(f.client.getProjectRemoval.mock.calls).toEqual([["p","op-1"],["p","op-1"]]);
+    expect(f.client.assessProjectRemoval).toHaveBeenCalledOnce();expect(f.retire).toHaveBeenCalledOnce();
     expect(f.report).toHaveBeenCalledWith(expect.objectContaining({ cause: expect.any(Error) }));
     expect(noticeFromUnknown(f.report.mock.calls[0]?.[0], APP_SCOPE)).toMatchObject({code: "project_removal_unconfirmed", message: expect.stringContaining("could not be confirmed")});
+  });
+  it.each(["project_removal_not_found","project_not_found"] as const)("reviews and asks anew when a forced removal is unknown to the host (%s)",async(code)=>{
+    const f=setup();
+    const busy={...result,project_state:"retained",cleanup_state:"retained",failure_code:"root_busy",workers:1} as const;
+    f.client.createProjectRemoval.mockResolvedValueOnce(busy).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(busy);
+    f.client.getProjectRemoval.mockRejectedValue(new LycaonApiError("unknown",404,code));
+    await f.remove("p");expect(f.report).toHaveBeenCalledOnce();
+    await f.remove("p");
+    expect(f.client.createProjectRemoval.mock.calls.map(([,request])=>[request.force,request.operation_id])).toEqual([[false,"op-1"],[true,"op-2"],[false,"op-3"],[true,"op-4"]]);
+    expect(f.review).toHaveBeenCalledTimes(2);expect(f.confirm).toHaveBeenCalledTimes(2);expect(f.retire).toHaveBeenCalledOnce();
+  });
+  it("follows the removal that already runs",async()=>{
+    const f=setup();
+    f.client.createProjectRemoval.mockResolvedValueOnce({...result,operation_id:"running",project_state:"unknown",progress:{phase:"chats",completed:0,total:1}});
+    f.client.getProjectRemoval.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(result);
+    await f.remove("p");await f.remove("p");
+    expect(f.client.getProjectRemoval.mock.calls).toEqual([["p","running"],["p","running"]]);
+    expect(f.client.createProjectRemoval).toHaveBeenCalledOnce();expect(f.retire).toHaveBeenCalledOnce();
   });
   it("reports cleanup failure while applying successful project deletion",async()=>{
     const f=setup();f.client.createProjectRemoval.mockResolvedValue({...result,cleanup_state:"failed",reason:"Cleanup failed"});await f.remove("p");
@@ -184,7 +203,7 @@ describe("project removal controller",()=>{
 
 it("polls an accepted operation until settlement without retiring early", async () => {
   const f = setup();
-  const running: ProjectRemovalResult = { ...result, project_state: "unknown", progress: { phase: "chats" as const, completed: 1, total: 3 } };
+  const running: ProjectRemovalResult = { ...result, operation_id: "op-1", project_state: "unknown", progress: { phase: "chats" as const, completed: 1, total: 3 } };
   f.client.createProjectRemoval.mockResolvedValueOnce(running);
   f.client.getProjectRemoval.mockResolvedValueOnce(running).mockResolvedValueOnce(result);
   f.pause.mockImplementation(async () => { expect(f.retire).not.toHaveBeenCalled(); });
@@ -198,18 +217,20 @@ it("polls an accepted operation until settlement without retiring early", async 
 });
 it("keeps the accepted operation identity when status becomes unreachable", async () => {
   const f = setup();
-  f.client.createProjectRemoval.mockResolvedValueOnce({ ...result, project_state: "unknown", progress: { phase: "preparing", completed: 0, total: 0 } });
+  f.client.createProjectRemoval.mockResolvedValueOnce({ ...result, operation_id: "op-1", project_state: "unknown", progress: { phase: "preparing", completed: 0, total: 0 } });
   f.client.getProjectRemoval.mockRejectedValueOnce(new Error("offline"));
   await f.remove("p");
   expect(f.retire).not.toHaveBeenCalled();
   expect(f.progress).toHaveBeenLastCalledWith("p", null);
   await f.remove("p");
-  expect(f.client.createProjectRemoval.mock.calls[0]).toEqual(f.client.createProjectRemoval.mock.calls[1]);
+  expect(f.client.createProjectRemoval).toHaveBeenCalledOnce();
+  expect(f.client.getProjectRemoval.mock.calls).toEqual([["p", "op-1"], ["p", "op-1"]]);
+  expect(f.retire).toHaveBeenCalledOnce();
   expect(f.report).toHaveBeenCalledOnce();
 });
 it("keeps polling an accepted operation through a transport gap", async () => {
   const f = setup();
-  const running: ProjectRemovalResult = { ...result, project_state: "unknown", progress: { phase: "files" as const, completed: 0, total: 0 } };
+  const running: ProjectRemovalResult = { ...result, operation_id: "op-1", project_state: "unknown", progress: { phase: "files" as const, completed: 0, total: 0 } };
   f.client.createProjectRemoval.mockResolvedValueOnce(running);
   f.client.getProjectRemoval
     .mockRejectedValueOnce(new BackendTransportError(new TypeError("Failed to fetch"), "reachable"))
@@ -245,7 +266,7 @@ it("recovers through transport gaps before the first status response", async () 
   expect(f.retire).toHaveBeenCalledOnce();
   expect(f.report).not.toHaveBeenCalled();
 });
-it("bounds initial status recovery and preserves the exact request for retry", async () => {
+it("bounds initial status recovery and looks for the same operation later", async () => {
   const f = setup();
   const offline = new BackendTransportError(new TypeError("Failed to fetch"), "reachable");
   f.client.createProjectRemoval.mockRejectedValueOnce(offline);
@@ -254,7 +275,9 @@ it("bounds initial status recovery and preserves the exact request for retry", a
   expect(f.client.getProjectRemoval).toHaveBeenCalledTimes(8);
   expect(f.report).toHaveBeenCalledOnce();
   expect(f.retire).not.toHaveBeenCalled();
+  f.client.getProjectRemoval.mockReset().mockResolvedValue(result);
   await f.remove("p");
-  expect(f.client.createProjectRemoval.mock.calls[0]).toEqual(f.client.createProjectRemoval.mock.calls[1]);
+  expect(f.client.createProjectRemoval).toHaveBeenCalledOnce();
+  expect(f.client.getProjectRemoval).toHaveBeenCalledWith("p", "op-1");
   expect(f.retire).toHaveBeenCalledOnce();
 });

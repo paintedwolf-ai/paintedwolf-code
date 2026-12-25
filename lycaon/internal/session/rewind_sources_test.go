@@ -483,7 +483,7 @@ func TestRootDetachStopsOnlyStrandedCommandsAndQueuesCompletionAfterAbort(t *tes
 	testutil.FailErr(t, "start promotedA", err)
 	testutil.FailErr(t, "promote promotedA", bgReg.Output.Promote(ctx, sess.ID, promotedA))
 
-	_, err = mgr.ProjectControl.ForceCancelForRootDetach(ctx, p.ID, rootA.ID, dependents)
+	_, err = mgr.ProjectControl.ForceCancelForRootDetach(ctx, p.ID, rootA.ID, dependents, func([]string) error { return nil })
 	testutil.FailErr(t, "ForceCancelForRootDetach", err)
 	mgr.ProjectControl.ReassignSessionsAfterRootDetach(ctx, p.ID, rootA.ID, []projectroot.RootRef{
 		{ID: rootB.ID, Path: rootB.Path, IsPrimary: true},
@@ -589,7 +589,7 @@ func TestRootDetachIdleAndArchivedChatsInventoryAndStopBackgroundCommands(t *tes
 		t.Fatalf("expected 2 background processes in RootDependents, got %+v", dependents.BackgroundProcesses)
 	}
 
-	_, err = mgr.ProjectControl.ForceCancelForRootDetach(ctx, p.ID, rootA.ID, dependents)
+	_, err = mgr.ProjectControl.ForceCancelForRootDetach(ctx, p.ID, rootA.ID, dependents, func([]string) error { return nil })
 	testutil.FailErr(t, "ForceCancelForRootDetach", err)
 
 	for _, item := range []struct {
