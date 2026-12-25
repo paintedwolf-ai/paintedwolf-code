@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -63,14 +64,15 @@ const heldWorkerModel = `responses:
     text: done
 `
 
-// However the engine ends while a worker is at work, the next engine on the
-// store takes the worker up again and the worker finishes.
+// However the engine ends while a worker is at work, and however far the
+// worker's command has come, the next engine on the store takes the worker up
+// again, the worker finishes, and no command that was admitted runs again.
 func TestAWorkerAtWorkGoesOnAfterTheEngineEnds(t *testing.T) {
 	testutil.SkipIfShort(t, "starts the real engine")
 	signal := func(sig syscall.Signal) func(*os.Process, *os.Process, *smokeProcess) error {
 		return func(engine, _ *os.Process, _ *smokeProcess) error { return engine.Signal(sig) }
 	}
-	for name, end := range map[string]func(engine, parent *os.Process, process *smokeProcess) error{
+	ends := map[string]func(engine, parent *os.Process, process *smokeProcess) error{
 		// Quitting, restarting the engine and installing an update all send this frame.
 		"asked by the app": func(_, _ *os.Process, process *smokeProcess) error {
 			_, err := io.WriteString(process.control, "shutdown\n")
@@ -80,77 +82,102 @@ func TestAWorkerAtWorkGoesOnAfterTheEngineEnds(t *testing.T) {
 		"terminated":      signal(syscall.SIGTERM),
 		"interrupted":     signal(syscall.SIGINT),
 		"killed":          signal(syscall.SIGKILL),
-	} {
-		t.Run(name, func(t *testing.T) {
-			work := t.TempDir()
-			files := engineFiles{work: work, configRoot: filepath.Join(work, "engine-root"), tmpDir: filepath.Join(work, "tmp"),
-				apiToken: "restart-" + uuid.NewString()}
-			project := filepath.Join(work, "project")
-			for _, dir := range []string{project, files.tmpDir} {
-				testutil.FailErr(t, "create engine directory", os.MkdirAll(dir, 0o700))
-			}
-			writeOneWorkerConfig(t, filepath.Join(files.configRoot, config.ConfigDirName))
-
-			parent, _ := startStandInParent(t)
-			proc, done, baseURL := files.start(t, parent.Process.Pid)
-			projectID := createSmokeProject(t, baseURL, files.apiToken, project)
-			sessionID := createSmokeSession(t, baseURL, files.apiToken, projectID)
-			submitPrompt(t, baseURL, files.apiToken, sessionID, "delegate the long check")
-			var before api.WorkerTask
-			testutil.WaitFor(t, "the worker runs its command", func() bool {
-				requireDelegated(t, baseURL, files.apiToken, sessionID, "call_delegate_long")
-				workers := smokeWorkers(t, baseURL, files.apiToken, projectID, sessionID)
-				if len(workers) == 0 {
-					return false
-				}
-				if workers[0].Status.IsTerminal() || workers[0].Status == api.WorkerStatusWaiting {
-					t.Fatalf("the worker is %s before the engine ended (error %q)", workers[0].Status, workers[0].Error)
-				}
-				if workers[0].ChildSessionID == "" {
-					return false
-				}
-				before = workers[0]
-				if _, result := smokeToolCall(t, baseURL, files.apiToken, before.ChildSessionID, "call_long_check"); result != nil {
-					t.Fatalf("the worker's command ended before the engine did, as %s %v: %s", result.Outcome, result.Codes, result.Content)
-				}
-				return before.Status == api.WorkerStatusRunning && fileBelow(t, work, "long.txt")
-			})
-			testutil.FailErr(t, "end the engine", end(proc.Process, parent.Process, done))
-			testutil.AwaitClosed(t, "the engine exits", done.done)
-
-			_, _, baseURL = files.start(t, os.Getpid())
-			// The engine runs one worker at a time, oldest first, so a later one
-			// ends first only if the earlier one was not taken up again.
-			submitPrompt(t, baseURL, files.apiToken, sessionID, "delegate the next check")
-			var after api.WorkerTask
-			testutil.WaitFor(t, "the worker ends", func() bool {
-				requireDelegated(t, baseURL, files.apiToken, sessionID, "call_delegate_next")
-				laterEnded := false
-				for _, worker := range smokeWorkers(t, baseURL, files.apiToken, projectID, sessionID) {
-					if worker.ID == before.ID {
-						after = worker
-					} else {
-						laterEnded = laterEnded || worker.Status.IsTerminal()
-					}
-				}
-				if laterEnded && !after.Status.IsTerminal() {
-					t.Fatalf("a later worker ended while worker %s is still %q", before.ID, after.Status)
-				}
-				return after.Status.IsTerminal()
-			})
-			if after.ChildSessionID != before.ChildSessionID || after.Status != api.WorkerStatusComplete {
-				t.Fatalf("worker %s (chat %s) ended as %s (chat %s, error %q), want it complete in the same chat",
-					before.ID, before.ChildSessionID, after.Status, after.ChildSessionID, after.Error)
-			}
-			calls, result := smokeToolCall(t, baseURL, files.apiToken, after.ChildSessionID, "call_long_check")
-			if calls != 1 || result == nil || !slices.Contains(result.Codes, policycode.ToolOwnerInterrupted.String()) {
-				t.Fatalf("the interrupted command was called %d times and its result is %+v, want one call that says it was interrupted", calls, result)
-			}
-		})
+	}
+	for _, reached := range []string{"called", "admitted", "running"} {
+		for name, end := range ends {
+			t.Run(reached+"/"+name, func(t *testing.T) { endAndRestart(t, reached, end) })
+		}
 	}
 }
 
-// writeOneWorkerConfig writes the shipped configuration with the mock model and one worker at a time.
+func endAndRestart(t *testing.T, reached string, end func(engine, parent *os.Process, process *smokeProcess) error) {
+	work := t.TempDir()
+	files := engineFiles{work: work, configRoot: filepath.Join(work, "engine-root"), tmpDir: filepath.Join(work, "tmp"),
+		apiToken: "restart-" + uuid.NewString()}
+	project := filepath.Join(work, "project")
+	for _, dir := range []string{project, files.tmpDir} {
+		testutil.FailErr(t, "create engine directory", os.MkdirAll(dir, 0o700))
+	}
+	configDir := filepath.Join(files.configRoot, config.ConfigDirName)
+	writeOneWorkerConfig(t, configDir)
+	writeMockModel(t, configDir, heldWorkerModel)
+
+	parent, _ := startStandInParent(t)
+	proc, done, baseURL := files.start(t, parent.Process.Pid)
+	projectID := createSmokeProject(t, baseURL, files.apiToken, project)
+	sessionID := createSmokeSession(t, baseURL, files.apiToken, projectID)
+	submitPrompt(t, baseURL, files.apiToken, sessionID, "delegate the long check")
+	var before api.WorkerTask
+	testutil.WaitFor(t, "the worker's command is "+reached, func() bool {
+		requireDelegated(t, baseURL, files.apiToken, sessionID, "call_delegate_long")
+		workers := smokeWorkers(t, baseURL, files.apiToken, projectID, sessionID)
+		if len(workers) == 0 {
+			return false
+		}
+		if workers[0].Status.IsTerminal() || workers[0].Status == api.WorkerStatusWaiting {
+			t.Fatalf("the worker is %s before the engine ended (error %q)", workers[0].Status, workers[0].Error)
+		}
+		if workers[0].ChildSessionID == "" {
+			return false
+		}
+		before = workers[0]
+		if _, result := smokeToolCall(t, baseURL, files.apiToken, before.ChildSessionID, "call_long_check"); result != nil {
+			t.Fatalf("the worker's command ended before the engine did, as %s %v: %s", result.Outcome, result.Codes, result.Content)
+		}
+		if before.Status != api.WorkerStatusRunning {
+			return false
+		}
+		switch reached {
+		case "called":
+			calls, _ := smokeToolCall(t, baseURL, files.apiToken, before.ChildSessionID, "call_long_check")
+			return calls > 0
+		case "admitted":
+			return smokeAdmissions(t, baseURL, files.apiToken, before.ChildSessionID, "call_long_check") > 0
+		default:
+			return fileBelow(t, work, "long.txt")
+		}
+	})
+	testutil.FailErr(t, "end the engine", end(proc.Process, parent.Process, done))
+	testutil.AwaitClosed(t, "the engine exits", done.done)
+	t.Logf("the command had given its first sign: %v", fileBelow(t, work, "long.txt"))
+
+	// A command that is called anew needs no holding.
+	writeMockModel(t, configDir, strings.Replace(heldWorkerModel, "; while true; do sleep 5; done", "", 1))
+	_, _, baseURL = files.start(t, os.Getpid())
+	// The engine runs one worker at a time, oldest first, so a later one
+	// ends first only if the earlier one was not taken up again.
+	submitPrompt(t, baseURL, files.apiToken, sessionID, "delegate the next check")
+	var after api.WorkerTask
+	testutil.WaitFor(t, "the worker ends", func() bool {
+		requireDelegated(t, baseURL, files.apiToken, sessionID, "call_delegate_next")
+		laterEnded := false
+		for _, worker := range smokeWorkers(t, baseURL, files.apiToken, projectID, sessionID) {
+			if worker.ID == before.ID {
+				after = worker
+			} else {
+				laterEnded = laterEnded || worker.Status.IsTerminal()
+			}
+		}
+		if laterEnded && !after.Status.IsTerminal() {
+			t.Fatalf("a later worker ended while worker %s is still %q", before.ID, after.Status)
+		}
+		return after.Status.IsTerminal()
+	})
+	if after.ChildSessionID != before.ChildSessionID || after.Status != api.WorkerStatusComplete {
+		t.Fatalf("worker %s (chat %s) ended as %s (chat %s, error %q), want it complete in the same chat",
+			before.ID, before.ChildSessionID, after.Status, after.ChildSessionID, after.Error)
+	}
+	if admitted := smokeAdmissions(t, baseURL, files.apiToken, after.ChildSessionID, "call_long_check"); admitted > 1 {
+		t.Fatalf("the command was admitted %d times, want at most once", admitted)
+	}
+	// A command that never was admitted has done nothing, so the worker may call it again.
+	calls, result := smokeToolCall(t, baseURL, files.apiToken, after.ChildSessionID, "call_long_check")
+	if reached != "called" && (calls != 1 || result == nil || !slices.Contains(result.Codes, policycode.ToolOwnerInterrupted.String())) {
+		t.Fatalf("the admitted command was called %d times and its result is %+v, want one call that says it was interrupted", calls, result)
+	}
+}
+
+// writeOneWorkerConfig writes the shipped configuration with one worker at a time.
 func writeOneWorkerConfig(t *testing.T, dir string) {
 	t.Helper()
 	testutil.FailErr(t, "copy the shipped configuration", os.CopyFS(dir, os.DirFS(filepath.Join(smokeModuleRoot, config.ConfigDirName))))
@@ -162,9 +189,13 @@ func writeOneWorkerConfig(t *testing.T, dir string) {
 		t.Fatal("the worker configuration no longer states the concurrency this test limits")
 	}
 	testutil.FailErr(t, "limit the engine to one worker", os.WriteFile(workers, limited, 0o600))
+}
+
+func writeMockModel(t *testing.T, dir, responses string) {
+	t.Helper()
 	model := filepath.Join(dir, filepath.FromSlash(config.Rel(config.MockLLM).String()))
 	testutil.FailErr(t, "create model directory", os.MkdirAll(filepath.Dir(model), 0o700))
-	testutil.FailErr(t, "write mock model", os.WriteFile(model, []byte(heldWorkerModel), 0o600))
+	testutil.FailErr(t, "write mock model", os.WriteFile(model, []byte(responses), 0o600))
 }
 
 func smokeWorkers(t *testing.T, baseURL, apiToken, projectID, sessionID string) []api.WorkerTask {
@@ -217,4 +248,18 @@ func smokeToolCall(t *testing.T, baseURL, apiToken, sessionID, callID string) (c
 		}
 	}
 	return calls, result
+}
+
+// smokeAdmissions counts how often the host admitted the chat's call.
+func smokeAdmissions(t *testing.T, baseURL, apiToken, sessionID, callID string) int {
+	t.Helper()
+	var list api.InvocationReceiptList
+	smokeJSON(t, baseURL, apiToken, http.MethodGet, "/v1/sessions/"+sessionID+"/invocations", "", &list)
+	admitted := 0
+	for _, receipt := range list.Invocations {
+		if receipt.ToolCallID == callID {
+			admitted++
+		}
+	}
+	return admitted
 }
