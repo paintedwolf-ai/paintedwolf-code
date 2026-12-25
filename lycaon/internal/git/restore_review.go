@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"io"
 	"os"
@@ -254,7 +255,7 @@ func readRestoreContent(path string) (RestoreContent, error) {
 		}
 		reader = strings.NewReader(link)
 	case info.Mode().IsRegular():
-		file, err := os.Open(path)
+		file, err := gitrepo.File(path).Open()
 		if err != nil {
 			return RestoreContent{}, err
 		}

@@ -300,7 +300,7 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CollectGarbage: %v", err)
 	}
-	if !slices.Contains(gcRep.CollectedBlobs, orphanSHA) || !slices.Contains(gcRep.CollectedStagedCheckpoints, "cp-orphan-tmp") {
+	if !slices.Contains(gcRep.CollectedBlobs, orphanSHA) || !slices.Contains(gcRep.CollectedCheckpoints, "cp-orphan-tmp") {
 		t.Fatalf("expected orphan blob and staged checkpoint collected, got %+v", gcRep)
 	}
 	for _, e := range pubRes.Manifest.Entries {
@@ -337,17 +337,8 @@ func copyDirForTest(t *testing.T, src, dst string) {
 // prepareStackedOver prepares a child directly on an adapter, as a claim does for a real worker.
 func prepareStackedOver(adp adapter.Adapter, req adapter.PrepareRequest, workerID string, git *privategit.Manager) func(context.Context, recovery.StackedParents) (*adapter.PreparedView, error) {
 	return func(ctx context.Context, parents recovery.StackedParents) (*adapter.PreparedView, error) {
-		req.ParentLayers, req.GitInterceptor = parents.Layers, git
-		view, err := adp.Prepare(ctx, req)
-		if err != nil {
-			return nil, err
-		}
-		if binder, ok := adp.(recovery.PrivateGitBinder); ok {
-			if err := binder.BindPrivateGit(view.ViewID, workerID, git); err != nil {
-				return nil, err
-			}
-		}
-		return view, nil
+		req.WorkerID, req.ParentLayers, req.GitInterceptor = workerID, parents.Layers, git
+		return adp.Prepare(ctx, req)
 	}
 }
 

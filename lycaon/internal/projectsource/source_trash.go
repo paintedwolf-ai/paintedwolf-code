@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -76,7 +77,9 @@ func prepareRecoveryArea(rootPath string) error {
 	if err := root.MkdirAll(rel, 0o700); err != nil {
 		return err
 	}
-	_ = gitrepo.EnsureRecoveryExcluded(rootPath)
+	if err := gitrepo.EnsureRecoveryExcluded(rootPath); err != nil {
+		slog.Warn("the recovery folder could not be excluded from Git", "error", err)
+	}
 	return nil
 }
 

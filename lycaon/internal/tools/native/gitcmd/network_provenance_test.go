@@ -56,7 +56,8 @@ func TestGitCommandsReportTheirObjectStore(t *testing.T) {
 	}
 	var flows []evidence.ContentFlow
 	ctx := evidence.WithContentFlowObserver(context.Background(), func(f evidence.ContentFlow) { flows = append(flows, f) })
-	ctx = reportRepositoryRead(ctx, filepath.Join(root, "sub"))
+	ctx, err = reportRepositoryRead(ctx, "git merge", filepath.Join(root, "sub"))
+	testutil.FailErr(t, "report repository read", err)
 	store := filepath.Join(root, ".git")
 	if len(flows) != 1 || flows[0].Source != store || len(flows[0].Files) != 0 {
 		t.Fatalf("read flows = %+v, want the object store", flows)
@@ -70,5 +71,20 @@ func TestGitCommandsReportTheirObjectStore(t *testing.T) {
 	reportObjectFlow(ctx, add, []string{"src/b.go"})
 	if len(flows) != 2 {
 		t.Fatalf("git add reported derived files: %+v", flows)
+	}
+}
+
+// A folder whose Git pointer leads nowhere stops the commands that read its
+// repository, and not those that make another one.
+func TestABrokenRepositoryStopsOnlyWhatReadsIt(t *testing.T) {
+	dir := t.TempDir()
+	testutil.FailErr(t, "write pointer", os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: nowhere\n"), 0o644))
+	for _, forms := range []map[string]operandRule{readForms, mutateForms} {
+		for name := range forms {
+			_, err := reportRepositoryRead(t.Context(), name, dir)
+			if stopped, makes := err != nil, name == "git clone" || name == "git init"; stopped == makes {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
 	}
 }

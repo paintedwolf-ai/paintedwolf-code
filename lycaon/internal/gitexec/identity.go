@@ -7,7 +7,6 @@ import (
 	"errors"
 	"hash"
 	"io/fs"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -93,14 +92,11 @@ func ResolveIdentity(ctx context.Context, repoDir string) (Identity, bool) {
 }
 
 func identityCacheKey(bin string, prefix []string, globalPath, repoDir string) string {
-	repo, inRepo := gitrepo.Discover(repoDir)
-	if !inRepo {
+	repo, err := gitrepo.Discover(repoDir)
+	if err != nil {
 		return ""
 	}
 	files := repo.LocalConfigFiles()
-	if len(files) == 0 {
-		return ""
-	}
 	sum := sha256.New()
 	sum.Write([]byte(bin))
 	sum.Write([]byte{0})
@@ -125,7 +121,7 @@ func hashIdentityConfigFile(sum hash.Hash, path string) bool {
 		sum.Write([]byte("absent"))
 		return true
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := gitrepo.File(path).Read(gitrepo.MaxConfigBytes)
 	switch {
 	case err == nil:
 		if strings.Contains(strings.ToLower(string(raw)), "include") {

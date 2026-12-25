@@ -130,8 +130,8 @@ func TestPackedRefsConfinementBoundsAndLinkedWorktree(t *testing.T) {
 			t.Fatal("clearBisectRefsFast returned true when packed-refs contains refs/bisect/")
 		}
 		var state BisectState
-		if readBisectRefsFast(repoDir, &state) {
-			t.Fatal("readBisectRefsFast returned true when packed-refs contains refs/bisect/")
+		if ok, err := readBisectRefsFast(repoDir, &state); err != nil || ok {
+			t.Fatalf("readBisectRefsFast returned (%v, %v) when packed-refs contains refs/bisect/", ok, err)
 		}
 	})
 
@@ -148,8 +148,8 @@ func TestPackedRefsConfinementBoundsAndLinkedWorktree(t *testing.T) {
 			t.Fatal("clearBisectRefsFast ignored symlinked packed-refs error")
 		}
 		var state BisectState
-		if readBisectRefsFast(repoDir, &state) {
-			t.Fatal("readBisectRefsFast ignored symlinked packed-refs error")
+		if ok, err := readBisectRefsFast(repoDir, &state); err != nil || ok {
+			t.Fatalf("readBisectRefsFast ignored symlinked packed-refs error: (%v, %v)", ok, err)
 		}
 	})
 
@@ -169,8 +169,8 @@ func TestPackedRefsConfinementBoundsAndLinkedWorktree(t *testing.T) {
 			t.Fatal("clearBisectRefsFast ignored oversized packed-refs error")
 		}
 		var state BisectState
-		if readBisectRefsFast(repoDir, &state) {
-			t.Fatal("readBisectRefsFast ignored oversized packed-refs error")
+		if ok, err := readBisectRefsFast(repoDir, &state); err != nil || ok {
+			t.Fatalf("readBisectRefsFast ignored oversized packed-refs error: (%v, %v)", ok, err)
 		}
 	})
 

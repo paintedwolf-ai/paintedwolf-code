@@ -358,6 +358,7 @@ jobs:
         with:
           exact-key: 'true'
       - uses: ./.github/actions/cache-go
+        if: runner.os == 'Linux'
         with:
           exact-key: 'true'
       - uses: ./.github/actions/cache-notices-tools

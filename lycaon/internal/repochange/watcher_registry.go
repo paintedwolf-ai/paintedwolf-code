@@ -36,6 +36,7 @@ type watcherRegistry struct {
 	maxDirs   int
 	// budget is process-wide: one descriptor pool for every worktree watcher.
 	budget         *descriptors.WatchRegistrations
+	repositories   *repositoryWatches
 	credConsumers  map[string]int
 	credRegGen     map[string]uint64
 	incarnationSeq uint64
@@ -80,8 +81,9 @@ func SeedExistingWatch(ctx context.Context, root string, directories []WatchDire
 // shares this one interval.
 const CoverageRevalidationInterval = 15 * time.Minute
 
-// WatchCoverage describes watcher completeness for one root.
-// Epoch equality is reliable only when Complete is true.
+// WatchCoverage describes watcher completeness for one root. An equal epoch
+// proves that no file changed only when Complete is true. It says nothing about
+// Git state: CompareUnwatchedGit reports what changed there without an event.
 type WatchCoverage struct {
 	Root     string
 	Watching bool
@@ -153,6 +155,27 @@ func (r *watcherRegistry) Coverage(root string) WatchCoverage {
 		return out
 	}
 	return w.coverage()
+}
+
+// CompareUnwatchedGit compares the Git files that have no watch or could not be
+// read, for root and every watched root below it, and reports what changed. A
+// reader of Git state calls it first: status is read for the top of a repository,
+// and the roots below have nothing that tells them about a .git entry above.
+func CompareUnwatchedGit(ctx context.Context, root string) {
+	processWatchers().compareUnwatchedGit(ctx, root)
+}
+
+func (r *watcherRegistry) compareUnwatchedGit(ctx context.Context, root string) {
+	top := canonicalDir(root)
+	var roots []*refObserver
+	r.mu.Lock()
+	for dir, w := range r.byDir {
+		if top != "" && pathWithin(top, dir) {
+			roots = append(roots, &w.refs)
+		}
+	}
+	r.mu.Unlock()
+	compareUnwatched(ctx, slices.DeleteFunc(roots, (*refObserver).complete))
 }
 
 // DirWatched reports whether one root-relative directory is watched.
@@ -242,7 +265,10 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 			return
 		}
 	}
-	w, err := newWorktreeWatcher(key, r.maxDirs, r.budget)
+	if r.repositories == nil {
+		r.repositories = newRepositoryWatches(r.maxDirs, r.budget, &r.work)
+	}
+	w, err := newWorktreeWatcher(key, r.maxDirs, r.budget, r.repositories)
 	if err != nil {
 		r.mu.Unlock()
 		if !errors.Is(err, descriptors.ErrCapacity) && !errors.Is(err, syscall.ENOSPC) {
@@ -251,7 +277,6 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 		return
 	}
 	w.startup.begin()
-	w.refs.work = &r.work
 	r.incarnationSeq++
 	w.incarnation = r.incarnationSeq
 	if r.credConsumers[key] > 0 {
@@ -281,6 +306,9 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	w.loopContext = loopCtx
 	r.byDir[key] = w
 	r.mu.Unlock()
+	// Observers ask the registry about the watch, and callers may hold locks that
+	// observers take, so the root's loop delivers what joining found.
+	changes := w.refs.follow(loopCtx)
 	// Reserve the exact opening epoch before returning so concurrent callers
 	// never sample a later CurrentEpoch or take a cut before the opening cut.
 	initial, reserved := w.debounce.NotifyOpeningResync(loopCtx, key, w.incarnation)
@@ -306,13 +334,12 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	coverage := w.coverage()
 	slog.InfoContext(ctx, "worktree watch bound",
 		"root_hash", observability.OpaqueRootHash(key), "recursive", coverage.Recursive, "complete", coverage.Complete)
-	if initial == nil {
-		finish()
-		return
-	}
 	go func() {
 		defer finish()
-		w.loop(loopCtx, initial)
+		deliver(loopCtx, changes)
+		if initial != nil {
+			w.loop(loopCtx, initial)
+		}
 	}()
 }
 
@@ -437,16 +464,17 @@ func (r *watcherRegistry) CloseAll() {
 		return
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.closed = true
 	r.work.Seal()
 	for k, fence := range r.replacing {
 		fence.retired = true
 		delete(r.replacing, k)
 	}
-	for k, w := range r.byDir {
+	open := r.byDir
+	r.byDir = map[string]*worktreeWatcher{}
+	r.mu.Unlock()
+	for _, w := range open {
 		w.close()
-		delete(r.byDir, k)
 	}
 }
 

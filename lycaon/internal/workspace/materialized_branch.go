@@ -105,6 +105,7 @@ func (m *Manager) prepareMaterializedWorkspaceView(ctx context.Context, binding 
 			RuntimeDir:     filepath.Join(m.branchRoot, adapterRuntimeDirName, projKey),
 			BackingDir:     filepath.Join(metaDir, "backing"),
 			MetadataPath:   filepath.Join(metaDir, "view-metadata.json"),
+			BranchDir:      binding.Root,
 			TargetRootDirs: targetDirs,
 		},
 		Grants: grants, FocusPathHints: hints, SelectionFacts: choice.Selection,
@@ -136,7 +137,10 @@ func (m *Manager) prepareMaterializedWorkspaceView(ctx context.Context, binding 
 			return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
 		}
 	}
-	if err := adoptMaterializedRepos(ctx, services, binding.ID, binding.Root, sources, targetDirs, cv.Prepared); err != nil {
+	if err := adapter.BindCopiedGit(ctx, services.privateGit, cv.Prepared, binding.ID, binding.Root); err != nil {
+		return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
+	}
+	if err := recordMaterializedGit(services, cv.Prepared, binding.ID, binding.Root); err != nil {
 		return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
 	}
 	layered, err := bindMaterializedPublisher(cv, projectID, services)
@@ -265,52 +269,21 @@ func materializedGitRecordPath(branchRoot string) string {
 	return filepath.Join(enginepaths.MetaDirForBranchRoot(branchRoot), "materialized-git.json")
 }
 
-// adoptMaterializedRepos hands the repositories preparation built to the private Git manager, one Git
-// view per root. Only the primary root's carries the worker's identity, which is what Git admission
-// looks a view up by. What each repository started from is recorded, because a later process that
-// re-derives this worker's changes needs it to tell which refs the worker moved.
-func adoptMaterializedRepos(
-	ctx context.Context,
-	services *layeredServices,
-	workerID, branchRoot string,
-	sources []projectroot.RootRef,
-	targetDirs map[string]string,
-	view *adapter.PreparedView,
-) error {
+// recordMaterializedGit records the Git of a copied worker's folder, one view per root. A later process
+// that re-derives the worker's changes needs what each repository started from, to tell which refs the
+// worker moved.
+func recordMaterializedGit(services *layeredServices, view *adapter.PreparedView, workerID, branchRoot string) error {
 	record := materializedGitRecord{Format: materializedGitFormat}
-	for _, grant := range grantsForSources(sources) {
-		worktreeDir := targetDirs[grant.RootID]
-		worktreeRel, err := filepath.Rel(branchRoot, worktreeDir)
+	for _, bound := range adapter.CopiedGitBindings(view, workerID, branchRoot) {
+		worktreeRel, err := filepath.Rel(branchRoot, bound.WorktreeDir)
 		if err != nil {
 			return err
 		}
-		gitView := materializedGitView{
-			ViewID: workerID, WorkerID: workerID, RootID: grant.RootID,
-			TrunkDir: grant.SourcePath, WorktreeDir: worktreeDir, WorktreeRel: worktreeRel,
-		}
-		if len(sources) > 1 {
-			if grant.IsPrimary {
-				gitView.BranchDir = branchRoot
-			} else {
-				gitView.ViewID, gitView.WorkerID, gitView.CoreViewID = workerID+"-"+grant.RootID, workerID+"-"+grant.RootID, workerID
-			}
-		}
-		repos := make([]privategit.SeededRepo, 0, len(view.SeededGitRepos))
-		for key, seeded := range view.SeededGitRepos {
-			rootID, repoRel, _ := strings.Cut(key, ":")
-			if rootID != grant.RootID {
-				continue
-			}
-			repos = append(repos, privategit.SeededRepo{
-				RepoRel: repoRel, PrivateGitDir: seeded.PrivateMetaDir,
-				Metrics: privategit.InitMetrics{ObjectsReused: seeded.ObjectsReused, BytesImported: seeded.BytesImported, BytesReused: seeded.BytesReused},
-			})
-		}
-		if err := adoptGitView(ctx, services, gitView, view.Core, repos, nil); err != nil {
-			return err
-		}
-		gitView.Repos = services.privateGit.MaterializedReposOf(gitView.ViewID)
-		record.Views = append(record.Views, gitView)
+		record.Views = append(record.Views, materializedGitView{
+			ViewID: bound.ViewID, WorkerID: bound.WorkerID, CoreViewID: bound.CoreViewID, RootID: bound.RootID,
+			TrunkDir: bound.TrunkDir, WorktreeDir: bound.WorktreeDir, WorktreeRel: worktreeRel, BranchDir: bound.BranchDir,
+			Repos: services.privateGit.MaterializedReposOf(bound.ViewID),
+		})
 	}
 	raw, err := json.Marshal(record)
 	if err != nil {
@@ -321,17 +294,6 @@ func adoptMaterializedRepos(
 		Source:   strings.NewReader(string(raw)), Mode: 0o600, DirMode: 0o700,
 	})
 	return err
-}
-
-func adoptGitView(ctx context.Context, services *layeredServices, gitView materializedGitView, core *layeredfs.Core, repos []privategit.SeededRepo, installed []privategit.MaterializedRepoAt) error {
-	err := services.privateGit.AdoptMaterializedView(ctx, privategit.MaterializedViewBinding{
-		ViewID: gitView.ViewID, WorkerID: gitView.WorkerID, RootID: gitView.RootID, CoreViewID: gitView.CoreViewID,
-		TrunkDir: gitView.TrunkDir, WorktreeDir: gitView.WorktreeDir, Core: core, Repos: repos, Installed: installed,
-	})
-	if err != nil || gitView.BranchDir == "" {
-		return err
-	}
-	return services.privateGit.BindViewBranch(gitView.ViewID, gitView.BranchDir)
 }
 
 // offerMaterializedBranchesForRecovery makes each materialized branch an earlier process left ready to
@@ -365,16 +327,20 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 		}
 		branchClaimsMu.Unlock()
 		if err := m.republishLostCheckpoint(ctx, clean); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			// The branch stays offered with its files and metadata, so using this worker's work reports the damage.
 			slog.WarnContext(ctx, "republish materialized checkpoint", "job_id", tree.JobID, "err", err)
-			return err
 		}
 	}
 	return nil
 }
 
 // republishLostCheckpoint serves a branch whose metadata names a checkpoint no store holds: if the
-// checkpoint exists in a restored or relocated store, it keeps that checkpoint; otherwise it
-// republishes from the materialized tree without wiping the prior metadata before publication succeeds.
+// checkpoint exists in a restored or relocated store, it keeps that checkpoint. Otherwise the tree is
+// published again: under the same id, which the round's result is asked for by, if the tree still holds
+// what that checkpoint held, and under a new one if not.
 func (m *Manager) republishLostCheckpoint(ctx context.Context, branchRoot string) error {
 	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
 	meta, err := LoadJobMeta(metaDir)
@@ -404,7 +370,30 @@ func (m *Manager) republishLostCheckpoint(ctx context.Context, branchRoot string
 			return fmt.Errorf("%w: %w", recovery.ErrIncompleteCheckpoint, err)
 		}
 	}
+	if meta.LastPublishedCheckpointDigest != "" {
+		if err := restoreCheckpoint(ctx, branchRoot, meta); !errors.Is(err, checkpoint.ErrContentChanged) {
+			return err
+		}
+	}
 	_, err = PublishBranchCheckpoint(ctx, branchRoot)
+	return err
+}
+
+// restoreCheckpoint publishes a lost checkpoint again under its own id, or fails with ErrContentChanged
+// and leaves nothing under that id.
+func restoreCheckpoint(ctx context.Context, branchRoot string, meta JobMeta) error {
+	view, handled, err := branchCaptureView(ctx, branchRoot)
+	if err != nil || !handled {
+		return err
+	}
+	id := meta.LastPublishedCheckpointID
+	err = publishLayeredCheckpoint(ctx, branchRoot, view, id, meta.LastPublishedCheckpointDigest)
+	if errors.Is(err, checkpoint.ErrContentChanged) {
+		// The worker's Git objects were already exported beside the checkpoint that did not come back.
+		if discardErr := view.services.recovery.CheckpointStore().DiscardUnpublished(id); discardErr != nil {
+			return discardErr
+		}
+	}
 	return err
 }
 
@@ -499,6 +488,9 @@ func (m *Manager) adoptRecoveredMaterializedView(ctx context.Context, branchRoot
 	if err != nil {
 		return err
 	}
+	if err := recordMaterializedGit(services, view, jobID, branchRoot); err != nil {
+		return errors.Join(err, rollBackClaim(ctx, services, jobID, view.ViewID))
+	}
 	layered, err := bindMaterializedPublisher(cv, projectID, services)
 	if err != nil {
 		return errors.Join(err, rollBackClaim(ctx, services, jobID, view.ViewID))
@@ -519,7 +511,7 @@ func materializedViewOf(ctx context.Context, branchRoot string) (*adapter.Prepar
 	}
 	if ok && rec.reopen != nil {
 		if _, err := rec.reopen(ctx); err != nil {
-			return nil, true, err
+			return nil, true, branchUnreadable(ctx, clean, err)
 		}
 		return materializedViewOf(ctx, clean)
 	}
@@ -528,7 +520,7 @@ func materializedViewOf(ctx context.Context, branchRoot string) (*adapter.Prepar
 		return nil, false, nil
 	}
 	view, err := reopenForRead(ctx, clean, manifest)
-	return view, true, err
+	return view, true, branchUnreadable(ctx, clean, err)
 }
 
 func reopenForRead(ctx context.Context, branchRoot, manifest string) (*adapter.PreparedView, error) {

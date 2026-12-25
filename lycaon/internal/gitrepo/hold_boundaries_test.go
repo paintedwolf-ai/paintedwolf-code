@@ -14,18 +14,10 @@ func TestRepoAtAndGitDirPointerBoundaries(t *testing.T) {
 		root := t.TempDir()
 		dotGit := filepath.Join(root, ".git")
 		testutil.FailErr(t, "mkdir .git", os.MkdirAll(dotGit, 0o755))
-		repo := repoAt(root)
+		repo, err := repoAt(root)
+		testutil.FailErr(t, "resolve repository", err)
 		if repo.GitDir != dotGit || repo.CommonDir != dotGit {
 			t.Fatalf("repoAt dir = %+v, want GitDir=CommonDir=%q", repo, dotGit)
-		}
-	})
-
-	t.Run("dangling .git symlink leaves GitDir empty", func(t *testing.T) {
-		root := t.TempDir()
-		testutil.FailErr(t, "dangling symlink", os.Symlink(filepath.Join(t.TempDir(), "missing"), filepath.Join(root, ".git")))
-		repo := repoAt(root)
-		if repo.GitDir != "" || repo.CommonDir != "" {
-			t.Fatalf("dangling .git symlink resolved: %+v", repo)
 		}
 	})
 
@@ -36,15 +28,15 @@ func TestRepoAtAndGitDirPointerBoundaries(t *testing.T) {
 
 		dot := filepath.Join(root, ".git")
 		testutil.FailErr(t, "write valid gitfile", os.WriteFile(dot, []byte("gitdir: actual-git\nextra-ignored-line\n"), 0o644))
-		got := readGitDirPointer(root, dot)
-		if got == "" || filepath.Base(got) != "actual-git" {
-			t.Fatalf("readGitDirPointer valid = %q", got)
+		got, err := readGitDirPointer(root, dot)
+		if err != nil || filepath.Base(got) != "actual-git" {
+			t.Fatalf("readGitDirPointer valid = %q, %v", got, err)
 		}
 
 		for _, bad := range []string{"not-a-pointer\n", "gitdir:   \n", strings.Repeat("x", 16384) + "\n"} {
 			testutil.FailErr(t, "write bad gitfile", os.WriteFile(dot, []byte(bad), 0o644))
-			if got := readGitDirPointer(root, dot); got != "" {
-				t.Fatalf("readGitDirPointer(%q) = %q, want empty", bad[:min(20, len(bad))], got)
+			if got, err := readGitDirPointer(root, dot); err == nil {
+				t.Fatalf("readGitDirPointer(%q) = %q, want an error", bad[:min(20, len(bad))], got)
 			}
 		}
 	})

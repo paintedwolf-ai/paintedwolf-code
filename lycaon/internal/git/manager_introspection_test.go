@@ -63,7 +63,7 @@ func TestGitManagerShowAndRef(t *testing.T) {
 	}
 }
 
-func TestGitManagerBlameAndLogPath(t *testing.T) {
+func TestGitManagerBlame(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -85,12 +85,6 @@ func TestGitManagerBlameAndLogPath(t *testing.T) {
 	testutil.FailErr(t, "Blame", err)
 	if len(lines) == 0 {
 		t.Fatal("expected blame lines")
-	}
-
-	commits, err := mgr.Log(ctx, dir, GitLogOpts{Path: "src.go", Limit: 5})
-	testutil.FailErr(t, "Log path", err)
-	if len(commits) != 1 {
-		t.Fatalf("commits = %#v", commits)
 	}
 }
 

@@ -21,32 +21,23 @@ const DefaultStatusCacheTTL = 2 * time.Second
 
 const statusCacheRefreshTimeout = 30 * time.Second
 
-// statusLoader is the porcelain + log surface StatusCache needs (Manager).
+// statusLoader reads the status StatusCache keeps (Manager).
 type statusLoader interface {
 	Status(ctx context.Context, projectDir string) (*GitStatus, error)
-	Log(ctx context.Context, projectDir string, opts GitLogOpts) ([]GitCommit, error)
 }
 
 type statusCacheEntry struct {
 	status   *GitStatus
-	paths    []string
 	built    time.Time
 	revision uint64
 	stale    bool
 }
 
-type subjectCacheEntry struct {
-	subjects []string
-	built    time.Time
-}
-
 // CachedStatus is one GetOrLoad result.
 type CachedStatus struct {
-	Status       *GitStatus
-	ChangedPaths []string
-	CacheHit     bool
-	BuiltAt      time.Time
-	Revision     uint64
+	Status   *GitStatus
+	CacheHit bool
+	Revision uint64
 	// ChangeSignal is why the last Invalidate happened for this dir
 	// (mutation|watcher|ttl|git_host), or empty on first load.
 	ChangeSignal repochange.Source
@@ -58,13 +49,12 @@ type StatusCache struct {
 	ttl    time.Duration
 	now    func() time.Time
 
-	mu       sync.Mutex
-	entries  map[string]*statusCacheEntry
-	subjects map[string]*subjectCacheEntry
+	mu      sync.Mutex
+	entries map[string]*statusCacheEntry
 	// lastSignal records the Source of the most recent Invalidate for dir.
 	// A TTL miss without Invalidate is recorded as SourceTTL on the miss path.
 	lastSignal map[string]repochange.Source
-	// refreshing holds the dirs a background GetOrRevalidate reload is running for.
+	// refreshing holds the dirs a background reload is running for.
 	refreshing map[string]struct{}
 	// generations prevents invalidated loads from publishing.
 	generations map[string]uint64
@@ -84,7 +74,6 @@ func NewStatusCache(loader statusLoader, opts ...StatusCacheOption) *StatusCache
 		ttl:         DefaultStatusCacheTTL,
 		now:         time.Now,
 		entries:     make(map[string]*statusCacheEntry),
-		subjects:    make(map[string]*subjectCacheEntry),
 		lastSignal:  make(map[string]repochange.Source),
 		refreshing:  make(map[string]struct{}),
 		generations: make(map[string]uint64),
@@ -102,9 +91,6 @@ func (c *StatusCache) RegisterRepochangeObserver() (release func()) {
 		return func() {}
 	}
 	return repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-		if ev.Kind != repochange.HeadMoved && ev.Kind != repochange.WorktreeChanged && ev.Kind != repochange.IndexChanged {
-			return
-		}
 		src := ev.Source
 		if src == "" {
 			src = repochange.SourceGitHost
@@ -113,7 +99,7 @@ func (c *StatusCache) RegisterRepochangeObserver() (release func()) {
 	})
 }
 
-// InvalidateWithSource marks status stale, clears subjects, and records the change source.
+// InvalidateWithSource marks status stale and records the change source.
 func (c *StatusCache) InvalidateWithSource(dir string, source repochange.Source) {
 	if c == nil {
 		return
@@ -131,58 +117,42 @@ func (c *StatusCache) InvalidateWithSource(dir string, source repochange.Source)
 		ent.stale = true
 	}
 	c.generations[key]++
-	delete(c.subjects, key)
 	c.lastSignal[key] = source
 	c.mu.Unlock()
 }
 
-// LastChangeSignal returns the Source of the last Invalidate (or TTL miss marker).
-func (c *StatusCache) LastChangeSignal(dir string) repochange.Source {
-	if c == nil {
-		return ""
-	}
-	key := cacheKey(dir)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.lastSignal[key]
-}
-
 // GetOrLoad returns cached Status when fresh; otherwise singleflight-loads.
-// force=true skips TTL and any cached value (agent git_status path).
 // Lazily starts the pruned worktree watcher after the first load.
-func (c *StatusCache) GetOrLoad(ctx context.Context, dir string, force bool) (CachedStatus, error) {
+func (c *StatusCache) GetOrLoad(ctx context.Context, dir string) (CachedStatus, error) {
 	if c == nil || c.loader == nil {
 		return CachedStatus{}, fmt.Errorf("git status cache not configured")
 	}
 	key := cacheKey(dir)
 	if key == "" {
 		st, err := c.loader.Status(ctx, dir)
-		return CachedStatus{Status: st, ChangedPaths: changedPathsFromStatus(st)}, err
+		return CachedStatus{Status: st}, err
 	}
 	repochange.EnsureRoot(ctx, key)
 
-	if !force {
-		if hit, ok := c.lookup(key); ok {
-			return hit, nil
-		}
-		// Expired entries report TTL; other misses retain the invalidation source.
-		c.mu.Lock()
-		if ent := c.entries[key]; ent != nil && c.now().Sub(ent.built) >= c.ttl {
-			c.lastSignal[key] = repochange.SourceTTL
-			ent.stale = true
-		} else if _, had := c.lastSignal[key]; !had {
-			c.lastSignal[key] = repochange.SourceTTL
-		}
-		c.mu.Unlock()
+	if hit, ok := c.lookup(key); ok {
+		return hit, nil
 	}
+	// Expired entries report TTL; other misses retain the invalidation source.
+	c.mu.Lock()
+	if ent := c.entries[key]; ent != nil && c.now().Sub(ent.built) >= c.ttl {
+		c.lastSignal[key] = repochange.SourceTTL
+		ent.stale = true
+	} else if _, had := c.lastSignal[key]; !had {
+		c.lastSignal[key] = repochange.SourceTTL
+	}
+	c.mu.Unlock()
 
 	for {
 		v, err, _ := c.group.Do(key, func() (any, error) {
-			if !force {
-				if hit, ok := c.lookup(key); ok {
-					return hit, nil
-				}
+			if hit, ok := c.lookup(key); ok {
+				return hit, nil
 			}
+			repochange.CompareUnwatchedGit(ctx, key)
 			c.mu.Lock()
 			generation := c.generations[key]
 			c.mu.Unlock()
@@ -191,7 +161,6 @@ func (c *StatusCache) GetOrLoad(ctx context.Context, dir string, force bool) (Ca
 				return CachedStatus{}, err
 			}
 			built := c.now()
-			paths := changedPathsFromStatus(st)
 			c.mu.Lock()
 			if c.generations[key] != generation {
 				c.mu.Unlock()
@@ -199,15 +168,13 @@ func (c *StatusCache) GetOrLoad(ctx context.Context, dir string, force bool) (Ca
 			}
 			c.revision++
 			revision := c.revision
-			entry := &statusCacheEntry{status: cloneStatus(st), paths: paths, built: built, revision: revision}
+			entry := &statusCacheEntry{status: cloneStatus(st), built: built, revision: revision}
 			c.entries[key] = entry
 			signal := c.lastSignal[key]
 			c.mu.Unlock()
 			return CachedStatus{
 				Status:       cloneStatus(st),
-				ChangedPaths: append([]string(nil), paths...),
 				CacheHit:     false,
-				BuiltAt:      built,
 				Revision:     revision,
 				ChangeSignal: signal,
 			}, nil
@@ -223,27 +190,6 @@ func (c *StatusCache) GetOrLoad(ctx context.Context, dir string, force bool) (Ca
 		}
 		return v.(CachedStatus), nil
 	}
-}
-
-// GetOrRevalidate serves the last snapshot while refreshing stale entries.
-// A cold cache loads synchronously.
-func (c *StatusCache) GetOrRevalidate(ctx context.Context, dir string) (CachedStatus, error) {
-	if c == nil || c.loader == nil {
-		return CachedStatus{}, fmt.Errorf("git status cache not configured")
-	}
-	key := cacheKey(dir)
-	if key == "" {
-		return c.GetOrLoad(ctx, dir, false)
-	}
-	cached, ok := c.lookupAny(key)
-	if !ok {
-		return c.GetOrLoad(ctx, dir, false)
-	}
-	if cached.CacheHit {
-		return cached, nil
-	}
-	c.revalidate(ctx, key)
-	return cached, nil
 }
 
 // Peek returns the cached status entry for dir without triggering a refresh.
@@ -297,53 +243,8 @@ func (c *StatusCache) revalidate(ctx context.Context, key string) {
 			delete(c.refreshing, key)
 			c.mu.Unlock()
 		}()
-		_, _ = c.GetOrLoad(ctx, key, false)
+		_, _ = c.GetOrLoad(ctx, key)
 	}()
-}
-
-// RecentSubjects returns recent commit subjects (separate from Status hot path).
-// force skips the subject TTL cache. Invalidated with HeadMoved via Invalidate.
-func (c *StatusCache) RecentSubjects(ctx context.Context, dir string, force bool, limit int) ([]string, error) {
-	if c == nil || c.loader == nil {
-		return nil, nil
-	}
-	if limit <= 0 {
-		limit = gitStatusRecentCommitLimit
-	}
-	key := cacheKey(dir)
-	if key == "" {
-		return c.loadSubjects(ctx, dir, limit)
-	}
-	if !force {
-		c.mu.Lock()
-		ent := c.subjects[key]
-		if ent != nil && c.now().Sub(ent.built) < c.ttl {
-			out := append([]string(nil), ent.subjects...)
-			c.mu.Unlock()
-			return out, nil
-		}
-		c.mu.Unlock()
-	}
-	subjects, err := c.loadSubjects(ctx, key, limit)
-	if err != nil {
-		return nil, err
-	}
-	c.mu.Lock()
-	c.subjects[key] = &subjectCacheEntry{subjects: append([]string(nil), subjects...), built: c.now()}
-	c.mu.Unlock()
-	return subjects, nil
-}
-
-func (c *StatusCache) loadSubjects(ctx context.Context, dir string, limit int) ([]string, error) {
-	commits, err := c.loader.Log(ctx, dir, GitLogOpts{Limit: limit})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]string, 0, len(commits))
-	for _, cm := range commits {
-		out = append(out, cm.Subject)
-	}
-	return out, nil
 }
 
 func (c *StatusCache) lookup(key string) (CachedStatus, bool) {
@@ -371,9 +272,7 @@ func (c *StatusCache) lookupAny(key string) (CachedStatus, bool) {
 func (c *StatusCache) snapshotLocked(key string, ent *statusCacheEntry, hit bool) CachedStatus {
 	return CachedStatus{
 		Status:       cloneStatus(ent.status),
-		ChangedPaths: append([]string(nil), ent.paths...),
 		CacheHit:     hit,
-		BuiltAt:      ent.built,
 		Revision:     ent.revision,
 		ChangeSignal: c.lastSignal[key],
 	}
@@ -388,29 +287,10 @@ func cacheKey(dir string) string {
 	if abs == "" {
 		return ""
 	}
-	if repo, ok := gitrepo.Discover(abs); ok {
+	if repo, _ := gitrepo.Discover(abs); repo.Root != "" {
 		return repo.Root
 	}
 	return abs
-}
-
-func changedPathsFromStatus(st *GitStatus) []string {
-	if st == nil || len(st.Files) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(st.Files))
-	out := make([]string, 0, len(st.Files))
-	for _, f := range st.Files {
-		if f.Path == "" {
-			continue
-		}
-		if _, ok := seen[f.Path]; ok {
-			continue
-		}
-		seen[f.Path] = struct{}{}
-		out = append(out, f.Path)
-	}
-	return out
 }
 
 func cloneStatus(st *GitStatus) *GitStatus {
@@ -420,9 +300,6 @@ func cloneStatus(st *GitStatus) *GitStatus {
 	cp := *st
 	if st.Files != nil {
 		cp.Files = append([]GitStatusEntry(nil), st.Files...)
-	}
-	if st.RecentCommits != nil {
-		cp.RecentCommits = append([]string(nil), st.RecentCommits...)
 	}
 	return &cp
 }

@@ -21,7 +21,6 @@ type watchConsumers uint8
 const (
 	watchConsumerCatalog watchConsumers = 1 << iota
 	watchConsumerCredential
-	watchConsumerRef
 )
 
 // credentialWatchState tracks credential-consumer registration, shortfall

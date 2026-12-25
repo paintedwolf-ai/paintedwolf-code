@@ -50,10 +50,8 @@ func namedAddPreparationVisits(t *testing.T, tracked bool, unrelated int) int {
 		gittest.Run(t, root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "baseline")
 		testutil.FailErr(t, "modify selected file", os.WriteFile(filepath.Join(root, "README.txt"), []byte("changed\n"), 0o644))
 	}
-	repo, ok := gitrepo.Discover(root)
-	if !ok {
-		t.Fatal("repository unavailable")
-	}
+	repo, err := gitrepo.Discover(root)
+	testutil.FailErr(t, "discover repository", err)
 	visitedEntries := 0
 	ctx := context.WithValue(t.Context(), operationVisitKey{}, func(count int) { visitedEntries += count })
 	prepared, err := prepareLeasedOperation(ctx, repo, OperationRequest{Kind: "add", Paths: []string{"README.txt"}})

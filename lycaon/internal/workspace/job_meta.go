@@ -42,9 +42,11 @@ type JobMetaLineage struct {
 	JournalPath               string   `json:"journal_path,omitempty"`
 	ParentCheckpointIDs       []string `json:"parent_checkpoint_ids,omitempty"`
 	LastPublishedCheckpointID string   `json:"last_published_checkpoint_id,omitempty"`
-	CheckpointStoreDir        string   `json:"checkpoint_store_dir,omitempty"`
-	SelectedRootIDs           []string `json:"selected_root_ids,omitempty"`
-	FocusPathHints            []string `json:"focus_path_hints,omitempty"`
+	// LastPublishedCheckpointDigest is what that checkpoint held, so that it can be made again under its id.
+	LastPublishedCheckpointDigest string   `json:"last_published_checkpoint_digest,omitempty"`
+	CheckpointStoreDir            string   `json:"checkpoint_store_dir,omitempty"`
+	SelectedRootIDs               []string `json:"selected_root_ids,omitempty"`
+	FocusPathHints                []string `json:"focus_path_hints,omitempty"`
 }
 
 // JobMeta is durable state for one worker branch.

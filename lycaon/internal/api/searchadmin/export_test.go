@@ -20,9 +20,12 @@ func TestExportSearchResultsWritesRequestedFormat(t *testing.T) {
 	f.seedRow(t, search.IndexRow{ID: "e2", ProjectID: p.ID, Source: search.SourceTool, HitKind: search.HitKindWeb,
 		Snippet: "export-token two"})
 
+	// Recorded web results come from the store alone, so a folder whose index
+	// refreshes meanwhile does not make the answer incomplete.
+	const query = "kind:web export-token"
 	for _, format := range []string{search.ExportFormatJSONL, search.ExportFormatCSV} {
 		t.Run(format, func(t *testing.T) {
-			body := jsonBody(t, wire.SearchExportRequest{Query: "export-token", OriginProjectID: p.ID,
+			body := jsonBody(t, wire.SearchExportRequest{Query: query, OriginProjectID: p.ID,
 				Format: wire.SearchExportFormat(strings.ToUpper(format)), CaseSensitive: true})
 			rec := f.post(t, "/v1/search/export", body)
 			if rec.Code != 200 {
@@ -43,7 +46,7 @@ func TestExportSearchResultsWritesRequestedFormat(t *testing.T) {
 		})
 	}
 	t.Run("jsonl rows", func(t *testing.T) {
-		rec := f.post(t, "/v1/search/export", jsonBody(t, wire.SearchExportRequest{Query: "export-token", OriginProjectID: p.ID, Format: "jsonl"}))
+		rec := f.post(t, "/v1/search/export", jsonBody(t, wire.SearchExportRequest{Query: query, OriginProjectID: p.ID, Format: "jsonl"}))
 		rows := 0
 		scanner := bufio.NewScanner(rec.Body)
 		for scanner.Scan() {

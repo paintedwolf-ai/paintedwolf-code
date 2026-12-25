@@ -304,10 +304,8 @@ func seedLifecycleRepos(t *testing.T) (primaryDir, liveSiblingDir, staleAdminDir
 	contractfixture.RunGitIn(t, primaryDir, "worktree", "add", "-b", "feat/ext-recovery", externalRemovedDir, "HEAD")
 	testutil.FailErr(t, "delete stale sibling dir to leave stale registration", os.RemoveAll(staleSiblingDir))
 
-	repoDiscovered, ok := gitrepo.Discover(primaryDir)
-	if !ok {
-		t.Fatal("discover primary repo")
-	}
+	repoDiscovered, err := gitrepo.Discover(primaryDir)
+	testutil.FailErr(t, "discover primary repo", err)
 	staleAdminDir = filepath.Join(repoDiscovered.CommonDir, "worktrees", "wt-stale-sibling")
 	if _, err := os.Stat(filepath.Join(staleAdminDir, "gitdir")); err != nil {
 		t.Fatalf("expected stale sibling admin dir before test: %v", err)

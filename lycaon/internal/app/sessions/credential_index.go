@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/internal/workscope"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -49,6 +50,9 @@ type credentialRootCoverage struct {
 	invalidatedRepairs        int
 	failedCoverage            repochange.CredentialWatchCoverage
 }
+
+// credentialIndexPasses counts, by root ID, the passes that read a root's files.
+var credentialIndexPasses = workcount.For("credential_index_passes")
 
 type credentialRootWorkCounts struct {
 	totalDirectories    atomic.Int64
@@ -782,6 +786,7 @@ func (i *credentialIndex) settle(root *credentialRoot, step credentialStep, endC
 		root.credEpoch = step.credEpoch
 		root.ready, root.validated = true, i.now()
 		root.passes++
+		credentialIndexPasses.Inc(root.id)
 		drainIrrelevantPrefixLocked(root, false)
 		drainIrrelevantPrefixLocked(root, true)
 	} else {

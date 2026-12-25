@@ -72,7 +72,7 @@ func repoConversionConfigCacheKey(repo gitrepo.Repo) string {
 		sum.Write([]byte{0})
 		sum.Write([]byte(strconv.Itoa(i)))
 		sum.Write([]byte{0})
-		raw, err := os.ReadFile(path)
+		raw, err := gitrepo.File(path).Read(gitrepo.MaxConfigBytes)
 		switch {
 		case err == nil:
 			if strings.Contains(strings.ToLower(string(raw)), "include") {
@@ -116,9 +116,9 @@ func (p *preparedOperation) copyStashes(ctx context.Context, source, scratch str
 			return err
 		}
 	}
-	repo, ok := gitrepo.Discover(source)
-	if !ok {
-		return ErrNotRepository
+	repo, err := gitrepo.Discover(source)
+	if err != nil {
+		return err
 	}
 	return p.copyFile(filepath.Join(repo.CommonDir, "logs", "refs", "stash"), filepath.Join(scratch, ".git", "logs", "refs", "stash"))
 }
@@ -212,7 +212,7 @@ func (p *preparedOperation) checkTreeBudget(ctx context.Context, dir string) err
 		}
 	}
 	var autoStash string
-	if repo, ok := gitrepo.Discover(dir); !ok || p.inputs[filepath.Join(repo.GitDir, "MERGE_AUTOSTASH")].Exists {
+	if repo, repoErr := gitrepo.Discover(dir); repoErr != nil || p.inputs[filepath.Join(repo.GitDir, "MERGE_AUTOSTASH")].Exists {
 		var err error
 		autoStash, err = ResolveOptionalObject(ctx, dir, "MERGE_AUTOSTASH")
 		if err != nil {
@@ -328,7 +328,7 @@ func hasOperationAttributes(repo gitrepo.Repo, scratch string, paths []string, b
 		}
 	}
 	for _, cfg := range repo.LocalConfigFiles() {
-		if raw, err := os.ReadFile(cfg); err == nil && strings.Contains(strings.ToLower(string(raw)), "attributesfile") {
+		if raw, err := gitrepo.File(cfg).Read(gitrepo.MaxConfigBytes); err == nil && strings.Contains(strings.ToLower(string(raw)), "attributesfile") {
 			return true
 		}
 	}

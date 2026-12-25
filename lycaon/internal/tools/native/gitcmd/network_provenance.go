@@ -2,6 +2,7 @@ package gitcmd
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -79,16 +80,26 @@ var objectWriters = map[string]bool{
 	"git switch": true, "git restore": true, "git reset": true, "git stash": true,
 }
 
+// repositoryMakers create a repository and read none from the current folder.
+var repositoryMakers = map[string]bool{"git clone": true, "git init": true}
+
 // reportRepositoryRead tells the program's provenance that the command reads
 // the repository's object store, which a network transfer may have filled,
-// and keeps the repository for the files a mutation then places.
-func reportRepositoryRead(ctx context.Context, dir string) context.Context {
-	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.CommonDir == "" {
-		return ctx
+// and keeps the repository for the files a mutation then places. A command whose
+// repository is not known would read a store that nobody was told about.
+func reportRepositoryRead(ctx context.Context, name, dir string) (context.Context, error) {
+	if repositoryMakers[name] {
+		return ctx, nil
+	}
+	repo, err := gitrepo.Discover(dir)
+	if errors.Is(err, gitrepo.ErrNotRepository) {
+		return ctx, nil
+	}
+	if err != nil {
+		return ctx, err
 	}
 	evidence.ReportContentFlow(ctx, evidence.ContentFlow{Source: repo.CommonDir})
-	return context.WithValue(ctx, flowRepositoryKey{}, repo)
+	return context.WithValue(ctx, flowRepositoryKey{}, repo), nil
 }
 
 // reportObjectFlow records the work-tree files a mutation filled from the

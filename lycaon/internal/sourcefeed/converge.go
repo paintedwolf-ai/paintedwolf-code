@@ -28,6 +28,13 @@ type pendingExternalBatch struct {
 	// headMoved records that a git ref surface moved inside this window, so a
 	// flush reconciles (and republishes git state) even with no file changes.
 	headMoved bool
+	// refsChanged records that a tag or a remote branch changed. Git state is
+	// published again; the files need no reconciling.
+	refsChanged bool
+}
+
+func (b pendingExternalBatch) empty() bool {
+	return len(b.changes) == 0 && !b.resync && !b.headMoved && !b.refsChanged
 }
 
 // changeConverger batches path states until quiet or the maximum delay.
@@ -44,6 +51,7 @@ type changeConverger struct {
 	generation  uint64
 	overflow    bool
 	headMoved   bool
+	refsChanged bool
 	closed      bool
 	flush       func(context.Context, pendingExternalBatch)
 	onAdmit     *atomic.Uint64
@@ -110,6 +118,20 @@ func (c *changeConverger) queue(ctx context.Context, root RootSpec, rel string) 
 		c.overflow = true
 		clear(c.pending)
 	}
+	c.armLocked(ctx)
+}
+
+// queueRefsChanged schedules a flush for a changed tag or remote branch.
+func (c *changeConverger) queueRefsChanged(ctx context.Context) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
+	c.refsChanged = true
 	c.armLocked(ctx)
 }
 
@@ -195,7 +217,7 @@ func (c *changeConverger) fire(ctx context.Context, generation uint64) {
 var feedWork = workcount.For("source_feed")
 
 func (c *changeConverger) publish(ctx context.Context, changes pendingExternalBatch) {
-	if (len(changes.changes) == 0 && !changes.resync && !changes.headMoved) || c.flush == nil {
+	if changes.empty() || c.flush == nil {
 		return
 	}
 	feedWork.Inc("change_flushes")
@@ -262,8 +284,9 @@ func (c *changeConverger) takeLocked() pendingExternalBatch {
 	})
 	clear(c.pending)
 	c.first = time.Time{}
-	batch := pendingExternalBatch{changes: out, resync: c.overflow, headMoved: c.headMoved}
+	batch := pendingExternalBatch{changes: out, resync: c.overflow, headMoved: c.headMoved, refsChanged: c.refsChanged}
 	c.overflow = false
 	c.headMoved = false
+	c.refsChanged = false
 	return batch
 }

@@ -682,15 +682,13 @@ func publishWorkerReaderFacts(
 	}
 	var codesCtx []map[string]any
 	if catalog != nil {
-		if policy, err := loadHintPolicyCached(catalog); err == nil {
-			if hints, err := loadHintCodeRowsCached(catalog.Revision, policy); err == nil {
-				rejectCodes := recoverableRejectCodes(hints, append(slices.Clone(offered), requestable...))
-				codesCtx = make([]map[string]any, len(rejectCodes))
-				for i, c := range rejectCodes {
-					codesCtx[i] = map[string]any{
-						"code":               c.Code,
-						"branch_instruction": c.BranchInstruction,
-					}
+		if hints, err := loadHintCodeRowsCached(catalog); err == nil {
+			rejectCodes := recoverableRejectCodes(hints, append(slices.Clone(offered), requestable...))
+			codesCtx = make([]map[string]any, len(rejectCodes))
+			for i, c := range rejectCodes {
+				codesCtx[i] = map[string]any{
+					"code":               c.Code,
+					"branch_instruction": c.BranchInstruction,
 				}
 			}
 		}

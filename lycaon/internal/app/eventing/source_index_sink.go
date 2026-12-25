@@ -20,7 +20,7 @@ func sourceIndexCoverageObserver(ctx context.Context, hub events.EventHub) func(
 		}
 		status := change.Status
 		_ = hub.Publish(ctx, api.EventTopicSourceIndex,
-			events.PublishKey{Project: change.ProjectID},
+			events.PublishKey{Project: change.ProjectID, Facet: change.RootID, EntityRevision: status.Revision},
 			api.SourceIndexCoverageEvent{
 				ProjectID:         change.ProjectID,
 				RootID:            change.RootID,

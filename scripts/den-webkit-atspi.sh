@@ -54,10 +54,23 @@ image_tag() {
 
 # Echoes the tag of the release's image, building it when missing.
 ensure_image() {
-  local tag
+  local tag build_log status=0
   tag="$(image_tag "$1")"
   if ! "${RUNTIME}" image inspect "${tag}" >/dev/null 2>&1; then
-    "${RUNTIME}" build -t "${tag}" -f "${IMAGES}/$1.Containerfile" "${IMAGES}" >>"${PW_TEST_STAGE_PROGRESS:-/dev/null}" 2>&1 || return 1
+    build_log="$(mktemp)"
+    if [[ -n "${PW_TEST_STAGE_PROGRESS:-}" ]]; then
+      "${RUNTIME}" build -t "${tag}" -f "${IMAGES}/$1.Containerfile" "${IMAGES}" 2>&1 \
+        | tee -a "${PW_TEST_STAGE_PROGRESS}" >"${build_log}" || status=$?
+    else
+      "${RUNTIME}" build -t "${tag}" -f "${IMAGES}/$1.Containerfile" "${IMAGES}" \
+        >"${build_log}" 2>&1 || status=$?
+    fi
+    if ((status != 0)); then
+      cat "${build_log}" >&2
+      rm -f "${build_log}"
+      return "${status}"
+    fi
+    rm -f "${build_log}"
   fi
   echo "${tag}"
 }

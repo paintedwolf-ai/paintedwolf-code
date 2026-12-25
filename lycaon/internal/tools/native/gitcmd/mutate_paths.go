@@ -3,6 +3,7 @@ package gitcmd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -49,7 +50,10 @@ func resolveCommandDir(ctx context.Context, p Prepared, stderr io.Writer, write 
 // commandDir is the directory the command's -C options name, unbound; the
 // command binds it before it runs anything there.
 func (p Prepared) commandDir() string {
-	dir := p.paths.Cwd().Abs
+	var dir string
+	if p.paths != nil {
+		dir = p.paths.Cwd().Abs
+	}
 	for _, next := range p.command.dirs {
 		if filepath.IsAbs(next) {
 			dir = next
@@ -68,8 +72,11 @@ func resolveCommandRepo(ctx context.Context, p Prepared, tc tools.ToolContext, s
 	if err != nil || status != 0 {
 		return "", gitrepo.Repo{}, status, err
 	}
-	repo, ok := gitrepo.Discover(dir)
-	if !ok {
+	repo, err := gitrepo.Discover(dir)
+	if err != nil && !errors.Is(err, gitrepo.ErrNotRepository) {
+		return "", gitrepo.Repo{}, 0, err
+	}
+	if err != nil {
 		if !write && tc.Effects.GitNoRepository != nil && strings.TrimSpace(tc.Source.WorkerBranchRoot) != "" {
 			tc.Effects.GitNoRepository.Store(true)
 		}

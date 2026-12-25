@@ -229,9 +229,9 @@ func (m *gitBranchManager) RemoveStaleWorktreeRegistration(ctx context.Context, 
 		return fmt.Errorf("stat worktree path: %w", statErr)
 	}
 
-	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.CommonDir == "" {
-		return fmt.Errorf("%w: %s", ErrNotRepository, dir)
+	repo, err := gitrepo.Discover(dir)
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, dir)
 	}
 	worktreesAdminRoot := filepath.Join(repo.CommonDir, "worktrees")
 	entries, err := os.ReadDir(worktreesAdminRoot)
@@ -249,7 +249,7 @@ func (m *gitBranchManager) RemoveStaleWorktreeRegistration(ctx context.Context, 
 			continue
 		}
 		adminDir := filepath.Join(worktreesAdminRoot, entry.Name())
-		rawGitdir, readErr := os.ReadFile(filepath.Join(adminDir, "gitdir"))
+		rawGitdir, readErr := gitrepo.File(filepath.Join(adminDir, "gitdir")).Read(gitrepo.MaxRefBytes)
 		if readErr != nil {
 			continue
 		}

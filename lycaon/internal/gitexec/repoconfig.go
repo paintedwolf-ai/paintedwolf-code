@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -72,8 +71,8 @@ var executableSubsectionFamilies = []executableSubsectionFamily{
 
 // auditRepoConfig rejects executable settings from the discovered repository.
 func (e execution) auditRepoConfig(ctx context.Context, dir string) error {
-	repo, inRepo := gitrepo.Discover(dir)
-	if !inRepo {
+	repo, err := gitrepo.Discover(dir)
+	if errors.Is(err, gitrepo.ErrNotRepository) {
 		return nil
 	}
 	cacheKey, needsAudit := repoAuditCacheKey(repo)
@@ -121,7 +120,7 @@ func repoAuditCacheKey(repo gitrepo.Repo) (string, bool) {
 		sum.Write([]byte{0})
 		sum.Write([]byte(strconv.Itoa(i)))
 		sum.Write([]byte{0})
-		raw, err := os.ReadFile(path)
+		raw, err := gitrepo.File(path).Read(gitrepo.MaxConfigBytes)
 		switch {
 		case err == nil:
 			if strings.Contains(strings.ToLower(string(raw)), "include") {

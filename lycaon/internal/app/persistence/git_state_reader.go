@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"context"
+	"errors"
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -19,8 +20,10 @@ type gitStateReader struct {
 var _ sourceledger.GitStateReader = gitStateReader{}
 
 func (r gitStateReader) HeadState(ctx context.Context, rootAbs string) gitstate.State {
-	if _, ok := gitrepo.Discover(rootAbs); !ok {
+	if _, err := gitrepo.Discover(rootAbs); errors.Is(err, gitrepo.ErrNotRepository) {
 		return gitstate.State{Repo: gitstate.RepoAbsent}
+	} else if err != nil {
+		return gitstate.State{Repo: gitstate.RepoUnreadable}
 	}
 	head, err := git.ReadHeadSHA(rootAbs)
 	if err != nil {

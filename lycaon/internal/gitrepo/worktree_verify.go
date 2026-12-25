@@ -127,8 +127,8 @@ func anchorAttachment(rootID, rootPath string) (trustedAttachment, bool) {
 	if info, err := os.Stat(rootCanon); err != nil || !info.IsDir() {
 		return trustedAttachment{}, false
 	}
-	repoRoot := FindRoot(rootCanon)
-	if repoRoot == "" {
+	repoRoot, err := findRoot(rootCanon)
+	if err != nil {
 		return trustedAttachment{}, false
 	}
 	gitDir, commonDir, ok := resolveTrustedRepoLayout(repoRoot)
@@ -248,14 +248,13 @@ func readBoundedPointer(path, prefix string) (string, bool) {
 	if err != nil || !linfo.Mode().IsRegular() || linfo.Size() <= 0 || linfo.Size() > maxPointerBytes {
 		return "", false
 	}
-	// #nosec G304 -- caller validates containment against admitted or trusted repository paths.
-	f, err := os.Open(path)
+	f, err := File(path).Open()
 	if err != nil {
 		return "", false
 	}
 	defer func() { _ = f.Close() }()
 	finfo, err := f.Stat()
-	if err != nil || !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+	if err != nil || !os.SameFile(linfo, finfo) {
 		return "", false
 	}
 	var buf [maxPointerBytes + 1]byte

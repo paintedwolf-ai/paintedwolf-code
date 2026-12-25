@@ -29,6 +29,15 @@ func Publish(t testing.TB, ev repochange.Event) repochange.Event {
 	return got
 }
 
+// Kinds lists every kind of event, so a test over all of them meets a new one.
+func Kinds() []repochange.Kind {
+	var kinds []repochange.Kind
+	for kind := repochange.Kind(1); kind.Valid(); kind++ {
+		kinds = append(kinds, kind)
+	}
+	return kinds
+}
+
 // Touch publishes an unspecified working-tree change under root.
 func Touch(t testing.TB, root string) repochange.Event {
 	t.Helper()
