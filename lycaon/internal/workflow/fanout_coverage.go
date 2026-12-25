@@ -26,9 +26,9 @@ func (m *Fanout) WorkflowWork(ctx context.Context, sessionID, workID string) (sp
 	if err != nil {
 		return spawn.WorkflowWork{}, false, err
 	}
-	def, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok {
-		return spawn.WorkflowWork{}, false, nil
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return spawn.WorkflowWork{}, false, err
 	}
 	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
 	if err != nil {

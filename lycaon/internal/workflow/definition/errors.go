@@ -3,6 +3,8 @@ package definition
 import (
 	"errors"
 	"fmt"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type ExtendsErrorKind string
@@ -52,3 +54,5 @@ type PhaseMissingError struct{ WorkflowID, Version, Phase string }
 func (e *PhaseMissingError) Error() string {
 	return fmt.Sprintf("workflow %s@%s has no phase %q", e.WorkflowID, e.Version, e.Phase)
 }
+
+func (e *PhaseMissingError) NoticeCode() api.NoticeCode { return api.NoticeCodeWorkflowPhaseMissing }

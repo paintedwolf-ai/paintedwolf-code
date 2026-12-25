@@ -20,9 +20,9 @@ func (FailClosedGateEvaluator) PhaseGateMet(_ context.Context, manifest workflow
 	if run == nil {
 		return true, GateCheckResult{}, nil
 	}
-	def, ok := manifest.PhaseForRun(run, run.CurrentPhase)
-	if !ok {
-		return true, GateCheckResult{}, nil
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return false, GateCheckResult{}, err
 	}
 	cw := strings.TrimSpace(def.CompleteWhen)
 	switch cw {

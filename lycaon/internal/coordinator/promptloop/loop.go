@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/hostctx"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -181,7 +183,7 @@ loop:
 		}
 		if l.Control.Deps.AssertRunnable != nil {
 			if err := l.Control.Deps.AssertRunnable(turnCtx, id); err != nil {
-				if st.lastAssistantID != "" {
+				if stopsAnsweredTurn(st.lastAssistantID, err) {
 					loopExit = loopExitAssertRunnable
 					break
 				}
@@ -260,6 +262,13 @@ loop:
 
 	closeoutCtx := hostctx.WithRoundMode(ctx, id, sess.Mode)
 	return l.finalizePromptLoopRun(closeoutCtx, sess, id, profileID, userPrompt, maxIter, closeoutNudgeSent, loopExit, in, st)
+}
+
+// stopsAnsweredTurn reports whether a turn that has an answer ends with it: its
+// run was stopped. A run that could not be read was not, and ends the turn held.
+func stopsAnsweredTurn(assistantMessageID string, err error) bool {
+	var unread *noticeerr.UnreadError
+	return strings.TrimSpace(assistantMessageID) != "" && !errors.As(err, &unread)
 }
 
 // handleInterveningUserSend drains any queued user send that arrived during a

@@ -70,6 +70,14 @@ func (s *RunControl) WriteWorkflowError(w http.ResponseWriter, r *http.Request, 
 			"this run's workflow version is no longer available")
 		return
 	}
+	var missing *workflowdef.PhaseMissingError
+	if errors.As(err, &missing) {
+		slog.WarnContext(r.Context(), "Workflow of a run lacks its phase", "error", err)
+		s.responses.FailDetails(w, wire.ApiErrorCodeWorkflowPhaseMissing,
+			map[string]any{"workflow_id": missing.WorkflowID, "version": missing.Version, "phase": missing.Phase},
+			"this run's workflow does not have the phase the run is in")
+		return
+	}
 	for _, failure := range workflowFailures {
 		if errors.Is(err, failure.sentinel) {
 			s.responses.Fail(w, failure.code, failure.message)

@@ -98,8 +98,11 @@ func (m *Runs) topologyLegsUI(ctx context.Context, run *api.WorkflowRun, manifes
 // currentPhaseHasHumanApproval checks the phase shape, not persisted approval vars.
 
 func (m *Runs) attachChoiceTransitionsFromManifest(ctx context.Context, run *api.WorkflowRun, ui *api.WorkflowRunUi, vars map[string]any, manifest workflowdef.Manifest) error {
-	def, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok || len(def.Transitions) == 0 {
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return err
+	}
+	if len(def.Transitions) == 0 {
 		return nil
 	}
 	if vars == nil {

@@ -125,7 +125,8 @@ func (m *Snapshots) Project(
 		}
 		snap.Phases = append(snap.Phases, row)
 	}
-	if def, ok := manifest.PhaseForRun(active, active.CurrentPhase); ok {
+	// A frame is refused before it gets here when the run's phase is missing.
+	if def, err := manifest.CurrentPhase(active); err == nil {
 		snap.PhaseOwesReport = workflowdef.PhaseHasGate(def, "topology_report_delivered")
 		snap.ReportDocumentEnabled = manifest.ReportEnabled() && snap.PhaseOwesReport
 		snap.CloseoutRetries = def.CloseoutRetries

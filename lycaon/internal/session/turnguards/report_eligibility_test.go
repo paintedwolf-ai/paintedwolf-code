@@ -41,11 +41,8 @@ func (s stubParentState) ForSession(context.Context, *api.Session) surface.Imple
 }
 
 func (s stubParentState) ForSessionWithReading(ctx context.Context, sess *api.Session) workeroutcomes.SessionReading {
-	sr := workeroutcomes.SessionReading{
-		State:     s.state,
-		Parent:    s.reading,
-		ParentErr: s.err,
-	}
+	s.state.WorkersUnread = s.err
+	sr := workeroutcomes.SessionReading{State: s.state, Parent: s.reading}
 	if s.progress != nil && sess != nil {
 		sr.Progress, sr.ProgressErr = s.progress.Snapshot(ctx, sess.ID)
 	}
@@ -106,13 +103,14 @@ func TestCheckReportEligibility_OutOfRangeProgressVersionFailsClosed(t *testing.
 
 type stubReportPhasePolicy struct {
 	WorkflowPolicy
-	state         workflowfacts.WorkflowPhaseGuardState
+	state         workflowfacts.ReportPhase
+	readErr       error
 	closeoutGate  workflowfacts.WorkflowCloseoutGateState
 	completionErr error
 }
 
-func (s stubReportPhasePolicy) ActivePhaseGuardState(context.Context, string) workflowfacts.WorkflowPhaseGuardState {
-	return s.state
+func (s stubReportPhasePolicy) ReportPhase(context.Context, string) (workflowfacts.ReportPhase, error) {
+	return s.state, s.readErr
 }
 
 func (s stubReportPhasePolicy) ActiveCloseoutGateState(context.Context, string) (workflowfacts.WorkflowCloseoutGateState, error) {
@@ -423,11 +421,7 @@ func TestCheckReportEligibility_WorkflowReportPhaseAccounting(t *testing.T) {
 	}.WithDocumentVersion(2)
 	reportPhasePolicy := &WorkflowDomains{
 		Policy: stubReportPhasePolicy{
-			state: workflowfacts.WorkflowPhaseGuardState{
-				Phase:                 "report",
-				ReportPhaseDeclared:   true,
-				ReportCloseoutPending: false,
-			},
+			state: workflowfacts.ReportPhase{Phase: "report", Declared: true},
 		},
 	}
 	history := []api.Message{
@@ -474,5 +468,12 @@ func TestCheckReportEligibility_WorkflowReportPhaseAccounting(t *testing.T) {
 	dispUnacc := svcUnacc.CheckReportEligibility(t.Context(), sessUnacc, history, "implement_investigate", nil)
 	if dispUnacc == nil || dispUnacc.IsSideReply() || dispUnacc.Status != promptresult.EligibilityStatusBlocked {
 		t.Fatalf("unaccounted worker in report phase must still block (not side reply), got %+v", dispUnacc)
+	}
+	for _, unread := range []error{nil, errors.New("run unreadable")} {
+		svcUnacc.SetWorkflow(&WorkflowDomains{Policy: stubReportPhasePolicy{readErr: unread}})
+		got := svcUnacc.CheckReportEligibility(t.Context(), sessUnacc, history, "implement_investigate", nil)
+		if got == nil || got.IsSideReply() != (unread == nil) {
+			t.Fatalf("side reply with report phase read %v = %+v", unread, got)
+		}
 	}
 }
