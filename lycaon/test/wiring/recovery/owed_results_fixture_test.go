@@ -344,20 +344,63 @@ func requireTurnsToRun(t *testing.T, h *wiring.Harness, sessionID string) {
 	}
 }
 
+// owedBeforeStart names the finishes that only the start of the host asks for:
+// each is owed, starts a turn, and its work was delivered by an earlier process.
+// The start has asked for them when it returns. For any other finish the work
+// that is still to be delivered asks.
+func owedBeforeStart(t *testing.T, h *wiring.Harness, sessionID string) []string {
+	t.Helper()
+	return openOwed(t, h, sessionID, `AND starts_turn = 1 AND (kind = 'scan' OR EXISTS (
+		SELECT 1 FROM worker_outcome_deliveries d WHERE d.worker_job_id = owed_results.source_id))`)
+}
+
+func openAmong(t *testing.T, h *wiring.Harness, sessionID string, names []string) []string {
+	t.Helper()
+	return slices.DeleteFunc(openOwed(t, h, sessionID, ""), func(name string) bool { return !slices.Contains(names, name) })
+}
+
+func openOwed(t *testing.T, h *wiring.Harness, sessionID, filter string) []string {
+	t.Helper()
+	var names string
+	testutil.FailErr(t, "name what is still owed", h.DB.QueryRowContext(t.Context(),
+		`SELECT coalesce(group_concat(kind || ' ' || source_id || ' ' || attempt, char(10)), '') FROM owed_results
+		 WHERE session_id = ? AND closed_at IS NULL `+filter, sessionID).Scan(&names))
+	if names == "" {
+		return nil
+	}
+	return strings.Split(names, "\n")
+}
+
 // continueOwed waits until a restarted session was shown what it is owed. A
 // person's turn that ended before the model answered waits for the person, and
 // so does everything after it; the person then goes on.
-func continueOwed(t *testing.T, h *wiring.Harness, sessionID string, last owedresults.Kind) {
+func continueOwed(t *testing.T, h *wiring.Harness, sessionID string, last owedresults.Kind, left []string) {
 	t.Helper()
 	var stopped int
-	testutil.WaitFor(t, "the session is shown what it is owed or waits for the person", func() bool {
-		requireNoFailedTurn(t, h, sessionID)
-		requireTurnsToRun(t, h, sessionID)
+	shown := func() bool {
 		all, open := owedCounts(t, h, sessionID)
 		testutil.FailErr(t, "read the last turn", h.DB.QueryRowContext(t.Context(),
 			`SELECT count(*) FROM session_turn_heads head JOIN turns turn ON turn.id = head.turn_id
 			 WHERE head.session_id = ? AND turn.origin = 'user' AND turn.status = 'interrupted'`, sessionID).Scan(&stopped))
 		return all > 0 && stopped > 0 || open == 0 && owedRowExists(t, h, sessionID, last)
+	}
+	testutil.WaitFor(t, "the session is shown what it is owed or waits for the person", func() bool {
+		requireNoFailedTurn(t, h, sessionID)
+		requireTurnsToRun(t, h, sessionID)
+		if shown() {
+			return true
+		}
+		if len(openAmong(t, h, sessionID, left)) == 0 {
+			return false
+		}
+		testutil.FailErr(t, "let the host come to rest", h.Server.WaitForBackground(t.Context()))
+		if shown() {
+			return true
+		}
+		if lost := openAmong(t, h, sessionID, left); len(lost) != 0 {
+			t.Fatalf("the restarted host is at rest and nothing will show the session %v", lost)
+		}
+		return false
 	})
 	if stopped > 0 {
 		_, err := h.Sessions.Manager.Submissions.Prompt(h.OwnerCtx(t, t.Context()), sessionID, "Go on.")

@@ -208,8 +208,9 @@ func runOwedBootChild(t *testing.T, scenario owedScenario, dir string) {
 			model.work.Open()
 			model.turn.Open()
 			h := wiring.BuildForTestAt(t, dir, model.options()...)
+			left := owedBeforeStart(t, h, string(session))
 			h.Start(t)
-			continueOwed(t, h, string(session), scenario.kind.last())
+			continueOwed(t, h, string(session), scenario.kind.last(), left)
 		})
 		writeCrashJSON(t, filepath.Join(dir, name), dumpStore(t, filepath.Join(dir, crashStore)))
 	}

@@ -145,9 +145,11 @@ func TestPromptThatOpenedNothingWaitsAfterRestart(t *testing.T) {
 		worker = "worker"
 		watch  = "watch run"
 	)
-	for _, origin := range []PromptSubmissionOrigin{
-		PromptSubmissionOriginUser, PromptSubmissionOriginLoopWake, PromptSubmissionOriginWorkerCloseout, PromptSubmissionOriginGroundingRetry,
-	} {
+	for _, turn := range AllTurnOriginValues() {
+		origin := PromptSubmissionOrigin(turn)
+		if !origin.Valid() {
+			continue // A worker's round starts from its job, without a prompt.
+		}
 		for _, asked := range []string{chat, worker, watch} {
 			for _, taken := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/taken=%v", origin, asked, taken), func(t *testing.T) {
