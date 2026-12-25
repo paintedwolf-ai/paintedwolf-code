@@ -1,6 +1,7 @@
 package gitcmd
 
 import (
+	"context"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -47,7 +48,7 @@ func (o *Owners) Resolve(argv commandprogram.Fields) (string, bool) {
 // PrepareGit serves the git umbrella command: it resolves the subcommand
 // and binds it, or refuses a Git form these owners do not run. nested runs
 // git bisect run's check as a child of this request; nil disables run.
-func (o *Owners) PrepareGit(paths *projectpaths.ProgramPaths, filesystem *mutation.Owners, nested commandprogram.NestedCommand, request commandprogram.OperationRequest) (Prepared, error) {
+func (o *Owners) PrepareGit(ctx context.Context, paths *projectpaths.ProgramPaths, filesystem *mutation.Owners, nested commandprogram.NestedCommand, request commandprogram.OperationRequest) (Prepared, error) {
 	name, ok := o.Resolve(request.Argv)
 	if _, served := o.specs[name]; !ok || !served {
 		if err := ValidateGlobalConfig(request.Argv); err != nil {
@@ -57,8 +58,18 @@ func (o *Owners) PrepareGit(paths *projectpaths.ProgramPaths, filesystem *mutati
 	}
 	request.OperationID = name
 	prepared, err := o.Prepare(paths, filesystem, request)
+	if err != nil {
+		return Prepared{}, err
+	}
 	prepared.nested = nested
-	return prepared, err
+	objects, err := prepared.unplacedObjects(ctx)
+	if err != nil {
+		return Prepared{}, err
+	}
+	for _, file := range objects {
+		prepared.Review.PathTargets = append(prepared.Review.PathTargets, commandprogram.PathTarget{Path: file})
+	}
+	return prepared, nil
 }
 
 // unsupported refuses a Git form with the forms this command language runs.

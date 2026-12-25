@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -76,6 +77,11 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 		base.What = withDetail(base.What, "this MCP tool has no active approval")
 	case api.GateUserRule:
 		base.What = withDetail(base.What, "your approval rule asks about this")
+		for _, path := range citedValues(decision, gate.FactKeyFilePath) {
+			if object, stored := gitrepo.StoredObject(path); stored {
+				base.What = withDetail(base.What, "Git object "+object[:12]+" belongs to no file the app knows")
+			}
+		}
 		base.What = withFileNote(base.What, decision, 1)
 	case api.GateExplicitApprovalRequest:
 		base.What = withDetail(base.What, "this action explicitly requested your approval")

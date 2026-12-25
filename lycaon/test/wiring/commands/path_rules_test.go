@@ -44,18 +44,19 @@ type coveredCall struct {
 }
 
 // trackedCalls are the forms of every Git command that reads and takes a PATH.
-// {h} is the repository and {r} the file's path in it.
+// {h} is the repository, {r} the file's path in it, {o} the object HEAD holds
+// there and {t} that of its folder.
 var trackedCalls = map[string][]string{
 	"git status":    {"status -- '{r}'", "status '{r}'"},
-	"git diff":      {"diff HEAD -- '{r}'", "diff '{r}'", "diff HEAD:notes.txt 'HEAD:{r}'"},
-	"git log":       {"log -p -- '{r}'", "log -p '{r}'"},
-	"git show":      {"show 'HEAD:{r}'", "show ':{r}'", "show HEAD -- '{r}'"},
+	"git diff":      {"diff HEAD -- '{r}'", "diff '{r}'", "diff HEAD:notes.txt 'HEAD:{r}'", "diff HEAD:notes.txt {o}", "diff HEAD -- ':(top){r}'"},
+	"git log":       {"log -p -- '{r}'", "log -p '{r}'", "log -p -- 'data/s*s/target.json'"},
+	"git show":      {"show 'HEAD:{r}'", "show ':{r}'", "show HEAD -- '{r}'", "show {o}"},
 	"git blame":     {"blame '{r}'", "blame HEAD -- '{r}'", "blame '{r}' HEAD"},
 	"git ls-files":  {"ls-files -s '{r}'"},
-	"git grep":      {"grep canary -- '{r}'", "grep canary HEAD -- '{r}'"},
+	"git grep":      {"grep canary -- '{r}'", "grep canary HEAD -- '{r}'", "grep canary {t}"},
 	"git shortlog":  {"shortlog HEAD -- '{r}'"},
 	"git ls-tree":   {"ls-tree HEAD '{r}'"},
-	"git cat-file":  {"cat-file -p 'HEAD:{r}'"},
+	"git cat-file":  {"cat-file -p 'HEAD:{r}'", "cat-file -p {o}"},
 	"git rev-parse": {"rev-parse 'HEAD:{r}'"},
 }
 
@@ -246,7 +247,12 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 	}
 	args := c.bind(file, dir)
 	if program, ok := args["command"].(string); ok {
-		args["command"] = strings.NewReplacer("{h}", holder, "{r}", "data/secrets/target.json").Replace(program)
+		names := []string{"{h}", holder, "{r}", "data/secrets/target.json"}
+		if c.tracked {
+			object := func(name string) string { return strings.TrimSpace(gittest.Run(t, holder, "rev-parse", name)) }
+			names = append(names, "{o}", object("HEAD:data/secrets/target.json"), "{t}", object("HEAD:data/secrets"))
+		}
+		args["command"] = strings.NewReplacer(names...).Replace(program)
 	}
 	call("witness-1", c.tool, args)
 	if _, err := os.Stat(covered); err != nil {
