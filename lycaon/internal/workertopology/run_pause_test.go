@@ -208,6 +208,9 @@ func (f *canceledRun) end(status api.WorkflowRunStatus) {
 	testutil.FailErr(f.t, "read the run", err)
 	now := time.Now().UTC()
 	run.Status, run.CompletedAt, run.UpdatedAt = status, &now, now
+	if status == api.WorkflowRunStatusFailed {
+		run.Failure = &api.WorkflowFailure{Code: "FIXTURE", Message: "fixture"}
+	}
 	testutil.FailErr(f.t, "end the run", f.mgr.Store.Commands.CommitCommand(f.t.Context(), run, runstate.CommandMutation{
 		OperationID: "end", Kind: "end", InputDigest: "end",
 	}))
