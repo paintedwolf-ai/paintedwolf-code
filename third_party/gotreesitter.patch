@@ -94,17 +94,17 @@
  	}
 --- a/lexer.go
 +++ b/lexer.go
-@@ -84,6 +84,10 @@ type Lexer struct {
- 	failTokenStartCol      uint32
- 	failTokenStartRangeIdx int
- 
-+	// Set by scan: the first place behind the start where a scan from the same
-+	// state can end differently. All before it repeat the scan that just ran.
-+	failRestart includedLexerCursor
+@@ -101,6 +101,10 @@ type Lexer struct {
+ 	// scan falls through to the error-run check / silent skip exactly as
+ 	// before.
+ 	errorModeRetry bool
 +
- 	// The grammar's most permissive lex state (LexModes[0], C's ERROR_STATE
- 	// mode). NextWithErrorRuns only emits an error-run token when even this
- 	// state cannot lex at a position — mirroring C, which retries failed
++	// Set by scan on failure: whether a scan from the same state fails again at
++	// every place before failTokenStartPos.
++	failRepeats bool
+ }
+ 
+ // NewLexer creates a new Lexer that will tokenize source using the given
 @@ -200,8 +204,12 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
  		if emitErrorRuns && l.hasErrorRunLexState && !l.canLexAt(l.errorRunLexState, tokenStartPos, tokenStartRow, tokenStartCol, &lookaheadEndByte) {
  			return l.errorRunToken(&lookaheadEndByte)
@@ -133,33 +133,48 @@
  func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
  	// work-count-assembly: raw main-lexer invocation seam
  	workCountRecordRawMainLexerInvocation()
-+	l.failRestart = includedLexerCursor{pos: startPos, row: startRow, col: startCol}
++	l.failRepeats = false
  	curState := int32(startState)
  	if curState < 0 || int(curState) >= len(l.states) {
  		return Token{}, false
-@@ -403,6 +412,9 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
+@@ -303,6 +312,7 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
+ 	tokenStartRow := startRow
+ 	tokenStartCol := startCol
+ 	skippedPrefix := false
++	repeats := true
+ 
+ 	// Track the last accepting state.
+ 	acceptPos := -1
+@@ -403,6 +413,8 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
  
  		if skipTransition {
  			// tree-sitter SKIP(state) consumes and resets token start.
-+			if l.failRestart.pos == scanPos-size && (curState == int32(startState) || l.skipTarget(int32(startState), r) == nextState) {
-+				l.failRestart = includedLexerCursor{pos: scanPos, row: scanRow, col: scanCol}
-+			}
++			repeats = repeats && tokenStartPos == scanPos-size &&
++				(curState == int32(startState) || l.skipTarget(int32(startState), r) == nextState)
  			skippedPrefix = true
  			tokenStartPos = scanPos
  			tokenStartRow = scanRow
-@@ -526,6 +538,37 @@ func (l *Lexer) lookaheadEndByteAt(pos int, inspectInvalid bool) uint32 {
+@@ -450,6 +462,7 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
+ 		l.failTokenStartRow = tokenStartRow
+ 		l.failTokenStartCol = tokenStartCol
+ 		l.failTokenStartRangeIdx = 0
++		l.failRepeats = repeats
+ 		return Token{lexerLookaheadEndByte: lookaheadEndByte}, false
+ 	}
+ 
+@@ -526,6 +539,37 @@ func (l *Lexer) lookaheadEndByteAt(pos int, inspectInvalid bool) uint32 {
  	return uint32(frontier)
  }
  
 +// skipFailedScan moves on to the next place where the scan that just failed
 +// can end differently, which is at least one rune further.
 +func (l *Lexer) skipFailedScan() {
-+	if l.failRestart.pos <= l.pos {
++	if !l.failRepeats || l.failTokenStartPos <= l.pos {
 +		l.skipOneRune()
 +		return
 +	}
-+	l.pos, l.row, l.col = l.failRestart.pos, l.failRestart.row, l.failRestart.col
-+	l.includedRangeIdx = l.failRestart.rangeIdx
++	l.pos, l.row, l.col = l.failTokenStartPos, l.failTokenStartRow, l.failTokenStartCol
++	l.includedRangeIdx = l.failTokenStartRangeIdx
 +}
 +
 +// skipTarget returns the state that a skip transition of state leads to for r,
@@ -187,15 +202,23 @@
  	if len(l.includedRanges) != 0 {
 --- a/lexer_included_ranges.go
 +++ b/lexer_included_ranges.go
-@@ -293,6 +293,7 @@ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol
- 	startPos = scanCursor.pos
- 	startRow = scanCursor.row
+@@ -278,6 +278,7 @@ func (l *Lexer) tokenText(start, end int) string {
+ // scanIncluded keeps the DFA state when the source cursor crosses a range gap.
+ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
+ 	workCountRecordRawMainLexerInvocation()
++	l.failRepeats = false
+ 	curState := int32(startState)
+ 	if curState < 0 || int(curState) >= len(l.states) {
+ 		return Token{}, false
+@@ -295,6 +296,7 @@ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol
  	startCol = scanCursor.col
-+	l.failRestart = scanCursor
  	tokenStart := scanCursor
  	skippedPrefix := false
++	repeats := true
  
-@@ -379,10 +380,14 @@ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol
+ 	acceptProgressPos := -1
+ 	acceptPos := -1
+@@ -379,10 +381,13 @@ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol
  			break
  		}
  
@@ -204,15 +227,22 @@
  			break
  		}
  		if skipTransition {
-+			if l.failRestart == read && (curState == int32(startState) || l.skipTarget(int32(startState), r) == nextState) {
-+				l.failRestart = scanCursor
-+			}
++			repeats = repeats && tokenStart == read &&
++				(curState == int32(startState) || l.skipTarget(int32(startState), r) == nextState)
  			skippedPrefix = true
  			tokenStart = scanCursor
  			acceptProgressPos = -1
+@@ -415,6 +420,7 @@ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol
+ 		l.failTokenStartRow = tokenStart.row
+ 		l.failTokenStartCol = tokenStart.col
+ 		l.failTokenStartRangeIdx = tokenStart.rangeIdx
++		l.failRepeats = repeats
+ 		return Token{lexerLookaheadEndByte: lookaheadEndByte}, false
+ 	}
+ 
 --- a/lexer_test.go
 +++ b/lexer_test.go
-@@ -626,3 +626,64 @@ func TestRejectsAccidentalZeroWidthVisibleAccept(t *testing.T) {
+@@ -626,3 +626,67 @@ func TestRejectsAccidentalZeroWidthVisibleAccept(t *testing.T) {
  		t.Fatalf("got token sym=%d %d-%d, want ':' token 0-1", tok.Symbol, tok.StartByte, tok.EndByte)
  	}
  }
@@ -272,8 +302,11 @@
 +	for _, included := range [][]Range{nil, {{StartByte: 0, EndByte: 7, EndPoint: Point{Column: 7}}}} {
 +		lex := NewLexer(skipDFA(), append(blanks, '@'))
 +		lex.setIncludedRanges(included)
-+		if _, ok := lex.scan(0, 0, 0, 0); ok || lex.failRestart.pos != len(blanks) {
-+			t.Fatalf("a failed scan goes on at byte %d, want %d", lex.failRestart.pos, len(blanks))
++		if _, ok := lex.scan(0, 0, 0, 0); ok {
++			t.Fatal("the scan did not fail")
++		}
++		if lex.skipFailedScan(); lex.pos != len(blanks) {
++			t.Fatalf("goes on at byte %d, want %d", lex.pos, len(blanks))
 +		}
 +	}
 +}

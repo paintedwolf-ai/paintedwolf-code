@@ -278,6 +278,7 @@ func (l *Lexer) tokenText(start, end int) string {
 // scanIncluded keeps the DFA state when the source cursor crosses a range gap.
 func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
 	workCountRecordRawMainLexerInvocation()
+	l.failRepeats = false
 	curState := int32(startState)
 	if curState < 0 || int(curState) >= len(l.states) {
 		return Token{}, false
@@ -293,9 +294,9 @@ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol
 	startPos = scanCursor.pos
 	startRow = scanCursor.row
 	startCol = scanCursor.col
-	l.failRestart = scanCursor
 	tokenStart := scanCursor
 	skippedPrefix := false
+	repeats := true
 
 	acceptProgressPos := -1
 	acceptPos := -1
@@ -385,9 +386,8 @@ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol
 			break
 		}
 		if skipTransition {
-			if l.failRestart == read && (curState == int32(startState) || l.skipTarget(int32(startState), r) == nextState) {
-				l.failRestart = scanCursor
-			}
+			repeats = repeats && tokenStart == read &&
+				(curState == int32(startState) || l.skipTarget(int32(startState), r) == nextState)
 			skippedPrefix = true
 			tokenStart = scanCursor
 			acceptProgressPos = -1
@@ -420,6 +420,7 @@ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol
 		l.failTokenStartRow = tokenStart.row
 		l.failTokenStartCol = tokenStart.col
 		l.failTokenStartRangeIdx = tokenStart.rangeIdx
+		l.failRepeats = repeats
 		return Token{lexerLookaheadEndByte: lookaheadEndByte}, false
 	}
 

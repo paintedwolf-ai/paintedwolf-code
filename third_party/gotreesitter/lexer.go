@@ -84,10 +84,6 @@ type Lexer struct {
 	failTokenStartCol      uint32
 	failTokenStartRangeIdx int
 
-	// Set by scan: the first place behind the start where a scan from the same
-	// state can end differently. All before it repeat the scan that just ran.
-	failRestart includedLexerCursor
-
 	// The grammar's most permissive lex state (LexModes[0], C's ERROR_STATE
 	// mode). NextWithErrorRuns only emits an error-run token when even this
 	// state cannot lex at a position — mirroring C, which retries failed
@@ -105,6 +101,10 @@ type Lexer struct {
 	// scan falls through to the error-run check / silent skip exactly as
 	// before.
 	errorModeRetry bool
+
+	// Set by scan on failure: whether a scan from the same state fails again at
+	// every place before failTokenStartPos.
+	failRepeats bool
 }
 
 // NewLexer creates a new Lexer that will tokenize source using the given
@@ -299,7 +299,7 @@ func (l *Lexer) scan(startState uint32, startPos int, startRow, startCol uint32)
 func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
 	// work-count-assembly: raw main-lexer invocation seam
 	workCountRecordRawMainLexerInvocation()
-	l.failRestart = includedLexerCursor{pos: startPos, row: startRow, col: startCol}
+	l.failRepeats = false
 	curState := int32(startState)
 	if curState < 0 || int(curState) >= len(l.states) {
 		return Token{}, false
@@ -312,6 +312,7 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
 	tokenStartRow := startRow
 	tokenStartCol := startCol
 	skippedPrefix := false
+	repeats := true
 
 	// Track the last accepting state.
 	acceptPos := -1
@@ -412,9 +413,8 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
 
 		if skipTransition {
 			// tree-sitter SKIP(state) consumes and resets token start.
-			if l.failRestart.pos == scanPos-size && (curState == int32(startState) || l.skipTarget(int32(startState), r) == nextState) {
-				l.failRestart = includedLexerCursor{pos: scanPos, row: scanRow, col: scanCol}
-			}
+			repeats = repeats && tokenStartPos == scanPos-size &&
+				(curState == int32(startState) || l.skipTarget(int32(startState), r) == nextState)
 			skippedPrefix = true
 			tokenStartPos = scanPos
 			tokenStartRow = scanRow
@@ -462,6 +462,7 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
 		l.failTokenStartRow = tokenStartRow
 		l.failTokenStartCol = tokenStartCol
 		l.failTokenStartRangeIdx = 0
+		l.failRepeats = repeats
 		return Token{lexerLookaheadEndByte: lookaheadEndByte}, false
 	}
 
@@ -541,12 +542,12 @@ func (l *Lexer) lookaheadEndByteAt(pos int, inspectInvalid bool) uint32 {
 // skipFailedScan moves on to the next place where the scan that just failed
 // can end differently, which is at least one rune further.
 func (l *Lexer) skipFailedScan() {
-	if l.failRestart.pos <= l.pos {
+	if !l.failRepeats || l.failTokenStartPos <= l.pos {
 		l.skipOneRune()
 		return
 	}
-	l.pos, l.row, l.col = l.failRestart.pos, l.failRestart.row, l.failRestart.col
-	l.includedRangeIdx = l.failRestart.rangeIdx
+	l.pos, l.row, l.col = l.failTokenStartPos, l.failTokenStartRow, l.failTokenStartCol
+	l.includedRangeIdx = l.failTokenStartRangeIdx
 }
 
 // skipTarget returns the state that a skip transition of state leads to for r,

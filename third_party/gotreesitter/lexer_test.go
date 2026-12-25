@@ -682,8 +682,11 @@ func TestFailedScanOfBlanksIsNotRepeated(t *testing.T) {
 	for _, included := range [][]Range{nil, {{StartByte: 0, EndByte: 7, EndPoint: Point{Column: 7}}}} {
 		lex := NewLexer(skipDFA(), append(blanks, '@'))
 		lex.setIncludedRanges(included)
-		if _, ok := lex.scan(0, 0, 0, 0); ok || lex.failRestart.pos != len(blanks) {
-			t.Fatalf("a failed scan goes on at byte %d, want %d", lex.failRestart.pos, len(blanks))
+		if _, ok := lex.scan(0, 0, 0, 0); ok {
+			t.Fatal("the scan did not fail")
+		}
+		if lex.skipFailedScan(); lex.pos != len(blanks) {
+			t.Fatalf("goes on at byte %d, want %d", lex.pos, len(blanks))
 		}
 	}
 }
