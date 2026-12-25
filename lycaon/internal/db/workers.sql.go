@@ -156,6 +156,23 @@ func (q *Queries) BindWorkerChildByJob(ctx context.Context, arg BindWorkerChildB
 	return result.RowsAffected()
 }
 
+const closePlannedRunWorkers = `-- name: ClosePlannedRunWorkers :exec
+UPDATE workers SET closed_at = ?1, closed_reason = ?2, updated_at = ?1
+WHERE workflow_run_id = ?3 AND closed_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id)
+`
+
+type ClosePlannedRunWorkersParams struct {
+	ClosedAt      sql.NullString `json:"closed_at"`
+	ClosedReason  string         `json:"closed_reason"`
+	WorkflowRunID sql.NullString `json:"workflow_run_id"`
+}
+
+func (q *Queries) ClosePlannedRunWorkers(ctx context.Context, arg ClosePlannedRunWorkersParams) error {
+	_, err := q.db.ExecContext(ctx, closePlannedRunWorkers, arg.ClosedAt, arg.ClosedReason, arg.WorkflowRunID)
+	return err
+}
+
 const closeWorker = `-- name: CloseWorker :execrows
 UPDATE workers SET closed_at = ?1, closed_reason = ?2, updated_at = ?1
 WHERE id = ?3 AND closed_at IS NULL
@@ -266,6 +283,18 @@ func (q *Queries) CountWorkerUnhandledResults(ctx context.Context, workerID stri
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const deletePlannedRunWorkerProducerDependencies = `-- name: DeletePlannedRunWorkerProducerDependencies :exec
+DELETE FROM worker_dependencies
+WHERE producer_worker_id IS NOT NULL
+  AND worker_id IN (SELECT id FROM workers WHERE workflow_run_id = ?1 AND closed_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = worker_dependencies.worker_id)
+`
+
+func (q *Queries) DeletePlannedRunWorkerProducerDependencies(ctx context.Context, workflowRunID sql.NullString) error {
+	_, err := q.db.ExecContext(ctx, deletePlannedRunWorkerProducerDependencies, workflowRunID)
+	return err
 }
 
 const deleteRoundlessWorker = `-- name: DeleteRoundlessWorker :execrows
@@ -1887,60 +1916,6 @@ func (q *Queries) ListUnaccountedWorkerResultJobs(ctx context.Context, arg ListU
 			return nil, err
 		}
 		items = append(items, job_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listUnreadRoundInstructions = `-- name: ListUnreadRoundInstructions :many
-SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
-       m.body, m.artifact_ref, m.reply_to_seq, m.needs_reply, m.operation_id, m.created_at
-FROM worker_rounds r
-JOIN workers w ON w.id = r.worker_id
-JOIN worker_messages m ON m.worker_id = r.worker_id AND m.round_ordinal = r.ordinal
-WHERE r.job_id = ?1 AND m.recipient_role = 'worker'
-  AND m.seq > COALESCE(r.instruction_last_seq, 0)
-  AND m.seq > COALESCE((
-      SELECT MAX(md.delivered_through_seq)
-      FROM worker_message_deliveries md
-      WHERE md.worker_id = w.id AND md.recipient_session_id = w.child_session_id
-  ), 0)
-ORDER BY m.seq
-`
-
-// What a job's round was sent after its prompt and no request to its worker has carried.
-func (q *Queries) ListUnreadRoundInstructions(ctx context.Context, jobID string) ([]WorkerMessages, error) {
-	rows, err := q.db.QueryContext(ctx, listUnreadRoundInstructions, jobID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []WorkerMessages
-	for rows.Next() {
-		var i WorkerMessages
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkerID,
-			&i.Seq,
-			&i.SenderRole,
-			&i.SenderID,
-			&i.RecipientRole,
-			&i.RoundOrdinal,
-			&i.Body,
-			&i.ArtifactRef,
-			&i.ReplyToSeq,
-			&i.NeedsReply,
-			&i.OperationID,
-			&i.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
