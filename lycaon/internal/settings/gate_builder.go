@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/sensitivepath"
 )
 
 var (
@@ -338,6 +339,15 @@ func (b *GateBuilder) WithPins(src MCPToolPinSource) *GateBuilder {
 	return b.with(func(s *Sources) {
 		if src != nil {
 			s.Pins = src
+		}
+	})
+}
+
+// WithSensitiveLocations gives the gate the list of places and files that ask.
+func (b *GateBuilder) WithSensitiveLocations(list *sensitivepath.Catalog) *GateBuilder {
+	return b.with(func(s *Sources) {
+		if list != nil {
+			s.Locations = list
 		}
 	})
 }

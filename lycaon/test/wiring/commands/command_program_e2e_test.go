@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -43,6 +44,8 @@ type commandProgramSession struct {
 	dir     string
 	project string
 	session string
+	// job is the worker job behind the session, when it is a worker's.
+	job string
 }
 
 // newProgramHost builds the host, optionally with an approval posture.
@@ -146,6 +149,9 @@ func (p *programHost) withClientIn(t *testing.T, folders []string, open string, 
 }
 
 func (s *commandProgramSession) prompt(ctx context.Context) error {
+	if s.job != "" {
+		ctx = workercontext.WithJob(ctx, s.job)
+	}
 	_, err := s.h.Sessions.Manager.Submissions.Prompt(ctx, s.session, "run the program")
 	return err
 }

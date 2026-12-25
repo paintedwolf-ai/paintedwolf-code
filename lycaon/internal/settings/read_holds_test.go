@@ -36,7 +36,8 @@ func TestAnOpenedFolderNeverOpensASensitivePlace(t *testing.T) {
 			judge := func(opened, path string, namesOnly bool) (named, found bool) {
 				approvals := ladderGate(t)
 				approvals.sources.Locations = catalog
-				action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command"}, Scope: hitl.ActionScope{ProjectDir: "/nonexistent-project"}}
+				action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command"}, Scope: hitl.ActionScope{ProjectDir: "/nonexistent-project"},
+					Execution: hitl.ActionExecution{Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressProxy}}}
 				open(approvals, &action, opened)
 				_, found = approvals.ReadHolds(t.Context(), action).Of(hitl.FoundFile{Path: path, Named: path})
 				action.Invocation.Files, action.Invocation.ResolvedFiles = []string{path}, []string{path}

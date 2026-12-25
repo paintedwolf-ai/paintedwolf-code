@@ -159,7 +159,7 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		if bound := action.Invocation.NativePathTargets; bound != nil && bound[i].NamesOnly && !isFolder(action.Scope.ProjectDir, path) {
 			classify = g.sources.Locations.MatchName
 		}
-		if m, ok := classify(path, catalogMode); ok {
+		if m, ok := classify(path, catalogMode); ok && (filepath.IsAbs(path) || !m.SaysNothingOf(storedPath(action, paths, i))) {
 			target.Sensitive = true
 			target.CatalogID = m.ID
 			target.CatalogTitle = m.Title
@@ -180,6 +180,18 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		}
 	}
 	return targets
+}
+
+// storedPath follows links to the file an action reaches through paths[i].
+func storedPath(action hitl.ProposedAction, paths []string, i int) string {
+	path := strings.TrimSpace(paths[i])
+	if resolved := action.Invocation.ResolvedFiles; len(resolved) == len(paths) && strings.TrimSpace(resolved[i]) != "" {
+		path = strings.TrimSpace(resolved[i])
+	}
+	if !filepath.IsAbs(path) && !strings.HasPrefix(path, "~") {
+		path = filepath.Join(action.Scope.ProjectDir, path)
+	}
+	return pathgrant.Canonical(path)
 }
 
 // isFolder reports whether path, relative to root when it is not absolute, is a

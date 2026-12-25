@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -195,11 +196,18 @@ func (e *Approvals) answerForAction(ctx context.Context, action hitl.ProposedAct
 	if hitl.CheckpointAuthorizes(final) {
 		approveSecretPermission(tc.Effects.Secrets, permission)
 		recordAuthorizedCheckpoint(ctx, action, final)
-		// A lasting answer installed a grant, which a person can revoke while
-		// the program runs.
-		if review.Plan == nil && len(final.Result.GrantIDs) == 0 && explanation != nil && explanation.ProgramRead != nil {
-			tc.Files.ProgramReads.Open(hitl.ProgramReads(action, decision))
+		if review.Plan == nil {
+			openProgramReads(tc, final, action, explanation, decision)
 		}
 	}
 	return final, nil
+}
+
+// openProgramReads lets the program's later commands read what this answer
+// opened. A lasting answer installed a grant instead, which a person can revoke
+// while the program runs.
+func openProgramReads(tc tools.ToolContext, final *hitl.CheckpointResponse, action hitl.ProposedAction, explanation *hitl.ApprovalExplanation, decision *gate.Decision) {
+	if len(final.Result.GrantIDs) == 0 && explanation != nil && explanation.ProgramRead != nil {
+		tc.Files.ProgramReads.Open(hitl.ProgramReads(action, decision))
+	}
 }
