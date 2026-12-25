@@ -31,7 +31,7 @@ func readOwedRewindState(t *testing.T, database *sql.DB, sessionID string, occ o
 	return owedRewindState{exists: true, open: !closedAt.Valid, startsTurn: startsTurn == 1}
 }
 
-func seedOwedRewindFixture(t *testing.T, kind owedresults.Kind, shown bool) (*sqlStore, *api.Session, owedresults.Occurrence) {
+func seedOwedRewindFixture(t *testing.T, kind owedresults.Kind, shown bool) (*Repositories, *api.Session, owedresults.Occurrence) {
 	t.Helper()
 	ctx := t.Context()
 	st := openTurnSQLStore(t)
@@ -95,7 +95,7 @@ func seedOwedRewindFixture(t *testing.T, kind owedresults.Kind, shown bool) (*sq
 func TestRewindOwesWhatItCutButStillKnowsOf(t *testing.T) {
 	t.Parallel()
 	const showing = 2
-	rewindTo := func(t *testing.T, st *sqlStore, sessionID string, cut int) {
+	rewindTo := func(t *testing.T, st *Repositories, sessionID string, cut int) {
 		t.Helper()
 		tx, err := st.core.db.BeginTx(t.Context(), nil)
 		testutil.FailErr(t, "begin rewind", err)

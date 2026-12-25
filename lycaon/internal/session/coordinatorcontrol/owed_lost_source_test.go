@@ -73,12 +73,12 @@ func TestOwedListPerRowWorkerStandings(t *testing.T) {
 	testdbseed.InsertWorkerJob(t, database, "job-bad", "child-2")
 	_, err := database.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = 'session', status = 'complete', result_json = '{}' WHERE id = 'job-good'`)
 	testutil.FailErr(t, "mark good job", err)
-	_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = 'session', status = 'complete', result_json = '{bad' WHERE id = 'job-bad'`)
+	_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = 'session', status = 'complete', result_json = '{}' WHERE id = 'job-bad'`)
 	testutil.FailErr(t, "mark bad job", err)
 	_, err = database.ExecContext(ctx, `
 		INSERT INTO worker_rounds (worker_id, ordinal, job_id, created_at, settled_at, brief, started_by)
 		VALUES ('worker-a', 1, 'job-good', '2026-01-01T00:00:01Z', '2026-01-01T00:00:02Z', 'r1', 'dispatch'),
-		       ('worker-a', 2, 'job-bad', '2026-01-01T00:00:03Z', '2026-01-01T00:00:04Z', 'r2', 'dispatch')`)
+		       ('worker-a', 2, 'job-bad', '2026-01-01T00:00:03Z', NULL, 'r2', 'dispatch')`)
 	testutil.FailErr(t, "seed worker rounds", err)
 
 	tx, err := database.BeginTx(ctx, nil)
@@ -99,7 +99,7 @@ func TestOwedListPerRowWorkerStandings(t *testing.T) {
 		Guidance: guidance,
 		Task: func(_ context.Context, id string) (*api.WorkerTask, bool, error) {
 			if id == "job-good" {
-				return &api.WorkerTask{JobID: id, Status: api.WorkerStatusComplete}, true, nil
+				return &api.WorkerTask{ID: id, Status: api.WorkerStatusComplete}, true, nil
 			}
 			return nil, false, nil
 		},
