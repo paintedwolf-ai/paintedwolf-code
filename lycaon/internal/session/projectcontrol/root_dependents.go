@@ -79,7 +79,7 @@ func mergedFiles(changes []RootDependentOverlay) []string {
 	for _, change := range changes {
 		files = append(files, change.MergedFiles...)
 	}
-	return idset.UnionSorted(files)
+	return append([]string{}, idset.UnionSorted(files)...)
 }
 
 // Details returns the enumerated dependents for structured root_busy rejects.
@@ -137,17 +137,14 @@ func (d RootDependents) Details() map[string]any {
 		}
 		backgroundProcesses = append(backgroundProcesses, entry)
 	}
-	details := map[string]any{
+	return map[string]any{
 		"workers":              workers,
 		"overlays":             overlays,
 		"sessions":             sessions,
 		"documents":            documents,
 		"background_processes": backgroundProcesses,
+		"merged_files":         d.MergedFiles(),
 	}
-	if files := d.MergedFiles(); len(files) > 0 {
-		details["merged_files"] = files
-	}
-	return details
 }
 
 // RootDependents returns sandbox-bound work that would break if rootID were removed.

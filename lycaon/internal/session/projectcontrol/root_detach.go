@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -34,15 +33,13 @@ type StillInUseError struct {
 // MergedFiles names the files that interrupted merges leave changed, of the
 // changes given up and of the ones still open.
 func (e *StillInUseError) MergedFiles() []string {
-	return idset.UnionSorted(mergedFiles(e.GivenUp), e.Dependents.MergedFiles())
+	return mergedFiles(slices.Concat(e.GivenUp, e.Dependents.Overlays))
 }
 
 // Details returns what is left and the files that merges leave changed.
 func (e *StillInUseError) Details() map[string]any {
 	details := e.Dependents.Details()
-	if files := e.MergedFiles(); len(files) > 0 {
-		details["merged_files"] = files
-	}
+	details["merged_files"] = e.MergedFiles()
 	return details
 }
 
