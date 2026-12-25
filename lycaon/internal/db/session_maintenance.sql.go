@@ -9,35 +9,6 @@ import (
 	"context"
 )
 
-const listExistingSessionIDs = `-- name: ListExistingSessionIDs :many
-WITH requested AS (SELECT CAST(?1 AS TEXT) AS ids_json)
-SELECT sessions.id FROM sessions CROSS JOIN requested
-WHERE sessions.id IN (SELECT value FROM json_each(requested.ids_json))
-`
-
-func (q *Queries) ListExistingSessionIDs(ctx context.Context, idsJson string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listExistingSessionIDs, idsJson)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listWorkspaceNotificationSessionIDs = `-- name: ListWorkspaceNotificationSessionIDs :many
 SELECT s.id FROM project_roots r
 JOIN sessions s ON s.workspace_root_id = r.id AND s.project_id = r.project_id

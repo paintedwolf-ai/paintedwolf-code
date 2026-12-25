@@ -148,10 +148,11 @@ func registerBackgroundRunners(b *serveBuilder, app *ServeApp) {
 	}
 }
 
-// reconcileStoreCoupledStorage removes host storage of detached roots, ended
-// workers and retired scans. Project trees and drafts leave only through a
-// recorded project removal. It refuses once the store path is replaced: the registry then describes
-// another store and every tree would look orphaned.
+// reconcileStoreCoupledStorage removes host storage of removed sessions, ended
+// workers and removed scans. Each needs a record that its subject ended or was
+// removed; files the store knows nothing of stay. Project trees and drafts
+// leave only through a recorded project removal. It refuses once the store path
+// is replaced: the registry then describes another store.
 func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 	if err := b.storage.Verify(); err != nil {
 		return err
@@ -166,7 +167,9 @@ func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 			roots = append(roots, root.Path)
 		}
 	}
-	removedCheckpoints, checkpointErr := sessioncheckpoint.ReconcileRoots(b.storage.Directory, roots)
+	removedCheckpoints, checkpointErr := sessioncheckpoint.ReconcileSessions(b.storage.Directory, func(ids []string) (map[string]struct{}, error) {
+		return db.New(b.storage.Database).RemovedRecords(ctx, db.RemovedSession, ids)
+	})
 	removedCatalogs, catalogErr := sourcecatalog.Process().Trees.ReconcileTreeStores(ctx)
 	var removedSandboxes int
 	var sandboxErr error
@@ -176,7 +179,7 @@ func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 	removedSpills, spillErr := scan.ReconcileSpills(ctx, b.storage.Directory, b.scanning.Store)
 	if removedCheckpoints+removedCatalogs+removedSandboxes+removedSpills > 0 {
 		slog.InfoContext(ctx, "reconciled orphan store-coupled storage",
-			"checkpoint_roots", removedCheckpoints,
+			"session_checkpoints", removedCheckpoints,
 			"catalog_generations", removedCatalogs, "worker_sandboxes", removedSandboxes,
 			"scan_spills", removedSpills)
 	}

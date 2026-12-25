@@ -30,35 +30,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Orphan checkpoints retain file copies without a live session.
-func TestRemoveOrphanCheckpointsKeepsLiveSessionsOnly(t *testing.T) {
-	mgr, sessions := newTestManager(t)
-	dir := t.TempDir()
-	ctx := t.Context()
-	live, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create live session", err)
-	liveSessionID := live.ID
-
-	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, sessions.Checkpoints)
-	_, err = store.Open(t.Context(), liveSessionID, "anchor-live")
-	testutil.FailErr(t, "open live anchor", err)
-	dead, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create retiring session", err)
-	_, err = store.Open(ctx, dead.ID, "anchor-dead")
-	testutil.FailErr(t, "open retiring anchor", err)
-	testutil.FailErr(t, "delete session rows", sessions.Sessions.Delete(ctx, dead.ID))
-
-	if removed := mgr.Chats.Captures.RemoveOrphanCheckpoints(ctx, dir); removed != 1 {
-		t.Fatalf("removed = %d, want 1", removed)
-	}
-	if _, err := store.Load(t.Context(), liveSessionID, "anchor-live"); err != nil {
-		t.Fatalf("removed a checkpoint whose session is still live: %v", err)
-	}
-	if _, err := store.Load(t.Context(), dead.ID, "anchor-dead"); !errors.Is(err, checkpointrefs.ErrMissing) {
-		t.Fatal("orphan checkpoint survived cleanup")
-	}
-}
-
 func TestDeleteSessionRemovesCheckpoints(t *testing.T) {
 	mgr, sessionID, dir, repositories := newCheckpointTestSession(t)
 	checkpoint := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)

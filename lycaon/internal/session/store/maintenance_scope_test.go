@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestMaintenanceScopesPageLiveIDsAndRetainArchivedOwners(t *testing.T) {
+func TestNotificationOwnersArePagedWithoutArchivedSessions(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	root := t.TempDir()
 	rootID := testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, root)
@@ -38,10 +38,5 @@ func TestMaintenanceScopesPageLiveIDsAndRetainArchivedOwners(t *testing.T) {
 	}
 	if count != 269 {
 		t.Fatalf("notification count=%d want269", count)
-	}
-	exists, err := s.Sessions.ExistingSessionIDs(t.Context(), []string{"session-000", "session-001", "gone"})
-	testutil.FailErr(t, "query checkpoint ownership", err)
-	if !exists["session-000"] || !exists["session-001"] || exists["gone"] {
-		t.Fatalf("incorrect owners: %+v", exists)
 	}
 }

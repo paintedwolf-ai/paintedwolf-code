@@ -427,14 +427,15 @@ WHERE id = (SELECT worker_id FROM worker_rounds WHERE job_id = sqlc.arg(job_id))
 -- name: GetWorkerNameByJob :one
 SELECT w.name FROM worker_rounds r JOIN workers w ON w.id = r.worker_id WHERE r.job_id = ?;
 
--- name: ListOpenWorkerLaneRefs :many
--- The current lane of every open worker.
-SELECT p.preparation_ref
-FROM worker_workspace_preparations p
-JOIN workers w ON w.id = p.worker_id
-WHERE w.closed_at IS NULL
-  AND p.preparation_ref != ''
-  AND p.generation = (SELECT MAX(q.generation) FROM worker_workspace_preparations q WHERE q.worker_id = p.worker_id);
+-- name: ListWorkerLaneStates :many
+-- Each requested worker's current lane generation and whether it is closed.
+WITH requested AS (SELECT CAST(sqlc.arg(ids_json) AS TEXT) AS ids_json)
+SELECT w.id, CAST(w.closed_at IS NOT NULL AS INTEGER) AS closed,
+       CAST(COALESCE((
+           SELECT MAX(p.binding_generation) FROM worker_workspace_preparations p WHERE p.worker_id = w.id
+       ), 0) AS INTEGER) AS generation
+FROM workers w CROSS JOIN requested
+WHERE w.id IN (SELECT value FROM json_each(requested.ids_json));
 
 -- name: GetWorkerJobNames :one
 -- A job's worker name and, once its round settles, the result handle and what

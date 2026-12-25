@@ -226,3 +226,46 @@ func (s *Service) current(ctx context.Context, actor workerrecords.Actor, worker
 func laneViewID(workerID string, generation int64) string {
 	return strings.TrimSpace(workerID) + "." + strconv.FormatInt(generation, 10)
 }
+
+// parseLaneViewID reads a name written by laneViewID.
+func parseLaneViewID(name string) (workerID string, generation int64, ok bool) {
+	at := strings.LastIndexByte(name, '.')
+	if at <= 0 {
+		return "", 0, false
+	}
+	generation, err := strconv.ParseInt(name[at+1:], 10, 64)
+	if err != nil || laneViewID(name[:at], generation) != name {
+		return "", 0, false
+	}
+	return name[:at], generation, true
+}
+
+// EndedViews returns which of the named branch trees are lanes their worker
+// has left. A lane later than the recorded one is not among them: a switch may
+// be under way, or the store may be older than the tree.
+func EndedViews(ctx context.Context, records *workerrecords.Store, names []string) (map[string]struct{}, error) {
+	var workers []string
+	for _, name := range names {
+		if workerID, _, ok := parseLaneViewID(name); ok {
+			workers = append(workers, workerID)
+		}
+	}
+	ended := make(map[string]struct{})
+	if len(workers) == 0 {
+		return ended, nil
+	}
+	states, err := records.LaneStates(ctx, workers)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		workerID, generation, ok := parseLaneViewID(name)
+		if !ok {
+			continue
+		}
+		if state, known := states[workerID]; known && (state.Ended || generation < state.Generation) {
+			ended[name] = struct{}{}
+		}
+	}
+	return ended, nil
+}
