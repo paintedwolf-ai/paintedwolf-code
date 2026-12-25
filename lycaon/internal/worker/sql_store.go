@@ -17,6 +17,7 @@ type SQLStore struct {
 	jobs             jobstate.Reader
 	outbox           jobstate.JobEventOutbox
 	outcomePageLimit int
+	damaged          db.DamagedRows
 }
 
 // NewSQLStore creates a worker job store.

@@ -102,18 +102,19 @@ SET status = 'running', started_at = COALESCE(started_at, ?1), claimed_by = ?2,
     claim_token = ?3, attempt = attempt + 1,
     heartbeat_at = ?4, lease_expires_at = ?5
 WHERE worker_jobs.id = ?6 AND status = 'pending' AND cancel_requested_at IS NULL
-  AND COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) <= CAST(?7 AS INTEGER)
-  AND (COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) = 0 OR COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route'), '') = ''
+  AND COALESCE(CASE WHEN json_valid(worker_jobs.failure_json) THEN json_extract(worker_jobs.failure_json, '$.retry_not_before_ms') END, 0) <= CAST(?7 AS INTEGER)
+  AND (COALESCE(CASE WHEN json_valid(worker_jobs.failure_json) THEN json_extract(worker_jobs.failure_json, '$.retry_not_before_ms') END, 0) = 0
+    OR COALESCE(CASE WHEN json_valid(worker_jobs.failure_json) THEN json_extract(worker_jobs.failure_json, '$.provider_route') END, '') = ''
     OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
-                                 ELSE json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') END)
+                                 WHEN json_valid(probe.failure_json) THEN json_extract(probe.failure_json, '$.retry_not_before_ms') END)
        FROM worker_jobs probe
        WHERE probe.status IN (
            -- codegen:WorkerStatus.contends:start
            'pending', 'running'
            -- codegen:WorkerStatus.contends:end
        ) AND probe.cancel_requested_at IS NULL
-         AND json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') > 0
-         AND json_extract(NULLIF(probe.failure_json, ''), '$.provider_route') = json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route')
+         AND CASE WHEN json_valid(probe.failure_json) THEN json_extract(probe.failure_json, '$.retry_not_before_ms') END > 0
+         AND CASE WHEN json_valid(probe.failure_json) THEN json_extract(probe.failure_json, '$.provider_route') END = CASE WHEN json_valid(worker_jobs.failure_json) THEN json_extract(worker_jobs.failure_json, '$.provider_route') END
     ), 0) <= CAST(?7 AS INTEGER))
   AND NOT EXISTS (
     SELECT 1 FROM worker_prerequisites dependency
@@ -126,12 +127,12 @@ WHERE worker_jobs.id = ?6 AND status = 'pending' AND cancel_requested_at IS NULL
           -- codegen:WorkerStatus=complete:start
           'complete'
           -- codegen:WorkerStatus=complete:end
-        OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+        OR COALESCE(CASE WHEN json_valid(upstream.result_json) THEN json_extract(upstream.result_json, '$.status') END, '') NOT IN (
             -- codegen:WorkerSummaryStatus.satisfies_dependents:start
             'complete', 'open'
             -- codegen:WorkerSummaryStatus.satisfies_dependents:end
           )
-        OR (json_extract(upstream.scope_json, '$.mode') =
+        OR (CASE WHEN json_valid(upstream.scope_json) THEN json_extract(upstream.scope_json, '$.mode') END =
           -- codegen:TaskScopeMode=write:start
           'write'
           -- codegen:TaskScopeMode=write:end
@@ -850,12 +851,12 @@ WHERE consumer.status = 'pending' AND (
         -- codegen:WorkerStatus.unsuccessful:end
     ) OR
     (upstream.status = 'complete' AND (
-      COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+      COALESCE(CASE WHEN json_valid(upstream.result_json) THEN json_extract(upstream.result_json, '$.status') END, '') NOT IN (
           -- codegen:WorkerSummaryStatus.satisfies_dependents:start
           'complete', 'open'
           -- codegen:WorkerSummaryStatus.satisfies_dependents:end
         ) OR
-      (json_extract(upstream.scope_json, '$.mode') = 'write' AND upstream.merge_status IN (
+      (CASE WHEN json_valid(upstream.scope_json) THEN json_extract(upstream.scope_json, '$.mode') END = 'write' AND upstream.merge_status IN (
           -- codegen:WorkerMergeStatus.unlanded:start
           'orphaned', 'rejected', 'aborted'
           -- codegen:WorkerMergeStatus.unlanded:end
@@ -1221,7 +1222,7 @@ WHERE (
         'complete', 'failed', 'canceled'
         -- codegen:WorkerStatus.terminal:end
     ) OR
-    (status = 'held' AND json_extract(result_json, '$.status') = 'needs_decision')
+    (status = 'held' AND CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.status') END = 'needs_decision')
 )
   AND NOT EXISTS (
     SELECT 1 FROM worker_outcome_deliveries delivery
@@ -1288,7 +1289,7 @@ WHERE project_id = ?1
       'complete', 'failed', 'canceled'
       -- codegen:WorkerStatus.terminal:end
     ) OR
-    (status = 'held' AND json_extract(result_json, '$.status') = 'needs_decision')
+    (status = 'held' AND CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.status') END = 'needs_decision')
   )
   AND NOT EXISTS (
     SELECT 1 FROM worker_outcome_deliveries delivery
@@ -2211,20 +2212,21 @@ func (q *Queries) MarkWorkerOutcomeDelivered(ctx context.Context, arg MarkWorker
 }
 
 const nextPendingWorkerJob = `-- name: NextPendingWorkerJob :one
-SELECT id, parent_session_id FROM worker_jobs
+SELECT id, parent_session_id, created_at FROM worker_jobs
 WHERE status = 'pending' AND cancel_requested_at IS NULL
-  AND COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) <= CAST(?1 AS INTEGER)
-  AND (COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) = 0 OR COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route'), '') = ''
+  AND COALESCE(CASE WHEN json_valid(worker_jobs.failure_json) THEN json_extract(worker_jobs.failure_json, '$.retry_not_before_ms') END, 0) <= CAST(?1 AS INTEGER)
+  AND (COALESCE(CASE WHEN json_valid(worker_jobs.failure_json) THEN json_extract(worker_jobs.failure_json, '$.retry_not_before_ms') END, 0) = 0
+    OR COALESCE(CASE WHEN json_valid(worker_jobs.failure_json) THEN json_extract(worker_jobs.failure_json, '$.provider_route') END, '') = ''
     OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
-                                 ELSE json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') END)
+                                 WHEN json_valid(probe.failure_json) THEN json_extract(probe.failure_json, '$.retry_not_before_ms') END)
        FROM worker_jobs probe
        WHERE probe.status IN (
            -- codegen:WorkerStatus.contends:start
            'pending', 'running'
            -- codegen:WorkerStatus.contends:end
        ) AND probe.cancel_requested_at IS NULL
-         AND json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') > 0
-         AND json_extract(NULLIF(probe.failure_json, ''), '$.provider_route') = json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route')
+         AND CASE WHEN json_valid(probe.failure_json) THEN json_extract(probe.failure_json, '$.retry_not_before_ms') END > 0
+         AND CASE WHEN json_valid(probe.failure_json) THEN json_extract(probe.failure_json, '$.provider_route') END = CASE WHEN json_valid(worker_jobs.failure_json) THEN json_extract(worker_jobs.failure_json, '$.provider_route') END
     ), 0) <= CAST(?1 AS INTEGER))
   AND NOT EXISTS (
     SELECT 1 FROM worker_prerequisites dependency
@@ -2237,12 +2239,12 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
           -- codegen:WorkerStatus=complete:start
           'complete'
           -- codegen:WorkerStatus=complete:end
-        OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+        OR COALESCE(CASE WHEN json_valid(upstream.result_json) THEN json_extract(upstream.result_json, '$.status') END, '') NOT IN (
             -- codegen:WorkerSummaryStatus.satisfies_dependents:start
             'complete', 'open'
             -- codegen:WorkerSummaryStatus.satisfies_dependents:end
           )
-        OR (json_extract(upstream.scope_json, '$.mode') =
+        OR (CASE WHEN json_valid(upstream.scope_json) THEN json_extract(upstream.scope_json, '$.mode') END =
           -- codegen:TaskScopeMode=write:start
           'write'
           -- codegen:TaskScopeMode=write:end
@@ -2254,6 +2256,11 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
   )
   AND worker_jobs.execution_target = ?2
   AND (?3 = '' OR worker_jobs.project_id = ?3)
+  AND (
+    CAST(?4 AS TEXT) = ''
+    OR worker_jobs.created_at > CAST(?5 AS TEXT)
+    OR (worker_jobs.created_at = CAST(?5 AS TEXT) AND worker_jobs.id > CAST(?4 AS TEXT))
+  )
 ORDER BY worker_jobs.created_at, worker_jobs.id LIMIT 1
 `
 
@@ -2261,17 +2268,26 @@ type NextPendingWorkerJobParams struct {
 	EligibleMs      int64       `json:"eligible_ms"`
 	ExecutionTarget string      `json:"execution_target"`
 	ProjectID       interface{} `json:"project_id"`
+	AfterID         string      `json:"after_id"`
+	AfterCreatedAt  string      `json:"after_created_at"`
 }
 
 type NextPendingWorkerJobRow struct {
 	ID              string         `json:"id"`
 	ParentSessionID sql.NullString `json:"parent_session_id"`
+	CreatedAt       string         `json:"created_at"`
 }
 
 func (q *Queries) NextPendingWorkerJob(ctx context.Context, arg NextPendingWorkerJobParams) (NextPendingWorkerJobRow, error) {
-	row := q.db.QueryRowContext(ctx, nextPendingWorkerJob, arg.EligibleMs, arg.ExecutionTarget, arg.ProjectID)
+	row := q.db.QueryRowContext(ctx, nextPendingWorkerJob,
+		arg.EligibleMs,
+		arg.ExecutionTarget,
+		arg.ProjectID,
+		arg.AfterID,
+		arg.AfterCreatedAt,
+	)
 	var i NextPendingWorkerJobRow
-	err := row.Scan(&i.ID, &i.ParentSessionID)
+	err := row.Scan(&i.ID, &i.ParentSessionID, &i.CreatedAt)
 	return i, err
 }
 

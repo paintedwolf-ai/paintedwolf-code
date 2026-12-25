@@ -154,34 +154,36 @@ func initRowDecodeCall(info *types.Info, dbPkg *types.Package, dbDecoders map[*t
 }
 
 func condChecksIdentEqNil(cond ast.Expr, name string) bool {
-	switch e := ast.Unparen(cond).(type) {
-	case *ast.BinaryExpr:
-		if e.Op == token.LAND {
-			return condChecksIdentEqNil(e.X, name) || condChecksIdentEqNil(e.Y, name)
-		}
-		if e.Op == token.EQL {
-			return (isIdent(e.X, name) && isIdent(e.Y, "nil")) || (isIdent(e.Y, name) && isIdent(e.X, "nil"))
-		}
+	e, ok := ast.Unparen(cond).(*ast.BinaryExpr)
+	if !ok {
+		return false
+	}
+	if e.Op == token.LAND {
+		return condChecksIdentEqNil(e.X, name) || condChecksIdentEqNil(e.Y, name)
+	}
+	if e.Op == token.EQL {
+		return (isIdent(e.X, name) && isIdent(e.Y, "nil")) || (isIdent(e.Y, name) && isIdent(e.X, "nil"))
 	}
 	return false
 }
 
 func condRowDecodeEqNil(info *types.Info, dbPkg *types.Package, dbDecoders map[*types.Func]bool, cond ast.Expr) *ast.CallExpr {
-	switch e := ast.Unparen(cond).(type) {
-	case *ast.BinaryExpr:
-		if e.Op == token.LAND {
-			if c := condRowDecodeEqNil(info, dbPkg, dbDecoders, e.X); c != nil {
-				return c
-			}
-			return condRowDecodeEqNil(info, dbPkg, dbDecoders, e.Y)
+	e, ok := ast.Unparen(cond).(*ast.BinaryExpr)
+	if !ok {
+		return nil
+	}
+	if e.Op == token.LAND {
+		if c := condRowDecodeEqNil(info, dbPkg, dbDecoders, e.X); c != nil {
+			return c
 		}
-		if e.Op == token.EQL {
-			if call, ok := ast.Unparen(e.X).(*ast.CallExpr); ok && isIdent(e.Y, "nil") && isStoredRowDecodeCall(info, dbPkg, dbDecoders, call) {
-				return call
-			}
-			if call, ok := ast.Unparen(e.Y).(*ast.CallExpr); ok && isIdent(e.X, "nil") && isStoredRowDecodeCall(info, dbPkg, dbDecoders, call) {
-				return call
-			}
+		return condRowDecodeEqNil(info, dbPkg, dbDecoders, e.Y)
+	}
+	if e.Op == token.EQL {
+		if call, ok := ast.Unparen(e.X).(*ast.CallExpr); ok && isIdent(e.Y, "nil") && isStoredRowDecodeCall(info, dbPkg, dbDecoders, call) {
+			return call
+		}
+		if call, ok := ast.Unparen(e.Y).(*ast.CallExpr); ok && isIdent(e.X, "nil") && isStoredRowDecodeCall(info, dbPkg, dbDecoders, call) {
+			return call
 		}
 	}
 	return nil

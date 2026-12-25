@@ -54,20 +54,21 @@ ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
 -- name: NextPendingWorkerJob :one
-SELECT id, parent_session_id FROM worker_jobs
+SELECT id, parent_session_id, created_at FROM worker_jobs
 WHERE status = 'pending' AND cancel_requested_at IS NULL
-  AND COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER)
-  AND (COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) = 0 OR COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route'), '') = ''
+  AND COALESCE(CASE WHEN json_valid(worker_jobs.failure_json) THEN json_extract(worker_jobs.failure_json, '$.retry_not_before_ms') END, 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER)
+  AND (COALESCE(CASE WHEN json_valid(worker_jobs.failure_json) THEN json_extract(worker_jobs.failure_json, '$.retry_not_before_ms') END, 0) = 0
+    OR COALESCE(CASE WHEN json_valid(worker_jobs.failure_json) THEN json_extract(worker_jobs.failure_json, '$.provider_route') END, '') = ''
     OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
-                                 ELSE json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') END)
+                                 WHEN json_valid(probe.failure_json) THEN json_extract(probe.failure_json, '$.retry_not_before_ms') END)
        FROM worker_jobs probe
        WHERE probe.status IN (
            -- codegen:WorkerStatus.contends:start
            'pending', 'running'
            -- codegen:WorkerStatus.contends:end
        ) AND probe.cancel_requested_at IS NULL
-         AND json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') > 0
-         AND json_extract(NULLIF(probe.failure_json, ''), '$.provider_route') = json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route')
+         AND CASE WHEN json_valid(probe.failure_json) THEN json_extract(probe.failure_json, '$.retry_not_before_ms') END > 0
+         AND CASE WHEN json_valid(probe.failure_json) THEN json_extract(probe.failure_json, '$.provider_route') END = CASE WHEN json_valid(worker_jobs.failure_json) THEN json_extract(worker_jobs.failure_json, '$.provider_route') END
     ), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER))
   AND NOT EXISTS (
     SELECT 1 FROM worker_prerequisites dependency
@@ -80,12 +81,12 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
           -- codegen:WorkerStatus=complete:start
           'complete'
           -- codegen:WorkerStatus=complete:end
-        OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+        OR COALESCE(CASE WHEN json_valid(upstream.result_json) THEN json_extract(upstream.result_json, '$.status') END, '') NOT IN (
             -- codegen:WorkerSummaryStatus.satisfies_dependents:start
             'complete', 'open'
             -- codegen:WorkerSummaryStatus.satisfies_dependents:end
           )
-        OR (json_extract(upstream.scope_json, '$.mode') =
+        OR (CASE WHEN json_valid(upstream.scope_json) THEN json_extract(upstream.scope_json, '$.mode') END =
           -- codegen:TaskScopeMode=write:start
           'write'
           -- codegen:TaskScopeMode=write:end
@@ -97,6 +98,11 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
   )
   AND worker_jobs.execution_target = sqlc.arg(execution_target)
   AND (sqlc.arg(project_id) = '' OR worker_jobs.project_id = sqlc.arg(project_id))
+  AND (
+    CAST(sqlc.arg(after_id) AS TEXT) = ''
+    OR worker_jobs.created_at > CAST(sqlc.arg(after_created_at) AS TEXT)
+    OR (worker_jobs.created_at = CAST(sqlc.arg(after_created_at) AS TEXT) AND worker_jobs.id > CAST(sqlc.arg(after_id) AS TEXT))
+  )
 ORDER BY worker_jobs.created_at, worker_jobs.id LIMIT 1;
 
 -- Admission holds the session gate before the claim transaction starts.
@@ -106,18 +112,19 @@ SET status = 'running', started_at = COALESCE(started_at, sqlc.arg(started_at)),
     claim_token = sqlc.arg(claim_token), attempt = attempt + 1,
     heartbeat_at = sqlc.arg(heartbeat_at), lease_expires_at = sqlc.arg(lease_expires_at)
 WHERE worker_jobs.id = sqlc.arg(id) AND status = 'pending' AND cancel_requested_at IS NULL
-  AND COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER)
-  AND (COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) = 0 OR COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route'), '') = ''
+  AND COALESCE(CASE WHEN json_valid(worker_jobs.failure_json) THEN json_extract(worker_jobs.failure_json, '$.retry_not_before_ms') END, 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER)
+  AND (COALESCE(CASE WHEN json_valid(worker_jobs.failure_json) THEN json_extract(worker_jobs.failure_json, '$.retry_not_before_ms') END, 0) = 0
+    OR COALESCE(CASE WHEN json_valid(worker_jobs.failure_json) THEN json_extract(worker_jobs.failure_json, '$.provider_route') END, '') = ''
     OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
-                                 ELSE json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') END)
+                                 WHEN json_valid(probe.failure_json) THEN json_extract(probe.failure_json, '$.retry_not_before_ms') END)
        FROM worker_jobs probe
        WHERE probe.status IN (
            -- codegen:WorkerStatus.contends:start
            'pending', 'running'
            -- codegen:WorkerStatus.contends:end
        ) AND probe.cancel_requested_at IS NULL
-         AND json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') > 0
-         AND json_extract(NULLIF(probe.failure_json, ''), '$.provider_route') = json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route')
+         AND CASE WHEN json_valid(probe.failure_json) THEN json_extract(probe.failure_json, '$.retry_not_before_ms') END > 0
+         AND CASE WHEN json_valid(probe.failure_json) THEN json_extract(probe.failure_json, '$.provider_route') END = CASE WHEN json_valid(worker_jobs.failure_json) THEN json_extract(worker_jobs.failure_json, '$.provider_route') END
     ), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER))
   AND NOT EXISTS (
     SELECT 1 FROM worker_prerequisites dependency
@@ -130,12 +137,12 @@ WHERE worker_jobs.id = sqlc.arg(id) AND status = 'pending' AND cancel_requested_
           -- codegen:WorkerStatus=complete:start
           'complete'
           -- codegen:WorkerStatus=complete:end
-        OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+        OR COALESCE(CASE WHEN json_valid(upstream.result_json) THEN json_extract(upstream.result_json, '$.status') END, '') NOT IN (
             -- codegen:WorkerSummaryStatus.satisfies_dependents:start
             'complete', 'open'
             -- codegen:WorkerSummaryStatus.satisfies_dependents:end
           )
-        OR (json_extract(upstream.scope_json, '$.mode') =
+        OR (CASE WHEN json_valid(upstream.scope_json) THEN json_extract(upstream.scope_json, '$.mode') END =
           -- codegen:TaskScopeMode=write:start
           'write'
           -- codegen:TaskScopeMode=write:end
@@ -454,7 +461,7 @@ WHERE (
         'complete', 'failed', 'canceled'
         -- codegen:WorkerStatus.terminal:end
     ) OR
-    (status = 'held' AND json_extract(result_json, '$.status') = 'needs_decision')
+    (status = 'held' AND CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.status') END = 'needs_decision')
 )
   AND NOT EXISTS (
     SELECT 1 FROM worker_outcome_deliveries delivery
@@ -479,7 +486,7 @@ WHERE project_id = sqlc.arg(project_id)
       'complete', 'failed', 'canceled'
       -- codegen:WorkerStatus.terminal:end
     ) OR
-    (status = 'held' AND json_extract(result_json, '$.status') = 'needs_decision')
+    (status = 'held' AND CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.status') END = 'needs_decision')
   )
   AND NOT EXISTS (
     SELECT 1 FROM worker_outcome_deliveries delivery
@@ -687,12 +694,12 @@ WHERE consumer.status = 'pending' AND (
         -- codegen:WorkerStatus.unsuccessful:end
     ) OR
     (upstream.status = 'complete' AND (
-      COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+      COALESCE(CASE WHEN json_valid(upstream.result_json) THEN json_extract(upstream.result_json, '$.status') END, '') NOT IN (
           -- codegen:WorkerSummaryStatus.satisfies_dependents:start
           'complete', 'open'
           -- codegen:WorkerSummaryStatus.satisfies_dependents:end
         ) OR
-      (json_extract(upstream.scope_json, '$.mode') = 'write' AND upstream.merge_status IN (
+      (CASE WHEN json_valid(upstream.scope_json) THEN json_extract(upstream.scope_json, '$.mode') END = 'write' AND upstream.merge_status IN (
           -- codegen:WorkerMergeStatus.unlanded:start
           'orphaned', 'rejected', 'aborted'
           -- codegen:WorkerMergeStatus.unlanded:end

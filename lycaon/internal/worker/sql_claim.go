@@ -19,11 +19,14 @@ func (s *SQLStore) CountRunning(ctx context.Context, target api.ExecutionTarget)
 }
 
 // ClaimNext admits the selected session before atomically taking its job.
+// A pending job whose row cannot be decoded is left out until repaired so
+// healthy jobs behind it still start; a database error ends the claim.
 func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning int, admission TaskAdmission) (*api.WorkerTask, error) {
 	target, err := api.ResolveExecutionTarget(req.ExecutionTarget)
 	if err != nil {
 		return nil, err
 	}
+	var afterCreatedAt, afterID string
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -37,7 +40,13 @@ func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning i
 				return nil, ErrMaxWorkers
 			}
 		}
-		next, err := s.queries.NextPendingWorkerJob(ctx, db.NextPendingWorkerJobParams{EligibleMs: s.now().UnixMilli(), ExecutionTarget: string(target), ProjectID: req.ProjectID})
+		next, err := s.queries.NextPendingWorkerJob(ctx, db.NextPendingWorkerJobParams{
+			EligibleMs:      s.now().UnixMilli(),
+			ExecutionTarget: string(target),
+			ProjectID:       req.ProjectID,
+			AfterCreatedAt:  afterCreatedAt,
+			AfterID:         afterID,
+		})
 		if db.IsNoRows(err) {
 			return nil, ErrNoPendingJobs
 		}
@@ -57,6 +66,15 @@ func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning i
 		}
 		if errors.Is(err, ErrNoPendingJobs) {
 			continue
+		}
+		if db.IsDamaged(err) {
+			s.damaged.LeaveOut(ctx, next.ID, "a pending worker job cannot be read and is left out until it is repaired",
+				"job_id", next.ID, "error", err)
+			afterCreatedAt, afterID = next.CreatedAt, next.ID
+			continue
+		}
+		if err == nil {
+			s.damaged.Read(next.ID)
 		}
 		return task, err
 	}
