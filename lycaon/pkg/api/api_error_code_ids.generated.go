@@ -1821,11 +1821,11 @@ func ApiErrorCodeSourceInterestBackoffValues() []ApiErrorCode {
 }
 
 // IsSourceObservationMissing reports whether the value is in the
-// source_observation_missing group: The command observation, its session, or
-// its source history no longer exists.
+// source_observation_missing group: The command observation or its session no
+// longer exists.
 func (v ApiErrorCode) IsSourceObservationMissing() bool {
 	switch v {
-	case ApiErrorCodeNotFound, ApiErrorCodeSessionNotFound, ApiErrorCodeSourceHistoryNotFound, ApiErrorCodeCommandObservationNotFound:
+	case ApiErrorCodeNotFound, ApiErrorCodeSessionNotFound, ApiErrorCodeCommandObservationNotFound:
 		return true
 	}
 	return false
@@ -1833,7 +1833,7 @@ func (v ApiErrorCode) IsSourceObservationMissing() bool {
 
 // ApiErrorCodeSourceObservationMissingValues returns the source_observation_missing group in vocab order.
 func ApiErrorCodeSourceObservationMissingValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeNotFound, ApiErrorCodeSessionNotFound, ApiErrorCodeSourceHistoryNotFound, ApiErrorCodeCommandObservationNotFound}
+	return []ApiErrorCode{ApiErrorCodeNotFound, ApiErrorCodeSessionNotFound, ApiErrorCodeCommandObservationNotFound}
 }
 
 // IsSourceOnlyDocument reports whether the value is in the

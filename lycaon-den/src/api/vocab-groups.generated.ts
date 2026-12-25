@@ -408,7 +408,7 @@ export const API_ERROR_CODE_GROUPS = {
   ask_user_rejected: [],
   workflow_validation_failed: [],
   managed_secret_not_found: [],
-  source_history_not_found: ["file_changed", "source_observation_missing", "source_presentation_history_stale"],
+  source_history_not_found: ["file_changed", "source_presentation_history_stale"],
   source_location_not_found: [],
   command_observation_not_found: ["source_observation_missing"],
   source_presentation_not_found: ["source_presentation_stale"],
@@ -599,8 +599,8 @@ export function isApiErrorCodeSourceInterestBackoff(value: string | undefined): 
 }
 
 /**
- * source_observation_missing: The command observation, its session, or its
- * source history no longer exists.
+ * source_observation_missing: The command observation or its session no longer
+ * exists.
  */
 export function isApiErrorCodeSourceObservationMissing(value: string | undefined): boolean {
   return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("source_observation_missing");

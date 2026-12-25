@@ -606,7 +606,6 @@
         "source_observation_missing": [
           "not_found",
           "session_not_found",
-          "source_history_not_found",
           "command_observation_not_found"
         ],
         "source_only_document": [

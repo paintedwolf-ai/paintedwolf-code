@@ -3,6 +3,7 @@ package sourceapi
 import (
 	"time"
 
+	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sourcecomparison"
 	"github.com/lycaon/lycaon/internal/sourcetree"
@@ -11,6 +12,7 @@ import (
 
 // sourceViewRead pins a publication; frame work runs outside the progress lock.
 type sourceViewRead struct {
+	responses          *httpio.Responder
 	id                 string
 	workspaceID        string
 	state              wire.SourceViewState
@@ -52,7 +54,7 @@ func (view *sourceView) read() (*sourceViewRead, func()) {
 	view.intentMu.RLock()
 	view.mu.Lock()
 	read := &sourceViewRead{
-		scope: view.scope, id: view.id, workspaceID: view.workspaceID, state: view.state,
+		responses: view.responses, scope: view.scope, id: view.id, workspaceID: view.workspaceID, state: view.state,
 		intentRevision: view.commands.Revision(), projectionRevision: view.projectionRevision, failure: view.failure, expires: view.expires, navigation: sourceReadNavigation{
 			tree: view.navigation.tree, treeInitialized: view.navigation.treeInitialized, treeIntent: view.navigation.treeIntent, roots: view.navigation.roots, outside: view.navigation.outside, workers: append([]wire.WorkerWorkspaceDescriptor(nil), view.navigation.workers...), workersUnavailable: view.navigation.workersUnavailable}, reviewing: sourceReadReviewing{
 			reviewPreparing: view.reviewing.reviewPreparing}, comparisonData: sourceReadComparisonData{
