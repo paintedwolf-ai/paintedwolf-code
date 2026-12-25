@@ -96,7 +96,8 @@ func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 				Facts: []ReviewSubjectFact{
 					{ID: "f-vis", Kind: "obligation", RootID: "root-visible", Path: "main.go", Detail: "visible root"},
 					{ID: "f-hid", Kind: "obligation", RootID: "root-hidden", Path: "main.go", Detail: "hidden root"},
-					{ID: "f-unbound-path", Kind: "obligation", RootID: "", Path: "unbound/secret.go", Detail: "missing root binding"},
+					{ID: "f-shared-path", Kind: "obligation", Path: "unbound/secret.go", Detail: "one task in a hidden folder", TaskRoots: []string{"root-visible", "root-hidden"}},
+					{ID: "f-folderless", Kind: "obligation", Path: "folderless.go"},
 					{ID: "f-opaque", Kind: "note", Detail: "opaque prose mentioning main.go must survive intact"},
 				},
 				Candidate: ReviewSubjectCandidate{
@@ -104,7 +105,8 @@ func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 					Items: []ReviewCandidateItem{
 						{RootID: "root-visible", Path: "main.go", Note: "ok"},
 						{RootID: "root-hidden", Path: "secret.go", Note: "withheld"},
-						{RootID: "", Path: "unbound-cand.go", Note: "withheld without root"},
+						{Path: "unbound-cand.go", Note: "withheld", TaskRoots: []string{"root-hidden"}},
+						{Path: "folderless-cand.go"},
 					},
 				},
 			},
@@ -148,6 +150,9 @@ func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 	}
 	if strings.Contains(s0.Subject, "root-hidden") || strings.Contains(s0.Subject, "secret.go") || strings.Contains(s0.Subject, "unbound/secret.go") || strings.Contains(s0.Subject, "unbound-cand.go") {
 		t.Fatalf("Subject leaked excluded or unbound-root path: %q", s0.Subject)
+	}
+	if !strings.Contains(s0.Subject, "\nfolderless.go (obligation)") || !strings.Contains(s0.Subject, "\nfolderless-cand.go") {
+		t.Fatalf("paths without a recorded folder missing: %q", s0.Subject)
 	}
 	if !strings.Contains(s0.Subject, "opaque prose mentioning main.go must survive intact") {
 		t.Fatalf("legitimate rootless fact mangled by subject rendering: %q", s0.Subject)
