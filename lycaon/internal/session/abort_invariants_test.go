@@ -637,16 +637,21 @@ func TestAStoppedPromptStandsInTheChatOrInTheDraft(t *testing.T) {
 						t.Errorf("a stopped prompt started again: %q", userTexts(t, repos, sess.ID))
 					}
 
-					after := newTestManagerWithStore(t, repos)
-					_, err = after.Submissions.RecoverPromptSubmissions(ctx)
-					testutil.FailErr(t, "recover the prompts", err)
-					testutil.FailErr(t, "drain after a restart", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
-					checkEachTextStandsOnce(t, "after a restart", after, repos, sess.ID, kind.texts)
-					if (draft.Hold || opened && kind.request == len(ids)) && !slices.Equal(userTexts(t, repos, sess.ID), chat) {
-						t.Errorf("a restart started a stopped prompt: %q", userTexts(t, repos, sess.ID))
-					}
+					assertStoppedPromptAfterRestart(t, ctx, repos, sess.ID, kind.texts, chat, draft.Hold || opened && kind.request == len(ids))
 				})
 			}
 		}
+	}
+}
+
+func assertStoppedPromptAfterRestart(t *testing.T, ctx context.Context, repos *store.Repositories, sessionID string, wantTexts, chat []string, mustStayStopped bool) {
+	t.Helper()
+	after := newTestManagerWithStore(t, repos)
+	_, err := after.Submissions.RecoverPromptSubmissions(ctx)
+	testutil.FailErr(t, "recover the prompts", err)
+	testutil.FailErr(t, "drain after a restart", after.Submissions.DrainPromptSubmissions(ctx, sessionID))
+	checkEachTextStandsOnce(t, "after a restart", after, repos, sessionID, wantTexts)
+	if mustStayStopped && !slices.Equal(userTexts(t, repos, sessionID), chat) {
+		t.Errorf("a restart started a stopped prompt: %q", userTexts(t, repos, sessionID))
 	}
 }
