@@ -112,6 +112,9 @@ type IntentOutcomeError struct {
 	// PlanID names the plan whose rows catalog.edit_plans holds.
 	PlanID, State, Reason string
 	MovedSources          []string
+	SavedFiles            []string
+	UnsavedFiles          []string
+	UnmatchedTargets      []string
 	Durable               bool
 	Err                   error
 }
@@ -165,18 +168,25 @@ const (
 	EditUnmatched   EditCause = "unmatched"
 	EditUnproven    EditCause = "unproven"
 	EditPlanClosed  EditCause = "plan_closed"
+	EditPartial     EditCause = "partial"
 	EditUnfinished  EditCause = "unfinished"
 )
 
-// Cause reports why the request changed nothing.
+// Cause reports why the request did not finish cleanly.
 func (e *IntentOutcomeError) Cause() EditCause {
+	if len(e.SavedFiles) > 0 || len(e.UnsavedFiles) > 0 {
+		return EditPartial
+	}
+	if len(e.UnmatchedTargets) > 0 {
+		return EditUnmatched
+	}
 	if len(e.MovedSources) > 0 {
 		return EditSourceMoved
 	}
 	switch e.Reason {
 	case "source_changed", "destination_changed":
 		return EditSourceMoved
-	case "no_target_matched":
+	case "no_target_matched", "unmatched_targets":
 		return EditUnmatched
 	case "unsafe_rename", "unsafe_retarget", "incomplete_source", "incomplete_inventory", "incomplete_recheck", "overlapping_or_stale", "binding_changed", "invalid_edits":
 		return EditUnproven
@@ -255,10 +265,10 @@ func causeKind(err error) ErrorKind {
 	}
 	var outcome *IntentOutcomeError
 	if errors.As(err, &outcome) {
-		if outcome.State == "partial" || outcome.State == "unconfirmed" {
+		if outcome.State == "unconfirmed" || (outcome.State == "partial" && len(outcome.SavedFiles) == 0 && len(outcome.UnsavedFiles) == 0) {
 			return Uncertain
 		}
-		return EditRefused
+		return EditRequestRefused
 	}
 	var wrapped *failure
 	if errors.As(err, &wrapped) {

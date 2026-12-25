@@ -454,24 +454,46 @@ func TestEditRequestStopNamesOneCause(t *testing.T) {
 	t.Parallel()
 	causes := []string{"edit_request_stale", "edit_request_unmatched", "edit_request_unproven", "edit_request_closed"}
 	for _, tc := range []struct {
-		reason string
-		moved  []string
-		want   string
+		reason    string
+		moved     []string
+		saved     []string
+		unsaved   []string
+		unmatched []string
+		want      string
 	}{
 		{reason: "source_changed", want: "edit_request_stale"},
 		{reason: "destination_changed", want: "edit_request_stale"},
 		{reason: "unsafe_rename", moved: []string{"a.go"}, want: "edit_request_stale"},
 		{reason: "no_target_matched", want: "edit_request_unmatched"},
+		{reason: "unmatched_targets", unmatched: []string{"def-stale"}, want: "edit_request_unmatched"},
 		{reason: "unsafe_rename", want: "edit_request_unproven"},
 		{reason: "incomplete_inventory", want: "edit_request_unproven"},
 		{reason: "overlapping_or_stale", want: "edit_request_unproven"},
 		{reason: "plan_already_applied", want: "edit_request_closed"},
+		{reason: "source_changed", saved: []string{"a.go"}, unsaved: []string{"b.go"}},
 		{reason: "write_failed"},
 	} {
-		err := &shell.IntentOutcomeError{PlanID: "plan", State: "refused", Reason: tc.reason, MovedSources: tc.moved}
-		stop := DatabaseStop(shell.EditRefused, errors.Join(err), shell.Result{Commits: []shell.Commit{{}}})
+		err := &shell.IntentOutcomeError{
+			PlanID:           "plan",
+			State:            "refused",
+			Reason:           tc.reason,
+			MovedSources:     tc.moved,
+			SavedFiles:       tc.saved,
+			UnsavedFiles:     tc.unsaved,
+			UnmatchedTargets: tc.unmatched,
+		}
+		stop := projectpaths.DatabaseStop(shell.EditRequestRefused, errors.Join(err), shell.Result{Commits: []shell.Commit{{}}})
 		if stop.Code != policycode.CommandEditRequestRefused || stop.Data["edit_request_plan"] != "plan" || stop.Data["database_commits"] != int64(1) {
 			t.Fatalf("%s: %+v", tc.reason, stop)
+		}
+		if len(tc.saved) > 0 && !slices.Equal(stop.Data["edit_request_saved_files"].([]string), tc.saved) {
+			t.Fatalf("saved files not propagated: %+v", stop.Data)
+		}
+		if len(tc.unsaved) > 0 && !slices.Equal(stop.Data["edit_request_unsaved_files"].([]string), tc.unsaved) {
+			t.Fatalf("unsaved files not propagated: %+v", stop.Data)
+		}
+		if len(tc.unmatched) > 0 && !slices.Equal(stop.Data["edit_request_unmatched_targets"].([]string), tc.unmatched) {
+			t.Fatalf("unmatched targets not propagated: %+v", stop.Data)
 		}
 		for _, cause := range causes {
 			if set := stop.Data[cause] == true; set != (cause == tc.want) {

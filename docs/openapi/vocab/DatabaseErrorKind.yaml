@@ -51,6 +51,9 @@ values:
   - id: incomplete_selection
     comment: is an edit request that does not select one change from one complete reading of one database's source.
     groups: [stopped, request]
+  - id: edit_request_refused
+    comment: is a source edit request that could not be carried out in full.
+    groups: [request]
   - id: execution
     groups: [stopped]
   - id: uncertain

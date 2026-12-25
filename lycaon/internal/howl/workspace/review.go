@@ -392,7 +392,8 @@ func (r *Reviews) Enqueue(ctx context.Context, waiting []relation.Intent) map[st
 		case ReviewRefused, ReviewFailed, ReviewPartial, ReviewUnconfirmed, ReviewCanceled, ReviewAwaitingApproval, ReviewAuthorized, ReviewDeclined:
 			if !in.PreviewOnly {
 				if prior, getErr := r.get(ctx, in.PlanID); getErr == nil {
-					left[in.PlanID] = &shell.IntentOutcomeError{PlanID: in.PlanID, State: string(prior.State), Reason: string(prior.Reason), MovedSources: prior.MovedSources, Durable: true}
+					saved, unsaved := fileOutcomeSplit(prior)
+					left[in.PlanID] = &shell.IntentOutcomeError{PlanID: in.PlanID, State: string(prior.State), Reason: string(prior.Reason), MovedSources: prior.MovedSources, SavedFiles: saved, UnsavedFiles: unsaved, Durable: true}
 				} else {
 					left[in.PlanID] = getErr
 				}
@@ -486,8 +487,9 @@ func (r *Reviews) prepare(ctx context.Context, in relation.Intent, waiting []rel
 		return err
 	}
 	if !in.PreviewOnly {
-		if item.State == ReviewRefused || item.State == ReviewFailed {
-			return &shell.IntentOutcomeError{PlanID: in.PlanID, State: string(item.State), Reason: string(item.Reason), MovedSources: item.MovedSources, Durable: true}
+		if item.State == ReviewRefused || item.State == ReviewFailed || item.State == ReviewPartial || item.State == ReviewUnconfirmed {
+			saved, unsaved := fileOutcomeSplit(item)
+			return &shell.IntentOutcomeError{PlanID: in.PlanID, State: string(item.State), Reason: string(item.Reason), MovedSources: item.MovedSources, SavedFiles: saved, UnsavedFiles: unsaved, Durable: true}
 		}
 		if item.State == ReviewReady {
 			return r.applyCommitted(ctx, in.PlanID, item.Digest)

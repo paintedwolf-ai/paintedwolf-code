@@ -28,7 +28,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		return &toolrejection.ToolReject{Code: policycode.CommandDatabaseShapeUnsupported, Data: data, NoFallback: true}
 	}
 	var edit *shell.IntentOutcomeError
-	if reason == shell.EditRefused && errors.As(err, &edit) {
+	if reason == shell.EditRequestRefused && errors.As(err, &edit) {
 		return editRequestStop(edit, result)
 	}
 	data := map[string]any{"command": "sqlite3", "database_commits": int64(len(result.Commits)), "database_partial": result.Partial()}
@@ -74,7 +74,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	switch {
 	case reason == shell.UnknownName:
 		code = policycode.CommandDatabaseNameUnknown
-	case reason == shell.EditRefused:
+	case reason == shell.EditRequestRefused:
 		code = policycode.CommandEditRequestRefused
 	case reason == shell.RecordsReadOnly:
 		target, _ := shell.RecordsWrite(err)
@@ -201,4 +201,36 @@ func NoteDatabaseShape(data map[string]any, reason shell.UnsupportedShapeReason)
 	case shell.ShapeWithoutRowIDSchemaChange:
 		data["database_shape_without_rowid"] = true
 	}
+}
+
+// editRequestStop explains a rename or retarget request that did not finish in full.
+func editRequestStop(edit *shell.IntentOutcomeError, result shell.Result) *toolrejection.ToolReject {
+	data := map[string]any{"command": "sqlite3", "database_commits": int64(len(result.Commits))}
+	if edit.PlanID != "" {
+		data["edit_request_plan"] = edit.PlanID
+	}
+	if len(edit.MovedSources) > 0 {
+		data["edit_request_moved_files"] = slices.Clone(edit.MovedSources)
+	}
+	if len(edit.SavedFiles) > 0 {
+		data["edit_request_saved_files"] = slices.Clone(edit.SavedFiles)
+	}
+	if len(edit.UnsavedFiles) > 0 {
+		data["edit_request_unsaved_files"] = slices.Clone(edit.UnsavedFiles)
+	}
+	if len(edit.UnmatchedTargets) > 0 {
+		data["edit_request_unmatched_targets"] = slices.Clone(edit.UnmatchedTargets)
+	}
+	switch edit.Cause() {
+	case shell.EditSourceMoved:
+		data["edit_request_stale"] = true
+	case shell.EditUnmatched:
+		data["edit_request_unmatched"] = true
+	case shell.EditUnproven:
+		data["edit_request_unproven"] = true
+	case shell.EditPlanClosed:
+		data["edit_request_closed"] = true
+	case shell.EditPartial, shell.EditUnfinished:
+	}
+	return &toolrejection.ToolReject{Code: policycode.CommandEditRequestRefused, Data: data, NoFallback: true}
 }

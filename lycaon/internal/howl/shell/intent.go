@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -73,6 +74,7 @@ func lookupSourceDigests(ctx context.Context, lease *Lease, snapshotID, table st
 	}
 	digests := map[string]string{}
 	matched := map[string]bool{}
+	var noDigest []string
 	for _, row := range snap.Tables[targetTable] {
 		if len(row) <= idCol || len(row) <= pathCol {
 			continue
@@ -81,15 +83,30 @@ func lookupSourceDigests(ctx context.Context, lease *Lease, snapshotID, table st
 		if !wanted[id] {
 			continue
 		}
+		matched[id] = true
 		if p, _ := row[pathCol].(string); p != "" {
 			if d := fileDigests[p]; d != "" {
 				digests[p] = d
-				matched[id] = true
+				continue
 			}
 		}
+		noDigest = append(noDigest, id)
+	}
+	if len(matched) == 0 {
+		return nil, unmatched("no_target_matched")
 	}
 	if len(matched) != len(wanted) {
-		return nil, unmatched("no_target_matched")
+		var missing []string
+		for id := range wanted {
+			if !matched[id] {
+				missing = append(missing, id)
+			}
+		}
+		slices.Sort(missing)
+		return nil, &IntentOutcomeError{State: "refused", Reason: "unmatched_targets", UnmatchedTargets: missing}
+	}
+	if len(noDigest) > 0 {
+		return nil, &IntentOutcomeError{State: "refused", Reason: "incomplete_inventory"}
 	}
 	if table == "rename_requests" {
 		for _, row := range snap.Tables["calls"] {

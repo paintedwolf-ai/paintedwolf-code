@@ -748,14 +748,23 @@ host_facts:
  - name: paintedwolf.edit_request_plan
    type: string
    diagnostic: true
+ - name: paintedwolf.edit_request_saved_files
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.edit_request_stale
    type: bool
    diagnostic: true
  - name: paintedwolf.edit_request_unmatched
    type: bool
    diagnostic: true
+ - name: paintedwolf.edit_request_unmatched_targets
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.edit_request_unproven
    type: bool
+   diagnostic: true
+ - name: paintedwolf.edit_request_unsaved_files
+   type: list<string>
    diagnostic: true
  - name: paintedwolf.database_unresolved_calls
    type: int

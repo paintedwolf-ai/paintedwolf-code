@@ -6,19 +6,20 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {class: python_execution}
-requires_facts: [paintedwolf.database_commits, paintedwolf.edit_request_closed, paintedwolf.edit_request_moved_files, paintedwolf.edit_request_plan, paintedwolf.edit_request_stale, paintedwolf.edit_request_unmatched, paintedwolf.edit_request_unproven, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_commits, paintedwolf.edit_request_closed, paintedwolf.edit_request_moved_files, paintedwolf.edit_request_plan, paintedwolf.edit_request_saved_files, paintedwolf.edit_request_stale, paintedwolf.edit_request_unmatched, paintedwolf.edit_request_unmatched_targets, paintedwolf.edit_request_unproven, paintedwolf.edit_request_unsaved_files, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_EDIT_REQUEST_REFUSED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
-message: Edit request not carried out
-what: The edit request was not carried out, and it changed no file.
+message: Edit request not carried out in full
+what: >-
+  {% if paintedwolf.edit_request_saved_files %}The edit request stopped after changing these files: {{ paintedwolf.edit_request_saved_files }}.{% if paintedwolf.edit_request_unsaved_files %} These files were not changed: {{ paintedwolf.edit_request_unsaved_files }}.{% endif %}{% else %}The edit request was not carried out, and it changed no file.{% endif %}
 cause: >-
-  {% if paintedwolf.edit_request_stale %}{% if paintedwolf.edit_request_moved_files %}These files changed after the request's rows were read: {{ paintedwolf.edit_request_moved_files }}.{% else %}The source changed after the request's rows were read.{% endif %}{% else %}{% if paintedwolf.edit_request_unmatched %}The request named no definition or call that the project has now. An id changes when its file changes.{% else %}{% if paintedwolf.edit_request_unproven %}The code could not be followed well enough to change every place that must change with it.{% else %}{% if paintedwolf.edit_request_closed %}No plan that is ready to apply has that plan_id and digest.{% else %}The change could not be written.{% endif %}{% endif %}{% endif %}{% endif %}
+  {% if paintedwolf.edit_request_saved_files %}A later file changed or could not be saved after earlier files were already written.{% else %}{% if paintedwolf.edit_request_stale %}{% if paintedwolf.edit_request_moved_files %}These files changed after the request's rows were read: {{ paintedwolf.edit_request_moved_files }}.{% else %}The source changed after the request's rows were read.{% endif %}{% else %}{% if paintedwolf.edit_request_unmatched %}{% if paintedwolf.edit_request_unmatched_targets %}These target ids did not match any definition or call that the project has now: {{ paintedwolf.edit_request_unmatched_targets }}. An id changes when its file changes.{% else %}The request named no definition or call that the project has now. An id changes when its file changes.{% endif %}{% else %}{% if paintedwolf.edit_request_unproven %}The code could not be followed well enough to change every place that must change with it.{% else %}{% if paintedwolf.edit_request_closed %}No plan that is ready to apply has that plan_id and digest.{% else %}The change could not be written.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
 why: >-
-  {% if paintedwolf.database_commits %}Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}. Keep them and do not replay them. {% endif %}{% if paintedwolf.edit_request_unproven %}One request changes all of its targets or none.{% else %}A request is carried out only on the source it was written for.{% endif %}
+  {% if paintedwolf.database_commits %}Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}. Keep them and do not replay them. {% endif %}{% if paintedwolf.edit_request_saved_files %}The renames of one statement are planned and checked together; if writing stops half-way, already written files stay as saved.{% else %}{% if paintedwolf.edit_request_unproven %}The renames of one statement are planned and checked together before writing starts.{% else %}A request is carried out only on the source it was written for.{% endif %}{% endif %}
 fix: >-
-  {% if paintedwolf.edit_request_stale %}Read the rows again and write a new request from them.{% else %}{% if paintedwolf.edit_request_unmatched %}Read the ids again and write a new request from them.{% else %}{% if paintedwolf.edit_request_plan %}Read `SELECT target_id, state, reason FROM catalog.edit_plans WHERE plan_id = '{{ paintedwolf.edit_request_plan }}'` in the same database.{% else %}Read the request's state and reason in catalog.edit_plans.{% endif %}{% if paintedwolf.edit_request_unproven %} Request the targets marked other_target_refused again without the others, and make the other changes by editing the files.{% else %}{% if paintedwolf.edit_request_closed %} Then write a new request if the change is still missing.{% else %} Make the change by editing the files.{% endif %}{% endif %}{% endif %}{% endif %}
+  {% if paintedwolf.edit_request_saved_files %}Keep or undo the files that changed, then read the rows again and write a new request for the files that did not change.{% else %}{% if paintedwolf.edit_request_stale %}Read the rows again and write a new request from them.{% else %}{% if paintedwolf.edit_request_unmatched %}Read the ids again and write a new request from them.{% else %}{% if paintedwolf.edit_request_plan %}Read `SELECT target_id, state, reason FROM catalog.edit_plans WHERE plan_id = '{{ paintedwolf.edit_request_plan }}'` in the same database.{% else %}Read the request's state and reason in catalog.edit_plans.{% endif %}{% if paintedwolf.edit_request_unproven %} Request the targets marked other_target_refused again without the others, and make the other changes by editing the files.{% else %}{% if paintedwolf.edit_request_closed %} Then write a new request if the change is still missing.{% else %} Make the change by editing the files.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
 instead: ''
 x-paintedwolf-scenarios:
   - id: files-changed
@@ -41,6 +42,24 @@ x-paintedwolf-scenarios:
       edit_request_unmatched: true
     expect_contains:
       - "Read the ids again"
+  - id: partial-unmatched
+    vars:
+      tool: command
+      edit_request_unmatched: true
+      edit_request_unmatched_targets: ["def-stale"]
+    expect_contains:
+      - "These target ids did not match"
+      - "def-stale"
+  - id: partial-write
+    vars:
+      tool: command
+      edit_request_plan: "3f1c"
+      edit_request_saved_files: ["src/a.go"]
+      edit_request_unsaved_files: ["src/b.go"]
+    expect_contains:
+      - "src/a.go"
+      - "src/b.go"
+      - "planned and checked together"
   - id: unproven
     vars:
       tool: command

@@ -45,6 +45,24 @@ func isTerminalReviewState(state ReviewState) bool {
 	}
 }
 
+func fileOutcomeSplit(rec Review) (saved, unsaved []string) {
+	outcomes := rec.Outcomes()
+	if len(outcomes) == 0 {
+		return nil, nil
+	}
+	for _, out := range outcomes {
+		switch out.Result {
+		case FileSaved:
+			saved = append(saved, out.Path)
+		case FileNotSaved:
+			unsaved = append(unsaved, out.Path)
+		case FileUnknown:
+			return nil, nil
+		}
+	}
+	return saved, unsaved
+}
+
 func durableOutcomeError(planID string, rec Review, err error) error {
 	state := string(rec.State)
 	if state == "" {
@@ -54,11 +72,14 @@ func durableOutcomeError(planID string, rec Review, err error) error {
 	if reason == "" {
 		reason = structuredFailureReason(err)
 	}
+	saved, unsaved := fileOutcomeSplit(rec)
 	return &shell.IntentOutcomeError{
 		PlanID:       planID,
 		State:        state,
 		Reason:       reason,
 		MovedSources: slices.Clone(rec.MovedSources),
+		SavedFiles:   saved,
+		UnsavedFiles: unsaved,
 		Durable:      true,
 		Err:          err,
 	}

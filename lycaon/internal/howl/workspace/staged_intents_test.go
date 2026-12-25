@@ -592,7 +592,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	testutil.FailErr(t, "list p2", err)
 	p2 := p2List[0]
 	// Applying superseded p1 must be refused.
-	if _, err := run(r3, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", p1.Intent.PlanID, p1.Digest)); err == nil || shell.Kind(err) != shell.EditRefused {
+	if _, err := run(r3, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", p1.Intent.PlanID, p1.Digest)); err == nil || shell.Kind(err) != shell.EditRequestRefused {
 		t.Fatalf("superseded apply_requests err = %v, want admission refusal", err)
 	}
 	closeReader(t, r3)
@@ -617,7 +617,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	a2ID, _, err := applyA2.Outbox()
 	testutil.FailErr(t, "a2 outbox", err)
 	applyA2.PlanID = a2ID
-	if err := enqueueOne(t.Context(), h3.reviews, applyA2); err == nil || shell.Kind(err) != shell.EditRefused {
+	if err := enqueueOne(t.Context(), h3.reviews, applyA2); err == nil || shell.Kind(err) != shell.EditRequestRefused {
 		t.Fatalf("contender A2 while A1 claimed must be refused: %v", err)
 	}
 	// Restart and let production reopen discover & resume demonstrably unstarted A1/p2 with ZERO caller resubmission!
@@ -639,7 +639,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	a3ID, _, err := applyA3.Outbox()
 	testutil.FailErr(t, "a3 outbox", err)
 	applyA3.PlanID = a3ID
-	if err := enqueueOne(t.Context(), h3.reviews, applyA3); err == nil || shell.Kind(err) != shell.EditRefused {
+	if err := enqueueOne(t.Context(), h3.reviews, applyA3); err == nil || shell.Kind(err) != shell.EditRequestRefused {
 		t.Fatalf("independent apply against settled plan err = %v, want admission refusal", err)
 	}
 }
@@ -656,7 +656,7 @@ func TestStagedIntentsMovedSourceYieldsStalePlan(t *testing.T) {
 	h.src.snapID = "snap-v2"
 	err := r.Commit()
 	var outcome *shell.IntentOutcomeError
-	if !errors.As(err, &outcome) || shell.Kind(err) != shell.EditRefused {
+	if !errors.As(err, &outcome) || shell.Kind(err) != shell.EditRequestRefused {
 		t.Fatalf("moved source commit err = %v (kind=%s), want a refused edit request", err, shell.Kind(err))
 	}
 	if !slices.Equal(outcome.MovedSources, []string{"main.go"}) {
@@ -726,7 +726,7 @@ func TestStagedIntentsTriggerAndUnmatchedRefusal(t *testing.T) {
 		t.Fatal("a trigger made a request")
 	}
 	mustRun(t, r, "DROP TRIGGER tr")
-	if _, err := run(r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'None' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Missing'"); err == nil || shell.Kind(err) != shell.EditRefused {
+	if _, err := run(r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'None' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Missing'"); err == nil || shell.Kind(err) != shell.EditRequestRefused {
 		t.Fatalf("unmatched request err = %v, want a refused request", err)
 	}
 	closeReader(t, r)
@@ -751,7 +751,7 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 	directID, _, err := direct.Outbox()
 	testutil.FailErr(t, "direct outbox", err)
 	direct.PlanID = directID
-	if err := enqueueOne(t.Context(), hNoPub.reviews, direct); err == nil || shell.Kind(err) != shell.EditRefused {
+	if err := enqueueOne(t.Context(), hNoPub.reviews, direct); err == nil || shell.Kind(err) != shell.EditRequestRefused {
 		t.Fatalf("Reviews.Enqueue must refuse default request with nil publisher: %v", err)
 	}
 
@@ -762,7 +762,7 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 	mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Drifted' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
 	drifted := "package app\nfunc Alpha() {}\nfunc Run() { Alpha() }\n// drifted\n"
 	h.src.setFile(t, "main.go", drifted)
-	if err := r.Commit(); err == nil || shell.Kind(err) != shell.EditRefused {
+	if err := r.Commit(); err == nil || shell.Kind(err) != shell.EditRequestRefused {
 		t.Fatalf("digest drift commit err = %v, want admission refusal", err)
 	}
 	closeReader(t, r)
@@ -772,7 +772,7 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 	if len(plans) != 1 || plans[0].State != "refused" || !slices.Equal(plans[0].MovedSources, []string{"main.go"}) {
 		t.Fatalf("drifted plan = %+v, want refused MovedSources=[main.go]", plans)
 	}
-	if err := enqueueOne(t.Context(), h.reviews, plans[0].Intent); err == nil || shell.Kind(err) != shell.EditRefused {
+	if err := enqueueOne(t.Context(), h.reviews, plans[0].Intent); err == nil || shell.Kind(err) != shell.EditRequestRefused {
 		t.Fatalf("replayed refused intent err = %v, want admission refusal", err)
 	}
 
@@ -792,7 +792,7 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 		mustRun(t, rp, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Out' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
 		err := rp.Commit()
 		var out *shell.IntentOutcomeError
-		wantKind := shell.EditRefused
+		wantKind := shell.EditRequestRefused
 		wantState := mode
 		if mode == "partial" {
 			wantKind = shell.Uncertain
@@ -814,7 +814,7 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 	if len(plans2) != 1 || plans2[0].State != "ready" {
 		t.Fatalf("preview plans = %+v", plans2)
 	}
-	if _, err := run(r2, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','wrong-digest')", plans2[0].Intent.PlanID)); err == nil || shell.Kind(err) != shell.EditRefused {
+	if _, err := run(r2, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','wrong-digest')", plans2[0].Intent.PlanID)); err == nil || shell.Kind(err) != shell.EditRequestRefused {
 		t.Fatalf("wrong digest apply_requests err = %v, want a refused edit request", err)
 	}
 	h2.reviews.publish = nil
@@ -1163,4 +1163,112 @@ func countOutboxRows(t *testing.T, dbPath string) int {
 	var n int
 	testutil.FailErr(t, "count howl_outbox", db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM howl_outbox").Scan(&n))
 	return n
+}
+
+func TestStagedIntentsOneGoodOneStaleIDAndMissingDigest(t *testing.T) {
+	h := newStagedIntentHarness(t, nil)
+	st, r := h.openStaged(t, "one-good-one-stale")
+
+	// 1. One good ID + one stale ID names only the stale ID, not "no_target_matched".
+	_, err := run(r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('snap-v1','def-alpha','Alpha2'),('snap-v1','def-stale','Stale2')")
+	var out *shell.IntentOutcomeError
+	if !errors.As(err, &out) || shell.Kind(err) != shell.EditRequestRefused || out.Reason != "unmatched_targets" || !slices.Equal(out.UnmatchedTargets, []string{"def-stale"}) {
+		t.Fatalf("one good + one stale err = %v (out=%+v), want unmatched_targets [def-stale]", err, out)
+	}
+
+	// 2. Zero matching IDs yields no_target_matched with no partial list.
+	_, err = run(r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('snap-v1','def-stale','Stale2')")
+	out = nil
+	if !errors.As(err, &out) || shell.Kind(err) != shell.EditRequestRefused || out.Reason != "no_target_matched" || len(out.UnmatchedTargets) != 0 {
+		t.Fatalf("all stale err = %v (out=%+v), want no_target_matched", err, out)
+	}
+
+	// 3. Matched ID whose file has no digest is incomplete_inventory, not a missing ID.
+	testutil.FailErr(t, "remove beta.go", os.Remove(filepath.Join(h.src.rootDir, "beta.go")))
+	_, err = run(r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('snap-v1','def-beta','Beta2')")
+	out = nil
+	if !errors.As(err, &out) || shell.Kind(err) != shell.EditRequestRefused || out.Reason != "incomplete_inventory" || len(out.UnmatchedTargets) != 0 {
+		t.Fatalf("missing digest err = %v (out=%+v), want incomplete_inventory", err, out)
+	}
+
+	closeReader(t, r)
+	testutil.FailErr(t, "close stage", st.Close())
+}
+
+func TestStagedIntentsPartialTwoFileWrite(t *testing.T) {
+	failSecond := true
+	var h *stagedIntentHarness
+	h = newStagedIntentHarness(t, func(base Publish) Publish {
+		return func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) ([]FileResult, error) {
+			if !failSecond {
+				return base(ctx, in, p, bases, prepared)
+			}
+			failSecond = false
+			if err := prepared(bases); err != nil {
+				return nil, err
+			}
+			// Simulate file 1 saved and file 2 changing between check and write.
+			byFile := map[string][]relation.Hunk{}
+			for _, hk := range p.Hunks {
+				byFile[hk.Path] = append(byFile[hk.Path], hk)
+			}
+			paths := slices.Sorted(maps.Keys(byFile))
+			if len(paths) != 2 {
+				return nil, fmt.Errorf("expected 2 files, got %v", paths)
+			}
+			first := paths[0]
+			raw, err := os.ReadFile(filepath.Join(h.src.rootDir, first))
+			if err != nil {
+				return nil, err
+			}
+			hunks := byFile[first]
+			slices.SortFunc(hunks, func(a, b relation.Hunk) int { return b.Start - a.Start })
+			for _, hk := range hunks {
+				raw = append(raw[:hk.Start], append([]byte(hk.Replacement), raw[hk.End:]...)...)
+			}
+			if err := os.WriteFile(filepath.Join(h.src.rootDir, first), raw, 0o600); err != nil {
+				return nil, err
+			}
+			return []FileResult{FileSaved, FileNotSaved}, ErrSourceChanged
+		}
+	})
+	origBeta, err := os.ReadFile(filepath.Join(h.src.rootDir, "beta.go"))
+	testutil.FailErr(t, "read orig beta.go", err)
+	origMain, err := os.ReadFile(filepath.Join(h.src.rootDir, "main.go"))
+	testutil.FailErr(t, "read orig main.go", err)
+
+	st, r := h.openStaged(t, "partial-two-file")
+	mustRun(t, r, "BEGIN")
+	mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('snap-v1','def-alpha','Alpha2'),('snap-v1','def-beta','Beta2')")
+	err = r.Commit()
+	var out *shell.IntentOutcomeError
+	if !errors.As(err, &out) || shell.Kind(err) != shell.EditRequestRefused || out.State != "partial" || out.Cause() != shell.EditPartial {
+		t.Fatalf("partial write err = %v (kind=%s, out=%+v), want partial EditRequestRefused", err, shell.Kind(err), out)
+	}
+	if !slices.Equal(out.SavedFiles, []string{"beta.go"}) || !slices.Equal(out.UnsavedFiles, []string{"main.go"}) {
+		t.Fatalf("saved=%v unsaved=%v, want [beta.go] / [main.go]", out.SavedFiles, out.UnsavedFiles)
+	}
+	closeReader(t, r)
+	testutil.FailErr(t, "close stage", st.Close())
+
+	// File 1 changed; file 2 did not.
+	afterBeta, err := os.ReadFile(filepath.Join(h.src.rootDir, "beta.go"))
+	testutil.FailErr(t, "read beta.go", err)
+	afterMain, err := os.ReadFile(filepath.Join(h.src.rootDir, "main.go"))
+	testutil.FailErr(t, "read main.go", err)
+	if !strings.Contains(string(afterBeta), "Beta2") || string(afterMain) != string(origMain) {
+		t.Fatalf("unexpected disk state: beta=%q main=%q", afterBeta, afterMain)
+	}
+
+	// Undo file 1, then issue a new request for the remaining file (main.go).
+	testutil.FailErr(t, "undo beta.go", os.WriteFile(filepath.Join(h.src.rootDir, "beta.go"), origBeta, 0o600))
+	st2, r2 := h.openStaged(t, "follow-up-main")
+	mustRun(t, r2, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('snap-v1','def-alpha','Alpha2')")
+	closeReader(t, r2)
+	testutil.FailErr(t, "close stage 2", st2.Close())
+	finalMain, err := os.ReadFile(filepath.Join(h.src.rootDir, "main.go"))
+	testutil.FailErr(t, "read final main.go", err)
+	if !strings.Contains(string(finalMain), "Alpha2") {
+		t.Fatalf("follow-up rename did not apply to main.go: %q", finalMain)
+	}
 }
