@@ -62,8 +62,7 @@ func (s *Watch) ScheduleSourceWatch(parent context.Context, projectID string) {
 // ScheduleDegradedWatchRecovery re-schedules workspace watch enrollment only
 // when the project binding is current (not suspended or detached) and at least
 // one attached root currently reports degraded coverage (such as watch-limit
-// exhaustion or truncation) or has unregistered folders, avoiding redundant work
-// on live or retired roots.
+// exhaustion or truncation), avoiding redundant work on live or retired roots.
 func (s *Watch) ScheduleDegradedWatchRecovery(parent context.Context, p *project.Project) bool {
 	if s == nil || p == nil || len(p.Roots) == 0 || parent.Err() != nil {
 		return false
@@ -77,8 +76,7 @@ func (s *Watch) ScheduleDegradedWatchRecovery(parent context.Context, p *project
 	}
 	degraded := false
 	for _, r := range p.Roots {
-		coverage := coverageOf(r.Path)
-		if coverage.Unregistered || watchCoverageDegraded(SourceWatchCoverageDTO(coverage)) {
+		if watchCoverageDegraded(SourceWatchCoverageDTO(coverageOf(r.Path))) {
 			degraded = true
 			break
 		}

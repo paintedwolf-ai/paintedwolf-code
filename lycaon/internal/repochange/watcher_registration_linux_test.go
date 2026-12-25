@@ -33,18 +33,15 @@ func (f *inotifyRoot) requireReported(dir string) {
 	f.waitFor(filepath.ToSlash(rel), WorktreeChangeUnknown)
 }
 
-func TestRootStaysIncompleteUntilAStoppedRegistrationIsRepeated(t *testing.T) {
+// Git status and instruction files open a root without a folder list, and a
+// caller may leave in the middle of its own.
+func TestRootBecomesCompleteWithoutAFolderList(t *testing.T) {
 	fixture := unboundInotifyRoot(t, 64)
 	nested := fixture.mkdir("a/b/c")
 	fixture.registry.Ensure(t.Context(), fixture.root)
-	fixture.awaitStarted()
 	stopped, cancel := context.WithCancel(t.Context())
 	cancel()
 	fixture.registry.SeedExisting(stopped, fixture.root, []WatchDirectory{{Path: fixture.root}})
-	if coverage := fixture.registry.Coverage(fixture.root); coverage.Complete || !coverage.Unregistered {
-		t.Fatalf("coverage = %+v with unregistered folders", coverage)
-	}
-	fixture.registry.SeedExisting(t.Context(), fixture.root, []WatchDirectory{{Path: fixture.root}})
 	fixture.waitComplete()
 	fixture.requireReported(nested)
 }

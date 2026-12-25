@@ -103,6 +103,7 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 		rootInfo:    rootInfo,
 		refs:        refObserver{root: root, physicalRoot: physicalRoot},
 		syncCh:      make(chan chan SettleStatus),
+		folders:     folderRegistration{interrupted: make(chan struct{}, 1)},
 	}
 	w.mountMissing = watchMountOutage(root, physicalRoot)
 	if w.addMeasuredDir(root) != addRegistered {
@@ -260,6 +261,7 @@ func (w *worktreeWatcher) removeWatchLocked(watched string, cost int) {
 	delete(w.watched, watched)
 	delete(w.watchOwners, watched)
 	delete(w.folders.unread, watched)
+	delete(w.folders.refused, watched)
 	w.cred.deleteWatchedInfo(watched)
 	w.refs.forget(watched)
 	w.spent -= cost
@@ -480,9 +482,8 @@ func (w *worktreeWatcher) coverageLocked() WatchCoverage {
 	return WatchCoverage{
 		Root: w.root, Watching: true, Watched: len(w.watched),
 		Truncated: w.truncated, PolicyUnwatched: w.policyUnwatched,
-		Unregistered: w.unregisteredLocked(),
-		Complete:     w.truncated == 0 && !w.unregisteredLocked() && w.openingDeliveredLocked() && !w.startup.starting && !w.startup.openingPending && !w.faulted && !w.overflowed,
-		Recursive:    w.recursive, Faulted: w.faulted, Overflows: w.overflows, WatchLimit: w.watchLimit,
+		Complete:  w.truncated == 0 && !w.unregisteredLocked() && w.openingDeliveredLocked() && !w.startup.starting && !w.startup.openingPending && !w.faulted && !w.overflowed,
+		Recursive: w.recursive, Faulted: w.faulted, Overflows: w.overflows, WatchLimit: w.watchLimit,
 		Incarnation: w.incarnation, Opened: w.opened,
 	}
 }
@@ -503,8 +504,16 @@ func (w *worktreeWatcher) reportCoverage() {
 }
 
 func (w *worktreeWatcher) loop(ctx context.Context, initial <-chan struct{}) {
+	ctx, stop := context.WithCancel(ctx)
+	var passes sync.WaitGroup
+	defer passes.Wait()
+	defer stop()
 	for {
+		if initial == nil {
+			w.registerUnread(ctx, &passes)
+		}
 		select {
+		case <-w.folders.interrupted:
 		case <-w.done:
 			return
 		case <-initial:
@@ -689,7 +698,6 @@ func (w *worktreeWatcher) recoverOverflow(ctx context.Context) {
 	w.mu.Lock()
 	w.overflowed = false
 	w.mu.Unlock()
-	w.registerRemaining()
 }
 
 func classifyWatcherChange(op fsnotify.Op, isDir bool, statErr error) WorktreeChangeKind {

@@ -6,10 +6,12 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -20,11 +22,17 @@ import (
 // had a watch sends no event. Reading the parent after its watch began finds it.
 // The watcher's mu guards the fields.
 type folderRegistration struct {
+	// unread folders keep the event loop starting passes.
 	unread map[string]struct{}
+	// refused folders lacked capacity or permission. The next pass retries them,
+	// but they start none.
+	refused map[string]struct{}
 	// running holds from the first new folder of a pass until its opening is
 	// reserved.
 	running bool
 	queued  bool
+	// interrupted tells the event loop that a caller's pass left folders unread.
+	interrupted chan struct{}
 }
 
 func (w *worktreeWatcher) markUnreadLocked(path string) {
@@ -56,26 +64,19 @@ func (w *worktreeWatcher) markAllUnreadLocked() {
 }
 
 func (w *worktreeWatcher) unregisteredLocked() bool {
-	return w.folders.running || len(w.folders.unread) > 0
+	return w.folders.running || len(w.folders.unread) > 0 || len(w.folders.refused) > 0
 }
 
-// registerRemaining finishes registration without holding up the event loop.
-func (w *worktreeWatcher) registerRemaining() {
+// registerUnread starts a pass for unread folders without holding up the event
+// loop.
+func (w *worktreeWatcher) registerUnread(ctx context.Context, passes *sync.WaitGroup) {
 	w.mu.Lock()
-	start := !w.closed && !w.folders.queued && len(w.folders.unread) > 0 && w.refs.work != nil && w.loopContext != nil
+	start := !w.closed && !w.folders.queued && len(w.folders.unread) > 0
 	w.folders.queued = w.folders.queued || start
 	w.mu.Unlock()
-	if !start {
-		return
+	if start {
+		passes.Go(func() { w.registerFolders(ctx, nil) })
 	}
-	ctx, finish, err := w.refs.work.Begin(w.loopContext)
-	if err != nil {
-		return
-	}
-	go func() {
-		defer finish()
-		w.registerFolders(ctx, nil)
-	}()
 }
 
 // registrationPass is one run over the folders that need reading.
@@ -103,7 +104,7 @@ func (w *worktreeWatcher) registerFolders(ctx context.Context, listed []seedCand
 			break
 		}
 	}
-	pass.takeUnread()
+	pass.takeOpen()
 	pass.read(ctx)
 	pass.finish(ctx, len(listed) > 0)
 }
@@ -129,20 +130,20 @@ func (p *registrationPass) register(path string, add func() addOutcome) addOutco
 	return outcome
 }
 
-// takeUnread empties the set before the folders are read, so that a loss during
+// takeOpen empties the sets before the folders are read, so that a loss during
 // the pass marks them again.
-func (p *registrationPass) takeUnread() {
+func (p *registrationPass) takeOpen() {
 	p.w.mu.Lock()
 	defer p.w.mu.Unlock()
-	p.w.folders.queued = false
-	if len(p.w.folders.unread) == 0 {
+	folders := &p.w.folders
+	folders.queued = false
+	if len(folders.unread)+len(folders.refused) == 0 {
 		return
 	}
-	p.w.folders.running = true
-	for path := range p.w.folders.unread {
-		p.queue = append(p.queue, path)
-	}
-	p.w.folders.unread = nil
+	folders.running = true
+	p.queue = slices.AppendSeq(p.queue, maps.Keys(folders.unread))
+	p.queue = slices.AppendSeq(p.queue, maps.Keys(folders.refused))
+	folders.unread, folders.refused = nil, nil
 	slices.SortFunc(p.queue, func(a, b string) int {
 		return cmp.Or(cmp.Compare(strings.Count(a, string(os.PathSeparator)), strings.Count(b, string(os.PathSeparator))), cmp.Compare(a, b))
 	})
@@ -159,7 +160,7 @@ func (p *registrationPass) read(ctx context.Context) {
 		return
 	}
 	defer func() { _ = root.Close() }()
-	for len(p.queue) > 0 && ctx.Err() == nil {
+	for len(p.queue) > 0 && ctx.Err() == nil && !p.w.isClosed() {
 		folder := p.queue[0]
 		children, err := p.w.childFolders(root, folder)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -225,7 +226,16 @@ func (p *registrationPass) finish(ctx context.Context, listed bool) {
 			path = filepath.Dir(path)
 		}
 		if _, watched := w.watched[path]; watched {
-			w.markUnreadLocked(path)
+			if w.folders.refused == nil {
+				w.folders.refused = map[string]struct{}{}
+			}
+			w.folders.refused[path] = struct{}{}
+		}
+	}
+	if len(p.queue) > 0 {
+		select {
+		case w.folders.interrupted <- struct{}{}:
+		default:
 		}
 	}
 	if p.added && w.debounce != nil {
@@ -238,6 +248,12 @@ func (p *registrationPass) finish(ctx context.Context, listed bool) {
 		slog.InfoContext(ctx, "worktree watch registered folders",
 			"root_hash", observability.OpaqueRootHash(w.root), "watched", coverage.Watched, "unwatched", coverage.Truncated)
 	}
+}
+
+func (w *worktreeWatcher) isClosed() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.closed
 }
 
 // noteOpeningLocked records the watch's latest opening. A refused reservation

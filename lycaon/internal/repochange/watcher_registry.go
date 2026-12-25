@@ -91,10 +91,9 @@ type WatchCoverage struct {
 	Truncated int
 	// PolicyUnwatched counts lazy boundary roots, not unknown missing registrations.
 	PolicyUnwatched int
-	// Unregistered means a folder without a watch may still be found below the
-	// root, so a missing event proves nothing.
-	Unregistered bool
-	Complete     bool
+	// Complete means every folder below the root has a watch and every observer
+	// has the resync that followed, so a missing event proves no change.
+	Complete bool
 	// Faulted means the platform stream reported an error; events since then
 	// may be missing.
 	Faulted bool

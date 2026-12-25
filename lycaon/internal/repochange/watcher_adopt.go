@@ -38,8 +38,6 @@ func (w *worktreeWatcher) adoptCreatedTreeInternal(absDir, relDir string) ([]Wor
 	var boundaries []adoptedBoundaryDir
 	inspected := 0
 	needsResync := false
-	// Refused folders wait for capacity; every other shortfall can be read now.
-	refused := false
 
 	for len(queue) > 0 && !needsResync {
 		cur := queue[0]
@@ -50,7 +48,7 @@ func (w *worktreeWatcher) adoptCreatedTreeInternal(absDir, relDir string) ([]Wor
 				continue
 			}
 			w.noteUnwatchedDir()
-			needsResync, refused = true, true
+			needsResync = true
 			queue = append(queue, cur)
 			break
 		}
@@ -119,9 +117,6 @@ func (w *worktreeWatcher) adoptCreatedTreeInternal(absDir, relDir string) ([]Wor
 	if needsResync {
 		for _, folder := range queue {
 			w.markUnread(filepath.Dir(folder.abs))
-		}
-		if !refused {
-			w.registerRemaining()
 		}
 		return []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, inspected, boundaries
 	}
