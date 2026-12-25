@@ -49,7 +49,7 @@ var databaseConnections = []invariants.Invariant{{
 							arg = sum.X
 						}
 						if text, ok := constantString(pkg.Info, arg); ok && connectionChange.MatchString(text) {
-							r.ReportAt(call.Pos(), "%q changes the connection; run it through sqlconn.Change", text)
+							r.ReportAt(call.Pos(), f.Site(call.Pos()), "%q changes the connection; run it through sqlconn.Change", text)
 						}
 					}
 				}, statements...)
