@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -618,6 +619,29 @@ func TestAStopWaitsForRecordsThatWereNotRead(t *testing.T) {
 		}
 		return f, task, paths
 	}
+	t.Run("branch missing on a full disk", func(t *testing.T) {
+		f := newEngineFixture(t)
+		task := f.claimMountedWorker()
+		view := f.liveView(task.WorkspaceRoot)
+		mutate(t, view, "checkpoint-A\n")
+		f.publish(task, view, "cp-A")
+		mutate(t, view, "unpublished\n")
+		testutil.FailErr(t, "lose the branch's record", os.Remove(records["branch"](f, task)))
+		f.writeHook = func(_, name string, _ []byte) error {
+			if strings.HasPrefix(name, "intr-") {
+				return syscall.ENOSPC
+			}
+			return nil
+		}
+		f.boot()
+		testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+		if got, _ := f.engine.Queue.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+			t.Fatalf("the stopped worker is %s", got.Status)
+		}
+		if _, err := os.Lstat(view.BackingDir); err != nil {
+			t.Fatalf("the files that could not be saved are gone: %v", err)
+		}
+	})
 	for name, pattern := range records {
 		t.Run(name+" not read", func(t *testing.T) {
 			if os.Geteuid() == 0 {

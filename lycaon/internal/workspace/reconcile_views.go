@@ -269,6 +269,9 @@ func logWorkerRecovery(ctx context.Context, report recovery.WorkerRuntimeReport)
 func markBranchNeedsRebuild(root string) error {
 	metaDir := enginepaths.MetaDirForBranchRoot(root)
 	meta, err := LoadJobMeta(metaDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil // Without its record a branch is not rebuilt.
+	}
 	if err != nil {
 		return err
 	}

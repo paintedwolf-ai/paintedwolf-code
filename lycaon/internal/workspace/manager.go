@@ -148,7 +148,8 @@ type Binding struct {
 type RemovalGrounds struct {
 	// InUse says that a job runs in the branch, or that a worker's next round will.
 	InUse bool
-	// Unsealed is nil for a tree whose changes an overlay holds, or whose result was decided on.
+	// Unsealed is nil for a tree whose changes an overlay holds, or whose result was decided on. A tree
+	// whose record is gone is kept whole all the same.
 	Unsealed *UnsealedBaseline
 	// DecidedCheckpoint is the branch's checkpoint that was landed or rejected.
 	DecidedCheckpoint string

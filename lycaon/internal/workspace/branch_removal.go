@@ -51,8 +51,8 @@ func (c RemovalConsent) removeTree() error {
 	return nil
 }
 
-// removeBranch deletes the branch's record and then its tree. A tree without a record is one whose
-// removal began.
+// removeBranch deletes the branch's record and then its tree. If only the first is done, nobody knows any
+// more what is new in the tree, and its next removal keeps all of it.
 func (c RemovalConsent) removeBranch() error {
 	root, err := c.place()
 	if err != nil {

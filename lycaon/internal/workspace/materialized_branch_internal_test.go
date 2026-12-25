@@ -339,7 +339,7 @@ func TestCanceledWorkKeepsOnlyWhatChanged(t *testing.T) {
 	testutil.FailErr(t, "create", err)
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(binding.Root, "main.go"), []byte("package edited\n"), 0o644))
 	testutil.FailErr(t, "delete", os.Remove(filepath.Join(binding.Root, "gone.go")))
-	hold, err := HoldBranch(t.Context(), binding.Root)
+	hold, err := HoldBranch(binding.Root)
 	testutil.FailErr(t, "hold", err)
 	_, err = mgr.SettleForRemoval(t.Context(), hold, nil)
 	testutil.FailErr(t, "retain", err)

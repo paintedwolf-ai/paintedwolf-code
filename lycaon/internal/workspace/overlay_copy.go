@@ -31,7 +31,7 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 	if binding == nil || strings.TrimSpace(binding.Root) == "" {
 		return nil
 	}
-	hold, err := HoldBranch(ctx, binding.Root)
+	hold, err := HoldBranch(binding.Root)
 	if err != nil {
 		return err
 	}
@@ -52,15 +52,7 @@ func (m *Manager) destroyHeldBranch(ctx context.Context, hold *BranchHold, bindi
 		}
 		removal.unsealed, removal.decided = grounds.Unsealed, grounds.DecidedCheckpoint
 	}
-	// Settling first ends whatever could still write to the tree, so the tree that is judged is the one
-	// that goes.
-	if err := m.SettleBranchRuntime(ctx, root); err != nil {
-		return err
-	}
-	if err := m.releaseBranchRuntime(binding, root, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-		return err
-	}
-	consent, err := m.workKeeper().keepUnheldWork(ctx, hold, removal)
+	consent, err := m.consentToRemoval(ctx, hold, binding, removal)
 	if err != nil {
 		return err
 	}

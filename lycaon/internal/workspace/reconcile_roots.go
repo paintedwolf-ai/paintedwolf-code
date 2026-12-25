@@ -188,7 +188,7 @@ func removeUnownedBranch(
 	settle SandboxSettler,
 	loadRetainedJobs func(context.Context) (map[string]struct{}, error),
 ) (removed bool, blockedErr error, fatalErr error) {
-	hold, err := tryHoldBranch(ctx, root)
+	hold, err := holdBranchOncePrepared(ctx, root)
 	if errors.Is(err, ErrBranchInUse) {
 		return false, nil, nil
 	}

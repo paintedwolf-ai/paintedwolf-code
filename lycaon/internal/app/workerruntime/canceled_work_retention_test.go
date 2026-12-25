@@ -201,7 +201,7 @@ func assertStoppedWithItsFiles(t *testing.T, f *engineFixture, task *api.WorkerT
 // settle runs the check for a removal that then does not go through.
 func (f *engineFixture) settle(ctx context.Context, root string) error {
 	f.t.Helper()
-	hold, err := workspace.HoldBranch(f.t.Context(), root)
+	hold, err := workspace.HoldBranch(root)
 	testutil.FailErr(f.t, "hold", err)
 	defer hold.Release()
 	_, err = f.engine.Workspace.SettleForRemoval(ctx, hold, nil)

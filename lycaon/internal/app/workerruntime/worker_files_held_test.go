@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -104,7 +105,8 @@ func (w *keptWorker) useLanes() {
 }
 
 // startRound gives the next round its workspace and lets it work there. It returns nil for a round that
-// was refused because its workspace is gone; that round wrote nothing. However the last round ended, a
+// was refused, because its workspace is gone or because it holds files that cannot be saved; that round
+// wrote nothing. However the last round ended, a
 // round that is not refused can deliver, for which a mounted workspace needs its view.
 func (w *keptWorker) startRound() *api.WorkerTask {
 	w.t.Helper()
@@ -128,7 +130,8 @@ func (w *keptWorker) startRound() *api.WorkerTask {
 	claimed, err := w.engine.Queue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(w.t, "claim "+id, err)
 	task, err := w.engine.Queue.Branches.ClaimWorkerBranch(ctx, claimed.ID)
-	if errors.Is(err, worker.ErrWorkerBranchGone) {
+	var unsaved *recovery.RuntimeBlockedError
+	if errors.Is(err, worker.ErrWorkerBranchGone) || errors.As(err, &unsaved) {
 		_, err = w.engine.Queue.Fail(ctx, claimed, err)
 		testutil.FailErr(w.t, "fail the refused "+id, err)
 		return nil
@@ -279,6 +282,35 @@ func (w *keptWorker) step(op byte) {
 		reopen()
 		testutil.FailErr(w.t, "stop "+task.ID, err)
 		w.assertEnded(task.ID)
+	case 'E': // As D, for a round that had published its changes and gone on.
+		task := w.startRound()
+		if task == nil {
+			return
+		}
+		_, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
+		testutil.FailErr(w.t, "publish "+task.ID, err)
+		w.write(task, "shared.txt", "changed again by "+task.ID+"\n")
+		w.write(task, task.ID+".late", "written late by "+task.ID+"\n")
+		reopen := w.closeDirs(filepath.Join(w.engine.Recovery.RootDir(), "interrupted"))
+		w.start()
+		err = w.engine.Queue.Cancel(ctx, task.ID, nil)
+		reopen()
+		testutil.FailErr(w.t, "stop "+task.ID, err)
+		w.assertEnded(task.ID)
+	case 'N': // A round is asked for while no file can be saved.
+		reopen := w.closeDirs(filepath.Join(w.engine.Recovery.RootDir(), "interrupted"))
+		task := w.startRound()
+		reopen()
+		if task == nil {
+			return
+		}
+		_, err := queue.Complete(ctx, task, api.WorkerResult{Status: "complete", Summary: "done"})
+		testutil.FailErr(w.t, "complete "+task.ID, err)
+		w.took(task.ID)
+	case 'M': // The record of the last round's workspace is lost, and a file there is in no checkpoint.
+		task, _ := queue.Get(fmt.Sprintf("job-%d", w.steps))
+		w.write(task, "beside.txt", "in no checkpoint\n")
+		testutil.FailErr(w.t, "lose the workspace's record", os.RemoveAll(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)))
 	case 'P': // A round's changes are published, and it is stopped before its result is recorded.
 		task := w.startRound()
 		if task == nil {
@@ -416,7 +448,7 @@ func TestNothingAWorkerWroteIsRemovedUnheld(t *testing.T) {
 		},
 		{
 			kind:   workspaceKind{name: "mounted", mounted: true},
-			rounds: []string{"W", "F", "X", "S", "P", "WX", "WS", "XW", "SW", "SX", "WSW", "WPW", "D", "WD", "WDW"},
+			rounds: []string{"W", "F", "X", "S", "P", "WX", "WS", "XW", "SW", "SX", "WSW", "WPW", "D", "WD", "WDW", "E", "EN", "EW", "WE"},
 			ends:   []string{"W", "CB", "BT", "BW", "SCB"},
 		},
 		{
@@ -429,6 +461,11 @@ func TestNothingAWorkerWroteIsRemovedUnheld(t *testing.T) {
 			rounds: []string{"W", "F", "X", "S", "P", "WS", "WP"},
 			ends:   []string{"B", "TB"},
 		},
+		{
+			kind:   workspaceKind{name: "copied, one per job, its record lost", ownWorkspace: true},
+			rounds: []string{"WM"},
+			ends:   []string{"B"},
+		},
 	} {
 		for _, r := range c.rounds {
 			for _, s := range settle {
@@ -436,7 +473,7 @@ func TestNothingAWorkerWroteIsRemovedUnheld(t *testing.T) {
 				if s != "" && last < 0 {
 					continue
 				}
-				if s == "L" && strings.ContainsAny(r[last+1:], "XSUD") {
+				if s == "L" && strings.ContainsAny(r[last+1:], "XSUDE") {
 					continue // Landing writes the landed files back over what a later round could not publish.
 				}
 				for _, e := range c.ends {
@@ -456,6 +493,44 @@ func TestNothingAWorkerWroteIsRemovedUnheld(t *testing.T) {
 					})
 				}
 			}
+		}
+	}
+}
+
+// Deciding on a result, or stopping a round, does not wait for whoever reads its workspace. The next
+// reconciliation after the read removes it.
+func TestNoDecisionWaitsForAReader(t *testing.T) {
+	w := newKeptWorker(t, workspaceKind{name: "copied, one per job", ownWorkspace: true})
+	read := func(task *api.WorkerTask) (root string, stop func()) {
+		stop, err := workspace.AcquireBranchUse(t.Context(), task.WorkspaceRoot)
+		testutil.FailErr(t, "read "+task.ID, err)
+		return task.WorkspaceRoot, stop
+	}
+	var roots []string
+	var stops []func()
+	for range 2 {
+		w.step('W')
+		task, _ := w.engine.Queue.Get(w.results[len(w.results)-1])
+		root, stop := read(task)
+		roots, stops = append(roots, root), append(stops, stop)
+	}
+	w.step('L')
+	w.step('R')
+	task := w.startRound()
+	root, stop := read(task)
+	roots, stops = append(roots, root), append(stops, stop)
+	testutil.FailErr(t, "stop "+task.ID, w.engine.Queue.Cancel(t.Context(), task.ID, nil))
+	w.assertEnded(task.ID)
+	for i, root := range roots {
+		_, err := os.Lstat(root)
+		testutil.FailErr(t, "find a workspace that is read", err)
+		stops[i]()
+	}
+	w.start()
+	w.assertHeld("the reads ended")
+	for _, root := range roots {
+		if _, err := os.Lstat(root); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("a decided workspace stays after its read ended: %v", err)
 		}
 	}
 }
@@ -492,7 +567,7 @@ func TestLandingAndEvictionDoNotWaitForEachOther(t *testing.T) {
 			w.merge.Workspace = &contestedWorkspaces{Manager: w.engine.Workspace,
 				before: func(root string) error {
 					contested++
-					hold, err := workspace.HoldBranch(t.Context(), root)
+					hold, err := workspace.HoldBranch(root)
 					hold.Release()
 					return err
 				},

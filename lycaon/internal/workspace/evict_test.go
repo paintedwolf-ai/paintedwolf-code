@@ -118,7 +118,7 @@ func TestListJobTreesReportsPresenceSizeAndLastUse(t *testing.T) {
 
 func evictVerified(t *testing.T, root string, coord *recovery.Coordinator, view *adapter.PreparedView) (*recovery.EvictionReport, error) {
 	t.Helper()
-	hold, err := workspace.HoldBranch(t.Context(), root)
+	hold, err := workspace.HoldBranch(root)
 	testutil.FailErr(t, "hold", err)
 	defer hold.Release()
 	return workspace.EvictVerifiedCheckpointBranch(t.Context(), hold, coord, "job-cp-evict", view.ViewID, view.BackingDir)

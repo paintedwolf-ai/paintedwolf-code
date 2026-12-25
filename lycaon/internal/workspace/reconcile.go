@@ -82,7 +82,7 @@ func reconcileStaleSandboxCandidate(
 	settle SandboxSettler,
 	loadRetainedBranches func(context.Context) (map[string]struct{}, error),
 ) (removed bool, blockedErr error, fatalErr error) {
-	hold, err := tryHoldBranch(ctx, dir.root)
+	hold, err := holdBranchOncePrepared(ctx, dir.root)
 	if errors.Is(err, ErrBranchInUse) {
 		return false, nil, nil
 	}
@@ -267,7 +267,7 @@ func reconcileOrphanMetaCandidate(
 	loadRetainedBranches func(context.Context) (map[string]struct{}, error),
 ) (bool, error) {
 	jobRoot := filepath.Join(filepath.Dir(meta.root), meta.jobID)
-	hold, err := tryHoldBranch(ctx, jobRoot)
+	hold, err := holdBranchOncePrepared(ctx, jobRoot)
 	if errors.Is(err, ErrBranchInUse) {
 		return false, nil
 	}

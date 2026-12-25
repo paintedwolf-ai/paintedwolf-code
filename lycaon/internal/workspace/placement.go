@@ -194,7 +194,7 @@ func forgetRemovedBranch(ctx context.Context, stateRoot string, hold *BranchHold
 	// A tree here came from restore, and this layout record is its own.
 	if _, err := os.Lstat(logical); os.IsNotExist(err) {
 		// Someone who has this place writes a record of their own there.
-		if held, err := hold.tryAlso(ctx, logical); err != nil {
+		if held, err := hold.tryAlso(logical); err != nil {
 			return err
 		} else if held {
 			if err := removeBranchRecord(logical); err != nil {

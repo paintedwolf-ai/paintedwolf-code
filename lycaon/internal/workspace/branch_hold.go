@@ -72,18 +72,19 @@ func (h *BranchHold) Release() {
 	}
 }
 
-// HoldBranch takes a branch for its removal and waits for its readers and for whoever fills it.
-func HoldBranch(ctx context.Context, root string) (*BranchHold, error) {
-	return holdBranch(ctx, root, waitForLockFile)
+// HoldBranch takes a branch for its removal. It waits for nobody: a branch that someone reads or fills is
+// ErrBranchInUse, and reconciliation removes it later.
+func HoldBranch(root string) (*BranchHold, error) {
+	return holdBranch(root, tryBranchReconcile)
 }
 
-// tryHoldBranch is HoldBranch for a removal that can be done later: it reports ErrBranchInUse for a
-// branch someone reads or fills in another process. It waits for a preparation in this one.
-func tryHoldBranch(ctx context.Context, root string) (*BranchHold, error) {
-	return holdBranch(ctx, root, tryLockFileOnce)
+// holdBranchOncePrepared is HoldBranch for reconciliation, which waits for a preparation in this process
+// and judges what that leaves.
+func holdBranchOncePrepared(ctx context.Context, root string) (*BranchHold, error) {
+	return holdBranch(root, func(jobID string) (func(), error) { return acquireBranchReconcile(ctx, jobID) })
 }
 
-func holdBranch(ctx context.Context, root string, take lockTaker) (*BranchHold, error) {
+func holdBranch(root string, reconcile func(jobID string) (release func(), err error)) (*BranchHold, error) {
 	root, err := cleanBranchRoot(root)
 	if err != nil {
 		return nil, err
@@ -92,17 +93,17 @@ func holdBranch(ctx context.Context, root string, take lockTaker) (*BranchHold, 
 		return nil, err
 	}
 	hold := &BranchHold{root: root}
-	if err := hold.takeUse(ctx, root, take); err != nil {
+	if err := hold.takeUse(root); err != nil {
 		hold.Release()
 		return nil, err
 	}
-	release, err := acquireBranchReconcile(ctx, hold.JobID())
+	release, err := reconcile(hold.JobID())
 	if err != nil {
 		hold.Release()
 		return nil, err
 	}
 	hold.after = append(hold.after, release)
-	if err := hold.takeFile(ctx, root+provisionLockSuffix, take); err != nil {
+	if err := hold.tryFile(root + provisionLockSuffix); err != nil {
 		hold.Release()
 		return nil, err
 	}
@@ -117,7 +118,7 @@ func holdForPreparation(ctx context.Context, root string) (*BranchHold, error) {
 		return nil, err
 	}
 	hold.after = append(hold.after, release)
-	if err := hold.takeFile(ctx, root+provisionLockSuffix, waitForLockFile); err != nil {
+	if err := hold.waitForFile(ctx, root+provisionLockSuffix); err != nil {
 		hold.Release()
 		return nil, err
 	}
@@ -129,7 +130,7 @@ func (h *BranchHold) moveTo(ctx context.Context, root string) error {
 	if root == h.root {
 		return nil
 	}
-	if err := h.takeFile(ctx, root+provisionLockSuffix, waitForLockFile); err != nil {
+	if err := h.waitForFile(ctx, root+provisionLockSuffix); err != nil {
 		return err
 	}
 	h.root = root
@@ -137,10 +138,10 @@ func (h *BranchHold) moveTo(ctx context.Context, root string) error {
 }
 
 // tryAlso takes another place of the same branch, and reports false while someone else has it.
-func (h *BranchHold) tryAlso(ctx context.Context, root string) (bool, error) {
-	err := h.takeUse(ctx, root, tryLockFileOnce)
+func (h *BranchHold) tryAlso(root string) (bool, error) {
+	err := h.takeUse(root)
 	if err == nil {
-		err = h.takeFile(ctx, root+provisionLockSuffix, tryLockFileOnce)
+		err = h.tryFile(root + provisionLockSuffix)
 	}
 	if errors.Is(err, ErrBranchInUse) {
 		return false, nil
@@ -148,23 +149,18 @@ func (h *BranchHold) tryAlso(ctx context.Context, root string) (bool, error) {
 	return err == nil, err
 }
 
-func (h *BranchHold) takeUse(ctx context.Context, root string, take lockTaker) error {
+func (h *BranchHold) takeUse(root string) error {
 	path := root + branchUseLockSuffix
 	if h.holds(path) {
 		return nil
 	}
 	inProcess := branchUseLock(root)
-	file, err := take(ctx, func() (*os.File, error) {
-		if !inProcess.TryLock() {
-			return nil, ErrBranchInUse
-		}
-		file, err := lockFileAt(path, filelock.TryExclusive)
-		if err != nil {
-			inProcess.Unlock()
-		}
-		return file, err
-	})
+	if !inProcess.TryLock() {
+		return ErrBranchInUse
+	}
+	file, err := lockFileAt(path, filelock.TryExclusive)
 	if err != nil {
+		inProcess.Unlock()
 		return err
 	}
 	h.files = append(h.files, heldLockFile{path: path, file: file})
@@ -172,11 +168,23 @@ func (h *BranchHold) takeUse(ctx context.Context, root string, take lockTaker) e
 	return nil
 }
 
-func (h *BranchHold) takeFile(ctx context.Context, path string, take lockTaker) error {
+func (h *BranchHold) tryFile(path string) error {
 	if h.holds(path) {
 		return nil
 	}
-	file, err := take(ctx, func() (*os.File, error) { return lockFileAt(path, filelock.TryExclusive) })
+	file, err := lockFileAt(path, filelock.TryExclusive)
+	if err != nil {
+		return err
+	}
+	h.files = append(h.files, heldLockFile{path: path, file: file})
+	return nil
+}
+
+func (h *BranchHold) waitForFile(ctx context.Context, path string) error {
+	if h.holds(path) {
+		return nil
+	}
+	file, err := waitForLockFile(ctx, func() (*os.File, error) { return lockFileAt(path, filelock.TryExclusive) })
 	if err != nil {
 		return err
 	}
@@ -188,11 +196,7 @@ func (h *BranchHold) holds(path string) bool {
 	return slices.ContainsFunc(h.files, func(lock heldLockFile) bool { return lock.path == path })
 }
 
-// lockTaker takes a lock with try, which reports ErrBranchInUse while someone else has it.
-type lockTaker func(ctx context.Context, try func() (*os.File, error)) (*os.File, error)
-
-func tryLockFileOnce(_ context.Context, try func() (*os.File, error)) (*os.File, error) { return try() }
-
+// waitForLockFile repeats try, which reports ErrBranchInUse while someone else has the lock.
 func waitForLockFile(ctx context.Context, try func() (*os.File, error)) (*os.File, error) {
 	ticker := time.NewTicker(branchLockPoll)
 	defer ticker.Stop()

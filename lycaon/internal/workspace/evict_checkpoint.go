@@ -47,7 +47,7 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) erro
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
-	hold, err := tryHoldBranch(ctx, branchRoot)
+	hold, err := holdBranchOncePrepared(ctx, branchRoot)
 	if err != nil {
 		return err
 	}

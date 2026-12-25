@@ -21,13 +21,25 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
-// SettleForRemoval settles a branch's runtime and keeps what only its tree holds. Reconciliation deletes
-// a branch only with this consent; it drops no retention, so what names a checkpoint now names it later.
+// SettleForRemoval is the consent for reconciliation. It drops no retention, so what names a checkpoint now
+// names it later.
 func (m *Manager) SettleForRemoval(ctx context.Context, hold *BranchHold, unsealed *UnsealedBaseline) (RemovalConsent, error) {
+	return m.consentToRemoval(ctx, hold, nil, branchRemoval{unsealed: unsealed})
+}
+
+// consentToRemoval answers for everything a removal deletes: the files of a mounted view, which its record
+// may hold, and the tree. Settling comes first, because it saves the former and ends whatever could still
+// write to the latter. What cannot be saved keeps all of it.
+func (m *Manager) consentToRemoval(ctx context.Context, hold *BranchHold, binding *Binding, removal branchRemoval) (RemovalConsent, error) {
 	if err := m.SettleBranchRuntime(ctx, hold.Root()); err != nil {
 		return RemovalConsent{}, err
 	}
-	return m.workKeeper().keepUnheldWork(ctx, hold, branchRemoval{unsealed: unsealed})
+	if binding != nil {
+		if err := m.releaseBranchRuntime(binding, hold.Root(), hold.JobID()); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+			return RemovalConsent{}, err
+		}
+	}
+	return m.workKeeper().keepUnheldWork(ctx, hold, removal)
 }
 
 // workKeeper checks a tree before it is deleted, and moves what nothing else holds to the recovery folder.
@@ -67,9 +79,13 @@ func (k workKeeper) keepWorkOf(ctx context.Context, root string, removal branchR
 	if err != nil {
 		return unresolvedRetention(name, name, root, err)
 	}
-	if delta.earlierFormat && removal.unsealed != nil {
+	base := removal.unsealed
+	if delta.recordGone && base == nil {
+		base = &UnsealedBaseline{}
+	}
+	if delta.earlierFormat && base != nil {
 		delta.compared = true
-		delta.changed, delta.unlisted = changedSinceBaseline(ctx, root, delta.meta, *removal.unsealed)
+		delta.changed, delta.unlisted = changedSinceBaseline(ctx, root, delta.meta, *base)
 		if errors.Is(delta.unlisted, errNoBaseline) {
 			// Such a tree is kept whole, unless its preparation never got to a file.
 			if delta.compared, err = holdsFiles(ctx, root); err != nil {
@@ -201,6 +217,7 @@ type treeDelta struct {
 	// earlierFormat says that only the job's baseline could list the tree's changes. So it is for a tree
 	// whose record is gone.
 	earlierFormat bool
+	recordGone    bool
 	changed       []recovery.ChangedWorkingFile
 	// unlisted says why the changes of a compared tree could not be listed.
 	unlisted error
@@ -217,7 +234,7 @@ func treeDeltaOf(ctx context.Context, root string) (treeDelta, error) {
 		return treeDelta{meta: meta}, nil
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		return treeDelta{viewID: jobIDForBranch(root), earlierFormat: true}, nil
+		return treeDelta{viewID: jobIDForBranch(root), earlierFormat: true, recordGone: true}, nil
 	}
 	if err != nil {
 		return treeDelta{}, fmt.Errorf("read the record of the branch: %w", err)

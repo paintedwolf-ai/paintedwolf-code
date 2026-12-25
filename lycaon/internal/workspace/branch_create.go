@@ -257,7 +257,7 @@ func (m *Manager) createBranchSkeleton(
 	if err := os.MkdirAll(filepath.Dir(branchRoot), 0o700); err != nil {
 		return nil, RemovalConsent{}, classifyProvisionError(err)
 	}
-	consent, err := m.workKeeper().keepUnheldWork(ctx, hold, branchRemoval{})
+	consent, err := m.consentToRemoval(ctx, hold, nil, branchRemoval{})
 	if err != nil {
 		return nil, RemovalConsent{}, err
 	}

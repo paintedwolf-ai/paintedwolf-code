@@ -17,7 +17,7 @@ import (
 // not. The meta is marked incomplete before the first byte is removed, so an
 // interrupted eviction reads as an evicted tree.
 func EvictJobTree(ctx context.Context, branchRoot string) error {
-	hold, err := tryHoldBranch(ctx, branchRoot)
+	hold, err := holdBranchOncePrepared(ctx, branchRoot)
 	if err != nil {
 		return err
 	}

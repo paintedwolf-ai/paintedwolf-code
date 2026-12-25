@@ -24,7 +24,7 @@ func TestBranchLockFilesGoOnlyWithTheBranch(t *testing.T) {
 	mgr := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
 	binding, err := mgr.CreateWorkerWorkspace(t.Context(), materializedSource(t), "job-locks")
 	testutil.FailErr(t, "create", err)
-	hold, err := HoldBranch(t.Context(), binding.Root)
+	hold, err := HoldBranch(binding.Root)
 	testutil.FailErr(t, "hold", err)
 	hold.Release()
 	for _, path := range branchLockFiles(binding.Root) {
@@ -86,8 +86,11 @@ func TestNothingComesBetweenTheCheckAndTheRemoval(t *testing.T) {
 			_, err = LoadBranchLayout(root)
 			testutil.FailErr(t, "read the new branch's record", err)
 		}},
-		"remove it too": {waits: true, run: func(t *testing.T, mgr *Manager, _, root string) error {
-			return mgr.DestroyWorkerWorkspace(t.Context(), &Binding{ID: job, Root: root})
+		"remove it too": {run: func(t *testing.T, mgr *Manager, _, root string) error {
+			if err := mgr.DestroyWorkerWorkspace(t.Context(), &Binding{ID: job, Root: root}); !errors.Is(err, ErrBranchInUse) {
+				return fmt.Errorf("remove a branch that is being removed: %w", err)
+			}
+			return nil
 		}, after: gone},
 		"evict it": {run: func(t *testing.T, mgr *Manager, _, root string) error {
 			if err := mgr.EvictWorkerBranch(t.Context(), root); !errors.Is(err, ErrBranchInUse) {
@@ -113,7 +116,7 @@ func TestNothingComesBetweenTheCheckAndTheRemoval(t *testing.T) {
 			testutil.FailErr(t, "create", err)
 			testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(binding.Root, "main.go"), []byte("package edited\n"), 0o644))
 
-			hold, err := HoldBranch(t.Context(), binding.Root)
+			hold, err := HoldBranch(binding.Root)
 			testutil.FailErr(t, "hold", err)
 			consent, err := mgr.SettleForRemoval(t.Context(), hold, nil)
 			testutil.FailErr(t, "check", err)
@@ -256,7 +259,7 @@ func TestDestroyWorkerWorkspaceBoundaries(t *testing.T) {
 func TestForgetRemovedBranchBoundaries(t *testing.T) {
 	ctx := context.Background()
 	forgetRemovedBranch := func(ctx context.Context, stateRoot, root string) error {
-		hold, err := HoldBranch(ctx, root)
+		hold, err := HoldBranch(root)
 		if err != nil {
 			return err
 		}
