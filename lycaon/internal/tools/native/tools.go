@@ -113,7 +113,7 @@ func verifyTextWriteBase(target fseffect.Target, fullPath, baseSHA256 string) er
 		} else if err != nil {
 			return fmt.Errorf("stat write base: %w", err)
 		}
-		return &toolrejection.ToolReject{Code: policycode.TextWriteConflict, Data: map[string]any{"path": fullPath, "text_base_changed": true}}
+		return textBaseChanged(fullPath)
 	}
 	currentFile, err := target.Open()
 	if err != nil {
@@ -129,7 +129,11 @@ func verifyTextWriteBase(target fseffect.Target, fullPath, baseSHA256 string) er
 		return &toolrejection.ToolReject{Code: policycode.TextWriteConflict, Data: map[string]any{"path": fullPath}}
 	}
 	if textfile.SHA256(current) != baseSHA256 {
-		return &toolrejection.ToolReject{Code: policycode.TextWriteConflict, Data: map[string]any{"path": fullPath, "text_base_changed": true}}
+		return textBaseChanged(fullPath)
 	}
 	return nil
+}
+
+func textBaseChanged(fullPath string) error {
+	return &toolrejection.ToolReject{Code: policycode.TextWriteConflict, Data: map[string]any{"path": fullPath, "text_base_changed": true}}
 }

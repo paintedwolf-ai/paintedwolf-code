@@ -3,6 +3,7 @@ package native
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -98,6 +99,11 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	created := stage.mutation.Op == api.SourceChangeOpCreate
 	beforeRaw := stage.mutation.Before
 	res, err := stage.Commit(ctx, d.tctx)
+	if errors.Is(err, errMutationSnapshotMoved) {
+		if conflict = checkLocationRevision(root.Dir, req.Target, req.BaseRevision); conflict != nil {
+			err = &pythondocuments.RevisionConflictError{Conflict: *conflict}
+		}
+	}
 	if err != nil {
 		return pythondocuments.PublishResult{Conflict: conflict}, err
 	}

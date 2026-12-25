@@ -7,6 +7,8 @@ import (
 	"sort"
 	"sync"
 	"syscall"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 // A promotion's target root is often on a remote volume, where every operation is a round trip.
@@ -146,6 +148,12 @@ func (r *targetRoot) RemoveAll(name string) error {
 func (r *targetRoot) Rename(oldname, newname string) error {
 	r.ops.add("rename")
 	return r.root.Rename(oldname, newname)
+}
+
+// RenameToFree refuses a name that is taken.
+func (r *targetRoot) RenameToFree(oldname, newname string) error {
+	r.ops.add("rename")
+	return fseffect.RenameToFree(r.root, oldname, newname)
 }
 
 func (r *targetRoot) Link(oldname, newname string) error {

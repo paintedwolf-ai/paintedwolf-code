@@ -160,7 +160,7 @@ func branchAbsFor(p PromoteRoots, rootID, scopeRel string) (string, error) {
 	return filepath.Join(p.BranchRoot, dir, filepath.FromSlash(scopeRel)), nil
 }
 
-func (p PromoteRoots) writePrimaryBytes(task *api.WorkerTask, qualifiedPath string, content []byte, restoreMode *os.FileMode, verify func(fseffect.Target) error) error {
+func (p PromoteRoots) writePrimaryBytes(task *api.WorkerTask, qualifiedPath string, content []byte, restoreMode *os.FileMode, exists bool, verify func(fseffect.Target) error) error {
 	qualifiedPath = filepath.ToSlash(strings.TrimSpace(qualifiedPath))
 	if qualifiedPath == "" || qualifiedPath == "." || sandbox.HasParentTraversal(qualifiedPath) {
 		return nil
@@ -169,10 +169,10 @@ func (p PromoteRoots) writePrimaryBytes(task *api.WorkerTask, qualifiedPath stri
 	if err != nil {
 		return err
 	}
-	return p.writePrimaryBytesAt(task, id.RootID, id.ScopeRel, content, restoreMode, verify)
+	return p.writePrimaryBytesAt(task, id.RootID, id.ScopeRel, content, restoreMode, exists, verify)
 }
 
-func (p PromoteRoots) writePrimaryBytesAt(task *api.WorkerTask, rootID, scopeRel string, content []byte, restoreMode *os.FileMode, verify func(fseffect.Target) error) error {
+func (p PromoteRoots) writePrimaryBytesAt(task *api.WorkerTask, rootID, scopeRel string, content []byte, restoreMode *os.FileMode, exists bool, verify func(fseffect.Target) error) error {
 	scopeRel = filepath.ToSlash(filepath.Clean(strings.TrimSpace(scopeRel)))
 	if scopeRel == "" || scopeRel == "." || sandbox.HasParentTraversal(scopeRel) {
 		return nil
@@ -205,6 +205,7 @@ func (p PromoteRoots) writePrimaryBytesAt(task *api.WorkerTask, rootID, scopeRel
 		Source:       bytes.NewReader(content),
 		Mode:         mode,
 		PreserveMode: restoreMode == nil,
+		CreateOnly:   !exists,
 		DirMode:      0o750,
 		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
 			if verify != nil {

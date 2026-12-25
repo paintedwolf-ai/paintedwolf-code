@@ -74,7 +74,7 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 	var journal sourceeffect.Pending
 	var delivery *secretcap.PreparedDelivery
 	result, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: target.Location, Source: bytes.NewReader(after), Mode: 0o644, PreserveMode: true,
+		Location: target.Location, Source: bytes.NewReader(after), Mode: 0o644, PreserveMode: true, CreateOnly: op == api.SourceChangeOpCreate,
 		ReviewStaged: func(current fseffect.Target, _ fseffect.Result) error {
 			if err := verifyTextWriteBase(current, target.Abs, baseSHA256); err != nil {
 				return err
@@ -118,6 +118,8 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 	if result.Publication.Committed() {
 		delivery.Commit(ctx)
 		observeCommittedWorkerWrite(ctx, tctx, target.Abs, mutation.AfterSHA256, int64(len(after)))
+	} else if errors.Is(err, os.ErrExist) {
+		err = textBaseChanged(target.Abs)
 	}
 	return finishAgentMutation(ctx, tctx, mutation, journal, err)
 }
@@ -200,7 +202,7 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 		mode = *req.Mode
 	}
 	replacement, result, err := fseffect.StageReplace(fseffect.ReplaceRequest{
-		Location: req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !req.KnownAbsent, CopyBuffer: stage.copyBuffer,
+		Location: req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !req.KnownAbsent, CreateOnly: op == api.SourceChangeOpCreate, CopyBuffer: stage.copyBuffer,
 		ReviewStaged: func(target fseffect.Target, staged fseffect.Result) error {
 			if req.BeforeCommit != nil {
 				if err := req.BeforeCommit(target, staged); err != nil {

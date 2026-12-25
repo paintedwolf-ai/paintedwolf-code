@@ -228,5 +228,5 @@ func applyOriginalPromoteMutation(promote PromoteRoots, task *api.WorkerTask, pl
 	if !plan.originalExists {
 		return promote.dropPrimary(task, plan.path, verify)
 	}
-	return promote.writePrimaryBytes(task, plan.path, plan.original, &plan.originalMode, verify)
+	return promote.writePrimaryBytes(task, plan.path, plan.original, &plan.originalMode, plan.targetExists, verify)
 }

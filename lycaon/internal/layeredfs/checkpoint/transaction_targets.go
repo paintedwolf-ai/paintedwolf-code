@@ -415,7 +415,7 @@ func (txn *Transaction) restoreTargets(targets []targetUndo) error {
 		if before.Kind == layeredfs.EntrySymlink && sameTarget(current, before) {
 			continue
 		}
-		if err := txn.targets.applyPlannedChange(change); err != nil {
+		if err := txn.targets.applyPlannedChange(change, current.Kind == layeredfs.EntryAbsent); err != nil {
 			return err
 		}
 	}

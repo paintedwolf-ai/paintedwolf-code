@@ -223,10 +223,10 @@ func publishDownload(dir, staged string, recordPath func(string), record *Downlo
 			return err
 		}
 		result, err := fseffect.Replace(fseffect.ReplaceRequest{
-			Location:     fseffect.Location{Root: dir, Rel: candidate},
-			Source:       src,
-			Mode:         0o644,
-			BeforeCommit: refuseExisting,
+			Location:   fseffect.Location{Root: dir, Rel: candidate},
+			Source:     src,
+			Mode:       0o644,
+			CreateOnly: true,
 		})
 		if errors.Is(err, os.ErrExist) {
 			continue
@@ -238,18 +238,6 @@ func publishDownload(dir, staged string, recordPath func(string), record *Downlo
 		return nil
 	}
 	return os.ErrExist
-}
-
-// refuseExisting keeps a chosen folder's files: a taken name moves to the next candidate.
-func refuseExisting(target fseffect.Target, _ fseffect.Result) error {
-	_, err := target.Lstat()
-	if err == nil {
-		return os.ErrExist
-	}
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return err
 }
 
 func safeDownloadName(name string) string {

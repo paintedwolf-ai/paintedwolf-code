@@ -237,7 +237,7 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 			MergedBytes: original,
 			Xattrs:      before.Xattrs,
 		}
-		if err := txn.targets.writeTargetRegular(root, change); err != nil {
+		if err := txn.targets.writeTargetRegular(root, change, current.Kind == layeredfs.EntryAbsent); err != nil {
 			return err
 		}
 		return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)

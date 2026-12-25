@@ -63,12 +63,33 @@ func platformLink(req LinkRequest) error {
 		return err
 	}
 	defer func() { _ = parent.Close() }()
-	target := rootLinkTarget{root: parent, name: name}
 	if _, err := parent.Lstat(name); err == nil && !req.Replace {
 		return os.ErrExist
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	if req.Replace {
+		err = replaceWithLink(parent, name, req)
+	} else {
+		err = createLink(parent, name, req)
+	}
+	if err != nil {
+		return err
+	}
+	return SyncDirectory(root, filepath.Clean(parentRel))
+}
+
+// createLink takes a free name: creating a link never replaces an entry.
+func createLink(parent *os.Root, name string, req LinkRequest) error {
+	if req.BeforeCommit != nil {
+		if err := req.BeforeCommit(rootLinkTarget{root: parent, name: name}); err != nil {
+			return err
+		}
+	}
+	return parent.Symlink(req.Target, name)
+}
+
+func replaceWithLink(parent *os.Root, name string, req LinkRequest) error {
 	var random [12]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return err
@@ -79,17 +100,9 @@ func platformLink(req LinkRequest) error {
 	}
 	defer func() { _ = parent.Remove(tmp) }()
 	if req.BeforeCommit != nil {
-		if err := req.BeforeCommit(target); err != nil {
+		if err := req.BeforeCommit(rootLinkTarget{root: parent, name: name}); err != nil {
 			return err
 		}
 	}
-	if _, err := parent.Lstat(name); err == nil && !req.Replace {
-		return os.ErrExist
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err := parent.Rename(tmp, name); err != nil {
-		return err
-	}
-	return SyncDirectory(root, filepath.Clean(parentRel))
+	return parent.Rename(tmp, name)
 }

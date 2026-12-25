@@ -18,7 +18,7 @@ func (p PromoteRoots) WritePrimaryBytes(task *api.WorkerTask, qualifiedPath stri
 	if err != nil {
 		return err
 	}
-	return p.writePrimaryBytesAt(task, id.RootID, id.ScopeRel, content, nil, nil)
+	return p.writePrimaryBytesAt(task, id.RootID, id.ScopeRel, content, nil, true, nil)
 }
 
 func (p PromoteRoots) WritePrimaryText(task *api.WorkerTask, qualifiedPath, content, encoding string) error {

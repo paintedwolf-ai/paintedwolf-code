@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"time"
 
 	"github.com/google/uuid"
@@ -91,15 +90,11 @@ func writeArtifact(root string, value any) error {
 		return fmt.Errorf("encode training capture: %w", err)
 	}
 	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: root, Rel: uuid.NewString() + ".json"},
-		Source:   bytes.NewReader(data), Mode: 0o600, DirMode: 0o700,
-		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
-			_, statErr := target.Lstat()
-			if errors.Is(statErr, os.ErrNotExist) {
-				return nil
-			}
-			return errors.New("training capture destination already exists or is unreadable")
-		},
+		Location:   fseffect.Location{Root: root, Rel: uuid.NewString() + ".json"},
+		Source:     bytes.NewReader(data),
+		Mode:       0o600,
+		DirMode:    0o700,
+		CreateOnly: true,
 	})
 	return err
 }
