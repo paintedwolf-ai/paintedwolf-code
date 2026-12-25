@@ -185,7 +185,8 @@ func TestARecordedVersionRestoresTheFile(t *testing.T) {
 }
 
 // The programs that change a mode or replace a file with a link record the
-// class of what they did.
+// class of what they did. A file that a link replaces is removed first, as a
+// change of its own, so that it can be brought back.
 func TestSourceChangesClassifyWhatTheProgramsDid(t *testing.T) {
 	f := versionedFixture(t)
 	runVersioned(t, f, `printf 'x\n' > a.txt; printf 'y\n' > b.txt`)
@@ -201,7 +202,7 @@ func TestSourceChangesClassifyWhatTheProgramsDid(t *testing.T) {
 	for _, row := range rows {
 		got = append(got, row.Class+" "+row.Path)
 	}
-	want := "create a.txt|create b.txt|permission_change a.txt|symlink_replace b.txt|rename c.txt|delete c.txt"
+	want := "create a.txt|create b.txt|permission_change a.txt|delete b.txt|symlink_replace b.txt|rename c.txt|delete c.txt"
 	if strings.Join(got, "|") != want {
 		t.Errorf("classes %v, want %s", got, want)
 	}
