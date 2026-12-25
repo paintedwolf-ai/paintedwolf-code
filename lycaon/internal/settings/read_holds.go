@@ -64,9 +64,9 @@ func (g *RuleApprovalGate) ReadHolds(ctx context.Context, action hitl.ProposedAc
 
 // readApprovals identifies the approvals that can open a covered file to action.
 func (g *RuleApprovalGate) readApprovals(action hitl.ProposedAction) string {
-	var reviewed []hitl.NativePathTarget
+	var reviewed []hitl.ShownFile
 	if review := action.Invocation.CurrentActionReview; review != nil {
-		reviewed = review.Files
+		reviewed = review.Shown.Files
 	}
 	return digestJSON(g.ListGrants(action.Scope.ChatSession()), reviewed, action.Invocation.ApprovedFileAccess)
 }

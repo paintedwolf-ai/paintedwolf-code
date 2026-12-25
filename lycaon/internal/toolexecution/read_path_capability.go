@@ -70,12 +70,7 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 			Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{"reason": "file approval is not configured"},
 		})
 	}
-	confReq := e.actionConfineRequest(ctx, tc)
-	action := callAction("command", args, tc, confReq)
-	action.Invocation.Files = []string{path}
-	action.Invocation.ResolvedFiles = []string{fspath.CanonicalPath(path)}
-	action.Invocation.Places = []projectroot.FilePlaces{{Own: tools.NewFilePlacer(tc).Of(path)}}
-	action.Invocation.NativePathTargets = []hitl.NativePathTarget{{Path: path}}
+	action := e.outsideFileAction(ctx, tc, "command", args, hitl.NativePathTarget{Path: path})
 	action.Presentation.Command = args["command"].(string)
 	result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
 	if err != nil {
@@ -93,6 +88,17 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 		}
 	}
 	return result.FileAccess, nil
+}
+
+// outsideFileAction is the action of opening one file for a redirect or a
+// sourced script.
+func (e *Boundary) outsideFileAction(ctx context.Context, tc tools.ToolContext, tool string, args map[string]any, target hitl.NativePathTarget) hitl.ProposedAction {
+	action := callAction(tool, args, tc, e.actionConfineRequest(ctx, tc))
+	action.Invocation.Files = []string{target.Path}
+	action.Invocation.ResolvedFiles = []string{fspath.CanonicalPath(target.Path)}
+	action.Invocation.Places = []projectroot.FilePlaces{{Own: tools.NewFilePlacer(tc).Of(target.Path)}}
+	action.Invocation.NativePathTargets = []hitl.NativePathTarget{target}
+	return action
 }
 
 func (e *Boundary) authorizeReadPath(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, path string) error {
