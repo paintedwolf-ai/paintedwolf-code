@@ -68,8 +68,11 @@ func reviewUnavailableRemoval(ctx context.Context, tc tools.ToolContext, target 
 	return reviewAgentMutation(ctx, tc, *mutation, target.Location, fseffect.Location{}, true)
 }
 
-func removeAgentTree(ctx context.Context, tc tools.ToolContext, target mutationTarget, display string, bytes int64, memory *toolcontract.ProgramMemory, recheck func() ([]sourceeffect.ReviewedFile, error)) error {
-	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs, BeforeSize: bytes, IsDir: true, Recursive: true}
+func removeAgentTree(ctx context.Context, tc tools.ToolContext, target mutationTarget, display string, summary deleteTreeSummary, memory *toolcontract.ProgramMemory, recheck func() ([]sourceeffect.ReviewedFile, error)) error {
+	if !summary.inspected {
+		return fmt.Errorf("directory removal %s requires tree inspection", target.Abs)
+	}
+	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs, BeforeSize: summary.bytes, IsDir: true, Recursive: true}
 	if err := measureAgentRemoval(ctx, tc, target, &mutation, display); err != nil {
 		return err
 	}

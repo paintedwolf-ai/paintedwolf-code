@@ -426,7 +426,12 @@ func mkdirAgentPath(ctx context.Context, tctx tools.ToolContext, target mutation
 	return created, effectErr
 }
 
-func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, displacedBytes int64, memory *toolcontract.ProgramMemory, reviewDisplacedPolicy func() ([]sourceeffect.ReviewedFile, error)) error {
+type renameTreeReview struct {
+	moved     deleteTreeSummary
+	displaced deleteTreeSummary
+}
+
+func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, memory *toolcontract.ProgramMemory, trees renameTreeReview) error {
 	identity, err := fspath.EntryIdentity(from.Abs)
 	if err != nil {
 		return err
@@ -445,29 +450,37 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 	if before.release != nil {
 		defer before.release()
 	}
-	beforeSize := before.size
-	if before.isDir && displacedBytes > 0 {
-		beforeSize = displacedBytes
+	if after.isDir && !trees.moved.inspected {
+		return fmt.Errorf("directory move %s -> %s requires tree inspection", from.Abs, to.Abs)
 	}
+	if before.isDir && after.isDir && !trees.displaced.inspected {
+		return fmt.Errorf("directory replacement %s requires tree inspection", to.Abs)
+	}
+	beforeSize := before.size
+	if before.isDir && trees.displaced.bytes > 0 {
+		beforeSize = trees.displaced.bytes
+	}
+	extraChanges, verifyExtra, displacedReviewed, releaseExtra, err := prepareRenamePolicyChanges(ctx, tctx, memory, trees)
+	if err != nil {
+		return err
+	}
+	defer releaseExtra()
 	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpRename, AbsPath: to.Abs, FromAbsPath: from.Abs,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize,
 		After: after.content, AfterSHA256: after.sha256, AfterSize: after.size, IsDir: after.isDir}
 	reportMutationIntent(tctx, mutation, to.Location, from.Location, api.AgentIntentOperationMove)
-	if err := reviewAgentMutation(ctx, tctx, mutation, to.Location, from.Location, false); err != nil {
+	if err := reviewAgentMutationChanges(ctx, tctx, mutation, to.Location, from.Location, false, extraChanges); err != nil {
+		return err
+	}
+	if err := verifyExtra(); err != nil {
 		return err
 	}
 	replace := false
 	if before.exists && before.isDir == after.isDir {
 		// Preserve the replaced entry when native recovery is available.
 		displaced := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: to.Abs,
-			Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize, IsDir: before.isDir, Recursive: before.isDir}
-		if reviewDisplacedPolicy != nil {
-			reviewed, err := reviewDisplacedPolicy()
-			if err != nil {
-				return err
-			}
-			displaced.ReviewedFiles = reviewed
-		}
+			Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize, IsDir: before.isDir, Recursive: before.isDir,
+			ReviewedFiles: displacedReviewed}
 		if _, ok := recoverableRemoval(tctx, displaced); ok {
 			if err := measureAgentRemoval(ctx, tctx, to, &displaced, to.Location.Rel); err != nil {
 				return err

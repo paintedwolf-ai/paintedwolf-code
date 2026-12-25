@@ -137,7 +137,7 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 				}
 			}
 			if in.Recursive {
-				summary, inspectErr := inspectDeleteTree(ctx, t.Boundary, tctx, resolved, prof, in.Memory, nil, true)
+				summary, inspectErr := inspectDeleteTree(ctx, t.Boundary, tctx, resolved, nil, prof, in.Memory, nil, true)
 				if inspectErr != nil {
 					return result, inspectErr
 				}
@@ -147,7 +147,7 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 				} else if resolved.ScopeRel != "" {
 					displayPath = filepath.ToSlash(resolved.ScopeRel)
 				}
-				if err := removeAgentTree(ctx, tctx, resolvedMutationTarget(resolved), displayPath, summary.bytes, in.Memory, func() ([]sourceeffect.ReviewedFile, error) {
+				if err := removeAgentTree(ctx, tctx, resolvedMutationTarget(resolved), displayPath, summary, in.Memory, func() ([]sourceeffect.ReviewedFile, error) {
 					if len(summary.policyTargets) == 0 {
 						return nil, nil
 					}
@@ -182,14 +182,21 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 	return result, nil
 }
 
+// movedPolicyEntry names one entry whose move leaves or enters a protected location.
+type movedPolicyEntry struct {
+	from, to projectpaths.Resolved
+}
+
 type deleteTreeSummary struct {
+	inspected     bool
 	files         int64
 	bytes         int64
 	policyTargets []projectpaths.Resolved
+	movedPolicy   []movedPolicyEntry
 	deleted       []string
 }
 
-func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, selected projectpaths.Resolved, prof string, memory *toolcontract.ProgramMemory, reviewPolicy func(projectpaths.Resolved) error, recordDeleted bool) (deleteTreeSummary, error) {
+func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, selected projectpaths.Resolved, destination *projectpaths.Resolved, prof string, memory *toolcontract.ProgramMemory, reviewPolicy func(projectpaths.Resolved) error, recordDeleted bool) (deleteTreeSummary, error) {
 	var summary deleteTreeSummary
 	checkPins := len(tctx.Turn.TurnWritePinGlobs) > 0
 	classifyPolicy := confine.AgentPolicyClassifier(tools.ConfineRootsForAction(tctx)...)
@@ -204,19 +211,57 @@ func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.Tool
 		}
 		full := filepath.Join(selected.Abs, rel)
 		childRel := filepath.ToSlash(filepath.Join(selected.ScopeRel, rel))
-		_, policy := classifyPolicy(full)
-		_, deniedGit := tools.IsGitInternalsWritePath(childRel)
-		if checkPins || policy || deniedGit || tools.IsSensitivePath(childRel) {
-			target, err := assertDeleteWritePath(ctx, b, tctx, full, prof)
+		_, srcPolicy := classifyPolicy(full)
+		_, srcDeniedGit := tools.IsGitInternalsWritePath(childRel)
+		var srcTarget projectpaths.Resolved
+		srcChecked := false
+		if checkPins || srcPolicy || srcDeniedGit || tools.IsSensitivePath(childRel) {
+			var err error
+			if destination != nil {
+				srcTarget, err = assertMoveWritePath(ctx, b, tctx, full, prof)
+			} else {
+				srcTarget, err = assertDeleteWritePath(ctx, b, tctx, full, prof)
+			}
 			if err != nil {
 				return err
 			}
-			if policy {
-				summary.policyTargets = append(summary.policyTargets, target)
-				if reviewPolicy != nil {
-					if err := reviewPolicy(target); err != nil {
+			srcChecked = true
+		}
+		if destination != nil {
+			dstFull := filepath.Join(destination.Abs, rel)
+			dstChildRel := filepath.ToSlash(filepath.Join(destination.ScopeRel, rel))
+			_, dstPolicy := classifyPolicy(dstFull)
+			_, dstDeniedGit := tools.IsGitInternalsWritePath(dstChildRel)
+			var dstTarget projectpaths.Resolved
+			dstChecked := false
+			if checkPins || dstPolicy || dstDeniedGit || tools.IsSensitivePath(dstChildRel) {
+				var err error
+				dstTarget, err = assertMoveWritePath(ctx, b, tctx, dstFull, prof)
+				if err != nil {
+					return err
+				}
+				dstChecked = true
+			}
+			if (srcPolicy || dstPolicy) && !info.IsDir() {
+				if !srcChecked {
+					var err error
+					if srcTarget, err = assertMoveWritePath(ctx, b, tctx, full, prof); err != nil {
 						return err
 					}
+				}
+				if !dstChecked {
+					var err error
+					if dstTarget, err = assertMoveWritePath(ctx, b, tctx, dstFull, prof); err != nil {
+						return err
+					}
+				}
+				summary.movedPolicy = append(summary.movedPolicy, movedPolicyEntry{from: srcTarget, to: dstTarget})
+			}
+		} else if srcPolicy {
+			summary.policyTargets = append(summary.policyTargets, srcTarget)
+			if reviewPolicy != nil {
+				if err := reviewPolicy(srcTarget); err != nil {
+					return err
 				}
 			}
 		}
@@ -241,6 +286,9 @@ func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.Tool
 		}
 	}
 	err = walkMutationTree(ctx, root, selected.EffectLocation().Rel, ".", visit, after, memory)
+	if err == nil {
+		summary.inspected = true
+	}
 	return summary, err
 }
 

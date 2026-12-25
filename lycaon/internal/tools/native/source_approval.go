@@ -14,6 +14,10 @@ import (
 )
 
 func reviewAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutation, target, from fseffect.Location, metadata bool) error {
+	return reviewAgentMutationChanges(ctx, tc, m, target, from, metadata, nil)
+}
+
+func reviewAgentMutationChanges(ctx context.Context, tc tools.ToolContext, m agentMutation, target, from fseffect.Location, metadata bool, extra []tools.FileChange) error {
 	preview := agentMutationPreview(tc, m, target, from)
 	if metadata {
 		preview.PreviewNote = m.MetadataChange
@@ -27,7 +31,10 @@ func reviewAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutat
 	if err := checkProgress(); err != nil {
 		return err
 	}
-	if err := tc.ReviewFileChanges(ctx, tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable}); err != nil {
+	changes := make([]tools.FileChange, 0, 1+len(extra))
+	changes = append(changes, tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable})
+	changes = append(changes, extra...)
+	if err := tc.ReviewFileChanges(ctx, changes...); err != nil {
 		return err
 	}
 	if err := checkProgress(); err != nil {
