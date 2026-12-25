@@ -544,7 +544,7 @@ func TestTrackSourcesCommitsOriginsAfterReadRemoveWriteAndCancel(t *testing.T) {
 }
 
 func TestTrackSourcesRefusesBeforeStartWhenStoredOriginsUnreadable(t *testing.T) {
-	store := newFakeProvenanceStore()
+	store := &cancelCheckingProvenance{fakeProvenanceStore: newFakeProvenanceStore()}
 	store.custodyErr = errors.New("db unavailable")
 	rt := &ProgramRuntime{Provenance: store}
 	tc := tools.ToolContext{

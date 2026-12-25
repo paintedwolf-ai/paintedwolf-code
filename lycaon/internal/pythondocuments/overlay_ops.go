@@ -242,12 +242,12 @@ func (a *OverlayAdapter) openHostSnapshotLocked(ctx context.Context, parentOpID 
 	if req.Flags&pythonruntime.OpenDirectory != 0 {
 		return nil, pythonruntime.ErrnoENOTDIR
 	}
+	if req.Flags&pythonruntime.OpenTruncate == 0 {
+		evidence.ReportContentRead(ctx, snap.HostPath)
+	}
 	var readOpID string
 	if req.Flags&pythonruntime.OpenRead != 0 || !isWrite {
 		readOpID = a.recordDocumentReadWitnessLocked(parentOpID, snap, req.OriginFrame)
-		if req.Flags&pythonruntime.OpenTruncate == 0 {
-			evidence.ReportContentRead(ctx, snap.HostPath)
-		}
 	}
 	if !isWrite {
 		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
