@@ -220,9 +220,9 @@ func (s *SQLStore) admitContinuationRoundTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	q *db.Queries,
-	w db.Worker,
-	roundRow db.WorkerRound,
-	settledTask api.WorkerTask,
+	w db.Workers,
+	roundRow db.WorkerRounds,
+	settledTask *api.WorkerTask,
 	jobID, checkpointID, completedAt string,
 	startedBy api.WorkerRoundStartedBy,
 ) (settlementOutcome, error) {
