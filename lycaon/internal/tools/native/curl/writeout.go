@@ -115,7 +115,7 @@ func (inv *invocation) writeOutValue(variable string, exit int) string {
 	case "redirect_url":
 		return redirectURL(ex)
 	case "size_upload":
-		return strconv.FormatInt(ex.SentBodyBytes, 10)
+		return strconv.FormatInt(observed.SentBody, 10)
 	case "size_header":
 		return strconv.Itoa(len(inv.headers))
 	case "speed_download":

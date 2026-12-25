@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -195,9 +196,12 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 		Image: "python", ToolName: tool, CommandLine: description,
 	})
 	ex, err := a.performPrepared(ctx, req, opts)
-	rec := pythonadmission.HTTPRecord{Decision: pythonruntime.DecisionAllow, ExecutionID: a.executionID, OperationID: id, CallID: a.callID, Method: outboundhttp.RecordMethod(req.Method), URL: a.referenceURL(evidenceURL(req.URL)), FinalURL: a.referenceURL(evidenceURL(ex.FinalURL)), Redirects: a.evidenceRedirects(ex.Redirects), Status: ex.Response.Status, BytesSent: ex.Response.BodyBytesSent, BytesReceived: ex.Response.Bytes, BodyComplete: ex.Response.BodyComplete}
+	rec := pythonadmission.HTTPRecord{Decision: pythonruntime.DecisionAllow, ExecutionID: a.executionID, OperationID: id, CallID: a.callID, Method: outboundhttp.RecordMethod(req.Method), URL: a.referenceURL(evidenceURL(req.URL)), FinalURL: a.referenceURL(evidenceURL(ex.FinalURL)), Redirects: a.evidenceRedirects(ex.Redirects), Status: ex.Response.Status, BytesSent: ex.Response.BodyBytesSent, BytesReceived: ex.Response.Bytes, BodyComplete: ex.Response.BodyComplete, EffectCertainty: toolcontract.EffectCompleted}
 	res := GuestHTTPResponse{}
 	if err != nil {
+		if !started {
+			rec.EffectCertainty = outboundhttp.EffectCertainty(err)
+		}
 		var decoding *outboundhttp.DecodingError
 		res.Timeout = errors.Is(err, context.DeadlineExceeded)
 		res.DecodingError = !res.Timeout && errors.As(err, &decoding)
@@ -240,7 +244,7 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 			rec.Error = ""
 			err = nil
 		} else {
-			rec.PartialFailure = started || rec.BytesSent > 0 || rec.Status > 0
+			rec.PartialFailure = rec.EffectCertainty != toolcontract.EffectNone
 		}
 	}
 	h.wireBytes = rec.BytesReceived

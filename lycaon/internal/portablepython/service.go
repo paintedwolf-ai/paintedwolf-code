@@ -550,6 +550,7 @@ type ToolResponse struct {
 	RedactedCount            int                                      `json:"redacted_count,omitempty"`
 	Stop                     *pythonruntime.TerminalStop              `json:"stop,omitempty"`
 	Settlement               *pythonruntime.SettlementReport          `json:"settlement,omitempty"`
+	SharedTempChanged        bool                                     `json:"-"`
 	PreviewRecord            *pythonadmission.PreviewListenerRecord   `json:"preview,omitempty"`
 	Diagnostic               *pythoncatalog.Diagnostic                `json:"diagnostic,omitempty"`
 	RuntimeDiagnostics       []string                                 `json:"runtime_diagnostics,omitempty"`
@@ -806,6 +807,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Stderr:             stderrOut,
 		Stop:               res.Stop,
 		Settlement:         res.Settlement,
+		SharedTempChanged:  tempHostFS.Changed(),
 		RuntimeDiagnostics: res.Diagnostics,
 		Usage:              res.Usage,
 		AdmissionEvidence:  memAdm,

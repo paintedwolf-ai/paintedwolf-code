@@ -61,6 +61,14 @@ A saved file belongs to one view of a folder: the chat or worker attempt, its wo
 
 Both reviews exist only in the parent chat, so a worker that wants to replace a table saves a new one.
 
+## What a Python program saves
+
+A Python program can change several databases and files. Nothing is saved until the program has ended and every change has been reviewed and compared with what is there now. The host then holds the writers of those databases, seals a finished copy of each next to it, and records in the main store that the change goes through. A refusal before that record saves nothing. After it the change only goes forward: each database is replaced by its sealed copy, then each file change is made and marked. For a moment a reader can see one database saved and the next not yet.
+
+What cannot be carried out any more, such as a change to a file that another program changed in between, is left out and named in the answer. An engine that stops leaves the rest of the record, which is finished at the next start and before one of its databases is opened or another program runs in that chat. The write that finishes a file change, or ends the settlement, clears the content kept for it.
+
+Deleting the chat lets a running settlement finish and stops one that an earlier engine left behind. Files do not change because a chat was deleted, and changes already made stay in the file history.
+
 ## Names across folder changes
 
 A name an agent has used must never come to mean another folder. Names therefore follow the folder's identity, not its path or label.

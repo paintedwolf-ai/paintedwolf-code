@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func buildRichTestLedger(t *testing.T) *ExecutionLedger {
@@ -317,5 +318,20 @@ func TestPublicationLandedAndFileCount(t *testing.T) {
 	// 13 total records - 1 conflict (op-8) - 2 unlanded failures (op-5, op-9) = 10 landed publications.
 	if len(proj.PublishedDiffs) != 10 {
 		t.Fatalf("published diffs = %d, want 10 (failed attempts must not be listed)", len(proj.PublishedDiffs))
+	}
+}
+
+// A request is shown as uncertain only when nobody knows what it did, whether
+// or not it ended with an error.
+func TestOnlyRequestsOfUnknownEffectAreUncertain(t *testing.T) {
+	for certainty, want := range map[toolcontract.EffectCertainty]int{
+		toolcontract.EffectNone: 0, toolcontract.EffectCompleted: 0, toolcontract.EffectUnknown: 1, "": 1,
+	} {
+		for _, failure := range []string{"", "ended early"} {
+			got := projectUncertainExternals(nil, []LedgerHTTP{{Record: pythonadmission.HTTPRecord{Error: failure, EffectCertainty: certainty}}})
+			if len(got) != want {
+				t.Errorf("certainty %q with error %q shows %d uncertain requests, want %d", certainty, failure, len(got), want)
+			}
+		}
 	}
 }
