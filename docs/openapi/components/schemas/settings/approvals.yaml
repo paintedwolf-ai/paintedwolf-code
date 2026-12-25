@@ -336,8 +336,9 @@ components:
       # Local-network port authority (listen and/or loopback connect),
       # optionally port-narrowed. Egress mode is unchanged.
       - local_port
-      # Chat lease over one command's mediated network: every host that exact
-      # command reaches, still observed and recorded, until the chat is deleted.
+      # Chat lease over one command's mediated network in the folder it started
+      # in: every host that exact command reaches from that folder, still
+      # observed and recorded, until the chat is deleted.
       - egress_command
       # Explicit chat-scoped process and host execution authority.
       - execution_capability

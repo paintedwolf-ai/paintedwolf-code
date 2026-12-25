@@ -177,6 +177,13 @@ func (d ApprovalAuthorityDelta) validate() error {
 		} else if d.Grant.Predicate.LocalPort != nil {
 			return fmt.Errorf("grant local_port predicate is invalid")
 		}
+		if d.Grant.Predicate.Category == ApprovalGrantCategoryEgressCommand {
+			if strings.TrimSpace(d.Grant.Predicate.WorkingDir) == "" {
+				return fmt.Errorf("grant egress_command predicate requires working_dir")
+			}
+		} else if strings.TrimSpace(d.Grant.Predicate.WorkingDir) != "" {
+			return fmt.Errorf("grant working_dir is valid only on egress_command grants")
+		}
 		if sock := d.Grant.Predicate.Socket; sock != nil {
 			if (d.Grant.Predicate.Category != ApprovalGrantCategorySocketPath && d.Grant.Predicate.Category != ApprovalGrantCategorySocketCapability) || !sock.Valid() {
 				return fmt.Errorf("grant socket predicate is invalid")
