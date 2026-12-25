@@ -66,10 +66,11 @@ func (a *Mounted) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 
 	a.mu.Lock()
 	a.views[req.ViewID] = &mountedView{
-		view:    view,
-		deny:    denyPaths,
-		quiesce: req.QuiesceHook,
-		flush:   req.FlushClientHook,
+		view:              view,
+		deny:              denyPaths,
+		repositoryFolders: adapter.RepositoryFolders(req.Grants),
+		quiesce:           req.QuiesceHook,
+		flush:             req.FlushClientHook,
 	}
 	a.mu.Unlock()
 	return view, nil

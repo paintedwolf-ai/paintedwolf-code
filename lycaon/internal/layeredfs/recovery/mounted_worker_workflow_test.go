@@ -286,9 +286,8 @@ func verifyRecoveredMountAndStackedChild(
 type mountedWorkflowAdapter interface {
 	adapter.Adapter
 	adapter.ConnectionRecovery
-	BindPrivateGit(viewID, workerID string, mgr *privategit.Manager, authorizedGitDirs ...string) error
+	adapter.MountSupervisor
 	FlushClientData(ctx context.Context, viewID string) error
-	IsViewActive(viewID string) bool
 }
 
 type mountedWorkflowHost struct {

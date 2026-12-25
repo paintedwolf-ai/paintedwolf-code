@@ -371,7 +371,6 @@ func (p Prepared) settleNotKept(result toolcontract.ProducerResult, err, keepErr
 	return result, errors.Join(err, keepErr, &toolrejection.ToolReject{Code: policycode.GitObjectsNotKept, Data: facts})
 }
 
-// keepFacts says what the host could not keep, of which repository and why.
 // keepCauseFacts and tooManyFacts name the fact by which GIT_OBJECTS_NOT_KEPT states each cause.
 var (
 	keepCauseFacts = map[privategit.KeepCause]string{
@@ -400,6 +399,7 @@ func refuseBorrowed(command string, err error) error {
 	}, err)
 }
 
+// keepFacts says what the host could not keep, of which repository and why.
 func (p Prepared) keepFacts(keepErr error) map[string]any {
 	facts := map[string]any{}
 	kept := (*privategit.KeepError)(nil)

@@ -342,7 +342,7 @@ func prepareStackedOver(adp adapter.Adapter, req adapter.PrepareRequest, workerI
 		if err != nil {
 			return nil, err
 		}
-		if binder, ok := adp.(recovery.PrivateGitBinder); ok {
+		if binder, ok := adp.(adapter.MountSupervisor); ok {
 			if err := binder.BindPrivateGit(view.ViewID, workerID, git); err != nil {
 				return nil, err
 			}

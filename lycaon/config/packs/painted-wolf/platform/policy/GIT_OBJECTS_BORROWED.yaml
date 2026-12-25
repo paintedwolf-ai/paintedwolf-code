@@ -10,9 +10,9 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:git
 message: The project’s repository borrows Git objects from a folder outside the project
 what: '{{ paintedwolf.command }} did not run.'
-cause: The project’s repository borrows Git objects from {{ paintedwolf.path }}, which is not one of the project’s folders.
-why: A worker’s Git reads only the folders of its project. Every Git command in this repository is refused until the folder is one of them.
-fix: Report that the folder that holds {{ paintedwolf.path }} has to be attached to the project, together with the results so far. Run no more Git commands.
+cause: The project’s repository borrows Git objects from {{ paintedwolf.path }}, which was in no folder of the project when this worker’s own folder was made.
+why: A worker’s Git reads only the folders that the project had then, so every Git command in this repository is refused for this worker.
+fix: Report that the folder that holds {{ paintedwolf.path }} has to be attached to the project, and that a worker started after that can use Git here. Add the results so far. Run no more Git commands.
 instead: Continue with work that needs no Git, such as reading and editing files.
 x-paintedwolf-scenarios:
   - id: borrowing-repository

@@ -50,7 +50,6 @@ func (a *Adapter) BindPrivateGit(
 	viewID string,
 	workerID string,
 	mgr *privategit.Manager,
-	authorizedGitDirs ...string,
 ) error {
 	if mgr == nil {
 		return fmt.Errorf("nfsdarwin: nil privategit.Manager")
@@ -88,14 +87,14 @@ func (a *Adapter) BindPrivateGit(
 	if err := mgr.RegisterMountedViewBinding(binding); err != nil {
 		return err
 	}
-	if err := mgr.MountedClaimWithBinding(binding, authorizedGitDirs...); err != nil {
+	if err := mgr.MountedClaimWithBinding(binding, st.repositoryFolders...); err != nil {
 		return err
 	}
 	for rootID, mount := range st.mounts {
 		if rootID == st.primaryRoot {
 			continue
 		}
-		if err := mgr.BindSecondaryRoot(bindingFor(rootID, mount), authorizedGitDirs...); err != nil {
+		if err := mgr.BindSecondaryRoot(bindingFor(rootID, mount), st.repositoryFolders...); err != nil {
 			return err
 		}
 	}

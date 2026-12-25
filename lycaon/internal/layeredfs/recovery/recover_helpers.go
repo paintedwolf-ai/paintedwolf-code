@@ -168,7 +168,7 @@ func prepareRecoveredView(
 	if err != nil {
 		return nil, err
 	}
-	if binder, ok := adp.(PrivateGitBinder); ok && c.cfg.GitManager != nil {
+	if binder, ok := adp.(adapter.MountSupervisor); ok && c.cfg.GitManager != nil {
 		if bErr := binder.BindPrivateGit(view.ViewID, workerID, c.cfg.GitManager); bErr != nil {
 			_, _ = adp.Release(ctx, view.ViewID)
 			return nil, bErr

@@ -291,6 +291,63 @@ func TestGitInitOfANewNestedRepositoryStaysPrivate(t *testing.T) {
 	}
 }
 
+// A project's repository may borrow objects from another folder of the project, in a mounted folder
+// and in a copied one.
+func TestARepositoryBorrowsFromAnotherRootOfItsProject(t *testing.T) {
+	for _, kind := range []string{"mounted", "copied"} {
+		t.Run(kind, func(t *testing.T) {
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			testutil.FailErr(t, "resolve base", err)
+			lender, borrower := filepath.Join(base, "lender"), filepath.Join(base, "borrower")
+			testutil.FailErr(t, "mkdir lender", os.MkdirAll(lender, 0o755))
+			testutil.FailErr(t, "write lender", os.WriteFile(filepath.Join(lender, "file.txt"), []byte("lent\n"), 0o644))
+			gittest.InitCommit(t, lender, "lent commit")
+			gittest.Run(t, base, "clone", "-q", "--shared", lender, borrower)
+			req := adapter.PrepareRequest{
+				ViewID: "view-borrower", BackingDir: filepath.Join(base, "backing"), RuntimeDir: filepath.Join(base, "runtime"),
+				TargetRootDirs: map[string]string{"p": filepath.Join(base, "branch", "p"), "s": filepath.Join(base, "branch", "s")},
+				Grants: []adapter.RootGrant{
+					{RootID: "p", Label: "p", SourcePath: borrower, IsPrimary: true},
+					{RootID: "s", Label: "s", SourcePath: lender},
+				},
+			}
+			folder := req.TargetRootDirs["p"]
+			var chosen adapter.Adapter = adapter.NewEagerCopyAdapter()
+			finish := func() error { return nil }
+			if kind == "mounted" {
+				mgr, err := privategit.NewManager(privategit.ManagerConfig{BackingDir: filepath.Join(t.TempDir(), "pgit")})
+				testutil.FailErr(t, "privategit.NewManager", err)
+				chosen, _ = overBudgetChoice(t, platform.NewSelector(platform.Config{Confinement: availableConfinement{}}), filepath.Join(base, "probe"), borrower)
+				req.GitInterceptor = mgr
+				req.QuiesceHook = func(context.Context, string) error { return nil }
+				req.FlushClientHook = func(context.Context, string) error { return nil }
+				prepareOn(t, chosen, req)
+				testutil.FailErr(t, "BindPrivateGit", chosen.(adapter.MountSupervisor).BindPrivateGit(req.ViewID, "job-borrower", mgr))
+				_, done, managed, err := privategit.PrepareManagerViewOperation(t.Context(), mgr, folder, "job-borrower")
+				if err != nil || !managed {
+					t.Fatalf("a repository that borrows from another root: managed=%v err=%v", managed, err)
+				}
+				finish = done
+			} else {
+				prepareOn(t, chosen, req)
+			}
+			testutil.FailErr(t, "branch in the view", exitOK(gitexec.Run(t.Context(), folder, []string{"branch", "own-work"}, gitexec.Opts{})))
+			testutil.FailErr(t, "finish", finish())
+			out, code, err := gitexec.Run(t.Context(), folder, []string{"log", "--format=%s", "own-work"}, gitexec.Opts{})
+			if err != nil || code != 0 || strings.TrimSpace(string(out)) != "lent commit" {
+				t.Fatalf("history: code=%d err=%v out=%q", code, err, out)
+			}
+		})
+	}
+}
+
+func prepareOn(t *testing.T, chosen adapter.Adapter, req adapter.PrepareRequest) {
+	t.Helper()
+	view, err := chosen.Prepare(t.Context(), req)
+	testutil.FailErr(t, "Prepare", err)
+	t.Cleanup(func() { _, _ = chosen.Release(context.Background(), view.ViewID) })
+}
+
 // Each root of a mounted view has its own private repository, and source metadata stays out of reach.
 func TestEverySelectedRootHasItsOwnPrivateRepository(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())

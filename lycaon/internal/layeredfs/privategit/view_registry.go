@@ -253,7 +253,11 @@ func prepareManagedViewOperation(
 		if files == nil && objects == nil {
 			return nil
 		}
-		return &KeepError{Worktree: view.worktreeDir, Head: currentHead(mgr, view), Files: files, Objects: objects, Cause: causeOf(objects)}
+		head := ""
+		if carried == nil {
+			head = currentHead(mgr, view)
+		}
+		return &KeepError{Worktree: view.worktreeDir, Head: head, Files: files, Objects: objects, Cause: causeOf(objects)}
 	}
 	return view.worktreeDir, finish, true, nil
 }

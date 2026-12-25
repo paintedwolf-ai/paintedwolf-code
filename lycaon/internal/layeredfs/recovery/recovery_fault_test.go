@@ -383,6 +383,9 @@ func TestSameBootEngineExitResumesUnsealedWork(t *testing.T) {
 	if rec.ResumedWorkingState == nil || rec.QuarantinedWork != nil || rec.ViewID != viewA.ViewID || rec.PreparedView.BackingDir != viewA.BackingDir {
 		t.Fatalf("recovery did not resume: %+v", rec)
 	}
+	if _, managed, err := privategit.WorkerViewFolder(fx.gitMgr, rec.PreparedView.PrimaryWorkPath, workerID); err != nil || !managed {
+		t.Fatalf("the worker's Git does not find its folder after recovery: managed %t, %v", managed, err)
+	}
 	core := rec.PreparedView.Core
 	if got, err := core.ReadFile(qp("app.go")); err != nil || string(got) != "unsealed after A\n" {
 		t.Fatalf("app.go = %q %v", got, err)

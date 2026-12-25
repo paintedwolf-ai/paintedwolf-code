@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -45,6 +46,9 @@ func everyCauseOfObjectsNotKeptIsTold(r *invariants.Run) {
 			}
 			if !slices.Contains(policy.RequiresFacts, "paintedwolf."+fact) {
 				r.Report("%s does not use %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
+			}
+			if !strings.Contains(policy.Cause, "{% if paintedwolf."+fact+" %}") {
+				r.Report("%s has no words for %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
 			}
 			if !slices.ContainsFunc(policy.Scenarios, func(s guidance.ScenarioEntry) bool { return s.Vars[fact] == true }) {
 				r.Report("%s has no scenario for %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)

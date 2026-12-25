@@ -150,13 +150,14 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 	}
 
 	st := &viewState{
-		view:            prepView,
-		core:            core,
-		primaryRoot:     primaryRoot,
-		mounts:          mounts,
-		denySourcePaths: denyPaths,
-		quiesceHook:     req.QuiesceHook,
-		flushHook:       req.FlushClientHook,
+		view:              prepView,
+		core:              core,
+		primaryRoot:       primaryRoot,
+		mounts:            mounts,
+		denySourcePaths:   denyPaths,
+		repositoryFolders: adapter.RepositoryFolders(req.Grants),
+		quiesceHook:       req.QuiesceHook,
+		flushHook:         req.FlushClientHook,
 	}
 	a.mu.Lock()
 	a.views[req.ViewID] = st

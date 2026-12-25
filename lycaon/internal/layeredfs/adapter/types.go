@@ -370,7 +370,7 @@ func (e *AdapterError) Unwrap() error { return e.Cause }
 // is revoked when the serving process dies or the view is released.
 type MountSupervisor interface {
 	IsViewActive(viewID string) bool
-	BindPrivateGit(viewID, workerID string, mgr *privategit.Manager, authorizedGitDirs ...string) error
+	BindPrivateGit(viewID, workerID string, mgr *privategit.Manager) error
 }
 
 // Adapter defines the platform-neutral workspace adapter contract.

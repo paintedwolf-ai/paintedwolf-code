@@ -8,7 +8,7 @@ import (
 )
 
 // BindPrivateGit records a fixture identity for each active root.
-func (a *Mounted) BindPrivateGit(viewID, workerID string, mgr *privategit.Manager, authorizedGitDirs ...string) error {
+func (a *Mounted) BindPrivateGit(viewID, workerID string, mgr *privategit.Manager) error {
 	if mgr == nil {
 		return errors.New("adapter: nil privategit.Manager")
 	}
@@ -30,7 +30,7 @@ func (a *Mounted) BindPrivateGit(viewID, workerID string, mgr *privategit.Manage
 		if r.RootID != st.view.PrimaryRootID {
 			continue
 		}
-		if err := mgr.MountedClaimWithBinding(bindingFor(r), authorizedGitDirs...); err != nil {
+		if err := mgr.MountedClaimWithBinding(bindingFor(r), st.repositoryFolders...); err != nil {
 			return err
 		}
 	}
@@ -38,7 +38,7 @@ func (a *Mounted) BindPrivateGit(viewID, workerID string, mgr *privategit.Manage
 		if r.RootID == st.view.PrimaryRootID {
 			continue
 		}
-		if err := mgr.BindSecondaryRoot(bindingFor(r), authorizedGitDirs...); err != nil {
+		if err := mgr.BindSecondaryRoot(bindingFor(r), st.repositoryFolders...); err != nil {
 			return err
 		}
 	}

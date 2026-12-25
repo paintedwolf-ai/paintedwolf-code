@@ -79,7 +79,7 @@ func TestARepositoryNotCarriedOverIsNotKept(t *testing.T) {
 	stopped := errors.New("no space left")
 	view.syncer = stoppedSyncer{err: stopped}
 	var kept *KeepError
-	if err := finish(); !errors.As(err, &kept) || !errors.Is(kept.Objects, stopped) || kept.Files != nil || kept.Cause != "" {
+	if err := finish(); !errors.As(err, &kept) || !errors.Is(kept.Objects, stopped) || kept.Files != nil || kept.Cause != "" || kept.Head != "" {
 		t.Fatalf("a repository that was not carried over: %+v", kept)
 	}
 }
