@@ -161,12 +161,24 @@ func Process() *Catalog {
 	processOnce.Do(func() {
 		process = New()
 		process.Trees.watch = repochange.EnsureAttachedRoot
-		repochange.RegisterObserver(process.observeRepoChange)
+		process.follow()
 	})
 	return process
 }
 
+// follow makes the catalog hear repository changes and the end of their delivery.
+func (c *Catalog) follow() (stop func()) {
+	unobserve := repochange.RegisterObserver(c.observeRepoChange)
+	unlisten := repochange.RegisterDelivered(c.adoptEpoch)
+	return func() {
+		unobserve()
+		unlisten()
+	}
+}
+
 // observeRepoChange applies one repository change to the catalog's generations.
+// A change that leaves the tree alone needs nothing here: the end of its
+// delivery adopts the epoch.
 func (c *Catalog) observeRepoChange(_ context.Context, event repochange.Event) {
 	switch event.Kind {
 	case repochange.WorktreeChanged:
@@ -174,13 +186,8 @@ func (c *Catalog) observeRepoChange(_ context.Context, event repochange.Event) {
 	case repochange.HeadMoved:
 		if !repochange.Coverage(event.ProjectDir).Complete {
 			c.InvalidateRoot(event.ProjectDir) //nolint:contextcheck // Catalog refresh outlives event delivery.
-			return
 		}
 		// Complete watcher coverage supplies the worktree events for a ref move.
-		c.observeEpoch(event.ProjectDir)
-	case repochange.IndexChanged:
-		// An index write leaves the tree as it was.
-		c.observeEpoch(event.ProjectDir)
 	}
 }
 
@@ -308,7 +315,7 @@ func (c *TreeStores) declManager() *declindex.Manager {
 					Lane:      rootPath,
 					Priority:  backgroundwork.PriorityProactive,
 					Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
-				})
+				}, c.volumesBelow(rootPath), rootPath)
 			},
 			StampOf: func(info os.FileInfo) declindex.FileStamp {
 				stamp := directoryStampOf(info)
@@ -443,10 +450,7 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 	policy := c.policyFor(ctx, root.Path).forRoot(root)
 	capturedOnDemand := policy.rootOnDemand()
 	capturedScopeErr := policy.scope != nil && policy.scope.Err() != nil
-	capturedIdentity := root.discoveryIdentity()
-	if policy.scope != nil {
-		capturedIdentity += policy.scope.Identity()
-	}
+	capturedIdentity := policy.identity(root)
 	return declindex.Query{
 		ProjectID:     req.ProjectID,
 		RootID:        root.ID,
@@ -461,7 +465,7 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 		Extractor:     req.Extractor,
 		Admits:        req.Admits,
 		AdmitsDir:     req.AdmitsDir,
-		Boundary:      policy.boundaryPath,
+		Boundary:      declindex.Boundary{Identity: capturedIdentity, Path: policy.boundaryPath},
 		OpenCleanIndex: func(openCtx context.Context) (declindex.CleanIndex, bool) {
 			// A subtree catalog settles its own epoch. It cannot prove an
 			// advance of the attached root before observer delivery.
@@ -487,11 +491,7 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 			if curPolicy.rootOnDemand() || (curPolicy.scope != nil && curPolicy.scope.Err() != nil) {
 				return declindex.WatchProof{}
 			}
-			curIdentity := root.discoveryIdentity()
-			if curPolicy.scope != nil {
-				curIdentity += curPolicy.scope.Identity()
-			}
-			if curIdentity != capturedIdentity {
+			if curPolicy.identity(root) != capturedIdentity {
 				return declindex.WatchProof{}
 			}
 			watchRoot := root.watchRoot()
@@ -514,13 +514,12 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 				}
 			}
 			return declindex.WatchProof{
-				WatchRoot:      watchRoot,
-				WatchEpoch:     watchEpoch.Value,
-				BootID:         epoch.BootID,
-				Epoch:          epoch.Value,
-				Opened:         cov.Opened.Value,
-				PolicyIdentity: capturedIdentity,
-				Valid:          true,
+				WatchRoot:  watchRoot,
+				WatchEpoch: watchEpoch.Value,
+				BootID:     epoch.BootID,
+				Epoch:      epoch.Value,
+				Opened:     cov.Opened.Value,
+				Valid:      true,
 			}
 		},
 		MaxFilesPerBatch: req.MaxFilesPerBatch,

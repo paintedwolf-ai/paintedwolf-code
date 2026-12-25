@@ -213,7 +213,7 @@ func TestClearTreeStoresExcludesNewAdmissionAndRetiresCapturedStore(t *testing.T
 		})
 	}()
 	<-entered
-	if _, err := openStore(t.Context(), stale, 0, c.Trees.broker); !errors.Is(err, pagedview.ErrExpired) {
+	if _, err := openStore(t.Context(), stale, 0, c.Trees); !errors.Is(err, pagedview.ErrExpired) {
 		t.Fatalf("captured store admitted work during clear: %v", err)
 	}
 	opened := make(chan *indexStore, 1)

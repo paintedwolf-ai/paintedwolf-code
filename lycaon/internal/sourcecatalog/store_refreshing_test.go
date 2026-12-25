@@ -100,7 +100,7 @@ func (s *tailStore) passDone() chan struct{} {
 func startTailPass(t *testing.T, s *tailStore) repochange.Epoch {
 	t.Helper()
 	s.full = true
-	if _, err := openStore(t.Context(), s, 0, nil); err != nil {
+	if _, err := openStore(t.Context(), s, 0, &TreeStores{}); err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	return <-s.passes
@@ -125,7 +125,7 @@ func TestWriteDuringSettledPassTailRequestsNewerGeneration(t *testing.T) {
 	first := startTailPass(t, s)
 
 	repochangetest.Touch(t, s.root.Path)
-	status, err := openStore(t.Context(), s, 0, nil)
+	status, err := openStore(t.Context(), s, 0, &TreeStores{})
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -140,7 +140,7 @@ func TestWriteDuringSettledPassTailRequestsNewerGeneration(t *testing.T) {
 	if second := <-s.passes; second.Value <= first.Value || !repochange.EpochCurrent(s.root.Path, second) {
 		t.Fatalf("second pass observed epoch %d after first %d, want the current epoch", second.Value, first.Value)
 	}
-	status, err = openStore(t.Context(), s, 0, nil)
+	status, err = openStore(t.Context(), s, 0, &TreeStores{})
 	if err != nil || status.Refreshing || status.Revision != 3 {
 		t.Fatalf("status after second pass = %+v, %v; want revision 3 settled", status, err)
 	}
@@ -154,8 +154,8 @@ func TestUnrepresentedChangeDuringSettledPassTailKeepsGeneration(t *testing.T) {
 	startTailPass(t, s)
 
 	repochangetest.Touch(t, s.root.Path)
-	c.Trees.observeTreeEpoch(s.root.Path)
-	status, err := openStore(t.Context(), s, 0, nil)
+	c.Trees.adoptTreeEpoch(s.root.Path)
+	status, err := openStore(t.Context(), s, 0, &TreeStores{})
 	if err != nil || status.Refreshing {
 		t.Fatalf("status after unrepresented change = %+v, %v; want the settled generation current", status, err)
 	}
@@ -163,7 +163,7 @@ func TestUnrepresentedChangeDuringSettledPassTailKeepsGeneration(t *testing.T) {
 	if len(s.passes) != 0 {
 		t.Fatalf("an unrepresented change started %d more passes", len(s.passes))
 	}
-	status, err = openStore(t.Context(), s, 0, nil)
+	status, err = openStore(t.Context(), s, 0, &TreeStores{})
 	if err != nil || status.Refreshing {
 		t.Fatalf("status after the pass ended = %+v, %v; want no pass for an unrepresented change", status, err)
 	}

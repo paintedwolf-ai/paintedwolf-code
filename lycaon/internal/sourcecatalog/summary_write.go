@@ -190,7 +190,7 @@ func (w *summaryWriter) scan(ctx context.Context, rel string) (TreeNode, error) 
 	if repochange.IsPrivatePath(filepath.Join(w.root.Name(), filepath.FromSlash(rel))) {
 		return TreeNode{}, nil
 	}
-	if err := nextMetadataEntry(ctx); err != nil {
+	if err := nextMetadataEntry(ctx, filepath.Join(w.root.Name(), filepath.FromSlash(rel))); err != nil {
 		return TreeNode{}, err
 	}
 	info, err := w.root.Lstat(filepath.FromSlash(rel))

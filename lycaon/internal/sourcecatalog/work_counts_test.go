@@ -138,7 +138,7 @@ func TestSettledIndexIsReadableBeforeWorkerReturns(t *testing.T) {
 			root: root, building: true, done: make(chan struct{}), touched: start,
 		}}
 		store.publishFinalLocked(TreeStatus{State: StateReady, Complete: true, ValidatedAt: start}, repochange.CurrentEpoch(root.Path))
-		status, err := openStore(t.Context(), store, time.Hour, nil)
+		status, err := openStore(t.Context(), store, time.Hour, &TreeStores{})
 		testutil.FailErr(t, "open settled generation", err)
 		if !status.Complete || status.Refreshing || !time.Now().Equal(start) {
 			t.Fatalf("opening a settled generation took %v and returned %+v", time.Since(start), status)

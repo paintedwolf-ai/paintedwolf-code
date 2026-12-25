@@ -64,7 +64,7 @@ func TestClassifiedEpochAdvanceKeepsGenerationWithoutWalk(t *testing.T) {
 	testutil.FailErr(t, "first generation", err)
 
 	repochangetest.Touch(t, root.Path)
-	catalog.observeEpoch(root.Path)
+	catalog.adoptEpoch(root.Path)
 	current, settled := catalog.CurrentSettled(t.Context(), "p", []Root{root})
 	if !settled || current.Revision != first.Revision {
 		t.Fatalf("after a classified advance settled=%v revision=%d, want settled at %d", settled, current.Revision, first.Revision)
@@ -99,7 +99,7 @@ func TestWalkOvertakenByClassifiedAdvanceIsPinned(t *testing.T) {
 	var catalog *Catalog
 	catalog, root, walks := countedCatalog(t, func(_ int32, root Root) {
 		repochangetest.Touch(t, root.Path)
-		catalog.observeEpoch(root.Path)
+		catalog.adoptEpoch(root.Path)
 	})
 	snapshot, err := readList(t.Context(), catalog, "p", []Root{root})
 	testutil.FailErr(t, "generation", err)
@@ -238,7 +238,7 @@ func TestChangeUnderWayLeavesListsUnsettled(t *testing.T) {
 			t.Cleanup(func() { repochange.CloseRoot(project.Path) })
 			testutil.WaitFor(t, "root watch is complete", func() bool { return repochange.Coverage(project.Path).Complete })
 			catalog := New()
-			t.Cleanup(repochange.RegisterObserver(catalog.observeRepoChange))
+			t.Cleanup(catalog.follow())
 			root, late := project, "dir/late.txt"
 			if tc.within != "" {
 				root = Root{ID: "scoped", Path: filepath.Join(project.Path, tc.within), Within: project.Path}

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/decide"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -274,7 +275,7 @@ func assertCF06FileLookupEdges(t *testing.T, catalog *sourcecatalog.Catalog, idx
 	coldDir := t.TempDir()
 	testutil.FailErr(t, "write cold", os.WriteFile(filepath.Join(coldDir, "alpha_cold.go"), []byte("package b\n"), 0o644))
 	hold, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{
-		Key: "s04-hold:" + coldDir, Lane: coldDir, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+		Key: "s04-hold:" + coldDir, Lane: coldDir, Volume: fspath.VolumesBelow(coldDir).Of(coldDir), Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
 	})
 	testutil.FailErr(t, "hold cold lane", err)
 	defer hold()

@@ -61,7 +61,7 @@ func scanDirectoryObservation(ctx context.Context, store *indexStore, root *os.R
 	reader := directoryBatch{file: directory.entries}
 	store.work.dirReads.Add(1)
 	for {
-		finish, err := store.stores.broker.Acquire(ctx, store.observationRequest(dir))
+		finish, err := store.stores.broker.Acquire(ctx, observationRequest(store, dir))
 		if err != nil {
 			return observation, err
 		}
@@ -80,6 +80,8 @@ func scanDirectoryObservation(ctx context.Context, store *indexStore, root *os.R
 			}
 		}
 		batch, complete, readErr := reader.read(quantum)
+		// The nodes follow links, which may lead to another volume.
+		finish()
 		var nodes []indexNode
 		hidden := 0
 		if readErr == nil {
@@ -88,7 +90,6 @@ func scanDirectoryObservation(ctx context.Context, store *indexStore, root *os.R
 			nodes = slices.DeleteFunc(nodes, func(node indexNode) bool { return store.root.hidden(node.path) })
 			hidden = read - len(nodes)
 		}
-		finish()
 		if readErr != nil {
 			return observation, readErr
 		}
@@ -105,7 +106,7 @@ func scanDirectoryObservation(ctx context.Context, store *indexStore, root *os.R
 }
 
 func observeExactEntry(ctx context.Context, store *indexStore, root *os.Root, dir string, directory *observationDirectory, observation DirectoryObservation, consume func(directoryDiscovery) error) (DirectoryObservation, bool, error) {
-	finish, err := store.stores.broker.Acquire(ctx, store.observationRequest(dir))
+	finish, err := store.stores.broker.Acquire(ctx, observationRequest(store, dir))
 	if err != nil {
 		return observation, false, err
 	}
@@ -125,7 +126,7 @@ func observeExactEntry(ctx context.Context, store *indexStore, root *os.Root, di
 }
 
 func openObservationDirectory(ctx context.Context, store *indexStore, root *os.Root, dir string, held DirectoryReadAdmission) (*observationDirectory, error) {
-	release, err := store.stores.broker.Acquire(ctx, store.observationRequest(dir))
+	release, err := store.stores.broker.Acquire(ctx, observationRequest(store, dir))
 	if err != nil {
 		return nil, err
 	}

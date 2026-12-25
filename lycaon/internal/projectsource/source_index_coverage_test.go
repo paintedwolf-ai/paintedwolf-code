@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -28,7 +29,7 @@ func TestSourceIndexRetainsReadyRootsAlongsideUnavailableRoots(t *testing.T) {
 					return status.State == sourcecatalog.StateFailed
 				})
 			} else {
-				release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{Lane: other.Path, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata}})
+				release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{Lane: other.Path, Volume: fspath.VolumesBelow(other.Path).Of(other.Path), Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata}})
 				testutil.FailErr(t, "hold cold metadata", err)
 				defer release()
 				testutil.FailErr(t, "write cold file", os.WriteFile(filepath.Join(other.Path, "late.go"), []byte("source"), 0600))

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/search"
@@ -74,7 +75,7 @@ func TestDeclarationSearchReportsColdCatalogAsPartial(t *testing.T) {
 	root := t.TempDir()
 	testutil.FailErr(t, "write definition", os.WriteFile(filepath.Join(root, "target.go"), []byte("func Target() {}\n"), 0o600))
 	release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{
-		Lane: root, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+		Lane: root, Volume: fspath.VolumesBelow(root).Of(root), Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
 	})
 	testutil.FailErr(t, "hold discovery admission", err)
 	defer release()

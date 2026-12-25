@@ -32,6 +32,7 @@ func (s *indexStore) reconcile(ctx context.Context, epoch repochange.Epoch) erro
 	}
 	catalogWalksStarted.Inc(s.root.ID)
 	full, changed := s.takeWork(epoch)
+	s.volumes.refresh(s.stores, s.root.Path)
 	db, root, releaseResources, err := s.acquireIndex(ctx)
 	if err != nil {
 		return err
@@ -336,7 +337,7 @@ func (w *indexWalk) cut(ctx context.Context, c indexCut) error {
 // exhaust marks remaining frontier entries with the walk boundary.
 func (w *indexWalk) exhaust(ctx context.Context) error {
 	for {
-		if err := nextMetadataEntry(ctx); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err := w.begin(ctx); err != nil {
@@ -452,7 +453,7 @@ func (w *indexWalk) removeSubtree(ctx context.Context, rel string, include bool)
 	}
 	for _, table := range walkBookkeepingTables {
 		for {
-			if err := nextMetadataEntry(ctx); err != nil {
+			if err := ctx.Err(); err != nil {
 				return err
 			}
 			if err := w.begin(ctx); err != nil {
@@ -493,7 +494,7 @@ func (w *indexWalk) removeSubtree(ctx context.Context, rel string, include bool)
 
 func (w *indexWalk) clearFrontierUnder(ctx context.Context, rel string) error {
 	for {
-		if err := nextMetadataEntry(ctx); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err := w.begin(ctx); err != nil {

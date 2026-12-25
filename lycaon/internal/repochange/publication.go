@@ -15,13 +15,16 @@ var publicationSeq atomic.Uint64
 // itself or a directory below it, has yet to reach every observer. A generation
 // counts from the moment its change is accepted, so EpochCurrent alone does not
 // say that observers know about it.
-func Delivering(root, tree string) bool {
+func Delivering(root, tree string) bool { return Delivery(root, tree) != nil }
+
+// Delivery returns the end of one change that Delivering counts, or nil.
+func Delivery(root, tree string) <-chan struct{} {
 	rootKey, treeKey := physicalDir(root), physicalDir(tree)
 	rel, ok := relWithinRoot(rootKey, treeKey)
 	if !ok {
 		rel = "."
 	}
-	return processWatchers().debounce.delivering(rootKey, rel)
+	return processWatchers().debounce.delivery(rootKey, rel)
 }
 
 func logPublicationEvent(ctx context.Context, ev Event, pubSeq uint64, started time.Time) {
