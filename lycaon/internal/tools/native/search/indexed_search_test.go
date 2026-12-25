@@ -1045,6 +1045,58 @@ func TestIndexedFindOneRowPageInvalidationMatchesOrdinaryWalk(t *testing.T) {
 			}
 		})
 	}
+
+	// Resume after a completed live frontier subtree (subtreeDone == true):
+	// .git has 5 entries (unindexed) while the indexed tree has 6 entries + root (7).
+	// Under traversal_visits=9, walking the .git frontier completes its subtree and
+	// triggers errBudgetResume with traversalCursor{path: ".git", subtreeDone: true}.
+	// Ignoring subtreeDone would descend into .git again and duplicate its children.
+	t.Run("resume_after_completed_frontier_subtree", func(t *testing.T) {
+		frontierFiles := map[string]string{
+			".git/HEAD":      "ref: refs/heads/main\n",
+			".git/a":         "a\n",
+			".git/b":         "b\n",
+			".git/config":    "[core]\n",
+			"a/inside.txt":   "inside\n",
+			"a/sub/deep.txt": "deep\n",
+			"b/other.txt":    "other\n",
+		}
+		h := newHarness(t, frontierFiles)
+		repochangetest.Acquire(t)
+		repochangetest.Watch(t, h.root)
+		cat := discoveryCatalog(t)
+		root := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
+		AwaitSearchIndex(t, cat, h.tc.Identity.ProjectID, root)
+
+		h.owners.Catalog = cat
+		h.owners.overrides = map[string]int64{"traversal_visits": 9}
+		h.owners.indexedPageSize = 1
+		t.Cleanup(func() {
+			h.owners.overrides = nil
+			h.owners.indexedPageSize = 0
+		})
+
+		run := func(mode PlanMode) (string, string, error) {
+			h.owners.PlanMode = mode
+			var out, errBuf bytes.Buffer
+			req := requestFor(h, "find", ".")
+			_, err := invokeSearch(h.owners, t.Context(), h.tc, mustPaths(t, h), h.dispatch, req, commandprogram.Streams{
+				Input: commandprogram.NullInput(), Output: &out, Error: &errBuf,
+			})
+			return out.String(), errBuf.String(), err
+		}
+		wantOut, wantErr, wantRunErr := run(PlanModeForceOff)
+		gotOut, gotErr, gotRunErr := run(PlanModeAuto)
+		if (gotRunErr != nil) != (wantRunErr != nil) {
+			t.Fatalf("err = %v, want %v", gotRunErr, wantRunErr)
+		}
+		if gotOut != wantOut {
+			t.Fatalf("completed-frontier resume stdout mismatch:\ngot:\n%s\nwant:\n%s", gotOut, wantOut)
+		}
+		if gotErr != wantErr {
+			t.Fatalf("completed-frontier resume stderr mismatch:\ngot:\n%s\nwant:\n%s", gotErr, wantErr)
+		}
+	})
 }
 
 // Indexed rg --files must apply the same operand-relative hidden rule as the

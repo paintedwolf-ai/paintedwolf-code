@@ -261,7 +261,6 @@ func mergeCandidatesAndFrontiers(
 				!effResume.shouldDescend(f.Path) {
 				continue
 			}
-			f.ResumeAfter = effResume.path
 			remaining = append(remaining, plannedFrontier{scope: f, resume: effResume})
 		}
 		slices.SortFunc(remaining, func(a, b plannedFrontier) int {
