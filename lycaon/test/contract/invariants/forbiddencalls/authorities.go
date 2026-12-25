@@ -204,32 +204,23 @@ var confinementProducers = []invariants.Exemption{
 }
 
 var confinement = []invariants.Invariant{{
-	Name:    "write-root-producers-share-one-predicate",
-	Claim:   "Execution boundaries consult one refusal predicate, and durable roots never come from a string literal.",
-	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "AttachedWriteRootRefused"), invariants.Decl("internal/confine", "Confinement.Roots")},
-	Check: func(r *invariants.Run) {
-		consulted := false
-		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				switch node := n.(type) {
-				case *ast.FuncDecl:
-					if node.Name.Name == "AttachedWriteRootRefused" && node.Recv == nil && invariants.Under(f, "internal/confine") {
-						return false
-					}
-				case *ast.Ident:
-					consulted = consulted || node.Name == "AttachedWriteRootRefused" && invariants.Under(f, "internal/confine")
-				case *ast.CompositeLit:
-					if invariants.TypeName(node.Type) == "Confinement" && literalRoots(node) {
-						r.ReportAt(node.Pos(), f.Site(node.Pos()), "Confinement.Roots built from a string literal; roots come through AttachedWriteRootRefused gates")
-					}
-				}
-				return true
-			})
-		}
-		if !consulted {
-			r.Report("internal/confine never consults AttachedWriteRootRefused")
-		}
+	Name:  "write-roots-are-not-fixed-in-source",
+	Claim: "Write roots come from the session, its project or a reviewed grant, so no path written in source reaches them. Not followed: what a function of this module makes from its arguments for a field that holds one path, and values that a library hands back later.",
+	Anchors: []invariants.Anchor{
+		invariants.Decl("internal/confine", "Confinement"),
+		invariants.Decl("internal/confine", "Request"),
 	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/project/outside.go:outsideRoot", Reason: "the folder that outside paths are relative to; a project has it as a root only while the host itself reads or saves one outside file, and no confinement is made from that project"},
+		{Key: "internal/projectroot/outside.go:OutsideRef", Reason: "names where a touched outside path is recorded; every tool context holds it beside its roots, never among them"},
+		{Key: "internal/projectroot/outside_identity.go:OutsideDirectoryIdentity", Reason: "the filesystem root, opened to read the identity of one folder; a path that a call names becomes a write root only through a reviewed grant"},
+		{Key: "internal/commandprogram/evaluate_idioms.go:allocateProcSubstFD", Reason: "names a pipe inside one command; an operand becomes a write root only through a reviewed grant"},
+		{Key: "internal/tools/native/mutation/publication.go:Capture", Reason: "names an empty source in the record of a command; an operand becomes a write root only through a reviewed grant"},
+		{Key: "internal/hostresources/catalog.go:validPathTemplate", Reason: "stands in for the user's folders to check that a template becomes an absolute path; the result is not kept"},
+		{Key: "internal/detectionpack/rehearse.go:ruleMatchesCase", Reason: "the folder of an invented action that a detection rule is tried on; nothing runs"},
+		{Key: "internal/workerplacement:fallbackParents", Reason: "where the engine's state folder lies inside an attached folder, worker branches go below the system's temporary folder, into a folder that only this user can open"},
+	},
+	Check: checkWriteRoots,
 }, {
 	Name:    "confinement-producers-are-inventoried",
 	Claim:   "Every file that builds a confinement is reviewed with its roots' provenance; new producers route roots through tools.ConfineRootsForAction.",
@@ -280,26 +271,6 @@ var confinement = []invariants.Invariant{{
 		}
 	},
 }}
-
-func literalRoots(lit *ast.CompositeLit) bool {
-	for _, elt := range lit.Elts {
-		kv, ok := elt.(*ast.KeyValueExpr)
-		if !ok {
-			continue
-		}
-		if key, ok := kv.Key.(*ast.Ident); !ok || key.Name != "Roots" {
-			continue
-		}
-		if slice, ok := kv.Value.(*ast.CompositeLit); ok {
-			for _, e := range slice.Elts {
-				if bl, ok := e.(*ast.BasicLit); ok && bl.Kind == token.STRING {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
 
 func toolchainFacts() []string {
 	var facts []string

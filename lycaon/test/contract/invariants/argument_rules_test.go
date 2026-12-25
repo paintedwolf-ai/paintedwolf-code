@@ -23,6 +23,13 @@ func (tc argumentCase) run(t *testing.T, name string) {
 	tc.runKey(t, name, tc.file+":probe")
 }
 
+// atMark expects the finding on the line of the seed.
+func (tc argumentCase) atMark() argumentCase {
+	before, _, _ := strings.Cut(tc.source, "$")
+	tc.line = 1 + strings.Count(before, "\n")
+	return tc
+}
+
 func (tc argumentCase) runKey(t *testing.T, name, key string) {
 	t.Helper()
 	t.Run(name, func(t *testing.T) {

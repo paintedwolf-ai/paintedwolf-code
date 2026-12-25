@@ -7,6 +7,62 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
 
+// Every form that makes a posture without the parser, beside one that may.
+func TestPosturesComeFromTheParser(t *testing.T) {
+	t.Parallel()
+	const head = "package app\nimport \"github.com/lycaon/lycaon/internal/gate\"\n"
+	for name, tc := range map[string]struct{ source, bad, good string }{
+		"conversion":       {head + "func probe(token string) gate.Posture { return gate.$(token) }\n", "Posture", "Parsed"},
+		"field":            {head + "func probe() gate.Decision { return gate.Decision{Posture: $} }\n", `"bogus"`, "gate.PostureStrict"},
+		"assignment":       {head + "func probe(d *gate.Decision) { d.Posture = $ }\n", `"bogus"`, `""`},
+		"argument":         {head + "func probe() { gate.Use($) }\n", `"bogus"`, "gate.PostureStrict"},
+		"untyped constant": {head + "const token, known = \"bogus\", gate.PostureStrict; func probe() gate.Posture { return $ }\n", "token", "known"},
+		"computed value":   {head + "func probe() gate.Posture { return $ }\n", `gate.PostureStrict + "er"`, "gate.PostureStrict"},
+		"other platform":   {"//go:build plan9\n\n" + head + "func probe(token string) gate.Posture { return gate.$(token) }\n", "Posture", "Parsed"},
+	} {
+		tc := argumentCase{"approval-postures-come-from-the-parser", "internal/app/policy.go", tc.source, tc.bad, tc.good, 0, map[string]string{
+			"lycaon/internal/app/app.go": "package app\n",
+			"lycaon/internal/gate/gate.go": `package gate
+type Posture string
+type Decision struct{ Posture Posture }
+const PostureStrict Posture = "strict"
+func ParsePosture(string) Posture { return PostureStrict }
+func Parsed(token string) Posture { return ParsePosture(token) }
+func Use(Posture) {}
+`,
+		}}
+		tc.atMark().run(t, name)
+	}
+}
+
+// Every way to deny, beside a result that stays silent or asks.
+func TestApprovalPlaneHasNoSystemDeny(t *testing.T) {
+	t.Parallel()
+	const head = "package client\nimport \"github.com/lycaon/lycaon/internal/hitl\"\n"
+	for name, tc := range map[string]struct{ source, bad, good string }{
+		"literal":        {head + "func probe() hitl.ApprovalResult { return hitl.ApprovalResult{Denied: $} }\n", "true", "false"},
+		"by position":    {head + "func probe() hitl.ApprovalResult { return hitl.ApprovalResult{$, nil} }\n", "true", "false"},
+		"assignment":     {head + "func probe(res *hitl.ApprovalResult) { res.$ = true }\n", "Denied", "Asks"},
+		"computed value": {head + "func probe(blocked bool) hitl.ApprovalResult { return hitl.ApprovalResult{Denied: $} }\n", "blocked", "false"},
+		"named constant": {head + "const yes, no = true, false; func probe(res *hitl.ApprovalResult) { res.Denied = $ }\n", "yes", "no"},
+		"embedded":       {head + "type wrapped struct{ hitl.ApprovalResult }; func probe(res *wrapped) { res.$ = true }\n", "Denied", "Asks"},
+		"address":        {head + "func probe(res *hitl.ApprovalResult) *bool { return &res.$ }\n", "Denied", "Asks"},
+		"several values": {head + "func two() (bool, bool) { return true, true }; func probe(res *hitl.ApprovalResult) { res.$, _ = two() }\n", "Denied", "Asks"},
+		"range":          {head + "func probe(res *hitl.ApprovalResult, all map[bool]int) { for res.$ = range all {} }\n", "Denied", "Asks"},
+		"other platform": {"//go:build plan9\n\n" + head + "func probe() hitl.ApprovalResult { return hitl.ApprovalResult{Denied: $} }\n", "true", "false"},
+	} {
+		tc := argumentCase{"approval-plane-has-no-system-deny", "internal/client/policy.go", tc.source, tc.bad, tc.good, 0, map[string]string{
+			"lycaon/internal/client/client.go": "package client\n",
+			"lycaon/internal/gate/gate.go":     "package gate\ntype Verdict int\nconst (Ask Verdict = iota; Silent)\n",
+			"lycaon/internal/hitl/result.go":   "package hitl\ntype ApprovalResult struct{ Denied bool; Decision *int; Asks bool }\n",
+		}}
+		if name == "by position" {
+			tc.support["lycaon/internal/hitl/result.go"] = "package hitl\ntype ApprovalResult struct{ Denied bool; Decision *int }\n"
+		}
+		tc.atMark().run(t, name)
+	}
+}
+
 func TestApprovalAndIdentitySites(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []argumentCase{
@@ -16,22 +72,6 @@ func TestApprovalAndIdentitySites(t *testing.T) {
 type ApprovalPlan struct{ RecommendedOptionID, Selected string }
 func probe(plan *ApprovalPlan) { plan.$ = "allow" }
 `, "RecommendedOptionID", "Selected", 3, nil,
-		}, {
-			"approval-postures-come-from-the-parser", "internal/app/policy.go",
-			`package app
-import "github.com/lycaon/lycaon/internal/gate"
-func probe(token string) gate.Posture { return gate.$(token) }
-`, "Posture", "ParsePosture", 3, map[string]string{
-				"lycaon/internal/gate/gate.go": "package gate\ntype Posture string\nfunc ParsePosture(string) Posture { return \"ask\" }\n",
-			},
-		}, {
-			"approval-plane-has-no-system-deny", "internal/hitl/result.go",
-			`package hitl
-type ApprovalResult struct{ Denied bool }
-func probe() ApprovalResult { return ApprovalResult{Denied: $} }
-`, "true", "false", 3, map[string]string{
-				"lycaon/internal/gate/gate.go": "package gate\ntype Verdict int\nconst (Ask Verdict = iota; Silent)\n",
-			},
 		}, {
 			"startup-recovery-runs-through-the-registry", "internal/app/start.go",
 			`package app

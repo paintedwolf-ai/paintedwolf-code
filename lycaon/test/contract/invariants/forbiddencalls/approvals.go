@@ -2,6 +2,8 @@ package forbiddencalls
 
 import (
 	"go/ast"
+	"go/constant"
+	"go/token"
 	"go/types"
 	"strings"
 
@@ -44,25 +46,80 @@ var approvals = []invariants.Invariant{{
 	},
 }, {
 	Name:    "approval-postures-come-from-the-parser",
-	Claim:   "A posture reaches host code only through gate.ParsePosture or decoding, both of which refuse unknown tokens.",
+	Claim:   "Host code names a posture by a constant of the gate package; any other value comes from gate.ParsePosture or decoding, which refuse unknown tokens.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/gate", "Posture"), invariants.Func("internal/gate", "ParsePosture")},
-	Check: func(r *invariants.Run) {
-		const gate = "github.com/lycaon/lycaon/internal/gate"
-		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			if !f.Imports(gate) {
-				continue
-			}
-			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
-				if len(call.Args) != 1 || invariants.CalleeName(call) != "Posture" {
-					return
+	Exempt: []invariants.Exemption{
+		{Key: "internal/gate/posture.go:ParsePosture", Reason: "converts the token and refuses it unless it is registered"},
+	},
+	Check: checkPostures,
+}}
+
+func checkPostures(r *invariants.Run) {
+	const unchecked = "a posture that no parser checked; use a constant of the gate package or gate.ParsePosture"
+	gate := r.TypedPackage("internal/gate")
+	posture := gate.Types.Scope().Lookup("Posture").Type()
+	reaches := map[*types.Package]bool{gate.Types: true}
+	for _, pkg := range r.TypedPackages(invariants.Source...) {
+		if !dependsOn(pkg.Types, reaches) {
+			continue
+		}
+		for _, f := range pkg.Files {
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				if decl, ok := n.(*ast.GenDecl); ok && decl.Tok == token.CONST && pkg == gate {
+					return false
 				}
-				if id, ok := r.Qualified(f, call.Fun); ok && id.Is(gate, "Posture") {
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "gate.Posture(...) conversion carries an unchecked token; use gate.ParsePosture")
+				expr, ok := n.(ast.Expr)
+				if !ok {
+					return true
 				}
+				uncheckedPosture, settled := postureSource(pkg.Info, expr, posture)
+				if uncheckedPosture {
+					r.ReportAt(expr.Pos(), f.Site(expr.Pos()), unchecked)
+				}
+				return !settled
 			})
 		}
-	},
-}}
+	}
+	built := builtFiles(r)
+	for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
+		if built[f.Rel] || !f.Imports(gate.Path) {
+			continue
+		}
+		// Without types only a conversion shows that a value is a posture.
+		invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
+			if id, ok := r.Qualified(f, call.Fun); ok && id.Is(gate.Path, "Posture") {
+				r.ReportAt(call.Pos(), f.Site(call.Pos()), unchecked)
+			}
+		})
+	}
+}
+
+// postureSource reports whether expr makes a posture without a check, and
+// whether the parts of expr need no look of their own.
+func postureSource(info *types.Info, expr ast.Expr, posture types.Type) (unchecked, settled bool) {
+	if call, ok := expr.(*ast.CallExpr); ok && info.Types[call.Fun].IsType() && len(call.Args) == 1 {
+		made := types.Identical(pointee(info.TypeOf(call.Fun)), posture) && !types.Identical(pointee(info.TypeOf(call.Args[0])), posture)
+		return made, made
+	}
+	typed := info.Types[expr]
+	if typed.Value == nil || !types.Identical(typed.Type, posture) {
+		return false, false
+	}
+	if constant.StringVal(typed.Value) == "" {
+		return false, true
+	}
+	var name *ast.Ident
+	switch e := ast.Unparen(expr).(type) {
+	case *ast.Ident:
+		name = e
+	case *ast.SelectorExpr:
+		name = e.Sel
+	default:
+		return true, true
+	}
+	// A constant declared as a posture is checked where it is declared.
+	return !types.Identical(info.Uses[name].Type(), posture), true
+}
 
 var concurrency = []invariants.Invariant{{
 	Name:  "loop-admission-deps-read-through-accessor",
@@ -77,20 +134,14 @@ var concurrency = []invariants.Invariant{{
 		{Key: "internal/coordinator/loopwake/admission.go:setDeps", Reason: "writes under depsMu"},
 	},
 	Check: func(r *invariants.Run) {
-		for _, f := range r.GoFiles(invariants.Production, "internal/coordinator/loopwake") {
-			f.Funcs(func(fn *ast.FuncDecl) {
-				if invariants.ReceiverType(fn) != "Admission" || len(fn.Recv.List[0].Names) == 0 {
-					return
+		deps := fieldOf(r, "internal/coordinator/loopwake", "Admission", "deps")
+		pkg := r.TypedPackage("internal/coordinator/loopwake")
+		for _, f := range pkg.Files {
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				if sel, ok := n.(*ast.SelectorExpr); ok && pkg.Info.Uses[sel.Sel] == deps.object {
+					r.ReportAt(sel.Pos(), f.Site(sel.Pos()), "uses Admission.deps without depsMu; take a snapshot with loopDeps()")
 				}
-				recv := fn.Recv.List[0].Names[0].Name
-				ast.Inspect(fn.Body, func(n ast.Node) bool {
-					if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "deps" {
-						if id, ok := sel.X.(*ast.Ident); ok && id.Name == recv {
-							r.ReportAt(sel.Pos(), f.Site(sel.Pos()), "%s reads %s.deps directly; snapshot through %s.loopDeps()", fn.Name.Name, recv, recv)
-						}
-					}
-					return true
-				})
+				return true
 			})
 		}
 	},
@@ -135,37 +186,20 @@ var isolation = []invariants.Invariant{{
 			snib.Side{Name: "allowed verdicts", Items: invariants.ValuesAt(r.Declaration("internal/gate", "Verdict").Pos, []string{"Ask", "Silent"})},
 			snib.Side{Name: "gate.Verdict constants", Items: verdicts},
 		)
-		minted := map[string]bool{}
-		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				lit, ok := n.(*ast.CompositeLit)
-				if !ok || invariants.TypeName(lit.Type) != "ApprovalResult" || !trueField(lit, "Denied") {
-					return true
-				}
-				site := f.Site(lit.Pos())
-				if minted[site] {
-					r.ReportAt(lit.Pos(), site+":duplicate", "more than one hard deny")
-				}
-				minted[site] = true
-				r.ReportAt(lit.Pos(), site, "ApprovalResult{Denied: true} outside human policy and control-plane enforcement")
-				return true
-			})
-		}
+		denials := map[string]bool{}
+		fieldWrites(r, []structField{fieldOf(r, "internal/hitl", "ApprovalResult", "Denied")}, func(w fieldWrite) {
+			if w.value != nil && constantFalse(infoOf(w.pkg), w.value) {
+				return
+			}
+			site := w.file.Site(w.pos)
+			if denials[site] {
+				r.ReportAt(w.pos, site+":duplicate", "more than one hard deny")
+			}
+			denials[site] = true
+			r.ReportAt(w.pos, site, "can set ApprovalResult.Denied outside human policy and control-plane enforcement; leave the action silent or ask")
+		})
 	},
 }}
-
-// trueField reports a composite literal setting field to true.
-func trueField(lit *ast.CompositeLit, field string) bool {
-	for _, elt := range lit.Elts {
-		if kv, ok := elt.(*ast.KeyValueExpr); ok {
-			if key, ok := kv.Key.(*ast.Ident); ok && key.Name == field {
-				value, ok := kv.Value.(*ast.Ident)
-				return ok && value.Name == "true"
-			}
-		}
-	}
-	return false
-}
 
 const bootRecoveryPkg = "github.com/lycaon/lycaon/internal/bootrecovery"
 
@@ -238,7 +272,7 @@ var person = []invariants.Invariant{{
 	},
 }, {
 	Name:  "state-changing-routes-record-the-person-action",
-	Claim: "State-changing routes register through registerV1Operation, which records the person action.",
+	Claim: "State-changing routes of internal/api and the packages below it register through registerV1Operation, which records the person action.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/api", "Server.registerV1Operation"),
 		invariants.Func("internal/api", "registerRootOperation"),
@@ -246,8 +280,8 @@ var person = []invariants.Invariant{{
 	Exempt: []invariants.Exemption{
 		{Key: "internal/api/harness_control.go:registerHarnessRoutes", Reason: "harness control plane for driven test stacks"},
 		{Key: "internal/api/harness_preparation.go:registerHarnessPreparation", Reason: "harness preparation for driven test stacks"},
-		{Key: "internal/api/routes.go:registerV1Operation", Reason: "records the person action before dispatch"},
-		{Key: "internal/api/routes.go:registerRootOperation", Reason: "root-operations-are-reads checks the method of each supplied operation"},
+		{Key: "internal/api/operation_registration.go:registerV1Operation", Reason: "records the person action before dispatch"},
+		{Key: "internal/api/operation_registration.go:registerRootOperation", Reason: "root-operations-are-reads checks the method of each supplied operation"},
 	},
 	Check: func(r *invariants.Run) {
 		decl := r.Declaration("internal/api", "Server.registerV1Operation")
@@ -260,9 +294,6 @@ var person = []invariants.Invariant{{
 			r.ReportAt(fn.Pos(), decl.File.Site(fn.Pos())+":record", "registerV1Operation must wrap every handler with recordPersonAction")
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/api") {
-			if f.Dir != "internal/api" {
-				continue
-			}
 			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				if registersStateChangingRoute(r, f, call) {
 					r.ReportAt(call.Pos(), f.Site(call.Pos()), "registers a state-changing route outside registerV1Operation")
@@ -315,11 +346,11 @@ var person = []invariants.Invariant{{
 	},
 }}
 
-// A non-GET or unknown method may change state. Check the receiver first:
-// a store's Put or Delete is not a route registration.
+// A non-GET or unknown method may change state. Handle and Mount accept every
+// method. Check the receiver first: a store's Put or Delete is no route.
 func registersStateChangingRoute(r *invariants.Run, f *invariants.GoFile, call *ast.CallExpr) bool {
 	name := invariants.CalleeName(call)
-	if !contains([]string{"Post", "Put", "Patch", "Delete", "Method", "MethodFunc"}, name) {
+	if !contains([]string{"Post", "Put", "Patch", "Delete", "Method", "MethodFunc", "Handle", "HandleFunc", "Mount"}, name) {
 		return false
 	}
 	id := r.ResolveCall(f, call).Object

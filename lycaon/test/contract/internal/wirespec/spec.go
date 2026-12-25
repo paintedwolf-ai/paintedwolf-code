@@ -2,10 +2,8 @@ package wirespec
 
 import (
 	"fmt"
-	"go/token"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -17,7 +15,6 @@ import (
 // tree, so no reader parses the document again.
 type Spec struct {
 	root        yaml.Node
-	text        string
 	schemasOnce sync.Once
 	schemasVal  map[string]componentSchema
 	schemasErr  error
@@ -25,7 +22,7 @@ type Spec struct {
 
 // ParseSpec parses the bundled OpenAPI document.
 func ParseSpec(data []byte) (*Spec, error) {
-	s := &Spec{text: string(data)}
+	s := &Spec{}
 	if err := yaml.Unmarshal(data, &s.root); err != nil {
 		return nil, fmt.Errorf("parse docs/openapi.yaml: %w", err)
 	}
@@ -94,17 +91,14 @@ func (s *Spec) Security() (*SecurityDoc, error) {
 }
 
 type routeOperation struct {
-	OperationID  string               `yaml:"operationId"`
-	LycaonStatus string               `yaml:"x-paintedwolf-status"`
-	Responses    map[string]yaml.Node `yaml:"responses"`
+	OperationID string               `yaml:"operationId"`
+	Responses   map[string]yaml.Node `yaml:"responses"`
 }
 
 type Route struct {
-	Registration         token.Pos
 	Method               string
 	Path                 string
 	OperationID          string
-	Stub                 bool
 	DocumentedStatuses   []string
 	DocumentedErrorCodes map[string][]string
 }
@@ -150,7 +144,6 @@ func (s *Spec) Routes() ([]Route, error) {
 				Method:               strings.ToUpper(method),
 				Path:                 path,
 				OperationID:          op.OperationID,
-				Stub:                 op.LycaonStatus == "stub",
 				DocumentedStatuses:   statuses,
 				DocumentedErrorCodes: errorCodes,
 			})
@@ -333,71 +326,4 @@ func (s *Spec) SchemaFields(schema string) ([]Field, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
-}
-
-var schemaRefRE = regexp.MustCompile(`#/components/schemas/([A-Za-z0-9_]+)`)
-
-// ResolveSchemaRefs fails on a schema reference no component declares.
-func (s *Spec) ResolveSchemaRefs() error {
-	schemas, err := s.schemas()
-	if err != nil {
-		return err
-	}
-	var missing []string
-	for _, m := range schemaRefRE.FindAllStringSubmatch(s.text, -1) {
-		if _, ok := schemas[m[1]]; !ok {
-			missing = append(missing, m[1])
-		}
-	}
-	if len(missing) > 0 {
-		sort.Strings(missing)
-		return fmt.Errorf("missing components.schemas: %s", strings.Join(slicesCompact(missing), ", "))
-	}
-	return nil
-}
-
-func slicesCompact(sorted []string) []string {
-	out := sorted[:0]
-	for i, v := range sorted {
-		if i == 0 || v != sorted[i-1] {
-			out = append(out, v)
-		}
-	}
-	return out
-}
-
-// LoadOpenAPIRoutes returns the documented operations of a checkout.
-func LoadOpenAPIRoutes(repoRoot string) ([]Route, error) {
-	s, err := ReadSpec(repoRoot)
-	if err != nil {
-		return nil, err
-	}
-	return s.Routes()
-}
-
-// LoadOpenAPISchemaProperties returns one object schema's property names.
-func LoadOpenAPISchemaProperties(repoRoot, schema string) ([]string, error) {
-	s, err := ReadSpec(repoRoot)
-	if err != nil {
-		return nil, err
-	}
-	return s.SchemaProperties(schema)
-}
-
-// LoadOpenAPIObjectSchemas returns the property names of each object schema.
-func LoadOpenAPIObjectSchemas(repoRoot string) (map[string][]string, error) {
-	s, err := ReadSpec(repoRoot)
-	if err != nil {
-		return nil, err
-	}
-	return s.ObjectSchemas()
-}
-
-// ValidateOpenAPISchemaRefs fails on a dangling schema reference.
-func ValidateOpenAPISchemaRefs(repoRoot string) error {
-	s, err := ReadSpec(repoRoot)
-	if err != nil {
-		return err
-	}
-	return s.ResolveSchemaRefs()
 }

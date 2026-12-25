@@ -11,8 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// Every request validates write grants at the confinement boundary.
-func TestDefaultConfinementValidatesGrantedWriteRoots(t *testing.T) {
+// Every request validates its attached and granted roots at the confinement boundary.
+func TestDefaultConfinementValidatesWriteRoots(t *testing.T) {
 	admissiontest.Enable(t)
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "")
 	t.Setenv("LYCAON_SANDBOX", "")
@@ -22,6 +22,12 @@ func TestDefaultConfinementValidatesGrantedWriteRoots(t *testing.T) {
 	// A sane request with only an attached root confines normally.
 	if _, on := confine.DefaultConfinement(confine.Request{Roots: []string{"/proj"}}); !on {
 		t.Fatal("a plain attached root must confine")
+	}
+
+	for _, path := range confine.KeyMaterialWritePaths() {
+		if _, on := confine.DefaultConfinement(confine.Request{Roots: []string{"/proj", path}}); on {
+			t.Errorf("a request with key material %q as an attached root must be refused", path)
+		}
 	}
 
 	// A reviewed ancestor confines normally and retains the state-tree write floor.

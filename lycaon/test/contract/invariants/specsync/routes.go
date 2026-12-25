@@ -10,7 +10,6 @@ import (
 )
 
 var routeRules = []invariants.Invariant{
-	{Name: "routes-match-the-server-both-ways", Claim: "Non-stub routes and registered handlers agree in both directions.", Anchors: []invariants.Anchor{openAPI, routeDoor}, Check: routesMatchTheServer},
 	{Name: "routes-have-operation-ids", Claim: "Every documented route carries an operation ID.", Anchors: []invariants.Anchor{openAPI}, Check: routesHaveOperationIDs},
 	{Name: "bearer-security-scheme", Claim: "The root security scheme requires an HTTP bearer token.", Anchors: []invariants.Anchor{openAPI}, Check: bearerSecurityScheme},
 	{Name: "route-security", Claim: "Only health may omit bearer authentication.", Anchors: []invariants.Anchor{openAPI}, Check: routeSecurity},
@@ -18,30 +17,6 @@ var routeRules = []invariants.Invariant{
 }
 
 const clientPath = "lycaon-den/src/api/client.ts"
-
-// Every server route is documented, every documented route that is not a
-// stub is served, a stub is not served, and every schema reference resolves.
-func routesMatchTheServer(r *invariants.Run) {
-	server := serverRoutes(r)
-	documented := specRoutes(r)
-	r.Expect(len(server), "server routes")
-	serverSet, openAPISet := wirespec.RouteSet(server), wirespec.RouteSet(documented)
-	for _, route := range server {
-		if _, ok := openAPISet[wirespec.RouteKey(route.Method, route.Path)]; !ok {
-			r.ReportAt(route.Registration, wirespec.RouteKey(route.Method, route.Path), "server route %s %s is not documented", route.Method, route.Path)
-		}
-	}
-	for _, route := range documented {
-		_, served := serverSet[wirespec.RouteKey(route.Method, route.Path)]
-		switch {
-		case route.Stub && served:
-			r.ReportInput(routeSite(r, route.Path, strings.ToLower(route.Method)), "%s %s is marked stub but the server registers it", route.Method, route.Path)
-		case !route.Stub && !served:
-			r.ReportInput(routeSite(r, route.Path, strings.ToLower(route.Method)), "%s %s (%s) has no server handler", route.Method, route.Path, route.OperationID)
-		}
-	}
-	must(r, "resolve schema references", spec(r).ResolveSchemaRefs())
-}
 
 func routesHaveOperationIDs(r *invariants.Run) {
 	for _, route := range specRoutes(r) {

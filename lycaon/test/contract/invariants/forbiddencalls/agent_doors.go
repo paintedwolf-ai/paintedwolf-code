@@ -214,7 +214,6 @@ func carriesCatalog(t types.Type) bool {
 // extensionReads are the extpacks functions a handler may use. Every other one
 // may prepare, write or activate, which the extension subsystem does itself.
 var extensionReads = extensionReadExemptions(map[string]string{
-	"ApplyMetaValidate":                "fills in a validation report",
 	"AttachMetaPackIDs":                "names the suites of each pack in a response",
 	"BuildMetaPackSummaries":           "describes installed suites",
 	"CheckUpdate":                      "resolves a candidate and changes no cache, intent or lock",
@@ -262,21 +261,12 @@ var extensionTransactions = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/api/extensionadmin/extensions.go"), invariants.Func("internal/extpacks", "PrepareInstall"), invariants.Func("internal/extpacks", "AcquireIntentLocks")},
 	Exempt:  extensionReads,
 	Check: func(r *invariants.Run) {
-		// Asking for each declared function ties an exemption to its
-		// declaration, not to a handler that happens to use it.
-		reads := map[string]bool{}
-		scope := r.TypedPackage("internal/extpacks").Types.Scope()
-		for _, name := range scope.Names() {
-			if _, ok := scope.Lookup(name).(*types.Func); ok && r.Exempt("extpacks."+name) {
-				reads[name] = true
-			}
-		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/api/extensionadmin") {
 			report := func(ref invariants.Reference) {
 				r.ReportAt(ref.Pos, f.Site(ref.Pos), "extpacks.%s; submit the intent and let the extension subsystem prepare and commit, or exempt a function that only reads", ref.Object.Name)
 			}
 			r.PackageRefs(f, f.Syntax(), extpacksPkg, func(ref invariants.Reference) {
-				if ref.ObjKind == invariants.ObjFunc && !reads[ref.Object.Name] {
+				if ref.ObjKind == invariants.ObjFunc && !r.Exempt("extpacks."+ref.Object.Name) {
 					report(ref)
 				}
 			})

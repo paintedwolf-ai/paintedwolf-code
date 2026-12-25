@@ -1,13 +1,9 @@
 package api
 
 import (
-	"net/http"
-	"strings"
-
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/sourceapi"
 	"github.com/lycaon/lycaon/internal/configdir"
-	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 func (s *Server) setupRoutes() {
@@ -209,42 +205,6 @@ func (s *Server) registerContributionRoutes(r chi.Router) {
 	s.registerV1Operation(r, operationInvokeSessionCommand, s.Admin.Extensions.Execution.HandleInvokeSessionCommand)
 	s.registerV1Operation(r, operationResolveContributionChoices, s.Admin.Extensions.Contributions.HandleContributionChoices)
 	s.registerV1Operation(r, operationSearchContributionSource, s.Admin.Extensions.Contributions.HandleContributionSearch)
-}
-
-func registerRootOperation(r chi.Router, operation generatedOperation, handler http.HandlerFunc) {
-	r.Method(operation.Method, operation.Path, handler)
-}
-
-func (s *Server) registerV1Operation(r chi.Router, operation generatedOperation, handler http.HandlerFunc) {
-	if !strings.HasPrefix(operation.Path, "/v1/") {
-		panic("v1 operation path must start with /v1/")
-	}
-	served := s.authorizeOperation(operation, s.rateLimitOperation(operation, s.recordPersonAction(operation, handler)).ServeHTTP)
-	r.Method(operation.Method, strings.TrimPrefix(operation.Path, "/v1"), countOperation(operation, served))
-}
-
-// Requests each non-streaming v1 operation's route matched and answered, and
-// event streams each streaming operation opened and closed. A request is
-// answered when its handler returns; a stream stays open until its client
-// leaves, so it is counted apart. Waits and polls under a request count toward
-// its operation ID.
-var (
-	apiRequests          = workcount.For("api_requests")
-	apiRequestsCompleted = workcount.For("api_requests_completed")
-	apiStreamsOpened     = workcount.For("api_streams_opened")
-	apiStreamsClosed     = workcount.For("api_streams_closed")
-)
-
-func countOperation(operation generatedOperation, served http.HandlerFunc) http.HandlerFunc {
-	started, finished := apiRequests, apiRequestsCompleted
-	if operation.Streams {
-		started, finished = apiStreamsOpened, apiStreamsClosed
-	}
-	return func(w http.ResponseWriter, req *http.Request) {
-		started.Inc(operation.ID)
-		defer finished.Inc(operation.ID)
-		served(w, req.WithContext(workcount.Operation(req.Context(), operation.ID)))
-	}
 }
 
 func (s *Server) registerProjectRoutes(r chi.Router) {

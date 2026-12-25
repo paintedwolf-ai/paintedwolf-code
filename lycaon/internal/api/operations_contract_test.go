@@ -1,9 +1,11 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -13,27 +15,97 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestGeneratedOperationsAreRegisteredExactlyOnce(t *testing.T) {
+func TestGeneratedOperationsAreServed(t *testing.T) {
 	server := NewServer(requiredTestDeps(t, Dependencies{}), nil, TestAPIToken)
+	for _, mismatch := range servedOperationMismatches(t, server.router, allGeneratedOperations) {
+		t.Error(mismatch)
+	}
+}
+
+// A route counts only when the built router serves it: one registered by a
+// function that nobody calls is missing.
+func TestServedOperationMismatches(t *testing.T) {
+	read := generatedOperation{ID: "readTasks", Method: http.MethodGet, Path: "/tasks"}
+	save := generatedOperation{ID: "saveTask", Method: http.MethodPost, Path: "/tasks"}
+	handler := func(http.ResponseWriter, *http.Request) {}
+	register := func(r chi.Router) { registerRootOperation(r, save, handler) }
+	for name, tc := range map[string]struct {
+		setup func(chi.Router)
+		want  []string
+	}{
+		"every operation":    {func(r chi.Router) { registerRootOperation(r, read, handler); register(r) }, nil},
+		"helper not called":  {func(r chi.Router) { registerRootOperation(r, read, handler) }, []string{"saveTask has no route POST /tasks; register it with registerV1Operation"}},
+		"undocumented route": {func(r chi.Router) { registerRootOperation(r, read, handler); register(r); r.Get("/extra", handler) }, []string{"GET /extra is served but not documented; describe it under docs/openapi/ and generate its operation"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			router := chi.NewRouter()
+			tc.setup(router)
+			if got := servedOperationMismatches(t, router, []generatedOperation{read, save}); !slices.Equal(got, tc.want) {
+				t.Fatalf("mismatches = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func servedOperationMismatches(t *testing.T, router chi.Router, operations []generatedOperation) []string {
+	t.Helper()
 	type routeKey struct{ Method, Path string }
-	actual := make(map[routeKey]int, len(allGeneratedOperations))
-	err := chi.Walk(server.router, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		actual[routeKey{Method: method, Path: route}]++
+	actual := make(map[routeKey]bool, len(operations))
+	err := chi.Walk(router, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		actual[routeKey{Method: method, Path: route}] = true
 		return nil
 	})
 	if err != nil {
 		testutil.FailErr(t, "walk routes", err)
 	}
-	for _, operation := range allGeneratedOperations {
+	var mismatches []string
+	for _, operation := range operations {
 		key := routeKey{Method: operation.Method, Path: operation.Path}
-		if actual[key] != 1 {
-			t.Errorf("%s registered %d times", operation.ID, actual[key])
+		if !actual[key] {
+			mismatches = append(mismatches, fmt.Sprintf("%s has no route %s %s; register it with registerV1Operation", operation.ID, operation.Method, operation.Path))
 		}
 		delete(actual, key)
 	}
-	for operation, count := range actual {
-		if count != 0 {
-			t.Errorf("route missing from OpenAPI: %s %s", operation.Method, operation.Path)
+	for route := range actual {
+		mismatches = append(mismatches, fmt.Sprintf("%s %s is served but not documented; describe it under docs/openapi/ and generate its operation", route.Method, route.Path))
+	}
+	return mismatches
+}
+
+// The router would serve the second handler and drop the first.
+func TestRouteIsRegisteredOnce(t *testing.T) {
+	handler := func(http.ResponseWriter, *http.Request) {}
+	read := generatedOperation{ID: "readTask", Method: http.MethodGet, Path: "/v1/tasks/{task_id}"}
+	for name, tc := range map[string]struct {
+		next    generatedOperation
+		refused bool
+	}{
+		"same route":           {read, true},
+		"other parameter name": {generatedOperation{ID: "again", Method: http.MethodGet, Path: "/v1/tasks/{id}"}, true},
+		"other method":         {generatedOperation{ID: "save", Method: http.MethodPut, Path: read.Path}, false},
+		"fixed segment":        {generatedOperation{ID: "recent", Method: http.MethodGet, Path: "/v1/tasks/recent"}, false},
+		"longer path":          {generatedOperation{ID: "notes", Method: http.MethodGet, Path: read.Path + "/notes"}, false},
+	} {
+		for form, register := range map[string]func(chi.Router, generatedOperation){
+			"root": func(r chi.Router, operation generatedOperation) { registerRootOperation(r, operation, handler) },
+			"v1": func(r chi.Router, operation generatedOperation) {
+				(&Server{rateLimits: newRateLimitState()}).registerV1Operation(r, operation, handler)
+			},
+		} {
+			t.Run(name+"/"+form, func(t *testing.T) {
+				router := chi.NewRouter()
+				register(router, read)
+				defer func() {
+					refusal := recover()
+					if err, broken := refusal.(error); broken {
+						panic(err)
+					}
+					if refused := refusal != nil; refused != tc.refused {
+						t.Errorf("refused = %t, want %t", refused, tc.refused)
+					}
+				}()
+				register(router, tc.next)
+			})
 		}
 	}
 }

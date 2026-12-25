@@ -52,7 +52,11 @@ func TestRulesNameMovedPaths(t *testing.T) {
 		"pattern":             {"var _ = matching(\"$\")", "internal/moved/*.go", "internal/kept/*.go", "internal/moved/*.go"},
 		"directory of a verb": {"var _ = format(\"$/%s.go\")", "internal/moved", "internal/kept", "internal/moved"},
 		"top folder":          {"var _ = from(\"$\")", "github.com/lycaon/lycaon/moved/area", "github.com/lycaon/lycaon/internal/kept", "moved/area"},
-		"joined parts":        {"var _ = filepath.Join(root(), \"internal\", \"$\")", "moved", "kept", "internal/moved"},
+		"joined parts":        {"var _ = filepath.Join(configlayout.FindModuleRoot(), \"internal\", \"$\")", "moved", "kept", "internal/moved"},
+		"folder in a name":    {"func in() { root := configlayout.FindModuleRoot(); _ = filepath.Join(root, \"internal/$\") }", "moved", "kept", "internal/moved"},
+		"added to a folder":   {"var root = configlayout.FindModuleRoot()\n\nvar _ = root + \"/internal/$\"", "moved", "kept", "internal/moved"},
+		"another folder":      {"func in(root string) { if root == \"\" { root = $ }; _ = at(root + \"/internal/moved\", \"internal/kept\") }", "\"internal/moved\"", "configlayout.FindModuleRoot()", "internal/moved"},
+		"below a folder":      {"var _ = at(\"internal/kept\", filepath.Join($, \"internal\", \"moved\", \"internal/moved\"))", "configlayout.FindModuleRoot()", "packDir()", "internal/moved/internal/moved"},
 		"beside a parameter":  {"const dir = \"internal/kept/\"\n\nfunc in(dir string) string { return dir + \"moved.go\" }\n\nvar _ = in(\"$\")", "internal/moved", "internal/kept", "internal/moved"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -105,12 +105,19 @@ func TestRuntimeLockFiresOnlyWhileHeld(t *testing.T) {
 	}
 }
 
-// A direct field read fails. The same method may use the accessor.
+// A direct use of the field fails in a method and in a function. Both may use
+// the accessor, and another type's deps are its own.
 func TestLoopAdmissionDepsReadThroughAccessor(t *testing.T) {
 	t.Parallel()
-	tc := argumentCase{
-		"loop-admission-deps-read-through-accessor", "internal/coordinator/loopwake/admission.go",
-		`package loopwake
+	for name, probe := range map[string]string{
+		"method":   "func (l *Admission) probe() int { return l.$ }",
+		"function": "func probe(l *Admission, o other) int { return o.deps + l.$ }",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tc := argumentCase{
+				"loop-admission-deps-read-through-accessor", "internal/coordinator/loopwake/admission.go",
+				`package loopwake
 import "sync"
 type Admission struct {
  depsMu sync.RWMutex
@@ -118,10 +125,11 @@ type Admission struct {
 }
 func (l *Admission) setDeps(d int) { l.depsMu.Lock(); l.deps = d; l.depsMu.Unlock() }
 func (l *Admission) loopDeps() int { l.depsMu.RLock(); defer l.depsMu.RUnlock(); return l.deps }
-func (l *Admission) probe() int { return l.$ }
-`, "deps", "loopDeps()", 9, nil,
+` + probe + "\ntype other struct{ deps int }\n", "deps", "loopDeps()", 9, nil,
+			}
+			tc.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":probe")
+		})
 	}
-	tc.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":probe")
 }
 
 // credentialStreamFixture declares the credential-stream primitives and one
@@ -144,7 +152,7 @@ func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 	t.Parallel()
 	const file = "internal/probe/probe.go"
 	const watchAPI = "package repochange\ntype Epoch struct{ Value uint64 }\nfunc CurrentEpoch() Epoch { return Epoch{} }\nfunc EpochCurrent(Epoch) bool { return true }\nfunc EpochCurrentByKey(Epoch) bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n"
-	const imports = "package probe\nimport watch \"github.com/lycaon/lycaon/internal/repochange\"\n"
+	const imports = "package probe\nimport (\"slices\"; watch \"github.com/lycaon/lycaon/internal/repochange\"); var _ = slices.Sort[[]int]\n"
 	const source = imports +
 		"type editor struct { epoch int }\n" +
 		"type covered struct{}\n" +
@@ -163,6 +171,11 @@ func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 		{"func() bool { a, b := epoch.Value, observed.Value; return a == b }()", "func() bool { a, b := state.epoch, captured.epoch; return a == b }()"},
 		{"watch.EpochCurrentByKey(observed)", "watch.DirWatched() && watch.EpochCurrentByKey(observed)"},
 		{"observed == watch.CurrentEpoch()", "watch.DirWatched() && observed == watch.CurrentEpoch()"},
+		{"observed == epoch", "observed == (watch.Epoch{})"},
+		{"epoch.Value <= observed.Value", "epoch.Value > 0"},
+		{"map[watch.Epoch]bool{observed: true}[epoch]", "map[int]watch.Epoch{1: observed}[1].Value > 0"},
+		{"slices.Contains([]watch.Epoch{observed}, epoch)", "slices.Contains([]int{state.epoch}, captured.epoch)"},
+		{"slices.Index([]watch.Epoch{observed}, epoch) >= 0", "slices.Index([]int{state.epoch}, captured.epoch) >= 0"},
 	} {
 		test := argumentCase{
 			"epoch-fast-paths-consult-watch-coverage", file, source,
@@ -762,11 +775,14 @@ func TestExtensionHandlersSubmitOneIntent(t *testing.T) {
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "extension-handlers-submit-one-intent")
 	declared := "package extpacks\nfunc PrepareInstall() {}\nfunc AcquireIntentLocks() {}\nfunc RemoveMetaPack() {}\n" +
 		"type EffectiveCatalog struct{}\nfunc (*EffectiveCatalog) WithOmitted() {}\nfunc (*EffectiveCatalog) HasLoaded() {}\n"
+	reads := "package extensionadmin\nimport \"github.com/lycaon/lycaon/internal/extpacks\"\nfunc reads() {\n"
 	for _, read := range rule.Exempt {
 		declared += "func " + strings.TrimPrefix(read.Key, "extpacks.") + "() {}\n"
+		reads += read.Key + "()\n"
 	}
+	reads += "}\n"
 	for name, tc := range map[string]struct{ call, bad, good string }{
-		"function": {"extpacks.$()", "RemoveMetaPack", "ApplyMetaValidate"},
+		"function": {"extpacks.$()", "RemoveMetaPack", "CheckUpdate"},
 		"method":   {"c.$()", "WithOmitted", "HasLoaded"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -774,7 +790,7 @@ func TestExtensionHandlersSubmitOneIntent(t *testing.T) {
 			argumentCase{
 				rule.Name, "internal/api/extensionadmin/extensions.go",
 				"package extensionadmin\nimport \"github.com/lycaon/lycaon/internal/extpacks\"\nfunc probe(c *extpacks.EffectiveCatalog) { " + tc.call + " }\n",
-				tc.bad, tc.good, 3, map[string]string{"lycaon/internal/extpacks/extpacks.go": declared},
+				tc.bad, tc.good, 3, map[string]string{"lycaon/internal/extpacks/extpacks.go": declared, "lycaon/internal/api/extensionadmin/reads.go": reads},
 			}.checkRule(t, rule, "internal/api/extensionadmin/extensions.go:probe")
 		})
 	}
@@ -910,6 +926,19 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			files: map[string]string{
 				"lycaon/internal/testutil/bundledpython/bundledpython.go": "package bundledpython\n\nimport \"os\"\n\nfunc Required() bool { return os.Getenv(\"PW_REQUIRE_NATIVE_QUAL\") == \"1\" }\n",
 				"lycaon/internal/app/app_test.go":                         "package app\n\nimport \"os\"\n\nvar required = os.Getenv(\"PW_REQUIRE_NATIVE_QUAL\")\n",
+			},
+			file: "internal/app/app_test.go",
+			line: 5,
+			fn:   "<package>",
+			bad:  "PW_REQUIRE_NATIVE_QUAL",
+			good: "HOME",
+		},
+		{
+			name: "a named requirement",
+			rule: "bundled-python-requirement-has-one-reader",
+			files: map[string]string{
+				"lycaon/internal/testutil/bundledpython/bundledpython.go": "package bundledpython\n\nfunc Required() bool { return true }\n",
+				"lycaon/internal/app/app_test.go":                         "package app\n\nimport \"os\"\n\nconst key = \"PW_REQUIRE_NATIVE_QUAL\"\n\nvar required = os.Getenv(key)\n",
 			},
 			file: "internal/app/app_test.go",
 			line: 5,

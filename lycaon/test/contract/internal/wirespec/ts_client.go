@@ -27,8 +27,9 @@ type clientImport struct{ path, name string }
 // ReadFile reads one source file of the client contract.
 type ReadFile func(path string) ([]byte, error)
 
-// ParseTSClientMethods returns the methods of LycaonClient declared in path,
-// following local base interfaces.
+// ParseTSClientMethods returns the members of LycaonClient declared in path,
+// following local base interfaces. A property counts when it is a function, also
+// through a type that the same file declares.
 func ParseTSClientMethods(read ReadFile, path string) (map[string]ClientMethod, error) {
 	return parseTSInterfaceMethods(read, path, "LycaonClient", make(map[string]bool))
 }
@@ -84,16 +85,22 @@ func readClientInterfaces(read ReadFile, path string) (map[string]clientInterfac
 	}
 	interfaces := map[string]clientInterface{}
 	imports := map[string]clientImport{}
+	contract := clientTypes{language: language, body: body, aliases: map[string]*gotreesitter.Node{}}
+	contract.readAliases(tree.RootNode())
 	var visit func(*gotreesitter.Node)
 	visit = func(node *gotreesitter.Node) {
 		switch node.Type(language) {
 		case "interface_declaration":
 			name := clientNodeText(node.ChildByFieldName("name", language), body)
-			declaration := clientInterface{methods: map[string]ClientMethod{}}
+			// TypeScript merges every declaration of one name.
+			declaration, declared := interfaces[name]
+			if !declared {
+				declaration.methods = map[string]ClientMethod{}
+			}
 			if members := node.ChildByFieldName("body", language); members != nil {
 				for i := 0; i < members.NamedChildCount(); i++ {
 					member := members.NamedChild(i)
-					if member.Type(language) == "method_signature" {
+					if contract.isMethod(member, map[string]bool{}) {
 						declaration.methods[clientNodeText(member.ChildByFieldName("name", language), body)] = ClientMethod{filepath.ToSlash(path), int(member.StartPoint().Row) + 1}
 					}
 				}
@@ -134,6 +141,50 @@ func readClientInterfaces(read ReadFile, path string) (map[string]clientInterfac
 	}
 	visit(tree.RootNode())
 	return interfaces, imports, nil
+}
+
+// clientTypes knows the type aliases of one file.
+type clientTypes struct {
+	language *gotreesitter.Language
+	body     []byte
+	aliases  map[string]*gotreesitter.Node
+}
+
+func (c clientTypes) readAliases(node *gotreesitter.Node) {
+	if node.Type(c.language) == "type_alias_declaration" {
+		c.aliases[clientNodeText(node.ChildByFieldName("name", c.language), c.body)] = node.ChildByFieldName("value", c.language)
+	}
+	for i := range node.NamedChildCount() {
+		c.readAliases(node.NamedChild(i))
+	}
+}
+
+// isMethod accepts a method, and a property whose declared type is a function,
+// alone, in parentheses, in a union or behind an alias. seen holds the aliases
+// on the way, which may refer to themselves.
+func (c clientTypes) isMethod(member *gotreesitter.Node, seen map[string]bool) bool {
+	switch member.Type(c.language) {
+	case "method_signature", "function_type":
+		return true
+	case "property_signature":
+		declared := member.ChildByFieldName("type", c.language)
+		return declared != nil && c.isMethod(declared, seen)
+	case "generic_type":
+		return c.isMethod(member.ChildByFieldName("name", c.language), seen)
+	case "type_identifier":
+		name := clientNodeText(member, c.body)
+		if value := c.aliases[name]; value != nil && !seen[name] {
+			seen[name] = true
+			return c.isMethod(value, seen)
+		}
+	case "type_annotation", "parenthesized_type", "union_type":
+		for i := range member.NamedChildCount() {
+			if c.isMethod(member.NamedChild(i), seen) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func clientNodeText(node *gotreesitter.Node, body []byte) string {

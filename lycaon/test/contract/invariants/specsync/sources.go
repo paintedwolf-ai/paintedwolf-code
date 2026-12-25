@@ -2,7 +2,6 @@ package specsync
 
 import (
 	"go/ast"
-	"path"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
@@ -24,20 +23,6 @@ func apiFiles(r *invariants.Run) []*ast.File {
 		files = append(files, f.Syntax())
 	}
 	return files
-}
-
-// serverRoutes are the routes internal/api registers, generated operations
-// resolved.
-func serverRoutes(r *invariants.Run) []wirespec.Route {
-	return invariants.Part(r.Corpus, "server routes", func() ([]wirespec.Route, error) {
-		var files []*ast.File
-		for _, f := range r.GoFiles(invariants.Production, "internal/api") {
-			if f.Dir == "internal/api" && wirespec.IsRouteFile(path.Base(f.Rel)) {
-				files = append(files, f.Syntax())
-			}
-		}
-		return wirespec.ServerRoutes(files, operationsByVariable(r)), nil
-	})
 }
 
 // specRoutes are the operations docs/openapi.yaml documents.
