@@ -142,7 +142,7 @@ var (
 	generatedID   = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	generatedTime = regexp.MustCompile(`\d{4}-\d\d-\d\dT[0-9:.]+Z`)
 	generatedKey  = regexp.MustCompile(`workspace_key=[0-9a-f]{16}`)
-	rowRequest    = regexp.MustCompile(`op-call-\d+/1/1:`)
+	rowRequest    = regexp.MustCompile(`op-call(-\d+)?/1/1:`)
 	generatedHash = regexp.MustCompile(`[0-9a-f]{64}`)
 )
 
@@ -666,6 +666,7 @@ func TestCopiedTextKeepsItsOriginWithTheWorker(t *testing.T) {
 				f := newRowsFixture(t)
 				_, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "plan"}, workerrecords.WorkerSpec{
 					Name: "planned", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead, BlueprintPath: "plan.md", WorkflowWorkID: "leg-1",
+					Charter: api.WorkerTaskCharter{Goal: "look", DoneWhen: []string{"seen"}},
 				})
 				testutil.FailErr(t, "plan a worker", err)
 				f.copied = copied
