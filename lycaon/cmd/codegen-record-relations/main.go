@@ -245,13 +245,23 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 	for _, r := range relations {
 		id := ident(string(r.Name))
 		fmt.Fprintf(&b, "\t%s func(context.Context, Request) ([]%sRow, []Incomplete, error)\n", id, id)
+		if r.ReadsFrom != "" {
+			fmt.Fprintf(&b, "\t%sBounds func(context.Context) (Bounds, error)\n", id)
+		}
 	}
 	b.WriteString("}\n\nfunc (r *Readers) reader(name Name) reader {\n\tswitch name {\n")
 	for _, r := range relations {
 		id := ident(string(r.Name))
 		fmt.Fprintf(&b, "\tcase %s:\n\t\treturn adapt(%s, r.%s)\n", id, id, id)
 	}
-	b.WriteString("\t}\n\treturn nil\n}\n")
+	b.WriteString("\t}\n\treturn nil\n}\n\n// Bounds reads how far a relation reaches that is read from a number on.\nfunc (r *Readers) Bounds(ctx context.Context, name Name) (Bounds, error) {\n\tif r != nil {\n\t\tswitch name {\n")
+	for _, r := range relations {
+		if r.ReadsFrom != "" {
+			id := ident(string(r.Name))
+			fmt.Fprintf(&b, "\t\tcase %s:\n\t\t\tif r.%sBounds != nil {\n\t\t\t\treturn r.%sBounds(ctx)\n\t\t\t}\n", id, id, id)
+		}
+	}
+	b.WriteString("\t\tdefault:\n\t\t}\n\t}\n\treturn Bounds{}, ErrNoReader\n}\n")
 	return format.Source(b.Bytes())
 }
 

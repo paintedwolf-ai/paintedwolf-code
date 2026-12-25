@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 )
@@ -189,7 +190,11 @@ func (e *appWatchQueryEvaluator) hostRevision(ctx context.Context, table string)
 
 // occurrenceSource names the relation and columns that order an occurrence
 // statement's rows.
-type occurrenceSource struct{ relation, sequence, epoch string }
+type occurrenceSource struct {
+	schema          string
+	name            recordrelations.Name
+	sequence, epoch string
+}
 
 func (e *appWatchQueryEvaluator) occurrenceSource(analysis *sqlshape.Analysis) (occurrenceSource, error) {
 	if len(analysis.ReadRelations) == 0 {
@@ -200,52 +205,17 @@ func (e *appWatchQueryEvaluator) occurrenceSource(analysis *sqlshape.Analysis) (
 	if !ok || spec.OccurrenceKey == "" {
 		return occurrenceSource{}, fmt.Errorf("occurrence metadata unavailable for %s.%s", schema, name)
 	}
-	return occurrenceSource{relation: quoteSQLIdent(schema) + "." + quoteSQLIdent(name), sequence: spec.OccurrenceKey, epoch: spec.EpochColumn}, nil
+	return occurrenceSource{schema: strings.ToLower(schema), name: recordrelations.Name(spec.Name), sequence: spec.OccurrenceKey, epoch: spec.EpochColumn}, nil
 }
 
-// watermarkSince reads the bounds of an occurrence relation for a subscription
-// that has examined it up to a number. The rows from that number on show what is
-// new. When they do not continue it, only the whole relation says what is left.
-func (r *watchReader) watermarkSince(source occurrenceSource, epoch string, examined int64) (queryengine.OccurrenceWatermark, error) {
-	if examined > 0 {
-		mark, err := r.occurrenceWatermark(source, examined)
-		if err != nil {
-			return mark, err
-		}
-		if mark.OldestRetainedSeq == examined && mark.Epoch == epoch {
-			return mark, nil
-		}
+// occurrenceWatermark reads how far an occurrence relation reaches. A bound that
+// cannot be read is not known, which is neither an empty relation nor a loss.
+func (r *watchReader) occurrenceWatermark(source occurrenceSource) (queryengine.OccurrenceWatermark, error) {
+	bounds, err := r.Bounds(source.schema, source.name)
+	if err != nil {
+		return queryengine.OccurrenceWatermark{}, fmt.Errorf("%w: how far %s reaches is not known: %w", queryengine.ErrAuthorityOutage, source.name, err)
 	}
-	return r.occurrenceWatermark(source, 0)
-}
-
-// occurrenceWatermark reads the bounds of an occurrence relation from a number
-// on, through the same managed reader as its rows.
-func (r *watchReader) occurrenceWatermark(source occurrenceSource, from int64) (queryengine.OccurrenceWatermark, error) {
-	var mark queryengine.OccurrenceWatermark
-	sequence := quoteSQLIdent(source.sequence)
-	epoch := "NULL"
-	if source.epoch != "" {
-		epoch = quoteSQLIdent(source.epoch)
-	}
-	for _, end := range []struct {
-		order string
-		into  *int64
-	}{{"ASC", &mark.OldestRetainedSeq}, {"DESC", &mark.LatestSeq}} {
-		prepared, err := r.Prepare("SELECT " + sequence + ", " + epoch + " FROM " + source.relation + " WHERE " + sequence + " >= ? ORDER BY " + sequence + " " + end.order + " LIMIT 1")
-		if err != nil {
-			return mark, err
-		}
-		_, rows, err := r.query(prepared, from)
-		if err != nil {
-			return mark, err
-		}
-		if len(rows) == 1 {
-			*end.into, _ = rows[0][0].(int64)
-			mark.Epoch, _ = rows[0][1].(string)
-		}
-	}
-	return mark, nil
+	return queryengine.OccurrenceWatermark{Epoch: bounds.Epoch, LatestSeq: bounds.Latest, OldestRetainedSeq: bounds.Oldest}, nil
 }
 
 // watchWatermark is an opened registration watermark. Only an occurrence
@@ -279,14 +249,8 @@ func (m *watchWatermark) Read(ctx context.Context) (queryengine.PositionVector, 
 	if err != nil || m.reader == nil {
 		return pos, queryengine.OccurrenceWatermark{}, err
 	}
-	mark, err := m.reader.occurrenceWatermark(m.source, 0)
-	if err != nil {
-		return pos, queryengine.OccurrenceWatermark{}, fmt.Errorf("read occurrence watermark of %s: %w", m.source.relation, watchReadError(ctx, err))
-	}
-	if m.reader.IncompleteEvidence() {
-		return pos, queryengine.OccurrenceWatermark{}, fmt.Errorf("%w: occurrence watermark of %s is incomplete", queryengine.ErrAuthorityOutage, m.source.relation)
-	}
-	return pos, mark, nil
+	mark, err := m.reader.occurrenceWatermark(m.source)
+	return pos, mark, err
 }
 
 func (m *watchWatermark) Close() error {
@@ -397,7 +361,7 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 		if occurrence, err = e.occurrenceSource(sub.Analysis); err != nil {
 			return snap, err
 		}
-		mark, err := reader.watermarkSince(occurrence, sub.OccurrenceEpoch, sub.ExaminedThrough)
+		mark, err := reader.occurrenceWatermark(occurrence)
 		if err != nil {
 			return snap, err
 		}

@@ -123,6 +123,14 @@ type Request struct {
 	From *int64
 }
 
+// Bounds says how far a numbered relation reaches for one reader. They are facts
+// of the numbering, so a row that the reader is not shown counts too.
+type Bounds struct {
+	Epoch string
+	// Oldest is the first number still kept, or one past Latest when none is.
+	Oldest, Latest int64
+}
+
 // FilterRequiredError reports a read without a value it requires. Column is a
 // required column or table-valued argument.
 type FilterRequiredError struct {

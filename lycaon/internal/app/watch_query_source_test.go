@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -69,9 +68,7 @@ func newWatchReadFixture(t *testing.T, bind func(rowIdentity) *recordrelations.R
 	sess, err := sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: proj.ID, Posture: wire.SessionPostureBuild}, proj.ID)
 	testutil.FailErr(t, "session", err)
 
-	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{
-		ID: "coordinator", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects(), Records: kinds,
-	}})
+	boundary := boundaryReading(kinds...)
 	workspace := scope.New(sessions.Sessions)
 	workspace.SetProjects(projects)
 	folders := scratch.New(filepath.Join(dir, "scratch"))
@@ -110,6 +107,13 @@ func newWatchReadFixture(t *testing.T, bind func(rowIdentity) *recordrelations.R
 	f.tools.Host.RootRecordReaders = func(string, string) *recordrelations.Readers { return readers }
 	f.evaluator = f.newEvaluator()
 	return f
+}
+
+// boundaryReading lets the coordinator read records of these kinds.
+func boundaryReading(kinds ...recordrelations.Kind) *sandbox.Boundary {
+	return sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{
+		ID: "coordinator", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects(), Records: kinds,
+	}})
 }
 
 func (f *watchReadFixture) newEvaluator() *appWatchQueryEvaluator {
@@ -207,6 +211,9 @@ func oneRowReaders(untrusted bool, during func() ([]recordrelations.Incomplete, 
 				continue
 			}
 			result := field.Type().Out(0)
+			if result.Kind() != reflect.Slice {
+				continue
+			}
 			field.Set(reflect.MakeFunc(field.Type(), func([]reflect.Value) []reflect.Value {
 				var gaps []recordrelations.Incomplete
 				var err error
@@ -488,50 +495,78 @@ func TestWatchRevisionInputsNameHostTables(t *testing.T) {
 	}
 }
 
-// occurrenceCatalog presents one relation as an occurrence relation.
-type occurrenceCatalog struct {
-	sqlshape.CatalogView
-	relation, sequence, epoch string
-}
+// eventsCatalog presents events as an occurrence relation.
+type eventsCatalog struct{ sqlshape.CatalogView }
 
-func (c occurrenceCatalog) LookupRelation(schema, name string) (sqlshape.RelationSpec, bool) {
+func (c eventsCatalog) LookupRelation(schema, name string) (sqlshape.RelationSpec, bool) {
 	spec, ok := c.CatalogView.LookupRelation(schema, name)
-	if ok && name == c.relation {
-		spec.Watchable, spec.Kind, spec.OccurrenceKey, spec.EpochColumn = true, sqlshape.RelationOccurrence, c.sequence, c.epoch
+	if ok && name == string(recordrelations.Events) {
+		spec.Watchable, spec.Kind, spec.OccurrenceKey, spec.EpochColumn = true, sqlshape.RelationOccurrence, "seq", "epoch"
+		spec.RevisionInputs = []sqlshape.RevisionInput{{Database: queryengine.HostStoreDatabase, Store: "main", Table: "event_log", Contract: sqlshape.ContractTransactional}}
 	}
 	return spec, ok
 }
 
-// An occurrence watermark comes from the same managed read as the rows, and a
-// partial read supplies no watermark.
-func TestOccurrenceWatermarkComesFromTheManagedRead(t *testing.T) {
-	partial := false
-	readers := oneRowReaders(false, func() ([]recordrelations.Incomplete, error) {
-		if partial {
-			return oneGap(), nil
-		}
-		return nil, nil
-	})
-	f := newWatchReadFixture(t, readers, recordrelations.Kinds()...)
-	f.catalog = occurrenceCatalog{CatalogView: f.catalog, relation: "shared_findings", sequence: "seq"}
+// keptEvents is a log of events that holds the numbers from oldest to latest,
+// and records which of them were read.
+type keptEvents struct {
+	epoch          string
+	oldest, latest int64
+	read           []int64
+	unknown        error // why the bounds cannot be read
+}
+
+func (k *keptEvents) bind(rowIdentity) *recordrelations.Readers {
+	return &recordrelations.Readers{
+		Events: func(_ context.Context, req recordrelations.Request) ([]recordrelations.EventsRow, []recordrelations.Incomplete, error) {
+			var rows []recordrelations.EventsRow
+			for seq := k.oldest; seq <= k.latest; seq++ {
+				if req.From == nil || seq >= *req.From {
+					rows = append(rows, recordrelations.EventsRow{Seq: seq, Epoch: k.epoch, Kind: "worker_finished"})
+					k.read = append(k.read, seq)
+				}
+			}
+			return rows, nil, nil
+		},
+		EventsBounds: func(context.Context) (recordrelations.Bounds, error) {
+			return recordrelations.Bounds{Epoch: k.epoch, Oldest: k.oldest, Latest: k.latest}, k.unknown
+		},
+	}
+}
+
+func occurrenceNumbers(snap queryengine.EvalSnapshot) (out []int64) {
+	for _, row := range snap.Rows {
+		out = append(out, row.OccurrenceSeq)
+	}
+	return out
+}
+
+func newEventsFixture(t *testing.T, bind func(rowIdentity) *recordrelations.Readers) *watchReadFixture {
+	t.Helper()
+	f := newWatchReadFixture(t, bind, recordrelations.Kinds()...)
+	f.catalog = eventsCatalog{f.catalog}
 	f.evaluator = f.newEvaluator()
-	analysis := &sqlshape.Analysis{Mode: sqlshape.ModeOccurrence, ReadRelations: []string{"main.shared_findings"}}
-	want := f.managedRows(t, "$db/records.db", "SELECT max(seq) FROM shared_findings")[0][0].Int64
-	read := func() (queryengine.OccurrenceWatermark, error) {
-		source, err := f.evaluator.OpenWatermark(t.Context(), f.route, f.request("$db/records.db", ""), analysis)
+	return f
+}
+
+// A bound that cannot be read is an outage, at registration and at every look:
+// neither an empty log nor a loss.
+func TestABoundThatCannotBeReadIsNotKnown(t *testing.T) {
+	log := &keptEvents{epoch: "e1", oldest: 1, latest: 3}
+	f := newEventsFixture(t, log.bind)
+	req := f.request("$db/records.db", "SELECT seq, epoch FROM events")
+	req.Mode = sqlshape.ModeOccurrence
+	sub := f.subscription(t, req)
+	for _, unknown := range []error{nil, errors.New("the log does not answer")} {
+		log.unknown = unknown
+		source, err := f.evaluator.OpenWatermark(t.Context(), f.route, req, sub.Analysis)
 		testutil.FailErr(t, "open watermark", err)
-		defer func() { testutil.FailErr(t, "close watermark", source.Close()) }()
 		_, mark, err := source.Read(t.Context())
-		return mark, err
-	}
-	mark, err := read()
-	testutil.FailErr(t, "read watermark", err)
-	if want == 0 || mark.LatestSeq != want || mark.OldestRetainedSeq != want {
-		t.Fatalf("watermark = %+v, managed maximum = %d", mark, want)
-	}
-	partial = true
-	if mark, err := read(); !errors.Is(err, queryengine.ErrAuthorityOutage) {
-		t.Fatalf("partial watermark = %+v, %v", mark, err)
+		testutil.FailErr(t, "close watermark", source.Close())
+		_, look := f.evaluator.Evaluate(t.Context(), f.route, sub)
+		if known := unknown == nil; errors.Is(err, queryengine.ErrAuthorityOutage) == known || errors.Is(look, queryengine.ErrAuthorityOutage) == known {
+			t.Errorf("log error %v: the registration has %+v, %v and a look %v", unknown, mark, err, look)
+		}
 	}
 }
 
@@ -540,22 +575,12 @@ func TestOccurrenceWatermarkComesFromTheManagedRead(t *testing.T) {
 // condition.
 func TestAnOccurrenceBacklogIsReadInPages(t *testing.T) {
 	const last = 2*queryengine.OccurrencePageSize + 10
-	f := newWatchReadFixture(t, func(rowIdentity) *recordrelations.Readers {
-		return &recordrelations.Readers{SharedFindings: func(context.Context, recordrelations.Request) ([]recordrelations.SharedFindingsRow, []recordrelations.Incomplete, error) {
-			var rows []recordrelations.SharedFindingsRow
-			for seq := int64(last); seq > 0; seq-- {
-				rows = append(rows, recordrelations.SharedFindingsRow{FindingId: strconv.FormatInt(seq, 10), Seq: seq, Summary: "s"})
-			}
-			return rows, nil, nil
-		}}
-	}, recordrelations.Kinds()...)
-	f.catalog = occurrenceCatalog{CatalogView: f.catalog, relation: "shared_findings", sequence: "seq"}
-	f.evaluator = f.newEvaluator()
-	req := f.request("$db/records.db", "SELECT seq, summary FROM shared_findings WHERE seq <> ?; ")
+	f := newEventsFixture(t, (&keptEvents{epoch: "e1", oldest: 1, latest: last}).bind)
+	req := f.request("$db/records.db", "SELECT seq, epoch FROM events WHERE seq <> ?; ")
 	req.Mode, req.Params = sqlshape.ModeOccurrence, []sqlshape.ParamValue{sqlshape.IntParam(15)}
 	sub := f.subscription(t, req)
-	sub.ExaminedThrough = 10
-	sub.PendingOccRows = []queryengine.Row{{OccurrenceSeq: 3}}
+	sub.OccurrenceEpoch, sub.ExaminedThrough = "e1", 10
+	sub.PendingOccRows = []queryengine.Row{{OccurrenceEpoch: "e1", OccurrenceSeq: 3}}
 
 	want := []int64{3}
 	for seq := int64(11); seq <= last; seq++ {
@@ -568,14 +593,12 @@ func TestAnOccurrenceBacklogIsReadInPages(t *testing.T) {
 		snap, err := f.evaluator.Evaluate(t.Context(), f.route, sub)
 		testutil.FailErr(t, "read a page", err)
 		// A later occurrence does not take back what this page holds.
-		_, err = f.store.ExecContext(t.Context(), `INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('findings', 1, '2026-12-24T00:00:00Z') ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`)
+		_, err = f.store.ExecContext(t.Context(), `INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('event_log', 1, '2026-12-24T00:00:00Z') ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`)
 		testutil.FailErr(t, "advance the source", err)
 		if ok, err := f.evaluator.ValidateBasis(t.Context(), f.route, snap); err != nil || !ok {
 			t.Fatalf("basis after a later occurrence = %v, %v", ok, err)
 		}
-		for _, row := range snap.Rows {
-			got = append(got, row.OccurrenceSeq)
-		}
+		got = append(got, occurrenceNumbers(snap)...)
 		if more = snap.HasMorePages; more {
 			sub.ExaminedThrough, sub.PendingOccRows = got[len(got)-1], nil
 		}
@@ -586,66 +609,37 @@ func TestAnOccurrenceBacklogIsReadInPages(t *testing.T) {
 }
 
 // A wake reads the events after the ones it has examined, and those still owed,
-// however many came before. What is left over when the numbering does not go on
-// is still found in the whole log.
+// however many came before. A new numbering is read from its beginning.
 func TestAWakeReadsOnlyNewEvents(t *testing.T) {
 	const examined = 40
-	oldest, last, epoch := int64(1), int64(examined+2), "e1"
-	var read []int64
-	f := newWatchReadFixture(t, func(rowIdentity) *recordrelations.Readers {
-		return &recordrelations.Readers{Events: func(_ context.Context, req recordrelations.Request) ([]recordrelations.EventsRow, []recordrelations.Incomplete, error) {
-			var rows []recordrelations.EventsRow
-			for seq := oldest; seq <= last; seq++ {
-				if req.From == nil || seq >= *req.From {
-					rows = append(rows, recordrelations.EventsRow{Seq: seq, Epoch: epoch, Kind: "worker_finished"})
-					read = append(read, seq)
-				}
-			}
-			return rows, nil, nil
-		}}
-	}, recordrelations.Kinds()...)
-	f.catalog = occurrenceCatalog{CatalogView: f.catalog, relation: "events", sequence: "seq", epoch: "epoch"}
-	f.evaluator = f.newEvaluator()
+	log := &keptEvents{epoch: "e1", oldest: 1, latest: examined + 2}
+	f := newEventsFixture(t, log.bind)
 	req := f.request("$db/records.db", "SELECT seq, epoch FROM events WHERE kind = 'worker_finished'")
 	req.Mode = sqlshape.ModeOccurrence
 	sub := f.subscription(t, req)
-	sub.OccurrenceEpoch, sub.ExaminedThrough = epoch, examined
-	evaluate := func() queryengine.EvalSnapshot {
-		t.Helper()
-		read = nil
+	sub.OccurrenceEpoch, sub.ExaminedThrough = "e1", examined
+	for _, step := range []struct {
+		name string
+		log  keptEvents
+		owed []queryengine.Row
+		want []int64
+	}{
+		{"two new", keptEvents{epoch: "e1", oldest: 1, latest: examined + 2}, nil, []int64{examined + 1, examined + 2}},
+		{"one owed", keptEvents{epoch: "e1", oldest: 1, latest: examined + 2}, []queryengine.Row{{OccurrenceEpoch: "e1", OccurrenceSeq: examined - 3}}, []int64{examined - 3, examined + 1, examined + 2}},
+		{"one new is gone", keptEvents{epoch: "e1", oldest: examined + 2, latest: examined + 2}, nil, []int64{examined + 2}},
+		{"numbered anew", keptEvents{epoch: "e2", oldest: 1, latest: 5}, nil, []int64{1, 2, 3, 4, 5}},
+	} {
+		*log, sub.PendingOccRows = step.log, step.owed
 		snap, err := f.evaluator.Evaluate(t.Context(), f.route, sub)
-		testutil.FailErr(t, "evaluate", err)
-		return snap
-	}
-	numbers := func(snap queryengine.EvalSnapshot) (out []int64) {
-		for _, row := range snap.Rows {
-			out = append(out, row.OccurrenceSeq)
+		testutil.FailErr(t, step.name, err)
+		if got := occurrenceNumbers(snap); !slices.Equal(got, step.want) || snap.OccurrenceEpoch != step.log.epoch ||
+			snap.OldestRetainedSeq != step.log.oldest || snap.LatestOccurrenceSeq != step.log.latest {
+			t.Errorf("%s: events %v of %+v, want %v", step.name, got, snap, step.want)
 		}
-		return out
-	}
-
-	snap := evaluate()
-	if got := numbers(snap); !slices.Equal(got, []int64{examined + 1, examined + 2}) || snap.LatestOccurrenceSeq != last {
-		t.Fatalf("the new events are %v up to %d", got, snap.LatestOccurrenceSeq)
-	}
-	if least := slices.Min(read); least < examined {
-		t.Errorf("event %d was read again", least)
-	}
-	sub.PendingOccRows = []queryengine.Row{{OccurrenceEpoch: epoch, OccurrenceSeq: examined - 3}}
-	if got := numbers(evaluate()); !slices.Equal(got, []int64{examined - 3, examined + 1, examined + 2}) {
-		t.Fatalf("with one owed the events are %v", got)
-	}
-	if least := slices.Min(read); least < examined-3 {
-		t.Errorf("event %d was read again with one owed", least)
-	}
-	sub.PendingOccRows = nil
-
-	oldest = examined + 2
-	if snap := evaluate(); snap.OldestRetainedSeq != oldest || snap.LatestOccurrenceSeq != last {
-		t.Errorf("after a loss the log reaches from %d to %d", snap.OldestRetainedSeq, snap.LatestOccurrenceSeq)
-	}
-	oldest, last, epoch = 1, 5, "e2"
-	if snap := evaluate(); snap.OccurrenceEpoch != epoch || snap.OldestRetainedSeq != 1 || snap.LatestOccurrenceSeq != last || len(snap.Rows) != 5 {
-		t.Errorf("a new numbering reads as %+v", snap)
+		for _, seq := range log.read {
+			if seq < step.want[0] {
+				t.Errorf("%s: event %d was read again", step.name, seq)
+			}
+		}
 	}
 }

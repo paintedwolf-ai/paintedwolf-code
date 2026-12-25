@@ -86,6 +86,14 @@ func BindReaders(readers *recordrelations.Readers, getCtx func(context.Context) 
 	}
 	readers.Tasks = bindReader(getCtx, ReadTasks)
 	readers.Events = bindReader(getCtx, ReadEvents)
+	readers.EventsBounds = func(ctx context.Context) (recordrelations.Bounds, error) {
+		rc, err := getCtx(ctx)
+		if err != nil {
+			return recordrelations.Bounds{}, err
+		}
+		defer rc.release()
+		return ReadEventBounds(ctx, rc)
+	}
 	readers.Requirements = bindReader(getCtx, ReadRequirements)
 	readers.WorkerDetails = bindReader(getCtx, complete(ReadWorkerDetails))
 	readers.ScanDetails = bindReader(getCtx, complete(ReadScanDetails))

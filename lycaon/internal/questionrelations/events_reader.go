@@ -42,6 +42,20 @@ func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Reque
 	return rows, withheld, err
 }
 
+// ReadEventBounds reads how far the numbering of the reader's view reaches,
+// whichever of its rows the reader is shown. Before the first event it is empty.
+func ReadEventBounds(ctx context.Context, rc ReaderContext) (recordrelations.Bounds, error) {
+	if rc.Tx == nil {
+		return recordrelations.Bounds{}, errors.New("questionrelations: read transaction required")
+	}
+	view, _, ok, err := rc.eventView(ctx, rc.sessionID())
+	if err != nil || !ok {
+		return recordrelations.Bounds{}, err
+	}
+	oldest, latest, err := questionledgers.VisibleBoundsTx(ctx, rc.Tx, view)
+	return recordrelations.Bounds{Epoch: view, Oldest: oldest, Latest: latest}, err
+}
+
 // eventView returns the stored epoch of the numbering that the reader's
 // permissions give, and whether there is one yet.
 func (rc ReaderContext) eventView(ctx context.Context, sessionID string) (view, ledgerEpoch string, ok bool, err error) {

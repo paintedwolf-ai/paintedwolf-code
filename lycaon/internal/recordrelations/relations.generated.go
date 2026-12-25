@@ -1269,6 +1269,7 @@ type Readers struct {
 	Elapsed               func(context.Context, Request) ([]ElapsedRow, []Incomplete, error)
 	EndpointReadiness     func(context.Context, Request) ([]EndpointReadinessRow, []Incomplete, error)
 	Events                func(context.Context, Request) ([]EventsRow, []Incomplete, error)
+	EventsBounds          func(context.Context) (Bounds, error)
 	GitCommitFiles        func(context.Context, Request) ([]GitCommitFilesRow, []Incomplete, error)
 	GitCommits            func(context.Context, Request) ([]GitCommitsRow, []Incomplete, error)
 	GitRefs               func(context.Context, Request) ([]GitRefsRow, []Incomplete, error)
@@ -1443,4 +1444,18 @@ func (r *Readers) reader(name Name) reader {
 		return adapt(Workflows, r.Workflows)
 	}
 	return nil
+}
+
+// Bounds reads how far a relation reaches that is read from a number on.
+func (r *Readers) Bounds(ctx context.Context, name Name) (Bounds, error) {
+	if r != nil {
+		switch name {
+		case Events:
+			if r.EventsBounds != nil {
+				return r.EventsBounds(ctx)
+			}
+		default:
+		}
+	}
+	return Bounds{}, ErrNoReader
 }

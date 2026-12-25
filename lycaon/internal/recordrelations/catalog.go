@@ -155,7 +155,8 @@ type Entry struct {
 	Completeness        Completeness        `yaml:"completeness"`
 	Requires            []Require           `yaml:"requires,omitempty"`
 	// ReadsFrom is the integer column whose lower bound the reader applies, so
-	// that a statement about the last rows does not read all of them.
+	// that a statement about the last rows does not read all of them. The owner of
+	// the rows also binds how far they reach.
 	ReadsFrom string  `yaml:"reads_from,omitempty"`
 	Fields    []Field `yaml:"fields,omitempty"`
 	// Reader is none for a relation that no current tool reads. Every entry

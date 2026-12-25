@@ -18,6 +18,9 @@ func countingReaders(calls *int) *recordrelations.Readers {
 	v := reflect.ValueOf(readers).Elem()
 	for i := range v.NumField() {
 		f := v.Field(i)
+		if f.Type().Out(0).Kind() != reflect.Slice {
+			continue
+		}
 		f.Set(reflect.MakeFunc(f.Type(), func([]reflect.Value) []reflect.Value {
 			*calls++
 			return []reflect.Value{reflect.Zero(f.Type().Out(0)), reflect.Zero(f.Type().Out(1)), reflect.Zero(f.Type().Out(2))}

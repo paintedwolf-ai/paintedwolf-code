@@ -91,6 +91,28 @@ func (r *Reader) Untrusted() bool {
 	return r.s.result.Untrusted || r.s.copyState.Untrusted()
 }
 
+// Bounds reads how far a numbered record relation reaches, under the authority
+// that the rows of the schema's database are read with.
+func (r *Reader) Bounds(schema string, relation recordrelations.Name) (recordrelations.Bounds, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.s == nil || r.active != nil {
+		return recordrelations.Bounds{}, fail(Admission, "reader unavailable")
+	}
+	lease := r.s.store.leases[schema]
+	if lease == nil {
+		return recordrelations.Bounds{}, fail(Admission, "database not attached")
+	}
+	if err := lease.Validate(r.ctx); err != nil {
+		return recordrelations.Bounds{}, err
+	}
+	bounds, err := r.s.records.Bounds(r.ctx, schema, relation)
+	if err != nil {
+		return recordrelations.Bounds{}, err
+	}
+	return bounds, lease.Validate(r.ctx)
+}
+
 // StageHostRequest validates and stages a host-owned request in this
 // connection's active transaction (or settles it immediately in autocommit).
 func (r *Reader) StageHostRequest(req HostRequest) error {

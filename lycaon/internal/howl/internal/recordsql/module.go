@@ -123,6 +123,11 @@ func (m *Module) Bind(alias string, readers *recordrelations.Readers) error {
 	return nil
 }
 
+// Bounds reads how far a numbered relation reaches for the readers of alias.
+func (m *Module) Bounds(ctx context.Context, alias string, name recordrelations.Name) (recordrelations.Bounds, error) {
+	return m.readers[alias].Bounds(ctx, name)
+}
+
 // BindReach attaches the pinned Reach for one schema alias.
 func (m *Module) BindReach(alias string, r *recordrelations.Reach) {
 	if r != nil {
