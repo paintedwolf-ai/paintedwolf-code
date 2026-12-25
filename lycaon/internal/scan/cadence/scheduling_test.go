@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -74,9 +75,11 @@ type toggleSelectionRegistry struct {
 	scanbase.CodeScannerRegistry
 	mu     sync.Mutex
 	unread error
+	reads  atomic.Int32
 }
 
 func (r *toggleSelectionRegistry) SelectForProject(ctx context.Context, projectDir string, categories ...api.ScanCategory) scanbase.Selection {
+	r.reads.Add(1)
 	r.mu.Lock()
 	err := r.unread
 	r.mu.Unlock()
@@ -140,8 +143,11 @@ func TestCadenceDoesNotSpinWhenDueRowCannotStart(t *testing.T) {
 		if delay := (rootDispatcher{c: cadence}).nextWake(t.Context(), time.Minute); delay <= 0 || delay > 50*time.Millisecond {
 			t.Fatalf("nextWake with unreadable selection = %s, want within WriteBurstSettle (50ms)", delay)
 		}
+		reg.reads.Store(0)
 		scantest.RunService(t, cadence.Run)
-		time.Sleep(120 * time.Millisecond)
+		testutil.WaitFor(t, "cadence retries unreadable selection on timer", func() bool {
+			return reg.reads.Load() >= 2
+		})
 		if got := scanWork.Count("root_dispatches") - before; got != 0 {
 			t.Fatalf("root_dispatches while selection unreadable = %d, want 0", got)
 		}
@@ -165,7 +171,9 @@ func TestCadenceResumeRecoversWhenSelectionBecomesReadableWithoutWrite(t *testin
 	cadence.Registry = reg
 
 	scantest.RunService(t, cadence.Run)
-	time.Sleep(80 * time.Millisecond)
+	testutil.WaitFor(t, "cadence attempts startup resume while selection is unreadable", func() bool {
+		return reg.reads.Load() >= 1
+	})
 	scans, err := store.Reads.ListByCanonicalPath(t.Context(), canonical)
 	testutil.FailErr(t, "list scans while unreadable", err)
 	if len(scans) != 0 {
