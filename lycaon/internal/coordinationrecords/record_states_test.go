@@ -8,8 +8,10 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/questionrelations"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil/recordtest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
@@ -295,6 +297,7 @@ func TestEveryCoordinationRelationTellsUnreadFromEmpty(t *testing.T) {
 	}
 	// A chat without cost has its parts, each with zero.
 	table[recordrelations.Costs][nothing] = recordtest.Answer{SQL: "SELECT part, estimated_nano_usd FROM costs", Rows: 4, First: "total|0"}
+	database := testdbfixture.Open(t, "questions.db")
 	recordtest.CheckEveryState(t, owners, []string{nothing, unread}, table, func(_ recordrelations.Name, state string) *recordrelations.Readers {
 		var err error
 		if state == unread {
@@ -304,6 +307,16 @@ func TestEveryCoordinationRelationTellsUnreadFromEmpty(t *testing.T) {
 		coordinationrecords.Bind(readers, coordinationrecords.Deps{
 			SessionID: "s1", Workers: sources, Overlays: sources, Findings: sources, Costs: sources, Reviews: emptyReviews{err},
 			WorkflowRuns: emptyRuns{err}, WorkflowDrafts: emptyDrafts{err: err}, Secrets: emptySecrets{err},
+		})
+		questionrelations.BindReaders(readers, func(ctx context.Context) (questionrelations.ReaderContext, error) {
+			if err != nil {
+				return questionrelations.ReaderContext{}, err
+			}
+			tx, err := database.BeginTx(ctx, nil)
+			return questionrelations.ReaderContext{
+				Tx: tx, Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "s1"}},
+				Release: func() { _ = tx.Rollback() },
+			}, err
 		})
 		return readers
 	})

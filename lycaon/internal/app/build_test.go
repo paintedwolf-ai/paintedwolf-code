@@ -456,10 +456,11 @@ func TestAWorkerWhosePrerequisiteCannotBeReadCountsAsWaiting(t *testing.T) {
 	store := testdbfixture.Open(t, "quiet.db")
 	database := &testdbfixture.FailOnce{Handle: store}
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
-	queue := worker.NewSQLServices(database, 0).Queue
+	services := worker.NewSQLServices(database, 0)
+	queue := services.Queue
 	b := &serveBuilder{
 		storage:       persistence.Runtime{Database: store},
-		workerRuntime: &workerruntime.Runtime{Queue: queue},
+		workerRuntime: &workerruntime.Runtime{Queue: queue, Tasks: services.Tasks},
 		sessions:      &sessions.Runtime{Manager: session.NewHost(sessionstore.NewSQL(store), session.Models{Limits: settings.DefaultSessionLimits()}, nil)},
 		worker:        workerCoordination{cfg: worker.DefaultWorkersConfig()},
 	}
