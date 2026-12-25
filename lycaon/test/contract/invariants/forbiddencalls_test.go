@@ -856,7 +856,7 @@ func TestLaneBaseFromWorkerDependenciesInvariant(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "lane-base-from-worker-dependencies")
 	base := map[string]string{
-		"lycaon/internal/workerlane/facts.go":   "package workerlane\ntype Service struct{}\nfunc (*Service) FactsFor() {}\n",
+		"lycaon/internal/workerlane/facts.go":    "package workerlane\ntype Service struct{}\nfunc (*Service) FactsFor() {}\n",
 		"lycaon/internal/worker/worker_lanes.go": "package worker\nfunc assign() {}\n",
 		"lycaon/internal/worker/worker_tools.go": "package worker\nfunc check() {}\n",
 	}
