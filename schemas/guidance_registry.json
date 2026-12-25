@@ -2712,25 +2712,25 @@
       "branch_instruction": "Preserve actual comparison coverage and unknown regions",
       "category": "recoverable",
       "emit": "guard:scan_compare",
-      "summary": "{% if paintedwolf.database_kind %}The scans queried through scan_comparison() do not establish compatible authoritative coverage for comparison.{% else %}The scans do not establish compatible authoritative coverage for comparison.{% endif %}"
+      "summary": "{% if paintedwolf.database_query %}The scans queried through scan_comparison() do not establish compatible authoritative coverage for comparison.{% else %}The scans do not establish compatible authoritative coverage for comparison.{% endif %}"
     },
     "SCAN_COMPARE_DEFINITION_MISMATCH": {
       "branch_instruction": "Branch on Code; do not interpret incompatible scanner definitions as a source diff",
       "category": "recoverable",
       "emit": "guard:scan_compare",
-      "summary": "{% if paintedwolf.database_kind %}The two scans passed to scan_comparison() have different execution fingerprints.{% else %}The two scans have different execution fingerprints.{% endif %}"
+      "summary": "{% if paintedwolf.database_query %}The two scans passed to scan_comparison() have different execution fingerprints.{% else %}The two scans have different execution fingerprints.{% endif %}"
     },
     "SCAN_COMPARE_FINGERPRINT_SCHEME_MISMATCH": {
       "branch_instruction": "Branch on Code; keep comparison within one fingerprint scheme",
       "category": "recoverable",
       "emit": "guard:scan_compare",
-      "summary": "{% if paintedwolf.database_kind %}The two scans passed to scan_comparison() use different finding fingerprint schemes.{% else %}The two scans use different finding fingerprint schemes.{% endif %}"
+      "summary": "{% if paintedwolf.database_query %}The two scans passed to scan_comparison() use different finding fingerprint schemes.{% else %}The two scans use different finding fingerprint schemes.{% endif %}"
     },
     "SCAN_COMPARE_NEW_NOT_FOUND": {
       "branch_instruction": "Resolve the intended new scan without inventing a running status",
       "category": "recoverable",
       "emit": "guard:scan_compare",
-      "summary": "{% if paintedwolf.database_kind %}scan_comparison() could not resolve the requested new scan in this root database.{% else %}scan_compare could not resolve the requested new scan in this project.{% endif %}"
+      "summary": "{% if paintedwolf.database_query %}scan_comparison() could not resolve the requested new scan in this root database.{% else %}scan_compare could not resolve the requested new scan in this project.{% endif %}"
     },
     "SCAN_COMPARE_NOT_COMPLETE": {
       "branch_instruction": "Branch on Code; compare only complete scans",
@@ -2742,25 +2742,25 @@
       "branch_instruction": "Keep bound comparison ids; only unbound comparisons may choose a different baseline",
       "category": "recoverable",
       "emit": "guard:scan_compare",
-      "summary": "{% if paintedwolf.scan_baseline_missing %}No compatible previous completed baseline exists for this new scan.{% else %}{% if paintedwolf.database_kind %}scan_comparison() could not resolve the requested baseline in this root database.{% else %}scan_compare could not resolve the requested baseline in this project.{% endif %}{% endif %}"
+      "summary": "{% if paintedwolf.scan_baseline_missing %}No compatible previous completed baseline exists for this new scan.{% else %}{% if paintedwolf.database_query %}scan_comparison() could not resolve the requested baseline in this root database.{% else %}scan_compare could not resolve the requested baseline in this project.{% endif %}{% endif %}"
     },
     "SCAN_COMPARE_PROJECT_MISMATCH": {
-      "branch_instruction": "Branch on Code; {% if paintedwolf.database_kind %}use scan ids from this root database only{% else %}use scan ids from this session only{% endif %}",
+      "branch_instruction": "Branch on Code; {% if paintedwolf.database_query %}use scan ids from this root database only{% else %}use scan ids from this session only{% endif %}",
       "category": "recoverable",
       "emit": "guard:scan_compare",
-      "summary": "{% if paintedwolf.database_kind %}old_scan_id or new_scan_id does not belong to this root database.{% else %}old_scan_id or new_scan_id is not keyed to the session folder.{% endif %}"
+      "summary": "{% if paintedwolf.database_query %}old_scan_id or new_scan_id does not belong to this root database.{% else %}old_scan_id or new_scan_id is not keyed to the session folder.{% endif %}"
     },
     "SCAN_COMPARE_SAME_SCAN": {
       "branch_instruction": "Branch on Code; supply two different complete scan ids",
       "category": "recoverable",
       "emit": "guard:scan_compare",
-      "summary": "{% if paintedwolf.database_kind %}scan_comparison() received the same id for baseline and new scan.{% else %}scan_compare received the same id for baseline and new scan.{% endif %}"
+      "summary": "{% if paintedwolf.database_query %}scan_comparison() received the same id for baseline and new scan.{% else %}scan_compare received the same id for baseline and new scan.{% endif %}"
     },
     "SCAN_COMPARE_SCANNER_MISMATCH": {
       "branch_instruction": "Branch on Code; select a same-scanner baseline",
       "category": "recoverable",
       "emit": "guard:scan_compare",
-      "summary": "{% if paintedwolf.database_kind %}The two scans passed to scan_comparison() were produced by different scanners.{% else %}The two scans were produced by different scanners.{% endif %}"
+      "summary": "{% if paintedwolf.database_query %}The two scans passed to scan_comparison() were produced by different scanners.{% else %}The two scans were produced by different scanners.{% endif %}"
     },
     "SCAN_INVENTORY_STALE": {
       "branch_instruction": "Preserve prior observations but recheck group membership against the current inventory.",
@@ -2776,16 +2776,16 @@
       "summary": "No scans matched this list request."
     },
     "SCAN_NOT_COMPLETE": {
-      "branch_instruction": "Branch on Code; {% if paintedwolf.database_kind %}query findings only on complete scans{% else %}drill down only on complete scans{% endif %}",
+      "branch_instruction": "Branch on Code; {% if paintedwolf.database_query %}query findings only on complete scans{% else %}drill down only on complete scans{% endif %}",
       "category": "recoverable",
       "emit": "guard:scan_drilldown",
-      "summary": "Scan {{ paintedwolf.scan_id }} exists with status {{ paintedwolf.status }}; {% if paintedwolf.database_kind %}its findings can be read only once it has completed successfully.{% else %}drill-down requires successful completion.{% endif %}"
+      "summary": "Scan {{ paintedwolf.scan_id }} exists with status {{ paintedwolf.status }}; {% if paintedwolf.database_query %}its findings can be read only once it has completed successfully.{% else %}drill-down requires successful completion.{% endif %}"
     },
     "SCAN_NOT_FOUND": {
-      "branch_instruction": "Preserve bound scan_ids; {% if paintedwolf.database_kind %}resolve unbound ids from scan_runs before querying.{% else %}resolve unbound ids before drill-down.{% endif %}",
+      "branch_instruction": "Preserve bound scan_ids; {% if paintedwolf.database_query %}resolve unbound ids from scan_runs before querying.{% else %}resolve unbound ids before drill-down.{% endif %}",
       "category": "recoverable",
       "emit": "guard:scan_drilldown",
-      "summary": "{% if paintedwolf.database_kind %}scan_id does not match a stored scan row in this root database.{% else %}scan_id does not match a stored scan row for the session folder.{% endif %}"
+      "summary": "{% if paintedwolf.database_query %}scan_id does not match a stored scan row in this root database.{% else %}scan_id does not match a stored scan row for the session folder.{% endif %}"
     },
     "SCAN_PACK_CATEGORY_INVALID": {
       "branch_instruction": "Branch on Code; fix categories per tool schema — do not invent lint/types/container names",
@@ -2800,10 +2800,10 @@
       "summary": "scan_pack categories {{ paintedwolf.categories }} match no host scanner at {{ paintedwolf.project_dir }}."
     },
     "SCAN_PASS_NOT_FOUND": {
-      "branch_instruction": "Branch on Code SCAN_PASS_NOT_FOUND; {% if paintedwolf.database_kind %}reuse the recorded pass_id unchanged.{% else %}reuse the pack receipt's pass_id unchanged.{% endif %}",
+      "branch_instruction": "Branch on Code SCAN_PASS_NOT_FOUND; {% if paintedwolf.database_query %}reuse the recorded pass_id unchanged.{% else %}reuse the pack receipt's pass_id unchanged.{% endif %}",
       "category": "recoverable",
       "emit": "guard:scan_drilldown",
-      "summary": "{% if paintedwolf.database_kind %}pass_id does not match a scan pass recorded in this root database.{% else %}pass_id does not match a full pass the host recorded.{% endif %}"
+      "summary": "{% if paintedwolf.database_query %}pass_id does not match a scan pass recorded in this root database.{% else %}pass_id does not match a full pass the host recorded.{% endif %}"
     },
     "SCAN_PROJECT_DIR_HOST": {
       "branch_instruction": "Omit project_dir — host binds scan tools to the session folder",
