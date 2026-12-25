@@ -3764,9 +3764,10 @@ type DatabaseGap struct {
 
 // DatabaseImpact
 type DatabaseImpact struct {
-	Table        string `json:"table"`
-	Effect       string `json:"effect"`
-	ExistingRows int64  `json:"existing_rows"`
+	Table         string `json:"table"`
+	Effect        string `json:"effect"`
+	ExistingRows  int64  `json:"existing_rows"`
+	ResultingRows int64  `json:"resulting_rows,omitempty"`
 }
 
 // DatabasePlan
@@ -3780,10 +3781,11 @@ type DatabasePlan struct {
 	// What became of each file, when some were not saved or it is not known whether they were.
 	Outcomes []DatabaseFileOutcome `json:"outcomes,omitempty"`
 	// What this caller can do with the proposal now. The review route refuses anything else.
-	AllowedActions []string         `json:"allowed_actions"`
-	Generation     int64            `json:"generation"`
-	ParameterCount int              `json:"parameter_count"`
-	Impacts        []DatabaseImpact `json:"impacts"`
+	AllowedActions []string              `json:"allowed_actions"`
+	Generation     int64                 `json:"generation"`
+	ParameterCount int                   `json:"parameter_count"`
+	Impacts        []DatabaseImpact      `json:"impacts"`
+	Review         *DatabaseStagedReview `json:"review,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -3819,6 +3821,55 @@ func (v DatabaseReviewResult) MarshalJSON() ([]byte, error) {
 	value := wire(v)
 	if value.Changes == nil {
 		value.Changes = []ApprovalFileChange{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// DatabaseReviewSampleTable
+type DatabaseReviewSampleTable struct {
+	Table       string   `json:"table"`
+	Columns     []string `json:"columns"`
+	Rows        [][]any  `json:"rows"`
+	TotalRows   int64    `json:"total_rows"`
+	SampledRows int      `json:"sampled_rows"`
+	Truncated   bool     `json:"truncated"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabaseReviewSampleTable) MarshalJSON() ([]byte, error) {
+	type wire DatabaseReviewSampleTable
+	value := wire(v)
+	if value.Columns == nil {
+		value.Columns = []string{}
+	}
+	if value.Rows == nil {
+		value.Rows = [][]any{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// DatabaseStagedReview
+type DatabaseStagedReview struct {
+	// The database's key in this session, as used in invocation_bases. It is not the project root's UUID.
+	RootID          string                      `json:"root_id"`
+	BaseGeneration  int64                       `json:"base_generation"`
+	InvocationBases map[string]int64            `json:"invocation_bases,omitempty"`
+	Destructive     bool                        `json:"destructive"`
+	Digest          string                      `json:"digest"`
+	ScreenedCount   int                         `json:"screened_count"`
+	Sample          []DatabaseReviewSampleTable `json:"sample"`
+	FileChanges     []ApprovalFileChange        `json:"file_changes"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabaseStagedReview) MarshalJSON() ([]byte, error) {
+	type wire DatabaseStagedReview
+	value := wire(v)
+	if value.Sample == nil {
+		value.Sample = []DatabaseReviewSampleTable{}
+	}
+	if value.FileChanges == nil {
+		value.FileChanges = []ApprovalFileChange{}
 	}
 	return literaljson.Marshal(value)
 }
