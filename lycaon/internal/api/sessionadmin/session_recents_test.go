@@ -16,6 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workflow"
+	"github.com/lycaon/lycaon/internal/workflow/blueprints"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -41,7 +43,8 @@ func TestSessionAccessPublishesProjectRecencyChanges(t *testing.T) {
 			t.Cleanup(background.Stop)
 			lifecycle := &Lifecycle{
 				SessionStore: sessions, Projects: projects, Events: hub,
-				SessionView: &sessionview.Projector{Projects: projects}, background: &background,
+				SessionView: &sessionview.Projector{}, background: &background,
+				Workflows: &workflow.RunManager{Blueprints: &blueprints.Service{}},
 			}
 			transcript := &Transcript{
 				SessionStore: sessions, Projects: projects, Events: hub, responses: &httpio.Responder{},

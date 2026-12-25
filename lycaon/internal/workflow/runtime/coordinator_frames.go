@@ -77,6 +77,13 @@ func (l *CoordinatorFrames) BuildCoordinatorTurnFrame(
 		out.AllowedAgents = spawn.AmbientAllowedAgents()
 		return inject.CoordinatorTurnFrame{RunContext: out}, nil
 	}
+	// The run is known before its manifest is, so a run that cannot continue is
+	// still named in the context returned with the error.
+	out.WorkflowID = active.WorkflowID
+	out.WorkflowVersion = active.WorkflowVersion
+	out.CurrentPhase = active.CurrentPhase
+	out.RunID = active.ID
+	out.RunStatus = string(active.Status)
 	manifest, err := l.Resolver.ForRun(ctx, active)
 	if err != nil {
 		return inject.CoordinatorTurnFrame{WorkflowRevision: active.Revision, RunContext: out}, err
@@ -92,13 +99,9 @@ func (l *CoordinatorFrames) BuildCoordinatorTurnFrame(
 				return inject.CoordinatorTurnFrame{}, blockErr
 			}
 		}
-		return inject.CoordinatorTurnFrame{}, &runstate.NotRunnableError{RunID: active.ID, Status: api.WorkflowRunStatusPaused, Reason: runstate.ReviewBlockedReason}
+		out.RunStatus = string(api.WorkflowRunStatusPaused)
+		return inject.CoordinatorTurnFrame{RunContext: out}, &runstate.NotRunnableError{RunID: active.ID, Status: api.WorkflowRunStatusPaused, Reason: runstate.ReviewBlockedReason}
 	}
-	out.WorkflowID = active.WorkflowID
-	out.WorkflowVersion = active.WorkflowVersion
-	out.CurrentPhase = active.CurrentPhase
-	out.RunID = active.ID
-	out.RunStatus = string(active.Status)
 	out.AllowedAgents = l.Policy.RosterFor(active, manifest)
 	if request, ok := runstate.RequestStateFromVars(vars); ok {
 		out.Request = request

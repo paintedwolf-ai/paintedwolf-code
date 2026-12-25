@@ -112,6 +112,9 @@ func TestPythonManagedRedirectOnAdmittedRoute(t *testing.T) {
 				guard.Store(protected)
 				startFirst, startConnections, startRequests := first.Load(), connections.Load(), requests.Load()
 				run, sess := newSecretSinkRun(t)
+				if tool == "python" {
+					requirePythonHTTPRuntime(t, run)
+				}
 				grantPythonReceiver(t, run, from)
 				value := "public-control"
 				if protected {
@@ -168,6 +171,7 @@ func TestPythonManagedRedirectTwoPortControls(t *testing.T) {
 			}))
 			defer from.Close()
 			run, _ := newSecretSinkRun(t)
+			requirePythonHTTPRuntime(t, run)
 			grantPythonReceiver(t, run, from, to)
 			const code = "import requests,sys\ntry:\n requests.get(sys.argv[1])\nexcept requests.RequestException as e:\n print(type(e).__name__)"
 			run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{from.URL}}}, {Command: "curl -sL " + from.URL}}

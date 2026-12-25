@@ -224,7 +224,7 @@ var workerViews = []invariants.Invariant{{
 	},
 	Exempt: []invariants.Exemption{
 		{Key: "github.com/lycaon/lycaon/internal/llm/compaction.ContextMessageToAPI", Reason: "compaction round-trip projection copies existing WorkerSummary onto in-memory api.Message"},
-		{Key: "github.com/lycaon/lycaon/internal/messageview.TranscriptMessagesWithContext", Reason: "read-only transcript view projection attaches latest persisted summary onto in-memory api.Message before wire conversion"},
+		{Key: "github.com/lycaon/lycaon/internal/messageview.projectMessages", Reason: "read-only transcript view projection attaches latest persisted summary onto in-memory api.Message before wire conversion"},
 	},
 	Check: func(r *invariants.Run) {
 		const (

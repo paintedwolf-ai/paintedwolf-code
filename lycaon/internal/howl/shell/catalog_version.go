@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 )
 
 // Version 0 is the exact original private layout. Version 1 adds a parallel
@@ -41,7 +43,7 @@ func (s *workspaceStore) openCatalog(ctx context.Context) error {
 	if err := s.acquireWriter(ctx); err != nil {
 		return err
 	}
-	if _, err = s.c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+	if err := sqlconn.Change(ctx, s.c, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
 	if err := s.pin(ctx); err != nil {
@@ -61,8 +63,7 @@ func (s *workspaceStore) openCatalog(ctx context.Context) error {
 		return err
 	}
 	if err := s.publish(ctx, []string{s.leases["main"].RootID}, func() error {
-		_, e := s.c.ExecContext(ctx, "COMMIT")
-		return e
+		return sqlconn.Change(ctx, s.c, "COMMIT")
 	}); err != nil {
 		return err
 	}

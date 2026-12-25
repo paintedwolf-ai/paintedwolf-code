@@ -45,7 +45,7 @@ type Admission interface {
 
 // Prompts tells whether a chat has a person's message that the host will still run.
 type Prompts interface {
-	ReadPromptPending(context.Context, string) (bool, error)
+	PromptPending(context.Context, string) (bool, error)
 }
 type Batch interface{ Reconcile(context.Context, string) }
 type Instructions interface {
