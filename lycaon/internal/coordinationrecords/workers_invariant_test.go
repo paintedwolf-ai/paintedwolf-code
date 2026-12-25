@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -100,12 +101,25 @@ func TestRecordsWorkerIDsAlwaysAppearInWorkers(t *testing.T) {
 
 	records := workerrecords.New(sqlDB)
 	rootCoord := workerrecords.Actor{SessionID: "root", Role: workerrecords.RoleCoordinator, PrincipalID: "root"}
+	admitRound := func(actor workerrecords.Actor, parentSess, workerID, jobID string) {
+		t.Helper()
+		ts := timelayout.Format(time.Now().UTC())
+		_, err := sqlDB.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+			VALUES (?, ?, ?, (SELECT child_session_id FROM workers WHERE id = ?), 'implementer', 'running', 'p', 'b', ?)`,
+			jobID, testdbseed.DefaultProjectID, parentSess, workerID, ts)
+		testutil.FailErr(t, "insert job "+jobID, err)
+		_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "admit-" + jobID}, workerID, workerrecords.RoundSpec{
+			JobID: jobID, ExecutionTarget: "local",
+		})
+		testutil.FailErr(t, "admit round "+jobID, err)
+	}
 
 	wOpen, err := records.CreateWorker(ctx, rootCoord, workerrecords.Op{ID: "create-open"}, workerrecords.WorkerSpec{
 		Name: "open-worker", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "sess-open",
 		Charter: api.WorkerTaskCharter{Goal: "coordinate nested work"},
 	})
 	testutil.FailErr(t, "create open worker", err)
+	admitRound(rootCoord, "root", wOpen.WorkerID, "job-open")
 	_, err = records.AppendMessage(ctx, rootCoord, workerrecords.Op{ID: "msg-open"}, wOpen.WorkerID, workerrecords.MessageSpec{
 		Body: "please start",
 	})
@@ -116,10 +130,16 @@ func TestRecordsWorkerIDsAlwaysAppearInWorkers(t *testing.T) {
 		Charter: api.WorkerTaskCharter{Goal: "finished audit"},
 	})
 	testutil.FailErr(t, "create closed worker", err)
+	admitRound(rootCoord, "root", wClosed.WorkerID, "job-closed")
 	_, err = records.AppendMessage(ctx, rootCoord, workerrecords.Op{ID: "msg-closed"}, wClosed.WorkerID, workerrecords.MessageSpec{
 		Body: "audit done",
 	})
 	testutil.FailErr(t, "send to closed worker", err)
+	_, err = db.New(sqlDB).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
+		SettledAt: db.NullString(timelayout.Format(time.Now().UTC())),
+		JobID:     "job-closed",
+	})
+	testutil.FailErr(t, "settle closed round", err)
 	_, err = records.Close(ctx, rootCoord, workerrecords.Op{ID: "close-worker"}, wClosed.WorkerID, "completed")
 	testutil.FailErr(t, "close worker", err)
 
@@ -129,6 +149,7 @@ func TestRecordsWorkerIDsAlwaysAppearInWorkers(t *testing.T) {
 		Charter: api.WorkerTaskCharter{Goal: "inspect submodule"},
 	})
 	testutil.FailErr(t, "create nested worker", err)
+	admitRound(openCoord, "sess-open", wNested.WorkerID, "job-nested")
 	_, err = records.AppendMessage(ctx, openCoord, workerrecords.Op{ID: "msg-nested"}, wNested.WorkerID, workerrecords.MessageSpec{
 		Body: "check submodule",
 	})
