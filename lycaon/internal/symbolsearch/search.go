@@ -500,7 +500,7 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 	}
 	return Result{
 		Symbols:  matches,
-		Limited:  limited && !coverage.Incomplete(),
+		Limited:  limited,
 		Coverage: coverage,
 		Passes: []Pass{{
 			Match:     passMatch,
@@ -534,7 +534,7 @@ func (r *symbolSearchRun) hydrateIndexedMatches(
 			return verified, true, nil
 		}
 		key := projectsource.DeclarationFileKey{RootID: matches[i].RootID, Path: matches[i].Path}
-		if verifyRevision != nil && revisions[i] != "" && revisions[i] != "draft" {
+		if verifyRevision != nil && revisions[i] != "" {
 			if !verifyRevision(rootPaths[key.RootID], key.Path, revisions[i]) {
 				return 0, false, nil
 			}

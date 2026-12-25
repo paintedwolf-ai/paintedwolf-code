@@ -18,7 +18,16 @@ import (
 // does an error before its name, where a grammar may not know a modifier or a
 // macro. An error in its body takes away only what the error node holds.
 func recognized(m gotreesitter.QueryMatch, w *treeWalk) bool {
-	var definition, name *gotreesitter.Node
+	definition, name := definitionAndName(m)
+	if definition == nil {
+		return true
+	}
+	return !brokenBetween(name, definition) && !signatureBroken(definition, name, w)
+}
+
+// definitionAndName returns no definition for a match that is none. One without
+// a name of its own stands for its name.
+func definitionAndName(m gotreesitter.QueryMatch) (definition, name *gotreesitter.Node) {
 	for _, c := range m.Captures {
 		switch {
 		case c.Name == "name":
@@ -27,13 +36,40 @@ func recognized(m gotreesitter.QueryMatch, w *treeWalk) bool {
 			definition = c.Node
 		}
 	}
-	if definition == nil {
-		return true
-	}
 	if name == nil {
 		name = definition
 	}
-	return !brokenBetween(name, definition) && !signatureBroken(definition, name, w)
+	return definition, name
+}
+
+// definitionFacts is what the names of one definition share. A statement can
+// declare thousands of names, so it is worked out once.
+type definitionFacts struct {
+	bodyStart uint32
+	hasBody   bool
+	// toNames holds the names and every node between them and the definition.
+	toNames map[*gotreesitter.Node]bool
+}
+
+func (w *treeWalk) definition(node *gotreesitter.Node) *definitionFacts {
+	facts := w.definitions[node]
+	if facts == nil {
+		facts = &definitionFacts{toNames: map[*gotreesitter.Node]bool{}}
+		facts.bodyStart, facts.hasBody = bodyStart(w, node)
+		if w.definitions == nil {
+			w.definitions = map[*gotreesitter.Node]*definitionFacts{}
+		}
+		w.definitions[node] = facts
+	}
+	return facts
+}
+
+// addName is told every name of a tree before the first one is judged.
+func (w *treeWalk) addName(definition, name *gotreesitter.Node) {
+	to := w.definition(definition).toNames
+	for node := name; node != nil && node != definition && !to[node]; node = node.Parent() {
+		to[node] = true
+	}
 }
 
 // brokenBetween reports a fault on the way from a name up to its definition.
@@ -120,28 +156,35 @@ func fault(node *gotreesitter.Node) bool { return node.IsError() || node.IsMissi
 // can only be a macro. Skipped punctuation takes nothing away.
 func signatureBroken(definition, name *gotreesitter.Node, w *treeWalk) bool {
 	end := definition.EndByte()
-	start, hasBody := bodyStart(w, definition)
-	if hasBody {
-		end = start
+	facts := w.definition(definition)
+	if facts.hasBody {
+		end = facts.bodyStart
 	}
 	var header []*gotreesitter.Node
 	last := -1
-	collect := func(nodes iter.Seq[*gotreesitter.Node]) {
+	collect := func(nodes iter.Seq[*gotreesitter.Node]) (more bool) {
 		for next := range nodes {
 			if next.StartByte() >= end {
 				break
+			}
+			if facts.toNames[next] {
+				// The next name of the statement has its own header.
+				return false
 			}
 			if isParameters(next, w) {
 				last = len(header)
 			}
 			header = append(header, next)
 		}
+		return true
 	}
 	if name == definition {
 		collect(w.children(definition))
 	}
 	for node := name; node != nil && node != definition; node = node.Parent() {
-		collect(w.after(node))
+		if !collect(w.after(node)) {
+			break
+		}
 	}
 	if last >= 0 && endsEarly(header[last+1:], w) {
 		return true
@@ -150,7 +193,7 @@ func signatureBroken(definition, name *gotreesitter.Node, w *treeWalk) bool {
 	for last >= 0 && behind < len(header) && header[behind].Type(w.lang) == ")" {
 		behind++
 	}
-	follows := last >= 0 && !hasBody || last < 0 && name != definition
+	follows := last >= 0 && !facts.hasBody || last < 0 && name != definition
 	if follows && behind < len(header) && header[behind].IsError() && holdsWord(header[behind], w) {
 		return true
 	}

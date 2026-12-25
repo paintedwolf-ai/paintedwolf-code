@@ -146,7 +146,7 @@ func (s *indexStore) restorePeerStructure(ctx context.Context) bool {
 	expected := s.structure.id
 	empty := s.structure.directories.Len() == 0
 	s.mu.Unlock()
-	if !empty || !repochange.DirWatched(s.root.Path, ".") {
+	if !empty || !s.sharesStructure() {
 		return false
 	}
 	adopted, err := s.adoptPeerCompletedStructure(ctx, expected)
@@ -154,7 +154,7 @@ func (s *indexStore) restorePeerStructure(ctx context.Context) bool {
 }
 
 func (s *indexStore) adoptPeerCompletedStructure(ctx context.Context, expected int64) (bool, error) {
-	if !repochange.DirWatched(s.root.Path, ".") {
+	if !s.sharesStructure() {
 		return false, nil
 	}
 	key, policy, ok := s.structureShareKey(ctx)
@@ -183,7 +183,7 @@ func (s *indexStore) adoptPeerCompletedStructure(ctx context.Context, expected i
 		epochVerified := rootDir.observation.Epoch == currentEpoch || (currentEpoch != (repochange.Epoch{}) && candidate.verifiedEpoch == currentEpoch)
 		if err != nil || !found || !rootDir.observation.Complete || rootDir.observation.Failure != "" ||
 			rootDir.observation.Invalidation < peerFullMark || !epochVerified ||
-			!repochange.DirWatched(s.root.Path, ".") {
+			!s.sharesStructure() {
 			candidate.close()
 			continue
 		}
