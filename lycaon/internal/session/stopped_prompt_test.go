@@ -128,9 +128,7 @@ func TestAStoppedPromptStandsInTheChatOrInTheDraft(t *testing.T) {
 				for _, text := range kind.texts {
 					in := promptinput.Input{TurnKind: turnkind.User, Text: text}
 					if kind.pointing {
-						in.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{{
-							ProjectID: testdbseed.DefaultProjectID, Path: "main.go", EntryKind: api.NavigationEntryKindFile,
-						}}}
+						in.SourceContext = fileContext(t, repos, sess.ID)
 					}
 					row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), text, in)
 					testutil.FailErr(t, "admit the prompt", err)

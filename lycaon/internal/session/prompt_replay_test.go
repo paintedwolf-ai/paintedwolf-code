@@ -96,9 +96,7 @@ func (c crash) restart(t *testing.T, texts []string, unreadable ...int) *restart
 	for i, text := range append(slices.Clone(texts), pointingText) {
 		in := promptinput.Input{TurnKind: turnkind.User, Text: text}
 		if i == len(texts) {
-			in.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{{
-				ProjectID: testdbseed.DefaultProjectID, Path: "main.go", EntryKind: api.NavigationEntryKindFile,
-			}}}
+			in.SourceContext = fileContext(t, repos, sess.ID)
 		}
 		row, _, err := before.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), text, in)
 		testutil.FailErr(t, "admit the prompt", err)
@@ -188,6 +186,15 @@ func (r *restarted) receipts(t *testing.T) []store.PromptSubmissionStatus {
 var replayTexts = []string{"Read main.go.", "Then go.mod.", "Then the tests."}
 
 const pointingText = "Look at this file."
+
+// fileContext points at a file of the session's workspace.
+func fileContext(t *testing.T, repos *store.Repositories, session string) *api.SourceContext {
+	t.Helper()
+	target := api.NavigationTarget{ProjectID: testdbseed.DefaultProjectID, Path: "main.go", EntryKind: api.NavigationEntryKindFile}
+	testutil.FailErr(t, "read the workspace root", repos.DB().QueryRowContext(t.Context(),
+		`SELECT workspace_root_id FROM sessions WHERE id = ?`, session).Scan(&target.RootID))
+	return &api.SourceContext{Locations: []api.NavigationTarget{target}}
+}
 
 // drafts are the prompts that a person can still change.
 func (r *restarted) drafts() []string { return r.ids[r.asked : len(r.ids)-1] }

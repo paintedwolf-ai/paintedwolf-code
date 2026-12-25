@@ -114,14 +114,14 @@ func TestAbortStopsEntireSessionTreeAndClearsQueuedTurns(t *testing.T) {
 	const queuedReceiptID = "queued-root-turn"
 	_, _, err = st.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{
 		ID: queuedReceiptID, SessionID: root.ID, ProjectID: root.ProjectID,
-		InputDigest: "digest", InputJSON: `{"text":"next turn"}`,
+		InputDigest: "digest", InputJSON: `{"turn_kind":"user","text":"next turn"}`,
 		Origin: store.PromptSubmissionOriginUser, SubmittedBy: root.OwnerPersonID,
 	})
 	testutil.FailErr(t, "put queued prompt receipt", err)
 	const runningReceiptID = "running-root-turn"
 	_, _, err = st.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{
 		ID: runningReceiptID, SessionID: root.ID, ProjectID: root.ProjectID,
-		InputDigest: "running-digest", InputJSON: `{"text":"active turn"}`,
+		InputDigest: "running-digest", InputJSON: `{"turn_kind":"user","text":"active turn"}`,
 		Origin: store.PromptSubmissionOriginUser, SubmittedBy: root.OwnerPersonID,
 	})
 	testutil.FailErr(t, "put running prompt receipt", err)
@@ -187,7 +187,7 @@ func TestAbortRetainsAddressedQueuedTurn(t *testing.T) {
 	const queuedReceiptID = "queued-new-direction"
 	_, _, err = st.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{
 		ID: queuedReceiptID, SessionID: sess.ID, ProjectID: sess.ProjectID,
-		InputDigest: "queued-digest", InputJSON: `{"text":"use the new direction"}`,
+		InputDigest: "queued-digest", InputJSON: `{"turn_kind":"user","text":"use the new direction"}`,
 		Origin: store.PromptSubmissionOriginUser, SubmittedBy: sess.OwnerPersonID,
 	})
 	testutil.FailErr(t, "put queued prompt receipt", err)
@@ -196,7 +196,7 @@ func TestAbortRetainsAddressedQueuedTurn(t *testing.T) {
 	const runningReceiptID = "running-old-direction"
 	_, _, err = st.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{
 		ID: runningReceiptID, SessionID: sess.ID, ProjectID: sess.ProjectID,
-		InputDigest: "running-digest", InputJSON: `{"text":"old direction"}`,
+		InputDigest: "running-digest", InputJSON: `{"turn_kind":"user","text":"old direction"}`,
 		Origin: store.PromptSubmissionOriginUser, SubmittedBy: sess.OwnerPersonID,
 	})
 	testutil.FailErr(t, "put running prompt receipt", err)

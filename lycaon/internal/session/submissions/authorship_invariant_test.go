@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/queue"
+	"github.com/lycaon/lycaon/internal/session/draftqueue"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
@@ -72,8 +73,9 @@ func TestPromptAdmissionPreservesAuthorshipForEveryOrigin(t *testing.T) {
 
 func newAuthorshipService(t *testing.T, st *store.Repositories, wantAuthor string) *Service {
 	t.Helper()
-	return New(st.Sessions, st.Submissions, st.People, queue.New(), lifecycle.New(st.Sessions),
-		nil, nil, nil, &submissionstate.Service{}, &promptstate.MutexRegistry{},
+	drafts := queue.New()
+	return New(st.Sessions, st.Submissions, st.People, drafts, lifecycle.New(st.Sessions),
+		nil, nil, draftqueue.New(st.Sessions, st.Submissions, drafts, func(context.Context, string) {}), &submissionstate.Service{}, &promptstate.MutexRegistry{},
 		func(_ context.Context, _ lifecycle.Turn, _ string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
 			if in.AuthorPersonID != wantAuthor {
