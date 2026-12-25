@@ -190,7 +190,7 @@ func verifyRecalledRetainedSource(t *testing.T, h *Harness, ownerCtx context.Con
 	var recalled recall.Result
 	testutil.FailErr(t, "decode recall result", json.Unmarshal([]byte(rawRecall), &recalled))
 	if recalled.Resolution != recall.ResolutionMatched || recalled.History == nil || len(recalled.History.Entries) != 1 ||
-		!slices.Contains(recalled.History.Entries[0].EvidenceHandles, retained.Handles[0]) {
+		!slices.Contains(recalled.History.Entries[0].Handles, retained.Handles[0]) {
 		t.Fatalf("recall did not recover retained evidence for %s: %+v", retained.MessageID, recalled)
 	}
 }
