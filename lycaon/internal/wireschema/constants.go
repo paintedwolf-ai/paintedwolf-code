@@ -57,6 +57,9 @@ func constantLiteral(kind string, constant *yaml.Node) (string, error) {
 		case "string":
 			return strconv.Quote(constant.Value), nil
 		case "integer":
+			if constant.Tag != "!!int" {
+				return "", fmt.Errorf("x-wire-constant integer const %q is not an integer", constant.Value)
+			}
 			var number int64
 			if err := constant.Decode(&number); err != nil {
 				return "", err
