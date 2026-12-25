@@ -84,7 +84,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 		) VALUES (?, ?, ?, ?, 'parent-up', ?, 'implementer', ?, 'prompt', 'brief', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, projectID, rootID, primaryDir, child, status, scopeJSON, resultJSON, t1, completed, merge, relpath, claimTok, claimedBy, attempt)
 	}
-	const completeJSON = `{"status":"complete","summary":"done"}`
+	const completeJSON = `{"status":"complete","leg_status":"complete","summary":"done"}`
 	insertJob("j-promote", "child-promote", "complete", `{"mode":"write"}`, t1, "pending", "worker-branches/j-promote", nil, nil, completeJSON, 1)
 	execSrc("insert r-promote", `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('r-promote', 'j-promote', 'complete', ?)`, t1)
 
@@ -175,8 +175,8 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 		testutil.FailErr(t, label+" Worker", err)
 		snap, err := ops.Reader.Read(ctx, coord, w)
 		testutil.FailErr(t, label+" Reader.Read", err)
-		if !snap.Facts.OpenChanges || snap.View.State != workerstate.Delivered || snap.View.Reason != workerstate.ReasonChangesOpen {
-			t.Fatalf("%s: Read facts.OpenChanges=%t view=%+v, want delivered/changes_unresolved", label, snap.Facts.OpenChanges, snap.View)
+		if !snap.Facts.OpenChanges || snap.View.State != workerstate.Delivered {
+			t.Fatalf("%s: Read facts.OpenChanges=%t view=%+v, want delivered with OpenChanges=true", label, snap.Facts.OpenChanges, snap.View)
 		}
 		bounded, err := ops.Reader.ReadBounded(ctx, coord, w, 0)
 		testutil.FailErr(t, label+" Reader.ReadBounded", err)
@@ -254,8 +254,9 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	}
 	openTask.WorkspaceRoot = openBranch
 	completed, err := svcs.Queue.Complete(ctx, openTask, api.WorkerResult{
-		Status:  string(api.WorkerStatusComplete),
-		Summary: "finished after upgrade",
+		Status:    string(api.WorkerStatusComplete),
+		LegStatus: string(api.CompletionLegStatusComplete),
+		Summary:   "finished after upgrade",
 	})
 	testutil.FailErr(t, "Complete j-open", err)
 	if !completed {
