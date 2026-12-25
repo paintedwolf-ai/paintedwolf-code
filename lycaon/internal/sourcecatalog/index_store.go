@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
@@ -90,7 +89,7 @@ type indexStore struct {
 	invalidation       observationInvalidation
 	stores             *TreeStores
 	// volumes are the mounts below the root as the last pass found them.
-	volumes    atomic.Pointer[fspath.Volumes]
+	volumes    rootVolumes
 	inventory  inventoryWork
 	navigation navigationResources
 	pins       generationPins

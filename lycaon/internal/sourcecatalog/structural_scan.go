@@ -336,7 +336,7 @@ func structuralScanRequest(dir string, options structuralScanOptions) background
 		return request
 	}
 	if options.store != nil {
-		request := options.store.observationRequest(dir)
+		request := observationRequest(options.store, dir)
 		request.Resources = []backgroundwork.Resource{backgroundwork.ResourceDirectory}
 		return request
 	}

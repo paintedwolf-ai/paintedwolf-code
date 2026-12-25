@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
@@ -293,28 +294,33 @@ func (i *observationInterests) join(dir string, priority backgroundwork.Priority
 	}
 }
 
-func (s *indexStore) readVolumes() {
-	volumes := s.stores.volumesBelow(s.root.Path)
-	s.volumes.Store(&volumes)
+// rootVolumes caches the mount table below one root as the last pass found it.
+type rootVolumes struct {
+	cached atomic.Pointer[fspath.Volumes]
 }
 
-func (s *indexStore) mountedVolumes() fspath.Volumes {
-	if s.volumes.Load() == nil {
-		s.readVolumes()
+func (v *rootVolumes) refresh(stores *TreeStores, root string) {
+	volumes := stores.volumesBelow(root)
+	v.cached.Store(&volumes)
+}
+
+func (v *rootVolumes) current(stores *TreeStores, root string) fspath.Volumes {
+	if v.cached.Load() == nil {
+		v.refresh(stores, root)
 	}
-	return *s.volumes.Load()
+	return *v.cached.Load()
 }
 
-func (s *indexStore) volumeOf(dir string) string {
-	return s.mountedVolumes().Of(filepath.Join(s.root.Path, filepath.FromSlash(dir)))
+func (v *rootVolumes) of(stores *TreeStores, root, dir string) string {
+	return v.current(stores, root).Of(filepath.Join(root, filepath.FromSlash(dir)))
 }
 
-func (s *indexStore) observationRequest(dir string) backgroundwork.Request {
+func observationRequest(s *indexStore, dir string) backgroundwork.Request {
 	s.observationInterests.mu.Lock()
 	group := s.observationInterests.groups[dir]
 	s.observationInterests.mu.Unlock()
 	return backgroundwork.Request{Key: s.workKey() + ":directory:" + dir, Epoch: repochange.CurrentEpoch(s.root.Path).Value,
-		Lane: s.root.Path, Volume: s.volumeOf(dir), Priority: backgroundwork.PriorityProactive, Interests: group, Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory}}
+		Lane: s.root.Path, Volume: s.volumes.of(s.stores, s.root.Path, dir), Priority: backgroundwork.PriorityProactive, Interests: group, Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory}}
 }
 
 // A failed listing preserves known children and settles readers with a visible error.
@@ -448,7 +454,7 @@ func (c *Directories) observeDisclosedSubtree(ctx context.Context, store *indexS
 	defer builder.close()
 	options := structuralScanOptions{store: store, explicitRoot: dir, broker: c.trees.broker, epoch: repochange.CurrentEpoch(store.root.Path)}
 	options.request = func(path string) backgroundwork.Request {
-		request := store.observationRequest(path)
+		request := observationRequest(store, path)
 		request.Priority = backgroundwork.PriorityInteractive
 		return request
 	}

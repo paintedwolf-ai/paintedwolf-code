@@ -130,7 +130,7 @@ func (s *indexStore) verifyStructuralStamps(ctx context.Context, generation *str
 				if !open {
 					return
 				}
-				if next := s.volumeOf(directory.observation.Path); verified%indexBatchSize == 0 || next != volume {
+				if next := s.volumes.of(s.stores, s.root.Path, directory.observation.Path); verified%indexBatchSize == 0 || next != volume {
 					volume = next
 					if admitted != nil {
 						admitted()
