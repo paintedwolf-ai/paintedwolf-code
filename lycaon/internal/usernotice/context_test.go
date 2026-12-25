@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/testutil"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -232,5 +233,14 @@ func TestOutputTruncatedNoticeRendersLowOutputCeilingAndTruncatedTool(t *testing
 	}
 	if !strings.Contains(copy.Message, "write") || !strings.Contains(copy.Message, "8192") || !strings.Contains(copy.Message, "64000") || !strings.Contains(copy.SuggestedAction, "Raise max_tokens") {
 		t.Fatalf("rendered notice missing tool or ceiling guidance: %+v", copy)
+	}
+}
+
+func TestContextFromPromptErrorPhaseMissing(t *testing.T) {
+	ctx := ContextFromPromptError(&workflowdef.PhaseMissingError{
+		WorkflowID: "implement", Version: "1.0.0", Phase: "review",
+	})
+	if ctx["workflow_id"] != "implement" || ctx["version"] != "1.0.0" || ctx["phase"] != "review" {
+		t.Fatalf("phase missing context = %#v", ctx)
 	}
 }

@@ -17,13 +17,14 @@ import (
 )
 
 type policyRoots struct {
-	roots    []projectroot.RootRef
-	disabled bool
-	err      error
+	roots      []projectroot.RootRef
+	disabled   bool
+	err        error
+	appliesErr error
 }
 
 func (r *policyRoots) Applies(context.Context, string, *api.Session) (bool, error) {
-	return !r.disabled, nil
+	return !r.disabled, r.appliesErr
 }
 func (r *policyRoots) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 	return r.roots, r.err

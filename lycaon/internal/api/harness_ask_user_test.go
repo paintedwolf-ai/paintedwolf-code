@@ -77,3 +77,40 @@ func TestHarnessAskUserRetainsOriginalQuestionArguments(t *testing.T) {
 		})
 	}
 }
+
+func TestHarnessAskUserLastResponseReadsStoredDecision(t *testing.T) {
+	t.Setenv(configdir.EnvDev, "1")
+	t.Setenv(configdir.EnvHarness, "1")
+	srv := newTestServer(t)
+	ctrl := srv.Routes.HarnessControl
+	project := createProjectForTest(t, srv, t.TempDir())
+	ctx := t.Context()
+	sess, err := ctrl.sessionStore.Create(ctx, wire.CreateSessionRequest{}, project.ID)
+	testutil.FailErr(t, "create fixture session", err)
+
+	testutil.FailErr(t, "append person decision", ctrl.transcriptStore.AppendMessage(ctx, sess.ID, wire.Message{
+		ID: uuid.NewString(), Role: wire.MessageRoleUser, Kind: wire.MessageKindPersonDecision,
+		Origin: wire.MessageOriginHost, Authority: wire.ContentAuthorityNone, TrustTier: wire.ContentTrustTierTrusted,
+		Visibility: wire.MessageVisibilityInternal,
+		Content:    `{"status":"answered","phase_id":"clarify","response":"Proceed","response_type":"text","resolved_by":"user"}`,
+		CreatedAt:  time.Now().UTC(),
+	}))
+
+	req := newAuthedRequest(http.MethodGet, "/harness/ask_user/last_response?session_id="+sess.ID, nil)
+	req.Header.Set("Authorization", "Bearer "+TestAPIToken)
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("last_response status=%d body=%s", w.Code, w.Body.String())
+	}
+	var got struct {
+		Present  bool   `json:"present"`
+		Source   string `json:"source"`
+		PhaseID  string `json:"phase_id"`
+		Response string `json:"response"`
+	}
+	testutil.FailErr(t, "decode last_response", json.Unmarshal(w.Body.Bytes(), &got))
+	if !got.Present || got.Source != "person_decision" || got.PhaseID != "clarify" || got.Response != "Proceed" {
+		t.Fatalf("last_response = %+v", got)
+	}
+}

@@ -103,6 +103,16 @@ func TestPolicyTrustAndReadFailuresHaveSeparateOutcomes(t *testing.T) {
 		t.Fatal("mutation admission lost the source failure")
 	}
 	roots.err = nil
+	roots.appliesErr = errors.New("settings unreadable")
+	delivery, err = m.ResolveCurrent(t.Context(), sess, nil)
+	testutil.FailErr(t, "unreadable settings in ResolveCurrent", err)
+	if delivery.Status != StatusUnavailable {
+		t.Fatalf("ResolveCurrent status on applies error = %s, want %s", delivery.Status, StatusUnavailable)
+	}
+	if rootDelivery := m.ProjectRoot(t.Context(), sess); rootDelivery.Status != StatusUnavailable {
+		t.Fatalf("ProjectRoot status on applies error = %s, want %s", rootDelivery.Status, StatusUnavailable)
+	}
+	roots.appliesErr = nil
 	delivery, err = m.ResolveCurrent(t.Context(), sess, nil)
 	testutil.FailErr(t, "workspace without policies", err)
 	if delivery.Status != StatusNoPolicy {
