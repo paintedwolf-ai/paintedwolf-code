@@ -255,11 +255,15 @@ func (d *Directory) pin(ctx context.Context, write bool) (func(), error) {
 			// The folder, like the ledger below, can be there although its
 			// creation reports a failure.
 			created := d.create()
-			if info, err := os.Lstat(d.dir); err == nil && info.IsDir() {
+			info, err := os.Lstat(d.dir)
+			if err == nil && !info.IsDir() {
+				err = fmt.Errorf("%s is not a folder", d.dir)
+			}
+			if err == nil {
 				d.info = info
 			}
-			if created != nil || d.info == nil {
-				return nil, refusedLedger(path, created)
+			if err := errors.Join(created, err); err != nil {
+				return nil, refusedLedger(path, err)
 			}
 		}
 		free, err := claimWrite(ctx, path)
