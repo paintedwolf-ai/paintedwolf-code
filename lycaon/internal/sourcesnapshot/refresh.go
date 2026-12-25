@@ -13,7 +13,7 @@ func (s *Store) RefreshNeeded(ctx context.Context, id string) (bool, error) {
 		return false, err
 	}
 	for i, root := range snapshot.Roots {
-		if !storeCoverageComplete(s, root.Path) {
+		if !s.watcher.complete(root.Path) {
 			current, err := s.IsCurrent(ctx, id)
 			return !current, err
 		}
@@ -37,7 +37,7 @@ func (s *Store) RefreshPending(ctx context.Context, id string) (bool, error) {
 		return false, err
 	}
 	for i, root := range snapshot.Roots {
-		if !storeCoverageComplete(s, root.Path) {
+		if !s.watcher.complete(root.Path) {
 			return true, nil
 		}
 		scopeID := s.scopeFor(ctx, Request{}, root).Identity()

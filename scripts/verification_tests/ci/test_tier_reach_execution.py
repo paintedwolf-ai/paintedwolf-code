@@ -12,6 +12,7 @@ from ci_policy.tier_reach import runs as tier_runs
 from ci_policy.tier_reach.conditions import Index
 from ci_policy.tier_reach.expression import Expression, evaluate
 from ci_policy.tier_reach.source import name_matches, parse_file, satisfied, tokens
+from ci_policy.tier_reach.workflow_values import Values
 import verification_plan as planning
 
 MODULE = "example.test/module"
@@ -305,7 +306,11 @@ class TierReachTests(unittest.TestCase):
                 "steps": [{"name": "go", "run": step}]}}},
             "manual.yml": {True: {"workflow_dispatch": None}, "jobs": {}},
             "verification.yml": {True: {"workflow_call": None},
-                                 "jobs": {"verify": {"env": {"PW_X": "${{ inputs.x }}"}}}},
+                                 "jobs": {"verify": {"env": {"PW_X": "${{ inputs.x }}"}, "steps": [
+                                     {"name": "prepare", "env": {"PW_OTHER": "1"}},
+                                     {"name": "stage", "id": "stage", "if": "${{ runner.os == 'Linux' && matrix.portable_python }}"},
+                                     {"name": "lane", "env": {"LANE": "${{ matrix.lane }}",
+                                                              "PW_STAGED": "${{ steps.stage.outputs.root }}"}}]}}},
         }
         self.assertEqual(tier_runs.tier_workflows(workflows), ["ci.yml", "platform.yml"])
         mac = tier_runs.workflow_runs(workflows, MODULE, {})
@@ -314,6 +319,31 @@ class TierReachTests(unittest.TestCase):
         lanes = tier_runs.lane_runs(workflows, MODULE, {})
         self.assertTrue(lanes)
         self.assertTrue(all(r.environment["PW_X"] is None for r in lanes), "an expression's value is unknown")
+        staged = {r.label.split(":")[0] for r in lanes if r.environment["PW_STAGED"] is None}
+        self.assertEqual(staged, {"lane behavior"}, "only the lane whose row stages the files may see them")
+        self.assertTrue(all(r.environment["PW_STAGED"] in {None, ""} and "PW_OTHER" not in r.environment for r in lanes))
+        workflows["verification.yml"]["jobs"]["verify"]["steps"].pop()
+        with self.assertRaises(ValueError):
+            tier_runs.lane_runs(workflows, MODULE, {})
+
+    def test_step_expressions_come_to_a_value_only_when_the_row_decides_them(self):
+        steps = [{"id": "off", "if": "matrix.nix"}, {"id": "on"}, {"id": "maybe", "if": "inputs.other == 'x' && matrix.shell"}]
+        values = Values({"lane": "race", "nix": False, "shell": True, "minutes": 5}, {"profile": "fast"}, "Linux", steps)
+        for expression, expected in {
+            "matrix.nix && 'a' || 'b'": "b", "matrix.shell && 'a' || 'b'": "a", "matrix.absent": "",
+            "matrix.minutes == 5": True, "inputs.profile != 'FAST'": False, "!(runner.os == 'Linux')": False,
+            "inputs.other": None, "inputs.other && matrix.nix": False, "inputs.other || matrix.shell": None,
+            "inputs.other == 'x'": None, "format('{0}/x', runner.temp)": None, "matrix.nix && format('it''s') || ''": "",
+            "steps.off.outputs.path": "", "steps.on.outputs.path": None, "steps.maybe.outputs.path": None,
+            "steps.on.outcome": None,
+        }.items():
+            with self.subTest(expression):
+                self.assertEqual(values.evaluate(expression), expected)
+        self.assertEqual(values.text("${{ matrix.lane }}-${{ matrix.shell }}"), "race-true")
+        self.assertIsNone(values.text("${{ matrix.lane }}-${{ github.sha }}"))
+        for broken in ("matrix.nix &&", "(matrix.nix", "matrix.nix matrix.shell", "matrix['nix']"):
+            with self.subTest(broken), self.assertRaises(ValueError):
+                values.evaluate(broken)
 
     def test_catalog_requires_a_reason_for_every_exemption(self):
         good = copy.deepcopy(planning.catalog())

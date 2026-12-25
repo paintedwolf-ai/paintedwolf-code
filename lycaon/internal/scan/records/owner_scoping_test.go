@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordtest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -32,14 +33,14 @@ type countingPassStore struct {
 	passScansCalls    atomic.Int64
 }
 
-func (c *countingPassStore) ListPassesForScope(ctx context.Context, projectID, rootID, incarnation string) ([]scanbase.PassRecord, error) {
+func (c *countingPassStore) ListPassesForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassRecord, error) {
 	c.listForScopeCalls.Add(1)
-	return c.FullPassStore.ListPassesForScope(ctx, projectID, rootID, incarnation)
+	return c.FullPassStore.ListPassesForScope(ctx, projectID, rootID, incarnation, canonicalPath)
 }
 
-func (c *countingPassStore) ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, scanID string) (string, bool, error) {
+func (c *countingPassStore) ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error) {
 	c.resolveScanCalls.Add(1)
-	return c.FullPassStore.ResolveScanPassForScope(ctx, projectID, rootID, incarnation, scanID)
+	return c.FullPassStore.ResolveScanPassForScope(ctx, projectID, rootID, incarnation, canonicalPath, scanID)
 }
 
 func (c *countingPassStore) ListScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error) {
@@ -378,7 +379,7 @@ func TestScopedScanTruncationReportsIncompleteEvidence(t *testing.T) {
 		ProjectID: "proj-trunc", RootID: "root-trunc", RootIncarnation: "inc-1", CanonicalPath: "/repo/trunc",
 	}, "sess-trunc")
 
-	outTrunc, resTrunc, err := runSQLResult(ctx, readersTrunc, false, "SELECT scan_id FROM scan_runs")
+	outTrunc, resTrunc, err := recordtest.Query(ctx, readersTrunc, false, "SELECT scan_id FROM scan_runs")
 	testutil.FailErr(t, "truncated scan_runs", err)
 	linesTrunc := strings.Split(outTrunc, "\n")
 	if len(linesTrunc) != 2 {
@@ -400,7 +401,7 @@ func TestScopedScanTruncationReportsIncompleteEvidence(t *testing.T) {
 		ProjectID: "proj-trunc", RootID: "root-trunc", RootIncarnation: "inc-1", CanonicalPath: "/repo/trunc",
 	}, "sess-trunc")
 
-	outFull, resFull, err := runSQLResult(ctx, readersFull, false, "SELECT scan_id FROM scan_runs")
+	outFull, resFull, err := recordtest.Query(ctx, readersFull, false, "SELECT scan_id FROM scan_runs")
 	testutil.FailErr(t, "complete scan_runs", err)
 	linesFull := strings.Split(outFull, "\n")
 	if len(linesFull) != 3 {
@@ -504,7 +505,7 @@ func TestResolveScanPassForScopeBoundedWorkStructuredMetrics(t *testing.T) {
 	// Small history: 10 unrelated passes.
 	seedUnrelatedPasses(0, 10)
 	pagesSmall, ticksSmall := measure(func() {
-		pid, ok, rErr := sqlStore.FullPasses.ResolveScanPassForScope(ctx, "proj-auth-m", "root-auth-m", "inc-1", authScanID)
+		pid, ok, rErr := sqlStore.FullPasses.ResolveScanPassForScope(ctx, "proj-auth-m", "root-auth-m", "inc-1", "/repo/bounded", authScanID)
 		testutil.FailErr(t, "resolve small", rErr)
 		if !ok || pid != "pass-auth-metrics" {
 			t.Fatalf("resolve small = (%q, %v), want (pass-auth-metrics, true)", pid, ok)
@@ -514,7 +515,7 @@ func TestResolveScanPassForScopeBoundedWorkStructuredMetrics(t *testing.T) {
 	// Large history: grow unrelated security_full_passes by 2,000 rows (2,010 total).
 	seedUnrelatedPasses(10, 2000)
 	pagesLarge, ticksLarge := measure(func() {
-		pid, ok, rErr := sqlStore.FullPasses.ResolveScanPassForScope(ctx, "proj-auth-m", "root-auth-m", "inc-1", authScanID)
+		pid, ok, rErr := sqlStore.FullPasses.ResolveScanPassForScope(ctx, "proj-auth-m", "root-auth-m", "inc-1", "/repo/bounded", authScanID)
 		testutil.FailErr(t, "resolve large", rErr)
 		if !ok || pid != "pass-auth-metrics" {
 			t.Fatalf("resolve large = (%q, %v), want (pass-auth-metrics, true)", pid, ok)

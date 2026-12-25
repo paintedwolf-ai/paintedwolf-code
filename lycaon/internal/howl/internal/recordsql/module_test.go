@@ -338,10 +338,78 @@ func TestReadCacheKeyIsolatesCollidingAndTypedFilters(t *testing.T) {
 	}
 
 	// 3. Distinct types (TEXT '1' vs INTEGER 1) do not collide in readCacheKey.
-	if readCacheKey("main", "git_commits", map[string]any{"parent_count": "1"}) == readCacheKey("main", "git_commits", map[string]any{"parent_count": int64(1)}) {
+	if readCacheKey("main", "git_commits", recordrelations.Request{Equal: map[string]any{"parent_count": "1"}}) == readCacheKey("main", "git_commits", recordrelations.Request{Equal: map[string]any{"parent_count": int64(1)}}) {
 		t.Fatal("string \"1\" and int64(1) collided in readCacheKey")
 	}
-	if readCacheKey("main", "git_commits", map[string]any{"sha": "a subject:b"}) == readCacheKey("main", "git_commits", map[string]any{"sha": "a", "subject": "b"}) {
+	if readCacheKey("main", "git_commits", recordrelations.Request{Equal: map[string]any{"sha": "a subject:b"}}) == readCacheKey("main", "git_commits", recordrelations.Request{Equal: map[string]any{"sha": "a", "subject": "b"}}) {
 		t.Fatal("colliding string constraint sets produced equal readCacheKey")
+	}
+}
+
+// The reader is given a limit only when the first rows it reads are the first
+// rows of the answer.
+func TestLimitReachesTheReaderOnlyForTheWholeCondition(t *testing.T) {
+	newest := []recordrelations.Order{{Column: "commit_time", Desc: true}}
+	for _, tc := range []struct {
+		query string
+		want  *recordrelations.First
+	}{
+		{"SELECT sha FROM git_commits ORDER BY commit_time DESC LIMIT 5", &recordrelations.First{Count: 5, By: newest}},
+		{"SELECT sha FROM git_commits ORDER BY commit_time DESC LIMIT 5 OFFSET 2", &recordrelations.First{Count: 7, By: newest}},
+		{"SELECT sha FROM git_commits WHERE root_id = 'x' ORDER BY commit_time DESC, sha LIMIT 1", &recordrelations.First{Count: 1, By: append(slices.Clone(newest), recordrelations.Order{Column: "sha"})}},
+		{"SELECT sha FROM git_commits LIMIT 3", &recordrelations.First{Count: 3}},
+		{"SELECT sha FROM git_commits ORDER BY commit_time DESC", nil},
+		{"SELECT sha FROM git_commits ORDER BY commit_time DESC LIMIT -1", nil},
+		{"SELECT sha FROM git_commits WHERE subject LIKE 'x%' ORDER BY commit_time DESC LIMIT 5", nil},
+		{"SELECT sha FROM git_commits WHERE commit_time > 'a' LIMIT 5", nil},
+		{"SELECT sha FROM git_commits WHERE sha IN ('x', 'y') ORDER BY commit_time DESC LIMIT 5", nil},
+		{"SELECT sha FROM git_commits ORDER BY lower(commit_time) DESC LIMIT 5", nil},
+		{"SELECT max(commit_time) FROM git_commits LIMIT 1", nil},
+		{"SELECT DISTINCT subject FROM git_commits LIMIT 1", nil},
+		{"SELECT c.sha FROM git_commits c JOIN git_refs r ON r.sha = c.sha LIMIT 1", nil},
+		{"SELECT sha FROM git_commits UNION ALL SELECT sha FROM git_commits WHERE parent_count = 7 LIMIT 1", &recordrelations.First{Count: 1}},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			rec := &recorded{calls: map[recordrelations.Name]int{}, reqs: map[recordrelations.Name][]recordrelations.Request{}}
+			m, c := openRecords(t, rec)
+			m.Begin(t.Context())
+			_, err := drain(t.Context(), c, tc.query)
+			m.End()
+			testutil.FailErr(t, "run", err)
+			reqs := rec.reqs[recordrelations.GitCommits]
+			if len(reqs) == 0 {
+				t.Fatal("the reader was not asked")
+			}
+			for _, req := range reqs {
+				if !reflect.DeepEqual(req.First, tc.want) {
+					t.Fatalf("limit given to the reader = %+v, want %+v", req.First, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestReaderLearnsWhichColumnsAreRead(t *testing.T) {
+	rec := &recorded{calls: map[recordrelations.Name]int{}, reqs: map[recordrelations.Name][]recordrelations.Request{}}
+	m, c := openRecords(t, rec)
+	for _, tc := range []struct {
+		columns map[string]bool
+		reads   bool
+	}{
+		{nil, true},
+		{map[string]bool{"": true}, false},
+		{map[string]bool{"seq": true}, false},
+		{map[string]bool{"seq": true, "version_path": true}, true},
+	} {
+		rec.reqs[recordrelations.SourceChanges] = nil
+		m.Begin(t.Context())
+		m.SetReadColumns(map[string]map[string]bool{"source_changes": tc.columns})
+		_, err := drain(t.Context(), c, "SELECT count(*) FROM source_changes")
+		m.End()
+		testutil.FailErr(t, "count", err)
+		reqs := rec.reqs[recordrelations.SourceChanges]
+		if len(reqs) != 1 || reqs[0].Reads("version_path") != tc.reads {
+			t.Fatalf("columns %v reached the reader as %+v", tc.columns, reqs)
+		}
 	}
 }

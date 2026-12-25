@@ -58,11 +58,11 @@ func TestHardeningPolicyAndRouteCatalog(t *testing.T) {
 			gotDeferred = append(gotDeferred, r.ID)
 		}
 	}
-	wantActive := []RouteID{RouteSQLite3, RouteSavedView}
+	wantActive := []RouteID{RouteSQLite3, RoutePython, RouteSavedView}
 	if !slices.Equal(gotActive, wantActive) {
 		t.Fatalf("active route set = %v, want %v", gotActive, wantActive)
 	}
-	wantDeferred := []RouteID{RoutePython, RouteWait, RouteSubscribe}
+	wantDeferred := []RouteID{RouteWait, RouteSubscribe}
 	if !slices.Equal(gotDeferred, wantDeferred) {
 		t.Fatalf("deferred route set = %v, want %v", gotDeferred, wantDeferred)
 	}

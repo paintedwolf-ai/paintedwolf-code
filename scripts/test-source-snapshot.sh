@@ -259,11 +259,9 @@ run_commit() {
     export PW_COMPILER_CACHE_DIR="${PW_COMPILER_CACHE_DIR}/slots/$(basename "$SNAPSHOT_DIR")"
     export CARGO_TARGET_DIR="${PW_COMPILER_CACHE_DIR}/den"
   fi
-  cd "$SNAPSHOT_DIR"
-  set +e
-  "$@"
-  local rc=$?
-  set -e
+  # Keep the supervisor outside the worktree it removes before lease collection.
+  local rc=0
+  (cd "$SNAPSHOT_DIR" && "$@") || rc=$?
   if [[ "$rc" -ne 0 ]]; then
     preserve_fuzz_failures
   fi

@@ -24,6 +24,8 @@ type output struct {
 	truncated bool
 }
 
+// text writes a value as the sqlite3 command does: the recorded output in
+// testdata/stock.json ends text at a zero byte and names infinities Inf.
 func text(v any, null string) string {
 	switch value := v.(type) {
 	case nil:

@@ -29,6 +29,7 @@ type SourceChangesSnapshot struct {
 	Epoch   string
 	Ordinal int64
 	Rows    []recordrelations.SourceChangesRow
+	Gaps    []recordrelations.Incomplete
 }
 
 func (b *rootBinder) readSourceChanges(ctx context.Context, req recordrelations.Request) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
@@ -38,43 +39,75 @@ func (b *rootBinder) readSourceChanges(ctx context.Context, req recordrelations.
 		return nil, nil, err
 	}
 	_, gaps := b.windowGaps(before)
-	return snap.Rows, gaps, nil
+	return snap.Rows, append(gaps, snap.Gaps...), nil
 }
 
 func (b *rootBinder) readSourceChangesSnapshot(ctx context.Context, req recordrelations.Request) (SourceChangesSnapshot, error) {
 	pathFilter, _ := req.Equal["path"].(string)
 	epochFilter, _ := req.Equal["epoch"].(string)
 
-	snap, err := b.loadRootEffects(ctx, pathFilter)
+	readable, err := b.cfg.Readable(ctx)
 	if err != nil {
 		return SourceChangesSnapshot{}, err
+	}
+	if pathFilter != "" && !readable(pathFilter) {
+		return SourceChangesSnapshot{Gaps: []recordrelations.Incomplete{b.withheld()}}, nil
+	}
+	snap, err := b.loadRootEffects(ctx, pathFilter)
+	if isHistoryMissing(err) {
+		return SourceChangesSnapshot{Gaps: []recordrelations.Incomplete{unrecorded(b.label())}}, nil
+	}
+	if err != nil {
+		return SourceChangesSnapshot{}, fmt.Errorf("source_changes query: %w", err)
+	}
+	var gaps []recordrelations.Incomplete
+	if pathFilter != "" && len(snap.Effects) == 0 {
+		if gaps, err = b.pathGap(ctx, pathFilter); err != nil {
+			return SourceChangesSnapshot{}, err
+		}
 	}
 	// Preserve ordinary SQL filter semantics: a WHERE epoch = '<other>' predicate
 	// returns zero rows without failing the query when the snapshot epoch differs.
 	if epochFilter != "" && snap.Epoch != "" && epochFilter != snap.Epoch {
-		return SourceChangesSnapshot{Epoch: snap.Epoch, Ordinal: snap.Ordinal}, nil
+		return SourceChangesSnapshot{Epoch: snap.Epoch, Ordinal: snap.Ordinal, Gaps: gaps}, nil
 	}
 	gitTransitions, err := b.loadGitTransitions(ctx, snap.Effects)
 	if err != nil {
 		return SourceChangesSnapshot{}, err
 	}
 
-	workers, err := b.workerRecords(ctx, snap.Effects)
+	var workers map[string]string
+	if req.Reads("worker_id") {
+		if workers, err = b.workerRecords(ctx, snap.Effects); err != nil {
+			return SourceChangesSnapshot{}, err
+		}
+	}
+
+	var named []string
+	for _, eff := range snap.Effects {
+		if req.Reads("version_path") {
+			named = append(named, eff.AfterVersionID)
+		}
+		if req.Reads("parent_version_path") {
+			named = append(named, eff.BeforeVersionID)
+		}
+	}
+	stored, err := b.storedVersions(ctx, named)
 	if err != nil {
 		return SourceChangesSnapshot{}, err
 	}
 
-	readable, err := b.cfg.Readable(ctx)
-	if err != nil {
-		return SourceChangesSnapshot{}, err
-	}
-
+	hidden := false
 	rows := make([]recordrelations.SourceChangesRow, 0, len(snap.Effects))
 	for _, eff := range snap.Effects {
 		if eff.RootID != b.cfg.Root.ID {
 			continue
 		}
-		if pathFilter != "" && eff.Path != pathFilter || !readable(eff.Path) || eff.FromPath != "" && !readable(eff.FromPath) {
+		if pathFilter != "" && eff.Path != pathFilter {
+			continue
+		}
+		if !readable(eff.Path) || eff.FromPath != "" && !readable(eff.FromPath) {
+			hidden = true
 			continue
 		}
 		effEpoch := eff.Epoch
@@ -104,15 +137,6 @@ func (b *rootBinder) readSourceChangesSnapshot(ctx context.Context, req recordre
 		if eff.FromPath != "" {
 			parentRel = eff.FromPath
 		}
-		versionPath, err := b.retainedVersionPath(ctx, eff.AfterVersionID, eff.AfterVersionID, eff.Path)
-		if err != nil {
-			return SourceChangesSnapshot{}, err
-		}
-		parentVersionPath, err := b.retainedVersionPath(ctx, eff.BeforeVersionID, eff.BeforeVersionID, parentRel)
-		if err != nil {
-			return SourceChangesSnapshot{}, err
-		}
-
 		rows = append(rows, recordrelations.SourceChangesRow{
 			Seq:               eff.Ordinal,
 			Epoch:             effEpoch,
@@ -134,17 +158,16 @@ func (b *rootBinder) readSourceChangesSnapshot(ctx context.Context, req recordre
 			GitDetail:         gitDetail,
 			VersionId:         optString(eff.AfterVersionID),
 			ParentVersionId:   optString(eff.BeforeVersionID),
-			VersionPath:       versionPath,
-			ParentVersionPath: parentVersionPath,
+			VersionPath:       b.storedVersionPath(stored, eff.AfterVersionID, eff.AfterVersionID, eff.Path),
+			ParentVersionPath: b.storedVersionPath(stored, eff.BeforeVersionID, eff.BeforeVersionID, parentRel),
 			WorkerId:          optString(workers[eff.JobID]),
 			Timestamp:         eff.TS.UTC().Format(StampTimeLayout),
 		})
 	}
-	return SourceChangesSnapshot{
-		Epoch:   snap.Epoch,
-		Ordinal: snap.Ordinal,
-		Rows:    rows,
-	}, nil
+	if hidden {
+		gaps = append(gaps, b.withheld())
+	}
+	return SourceChangesSnapshot{Epoch: snap.Epoch, Ordinal: snap.Ordinal, Rows: rows, Gaps: gaps}, nil
 }
 
 // workerRecords maps each effect's round to its worker, the id every other
@@ -168,20 +191,12 @@ func (b *rootBinder) workerRecords(ctx context.Context, effects []sourceledger.E
 
 // loadRootEffects reads the full retained range for this root from one snapshot.
 func (b *rootBinder) loadRootEffects(ctx context.Context, pathFilter string) (sourceledger.RootEffectsSnapshot, error) {
-	snap, err := b.cfg.History.Files.QueryRootEffects(ctx, sourceledger.RootEffectsQuery{
+	return b.cfg.History.Files.QueryRootEffects(ctx, sourceledger.RootEffectsQuery{
 		ProjectID: b.cfg.ProjectID,
 		Branch:    b.cfg.Branch,
 		RootID:    b.cfg.Root.ID,
 		Path:      pathFilter,
-		PageSize:  0, // full retained range within one snapshot
 	})
-	if isHistoryMissing(err) {
-		return sourceledger.RootEffectsSnapshot{}, nil
-	}
-	if err != nil {
-		return sourceledger.RootEffectsSnapshot{}, fmt.Errorf("source_changes query: %w", err)
-	}
-	return snap, nil
 }
 
 func (b *rootBinder) loadGitTransitions(ctx context.Context, effects []sourceledger.Effect) (map[string]sourceledger.GitTransition, error) {

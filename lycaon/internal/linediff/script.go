@@ -1,4 +1,5 @@
-package sourceview
+// Package linediff compares two texts line by line within a stated amount of work.
+package linediff
 
 import (
 	"errors"
@@ -6,26 +7,30 @@ import (
 	"slices"
 )
 
-// DiffOp indexes an unchanged, removed or added line in the original inputs.
-type DiffOp struct {
+// MaxCells bounds a diff to about 64 MiB. It admits a whole rewrite of a
+// 2,000-line file.
+const MaxCells = 16 << 20
+
+// Op indexes an unchanged, removed or added line in the original inputs.
+type Op struct {
 	Tag      byte
 	Old, New int
 }
 
-var ErrDiffTooLarge = errors.New("diff comparison exceeds its work ceiling")
+var ErrTooLarge = errors.New("diff comparison exceeds its work ceiling")
 
-// DiffLimitError reports the actual retained comparison capacity requested.
-type DiffLimitError struct{ MaximumCells, ObservedCells int64 }
+// LimitError reports the actual retained comparison capacity requested.
+type LimitError struct{ MaximumCells, ObservedCells int64 }
 
-func (e *DiffLimitError) Error() string {
+func (e *LimitError) Error() string {
 	return fmt.Sprintf("diff comparison capacity %d exceeds %d cells", e.ObservedCells, e.MaximumCells)
 }
-func (e *DiffLimitError) Unwrap() error { return ErrDiffTooLarge }
+func (e *LimitError) Unwrap() error { return ErrTooLarge }
 
-// DiffScript matches common edges directly and finds the middle's shortest
+// Script matches common edges directly and finds the middle's shortest
 // edit path with Myers frontiers. maxCells bounds retained four-byte cells,
 // including the output script and frontier headers; zero is unbounded.
-func DiffScript(oldLines, newLines []string, equal func(string, string) bool, maxCells int64) ([]DiffOp, error) {
+func Script(oldLines, newLines []string, equal func(string, string) bool, maxCells int64) ([]Op, error) {
 	if equal == nil {
 		equal = func(a, b string) bool { return a == b }
 	}
@@ -33,11 +38,11 @@ func DiffScript(oldLines, newLines []string, equal func(string, string) bool, ma
 	a, b := oldLines[prefix:len(oldLines)-suffix], newLines[prefix:len(newLines)-suffix]
 	cells := int64(len(oldLines)+len(newLines)) * 6
 	if maxCells > 0 && cells > maxCells {
-		return nil, &DiffLimitError{maxCells, cells}
+		return nil, &LimitError{maxCells, cells}
 	}
-	ops := make([]DiffOp, 0, len(oldLines)+len(newLines))
+	ops := make([]Op, 0, len(oldLines)+len(newLines))
 	for k := 0; k < suffix; k++ {
-		ops = append(ops, DiffOp{' ', len(oldLines) - 1 - k, len(newLines) - 1 - k})
+		ops = append(ops, Op{' ', len(oldLines) - 1 - k, len(newLines) - 1 - k})
 	}
 	trace, err := diffFrontiers(a, b, equal, maxCells, cells)
 	if err != nil {
@@ -56,23 +61,23 @@ func DiffScript(oldLines, newLines []string, equal func(string, string) bool, ma
 		for x > prevX && y > prevY {
 			x--
 			y--
-			ops = append(ops, DiffOp{' ', prefix + x, prefix + y})
+			ops = append(ops, Op{' ', prefix + x, prefix + y})
 		}
 		if x == prevX {
 			y--
-			ops = append(ops, DiffOp{'+', -1, prefix + y})
+			ops = append(ops, Op{'+', -1, prefix + y})
 		} else {
 			x--
-			ops = append(ops, DiffOp{'-', prefix + x, -1})
+			ops = append(ops, Op{'-', prefix + x, -1})
 		}
 	}
 	for x > 0 && y > 0 {
 		x--
 		y--
-		ops = append(ops, DiffOp{' ', prefix + x, prefix + y})
+		ops = append(ops, Op{' ', prefix + x, prefix + y})
 	}
 	for k := prefix - 1; k >= 0; k-- {
-		ops = append(ops, DiffOp{' ', k, k})
+		ops = append(ops, Op{' ', k, k})
 	}
 	slices.Reverse(ops)
 	return ops, nil
@@ -102,7 +107,7 @@ func diffFrontiers(a, b []string, equal func(string, string) bool, maximum, cell
 		width := 2*depth + 1
 		observed := cells + int64(width) + 12*int64(depth+1)
 		if maximum > 0 && observed > maximum {
-			return nil, &DiffLimitError{maximum, observed}
+			return nil, &LimitError{maximum, observed}
 		}
 		cells += int64(width)
 		frontier := make([]int32, width)

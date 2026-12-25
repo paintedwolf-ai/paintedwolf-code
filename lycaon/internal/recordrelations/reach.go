@@ -223,22 +223,15 @@ func LookupRecordsCommandForm(name string) (RecordsCommandForm, bool) {
 	return RecordsCommandForm{}, false
 }
 
-// CanReadObject decides whether the actor may read object name on either a
-// root database (isRootDB=true) or the reserved records database (isRootDB=false).
-// The decision depends only on the catalog and this Reach — never on whether
-// rows exist — so hidden objects leak no existence signal.
+// CanReadObject decides whether the actor may read the relation the catalog
+// declares as name, or a root database's own object of that name when it
+// declares none. isRootDB is false for the records database. The decision
+// depends only on the catalog and this Reach, never on whether rows exist, so
+// hidden objects leak no existence signal.
 func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableError) {
 	rel, isRecord := Lookup(name)
 	if !isRecord {
-		if r.CommandScope == CommandScopeRecords && isRootDB {
-			return false, &NotAvailableError{
-				Relation: Name(name),
-				Kind:     RootKind,
-				Reader:   r.ReaderRole(),
-				Reason:   "command_scope",
-			}
-		}
-		return true, nil
+		return r.CanReadSaved(name, isRootDB)
 	}
 	// An explicit denial holds for every relation of the kind, including one a
 	// profile admits by capability without granting the kind.
@@ -296,6 +289,20 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 	return true, nil
 }
 
+// CanReadSaved decides whether the actor may read an object that is no record
+// relation, whatever its name.
+func (r Reach) CanReadSaved(name string, isRootDB bool) (bool, *NotAvailableError) {
+	if r.CommandScope != CommandScopeRecords || !isRootDB {
+		return true, nil
+	}
+	return false, &NotAvailableError{
+		Relation: Name(name),
+		Kind:     RootKind,
+		Reader:   r.ReaderRole(),
+		Reason:   "command_scope",
+	}
+}
+
 // CheckWidening validates a requested hidden scope value on observations.
 // Root sessions may request "project" or "all"; workers are refused.
 func (r Reach) CheckWidening(rel Name, scopeVal string) *NotAvailableError {
@@ -318,18 +325,9 @@ func (r Reach) CheckWidening(rel Name, scopeVal string) *NotAvailableError {
 	}
 }
 
-// FilterRows enforces the topology rule of rel's record kind before rows reach
-// SQLite. A pushed equality may reduce reader work, never widen permitted rows.
-func (r Reach) FilterRows(rel Name, rows [][]any, scopeVal string) [][]any {
-	return filterPermitted(r, rel, rows, func(row []any) []any { return row }, scopeVal)
-}
-
-// FilterReadRows is FilterRows for rows that carry their own untrusted flag.
+// FilterReadRows enforces the topology rule of rel's record kind before rows
+// reach SQLite. A pushed equality may reduce reader work, never widen permitted rows.
 func (r Reach) FilterReadRows(rel Name, rows []ReadRow, scopeVal string) []ReadRow {
-	return filterPermitted(r, rel, rows, func(row ReadRow) []any { return row.Values }, scopeVal)
-}
-
-func filterPermitted[R any](r Reach, rel Name, rows []R, values func(R) []any, scopeVal string) []R {
 	if len(rows) == 0 {
 		return rows
 	}
@@ -346,9 +344,9 @@ func filterPermitted[R any](r Reach, rel Name, rows []R, values func(R) []any, s
 		sandbox:    slices.Index(meta.Columns, "sandbox_id"),
 	}
 	widened := rel == Observations && !r.Topology.IsWorker && (scopeVal == "project" || scopeVal == "all")
-	out := make([]R, 0, len(rows))
+	out := make([]ReadRow, 0, len(rows))
 	for _, row := range rows {
-		if r.rowPermitted(meta, values(row), cols, widened) {
+		if r.rowPermitted(meta, row.Values, cols, widened) {
 			out = append(out, row)
 		}
 	}

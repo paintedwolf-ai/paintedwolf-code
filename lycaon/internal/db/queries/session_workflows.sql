@@ -36,6 +36,17 @@ ON CONFLICT(session_id) DO UPDATE SET
     vars_json = excluded.vars_json,
     updated_at = excluded.updated_at;
 
+-- name: ListUnfinishedBlueprintLaunches :many
+-- A started workflow, a message or a prompt still to be written shows that the
+-- chat is in use.
+SELECT scaffold.session_id
+FROM session_workflow_scaffold AS scaffold
+WHERE json_extract(NULLIF(scaffold.vars_json, ''), CAST(sqlc.arg(marker_path) AS TEXT)) = 1
+  AND NOT EXISTS (SELECT 1 FROM workflow_runs AS run WHERE run.session_id = scaffold.session_id)
+  AND NOT EXISTS (SELECT 1 FROM messages AS message WHERE message.session_id = scaffold.session_id)
+  AND NOT EXISTS (SELECT 1 FROM prompt_submissions AS prompt WHERE prompt.session_id = scaffold.session_id)
+ORDER BY scaffold.session_id;
+
 -- name: SaveRunManifest :exec
 INSERT INTO workflow_run_manifests (run_id, manifest_yaml) VALUES (?, ?);
 

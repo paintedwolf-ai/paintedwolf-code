@@ -54,7 +54,6 @@ func (p *Provider) probeShell(ctx context.Context) (string, error) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = nil
 
-	closeOnExecInherited()
 	// ErrWaitDelay preserves the successful shell's captured output.
 	if err := p.run(ctx, cmd); err != nil && !errors.Is(err, osexec.ErrWaitDelay) {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -194,6 +193,5 @@ func framedValue(output, marker string) (string, error) {
 // defaultRun kills the shell and any profile helpers as one group on timeout,
 // after answering, or with the engine; interactive shells ignore SIGTERM.
 func defaultRun(ctx context.Context, cmd *osexec.Cmd) error {
-	closeOnExecInherited()
 	return execpkg.RunInOwnGroup(ctx, cmd)
 }

@@ -249,6 +249,12 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		return err
 	}
 	if err := b.registerRecovery(bootrecovery.Entry{
+		Name: "blueprint-launches", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
+		Run: b.server.Server.Admin.SessionAdmin.Lifecycle.RemoveUnfinishedLaunches,
+	}); err != nil {
+		return err
+	}
+	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "home-starts", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
 		After: []string{"preparing-sessions"}, Run: b.server.Server.Admin.HomeStart.ResumeUnfinished,
 	}); err != nil {

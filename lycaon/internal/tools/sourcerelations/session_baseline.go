@@ -45,8 +45,14 @@ func sessionBaselineVersion(ctx context.Context, files tools.SourceFileHistory, 
 	if !found {
 		return current.versionID, nil
 	}
-	if earliest.BeforeVersionID != "" {
-		return earliest.BeforeVersionID, nil
+	return pathBaselineVersion(ctx, files, projectID, branch, rootID, relPath, floor, earliest.BeforeVersionID)
+}
+
+// pathBaselineVersion completes the baseline of the file now at relPath, whose
+// first change after floor replaced the version before.
+func pathBaselineVersion(ctx context.Context, files tools.SourceFileHistory, projectID string, branch sourcebranch.ID, rootID, relPath string, floor int64, before string) (string, error) {
+	if before != "" {
+		return before, nil
 	}
 	// A file deleted or moved away leaves its record under its old identity, so
 	// a new file here does not prove the path was empty.
