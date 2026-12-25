@@ -48,9 +48,9 @@ func SendNext(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, work
 	if task.ID == "" {
 		task.ID = uuid.NewString()
 	}
-	if task.ExecutionTarget == "" {
-		task.ExecutionTarget = api.ExecutionTargetLocal
-	}
+	resolvedTarget, err := api.ResolveExecutionTarget(task.ExecutionTarget)
+	testutil.FailErr(t, "resolve execution target", err)
+	task.ExecutionTarget = resolvedTarget
 	if task.ProjectID == "" {
 		parent, err := sessionstore.NewSQL(database).Sessions.Get(t.Context(), task.ParentSessionID)
 		testutil.FailErr(t, "read parent chat", err)
