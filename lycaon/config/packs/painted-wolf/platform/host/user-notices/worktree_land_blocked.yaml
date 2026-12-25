@@ -10,6 +10,7 @@ notification:
     - { id: conflict, when: conflict, tier: non_catastrophic, scope: session }
     - { id: merge_failed, when: merge_failed, tier: non_catastrophic, scope: session }
     - { id: ignored_files_in_the_way, when: ignored_files_in_the_way, tier: non_catastrophic, scope: session }
+    - { id: large_files_unavailable, when: large_files_unavailable, tier: non_catastrophic, scope: session }
 context_schema:
   required:
     - reason
@@ -36,6 +37,8 @@ message: >-
   The merge conflicts and was not applied. Nothing changed.
   {%- elif reason == "ignored_files_in_the_way" -%}
   The merge would replace files in your project folder that Git ignores. Nothing changed.
+  {%- elif reason == "large_files_unavailable" -%}
+  Large files this change needs could not be downloaded. Nothing changed.
   {%- elif reason == "merge_failed" -%}
   Git refused the merge{% if git_line %}: {{ git_line }}{% else %} and gave no reason.{% endif %}
   {%- else -%}
@@ -48,6 +51,8 @@ suggested_action: >-
   Check out a branch in the project folder, then try again.
   {%- elif reason == "ignored_files_in_the_way" -%}
   Move the listed files to a place that Git ignores as well, then land again.
+  {%- elif reason == "large_files_unavailable" -%}
+  Check the connection to the remote, then try again.
   {%- elif reason == "merge_failed" -%}
   {% if git_line %}Settle what Git reports, then land again.{% else %}Check the project folder in the Git tab, then land again.{% endif %}
   {%- else -%}
@@ -103,3 +108,8 @@ scenarios:
       reason: ignored_files_in_the_way
       base_branch: main
       conflicts: [".env"]
+  - id: large_files_unavailable
+    resolution: large_files_unavailable
+    vars:
+      reason: large_files_unavailable
+      base_branch: main

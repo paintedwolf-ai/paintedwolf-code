@@ -60,6 +60,12 @@ func (s *Handler) HandleGitWorktreeLand(w http.ResponseWriter, r *http.Request) 
 			s.writeLandBlocked(w, b.BaseBranch, "conflict", landBlockedFacts{conflicts: conflict.Paths})
 			return
 		}
+		var large *git.LargeFilesError
+		if errors.As(err, &large) {
+			s.responses.Logger.WarnContext(r.Context(), "worktree land blocked by large files", "session_id", sessionID, "err", err)
+			s.writeLandBlocked(w, b.BaseBranch, reasonLargeFilesUnavailable, landBlockedFacts{})
+			return
+		}
 		s.responses.InternalError(w, r, err)
 		return
 	}

@@ -136,3 +136,29 @@ func TestALockedIndexNamesItsLockFile(t *testing.T) {
 		t.Errorf("the answer does not name the Git that still runs, or tells to delete its lock: %s", got)
 	}
 }
+
+// Every change that needs large files renders the structured large-files notice
+// through the real user-notice catalog rather than raw fallback prose.
+func TestLargeFilesUnavailableReachesThePerson(t *testing.T) {
+	answer := refusalAnswers(t)
+	largeErr := &git.LargeFilesError{Paths: []string{"asset.bin"}, Output: "remote down"}
+	for _, code := range []wire.ApiErrorCode{
+		wire.ApiErrorCodeGitCheckoutFailed, wire.ApiErrorCodeGitPullFailed,
+		wire.ApiErrorCodeGitStashFailed, wire.ApiErrorCodeGitDiscardFailed,
+	} {
+		got := answer(code, largeErr)
+		if !strings.Contains(got, "Large files") || !strings.Contains(got, "Nothing was changed") {
+			t.Errorf("%s did not render the large-files notice: %s", code, got)
+		}
+	}
+	cfg, err := usernotice.LoadNoticeDir(filepath.Join("..", "..", "..", "config", "packs", "painted-wolf", "platform", "host", "user-notices"))
+	testutil.FailErr(t, "load notices", err)
+	h := &Handler{responses: &httpio.Responder{Logger: slog.Default(), Notices: usernotice.NewCatalog(cfg)}}
+	w := httptest.NewRecorder()
+	h.writeLandBlocked(w, "main", reasonLargeFilesUnavailable, landBlockedFacts{})
+	var body wire.ErrorResponse
+	testutil.FailErr(t, "decode land blocked", json.Unmarshal(w.Body.Bytes(), &body))
+	if !strings.Contains(body.Message, "Large files") || !strings.Contains(body.SuggestedAction, "remote") {
+		t.Errorf("worktree_land_blocked did not render the large-files notice: %q / %q", body.Message, body.SuggestedAction)
+	}
+}

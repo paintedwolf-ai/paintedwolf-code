@@ -3,7 +3,6 @@ package git
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -292,9 +291,6 @@ func (m *Manager) PullRef(ctx context.Context, projectDir, remote, ref string) e
 	if err != nil || !moves {
 		return err
 	}
-	if err := fetchLargeFiles(ctx, dir, operands, state.Head, source.Commit); err != nil {
-		return err
-	}
 	plan, err := planOperation(ctx, dir, source.Operation(PullFastForward))
 	if err != nil {
 		return err
@@ -307,6 +303,9 @@ func (m *Manager) PullRef(ctx context.Context, projectDir, remote, ref string) e
 		return err
 	}
 	if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
+		return err
+	}
+	if err := bringLargeFilesFor(ctx, dir, remote, source.Commit); err != nil {
 		return err
 	}
 	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
@@ -342,83 +341,4 @@ func (m *Manager) fastForwards(ctx context.Context, dir, head, commit string) (b
 		return false, err
 	}
 	return false, &PullRefusal{Reason: PullBranchesDiverged, Upstream: up, Mode: PullFastForward}
-}
-
-// maxLargeFileFilter keeps one path filter under the platforms' limit for a
-// single argument.
-const maxLargeFileFilter = 64 << 10
-
-// fetchLargeFiles brings the Git LFS content that moving from head to commit will write,
-// so the move itself never waits for the remote.
-func fetchLargeFiles(ctx context.Context, dir string, operands []string, head, commit string) error {
-	paths, err := largeFilePaths(ctx, dir, head, commit)
-	if err != nil || len(paths) == 0 {
-		return err
-	}
-	var remote string
-	if len(operands) > 0 {
-		remote = operands[0]
-	} else {
-		up, err := currentUpstream(ctx, dir)
-		if err != nil {
-			return err
-		}
-		remote = up.Remote
-	}
-	urls, err := gitexec.ResolveRemoteURLs(ctx, dir, gitexec.RemoteIntent{Remote: remote})
-	if err != nil {
-		return err
-	}
-	for len(paths) > 0 {
-		filter := lfsLiteral(paths[0])
-		paths = paths[1:]
-		for len(paths) > 0 && len(filter)+len(paths[0]) < maxLargeFileFilter {
-			filter += "," + lfsLiteral(paths[0])
-			paths = paths[1:]
-		}
-		out, code, err := gitexec.RunLFS(ctx, dir, []string{"fetch", "--include=" + filter, remote, commit}, networkOpts(urls[0], NetworkCommandTimeout))
-		if errors.Is(err, os.ErrNotExist) {
-			// Without the helper Git writes pointers and contacts nothing.
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if code != 0 {
-			return fmt.Errorf("fetch large files: %s", bytes.TrimSpace(out))
-		}
-	}
-	return nil
-}
-
-// lfsLiteral makes a path a filter for itself; a comma separates filters and
-// has no escape, so it matches as any one character.
-func lfsLiteral(path string) string {
-	return "/" + strings.NewReplacer(",", "?", "*", "?", "[", "?", "]", "?", "\\", "?").Replace(path)
-}
-
-// largeFilePaths are the Git LFS files that differ between head and commit.
-func largeFilePaths(ctx context.Context, dir, head, commit string) ([]string, error) {
-	args := []string{"diff-tree", "-r", "--name-only", "--no-renames", "--diff-filter=d", "-z", head, commit, "--"}
-	if head == "" {
-		args = []string{"ls-tree", "-r", "--name-only", "-z", commit}
-	}
-	changed, err := gitPaths(ctx, dir, args...)
-	if err != nil || len(changed) == 0 {
-		return nil, err
-	}
-	opts := hermeticOpts(0)
-	opts.Input = []byte(strings.Join(changed, "\x00") + "\x00")
-	var large, record []string
-	err = gitexec.RunRecords(ctx, dir, []string{"check-attr", "--source=" + commit, "--stdin", "-z", "filter"}, opts, func(raw []byte) error {
-		// Records come in threes: path, attribute, value.
-		if record = append(record, string(raw)); len(record) == 3 {
-			if record[2] == "lfs" {
-				large = append(large, record[0])
-			}
-			record = record[:0]
-		}
-		return nil
-	})
-	return large, err
 }
