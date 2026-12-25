@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -66,8 +67,7 @@ func (s *Store) RecordMatch(ctx context.Context, watchID string, input MatchInpu
 		return RecordedMatch{}, false, fmt.Errorf("watch store is not configured")
 	}
 	// Worktree validation can invoke git. Keep it outside the writer transaction.
-	watchID = strings.TrimSpace(watchID)
-	checked, err := loadRegistrationByIDTx(ctx, s.db, watchID)
+	checked, err := loadRegistrationByIDTx(ctx, s.db, strings.TrimSpace(watchID))
 	if err != nil {
 		return RecordedMatch{}, false, err
 	}
@@ -77,89 +77,127 @@ func (s *Store) RecordMatch(ctx context.Context, watchID string, input MatchInpu
 		return RecordedMatch{}, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-
-	preReg, err := loadRegistrationByIDTx(ctx, tx, watchID)
-	if err != nil {
-		return RecordedMatch{}, false, err
-	}
-	now := s.clock.Now()
-	if expiredAgent(preReg, now) {
-		return RecordedMatch{}, false, commitExpiry(ctx, s, tx, preReg, now)
-	}
-	if (preReg.Lifecycle.State != StateLive && input.SourceKind != "process_output") || !acceptsObservation(preReg, cursorUpdates) {
-		return RecordedMatch{}, false, nil
-	}
-	if preReg.Owner != checked.Owner || !reflect.DeepEqual(preReg.Authority, checked.Authority) || !reflect.DeepEqual(preReg.Conditions, checked.Conditions) {
-		return RecordedMatch{}, false, fmt.Errorf("watch changed during authority validation")
-	}
-	if authorityErr != nil {
-		return RecordedMatch{}, false, authorityErr
-	}
-	if allowed && preReg.Owner.Kind == OwnerJob {
-		retired, err := workerRetired(ctx, tx, preReg.Owner.SessionID, preReg.Owner.WorkerJobID)
-		if err != nil {
-			return RecordedMatch{}, false, err
-		}
-		allowed = !retired
-	}
-	if !allowed {
+	seen, recorded, err := observeTx(ctx, s, tx, checkedWatch{Registration: checked, allowed: allowed, err: authorityErr}, input, cursorUpdates)
+	if errors.Is(err, errObservationUnauthorized) {
 		_ = tx.Rollback()
-		return RecordedMatch{}, false, s.MarkSourceLost(ctx, watchID)
+		return RecordedMatch{}, false, s.MarkSourceLost(ctx, checked.WatchID)
 	}
-	if isTreeStopping(s, preReg.Owner.SessionID) {
-		return RecordedMatch{}, false, nil
-	}
-	if stopped, err := isStoppedTx(ctx, tx, preReg.Owner.SessionID); err != nil || stopped {
+	if err != nil || !recorded {
 		return RecordedMatch{}, false, err
-	}
-	if err := verifyWatchParentGenerationTx(ctx, tx, input.ParentGenerationGuard); err != nil {
-		return RecordedMatch{}, false, err
-	}
-
-	if input.SourceKind == "process_output" {
-		if done, err := coalesceOutputTx(ctx, s, tx, preReg, &input, now); done || err != nil || preReg.Lifecycle.State != StateLive {
-			return RecordedMatch{}, false, err
-		}
-	}
-	recorded, inserted, err := insertMatchTx(ctx, tx, strings.TrimSpace(watchID), input, cursorUpdates, now)
-	if err != nil || !inserted {
-		if err != nil {
-			return RecordedMatch{}, false, err
-		}
-		return RecordedMatch{}, false, nil
-	}
-	_, shown, err := retireIfShownTx(ctx, tx, recorded.WatchID, recorded, now.UTC().Format(time.RFC3339Nano))
-	if err != nil {
-		return RecordedMatch{}, false, err
-	}
-	wokeLeases, err := settleSelectedLeasesForWatchTx(ctx, s, tx, recorded.WatchID, now)
-	if err != nil {
-		return RecordedMatch{}, false, err
-	}
-	reg, err := loadRegistrationByIDTx(ctx, tx, recorded.WatchID)
-	if err != nil {
-		return RecordedMatch{}, false, err
-	}
-	if reg.Owner.Kind != OwnerPerson {
-		if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision); err != nil {
-			return RecordedMatch{}, false, err
-		}
 	}
 	if err := tx.Commit(); err != nil {
 		return RecordedMatch{}, false, err
 	}
-	NotifyEvents(s)
-	if reg.Lifecycle.State == StateTerminal {
-		retireWatchRuntime(s, reg.WatchID)
+	seen.announce(ctx, s)
+	return seen.match, true, nil
+}
+
+// checkedWatch is a watch as its authority was checked, before the transaction
+// that records what it observed.
+type checkedWatch struct {
+	Registration
+	allowed bool
+	err     error
+}
+
+// errObservationUnauthorized reports a watch that may no longer read its source.
+var errObservationUnauthorized = errors.New("watch lost the authority to its source")
+
+// observation is what one transaction recorded for a watch.
+type observation struct {
+	match RecordedMatch
+	watch Registration
+	// shown reports a finish the watch's owner already knows of.
+	shown bool
+	woke  []wokeLease
+}
+
+// observeTx records an observation the watch may still take and settles the
+// waits it satisfies. An observation that changes nothing is not recorded.
+func observeTx(ctx context.Context, s *Store, tx *sql.Tx, checked checkedWatch, input MatchInput, cursorUpdates map[string]string) (observation, bool, error) {
+	watch, err := loadRegistrationByIDTx(ctx, tx, checked.WatchID)
+	if err != nil {
+		return observation{}, false, err
 	}
-	for _, woke := range wokeLeases {
+	now := s.clock.Now()
+	if expiredAgent(watch, now) {
+		return observation{}, false, commitExpiry(ctx, s, tx, watch, now)
+	}
+	if (watch.Lifecycle.State != StateLive && input.SourceKind != "process_output") || !acceptsObservation(watch, cursorUpdates) {
+		return observation{}, false, nil
+	}
+	if admitted, err := admitObservationTx(ctx, s, tx, watch, checked, input); err != nil || !admitted {
+		return observation{}, false, err
+	}
+	if input.SourceKind == "process_output" {
+		if done, err := coalesceOutputTx(ctx, s, tx, watch, &input, now); done || err != nil || watch.Lifecycle.State != StateLive {
+			return observation{}, false, err
+		}
+	}
+	match, inserted, err := insertMatchTx(ctx, tx, watch.WatchID, input, cursorUpdates, now)
+	if err != nil || !inserted {
+		return observation{}, false, err
+	}
+	seen := observation{match: match}
+	if _, seen.shown, err = retireIfShownTx(ctx, tx, match.WatchID, match, now.UTC().Format(time.RFC3339Nano)); err != nil {
+		return observation{}, false, err
+	}
+	if seen.woke, err = settleSelectedLeasesForWatchTx(ctx, s, tx, match.WatchID, now); err != nil {
+		return observation{}, false, err
+	}
+	if seen.watch, err = loadRegistrationByIDTx(ctx, tx, match.WatchID); err != nil {
+		return observation{}, false, err
+	}
+	if seen.watch.Owner.Kind != OwnerPerson {
+		if err := publishAgentWatchEventTx(ctx, s, tx, seen.watch, seen.watch.Lifecycle.Revision); err != nil {
+			return observation{}, false, err
+		}
+	}
+	return seen, true, nil
+}
+
+// admitObservationTx holds the watch to the authority it was checked with and
+// refuses one whose session is stopping.
+func admitObservationTx(ctx context.Context, s *Store, tx *sql.Tx, watch Registration, checked checkedWatch, input MatchInput) (bool, error) {
+	if watch.Owner != checked.Owner || !reflect.DeepEqual(watch.Authority, checked.Authority) || !reflect.DeepEqual(watch.Conditions, checked.Conditions) {
+		return false, fmt.Errorf("watch changed during authority validation")
+	}
+	if checked.err != nil {
+		return false, checked.err
+	}
+	allowed := checked.allowed
+	if allowed && watch.Owner.Kind == OwnerJob {
+		retired, err := workerRetired(ctx, tx, watch.Owner.SessionID, watch.Owner.WorkerJobID)
+		if err != nil {
+			return false, err
+		}
+		allowed = !retired
+	}
+	if !allowed {
+		return false, errObservationUnauthorized
+	}
+	if isTreeStopping(s, watch.Owner.SessionID) {
+		return false, nil
+	}
+	if stopped, err := isStoppedTx(ctx, tx, watch.Owner.SessionID); err != nil || stopped {
+		return false, err
+	}
+	return true, verifyWatchParentGenerationTx(ctx, tx, input.ParentGenerationGuard)
+}
+
+// announce wakes what waited for the committed observation.
+func (o observation) announce(ctx context.Context, s *Store) {
+	NotifyEvents(s)
+	if o.watch.Lifecycle.State == StateTerminal {
+		retireWatchRuntime(s, o.watch.WatchID)
+	}
+	for _, woke := range o.woke {
 		s.heap.Remove(KindWaitDeadline, woke.lease.ID)
 		notifyLeaseWake(s, ctx, woke.lease, woke.winner)
 	}
-	if !shown && len(wokeLeases) == 0 && reg.Owner.Kind == OwnerSession && reg.Lifecycle.Delivery == DeliveryWake {
-		s.OfferAmbientWake(reg.Owner.SessionID)
+	if !o.shown && len(o.woke) == 0 && o.watch.Owner.Kind == OwnerSession && o.watch.Lifecycle.Delivery == DeliveryWake {
+		s.OfferAmbientWake(o.watch.Owner.SessionID)
 	}
-	return recorded, true, nil
 }
 
 // RecordProcessDone delivers a process_done completion to every matching live watch in the session.
