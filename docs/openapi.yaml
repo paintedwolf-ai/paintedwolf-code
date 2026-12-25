@@ -31439,6 +31439,7 @@ components:
         - worktree_land_blocked
         - worktree_not_found
         - worktree_unavailable
+        - worktree_unreadable
         - git_state_changed
         - internal_error
         - invalid_json
