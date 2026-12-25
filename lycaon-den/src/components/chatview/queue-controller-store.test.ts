@@ -5,6 +5,7 @@ import { LycaonApiError } from "../../api/http.ts";
 import type { QueueDraft, QueueMutateRequest } from "../../api/types.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { createAppStore } from "../../store/app-state.ts";
+import { stubClient } from "../../test/client-fixture.ts";
 import { createQueueController } from "./queue-controller.ts";
 
 let activeClient: LycaonClient | null = null;
@@ -75,7 +76,7 @@ describe("createQueueController with real store and queue actions", () => {
         return { queue_items: [], hold: entry.hold || entry.arranging, sending: false, revision: entry.revision };
       }),
     };
-    activeClient = client as unknown as LycaonClient;
+    activeClient = stubClient(client);
 
     const [sessionId, setSessionId] = createSignal("chat-a");
     let dispose!: () => void;
@@ -165,7 +166,7 @@ describe("createQueueController with real store and queue actions", () => {
           return { queue_items: initialItems, hold: false, sending: body.op === "send", revision: hostRevision };
         }),
       };
-      activeClient = client as unknown as LycaonClient;
+      activeClient = stubClient(client);
 
       const [sessionId] = createSignal("chat-a");
       let dispose!: () => void;
@@ -249,7 +250,7 @@ describe("createQueueController with real store and queue actions", () => {
         return { queue_items: items, hold: hostArranging, sending: body.op === "send", revision: hostRevision };
       }),
     };
-    activeClient = client as unknown as LycaonClient;
+    activeClient = stubClient(client);
 
     const [sessionId] = createSignal("chat-a");
     let dispose!: () => void;
@@ -312,7 +313,7 @@ describe("createQueueController with real store and queue actions", () => {
         return { queue_items: items, hold: hostArranging, sending: false, revision: hostRevision };
       }),
     };
-    activeClient = client as unknown as LycaonClient;
+    activeClient = stubClient(client);
 
     const [sessionId] = createSignal("chat-a");
     let dispose!: () => void;
@@ -390,7 +391,7 @@ describe("createQueueController with real store and queue actions", () => {
         return { queue_items: items, hold: hostArranging, sending: false, revision: hostRevision };
       }),
     };
-    activeClient = client as unknown as LycaonClient;
+    activeClient = stubClient(client);
 
     const [sessionId] = createSignal("chat-a");
     let dispose!: () => void;
