@@ -65,6 +65,9 @@ const (
 	// ReasonReferenceNotFound is also the answer for a row the actor may not
 	// read, so that a refusal does not tell that it exists.
 	ReasonReferenceNotFound WriteRefusalReason = "reference_not_found"
+	// A service refuses a changed worker that is gone, and a bound below zero.
+	ReasonWorkerNotFound      WriteRefusalReason = "worker_not_found"
+	ReasonInvalidResultsAhead WriteRefusalReason = "invalid_results_ahead"
 )
 
 // WriteAttempt is one row a statement wants to write. Policy lives on Reach;

@@ -81,7 +81,7 @@ func TestDatabaseStopRecordRequestRefusals(t *testing.T) {
 	if rej2.Code != policycode.CommandPlanInvalid {
 		t.Fatalf("Code=%v, want COMMAND_PLAN_INVALID", rej2.Code)
 	}
-	if rej2.Data["database_relation"] != "plan_checks" || rej2.Data["plan_reason"] != "schema_protected" || rej2.Data["plan_row_id"] != "r-1" || rej2.Data["database_trigger"] != "bad_trig" {
+	if rej2.Data["database_relation"] != "plan_checks" || rej2.Data["change_by_schema_object"] != true || rej2.Data["plan_row_id"] != "r-1" || rej2.Data["database_trigger"] != "bad_trig" {
 		t.Fatalf("Data=%v, want full plan refusal fields", rej2.Data)
 	}
 

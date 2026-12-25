@@ -686,6 +686,33 @@ host_facts:
  - name: paintedwolf.database_resolve
    type: bool
    diagnostic: true
+ - name: paintedwolf.change_after_stop
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_by_schema_object
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_conflict_clause
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_form_refused
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_in_ask_mode
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_in_background
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_not_permitted
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_row_unknown
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_value_refused
+   type: bool
+   diagnostic: true
  - name: paintedwolf.database_accepts
    type: list<string>
    diagnostic: true

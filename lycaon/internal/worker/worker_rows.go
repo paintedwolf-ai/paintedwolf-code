@@ -152,17 +152,17 @@ func rowRefusal(r recordrelations.WriteRequest, err error) error {
 	if code, data := policyRefusal(err); !code.IsZero() {
 		return &recordrelations.RequestRefusedError{Relation: r.Relation, Position: r.Position, Code: code, Data: data}
 	}
-	var reason string
+	var reason recordrelations.WriteRefusalReason
 	switch {
 	case errors.Is(err, workerrecords.ErrWorkerNotFound):
-		reason = "worker_not_found"
+		reason = recordrelations.ReasonWorkerNotFound
 	case errors.Is(err, workerrecords.ErrInvalidResultsAhead):
-		reason = "invalid_results_ahead"
+		reason = recordrelations.ReasonInvalidResultsAhead
 	default:
 		return err
 	}
 	id, _ := r.Before["worker_id"].(string)
-	return &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: reason, RowID: id}
+	return &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: string(reason), RowID: id}
 }
 
 // policyRefusal returns the code and facts with which a tool or the policy
