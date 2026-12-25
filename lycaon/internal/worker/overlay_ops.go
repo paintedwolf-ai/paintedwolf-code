@@ -119,6 +119,9 @@ func (s *MergeService) preparePromoteOverlayPlans(
 	if err != nil {
 		return promotePlans{}, nil, out, err
 	}
+	if work.checkpointID != "" {
+		addDroppedChoices(plans.choices, in.Resolutions)
+	}
 	left, err := s.conflictsAfterResolutions(ctx, work, plans)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err

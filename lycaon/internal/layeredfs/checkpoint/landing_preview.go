@@ -167,7 +167,7 @@ func (l *landingPreview) takeFolder(entry, origin ManifestEntry, cur TargetObser
 	if err != nil {
 		return nil, err
 	}
-	message := ""
+	var message string
 	if kept, holds := l.kept.holds.find(l.plan, place); holds {
 		message = fmt.Sprintf("this takes away the folder that %s is in, which stays", kept.Rel)
 	} else {
@@ -203,7 +203,9 @@ func (l *landingPreview) refuseTogether() error {
 		}
 		at := l.evaluated[placed.asked]
 		kept, isKept := l.kept.at.find(l.plan, placed.change.Path)
-		if _, chosen := l.choices[placed.asked]; isKept && !chosen && kept != placed.asked {
+		_, chosen := l.choices[placed.asked]
+		otherSpelling := respells(kept, placed.asked) && l.plan.names.samePlace(l.plan.rooted(kept), l.plan.rooted(placed.asked))
+		if isKept && kept != placed.asked && (!chosen || otherSpelling) {
 			conflict := newConflict(at.entry, at.current, ConflictSharedTarget, fmt.Sprintf("in the project this is the same place as %s, which is kept", kept.Rel))
 			conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget, ResolutionApplyWorker}
 			refused = append(refused, *conflict)

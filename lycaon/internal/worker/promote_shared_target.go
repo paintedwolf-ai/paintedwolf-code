@@ -90,21 +90,29 @@ func (s *MergeService) previewWithChoices(ctx context.Context, work promoteWork,
 	return store, preview, err
 }
 
+// addDroppedChoices records each dropped resolution as kept, even when the worker result does not
+// name it, without overriding an existing choice on the same path.
+func addDroppedChoices(choices map[string]checkpoint.ConflictResolution, resolutions []api.WorkerPromoteResolution) {
+	for _, resolution := range resolutions {
+		if path := strings.TrimSpace(resolution.Path); path != "" && resolution.Action == api.WorkerPromoteResolutionActionDrop {
+			if clean := filepath.ToSlash(filepath.Clean(path)); clean != "." {
+				if _, exists := choices[clean]; !exists {
+					choices[clean] = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionKeepTarget}
+				}
+			}
+		}
+	}
+}
+
 // keptWithResolutions asks the preview which changes stay out because of what the resolutions keep,
-// and states them as drops. It also returns all choices as a checkpoint takes them. expanded are the resolutions with each dropped folder spelled out.
+// and states them as drops. It also returns all choices as a checkpoint takes them; expanded holds
+// the resolutions with each dropped folder spelled out.
 func (s *MergeService) keptWithResolutions(ctx context.Context, work promoteWork, resolutions, expanded []api.WorkerPromoteResolution, allowed map[string]struct{}) (map[string]checkpoint.ConflictResolution, []api.WorkerPromoteResolution, error) {
 	if work.checkpointID == "" || len(resolutions) == 0 {
 		return nil, nil, nil
 	}
 	choices := map[string]checkpoint.ConflictResolution{}
-	for _, resolution := range resolutions {
-		// A dropped path is kept even where the result does not change it.
-		if path := strings.TrimSpace(resolution.Path); path != "" && resolution.Action == api.WorkerPromoteResolutionActionDrop {
-			if clean := filepath.ToSlash(filepath.Clean(path)); clean != "." {
-				choices[clean] = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionKeepTarget}
-			}
-		}
-	}
+	addDroppedChoices(choices, resolutions)
 	for _, resolution := range expanded {
 		path := strings.TrimSpace(resolution.Path)
 		if _, changed := allowed[path]; !changed {
