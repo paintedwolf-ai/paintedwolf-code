@@ -110,7 +110,9 @@ func (r *programRun) recordFileChange(change evidence.FileChange, stored evidenc
 		}
 		origins.add(path, urls, change.Folder)
 	case evidence.FileMoved:
-		origins.move(r.normalizeProvenancePath(change.From[0]), path, change.Folder, stored)
+		if len(change.From) > 0 {
+			origins.move(r.normalizeProvenancePath(change.From[0]), path, change.Folder, stored)
+		}
 	case evidence.FileRemoved:
 		origins.replace(path, nil, change.Folder)
 	}
