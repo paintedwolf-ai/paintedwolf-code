@@ -270,13 +270,18 @@ func owedRowExists(t *testing.T, h *Harness, sessionID string, kind owedresults.
 	return found
 }
 
+// waitForOwedShown waits until every turn that shows a finish has ended. A row
+// closes when its turn opens, and a restart runs an interrupted turn again.
 func waitForOwedShown(t *testing.T, h *Harness, sessionID string, last owedresults.Kind) {
 	t.Helper()
 	testutil.WaitFor(t, "the session is shown what it is owed", func() bool {
 		requireNoFailedTurn(t, h, sessionID)
 		requireTurnsToRun(t, h, sessionID)
+		var waiting int
+		testutil.FailErr(t, "count the turns still to run", h.DB.QueryRowContext(t.Context(),
+			`SELECT count(*) FROM turns WHERE session_id = ? AND status = 'recovering'`, sessionID).Scan(&waiting))
 		_, open := owedCounts(t, h, sessionID)
-		return open == 0 && owedRowExists(t, h, sessionID, last) && sessionQuiescent(t.Context(), h, sessionID)
+		return waiting == 0 && open == 0 && owedRowExists(t, h, sessionID, last) && sessionQuiescent(t.Context(), h, sessionID)
 	})
 }
 
