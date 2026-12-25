@@ -767,6 +767,9 @@ const (
 	// ApiErrorCodeSessionSpendCeilingReached opt-in per-session USD spend ceiling
 	// reached (SSE host_error)
 	ApiErrorCodeSessionSpendCeilingReached ApiErrorCode = "session_spend_ceiling_reached"
+	// ApiErrorCodeSpendingUnreadable what a session has spent could not be read,
+	// so whether its limit allows another model call is unknown; no call was made
+	ApiErrorCodeSpendingUnreadable ApiErrorCode = "spending_unreadable"
 	// ApiErrorCodeCoordinatorNotContinued the host could not continue an accepted
 	// workflow action (SSE host_error)
 	ApiErrorCodeCoordinatorNotContinued ApiErrorCode = "coordinator_not_continued"
@@ -1335,6 +1338,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeSecurityDisabled,
 	ApiErrorCodeGroundingEscalated,
 	ApiErrorCodeSessionSpendCeilingReached,
+	ApiErrorCodeSpendingUnreadable,
 	ApiErrorCodeCoordinatorNotContinued,
 	ApiErrorCodeTurnSettlementPending,
 	ApiErrorCodePromptFileLimit,
@@ -2294,6 +2298,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeMcpProviderUnreachable,
 		ApiErrorCodeMcpConfinementUnavailable,
 		ApiErrorCodeMcpOauthUnavailable,
+		ApiErrorCodeSpendingUnreadable,
 		ApiErrorCodeTurnSettlementPending,
 		ApiErrorCodePromptFileLimit,
 		ApiErrorCodeWorkerWorkspaceUnavailable,

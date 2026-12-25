@@ -25,6 +25,7 @@ const (
 	NoticeCodeProviderUnreachable          NoticeCode = "provider_unreachable"
 	NoticeCodeSessionPreparationFailed     NoticeCode = "session_preparation_failed"
 	NoticeCodeSessionSpendCeilingReached   NoticeCode = "session_spend_ceiling_reached"
+	NoticeCodeSpendingUnreadable           NoticeCode = "spending_unreadable"
 	NoticeCodeThinkingOverrideUnavailable  NoticeCode = "thinking_override_unavailable"
 	NoticeCodeTurnCloseoutToolCall         NoticeCode = "turn_closeout_tool_call"
 	NoticeCodeTurnSettlementPending        NoticeCode = "turn_settlement_pending"

@@ -31630,6 +31630,7 @@ components:
         - security_disabled
         - grounding_escalated
         - session_spend_ceiling_reached
+        - spending_unreadable
         - coordinator_not_continued
         - turn_settlement_pending
         - prompt_file_limit
@@ -32372,6 +32373,7 @@ components:
         - provider_unreachable
         - session_preparation_failed
         - session_spend_ceiling_reached
+        - spending_unreadable
         - thinking_override_unavailable
         - turn_closeout_tool_call
         - turn_settlement_pending

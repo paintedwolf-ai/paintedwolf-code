@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/queue"
 	"github.com/lycaon/lycaon/internal/session"
@@ -244,6 +245,7 @@ type standingBarrierCase struct {
 	name           string
 	hostBlocked    bool
 	execErr        error
+	held           *noticeerr.UnreadError
 	openCheckpoint bool
 	wantExecuted   bool
 	wantStatus     watch.WatchRunStatus
@@ -263,6 +265,13 @@ func TestStandingWatchRunSettlementBarrier(t *testing.T) {
 		{
 			name:         "new_chat_failed",
 			execErr:      errors.New("provider boom"),
+			wantExecuted: true,
+			wantStatus:   watch.RunFailed,
+			wantEnded:    true,
+		},
+		{
+			name:         "new_chat_held",
+			held:         &noticeerr.UnreadError{Fact: "spending", Cause: errors.New("disk I/O error")},
 			wantExecuted: true,
 			wantStatus:   watch.RunFailed,
 			wantEnded:    true,
@@ -340,7 +349,7 @@ func assertStandingWatchBarrier(t *testing.T, tc standingBarrierCase) {
 					uuid.NewString(), sid, testdbseed.DefaultProjectID, clock.Now().UTC().Format(time.RFC3339Nano))
 				testutil.FailErr(t, "insert pending checkpoint", cpErr)
 			}
-			return &promptresult.Result{}, tc.execErr
+			return &promptresult.Result{Unread: tc.held}, tc.execErr
 		},
 		nil, nil, func(context.Context, string) bool { return tc.hostBlocked },
 	)

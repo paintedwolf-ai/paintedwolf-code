@@ -1196,6 +1196,11 @@ values:
     status: 409
     comment: >-
       opt-in per-session USD spend ceiling reached (SSE host_error)
+  - id: spending_unreadable
+    status: 503
+    comment: >-
+      what a session has spent could not be read, so whether its limit allows
+      another model call is unknown; no call was made
   - id: coordinator_not_continued
     status: 409
     comment: the host could not continue an accepted workflow action (SSE host_error)

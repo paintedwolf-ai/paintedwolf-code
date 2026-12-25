@@ -1,7 +1,10 @@
 // Package promptresult names the outcome of running one prompt turn.
 package promptresult
 
-import "github.com/lycaon/lycaon/internal/toolreach"
+import (
+	"github.com/lycaon/lycaon/internal/noticeerr"
+	"github.com/lycaon/lycaon/internal/toolreach"
+)
 
 // Outcome classifies how a prompt turn finished.
 type Outcome string
@@ -149,6 +152,9 @@ type Result struct {
 	// Reach is what the final model request could call. It is
 	// not persisted: a replayed or recovered result carries none.
 	Reach toolreach.Request `json:"-"`
+	// Unread names the fact whose failed read held the turn before its work was
+	// done. It is not persisted either.
+	Unread *noticeerr.UnreadError `json:"-"`
 }
 
 // RequestReach is nil-safe: a missing result reaches nothing.

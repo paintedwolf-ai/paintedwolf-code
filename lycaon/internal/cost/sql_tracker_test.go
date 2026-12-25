@@ -2,10 +2,12 @@ package cost
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/noticeerr"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -241,6 +243,29 @@ func TestSQLTrackerWritesSurviveCanceledCallers(t *testing.T) {
 		`SELECT status FROM llm_calls WHERE id = ?`, event.ID).Scan(&status))
 	if status != "reported" {
 		t.Fatalf("status = %q want reported (a canceled caller must not lose the receipt)", status)
+	}
+}
+
+// Whether a watch is charged for a chat's calls is stored beside the calls. A
+// call may not start while that cannot be read.
+func TestNoReceiptOpensWhileTheChargedRunCannotBeRead(t *testing.T) {
+	event := UsageEvent{ID: "call-1", SessionID: "s1", ProviderID: "p", Model: "m", Caller: CallerCoordinator}
+	for name, breakReads := range map[string]func(db.Handle) error{
+		"run": func(h db.Handle) error {
+			_, err := h.ExecContext(t.Context(), `DROP TABLE watch_run_charges`)
+			return err
+		},
+		"store": func(h db.Handle) error { return h.Close() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			tracker, sqlDB := newTestTracker(t, fixedPricer{})
+			testutil.FailErr(t, "break the store", breakReads(sqlDB))
+			id, err := OpenReceipt(t.Context(), tracker, event)
+			var unread *noticeerr.UnreadError
+			if id != "" || !errors.As(err, &unread) || errors.Is(err, ErrWatchAccounting) {
+				t.Fatalf("receipt = %q, %v, want spending that is not known", id, err)
+			}
+		})
 	}
 }
 
