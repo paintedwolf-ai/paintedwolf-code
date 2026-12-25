@@ -226,16 +226,15 @@ def remove_tree(candidate: Path) -> None:
     candidate.rmdir()
 
 
-def remove_unleased(candidate: Path, killed: frozenset = frozenset()) -> None:
+def remove_released(candidate: Path, killed: frozenset = frozenset()) -> None:
+    """Remove a run that no process holds. Its lease file is the proof that a run made it.
+
+    The root can be the top of a volume, where an application under test also keeps folders.
+    """
     if candidate.is_symlink() or not candidate.is_dir():
         return
     try:
         descriptor = os.open(candidate / ".lease", os.O_RDWR | os.O_NOFOLLOW)
-    except FileNotFoundError:
-        # Creation leases under the collection lock held here, so no run owns this
-        # directory: its creation stopped partway.
-        remove_tree(candidate)
-        return
     except OSError:
         return
     with os.fdopen(descriptor, "r+") as lease:
@@ -255,7 +254,7 @@ def prune(root: Path, candidate: Path | None = None, killed: frozenset = frozens
         for path in [candidate] if candidate is not None else root.iterdir():
             # What cannot be removed stays for a later prune: leftovers must not fail a new run.
             try:
-                remove_unleased(path, killed)
+                remove_released(path, killed)
             except (OSError, subprocess.SubprocessError) as failure:
                 print(f"test-run-lease: keeping {path}: {failure}", file=sys.stderr)
 
