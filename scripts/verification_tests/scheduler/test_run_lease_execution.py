@@ -475,7 +475,7 @@ class PruneExecution(unittest.TestCase):
         stale = self.run_dir("go-test.lease.stale")
         mount = mounted_run / place
         mount.chmod(0o500)
-        self.addCleanup(mount.chmod, 0o700)
+        self.addCleanup(lambda p=mount: p.exists() and p.chmod(0o700))
         lstat, held = os.lstat, os.lstat(mount)
 
         def fake(path, **arguments):
