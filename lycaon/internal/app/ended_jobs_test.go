@@ -38,7 +38,9 @@ func endRound(t *testing.T, jobs *worker.SQLStore, claimed *api.WorkerTask, stat
 }
 
 // However a job ends, its question and its wait end in the same transaction.
-// When that transaction is refused, all three stay as they were.
+// When that transaction is refused, all three stay as they were. A round that
+// completes with an open question waits for the answer instead of ending, so
+// there only the wait can be left.
 func TestNothingOfAnEndedJobStaysOpen(t *testing.T) {
 	for _, status := range api.WorkerStatusTerminalValues() {
 		t.Run(string(status), func(t *testing.T) {
@@ -46,12 +48,15 @@ func TestNothingOfAnEndedJobStaysOpen(t *testing.T) {
 			jobs, queries := worker.NewSQLStore(store), db.New(store)
 			startRound(t, store, api.WorkerTask{ID: "job"}, nil)
 			claimed := claimRound(t, jobs)
-			_, err := sessiondecisions.NewSQL(store).Put(ctx, api.WorkerDecisionRequest{
-				ChildSessionID: "child-job", WorkerID: "job", Question: "Which format?", Options: []string{"first", "second"},
-				BlockerClass: api.WorkerBlockerDecision,
-			})
-			testutil.FailErr(t, "ask for a decision", err)
-			_, err = store.ExecContext(ctx, `INSERT INTO wait_leases
+			asks := status != api.WorkerStatusComplete
+			if asks {
+				_, err := sessiondecisions.NewSQL(store).Put(ctx, api.WorkerDecisionRequest{
+					ChildSessionID: "child-job", WorkerID: "job", Question: "Which format?", Options: []string{"first", "second"},
+					BlockerClass: api.WorkerBlockerDecision,
+				})
+				testutil.FailErr(t, "ask for a decision", err)
+			}
+			_, err := store.ExecContext(ctx, `INSERT INTO wait_leases
 				(id, session_id, project_id, worker_job_id, tool_call_id, profile_id, status, until_complete, conditions_json, created_at, updated_at)
 				VALUES ('wait', 'child-job', ?, 'job', 'call', 'profile', 'armed', 0, '[]', '2026-05-01T10:00:00Z', '2026-05-01T10:00:00Z')`,
 				testdbseed.DefaultProjectID)
@@ -68,7 +73,7 @@ func TestNothingOfAnEndedJobStaysOpen(t *testing.T) {
 				requirements, _, err := coordinatorReaders(store).Requirements(ctx, recordrelations.Request{Equal: map[string]any{"kind": "decision"}})
 				testutil.FailErr(t, "read requirement", err)
 				open := slices.ContainsFunc(requirements, func(r recordrelations.RequirementsRow) bool { return r.State == string(questionledgers.ReqOpen) })
-				if ended := api.WorkerStatus(row.Status).IsTerminal(); ended == want || asked != want || armed != want || open != want {
+				if ended := api.WorkerStatus(row.Status).IsTerminal(); ended == want || armed != want || asked != (want && asks) || open != (want && asks) {
 					t.Fatalf("job ended = %v, decision kept = %v, wait armed = %v, requirement open = %v; want open = %v", ended, asked, armed, open, want)
 				}
 			}
