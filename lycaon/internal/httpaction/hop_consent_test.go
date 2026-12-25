@@ -90,7 +90,7 @@ func TestSecondHopAdmissionFailureStaysOutsideTransport(t *testing.T) {
 				}
 				return nil
 			}}
-			resp, _, err := send(t.Context(), Deps{}, tools.ToolContext{}, spec, out, nil, nil, secretcap.TokenJarRequest{}, func(netip.Addr, uint16) bool { return true }, 0, ExchangeOptions{})
+			resp, _, err := send(t.Context(), Deps{}, tools.ToolContext{}, spec, out, nil, nil, secretcap.TokenJarRequest{}, func(netip.Addr, uint16) bool { return true }, outboundhttp.TimeLimit{}, ExchangeOptions{})
 			if !errors.Is(err, tc.fault) {
 				t.Fatalf("wrong failure at second admission: %v", err)
 			}

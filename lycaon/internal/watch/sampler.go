@@ -494,7 +494,7 @@ func probeHTTPReady(ctx context.Context, grp *probeGroup) probeOutcome {
 		Class:        egressclass.AgentHTTPRequest,
 		Method:       method,
 		URL:          cond.URL,
-		Timeout:      2 * time.Second,
+		Timeout:      outboundhttp.Within(2 * time.Second),
 		Redirects:    outboundhttp.RedirectNone,
 		DiscardBody:  true,
 		AllowAddress: samplerLoopbackPolicy(grp.authority),

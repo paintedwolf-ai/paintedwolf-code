@@ -19,7 +19,7 @@ func brokerDecisionCallback(cmd confine.EgressCommand, ep egressproxy.Endpoint, 
 	if !cmddiag.Enabled() {
 		return
 	}
-	dest := strings.ToLower(strings.TrimSpace(ep.Host))
+	dest := ep.Host.String()
 	if dest != "" && ep.Port > 0 {
 		dest = net.JoinHostPort(dest, strconv.Itoa(int(ep.Port)))
 	}
@@ -96,7 +96,7 @@ func observeBrokerConnectionWEA(cmd confine.EgressCommand, ep egressproxy.Endpoi
 		return false
 	}
 	sess := strings.TrimSpace(cmd.SessionID)
-	host := strings.ToLower(strings.TrimSpace(ep.Host))
+	host := ep.Host.String()
 	if sess == "" || host == "" {
 		return false
 	}

@@ -158,7 +158,7 @@ func checkInstalledSessionOutboundHTTP(t *testing.T, rt execution.Runtime, svc *
 			return false
 		}
 		return ep.RequestPath == "/submit" && ep.RequestMethod == http.MethodPost &&
-			(ep.Host == allowedURL.Hostname() || ep.Host == allowedURL.Host)
+			(ep.Host.String() == allowedURL.Hostname() || ep.Host.String() == allowedURL.Host)
 	})
 	t.Cleanup(func() { confine.SetEgressResolver(nil) })
 	_ = deniedURL

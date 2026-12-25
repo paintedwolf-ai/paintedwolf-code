@@ -6,6 +6,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/hostscope"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -142,7 +143,7 @@ func TestHTTPReadinessDenialIsTerminalStructuredOutcome(t *testing.T) {
 	testutil.FailErr(t, "parse denied readiness server", err)
 	portNumber, err := strconv.Atoi(target.Port())
 	testutil.FailErr(t, "parse denied readiness port", err)
-	confine.SetEgressRuleEvaluator(func(context.Context, confine.EgressCommand, string) confine.EgressRuleResult {
+	confine.SetEgressRuleEvaluator(func(context.Context, confine.EgressCommand, hostscope.Host) confine.EgressRuleResult {
 		return confine.EgressRuleResult{Effect: confine.EgressRuleAsk, Pattern: "denied.test"}
 	})
 	t.Cleanup(func() { confine.SetEgressRuleEvaluator(nil) })

@@ -148,7 +148,7 @@ func TestDoStartsIODeadlineAfterApprovalPause(t *testing.T) {
 	ctx := hitl.WithStopContext(turnCtx, stopCtx)
 
 	response, err := Do(ctx, Request{
-		URL: server.URL, Timeout: time.Second, AllowAddress: allowLoopback,
+		URL: server.URL, Timeout: Within(time.Second), AllowAddress: allowLoopback,
 		BeforeHop: func(context.Context, *url.URL) error {
 			<-turnCtx.Done()
 			return nil
@@ -219,7 +219,7 @@ func TestDoUsesOneNetworkTimeoutAcrossRedirects(t *testing.T) {
 	t.Cleanup(server.Close)
 	_, err := Do(t.Context(), Request{
 		URL: server.URL + "/first", Redirects: RedirectSafe,
-		Timeout: time.Minute, AllowAddress: allowLoopback,
+		Timeout: Within(time.Minute), AllowAddress: allowLoopback,
 		clock: func() time.Time {
 			mu.Lock()
 			defer mu.Unlock()

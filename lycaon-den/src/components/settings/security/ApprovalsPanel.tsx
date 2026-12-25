@@ -81,10 +81,10 @@ export function ApprovalsPanel(props: Props) {
   };
 
   const rejectedParts = (): ApprovalOverlayRejectedRow[] =>
-    projectLocal() ? props.settingsStore.state.approvals?.rejected ?? [] : [];
+    props.settingsStore.state.approvals?.rejected ?? [];
 
-  // The host refuses to save over parts it could not apply.
-  const editingLocked = () => busy() || rejectedParts().length > 0;
+  // The host refuses to save over project parts it could not apply.
+  const editingLocked = () => busy() || (projectLocal() && rejectedParts().length > 0);
 
   const projectOverrideEnabled = (): boolean => {
     const sources = props.settingsStore.state.approvals?.field_sources;
@@ -221,9 +221,9 @@ export function ApprovalsPanel(props: Props) {
     <Show when={rejectedParts().length > 0}>
       <section class="den-approvals-block" role="alert" data-testid="approval-rejected">
         <h3 class="den-settings-overline">
-          {APPROVALS_SETTINGS_COPY.rejectedHeading}
+          {projectLocal() ? APPROVALS_SETTINGS_COPY.rejectedHeading : APPROVALS_SETTINGS_COPY.deviceRejectedHeading}
         </h3>
-        <p class="den-settings-hint">{APPROVALS_SETTINGS_COPY.rejectedHint}</p>
+        <p class="den-settings-hint">{projectLocal() ? APPROVALS_SETTINGS_COPY.rejectedHint : APPROVALS_SETTINGS_COPY.deviceRejectedHint}</p>
         <ul class="den-approval-policy-list">
           <For each={rejectedParts()}>
             {(row, index) => (
@@ -401,10 +401,10 @@ export function ApprovalsPanel(props: Props) {
           class="den-approvals-ask"
           data-testid="approvals-panel-ask"
         >
+          {rejectedSection()}
           <Show when={projectLocal()}
             fallback={askEditors()}
           >
-            {rejectedSection()}
             <ProjectSettingsOverrideControl
               settingsPath={PROJECT_SETTINGS_OVERLAY_COPY.settingsPath.approvals}
               enabled={projectOverrideEnabled()}

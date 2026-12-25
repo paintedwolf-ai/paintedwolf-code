@@ -35,7 +35,7 @@ func HTTPDestination(u *url.URL) (id, label string) {
 		return "", ""
 	}
 	origin := egress.HTTPOrigin(u)
-	return DestinationKey(strings.ToLower(strings.TrimSpace(u.Hostname())), origin), origin
+	return DestinationKey(egress.HTTPHost(u), origin), origin
 }
 
 // UnixDestination identifies the retained local service independently of its URL host.

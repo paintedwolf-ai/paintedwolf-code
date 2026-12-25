@@ -4,7 +4,18 @@ import (
 	"net"
 	"net/url"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/hostscope"
 )
+
+// HTTPHost returns the normalized host of u for HTTP destination identity.
+func HTTPHost(u *url.URL) string {
+	raw := strings.TrimSpace(u.Hostname())
+	if host, err := hostscope.ParseHost(raw); err == nil {
+		return host.String()
+	}
+	return strings.ToLower(raw)
+}
 
 // HTTPOrigin is the scheme, host and effective port that identify an HTTP destination.
 func HTTPOrigin(u *url.URL) string {
@@ -12,7 +23,7 @@ func HTTPOrigin(u *url.URL) string {
 		return ""
 	}
 	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
-	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	host := HTTPHost(u)
 	port := strings.TrimSpace(u.Port())
 	if port == "" {
 		switch scheme {

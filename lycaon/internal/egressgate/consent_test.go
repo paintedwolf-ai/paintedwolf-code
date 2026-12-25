@@ -32,6 +32,7 @@ func TestHTTPConsentIsBoundToOriginOnEveryHop(t *testing.T) {
 		{"https://service.test:444/profile", false},
 		{"https://other.test/profile", false},
 		{"https://SERVICE.test/profile", true},
+		{"https://service.test./profile", true},
 	} {
 		called := false
 		confine.SetEgressResolver(func(ctx context.Context, _ confine.EgressCommand, endpoint egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
@@ -41,7 +42,7 @@ func TestHTTPConsentIsBoundToOriginOnEveryHop(t *testing.T) {
 			}
 			return true
 		})
-		command := confine.EgressCommand{SessionID: "consent-test", ToolCallID: []string{"first", "scheme", "port", "host", "case"}[i]}
+		command := confine.EgressCommand{SessionID: "consent-test", ToolCallID: []string{"first", "scheme", "port", "host", "case", "rooted"}[i]}
 		attributed := WithAttribution(ctx, command)
 		next, err := url.Parse(hop.address)
 		testutil.FailErr(t, "parse next hop", err)

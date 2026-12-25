@@ -292,7 +292,7 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 			opts.Output.protect(jar.Store.Values()...)
 		}
 	}
-	resp, listenerFact, err := send(ctx, deps, tctx, spec, outbound, jar, tokenJar, tokenJarReq, allowAddress, durationArg(args["timeout_ms"]), opts)
+	resp, listenerFact, err := send(ctx, deps, tctx, spec, outbound, jar, tokenJar, tokenJarReq, allowAddress, timeLimitArg(args["timeout_ms"]), opts)
 	if jar != nil {
 		opts.Output.protect(jar.Store.Changes().Values()...)
 	}
@@ -424,7 +424,7 @@ func parseRequestSpec(ctx context.Context, boundary *sandbox.Boundary, tctx tool
 func send(
 	ctx context.Context, deps Deps, tctx tools.ToolContext, spec requestSpec, outbound outboundRequest,
 	jar *secretcap.CookieJar, tokenJar *secretcap.TokenJar, tokenJarReq secretcap.TokenJarRequest,
-	allowAddress func(netip.Addr, uint16) bool, timeout time.Duration, opts ExchangeOptions,
+	allowAddress func(netip.Addr, uint16) bool, timeout outboundhttp.TimeLimit, opts ExchangeOptions,
 ) (outboundhttp.Response, *api.LoopbackListenerFact, error) {
 	var loopbackObs loopbackHopObservation
 	var headerDelivery, bodyDelivery *secretcap.PreparedDelivery

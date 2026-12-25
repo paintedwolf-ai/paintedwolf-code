@@ -78,9 +78,14 @@ func TestEgressUsesEffectiveProjectApprovalConfig(t *testing.T) {
 	})
 	t.Cleanup(func() { confine.SetEgressResolver(nil) })
 
-	if !confine.DecideAttributedHTTPRequest(t.Context(), confine.EgressCommand{
+	httpEP := func(host string) egressproxy.Endpoint {
+		ep, err := egressproxy.ParseHTTPEndpoint(host, egressproxy.TransportHTTPRequest)
+		testutil.FailErr(t, "parse endpoint", err)
+		return ep
+	}
+	if !confine.DecideAttributedEndpoint(t.Context(), confine.EgressCommand{
 		SessionID: "global-balanced",
-	}, "content.global.test", "", "") {
+	}, httpEP("content.global.test")) {
 		t.Fatal("global Balanced host was denied")
 	}
 	if asks.Load() != 0 {
@@ -88,13 +93,13 @@ func TestEgressUsesEffectiveProjectApprovalConfig(t *testing.T) {
 	}
 
 	projectCmd := confine.EgressCommand{SessionID: "project-strict", ProjectDir: projectDir}
-	if !confine.DecideAttributedHTTPRequest(t.Context(), projectCmd, "content.project.test", "", "") {
+	if !confine.DecideAttributedEndpoint(t.Context(), projectCmd, httpEP("content.project.test")) {
 		t.Fatal("approved project Strict host was denied")
 	}
 	if asks.Load() != 1 {
 		t.Fatalf("project Strict asks = %d, want 1", asks.Load())
 	}
-	if confine.DecideAttributedHTTPRequest(t.Context(), projectCmd, "managed.blocked.test", "", "") {
+	if confine.DecideAttributedEndpoint(t.Context(), projectCmd, httpEP("managed.blocked.test")) {
 		t.Fatal("extension host deny rule was ignored")
 	}
 	rows, err := authzStore.ListEvents(t.Context(), projectCmd.SessionID)
@@ -109,7 +114,7 @@ func TestEgressUsesEffectiveProjectApprovalConfig(t *testing.T) {
 	if len(detail.ApprovalRules) != 1 || detail.ApprovalRules[0].UnitID != "approvals/rules/managed-host" {
 		t.Fatalf("approval rule provenance = %#v", detail.ApprovalRules)
 	}
-	if confine.DecideAttributedHTTPRequest(t.Context(), projectCmd, "blocked.project.test", "", "") {
+	if confine.DecideAttributedEndpoint(t.Context(), projectCmd, httpEP("blocked.project.test")) {
 		t.Fatal("project host deny rule was ignored")
 	}
 	if asks.Load() != 1 {

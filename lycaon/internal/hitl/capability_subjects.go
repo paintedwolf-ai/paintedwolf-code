@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/hostscope"
 	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/socketref"
-	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
 // SocketSubject is the canonical AF_UNIX socket grant subject, preserving
@@ -198,15 +197,17 @@ type HostSubject struct {
 // HostSubjectFromPattern parses a host or host:port tunnel pattern into a HostSubject.
 func HostSubjectFromPattern(raw string) HostSubject {
 	site, port := hostscope.SplitTunnelPattern(raw)
-	return HostSubject{
-		Pattern: strings.ToLower(strings.TrimSpace(site)),
-		Port:    int(port),
+	subject := HostSubject{Pattern: strings.TrimSpace(site), Port: int(port)}
+	if pattern, err := hostscope.ParsePattern(site); err == nil {
+		subject.Pattern = pattern.String()
 	}
+	return subject
 }
 
-// Valid reports whether the host pattern is non-empty and the port is in range.
+// Valid reports whether the pattern names hosts and the port is in range.
 func (h HostSubject) Valid() bool {
-	return strings.TrimSpace(h.Pattern) != "" && h.Port >= 0 && h.Port <= 65535
+	_, err := hostscope.ParsePattern(h.Pattern)
+	return err == nil && h.Port >= 0 && h.Port <= 65535
 }
 
 // Key returns the canonical destination key for this host subject.
@@ -222,18 +223,15 @@ func (h HostSubject) Key() string {
 }
 
 // Matches reports whether this host subject covers the given destination host, port, and tunnel mode.
-func (h HostSubject) Matches(host string, port int, opaque bool) bool {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" || !h.Valid() {
+func (h HostSubject) Matches(host hostscope.Host, port int, opaque bool) bool {
+	pattern, err := hostscope.ParsePattern(h.Pattern)
+	if err != nil || !pattern.Matches(host) {
 		return false
 	}
 	if opaque {
-		return h.Port != 0 && h.Port == port && matchHostSubjectPattern(h.Pattern, host)
+		return h.Port != 0 && h.Port == port
 	}
-	if h.Port != 0 {
-		return false
-	}
-	return matchHostSubjectPattern(h.Pattern, host)
+	return h.Port == 0
 }
 
 // Clone returns a heap copy of h, or nil when h is nil.
@@ -243,25 +241,6 @@ func (h *HostSubject) Clone() *HostSubject {
 	}
 	cp := *h
 	return &cp
-}
-
-func matchHostSubjectPattern(pattern, host string) bool {
-	pattern = strings.ToLower(strings.TrimSpace(pattern))
-	switch pattern {
-	case "":
-		return false
-	case "*":
-		return true
-	case host:
-		return true
-	}
-	if suffix, ok := strings.CutPrefix(pattern, "*."); ok {
-		return host == suffix || strings.HasSuffix(host, "."+suffix)
-	}
-	if suffix, ok := strings.CutPrefix(pattern, "."); ok {
-		return host == suffix || strings.HasSuffix(host, "."+suffix)
-	}
-	return pathglob.Match(pattern, host)
 }
 
 // SocketOncePermitKey returns the one-use store key for a socket permit grant.

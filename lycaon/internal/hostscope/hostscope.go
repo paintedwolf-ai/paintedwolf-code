@@ -1,23 +1,21 @@
-// Package hostscope derives host-lease boundaries and their display text.
+// Package hostscope declares the spelling of hosts and host patterns, and derives
+// host-lease boundaries and their display text.
 package hostscope
 
 import (
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 
 	"golang.org/x/net/publicsuffix"
 )
 
-// Pattern returns a host's registrable site pattern.
-func Pattern(host string) string {
-	h := strings.ToLower(strings.TrimSpace(host))
-	h = strings.Trim(h, "[]")
-	if h == "" {
-		return ""
-	}
+// SitePattern returns a host's registrable site pattern.
+func SitePattern(host Host) string {
+	h := host.String()
 	// An address has nothing above it to widen into.
-	if net.ParseIP(h) != nil {
+	if _, err := netip.ParseAddr(h); err == nil {
 		return h
 	}
 	// A single label — localhost, a container alias — has no registrable parent.
@@ -33,8 +31,8 @@ func Pattern(host string) string {
 }
 
 // TunnelPattern retains the port because opaque tunnel protocols are unobserved.
-func TunnelPattern(host string, port uint16) string {
-	site := Pattern(host)
+func TunnelPattern(host Host, port uint16) string {
+	site := SitePattern(host)
 	if site == "" || port == 0 {
 		return site
 	}
@@ -70,8 +68,8 @@ func Coverage(pattern string) string {
 }
 
 // AllowLine describes the host range derived from the lease pattern.
-func AllowLine(host string) string {
-	pattern := Pattern(host)
+func AllowLine(host Host) string {
+	pattern := SitePattern(host)
 	if domain, ok := strings.CutPrefix(pattern, "*."); ok {
 		return "connections to " + domain + " and its subdomains"
 	}

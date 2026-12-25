@@ -527,6 +527,24 @@ func TestCatalogSQLiteAdmissionInvariant(t *testing.T) {
 	}
 }
 
+func TestHijackedReaderInvariant(t *testing.T) {
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "hijacked-reader-is-kept")
+	for _, tc := range []struct {
+		body string
+		want invariantstest.Outcome
+	}{
+		{"conn, early, err := h.Hijack(); _, _, _ = conn, early, err", invariantstest.Passes},
+		{"conn, _, err := h.Hijack(); _, _ = conn, err", invariantstest.Violates},
+		{"h.Hijack()", invariantstest.Violates},
+	} {
+		files := map[string]string{
+			"lycaon/internal/connio/connio.go": "package connio\nfunc EarlyReader(){}\n",
+			"lycaon/internal/proxy/proxy.go":   "package proxy\nimport \"net/http\"\nfunc serve(h http.Hijacker){" + tc.body + "}\n",
+		}
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 0)
+	}
+}
+
 func TestPreOpenDescriptorAdmissionOrdering(t *testing.T) {
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "descriptor-open-after-admission-StartPTY")
 	for _, tc := range []struct {

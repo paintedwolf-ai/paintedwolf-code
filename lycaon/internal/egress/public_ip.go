@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+
+	"github.com/lycaon/lycaon/internal/hostscope"
 )
 
 // DestinationDeniedError reports a destination policy refusal.
@@ -135,6 +137,9 @@ func resolveIPsWithPolicy(ctx context.Context, host string, allow func(netip.Add
 			return nil, &DestinationDeniedError{Reason: fmt.Sprintf("blocked: %s is not an allowed address", host)}
 		}
 		return []netip.Addr{lit}, nil
+	}
+	if err := hostscope.RefuseNumericHost(host); err != nil {
+		return nil, &DestinationDeniedError{Reason: "blocked: " + err.Error(), Cause: err}
 	}
 	ips, err := lookup(ctx, "ip", host)
 	if err != nil {

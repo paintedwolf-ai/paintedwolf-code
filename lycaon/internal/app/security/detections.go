@@ -94,11 +94,11 @@ func (a egressDetectionAdapter) Match(observation confine.EgressDetectionObserva
 		return confine.EgressDetectionCitation{}, false
 	}
 	destinationIP := ""
-	if addr, err := netip.ParseAddr(observation.Endpoint.Host); err == nil {
+	if addr, err := netip.ParseAddr(observation.Endpoint.Host.String()); err == nil {
 		destinationIP = addr.String()
 	}
 	m, ok := source.Match(detectionpack.EgressObservation{
-		DestinationHostname: observation.Endpoint.Host,
+		DestinationHostname: observation.Endpoint.Host.String(),
 		DestinationPort:     observation.Endpoint.Port,
 		DestinationIP:       destinationIP,
 		Transport:           string(observation.Endpoint.Transport),

@@ -338,7 +338,7 @@ func TestCurlLoopbackAndEgressAuthority(t *testing.T) {
 	release := confine.SetEgressResolver(func(_ context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
 		mu.Lock()
 		defer mu.Unlock()
-		endpoint := net.JoinHostPort(ep.Host, fmt.Sprint(ep.Port))
+		endpoint := net.JoinHostPort(ep.Host.String(), fmt.Sprint(ep.Port))
 		asked = append(asked, endpoint)
 		return allow[endpoint]
 	})
@@ -669,7 +669,7 @@ func (f *curlRedirectFixture) installAskResolver(t *testing.T) *askResolverState
 	state := &askResolverState{allow: map[string]bool{}}
 	confine.SetEgressPosture(confine.PostureAsk)
 	release := confine.SetEgressResolver(func(ctx context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
-		endpoint := net.JoinHostPort(ep.Host, fmt.Sprint(ep.Port))
+		endpoint := net.JoinHostPort(ep.Host.String(), fmt.Sprint(ep.Port))
 		state.mu.Lock()
 		shouldCancel := state.cancelTarget == endpoint
 		ok := state.allow[endpoint]

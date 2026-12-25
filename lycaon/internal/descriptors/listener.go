@@ -5,6 +5,8 @@ import (
 	"net"
 	"sync"
 	"syscall"
+
+	"github.com/lycaon/lycaon/internal/connio"
 )
 
 type listener struct {
@@ -69,10 +71,7 @@ func (c *admittedConn) Close() error {
 // CloseWrite preserves TCP half-close for full-duplex protocol relays. The
 // descriptor remains owned until the entire connection closes.
 func (c *admittedConn) CloseWrite() error {
-	if half, ok := c.Conn.(interface{ CloseWrite() error }); ok {
-		return half.CloseWrite()
-	}
-	return nil
+	return connio.CloseWrite(c.Conn)
 }
 
 type controlKey struct{}

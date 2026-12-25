@@ -451,7 +451,7 @@ func primarySSHDestination(urls []string) (dest, host string, port uint16) {
 			}
 		}
 		if ep, err := egressproxy.ParseTCPEndpoint(h, p); err == nil {
-			return ep.DialAddr(), ep.Host, ep.Port
+			return ep.DialAddr(), ep.Host.String(), ep.Port
 		}
 		return net.JoinHostPort(h, strconv.Itoa(int(p))), h, p
 	}
@@ -542,7 +542,12 @@ func authorizeRemote(ctx context.Context, p Prepared, dir, rawURL string, push b
 		}
 		return admitLocalRepository(ctx, p, local, push, admitted)
 	}
-	if err := egressgate.AwaitTransport(ctx, remoteTransport(rawURL, host)); err != nil {
+	ep, err := remoteTransport(rawURL, host)
+	if err != nil {
+		writeLine(stderr, fmt.Sprintf("fatal: %s: %s [COMMAND_OPERAND_INVALID]", p.command.spec.Name, err))
+		return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{"command": p.command.spec.Name, "word": host, "expected": "a host name or an IP address", "reason": err.Error()}}
+	}
+	if err := egressgate.AwaitTransport(ctx, ep); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
@@ -582,7 +587,7 @@ func attributeRemotes(ctx context.Context, p Prepared, tc tools.ToolContext, dir
 // remoteTransport is the mediated connection Git opens for a network remote:
 // a CONNECT tunnel for HTTPS, a proxied request for HTTP, and a SOCKS stream
 // for SSH and the Git protocol.
-func remoteTransport(rawURL, host string) egressproxy.Endpoint {
+func remoteTransport(rawURL, host string) (egressproxy.Endpoint, error) {
 	transport, port := egressproxy.TransportSocksTCP, "22"
 	if strings.Contains(rawURL, "://") {
 		u, err := url.Parse(rawURL)
@@ -600,11 +605,7 @@ func remoteTransport(rawURL, host string) egressproxy.Endpoint {
 			}
 		}
 	}
-	ep, err := egressproxy.ParseHTTPEndpoint(net.JoinHostPort(host, port), transport)
-	if err != nil {
-		return egressproxy.Endpoint{Transport: transport, Host: host}
-	}
-	return ep
+	return egressproxy.ParseHTTPEndpoint(net.JoinHostPort(host, port), transport)
 }
 
 func remoteNetworkHost(rawURL string) string {

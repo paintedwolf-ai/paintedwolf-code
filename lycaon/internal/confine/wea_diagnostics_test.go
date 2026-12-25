@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 )
 
 func TestObserveBrokerConnectionWEAHookAndZeroAllocWhenUnset(t *testing.T) {
@@ -13,7 +14,7 @@ func TestObserveBrokerConnectionWEAHookAndZeroAllocWhenUnset(t *testing.T) {
 		ActionID:   "act-broker-1",
 		ToolCallID: "call-broker-1",
 	}
-	ep := egressproxy.Endpoint{Host: "fixture.invalid", Port: 443}
+	ep := egressproxy.Endpoint{Host: hosttest.Host("fixture.invalid"), Port: 443}
 
 	// 1. Unset: 0 allocs/op, returns false.
 	restore := SetBrokerConnectionObserver(nil)
@@ -43,7 +44,7 @@ func TestObserveBrokerConnectionWEAHookAndZeroAllocWhenUnset(t *testing.T) {
 	if !observeBrokerConnectionWEA(cmd, ep) {
 		t.Fatal("expected true when broker connection observer is installed")
 	}
-	if calls != 1 || gotCmd.SessionID != cmd.SessionID || gotCmd.ActionID != cmd.ActionID || gotEP.Host != ep.Host || gotEP.Port != ep.Port {
+	if calls != 1 || gotCmd.SessionID != cmd.SessionID || gotCmd.ActionID != cmd.ActionID || gotEP.Host.String() != ep.Host.String() || gotEP.Port != ep.Port {
 		t.Fatalf("unexpected forwarded event: calls=%d cmd=%+v ep=%+v", calls, gotCmd, gotEP)
 	}
 }

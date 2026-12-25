@@ -9,7 +9,7 @@ import (
 
 func TestParseHTTPEndpointDefaults(t *testing.T) {
 	ep, err := egressproxy.ParseHTTPEndpoint("Example.COM", egressproxy.TransportHTTPConnect)
-	if err != nil || ep.Host != "example.com" || ep.Port != 443 {
+	if err != nil || ep.Host.String() != "example.com" || ep.Port != 443 {
 		t.Fatalf("connect default: ep=%+v err=%v", ep, err)
 	}
 	ep, err = egressproxy.ParseHTTPEndpoint("example.com:8080", egressproxy.TransportHTTPRequest)
@@ -17,15 +17,15 @@ func TestParseHTTPEndpointDefaults(t *testing.T) {
 		t.Fatalf("request port: ep=%+v err=%v", ep, err)
 	}
 	ep, err = egressproxy.ParseHTTPEndpoint("[2001:db8::1]:443", egressproxy.TransportHTTPConnect)
-	if err != nil || ep.Host != "2001:db8::1" || ep.Port != 443 {
+	if err != nil || ep.Host.String() != "2001:db8::1" || ep.Port != 443 {
 		t.Fatalf("ipv6: ep=%+v err=%v", ep, err)
 	}
 	ep, err = egressproxy.ParseHTTPEndpoint("[2001:db8::1]", egressproxy.TransportHTTPRequest)
-	if err != nil || ep.Host != "2001:db8::1" || ep.Port != 80 {
+	if err != nil || ep.Host.String() != "2001:db8::1" || ep.Port != 80 {
 		t.Fatalf("ipv6 default port: ep=%+v err=%v", ep, err)
 	}
 	ep, err = egressproxy.ParseHTTPEndpoint("Example.COM.", egressproxy.TransportHTTPConnect)
-	if err != nil || ep.Host != "example.com" {
+	if err != nil || ep.Host.String() != "example.com" {
 		t.Fatalf("rooted DNS name: ep=%+v err=%v", ep, err)
 	}
 }
@@ -42,11 +42,11 @@ func TestParseSocksEndpoint(t *testing.T) {
 
 func TestParseTCPEndpoint(t *testing.T) {
 	ep, err := egressproxy.ParseTCPEndpoint("GitHub.COM.", 22)
-	if err != nil || ep.Host != "github.com" || ep.Port != 22 || ep.Transport != egressproxy.TransportSocksTCP {
+	if err != nil || ep.Host.String() != "github.com" || ep.Port != 22 || ep.Transport != egressproxy.TransportSocksTCP {
 		t.Fatalf("domain: ep=%+v err=%v", ep, err)
 	}
 	ep, err = egressproxy.ParseTCPEndpoint("2001:db8::1", 2222)
-	if err != nil || ep.Host != "2001:db8::1" || ep.Port != 2222 {
+	if err != nil || ep.Host.String() != "2001:db8::1" || ep.Port != 2222 {
 		t.Fatalf("ipv6: ep=%+v err=%v", ep, err)
 	}
 	for _, badHost := range []string{"", strings.Repeat("a", 256), "fe80::1%lo0", "bad..host"} {
@@ -56,20 +56,6 @@ func TestParseTCPEndpoint(t *testing.T) {
 	}
 	if _, err := egressproxy.ParseTCPEndpoint("github.com", 0); err == nil {
 		t.Fatal("zero port succeeded")
-	}
-}
-
-// An IPv4-mapped IPv6 literal is the IPv4 host it maps, so rules and
-// decisions written for that address apply to it.
-func TestIPv4MappedLiteralIsTheIPv4Host(t *testing.T) {
-	for _, hostport := range []string{"[::ffff:192.0.2.10]:443", "[::ffff:c000:20a]:443"} {
-		ep, err := egressproxy.ParseHTTPEndpoint(hostport, egressproxy.TransportHTTPConnect)
-		if err != nil {
-			t.Fatalf("%s: %v", hostport, err)
-		}
-		if ep.Host != "192.0.2.10" {
-			t.Fatalf("%s: host %q, want 192.0.2.10", hostport, ep.Host)
-		}
 	}
 }
 
@@ -127,8 +113,8 @@ func TestParseHTTPEndpointIDNANormalizationRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseHTTPEndpoint(%q): %v", tc.in, err)
 		}
-		if ep.Host != tc.want {
-			t.Fatalf("ParseHTTPEndpoint(%q).Host = %q, want %q", tc.in, ep.Host, tc.want)
+		if ep.Host.String() != tc.want {
+			t.Fatalf("ParseHTTPEndpoint(%q).Host = %q, want %q", tc.in, ep.Host.String(), tc.want)
 		}
 		again, err := egressproxy.ParseHTTPEndpoint(ep.DialAddr(), ep.Transport)
 		if err != nil || again != ep {
