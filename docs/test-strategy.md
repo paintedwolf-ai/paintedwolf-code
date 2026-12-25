@@ -51,7 +51,8 @@ flowchart LR
   with a reason, in the plan's `not_run` set. `scripts/ci_policy/tier_reach`
   fails on a test whose build tags, platform, `-short` skip, environment gate or
   name filter no run satisfies, and on a not-run entry that some run reaches. A
-  test no run reaches proves nothing while looking like coverage.
+  test no run reaches proves nothing while looking like coverage. A package
+  with code that only macOS builds needs a macOS run of its tests as well.
 - **A missing dependency fails, it does not skip.** A suite that needs a
   provisioned host (applied Seatbelt, a staged scanner engine) derives its gated
   inventory from source; hosted lanes set the `*_REQUIRED` flags, so an
