@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
-	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -165,7 +164,7 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			taskScope.Paths = append([]string(nil), w.Files...)
 		}
 		if taskScope.Mode == api.TaskScopeModeWrite {
-			if err := checkLaneWorkspaceForNextRound(ctx, deps, coordinatorActor(tctx), w, prior, tctx.Source.Roots); err != nil {
+			if err := checkLaneWorkspaceForNextRound(ctx, deps, coordinatorActor(tctx), w, tctx.Source.Roots); err != nil {
 				return "", "", err
 			}
 		}
@@ -340,49 +339,22 @@ func checkLaneWorkspaceForNextRound(
 	deps WorkerToolDeps,
 	actor workerrecords.Actor,
 	w workerrecords.Worker,
-	prior *api.WorkerTask,
 	roots []projectroot.RootRef,
 ) error {
 	if deps.Ops == nil || deps.Ops.Reader.Records == nil || len(roots) == 0 {
 		return nil
 	}
-	latest, hadLane, err := deps.Ops.Reader.Records.LatestPreparation(ctx, actor, w.ID)
-	if err != nil {
-		return err
-	}
-	if !hadLane || strings.TrimSpace(latest.PreparationRef) == "" {
-		return nil
-	}
-	laneRoots, _ := workspace.LoadBranchRoots(latest.PreparationRef)
-	if len(laneRoots) == 0 || workerlane.SameRootSet(laneRoots, roots) {
-		return nil
-	}
-	unsettled := prior != nil && prior.MergeStatus == api.WorkerMergeStatusPending
-	if !unsettled {
-		res, disp, hasRes, err := deps.Ops.Reader.Records.LatestSettledResult(ctx, actor, w.ID)
-		if err != nil {
-			return err
-		}
-		if hasRes && strings.TrimSpace(res.CheckpointID) != "" && workerlane.ChangeState(disp.ChangeState).IsUnsettled() {
-			unsettled = true
+	var state workerlane.LaneState
+	var checkpoints workerlane.Checkpoints
+	if q, ok := deps.Queue.(*SQLQueue); ok && q != nil && q.Branches != nil {
+		q.Branches.mu.Lock()
+		lanes := q.Branches.lanes
+		q.Branches.mu.Unlock()
+		if lanes != nil {
+			state, checkpoints = lanes.State, lanes.Checkpoints
 		}
 	}
-	if !unsettled {
-		return nil
-	}
-	lanePath := firstNonOutsideRootPath(laneRoots)
-	laneLabel := ""
-	for _, r := range laneRoots {
-		if !r.Outside && strings.TrimSpace(r.Path) != "" {
-			laneLabel = promoteRootLabel(r)
-			break
-		}
-	}
-	return &workerlane.WorkspaceMismatchError{
-		LanePath:      lanePath,
-		LaneLabel:     laneLabel,
-		RequestedPath: firstNonOutsideRootPath(roots),
-	}
+	return workerlane.New(nil, deps.Ops.Reader.Records).CheckNextRoundWorkspace(ctx, state, checkpoints, actor, w.ID, roots)
 }
 
 // workerToolReject maps operation errors to typed rejections. Unmapped errors
@@ -394,7 +366,10 @@ func workerToolReject(tool, worker, agent string, err error, handle ...string) e
 	switch {
 	case errors.As(err, &mismatch):
 		reason := ""
-		if mismatch.RequestedPath != "" {
+		switch {
+		case mismatch.Err != nil:
+			reason = fmt.Sprintf("lane workspace metadata could not be read (%v); start a new worker to continue", mismatch.Err)
+		case mismatch.RequestedPath != "":
 			reason = fmt.Sprintf("chat now uses %q", mismatch.RequestedPath)
 		}
 		return &toolrejection.ToolReject{

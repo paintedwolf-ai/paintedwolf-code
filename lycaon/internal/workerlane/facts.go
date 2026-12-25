@@ -52,7 +52,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 		return Facts{}, err
 	}
 	f.HasLane = hasLane
-	if hasLane {
+	if hasLane && state != nil {
 		if f.RecoveryRequired, f.HoldersUnresolved, err = state.Readiness(ctx, prep.PreparationRef); err != nil {
 			return Facts{}, err
 		}
@@ -80,22 +80,23 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 	lastRound := rounds[last]
 	f.LastResultID = lastRound.ResultID
 	f.LastChange = ChangeState(changes[lastRound.ResultID])
-	if f.PromotionUnsettled, err = state.PromotionUnsettled(ctx, lastRound.JobID); err != nil {
-		return Facts{}, err
+	if state != nil {
+		if f.PromotionUnsettled, err = state.PromotionUnsettled(ctx, lastRound.JobID); err != nil {
+			return Facts{}, err
+		}
 	}
 	switch f.LastChange {
 	case ChangeNone, ChangeShelved:
 	case ChangeLanded:
 		f.RefreshDone = hasLane && prep.SourceResultID == lastRound.ResultID
 	case ChangeRejected:
-		if hasLane && prep.SourceResultID == lastRound.ResultID {
-			// The reset already happened; the lane is ready as it is.
-			f.LastChange = ChangeNone
-			break
-		}
 		f.PriorCheckpoint, err = checkpointBefore(rounds[:last], changes, f.BaseCheckpoint)
 		if err != nil {
 			return Facts{}, err
+		}
+		if hasLane && prep.SourceResultID == lastRound.ResultID {
+			// The reset already happened; the lane is ready as it is.
+			f.ResetDone = true
 		}
 	default:
 		return Facts{}, fmt.Errorf("unknown change disposition %q", f.LastChange)

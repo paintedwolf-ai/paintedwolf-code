@@ -60,6 +60,9 @@ type Facts struct {
 	// RefreshDone reports that the lane already holds the landed result,
 	// because an idle refresh finished.
 	RefreshDone bool
+	// ResetDone reports that the lane was already reset after its latest
+	// rejected result.
+	ResetDone bool
 	// RecoveryRequired reports a lane a failed or interrupted round left
 	// that has not recovered.
 	RecoveryRequired bool
@@ -103,6 +106,9 @@ func Select(f Facts) Selection {
 		}
 		return Selection{Action: ActionRefresh}
 	case ChangeRejected:
+		if f.ResetDone {
+			return Selection{Action: ActionKeep}
+		}
 		return Selection{Action: ActionReset, FromCheckpoint: f.PriorCheckpoint}
 	case ChangeNone, ChangeShelved:
 		// Corrections, shelved changes, a zero-edit or failed round that
@@ -110,5 +116,25 @@ func Select(f Facts) Selection {
 		return Selection{Action: ActionKeep}
 	default:
 		return Selection{Action: ActionHold, Hold: HoldRecovery}
+	}
+}
+
+// HoldsOpenWork reports whether the lane still holds unsettled changes that
+// belong to its existing folders and must be settled before switching folders.
+func (f Facts) HoldsOpenWork() bool {
+	if f.PromotionUnsettled || f.RecoveryRequired || f.HoldersUnresolved {
+		return true
+	}
+	switch f.LastChange {
+	case ChangeLanded:
+		return false
+	case ChangeRejected:
+		return f.PriorCheckpoint != ""
+	case ChangeShelved:
+		return true
+	case ChangeNone:
+		return f.LastResultID != ""
+	default:
+		return true
 	}
 }

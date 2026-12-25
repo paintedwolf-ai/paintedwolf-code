@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -76,7 +77,7 @@ func (s *MergeService) validatePromoteTargets(
 			return s.reject(ctx, policycode.OverlayPromoteTargetUnavailable, map[string]any{
 				"job_id":      overlayID,
 				"path":        target,
-				"root_label":  promoteRootLabel(r),
+				"root_label":  workerlane.RootLabel(r),
 				"root_status": status,
 				"reason":      reason,
 			})
@@ -85,7 +86,7 @@ func (s *MergeService) validatePromoteTargets(
 			return s.reject(ctx, policycode.OverlayPromoteTargetUnavailable, map[string]any{
 				"job_id":      overlayID,
 				"path":        target,
-				"root_label":  promoteRootLabel(r),
+				"root_label":  workerlane.RootLabel(r),
 				"root_status": "not a directory",
 			})
 		}
@@ -95,19 +96,21 @@ func (s *MergeService) validatePromoteTargets(
 	}
 	chatRoots, err := s.SessionRoots(ctx, task.ParentSessionID)
 	if err != nil {
+		touchedPath, touchedLabel := workerlane.FirstNonOutsideRoot(touched)
 		return s.reject(ctx, policycode.OverlayPromoteTargetUnavailable, map[string]any{
 			"job_id":      overlayID,
-			"path":        firstNonOutsideRootPath(touched),
-			"root_label":  promoteRootLabel(touched[0]),
+			"path":        touchedPath,
+			"root_label":  touchedLabel,
 			"root_status": "unavailable",
 			"reason":      err.Error(),
 		})
 	}
 	if len(chatRoots) == 0 {
+		touchedPath, touchedLabel := workerlane.FirstNonOutsideRoot(touched)
 		return s.reject(ctx, policycode.OverlayPromoteTargetUnavailable, map[string]any{
 			"job_id":      overlayID,
-			"path":        firstNonOutsideRootPath(touched),
-			"root_label":  promoteRootLabel(touched[0]),
+			"path":        touchedPath,
+			"root_label":  touchedLabel,
 			"root_status": "unavailable",
 			"reason":      "chat has no resolved workspace folders",
 		})
@@ -120,7 +123,7 @@ func (s *MergeService) validatePromoteTargets(
 		return s.reject(ctx, policycode.OverlayPromoteTargetMismatch, map[string]any{
 			"job_id":     overlayID,
 			"path":       filepath.Clean(strings.TrimSpace(mismatch.Path)),
-			"root_label": promoteRootLabel(mismatch),
+			"root_label": workerlane.RootLabel(mismatch),
 			"reason":     reason,
 		})
 	}
@@ -210,33 +213,11 @@ func promoteRootKey(r projectroot.RootRef) string {
 	return filepath.Clean(strings.TrimSpace(r.Path))
 }
 
-func promoteRootLabel(r projectroot.RootRef) string {
-	if label := strings.TrimSpace(r.Label); label != "" {
-		return label
-	}
-	if id := strings.TrimSpace(r.ID); id != "" {
-		return id
-	}
-	if p := strings.TrimSpace(r.Path); p != "" {
-		return filepath.Base(filepath.Clean(p))
-	}
-	return ""
-}
-
-func firstNonOutsideRootPath(roots []projectroot.RootRef) string {
-	for _, r := range roots {
-		if !r.Outside && strings.TrimSpace(r.Path) != "" {
-			return filepath.Clean(r.Path)
-		}
-	}
-	return ""
-}
-
 func firstPromoteRootMismatch(touched, current []projectroot.RootRef) (projectroot.RootRef, string, bool) {
 	byID := make(map[string]string, len(current))
 	for _, r := range current {
 		if !r.Outside && strings.TrimSpace(r.ID) != "" && strings.TrimSpace(r.Path) != "" {
-			byID[r.ID] = canonicalPromotePath(r.Path)
+			byID[r.ID] = workerlane.CanonicalRootPath(r.Path)
 		}
 	}
 	for _, r := range touched {
@@ -247,17 +228,9 @@ func firstPromoteRootMismatch(touched, current []projectroot.RootRef) (projectro
 		if !ok {
 			return r, "", true
 		}
-		if canonicalPromotePath(r.Path) != want {
+		if workerlane.CanonicalRootPath(r.Path) != want {
 			return r, want, true
 		}
 	}
 	return projectroot.RootRef{}, "", false
-}
-
-func canonicalPromotePath(p string) string {
-	clean := filepath.Clean(strings.TrimSpace(p))
-	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
-		return filepath.Clean(resolved)
-	}
-	return clean
 }

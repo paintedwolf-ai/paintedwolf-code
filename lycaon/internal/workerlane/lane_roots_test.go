@@ -130,4 +130,76 @@ func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
 			t.Fatalf("Admit reused reviewer view A (%+v) instead of rebuilding for B (%+v)", prep, b)
 		}
 	})
+
+	t.Run("reset_after_rejection_without_prior_switches_to_new_lane_for_B", func(t *testing.T) {
+		f := newRoundFixture(t)
+		prep, ok, err := f.records.LatestPreparation(ctx, f.actor, f.workerID)
+		testutil.FailErr(t, "LatestPreparation", err)
+		if !ok {
+			t.Fatal("expected prepared lane")
+		}
+		testbaseline.RecordBranch(t, "r1", dirA, prep.PreparationRef)
+
+		b, err := f.lanes.Admit(ctx, workerlane.Request{
+			Actor:    f.actor,
+			Op:       workerrecords.Op{ID: "admit-reset-b"},
+			WorkerID: f.workerID,
+			Facts: workerlane.Facts{
+				Write:        true,
+				HasLane:      true,
+				LastChange:   workerlane.ChangeRejected,
+				LastResultID: "result-1",
+				ResetDone:    true,
+			},
+			Roots:        rootsB,
+			ActiveRootID: "r1",
+		})
+		testutil.FailErr(t, "Admit reset switch", err)
+		if b.Generation <= prep.BindingGeneration || b.Root == prep.PreparationRef {
+			t.Fatalf("Admit reused reset lane A (%+v) instead of preparing new lane for B (%+v)", prep, b)
+		}
+	})
+
+	t.Run("unreadable_lane_metadata_returns_mismatch_error", func(t *testing.T) {
+		f := newRoundFixture(t)
+		prep, ok, err := f.records.LatestPreparation(ctx, f.actor, f.workerID)
+		testutil.FailErr(t, "LatestPreparation", err)
+		if !ok {
+			t.Fatal("expected prepared lane")
+		}
+		// No recorded job metadata on prep.PreparationRef: LoadBranchRoots fails.
+		_, err = f.lanes.Admit(ctx, workerlane.Request{
+			Actor:    f.actor,
+			Op:       workerrecords.Op{ID: "admit-damaged"},
+			WorkerID: f.workerID,
+			Facts: workerlane.Facts{
+				Write:      true,
+				HasLane:    true,
+				LastChange: workerlane.ChangeLanded,
+			},
+			Roots:        rootsB,
+			ActiveRootID: "r1",
+		})
+		// ActionRefresh does not check existing lane metadata; ActionKeep does.
+		testutil.FailErr(t, "Admit refresh ignores unreadable old lane", err)
+
+		_, err = f.lanes.Admit(ctx, workerlane.Request{
+			Actor:    f.actor,
+			Op:       workerrecords.Op{ID: "admit-damaged-keep"},
+			WorkerID: f.workerID,
+			Facts: workerlane.Facts{
+				Write:        true,
+				HasLane:      true,
+				LastChange:   workerlane.ChangeLanded,
+				LastResultID: "result-1",
+				RefreshDone:  true,
+			},
+			Roots:        rootsB,
+			ActiveRootID: "r1",
+		})
+		var mismatch *workerlane.WorkspaceMismatchError
+		if !errors.As(err, &mismatch) || mismatch.Err == nil {
+			t.Fatalf("Admit(unreadable metadata) = %v, want WorkspaceMismatchError with Err", err)
+		}
+	})
 }
