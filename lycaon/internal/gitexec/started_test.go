@@ -2,6 +2,8 @@ package gitexec_test
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,39 +13,39 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
-// Git makes no commit without a message, so none before its start is accepted.
-func TestGitGetsItsInputOnlyOnceItsStartIsAccepted(t *testing.T) {
+// A start that is not accepted closes the pipe just as the end of this program
+// does, and Git never runs.
+func TestGitRunsOnlyOnceItsStartIsAccepted(t *testing.T) {
 	t.Parallel()
 	refusal := errors.New("not recorded")
-	// Longer than a pipe holds, so that Git has to read while it is written.
-	message := "Subject\n\n" + strings.Repeat("A long line of the message.\n", 1<<14)
+	message := filepath.Join(t.TempDir(), "message")
+	testutil.FailErr(t, "write message", os.WriteFile(message, []byte("Recorded"), 0o600))
 	for name, answer := range map[string]error{"accepted": nil, "refused": refusal} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			gittest.Init(t, dir)
 			gittest.Run(t, dir, "commit", "--allow-empty", "-m", "Base")
-			running := false
-			_, code, err := gitexec.Run(t.Context(), dir, []string{"commit", "--allow-empty", "-F", "-"}, gitexec.Opts{
-				Profile: gitexec.ProfileHermetic, Identity: &gitexec.Identity{Name: "Test", Email: "test@example.com"}, Input: []byte(message),
+			var named osprocess.Incarnation
+			_, code, err := gitexec.Run(t.Context(), dir, []string{"commit", "--allow-empty", "-F", message}, gitexec.Opts{
+				Profile: gitexec.ProfileHermetic, Identity: &gitexec.Identity{Name: "Test", Email: "test@example.com"},
 				Started: func(pid int) error {
-					process, ok := osprocess.IncarnationOf(pid)
-					running = ok && process.Alive()
+					named, _ = osprocess.IncarnationOf(pid)
 					return answer
 				},
 			})
 			if !errors.Is(err, answer) || (code == 0) != (answer == nil) {
 				t.Errorf("the commit ended with %d (%v)", code, err)
 			}
-			if !running {
-				t.Error("Git was not running when its start was told")
+			if named.Start == 0 {
+				t.Error("no running process was named")
 			}
-			want := message
+			want := "Recorded"
 			if answer != nil {
 				want = "Base"
 			}
-			if got := gittest.Run(t, dir, "log", "-1", "--format=%B"); strings.TrimSpace(got) != strings.TrimSpace(want) {
-				t.Errorf("the newest message has %d bytes, want %d", len(got), len(want))
+			if got := gittest.Run(t, dir, "log", "-1", "--format=%B"); strings.TrimSpace(got) != want {
+				t.Errorf("the newest commit is %q, want %q", got, want)
 			}
 		})
 	}

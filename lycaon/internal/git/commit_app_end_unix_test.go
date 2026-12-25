@@ -5,6 +5,7 @@ package git
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -101,6 +102,10 @@ func TestTheNextStartWaitsForAGitThatOutlivedTheApp(t *testing.T) {
 	settled := s.mgr.SettleIndexLocks(t.Context())
 	if got, err := os.ReadFile(claim.lockPath()); err != nil || string(got) != claim.Token {
 		t.Errorf("while Git runs its lock holds %q (%v), want %q", got, err, claim.Token)
+	}
+	var locked *IndexLockedError
+	if err := commit(GitCommitOpts{})(t.Context(), s); !errors.As(err, &locked) || locked.Unfinished != claim.Git.PID {
+		t.Errorf("a commit meanwhile ended with %v, want one that names process %d", err, claim.Git.PID)
 	}
 	testutil.FailErr(t, "give passphrase", passphrase.Close())
 	testutil.FailErr(t, "let Git go on", osprocess.Signal(claim.Git, unix.SIGCONT))

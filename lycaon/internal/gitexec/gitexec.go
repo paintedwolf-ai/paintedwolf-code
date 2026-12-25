@@ -4,6 +4,7 @@ package gitexec
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -53,8 +54,9 @@ type Opts struct {
 	// Input carries a host-built Git plumbing protocol, never shell text. It
 	// streams to stdin, so its size follows the operation it describes.
 	Input []byte
-	// Started names Git's process before Git is given Input. An error withholds
-	// the input and is what the run returns.
+	// Started names the process that becomes Git once Started has returned. On
+	// an error, or if this program ends before, it never does. Git has no input
+	// then, so it does not go with Input.
 	Started func(pid int) error
 	// Offline refuses every Git transport, local paths included, whatever the
 	// subcommand or repository configuration.
@@ -235,26 +237,26 @@ func (e execution) run(ctx context.Context, projectDir string, args []string, op
 	}
 	var refused error
 	if opts.Started != nil {
+		if stdin != nil {
+			return nil, -1, errors.New("gitexec: a held start takes no input")
+		}
 		read, write, err := os.Pipe()
 		if err != nil {
 			return nil, -1, err
 		}
-		// Closing both also ends a write that Git no longer reads.
 		defer func() { _, _ = read.Close(), write.Close() }()
 		stdin = &exec.StdinSpec{Reader: read}
+		// Only a whole line starts Git; a pipe closed by our end does not.
+		bin, argv = "/bin/sh", append([]string{"-c", `read -r go && exec "$@"`, "git", bin}, argv...)
 		bind := started
 		started = func(pid int) {
 			if bind != nil {
 				bind(pid)
 			}
-			if refused = opts.Started(pid); refused != nil {
-				_ = write.Close()
-				return
+			if refused = opts.Started(pid); refused == nil {
+				_, refused = write.WriteString("go\n")
 			}
-			go func() {
-				_, _ = write.Write(opts.Input)
-				_ = write.Close()
-			}()
+			_ = write.Close()
 		}
 	}
 	out, diagnostics, code, err := exec.RunSeparate(ctx, bin, argv, exec.ExecOpts{

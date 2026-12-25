@@ -26,14 +26,25 @@ import (
 )
 
 // IndexLockedError reports a lock on the index that is not ours to remove.
-type IndexLockedError struct{ LockFile string }
+type IndexLockedError struct {
+	LockFile string
+	// Unfinished is the process ID of a Git that is still making a commit for an
+	// app that is gone; the lock goes when it ends.
+	Unfinished int
+}
 
 func (e *IndexLockedError) Error() string {
+	if e.Unfinished != 0 {
+		return fmt.Sprintf("a commit begun before the app was closed is not finished: Git still runs as process %d and may be waiting for a signing key", e.Unfinished)
+	}
 	return "unable to create '" + e.LockFile + "': file exists"
 }
 
 // Data are the facts the refusal is told from.
 func (e *IndexLockedError) Data() map[string]any {
+	if e.Unfinished != 0 {
+		return map[string]any{"reason": "commit_unfinished", "process_id": e.Unfinished}
+	}
 	return map[string]any{"reason": "index_locked", "lock_file": e.LockFile}
 }
 
@@ -105,9 +116,26 @@ func (m *gitCommitManager) lockIndex(dir string) (*indexLock, error) {
 		return nil, err
 	}
 	if err := lock.step(lock.take()); err != nil {
+		if locked := (*IndexLockedError)(nil); errors.As(err, &locked) {
+			locked.Unfinished = m.unfinishedCommit(lock.lockPath())
+		}
 		return nil, errors.Join(err, lock.giveBack())
 	}
 	return lock, nil
+}
+
+// unfinishedCommit returns the process ID of the Git that a lock of ours still
+// waits for, or 0.
+func (m *gitCommitManager) unfinishedCommit(lockPath string) int {
+	token, err := os.ReadFile(lockPath)
+	if err != nil || len(token) == 0 || strings.ContainsAny(string(token), "/\\.\x00") {
+		return 0
+	}
+	lock, err := m.readRecord(string(token))
+	if err != nil || !lock.Git.Alive() {
+		return 0
+	}
+	return lock.Git.PID
 }
 
 func (l *indexLock) record() error {

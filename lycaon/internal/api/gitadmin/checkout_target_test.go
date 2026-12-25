@@ -126,4 +126,8 @@ func TestALockedIndexNamesItsLockFile(t *testing.T) {
 	if got := refusalAnswers(t)(wire.ApiErrorCodeGitCommitFailed, &git.IndexLockedError{LockFile: lock}); !strings.Contains(got, lock) {
 		t.Errorf("the answer does not name the lock file: %s", got)
 	}
+	unfinished := &git.IndexLockedError{LockFile: lock, Unfinished: 4711}
+	if got := refusalAnswers(t)(wire.ApiErrorCodeGitCommitFailed, unfinished); !strings.Contains(got, "4711") || strings.Contains(got, lock) {
+		t.Errorf("the answer does not name the Git that still runs, or tells to delete its lock: %s", got)
+	}
 }
