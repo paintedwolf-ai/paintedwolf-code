@@ -56,7 +56,9 @@ examples:
     snippet: |-
       import sympy as sp
       x, y = sp.symbols('x y')
-      sol = sp.solve([sp.Eq(2*x + y, 5), sp.Eq(x - y, 1)], (x, y), dict=True)
+      equations = [sp.Eq(2*x + y, 5), sp.Eq(x - y, 1)]
+      sol = sp.solve(equations, (x, y), dict=True)
+      assert all(eq.subs(sol[0]) for eq in equations)
       expr = x**3 - 3*x
       assert sp.diff(expr, x).subs(x, sp.Rational(2, 1)) == 9
   - id: pillow

@@ -97,16 +97,15 @@ type LifecycleTransitionRecord struct {
 
 // LandingReceipt records explicit, verified ancestry/landing facts when a checkpoint promotes to trunk.
 type LandingReceipt struct {
-	FormatVersion     int                                     `json:"format_version"`
-	CheckpointID      string                                  `json:"checkpoint_id"`
-	TransactionID     string                                  `json:"transaction_id"`
-	WorkerID          string                                  `json:"worker_id"`
-	TaskID            string                                  `json:"task_id,omitempty"`
-	ProjectID         string                                  `json:"project_id"`
-	ParentCheckpoints []string                                `json:"parent_checkpoints,omitempty"`
-	PromotedDigests   map[string]checkpoint.TargetObservation `json:"promoted_digests"`
-	ImportedRefs      map[string]string                       `json:"imported_refs,omitempty"`
-	LandedAt          time.Time                               `json:"landed_at"`
+	FormatVersion     int               `json:"format_version"`
+	CheckpointID      string            `json:"checkpoint_id"`
+	TransactionID     string            `json:"transaction_id"`
+	WorkerID          string            `json:"worker_id"`
+	TaskID            string            `json:"task_id,omitempty"`
+	ProjectID         string            `json:"project_id"`
+	ParentCheckpoints []string          `json:"parent_checkpoints,omitempty"`
+	ImportedRefs      map[string]string `json:"imported_refs,omitempty"`
+	LandedAt          time.Time         `json:"landed_at"`
 }
 
 // WorkerLifecycleJournal persists durable state across preparation, publication, promotion, and release.
