@@ -378,6 +378,7 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 	cases := []struct {
 		name       string
 		status     git.OperationStatus
+		step       git.StashStep
 		diag       string
 		exitCode   int
 		wantErr    bool
@@ -403,6 +404,18 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 			wantStatus: 2, wantEffect: toolcontract.EffectNone, wantStderr: "stash failed",
 		},
 		{
+			name: "failed_after_the_drop", status: git.OperationFailed, step: git.StashDropped, exitCode: 2,
+			wantStatus: 2, wantEffect: toolcontract.EffectCompleted,
+		},
+		{
+			name: "failed_with_unknown_drop", status: git.OperationFailed, step: git.StashDropUnknown, exitCode: 2,
+			wantStatus: 2, wantEffect: toolcontract.EffectUnknown,
+		},
+		{
+			name: "failed_at_an_undeclared_step", status: git.OperationFailed, step: git.StashStep("undeclared"), exitCode: 2,
+			wantStatus: 2, wantEffect: toolcontract.EffectUnknown,
+		},
+		{
 			name: "undeclared_status_fails_with_unknown_effect", status: git.OperationStatus("undeclared"),
 			wantErr: true, wantEffect: toolcontract.EffectUnknown,
 		},
@@ -422,6 +435,7 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 						Attempted:   true,
 						ExitCode:    tc.exitCode,
 						Diagnostics: tc.diag,
+						Stash:       git.StashResult{Step: tc.step},
 					}, nil
 				},
 			}

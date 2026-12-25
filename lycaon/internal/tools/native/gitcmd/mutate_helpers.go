@@ -61,12 +61,14 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 // failedEffect is what an operation that failed is known to have done.
 func failedEffect(res git.OperationResult) toolcontract.EffectCertainty {
 	switch res.Stash.Step {
+	case git.StashUntouched:
+		return toolcontract.EffectNone
 	case git.StashPartlyApplied, git.StashApplied, git.StashDropped:
 		return toolcontract.EffectCompleted
 	case git.StashDropUnknown:
 		return toolcontract.EffectUnknown
 	}
-	return toolcontract.EffectNone
+	return toolcontract.EffectUnknown
 }
 
 func settleRestoreError(err error, stderr io.Writer) (toolcontract.ProducerResult, error) {
