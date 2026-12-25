@@ -241,37 +241,47 @@ func BranchProcessRecorder(branchRoot string) func(pid int) error {
 // worker completion, the boundary every view shares; only a mounted view has any other. handled is
 // false for a branch of an earlier format, whose changes its baseline captures instead.
 func PublishBranchCheckpoint(ctx context.Context, branchRoot string) (handled bool, err error) {
+	view, handled, err := branchCaptureView(ctx, branchRoot)
+	if err != nil || !handled {
+		return handled, err
+	}
+	return true, publishLayeredCheckpoint(ctx, branchRoot, view, fmt.Sprintf("%s-%s", view.viewID, uuid.NewString()[:8]), "")
+}
+
+// branchCaptureView finds the view a branch's checkpoint is captured through, reopening one that an
+// earlier process left. handled is false for a branch of an earlier format.
+func branchCaptureView(ctx context.Context, branchRoot string) (view *branchLayeredView, handled bool, err error) {
 	branchClaimsMu.RLock()
 	rec, ok := branchClaimStates[filepath.Clean(branchRoot)]
 	branchClaimsMu.RUnlock()
 	if ok && rec.layered == nil && rec.reopen != nil {
 		layered, err := rec.reopen(ctx)
 		if err != nil {
-			return true, branchUnreadable(ctx, branchRoot, err)
+			return nil, true, branchUnreadable(ctx, branchRoot, err)
 		}
 		rec.layered = layered
 		ok = true
 	}
 	if ok && rec.layered != nil {
-		return true, publishLayeredCheckpoint(ctx, branchRoot, rec.layered)
+		return rec.layered, true, nil
 	}
 	if materializedBranchLostItsView(branchRoot) {
 		// An empty baseline would seal the whole tree as this worker's change.
-		return true, branchUnreadable(ctx, branchRoot, errors.New("no view to capture through"))
+		return nil, true, branchUnreadable(ctx, branchRoot, errors.New("no view to capture through"))
 	}
-	return false, nil
+	return nil, false, nil
 }
 
 // publishLayeredCheckpoint journals the publication around the transaction: a crash between the two
 // leaves a begun phase that recovery treats as interrupted, and only a committed transition names
 // the checkpoint a worker can rebuild from. The branch metadata then points promotion at it.
-func publishLayeredCheckpoint(ctx context.Context, branchRoot string, view *branchLayeredView) error {
-	checkpointID := fmt.Sprintf("%s-%s", view.viewID, uuid.NewString()[:8])
+// contentDigest, when set, is the only content that may stand under checkpointID.
+func publishLayeredCheckpoint(ctx context.Context, branchRoot string, view *branchLayeredView, checkpointID, contentDigest string) error {
 	coordinator := view.services.recovery
 	if err := coordinator.RecordTransition(view.workerID, view.viewID, recovery.PhasePublication, recovery.StateBegin, checkpointID, publishOperation, nil, false); err != nil {
 		return err
 	}
-	result, err := publishWithPrivateGit(ctx, view, checkpointID)
+	result, err := publishWithPrivateGit(ctx, view, checkpointID, contentDigest)
 	if err != nil {
 		_, stateErr := view.services.coordinator.RecordCheckpointFailure(view.viewID, checkpointID, adapter.ReasonBarrierFailed, err.Error())
 		return errors.Join(err, stateErr, coordinator.RecordTransition(view.workerID, view.viewID, recovery.PhasePublication, recovery.StateFailed, checkpointID, publishOperation, nil, false))
@@ -282,10 +292,14 @@ func publishLayeredCheckpoint(ctx context.Context, branchRoot string, view *bran
 	if _, err := view.services.coordinator.RecordCheckpointPublished(view.viewID, result.Manifest.CheckpointID); err != nil {
 		return err
 	}
-	return recordBranchCheckpoint(branchRoot, coordinator.CheckpointStore(), result.Manifest.CheckpointID)
+	return recordBranchCheckpoint(branchRoot, coordinator.CheckpointStore(), result.Manifest)
 }
 
-func recordBranchCheckpoint(branchRoot string, store *checkpoint.Store, checkpointID string) error {
+func recordBranchCheckpoint(branchRoot string, store *checkpoint.Store, manifest checkpoint.Manifest) error {
+	digest, err := manifest.ContentDigest()
+	if err != nil {
+		return err
+	}
 	lifecycle := bloblifecycle.ForDevice(branchLifecycleDataDir(branchRoot))
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
@@ -294,17 +308,18 @@ func recordBranchCheckpoint(branchRoot string, store *checkpoint.Store, checkpoi
 	if err != nil {
 		return err
 	}
-	meta.LastPublishedCheckpointID, meta.CheckpointStoreDir = checkpointID, store.RootDir()
+	meta.LastPublishedCheckpointID, meta.LastPublishedCheckpointDigest = manifest.CheckpointID, digest
+	meta.CheckpointStoreDir = store.RootDir()
 	return WriteJobMeta(metaDir, meta)
 }
 
-func publishWithPrivateGit(ctx context.Context, view *branchLayeredView, checkpointID string) (checkpoint.PublishResult, error) {
+func publishWithPrivateGit(ctx context.Context, view *branchLayeredView, checkpointID, contentDigest string) (checkpoint.PublishResult, error) {
 	git, err := privateGitSnapshot(ctx, view.services.privateGit, view.viewID, checkpointID, view.services.recovery.CheckpointStore().RootDir())
 	if err != nil {
 		return checkpoint.PublishResult{}, err
 	}
 	return view.publisher.Publish(ctx, checkpoint.PublishRequest{
-		CheckpointID: checkpointID, Trigger: checkpoint.TriggerWorkerCompletion, PrivateGit: git,
+		CheckpointID: checkpointID, ContentDigest: contentDigest, Trigger: checkpoint.TriggerWorkerCompletion, PrivateGit: git,
 	})
 }
 
