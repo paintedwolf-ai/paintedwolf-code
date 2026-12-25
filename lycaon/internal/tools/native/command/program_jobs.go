@@ -319,12 +319,20 @@ func (j *SessionJobs) publicID(handle string) int {
 	return j.nextNativeID
 }
 
-// unstarted lists what the ended jobs among handles left behind.
-func (j *SessionJobs) unstarted(handles []string) []commandprogram.UnstartedStatement {
+// joinedUnstarted lists what the jobs this call started and waited for left
+// behind. A job nobody waited for says it in its own result.
+func (j *SessionJobs) joinedUnstarted(ctx context.Context) []commandprogram.UnstartedStatement {
+	own, ok := ctx.Value(programJobsKey{}).(*programJobs)
+	if j == nil || !ok {
+		return nil
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	var out []commandprogram.UnstartedStatement
-	for _, handle := range handles {
+	for _, handle := range own.handles {
+		if !own.joined[handle] {
+			continue
+		}
 		var stopped *commandprogram.StoppedJobError
 		if errors.As(j.results[handle].err, &stopped) {
 			out = append(out, stopped.Unstarted...)

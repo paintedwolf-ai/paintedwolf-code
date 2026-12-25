@@ -27,12 +27,12 @@ type statementKey struct {
 // another, so a function both call belongs to each on its own.
 type statementStarts struct {
 	mu     sync.Mutex
-	begun  map[statementKey]bool
+	begun  map[statementKey]int
 	behind map[statementKey]UnstartedStatement
 }
 
 func newStatementStarts() *statementStarts {
-	return &statementStarts{begun: map[statementKey]bool{}, behind: map[statementKey]UnstartedStatement{}}
+	return &statementStarts{begun: map[statementKey]int{}, behind: map[statementKey]UnstartedStatement{}}
 }
 
 // markBegun records the statement once for its run, however often a loop or a
@@ -40,13 +40,66 @@ func newStatementStarts() *statementStarts {
 func (f *frame) markBegun(ctx context.Context, s commandsurface.Statement) error {
 	key := statementKey{f.parent.SourceUnitID, s.ID}
 	f.starts.mu.Lock()
-	known := f.starts.begun[key]
-	f.starts.begun[key] = true
+	first := f.starts.begun[key] == 0
+	f.starts.begun[key]++
 	f.starts.mu.Unlock()
-	if known || f.e.ports.Executions == nil {
+	if !first || f.e.ports.Executions == nil {
 		return nil
 	}
 	return f.e.ports.Executions.BeginStatement(ctx, s.ID)
+}
+
+// operationStreams are the descriptors of one statement's operation.
+type operationStreams struct {
+	descriptorFrame
+	frame     *frame
+	statement commandsurface.Statement
+	held      sync.Once
+}
+
+func (f *frame) streamsFor(s commandsurface.Statement) *operationStreams {
+	return &operationStreams{descriptorFrame: f.io, frame: f, statement: s}
+}
+
+// enclosing is the descriptors without the statement's own redirects, whose
+// failure is the statement's own.
+func (o *operationStreams) enclosing() descriptorFrame {
+	d := o.descriptorFrame
+	if len(o.statement.Redirects) > 0 && d.scope != nil {
+		d.scope = d.scope.base.scope
+	}
+	return d
+}
+
+// holdBack takes back that the statement began: its operation needed a file an
+// enclosing group could not open. If a substitution of it already ran, it did
+// begin.
+func (o *operationStreams) holdBack() {
+	starts, unit := o.frame.starts, o.frame.parent.SourceUnitID
+	starts.mu.Lock()
+	defer starts.mu.Unlock()
+	for _, inner := range commandsurface.ExecutionLocations([]commandsurface.Statement{o.statement}) {
+		if inner.ID != o.statement.ID && starts.begun[statementKey{unit, inner.ID}] > 0 {
+			return
+		}
+	}
+	starts.begun[statementKey{unit, o.statement.ID}]--
+}
+
+func (o *operationStreams) CheckOutputAdmission(ctx context.Context) error {
+	if err := o.enclosing().CheckOutputAdmission(ctx); err != nil {
+		o.held.Do(o.holdBack)
+		return err
+	}
+	return o.descriptorFrame.CheckOutputAdmission(ctx)
+}
+
+func (o *operationStreams) PrepareStreams(ctx context.Context) (Streams, error) {
+	if _, err := o.enclosing().PrepareStreams(ctx); err != nil {
+		o.held.Do(o.holdBack)
+		return Streams{}, err
+	}
+	return o.descriptorFrame.PrepareStreams(ctx)
 }
 
 // halted reports that err ends this run here. A stream its reader closed ends
@@ -64,7 +117,7 @@ func (f *frame) leave(statements ...commandsurface.Statement) {
 	f.starts.mu.Lock()
 	defer f.starts.mu.Unlock()
 	for _, s := range statements {
-		f.starts.behind[statementKey{f.parent.SourceUnitID, s.ID}] = UnstartedStatement{SourceUnitID: f.parent.SourceUnitID, Span: s.Span}
+		f.starts.behind[statementKey{f.parent.SourceUnitID, s.ID}] = UnstartedStatement{SourceUnitID: f.parent.SourceUnitID, Span: s.HeaderSpan()}
 	}
 }
 
@@ -117,7 +170,7 @@ func (s *statementStarts) undecidedBranches(unit string, branch *commandsurface.
 func (s *statementStarts) began(unit string, list []commandsurface.Statement) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.ContainsFunc(list, func(v commandsurface.Statement) bool { return s.begun[statementKey{unit, v.ID}] })
+	return slices.ContainsFunc(list, func(v commandsurface.Statement) bool { return s.begun[statementKey{unit, v.ID}] > 0 })
 }
 
 // unstarted lists what the run left behind in source order, the statements of
@@ -128,7 +181,7 @@ func (s *statementStarts) unstarted(unit string) []UnstartedStatement {
 	defer s.mu.Unlock()
 	var out []UnstartedStatement
 	for key, left := range s.behind {
-		if !s.begun[key] {
+		if s.begun[key] == 0 {
 			out = append(out, left)
 		}
 	}
