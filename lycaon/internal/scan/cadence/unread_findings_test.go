@@ -113,6 +113,50 @@ func TestFindingOfAnUnreadableFileStaysUntilTheFileIsSeenAgain(t *testing.T) {
 	}
 }
 
+func TestFindingStaysWhileFolderGitignoreIsUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	clock := newTestClock()
+	cadence, store := newTestCadence(t, clock)
+	cadence.Registry.(*scantest.MockRegistry).Scanners = []scanbase.CodeScanner{&leakScanner{}}
+	ended := runScans(t, cadence, store)
+	root := ledgerRoot(t)
+	testutil.FailErr(t, "make folder", os.Mkdir(filepath.Join(root, "dir"), 0o700))
+	write := func(rel, body string) {
+		testutil.FailErr(t, "write "+rel, os.WriteFile(filepath.Join(root, rel), []byte(body), 0o600))
+	}
+	scan := func(changed ...string) api.CodeScan {
+		testutil.FailErr(t, "note change", noteCadenceWrites(t.Context(), cadence, root, changed))
+		clock.Advance(time.Minute)
+		cadence.Tick(t.Context())
+		return nextEnded(t, ended)
+	}
+	write("dir/leak.txt", "leak\n")
+	write("dir/.gitignore", "*.tmp\n")
+	write("open.txt", "one\n")
+	_, err := cadence.RequestFull(t.Context(), root, nil, api.ScanTriggerManual, scanbase.FullScanContext{})
+	testutil.FailErr(t, "request full scan", err)
+	nextEnded(t, ended)
+	requireLeak(t, store, root, true, "")
+
+	ignoreFile := filepath.Join(root, "dir", ".gitignore")
+	testutil.FailErr(t, "lock .gitignore", os.Chmod(ignoreFile, 0))
+	t.Cleanup(func() { _ = os.Chmod(ignoreFile, 0o600) })
+
+	write("open.txt", "two\n")
+	hidden := scan("dir/.gitignore", "open.txt")
+	requireLeak(t, store, root, true, "dir")
+	if len(hidden.Findings) != 1 || hidden.Findings[0].Unread == nil || hidden.Findings[0].Unread.Path != "dir" {
+		t.Fatalf("scan with unreadable dir/.gitignore holds %+v, want its finding marked at dir", hidden.Findings)
+	}
+
+	testutil.FailErr(t, "unlock .gitignore", os.Chmod(ignoreFile, 0o600))
+	write("dir/leak.txt", "clean\n")
+	scan("dir/.gitignore", "dir/leak.txt")
+	requireLeak(t, store, root, false, "")
+}
+
 func runScans(t *testing.T, cadence *Service, store *scanbase.SQLStore) <-chan api.CodeScan {
 	t.Helper()
 	runner := scanexecution.NewRunner(store, cadence.Registry, &scanbase.IngesterImpl{Module: scancfg.DefaultModuleConfig()}, scancfg.DefaultRunnerConfig(), nil)
