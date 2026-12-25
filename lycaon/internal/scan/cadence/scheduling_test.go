@@ -50,17 +50,17 @@ func TestCadenceDeadlinesIgnoreWorkBlockedByActiveScan(t *testing.T) {
 	cadence.Now = nil
 	root := t.TempDir()
 	testutil.FailErr(t, "insert active scan", store.Runs.Insert(t.Context(), api.CodeScan{
-		ID: "active", CanonicalPath: root, ScannerID: "mock", Status: api.CodeScanStatusRunning,
+		ID: "active", CanonicalPath: root, ScannerID: "lycaon-sast", Status: api.CodeScanStatusRunning,
 		Categories: []api.ScanCategory{api.ScanCategorySecurity}, SourceSnapshotID: "snapshot",
 	}, nil, ""))
 	testutil.FailErr(t, "record pending successor", store.Series.UpsertSeries(t.Context(), scanbase.SeriesRow{
-		CanonicalPath: root, ScannerID: "mock", DueAt: time.Now().Add(-time.Second),
+		CanonicalPath: root, ScannerID: "lycaon-sast", DueAt: time.Now().Add(-time.Second),
 		DesiredTrigger: api.ScanTriggerWriteBurst, DesiredPaths: []string{"main.go"},
 	}))
 	if delay := (rootDispatcher{c: cadence}).nextWake(t.Context(), time.Minute); delay != time.Minute {
 		t.Fatalf("active scan kept dispatch hot: next wake %s", delay)
 	}
-	row, err := store.Series.GetSeries(t.Context(), root, "mock")
+	row, err := store.Series.GetSeries(t.Context(), root, "lycaon-sast")
 	testutil.FailErr(t, "read series", err)
 	row.DispatchToken = "abandoned"
 	row.ClaimHeartbeatAt = time.Now().Add(-scanbase.DispatchClaimTTL + 2*time.Second)
@@ -101,11 +101,11 @@ func TestCadenceDoesNotSpinWhenDueRowCannotStart(t *testing.T) {
 		cadence.Gates.Gates.Cadence.WriteBurstSettleMs = 20
 		root := t.TempDir()
 		testutil.FailErr(t, "insert active scan", store.Runs.Insert(t.Context(), api.CodeScan{
-			ID: "active", CanonicalPath: root, ScannerID: "mock", Status: api.CodeScanStatusRunning,
+			ID: "active", CanonicalPath: root, ScannerID: "lycaon-sast", Status: api.CodeScanStatusRunning,
 			Categories: []api.ScanCategory{api.ScanCategorySecurity}, SourceSnapshotID: "snapshot",
 		}, nil, ""))
 		testutil.FailErr(t, "record due row", store.Series.UpsertSeries(t.Context(), scanbase.SeriesRow{
-			CanonicalPath: root, ScannerID: "mock", DueAt: time.Now().Add(-time.Second),
+			CanonicalPath: root, ScannerID: "lycaon-sast", DueAt: time.Now().Add(-time.Second),
 			DesiredTrigger: api.ScanTriggerWriteBurst, DesiredPaths: []string{"main.go"},
 		}))
 		database := &scantest.CountedDB{Handle: store.DB()}
@@ -128,7 +128,7 @@ func TestCadenceDoesNotSpinWhenDueRowCannotStart(t *testing.T) {
 		reg := &toggleSelectionRegistry{CodeScannerRegistry: cadence.Registry, unread: errors.New("permission denied")}
 		cadence.Registry = reg
 		testutil.FailErr(t, "record due row", store.Series.UpsertSeries(t.Context(), scanbase.SeriesRow{
-			CanonicalPath: root, ScannerID: "mock", DueAt: time.Now().Add(-time.Second),
+			CanonicalPath: root, ScannerID: "lycaon-sast", DueAt: time.Now().Add(-time.Second),
 			DesiredTrigger: api.ScanTriggerWriteBurst, DesiredPaths: []string{"main.go"},
 		}))
 		before := scanWork.Count("root_dispatches")

@@ -79,13 +79,27 @@ func (d rootDispatcher) dueRoots(ctx context.Context) []string {
 	return startable
 }
 
-// planDispatch answers which inactive roots can start right now and, for roots
-// held back or scheduled in the future, the earliest time to look again.
+// planDispatch resumes and reconciles roots, then answers which inactive roots
+// can start right now and the earliest time to look again for held-back rows.
 func (d rootDispatcher) planDispatch(ctx context.Context, active map[string]bool) ([]string, time.Time) {
 	if err := seriesPlanner(d).resume(ctx); err != nil {
 		slog.WarnContext(ctx, "resume stored scan work", "error", err)
 	}
 	reconcileUnavailable(ctx, d.c)
+	startable, nextAt := d.evaluateScheduled(ctx, active)
+	d.c.mu.Lock()
+	resumed := d.c.resumed
+	d.c.mu.Unlock()
+	if !resumed {
+		retryAt := nowUTC(d.c).Add(cadenceCfg(d.c).WriteBurstSettle())
+		if nextAt.IsZero() || retryAt.Before(nextAt) {
+			nextAt = retryAt
+		}
+	}
+	return startable, nextAt
+}
+
+func (d rootDispatcher) evaluateScheduled(ctx context.Context, active map[string]bool) ([]string, time.Time) {
 	scheduled, err := d.c.series.ListScheduledSeries(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "scan cadence list scheduled", "error", err)
@@ -114,9 +128,6 @@ func (d rootDispatcher) planDispatch(ctx context.Context, active map[string]bool
 			nextAt = at
 		}
 	}
-	if !d.c.resumed {
-		wantAt(now.Add(cadenceCfg(d.c).WriteBurstSettle()))
-	}
 	for _, root := range roots {
 		if active[root] {
 			continue
@@ -136,7 +147,7 @@ func (d rootDispatcher) planDispatch(ctx context.Context, active map[string]bool
 }
 
 func (d rootDispatcher) nextWake(ctx context.Context, recovery time.Duration) time.Duration {
-	_, nextAt := d.planDispatch(ctx, nil)
+	_, nextAt := d.evaluateScheduled(ctx, nil)
 	if nextAt.IsZero() {
 		return recovery
 	}
