@@ -234,12 +234,21 @@ func followFinal(dirfd int, path string, resolve uint64) (parent, error) {
 		if err != nil {
 			return parent{fd: -1}, err
 		}
-		if !strings.HasPrefix(target, "/") {
+		if strings.HasPrefix(target, "/") {
+			if resolve&unix.RESOLVE_NO_XDEV != 0 && resolve&unix.RESOLVE_IN_ROOT == 0 && !sameDevice(dirfd, "/") {
+				return parent{fd: -1}, unix.EXDEV
+			}
+		} else {
 			target = path[:strings.LastIndexByte(strings.TrimRight(path, "/"), '/')+1] + target
 		}
 		path = target
 	}
 	return parent{fd: -1}, unix.ELOOP
+}
+
+func sameDevice(dirfd int, path string) bool {
+	var a, b unix.Stat_t
+	return unix.Fstat(dirfd, &a) == nil && unix.Stat(path, &b) == nil && a.Dev == b.Dev
 }
 
 // followable reads the link at p, unless the caller's limits forbid it.
@@ -248,8 +257,8 @@ func followable(p parent, resolve uint64) (string, error) {
 		return "", unix.ELOOP
 	}
 	if resolve&unix.RESOLVE_NO_MAGICLINKS != 0 {
-		fd, err := unix.Openat2(p.fd, p.base, &unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_MAGICLINKS})
-		if errors.Is(err, unix.ELOOP) {
+		fd, err := unix.Openat2(p.fd, p.base, &unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: resolve & (unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV)})
+		if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.EXDEV) {
 			return "", err
 		}
 		if err == nil {
