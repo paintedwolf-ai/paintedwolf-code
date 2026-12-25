@@ -2790,6 +2790,7 @@ type WorkerJobs struct {
 	MergeClaimToken     sql.NullString `json:"merge_claim_token"`
 	MergeHeartbeatAt    sql.NullString `json:"merge_heartbeat_at"`
 	MergeLeaseExpiresAt sql.NullString `json:"merge_lease_expires_at"`
+	HoldReason          string         `json:"hold_reason"`
 }
 
 type WorkerMessageDeliveries struct {
@@ -2995,6 +2996,7 @@ type WorkflowRuns struct {
 	PausedAt        sql.NullString `json:"paused_at"`
 	CompletedAt     sql.NullString `json:"completed_at"`
 	ReviewRevision  int64          `json:"review_revision"`
+	HoldsWorkers    int64          `json:"holds_workers"`
 }
 
 type WorkflowScanBindings struct {

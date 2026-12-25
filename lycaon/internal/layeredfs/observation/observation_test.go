@@ -246,7 +246,7 @@ func TestNegativeLookupsSameSizeChangesAndDirectoryListingsCoherence(t *testing.
 	if string(secondRead) != "zzzz-2222-ccc" {
 		t.Fatalf("expected immediate same-size coherence zzzz-2222-ccc, got %q", string(secondRead))
 	}
-	notice, ok := fx.tracker.PendingTrunkChangedNotice()
+	notice, ok := fx.tracker.ConsumeTrunkChangedNotice()
 	if !ok || len(notice.AffectedPaths) == 0 {
 		t.Fatalf("expected same-size/same-mtime change to be detected via SHA256 digest, got %+v", notice)
 	}
@@ -290,11 +290,6 @@ func TestWatcherOverflowAndVisibilityFactsContract(t *testing.T) {
 	writeTrunkInPlace(t, fx.trunkA, "watched.txt", []byte("watched-content"))
 	_, err := fx.core.ReadFile(qp("watched.txt"))
 	testutil.FailErr(t, "ReadFile watched.txt", err)
-
-	idxObs := fx.tracker.RecordIndexDerivedObservation(qp("indexed.txt"), sha256Hex([]byte("idx")), 3, 100)
-	if idxObs.Provenance != ProvenanceIndexDerived || idxObs.Completeness != CompletenessPartialKernelCached {
-		t.Fatalf("expected index-derived partial observation, got %+v", idxObs)
-	}
 
 	invs := fx.tracker.RecordWatcherOverflow("root-a", "fsevents_kernel_dropped")
 	if len(invs) != 1 || invs[0].Kind != InvalidateAllUncertain {

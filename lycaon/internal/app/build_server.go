@@ -235,6 +235,12 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		}); err != nil {
 			return err
 		}
+		if err := b.registerRecovery(bootrecovery.Entry{
+			Name: "held-worker-jobs", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseBuild,
+			After: []string{"worker-views"}, Run: b.workerRuntime.Queue.SettleLeftHeldJobs,
+		}); err != nil {
+			return err
+		}
 	}
 	// Serve recovery begins after runtime gates are sealed.
 	if err := b.registerRecovery(bootrecovery.Entry{

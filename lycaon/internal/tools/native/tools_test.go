@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -19,10 +18,7 @@ import (
 func TestWriteToolRejectsBinaryContent(t *testing.T) {
 	tmpDir := t.TempDir()
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"path":    "bad.py",
-		"content": "a\x00b",
-	}, nativefixture.AgentContext(tmpDir, "implement"))
+	_, err := tool.Apply(context.Background(), WriteInput{Path: "bad.py", Content: "a\x00b"}, nativefixture.AgentContext(tmpDir, "implement"))
 	var reject *toolrejection.ToolReject
 	if err == nil || !errors.As(err, &reject) || reject.Code != policycode.WriteBinaryDenied {
 		t.Fatalf("err = %v want WRITE_BINARY_DENIED", err)
@@ -35,10 +31,7 @@ func TestWriteToolAtomic(t *testing.T) {
 	out := &tools.ToolInvocationOut{}
 	ctx := nativefixture.AgentContext(tmpDir, "implement")
 	ctx.Effects.Out = out
-	_, err := tool.Run(context.Background(), map[string]any{
-		"path":    "test.txt",
-		"content": "test content",
-	}, ctx)
+	_, err := tool.Apply(context.Background(), WriteInput{Path: "test.txt", Content: "test content"}, ctx)
 	testutil.FailErr(t, "tool.Run failed", err)
 	content, err := os.ReadFile(filepath.Join(tmpDir, "test.txt"))
 	testutil.FailErr(t, "read file", err)
@@ -64,10 +57,7 @@ func TestWriteToolRejectsParseRegression(t *testing.T) {
 	seed := "package p\n\nfunc A() int {\n\treturn 1\n}\n"
 	testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(tmpDir, "a.go"), []byte(seed), 0o644))
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"path":    "a.go",
-		"content": "package p\n\nfunc A() int {\n\treturn (\n}\n",
-	}, nativefixture.AgentContext(tmpDir, "implement"))
+	_, err := tool.Apply(context.Background(), WriteInput{Path: "a.go", Content: "package p\n\nfunc A() int {\n\treturn (\n}\n"}, nativefixture.AgentContext(tmpDir, "implement"))
 	var reject *toolrejection.ToolReject
 	if err == nil || !errors.As(err, &reject) || reject.Code != policycode.MutationBrokeParse {
 		t.Fatalf("err = %v want MUTATION_BROKE_PARSE", err)
@@ -86,14 +76,10 @@ func TestWriteToolAppend(t *testing.T) {
 	out := &tools.ToolInvocationOut{}
 	ctx := nativefixture.AgentContext(tmpDir, "implement")
 	ctx.Effects.Out = out
-	receipt, err := tool.Run(context.Background(), map[string]any{
-		"path":    "big.html",
-		"content": "<body></body>\n",
-		"append":  true,
-	}, ctx)
+	receipt, err := tool.Apply(context.Background(), WriteInput{Path: "big.html", Content: "<body></body>\n", Append: true}, ctx)
 	testutil.FailErr(t, "append", err)
-	if !strings.Contains(receipt, "Appended 14 bytes") || !strings.Contains(receipt, "file now 21 bytes") {
-		t.Fatalf("receipt = %q", receipt)
+	if !receipt.Appended || receipt.InputBytes != 14 || receipt.ResultBytes != 21 {
+		t.Fatalf("append = %+v", receipt)
 	}
 	content, err := os.ReadFile(filepath.Join(tmpDir, "big.html"))
 	testutil.FailErr(t, "read file", err)
@@ -108,11 +94,7 @@ func TestWriteToolAppend(t *testing.T) {
 func TestWriteToolAppendRejectsMissingFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"path":    "missing.txt",
-		"content": "chunk",
-		"append":  true,
-	}, nativefixture.AgentContext(tmpDir, "implement"))
+	_, err := tool.Apply(context.Background(), WriteInput{Path: "missing.txt", Content: "chunk", Append: true}, nativefixture.AgentContext(tmpDir, "implement"))
 	if err == nil {
 		t.Fatal("expected reject for append to missing file")
 	}
@@ -130,10 +112,7 @@ func TestWriteToolCaptureOverwrite(t *testing.T) {
 	out := &tools.ToolInvocationOut{}
 	ctx := nativefixture.AgentContext(tmpDir, "implement")
 	ctx.Effects.Out = out
-	_, err := tool.Run(context.Background(), map[string]any{
-		"path":    "a.txt",
-		"content": "new",
-	}, ctx)
+	_, err := tool.Apply(context.Background(), WriteInput{Path: "a.txt", Content: "new"}, ctx)
 	testutil.FailErr(t, "tool.Run failed", err)
 	if len(out.FileEdits) != 1 || out.FileEdits[0].Before == nil || *out.FileEdits[0].Before != "old" {
 		t.Fatalf("file edits = %+v", out.FileEdits)

@@ -23,13 +23,6 @@ const (
 	SurfaceHTTP = "http"
 )
 
-// SurfaceSnapshotHandleField* identify snapshot metadata.
-const (
-	SurfaceSnapshotHandleFieldSurface    = "surface"
-	SurfaceSnapshotHandleFieldArtifactID = "artifact_id"
-	SurfaceSnapshotHandleFieldFrameIndex = "frame_index"
-)
-
 // Trust tiers. fidelityTiers (fidelity.go) orders them; any other value is
 // undeclared and ranks below all of them.
 const (
@@ -46,9 +39,6 @@ const EvidenceLineBindWindow = 2
 
 // Verbatim Body capture cap; records beyond this are marked truncated.
 const EvidenceCaptureBodyCapBytes = 256 * 1024
-
-// VerifyReasonTruncated is returned when an excerpt falls beyond a truncated capture window.
-const VerifyReasonTruncated = "unverified_due_to_truncation"
 
 // DefaultUndeclaredMCPShape is the zero-config shape for undeclared MCP tool results.
 const DefaultUndeclaredMCPShape = ShapeOpaque

@@ -217,8 +217,6 @@ type EditorDocuments interface {
 	// Overlapping changes return ErrEditorDocumentMoved without changing the
 	// read basis; a failed publication of an accepted edit is a result.
 	ApplyAgentEdit(ctx context.Context, projectID string, edit EditorDocumentEdit) (EditorDocumentApplied, error)
-	// ApplyAgentEdits commits a validated document set before publishing individual files.
-	ApplyAgentEdits(ctx context.Context, projectID string, edits []EditorDocumentEdit) ([]EditorDocumentApplied, error)
 }
 
 // ProjectDocuments returns the shared document view for this project's own tree.

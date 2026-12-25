@@ -44,19 +44,6 @@ type Setup struct {
 	IntegrationFiles map[string]string `json:"integration_files" yaml:"integration_files"`
 }
 
-// Scripted reports whether any prepared child or fresh dispatch is fixture-driven.
-func (s Setup) Scripted() bool {
-	if len(s.Dispatches) > 0 || s.Policy == WorkerPolicyScripted {
-		return true
-	}
-	for _, overlay := range s.Overlays {
-		if overlay.Script != nil {
-			return true
-		}
-	}
-	return false
-}
-
 type Request struct {
 	SessionID string `json:"session_id"`
 	Setup     Setup  `json:"setup"`

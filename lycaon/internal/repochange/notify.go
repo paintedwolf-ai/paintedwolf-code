@@ -294,12 +294,6 @@ func mergeWorktreeChangeKind(left, right WorktreeChangeKind) WorktreeChangeKind 
 	return WorktreeChangeUnknown
 }
 
-// PhysicalKey resolves dir to its canonical physical directory key outside
-// caller locks so lock-held epoch/debouncer comparisons avoid filesystem I/O.
-func PhysicalKey(dir string) string {
-	return physicalDir(dir)
-}
-
 // CurrentEpoch returns the current generation, initializing a clean root at one.
 func CurrentEpoch(root string) Epoch {
 	return CurrentEpochByKey(physicalDir(root))
@@ -311,9 +305,3 @@ func CurrentEpochByKey(key string) Epoch { return sharedBus.epochs.current(key) 
 
 // EpochCurrent reports whether root still has the supplied generation.
 func EpochCurrent(root string, epoch Epoch) bool { return CurrentEpoch(root) == epoch }
-
-// EpochCurrentByKey reports whether a pre-resolved physical key still has the
-// supplied generation without performing filesystem canonicalization.
-func EpochCurrentByKey(key string, epoch Epoch) bool {
-	return key != "" && CurrentEpochByKey(key) == epoch
-}

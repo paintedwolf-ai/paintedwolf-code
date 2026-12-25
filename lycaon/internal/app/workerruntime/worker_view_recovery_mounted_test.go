@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -27,15 +28,10 @@ import (
 
 const realEngineHelperEnv = "LYCAON_DELEGATIONS_REAL_ENGINE"
 
-// realEngineAdapter is what the dying engine needs from the host's real mounted adapter.
-type realEngineAdapter interface {
-	adapter.Adapter
-	NewBarrierProvider(viewID string) checkpoint.BarrierCallbacks
-}
-
+// adapter.Adapter is what the dying engine needs from the host's real mounted adapter.
 // realEngineHost is the part of the killed-engine test that differs by host.
 type realEngineHost struct {
-	adapter           realEngineAdapter
+	adapter           adapter.Adapter
 	quiesce           func(context.Context, string) error
 	flushClients      func(context.Context, string) error
 	requireAvailable  func(*testing.T)
@@ -248,7 +244,7 @@ func runRealEngine(t *testing.T) {
 		publisher, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
 			Core: view.Core, Store: store, WorkerID: w.Task, TaskID: w.Task, ProjectID: w.Key, SourceGeneration: "1",
 			SelectedRoots: []layeredfs.RootSpec{{ID: fixtureRootID, Label: fixtureRootID, TrunkPath: os.Getenv("HELPER_PROJECT"), IsPrimary: true}},
-			Callbacks:     adp.NewBarrierProvider(w.Task),
+			Callbacks:     adaptertest.BarrierCallbacks(adp, w.Task),
 		})
 		testutil.FailErr(t, "helper publisher", err)
 		checkpointID := fmt.Sprintf("cp-A-%d", i)

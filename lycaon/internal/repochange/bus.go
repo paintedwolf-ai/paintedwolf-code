@@ -13,11 +13,16 @@ import (
 var epochBoot = uuid.NewString()
 
 // epochSequence numbers one stream's generations per physical root and tracks
-// the publication still delivering each generation.
+// the publications still delivering one.
 type epochSequence struct {
 	mu         sync.Mutex
 	byDir      map[string]uint64
-	publishing map[publicationKey]chan struct{}
+	publishing map[publicationKey]struct{}
+}
+
+type publicationKey struct {
+	root       string
+	generation uint64
 }
 
 func (s *epochSequence) advance(key string) Epoch {
@@ -47,17 +52,6 @@ func (s *epochSequence) current(key string) Epoch {
 	return Epoch{BootID: epochBoot, Value: s.byDir[key]}
 }
 
-// publicationAfter returns the completion channel of the publication carrying
-// the generation immediately after prior, or nil when none is in flight.
-func (s *epochSequence) publicationAfter(key string, prior Epoch) <-chan struct{} {
-	if key == "" || prior.BootID != epochBoot {
-		return nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.publishing[publicationKey{root: key, generation: prior.Value + 1}]
-}
-
 // delivering reports whether a generation of key, apart from those starting at
 // one of except, has yet to reach every observer.
 func (s *epochSequence) delivering(key string, except []uint64) bool {
@@ -71,39 +65,33 @@ func (s *epochSequence) delivering(key string, except []uint64) bool {
 	return false
 }
 
-func (s *epochSequence) begin(key string, done chan struct{}) Epoch {
+// begin advances key and records the new generation as still being delivered.
+func (s *epochSequence) begin(key string) Epoch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	epoch := s.advanceLocked(key)
 	if s.publishing == nil {
-		s.publishing = map[publicationKey]chan struct{}{}
+		s.publishing = map[publicationKey]struct{}{}
 	}
-	s.publishing[publicationKey{root: key, generation: epoch.Value}] = done
+	s.publishing[publicationKey{root: key, generation: epoch.Value}] = struct{}{}
 	return epoch
 }
 
-func (s *epochSequence) finish(key string, epoch Epoch, done chan struct{}) {
+func (s *epochSequence) finish(key string, epoch Epoch) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.publishing, publicationKey{root: key, generation: epoch.Value})
-	close(done)
 }
 
 // eventBus normalizes, numbers and delivers one stream of change events.
-// The shared stream invalidates source caches; the credential stream carries
-// catalog-excluded paths only the credential consumer reads.
 type eventBus struct {
-	name      string
 	epochs    epochSequence
 	obsMu     sync.RWMutex
 	observers map[uint64]Observer
 	obsSeq    uint64
 }
 
-var (
-	sharedBus     = &eventBus{name: "shared"}
-	credentialBus = &eventBus{name: "credential"}
-)
+var sharedBus = &eventBus{}
 
 func (b *eventBus) register(obs Observer) func() {
 	if obs == nil {
@@ -174,9 +162,8 @@ func (b *eventBus) notify(ctx context.Context, ev Event) {
 	pubSeq := publicationSeq.Add(1)
 	if ev.WorktreeEpoch == 0 || ev.EpochBootID == "" {
 		root := physicalDir(dir)
-		done := make(chan struct{})
-		epoch := b.epochs.begin(root, done)
-		defer b.epochs.finish(root, epoch, done)
+		epoch := b.epochs.begin(root)
+		defer b.epochs.finish(root, epoch)
 		ev.FirstWorktreeEpoch = epoch.Value
 		ev.WorktreeEpoch = epoch.Value
 		ev.EpochBootID = epoch.BootID
@@ -190,5 +177,5 @@ func (b *eventBus) notify(ctx context.Context, ev Event) {
 	for _, fn := range b.snapshot() {
 		fn(ctx, ev)
 	}
-	logPublicationEvent(ctx, b.name, ev, pubSeq, pubStarted)
+	logPublicationEvent(ctx, ev, pubSeq, pubStarted)
 }

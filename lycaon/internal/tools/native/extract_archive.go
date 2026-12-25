@@ -15,31 +15,11 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // ExtractArchiveTool unpacks supported archives into a write-scoped directory.
 type ExtractArchiveTool struct {
 	Boundary *sandbox.Boundary
-}
-
-func (t *ExtractArchiveTool) Run(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	archivePath, destPath, err := parseExtractArchiveArgs(args)
-	if err != nil {
-		return "", err
-	}
-	resp, err := t.Extract(ctx, ExtractInput{Archive: archivePath, Dest: destPath, Overwrite: true}, tctx)
-	if err != nil {
-		return "", err
-	}
-	raw, err := literaljson.Marshal(resp)
-	if err != nil {
-		return "", err
-	}
-	return string(raw), nil
 }
 
 // ExtractInput is one complete extraction. Format is "zip", "tar", "tar.gz",
@@ -154,20 +134,6 @@ func extractionPathSample(paths []string) []string {
 		used += len(path)
 	}
 	return sample
-}
-
-func parseExtractArchiveArgs(args map[string]any) (path, dest string, err error) {
-	path, _ = args["path"].(string)
-	dest, _ = args["dest"].(string)
-	path = strings.TrimSpace(path)
-	dest = strings.TrimSpace(dest)
-	if path == "" {
-		return "", "", toolkit.MissingArg("path")
-	}
-	if dest == "" {
-		return "", "", toolkit.MissingArg("dest")
-	}
-	return path, dest, nil
 }
 
 func (t *ExtractArchiveTool) loadArchive(ctx context.Context, tctx tools.ToolContext, relPath string) (projectpaths.Resolved, string, int64, error) {

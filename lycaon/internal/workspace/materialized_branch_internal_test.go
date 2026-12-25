@@ -362,7 +362,7 @@ func TestOneMaterializedViewServesEveryRoot(t *testing.T) {
 		{ID: "s", Label: "secondary", Path: secondary},
 	}
 	mgr := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
-	binding, _, err := mgr.CreateWorkerWorkspaceFromSources(t.Context(), roots, roots, "p", "job-roots")
+	binding, _, err := mgr.CreateWorkerBranch(t.Context(), roots, "p", "job-roots")
 	testutil.FailErr(t, "create", err)
 	if len(binding.View.Roots) != 2 {
 		t.Fatalf("roots = %+v", binding.View.Roots)

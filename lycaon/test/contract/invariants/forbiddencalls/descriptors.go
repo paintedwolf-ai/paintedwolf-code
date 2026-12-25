@@ -40,6 +40,8 @@ const engineInternal = "github.com/lycaon/lycaon/internal/"
 func descriptorOpeningOrder() []invariants.Invariant {
 	var rules []invariants.Invariant
 	for _, door := range []admissionDoor{
+		{"pathnotice", "kernel.add", "descriptors.TryAcquire", "os.OpenFile"},
+		{"pathnotice", "newKernel", "descriptors.TryAcquire", "golang.org/x/sys/unix.InotifyInit1"},
 		{"scratch", "backingStore.open", "descriptors.TryAcquire", "scratch.OpenAnonymous"},
 		{"sourcecatalog", "newStructuralScanDirectoryCache", "descriptors.TryAcquire", "sourcecatalog.openStructuralScanCacheRootFile"},
 		{"sourcecatalog", "structuralScanDirectoryCache.remember", "descriptors.TryAcquire", "sourcecatalog.duplicateStructuralScanDirectoryFile"},
@@ -65,6 +67,11 @@ func descriptorOpeningOrder() []invariants.Invariant {
 		{"descriptors", "Controller.Dial", "descriptors.TryAcquire", "descriptors.next"},
 	} {
 		switch door.dir {
+		case "pathnotice":
+			if (door.owner == "kernel.add" && runtime.GOOS != "darwin") ||
+				(door.owner == "newKernel" && runtime.GOOS != "linux") {
+				continue
+			}
 		case "hostpower", "gitexec", "confine", "confine/linuxsandbox/sessionipc":
 			if runtime.GOOS != "linux" {
 				continue
