@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -30,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -1187,5 +1189,26 @@ func TestANextRoundNeedsTheScopeOfTheLatestOne(t *testing.T) {
 	testutil.FailErr(t, "scope before the first round", err)
 	if !reflect.DeepEqual(scope.Paths, job.Worker.Files) {
 		t.Fatalf("scope before the first round = %+v, want the worker's files", scope)
+	}
+}
+
+// A refused landing names a new worker on the closed worker's result as the way on, so that must work.
+func TestAClosedWorkersResultIsRefusedAndCanBeBuiltOn(t *testing.T) {
+	f := newWorkerToolsFixture(t)
+	f.deliverWith(t, "job-1", "cp-1")
+	testutil.FailErr(t, "delete the worker's chat", sessionstore.NewSQL(f.db).Sessions.Delete(t.Context(), "child"))
+	tctx := tools.ToolContext{}
+	tctx.Identity.SessionID = "coord"
+
+	_, _, _, err := overlayJob(t.Context(), OverlayToolDeps{Results: f.ops}, "promote_overlay", tctx, "result-job-1", workerstate.OpPromote)
+	wantReject(t, err, policycode.ResultChangesNotAdmitted.String())
+	_, err = f.ops.Review(t.Context(), f.coord, "result-job-1")
+	wantReject(t, reviewReject("result-job-1", err), policycode.ReviewOfNotAdmitted.String())
+
+	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, BaseOverlayID: "result-job-1"}
+	_, err = resolveTaskAddresses(t.Context(), TaskToolDeps{WorkerRecords: f.records}, tctx, nil, &scope)
+	testutil.FailErr(t, "build on the closed worker's result", err)
+	if scope.BaseOverlayID != "job-1" {
+		t.Fatalf("base = %q, want the job of the result", scope.BaseOverlayID)
 	}
 }

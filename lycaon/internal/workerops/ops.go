@@ -666,6 +666,7 @@ var ErrReviewNoChanges = errors.New("review subject has no changes")
 // landed or rejected: nothing is left to review.
 type ReviewSettledError struct {
 	Worker string
+	State  workerstate.State
 	Change string
 }
 
@@ -701,7 +702,7 @@ func (s *Service) Review(ctx context.Context, actor workerrecords.Actor, resultI
 	}
 	switch change := snap.Dispositions[ref.ResultID].ChangeState; change {
 	case workerrecords.ChangeLanded, workerrecords.ChangeRejected:
-		return workerrecords.ReviewSubject{}, &ReviewSettledError{Worker: w.Name, Change: change}
+		return workerrecords.ReviewSubject{}, &ReviewSettledError{Worker: w.Name, State: snap.View.State, Change: change}
 	}
 	rf, err := s.Reader.ResultFacts(ctx, snap, ref.ResultID)
 	if err != nil {

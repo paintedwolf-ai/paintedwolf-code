@@ -318,6 +318,7 @@ func accountReplayedReview(ctx context.Context, deps TaskToolDeps, tctx tools.To
 
 func reviewReject(handle string, err error) error {
 	var settled *workerops.ReviewSettledError
+	var refusal *workerops.Refusal
 	switch {
 	case errors.Is(err, workerrecords.ErrResultNotFound):
 		return &toolrejection.ToolReject{Code: policycode.ResultHandleUnknown, Data: map[string]any{"tool": "task", "overlay_id": handle}}
@@ -328,7 +329,9 @@ func reviewReject(handle string, err error) error {
 		if settled.Change == workerrecords.ChangeLanded {
 			status = api.WorkerMergeStatusMerged
 		}
-		return &toolrejection.ToolReject{Code: policycode.ReviewOfNotAdmitted, Data: map[string]any{"tool": "task", "overlay_id": handle, "worker": settled.Worker, "merge_status": string(status)}}
+		return &toolrejection.ToolReject{Code: policycode.ReviewOfNotAdmitted, Data: map[string]any{"tool": "task", "overlay_id": handle, "worker": settled.Worker, "merge_status": string(status), "state": string(settled.State)}}
+	case errors.As(err, &refusal):
+		return &toolrejection.ToolReject{Code: policycode.ReviewOfNotAdmitted, Data: map[string]any{"tool": "task", "overlay_id": handle, "worker": refusal.Worker, "merge_status": "", "state": string(refusal.View.State)}}
 	}
 	return err
 }

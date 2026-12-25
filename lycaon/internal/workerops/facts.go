@@ -285,7 +285,7 @@ func (r Reader) WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrecor
 		return "", false, nil
 	}
 	ref, err := r.Records.Result(ctx, actor, strings.TrimSpace(resultID))
-	if errors.Is(err, workerrecords.ErrResultNotFound) || errors.Is(err, workerrecords.ErrWorkerClosed) || errors.Is(err, workerrecords.ErrWorkerNotFound) {
+	if errors.Is(err, workerrecords.ErrResultNotFound) || errors.Is(err, workerrecords.ErrWorkerNotFound) {
 		return "", false, nil
 	}
 	if err != nil {
