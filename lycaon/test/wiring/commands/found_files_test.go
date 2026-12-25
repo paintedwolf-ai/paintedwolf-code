@@ -106,7 +106,7 @@ func TestAWalkOfAnAllowedFolderLeavesOutSensitiveFiles(t *testing.T) {
 	t.Run("a file named after the walk asks", func(t *testing.T) {
 		s := p.program(t, strings.ReplaceAll("grep -rn alpha OUT/sub; ls OUT/sub/.env; cat OUT/sub/.env", "OUT", outside), "")
 		if plans := allowEveryCard(t, s); len(plans) != 2 {
-			t.Errorf("%d approvals, want one for the folder and one for the file's content", len(plans))
+			t.Errorf("%d approvals, want one for the folder and one for the file's content: %v", len(plans), asked(plans))
 		}
 		if out := s.outcome(t, "program-1").Stdout; !strings.HasSuffix(out, "\nalpha\n") {
 			t.Errorf("the allowed file was not read: %q", out)
@@ -140,7 +140,7 @@ func TestAWalkOfTheProjectLeavesOutSensitiveFiles(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			_, s := project(t, command)
 			if plans := allowEveryCard(t, s); len(plans) != 0 {
-				t.Errorf("%d approvals in the project, want none", len(plans))
+				t.Errorf("%d approvals in the project, want none: %v", len(plans), asked(plans))
 			}
 			want.require(t, s)
 		})
@@ -151,7 +151,7 @@ func TestAWalkOfTheProjectLeavesOutSensitiveFiles(t *testing.T) {
 			folder, s := project(t, command+" && rm -r work")
 			testutil.FailErr(t, "drop the link", os.Remove(filepath.Join(folder, "work", "settings")))
 			if plans := allowEveryCard(t, s); status != 0 && len(plans) != 0 {
-				t.Errorf("%d approvals for a copy in the project, want none", len(plans))
+				t.Errorf("%d approvals for a copy in the project, want none: %v", len(plans), asked(plans))
 			}
 			foundFilesWalk{leavesOut: true}.require(t, s)
 			if got := s.outcome(t, "program-1").Status; got != status {

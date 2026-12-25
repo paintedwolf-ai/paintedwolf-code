@@ -139,9 +139,7 @@ func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext,
 // place and every rule on the file in one approval. It returns nil when nothing
 // about that write needs an answer.
 func (e *Boundary) reviewOutsideOutput(ctx context.Context, tc tools.ToolContext, executionID, operator, path string) (*hitl.ApprovalResult, error) {
-	// A file of the app itself takes a one-use approval of its own.
-	if e.Approvals.approvalGate == nil ||
-		confine.ControlPlanePathDenied(path, true, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) {
+	if e.Approvals.approvalGate == nil {
 		return nil, nil
 	}
 	const tool = toolcontract.ToolWrite

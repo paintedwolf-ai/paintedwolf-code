@@ -164,6 +164,7 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 			target.CatalogID = m.ID
 			target.CatalogTitle = m.Title
 			target.ProtectedSubject = m.Protected
+			target.OnlyHolds = m.Below
 		}
 		// Credential files ask on write inside roots too; overlays cannot remove the class.
 		if mode == gate.ModeWrite && protectedpath.IsCredentialFile(path) {
@@ -173,7 +174,7 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		subject := confine.ClassifyBlockedWrite(path)
 		if subject.Kind == confine.WriteSubjectKeyMaterial ||
 			(subject.Kind != confine.WriteSubjectOrdinary && mode == gate.ModeWrite) {
-			target.ProtectedSubject = true
+			target.ProtectedSubject, target.OnlyHolds = true, false
 		}
 		if target.OutsideRoots || target.ProtectedSubject {
 			targets = append(targets, target)

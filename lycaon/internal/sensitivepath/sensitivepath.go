@@ -70,7 +70,9 @@ type Match struct {
 	Pattern string
 	// Protected carries the entry's ask-inside-roots flag.
 	Protected bool
-	fallback  bool
+	// Below reports that the place lies below the path, which is no such place.
+	Below    bool
+	fallback bool
 	// readName is a name that asks before a read. With unlessPublic it asks
 	// only for a file that holds more than public parts.
 	readName, unlessPublic bool
@@ -293,7 +295,9 @@ func (c *Catalog) MatchCovering(root string, mode Mode) (Match, bool) {
 		if entry.loc.ExistingFallback && pathAbsent(entry.prefix) {
 			continue
 		}
-		return entry.match(), true
+		match := entry.match()
+		match.Below = true
+		return match, true
 	}
 	return Match{}, false
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // callAction is the action of the running call without its files, which each
@@ -66,7 +67,7 @@ func (e *Boundary) leftOutFiles(ctx context.Context, tool string, args map[strin
 	}
 	// Stored listings outlive the call that asked for them.
 	ctx = context.WithoutCancel(ctx)
-	return tools.NewLeftOutFiles(tc, changes, func() *hitl.ReadHolds {
+	return projectpaths.NewLeftOutFiles(tc, changes, func() *hitl.ReadHolds {
 		confReq := e.actionConfineRequest(ctx, tc)
 		action := callAction(tool, args, tc, confReq)
 		reviewedAs(&action, args, tc, confReq)

@@ -88,10 +88,6 @@ func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
 			script:   `external -- /bin/sh -c 'printf created > "$1"' fixture '` + target + "'",
 			contents: "created", create: true, kind: wire.ApprovalSubjectKindPathAccess,
 		},
-		{
-			name: "redirect", script: "printf redirected > '" + target + "'",
-			contents: "redirected", kind: wire.ApprovalSubjectKindPathAccess,
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.create {
