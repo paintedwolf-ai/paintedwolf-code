@@ -166,7 +166,7 @@ func (r relationReader) observations(ctx context.Context, req recordrelations.Re
 		if req.Reads("source_state") {
 			state, err := r.sourceState(ctx, o)
 			if err != nil {
-				return nil, fmt.Errorf("read source of %s: %w", o.handle, err)
+				return nil, nil, fmt.Errorf("read source of %s: %w", o.handle, err)
 			}
 			row.SourceState = optional(string(state))
 		}
