@@ -492,53 +492,10 @@ func (m *gitBranchManager) Push(ctx context.Context, projectDir string) error {
 
 // PushRef publishes the checkout branch to its upstream or an explicit remote/ref.
 func (m *gitBranchManager) PushRef(ctx context.Context, projectDir, remote, ref string) error {
-	args, err := remoteSyncArgs("push", nil, remote, ref)
+	operands, err := remoteOperands(remote, ref)
 	if err != nil {
 		return err
 	}
-	return m.runRemote(ctx, projectDir, "push", args)
-}
-
-// Pull fast-forwards the current branch from its upstream.
-func (m *gitBranchManager) Pull(ctx context.Context, projectDir string) error {
-	return m.PullRef(ctx, projectDir, "", "")
-}
-
-// PullRef fast-forwards the checkout branch from its upstream or an explicit remote/ref.
-func (m *gitBranchManager) PullRef(ctx context.Context, projectDir, remote, ref string) error {
-	args, err := remoteSyncArgs("pull", []string{"--ff-only"}, remote, ref)
-	if err != nil {
-		return err
-	}
-	return m.runRemote(ctx, projectDir, "pull", args)
-}
-
-func remoteSyncArgs(verb string, flags []string, remote, ref string) ([]string, error) {
-	remote = strings.TrimSpace(remote)
-	ref = strings.TrimSpace(ref)
-	args := make([]string, 0, 2+len(flags)+3)
-	args = append(args, verb)
-	args = append(args, flags...)
-	if remote == "" && ref == "" {
-		return args, nil
-	}
-	if remote == "" {
-		return nil, fmt.Errorf("remote is required when ref is set")
-	}
-	if err := validateGitRef(remote, "remote"); err != nil {
-		return nil, err
-	}
-	args = append(args, gitargv.EndOfOptions, remote)
-	if ref != "" {
-		if err := validateGitRef(ref, "ref"); err != nil {
-			return nil, err
-		}
-		args = append(args, ref)
-	}
-	return args, nil
-}
-
-func (m *gitBranchManager) runRemote(ctx context.Context, projectDir, label string, args []string) error {
 	dir, err := repositoryProjectDir(projectDir)
 	if err != nil {
 		return err
@@ -551,15 +508,38 @@ func (m *gitBranchManager) runRemote(ctx context.Context, projectDir, label stri
 	if err := checkLockedVerify(ctx); err != nil {
 		return err
 	}
-	out, code, err := gitexec.Run(ctx, dir, args, networkOpts("", 0))
+	out, code, err := gitexec.Run(ctx, dir, append([]string{"push", gitargv.EndOfOptions}, operands...), networkOpts("", 0))
 	if err != nil {
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("git %s failed: %s", label, strings.TrimSpace(string(out)))
+		return fmt.Errorf("git push failed: %s", strings.TrimSpace(string(out)))
 	}
 	notifyRepoChange(ctx, dir, repochange.HeadMoved)
 	return nil
+}
+
+// remoteOperands are the validated operands of a push or pull; none means the
+// branch's own upstream.
+func remoteOperands(remote, ref string) ([]string, error) {
+	remote = strings.TrimSpace(remote)
+	ref = strings.TrimSpace(ref)
+	if remote == "" && ref == "" {
+		return nil, nil
+	}
+	if remote == "" {
+		return nil, fmt.Errorf("remote is required when ref is set")
+	}
+	if err := validateGitRef(remote, "remote"); err != nil {
+		return nil, err
+	}
+	if ref == "" {
+		return []string{remote}, nil
+	}
+	if err := validateGitRef(ref, "ref"); err != nil {
+		return nil, err
+	}
+	return []string{remote, ref}, nil
 }
 
 // Checkout switches the working tree to an existing branch.
