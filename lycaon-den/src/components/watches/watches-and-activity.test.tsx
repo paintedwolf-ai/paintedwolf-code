@@ -629,7 +629,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
   });
 
   it("names the conditions of a watch that see nothing, for as long as the host says so", () => {
-    const release = retainProjectWatchesProject(PROJ_ID);
+    retainProjectWatchesProject(PROJ_ID);
     const actions = createActivityActions(() => stubClient({}));
     render(() => (
       <ActivityLiveSection actions={actions}
@@ -665,7 +665,6 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     }
     expect(seen.size).toBe(5);
     expect(hostSays()).toBe(quiet);
-    release();
   });
 
   it("keeps collapsed transcript rows clean and exposes delivery, Cancel watch, Keep, and final receipt recovery inside expanded details alongside distinct Stop command", async () => {
