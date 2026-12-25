@@ -246,8 +246,11 @@ func verifyWorkerFolder(w *workerFolder) {
 		for _, form := range slices.Sorted(maps.Keys(after)) {
 			roundEdits := edits
 			if step == "commit" || form == "commit" {
-				// Native git add refuses replacing a tracked file with a directory (unsupported_file_kind).
-				roundEdits = slices.DeleteFunc(slices.Clone(edits), func(name string) bool { return name == "to directory" })
+				// Native git add refuses replacing a tracked file with a directory (unsupported_file_kind)
+				// and dangling symlinks (GIT_PATH_DENIED); both remain tested in all non-commit rounds.
+				roundEdits = slices.DeleteFunc(slices.Clone(edits), func(name string) bool {
+					return name == "to directory" || name == "to link"
+				})
 			}
 			rounds++
 			round = fmt.Sprintf("round%02d", rounds)
