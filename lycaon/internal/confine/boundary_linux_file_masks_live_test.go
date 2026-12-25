@@ -4,6 +4,7 @@ package confine_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -471,10 +472,11 @@ func TestLinuxOpeningAFIFOWaitsAlone(t *testing.T) {
 			cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), program, tc.argv[1:], denyConfinement(root))
 			testutil.FailErr(t, "confine the program", err)
 			defer cleanup()
-			cmd.Dir, cmd.WaitDelay = root, time.Second
-			out, err := cmd.CombinedOutput()
+			var stderr bytes.Buffer
+			cmd.Dir, cmd.WaitDelay, cmd.Stderr = root, time.Second, &stderr
+			out, err := cmd.Output()
 			if got := string(out); err != nil || got != tc.want {
-				t.Fatalf("the program printed %q and ended with %v, want %q", got, err, tc.want)
+				t.Fatalf("the program printed %q (stderr %q) and ended with %v, want %q", got, stderr.String(), err, tc.want)
 			}
 		})
 	}
