@@ -62,7 +62,17 @@ func mutationPathTargets(argv commandprogram.BoundArgv, movesFolder bool) []comm
 	case "mktemp":
 		// The template is a name beneath the session scratch directory.
 	case "tar":
-		option("-C", flag("-x"))
+		if flag("-x") {
+			for _, item := range argv.Items {
+				if item.Option != nil && item.Option.Key == "-C" {
+					for _, value := range item.Option.Values {
+						addFolder(value.Value)
+					}
+				}
+			}
+		} else {
+			option("-C", false)
+		}
 		option("-f", flag("-c"))
 		option("-T", false)
 		option("-X", false)

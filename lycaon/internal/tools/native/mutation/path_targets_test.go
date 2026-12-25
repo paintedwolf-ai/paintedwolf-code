@@ -18,7 +18,7 @@ func TestArchiveAndPatchOperandsAreDeclaredTargets(t *testing.T) {
 		"tar -c -f out.tar -C src -T list.txt -X skip.txt a.go b": {
 			{Path: "src"}, {Path: "out.tar", Write: true}, {Path: "list.txt"}, {Path: "skip.txt"}, {Path: "src/a.go"}, {Path: "src/b"},
 		},
-		"tar -x -f in.tar -C dest":         {{Path: "dest", Write: true}, {Path: "in.tar"}},
+		"tar -x -f in.tar -C dest":         {{Path: "dest", Write: true, Folder: true}, {Path: "in.tar"}},
 		"patch -d sub -i fix.diff main.go": {{Path: "sub/fix.diff"}, {Path: "sub/main.go", Write: true}},
 		"patch --dry-run main.go fix.diff": {{Path: "main.go"}, {Path: "fix.diff"}},
 		"patch -p1 -i /tmp/abs.diff":       {{Path: "/tmp/abs.diff"}},
@@ -45,6 +45,7 @@ func TestTargetsNameTheFoldersACommandMakes(t *testing.T) {
 		"mv tree new":             {"new"},
 		"mv file.txt new":         nil,
 		"unzip in.zip -d new":     {"new"},
+		"tar -x -f in.tar -C new": {"new"},
 		"touch new":               nil,
 		"tee new":                 nil,
 	} {
