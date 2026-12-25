@@ -128,28 +128,18 @@ func (m *Service) SyncTranscriptForRun(ctx context.Context, active *api.Workflow
 	if root == nil || strings.TrimSpace(root.BlueprintPath) == "" {
 		return nil
 	}
-	shown, err := m.proposal(ctx, root, changedWarning)
+	existing, ok, err := m.storedProposal(ctx, root)
 	if err != nil {
 		return err
 	}
-	msgs, err := m.TranscriptStore.GetMessages(ctx, root.SessionID)
-	if err != nil {
-		return err
-	}
-	existing, ok := findBlueprintTranscriptMessage(msgs, root.BlueprintPath)
 	if !ok {
-		shown.ID = uuid.NewString()
-		shown.CreatedAt = time.Now().UTC()
-		return m.Transcript.Append(ctx, root.SessionID, shown)
+		existing, ok, err = m.addProposal(ctx, root, changedWarning)
+		if err != nil || !ok {
+			return err
+		}
 	}
 	return m.changeProposal(ctx, root.SessionID, existing.ID, func(msg *api.Message) (bool, error) {
-		// The plan is read again while no other update can be stored, so the
-		// last one to be stored shows the plan as it is.
-		run, err := m.Runs.Get(ctx, root.ID)
-		if err != nil {
-			return false, err
-		}
-		shown, err := m.proposal(ctx, run, changedWarning)
+		shown, err := m.proposal(ctx, root.ID, changedWarning)
 		if err != nil {
 			return false, err
 		}
@@ -159,8 +149,47 @@ func (m *Service) SyncTranscriptForRun(ctx context.Context, active *api.Workflow
 	})
 }
 
-// proposal builds the message that shows a run's plan as it is now.
-func (m *Service) proposal(ctx context.Context, run *api.WorkflowRun, changedWarning bool) (api.Message, error) {
+func (m *Service) storedProposal(ctx context.Context, run *api.WorkflowRun) (api.Message, bool, error) {
+	msgs, err := m.TranscriptStore.GetMessages(ctx, run.SessionID)
+	if err != nil {
+		return api.Message{}, false, err
+	}
+	msg, ok := findBlueprintTranscriptMessage(msgs, run.BlueprintPath)
+	return msg, ok, nil
+}
+
+// addProposal adds the first proposal of a run's plan to the chat. If another
+// update has added one by then, it returns that one and adds nothing.
+func (m *Service) addProposal(ctx context.Context, run *api.WorkflowRun, changedWarning bool) (existing api.Message, found bool, err error) {
+	var added []api.Message
+	err = m.TranscriptStore.AppendMessagesWith(ctx, run.SessionID, func(*sql.Tx) ([]api.Message, error) {
+		existing, found, err = m.storedProposal(ctx, run)
+		if err != nil || found {
+			return nil, err
+		}
+		shown, err := m.proposal(ctx, run.ID, changedWarning)
+		if err != nil {
+			return nil, err
+		}
+		shown.ID, shown.CreatedAt = uuid.NewString(), time.Now().UTC()
+		added = []api.Message{shown}
+		return added, nil
+	})
+	if err != nil {
+		return api.Message{}, false, err
+	}
+	m.Transcript.PublishAppends(ctx, run.SessionID, added...)
+	return existing, found, nil
+}
+
+// proposal builds the message that shows a run's plan as it is now. Called
+// while the transcript is being written, it sees every update stored before, so
+// the last one to be stored shows the plan as it is.
+func (m *Service) proposal(ctx context.Context, runID string, changedWarning bool) (api.Message, error) {
+	run, err := m.Runs.Get(ctx, runID)
+	if err != nil {
+		return api.Message{}, err
+	}
 	blueprint, err := m.Getter.Get(ctx, run.ProjectID, strings.TrimSpace(run.BlueprintPath))
 	if err != nil {
 		return api.Message{}, err

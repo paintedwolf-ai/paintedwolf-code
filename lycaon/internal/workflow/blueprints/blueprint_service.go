@@ -2,6 +2,7 @@ package blueprints
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 
@@ -18,6 +19,7 @@ import (
 
 type TranscriptStore interface {
 	GetMessages(context.Context, string) ([]api.Message, error)
+	AppendMessagesWith(context.Context, string, func(*sql.Tx) ([]api.Message, error)) error
 	ChangeMessage(context.Context, string, string, func(*api.Message) (bool, error)) (api.Message, bool, error)
 }
 
