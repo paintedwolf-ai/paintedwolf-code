@@ -118,9 +118,10 @@ func TestSessionOutputsConnectsPerChatWithoutHoldingGlobalLock(t *testing.T) {
 	rt := &ProgramRuntime{Recorder: rec, Blobs: blobs}
 
 	// Seed one unfinished releasing row in chat-a with a real blob so chat-a's Connect invokes Remove.
-	blob, err := blobs.Put("stdout.txt", strings.NewReader("output bytes"), bytebound.Materialization{MaxBytes: 1024})
+	blob, err := blobs.Put("stdout.txt", strings.NewReader("output bytes"), bytebound.Materialization(1024))
 	testutil.FailErr(t, "put blob", err)
-	testutil.FailErr(t, "retain blob", blobs.Retain("claim-a", []string{blob.ID}))
+	_, err = blobs.Retain("claim-a", []string{blob.ID})
+	testutil.FailErr(t, "retain blob", err)
 	blobJSON, err := json.Marshal(blob)
 	testutil.FailErr(t, "marshal blob", err)
 	_, err = dbStore.ExecContext(ctx, `INSERT INTO invocation_receipts (id, project_id, session_id, tool_call_id, tool_name, contract_digest, args_digest, owner, lifecycle, reversibility, evidence_policy, recovery_policy, status, started_at)
