@@ -230,6 +230,7 @@ var stock = map[string]Code{
 	"GIT_SSH_TRANSPORT_DIAL_FAILED":                    {"GIT_SSH_TRANSPORT_DIAL_FAILED", api.ToolResultUiVisibilityBenign},
 	"GIT_SSH_TRANSPORT_LEASE_ENDED":                    {"GIT_SSH_TRANSPORT_LEASE_ENDED", api.ToolResultUiVisibilityBenign},
 	"GIT_SSH_TRANSPORT_SETUP_FAILED":                   {"GIT_SSH_TRANSPORT_SETUP_FAILED", api.ToolResultUiVisibilityBenign},
+	"GIT_STASH_UNFINISHED":                             {"GIT_STASH_UNFINISHED", api.ToolResultUiVisibilityBenign},
 	"GREP_DEADLINE_EXCEEDED":                           {"GREP_DEADLINE_EXCEEDED", api.ToolResultUiVisibilityBenign},
 	"GREP_MATCH_BUDGET":                                {"GREP_MATCH_BUDGET", api.ToolResultUiVisibilityBenign},
 	"GREP_PATH_NOT_FOUND":                              {"GREP_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign},

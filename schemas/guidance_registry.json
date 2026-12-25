@@ -1175,6 +1175,12 @@
       "emit": "guard:command_git_remote",
       "summary": "Painted Wolf Code could not mediate the SSH connection{% if paintedwolf.git_transport_command %} for `{{ paintedwolf.git_transport_command }}`{% endif %}{% if paintedwolf.git_transport_destination %} to `{{ paintedwolf.git_transport_destination }}`{% endif %} (exit {{ paintedwolf.git_transport_exit_code }})."
     },
+    "GIT_STASH_UNFINISHED": {
+      "branch_instruction": "{% if paintedwolf.git_stash_applied %}Do not apply the stash again{% else %}Do not repeat the command unchanged{% endif %}",
+      "category": "informational",
+      "emit": "guard:git_stash_unfinished",
+      "summary": "{% if paintedwolf.git_stash_drop %}{% if paintedwolf.git_stash_dropped %}The stash entry was dropped, but a later step failed.{% else %}{% if paintedwolf.git_stash_drop_unknown %}Git did not say whether it dropped the stash entry.{% else %}The stash entry was not dropped.{% endif %}{% endif %}{% else %}{% if paintedwolf.git_stash_in_part %}The stash was not applied completely, and files may have changed. Its entry was not dropped.{% else %}{% if not paintedwolf.git_stash_applied %}The stash was not applied. Its entry was not dropped.{% else %}{% if paintedwolf.git_stash_dropped %}The stash was applied and its entry dropped, but a later step failed.{% else %}{% if paintedwolf.git_stash_drop_unknown %}The stash was applied. Git did not say whether it dropped the entry.{% else %}{% if paintedwolf.git_stash_pop %}The stash was applied. Its entry was not dropped.{% else %}The stash was applied, but a later step failed.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
+    },
     "GREP_MATCH_BUDGET": {
       "branch_instruction": "{% if paintedwolf.grep_pattern_literal %}Search a narrower range of the input.{% else %}Use a fixed-string search (-F) when regular expressions are unnecessary.{% endif %}",
       "category": "recoverable",
