@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 )
 
-func TestTempOriginsMovedDirectoryRewritesWrittenFiles(t *testing.T) {
+func TestTempOriginsRecordsChangesImmediatelyInOrder(t *testing.T) {
 	dir := t.TempDir()
 	realDir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
@@ -24,49 +24,25 @@ func TestTempOriginsMovedDirectoryRewritesWrittenFiles(t *testing.T) {
 
 	var recorded []evidence.FileChange
 	o := &tempOrigins{
-		ctx:     context.Background(),
-		dir:     realDir,
-		record:  func(changes ...evidence.FileChange) { recorded = append(recorded, changes...) },
-		written: map[string]evidence.FileChangeKind{},
+		ctx:    context.Background(),
+		dir:    realDir,
+		record: func(changes ...evidence.FileChange) { recorded = append(recorded, changes...) },
 	}
-	o.Opened("old/out.txt", false, true, true)
+	o.Changed("old/out.txt", true)
 	o.Moved("old", "renamed", true)
-	o.end()
 
-	wantPath := filepath.Join(realDir, "renamed", "out.txt")
 	if len(recorded) != 2 {
 		t.Fatalf("recorded %d changes, want 2: %+v", len(recorded), recorded)
 	}
-	if recorded[0].Kind != evidence.FileMoved || recorded[0].Path != filepath.Join(realDir, "renamed") || !recorded[0].Folder {
-		t.Fatalf("unexpected move change: %+v", recorded[0])
+	if recorded[0].Kind != evidence.FileWritten || recorded[0].Path != filepath.Join(realDir, "old", "out.txt") || !recorded[0].Program {
+		t.Fatalf("unexpected first change: %+v", recorded[0])
 	}
-	if recorded[1].Kind != evidence.FileWritten || recorded[1].Path != wantPath || !recorded[1].Program {
-		t.Fatalf("unexpected written change after directory move: %+v, want path %q", recorded[1], wantPath)
-	}
-}
-
-func TestCutTempPathPrefixHandlesSlashAndBackslash(t *testing.T) {
-	cases := []struct {
-		path, from string
-		wantRel    string
-		wantOK     bool
-	}{
-		{"/tmp/old/sub/a.txt", "/tmp/old", "sub/a.txt", true},
-		{"/tmp/old", "/tmp/old", "", true},
-		{"/tmp/older/a.txt", "/tmp/old", "", false},
-		{`C:\tmp\old\sub\a.txt`, `C:\tmp\old`, "sub/a.txt", true},
-		{`C:\tmp\old`, `C:\tmp\old`, "", true},
-		{`C:\tmp\older\a.txt`, `C:\tmp\old`, "", false},
-	}
-	for _, tc := range cases {
-		rel, ok := cutTempPathPrefix(tc.path, tc.from)
-		if rel != tc.wantRel || ok != tc.wantOK {
-			t.Errorf("cutTempPathPrefix(%q, %q) = (%q, %v), want (%q, %v)", tc.path, tc.from, rel, ok, tc.wantRel, tc.wantOK)
-		}
+	if recorded[1].Kind != evidence.FileMoved || recorded[1].Path != filepath.Join(realDir, "renamed") || !recorded[1].Folder {
+		t.Fatalf("unexpected second change: %+v", recorded[1])
 	}
 }
 
-func TestTempOriginsMovedToSamePathKeepsWrittenFile(t *testing.T) {
+func TestTempOriginsMovedToSamePathIsNoOp(t *testing.T) {
 	dir := t.TempDir()
 	realDir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
@@ -77,14 +53,12 @@ func TestTempOriginsMovedToSamePathKeepsWrittenFile(t *testing.T) {
 	}
 	var recorded []evidence.FileChange
 	o := &tempOrigins{
-		ctx:     context.Background(),
-		dir:     realDir,
-		record:  func(changes ...evidence.FileChange) { recorded = append(recorded, changes...) },
-		written: map[string]evidence.FileChangeKind{},
+		ctx:    context.Background(),
+		dir:    realDir,
+		record: func(changes ...evidence.FileChange) { recorded = append(recorded, changes...) },
 	}
-	o.Opened("out.txt", false, true, true)
+	o.Changed("out.txt", true)
 	o.Moved("out.txt", "out.txt", false)
-	o.end()
 
 	wantPath := filepath.Join(realDir, "out.txt")
 	if len(recorded) != 1 || recorded[0].Kind != evidence.FileWritten || recorded[0].Path != wantPath || !recorded[0].Program {

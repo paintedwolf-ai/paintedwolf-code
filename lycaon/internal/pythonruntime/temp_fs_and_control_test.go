@@ -621,12 +621,20 @@ func TestInvocationMountValidationAndDefaults(t *testing.T) {
 }
 
 type recordingTempObserver struct {
-	opened []string
+	reads   []string
+	changes []string
 }
 
-func (r *recordingTempObserver) Opened(path string, _, _, _ bool) { r.opened = append(r.opened, path) }
-func (r *recordingTempObserver) Moved(_, _ string, _ bool)        {}
-func (r *recordingTempObserver) Removed(_ string, _ bool)         {}
+func (r *recordingTempObserver) Read(path string) { r.reads = append(r.reads, path) }
+func (r *recordingTempObserver) Changed(path string, replaced bool) {
+	tag := "join:"
+	if replaced {
+		tag = "replace:"
+	}
+	r.changes = append(r.changes, tag+path)
+}
+func (r *recordingTempObserver) Moved(_, _ string, _ bool) {}
+func (r *recordingTempObserver) Removed(_ string, _ bool)  {}
 
 func TestConfinedTempFSOpenDirSkipsObserver(t *testing.T) {
 	t.Parallel()
@@ -650,8 +658,8 @@ func TestConfinedTempFSOpenDirSkipsObserver(t *testing.T) {
 		t.Fatalf("open dir sub: errno=%v", errno)
 	}
 	_ = df.Close()
-	if len(obs.opened) != 0 {
-		t.Fatalf("opening directory reported to observer: %v", obs.opened)
+	if len(obs.reads) != 0 || len(obs.changes) != 0 {
+		t.Fatalf("opening directory reported to observer: reads=%v changes=%v", obs.reads, obs.changes)
 	}
 
 	ff, errno := tfs.OpenFile("sub/note.txt", experimentalsys.O_RDONLY, 0)
@@ -659,7 +667,30 @@ func TestConfinedTempFSOpenDirSkipsObserver(t *testing.T) {
 		t.Fatalf("open file sub/note.txt: errno=%v", errno)
 	}
 	_ = ff.Close()
-	if len(obs.opened) != 1 || obs.opened[0] != "sub/note.txt" {
-		t.Fatalf("opening regular file reported %v, want [sub/note.txt]", obs.opened)
+	if len(obs.reads) != 1 || obs.reads[0] != "sub/note.txt" || len(obs.changes) != 0 {
+		t.Fatalf("opening regular file reported reads=%v changes=%v", obs.reads, obs.changes)
+	}
+
+	// Opening an existing file for append and closing untouched must not report a change.
+	af, errno := tfs.OpenFile("sub/note.txt", experimentalsys.O_WRONLY|experimentalsys.O_APPEND, 0)
+	if errno != 0 {
+		t.Fatalf("open append sub/note.txt: errno=%v", errno)
+	}
+	_ = af.Close()
+	if len(obs.changes) != 0 {
+		t.Fatalf("untouched append open reported changes: %v", obs.changes)
+	}
+
+	// Writing bytes reports a real change.
+	wf, errno := tfs.OpenFile("sub/note.txt", experimentalsys.O_WRONLY|experimentalsys.O_APPEND, 0)
+	if errno != 0 {
+		t.Fatalf("open append write sub/note.txt: errno=%v", errno)
+	}
+	if _, errno := wf.Write([]byte("!")); errno != 0 {
+		t.Fatalf("write sub/note.txt: errno=%v", errno)
+	}
+	_ = wf.Close()
+	if len(obs.changes) != 1 || obs.changes[0] != "join:sub/note.txt" {
+		t.Fatalf("append write reported changes=%v, want [join:sub/note.txt]", obs.changes)
 	}
 }

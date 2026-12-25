@@ -25,9 +25,13 @@ func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) 
 	return r.provenance.origins.ofAll(normPaths, stored), nil
 }
 
-// storedCustody reads what the session and its chat had recorded about files.
+// storedCustody reads what the session and its chat had recorded about files,
+// once per call, and reuses that state for reading and writing.
 func (r *programRun) storedCustody(ctx context.Context) (evidence.RecordedOrigins, error) {
-	return r.storedCustodyFrom(ctx, r.custody)
+	r.provenance.storedOnce.Do(func() {
+		r.provenance.stored, r.provenance.storedErr = r.storedCustodyFrom(ctx, r.custody)
+	})
+	return r.provenance.stored, r.provenance.storedErr
 }
 
 func (r *programRun) storedCustodyFrom(ctx context.Context, store programCustodyReader) (evidence.RecordedOrigins, error) {

@@ -134,10 +134,7 @@ func (a *OverlayAdapter) openWorkspaceLocked(ctx context.Context, parentOpID str
 	}
 
 	if hostExists {
-		if !snap.IsDir && req.Flags&pythonruntime.OpenTruncate == 0 {
-			evidence.ReportContentRead(ctx, snap.HostPath)
-		}
-		return a.openHostSnapshotLocked(parentOpID, k, snap, req, isWrite)
+		return a.openHostSnapshotLocked(ctx, parentOpID, k, snap, req, isWrite)
 	}
 	return a.createOverlayFileLocked(ctx, parentOpID, k, target, req)
 }
@@ -220,7 +217,7 @@ func markKeyUnlinked(readObjects, overlay map[CanonicalKey]*overlayNode, k Canon
 	}
 }
 
-func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKey, snap DocumentSnapshot, req pythonruntime.OpenRequest, isWrite bool) (pythonruntime.GuestFile, pythonruntime.Errno) {
+func (a *OverlayAdapter) openHostSnapshotLocked(ctx context.Context, parentOpID string, k CanonicalKey, snap DocumentSnapshot, req pythonruntime.OpenRequest, isWrite bool) (pythonruntime.GuestFile, pythonruntime.Errno) {
 	if req.Flags&(pythonruntime.OpenCreate|pythonruntime.OpenExclusive) == (pythonruntime.OpenCreate | pythonruntime.OpenExclusive) {
 		return nil, pythonruntime.ErrnoEEXIST
 	}
@@ -248,6 +245,9 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 	var readOpID string
 	if req.Flags&pythonruntime.OpenRead != 0 || !isWrite {
 		readOpID = a.recordDocumentReadWitnessLocked(parentOpID, snap, req.OriginFrame)
+		if req.Flags&pythonruntime.OpenTruncate == 0 {
+			evidence.ReportContentRead(ctx, snap.HostPath)
+		}
 	}
 	if !isWrite {
 		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {

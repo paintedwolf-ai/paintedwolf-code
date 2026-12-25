@@ -162,7 +162,10 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		return "", err
 	}
 	req.Env = env
-	tracked, finishSources := p.programs.TrackSources(ctx, "python", tc)
+	tracked, finishSources, err := p.programs.TrackSources(ctx, "python", tc)
+	if err != nil {
+		return "", err
+	}
 	resp, err := executePortablePython(tracked, svc, tc, req)
 	if err := errors.Join(err, finishSources()); err != nil {
 		return "", err

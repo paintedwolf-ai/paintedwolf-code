@@ -34,9 +34,10 @@ type ConfinedTempFS struct {
 // TempFileObserver learns what a program does to the files of a temporary
 // directory. Names are relative to it.
 type TempFileObserver interface {
-	// Opened reports a file that the program may read or, with written, change.
-	// With emptied, nothing of its earlier content is left.
-	Opened(name string, read, written, emptied bool)
+	// Read reports a file opened to read its existing content.
+	Read(name string)
+	// Changed reports a file created, emptied (replaced=true), or written to (replaced=false).
+	Changed(name string, replaced bool)
 	Moved(from, to string, folder bool)
 	Removed(name string, folder bool)
 }
@@ -130,6 +131,14 @@ func (f *ConfinedTempFS) OpenFile(p string, flag experimentalsys.Oflag, perm fs.
 	if perm == 0 {
 		perm = 0o600
 	}
+	created := false
+	if osFlag&os.O_CREATE != 0 {
+		if osFlag&os.O_EXCL != 0 {
+			created = true
+		} else if _, lerr := f.root.Lstat(filepath.FromSlash(rel)); os.IsNotExist(lerr) {
+			created = true
+		}
+	}
 	// Never pass O_TRUNC to OpenFile before checking link count and directory
 	// freshness so an existing hard link to a tracked file cannot be clobbered.
 	of, err := f.root.OpenFile(filepath.FromSlash(rel), osFlag, perm)
@@ -164,8 +173,12 @@ func (f *ConfinedTempFS) OpenFile(p string, flag experimentalsys.Oflag, perm fs.
 			info, _ = of.Stat()
 		}
 		if info == nil || !info.IsDir() {
-			written := osFlag&(os.O_WRONLY|os.O_RDWR) != 0
-			f.Files.Opened(rel, osFlag&os.O_WRONLY == 0, written, wantTrunc)
+			if osFlag&os.O_WRONLY == 0 && !wantTrunc && !created {
+				f.Files.Read(rel)
+			}
+			if created || wantTrunc {
+				f.Files.Changed(rel, true)
+			}
 		}
 	}
 	return &confinedTempFile{fs: f, f: of, rel: rel, readOnly: f.readOnly}, 0
@@ -438,6 +451,9 @@ func (hf *confinedTempFile) Write(buf []byte) (int, experimentalsys.Errno) {
 		return 0, errno
 	}
 	n, err := hf.f.Write(buf)
+	if n > 0 && hf.fs.Files != nil {
+		hf.fs.Files.Changed(hf.rel, false)
+	}
 	return n, osErrToSysErrno(err)
 }
 
@@ -446,6 +462,9 @@ func (hf *confinedTempFile) Pwrite(buf []byte, off int64) (int, experimentalsys.
 		return 0, errno
 	}
 	n, err := hf.f.WriteAt(buf, off)
+	if n > 0 && hf.fs.Files != nil {
+		hf.fs.Files.Changed(hf.rel, false)
+	}
 	return n, osErrToSysErrno(err)
 }
 
@@ -462,7 +481,11 @@ func (hf *confinedTempFile) Truncate(size int64) experimentalsys.Errno {
 	if errno := hf.checkWriteAllowed(); errno != 0 {
 		return errno
 	}
-	return osErrToSysErrno(hf.f.Truncate(size))
+	err := hf.f.Truncate(size)
+	if err == nil && hf.fs.Files != nil {
+		hf.fs.Files.Changed(hf.rel, size == 0)
+	}
+	return osErrToSysErrno(err)
 }
 
 func (hf *confinedTempFile) Sync() experimentalsys.Errno {

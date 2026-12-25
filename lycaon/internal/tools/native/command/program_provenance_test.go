@@ -11,15 +11,18 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
 type fakeProvenanceStore struct {
-	mu      sync.Mutex
-	custody map[string][]string
+	mu         sync.Mutex
+	custody    map[string][]string
+	custodyErr error
 }
 
 func newFakeProvenanceStore() *fakeProvenanceStore {
@@ -33,6 +36,12 @@ func (f *fakeProvenanceStore) seed(sessionID, path string, urls ...string) {
 }
 
 func (f *fakeProvenanceStore) ExternalCustody(_ context.Context, sessionID, _ string) (evidence.RecordedOrigins, error) {
+	f.mu.Lock()
+	err := f.custodyErr
+	f.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	return fakeOrigins{store: f, session: sessionID}, nil
 }
 
@@ -507,7 +516,8 @@ func TestTrackSourcesCommitsOriginsAfterReadRemoveWriteAndCancel(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
-	tracked, finish := rt.TrackSources(ctx, "python", tc)
+	tracked, finish, err := rt.TrackSources(ctx, "python", tc)
+	testutil.FailErr(t, "track sources", err)
 	record, err := evidence.BeginFileChanges(tracked)
 	testutil.FailErr(t, "begin file changes", err)
 
@@ -530,5 +540,23 @@ func TestTrackSourcesCommitsOriginsAfterReadRemoveWriteAndCancel(t *testing.T) {
 	}
 	if len(byPath["page.txt"]) != 0 {
 		t.Fatalf("page.txt origins = %v, want cleared", byPath["page.txt"])
+	}
+}
+
+func TestTrackSourcesRefusesBeforeStartWhenStoredOriginsUnreadable(t *testing.T) {
+	store := newFakeProvenanceStore()
+	store.custodyErr = errors.New("db unavailable")
+	rt := &ProgramRuntime{Provenance: store}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: t.TempDir(), IsPrimary: true}}},
+	}
+	_, finish, err := rt.TrackSources(t.Context(), "python", tc)
+	if err == nil || finish != nil {
+		t.Fatalf("TrackSources succeeded despite unreadable origins: finish=%v err=%v", finish, err)
+	}
+	var rej *toolrejection.ToolReject
+	if !errors.As(err, &rej) || rej.Code != policycode.FileOriginUnreadable || !rej.BeforeEffect {
+		t.Fatalf("error = %v, want BeforeEffect FILE_ORIGIN_UNREADABLE", err)
 	}
 }

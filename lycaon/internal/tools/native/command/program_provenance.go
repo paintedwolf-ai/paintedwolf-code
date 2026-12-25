@@ -40,6 +40,9 @@ type programProvenanceState struct {
 	origins              fileOrigins
 	areasOnce            sync.Once
 	areas                [2]projectroot.SessionAreas
+	storedOnce           sync.Once
+	stored               evidence.RecordedOrigins
+	storedErr            error
 	activeTrackers       []*opProvenanceTracker
 	custodyErr           error
 	printedPages         []evidence.DeliveredPage
@@ -363,6 +366,9 @@ func (r *ProgramRuntime) programHTTPProvenance(ctx context.Context, run *program
 		return evidence.ProgramHTTPProvenance{}, err
 	}
 	origins, err := run.provenance.origins.changes(func() (evidence.RecordedOrigins, error) {
+		if run.custody != nil {
+			return run.storedCustody(context.WithoutCancel(ctx))
+		}
 		return run.storedCustodyFrom(context.WithoutCancel(ctx), r.Provenance)
 	})
 	if err != nil {
@@ -379,13 +385,16 @@ func (r *ProgramRuntime) programHTTPProvenance(ctx context.Context, run *program
 }
 
 // TrackSources follows the origin of what a tool outside a program reads and
-// writes, by the same rules as one operation of a program. The returned
-// function ends the call and records the origins.
-func (r *ProgramRuntime) TrackSources(ctx context.Context, tool string, tc tools.ToolContext) (context.Context, func() error) {
+// writes, by the same rules as one operation of a program. Stored origins are
+// read once before any effect; if they cannot be read, the call does not start.
+func (r *ProgramRuntime) TrackSources(ctx context.Context, tool string, tc tools.ToolContext) (context.Context, func() error, error) {
 	if r == nil || r.Provenance == nil {
-		return ctx, func() error { return nil }
+		return ctx, func() error { return nil }, nil
 	}
 	run := &programRun{tc: tc, custody: r.Provenance}
+	if _, err := run.storedCustody(ctx); err != nil {
+		return ctx, nil, unreadableOrigins(ctx, err)
+	}
 	tracker := run.beginOpTracker()
 	return run.observeSources(ctx, tracker), func() error {
 		endCtx := context.WithoutCancel(ctx)
@@ -405,7 +414,7 @@ func (r *ProgramRuntime) TrackSources(ctx context.Context, tool string, tc tools
 			return fmt.Errorf("record the origins of what %s wrote: %w", tool, err)
 		}
 		return nil
-	}
+	}, nil
 }
 
 func appendUniqueProvenanceStrings(dst []string, values ...string) []string {

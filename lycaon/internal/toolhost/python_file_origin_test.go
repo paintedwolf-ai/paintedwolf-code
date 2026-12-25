@@ -54,6 +54,18 @@ func TestPythonFilesHaveTheOriginOfWhatTheProgramRead(t *testing.T) {
 			`tmp = os.environ['scratch'] + '/.tmp/same'; open(tmp, 'w').write(open('page.txt').read()); os.rename(tmp, tmp)`,
 			map[string]string{"@scratch/.tmp/same": pageURL},
 		},
+		"exclusive create refused on downloaded file": {
+			`exec("try:\n open('page.txt', 'x')\nexcept FileExistsError:\n pass\nopen('out.txt', 'w').write('own')")`,
+			map[string]string{"out.txt": ""},
+		},
+		"append open untouched then read downloaded": {
+			`tmp = os.environ['scratch'] + '/.tmp/keep'; open(tmp, 'w').write('own'); open(tmp, 'a').close(); open('page.txt').read()`,
+			map[string]string{"@scratch/.tmp/keep": ""},
+		},
+		"write temp before reading downloaded": {
+			`d = os.environ['scratch'] + '/.tmp/'; open(d + 'before', 'w').write('own'); data = open('page.txt').read(); open(d + 'after', 'w').write(data)`,
+			map[string]string{"@scratch/.tmp/before": "", "@scratch/.tmp/after": pageURL},
+		},
 	} {
 		for _, direct := range []bool{true, false} {
 			t.Run(name+map[bool]string{true: " by python", false: " by pytest"}[direct], func(t *testing.T) {
