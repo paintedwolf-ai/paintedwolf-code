@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/outputspace"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
@@ -1068,4 +1069,10 @@ func TestDeliveredProgramReceiptFitsTheOutputBudget(t *testing.T) {
 			}
 		})
 	}
+}
+
+// LimitSessionSpill gives one session a smaller output space than the catalog
+// declares, divided in the same proportions. Call it before the first command.
+func LimitSessionSpill(r *ProgramRuntime, sessionID string, maximum int64) {
+	r.sessionResources(sessionID).space = r.Recorder.OutputSpace(sessionID, outputspace.Limits{Total: maximum, Result: maximum / 4, Start: commandStartBytes})
 }
