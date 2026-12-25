@@ -180,7 +180,7 @@ func TestReleasedV102SelectorExpansionAndCatalogJoin(t *testing.T) {
 		}
 		return toolcontract.Retired(name)
 	}
-	if _, _, err := recordrelations.ResolveReleasedToolOperations(catalog, nil, conflictLookup); err == nil {
+	if _, err := recordrelations.ResolveReleasedToolOperations(catalog, nil, conflictLookup); err == nil {
 		t.Fatal("ResolveReleasedToolOperations accepted conflicting released_tools vs retirement mapping")
 	}
 
@@ -195,7 +195,7 @@ func TestReleasedV102SelectorExpansionAndCatalogJoin(t *testing.T) {
 			}},
 		},
 	}}
-	if _, _, err := recordrelations.ResolveReleasedToolOperations(unknownToolCat, nil, toolcontract.Retired); err == nil {
+	if _, err := recordrelations.ResolveReleasedToolOperations(unknownToolCat, nil, toolcontract.Retired); err == nil {
 		t.Fatal("ResolveReleasedToolOperations accepted unknown released_tools name")
 	}
 

@@ -63,7 +63,7 @@ func TranslateReleasedSelectors(
 	if retiredLookup == nil {
 		retiredLookup = toolcontract.Retired
 	}
-	_, toolToOps, err := recordrelations.ResolveReleasedToolOperations(relations, inventory, retiredLookup)
+	toolToOps, err := recordrelations.ResolveReleasedToolOperations(relations, inventory, retiredLookup)
 	if err != nil {
 		return nil, &OverlayTranslationError{
 			Reason: OverlayErrAmbiguousSuccessor,
