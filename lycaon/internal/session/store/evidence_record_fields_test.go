@@ -78,6 +78,7 @@ func fillFields(v reflect.Value, next *int) {
 				fillFields(v.Field(i), next)
 			}
 		}
+	default:
 	}
 }
 

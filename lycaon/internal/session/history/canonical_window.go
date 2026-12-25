@@ -161,48 +161,6 @@ func trimCanonicalTailWithLimit(canonical []api.Message, bounds tailWindowBounds
 	return out, truncated, limitDim
 }
 
-func (m *Service) readBoundedSuffix(ctx context.Context, sessionID string, afterOrd int64, bounds tailWindowBounds) ([]api.Message, bool, error) {
-	if bounds.maxRows <= 0 {
-		bounds.maxRows = UncompactedLimit
-	}
-	var out []api.Message
-	var usedTokens, usedBytes int
-	cursor := afterOrd
-	for len(out) < bounds.maxRows {
-		remaining := bounds.maxRows - len(out)
-		pageLimit := min(UncompactedLimit, remaining) + 1
-		page, err := m.transcriptStore.ReadMessageWindow(ctx, sessionID, messageview.MessageWindow{
-			After:    true,
-			AfterOrd: cursor,
-			Limit:    pageLimit,
-		})
-		if err != nil {
-			return nil, false, err
-		}
-		if len(page) == 0 {
-			return out, false, nil
-		}
-		for _, msg := range page {
-			if len(out) >= bounds.maxRows {
-				return out, true, nil
-			}
-			msgTokens := estimateSingleMessageTokens(msg)
-			msgBytes := estimateSingleMessageBytes(msg)
-			if len(out) >= UncompactedLimit && ((bounds.maxTokens > 0 && usedTokens+msgTokens > bounds.maxTokens) || (bounds.maxBytes > 0 && usedBytes+msgBytes > bounds.maxBytes)) {
-				return out, true, nil
-			}
-			out = append(out, msg)
-			usedTokens += msgTokens
-			usedBytes += msgBytes
-			cursor = msg.Ord
-		}
-		if len(page) < pageLimit {
-			return out, false, nil
-		}
-	}
-	return out, false, nil
-}
-
 func restoreCanonicalTailFromCanonical(view *store.CompactionView, canonical []api.Message, currentIntent *api.Message, cfg compaction.CompactionConfig) ([]api.Message, bool) {
 	if view == nil || view.Continuation == nil || view.Continuation.Window <= 0 || cfg.ModelContextWindow <= view.Continuation.Window || cfg.TargetTokens <= 0 {
 		return nil, false
