@@ -102,7 +102,7 @@ func TestApprovalLastsUntilItsChangeHappens(t *testing.T) {
 	testutil.FailErr(t, "capture", err)
 	first, second := f.Entries()[0], f.Entries()[1]
 	remove := func(e workspace.Entry) shell.Write {
-		return shell.Write{RootID: e.Key, Digest: "rows of " + e.Name, Generation: 3, Destructive: true, Objects: []string{"work"}, Effects: map[string]string{"work": "update"}}
+		return shell.Write{RootID: e.Key, Digest: "rows of " + e.Name, Generation: 3, Destructive: true, Objects: []string{"work"}, Effects: map[string]schema.WriteEffect{"work": schema.EffectUpdate}}
 	}
 	approve := func(e workspace.Entry) {
 		t.Helper()
@@ -125,7 +125,7 @@ func TestApprovalLastsUntilItsChangeHappens(t *testing.T) {
 		"it was saved, then ended": {result: shell.Result{Commits: []shell.Commit{{}}}, err: failure, used: true},
 	} {
 		admit := func(finish bool) error {
-			gate := f.WriteGate(first, []string{name})
+			gate := f.WriteGate(first, []string{name}, nil)
 			err := gate.Admit(ctx, remove(first))
 			if finish {
 				gate.Finish(ctx, end.result, end.err)

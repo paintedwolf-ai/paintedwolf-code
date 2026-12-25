@@ -97,9 +97,8 @@ func TestGuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
 					Roots:     map[string]string{"records.db": "records.db"},
 					Broker:    broker,
 					Budget:    p,
-					Validate:  func(ctx context.Context, _ ...string) error { return ctx.Err() },
-					Refusal:   func(err error) (string, string) { return string(shell.Kind(err)), string(shell.Kind(err)) },
-					CopyState: cs,
+					Validate: func(ctx context.Context, _ ...string) error { return ctx.Err() },
+					Refusal:  func(err error) (string, string) { return string(shell.Kind(err)), string(shell.Kind(err)) },
 				}
 			}},
 		})

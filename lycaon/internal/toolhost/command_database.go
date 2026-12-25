@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -292,9 +291,6 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 						return outcome, renderErr
 					}
 					// Do not relay diagnostic text from saved or revoked inputs.
-					if _, err := io.WriteString(streams.Error, evidence.String()); err != nil {
-						return outcome, err
-					}
 					_, err = fmt.Fprintf(streams.Error, "sqlite3: status=3 incomplete_evidence=%t truncated_output=%t%s\n%s\n", result.IncompleteEvidence, result.OutputTruncated, shell.EvidenceNote(result.UnresolvedCalls, result.LimitedFiles), meaning)
 				}
 				noteLimitedFiles(tc.Effects.DatabaseLimits, result)

@@ -16,7 +16,7 @@ import (
 
 func renameIntent(t *testing.T, key, definition, name string) relation.Intent {
 	t.Helper()
-	in := relation.Intent{RootID: key, OperationID: "op", Statement: 1, Ordinal: 1, SnapshotID: "s", Rename: &relation.Rename{DefinitionID: definition, NewName: name}}
+	in := relation.Intent{RootID: key, OperationID: "op", SnapshotID: "s", PreviewOnly: true, Rename: &relation.Rename{DefinitionID: definition, NewName: name}}
 	id, _, err := in.Outbox()
 	testutil.FailErr(t, "encode", err)
 	in.PlanID = id

@@ -164,16 +164,16 @@ func TestWorkspaceSessionAcceptsOnlyAFrozenView(t *testing.T) {
 	defer s.cancel()
 	d.Roots["src.db"] = "replaced"
 	resolves := func(public string) bool {
-		private, err := s.access.operand(public)
-		return err == nil && private == "private"
+		entry, err := s.access.entry(public)
+		return err == nil && s.access.Roots[entry] == "private"
 	}
 	if s.access.Roots["src.db"] != "private" || !resolves("@db/src.db") || !resolves("$db/SRC.db") {
 		t.Fatal("caller retained a handle on the frozen view")
 	}
 	for public, managed := range map[string]bool{"": false, "@": false, "@db": false, "@db/": false, "db/src.db": false, "@other/src.db": false, "@db/../src.db": false, "@db/missing.db": true} {
-		private, err := s.access.operand(public)
-		if private != "" || !errors.Is(err, shell.ErrUnknownName) || errors.Is(err, shell.ErrUnmanagedOperand) == managed {
-			t.Errorf("operand %q = %q, %v", public, private, err)
+		entry, err := s.access.entry(public)
+		if entry != "" || !errors.Is(err, shell.ErrUnknownName) || errors.Is(err, shell.ErrUnmanagedOperand) == managed {
+			t.Errorf("entry %q = %q, %v", public, entry, err)
 		}
 	}
 }
@@ -314,7 +314,7 @@ func TestWorkspaceNamesTheStatementLimit(t *testing.T) {
 					t.Helper()
 					b, err := json.Marshal(q)
 					testutil.FailErr(t, "request", err)
-					data, _ := d.session.exchange(b)
+					data, _, _ := d.session.exchange(b)
 					testutil.FailErr(t, "reply", json.Unmarshal(data, &out))
 					return out
 				}
@@ -327,7 +327,7 @@ func TestWorkspaceNamesTheStatementLimit(t *testing.T) {
 				if out.Error != c.want {
 					t.Fatalf("guest reads %q, want %q", out.Error, c.want)
 				}
-				testutil.FailErr(t, "close", d.close())
+				testutil.FailErr(t, "close", d.end())
 			})
 		})
 	}
