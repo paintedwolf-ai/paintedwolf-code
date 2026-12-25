@@ -243,15 +243,16 @@ func TestPendingMutationsIsolatesDamagedRow(t *testing.T) {
 	goodDoc := f.open(t, "healthy.txt")
 	for _, m := range []*Mutation{
 		{ID: "mut-bad", InputDigest: "d1", DocumentID: badDoc.ID, ProjectID: badDoc.ProjectID, FileID: badDoc.FileID, RootID: badDoc.RootID, Path: badDoc.Path, Encoding: badDoc.Encoding, EOL: badDoc.EOL, Status: MutationPrepared, Origin: api.SourceChangeOriginAgent, Content: "new-bad"},
-		{ID: "mut-good", InputDigest: "d2", DocumentID: goodDoc.ID, ProjectID: goodDoc.ProjectID, FileID: goodDoc.FileID, RootID: goodDoc.RootID, Path: goodDoc.Path, Encoding: goodDoc.Encoding, EOL: goodDoc.EOL, Status: MutationPrepared, Origin: api.SourceChangeOriginAgent, Content: "new-good"},
+		{ID: "mut-good", InputDigest: "d2", DocumentID: goodDoc.ID, ProjectID: goodDoc.ProjectID, FileID: goodDoc.FileID, RootID: goodDoc.RootID, Path: goodDoc.Path, Encoding: goodDoc.Encoding, EOL: goodDoc.EOL, Status: MutationPrepared, Origin: api.SourceChangeOriginAgent, Content: ""},
 	} {
 		testutil.FailErr(t, "create mutation "+m.ID, f.store.InsertMutation(ctx, m))
 	}
 	database := f.store.db.(*db.Store)
-	_, err := database.ExecContext(ctx, `UPDATE editor_mutations SET draft_revision = 'damaged' WHERE id = ?`, "mut-bad")
-	testutil.FailErr(t, "corrupt mutation content", err)
+	blockingFile := filepath.Join(t.TempDir(), "not-a-dir")
+	testutil.FailErr(t, "create blocking file", os.WriteFile(blockingFile, []byte("x"), 0600))
+	broken := NewStoreAt(database, blockingFile)
 
-	got, err := f.store.PendingMutations(ctx)
+	got, err := broken.PendingMutations(ctx)
 	var itemErr *bootrecovery.ItemError
 	if !errors.As(err, &itemErr) || itemErr.Kind != bootrecovery.ItemDocument || itemErr.ID != badDoc.ID {
 		t.Fatalf("err = %v, want document item error for %s", err, badDoc.ID)
@@ -259,7 +260,7 @@ func TestPendingMutationsIsolatesDamagedRow(t *testing.T) {
 	if len(got) != 1 || got[0].ID != "mut-good" {
 		t.Fatalf("pending mutations = %+v, want [mut-good]", got)
 	}
-	if m, mutErr := f.store.Mutation(ctx, "mut-bad"); mutErr == nil || m != nil {
+	if m, mutErr := broken.Mutation(ctx, "mut-bad"); mutErr == nil || m != nil {
 		t.Fatalf("Mutation(mut-bad) = (%+v, %v), want (nil, error)", m, mutErr)
 	}
 }
