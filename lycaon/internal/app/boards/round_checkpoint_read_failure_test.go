@@ -41,7 +41,7 @@ func TestRoundCheckpointReadFailureRefusesLanding(t *testing.T) {
 		Name:      "impl-1",
 		AgentType: "implementer",
 		ScopeMode: string(api.TaskScopeModeWrite),
-		Charter:   api.WorkerTaskCharter{Summary: "update total.go"},
+		Charter:   api.WorkerTaskCharter{Goal: "update total.go", DoneWhen: []string{"total.go updated"}},
 	})
 	testutil.FailErr(t, "create worker", err)
 
