@@ -125,3 +125,54 @@ func TestAgentBasisAdvancesOnlyForTextTheAgentProposed(t *testing.T) {
 		t.Fatalf("the response cannot edit the text it just wrote: %+v", basis)
 	}
 }
+
+func TestDocumentEditErrorPreservesCurrentRevisionAndDiskState(t *testing.T) {
+	adapter, service, p, rootID := newAdapterFixture(t)
+	ctx := t.Context()
+	opened, err := service.Open(ctx, p, "a.txt", rootID, "", "window", nil)
+	testutil.FailErr(t, "open", err)
+
+	// Person edits the document while an agent edit is under review at opened.Revision.
+	typed, err := service.ReplaceSnapshot(ctx, opened.ID, p.ID, editordoc.SnapshotReplacement{
+		DocumentCommand: editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: opened.Revision},
+		Content:         "person text\n", EOL: "lf",
+	})
+	testutil.FailErr(t, "person edit", err)
+
+	_, err = adapter.ApplyAgentEdit(ctx, p.ID, tools.EditorDocumentEdit{
+		DocumentID:       opened.ID,
+		ExpectedRevision: opened.Revision,
+		ReviewedRevision: opened.Revision,
+		Content:          "agent text\n",
+		OperationID:      uuid.NewString(),
+	})
+	var moved *tools.EditorDocumentMoved
+	if !errors.As(err, &moved) {
+		t.Fatalf("reviewed revision mismatch = %v, want *tools.EditorDocumentMoved", err)
+	}
+	if moved.DocumentID != opened.ID || moved.Expected != opened.Revision || moved.Current != typed.Revision || moved.DiskSHA256 != typed.BaseSHA256 || moved.Absent {
+		t.Fatalf("moved = %+v, want doc=%s expected=%d current=%d sha=%s", moved, opened.ID, opened.Revision, typed.Revision, typed.BaseSHA256)
+	}
+	current, ok, err := adapter.OpenDocument(ctx, p.ID, p.SourceBranch, rootID, "a.txt")
+	testutil.FailErr(t, "reopen", err)
+	if !ok || current.Text != "person text\n" {
+		t.Fatalf("person text lost: %+v", current)
+	}
+
+	// File changed on disk outside the open document preserves DocumentID, CurrentRevision, and DiskSHA256.
+	testutil.FailErr(t, "write external", os.WriteFile(filepath.Join(p.Roots[0].Path, "a.txt"), []byte("external\n"), 0o644))
+	_, err = adapter.ApplyAgentEdit(ctx, p.ID, tools.EditorDocumentEdit{
+		DocumentID:       opened.ID,
+		ExpectedRevision: typed.Revision,
+		Content:          "agent text\n",
+		OperationID:      uuid.NewString(),
+		Pin:              &tools.EditorDocumentPin{Revision: typed.Revision, BaseSHA256: typed.BaseSHA256},
+	})
+	var fileChanged *tools.EditorFileChanged
+	if !errors.As(err, &fileChanged) {
+		t.Fatalf("external disk change = %v, want *tools.EditorFileChanged", err)
+	}
+	if fileChanged.DocumentID != opened.ID || fileChanged.CurrentRevision != typed.Revision || fileChanged.DiskSHA256 == "" || fileChanged.DiskSHA256 == typed.BaseSHA256 || fileChanged.DiskAbsent {
+		t.Fatalf("fileChanged = %+v, want doc=%s rev=%d new disk sha", fileChanged, opened.ID, typed.Revision)
+	}
+}

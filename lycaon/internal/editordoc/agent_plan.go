@@ -28,7 +28,7 @@ func (e agentEditPlanner) planAgentEdit(ctx context.Context, current *Document, 
 			return nil, err
 		}
 		if base.Epoch != entry.head.Epoch {
-			return nil, ErrRevisionConflict
+			return nil, revisionConflict(current, in.ExpectedRevision)
 		}
 	} else {
 		snapshot, err := s.replicas.engine.Call(ctx, documentcore.Request{Action: "inspect", OmitText: true, Handle: entry.handle, Checkpoint: true})
@@ -63,7 +63,7 @@ func (e agentEditPlanner) planAgentEdit(ctx context.Context, current *Document, 
 	if err != nil {
 		var rejection *documentcore.Rejected
 		if errors.As(err, &rejection) && rejection.Code == "anchor_conflict" {
-			return nil, ErrRevisionConflict
+			return nil, revisionConflict(current, in.ExpectedRevision)
 		}
 		return nil, err
 	}
@@ -72,4 +72,18 @@ func (e agentEditPlanner) planAgentEdit(ctx context.Context, current *Document, 
 		return nil, err
 	}
 	return &agentPlan{content: content, edits: resolved.Resolved}, nil
+}
+
+func revisionConflict(current *Document, expected int64) *RevisionConflict {
+	diskSHA := current.BaseSHA256
+	if current.Absent {
+		diskSHA = ""
+	}
+	return &RevisionConflict{
+		DocumentID: current.ID,
+		Expected:   expected,
+		Current:    current.Revision,
+		DiskSHA256: diskSHA,
+		Absent:     current.Absent,
+	}
 }

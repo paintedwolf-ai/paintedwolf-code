@@ -98,11 +98,27 @@ func executionPin(pin *tools.EditorDocumentPin) *editordoc.ExecutionPin {
 // the moved sentinel conversational edits retry on.
 func documentEditError(err error) error {
 	var changed *editordoc.ExecutionConflict
+	var moved *editordoc.RevisionConflict
 	switch {
 	case errors.As(err, &changed):
-		return &tools.EditorFileChanged{RootID: changed.RootID, Path: changed.Path,
-			BaseSHA256: changed.Pinned.DiskSHA256, BaseAbsent: changed.Pinned.Absent,
-			DiskSHA256: changed.Current.DiskSHA256, DiskAbsent: changed.Current.Absent}
+		return &tools.EditorFileChanged{
+			DocumentID:      changed.DocumentID,
+			RootID:          changed.RootID,
+			Path:            changed.Path,
+			BaseSHA256:      changed.Pinned.DiskSHA256,
+			BaseAbsent:      changed.Pinned.Absent,
+			CurrentRevision: changed.Current.Revision,
+			DiskSHA256:      changed.Current.DiskSHA256,
+			DiskAbsent:      changed.Current.Absent,
+		}
+	case errors.As(err, &moved):
+		return &tools.EditorDocumentMoved{
+			DocumentID: moved.DocumentID,
+			Expected:   moved.Expected,
+			Current:    moved.Current,
+			DiskSHA256: moved.DiskSHA256,
+			Absent:     moved.Absent,
+		}
 	case errors.Is(err, editordoc.ErrRevisionConflict):
 		return tools.ErrEditorDocumentMoved
 	}

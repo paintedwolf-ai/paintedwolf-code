@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +29,22 @@ var (
 	// ErrOperationConflict rejects operation reuse with different input.
 	ErrOperationConflict = errors.New("editor save operation id was already used for different input")
 )
+
+// RevisionConflict reports a refused revision check together with the current
+// revision and disk base observed at refusal time.
+type RevisionConflict struct {
+	DocumentID string
+	Expected   int64
+	Current    int64
+	DiskSHA256 string
+	Absent     bool
+}
+
+func (e *RevisionConflict) Error() string {
+	return fmt.Sprintf("%s: document %s expected revision %d, found %d", ErrRevisionConflict, e.DocumentID, e.Expected, e.Current)
+}
+
+func (e *RevisionConflict) Unwrap() error { return ErrRevisionConflict }
 
 type Document struct {
 	ID, ProjectID, FileID, RootID, Path string

@@ -154,7 +154,17 @@ func (b agentBatchPlanner) planAgentBatch(ctx context.Context, inputs []AgentEdi
 			return nil, false, err
 		}
 		if item.input.ReviewedRevision != 0 && item.input.ReviewedRevision != item.document.Revision {
-			return nil, false, ErrRevisionConflict
+			diskSHA := item.document.BaseSHA256
+			if item.document.Absent {
+				diskSHA = ""
+			}
+			return nil, false, &RevisionConflict{
+				DocumentID: item.document.ID,
+				Expected:   item.input.ReviewedRevision,
+				Current:    item.document.Revision,
+				DiskSHA256: diskSHA,
+				Absent:     item.document.Absent,
+			}
 		}
 		plan, err := s.planAgentEdit(ctx, item.document, item.input)
 		if err != nil {

@@ -123,7 +123,7 @@ func (b *editorDocumentsBridge) PublishDraft(
 						RelPath:    relPath,
 					},
 					ExpectedRevision: baseRev.Identity(),
-					ActualRevision:   strconv.FormatInt(doc.Revision, 10),
+					ActualRevision:   conflictActualRevision(doc.ID, err),
 				},
 			}
 		}
@@ -175,4 +175,50 @@ func (b *editorDocumentsBridge) applyReviewed(ctx context.Context, rootID, relPa
 	}
 	edit.ReviewedRevision = previews[0].Before.Revision
 	return b.docs.ApplyAgentEdit(ctx, b.projectID, edit)
+}
+
+func conflictActualRevision(fallbackDocID string, err error) string {
+	var fileChanged *tools.EditorFileChanged
+	if errors.As(err, &fileChanged) {
+		rev := pythondocuments.DocumentRevision{
+			DocumentID: fileChanged.DocumentID,
+			DiskSHA256: fileChanged.DiskSHA256,
+			Absent:     fileChanged.DiskAbsent,
+		}
+		if rev.DocumentID == "" {
+			rev.DocumentID = fallbackDocID
+		}
+		if fileChanged.CurrentRevision > 0 {
+			rev.DocumentRevision = strconv.FormatInt(fileChanged.CurrentRevision, 10)
+		}
+		if rev.Absent {
+			rev.DiskSHA256 = ""
+		}
+		if id := rev.Identity(); id != "" {
+			return id
+		}
+		return "unknown"
+	}
+	var moved *tools.EditorDocumentMoved
+	if errors.As(err, &moved) {
+		rev := pythondocuments.DocumentRevision{
+			DocumentID: moved.DocumentID,
+			DiskSHA256: moved.DiskSHA256,
+			Absent:     moved.Absent,
+		}
+		if rev.DocumentID == "" {
+			rev.DocumentID = fallbackDocID
+		}
+		if moved.Current > 0 {
+			rev.DocumentRevision = strconv.FormatInt(moved.Current, 10)
+		}
+		if rev.Absent {
+			rev.DiskSHA256 = ""
+		}
+		if id := rev.Identity(); id != "" {
+			return id
+		}
+		return "unknown"
+	}
+	return "unknown"
 }

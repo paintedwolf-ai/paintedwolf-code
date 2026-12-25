@@ -22,11 +22,12 @@ import (
 )
 
 type pythonEditorDocsStub struct {
-	mu      sync.Mutex
-	docs    map[string]*tools.EditorDocumentText
-	pubErr  error
-	saved   bool
-	applied int
+	mu        sync.Mutex
+	docs      map[string]*tools.EditorDocumentText
+	pubErr    error
+	saved     bool
+	applied   int
+	applyHook func(tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error)
 }
 
 func newPythonEditorDocsStub() *pythonEditorDocsStub {
@@ -46,6 +47,9 @@ func (s *pythonEditorDocsStub) OpenDocument(_ context.Context, _ string, _ sourc
 func (s *pythonEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.applyHook != nil {
+		return s.applyHook(edit)
+	}
 	for _, doc := range s.docs {
 		if doc.ID != edit.DocumentID {
 			continue
@@ -416,5 +420,86 @@ func TestEditorBridgeReviewsAnEditBeforeApplyingIt(t *testing.T) {
 		if len(reviewed) != 1 || reviewed[0].Path != filepath.Join(dir, "open.txt") {
 			t.Fatalf("reviewed changes = %+v", reviewed)
 		}
+	}
+}
+
+// If the person changes an open document while reviewing a Python edit, the
+// edit is refused, the person's text stays, and ActualRevision names the new
+// revision in the same spelling as ExpectedRevision (never the pre-review one).
+func TestEditorBridgeConflictReportsNewRevisionDuringReview(t *testing.T) {
+	dir := t.TempDir()
+	baseSHA := pythondocuments.SHA256Hex([]byte("before\n"))
+	docs := newPythonEditorDocsStub()
+	docs.docs["r1/open.txt"] = &tools.EditorDocumentText{
+		ID: "doc-1", RootID: "r1", Path: "open.txt", Revision: 5, Text: "before\n", BaseSHA256: baseSHA,
+	}
+	docs.applyHook = func(edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
+		cur := docs.docs["r1/open.txt"]
+		if edit.ReviewedRevision != 0 && edit.ReviewedRevision != cur.Revision {
+			return tools.EditorDocumentApplied{}, &tools.EditorDocumentMoved{
+				DocumentID: cur.ID,
+				Expected:   edit.ReviewedRevision,
+				Current:    cur.Revision,
+				DiskSHA256: cur.BaseSHA256,
+				Absent:     cur.Absent,
+			}
+		}
+		return tools.EditorDocumentApplied{}, nil
+	}
+
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1", ToolCallID: "call"},
+		Source: tools.InvocationSource{
+			SourceWorkspaceKind: api.SourceWorkspaceKindProject, ActiveRootID: "r1",
+			Roots: []projectroot.RootRef{{ID: "r1", Label: "workspace", Path: dir}}, EditorDocuments: docs,
+		},
+		Files: tools.InvocationFiles{FileChangeReview: func(context.Context, []tools.FileChange) error {
+			// Person edits the open document while reviewing the proposed edit.
+			docs.docs["r1/open.txt"].Revision = 6
+			docs.docs["r1/open.txt"].Text = "person edit during review\n"
+			return nil
+		}},
+		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+	}
+	baseRev := pythondocuments.DocumentRevision{
+		RootID:           "r1",
+		DocumentID:       "doc-1",
+		DocumentRevision: "5",
+		DiskSHA256:       baseSHA,
+	}
+	_, _, err := newEditorDocumentsBridge(tc).PublishDraft(t.Context(), "r1", "", "open.txt", baseRev, []byte("agent edit\n"))
+	var conflictErr *pythondocuments.RevisionConflictError
+	if !errors.As(err, &conflictErr) {
+		t.Fatalf("PublishDraft = %v, want *pythondocuments.RevisionConflictError", err)
+	}
+	if docs.docs["r1/open.txt"].Text != "person edit during review\n" {
+		t.Fatalf("person text overwritten: %q", docs.docs["r1/open.txt"].Text)
+	}
+	wantExpected := baseRev.Identity()
+	wantActual := (pythondocuments.DocumentRevision{
+		DocumentID:       "doc-1",
+		DocumentRevision: "6",
+		DiskSHA256:       baseSHA,
+	}).Identity()
+	if conflictErr.Conflict.ExpectedRevision != wantExpected || conflictErr.Conflict.ActualRevision != wantActual {
+		t.Fatalf("conflict = expected %q actual %q, want expected %q actual %q",
+			conflictErr.Conflict.ExpectedRevision, conflictErr.Conflict.ActualRevision, wantExpected, wantActual)
+	}
+
+	// EditorFileChanged carries the disk state in the same identity spelling.
+	newDiskSHA := pythondocuments.SHA256Hex([]byte("disk change\n"))
+	if got := conflictActualRevision("doc-1", &tools.EditorFileChanged{
+		DocumentID: "doc-1", CurrentRevision: 6, DiskSHA256: newDiskSHA,
+	}); got != "doc=doc-1|rev=6|sha256="+newDiskSHA {
+		t.Fatalf("fileChanged ActualRevision = %q", got)
+	}
+	if got := conflictActualRevision("doc-1", &tools.EditorFileChanged{
+		DocumentID: "doc-1", CurrentRevision: 6, DiskAbsent: true,
+	}); got != "absent@6" {
+		t.Fatalf("absent fileChanged ActualRevision = %q, want absent@6", got)
+	}
+	// Bare sentinel without observed current state reports "unknown" instead of the stale pre-review revision.
+	if got := conflictActualRevision("doc-1", tools.ErrEditorDocumentMoved); got != "unknown" {
+		t.Fatalf("bare sentinel ActualRevision = %q, want unknown", got)
 	}
 }

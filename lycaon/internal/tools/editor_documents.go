@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/documentcore"
@@ -15,6 +16,22 @@ import (
 // read basis; incompatible edits require another agent read.
 var ErrEditorDocumentMoved = errors.New("editor document changed since it was read")
 
+// EditorDocumentMoved carries the current revision and disk state observed by
+// a refused revision comparison so callers report the actual current revision.
+type EditorDocumentMoved struct {
+	DocumentID string
+	Expected   int64
+	Current    int64
+	DiskSHA256 string
+	Absent     bool
+}
+
+func (e *EditorDocumentMoved) Error() string {
+	return fmt.Sprintf("%s: expected revision %d, found %d", ErrEditorDocumentMoved, e.Expected, e.Current)
+}
+
+func (e *EditorDocumentMoved) Unwrap() error { return ErrEditorDocumentMoved }
+
 var ErrEditorReadRequired = errors.New("read the shared document before editing it")
 
 // ErrEditorExecutionConflict reports that a pinned program edit's document or
@@ -25,11 +42,13 @@ var ErrEditorExecutionConflict = errors.New("editor document changed since the p
 // the base the document sits on and the file now on disk. Saving the document
 // would overwrite that change.
 type EditorFileChanged struct {
-	RootID, Path string
-	BaseSHA256   string
-	BaseAbsent   bool
-	DiskSHA256   string
-	DiskAbsent   bool
+	DocumentID      string
+	RootID, Path    string
+	BaseSHA256      string
+	BaseAbsent      bool
+	CurrentRevision int64
+	DiskSHA256      string
+	DiskAbsent      bool
 }
 
 func (e *EditorFileChanged) Error() string {
