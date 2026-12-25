@@ -65,6 +65,17 @@ func listPIDs() ([]int, error) {
 	return out, nil
 }
 
+// parentOf reads the parent of another user's process, which the kernel tells
+// about a process it does not describe further.
+func parentOf(pid int) (int, bool) {
+	var info C.struct_proc_bsdshortinfo
+	size := C.int(C.sizeof_struct_proc_bsdshortinfo)
+	if C.proc_pidinfo(C.int(pid), C.PROC_PIDT_SHORTBSDINFO, 0, unsafe.Pointer(&info), size) != size {
+		return 0, false
+	}
+	return int(info.pbsi_ppid), true
+}
+
 func inspect(pid int) (Process, error) {
 	var before, after C.struct_pw_identity
 	if code := C.pw_identity_read(C.int(pid), &before); code != 0 {

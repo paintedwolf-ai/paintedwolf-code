@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -131,7 +132,7 @@ FROM listening_ports l JOIN processes p ON p.pid = l.pid AND p.incarnation = l.i
 
 // lsof alone asks before it names another program. One approval of process
 // control shows other programs' ports in the records and in lsof, whether it is
-// given for the call or for the chat.
+// given for the call or for the chat; neither lets the call signal them.
 func TestProcessControlAsksOnceForEveryHostListing(t *testing.T) {
 	admissiontest.Enable(t)
 	t.Setenv("LYCAON_SANDBOX", "on")
@@ -155,6 +156,31 @@ func TestProcessControlAsksOnceForEveryHostListing(t *testing.T) {
 			}
 		})
 	}
+	// A yes for once lasts until the call that asked ends, in every step of it.
+	t.Run("several ports in one call", func(t *testing.T) {
+		var listings []string
+		for range 3 {
+			other, err := net.Listen("tcp", "127.0.0.1:0")
+			testutil.FailErr(t, "open unrelated listener", err)
+			t.Cleanup(func() { _ = other.Close() })
+			listings = append(listings, fmt.Sprintf("lsof -t -iTCP:%d -sTCP:LISTEN", other.Addr().(*net.TCPAddr).Port))
+		}
+		s := p.withClient(t, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
+			Pattern: "run the program",
+			ToolCalls: []llm.MockToolCall{
+				{ID: "program-1", Name: "command", Args: map[string]any{"command": fmt.Sprintf("%s; %s | cat; %s; kill %d", listings[0], listings[1], listings[2], os.Getpid())}},
+				{ID: "program-2", Name: "command", Args: map[string]any{"command": listings[0]}},
+			},
+			FollowUpText: "Program finished.",
+		}}}), wire.CreateSessionRequest{}, "")
+		runCommandWithApprovals(t, s, "once", "once")
+		one := fmt.Sprintf("%d\n", os.Getpid())
+		for call, want := range map[string]string{"program-1": one + one + one, "program-2": one} {
+			if got := s.outcome(t, call); got.Stdout != want {
+				t.Errorf("%s = %+v, want stdout %q", call, got, want)
+			}
+		}
+	})
 	program := fmt.Sprintf(`sqlite3 -readonly "$db/records.db" "SELECT pid FROM listening_ports WHERE port = %d"; %s`, port, listing)
 	for _, answer := range []string{"once", "recommended"} {
 		t.Run(answer, func(t *testing.T) {

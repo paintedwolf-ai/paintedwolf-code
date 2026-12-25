@@ -531,7 +531,9 @@ type InvocationExecution struct {
 	executionPermit   *executionPermit
 	// observesHost carries a call's approved process control to its steps as
 	// sight of the host's processes, never as authority to signal.
-	observesHost        bool
+	observesHost bool
+	// HostListing is what a person allowed the call to list while it runs.
+	HostListing         *HostListing
 	currentActionReview *currentActionReview
 }
 

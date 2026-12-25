@@ -32,6 +32,10 @@ func listPIDs() ([]int, error) {
 	return out, nil
 }
 
+// parentOf has nothing to add: a process that inspect cannot read is hidden
+// altogether.
+func parentOf(int) (int, bool) { return 0, false }
+
 func inspect(pid int) (Process, error) {
 	path := fmt.Sprintf("/proc/%d", pid)
 	raw, err := os.ReadFile(path + "/stat")

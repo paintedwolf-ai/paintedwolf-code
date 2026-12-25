@@ -46,7 +46,7 @@ var executionCapabilityRegistry = []ExecutionCapabilitySpec{
 	},
 	{
 		Capability: ExecutionCapabilityProcessList,
-		Coverage:   "host process inspection in this chat, without process arguments or environment",
+		Coverage:   "listing other programs' processes and open ports in this chat, without arguments or environment",
 		Within:     ExecutionCapabilityProcessControl,
 	},
 	{

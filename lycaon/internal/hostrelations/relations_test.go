@@ -73,12 +73,12 @@ func TestExternalProcessesNeedApproval(t *testing.T) {
 			if len(processes) != 1 || len(ports) != 1 || len(gaps)+len(portGaps) != 0 {
 				t.Fatalf("without approval: %+v %+v, gaps %+v %+v", processes, ports, gaps, portGaps)
 			}
-			if processes[0].Owned != 1 || *processes[0].JobId != "job-1" || *ports[0].JobId != "job-1" || *ports[0].Pid != 10 || *ports[0].Incarnation != "7:1" {
+			if *processes[0].Owned != 1 || *processes[0].JobId != "job-1" || *ports[0].JobId != "job-1" || *ports[0].Pid != 10 || *ports[0].Incarnation != "7:1" {
 				t.Fatalf("session row lost its identity: %+v %+v", processes[0], ports[0])
 			}
 			continue
 		}
-		if len(processes) != 2 || processes[1].Owned != 0 || processes[1].JobId != nil || len(ports) != 3 {
+		if len(processes) != 2 || *processes[1].Owned != 0 || processes[1].JobId != nil || len(ports) != 3 {
 			t.Fatalf("with approval: %+v %+v", processes, ports)
 		}
 		if unknown := ports[2]; unknown.Pid != nil || unknown.Owned != nil || unknown.Incarnation != nil {
@@ -120,6 +120,28 @@ func TestReadsReportTheGapsOfTheirOwnView(t *testing.T) {
 				t.Errorf("%s, external %t: gaps %+v and %+v, want %+v and %+v", tc.name, external, processes, ports, wantProcesses, wantPorts)
 			}
 		}
+	}
+}
+
+// Whether the session started a process stays unknown where the host hides it,
+// and only a statement that reads it is told.
+func TestHiddenDescentLeavesOwnershipUnknown(t *testing.T) {
+	hidden := process(30, false, true)
+	hidden.DescentUnknown = true
+	readers := &recordrelations.Readers{}
+	Bind(readers, &Source{External: true, Runs: func(string) map[string]string { return nil }, Capture: func(context.Context, string) (hostprocess.Capture, error) {
+		return hostprocess.Capture{ProcessesComplete: true, ListenersComplete: true, OwnUnread: 1, Processes: []hostprocess.CapturedProcess{*hidden}, Listeners: []hostprocess.PortHolder{{Process: hidden}}}, nil
+	}})
+	want := []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnobserved, Subject: "owned", Count: 1}}
+	processes, gaps, err := readers.Processes(t.Context(), reading("pid", "owned"))
+	testutil.FailErr(t, "read processes", err)
+	ports, portGaps, err := readers.ListeningPorts(t.Context(), reading("pid", "owned"))
+	testutil.FailErr(t, "read listening ports", err)
+	if len(processes) != 1 || processes[0].Owned != nil || len(ports) != 1 || ports[0].Pid == nil || ports[0].Owned != nil || !slices.Equal(gaps, want) || !slices.Equal(portGaps, want) {
+		t.Fatalf("hidden descent: %+v %+v, gaps %+v %+v", processes, ports, gaps, portGaps)
+	}
+	if _, gaps, err = readers.Processes(t.Context(), reading("pid")); err != nil || len(gaps) != 0 {
+		t.Fatalf("a statement that does not read it reports %+v (%v)", gaps, err)
 	}
 }
 
