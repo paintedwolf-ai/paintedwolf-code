@@ -161,10 +161,12 @@ func TestReferencesAreReadAsGitReadsThem(t *testing.T) {
 	references := []string{
 		"refs/heads/main", "refs/heads/docs", "refs/heads/doc", "refs/heads/docs/a.md", "refs/heads/docs/",
 		"refs/heads/wide\u3000name", "refs/heads/wide", "refs/heads/end\u3000", "refs/heads/end", "refs/heads/zebra",
+		// A file system can take these for docs; packed names are compared exactly.
+		"refs/heads/Docs", "refs/heads/Docs/a.md",
 		"refs/remotes/origin/docs", "refs/bisect/bad", "refs/stash",
 	}
 	selectors := append([]string{
-		"HEAD", "HEAD^{commit}", "docs^{commit}", "docs/a.md^{tree}", "docs/^{tree}", "wide\u3000name^{tree}", "main:absent.txt",
+		"HEAD", "HEAD^{commit}", "docs^{commit}", "Docs^{commit}", "docs/a.md^{tree}", "docs/^{tree}", "wide\u3000name^{tree}", "main:absent.txt",
 	}, references...)
 	for _, storage := range storages {
 		for _, head := range heads {
