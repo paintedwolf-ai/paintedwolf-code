@@ -26,6 +26,7 @@ import { worktreeChoiceScope } from "../../components/git/worktree-inventory.ts"
 
 export type WorktreeLandOutcome = GitWorktreeLandResult & {
   current?: string;
+  git_line?: string;
 };
 
 function errorDetails(err: unknown): Record<string, unknown> {
@@ -49,6 +50,7 @@ function landBlockedOutcome(err: unknown): WorktreeLandOutcome {
     ? d.conflicts.filter((p): p is string => typeof p === "string")
     : [];
   const current = typeof d.current === "string" ? d.current : undefined;
+  const gitLine = typeof d.git_line === "string" ? d.git_line : undefined;
   return {
     landed: false,
     base_branch: base,
@@ -56,6 +58,7 @@ function landBlockedOutcome(err: unknown): WorktreeLandOutcome {
     reason,
     conflicts,
     ...(current ? { current } : {}),
+    ...(gitLine ? { git_line: gitLine } : {}),
   };
 }
 

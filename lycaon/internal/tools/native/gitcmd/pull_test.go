@@ -144,6 +144,9 @@ func comparePull(t *testing.T, seed *harness, origin string, situation pullSitua
 		if reject == nil || reject.Data["reason"] != situation.reason {
 			t.Fatalf("agent %s: want the refusal %s, got %v", flag, situation.reason, result.err)
 		}
+		if command, _ := reject.Data["git_pull_command"].(string); flag != "--no-rebase" && !strings.HasSuffix(command, flag) {
+			t.Fatalf("agent %s is told to run %q", flag, command)
+		}
 	}
 	if !asDen {
 		return

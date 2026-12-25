@@ -6,14 +6,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/repochange"
 )
 
 // PullJoin is how a pull joins two sides that both have commits of their own.
@@ -235,7 +236,7 @@ func pullFailed(output []byte) *PullFailed {
 
 // joinPull runs a planned pull in a person's checkout. A conflict takes the
 // join back, so nothing is left half done.
-func joinPull(ctx context.Context, dir string, req OperationRequest) error {
+func joinPull(ctx context.Context, dir, remote string, req OperationRequest) error {
 	repo, ok := gitrepo.Discover(dir)
 	if !ok {
 		return ErrNotRepository
@@ -244,12 +245,28 @@ func joinPull(ctx context.Context, dir string, req OperationRequest) error {
 	if err != nil {
 		return err
 	}
-	if err := refuseReplacingUntracked(ctx, dir, req); err != nil {
+	ahead, behind, err := pullDistance(ctx, dir, req.Ref)
+	if err != nil || behind == 0 {
 		return err
+	}
+	if before == "" && req.Kind == "merge" && req.Mode == "ff_only" && ahead > 0 {
+		return &PullFailed{Reason: "Not possible to fast-forward, aborting."}
 	}
 	plan, err := planOperation(ctx, dir, req)
 	if err != nil {
 		return err
+	}
+	if before == "" {
+		writes, err := pullWrites(ctx, dir, req)
+		if err != nil {
+			return err
+		}
+		if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
+			return err
+		}
+		if err := bringPullLargeFiles(ctx, dir, remote, req); err != nil {
+			return err
+		}
 	}
 	opts := plan.opts
 	opts.Timeout = 0
@@ -260,11 +277,17 @@ func joinPull(ctx context.Context, dir string, req OperationRequest) error {
 			opts.ExtraConfig = append(opts.ExtraConfig, entry)
 		}
 	}
-	out, code, err := gitexec.Run(ctx, dir, plan.args, opts)
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	out, code, err := gitexec.Change(effect, dir, plan.args, opts)
 	if err != nil {
 		return err
 	}
 	if code == 0 {
+		notifyRepoChange(effect, dir, repochange.HeadMoved)
 		return nil
 	}
 	after, err := operationInProgress(repo)
@@ -274,8 +297,8 @@ func joinPull(ctx context.Context, dir string, req OperationRequest) error {
 	if before != "" || after == "" {
 		return pullFailed(out)
 	}
-	paths, pathsErr := gitPaths(ctx, dir, "diff", "--name-only", "--diff-filter=U", "-z", "--")
-	undone, code, err := gitexec.Run(ctx, dir, []string{after, "--abort"}, opts)
+	paths, pathsErr := gitPaths(effect, dir, "diff", "--name-only", "--diff-filter=U", "-z", "--")
+	undone, code, err := gitexec.Change(effect, dir, []string{after, "--abort"}, opts)
 	if err != nil || code != 0 {
 		return errors.Join(pullFailed(out), fmt.Errorf("take the %s back: %s", after, strings.TrimSpace(string(undone))), err)
 	}
@@ -285,85 +308,42 @@ func joinPull(ctx context.Context, dir string, req OperationRequest) error {
 	return &MergeConflictError{Paths: paths}
 }
 
-// refuseReplacingUntracked stops a join that would write over a file Git does
-// not track. Git itself protects such a file only while it is not ignored, and
-// taking the join back would then delete it.
-func refuseReplacingUntracked(ctx context.Context, dir string, req OperationRequest) error {
-	state, err := readRepositoryMetadata(ctx, dir)
-	if err != nil {
-		return err
-	}
-	args := []string{"ls-tree", "-r", "--name-only", "-z", req.Ref}
-	if state.Head != "" {
-		args = []string{"diff-tree", "-r", "--name-only", "--no-renames", "--diff-filter=A", "-z", state.Head, req.Ref, "--"}
-	}
-	arriving, err := gitPaths(ctx, dir, args...)
-	if err != nil {
-		return err
-	}
-	var replaced []string
-	for _, path := range arriving {
-		if occupied(dir, path) {
-			replaced = append(replaced, path)
-		}
-	}
-	if len(replaced) == 0 {
-		return nil
-	}
-	if replaced, err = writtenByJoin(ctx, dir, state.Head, req, replaced); err != nil {
-		return err
-	}
-	tracked, err := gitPaths(ctx, dir, "ls-files", "-z")
-	if err != nil {
-		return err
-	}
-	// Where names ignore case, a tracked file can occupy the arriving name.
-	names := map[string]bool{}
-	for _, path := range tracked {
-		names[strings.ToLower(path)] = true
-	}
-	replaced = slices.DeleteFunc(replaced, func(path string) bool { return names[strings.ToLower(path)] })
-	if len(replaced) == 0 {
-		return nil
-	}
-	return &PullFailed{Reason: "these files are not tracked here, and the pull would replace them. Move them, then pull again:\n" + strings.Join(replaced, "\n")}
-}
-
-// writtenByJoin keeps the paths a join writes. A rebase first checks out
-// everything the other side holds; a merge leaves alone what only this side
-// removed.
-func writtenByJoin(ctx context.Context, dir, head string, req OperationRequest, paths []string) ([]string, error) {
-	if req.Kind == "rebase" || head == "" {
-		return paths, nil
-	}
-	out, code, err := gitexec.Run(ctx, dir, []string{"merge-base", head, req.Ref}, hermeticOpts(0))
-	if err != nil || code != 0 {
-		// Without a common commit everything on the other side is new.
-		return paths, err
-	}
-	changed, err := gitPaths(ctx, dir, "diff-tree", "-r", "--name-only", "--no-renames", "--diff-filter=d", "-z", strings.TrimSpace(string(out)), req.Ref, "--")
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(paths, func(path string) bool { return !slices.Contains(changed, path) }), nil
-}
-
-// occupied reports a file at path, or one where a folder above it must be.
-func occupied(dir, path string) bool {
-	for at := range len(path) {
-		if path[at] != '/' {
-			continue
-		}
-		info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(path[:at])))
+func pullWrites(ctx context.Context, dir string, req OperationRequest) (folderWrites, error) {
+	if req.Kind == "rebase" {
+		writes, err := switchWrites(ctx, dir, req.Ref)
 		if err != nil {
-			return false
+			return folderWrites{}, err
 		}
-		if !info.IsDir() {
-			return true
+		replayed, err := gitPaths(ctx, dir, "log", "--format=", "--name-only", "--no-renames", "--diff-filter=d", "-z", req.Ref+"..HEAD", "--")
+		if err != nil {
+			return folderWrites{}, err
 		}
+		writes.paths = append(writes.paths, replayed...)
+		writes.left = nil
+		return writes, nil
 	}
-	_, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(path)))
-	return err == nil
+	if req.Mode == "ff_only" {
+		return switchWrites(ctx, dir, req.Ref)
+	}
+	return mergeWrites(ctx, dir, req.Ref)
+}
+
+func bringPullLargeFiles(ctx context.Context, dir, remote string, req OperationRequest) error {
+	if err := bringLargeFilesFor(ctx, dir, remote, req.Ref); err != nil {
+		return err
+	}
+	if req.Kind == "merge" && req.Mode == "ff_only" {
+		return nil
+	}
+	head, err := ReadHeadSHA(dir)
+	if err != nil || head == "" {
+		return err
+	}
+	replaced, err := gitPaths(ctx, dir, "diff-tree", "-r", "--name-only", "--no-renames", "--diff-filter=d", "-z", req.Ref, head, "--")
+	if err != nil {
+		return err
+	}
+	return bringLargeFiles(ctx, dir, remote, head, replaced)
 }
 
 // operationInProgress names the merge or sequence the repository has open.

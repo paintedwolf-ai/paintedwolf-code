@@ -3,7 +3,6 @@ package git
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/repochange"
 )
 
 // Reasons a pull has nothing it may take.
@@ -28,12 +26,14 @@ const (
 	pullFetchHeadMalformed = "pull_fetch_head_malformed"
 )
 
-// PullRefusal is a pull whose fetch marked no single branch to take.
+// PullRefusal is a pull that took nothing although its fetch succeeded.
 type PullRefusal struct {
 	Reason string
 	Upstream
 	// NamedRemote is the remote a command named without a branch.
 	NamedRemote string
+	// Mode is how the refused pull was to join, for the commands named instead.
+	Mode PullMode
 }
 
 func (e *PullRefusal) Error() string         { return "Git pull took nothing: " + e.Reason }
@@ -41,8 +41,14 @@ func (e *PullRefusal) Code() policycode.Code { return policycode.GitPullNothingT
 
 // Data are the facts the refusal's copy is written from.
 func (e *PullRefusal) Data() map[string]any {
+	command := "git pull" + e.Mode.flag()
+	remote := e.Remote
+	if remote == "." {
+		// Git's name for this repository, when the upstream is a local branch.
+		remote = ""
+	}
 	data := map[string]any{
-		"reason": e.Reason, "git_pull_branch": e.Branch, "git_pull_remote": e.Remote, "git_pull_named_remote": e.NamedRemote,
+		"reason": e.Reason, "git_pull_command": command, "git_pull_branch": e.Branch, "git_pull_remote": remote, "git_pull_named_remote": e.NamedRemote,
 	}
 	switch {
 	case e.Reason == PullUpstreamMissing:
@@ -50,7 +56,7 @@ func (e *PullRefusal) Data() map[string]any {
 	case e.Reason == PullSeveralBranches && e.NamedRemote == "":
 		var commands []string
 		for _, branch := range e.Branches {
-			commands = append(commands, "git pull "+e.Remote+" "+branch)
+			commands = append(commands, command+" "+e.Remote+" "+branch)
 		}
 		data["git_pull_commands"] = commands
 	}
@@ -62,8 +68,29 @@ type PullSource struct {
 	Commit string
 	// Label is Git's own description, such as "branch 'main' of <url>".
 	Label string
+	// newTag marks an annotated tag this repository does not have yet.
+	newTag bool
 }
 
+// PullMode is how a pull joins what it fetched to the current branch.
+type PullMode int
+
+const (
+	PullMerge PullMode = iota
+	PullFastForward
+	PullRebase
+)
+
+func (m PullMode) flag() string {
+	switch m {
+	case PullFastForward:
+		return " --ff-only"
+	case PullRebase:
+		return " --rebase"
+	case PullMerge:
+	}
+	return ""
+}
 func pullReflogAction(req OperationRequest) string {
 	switch {
 	case req.Kind == "rebase":
@@ -127,7 +154,12 @@ func markedForMerge(ctx context.Context, dir string, operands []string) (PullSou
 		return PullSource{}, pullRefusal(ctx, dir, operands, false)
 	case 1:
 		source := marked[0]
-		source.Commit, err = resolveCommit(ctx, dir, source.Commit)
+		object := source.Commit
+		if source.Commit, err = resolveCommit(ctx, dir, object); err != nil || source.Commit == object {
+			return source, err
+		}
+		known, err := restoreGit(ctx, dir, hermeticOpts(0), "for-each-ref", "--points-at="+object, "--format=%(objectname)", "refs/tags/")
+		source.newTag = !strings.Contains(string(known), object)
 		return source, err
 	}
 	return PullSource{}, pullRefusal(ctx, dir, operands, true)
@@ -238,95 +270,5 @@ func (m *Manager) PullRef(ctx context.Context, projectDir string, req PullReques
 	if err != nil {
 		return err
 	}
-	if err := fetchLargeFiles(ctx, dir, operands, source.Commit); err != nil {
-		return err
-	}
-	if err := joinPull(ctx, dir, operation); err != nil {
-		return err
-	}
-	notifyRepoChange(ctx, dir, repochange.HeadMoved)
-	return nil
-}
-
-// maxLargeFileFilter keeps one path filter under the platforms' limit for a
-// single argument.
-const maxLargeFileFilter = 64 << 10
-
-// fetchLargeFiles brings the Git LFS content that moving to commit will write,
-// so the move itself never waits for the remote.
-func fetchLargeFiles(ctx context.Context, dir string, operands []string, commit string) error {
-	paths, err := largeFilePaths(ctx, dir, commit)
-	if err != nil || len(paths) == 0 {
-		return err
-	}
-	remote := ""
-	if len(operands) > 0 {
-		remote = operands[0]
-	} else {
-		up, err := currentUpstream(ctx, dir)
-		if err != nil {
-			return err
-		}
-		remote = up.Remote
-	}
-	urls, err := gitexec.ResolveRemoteURLs(ctx, dir, gitexec.RemoteIntent{Remote: remote})
-	if err != nil {
-		return err
-	}
-	for len(paths) > 0 {
-		filter := lfsLiteral(paths[0])
-		paths = paths[1:]
-		for len(paths) > 0 && len(filter)+len(paths[0]) < maxLargeFileFilter {
-			filter += "," + lfsLiteral(paths[0])
-			paths = paths[1:]
-		}
-		out, code, err := gitexec.RunLFS(ctx, dir, []string{"fetch", "--include=" + filter, remote, commit}, networkOpts(urls[0], NetworkCommandTimeout))
-		if errors.Is(err, os.ErrNotExist) {
-			// Without the helper Git writes pointers and contacts nothing.
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if code != 0 {
-			return pullFailed(out)
-		}
-	}
-	return nil
-}
-
-// lfsLiteral makes a path a filter for itself; a comma separates filters and
-// has no escape, so it matches as any one character.
-func lfsLiteral(path string) string {
-	return "/" + strings.NewReplacer(",", "?", "*", "?", "[", "?", "]", "?", "\\", "?").Replace(path)
-}
-
-// largeFilePaths are the Git LFS files that differ between HEAD and commit.
-func largeFilePaths(ctx context.Context, dir, commit string) ([]string, error) {
-	state, err := readRepositoryMetadata(ctx, dir)
-	if err != nil {
-		return nil, err
-	}
-	args := []string{"diff-tree", "-r", "--name-only", "--no-renames", "--diff-filter=d", "-z", state.Head, commit, "--"}
-	if state.Head == "" {
-		args = []string{"ls-tree", "-r", "--name-only", "-z", commit}
-	}
-	changed, err := gitPaths(ctx, dir, args...)
-	if err != nil || len(changed) == 0 {
-		return nil, err
-	}
-	opts := hermeticOpts(0)
-	opts.Input = []byte(strings.Join(changed, "\x00") + "\x00")
-	var large, record []string
-	err = gitexec.RunRecords(ctx, dir, []string{"check-attr", "--source=" + commit, "--stdin", "-z", "filter"}, opts, func(raw []byte) error {
-		// Records come in threes: path, attribute, value.
-		if record = append(record, string(raw)); len(record) == 3 {
-			if record[2] == "lfs" {
-				large = append(large, record[0])
-			}
-			record = record[:0]
-		}
-		return nil
-	})
-	return large, err
+	return joinPull(ctx, dir, req.Remote, operation)
 }

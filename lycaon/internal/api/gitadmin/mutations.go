@@ -16,11 +16,78 @@ import (
 // gitBranchListMax caps the branch picker list.
 const gitBranchListMax = 200
 
-// gitCommandFailed answers a refused git command with host copy; git's own
-// output stays in the log because it can carry remote URLs and paths.
+const largeFilesMsg = "Nothing was changed, because large files it needs could not be downloaded. Check the connection to the remote, then try again."
+
+// gitCommandFailed answers a refused git command with the code's notice, which
+// holds the words for each reason; an error that knows its facts hands over
+// only the keys declared by that notice. Git's own output stays in the log
+// because it can carry remote URLs.
 func (s *Handler) gitCommandFailed(w http.ResponseWriter, r *http.Request, code wire.ApiErrorCode, message string, err error) {
 	s.responses.Logger.WarnContext(r.Context(), "git command failed", "code", code, "path", r.URL.Path, "err", err)
+	var large *git.LargeFilesError
+	if errors.As(err, &large) {
+		message += " " + largeFilesMsg
+	}
+	if code == wire.ApiErrorCodeGitCommitFailed {
+		var locked *git.IndexLockedError
+		if errors.As(err, &locked) {
+			details := map[string]any{"reason": "index_locked", "lock_file": locked.LockFile}
+			if locked.Unfinished != 0 {
+				details = map[string]any{"reason": "commit_unfinished", "process_id": locked.Unfinished}
+			}
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitCommitFailed, details, message)
+			return
+		}
+	}
+	if code == wire.ApiErrorCodeGitPullFailed {
+		var pullRefusal *git.PullRefusal
+		if errors.As(err, &pullRefusal) {
+			data := pullRefusal.Data()
+			details := map[string]any{
+				"reason":                data["reason"],
+				"git_pull_branch":       data["git_pull_branch"],
+				"git_pull_remote":       data["git_pull_remote"],
+				"git_pull_named_remote": data["git_pull_named_remote"],
+			}
+			if upstream, ok := data["git_pull_upstream"]; ok {
+				details["git_pull_upstream"] = upstream
+			}
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitPullFailed, details, message)
+			return
+		}
+	}
+	if code == wire.ApiErrorCodeGitPullFailed ||
+		code == wire.ApiErrorCodeGitCheckoutFailed ||
+		code == wire.ApiErrorCodeGitDiscardFailed ||
+		code == wire.ApiErrorCodeGitStashFailed {
+		if details := operationNoticeDetails(err); details != nil {
+			s.responses.FailDetails(w, code, details, message)
+			return
+		}
+	}
 	s.responses.Fail(w, code, message)
+}
+
+func (s *Handler) answeredLargeFiles(w http.ResponseWriter, r *http.Request, message string, err error) bool {
+	var large *git.LargeFilesError
+	if !errors.As(err, &large) {
+		return false
+	}
+	s.responses.Logger.WarnContext(r.Context(), "git command failed", "code", wire.ApiErrorCodeInternalError, "path", r.URL.Path, "err", err)
+	s.responses.Fail(w, wire.ApiErrorCodeInternalError, message+" "+largeFilesMsg)
+	return true
+}
+
+func operationNoticeDetails(err error) map[string]any {
+	var opErr *git.OperationError
+	if !errors.As(err, &opErr) {
+		return nil
+	}
+	data := opErr.Data()
+	return map[string]any{
+		"reason": data["reason"],
+		"path":   data["path"],
+	}
 }
 
 // HandleGitBranches lists the repository's local branches for the Git tab picker.
@@ -194,31 +261,15 @@ func (s *Handler) HandleGitPull(w http.ResponseWriter, r *http.Request) {
 	httpio.WriteJSON(w, http.StatusOK, result)
 }
 
-// pullFailureMessage says what to do when the fetch found nothing to take, and
-// otherwise what Git said.
+// pullFailureMessage returns Git's own reason for a PullFailed error, or the
+// default fallback when structured notice details carry the explanation.
 func pullFailureMessage(err error) string {
-	var refusal *git.PullRefusal
-	if errors.As(err, &refusal) {
-		switch refusal.Reason {
-		case git.PullDetachedHead:
-			return "No branch is checked out, so there is nothing to pull into. Check out a branch and pull again."
-		case git.PullWithoutUpstream:
-			return refusal.Branch + " has no upstream branch to pull from. Push it to create one."
-		case git.PullUpstreamMissing:
-			return strings.Join(refusal.Branches, ", ") + " no longer exists on " + refusal.Remote + ", so nothing was pulled. Check out another branch, or push " + refusal.Branch + " to create it again."
-		case git.PullRemoteWithoutRef:
-			return refusal.NamedRemote + " was fetched, but no branch was named to pull. Name the branch and pull again."
-		case git.PullSeveralBranches:
-			return refusal.Branch + " has several upstream branches, so nothing was pulled. Set one upstream branch and pull again."
-		}
-	}
 	var failed *git.PullFailed
 	if errors.As(err, &failed) && failed.Reason != "" {
 		return "Git could not pull: " + failed.Reason
 	}
-	return "Git could not pull: " + err.Error()
+	return "Git could not pull from the upstream branch."
 }
-
 // HandleCreateGitRepo initializes a new git repository in the named project root.
 func (s *Handler) HandleCreateGitRepo(w http.ResponseWriter, r *http.Request) {
 	mgr := s.git

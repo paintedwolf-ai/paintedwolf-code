@@ -102,7 +102,13 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
 	mut := p.mutations()
-	source, diagnostics, code, err := mut.FetchPull(ctx, repo.Root, p.Argv.Operands().Values(), has(p.Argv, "-q"), out)
+	mode := git.PullMerge
+	if has(p.Argv, "--rebase") {
+		mode = git.PullRebase
+	} else if has(p.Argv, "--ff-only") {
+		mode = git.PullFastForward
+	}
+	source, diagnostics, code, err := mut.FetchPull(ctx, repo.Root, p.Argv.Operands().Values(), mode, has(p.Argv, "-q"), out)
 	if err == nil {
 		exitCode = code
 	}

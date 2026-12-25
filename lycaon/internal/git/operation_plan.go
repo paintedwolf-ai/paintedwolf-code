@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 const MaxOperationCopyBytes int64 = 1 << 30
@@ -31,6 +33,16 @@ func planOperation(ctx context.Context, dir string, req OperationRequest) (opera
 	p.opts.ExtraConfig = []string{"submodule.recurse=false", "merge.autoStash=false", "merge.log=false", "merge.branchdesc=false", "commit.cleanup=strip", "rerere.enabled=false", "core.splitIndex=false", "filter.lfs.smudge=", "filter.lfs.process=", "filter.lfs.required=false"}
 	if req.Pull {
 		p.opts.ReflogAction = pullReflogAction(req)
+	}
+	if req.Action == "start" {
+		req.Action, p.request.Action = "", ""
+	}
+	actions, known := operationActions[req.Kind]
+	if !known {
+		return p, operationRefusal("unknown_operation")
+	}
+	if !slices.Contains(actions, req.Action) {
+		return p, operationRefusal("invalid_" + strings.ReplaceAll(req.Kind, "-", "_") + "_action")
 	}
 	var err error
 	switch req.Kind {
@@ -57,8 +69,6 @@ func planOperation(ctx context.Context, dir string, req OperationRequest) (opera
 		err = p.clean()
 	case "cherry-pick", "revert", "rebase":
 		err = p.sequence(ctx, dir)
-	default:
-		err = operationRefusal("unknown_operation")
 	}
 	return p, err
 }
@@ -113,7 +123,7 @@ func (p *operationPlan) checkout(ctx context.Context, dir string) error {
 func (p *operationPlan) merge(ctx context.Context, dir string) error {
 	r := p.request
 	switch r.Action {
-	case "", "start":
+	case "":
 		source, err := p.pin(ctx, dir, r.Ref)
 		if err != nil {
 			return err
@@ -144,8 +154,6 @@ func (p *operationPlan) merge(ctx context.Context, dir string) error {
 		}
 	case actionAbort:
 		p.args = []string{"merge", "--abort"}
-	default:
-		return operationRefusal("invalid_merge_action")
 	}
 	return nil
 }
@@ -193,30 +201,27 @@ func (p *operationPlan) stash(ctx context.Context, dir string) error {
 			}
 			p.args = append(p.args, selector)
 		}
-	default:
-		return operationRefusal("invalid_stash_action")
 	}
 	return nil
 }
 
-func (p *operationPlan) run(ctx context.Context, dir string) ([]byte, int, error) {
+func (p *operationPlan) run(effect gitstate.Effect, dir string) ([]byte, int, error) {
 	if p.request.Kind == "stash" && p.request.Action != "drop" {
-		return p.runStash(ctx, dir)
+		return p.runStash(effect, dir)
 	}
 	if len(p.stage) > 0 {
-		args := append([]string{"--literal-pathspecs", "add", "--"}, p.stage...)
-		out, code, err := gitexec.Run(ctx, dir, args, p.opts)
+		out, code, err := gitexec.Change(effect, dir, gitAddArgs(p.stage...), p.opts)
 		if err != nil || code != 0 {
 			return out, code, err
 		}
 	}
 	switch p.request.Kind {
 	case "add":
-		return gitexec.RunTo(ctx, dir, p.args, p.opts, io.Discard)
+		return gitexec.ChangeTo(effect, dir, p.args, p.opts, io.Discard)
 	case "stage":
-		return p.runStage(ctx, dir)
+		return p.runStage(effect, dir)
 	}
-	return gitexec.Run(ctx, dir, p.args, p.opts)
+	return gitexec.Change(effect, dir, p.args, p.opts)
 }
 
 func (p *operationPlan) validateRefs(ctx context.Context, dir string) error {

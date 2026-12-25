@@ -37,6 +37,19 @@ export function formatWorktreeLandResult(
         sentence: "The merge conflicts and was not applied. Nothing changed.",
         conflicts: result.conflicts ?? [],
       };
+    case "ignored_files_in_the_way":
+      return {
+        sentence:
+          "The merge would replace files in your project folder that Git ignores. Nothing changed. Move them to a place that Git ignores as well, then merge again.",
+        conflicts: result.conflicts ?? [],
+      };
+    case "merge_failed":
+      return {
+        sentence: result.git_line
+          ? `Git refused the merge: ${result.git_line}`
+          : "Git refused the merge and gave no reason.",
+        conflicts: [],
+      };
     case "base_missing":
       return {
         sentence: `Your project folder checkout for ${result.base_branch} is missing.`,

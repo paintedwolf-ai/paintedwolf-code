@@ -131,7 +131,7 @@ func NewWorktreeTestServer(t *testing.T, opts ...TestDeps) (*hostapi.Server, *se
 	mgr.SetProjectRegistry(reg)
 	srv := NewServerForTest(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
 		Database: database, Store: mem, Projects: reg, Sessions: mgr}, Storage: hostapi.StorageDependencies{DataDir: t.TempDir()}, Workflow: hostapi.WorkflowDependencies{
-		Board: NewGitBoard(), RepoSetCache: git.NewRepoSetCache(git.DefaultStatusCacheTTL)}}, opts...)
+		Board: NewGitBoard(t), RepoSetCache: git.NewRepoSetCache(git.DefaultStatusCacheTTL)}}, opts...)
 	return srv, mgr, p.ID
 }
 

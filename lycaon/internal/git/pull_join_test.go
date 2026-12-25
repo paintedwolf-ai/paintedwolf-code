@@ -113,6 +113,7 @@ func TestAPullThatConflictsLosesNoUncommittedWork(t *testing.T) {
 				err = NewManager().PullRef(t.Context(), dir, PullRequest{Join: join})
 				var conflict *MergeConflictError
 				var failed *PullFailed
+				var opErr *OperationError
 				switch {
 				case errors.As(err, &conflict):
 					if !slices.Equal(conflict.Paths, []string{"shared.txt"}) {
@@ -121,6 +122,10 @@ func TestAPullThatConflictsLosesNoUncommittedWork(t *testing.T) {
 				case errors.As(err, &failed):
 					if name == "nothing" || name == "a new file" || failed.Reason == "" || strings.Contains(failed.Reason, "hint:") {
 						t.Fatalf("reason %q", failed.Reason)
+					}
+				case errors.As(err, &opErr):
+					if name != "an ignored file in the way" || opErr.Reason != ReasonIgnoredFilesInTheWay {
+						t.Fatalf("operation error %v", opErr)
 					}
 				default:
 					t.Fatalf("pull = %v, want it to stop", err)
