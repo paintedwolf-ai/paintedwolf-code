@@ -935,3 +935,89 @@ func TestASentPromptIsStoredTogetherWithItsReceipts(t *testing.T) {
 		})
 	}
 }
+
+// Sending a waiting draft into a running turn marks Continuation in the database
+// while the reservation lives only in memory. A restart before the running turn
+// takes it must clear that mark when recovery returns the prompt to the queue,
+// so the prompt runs as its own turn rather than continuing an ended one.
+func TestSentContinuationClearsAfterRestartAtEachStep(t *testing.T) {
+	const promptText = "Check the parser next."
+	for _, step := range []string{"reserved in draft", "claimed without turn", "taken into running turn"} {
+		t.Run(step, func(t *testing.T) {
+			ctx := t.Context()
+			repos := storetest.New(t, testdbseed.DefaultProjectID)
+			mgr := newTestManagerWithStore(t, repos)
+			sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			testutil.FailErr(t, "mark session busy", repos.Sessions.UpdateSession(ctx, sess.ID, func(current *api.Session) {
+				current.Status = api.SessionStatusBusy
+			}))
+
+			row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), promptText, promptinput.Input{TurnKind: turnkind.User, Text: promptText})
+			testutil.FailErr(t, "admit waiting prompt", err)
+			testutil.FailErr(t, "place draft", mgr.Submissions.RouteDraft(ctx, row, promptText))
+			draft := mgr.Chats.Drafts.Snapshot(sess.ID)
+			_, err = mgr.Chats.Drafts.Send(ctx, sess.ID, draft.Revision)
+			testutil.FailErr(t, "send draft into running turn", err)
+
+			// Also queue a recovery prompt to verify recovery preserves its continuation mark.
+			recRow, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "Keep going", promptinput.Input{
+				TurnKind:     turnkind.Recovery,
+				Text:         "Keep going",
+				Continuation: true,
+			})
+			testutil.FailErr(t, "admit recovery prompt", err)
+
+			switch step {
+			case "claimed without turn":
+				claimed, ok, err := repos.Submissions.ClaimPromptSubmission(ctx, row.ID)
+				testutil.FailErr(t, "claim prompt before crash", err)
+				if !ok || claimed == nil {
+					t.Fatal("prompt was not claimable")
+				}
+			case "taken into running turn":
+				_, err = mgr.Submissions.TakeSend(ctx, sess.ID)
+				testutil.FailErr(t, "take sent prompt into running turn", err)
+			}
+
+			// Simulate a restart: fresh manager over the same store.
+			testutil.FailErr(t, "mark session idle after restart", repos.Sessions.UpdateSession(ctx, sess.ID, func(current *api.Session) {
+				current.Status = api.SessionStatusIdle
+			}))
+			after := newTestManagerWithStore(t, repos)
+			_, err = after.Submissions.RecoverPromptSubmissions(ctx)
+			testutil.FailErr(t, "recover prompt submissions", err)
+
+			recAfter, err := repos.Submissions.GetPromptSubmission(ctx, recRow.ID)
+			testutil.FailErr(t, "read recovery receipt", err)
+			var recIn promptinput.Input
+			testutil.FailErr(t, "decode recovery input", recIn.ReadJournal(recAfter.InputJSON))
+			if !recIn.Continuation {
+				t.Fatal("recovery cleared Continuation on a turnkind.Recovery prompt")
+			}
+
+			stored, err := repos.Submissions.GetPromptSubmission(ctx, row.ID)
+			testutil.FailErr(t, "read recovered receipt", err)
+			if step == "taken into running turn" {
+				if stored.Status != store.PromptSubmissionComplete {
+					t.Fatalf("taken receipt status = %s, want complete", stored.Status)
+				}
+				msgs, err := repos.Transcript.GetMessages(ctx, sess.ID)
+				testutil.FailErr(t, "read transcript", err)
+				if len(msgs) != 1 || msgs[0].Kind != api.MessageKindUserContinuation || msgs[0].Content != promptText {
+					t.Fatalf("taken messages = %+v, want one continuation message", msgs)
+				}
+				return
+			}
+
+			if stored.Status != store.PromptSubmissionQueued {
+				t.Fatalf("recovered receipt status = %s, want queued", stored.Status)
+			}
+			var in promptinput.Input
+			testutil.FailErr(t, "decode recovered input", in.ReadJournal(stored.InputJSON))
+			if in.Continuation {
+				t.Fatalf("Continuation survived restart at step %q: %s", step, stored.InputJSON)
+			}
+		})
+	}
+}
