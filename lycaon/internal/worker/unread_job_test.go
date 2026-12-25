@@ -225,7 +225,8 @@ func TestAClaimThatCannotBeCheckedStillStands(t *testing.T) {
 }
 
 // A round whose claim expired is given back or stopped only from what was read about it. Until then
-// it stays as it is, and the pass says so.
+// it stays as it is, and the pass says so. A pass without an error has settled the round and names it
+// if it was stopped.
 func TestAnExpiredClaimIsLeftWhileItsJobCannotBeRead(t *testing.T) {
 	for name, c := range map[string]struct {
 		stopped bool
@@ -244,10 +245,15 @@ func TestAnExpiredClaimIsLeftWhileItsJobCannotBeRead(t *testing.T) {
 				}
 				expireCancellationClaim(t, q, id)
 
+				var ended []api.WorkerTask
 				var err error
-				failed := during(func() { _, err = q.RecoverExpiredClaims(t.Context()) })
-				if got := jobStatus(t, q, id); failed != (err != nil) || got != c.want && got != api.WorkerStatusRunning {
+				failed := during(func() { ended, err = q.RecoverExpiredClaims(t.Context()) })
+				got := jobStatus(t, q, id)
+				if err != nil && !failed || got != c.want && (got != api.WorkerStatusRunning || err == nil) {
 					t.Fatalf("the pass left the round %s and answered %v", got, err)
+				}
+				if named := slices.ContainsFunc(ended, func(task api.WorkerTask) bool { return task.ID == id }); err == nil && named != c.stopped {
+					t.Fatalf("the pass settled the round as %s and named %+v", got, ended)
 				}
 				_, err = q.RecoverExpiredClaims(t.Context())
 				testutil.FailErr(t, "recover again", err)
