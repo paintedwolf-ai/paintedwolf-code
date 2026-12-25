@@ -171,7 +171,7 @@ func TestBatchReleaseOfSharedTextFreesAllRowsAndFiles(t *testing.T) {
 				testutil.FailErr(t, "published path", err)
 				publishedPaths = append(publishedPaths, filepath.Join(f.dir, filepath.FromSlash(rel)))
 			}
-			_, err := f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET settled_at = created_at WHERE id = ?`, f.program)
+			_, err := f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET settled_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`, f.program)
 			testutil.FailErr(t, "settle program", err)
 			for step := 1; step <= 2; step++ {
 				_, err := f.database.ExecContext(t.Context(),
