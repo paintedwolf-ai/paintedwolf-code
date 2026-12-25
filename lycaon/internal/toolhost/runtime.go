@@ -33,6 +33,7 @@ type Runtime struct {
 	Skills    *SkillServices
 	Commands  *CommandServices
 	Mutations *MutationServices
+	Survey    *survey.RepoTool
 	Web       *WebServices
 	Authority *AuthorityServices
 }
@@ -118,6 +119,7 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	runtime.Mutations = mutationTools.Mutations
 	runtime.Commands = mutationTools.Commands
 	runtime.Skills = mutationTools.Skills
+	runtime.Survey = mutationTools.Survey
 	runtime.Skills.skillsReadTool.Lookup = cfg.SkillLookup
 	if nativeCfg.HasTool("request_tools") {
 		if err := tools.RegisterRequestTools(registry, tools.RequestToolsDeps{

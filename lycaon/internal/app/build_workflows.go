@@ -60,6 +60,8 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 	snapshotStore := b.storage.SourceLedger.Snapshots
 
 	var err error
+	scanConfig := b.settings.ProjectSurfaceGate(projectcontrib.SurfaceScanConfig, b.storage.Projects)
+	b.execution.Host.Survey.ProjectBundles = scanConfig.Applies
 	b.scanning, err = scanning.Build(b.startup.ctx, scanning.Dependencies{
 		Resources:             b.startup.resources,
 		Database:              b.storage.Database,
@@ -71,7 +73,7 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 		Snapshots:             snapshotStore,
 		Settings:              b.settings.Service,
 		Projects:              b.storage.Projects,
-		SurfaceGate:           b.settings.ProjectSurfaceGate(projectcontrib.SurfaceScanConfig, b.storage.Projects),
+		SurfaceGate:           scanConfig,
 		EvidenceStore:         b.workflows.Evidence,
 		SimpleInspector:       b.workflows.Inspector,
 		FingerprintScannerKey: b.security.Fingerprinter.ScannerKey,

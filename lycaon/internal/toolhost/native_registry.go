@@ -39,6 +39,7 @@ type nativeToolServices struct {
 	Mutations *MutationServices
 	Commands  *CommandServices
 	Skills    *SkillServices
+	Survey    *survey.RepoTool
 }
 
 func buildNativeRegistry(deps buildDeps) (*tools.DefaultRegistry, *nativeToolServices, error) {
@@ -116,5 +117,6 @@ func buildNativeRegistry(deps buildDeps) (*tools.DefaultRegistry, *nativeToolSer
 				operations: mutation.Operations{Write: write, Delete: deleteTool, Move: moveTool, Copy: copyTool, Mkdir: mkdirTool, Chmod: chmod,
 					Chown: chownTool, Times: &native.TimesTool{Boundary: boundary}, Extract: extractArchiveTool}}},
 		Skills: &SkillServices{skillsReadTool: skillsRead},
+		Survey: surveyRepo,
 	}, nil
 }

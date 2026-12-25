@@ -231,6 +231,7 @@ func scanScanConfig(roots []string) Surface {
 		for _, name := range settingsoverlay.ScanConfigBasenames() {
 			collectFile(&out, root, filepath.Join(base, name), name)
 		}
+		collectDir(&out, root, filepath.Join(base, settingsoverlay.SurveyDirName), settingsoverlay.SurveyDirName, false)
 	}
 	return finishSurface(out)
 }

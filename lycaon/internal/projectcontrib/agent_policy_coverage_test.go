@@ -33,6 +33,7 @@ func populateEveryTrustSurface(t *testing.T, root string) {
 	for _, base := range settingsoverlay.ScanConfigBasenames() {
 		writeFile(t, overlay(base), "version: 1\n")
 	}
+	writeFile(t, overlay("survey/layout.yaml"), "id: layout\n")
 }
 
 // Every file a trust surface loads is agent policy under that surface, so the

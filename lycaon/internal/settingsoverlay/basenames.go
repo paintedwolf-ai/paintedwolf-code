@@ -42,6 +42,7 @@ const (
 	BasenameHostResources    = "host-resources.yaml"
 	BasenameExtensions       = "extensions.yaml"
 	BasenameExtensionsLock   = "extensions.lock.yaml"
+	BasenameRuleSettings     = "oar-config.yaml"
 )
 
 // SettingsOverlayBasenames returns the settings files at the overlay root.
@@ -57,6 +58,7 @@ func SettingsOverlayBasenames() []string {
 		BasenameHostResources,
 		BasenameExtensions,
 		BasenameExtensionsLock,
+		BasenameRuleSettings,
 	}
 }
 
@@ -65,6 +67,7 @@ const (
 	BasenamePostures = "postures.yaml"
 	RulesDirName     = "rules"
 	WorkflowsDirName = "workflows"
+	SurveyDirName    = "survey"
 )
 
 // ScanConfigBasenames are the project scanner configuration files.
