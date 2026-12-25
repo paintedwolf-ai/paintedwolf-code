@@ -25,6 +25,30 @@ impl Drop for OwnedChild {
     }
 }
 
+#[cfg(target_os = "linux")]
+impl OwnedChild {
+    /// Starts a server that reads no input. The kernel ends it with the test
+    /// thread that starts it, so a killed test run leaves no server behind.
+    pub(crate) fn server(command: &mut process::Command) -> std::io::Result<Self> {
+        use std::os::unix::process::CommandExt;
+        let test = process::id();
+        // SAFETY: prctl and getppid are async-signal-safe and touch only the child.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                // The test may have ended before the request above took effect.
+                if libc::getppid() as u32 != test {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                Ok(())
+            });
+        }
+        command.spawn().map(Self)
+    }
+}
+
 /// Passes `input` to a command whose standard streams the product sets, and
 /// returns the path its program reads it at. A program that reads until the
 /// test's end of the pipe closes cannot outlive the test.

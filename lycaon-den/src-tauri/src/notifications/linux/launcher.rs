@@ -123,14 +123,13 @@ mod tests {
     use std::time::Duration;
 
     fn private_bus() -> (OwnedChild, String) {
-        let mut daemon = OwnedChild(
+        let mut daemon = OwnedChild::server(
             Command::new("dbus-daemon")
                 .args(["--session", "--nofork", "--print-address=1"])
                 .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("start private session bus"),
-        );
+                .stderr(Stdio::null()),
+        )
+        .expect("start private session bus");
         let mut address = String::new();
         BufReader::new(daemon.0.stdout.take().unwrap()).take(4096).read_line(&mut address).unwrap();
         (daemon, address.trim_end().to_string())

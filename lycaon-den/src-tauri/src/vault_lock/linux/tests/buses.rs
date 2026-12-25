@@ -59,15 +59,14 @@ impl Daemon {
             ),
         )
         .unwrap();
-        let mut child = OwnedChild(
+        let mut child = OwnedChild::server(
             Command::new("dbus-daemon")
                 .arg(format!("--config-file={}", config.display()))
                 .args(["--nofork", "--print-address=1"])
                 .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("dbus-daemon is a Den Linux test dependency"),
-        );
+                .stderr(Stdio::null()),
+        )
+        .expect("dbus-daemon is a Den Linux test dependency");
         let mut line = String::new();
         BufReader::new(child.0.stdout.take().unwrap())
             .read_line(&mut line)

@@ -266,14 +266,13 @@ struct XServer {
 
 impl XServer {
     fn start() -> Self {
-        let mut server = OwnedChild(
+        let mut server = OwnedChild::server(
             Command::new("Xvfb")
                 .args(["-displayfd", "1", "-nolisten", "tcp", "-noreset"])
                 .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("Xvfb is a Den Linux test dependency"),
-        );
+                .stderr(Stdio::null()),
+        )
+        .expect("Xvfb is a Den Linux test dependency");
         let mut number = String::new();
         BufReader::new(server.0.stdout.take().unwrap())
             .read_line(&mut number)

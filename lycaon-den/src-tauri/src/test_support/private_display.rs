@@ -44,15 +44,14 @@ pub(crate) fn start_xvfb() -> (OwnedChild, String) {
     let (mut reader, writer) = UnixStream::pair().unwrap();
     // Short reads so a server that exits is noticed while it is awaited.
     reader.set_read_timeout(Some(SERVER_POLL)).unwrap();
-    let mut server = OwnedChild(
+    let mut server = OwnedChild::server(
         Command::new("Xvfb")
             .args(["-displayfd", "0", "-nolisten", "tcp", "-ac"])
             .stdin(Stdio::from(std::os::fd::OwnedFd::from(writer)))
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("start private X11 server"),
-    );
+            .stderr(Stdio::null()),
+    )
+    .expect("start private X11 server");
     let mut line = Vec::new();
     let mut byte = [0u8; 1];
     while !line.ends_with(b"\n") {
@@ -91,7 +90,7 @@ pub(crate) fn start_sway(runtime: &Path) -> (OwnedChild, String) {
     let config = runtime.join("sway.config");
     std::fs::write(&config, "xwayland disable\n").unwrap();
     let log = std::fs::File::create(runtime.join("sway.log")).unwrap();
-    let mut server = OwnedChild(
+    let mut server = OwnedChild::server(
         Command::new("sway")
             .arg("-c")
             .arg(&config)
@@ -103,10 +102,9 @@ pub(crate) fn start_sway(runtime: &Path) -> (OwnedChild, String) {
             .env_remove("WAYLAND_DISPLAY")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(log)
-            .spawn()
-            .expect("start private headless Wayland compositor"),
-    );
+            .stderr(log),
+    )
+    .expect("start private headless Wayland compositor");
     loop {
         let socket = std::fs::read_dir(runtime)
             .unwrap()
