@@ -407,7 +407,7 @@ const (
 	// a project root
 	ApiErrorCodeRootNotFound ApiErrorCode = "root_not_found"
 	// ApiErrorCodeRootBusy folder has in-flight dependents; use ?force=true to
-	// cancel
+	// cancel. A forced removal answers with the work it could not end
 	ApiErrorCodeRootBusy ApiErrorCode = "root_busy"
 	// ApiErrorCodeDuplicateRoot project root path already attached
 	ApiErrorCodeDuplicateRoot ApiErrorCode = "duplicate_root"

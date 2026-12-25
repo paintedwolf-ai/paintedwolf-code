@@ -23568,7 +23568,7 @@ export interface operations {
     detachProjectRoot: {
         parameters: {
             query?: {
-                /** @description When true, cancel in-flight dependents then detach; otherwise bound work refuses the detach with root_busy. */
+                /** @description When true, cancel in-flight dependents then detach; otherwise bound work refuses the detach with root_busy. The folder stays when some of that work does not end. */
                 force?: boolean;
             };
             header?: never;
@@ -23591,7 +23591,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Folder has in-flight dependents (root_busy) */
+            /** @description Folder has in-flight dependents, or a forced removal could not end them all (root_busy) */
             409: {
                 headers: {
                     [name: string]: unknown;
