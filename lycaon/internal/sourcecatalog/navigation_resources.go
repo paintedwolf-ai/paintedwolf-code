@@ -14,6 +14,7 @@ import (
 type navigationResources struct {
 	mu      sync.Mutex
 	root    *os.Root
+	closing []*os.Root
 	users   int
 	idle    chan struct{}
 	retired bool
@@ -48,11 +49,34 @@ func (n *navigationResources) release() {
 	defer n.mu.Unlock()
 	n.users--
 	if n.users == 0 {
+		n.closeDetachedLocked()
 		if n.retired {
 			n.closeLocked()
 		}
 		close(n.idle)
 	}
+}
+
+func (n *navigationResources) closeDetachedLocked() {
+	for _, r := range n.closing {
+		_ = r.Close()
+	}
+	n.closing = nil
+}
+
+// Drop detaches stale so the next Acquire opens a fresh root descriptor.
+func (n *navigationResources) Drop(stale *os.Root) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.root != stale || stale == nil {
+		return
+	}
+	if n.users == 0 {
+		n.closeLocked()
+		return
+	}
+	n.closing = append(n.closing, n.root)
+	n.root = nil
 }
 
 func (n *navigationResources) closeLocked() {

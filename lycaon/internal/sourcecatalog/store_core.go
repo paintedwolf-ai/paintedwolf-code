@@ -644,7 +644,7 @@ func (c *TreeStores) invalidateTrees(rootPath string, paths []string, through re
 		}
 		core.recordChanges(changed)
 		if !core.building && core.status.State != "" {
-			core.startRefresh(context.Background(), s, c, repochange.CurrentEpochByKey(core.rootKey()))
+			core.startRefresh(context.Background(), s, c, repochange.CurrentEpochByKey(core.rootKey())) //nolint:contextcheck // Catalog refresh outlives invalidation.
 		}
 		core.mu.Unlock()
 	}
