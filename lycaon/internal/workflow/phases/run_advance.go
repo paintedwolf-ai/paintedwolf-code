@@ -304,12 +304,14 @@ func (m *Service) convergeEnteredPhases(ctx context.Context, run *api.WorkflowRu
 		return run, nil
 	}
 	for range manifest.Phases {
-		def, ok := manifest.PhaseByID(run.CurrentPhase)
-		if !ok || !def.HasOnEnterObligations() {
+		def, err := manifest.CurrentPhase(run)
+		if err != nil {
+			return nil, err
+		}
+		if !def.HasOnEnterObligations() {
 			return run, nil
 		}
 		previousPhase := run.CurrentPhase
-		var err error
 		run, err = m.tryAutoAdvanceOne(ctx, run.ID)
 		if err != nil {
 			return nil, err

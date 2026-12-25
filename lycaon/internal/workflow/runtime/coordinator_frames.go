@@ -90,7 +90,7 @@ func (l *CoordinatorFrames) BuildCoordinatorTurnFrame(
 	}
 	phase, err := manifest.CurrentPhase(active)
 	if err != nil {
-		return inject.CoordinatorTurnFrame{WorkflowRevision: active.Revision, RunContext: out}, runstate.Unread("phase of run", err)
+		return inject.CoordinatorTurnFrame{WorkflowRevision: active.Revision, RunContext: out}, err
 	}
 	runtime, err := l.Snapshots.Project(ctx, active, manifest, vars)
 	if err != nil {
@@ -143,9 +143,9 @@ func (l *CoordinatorFrames) BuildCoordinatorTurnFrame(
 		}
 	}
 	out.AdvanceWhenGateMet = string(workflowdef.EffectiveAdvancePolicy(manifest, phase))
-	// A read error leaves the phase unheld, so the turn can report the failure.
-	if held, heldErr := l.Obligations.HostObligationHeld(ctx, sessionID); heldErr == nil {
-		out.PhaseHostHeld = held
+	var unreadHold error
+	if out.PhaseHostHeld, err = l.Obligations.HostObligationHeld(ctx, sessionID); err != nil {
+		unreadHold = &runstate.HostHoldUnreadError{Cause: err}
 	}
 	if pending, ok := runstate.PendingFeedbackFromVars(vars); ok {
 		p := pending
@@ -163,7 +163,7 @@ func (l *CoordinatorFrames) BuildCoordinatorTurnFrame(
 		PlanMilestones:       milestones,
 		ScaffoldVars:         runstate.CloneVars(vars),
 		EvidenceRequirements: workflowdef.PhaseEvidenceRequirements(manifest, active.CurrentPhase),
-	}, nil
+	}, unreadHold
 }
 
 func filterPersistedFailedLeaves(

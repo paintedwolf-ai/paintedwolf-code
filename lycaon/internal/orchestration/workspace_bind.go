@@ -54,7 +54,7 @@ func (o *OrchestratorImpl) bindUnitWorkspacesIfIsolated(
 		}
 		unit.WorkspaceRoot = binding.Root
 		unit.WorkspaceID = binding.ID
-		if err := o.workers.UpdateUnit(ctx, batchID, *unit); err != nil {
+		if err := o.updateUnit(ctx, workflowRunID, batchID, *unit); err != nil {
 			o.destroyBindings(ctx, append(bindings, binding))
 			return nil, err
 		}

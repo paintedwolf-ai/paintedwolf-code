@@ -120,7 +120,7 @@ func (m *MemoryTopologyWorkers) ListUnits(_ context.Context, batchID string) ([]
 	return append([]TopologyUnit(nil), list...), nil
 }
 
-func (m *MemoryTopologyWorkers) UpdateUnit(_ context.Context, batchID string, unit TopologyUnit) error {
+func (m *MemoryTopologyWorkers) UpdateUnit(_ context.Context, _, batchID string, unit TopologyUnit) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	list, ok := m.units[strings.TrimSpace(batchID)]

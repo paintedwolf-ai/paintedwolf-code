@@ -72,7 +72,7 @@ func TestAnAbsentUnitIsAKnownAnswer(t *testing.T) {
 			return err
 		},
 		"update": func() error {
-			return rt.UpdateUnit(t.Context(), batch.ID, orchestration.TopologyUnit{ID: "absent"})
+			return rt.UpdateUnit(t.Context(), "change", batch.ID, orchestration.TopologyUnit{ID: "absent"})
 		},
 		"dispatch": func() error {
 			_, err := rt.DispatchUnit(t.Context(), batch.ID, "absent")
@@ -181,5 +181,47 @@ func TestAnEndedUnitIsWhatItsJobSays(t *testing.T) {
 				t.Fatalf("unit read again = %+v, want %+v", again, ended)
 			}
 		})
+	}
+}
+
+// One change of a unit is stored once however often it is asked for, and a
+// worker that takes no more changes refuses it for good.
+func TestAChangeOfAUnitIsMadeOnceOrRefused(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "change.db")
+	const sessionID = "coord-change"
+	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
+	records := workerrecords.New(sqlDB)
+	rt := workertopology.New(records, worker.NewSQLServices(sqlDB, 8).Queue)
+	batch, units, err := rt.CreateBatch(t.Context(), orchestration.TopologyBatch{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir()},
+		[]orchestration.TopologyUnit{{WorkID: "scan", AgentType: "path-explorer", Prompt: "Scan paths"}})
+	testutil.FailErr(t, "create batch", err)
+	changes := func() (n int) {
+		testutil.FailErr(t, "count changes", sqlDB.QueryRowContext(t.Context(), "SELECT count(*) FROM worker_operations WHERE kind = 'set_charter'").Scan(&n))
+		return n
+	}
+
+	change := units[0]
+	change.Prompt = "Scan the changed paths"
+	_, err = sqlDB.ExecContext(t.Context(), "ALTER TABLE workers RENAME TO unreadable_workers")
+	testutil.FailErr(t, "make the workers unreadable", err)
+	if err := rt.UpdateUnit(t.Context(), "change", batch.ID, change); err == nil || errors.Is(err, orchestration.ErrTopologyChangeRefused) {
+		t.Fatalf("change of an unreadable worker = %v", err)
+	}
+	_, err = sqlDB.ExecContext(t.Context(), "ALTER TABLE unreadable_workers RENAME TO workers")
+	testutil.FailErr(t, "make the workers readable", err)
+	testutil.FailErr(t, "change the unit", rt.UpdateUnit(t.Context(), "change", batch.ID, change))
+	// The answer of the change got lost, so the runtime still holds the old unit.
+	restored := workertopology.New(records, worker.NewSQLServices(sqlDB, 8).Queue)
+	_, _, err = restored.CreateBatch(t.Context(), *batch, units)
+	testutil.FailErr(t, "hold the old unit", err)
+	testutil.FailErr(t, "ask for the change again", restored.UpdateUnit(t.Context(), "change", batch.ID, change))
+	if changes() != 1 {
+		t.Fatalf("changes stored = %d", changes())
+	}
+
+	testutil.FailErr(t, "abort batch", rt.AbortBatch(t.Context(), batch.ID, "aborted"))
+	change.Prompt = "Scan nothing"
+	if err := rt.UpdateUnit(t.Context(), "late", batch.ID, change); !errors.Is(err, orchestration.ErrTopologyChangeRefused) {
+		t.Fatalf("change of a closed worker = %v", err)
 	}
 }

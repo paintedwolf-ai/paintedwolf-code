@@ -248,8 +248,11 @@ func (m *Verdicts) resolveVerdictTarget(
 	if err != nil {
 		return verdictTarget{}, err
 	}
-	def, ok := manifest.PhaseByID(active.CurrentPhase)
-	if !ok || def.ReviewLoop == nil {
+	def, err := manifest.CurrentPhase(active)
+	if err != nil {
+		return verdictTarget{}, err
+	}
+	if def.ReviewLoop == nil {
 		return converge("phase " + active.CurrentPhase + " no longer carries a review loop")
 	}
 	rl := *def.ReviewLoop

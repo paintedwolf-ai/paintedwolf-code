@@ -63,9 +63,9 @@ func (m *Service) advanceTopologyBoundPhaseIfReady(ctx context.Context, runID, s
 	if err != nil {
 		return nil, err
 	}
-	def, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok {
-		return run, nil
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return nil, err
 	}
 	bound := strings.TrimSpace(def.BindTopologyStage) == stage
 	if !bound && len(def.BindParallelGroup) > 0 {

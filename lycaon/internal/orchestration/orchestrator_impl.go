@@ -167,6 +167,10 @@ func (o *OrchestratorImpl) Run(ctx context.Context, req RunRequest) (*RunResult,
 			return nil, o.settleRunFailure(ctx, wfRun, "", err)
 		}
 	}
+	if wfRun != nil && o.workflows != nil && o.workflows.UnreadWaits != nil {
+		projectID, _ := resolved.Input["project_id"].(string)
+		defer o.workflows.UnreadWaits.Follow(runstate.RunRef{ID: wfRun.runID, SessionID: resolved.SessionID, ProjectID: projectID})()
+	}
 	var result *RunResult
 	switch resolved.Topology.Pattern {
 	case TopologyPipeline:
@@ -671,7 +675,7 @@ func (o *OrchestratorImpl) executePipelineStage(
 		}
 		if unit.Status == api.LegStatusPending {
 			unit.Prompt = buildStagePrompt(req.Topology, stage, state.outputs, state.blueprintPath)
-			if err := o.workers.UpdateUnit(ctx, batchID, *unit); err != nil {
+			if err := o.updateUnit(ctx, state.workflowRunID, batchID, *unit); err != nil {
 				return pipelineStageResult{}, err
 			}
 		}
