@@ -41,10 +41,11 @@ type Decision struct {
 	Posture Posture
 }
 
-// ReadsFile reports that a filesystem gate asks about a file the action reads.
+// ReadsFile reports that a reason to ask names a file the action reads,
+// whichever gate or rule gives it.
 func (d *Decision) ReadsFile() bool {
 	return d != nil && slices.ContainsFunc(d.Cited, func(fact Fact) bool {
-		return IsFilesystem(fact.Gate) && fact.Key == FactKeyFileMode && fact.Value == string(ModeRead)
+		return fact.Key == FactKeyFileMode && fact.Value == string(ModeRead)
 	})
 }
 

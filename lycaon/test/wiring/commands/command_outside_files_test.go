@@ -77,6 +77,12 @@ func TestEveryCommandAsksOnceForAFileOutside(t *testing.T) {
 		"tar a file from outside": "tar -cf made.tar ./input",
 		"zip a file from outside": "zip made.zip ./input",
 		"touch by a reference":    "touch -r ./input made.txt",
+		"mv into the project":     "mv ./input moved",
+		"mv a folder in":          "mv ./empty-dir moved",
+		"hard link":               "ln ./input linked",
+		"symbolic link":           "ln -s ./input linked",
+		"clone a folder":          "git clone -q ./origin cloned",
+		"output into a file":      "cat ./input > made.txt",
 	} {
 		examples[name] = commandExample{Program: program, Setup: input.Setup}
 	}
@@ -87,6 +93,9 @@ func TestEveryCommandAsksOnceForAFileOutside(t *testing.T) {
 				outside, project := outsideCommandFolder(t), outsideCommandFolder(t)
 				example.seed(t, outside)
 				example.seed(t, project)
+				if strings.Contains(example.Program, "./origin") {
+					testutil.FailErr(t, "create repository", os.Rename(newSeededGitWorkDir(t), filepath.Join(outside, "origin")))
+				}
 				model := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
 					Pattern: "run the program", ToolCalls: []llm.MockToolCall{{ID: "program-1", Name: "command", Args: map[string]any{"command": strings.ReplaceAll(example.Program, "./", outside+"/")}}}, FollowUpText: "Done.",
 				}}})
