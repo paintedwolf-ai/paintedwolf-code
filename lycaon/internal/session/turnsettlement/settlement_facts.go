@@ -2,7 +2,7 @@ package turnsettlement
 
 import (
 	"context"
-	"math"
+	"errors"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
@@ -37,8 +37,10 @@ func (m *Service) buildTurnSettlementFacts(
 	settled := eligibility.AllowsOrdinaryCompletion()
 	facts.SideReply = eligibility.IsSideReply()
 	facts.ReportedBlocker = blockedReport
-	if blockedReport && !facts.HasProgressVersion {
-		facts.ProgressReadUnknown = true
+	if blockedReport && !facts.HasProgressVersion && facts.ProgressUnread == nil {
+		facts.ProgressUnread = &workeroutcomes.ReadUnknownError{
+			Kind: workeroutcomes.ReadUnknownMissingDependencies, SessionID: sessionID, Detail: "progress reader not configured",
+		}
 	}
 	facts.HasLiveDependency = eligibility.HasLiveDependency()
 	facts.OpenRequiredProgress = facts.OpenRequiredProgress || eligibility.PendingProgressCount > 0
@@ -48,7 +50,7 @@ func (m *Service) buildTurnSettlementFacts(
 	facts.IntentID = eligibility.IntentID
 	if eligibility.Status == promptresult.EligibilityStatusUnknown &&
 		eligibility.BlockReason == string(workeroutcomes.EligibilityBlockUnknownProgressRead) {
-		facts.ProgressReadUnknown = true
+		facts.ProgressUnread = errors.Join(facts.ProgressUnread, eligibility.Unread)
 	}
 	if eligibility.Status != promptresult.EligibilityStatusUnspecified {
 		facts.ObservedWorkerGeneration = eligibility.WorkerGeneration
@@ -72,16 +74,16 @@ func (m *Service) progressFacts(ctx context.Context, sessionID string) loopwake.
 	}
 	snap, err := m.progress.Snapshot(ctx, rootID)
 	if err != nil {
-		return loopwake.TurnSettlementFacts{ProgressReadUnknown: true}
+		return loopwake.TurnSettlementFacts{ProgressUnread: err}
 	}
-	v := snap.DocumentVersion()
-	if v > math.MaxInt64 {
-		return loopwake.TurnSettlementFacts{ProgressReadUnknown: true, ProgressSessionID: rootID}
+	version, err := snap.StoredVersion()
+	if err != nil {
+		return loopwake.TurnSettlementFacts{ProgressUnread: err, ProgressSessionID: rootID}
 	}
 	return loopwake.TurnSettlementFacts{
 		RunID:                snap.RunID,
 		ProgressSessionID:    rootID,
-		ProgressVersion:      int64(v),
+		ProgressVersion:      version,
 		HasProgressVersion:   true,
 		OpenRequiredProgress: snap.HasOpenSteps(),
 	}

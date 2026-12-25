@@ -70,15 +70,11 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, ids []stri
 }
 
 // A persisted stop still joins any surviving local runtime before cleanup.
-func (q *SQLQueue) recoverCancellations(ctx context.Context) ([]api.WorkerTask, error) {
-	ids, err := q.store.queries.ListInterruptedWorkerCancellationIDs(ctx, db.NullString(timelayout.Format(time.Now().UTC())))
+func recoverCancellations(ctx context.Context, queue *SQLQueue) ([]api.WorkerTask, error) {
+	ids, err := queue.store.queries.ListInterruptedWorkerCancellationIDs(ctx, db.NullString(timelayout.Format(time.Now().UTC())))
 	if err != nil {
 		return nil, err
 	}
-	return recoverCancellationJobs(ctx, q, ids)
-}
-
-func recoverCancellationJobs(ctx context.Context, queue WorkerQueue, ids []string) ([]api.WorkerTask, error) {
 	var recovered []api.WorkerTask
 	var errs []error
 	for _, id := range ids {
@@ -152,7 +148,7 @@ func (q *SQLQueue) RenewClaim(ctx context.Context, jobID, claimToken string) (bo
 
 // RecoverExpiredClaims tears down workspaces for terminal recoveries.
 func (q *SQLQueue) RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error) {
-	canceled, cancelErr := q.recoverCancellations(ctx)
+	canceled, cancelErr := recoverCancellations(ctx, q)
 	ids, err := q.store.queries.ListExpiredWorkerJobIDs(ctx, db.NullString(timelayout.Format(time.Now().UTC())))
 	if err != nil {
 		return canceled, errors.Join(cancelErr, err)
