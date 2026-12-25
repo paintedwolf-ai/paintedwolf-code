@@ -1,7 +1,7 @@
 ## Live handles
 
 Host-authoritative ledger of this session's jobs.
-{% for job in jobs %}{% if job.exited %}- handle={{ job.handle }} state=exited exit_code={{ job.exit_code }}{% if job.refusals %} sandbox_refusals={{ job.refusals }}{% endif %} tool={{ job.origin_tool }}
+{% for job in jobs %}{% if job.exited %}- handle={{ job.handle }} state=exited exit_code={{ job.exit_code }}{% if job.refusals_unknown %} sandbox_refusals=unknown{% elif job.refusals %} sandbox_refusals={{ job.refusals }}{% endif %} tool={{ job.origin_tool }}
 {% else %}- handle={{ job.handle }} mode={{ job.mode }} tool={{ job.origin_tool }} elapsed={{ job.elapsed }}{% if job.deadline_in %} deadline_in={{ job.deadline_in }}{% endif %}{% if job.watch_handle %} watch={{ job.watch_handle }}{% endif %}
 {% endif %}{% if job.command %}  command={{ job.command }}
 {% endif %}{% endfor %}

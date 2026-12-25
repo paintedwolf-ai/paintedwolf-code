@@ -175,8 +175,9 @@ type JobSnapshot struct {
 	// Exited marks a job that ended on its own before the agent observed it.
 	Exited   bool
 	ExitCode int
-	// Refusals counts what the sandbox refused the job.
-	Refusals int
+	// Refusals counts what the sandbox refused an exited job, or is nil when
+	// reports were lost.
+	Refusals *int
 }
 
 // RootProcess identifies one live background process running under a workspace root.
