@@ -27,7 +27,12 @@ func TestTheBranchUnderAChatStays(t *testing.T) {
 	if w := contractfixture.SendWorktreeJSON(t, srv, http.MethodPatch, "/v1/sessions/"+chat.ID, wire.UpdateSessionRequest{Title: &title}); w.Code != http.StatusOK {
 		t.Fatalf("name the chat = %d %s", w.Code, w.Body.String())
 	}
-	folder := gitrepo.CanonicalDir(view.Path)
+	binding, bound, err := srv.Admin.SessionAdmin.Lifecycle.SessionStore.GetWorktreeBinding(t.Context(), chat.ID)
+	testutil.FailErr(t, "read chat worktree binding", err)
+	if !bound {
+		t.Fatal("expected bound worktree")
+	}
+	folder := gitrepo.CanonicalDir(binding.WorktreePath)
 	attached, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, folder)
 	testutil.FailErr(t, "attach the worktree as a project", err)
 	branch := strings.TrimSpace(gittest.Run(t, folder, "branch", "--show-current"))

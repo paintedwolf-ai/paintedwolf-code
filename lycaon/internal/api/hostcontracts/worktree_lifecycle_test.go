@@ -189,7 +189,7 @@ func TestWorktreeRemovalRefusesUnavailableBlockerEvidence(t *testing.T) {
 	database, inventory := srv.Admin.Git.Database, srv.Admin.Git.Worktrees
 	t.Cleanup(func() { srv.Admin.Git.Database, srv.Admin.Git.Worktrees = database, inventory })
 	for query, want := range map[string]wire.ApiErrorCode{
-		"FROM source_worktrees":       wire.ApiErrorCodeInternalError,
+		"FROM source_worktrees":       wire.ApiErrorCodeWorktreeUnreadable,
 		"WITH RECURSIVE descendants":  wire.ApiErrorCodeInternalError,
 		"FROM source_worktree_usages": wire.ApiErrorCodeInternalError,
 		"FROM session_worktrees":      wire.ApiErrorCodeWorktreeUnreadable,
@@ -216,9 +216,15 @@ func TestWorktreeRemovalStopsOnAnUnreadableRegistration(t *testing.T) {
 		t.Skip("permissions do not bind this user")
 	}
 	srv, _, projectID := contractfixture.NewWorktreeTestServer(t)
-	sess, _, view := contractfixture.CreateBoundSession(t, srv, projectID)
-	admin := strings.TrimSpace(gittest.Run(t, view.Path, "rev-parse", "--absolute-git-dir"))
-	for _, path := range []string{filepath.Join(view.Path, ".git"), filepath.Join(admin, "gitdir")} {
+	sess, _, _ := contractfixture.CreateBoundSession(t, srv, projectID)
+	binding, bound, err := srv.Admin.SessionAdmin.Lifecycle.SessionStore.GetWorktreeBinding(t.Context(), sess.ID)
+	testutil.FailErr(t, "read chat worktree binding", err)
+	if !bound {
+		t.Fatal("expected bound worktree")
+	}
+	worktreePath := binding.WorktreePath
+	admin := strings.TrimSpace(gittest.Run(t, worktreePath, "rev-parse", "--absolute-git-dir"))
+	for _, path := range []string{filepath.Join(worktreePath, ".git"), filepath.Join(admin, "gitdir")} {
 		info, err := os.Lstat(path)
 		testutil.FailErr(t, "stat registration", err)
 		testutil.FailErr(t, "take the permissions", os.Chmod(path, 0))
@@ -227,7 +233,7 @@ func TestWorktreeRemovalStopsOnAnUnreadableRegistration(t *testing.T) {
 		if code := contractfixture.DecodeErr(t, response).Code; code != wire.ApiErrorCodeWorktreeUnreadable {
 			t.Errorf("%s unreadable = %d %s", filepath.Base(path), response.Code, response.Body.String())
 		}
-		if _, err := os.Stat(view.Path); err != nil {
+		if _, err := os.Stat(worktreePath); err != nil {
 			t.Fatalf("the worktree is gone: %v", err)
 		}
 	}
