@@ -13843,6 +13843,15 @@ func GetProjectSourceRawImageMediaTypes() []string {
 // DefaultWorkflowID is the workflow_id that runs a standing watch with the chat's default workflow. A watch that targets an existing chat always uses it.
 const DefaultWorkflowID = "default"
 
+// DefaultWatchMinGapMinutes is the min_gap_minutes of a standing watch whose request names none.
+const DefaultWatchMinGapMinutes = 15
+
+// DefaultWatchRunSpendLimitNanoUSD is the run_spend_limit_nano_usd of a standing watch whose request names none.
+const DefaultWatchRunSpendLimitNanoUSD = 2000000000
+
+// DefaultWatchDailyRunCap is the daily_run_cap of a standing watch whose request names none.
+const DefaultWatchDailyRunCap = 8
+
 // Bounds declared by the schemas marked x-export-bounds.
 const (
 	WatchCalendarScheduleDaysMinItems                 = 1

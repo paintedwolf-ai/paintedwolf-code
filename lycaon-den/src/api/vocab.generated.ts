@@ -291,6 +291,7 @@ import type {
   WakeState,
   WatchConditionKind,
   WatchGateKind,
+  WatchRunStatus,
   WatchRunWatchState,
   WebResearchCredentialSource,
   WebResearchProviderKind,
@@ -3010,6 +3011,22 @@ export const WATCH_GATE_KIND = {
   FILE_CHANGE: "file_change",
   GIT_REF: "git_ref",
 } as const satisfies Record<string, WatchGateKind>;
+
+export const WATCH_RUN_STATUS = {
+  PENDING: "pending",
+  QUEUED: "queued",
+  RUNNING: "running",
+  WAITING_FOR_OWNER: "waiting_for_owner",
+  COMPLETED: "completed",
+  FAILED: "failed",
+  FENCED: "fenced",
+  CANCELED: "canceled",
+  SKIPPED_OVERLAP: "skipped_overlap",
+  SKIPPED_UNCHANGED: "skipped_unchanged",
+  SKIPPED_DAILY_CAP: "skipped_daily_cap",
+  SKIPPED_BUSY: "skipped_busy",
+  MISSED: "missed",
+} as const satisfies Record<string, WatchRunStatus>;
 
 export const WATCH_RUN_WATCH_STATE = {
   ENABLED: "enabled",
