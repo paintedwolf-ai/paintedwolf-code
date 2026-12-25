@@ -200,19 +200,45 @@ func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 	}
 }
 
-// seedSourceChange records one change that a worker's round made while a
-// commit moved the branch, so its row draws on every ledger table.
+// seedSourceChange records one change that a worker's round typed into a shared
+// document while a commit moved the branch, so its row draws on every ledger
+// table.
 func seedSourceChange(t *testing.T, app *ServeApp, tc tools.ToolContext) {
 	t.Helper()
-	_, err := app.DB.ExecContext(t.Context(), `INSERT INTO source_git_transitions (id, branch_id, project_id, root_id, kind, ordinal, observed_ts)
-		VALUES ('watched-commit', ?1, ?2, ?3, 'commit', 1, '2026-12-23T10:00:00Z')`, tc.Source.ProjectSourceBranch.String(), tc.Identity.ProjectID, tc.Source.ActiveRootID)
-	testutil.FailErr(t, "seed commit", err)
-	testutil.FailErr(t, "record change", tc.Source.SourceLedger.Record(t.Context(), sourceledger.RecordInput{
+	ctx := t.Context()
+	at := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	change := sourceledger.RecordInput{
 		RecordLocation: sourceledger.RecordLocation{RootID: tc.Source.ActiveRootID, Path: "a.go"},
 		ProjectID:      tc.Identity.ProjectID, BranchID: tc.Source.ProjectSourceBranch, Op: wire.SourceChangeOpWrite,
-		Origin: wire.SourceChangeOriginAgent, SessionID: tc.Identity.SessionID, JobID: "watched-job", GitTransitionID: "watched-commit",
-		Before: []byte("package a\n"), After: []byte("package a // changed\n"),
+		Origin: wire.SourceChangeOriginAgent, SessionID: tc.Identity.SessionID,
+		After: []byte("package a\n"),
+	}
+	testutil.FailErr(t, "record the file", tc.Source.SourceLedger.Record(ctx, change))
+	file, err := db.New(app.DB).GetSourceBranchHeadByPath(ctx, db.GetSourceBranchHeadByPathParams{
+		ProjectID: change.ProjectID, BranchID: change.BranchID.String(), RootID: change.RootID, Path: change.Path,
+	})
+	testutil.FailErr(t, "find the file", err)
+
+	tx, err := app.DB.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin typing", err)
+	defer func() { _ = tx.Rollback() }()
+	testutil.FailErr(t, "type", sourceledger.RecordTextContributionTx(ctx, tx, sourceledger.TextContribution{
+		ProjectID: change.ProjectID, FileID: file.FileID, DocumentID: "watched-document", Epoch: 1, Revision: 2,
+		OperationID: "watched-typing", Origin: change.Origin, SessionID: change.SessionID, JobID: "watched-job",
+		Inserted: []sourceledger.TextIdentityRange{{Client: 2, End: 11}}, CreatedAt: at,
 	}))
+	_, err = tx.ExecContext(ctx, `INSERT INTO source_git_transitions (id, branch_id, project_id, root_id, kind, ordinal, observed_ts)
+		VALUES ('watched-commit', ?1, ?2, ?3, 'commit', 1, ?4)`, change.BranchID.String(), change.ProjectID, change.RootID, at.Format(time.RFC3339))
+	testutil.FailErr(t, "seed commit", err)
+	testutil.FailErr(t, "commit typing", tx.Commit())
+
+	change.JobID, change.GitTransitionID = "watched-job", "watched-commit"
+	change.Before, change.After = change.After, []byte("package a // changed\n")
+	change.TextBefore = &sourceledger.TextState{DocumentID: "watched-document", Epoch: 1, Revision: 1, Spans: []sourceledger.TextSpan{{Client: 1, Length: 10}}}
+	change.TextAfter = &sourceledger.TextState{DocumentID: "watched-document", Epoch: 1, Revision: 2, Spans: []sourceledger.TextSpan{
+		{Client: 1, Length: 9}, {Client: 2, Index: 9, Length: 11}, {Client: 1, Index: 20, Clock: 9, Length: 1},
+	}}
+	testutil.FailErr(t, "record change", tc.Source.SourceLedger.Record(ctx, change))
 }
 
 func hostTable(t *testing.T, app *ServeApp, name string) bool {
@@ -235,8 +261,8 @@ func seedWatchedRows(t *testing.T, app *ServeApp, sess *wire.Session, root strin
 	}
 	const at = "2026-12-23T10:00:00Z"
 	testdbseed.InsertChildSession(t, app.DB, "watched-child", sess.ID)
-	testdbseed.InsertWorkerJob(t, app.DB, "watched-job", "watched-child")
-	exec(`UPDATE worker_jobs SET project_id = ?1, parent_session_id = ?2, status = 'complete', completed_at = ?3, result_json = '{"status":"complete"}', merge_status = 'pending' WHERE id = 'watched-job'`, sess.ProjectID, sess.ID, at)
+	exec(`INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at, completed_at, result_json, merge_status)
+		VALUES ('watched-job', ?1, ?2, 'watched-child', 'implementer', 'complete', '', '', ?3, ?3, '{"status":"complete"}', 'pending')`, sess.ProjectID, sess.ID, at)
 	testdbseed.InsertWorkerRound(t, app.DB, "watched-job")
 	exec(`UPDATE workers SET child_session_id = 'watched-child', next_message_seq = 3, next_round_ordinal = 3`)
 	exec(`UPDATE worker_rounds SET settled_at = ?1, checkpoint_id = 'watched-checkpoint'`, at)
