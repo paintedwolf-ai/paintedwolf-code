@@ -22,11 +22,10 @@ func TestWorkflowCancellationPreservesClaimsUntilRuntimeSettlement(t *testing.T)
 			q.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
 			ids := make([]string, 4)
 			for i := range ids {
-				id, err := q.Enqueue(t.Context(), api.WorkerTask{
+				id := sendWorker(t, q, api.WorkerTask{
 					ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkflowRunID: "run",
 					AgentType: "implementer", Prompt: "fixture", Brief: "fixture",
 				})
-				testutil.FailErr(t, "enqueue workflow worker", err)
 				ids[i] = id
 			}
 			running := claimCancellationWorker(t, q)

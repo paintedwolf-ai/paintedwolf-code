@@ -47,8 +47,8 @@ func TestFactsFollowTheLastResult(t *testing.T) {
 
 	// A second result is rejected without its reset running: the next round
 	// resets to the first result's checkpoint.
-	second := f.round(t, "job-2", "cp-job-2")
-	_, err := f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "reject-2"}, second, workerrecords.Change{State: workerrecords.ChangeRejected})
+	f.round(t, "job-2", "result-2", "cp-job-2")
+	_, err := f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "reject-2"}, "result-2", workerrecords.Change{State: workerrecords.ChangeRejected})
 	testutil.FailErr(t, "reject", err)
 	got := f.facts(t, fakeState{}, write)
 	if got.LastChange != workerlane.ChangeRejected || got.PriorCheckpoint != "cp-job-1" {
@@ -65,8 +65,8 @@ func TestFactsFollowTheLastResult(t *testing.T) {
 	if after := f.facts(t, fakeState{}, write); workerlane.Select(after).Action != workerlane.ActionKeep {
 		t.Fatalf("a reset lane was reset again: %+v", after)
 	}
-	third := f.round(t, "job-3", "cp-job-3")
-	_, err = f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "reject-3"}, third, workerrecords.Change{State: workerrecords.ChangeRejected})
+	f.round(t, "job-3", "result-3", "cp-job-3")
+	_, err = f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "reject-3"}, "result-3", workerrecords.Change{State: workerrecords.ChangeRejected})
 	testutil.FailErr(t, "reject again", err)
 	if sel := workerlane.Select(f.facts(t, fakeState{}, write)); sel.Action != workerlane.ActionReset || sel.FromCheckpoint != "cp-job-1" {
 		t.Fatalf("second rejection = %+v, want a reset to cp-job-1", sel)
@@ -77,16 +77,16 @@ func TestFactsAfterALandingThatRefreshed(t *testing.T) {
 	f := newRoundFixture(t)
 	_, err := f.db.ExecContext(t.Context(), `INSERT INTO landed_changes (id, worker_job_id, canonical_path, created_at) VALUES ('landed-job-1', 'job-1', '/repo', '2026-11-12T00:00:00Z')`)
 	testutil.FailErr(t, "landing receipt", err)
-	_, err = f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "land"}, f.first, workerrecords.Change{State: workerrecords.ChangeLanded, LandedChangeID: "landed-job-1"})
+	_, err = f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "land"}, "result-1", workerrecords.Change{State: workerrecords.ChangeLanded, LandedChangeID: "landed-job-1"})
 	testutil.FailErr(t, "land", err)
 	landed := f.facts(t, fakeState{}, workerlane.Assignment{Write: true})
-	if sel := workerlane.Select(landed); sel.Action != workerlane.ActionRefresh || landed.LastResultID != f.first {
+	if sel := workerlane.Select(landed); sel.Action != workerlane.ActionRefresh || landed.LastResultID != "result-1" {
 		t.Fatalf("after landing = %+v, selection %+v", landed, sel)
 	}
 	_, err = f.lanes.Admit(t.Context(), workerlane.Request{Actor: f.actor, Op: workerrecords.Op{ID: "refresh"}, WorkerID: f.workerID, Facts: landed})
 	testutil.FailErr(t, "refresh", err)
 	// A later round without changes leaves the refreshed lane decided.
-	f.round(t, "job-2", "")
+	f.round(t, "job-2", "result-2", "")
 	got := f.facts(t, fakeState{}, workerlane.Assignment{Write: true})
 	if got.LastChange != workerlane.ChangeLanded || !got.RefreshDone {
 		t.Fatalf("after landing = %+v", got)
@@ -94,7 +94,7 @@ func TestFactsAfterALandingThatRefreshed(t *testing.T) {
 	if sel := workerlane.Select(got); sel.Action != workerlane.ActionKeep {
 		t.Fatalf("a refreshed lane was refreshed again: %+v", sel)
 	}
-	stacked := f.facts(t, fakeState{}, workerlane.Assignment{Write: true, BaseResultID: f.first})
+	stacked := f.facts(t, fakeState{}, workerlane.Assignment{Write: true, BaseResultID: "result-1"})
 	if stacked.BaseCheckpoint != "cp-job-1" {
 		t.Fatalf("stacked start = %+v", stacked)
 	}
@@ -135,8 +135,8 @@ func (j jobLookup) Get(id string) (*api.WorkerTask, bool) { t, ok := j[id]; retu
 // earlier result still decides the next round's lane.
 func TestRoundsWithoutChangesDoNotHideARejection(t *testing.T) {
 	f := newRoundFixture(t)
-	f.round(t, "job-2", "")
-	_, err := f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "reject-1"}, f.first, workerrecords.Change{State: workerrecords.ChangeRejected})
+	f.round(t, "job-2", "result-2", "")
+	_, err := f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "reject-1"}, "result-1", workerrecords.Change{State: workerrecords.ChangeRejected})
 	testutil.FailErr(t, "reject", err)
 	got := f.facts(t, fakeState{}, workerlane.Assignment{Write: true})
 	if got.LastChange != workerlane.ChangeRejected {

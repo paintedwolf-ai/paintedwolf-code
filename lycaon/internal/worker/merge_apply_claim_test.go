@@ -28,7 +28,7 @@ func TestBeginMergeApplyClaimsPendingOnce(t *testing.T) {
 	q := qServices.Queue
 	dir := t.TempDir()
 	testdbseed.InsertSessionWithRoot(t, sqlDB, "parent-1", testdbseed.DefaultProjectID, dir)
-	id, err := q.Enqueue(ctx, api.WorkerTask{
+	id := sendWorker(t, q, api.WorkerTask{
 		ParentSessionID: "parent-1",
 		ProjectID:       testdbseed.DefaultProjectID,
 		WorkspacePath:   dir,
@@ -37,7 +37,6 @@ func TestBeginMergeApplyClaimsPendingOnce(t *testing.T) {
 		Brief:           "Update a.go",
 		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"a.go"}},
 	})
-	testutil.FailErr(t, "Enqueue", err)
 	bound, err := store.SetWorkerWorkspace(ctx, id, filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", id), testbaseline.Durable(t, "root", sqlDB, id, t.TempDir()))
 	testutil.FailErr(t, "SetWorkerWorkspace", err)
 	if !bound {
@@ -340,7 +339,7 @@ func newPublishedCheckpointWorker(t *testing.T) publishedCheckpointWorker {
 	testutil.FailErr(t, "write primary base", os.WriteFile(filepath.Join(primary, "app.go"), []byte(baseContent), 0o644))
 	testutil.FailErr(t, "link primary alias", os.Link(filepath.Join(primary, "app.go"), filepath.Join(primary, "app_alias.go")))
 
-	jobID, err := q.Enqueue(ctx, api.WorkerTask{
+	jobID := sendWorker(t, q, api.WorkerTask{
 		ID:              "job-cp-promote",
 		ParentSessionID: "parent-cp",
 		ProjectID:       testdbseed.DefaultProjectID,
@@ -350,7 +349,6 @@ func newPublishedCheckpointWorker(t *testing.T) publishedCheckpointWorker {
 		Brief:           "Update B",
 		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite},
 	})
-	testutil.FailErr(t, "Enqueue", err)
 
 	overlay := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", jobID)
 	testutil.FailErr(t, "MkdirAll overlay", os.MkdirAll(overlay, 0o755))
