@@ -81,12 +81,19 @@ func TestWorkersOfWorkersChatRecordsAndBranchIsolation(t *testing.T) {
 			n.jobID, testdbseed.DefaultProjectID, n.parentID, n.sessionID, "res-"+n.name, string(filesJSON), string(resultJSON), now)
 		testutil.FailErr(t, "insert job "+n.jobID, err)
 		admitRunningRound(t, recStore, n.coord, n.workerID, n.jobID)
-		_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET checkpoint_id = ? WHERE job_id = ?`, n.ckptID, n.jobID)
-		testutil.FailErr(t, "update round "+n.jobID, err)
+		endRunningRound(t, sqlDB, n.jobID, n.ckptID, now)
 		_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_results (
 			id, worker_job_id, status, created_at
 		) VALUES (?, ?, 'complete', ?)`, "res-"+n.name, n.jobID, now)
 		testutil.FailErr(t, "insert result "+n.name, err)
+		liveJobID := n.jobID + "-live"
+		_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_jobs (
+			id, project_id, parent_session_id, child_session_id, workspace_root_id,
+			agent_type, status, prompt, brief, created_at
+		) VALUES (?, ?, ?, ?, 'root-vis', 'implementer', 'running', 'p', 'b', ?)`,
+			liveJobID, testdbseed.DefaultProjectID, n.parentID, n.sessionID, now)
+		testutil.FailErr(t, "insert live job "+liveJobID, err)
+		admitRunningRound(t, recStore, n.coord, n.workerID, liveJobID)
 		manifests[n.ckptID] = checkpoint.Manifest{
 			CheckpointID: n.ckptID,
 			Entries: []checkpoint.ManifestEntry{
