@@ -3,8 +3,6 @@ package worker
 import (
 	"context"
 	"fmt"
-
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PromotionStore persists leased promotion outcomes and announces committed changes.
