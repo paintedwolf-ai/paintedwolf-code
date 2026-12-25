@@ -225,6 +225,7 @@ var (
 	KeyDatabaseReason                           = NewFactKey[string]("paintedwolf.database_reason", oarcore.TypeString)
 	KeyDatabaseRelation                         = NewFactKey[string]("paintedwolf.database_relation", oarcore.TypeString)
 	KeyDatabaseResolve                          = NewFactKey[bool]("paintedwolf.database_resolve", oarcore.TypeBool)
+	KeyDatabaseResume                           = NewFactKey[string]("paintedwolf.database_resume", oarcore.TypeString)
 	KeyDatabaseResumeLine                       = NewFactKey[int64]("paintedwolf.database_resume_line", oarcore.TypeInt)
 	KeyDatabaseResumeRepeat                     = NewFactKey[int64]("paintedwolf.database_resume_repeat", oarcore.TypeInt)
 	KeyDatabaseResumeSaved                      = NewFactKey[bool]("paintedwolf.database_resume_saved", oarcore.TypeBool)

@@ -60,7 +60,7 @@ func RenderGuidanceWithReach(ctx context.Context, reach toolreach.Request, ref s
 // RenderHintFields renders what/why/fix for a hint from its registered fields.
 func RenderHintFields(ctx context.Context, code string, entry HintEntry, data map[string]any, resolve NextStepsResolver) (what, why, fix string) {
 	view := NormalizeRejectCodeView(code, entry)
-	data = withHintReason(entry, withHintNextSteps(ctx, code, view, data, resolve))
+	data = withPackWords(entry, view, withHintNextSteps(ctx, code, view, data, resolve))
 	return renderFieldTemplate(view.What, data),
 		renderFieldTemplate(view.Cause, data),
 		renderFieldTemplate(view.Fix, data)
