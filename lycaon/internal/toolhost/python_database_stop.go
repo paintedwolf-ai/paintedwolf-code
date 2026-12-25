@@ -231,7 +231,7 @@ func settlementReviewPending(ds *portablepython.DatabaseSettlement) bool {
 // code for it. The codes agree with DatabaseStop for the same shell kind.
 func classifyRefusedSettlement(data map[string]any, reason string, reviewPending bool) policycode.Code {
 	switch reason {
-	case "stale_generation", "schema_changed", "root_replaced", "changeset_conflict":
+	case shell.ConflictStaleGeneration, shell.ConflictSchemaChanged, shell.ConflictRootReplaced:
 		data["database_conflict"] = true
 		return policycode.CommandDatabaseStopped
 	case string(shell.ReviewDenied), portablepython.FileChangeRefusedReason:

@@ -50,6 +50,15 @@ func (e *UnsupportedShapeError) Error() string {
 
 func (e *UnsupportedShapeError) Unwrap() error { return fail(Unsupported, e.Error()) }
 
+const (
+	// ConflictRootReplaced reports that the destination database root was replaced after staging.
+	ConflictRootReplaced = "root_replaced"
+	// ConflictStaleGeneration reports that the destination generation advanced after staging.
+	ConflictStaleGeneration = "stale_generation"
+	// ConflictSchemaChanged reports that the destination schema changed after staging.
+	ConflictSchemaChanged = "schema_changed"
+)
+
 // ConflictError is returned when publication cannot proceed because the
 // destination changed concurrently since staging.
 type ConflictError struct {

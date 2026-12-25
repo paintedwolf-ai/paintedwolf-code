@@ -207,10 +207,10 @@ func TestDatabaseStopHandlesConflictAndUnsupportedShape(t *testing.T) {
 		t.Fatalf("unexpected shape stop: %+v", shape)
 	}
 	conflict := DatabaseStop(shell.Stale, &shell.ConflictError{
-		Reason:  "changeset_conflict",
+		Reason:  shell.ConflictStaleGeneration,
 		Objects: []string{"notes"},
 	}, shell.Result{})
-	if conflict.Code != policycode.CommandDatabaseStopped || conflict.Data["database_conflict"] != true || conflict.Data["database_kind"] != "changeset_conflict" || !slices.Equal(conflict.Data["database_objects"].([]string), []string{"notes"}) {
+	if conflict.Code != policycode.CommandDatabaseStopped || conflict.Data["database_conflict"] != true || conflict.Data["database_kind"] != shell.ConflictStaleGeneration || !slices.Equal(conflict.Data["database_objects"].([]string), []string{"notes"}) {
 		t.Fatalf("unexpected conflict stop: %+v", conflict)
 	}
 }

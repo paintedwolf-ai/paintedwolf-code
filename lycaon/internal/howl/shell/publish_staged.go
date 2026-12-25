@@ -254,7 +254,7 @@ func CommitStaged(ctx context.Context, req PublishStagedRequest, prepared *Prepa
 		pub := &stagedPublisher{s: s, changes: changes, summary: summary}
 		if s.store.leases["main"].RootID != summary.RootID {
 			return &ConflictError{
-				Reason:             "root_replaced",
+				Reason:             ConflictRootReplaced,
 				Objects:            summary.AllObjects(),
 				ExpectedGeneration: summary.BaseGeneration,
 				CurrentGeneration:  s.store.generations["main"],
@@ -326,7 +326,7 @@ func (p *stagedPublisher) verifyBase(ctx context.Context, objects []string) erro
 	}
 	if p.s.store.generations["main"] != expectedGen {
 		return &ConflictError{
-			Reason:             "stale_generation",
+			Reason:             ConflictStaleGeneration,
 			Objects:            objects,
 			ExpectedGeneration: expectedGen,
 			CurrentGeneration:  p.s.store.generations["main"],
@@ -339,7 +339,7 @@ func (p *stagedPublisher) verifyBase(ctx context.Context, objects []string) erro
 		}
 		if currentSchema != p.changes.BaseSchema {
 			return &ConflictError{
-				Reason:             "schema_changed",
+				Reason:             ConflictSchemaChanged,
 				Objects:            objects,
 				ExpectedGeneration: expectedGen,
 				CurrentGeneration:  p.s.store.generations["main"],
