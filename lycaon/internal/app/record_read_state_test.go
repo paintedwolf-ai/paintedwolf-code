@@ -8,12 +8,15 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
+	"github.com/lycaon/lycaon/internal/coordinator/assembly"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -60,6 +63,8 @@ type readStateWorld struct {
 	// states and laterOpenings count what the relations showed.
 	states        map[string]int
 	laterOpenings int
+	// unsettledQueries counts the queries that changed no message.
+	unsettledQueries int
 }
 
 func newReadStateWorld(t *testing.T) *readStateWorld {
@@ -167,7 +172,47 @@ func (w *readStateWorld) act() {
 			w.t.Fatalf("settle %s touched %d rounds", worker.job, n)
 		}
 		w.admit(worker)
+	case 5:
+		w.query(worker, seqs[w.rng.IntN(len(seqs))])
 	}
+}
+
+// query reads a message in a command's output, whole or screened, as the
+// coordinator or as the message's worker. It settles only what the coordinator
+// receives; an instruction waits for its worker's round.
+func (w *readStateWorld) query(worker *readStateWorker, seq int64) {
+	w.t.Helper()
+	delivery := &workermessaging.Delivery{Records: w.store}
+	m, session, outcome := worker.sent[seq], worker.child, assembly.MessageQueried
+	if w.rng.IntN(2) == 0 {
+		session = w.coord.SessionID
+	}
+	if w.rng.IntN(2) == 0 {
+		outcome = assembly.MessageScreened
+	}
+	settles := session == w.coord.SessionID && m.toCoordinator && m.readAt == ""
+	unread, err := delivery.Unread(w.t.Context(), session, []api.CommandMessageRead{{WorkerID: worker.id, Round: m.round, Seq: seq}})
+	testutil.FailErr(w.t, "unread", err)
+	if (len(unread) == 1) != settles {
+		w.t.Fatalf("step %d: %s has %d unread messages by query, want settles=%v for %+v", w.step, session, len(unread), settles, *m)
+	}
+	err = delivery.CommitMessages(w.t.Context(), session, "answer", []assembly.PendingMessageRead{{WorkerID: worker.id, Seq: seq, Recipient: inject.RecipientCoordinator, Outcome: outcome}})
+	testutil.FailErr(w.t, "commit query", err)
+	switch {
+	case !settles:
+		w.unsettledQueries++
+	case outcome == assembly.MessageScreened:
+		m.blocked = true
+	default:
+		w.storedRead(worker, seq, session)
+	}
+}
+
+// storedRead takes over the time the store gave a session's read.
+func (w *readStateWorld) storedRead(worker *readStateWorker, seq int64, session string) {
+	w.t.Helper()
+	testutil.FailErr(w.t, "stored read", w.db.QueryRowContext(w.t.Context(), `SELECT read_at FROM worker_message_reads
+		WHERE worker_id = ? AND seq = ? AND reader_session_id = ?`, worker.id, seq, session).Scan(&worker.sent[seq].readAt))
 }
 
 func (w *readStateWorld) send(worker *readStateWorker, seqs []int64) {
@@ -204,8 +249,7 @@ func (w *readStateWorld) read(worker *readStateWorker, seq int64) {
 	_, err := w.store.Messages.RecordOutcomes(w.t.Context(), reader, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: worker.id, Seq: seq}}}, "answer")
 	testutil.FailErr(w.t, "read", err)
 	if m.readAt == "" {
-		testutil.FailErr(w.t, "stored read", w.db.QueryRowContext(w.t.Context(), `SELECT read_at FROM worker_message_reads
-			WHERE worker_id = ? AND seq = ? AND reader_session_id = ?`, worker.id, seq, reader.SessionID).Scan(&m.readAt))
+		w.storedRead(worker, seq, reader.SessionID)
 	}
 }
 
@@ -304,13 +348,14 @@ func (w *readStateWorld) checkRow(name string, row recordrelations.WorkerRoundsR
 // For every reader of a generated topology the read columns of worker_rounds
 // and the message counts of workers equal what was sent, read, blocked,
 // opened and answered, and unread rows are exactly the outstanding messages.
+// A query settles only messages that its reader receives as a coordinator.
 func TestReadStateRelationsAgreeWithTheStoreForEveryReader(t *testing.T) {
 	w := newReadStateWorld(t)
 	for w.step = 1; w.step <= 160; w.step++ {
 		w.act()
 		w.check()
 	}
-	if w.states["unread"] == 0 || w.states["read"] == 0 || w.states["blocked"] == 0 || w.laterOpenings == 0 {
-		t.Fatalf("generated sequence never reached every state: %v, opened in a later round %d times", w.states, w.laterOpenings)
+	if w.states["unread"] == 0 || w.states["read"] == 0 || w.states["blocked"] == 0 || w.laterOpenings == 0 || w.unsettledQueries == 0 {
+		t.Fatalf("generated sequence never reached every state: %v, opened in a later round %d times, %d queries without effect", w.states, w.laterOpenings, w.unsettledQueries)
 	}
 }

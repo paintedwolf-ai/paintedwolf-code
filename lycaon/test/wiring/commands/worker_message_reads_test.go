@@ -7,8 +7,13 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -87,5 +92,97 @@ func TestCoordinatorReadsAWorkerMessageByQuery(t *testing.T) {
 	testutil.FailErr(t, "stored reads", err)
 	if reads[last[1]].Source != workerrecords.ReadSourceQuery {
 		t.Errorf("stored read = %+v, want source query", reads[last[1]])
+	}
+}
+
+// A worker that finds instructions in worker_rounds before its round has shown
+// them has not received them. However its command showed them, whole, cut or
+// screened, each still arrives as an instruction.
+func TestAWorkersQueryLeavesItsInstructionsToItsRound(t *testing.T) {
+	run, sess := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
+	_, err := putPythonVariable(t, run, sess, "round token", "ROUND_TOKEN", secretcap.ScopeChat)
+	testutil.FailErr(t, "store secret", err)
+	ctx := t.Context()
+	records := run.h.Boards.WorkerRecords
+	coord := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
+	child, err := run.h.Store.Sessions.CreateChild(ctx, sess, wire.SpawnChildRequest{AgentType: orchestration.ProfileImplementer, Prompt: "notes"})
+	testutil.FailErr(t, "create worker session", err)
+	made, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{Name: "notes", AgentType: orchestration.ProfileImplementer, ScopeMode: workerrecords.ScopeWrite, ChildSessionID: child.ID})
+	testutil.FailErr(t, "create worker", err)
+	task := wire.WorkerTask{ParentSessionID: sess.ID, ChildSessionID: child.ID, Prompt: "Read your notes.", Brief: "notes", AgentType: orchestration.ProfileImplementer, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}}}
+	testutil.FailErr(t, "set task defaults", worker.ApplyEnqueueDefaults(&task, project.ProjectScope{ProjectID: sess.ProjectID, WorkspacePath: run.dir}, worker.DefaultWorkersConfig()))
+	jobID, err := run.h.Workers.Queue.Enqueue(ctx, task)
+	testutil.FailErr(t, "enqueue worker", err)
+	_, err = records.AdmitRound(ctx, coord, workerrecords.Op{ID: "admit"}, made.WorkerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: string(wire.ExecutionTargetLocal)})
+	testutil.FailErr(t, "admit round", err)
+	claimed, err := run.h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: sess.ProjectID, ExecutionTarget: wire.ExecutionTargetLocal, ClaimedBy: "query-reader"})
+	testutil.FailErr(t, "claim worker", err)
+
+	// The worker's next request shows one page, so what stands behind it is
+	// unread when the first command runs. Two pages fill before the last three.
+	var bodies []string
+	for i := range 2 * workerrecords.MaxPageMessages {
+		bodies = append(bodies, fmt.Sprintf("instruction %d", i))
+	}
+	long := strings.Repeat("\na line of this instruction", 200)
+	bodies = append(bodies, "read whole", "sign in with "+sinkSentinel+" now", "read in part"+long)
+	first := int64(len(bodies)) - 2
+	instruct := func(modelcall.CompletionRequest) string {
+		for i, body := range bodies {
+			sent, err := records.AppendMessage(ctx, coord, workerrecords.Op{ID: fmt.Sprintf("instruct-%d", i)}, made.WorkerID, workerrecords.MessageSpec{Body: body})
+			testutil.FailErr(t, "send instruction", err)
+			if sent.Seq != int64(i+1) {
+				t.Errorf("instruction %d has seq %d", i, sent.Seq)
+			}
+		}
+		return ""
+	}
+	query := func(statements ...string) string {
+		return fmt.Sprintf(`sqlite3 -readonly "$db/records.db" "%s"`, strings.Join(statements, "; "))
+	}
+	row := func(seq int64) string {
+		return fmt.Sprintf("SELECT worker_id, round, seq, text FROM worker_rounds WHERE seq = %d", seq)
+	}
+	filler := func(size int) string {
+		return fmt.Sprintf("SELECT replace(hex(zeroblob(%d)), '00', 'filler' || char(10))", size/len("filler\n"))
+	}
+	budget := command.CommandOutputBudget(run.h.Sessions.Manager.Limits.Compaction(ctx, child).ModelContextWindow)
+	run.script.Steps = []wiring.CitableStep{
+		{Text: instruct, Command: query(row(first))},
+		{Command: query(row(first + 1))},
+		// The output keeps its beginning and its end, and this row lies across the cut.
+		{Command: query(filler(budget/2-len(long)/2), row(first+2), filler(budget))},
+	}
+	for i := range 6 {
+		run.script.Steps = append(run.script.Steps, wiring.CitableStep{Command: fmt.Sprintf("printf 'step %d'", i)})
+	}
+	run.script.Steps = append(run.script.Steps, wiring.CitableStep{Text: func(modelcall.CompletionRequest) string { return "Done." }})
+	_, err = wiring.WiringWorkerExecutor(run.h).Execute(ctx, *claimed, worker.RunContextForTask(*claimed, run.dir))
+	testutil.FailErr(t, "run worker", err)
+
+	messages, err := run.h.Store.Transcript.GetMessages(ctx, child.ID)
+	testutil.FailErr(t, "load worker transcript", err)
+	var shown []string
+	for _, message := range messages {
+		if message.ToolResult != nil && message.ToolResult.Tool == "command" {
+			shown = append(shown, message.ToolResult.Content)
+		}
+	}
+	if len(shown) < 3 || !strings.Contains(shown[0], "read whole") || !strings.Contains(shown[1], "sign in with ") || strings.Contains(shown[1], sinkSentinel) ||
+		!strings.Contains(shown[2], "read in part") || strings.Contains(shown[2], long) {
+		t.Fatalf("the worker's commands did not show an instruction whole, screened and cut: %d results", len(shown))
+	}
+	reads, err := records.Messages.Reads(ctx, coord, made.WorkerID, child.ID)
+	testutil.FailErr(t, "stored reads", err)
+	for i := range bodies {
+		if got := reads[int64(i+1)].Source; got != workerrecords.ReadSourcePresented {
+			t.Errorf("instruction %d has read source %q, want it presented by its round", i+1, got)
+		}
+	}
+	blocks, err := records.Messages.Blocks(ctx, coord, made.WorkerID, child.ID)
+	testutil.FailErr(t, "stored blocks", err)
+	if len(blocks) != 0 {
+		t.Errorf("a query blocked instructions: %+v", blocks)
 	}
 }
