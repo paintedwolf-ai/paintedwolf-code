@@ -522,7 +522,7 @@ func materializedViewOf(ctx context.Context, branchRoot string) (*adapter.Prepar
 	}
 	if ok && rec.reopen != nil {
 		if _, err := rec.reopen(ctx); err != nil {
-			return nil, true, err
+			return nil, true, branchUnreadable(ctx, clean, err)
 		}
 		return materializedViewOf(ctx, clean)
 	}
@@ -531,7 +531,7 @@ func materializedViewOf(ctx context.Context, branchRoot string) (*adapter.Prepar
 		return nil, false, nil
 	}
 	view, err := reopenForRead(ctx, clean, manifest)
-	return view, true, err
+	return view, true, branchUnreadable(ctx, clean, err)
 }
 
 func reopenForRead(ctx context.Context, branchRoot, manifest string) (*adapter.PreparedView, error) {

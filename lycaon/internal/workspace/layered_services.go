@@ -247,7 +247,7 @@ func PublishBranchCheckpoint(ctx context.Context, branchRoot string) (handled bo
 	if ok && rec.layered == nil && rec.reopen != nil {
 		layered, err := rec.reopen(ctx)
 		if err != nil {
-			return true, fmt.Errorf("reopen materialized view: %w", err)
+			return true, branchUnreadable(ctx, branchRoot, err)
 		}
 		rec.layered = layered
 		ok = true
@@ -257,7 +257,7 @@ func PublishBranchCheckpoint(ctx context.Context, branchRoot string) (handled bo
 	}
 	if materializedBranchLostItsView(branchRoot) {
 		// An empty baseline would seal the whole tree as this worker's change.
-		return true, fmt.Errorf("worker branch %s has no view to capture through", branchRoot)
+		return true, branchUnreadable(ctx, branchRoot, errors.New("no view to capture through"))
 	}
 	return false, nil
 }

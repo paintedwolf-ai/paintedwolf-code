@@ -520,8 +520,14 @@ func TestMaterializedBranchRecoveryFailsClosedOnMissingGitObjectsOrSymlinkEscape
 	next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
 	_, err = next.RecoverWorkerViews(t.Context())
 	testutil.FailErr(t, "startup recovery", err)
-	if _, err := PublishBranchCheckpoint(t.Context(), root); !errors.Is(err, recovery.ErrIncompleteCheckpoint) {
-		t.Fatalf("publishing with missing Git objects: err = %v, want ErrIncompleteCheckpoint", err)
+	var unreadable *BranchUnreadableError
+	if _, err := PublishBranchCheckpoint(t.Context(), root); !errors.Is(err, recovery.ErrIncompleteCheckpoint) || !errors.As(err, &unreadable) || unreadable.Root != root {
+		t.Fatalf("publishing with missing Git objects: err = %v, want ErrIncompleteCheckpoint naming %s", err, root)
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := PublishBranchCheckpoint(ended, root); err == nil || errors.As(err, &unreadable) {
+		t.Fatalf("a call that ended says the worker's files cannot be read back: %v", err)
 	}
 	afterMeta, err := LoadJobMeta(metaDir)
 	testutil.FailErr(t, "reload meta", err)

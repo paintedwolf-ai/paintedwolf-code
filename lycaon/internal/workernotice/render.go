@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -33,6 +34,10 @@ func (r *Renderer) RenderExecuteFailure(err error) api.WorkerFailure {
 		context = map[string]any{
 			"reason": "capacity_preflight", "required": humanBytes(capacityErr.Required), "available": humanBytes(capacityErr.Available),
 		}
+	}
+	var unreadable *workspace.BranchUnreadableError
+	if errors.As(err, &unreadable) {
+		context = map[string]any{"reason": "unreadable", "folder": unreadable.Root}
 	}
 	copy := r.catalog.RenderWire(code, context)
 	out.Title = copy.Title
