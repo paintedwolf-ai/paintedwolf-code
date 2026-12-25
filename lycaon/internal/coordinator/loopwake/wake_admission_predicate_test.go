@@ -979,7 +979,7 @@ func TestWakeAdmissionPredicate_ClearPendingDuringBlockedRead1NeverEnrollsRetry(
 func TestAWakeKeepsItsTurnUntilTheWorkflowIsRead(t *testing.T) {
 	h := newWholeSetHarness(t, "sess-unread-workflow")
 	h.loop.Nudges.retryBaseDelay = time.Millisecond
-	deps := h.loop.Nudges.loopDeps()
+	deps := h.loop.Turns.loopDeps()
 	opened := make(chan struct{}, 1)
 	var asked atomic.Int32
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
@@ -989,7 +989,7 @@ func TestAWakeKeepsItsTurnUntilTheWorkflowIsRead(t *testing.T) {
 		opened <- struct{}{}
 		return &promptresult.Result{}, nil
 	}
-	h.loop.SetDeps(deps)
+	h.loop.Turns.setDeps(deps)
 	_ = h.loop.Nudges.Nudge(t.Context(), h.sessionID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
 	select {
 	case <-opened:
