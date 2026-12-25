@@ -53,15 +53,15 @@ func TestCommandOutputNeverBlocksTheNextCommand(t *testing.T) {
 	_, err := f.Call(t, t.Context(), fmt.Sprintf(`wc -c "%s"`, paths[len(paths)-2]))
 	testutil.FailErr(t, "read the output of the step before", err)
 	out, err := f.Call(t, t.Context(), fmt.Sprintf(`wc -c "%s"`, paths[0]))
-	reject := toolrejection.AsToolReject(err)
-	if reject == nil {
-		reject = &toolrejection.ToolReject{}
-		if refusal := decodeOutcome(t, out).Refusal; refusal != nil {
-			reject.Code, reject.Data = policycode.Code(refusal.Code), refusal.Details
-		}
+	var code string
+	var details map[string]any
+	if reject := toolrejection.AsToolReject(err); reject != nil {
+		code, details = reject.Code.String(), reject.Data
+	} else if refusal := decodeOutcome(t, out).Refusal; refusal != nil {
+		code, details = refusal.Code, refusal.Details
 	}
-	if reject.Code != policycode.SessionOutputUnavailable || reject.Data["output_released"] != true {
-		t.Fatalf("read of released output: %v %+v", err, reject)
+	if code != policycode.SessionOutputUnavailable.String() || details["output_released"] != true {
+		t.Fatalf("read of released output: err=%v code=%q details=%+v", err, code, details)
 	}
 }
 
