@@ -79,7 +79,7 @@ func TestRecoverApprovalOperationsWithdrawsTrustOnDamagedOption(t *testing.T) {
 	}
 	testutil.FailErr(t, "insert checkpoint", store.Insert(t.Context(), checkpoint))
 	testutil.FailErr(t, "prepare operation", store.prepareApprovalOperation(t.Context(), checkpoint.ID, checkpoint.SessionID, approvedAuthority{display: CurrentActionOption()}))
-	_, err := sqlDB.ExecContext(t.Context(), `UPDATE approval_operations SET option_json = 'not-json' WHERE checkpoint_id = ?`, checkpoint.ID)
+	_, err := sqlDB.ExecContext(t.Context(), `UPDATE approval_operations SET option_json = '[]' WHERE checkpoint_id = ?`, checkpoint.ID)
 	testutil.FailErr(t, "damage option_json", err)
 
 	installer := &recoveryApprovalInstaller{}
