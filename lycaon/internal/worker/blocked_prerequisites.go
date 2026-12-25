@@ -41,16 +41,12 @@ func (b *BlockedPrerequisites) Check(ctx context.Context) {
 		return
 	}
 	for _, p := range blocked {
-		if !b.first(p.ConsumerJobID) {
-			continue
-		}
 		task, ok, err := b.Jobs.ReadTask(ctx, p.ConsumerJobID)
 		if err != nil {
-			b.forget(p.ConsumerJobID)
 			workerPollerLog.Warn("read blocked worker job", "job_id", p.ConsumerJobID, "error", err)
 			continue
 		}
-		if !ok || strings.TrimSpace(task.ParentSessionID) == "" {
+		if !ok || strings.TrimSpace(task.ParentSessionID) == "" || !b.first(p.ConsumerJobID) {
 			continue
 		}
 		b.Notify(ctx, task.ParentSessionID, p.ConsumerJobID, p.ProducerJobID, p.Reason)
@@ -69,11 +65,4 @@ func (b *BlockedPrerequisites) first(jobID string) bool {
 	}
 	b.raised[jobID] = true
 	return true
-}
-
-// forget lets a later check raise the job's notice.
-func (b *BlockedPrerequisites) forget(jobID string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	delete(b.raised, jobID)
 }

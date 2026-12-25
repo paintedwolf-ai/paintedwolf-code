@@ -112,9 +112,6 @@ func TestOrchestratorStatusCancelAndRunErrors(t *testing.T) {
 	if _, err := orch.Status(ctx, "missing"); err == nil {
 		t.Fatal("expected status not found error")
 	}
-	if err := orch.Cancel(ctx, "missing", TerminationReasonHumanAbort); err == nil {
-		t.Fatal("expected cancel not found error")
-	}
 }
 
 func TestValidateTopologyProfilesAllPatterns(t *testing.T) {

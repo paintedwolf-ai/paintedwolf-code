@@ -138,6 +138,7 @@ func TestSourceRecordsSayWhatTheyLack(t *testing.T) {
 		"src/plain.go": "one\ntwo\n", "src/old.go": "one\ntwo\n", "src/again.go": "one\n", "src/newline.txt": "one",
 		"src/pruned.go": "one\n", "private/key.go": "one\n", "src/long.txt": long + "tail\n",
 		"src/outside.go": "one\ntwo\n", "src/partly.go": "one\ntwo\n", "src/lost.go": "one\n", "src/gone.go": "one\n", "src/image.bin": "\x00\x01\n",
+		"src/latin.txt": "caf\xe9\n",
 	} {
 		h.record(create, "", "", path, "", text)
 	}
@@ -193,6 +194,8 @@ func TestSourceRecordsSayWhatTheyLack(t *testing.T) {
 		{State: "deleted", SQL: diff("src/gone.go", "baseline", "head"), Rows: 1, First: "-|one|"},
 		{State: "binary", SQL: lines("src/image.bin")},
 		{State: "binary", SQL: diff("src/image.bin", "baseline", "head"), Lacks: recordrelations.ReasonLedgerUnavailable},
+		{State: "encoding not supported", SQL: lines("src/latin.txt"), Lacks: recordrelations.ReasonLedgerUnavailable},
+		{State: "encoding not supported", SQL: diff("src/latin.txt", "baseline", "head"), Lacks: recordrelations.ReasonLedgerUnavailable},
 		{State: "no history", SQL: files("src/never.go"), Lacks: recordrelations.ReasonUnrecordedHistory},
 		{State: "no history", SQL: changes("src/never.go"), Lacks: recordrelations.ReasonUnrecordedHistory},
 		{State: "no history", SQL: lines("src/never.go"), Lacks: recordrelations.ReasonUnrecordedHistory},

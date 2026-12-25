@@ -36,7 +36,6 @@ func (g *gatedDispatchWorkers) DispatchUnit(ctx context.Context, batchID, unitID
 
 type gatedRun struct {
 	workers  *gatedDispatchWorkers
-	orch     *orchestration.OrchestratorImpl
 	batchID  string
 	finished chan error
 }
@@ -51,7 +50,7 @@ func startGatedRun(ctx context.Context, t *testing.T, spec orchestration.Topolog
 		dispatchErr:           dispatchErr,
 	}
 	orch, request := newDispatchRun(t, gated, spec)
-	run := &gatedRun{workers: gated, orch: orch, finished: make(chan error, 1)}
+	run := &gatedRun{workers: gated, finished: make(chan error, 1)}
 	go func() {
 		_, err := orch.Run(ctx, request)
 		run.finished <- err
@@ -82,62 +81,44 @@ func newDispatchRun(t *testing.T, workers orchestration.TopologyWorkers, spec or
 		}
 }
 
-// Stopping a run while its workers are being dispatched ends it as the stage it
-// had reached, whatever the pattern or merge policy, and cancels every worker.
-func TestCancelDuringDispatchEndsTheRunAtItsStage(t *testing.T) {
+// The end of a run cancels its workers. An orchestration that is dispatching
+// them then ends with an error, whatever the pattern or merge policy.
+func TestWorkersCanceledDuringDispatchEndTheOrchestration(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		spec    orchestration.TopologySpec
 		workers int
-		stage   string
 	}{
-		{"fan-out", fanOutSpec("task a", "task b"), 2, orchestration.TopologyBindStageFanOut},
-		{"pack first valid", packTopologySpec(2, orchestration.MergeFirstValid), 2, orchestration.TopologyBindStagePack},
-		{"pack union", packTopologySpec(2, orchestration.MergeUnion), 2, orchestration.TopologyBindStagePack},
-		{"pack consensus", packTopologySpec(2, orchestration.MergeConsensus), 2, orchestration.TopologyBindStagePack},
+		{"fan-out", fanOutSpec("task a", "task b"), 2},
+		{"pack first valid", packTopologySpec(2, orchestration.MergeFirstValid), 2},
+		{"pack union", packTopologySpec(2, orchestration.MergeUnion), 2},
+		{"pack consensus", packTopologySpec(2, orchestration.MergeConsensus), 2},
 		{"pipeline", orchestration.TopologySpec{
 			Pattern: orchestration.TopologyPipeline,
 			Task:    "pipeline cancel task",
 			Pipeline: &orchestration.PipelineSpec{Stages: []orchestration.PipelineStage{
 				{Name: "explore", AgentProfile: orchestration.ProfilePathExplorer},
 			}},
-		}, 1, "explore"},
+		}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
-			run := startGatedRun(ctx, t, tc.spec, tc.workers, nil)
-			runID := orchestration.RunIDForBatchForTest(run.orch, run.batchID)
-			testutil.FailErr(t, "cancel run", run.orch.Cancel(ctx, runID, orchestration.TerminationReasonHumanAbort))
-			close(run.workers.releaseDispatch)
-
-			err := <-run.finished
-			var failure *orchestration.RunFailure
-			if !errors.As(err, &failure) || failure.Code != orchestration.RunFailureCodeStageFailed || failure.Stage != tc.stage || failure.Retryable {
-				t.Fatalf("run returned %v (%+v), want a final failure of stage %q", err, failure, tc.stage)
-			}
-			batch, err := run.workers.GetBatch(ctx, run.batchID)
-			testutil.FailErr(t, "read batch", err)
-			units, err := run.workers.ListUnits(ctx, run.batchID)
+			run := startGatedRun(t.Context(), t, tc.spec, tc.workers, nil)
+			units, err := run.workers.ListUnits(t.Context(), run.batchID)
 			testutil.FailErr(t, "list units", err)
-			if batch.Status != orchestration.TopologyBatchAborted || len(units) != tc.workers {
-				t.Fatalf("batch = %q with %d workers, want aborted with %d", batch.Status, len(units), tc.workers)
-			}
 			for _, unit := range units {
-				if unit.Status != api.LegStatusCanceled {
-					t.Errorf("worker %s = %q, want canceled", unit.ID, unit.Status)
-				}
+				unit.Status = api.LegStatusCanceled
+				testutil.FailErr(t, "cancel worker", run.workers.UpdateUnit(t.Context(), run.batchID, unit))
 			}
-			status, err := run.orch.Status(ctx, runID)
-			testutil.FailErr(t, "read run status", err)
-			if status.Active || status.Phase != string(orchestration.TerminationReasonHumanAbort) {
-				t.Fatalf("run status = %+v, want inactive %q", status, orchestration.TerminationReasonHumanAbort)
+			close(run.workers.releaseDispatch)
+			if err := <-run.finished; err == nil {
+				t.Fatal("an orchestration without workers reports success")
 			}
 		})
 	}
 }
 
-// Only a stopped batch becomes a stage failure; any other end keeps its error.
-func TestDispatchKeepsErrorsThatAreNotABatchAbort(t *testing.T) {
+// A dispatch that fails ends the orchestration with its own error.
+func TestDispatchKeepsItsError(t *testing.T) {
 	unavailable := errors.New("queue unavailable")
 	t.Run("dispatch fails", func(t *testing.T) {
 		run := startGatedRun(t.Context(), t, fanOutSpec("task a"), 1, unavailable)

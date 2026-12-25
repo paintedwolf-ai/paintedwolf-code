@@ -289,7 +289,7 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 			if rel == "" {
 				continue
 			}
-			if d.VisibleRoots != nil && (rootID == "" || !d.VisibleRoots[rootID]) {
+			if d.VisibleRoots != nil && !projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, taskRootID, raw) {
 				hidden = true
 				continue
 			}
@@ -300,7 +300,7 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 			seen[k] = true
 			out = append(out, recordrelations.WorkerPathsRow{
 				TaskId:       taskID,
-				RootId:       rootID,
+				RootId:       strPtr(rootID),
 				Path:         rel,
 				Kind:         kind,
 				RowUntrusted: true,
@@ -325,12 +325,18 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 			add(task.ID, rootID, "reported", task.Result.CompletionReport.FilesModified)
 		}
 	}
+	rootOf := func(row recordrelations.WorkerPathsRow) string {
+		if row.RootId == nil {
+			return ""
+		}
+		return *row.RootId
+	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].TaskId != out[j].TaskId {
 			return out[i].TaskId < out[j].TaskId
 		}
-		if out[i].RootId != out[j].RootId {
-			return out[i].RootId < out[j].RootId
+		if rootOf(out[i]) != rootOf(out[j]) {
+			return rootOf(out[i]) < rootOf(out[j])
 		}
 		if out[i].Path != out[j].Path {
 			return out[i].Path < out[j].Path
@@ -360,13 +366,15 @@ func (d Deps) readPathReservations(ctx context.Context, req recordrelations.Requ
 		if filterTaskID != "" && e.JobID != filterTaskID {
 			continue
 		}
-		rootID, _ := projectroot.BindWorkerPath(d.Roots, taskRoots[e.JobID], e.Path)
-		if d.VisibleRoots != nil && !d.VisibleRoots[rootID] {
+		folder := taskRoots[e.JobID]
+		if d.VisibleRoots != nil && !projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, folder, e.Path) {
 			hidden = true
 			continue
 		}
+		rootID, _ := projectroot.BindWorkerPath(d.Roots, folder, e.Path)
 		out = append(out, recordrelations.PathReservationsRow{
 			Path:         e.Path,
+			RootId:       strPtr(rootID),
 			TaskId:       e.JobID,
 			LegLabel:     strPtr(e.LegLabel),
 			RowUntrusted: true,

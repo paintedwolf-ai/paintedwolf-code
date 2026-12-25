@@ -27,6 +27,8 @@ const (
 	// ReasonNotCompleted says that the work behind an answer ended without a
 	// result.
 	ReasonNotCompleted IncompleteReason = "not_completed"
+	// ReasonNotStarted says that the work an answer needs was never done.
+	ReasonNotStarted IncompleteReason = "not_started"
 )
 
 var incompleteReasons = []IncompleteReason{
@@ -40,6 +42,7 @@ var incompleteReasons = []IncompleteReason{
 	ReasonNotRetained,
 	ReasonUnreadable,
 	ReasonNotCompleted,
+	ReasonNotStarted,
 }
 
 // ValidIncompleteReason reports whether r is in the closed reason set.
@@ -59,13 +62,13 @@ func (c Completeness) Allows(r IncompleteReason) bool {
 	case DeliveryOnly:
 		return false
 	case RetainedBody:
-		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonWithheld || r == ReasonNotRetained || r == ReasonUnreadable || r == ReasonNotCompleted
+		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonWithheld || r == ReasonNotRetained || r == ReasonUnreadable || r == ReasonNotCompleted || r == ReasonNotStarted
 	case LedgerWindow:
 		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonLedgerUnavailable || r == ReasonWithheld || r == ReasonNotRetained
 	case GitHistory:
 		return r == ReasonShallowHistory || r == ReasonLedgerUnavailable
 	case InventoryRevision:
-		return r == ReasonInventoryRevisionMoved || r == ReasonWithheld || r == ReasonNotRetained || r == ReasonNotCompleted
+		return r == ReasonInventoryRevisionMoved || r == ReasonSettling || r == ReasonWithheld || r == ReasonNotRetained || r == ReasonNotCompleted || r == ReasonNotStarted
 	default:
 		return false
 	}

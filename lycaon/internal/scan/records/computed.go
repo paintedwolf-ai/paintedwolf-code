@@ -126,7 +126,7 @@ func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, cache *s
 	for i := range rows {
 		rows[i].ProofDigest = digest
 	}
-	return rows, append(unrecorded, scanGaps(scope.RootID, withheld, *rec)...), nil
+	return rows, append(unrecorded, scanGaps(scope.RootID, withheld, []api.CodeScan{*rec}, nil)...), nil
 }
 
 func (s RootScope) proofDigest(answer answerScope, proof scanbase.PassProof) string {
@@ -162,7 +162,11 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 		return nil, nil, err
 	}
 	scans, withheld := visible.Scans(allScans)
-	incomplete = append(incomplete, scanGaps(scope.RootID, withheld, scans...)...)
+	owed, err := passes[i].OwedScans(scope.RootID, scans)
+	if err != nil {
+		return nil, nil, err
+	}
+	incomplete = append(incomplete, scanGaps(scope.RootID, withheld, scans, owed)...)
 	covered, err := scanbase.AnswerPassRoot(passID, passes[i].WantedScanners(scope.RootID), scans)
 	if err != nil {
 		return nil, nil, err
@@ -183,28 +187,25 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 		}
 	}
 	var rows []recordrelations.ScanTotalsForPassRow
-	started := map[string]bool{}
 	for _, s := range scans {
-		started[s.ScannerID] = true
 		for _, c := range severityCounts(s) {
 			rows = append(rows, row(s.ID, s.ScannerID, string(s.Status), c))
 		}
 	}
-	unstarted := slices.DeleteFunc(slices.Clone(covered.Missing), func(scanner string) bool { return started[scanner] })
-	if len(unstarted) == 0 {
+	if len(owed) == 0 {
 		return rows, incomplete, nil
 	}
 	phases, err := p.unstartedPhases(ctx, scope, passes[i])
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, scanner := range unstarted {
-		phase := phases(scanner)
+	for _, s := range owed {
+		phase := phases(s.ScannerID)
 		state := api.CodeScanStatusPending
 		if phase == api.FullPassMemberNotStarted {
 			state = api.CodeScanStatusCanceled
 		}
-		r := row("", scanner, string(state), severityCount{})
+		r := row("", s.ScannerID, string(state), severityCount{})
 		r.PassPhase = stringPtr(string(phase))
 		rows = append(rows, r)
 	}
@@ -324,7 +325,7 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cach
 	appendBucket("resolved", cmpResult.ResolvedFindings)
 	appendBucket("persisted", cmpResult.PersistedFindings)
 
-	incomplete := append(unrecorded, scanGaps(scope.RootID, answer.withheld, *newRec, *oldRec)...)
+	incomplete := append(unrecorded, scanGaps(scope.RootID, answer.withheld, []api.CodeScan{*newRec, *oldRec}, nil)...)
 	if cmpResult.Truncated {
 		incomplete = append(incomplete, recordrelations.Incomplete{Reason: recordrelations.ReasonBudget, Subject: scope.RootID, Count: 1})
 	}
@@ -343,7 +344,7 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cach
 // readScanAccounting is a pure read-only preview of workflow scan accounting
 // scoped to this root before computing rows. It records nothing; accounting is
 // recorded only by the workflow gate's host action.
-func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sessionID string, req recordrelations.Request) ([]recordrelations.ScanAccountingRow, []recordrelations.Incomplete, error) {
+func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, cache *statementScopeCache, sessionID string, req recordrelations.Request) ([]recordrelations.ScanAccountingRow, []recordrelations.Incomplete, error) {
 	if p.Accounting == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil, ErrScanAccountingNotInWorkflow
 	}
@@ -377,11 +378,15 @@ func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sess
 			IsSubtotal:       boolInt64(preview.IsSubtotal),
 		})
 	}
+	run, err := p.runPasses(ctx, scope, cache, preview.Scans)
+	if err != nil {
+		return nil, nil, err
+	}
 	proof := scanbase.PassProof{
 		Operation:         "scan_accounting",
 		ResultDigest:      scanbase.ComputeResultDigest("scan_accounting", canonical...),
 		Audience:          scope.Audience,
-		PassID:            preview.PassID,
+		PassID:            run.newestPassID(),
 		RootID:            scope.RootID,
 		RootIncarnation:   scope.RootIncarnation,
 		InventoryRevision: preview.InventoryRevision,
@@ -393,7 +398,11 @@ func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sess
 	for i := range rows {
 		rows[i].ProofDigest = digest
 	}
-	return rows, scanGaps(scope.RootID, preview.Withheld, preview.Scans...), nil
+	gaps, err := p.runGaps(ctx, scope, run)
+	if err != nil {
+		return nil, nil, err
+	}
+	return rows, append(gaps, detailGaps(scope.RootID, preview.Withheld, preview.Scans)...), nil
 }
 
 // AccountingNotInWorkflowError is a typed coded error for scan_accounting()

@@ -40,10 +40,7 @@ func (s *Promotion) TryRunPromotion(ctx context.Context, projectID string) {
 		return
 	}
 	p, err := s.Registry.Get(ctx, projectID)
-	if err != nil || p == nil {
-		return
-	}
-	if p.Promotion == nil {
+	if err != nil || p == nil || p.Promotion == nil {
 		return
 	}
 	quiescent, err := s.Sessions.ProjectControl.ProjectPromoteQuiescent(ctx, projectID)
@@ -147,5 +144,5 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 	if recoveryErr != nil {
 		return recoveryErr
 	}
-	return s.Roots.ScanCadence.ReconcileDraftRoots(ctx, enginepaths.DraftsRootUnder(s.Roots.DataDir), s.Roots.rootStillAttached)
+	return s.Roots.ScanCadence.ReconcileDraftRoots(ctx, enginepaths.DraftsRootUnder(s.Roots.DataDir), s.Roots.rootAttached)
 }

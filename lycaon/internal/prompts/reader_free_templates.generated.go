@@ -34,6 +34,7 @@ var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
 	"utility/project-name-system":       readerfactspec.ReaderFreeKind("utility"),
 	"utility/rationale-system":          readerfactspec.ReaderFreeKind("utility"),
 	"utility/rationale-user":            readerfactspec.ReaderFreeKind("utility"),
+	"utility/reserved-paths-unread":     readerfactspec.ReaderFreeKind("structural_guidance"),
 	"utility/session-title-system":      readerfactspec.ReaderFreeKind("utility"),
 	"utility/source-remove-permanent":   readerfactspec.ReaderFreeKind("structural_guidance"),
 	"utility/step-change-system":        readerfactspec.ReaderFreeKind("utility"),
