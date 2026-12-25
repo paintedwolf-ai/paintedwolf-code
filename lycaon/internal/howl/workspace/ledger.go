@@ -8,6 +8,7 @@ import (
 	"regexp"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 )
 
 // Ledger uses a dedicated private SQLite handle owned and cleared by the
@@ -18,7 +19,7 @@ func OpenLedger(ctx context.Context, db *sql.DB) (*Ledger, error) {
 	if db == nil {
 		return nil, ErrUnavailable
 	}
-	_, err := db.ExecContext(ctx, `
+	err := sqlconn.Change(ctx, db, `
  CREATE TABLE IF NOT EXISTS activations (owner TEXT PRIMARY KEY,ready INTEGER NOT NULL CHECK(ready IN (0,1)));
  CREATE TABLE IF NOT EXISTS reviews (
     owner TEXT NOT NULL, authority TEXT NOT NULL, plan TEXT PRIMARY KEY, target TEXT NOT NULL,
