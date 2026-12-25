@@ -387,7 +387,7 @@ func TestADiscriminatorNamesValuesOfItsColumn(t *testing.T) {
 		{[]string{"other"}, nil},
 	} {
 		spec := &WriteSpec{
-			Columns: map[string]WriteColumnSpec{"stop": {Authority: ColumnAgent, Values: []string{"requested", "withdrawn"}}},
+			Columns: map[string]WriteColumnSpec{"id": {Authority: ColumnHost}, "stop": {Authority: ColumnAgent, Values: []string{"requested", "withdrawn"}}},
 			Operations: []WriteOperation{{
 				ID: "rows.stop", Owner: []WriteOwnerRule{{Role: OwnerSelfSession}}, Forms: []WriteFormSpec{{Kind: WriteFormUpdate, Columns: []string{"stop"}}},
 				Discriminator: &WriteDiscriminator{Column: "stop", Values: tc.own},
