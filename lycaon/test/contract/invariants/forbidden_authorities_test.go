@@ -68,6 +68,30 @@ func TestAuthorityBoundaries(t *testing.T) {
 	})
 }
 
+func TestAskedInterfacesAreImplemented(t *testing.T) {
+	t.Parallel()
+	const rule, file = "asked-interfaces-are-implemented", "internal/client/run.go"
+	const main = "package main\nimport \"github.com/lycaon/lycaon/internal/client\"\n"
+	ships := map[string]string{
+		"lycaon/cmd/lycaon/main.go": main + "type view struct{}\nfunc (view) Bind() {}\nfunc main() { client.Run(view{}) }\n",
+	}
+	testsOnly := map[string]string{
+		"lycaon/cmd/lycaon/main.go":          main + "func main() { client.Run(nil) }\n",
+		"lycaon/internal/testclient/view.go": "package testclient\ntype View struct{}\nfunc (View) Bind() {}\nfunc Use() any { return View{} }\n",
+	}
+	const head = "package client\nimport \"strings\"\nvar _ strings.Builder\nfunc Run(v any) { probe(v) }\n"
+	for name, tc := range map[string]argumentCase{
+		"named":           {rule, file, head + "type binder interface{ $() }\nfunc probe(v any) { _, _ = v.(binder) }\n", "Missing", "Bind", 6, ships},
+		"in place":        {rule, file, head + "func probe(v any) { _, _ = v.(interface{ $() }) }\n", "Missing", "Bind", 5, ships},
+		"type switch":     {rule, file, head + "func probe(v any) { switch v.(type) { case interface{ $() }: } }\n", "Missing", "Bind", 5, ships},
+		"dependency type": {rule, file, head + "func probe(v any) { _, _ = v.(interface{ $(int) }) }\n", "Missing", "Grow", 5, ships},
+		// Bind has an implementer, but only in a package that does not ship.
+		"test type": {rule, file, head + "func probe(v any) { _, _ = v.(interface{ $ }) }\n", "Bind()", "Grow(int)", 5, testsOnly},
+	} {
+		tc.run(t, name)
+	}
+}
+
 func TestProjectBoundaries(t *testing.T) {
 	t.Parallel()
 	t.Run("tools-join-no-single-root", func(t *testing.T) {
