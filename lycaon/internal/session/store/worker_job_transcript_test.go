@@ -2,11 +2,11 @@ package store
 
 import (
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerseed/workerport"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,16 +19,16 @@ func TestWorkerJobTranscriptPagination(t *testing.T) {
 	database := testdbfixture.Open(t, "worker-transcript.core.db.db")
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 	store := NewSQL(database)
-	session, err := store.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create session", err)
-	for _, jobID := range []string{workerRunA, workerRunB} {
-		_, err = database.ExecContext(t.Context(), `
-			INSERT INTO worker_jobs (
-				id, project_id, child_session_id, agent_type, status, prompt, brief, created_at
-			) VALUES (?, ?, ?, 'repo-researcher', 'complete', 'fixture', 'fixture', ?)
-		`, jobID, testdbseed.DefaultProjectID, session.ID, time.Now().UTC().Format(time.RFC3339Nano))
-		testutil.FailErr(t, "insert worker run", err)
-	}
+	parent, err := store.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent chat", err)
+	workers := workerport.Workers(t)
+	round := api.WorkerTask{ID: workerRunA, ParentSessionID: parent.ID, AgentType: "repo-researcher", Prompt: "fixture", Brief: "fixture"}
+	workerID, _ := workers.Send(t, database, round)
+	session := workers.OpenChat(t, database, workerRunA)
+	workers.Reach(t, database, workers.Claim(t, database, workerRunA), api.WorkerStatusComplete)
+	round.ID, round.ChildSessionID = workerRunB, session.ID
+	workers.SendNext(t, database, workerID, round)
+	workers.Reach(t, database, workers.Claim(t, database, workerRunB), api.WorkerStatusComplete)
 	assertWorkerJobTranscriptPagination(t, store, session.ID)
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerseed/workerport"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -31,15 +32,16 @@ func TestWorkerClaimsRecoverAcrossAdmissionAndSettlement(t *testing.T) {
 	var results []api.WorkerResultRef
 	want := awaitstore.BatchClaims{}
 	for index := range 3 {
-		ref := api.WorkerResultRef{JobID: uuid.NewString(), Attempt: index + 1, ResultID: uuid.NewString()}
-		attemptID := uuid.NewString()
-		_, err := database.ExecContext(ctx, `INSERT INTO worker_jobs(id,project_id,parent_session_id,agent_type,status,prompt,brief,created_at) VALUES(?,?,?,'researcher','complete','inspect','report',CURRENT_TIMESTAMP)`, ref.JobID, project, session)
-		testutil.FailErr(t, "commit job", err)
-		_, err = database.ExecContext(ctx, `INSERT INTO worker_attempts(id,worker_job_id,attempt,claim_token,status,started_at) VALUES(?,?,?,?,'succeeded',CURRENT_TIMESTAMP)`, attemptID, ref.JobID, ref.Attempt, uuid.NewString())
-		testutil.FailErr(t, "claim", err)
-		_, err = database.ExecContext(ctx, `INSERT INTO worker_results(id,worker_job_id,worker_attempt_id,status,created_at) VALUES(?,?,?,'complete',CURRENT_TIMESTAMP)`, ref.ResultID, ref.JobID, attemptID)
-		testutil.FailErr(t, "commit result", err)
-		_, err = database.ExecContext(ctx, `INSERT INTO worker_outcome_deliveries(worker_job_id,delivered_at) VALUES(?,CURRENT_TIMESTAMP)`, ref.JobID)
+		seeder := workerport.Workers(t)
+		ref := api.WorkerResultRef{JobID: uuid.NewString(), Attempt: index + 1}
+		seeder.Send(t, database, api.WorkerTask{ID: ref.JobID, ParentSessionID: session, AgentType: "researcher", Prompt: "inspect", Brief: "report"})
+		job := seeder.Claim(t, database, ref.JobID)
+		for range index {
+			seeder.Reach(t, database, job, api.WorkerStatusPending)
+			job = seeder.Claim(t, database, ref.JobID)
+		}
+		ref.ResultID = seeder.Finish(t, database, job, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)})
+		_, err := database.ExecContext(ctx, `INSERT INTO worker_outcome_deliveries(worker_job_id,delivered_at) VALUES(?,CURRENT_TIMESTAMP)`, ref.JobID)
 		testutil.FailErr(t, "record producer delivery", err)
 		workers = append(workers, workeroutcomes.WorkerReading{UnaccountedJobs: []string{ref.JobID}})
 		results = append(results, ref)

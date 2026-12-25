@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
+	"github.com/lycaon/lycaon/internal/workerseed/workerport"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -27,14 +28,9 @@ func testPromptEngine(t *testing.T) prompts.PromptTemplateEngine {
 
 func TestCollectCoordinatorAndWorkerAssemblyResourcePresenceAndFailedRender(t *testing.T) {
 	store, _, database, owner := openTestWatchStore(t)
-	workerSessID := "worker-sess-1"
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 	workerJobID := "worker-job-1"
-	testdbseed.InsertChildSession(t, database, workerSessID, owner.SessionID)
-	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs
-		(id, project_id, child_session_id, agent_type, prompt, brief, created_at)
-		VALUES (?, ?, ?, 'implementer', 'implement feature', 'implement feature', '2026-11-23T12:00:00Z')`,
-		workerJobID, testdbseed.DefaultProjectID, workerSessID)
-	testutil.FailErr(t, "insert worker job", err)
+	workerSessID := runWorker(t, database, owner.SessionID, workerJobID)
 
 	rec, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      owner,
@@ -346,25 +342,24 @@ func findWatchBlock(msgs []api.Message) string {
 }
 
 func TestWorkerMatchRequiresLiveAssignmentAtCommit(t *testing.T) {
-	for _, transition := range []string{"running", "complete", "failed", "canceled"} {
-		t.Run(transition, func(t *testing.T) {
+	for _, transition := range []api.WorkerStatus{api.WorkerStatusRunning, api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled} {
+		t.Run(string(transition), func(t *testing.T) {
 			ctx := t.Context()
 			_, clock, database, owner := openTestWatchStore(t)
-			testdbseed.InsertChildSession(t, database, "worker", owner.SessionID)
-			_, err := database.ExecContext(ctx, `INSERT INTO worker_jobs
-				(id,project_id,parent_session_id,child_session_id,agent_type,prompt,brief,status,created_at)
-				VALUES ('job',?,?,'worker','implementer','work','work','running',?)`,
-				owner.ProjectID, owner.SessionID, clock.Now().Format(time.RFC3339Nano))
-			testutil.FailErr(t, "seed assignment", err)
-			store := NewStore(database, clock, func(ctx context.Context, reg Registration) (bool, AuthorityReason, error) {
-				if reg.WatchID != "" {
-					_, err := database.ExecContext(ctx, "UPDATE worker_jobs SET status=? WHERE id='job'", transition)
-					return true, "", err
+			testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+			workers := workerport.Workers(t)
+			workers.Send(t, database, api.WorkerTask{ID: "job", ParentSessionID: owner.SessionID, AgentType: "implementer", Prompt: "work", Brief: "work"})
+			child := workers.OpenChat(t, database, "job").ID
+			claimed := workers.Claim(t, database, "job")
+			store := NewStore(database, clock, func(_ context.Context, reg Registration) (bool, AuthorityReason, error) {
+				if reg.WatchID != "" && claimed != nil {
+					workers.Reach(t, database, claimed, transition)
+					claimed = nil
 				}
 				return true, "", nil
 			})
 			rec, err := store.Register(ctx, RegisterRequest{
-				Owner:      ScopeOwner(owner.ProjectID, "worker", "job"),
+				Owner:      ScopeOwner(owner.ProjectID, child, "job"),
 				Delivery:   DeliveryCollect,
 				Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd"}}},
 			})
@@ -374,7 +369,7 @@ func TestWorkerMatchRequiresLiveAssignmentAtCommit(t *testing.T) {
 				Evidence: map[string]any{"handle": "cmd"},
 			}, nil)
 			testutil.FailErr(t, "observe worker", err)
-			if inserted != (transition == "running") {
+			if inserted != (transition == api.WorkerStatusRunning) {
 				t.Fatalf("assignment %s inserted=%t", transition, inserted)
 			}
 		})

@@ -11,6 +11,7 @@ import (
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerseed/workerport"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -415,11 +416,9 @@ func TestSecurityCloseoutCheckerAndSessionGuidance(t *testing.T) {
 	projectDir := t.TempDir()
 	testdbseed.InsertSession(t, store.DB(), "sess-scan", testdbseed.DefaultProjectID)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := store.DB().ExecContext(t.Context(), `
-		INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
-		VALUES ('job-scan-1', ?, 'sess-scan', 'implementer', 'complete', 'p', 'b', ?)
-	`, testdbseed.DefaultProjectID, now)
-	testutil.FailErr(t, "insert worker job", err)
+	workers := workerport.Workers(t)
+	workers.Send(t, store.DB(), api.WorkerTask{ID: "job-scan-1", ParentSessionID: "sess-scan", AgentType: "implementer", Prompt: "p", Brief: "b"})
+	workers.Reach(t, store.DB(), workers.Claim(t, store.DB(), "job-scan-1"), api.WorkerStatusComplete)
 
 	checker := &SecurityCloseoutChecker{Store: store}
 	testutil.FailErr(t, "empty session check", checker.CheckSession(t.Context(), "", projectDir))
@@ -430,7 +429,7 @@ func TestSecurityCloseoutCheckerAndSessionGuidance(t *testing.T) {
 
 	sc := authorityScan("scan-sess-1", "assess-1", projectDir, "snap-1", "sast", api.ScanTargetPaths, nil)
 	testutil.FailErr(t, "insert scan", store.Runs.Insert(t.Context(), sc, []string{"a.go"}, ""))
-	_, err = store.DB().ExecContext(t.Context(), `
+	_, err := store.DB().ExecContext(t.Context(), `
 		INSERT INTO landed_changes (id, worker_job_id, canonical_path, delegation_id, workflow_run_id, changed_paths_json, deleted_paths_json, scan_required, scan_id, created_at)
 		VALUES ('lc-1', 'job-scan-1', ?, 'sess-scan', '', '["a.go"]', '[]', 1, 'scan-sess-1', ?)
 	`, projectDir, now)

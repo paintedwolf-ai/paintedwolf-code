@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/workerseed/workerport"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -578,19 +579,13 @@ func TestWatchMatchReceiptRecallAfterBlockLeavesPrompt(t *testing.T) {
 func TestWatchMatchReceiptMintsInWorkerChildSession(t *testing.T) {
 	ws, repos, _, _ := newReceiptTestEnv(t)
 	parentID := "sess-parent-worker-watch"
-	childID := "sess-child-worker-watch"
 	jobID := "job-worker-watch-1"
 	testdbseed.InsertSession(t, ws.Database(), parentID, testdbseed.DefaultProjectID)
-	_, err := ws.Database().ExecContext(t.Context(),
-		`INSERT INTO sessions (id, project_id, parent_session_id, root_session_id, owner_person_id, posture, title, status, created_at, updated_at, activity_at)
-		 SELECT ?, project_id, id, id, owner_person_id, posture, 'worker child', status, created_at, updated_at, activity_at FROM sessions WHERE id = ?`,
-		childID, parentID)
-	testutil.FailErr(t, "insert worker child session", err)
-	_, err = ws.Database().ExecContext(t.Context(),
-		`INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-		 VALUES (?, ?, ?, ?, 'implementer', 'running', 'check build', 'check build', '2026-12-06T17:00:00Z')`,
-		jobID, testdbseed.DefaultProjectID, parentID, childID)
-	testutil.FailErr(t, "seed worker job", err)
+	testdbseed.InsertProjectRoot(t, ws.Database(), testdbseed.DefaultProjectID, t.TempDir())
+	workers := workerport.Workers(t)
+	workers.Send(t, ws.Database(), api.WorkerTask{ID: jobID, ParentSessionID: parentID, AgentType: "implementer", Prompt: "check build", Brief: "check build"})
+	childID := workers.OpenChat(t, ws.Database(), jobID).ID
+	workers.Claim(t, ws.Database(), jobID)
 
 	workerOwner := watch.Owner{
 		Kind:        watch.OwnerJob,

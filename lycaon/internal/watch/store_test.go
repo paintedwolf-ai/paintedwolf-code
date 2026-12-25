@@ -13,6 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerseed/workerport"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func openTestWatchStore(t *testing.T) (*Store, *testutil.FakeClock, db.Handle, Owner) {
@@ -24,6 +26,16 @@ func openTestWatchStore(t *testing.T) (*Store, *testutil.FakeClock, db.Handle, O
 	store := NewStore(database, clock, ProjectRootAuthority(database))
 	owner := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
 	return store, clock, database, owner
+}
+
+// runWorker starts a worker of the parent chat and returns the chat its job runs in.
+func runWorker(t *testing.T, database db.Handle, parentID, jobID string) string {
+	t.Helper()
+	workers := workerport.Workers(t)
+	workers.Send(t, database, api.WorkerTask{ID: jobID, ParentSessionID: parentID, AgentType: "implementer", Prompt: "work", Brief: "work"})
+	child := workers.OpenChat(t, database, jobID)
+	workers.Claim(t, database, jobID)
+	return child.ID
 }
 
 func TestRegisterIdempotentRetryAndInitialProcessReconcile(t *testing.T) {

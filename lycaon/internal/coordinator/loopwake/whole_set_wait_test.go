@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/workerseed/workerport"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -123,6 +124,14 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 	})
 	testutil.FailErr(t, "RegisterWaitTool", err)
 	return h
+}
+
+// settledWorker leaves a worker whose job completed before anyone read its result.
+func (h *wholeSetHarness) settledWorker(jobID string) {
+	h.t.Helper()
+	workers := workerport.Workers(h.t)
+	workers.Send(h.t, h.db, api.WorkerTask{ID: jobID, ParentSessionID: h.sessionID, AgentType: "repo-researcher", Prompt: "p", Brief: "b"})
+	workers.Reach(h.t, h.db, workers.Claim(h.t, h.db, jobID), api.WorkerStatusComplete)
 }
 
 func (h *wholeSetHarness) bumpGen() int64 {

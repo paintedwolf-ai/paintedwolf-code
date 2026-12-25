@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerseed/workerport"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -323,17 +324,15 @@ func TestWakeTurnPresentsEachClaimedResultOnItsLease(t *testing.T) {
 				want := map[string]bool{}
 				for i := range observed {
 					job := uuid.NewString()
-					attempt := uuid.NewString()
-					exec(`INSERT INTO worker_jobs(id,project_id,parent_session_id,agent_type,status,prompt,brief,created_at)
- VALUES(?,?,?,'researcher','complete','read','inspect',CURRENT_TIMESTAMP)`, job, testdbseed.DefaultProjectID, sess.ID)
-					exec(`INSERT INTO worker_attempts(id,worker_job_id,attempt,claim_token,status,started_at)
- VALUES(?,?,1,?,'succeeded',CURRENT_TIMESTAMP)`, attempt, job, uuid.NewString())
-					exec(`INSERT INTO worker_results(id,worker_job_id,worker_attempt_id,status,created_at)
- VALUES(?,?,?,'complete',CURRENT_TIMESTAMP)`, "result-"+job, job, attempt)
-					history = append(history, completeSummaryMessage(uuid.NewString(), job, string(api.WorkerSummaryStatusComplete), "complete"))
+					seeder := workerport.Workers(t)
+					seeder.Send(t, database, api.WorkerTask{ID: job, ParentSessionID: sess.ID, AgentType: "researcher", Prompt: "read", Brief: "inspect"})
+					result := seeder.Finish(t, database, seeder.Claim(t, database, job), api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)})
+					notice := completeSummaryMessage(uuid.NewString(), job, string(api.WorkerSummaryStatusComplete), "complete")
+					notice.WorkerSummary.ResultHandle = result
+					history = append(history, notice)
 					if i < claimed {
 						claims[await.WorkerClaim{JobID: job, Attempt: 1}] = struct{}{}
-						want["result-"+job] = true
+						want[result] = true
 					}
 				}
 				lease := uuid.NewString()
