@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 )
 
 // SessionScaffoldSQLStore implements SessionScaffoldStore against SQLite.
@@ -48,6 +50,18 @@ func (s *SessionScaffoldSQLStore) UpsertVars(ctx context.Context, sessionID stri
 	if s == nil || s.queries == nil {
 		return nil
 	}
+	return upsertSessionScaffold(ctx, s.queries, sessionID, vars)
+}
+
+func (s *SessionScaffoldSQLStore) InsertVarsTx(ctx context.Context, tx *sql.Tx, sessionID string, vars map[string]any) error {
+	return upsertSessionScaffold(ctx, s.queries.WithTx(tx), sessionID, vars)
+}
+
+func (s *SessionScaffoldSQLStore) UnfinishedBlueprintLaunches(ctx context.Context) ([]string, error) {
+	return s.queries.ListUnfinishedBlueprintLaunches(ctx, "$."+runstate.SessionVarBlueprintLaunching)
+}
+
+func upsertSessionScaffold(ctx context.Context, queries *db.Queries, sessionID string, vars map[string]any) error {
 	if vars == nil {
 		vars = map[string]any{}
 	}
@@ -55,7 +69,7 @@ func (s *SessionScaffoldSQLStore) UpsertVars(ctx context.Context, sessionID stri
 	if err != nil {
 		return err
 	}
-	return s.queries.UpsertSessionScaffoldVars(ctx, db.UpsertSessionScaffoldVarsParams{
+	return queries.UpsertSessionScaffoldVars(ctx, db.UpsertSessionScaffoldVarsParams{
 		SessionID: sessionID,
 		VarsJson:  string(payload),
 		UpdatedAt: timelayout.Format(time.Now().UTC()),

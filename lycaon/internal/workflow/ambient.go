@@ -19,6 +19,7 @@ type Ambient struct {
 	Sessions SessionReader
 	Resolver *catalog.Resolver
 	Starts   *lifecycle.Admission
+	Controls *lifecycle.Commands
 }
 
 // StartAmbient attaches an ambient workflow without a start-approval gate.
@@ -29,7 +30,8 @@ func (m *Ambient) StartAmbient(ctx context.Context, sessionID, workflowID, versi
 	})
 }
 
-// EnsureSessionWorkflow binds an active workflow before a new user request.
+// EnsureSessionWorkflow binds an active workflow before a new user request. A
+// run whose stored definition is unusable can only end, so it makes way.
 // Worker sessions retain their parent's execution scope.
 func (m *Ambient) EnsureSessionWorkflow(ctx context.Context, sessionID string) (*api.WorkflowRun, error) {
 	authority, err := m.Sessions.ResolveEffectiveMode(ctx, sessionID)
@@ -44,7 +46,13 @@ func (m *Ambient) EnsureSessionWorkflow(ctx context.Context, sessionID string) (
 		return nil, nil
 	}
 	if run != nil {
-		return run, nil
+		if _, err := m.Resolver.ForRun(ctx, run); !runstate.StoredDefinitionUnusable(err) {
+			return run, nil
+		}
+		if err := m.Controls.EndUnusable(ctx, run); err != nil {
+			return nil, err
+		}
+		return m.EnsureSessionWorkflow(ctx, sessionID)
 	}
 	sess, err := m.Sessions.Get(ctx, sessionID)
 	if err != nil {
