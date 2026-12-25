@@ -270,6 +270,10 @@ func CommandCompletionDigest(completion bgprocess.Completion) string {
 			digest += "\n" + truncateUTF8Head(stop.Feedback, maxTailBytes)
 		}
 	}
+	// Rendered feedback already names them.
+	if rest := completion.ProgramStop.Unstarted; rest.Count > 0 && completion.ProgramStop.Feedback == "" {
+		digest += fmt.Sprintf("\nnot_started_count=%d not_started=%s", rest.Count, rest.First)
+	}
 	if receipt := completion.ProgramReceipt; receipt != nil {
 		if receipt.ProgramID != "" {
 			digest += "\nprogram_id=" + receipt.ProgramID
