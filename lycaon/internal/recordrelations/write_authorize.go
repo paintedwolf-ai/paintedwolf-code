@@ -65,6 +65,9 @@ const (
 	// ReasonReferenceNotFound is also the answer for a row the actor may not
 	// read, so that a refusal does not tell that it exists.
 	ReasonReferenceNotFound WriteRefusalReason = "reference_not_found"
+	// A service refuses a changed worker that is gone, and a bound below zero.
+	ReasonWorkerNotFound      WriteRefusalReason = "worker_not_found"
+	ReasonInvalidResultsAhead WriteRefusalReason = "invalid_results_ahead"
 )
 
 // WriteAttempt is one row a statement wants to write. Policy lives on Reach;
@@ -202,19 +205,15 @@ func (w *WriteSpec) ResolveOperation(
 
 // operationRefusal says why this actor may not use op at all, or nothing.
 func (r Reach) operationRefusal(rel Relation, op WriteOperation) WriteRefusalReason {
-	if r.barredRound(rel, op) {
-		if !r.WriteKinds[rel.Kind] {
-			return ReasonWithheldKind
-		}
-	} else {
+	if !r.barredRound(rel, op) {
 		if r.denies(rel.Kind) {
 			return ReasonRoleDenied
 		}
-		if !r.AllowedWriteKind(rel.Kind) {
+		if !r.AllowedKind(rel.Kind) {
 			return ReasonWithheldKind
 		}
 	}
-	if !r.admitsOperation(op.ID) {
+	if !r.WriteOperations[op.ID] {
 		return ReasonOperationDenied
 	}
 	return ""
@@ -253,6 +252,27 @@ func (r Reach) MayState(rel Relation, form WriteFormKind, cols []string, mode Wr
 				return r.Topology.holds(rule) && reason == ""
 			})
 	})
+}
+
+// Refuses decides again whether a row that was admitted as one operation of rel
+// is open to this actor in mode.
+func (r Reach) Refuses(rel Relation, request WriteRequest, mode WriteMode) error {
+	reason := ReasonUnknownOperation
+	if rel.Write != nil {
+		for _, op := range rel.Write.Operations {
+			if op.ID != request.Operation {
+				continue
+			}
+			if reason = r.operationRefusal(rel, op); reason == "" && !mode.admits(op) {
+				reason = ReasonReadOnlyMode
+			}
+		}
+	}
+	if reason == "" {
+		return nil
+	}
+	id, _ := request.ID.(string)
+	return &RequestInvalidError{Table: string(rel.Name), Reason: string(reason), RowID: id}
 }
 
 func (r Reach) opens(rel Relation, op WriteOperation, mode WriteMode, serves func(service string) bool) bool {

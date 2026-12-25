@@ -3,7 +3,9 @@ package invariants_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -245,8 +247,8 @@ func matrixTopologyCases() []topologyCase {
 // topology ownership facts, and the compiled relation catalog — never calling
 // Reach.AuthorizeWrite.
 func independentWriteOracle(
-	readKinds, writeKinds, deniedKinds map[recordrelations.Kind]bool,
-	allowedOps, deniedOps map[string]bool,
+	readKinds, deniedKinds map[recordrelations.Kind]bool,
+	granted func(recordrelations.WriteOperation) bool,
 	rel recordrelations.Relation,
 	tc topologyCase,
 	form recordrelations.WriteFormKind,
@@ -327,10 +329,10 @@ func independentWriteOracle(
 	if deniedKinds[rel.Kind] && !barredRound && !(coordination && inTopology) {
 		return false, recordrelations.ReasonRoleDenied, nil
 	}
-	if !writeKinds[rel.Kind] || !readKinds[rel.Kind] {
+	if !barredRound && !readKinds[rel.Kind] {
 		return false, recordrelations.ReasonWithheldKind, nil
 	}
-	if deniedOps[matchedOp.ID] || (allowedOps != nil && !allowedOps[matchedOp.ID]) {
+	if !granted(*matchedOp) {
 		return false, recordrelations.ReasonOperationDenied, nil
 	}
 
@@ -434,9 +436,10 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 	contractcheck.FailErr(t, "read v1.0.2 overlay fixture", err)
 	ov, err := sandbox.ParseRecordsOverlay(ovRaw)
 	contractcheck.FailErr(t, "ParseRecordsOverlay", err)
-	narrowedProfile, err := sandbox.NarrowProfileRecords(bundled[0], ov)
+	coordinator := bundled[slices.IndexFunc(bundled, func(p sandbox.ToolProfile) bool { return p.ID == "coordinator" })]
+	narrowedProfile, err := sandbox.NarrowProfileRecords(coordinator, ov)
 	contractcheck.FailErr(t, "NarrowProfileRecords", err)
-	narrowedProfile.ID = bundled[0].ID + "_v102_overlay"
+	narrowedProfile.ID = coordinator.ID + "_v102_overlay"
 
 	profiles := append(slices.Clone(bundled), narrowedProfile)
 	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
@@ -452,25 +455,22 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 				readSet[k] = true
 			}
 		}
-		writeSet := map[recordrelations.Kind]bool{}
-		for _, k := range prof.RecordWrites {
-			if readSet[k] {
-				writeSet[k] = true
-			}
+		// What the profile offers as tools decides, read from its lists.
+		has := func(list []string, tool string) bool {
+			return slices.ContainsFunc(list, func(pattern string) bool {
+				ok, err := path.Match(pattern, tool)
+				contractcheck.FailErr(t, "tool pattern "+pattern, err)
+				return ok
+			})
 		}
-		var allowedOps map[string]bool
-		if prof.RecordWriteOperations != nil {
-			allowedOps = map[string]bool{}
-			for _, op := range prof.RecordWriteOperations {
-				allowedOps[op] = true
+		offered := slices.Collect(maps.Keys(prof.Tools))
+		granted := func(op recordrelations.WriteOperation) bool {
+			if slices.Contains(prof.DenyRecordWriteOperations, op.ID) {
+				return false
 			}
-		}
-		var deniedOps map[string]bool
-		if len(prof.DenyRecordWriteOperations) > 0 {
-			deniedOps = map[string]bool{}
-			for _, op := range prof.DenyRecordWriteOperations {
-				deniedOps[op] = true
-			}
+			return slices.Contains(prof.RecordWriteOperations, op.ID) || slices.ContainsFunc(op.ReleasedTools, func(tool string) bool {
+				return has(offered, tool) && !has(prof.DenyTools, tool)
+			})
 		}
 
 		for _, tc := range topologies {
@@ -524,7 +524,7 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 										continue
 									}
 									cells++
-									wantOK, wantReason, wantOp := independentWriteOracle(readSet, writeSet, denied, allowedOps, deniedOps, rel, tc, form, cols, wctx, mode)
+									wantOK, wantReason, wantOp := independentWriteOracle(readSet, denied, granted, rel, tc, form, cols, wctx, mode)
 									got := reach.AuthorizeWrite(rel, recordrelations.WriteAttempt{
 										Form:      form,
 										Columns:   cols,
@@ -576,9 +576,9 @@ func TestAuthorityMatrixW1RowsAreDecidedOneByOne(t *testing.T) {
 	}
 
 	inFlightWorker := recordrelations.Reach{
-		Kinds:       recordrelations.AllKinds(),
-		WriteKinds:  map[recordrelations.Kind]bool{recordrelations.SessionKind: true, recordrelations.CoordinationKind: true},
-		DeniedKinds: map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true},
+		Kinds:           recordrelations.AllKinds(),
+		WriteOperations: map[string]bool{"shared_findings.insert": true},
+		DeniedKinds:     map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true},
 		Topology: recordrelations.Topology{
 			SessionID:     "sess-w1",
 			RootSessionID: "sess-root-1",

@@ -332,7 +332,10 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	if err := worker.RegisterWorkerCancelTool(b.execution.Host.Registry, cancelDeps); err != nil {
 		return fmt.Errorf("worker_cancel tool: %w", err)
 	}
-	if err := b.bindRecordWrites(worker.NewWorkerRows(taskDeps, cancelDeps, b.workerRuntime.Queue)); err != nil {
+	guard := func(ctx context.Context, sessionID string, args map[string]any, earlier []wire.WorkerTask) error {
+		return b.sessions.Manager.Coordinator.Guards.BeforeWorkerRow(ctx, sessionID, args, earlier)
+	}
+	if err := b.bindRecordWrites(worker.NewWorkerRows(taskDeps, cancelDeps, b.workerRuntime.Queue, guard)); err != nil {
 		return err
 	}
 	b.sessions.Manager.ProjectControl.SetOverlayPromoter(workerMergeSvc)

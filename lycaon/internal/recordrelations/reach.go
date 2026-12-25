@@ -70,16 +70,8 @@ type Reach struct {
 	// Kinds lists the allowed record kinds after profile narrowing and deny rules.
 	// Nil means all five kinds are allowed.
 	Kinds map[Kind]bool
-	// WriteKinds lists the record kinds the profile grants for writes, after
-	// narrowing and overlay translation. Nil or empty grants none. A deny rule is
-	// in DeniedKinds alone.
-	WriteKinds map[Kind]bool
-	// AllowedWriteOperations, when non-nil, narrows authorized writes to the
-	// listed catalog operation IDs within WriteKinds.
-	AllowedWriteOperations map[string]bool
-	// DeniedWriteOperations lists catalog operation IDs explicitly withheld
-	// (for example path_reservations.* from a released handoff_* denial).
-	DeniedWriteOperations map[string]bool
+	// WriteOperations are the catalog operations that the profile grants.
+	WriteOperations map[string]bool
 	// DeniedKinds lists every kind an approval rule denies. A denied kind can be
 	// neither read nor written, except coordination inside an open topology:
 	// there the rule bars only new rounds.
@@ -131,29 +123,6 @@ func (r Reach) AllowedKind(k Kind) bool {
 		return ValidKind(k)
 	}
 	return r.Kinds[k]
-}
-
-// AllowedWriteKind reports whether k is within this actor's effective write
-// kind set. A writer must always be able to read the kind it writes, and an
-// absent write grant confers no write authority.
-func (r Reach) AllowedWriteKind(k Kind) bool {
-	if !r.AllowedKind(k) {
-		return false
-	}
-	return r.WriteKinds[k]
-}
-
-// AllowedWriteOperation reports whether opID on kind k is permitted after
-// kind ceilings, explicit operation allowlists, and operation denials.
-func (r Reach) AllowedWriteOperation(k Kind, opID string) bool {
-	if !r.AllowedWriteKind(k) {
-		return false
-	}
-	return r.admitsOperation(opID)
-}
-
-func (r Reach) admitsOperation(opID string) bool {
-	return !r.DeniedWriteOperations[opID] && (r.AllowedWriteOperations == nil || r.AllowedWriteOperations[opID])
 }
 
 // denies reports whether a rule withdraws kind k from this actor.

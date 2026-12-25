@@ -267,6 +267,14 @@ func TestRecordsStopRecoveryTargetsAndPostCommitSafety(t *testing.T) {
 	if shell.ReadOnly.RecoverySafeAfterCommit() || shell.UnknownObject.RecoverySafeAfterCommit() {
 		t.Fatal("control failed: non-record stops must not be recovery-safe after earlier commits")
 	}
+	for reason, refused := range map[shell.ErrorKind]error{
+		shell.PlanInvalid:       &recordrelations.RequestInvalidError{Table: "workers", Reason: "check_immutable"},
+		shell.DatabaseHostOwned: &recordrelations.HostOwnedError{Table: "workers", Column: "round"},
+	} {
+		if rel, ok := shell.RecoveryTarget(reason, refused); !ok || rel != "workers" {
+			t.Fatalf("%s names relation %q, %t", reason, rel, ok)
+		}
+	}
 	if rel, ok := shell.RecoveryTarget(shell.RecordsReadOnly, nil); !ok || rel != "" {
 		t.Fatalf("RecordsReadOnly RecoveryTarget = (%q, %v), want (\"\", true)", rel, ok)
 	}

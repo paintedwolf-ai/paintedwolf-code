@@ -704,7 +704,8 @@ func (m *gitBranchManager) HeadSHA(ctx context.Context, projectDir string) (stri
 }
 
 func headSHA(ctx context.Context, projectDir string) (string, error) {
-	if sha, err := ReadHeadSHA(projectDir); err == nil && sha != "" {
+	sha, readErr := ReadHeadSHA(projectDir)
+	if readErr == nil && sha != "" {
 		return sha, nil
 	}
 	dir, err := repositoryProjectDir(projectDir)
@@ -716,7 +717,7 @@ func headSHA(ctx context.Context, projectDir string) (string, error) {
 		return "", err
 	}
 	if code != 0 {
-		return "", fmt.Errorf("git rev-parse failed: %s", strings.TrimSpace(string(out)))
+		return "", errors.Join(fmt.Errorf("git rev-parse failed: %s", strings.TrimSpace(string(out))), readErr)
 	}
 	return strings.TrimSpace(string(out)), nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,74 +15,48 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-func TestRecordWritesProfileContractExplicitGrantsAndEmptyPersistence(t *testing.T) {
-	scopes := PathScopeRegistry{}
-
-	// Omitted record_writes is nil and confers NO write kinds (supersedes WD5 default).
-	omitted, err := ParseToolProfile([]byte("id: omitted_writes\ntools:\n  command: sticky\n"), scopes)
-	testutil.FailErr(t, "parse omitted record_writes", err)
-	if omitted.RecordWrites != nil {
-		t.Fatalf("omitted RecordWrites = %v, want nil", omitted.RecordWrites)
+// A profile has the writes that stand for its tools and those it names. Neither
+// a frozen copy nor a live one adds to the other, also after it was stored.
+func TestAProfileGrantsTheWritesOfItsTools(t *testing.T) {
+	parse := func(body string) ToolProfile {
+		t.Helper()
+		p, err := ParseToolProfile([]byte("id: custom\n"+body), PathScopeRegistry{})
+		testutil.FailErr(t, "parse "+body, err)
+		raw, err := json.Marshal(p)
+		testutil.FailErr(t, "store "+body, err)
+		var stored ToolProfile
+		testutil.FailErr(t, "read "+body, json.Unmarshal(raw, &stored))
+		return cloneToolProfiles([]ToolProfile{stored})[0]
 	}
-
-	// Explicit empty record_writes: [] is non-nil empty and allows zero writes.
-	empty, err := ParseToolProfile([]byte("id: empty_writes\nrecord_writes: []\ntools:\n  command: sticky\n"), scopes)
-	testutil.FailErr(t, "parse empty record_writes", err)
-	if empty.RecordWrites == nil || len(empty.RecordWrites) != 0 {
-		t.Fatalf("empty RecordWrites = %#v, want non-nil empty slice", empty.RecordWrites)
+	const start, stop, ahead = "workers.insert", "workers.stop", "workers.results_ahead"
+	profiles := []struct {
+		body string
+		want []string
+	}{
+		{"tools:\n  command: sticky\n", nil},
+		{"tools:\n  command: sticky\n  task: sticky\n", []string{start}},
+		{"tools:\n  worker_*: sticky\n", []string{stop}},
+		{"tools:\n  task: sticky\n  worker_cancel: sticky\nrecord_write_operations: [workers.results_ahead]\n", []string{start, ahead, stop}},
+		{"tools:\n  task: sticky\n  worker_cancel: sticky\ndeny_tools: [task]\n", []string{stop}},
+		{"tools:\n  task: sticky\n  worker_cancel: sticky\ndeny_record_write_operations: [workers.stop]\n", []string{start}},
 	}
-
-	// Explicit grant confers only declared kinds.
-	granted, err := ParseToolProfile([]byte("id: explicit_writes\nrecord_writes: [session, coordination]\ntools:\n  command: sticky\n"), scopes)
-	testutil.FailErr(t, "parse explicit record_writes", err)
-
-	cloned := cloneToolProfiles([]ToolProfile{omitted, empty, granted})
-	if cloned[0].RecordWrites != nil {
-		t.Fatalf("cloned omitted RecordWrites = %#v, want nil", cloned[0].RecordWrites)
+	granted := func(live ToolProfile, frozen *ToolProfile) []string {
+		return slices.Sorted(maps.Keys(ProfileReach(live, frozen, nil, nil, recordrelations.Topology{}).WriteOperations))
 	}
-	if cloned[1].RecordWrites == nil || len(cloned[1].RecordWrites) != 0 {
-		t.Fatalf("cloned empty RecordWrites = %#v, want non-nil empty slice", cloned[1].RecordWrites)
-	}
-
-	rawJSON, err := json.Marshal(empty)
-	testutil.FailErr(t, "json.Marshal empty", err)
-	var restored ToolProfile
-	testutil.FailErr(t, "json.Unmarshal empty", json.Unmarshal(rawJSON, &restored))
-	if restored.RecordWrites == nil || len(restored.RecordWrites) != 0 {
-		t.Fatalf("JSON round-tripped empty RecordWrites = %#v, want non-nil empty slice", restored.RecordWrites)
-	}
-
-	b := NewBoundary(Config{}, []ToolProfile{omitted, empty, granted})
-	ctx := WithSessionID(context.Background(), "s1")
-	for _, id := range []string{"omitted_writes", "empty_writes"} {
-		frozenCtx, err := b.WithToolProfileSnapshot(ctx, id)
-		testutil.FailErr(t, "WithToolProfileSnapshot "+id, err)
-		reach, ok := b.RecordsReach(frozenCtx, "s1", id, nil, nil, recordrelations.Topology{SessionID: "s1"})
-		if !ok {
-			t.Fatalf("RecordsReach returned !ok for %s", id)
+	for _, live := range profiles {
+		if got := granted(parse(live.body), nil); !slices.Equal(got, live.want) {
+			t.Errorf("%s grants %v, want %v", live.body, got, live.want)
 		}
-		for _, k := range recordrelations.Kinds() {
-			if reach.AllowedWriteKind(k) {
-				t.Fatalf("profile %s without explicit write grant allowed %s", id, k)
+		for _, frozen := range profiles {
+			pinned := parse(frozen.body)
+			want := slices.DeleteFunc(slices.Clone(live.want), func(op string) bool { return !slices.Contains(frozen.want, op) })
+			if got := granted(parse(live.body), &pinned); !slices.Equal(got, want) {
+				t.Errorf("%s frozen as %s grants %v, want %v", live.body, frozen.body, got, want)
 			}
 		}
 	}
-
-	reachGranted, ok := b.RecordsReach(ctx, "s1", "explicit_writes", nil, nil, recordrelations.Topology{SessionID: "s1"})
-	if !ok || !reachGranted.AllowedWriteKind(recordrelations.SessionKind) || !reachGranted.AllowedWriteKind(recordrelations.CoordinationKind) {
-		t.Fatalf("explicit_writes reach = %+v, want session and coordination write kinds", reachGranted)
-	}
-
-	// Explicit record_writes outside records must fail at parse.
-	invalid := []string{
-		"id: bad_subset\nrecords: [session]\nrecord_writes: [coordination]\ntools:\n  command: sticky\n",
-		"id: bad_kind\nrecord_writes: [custom]\ntools:\n  command: sticky\n",
-		"id: bad_dup\nrecord_writes: [session, session]\ntools:\n  command: sticky\n",
-	}
-	for _, yml := range invalid {
-		if _, err := ParseToolProfile([]byte(yml), scopes); err == nil {
-			t.Errorf("ParseToolProfile accepted invalid record_writes YAML:\n%s", yml)
-		}
+	if _, err := ParseToolProfile([]byte("id: custom\nrecord_write_operations: [workers.unknown]\n"), PathScopeRegistry{}); err == nil {
+		t.Error("a profile may grant an operation that no relation has")
 	}
 }
 
@@ -92,7 +67,7 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 	ov, err := ParseRecordsOverlay(raw)
 	testutil.FailErr(t, "ParseRecordsOverlay", err)
 
-	base, err := ParseToolProfile([]byte("id: worker_base\nrecord_writes: [session, coordination]\ntools:\n  command: sticky\n"), PathScopeRegistry{})
+	base, err := ParseToolProfile([]byte("id: worker_base\ntools:\n  command: sticky\n  record_finding: sticky\n  delegate_dispatch: sticky\n  complete_leg: sticky\n"), PathScopeRegistry{})
 	testutil.FailErr(t, "ParseToolProfile", err)
 
 	// Fixture catalog declaring ReleasedTools directly on WriteOperation (no hand list):
@@ -139,14 +114,11 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 	if !ok {
 		t.Fatal("RecordsReach returned !ok")
 	}
-	if reach.AllowedWriteOperation(recordrelations.CoordinationKind, "path_reservations.reserve") ||
-		reach.AllowedWriteOperation(recordrelations.CoordinationKind, "path_reservations.release") ||
-		reach.AllowedWriteOperation(recordrelations.CoordinationKind, "workers.insert") {
-		t.Fatal("v1.0.2 overlay failed to withhold path_reservations.* and workers.insert")
+	if got := slices.Collect(maps.Keys(reach.WriteOperations)); !slices.Equal(got, []string{"shared_findings.insert"}) {
+		t.Fatalf("frozen overlay leaves %v, want only shared_findings.insert", got)
 	}
-	if !reach.AllowedWriteOperation(recordrelations.CoordinationKind, "deliveries.insert") ||
-		!reach.AllowedWriteOperation(recordrelations.CoordinationKind, "shared_findings.insert") {
-		t.Fatal("v1.0.2 overlay unexpectedly removed deliveries.insert or shared_findings.insert")
+	if got := narrowed.writeOperations(catalog); !got["deliveries.insert"] || got["path_reservations.reserve"] || got["workers.insert"] {
+		t.Fatalf("overlay leaves %v of the fixture catalog", got)
 	}
 
 	// Frozen v1.0.2 inventory excludes post-v1.0.2 preview tools from wildcard expansion.
@@ -257,39 +229,44 @@ func TestAProfileCanDenyEachCommand(t *testing.T) {
 	}
 }
 
-// v1.0.2 loaded a profile whatever names it denied, so an installed one still
-// loads, and its other denials hold.
-func TestAnInstalledProfileLoadsWithAnUnknownDenial(t *testing.T) {
-	profiles, err := LoadToolProfilesWithCatalog(packCatalog(t, map[string]string{
-		"tools/profiles/custom.yaml": "id: custom\nrecord_writes: [coordination]\ntools:\n  command: true\ndeny_tools: [no_such_tool, no_such_*, pytest, task]\n",
-	}))
+// A denial that names nothing would deny nothing without a word, so the profile
+// does not load.
+func TestAnInstalledProfileNamesWhatItDenies(t *testing.T) {
+	load := func(denied string) ([]ToolProfile, error) {
+		return LoadToolProfilesWithCatalog(packCatalog(t, map[string]string{
+			"tools/profiles/custom.yaml": "id: custom\ntools:\n  command: true\n  task: true\n  worker_cancel: true\ndeny_tools: [" + denied + "]\n",
+		}))
+	}
+	for _, unknown := range []string{"no_such_tool", "no_such_*"} {
+		_, err := load("pytest, " + unknown)
+		var refused *OverlayTranslationError
+		if !errors.As(err, &refused) || refused.Selector != unknown || refused.Reason != OverlayErrUnknownSelector {
+			t.Errorf("deny %s = %v, want it named as unknown", unknown, err)
+		}
+	}
+	profiles, err := load("pytest, task")
 	testutil.FailErr(t, "load profiles", err)
-	if len(profiles) != 1 {
+	if len(profiles) != 1 || !profiles[0].ToolDenied("pytest") {
 		t.Fatalf("profiles = %+v, want the installed one", profiles)
 	}
-	custom := profiles[0]
-	if !custom.ToolDenied("no_such_tool") || !custom.ToolDenied("pytest") {
-		t.Errorf("denials = %v", custom.DenyTools)
-	}
-	if !slices.Contains(custom.DenyRecordWriteOperations, "workers.insert") {
-		t.Errorf("denied operations = %v, want those of task", custom.DenyRecordWriteOperations)
+	if got := slices.Collect(maps.Keys(profiles[0].WriteOperations())); !slices.Equal(got, []string{"workers.stop"}) {
+		t.Errorf("writes = %v, want only the stop that worker_cancel stands for", got)
 	}
 }
 
-func TestRecordsOverlayCannotWiden(t *testing.T) {
-	base, err := ParseToolProfile([]byte("id: narrow_base\nrecords: [session, coordination]\nrecord_writes: [session]\nrecord_write_operations: [shared_findings.insert]\ntools:\n  command: sticky\n"), PathScopeRegistry{})
+// What an overlay lists and a profile does not have is not added, and the rest
+// of the list still holds.
+func TestRecordsOverlayOnlyNarrows(t *testing.T) {
+	base, err := ParseToolProfile([]byte("id: narrow_base\nrecords: [session, coordination]\ntools:\n  task: sticky\n  worker_cancel: sticky\n"), PathScopeRegistry{})
 	testutil.FailErr(t, "ParseToolProfile", err)
-
-	// Adding coordination to record_writes (even though coordination is in records) must fail.
-	widenWrite, err := ParseRecordsOverlay([]byte("record_writes: [session, coordination]\n"))
+	overlay, err := ParseRecordsOverlay([]byte("records: [coordination, root]\nrecord_write_operations: [workers.stop, shared_findings.insert]\n"))
 	testutil.FailErr(t, "ParseRecordsOverlay", err)
-	if _, err := NarrowProfileRecords(base, widenWrite); err == nil {
-		t.Fatal("NarrowProfileRecords allowed overlay to add coordination to record_writes")
+	narrowed, err := NarrowProfileRecords(base, overlay)
+	testutil.FailErr(t, "NarrowProfileRecords", err)
+	if !slices.Equal(narrowed.Records, []recordrelations.Kind{recordrelations.CoordinationKind}) {
+		t.Errorf("records = %v, want what both have", narrowed.Records)
 	}
-
-	widenRead, err := ParseRecordsOverlay([]byte("records: [session, coordination, root]\n"))
-	testutil.FailErr(t, "ParseRecordsOverlay", err)
-	if _, err := NarrowProfileRecords(base, widenRead); err == nil {
-		t.Fatal("NarrowProfileRecords allowed overlay to add root to records")
+	if got := slices.Collect(maps.Keys(narrowed.WriteOperations())); !slices.Equal(got, []string{"workers.stop"}) {
+		t.Errorf("writes = %v, want what both have", got)
 	}
 }

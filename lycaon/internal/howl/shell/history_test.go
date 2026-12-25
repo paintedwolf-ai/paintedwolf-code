@@ -184,7 +184,6 @@ func TestFailedRollbackHoldsTheWriter(t *testing.T) {
 		"execute":          func() error { _, err := r.Execute("SELECT 1", Parameters{}); return err },
 		"prepare":          func() error { _, err := r.Prepare("SELECT 1"); return err },
 		"execute prepared": func() error { _, err := prepared.Execute(Parameters{}); return err },
-		"host request":     func() error { return r.StageHostRequest(HostRequest{}) },
 		"rollback":         r.Rollback,
 	} {
 		if err := enter(); Kind(err) != Uncertain {

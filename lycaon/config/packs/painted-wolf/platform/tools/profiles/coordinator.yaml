@@ -1,7 +1,7 @@
 id: coordinator
 description: Coordinator tools — orchestration, scoped inline work, and worker integration
 command_effects: [read_only, mutation, external_exec, network_egress]
-record_writes: [session, coordination]
+record_write_operations: [workers.results_ahead]
 merge_reconcile_writes: true
 tools:
   code_rewrite: true

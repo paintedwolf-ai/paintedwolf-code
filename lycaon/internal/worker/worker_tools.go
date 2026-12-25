@@ -61,7 +61,11 @@ func RegisterWorkerTools(reg *tools.DefaultRegistry, deps WorkerToolDeps) error 
 }
 
 func coordinatorActor(tctx tools.ToolContext) workerrecords.Actor {
-	id := strings.TrimSpace(tctx.Identity.SessionID)
+	return sessionCoordinator(tctx.Identity.SessionID)
+}
+
+func sessionCoordinator(sessionID string) workerrecords.Actor {
+	id := strings.TrimSpace(sessionID)
 	return workerrecords.Actor{SessionID: id, Role: workerrecords.RoleCoordinator, PrincipalID: id}
 }
 

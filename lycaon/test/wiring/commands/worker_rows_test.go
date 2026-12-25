@@ -2,12 +2,20 @@ package commands
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/editorturn"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/promptinput"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/turnkind"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -137,6 +145,88 @@ func TestRowsThatStartWorkersFollowTheTaskRules(t *testing.T) {
 	}
 }
 
+// An editor action has a profile without the tools for workers, so its rows
+// neither start a worker nor stop one of the same chat.
+func TestAnEditorActionWritesNoWorkers(t *testing.T) {
+	p := newProgramHost(t)
+	s := p.startsWorkers(t, insertsWorkers("path-explorer", readScope, "one"), wire.CreateSessionRequest{},
+		"  - category: tool\n    pattern: task\n    effect: allow\n  - category: tool\n    pattern: worker_cancel\n    effect: allow\n")
+	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
+	if got := s.startedWorkers(t); !slices.Equal(got, []string{"one"}) {
+		t.Fatalf("the chat itself started %v: %s", got, s.toolText(t))
+	}
+
+	boundary, ok := editorturn.PresetBoundaryFor(wire.EditorActionPresetEditFile)
+	if !ok {
+		t.Fatal("the edit action has no boundary")
+	}
+	for id, program := range map[string]string{
+		"start": insertsWorkers("path-explorer", readScope, "two"),
+		"stop":  `sqlite3 "$db/records.db" "UPDATE workers SET stop = 'requested' WHERE name = 'one'"`,
+	} {
+		p.models.use(s.session, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
+			Pattern:      "edit with " + id,
+			ToolCalls:    []llm.MockToolCall{{ID: id, Name: "command", Args: map[string]any{"command": program}}},
+			FollowUpText: "Done.",
+		}}}))
+		_, err := s.h.Sessions.Manager.Submissions.Input(t.Context(), s.session, promptinput.Input{
+			TurnKind: turnkind.User, Text: "edit with " + id, ToolProfile: boundary.ToolProfile, WritePinGlobs: boundary.WritePins("notes.txt"),
+		})
+		testutil.FailErr(t, id, err)
+		if got := s.toolTextOf(t, id); !strings.Contains(got, string(recordrelations.ReasonOperationDenied)) {
+			t.Errorf("%s is not refused as an operation this turn does not have: %s", id, got)
+		}
+	}
+	if got := s.startedWorkers(t); !slices.Equal(got, []string{"one"}) {
+		t.Errorf("workers = %v, want only the one that the chat started", got)
+	}
+}
+
+// What the person changes while the card is open holds for the start that they
+// then approve.
+func TestAnApprovedStartFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
+	p := newProgramHost(t)
+	for name, c := range map[string]struct {
+		change func(*testing.T, *commandProgramSession)
+		code   string
+	}{
+		"the chat turns to Ask": {
+			change: func(t *testing.T, s *commandProgramSession) {
+				_, err := s.h.Store.Sessions.SetMode(t.Context(), s.session, wire.SessionModeAsk)
+				testutil.FailErr(t, "turn to Ask", err)
+			},
+			code: policycode.SessionAskModeActive.String(),
+		},
+		"a rule denies coordination": {
+			change: func(t *testing.T, s *commandProgramSession) {
+				rules := "rules:\n  - category: records\n    pattern: coordination\n    effect: deny\n" + askForTask
+				testutil.FailErr(t, "write approvals", os.WriteFile(filepath.Join(settingsoverlay.Dir(s.dir), settingsoverlay.BasenameApprovals), []byte(rules), 0o600))
+			},
+			code: policycode.CoordinationRecordsDenied.String(),
+		},
+		"the project denies the tool": {
+			change: func(t *testing.T, s *commandProgramSession) {
+				testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(settingsoverlay.Dir(s.dir), settingsoverlay.BasenameRecordsOverlay), []byte("deny_tools: [task]\n"), 0o600))
+			},
+			code: string(recordrelations.ReasonOperationDenied),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := p.startsWorkers(t, insertsWorkers("implementer", `{"mode":"write","paths":["notes.txt"]}`, "one"), wire.CreateSessionRequest{}, askForTask)
+			checkpoint, done := s.promptUntilApproval(t)
+			c.change(t, s)
+			approveCard(t, s, checkpoint)
+			testutil.FailErr(t, "prompt", <-done)
+			if got := s.startedWorkers(t); len(got) != 0 {
+				t.Errorf("started %v", got)
+			}
+			if got := s.toolText(t); !strings.Contains(got, c.code) {
+				t.Errorf("result does not carry %s: %s", c.code, got)
+			}
+		})
+	}
+}
+
 // Stopping the session while the approval waits starts nothing.
 func TestStopDuringTheApprovalStartsNoWorker(t *testing.T) {
 	p := newProgramHost(t)
@@ -155,10 +245,15 @@ func TestStopDuringTheApprovalStartsNoWorker(t *testing.T) {
 // toolText is what the program's call returned to the model.
 func (s *commandProgramSession) toolText(t *testing.T) string {
 	t.Helper()
+	return s.toolTextOf(t, "program-1")
+}
+
+func (s *commandProgramSession) toolTextOf(t *testing.T, callID string) string {
+	t.Helper()
 	msgs, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
 	testutil.FailErr(t, "read transcript", err)
 	for _, msg := range msgs {
-		if msg.ToolResult != nil && msg.ToolResult.ToolCallID == "program-1" {
+		if msg.ToolResult != nil && msg.ToolResult.ToolCallID == callID {
 			return msg.ToolResult.Content
 		}
 	}

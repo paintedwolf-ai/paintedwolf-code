@@ -6,9 +6,34 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
+
+// changeRefusals names the fact that explains each reason a change to host
+// records is refused for.
+var changeRefusals = map[recordrelations.WriteRefusalReason]string{
+	recordrelations.ReasonWithheldKind:        "change_not_permitted",
+	recordrelations.ReasonRoleDenied:          "change_not_permitted",
+	recordrelations.ReasonOperationDenied:     "change_not_permitted",
+	recordrelations.ReasonReadOnlyRelation:    "change_not_permitted",
+	recordrelations.ReasonReadOnlyMode:        "change_in_ask_mode",
+	recordrelations.ReasonContextNotAllowed:   "change_in_background",
+	recordrelations.ReasonSchemaProtected:     "change_by_schema_object",
+	recordrelations.ReasonConflictClause:      "change_conflict_clause",
+	recordrelations.ReasonFormNotAllowed:      "change_form_refused",
+	recordrelations.ReasonRowsArePermanent:    "change_form_refused",
+	recordrelations.ReasonCheckImmutable:      "change_form_refused",
+	recordrelations.ReasonColumnNotAllowed:    "change_value_refused",
+	recordrelations.ReasonUnknownOperation:    "change_value_refused",
+	recordrelations.ReasonOperationAmbiguous:  "change_value_refused",
+	recordrelations.ReasonInvalidResultsAhead: "change_value_refused",
+	recordrelations.ReasonNotOwnWorker:        "change_row_unknown",
+	recordrelations.ReasonReferenceNotFound:   "change_row_unknown",
+	recordrelations.ReasonWorkerNotFound:      "change_row_unknown",
+	recordcommits.ReasonStopped:               "change_after_stop",
+}
 
 // DatabaseStop attributes only this invocation. No replay or target is
 // offered from historical state. The enclosing program owns other effects.
@@ -133,9 +158,16 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		if invalid, ok := shell.PlanInvalidRefusal(err); ok {
 			if invalid.Table != "" {
 				data["database_relation"] = invalid.Table
+				if rel, ok := recordrelations.Lookup(invalid.Table); ok {
+					data["database_accepts"] = rel.Write.Statements()
+				}
 			}
 			if invalid.Reason != "" {
-				data["plan_reason"] = invalid.Reason
+				if fact, ok := changeRefusals[recordrelations.WriteRefusalReason(invalid.Reason)]; ok {
+					data[fact] = true
+				} else {
+					data["plan_reason"] = invalid.Reason
+				}
 			}
 			if invalid.RowID != "" {
 				data["plan_row_id"] = invalid.RowID

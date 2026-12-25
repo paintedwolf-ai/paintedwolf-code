@@ -196,6 +196,22 @@ func TestTranscriptPageProjectsToolStepWithoutChangingModelHistory(t *testing.T)
 	}
 }
 
+// A worker that is given copied text has read text this app did not author, also
+// when its coordinator's record does not say so yet.
+func TestAWorkerGivenCopiedTextHoldsUntrustedContent(t *testing.T) {
+	st := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := session.NewHost(st, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+	parent, err := mgr.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	testutil.FailErr(t, "create coordinator", err)
+	for _, copied := range []bool{false, true} {
+		child, err := mgr.Workers.SpawnChild(t.Context(), parent.ID, api.SpawnChildRequest{AgentType: orchestration.ProfileImplementer, Prompt: "look", Copied: copied})
+		testutil.FailErr(t, "spawn", err)
+		if got := st.Evidence.SessionUntrustedContent(child.ID); got != copied {
+			t.Errorf("copied = %t: the worker holds untrusted content = %t", copied, got)
+		}
+	}
+}
+
 func TestSessionUntrustedContentFreshIsClean(t *testing.T) {
 	ctx := context.Background()
 	store := storetest.New(t, testdbseed.DefaultProjectID)

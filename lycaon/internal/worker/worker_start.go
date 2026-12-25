@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -62,9 +63,15 @@ type PreparedStart struct {
 	Subject *workerrecords.ReviewSubject
 	// Review is what a workflow review task reviews.
 	Review *reviewcoverage.Reservation
+	// Copied says that the assignment holds text the coordinator copied.
+	Copied bool
 
-	actor workerrecords.Actor
-	opID  string
+	opID string
+}
+
+// actor is the coordinator that starts the worker.
+func (p PreparedStart) actor() workerrecords.Actor {
+	return sessionCoordinator(p.Task.ParentSessionID)
 }
 
 // PlannedWorker is a planned worker and what its start changes about it.
@@ -176,7 +183,6 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 			SourceArgsDigest: req.digest,
 		},
 		Subject: subject,
-		actor:   coordinatorActor(tctx),
 		opID:    "task:" + strings.TrimSpace(tctx.Identity.SessionID) + ":" + call,
 	}
 	if req.row != "" {
@@ -282,15 +288,18 @@ func (s *WorkerStarts) completeWorker(ctx context.Context, req StartRequest, nam
 		p.New.ScopeMode = workerrecords.ScopeWrite
 	}
 	if root := strings.TrimSpace(task.PrimaryRootPath()); root != "" && s.deps.HeadSHA != nil {
-		if sha, err := s.deps.HeadSHA.HeadSHA(ctx, root); err == nil {
-			p.New.BaseSHA = strings.TrimSpace(sha)
+		// A folder without Git, or without a commit yet, has no base.
+		sha, err := s.deps.HeadSHA.HeadSHA(ctx, root)
+		if err != nil && !errors.Is(err, git.ErrNotRepository) && !errors.Is(err, git.ErrRefNotFound) {
+			return fmt.Errorf("read the commit that the worker starts from: %w", err)
 		}
+		p.New.BaseSHA = strings.TrimSpace(sha)
 	}
 	if task.WorkflowRunID == "" || task.WorkflowWorkID == "" {
 		return nil
 	}
 	var err error
-	p.Replaces, err = s.deps.Plan.SettledWorkflowWorker(ctx, p.actor, task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID)
+	p.Replaces, err = s.deps.Plan.SettledWorkflowWorker(ctx, p.actor(), task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID)
 	return err
 }
 
@@ -304,14 +313,14 @@ func (s *WorkerStarts) Start(ctx context.Context, p PreparedStart) (StartedWorke
 	})
 	var prior *AlreadyStartedError
 	if errors.As(err, &prior) {
-		return s.alreadyStarted(ctx, p.actor, prior.Task)
+		return s.alreadyStarted(ctx, p.actor(), prior.Task)
 	}
 	if err != nil {
 		return StartedWorker{}, err
 	}
 	if p.Subject != nil {
-		s.deps.Reviews.ReviewStarted(p.actor, *p.Subject)
-		started.Reviewed = resultWorkerState(ctx, s.deps.Reviews, p.actor, p.Subject.ResultID)
+		s.deps.Reviews.ReviewStarted(p.actor(), *p.Subject)
+		started.Reviewed = resultWorkerState(ctx, s.deps.Reviews, p.actor(), p.Subject.ResultID)
 	}
 	return started, nil
 }
@@ -329,6 +338,11 @@ func (s *WorkerStarts) StartTx(ctx context.Context, tx *sql.Tx, p PreparedStart)
 	w, err := startingWorker(ctx, records, p)
 	if err != nil {
 		return StartedRound{}, err
+	}
+	if p.Copied {
+		if err := records.MarkTextCopied(ctx, p.actor(), p.op("copied"), w.WorkerID); err != nil {
+			return StartedRound{}, err
+		}
 	}
 	if p.Review != nil {
 		if err := s.deps.Workflow.RecordReviewTx(ctx, tx, *p.Review); err != nil {
@@ -351,12 +365,12 @@ func (s *WorkerStarts) StartTx(ctx context.Context, tx *sql.Tx, p PreparedStart)
 			return StartedRound{}, err
 		}
 	}
-	round, err := records.AdmitRound(ctx, p.actor, p.op("round"), w.WorkerID, spec)
+	round, err := records.AdmitRound(ctx, p.actor(), p.op("round"), w.WorkerID, spec)
 	if err != nil {
 		return StartedRound{}, err
 	}
 	if p.Subject != nil {
-		if err := s.deps.Reviews.AccountReviewedTx(ctx, tx, p.actor, p.op("review"), *p.Subject); err != nil {
+		if err := s.deps.Reviews.AccountReviewedTx(ctx, tx, p.actor(), p.op("review"), *p.Subject); err != nil {
 			return StartedRound{}, err
 		}
 	}
@@ -367,23 +381,23 @@ func (s *WorkerStarts) StartTx(ctx context.Context, tx *sql.Tx, p PreparedStart)
 func startingWorker(ctx context.Context, records *workerrecords.Store, p PreparedStart) (workerrecords.WorkerReceipt, error) {
 	if planned := p.Planned; planned != nil {
 		if planned.Charter != nil {
-			if _, err := records.SetCharter(ctx, p.actor, p.op("brief"), planned.ID, *planned.Charter); err != nil {
+			if _, err := records.SetCharter(ctx, p.actor(), p.op("brief"), planned.ID, *planned.Charter); err != nil {
 				return workerrecords.WorkerReceipt{}, err
 			}
 		}
 		if planned.ResultsAhead != nil {
-			if _, err := records.SetResultsAhead(ctx, p.actor, p.op("results_ahead"), planned.ID, *planned.ResultsAhead); err != nil {
+			if _, err := records.SetResultsAhead(ctx, p.actor(), p.op("results_ahead"), planned.ID, *planned.ResultsAhead); err != nil {
 				return workerrecords.WorkerReceipt{}, err
 			}
 		}
 		return workerrecords.WorkerReceipt{WorkerID: planned.ID, Name: planned.Name}, nil
 	}
 	if p.Replaces != "" {
-		if _, err := records.Close(ctx, p.actor, p.op("supersede"), p.Replaces, workerrecords.CloseSuperseded); err != nil {
+		if _, err := records.Close(ctx, p.actor(), p.op("supersede"), p.Replaces, workerrecords.CloseSuperseded); err != nil {
 			return workerrecords.WorkerReceipt{}, err
 		}
 	}
-	w, err := records.CreateWorker(ctx, p.actor, p.op("worker"), p.New)
+	w, err := records.CreateWorker(ctx, p.actor(), p.op("worker"), p.New)
 	if errors.Is(err, workerrecords.ErrNameTaken) {
 		return w, &toolrejection.ToolReject{Code: policycode.TaskWorkerNameTaken, Data: map[string]any{"tool": "task", "worker": p.New.Name}}
 	}

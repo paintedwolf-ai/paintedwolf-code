@@ -168,33 +168,3 @@ func (s *Store) setAside(ctx context.Context, r Record, reason SetAside) error {
 		SetAside: string(reason), SessionID: r.SessionID, OperationID: r.OperationID, Position: r.Position, State: string(r.State), Fence: r.fence,
 	}))
 }
-
-// ErrNotSetAside reports a record that recovery can still settle, or that is
-// already settled.
-var ErrNotSetAside = errors.New("record commit is not set aside")
-
-// Discard ends a record that was set aside, for a person who decided that its
-// undecided requests must not run.
-func (s *Store) Discard(ctx context.Context, k Key, by string) (Record, error) {
-	r, found, err := fetch(ctx, s.queries, k)
-	if err != nil {
-		return Record{}, err
-	}
-	if !found || r.SetAside == "" {
-		return Record{}, ErrNotSetAside
-	}
-	next := r
-	next.State, next.SetAside = Settled, ""
-	discarded := &Outcome{Status: StatusDiscarded, Reason: string(r.SetAside), By: by}
-	if r.State == Prepared && r.commitPart {
-		next.CommitOutcome = discarded
-	}
-	if r.endPart {
-		next.EndOutcome = discarded
-	}
-	defer s.announce()
-	if err := decide(ctx, s.queries, r, next); err != nil {
-		return Record{}, err
-	}
-	return next, nil
-}

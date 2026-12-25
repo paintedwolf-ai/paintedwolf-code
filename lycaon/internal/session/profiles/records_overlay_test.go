@@ -68,15 +68,15 @@ func TestProjectLoaderRecordsOverlayPersistenceAndFrozenLiveIntersection(t *test
 		out := svc.ConstrainSessionProfiles(context.Background(), sess, bundled)
 		b := sandbox.NewBoundary(sandbox.Config{}, out)
 		reach, ok := b.RecordsReach(context.Background(), sess.ID, "implement", nil, nil, workerTopo)
-		if !ok || !reach.AllowedWriteOperation(recordrelations.CoordinationKind, "shared_findings.insert") {
+		if !ok || !reach.WriteOperations["shared_findings.insert"] {
 			t.Fatalf("omitted overlay reach = %+v, want shared_findings.insert allowed", reach)
 		}
 	})
 
-	t.Run("empty_record_writes_survives_frozen_live_intersection", func(t *testing.T) {
+	t.Run("no_operations_survives_frozen_live_intersection", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
-		writeRecordsOverlayFile(t, dir, "record_writes: []\n")
+		writeRecordsOverlayFile(t, dir, "record_write_operations: []\n")
 		svc, sess := newProjectOverlayService(t, dir)
 		narrowed := svc.ConstrainSessionProfiles(context.Background(), sess, bundled)
 
@@ -91,10 +91,8 @@ func TestProjectLoaderRecordsOverlayPersistenceAndFrozenLiveIntersection(t *test
 		if !ok {
 			t.Fatal("RecordsReach returned !ok")
 		}
-		for _, k := range recordrelations.Kinds() {
-			if reach.AllowedWriteKind(k) {
-				t.Fatalf("frozen empty record_writes allowed %s after live widening", k)
-			}
+		if len(reach.WriteOperations) != 0 {
+			t.Fatalf("a profile frozen without writes has %v after the live one widened", reach.WriteOperations)
 		}
 	})
 
@@ -110,15 +108,15 @@ func TestProjectLoaderRecordsOverlayPersistenceAndFrozenLiveIntersection(t *test
 		if !ok {
 			t.Fatal("RecordsReach returned !ok")
 		}
-		if reach.AllowedWriteOperation(recordrelations.CoordinationKind, "shared_findings.insert") {
+		if reach.WriteOperations["shared_findings.insert"] {
 			t.Fatal("record_* glob overlay must deny shared_findings.insert")
 		}
-		if !reach.AllowedWriteKind(recordrelations.SessionKind) || !reach.AllowedWriteKind(recordrelations.CoordinationKind) {
-			t.Fatalf("record_* glob overlay should keep kind ceilings: %+v", reach)
+		if !reach.Kinds[recordrelations.CoordinationKind] {
+			t.Fatalf("a denied write took the reading away: %+v", reach)
 		}
 	})
 
-	t.Run("unrelated_live_denial_preserves_record_writes", func(t *testing.T) {
+	t.Run("unrelated_live_denial_preserves_operations", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 		writeRecordsOverlayFile(t, dir, "deny_tools:\n  - web_search\n")
@@ -137,7 +135,7 @@ func TestProjectLoaderRecordsOverlayPersistenceAndFrozenLiveIntersection(t *test
 		}
 		b := sandbox.NewBoundary(sandbox.Config{}, narrowed)
 		reach, ok := b.RecordsReach(context.Background(), sess.ID, "implement", nil, nil, workerTopo)
-		if !ok || !reach.AllowedWriteOperation(recordrelations.CoordinationKind, "shared_findings.insert") {
+		if !ok || !reach.WriteOperations["shared_findings.insert"] {
 			t.Fatalf("unrelated denial web_search unexpectedly narrowed shared_findings.insert: %+v", reach)
 		}
 	})
@@ -161,7 +159,7 @@ func TestProjectLoaderRecordsOverlayPersistenceAndFrozenLiveIntersection(t *test
 		if !ok {
 			t.Fatal("RecordsReach returned !ok")
 		}
-		if reach.AllowedWriteKind(recordrelations.SessionKind) || reach.AllowedWriteKind(recordrelations.CoordinationKind) {
+		if len(reach.WriteOperations) != 0 {
 			t.Fatalf("invalid overlay did not fail closed on record writes: %+v", reach)
 		}
 	})
