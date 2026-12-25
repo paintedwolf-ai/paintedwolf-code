@@ -40,6 +40,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -250,103 +251,44 @@ func (f *replayFixture) mountHostServices() {
 	f.settlement.SetProgress(f.progressStore)
 }
 
-func (f *replayFixture) createWorker(name, childID string) workerrecords.Worker {
+// startWorker sends a worker its round, opens its chat and claims the job.
+func (f *replayFixture) startWorker(name, jobID string) *api.WorkerTask {
 	f.t.Helper()
-	now := f.clock.Now().UTC().Format(time.RFC3339Nano)
-	_, err := f.sqlDB.ExecContext(f.t.Context(), `INSERT OR IGNORE INTO sessions (
-		id, project_id, owner_person_id, posture, status, parent_session_id, created_at, activity_at, updated_at, root_session_id, mode
-	) VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', ?, ?, ?, ?, ?, NULL)`,
-		childID, f.projectID, f.sess.ID, now, now, now, f.sess.ID)
-	testutil.FailErr(f.t, "seed child session "+childID, err)
-	rec, err := f.records.CreateWorker(f.t.Context(), f.actor, workerrecords.Op{ID: "create-" + name}, workerrecords.WorkerSpec{
-		Name:           name,
-		AgentType:      "repo-researcher",
-		ScopeMode:      "read",
-		ChildSessionID: childID,
+	workerseed.Send(f.t, f.sqlDB, f.queue, api.WorkerTask{
+		ID: jobID, ParentSessionID: f.sess.ID, WorkerName: name, AgentType: "repo-researcher",
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkspaceRootID: f.rootID, WorkspacePath: f.workspaceDir,
+		Prompt: "synthetic task " + jobID, Brief: "synthetic brief " + jobID,
 	})
-	testutil.FailErr(f.t, "create worker "+name, err)
-	return workerrecords.Worker{
-		ID:             rec.WorkerID,
-		Name:           rec.Name,
-		ChildSessionID: childID,
-		AgentType:      "repo-researcher",
-		ScopeMode:      "read",
-	}
+	workerseed.OpenChat(f.t, f.sqlDB, f.queue, jobID)
+	return workerseed.Claim(f.t, f.queue, jobID)
 }
 
-func (f *replayFixture) admitRound(w workerrecords.Worker, jobID, opID string, status api.WorkerStatus) int64 {
+func (f *replayFixture) parkWorker(name, jobID string) {
 	f.t.Helper()
-	readScope := api.TaskScope{Mode: "read"}
-	id, err := f.queue.Enqueue(f.t.Context(), api.WorkerTask{
-		ID:              jobID,
-		ProjectID:       f.projectID,
-		ParentSessionID: f.sess.ID,
-		ChildSessionID:  w.ChildSessionID,
-		AgentType:       w.AgentType,
-		Status:          status,
-		ExecutionTarget: api.ExecutionTargetLocal,
-		Scope:           &readScope,
-		WorkspaceRootID: f.rootID,
-		WorkspacePath:   f.workspaceDir,
-		Prompt:          "synthetic task " + jobID,
-		Brief:           "synthetic brief " + jobID,
-	})
-	testutil.FailErr(f.t, "enqueue "+jobID, err)
-	if status != api.WorkerStatusPending {
-		_, err = f.sqlDB.ExecContext(f.t.Context(), `UPDATE worker_jobs SET status = ? WHERE id = ?`, string(status), id)
-		testutil.FailErr(f.t, "set status "+jobID, err)
-	}
-	round, err := f.records.AdmitRound(f.t.Context(), f.actor, workerrecords.Op{ID: opID}, w.ID, workerrecords.RoundSpec{
-		JobID:           id,
-		ExecutionTarget: "local",
-	})
-	testutil.FailErr(f.t, "admit round "+jobID, err)
-	f.bumpParentGen()
-	return round.Ordinal
+	workerseed.Reach(f.t, f.sqlDB, f.queue, f.startWorker(name, jobID), api.WorkerStatusWaiting)
 }
 
-func (f *replayFixture) settleRound(w workerrecords.Worker, ordinal int64, jobID, legStatus string, deliver bool) string {
+// settle ends a claimed job, delivers its outcome and returns the result id.
+func (f *replayFixture) settle(claimed *api.WorkerTask, legStatus string) string {
 	f.t.Helper()
-	now := f.clock.Now().UTC().Format(time.RFC3339Nano)
-	resultID := "res-" + jobID
-	raw, err := json.Marshal(api.WorkerResult{
+	round := workerseed.Finish(f.t, f.sqlDB, f.queue, claimed, api.WorkerResult{
 		Status:           string(api.WorkerStatusComplete),
 		Summary:          "synthetic " + legStatus + " outcome",
 		CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(legStatus), Brief: "synthetic " + legStatus},
 	})
-	testutil.FailErr(f.t, "marshal worker result", err)
-	resStr := string(raw)
-	_, err = f.sqlDB.ExecContext(f.t.Context(),
-		`UPDATE worker_jobs SET status = ?, result_json = ?, completed_at = ? WHERE id = ?`,
-		string(api.WorkerStatusComplete), resStr, now, jobID)
-	testutil.FailErr(f.t, "update worker_jobs terminal "+jobID, err)
-	_, err = f.sqlDB.ExecContext(f.t.Context(),
-		`INSERT INTO worker_results(id, worker_job_id, status, result_json, error, created_at) VALUES(?, ?, ?, ?, '', ?)`,
-		resultID, jobID, string(api.WorkerStatusComplete), resStr, now)
-	testutil.FailErr(f.t, "insert worker_results "+jobID, err)
-	_, err = f.sqlDB.ExecContext(f.t.Context(),
-		`UPDATE worker_rounds SET settled_at = ? WHERE worker_id = ? AND ordinal = ?`,
-		now, w.ID, ordinal)
-	testutil.FailErr(f.t, "settle worker_rounds "+jobID, err)
-	if deliver {
-		testutil.FailErr(f.t, "mark delivered "+jobID, f.queue.MarkOutcomeDelivered(f.t.Context(), jobID))
-	}
-	f.bumpParentGen()
-	return resultID
+	testutil.FailErr(f.t, "mark delivered "+claimed.ID, f.queue.MarkOutcomeDelivered(f.t.Context(), claimed.ID))
+	return round.ResultID
+}
+
+func (f *replayFixture) settleParked(jobID, legStatus string) string {
+	f.t.Helper()
+	return f.settle(workerseed.Resume(f.t, f.sqlDB, f.queue, jobID), legStatus)
 }
 
 func (f *replayFixture) accountResult(resultID, opID string) {
 	f.t.Helper()
 	_, err := f.records.AccountResult(f.t.Context(), f.actor, workerrecords.Op{ID: opID}, resultID)
 	testutil.FailErr(f.t, "account result "+resultID, err)
-	f.bumpParentGen()
-}
-
-func (f *replayFixture) bumpParentGen() {
-	f.t.Helper()
-	_, err := f.sqlDB.ExecContext(f.t.Context(),
-		`UPDATE sessions SET worker_generation = worker_generation + 1 WHERE id = ?`, f.sess.ID)
-	testutil.FailErr(f.t, "bump parent worker_generation", err)
 }
 
 func (f *replayFixture) callWaitAllWorkersIdle(callID string) loopwake.WaitToolResult {
@@ -479,19 +421,19 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 				progress.RowSpec{Label: "Item 1"},
 				progress.RowSpec{Label: "Item 2"},
 			)
-			workers := make([]workerrecords.Worker, c.n)
+			workers := make([]*api.WorkerTask, c.n)
 			jobIDs := make([]string, c.n)
 			resultIDs := make([]string, c.n)
 			anyPartial := false
 			lastSettled := -1
 			for i := range c.n {
-				workers[i] = f.createWorker(fmt.Sprintf("worker-%d", i+1), fmt.Sprintf("child-%d", i+1))
+				name := fmt.Sprintf("worker-%d", i+1)
 				jobIDs[i] = fmt.Sprintf("job-r1-%d", i+1)
-				status := api.WorkerStatusRunning
 				if i == c.parkedAt {
-					status = api.WorkerStatusWaiting
+					f.parkWorker(name, jobIDs[i])
+					continue
 				}
-				f.admitRound(workers[i], jobIDs[i], "admit-"+jobIDs[i], status)
+				workers[i] = f.startWorker(name, jobIDs[i])
 			}
 			for i := range c.n {
 				if i == c.parkedAt {
@@ -499,7 +441,7 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 				}
 				leg := c.legStatus(i)
 				anyPartial = anyPartial || leg == "partial"
-				resultIDs[i] = f.settleRound(workers[i], 1, jobIDs[i], leg, true)
+				resultIDs[i] = f.settle(workers[i], leg)
 				lastSettled = i
 			}
 
@@ -551,7 +493,7 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 			}
 
 			// The parked worker settles: exactly one whole-set wake wins.
-			resultIDs[c.parkedAt] = f.settleRound(workers[c.parkedAt], 1, jobIDs[c.parkedAt], "partial", true)
+			resultIDs[c.parkedAt] = f.settleParked(jobIDs[c.parkedAt], "partial")
 			f.rt.CoordinatorLoop().Cycles.OnWorkerCycleTerminal(ctx, f.sess.ID, jobIDs[c.parkedAt])
 			if wake := f.awaitSingleWake(2 * time.Second); wake.LeaseID != wait.LeaseID || wake.Condition.Kind != "all_workers_idle" {
 				t.Fatalf("whole-set wake = %+v, want the armed lease", wake)
@@ -624,8 +566,7 @@ func TestContinuityReplay_ColdRestartCompactionAndGenuineHold(t *testing.T) {
 		progress.RowSpec{Label: "Step A"},
 		progress.RowSpec{Label: "Step B"},
 	)
-	w1 := f.createWorker("rev-r", "child-r-1")
-	f.admitRound(w1, "job-r-1", "admit-r-1", api.WorkerStatusWaiting) // Parked.
+	f.parkWorker("rev-r", "job-r-1")
 
 	// Cold restart: rebuild all in-memory services over the same SQLite database.
 	f.mountHostServices()
@@ -652,7 +593,7 @@ func TestContinuityReplay_ColdRestartCompactionAndGenuineHold(t *testing.T) {
 	f.pendingUserAsk = false
 
 	// Close out remaining work after restart to confirm clean recovery.
-	res := f.settleRound(w1, 1, "job-r-1", "complete", true)
+	res := f.settleParked("job-r-1", "complete")
 	f.accountResult(res, "acct-r-1")
 	for _, row := range seeded.Rows {
 		progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progress.UpdateRowSpec{
@@ -673,15 +614,12 @@ func TestContinuityReplay_NonReviewDocumentComparisonTransfer(t *testing.T) {
 		progress.RowSpec{Label: "Summarize document B"},
 		progress.RowSpec{Label: "Synthesize comparison"},
 	)
-	docA := f.createWorker("doc-a", "child-doc-a")
-	docB := f.createWorker("doc-b", "child-doc-b")
-	docC := f.createWorker("doc-c", "child-doc-c")
-	f.admitRound(docA, "job-doc-a", "admit-doc-a", api.WorkerStatusRunning)
-	f.admitRound(docB, "job-doc-b", "admit-doc-b", api.WorkerStatusRunning)
-	f.admitRound(docC, "job-doc-c", "admit-doc-c", api.WorkerStatusWaiting) // Delayed lookup.
+	docA := f.startWorker("doc-a", "job-doc-a")
+	docB := f.startWorker("doc-b", "job-doc-b")
+	f.parkWorker("doc-c", "job-doc-c") // Delayed lookup.
 
-	resA := f.settleRound(docA, 1, "job-doc-a", "complete", true)
-	resB := f.settleRound(docB, 1, "job-doc-b", "complete", true)
+	resA := f.settle(docA, "complete")
+	resB := f.settle(docB, "complete")
 	waitRes := f.callWaitAllWorkersIdle("wait-docs")
 	if waitRes.Status != "parked" {
 		t.Fatalf("document comparison wait = %+v, want parked while doc-c lookup is pending", waitRes)
@@ -689,7 +627,7 @@ func TestContinuityReplay_NonReviewDocumentComparisonTransfer(t *testing.T) {
 	f.settlement.Begin(f.sess.ID)
 	testutil.FailErr(t, "finish wait-docs turn", f.settlement.Finish(ctx, f.sess.ID, false, true, ""))
 
-	resC := f.settleRound(docC, 1, "job-doc-c", "complete", true)
+	resC := f.settleParked("job-doc-c", "complete")
 	f.rt.CoordinatorLoop().Cycles.OnWorkerCycleTerminal(ctx, f.sess.ID, "job-doc-c")
 	_ = f.awaitSingleWake(2 * time.Second)
 

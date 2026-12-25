@@ -4,8 +4,10 @@ package workerseed
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -14,6 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+var parkedOn = awaitstore.Condition{Kind: "process_done", Handles: []string{"seeded-command"}}
 
 // Sent names a worker and the job of the round it was sent.
 type Sent struct {
@@ -92,7 +96,8 @@ func Finish(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, claime
 }
 
 // Reach moves a claimed job to status by the transition the product uses. A
-// job is held for an open decision, which needs the worker's chat.
+// job is held for an open decision and parked on a wait, both of which belong
+// to the worker's chat.
 func Reach(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, claimed *api.WorkerTask, status api.WorkerStatus) {
 	t.Helper()
 	var won bool
@@ -103,12 +108,9 @@ func Reach(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, claimed
 	case api.WorkerStatusPending:
 		won, err = queue.Retry(t.Context(), claimed, errors.New("seeded failure"))
 	case api.WorkerStatusWaiting:
-		won, err = queue.Park(t.Context(), claimed)
+		won, err = park(t, database, queue, claimed)
 	case api.WorkerStatusHeld:
-		child := claimed.ChildSessionID
-		if child == "" {
-			child = OpenChat(t, database, queue, claimed.ID).ID
-		}
+		child := chatOf(t, database, queue, claimed)
 		testutil.FailErr(t, "ask for a decision", sessiondecisions.NewSQL(database).Put(t.Context(), api.WorkerDecisionRequest{
 			ChildSessionID: child, WorkerID: claimed.ID, Question: "Proceed?", Options: []string{"continue", "stop"},
 		}))
@@ -123,6 +125,44 @@ func Reach(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, claimed
 		t.Fatalf("no way to reach worker status %q", status)
 	}
 	requireWon(t, "move worker job to "+string(status), won, err)
+}
+
+func park(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, claimed *api.WorkerTask) (bool, error) {
+	t.Helper()
+	_, err := (&awaitstore.Store{DB: database}).Arm(t.Context(), awaitstore.Lease{
+		SessionID: chatOf(t, database, queue, claimed), RootSessionID: claimed.ParentSessionID, ProjectID: claimed.ProjectID,
+		WorkerJobID: claimed.ID, ToolCallID: "wait:" + claimed.ID, ProfileID: "implement",
+		Deadline: time.Now().UTC().Add(time.Hour), Conditions: []awaitstore.Condition{parkedOn},
+	})
+	testutil.FailErr(t, "arm worker wait", err)
+	return queue.Park(t.Context(), claimed)
+}
+
+// Resume ends the wait a parked job is held by and claims the job again.
+func Resume(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, jobID string) *api.WorkerTask {
+	t.Helper()
+	task, found := worker.NewSQLServices(database, 1).Tasks.Get(jobID)
+	if !found {
+		t.Fatalf("worker job %s missing", jobID)
+	}
+	waits := &awaitstore.Store{DB: database}
+	lease, armed, err := waits.ForSession(t.Context(), task.ChildSessionID)
+	if err != nil || !armed {
+		t.Fatalf("read the wait of %s: armed=%t err=%v", jobID, armed, err)
+	}
+	won, err := waits.SettleLease(t.Context(), lease.ID, string(db.WaitLeaseStatusResolved), parkedOn)
+	requireWon(t, "resolve worker wait", won, err)
+	_, err = queue.ResumeReadyWaits(t.Context())
+	testutil.FailErr(t, "resume parked worker", err)
+	return Claim(t, queue, jobID)
+}
+
+func chatOf(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, claimed *api.WorkerTask) string {
+	t.Helper()
+	if claimed.ChildSessionID != "" {
+		return claimed.ChildSessionID
+	}
+	return OpenChat(t, database, queue, claimed.ID).ID
 }
 
 func requireWon(t testing.TB, step string, won bool, err error) {

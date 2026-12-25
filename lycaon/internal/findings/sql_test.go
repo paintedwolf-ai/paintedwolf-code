@@ -12,6 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func newFindingsStore(t *testing.T, sessionIDs ...string) *findings.SQLStore {
@@ -142,8 +145,9 @@ func TestSQLStore_AppendIdempotent(t *testing.T) {
 func TestSQLDeliverySurvivesStoreRecreationAndResponseReplay(t *testing.T) {
 	database := testdbfixture.Open(t, "delivery.db")
 	testdbseed.InsertSession(t, database, "root", testdbseed.DefaultProjectID)
-	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs(id,project_id,parent_session_id,agent_type,status,prompt,brief,created_at) VALUES ('worker',?,'root','implementer','running','fixture','fixture',?)`, testdbseed.DefaultProjectID, time.Now().UTC().Format(time.RFC3339Nano))
-	testutil.FailErr(t, "seed worker", err)
+	queue := worker.NewSQLServices(database, 1).Queue
+	workerseed.Send(t, database, queue, api.WorkerTask{ID: "worker", ParentSessionID: "root", AgentType: "implementer", Prompt: "fixture", Brief: "fixture"})
+	workerseed.Claim(t, queue, "worker")
 	store := findings.NewSQLStore(database)
 	delivered := findings.Delivery{Cursor: 11, Notes: []findings.Finding{{ID: 11, Summary: "retained contract", Ref: "source.go", HasBody: true}}}
 	testutil.FailErr(t, "commit delivery", store.CommitDelivery(t.Context(), "worker", "response", delivered))

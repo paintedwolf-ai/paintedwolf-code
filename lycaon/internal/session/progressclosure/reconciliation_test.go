@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"testing"
 
@@ -18,12 +17,13 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/reporting"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"time"
+	"github.com/lycaon/lycaon/internal/workerseed"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type ackFixture struct {
@@ -58,42 +58,18 @@ func newAckFixture(t *testing.T) *ackFixture {
 	}
 }
 
-func (f *ackFixture) seedWorkerResult(t *testing.T, rootSession, name, childSession, jobID string) (string, string) {
+func (f *ackFixture) seedWorkerResult(t *testing.T, rootSession, name, jobID string) (string, string) {
 	t.Helper()
-	now := timelayout.Format(time.Now().UTC())
-	_, err := f.sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (
-			id, project_id, owner_person_id, posture, status, parent_session_id, created_at, activity_at, updated_at, root_session_id
-		) VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', ?, ?, ?, ?, ?)`,
-		childSession, testdbseed.DefaultProjectID, rootSession, now, now, now, rootSession)
-	testutil.FailErr(t, "insert child session "+childSession, err)
-
-	actor := workerrecords.Actor{SessionID: rootSession, Role: workerrecords.RoleCoordinator, PrincipalID: rootSession}
-	w, err := f.records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "create-" + jobID}, workerrecords.WorkerSpec{
-		Name: name, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: childSession,
+	queue := worker.NewSQLServices(f.sqlDB, 1).Queue
+	sent := workerseed.Send(t, f.sqlDB, queue, api.WorkerTask{
+		ID: jobID, ParentSessionID: rootSession, WorkerName: name, AgentType: "implementer", Prompt: "prompt", Brief: "brief",
 	})
-	testutil.FailErr(t, "create worker "+name, err)
-
-	_, err = f.sqlDB.ExecContext(t.Context(), `INSERT INTO worker_jobs (
-			id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at
-		) VALUES (?, ?, ?, ?, 'implementer', 'running', 'prompt', 'brief', ?)`,
-		jobID, testdbseed.DefaultProjectID, rootSession, childSession, now)
-	testutil.FailErr(t, "insert job "+jobID, err)
-
-	round, err := f.records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "admit-" + jobID}, w.WorkerID, workerrecords.RoundSpec{
-		JobID: jobID, ExecutionTarget: "local",
-	})
-	testutil.FailErr(t, "admit round "+jobID, err)
-
-	handle := fmt.Sprintf("%s#%d", name, round.Ordinal)
-	_, err = f.sqlDB.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`,
-		handle, jobID, now)
-	testutil.FailErr(t, "insert result "+handle, err)
-
-	_, err = db.New(f.sqlDB).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
-		SettledAt: db.NullString(now), CheckpointID: "", JobID: jobID,
-	})
-	testutil.FailErr(t, "settle round "+jobID, err)
-	return w.WorkerID, handle
+	workerseed.Reach(t, f.sqlDB, queue, workerseed.Claim(t, queue, jobID), api.WorkerStatusComplete)
+	names, found, err := f.records.NamesByJob(t.Context(), jobID)
+	if err != nil || !found {
+		t.Fatalf("read the names of %s: found=%t err=%v", jobID, found, err)
+	}
+	return sent.WorkerID, names.Handle
 }
 
 type updateProgressReply struct {
@@ -128,7 +104,7 @@ func TestWorkerAcknowledgementDoesNotRequireClosingUnfinishedRows(t *testing.T) 
 		progress.RowSpec{Label: "Implement"},
 		progress.RowSpec{Label: "Verify"},
 	)
-	_, handle := f.seedWorkerResult(t, "session", "scout", "child-1", "job-1")
+	_, handle := f.seedWorkerResult(t, "session", "scout", "job-1")
 	f.closure.Arm(t.Context(), "session", "job-1")
 
 	handler := reporting.ProgressHandler(f.store, func(_ context.Context, s string) string { return s }, f.closure)
@@ -157,8 +133,8 @@ func TestWorkerAcknowledgementDoesNotRequireClosingUnfinishedRows(t *testing.T) 
 func TestAcknowledgeResultsResolvesOpenClosedAndRejectsForeign(t *testing.T) {
 	f := newAckFixture(t)
 	f.seedRows(t, progress.RowSpec{Label: "Deliver"})
-	workerID, handle := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
-	_, foreignHandle := f.seedWorkerResult(t, "foreign", "foreigner", "child-foreign", "job-foreign")
+	workerID, handle := f.seedWorkerResult(t, "session", "fixer", "job-1")
+	_, foreignHandle := f.seedWorkerResult(t, "foreign", "foreigner", "job-foreign")
 	f.closure.Arm(t.Context(), "session", "job-1")
 
 	handler := reporting.ProgressHandler(f.store, func(_ context.Context, s string) string { return s }, f.closure)
@@ -205,8 +181,8 @@ func TestUnsettledJobDoesNotAdvertiseAnAcknowledgementHandle(t *testing.T) {
 func TestPartialAcknowledgementKeepsUnacknowledgedSiblingLatched(t *testing.T) {
 	f := newAckFixture(t)
 	before := f.seedRows(t, progress.RowSpec{Label: "Deliver"}, progress.RowSpec{Label: "Verify"})
-	_, h1 := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
-	_, h2 := f.seedWorkerResult(t, "session", "verifier", "child-2", "job-2")
+	_, h1 := f.seedWorkerResult(t, "session", "fixer", "job-1")
+	_, h2 := f.seedWorkerResult(t, "session", "verifier", "job-2")
 	f.closure.Arm(t.Context(), "session", "job-1")
 	f.closure.Arm(t.Context(), "session", "job-2")
 
@@ -246,7 +222,7 @@ func (a *failingAccounts) AccountJobsTx(ctx context.Context, tx *sql.Tx, jobIDs 
 func TestSingleTxRollbackAcrossRowsTranscriptAndWorkerDisposition(t *testing.T) {
 	f := newAckFixture(t)
 	before := f.seedRows(t, progress.RowSpec{Label: "Deliver"})
-	workerID, handle := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
+	workerID, handle := f.seedWorkerResult(t, "session", "fixer", "job-1")
 	fault := &failingAccounts{inner: f.records, err: errors.New("injected accounting failure")}
 	f.closure = progressclosure.New(fault)
 	f.closure.SetProgress(f.store)
@@ -307,8 +283,8 @@ func TestSingleTxRollbackAcrossRowsTranscriptAndWorkerDisposition(t *testing.T) 
 func TestReleaseDropsAccountedFinishes(t *testing.T) {
 	f := newAckFixture(t)
 	f.seedRows(t, progress.RowSpec{Label: "Deliver"})
-	_, h1 := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
-	_, h2 := f.seedWorkerResult(t, "session", "docs", "child-2", "job-2")
+	_, h1 := f.seedWorkerResult(t, "session", "fixer", "job-1")
+	_, h2 := f.seedWorkerResult(t, "session", "docs", "job-2")
 	f.closure.Arm(t.Context(), "session", "job-1")
 	f.closure.Arm(t.Context(), "session", "job-2")
 	if got := unaccountedHandles(f.closure, "session"); !slices.Equal(got, []string{h2, h1}) && !slices.Equal(got, []string{h1, h2}) {

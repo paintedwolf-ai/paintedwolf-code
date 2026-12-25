@@ -9,6 +9,8 @@ import (
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -164,16 +166,12 @@ func TestSearchResolvesWorkerNavigation(t *testing.T) {
 	f := newSearchFixture(t)
 	p := f.addProject(t, "Workers", "workers-root", nil)
 	testdbseed.InsertSession(t, f.database, "parent-sess", p.ID)
-	testdbseed.InsertSession(t, f.database, "child-sess", p.ID)
-	_, err := f.database.ExecContext(t.Context(), `
-		INSERT INTO worker_jobs (
-			id, project_id, workspace_path, agent_type, status, prompt, brief, created_at,
-			parent_session_id, child_session_id
-		) VALUES ('worker-1', ?, ?, 'implementer', 'complete', 'fixture', 'fixture', ?, 'parent-sess', 'child-sess')
-	`, p.ID, p.Roots[0].Path, time.Now().UTC().Format(time.RFC3339Nano))
-	testutil.FailErr(t, "insert worker job", err)
+	queue := worker.NewSQLServices(f.database, 1).Queue
+	workerseed.Send(t, f.database, queue, wire.WorkerTask{ID: "worker-1", ParentSessionID: "parent-sess", AgentType: "implementer", Prompt: "fixture", Brief: "fixture"})
+	child := workerseed.OpenChat(t, f.database, queue, "worker-1")
+	workerseed.Reach(t, f.database, queue, workerseed.Claim(t, queue, "worker-1"), wire.WorkerStatusComplete)
 	f.seedRow(t, search.IndexRow{ID: "w1", ProjectID: p.ID, Source: search.SourceMessage, HitKind: search.HitKindEvidence,
-		SessionID: "child-sess", Snippet: "worker-nav-token child"})
+		SessionID: child.ID, Snippet: "worker-nav-token child"})
 	f.seedRow(t, search.IndexRow{ID: "w2", ProjectID: p.ID, Source: search.SourceMessage, HitKind: search.HitKindEvidence,
 		SessionID: "parent-sess", Snippet: "worker-nav-token parent"})
 
@@ -183,8 +181,8 @@ func TestSearchResolvesWorkerNavigation(t *testing.T) {
 	for _, hit := range resp.Hits {
 		bySession[hit.SessionID] = hit
 	}
-	if child := bySession["child-sess"]; child.ParentSessionID != "parent-sess" || child.WorkerID != "worker-1" {
-		t.Fatalf("child hit = %+v", child)
+	if hit := bySession[child.ID]; hit.ParentSessionID != "parent-sess" || hit.WorkerID != "worker-1" {
+		t.Fatalf("child hit = %+v", hit)
 	}
 	if parent := bySession["parent-sess"]; parent.HitID == "" || parent.ParentSessionID != "" || parent.WorkerID != "" {
 		t.Fatalf("parent hit = %+v", parent)
