@@ -72,6 +72,19 @@ func (l *Nudges) RetrySettlementCheck(sessionID string, cause error) UserTurnCon
 	return l.retrySettlementRead(sessionID, nil, cause)
 }
 
+// holdSettlement holds the settlement of a turn that has ended. A turn that
+// reported a blocker needs only the check; any other may still have work to do.
+func (l *Nudges) holdSettlement(sessionID string, facts TurnSettlementFacts, cause error) UserTurnContinuation {
+	if l == nil || (l.Turns.loopDeps().RunPrompt == nil && l.loopDeps().OnStateNeedsRepair == nil) {
+		return UserTurnContinues
+	}
+	if facts.ReportedBlocker {
+		return l.RetrySettlementCheck(sessionID, cause)
+	}
+	pending := newSettlementWake(facts.RunID)
+	return l.retrySettlementRead(sessionID, &pending, cause)
+}
+
 // retrySettlementRead holds a settlement whose state could not be read. The
 // caller settles the turn itself if the state needs repair.
 func (l *Nudges) retrySettlementRead(sessionID string, wake *pendingLoopWake, cause error) UserTurnContinuation {
