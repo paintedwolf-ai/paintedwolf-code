@@ -138,7 +138,7 @@ func bindScanContextsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID
 		if err != nil {
 			return false, err
 		}
-		if rows > 0 && tx != nil {
+		if rows > 0 {
 			if err := joinScanTaskTx(ctx, tx, scanID, sessionID); err != nil {
 				return false, err
 			}
