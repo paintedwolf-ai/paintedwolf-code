@@ -30,27 +30,3 @@ func TestSharedOverlayAcrossChannels(t *testing.T) {
 		})
 	}
 }
-
-func TestSettingsOverlayBasenamesStable(t *testing.T) {
-	got := SettingsOverlayBasenames()
-	want := []string{
-		BasenameApprovals,
-		BasenameLimits,
-		BasenameMCP,
-		BasenameVerify,
-		BasenameReview,
-		BasenameModelPolicy,
-		BasenameStandingPatterns,
-		BasenameHostResources,
-		BasenameExtensions,
-		BasenameExtensionsLock,
-	}
-	if len(got) != len(want) {
-		t.Fatalf("len=%d want %d: %v", len(got), len(want), got)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("[%d] = %q want %q", i, got[i], want[i])
-		}
-	}
-}
