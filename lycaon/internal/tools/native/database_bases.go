@@ -54,7 +54,7 @@ func destinationFailure(err error) error {
 // publicationFailure is destinationFailure for a step that also asks whether
 // this chat may make the change. An answer that already has a meaning stays.
 func publicationFailure(err error) error {
-	if err == nil || shell.Kind(err) != shell.Execution {
+	if err == nil || shell.Decided(err) {
 		return err
 	}
 	var conflict *ExecutionRevisionConflict
