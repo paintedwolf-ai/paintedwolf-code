@@ -124,7 +124,7 @@ func (f *DeviceFiles) ReadFolder(list DeviceList, use func(name string, data []b
 		}
 		return
 	}
-	names := append(current, kept...)
+	names := slices.Concat(current, kept)
 	slices.Sort(names)
 	for _, name := range slices.Compact(names) {
 		f.read(path.Join(folder, name), func(data []byte) error { return use(name, data) })
