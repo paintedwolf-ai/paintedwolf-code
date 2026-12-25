@@ -337,21 +337,26 @@ func TestContentOfACommitIsNotLostWithItsStoredBytes(t *testing.T) {
 
 	page, err := store.Walk.QueryWalk(ctx, "p1", Baseline{}, 200, 0, CommitLens{})
 	testutil.FailErr(t, "read the walk", err)
-	seen := 0
+	kept, lost := 0, 0
 	for _, file := range page.Files {
 		for _, effect := range file.Effects {
 			if effect.BeforeVersionID == "" {
 				continue
 			}
-			seen++
 			_, err := store.History.ReadVersionGitSource(ctx, "p1", effect.BeforeVersionID)
-			if fromCommit := err == nil; effect.BeforeContentNotKept == fromCommit {
+			fromCommit := err == nil
+			if fromCommit {
+				kept++
+			} else {
+				lost++
+			}
+			if effect.BeforeContentNotKept == fromCommit {
 				t.Errorf("content from a commit %v, lost %v: %+v", fromCommit, effect.BeforeContentNotKept, effect)
 			}
 		}
 	}
-	if seen != 3 {
-		t.Fatalf("changes with earlier content = %d, want 3", seen)
+	if kept != 1 || lost == 0 {
+		t.Fatalf("earlier content from a commit %d, lost %d", kept, lost)
 	}
 }
 

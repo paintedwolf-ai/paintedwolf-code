@@ -21,7 +21,7 @@ func insertStoredMessage(t *testing.T, store *Store, id string, ord int64, role 
 	_, err := store.sqlDB.ExecContext(t.Context(), `
 		INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority,
 		 trust_tier, visibility, host_signal_id, tool_result_json, ord, ts)
-		VALUES (?, ?, 's1', ?, 'text', 'unknown', 'unknown', 'unknown', ?, ?, ?, ?, ?)
+		VALUES (?, ?, 's1', ?, 'text', 'unknown', 'unknown', 'unknown', ?, ?, NULLIF(?, ''), ?, ?)
 	`, id, "entry-"+id, role, visibility, signal, resultJSON, ord, timelayout.Format(time.Now().UTC().Add(time.Hour)))
 	testutil.FailErr(t, "insert message", err)
 }
