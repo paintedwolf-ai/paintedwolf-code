@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -134,7 +135,20 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 			return err
 		}
 	}
+	refuseIgnored := func() error {
+		if !worktree {
+			return nil
+		}
+		writes, err := overwrites(ctx, dir, source, opts.Paths...)
+		if err != nil {
+			return err
+		}
+		return refuseReplacingIgnored(ctx, dir, writes)
+	}
 	if opts.Review != nil {
+		if err := refuseIgnored(); err != nil {
+			return err
+		}
 		prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
 		if err != nil {
 			return err
@@ -159,6 +173,14 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 		}
 		defer release()
 	}
+	if err := refuseIgnored(); err != nil {
+		return err
+	}
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	if err != nil {
+		return err
+	}
+	defer finish()
 	args := []string{"--literal-pathspecs", "restore"}
 	if source != "" {
 		args = append(args, "--source="+source)
@@ -171,14 +193,14 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	}
 	args = append(args, "--")
 	args = append(args, opts.Paths...)
-	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
+	out, code, err := gitexec.Change(effect, dir, args, hermeticOpts(0))
 	if err != nil {
 		return err
 	}
 	if code != 0 {
 		return fmt.Errorf("git restore failed: %s", strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(ctx, dir, repochange.WorktreeChanged)
+	notifyRepoChange(effect, dir, repochange.WorktreeChanged)
 	return nil
 }
 

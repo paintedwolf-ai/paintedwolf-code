@@ -317,7 +317,7 @@ func fillWorkers(t *testing.T, d *Deps) {
 		d.Board = &board.SnapshotBuilder{Workers: d.Workers}
 	}
 	if d.Board.Git == nil {
-		d.Board.Git = git.NewManager()
+		d.Board.Git = git.NewManagerAt(t.TempDir())
 	}
 	if d.Board.StatusCache == nil {
 		d.Board.StatusCache = git.NewStatusCache(d.Board.Git)

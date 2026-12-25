@@ -5479,9 +5479,9 @@ type GitWorktreeLandResult struct {
 	BaseBranch string `json:"base_branch"`
 	// Commits merged; zero when landed is false.
 	Commits int `json:"commits"`
-	// Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict.
+	// Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict, merge_failed, ignored_files_in_the_way.
 	Reason string `json:"reason"`
-	// Repo-toplevel-relative conflict paths when reason is conflict.
+	// Repo-toplevel-relative paths. The conflicts when reason is conflict; the ignored files the merge would replace when reason is ignored_files_in_the_way.
 	Conflicts []string `json:"conflicts"`
 }
 

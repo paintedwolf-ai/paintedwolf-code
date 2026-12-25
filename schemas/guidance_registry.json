@@ -1061,6 +1061,12 @@
       "emit": "guard:git_bisect_dirty_tree",
       "summary": "git bisect start needs a working tree without tracked changes."
     },
+    "GIT_CHANGE_NOT_IN_HISTORY": {
+      "branch_instruction": "Do not repeat {{ paintedwolf.detail }} for the missing history entry",
+      "category": "advisory",
+      "emit": "guard:git_change_unrecorded",
+      "summary": "{{ paintedwolf.detail }} succeeded and changed the repository. The source history could not record this chat as its author."
+    },
     "GIT_COMMIT_BULK_DENIED": {
       "branch_instruction": "Resolve staging scope and commit intent before retrying",
       "category": "recoverable",
@@ -1107,13 +1113,19 @@
       "branch_instruction": "Keep the current repository state until the precondition is resolved.",
       "category": "recoverable",
       "emit": "guard:git_operation_precondition",
-      "summary": "{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}"
+      "summary": "{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}{% if paintedwolf.git_ignored_files_in_the_way %}This would replace files that only this folder holds. Nothing was changed.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}{% endif %}"
     },
     "GIT_PATH_DENIED": {
       "branch_instruction": "Branch on Code; fix args and retry once",
       "category": "recoverable",
       "emit": "guard:tool",
       "summary": "{{ tool }} refused path {{ paintedwolf.path }} outside the allowed git scope."
+    },
+    "GIT_PULL_NOTHING_TAKEN": {
+      "branch_instruction": "Do not repeat the same command",
+      "category": "recoverable",
+      "emit": "guard:git_pull_nothing_taken",
+      "summary": "{% if paintedwolf.git_pull_branch %}The fetch finished. {{ paintedwolf.git_pull_branch }} and its files are unchanged.{% else %}The fetch finished. The checked-out commit and its files are unchanged.{% endif %}"
     },
     "GIT_REMOTE_CHANGED": {
       "branch_instruction": "Do not reach the remote through another network client or an external git",
