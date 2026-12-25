@@ -124,8 +124,9 @@ type Promotion struct {
 	Phase           PromotionPhase
 	SourceSHA256    string
 	ManifestSHA256  string
-	// DestinationIdentity names the installed folder from commit on. It holds the
-	// only copy once the draft is gone.
+	// DestinationIdentity names the chosen empty folder before commit so cancel
+	// can confirm it is back in place, and names the installed folder from
+	// commit on so cleanup never removes the only copy.
 	DestinationIdentity string
 	CancelRequested     bool
 	RecoveryCode        PromotionRecoveryCode

@@ -273,6 +273,9 @@ func (e *PromotionEngine) Cancel(ctx context.Context, projectID string) (*Projec
 	case PromotionQueued:
 		err = e.restoreDestinationAfterInterruptedStage(promotion)
 		if err == nil {
+			err = requireChosenFolderRestored(promotion)
+		}
+		if err == nil {
 			err = removePreparedCopy(ctx, promotion)
 		}
 	case PromotionStaged, PromotionInstalled:
@@ -653,10 +656,30 @@ func (e *PromotionEngine) rollbackInstall(ctx context.Context, promotion *Promot
 			return fmt.Errorf("restore chosen folder: %w", err)
 		}
 	}
+	if err := requireChosenFolderRestored(promotion); err != nil {
+		return err
+	}
 	if !stageExists {
 		return nil
 	}
 	return removePreparedCopy(ctx, promotion)
+}
+
+// requireChosenFolderRestored confirms that the chosen empty folder from before
+// the first rename is back in its place. If it is missing or another entry
+// stands there, the cancel stops, keeping the record and files.
+func requireChosenFolderRestored(promotion *Promotion) error {
+	if promotion.DestinationIdentity == "" {
+		return nil
+	}
+	identity, err := fspath.EntryIdentity(promotion.DestinationPath)
+	if err != nil {
+		return fmt.Errorf("chosen folder %s is not in place: %w", promotion.DestinationPath, err)
+	}
+	if !fspath.SameEntryAcrossRestart(promotion.DestinationIdentity, identity) {
+		return fmt.Errorf("chosen folder %s is not back in place; its contents were preserved", promotion.DestinationPath)
+	}
+	return nil
 }
 
 func promotionPathExists(path string) (bool, error) {
