@@ -100,16 +100,17 @@ describe("project removal controller",()=>{
     expect(f.retire).toHaveBeenCalledOnce();
   });
   it.each([
-    [{}, []],
-    [{failed_overlays:1}, ["1 from failed work"]],
-    [{canceled_overlays:1}, ["1 from stopped work"]],
-  ])("names the unmerged result of a worker that ended with %o and follows the answer",async(ended,named)=>{
+    [{ overlays: 1 }, "1 unmerged worker result will"],
+    [{ overlays: 1, failed_overlays: 1 }, "1 unmerged result from failed work will"],
+    [{ overlays: 2, canceled_overlays: 2 }, "2 unmerged results from stopped work will"],
+    [{ overlays: 3, failed_overlays: 1, canceled_overlays: 1 }, "3 unmerged worker results (1 from failed work, 1 from stopped work) will"],
+  ])("names the unmerged results of %o and follows the answer",async(left,named)=>{
     for (const answer of [false,true]) {
       const f=setup();f.confirm.mockResolvedValue(answer);
-      f.client.createProjectRemoval.mockResolvedValueOnce({...result,project_state:"retained",cleanup_state:"retained",failure_code:"root_busy",overlays:1,...ended}).mockResolvedValueOnce(result);
+      f.client.createProjectRemoval.mockResolvedValueOnce({...result,project_state:"retained",cleanup_state:"retained",failure_code:"root_busy",...left}).mockResolvedValueOnce(result);
       await f.remove("p");
       expect(f.confirm).toHaveBeenCalledOnce();
-      for (const part of ["1 unmerged worker result",...named]) expect(f.confirm.mock.calls[0]?.[0].message).toContain(part);
+      expect(f.confirm.mock.calls[0]?.[0].message).toContain(named);
       expect(f.client.createProjectRemoval.mock.calls.map(([,request])=>request.force)).toEqual(answer?[false,true]:[false]);
       expect(f.retire).toHaveBeenCalledTimes(answer?1:0);
     }

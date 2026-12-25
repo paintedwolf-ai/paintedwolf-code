@@ -31,14 +31,15 @@ export function mergedFilesNotice(files: readonly string[] | undefined, told: Re
 
 const counted = (count: number, label: string) => `${count} ${label}${count === 1 ? "" : "s"}`;
 
-/** Counts unmerged results and says how many a failed or stopped worker left. */
+/** Counts unmerged results and says which a failed or stopped worker left. */
 function unmergedResults(work: RemovalWork): string {
-  const endings = ([
-    [work.failed_overlays, "failed"],
-    [work.canceled_overlays, "stopped"],
-  ] as const)
-    .filter(([count]) => Number(count) > 0)
-    .map(([count, ending]) => `${count} from ${ending} work`);
+  const ended = [
+    { count: work.failed_overlays ?? 0, source: "from failed work" },
+    { count: work.canceled_overlays ?? 0, source: "from stopped work" },
+  ].filter(({ count }) => count > 0);
+  const only = ended.find(({ count }) => count === work.overlays);
+  if (only) return `${counted(work.overlays, "unmerged result")} ${only.source}`;
+  const endings = ended.map(({ count, source }) => `${count} ${source}`);
   const total = counted(work.overlays, "unmerged worker result");
   return endings.length > 0 ? `${total} (${endings.join(", ")})` : total;
 }

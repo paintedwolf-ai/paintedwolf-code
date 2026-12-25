@@ -172,17 +172,18 @@ describe("removing a folder", () => {
   });
 
   it.each([
-    [{}, []],
-    [{ failed_overlays: 1 }, ["1 from failed work"]],
-    [{ canceled_overlays: 1 }, ["1 from stopped work"]],
-  ])("names the unmerged result of a worker that ended with %o and follows the answer", async (ended, named) => {
+    [{ overlays: 1 }, "1 unmerged worker result will"],
+    [{ overlays: 1, failed_overlays: 1 }, "1 unmerged result from failed work will"],
+    [{ overlays: 2, canceled_overlays: 2 }, "2 unmerged results from stopped work will"],
+    [{ overlays: 3, failed_overlays: 1, canceled_overlays: 1 }, "3 unmerged worker results (1 from failed work, 1 from stopped work) will"],
+  ])("names the unmerged results of %o and follows the answer", async (left, named) => {
     for (const answer of [false, true]) {
       const f = folders();
       seams.confirm.mockReset().mockResolvedValue(answer);
-      seams.remove.mockResolvedValueOnce(busyFolder({ overlays: 1, ...ended })).mockResolvedValueOnce(folderRemoval());
+      seams.remove.mockResolvedValueOnce(busyFolder(left)).mockResolvedValueOnce(folderRemoval());
       await f.remove();
       expect(f.questions()).toHaveLength(1);
-      for (const part of ["1 unmerged worker result", ...named]) expect(f.questions()[0]).toContain(part);
+      expect(f.questions()[0]).toContain(named);
       expect(f.requests().map(({ force }) => force)).toEqual(answer ? [false, true] : [false]);
       expect(f.upsert).toHaveBeenCalledTimes(answer ? 1 : 0);
     }
