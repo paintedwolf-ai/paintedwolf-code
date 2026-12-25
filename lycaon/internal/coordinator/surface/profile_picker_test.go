@@ -1,8 +1,9 @@
-package surface
+package surface_test
 
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -10,8 +11,8 @@ import (
 )
 
 // batchReadySessionState is a wrapup-admitted idle snapshot for surface routing fixtures.
-func batchReadySessionState() ImplementSessionState {
-	return ImplementSessionState{
+func batchReadySessionState() surface.ImplementSessionState {
+	return surface.ImplementSessionState{
 		WorkersInFlight:           0,
 		PendingOverlayIDs:         []string{},
 		WrapupGatesLoaded:         true,
@@ -26,16 +27,16 @@ func resolvePickerTurnProfile(
 	history []api.Message,
 	userPrompt string,
 	state ...ImplementSessionState,
-) TurnProfile {
+) surface.TurnProfile {
 	switch userPrompt {
-	case HostLoopWakeSentinel:
+	case surface.HostLoopWakeSentinel:
 		history = append(history, hostLoopTurnMessage())
 	case "Worker task finished — synthesize":
 		history = append(history, workerFinishedTurnMessage(userPrompt))
 	default:
 		history = append(history, visibleTurnMessage(userPrompt))
 	}
-	return ResolveTurnProfile(runCtx, sess, history, state...)
+	return surface.ResolveTurnProfile(runCtx, sess, history, state...)
 }
 
 func TestSelectSurfaceInvestigateDefaultAmbient(t *testing.T) {
@@ -71,13 +72,13 @@ func TestSelectSurfaceInvestigateHardBlockWorkersInFlight(t *testing.T) {
 		&api.Session{Posture: api.SessionPostureBuild},
 		nil,
 		"fix auth",
-		ImplementSessionState{WorkersInFlight: 1},
+		surface.ImplementSessionState{WorkersInFlight: 1},
 	)
 	if profile.SurfaceID == toolcontract.SurfaceImplementInvestigate {
 		t.Fatal("workers in flight must not select investigate")
 	}
-	if profile.SurfaceID != SurfaceImplementPark {
-		t.Fatalf("surface = %q want %q", profile.SurfaceID, SurfaceImplementPark)
+	if profile.SurfaceID != surface.SurfaceImplementPark {
+		t.Fatalf("surface = %q want %q", profile.SurfaceID, surface.SurfaceImplementPark)
 	}
 }
 
@@ -120,7 +121,7 @@ func TestSelectSurfaceInvestigateHardBlockLoopWakeAfterWorkerCompletion(t *testi
 		api.CoordinatorRunContext{},
 		&api.Session{Posture: api.SessionPostureBuild},
 		history,
-		HostLoopWakeSentinel,
+		surface.HostLoopWakeSentinel,
 	)
 	if profile.SurfaceID != toolcontract.SurfaceImplementInvestigate {
 		t.Fatalf("surface = %q want investigate on loop wake without batch readiness", profile.SurfaceID)
@@ -137,10 +138,10 @@ func TestSelectSurfaceHostCycleOpenPlanUsesDispatch(t *testing.T) {
 		&api.Session{Posture: api.SessionPostureBuild},
 		history,
 		"Worker task finished — synthesize",
-		ImplementSessionState{ProgressOpenCount: 1},
+		surface.ImplementSessionState{ProgressOpenCount: 1},
 	)
-	if profile.SurfaceID != SurfaceImplementDispatch {
-		t.Fatalf("host cycle with open plan surface = %q want %q", profile.SurfaceID, SurfaceImplementDispatch)
+	if profile.SurfaceID != surface.SurfaceImplementDispatch {
+		t.Fatalf("host cycle with open plan surface = %q want %q", profile.SurfaceID, surface.SurfaceImplementDispatch)
 	}
 }
 
@@ -158,7 +159,7 @@ func TestSelectSurfaceHostCycleOpenPlanAfterReadScoutUsesInvestigate(t *testing.
 		&api.Session{Posture: api.SessionPostureBuild},
 		history,
 		"Worker task finished — synthesize",
-		ImplementSessionState{ProgressOpenCount: 1},
+		surface.ImplementSessionState{ProgressOpenCount: 1},
 	)
 	if profile.SurfaceID != toolcontract.SurfaceImplementInvestigate {
 		t.Fatalf("read scout with open plan surface = %q want investigate", profile.SurfaceID)
@@ -174,7 +175,7 @@ func TestSelectSurfaceIdleLoopWakeContinuesInvestigateAfterVisibleUser(t *testin
 		api.CoordinatorRunContext{WorkflowID: "implement", WorkflowInvestigateEligible: new(true), CurrentPhase: "work"},
 		&api.Session{Posture: api.SessionPostureBuild},
 		history,
-		HostLoopWakeSentinel,
+		surface.HostLoopWakeSentinel,
 	)
 	if profile.SurfaceID != toolcontract.SurfaceImplementInvestigate {
 		t.Fatalf("idle loop wake after visible user surface = %q want investigate", profile.SurfaceID)
@@ -192,7 +193,7 @@ func TestSelectSurfaceIdleLoopWakeStaysOrchestrateAfterWorkerSinceVisibleUser(t 
 		api.CoordinatorRunContext{WorkflowID: "implement", WorkflowInvestigateEligible: new(true), CurrentPhase: "work"},
 		&api.Session{Posture: api.SessionPostureBuild},
 		history,
-		HostLoopWakeSentinel,
+		surface.HostLoopWakeSentinel,
 	)
 	if profile.SurfaceID != toolcontract.SurfaceImplementInvestigate {
 		t.Fatalf("surface = %q want investigate without batch readiness", profile.SurfaceID)
@@ -205,7 +206,7 @@ func TestSelectSurfaceInvestigateHardBlockPendingOverlay(t *testing.T) {
 		&api.Session{Posture: api.SessionPostureBuild},
 		pendingMergeHistoryForPicker(),
 		"fix auth",
-		ImplementSessionState{PendingOverlayIDs: []string{"j1"}},
+		surface.ImplementSessionState{PendingOverlayIDs: []string{"j1"}},
 	)
 	if profile.SurfaceID == toolcontract.SurfaceImplementInvestigate {
 		t.Fatal("pending overlay promote must not select investigate")
@@ -225,8 +226,8 @@ func TestSelectSurfaceInvestigateHardBlockChildSubroutine(t *testing.T) {
 	if profile.SurfaceID == toolcontract.SurfaceImplementInvestigate {
 		t.Fatal("child subroutine must not select investigate")
 	}
-	if profile.SurfaceID != SurfaceImplementDispatch {
-		t.Fatalf("surface = %q want %q on visible user orchestrate path", profile.SurfaceID, SurfaceImplementDispatch)
+	if profile.SurfaceID != surface.SurfaceImplementDispatch {
+		t.Fatalf("surface = %q want %q on visible user orchestrate path", profile.SurfaceID, surface.SurfaceImplementDispatch)
 	}
 }
 
@@ -238,14 +239,14 @@ func TestSelectSurfaceInvestigateYieldsToWorkersInFlight(t *testing.T) {
 		},
 		&api.Session{Posture: api.SessionPostureBuild},
 		completeImplementerHistoryForPicker(),
-		HostLoopWakeSentinel,
-		ImplementSessionState{WorkersInFlight: 2},
+		surface.HostLoopWakeSentinel,
+		surface.ImplementSessionState{WorkersInFlight: 2},
 	)
 	if profile.SurfaceID == toolcontract.SurfaceImplementInvestigate {
 		t.Fatal("investigate default yields to workers-in-flight hard block")
 	}
-	if profile.SurfaceID != SurfaceImplementPark {
-		t.Fatalf("surface = %q want %q", profile.SurfaceID, SurfaceImplementPark)
+	if profile.SurfaceID != surface.SurfaceImplementPark {
+		t.Fatalf("surface = %q want %q", profile.SurfaceID, surface.SurfaceImplementPark)
 	}
 }
 
@@ -255,11 +256,11 @@ func TestSelectSurfaceTransitionAfterTaskDispatch(t *testing.T) {
 		api.CoordinatorRunContext{},
 		&api.Session{Posture: api.SessionPostureBuild},
 		history,
-		HostLoopWakeSentinel,
-		ImplementSessionState{WorkersInFlight: 2},
+		surface.HostLoopWakeSentinel,
+		surface.ImplementSessionState{WorkersInFlight: 2},
 	)
-	if profile.SurfaceID != SurfaceImplementPark {
-		t.Fatalf("after task dispatch surface = %q want %q", profile.SurfaceID, SurfaceImplementPark)
+	if profile.SurfaceID != surface.SurfaceImplementPark {
+		t.Fatalf("after task dispatch surface = %q want %q", profile.SurfaceID, surface.SurfaceImplementPark)
 	}
 }
 
@@ -270,10 +271,10 @@ func TestSelectSurfaceWorkerFinishedWithSiblingsUsesDispatch(t *testing.T) {
 		&api.Session{Posture: api.SessionPostureBuild},
 		history,
 		"Worker task finished — synthesize",
-		ImplementSessionState{WorkersInFlight: 2},
+		surface.ImplementSessionState{WorkersInFlight: 2},
 	)
-	if profile.SurfaceID != SurfaceImplementDispatch {
-		t.Fatalf("worker finished with siblings surface = %q want %q", profile.SurfaceID, SurfaceImplementDispatch)
+	if profile.SurfaceID != surface.SurfaceImplementDispatch {
+		t.Fatalf("worker finished with siblings surface = %q want %q", profile.SurfaceID, surface.SurfaceImplementDispatch)
 	}
 	if profile.ModeRefs[0] != "implement-dispatch" {
 		t.Fatalf("modeRefs = %v want implement-dispatch", profile.ModeRefs)
@@ -305,8 +306,8 @@ func TestSelectSurfaceWorkflowDefaultOrchestrateSuppressesInvestigate(t *testing
 	if profile.SurfaceID == toolcontract.SurfaceImplementInvestigate {
 		t.Fatalf("Tier 1 orchestrate default must not select investigate, got %q", profile.SurfaceID)
 	}
-	if profile.SurfaceID != SurfaceImplementDispatch {
-		t.Fatalf("surface = %q want %q", profile.SurfaceID, SurfaceImplementDispatch)
+	if profile.SurfaceID != surface.SurfaceImplementDispatch {
+		t.Fatalf("surface = %q want %q", profile.SurfaceID, surface.SurfaceImplementDispatch)
 	}
 }
 
@@ -324,8 +325,8 @@ func TestSelectSurfacePhaseStampOrchestrateBeatsWorkflowInvestigateDefault(t *te
 	if profile.SurfaceID == toolcontract.SurfaceImplementInvestigate {
 		t.Fatal("Tier 2 orchestrate stamp must beat Tier 1 investigate default")
 	}
-	if profile.SurfaceID != SurfaceImplementDispatch {
-		t.Fatalf("surface = %q want %q", profile.SurfaceID, SurfaceImplementDispatch)
+	if profile.SurfaceID != surface.SurfaceImplementDispatch {
+		t.Fatalf("surface = %q want %q", profile.SurfaceID, surface.SurfaceImplementDispatch)
 	}
 }
 
@@ -337,8 +338,8 @@ func TestSelectSurfaceWorkflowInvestigateDefaultWithWorkersInFlight(t *testing.T
 		},
 		&api.Session{Posture: api.SessionPostureBuild},
 		completeImplementerHistoryForPicker(),
-		HostLoopWakeSentinel,
-		ImplementSessionState{WorkersInFlight: 1},
+		surface.HostLoopWakeSentinel,
+		surface.ImplementSessionState{WorkersInFlight: 1},
 	)
 	if profile.SurfaceID == toolcontract.SurfaceImplementInvestigate {
 		t.Fatal("P1 workers in flight must block investigate even with Tier 1 investigate default")
