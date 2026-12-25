@@ -9,7 +9,7 @@ import { LycaonApiError } from "../../api/http.ts";
 const seams = vi.hoisted(() => ({ update: vi.fn(), hydrate: vi.fn(), create: vi.fn(), report: vi.fn(), retire: vi.fn() }));
 vi.mock("../../platform/connection/app-connection.ts", () => ({ getLycaonClient: () => ({ updateSession: seams.update }),
   getEntityRetire: () => ({ session: seams.retire }), noticeReporterFor: () => ({ reportError: seams.report }),
-  projectEventsAreSubscribed: () => true, subscribeProjectEvents: vi.fn(), waitForProjectEvents: vi.fn(async () => true) }));
+  subscribeProjectEvents: vi.fn(), waitForProjectEvents: vi.fn(async () => true) }));
 vi.mock("../../chat/session/session-lifecycle.ts", async (original) => ({
   ...(await original<typeof import("../../chat/session/session-lifecycle.ts")>()),
   resumeChatSession: seams.hydrate,

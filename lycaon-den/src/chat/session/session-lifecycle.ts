@@ -26,6 +26,7 @@ import {
   exitActiveWorkflow,
   refreshWorkflowState,
 } from "../workflow/workflow-actions.ts";
+import { completeChatHydrationAndReplay } from "../transcript/projection/message-events.ts";
 import { applySessionTranscriptSnapshot } from "./session-transcript-hydrate.ts";
 import {
   applySessionBootstrapAuxiliaryChrome,
@@ -343,7 +344,9 @@ export async function resumeChatSession(
   );
   if (!shouldApply()) return;
   applySessionBootstrapAuxiliaryChrome(appStore, bootstrap);
+  completeChatHydrationAndReplay(appStore);
   if (scope) rememberSessionChatFromStore(appStore, scope);
+  void refreshBoard(appStore, client, session.project_id, sid, { includeGit: true }).catch(() => undefined);
 }
 
 type SendChatPromptOpts = {

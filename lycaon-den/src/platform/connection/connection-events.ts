@@ -105,11 +105,6 @@ export function createConnectionEvents(ports: EventPorts) {
     };
   }
 
-  function projectEventsAreSubscribed(projectId: string): boolean {
-    const id = projectId.trim();
-    return Boolean(id) && sseSubscribedProjectId === id && eventSubscription != null;
-  }
-
   /** Wait for the active project's stream to connect. */
   async function waitForProjectEvents(projectId: string): Promise<boolean> {
     const id = projectId.trim();
@@ -303,5 +298,5 @@ export function createConnectionEvents(ports: EventPorts) {
     });
   }
 
-  return { resumeProjectEventsAfter, onProjectEvent, onAttentionEvent, onCLIOpenEvent, onAttentionResync, onSessionEvent, projectEventsAreSubscribed, waitForProjectEvents, subscribeProjectEvents, reset, dispose };
+  return { resumeProjectEventsAfter, onProjectEvent, onAttentionEvent, onCLIOpenEvent, onAttentionResync, onSessionEvent, waitForProjectEvents, subscribeProjectEvents, reset, dispose };
 }

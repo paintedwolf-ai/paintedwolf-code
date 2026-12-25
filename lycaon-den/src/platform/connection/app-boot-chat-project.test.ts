@@ -26,7 +26,6 @@ vi.mock("./app-connection.ts", async (original) => ({
   followEngineState: async () => () => undefined,
   getLycaonClient: () => app.client,
   noticeReporterFor: () => ({ reportError: (error: unknown) => app.reported.push(error), publish: () => undefined }),
-  projectEventsAreSubscribed: () => false,
   subscribeProjectEvents: (_store: unknown, projectId: string) => { app.subscribed.push(projectId); },
   waitForProjectEvents: async () => true,
   resumeProjectEventsAfter: () => undefined,
@@ -64,6 +63,11 @@ const bootstrap = (shown: Session): SessionBootstrap => ({
   coordinator: {}, background_outputs: [], previews: [], workers: [], checkpoints: [],
 });
 
+/** The board names a repository, so the start goes on to read that repository's status. */
+const board = (sessionId: string) => ({
+  session_id: sessionId, git: { available: true, repo_id: "repo", label: "repo", others: [], others_truncated: 0, dirty: true, staged_count: 0, unstaged_count: 1 },
+}) as BoardView;
+
 /** A host with a chat in each of two projects that records which project each read names. */
 function twoProjectHost() {
   const chats: Record<string, Session> = {
@@ -78,7 +82,7 @@ function twoProjectHost() {
       chats["chat-new"] = session("chat-new", projectId),
     getBoard: async (projectId: string, sessionId: string) => {
       boards.push(`${projectId}/${sessionId}`);
-      return {} as BoardView;
+      return board(sessionId);
     },
     listGitRepos: async (projectId: string) => { git.push(projectId); return { repos: [] }; },
     getGitStatus: async (projectId: string) => { git.push(projectId); throw new Error("no repository"); },
@@ -132,7 +136,8 @@ it.each(STARTS)("starts with $name in that chat's project", async ({ chat, saved
   expect(services.shell.state.foreground).toEqual({ projectId: "project-a", sessionId: chat });
   expect(services.app.state.currentSession).toMatchObject({ id: chat, project_id: "project-a" });
   expect(services.app.state.chatHydrationLock).toBeUndefined();
-  expect(new Set(host.boards)).toEqual(new Set([`project-a/${chat}`]));
+  expect(services.app.state.board?.session_id).toBe(chat);
+  expect(host.boards).toEqual([`project-a/${chat}`]);
   expect(new Set(host.git)).toEqual(new Set(["project-a"]));
   expect(new Set(app.subscribed)).toEqual(new Set(["project-a"]));
   expect(app.reported).toEqual([]);

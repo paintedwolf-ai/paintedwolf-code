@@ -66,7 +66,6 @@ export const onAttentionEvent = events.onAttentionEvent;
 export const onCLIOpenEvent = events.onCLIOpenEvent;
 export const onAttentionResync = events.onAttentionResync;
 export const onSessionEvent = events.onSessionEvent;
-export const projectEventsAreSubscribed = events.projectEventsAreSubscribed;
 export const waitForProjectEvents = events.waitForProjectEvents;
 export function subscribeProjectEvents(app: AppStore, projectId: string): void {
   assertBoundAppStore(app);

@@ -38,7 +38,7 @@ vi.mock("./WorkspaceOverlays.tsx", () => ({ WorkspaceOverlays: (p: typeof seams.
 vi.mock("./ChatWorkspace.tsx", () => ({ ChatWorkspace: (p: typeof seams.chat) => { createEffect(() => ({ ...p }), (next) => { seams.chat = next; }); return <div data-testid="chat-boundary" />; } }));
 vi.mock("../../platform/runtime.ts", async (original) => ({ ...(await original<typeof import("../../platform/runtime.ts")>()), isTauriRuntime: () => false, usesCustomWindowChrome: () => false, tauriDragRegionProps: () => ({}) }));
 vi.mock("../../platform/connection/app-connection.ts", async (original) => ({ ...(await original<typeof import("../../platform/connection/app-connection.ts")>()),
-  getLycaonClient: () => seams.client, projectEventsAreSubscribed: () => true,
+  getLycaonClient: () => seams.client,
   subscribeProjectEvents: () => undefined, waitForProjectEvents: async () => true,
   onCLIOpenEvent: (receive: (event: CLIOpenEvent) => void) => {
     seams.cliOpen = receive;

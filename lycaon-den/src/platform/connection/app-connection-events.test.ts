@@ -420,8 +420,7 @@ describe("app connection events", () => {
 
     expect(subscribedProjectIds).toEqual(["", "proj-1"]);
     expect(closeMock).toHaveBeenCalledTimes(1);
-    expect(mod.projectEventsAreSubscribed("proj-1")).toBe(true);
-    expect(mod.projectEventsAreSubscribed("proj-other")).toBe(false);
+    expect(await mod.waitForProjectEvents("proj-other")).toBe(false);
   });
 
   it("awaits the current event stream at native close and reconnects if kept open", async () => {
@@ -439,15 +438,14 @@ describe("app connection events", () => {
     const closing = hooks.beforeDestroy().then(() => { completed = true; });
     await Promise.resolve();
     expect(completed).toBe(false);
-    expect(mod.projectEventsAreSubscribed("proj-1")).toBe(false);
+    expect(await mod.waitForProjectEvents("proj-1")).toBe(false);
     finish();
     await closing;
     hooks.onKeepOpen();
-    expect(mod.projectEventsAreSubscribed("proj-1")).toBe(true);
     expect(subscribedProjectIds).toEqual(["", "proj-1", "proj-1"]);
     mod.subscribeProjectEvents(appStore, "proj-2");
     hooks.onKeepOpen();
-    expect(mod.projectEventsAreSubscribed("proj-2")).toBe(true);
+    expect(subscribedProjectIds).toEqual(["", "proj-1", "proj-1", "proj-2"]);
   });
 
 });

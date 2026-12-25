@@ -19,7 +19,6 @@ import { createSessionCreation } from "./session-creation.ts";
 
 const connection = vi.hoisted(() => ({
   getLycaonClient: vi.fn(),
-  projectEventsAreSubscribed: vi.fn(() => true),
   subscribeProjectEvents: vi.fn(),
   waitForProjectEvents: vi.fn(async () => true),
 }));
