@@ -167,7 +167,7 @@ func TestCapabilityDriftStages(t *testing.T) {
 		if got := DeliveredInstructions(recipientProfile, admitted.ID, requests[admitted.ID], known); len(got) != 1 || !got[0].Offered {
 			t.Errorf("admitted request lost the specific action: %v", got)
 		}
-		if len(repairedAdmitted.receipts) != 1 || repairedAdmitted.receipts[0].Status != api.InvocationStatusCompleted || !repairedAdmitted.receipts[0].Invoked {
+		if len(repairedAdmitted.receipts) != 1 || repairedAdmitted.receipts[0].Status != api.InvocationStatusCompleted || !repairedAdmitted.receipts[0].WasInvoked() {
 			t.Errorf("admitted call did not complete through its owner: %+v", repairedAdmitted.receipts)
 		}
 	})
