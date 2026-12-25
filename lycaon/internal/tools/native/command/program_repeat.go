@@ -20,10 +20,15 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Repeat runs a watched command once more, by itself: it asks nobody, may only
-// read, and keeps of its output only the digests under key. ctx learns of every
-// path it reads.
-func (r *ProgramRuntime) Repeat(ctx context.Context, key []byte, command, cwd string, tc tools.ToolContext) commandrun.Ran {
+// Repeater runs watched commands again, as programs that nobody started.
+type Repeater struct {
+	Programs *ProgramRuntime
+}
+
+// Run runs a watched command once more: it asks nobody, may only read, and
+// keeps of its output only the digests under key. ctx learns of every path it
+// reads.
+func (r Repeater) Run(ctx context.Context, key []byte, command, cwd string, tc tools.ToolContext) commandrun.Ran {
 	wanted := make(chan struct{}, 1)
 	ctx = hitl.WithoutAsking(ctx, func() {
 		select {
@@ -33,7 +38,7 @@ func (r *ProgramRuntime) Repeat(ctx context.Context, key []byte, command, cwd st
 	})
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	stop := r.clock().AfterFunc(toolcontract.ProgramInlineWait, func() { cancel(context.DeadlineExceeded) })
+	stop := r.Programs.clock().AfterFunc(toolcontract.ProgramInlineWait, func() { cancel(context.DeadlineExceeded) })
 	defer stop()
 	ran, err := r.repeat(ctx, key, command, cwd, tc)
 	if len(wanted) > 0 {
@@ -49,7 +54,7 @@ func (r *ProgramRuntime) Repeat(ctx context.Context, key []byte, command, cwd st
 	return commandrun.Ran{Outcome: outcome}
 }
 
-func (r *ProgramRuntime) repeat(ctx context.Context, key []byte, command, cwd string, tc tools.ToolContext) (ran commandrun.Ran, err error) {
+func (r Repeater) repeat(ctx context.Context, key []byte, command, cwd string, tc tools.ToolContext) (ran commandrun.Ran, err error) {
 	args := map[string]any{"command": command}
 	if cwd != "" {
 		args["cwd"] = cwd
@@ -59,14 +64,14 @@ func (r *ProgramRuntime) repeat(ctx context.Context, key []byte, command, cwd st
 		return ran, err
 	}
 	defer func() { err = errors.Join(err, settle(err)) }()
-	e, err := r.begin(ctx, "command", args, tc, true)
+	e, err := r.Programs.begin(ctx, "command", args, tc, true)
 	if err != nil {
 		return ran, err
 	}
 	defer e.release()
 	defer e.call.end()
 	defer e.call.detach()
-	evaluated, result, err := r.evaluate(e)
+	evaluated, result, err := r.Programs.evaluate(e)
 	if err := r.settleRepeat(e, result, evaluated); err != nil {
 		return ran, err
 	}
@@ -88,14 +93,14 @@ func (r *ProgramRuntime) repeat(ctx context.Context, key []byte, command, cwd st
 }
 
 // beginRepeat opens the receipt that the run's program belongs to.
-func (r *ProgramRuntime) beginRepeat(ctx context.Context, args map[string]any, tc tools.ToolContext) (tools.ToolContext, func(error) error, error) {
+func (r Repeater) beginRepeat(ctx context.Context, args map[string]any, tc tools.ToolContext) (tools.ToolContext, func(error) error, error) {
 	contract, _ := toolcontract.Lookup("command")
 	argsDigest, err := invocation.ArgsDigest(args)
 	if err != nil {
 		return tc, nil, err
 	}
 	tc.Identity.ToolCallID, tc.Identity.MessageID = uuid.NewString(), ""
-	receipt, err := r.Recorder.Begin(ctx, invocation.Start{
+	receipt, err := r.Programs.Recorder.Begin(ctx, invocation.Start{
 		ProjectID: tc.Identity.ProjectID, SessionID: tc.Identity.SessionID, ToolCallID: tc.Identity.ToolCallID,
 		ToolName: "command", Args: args, Contract: contract,
 	})
@@ -121,21 +126,21 @@ func (r *ProgramRuntime) beginRepeat(ctx context.Context, args map[string]any, t
 				settlement.Failure.Code = reject.Code.String()
 			}
 		}
-		_, err := r.Recorder.Settle(context.WithoutCancel(ctx), receipt.ID, settlement)
+		_, err := r.Programs.Recorder.Settle(context.WithoutCancel(ctx), receipt.ID, settlement)
 		return err
 	}, nil
 }
 
 // settleRepeat ends the jobs the command left, because nobody could take them
 // up, and records the program's end.
-func (r *ProgramRuntime) settleRepeat(e *programEvaluation, result toolcontract.ProducerResult, evaluated commandprogram.ProgramOutcome) error {
+func (r Repeater) settleRepeat(e *programEvaluation, result toolcontract.ProducerResult, evaluated commandprogram.ProgramOutcome) error {
 	program := e.run.root.Identity.ProgramID
 	settled := make(chan error, 1)
-	r.Supervisor.AfterJobs(program, func(stopped bool) {
-		_, err := settleProgram(e.ctx, r.Recorder, e.run, result, evaluated, stopped)
+	r.Programs.Supervisor.AfterJobs(program, func(stopped bool) {
+		_, err := settleProgram(e.ctx, r.Programs.Recorder, e.run, result, evaluated, stopped)
 		settled <- err
 	})
-	r.Supervisor.StopProgram(program, bgprocess.TerminationStoppedByAgent)
+	r.Programs.Supervisor.StopProgram(program, bgprocess.TerminationStoppedByAgent)
 	return <-settled
 }
 

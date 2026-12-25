@@ -101,6 +101,6 @@ func bindProgramRunOwners(
 	run.sessions, run.custody = r.Sessions, r.Provenance
 	run.externalHidden = r.ExternalHidden
 	run.pythonRunner = r.PortablePython
-	run.publishDocument = owners.PublishDocument
+	run.documents.publish = owners.PublishDocument
 	return ctx, owners, failureAttempt, verification, nil
 }

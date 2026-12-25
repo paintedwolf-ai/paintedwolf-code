@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -26,6 +27,14 @@ type programPublication struct {
 	shared   *dispatchShared
 }
 
+// programDocuments publishes a program's accepted documents once, however many
+// of its operations wait for them.
+type programDocuments struct {
+	once    sync.Once
+	err     error
+	publish func(context.Context, tools.ToolContext, *toolcontract.ProgramMemory, tools.EditorDocumentPublication) (tools.EditorDocumentApplied, error)
+}
+
 // childReceipts prepares and settles the receipt of one reached child.
 type childReceipts interface {
 	prepareInvocation(ctx context.Context, definition toolcontract.OperationDefinition, invocation toolcontract.OperationInvocation, display string, inputs map[string]any, gap *toolcontract.NativeGap) (programChild, error)
@@ -37,10 +46,10 @@ type childReceipts interface {
 // preparation writes use separate native admission and receipts, not the read's
 // permission. The direct InvokeNative below does not reenter this once barrier.
 func (p *programPublication) publishAccepted(ctx context.Context, parent toolcontract.OperationInvocation) error {
-	p.run.publicationOnce.Do(func() {
-		p.run.publicationErr = preparationFailure(p.publishDocuments(ctx, parent), toolcontract.EffectNone)
+	p.run.documents.once.Do(func() {
+		p.run.documents.err = preparationFailure(p.publishDocuments(ctx, parent), toolcontract.EffectNone)
 	})
-	return p.run.publicationErr
+	return p.run.documents.err
 }
 
 func (p *programPublication) publishDocuments(ctx context.Context, parent toolcontract.OperationInvocation) error {
@@ -101,7 +110,7 @@ func (p *programPublication) publishDocuments(ctx context.Context, parent toolco
 }
 
 func (p *programPublication) publishDocument(ctx context.Context, parent toolcontract.OperationInvocation, definition toolcontract.OperationDefinition, publication tools.EditorDocumentPublication) error {
-	if p.run.publishDocument == nil {
+	if p.run.documents.publish == nil {
 		return fmt.Errorf("accepted document publication requires the write owner")
 	}
 	invocationID := parent
@@ -133,7 +142,7 @@ func (p *programPublication) publishDocument(ctx context.Context, parent toolcon
 			}
 			return toolexecution.PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, tc tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				var err error
-				saved, err = p.run.publishDocument(ctx, tc, p.run.memory, publication)
+				saved, err = p.run.documents.publish(ctx, tc, p.run.memory, publication)
 				if err != nil {
 					certainty := toolcontract.EffectUnknown
 					if errors.Is(err, tools.ErrEditorDocumentMoved) || errors.Is(err, tools.ErrEditorExecutionConflict) {

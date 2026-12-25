@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/watch/commandrun"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -40,7 +41,7 @@ func (f repeatFixture) repeat(t *testing.T, ctx context.Context, source string) 
 	t.Helper()
 	var ran commandrun.Ran
 	_, err := f.Invoke(t, ctx, "command", map[string]any{"command": source}, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
-		ran = f.Runtime.Repeat(ctx, repeatKey, source, "", tc)
+		ran = command.Repeater{Programs: f.Runtime}.Run(ctx, repeatKey, source, "", tc)
 		return "", nil
 	})
 	testutil.FailErr(t, "open a receipt", err)

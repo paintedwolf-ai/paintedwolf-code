@@ -137,11 +137,10 @@ type programRun struct {
 	// windows holds source windows its operations returned, until output delivery.
 	windows *tools.ProgramWindows
 	// drafts is the program's view of the person's unsaved documents.
-	drafts          *tools.ProgramDrafts
-	control         programControlDefinition
-	publicationOnce sync.Once
-	publicationErr  error
-	publishDocument func(context.Context, tools.ToolContext, *toolcontract.ProgramMemory, tools.EditorDocumentPublication) (tools.EditorDocumentApplied, error)
+	drafts  *tools.ProgramDrafts
+	control programControlDefinition
+	// documents publishes the person's accepted edits before the first read.
+	documents programDocuments
 
 	externalHidden bool
 	pythonRunner   PythonRunner

@@ -761,3 +761,8 @@ func (c *childEffects) childSpec(argv []string) (toolcontract.CommandSpecificati
 	spec, ok := c.commands[argv[0]]
 	return spec, ok
 }
+
+var _ commandprogram.DirectoryFrame = (*ProgramDispatcher)(nil)
+
+// Directory is this frame's absolute working directory, which PWD holds.
+func (d *ProgramDispatcher) Directory() string { return d.paths.Directory() }
