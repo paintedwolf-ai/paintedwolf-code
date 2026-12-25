@@ -8657,7 +8657,7 @@ export interface components {
             note_carrier_id?: string;
         };
         /** @enum {string} */
-        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "standing_watch_prompt" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_decision_answer" | "closeout_blocked";
+        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "standing_watch_prompt" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_decision_answer" | "closeout_blocked" | "prompt_not_restored";
         /** @enum {string} */
         MessageRole: "user" | "assistant" | "tool" | "system";
         /**

@@ -3560,6 +3560,17 @@ func (q *Queries) RequeueRunningUserPromptSubmissions(ctx context.Context) error
 	return err
 }
 
+const returnPromptSubmission = `-- name: ReturnPromptSubmission :exec
+UPDATE prompt_submissions
+SET status = 'queued', claim_token = NULL, started_at = NULL
+WHERE id = ? AND status = 'running'
+`
+
+func (q *Queries) ReturnPromptSubmission(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, returnPromptSubmission, id)
+	return err
+}
+
 const sessionByScratchName = `-- name: SessionByScratchName :one
 SELECT id FROM sessions WHERE scratch_name = ? AND scratch_name != ''
 `

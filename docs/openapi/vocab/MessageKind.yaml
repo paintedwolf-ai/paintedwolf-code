@@ -110,3 +110,7 @@ values:
     groups: [structured_host_remedy]
     model_history: excluded
     den_presentation: host_notice
+  - id: prompt_not_restored
+    comment: "tags the host's notice that a stop canceled a prompt whose stored text it cannot read. HostSignalID carries the notice code; content is that code's catalog message."
+    model_history: excluded
+    den_presentation: host_notice

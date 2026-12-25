@@ -2062,6 +2062,7 @@ export const MESSAGE_KIND = {
   WORKER_ASSIGNMENT: "worker_assignment",
   WORKER_DECISION_ANSWER: "worker_decision_answer",
   CLOSEOUT_BLOCKED: "closeout_blocked",
+  PROMPT_NOT_RESTORED: "prompt_not_restored",
 } as const satisfies Record<string, MessageKind>;
 
 export const MESSAGE_LIVE_STATUS = {
