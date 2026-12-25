@@ -338,7 +338,7 @@ func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
 	// Authorize grants one matching retry and preserves the review on response.
 	plan2 := listAsOwner()
 	granted := reviewAsOwner(plan2.ProposalID, plan2.Digest, "authorize")
-	if granted.Plan.State != "Authorized one matching retry" || granted.Plan.Review.Digest != reviewDigest || len(granted.Plan.Review.FileChanges) != 1 {
+	if granted.Plan.State != "authorized" || granted.Plan.Review.Digest != reviewDigest || len(granted.Plan.Review.FileChanges) != 1 {
 		t.Fatalf("unexpected authorized result: %+v", granted)
 	}
 	testutil.FailErr(t, "authorized matching retry", frame.WriteGate(entry, []string{"python"}, nil).Admit(sessCtx, stagedWrite))

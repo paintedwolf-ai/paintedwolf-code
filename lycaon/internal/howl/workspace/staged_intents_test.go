@@ -794,11 +794,13 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 		err := rp.Commit()
 		var out *shell.IntentOutcomeError
 		wantKind := shell.Admission
+		wantState := mode
 		if mode == "partial" {
 			wantKind = shell.Uncertain
+			wantState = string(ReviewUnconfirmed)
 		}
-		if !errors.As(err, &out) || out.State != mode || shell.Kind(err) != wantKind {
-			t.Fatalf("%s commit err = %v (kind=%s), want state=%s kind=%s", mode, err, shell.Kind(err), mode, wantKind)
+		if !errors.As(err, &out) || out.State != wantState || shell.Kind(err) != wantKind {
+			t.Fatalf("%s commit err = %v (kind=%s), want state=%s kind=%s", mode, err, shell.Kind(err), wantState, wantKind)
 		}
 		closeReader(t, rp)
 		testutil.FailErr(t, "close stage", stp.Close())

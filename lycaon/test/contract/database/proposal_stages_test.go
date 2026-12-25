@@ -45,7 +45,7 @@ func (c *savedChat) proposals(t *testing.T, propose workspace.Propose) (context.
 
 func renames(t *testing.T, key, definition string) relation.Intent {
 	t.Helper()
-	in := relation.Intent{RootID: key, OperationID: "op", Statement: 1, Ordinal: 1, SnapshotID: "s", Rename: &relation.Rename{DefinitionID: definition, NewName: "Next"}}
+	in := relation.Intent{RootID: key, OperationID: "op", SnapshotID: "s", PreviewOnly: true, Rename: &relation.Rename{DefinitionID: definition, NewName: "Next"}}
 	id, _, err := in.Outbox()
 	testutil.FailErr(t, "encode", err)
 	in.PlanID = id

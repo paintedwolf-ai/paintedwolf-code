@@ -39,8 +39,9 @@ var reviewStates = map[ReviewState]struct{ open, ended bool }{
 	ReviewApplied:  {ended: true},
 	ReviewRefused:  {ended: true},
 	ReviewFailed:   {ended: true},
-	ReviewPartial:  {ended: true},
-	ReviewCanceled: {ended: true},
+	ReviewPartial:     {ended: true},
+	ReviewUnconfirmed: {ended: true},
+	ReviewCanceled:    {ended: true},
 }
 
 // openReviewStates lists, as JSON, the states of a request with work left.

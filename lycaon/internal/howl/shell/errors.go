@@ -221,7 +221,7 @@ func causeKind(err error) ErrorKind {
 	}
 	var outcome *IntentOutcomeError
 	if errors.As(err, &outcome) {
-		if outcome.State == "partial" {
+		if outcome.State == "partial" || outcome.State == "unconfirmed" {
 			return Uncertain
 		}
 		return Admission

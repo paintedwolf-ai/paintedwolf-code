@@ -226,8 +226,8 @@ func TestPythonApprovalAcrossExecutions(t *testing.T) {
 // used it loses its authority, and work that did not keeps its own.
 func TestPythonValidatesConsumedRoots(t *testing.T) {
 	fx := newPythonWriteFixture(t)
-	dbs, err := fx.open(fx.ctx, "exec-consumed")
-	testutil.FailErr(t, "open databases", err)
+	dbs := fx.open(fx.ctx, "exec-consumed")
+	testutil.FailErr(t, "open databases", dbs.Fault)
 	defer dbs.Close()
 	kept, lost := fx.entries["r-rw"].Name, fx.entries["r-rw2"].Name
 	testutil.FailErr(t, "both attached", dbs.Validate(fx.ctx, kept, lost))

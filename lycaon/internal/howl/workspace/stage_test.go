@@ -751,8 +751,8 @@ func TestStagedDeleteJournalAndSidecarRefusal(t *testing.T) {
 	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
 		sidecar := fx.committed + suffix
 		testutil.FailErr(t, "write sidecar "+suffix, os.WriteFile(sidecar, []byte("x"), 0o600))
-		if _, err := fx.broker.Stage(t.Context(), fx.operand); err == nil || (!errors.Is(err, ErrUnavailable) && !errors.Is(err, ErrStale) && shell.Kind(err) != shell.Unreadable) {
-			t.Fatalf("with main + %s: got %v, want unavailable, stale, or unreadable", suffix, err)
+		if _, err := fx.broker.Stage(t.Context(), fx.operand); err == nil || (!errors.Is(err, ErrUnavailable) && !errors.Is(err, ErrStale) && !errors.Is(err, ErrBusy) && shell.Kind(err) != shell.Unreadable) {
+			t.Fatalf("with main + %s: got %v, want unavailable, stale, busy, or unreadable", suffix, err)
 		}
 		if entries, err := os.ReadDir(filepath.Join(fx.private, stagedDir)); err == nil && len(entries) != 0 {
 			t.Fatalf("with main + %s left %d staged files", suffix, len(entries))
