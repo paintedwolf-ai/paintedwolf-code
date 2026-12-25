@@ -13,10 +13,10 @@ import (
 
 // Deps are the scan routes' dependencies, fixed at construction.
 type Deps struct {
-	// DetectionPacksDir holds device detection packs; PublishDetections installs
-	// each reloaded matcher.
+	// DetectionPacksDir holds device detection packs; ReloadDetections puts
+	// the packs that load returns in force, or keeps load for the next check.
 	DetectionPacksDir string
-	PublishDetections func(*detectionpack.Matcher)
+	ReloadDetections  func(load func() (*detectionpack.Matcher, error)) error
 	GateRepeatLedger  *approvalstate.GateRepeatLedger
 	Registry          scan.CodeScannerRegistry
 	ModuleRoot        string
@@ -40,10 +40,10 @@ func New(responses *httpio.Responder, deps Deps) Handler {
 		httpio.Required{Name: "DetectionPacksDir", Present: deps.DetectionPacksDir != ""},
 		httpio.Required{Name: "ModuleRoot", Present: deps.ModuleRoot != ""},
 		httpio.Required{Name: "Projects", Present: deps.Projects != nil},
-		httpio.Required{Name: "PublishDetections", Present: deps.PublishDetections != nil},
+		httpio.Required{Name: "ReloadDetections", Present: deps.ReloadDetections != nil},
 		httpio.Required{Name: "Sessions", Present: deps.Sessions != nil},
 	)
 	return Handler{Deps: deps, responses: responses, detectionPacks: &detectionPacksCtl{
-		configDir: deps.DetectionPacksDir, publish: deps.PublishDetections, sessions: deps.Sessions,
+		configDir: deps.DetectionPacksDir, reload: deps.ReloadDetections, sessions: deps.Sessions,
 	}}
 }

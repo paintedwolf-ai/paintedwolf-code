@@ -22,13 +22,13 @@ import (
 
 type extensionRuleSource struct{}
 
-func (extensionRuleSource) RuleLayers(context.Context, string) settings.ApprovalRuleLayers {
+func (extensionRuleSource) RuleLayers(context.Context, string) (settings.ApprovalRuleLayers, error) {
 	return settings.ApprovalRuleLayers{Project: []settings.ApprovalRule{{
 		Category: settings.ApprovalCategoryHost, Pattern: "managed.blocked.test", Effect: settings.ApprovalEffectDeny,
 		Source: settings.ApprovalRuleSource{
 			UnitID: "approvals/rules/managed-host", PackID: "acme/policy", Scope: settings.ApprovalRuleScopeProject,
 		},
-	}}}
+	}}}, nil
 }
 
 func TestEgressUsesEffectiveProjectApprovalConfig(t *testing.T) {

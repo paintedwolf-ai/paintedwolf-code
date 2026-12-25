@@ -163,6 +163,8 @@ type Snapshot struct {
 	UserCatalogPath string               `json:"user_catalog_path"`
 	CheckedAt       time.Time            `json:"checked_at"`
 	Fingerprint     string               `json:"fingerprint"`
+	// PolicyUnread closes every resource: the rules on access are unknown.
+	PolicyUnread bool `json:"-"`
 }
 
 // ConnectionRequest is the concrete exceptional authority implied by host-resource ids.
@@ -188,6 +190,8 @@ type ActionResolution struct {
 	Connections ConnectionRequest
 	Ask         []string
 	Deny        []string
+	// PolicyUnread says that Deny is no rule's choice: the rules are unknown.
+	PolicyUnread bool
 	// PathExtra holds canonical directories to append to the child's PATH so a
 	// resource's helper binaries resolve. Machine-local; never projected onto the wire.
 	PathExtra []string

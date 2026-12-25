@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/usernotice"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -176,6 +177,9 @@ func contextFromPromptErrorFixtures() map[string]map[string]any {
 		),
 		"workflow_version_unavailable": usernotice.ContextFromPromptError(
 			&runstate.WorkflowVersionUnavailableError{WorkflowID: "security-survey", Version: "1.0.0"},
+		),
+		"workflow_phase_missing": usernotice.ContextFromPromptError(
+			&workflowdef.PhaseMissingError{WorkflowID: "security-survey", Version: "1.0.0", Phase: "triage"},
 		),
 		"grounding_escalated": usernotice.ContextFromPromptError(guidance.ErrGroundingEscalated),
 		"workflow_active":     usernotice.ContextFromPromptError(runstate.ErrActiveRunExists),

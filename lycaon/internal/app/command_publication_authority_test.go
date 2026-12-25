@@ -52,8 +52,8 @@ func TestProgramPublicationRespectsCurrentEffectAuthority(t *testing.T) {
 			testutil.FailErr(t, "permit disk save", os.Chmod(dir, 0o755))
 			effects, err := toolcontract.NewCommandEffects(c.effects...)
 			testutil.FailErr(t, "restricted effects", err)
-			f.Runtime.Boundary.SetProfileSource(func(_ context.Context, _ string) []sandbox.ToolProfile {
-				return []sandbox.ToolProfile{{ID: "fixture", CommandEffects: effects}}
+			f.Runtime.Boundary.SetProfileSource(func(_ context.Context, _ string) ([]sandbox.ToolProfile, error) {
+				return []sandbox.ToolProfile{{ID: "fixture", CommandEffects: effects}}, nil
 			})
 			if c.missingProgress {
 				testutil.FailErr(t, "clear progress", f.ClearProgress())
@@ -110,8 +110,8 @@ func TestProgramPublicationRedirectEffectsAdmitBeforeOpening(t *testing.T) {
 			f, _, _ := documentProgram(t)
 			effects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 			testutil.FailErr(t, "effects", err)
-			f.Runtime.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
-				return []sandbox.ToolProfile{{ID: "fixture", CommandEffects: effects}}
+			f.Runtime.Boundary.SetProfileSource(func(context.Context, string) ([]sandbox.ToolProfile, error) {
+				return []sandbox.ToolProfile{{ID: "fixture", CommandEffects: effects}}, nil
 			})
 			result := callDocumentProgram(t, f, source)
 			if result.StopCode != "COMMAND_EFFECT_NOT_ALLOWED" || result.CompletedEffects != 0 {

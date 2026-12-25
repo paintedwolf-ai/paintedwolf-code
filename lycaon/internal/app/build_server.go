@@ -94,7 +94,7 @@ func (b *serveBuilder) wireServer() error {
 			ChatGrants: chatGrantLedger(b.sessions.Checkpoints), Vault: b.security.Unlocks,
 		}}, Scans: api.ScansDependencies{
 		ScanCoordinator: b.scanning.Coordinator, ScannerRegistry: b.scanning.Registry, ScanCadence: b.scanning.Cadence,
-		GateRepeatLedger: b.sessions.GateRepeat, PublishDetections: b.security.Detections.Publish}, Workflow: api.WorkflowDependencies{Branches: b.workerRuntime.Queue.Branches, BranchIncarnations: b.workerRuntime.Incarnations,
+		GateRepeatLedger: b.sessions.GateRepeat, ReloadDetections: b.security.Detections.Reload}, Workflow: api.WorkflowDependencies{Branches: b.workerRuntime.Queue.Branches, BranchIncarnations: b.workerRuntime.Incarnations,
 		Workflows: b.workflows.Manager, WorkflowCatalog: b.workflows.Resolver,
 		WorkflowRuns: b.workflows.Store, WorkflowComposer: b.workflows.Composer, WorkflowPersister: b.workflows.Persister,
 		Blueprints: b.workflows.Blueprints, Orchestrator: b.server.Orchestrator, Workers: b.workerRuntime.Queue,
@@ -407,7 +407,7 @@ func (b *serveBuilder) wireOrchestrator() error {
 	orchDeps := orchestration.OrchestratorDeps{
 		Workers:   b.workerRuntime.Topology,
 		Agents:    b.agents.Registry,
-		Workflows: &orchestration.WorkflowRunLifecycle{Runs: b.workflows.Store.Runs, Starts: b.workflows.Manager.Starts, Controls: b.workflows.Manager.Controls, Policy: b.workflows.Manager.Policy, Topology: b.workflows.Manager.Phases},
+		Workflows: &orchestration.WorkflowRunLifecycle{Runs: b.workflows.Store.Runs, Starts: b.workflows.Manager.Starts, Controls: b.workflows.Manager.Controls, Policy: b.workflows.Manager.Policy, Topology: b.workflows.Manager.Phases, UnreadWaits: b.workflows.Manager.UnreadWaits},
 		Catalog:   extpacks.CatalogForConsumers,
 	}
 	if b.startup.cfg.TestOrchestrator != nil {

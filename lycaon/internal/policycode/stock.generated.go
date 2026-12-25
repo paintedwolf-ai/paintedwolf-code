@@ -363,6 +363,7 @@ var stock = map[string]Code{
 	"PLAN_OUTCOME_COVERAGE":                            {"PLAN_OUTCOME_COVERAGE", api.ToolResultUiVisibilityBenign},
 	"POLICY_CONTEXT_CHANGED":                           {"POLICY_CONTEXT_CHANGED", api.ToolResultUiVisibilityBenign},
 	"POLICY_CONTEXT_UNAVAILABLE":                       {"POLICY_CONTEXT_UNAVAILABLE", api.ToolResultUiVisibilityBenign},
+	"POLICY_RULES_UNREADABLE":                          {"POLICY_RULES_UNREADABLE", api.ToolResultUiVisibilityNormal},
 	"POLICY_WRITE_REQUIRES_COMMAND":                    {"POLICY_WRITE_REQUIRES_COMMAND", api.ToolResultUiVisibilityBenign},
 	"POSTURE_UNKNOWN":                                  {"POSTURE_UNKNOWN", api.ToolResultUiVisibilityNormal},
 	"PRESENT_IMAGE_UNOBSERVED":                         {"PRESENT_IMAGE_UNOBSERVED", api.ToolResultUiVisibilityBenign},

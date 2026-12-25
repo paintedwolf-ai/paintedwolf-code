@@ -63,8 +63,8 @@ func TestApprovalCardsKeepInvokingContextForHolderObservations(t *testing.T) {
 
 type attributionRuleSource struct{ rules []settings.ApprovalRule }
 
-func (s attributionRuleSource) RuleLayers(context.Context, string) settings.ApprovalRuleLayers {
-	return settings.ApprovalRuleLayers{Device: s.rules}
+func (s attributionRuleSource) RuleLayers(context.Context, string) (settings.ApprovalRuleLayers, error) {
+	return settings.ApprovalRuleLayers{Device: s.rules}, nil
 }
 
 type attributionCheckpoints struct {
@@ -139,11 +139,11 @@ func assertBrokerRuleDenialAttribution(t *testing.T) {
 		ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(),
 		Authority:   authority,
 		Posture:     func(string) gate.Posture { return gate.PostureBalanced },
-		Rule: func(_ context.Context, _, _, proposed string) (settings.ApprovalRule, bool) {
+		Rule: func(_ context.Context, _, _, proposed string) (settings.ApprovalRule, bool, error) {
 			if proposed == pathgrant.Canonical(denyRoot) {
-				return denyWriteRule, true
+				return denyWriteRule, true, nil
 			}
-			return settings.ApprovalRule{}, false
+			return settings.ApprovalRule{}, false, nil
 		},
 	}
 

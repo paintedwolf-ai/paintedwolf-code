@@ -430,6 +430,16 @@ func (m Manifest) PhaseForRun(run *api.WorkflowRun, id string) (PhaseDef, bool) 
 	return def, true
 }
 
+// CurrentPhase returns the phase the run is in. A run whose phase its workflow
+// does not have is an error, never a phase without requirements.
+func (m Manifest) CurrentPhase(run *api.WorkflowRun) (PhaseDef, error) {
+	def, ok := m.PhaseForRun(run, run.CurrentPhase)
+	if !ok {
+		return PhaseDef{}, &PhaseMissingError{WorkflowID: run.WorkflowID, Version: run.WorkflowVersion, Phase: run.CurrentPhase}
+	}
+	return def, nil
+}
+
 func copyPhaseTransitions(in []PhaseTransitionDef) []PhaseTransitionDef {
 	if len(in) == 0 {
 		return nil

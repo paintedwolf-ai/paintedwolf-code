@@ -148,6 +148,9 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 		schemas  *toolschema.Config
 	)
 	if view := src.Catalog.ViewForSession(ctx, sess); view != nil {
+		if view.Unavailable != nil {
+			return Observation{}, fmt.Errorf("reader facts: catalog: %w", view.Unavailable)
+		}
 		catalog, profiles, schemas = view.Catalog, view.ToolProfiles, view.ToolSchemas
 	}
 	if len(profiles) == 0 {

@@ -376,8 +376,8 @@ func TestWriteRootAndReadPathBrokerResults(t *testing.T) {
 	}
 
 	broker.ApprovalsDisabled = nil
-	broker.Rule = func(context.Context, string, string, string) (settings.ApprovalRule, bool) {
-		return settings.ApprovalRule{Effect: settings.ApprovalEffectDeny}, true
+	broker.Rule = func(context.Context, string, string, string) (settings.ApprovalRule, bool, error) {
+		return settings.ApprovalRule{Effect: settings.ApprovalEffectDeny}, true, nil
 	}
 	resDeny, err := broker.Authorize(ctx, command.SandboxWriteRootAsk{
 		SessionID: "sess", ProjectDir: projectDir, ProposedWriteRoot: "/opt/paintedwolf-broker-test-nonexistent/denied",

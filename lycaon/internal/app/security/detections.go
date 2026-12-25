@@ -3,6 +3,7 @@ package security
 import (
 	"log/slog"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -22,7 +23,45 @@ type detectionGeneration struct {
 // All detection consumers read one published catalog generation.
 type Detections struct {
 	current   atomic.Pointer[detectionGeneration]
+	unread    atomic.Pointer[MatcherLoad]
+	reloading sync.Mutex
 	semantics *detectionpack.ActionSemanticsCatalog
+}
+
+// MatcherLoad compiles the packs in force now.
+type MatcherLoad = func() (*detectionpack.Matcher, error)
+
+// Reload publishes what load compiles. A failed load leaves the published packs
+// in force, and the next check loads again before it reads them.
+func (r *Detections) Reload(load MatcherLoad) error {
+	r.reloading.Lock()
+	defer r.reloading.Unlock()
+	return r.reloadLocked(load)
+}
+
+func (r *Detections) reloadLocked(load MatcherLoad) error {
+	matcher, err := load()
+	if err != nil {
+		r.unread.Store(&load)
+		return err
+	}
+	r.unread.Store(nil)
+	r.Publish(matcher)
+	return nil
+}
+
+// generation returns the packs in force, nil while none could be read.
+func (r *Detections) generation() *detectionGeneration {
+	if r.unread.Load() != nil {
+		r.reloading.Lock()
+		if load := r.unread.Load(); load != nil {
+			if err := r.reloadLocked(*load); err != nil {
+				slog.Warn("detection packs could not be read", "error", err)
+			}
+		}
+		r.reloading.Unlock()
+	}
+	return r.current.Load()
 }
 
 func (r *Detections) Publish(matcher *detectionpack.Matcher) {
@@ -38,27 +77,28 @@ func (r *Detections) Publish(matcher *detectionpack.Matcher) {
 }
 
 func (r *Detections) GateSource() settings.DetectionSource {
-	if current := r.current.Load(); current != nil {
+	if current := r.generation(); current != nil {
 		return current.gate
 	}
 	return nil
 }
 
 func (r *Detections) MintedCredentialSource() policyfacts.MintedCredentialSource {
-	if current := r.current.Load(); current != nil {
+	if current := r.generation(); current != nil {
 		return current.gate
 	}
 	return nil
 }
 
 func (r *Detections) EgressSource() *detectionpack.EgressSource {
-	if current := r.current.Load(); current != nil {
+	if current := r.generation(); current != nil {
 		return current.egress
 	}
 	return nil
 }
 
-// Detection load failures leave approval facts incomplete.
+// Load publishes the first packs. While they cannot be read, approval facts are
+// incomplete and the gates ask.
 func (b *Detections) Load(configDir string, contributed []detectionpack.Pack, authority *toolhost.AuthorityServices) {
 	semantics, semanticsErr := detectionpack.LoadActionSemantics(configDir)
 	if semanticsErr != nil {
@@ -72,15 +112,16 @@ func (b *Detections) Load(configDir string, contributed []detectionpack.Pack, au
 	b.semantics = semantics
 	authority.SetDetectionSource(b.GateSource)
 	authority.SetEgressDetectionSource(egressDetectionAdapter{source: b.EgressSource})
-	cat, err := detectionpack.LoadCatalog(detectionpack.Input{
-		ConfigDir:   configDir,
-		Contributed: contributed,
+	err := b.Reload(func() (*detectionpack.Matcher, error) {
+		cat, err := detectionpack.LoadCatalog(detectionpack.Input{ConfigDir: configDir, Contributed: contributed})
+		if err != nil {
+			return nil, err
+		}
+		return detectionpack.NewMatcher(cat), nil
 	})
 	if err != nil {
 		slog.Warn("detection packs unavailable", "error", err)
-		return
 	}
-	b.Publish(detectionpack.NewMatcher(cat))
 }
 
 // egressDetectionAdapter avoids a package cycle.
@@ -91,7 +132,7 @@ type egressDetectionAdapter struct {
 func (a egressDetectionAdapter) Match(observation confine.EgressDetectionObservation) (confine.EgressDetectionCitation, bool) {
 	source := a.source()
 	if source == nil {
-		return confine.EgressDetectionCitation{}, false
+		return confine.EgressDetectionCitation{Unread: true}, true
 	}
 	destinationIP := ""
 	if addr, err := netip.ParseAddr(observation.Endpoint.Host); err == nil {
@@ -120,5 +161,5 @@ func (a egressDetectionAdapter) Match(observation confine.EgressDetectionObserva
 }
 
 func (a egressDetectionAdapter) Escalates(match confine.EgressDetectionCitation, posture gate.Posture) bool {
-	return detectionpack.Escalates(detectionpack.Level(match.Level), posture)
+	return match.Unread || detectionpack.Escalates(detectionpack.Level(match.Level), posture)
 }

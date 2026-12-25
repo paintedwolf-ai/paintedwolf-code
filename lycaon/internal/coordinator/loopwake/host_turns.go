@@ -135,16 +135,18 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 		return true
 	}
 
-	runID := l.Facts.activeRunID(ctx, sessionID)
-	if reason := l.Admission.ConsumeBudget(ctx, sessionID, runID); reason != "" {
-		if pending.settlementContinuation && reason == api.WakeReasonLookupFailed {
-			retryErr = fmt.Errorf("continuation budget lookup failed")
+	if !pending.budgeted {
+		runID := l.Facts.activeRunID(ctx, sessionID)
+		if reason := l.Admission.ConsumeBudget(ctx, sessionID, runID); reason != "" {
+			if pending.settlementContinuation && reason == api.WakeReasonLookupFailed {
+				retryErr = fmt.Errorf("continuation budget lookup failed")
+				return false
+			}
+			pending.ticket.Record(api.WakeStateDropped, reason, "", "")
 			return false
 		}
-		pending.ticket.Record(api.WakeStateDropped, reason, "", "")
-		return false
+		pending.budgeted = true
 	}
-	l.Nudges.resetReadRetryAttempts(sessionID)
 	loopLogRunPrompt(sessionID, wake)
 	deps := l.loopDeps()
 	if deps.RunPrompt != nil {
@@ -154,6 +156,13 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 			return false
 		}
 		_, err = deps.RunPrompt(actionoutcome.WithTicket(promptCtx, pending.ticket), pending.actionableInput(sessionID))
+		// The turn did not open, so its wake is still owed.
+		var unread *noticeerr.UnreadError
+		if errors.As(err, &unread) && !errors.Is(err, context.Canceled) {
+			retryErr = err
+			return false
+		}
+		l.Nudges.resetReadRetryAttempts(sessionID)
 		pending.ticket.RefuseBeforeAdmission(preAdmissionReason(err))
 	} else {
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonDefect, "", "")

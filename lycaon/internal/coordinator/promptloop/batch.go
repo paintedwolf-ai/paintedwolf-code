@@ -1,6 +1,7 @@
 package promptloop
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -305,7 +306,6 @@ func (l *toolBatch) executeToolCallsInTurn(
 	st *promptLoopTurnState,
 ) (toolBatchOutcome, error) {
 	result := toolBatchOutcome{history: history}
-	startHolds := l.Control.batchStartHolds(ctx, sessionID, turnSurfaceID)
 	if st != nil && st.spendSoftStopGranted {
 		toolCalls = filterSpendSoftStopToolCalls(toolCalls)
 	}
@@ -315,19 +315,6 @@ func (l *toolBatch) executeToolCallsInTurn(
 	result.history = patchAssistantToolCalls(result.history, assistantMessageID, toolCalls)
 	l.syncAssistantToolCallsOnStore(ctx, sessionID, assistantMessageID, result.history, toolCalls)
 	hasAssistant := strings.TrimSpace(assistantMessageID) != ""
-	if l.Control.Deps.AssertRunnable != nil {
-		if err := l.Control.Deps.AssertRunnable(ctx, sessionID); err != nil {
-			if hasAssistant {
-				result.breakToolLoop = true
-				return result, nil
-			}
-			return result, err
-		}
-	}
-	var frame inject.CoordinatorTurnFrame
-	var machine inject.Machine
-	ctx, frame, machine = applyTurnStateToToolContext(ctx, &baseToolCtx, history, turnSurfaceID, st)
-	taskAllowlist := taskSpawnAllowlistForTurn(frame)
 	var lastToolTS time.Time
 	assistantCommitted := false
 	commitAssistant := func() error {
@@ -343,6 +330,29 @@ func (l *toolBatch) executeToolCallsInTurn(
 		assistantCommitted = true
 		return nil
 	}
+	// A batch that stops at a failed read ends the turn held; the next turn reads again.
+	stopBatch := func(unread error) (toolBatchOutcome, error) {
+		var err error
+		result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, unread != nil)
+		result.breakToolLoop = unread == nil
+		return result, cmp.Or(err, unread)
+	}
+	if l.Control.Deps.AssertRunnable != nil {
+		if err := l.Control.Deps.AssertRunnable(ctx, sessionID); err != nil {
+			if stopsAnsweredTurn(assistantMessageID, err) {
+				result.breakToolLoop = true
+				return result, nil
+			}
+			if commitErr := commitAssistant(); commitErr != nil {
+				return result, commitErr
+			}
+			return stopBatch(err)
+		}
+	}
+	var frame inject.CoordinatorTurnFrame
+	var machine inject.Machine
+	ctx, frame, machine = applyTurnStateToToolContext(ctx, &baseToolCtx, history, turnSurfaceID, st)
+	taskAllowlist := taskSpawnAllowlistForTurn(frame)
 	// Publication precedes every tool, and the wait guard reads its result. It
 	// also precedes the tool cards, which a reader sees below the note.
 	published, err := l.publishMidTurnText(ctx, sess, sessionID, result.history, assistantMessageID, turnSurfaceID, toolCalls, &lastToolTS, st)
@@ -353,6 +363,15 @@ func (l *toolBatch) executeToolCallsInTurn(
 	// Commit tool cards before execution.
 	if err := commitAssistant(); err != nil {
 		return result, err
+	}
+	endBatch := func(fault error) (toolBatchOutcome, error) {
+		var err error
+		result.history, result.turnTools, err = l.closeBatchForHostFault(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, fault)
+		return result, err
+	}
+	startHolds, err := l.Control.batchStartHolds(ctx, sessionID, turnSurfaceID)
+	if err != nil {
+		return stopBatch(err)
 	}
 	// Batch closure survives request cancellation.
 	l.Nudges.publishWorkerProgress(ctx, sess, st.workerRunID(), st.progress().BeginBatch(toolCallNames(toolCalls), time.Now()), false)
@@ -370,7 +389,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 		if len(run) == 1 {
 			tctx, refreshErr := l.toolContextForCall(ctx, sess, baseToolCtx, machine)
 			if refreshErr != nil {
-				return result, refreshErr
+				return stopBatch(refreshErr)
 			}
 			l.refreshOrchestrateTurnState(ctx, sess, frame.RunContext, result.history, baseImpl, baseImplLoaded, &tctx)
 			out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, result.history, run[0], tctx, taskAllowlist, assistantMessageID, frame.RunContext, st != nil && st.proseFinish)
@@ -397,16 +416,18 @@ func (l *toolBatch) executeToolCallsInTurn(
 				result.taskEnqueuedThisTurn++
 			}
 			if out.endTurn != nil {
-				result.history, result.turnTools, err = l.closeBatchForHostFault(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, out.endTurn)
-				return result, err
+				return endBatch(out.endTurn)
 			}
-			if out.breakToolLoop || loopwake.ParkedCompletionEndsCycle(out.completion) ||
+			ends := out.breakToolLoop || loopwake.ParkedCompletionEndsCycle(out.completion) ||
 				loopwake.AskUserEndsCycle(out.toolName, out.toolMsg.Content, true) ||
-				native.WorkerToolEndsCycle(out.toolName, out.toolMsg.ToolResult) ||
-				l.Control.hostHITLParked(ctx, sessionID, startHolds) {
-				result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st)
-				result.breakToolLoop = true
-				return result, err
+				native.WorkerToolEndsCycle(out.toolName, out.toolMsg.ToolResult)
+			if !ends {
+				if ends, err = l.Control.hostHITLParked(ctx, sessionID, startHolds); err != nil {
+					return stopBatch(err)
+				}
+			}
+			if ends {
+				return stopBatch(nil)
 			}
 			continue
 		}
@@ -428,15 +449,17 @@ func (l *toolBatch) executeToolCallsInTurn(
 		result.history, result.turnTools, result.taskEnqueuedThisTurn, err =
 			l.applyParallelToolOutcomes(ctx, outcomes, commit)
 		if fault := batchHostFault(outcomes); err == nil && fault != nil {
-			result.history, result.turnTools, err = l.closeBatchForHostFault(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, fault)
+			return endBatch(fault)
 		}
 		if err != nil {
 			return result, err
 		}
-		if l.Control.hostHITLParked(ctx, sessionID, startHolds) {
-			result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st)
-			result.breakToolLoop = true
-			return result, err
+		parked, err := l.Control.hostHITLParked(ctx, sessionID, startHolds)
+		if err != nil {
+			return stopBatch(err)
+		}
+		if parked {
+			return stopBatch(nil)
 		}
 	}
 	return result, nil
@@ -450,28 +473,53 @@ type batchHolds struct {
 	answeringUnderHost bool
 }
 
-func (l *turnControl) batchStartHolds(ctx context.Context, sessionID, turnSurfaceID string) batchHolds {
-	if l == nil {
-		return batchHolds{}
+func (l *turnControl) batchStartHolds(ctx context.Context, sessionID, turnSurfaceID string) (batchHolds, error) {
+	approval, err := l.approvalAwaiting(ctx, sessionID)
+	if err != nil {
+		return batchHolds{}, err
 	}
-	return batchHolds{
-		approval: l.Deps.HumanApprovalAwaiting != nil && l.Deps.HumanApprovalAwaiting(ctx, sessionID),
-		answeringUnderHost: strings.TrimSpace(turnSurfaceID) == toolcontract.SurfaceAwaitHost &&
-			l.Deps.HostObligationHeld != nil && l.Deps.HostObligationHeld(ctx, sessionID),
+	if strings.TrimSpace(turnSurfaceID) != toolcontract.SurfaceAwaitHost {
+		return batchHolds{approval: approval}, nil
 	}
+	held, err := l.hostHeld(ctx, sessionID)
+	return batchHolds{approval: approval, answeringUnderHost: held}, err
 }
 
 // hostHITLParked reports a host-managed wait that ends the batch. A turn
 // already running under one continues to its reply: review edits under an
 // awaiting approval, and the person's turns while the host holds the phase.
-func (l *turnControl) hostHITLParked(ctx context.Context, sessionID string, holds batchHolds) bool {
-	if l == nil {
-		return false
+func (l *turnControl) hostHITLParked(ctx context.Context, sessionID string, holds batchHolds) (bool, error) {
+	if !holds.approval {
+		if awaiting, err := l.approvalAwaiting(ctx, sessionID); awaiting || err != nil {
+			return awaiting, err
+		}
 	}
-	if !holds.approval && l.Deps.HumanApprovalAwaiting != nil && l.Deps.HumanApprovalAwaiting(ctx, sessionID) {
-		return true
+	if holds.answeringUnderHost {
+		return false, nil
 	}
-	return !holds.answeringUnderHost && l.Deps.HostObligationHeld != nil && l.Deps.HostObligationHeld(ctx, sessionID)
+	return l.hostHeld(ctx, sessionID)
+}
+
+func (l *turnControl) approvalAwaiting(ctx context.Context, sessionID string) (bool, error) {
+	if l == nil || l.Deps.HumanApprovalAwaiting == nil {
+		return false, nil
+	}
+	awaiting, err := l.Deps.HumanApprovalAwaiting(ctx, sessionID)
+	if err != nil {
+		return false, fmt.Errorf("read whether an approval is awaited: %w", err)
+	}
+	return awaiting, nil
+}
+
+func (l *turnControl) hostHeld(ctx context.Context, sessionID string) (bool, error) {
+	if l == nil || l.Deps.HostObligationHeld == nil {
+		return false, nil
+	}
+	held, err := l.Deps.HostObligationHeld(ctx, sessionID)
+	if err != nil {
+		return false, fmt.Errorf("read whether the host holds the phase: %w", err)
+	}
+	return held, nil
 }
 
 // runConcurrentToolBatch executes bounded concurrent calls and preserves call order.

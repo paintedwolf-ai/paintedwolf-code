@@ -63,6 +63,9 @@ func (e *Network) expandHostResourceConnections(
 		hostresources.ProjectContext{ID: tc.Identity.ProjectID, Dir: tc.ActiveRootPath()},
 		[]hostresources.ExecutionSurface{hostresources.SurfaceProcessExec},
 	)
+	if resolution.PolicyUnread {
+		return nil, nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{Code: policycode.PolicyRulesUnreadable})
+	}
 	if len(unmet) > 0 {
 		return nil, nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
 			Code: policycode.SandboxCapabilityRequestInvalid,

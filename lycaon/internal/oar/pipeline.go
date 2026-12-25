@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PipelineResult is the outcome of one GuardPipeline.Evaluate call.
@@ -23,8 +25,9 @@ type PipelineResult struct {
 }
 
 // RuleSetForFunc resolves the RuleSet for one evaluation. Nil or a nil return
-// keeps the device RuleSet installed at pipeline construction.
-type RuleSetForFunc func(ctx context.Context, sessionID string) *RuleSet
+// keeps the device RuleSet installed at pipeline construction; an error says
+// that the session's own rules are unknown.
+type RuleSetForFunc func(ctx context.Context, sessionID string) (*RuleSet, error)
 
 // GuardPipeline runs OAR rules at a lifecycle stage (or concrete anchor).
 type GuardPipeline struct {
@@ -107,16 +110,20 @@ func (p *GuardPipeline) SetRuleSetFor(fn RuleSetForFunc) {
 	p.ruleSetFor = fn
 }
 
-func (p *GuardPipeline) effectiveRules(ctx context.Context, sessionID string) *RuleSet {
+func (p *GuardPipeline) effectiveRules(ctx context.Context, sessionID string) (*RuleSet, error) {
 	if p == nil {
-		return nil
+		return nil, nil
 	}
 	if p.ruleSetFor != nil {
-		if rs := p.ruleSetFor(ctx, sessionID); rs != nil {
-			return rs
+		rs, err := p.ruleSetFor(ctx, sessionID)
+		if err != nil {
+			return nil, &noticeerr.UnreadError{Fact: "rules of session", Notice: api.NoticeCodePolicyRulesUnreadable, Cause: err}
+		}
+		if rs != nil {
+			return rs, nil
 		}
 	}
-	return p.rules
+	return p.rules, nil
 }
 
 // Evaluate runs rules for stage against gc. Ordering is kind then id.
@@ -130,9 +137,9 @@ func (p *GuardPipeline) Evaluate(ctx context.Context, stage Stage, gc *GuardCont
 	}
 	unlock := p.counters.beginOccurrence(gc.Session.SessionID)
 	defer unlock()
-	rules := p.effectiveRules(ctx, gc.Session.SessionID)
-	if rules == nil {
-		return res, nil
+	rules, err := p.effectiveRules(ctx, gc.Session.SessionID)
+	if err != nil || rules == nil {
+		return res, err
 	}
 	p.registerFactProviders(gc)
 	p.observeActivity(gc)

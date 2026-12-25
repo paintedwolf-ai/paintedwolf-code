@@ -87,8 +87,8 @@ type verifyWorkflowStub struct {
 	required bool
 }
 
-func (s verifyWorkflowStub) ActivePhaseRequiresEvidence(context.Context, string, string) bool {
-	return s.required
+func (s verifyWorkflowStub) ActivePhaseRequiresEvidence(context.Context, string, string) (bool, error) {
+	return s.required, nil
 }
 
 func TestWorkflowVerifyGateStateRequiresExplicitWorkflowEvidence(t *testing.T) {

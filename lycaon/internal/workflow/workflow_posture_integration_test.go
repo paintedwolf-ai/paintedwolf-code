@@ -66,11 +66,12 @@ func TestAdvanceBlockedWhenGatesUnmet(t *testing.T) {
 	ctx := context.Background()
 	run, err := startRun(ctx, mgr, "sess-g", "gated", "1.0.0")
 	testutil.FailErr(t, "startRun failed", err)
-	if !mgr.Policy.ActivePhaseRequiresEvidence(ctx, "sess-g", "verify") {
-		t.Fatal("declared verify gate must opt the phase into verification")
-	}
-	if mgr.Policy.ActivePhaseRequiresEvidence(ctx, "sess-g", "security") {
-		t.Fatal("undeclared evidence type must remain optional")
+	for kind, declared := range map[string]bool{"verify": true, "security": false} {
+		required, err := mgr.Policy.ActivePhaseRequiresEvidence(ctx, "sess-g", kind)
+		testutil.FailErr(t, "read evidence requirement", err)
+		if required != declared {
+			t.Fatalf("%s evidence required = %v, declared %v", kind, required, declared)
+		}
 	}
 	if _, err := mgr.Phases.Advance(ctx, run.ID); err == nil {
 		t.Fatal("expected phase gate unmet")

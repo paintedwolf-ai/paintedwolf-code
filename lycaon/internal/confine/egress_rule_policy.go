@@ -12,6 +12,8 @@ type EgressRuleEffect string
 const (
 	EgressRuleDeny EgressRuleEffect = "deny"
 	EgressRuleAsk  EgressRuleEffect = "ask"
+	// EgressRuleUnread refuses the host: its rules could not be read.
+	EgressRuleUnread EgressRuleEffect = "unread"
 )
 
 // EgressRuleResult retains the authored pattern for citations.

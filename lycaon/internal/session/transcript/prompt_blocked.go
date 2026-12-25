@@ -18,6 +18,15 @@ func (m *Service) PreserveAcceptedPrompt(ctx context.Context, sessionID string, 
 	if in.IsHostTurn() || (strings.TrimSpace(in.SubmissionID) == "" && len(in.SubmissionIDs) == 0) {
 		return nil
 	}
+	return m.KeepUserMessage(ctx, sessionID, in)
+}
+
+// KeepUserMessage records a person's message when a turn is held before
+// workflow-dependent setup can run.
+func (m *Service) KeepUserMessage(ctx context.Context, sessionID string, in promptinput.Input) error {
+	if in.IsHostTurn() || (strings.TrimSpace(in.Text) == "" && len(in.ArtifactIDs) == 0 && len(in.ContentParts) == 0) {
+		return nil
+	}
 	author, err := m.PromptAuthor(ctx, in)
 	if err != nil {
 		return err
