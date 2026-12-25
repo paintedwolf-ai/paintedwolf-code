@@ -174,7 +174,7 @@ func (p *EngineWatchPort) WaitHandle(ctx context.Context, handle string, execWai
 		// authorized each time a fire is taken.
 		route, err := p.currentRoute(ctx)
 		if err != nil {
-			return WatchWaitResult{}, false, err
+			return WatchWaitResult{}, false, waitHandleFailure(ctx, handle, err)
 		}
 		if _, err = p.Engine.AuthorizeHandle(ctx, route, handle); err != nil {
 			return WatchWaitResult{}, false, waitHandleFailure(ctx, handle, err)
@@ -185,7 +185,7 @@ func (p *EngineWatchPort) WaitHandle(ctx context.Context, handle string, execWai
 
 // waitHandleFailure refuses a handle that names none of the session's
 // subscriptions, or one whose query it may no longer read. Any other failure
-// says nothing about the handle.
+// says nothing about the handle, whose subscription goes on.
 func waitHandleFailure(ctx context.Context, handle string, err error) error {
 	switch {
 	case errors.Is(err, queryengine.ErrAuthorityUnavailable):
@@ -193,8 +193,19 @@ func waitHandleFailure(ctx context.Context, handle string, err error) error {
 	case errors.Is(err, queryengine.ErrAuthorityRevoked):
 		slog.WarnContext(ctx, "watch query is no longer readable", "handle", handle, "error", err)
 		return waitHandleRejection(handle, "this session may no longer read what the subscription watches")
+	case ctx.Err() != nil || toolrejection.AsToolReject(err) != nil:
+		return err
 	}
-	return err
+	slog.WarnContext(ctx, "watch result could not be read", "handle", handle, "error", err)
+	return toolrejection.RejectInvalidArguments(policycode.WatchResultUnreadable, map[string]any{"command": "wait", "handle": handle})
+}
+
+// waitHandleResult settles a wait that printed nothing. It took no result.
+func waitHandleResult(err error) (toolcontract.ProducerResult, error) {
+	if reject := toolrejection.AsToolReject(err); reject != nil {
+		return refusedResult(reject.Code), err
+	}
+	return readFailure(err), err
 }
 
 func waitHandleRejection(handle, reason string) error {
@@ -208,7 +219,7 @@ func waitHandleRejection(handle, reason string) error {
 func (p *EngineWatchPort) reserve(ctx context.Context, handle string) (WatchWaitResult, bool, error) {
 	route, err := p.currentRoute(ctx)
 	if err != nil {
-		return WatchWaitResult{}, false, err
+		return WatchWaitResult{}, false, waitHandleFailure(ctx, handle, err)
 	}
 	fire, ok, err := p.Arbiter.Reserve(ctx, handle, route)
 	if errors.Is(err, queryengine.ErrVisibilityChanged) {
@@ -542,10 +553,7 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, databases databaseAdd
 			}
 			res, err := port.WaitHandle(ctx, parsed.Handle, request.Wait, capDuration)
 			if err != nil {
-				if reject := toolrejection.AsToolReject(err); reject != nil {
-					return refusedResult(reject.Code), err
-				}
-				return ownerFailure(err), err
+				return waitHandleResult(err)
 			}
 			if res.Capped {
 				return waitCapped(streams)

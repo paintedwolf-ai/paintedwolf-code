@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -25,9 +27,14 @@ type stubWatchEval struct {
 	snap queryengine.EvalSnapshot
 	// answer replaces snap where the test's answers differ by statement or time.
 	answer func(sql string) queryengine.EvalSnapshot
+	// outage fails every check of what a stored query may read.
+	outage error
 }
 
 func (s *stubWatchEval) Authorize(_ context.Context, _ queryengine.RouteContext, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
+	if s.outage != nil {
+		return sqlshape.AuthorizerFacts{}, s.outage
+	}
 	reads := []sqlshape.AuthorizerRead{
 		{Schema: "main", Relation: "scan_findings", Column: "finding_id"},
 		{Schema: "main", Relation: "scan_findings", Column: "state"},
@@ -275,6 +282,43 @@ func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
 	}
 	if !strings.Contains(errOut.String(), "coordinator_max_sleep_ms") {
 		t.Fatalf("expected stderr to name coordinator_max_sleep_ms, got %q", errOut.String())
+	}
+}
+
+// A subscription outlives a time in which its records cannot be read. A wait then
+// says that it has no answer, and the result is there for the next one.
+func TestAWaitDuringAnOutageKeepsTheResult(t *testing.T) {
+	port, _, eval := newTestWatchPort(t, queryengine.EvalSnapshot{
+		Columns:  []string{"finding_id", "state"},
+		Complete: true,
+		Position: queryengine.PositionVector{Entries: map[queryengine.StoreKey]int64{{Store: "main", Table: "scan_findings"}: 1}},
+		Rows:     []queryengine.Row{{Values: []sqlshape.ParamValue{sqlshape.TextParam("f1"), sqlshape.TextParam("open")}, Persistable: true}},
+	})
+	var out bytes.Buffer
+	_, err := subscribeBuiltin(port, sameAddress).Invoke(t.Context(), commandprogram.OperationRequest{
+		Argv: argvFields("subscribe", "$db/records.db", "SELECT finding_id, state FROM scan_findings WHERE state = 'open'"),
+	}, commandprogram.Streams{Output: &out})
+	testutil.FailErr(t, "subscribe", err)
+	handle, _, _ := strings.Cut(out.String(), "\n")
+	wait := func() (toolcontract.ProducerResult, error) {
+		out.Reset()
+		return waitBuiltin(nil, port, sameAddress, nil).Invoke(t.Context(), commandprogram.OperationRequest{Argv: argvFields("wait", handle)}, commandprogram.Streams{Output: &out})
+	}
+
+	eval.outage = errors.New("store busy")
+	res, err := wait()
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != policycode.WatchResultUnreadable || res.EffectCertainty != toolcontract.EffectNone || out.Len() != 0 {
+		t.Fatalf("a wait during an outage = %+v, %v, printed %q", res, err, out.String())
+	}
+
+	eval.outage = nil
+	_, err = wait()
+	testutil.FailErr(t, "wait after the outage", err)
+	var fire watchFire
+	testutil.FailErr(t, "decode "+out.String(), json.Unmarshal(out.Bytes(), &fire))
+	if fire.Reason != queryengine.DeliverySatisfied || len(fire.Rows) != 1 {
+		t.Fatalf("the wait after the outage printed %s", out.String())
 	}
 }
 
