@@ -25,36 +25,32 @@ func symbolsearchIncompleteFollowsGaps(r *invariants.Run) {
 	for i := range resStruct.NumFields() {
 		f := resStruct.Field(i)
 		if f.Name() == "Incomplete" {
-			r.Record(r.Pos(pkg.Fset, f.Pos()), "Result.Incomplete",
-				"symbolsearch.Result must derive Incomplete() from Coverage gaps, not store a second Incomplete field")
+			r.ReportAt(f.Pos(), "symbolsearch.Result must derive Incomplete() from Coverage gaps, not store a second Incomplete field")
 		}
 	}
 	if meth, _, _ := types.LookupFieldOrMethod(resObj.Type(), false, pkg.Types, "Incomplete"); meth == nil {
-		r.Record(r.Pos(pkg.Fset, resObj.Pos()), "Result.Incomplete",
-			"symbolsearch.Result must expose Incomplete() derived from Coverage gaps")
+		r.ReportAt(resObj.Pos(), "symbolsearch.Result must expose Incomplete() derived from Coverage gaps")
 	}
 	if runObj, ok := pkg.Types.Scope().Lookup("symbolSearchRun").(*types.TypeName); ok {
 		if runStruct, ok := runObj.Type().Underlying().(*types.Struct); ok {
 			for i := range runStruct.NumFields() {
 				f := runStruct.Field(i)
 				if f.Name() == "incomplete" {
-					r.Record(r.Pos(pkg.Fset, f.Pos()), "symbolSearchRun.incomplete",
-						"symbolSearchRun must derive completeness from coverage gaps, not store a second incomplete bool")
+					r.ReportAt(f.Pos(), "symbolSearchRun must derive completeness from coverage gaps, not store a second incomplete bool")
 				}
 			}
 		}
 	}
-	for i, file := range pkg.Syntax() {
+	for _, file := range pkg.Syntax() {
 		if ast.IsGenerated(file) {
 			continue
 		}
-		rel := pkg.Files[i].Rel
 		ast.Inspect(file, func(n ast.Node) bool {
 			lit, ok := n.(*ast.CompositeLit)
 			if !ok {
 				return true
 			}
-			if !types.Identical(pkg.TypesInfo.TypeOf(lit), resObj.Type()) {
+			if !types.Identical(pkg.Info.TypeOf(lit), resObj.Type()) {
 				return true
 			}
 			hasCoverage := false
@@ -89,8 +85,7 @@ func symbolsearchIncompleteFollowsGaps(r *invariants.Run) {
 				}
 			}
 			if hasPartialTrue && !hasCoverage {
-				r.Record(r.Pos(pkg.Fset, lit.Pos()), rel,
-					"partial symbolsearch.Result must carry Coverage gaps")
+				r.ReportAt(lit.Pos(), "partial symbolsearch.Result must carry Coverage gaps")
 			}
 			return true
 		})
