@@ -23682,6 +23682,7 @@ components:
         - worker_assignment
         - worker_decision_answer
         - closeout_blocked
+        - prompt_not_restored
     MessageRole:
       type: string
       enum:

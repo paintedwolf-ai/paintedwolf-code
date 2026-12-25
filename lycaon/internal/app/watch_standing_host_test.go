@@ -178,7 +178,7 @@ func TestStandingWatchHostEventsAndDispatch(t *testing.T) {
 		repos.Sessions, repos.Submissions, repos.People, queue.New(),
 		lifecycle.New(repos.Sessions), nil, nil, nil,
 		&submissionstate.Service{}, &promptstate.MutexRegistry{},
-		func(_ context.Context, _ string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+		func(_ context.Context, _ lifecycle.Turn, _ string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
 			return &promptresult.Result{}, runOutcome
 		},
@@ -327,7 +327,7 @@ func assertStandingWatchBarrier(t *testing.T, tc standingBarrierCase) {
 		repos.Sessions, repos.Submissions, repos.People, queue.New(),
 		lifecycle.New(repos.Sessions), nil, nil, nil,
 		&submissionstate.Service{}, &promptstate.MutexRegistry{},
-		func(_ context.Context, sid string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+		func(_ context.Context, _ lifecycle.Turn, sid string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
 			mu.Lock()
 			executed = true
@@ -556,7 +556,7 @@ func TestStandingWatchNewChatAttachesAmbientWorkflowAndPassesAssertRunnable(t *t
 		repos.Sessions, repos.Submissions, repos.People, queue.New(),
 		lifecycle.New(repos.Sessions), nil, nil, nil,
 		&submissionstate.Service{}, &promptstate.MutexRegistry{},
-		func(runCtx context.Context, sid string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+		func(runCtx context.Context, _ lifecycle.Turn, sid string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
 			session, err := repos.Sessions.Get(runCtx, sid)
 			if err != nil {
@@ -662,7 +662,7 @@ func TestStandingWatchIdleEventDuringFailingTurnDoesNotMisSettleCompleted(t *tes
 		repos.Sessions, repos.Submissions, repos.People, queue.New(),
 		lifecycle.New(repos.Sessions), nil, nil, nil,
 		&submissionstate.Service{}, &promptstate.MutexRegistry{},
-		func(runCtx context.Context, sid string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+		func(runCtx context.Context, _ lifecycle.Turn, sid string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
 			// Simulate a SessionEvent{Status: idle} (with empty IdleDisposition) arriving
 			// while HostTurnWithAdmission is still in-flight before returning its failure.
@@ -745,7 +745,7 @@ func TestStandingWatchLinkRunSessionFailureAbortsTurnLaunch(t *testing.T) {
 		repos.Sessions, repos.Submissions, repos.People, queue.New(),
 		lifecycle.New(repos.Sessions), nil, nil, nil,
 		&submissionstate.Service{}, &promptstate.MutexRegistry{},
-		func(_ context.Context, _ string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+		func(_ context.Context, _ lifecycle.Turn, _ string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
 			mu.Lock()
 			executed = true
@@ -837,7 +837,7 @@ func checkStandingTargetRace(t *testing.T, permanent bool) {
 		repos.Sessions, repos.Submissions, repos.People, queue.New(),
 		lifecycle.New(repos.Sessions), nil, nil, nil,
 		&submissionstate.Service{}, &promptstate.MutexRegistry{},
-		func(_ context.Context, _ string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+		func(_ context.Context, _ lifecycle.Turn, _ string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
 			mu.Lock()
 			execCount++
@@ -1009,7 +1009,7 @@ func TestStandingWatchExistingChatIdleDuringBusyToPendingTransitionRetriesSameRu
 		hookedSessions, repos.Submissions, repos.People, queue.New(),
 		lifecycle.New(repos.Sessions), nil, nil, nil,
 		&submissionstate.Service{}, &promptstate.MutexRegistry{},
-		func(_ context.Context, _ string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+		func(_ context.Context, _ lifecycle.Turn, _ string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
 			mu.Lock()
 			execCount++
