@@ -320,23 +320,10 @@ func recoverStoppedSessions(ctx context.Context, s *Store) error {
 
 func recoverLiveWatches(ctx context.Context, s *Store) error {
 	now := s.clock.Now()
-	rows, err := s.db.QueryContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations WHERE state='live' OR (state='terminal' AND slot_released=0 AND cursors_json LIKE '%decision_status:%') ORDER BY seq ASC`)
+	liveRegs, err := queryRegistrations(ctx, s, s.db, `SELECT `+registrationColumns+` FROM watch_registrations WHERE state='live' OR (state='terminal' AND slot_released=0 AND cursors_json LIKE '%decision_status:%') ORDER BY seq ASC`)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = rows.Close() }()
-	var liveRegs []Registration
-	for rows.Next() {
-		reg, sErr := scanRegistration(rows)
-		if sErr != nil {
-			return sErr
-		}
-		liveRegs = append(liveRegs, reg)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	_ = rows.Close()
 	for _, reg := range liveRegs {
 		if reg.Lifecycle.State == StateTerminal {
 			replayAfterSubscription(ctx, s, reg)

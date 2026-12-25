@@ -35,14 +35,10 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 	testutil.FailErr(t, "seed worker job", err)
 
 	decStore := sessiondecisions.NewSQL(database)
-	decStore.SetWatchHooks(
-		func(ctx context.Context, dec api.WorkerDecisionRequest) {
-			_, _ = store.RecordWorkerDecisionOpened(ctx, "session-1", "fixer", dec.WorkerID, dec)
-		},
-		func(ctx context.Context, _ string) {
-			_ = store.RecordWorkerDecisionClosed(ctx, "session-1", "fixer", "job-1", "closed")
-		},
-	)
+	nameWorker(t, store, "fixer", "job-1")
+	decStore.SetOnChanged(func(ctx context.Context, childSessionID string) {
+		testutil.FailErr(t, "tell the watches of the decision", store.RecordWorkerDecisions(ctx, childSessionID))
+	})
 	store.SetCoordinatorStateLookup(func(ctx context.Context, sessionID string) (WorkerWatchStateSnapshot, error) {
 		var snap WorkerWatchStateSnapshot
 		if sessionID == "session-1" {
@@ -107,14 +103,14 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 		Question:       "Retry with fallback?",
 		Options:        []string{"yes", "no"},
 	}))
-	_ = store.RecordWorkerDecisionClosed(t.Context(), "session-1", "fixer", "job-1", "retried")
+	testutil.FailErr(t, "answer second decision", decStore.Clear(t.Context(), "worker-child-1"))
 	batch2, has2, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:coord:2"})
 	testutil.FailErr(t, "reserve second decision batch", err)
-	if !has2 || batch2.DecisionStatus[decWatch.Handle]["fixer"] != "retried" {
-		t.Fatalf("expected retried decision status in batch, got %+v", batch2)
+	if !has2 || batch2.DecisionStatus[decWatch.Handle]["fixer"] != "closed" {
+		t.Fatalf("expected closed decision status in batch, got %+v", batch2)
 	}
 	formatted := FormatCollectedBatch(batch2)
-	if !strings.Contains(formatted, `"fixer":"retried"`) {
+	if !strings.Contains(formatted, `"fixer":"closed"`) {
 		t.Fatalf("formatted batch missing decision_status: %s", formatted)
 	}
 	testutil.FailErr(t, "commit second decision batch", CommitCollectBatch(t.Context(), store, owner.SessionID, batch2.DeliveryID))

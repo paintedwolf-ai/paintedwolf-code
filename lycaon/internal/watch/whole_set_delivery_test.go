@@ -63,11 +63,7 @@ func TestWholeSetPresentationScopeCollectDecisionAndIdle(t *testing.T) {
 	genDec1 := bumpWatchParentGen(t, database, owner.SessionID)
 	req1 := api.WorkerDecisionRequest{Question: "Approve migration?", Options: []string{"yes", "no"}}
 	wantOcc1 := DecisionOccurrenceID("job-dec-1", req1)
-	claimedDec1, err := store.RecordWorkerDecisionOpened(ctx, owner.SessionID, "worker-a", "job-dec-1", req1)
-	testutil.FailErr(t, "RecordWorkerDecisionOpened ep1", err)
-	if !claimedDec1 {
-		t.Fatal("expected first explicit decision to claim presentation")
-	}
+	askDecision(t, store, owner.SessionID, "worker-a", "job-dec-1", req1)
 
 	batch1, ok, err := ReserveCollectBatch(ctx, store, owner, inject.WatchDestination{Key: "req-dec-1"})
 	testutil.FailErr(t, "ReserveCollectBatch ep1", err)
@@ -97,8 +93,7 @@ func TestWholeSetPresentationScopeCollectDecisionAndIdle(t *testing.T) {
 	if len(selDec1Again.Matches) != 0 {
 		t.Fatalf("explicit decision watches after commit = %+v, want 0 pending duplicates", selDec1Again.Matches)
 	}
-	_, err = store.RecordWorkerDecisionOpened(ctx, owner.SessionID, "worker-a", "job-dec-1", req1)
-	testutil.FailErr(t, "RecordWorkerDecisionOpened ep1 duplicate after admit", err)
+	askDecision(t, store, owner.SessionID, "worker-a", "job-dec-1", req1)
 	selDec1Dup, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark explicit decision watches after admitted duplicate", err)
 	if len(selDec1Dup.Matches) != 0 {
@@ -143,11 +138,7 @@ func TestWholeSetPresentationScopeCollectDecisionAndIdle(t *testing.T) {
 	genDec2 := bumpWatchParentGen(t, database, owner.SessionID)
 	req2 := api.WorkerDecisionRequest{Question: "Approve rollback?", Options: []string{"yes", "no"}}
 	wantOcc2 := DecisionOccurrenceID("job-dec-2", req2)
-	claimedDec2, err := store.RecordWorkerDecisionOpened(ctx, owner.SessionID, "worker-a", "job-dec-2", req2)
-	testutil.FailErr(t, "RecordWorkerDecisionOpened ep2", err)
-	if !claimedDec2 {
-		t.Fatal("later distinct decision must not be suppressed on explicit decision watches")
-	}
+	askDecision(t, store, owner.SessionID, "worker-a", "job-dec-2", req2)
 	batch2, ok, err := ReserveCollectBatch(ctx, store, owner, inject.WatchDestination{Key: "req-dec-2"})
 	testutil.FailErr(t, "ReserveCollectBatch ep2", err)
 	if !ok || len(batch2.Matches) != 2 {
@@ -205,8 +196,7 @@ func TestWholeSetPresentationScopeWakeCommitAndRevocation(t *testing.T) {
 	// Two wake decision watches reserve both rows, commit cleanly through the strict count guard, and present once.
 	reqA := api.WorkerDecisionRequest{Question: "Approve wake deploy?", Options: []string{"yes", "no"}}
 	occA := DecisionOccurrenceID("job-wake-1", reqA)
-	_, err := wStore.RecordWorkerDecisionOpened(wCtx, wOwner.SessionID, "worker-w", "job-wake-1", reqA)
-	testutil.FailErr(t, "RecordWorkerDecisionOpened wake", err)
+	askDecision(t, wStore, wOwner.SessionID, "worker-w", "job-wake-1", reqA)
 	wBatch, _, ok, err := prepareAmbientWakeBatch(wCtx, wStore, wOwner.SessionID, time.Now().UTC())
 	testutil.FailErr(t, "prepareAmbientWakeBatch decision", err)
 	if !ok || len(wBatch.Matches) != 2 || len(PresentedMatches(wBatch)) != 1 || PresentedMatches(wBatch)[0].OccurrenceID != occA {
@@ -269,8 +259,7 @@ func TestWholeSetPresentationScopeBoundedBatchDuplicateRetirement(t *testing.T) 
 	// Three watches with inline ~1.6 KiB evidence (below MaxInlineMatchBytes) exceed
 	// MaxBatchBytes (4 KiB), deferring the third duplicate.
 	bigReq := api.WorkerDecisionRequest{Question: strings.Repeat("q", 1500), Options: []string{"yes", "no"}}
-	_, err := bStore.RecordWorkerDecisionOpened(bCtx, bOwner.SessionID, "worker-b", "job-bounded-1", bigReq)
-	testutil.FailErr(t, "RecordWorkerDecisionOpened bounded", err)
+	askDecision(t, bStore, bOwner.SessionID, "worker-b", "job-bounded-1", bigReq)
 	first, ok, err := ReserveCollectBatch(bCtx, bStore, bOwner, inject.WatchDestination{Key: "req-bounded-1"})
 	testutil.FailErr(t, "ReserveCollectBatch bounded first", err)
 	if !ok || len(first.Matches) == 0 || len(first.Matches) >= watchCount || len(PresentedMatches(first)) != 1 {
@@ -286,8 +275,7 @@ func TestWholeSetPresentationScopeBoundedBatchDuplicateRetirement(t *testing.T) 
 	}
 	// A distinct later decision still delivers cleanly.
 	nextReq := api.WorkerDecisionRequest{Question: "Next decision?", Options: []string{"ok"}}
-	_, err = bStore.RecordWorkerDecisionOpened(bCtx, bOwner.SessionID, "worker-b", "job-bounded-2", nextReq)
-	testutil.FailErr(t, "RecordWorkerDecisionOpened bounded next", err)
+	askDecision(t, bStore, bOwner.SessionID, "worker-b", "job-bounded-2", nextReq)
 	third, ok, err := ReserveCollectBatch(bCtx, bStore, bOwner, inject.WatchDestination{Key: "req-bounded-3"})
 	testutil.FailErr(t, "ReserveCollectBatch bounded third", err)
 	if !ok || len(PresentedMatches(third)) != 1 {
@@ -413,8 +401,7 @@ func TestWholeSetPresentationScopeExplicitSelectionAcrossWatches(t *testing.T) {
 	// retires the duplicate with zero matches.
 	req1 := api.WorkerDecisionRequest{Question: "Approve select deploy?", Options: []string{"yes", "no"}}
 	occ1 := DecisionOccurrenceID("job-sel-1", req1)
-	_, err := sStore.RecordWorkerDecisionOpened(sCtx, sOwner.SessionID, "worker-s", "job-sel-1", req1)
-	testutil.FailErr(t, "RecordWorkerDecisionOpened select ep1", err)
+	askDecision(t, sStore, sOwner.SessionID, "worker-s", "job-sel-1", req1)
 	sel1, err := sStore.SelectOrPark(sCtx, SelectRequest{Owner: sOwner, Handles: []string{sDec1.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark sDec1 ep1", err)
 	if len(sel1.Matches) != 1 || sel1.Matches[0].OccurrenceID != occ1 || !sel1.Matches[0].SharedPresentation {
@@ -446,8 +433,7 @@ func TestWholeSetPresentationScopeExplicitSelectionAcrossWatches(t *testing.T) {
 	// A later distinct decision delivers cleanly on sDec2.
 	req2 := api.WorkerDecisionRequest{Question: "Approve select rollback?", Options: []string{"yes", "no"}}
 	occ2 := DecisionOccurrenceID("job-sel-2", req2)
-	_, err = sStore.RecordWorkerDecisionOpened(sCtx, sOwner.SessionID, "worker-s", "job-sel-2", req2)
-	testutil.FailErr(t, "RecordWorkerDecisionOpened select ep2", err)
+	askDecision(t, sStore, sOwner.SessionID, "worker-s", "job-sel-2", req2)
 	selNext, err := sStore.SelectOrPark(sCtx, SelectRequest{Owner: sOwner, Handles: []string{sDec2.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark sDec2 ep2", err)
 	if len(selNext.Matches) != 1 || selNext.Matches[0].OccurrenceID != occ2 {
@@ -475,8 +461,7 @@ func TestWholeSetPresentationScopeSimultaneousTwoHandleSelection(t *testing.T) {
 	// Immediate simultaneous two-handle selection: durable matches keep both watches, while Winner.Report presents once.
 	req1 := api.WorkerDecisionRequest{Question: "Approve simultaneous deploy?", Options: []string{"yes", "no"}}
 	occ1 := DecisionOccurrenceID("job-sim-1", req1)
-	_, err := mStore.RecordWorkerDecisionOpened(mCtx, mOwner.SessionID, "worker-m", "job-sim-1", req1)
-	testutil.FailErr(t, "RecordWorkerDecisionOpened simultaneous ep1", err)
+	askDecision(t, mStore, mOwner.SessionID, "worker-m", "job-sim-1", req1)
 	selImm, err := mStore.SelectOrPark(mCtx, SelectRequest{
 		Owner:     mOwner,
 		Handles:   []string{d1.Handle, d2.Handle},
@@ -571,8 +556,7 @@ func TestWholeSetPresentationScopeSimultaneousTwoHandleSelection(t *testing.T) {
 	}
 	req2 := api.WorkerDecisionRequest{Question: "Approve parked rollback?", Options: []string{"yes", "no"}}
 	occ2 := DecisionOccurrenceID("job-sim-2", req2)
-	_, err = mStore.RecordWorkerDecisionOpened(mCtx, mOwner.SessionID, "worker-m", "job-sim-2", req2)
-	testutil.FailErr(t, "RecordWorkerDecisionOpened parked ep2", err)
+	askDecision(t, mStore, mOwner.SessionID, "worker-m", "job-sim-2", req2)
 	if !woke {
 		t.Fatal("expected parked simultaneous lease to wake on distinct later decision")
 	}

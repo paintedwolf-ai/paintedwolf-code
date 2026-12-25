@@ -97,10 +97,10 @@ func waitKinds() map[loopwake.WaitTrigger]waitKind {
 		},
 		loopwake.WaitTriggerWatchMatch: {arm: selectWatch, happens: func(t *testing.T, f *endingFixture) {
 			fact := watch.ProcessCompletionFact{OccurrenceID: "run-1", Handle: "command-1", Outcome: awaitstore.OutcomeSatisfied, Report: endingResult}
-			f.loop.Subscriptions.RecordOrHold(t.Context(), func(ctx context.Context) error {
+			f.loop.Subscriptions.RecordOrHold(t.Context(), watch.Happening{Key: "command-1", Session: endingSession, Record: func(ctx context.Context) error {
 				_, err := f.watches.RecordProcessCompletion(ctx, endingSession, fact)
 				return err
-			})
+			}})
 		}},
 		loopwake.WaitTriggerHTTPReady: {probed: true, arm: takenUp(func(t *testing.T, f *endingFixture) awaitstore.Lease {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))

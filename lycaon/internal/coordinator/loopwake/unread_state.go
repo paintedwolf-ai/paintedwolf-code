@@ -11,6 +11,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -245,12 +246,12 @@ func (l *WaitSubscriptions) AskAgain(ctx context.Context) {
 
 // RecordOrHold tells the session's waits and watches of something that
 // happened, again at each pass until what it needs can be read.
-func (l *WaitSubscriptions) RecordOrHold(ctx context.Context, record func(context.Context) error) {
+func (l *WaitSubscriptions) RecordOrHold(ctx context.Context, h watch.Happening) {
 	if watches := l.WatchStore(); watches != nil {
-		watches.RecordOrHold(ctx, record)
+		watches.RecordOrHold(ctx, h)
 		return
 	}
-	_ = record(ctx)
+	_ = h.Record(ctx)
 }
 
 // recheckRecoveredWait judges a recovered wait on all workers whose state could

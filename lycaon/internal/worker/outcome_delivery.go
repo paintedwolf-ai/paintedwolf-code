@@ -14,14 +14,16 @@ import (
 
 // SessionOutcomeBridge wakes the session loop after a worker completes or fails.
 type SessionOutcomeBridge struct {
-	Workers               WorkerTerminalEvents
-	Loop                  WorkerLegWakes
-	Results               WorkerResultProjection
-	State                 WorkerCycleWakeState
-	Closure               ProgressClosureArm
-	Inner                 OutcomeProjection
-	OnJobRetired          func(ctx context.Context, childSessionID, jobID string)
-	OnWorkerWatchTerminal func(ctx context.Context, parentSessionID, jobID, status, summary string) bool
+	Workers      WorkerTerminalEvents
+	Loop         WorkerLegWakes
+	Results      WorkerResultProjection
+	State        WorkerCycleWakeState
+	Closure      ProgressClosureArm
+	Inner        OutcomeProjection
+	OnJobRetired func(ctx context.Context, childSessionID, jobID string)
+	// OnWorkerWatchTerminal reports whether a watch tells the parent. On an
+	// error that is open, and the outcome stays to be delivered.
+	OnWorkerWatchTerminal func(ctx context.Context, parentSessionID, jobID, status, summary string) (bool, error)
 }
 
 // OnWorkerComplete projects the result before waking its parent.
@@ -61,9 +63,9 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 	if api.WorkerSummaryStatus(status) != api.WorkerSummaryStatusNeedsDecision && b.OnJobRetired != nil {
 		b.OnJobRetired(ctx, task.ChildSessionID, jobID)
 	}
-	watchClaimed := false
-	if b.OnWorkerWatchTerminal != nil {
-		watchClaimed = b.OnWorkerWatchTerminal(ctx, parentID, jobID, status, result.Summary)
+	watchClaimed, err := b.watchesTell(ctx, parentID, jobID, status, result.Summary)
+	if err != nil {
+		return err
 	}
 	if !watchClaimed || strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "" {
 		b.scheduleParentWake(ctx, task, jobID, status)
@@ -114,15 +116,26 @@ func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string,
 		if err != nil {
 			summary = err.Error()
 		}
-		watchClaimed := false
-		if b.OnWorkerWatchTerminal != nil {
-			watchClaimed = b.OnWorkerWatchTerminal(ctx, parentID, jobID, string(api.WorkerSummaryStatusFailed), summary)
+		watchClaimed, watchErr := b.watchesTell(ctx, parentID, jobID, string(api.WorkerSummaryStatusFailed), summary)
+		if watchErr != nil {
+			return watchErr
 		}
 		if !watchClaimed || strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "" {
 			b.scheduleParentWake(ctx, task, jobID, string(api.WorkerSummaryStatusFailed))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (b *SessionOutcomeBridge) watchesTell(ctx context.Context, parentID, jobID, status, summary string) (bool, error) {
+	if b.OnWorkerWatchTerminal == nil {
+		return false, nil
+	}
+	told, err := b.OnWorkerWatchTerminal(ctx, parentID, jobID, status, summary)
+	if err != nil {
+		return false, fmt.Errorf("tell the watches on worker %s: %w", jobID, err)
+	}
+	return told, nil
 }
 
 // OnOutcomeDelivered releases parent deferrals after the queue acknowledgement is visible.
