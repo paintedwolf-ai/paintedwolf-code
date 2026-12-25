@@ -20,11 +20,11 @@ func (m *Service) PreserveAcceptedPrompt(ctx context.Context, sessionID string, 
 	if in.IsHostTurn() || (strings.TrimSpace(in.SubmissionID) == "" && len(in.SubmissionIDs) == 0) {
 		return nil
 	}
-	msg, err := m.acceptedPrompt(ctx, in)
+	author, err := m.PromptAuthor(ctx, in)
 	if err != nil {
 		return err
 	}
-	return m.retainPrompt(ctx, sessionID, msg)
+	return m.retainPrompt(ctx, sessionID, acceptedPrompt(in, author))
 }
 
 // PreserveStoppedPrompt stores what is left of a stopped message in its place:
@@ -37,10 +37,11 @@ func (m *Service) PreserveStoppedPrompt(ctx context.Context, sessionID, messageI
 		if len(inputs) > 1 {
 			in = promptinput.Coalesce(inputs)
 		}
-		msg, err := m.acceptedPrompt(ctx, in)
+		author, err := m.PromptAuthor(ctx, in)
 		if err != nil {
 			return err
 		}
+		msg := acceptedPrompt(in, author)
 		if msg.Content != "" || len(msg.ContentParts) > 0 || len(msg.ArtifactIDs) > 0 {
 			rows = append(rows, msg)
 		}
@@ -57,11 +58,7 @@ func (m *Service) PreserveStoppedPrompt(ctx context.Context, sessionID, messageI
 	return m.retainPrompt(ctx, sessionID, rows...)
 }
 
-func (m *Service) acceptedPrompt(ctx context.Context, in promptinput.Input) (api.Message, error) {
-	author, err := m.PromptAuthor(ctx, in)
-	if err != nil {
-		return api.Message{}, err
-	}
+func acceptedPrompt(in promptinput.Input, author string) api.Message {
 	msg := api.Message{
 		ID: MessageID(in), Role: api.MessageRoleUser,
 		Content:       strings.TrimSpace(in.Text),
@@ -79,7 +76,7 @@ func (m *Service) acceptedPrompt(ctx context.Context, in promptinput.Input) (api
 		msg.Kind = api.MessageKindWorkerAssignment
 	}
 	StampUserVisibility(&msg)
-	return msg, nil
+	return msg
 }
 
 func (m *Service) retainPrompt(ctx context.Context, sessionID string, rows ...api.Message) error {
