@@ -5,16 +5,19 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"sync"
+	"runtime"
+	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// endsAt is a context that ends when it is asked for the n-th time.
+// endsAt is a context that ends when the save asks it for the n-th time. The
+// answer waits until everyone who watches the context has acted on its end, so
+// a statement that already took effect still learns that it was stopped.
 type endsAt struct {
 	context.Context
-	mu   sync.Mutex
 	left int
 	done chan struct{}
 }
@@ -23,23 +26,40 @@ func newEndsAt(ctx context.Context, n int) *endsAt {
 	return &endsAt{Context: ctx, left: n, done: make(chan struct{})}
 }
 
-func (c *endsAt) ask() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.left == 0 {
-		return true
+func (c *endsAt) ask() {
+	if !insideSave() || c.left == 0 {
+		return
 	}
 	if c.left--; c.left == 0 {
 		close(c.done)
+		synctest.Wait()
 	}
-	return c.left == 0
+}
+
+// insideSave tells the save's own questions from those of the goroutines that
+// the driver starts to watch the context.
+func insideSave() bool {
+	callers := make([]uintptr, 64)
+	frames := runtime.CallersFrames(callers[:runtime.Callers(1, callers)])
+	for {
+		frame, more := frames.Next()
+		if strings.HasSuffix(frame.Function, ".saveIn") {
+			return true
+		}
+		if !more {
+			return false
+		}
+	}
 }
 
 func (c *endsAt) Err() error {
-	if c.ask() {
+	c.ask()
+	select {
+	case <-c.done:
 		return context.Canceled
+	default:
+		return nil
 	}
-	return nil
 }
 
 func (c *endsAt) Done() <-chan struct{} { c.ask(); return c.done }
@@ -66,6 +86,10 @@ func saveIn(ctx context.Context, d *Directory) error {
 // that it was stopped. The chat keeps working: nothing stays attached or open,
 // and the next save succeeds.
 func TestStoppedSaveLeavesTheChatUsable(t *testing.T) {
+	synctest.Test(t, stopSaveEverywhere)
+}
+
+func stopSaveEverywhere(t *testing.T) {
 	for _, first := range []bool{true, false} {
 		stopped := true
 		for n := 1; stopped; n++ {
@@ -81,9 +105,7 @@ func TestStoppedSaveLeavesTheChatUsable(t *testing.T) {
 			if err := save(ctx); err != nil && !errors.Is(err, context.Canceled) {
 				t.Errorf("first save %t, stop %d: %v does not say that it was stopped", first, n, err)
 			}
-			ctx.mu.Lock()
 			stopped = ctx.left == 0
-			ctx.mu.Unlock()
 
 			var attached int
 			testutil.FailErr(t, "list databases", d.ledger.db.QueryRowContext(t.Context(), "SELECT count(*) FROM pragma_database_list WHERE name='durable'").Scan(&attached))
