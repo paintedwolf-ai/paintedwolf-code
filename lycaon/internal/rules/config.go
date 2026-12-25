@@ -42,6 +42,9 @@ func (d RuleDenial) validate() error {
 	if strings.TrimSpace(d.Code) == "" || strings.TrimSpace(d.Message) == "" {
 		return fmt.Errorf("then.deny requires code and message")
 	}
+	if (d.PhaseRequired == "") != (d.PhaseRequiredName == "") {
+		return fmt.Errorf("then.deny names a phase with both phase_required and phase_required_name")
+	}
 	for _, text := range []string{d.Message, d.MinRequired} {
 		if err := conditions.ValidatePlanCopy(text); err != nil {
 			return err

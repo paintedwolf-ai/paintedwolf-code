@@ -19,7 +19,7 @@ var hintRulePairs = []struct {
 	{"spec_posture_no_delegation_dispatch", "not plan_awaiting_approval and posture_is_spec and tool_is_delegation"},
 	{"spec_posture_delegation_awaiting_approval", "plan_awaiting_approval and posture_is_spec and tool_is_delegation"},
 	{"spec_posture_disallowed_agent", "posture_is_spec and tool_names_agent and disallowed_agent"},
-	{"spec_posture_stub_required", "posture_is_spec and tool_names_agent and stub_invalid"},
+	{"spec_posture_stub_required", "session_is_agent_mode and posture_is_spec and critic_task and stub_invalid"},
 }
 
 func loadSpecRules(t *testing.T) *RulesConfig {
@@ -76,6 +76,12 @@ func TestMapWhenMatchesHintDSLAcrossContexts(t *testing.T) {
 			ToolArgs:       map[string]any{"agent_type": "implementer"},
 			AllowedAgents:  []string{"plan-writer"},
 			PlanContent:    validStubPlan,
+		}}},
+		{"spec critic without a stub", EvalContext{EvalContext: conditions.EvalContext{
+			SessionPosture: api.SessionPostureSpec,
+			ToolName:       "task",
+			ToolArgs:       map[string]any{"agent_type": "plan-reviewer"},
+			AllowedAgents:  []string{"plan-reviewer"},
 		}}},
 	}
 	for _, pair := range hintRulePairs {
