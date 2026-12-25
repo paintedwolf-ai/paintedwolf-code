@@ -289,8 +289,9 @@ func TestWindowStreamOutputQuotesPathAndFollowsConcreteSedReach(t *testing.T) {
 
 func TestRetentionQuotaKeepsTypedScreenedPrefix(t *testing.T) {
 	runtime := &ProgramRuntime{Recorder: invocation.NewSQLRecorder(testdbfixture.Open(t, "output.db")), Blobs: blobstore.Store{Root: t.TempDir()}, Projector: captureprojection.New(&secretmatch.Matcher{}, nil)}
-	// Beside the captured stream and the room for the next command, 1 MiB is free.
-	const total = 7 << 20
+	// Beside the captured stream and the room for the next command, less than the
+	// stream's full published size is free so retention keeps a screened prefix.
+	const total = 6 << 20
 	LimitSessionSpill(runtime, "session", total)
 	account := runtime.sessionResources("session")
 	stream := newProgramStream(t.Context(), 256<<20, account, nil)

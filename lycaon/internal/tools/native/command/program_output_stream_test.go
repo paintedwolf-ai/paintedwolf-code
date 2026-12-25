@@ -146,7 +146,7 @@ func TestProgramStreamReservesOnlyReachedStagingCapacity(t *testing.T) {
 	defer stream.Close()
 	_, err := stream.Write([]byte("small output"))
 	testutil.FailErr(t, "stage small output", err)
-	if account.held != 1<<20 {
+	if account.held != 64<<10 {
 		t.Fatalf("reserved=%d for small output", account.held)
 	}
 }
@@ -177,7 +177,7 @@ func TestProgramStreamSessionQuotaProducesHostLimit(t *testing.T) {
 	account := &sessionOutputResources{space: outputspace.New(nil, "session", outputspace.Limits{Total: 16})}
 	stream := newProgramStream(t.Context(), 32, account, nil)
 	defer stream.Close()
-	_, err := stream.Write([]byte("output"))
+	_, err := stream.Write(bytes.Repeat([]byte("a"), 17))
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != "session_spill_bytes" || !stream.truncated {
 		t.Fatalf("quota rejection=%v", err)
