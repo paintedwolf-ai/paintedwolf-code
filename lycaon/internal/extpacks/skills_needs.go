@@ -12,9 +12,9 @@ import (
 
 var shippedToolManifest = sync.OnceValues(nativemanifest.Load)
 
-// unknownNeedDiagnostics warns of the tools and tables a skill names in its
-// metadata that do not exist: nobody can meet such a need, so a misspelled name
-// withholds the skill without a word.
+// unknownNeedDiagnostics warns of the tools and tables in a skill's metadata
+// that no session can have, such as a misspelled name or a table name that both
+// kinds of database use. They would withhold the skill without a word.
 func unknownNeedDiagnostics(sk skills.Skill) []Diagnostic {
 	var unknown []string
 	if tools := sk.AnyOfTools(); len(tools) > 0 {
@@ -36,7 +36,7 @@ func unknownNeedDiagnostics(sk skills.Skill) []Diagnostic {
 	}
 	return []Diagnostic{{
 		Code:    DiagSkillNeedUnknown,
-		Message: fmt.Sprintf("Skill %q asks for names that do not exist: %s.", sk.Name, strings.Join(unknown, ", ")),
+		Message: fmt.Sprintf("Skill %q depends on names that no session can have: %s.", sk.Name, strings.Join(unknown, ", ")),
 		UnitID:  sk.UnitID,
 		PackID:  sk.PackID,
 	}}

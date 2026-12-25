@@ -10,14 +10,23 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// A skill of a project is warned of exactly the needed names that exist
-// nowhere, and is loaded all the same.
+// A project's skill is loaded, with a warning of exactly the names it needs
+// that no session can have.
 func TestUnknownSkillNeedsAreWarnedOf(t *testing.T) {
 	manifest, err := nativemanifest.Load()
 	testutil.FailErr(t, "load the tool manifest", err)
 	var tables []string
+	for _, table := range recordrelations.QueryTables() {
+		tables = append(tables, table.Name)
+	}
+	ambiguous := ""
 	for _, rel := range recordrelations.All() {
-		tables = append(tables, string(rel.Name))
+		if !recordrelations.IsQueryTable(string(rel.Name)) {
+			ambiguous = string(rel.Name)
+		}
+	}
+	if ambiguous == "" {
+		t.Fatal("no table name is shared by both kinds of database")
 	}
 	tools := append(manifest.AllTools(), "mcp_example_search")
 	const noTool, noTable = "no_such_tool", "no_such_table"
@@ -25,12 +34,13 @@ func TestUnknownSkillNeedsAreWarnedOf(t *testing.T) {
 		tools, tables []string
 		unknown       []string
 	}{
-		"nothing declared":  {},
-		"all known":         {tools: tools, tables: tables},
-		"unknown tool":      {tools: append([]string{noTool}, tools...), unknown: []string{noTool}},
-		"unknown table":     {tables: append([]string{noTable}, tables...), unknown: []string{noTable}},
-		"both unknown":      {tools: []string{noTool}, tables: []string{noTable}, unknown: []string{noTool, noTable}},
-		"a table as a tool": {tools: tables[:1], unknown: tables[:1]},
+		"nothing declared":       {},
+		"all known":              {tools: tools, tables: tables},
+		"unknown tool":           {tools: append([]string{noTool}, tools...), unknown: []string{noTool}},
+		"unknown table":          {tables: append([]string{noTable}, tables...), unknown: []string{noTable}},
+		"both unknown":           {tools: []string{noTool}, tables: []string{noTable}, unknown: []string{noTool, noTable}},
+		"table of two databases": {tables: []string{ambiguous}, unknown: []string{ambiguous}},
+		"a table as a tool":      {tools: tables[:1], unknown: tables[:1]},
 	} {
 		t.Run(name, func(t *testing.T) {
 			project := skills.Skill{Name: "example", UnitID: "skills/example", Project: true, UserProvided: true, Metadata: map[string]string{

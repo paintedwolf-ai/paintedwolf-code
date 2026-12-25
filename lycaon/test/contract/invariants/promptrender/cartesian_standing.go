@@ -622,7 +622,7 @@ func renderWorkerRunnerCapabilities(ctx context.Context, s *Stock, sum *Cartesia
 
 // The records are missing, and said to be, for each reason that is no rule.
 func renderRecordGaps(ctx context.Context, s *Stock, sum *CartesianSummary) error {
-	command, ok := s.Schemas.Tools["command"]
+	command, ok := s.Schemas.ToolMeta("command")
 	if !ok {
 		return errors.New("command schema is unavailable")
 	}
@@ -661,7 +661,7 @@ func runWorkerPersonaAndInjectMatrix(
 	if err := renderWorkerRunnerCapabilities(ctx, s, sum); err != nil {
 		return err
 	}
-	if err := renderUnreadableRecordRules(ctx, s, sum); err != nil {
+	if err := renderRecordGaps(ctx, s, sum); err != nil {
 		return err
 	}
 	engine := s.Engine()

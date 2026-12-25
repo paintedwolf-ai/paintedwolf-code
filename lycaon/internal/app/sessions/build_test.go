@@ -87,10 +87,12 @@ func TestWiredSkillsCatalogFiltersStockSkillsByReaderReach(t *testing.T) {
 
 	// This skill requires web_search or fetch_url.
 	restricted := coordinator
-	restricted.Identity.Agent = "mystery-agent"
-	restricted.Turn.TurnSurfaceID = ""
-	restricted.Turn.TurnOfferedToolNames = []string{"skills_read", "recall"}
+	restricted.Identity.Agent = "implementer"
+	restricted.Turn = tools.InvocationTurn{TurnOfferedToolNames: []string{"skills_read", "recall"}}
 	restricted = withRequestReader(t, restricted)
+	if !restricted.Turn.Reader.Valid() {
+		t.Fatal("the restricted reader is invalid, so every skill is missing for it")
+	}
 	// The refusal of a skill that exists differs from that of one that does not.
 	for need, want := range map[string]policycode.Code{
 		"research-current-information":                        policycode.SkillNotOffered,
