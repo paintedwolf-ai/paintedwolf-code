@@ -9,14 +9,14 @@ import (
 )
 
 // Overlaps plans from what results change and build on, without how they merge.
-func (m *Service) Overlaps(open Open) overlayplan.Plan {
-	return overlayplan.Build(open.SessionID, open.Tasks, open.sources())
+func (o Open) Overlaps() overlayplan.Plan {
+	return overlayplan.Build(o.SessionID, o.Tasks, o.sources())
 }
 
 // Plan plans the landing of a chat's open results with how they merge now. It waits
 // for a look at the files when something changed since the last one.
 func (m *Service) Plan(ctx context.Context, open Open) (overlayplan.Plan, error) {
-	plan := m.Overlaps(open)
+	plan := open.Overlaps()
 	if m.looks.landing == nil || open.Lineage == nil || len(plan.Admitted()) == 0 {
 		return plan, nil
 	}
@@ -30,7 +30,7 @@ func (m *Service) Plan(ctx context.Context, open Open) (overlayplan.Plan, error)
 // Published is Plan for a board that is published. It waits for nothing: until the
 // files were looked at, results say that they are not judged yet.
 func (m *Service) Published(open Open) overlayplan.Plan {
-	plan := m.Overlaps(open)
+	plan := open.Overlaps()
 	if m.looks.landing == nil || open.Lineage == nil || len(plan.Admitted()) == 0 {
 		return plan
 	}
@@ -57,7 +57,7 @@ func (m *Service) Judged(ctx context.Context, sessionID, jobID string) (judged o
 	if err != nil || m.looks.landing == nil || open.Lineage == nil {
 		return judged, false, err
 	}
-	all, err := m.looks.judge(ctx, open, m.Overlaps(open))
+	all, err := m.looks.judge(ctx, open, open.Overlaps())
 	judged, ok = all[jobID]
 	return judged, ok, err
 }

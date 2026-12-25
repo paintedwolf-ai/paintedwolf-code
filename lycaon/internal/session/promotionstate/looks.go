@@ -171,7 +171,7 @@ func (s *looks) work() {
 		if !waits {
 			continue
 		}
-		if _, err := s.judge(s.life, open, overlayplan.Build(sessionID, open.Tasks, open.sources())); err == nil && s.republish != nil {
+		if _, err := s.judge(s.life, open, open.Overlaps()); err == nil && s.republish != nil {
 			s.republish(s.life, open.Tasks[0].ProjectID, sessionID)
 		}
 	}

@@ -4,9 +4,9 @@
   "kind": "runtime_service",
   "workstream": "worker-promotion",
   "disposition": "retain",
-  "reason": "Retain 1228 receiver lines, 46 methods and 19 fields for landing a result. What reads, merges and orders results is resultReader, which holds nothing that can write. What is left shares the project lock and the landing claim: the check of the reviewed files, the transaction and its journal, publication, rollback, recovery and cleanup. The worker package commits the resulting statuses. The apply, claim, rollback, restart and branch retention contracts exercise this boundary.",
-  "reviewed_commit": "2746015d8ad221b1e5ee197ad0070801c6f809ab",
-  "ceiling": 1228,
+  "reason": "Retain 1180 receiver lines, 48 methods and 20 fields for landing a result. What reads, merges and orders results is resultReader, which holds nothing that can write, and what keeps the answer for every reader is package promotionstate. What is left shares the project lock and the landing claim: the check of the reviewed files, the transaction and its journal, publication, rollback, recovery and cleanup. The two methods added since the last review separate a landing, which holds the locks, from the explanation of a refused one, which holds none. The apply, claim, rollback, restart and branch retention contracts exercise this boundary.",
+  "reviewed_commit": "cb3b7d74ed203d57e8db8945c652a84003aaed44",
+  "ceiling": 1180,
   "boundaries": {
     "lycaon/internal/resultlanding/promote_atomic_test.go": "4b8e34c7740e9d781429de90220dc251497a8919f624685d33e9148e2aca429b",
     "lycaon/internal/resultlanding/promote_transaction_crash_test.go": "2bf07be4ffc0b0e9efd8157aba28c0a5a1e865177f0178157ef23a53ae15ac5a",
@@ -17,5 +17,5 @@
     "lycaon/internal/worker/branch_retention_e2e_test.go": "302b118ecec2e104086b6ed6ba96d49c396d6ddde53a04cd8ccb8208fd7d649a",
     "lycaon/internal/worker/recovered_source_conflict_test.go": "e3b7f96e2d30b5c25982b02d140f644cb1c5ebaf9e66164d5d068814de49646c"
   },
-  "reviewed_shape": "c92195947009fa2c6bfa56838068fd1c1e9adad566d5f928c8c479a588b56f8a"
+  "reviewed_shape": "7160a7e1660b8f348487caad4d4ae9800a3c504dadbc003158f0fa2e35b8edef"
 }

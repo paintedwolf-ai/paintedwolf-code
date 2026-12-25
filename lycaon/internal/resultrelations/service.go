@@ -30,7 +30,6 @@ type Tasks interface {
 type Promotion interface {
 	PlanSources() promotionstate.PlanSources
 	Read(ctx context.Context, sessionID string, tasks []api.WorkerTask, from promotionstate.PlanSources) (promotionstate.Open, error)
-	Overlaps(open promotionstate.Open) overlayplan.Plan
 	Plan(ctx context.Context, open promotionstate.Open) (overlayplan.Plan, error)
 	Compose(ctx context.Context, open promotionstate.Open, jobIDs []string) (promotionstate.Composed, error)
 }

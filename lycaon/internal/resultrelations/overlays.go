@@ -171,7 +171,7 @@ func (g gathered) overlaps(context.Context) (out []recordrelations.OverlayOverla
 	if g.coordinator == "" {
 		return nil, nil, nil
 	}
-	plan := planned{Plan: g.promotion.Overlaps(g.open), gathered: g}
+	plan := planned{Plan: g.open.Overlaps(), gathered: g}
 	gaps = plan.gaps()
 	for _, s := range plan.Shared {
 		if s.RootID != "" && slices.ContainsFunc(s.Handles, plan.owns) {
