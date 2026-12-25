@@ -19,7 +19,8 @@ func TestStatementColumnsComeFromTheRunningStatement(t *testing.T) {
 	}))
 	rows, err := c.QueryContext(t.Context(), "SELECT id, body AS text, lower(id), 'x' FROM notes")
 	testutil.FailErr(t, "query", err)
-	testutil.FailErr(t, "close", rows.Close())
+	defer func() { testutil.FailErr(t, "close", rows.Close()) }()
+	testutil.FailErr(t, "read", rows.Err())
 	if len(got) != 1 || len(got[0]) != 4 {
 		t.Fatalf("columns = %+v, want one report of four columns", got)
 	}

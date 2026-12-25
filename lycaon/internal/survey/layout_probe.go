@@ -119,7 +119,7 @@ func layoutInventoryState(snapshot sourcecatalog.Snapshot, settled bool, observe
 	case observeErr != nil && !errors.Is(observeErr, context.DeadlineExceeded) && !errors.Is(observeErr, sourcecatalog.ErrRefreshUnresolved):
 		return "", observeErr
 	case observeErr != nil || snapshot.Refreshing:
-		return string(sourcecatalog.StateWarming), nil
+		return string(sourcecatalog.StateWarming), nil //nolint:nilerr // The state says that the build still runs.
 	default:
 		return layoutInventoryStale, nil
 	}
