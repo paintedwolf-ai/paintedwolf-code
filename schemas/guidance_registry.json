@@ -3811,6 +3811,11 @@
       "emit": "guard:worker_summary",
       "summary": "The worker stopped at the armed spend limit before it reported."
     },
+    "WORKER_STARTED_IN_NEW_CHAT": {
+      "category": "informational",
+      "emit": "guard:worker_started_in_new_chat",
+      "summary": "{{ paintedwolf.worker }} started this round in a new chat and does not know its earlier rounds."
+    },
     "WORKER_SUMMARY_NO_ARTIFACT": {
       "branch_instruction": "Treat the implementation claim as unverified until the actual artifact evidence or no-change justification is established",
       "category": "recoverable",
