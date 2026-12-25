@@ -38,10 +38,6 @@ type Plan struct {
 	places             map[string]string
 }
 
-// Unqualified returns the database in which SQLite finds a relation's name where
-// the statement names none.
-func (p *Plan) Unqualified(name string) string { return p.places[name] }
-
 func (p *Plan) Persistent() bool {
 	if p.Explain != 0 {
 		return false
@@ -146,15 +142,6 @@ func (a Policy) Object(db, name string) schema.Object {
 	return root
 }
 
-// schemaOf returns db, or for an unqualified name of a relation the schema in
-// which SQLite finds it. SQLite omits the schema for count(*) or EXISTS.
-func (a Policy) schemaOf(db, name string) string {
-	if db == "" {
-		return a.places[name]
-	}
-	return db
-}
-
 // Record returns the record relation that schema db serves as name. A table
 // someone saved under a relation's name is not one.
 func (a Policy) Record(db, name string) (recordrelations.Relation, bool) {
@@ -174,68 +161,6 @@ func (a Policy) MayRead(db, name string) (bool, *recordrelations.NotAvailableErr
 		return a.Reach.CanReadObject(Fold(name), !a.Sourceless[db])
 	}
 	return a.Reach.CanReadSaved(Fold(name), !a.Sourceless[db])
-}
-
-// findPlaces returns, for each name of a relation, the first database that holds a
-// table or view of that name, in the order SQLite looks: the relation itself, or an
-// object a program saved under its name. A table or view is the row that names
-// itself; an index or trigger names its table.
-func (a Policy) findPlaces(ctx context.Context, c *sql.Conn) (found map[string]string, err error) {
-	databases, err := searchOrder(ctx, c)
-	if err != nil {
-		return nil, err
-	}
-	parts, places := make([]string, len(databases)), make([]any, len(databases))
-	for i, db := range databases {
-		parts[i] = `SELECT ?,name FROM "` + strings.ReplaceAll(db, `"`, `""`) + `".sqlite_schema WHERE name=tbl_name`
-		places[i] = i
-	}
-	rows, err := c.QueryContext(ctx, strings.Join(parts, " UNION ALL ")+" ORDER BY 1", places...)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { err = errors.Join(err, rows.Close()) }()
-	found = map[string]string{}
-	for rows.Next() {
-		var at int
-		var name string
-		if err := rows.Scan(&at, &name); err != nil {
-			return nil, err
-		}
-		name = Fold(name)
-		if a.relation(name) && found[name] == "" {
-			found[name] = databases[at]
-		}
-	}
-	return found, rows.Err()
-}
-
-// relation reports whether a folder's or the records database declares name.
-func (a Policy) relation(name string) bool {
-	root := a.Objects[name].Kind
-	return root == schema.Graph || root == schema.Record || a.Objects[schema.RecordsSchema+"."+name].Kind == schema.Record
-}
-
-// searchOrder lists the databases in the order SQLite looks an unqualified name
-// up: TEMP, main, then the attached ones in the order of their attachment.
-func searchOrder(ctx context.Context, c *sql.Conn) (out []string, err error) {
-	rows, err := c.QueryContext(ctx, "PRAGMA database_list")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { err = errors.Join(err, rows.Close()) }()
-	out = []string{"temp"}
-	for rows.Next() {
-		var seq int
-		var name, file string
-		if err := rows.Scan(&seq, &name, &file); err != nil {
-			return nil, err
-		}
-		if name = Fold(name); name != "temp" {
-			out = append(out, name)
-		}
-	}
-	return out, rows.Err()
 }
 
 // Reserved reports a name saved and TEMP objects may not take. The records
@@ -282,6 +207,7 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 		return nil, err
 	}
 	p.places = a.places
+	named := namesIn(tokens)
 	if code, target, ok := a.recordTarget(tokens); ok {
 		return nil, &Refusal{Code: code, Records: true, Target: target}
 	}
@@ -292,6 +218,13 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 			resolved := action
 			switch code {
 			case sqlite.AuthRead:
+				if db == "" && origin == "" {
+					if named.own(Fold(x)) {
+						p.actions[action] = true
+						return sqlite.AuthorizerOK
+					}
+					db = named.database(Fold(x), a.Schemas)
+				}
 				resolved.Database = a.schemaOf(db, Fold(x))
 			case sqlite.AuthPragma:
 				resolved.Database = a.schemaOf(db, Fold(y))
