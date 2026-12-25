@@ -93,7 +93,7 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	if err := pr.RevalidatePreviewTargets(req.Preview); err != nil {
 		return nil, err
 	}
-	if err := txn.addRoots(pr.cfg.TargetRoots); err != nil {
+	if err := txn.addRoots(appliedRootsForCheckpoint(pr.cfg.TargetRoots, pr.cfg.PrimaryRoot, req.Preview.PlannedChanges, m.PrivateGit, req.ImportGitRefs)); err != nil {
 		return nil, err
 	}
 	txn.targets.store = pr.cfg.Store
@@ -155,6 +155,39 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 		return nil, err
 	}
 	return &rec, nil
+}
+
+// appliedRootsForCheckpoint narrows transaction root locking and identity capture
+// to roots that receive planned file changes or Git ref imports.
+func appliedRootsForCheckpoint(
+	targetRoots map[string]string,
+	primaryRoot string,
+	changes []PlannedChange,
+	git PrivateGitSnapshot,
+	importGitRefs bool,
+) map[string]string {
+	used := make(map[string]string, len(targetRoots))
+	for _, ch := range changes {
+		if dir, ok := targetRoots[ch.Path.RootID]; ok {
+			used[ch.Path.RootID] = dir
+		}
+	}
+	if importGitRefs && len(git.Refs) > 0 {
+		if dir, ok := targetRoots[primaryRoot]; ok && repositoryPresent(dir) {
+			used[primaryRoot] = dir
+		}
+	}
+	if importGitRefs {
+		for rootID, rgit := range git.Roots {
+			if len(rgit.Refs) == 0 {
+				continue
+			}
+			if dir, ok := targetRoots[rootID]; ok && repositoryPresent(dir) {
+				used[rootID] = dir
+			}
+		}
+	}
+	return used
 }
 
 // Reject records a rejected checkpoint outcome while preserving the checkpoint and its blobs in the store.
