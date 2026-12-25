@@ -155,6 +155,7 @@ func releaseClaim(c *Coordinator, claimID string) error {
 					return lErr
 				}
 			}
+		case ClaimActiveView, ClaimPromotion, ClaimUnresolvedSettlement:
 		}
 	}
 	if rErr := os.Remove(p); rErr != nil && !errors.Is(rErr, fs.ErrNotExist) {
