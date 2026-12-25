@@ -191,7 +191,7 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 	moduleDraft := drafts["go.mod"]
 	delete(drafts, "go.mod")
 	res := v.collectScan(ctx, selected, drafts, moduleDraft)
-	if res.revoked {
+	if res.revoked || errors.Is(res.walkErr, fs.ErrNotExist) {
 		res.closeTentative()
 		return nil, graph.ErrRevoked
 	}
