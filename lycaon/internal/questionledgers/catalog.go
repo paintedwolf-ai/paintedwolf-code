@@ -2,6 +2,7 @@ package questionledgers
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -31,7 +32,8 @@ const (
 	OutcomeSucceeded  TaskOutcome = "succeeded"
 )
 
-var taskOutcomes = []TaskOutcome{
+// TaskOutcomes lists every outcome a finished task can have.
+var TaskOutcomes = []TaskOutcome{
 	OutcomeLost,
 	OutcomeFailed,
 	OutcomeNotRun,
@@ -41,12 +43,9 @@ var taskOutcomes = []TaskOutcome{
 	OutcomeSucceeded,
 }
 
-// TaskOutcomes lists every outcome a finished task can have.
-func TaskOutcomes() []TaskOutcome { return slices.Clone(taskOutcomes) }
-
 // ValidTaskOutcome reports whether o is in the closed tasks.outcome vocabulary.
 func ValidTaskOutcome(o string) bool {
-	return slices.Contains(taskOutcomes, TaskOutcome(o))
+	return slices.Contains(TaskOutcomes, TaskOutcome(o))
 }
 
 // RequirementState is the closed shared vocabulary for requirements.state.
@@ -60,15 +59,13 @@ const (
 	ReqVoid    RequirementState = "void"
 )
 
-var requirementStates = []RequirementState{ReqBlocked, ReqUnknown, ReqOpen, ReqMet, ReqVoid}
-
 // RequirementStates lists every state a requirement can have.
-func RequirementStates() []RequirementState { return slices.Clone(requirementStates) }
+var RequirementStates = []RequirementState{ReqBlocked, ReqUnknown, ReqOpen, ReqMet, ReqVoid}
 
 // ValidRequirementState reports whether s is in the closed requirements.state
 // vocabulary.
 func ValidRequirementState(s string) bool {
-	return slices.Contains(requirementStates, RequirementState(s))
+	return slices.Contains(RequirementStates, RequirementState(s))
 }
 
 // TaskMapping is the catalog mapping of a host status into tasks columns.
@@ -194,7 +191,6 @@ type EventKindSpec struct {
 	HasTaskOutcome      bool
 	HasRequirementState bool
 	HasReason           bool
-	SinceOpenTarget     string
 }
 
 // eventCatalog is the single authoritative catalog of closed event kinds,
@@ -233,7 +229,6 @@ var eventCatalog = map[string]EventKindSpec{
 		HasTaskID:           true,
 		HasRequirementID:    true,
 		HasRequirementState: true,
-		SinceOpenTarget:     "decision",
 	},
 	"worker_blocked": {
 		Kind:                "worker_blocked",
@@ -274,11 +269,7 @@ func LookupEventKind(kind string) (EventKindSpec, bool) {
 
 // EventKindSpecs returns a copy of the closed event catalog specifications.
 func EventKindSpecs() map[string]EventKindSpec {
-	out := make(map[string]EventKindSpec, len(eventCatalog))
-	for k, v := range eventCatalog {
-		out[k] = v
-	}
-	return out
+	return maps.Clone(eventCatalog)
 }
 
 // CatalogPermissionKinds returns the sorted distinct permission kinds declared
@@ -293,13 +284,12 @@ func CatalogPermissionKinds() []string {
 			out = append(out, pk)
 		}
 	}
-	sortStrings(out)
+	slices.Sort(out)
 	return out
 }
 
-// CanonicalBasis derives the canonical sorted basis key and permitted kind list
-// from EventCatalog for a caller's permission predicate. Returns ("", nil) when
-// no catalog event permission kind is allowed.
+// CanonicalBasis returns the key and the sorted kinds of the permissions that
+// allowed grants, or ("", nil) when it grants none.
 func CanonicalBasis(allowed func(permKind string) bool) (string, []string) {
 	var perms []string
 	for _, pk := range CatalogPermissionKinds() {
@@ -313,10 +303,8 @@ func CanonicalBasis(allowed func(permKind string) bool) (string, []string) {
 	return strings.Join(perms, ","), perms
 }
 
-// CatalogPermissionBases returns every non-empty canonical permission basis
-// derived dynamically from CatalogPermissionKinds so all effective reader
-// visibility projections are materialized and maintained deterministically
-// without hand-enumerated subsets.
+// CatalogPermissionBases returns the key of every combination of permissions a
+// reader can have.
 func CatalogPermissionBases() []string {
 	kinds := CatalogPermissionKinds()
 	n := len(kinds)
@@ -334,7 +322,7 @@ func CatalogPermissionBases() []string {
 		}
 		out = append(out, strings.Join(parts, ","))
 	}
-	sortStrings(out)
+	slices.Sort(out)
 	return out
 }
 
@@ -345,12 +333,4 @@ func basisContainsPermission(basisKey, permKind string) bool {
 		}
 	}
 	return false
-}
-
-func sortStrings(s []string) {
-	for i := 1; i < len(s); i++ {
-		for j := i; j > 0 && s[j] < s[j-1]; j-- {
-			s[j], s[j-1] = s[j-1], s[j]
-		}
-	}
 }

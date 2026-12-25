@@ -19,8 +19,6 @@ type WorkerResultRow struct {
 	JobID           string
 	WorkerID        string
 	WorkerName      string
-	ParentSessionID string
-	ChildSessionID  string
 	Round           int64
 	JobStatus       api.WorkerStatus
 	ResultStatus    string // the status the result declares; empty without one
@@ -52,8 +50,6 @@ const workerResultSelect = `
 		j.id,
 		COALESCE(w.id, ''),
 		COALESCE(w.name, j.agent_type, ''),
-		COALESCE(j.parent_session_id, ''),
-		COALESCE(j.child_session_id, ''),
 		COALESCE(rd.ordinal, 1),
 		j.status,
 		COALESCE(
@@ -126,8 +122,6 @@ func ReadWorkerResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string,
 			&row.JobID,
 			&row.WorkerID,
 			&row.WorkerName,
-			&row.ParentSessionID,
-			&row.ChildSessionID,
 			&row.Round,
 			&row.JobStatus,
 			&row.ResultStatus,

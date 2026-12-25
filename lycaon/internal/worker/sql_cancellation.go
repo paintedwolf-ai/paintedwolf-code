@@ -134,14 +134,17 @@ func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerR
 			return false, settlementOutcome{}, fmt.Errorf("decode active decision for canceled job %s: %w", id, err)
 		}
 		if strings.TrimSpace(active.DecisionID) != "" {
-			if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, active.DecisionID, questionledgers.DecisionCleared, "", time.Now().UTC()); err != nil {
+			if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, active.DecisionID, questionledgers.DecisionCleared, time.Now().UTC()); err != nil {
 				return false, settlementOutcome{}, err
 			}
 		}
 	} else if !db.IsNoRows(decErr) {
 		return false, settlementOutcome{}, decErr
 	}
-	if err := appendWorkerCompletionEventsTx(ctx, q, tx, id, resultID, api.WorkerStatusCanceled, result.Status, false, settledMergeStatus(keptCheckpoint, alreadyOrphaned)); err != nil {
+	if err := questionledgers.RecordWorkerFinishedTx(ctx, tx, questionledgers.WorkerFinish{
+		JobID: id, ResultID: resultID, JobStatus: api.WorkerStatusCanceled, ResultStatus: result.Status,
+		MergeStatus: settledMergeStatus(keptCheckpoint, alreadyOrphaned),
+	}); err != nil {
 		return false, settlementOutcome{}, err
 	}
 	var mergeStatus api.WorkerMergeStatus

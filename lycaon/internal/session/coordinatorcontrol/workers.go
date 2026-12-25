@@ -95,7 +95,7 @@ func (m *Workers) recordEvent(ctx context.Context, event questionledgers.EventIn
 	}
 	defer func() { _ = tx.Rollback() }()
 	event.CreatedAt = time.Now().UTC()
-	if _, err := questionledgers.AppendEventTx(ctx, tx, event); err != nil {
+	if err := questionledgers.AppendEventTx(ctx, tx, event); err != nil {
 		return fmt.Errorf("record %s event: %w", event.Kind, err)
 	}
 	return tx.Commit()

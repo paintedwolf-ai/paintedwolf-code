@@ -344,7 +344,7 @@ func (r *SQLDecisionResolver) resolve(ctx context.Context, expected api.WorkerDe
 			return nil, err
 		}
 		if strings.TrimSpace(current.DecisionID) != "" {
-			if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, current.DecisionID, questionledgers.DecisionAnswered, "", time.Now().UTC()); err != nil {
+			if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, current.DecisionID, questionledgers.DecisionAnswered, time.Now().UTC()); err != nil {
 				return nil, err
 			}
 		}

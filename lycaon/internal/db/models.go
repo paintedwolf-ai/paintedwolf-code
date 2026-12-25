@@ -606,18 +606,12 @@ type EventLog struct {
 	TaskOutcome      sql.NullString `json:"task_outcome"`
 	RequirementState sql.NullString `json:"requirement_state"`
 	Reason           sql.NullString `json:"reason"`
-	PayloadJson      string         `json:"payload_json"`
 	CreatedAt        string         `json:"created_at"`
 }
 
 type EventLogAudience struct {
 	GlobalSeq int64  `json:"global_seq"`
 	SessionID string `json:"session_id"`
-}
-
-type EventLogEpochs struct {
-	Epoch     string `json:"epoch"`
-	CreatedAt string `json:"created_at"`
 }
 
 type EventLogState struct {
@@ -2767,7 +2761,6 @@ type WorkerDecisionLog struct {
 	BlockerClass    string         `json:"blocker_class"`
 	ArtifactIdsJson string         `json:"artifact_ids_json"`
 	RetryOf         sql.NullString `json:"retry_of"`
-	AnswerJson      string         `json:"answer_json"`
 	CreatedAt       string         `json:"created_at"`
 }
 
