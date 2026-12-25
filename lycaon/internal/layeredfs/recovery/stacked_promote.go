@@ -168,7 +168,6 @@ func (c *Coordinator) recordStackedLandings(req StackedPromotionRequest, plan *S
 	if err := req.Transaction.JoinRecords(paths...); err != nil {
 		return err
 	}
-	promotedDigests := buildPromotedTargetDigests(plan.EffectiveManifest, req.TargetRoots)
 	for _, landedCP := range landed {
 		if err := c.RecordCheckpointLanded(LandingReceipt{
 			FormatVersion:     FormatVersion,
@@ -178,7 +177,6 @@ func (c *Coordinator) recordStackedLandings(req StackedPromotionRequest, plan *S
 			TaskID:            plan.EffectiveManifest.TaskID,
 			ProjectID:         plan.EffectiveManifest.ProjectID,
 			ParentCheckpoints: plan.EffectiveManifest.ParentCheckpoints,
-			PromotedDigests:   promotedDigests,
 			ImportedRefs:      rec.ImportedRefs,
 			LandedAt:          time.Now().UTC(),
 		}); err != nil {
@@ -229,7 +227,10 @@ func isAncestorLandedOnTarget(c *Coordinator, anc checkpoint.Manifest, targetRoo
 		full := filepath.Join(rootDir, filepath.FromSlash(e.Path.Rel))
 		info, err := os.Lstat(full)
 		if e.Deleted || e.Kind == layeredfs.EntryAbsent {
-			if err == nil {
+			if err != nil {
+				continue
+			}
+			if listed, listErr := listsExactly(rootDir, filepath.FromSlash(e.Path.Rel)); listErr != nil || listed {
 				return false
 			}
 			continue
@@ -249,6 +250,23 @@ func isAncestorLandedOnTarget(c *Coordinator, anc checkpoint.Manifest, targetRoo
 		_ = info
 	}
 	return true
+}
+
+// listsExactly reports that rel is in root in this very spelling. A volume that ignores case also
+// finds a renamed entry by its old name.
+func listsExactly(root, rel string) (bool, error) {
+	folder := root
+	for _, name := range strings.Split(rel, string(filepath.Separator)) {
+		entries, err := os.ReadDir(folder)
+		if err != nil {
+			return false, err
+		}
+		if !slices.ContainsFunc(entries, func(entry os.DirEntry) bool { return entry.Name() == name }) {
+			return false, nil
+		}
+		folder = filepath.Join(folder, name)
+	}
+	return true, nil
 }
 
 func saveManifestToCheckpointStore(c *Coordinator, m checkpoint.Manifest) error {
