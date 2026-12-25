@@ -382,4 +382,45 @@ describe("QueuePopover", () => {
     expect((screen.getByTestId("queue-edit-input") as HTMLTextAreaElement).value).toBe("second");
     expect(h.onEndArrange).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps the editor open if the user types more or reopens the same item while a save is in flight", async () => {
+    let resolveSave!: (ok: boolean) => void;
+    const h = handlers();
+    h.onUpdate = vi.fn(() => new Promise<boolean>((resolve) => { resolveSave = resolve; }));
+    const { unmount } = render(() => (
+      <QueuePopover items={[item("a", "first")]} running={false} paused={false} {...h} />
+    ));
+
+    // (1) User presses Enter, then keeps typing while the save is in flight.
+    flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
+    const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    input.value = "first-v1";
+    fireEvent.keyDown(input, { key: "Enter" });
+    input.value = "first-v2";
+    resolveSave(true);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect((screen.getByTestId("queue-edit-input") as HTMLTextAreaElement).value).toBe("first-v2");
+    expect(h.onEndArrange).not.toHaveBeenCalled();
+    unmount();
+
+    // (2) User presses Enter, cancels with Escape, and reopens the same item while the save is in flight.
+    let resolveSave2!: (ok: boolean) => void;
+    const h2 = handlers();
+    h2.onUpdate = vi.fn(() => new Promise<boolean>((resolve) => { resolveSave2 = resolve; }));
+    render(() => (
+      <QueuePopover items={[item("a", "first")]} running={false} paused={false} {...h2} />
+    ));
+    flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
+    const input2 = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    input2.value = "first-v1";
+    fireEvent.keyDown(input2, { key: "Enter" });
+    flush(() => fireEvent.keyDown(input2, { key: "Escape" }));
+    expect(h2.onEndArrange).toHaveBeenCalledTimes(1);
+    flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
+    expect(h2.onBeginArrange).toHaveBeenCalledTimes(2);
+    resolveSave2(true);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(screen.getByTestId("queue-edit-input")).toBeTruthy();
+    expect(h2.onEndArrange).toHaveBeenCalledTimes(1);
+  });
 });

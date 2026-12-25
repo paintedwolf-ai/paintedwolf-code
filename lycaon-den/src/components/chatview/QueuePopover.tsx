@@ -79,10 +79,14 @@ export function QueuePopover(props: Props) {
     return "idle";
   };
 
+  let savingEditId: string | null = null;
+  let editGeneration = 0;
+
   const closeEdit = () => {
     if (editingId() == null) return;
     const id = editingId();
     const restore = document.activeElement === editEl;
+    editGeneration += 1;
     setEditingId(null);
     props.onEndArrange();
     if (restore) restoreRow(id);
@@ -92,6 +96,7 @@ export function QueuePopover(props: Props) {
     if (props.sending) return;
     if (editingId() === item.id) return;
     closeEdit();
+    editGeneration += 1;
     setEditingId(item.id);
     props.onBeginArrange();
     queueMicrotask(() => {
@@ -100,17 +105,19 @@ export function QueuePopover(props: Props) {
     });
   };
 
-  let savingEditId: string | null = null;
-
   const saveEdit = (item: QueueItem) => {
     if (editingId() !== item.id || savingEditId === item.id) return;
     const value = editEl?.value.trim() ?? "";
+    const gen = editGeneration;
     const finish = (res: Promise<boolean> | void) => {
       if (res && typeof res.then === "function") {
         savingEditId = item.id;
         void res
           .then((ok) => {
-            if (ok && editingId() === item.id) closeEdit();
+            const currentValue = editEl?.value.trim() ?? "";
+            if (ok && editingId() === item.id && editGeneration === gen && currentValue === value) {
+              closeEdit();
+            }
           })
           .finally(() => {
             if (savingEditId === item.id) savingEditId = null;
