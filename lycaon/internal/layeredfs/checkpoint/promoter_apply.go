@@ -175,7 +175,7 @@ func (pr *Promoter) Reject(_ context.Context, checkpointID, reason string) (*Pro
 
 // RevalidatePreviewTargets checks the bound target facts still hold.
 func (pr *Promoter) RevalidatePreviewTargets(preview *PromotionPreview) error {
-	plan := newTargetPlan(pr.targets)
+	plan := newTargetPlan(pr.targets, pr.cfg.TargetRoots)
 	for _, obs := range preview.TargetObservations {
 		target, err := plan.locate(obs.Path)
 		if err != nil {

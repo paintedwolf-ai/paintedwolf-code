@@ -41,7 +41,7 @@ func FindSharedTargets(roots map[string]string, changes []PlannedChange) ([]Shar
 	tree := &promotionTargets{roots: roots}
 	tree.holdRoots()
 	defer tree.releaseRoots()
-	plan := newTargetPlan(tree)
+	plan := newTargetPlan(tree, roots)
 	if err := plan.placeAll(changes); err != nil {
 		return nil, err
 	}
@@ -54,14 +54,14 @@ func FindSharedTargets(roots map[string]string, changes []PlannedChange) ([]Shar
 // project has. Two names are one place when the folders they go through take them for one. A target's
 // own last component is never followed, so a change to a link names the link.
 type targetPlan struct {
-	tree    *promotionTargets
+	view    targetView
 	names   *targetNames
 	rootIDs map[string]string
 	// outer is where a root lies in the nearest root around it, and inner is the way back.
 	outer map[string]layeredfs.QualifiedPath
 	inner places[string]
 
-	current map[layeredfs.QualifiedPath]currentFolder
+	current map[layeredfs.QualifiedPath]placeKind
 	placed  []placedChange
 	at      places[int]
 	removed places[int]
@@ -73,18 +73,12 @@ type placedChange struct {
 	change PlannedChange
 }
 
-// currentFolder is what is now where a path needs a folder: a link and where it leads, or something
-// else that nothing can be in.
-type currentFolder struct {
-	link   string
-	blocks bool
-}
-
-// newTargetPlan names each root by the first ID that names its folder.
-func newTargetPlan(tree *promotionTargets) *targetPlan {
+// newTargetPlan plans a landing on the project that view shows. It names each root by the first ID
+// that names its folder.
+func newTargetPlan(view targetView, roots map[string]string) *targetPlan {
 	plan := &targetPlan{
-		tree: tree, names: newTargetNames(tree), rootIDs: map[string]string{}, outer: map[string]layeredfs.QualifiedPath{}, inner: places[string]{},
-		current: map[layeredfs.QualifiedPath]currentFolder{}, at: places[int]{}, removed: places[int]{},
+		view: view, names: newTargetNames(view), rootIDs: map[string]string{}, outer: map[string]layeredfs.QualifiedPath{}, inner: places[string]{},
+		current: map[layeredfs.QualifiedPath]placeKind{}, at: places[int]{}, removed: places[int]{},
 	}
 	type rootFolder struct {
 		id, location string
@@ -100,8 +94,8 @@ func newTargetPlan(tree *promotionTargets) *targetPlan {
 		}
 		return "", false
 	}
-	for _, id := range slices.Sorted(maps.Keys(tree.roots)) {
-		location := tree.roots[id]
+	for _, id := range slices.Sorted(maps.Keys(roots)) {
+		location := roots[id]
 		if resolved, err := filepath.EvalSymlinks(location); err == nil {
 			location = resolved
 		}
@@ -322,8 +316,8 @@ func (p *targetPlan) blocked(path layeredfs.QualifiedPath) (folder layeredfs.Qua
 		if p.removedAbove(folder) {
 			continue
 		}
-		if current, err := p.currentAt(folder); err != nil || current.blocks {
-			return folder, current.blocks, err
+		if current, err := p.currentAt(folder); err != nil || current.kind == layeredfs.EntryRegular {
+			return folder, err == nil, err
 		}
 	}
 	return path, false, nil
@@ -451,36 +445,17 @@ func (p *targetPlan) linkAt(path layeredfs.QualifiedPath) (string, error) {
 	return current.link, err
 }
 
-// currentAt is what is at path now, as a folder above something else.
-func (p *targetPlan) currentAt(path layeredfs.QualifiedPath) (currentFolder, error) {
+// currentAt is what is at path before the placed changes.
+func (p *targetPlan) currentAt(path layeredfs.QualifiedPath) (placeKind, error) {
 	if current, known := p.current[path]; known {
 		return current, nil
 	}
-	root, err := p.tree.openTargetRoot(path.RootID)
+	current, err := p.view.placeKind(path)
 	if err != nil {
-		return currentFolder{}, err
-	}
-	defer func() { _ = root.Close() }()
-	var current currentFolder
-	info, err := root.Lstat(path.Rel)
-	switch {
-	case isAbsent(err):
-	case err != nil:
-		return currentFolder{}, err
-	case info.Mode()&fs.ModeSymlink != 0:
-		if current.link, err = root.Readlink(path.Rel); err != nil {
-			return currentFolder{}, err
-		}
-	default:
-		current.blocks = !info.IsDir()
+		return placeKind{}, err
 	}
 	p.current[path] = current
 	return current, nil
-}
-
-// isAbsent reports that nothing is at the path that err is about.
-func isAbsent(err error) bool {
-	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 // replacesLinkAbove reports that a placed change puts something else where a link among path's

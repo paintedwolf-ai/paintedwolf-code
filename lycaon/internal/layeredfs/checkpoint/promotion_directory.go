@@ -19,30 +19,20 @@ func (l *landingPreview) observeRemovedDirectory(parent layeredfs.QualifiedPath)
 			}
 		}
 	}
-	root, err := l.pr.targets.openTargetRoot(parent.RootID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = root.Close() }()
 	observed := map[string]TargetObservation{}
 	var visit func(layeredfs.QualifiedPath) (bool, error)
 	visit = func(path layeredfs.QualifiedPath) (bool, error) {
-		directory, err := root.Open(path.Rel)
-		if err != nil {
-			return false, err
-		}
-		children, err := directory.ReadDir(-1)
-		_ = directory.Close()
+		children, err := l.pr.view.childNames(path)
 		if err != nil {
 			return false, err
 		}
 		for _, child := range children {
-			childPath := layeredfs.QualifiedPath{RootID: path.RootID, Rel: filepath.Join(path.Rel, child.Name())}
+			childPath := layeredfs.QualifiedPath{RootID: path.RootID, Rel: filepath.Join(path.Rel, child)}
 			entry, known := l.removals.find(l.plan, childPath)
 			if !known || (!entry.Deleted && entry.Kind != layeredfs.EntryAbsent) {
 				return false, nil
 			}
-			current, err := l.pr.targets.observeTarget(childPath)
+			current, err := l.pr.view.observeTarget(childPath)
 			if err != nil {
 				return false, err
 			}

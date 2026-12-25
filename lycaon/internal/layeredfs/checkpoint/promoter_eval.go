@@ -123,7 +123,7 @@ func (pr *Promoter) evaluateAmbiguousCandidates(
 		workerBytes = b
 	}
 	if cur.Kind == layeredfs.EntryRegular {
-		b, err := pr.targets.readObservedTarget(cur)
+		b, err := pr.view.readObservedTarget(cur)
 		if err != nil {
 			return nil, err
 		}
@@ -335,7 +335,7 @@ func (pr *Promoter) evaluateRegular(
 		}, nil, false, nil
 	}
 
-	targetBytes, err := pr.targets.readObservedTarget(cur)
+	targetBytes, err := pr.view.readObservedTarget(cur)
 	if err != nil {
 		return PlannedChange{}, nil, false, err
 	}

@@ -51,13 +51,6 @@ func (tree *promotionTargets) openTargetRoot(id string) (*targetRoot, error) {
 	return opened, nil
 }
 
-func (tree *promotionTargets) nameFolding(dir string) (folding layeredfs.NameFolding, known bool) {
-	if tree.folding != nil {
-		return tree.folding(dir)
-	}
-	return layeredfs.KnownNameFolding(dir)
-}
-
 // holdRoots keeps each target root open from its first use until the matching releaseRoots. Holds
 // nest, so overlapping passes share the roots and the last release closes them.
 func (tree *promotionTargets) holdRoots() {

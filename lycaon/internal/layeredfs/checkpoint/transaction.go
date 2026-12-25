@@ -471,7 +471,7 @@ func (txn *Transaction) addRoots(roots map[string]string) error {
 // canonicalChanges gives each target one name, whatever root ID, linked folder or spelling a change
 // reaches it by, so a file has one before-image. Two different changes to one target are refused.
 func (txn *Transaction) canonicalChanges(changes []PlannedChange) ([]PlannedChange, *targetNames, error) {
-	plan := newTargetPlan(txn.targets)
+	plan := newTargetPlan(txn.targets, txn.targets.roots)
 	if err := plan.placeAll(changes); err != nil {
 		return nil, nil, err
 	}

@@ -33,10 +33,10 @@ type landingPreview struct {
 }
 
 func (pr *Promoter) previewLanding(m Manifest, choices map[layeredfs.QualifiedPath]ConflictResolution) (*landingPreview, error) {
-	plan := newTargetPlan(pr.targets)
+	plan := newTargetPlan(pr.view, pr.cfg.TargetRoots)
 	l := &landingPreview{
 		pr: pr, entries: m.Entries, choices: choices, plan: plan,
-		project:      &projectObserver{targets: pr.targets, now: plan.beforeChanges(), seen: map[layeredfs.QualifiedPath]TargetObservation{}},
+		project:      &projectObserver{view: pr.view, now: plan.beforeChanges(), seen: map[layeredfs.QualifiedPath]TargetObservation{}},
 		groupPrimary: map[string]layeredfs.QualifiedPath{}, evaluated: make(map[layeredfs.QualifiedPath]evaluatedEntry, len(m.Entries)),
 		observed: make(map[string]TargetObservation, len(m.Entries)),
 	}
@@ -258,11 +258,11 @@ func (l *landingPreview) refusedAt(place layeredfs.QualifiedPath) bool {
 	})
 }
 
-// projectObserver reads the project as it is now, each place once.
+// projectObserver reads the project before the landing, each place once.
 type projectObserver struct {
-	targets *promotionTargets
-	now     *targetPlan
-	seen    map[layeredfs.QualifiedPath]TargetObservation
+	view targetView
+	now  *targetPlan
+	seen map[layeredfs.QualifiedPath]TargetObservation
 }
 
 func (project *projectObserver) observe(path layeredfs.QualifiedPath) (TargetObservation, error) {
@@ -272,7 +272,7 @@ func (project *projectObserver) observe(path layeredfs.QualifiedPath) (TargetObs
 	}
 	observed, known := project.seen[target]
 	if !known {
-		if observed, err = project.targets.observeTarget(target); err != nil {
+		if observed, err = project.view.observeTarget(target); err != nil {
 			return TargetObservation{}, err
 		}
 		if observed.Kind != layeredfs.EntryAbsent {

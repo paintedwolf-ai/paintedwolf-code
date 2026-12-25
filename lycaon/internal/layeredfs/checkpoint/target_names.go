@@ -17,7 +17,7 @@ var ErrUnknownSpelling = errors.New("checkpoint: cannot tell whether two names a
 // itself: what its volume says of how it compares names, and where the volume says nothing, what the
 // project's own names show.
 type targetNames struct {
-	tree    *promotionTargets
+	view    targetView
 	folders map[layeredfs.QualifiedPath]folderNames
 	pairs   map[spellingPair]bool
 	// unknown is the first question that nothing answers. It refuses the landing.
@@ -35,8 +35,8 @@ type folderNames struct {
 	byLoose map[string][]string
 }
 
-func newTargetNames(tree *promotionTargets) *targetNames {
-	return &targetNames{tree: tree, folders: map[layeredfs.QualifiedPath]folderNames{}, pairs: map[spellingPair]bool{}}
+func newTargetNames(view targetView) *targetNames {
+	return &targetNames{view: view, folders: map[layeredfs.QualifiedPath]folderNames{}, pairs: map[spellingPair]bool{}}
 }
 
 // loosely is a path as the volume with the least exact names would compare it. Two paths can be one
@@ -86,26 +86,17 @@ func (n *targetNames) oneName(folder layeredfs.QualifiedPath, a, b string) bool 
 }
 
 func (n *targetNames) ask(folder layeredfs.QualifiedPath, a, b string) (bool, error) {
-	root, err := n.tree.openTargetRoot(folder.RootID)
+	compares, err := n.view.nameFolding(folder)
 	if err != nil {
 		return false, err
 	}
-	defer func() { _ = root.Close() }()
-	// A folder that is still to be created compares names as the one around it does.
-	standing := folder
-	for standing.Rel != "." {
-		if info, err := root.Stat(standing.Rel); err == nil && info.IsDir() {
-			break
-		}
-		standing.Rel = filepath.Dir(standing.Rel)
-	}
-	folding, known := n.tree.nameFolding(filepath.Join(n.tree.roots[folder.RootID], standing.Rel))
-	if folding.RelKey(a) == folding.RelKey(b) {
+	if compares.folding.RelKey(a) == compares.folding.RelKey(b) {
 		return true, nil
 	}
-	if known {
+	if compares.known {
 		return false, nil
 	}
+	standing := compares.standing
 	names, err := n.in(standing)
 	if err != nil {
 		return false, err
@@ -116,13 +107,13 @@ func (n *targetNames) ask(folder layeredfs.QualifiedPath, a, b string) (bool, er
 		case hasA && hasB:
 			return false, nil
 		case hasA:
-			return found(root, folder, b)
+			return n.found(folder, b)
 		case hasB:
-			return found(root, folder, a)
+			return n.found(folder, a)
 		}
 	}
 	for _, kind := range differences(a, b) {
-		if one, err := n.shown(root, standing, kind); err != nil || !one {
+		if one, err := n.shown(standing, kind); err != nil || !one {
 			if errors.Is(err, ErrUnknownSpelling) {
 				err = fmt.Errorf("%w: %s and %s in %s", err, a, b, pathKey(folder))
 			}
@@ -147,7 +138,7 @@ func differences(a, b string) []layeredfs.NameFolding {
 
 // shown reads from a name that is there, in the folder or in one around it, whether the volume also
 // finds it by another spelling.
-func (n *targetNames) shown(root *targetRoot, folder layeredfs.QualifiedPath, kind layeredfs.NameFolding) (bool, error) {
+func (n *targetNames) shown(folder layeredfs.QualifiedPath, kind layeredfs.NameFolding) (bool, error) {
 	for {
 		names, err := n.in(folder)
 		if err != nil {
@@ -161,7 +152,7 @@ func (n *targetNames) shown(root *targetRoot, folder layeredfs.QualifiedPath, ki
 			if slices.Contains(names.listed, other) {
 				return false, nil
 			}
-			return found(root, folder, other)
+			return n.found(folder, other)
 		}
 		if folder.Rel == "." {
 			return false, ErrUnknownSpelling
@@ -170,12 +161,9 @@ func (n *targetNames) shown(root *targetRoot, folder layeredfs.QualifiedPath, ki
 	}
 }
 
-func found(root *targetRoot, folder layeredfs.QualifiedPath, name string) (bool, error) {
-	_, err := root.Lstat(filepath.Join(folder.Rel, name))
-	if isAbsent(err) {
-		return false, nil
-	}
-	return err == nil, err
+func (n *targetNames) found(folder layeredfs.QualifiedPath, name string) (bool, error) {
+	place, err := n.view.placeKind(layeredfs.QualifiedPath{RootID: folder.RootID, Rel: filepath.Join(folder.Rel, name)})
+	return err == nil && place.kind != layeredfs.EntryAbsent, err
 }
 
 // in lists a folder of the project as it is now.
@@ -183,15 +171,11 @@ func (n *targetNames) in(folder layeredfs.QualifiedPath) (folderNames, error) {
 	if names, known := n.folders[folder]; known {
 		return names, nil
 	}
-	root, err := n.tree.openTargetRoot(folder.RootID)
+	listed, err := tellable(n.view.childNames(folder))
 	if err != nil {
 		return folderNames{}, err
 	}
-	defer func() { _ = root.Close() }()
-	names := folderNames{byLoose: map[string][]string{}}
-	if names.listed, err = root.names(folder.Rel); err != nil {
-		return folderNames{}, err
-	}
+	names := folderNames{listed: listed, byLoose: map[string][]string{}}
 	for _, name := range names.listed {
 		names.byLoose[loose(name)] = append(names.byLoose[loose(name)], name)
 	}

@@ -103,6 +103,8 @@ type Promoter struct {
 	seq     atomic.Uint64
 	applyMu sync.Mutex
 	targets *promotionTargets
+	// view is the project that previews read, and targets what a landing writes.
+	view targetView
 }
 
 // NewPromoter creates a Promoter bound to a Store and target roots.
@@ -114,7 +116,8 @@ func NewPromoter(cfg PromoterConfig) (*Promoter, error) {
 		return nil, fmt.Errorf("checkpoint: PrimaryRoot %q names no target root", cfg.PrimaryRoot)
 	}
 	cfg.TargetRoots = maps.Clone(cfg.TargetRoots)
-	return &Promoter{cfg: cfg, targets: &promotionTargets{store: cfg.Store, roots: cfg.TargetRoots, ops: &SourceOps{}}}, nil
+	targets := &promotionTargets{store: cfg.Store, roots: cfg.TargetRoots, ops: &SourceOps{}}
+	return &Promoter{cfg: cfg, targets: targets, view: targets}, nil
 }
 
 // Preview computes a deterministic three-way promotion preview solely from the immutable checkpoint.

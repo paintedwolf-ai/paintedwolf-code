@@ -123,7 +123,7 @@ func (txn *Transaction) inOtherSpelling(root *targetRoot, path layeredfs.Qualifi
 		if !txn.respelled[path] {
 			return false, nil
 		}
-		names, err := root.names(filepath.Dir(path.Rel))
+		names, err := tellable(root.childNames(filepath.Dir(path.Rel)))
 		return !slices.Contains(names, filepath.Base(path.Rel)), err
 	}
 	for folder := range foldersAbove(path) {

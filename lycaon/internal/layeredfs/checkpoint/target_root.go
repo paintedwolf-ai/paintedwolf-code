@@ -1,12 +1,10 @@
 package checkpoint
 
 import (
-	"errors"
 	"io/fs"
 	"os"
 	"sort"
 	"sync"
-	"syscall"
 )
 
 // A promotion's target root is often on a remote volume, where every operation is a round trip.
@@ -101,21 +99,13 @@ func (r *targetRoot) OpenFile(name string, flag int, perm fs.FileMode) (*os.File
 	return r.root.OpenFile(name, flag, perm)
 }
 
-// names lists a folder. One that is absent or may not be listed has no names to tell.
-func (r *targetRoot) names(folder string) ([]string, error) {
+func (r *targetRoot) childNames(folder string) ([]string, error) {
 	dir, err := r.Open(folder)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.ENOTDIR) {
-			return nil, nil
-		}
 		return nil, err
 	}
 	defer func() { _ = dir.Close() }()
-	names, err := dir.Readdirnames(-1)
-	if errors.Is(err, syscall.ENOTDIR) {
-		return nil, nil
-	}
-	return names, err
+	return dir.Readdirnames(-1)
 }
 
 func (r *targetRoot) ReadFile(name string) ([]byte, error) {
