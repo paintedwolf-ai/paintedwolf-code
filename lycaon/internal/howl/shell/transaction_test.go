@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"sync/atomic"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"modernc.org/sqlite"
 )
 
 // stopAt ends the running statement at the host's n-th step, by its time limit
@@ -25,6 +27,16 @@ func stopAt(h *testHost, n int, stop func()) (reached func() bool) {
 		}
 	}
 	return func() bool { h.step = nil; return steps.Load() >= int64(n) }
+}
+
+var (
+	timeLimit = Limit{Time: sqlconn.StatementDeadline}
+	workLimit = Limit{Instructions: sqlconn.MaxTicks * sqlite.ProgressInstructions}
+)
+
+func endedBy(err error, want Limit) bool {
+	var limit *Limit
+	return errors.As(err, &limit) && *limit == want && Kind(err) == BudgetExceeded
 }
 
 // holds asks SQLite itself whether a database is attached.
@@ -57,7 +69,7 @@ func checkInterruptedWriteEndsTheTransaction(t *testing.T) {
 	for _, sql := range []string{"CREATE TEMP TABLE kept(n)", "BEGIN", "SAVEPOINT a", "INSERT INTO kept VALUES(1)"} {
 		testutil.FailErr(t, sql, run(sql))
 	}
-	if err := run("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) INSERT INTO kept SELECT count(*) FROM n"); Kind(err) != BudgetExceeded {
+	if err := run("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) INSERT INTO kept SELECT count(*) FROM n"); !endedBy(err, workLimit) {
 		t.Fatalf("endless write: %v", err)
 	}
 	if !r.s.store.autocommit() || len(r.s.store.tx.marks) != 0 {
@@ -167,7 +179,6 @@ func TestStoppedWriteReportsWhatItSaved(t *testing.T) {
 					rows := 0
 					invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE saved(n)")
 					failed := 0
-					ended := map[string]ErrorKind{"time": BudgetExceeded, "caller": Interrupted}[by]
 					for n := 1; ; n++ {
 						ctx, cancel := context.WithCancel(t.Context())
 						stop := func() { time.Sleep(sqlconn.StatementDeadline + time.Second) }
@@ -180,8 +191,8 @@ func TestStoppedWriteReportsWhatItSaved(t *testing.T) {
 						cancel()
 						if err != nil {
 							failed++
-							if Kind(err) != ended {
-								t.Fatalf("step %d: stopped as %v, want %v", n, Kind(err), ended)
+							if byTime, byCaller := endedBy(err, timeLimit), Kind(err) == Interrupted; byTime != (by == "time") || byCaller != (by == "caller") {
+								t.Fatalf("step %d: %v names its time limit: %t, its caller: %t", n, errors.Unwrap(err), byTime, byCaller)
 							}
 						}
 						if len(r.Commits) == script.commits {
