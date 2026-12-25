@@ -1,6 +1,7 @@
 package editordoc
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -51,8 +52,8 @@ func TestReviewedEditStatusAnswersForItsOwnSettledOperation(t *testing.T) {
 	if _, err := f.service.ApplyAgentEdit(ctx, retained); !errors.Is(err, ErrRevisionConflict) || f.disk(t, "a.txt") != saved {
 		t.Fatalf("retained a draft over a clean document: %v", err)
 	}
-	if yes, settled := f.service.ReviewedEditStatus(ctx, clean.ProjectID, clean.RootID, retained.OperationID); yes || settled {
-		t.Fatal("refused draft reported as reviewed")
+	if yes, settled := f.service.ReviewedEditStatus(ctx, clean.ProjectID, clean.RootID, retained.OperationID); yes || !settled {
+		t.Fatalf("refused draft without receipt = (%v, %v), want (false, true)", yes, settled)
 	}
 	edit := agentEdit(clean, "one saved\n")
 	result, err := f.service.ApplyAgentEdit(ctx, edit)
@@ -61,16 +62,23 @@ func TestReviewedEditStatusAnswersForItsOwnSettledOperation(t *testing.T) {
 		t.Fatalf("agent edit not saved: %+v", result)
 	}
 	for _, c := range []struct {
+		name              string
 		project, root, id string
-		want              bool
+		wantYes           bool
+		wantSettled       bool
 	}{
-		{clean.ProjectID, clean.RootID, edit.OperationID, true},
-		{uuid.NewString(), clean.RootID, edit.OperationID, false},
-		{clean.ProjectID, uuid.NewString(), edit.OperationID, false},
-		{clean.ProjectID, clean.RootID, uuid.NewString(), false},
+		{"matching saved edit", clean.ProjectID, clean.RootID, edit.OperationID, true, true},
+		{"wrong project", uuid.NewString(), clean.RootID, edit.OperationID, false, false},
+		{"wrong root", clean.ProjectID, uuid.NewString(), edit.OperationID, false, false},
+		{"missing receipt proves not saved", clean.ProjectID, clean.RootID, uuid.NewString(), false, true},
 	} {
-		if yes, settled := f.service.ReviewedEditStatus(ctx, c.project, c.root, c.id); yes != c.want || settled != c.want {
-			t.Errorf("status for %+v = %v, %v; want %v", c, yes, settled, c.want)
+		if yes, settled := f.service.ReviewedEditStatus(ctx, c.project, c.root, c.id); yes != c.wantYes || settled != c.wantSettled {
+			t.Errorf("%s (%+v) = (%v, %v); want (%v, %v)", c.name, c, yes, settled, c.wantYes, c.wantSettled)
 		}
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if yes, settled := f.service.ReviewedEditStatus(canceled, clean.ProjectID, clean.RootID, uuid.NewString()); yes || settled {
+		t.Fatalf("unreadable status with canceled context = (%v, %v), want (false, false)", yes, settled)
 	}
 }
