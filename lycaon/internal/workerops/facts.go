@@ -132,6 +132,7 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 			f.OpenChanges = true
 		case workerstate.ResultChangeShelved:
 			f.ShelvedChanges = true
+		case workerstate.ResultChangeNone, workerstate.ResultChangeLanded, workerstate.ResultChangeRejected:
 		}
 	}
 	// A worker that has run but lost its child session cannot work again.
