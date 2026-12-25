@@ -13,7 +13,9 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/watchcommand"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/watch/queryengine"
 )
 
 // sessionOutputResources is session output-lifetime accounting: retained
@@ -122,7 +124,7 @@ func preparedHostBuiltin(spec toolcontract.CommandSpecification, prepare func(co
 }
 
 // jobBuiltins list and wait on session jobs, processes, and watch subscriptions.
-func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpecification, watchPort WatchBuiltinPort, databases databaseAddress, maxSleep func(context.Context) time.Duration) map[string]commandprogram.OperationDispatcher {
+func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpecification, watches watchcommand.Builtins, maxSleep func(context.Context) time.Duration) map[string]commandprogram.OperationDispatcher {
 	listJobs := jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		bound, err := (commandprogram.CatalogBinder{}).Bind(commands["jobs"], request.Argv)
 		if err != nil {
@@ -171,8 +173,8 @@ func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpec
 	return map[string]commandprogram.OperationDispatcher{
 		"jobs":      listJobs,
 		"ps":        psBuiltin(jobs, commands["ps"]),
-		"wait":      waitBuiltin(jobs, watchPort, databases, maxSleep),
-		"subscribe": subscribeBuiltin(watchPort, databases),
+		"wait":      waitBuiltin(jobs, watches, maxSleep),
+		"subscribe": subscribeBuiltin(watches),
 	}
 }
 
@@ -248,4 +250,138 @@ func argvRejection(spec toolcontract.CommandSpecification, cause error) error {
 		}
 	}
 	return errors.Join(toolrejection.RejectInvalidArguments(code, data), cause)
+}
+
+// waitBuiltin waits for session jobs, or for what a watched query has to tell.
+func waitBuiltin(jobs *SessionJobs, watches watchcommand.Builtins, maxSleep func(context.Context) time.Duration) commandprogram.OperationDispatcher {
+	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		var limit time.Duration
+		if maxSleep != nil {
+			limit = maxSleep(ctx)
+		}
+		waitForJobs := func(handles []string, next bool) (toolcontract.ProducerResult, error) {
+			if limit <= 0 {
+				return waitForSessionJobs(ctx, jobs, request, handles, next)
+			}
+			limited, release := request.Wait.Expire(ctx, request.Wait.Now().Add(limit), strings.Join(request.Argv.Values(), " "))
+			result, err := waitForSessionJobs(limited, jobs, request, handles, next)
+			if expired := release(); expired && err != nil && ctx.Err() == nil {
+				return readResult(watchcommand.Capped(streams)), nil
+			}
+			return result, err
+		}
+		args := request.Argv.Values()[1:]
+		parsed, refusal, parseErr := queryengine.ParseWaitArgs(args, watches.HasRecords(ctx))
+		if refusal != nil {
+			err := watchcommand.Refused(ctx, "wait", refusal, nil)
+			return readFailure(err), err
+		}
+		if parseErr != nil {
+			// An operand that is no query names a job. An option that wait does not
+			// have names nothing.
+			if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+				return waitForJobs(args, false)
+			}
+			return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "wait", "reason": parseErr.Error()})
+		}
+		if parsed.Kind != queryengine.BuiltinBashJobWait {
+			status, err := watches.Wait(ctx, parsed, request.Wait, limit, streams)
+			if err != nil {
+				return readFailure(err), err
+			}
+			return readResult(status), nil
+		}
+		if parsed.WaitVar != "" {
+			return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
+				"command": "wait",
+				"option":  "-p",
+				"reason":  "wait -p variable assignment is not supported in host command programs",
+			})
+		}
+		return waitForJobs(parsed.JobIDs, parsed.WaitNext)
+	})
+}
+
+func subscribeBuiltin(watches watchcommand.Builtins) commandprogram.OperationDispatcher {
+	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		if err := watches.Subscribe(ctx, request, streams); err != nil {
+			// What failed may have been changed or started.
+			return ownerFailure(err), err
+		}
+		return readResult(0), nil
+	})
+}
+
+// waitForSessionJobs waits for the named jobs, or for all of the program's. With
+// next it returns when the first of them ends.
+func waitForSessionJobs(ctx context.Context, jobs *SessionJobs, request commandprogram.OperationRequest, handles []string, next bool) (toolcontract.ProducerResult, error) {
+	if jobs == nil {
+		return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "wait", "reason": "session jobs unavailable"})
+	}
+	named := len(handles) > 0
+	if !named {
+		var err error
+		handles, err = jobs.Unwaited(ctx)
+		if err != nil {
+			return ownerFailure(err), err
+		}
+	}
+	exact := make([]string, len(handles))
+	for i, reference := range handles {
+		handle, err := jobs.Resolve(reference)
+		if err != nil {
+			return ownerFailure(err), err
+		}
+		exact[i] = handle
+	}
+	statement := strings.Join(request.Argv.Values(), " ")
+	waitFor := func(ctx context.Context, handle string) (toolcontract.ProducerResult, error) {
+		result, err := jobs.Wait(ctx, handle, request.Wait, statement)
+		if err != nil {
+			if reject := toolrejection.AsToolReject(err); reject != nil && reject.Data != nil {
+				reject.Data["command"] = "wait"
+			}
+			return ownerFailure(err), err
+		}
+		return readResult(result.Status), nil
+	}
+	if next {
+		return waitForFirst(ctx, exact, waitFor)
+	}
+	last := readResult(0)
+	for _, handle := range exact {
+		result, err := waitFor(ctx, handle)
+		if err != nil {
+			return result, err
+		}
+		// Only a named job's status is reported; a bare wait is status 0 unless a
+		// job's refusal or host failure returned above.
+		if named {
+			last = result
+		}
+	}
+	return last, nil
+}
+
+// waitForFirst returns what the first job that ends returns, or status 127 when
+// there is no job.
+func waitForFirst(ctx context.Context, handles []string, waitFor func(context.Context, string) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
+	if len(handles) == 0 {
+		return readResult(127), nil
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type outcome struct {
+		result toolcontract.ProducerResult
+		err    error
+	}
+	ended := make(chan outcome, len(handles))
+	for _, handle := range handles {
+		go func() {
+			result, err := waitFor(ctx, handle)
+			ended <- outcome{result, err}
+		}()
+	}
+	first := <-ended
+	return first.result, first.err
 }

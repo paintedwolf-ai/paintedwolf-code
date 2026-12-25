@@ -23,9 +23,7 @@ var patchKeeps = DeclareFields[Message](FieldSet{
 	"HostSecretRedaction": "the storage screen writes it after the merge",
 	"Ord":                 "the creation ordinal is immutable",
 	"Seq":                 "the store advances the mutation clock",
-	"Status":              "stamped from the live stream after the merge",
-	"ComposingTokens":     "stamped from the live stream after the merge",
-	"GeneratingTokens":    "stamped from the live stream after the merge",
+	"MessageLiveState":    "stamped from the live stream after the merge",
 })
 
 // MergeMessagePatch applies a patch's live fields while preserving stable

@@ -469,8 +469,8 @@ func TestPythonMutationDoorMovesAndSecretBounds(t *testing.T) {
 		if len(out.FileEdits) != api.MaxFileEdits {
 			t.Fatalf("held edits = %d, want %d", len(out.FileEdits), api.MaxFileEdits)
 		}
-		if out.FileEditsOmitted != 2 {
-			t.Fatalf("omitted = %d, want 2", out.FileEditsOmitted)
+		if out.OmittedEdits.Count != 2 {
+			t.Fatalf("omitted = %d, want 2", out.OmittedEdits.Count)
 		}
 		if want := "token=" + meta.Reference + "\n"; out.FileEdits[0].After != want {
 			t.Fatalf("after = %q, want %q", out.FileEdits[0].After, want)

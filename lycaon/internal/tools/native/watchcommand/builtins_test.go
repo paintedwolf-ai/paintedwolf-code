@@ -1,4 +1,4 @@
-package command
+package watchcommand
 
 import (
 	"bytes"
@@ -17,9 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 )
 
@@ -103,7 +101,7 @@ func testWatchCatalog() sqlshape.CatalogView {
 	})
 }
 
-func newTestWatchPort(t *testing.T, snap queryengine.EvalSnapshot) (*EngineWatchPort, *queryengine.Engine, *stubWatchEval) {
+func newTestWatchPort(t *testing.T, snap queryengine.EvalSnapshot) (*EnginePort, *queryengine.Engine, *stubWatchEval) {
 	t.Helper()
 	database := testdbfixture.Open(t, "watches.db")
 	for _, id := range []string{"s1", "s-other"} {
@@ -121,7 +119,7 @@ func newTestWatchPort(t *testing.T, snap queryengine.EvalSnapshot) (*EngineWatch
 		Store:       store,
 		Arbiter:     arbiter,
 	})
-	port := &EngineWatchPort{
+	port := &EnginePort{
 		Engine:    eng,
 		Arbiter:   arbiter,
 		Route:     queryengine.RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "u1", Role: "coordinator", VisibilityFingerprint: "vis-1"},
@@ -141,6 +139,19 @@ func argvFields(words ...string) commandprogram.Fields {
 	return out
 }
 
+// run parses and runs one of the two commands for port, as a program does.
+func run(ctx context.Context, port Port, limit time.Duration, streams commandprogram.Streams, words ...string) (int, error) {
+	builtins := Builtins{Port: port, Databases: sameAddress}
+	if words[0] == "subscribe" {
+		return 0, builtins.Subscribe(ctx, commandprogram.OperationRequest{Argv: argvFields(words...)}, streams)
+	}
+	parsed, refusal, err := queryengine.ParseWaitArgs(words[1:], true)
+	if err := Refused(ctx, "wait", refusal, err); err != nil {
+		return 0, err
+	}
+	return builtins.Wait(ctx, parsed, nil, limit, streams)
+}
+
 func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
 	ctx := context.Background()
 
@@ -155,15 +166,10 @@ func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
 		}},
 	})
 
-	wb := waitBuiltin(nil, port, sameAddress, nil)
-	sb := subscribeBuiltin(port, sameAddress)
-
 	var out bytes.Buffer
-	res, err := wb.Invoke(ctx, commandprogram.OperationRequest{
-		Argv: argvFields("wait", "$db/records.db", "SELECT finding_id, state FROM scan_findings WHERE state = 'open'"),
-	}, commandprogram.Streams{Output: &out})
-	if err != nil || res.Status != 0 {
-		t.Fatalf("wait satisfied failed: status=%d err=%v", res.Status, err)
+	res, err := run(ctx, port, 0, commandprogram.Streams{Output: &out}, "wait", "$db/records.db", "SELECT finding_id, state FROM scan_findings WHERE state = 'open'")
+	if err != nil || res != 0 {
+		t.Fatalf("wait satisfied failed: status=%d err=%v", res, err)
 	}
 	var env watchFire
 	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &env); err != nil {
@@ -175,11 +181,9 @@ func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
 
 	// 2. `wait --preview` prints structured PreviewResult and registers nothing.
 	out.Reset()
-	res, err = wb.Invoke(ctx, commandprogram.OperationRequest{
-		Argv: argvFields("wait", "--preview", "$db/records.db", "SELECT finding_id, state FROM scan_findings WHERE state = 'open'"),
-	}, commandprogram.Streams{Output: &out})
-	if err != nil || res.Status != 0 {
-		t.Fatalf("wait --preview failed: status=%d err=%v", res.Status, err)
+	res, err = run(ctx, port, 0, commandprogram.Streams{Output: &out}, "wait", "--preview", "$db/records.db", "SELECT finding_id, state FROM scan_findings WHERE state = 'open'")
+	if err != nil || res != 0 {
+		t.Fatalf("wait --preview failed: status=%d err=%v", res, err)
 	}
 	var prev queryengine.PreviewResult
 	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &prev); err != nil {
@@ -190,9 +194,7 @@ func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
 	}
 
 	// 3. Refused `wait` (clock_dependent) returns WATCH_QUERY_UNWATCHABLE with structured reason.
-	res, err = wb.Invoke(ctx, commandprogram.OperationRequest{
-		Argv: argvFields("wait", "$db/records.db", "SELECT finding_id FROM scan_findings WHERE state = datetime('now')"),
-	}, commandprogram.Streams{})
+	res, err = run(ctx, port, 0, commandprogram.Streams{}, "wait", "$db/records.db", "SELECT finding_id FROM scan_findings WHERE state = datetime('now')")
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != policycode.WatchQueryUnwatchable || reject.Data["reason"] != string(sqlshape.RefusalClockDependent) {
 		t.Fatalf("expected WATCH_QUERY_UNWATCHABLE(clock_dependent), got res=%+v err=%v", res, err)
@@ -205,11 +207,9 @@ func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
 		Position: queryengine.PositionVector{Entries: map[queryengine.StoreKey]int64{{Store: "main", Table: "scan_findings"}: 1}},
 	}
 	out.Reset()
-	res, err = sb.Invoke(ctx, commandprogram.OperationRequest{
-		Argv: argvFields("subscribe", "--repeat", "$db/records.db", "SELECT finding_id, state FROM scan_findings WHERE state = 'open'"),
-	}, commandprogram.Streams{Output: &out})
-	if err != nil || res.Status != 0 {
-		t.Fatalf("subscribe failed: status=%d err=%v", res.Status, err)
+	res, err = run(ctx, port, 0, commandprogram.Streams{Output: &out}, "subscribe", "--repeat", "$db/records.db", "SELECT finding_id, state FROM scan_findings WHERE state = 'open'")
+	if err != nil || res != 0 {
+		t.Fatalf("subscribe failed: status=%d err=%v", res, err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if len(lines) != 2 || !strings.HasPrefix(lines[0], "w_") || lines[1] != "wait "+lines[0] {
@@ -223,65 +223,54 @@ func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
 
 	// Real control operations: pause, resume, deliver collect, and foreign-session refusal.
 	out.Reset()
-	res, err = sb.Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("subscribe", "--pause", handle)}, commandprogram.Streams{Output: &out})
-	if err != nil || res.Status != 0 || !sub.Paused {
-		t.Fatalf("subscribe --pause failed: status=%d err=%v state=%s", res.Status, err, sub.State)
+	res, err = run(ctx, port, 0, commandprogram.Streams{Output: &out}, "subscribe", "--pause", handle)
+	if err != nil || res != 0 || !sub.Paused {
+		t.Fatalf("subscribe --pause failed: status=%d err=%v state=%s", res, err, sub.State)
 	}
 	out.Reset()
-	res, err = sb.Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("subscribe", "--resume", handle)}, commandprogram.Streams{Output: &out})
-	if err != nil || res.Status != 0 || sub.State != queryengine.StateArmed {
-		t.Fatalf("subscribe --resume failed: status=%d err=%v state=%s", res.Status, err, sub.State)
+	res, err = run(ctx, port, 0, commandprogram.Streams{Output: &out}, "subscribe", "--resume", handle)
+	if err != nil || res != 0 || sub.State != queryengine.StateArmed {
+		t.Fatalf("subscribe --resume failed: status=%d err=%v state=%s", res, err, sub.State)
 	}
 	out.Reset()
-	res, err = sb.Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("subscribe", "--deliver", "collect", handle)}, commandprogram.Streams{Output: &out})
-	if err != nil || res.Status != 0 || sub.DeliveryMode != "collect" {
-		t.Fatalf("subscribe --deliver collect failed: status=%d err=%v mode=%s", res.Status, err, sub.DeliveryMode)
+	res, err = run(ctx, port, 0, commandprogram.Streams{Output: &out}, "subscribe", "--deliver", "collect", handle)
+	if err != nil || res != 0 || sub.DeliveryMode != "collect" {
+		t.Fatalf("subscribe --deliver collect failed: status=%d err=%v mode=%s", res, err, sub.DeliveryMode)
 	}
 	// Foreign session cannot stop or wait on this handle.
-	foreignPort := &EngineWatchPort{
+	foreignPort := &EnginePort{
 		Engine:    eng,
 		Arbiter:   port.Arbiter,
 		Route:     queryengine.RouteContext{ProjectID: "p1", SessionID: "s-other", OwnerID: "u-other", Role: "coordinator", VisibilityFingerprint: "vis-other"},
 		RecordsDB: true,
 	}
-	if _, err := subscribeBuiltin(foreignPort, sameAddress).Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("subscribe", "--stop", handle)}, commandprogram.Streams{}); err == nil {
+	if _, err := run(ctx, foreignPort, 0, commandprogram.Streams{}, "subscribe", "--stop", handle); err == nil {
 		t.Fatalf("expected foreign session --stop to be rejected")
 	}
-	if _, err := waitBuiltin(nil, foreignPort, sameAddress, nil).Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("wait", handle)}, commandprogram.Streams{}); err == nil {
+	if _, err := run(ctx, foreignPort, 0, commandprogram.Streams{}, "wait", handle); err == nil {
 		t.Fatalf("expected foreign session wait <handle> to be rejected")
 	}
-	// Unsupported wait options and malformed expiry are rejected.
-	if _, err := wb.Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("wait", "-f", "%1")}, commandprogram.Streams{}); err == nil {
-		t.Fatalf("expected wait -f to be rejected")
-	}
-	if _, err := wb.Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("wait", "-p", "done_var", "%1")}, commandprogram.Streams{}); err == nil {
-		t.Fatalf("expected wait -p to be rejected in host command program")
-	}
+	// A malformed or past expiry is rejected.
 	for _, expires := range []string{"banana", "2001-01-01T00:00:00Z"} {
-		if _, err := sb.Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields("subscribe", "--expires", expires, "$db/records.db", "SELECT finding_id FROM scan_findings")}, commandprogram.Streams{}); err == nil {
+		if _, err := run(ctx, port, 0, commandprogram.Streams{}, "subscribe", "--expires", expires, "$db/records.db", "SELECT finding_id FROM scan_findings"); err == nil {
 			t.Fatalf("--expires %s was accepted", expires)
 		}
 	}
 
 	out.Reset()
-	res, err = sb.Invoke(ctx, commandprogram.OperationRequest{
-		Argv: argvFields("subscribe", "--stop", handle),
-	}, commandprogram.Streams{Output: &out})
-	if err != nil || res.Status != 0 {
-		t.Fatalf("subscribe --stop failed: status=%d err=%v", res.Status, err)
+	res, err = run(ctx, port, 0, commandprogram.Streams{Output: &out}, "subscribe", "--stop", handle)
+	if err != nil || res != 0 {
+		t.Fatalf("subscribe --stop failed: status=%d err=%v", res, err)
 	}
 	if sub.State != queryengine.StateTerminal || sub.Terminal != queryengine.TerminalCanceled {
 		t.Fatalf("expected terminal(canceled) after --stop, got %s(%s)", sub.State, sub.Terminal)
 	}
 
 	// 5. Sleep cap (`coordinator_max_sleep_ms`): unsatisfied `wait` exits 124 at cap!
-	wbCapped := waitBuiltin(nil, port, sameAddress, func(context.Context) time.Duration { return 25 * time.Millisecond })
 	var errOut bytes.Buffer
-	res, err = wbCapped.Invoke(ctx, commandprogram.OperationRequest{
-		Argv: argvFields("wait", "$db/records.db", "SELECT finding_id, state FROM scan_findings WHERE state = 'open'"),
-	}, commandprogram.Streams{Output: &out, Error: &errOut})
-	if err != nil || res.Status != 124 {
-		t.Fatalf("expected exit 124 on sleep cap, got status=%d err=%v", res.Status, err)
+	res, err = run(ctx, port, 25*time.Millisecond, commandprogram.Streams{Output: &out, Error: &errOut}, "wait", "$db/records.db", "SELECT finding_id, state FROM scan_findings WHERE state = 'open'")
+	if err != nil || res != 124 {
+		t.Fatalf("expected exit 124 on sleep cap, got status=%d err=%v", res, err)
 	}
 	if !strings.Contains(errOut.String(), "coordinator_max_sleep_ms") {
 		t.Fatalf("expected stderr to name coordinator_max_sleep_ms, got %q", errOut.String())
@@ -298,21 +287,19 @@ func TestAWaitDuringAnOutageKeepsTheResult(t *testing.T) {
 		Rows:     []queryengine.Row{{Values: []sqlshape.ParamValue{sqlshape.TextParam("f1"), sqlshape.TextParam("open")}, Persistable: true}},
 	})
 	var out bytes.Buffer
-	_, err := subscribeBuiltin(port, sameAddress).Invoke(t.Context(), commandprogram.OperationRequest{
-		Argv: argvFields("subscribe", "$db/records.db", "SELECT finding_id, state FROM scan_findings WHERE state = 'open'"),
-	}, commandprogram.Streams{Output: &out})
+	_, err := run(t.Context(), port, 0, commandprogram.Streams{Output: &out}, "subscribe", "$db/records.db", "SELECT finding_id, state FROM scan_findings WHERE state = 'open'")
 	testutil.FailErr(t, "subscribe", err)
 	handle, _, _ := strings.Cut(out.String(), "\n")
-	wait := func() (toolcontract.ProducerResult, error) {
+	wait := func() (int, error) {
 		out.Reset()
-		return waitBuiltin(nil, port, sameAddress, nil).Invoke(t.Context(), commandprogram.OperationRequest{Argv: argvFields("wait", handle)}, commandprogram.Streams{Output: &out})
+		return run(t.Context(), port, 0, commandprogram.Streams{Output: &out}, "wait", handle)
 	}
 
 	eval.outage = errors.New("store busy")
 	res, err := wait()
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != policycode.WatchResultUnreadable || res.EffectCertainty != toolcontract.EffectNone || out.Len() != 0 {
-		t.Fatalf("a wait during an outage = %+v, %v, printed %q", res, err, out.String())
+	if reject == nil || reject.Code != policycode.WatchResultUnreadable || out.Len() != 0 {
+		t.Fatalf("a wait during an outage ends with %d, %v and prints %q", res, err, out.String())
 	}
 
 	eval.outage = nil
@@ -322,24 +309,5 @@ func TestAWaitDuringAnOutageKeepsTheResult(t *testing.T) {
 	testutil.FailErr(t, "decode "+out.String(), json.Unmarshal(out.Bytes(), &fire))
 	if fire.Reason != queryengine.DeliverySatisfied || len(fire.Rows) != 1 {
 		t.Fatalf("the wait after the outage printed %s", out.String())
-	}
-}
-
-func TestSleepOperationRespectsMaxSleepCap(t *testing.T) {
-	spec := toolcontract.CommandSpecification{Name: "sleep"}
-	op := sleepOperation(spec, func(context.Context) time.Duration { return 10 * time.Millisecond })
-	prepared, err := op.Prepare(context.Background(), nil, nil, commandprogram.OperationRequest{
-		Argv: argvFields("sleep", "600"),
-	})
-	if err != nil {
-		t.Fatalf("sleep Prepare failed: %v", err)
-	}
-	var errOut bytes.Buffer
-	res, err := prepared.Invoke(context.Background(), tools.ToolContext{}, commandprogram.Streams{Error: &errOut})
-	if err != nil || res.Status != 124 {
-		t.Fatalf("expected sleep capped at 124, got status=%d err=%v", res.Status, err)
-	}
-	if !strings.Contains(errOut.String(), "coordinator_max_sleep_ms") {
-		t.Fatalf("expected stderr to name coordinator_max_sleep_ms, got %q", errOut.String())
 	}
 }

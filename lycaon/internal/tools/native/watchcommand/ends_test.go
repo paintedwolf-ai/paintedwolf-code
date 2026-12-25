@@ -1,4 +1,4 @@
-package command
+package watchcommand
 
 import (
 	"context"
@@ -30,7 +30,7 @@ import (
 type endingWatch struct {
 	stubWatchEval
 	database *db.Store
-	port     *EngineWatchPort
+	port     *EnginePort
 	looks    atomic.Int64
 
 	mu       sync.Mutex
@@ -113,7 +113,7 @@ func (w *endingWatch) boot(t *testing.T) {
 			return route, nil
 		},
 	})
-	w.port = &EngineWatchPort{Engine: engine, Arbiter: arbiter, Route: route, RecordsDB: true, RouteFunc: func(context.Context) (queryengine.RouteContext, error) {
+	w.port = &EnginePort{Engine: engine, Arbiter: arbiter, Route: route, RecordsDB: true, RouteFunc: func(context.Context) (queryengine.RouteContext, error) {
 		w.looks.Add(1)
 		return route, nil
 	}}
@@ -135,7 +135,7 @@ func (w *endingWatch) settle(t *testing.T) {
 
 // take stores what a wait returned in a message, as the end of its call does. It
 // returns whether the wait told something.
-func (w *endingWatch) take(t *testing.T, res WatchWaitResult, err error) bool {
+func (w *endingWatch) take(t *testing.T, res WaitResult, err error) bool {
 	t.Helper()
 	if err != nil {
 		reject := toolrejection.AsToolReject(err)
@@ -287,7 +287,7 @@ func (w *endingWatch) storedReason(t *testing.T) (reason queryengine.TerminalRea
 func TestEveryEndOfASubscriptionEndsEveryWaitOnIt(t *testing.T) {
 	parsed := queryengine.ParsedBuiltin{Database: "$db/records.db", SQL: findingsIn("open")}
 	type result struct {
-		res WatchWaitResult
+		res WaitResult
 		err error
 	}
 	missing := declaredEndReasons(t)
@@ -312,7 +312,7 @@ func TestEveryEndOfASubscriptionEndsEveryWaitOnIt(t *testing.T) {
 					}
 					results := make(chan result, waiters)
 					for range waiters {
-						go func(port *EngineWatchPort) {
+						go func(port *EnginePort) {
 							res, err := port.WaitHandle(t.Context(), sub.Handle, nil, 0)
 							results <- result{res, err}
 						}(w.port)

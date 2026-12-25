@@ -9,14 +9,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourceparse"
@@ -25,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
-	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // watchSource is the set of managed databases one recipient reads now, opened
@@ -34,42 +30,6 @@ type watchSource struct {
 	tools  tools.ToolContext
 	broker shell.Broker
 	budget projectpaths.DatabaseBudget
-}
-
-// openWatchSource builds the recipient's ordinary tool context and read-only
-// broker, so record readers, reach and source views have one assembly.
-func (b *serveBuilder) openWatchSource(ctx context.Context, route queryengine.RouteContext) (*watchSource, error) {
-	if b.execution.Host == nil || b.execution.Host.Boundary == nil || b.sessions == nil || b.sessions.Manager == nil {
-		return nil, fmt.Errorf("%w: database owners unavailable", queryengine.ErrAuthorityOutage)
-	}
-	sess, err := b.watchSession(ctx, route.SessionID)
-	if err != nil {
-		return nil, err
-	}
-	manager, profile := b.sessions.Manager, b.watchProfile(sess, route)
-	worker := route.OwnerID != sess.ID
-	if worker {
-		ctx = workercontext.WithJob(ctx, route.OwnerID)
-	}
-	tc, err := manager.ToolContext.Build(ctx, sess, profile, inject.Machine{ProfileID: profile})
-	if err != nil {
-		return nil, watchAuthorityError("tool context", err)
-	}
-	if worker {
-		tc.Identity.WorkerJobID = route.OwnerID
-	}
-	if tc, err = manager.Workers.Workspaces.Observe(ctx, sess, tc); err != nil {
-		return nil, watchAuthorityError("worker workspace", err)
-	}
-	tc.Source.ReadOnly = true
-	tc.Host.RecordsApprovalGate = b.sessions.ApprovalGate
-	if tc.Host.Databases == nil {
-		if manager.Workspace.DatabasesWithheld(ctx, sess, profile) {
-			return nil, fmt.Errorf("%w: databases withheld", queryengine.ErrAuthorityRevoked)
-		}
-		return nil, fmt.Errorf("%w: databases unavailable", queryengine.ErrAuthorityOutage)
-	}
-	return newWatchSource(ctx, tc, b.execution.Host.Boundary)
 }
 
 // newWatchSource opens the read-only broker an ordinary command would use over
@@ -161,33 +121,6 @@ func (s *watchSource) attach(ctx context.Context, reader *watchReader, alias, op
 
 func quoteSQLIdent(name string) string {
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
-}
-
-// watchSession reads the recipient, separating a deleted session from a store
-// that cannot answer now.
-func (b *serveBuilder) watchSession(ctx context.Context, sessionID string) (*wire.Session, error) {
-	if b.storage.Sessions == nil || b.storage.Sessions.Sessions == nil {
-		return nil, fmt.Errorf("%w: session store unavailable", queryengine.ErrAuthorityOutage)
-	}
-	sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID)
-	if err != nil {
-		return nil, watchAuthorityError("session", err)
-	}
-	if sess == nil || sess.ID != sessionID {
-		return nil, queryengine.ErrAuthorityRevoked
-	}
-	return sess, nil
-}
-
-func (b *serveBuilder) watchProfile(sess *wire.Session, route queryengine.RouteContext) string {
-	if sess.AgentType == "" && route.Role != "" {
-		return route.Role
-	}
-	var agents profiles.AgentProfileResolver
-	if b.agents.Registry != nil {
-		agents = b.agents.Registry
-	}
-	return profiles.ResolveToolProfile(sess, agents, "")
 }
 
 // watchAuthorityError sorts an owner's failure into authority that is gone and

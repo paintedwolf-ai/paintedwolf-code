@@ -256,7 +256,7 @@ func TestPromoteOverlayStoredTranscriptRowBoundedEndToEnd(t *testing.T) {
 				Completion:       invOut.Completion,
 				OverlayPromotion: invOut.OverlayPromotion,
 				FileEdits:        invOut.FileEdits,
-				FileEditsOmitted: invOut.FileEditsOmitted,
+				FileEditsOmitted: invOut.OmittedEdits.Count,
 			},
 		}
 		testutil.FailErr(t, "append transcript row", transcriptSvc.Append(ctx, h.parent, msg))

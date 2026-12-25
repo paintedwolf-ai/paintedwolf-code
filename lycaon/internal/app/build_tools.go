@@ -118,10 +118,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 	}); err != nil {
 		return fmt.Errorf("watch tools: %w", err)
 	}
-	watchQueryEngine, err := b.wireWatchQueryEngine()
-	if err != nil {
-		return fmt.Errorf("watch query engine: %w", err)
-	}
+	watchQueryEngine := b.wireWatchQueries()
 	if watchStore != nil && b.sessions.Manager.Stops != nil {
 		b.sessions.Manager.Stops.SetWatchStop(watchTreeStopAdapter{store: watchStore, queries: watchQueryEngine})
 	}

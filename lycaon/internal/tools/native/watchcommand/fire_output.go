@@ -1,4 +1,4 @@
-package command
+package watchcommand
 
 import (
 	"math"

@@ -111,7 +111,7 @@ func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID 
 	var omitted fileedit.Omitted
 	result.FileEdits, result.FileEditsOmitted = omitted.Merge(
 		result.FileEdits, result.FileEditsOmitted,
-		&late.OmittedEdits, late.Omitted,
+		&late.OmittedEdits.Files, late.OmittedEdits.Count,
 	)
 	for _, edit := range late.FileEdits {
 		result.FileEdits, result.FileEditsOmitted = omitted.Record(result.FileEdits, result.FileEditsOmitted, edit)

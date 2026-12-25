@@ -521,9 +521,9 @@
       },
       "notes": "Registers and returns at once, and prints the handle that wait takes. It reads only what the session may read, and changes nothing but the session's own subscriptions.",
       "reuse": {
-        "implementation": "lycaon/internal/tools/native/command/program_watch_builtins.go",
+        "implementation": "lycaon/internal/tools/native/watchcommand/builtins.go",
         "tests": [
-          "lycaon/internal/tools/native/command/program_watch_builtins_test.go"
+          "lycaon/internal/tools/native/watchcommand/builtins_test.go"
         ],
         "extension": "Registers a query on the shared subscription engine.",
         "evidence_kind": "Engine tests with an injected clock"

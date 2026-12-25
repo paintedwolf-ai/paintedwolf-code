@@ -76,6 +76,9 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 	testutil.FailErr(t, "open approval rules", err)
 	t.Cleanup(rules.Close)
 
+	recipients := func(b *serveBuilder) *watchRecipients {
+		return newWatchRecipients(&b.storage, b.sessions, b.execution, b.security, nil)
+	}
 	b := &serveBuilder{
 		startup:   startupBootstrap{ctx: ctx},
 		sessions:  &appsessions.Runtime{ApprovalGate: settings.NewRuleApprovalGate(rules, settingstest.EmptySources())},
@@ -86,10 +89,7 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 		execution: execution.Runtime{Host: &toolhost.Runtime{Boundary: boundary}},
 	}
 	strictStore := queryengine.NewSQLRetainedBodyStoreStrict(store, nil, func(c context.Context, s string) (string, error) {
-		if b.security == nil || b.security.Matcher == nil {
-			return "", queryengine.ErrScreeningUnavailable
-		}
-		return b.security.Matcher.RedactString(c, s), nil
+		return recipients(b).screen(c, s)
 	})
 	if _, err := strictStore.StoreRetainedRows(ctx, store, "w-1", "r-1", []queryengine.Row{{
 		Values:      []sqlshape.ParamValue{sqlshape.TextParam("ghp_1234567890abcdefghijklmnopqrstuvwxyz1234")},
@@ -125,22 +125,24 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 		Role:                  "coordinator",
 		VisibilityFingerprint: "stale-stored-fp",
 	}
-	live1, err := b.resolveLiveWatchRouteForBase(ctx, baseRoute)
+	live1, err := recipients(b).route(ctx, baseRoute)
 	if err != nil || live1.VisibilityFingerprint == "" || live1.VisibilityFingerprint == "stale-stored-fp" {
-		t.Fatalf("resolveLiveWatchRouteForBase(1): %+v err=%v", live1, err)
+		t.Fatalf("route(1): %+v err=%v", live1, err)
 	}
 	profMu.Lock()
 	liveProfile.Records = []recordrelations.Kind{recordrelations.CoordinationKind}
 	liveProfile.CommandScope = recordrelations.CommandScopeRecords
 	profMu.Unlock()
 
-	live2, err := b.resolveLiveWatchRouteForBase(ctx, baseRoute)
+	live2, err := recipients(b).route(ctx, baseRoute)
 	if err != nil || live2.VisibilityFingerprint == live1.VisibilityFingerprint {
 		t.Fatalf("expected same-ID profile grant narrowing to change VisibilityFingerprint: err=%v", err)
 	}
 	eval := newAppWatchQueryEvaluator(appWatchEvaluatorConfig{
-		hostDB:      store,
-		liveResolve: b.resolveLiveWatchRoute,
+		hostDB: store,
+		liveResolve: func(ctx context.Context, sub *queryengine.Subscription) (queryengine.RouteContext, error) {
+			return recipients(b).route(ctx, sub.Route)
+		},
 	})
 	if ok, err := eval.ValidateBasis(ctx, live1, queryengine.EvalSnapshot{VisibilityFingerprint: live1.VisibilityFingerprint}); err != nil || ok {
 		t.Fatalf("expected ValidateBasis to reject narrowed profile grants, got ok=%v err=%v", ok, err)
@@ -150,7 +152,7 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 		testutil.FailErr(t, "add a rule on the records", rules.PutGlobal(settings.ApprovalConfig{Rules: []settings.ApprovalRule{
 			{Category: recordrelations.ApprovalCategory, Pattern: string(recordrelations.CoordinationKind), Effect: effect},
 		}}))
-		ruled, err := b.resolveLiveWatchRouteForBase(ctx, baseRoute)
+		ruled, err := recipients(b).route(ctx, baseRoute)
 		if err != nil || ruled.VisibilityFingerprint == live2.VisibilityFingerprint {
 			t.Fatalf("a rule that makes the records %s left the view as it was: %v", effect, err)
 		}
@@ -158,25 +160,25 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 
 	bNoSessions := *b
 	bNoSessions.storage.Sessions = nil
-	if _, err := bNoSessions.resolveLiveWatchRouteForBase(ctx, live1); !errors.Is(err, queryengine.ErrAuthorityOutage) {
+	if _, err := recipients(&bNoSessions).route(ctx, live1); !errors.Is(err, queryengine.ErrAuthorityOutage) {
 		t.Fatalf("expected ErrAuthorityOutage when session owner is nil, got %v", err)
 	}
 	bNoGrants := *b
 	bNoGrants.execution = execution.Runtime{}
-	if _, err := bNoGrants.resolveLiveWatchRouteForBase(ctx, live1); !errors.Is(err, queryengine.ErrAuthorityOutage) {
+	if _, err := recipients(&bNoGrants).route(ctx, live1); !errors.Is(err, queryengine.ErrAuthorityOutage) {
 		t.Fatalf("expected ErrAuthorityOutage when grant owner is nil, got %v", err)
 	}
 
 	if err := sessions.Sessions.Delete(ctx, sess.ID); err != nil {
 		t.Fatalf("delete session: %v", err)
 	}
-	if _, err := b.resolveLiveWatchRouteForBase(ctx, baseRoute); !errors.Is(err, queryengine.ErrAuthorityRevoked) {
+	if _, err := recipients(b).route(ctx, baseRoute); !errors.Is(err, queryengine.ErrAuthorityRevoked) {
 		t.Fatalf("expected ErrAuthorityRevoked for deleted session, got %v", err)
 	}
 
 	canceledCtx, cancelNow := context.WithCancel(ctx)
 	cancelNow()
-	if _, err := b.resolveLiveWatchRouteForBase(canceledCtx, baseRoute); !errors.Is(err, queryengine.ErrAuthorityOutage) {
+	if _, err := recipients(b).route(canceledCtx, baseRoute); !errors.Is(err, queryengine.ErrAuthorityOutage) {
 		t.Fatalf("expected ErrAuthorityOutage on canceled DB lookup, got %v", err)
 	}
 }

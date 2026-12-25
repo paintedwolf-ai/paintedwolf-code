@@ -1,9 +1,12 @@
-package db
+package owedresults_test
 
 import (
 	"database/sql"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -11,7 +14,10 @@ import (
 // once each, and none of them starts a turn.
 func TestUpgradeOwesUndeliveredJobsWithoutStartingTurns(t *testing.T) {
 	ctx := t.Context()
-	path := copyReleasedStore(t, "1.0.2")
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "upgrade-corpus", "1.0.2", "store.db"))
+	testutil.FailErr(t, "read released store", err)
+	path := filepath.Join(t.TempDir(), "store.db")
+	testutil.FailErr(t, "copy released store", os.WriteFile(path, raw, 0o600))
 	released, err := sql.Open("sqlite", path)
 	testutil.FailErr(t, "open released store", err)
 	for _, status := range []string{"complete", "failed", "canceled", "pending", "delivered"} {
@@ -27,8 +33,8 @@ func TestUpgradeOwesUndeliveredJobsWithoutStartingTurns(t *testing.T) {
 	_, err = released.ExecContext(ctx, `INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at) VALUES ('job-delivered', '2026-01-01T00:02:00Z')`)
 	testutil.FailErr(t, "deliver one job", err)
 	testutil.FailErr(t, "close released store", released.Close())
-	testutil.FailErr(t, "upgrade", UpgradeStaged(ctx, path))
-	upgraded, err := OpenReadOnly(ctx, path)
+	testutil.FailErr(t, "upgrade", db.UpgradeStaged(ctx, path))
+	upgraded, err := db.OpenReadOnly(ctx, path)
 	testutil.FailErr(t, "open upgraded store", err)
 	defer func() { _ = upgraded.Close() }()
 	for _, status := range []string{"complete", "failed", "canceled", "pending", "delivered"} {

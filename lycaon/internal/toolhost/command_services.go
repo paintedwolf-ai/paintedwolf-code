@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/watchcommand"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -322,7 +323,7 @@ func (r *CommandServices) SetDerivedWatches(registrar command.DerivedWatchRegist
 }
 
 // SetWatchBuiltins binds the query subscription runtime for `wait` and `subscribe` builtins.
-func (r *CommandServices) SetWatchBuiltins(fn func(tools.ToolContext) command.WatchBuiltinPort) {
+func (r *CommandServices) SetWatchBuiltins(fn func(tools.ToolContext) watchcommand.Port) {
 	if programs := r.programs(); programs != nil {
 		programs.WatchBuiltins = fn
 	}

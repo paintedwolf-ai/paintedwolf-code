@@ -41,6 +41,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/watchcommand"
 	"github.com/lycaon/lycaon/internal/tools/objective"
 )
 
@@ -89,7 +90,7 @@ type ProgramRuntime struct {
 	FailureTracker *CommandFailureTracker
 	DerivedWatches DerivedWatchRegistrar
 	// WatchBuiltins binds the query subscription runtime for `wait` and `subscribe`.
-	WatchBuiltins func(tools.ToolContext) WatchBuiltinPort
+	WatchBuiltins func(tools.ToolContext) watchcommand.Port
 	// MaxSleep returns the session's coordinator_max_sleep_ms cap (0 means uncapped).
 	MaxSleep func(ctx context.Context, sessionID string) time.Duration
 	// PortablePython executes managed pytest and markdown-it
@@ -534,9 +535,9 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		}
 	}()
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
-	var watchPort WatchBuiltinPort
+	watches := watchcommand.Builtins{Databases: watchcommand.ProgramDatabases(paths), Untrusted: MarkUntrustedOutput}
 	if r.WatchBuiltins != nil {
-		watchPort = r.WatchBuiltins(tc)
+		watches.Port = r.WatchBuiltins(tc)
 	}
 	var maxSleep func(context.Context) time.Duration
 	if r.MaxSleep != nil {
@@ -545,7 +546,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 			return r.MaxSleep(callCtx, sessionID)
 		}
 	}
-	builtins := jobBuiltins(jobs, run.commands, watchPort, programDatabases(paths), maxSleep)
+	builtins := jobBuiltins(jobs, run.commands, watches, maxSleep)
 	listeners := listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports, review: tc.Execution.ProcessReview}
 	natives := map[string]NativeOperation{
 		"kill":        killOperation(jobs, run.commands["kill"]),

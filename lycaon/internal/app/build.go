@@ -69,7 +69,7 @@ type serveBuilder struct {
 	git           gitRuntime
 	worker        workerCoordination
 	server        server.Runtime
-	watchQueries  *watchQueryPump
+	watchQueries  *watchQueries
 }
 
 // Build wires all serve subsystems and validates boot configuration.

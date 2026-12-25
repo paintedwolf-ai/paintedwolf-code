@@ -55,9 +55,9 @@ func TestProgramEffectsJoinTheStoredResultOfTheirCall(t *testing.T) {
 	testutil.FailErr(t, "store result", svc.Append(t.Context(), sessionID, row))
 	gap := api.CommandFolderCoverage{Folder: "/outside", Coverage: api.SourceWindowCoverageNotObserved, Reason: api.SourceWindowGapIoError}
 	svc.AppendProgramEffects(t.Context(), sessionID, "c1", tools.ProgramEffects{
-		FileEdits:   []api.FileEditSnapshot{textEdit("a.go", "2", "3"), {RootID: "r1", Path: "b.go", After: "new"}},
-		Omitted:     2,
-		Observation: &api.ActionFact{Kind: api.ActionFactSourceObservation, SourceCoverage: []api.CommandFolderCoverage{gap}},
+		FileEdits:    []api.FileEditSnapshot{textEdit("a.go", "2", "3"), {RootID: "r1", Path: "b.go", After: "new"}},
+		OmittedEdits: tools.OmittedFileEdits{Count: 2},
+		Observation:  &api.ActionFact{Kind: api.ActionFactSourceObservation, SourceCoverage: []api.CommandFolderCoverage{gap}},
 	})
 	if got, omitted := storedEdits(t, sessionStore, sessionID, "c1"); got != "a.go:1>3 b.go:->new" || omitted != 2 {
 		t.Fatalf("stored %q with %d omitted, want the composed edit, the new file and 2", got, omitted)
@@ -279,7 +279,7 @@ func TestProgramEffectsPreservesI5AcrossDetachBoundary(t *testing.T) {
 			// Simulate park/background draining inline effects onto the initial transcript row.
 			initial := programOut.TakeCommitted()
 			row := commandRow("c1", initial.FileEdits...)
-			row.ToolResult.FileEditsOmitted = initial.FileEditsOmitted
+			row.ToolResult.FileEditsOmitted = initial.OmittedEdits.Count
 			testutil.FailErr(t, "store initial result", svc.Append(t.Context(), sessionID, row))
 
 			// Simulate detached stage continuing on the same programOut, then delivering late effects.
@@ -289,8 +289,7 @@ func TestProgramEffectsPreservesI5AcrossDetachBoundary(t *testing.T) {
 			late := programOut.TakeCommitted()
 			svc.AppendProgramEffects(t.Context(), sessionID, "c1", tools.ProgramEffects{
 				FileEdits:    late.FileEdits,
-				Omitted:      late.FileEditsOmitted,
-				OmittedEdits: late.OmittedFileEdits(),
+				OmittedEdits: late.OmittedEdits,
 			})
 
 			gotHeld, gotOmitted := storedEdits(t, sessionStore, sessionID, "c1")
