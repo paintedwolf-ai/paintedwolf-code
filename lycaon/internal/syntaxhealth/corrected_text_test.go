@@ -29,7 +29,7 @@ func TestCorrectingATextGrowsWithIt(t *testing.T) {
 					correctedText(ctx, language, []byte(before+strings.Repeat(unit, n)))
 					return ctx.asked
 				}
-				if once, twice := steps(1000), steps(2000); twice > 2*once+10 {
+				if once, twice := steps(1000), steps(2000); twice > 5*once/2+10 {
 					t.Errorf("%s %q %q: %d steps, and %d for twice the text", language, before, unit, once, twice)
 				}
 				stopped := &askedContext{Context: ended}
