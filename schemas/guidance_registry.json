@@ -3910,6 +3910,11 @@
       "category": "expected_behavior",
       "summary": "The review phase remains open. Continue its work and record the next verdict with `submit_verdict`."
     },
+    "WORKFLOW_REVIEW_UNREAD": {
+      "branch_instruction": "Branch on Code WORKFLOW_REVIEW_UNREAD. Every other way to write this file is refused for the same reason, so do not look for a way around it.",
+      "category": "recoverable",
+      "summary": "The change to `{{ paintedwolf.path }}` was not written, because the host could not read whether the workflow asks a person to review it."
+    },
     "WORKFLOW_SESSION_COMPOSE_REQUIRED": {
       "branch_instruction": "Use the current workflow contract and explicit human start action; do not invent a start or composition API call.",
       "category": "recoverable",

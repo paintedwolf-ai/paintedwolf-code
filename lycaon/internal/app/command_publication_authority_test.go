@@ -99,7 +99,7 @@ func TestProgramPublicationRespectsCurrentEffectAuthority(t *testing.T) {
 
 type publicationReviewGate struct{ calls *int }
 
-func (g publicationReviewGate) GateApply(_ context.Context, _, _ string, _ *string, _ string, _ tools.ToolContext) (string, error) {
+func (g publicationReviewGate) GateApply(_ context.Context, _ string, _ projectpaths.Resolved, _ *string, _ string, _ tools.ToolContext) (string, error) {
 	*g.calls++
 	return "", &toolrejection.ToolReject{Code: policycode.ApprovalDenied}
 }
@@ -256,6 +256,6 @@ func TestProgramPublicationReviewRaceStopsBeforeRead(t *testing.T) {
 
 type publicationRaceGate struct{ change func(context.Context) error }
 
-func (g publicationRaceGate) GateApply(ctx context.Context, _, _ string, _ *string, proposed string, _ tools.ToolContext) (string, error) {
+func (g publicationRaceGate) GateApply(ctx context.Context, _ string, _ projectpaths.Resolved, _ *string, proposed string, _ tools.ToolContext) (string, error) {
 	return proposed, g.change(ctx)
 }

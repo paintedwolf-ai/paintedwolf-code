@@ -1,28 +1,32 @@
 package toolexecution_test
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
 	"context"
-	"github.com/lycaon/lycaon/internal/toolexecution"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -152,6 +156,122 @@ func TestInstructionContentReviewAuthorizesOnlyComposedBytes(t *testing.T) {
 	testutil.FailErr(t, "read approved instructions", err)
 	if string(current) != manager.final {
 		t.Fatalf("wrote unapproved content: %q", current)
+	}
+}
+
+type fixedSkips []hitl.ContentReviewSkip
+
+func (f fixedSkips) List(context.Context, string, time.Time) ([]hitl.ContentReviewSkip, error) {
+	return f, nil
+}
+
+// Leaving a file out of review answers no other question: its write asks for
+// exactly what it asks for when no review rule names it.
+func TestSkippedReviewLeavesOtherApprovalsAsTheyWere(t *testing.T) {
+	stageApprovals(t, settings.ApprovalEffectAsk)
+	for _, path := range []string{"AGENTS.md", "notes.txt", ".paintedwolf/review.yaml", ".git/config"} {
+		t.Run(path, func(t *testing.T) {
+			requested := func(rules []settings.ContentReviewRule) []api.CheckpointKind {
+				root := t.TempDir()
+				review, err := settings.NewReviewStoreAt(filepath.Join(t.TempDir(), "review.yaml"))
+				testutil.FailErr(t, "create review policy", err)
+				testutil.FailErr(t, "store review rules", review.PutGlobal(settings.ReviewConfig{ReviewPaths: rules}))
+				store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
+				testutil.FailErr(t, "create approvals", err)
+				approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+				boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
+				manager := &contentReviewHITL{final: "change\n"}
+				writer := &native.WriteTool{Boundary: boundary, ContentApply: &toolhost.ContentApplyService{Mgr: manager, Review: review,
+					Skips: fixedSkips{{ContentReviewTarget: hitl.ContentReviewTarget{RootID: "root", Path: path}}}}}
+				registry := tools.NewDefaultRegistry()
+				testutil.FailErr(t, "register writer", registry.Register("write", writer.Run))
+				executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvalGate), registry, "implement")
+				executor.Approvals.SetCheckpointManager(t.Context(), manager, approvalGate)
+				// The outcome of the write follows from the answers; only the questions are compared.
+				_, _ = executor.Invoke(t.Context(), "write", map[string]any{"path": path, "content": "change\n"}, tools.ToolContext{
+					Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"},
+					Identity: tools.InvocationIdentity{SessionID: "chat", ToolCallID: "write", Agent: "implement"},
+				})
+				kinds := []api.CheckpointKind{}
+				for _, request := range manager.requests {
+					kinds = append(kinds, request.Kind)
+				}
+				return kinds
+			}
+			if with, without := requested([]settings.ContentReviewRule{{Path: "**"}}), requested(nil); !slices.Equal(with, without) {
+				t.Fatalf("asked for %v with the skip, %v without a review rule", with, without)
+			}
+		})
+	}
+}
+
+type workflowReview struct {
+	review *workflowdef.PhaseContentReview
+	err    error
+}
+
+func (w workflowReview) ContentReview(context.Context, string) (string, *workflowdef.PhaseContentReview, error) {
+	return "Release", w.review, w.err
+}
+
+// A change lands without a question only when the workflow's review was read
+// and does not cover it.
+func TestWorkflowReviewPolicyDecidesOnlyWhenRead(t *testing.T) {
+	policy := func(review workflowdef.PhaseContentReview) workflowReview { return workflowReview{review: &review} }
+	for name, tc := range map[string]struct {
+		workflow workflowReview
+		asks     bool
+		named    string
+		refused  bool
+	}{
+		"no policy":             {},
+		"policy of none":        {workflow: policy(workflowdef.PhaseContentReview{None: true})},
+		"policy elsewhere":      {workflow: policy(workflowdef.PhaseContentReview{Paths: []string{"docs/**"}})},
+		"policy for other tool": {workflow: policy(workflowdef.PhaseContentReview{Tools: []string{"restore_version"}})},
+		"policy covers path":    {workflow: policy(workflowdef.PhaseContentReview{Paths: []string{"src/**"}}), asks: true, named: "Release"},
+		"policy covers all":     {workflow: policy(workflowdef.PhaseContentReview{}), asks: true, named: "Release"},
+		"policy unreadable":     {workflow: workflowReview{err: errors.New("store unavailable")}, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			target := filepath.Join(root, "src", "main.txt")
+			testutil.FailErr(t, "create source folder", os.MkdirAll(filepath.Dir(target), 0o755))
+			testutil.FailErr(t, "seed source", os.WriteFile(target, []byte("before\n"), 0o644))
+			review, err := settings.NewReviewStoreAt(filepath.Join(t.TempDir(), "review.yaml"))
+			testutil.FailErr(t, "create review policy", err)
+			manager := &contentReviewHITL{final: "reviewed\n"}
+			writer := &native.WriteTool{
+				Boundary:     sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t)),
+				ContentApply: &toolhost.ContentApplyService{Mgr: manager, Review: review, Workflow: tc.workflow},
+			}
+			_, err = writer.Run(t.Context(), map[string]any{"path": "src/main.txt", "content": "proposed\n"}, tools.ToolContext{
+				Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"},
+				Identity: tools.InvocationIdentity{SessionID: "chat", ToolCallID: "write", Agent: "implement"},
+			})
+			want := "proposed\n"
+			if tc.asks {
+				want = "reviewed\n"
+			}
+			if tc.refused {
+				want = "before\n"
+				if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.WorkflowReviewUnread {
+					t.Fatalf("write while the review is unread = %v", err)
+				}
+			} else {
+				testutil.FailErr(t, "write", err)
+			}
+			current, err := os.ReadFile(target)
+			testutil.FailErr(t, "read source", err)
+			if string(current) != want {
+				t.Fatalf("file holds %q, want %q", current, want)
+			}
+			if asked := len(manager.requests) == 1; asked != tc.asks {
+				t.Fatalf("review requests = %+v, want asked %v", manager.requests, tc.asks)
+			}
+			if tc.asks && manager.requests[0].ContentApply.Workflow != tc.named {
+				t.Fatalf("review names %q as the workflow that asks, want %q", manager.requests[0].ContentApply.Workflow, tc.named)
+			}
+		})
 	}
 }
 

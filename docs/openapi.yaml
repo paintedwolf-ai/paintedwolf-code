@@ -12288,6 +12288,41 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         default:
           $ref: '#/components/responses/Error'
+  /v1/settings/review/skips/{skip_id}:
+    delete:
+      tags:
+        - settings
+      operationId: deleteReviewSkip
+      x-person-action: record
+      summary: Let edits of a skipped file ask for review again
+      parameters:
+        - name: skip_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: project_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Skip removed
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/settings/file-summaries:
     get:
       tags:
@@ -21009,6 +21044,12 @@ components:
         - rejected
         - expired
         - canceled
+    ContentReviewSkipDuration:
+      type: string
+      description: How long the file on an edit card is left out of the edit review settings.
+      enum:
+        - day
+        - always
     ContentApplyDecision:
       type: string
       enum:
@@ -21063,6 +21104,9 @@ components:
           type: string
         after:
           type: string
+        workflow:
+          type: string
+          description: Name of the workflow whose content review asks. Absent when a review rule asks.
         hunks:
           type: array
           minItems: 1
@@ -21091,6 +21135,10 @@ components:
           items:
             type: string
             pattern: ^[A-Za-z0-9_.:-]+$
+        skip_review:
+          description: |
+            Leaves the file of this checkpoint out of later reviews. Only valid with decision approve.
+          $ref: '#/components/schemas/ContentReviewSkipDuration'
         guidance:
           type: string
           description: |
@@ -28028,13 +28076,47 @@ components:
           x-go-pointer: true
           type: string
           format: date-time
-          description: Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again. Set by the edit-review card's time-boxed skip.
+          description: Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again.
+    InheritedContentReviewRule:
+      x-go-generate: true
+      type: object
+      required:
+        - rule
+        - origin
+      additionalProperties: false
+      properties:
+        rule:
+          $ref: '#/components/schemas/ContentReviewRule'
+        origin:
+          type: string
+          enum:
+            - bundled
+            - global
+          description: The settings layer that holds the rule.
+        file:
+          type: string
+          description: Host path of the file that holds a global rule.
+    ContentReviewSkip:
+      x-go-generate: true
+      type: object
+      required:
+        - id
+        - path
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        path:
+          type: string
     ReviewSettingsResponse:
       x-go-generate: true
       type: object
       required:
         - scope
         - review_paths
+        - inherited_review_paths
+        - skips
         - merged_from
       additionalProperties: false
       properties:
@@ -28042,8 +28124,21 @@ components:
           $ref: '#/components/schemas/SettingsScope'
         review_paths:
           type: array
+          description: |
+            The rules this scope holds itself, which an update replaces.
           items:
             $ref: '#/components/schemas/ContentReviewRule'
+        inherited_review_paths:
+          type: array
+          description: Rules of the layers below, which also apply.
+          items:
+            $ref: '#/components/schemas/InheritedContentReviewRule'
+        skips:
+          type: array
+          description: |
+            Files a person left out of review from an edit's card. Empty on global scope.
+          items:
+            $ref: '#/components/schemas/ContentReviewSkip'
         merged_from:
           type: array
           items:

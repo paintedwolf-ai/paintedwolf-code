@@ -71,6 +71,7 @@ import type {
   ConsequenceCode,
   ContentApplyDecision,
   ContentAuthority,
+  ContentReviewSkipDuration,
   ContentTrustTier,
   ContinuationAction,
   ContinuationReason,
@@ -1281,6 +1282,11 @@ export const CONTENT_AUTHORITY = {
   NONE: "none",
   UNKNOWN: "unknown",
 } as const satisfies Record<string, ContentAuthority>;
+
+export const CONTENT_REVIEW_SKIP_DURATION = {
+  DAY: "day",
+  ALWAYS: "always",
+} as const satisfies Record<string, ContentReviewSkipDuration>;
 
 export const CONTENT_TRUST_TIER = {
   TRUSTED: "trusted",

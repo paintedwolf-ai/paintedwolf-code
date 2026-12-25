@@ -1,6 +1,8 @@
 package definition
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -218,10 +220,38 @@ func (p PhaseAdvancePolicy) HostOnly() bool {
 	return p == PhaseAdvanceHost
 }
 
-// PhaseContentReview enables content_apply for tools/paths while in this phase.
+// PhaseContentReview names the changes a person reviews before they land. No
+// tools means every tool, and no paths means every path.
 type PhaseContentReview struct {
+	// None states that no change needs review.
+	None  bool `yaml:"none,omitempty"`
 	Tools []string
 	Paths []string
+}
+
+func (r *PhaseContentReview) clone() *PhaseContentReview {
+	if r == nil {
+		return nil
+	}
+	return &PhaseContentReview{None: r.None, Tools: slices.Clone(r.Tools), Paths: slices.Clone(r.Paths)}
+}
+
+// ContentReview is the review in force in a phase: the phase's own, or the
+// workflow's when the phase states none. Nil means neither states one.
+func (m Manifest) ContentReview(phase PhaseDef) *PhaseContentReview {
+	if phase.ContentReview != nil {
+		return phase.ContentReview.clone()
+	}
+	return m.workflowReview().clone()
+}
+
+// workflowReview is the review of the whole workflow. A definition the host
+// attaches to chats by itself has none, because nobody chose that workflow.
+func (m Manifest) workflowReview() *PhaseContentReview {
+	if m.Attach.Policy == AttachPolicySessionCreate {
+		return nil
+	}
+	return m.Controls.ContentReview
 }
 
 // CloseoutPolicy selects how a phase treats a bare-prose coordinator finish
@@ -334,10 +364,7 @@ func MergePhaseDef(parent, child PhaseDef) PhaseDef {
 		out.BindParallelGroup = append([]string(nil), child.BindParallelGroup...)
 	}
 	if child.ContentReview != nil {
-		out.ContentReview = &PhaseContentReview{
-			Tools: append([]string(nil), child.ContentReview.Tools...),
-			Paths: append([]string(nil), child.ContentReview.Paths...),
-		}
+		out.ContentReview = child.ContentReview.clone()
 	}
 	if child.Closeout != "" {
 		out.Closeout = child.Closeout
@@ -428,6 +455,16 @@ func (m Manifest) PhaseForRun(run *api.WorkflowRun, id string) (PhaseDef, bool) 
 	def.CompleteWhen = strings.TrimSpace(def.ChildCompleteWhen)
 	def.Gates = append([]string(nil), def.ChildGates...)
 	return def, true
+}
+
+// CurrentPhase returns the phase the run is in. A run whose phase its workflow
+// does not have is an error, never a phase without requirements.
+func (m Manifest) CurrentPhase(run *api.WorkflowRun) (PhaseDef, error) {
+	def, ok := m.PhaseForRun(run, run.CurrentPhase)
+	if !ok {
+		return PhaseDef{}, fmt.Errorf("workflow %q has no current phase %q", run.WorkflowID, run.CurrentPhase)
+	}
+	return def, nil
 }
 
 func copyPhaseTransitions(in []PhaseTransitionDef) []PhaseTransitionDef {

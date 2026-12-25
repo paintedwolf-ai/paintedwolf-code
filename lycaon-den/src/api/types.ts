@@ -4575,6 +4575,23 @@ export interface paths {
         patch: operations["updateReviewSettings"];
         trace?: never;
     };
+    "/v1/settings/review/skips/{skip_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Let edits of a skipped file ask for review again */
+        delete: operations["deleteReviewSkip"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/settings/file-summaries": {
         parameters: {
             query?: never;
@@ -7755,6 +7772,11 @@ export interface components {
         /** @enum {string} */
         CheckpointStatus: "pending" | "approved" | "rejected" | "expired" | "canceled";
         /**
+         * @description How long the file on an edit card is left out of the edit review settings.
+         * @enum {string}
+         */
+        ContentReviewSkipDuration: "day" | "always";
+        /**
          * @description approve applies the complete host-authored proposal; approve_partial selects host-authored hunk ids for host composition; reject applies nothing. Clients never submit replacement bytes.
          * @enum {string}
          */
@@ -7773,6 +7795,8 @@ export interface components {
             path: string;
             before?: string;
             after: string;
+            /** @description Name of the workflow whose content review asks. Absent when a review rule asks. */
+            workflow?: string;
             /** @description Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition. */
             hunks: components["schemas"]["ContentApplyHunk"][];
         };
@@ -7785,6 +7809,8 @@ export interface components {
             decision: components["schemas"]["ContentApplyDecision"];
             /** @description Host-authored ids from content_apply.hunks. Required only with approve_partial; the host composes final bytes from the stored plan. */
             approved_hunks?: string[];
+            /** @description Leaves the file of this checkpoint out of later reviews. Only valid with decision approve. */
+            skip_review?: components["schemas"]["ContentReviewSkipDuration"];
             /** @description Explicit human direction from the composer describing what the agent should do instead. Only valid with decision reject. This does not authorize an alternative edit; it is returned to the agent with the denial. */
             guidance?: string;
             /** @description Managed secrets explicitly attached to rejecting guidance. */
@@ -10737,13 +10763,33 @@ export interface components {
             reason?: string;
             /**
              * Format: date-time
-             * @description Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again. Set by the edit-review card's time-boxed skip.
+             * @description Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again.
              */
             disabled_until_at?: string;
         };
+        InheritedContentReviewRule: {
+            rule: components["schemas"]["ContentReviewRule"];
+            /**
+             * @description The settings layer that holds the rule.
+             * @enum {string}
+             */
+            origin: "bundled" | "global";
+            /** @description Host path of the file that holds a global rule. */
+            file?: string;
+        };
+        ContentReviewSkip: {
+            /** Format: uuid */
+            id: string;
+            path: string;
+        };
         ReviewSettingsResponse: {
             scope: components["schemas"]["SettingsScope"];
+            /** @description The rules this scope holds itself, which an update replaces. */
             review_paths: components["schemas"]["ContentReviewRule"][];
+            /** @description Rules of the layers below, which also apply. */
+            inherited_review_paths: components["schemas"]["InheritedContentReviewRule"][];
+            /** @description Files a person left out of review from an edit's card. Empty on global scope. */
+            skips: components["schemas"]["ContentReviewSkip"][];
             merged_from: string[];
             /** @description Present on project scope when the project's review.yaml could not be applied. Every edit asks for review until it is fixed, and the project's review settings cannot be saved until then. */
             rejected?: components["schemas"]["ProjectSettingsRejectedRow"][];
@@ -31329,6 +31375,34 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    deleteReviewSkip: {
+        parameters: {
+            query: {
+                project_id: string;
+            };
+            header?: never;
+            path: {
+                skip_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Skip removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
     getFileSummariesSettings: {
         parameters: {
             query?: never;
@@ -35092,6 +35166,7 @@ export type CheckpointEvent = components["schemas"]["CheckpointEvent"];
 export type CheckpointKind = components["schemas"]["CheckpointKind"];
 export type CheckpointResponse = components["schemas"]["CheckpointResponse"];
 export type CheckpointStatus = components["schemas"]["CheckpointStatus"];
+export type ContentReviewSkipDuration = components["schemas"]["ContentReviewSkipDuration"];
 export type ContentApplyDecision = components["schemas"]["ContentApplyDecision"];
 export type ApprovalDecisionAction = components["schemas"]["ApprovalDecisionAction"];
 export type ContentApplyHunk = components["schemas"]["ContentApplyHunk"];
@@ -35354,6 +35429,8 @@ export type SetProviderCredentialRequest = components["schemas"]["SetProviderCre
 export type SettingsLimitsPatch = components["schemas"]["SettingsLimitsPatch"];
 export type SettingsLimitsResponse = components["schemas"]["SettingsLimitsResponse"];
 export type ContentReviewRule = components["schemas"]["ContentReviewRule"];
+export type InheritedContentReviewRule = components["schemas"]["InheritedContentReviewRule"];
+export type ContentReviewSkip = components["schemas"]["ContentReviewSkip"];
 export type ReviewSettingsResponse = components["schemas"]["ReviewSettingsResponse"];
 export type UpdateReviewSettingsRequest = components["schemas"]["UpdateReviewSettingsRequest"];
 export type VerifySettingsResponse = components["schemas"]["VerifySettingsResponse"];

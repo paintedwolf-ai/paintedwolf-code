@@ -168,6 +168,11 @@ func (s *SQLStore) resolveCheckpoint(ctx context.Context, row StoredCheckpoint, 
 	if rows != 1 {
 		return false, ErrCheckpointNotFound
 	}
+	if contentResult != nil && contentResult.skip != nil {
+		if err := storeContentReviewSkipTx(ctx, qtx, row.ProjectID, *contentResult.skip, resolvedAt); err != nil {
+			return false, err
+		}
+	}
 	committed := row
 	committed.Status = status
 	committed.Result = result

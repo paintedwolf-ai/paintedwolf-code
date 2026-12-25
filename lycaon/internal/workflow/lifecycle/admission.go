@@ -242,9 +242,6 @@ func (m *Admission) initializeWorkflowStart(
 	}
 	vars = runstate.StampDepthParamSkips(vars, manifest)
 	vars = runstate.RecordWorkflowArtifactParams(vars, manifest)
-	if manifest.Controls.ContentReview != nil {
-		vars = runstate.ApplyPhaseContentReviewVars(vars, workflowdef.PhaseDef{ContentReview: manifest.Controls.ContentReview})
-	}
 	vars = runstate.SaveBaselinePosture(vars, baselinePosture)
 	if m.Resolver.SessionScoped(ctx, sess.WorkspacePath, sess.ID, workflowID, version) {
 		vars = runstate.SetHostVar(vars, "workflow_compose_summary_id", workflowdef.ManifestKey(workflowID, version))

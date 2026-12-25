@@ -147,6 +147,8 @@ type ResolveCheckpointRequest struct {
 	Decision string `json:"decision,omitempty"`
 	// ApprovedHunks selects host-authored hunk IDs.
 	ApprovedHunks []string `json:"approved_hunks,omitempty"`
+	// SkipReview leaves the reviewed file out of later reviews.
+	SkipReview ContentReviewSkipDuration `json:"skip_review,omitempty"`
 }
 
 // ApprovalDecisionAction is the tool-approval resolution action.

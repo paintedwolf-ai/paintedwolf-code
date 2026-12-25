@@ -53,16 +53,3 @@ func CompleteTerminalPhaseEntry(run *api.WorkflowRun, def workflowdef.PhaseDef, 
 func RunHasBlueprint(run *api.WorkflowRun) bool {
 	return run != nil && strings.TrimSpace(run.BlueprintPath) != ""
 }
-
-func ApplyPhaseContentReviewVars(vars map[string]any, def workflowdef.PhaseDef) map[string]any {
-	vars = CloneVars(vars)
-	if def.ContentReview == nil {
-		delete(vars, "content_review")
-		return vars
-	}
-	vars["content_review"] = map[string]any{
-		"tools": append([]string(nil), def.ContentReview.Tools...),
-		"paths": append([]string(nil), def.ContentReview.Paths...),
-	}
-	return vars
-}
