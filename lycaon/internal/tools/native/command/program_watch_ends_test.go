@@ -2,7 +2,14 @@ package command
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,6 +17,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -30,6 +38,7 @@ type endingWatch struct {
 	position int64
 	holds    bool
 	revoked  bool
+	removed  bool
 	unstable bool
 	fails    error
 }
@@ -56,6 +65,16 @@ func (w *endingWatch) change(change func()) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	change()
+}
+
+func (w *endingWatch) Authorize(ctx context.Context, route queryengine.RouteContext, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
+	facts, err := w.stubWatchEval.Authorize(ctx, route, req)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.removed {
+		facts.Removed = []string{"scan_findings"}
+	}
+	return facts, err
 }
 
 func (w *endingWatch) Evaluate(context.Context, queryengine.RouteContext, *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
@@ -136,11 +155,18 @@ func (w *endingWatch) take(t *testing.T, res WatchWaitResult, err error) bool {
 
 type watchEnd struct {
 	name string
-	end  func(t *testing.T, w *endingWatch, handle string)
-	// told is whether a wait on the handle is given a result about the end.
+	// reason is what the store keeps, or "" for an end that leaves no row.
+	reason queryengine.TerminalReason
+	end    func(t *testing.T, w *endingWatch, handle string)
+	// told is whether the end owes a result to whoever waits.
 	told bool
+	// withheld says that a wait on the handle is refused instead, because its
+	// session may no longer read the query.
+	withheld bool
 	// expiry says that only a subscription with --expires ends this way.
 	expiry bool
+	// atStart says that the host ends it when it starts, when no wait is left.
+	atStart bool
 }
 
 func watchEnds() []watchEnd {
@@ -151,35 +177,45 @@ func watchEnds() []watchEnd {
 		}
 	}
 	return []watchEnd{
-		{name: "the condition is met", told: true, end: func(t *testing.T, w *endingWatch, _ string) {
+		{name: "the condition is met", reason: queryengine.TerminalCompleted, told: true, end: func(t *testing.T, w *endingWatch, _ string) {
 			w.change(func() { w.holds = true })
 			w.settle(t)
 		}},
-		{name: "it expires", told: true, expiry: true, end: func(t *testing.T, w *endingWatch, _ string) {
+		{name: "it expires", reason: queryengine.TerminalExpired, told: true, expiry: true, end: func(t *testing.T, w *endingWatch, _ string) {
 			w.change(func() { w.now = w.now.Add(2 * time.Hour) })
 			w.settle(t)
 		}},
-		{name: "it is stopped", end: func(t *testing.T, w *endingWatch, handle string) {
+		{name: "it is stopped", reason: queryengine.TerminalCanceled, end: func(t *testing.T, w *endingWatch, handle string) {
 			testutil.FailErr(t, "stop", w.port.Engine.CancelForRoute(t.Context(), queryengine.RouteContext{SessionID: "s1", OwnerID: "u1"}, handle))
 		}},
-		{name: "the permission is taken away", end: func(t *testing.T, w *endingWatch, _ string) {
+		{name: "the permission is taken away", reason: queryengine.TerminalAuthorityLost, told: true, withheld: true, end: func(t *testing.T, w *endingWatch, _ string) {
 			w.change(func() { w.revoked = true })
 			w.settle(t)
 		}},
-		{name: "a limit is exceeded", told: true, end: failing(&queryengine.EvalError{Code: queryengine.EvalErrBudget, Limit: "rows"})},
-		{name: "the statement keeps failing", told: true, end: failing(errors.New("no such column"))},
-		{name: "its inputs never settle", told: true, end: func(t *testing.T, w *endingWatch, _ string) {
+		{name: "its relation is removed", reason: queryengine.TerminalRelationRemoved, told: true, withheld: true, end: func(t *testing.T, w *endingWatch, _ string) {
+			w.change(func() { w.removed = true })
+			w.port.Engine.SignalAdvance(queryengine.AdvanceEvent{Kind: queryengine.AdvanceCatalog, CatalogVersion: 1})
+			w.settle(t)
+		}},
+		{name: "its stored state does not decode", reason: queryengine.TerminalUnreadable, told: true, atStart: true, end: func(t *testing.T, w *endingWatch, _ string) {
+			_, err := w.database.ExecContext(t.Context(), `UPDATE watch_query_subscriptions SET position_json = '{}'`)
+			testutil.FailErr(t, "damage the stored state", err)
+			w.boot(t)
+		}},
+		{name: "a limit is exceeded", reason: queryengine.TerminalBudget, told: true, end: failing(&queryengine.EvalError{Code: queryengine.EvalErrBudget, Limit: "rows"})},
+		{name: "the statement keeps failing", reason: queryengine.TerminalSQLError, told: true, end: failing(errors.New("no such column"))},
+		{name: "its inputs never settle", reason: queryengine.TerminalUnsettledInputs, told: true, end: func(t *testing.T, w *endingWatch, _ string) {
 			w.change(func() { w.unstable = true })
 			w.settle(t)
 		}},
-		{name: "a person stops the session", told: true, end: func(t *testing.T, w *endingWatch, _ string) {
+		{name: "a person stops the session", reason: queryengine.TerminalSessionStopped, told: true, end: func(t *testing.T, w *endingWatch, _ string) {
 			tx, err := w.database.BeginTx(t.Context(), nil)
 			testutil.FailErr(t, "begin the stop", err)
 			testutil.FailErr(t, "stop the session", w.port.Engine.EndStoppedSessionsTx(t.Context(), tx, []string{"s1"}))
 			testutil.FailErr(t, "commit the stop", tx.Commit())
 			testutil.FailErr(t, "follow the stop", w.port.Engine.SessionsStopped(t.Context(), []string{"s1"}))
 		}},
-		{name: "another writer ended it in the store", end: func(t *testing.T, w *endingWatch, _ string) {
+		{name: "another writer ended it in the store", reason: queryengine.TerminalCanceled, end: func(t *testing.T, w *endingWatch, _ string) {
 			_, err := w.database.ExecContext(t.Context(), `UPDATE watch_query_subscriptions SET state = 'terminal', terminal_reason = 'canceled'`)
 			testutil.FailErr(t, "end in the store", err)
 			w.settle(t)
@@ -193,6 +229,57 @@ func watchEnds() []watchEnd {
 	}
 }
 
+// declaredEndReasons reads the reasons from their declaration, so that a new one
+// needs its end in the table.
+func declaredEndReasons(t *testing.T) map[queryengine.TerminalReason]bool {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join("..", "..", "..", "watch", "queryengine", "*.go"))
+	testutil.FailErr(t, "list the engine's files", err)
+	declared := map[queryengine.TerminalReason]bool{}
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		testutil.FailErr(t, "read "+path, err)
+		for _, declaration := range file.Decls {
+			group, ok := declaration.(*ast.GenDecl)
+			if !ok || group.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range group.Specs {
+				value := spec.(*ast.ValueSpec)
+				if kind, ok := value.Type.(*ast.Ident); !ok || kind.Name != "TerminalReason" {
+					continue
+				}
+				for i, name := range value.Names {
+					literal, ok := value.Values[i].(*ast.BasicLit)
+					if !ok {
+						t.Fatalf("%s is not declared as a literal", name.Name)
+					}
+					reason, err := strconv.Unquote(literal.Value)
+					testutil.FailErr(t, "read "+name.Name, err)
+					declared[queryengine.TerminalReason(reason)] = true
+				}
+			}
+		}
+	}
+	if len(declared) == 0 {
+		t.Fatal("no end reason is declared")
+	}
+	return declared
+}
+
+// storedReason returns the reason that the store keeps, or "" without a row.
+func (w *endingWatch) storedReason(t *testing.T) (reason queryengine.TerminalReason) {
+	t.Helper()
+	err := w.database.QueryRowContext(t.Context(), `SELECT terminal_reason FROM watch_query_subscriptions`).Scan(&reason)
+	if !errors.Is(err, sql.ErrNoRows) {
+		testutil.FailErr(t, "read the stored reason", err)
+	}
+	return reason
+}
+
 // Whoever waits on a subscription is woken by every way it can end: each wait
 // returns, the end is told at most once, and a wait that begins later learns that
 // nothing is left. It holds for several waits at once and after a restart.
@@ -202,8 +289,13 @@ func TestEveryEndOfASubscriptionEndsEveryWaitOnIt(t *testing.T) {
 		res WatchWaitResult
 		err error
 	}
+	missing := declaredEndReasons(t)
 	for _, end := range watchEnds() {
+		delete(missing, end.reason)
 		for waiters := range 3 {
+			if end.atStart && waiters > 0 {
+				break
+			}
 			for _, restarts := range []bool{false, true} {
 				t.Run(end.name+"/"+[]string{"nobody waits", "one waits", "two wait"}[waiters]+map[bool]string{true: ", then the host restarts"}[restarts], func(t *testing.T) {
 					w := newEndingWatch(t)
@@ -228,6 +320,9 @@ func TestEveryEndOfASubscriptionEndsEveryWaitOnIt(t *testing.T) {
 					testutil.WaitFor(t, "the waits have looked for a result", func() bool { return w.looks.Load() >= 1+2*int64(waiters) })
 
 					end.end(t, w, sub.Handle)
+					if reason := w.storedReason(t); reason != end.reason {
+						t.Fatalf("it ended for %q, want %q", reason, end.reason)
+					}
 					told := 0
 					for range waiters {
 						if got := testutil.Receive(t, "a wait returns", results); w.take(t, got.res, got.err) {
@@ -242,13 +337,13 @@ func TestEveryEndOfASubscriptionEndsEveryWaitOnIt(t *testing.T) {
 							told++
 						}
 					}
-					if want := map[bool]int{true: 1}[end.told]; told != want {
+					if want := map[bool]int{true: 1}[end.told && !end.withheld]; told != want {
 						t.Fatalf("the end was told %d times, want %d", told, want)
 					}
 				})
 			}
 		}
-		if end.expiry {
+		if end.expiry || end.atStart {
 			continue
 		}
 		t.Run(end.name+"/a query is waited for", func(t *testing.T) {
@@ -264,13 +359,16 @@ func TestEveryEndOfASubscriptionEndsEveryWaitOnIt(t *testing.T) {
 			testutil.WaitFor(t, "the wait has looked for a result", func() bool { return w.looks.Load() >= 2 })
 			end.end(t, w, w.port.Engine.LiveHandles("s1")[0])
 			got := testutil.Receive(t, "the wait returns", ended)
-			// This wait reads its own watch, so it is told of a lost permission too.
-			if told := w.take(t, got.res, got.err); told != (end.told || end.name == "the permission is taken away") {
+			// It holds no handle that could be refused, so the end itself is told.
+			if told := w.take(t, got.res, got.err); told != end.told {
 				t.Fatalf("the end was told: %t (%v)", told, got.err)
 			}
 			if live := w.port.Engine.LiveHandles("s1"); len(live) != 0 {
 				t.Fatalf("still live: %v", live)
 			}
 		})
+	}
+	for reason := range missing {
+		t.Errorf("no case ends a subscription for the declared reason %q", reason)
 	}
 }
