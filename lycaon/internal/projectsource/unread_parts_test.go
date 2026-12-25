@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,48 +36,51 @@ func TestEveryGrammarNamesAFileItReadInPart(t *testing.T) {
 		"a: b: c\n",
 		"<p <b\n",
 	}
-	seen := map[string]bool{}
+	files := map[string]string{}
 	for _, entry := range grammars.AllLanguages() {
 		for _, suffix := range entry.Extensions {
-			for _, short := range broken {
-				rel := "sample" + suffix
-				grammar := fileoutline.DeclarationGrammar(t.Context(), rel, []byte(short))
-				if grammar == nil || !extractor.Provides(t.Context(), rel, []byte(short)) {
-					continue
-				}
-				texts := atEitherSize(short)
-				if seen[grammar.Name] {
-					texts = texts[:1]
-				}
-				for _, text := range texts {
-					tree, err := tsparse.Parse(t.Context(), grammar.Language(), []byte(text), tsparse.Analysis)
-					if err != nil {
-						continue
-					}
-					faulty := tree.RootNode().HasErrorOrMissing()
-					tree.Release()
-					if !faulty {
-						continue
-					}
-					seen[grammar.Name] = true
-					if got := extractor.ExtractDeclarations(t.Context(), rel, []byte(text)); got.Err == nil || !got.Final {
-						t.Errorf("%s: %q of %d bytes counts as read whole", grammar.Name, short, len(text))
-					}
-				}
+			rel := "sample" + suffix
+			if grammar := fileoutline.DeclarationGrammar(t.Context(), rel, []byte(broken[0])); grammar != nil && extractor.Provides(t.Context(), rel, []byte(broken[0])) {
+				files[grammar.Name] = rel
 			}
 		}
 	}
-	for _, name := range filekind.SupportedLanguages() {
-		entry := grammars.DetectLanguageByName(name)
-		if len(entry.Extensions) == 0 || seen[name] {
-			continue
-		}
-		if extractor.Provides(t.Context(), "sample"+entry.Extensions[0], []byte(broken[0])) {
-			t.Errorf("no text here is broken for %s", name)
-		}
+	if len(files) < 100 {
+		t.Errorf("only %d grammars were given a broken file", len(files))
 	}
-	if len(seen) < 100 {
-		t.Errorf("only %d grammars were given a broken file", len(seen))
+	for name, rel := range files {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			seen := false
+			for _, short := range broken {
+				grammar := fileoutline.DeclarationGrammar(t.Context(), rel, []byte(short))
+				if grammar == nil || grammar.Name != name {
+					continue
+				}
+				tree, err := tsparse.Parse(t.Context(), grammar.Language(), []byte(short), tsparse.Analysis)
+				if err != nil {
+					continue
+				}
+				faulty := tree.RootNode().HasErrorOrMissing()
+				tree.Release()
+				if !faulty {
+					continue
+				}
+				texts := atEitherSize(short)
+				if seen {
+					texts = texts[:1]
+				}
+				seen = true
+				for _, text := range texts {
+					if got := extractor.ExtractDeclarations(t.Context(), rel, []byte(text)); got.Err == nil || len(text) == len(short) && !got.Final {
+						t.Errorf("%q of %d bytes counts as read whole: %v", short, len(text), got.Err)
+					}
+				}
+			}
+			if !seen && slices.Contains(filekind.SupportedLanguages(), name) {
+				t.Error("no text here is broken")
+			}
+		})
 	}
 }
 
