@@ -26,7 +26,7 @@ func TestScriptAttributesSelectTheLanguage(t *testing.T) {
 			for _, attribute := range tc.attributes {
 				a.Add(attribute)
 			}
-			if got := a.Language(); got != tc.language {
+			if got := a.Language("javascript"); got != tc.language {
 				t.Fatalf("language %q, want %q", got, tc.language)
 			}
 		})

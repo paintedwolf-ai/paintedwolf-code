@@ -1,6 +1,7 @@
 package tsparse
 
 import (
+	"context"
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
@@ -13,5 +14,22 @@ func TestFailureFactsSeparateCancellationFromTimeout(t *testing.T) {
 		if facts["parse_timed_out"] != timedOut || facts["parse_canceled"] != !timedOut {
 			t.Errorf("%q: timed_out=%v canceled=%v", reason, facts["parse_timed_out"], facts["parse_canceled"])
 		}
+	}
+}
+
+// A stop is final when the text alone decides it.
+func TestOnlyStopsThatTheTextDecidesAreFinal(t *testing.T) {
+	for reason, final := range map[string]bool{
+		ReasonPanic: true, ReasonParserError: true, ReasonQuery: true,
+		string(gotreesitter.ParseStopInvariantViolation): true, string(gotreesitter.ParseStopNodeLimit): true,
+		string(gotreesitter.ParseStopTimeout): false, string(gotreesitter.ParseStopMemoryBudget): false,
+		ReasonCanceled: false, ReasonDeadline: false,
+	} {
+		if got := (&Failure{Reason: reason}).Final(); got != final {
+			t.Errorf("%q: final = %t", reason, got)
+		}
+	}
+	if (&Failure{Reason: ReasonParserError, Cause: context.Canceled}).Final() {
+		t.Error("the end of a request is taken for a fault of the text")
 	}
 }

@@ -63,7 +63,7 @@ func (p *Parser) FreshScope(ctx context.Context) context.Context {
 func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []byte, base int) (graph.Syntax, error) {
 	var out graph.Syntax
 	err := repomap.BorrowFacts(ctx, entry, src, func(tree *ts.Tree, facts repomap.TreeFacts) error {
-		return projectTree(ctx, &out, entry.Name, tree, facts, base)
+		return projectTree(ctx, &out, entry.Name, src, tree, facts, base)
 	})
 	if err != nil {
 		return graph.Syntax{}, err
@@ -71,12 +71,12 @@ func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []by
 	return out, nil
 }
 
-func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.Tree, facts repomap.TreeFacts, base int) error {
+func projectTree(ctx context.Context, out *graph.Syntax, name string, src []byte, tree *ts.Tree, facts repomap.TreeFacts, base int) error {
 	root := tree.RootNode()
 	if root == nil {
 		return graph.ErrSyntax
 	}
-	lang, src := tree.Language(), tree.Source()
+	lang := tree.Language()
 	out.Malformed = root.HasErrorOrMissing()
 	if name == "cairo" && out.Malformed && publicModifier(root, src, lang) {
 		out.Malformed = false
@@ -86,7 +86,7 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 	if err := graph.AdmitSyntax(ctx, base+1); err != nil {
 		return err
 	}
-	if err := walk(ctx, out, root, lang, name == "go" || name == "python", base); err != nil {
+	if err := walk(ctx, out, root, lang, len(src), name == "go" || name == "python", base); err != nil {
 		return err
 	}
 	if name == "yaml" && yamlLostScalar(out.Nodes, src) {
@@ -99,8 +99,9 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 	return ctx.Err()
 }
 
-// Keep stack growth proportional to depth, even for very wide lists.
-func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Language, comments bool, base int) error {
+// Keep stack growth proportional to depth, even for very wide lists. A tree of
+// corrected text can end behind the size bytes of the file.
+func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Language, size int, comments bool, base int) error {
 	type cursor struct {
 		n         *ts.Node
 		next, idx int
@@ -109,7 +110,7 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		pt := n.StartPoint()
 		idx := len(out.Nodes)
 		out.Nodes = append(out.Nodes, graph.Node{Kind: n.Type(lang), Field: field, Parent: parent,
-			Start: int(n.StartByte()), End: int(n.EndByte()), Line: int(pt.Row) + 1, Column: int(pt.Column) + 1})
+			Start: int(n.StartByte()), End: min(int(n.EndByte()), size), Line: int(pt.Row) + 1, Column: int(pt.Column) + 1})
 		return cursor{n: n, idx: idx}
 	}
 	stack := []cursor{add(root, "", -1)}

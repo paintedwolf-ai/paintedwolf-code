@@ -38,10 +38,7 @@ func TestDeclarationReadersDoNotSatisfySQL(t *testing.T) {
 				src := []byte(w[path])
 				fileoutline.AnalyzeText(t.Context(), path, src)
 				detected := filekind.Detect(t.Context(), filekind.DetectReq{Filename: path, HeadSample: src, Mode: filekind.DepthDeep})
-				tags, tree := repomap.TagsFromBytesWithGrammar(t.Context(), path, src, detected.Grammar)
-				if tree != nil {
-					tree.Release()
-				}
+				tags := repomap.DocumentTags(t.Context(), path, src, detected.Grammar)
 				if len(tags.Definitions) > 0 {
 					o.declaredReader++
 				}

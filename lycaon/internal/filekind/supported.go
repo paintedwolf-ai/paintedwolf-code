@@ -69,7 +69,7 @@ func SupportedLanguages() []string {
 }
 
 // EmbedsScripts reports whether documents in language carry inline scripts
-// that only a regex definition pass reads.
+// that are read with their own grammar.
 func EmbedsScripts(language string) bool {
 	return supportFor(language).EmbeddedScripts
 }

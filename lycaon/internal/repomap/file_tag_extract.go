@@ -2,12 +2,11 @@ package repomap
 
 import (
 	"cmp"
-	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 // FileTagOutcome contains definitions or analysis failures for one source file.
@@ -17,13 +16,13 @@ type FileTagOutcome struct {
 	Language    string
 	Failure     *tsparse.Failure
 	Skip        SkipStats
-	// FaultLine is that of TreeFacts.
+	// FaultLine and Health are those of TreeFacts, for the file with its scripts.
 	FaultLine int
+	Health    syntaxhealth.Report
 }
 
-func definitionTags(rel, langName string, raw []gotreesitter.Tag, src []byte) []Tag {
+func definitionTags(rel, langName string, raw []gotreesitter.Tag, text *lineTexts) []Tag {
 	out := make([]Tag, 0, len(raw))
-	lines := strings.Split(string(src), "\n")
 	for _, t := range raw {
 		if !strings.HasPrefix(t.Kind, "definition.") {
 			continue
@@ -35,11 +34,10 @@ func definitionTags(rel, langName string, raw []gotreesitter.Tag, src []byte) []
 			File:      rel,
 			Line:      line,
 			Language:  langName,
-			Signature: signatureLine(lines, line),
-			Doc:       leadingComment(lines, line),
+			Signature: text.signature(line),
+			Doc:       text.doc(line),
 		})
 	}
-	sortTags(out)
 	return out
 }
 
@@ -50,57 +48,9 @@ func cleanTagName(langName, name string) string {
 	return strings.Join(strings.Fields(name), " ")
 }
 
-// Bounds on the text carried with a tag.
-const (
-	signatureRunes = 160
-	docRunes       = 240
-)
-
-func boundRunes(text string, limit int) string {
-	runes := []rune(strings.TrimSpace(text))
-	if len(runes) > limit {
-		runes = runes[:limit]
-	}
-	return string(runes)
-}
-
-func signatureLine(lines []string, line int) string {
-	if line < 1 || line > len(lines) {
-		return ""
-	}
-	return boundRunes(lines[line-1], signatureRunes)
-}
-
-var commentMarkers = []string{"///", "//!", "//", "/**", "/*", "*/", "*", "#", "--", "\"\"\""}
-
-// leadingComment joins the comment lines directly above a definition; a
-// blank line ends it, and attributes between comment and definition are skipped.
-func leadingComment(lines []string, line int) string {
-	var parts []string
-	for i := line - 2; i >= 0 && len(parts) < 6; i-- {
-		text := strings.TrimSpace(lines[i])
-		if text == "" {
-			break
-		}
-		if strings.HasPrefix(text, "#[") || strings.HasPrefix(text, "@") {
-			continue
-		}
-		marker := ""
-		for _, m := range commentMarkers {
-			if strings.HasPrefix(text, m) {
-				marker = m
-				break
-			}
-		}
-		if marker == "" {
-			break
-		}
-		parts = append([]string{strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, marker), "*/"))}, parts...)
-	}
-	return boundRunes(strings.Join(parts, " "), docRunes)
-}
-
-func definitionSpans(raw []gotreesitter.Tag) []DefinitionSpan {
+// definitionSpans keeps the spans inside a text of size bytes: a corrected one
+// can be a line end longer.
+func definitionSpans(raw []gotreesitter.Tag, size int) []DefinitionSpan {
 	out := make([]DefinitionSpan, 0, len(raw))
 	for _, tag := range raw {
 		if !strings.HasPrefix(tag.Kind, "definition.") {
@@ -110,7 +60,7 @@ func definitionSpans(raw []gotreesitter.Tag) []DefinitionSpan {
 			Kind:      strings.TrimPrefix(tag.Kind, "definition."),
 			Name:      tag.Name,
 			StartByte: int(tag.Range.StartByte),
-			EndByte:   int(tag.Range.EndByte),
+			EndByte:   min(int(tag.Range.EndByte), size),
 			StartRow:  int(tag.Range.StartPoint.Row),
 			StartCol:  int(tag.Range.StartPoint.Column),
 			EndRow:    int(tag.Range.EndPoint.Row),
@@ -180,30 +130,24 @@ func extractTagFromMatch(m gotreesitter.QueryMatch, source []byte) gotreesitter.
 	return tag
 }
 
-func tagSourceWithGrammarTree(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, retainTree bool) (FileTagOutcome, *gotreesitter.Tree) {
-	parsed := defaultTaggerCache.tagWithOptions(ctx, entry, src, retainTree)
-	if parsed.failure != nil {
-		skip := SkipStats{ParseFailed: 1}
-		if parsed.failure.Incomplete() {
-			skip = SkipStats{ParseIncomplete: 1}
-		}
-		return FileTagOutcome{Language: entry.Name, Skip: skip, Failure: parsed.failure}, nil
-	}
-	return parsed.facts.FileTags(rel, entry.Name, src), parsed.tree
+// FileTags projects successful extraction into the file-relative result of
+// DocumentTags. Pass the original source bytes.
+func (f TreeFacts) FileTags(rel, language string, src []byte) FileTagOutcome {
+	return f.fileTags(rel, language, newLineTexts(src))
 }
 
-// FileTags projects successful extraction into the file-relative result of
-// TagsFromBytesWithGrammar. Pass the original source bytes.
-func (f TreeFacts) FileTags(rel, language string, src []byte) FileTagOutcome {
+func (f TreeFacts) fileTags(rel, language string, text *lineTexts) FileTagOutcome {
 	if !f.HasTagger {
 		return FileTagOutcome{Language: language, Skip: SkipStats{NoTagger: 1}}
 	}
 	out := FileTagOutcome{
-		Tags:        definitionTags(rel, language, f.Tags, src),
+		Tags:        definitionTags(rel, language, f.Tags, text),
 		Definitions: f.Definitions,
 		Language:    language,
 		FaultLine:   f.FaultLine,
+		Health:      f.Health,
 	}
+	sortTags(out.Tags)
 	if len(out.Tags) == 0 {
 		out.Skip.NoTags = 1
 	}

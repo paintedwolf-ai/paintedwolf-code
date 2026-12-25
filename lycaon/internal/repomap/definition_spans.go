@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
-	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
@@ -27,48 +26,22 @@ type DefinitionSpan struct {
 	EndCol    int
 }
 
-// DefinitionSpans returns parser definition spans.
+// DefinitionSpans returns the definitions of a file and of the scripts in it.
 func DefinitionSpans(ctx context.Context, langName, filename string, src []byte) (spans []DefinitionSpan, language string, supported bool, err error) {
 	entry := detectLangEntry(langName, filename)
 	if entry == nil {
 		return nil, "", false, nil
 	}
-	language = entry.Name
-	parsed := defaultTaggerCache.tag(ctx, *entry, src)
-	spans, err = parsed.definitions()
-	return spans, language, true, err
-}
-
-// DefinitionSpansWithTree returns parser definition spans and the parsed tree
-// when available. Callers own any non-nil returned tree and must call Release.
-func DefinitionSpansWithTree(ctx context.Context, langName, filename string, src []byte) (spans []DefinitionSpan, language string, supported bool, tree *gotreesitter.Tree, err error) {
-	entry := detectLangEntry(langName, filename)
-	if entry == nil {
-		return nil, "", false, nil, nil
+	out := DocumentTags(ctx, filename, src, entry)
+	switch {
+	case out.Failure != nil && out.Failure.Incomplete():
+		err = errors.Join(ErrDefinitionIncomplete, out.Failure)
+	case out.Failure != nil:
+		err = errors.Join(ErrDefinitionUnavailable, out.Failure)
+	case out.Skip.NoTagger != 0 || out.Skip.Oversized != 0:
+		err = ErrDefinitionUnavailable
 	}
-	language = entry.Name
-	parsed := defaultTaggerCache.tagWithOptions(ctx, *entry, src, true)
-	spans, err = parsed.definitions()
-	if err != nil {
-		if parsed.tree != nil {
-			parsed.tree.Release()
-		}
-		return nil, language, true, nil, err
-	}
-	return spans, language, true, parsed.tree, nil
-}
-
-func (parsed tagParseResult) definitions() ([]DefinitionSpan, error) {
-	if parsed.failure != nil {
-		if parsed.failure.Incomplete() {
-			return nil, errors.Join(ErrDefinitionIncomplete, parsed.failure)
-		}
-		return nil, errors.Join(ErrDefinitionUnavailable, parsed.failure)
-	}
-	if parsed.noTagger {
-		return nil, ErrDefinitionUnavailable
-	}
-	return parsed.facts.Definitions, nil
+	return out.Definitions, entry.Name, true, err
 }
 
 func detectLangEntry(langName, filename string) *grammars.LangEntry {

@@ -69,110 +69,120 @@ type Report struct {
 	Failure              *tsparse.Failure `json:"failure,omitempty"`
 }
 
-// Analyze classifies one complete source snapshot under the selected host budget.
-func Analyze(ctx context.Context, langName, filename string, src []byte, purpose tsparse.Purpose) Report {
-	return AnalyzeWithTree(ctx, langName, filename, src, purpose, nil)
+// Reading is a source text parsed once and judged.
+type Reading struct {
+	// Tree is that of the corrected text: a grammar can be behind its language,
+	// and then valid text is rewritten in place before it is parsed. At most a
+	// last line end is added. Tree is nil where Report has a Failure.
+	Tree *gotreesitter.Tree
+	// Source is the text as it was given.
+	Source []byte
+	// Report says nothing of the syntax of a language without support.
+	Report Report
 }
 
-// AnalyzeWithTree classifies one complete source snapshot, reusing reusedTree
-// when its language and effective parse bytes match without releasing it.
-func AnalyzeWithTree(ctx context.Context, langName, filename string, src []byte, purpose tsparse.Purpose, reusedTree *gotreesitter.Tree) (report Report) {
+// Release ends the use of the tree.
+func (r Reading) Release() {
+	if r.Tree != nil {
+		r.Tree.Release()
+	}
+}
+
+// Analyze classifies one complete source snapshot under the selected host budget.
+func Analyze(ctx context.Context, langName, filename string, src []byte, purpose tsparse.Purpose) Report {
 	if failure := tsparse.CancellationFailure(ctx, langName, len(src)); failure != nil {
-		return Report{Language: failure.Language, Status: StatusIncomplete, Failure: failure}
+		return failedReport(failure.Language, failure)
 	}
 	entry := resolveEntry(ctx, langName, filename, src)
 	if entry == nil || entry.Language == nil || !supported(entry.Name) {
 		return Report{Status: StatusUnsupported}
 	}
-	if entry.Name == "css" {
-		if report, ok := cssLeadingMarkupReport(src); ok {
-			return report
-		}
-	}
-	report.Language = entry.Name
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			cause := fmt.Errorf("parser panic: %v", recovered)
-			report = Report{
-				Language: entry.Name,
-				Status:   StatusFailed,
-				Failure:  &tsparse.Failure{Reason: "panic", Language: entry.Name, SourceBytes: len(src), Detail: cause.Error(), Cause: cause},
-			}
-		}
-	}()
-	parseSrc := src
-	if entry.Name == "css" {
-		parseSrc = normalizeModernCSS(src)
-	}
-	if entry.Name == "dockerfile" && len(src) > 0 && src[len(src)-1] != '\n' {
-		// The grammar requires a line terminator; source bytes remain unchanged.
-		parseSrc = append(append([]byte(nil), src...), '\n')
-	}
-	lang := entry.Language()
-	var tree *gotreesitter.Tree
-	if canReuseTree(reusedTree, lang, parseSrc) {
-		tree = reusedTree
-	} else {
-		parsed, err := tsparse.Parse(ctx, lang, parseSrc, purpose)
-		if err != nil {
-			report.Status = StatusFailed
-			if errors.As(err, &report.Failure) && report.Failure.Incomplete() {
-				report.Status = StatusIncomplete
-			}
-			return report
-		}
-		defer parsed.Release()
-		tree = parsed
-	}
-	faults := collectLeafFaults(tree.RootNode())
-	if report.Language == "html" && len(faults) > 0 {
-		if repaired := normalizeHTMLTextFaults(src, faults, lang); repaired != nil {
-			normalized, err := tsparse.Parse(ctx, lang, repaired, purpose)
-			if err != nil {
-				report.Status = StatusFailed
-				if errors.As(err, &report.Failure) && report.Failure.Incomplete() {
-					report.Status = StatusIncomplete
-				}
-				return report
-			}
-			defer normalized.Release()
-			faults = collectLeafFaults(normalized.RootNode())
-		}
-	}
-	if report.Language == "python" {
-		faults = append(faults, pythonStructuralFaults(tree.RootNode(), lang, src)...)
-	}
-	if report.Language == "yaml" {
-		faults = append(faults, yamlStructuralFaults(tree.RootNode(), lang, src)...)
-	}
-	if report.Language == "css" {
-		faults = append(faults, cssStructuralFaults(tree.RootNode(), lang, src)...)
-	}
-	if len(faults) == 0 {
-		report.Status = StatusClean
-		return report
-	}
-	report.Status = StatusBroken
-	report.Burden = faultBurden(faults)
-	report.Diagnostics, report.DiagnosticsTruncated = buildDiagnostics(faults, src, lang)
-	return report
+	read := Read(ctx, *entry, src, purpose)
+	defer read.Release()
+	return read.Report
 }
 
-func canReuseTree(reused *gotreesitter.Tree, lang *gotreesitter.Language, parseSrc []byte) bool {
-	if reused == nil || reused.Language() != lang {
-		return false
+// Read parses src with its corrections and judges it. The caller releases the
+// reading.
+func Read(ctx context.Context, entry grammars.LangEntry, src []byte, purpose tsparse.Purpose) (read Reading) {
+	read = Reading{Source: src, Report: Report{Language: entry.Name, Status: StatusUnsupported}}
+	fail := func(err error) Reading {
+		read.Release()
+		var failure *tsparse.Failure
+		if !errors.As(err, &failure) {
+			failure = &tsparse.Failure{Reason: tsparse.ReasonPanic, Language: entry.Name, SourceBytes: len(src), Detail: err.Error(), Cause: err}
+		}
+		return Reading{Source: src, Report: failedReport(entry.Name, failure)}
 	}
-	reusedSrc := reused.Source()
-	if len(reusedSrc) != len(parseSrc) {
-		return false
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			read = fail(fmt.Errorf("parser panic: %v", recovered))
+		}
+	}()
+	if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
+		return fail(failure)
 	}
-	if len(parseSrc) == 0 {
-		return true
+	lang := entry.Language()
+	tree, err := tsparse.Parse(ctx, lang, correctedText(entry.Name, src), purpose)
+	if err != nil {
+		return fail(err)
 	}
-	if &reusedSrc[0] == &parseSrc[0] {
-		return true
+	read.Tree = tree
+	if !supported(entry.Name) {
+		return read
 	}
-	return bytes.Equal(reusedSrc, parseSrc)
+	faults := collectLeafFaults(tree.RootNode(), lang, src)
+	if entry.Name == "html" && len(faults) > 0 {
+		if repaired := normalizeHTMLTextFaults(src, faults, lang); repaired != nil {
+			tree, err = tsparse.Parse(ctx, lang, repaired, purpose)
+			if err != nil {
+				return fail(err)
+			}
+			read.Tree.Release()
+			read.Tree = tree
+			faults = collectLeafFaults(tree.RootNode(), lang, src)
+		}
+	}
+	switch entry.Name {
+	case "python":
+		faults = append(faults, pythonStructuralFaults(tree.RootNode(), lang, src)...)
+	case "yaml":
+		faults = append(faults, yamlStructuralFaults(tree.RootNode(), lang, src)...)
+	case "css":
+		if report, ok := cssLeadingMarkupReport(src); ok {
+			read.Report = report
+			return read
+		}
+		faults = append(faults, cssStructuralFaults(tree.RootNode(), lang, src)...)
+	}
+	read.Report.Status = StatusClean
+	if len(faults) > 0 {
+		read.Report.Status = StatusBroken
+		read.Report.Burden = faultBurden(faults)
+		read.Report.Diagnostics, read.Report.DiagnosticsTruncated = buildDiagnostics(faults, src, lang)
+	}
+	return read
+}
+
+func failedReport(language string, failure *tsparse.Failure) Report {
+	status := StatusFailed
+	if failure.Incomplete() {
+		status = StatusIncomplete
+	}
+	return Report{Language: language, Status: status, Failure: failure}
+}
+
+// correctedText rewrites valid text that the grammar does not know. Every place
+// in the result is the same place in src.
+func correctedText(language string, src []byte) []byte {
+	switch {
+	case language == "css":
+		return normalizeModernCSS(src)
+	case language == "dockerfile" && len(src) > 0 && src[len(src)-1] != '\n':
+		return append(bytes.Clone(src), '\n')
+	default:
+		return src
+	}
 }
 
 func resolveEntry(ctx context.Context, langName, filename string, src []byte) *grammars.LangEntry {
@@ -205,7 +215,13 @@ type fault struct {
 	kind  string
 }
 
-func collectLeafFaults(root *gotreesitter.Node) []fault {
+// OnlyLineEnd reports a missing part that is just the line end behind the last
+// line, which some grammars ask for and no language does.
+func OnlyLineEnd(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+	return node.IsMissing() && node.Type(lang) == "\n" && len(bytes.TrimSpace(src[min(int(node.StartByte()), len(src)):])) == 0
+}
+
+func collectLeafFaults(root *gotreesitter.Node, lang *gotreesitter.Language, src []byte) []fault {
 	var out []fault
 	var walk func(*gotreesitter.Node) bool
 	walk = func(node *gotreesitter.Node) bool {
@@ -218,7 +234,7 @@ func collectLeafFaults(root *gotreesitter.Node) []fault {
 				childFault = true
 			}
 		}
-		isFault := node.IsError() || node.IsMissing()
+		isFault := (node.IsError() || node.IsMissing()) && !OnlyLineEnd(node, lang, src)
 		if isFault && !childFault {
 			kind := DiagnosticError
 			if node.IsMissing() {

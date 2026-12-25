@@ -18,7 +18,7 @@ import (
 
 // declarationRules counts the changes to the code that turns query matches into
 // declarations: which matches count, and the name, kind and line of each.
-const declarationRules = 5
+const declarationRules = 6
 
 // declarationVersion names everything that decides a stored declaration, so a
 // build that would answer differently does not read the rows of another one.
@@ -102,7 +102,7 @@ func contentDeclarations(ctx context.Context, relPath string, content []byte) (s
 	case err != nil:
 	case analysis.Parses != nil && !*analysis.Parses:
 		broken = syntaxError(analysis.Errors)
-	case analysis.FaultLine > 0 && !symbolsStandIn(analysis):
+	case analysis.FaultLine > 0:
 		broken = fmt.Errorf("a part at line %d could not be read", analysis.FaultLine)
 	}
 	return symbols, broken, err

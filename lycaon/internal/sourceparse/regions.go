@@ -1,6 +1,7 @@
 package sourceparse
 
 import (
+	"bytes"
 	"context"
 	"strings"
 
@@ -49,10 +50,10 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax) (g
 		switch n.Kind {
 		case "raw_text":
 			attrs := scripts[n.Parent]
-			if !attrs.Setup() || !repomap.HasEmbeddedSource(src[n.Start:n.End]) {
+			if !attrs.Setup() || len(bytes.TrimSpace(src[n.Start:n.End])) == 0 {
 				continue
 			}
-			language := attrs.Language()
+			language := attrs.Language("javascript")
 			if language == "" {
 				return graph.Syntax{}, graph.ErrSyntax
 			}
