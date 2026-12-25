@@ -91,4 +91,24 @@ func TestDatabaseRecoveryRootsProjection(t *testing.T) {
 	if !ok || !got.Save || got.Writable || len(got.Roots) != 0 || got.RootsMore != 0 {
 		t.Fatalf("read-only only: got=%+v ok=%v", got, ok)
 	}
+
+	// 5. A refusal that names no visible database offers the first one, as
+	// writable as that database is.
+	readOnly := workspace.QuotedOperand("db", "readonly.db")
+	writable := capture([]workspace.Root{{ID: "w", Label: "w", Variable: "w", Authority: "one", Visible: true}})
+	for name, tc := range map[string]struct {
+		frame *workspace.Frame
+		entry *workspace.Entry
+	}{
+		"no database named, read-only offered":    {roOnly, nil},
+		"database withdrawn, read-only offered":   {roOnly, &w0},
+		"no database named, writable offered":     {writable, nil},
+		"database withdrawn, writable offered":    {writable, &w0},
+		"no database named, several to pick from": {frame, nil},
+	} {
+		got, ok := DatabaseRecovery(makeTC(tc.frame, false), boundary, tc.entry, "")(ctx, "s1", "writable")
+		if !ok || got.Discovery == "" || got.Writable != (got.Discovery != readOnly) {
+			t.Errorf("%s: got=%+v ok=%v, want the offered database's own state", name, got, ok)
+		}
+	}
 }
