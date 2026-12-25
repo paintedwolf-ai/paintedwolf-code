@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"sync"
 
@@ -240,13 +239,6 @@ func prepareManagedViewOperation(
 	}
 	if err := syncViewGitOverlay(view); err != nil {
 		return "", noop, true, err
-	}
-	if !view.materialized && view.kernelMounted {
-		if privGitDir, gErr := readyPrivateGitDir(mgr, view.viewID, "."); gErr == nil && privGitDir != "" { //nolint:contextcheck // The repository check runs once per process and is not this call's work.
-			_, _, _ = gitexec.Run(ctx, filepath.Dir(privGitDir), []string{"-C", view.worktreeDir, "--git-dir=" + privGitDir, "--work-tree=" + view.worktreeDir, "update-index", "-q", "--refresh"}, gitexec.Opts{
-				Profile: gitexec.ProfileHermetic,
-			})
-		}
 	}
 	// A canceled command has already written its objects, so they are kept all the same.
 	finish := func() error {

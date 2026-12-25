@@ -1100,9 +1100,6 @@ host_facts:
  - name: paintedwolf.git_repository
    type: string
    diagnostic: true
- - name: paintedwolf.git_files_not_taken_over
-   type: bool
-   diagnostic: true
  - name: paintedwolf.git_objects_not_copied
    type: bool
    diagnostic: true

@@ -1,7 +1,10 @@
 package toolhost
 
 import (
+	"archive/tar"
+	"bytes"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -11,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -105,14 +109,34 @@ func (w *workerFolder) captured() map[string]folderEntry {
 	return out
 }
 
-// committed reads the files of HEAD.
+// committed reads the files of HEAD in one archive pass.
 func (w *workerFolder) committed() map[string]folderEntry {
 	w.t.Helper()
+	var buf bytes.Buffer
+	stderr, exitCode, err := gitexec.RunTo(w.t.Context(), w.root, []string{"archive", "--format=tar", "HEAD"}, gitexec.Opts{}, &buf)
+	if err != nil || exitCode != 0 {
+		w.t.Fatalf("git archive HEAD: exit=%d err=%v stderr=%s", exitCode, err, string(stderr))
+	}
 	out := map[string]folderEntry{}
-	for _, line := range strings.Split(strings.TrimSuffix(w.run("git ls-tree -r HEAD"), "\n"), "\n") {
-		meta, name, _ := strings.Cut(line, "\t")
-		mode := map[string]fs.FileMode{"100644": 0o644, "100755": 0o755, "120000": fs.ModeSymlink}[strings.Fields(meta)[0]]
-		out[name] = folderEntry{mode: mode, content: w.run("git show HEAD:" + name)}
+	tr := tar.NewReader(&buf)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		testutil.FailErr(w.t, "read archive header", err)
+		switch hdr.Typeflag {
+		case tar.TypeSymlink:
+			out[hdr.Name] = folderEntry{mode: fs.ModeSymlink, content: hdr.Linkname}
+		case tar.TypeReg:
+			body, err := io.ReadAll(tr)
+			testutil.FailErr(w.t, "read archive entry "+hdr.Name, err)
+			mode := fs.FileMode(0o644)
+			if hdr.Mode&0o100 != 0 {
+				mode = 0o755
+			}
+			out[hdr.Name] = folderEntry{mode: mode, content: string(body)}
+		}
 	}
 	return out
 }
@@ -210,6 +234,9 @@ func ignoreAbsent(err error) error {
 
 // Every pair of edits is made around every step between them, and every Git form follows.
 func TestWorkerFolderStaysAsTheWorkerLeftIt(t *testing.T) {
+	if testing.Short() {
+		t.Skip("full edit matrix runs with -short=false")
+	}
 	for _, kind := range []string{"materialized", "mounted"} {
 		t.Run(kind, func(t *testing.T) { verifyWorkerFolder(newWorkerFolder(t, kind == "mounted")) })
 	}

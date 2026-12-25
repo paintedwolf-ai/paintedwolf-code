@@ -12,8 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
-// GitExecutor executes host repository operations against a view's private Git state and syncs
-// working-tree mutations. It never reaches a remote: Git refuses every transport it runs.
+// GitExecutor executes host repository operations against a view's private Git state.
+// It never reaches a remote: Git refuses every transport it runs.
 type GitExecutor struct {
 	mgr    *Manager
 	viewID string

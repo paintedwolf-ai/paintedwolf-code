@@ -3,15 +3,15 @@ id: GIT_OBJECTS_NOT_KEPT
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.command, paintedwolf.git_check_failed, paintedwolf.git_check_not_confined, paintedwolf.git_check_timed_out, paintedwolf.git_command_succeeded, paintedwolf.git_files_not_taken_over, paintedwolf.git_head, paintedwolf.git_objects_not_copied, paintedwolf.git_repository, paintedwolf.git_repository_unreadable, paintedwolf.git_store_failed, paintedwolf.git_too_many_loose_objects, paintedwolf.git_too_many_pack_files, paintedwolf.git_too_many_ref_name_parts, paintedwolf.git_too_many_refs, paintedwolf.limit, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.command, paintedwolf.git_check_failed, paintedwolf.git_check_not_confined, paintedwolf.git_check_timed_out, paintedwolf.git_command_succeeded, paintedwolf.git_head, paintedwolf.git_objects_not_copied, paintedwolf.git_repository, paintedwolf.git_repository_unreadable, paintedwolf.git_store_failed, paintedwolf.git_too_many_loose_objects, paintedwolf.git_too_many_pack_files, paintedwolf.git_too_many_ref_name_parts, paintedwolf.git_too_many_refs, paintedwolf.limit, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "GIT_OBJECTS_NOT_KEPT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:git
 message: The application could not keep everything this Git command wrote
-what: '{% if paintedwolf.git_command_succeeded %}{{ paintedwolf.command }} took effect{% if paintedwolf.git_head %}; the repository is at commit {{ paintedwolf.git_head }}{% endif %}. {% endif %}{% if paintedwolf.git_objects_not_copied %}The application could not copy the objects of {% if paintedwolf.git_repository %}the repository in {{ paintedwolf.git_repository }}{% else %}the repository{% endif %} to its own store.{% endif %}{% if paintedwolf.git_files_not_taken_over %}{% if paintedwolf.git_objects_not_copied %} {% endif %}The application could not take over every file the command changed.{% endif %}'
+what: '{% if paintedwolf.git_command_succeeded %}{{ paintedwolf.command }} took effect{% if paintedwolf.git_head %}; the repository is at commit {{ paintedwolf.git_head }}{% endif %}. {% endif %}{% if paintedwolf.git_objects_not_copied %}The application could not copy the objects of {% if paintedwolf.git_repository %}the repository in {{ paintedwolf.git_repository }}{% else %}the repository{% endif %} to its own store.{% endif %}'
 cause: '{% if paintedwolf.git_objects_not_copied %}{% if paintedwolf.git_too_many_refs %}The repository’s .git/refs folder holds more than {{ paintedwolf.limit }} entries.{% else %}{% if paintedwolf.git_too_many_ref_name_parts %}A path in the repository’s .git/refs folder has more than {{ paintedwolf.limit }} parts separated by slashes.{% else %}{% if paintedwolf.git_too_many_loose_objects %}The repository holds more than {{ paintedwolf.limit }} unpacked objects.{% else %}{% if paintedwolf.git_too_many_pack_files %}The repository’s .git/objects/pack folder holds more than {{ paintedwolf.limit }} files.{% else %}{% if paintedwolf.git_check_timed_out %}The check of the repository’s history did not end in time. The repository itself may be sound.{% else %}{% if paintedwolf.git_check_not_confined %}The sandbox for the check of the repository’s history did not start. The repository itself may be sound.{% else %}{% if paintedwolf.git_check_failed %}Git’s check of the repository’s objects and index ended with an error. An object or the index may be missing or damaged.{% else %}{% if paintedwolf.git_store_failed %}The application’s own store could not be read or written. The repository itself may be sound.{% else %}{% if paintedwolf.git_repository_unreadable %}A file in the repository’s .git folder could not be read, or does not hold what Git writes there.{% else %}The cause is not known.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% else %}The cause is not known. The repository’s objects are kept.{% endif %}'
-why: '{% if paintedwolf.git_objects_not_copied %}Commits that are only in this repository cannot be handed over until they are copied.{% endif %}{% if paintedwolf.git_files_not_taken_over %}{% if paintedwolf.git_objects_not_copied %} {% endif %}Files that were not taken over are missing from what is handed over.{% endif %}'
+why: '{% if paintedwolf.git_objects_not_copied %}Commits that are only in this repository cannot be handed over until they are copied.{% endif %}'
 fix: '{% if paintedwolf.git_command_succeeded %}Do not run {{ paintedwolf.command }} again. {% endif %}Keep the files as they are, and report the result with this message instead of running more Git commands that write.'
 instead: Continue with work that needs no further commit.
 x-paintedwolf-scenarios:
@@ -19,10 +19,6 @@ x-paintedwolf-scenarios:
     vars: {tool: command, command: git commit, git_command_succeeded: true, git_head: 0123456789abcdef0123456789abcdef01234567, git_objects_not_copied: true}
   - id: cause-unknown-and-command-failed
     vars: {tool: command, command: git merge, git_command_succeeded: false, git_objects_not_copied: true}
-  - id: files-not-taken-over
-    vars: {tool: command, command: git stash, git_command_succeeded: true, git_head: 0123456789abcdef0123456789abcdef01234567, git_files_not_taken_over: true}
-  - id: neither-files-nor-objects
-    vars: {tool: command, command: git switch, git_command_succeeded: true, git_head: 0123456789abcdef0123456789abcdef01234567, git_files_not_taken_over: true, git_objects_not_copied: true, git_store_failed: true}
   - id: command-in-another-repository
     vars: {tool: command, command: git commit, git_command_succeeded: true, git_repository: /work/project, git_objects_not_copied: true, git_check_failed: true}
   - id: check-out-of-time
