@@ -165,7 +165,7 @@ func (c *TreeStores) Good(s store, p string) {
 func TestRootPhysicalDirSingleOwner(t *testing.T) {
 	t.Parallel()
 	files := map[string]string{
-		"internal/sourcecatalog/places.go": `package sourcecatalog
+		"lycaon/internal/sourcecatalog/places.go": `package sourcecatalog
 
 type PhysicalDir string
 
