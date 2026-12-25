@@ -6,8 +6,10 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -59,6 +61,8 @@ func (w *removalWorld) RejectOverlay(_ context.Context, _, id, _ string) (api.Ov
 // A forced removal succeeds only once nothing uses the folder. Otherwise it
 // names what is left.
 func TestForcedRemovalEndsWorkOrNamesIt(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	t.Cleanup(func() { guidance.SetGuidanceRenderer(nil) })
 	refused := errors.New("refused")
 	for _, tc := range []struct {
 		name          string
