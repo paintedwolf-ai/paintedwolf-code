@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -95,7 +96,7 @@ func TestRestartInvalidationDoesNotReusePreviousProcessSequence(t *testing.T) {
 
 	// Fixed timestamps isolate process-local invalidation sequencing from ctime/mtime bumps.
 	fixedStamp := func(info os.FileInfo) FileStamp {
-		dev, ino := fileIdentity(info)
+		dev, ino, _ := fspath.StatDevIno(info)
 		return FileStamp{
 			Modified: origInfo.ModTime().UnixNano(),
 			Changed:  origInfo.ModTime().UnixNano(),

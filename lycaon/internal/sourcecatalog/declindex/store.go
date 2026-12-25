@@ -844,5 +844,6 @@ func (s *Store) bindDatabaseFile(ctx context.Context, db *sql.DB) {
 	}
 	s.mu.Lock()
 	s.coverage = nil
+	s.verifiedPathSeq = nil
 	s.mu.Unlock()
 }
