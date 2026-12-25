@@ -64,6 +64,7 @@ func TestReadDatabaseFrameTellsFailureFromNone(t *testing.T) {
 		{name: "profile without commands", profile: reading},
 		{name: "session without a project", change: func(_ *Service, _ *frameStore, s *api.Session) { s.ProjectID = "" }},
 		{name: "host without databases", change: func(m *Service, _ *frameStore, _ *api.Session) { m.databases = nil }},
+		{name: "projects without a registry", change: func(m *Service, _ *frameStore, _ *api.Session) { m.projects = fakeProjects{} }},
 		{name: "mode unreadable", err: true, change: func(_ *Service, s *frameStore, _ *api.Session) { s.failMode = refused }},
 		{name: "folder name unreadable", err: true, change: func(_ *Service, s *frameStore, _ *api.Session) { s.failName = refused }},
 		{name: "worktree unreadable", err: true, change: func(_ *Service, s *frameStore, _ *api.Session) { s.failBinding = refused }},
@@ -111,6 +112,10 @@ func TestReadDatabaseFrameTellsFailureFromNone(t *testing.T) {
 			}
 			if known := service.DatabaseFrame(t.Context(), sess, profile); (known != nil) != tc.has {
 				t.Errorf("a caller without errors gets a frame %t, want %t", known != nil, tc.has)
+			}
+			foreign := &api.WorkerTask{ID: "foreign", Attempt: 1, Status: api.WorkerStatusRunning}
+			if service.InvestigationFrame(t.Context(), sess, profile, foreign) != nil {
+				t.Error("a job that this session does not hold gets a frame")
 			}
 		})
 	}
