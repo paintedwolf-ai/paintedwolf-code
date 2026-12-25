@@ -67,7 +67,7 @@ func (s *supervisor) serveNotifications(listener int) {
 			}
 			return
 		}
-		// The performer serves one name-creating call at a time, so answering
+		// The performer decides one name-creating call at a time, so answering
 		// those here costs no concurrency and saves waking another thread;
 		// socket calls, which can wait on the network, run beside the loop.
 		if isPathCall(n.Nr) || metadatacall.Observes(uint32(n.Nr)) {
@@ -111,6 +111,9 @@ func (s *supervisor) perform(listener int, n seccompNotif) (int64, unix.Errno, b
 	}
 	if isPathCall(n.Nr) {
 		return s.performPath(target, n)
+	}
+	if isDirListCall(n.Nr) {
+		return s.performDirList(target, n)
 	}
 	fd := int(int32(n.Args[0]))
 	sock, err := unix.PidfdGetfd(target.pidfd, fd, 0)

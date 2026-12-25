@@ -63,6 +63,11 @@ type pathCall struct {
 	Notification uint64 `json:"notification,omitempty"`
 	// Caller is the calling process, echoed back so a refusal names it.
 	Caller int `json:"caller,omitempty"`
+	// Thread is the calling thread; it is in one call at a time.
+	Thread int `json:"thread,omitempty"`
+	// Watched reports that a handle on the calling process follows the
+	// directories, for a call that may outlast it.
+	Watched bool `json:"watched,omitempty"`
 }
 
 // slots places the received directories at the positions of the call's
@@ -115,6 +120,8 @@ type pathResult struct {
 	Refusal *Refusal `json:"refusal,omitempty"`
 	// Caller echoes the call's caller.
 	Caller int `json:"caller,omitempty"`
+	// wait is the FIFO whose other end the call still has to wait for.
+	wait *fifoOpen
 }
 
 // maxPathMessage bounds one request: two paths, a symlink target, and fields.
@@ -233,7 +240,24 @@ func servePathCalls(fd int) error {
 	}
 	floors := newCreationFloors(fs)
 	listener := -1
-	oob := make([]byte, unix.CmsgSpace(4*2))
+	// reply answers a call and acknowledges it to the supervisor. It reports
+	// false when the call ended meanwhile, which its caller restarts.
+	reply := func(call pathCall, result pathResult, opened int) bool {
+		delivered := true
+		result.Caller, result.Notification = call.Caller, call.Notification
+		if call.Notification != 0 && listener >= 0 && result.Refusal == nil {
+			delivered = answerKernel(listener, call, result, opened)
+			opened = -1
+		}
+		raw, err := json.Marshal(result)
+		if err != nil || !sendPathReply(fd, raw, opened) {
+			_ = unix.Shutdown(fd, unix.SHUT_RDWR)
+		}
+		return delivered
+	}
+	waits := newFIFOWaits(reply)
+	defer waits.close()
+	oob := make([]byte, unix.CmsgSpace(4*3))
 	for {
 		n, oobn, ok := recvPathCall(fd, buf, oob)
 		if !ok {
@@ -246,6 +270,12 @@ func servePathCalls(fd int) error {
 			listener = dirs[0]
 			continue
 		}
+		caller := -1
+		if decoded && call.Watched {
+			if decoded = len(dirs) == call.Dirs+1; decoded {
+				caller, dirs = dirs[call.Dirs], dirs[:call.Dirs]
+			}
+		}
 		result, opened := pathResult{Errno: int(unix.EINVAL)}, -1
 		if decoded && call.Dirs == len(dirs) {
 			if slots, ok := call.slots(dirs); ok {
@@ -255,22 +285,19 @@ func servePathCalls(fd int) error {
 		for _, dir := range dirs {
 			_ = unix.Close(dir)
 		}
-		result.Caller, result.Notification = call.Caller, call.Notification
-		if call.Notification != 0 && listener >= 0 && result.Refusal == nil {
-			if !answerKernel(listener, call, result, opened) {
-				undoInterruptedCreate(call, opened)
-			}
-			if opened >= 0 {
-				_ = unix.Close(opened)
-				opened = -1
-			}
+		waits.supersede(call, result.wait)
+		if result.wait != nil {
+			waits.begin(call, result.wait, caller)
+			continue
 		}
-		reply, err := json.Marshal(result)
-		if err != nil {
-			return fmt.Errorf("performer reply: %w", err)
+		if caller >= 0 {
+			_ = unix.Close(caller)
 		}
-		if !sendPathReply(fd, reply, opened) {
-			return nil
+		if !reply(call, result, opened) {
+			undoInterruptedCreate(call, opened)
+		}
+		if opened >= 0 {
+			_ = unix.Close(opened)
 		}
 	}
 }
@@ -293,11 +320,7 @@ func sendPathReply(fd int, reply []byte, opened int) bool {
 	if opened >= 0 {
 		rights = unix.UnixRights(opened)
 	}
-	err := unix.Sendmsg(fd, reply, rights, nil, 0)
-	if opened >= 0 {
-		_ = unix.Close(opened)
-	}
-	return err == nil
+	return unix.Sendmsg(fd, reply, rights, nil, 0) == nil
 }
 
 // answerKernel completes the pending call: an opened descriptor is installed

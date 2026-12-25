@@ -4,6 +4,8 @@ package linuxsandbox
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -14,7 +16,7 @@ import (
 func TestPathCallFramesRoundTrip(t *testing.T) {
 	for _, op := range []string{callOpen, callMkdir, callMknod, callSymlink, callLink, callRename, callUnlink, callTruncate, callListener, callSessionBind, callMetadata} {
 		want := pathCall{Op: op, Absolute: 2, Dirs: 2, Mode: 0o644, Umask: 0o22, Flags: 1 << 40,
-			Dev: 7, Resolve: 3, Notification: 1<<63 + 5, Caller: 4242, Path: "a", NewPath: "b/c", Content: ""}
+			Dev: 7, Resolve: 3, Notification: 1<<63 + 5, Caller: 4242, Thread: 4243, Watched: true, Path: "a", NewPath: "b/c", Content: ""}
 		raw, err := encodePathCall(want)
 		testutil.FailErr(t, "encodePathCall failed", err)
 		got, err := decodePathCall(raw)
@@ -43,7 +45,7 @@ func TestPathCallFramesRefuseMalformedInput(t *testing.T) {
 		name string
 		at   int
 		b    byte
-	}{{"op zero", 0, 0}, {"op unknown", 0, byte(len(callOps))}, {"dirs", 2, 3}, {"reserved", 3, 1}, {"caller", 51, 0xff}} {
+	}{{"op zero", 0, 0}, {"op unknown", 0, byte(len(callOps))}, {"dirs", 2, 3}, {"watched", 3, 2}, {"caller", 51, 0xff}, {"thread", 59, 0xff}} {
 		b := append([]byte{}, raw...)
 		b[mutate.at] = mutate.b
 		bad[mutate.name] = b
@@ -78,5 +80,56 @@ func TestFloorsArriveWholeAtAnySize(t *testing.T) {
 		}
 		_ = unix.Close(pair[0])
 		_ = unix.Close(pair[1])
+	}
+}
+
+func TestAbandonFailedReleaserDoesNotMarkOtherWaitsReleased(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "ro-fifo")
+	testutil.FailErr(t, "mkfifo", unix.Mkfifo(fifo, 0o444))
+	testutil.FailErr(t, "chmod", os.Chmod(fifo, 0o444))
+	handle := -1
+	var dev, ino uint64 = 1, 2
+	if os.Geteuid() != 0 {
+		fd, err := unix.Open(fifo, unix.O_PATH|unix.O_CLOEXEC, 0)
+		testutil.FailErr(t, "open fifo path", err)
+		defer func() { _ = unix.Close(fd) }()
+		var st unix.Stat_t
+		testutil.FailErr(t, "fstat fifo", unix.Fstat(fd, &st))
+		handle, dev, ino = fd, st.Dev, st.Ino
+	}
+	ended1, err := unix.Eventfd(0, unix.EFD_NONBLOCK|unix.EFD_CLOEXEC)
+	testutil.FailErr(t, "eventfd1", err)
+	defer func() { _ = unix.Close(ended1) }()
+	ended2, err := unix.Eventfd(0, unix.EFD_NONBLOCK|unix.EFD_CLOEXEC)
+	testutil.FailErr(t, "eventfd2", err)
+	defer func() { _ = unix.Close(ended2) }()
+
+	w := newFIFOWaits(func(pathCall, pathResult, int) bool { return true })
+	wait1 := &fifoWait{
+		fifoOpen: &fifoOpen{handle: handle, flags: unix.O_RDONLY, dev: dev, ino: ino},
+		call:     pathCall{Thread: 1},
+		opened:   -1,
+		releaser: -1,
+		ended:    ended1,
+	}
+	wait2 := &fifoWait{
+		fifoOpen: &fifoOpen{handle: handle, flags: unix.O_RDONLY, dev: dev, ino: ino},
+		call:     pathCall{Thread: 2},
+		opened:   -1,
+		releaser: -1,
+		ended:    ended2,
+	}
+	w.threads[1] = wait1
+	w.threads[2] = wait2
+
+	w.mu.Lock()
+	w.abandon(wait1)
+	w.mu.Unlock()
+
+	if wait2.released {
+		t.Fatal("other wait was marked released after releaser open failed")
+	}
+	if len(w.releasing) != 0 {
+		t.Fatalf("releasing map has %d entries after releaser open failed, want 0", len(w.releasing))
 	}
 }

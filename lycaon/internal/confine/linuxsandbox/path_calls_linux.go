@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -100,8 +101,13 @@ func (s *supervisor) performPath(target *targetProcess, n seccompNotif) (int64, 
 		return 0, unix.EINTR, true
 	}
 	// The performer executes the call inside the sandbox's filesystem view.
-	call.Notification, call.Caller = target.id, target.pid
-	if err := performer.forward(call, dirs); err != nil {
+	call.Notification, call.Caller, call.Thread = target.id, target.pid, int(n.PID)
+	handles := dirs
+	if call.Op == callOpen && mayWait(call.Flags) {
+		call.Watched = true
+		handles = append(slices.Clone(dirs), target.pidfd)
+	}
+	if err := performer.forward(call, handles); err != nil {
 		return 0, unix.EACCES, false
 	}
 	return 0, errAnswered, true
