@@ -960,8 +960,10 @@ func TestSentContinuationClearsAfterRestartAtEachStep(t *testing.T) {
 			_, err = mgr.Chats.Drafts.Send(ctx, sess.ID, draft.Revision)
 			testutil.FailErr(t, "send draft into running turn", err)
 
-			// Also queue a recovery prompt to verify recovery preserves its continuation mark.
-			recRow, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "Keep going", promptinput.Input{
+			// Also queue a recovery prompt in an idle session to verify recovery preserves its continuation mark.
+			recSess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create recovery session", err)
+			recRow, _, err := mgr.Submissions.AdmitPrompt(ctx, recSess.ID, uuid.NewString(), "Keep going", promptinput.Input{
 				TurnKind:     turnkind.Recovery,
 				Text:         "Keep going",
 				Continuation: true,
