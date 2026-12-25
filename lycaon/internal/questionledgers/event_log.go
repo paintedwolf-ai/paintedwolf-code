@@ -192,16 +192,23 @@ func LookupVisibilityBasisTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerE
 // session that may see it. Recording the same event again changes nothing, not
 // even its audience.
 func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) error {
+	_, err := AppendNewEventTx(ctx, tx, in)
+	return err
+}
+
+// AppendNewEventTx is AppendEventTx for a caller that acts on an event once: it
+// reports whether the event was not recorded before.
+func AppendNewEventTx(ctx context.Context, tx *sql.Tx, in EventInput) (bool, error) {
 	if tx == nil {
-		return errors.New("questionledgers: transaction required")
+		return false, errors.New("questionledgers: transaction required")
 	}
 	spec, err := validateEventInput(&in)
 	if err != nil {
-		return err
+		return false, err
 	}
 	epoch, err := CurrentEpochTx(ctx, tx)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	var recorded int64
@@ -211,18 +218,18 @@ func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) error {
 		epoch, in.Kind, in.TaskID, in.Round, in.SourceRecordID,
 	).Scan(&recorded)
 	if err == nil {
-		return nil
+		return false, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("look up a recorded event: %w", err)
+		return false, fmt.Errorf("look up a recorded event: %w", err)
 	}
 
 	visibleSessions, err := resolveEventAudienceTx(ctx, tx, spec, in)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if len(visibleSessions) == 0 {
-		return fmt.Errorf("questionledgers: no authoritative audience for %s (task=%q)", in.Kind, in.TaskID)
+		return false, fmt.Errorf("questionledgers: no authoritative audience for %s (task=%q)", in.Kind, in.TaskID)
 	}
 
 	ts := in.CreatedAt.UTC()
@@ -242,11 +249,11 @@ func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) error {
 		createdAt,
 	)
 	if err != nil {
-		return fmt.Errorf("insert event_log: %w", err)
+		return false, fmt.Errorf("insert event_log: %w", err)
 	}
 	globalSeq, err := res.LastInsertId()
 	if err != nil {
-		return fmt.Errorf("event_log last insert id: %w", err)
+		return false, fmt.Errorf("event_log last insert id: %w", err)
 	}
 
 	allBases := CatalogPermissionBases()
@@ -256,33 +263,33 @@ func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) error {
 		// and survives SQL kind filters and restarts.
 		for _, bk := range allBases {
 			if _, err := EnsureVisibilityBasisTx(ctx, tx, sessionID, epoch, bk); err != nil {
-				return err
+				return false, err
 			}
 		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO event_log_audience (global_seq, session_id) VALUES (?, ?)`,
 			globalSeq, sessionID,
 		); err != nil {
-			return fmt.Errorf("insert event_log_audience: %w", err)
+			return false, fmt.Errorf("insert event_log_audience: %w", err)
 		}
 
 		// Advance every materialized visibility basis for (sessionID, epoch)
 		// whose basis_key includes spec.PermissionKind.
 		bases, err := listVisibilityBasesTx(ctx, tx, sessionID, epoch)
 		if err != nil {
-			return err
+			return false, err
 		}
 		for _, b := range bases {
 			if !basisContainsPermission(b.basisKey, spec.PermissionKind) {
 				continue
 			}
 			if err := allocateVisibleSeqTx(ctx, tx, b.visibleEpoch, globalSeq); err != nil {
-				return err
+				return false, err
 			}
 		}
 	}
 
-	return nil
+	return true, nil
 }
 
 // AttachScanAudienceTx shows the recorded completion of a scan to a session that
