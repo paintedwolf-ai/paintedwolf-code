@@ -44,6 +44,7 @@ func savedSocket(t *testing.T, state socketState) hitl.ApprovalSocketTarget {
 	testutil.FailErr(t, "capture service", err)
 	t.Cleanup(owner.Close)
 	switch state {
+	case socketLive:
 	case socketGone:
 		testutil.FailErr(t, "remove service", os.Remove(link))
 	case socketRepointed:
@@ -70,6 +71,7 @@ func TestSavedSocketApprovalListsEverySocketInItsState(t *testing.T) {
 		for _, state := range set {
 			subject.Targets = append(subject.Targets, savedSocket(t, state))
 			switch state {
+			case socketLive:
 			case socketGone:
 				gone++
 			case socketRepointed:
