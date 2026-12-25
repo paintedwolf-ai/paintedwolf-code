@@ -9,7 +9,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
-	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 var (
