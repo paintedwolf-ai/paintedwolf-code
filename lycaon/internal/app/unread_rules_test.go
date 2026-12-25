@@ -39,7 +39,7 @@ func (p *interruptedProjects) Get(context.Context, string) (*project.Project, er
 // extensions cannot be read, and opens again with the first read that works.
 func TestApprovalRulesThatCannotBeReadCloseWhatTheyDecide(t *testing.T) {
 	root, projectDir := configlayout.FindModuleRoot(), t.TempDir()
-	projects := &interruptedProjects{known: &project.Project{ID: "project-1", Roots: []project.Root{{Path: projectDir}}}}
+	projects := &interruptedProjects{known: &project.Project{ID: "project-1", Roots: []project.Root{{Path: projectDir, IsPrimary: true}}}}
 	stock := extpackstest.StockCatalog(t)
 	rules := catalog.New(nil)
 	t.Cleanup(rules.Stop)
