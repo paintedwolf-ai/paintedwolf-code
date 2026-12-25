@@ -12,12 +12,18 @@ The upstream license and source notices remain in the module directory.
 The upstream Git ignore files are omitted so all module files remain visible
 to this repository.
 
-The source modifications are recorded in [gotreesitter.patch](gotreesitter.patch).
+The copy itself is the record of the modifications; compare it with the released
+module to see them. `ParserRevision` in
+[`revision.go`](../lycaon/internal/tsparse/revision.go) holds a digest of the
+copy, and a test asks for the new value after each change to it.
+
 Swift recovery must inspect erroneous `if_statement` and `while_statement`
 parents even when those statement nodes exist. Otherwise, an optional-binding
 condition can absorb its body as a trailing closure and prevent recovery of the
 complete source. The existing recovery pass reparses with synthetic parentheses
-and remaps the tree to the original source coordinates.
+and remaps the tree to the original source coordinates. It also separates several
+conditions at their commas, leaves a statement alone whose parent is damaged, and
+repairs an `if` that recovery kept without its enclosing body.
 
 The PowerShell grammar requires a statement in its program production, rejecting
 valid scripts containing only comments or whitespace. The local compatibility
@@ -37,12 +43,17 @@ many blank lines takes time that grows with the square of its length and runs
 far past the parse timeout. The tokens stay the same; `lexer_test.go` compares
 both ways.
 
+`ImportRef` names its kind with a type, and the generated language data also holds
+the extensions of prose languages. `cmd/ts2go` checks the bounds of the tables
+that it reads.
+
 The host regression fixtures are in
 [`swift_test.go`](../lycaon/internal/syntaxhealth/swift_test.go) and its adjacent
 `testdata/swift/` directory. They retain the original source bytes.
 
 To update this dependency, replace the module directory with the verified source
-of the selected release and review whether the patch is still needed. Update
+of the selected release, and bring over each modification that is still needed.
+Update
 `lycaon/go.mod`, its module checksums, and this record together. Run the source
 parser regression suites and the repository closeout checks through `./task`.
 When an upstream release includes the correction, remove the local replacement

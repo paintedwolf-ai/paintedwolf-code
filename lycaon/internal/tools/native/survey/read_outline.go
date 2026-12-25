@@ -56,6 +56,7 @@ type ReadResponse struct {
 	Language          string                         `json:"language,omitempty"`
 	LogDigest         *logoutline.Digest             `json:"log_digest,omitempty"`
 	Parses            *bool                          `json:"parses,omitempty"`
+	UnreadFromLine    int                            `json:"unread_from_line,omitempty"`
 	Errors            []fileoutline.SyntaxDiagnostic `json:"errors,omitempty"`
 	ParseFailure      *tsparse.Failure               `json:"parse_failure,omitempty"`
 	Diagnostics       *repomap.Diagnostics           `json:"diagnostics,omitempty"`
@@ -83,6 +84,7 @@ func OutlineResponse(path string, outline fileoutline.Result) (ReadResponse, err
 			resp.Symbols = append(resp.Symbols, readOutlineSymbol{Kind: sym.Kind, Name: sym.Name, Line: sym.Line})
 		}
 		resp.Parses = outline.Parses
+		resp.UnreadFromLine = outline.FaultLine
 		resp.Errors = outline.Errors
 		resp.Diagnostics = outline.Diagnostics
 		resp.ParseFailure = outline.ParseFailure
@@ -133,11 +135,11 @@ func symbolOutlineSummary(path string, outline fileoutline.Result, large bool) s
 			path,
 		)
 	}
-	if outline.Parses != nil && !*outline.Parses && len(outline.Errors) > 0 {
-		summary += fmt.Sprintf(
-			"; Parse: %d tree-sitter syntax error(s), first at line %d — see errors[] (informational; build/verify is authoritative)",
-			len(outline.Errors), outline.Errors[0].Row,
-		)
+	if part := outline.ReadInPart(); part != "" {
+		summary += "; " + part
+	}
+	if len(outline.Errors) > 0 {
+		summary += fmt.Sprintf(" (%d syntax errors in errors[]; build/verify is authoritative)", len(outline.Errors))
 	}
 	return summary
 }

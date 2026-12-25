@@ -45,7 +45,16 @@ type Result struct {
 	Definitions []repomap.DefinitionSpan `json:"-"`
 	// FaultLine is where the tree of the file first lacks text, for any grammar,
 	// also one that Parses says nothing about. 0 means nowhere.
-	FaultLine int `json:"-"`
+	FaultLine int `json:"unread_from_line,omitempty"`
+}
+
+// ReadInPart says that symbols can be missing, and from which line on. It is
+// empty for a file that was read whole.
+func (r Result) ReadInPart() string {
+	if r.FaultLine == 0 {
+		return ""
+	}
+	return fmt.Sprintf("read in part: something at line %d could not be read, so declarations from there on can be missing", r.FaultLine)
 }
 
 var regexOutlinePatterns = []struct {

@@ -148,5 +148,9 @@ func CancellationFailure(ctx context.Context, language string, sourceBytes int) 
 		language = "unknown"
 	}
 	reason, cause := contextStop(ctx)
-	return &Failure{Reason: reason, Language: language, SourceBytes: sourceBytes, Detail: cause.Error(), Cause: cause}
+	failure := &Failure{Reason: reason, Language: language, SourceBytes: sourceBytes, Detail: cause.Error(), Cause: cause}
+	if own := budgetOf(ctx); own.limit > 0 {
+		failure.TimeoutMS, failure.ElapsedMS = own.limit.Milliseconds(), time.Since(own.start).Milliseconds()
+	}
+	return failure
 }

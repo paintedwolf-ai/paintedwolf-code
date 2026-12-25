@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tsparse"
@@ -37,29 +36,34 @@ func earliest(lines ...int) int {
 	return first
 }
 
-func faultLine(w *treeWalk, tree *gotreesitter.Tree) int {
-	if !tree.RootNode().HasErrorOrMissing() {
-		return 0
-	}
-	pending, lineEnds := []*gotreesitter.Node{tree.RootNode()}, 0
-	for len(pending) > 0 {
-		node := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		switch {
-		case syntaxhealth.OnlyLineEnd(node, w.lang, w.src):
-			lineEnds++
-		case node.IsError() || node.IsMissing():
-			return int(node.StartPoint().Row) + 1
+// startBudget loads what all files of a language share, and starts the time for
+// one of them.
+func startBudget(ctx context.Context, entry grammars.LangEntry) (within context.Context, stop context.CancelFunc, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = analysisPanic(entry.Name, 0, recovered)
 		}
-		behind := len(pending)
-		pending = slices.AppendSeq(pending, w.children(node))
-		slices.Reverse(pending[behind:])
+	}()
+	if entry.Name == "markdown" { // read without its grammar
+		return tsparse.WithBudget(ctx, nil, tsparse.Analysis)
 	}
-	if lineEnds == 0 {
-		// The tree knows of a fault that no node shows.
-		return int(tree.RootNode().StartPoint().Row) + 1
+	return tsparse.WithBudget(ctx, defaultTaggerCache.slot(entry).language, tsparse.Analysis)
+}
+
+// readFacts reads one text and its facts in one budget. The caller releases the
+// reading, also with an error.
+func readFacts(ctx context.Context, entry grammars.LangEntry, src []byte) (syntaxhealth.Reading, TreeFacts, error) {
+	ctx, stop, err := startBudget(ctx, entry)
+	if err != nil {
+		return syntaxhealth.Reading{}, TreeFacts{}, err
 	}
-	return 0
+	defer stop()
+	read := syntaxhealth.Read(ctx, entry, src, tsparse.Analysis)
+	if failure := read.Report.Failure; failure != nil {
+		return read, TreeFacts{}, failure
+	}
+	facts, err := factsOf(ctx, entry, read)
+	return read, facts, err
 }
 
 // factsOf borrows a live, exclusively held reading for the duration of the
@@ -114,10 +118,7 @@ func (s *taggerSlot) extract(ctx context.Context, name string, read syntaxhealth
 	}
 	w := newTreeWalk(ctx, name, read.Tree, src)
 	tags, unnamed := tagTreeWithQuery(w, s.query, read.Tree)
-	facts := TreeFacts{HasTagger: true, Tags: tags, Health: read.Report, FaultLine: earliest(faultLine(w, read.Tree), unnamed)}
-	for _, diagnostic := range read.Report.Diagnostics {
-		facts.FaultLine = earliest(facts.FaultLine, diagnostic.Row)
-	}
+	facts := TreeFacts{HasTagger: true, Tags: tags, Health: read.Report, FaultLine: earliest(read.FaultLine, unnamed)}
 	facts.Definitions = definitionSpans(facts.Tags, len(read.Source))
 	return facts, tsparse.CancellationFailure(ctx, name, len(read.Source))
 }

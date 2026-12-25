@@ -1,7 +1,6 @@
 package projectsource
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,9 +15,11 @@ import (
 	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
-// declarationRules counts the changes to the code that turns query matches into
-// declarations: which matches count, and the name, kind and line of each.
-const declarationRules = 6
+// declarationRules counts the changes to what a grammar is given to read and to
+// what is taken from its matches: the corrections of a text, the language of a
+// script and embedded_scripts in grammars.yaml, which matches count, and the
+// name, kind and line of each.
+const declarationRules = 7
 
 // declarationVersion names everything that decides a stored declaration, so a
 // build that would answer differently does not read the rows of another one.
@@ -98,20 +99,8 @@ func contentDeclarations(ctx context.Context, relPath string, content []byte) (s
 	}
 	analysis := fileoutline.AnalyzeText(ctx, relPath, content)
 	symbols, err = sourceSymbolsFromAnalysis(analysis)
-	switch {
-	case err != nil:
-	case analysis.Parses != nil && !*analysis.Parses:
-		broken = syntaxError(analysis.Errors)
-	case analysis.FaultLine > 0:
-		broken = fmt.Errorf("a part at line %d could not be read", analysis.FaultLine)
+	if part := analysis.ReadInPart(); err == nil && part != "" {
+		broken = errors.New(part)
 	}
 	return symbols, broken, err
-}
-
-func syntaxError(diagnostics []fileoutline.SyntaxDiagnostic) error {
-	if len(diagnostics) == 0 {
-		return errors.New("syntax error")
-	}
-	first := diagnostics[0]
-	return fmt.Errorf("%s at line %d", cmp.Or(first.Kind, "syntax error"), first.Row)
 }
