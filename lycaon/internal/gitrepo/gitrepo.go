@@ -318,12 +318,6 @@ func GitDirFromPointer(root, contents string) string {
 	return resolveAgainst(root, path)
 }
 
-// readCommonDir resolves the shared git directory for gitDir, or "" when it does not
-// resolve: gitDir itself would then name a config the repository does not read.
-func readCommonDir(gitDir string) string {
-	return SharedGitDir(readRegistryDir(gitDir))
-}
-
 // SharedGitDir returns the directory that holds the storage of a Git directory: the one
 // it is linked to, or itself.
 func SharedGitDir(gitDir string) string {
