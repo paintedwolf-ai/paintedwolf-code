@@ -288,9 +288,8 @@ func CatalogPermissionKinds() []string {
 	return out
 }
 
-// CanonicalBasis derives the canonical sorted basis key and permitted kind list
-// from EventCatalog for a caller's permission predicate. Returns ("", nil) when
-// no catalog event permission kind is allowed.
+// CanonicalBasis returns the key and the sorted kinds of the permissions that
+// allowed grants, or ("", nil) when it grants none.
 func CanonicalBasis(allowed func(permKind string) bool) (string, []string) {
 	var perms []string
 	for _, pk := range CatalogPermissionKinds() {
@@ -304,10 +303,8 @@ func CanonicalBasis(allowed func(permKind string) bool) (string, []string) {
 	return strings.Join(perms, ","), perms
 }
 
-// CatalogPermissionBases returns every non-empty canonical permission basis
-// derived dynamically from CatalogPermissionKinds so all effective reader
-// visibility projections are materialized and maintained deterministically
-// without hand-enumerated subsets.
+// CatalogPermissionBases returns the key of every combination of permissions a
+// reader can have.
 func CatalogPermissionBases() []string {
 	kinds := CatalogPermissionKinds()
 	n := len(kinds)

@@ -45,7 +45,6 @@ func TestHostRecordReadersAssemblyAndGuardFacts(t *testing.T) {
 	}
 	readers := questionReaders(store, reach)
 
-	// 1. Fresh session: workers_idle=met, scans_settled=met, user_input=met.
 	reqs, _, err := readers.Requirements(ctx, recordrelations.Request{})
 	testutil.FailErr(t, "read initial requirements", err)
 	got := map[string]string{}
@@ -56,7 +55,6 @@ func TestHostRecordReadersAssemblyAndGuardFacts(t *testing.T) {
 		t.Fatalf("initial requirements = %v, want all met", got)
 	}
 
-	// 2. Pending user input flips user_input to open.
 	setPendingFeedback(t, store, "coord-1", true)
 	reqs, _, err = readers.Requirements(ctx, recordrelations.Request{Equal: map[string]any{"kind": "user_input"}})
 	testutil.FailErr(t, "read user_input open", err)
@@ -64,8 +62,7 @@ func TestHostRecordReadersAssemblyAndGuardFacts(t *testing.T) {
 		t.Fatalf("user_input with pending feedback = %+v, want open", reqs)
 	}
 
-	// 3. Running worker flips workers_idle to open; terminal worker WITHOUT
-	// worker_outcome_deliveries stays open until delivery is acknowledged!
+	// A finished worker is not idle until its outcome was delivered.
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err = store.ExecContext(ctx, `
 		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, workspace_key, created_at)
