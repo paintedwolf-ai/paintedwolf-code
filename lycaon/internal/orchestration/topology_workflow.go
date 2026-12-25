@@ -40,10 +40,14 @@ func AdvancePhaseErrorFrom(err error) (string, bool) {
 	return strings.TrimSpace(advanceErr.fromPhase), true
 }
 
-func (o *OrchestratorImpl) advanceAfterTopologyRecord(ctx context.Context, runID, fallbackPhase string) error {
+func (o *OrchestratorImpl) advanceAfterTopologyRecord(ctx context.Context, runID string, state *runState, stage string) error {
 	fromPhase := strings.TrimSpace(o.workflowPhase(ctx, runID))
-	if fromPhase == "" {
-		fromPhase = strings.TrimSpace(fallbackPhase)
+	if fromPhase == "" && state != nil && stage != "" {
+		if phases := state.stagePhases[stage]; len(phases) == 1 {
+			for phase := range phases {
+				fromPhase = strings.TrimSpace(phase)
+			}
+		}
 	}
 	if _, err := o.workflows.Topology.TryAutoAdvance(ctx, runID); err != nil {
 		return &advancePhaseError{fromPhase: fromPhase, err: err}
@@ -83,5 +87,5 @@ func (o *OrchestratorImpl) markTopologyPatternComplete(
 	if err := o.workflows.Topology.RecordTopologyStages(ctx, runID, map[string]string{stage: output}, designForkCriterion); err != nil {
 		return err
 	}
-	return o.advanceAfterTopologyRecord(ctx, runID, state.stagePhases[stage])
+	return o.advanceAfterTopologyRecord(ctx, runID, state, stage)
 }
