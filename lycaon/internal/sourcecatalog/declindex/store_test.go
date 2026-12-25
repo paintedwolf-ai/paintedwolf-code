@@ -23,6 +23,8 @@ type testVersionedExtractor struct {
 
 func (e *testVersionedExtractor) ParserVersion() string { return e.version }
 
+func (e *testVersionedExtractor) Provides(context.Context, string, []byte) bool { return true }
+
 func (e *testVersionedExtractor) ExtractDeclarations(_ context.Context, _ string, content []byte) DeclarationExtraction {
 	var decls []ExtractedDeclaration
 	for idx, line := range strings.Split(string(content), "\n") {
@@ -63,7 +65,7 @@ func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {
 		t.Fatalf("unexpected v1 result: %+v", res1)
 	}
 
-	store, err := mgr.StoreFor("p1|r1", "p1", "r1", rootDir)
+	store, err := mgr.StoreFor(Tree{Key: "p1|r1", ProjectID: "p1", RootID: "r1", RootPath: rootDir})
 	testutil.FailErr(t, "StoreFor", err)
 
 	// 1. Overlapping v1 lease + v2 parser switch: v2 MUST wait until the active
@@ -117,7 +119,9 @@ func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {
 	cancel()
 	retireDone := make(chan struct{})
 	go func() {
-		mgr.ReleaseRoot(canceledCtx, rootDir)
+		if err := mgr.ReleaseRoot(canceledCtx, rootDir); err != nil {
+			t.Errorf("release root: %v", err)
+		}
 		close(retireDone)
 	}()
 
@@ -173,7 +177,7 @@ func TestStoreSuspendToReleaseUnlinkEscalation(t *testing.T) {
 	})
 	testutil.FailErr(t, "enumerate initial", err)
 
-	store2, err := mgr.StoreFor("p1|r1", "p1", "r1", rootDir)
+	store2, err := mgr.StoreFor(Tree{Key: "p1|r1", ProjectID: "p1", RootID: "r1", RootPath: rootDir})
 	testutil.FailErr(t, "StoreFor", err)
 	_, _, releaseLease2, err := store2.acquireDB(ctx, "v2")
 	testutil.FailErr(t, "acquire lease2", err)
@@ -192,7 +196,9 @@ func TestStoreSuspendToReleaseUnlinkEscalation(t *testing.T) {
 
 	releaseDone := make(chan struct{})
 	go func() {
-		mgr.ReleaseRoot(ctx, rootDir)
+		if err := mgr.ReleaseRoot(ctx, rootDir); err != nil {
+			t.Errorf("release root: %v", err)
+		}
 		close(releaseDone)
 	}()
 	testutil.WaitFor(t, "release escalated retireUnlink", func() bool {
@@ -213,7 +219,7 @@ func TestApplyUpdatesOlderGenerationCannotOverwriteNewer(t *testing.T) {
 	ctx := context.Background()
 	mgr := newTestManager(t)
 	rootDir := t.TempDir()
-	store, err := mgr.StoreFor("p1|r1", "p1", "r1", rootDir)
+	store, err := mgr.StoreFor(Tree{Key: "p1|r1", ProjectID: "p1", RootID: "r1", RootPath: rootDir})
 	testutil.FailErr(t, "StoreFor", err)
 
 	db, err := openDB(ctx, store.file)
@@ -229,7 +235,6 @@ func TestApplyUpdatesOlderGenerationCannotOverwriteNewer(t *testing.T) {
 		path:        "race.go",
 		revisionKey: "rev-2",
 		state:       DeclarationStateComplete,
-		verifiedSeq: 2,
 		writeGen:    gen2,
 		rows: []DeclarationRow{{
 			Name: "NewGen", FoldKey: "newgen", Kind: "function", Path: "race.go", Line: 1, Ordinal: 0, RevisionKey: "rev-2",
@@ -241,7 +246,6 @@ func TestApplyUpdatesOlderGenerationCannotOverwriteNewer(t *testing.T) {
 		path:        "race.go",
 		revisionKey: "rev-1",
 		state:       DeclarationStateComplete,
-		verifiedSeq: 1,
 		writeGen:    gen1,
 		rows: []DeclarationRow{{
 			Name: "OldGen", FoldKey: "oldgen", Kind: "function", Path: "race.go", Line: 1, Ordinal: 0, RevisionKey: "rev-1",
@@ -252,63 +256,44 @@ func TestApplyUpdatesOlderGenerationCannotOverwriteNewer(t *testing.T) {
 		t.Fatalf("older scan gen=%d should not have published over gen=%d, published=%v", gen1, gen2, published)
 	}
 
-	rows, _, _, err := queryPersisted(ctx, db, Query{}, nil, ".", nil)
+	rows, _, _, err := queryPersisted(ctx, db, Query{}, everyFile)
 	testutil.FailErr(t, "query after race", err)
 	if len(rows) != 1 || rows[0].Name != "NewGen" {
 		t.Fatalf("rows = %+v, want [NewGen] preserved against older scan", rows)
 	}
 }
 
-func TestCallerAdmitsFileBoundaryCacheOrderingAndSiblingRevocation(t *testing.T) {
-	scope := Scope{HumanAudience: true, IncludeHidden: true}
-	boundaryCache := make(map[string]bool)
+func everyFile(string) bool { return true }
 
-	// 1. Denied ancestor must never expose child paths to Admits.
-	exposed := false
-	gotCached := callerAdmitsFileWithBoundaryCache(
-		"denied_dir/secret.go", scope, nil,
-		func(rel string) bool {
-			exposed = true
-			return true
+func TestAdmissionAsksTheCallerEveryTimeAndThePolicyOnce(t *testing.T) {
+	mgr := newTestManager(t)
+	asked := map[string]int{}
+	leaves := map[string]int{}
+	admit := mgr.admission(Query{
+		Boundary: func(dir string) string {
+			asked[dir]++
+			if dir == "vendor" {
+				return "boundary"
+			}
+			return ""
 		},
-		func(dir string) bool { return dir != "denied_dir" },
-		nil,
-		boundaryCache,
-	)
-	if gotCached || exposed {
-		t.Fatalf("denied ancestor exposed child to Admits: gotCached=%v exposed=%v", gotCached, exposed)
-	}
-
-	// 2. Stateful AdmitsDir revoking between siblings must match uncached behavior.
-	okDirChecksCached := 0
-	okDirChecksUncached := 0
-	for _, rel := range []string{"ok_dir/a.go", "ok_dir/b.go", "ok_dir/c.go"} {
-		cRes := callerAdmitsFileWithBoundaryCache(rel, scope, nil,
-			func(string) bool { return true },
-			func(dir string) bool {
-				if dir == "ok_dir" {
-					okDirChecksCached++
-					return okDirChecksCached <= 1
-				}
-				return true
-			},
-			nil,
-			boundaryCache,
-		)
-		uRes := callerAdmitsFile(rel, scope, nil,
-			func(string) bool { return true },
-			func(dir string) bool {
-				if dir == "ok_dir" {
-					okDirChecksUncached++
-					return okDirChecksUncached <= 1
-				}
-				return true
-			},
-			nil,
-		)
-		if cRes != uRes {
-			t.Fatalf("sibling %s mismatch: cached=%v uncached=%v", rel, cRes, uRes)
+		// The caller allows one file and then revokes.
+		Admits: func(rel string) bool { leaves[rel]++; return len(leaves) == 1 },
+	})
+	paths := []string{"vendor/v.go", "ok/a.go", "ok/b.go"}
+	for i, want := range []bool{false, true, false} {
+		if got := admit.file(paths[i]); got != want {
+			t.Fatalf("file(%s) = %t, want %t", paths[i], got, want)
 		}
+	}
+	if len(leaves) != 2 {
+		t.Fatalf("the caller was asked about %v, want both files inside the boundary", leaves)
+	}
+	if asked["ok"] != 1 || asked["."] != 1 {
+		t.Fatalf("policy asked %v, want once for each directory", asked)
+	}
+	if admit.fresh().file("ok/b.go"); asked["ok"] != 2 {
+		t.Fatalf("a fresh admission asked %v, want the policy asked again", asked)
 	}
 }
 
@@ -316,7 +301,7 @@ func TestApplyUpdatesFastInsertMultiBatchAndReadFileBounded(t *testing.T) {
 	ctx := t.Context()
 	rootDir := t.TempDir()
 	mgr := newTestManager(t)
-	store, err := mgr.StoreFor("k", "p", "r", rootDir)
+	store, err := mgr.StoreFor(Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: rootDir})
 	testutil.FailErr(t, "StoreFor", err)
 	db, err := openDB(ctx, store.file)
 	testutil.FailErr(t, "openDB", err)
@@ -334,7 +319,6 @@ func TestApplyUpdatesFastInsertMultiBatchAndReadFileBounded(t *testing.T) {
 			path:        rel,
 			revisionKey: "rev-1",
 			state:       DeclarationStateComplete,
-			verifiedSeq: 1,
 			writeGen:    gen,
 			rows: []DeclarationRow{{
 				Name: name, FoldKey: strings.ToLower(name), Kind: "function", Path: rel, Line: 1, Ordinal: 0, RevisionKey: "rev-1",
@@ -346,7 +330,7 @@ func TestApplyUpdatesFastInsertMultiBatchAndReadFileBounded(t *testing.T) {
 	if len(published) != n {
 		t.Fatalf("published = %d, want %d", len(published), n)
 	}
-	rows, _, _, err := queryPersisted(ctx, db, Query{}, nil, ".", nil)
+	rows, _, _, err := queryPersisted(ctx, db, Query{}, everyFile)
 	testutil.FailErr(t, "queryPersisted", err)
 	if len(rows) != n {
 		t.Fatalf("rows = %d, want %d", len(rows), n)
@@ -379,7 +363,7 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 
 	makeStore := func() (*Store, *sql.DB) {
 		mgr := newTestManager(t)
-		store, err := mgr.StoreFor("k", "p", "r", t.TempDir())
+		store, err := mgr.StoreFor(Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: t.TempDir()})
 		testutil.FailErr(t, "StoreFor", err)
 		db, err := openDB(ctx, store.file)
 		testutil.FailErr(t, "openDB", err)
@@ -394,7 +378,6 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 			path:        path,
 			revisionKey: rev,
 			state:       DeclarationStateComplete,
-			verifiedSeq: gen,
 			writeGen:    gen,
 			rows: []DeclarationRow{{
 				Name: name, FoldKey: strings.ToLower(name), Kind: "function", Path: path, Line: 1, Ordinal: 0, RevisionKey: rev,
@@ -418,7 +401,7 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 	if len(pub2) != 1 {
 		t.Fatalf("order1 gen2 published = %d, want 1", len(pub2))
 	}
-	rows1, _, _, err := queryPersisted(ctx, db1, Query{}, nil, ".", nil)
+	rows1, _, _, err := queryPersisted(ctx, db1, Query{}, everyFile)
 	testutil.FailErr(t, "order1 query", err)
 	if len(rows1) != 1 || rows1[0].Name != "NewSym" {
 		t.Fatalf("order1 rows = %+v, want single [NewSym]", rows1)
@@ -436,7 +419,7 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 	if len(pubOld) != 0 {
 		t.Fatalf("order2 older gen1 published = %v, want empty", pubOld)
 	}
-	rows2, _, _, err := queryPersisted(ctx, db2, Query{}, nil, ".", nil)
+	rows2, _, _, err := queryPersisted(ctx, db2, Query{}, everyFile)
 	testutil.FailErr(t, "order2 query", err)
 	if len(rows2) != 1 || rows2[0].Name != "NewSym" {
 		t.Fatalf("order2 rows = %+v, want single [NewSym]", rows2)
@@ -451,21 +434,21 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 	if cancelErr == nil {
 		t.Fatal("expected error for canceled context")
 	}
-	rows3, _, _, err := queryPersisted(ctx, db3, Query{}, nil, ".", nil)
+	rows3, _, _, err := queryPersisted(ctx, db3, Query{}, everyFile)
 	testutil.FailErr(t, "cancel query", err)
 	if len(rows3) != 0 {
 		t.Fatalf("canceled scan left rows = %+v, want empty", rows3)
 	}
 }
 
-func TestFinalizeResultReportsUncoveredOnConcurrentRemovalAndExtraDrafts(t *testing.T) {
+func TestFinalizeResultReportsUncoveredOnConcurrentRemoval(t *testing.T) {
 	ctx := t.Context()
 	rootDir := t.TempDir()
 	testutil.FailErr(t, "write a.go", os.WriteFile(filepath.Join(rootDir, "a.go"), []byte("DECL Alpha\n"), 0o644))
 	testutil.FailErr(t, "write b.go", os.WriteFile(filepath.Join(rootDir, "b.go"), []byte("DECL Beta\n"), 0o644))
 
 	mgr := newTestManager(t)
-	store, err := mgr.StoreFor("k-cov", "p", "r", rootDir)
+	store, err := mgr.StoreFor(Tree{Key: "k-cov", ProjectID: "p", RootID: "r", RootPath: rootDir})
 	testutil.FailErr(t, "StoreFor", err)
 	db, err := openDB(ctx, store.file)
 	testutil.FailErr(t, "openDB", err)
@@ -474,13 +457,11 @@ func TestFinalizeResultReportsUncoveredOnConcurrentRemovalAndExtraDrafts(t *test
 	testutil.FailErr(t, "ensureParserVersion", err)
 
 	// Publish only a.go; simulate b.go missing due to concurrent tombstone/removal.
-	// Also pass two extra drafts outside admittedSet so len(draftPaths) cannot mask missing b.go.
 	gen := store.nextGeneration()
 	rev, _, err := applyUpdates(ctx, db, "v1", gen, []fileUpdate{{
 		path:        "a.go",
 		revisionKey: "rev-a",
 		state:       DeclarationStateComplete,
-		verifiedSeq: 1,
 		writeGen:    gen,
 		rows: []DeclarationRow{{
 			Name: "Alpha", FoldKey: "alpha", Kind: "function", Path: "a.go", Line: 1, Ordinal: 0, RevisionKey: "rev-a",
@@ -489,24 +470,15 @@ func TestFinalizeResultReportsUncoveredOnConcurrentRemovalAndExtraDrafts(t *test
 	testutil.FailErr(t, "publish a.go", err)
 
 	admittedSet := map[string]struct{}{"a.go": {}, "b.go": {}}
-	extraDrafts := map[string][]byte{
-		"outside/d1.go": []byte("DECL D1\n"),
-		"outside/d2.go": []byte("DECL D2\n"),
-	}
-	draftPaths := map[string]struct{}{
-		"outside/d1.go": {},
-		"outside/d2.go": {},
-	}
 	res, err := finalizeResult(
 		ctx, db, store,
 		Query{Extractor: &testVersionedExtractor{version: "v1"}},
-		&testVersionedExtractor{version: "v1"},
-		"v1", rev, 2, ".", extraDrafts, draftPaths, admittedSet,
-		nil, false, nil, 1, 0, false, nil,
+		"v1", reconciled{revision: rev, scanned: 1}, 2, admittedSet,
+		nil, false, mgr.admission(Query{}),
 	)
 	testutil.FailErr(t, "finalizeResult", err)
 	if !res.Incomplete {
-		t.Fatalf("expected Incomplete=true when b.go is missing from decl_files despite extra drafts outside admittedSet, got %+v", res)
+		t.Fatalf("expected Incomplete=true when b.go is missing from decl_files, got %+v", res)
 	}
 	foundUncovered := false
 	for _, reason := range res.IncompleteReasons {
@@ -524,7 +496,7 @@ func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.
 	ctx := t.Context()
 	mgr := newTestManager(t)
 	rootDir := t.TempDir()
-	store, err := mgr.StoreFor("k-disjoint", "p", "r", rootDir)
+	store, err := mgr.StoreFor(Tree{Key: "k-disjoint", ProjectID: "p", RootID: "r", RootPath: rootDir})
 	testutil.FailErr(t, "StoreFor", err)
 	db, err := openDB(ctx, store.file)
 	testutil.FailErr(t, "openDB", err)
@@ -535,7 +507,7 @@ func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.
 	makeUpd := func(path, sym string, gen uint64) fileUpdate {
 		return fileUpdate{
 			path: path, revisionKey: "rev-" + sym, state: DeclarationStateComplete,
-			verifiedSeq: 1, writeGen: gen,
+			writeGen: gen,
 			rows: []DeclarationRow{{
 				Name: sym, FoldKey: strings.ToLower(sym), Kind: "function", Path: path, Line: 1, Ordinal: 0, RevisionKey: "rev-" + sym,
 			}},
@@ -573,12 +545,12 @@ func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.
 		t.Fatalf("batch2 published = %d, want 299 (b2/f010.go guarded by g2)", len(pub2))
 	}
 
-	rows, _, _, err := queryPersisted(ctx, db, Query{Name: "NewerG2Sym"}, nil, ".", nil)
+	rows, _, _, err := queryPersisted(ctx, db, Query{Name: "NewerG2Sym"}, everyFile)
 	testutil.FailErr(t, "query NewerG2Sym", err)
 	if len(rows) != 1 || rows[0].Path != "b2/f010.go" {
 		t.Fatalf("NewerG2Sym rows = %+v, want single row for b2/f010.go", rows)
 	}
-	staleRows, _, _, err := queryPersisted(ctx, db, Query{Name: "B2OldSym010"}, nil, ".", nil)
+	staleRows, _, _, err := queryPersisted(ctx, db, Query{Name: "B2OldSym010"}, everyFile)
 	testutil.FailErr(t, "query stale", err)
 	if len(staleRows) != 0 {
 		t.Fatalf("stale B2OldSym010 overwrote g2: %+v", staleRows)
@@ -587,10 +559,10 @@ func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.
 
 func TestScanBatchesPipelinedCancellationPreservesCompletedWork(t *testing.T) {
 	rootDir := t.TempDir()
-	const totalFiles = 20
+	const totalFiles = 600
 	for i := range totalFiles {
-		name := fmt.Sprintf("f%02d.go", i)
-		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(rootDir, name), []byte(fmt.Sprintf("DECL function PipeSym%02d\n", i)), 0o644))
+		name := fmt.Sprintf("f%03d.go", i)
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(rootDir, name), []byte(fmt.Sprintf("DECL function PipeSym%03d\n", i)), 0o644))
 	}
 
 	mgr := newTestManager(t)
@@ -601,20 +573,18 @@ func TestScanBatchesPipelinedCancellationPreservesCompletedWork(t *testing.T) {
 	ext := &testCancelExtractor{
 		version: "v1",
 		onExtract: func(path string) {
-			if seen.Add(1) == 8 {
+			if seen.Add(1) == 540 {
 				cancel()
 			}
 		},
 	}
 
-	// MaxFilesPerBatch=4 with 20 files exercises the 1-deep pipelined path
-	// (!backgroundWarm, len(stale) > batchSize).
+	// More files than one batch commit in a pipeline.
 	_, err := mgr.Enumerate(ctx, "k-pipe-cancel", Query{
-		ProjectID:        "p",
-		RootID:           "r",
-		RootPath:         rootDir,
-		Extractor:        ext,
-		MaxFilesPerBatch: 4,
+		ProjectID: "p",
+		RootID:    "r",
+		RootPath:  rootDir,
+		Extractor: ext,
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Enumerate err = %v, want context.Canceled", err)
@@ -622,11 +592,10 @@ func TestScanBatchesPipelinedCancellationPreservesCompletedWork(t *testing.T) {
 
 	// Follow-up Enumerate on a fresh context must reuse completed persisted files.
 	res, err := mgr.Enumerate(t.Context(), "k-pipe-cancel", Query{
-		ProjectID:        "p",
-		RootID:           "r",
-		RootPath:         rootDir,
-		Extractor:        &testVersionedExtractor{version: "v1"},
-		MaxFilesPerBatch: 4,
+		ProjectID: "p",
+		RootID:    "r",
+		RootPath:  rootDir,
+		Extractor: &testVersionedExtractor{version: "v1"},
 	})
 	testutil.FailErr(t, "follow-up Enumerate", err)
 	if len(res.Rows) != totalFiles {
@@ -642,8 +611,8 @@ type testCancelExtractor struct {
 	onExtract func(path string)
 }
 
-func (e *testCancelExtractor) ParserVersion() string { return e.version }
-func (e *testCancelExtractor) ConcurrentSafe() bool  { return true }
+func (e *testCancelExtractor) ParserVersion() string                         { return e.version }
+func (e *testCancelExtractor) Provides(context.Context, string, []byte) bool { return true }
 func (e *testCancelExtractor) ExtractDeclarations(ctx context.Context, path string, data []byte) DeclarationExtraction {
 	if e.onExtract != nil {
 		e.onExtract(path)
@@ -702,11 +671,8 @@ func TestManagerEvictsIdleStoresAboveLimitAndReopensWarm(t *testing.T) {
 	// Edit a file in evicted root 1 and invalidate while its DB handle is closed.
 	// Reopening must observe the invalidation and pick up the edited declaration.
 	testutil.FailErr(t, "edit root 1", os.WriteFile(filepath.Join(roots[1], "a.go"), []byte("DECL function G\n"), 0o600))
-	mgr.Invalidate(func(storeRootPath string) ([]string, bool) {
-		if filepath.Clean(storeRootPath) == filepath.Clean(roots[1]) {
-			return []string{"a.go"}, true
-		}
-		return nil, false
+	mgr.Invalidate(func(storeRootPath string) bool {
+		return filepath.Clean(storeRootPath) == filepath.Clean(roots[1])
 	})
 	res1, err := mgr.Enumerate(t.Context(), "k-1", Query{
 		ProjectID: "p",
@@ -720,10 +686,10 @@ func TestManagerEvictsIdleStoresAboveLimitAndReopensWarm(t *testing.T) {
 	}
 
 	// ReleaseRoot on an evicted root (roots[2] has its DB closed) must still unlink DB/WAL/SHM.
-	s2, err := mgr.StoreFor("k-2", "p", "r-2", roots[2])
+	s2, err := mgr.StoreFor(Tree{Key: "k-2", ProjectID: "p", RootID: "r-2", RootPath: roots[2]})
 	testutil.FailErr(t, "store 2", err)
 	s2File := s2.File()
-	mgr.ReleaseRoot(t.Context(), roots[2])
+	testutil.FailErr(t, "release root", mgr.ReleaseRoot(t.Context(), roots[2]))
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		if _, statErr := os.Stat(s2File + suffix); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("expected %s to be unlinked after ReleaseRoot on evicted store, stat err=%v", s2File+suffix, statErr)
@@ -748,7 +714,7 @@ func TestManagerConcurrentForegroundOverflowConvergesOnRelease(t *testing.T) {
 	releases := make([]func(), 4)
 	for i := range 4 {
 		r := t.TempDir()
-		s, err := mgr.StoreFor(fmt.Sprintf("ov-%d", i), "p", fmt.Sprintf("r-%d", i), r)
+		s, err := mgr.StoreFor(Tree{Key: fmt.Sprintf("ov-%d", i), ProjectID: "p", RootID: fmt.Sprintf("r-%d", i), RootPath: r})
 		testutil.FailErr(t, "StoreFor", err)
 		_, _, rel, err := s.acquireDB(t.Context(), "v1")
 		testutil.FailErr(t, "acquireDB", err)
@@ -786,7 +752,7 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 	mgr := NewManager(Host{})
 
 	// Unchanged control passes with real *os.fileStat snapshots.
-	if reason, valErr := validateRecheckedMetadata(staleRel, openedStale, int64(len(origContent)), openedStale, openedStale, mgr.stampOf); reason != "" || valErr != nil {
+	if reason, valErr := validateRecheckedMetadata(openedStale, int64(len(origContent)), openedStale, openedStale, mgr.stampOf); reason != "" || valErr != nil {
 		t.Fatalf("unchanged metadata = (%q, %v), want (\"\", nil)", reason, valErr)
 	}
 
@@ -796,6 +762,7 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 	opener := newRootFileOpener(osRoot)
 	defer func() { _ = opener.Close() }()
 
+	stored := persistedRows{osRoot: osRoot, opener: opener, stampOf: mgr.stampOf, floorOf: mgr.changeFloor}
 	staleUpdate := fileUpdate{
 		path:        staleRel,
 		revisionKey: "v1-stale",
@@ -813,11 +780,12 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 		}},
 	}
 	validUpdate := fileUpdate{
-		path:        validRel,
-		revisionKey: "v1-valid",
-		state:       DeclarationStateComplete,
-		readBytes:   int64(len(validContent)),
-		openedInfo:  openedValid,
+		path:          validRel,
+		revisionKey:   "v1-valid",
+		contentSHA256: contentSHA256Hex([]byte(validContent)),
+		state:         DeclarationStateComplete,
+		readBytes:     int64(len(validContent)),
+		openedInfo:    openedValid,
 		rows: []DeclarationRow{{
 			Name:        "ValidDecl",
 			FoldKey:     "validdecl",
@@ -847,10 +815,10 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 	if !os.SameFile(openedStale, diffSizeFInfo) {
 		t.Fatalf("expected same-inode overwrite to preserve os.SameFile identity")
 	}
-	if reason, valErr := validateRecheckedMetadata(staleRel, openedStale, int64(len(origContent)), openedStale, diffSizeFInfo, mgr.stampOf); reason != ReasonConcurrentModification || valErr == nil {
+	if reason, valErr := validateRecheckedMetadata(openedStale, int64(len(origContent)), openedStale, diffSizeFInfo, mgr.stampOf); reason != ReasonConcurrentModification || valErr == nil {
 		t.Fatalf("differing reopened size = (%q, %v), want (concurrent_modification, non-nil)", reason, valErr)
 	}
-	verified, pubErrs, pubReasons := recheckChunk(osRoot, opener, []fileUpdate{staleUpdate, validUpdate}, nil, Scope{}, nil, nil, mgr.pathAllowed, mgr.stampOf, 1)
+	verified, pubErrs, pubReasons := recheckChunk(t.Context(), stored, []fileUpdate{staleUpdate, validUpdate}, mgr.admission(Query{}), 1)
 	if len(verified) != 1 || verified[0].path != validRel || len(pubErrs) != 1 || pubErrs[0].Path != staleRel || len(pubReasons) != 1 || pubReasons[0] != ReasonConcurrentModification {
 		t.Fatalf("same-inode size edit recheck: verified=%+v errs=%+v reasons=%+v", verified, pubErrs, pubReasons)
 	}
@@ -876,10 +844,10 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 	if diffStampFInfo.Size() != openedStale.Size() {
 		t.Fatalf("expected same size (%d == %d) for stamp-only check", diffStampFInfo.Size(), openedStale.Size())
 	}
-	if reason, valErr := validateRecheckedMetadata(staleRel, openedStale, int64(len(origContent)), openedStale, diffStampFInfo, mgr.stampOf); reason != ReasonConcurrentModification || valErr == nil {
+	if reason, valErr := validateRecheckedMetadata(openedStale, int64(len(origContent)), openedStale, diffStampFInfo, mgr.stampOf); reason != ReasonConcurrentModification || valErr == nil {
 		t.Fatalf("differing reopened stamp = (%q, %v), want (concurrent_modification, non-nil)", reason, valErr)
 	}
-	verified2, pubErrs2, pubReasons2 := recheckChunk(osRoot, opener, []fileUpdate{staleUpdate, validUpdate}, nil, Scope{}, nil, nil, mgr.pathAllowed, mgr.stampOf, 1)
+	verified2, pubErrs2, pubReasons2 := recheckChunk(t.Context(), stored, []fileUpdate{staleUpdate, validUpdate}, mgr.admission(Query{}), 1)
 	if len(verified2) != 1 || verified2[0].path != validRel || len(pubErrs2) != 1 || pubErrs2[0].Path != staleRel || len(pubReasons2) != 1 || pubReasons2[0] != ReasonConcurrentModification {
 		t.Fatalf("same-inode stamp edit recheck: verified=%+v errs=%+v reasons=%+v", verified2, pubErrs2, pubReasons2)
 	}

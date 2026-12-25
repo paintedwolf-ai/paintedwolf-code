@@ -12,6 +12,8 @@ import (
 
 // TreeFacts owns its output. A grammar with no registered query has
 // HasTagger=false, distinct from a successful query with zero matches.
+// For a file with a parse error it holds the declarations that were recognized;
+// syntaxhealth says whether there can be more.
 type TreeFacts struct {
 	HasTagger   bool
 	Tags        []gotreesitter.Tag
@@ -64,7 +66,7 @@ func (s *taggerSlot) failure(name string, size int) *tsparse.Failure {
 }
 
 func (s *taggerSlot) extract(ctx context.Context, name string, tree *gotreesitter.Tree) (TreeFacts, *tsparse.Failure) {
-	facts := TreeFacts{HasTagger: true, Tags: tagTreeWithQuery(s.query, tree)}
+	facts := TreeFacts{HasTagger: true, Tags: tagTreeWithQuery(newTreeWalk(ctx, name, tree), s.query, tree)}
 	facts.Definitions = definitionSpans(facts.Tags)
 	return facts, tsparse.CancellationFailure(ctx, name, len(tree.Source()))
 }

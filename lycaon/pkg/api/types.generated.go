@@ -9040,7 +9040,7 @@ type SearchIssue struct {
 	Limit    int               `json:"limit,omitempty"`
 	// Affected-item count for reasons that carry one (files_skipped, catalog_warming, catalog_incomplete, catalog_bounded, index_warming, symbol_budget, and result_limit from the symbol leg)
 	Count int `json:"count,omitempty"`
-	// Underlying failure for executor_error
+	// Underlying failure for executor_error; for files_skipped, up to 20 of the skipped files with what is wrong with each
 	Message string `json:"message,omitempty"`
 }
 

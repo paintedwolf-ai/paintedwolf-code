@@ -22,8 +22,8 @@ func TestIndexFilePagesKeepTheirGenerationAndBoundRows(t *testing.T) {
 	r := readyIndex(t, c, root)
 	first, err := r.FilePage(t.Context(), FileScope{Audience: HumanAudience, IncludeHidden: true}, "", TreeFilePageLimit)
 	testutil.FailErr(t, "first page", err)
-	if len(first) != TreeFilePageLimit || r.RowsRead != TreeFilePageLimit {
-		t.Fatalf("page=%d rows=%d", len(first), r.RowsRead)
+	if len(first) != TreeFilePageLimit || r.RowsRead() != TreeFilePageLimit {
+		t.Fatalf("page=%d rows=%d", len(first), r.RowsRead())
 	}
 	writeTreeTestFile(t, root.Path, "dir/9999.go", "added")
 	c.InvalidateRoot(root.Path, "dir/9999.go")

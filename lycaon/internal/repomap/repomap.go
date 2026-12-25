@@ -225,6 +225,25 @@ func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEnt
 	return result
 }
 
+// DefinitionKinds returns the kinds of definition that entry's query can
+// report, none for a grammar without a query.
+func DefinitionKinds(entry grammars.LangEntry) ([]string, error) {
+	slot := defaultTaggerCache.slot(entry)
+	if slot.err != nil {
+		return nil, slot.err
+	}
+	if slot.noTagger {
+		return nil, nil
+	}
+	var kinds []string
+	for _, capture := range slot.query.CaptureNames() {
+		if kind, ok := strings.CutPrefix(capture, "definition."); ok {
+			kinds = append(kinds, kind)
+		}
+	}
+	return kinds, nil
+}
+
 func (c *taggerCache) slot(entry grammars.LangEntry) *taggerSlot {
 	key := taggerKey{entry.Name, entry.TagsQuery, entry.Language()}
 	c.mu.RLock()

@@ -117,18 +117,18 @@ func definitionSpans(raw []gotreesitter.Tag) []DefinitionSpan {
 	return out
 }
 
-func tagTreeWithQuery(q *gotreesitter.Query, tree *gotreesitter.Tree) []gotreesitter.Tag {
+func tagTreeWithQuery(w *treeWalk, q *gotreesitter.Query, tree *gotreesitter.Tree) []gotreesitter.Tag {
 	if q == nil || tree == nil || tree.RootNode() == nil {
 		return nil
 	}
-	matches := q.Execute(tree)
-	if len(matches) == 0 {
-		return nil
-	}
-	source := tree.Source()
-	tags := make([]gotreesitter.Tag, 0, len(matches))
-	for _, m := range matches {
-		tag := extractTagFromMatch(m, source)
+	recovered := tree.RootNode().HasErrorOrMissing()
+	var tags []gotreesitter.Tag
+	cursor := q.Exec(tree.RootNode(), w.lang, w.src)
+	for m, more := cursor.NextMatch(); more && !w.ended(); m, more = cursor.NextMatch() {
+		if recovered && !recognized(m, w) {
+			continue
+		}
+		tag := extractTagFromMatch(m, w.src)
 		if tag.Kind != "" {
 			tags = append(tags, tag)
 		}

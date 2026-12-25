@@ -3,8 +3,10 @@ package declindex
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -15,6 +17,8 @@ import (
 type stubWatchExtractor struct{}
 
 func (stubWatchExtractor) ParserVersion() string { return "watch-v1" }
+
+func (stubWatchExtractor) Provides(context.Context, string, []byte) bool { return true }
 
 func (stubWatchExtractor) ExtractDeclarations(_ context.Context, _ string, _ []byte) DeclarationExtraction {
 	return DeclarationExtraction{
@@ -122,6 +126,7 @@ func TestDeclWatchProofTransitionsLossReattachIncompleteAndFault(t *testing.T) {
 				t.Fatalf("pre-transition walks = %d, want 0", before.TreeWalks)
 			}
 
+			// Apply the watch-state transition.
 			setProof(tc.nextProof)
 
 			// Enumerate must walk to re-verify under the new state.
@@ -155,8 +160,8 @@ func TestDeclWatchProofTransitionsLossReattachIncompleteAndFault(t *testing.T) {
 	}
 }
 
-// The row reservation runs inside the query, after the initial proof check.
-// A transition there must invalidate the whole answer without a second charge.
+// The caller's file check runs inside the query, after the first proof check.
+// A transition there must expire the whole answer.
 func TestWatchedRowsExpireDuringCollection(t *testing.T) {
 	for _, change := range []string{"coverage", "dirty", "detach"} {
 		t.Run(change, func(t *testing.T) {
@@ -177,28 +182,27 @@ func TestWatchedRowsExpireDuringCollection(t *testing.T) {
 			if len(cold.Rows) != 1 {
 				t.Fatalf("initial rows %v", cold.Rows)
 			}
-			var charged int64
-			q.RowBudget = func(size int64) error {
-				charged += size
-				if charged == size {
+			asked := 0
+			q.Admits = func(string) bool {
+				if asked++; asked == 1 {
 					testutil.FailErr(t, "remove source", os.Remove(source))
 					switch change {
 					case "coverage":
 						proof.Valid = false
 					case "dirty":
-						mgr.Invalidate(func(string) ([]string, bool) { return []string{"a.go"}, true })
+						mgr.Invalidate(func(string) bool { return true })
 					case "detach":
 						fenced = true
 					}
 				}
-				return nil
+				return true
 			}
 			got, err := mgr.Enumerate(ctx, "key", q)
-			if !errors.Is(err, pagedview.ErrExpired) || len(got.Rows) != 0 || charged != DeclarationRowBytes(cold.Rows[0]) {
-				t.Fatalf("expired lookup rows=%v err=%v charge=%d", got.Rows, err, charged)
+			if !errors.Is(err, pagedview.ErrExpired) || len(got.Rows) != 0 || asked != 1 {
+				t.Fatalf("expired lookup rows=%v err=%v asked=%d", got.Rows, err, asked)
 			}
 			if !fenced {
-				q.RowBudget = nil
+				q.Admits = nil
 				next, err := mgr.Enumerate(ctx, "key", q)
 				testutil.FailErr(t, "rediscover after expiry", err)
 				if next.Incomplete || len(next.Rows) != 0 || next.TreeWalks != 1 {
@@ -221,7 +225,7 @@ func TestInvalidationBeforeCoverageIsRecordedPreventsWarmAnswers(t *testing.T) {
 	q := Query{ProjectID: "p", RootID: "r", RootPath: root, Prefix: "Watch", Extractor: stubWatchExtractor{}, WatchState: func(context.Context) WatchProof {
 		// A scan proves the watch before it starts and again after publishing.
 		if proofs++; proofs == 2 {
-			mgr.Invalidate(func(string) ([]string, bool) { return []string{"a.go"}, true })
+			mgr.Invalidate(func(string) bool { return true })
 		}
 		return WatchProof{Valid: true, BootID: "boot", Epoch: 1, Opened: 1, PolicyIdentity: "policy"}
 	}}
@@ -233,8 +237,8 @@ func TestInvalidationBeforeCoverageIsRecordedPreventsWarmAnswers(t *testing.T) {
 	for _, want := range []int{1, 0} {
 		next, err := mgr.Enumerate(ctx, "key", q)
 		testutil.FailErr(t, "enumerate after invalidation", err)
-		if next.TreeWalks != want || next.FilesScanned != want || len(next.Rows) != 1 {
-			t.Fatalf("walks=%d scanned=%d rows=%d, want %d walks and scans and 1 row", next.TreeWalks, next.FilesScanned, len(next.Rows), want)
+		if next.TreeWalks != want || len(next.Rows) != 1 {
+			t.Fatalf("walks=%d rows=%d, want %d walks and 1 row", next.TreeWalks, len(next.Rows), want)
 		}
 	}
 }
@@ -253,7 +257,7 @@ func (s *stubCleanIndex) ValidateCoverage(ctx context.Context) (uint64, uint64, 
 	}
 	return s.instance, s.revision, true
 }
-func (s *stubCleanIndex) DiscoverFiles(_ context.Context, _ string) ([]DiscoveredFile, error) {
+func (s *stubCleanIndex) DiscoverFiles(context.Context) ([]DiscoveredFile, error) {
 	return append([]DiscoveredFile(nil), s.files...), nil
 }
 func (s *stubCleanIndex) Close() error { return nil }
@@ -263,9 +267,9 @@ type countedCatalog struct {
 	discoveries int
 }
 
-func (c *countedCatalog) DiscoverFiles(ctx context.Context, subtree string) ([]DiscoveredFile, error) {
+func (c *countedCatalog) DiscoverFiles(ctx context.Context) ([]DiscoveredFile, error) {
 	c.discoveries++
-	return c.stubCleanIndex.DiscoverFiles(ctx, subtree)
+	return c.stubCleanIndex.DiscoverFiles(ctx)
 }
 
 // Human visibility and hidden visibility are independent dimensions. Neither
@@ -325,8 +329,8 @@ func TestDeclarationScopeProofsCannotBeCombined(t *testing.T) {
 	}
 }
 
-// Owner-local catalog ids and revisions can coincide on independent processes.
-// A legacy writer updating the same SQLite database cannot confer authority.
+// Catalog ids and revisions can coincide in independent processes that share a
+// database, so each one verifies the files itself.
 func TestDeclarationProofRequiresLiveOwner(t *testing.T) {
 	ctx := t.Context()
 	dir, root := t.TempDir(), t.TempDir()
@@ -350,13 +354,6 @@ func TestDeclarationProofRequiresLiveOwner(t *testing.T) {
 	}
 	check(first, "NameOne", 1)
 	check(first, "NameOne", 0)
-	store, err := second.StoreFor("k", "p", "r", root)
-	testutil.FailErr(t, "second owner", err)
-	db, _, release, err := store.acquireDB(ctx, "one")
-	testutil.FailErr(t, "lease second database", err)
-	_, err = db.ExecContext(ctx, "UPDATE decl_meta SET catalog_instance=1,catalog_revision=1,verified_scope=3,complete_snapshot=1 WHERE id=1")
-	release()
-	testutil.FailErr(t, "legacy coverage", err)
 	check(second, "NameOne", 1)
 	check(second, "NameOne", 0)
 	q.Extractor = &testVersionedExtractor{version: "two", suffix: "Two"}
@@ -367,7 +364,7 @@ func TestDeclarationProofRequiresLiveOwner(t *testing.T) {
 	// Evict both handles before replacing the database with an exact
 	// byte copy. Even identical revision numbers cannot certify a new file.
 	second.Clear(ctx)
-	owner, err := first.StoreFor("k", "p", "r", root)
+	owner, err := first.StoreFor(Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: root})
 	testutil.FailErr(t, "first owner", err)
 	owner.drainAndCloseDB()
 	saved, err := os.ReadFile(owner.File())
@@ -379,9 +376,9 @@ func TestDeclarationProofRequiresLiveOwner(t *testing.T) {
 	check(first, "NameOne", 1)
 }
 
-// Hold the inode, parser and revision fixed while retiring the generation:
-// coverage is proved again, and valid rows are kept.
-func TestDeclarationLegacyStoreRecovery(t *testing.T) {
+// The inode, parser and revision stay the same while the database becomes a
+// different one. Its rows are kept, but each file is checked again.
+func TestDeclarationsAreVerifiedAgainInARecreatedDatabase(t *testing.T) {
 	ctx := t.Context()
 	mgr := newTestManager(t)
 	t.Cleanup(func() { mgr.Clear(context.Background()) })
@@ -395,24 +392,168 @@ func TestDeclarationLegacyStoreRecovery(t *testing.T) {
 	}
 	_, err := mgr.Enumerate(ctx, "k", q)
 	testutil.FailErr(t, "seed", err)
-	store, err := mgr.StoreFor("k", "p", "r", root)
+	store, err := mgr.StoreFor(Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: root})
 	testutil.FailErr(t, "store", err)
-	for _, change := range []string{"UPDATE decl_incarnation SET token=randomblob(16)", "DROP TABLE decl_incarnation"} {
-		store.drainAndCloseDB()
-		db, err := openDB(ctx, store.File())
-		testutil.FailErr(t, "open existing database", err)
-		_, err = db.ExecContext(ctx, change)
-		testutil.FailErr(t, "simulate replaced or legacy owner", err)
-		testutil.FailErr(t, "close", db.Close())
-		verified, err := mgr.Enumerate(ctx, "k", q)
-		testutil.FailErr(t, "reopen and verify", err)
-		if verified.TreeWalks != 1 || verified.FilesScanned != 0 || verified.FilesReused != 1 || len(verified.Rows) != 1 || verified.Rows[0].Name != "WatchSym" {
-			t.Fatalf("after %s %+v", change, verified)
-		}
-		warm, err := mgr.Enumerate(ctx, "k", q)
-		testutil.FailErr(t, "warm", err)
-		if warm.TreeWalks != 0 || warm.FilesScanned != 0 || len(warm.Rows) != 1 {
-			t.Fatalf("unusable new binding: %+v", warm)
-		}
+	store.drainAndCloseDB()
+	db, err := openDB(ctx, store.File())
+	testutil.FailErr(t, "open existing database", err)
+	_, err = db.ExecContext(ctx, "UPDATE decl_incarnation SET token=randomblob(16)")
+	testutil.FailErr(t, "recreate database", err)
+	testutil.FailErr(t, "close", db.Close())
+	verified, err := mgr.Enumerate(ctx, "k", q)
+	testutil.FailErr(t, "reopen and verify", err)
+	if verified.TreeWalks != 1 || verified.FilesScanned != 0 || verified.FilesReused != 1 || len(verified.Rows) != 1 || verified.Rows[0].Name != "WatchSym" {
+		t.Fatalf("after a new database %+v", verified)
+	}
+	warm, err := mgr.Enumerate(ctx, "k", q)
+	testutil.FailErr(t, "warm", err)
+	if warm.TreeWalks != 0 || warm.FilesScanned != 0 || len(warm.Rows) != 1 {
+		t.Fatalf("unusable new binding: %+v", warm)
+	}
+}
+
+// passingFailure fails for one file until the cause is gone.
+type passingFailure struct {
+	gone bool
+	mu   sync.Mutex
+	read []string
+}
+
+func (*passingFailure) ParserVersion() string { return "v" }
+
+func (*passingFailure) Provides(context.Context, string, []byte) bool { return true }
+
+func (e *passingFailure) ExtractDeclarations(_ context.Context, rel string, _ []byte) DeclarationExtraction {
+	e.mu.Lock()
+	e.read = append(e.read, rel)
+	e.mu.Unlock()
+	if rel == "late.go" && !e.gone {
+		return DeclarationExtraction{Supported: true, Err: errors.New("out of time")}
+	}
+	return DeclarationExtraction{Supported: true, Declarations: []ExtractedDeclaration{{Name: rel, Kind: "function", Line: 1}}}
+}
+
+// A failure that may pass is not settled by unchanged files: a scan tries that
+// file again and only that one, and a lookup that cannot scan says so.
+func TestPassingFailureStaysOpenUnderAnUnchangedProof(t *testing.T) {
+	for _, proof := range []string{"watch", "catalog"} {
+		t.Run(proof, func(t *testing.T) {
+			mgr, ext := newTestManager(t), &passingFailure{}
+			t.Cleanup(func() { testutil.FailErr(t, "drain manager", mgr.Drain(context.Background())) })
+			root := t.TempDir()
+			var files []DiscoveredFile
+			for _, rel := range []string{"late.go", "near.go"} {
+				file := filepath.Join(root, rel)
+				testutil.FailErr(t, "write "+rel, os.WriteFile(file, []byte("package a\n"), 0o600))
+				info, err := os.Lstat(file)
+				testutil.FailErr(t, "stat "+rel, err)
+				files = append(files, DiscoveredFile{Path: rel, Size: info.Size(), RevisionKey: FormatRevisionKey(info, mgr.stampOf(info))})
+			}
+			ask := func(warmOnly bool) DeclarationResult {
+				ext.read = nil
+				req := Query{ProjectID: "p", RootID: "r", RootPath: root, Scope: Scope{HumanAudience: true, IncludeHidden: true}, Extractor: ext, WarmOnly: warmOnly}
+				if proof == "watch" {
+					req.WatchState = func(context.Context) WatchProof {
+						return WatchProof{BootID: "boot", Epoch: 1, Opened: 1, PolicyIdentity: "policy", Valid: true}
+					}
+				} else {
+					req.OpenCleanIndex = func(context.Context) (CleanIndex, bool) {
+						return &stubCleanIndex{instance: 1, revision: 1, files: files}, true
+					}
+				}
+				res, err := mgr.Enumerate(t.Context(), "k", req)
+				testutil.FailErr(t, "enumerate", err)
+				return res
+			}
+			check := func(step string, res DeclarationResult, open bool, rows int, read ...string) {
+				t.Helper()
+				if res.Retry != open || res.Incomplete != open || res.Unscanned || len(res.Rows) != rows || !slices.Equal(ext.read, read) {
+					t.Errorf("%s: retry %t, incomplete %t, unscanned %t, %d rows, read %v; want open %t, %d rows, read %v",
+						step, res.Retry, res.Incomplete, res.Unscanned, len(res.Rows), ext.read, open, rows, read)
+				}
+			}
+			ask(false)
+			check("lookup without a scan", ask(true), true, 1)
+			check("scan while the cause lasts", ask(false), true, 1, "late.go")
+
+			started, release := make(chan struct{}), make(chan struct{})
+			mgr.Warm(t.Context(), Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: root}, ext, func(context.Context) {
+				close(started)
+				<-release
+			})
+			testutil.AwaitClosed(t, "warm worker admitted", started)
+			check("lookup during a scan", ask(true), true, 1)
+			close(release)
+
+			ext.gone = true
+			check("lookup before a scan", ask(true), true, 1)
+			check("scan after the cause", ask(false), false, 2, "late.go")
+			check("lookup after the scan", ask(true), false, 2)
+			check("another scan", ask(false), false, 2)
+		})
+	}
+}
+
+// Declarations go when no regular file stands at their path any more, whatever
+// took its place, and stay when nobody could look.
+func TestDeclarationsGoWithTheirFile(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		replace func(root string) error
+		stays   bool
+	}{
+		{"nothing", func(string) error { return nil }, false},
+		{"link", func(root string) error { return os.Symlink("../kept.go", filepath.Join(root, "sub", "a.go")) }, false},
+		{"folder", func(root string) error { return os.Mkdir(filepath.Join(root, "sub", "a.go"), 0o700) }, false},
+		{"link above", func(root string) error {
+			sub := filepath.Join(root, "sub")
+			return errors.Join(os.Rename(sub, filepath.Join(root, "moved")), os.WriteFile(filepath.Join(root, "moved", "a.go"), []byte("package a\n"), 0o600), os.Symlink("moved", sub))
+		}, false},
+		{"file above", func(root string) error {
+			sub := filepath.Join(root, "sub")
+			return errors.Join(os.Remove(sub), os.WriteFile(sub, []byte("text"), 0o600))
+		}, false},
+		{"closed folder", func(root string) error { return os.Chmod(filepath.Join(root, "sub"), 0) }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.stays && os.Geteuid() == 0 {
+				t.Skip("root can look into a closed folder")
+			}
+			root := t.TempDir()
+			sub := filepath.Join(root, "sub")
+			testutil.FailErr(t, "create folder", os.Mkdir(sub, 0o700))
+			for _, rel := range []string{"kept.go", "sub/a.go"} {
+				testutil.FailErr(t, "write "+rel, os.WriteFile(filepath.Join(root, rel), []byte("package a\n"), 0o600))
+			}
+			mgr := newTestManager(t)
+			t.Cleanup(func() { testutil.FailErr(t, "drain manager", mgr.Drain(context.Background())) })
+			stored := func() (paths []string) {
+				q := Query{ProjectID: "p", RootID: "r", RootPath: root, Scope: Scope{HumanAudience: true, IncludeHidden: true}, Extractor: stubWatchExtractor{}}
+				_, err := mgr.Enumerate(t.Context(), "k", q)
+				testutil.FailErr(t, "enumerate", err)
+				store, err := mgr.StoreFor(Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: root})
+				testutil.FailErr(t, "open store", err)
+				db, _, release, err := store.acquireDB(t.Context(), "watch-v1")
+				testutil.FailErr(t, "open database", err)
+				defer release()
+				files, _, err := loadFiles(t.Context(), db)
+				testutil.FailErr(t, "read files", err)
+				return slices.Sorted(maps.Keys(files))
+			}
+			if got := stored(); !slices.Contains(got, "sub/a.go") {
+				t.Fatalf("stored %v, want sub/a.go", got)
+			}
+			if !tc.stays {
+				testutil.FailErr(t, "remove the file", os.Remove(filepath.Join(sub, "a.go")))
+			}
+			testutil.FailErr(t, "replace", tc.replace(root))
+			got := stored()
+			if tc.stays {
+				testutil.FailErr(t, "open the folder", os.Chmod(sub, 0o700))
+			}
+			if slices.Contains(got, "sub/a.go") != tc.stays || !slices.Contains(got, "kept.go") {
+				t.Errorf("stored %v, want sub/a.go kept = %t", got, tc.stays)
+			}
+		})
 	}
 }

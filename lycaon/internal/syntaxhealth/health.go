@@ -142,6 +142,9 @@ func AnalyzeWithTree(ctx context.Context, langName, filename string, src []byte,
 	if report.Language == "python" {
 		faults = append(faults, pythonStructuralFaults(tree.RootNode(), lang, src)...)
 	}
+	if report.Language == "yaml" {
+		faults = append(faults, yamlStructuralFaults(tree.RootNode(), lang, src)...)
+	}
 	if report.Language == "css" {
 		faults = append(faults, cssStructuralFaults(tree.RootNode(), lang, src)...)
 	}

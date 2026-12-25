@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	catalogdb "github.com/lycaon/lycaon/internal/db"
 )
@@ -18,15 +17,15 @@ const (
 	journalSizeLimit = 64 << 20
 )
 
-// declarationStates is every persisted state. issueStates are the states
-// whose files carry no usable declarations; the partial index covers them.
+// declarationStates is every persisted state. issueStates are the states whose
+// files can miss declarations; the partial index covers them.
 var (
-	declarationStates = []DeclarationState{DeclarationStateComplete, DeclarationStateEmpty, DeclarationStateError, DeclarationStateOversized}
-	issueStates       = []DeclarationState{DeclarationStateError, DeclarationStateOversized}
+	declarationStates = []DeclarationState{DeclarationStateComplete, DeclarationStateEmpty, DeclarationStatePartial, DeclarationStateError, DeclarationStateOversized}
+	issueStates       = []DeclarationState{DeclarationStatePartial, DeclarationStateError, DeclarationStateOversized}
 	issueStateList    = sqlStateList(issueStates)
 	withIssueStates   = strings.NewReplacer("{issue_states}", issueStateList)
 
-	// The issue query reads through the partial decl_files_issues index.
+	// It reads through the partial decl_files_issues index.
 	selectFileIssuesSQL = withIssueStates.Replace(`SELECT path, state, error_msg FROM decl_files INDEXED BY decl_files_issues WHERE state IN ({issue_states}) ORDER BY path`)
 )
 
@@ -54,21 +53,16 @@ CREATE TABLE IF NOT EXISTS decl_meta (
 	id INTEGER PRIMARY KEY CHECK(id=1),
 	parser_version TEXT NOT NULL,
 	revision INTEGER NOT NULL,
-	updated_at INTEGER NOT NULL,
-	catalog_instance INTEGER NOT NULL DEFAULT 0,
-	catalog_revision INTEGER NOT NULL DEFAULT 0,
-	verified_seq INTEGER NOT NULL DEFAULT 0,
-	verified_scope INTEGER NOT NULL DEFAULT 0,
-	complete_snapshot INTEGER NOT NULL DEFAULT 0,
 	total_files INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS decl_files (
 	path TEXT PRIMARY KEY,
 	revision_key TEXT NOT NULL,
+	content_sha256 TEXT NOT NULL DEFAULT '',
+	settled INTEGER NOT NULL DEFAULT 0,
 	parser_version TEXT NOT NULL,
 	state TEXT NOT NULL CHECK(state IN ({states})),
 	error_msg TEXT NOT NULL DEFAULT '',
-	verified_seq INTEGER NOT NULL DEFAULT 0,
 	write_gen INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS decl_files_issues ON decl_files(path) WHERE state IN ({issue_states});
@@ -120,18 +114,18 @@ func openDB(ctx context.Context, file string) (*sql.DB, error) {
 	return db, nil
 }
 
+// queryer is a database handle or a transaction.
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // readMeta reads the singleton decl_meta record.
-func readMeta(ctx context.Context, db *sql.DB) (metaRecord, error) {
+func readMeta(ctx context.Context, q queryer) (metaRecord, error) {
 	var meta metaRecord
-
-	err := db.QueryRowContext(ctx,
-		"SELECT parser_version, revision, updated_at, total_files FROM decl_meta WHERE id=1",
-	).Scan(&meta.parserVersion, &meta.revision, &meta.updatedAt, &meta.totalFiles)
-	if err != nil {
-		return metaRecord{}, err
-	}
-
-	return meta, nil
+	err := q.QueryRowContext(ctx, "SELECT parser_version, revision, total_files FROM decl_meta WHERE id=1").
+		Scan(&meta.parserVersion, &meta.revision, &meta.totalFiles)
+	return meta, err
 }
 
 // ensureParserVersion checks decl_meta.parser_version and atomically discards
@@ -143,56 +137,46 @@ func ensureParserVersion(ctx context.Context, db *sql.DB, parserVersion string) 
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var meta metaRecord
-
-	err = tx.QueryRowContext(ctx,
-		"SELECT parser_version, revision, updated_at, total_files FROM decl_meta WHERE id=1",
-	).Scan(&meta.parserVersion, &meta.revision, &meta.updatedAt, &meta.totalFiles)
-	if errors.Is(err, sql.ErrNoRows) {
-		now := time.Now().UnixNano()
-		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO decl_meta(id, parser_version, revision, updated_at, catalog_instance, catalog_revision, verified_seq, verified_scope, complete_snapshot, total_files) VALUES(1, ?, 1, ?, 0, 0, 0, 0, 0, 0)",
-			parserVersion, now,
-		); err != nil {
-			return metaRecord{}, false, err
-		}
-		if err := tx.Commit(); err != nil {
-			return metaRecord{}, false, err
-		}
-		return metaRecord{parserVersion: parserVersion, revision: 1, updatedAt: now}, false, nil
-	}
-	if err != nil {
+	meta, err := readMeta(ctx, tx)
+	created := errors.Is(err, sql.ErrNoRows)
+	if err != nil && !created {
 		return metaRecord{}, false, err
 	}
-
-	if meta.parserVersion == parserVersion {
+	if meta.parserVersion == parserVersion && !created {
 		return meta, false, nil
 	}
 
-	// Parser version changed: discard all stale rows and files transactionally.
-	if _, err := tx.ExecContext(ctx, "DELETE FROM decl_rows"); err != nil {
-		return metaRecord{}, false, err
+	if !created {
+		for _, stale := range []string{"DELETE FROM decl_rows", "DELETE FROM decl_files"} {
+			if _, err := tx.ExecContext(ctx, stale); err != nil {
+				return metaRecord{}, false, err
+			}
+		}
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM decl_files"); err != nil {
-		return metaRecord{}, false, err
-	}
-	now := time.Now().UnixNano()
-	newRev := meta.revision + 1
+	next := metaRecord{parserVersion: parserVersion, revision: meta.revision + 1}
 	if _, err := tx.ExecContext(ctx,
-		"UPDATE decl_meta SET parser_version=?, revision=?, updated_at=?, catalog_instance=0, catalog_revision=0, verified_seq=0, verified_scope=0, complete_snapshot=0, total_files=0 WHERE id=1",
-		parserVersion, newRev, now,
+		"INSERT OR REPLACE INTO decl_meta(id, parser_version, revision, total_files) VALUES(1, ?, ?, 0)",
+		next.parserVersion, next.revision,
 	); err != nil {
 		return metaRecord{}, false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return metaRecord{}, false, err
 	}
-	return metaRecord{parserVersion: parserVersion, revision: newRev, updatedAt: now}, true, nil
+	return next, !created, nil
+}
+
+const selectFilesSQL = "SELECT path, revision_key, content_sha256, settled, parser_version, state, error_msg, write_gen FROM decl_files"
+
+func scanFileRecord(row interface{ Scan(dest ...any) error }) (fileRecord, error) {
+	var rec fileRecord
+	err := row.Scan(&rec.path, &rec.revisionKey, &rec.contentSHA256, &rec.settled, &rec.parserVersion, &rec.state, &rec.errorMsg, &rec.writeGen)
+	return rec, err
 }
 
 // loadFiles loads all persisted decl_files entries and the maximum observed write_gen.
 func loadFiles(ctx context.Context, db *sql.DB) (map[string]fileRecord, uint64, error) {
-	rows, err := db.QueryContext(ctx, "SELECT path, revision_key, parser_version, state, error_msg, verified_seq, write_gen FROM decl_files")
+	rows, err := db.QueryContext(ctx, selectFilesSQL)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -200,12 +184,10 @@ func loadFiles(ctx context.Context, db *sql.DB) (map[string]fileRecord, uint64, 
 	out := make(map[string]fileRecord)
 	var maxGen uint64
 	for rows.Next() {
-		var rec fileRecord
-		var state string
-		if err := rows.Scan(&rec.path, &rec.revisionKey, &rec.parserVersion, &state, &rec.errorMsg, &rec.verifiedSeq, &rec.writeGen); err != nil {
+		rec, err := scanFileRecord(rows)
+		if err != nil {
 			return nil, maxGen, err
 		}
-		rec.state = DeclarationState(state)
 		if rec.writeGen > maxGen {
 			maxGen = rec.writeGen
 		}
@@ -220,27 +202,19 @@ func loadFilesForPaths(ctx context.Context, db *sql.DB, paths []string) (map[str
 	if len(paths) == 0 {
 		return out, nil
 	}
-	stmt, err := db.PrepareContext(ctx,
-		"SELECT path, revision_key, parser_version, state, error_msg, verified_seq, write_gen FROM decl_files WHERE path = ?",
-	)
+	stmt, err := db.PrepareContext(ctx, selectFilesSQL+" WHERE path=?")
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = stmt.Close() }()
 	for _, p := range paths {
-		var rec fileRecord
-		var state string
-		err := stmt.QueryRowContext(ctx, p).Scan(
-			&rec.path, &rec.revisionKey, &rec.parserVersion,
-			&state, &rec.errorMsg, &rec.verifiedSeq, &rec.writeGen,
-		)
+		rec, err := scanFileRecord(stmt.QueryRowContext(ctx, p))
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		rec.state = DeclarationState(state)
 		out[rec.path] = rec
 	}
 	return out, nil
@@ -278,9 +252,6 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 		}
 		batcher := newDeclRowBatcher(ctx, tx)
 		for _, u := range updates {
-			if u.state != DeclarationStateComplete {
-				continue
-			}
 			if err := batcher.Add(u.rows); err != nil {
 				return 0, nil, err
 			}
@@ -322,14 +293,15 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 			defer func() { _ = checkGen.Close() }()
 
 			upsertFile, err := tx.PrepareContext(ctx,
-				`INSERT INTO decl_files(path, revision_key, parser_version, state, error_msg, verified_seq, write_gen)
-			 VALUES(?, ?, ?, ?, ?, ?, ?)
+				`INSERT INTO decl_files(path, revision_key, content_sha256, settled, parser_version, state, error_msg, write_gen)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(path) DO UPDATE SET
 			   revision_key=excluded.revision_key,
+			   content_sha256=excluded.content_sha256,
+			   settled=excluded.settled,
 			   parser_version=excluded.parser_version,
 			   state=excluded.state,
 			   error_msg=excluded.error_msg,
-			   verified_seq=excluded.verified_seq,
 			   write_gen=excluded.write_gen`)
 			if err != nil {
 				return 0, nil, err
@@ -353,14 +325,10 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 						return 0, nil, err
 					}
 				}
-				if _, err := upsertFile.ExecContext(ctx, u.path, u.revisionKey, parserVersion, string(u.state), u.errorMsg, u.verifiedSeq, u.writeGen); err != nil {
+				if _, err := upsertFile.ExecContext(ctx, u.path, u.revisionKey, u.contentSHA256, u.settled, parserVersion, string(u.state), u.errorMsg, u.writeGen); err != nil {
 					return 0, nil, err
 				}
 				publishedPaths = append(publishedPaths, u.path)
-				// Never persist declaration rows for errored/partial/oversized files.
-				if u.state != DeclarationStateComplete {
-					continue
-				}
 				if err := batcher.Add(u.rows); err != nil {
 					return 0, nil, err
 				}
@@ -372,9 +340,8 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 	}
 
 	var revision uint64
-	now := time.Now().UnixNano()
 	if err := tx.QueryRowContext(ctx,
-		`UPDATE decl_meta SET revision=revision+1, updated_at=?, complete_snapshot=0, total_files=(SELECT COUNT(*) FROM decl_files) WHERE id=1 AND parser_version=? RETURNING revision`, now, parserVersion,
+		`UPDATE decl_meta SET revision=revision+1, total_files=(SELECT COUNT(*) FROM decl_files) WHERE id=1 AND parser_version=? RETURNING revision`, parserVersion,
 	).Scan(&revision); err != nil {
 		return 0, nil, err
 	}
@@ -384,7 +351,29 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 	return revision, publishedPaths, nil
 }
 
-// loadFileIssues scans ONLY errored or oversized files via the partial
+// settleFiles marks rows whose digest was confirmed after their margin. The
+// guards leave a row alone if another scan replaced it since it was read. The
+// inventory's revision does not move, because no declaration changed.
+func settleFiles(ctx context.Context, db *sql.DB, recs []fileRecord) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	stmt, err := tx.PrepareContext(ctx, "UPDATE decl_files SET settled=1 WHERE path=? AND write_gen=? AND revision_key=? AND content_sha256=?")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stmt.Close() }()
+	for _, rec := range recs {
+		if _, err := stmt.ExecContext(ctx, rec.path, rec.writeGen, rec.revisionKey, rec.contentSHA256); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// loadFileIssues scans only the files that can miss declarations via the partial
 // decl_files_issues index (0 rows on a healthy repository), avoiding an O(N)
 // full decl_files load on the warm selective fast path.
 func loadFileIssues(ctx context.Context, db *sql.DB) ([]fileIssue, error) {
@@ -417,11 +406,6 @@ func distinctRunes(s string, maxCount int) []rune {
 		}
 	}
 	return out
-}
-
-func runeSubseqMatch(haystack, needle string) bool {
-	ok, _ := runeSubseqMatchSteps(haystack, needle)
-	return ok
 }
 
 func runeSubseqMatchSteps(haystack, needle string) (bool, int64) {
@@ -458,62 +442,48 @@ func prefixUpperBound(prefix string) (string, bool) {
 	return "", false
 }
 
-// queryPersisted queries persisted decl_rows filtered by req, draftPaths, subtree, and caller admission.
-func queryPersisted(ctx context.Context, db *sql.DB, req Query, draftPaths map[string]struct{}, subtree string, pathAllowed func(string, Scope) bool) ([]DeclarationRow, int64, int64, error) {
+// queryPersisted returns the stored declarations that req names in the files
+// that keep accepts, with the rows examined and the subsequence steps taken.
+func queryPersisted(ctx context.Context, q queryer, req Query, keep func(relPath string) bool) ([]DeclarationRow, int64, int64, error) {
 	var (
-		query      string
 		args       []any
 		subseqNeed string
-		subseqFold bool
 	)
+	column, index, fold := "name", "decl_by_name", func(s string) string { return s }
+	if req.FoldCase {
+		column, index, fold = "fold_key", "decl_by_fold", strings.ToLower
+	}
+	where := ""
 	switch {
-	case req.Name != "" && !req.FoldCase:
-		query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows INDEXED BY decl_by_name WHERE name=? ORDER BY name, path, line, kind, ordinal"
-		args = []any{req.Name}
-	case req.Name != "" && req.FoldCase:
-		query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows INDEXED BY decl_by_fold WHERE fold_key=? ORDER BY name, path, line, kind, ordinal"
-		args = []any{strings.ToLower(req.Name)}
-	case req.Prefix != "" && !req.FoldCase:
-		if upper, ok := prefixUpperBound(req.Prefix); ok {
-			query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows INDEXED BY decl_by_name WHERE name>=? AND name<? ORDER BY name, path, line, kind, ordinal"
-			args = []any{req.Prefix, upper}
-		} else {
-			query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows INDEXED BY decl_by_name WHERE name>=? ORDER BY name, path, line, kind, ordinal"
-			args = []any{req.Prefix}
-		}
-	case req.Prefix != "" && req.FoldCase:
-		folded := strings.ToLower(req.Prefix)
-		if upper, ok := prefixUpperBound(folded); ok {
-			query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows INDEXED BY decl_by_fold WHERE fold_key>=? AND fold_key<? ORDER BY name, path, line, kind, ordinal"
-			args = []any{folded, upper}
-		} else {
-			query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows INDEXED BY decl_by_fold WHERE fold_key>=? ORDER BY name, path, line, kind, ordinal"
-			args = []any{folded}
+	case req.Name != "":
+		where, args = " WHERE "+column+"=?", []any{fold(req.Name)}
+	case req.Prefix != "":
+		prefix := fold(req.Prefix)
+		where, args = " WHERE "+column+">=?", []any{prefix}
+		if upper, ok := prefixUpperBound(prefix); ok {
+			where, args = where+" AND "+column+"<?", append(args, upper)
 		}
 	case req.Subseq != "":
-		col := "name"
-		needle := req.Subseq
-		if req.FoldCase {
-			col = "fold_key"
-			needle = strings.ToLower(req.Subseq)
-		}
-		subseqNeed = needle
-		subseqFold = req.FoldCase
-		// Strictly linear O(N) SQLite prefilter using distinct runes (no GLOB
-		// wildcard backtracking on repeated characters), followed by O(len)
-		// ordered-rune subsequence verification in Go below.
-		distinct := distinctRunes(needle, 4)
+		index = ""
+		subseqNeed = fold(req.Subseq)
+		// The prefilter tests distinct runes and stays linear; a GLOB pattern
+		// would backtrack on repeated characters.
 		var conds []string
-		for _, r := range distinct {
-			conds = append(conds, "instr("+col+", ?) > 0")
+		for _, r := range distinctRunes(subseqNeed, 4) {
+			conds = append(conds, "instr("+column+", ?) > 0")
 			args = append(args, string(r))
 		}
-		query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows WHERE " + strings.Join(conds, " AND ") + " ORDER BY name, path, line, kind, ordinal"
+		where = " WHERE " + strings.Join(conds, " AND ")
 	default:
-		query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows INDEXED BY decl_by_name ORDER BY name, path, line, kind, ordinal"
+		index = "decl_by_name"
 	}
+	from := " FROM decl_rows"
+	if index != "" {
+		from += " INDEXED BY " + index
+	}
+	query := "SELECT name, fold_key, kind, path, line, ordinal, revision_key" + from + where + " ORDER BY name, path, line, kind, ordinal"
 
-	rows, err := db.QueryContext(ctx, query, args...)
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, 0, 0, err
 	}
@@ -530,7 +500,7 @@ func queryPersisted(ctx context.Context, db *sql.DB, req Query, draftPaths map[s
 		examined++
 		if subseqNeed != "" {
 			hay := r.Name
-			if subseqFold {
+			if req.FoldCase {
 				hay = r.FoldKey
 			}
 			ok, steps := runeSubseqMatchSteps(hay, subseqNeed)
@@ -539,19 +509,8 @@ func queryPersisted(ctx context.Context, db *sql.DB, req Query, draftPaths map[s
 				continue
 			}
 		}
-		if _, shadowed := draftPaths[r.Path]; shadowed {
+		if !keep(r.Path) {
 			continue
-		}
-		if !PathInSubtree(r.Path, subtree) {
-			continue
-		}
-		if !callerAdmitsFile(r.Path, req.Scope, req.Boundary, req.Admits, req.AdmitsDir, pathAllowed) {
-			continue
-		}
-		if req.RowBudget != nil {
-			if err := req.RowBudget(DeclarationRowBytes(r)); err != nil {
-				return nil, examined, subseqSteps, err
-			}
 		}
 		out = append(out, r)
 	}

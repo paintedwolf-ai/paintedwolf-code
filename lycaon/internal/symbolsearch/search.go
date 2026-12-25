@@ -40,10 +40,19 @@ type IndexedDeclaration struct {
 	RevisionKey string
 }
 
+// IndexedDeclarations is an answer from the persistent declaration inventory.
+type IndexedDeclarations struct {
+	Rows []IndexedDeclaration
+	// Coverage names what the inventory could not read. Rows leaves out only
+	// that, and live discovery could not read it either.
+	Coverage projectsource.DeclarationCoverage
+}
+
 // IndexedDeclarationLookup queries verified persisted declarations for the
 // requested roots. It answers only from what the inventory already proves;
-// complete=false, or running out of time, sends Run to live discovery.
-type IndexedDeclarationLookup func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) (rows []IndexedDeclaration, complete bool, err error)
+// scanned=false, because files are left that no scan has settled, or running
+// out of time sends Run to live discovery.
+type IndexedDeclarationLookup func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) (found IndexedDeclarations, scanned bool, err error)
 
 // Request names declarations to find in a project's roots.
 type Request struct {
@@ -367,7 +376,7 @@ func symbolSignature(content string, line int) string {
 
 // tryIndexedDeclarations serves verified declarations from the persistent
 // inventory while preserving symbolsearch's exact UI ranking, MaxLimit, wall
-// allocations, cancellation propagation, and OutlineFileCap signature-read budget.
+// allocations, cancellation propagation, and one source line for every match.
 // An inventory that runs out of time leaves the query to live discovery, which
 // keeps its progress between requests.
 func (r *symbolSearchRun) tryIndexedDeclarations(
@@ -385,7 +394,7 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 	started := time.Now()
 	discoveryDeadline := started.Add(wall)
 	lookupCtx, lookupCancel := context.WithDeadline(ctx, discoveryDeadline)
-	rows, complete, err := req.IndexedDeclarations(lookupCtx, r.discoveryRoots(), query, r.exact, r.caseSensitive)
+	found, scanned, err := req.IndexedDeclarations(lookupCtx, r.discoveryRoots(), query, r.exact, r.caseSensitive)
 	lookupErr := lookupCtx.Err()
 	lookupCancel()
 	if ctx.Err() != nil {
@@ -399,9 +408,11 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 		progress.live = true
 		return Result{}, false, nil
 	}
-	if err != nil || !complete {
+	if err != nil || !scanned {
 		return Result{}, false, nil //nolint:nilerr // fall back to live discovery on lookup failure
 	}
+
+	rows := found.Rows
 
 	type dedupKey struct {
 		rootID string
@@ -482,14 +493,14 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 	// Publish only verified hits, and say so when the wall cut off the rest.
 	incomplete := verified < len(matches)
 	matches = matches[:verified]
-	var coverage projectsource.DeclarationCoverage
+	coverage := found.Coverage
 	if incomplete {
 		progress.live = true
-		coverage.Gaps = []projectsource.DeclarationGap{unfinishedGap(req.Progress != nil)}
+		coverage.Gaps = append(coverage.Gaps, unfinishedGap(req.Progress != nil))
 	}
 	return Result{
 		Symbols:  matches,
-		Limited:  limited && !incomplete,
+		Limited:  limited && !coverage.Incomplete(),
 		Coverage: coverage,
 		Passes: []Pass{{
 			Match:     passMatch,
@@ -513,8 +524,7 @@ func (r *symbolSearchRun) hydrateIndexedMatches(
 		rootPaths[root.ID] = root.Path
 	}
 	deadline := time.Now().Add(outlineWall)
-	contentCache := make(map[projectsource.DeclarationFileKey]string, min(len(matches), OutlineFileCap))
-	filesRead := 0
+	contentCache := make(map[projectsource.DeclarationFileKey]string, len(matches))
 
 	for i := range matches {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -531,10 +541,6 @@ func (r *symbolSearchRun) hydrateIndexedMatches(
 		}
 		content, ok := contentCache[key]
 		if !ok {
-			if filesRead >= OutlineFileCap {
-				verified = i + 1
-				continue
-			}
 			read, readErr := projectsource.ReadProjectSource(r.p, projectsource.SourceReadRequest{
 				RootID: key.RootID,
 				Path:   key.Path,
@@ -542,7 +548,6 @@ func (r *symbolSearchRun) hydrateIndexedMatches(
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return verified, false, ctxErr
 			}
-			filesRead++
 			if readErr != nil {
 				return 0, false, nil //nolint:nilerr // fall back to live outline when file read fails
 			}

@@ -82,7 +82,7 @@ func (r *IndexReader) ValidateScopeCoverage(ctx context.Context, subtree string)
 		return ScopeCoverageProof{}, nil, err
 	}
 	if examined > 0 {
-		r.RowsRead += int(examined)
+		r.rowsRead.Add(examined)
 		if r.store != nil {
 			r.store.work.rowsRead.Add(examined)
 		}
@@ -222,10 +222,10 @@ func (r *IndexReader) validateAncestorObservations(ctx context.Context, snap sto
 	for _, anc := range indexAncestors(subtree) {
 		obs, err := r.store.readObservation(ctx, anc)
 		mark := r.store.observationMark(anc)
-		if err != nil || !obs.Complete || obs.Failure != "" || obs.Invalidation < mark {
+		if err != nil || !obs.currentAt(mark) {
 			proof.AncestorsValid = false
 			out = append(out, LiveFrontierScope{Path: anc, Reason: FrontierInvalidated, Detail: "ancestor observation missing or stale"})
-		} else if proof.WatcherComplete && !repochange.DirWatched(snap.root.watchRoot(), anc) {
+		} else if proof.WatcherComplete && !snap.root.dirWatched(anc) {
 			proof.WatcherComplete = false
 			out = append(out, LiveFrontierScope{Path: anc, Reason: FrontierWatcherGap, Detail: "ancestor directory not watched"})
 		}
@@ -246,7 +246,7 @@ func (r *IndexReader) collectStaleInvalidations(
 		if err != nil && !errors.Is(err, pagedview.ErrMissing) && !errors.Is(err, pagedview.ErrExpired) {
 			return err
 		}
-		if err != nil || !obs.Complete || obs.Failure != "" || obs.Invalidation < mark {
+		if err != nil || !obs.currentAt(mark) {
 			out = append(out, LiveFrontierScope{
 				Path:   dir,
 				Reason: FrontierInvalidated,

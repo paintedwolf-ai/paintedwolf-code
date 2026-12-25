@@ -1,97 +1,112 @@
 package projectsource
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
-	"strings"
+	"slices"
+	"sync"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/fileoutline"
+	"github.com/lycaon/lycaon/internal/repomap"
+	"github.com/lycaon/lycaon/internal/repomap/gtsqueries"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
+	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
-type fileOutlineDeclarationExtractor struct{}
+// declarationRules counts the changes to the code that turns query matches into
+// declarations: which matches count, and the name, kind and line of each.
+const declarationRules = 4
+
+// declarationVersion names everything that decides a stored declaration, so a
+// build that would answer differently does not read the rows of another one.
+var declarationVersion = sync.OnceValue(func() string {
+	return fmt.Sprintf("%d/%d/%s/%s", declarationRules, declindex.MaxFileBytes, tsparse.ParserRevision, gtsqueries.Digest())
+})
+
+type fileOutlineDeclarationExtractor struct {
+	version string
+}
 
 // DefaultDeclarationExtractor returns the production DeclarationExtractor backed
 // by fileoutline.AnalyzeText and projectsource's symbol kind projection.
 func DefaultDeclarationExtractor() declindex.DeclarationExtractor {
-	return fileOutlineDeclarationExtractor{}
+	return fileOutlineDeclarationExtractor{version: declarationVersion()}
 }
 
 func (e fileOutlineDeclarationExtractor) ParserVersion() string {
-	return fileoutline.AnalysisVersion()
+	return e.version
 }
 
-// ConcurrentSafe reports that fileOutlineDeclarationExtractor holds no mutable
-// state and is safe for concurrent ExtractDeclarations calls across goroutines.
-func (e fileOutlineDeclarationExtractor) ConcurrentSafe() bool {
-	return true
+// Provides reports whether the file's language has declarations that this
+// extractor can name. A grammar whose query does not load still counts, so that
+// its files are reported and not passed over.
+func (e fileOutlineDeclarationExtractor) Provides(ctx context.Context, relPath string, content []byte) bool {
+	entry := fileoutline.DeclarationGrammar(ctx, relPath, content)
+	if entry == nil {
+		return false
+	}
+	if filekind.EmbedsScripts(entry.Name) {
+		return true
+	}
+	kinds, err := repomap.DefinitionKinds(*entry)
+	return err != nil || slices.ContainsFunc(kinds, func(kind string) bool {
+		category, known := sourceSymbolKind(kind)
+		return known && category != SourceSymbolKindHeading
+	})
 }
 
 func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	if err := ctx.Err(); err != nil {
 		return declindex.DeclarationExtraction{Err: err}
 	}
-	analysis := fileoutline.AnalyzeText(ctx, relPath, content)
+	if !e.Provides(ctx, relPath, content) {
+		return declindex.DeclarationExtraction{Err: ctx.Err()}
+	}
+	symbols, broken, err := contentDeclarations(ctx, relPath, content)
 	if err := ctx.Err(); err != nil {
 		return declindex.DeclarationExtraction{Err: err}
 	}
-	// Files without a detected source language, or non-declaration document
-	// formats (markdown headings, diffs, logs), fall outside the declaration inventory.
-	if analysis.Language == "" || analysis.Language == "markdown" || analysis.Source == "markdown" || analysis.Source == "diff" || analysis.Source == "log" {
-		return declindex.DeclarationExtraction{Supported: false}
-	}
-	if err := analysis.DefinitionError(); err != nil {
-		return declindex.DeclarationExtraction{
-			Supported: true,
-			Partial:   true,
-			Err:       err,
-		}
-	}
-	// Parse errors with partial declarations must never certify completeness.
-	if analysis.Parses != nil && !*analysis.Parses {
-		msg := "syntax error"
-		if len(analysis.Errors) > 0 {
-			diag := analysis.Errors[0]
-			if diag.Kind != "" {
-				msg = fmt.Sprintf("%s at line %d", diag.Kind, diag.Row+1)
-			} else {
-				msg = fmt.Sprintf("syntax error at line %d", diag.Row+1)
-			}
-		}
-		return declindex.DeclarationExtraction{
-			Supported: true,
-			Partial:   true,
-			Err:       fmt.Errorf("parse error in %s: %s", relPath, msg),
-		}
-	}
-	symbols, err := sourceSymbolsFromAnalysis(analysis)
 	if err != nil {
-		return declindex.DeclarationExtraction{
-			Supported: true,
-			Partial:   true,
-			Err:       err,
-		}
+		return declindex.DeclarationExtraction{Supported: true, Err: err}
 	}
-	decls := make([]declindex.ExtractedDeclaration, 0, len(symbols))
-	ordinal := 0
+	out := declindex.DeclarationExtraction{Supported: true, Declarations: make([]declindex.ExtractedDeclaration, 0, len(symbols))}
 	for _, sym := range symbols {
-		if sym.Kind == SourceSymbolKindHeading {
+		if sym.Kind == SourceSymbolKindHeading || sym.Line < 1 {
 			continue
 		}
-		name := strings.TrimSpace(sym.Name)
-		if name == "" || sym.Line < 1 {
-			continue
-		}
-		decls = append(decls, declindex.ExtractedDeclaration{
-			Name:    name,
+		out.Declarations = append(out.Declarations, declindex.ExtractedDeclaration{
+			Name:    sym.Name,
 			Kind:    string(sym.Kind),
 			Line:    sym.Line,
-			Ordinal: ordinal,
+			Ordinal: len(out.Declarations),
 		})
-		ordinal++
 	}
-	return declindex.DeclarationExtraction{
-		Supported:    true,
-		Declarations: decls,
+	out.SyntaxError, out.Err = broken != nil, broken
+	return out
+}
+
+// contentDeclarations lists the declarations of one file, or none when it does
+// not say what it is. broken is its syntax error, with which more of them can
+// be missing.
+func contentDeclarations(ctx context.Context, relPath string, content []byte) (symbols []SourceSymbol, broken, err error) {
+	if !fileoutline.StatesFormat(ctx, relPath, content) {
+		return nil, nil, nil
 	}
+	analysis := fileoutline.AnalyzeText(ctx, relPath, content)
+	symbols, err = sourceSymbolsFromAnalysis(analysis)
+	if err == nil && analysis.Parses != nil && !*analysis.Parses {
+		broken = syntaxError(analysis.Errors)
+	}
+	return symbols, broken, err
+}
+
+func syntaxError(diagnostics []fileoutline.SyntaxDiagnostic) error {
+	if len(diagnostics) == 0 {
+		return errors.New("syntax error")
+	}
+	first := diagnostics[0]
+	return fmt.Errorf("%s at line %d", cmp.Or(first.Kind, "syntax error"), first.Row)
 }
