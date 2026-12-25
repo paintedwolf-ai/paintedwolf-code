@@ -266,14 +266,15 @@ func (m *Manager) lookupBranchViews(branchRoot string) (WorkspaceStrategySelecti
 	return st.selection, st.views[0], true
 }
 
-// branchViewServed reports whether an engine in this process serves a branch's view.
+// branchViewServed reports whether an engine in this process serves a branch's view from the storage
+// it was opened on. A drive that was pulled out and came back holds the branch without its mount.
 func branchViewServed(branchRoot string) bool {
 	raw, ok := sharedBranchViews.Load(filepath.Clean(branchRoot))
 	if !ok {
 		return false
 	}
 	st := raw.(branchViewState)
-	return len(st.views) > 0 && st.views[0] != nil
+	return len(st.views) > 0 && st.views[0] != nil && st.views[0].Core != nil && st.views[0].Core.BackingCurrent()
 }
 
 // dropUnservedViews forgets the views an earlier engine in this process recorded under this
