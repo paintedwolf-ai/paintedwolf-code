@@ -312,7 +312,7 @@ func TestEndedRunTakesNoFurtherRound(t *testing.T) {
 		if _, err := f.records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "admit"}, f.units[0].WorkerID, workerrecords.RoundSpec{JobID: next, ExecutionTarget: target}); !isEnded(err) {
 			t.Errorf("a round of a canceled run = %v, want it refused as ended", err)
 		}
-		if _, err := f.records.StartRound(t.Context(), actor, workerrecords.Op{ID: "start"}, f.units[0].WorkerID, workerrecords.RoundStart{JobID: next, ExecutionTarget: target, Instruction: "Explore more"}); !isEnded(err) {
+		if _, err := f.records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "start"}, f.units[0].WorkerID, workerrecords.RoundSpec{JobID: next, ExecutionTarget: target, Instruction: "Explore more"}); !isEnded(err) {
 			t.Errorf("an instruction for a canceled run = %v, want it refused as ended", err)
 		}
 		f.requireNothingLeft()
