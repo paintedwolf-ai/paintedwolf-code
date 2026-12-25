@@ -1,0 +1,29 @@
+spec_version: "1.0"
+id: OVERLAY_PROMOTE_CHECKPOINT_UNAVAILABLE
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: overlay_promote}
+requires_facts: [paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.worker]
+when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_CHECKPOINT_UNAVAILABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:coordinator
+message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} cannot be landed because its saved checkpoint is not usable{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}'
+what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has an unusable checkpoint'
+cause: '{% if paintedwolf.rejection_reason == "generation_mismatch" %}The project source generation changed after this checkpoint was published.{% elif paintedwolf.rejection_reason == "ownership_mismatch" %}The checkpoint belongs to a different worker, task, or project.{% elif paintedwolf.rejection_reason == "not_found" %}The checkpoint record could not be found in the store.{% elif paintedwolf.rejection_reason == "corrupt_blob" or paintedwolf.rejection_reason == "missing_base_blob" or paintedwolf.rejection_reason == "invalid_manifest" %}The saved checkpoint data is missing or failed integrity checks.{% else %}The worker checkpoint could not be published or retained cleanly.{% endif %}'
+why: 'Landing from a missing, mismatched, or damaged checkpoint would risk partial or corrupted project writes.'
+fix: 'Discard this result and re-dispatch the work if it is still needed. {{ paintedwolf.next_steps }}'
+instead: 'Reject the unusable result and run a fresh worker round instead of retrying landing.'
+x-paintedwolf-scenarios:
+  - id: generation_mismatch
+    vars:
+      overlay_id: result-gen
+      worker: parser-fix
+      reason: generation_mismatch
+  - id: corrupt_blob
+    vars:
+      overlay_id: result-corrupt
+      worker: parser-fix
+      reason: corrupt_blob
