@@ -2,16 +2,36 @@ package commandsurface
 
 import "strings"
 
-// WalkSimpleCommands visits every SimpleCommand anywhere in stmts — including
-// pipelines, boolean lists, groups, conditionals, loops, case arms, functions,
-// traps, timed pipelines, and nested command/parameter/arithmetic/redirection
-// substitutions.
-func WalkSimpleCommands(stmts []Statement, visit func(SimpleCommand)) {
+// PlanVisitor receives what a walk over a plan comes to. A nil function skips
+// its kind; what the kind holds is walked all the same.
+type PlanVisitor struct {
+	// Statement, Redirect, Part and Arithmetic come before what they hold.
+	Statement func(Statement)
+	Redirect  func(ProgramRedirect)
+	// Part is told whether double quotes surround it.
+	Part       func(part WordNode, quoted bool)
+	Arithmetic func(ArithmeticNode)
+	// Command comes after the words and statements it holds.
+	Command func(CommandNode)
+}
+
+// WalkPlan visits everything in the statements in source order, at any depth:
+// whatever can hold a command is entered.
+func WalkPlan(statements []Statement, visitor PlanVisitor) {
+	planWalker(visitor).statements(statements)
+}
+
+// WalkSimpleCommands visits every simple command of the statements, each after
+// the commands its own words hold.
+func WalkSimpleCommands(statements []Statement, visit func(SimpleCommand)) {
 	if visit == nil {
 		return
 	}
-	w := simpleCommandWalker{visit: visit}
-	w.walkStmts(stmts)
+	WalkPlan(statements, PlanVisitor{Command: func(command CommandNode) {
+		if simple, ok := command.(SimpleCommand); ok {
+			visit(simple)
+		}
+	}})
 }
 
 // StaticWordText returns the literal text of word when it contains only
@@ -49,132 +69,151 @@ func appendStaticWordPart(b *strings.Builder, node WordNode) bool {
 	}
 }
 
-type simpleCommandWalker struct {
-	visit func(SimpleCommand)
-}
+type planWalker PlanVisitor
 
-func (w simpleCommandWalker) walkStmts(list []Statement) {
+func (w planWalker) statements(list []Statement) {
 	for _, s := range list {
-		w.walkStmt(s)
+		w.statement(s)
 	}
 }
 
-func (w simpleCommandWalker) walkStmt(stmt Statement) {
-	for _, redir := range stmt.Redirects {
-		w.walkWord(redir.Target)
-		if redir.HereDocument != nil {
-			w.walkWord(*redir.HereDocument)
+func (w planWalker) statement(s Statement) {
+	if w.Statement != nil {
+		w.Statement(s)
+	}
+	for _, redirect := range s.Redirects {
+		if w.Redirect != nil {
+			w.Redirect(redirect)
+		}
+		w.word(redirect.Target)
+		if redirect.HereDocument != nil {
+			w.word(*redirect.HereDocument)
 		}
 	}
-	switch cmd := stmt.Command.(type) {
+	w.command(s.Command)
+}
+
+func (w planWalker) command(node CommandNode) {
+	switch command := node.(type) {
 	case SimpleCommand:
-		for _, a := range cmd.Assignments {
-			if a.Index != nil {
-				w.walkArith(a.Index)
-			}
-			w.walkWord(a.Value)
-			for _, elem := range a.Array {
-				w.walkWord(elem)
-			}
-		}
-		for _, word := range cmd.Words {
-			w.walkWord(word)
-		}
-		w.visit(cmd)
+		w.assignments(command.Assignments)
+		w.words(command.Words)
 	case EnvironmentDeclaration:
-		for _, a := range cmd.Assignments {
-			w.walkWord(a.Value)
-		}
-		for _, word := range cmd.Words {
-			w.walkWord(word)
-		}
+		w.assignments(command.Assignments)
+		w.words(command.Words)
 	case StatementGroup:
-		w.walkStmts(cmd.Statements)
+		w.statements(command.Statements)
 	case BinaryCommand:
-		w.walkStmt(cmd.Left)
-		w.walkStmt(cmd.Right)
+		w.statement(command.Left)
+		w.statement(command.Right)
 	case Conditional:
-		w.walkStmts(cmd.Condition)
-		w.walkStmts(cmd.Then)
-		if cmd.Else != nil {
-			w.walkStmt(Statement{Command: *cmd.Else})
+		w.statements(command.Condition)
+		w.statements(command.Then)
+		if command.Else != nil {
+			w.command(*command.Else)
 		}
 	case WhileLoop:
-		w.walkStmts(cmd.Condition)
-		w.walkStmts(cmd.Body)
+		w.statements(command.Condition)
+		w.statements(command.Body)
 	case CaseStatement:
-		w.walkWord(cmd.Word)
-		for _, item := range cmd.Items {
-			for _, pat := range item.Patterns {
-				w.walkWord(pat)
-			}
-			w.walkStmts(item.Body)
+		w.word(command.Word)
+		for _, item := range command.Items {
+			w.words(item.Patterns)
+			w.statements(item.Body)
 		}
 	case ForLoop:
-		for _, item := range cmd.Items {
-			w.walkWord(item)
-		}
-		w.walkStmts(cmd.Body)
+		w.words(command.Items)
+		w.statements(command.Body)
 	case FunctionDeclaration:
-		w.walkStmt(cmd.Body)
+		w.statement(command.Body)
 	case TestExpression:
-		w.walkTest(cmd.Expression)
+		w.test(command.Expression)
 	case ArithmeticCommand:
-		w.walkArith(cmd.Expression)
+		w.arithmetic(command.Expression)
 	case TrapCommand:
-		w.walkStmts(cmd.Statements)
+		w.statements(command.Statements)
 	case TimedCommand:
-		w.walkStmts(cmd.Pipeline)
+		w.statements(command.Pipeline)
+	}
+	if w.Command != nil && node != nil {
+		w.Command(node)
 	}
 }
 
-func (w simpleCommandWalker) walkWord(word DeferredWord) {
-	w.walkNodes(word.Parts)
+func (w planWalker) assignments(list []Assignment) {
+	for _, assignment := range list {
+		w.arithmetic(assignment.Index)
+		w.word(assignment.Value)
+		w.words(assignment.Array)
+	}
 }
 
-func (w simpleCommandWalker) walkNodes(nodes []WordNode) {
+func (w planWalker) words(list []DeferredWord) {
+	for _, word := range list {
+		w.word(word)
+	}
+}
+
+func (w planWalker) word(word DeferredWord) { w.parts(word.Parts, false) }
+
+func (w planWalker) parts(nodes []WordNode, quoted bool) {
 	for _, node := range nodes {
-		switch v := node.(type) {
+		if w.Part != nil {
+			w.Part(node, quoted)
+		}
+		switch part := node.(type) {
 		case DoubleQuotedPart:
-			w.walkNodes(v.Parts)
+			w.parts(part.Parts, true)
 		case BracePart:
-			for _, alt := range v.Alternatives {
-				w.walkWord(alt)
-			}
+			w.words(part.Alternatives)
 		case ParameterPart:
-			for _, pw := range v.Words() {
-				w.walkWord(pw)
+			w.arithmetic(part.Index)
+			if part.Slice != nil {
+				w.arithmetic(part.Slice.Offset)
+				w.arithmetic(part.Slice.Length)
+			}
+			if part.Argument != nil {
+				w.parts(part.Argument.Parts, quoted)
+			}
+			if part.Replacement != nil {
+				w.parts(part.Replacement.Parts, quoted)
 			}
 		case SubstitutionPart:
-			w.walkStmts(v.Statements)
+			w.statements(part.Statements)
 		case ArithmeticPart:
-			w.walkArith(v.Expression)
+			w.arithmetic(part.Expression)
 		}
 	}
 }
 
-func (w simpleCommandWalker) walkTest(n TestNode) {
-	switch v := n.(type) {
+func (w planWalker) test(node TestNode) {
+	switch test := node.(type) {
 	case TestWord:
-		w.walkWord(v.Word)
+		w.word(test.Word)
 	case UnaryPredicate:
-		w.walkTest(v.Operand)
+		w.test(test.Operand)
 	case BinaryPredicate:
-		w.walkTest(v.Left)
-		w.walkTest(v.Right)
+		w.test(test.Left)
+		w.test(test.Right)
 	case GroupedPredicate:
-		w.walkTest(v.Expression)
+		w.test(test.Expression)
 	}
 }
 
-func (w simpleCommandWalker) walkArith(n ArithmeticNode) {
-	switch v := n.(type) {
+func (w planWalker) arithmetic(node ArithmeticNode) {
+	if node == nil {
+		return
+	}
+	if w.Arithmetic != nil {
+		w.Arithmetic(node)
+	}
+	switch arithmetic := node.(type) {
 	case ArithmeticOperand:
-		w.walkWord(v.Word)
+		w.word(arithmetic.Word)
 	case ArithmeticUnary:
-		w.walkArith(v.Operand)
+		w.arithmetic(arithmetic.Operand)
 	case ArithmeticBinary:
-		w.walkArith(v.Left)
-		w.walkArith(v.Right)
+		w.arithmetic(arithmetic.Left)
+		w.arithmetic(arithmetic.Right)
 	}
 }

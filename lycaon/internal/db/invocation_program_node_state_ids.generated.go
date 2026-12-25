@@ -3,7 +3,7 @@
 
 package db
 
-// InvocationProgramNodeState — Whether a command program reached a statement.
+// InvocationProgramNodeState — Whether a command program came to a statement, including one it was then refused.
 type InvocationProgramNodeState string
 
 const (

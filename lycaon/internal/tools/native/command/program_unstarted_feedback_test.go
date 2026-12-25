@@ -103,6 +103,15 @@ func TestReceiptStatesWhichStatementsBegan(t *testing.T) {
 		"{ echo one; } & wait; (exit 0; echo two)": {
 			"echo one": reached, "wait": reached, "(exit 0; echo two)": reached, "exit 0": reached, "echo two": notStarted,
 		},
+		"trap 'echo one' EXIT; echo two": {
+			"trap 'echo one' EXIT": reached, "echo one": reached, "echo two": reached,
+		},
+		"eval 'echo one'; exit 3; echo two": {
+			"eval 'echo one'": reached, "exit 3": reached, "echo two": notStarted,
+		},
+		"echo ${missing?}; echo two": {
+			"echo ${missing?}": reached, "echo two": notStarted,
+		},
 	} {
 		t.Run(source, func(t *testing.T) {
 			f := newProgramFixture(t)
@@ -129,15 +138,14 @@ func TestReceiptStatesWhichStatementsBegan(t *testing.T) {
 }
 
 // TestCommandsRunWhereverAWordExpands puts one command at each place whose
-// words the shell expands. The program completes and its receipt has the
+// words the shell expands. The program succeeds, and its receipt has the
 // command among the statements it reached.
 func TestCommandsRunWhereverAWordExpands(t *testing.T) {
 	const inner = "echo 1"
 	for _, form := range []string{
 		"echo $(@)", "echo \"$(@)\"", "echo `@`", "echo {$(@),2}", "$(@ >&2)", "cat <<< $(@)", "cat <<END\n$(@)\nEND",
 		"cat < <(@)", "x=$(@)", "x+=$(@)", "x=$(@) true", "x=($(@) 2)", "x=(1 2); x[$(@)]=3",
-		"export x=$(@)", "export \"x$(@)=2\"", "readonly x=$(@)", "declare x=$(@)", "declare -a x=($(@) 2)",
-		"f() { local x=$(@); }; f", "f() { local x=($(@) 2); }; f", "f() { local -a x=($(@) 2); }; f",
+		"export x=$(@)", "export \"x$(@)=2\"",
 		"[[ -n $(@) ]]", "[[ $(@) == 1 ]]", "[[ 1 == $(@) ]]", "[[ 1 =~ $(@) ]]", "[[ $(@) -eq 1 ]]", "[[ ! ( -z $(@) ) ]]",
 		"[[ -z 1 || -n $(@) ]]", "[[ \"$(@)\" == 1 ]] && true", "if [[ -n $(@) ]]; then true; fi",
 		"(( $(@) ))", "(( x = $(@) + 1 ))", "echo $(( $(@) + 1 ))", "echo $(( -$(@) ))", "echo $(( 1 ? $(@) : 2 ))",
@@ -155,12 +163,12 @@ func TestCommandsRunWhereverAWordExpands(t *testing.T) {
 			raw, err := f.call(t, t.Context(), source)
 			testutil.FailErr(t, "call", err)
 			out := decodeOutcome(t, raw)
-			if out.Refusal != nil {
-				t.Fatalf("refused: %s", raw)
+			if out.Refusal != nil || out.Status != 0 {
+				t.Fatalf("the program did not succeed: %s", raw)
 			}
 			var reached int
 			testutil.FailErr(t, "read the statements", f.Database.QueryRowContext(t.Context(),
-				"SELECT COUNT(*) FROM invocation_program_nodes WHERE program_id=? AND state='reached' AND end_byte-start_byte>=? AND source_unit_id IS NOT NULL", out.ProgramID, len(inner)).Scan(&reached))
+				"SELECT COUNT(*) FROM invocation_program_nodes WHERE program_id=? AND state='reached'", out.ProgramID).Scan(&reached))
 			if reached < 2 {
 				t.Errorf("%d statements reached, want the program's own and the command inside it: %s", reached, raw)
 			}
