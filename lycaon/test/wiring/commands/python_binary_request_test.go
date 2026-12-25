@@ -23,6 +23,7 @@ import (
 
 func TestPythonPreparedBinaryRequestDoesNotEnterRecords(t *testing.T) {
 	run, sess := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
 	seed := make([]byte, 32)
 	_, err := rand.Read(seed)
 	testutil.FailErr(t, "generate per-run binary fixture seed", err)

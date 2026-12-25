@@ -164,20 +164,6 @@ func splitRawLines(s string) []rawLine {
 	return out
 }
 
-// maxMixedEOLLCSCells bounds interior LCS dynamic programming work so large
-// all-rewritten interiors stay strictly linear in line count.
-const maxMixedEOLLCSCells = 65536
-
-// maxMixedEOLMyersD bounds the shortest-edit-script distance explored by
-// alignGapMyers. Any gap within this edit distance (even across thousands of
-// identical repeated interior lines with no unique anchors) aligns exactly in
-// O((m+n)*D) time, while large all-rewritten gaps stay bounded in O(maxD^2).
-const maxMixedEOLMyersD = 128
-
-// undecidedLine marks a line that the file has, at a place the bounded
-// alignment did not find.
-const undecidedLine = -2
-
 // SerializePreservingMixedEOL serializes LF-normalized draft text while keeping
 // the original terminators ("\r\n" vs "\n") of untouched lines from
 // beforeRawText. Changed and new lines take fallbackEOL. In a rewrite too large
@@ -218,29 +204,10 @@ func serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL stri
 		fallbackTerm = "\r\n"
 	}
 
-	steps := 0
-	// Match common unchanged prefix and suffix lines by exact body.
-	prefix := 0
-	for prefix < len(beforeLines) && prefix < len(draftLines) && beforeLines[prefix].body == draftLines[prefix].body {
-		prefix++
-		steps++
-	}
-	beforeEnd := len(beforeLines)
-	draftEnd := len(draftLines)
-	for beforeEnd > prefix && draftEnd > prefix && beforeLines[beforeEnd-1].body == draftLines[draftEnd-1].body {
-		beforeEnd--
-		draftEnd--
-		steps++
-	}
-
-	// Align interior [prefix:draftEnd) against [prefix:beforeEnd) using bounded
-	// patience anchoring (unique lines + LIS) with bounded Myers SES and LCS DP.
-	midMatch := make([]int, draftEnd-prefix)
-	for i := range midMatch {
-		midMatch[i] = -1
-	}
-	if beforeEnd > prefix && draftEnd > prefix {
-		steps += alignInteriorBounded(beforeLines[prefix:beforeEnd], draftLines[prefix:draftEnd], prefix, midMatch)
+	alignment := AlignLines(lineBodies(beforeLines), lineBodies(draftLines))
+	undecided := make([]bool, len(draftLines))
+	for _, gap := range alignment.Unresolved {
+		markSurviving(beforeLines[gap.BeforeStart:gap.BeforeEnd], draftLines[gap.AfterStart:gap.AfterEnd], undecided[gap.AfterStart:gap.AfterEnd])
 	}
 
 	commonest := "\n"
@@ -254,250 +221,36 @@ func serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL stri
 		if dl.eol == "" {
 			continue
 		}
-		var origIdx int
+		origIdx := alignment.Before[j]
 		switch {
-		case j < prefix:
-			origIdx = j
-		case j >= draftEnd:
-			origIdx = beforeEnd + (j - draftEnd)
-		default:
-			origIdx = midMatch[j-prefix]
-		}
-		switch {
-		case origIdx == undecidedLine:
+		case undecided[j]:
 			b.WriteString(commonest)
-		case origIdx >= 0 && origIdx < len(beforeLines) && beforeLines[origIdx].eol != "":
+		case origIdx >= 0 && beforeLines[origIdx].eol != "":
 			b.WriteString(beforeLines[origIdx].eol)
 		default:
 			b.WriteString(fallbackTerm)
 		}
 	}
 	serialized := b.String()
-	return serialized, HasMixedEOL(serialized), steps
+	return serialized, HasMixedEOL(serialized), alignment.Steps
 }
 
-// alignInteriorBounded maps unchanged interior draft lines to their original
-// indices (offset by baseOffset) using O(N log N) patience anchors on unique
-// lines plus bounded LCS DP inside small gaps. Large rewritten gaps skip DP so
-// total work is strictly bounded.
-func alignInteriorBounded(beforeMid, draftMid []rawLine, baseOffset int, out []int) int {
-	steps := 0
-	bCount := make(map[string]int, len(beforeMid))
-	bPos := make(map[string]int, len(beforeMid))
-	for i, l := range beforeMid {
-		bCount[l.body]++
-		bPos[l.body] = i
-		steps++
+func lineBodies(lines []rawLine) []string {
+	bodies := make([]string, len(lines))
+	for i, line := range lines {
+		bodies[i] = line.body
 	}
-	dCount := make(map[string]int, len(draftMid))
-	for _, l := range draftMid {
-		dCount[l.body]++
-		steps++
-	}
-
-	type anchor struct{ bIdx, dIdx int }
-	var candidates []anchor
-	for j, l := range draftMid {
-		if dCount[l.body] == 1 && bCount[l.body] == 1 {
-			candidates = append(candidates, anchor{bIdx: bPos[l.body], dIdx: j})
-		}
-		steps++
-	}
-
-	// Longest increasing subsequence on bIdx in O(U log U).
-	var anchors []anchor
-	if len(candidates) > 0 {
-		tails := make([]int, 0, len(candidates))
-		prev := make([]int, len(candidates))
-		for i, c := range candidates {
-			lo, hi := 0, len(tails)
-			for lo < hi {
-				mid := lo + (hi-lo)/2
-				steps++
-				if candidates[tails[mid]].bIdx < c.bIdx {
-					lo = mid + 1
-				} else {
-					hi = mid
-				}
-			}
-			if lo > 0 {
-				prev[i] = tails[lo-1]
-			} else {
-				prev[i] = -1
-			}
-			if lo == len(tails) {
-				tails = append(tails, i)
-			} else {
-				tails[lo] = i
-			}
-		}
-		anchors = make([]anchor, len(tails))
-		for idx, k := tails[len(tails)-1], len(tails)-1; k >= 0; k-- {
-			anchors[k] = candidates[idx]
-			idx = prev[idx]
-		}
-	}
-
-	// Process each gap between consecutive anchors, plus leading and trailing gaps.
-	bLo, dLo := 0, 0
-	for _, a := range anchors {
-		out[a.dIdx] = baseOffset + a.bIdx
-		steps += alignGapBounded(beforeMid, draftMid, bLo, a.bIdx, dLo, a.dIdx, baseOffset, out)
-		bLo = a.bIdx + 1
-		dLo = a.dIdx + 1
-	}
-	return steps + alignGapBounded(beforeMid, draftMid, bLo, len(beforeMid), dLo, len(draftMid), baseOffset, out)
+	return bodies
 }
 
-func alignGapBounded(beforeMid, draftMid []rawLine, bLo, bHi, dLo, dHi, baseOffset int, out []int) int {
-	steps := 0
-	// Trim matching prefix and suffix inside the gap (handles unchanged repeated lines adjacent to anchors).
-	for bLo < bHi && dLo < dHi && beforeMid[bLo].body == draftMid[dLo].body {
-		out[dLo] = baseOffset + bLo
-		bLo++
-		dLo++
-		steps++
+// markSurviving marks the draft lines of a gap that the original has somewhere
+// in it, at a place the bounded alignment did not find.
+func markSurviving(before, draft []rawLine, marked []bool) {
+	bodies := make(map[string]struct{}, len(before))
+	for _, line := range before {
+		bodies[line.body] = struct{}{}
 	}
-	for bHi > bLo && dHi > dLo && beforeMid[bHi-1].body == draftMid[dHi-1].body {
-		bHi--
-		dHi--
-		out[dHi] = baseOffset + bHi
-		steps++
+	for i, line := range draft {
+		_, marked[i] = bodies[line.body]
 	}
-	m := bHi - bLo
-	n := dHi - dLo
-	if m <= 0 || n <= 0 {
-		return steps
-	}
-	// First try bounded Myers O(ND) shortest-edit-script alignment so large
-	// gaps with repeated bodies and small edit distance preserve every
-	// unchanged line's exact terminator.
-	aligned, myersSteps := alignGapMyers(beforeMid, draftMid, bLo, bHi, dLo, dHi, baseOffset, out)
-	steps += myersSteps
-	if aligned {
-		return steps
-	}
-	// Strictly bound fallback DP work: above maxMixedEOLLCSCells the gap stays
-	// unaligned, and a line body that survives in it is undecided.
-	if int64(m)*int64(n) > maxMixedEOLLCSCells {
-		beforeBodies := make(map[string]struct{}, m)
-		for i := bLo; i < bHi; i++ {
-			beforeBodies[beforeMid[i].body] = struct{}{}
-			steps++
-		}
-		for j := dLo; j < dHi; j++ {
-			steps++
-			if _, ok := beforeBodies[draftMid[j].body]; ok {
-				out[j] = undecidedLine
-			}
-		}
-		return steps
-	}
-	cols := n + 1
-	dp := make([]int, (m+1)*cols)
-	for i := m - 1; i >= 0; i-- {
-		for j := n - 1; j >= 0; j-- {
-			steps++
-			if beforeMid[bLo+i].body == draftMid[dLo+j].body {
-				dp[i*cols+j] = dp[(i+1)*cols+(j+1)] + 1
-			} else if dp[(i+1)*cols+j] >= dp[i*cols+(j+1)] {
-				dp[i*cols+j] = dp[(i+1)*cols+j]
-			} else {
-				dp[i*cols+j] = dp[i*cols+(j+1)]
-			}
-		}
-	}
-	i, j := 0, 0
-	for i < m && j < n {
-		steps++
-		if beforeMid[bLo+i].body == draftMid[dLo+j].body {
-			out[dLo+j] = baseOffset + bLo + i
-			i++
-			j++
-		} else if dp[(i+1)*cols+j] >= dp[i*cols+(j+1)] {
-			i++
-		} else {
-			j++
-		}
-	}
-	return steps
-}
-
-// alignGapMyers computes an exact shortest-edit-script alignment for
-// beforeMid[bLo:bHi] vs draftMid[dLo:dHi] when the edit distance is at most
-// maxMixedEOLMyersD. It returns false without modifying out if the edit
-// distance exceeds the cap.
-func alignGapMyers(beforeMid, draftMid []rawLine, bLo, bHi, dLo, dHi, baseOffset int, out []int) (bool, int) {
-	m := bHi - bLo
-	n := dHi - dLo
-	maxD := maxMixedEOLMyersD
-	if m+n < maxD {
-		maxD = m + n
-	}
-	offset := maxD
-	v := make([]int, 2*maxD+1)
-	trace := make([][]int, 0, maxD+1)
-	steps := 0
-	foundD := -1
-
-	for d := 0; d <= maxD; d++ {
-		snap := make([]int, len(v))
-		copy(snap, v)
-		trace = append(trace, snap)
-
-		for k := -d; k <= d; k += 2 {
-			steps++
-			var x int
-			if k == -d || (k != d && v[offset+k-1] < v[offset+k+1]) {
-				x = v[offset+k+1]
-			} else {
-				x = v[offset+k-1] + 1
-			}
-			y := x - k
-			for x < m && y < n && beforeMid[bLo+x].body == draftMid[dLo+y].body {
-				x++
-				y++
-				steps++
-			}
-			v[offset+k] = x
-			if x == m && y == n {
-				foundD = d
-				break
-			}
-		}
-		if foundD >= 0 {
-			break
-		}
-	}
-	if foundD < 0 {
-		return false, steps
-	}
-
-	x, y := m, n
-	for d := foundD; d > 0; d-- {
-		prev := trace[d]
-		k := x - y
-		var prevK int
-		if k == -d || (k != d && prev[offset+k-1] < prev[offset+k+1]) {
-			prevK = k + 1
-		} else {
-			prevK = k - 1
-		}
-		prevX := prev[offset+prevK]
-		prevY := prevX - prevK
-		for x > prevX && y > prevY {
-			x--
-			y--
-			out[dLo+y] = baseOffset + bLo + x
-			steps++
-		}
-		x, y = prevX, prevY
-	}
-	for x > 0 && y > 0 {
-		x--
-		y--
-		out[dLo+y] = baseOffset + bLo + x
-		steps++
-	}
-	return true, steps
 }
