@@ -56,9 +56,11 @@ func NewSpillRoom(ctx context.Context, admission SpillAdmission) *Room {
 func newKeptRoom(ctx context.Context, admission KeptAdmission, published bool) (*Room, error) {
 	part := KeptEntry
 	room := &Room{
-		ctx:         ctx,
-		reserve:     func(ctx context.Context, bytes int64) (func(), error) { return admission.ReserveKept(ctx, part, bytes) },
-		reserveFree: func(ctx context.Context, bytes int64) (func(), error) { return admission.ReserveFreeKept(ctx, part, bytes) },
+		ctx:     ctx,
+		reserve: func(ctx context.Context, bytes int64) (func(), error) { return admission.ReserveKept(ctx, part, bytes) },
+		reserveFree: func(ctx context.Context, bytes int64) (func(), error) {
+			return admission.ReserveFreeKept(ctx, part, bytes)
+		},
 	}
 	if err := room.admit(keptFrameBytes(published), room.reserve); err != nil {
 		return nil, err

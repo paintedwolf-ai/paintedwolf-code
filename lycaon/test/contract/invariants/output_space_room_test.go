@@ -53,6 +53,7 @@ func reserveWholeLimit(ctx context.Context, a tooloutput.SpillAdmission, spillBy
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "output-space-ahead-grows-through-room")
 
 	t.Run("permitted room and known-size sort", func(t *testing.T) {
+		t.Parallel()
 		files := map[string]string{
 			"lycaon/internal/tooloutput/room.go":            tooloutputSource,
 			"lycaon/internal/tools/native/textutil/sort.go": sortSource,
@@ -61,15 +62,17 @@ func reserveWholeLimit(ctx context.Context, a tooloutput.SpillAdmission, spillBy
 	})
 
 	t.Run("caller reserving spill_bytes as a whole fails", func(t *testing.T) {
+		t.Parallel()
 		files := map[string]string{
-			"lycaon/internal/tooloutput/room.go":                 tooloutputSource,
-			"lycaon/internal/tools/native/textutil/sort.go":      sortSource,
+			"lycaon/internal/tooloutput/room.go":                  tooloutputSource,
+			"lycaon/internal/tools/native/textutil/sort.go":       sortSource,
 			"lycaon/internal/tools/native/search/grep_aligned.go": badCaller,
 		}
 		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Violates, 2)
 	})
 
 	t.Run("renamed anchor fails", func(t *testing.T) {
+		t.Parallel()
 		files := map[string]string{
 			"lycaon/internal/tooloutput/room.go":            strings.ReplaceAll(tooloutputSource, "NewSpillRoom", "RenamedRoom"),
 			"lycaon/internal/tools/native/textutil/sort.go": sortSource,
