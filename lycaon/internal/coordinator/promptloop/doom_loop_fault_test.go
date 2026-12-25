@@ -50,7 +50,7 @@ func settleFailure(t *testing.T, guard *recordingDoomLoop, failure *api.Invocati
 		facts:   guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(code),
 		failure: failure,
 	}
-	return loop.Batch.settleRejectedToolCall(
+	return loop.Batch.settleRejectedInvocation(
 		context.Background(), &api.Session{ID: "s1"}, "s1",
 		api.ToolCall{ID: "call-1", Name: "task"}, "a1", run,
 	)

@@ -13,7 +13,9 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/store"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -164,7 +166,11 @@ func (m *Recovery) recoverUnansweredPages(ctx context.Context, list func(context
 			if _, seen := bySession[item.SessionID]; !seen {
 				order = append(order, item.SessionID)
 			}
-			bySession[item.SessionID] = append(bySession[item.SessionID], m.unansweredToolMessage(ctx, item))
+			msg, err := m.unansweredToolMessage(ctx, item)
+			if err != nil {
+				return err
+			}
+			bySession[item.SessionID] = append(bySession[item.SessionID], msg)
 		}
 		settled := 0
 		for _, sessionID := range order {
@@ -186,8 +192,9 @@ func (m *Recovery) recoverUnansweredPages(ctx context.Context, list func(context
 }
 
 // unansweredToolMessage projects the receipt's recorded outcome. An interrupted
-// owner left no outcome; a settled refusal keeps only its code.
-func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.UnansweredReceipt) api.Message {
+// owner left no outcome; a settled refusal keeps only its code. A picture the
+// call stored comes back with it.
+func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.UnansweredReceipt) (api.Message, error) {
 	rec := item.Receipt
 	var toolResult *api.ToolResult
 	if rec.Status == api.InvocationStatusInterrupted {
@@ -203,13 +210,20 @@ func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.Un
 	toolResult.ToolCallID = rec.ToolCallID
 	toolResult.AssistantMessageID = item.AssistantMessageID
 	toolResult.Invocation = &rec
+	if m.pictures != nil {
+		content, err := visual.AttachStoredPicture(ctx, m.pictures, sessiontree.RootID(ctx, m.sessionStore, item.SessionID), item.SessionID, rec.StartedAt, toolResult)
+		if err != nil {
+			return api.Message{}, fmt.Errorf("find the picture of call %s: %w", rec.ToolCallID, err)
+		}
+		toolResult.Content = content
+	}
 	return api.Message{
 		ID:         uuid.NewString(),
 		Role:       api.MessageRoleTool,
 		Content:    toolResult.Content,
 		ToolResult: toolResult,
 		CreatedAt:  time.Now().UTC(),
-	}
+	}, nil
 }
 
 // storedCode resolves a persisted receipt's failure code against the

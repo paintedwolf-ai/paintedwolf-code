@@ -160,20 +160,17 @@ func receiptCwd(args map[string]any) string {
 	return strings.TrimSpace(cwd)
 }
 
-// CollectPresentableVisualArtifactIDs returns unique presentable stills.
+// CollectPresentableVisualArtifactIDs returns the unique stills that may stand for the work.
 func CollectPresentableVisualArtifactIDs(msgs []api.Message) []string {
 	var ids []string
 	seen := map[string]struct{}{}
 	for _, msg := range msgs {
-		if msg.Role != api.MessageRoleTool || toolMessageFailed(msg) {
+		still := msg.ToolResult.RepresentativeStill()
+		if msg.Role != api.MessageRoleTool || still == nil {
 			continue
 		}
-		if msg.ToolResult == nil || msg.ToolResult.Visual == nil {
-			continue
-		}
-		v := msg.ToolResult.Visual
-		id := strings.TrimSpace(v.ID)
-		if id == "" || !api.PresentableStillVisualMime(v.Mime) {
+		id := strings.TrimSpace(still.ID)
+		if id == "" {
 			continue
 		}
 		if _, dup := seen[id]; dup {

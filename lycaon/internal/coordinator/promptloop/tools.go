@@ -95,6 +95,9 @@ type toolInvocation struct {
 	facts        guidance.ToolResultFacts
 	reject       *guidance.Refusal
 	invoked      bool
+	// ownerInvoked records whether the tool's handler was entered, so that the
+	// result can hold what it read even when it refused before its effect.
+	ownerInvoked bool
 	// hostAnswered marks a result produced before the subsystem owner ran.
 	hostAnswered     bool
 	receipt          *api.InvocationReceipt
@@ -405,7 +408,7 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 		if reject, ok := guidance.RefusalFromError(run.runErr); ok {
 			out := refusedInvocation(reject)
 			out.content = content
-			out.invoked = ownerInvoked
+			out.invoked, out.ownerInvoked = ownerInvoked, ownerInvoked
 			out.captures = captures
 			out.receipt, out.contract = run.receipt, run.contract
 			if typed := toolrejection.AsToolReject(run.runErr); typed != nil {
@@ -513,25 +516,23 @@ func sourceVerdictOf(run *tools.SourceRunCapture) string {
 	return strings.TrimSpace(run.Verdict)
 }
 
-func invocationOwnerRef(explicit string, result *api.ToolResult) string {
-	if ref := strings.TrimSpace(explicit); ref != "" {
-		return ref
+// invocationOwnerRef names what a call left behind: what its handler stated,
+// its worker, its process, or its stored picture.
+func invocationOwnerRef(captures toolCaptures, picture *api.VisualArtifact) string {
+	refs := []string{captures.ownerRef}
+	if captures.dispatch != nil {
+		refs = append(refs, captures.dispatch.WorkerID, captures.dispatch.ChildSessionID)
 	}
-	if result == nil {
-		return ""
+	if captures.process != nil {
+		refs = append(refs, captures.process.Handle)
 	}
-	if result.Dispatch != nil {
-		for _, ref := range []string{result.Dispatch.WorkerID, result.Dispatch.ChildSessionID} {
-			if strings.TrimSpace(ref) != "" {
-				return strings.TrimSpace(ref)
-			}
+	if picture != nil {
+		refs = append(refs, picture.ID)
+	}
+	for _, ref := range refs {
+		if ref = strings.TrimSpace(ref); ref != "" {
+			return ref
 		}
-	}
-	if result.Process != nil {
-		return strings.TrimSpace(result.Process.Handle)
-	}
-	if result.Visual != nil {
-		return strings.TrimSpace(result.Visual.ID)
 	}
 	return ""
 }
