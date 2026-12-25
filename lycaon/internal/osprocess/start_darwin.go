@@ -2,7 +2,11 @@
 
 package osprocess
 
-import "golang.org/x/sys/unix"
+import (
+	"time"
+
+	"golang.org/x/sys/unix"
+)
 
 // StartTime identifies one incarnation of pid in microseconds since the epoch.
 // A reused pid reports a later start, so equality proves the same process.
@@ -16,6 +20,9 @@ func StartTime(pid int) (int64, bool) {
 	}
 	return darwinStart(info), true
 }
+
+// StartNow is the start time of a process that starts now.
+func StartNow() int64 { return time.Now().UnixMicro() }
 
 func darwinStart(info *unix.KinfoProc) int64 {
 	start := info.Proc.P_starttime

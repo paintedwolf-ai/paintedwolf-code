@@ -360,7 +360,7 @@ func TestPrerequisiteFollowsTheProducersLatestRound(t *testing.T) {
 	}))
 	next := func() string {
 		t.Helper()
-		row, err := db.New(f.db).NextPendingWorkerJob(t.Context(), db.NextPendingWorkerJobParams{ExecutionTarget: "local", ProjectID: ""})
+		row, err := db.New(f.db).NextPendingWorkerJob(t.Context(), db.NextPendingWorkerJobParams{ExecutionTarget: "local", PassedOverJson: "[]"})
 		if db.IsNoRows(err) {
 			return ""
 		}

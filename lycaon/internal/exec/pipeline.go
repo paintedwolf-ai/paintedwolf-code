@@ -592,20 +592,24 @@ func exitCodeFromWait(err error) int {
 }
 
 func killWired(stages []wiredStage) {
-	for i := range stages {
-		if stages[i].guard != nil {
-			stages[i].guard.kill(stages[i].cmd)
-		}
-	}
+	eachWired(stages, func(stage *wiredStage) { stage.guard.kill(stage.cmd) })
 }
 
 // terminateWired asks every stage's tree to exit, with the guard's kill fallback.
 func terminateWired(stages []wiredStage) {
+	eachWired(stages, func(stage *wiredStage) { stage.guard.terminate(stage.cmd) })
+}
+
+// eachWired acts on all started stages at the same time, so that a stage that
+// takes its time delays no other.
+func eachWired(stages []wiredStage, act func(*wiredStage)) {
+	var acting sync.WaitGroup
 	for i := range stages {
 		if stages[i].guard != nil {
-			stages[i].guard.terminate(stages[i].cmd)
+			acting.Go(func() { act(&stages[i]) })
 		}
 	}
+	acting.Wait()
 }
 
 // releaseWired frees the stages' resources and returns what stops left running.

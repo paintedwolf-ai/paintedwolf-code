@@ -35,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -570,7 +571,9 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 		})
 		testutil.FailErr(t, "admit rec round", err)
 		f.settleJobWithCheckpoint(t, "job-rec", "cp-rec")
-		f.ops.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (bool, error) { return true, nil }
+		f.ops.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (workerstate.Recovery, error) {
+			return workerstate.Recovery{Reason: workerstate.ReasonRecovery}, nil
+		}
 		_, _, err = f.runTool(t, InstructWorkerTool, "ref-rec", map[string]any{"worker": "recovering-w", "instructions": "go"}, false)
 		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_RECOVERING")
 	})

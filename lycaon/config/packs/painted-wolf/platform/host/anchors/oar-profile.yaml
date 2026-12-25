@@ -1670,6 +1670,12 @@ host_facts:
  - name: paintedwolf.job_id
    type: string
    diagnostic: true
+ - name: paintedwolf.commands_running
+   type: int
+   diagnostic: true
+ - name: paintedwolf.record_unreadable
+   type: bool
+   diagnostic: true
  - name: paintedwolf.expected_round
    type: int
    diagnostic: true

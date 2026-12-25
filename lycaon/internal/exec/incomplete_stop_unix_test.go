@@ -243,7 +243,8 @@ func TestStopEndsEveryProgramOrSaysThatItDidNot(t *testing.T) {
 	}
 }
 
-// A program that is asked to end hears it once.
+// A program that is asked to end hears it once. What a program starts in answer, to
+// clean up, does not hear it and finishes.
 //
 //nolint:tparallel // It sets a process-wide config directory.
 func TestStopAsksAProgramOnce(t *testing.T) {
@@ -258,10 +259,12 @@ func TestStopAsksAProgramOnce(t *testing.T) {
 			dir := t.TempDir()
 			programs := []string{"in-the-group", "in-a-group-of-its-own", "the-shell"}
 			const program = `trap 'echo asked >> $P.asked; sleep 0.2; exit' TERM; echo > $P.ready; while :; do sleep 0.01; done`
+			testutil.FailErr(t, "write clean-up", os.WriteFile(filepath.Join(dir, "cleanup.sh"),
+				[]byte("trap 'echo asked >> cleanup.asked' TERM; sleep 0.2; echo done > cleanup.done\n"), 0o600))
 			_, _ = start.run(t, stoppedRun{
 				stages: []Stage{{Name: "/bin/bash", Args: []string{"-c", `(P=in-the-group; ` + program + `) &
 					set -m; (P=in-a-group-of-its-own; ` + program + `) & set +m
-					trap 'echo asked >> the-shell.asked; wait; exit' TERM; echo > the-shell.ready; wait`}}},
+					trap 'echo asked >> the-shell.asked; sh cleanup.sh; wait; exit' TERM; echo > the-shell.ready; wait`}}},
 				opts: ExecOpts{Launch: HostLaunch("stop test"), Dir: dir, Stdout: io.Discard, NoTimeout: true},
 				started: func() {
 					for _, name := range programs {
@@ -275,6 +278,12 @@ func TestStopAsksAProgramOnce(t *testing.T) {
 				if string(heard) != "asked\n" {
 					t.Errorf("%s heard %q, want one request", name, heard)
 				}
+			}
+			if _, err := os.Stat(filepath.Join(dir, "cleanup.asked")); err == nil {
+				t.Error("the clean-up heard the request that it answers")
+			}
+			if _, err := os.Stat(filepath.Join(dir, "cleanup.done")); err != nil {
+				t.Errorf("the clean-up did not finish: %v", err)
 			}
 		})
 	}

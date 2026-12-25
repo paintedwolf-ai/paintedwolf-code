@@ -7,6 +7,7 @@ import (
 	"io"
 	osexec "os/exec"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -325,19 +326,16 @@ func (s *sequenceRun) signal(sig syscall.Signal) bool {
 	s.mu.Lock()
 	wired := s.live
 	s.mu.Unlock()
-	delivered := false
-	for i := range wired {
-		if wired[i].guard == nil {
-			continue
-		}
+	var delivered atomic.Bool
+	eachWired(wired, func(stage *wiredStage) {
 		if sig == syscall.SIGKILL {
-			wired[i].guard.kill(wired[i].cmd)
-			delivered = true
-			continue
+			stage.guard.kill(stage.cmd)
+			delivered.Store(true)
+		} else if stage.guard.relay(stage.cmd, sig) {
+			delivered.Store(true)
 		}
-		delivered = wired[i].guard.relay(wired[i].cmd, sig) || delivered
-	}
-	return delivered
+	})
+	return delivered.Load()
 }
 
 // terminate tears down the running group and prevents subsequent groups from starting.

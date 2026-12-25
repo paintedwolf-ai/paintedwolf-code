@@ -5,19 +5,33 @@ on: tool.rejected
 selector:
   tools:
     - instruct_worker
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.commands_running, paintedwolf.record_unreadable]
 when: paintedwolf.rejection_code == "INSTRUCT_WORKER_RECOVERING"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:instruct_worker
-message: 'The worker''s workspace needs recovery first.'
-what: 'The worker''s workspace needs recovery first.'
-cause: Settlement, landing or workspace preparation left a blocker that must be resolved.
-why: A new round on an unrecovered workspace could lose or mix work.
-fix: Resolve the recovery the roster names, then instruct the worker.
+message: 'The worker''s folder cannot take a round yet.'
+what: 'The instruction was not sent. The worker''s folder cannot take a round yet.'
+cause: '{% if paintedwolf.commands_running %}Commands that an earlier run of Painted Wolf Code started still use the folder: {{ paintedwolf.commands_running }}.{% else %}{% if paintedwolf.record_unreadable %}The record of the commands that an earlier run of Painted Wolf Code started in the folder cannot be read.{% else %}Settlement, landing or workspace preparation left a blocker that must be resolved.{% endif %}{% endif %}'
+why: A round in such a folder could lose or mix work.
+fix: '{% if paintedwolf.commands_running %}Continue with other work. The folder is free once these commands have ended; the roster then shows the worker as ready for an instruction.{% else %}{% if paintedwolf.record_unreadable %}Continue with other work, or give the task to another worker. The folder is free after the computer has restarted.{% else %}Resolve the recovery the roster names, then instruct the worker.{% endif %}{% endif %}'
 instead: Branch on Code INSTRUCT_WORKER_RECOVERING; do not retry the same call
 x-paintedwolf-scenarios:
   - id: default
     vars:
       session_role: coordinator
       tool: instruct_worker
+      commands_running: 0
+      record_unreadable: false
+  - id: commands_running
+    vars:
+      session_role: coordinator
+      tool: instruct_worker
+      commands_running: 2
+      record_unreadable: false
+  - id: record_unreadable
+    vars:
+      session_role: coordinator
+      tool: instruct_worker
+      commands_running: 0
+      record_unreadable: true

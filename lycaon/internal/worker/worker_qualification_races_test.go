@@ -39,6 +39,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -163,13 +164,16 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	ops := &workerops.Service{
 		Reader: workerops.Reader{
 			Records: records, Jobs: queue, Decisions: decisions,
-			Readiness: func(ctx context.Context, actor workerrecords.Actor, workerID string) (bool, error) {
+			Readiness: func(ctx context.Context, actor workerrecords.Actor, workerID string) (workerstate.Recovery, error) {
 				prep, ok, err := records.LatestPreparation(ctx, actor, workerID)
 				if err != nil || !ok {
-					return false, err
+					return workerstate.Recovery{}, err
 				}
 				rec, hold, err := ls.Readiness(ctx, prep.PreparationRef)
-				return rec || hold, err
+				if err != nil || !rec && !hold {
+					return workerstate.Recovery{}, err
+				}
+				return workerstate.Recovery{Reason: workerstate.ReasonRecovery}, nil
 			},
 		},
 		Agents:     prompts.AgentMutationCapable,

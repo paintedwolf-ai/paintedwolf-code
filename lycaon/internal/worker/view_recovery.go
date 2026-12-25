@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,6 +57,9 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, branches
 
 func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches WorkerBranches, task *api.WorkerTask, report recovery.WorkerRuntimeReport) error {
 	if !report.Deletable() {
+		if _, held := workspace.BranchHeld(task.WorkspaceRoot); held {
+			return nil // the queue gives the job out once the folder is free
+		}
 		return fenceUnresolvedTask(ctx, queue, task.ID)
 	}
 	if !report.HadRuntime {

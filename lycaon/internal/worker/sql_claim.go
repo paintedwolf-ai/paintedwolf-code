@@ -3,12 +3,14 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -24,6 +26,7 @@ func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning i
 	if err != nil {
 		return nil, err
 	}
+	passedOver := []string{} // jobs whose folder is held
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -37,12 +40,22 @@ func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning i
 				return nil, ErrMaxWorkers
 			}
 		}
-		next, err := s.queries.NextPendingWorkerJob(ctx, db.NextPendingWorkerJobParams{EligibleMs: s.now().UnixMilli(), ExecutionTarget: string(target), ProjectID: req.ProjectID})
+		passed, err := json.Marshal(passedOver)
+		if err != nil {
+			return nil, err
+		}
+		next, err := s.queries.NextPendingWorkerJob(ctx, db.NextPendingWorkerJobParams{EligibleMs: s.now().UnixMilli(), ExecutionTarget: string(target), ProjectID: req.ProjectID, PassedOverJson: string(passed)})
 		if db.IsNoRows(err) {
 			return nil, ErrNoPendingJobs
 		}
 		if err != nil {
 			return nil, err
+		}
+		if held, err := s.folderHeld(ctx, next.ID); err != nil {
+			return nil, err
+		} else if held {
+			passedOver = append(passedOver, next.ID)
+			continue
 		}
 		var task *api.WorkerTask
 		claim := func() error {
@@ -60,6 +73,38 @@ func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning i
 		}
 		return task, err
 	}
+}
+
+// folderHeld reports whether the folder that a job would run in is held: the one it
+// has run in before, or for a new round the one its worker keeps between rounds.
+func (s *SQLStore) folderHeld(ctx context.Context, id string) (bool, error) {
+	if !workspace.AnyBranchHeld() {
+		return false, nil
+	}
+	task, ok := s.getTask(ctx, id)
+	if !ok {
+		return false, nil // the claim finds out what became of it
+	}
+	root := task.WorkspaceRoot
+	if root == "" {
+		round, err := s.queries.GetWorkerRoundByJob(ctx, id)
+		if db.IsNoRows(err) || err == nil && !task.EffectiveScope().IsWrite() && round.ReviewSubjectJson == "" {
+			return false, nil // it gets a folder of its own, or needs none
+		}
+		if err != nil {
+			return false, err
+		}
+		lane, err := s.queries.GetLatestWorkerWorkspacePreparation(ctx, round.WorkerID)
+		if db.IsNoRows(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		root = lane.PreparationRef
+	}
+	_, held := workspace.BranchHeld(root)
+	return held, nil
 }
 
 func (s *SQLStore) claimJob(ctx context.Context, id string, req ClaimRequest, maxRunning int) (*api.WorkerTask, error) {

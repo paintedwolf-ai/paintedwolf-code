@@ -451,7 +451,8 @@ func TestAFolderIsOfferedOnlyWithoutPrograms(t *testing.T) {
 			held := slices.ContainsFunc(reports, func(report recovery.WorkerRuntimeReport) bool {
 				return report.Branch == binding.ID && !report.Deletable()
 			})
-			if offered(binding.Root) != known || held == known || BranchHeld(binding.Root) == known {
+			_, waits := BranchHeld(binding.Root)
+			if offered(binding.Root) != known || held == known || waits == known {
 				t.Errorf("%s: the folder is offered %t and held %t", name, offered(binding.Root), held)
 			}
 			if !first.ProgramsLeft(binding.Root) != known {
@@ -459,8 +460,9 @@ func TestAFolderIsOfferedOnlyWithoutPrograms(t *testing.T) {
 			}
 			if !known {
 				testutil.FailErr(t, "mend the record", os.WriteFile(branchWritersPath(binding.Root), []byte("[]"), 0o600))
-				testutil.FailErr(t, "recover the held folders", RecoverHeldBranches(t.Context()))
-				if !offered(binding.Root) || BranchHeld(binding.Root) {
+				freed, err := RecoverHeldBranches(t.Context())
+				testutil.FailErr(t, "recover the held folders", err)
+				if _, waits := BranchHeld(binding.Root); !offered(binding.Root) || waits || !freed {
 					t.Errorf("%s: the folder is not offered although nobody is left", name)
 				}
 			}

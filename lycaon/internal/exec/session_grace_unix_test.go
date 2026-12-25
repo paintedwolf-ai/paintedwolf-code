@@ -218,7 +218,8 @@ func TestStopThatRanOutOfTimeIsNotRepeated(t *testing.T) {
 			}
 			if endsLate {
 				testutil.FailErr(t, "end the child", procsignal.Signal(child, syscall.SIGKILL))
-				waitForSessionEmpty(t, guard.leader.PID)
+				// On macOS an exiting program leaves the session's list before it has ended.
+				testutil.WaitFor(t, "the child has ended", func() bool { return !child.Phase().MayRun() })
 			}
 			if err := guard.release(); errors.Is(err, ErrStopIncomplete) == endsLate {
 				t.Errorf("the stop reported %v, want it complete: %t", err, endsLate)
@@ -360,42 +361,53 @@ func TestAnEndInProgressHoldsUpNoOtherCaller(t *testing.T) {
 	}
 }
 
-// waitForSessionEmpty waits until no process of the session can run any more.
-func waitForSessionEmpty(t *testing.T, sid int) {
-	t.Helper()
-	testutil.WaitFor(t, "the session is empty", func() bool {
-		members, err := osprocess.SessionMembers(sid)
-		return err == nil && !slices.ContainsFunc(members, func(inc osprocess.Incarnation) bool { return inc.Phase().MayRun() })
-	})
-}
-
-// A shell's own trap can start a program while the shell stops. That program has
-// not been asked, so it is, once, and it has the rest of the time.
-func TestAProgramStartedByTheStopIsAskedToo(t *testing.T) {
-	late := filepath.Join(t.TempDir(), "late.pid")
-	guard, cmd, _ := startStoppable(t, reportPID+"exec sleep 30\n",
-		fmt.Sprintf("trap 'sleep 30 & echo $! > %[1]s.tmp && mv %[1]s.tmp %[1]s; exit 0' TERM; wait", strconv.Quote(late)))
-	signals := recordSignals(&guard.ops.sessionOps)
-	testutil.FailErr(t, "stop", stopAndSettle(guard, cmd, true))
-	if got := signals.to(waitForPIDFile(t, late)); !slices.Equal(got, []syscall.Signal{syscall.SIGTERM}) {
-		t.Errorf("the program that the trap started got %v", got)
+// What a program starts in answer to a stop is its own way to finish. It is not asked
+// to exit, and it has the rest of the time. Then it is killed like everyone else.
+func TestAnAnswerToAStopHasTheRestOfTheTime(t *testing.T) {
+	for name, test := range map[string]struct {
+		cleanup string
+		want    []syscall.Signal
+	}{
+		"a clean-up that ends":       {cleanup: "sleep 0.2; echo done > \"$1.done\"\n"},
+		"a clean-up that never ends": {cleanup: "while :; do sleep 0.01; done\n", want: []syscall.Signal{syscall.SIGKILL}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			script := filepath.Join(t.TempDir(), "cleanup.sh")
+			testutil.FailErr(t, "write clean-up", os.WriteFile(script, []byte(reportPID+test.cleanup), 0o600))
+			pidFile := script + ".pid"
+			guard, cmd, _ := startStoppable(t, reportPID+"exec sleep 30\n",
+				fmt.Sprintf("trap 'sh %s %s; exit 0' TERM; wait", strconv.Quote(script), strconv.Quote(pidFile)))
+			signals := recordSignals(&guard.ops.sessionOps)
+			testutil.FailErr(t, "stop", stopAndSettle(guard, cmd, true))
+			got := slices.DeleteFunc(signals.to(waitForPIDFile(t, pidFile)), func(sig syscall.Signal) bool { return sig == syscall.SIGSTOP })
+			if !slices.Equal(slices.Compact(got), test.want) {
+				t.Errorf("the clean-up was sent %v, want %v", got, test.want)
+			}
+			if _, err := os.Stat(pidFile + ".done"); (err == nil) != (test.want == nil) {
+				t.Errorf("looking for what the clean-up wrote: %v", err)
+			}
+		})
 	}
 }
 
-// A request that a program can answer reaches each program of a command once,
-// wherever the program stands and whoever sends the request.
-func TestARequestReachesEachProgramOnce(t *testing.T) {
+// A request that a program can answer reaches each program that ran when it was made
+// once, wherever the program stands, whoever sends the request and whether or not
+// the first look shows it. A program that starts later is not sent it.
+func TestARequestReachesEachProgramThatRanOnce(t *testing.T) {
 	const report = `echo $! > "$0.tmp" && mv "$0.tmp" "$0"; `
 	programs := map[string]struct {
 		script string
-		// late marks a program that the shell starts when the request reaches it.
-		late bool
+		// late marks a program that the shell starts when the request reaches it,
+		// missed one that the first look at the session does not show.
+		late, missed bool
 	}{
 		"the shell itself":                          {script: `echo $$ > "$0.tmp" && mv "$0.tmp" "$0"; while :; do sleep 0.01; done`},
 		"one in the shell's group":                  {script: `sleep 30 & ` + report + `wait`},
 		"one in a group of its own":                 {script: `set -m; sleep 30 & ` + report + `wait`},
-		"one that the request starts":               {script: `trap 'sleep 30 & ` + report + `wait' TERM INT; : > "$0.ready"; while :; do sleep 0.01; done`, late: true},
-		"one that is started in a group of its own": {script: `trap 'set -m; sleep 30 & ` + report + `wait' TERM INT; : > "$0.ready"; while :; do sleep 0.01; done`, late: true},
+		"one that is just being started":            {script: `sleep 30 & ` + report + `wait`, missed: true},
+		"one that the request starts":               {script: `trap 'sleep 30 & ` + report + `wait' TERM INT HUP; : > "$0.ready"; while :; do sleep 0.01; done`, late: true},
+		"one that is started in a group of its own": {script: `trap 'set -m; sleep 30 & ` + report + `wait' TERM INT HUP; : > "$0.ready"; while :; do sleep 0.01; done`, late: true},
 	}
 	requests := map[string]struct {
 		sig  syscall.Signal
@@ -403,6 +415,7 @@ func TestARequestReachesEachProgramOnce(t *testing.T) {
 	}{
 		"a stop":              {syscall.SIGTERM, (*unixGuard).terminate},
 		"an interrupt":        {syscall.SIGINT, func(guard *unixGuard, cmd *exec.Cmd) { guard.relay(cmd, syscall.SIGINT) }},
+		"a passed-on SIGHUP":  {syscall.SIGHUP, func(guard *unixGuard, cmd *exec.Cmd) { guard.relay(cmd, syscall.SIGHUP) }},
 		"a passed-on SIGTERM": {syscall.SIGTERM, func(guard *unixGuard, cmd *exec.Cmd) { guard.relay(cmd, syscall.SIGTERM) }},
 	}
 	for who, program := range programs {
@@ -433,7 +446,15 @@ func TestARequestReachesEachProgramOnce(t *testing.T) {
 				if program.late {
 					testutil.WaitFor(t, "the shell is ready", func() bool { _, err := os.Stat(pidFile + ".ready"); return err == nil })
 				} else {
-					waitForPIDFile(t, pidFile)
+					started, ok := osprocess.IncarnationOf(waitForPIDFile(t, pidFile))
+					if !ok {
+						t.Fatal("the program ended at once")
+					}
+					// Only then can the request be told apart from the program's start.
+					testutil.WaitFor(t, "the clock moves on", func() bool { return osprocess.StartNow() > started.Start })
+					if program.missed {
+						hideOnce(&guard.ops.sessionOps, started)
+					}
 				}
 				request.send(guard, cmd)
 				pid := waitForPIDFile(t, pidFile)
@@ -441,11 +462,69 @@ func TestARequestReachesEachProgramOnce(t *testing.T) {
 				_ = guard.wait(cmd)
 				testutil.FailErr(t, "settle", guard.release())
 				heard := slices.DeleteFunc(signals.to(pid), func(sig syscall.Signal) bool { return sig != request.sig })
-				if len(heard) != 1 {
-					t.Errorf("the program was sent %v, want one %v", heard, request.sig)
+				want := 1
+				if program.late {
+					want = 0
+				}
+				if len(heard) != want {
+					t.Errorf("the program was sent %v, want %d of %v", heard, want, request.sig)
 				}
 			})
 		}
+	}
+}
+
+// hideOnce leaves inc out of the next listing, as a listing can that is read while
+// inc is being started.
+func hideOnce(ops *sessionOps, inc osprocess.Incarnation) {
+	members, hidden := ops.sessionMembers, false
+	ops.sessionMembers = func(sid int) ([]osprocess.Incarnation, error) {
+		listed, err := members(sid)
+		if !hidden {
+			hidden = true
+			listed = slices.DeleteFunc(listed, func(member osprocess.Incarnation) bool { return member == inc })
+		}
+		return listed, err
+	}
+}
+
+// The stages of a pipeline are asked at the same time, so that one whose listing
+// takes long does not keep the others from the request.
+func TestTheStagesOfAPipelineAreAskedTogether(t *testing.T) {
+	stages := make([]wiredStage, 2)
+	asked := make(chan struct{}, len(stages))
+	everyone := make(chan struct{})
+	for i := range stages {
+		raw, err := newRunGuard(ProcessPriorityNormal)
+		testutil.FailErr(t, "newRunGuard", err)
+		guard := raw.(*unixGuard)
+		cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "sleep", "30")
+		guard.configure(cmd)
+		members := guard.ops.sessionMembers
+		testutil.FailErr(t, "start", cmd.Start())
+		testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
+		var first sync.Once
+		guard.ops.sessionMembers = func(sid int) ([]osprocess.Incarnation, error) {
+			first.Do(func() { asked <- struct{}{}; <-everyone })
+			return members(sid)
+		}
+		stages[i] = wiredStage{cmd: cmd, guard: guard}
+	}
+	stopped := make(chan struct{})
+	go func() { terminateWired(stages); close(stopped) }()
+	limit := time.After(20 * time.Second)
+	for range stages {
+		select {
+		case <-asked:
+		case <-limit:
+			t.Error("a stage waits for the request until another one has it")
+		}
+	}
+	close(everyone)
+	testutil.AwaitClosed(t, "the stop returns", stopped)
+	for _, stage := range stages {
+		_ = stage.guard.wait(stage.cmd)
+		testutil.FailErr(t, "settle", stage.guard.release())
 	}
 }
 

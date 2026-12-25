@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 805 |
+| OAR host facts | 807 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 96 |
 | Reader fact families | 6 |
@@ -221,6 +221,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.command_surface` | `bool` | `internal/oarcopy.PublishInvocationRecovery` (`lycaon/internal/oarcopy/invocation_facts.go`, `pure_derivation`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `MUTATION_BROKE_PARSE (copy)`, `MUTATION_REPAIR_NOT_IMPROVED (copy)` |
 | `paintedwolf.command_tee_reachable` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | `MUTATION_BROKE_PARSE (copy)` |
 | `paintedwolf.command_wc_reachable` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | `REPLACE_LINES_BEYOND_EOF (copy)` |
+| `paintedwolf.commands_running` | `int` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `INSTRUCT_WORKER_RECOVERING (copy)` |
 | `paintedwolf.completed_stages` | `list<string>` | `internal/oar.ExecutionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `SANDBOX_TRY_CREDENTIAL_STORE (copy)` |
 | `paintedwolf.condition` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `WAIT_CONDITION_NOT_ALLOWED (copy)` |
 | `paintedwolf.confine_applied` | `bool` | `internal/oar.ExecutionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `COMMAND_SETTLED_PROCESSES`, `GIT_SSH_TRANSPORT_DENIED`, `GIT_SSH_TRANSPORT_DIAL_FAILED`, `GIT_SSH_TRANSPORT_LEASE_ENDED`, `GIT_SSH_TRANSPORT_SETUP_FAILED`, `REMOTE_PACKAGE_EXECUTION_DESTINATION_DENIED`, `SANDBOX_BOUNDARY_REFUSED`, `SANDBOX_TERMINAL_OPERATION_REFUSED`, `SANDBOX_TERMINAL_PATH_REFUSED`, `SANDBOX_TRY_CAPABILITIES`, `SANDBOX_TRY_CREDENTIAL_STORE`, `SANDBOX_TRY_HOST_EXECUTION`, `SANDBOX_TRY_LOCAL_NETWORK`, `SANDBOX_TRY_PROCESS_CONTROL`, `SANDBOX_TRY_READ_PATH`, `SANDBOX_TRY_SOCKET_PATH`, `SANDBOX_TRY_WRITE_ROOT`, `SANDBOX_WORKTREE_BEHIND_INDEX`, `SSH_AGENT_IDENTITIES_REQUESTED`, `SSH_AGENT_UNAVAILABLE`, `SSH_HOST_KEY_CHANGED`, `SSH_HOST_KEY_UNVERIFIED`, `SSH_REMOTE_AUTH_REJECTED`, `VERIFY_UNVERIFIABLE` |
@@ -586,6 +587,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.recall_widen_invalid` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `RECALL_SCOPE_NOT_PERMITTED (copy)` |
 | `paintedwolf.receipt_token` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | 0 shipped consumers; available to extensions |
 | `paintedwolf.receiving_tool_summarize` | `bool` | `internal/oar.InvocationFacts` (`lycaon/internal/oar/context_facts.go`, `pure_derivation`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `PROJECT_HAS_NO_ROOTS (copy)`, `SURVEY_PATH_ESCAPE (copy)` |
+| `paintedwolf.record_unreadable` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `INSTRUCT_WORKER_RECOVERING (copy)` |
 | `paintedwolf.redirect` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_EFFECT_NOT_ALLOWED (copy)`, `WRITE_SCOPE_DENIED (copy)` |
 | `paintedwolf.redirect_secret_references` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `HTTP_REQUEST_FAILED (copy)` |
 | `paintedwolf.redirection_conflict` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_REDIRECTION_UNSUPPORTED (copy)` |

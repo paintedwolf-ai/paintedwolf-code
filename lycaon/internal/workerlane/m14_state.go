@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -22,7 +23,7 @@ type M14State struct {
 	// BranchState returns a branch's recorded claim snapshot.
 	BranchState func(root string) (claim.WorkspaceStateSnapshot, bool)
 	// Held reports a branch an earlier engine left that has not recovered.
-	Held func(root string) bool
+	Held func(root string) (workspace.Hold, bool)
 }
 
 // NewM14State reads branch state from the workspace package.
@@ -50,12 +51,25 @@ func (s M14State) PromotionUnsettled(_ context.Context, jobID string) (bool, err
 	}
 }
 
-// Readiness reports a lane that needs recovery or still runs commands. A lane
-// held since engine start has no state of its own yet.
-func (s M14State) Readiness(_ context.Context, root string) (bool, bool, error) {
-	if s.Held(root) {
-		return true, false, nil
+// Recovery reports what a lane waits for before a round may run in it.
+func (s M14State) Recovery(ctx context.Context, root string) (workerstate.Recovery, error) {
+	required, _, err := s.Readiness(ctx, root)
+	if err != nil || !required {
+		return workerstate.Recovery{}, err
 	}
+	hold, _ := s.Held(root)
+	switch {
+	case hold.Commands > 0:
+		return workerstate.Recovery{Reason: workerstate.ReasonCommandsRunning, Commands: hold.Commands}, nil
+	case hold.RecordUnreadable:
+		return workerstate.Recovery{Reason: workerstate.ReasonRecordUnreadable}, nil
+	default:
+		return workerstate.Recovery{Reason: workerstate.ReasonRecovery}, nil
+	}
+}
+
+// Readiness reports a lane that needs recovery or still runs commands.
+func (s M14State) Readiness(_ context.Context, root string) (bool, bool, error) {
 	snap, ok := s.BranchState(root)
 	if !ok {
 		return false, false, nil

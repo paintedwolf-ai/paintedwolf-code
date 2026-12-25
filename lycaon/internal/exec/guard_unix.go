@@ -76,6 +76,9 @@ type signalDelivery struct {
 // work, so each program of the command is sent it once, by its own identity.
 type catchableSignal struct {
 	sig syscall.Signal
+	// made is when the request was made, as a start time: zero if the programs were
+	// not asked one by one.
+	made int64
 	// sent are the programs it was sent to, reached those that took it.
 	sent, reached []osprocess.Incarnation
 }
@@ -118,9 +121,9 @@ type unixGuard struct {
 	// supervisor or the sandbox's own end did.
 	sessionLeft, launchLeft error
 	snapshot                []osprocess.Incarnation
-	// asked are the programs that the stop's request to exit has reached. Once
-	// finishing is set, the end of the session asks whoever is not among them.
-	asked     []osprocess.Incarnation
+	// stop is the request of a stop to exit. Once finishing is set, the end of the
+	// session asks whoever it has missed.
+	stop      *catchableSignal
 	finishing bool
 	// snapshotErr says why the last listing of the session is missing.
 	snapshotErr error
@@ -308,8 +311,9 @@ func (g *unixGuard) askRestLocked(cmd *exec.Cmd) {
 	}
 	g.terminated = true
 	stop := &catchableSignal{sig: syscall.SIGTERM}
+	g.stop = stop
+	stop.made = g.ops.startNow()
 	g.sendLocked(stop, g.snapshot)
-	g.asked = stop.reached
 	g.timers.kill = g.ops.afterFunc(TerminateGrace, func() { g.kill(cmd) })
 }
 
@@ -323,8 +327,13 @@ func (g *unixGuard) finishSessionLocked(held bool) {
 	}
 	g.finishing = true
 	grace := g.ops.newSessionEnd(g.leader, held, g.snapshot)
-	grace.asked = slices.Clone(g.asked)
-	for g.timers.kill != nil && !g.killAttempted && grace.finishing() {
+	waiting := func() bool { return g.timers.kill != nil && !g.killAttempted }
+	if g.stop != nil && g.stop.made > 0 {
+		grace.asked, grace.requested = slices.Clone(g.stop.reached), g.stop.made
+	} else if waiting() {
+		grace.ask()
+	}
+	for waiting() && grace.finishing() {
 		g.mu.Unlock()
 		workcount.Polled(context.Background(), "exec.finishSession")
 		time.Sleep(sessionEndPoll)
@@ -456,18 +465,15 @@ func (g *unixGuard) deliverTerminateLocked(cmd *exec.Cmd) {
 		return
 	}
 	stop := &catchableSignal{sig: syscall.SIGTERM}
+	g.stop = stop
 	if g.askLocked(cmd, stop).leader {
 		g.leaderTermDelivered = true
 	}
-	g.asked = stop.reached
 	if g.timers.kill != nil {
 		g.timers.kill()
 	}
 	g.timers.kill = g.ops.afterFunc(TerminateGrace, func() { g.kill(cmd) })
-	g.askStartedLocked(stop, func() bool {
-		g.asked = stop.reached
-		return !g.finishing && !g.killAttempted
-	})
+	g.askMissedLocked(stop, func() bool { return !g.finishing && !g.killAttempted })
 }
 
 func (g *unixGuard) kill(cmd *exec.Cmd) {
@@ -599,6 +605,7 @@ func (g *unixGuard) askLocked(cmd *exec.Cmd, request *catchableSignal) signalDel
 		return delivery
 	}
 	g.listLocked()
+	request.made = g.ops.startNow()
 	if !g.reaped {
 		g.sendLocked(request, []osprocess.Incarnation{g.leader})
 	}
@@ -607,31 +614,26 @@ func (g *unixGuard) askLocked(cmd *exec.Cmd, request *catchableSignal) signalDel
 	return signalDelivery{any: len(request.reached) > 0, leader: leader}
 }
 
-// askStartedLocked sends request to the programs that were started while the
-// others were asked, until a listing shows nobody new. A program that keeps
-// starting others is followed for as long as an end may take. Between two listings
-// other callers have the guard, and going says afterwards whether to go on.
-func (g *unixGuard) askStartedLocked(request *catchableSignal, going func() bool) {
+// askMissedLocked looks once more for a program that ran when the request was made
+// and that the listing missed, as it can miss one that is just being started. Who
+// started later is left alone: that is the command's own answer to the request, such
+// as a clean-up or a server's new workers. Only a listing that failed is repeated,
+// for as long as an end may take. Between two listings other callers have the guard,
+// and going says afterwards whether to go on.
+func (g *unixGuard) askMissedLocked(request *catchableSignal, going func() bool) {
 	if len(request.sent) == 0 {
 		return // a supervisor passes it on, or nobody is left
 	}
-	for deadline := time.Now().Add(g.ops.endLimit); time.Now().Before(deadline); {
+	for deadline := time.Now().Add(g.ops.endLimit); going() && !g.settledLocked(); {
+		listed := g.listLocked()
+		g.sendLocked(request, osprocess.StartedBefore(g.snapshot, request.made))
+		if listed || time.Now().After(deadline) {
+			return
+		}
 		g.mu.Unlock()
+		workcount.Polled(context.Background(), "exec.listSession")
+		time.Sleep(sessionEndPoll)
 		g.mu.Lock()
-		if g.settledLocked() || !going() {
-			return
-		}
-		before, listed := len(request.sent), g.listLocked()
-		g.sendLocked(request, g.snapshot)
-		if !going() || listed && len(request.sent) == before {
-			return
-		}
-		if !listed {
-			g.mu.Unlock()
-			workcount.Polled(context.Background(), "exec.listSession")
-			time.Sleep(sessionEndPoll)
-			g.mu.Lock()
-		}
 	}
 }
 
@@ -776,10 +778,11 @@ func (g *unixGuard) relay(cmd *exec.Cmd, sig syscall.Signal) bool {
 		delivered = g.askLocked(cmd, request).any
 	} else {
 		g.listLocked()
+		request.made = g.ops.startNow()
 		g.sendLocked(request, g.snapshot)
 		delivered = len(request.reached) > 0
 	}
 	stopping := g.terminated
-	g.askStartedLocked(request, func() bool { return g.terminated == stopping && !g.killAttempted })
+	g.askMissedLocked(request, func() bool { return g.terminated == stopping && !g.killAttempted })
 	return delivered
 }

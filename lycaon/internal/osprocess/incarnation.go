@@ -7,6 +7,18 @@ type Incarnation struct {
 	Start int64
 }
 
+// StartedBefore keeps the processes that provably started before then, a value of
+// StartNow. A start that cannot be told apart from it counts as later.
+func StartedBefore(processes []Incarnation, then int64) []Incarnation {
+	var earlier []Incarnation
+	for _, inc := range processes {
+		if inc.Start < then {
+			earlier = append(earlier, inc)
+		}
+	}
+	return earlier
+}
+
 // IncarnationOf captures the current kernel identity of pid.
 func IncarnationOf(pid int) (Incarnation, bool) {
 	start, ok := StartTime(pid)

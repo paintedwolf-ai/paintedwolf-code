@@ -84,7 +84,7 @@ func buildRecordWorkerReading(
 		State:            view.State,
 		Reason:           view.Reason,
 		Ops:              append([]workerstate.Operation(nil), view.Ops...),
-		RecoveryRequired: f.Recovery,
+		RecoveryRequired: f.Recovery.Needed(),
 		Closed:           f.Closed || f.SessionUnusable,
 		Planned:          f.Planned,
 		Reusable:         !f.Closed && !f.SessionUnusable,

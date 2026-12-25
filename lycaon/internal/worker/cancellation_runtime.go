@@ -2,9 +2,11 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -54,13 +56,20 @@ func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string)
 	b.mu.Lock()
 	ws := b.workerWorkspace
 	b.mu.Unlock()
+	// Nobody may ever learn whether a program of an unreadable record still runs, and
+	// the worker can be closed all the same. Its files are saved, and its folder stays
+	// for as long as it is held.
+	var unreadable error
 	if settler, ok := ws.(WorkerRuntimeSettler); ok {
-		if err := settler.SettleBranchRuntime(ctx, task.WorkspaceRoot); err != nil {
-			return err
+		unreadable = settler.SettleBranchRuntime(ctx, task.WorkspaceRoot)
+		if unreadable != nil && !errors.Is(unreadable, recovery.ErrRecordUnreadable) {
+			return unreadable
 		}
 	}
-	if err := workspace.RefuseMountedBranch(task.WorkspaceRoot); err != nil {
-		return err
+	if unreadable == nil {
+		if err := workspace.RefuseMountedBranch(task.WorkspaceRoot); err != nil {
+			return err
+		}
 	}
 	if retainer, ok := ws.(CanceledWorkRetainer); ok {
 		primary := projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true}

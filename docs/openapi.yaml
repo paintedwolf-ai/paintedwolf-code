@@ -28907,6 +28907,8 @@ components:
         - changes_unresolved
         - no_report
         - recovery_required
+        - commands_running
+        - record_unreadable
         - withdrawn
         - session_unusable
     WorkerResultDisposition:

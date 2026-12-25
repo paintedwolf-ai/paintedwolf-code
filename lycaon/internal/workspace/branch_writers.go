@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // branchPrograms ends the programs started in a branch. Tests hold such an end open.
@@ -47,7 +48,8 @@ func loadBranchWriters(branchRoot string) ([]adapter.ProcessIdentity, error) {
 		err = json.Unmarshal(raw, &writers)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read who was started in worker branch %s: %w", branchRoot, err)
+		boot, _ := osprocess.BootID()
+		return nil, recovery.OutlivedRecord(branchWritersPath(branchRoot), boot, err)
 	}
 	return writers, nil
 }
@@ -55,6 +57,10 @@ func loadBranchWriters(branchRoot string) ([]adapter.ProcessIdentity, error) {
 func storeBranchWriters(root string, writers []adapter.ProcessIdentity) error {
 	raw, err := json.Marshal(writers)
 	if err != nil {
+		return err
+	}
+	boot, _ := osprocess.BootID()
+	if err := recovery.MarkRecordBoot(branchWritersPath(root), boot); err != nil {
 		return err
 	}
 	_, err = fseffect.Replace(fseffect.ReplaceRequest{
@@ -82,11 +88,7 @@ func forgetBranchWriters(root string, ended []adapter.ProcessIdentity) error {
 	}
 	writers = slices.DeleteFunc(writers, func(writer adapter.ProcessIdentity) bool { return slices.Contains(ended, writer) })
 	if len(writers) == 0 {
-		// Another end may have removed the record already.
-		if err := os.Remove(branchWritersPath(root)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		return nil
+		return recovery.ForgetRecord(branchWritersPath(root))
 	}
 	return storeBranchWriters(root, writers)
 }
@@ -120,23 +122,30 @@ func refuseUsedBranch(branchRoot string) error {
 }
 
 // ProgramsLeft reports whether a program started in a worker's folder may still
-// run, by the folder's own records. A record that cannot be read proves nothing.
+// run. A record that cannot be read proves nothing.
 func (m *Manager) ProgramsLeft(branchRoot string) bool {
 	if m == nil || strings.TrimSpace(branchRoot) == "" {
 		return false
 	}
+	commands, err := commandsRunning(m.recoveryCoordinator(), branchRoot)
+	return err != nil || commands > 0
+}
+
+// commandsRunning counts the commands that may still have a program in a worker's
+// folder, by the folder's own records.
+func commandsRunning(coord *recovery.Coordinator, branchRoot string) (int, error) {
 	recorded, err := loadBranchWriters(filepath.Clean(branchRoot))
 	if err != nil {
-		return true
+		return 0, err
 	}
-	if coord := m.recoveryCoordinator(); coord != nil {
+	if coord != nil {
 		views, err := coord.ListMountIdentities(string(enginepaths.BranchNameOf(branchRoot)))
 		if err != nil {
-			return true
+			return 0, err
 		}
 		for _, view := range views {
 			recorded = append(recorded, view.RecordedProcesses...)
 		}
 	}
-	return len(recovery.StillRunning(recorded)) > 0
+	return len(recovery.StillRunning(recorded)), nil
 }

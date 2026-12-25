@@ -26,17 +26,20 @@ const (
 type Reason string
 
 const (
-	ReasonNone            Reason = ""
-	ReasonQueued          Reason = "queued"
-	ReasonParked          Reason = "parked"
-	ReasonApprovalWait    Reason = "approval_wait"
-	ReasonPrerequisite    Reason = "prerequisite"
-	ReasonUnaccounted     Reason = "result_unaccounted"
-	ReasonChangesOpen     Reason = "changes_unresolved"
-	ReasonNoReport        Reason = "no_report"
-	ReasonRecovery        Reason = "recovery_required"
-	ReasonWithdrawn       Reason = "withdrawn"
-	ReasonSessionUnusable Reason = "session_unusable"
+	ReasonNone         Reason = ""
+	ReasonQueued       Reason = "queued"
+	ReasonParked       Reason = "parked"
+	ReasonApprovalWait Reason = "approval_wait"
+	ReasonPrerequisite Reason = "prerequisite"
+	ReasonUnaccounted  Reason = "result_unaccounted"
+	ReasonChangesOpen  Reason = "changes_unresolved"
+	ReasonNoReport     Reason = "no_report"
+	ReasonRecovery     Reason = "recovery_required"
+	// A folder that an earlier engine left waits for the host, not for the coordinator.
+	ReasonCommandsRunning  Reason = "commands_running"
+	ReasonRecordUnreadable Reason = "record_unreadable"
+	ReasonWithdrawn        Reason = "withdrawn"
+	ReasonSessionUnusable  Reason = "session_unusable"
 )
 
 // Role is how a worker is bound. A bound worker's agent and scope are sealed.
@@ -81,6 +84,17 @@ type Round struct {
 	Reported bool
 }
 
+// Recovery is what a worker's folder waits for before a round may run in it. The
+// zero value waits for nothing.
+type Recovery struct {
+	Reason Reason
+	// Commands counts the commands of an earlier engine that still run in the folder.
+	Commands int
+}
+
+// Needed reports whether the folder waits.
+func (r Recovery) Needed() bool { return r.Reason != ReasonNone }
+
 // Facts are the host facts a worker's state is derived from.
 type Facts struct {
 	Closed          bool
@@ -88,7 +102,7 @@ type Facts struct {
 	// Planned is a plan leg that has not started.
 	Planned  bool
 	Role     Role
-	Recovery bool
+	Recovery Recovery
 	Latest   *Round
 	// UnaccountedComplete is a complete result the coordinator has not
 	// accounted for.
@@ -103,7 +117,9 @@ type Facts struct {
 type View struct {
 	State  State
 	Reason Reason
-	Ops    []Operation
+	// Commands goes with ReasonCommandsRunning.
+	Commands int
+	Ops      []Operation
 }
 
 // Admits reports whether the view allows op.
@@ -120,8 +136,14 @@ func Derive(f Facts) View {
 			reason = ReasonSessionUnusable
 		}
 		return View{State: Closed, Reason: reason, Ops: []Operation{OpHistory}}
-	case f.Recovery:
-		return View{State: Recovering, Reason: ReasonRecovery, Ops: []Operation{OpRecover, OpHistory}}
+	case f.Recovery.Needed():
+		ops := []Operation{OpHistory}
+		if f.Recovery.Reason == ReasonRecovery {
+			ops = []Operation{OpRecover, OpHistory}
+		} else if f.Latest != nil && !f.Latest.Settled {
+			ops = []Operation{OpCancel, OpHistory} // its round waits for the folder too
+		}
+		return View{State: Recovering, Reason: f.Recovery.Reason, Commands: f.Recovery.Commands, Ops: ops}
 	case f.Planned:
 		return View{State: Planned, Ops: []Operation{OpStart, OpWithdraw, OpHistory}}
 	}

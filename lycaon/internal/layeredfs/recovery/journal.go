@@ -207,7 +207,11 @@ func recordMountIdentity(c *Coordinator, rec MountIdentityRecord) error {
 		rec.BootID = c.cfg.CurrentBootID
 	}
 	rec.UpdatedAt = time.Now().UTC()
-	return writeAtomicJSON(c, c.mountsDir, mountKey(rec.WorkerID, rec.ViewID)+".json", rec)
+	name := mountKey(rec.WorkerID, rec.ViewID) + ".json"
+	if err := MarkRecordBoot(filepath.Join(c.mountsDir, name), c.cfg.CurrentBootID); err != nil {
+		return err
+	}
+	return writeAtomicJSON(c, c.mountsDir, name, rec)
 }
 
 // LoadMountIdentity loads a worker view's recorded mount identity.
@@ -224,11 +228,11 @@ func loadMountIdentity(c *Coordinator, workerID, viewID string) (MountIdentityRe
 		if errors.Is(err, fs.ErrNotExist) {
 			return MountIdentityRecord{}, false, nil
 		}
-		return MountIdentityRecord{}, false, err
+		return MountIdentityRecord{}, false, OutlivedRecord(p, c.cfg.CurrentBootID, err)
 	}
 	var rec MountIdentityRecord
 	if err := decodeVersionedJSON(raw, &rec); err != nil {
-		return MountIdentityRecord{}, false, err
+		return MountIdentityRecord{}, false, OutlivedRecord(p, c.cfg.CurrentBootID, err)
 	}
 	if rec.WorkerID != workerID || rec.ViewID != viewID {
 		return MountIdentityRecord{}, false, fmt.Errorf("%w: mount identity mismatch", ErrCorruptRecoveryMetadata)
@@ -237,7 +241,7 @@ func loadMountIdentity(c *Coordinator, workerID, viewID string) (MountIdentityRe
 }
 
 // ListMountIdentities returns every recorded view identity of workerID. An unreadable record
-// is refused: it may name a mount, so its absence cannot be assumed.
+// of this boot is refused: it may name a mount, so its absence cannot be assumed.
 func (c *Coordinator) ListMountIdentities(workerID string) ([]MountIdentityRecord, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -251,13 +255,17 @@ func (c *Coordinator) ListMountIdentities(workerID string) ([]MountIdentityRecor
 		if entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(c.mountsDir, entry.Name()))
-		if err != nil {
-			return nil, err
-		}
+		record := filepath.Join(c.mountsDir, entry.Name())
+		raw, err := os.ReadFile(record)
 		var rec MountIdentityRecord
-		if err := decodeVersionedJSON(raw, &rec); err != nil {
-			return nil, err
+		if err == nil {
+			err = decodeVersionedJSON(raw, &rec)
+		}
+		if err != nil {
+			if err := OutlivedRecord(record, c.cfg.CurrentBootID, err); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		// Worker ids may themselves contain the separator, so the prefix only narrows.
 		if rec.WorkerID == workerID {
@@ -271,11 +279,7 @@ func (c *Coordinator) ListMountIdentities(workerID string) ([]MountIdentityRecor
 func (c *Coordinator) RemoveMountIdentity(workerID, viewID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	err := os.Remove(filepath.Join(c.mountsDir, mountKey(workerID, viewID)+".json"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	return err
+	return ForgetRecord(filepath.Join(c.mountsDir, mountKey(workerID, viewID)+".json"))
 }
 
 func mountKey(workerID, viewID string) string {

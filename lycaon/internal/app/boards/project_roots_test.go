@@ -94,10 +94,10 @@ func TestWorkerReaderChecksLatestSettledResultReadiness(t *testing.T) {
 		PreparationRef: filepath.Join(t.TempDir(), "lane"), BindingGeneration: 1,
 	})
 	testutil.FailErr(t, "record prep", err)
-	ready, err := reader.Readiness(t.Context(), coord, w.WorkerID)
+	recovery, err := reader.Readiness(t.Context(), coord, w.WorkerID)
 	testutil.FailErr(t, "readiness before round", err)
-	if ready {
-		t.Fatal("expected false before any settled round")
+	if recovery.Needed() {
+		t.Fatal("expected no recovery before any settled round")
 	}
 	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, merge_status, prompt, brief, created_at)
 		VALUES ('job-1', ?, 'coord', 'child', 'implementer', 'complete', 'rebasing', 'p', 'b', ?)`, testdbseed.DefaultProjectID, now)
@@ -109,9 +109,9 @@ func TestWorkerReaderChecksLatestSettledResultReadiness(t *testing.T) {
 	_, err = db.New(database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), CheckpointID: "cp-1", JobID: "job-1"})
 	testutil.FailErr(t, "settle", err)
 
-	ready, err = reader.Readiness(t.Context(), coord, w.WorkerID)
+	recovery, err = reader.Readiness(t.Context(), coord, w.WorkerID)
 	testutil.FailErr(t, "readiness with rebasing promotion", err)
-	if !ready {
+	if !recovery.Needed() {
 		t.Fatal("expected unsettled promotion to report recovery readiness")
 	}
 }

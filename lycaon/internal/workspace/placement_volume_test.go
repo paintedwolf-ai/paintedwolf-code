@@ -427,8 +427,21 @@ func TestEjectedVolumeKeepsRecordsAndTheWorkerRecoversOnRemount(t *testing.T) {
 	edit := filepath.Join(binding.Root, "pkg", "worker-edit.txt")
 	testutil.FailErr(t, "worker edit", os.WriteFile(edit, []byte("kept"), 0o644))
 
+	testutil.FailErr(t, "damage the record of its programs", os.WriteFile(branchWritersPath(binding.Root), []byte("{"), 0o600))
+	_, err = fixture.mgr.RecoverWorkerViews(t.Context())
+	testutil.FailErr(t, "start the next engine", err)
+	held := func(when string) {
+		t.Helper()
+		_, _ = RecoverHeldBranches(t.Context())
+		if _, held := BranchHeld(binding.Root); !held {
+			t.Errorf("the folder is not held any more %s", when)
+		}
+	}
+	held("before its volume goes")
+
 	volume.Eject(t)
 
+	held("while its volume is away")
 	trees, err := ListJobTrees(t.Context(), fixture.mgr.branchRoot)
 	testutil.FailErr(t, "inventory while ejected", err)
 	if len(trees) != 1 || !trees[0].Unavailable || trees[0].Present || trees[0].Root != binding.Root {
@@ -462,6 +475,11 @@ func TestEjectedVolumeKeepsRecordsAndTheWorkerRecoversOnRemount(t *testing.T) {
 
 	volume.Remount(t)
 
+	held("when its volume is back")
+	testutil.FailErr(t, "mend the record", os.WriteFile(branchWritersPath(binding.Root), []byte("[]"), 0o600))
+	if freed, err := RecoverHeldBranches(t.Context()); !freed || err != nil {
+		t.Errorf("the folder is freed %t with %v once nobody is left", freed, err)
+	}
 	if raw, err := os.ReadFile(edit); err != nil || string(raw) != "kept" {
 		t.Fatalf("worker edit after remount: %q, %v", raw, err)
 	}

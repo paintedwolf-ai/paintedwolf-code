@@ -2158,7 +2158,8 @@ func (q *Queries) MarkWorkerOutcomeDelivered(ctx context.Context, arg MarkWorker
 }
 
 const nextPendingWorkerJob = `-- name: NextPendingWorkerJob :one
-SELECT id, parent_session_id FROM worker_jobs
+WITH passed AS (SELECT CAST(?4 AS TEXT) AS ids_json)
+SELECT worker_jobs.id, worker_jobs.parent_session_id FROM worker_jobs CROSS JOIN passed
 WHERE status = 'pending' AND cancel_requested_at IS NULL
   AND COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) <= CAST(?1 AS INTEGER)
   AND (COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) = 0 OR COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route'), '') = ''
@@ -2201,6 +2202,7 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
   )
   AND worker_jobs.execution_target = ?2
   AND (?3 = '' OR worker_jobs.project_id = ?3)
+  AND worker_jobs.id NOT IN (SELECT value FROM json_each(passed.ids_json))
 ORDER BY worker_jobs.created_at, worker_jobs.id LIMIT 1
 `
 
@@ -2208,6 +2210,7 @@ type NextPendingWorkerJobParams struct {
 	EligibleMs      int64       `json:"eligible_ms"`
 	ExecutionTarget string      `json:"execution_target"`
 	ProjectID       interface{} `json:"project_id"`
+	PassedOverJson  string      `json:"passed_over_json"`
 }
 
 type NextPendingWorkerJobRow struct {
@@ -2216,7 +2219,12 @@ type NextPendingWorkerJobRow struct {
 }
 
 func (q *Queries) NextPendingWorkerJob(ctx context.Context, arg NextPendingWorkerJobParams) (NextPendingWorkerJobRow, error) {
-	row := q.db.QueryRowContext(ctx, nextPendingWorkerJob, arg.EligibleMs, arg.ExecutionTarget, arg.ProjectID)
+	row := q.db.QueryRowContext(ctx, nextPendingWorkerJob,
+		arg.EligibleMs,
+		arg.ExecutionTarget,
+		arg.ProjectID,
+		arg.PassedOverJson,
+	)
 	var i NextPendingWorkerJobRow
 	err := row.Scan(&i.ID, &i.ParentSessionID)
 	return i, err

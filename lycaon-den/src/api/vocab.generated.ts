@@ -3196,6 +3196,8 @@ export const WORKER_STATE_REASON = {
   CHANGES_UNRESOLVED: "changes_unresolved",
   NO_REPORT: "no_report",
   RECOVERY_REQUIRED: "recovery_required",
+  COMMANDS_RUNNING: "commands_running",
+  RECORD_UNREADABLE: "record_unreadable",
   WITHDRAWN: "withdrawn",
   SESSION_UNUSABLE: "session_unusable",
 } as const satisfies Record<string, WorkerStateReason>;

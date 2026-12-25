@@ -1375,7 +1375,7 @@
       "branch_instruction": "Branch on Code INSTRUCT_WORKER_RECOVERING; do not retry the same call",
       "category": "recoverable",
       "emit": "guard:instruct_worker",
-      "summary": "The worker's workspace needs recovery first."
+      "summary": "The instruction was not sent. The worker's folder cannot take a round yet."
     },
     "INSTRUCT_WORKER_STALE_ROUND": {
       "branch_instruction": "Wait for a fresh roster before retrying.",

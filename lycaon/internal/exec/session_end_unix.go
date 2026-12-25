@@ -25,6 +25,7 @@ type sessionOps struct {
 	sessionMembers func(int) ([]osprocess.Incarnation, error)
 	inSession      func(osprocess.Incarnation, int) bool
 	incarnationOf  func(int) (osprocess.Incarnation, bool)
+	startNow       func() int64
 	phase          func(osprocess.Incarnation) osprocess.Phase
 	signalProcess  func(osprocess.Incarnation, syscall.Signal) error
 	// childless reports that the kernel knows no process below the caller any
@@ -38,6 +39,7 @@ func defaultSessionOps() sessionOps {
 		sessionMembers: osprocess.SessionMembers,
 		inSession:      osprocess.Incarnation.InSession,
 		incarnationOf:  osprocess.IncarnationOf,
+		startNow:       osprocess.StartNow,
 		phase:          osprocess.Incarnation.Phase,
 		signalProcess:  procsignal.Signal,
 		endLimit:       sessionEndLimit,
@@ -74,6 +76,8 @@ type sessionEnd struct {
 	refused map[osprocess.Incarnation]error
 	// asked took a request to exit, killed a SIGKILL.
 	asked, killed []osprocess.Incarnation
+	// requested is when the request to exit was made, as a start time.
+	requested int64
 	// halted is the keeper that was sent SIGSTOP.
 	halted osprocess.Incarnation
 	// unlisted says why the last listing failed, unproven whom the last listing
@@ -154,14 +158,24 @@ func (e *sessionEnd) giveUp() {
 	e.signalAll(e.live(), syscall.SIGKILL)
 }
 
-// finishing reports whether a member asked to exit may still be running. Whoever
-// was not asked before is asked now, and no member twice: many programs take a
-// second request as an order to drop their work.
+// ask makes the request to exit: it goes to every program that runs now.
+func (e *sessionEnd) ask() {
+	if keeper, kept := e.keeper(e.live()); e.held || kept {
+		e.list(keeper)
+	}
+	e.requested = e.ops.startNow()
+	e.signalAll(e.live(), syscall.SIGTERM)
+}
+
+// finishing reports whether a member may still use the time it has to exit. One that
+// ran when the request was made, and that no listing had shown, is asked now, and no
+// member twice: many programs take a second request as an order to drop their work.
+// Who started later answers the request, as a shell's clean-up does, and is not asked.
 func (e *sessionEnd) finishing() bool {
 	keeper, kept := e.keeper(e.live())
 	listed := !e.held && !kept || e.list(keeper)
-	members := e.live()
-	e.signalAll(slices.DeleteFunc(members, func(inc osprocess.Incarnation) bool { return slices.Contains(e.asked, inc) }), syscall.SIGTERM)
+	missed := slices.DeleteFunc(osprocess.StartedBefore(e.live(), e.requested), func(inc osprocess.Incarnation) bool { return slices.Contains(e.asked, inc) })
+	e.signalAll(missed, syscall.SIGTERM)
 	return !listed || len(e.live()) > 0
 }
 

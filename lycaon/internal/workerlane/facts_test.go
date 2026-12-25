@@ -8,6 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -106,11 +108,16 @@ func TestM14StateReadsMergeAndClaimState(t *testing.T) {
 		"recovering": {Readiness: claim.StateRecoveryRequired},
 		"busy":       {Readiness: claim.StateReady, Command: claim.CommandRunning},
 		"ready":      {Readiness: claim.StateReady, Command: claim.CommandIdle},
-		"held":       {Readiness: claim.StateReady, Command: claim.CommandIdle},
+		"in use":     {Readiness: claim.StateRecoveryRequired},
+		"unreadable": {Readiness: claim.StateRecoveryRequired},
 	}
+	holds := map[string]workspace.Hold{"in use": {Commands: 2}, "unreadable": {RecordUnreadable: true}}
 	state := workerlane.M14State{
 		Jobs: jobLookup(jobs),
-		Held: func(root string) bool { return root == "held" },
+		Held: func(root string) (workspace.Hold, bool) {
+			hold, held := holds[root]
+			return hold, held
+		},
 		BranchState: func(root string) (claim.WorkspaceStateSnapshot, bool) {
 			snap, ok := snaps[root]
 			return snap, ok
@@ -121,10 +128,18 @@ func TestM14StateReadsMergeAndClaimState(t *testing.T) {
 			t.Fatalf("PromotionUnsettled(%s) = %v", job, got)
 		}
 	}
-	for root, want := range map[string][2]bool{"recovering": {true, false}, "busy": {false, true}, "held": {true, false}, "ready": {false, false}, "unknown": {false, false}} {
+	for root, want := range map[string][2]bool{"recovering": {true, false}, "busy": {false, true}, "in use": {true, false}, "ready": {false, false}, "unknown": {false, false}} {
 		recovery, holders, _ := state.Readiness(t.Context(), root)
 		if [2]bool{recovery, holders} != want {
 			t.Fatalf("Readiness(%s) = %v %v", root, recovery, holders)
+		}
+	}
+	for root, want := range map[string]workerstate.Recovery{
+		"recovering": {Reason: workerstate.ReasonRecovery}, "ready": {}, "busy": {},
+		"in use": {Reason: workerstate.ReasonCommandsRunning, Commands: 2}, "unreadable": {Reason: workerstate.ReasonRecordUnreadable},
+	} {
+		if got, err := state.Recovery(t.Context(), root); err != nil || got != want {
+			t.Errorf("Recovery(%s) = %+v, %v, want %+v", root, got, err, want)
 		}
 	}
 }

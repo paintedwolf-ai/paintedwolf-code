@@ -26,8 +26,8 @@ type Decisions interface {
 	Get(ctx context.Context, childSessionID string) (api.WorkerDecisionRequest, bool, error)
 }
 
-// Readiness reports a worker whose lane or latest landing needs recovery.
-type Readiness func(ctx context.Context, actor workerrecords.Actor, workerID string) (recovery bool, err error)
+// Readiness reports what a worker's lane or latest landing waits for.
+type Readiness func(ctx context.Context, actor workerrecords.Actor, workerID string) (workerstate.Recovery, error)
 
 // Reader gathers the facts a worker's state is derived from.
 type Reader struct {

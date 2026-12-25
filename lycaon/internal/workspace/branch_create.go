@@ -76,19 +76,24 @@ func BranchViewBoundary(branchRoot string) func() confine.ViewBoundary {
 }
 
 // BranchWorkspaceState returns the typed WorkspaceStateSnapshot and DispatchWorkspaceReceipt for a branch.
+// A held branch needs recovery, whatever is known about it beside that.
 func BranchWorkspaceState(branchRoot string) (claim.WorkspaceStateSnapshot, claim.DispatchWorkspaceReceipt, bool) {
 	clean := filepath.Clean(branchRoot)
 	branchClaimsMu.RLock()
 	rec, ok := branchClaimStates[clean]
 	branchClaimsMu.RUnlock()
-	if ok {
-		return rec.state, claim.BuildReceipt(rec.state), true
+	_, held := BranchHeld(clean)
+	snap := rec.state
+	if !ok {
+		meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
+		if err != nil && !held {
+			return claim.WorkspaceStateSnapshot{}, claim.DispatchWorkspaceReceipt{}, false
+		}
+		snap = snapshotFromJobMeta(clean, meta)
 	}
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
-	if err != nil {
-		return claim.WorkspaceStateSnapshot{}, claim.DispatchWorkspaceReceipt{}, false
+	if held {
+		snap.Readiness = claim.StateRecoveryRequired
 	}
-	snap := snapshotFromJobMeta(clean, meta)
 	return snap, claim.BuildReceipt(snap), true
 }
 

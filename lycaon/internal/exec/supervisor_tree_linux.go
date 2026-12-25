@@ -85,8 +85,8 @@ func (s supervision) settle() (result, left error) {
 		return childless()
 	}
 	end := s.ops.newSessionEnd(osprocess.Incarnation{PID: s.root}, true, known)
-	if !collected && !hard {
-		end.signalAll(known, syscall.SIGTERM)
+	if !hard {
+		end.ask()
 	}
 	grace := time.NewTimer(s.grace)
 	defer grace.Stop()

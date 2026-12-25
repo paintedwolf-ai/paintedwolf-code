@@ -231,8 +231,12 @@ func (p *LocalWorkerPoller) maintain(ctx context.Context) error {
 	if err := p.deliverPendingOutcomes(ctx); err != nil {
 		workerPollerLog.Warn("worker outcome delivery failed", "error", err)
 	}
-	if err := workspace.RecoverHeldBranches(ctx); err != nil {
+	freed, err := workspace.RecoverHeldBranches(ctx)
+	if err != nil {
 		workerPollerLog.Warn("worker folder stays held", "error", err)
+	}
+	if freed {
+		p.notifyCapacity() // jobs waited for the folder
 	}
 	if _, err := p.Queue.ResumeReadyWaits(ctx); err != nil {
 		return fmt.Errorf("resume ready waits: %w", err)

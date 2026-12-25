@@ -54,7 +54,8 @@ ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
 -- name: NextPendingWorkerJob :one
-SELECT id, parent_session_id FROM worker_jobs
+WITH passed AS (SELECT CAST(sqlc.arg(passed_over_json) AS TEXT) AS ids_json)
+SELECT worker_jobs.id, worker_jobs.parent_session_id FROM worker_jobs CROSS JOIN passed
 WHERE status = 'pending' AND cancel_requested_at IS NULL
   AND COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER)
   AND (COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) = 0 OR COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route'), '') = ''
@@ -97,6 +98,7 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
   )
   AND worker_jobs.execution_target = sqlc.arg(execution_target)
   AND (sqlc.arg(project_id) = '' OR worker_jobs.project_id = sqlc.arg(project_id))
+  AND worker_jobs.id NOT IN (SELECT value FROM json_each(passed.ids_json))
 ORDER BY worker_jobs.created_at, worker_jobs.id LIMIT 1;
 
 -- Admission holds the session gate before the claim transaction starts.

@@ -40,12 +40,18 @@ func derivedWorkerStateMatrix() []workerStateMatrixCell {
 		{Settled: false, Queued: true},
 		{Settled: false},
 	}
+	recoveries := []workerstate.Recovery{
+		{},
+		{Reason: workerstate.ReasonRecovery},
+		{Reason: workerstate.ReasonCommandsRunning, Commands: 2},
+		{Reason: workerstate.ReasonRecordUnreadable},
+	}
 	var out []workerStateMatrixCell
 	seen := map[string]bool{}
 	for _, closed := range []bool{false, true} {
 		for _, unusable := range []bool{false, true} {
 			for _, planned := range []bool{false, true} {
-				for _, recovery := range []bool{false, true} {
+				for _, recovery := range recoveries {
 					for _, role := range []workerstate.Role{workerstate.RoleUnbound, workerstate.RoleReviewer, workerstate.RolePlanned} {
 						for _, r := range rounds {
 							if planned && r != nil {

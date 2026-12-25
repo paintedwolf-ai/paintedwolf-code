@@ -27,6 +27,8 @@ const (
 	WorkerStateReasonChangesUnresolved WorkerStateReason = "changes_unresolved"
 	WorkerStateReasonNoReport          WorkerStateReason = "no_report"
 	WorkerStateReasonRecoveryRequired  WorkerStateReason = "recovery_required"
+	WorkerStateReasonCommandsRunning   WorkerStateReason = "commands_running"
+	WorkerStateReasonRecordUnreadable  WorkerStateReason = "record_unreadable"
 	WorkerStateReasonWithdrawn         WorkerStateReason = "withdrawn"
 	WorkerStateReasonSessionUnusable   WorkerStateReason = "session_unusable"
 )

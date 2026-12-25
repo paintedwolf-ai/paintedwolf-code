@@ -156,15 +156,9 @@ func stateMatrixCells() []stateCell {
 				return f, "result-job-1"
 			},
 		},
-		{
-			name: "recovering", wantState: workerstate.Recovering, wantWhy: workerstate.ReasonRecovery,
-			setup: func(t *testing.T) (*fixture, string) {
-				f := newFixture(t)
-				f.round(t, "job-1", "complete", "cp-1")
-				f.svc.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (bool, error) { return true, nil }
-				return f, "result-job-1"
-			},
-		},
+		recoveringCell(workerstate.Recovery{Reason: workerstate.ReasonRecovery}),
+		recoveringCell(workerstate.Recovery{Reason: workerstate.ReasonCommandsRunning, Commands: 2}),
+		recoveringCell(workerstate.Recovery{Reason: workerstate.ReasonRecordUnreadable}),
 		{
 			name: "closed_session_unusable", wantState: workerstate.Closed, wantWhy: workerstate.ReasonSessionUnusable,
 			setup: func(t *testing.T) (*fixture, string) {
@@ -177,6 +171,18 @@ func stateMatrixCells() []stateCell {
 				testutil.FailErr(t, "clear child session", err)
 				return f, "result-job-1"
 			},
+		},
+	}
+}
+
+func recoveringCell(recovery workerstate.Recovery) stateCell {
+	return stateCell{
+		name: "recovering_" + string(recovery.Reason), wantState: workerstate.Recovering, wantWhy: recovery.Reason,
+		setup: func(t *testing.T) (*fixture, string) {
+			f := newFixture(t)
+			f.round(t, "job-1", "complete", "cp-1")
+			f.svc.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (workerstate.Recovery, error) { return recovery, nil }
+			return f, "result-job-1"
 		},
 	}
 }

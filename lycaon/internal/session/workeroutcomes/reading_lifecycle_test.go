@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -59,7 +60,7 @@ type lifecycleFixture struct {
 	records      *workerrecords.Store
 	decisions    *stubChildDecisions
 	approvals    map[string]bool
-	recovery     map[string]bool
+	recovery     map[string]workerstate.Recovery
 	projectID    string
 	parentID     string
 	workspaceDir string
@@ -83,7 +84,7 @@ func newLifecycleFixture(t *testing.T) *lifecycleFixture {
 		records:      workerrecords.New(sqlDB),
 		decisions:    &stubChildDecisions{byChild: map[string]api.WorkerDecisionRequest{}},
 		approvals:    map[string]bool{},
-		recovery:     map[string]bool{},
+		recovery:     map[string]workerstate.Recovery{},
 		projectID:    projectID,
 		parentID:     parentID,
 		workspaceDir: workspaceDir,
@@ -220,7 +221,7 @@ func (f *lifecycleFixture) read(t *testing.T) workeroutcomes.ParentReading {
 		Facts: workeroutcomes.WorkerFactsPort{
 			Records:   f.records,
 			Decisions: f.decisions,
-			Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (bool, error) {
+			Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (workerstate.Recovery, error) {
 				return f.recovery[workerID], nil
 			},
 			ApprovalWait: func(_ context.Context, childID string) bool {
@@ -500,7 +501,7 @@ func TestParentReadingUnknownAndNonWorkerBoundaries(t *testing.T) {
 
 		// Recovery required -> typed unknown, never satisfied.
 		wRec := f.createWorker(t, "recovering-w", "c-rec", "implementer", "write", "")
-		f.recovery[wRec.ID] = true
+		f.recovery[wRec.ID] = workerstate.Recovery{Reason: workerstate.ReasonCommandsRunning, Commands: 1}
 		r, err = workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
 			ProjectID:            f.projectID,
 			CoordinatorSessionID: f.parentID,
@@ -508,7 +509,7 @@ func TestParentReadingUnknownAndNonWorkerBoundaries(t *testing.T) {
 			Ledger:               f.queue,
 			Facts: workeroutcomes.WorkerFactsPort{
 				Records: f.records,
-				Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (bool, error) {
+				Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (workerstate.Recovery, error) {
 					return f.recovery[workerID], nil
 				},
 			},

@@ -13,18 +13,20 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/osprocess"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/workerlane"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -193,13 +195,7 @@ func TestTheNextEngineEndsProgramsLeftInEveryWorkersFolder(t *testing.T) {
 						if left := writers[task.ID].Phase().MayRun(); left != unknown {
 							t.Errorf("a program still writes into folder %d: %t (start: %v)", i, left, err)
 						}
-						// A mounted view without a result is given up, which ends its worker. One that is held does not end.
-						current, known := fixture.queue.Get(task.ID)
-						held := known && !current.Status.IsTerminal() && isJobCancellationRequested(t.Context(), fixture.queue, task.ID)
-						if round {
-							_, claimErr := fixture.queue.Branches.ClaimWorkerBranch(t.Context(), task.ID)
-							held = claimErr != nil
-						}
+						_, held := workspace.BranchHeld(task.WorkspaceRoot)
 						if want := unknown || first.held && i == 0; held != want {
 							t.Errorf("worker %d is held: %t, want %t (start: %v)", i, held, want, err)
 						}
@@ -265,72 +261,180 @@ func TestAFolderIsKnownByItsOwnName(t *testing.T) {
 	}
 }
 
-// A folder that a program of an earlier engine may still write into takes no later
-// round of its worker either. It is offered again once the programs are known to
-// have ended, by the same engine.
-func TestAHeldFolderTakesTheNextRoundOnceItsProgramsHaveEnded(t *testing.T) {
-	for kind, selector := range map[string]func() *adapter.Selector{
-		"mounted": fixtureMountedSelector, "copied": func() *adapter.Selector { return nil },
-	} {
+// folderExecutor notes the jobs it was given, in their order.
+type folderExecutor struct {
+	mu   sync.Mutex
+	jobs []string
+}
+
+func (e *folderExecutor) Execute(_ context.Context, task api.WorkerTask, _ WorkerRunContext) (api.WorkerResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.jobs = append(e.jobs, task.ID)
+	return api.WorkerResult{Status: "complete"}, nil
+}
+
+func (*folderExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error { return nil }
+
+func (e *folderExecutor) ran(job string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Contains(e.jobs, job)
+}
+
+// heldFolder is a worker's folder that the next engine holds: a program of the
+// interrupted job still writes there, and the record that names it is damaged.
+type heldFolder struct {
+	fixture *layeredWorkerFixture
+	job     *api.WorkerTask
+	writer  osprocess.Incarnation
+	// waiting is the job that waits for the folder.
+	waiting string
+	record  string
+	raw     []byte
+}
+
+func holdFolder(t *testing.T, kind, waiting string) *heldFolder {
+	t.Helper()
+	selector := func() *adapter.Selector { return nil }
+	if kind == "mounted" {
+		selector = fixtureMountedSelector
+	}
+	h := &heldFolder{fixture: newLayeredWorkerFixture(t, selector())}
+	h.fixture.manager.WithRecovery(openFixtureRecovery(t, h.fixture.branches))
+	var worker *roundWorker
+	if waiting == "the interrupted job without a round" {
+		h.job = h.fixture.claim(t)
+	} else {
+		worker = h.fixture.newRoundWorker(t)
+		h.job = h.fixture.claimEnqueued(t, worker.enqueue(t))
+	}
+	cmd, writer := startWriter(t, h.job.WorkspaceRoot, "exit 0")
+	h.writer = writer
+	testutil.FailErr(t, "record command", workspace.BranchProcessRecorder(h.job.WorkspaceRoot)(startedAs(t, cmd)))
+	_ = cmd.Wait()
+	h.record = programsRecord(t, h.fixture, kind, h.job)
+	raw, err := os.ReadFile(h.record)
+	testutil.FailErr(t, "read the record", err)
+	h.raw = raw
+	testutil.FailErr(t, "damage the record", os.WriteFile(h.record, []byte("{"), 0o600))
+	testutil.FailErr(t, "start the next engine", SettleWorkerViewsAtStartup(t.Context(), h.fixture.queue, h.fixture.queue.Branches, h.fixture.manager))
+	h.waiting = h.job.ID
+	if waiting == "the next round" {
+		if won, err := h.fixture.queue.Fail(t.Context(), h.job, os.ErrDeadlineExceeded); err != nil || !won {
+			t.Fatalf("end the round: won=%t err=%v", won, err)
+		}
+		h.waiting = worker.enqueue(t)
+	} else {
+		_, err := h.fixture.db.ExecContext(t.Context(), `UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?`, timelayout.Format(time.Now().Add(-time.Minute)), h.job.ID)
+		testutil.FailErr(t, "let the claim of the ended engine expire", err)
+	}
+	return h
+}
+
+func (h *heldFolder) endWriter(t *testing.T) {
+	t.Helper()
+	testutil.FailErr(t, "end the program", syscall.Kill(h.writer.PID, syscall.SIGKILL))
+	testutil.WaitFor(t, "the program ends", func() bool { return !h.writer.Phase().MayRun() })
+}
+
+// poll runs the queue's poller until the test ends.
+func (h *heldFolder) poll(t *testing.T) *folderExecutor {
+	t.Helper()
+	executor := &folderExecutor{}
+	config := DefaultWorkersConfig()
+	config.Poller.MaintenanceIntervalMs = 20
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = NewLocalWorkerPoller(h.fixture.queue, executor, config, discardOutcomeRecorder{}).Run(ctx)
+	}()
+	t.Cleanup(func() { stop(); <-done })
+	return executor
+}
+
+// A job whose folder a program of an earlier engine may still write into is not
+// given out, whichever job it is. It stays pending beside the jobs of others, and the
+// same engine runs it once the programs are known to have ended.
+func TestAJobWaitsWhileItsFolderIsHeld(t *testing.T) {
+	for _, kind := range []string{"mounted", "copied"} {
+		for _, waiting := range []string{"the interrupted round", "the next round", "the interrupted job without a round"} {
+			t.Run(kind+"/"+waiting, func(t *testing.T) {
+				h := holdFolder(t, kind, waiting)
+				queue := h.fixture.queue
+				executor := h.poll(t)
+				testutil.WaitFor(t, "the job is pending or ran", func() bool {
+					job, ok := queue.Get(h.waiting)
+					return ok && job.Status == api.WorkerStatusPending || executor.ran(h.waiting)
+				})
+				// Jobs are given out by their age, so a later one that ran shows that the older was passed over.
+				other := h.fixture.enqueue(t, "")
+				testutil.WaitFor(t, "a job of another worker runs", func() bool { return executor.ran(other) })
+				if job, ok := queue.Get(h.waiting); !ok || job.Status != api.WorkerStatusPending || executor.ran(h.waiting) {
+					t.Fatalf("the job is %q and ran %t while a program may write into its folder", job.Status, executor.ran(h.waiting))
+				}
+				if !h.writer.Phase().MayRun() {
+					t.Error("the program ended, so the wait shows nothing")
+				}
+				if state, _, ok := workspace.BranchWorkspaceState(h.job.WorkspaceRoot); !ok || state.Readiness != claim.StateRecoveryRequired {
+					t.Errorf("the held folder reads as %q", state.Readiness)
+				}
+				h.endWriter(t)
+				testutil.FailErr(t, "mend the record", os.WriteFile(h.record, h.raw, 0o600))
+				testutil.WaitFor(t, "the job runs", func() bool { return executor.ran(h.waiting) })
+				if _, held := workspace.BranchHeld(h.job.WorkspaceRoot); held {
+					t.Error("the job ran in a folder that is still held")
+				}
+			})
+		}
+	}
+}
+
+// A record that cannot be read holds a folder no longer than its programs can live,
+// which is until the computer restarts. The worker says so, and it can be closed
+// before that: its files are saved and the folder stays.
+func TestAnUnreadableRecordHoldsAFolderForItsBoot(t *testing.T) {
+	for _, kind := range []string{"mounted", "copied"} {
 		t.Run(kind, func(t *testing.T) {
-			fixture := newLayeredWorkerFixture(t, selector())
-			fixture.manager.WithRecovery(openFixtureRecovery(t, fixture.branches))
-			worker := fixture.newRoundWorker(t)
-			first := fixture.claimEnqueued(t, worker.enqueue(t))
-			cmd, writer := startWriter(t, first.WorkspaceRoot, "exit 0")
-			testutil.FailErr(t, "record command", workspace.BranchProcessRecorder(first.WorkspaceRoot)(startedAs(t, cmd)))
-			_ = cmd.Wait()
-			record := programsRecord(t, fixture, kind, first)
-			raw, err := os.ReadFile(record)
-			testutil.FailErr(t, "read the record", err)
-			testutil.FailErr(t, "damage the record", os.WriteFile(record, []byte("{"), 0o600))
-			testutil.FailErr(t, "start the next engine", SettleWorkerViewsAtStartup(t.Context(), fixture.queue, fixture.queue.Branches, fixture.manager))
-
-			end := func(task *api.WorkerTask) {
-				t.Helper()
-				if won, err := fixture.queue.Fail(t.Context(), task, os.ErrDeadlineExceeded); err != nil || !won {
-					t.Fatalf("end the round: won=%t err=%v", won, err)
+			h := holdFolder(t, kind, "the interrupted round")
+			root := h.job.WorkspaceRoot
+			h.endWriter(t)
+			if hold, held := workspace.BranchHeld(root); !held || !hold.RecordUnreadable {
+				t.Errorf("the folder is held %t for %+v, want an unreadable record", held, hold)
+			}
+			if kind == "copied" {
+				testutil.FailErr(t, "change a file", os.WriteFile(filepath.Join(root, "main.go"), []byte("package unsaved\n"), 0o600))
+			}
+			testutil.FailErr(t, "close the worker", h.fixture.queue.Cancel(t.Context(), h.job.ID, nil))
+			if job, ok := h.fixture.queue.Get(h.job.ID); !ok || job.Status != api.WorkerStatusCanceled {
+				t.Errorf("the worker's job is %q after it was closed", job.Status)
+			}
+			if _, err := os.Stat(root); err != nil {
+				t.Errorf("the folder went while nobody knows who uses it: %v", err)
+			}
+			if kind == "copied" {
+				saved, err := openFixtureRecovery(t, h.fixture.branches).ListInterruptedRecords(filepath.Base(root))
+				if err != nil || len(saved) == 0 {
+					t.Errorf("the changed files were not saved: %v, %v", saved, err)
 				}
 			}
-			next := func() (*api.WorkerTask, string, error) {
-				t.Helper()
-				job := worker.enqueue(t)
-				claimed, err := fixture.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
-				testutil.FailErr(t, "claim the next round", err)
-				branch, err := fixture.queue.Branches.ClaimWorkerBranch(t.Context(), job)
-				if err != nil {
-					return claimed, "", err
-				}
-				return claimed, branch.WorkspaceRoot, nil
+			free := func() bool {
+				_, _ = workspace.RecoverHeldBranches(t.Context())
+				_, held := workspace.BranchHeld(root)
+				return !held
 			}
-			end(first)
-			second, root, err := next()
-			if err == nil {
-				t.Errorf("the next round runs in %s while a program may write there", root)
+			if free() {
+				t.Error("the folder is free although the record may name a program of this boot")
 			}
-			if !writer.Phase().MayRun() {
-				t.Error("the program ended, so the refusal shows nothing")
+			marks, err := filepath.Glob(h.record + ".boot-*")
+			testutil.FailErr(t, "find the record's boot", err)
+			if len(marks) != 1 {
+				t.Fatalf("the record names the boots %v, want one", marks)
 			}
-			end(second)
-
-			testutil.FailErr(t, "end the program", syscall.Kill(writer.PID, syscall.SIGKILL))
-			testutil.FailErr(t, "mend the record", os.WriteFile(record, raw, 0o600))
-			testutil.WaitFor(t, "no program is left", func() bool { return !fixture.manager.ProgramsLeft(first.WorkspaceRoot) })
-
-			// Reading the worker's state shows that the folder waits, and starts nothing.
-			state := workerlane.NewM14State(fixture.queue)
-			for range 2 {
-				if recovering, _, err := state.Readiness(t.Context(), first.WorkspaceRoot); err != nil || !recovering {
-					t.Errorf("the folder reads as recovering %t with %v before anybody recovered it", recovering, err)
-				}
-			}
-			poller := NewLocalWorkerPoller(fixture.queue, &countingStartExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
-			testutil.FailErr(t, "one round of maintenance", poller.maintain(t.Context()))
-			if recovering, _, err := state.Readiness(t.Context(), first.WorkspaceRoot); err != nil || recovering {
-				t.Errorf("the folder reads as recovering %t with %v after its recovery", recovering, err)
-			}
-			if _, root, err := next(); err != nil || root != first.WorkspaceRoot {
-				t.Errorf("after the program ended the next round runs in %q with %v, want %s", root, err, first.WorkspaceRoot)
+			testutil.FailErr(t, "restart the computer", os.Rename(marks[0], h.record+".boot-before"))
+			if !free() {
+				t.Error("the folder is still held after a restart of the computer")
 			}
 		})
 	}
