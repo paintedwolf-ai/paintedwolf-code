@@ -23,6 +23,13 @@ func PublicationAfterByKey(key string, prior Epoch) <-chan struct{} {
 	return sharedBus.epochs.publicationAfter(key, prior)
 }
 
+// Delivering reports whether a known change below root has yet to reach every
+// observer. A generation counts from the moment its change is accepted, so
+// EpochCurrent alone does not say that observers know about it.
+func Delivering(root string) bool {
+	return sharedBus.epochs.delivering(physicalDir(root))
+}
+
 func logPublicationEvent(ctx context.Context, stream string, ev Event, pubSeq uint64, started time.Time) {
 	scopeCount, maxDepth, rootIncluded, hasResync := summarizeEventScopes(ev)
 	slog.DebugContext(ctx, "repochange publication",

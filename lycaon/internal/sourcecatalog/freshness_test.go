@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -208,5 +209,65 @@ func TestSubtreeGenerationFollowsItsAttachedRootWatcher(t *testing.T) {
 	}
 	if got := walks.Load(); got != 1 {
 		t.Fatalf("walks = %d, want 1", got)
+	}
+}
+
+// A known change that has not reached the catalog leaves every list below the
+// watched root unsettled, whatever is rebuilt or delivered in the meantime.
+func TestChangeUnderWayLeavesListsUnsettled(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		within         string
+		otherDelivered bool
+	}{
+		{name: "whole_root"},
+		{name: "whole_root_after_another_change", otherDelivered: true},
+		{name: "subfolder", within: "dir"},
+		{name: "subfolder_after_another_change", within: "dir", otherDelivered: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			project := Root{ID: "root", Path: t.TempDir()}
+			writeCatalogFile(t, project.Path, "dir/a.txt")
+			repochangetest.Acquire(t)
+			repochangetest.ControlStream(t, project.Path, repochange.SettleQuiet)
+			repochange.EnsureRoot(t.Context(), project.Path)
+			t.Cleanup(func() { repochange.CloseRoot(project.Path) })
+			testutil.WaitFor(t, "root watch is complete", func() bool { return repochange.Coverage(project.Path).Complete })
+			catalog := New()
+			t.Cleanup(repochange.RegisterObserver(catalog.observeRepoChange))
+			root, late := project, "dir/late.txt"
+			if tc.within != "" {
+				root = Root{ID: "scoped", Path: filepath.Join(project.Path, tc.within), Within: project.Path}
+				late = "late.txt"
+			}
+			deliver := repochange.UseDebounce(t.Context(), time.Hour)
+			t.Cleanup(deliver)
+			settledSnapshot(t, catalog, root)
+
+			writeCatalogFile(t, project.Path, "dir/late.txt")
+			repochange.NotifyWorktreeDebounced(t.Context(), project.Path, []string{"dir/late.txt"}, repochange.SourceWatcher)
+			if tc.otherDelivered {
+				repochange.Notify(t.Context(), repochange.Event{
+					ProjectDir: project.Path, Kind: repochange.WorktreeChanged,
+					Source: repochange.SourceWatcher, Paths: []string{"other.txt"},
+				})
+			}
+			for range 2 {
+				_, settled, err := catalog.ObserveWithin(t.Context(), "p", []Root{root}, time.Minute)
+				testutil.FailErr(t, "observe while the change is under way", err)
+				if settled {
+					t.Fatal("the list counts as current while a known change is under way")
+				}
+			}
+
+			deliver()
+			current := settledSnapshot(t, catalog, root)
+			if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{root}); !settled {
+				t.Fatal("the list stays unsettled after the delivery")
+			}
+			if !slices.ContainsFunc(current.Entries, func(entry Entry) bool { return entry.Path == late }) {
+				t.Fatalf("list after the delivery lacks %s: %v", late, current.Entries)
+			}
+		})
 	}
 }
