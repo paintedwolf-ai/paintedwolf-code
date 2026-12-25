@@ -72,7 +72,7 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		workerSess := workerFixtureSession(state)
 		policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 			ToolLister:       bundle.exec.Metadata,
-			ProjectRootCount: func(context.Context, *api.Session) int { return state.RootCount },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return state.RootCount, nil },
 		})
 		deps := promptloop.ContextDeps{
 			Tools:            bundle.reg,
