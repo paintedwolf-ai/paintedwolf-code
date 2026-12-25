@@ -25,7 +25,7 @@ func simpleWords(t *testing.T, p commandsurface.ProgramSnapshot) []commandsurfac
 func hasBracePart(word commandsurface.DeferredWord) bool {
 	found := false
 	statement := commandsurface.Statement{Command: commandsurface.SimpleCommand{Words: []commandsurface.DeferredWord{word}}}
-	commandsurface.WalkPlan([]commandsurface.Statement{statement}, commandsurface.PlanVisitor{Part: func(part commandsurface.WordNode, _ bool) {
+	commandsurface.WalkPlan([]commandsurface.Statement{statement}, commandsurface.PlanVisitor{Part: func(part commandsurface.WordNode, _ commandsurface.Place) {
 		if _, ok := part.(commandsurface.BracePart); ok {
 			found = true
 		}

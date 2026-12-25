@@ -1,10 +1,17 @@
 package closure
 
 import (
+	"context"
+	"fmt"
 	"go/ast"
 	"go/types"
+	"reflect"
 	"slices"
+	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/commandsurface/commandsurfacetest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
@@ -23,8 +30,7 @@ var planWalkRules = []invariants.Invariant{{
 	},
 	Check: func(r *invariants.Run) {
 		pkg := r.TypedPackage(commandPlanPackage)
-		plan := newPlanTypes(pkg.Types)
-		holders := plan.holders()
+		holders := newPlanTypes(pkg.Types).holders("Statement")
 		r.Expect(len(holders), "plan fields that can hold a statement")
 		for _, name := range planWalks {
 			read := fieldsReadFrom(pkg, name)
@@ -35,7 +41,74 @@ var planWalkRules = []invariants.Invariant{{
 			}
 		}
 	},
+}, {
+	Name:  "reference-forms-cover-the-grammar",
+	Claim: "The forms that compare a checked program with the one that runs put a variable reference at every place the plan's types can hold one.",
+	Anchors: []invariants.Anchor{
+		invariants.Decl(commandPlanPackage, "Statement"), invariants.Decl(commandPlanPackage, "ParameterPart"),
+	},
+	Check: func(r *invariants.Run) {
+		reached := map[string]bool{}
+		for _, form := range commandsurfacetest.ReferenceForms {
+			plan, err := parsedPlan(strings.ReplaceAll(form, commandsurfacetest.Reference, "$folder"))
+			r.Must(err)
+			placesOf(reflect.ValueOf(plan), "folder", nil, reached)
+		}
+		holders := newPlanTypes(r.TypedPackage(commandPlanPackage).Types).holders("ParameterPart")
+		r.Expect(len(holders), "plan fields that can hold a variable reference")
+		for _, holder := range holders {
+			if place := holder.owner + "." + holder.field.Name(); !reached[place] {
+				r.Report("no reference form puts a variable into %s", place)
+			}
+		}
+	},
 }}
+
+func parsedPlan(source string) ([]commandsurface.Statement, error) {
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	if err != nil {
+		return nil, err
+	}
+	memory, err := toolcontract.NewProgramMemory(limits)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := commandsurface.ParseAdmitted(context.Background(), memory, []byte(source), commandsurface.ParseOptions{SourceName: "form"})
+	if err != nil {
+		return nil, fmt.Errorf("%q: %w", source, err)
+	}
+	defer func() { _ = parsed.Close() }()
+	lease, err := parsed.SnapshotWithMemory(context.Background(), memory)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = lease.Close() }()
+	return lease.Plan.Statements, nil
+}
+
+// placesOf marks the fields on every way from the value to a reference to the
+// variable.
+func placesOf(value reflect.Value, variable string, way []string, reached map[string]bool) {
+	switch value.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		if !value.IsNil() {
+			placesOf(value.Elem(), variable, way, reached)
+		}
+	case reflect.Slice:
+		for i := range value.Len() {
+			placesOf(value.Index(i), variable, way, reached)
+		}
+	case reflect.Struct:
+		if part, ok := value.Interface().(commandsurface.ParameterPart); ok && part.Name == variable {
+			for _, place := range way {
+				reached[place] = true
+			}
+		}
+		for i := range value.NumField() {
+			placesOf(value.Field(i), variable, append(way[:len(way):len(way)], value.Type().Name()+"."+value.Type().Field(i).Name), reached)
+		}
+	}
+}
 
 // planTypes relates the types a statement is built from.
 type planTypes struct {
@@ -100,8 +173,8 @@ func structFields(named *types.Named) []*types.Var {
 }
 
 // holders lists the fields, of all types a statement is built from, through
-// which a statement can be reached again.
-func (p planTypes) holders() []planField {
+// which the named type can be reached.
+func (p planTypes) holders(target string) []planField {
 	var built []*types.Named
 	for next := p.parts(p.root); len(next) > 0; next = next[1:] {
 		if slices.Contains(built, next[0]) {
@@ -112,7 +185,10 @@ func (p planTypes) holders() []planField {
 			next = append(next, p.parts(field.Type())...)
 		}
 	}
-	holds := map[*types.Named]bool{p.root.(*types.Named): true}
+	holds := map[*types.Named]bool{}
+	for _, named := range built {
+		holds[named] = named.Obj().Name() == target
+	}
 	leads := func(field *types.Var) bool {
 		return slices.ContainsFunc(p.parts(field.Type()), func(part *types.Named) bool { return holds[part] })
 	}

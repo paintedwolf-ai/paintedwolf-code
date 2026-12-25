@@ -206,9 +206,7 @@ func TestFolderVariablePathsInCompoundPrograms(t *testing.T) {
 		`export other="$folder"`,
 		`rm -r {$folder,/etc}`,
 		`rm -r {"$folder"/a,b}/{c,$folder}`,
-		"cat <<END\n$folder/files\nEND",
 		`paths=("$folder" /etc); ls "${paths[@]}"`,
-		`ls "${other:-$folder}"`,
 		`trap 'rm -r "$folder"' EXIT`,
 	} {
 		got, changed := ResolveFolderVariables(t.Context(), program, vars)

@@ -134,3 +134,38 @@ func words(list []Word) {
 		})
 	}
 }
+
+// A field that no form reaches is reported, whichever type it is on.
+func TestReferenceFormsCoverTheGrammar(t *testing.T) {
+	t.Parallel()
+	const types = `package commandsurface
+
+type Statement struct{ Command CommandNode }
+type CommandNode interface{ commandNode() }
+type SimpleCommand struct{ Words []DeferredWord }
+type DeferredWord struct{ Parts []WordNode }
+type WordNode interface{ wordNode() }
+type ParameterPart struct {
+	Name     string
+	Argument *DeferredWord
+}
+
+func (SimpleCommand) commandNode() {}
+func (ParameterPart) wordNode()    {}
+`
+	rule := invariantstest.Rule(t, closure.Family, "reference-forms-cover-the-grammar")
+	for name, tc := range map[string]struct {
+		source string
+		want   invariantstest.Outcome
+		sites  int
+	}{
+		"places the forms reach": {types, invariantstest.Passes, 0},
+		"a new place":            {strings.Replace(types, "Argument *DeferredWord", "Argument, Default *DeferredWord", 1), invariantstest.Violates, 1},
+		"a new kind":             {types + "\ntype Loop struct{ Until []Statement }\n\nfunc (Loop) commandNode() {}\n", invariantstest.Violates, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, map[string]string{commandPlan: tc.source}), rule), tc.want, tc.sites)
+		})
+	}
+}

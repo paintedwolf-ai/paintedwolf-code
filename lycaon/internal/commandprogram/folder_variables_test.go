@@ -1,10 +1,13 @@
 package commandprogram
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/commandsurface/commandsurfacetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -95,5 +98,51 @@ func TestShellFolderVariableTakesPrecedenceOverSameNamedSecret(t *testing.T) {
 	testutil.FailErr(t, "run with folder and secret variables", err)
 	if got := strings.TrimSpace(f.stdout.String()); result.Status != 0 || got != "/work/api\nfixture-unshared-reference" {
 		t.Fatalf("status = %d, output = %q", result.Status, got)
+	}
+}
+
+// TestResolvedProgramsExpandToTheSameFields holds for every place that can
+// hold a reference and for folder names that quoting treats differently: what
+// the readers before a run are given does what the program itself does.
+func TestResolvedProgramsExpandToTheSameFields(t *testing.T) {
+	t.Parallel()
+	type observed struct {
+		Fields    [][]string
+		Input     []string
+		Variables [][]string
+		Output    string
+		Published map[string]string
+		Status    int
+		Failed    bool
+	}
+	run := func(t *testing.T, program string, variables map[string]string) observed {
+		t.Helper()
+		f := newEvalFixture(t)
+		f.ports.ShellVariables = variables
+		f.ports.Input = fakeInput{variables["folder"]: "from the folder\n"}
+		out, err := f.run(t, t.Context(), program)
+		seen := observed{Output: f.stdout.String(), Published: f.publication.published, Status: out.Status, Failed: err != nil}
+		for _, call := range f.log.calls {
+			seen.Fields, seen.Input, seen.Variables = append(seen.Fields, call.argv), append(seen.Input, call.stdin), append(seen.Variables, call.environment)
+		}
+		return seen
+	}
+	for _, form := range commandsurfacetest.ReferenceForms {
+		t.Run(form, func(t *testing.T) {
+			t.Parallel()
+			for _, reference := range []string{`$folder`, `${folder}`, `"$folder"`} {
+				program := strings.ReplaceAll(form, commandsurfacetest.Reference, reference)
+				for _, folder := range []string{"/w", "/a b", "/a,b", "/it's", `/a"b$c\d` + "`e", "/x}y", "/~z", "/[ab]*", "/a\nb"} {
+					variables := map[string]string{"folder": folder}
+					resolved, changed := commandsurface.ResolveFolderVariables(t.Context(), program, variables)
+					if !changed {
+						continue
+					}
+					if want, got := run(t, program, variables), run(t, resolved, variables); !reflect.DeepEqual(got, want) {
+						t.Errorf("%q with %q is checked as %q, which does %+v instead of %+v", program, folder, resolved, got, want)
+					}
+				}
+			}
+		})
 	}
 }

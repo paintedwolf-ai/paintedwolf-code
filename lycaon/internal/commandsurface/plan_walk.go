@@ -6,19 +6,30 @@ import "strings"
 // its kind; what the kind holds is walked all the same.
 type PlanVisitor struct {
 	// Statement, Redirect, Part and Arithmetic come before what they hold.
-	Statement func(Statement)
-	Redirect  func(ProgramRedirect)
-	// Part is told whether double quotes surround it.
-	Part       func(part WordNode, quoted bool)
+	Statement  func(Statement)
+	Redirect   func(ProgramRedirect)
+	Part       func(WordNode, Place)
 	Arithmetic func(ArithmeticNode)
 	// Command comes after the words and statements it holds.
 	Command func(CommandNode)
 }
 
+// Place says what surrounds a part of a word in the source.
+type Place struct {
+	// Quoted parts stand between double quotes.
+	Quoted bool
+	// Embedded parts stand in ${...}, in arithmetic or in a here-document, where
+	// text has a syntax other than a word's.
+	Embedded bool
+	// Requoted parts belong to a program held in the text of a trap or in
+	// backquotes, which the shell unquotes once more.
+	Requoted bool
+}
+
 // WalkPlan visits everything in the statements in source order, at any depth:
 // whatever can hold a command is entered.
 func WalkPlan(statements []Statement, visitor PlanVisitor) {
-	planWalker(visitor).statements(statements)
+	planWalker{PlanVisitor: visitor}.statements(statements)
 }
 
 // WalkSimpleCommands visits every simple command of the statements, each after
@@ -69,7 +80,10 @@ func appendStaticWordPart(b *strings.Builder, node WordNode) bool {
 	}
 }
 
-type planWalker PlanVisitor
+type planWalker struct {
+	PlanVisitor
+	requoted bool
+}
 
 func (w planWalker) statements(list []Statement) {
 	for _, s := range list {
@@ -87,7 +101,7 @@ func (w planWalker) statement(s Statement) {
 		}
 		w.word(redirect.Target)
 		if redirect.HereDocument != nil {
-			w.word(*redirect.HereDocument)
+			w.parts(redirect.HereDocument.Parts, Place{Embedded: true})
 		}
 	}
 	w.command(s.Command)
@@ -131,7 +145,7 @@ func (w planWalker) command(node CommandNode) {
 	case ArithmeticCommand:
 		w.arithmetic(command.Expression)
 	case TrapCommand:
-		w.statements(command.Statements)
+		w.requote().statements(command.Statements)
 	case TimedCommand:
 		w.statements(command.Pipeline)
 	}
@@ -154,16 +168,22 @@ func (w planWalker) words(list []DeferredWord) {
 	}
 }
 
-func (w planWalker) word(word DeferredWord) { w.parts(word.Parts, false) }
+func (w planWalker) word(word DeferredWord) { w.parts(word.Parts, Place{}) }
 
-func (w planWalker) parts(nodes []WordNode, quoted bool) {
+func (w planWalker) requote() planWalker {
+	w.requoted = true
+	return w
+}
+
+func (w planWalker) parts(nodes []WordNode, place Place) {
+	place.Requoted = w.requoted
 	for _, node := range nodes {
 		if w.Part != nil {
-			w.Part(node, quoted)
+			w.Part(node, place)
 		}
 		switch part := node.(type) {
 		case DoubleQuotedPart:
-			w.parts(part.Parts, true)
+			w.parts(part.Parts, Place{Quoted: true, Embedded: place.Embedded})
 		case BracePart:
 			w.words(part.Alternatives)
 		case ParameterPart:
@@ -173,13 +193,17 @@ func (w planWalker) parts(nodes []WordNode, quoted bool) {
 				w.arithmetic(part.Slice.Length)
 			}
 			if part.Argument != nil {
-				w.parts(part.Argument.Parts, quoted)
+				w.parts(part.Argument.Parts, Place{Quoted: place.Quoted, Embedded: true})
 			}
 			if part.Replacement != nil {
-				w.parts(part.Replacement.Parts, quoted)
+				w.parts(part.Replacement.Parts, Place{Quoted: place.Quoted, Embedded: true})
 			}
 		case SubstitutionPart:
-			w.statements(part.Statements)
+			if part.Backquotes {
+				w.requote().statements(part.Statements)
+			} else {
+				w.statements(part.Statements)
+			}
 		case ArithmeticPart:
 			w.arithmetic(part.Expression)
 		}
@@ -209,7 +233,7 @@ func (w planWalker) arithmetic(node ArithmeticNode) {
 	}
 	switch arithmetic := node.(type) {
 	case ArithmeticOperand:
-		w.word(arithmetic.Word)
+		w.parts(arithmetic.Word.Parts, Place{Embedded: true})
 	case ArithmeticUnary:
 		w.arithmetic(arithmetic.Operand)
 	case ArithmeticBinary:

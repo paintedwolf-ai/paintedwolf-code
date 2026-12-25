@@ -15,7 +15,7 @@ func ExecutionLocations(statements []Statement) []SyntaxLocation {
 	WalkPlan(statements, PlanVisitor{
 		Statement: func(s Statement) { add(s.SyntaxLocation) },
 		Redirect:  func(r ProgramRedirect) { add(r.SyntaxLocation) },
-		Part: func(part WordNode, _ bool) {
+		Part: func(part WordNode, _ Place) {
 			if substitution, ok := part.(SubstitutionPart); ok {
 				add(substitution.SyntaxLocation)
 			}
