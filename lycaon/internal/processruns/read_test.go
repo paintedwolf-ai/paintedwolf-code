@@ -60,16 +60,16 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 					task := processruns.Task{ID: handle, State: processruns.TaskRunning, CurrentAttempt: 1}
 					detail := processruns.Details{ID: handle, Incarnation: "boot-1", Mode: mode, Command: "make " + handle, StartedAt: started}
 					if tracked {
-						known := processruns.Live{Refusals: 5}
+						known := processruns.Live{Refusals: []*int{new(5), nil}[number%2]}
 						if wrote {
 							known.LastWrite, detail.Quiet = new(2*time.Second), new(7*time.Second)
 						}
 						live[handle] = known
-						detail.Refusals = new(5)
+						detail.Refusals = known.Refusals
 					}
 					if end != nil {
 						final := *end
-						final.At, final.Refusals = started.Add(time.Minute), 2
+						final.At, final.Refusals = started.Add(time.Minute), []*int{nil, new(2)}[number/2%2]
 						if written {
 							_, err := store.End(t.Context(), run, final)
 							testutil.FailErr(t, "record end", err)
@@ -79,7 +79,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 							live[handle] = known
 						}
 						task.State, task.SubState, task.Outcome, task.Reason = processruns.TaskDone, final.SubState, final.Outcome, final.Reason
-						detail.EndedAt, detail.Refusals = new(final.At), new(2)
+						detail.EndedAt, detail.Refusals, detail.Unrecorded = new(final.At), final.Refusals, !written
 						detail.ExitCode, detail.Signal, detail.Reason, detail.Failure = final.ExitCode, final.Signal, final.Reason, final.Failure
 					}
 					wantTasks, wantDetails = append(wantTasks, task), append(wantDetails, detail)
@@ -137,7 +137,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 		return processruns.ReadDetails(t.Context(), tx, "session", live, 9*time.Second)
 	})
 	for _, detail := range details {
-		if detail.Reason == processruns.ReasonHostRestarted && (detail.Quiet != nil || detail.Refusals != nil || detail.EndedAt != nil) {
+		if detail.Reason == processruns.ReasonEndUnknown && (detail.Quiet != nil || detail.Refusals != nil || detail.EndedAt != nil) {
 			t.Fatalf("lost run reports what nobody saw: %+v", detail)
 		}
 	}

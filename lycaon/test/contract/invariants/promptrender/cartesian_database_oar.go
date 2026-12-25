@@ -255,7 +255,7 @@ func recordsStops() ([]databaseStopCase, error) {
 		}
 	}
 	if required == nil || argument == nil {
-		return nil, errors.New("record catalog lacks a required value or an argument without one")
+		return nil, errors.New("record catalog lacks a required value or an argument of a relation without an example")
 	}
 	revoked := *required
 	revoked.revoked = true

@@ -117,40 +117,28 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		settled, err := spec.Run(runCtx, stdout, stderr)
 		exitCode := settled.ExitCode
 		cancel(nil)
-		r.Output.finishOutput(context.WithoutCancel(ctx), proc)
-		r.jobs.mu.Lock()
-		proc.running, proc.hasExit, proc.exitCode = false, true, exitCode
-		proc.activityState = settled.ActivityState
-		if settled.ExitAlreadyObserved {
-			proc.exitObservationLocked().Observe()
+		finishedAt := settled.FinishedAt
+		if finishedAt.IsZero() {
+			finishedAt = time.Now().UTC()
 		}
-		proc.onStop = nil
-		proc.programStopCode = settled.ProgramStop.Code
-		proc.resources.programStop = settled.ProgramStop
-		proc.resources.releaseNotices = settled.ReleaseNotices
-		proc.programReceipt = settled.ProgramReceipt
-		if settled.Observation != nil {
-			obs := *settled.Observation
-			proc.settledObservation = &obs
-			if !proc.boundary.Applied && obs.Applied {
-				proc.boundary.Applied = true
-			}
-		}
-		proc.Stages[0].ExitCode, proc.Stages[0].Failed = &exitCode, exitCode != 0
-		proc.failure = hostcmd.ExecFailureOf(err)
-		proc.finishedAt = settled.FinishedAt
-		if proc.finishedAt.IsZero() {
-			proc.finishedAt = time.Now().UTC()
-		}
-		if settled.PersonWait != nil {
-			proc.completedPersonWait = settled.PersonWait
-		}
-		if !proc.stopped {
-			proc.reason = TerminationExited
-		}
-		r.jobs.pruneCompletedLocked(proc.SessionID)
-		r.jobs.mu.Unlock()
 		settleCtx := context.WithoutCancel(ctx)
+		r.Output.settle(settleCtx, proc, jobExit{
+			code: exitCode, stopCode: settled.ProgramStop.Code, failure: hostcmd.ExecFailureOf(err), at: finishedAt,
+			observation: settled.Observation,
+			publish: func() {
+				proc.activityState = settled.ActivityState
+				if settled.ExitAlreadyObserved {
+					proc.exitObservationLocked().Observe()
+				}
+				proc.resources.programStop = settled.ProgramStop
+				proc.resources.releaseNotices = settled.ReleaseNotices
+				proc.programReceipt = settled.ProgramReceipt
+				proc.Stages[0].ExitCode, proc.Stages[0].Failed = &exitCode, exitCode != 0
+				if settled.PersonWait != nil {
+					proc.completedPersonWait = settled.PersonWait
+				}
+			},
+		})
 		observation := r.Output.publishTerminal(settleCtx, proc)
 		r.sweeper.onJobEnded()
 		if spec.OnSettlement != nil && len(observation.Refusals.Refusals) > 0 {

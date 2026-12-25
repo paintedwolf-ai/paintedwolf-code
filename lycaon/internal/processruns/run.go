@@ -38,7 +38,8 @@ const (
 	ReasonRootDetached   Reason = "root_detached"
 	ReasonAppQuit        Reason = "app_quit"
 	ReasonSessionEnded   Reason = "session_ended"
-	ReasonHostRestarted  Reason = "host_restarted"
+	// ReasonEndUnknown is a run whose end no boot recorded.
+	ReasonEndUnknown Reason = "end_unknown"
 	// Runs that ended by themselves with an error beside their exit status.
 	ReasonRedirectCommit Reason = "redirect_commit"
 	ReasonStageLaunch    Reason = "stage_launch"
@@ -65,8 +66,9 @@ type Start struct {
 
 // Run names one attempt of a handle.
 type Run struct {
-	Handle  string
-	Attempt int
+	Handle    string
+	Attempt   int
+	SessionID string
 }
 
 // End is an attempt's terminal record. Exited, Stopped and Unavailable build it.
@@ -79,8 +81,9 @@ type End struct {
 	// ExitCode is nil without an exit status.
 	ExitCode *int
 	// Signal names the signal that ended the process.
-	Signal   string
-	Refusals int
+	Signal string
+	// Refusals is nil when reports of them were lost.
+	Refusals *int
 	At       time.Time
 }
 
@@ -100,7 +103,7 @@ func Stopped(reason Reason) End {
 
 // Unavailable ends a run whose start failed.
 func Unavailable(reason Reason) End {
-	return End{SubState: SubStateUnavailable, Outcome: OutcomeFailed, Reason: reason}
+	return End{SubState: SubStateUnavailable, Outcome: OutcomeFailed, Reason: reason, Refusals: new(0)}
 }
 
 // Recorder commits each record before it returns.
@@ -108,7 +111,14 @@ type Recorder interface {
 	Start(ctx context.Context, start Start) (Run, error)
 	// End writes the attempt's first terminal record and reports whether this
 	// call wrote it. Later reports, and reports from another boot, write nothing.
+	// An end that could not be written stays owed.
 	End(ctx context.Context, run Run, end End) (bool, error)
+	// Unrecorded returns, by handle, the ends of the session's runs that are
+	// still owed.
+	Unrecorded(sessionID string) map[string]End
+	// WriteOwed writes the ends that are still owed. One that is refused again
+	// stays owed and keeps no other from its record.
+	WriteOwed(ctx context.Context) error
 }
 
 // Discard keeps no records, for a registry without a store.
@@ -117,6 +127,8 @@ var Discard Recorder = discard{}
 type discard struct{}
 
 func (discard) Start(_ context.Context, start Start) (Run, error) {
-	return Run{Handle: start.Handle, Attempt: 1}, nil
+	return Run{Handle: start.Handle, Attempt: 1, SessionID: start.SessionID}, nil
 }
 func (discard) End(context.Context, Run, End) (bool, error) { return true, nil }
+func (discard) Unrecorded(string) map[string]End            { return nil }
+func (discard) WriteOwed(context.Context) error             { return nil }

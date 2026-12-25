@@ -129,6 +129,9 @@ type EgressHost struct {
 	// running. This action answered for it; it did not make the request.
 	Inherited bool `json:",omitempty"`
 	Attempts  int
+	// Reply is the broker's number of the attempt that ResponseStatus, Outcome
+	// and DialError describe, and zero before the first reply.
+	Reply uint64 `json:"-"`
 	// DialError is the latest upstream failure after policy allowed the dial.
 	DialError string `json:",omitempty"`
 	// Detection is the rule that held the connection for review, if one did.
@@ -215,6 +218,7 @@ type egressBrokerT struct {
 	tokens        map[string]EgressCommand // action lineage → identity
 	egress        map[string][]EgressHost  // action lineage → bounded endpoint decisions
 	egressOmitted map[string]int           // action lineage → connections that egress does not name
+	attempts      uint64                   // numbers every attempt of every action in one order
 	loopback      map[string]func(uint16) bool
 	ownedLoopback *ownedLoopbackRegistration
 	// lineages retains an action's identity past its lease so a process it left
@@ -422,26 +426,26 @@ func (b *egressBrokerT) forgetVerdictsLocked(scope string) {
 	}
 }
 
-func (b *egressBrokerT) observeEndpoint(token string, ep egressproxy.Endpoint, allowed bool, detection *EgressDetectionCitation) {
+// observeEndpoint counts an attempt and returns its number.
+func (b *egressBrokerT) observeEndpoint(token string, ep egressproxy.Endpoint, allowed bool, detection *EgressDetectionCitation) uint64 {
 	host := ep.Host
 	if token == "" || host == "" {
-		return
+		return 0
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	command, attributed := b.tokens[token]
 	if !attributed {
-		return
+		return 0
 	}
-	for i := range b.egress[token] {
-		h := &b.egress[token][i]
-		if sameEgressEndpoint(*h, ep) && h.Allowed == allowed {
-			h.Attempts++
-			if detection != nil {
-				h.Detection = detection
-			}
-			return
+	b.attempts++
+	attempt := b.attempts
+	if h := b.observedLocked(token, ep, allowed); h != nil {
+		h.Attempts++
+		if detection != nil {
+			h.Detection = detection
 		}
+		return attempt
 	}
 	obs := EgressHost{
 		Host:          host,
@@ -457,7 +461,7 @@ func (b *egressBrokerT) observeEndpoint(token string, ep egressproxy.Endpoint, a
 	if len(b.egress[token]) >= maxEgressEndpointsPerCommand {
 		if allowed {
 			b.egressOmitted[token]++
-			return
+			return attempt
 		}
 		packageDenied := command.ReducedPackageExecution && !command.DeclaresHost(host)
 		for i, retained := range b.egress[token] {
@@ -465,13 +469,14 @@ func (b *egressBrokerT) observeEndpoint(token string, ep egressproxy.Endpoint, a
 			if retained.Allowed || (packageDenied && command.DeclaresHost(retained.Host)) {
 				b.egressOmitted[token] += retained.Attempts
 				b.egress[token][i] = obs
-				return
+				return attempt
 			}
 		}
 		b.egressOmitted[token]++
-		return
+		return attempt
 	}
 	b.egress[token] = append(b.egress[token], obs)
+	return attempt
 }
 
 func sameEgressEndpoint(observed EgressHost, ep egressproxy.Endpoint) bool {
@@ -482,6 +487,28 @@ func sameEgressEndpoint(observed EgressHost, ep egressproxy.Endpoint) bool {
 
 // Denial evidence takes precedence when endpoint detail reaches this bound.
 const maxEgressEndpointsPerCommand = 64
+
+func (b *egressBrokerT) observedLocked(token string, ep egressproxy.Endpoint, allowed bool) *EgressHost {
+	for i := range b.egress[token] {
+		if h := &b.egress[token][i]; h.Allowed == allowed && sameEgressEndpoint(*h, ep) {
+			return h
+		}
+	}
+	return nil
+}
+
+// repliedLocked returns the observation that takes the reply to ep's attempt,
+// cleared of an earlier attempt's reply, or nil when it shows a later one's.
+func (b *egressBrokerT) repliedLocked(token string, ep egressproxy.Endpoint, allowed bool) *EgressHost {
+	h := b.observedLocked(token, ep, allowed)
+	if h == nil || ep.Attempt < h.Reply {
+		return nil
+	}
+	if ep.Attempt > h.Reply {
+		h.Reply, h.ResponseStatus, h.Outcome, h.DialError = ep.Attempt, 0, "", ""
+	}
+	return h
+}
 
 // reportDialOutcome records the upstream connection result.
 func (b *egressBrokerT) reportDialOutcome(token string, ep egressproxy.Endpoint, dialErr error) {
@@ -496,21 +523,18 @@ func (b *egressBrokerT) reportDialOutcome(token string, ep egressproxy.Endpoint,
 		b.mu.Unlock()
 		return
 	}
-	for i := range b.egress[token] {
-		h := &b.egress[token][i]
-		if !sameEgressEndpoint(*h, ep) || !h.Allowed {
-			continue
-		}
+	if h := b.repliedLocked(token, ep, true); h != nil {
 		if dialErr == nil {
 			h.DialError = ""
 			h.Outcome = "connected"
-			connectedCmd = cmd
-			connected = true
 		} else {
 			h.DialError = dialErrorLabel(dialErr)
 			h.Outcome = "connect_failed"
 		}
-		break
+	}
+	if dialErr == nil && b.observedLocked(token, ep, true) != nil {
+		connectedCmd = cmd
+		connected = true
 	}
 	b.mu.Unlock()
 	if connected {
@@ -527,18 +551,13 @@ func (b *egressBrokerT) reportHTTPOutcome(token string, ep egressproxy.Endpoint,
 	if _, attributed := b.tokens[token]; !attributed {
 		return
 	}
-	for i := range b.egress[token] {
-		h := &b.egress[token][i]
-		if !sameEgressEndpoint(*h, ep) || !h.Allowed {
-			continue
-		}
+	if h := b.repliedLocked(token, ep, true); h != nil {
 		h.ResponseStatus = statusCode
 		if requestErr == nil {
 			h.Outcome = "response_received"
 		} else {
 			h.Outcome = "request_failed"
 		}
-		return
 	}
 }
 
@@ -580,7 +599,7 @@ func (b *egressBrokerT) decideEndpoint(ctx context.Context, token string, ep egr
 
 func (b *egressBrokerT) decideEndpointDecision(ctx context.Context, token string, ep egressproxy.Endpoint) egressproxy.EndpointDecision {
 	decision, detection := b.decideVerdictEndpoint(ctx, token, ep)
-	b.observeEndpoint(token, ep, decision.Allowed, detection)
+	decision.Attempt = b.observeEndpoint(token, ep, decision.Allowed, detection)
 	b.mu.Lock()
 	cmd, attributed := b.tokens[token]
 	b.mu.Unlock()
