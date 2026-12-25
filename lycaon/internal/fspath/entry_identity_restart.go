@@ -19,8 +19,21 @@ type recordedEntry struct {
 }
 
 func parseRecordedEntry(identity string) recordedEntry {
-	_, rest, _ := strings.Cut(identity, ":")
-	number, creation, _ := strings.Cut(rest, ":")
+	parts := strings.Split(identity, ":")
+	if len(parts) < 2 {
+		return recordedEntry{}
+	}
+	// Windows encodes vol:idxHigh:idxLow:ctHigh:ctLow (five numeric fields).
+	if len(parts) == 5 && !strings.HasPrefix(parts[2], handleMark) && parts[2] != volumeMark {
+		number := parts[1] + ":" + parts[2]
+		creation := parts[3] + ":" + parts[4]
+		if creation == "0:0" {
+			creation = ""
+		}
+		return recordedEntry{number: number, creation: creation}
+	}
+	number := parts[1]
+	creation := strings.Join(parts[2:], ":")
 	if creation == "0:0" {
 		creation = ""
 	}

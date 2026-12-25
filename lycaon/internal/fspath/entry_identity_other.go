@@ -9,6 +9,10 @@ import (
 
 func EntryIdentity(string) (string, error) { return "", fmt.Errorf("filesystem identity unavailable") }
 
+func FileIdentity(*os.File) (string, error) {
+	return "", fmt.Errorf("filesystem identity unavailable")
+}
+
 func SameFilesystem(string, string) (bool, error) {
 	return false, fmt.Errorf("filesystem identity unavailable")
 }

@@ -185,7 +185,7 @@ func checkAnchoredDirectory(expected Root, root *os.Root) error {
 	}
 	defer func() { _ = file.Close() }()
 	identity, err := fspath.FileIdentity(file)
-	if err == nil && identity != expected.DirectoryIdentity {
+	if err == nil && !fspath.SameEntryAcrossRestart(expected.DirectoryIdentity, identity) {
 		return os.ErrNotExist
 	}
 	return err
