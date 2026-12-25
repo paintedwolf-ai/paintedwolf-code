@@ -1,5 +1,6 @@
 """Stage and phase grant boundaries: flexible full lint, serial preparation, handoff, and coexistence."""
 
+import ast
 import copy
 import json
 import os
@@ -480,6 +481,32 @@ class MixedVersionAndCrashRecoveryTests(TerminalFixture):
             if holder.poll() is None:
                 holder.kill()
                 holder.wait(timeout=5)
+
+    def test_stage_boundaries_single_source_of_truth_invariant(self):
+        """Structural invariant: stage/phase width math delegates to phase_spec and serial_phase_admission."""
+        scripts_dir = Path(__file__).resolve().parents[2]
+
+        def func_calls(rel_path, func_name, *, class_name=None):
+            tree = ast.parse((scripts_dir / rel_path).read_text(encoding="utf-8"), filename=rel_path)
+            if class_name is None:
+                node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == func_name)
+            else:
+                cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name)
+                node = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == func_name)
+            calls = set()
+            for child in ast.walk(node):
+                if isinstance(child, ast.Call):
+                    if isinstance(child.func, ast.Name):
+                        calls.add(child.func.id)
+                    elif isinstance(child.func, ast.Attribute):
+                        calls.add(child.func.attr)
+            return calls
+
+        self.assertIn("phase_spec", func_calls("verification_resources.py", "bounded_profile"))
+        self.assertIn("phase_spec", func_calls("verification_resources.py", "stage_profile"))
+        self.assertNotIn("useful_width", func_calls("verification_resources.py", "stage_profile"))
+        self.assertIn("phase_spec", func_calls("verification_lifecycle/admission.py", "serial_phase_admission"))
+        self.assertIn("serial_phase_admission", func_calls("verification_execute.py", "run_command", class_name="Executor"))
 
 
 if __name__ == "__main__":
