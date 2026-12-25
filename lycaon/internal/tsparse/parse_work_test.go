@@ -27,6 +27,8 @@ func TestWorkGrowsWithTheText(t *testing.T) {
 		t.Run(entry.Name, func(t *testing.T) {
 			t.Parallel()
 			lang := entry.Language()
+			var steps, doubled uint64 = 1, 0
+			var shape string
 			for blank, unit := range blanks {
 				for place, text := range around {
 					work := func(n int) uint64 {
@@ -37,11 +39,15 @@ func TestWorkGrowsWithTheText(t *testing.T) {
 						return parser.WorkSteps()
 					}
 					small, large := work(length), work(2*length)
+					if large*steps > doubled*small {
+						steps, doubled, shape = small, large, blank+" "+place
+					}
 					if large > 5*small/2+length {
 						t.Errorf("%s %s: %d steps, and %d for twice the text", blank, place, small, large)
 					}
 				}
 			}
+			t.Logf("grows most with %s: %d steps, and %d for twice the text", shape, steps, doubled)
 		})
 	}
 }

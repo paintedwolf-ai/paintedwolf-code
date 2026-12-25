@@ -43,6 +43,11 @@ amount, also inside a scanner or a reduction, because one step can read much of
 the text. A scanner of a stopped parse sees the end of the text.
 `parse_work_test.go` in `lycaon/internal/tsparse/` holds every grammar to this.
 
+The `parser` CI lane runs the tests of the root package. Tests that need
+upstream's repository are not in the copy: the inventory and lifecycle of its
+route campaign, and the witnesses kept in its C comparison harness.
+`compat_ownership_test.go` leaves out evidence that names files of that harness.
+
 The host regression fixtures are in
 [`swift_test.go`](../lycaon/internal/syntaxhealth/swift_test.go) and its adjacent
 `testdata/swift/` directory. They retain the original source bytes.

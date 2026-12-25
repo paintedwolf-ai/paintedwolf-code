@@ -3,8 +3,8 @@ package gotreesitter_test
 import (
 	"bytes"
 	"fmt"
-	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
@@ -114,14 +114,12 @@ func TestPythonIncrementalSingleByteDeleteSweepMatchesFresh(t *testing.T) {
 }
 
 func TestPythonLengthChangingEditUsesDedentCheckpoints(t *testing.T) {
-	source, err := os.ReadFile("cgo_harness/corpus_structural/python_sample.py")
-	if err != nil {
-		t.Fatal(err)
+	var text strings.Builder
+	for i := range 12 {
+		fmt.Fprintf(&text, "def name_%d(a, b):\n    if a:\n        for n in b:\n            print(n, a)\n    return a\n\n", i)
 	}
-	const offset = 500
-	if source[offset] != 'n' {
-		t.Fatalf("locked Python DEDENT witness changed at byte %d: got %q, want n", offset, source[offset])
-	}
+	source := []byte(text.String())
+	offset := bytes.Index(source, []byte("name_5"))
 	edited := append(append([]byte(nil), source[:offset]...), source[offset+1:]...)
 	lang := grammars.PythonLanguage()
 	oldTree, err := newProductionBig3Parser(lang).Parse(source)
@@ -130,9 +128,9 @@ func TestPythonLengthChangingEditUsesDedentCheckpoints(t *testing.T) {
 	}
 	defer oldTree.Release()
 	oldTree.Edit(gotreesitter.InputEdit{
-		StartByte:   offset,
-		OldEndByte:  offset + 1,
-		NewEndByte:  offset,
+		StartByte:   uint32(offset),
+		OldEndByte:  uint32(offset + 1),
+		NewEndByte:  uint32(offset),
 		StartPoint:  pointForOffset(source, offset),
 		OldEndPoint: pointForOffset(source, offset+1),
 		NewEndPoint: pointForOffset(edited, offset),

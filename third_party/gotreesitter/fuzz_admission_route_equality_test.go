@@ -4,7 +4,6 @@ package gotreesitter_test
 
 import (
 	"fmt"
-	"sort"
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -182,17 +181,6 @@ func FuzzJavaScriptAdmissionRouteEquality(f *testing.F) {
 	lp.production.SetAdmissionCandidateRoute(false)
 
 	f.Add([]byte(grammars.ParseSmokeSample("javascript")))
-	witnesses := loadRouteEqualityWitnesses(f)
-	ids := make([]string, 0, len(witnesses))
-	for id, witness := range witnesses {
-		if witness.Language == "javascript" {
-			ids = append(ids, id)
-		}
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		f.Add([]byte(witnesses[id].SourceUTF8))
-	}
 	f.Add([]byte("function A(){A000000} # 0"))
 	f.Add([]byte("a; # ; b"))
 	f.Add([]byte("function f(, b) { return a + b; }"))
@@ -255,9 +243,8 @@ func exerciseAdmissionRouteEquality(t *testing.T, lp admissionRouteEqualityLangu
 	assertAdmissionRouteEquality(t, lp, src, compactTree, productionTree)
 }
 
-// seedAdmissionRouteEqualityCorpus commits the B2 seed corpus: the 20-witness
-// B0/B1 adjudication manifest (minus the two documented open swift
-// residuals), the four canonical Go BENCH.md fixtures (trimmed below
+// seedAdmissionRouteEqualityCorpus commits the B2 seed corpus: the four
+// canonical Go BENCH.md fixtures (trimmed below
 // routeEqualityFuzzMaxInputBytes, the fuzzer's own latency cap, when
 // needed), one smoke snippet per curated language, and an empty-source edge
 // case. languages supplies the language-selector byte for each language
@@ -296,46 +283,6 @@ func seedAdmissionRouteEqualityCorpus(f *testing.F, languages []admissionRouteEq
 			src = append([]byte(nil), src[:routeEqualityFuzzMaxInputBytes-1]...)
 		}
 		f.Add(src, langIndex["go"])
-	}
-
-	// The 20-witness B0/B1 adjudication manifest (cgo_harness/testdata/
-	// compact_t3_oracle_witnesses_v2.json): 10 HTML, 8 JavaScript, 2 Swift.
-	// These are the false-clean witnesses the B1 leaf-tiling gate now
-	// declines (admission_route_equality_leaf_tiling_test.go). html_min_a is
-	// the literal B1 reference witness "<a></a^>"
-	// (TestCompactRouteHTMLErroneousEndTagByteGapDeclines); it is seeded
-	// here as that witness, not duplicated.
-	//
-	// swift_log_1 and swift_log_2 are deliberately EXCLUDED. Both are a
-	// documented, still-open compact-accepts/production-errors divergence
-	// that the B1 tiling gate does not, and must not, reject: compact's
-	// accepted derivation fully tiles the source for both; the two engines
-	// instead disagree on shift/reduce resolution for the ambiguous
-	// trailing ">>" in "x >> y>>" -- a different mechanism from the byte-
-	// coverage gap this tranche's gate closes. See
-	// TestCompactRouteSwiftShiftComparisonGapIsNotATilingDefect
-	// (admission_route_equality_swift_residual_test.go), which pins the
-	// still-open state as its own dedicated, documented residual. Seeding
-	// them here would fail this fuzzer's equality assertion on every run
-	// for an already-known, already-tracked finding, not a new one.
-	// Promote them into this corpus once that residual closes.
-	witnesses := loadRouteEqualityWitnesses(f)
-	ids := make([]string, 0, len(witnesses))
-	for id := range witnesses {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	excludedWitnesses := map[string]bool{"swift_log_1": true, "swift_log_2": true}
-	for _, id := range ids {
-		if excludedWitnesses[id] {
-			continue
-		}
-		w := witnesses[id]
-		idx, ok := langIndex[w.Language]
-		if !ok {
-			f.Fatalf("witness %q language %q is outside the curated route-equality language set", id, w.Language)
-		}
-		f.Add([]byte(w.SourceUTF8), idx)
 	}
 
 	// Class-e pin (campaign v7 class-e closure, spore.2026-08-02.alder-e.js-
