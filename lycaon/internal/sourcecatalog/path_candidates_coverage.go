@@ -98,6 +98,7 @@ type storeCoverageSnapshot struct {
 	curStatus    TreeStatus
 	curInstance  uint64
 	refreshing   bool
+	delivering   bool
 	fullDirty    bool
 	dirtyPaths   []string
 	settledEpoch repochange.Epoch
@@ -106,6 +107,8 @@ type storeCoverageSnapshot struct {
 }
 
 func snapshotStoreCoverageState(s *indexStore) storeCoverageSnapshot {
+	// Asked first: a delivery that ends in between has left its marks below.
+	delivering := repochange.Delivering(s.root.watchRoot())
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snap := storeCoverageSnapshot{
@@ -116,6 +119,7 @@ func snapshotStoreCoverageState(s *indexStore) storeCoverageSnapshot {
 		curStatus:    s.status,
 		curInstance:  s.instance,
 		refreshing:   s.refreshingLocked(),
+		delivering:   delivering,
 		fullDirty:    s.full,
 		settledEpoch: s.epoch,
 	}
@@ -197,6 +201,9 @@ func (r *IndexReader) collectRootLevelFrontiers(snap storeCoverageSnapshot, proo
 	proof.WatcherFaulted = watchCov.Faulted
 	if snap.settledEpoch != (repochange.Epoch{}) && snap.settledEpoch != proof.RepoEpoch {
 		add(subtree, FrontierInvalidated, "repository epoch advanced")
+	}
+	if snap.delivering {
+		add(subtree, FrontierInvalidated, "repository change not delivered yet")
 	}
 	if snap.refreshing {
 		if snap.fullDirty || len(snap.dirtyPaths) == 0 {

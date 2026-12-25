@@ -99,7 +99,7 @@ func runLayoutProbe(
 	if ctx.Err() != nil && joinErr != nil {
 		return nil, 0, ProbeCoverage{}, ctx.Err()
 	}
-	state, err := layoutInventoryState(snapshot.State, joinErr, joinExpired)
+	state, err := layoutInventoryState(snapshot, joinErr, joinExpired)
 	if err != nil {
 		return nil, 0, ProbeCoverage{}, err
 	}
@@ -110,16 +110,17 @@ func runLayoutProbe(
 }
 
 // layoutInventoryState is the inventory state an observation supports. An
-// inventory that is still being built is warming, whatever an older snapshot
-// said; any other failure is an error of the probe.
-func layoutInventoryState(state sourcecatalog.State, observeErr error, joinExpired bool) (sourcecatalog.State, error) {
+// inventory that is still being built, or that a known change overtook, is
+// warming, whatever an older snapshot said; any other failure is an error of
+// the probe.
+func layoutInventoryState(snapshot sourcecatalog.Snapshot, observeErr error, joinExpired bool) (sourcecatalog.State, error) {
 	if observeErr != nil && !joinExpired && !errors.Is(observeErr, sourcecatalog.ErrRefreshUnresolved) {
 		return "", observeErr
 	}
-	if state == "" || (observeErr != nil && state == sourcecatalog.StateReady) {
+	if snapshot.State == "" || snapshot.Moving || (observeErr != nil && snapshot.State == sourcecatalog.StateReady) {
 		return sourcecatalog.StateWarming, nil
 	}
-	return state, nil
+	return snapshot.State, nil
 }
 
 func layoutFileRecord(label, rel string, info os.FileInfo) []evidence.Record {
