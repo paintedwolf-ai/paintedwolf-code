@@ -139,7 +139,7 @@ func TestFastRead_HeadSHAInLinkedWorktree(t *testing.T) {
 	}
 
 	// A commit in the linked worktree moves only its HEAD.
-	m := git.NewManager()
+	m := git.NewManagerAt(t.TempDir())
 	ctx := context.Background()
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(worktree, "b.txt"), []byte("b"), 0o644))
 	_, commitErr1 := m.Commit(ctx, worktree, git.GitCommitOpts{Message: "worktree commit", Paths: []string{"b.txt"}})
@@ -187,7 +187,7 @@ func TestFastRead_AheadBehindInLinkedWorktree(t *testing.T) {
 	}
 
 	// Diverged tips require an engine count.
-	m := git.NewManager()
+	m := git.NewManagerAt(t.TempDir())
 	ctx := context.Background()
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(worktree, "c.txt"), []byte("c"), 0o644))
 	_, commitErr2 := m.Commit(ctx, worktree, git.GitCommitOpts{Message: "ahead by one", Paths: []string{"c.txt"}})

@@ -40,7 +40,7 @@ func TestHostileRepoGitJourney(t *testing.T) {
 	dir := t.TempDir()
 	sentinels := plantHostileRepo(t, dir)
 
-	mgr := git.NewManager()
+	mgr := git.NewManagerAt(t.TempDir())
 	ctx := context.Background()
 
 	if _, err := mgr.Status(ctx, dir); err != nil {
@@ -204,7 +204,7 @@ func TestHostileRepoDeclaredFilterIsRefused(t *testing.T) {
 	sentinel := filepath.Join(t.TempDir(), "filter-ran")
 	plantFilterRepo(t, dir, sentinel)
 
-	mgr := git.NewManager()
+	mgr := git.NewManagerAt(t.TempDir())
 	ctx := context.Background()
 
 	_, err := mgr.Status(ctx, dir)
@@ -243,7 +243,7 @@ func TestHostileRepoFilterIsRefusedFromASubdirectoryRoot(t *testing.T) {
 	testutil.FailErr(t, "mkdir package root", os.MkdirAll(root, 0o755))
 	testutil.FailErr(t, "write tracked", os.WriteFile(filepath.Join(root, "b.txt"), []byte("content\n"), 0o644))
 
-	mgr := git.NewManager()
+	mgr := git.NewManagerAt(t.TempDir())
 	ctx := context.Background()
 
 	var unsafeCfg *gitexec.UnsafeRepoConfigError
