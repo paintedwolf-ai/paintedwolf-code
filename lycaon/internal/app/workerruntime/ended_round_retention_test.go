@@ -459,9 +459,15 @@ func TestARoundsChangesSurviveAFailedReadOfItsJob(t *testing.T) {
 					if kept := f.keptChange(task, "app.txt"); kept != edit {
 						t.Fatalf("kept %q", kept)
 					}
-					// Nothing names an ended round's workspace unless its result is pending.
+					// Nothing names an ended round's workspace unless its result is pending. One that a failed read
+					// left behind goes at the next start, which moves its changes.
+					f.boot()
+					f.reconcile()
 					if _, err := os.Lstat(task.WorkspaceRoot); err == nil && got.MergeStatus != api.WorkerMergeStatusPending {
-						t.Fatalf("the changes are only in a workspace of a round with merge status %q", got.MergeStatus)
+						t.Fatalf("the workspace of a round with merge status %q stays", got.MergeStatus)
+					}
+					if kept := f.keptChange(task, "app.txt"); kept != edit {
+						t.Fatalf("kept %q after the next start", kept)
 					}
 				})
 			}

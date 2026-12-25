@@ -58,7 +58,7 @@ func (r branchRemoval) decidedOn(meta JobMeta) bool {
 // keepUnheldWork is the one condition for deleting a branch tree. A tree equal to a checkpoint that
 // stays may go; what differs, or would go with its checkpoint, goes to the recovery folder first.
 func (k workKeeper) keepUnheldWork(ctx context.Context, hold *BranchHold, removal branchRemoval) (RemovalConsent, error) {
-	return checkedRemoval(hold, func(root string) error { return k.keepWorkOf(ctx, root, removal) })
+	return checkedRemoval(ctx, hold, func(root string) error { return k.keepWorkOf(ctx, root, removal) })
 }
 
 func (k workKeeper) keepWorkOf(ctx context.Context, root string, removal branchRemoval) error {
@@ -153,7 +153,7 @@ func (k workKeeper) keepTree(ctx context.Context, jobID, root string, delta tree
 // refuseUnheldWork is the condition for evicting a tree that is rebuilt from its checkpoint later. Work
 // the checkpoint does not have would be missing from the rebuilt tree, so such a tree stays.
 func refuseUnheldWork(ctx context.Context, hold *BranchHold) (RemovalConsent, error) {
-	return checkedRemoval(hold, func(root string) error { return checkpointRebuilds(ctx, root) })
+	return checkedRemoval(ctx, hold, func(root string) error { return checkpointRebuilds(ctx, root) })
 }
 
 func checkpointRebuilds(ctx context.Context, root string) error {
@@ -202,7 +202,8 @@ func treeDeltaOf(ctx context.Context, root string) (treeDelta, error) {
 		return treeDelta{}, treeErr
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
-	if treeErr != nil && (err == nil || errors.Is(err, os.ErrNotExist)) {
+	if treeErr != nil && (err == nil || errors.Is(err, os.ErrNotExist) || errors.Is(err, recovery.ErrCorruptRecoveryMetadata)) {
+		// Without a record that can be read no checkpoint counts as decided on, so its content is kept.
 		return treeDelta{meta: meta}, nil
 	}
 	if errors.Is(err, os.ErrNotExist) {

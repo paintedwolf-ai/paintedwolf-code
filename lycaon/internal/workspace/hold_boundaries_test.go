@@ -153,6 +153,71 @@ func TestNothingComesBetweenTheCheckAndTheRemoval(t *testing.T) {
 	}
 }
 
+// A removal whose caller gives up while the branch is judged removes nothing.
+func TestARemovalGivenUpBeforeItsConsentRemovesNothing(t *testing.T) {
+	source := materializedSource(t)
+	mgr := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
+	binding, err := mgr.CreateWorkerWorkspace(t.Context(), source, "job-given-up")
+	testutil.FailErr(t, "create", err)
+	ctx, giveUp := context.WithCancel(t.Context())
+	defer giveUp()
+	given := *binding
+	given.Removal = func(context.Context) (RemovalGrounds, error) {
+		giveUp()
+		return RemovalGrounds{}, nil
+	}
+	if err := mgr.DestroyWorkerWorkspace(ctx, &given); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a given-up removal answered %v", err)
+	}
+	_, err = os.Lstat(filepath.Join(binding.Root, "main.go"))
+	testutil.FailErr(t, "find the worker's file", err)
+	_, err = LoadJobMeta(enginepaths.MetaDirForBranchRoot(binding.Root))
+	testutil.FailErr(t, "read the branch's record", err)
+
+	testutil.FailErr(t, "remove it later", mgr.DestroyWorkerWorkspace(t.Context(), binding))
+	if _, err := os.Lstat(binding.Root); !os.IsNotExist(err) {
+		t.Fatalf("the branch stays: %v", err)
+	}
+}
+
+// A branch whose record cannot be read stays while it may have files or the read may work next time, and
+// goes once neither can be.
+func TestAnUnreadRecordKeepsABranchOnlyWhileItMayNameFiles(t *testing.T) {
+	mkdir := func(t *testing.T, path string) { testutil.FailErr(t, "make "+path, os.MkdirAll(path, 0o755)) }
+	broken := func(t *testing.T, record string) {
+		testutil.FailErr(t, "break the record", os.WriteFile(record, []byte("not a record"), 0o600))
+	}
+	for name, c := range map[string]struct {
+		arrange func(t *testing.T, mgr *Manager, root, record string)
+		stays   bool
+	}{
+		"nothing left": {arrange: func(t *testing.T, _ *Manager, _, record string) { broken(t, record) }},
+		"its tree": {stays: true, arrange: func(t *testing.T, _ *Manager, root, record string) {
+			broken(t, record)
+			mkdir(t, root)
+		}},
+		"the files of its view": {stays: true, arrange: func(t *testing.T, mgr *Manager, root, record string) {
+			broken(t, record)
+			project, job := branchIdentity(root)
+			mkdir(t, filepath.Join(mgr.branchRoot, adapterRuntimeDirName, project, job))
+		}},
+		"a read that failed": {stays: true, arrange: func(t *testing.T, _ *Manager, _, record string) { mkdir(t, record) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mgr := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
+			root := enginepaths.JobBranchDir(mgr.branchRoot, t.TempDir(), "job-unread")
+			meta := enginepaths.MetaDirForBranchRoot(root)
+			mkdir(t, meta)
+			c.arrange(t, mgr, root, jobMetaPath(meta))
+			err := mgr.DestroyWorkerWorkspace(t.Context(), &Binding{ID: "job-unread", Root: root})
+			_, recordErr := os.Lstat(meta)
+			if (err != nil) != c.stays || os.IsNotExist(recordErr) == c.stays {
+				t.Fatalf("removal answered %v and the record %v, want it to stay: %t", err, recordErr, c.stays)
+			}
+		})
+	}
+}
+
 func TestDestroyWorkerWorkspaceBoundaries(t *testing.T) {
 	ctx := context.Background()
 	stateRoot := t.TempDir()
@@ -192,7 +257,9 @@ func TestForgetRemovedBranchBoundaries(t *testing.T) {
 			return err
 		}
 		defer hold.Release()
-		return forgetRemovedBranch(ctx, stateRoot, hold)
+		gaveUp, giveUp := context.WithCancel(ctx)
+		giveUp()
+		return forgetRemovedBranch(gaveUp, stateRoot, hold)
 	}
 	stateRoot := t.TempDir()
 
@@ -210,6 +277,7 @@ func TestForgetRemovedBranchBoundaries(t *testing.T) {
 	placedFolder := filepath.Join(t.TempDir(), enginepaths.WorkerPlacementDirName(os.Getuid(), stateRoot))
 	placedBranch := filepath.Join(placedFolder, "proj-a", "job-1")
 	testutil.FailErr(t, "mkdir logical tree", os.MkdirAll(logical, 0o755))
+	testutil.FailErr(t, "mkdir placement folder", os.MkdirAll(placedFolder, 0o755))
 	testutil.FailErr(t, "forget with logical present", forgetRemovedBranch(ctx, stateRoot, placedBranch))
 	if _, err := os.Stat(logicalMeta); err != nil {
 		t.Fatalf("forgetRemovedBranch removed meta while logical tree exists: %v", err)

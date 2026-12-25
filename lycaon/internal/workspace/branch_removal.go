@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -14,11 +15,15 @@ import (
 type RemovalConsent struct{ hold *BranchHold }
 
 // checkedRemoval runs the check for a removal under the branch's hold. It is the only place that consents.
-func checkedRemoval(hold *BranchHold, check func(root string) error) (RemovalConsent, error) {
+// A caller that gave up before it consents removes nothing, and nobody stops a removal that it allowed.
+func checkedRemoval(ctx context.Context, hold *BranchHold, check func(root string) error) (RemovalConsent, error) {
 	if hold == nil || hold.released {
 		return RemovalConsent{}, errNoRemovalConsent
 	}
 	if err := check(hold.root); err != nil {
+		return RemovalConsent{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return RemovalConsent{}, err
 	}
 	return RemovalConsent{hold: hold}, nil

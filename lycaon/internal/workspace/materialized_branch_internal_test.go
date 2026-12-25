@@ -160,7 +160,7 @@ func TestACopyThatPassesItsBudgetMovesOnToTheMount(t *testing.T) {
 
 	binding, err := mgr.CreateWorkerWorkspace(t.Context(), source, "job-overrun")
 	testutil.FailErr(t, "create", err)
-	t.Cleanup(func() { _ = mgr.DestroyWorkerWorkspace(t.Context(), binding) })
+	t.Cleanup(func() { _ = mgr.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding) })
 	facts := binding.Selection.Selection
 	if binding.Selection.Facts.PreparationKind != adapter.PreparationMounted || !facts.CopyPassedBudget || facts.Reason != adapter.SelectionOverBudgetMounted {
 		t.Fatalf("selection = %+v", binding.Selection)
@@ -200,7 +200,7 @@ func TestTheCostIsDeclaredBeforeTheFirstCopy(t *testing.T) {
 	})
 	binding, err := mgr.CreateWorkerWorkspace(ctx, source, "job-declared")
 	testutil.FailErr(t, "create", err)
-	t.Cleanup(func() { _ = mgr.DestroyWorkerWorkspace(t.Context(), binding) })
+	t.Cleanup(func() { _ = mgr.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding) })
 	if !declaredBeforeCopy.Load() {
 		t.Fatal("the first copy started before the cost was declared")
 	}

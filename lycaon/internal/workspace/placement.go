@@ -180,8 +180,10 @@ func branchIdentity(branchRoot string) (projectKey, jobID string) {
 }
 
 // forgetRemovedBranch clears what the engine keeps elsewhere about a branch of which nothing is left at
-// its place, and lets its lock files go with the hold.
+// its place, and lets its lock files go with the hold. The branch is gone, so a caller that gave up since
+// does not stop it.
 func forgetRemovedBranch(ctx context.Context, stateRoot string, hold *BranchHold) error {
+	ctx = context.WithoutCancel(ctx)
 	branchRoot := hold.Root()
 	hold.gone = true
 	if enginepaths.WorkerPlacementFolderOf(branchRoot) == "" {

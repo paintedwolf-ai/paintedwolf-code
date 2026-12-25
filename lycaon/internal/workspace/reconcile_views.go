@@ -108,6 +108,26 @@ func connectionMountPaths(connections []adapter.RecordedConnection) []string {
 	return paths
 }
 
+// brokenRecordOfNothing reports a record that can never be read again beside neither a tree nor a mounted
+// view's files. Such a branch goes like one without a record: what recovery holds for its worker has
+// records of its own. A read that only failed this time, or any file left, keeps the branch.
+func brokenRecordOfNothing(branchRoot, root string, readErr error) (bool, error) {
+	if !errors.Is(readErr, recovery.ErrCorruptRecoveryMetadata) {
+		return false, nil
+	}
+	projectKey, name := branchIdentity(root)
+	for _, place := range []string{root, filepath.Join(branchRoot, adapterRuntimeDirName, projectKey, name)} {
+		_, err := os.Lstat(place)
+		if err == nil {
+			return false, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 // recordedViewForBranch reports a branch's mounted view from its job metadata. Materialized
 // trees need no settlement: nothing but their own tree holds their state.
 func recordedViewForBranch(branchRoot, jobID, root string) (recovery.RecordedView, bool, error) {
@@ -116,6 +136,9 @@ func recordedViewForBranch(branchRoot, jobID, root string) (recovery.RecordedVie
 		return recovery.RecordedView{}, false, nil
 	}
 	if err != nil {
+		if empty, placeErr := brokenRecordOfNothing(branchRoot, root, err); placeErr != nil || empty {
+			return recovery.RecordedView{}, false, placeErr
+		}
 		return recovery.RecordedView{}, false, err
 	}
 	if meta.PreparationKind != adapter.PreparationMounted || strings.TrimSpace(meta.ViewID) == "" {
