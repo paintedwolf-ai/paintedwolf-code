@@ -43,6 +43,7 @@ type NativeEngineRuntime struct {
 	workspaceMount      string
 	useTrustedBootstrap bool
 	sqliteModule        []byte
+	audit               *ImportAuditReport
 	clock               Clock
 	entropy             Entropy
 	memLimitPgs         uint32
@@ -193,6 +194,7 @@ func newNativeEngineRuntime(ctx context.Context, cfg RuntimeConfig, verified *ve
 		workspaceMount:      wsMount,
 		useTrustedBootstrap: cfg.UseTrustedBootstrap,
 		sqliteModule:        assembleSQLite(verified, bundled.Image),
+		audit:               audit,
 		clock:               clk,
 		entropy:             ent,
 		memLimitPgs:         cfg.DefaultMemoryLimitPages,
@@ -218,7 +220,8 @@ func nativeIdentityToGo(id *pythonnative.Identity) *NativeEngineIdentity {
 	}
 }
 
-func (r *NativeEngineRuntime) Manifest() *ImageManifest { return r.manifest }
+func (r *NativeEngineRuntime) Manifest() *ImageManifest        { return r.manifest }
+func (r *NativeEngineRuntime) ImportAudit() *ImportAuditReport { return r.audit }
 
 func (r *NativeEngineRuntime) Info() RuntimeInfo {
 	id := r.identity
