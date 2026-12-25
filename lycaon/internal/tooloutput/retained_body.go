@@ -16,7 +16,7 @@ import (
 type retainedBody struct {
 	reference       RetainedStreamReference
 	store           blobstore.Store
-	room            *keptRoom
+	room            *Room
 	memory          StreamMemoryAdmission
 	releaseState    func()
 	mu              sync.Mutex
