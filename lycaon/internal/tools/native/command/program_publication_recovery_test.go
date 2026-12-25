@@ -404,7 +404,7 @@ func TestRecoverProgramPublicationsFinishesReleasingOutputsWithoutPublication(t 
 	// Run a real command so it produces retained output and published files, then
 	// delete its publication row and mark the output 'releasing' to simulate an
 	// interrupted deletion in a chat with no unfinished publication.
-	out, err := f.Runtime.Run(ctx, f.ToolContext(), command.CommandArgs{Command: "echo interrupted-release-body"})
+	out, err := f.Call(t, ctx, "echo interrupted-release-body")
 	testutil.FailErr(t, "run initial command", err)
 	if !strings.Contains(out, "interrupted-release-body") {
 		t.Fatalf("unexpected command output: %s", out)
@@ -416,7 +416,7 @@ func TestRecoverProgramPublicationsFinishesReleasingOutputsWithoutPublication(t 
 		Scan(&outputID, &programID, &executionID, &stream, &blobJSON))
 	var ref tooloutput.RetainedStreamReference
 	testutil.FailErr(t, "decode blob json", json.Unmarshal([]byte(blobJSON), &ref.Blob))
-	blobPath := filepath.Join(f.Blobs.Root, filepath.FromSlash(ref.Blob.Rel))
+	blobPath := filepath.Join(f.Runtime.Blobs.Root, filepath.FromSlash(ref.Blob.Rel))
 	if _, err := os.Lstat(blobPath); err != nil {
 		t.Fatalf("expected stored blob before restart at %s: %v", blobPath, err)
 	}
@@ -437,9 +437,9 @@ func TestRecoverProgramPublicationsFinishesReleasingOutputsWithoutPublication(t 
 	// up the releasing output and its files on disk.
 	restarted := &command.ProgramRuntime{
 		Recorder:   f.Recorder,
-		Provenance: f.Provenance,
-		Blobs:      f.Blobs,
-		Projector:  f.Projector,
+		Provenance: f.Runtime.Provenance,
+		Blobs:      f.Runtime.Blobs,
+		Projector:  f.Runtime.Projector,
 	}
 	testutil.FailErr(t, "recover after restart", restarted.RecoverProgramPublications(ctx, func(context.Context, string) (string, error) {
 		return f.OutputDir, nil
