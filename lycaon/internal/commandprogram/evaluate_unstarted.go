@@ -37,6 +37,9 @@ type StatementStarts struct {
 	mu     sync.Mutex
 	begun  map[statementKey]int
 	places map[statementKey]statementPlace
+	// handed holds the statements this run gave to a background job, whose own
+	// record says whether they began.
+	handed map[statementPlace]bool
 	behind map[statementKey]leftStatement
 }
 
@@ -54,17 +57,21 @@ type leftStatement struct {
 }
 
 func newStatementStarts(unit string) *StatementStarts {
-	return &StatementStarts{unit: unit, begun: map[statementKey]int{}, places: map[statementKey]statementPlace{}, behind: map[statementKey]leftStatement{}}
+	return &StatementStarts{unit: unit, begun: map[statementKey]int{}, places: map[statementKey]statementPlace{}, handed: map[statementPlace]bool{}, behind: map[statementKey]leftStatement{}}
 }
 
 // markBegun records the statement once for its run, however often a loop or a
 // call returns to it.
 func (f *frame) markBegun(ctx context.Context, s commandsurface.Statement) error {
-	key := statementKey{f.parent.SourceUnitID, s.ID}
+	key, place := statementKey{f.parent.SourceUnitID, s.ID}, statementPlace{f.parent.SourceUnitID, s.Span}
 	f.starts.mu.Lock()
 	first := f.starts.begun[key] == 0
-	f.starts.begun[key]++
-	f.starts.places[key] = statementPlace{f.parent.SourceUnitID, s.Span}
+	if s.Background {
+		f.starts.handed[place], first = true, false
+	} else {
+		f.starts.begun[key]++
+		f.starts.places[key] = place
+	}
 	f.starts.mu.Unlock()
 	if !first || f.e.ports.Executions == nil {
 		return nil
@@ -246,7 +253,8 @@ func (s *StatementStarts) Unstarted(jobs ...JobStarts) []UnstartedStatement {
 	return unstarted
 }
 
-// read adds the places this run began to begun and returns what it left.
+// read adds the places this run began to begun and returns what it left and
+// gave to no job.
 func (s *StatementStarts) read(begun map[statementPlace]bool) []leftStatement {
 	if s == nil {
 		return nil
@@ -258,7 +266,7 @@ func (s *StatementStarts) read(begun map[statementPlace]bool) []leftStatement {
 			begun[place] = true
 		}
 	}
-	return slices.Collect(maps.Values(s.behind))
+	return slices.DeleteFunc(slices.Collect(maps.Values(s.behind)), func(left leftStatement) bool { return s.handed[left.place] })
 }
 
 func compareFalseFirst(a, b bool) int {
