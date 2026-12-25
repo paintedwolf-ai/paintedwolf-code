@@ -157,7 +157,9 @@ func (m *Service) syncBlueprintTranscript(
 		if err != nil {
 			return err
 		}
-		phase, _ = manifest.PhaseByID(active.CurrentPhase)
+		if phase, err = manifest.CurrentPhase(active); err != nil {
+			return err
+		}
 	}
 	awaiting := scaffoldvars.HumanApprovalAwaiting(vars)
 	meta := buildBlueprintTranscriptMeta(active, phase, blueprint, awaiting, changedWarning)

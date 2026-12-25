@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/casegen"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -25,7 +26,7 @@ import (
 // activeWorkflowCases renders inject.RenderActiveWorkflowInject on stock
 // coordinators of active runs over the runtime facts the frame carries: the
 // current phase's gate states and the leave recipe derived from them, its
-// completion condition, an inherited Blueprint approval
+// completion condition, data the run waits for, an inherited Blueprint approval
 // (workflow.Approvals.InheritedApprovalSnapshot yields approved or invalid)
 // a compose summary requiring isolation, choice transitions, a stamped fan-out
 // plan and the gate catalog's obligations for open leaves.
@@ -49,6 +50,7 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 		indexKnob("complete_when", []string{"complete_when", "phase_exit.complete_when"}, []string{"none", "set"}),
 		indexKnob("blueprint", []string{"blueprint_approval", "blueprint_approval.status == \"approved\""}, []string{"none", "approved", "invalid"}),
 		indexKnob("isolation", []string{"requires_isolation"}, []string{"no", "yes"}),
+		indexKnob("unread", []string{"waits_for_unread", "waits_for_unread == \"workers\""}, []string{"none", "run", "workers"}),
 		indexKnob("request", []string{"request", "request.text", "request.source"}, []string{"none", "status", "text"}),
 		indexKnob("roster", []string{"excluded_agents"}, []string{"none", "web-off", "web-off-coordinator"}),
 		indexKnob("feedback", []string{"pending_feedback", "pending_feedback.prompt"}, []string{"none", "open", "prompt"}),
@@ -129,6 +131,7 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 				Phases:    []inject.WorkflowPhaseRow{row, {ID: "review", Terminal: true}},
 				PhaseExit: exit,
 			}
+			snap.WaitsForUnread = []string{"", string(runstate.UnreadRun), string(runstate.UnreadWorkers)}[knobValue[int](knobs, set, "unread")]
 			switch knobValue[int](knobs, set, "blueprint") {
 			case 1:
 				snap.BlueprintApproval = &inject.BlueprintApprovalView{Status: "approved", Origin: "inherited", ParentRunID: "run-parent"}

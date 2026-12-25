@@ -350,6 +350,7 @@ export const API_ERROR_CODE_GROUPS = {
   workflow_not_found: [],
   workflow_not_runnable: [],
   workflow_version_unavailable: [],
+  workflow_phase_missing: [],
   workflow_run_not_found: [],
   report_not_found: [],
   managed_secret_revoked: [],

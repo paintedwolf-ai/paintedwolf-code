@@ -9,12 +9,15 @@ import (
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/turnsettlement"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -27,8 +30,6 @@ const (
 	readRun      = "run"
 	readWorkflow = "workflow"
 	readVars     = "variables"
-	// The run is read, and its workflow does not have the phase it names.
-	readPhase = "phase"
 )
 
 // unreadableRuns fails the one read it names.
@@ -48,11 +49,7 @@ func (r *unreadableRuns) ActiveBySession(ctx context.Context, sessionID string) 
 	if err := r.fail(readRun); err != nil {
 		return nil, err
 	}
-	run, err := r.RunsRepository.ActiveBySession(ctx, sessionID)
-	if run != nil && r.failing == readPhase {
-		run.CurrentPhase = "gone"
-	}
-	return run, err
+	return r.RunsRepository.ActiveBySession(ctx, sessionID)
 }
 
 func (r *unreadableRuns) RunManifest(ctx context.Context, runID string) (string, error) {
@@ -112,27 +109,27 @@ func TestUnreadWorkflowPolicyHoldsWhatItGoverns(t *testing.T) {
 		reads []string
 		ask   func() error
 	}{
-		"finish without a review verdict": {[]string{readRun, readWorkflow, readVars, readPhase}, func() error {
+		"finish without a review verdict": {[]string{readRun, readWorkflow, readVars}, func() error {
 			return refusal(guards.MissingVerdict(ctx, sess, true, true))
 		}},
-		"finish before the report phase": {[]string{readRun, readWorkflow, readPhase}, func() error {
+		"finish before the report phase": {[]string{readRun, readWorkflow}, func() error {
 			return refusal(guards.BeforeReportPhase(ctx, sess, draft, surface, true))
 		}},
-		"finish without the phase's check": {[]string{readRun, readWorkflow, readPhase}, func() error {
+		"finish without the phase's check": {[]string{readRun, readWorkflow}, func() error {
 			return refusal(guards.SourceEvidence(ctx, sess, nil, draft.Verification, surface, true))
 		}},
-		"task dispatch": {[]string{readRun, readWorkflow, readPhase}, func() error {
+		"task dispatch": {[]string{readRun, readWorkflow}, func() error {
 			return workeradmission.ObserveTaskDispatch(ctx, guards.WorkerAdmission(), sess, workeradmission.TaskIdentity{}, oartest.ToolCallContext("task", nil))
 		}},
-		"task while a question may be open": {[]string{readRun, readWorkflow, readVars, readPhase}, func() error {
+		"task while a question may be open": {[]string{readRun, readWorkflow, readVars}, func() error {
 			_, _, err := guards.BeforeTool(ctx, sess, nil, "task", TaskToolArgs(orchestration.ProfilePathExplorer, "Read the project.", "."))
 			return err
 		}},
-		"plan prerequisite": {[]string{readRun, readWorkflow, readPhase}, func() error {
+		"plan prerequisite": {[]string{readRun, readWorkflow}, func() error {
 			_, err := guards.ProgramProgressState(ctx, sess.ID)
 			return err
 		}},
-		"tool profile": {[]string{readRun, readWorkflow, readPhase}, func() error {
+		"tool profile": {[]string{readRun, readWorkflow}, func() error {
 			_, err := host.Profiles.PromptToolProfile(ctx, sess)
 			return err
 		}},
@@ -140,12 +137,12 @@ func TestUnreadWorkflowPolicyHoldsWhatItGoverns(t *testing.T) {
 			_, err := host.ToolContext.Build(ctx, sess, prompts.CoordinatorProfileID, inject.Machine{})
 			return err
 		}},
-		"gate guidance": {[]string{readRun, readWorkflow, readPhase}, func() error {
+		"gate guidance": {[]string{readRun, readWorkflow}, func() error {
 			_, err := host.Coordinator.Guidance.GateObligations(ctx, sess.ID, inject.CoordinatorTurnFrame{}, reader)
 			return err
 		}},
 	}
-	for _, failing := range []string{"", readRun, readWorkflow, readVars, readPhase, ""} {
+	for _, failing := range []string{"", readRun, readWorkflow, readVars, ""} {
 		runs.failing = failing
 		for name, place := range places {
 			var unread *noticeerr.UnreadError
@@ -154,5 +151,89 @@ func TestUnreadWorkflowPolicyHoldsWhatItGoverns(t *testing.T) {
 				t.Errorf("%s held for the failed read = %v while the %q read fails, want %v", name, held, failing, want)
 			}
 		}
+	}
+}
+
+// chatWithWorkflow is a chat with a running workflow, whose reads can fail, and
+// a model that answers in prose. No wake opens a turn there.
+func chatWithWorkflow(t *testing.T) (*Harness, *api.Session, *unreadableRuns, *llmtest.RecordingClient) {
+	t.Helper()
+	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID: "chatty", Version: "1.0.0",
+		PhaseDefs: []workflowdef.PhaseDef{{ID: "work", CompleteWhen: "gates_satisfied", Gates: []string{"evidence_passed:verify"}}},
+	})
+	model := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "Here is what I found."}}}))
+	h := BuildForTest(t, WithLLMClient(model), WithoutCoordinatorLoop(), WithManifestRegistry(map[string]workflowdef.Manifest{"chatty@1.0.0": manifest}))
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, h.ProjectDir(t, "chatty"))
+	testutil.FailErr(t, "create session", err)
+	manager := h.Workflows.Manager
+	_, err = manager.Starts.StartHuman(h.OwnerCtx(t, t.Context()), sess.ID, api.StartWorkflowRunRequest{WorkflowID: manifest.ID, WorkflowVersion: manifest.Version, Request: "Do the work."})
+	testutil.FailErr(t, "start run", err)
+	runs := &unreadableRuns{RunsRepository: manager.Store.Runs}
+	manager.Policy.Runs, manager.Resolver.Runs = runs, runs
+	return h, sess, runs, model
+}
+
+// A person's message that arrives while the workflow cannot be read is kept
+// with the reason, and the next one goes on once it can be.
+func TestAMessageBeforeAnUnreadWorkflowIsKept(t *testing.T) {
+	h, sess, runs, model := chatWithWorkflow(t)
+	ctx := h.OwnerCtx(t, t.Context())
+	host := h.Sessions.Manager
+
+	runs.failing = readWorkflow
+	held, err := host.Submissions.Prompt(ctx, sess.ID, "Look at the parser.")
+	testutil.FailErr(t, "send a message while the workflow is unread", err)
+	if !held.IsCloseoutBlocked() || len(model.AllRequests()) != 0 {
+		t.Fatalf("held turn = %+v after %d model calls", held, len(model.AllRequests()))
+	}
+	kept, reasons := 0, 0
+	messages, err := host.Runner.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "read messages", err)
+	for _, message := range messages {
+		if message.Role == api.MessageRoleUser && message.Content == "Look at the parser." {
+			kept++
+		}
+		if message.HostSignalID == turnsettlement.WorkflowUnreadCode {
+			reasons++
+		}
+	}
+	if kept != 1 || reasons != 1 {
+		t.Fatalf("message kept %d times with %d reasons", kept, reasons)
+	}
+
+	runs.failing = ""
+	_, err = host.Submissions.Prompt(ctx, sess.ID, "Go on.")
+	testutil.FailErr(t, "send a message once the workflow is readable", err)
+	if len(model.AllRequests()) == 0 {
+		t.Fatal("the chat did not go on")
+	}
+}
+
+// A run in a phase its workflow does not have can be opened, says that it
+// cannot continue, and can be left.
+func TestARunOutsideItsWorkflowCanBeLeft(t *testing.T) {
+	h, sess, runs, model := chatWithWorkflow(t)
+	ctx := h.OwnerCtx(t, t.Context())
+	host, manager := h.Sessions.Manager, h.Workflows.Manager
+	run, err := runs.ActiveBySession(ctx, sess.ID)
+	testutil.FailErr(t, "read run", err)
+	run.CurrentPhase = "gone"
+	testutil.FailErr(t, "put the run into another phase", manager.Store.State.Update(ctx, run))
+
+	shown, err := host.Coordinator.Context.RunContext(ctx, sess.ID)
+	if err != nil || shown.RunID != run.ID || shown.CurrentPhase != "gone" {
+		t.Fatalf("chat shows %+v, %v", shown, err)
+	}
+	_, err = host.Submissions.Prompt(ctx, sess.ID, "Go on.")
+	if code, _ := noticeerr.CodeOf(err); code != api.NoticeCodeWorkflowPhaseMissing || len(model.AllRequests()) != 0 {
+		t.Fatalf("message = %v after %d model calls", err, len(model.AllRequests()))
+	}
+	_, err = manager.Controls.Cancel(ctx, run.ID, "left")
+	testutil.FailErr(t, "leave the run", err)
+	_, err = host.Submissions.Prompt(ctx, sess.ID, "Go on.")
+	testutil.FailErr(t, "send a message after leaving", err)
+	if len(model.AllRequests()) == 0 {
+		t.Fatal("the chat did not go on")
 	}
 }
