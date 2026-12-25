@@ -100,7 +100,7 @@ func TestApplicationRelationsOnNewAndReleasedStores(t *testing.T) {
 
 		reads := []string{
 			"SELECT 'change', root_id || '|' || path || '|' || version_id || '|' || actor FROM source_changes ORDER BY seq",
-			"SELECT 'line', path || '|' || start_line || '|' || end_line || '|' || actor FROM source_lines ORDER BY path",
+			"SELECT 'line', path || '|' || start_line || '|' || end_line || '|' || actor FROM source_lines WHERE actor != 'unknown' ORDER BY path",
 		}
 		out := recordsTurn(t, run, recordsShellStep(store.label, nil, reads), recordsPythonStep(store.label, nil, reads))
 		for i, tool := range []string{"command", "python"} {

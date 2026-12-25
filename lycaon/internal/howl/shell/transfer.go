@@ -101,7 +101,7 @@ func Export(ctx context.Context, in Invocation, table string, output io.Writer, 
 		return t, errors.New("missing export authority")
 	}
 	_, err := runTransfer(ctx, in, func(ctx context.Context, s *session) error {
-		if _, err := s.store.c.ExecContext(ctx, "BEGIN"); err != nil {
+		if err := s.store.boundary(ctx, "BEGIN"); err != nil {
 			return err
 		}
 		if err := s.store.pin(ctx); err != nil {
@@ -116,7 +116,7 @@ func Export(ctx context.Context, in Invocation, table string, output io.Writer, 
 		if err != nil {
 			return err
 		}
-		if _, err := s.store.c.ExecContext(ctx, "COMMIT"); err != nil {
+		if err := s.store.boundary(ctx, "COMMIT"); err != nil {
 			return err
 		}
 		t = Transfer{Sources: deps.ordered(), RootID: s.store.leases["main"].RootID, Table: name, Generation: s.store.generations["main"]}
@@ -187,30 +187,29 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, e
 			return err
 		}
 		defer releaseImage()
-		if err := s.store.withImage(ctx, b, func(ctx context.Context, c *sql.Conn) error {
-			deps := proof{}
-			deps.add(Source{Root: t.RootID, Relation: "workspace"})
-			for _, src := range t.Sources {
-				deps.add(src)
-			}
-			if err := s.store.authorize(ctx, deps); err != nil {
-				return err
-			}
-			var collision bool
-			if err := s.store.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name=? COLLATE NOCASE)", t.Table).Scan(&collision); err != nil {
-				return err
-			}
-			if collision {
-				return fail(Admission, "transfer destination occupied")
-			}
-			if _, err := s.beginWrite(ctx, p, deps); err != nil {
-				return err
-			}
-			return s.restoreTable(ctx, c, t.Table, deps)
-		}); err != nil {
-			return err
-		}
-		return s.finish(ctx, "COMMIT")
+		return s.transact(ctx, func(own bool) error {
+			return s.store.withImage(ctx, b, func(ctx context.Context, c *sql.Conn) error {
+				deps := proof{}
+				deps.add(Source{Root: t.RootID, Relation: "workspace"})
+				for _, src := range t.Sources {
+					deps.add(src)
+				}
+				if err := s.store.authorize(ctx, deps); err != nil {
+					return err
+				}
+				var collision bool
+				if err := s.store.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name=? COLLATE NOCASE)", t.Table).Scan(&collision); err != nil {
+					return err
+				}
+				if collision {
+					return fail(Admission, "transfer destination occupied")
+				}
+				if err := s.admitWrite(ctx, p, deps, own); err != nil {
+					return err
+				}
+				return s.restoreTable(ctx, c, t.Table, deps)
+			})
+		})
 	})
 }
 

@@ -288,6 +288,10 @@ func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
 	if denied, ok := RecordsDenied(err); ok {
 		return string(denied.Relation), true
 	}
+	if coded, ok := RecordsCodedReject(err); ok {
+		relation, _ := coded.RejectData()["database_relation"].(string)
+		return relation, true
+	}
 	return "", reason == ReadOnly || reason.IsRecoverySafe()
 }
 

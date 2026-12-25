@@ -71,7 +71,7 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 			}))
 
 			d := sqlite.NewPrivateDriver()
-			m, err := Register(d, unlimited)
+			m, err := Register(d)
 			testutil.FailErr(t, "register", err)
 			testutil.FailErr(t, "bind", m.Bind("main", readers))
 			m.SetOrigin("main", "root-main", "records:root-main:g7")
@@ -170,7 +170,7 @@ func TestCoverageOfEmptySessionsAndReaderErrors(t *testing.T) {
 	}
 
 	d := sqlite.NewPrivateDriver()
-	m, err := Register(d, unlimited)
+	m, err := Register(d)
 	testutil.FailErr(t, "register", err)
 	testutil.FailErr(t, "bind", m.Bind("main", readers))
 	db, c, err := sqlconn.Open(ctx, d, ":memory:")
@@ -264,7 +264,7 @@ func TestCoverageOfEmptySessionsAndReaderErrors(t *testing.T) {
 func TestCrossDatabaseCoverageAcrossDistinctAliases(t *testing.T) {
 	ctx := t.Context()
 	d := &sqlite.Driver{}
-	m, err := Register(d, unlimited)
+	m, err := Register(d)
 	testutil.FailErr(t, "register", err)
 	name := t.Name()
 	sql.Register(name, d)

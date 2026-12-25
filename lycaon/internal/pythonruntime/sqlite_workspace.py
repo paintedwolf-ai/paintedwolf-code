@@ -11,6 +11,7 @@ import math as _math
 import os as _os
 import re as _re
 import warnings as _warnings
+from collections import deque as _deque
 
 from _sqlite3 import DatabaseError, ProgrammingError, Row, connect as _connect
 
@@ -173,6 +174,7 @@ class _Cursor(_Resource):
         self.row_factory = connection.row_factory
         self._id = None
         self._closed = False
+        self._received = _deque()
         self.description = None
         self.incomplete = False
 
@@ -180,8 +182,7 @@ class _Cursor(_Resource):
         if reply.get("incomplete") and not self.incomplete:
             self.incomplete = True
             _warnings.warn(_words["incomplete_rows"],
-                           PartialResultWarning, stacklevel=4)
-        return reply
+                           PartialResultWarning, skip_file_prefixes=(__file__,))
 
     def execute(self, sql, parameters=()):
         if self._closed or not self.connection._id:
@@ -198,17 +199,20 @@ class _Cursor(_Resource):
             raise TypeError(_words["parameter_list"])
         self.connection._retire()
         self._closed = False
+        self._received.clear()
         self.description = None
         self.incomplete = False
-        result = self._note(_request("execute", connection=self.connection._id, sql=sql, **args))
+        result = _request("execute", connection=self.connection._id, sql=sql, **args)
         self.connection._cursor = self
         self._id = result.get("cursor")
         names = result.get("columns")
         self.description = tuple((name,) + (None,) * 6 for name in names) if names else None
+        self._note(result)
         return self
 
     def close(self):
         self._closed = True
+        self._received.clear()
         if self._id:
             key, self._id = self._id, None
             _request("close_cursor", connection=self.connection._id, cursor=key)
@@ -217,37 +221,51 @@ class _Cursor(_Resource):
         return self
 
     def __next__(self):
-        row = self.fetchone()
-        if row is None:
+        if not self._receive(1):
             raise StopIteration
-        return row
+        return self._take()
 
-    def fetchone(self):
-        rows = self.fetchmany(1)
-        return rows[0] if rows else None
-
-    def fetchmany(self, size=None):
+    def _check(self):
         if self._closed or not self.connection._id:
             raise ProgrammingError(_words["closed_cursor"])
+
+    def _receive(self, count):
+        """Holds the next rows, asking the host for up to count. False after the last."""
+        self._check()
+        while self._id and not self._received:
+            try:
+                reply = _request("fetch", connection=self.connection._id, cursor=self._id, count=min(32, count))
+            except Exception:
+                self._closed, self._id = True, None
+                raise
+            self._received.extend(reply.get("rows", ()))
+            if reply.get("done"):
+                self._id = None
+            self._note(reply)
+        return bool(self._received)
+
+    def _take(self):
+        # As in CPython, a row leaves before its factory runs: a factory that
+        # raises loses that row and no other.
+        values = tuple(map(_decode, self._received.popleft()))
+        factory = _Row if self.row_factory is Row else self.row_factory
+        return values if factory is None else factory(self, values)
+
+    def fetchone(self):
+        return self._take() if self._receive(1) else None
+
+    def fetchmany(self, size=None):
+        self._check()
         size = self.arraysize if size is None else size
         if type(size) is not int or size < 0:
             raise ValueError(_words["batch_size"])
         out = []
-        while self._id and len(out) < size:
-            try:
-                reply = _request("fetch", connection=self.connection._id, cursor=self._id,
-                                 count=min(32, size - len(out)))
-                self._note(reply)
-            except Exception:
-                self._closed, self._id = True, None
-                raise
-            factory = _Row if self.row_factory is Row else self.row_factory
-            for row in reply.get("rows", ()):
-                values = tuple(map(_decode, row))
-                out.append(values if factory is None else factory(self, values))
-            if reply.get("done"):
-                self._id = None
+        while len(out) < size and self._receive(size - len(out)):
+            out.append(self._take())
         return out
 
     def fetchall(self):
-        return self.fetchmany(2**63 - 1)
+        out = []
+        while self._receive(32):
+            out.append(self._take())
+        return out

@@ -5,6 +5,7 @@
 package sqlite // import "modernc.org/sqlite"
 
 import (
+	"fmt"
 	"sync"
 
 	"modernc.org/libc"
@@ -133,7 +134,10 @@ type AuthorizerRegisterer interface {
 var xAuthorizers = struct {
 	mu sync.RWMutex
 	m  map[uintptr]AuthorizerFn
-}{m: make(map[uintptr]AuthorizerFn)}
+	// declaring holds the connections that are parsing a virtual table's
+	// declaration.
+	declaring map[uintptr]bool
+}{m: make(map[uintptr]AuthorizerFn), declaring: make(map[uintptr]bool)}
 
 var _ AuthorizerRegisterer = (*conn)(nil)
 
@@ -166,12 +170,37 @@ func unregisterAuthorizer(db uintptr) {
 	xAuthorizers.mu.Unlock()
 }
 
+// declareVtab declares the schema of the virtual table being connected. SQLite
+// does not authorize a declaration, but it reports the columns of a PRIMARY KEY
+// or UNIQUE constraint as reads of a table in main. The statement that connects
+// the table never made those reads, so they are not presented.
+func declareVtab(tls *libc.TLS, db, zSchema uintptr) error {
+	setDeclaring := func(declaring bool) {
+		xAuthorizers.mu.Lock()
+		defer xAuthorizers.mu.Unlock()
+		if declaring {
+			xAuthorizers.declaring[db] = true
+		} else {
+			delete(xAuthorizers.declaring, db)
+		}
+	}
+	setDeclaring(true)
+	defer setDeclaring(false)
+	if rc := sqlite3.Xsqlite3_declare_vtab(tls, db, zSchema); rc != sqlite3.SQLITE_OK {
+		return fmt.Errorf("declare_vtab failed: rc=%d", rc)
+	}
+	return nil
+}
+
 func authorizerTrampoline(_ *libc.TLS, db uintptr, action int32, z1, z2, zDatabaseName, zTriggerOrView uintptr) int32 {
 	xAuthorizers.mu.RLock()
-	fn := xAuthorizers.m[db]
+	fn, declaring := xAuthorizers.m[db], xAuthorizers.declaring[db]
 	xAuthorizers.mu.RUnlock()
 	if fn == nil {
 		return sqlite3.SQLITE_DENY
+	}
+	if declaring {
+		return sqlite3.SQLITE_OK
 	}
 
 	toString := func(p uintptr) string {

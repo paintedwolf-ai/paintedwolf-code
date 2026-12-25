@@ -42,7 +42,7 @@ func (s *workspaceStore) openCatalog(ctx context.Context) error {
 	if err := s.acquireWriter(ctx); err != nil {
 		return err
 	}
-	if _, err := s.c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+	if err := s.boundary(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
 	// Another connection may have written before the lock was taken.
@@ -56,8 +56,7 @@ func (s *workspaceStore) openCatalog(ctx context.Context) error {
 		return err
 	}
 	if err := s.publish(ctx, []string{s.leases["main"].RootID}, func() error {
-		_, err := s.c.ExecContext(ctx, "COMMIT")
-		return err
+		return s.boundary(ctx, "COMMIT")
 	}); err != nil {
 		return err
 	}
