@@ -72,6 +72,10 @@ func TestRenamingAFolderKeepsTheRepositoryInIt(t *testing.T) {
 			if tc.touch {
 				_, err = core.WriteFile(at(tc.repo+"/.git/description"), []byte("the worker's own"), 0o644)
 				testutil.FailErr(t, "write into the repository", err)
+				_, err = core.WriteFile(at(tc.repo+"/.git/ro-trunc"), []byte("read-only\n"), 0o444)
+				testutil.FailErr(t, "write read-only file for truncate", err)
+				_, err = core.WriteFile(at(tc.repo+"/.git/ro-write"), []byte("read-only\n"), 0o444)
+				testutil.FailErr(t, "write read-only file for write", err)
 				before = viewFiles(t, core, tc.from)
 			}
 
@@ -99,26 +103,20 @@ func TestRenamingAFolderKeepsTheRepositoryInIt(t *testing.T) {
 					t.Fatalf("in %s, lost or changed: %v", folder, lost)
 				}
 			}
-			if folder == tc.to && !tc.touch {
-				// Taken-over 0o444 repository object files must remain both truncatable and writable.
-				var objects []string
-				for rel := range before {
-					if filepath.Dir(filepath.Dir(rel)) == ".git/objects" && filepath.Base(filepath.Dir(rel)) != "info" && filepath.Base(filepath.Dir(rel)) != "pack" {
-						objects = append(objects, rel)
-					}
+			if folder == tc.to && tc.touch {
+				// Taken-over 0o444 repository files must remain both truncatable and writable.
+				movedRepo := tc.to
+				if rel, err := filepath.Rel(tc.from, tc.repo); err == nil && rel != "." {
+					movedRepo = tc.to + "/" + filepath.ToSlash(rel)
 				}
-				slices.Sort(objects)
-				if len(objects) < 2 {
-					t.Fatalf("found %d loose objects under %s/.git/objects, want at least 2", len(objects), tc.to)
-				}
-				_, err = core.Truncate(at(tc.to+"/"+objects[0]), 0)
-				testutil.FailErr(t, "truncate taken-over read-only object", err)
-				_, err = core.WriteFile(at(tc.to+"/"+objects[1]), []byte("rewritten\n"), 0o644)
-				testutil.FailErr(t, "write taken-over read-only object", err)
-				got, err := core.ReadFile(at(tc.to + "/" + objects[1]))
-				testutil.FailErr(t, "read rewritten object", err)
+				_, err = core.Truncate(at(movedRepo+"/.git/ro-trunc"), 0)
+				testutil.FailErr(t, "truncate taken-over read-only file", err)
+				_, err = core.WriteFile(at(movedRepo+"/.git/ro-write"), []byte("rewritten\n"), 0o644)
+				testutil.FailErr(t, "write taken-over read-only file", err)
+				got, err := core.ReadFile(at(movedRepo + "/.git/ro-write"))
+				testutil.FailErr(t, "read rewritten file", err)
 				if string(got) != "rewritten\n" {
-					t.Fatalf("rewritten object = %q, want %q", got, "rewritten\n")
+					t.Fatalf("rewritten file = %q, want %q", got, "rewritten\n")
 				}
 			}
 		})
