@@ -76,7 +76,7 @@ func TestARoundEndsAndItsFilesStayHeldWhateverCannotBeRead(t *testing.T) {
 					continue // The next round would only repeat the same trouble.
 				}
 				t.Run(name+"/"+how+"/"+after, func(t *testing.T) {
-					w := newKeptWorker(t)
+					w := newKeptWorker(t, workspaceKind{name: "copied"})
 					if tc.links != nil {
 						w.faults = func(_ recovery.TransitionPhase, at string) error {
 							if at == "link_changed_file" {
