@@ -49,20 +49,22 @@ func testPromoteCrashAfterCommit(t *testing.T) {
 			t.Fatalf("landed create = %q, %v", raw, err)
 		}
 	}
-	t.Run("merged job settles without rollback", func(t *testing.T) {
-		svc, f := setup(t, "job-committed", api.WorkerMergeStatusMerged)
-		testutil.FailErr(t, "recover", svc.RecoverOrphanedMergeApplies(ctx))
-		if _, err := os.Lstat(f.txDir()); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("transaction survived settlement: %v", err)
-		}
-		assertLanded(t, f)
-		alias, err := os.Stat(f.alias)
-		testutil.FailErr(t, "stat alias", err)
-		if !os.SameFile(alias, f.originA) {
-			t.Fatal("alias lost the original inode")
-		}
-	})
-	for _, status := range []api.WorkerMergeStatus{api.WorkerMergeStatusPending, api.WorkerMergeStatusRejected, api.WorkerMergeStatusAborted} {
+	for _, status := range []api.WorkerMergeStatus{api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected} {
+		t.Run(string(status)+" job settles without rollback", func(t *testing.T) {
+			svc, f := setup(t, "job-ended", status)
+			testutil.FailErr(t, "recover", svc.RecoverOrphanedMergeApplies(ctx))
+			if _, err := os.Lstat(f.txDir()); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("transaction survived settlement: %v", err)
+			}
+			assertLanded(t, f)
+			alias, err := os.Stat(f.alias)
+			testutil.FailErr(t, "stat alias", err)
+			if !os.SameFile(alias, f.originA) {
+				t.Fatal("alias lost the original inode")
+			}
+		})
+	}
+	for _, status := range []api.WorkerMergeStatus{api.WorkerMergeStatusPending, api.WorkerMergeStatusAborted} {
 		t.Run(string(status)+" job keeps its rollback authority", func(t *testing.T) {
 			svc, f := setup(t, "job-uncommitted", status)
 			testutil.FailErr(t, "recover", svc.RecoverOrphanedMergeApplies(ctx))

@@ -78,9 +78,15 @@ func closeCommittedPromoteTransaction(ctx context.Context, tx *promoteTransactio
 	}
 }
 
+// endsPromoteRecord reports that nothing rolls a merge back any more: it landed,
+// or its change was given up with the files left as they were.
+func endsPromoteRecord(status api.WorkerMergeStatus) bool {
+	return status == api.WorkerMergeStatusMerged || status == api.WorkerMergeStatusRejected
+}
+
 // settleCommittedPromotes finishes the close a crash interrupted after a merge
-// landed or was given up. The job row is the commit fact: a change that is still
-// open keeps its journal.
+// landed or was given up. The job row is the commit fact: any other status keeps
+// its journal.
 func settleCommittedPromotes(ctx context.Context, jobs MergeQueue, dataDir string) {
 	dirs, err := project.HostDataDirs(dataDir)
 	if err != nil {
@@ -140,7 +146,7 @@ func settleTransactionIfCommitted(jobs MergeQueue, dir, path string) error {
 		return fmt.Errorf("promote transaction %q is not bound to its job", id)
 	}
 	task, ok := jobs.Get(jobID)
-	if !ok || task == nil || !mergeStatusTerminal(task.MergeStatus) {
+	if !ok || task == nil || !endsPromoteRecord(task.MergeStatus) {
 		return nil
 	}
 	return checkpoint.RemoveTransactionRecord(path)
@@ -155,7 +161,7 @@ func settleShippedJournalIfCommitted(jobs MergeQueue, dir, path string) error {
 		return fmt.Errorf("promote transaction %q is not bound to its job", journal.JobID)
 	}
 	task, ok := jobs.Get(journal.JobID)
-	if !ok || task == nil || !mergeStatusTerminal(task.MergeStatus) {
+	if !ok || task == nil || !endsPromoteRecord(task.MergeStatus) {
 		return nil
 	}
 	return removeShippedPromoteJournal(path)
