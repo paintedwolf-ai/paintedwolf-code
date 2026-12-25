@@ -218,7 +218,7 @@ func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerT
 	if p.Outcomes == nil {
 		return errors.New("outcome recorder required")
 	}
-	if task.Status == api.WorkerStatusHeld && task.HoldReason != workerstate.HeldForDecision {
+	if task.Status == api.WorkerStatusHeld && task.HoldReason != string(workerstate.HeldForDecision) {
 		// Its question was answered after the job was listed: it has work left and no outcome.
 		return nil
 	}

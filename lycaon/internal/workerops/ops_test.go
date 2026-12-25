@@ -107,7 +107,7 @@ func (f *fixture) job(t *testing.T, id string, status api.WorkerStatus, legStatu
 	testutil.FailErr(t, "insert job "+id, err)
 	task := &api.WorkerTask{ID: id, Status: status}
 	if status == api.WorkerStatusHeld {
-		task.HoldReason = workerstate.HeldForDecision
+		task.HoldReason = string(workerstate.HeldForDecision)
 	}
 	if legStatus != "" {
 		task.Result = &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(legStatus)}}
@@ -439,7 +439,7 @@ func TestHeldRoundSaysWhatItWaitsFor(t *testing.T) {
 		t.Run(string(reason), func(t *testing.T) {
 			f := newFixture(t)
 			f.job(t, "job-1", api.WorkerStatusHeld, "")
-			f.jobs["job-1"].HoldReason = reason
+			f.jobs["job-1"].HoldReason = string(reason)
 			_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit"}, f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 			testutil.FailErr(t, "admit", err)
 			if v := f.state(t); v.State != want.state || v.Reason != want.reason {

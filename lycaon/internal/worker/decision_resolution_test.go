@@ -75,7 +75,7 @@ func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T)
 	testutil.FailErr(t, "insert worker", store.InsertTask(t.Context(), api.WorkerTask{
 		ID: "job-1", ProjectID: testdbseed.DefaultProjectID,
 		ParentSessionID: "parent-1", ChildSessionID: "child-1",
-		AgentType: "implementer", Status: api.WorkerStatusHeld, HoldReason: workerstate.HeldForDecision,
+		AgentType: "implementer", Status: api.WorkerStatusHeld, HoldReason: string(workerstate.HeldForDecision),
 		ExecutionTarget: api.ExecutionTargetLocal, Prompt: "fixture", Brief: "fixture",
 		OverlayID: "job-1",
 	}))

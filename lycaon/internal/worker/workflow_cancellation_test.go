@@ -21,9 +21,9 @@ func resumeRun(t *testing.T, database db.Handle) error {
 	return err
 }
 
-func pauseHold(status api.WorkerStatus) workerstate.HoldReason {
+func pauseHold(status api.WorkerStatus) string {
 	if status == api.WorkerStatusHeld {
-		return workerstate.HeldByPause
+		return string(workerstate.HeldByPause)
 	}
 	return ""
 }

@@ -104,7 +104,7 @@ func (s *RunStopService) ReportWorkersHeldByPause(ctx context.Context, runID, oc
 	var errs []error
 	for _, task := range tasks {
 		sessionID := strings.TrimSpace(task.ParentSessionID)
-		if task.HoldReason != workerstate.HeldByPause || sessionID == "" {
+		if task.HoldReason != string(workerstate.HeldByPause) || sessionID == "" {
 			continue
 		}
 		if err := s.Holds.Hold(ctx, sessionID, workerresults.HoldInput{

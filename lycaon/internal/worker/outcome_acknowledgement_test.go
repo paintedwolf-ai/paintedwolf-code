@@ -147,10 +147,12 @@ func TestHeldJobIsReportedOnlyWhileItWaitsForADecision(t *testing.T) {
 		queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 		recorder := &cancellationOutcomeRecorder{}
 		poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
-		testutil.FailErr(t, "deliver", poller.deliverOutcome(t.Context(), api.WorkerTask{
-			ID: "job", ParentSessionID: "parent", Status: api.WorkerStatusHeld, HoldReason: reason,
-			Result: &api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision)},
-		}))
+		task := api.WorkerTask{
+			ID: "job", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "parent", AgentType: "implementer", Prompt: "work", Brief: "work",
+			Status: api.WorkerStatusHeld, HoldReason: string(reason), Result: &api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision)},
+		}
+		testutil.FailErr(t, "insert held job", queue.store.InsertTask(t.Context(), task))
+		testutil.FailErr(t, "deliver", poller.deliverOutcome(t.Context(), task))
 		if len(recorder.results) != want {
 			t.Errorf("held for %s: reported %d times, want %d", reason, len(recorder.results), want)
 		}

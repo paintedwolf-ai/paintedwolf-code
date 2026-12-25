@@ -6,8 +6,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/lycaon/lycaon/internal/workerstate"
 )
 
 // ParseWorkerSummaryStatus returns the settlement status a value names, and
@@ -351,10 +349,11 @@ type WorkerTask struct {
 	WorkflowWorkID    string                  `json:"workflow_work_id,omitempty"`
 	AgentType         string                  `json:"agent_type"`
 	Status            WorkerStatus            `json:"status"`
-	HoldReason        workerstate.HoldReason  `json:"-"`
-	ExecutionTarget   ExecutionTarget         `json:"execution_target,omitempty"`
-	RunnerID          string                  `json:"runner_id,omitempty"`
-	ClaimedBy         string                  `json:"claimed_by,omitempty"`
+	// HoldReason is a workerstate.HoldReason.
+	HoldReason      string          `json:"-"`
+	ExecutionTarget ExecutionTarget `json:"execution_target,omitempty"`
+	RunnerID        string          `json:"runner_id,omitempty"`
+	ClaimedBy       string          `json:"claimed_by,omitempty"`
 	// Claim metadata binds updates to one durable attempt.
 	ClaimToken     string      `json:"-"`
 	Attempt        int         `json:"-"`

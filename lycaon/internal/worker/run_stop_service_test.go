@@ -175,7 +175,7 @@ func TestReportOfHeldWorkersContinuesPastPoisonTask(t *testing.T) {
 			WorkflowRunID:   runID,
 			AgentType:       "implementer",
 			Status:          api.WorkerStatusHeld,
-			HoldReason:      workerstate.HeldByPause,
+			HoldReason:      string(workerstate.HeldByPause),
 		})
 		testutil.FailErr(t, "enqueue", err)
 	}
@@ -220,7 +220,7 @@ func TestReportOfHeldWorkersPatchesCanonicalWorkerRow(t *testing.T) {
 		WorkflowRunID:   runID,
 		AgentType:       "implementer",
 		Status:          api.WorkerStatusHeld,
-		HoldReason:      workerstate.HeldByPause,
+		HoldReason:      string(workerstate.HeldByPause),
 	})
 	testutil.FailErr(t, "enqueue", err)
 
