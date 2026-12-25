@@ -344,10 +344,10 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	}
 	if repackBeforeBackup {
 		storeRoot := initialGit.Store().RootDir()
-		gittest.Run(t, storeRoot, "update-ref", "refs/heads/repack-pin", workerCommit)
-		gittest.Run(t, storeRoot, "repack", "-a", "-d")
-		gittest.Run(t, storeRoot, "prune-packed")
-		gittest.Run(t, storeRoot, "update-ref", "-d", "refs/heads/repack-pin")
+		gittest.Run(t, storeRoot, "--git-dir="+storeRoot, "update-ref", "refs/heads/repack-pin", workerCommit)
+		gittest.Run(t, storeRoot, "--git-dir="+storeRoot, "repack", "-a", "-d")
+		gittest.Run(t, storeRoot, "--git-dir="+storeRoot, "prune-packed")
+		gittest.Run(t, storeRoot, "--git-dir="+storeRoot, "update-ref", "-d", "refs/heads/repack-pin")
 	}
 
 	archive := filepath.Join(t.TempDir(), "installation.zip")

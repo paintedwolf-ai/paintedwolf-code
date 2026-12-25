@@ -36,7 +36,7 @@ func TestStoreCoupledCleanUpKeepsCheckpointsOfAttachedRoots(t *testing.T) {
 	if _, err := os.Stat(attached); err != nil {
 		t.Fatalf("an attached root lost its checkpoints: %v", err)
 	}
-	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
-		t.Fatalf("checkpoints of a folder that nobody has are still there: %v", err)
+	if _, err := os.Stat(orphan); err != nil {
+		t.Fatalf("checkpoints without a removal record were removed: %v", err)
 	}
 }
