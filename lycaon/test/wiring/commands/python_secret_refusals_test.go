@@ -21,6 +21,7 @@ func TestPythonRefusalsUseNativeSecretHistory(t *testing.T) {
 	for _, which := range []string{"missing", "revoked", "expired", "sibling-chat", "other-project"} {
 		t.Run(which, func(t *testing.T) {
 			run, sess := newSecretSinkRun(t)
+			requirePythonHTTPRuntime(t, run)
 			svc := run.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets
 			ref := secretmatch.ReferenceToken(uuid.NewString())
 			project, chat := sess.ProjectID, run.session
@@ -103,6 +104,7 @@ func TestPythonRefusesReferencesOutsideRequestSlots(t *testing.T) {
 	} {
 		t.Run(tc.position, func(t *testing.T) {
 			run, sess := newSecretSinkRun(t)
+			requirePythonHTTPRuntime(t, run)
 			var count atomic.Int32
 			receiver := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { count.Add(1) }))
 			defer receiver.Close()

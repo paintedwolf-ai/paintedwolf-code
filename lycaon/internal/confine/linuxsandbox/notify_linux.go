@@ -112,6 +112,9 @@ func (s *supervisor) perform(listener int, n seccompNotif) (int64, unix.Errno, b
 	if isPathCall(n.Nr) {
 		return s.performPath(target, n)
 	}
+	if isDirListCall(n.Nr) {
+		return s.performDirList(target, n)
+	}
 	fd := int(int32(n.Args[0]))
 	sock, err := unix.PidfdGetfd(target.pidfd, fd, 0)
 	if err != nil {
