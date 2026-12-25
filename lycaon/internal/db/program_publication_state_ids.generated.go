@@ -40,6 +40,21 @@ func ProgramPublicationStateUnfinishedValues() []ProgramPublicationState {
 	return []ProgramPublicationState{ProgramPublicationStatePreparing, ProgramPublicationStateStaged, ProgramPublicationStateCommitted}
 }
 
+// IsUnwritten reports whether the value is in the unwritten group: The
+// publication never wrote staged output.
+func (v ProgramPublicationState) IsUnwritten() bool {
+	switch v {
+	case ProgramPublicationStatePreparing, ProgramPublicationStateAbandoned:
+		return true
+	}
+	return false
+}
+
+// ProgramPublicationStateUnwrittenValues returns the unwritten group in vocab order.
+func ProgramPublicationStateUnwrittenValues() []ProgramPublicationState {
+	return []ProgramPublicationState{ProgramPublicationStatePreparing, ProgramPublicationStateAbandoned}
+}
+
 // IsWritten reports whether the value is in the written group: The publication
 // wrote its staged output.
 func (v ProgramPublicationState) IsWritten() bool {

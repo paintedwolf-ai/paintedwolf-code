@@ -2394,6 +2394,10 @@
           "staged",
           "committed"
         ],
+        "unwritten": [
+          "preparing",
+          "abandoned"
+        ],
         "written": [
           "staged",
           "committed"
