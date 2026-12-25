@@ -987,3 +987,136 @@ func TestUninspectableVCSEntryIsWalkedLive(t *testing.T) {
 		}
 	}
 }
+
+// Mid-iteration invalidation on 1-row pages must match the ordinary find walk
+// both when resuming right after a folder's own entry (must descend into it)
+// and when resuming after a completed frontier subtree (must not re-walk it).
+func TestIndexedFindOneRowPageInvalidationMatchesOrdinaryWalk(t *testing.T) {
+	files := map[string]string{
+		".git/HEAD":      "ref: refs/heads/main\n",
+		"a/inside.txt":   "inside\n",
+		"a/sub/deep.txt": "deep\n",
+		"b/other.txt":    "other\n",
+	}
+	for _, page := range []int{1, 2, 3} {
+		t.Run(fmt.Sprintf("invalidate_after_page_%d", page), func(t *testing.T) {
+			h := newHarness(t, files)
+			repochangetest.Acquire(t)
+			repochangetest.Watch(t, h.root)
+			cat := discoveryCatalog(t)
+			root := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
+			AwaitSearchIndex(t, cat, h.tc.Identity.ProjectID, root)
+
+			// Baseline: ordinary walk.
+			h.owners.Catalog = cat
+			h.owners.PlanMode = PlanModeForceOff
+			var wantOut, wantErr bytes.Buffer
+			req := requestFor(h, "find", ".")
+			_, err := invokeSearch(h.owners, t.Context(), h.tc, mustPaths(t, h), h.dispatch, req, commandprogram.Streams{
+				Input: commandprogram.NullInput(), Output: &wantOut, Error: &wantErr,
+			})
+			testutil.FailErr(t, "ordinary find", err)
+
+			// Indexed walk with 1-row pages invalidated right after the target page.
+			h.owners.PlanMode = PlanModeAuto
+			h.owners.indexedPageSize = 1
+			triggered := false
+			h.owners.onIndexedPage = func(pageNum int) {
+				if pageNum == page && !triggered {
+					triggered = true
+					cat.InvalidateRoot(h.root, "b/other.txt")
+				}
+			}
+			t.Cleanup(func() {
+				h.owners.onIndexedPage = nil
+				h.owners.indexedPageSize = 0
+			})
+
+			var gotOut, gotErr bytes.Buffer
+			_, err = invokeSearch(h.owners, t.Context(), h.tc, mustPaths(t, h), h.dispatch, req, commandprogram.Streams{
+				Input: commandprogram.NullInput(), Output: &gotOut, Error: &gotErr,
+			})
+			testutil.FailErr(t, "indexed find with 1-row invalidation", err)
+			if !triggered {
+				t.Fatalf("expected invalidation hook to fire on page %d", page)
+			}
+			if gotOut.String() != wantOut.String() {
+				t.Fatalf("page %d invalidation stdout mismatch:\ngot:\n%s\nwant:\n%s", page, gotOut.String(), wantOut.String())
+			}
+		})
+	}
+}
+
+// Indexed rg --files must apply the same operand-relative hidden rule as the
+// ordinary walk, including when the operand or cwd lies inside a dot folder.
+func TestIndexedRgFilesHiddenOperandMatchesOrdinaryWalk(t *testing.T) {
+	files := map[string]string{
+		".hidden/visible.txt":           "v\n",
+		".hidden/sub/nested.txt":        "n\n",
+		".hidden/.secret.txt":           "s\n",
+		".hidden/.nested_hidden/x.txt":  "x\n",
+		"top.txt":                       "t\n",
+	}
+	cases := []struct {
+		name string
+		cwd  string
+		argv []string
+		want string
+	}{
+		{
+			name: "operand_dot_folder_from_root",
+			argv: []string{"rg", "--files", ".hidden"},
+			want: ".hidden/sub/nested.txt\n.hidden/visible.txt\n",
+		},
+		{
+			name: "cwd_inside_dot_folder_default_operand",
+			cwd:  ".hidden",
+			argv: []string{"rg", "--files"},
+			want: "sub/nested.txt\nvisible.txt\n",
+		},
+		{
+			name: "cwd_inside_dot_folder_sub_operand",
+			cwd:  ".hidden",
+			argv: []string{"rg", "--files", "sub"},
+			want: "sub/nested.txt\n",
+		},
+		{
+			name: "operand_dot_folder_with_hidden_flag",
+			argv: []string{"rg", "--files", "--hidden", ".hidden"},
+			want: ".hidden/.nested_hidden/x.txt\n.hidden/.secret.txt\n.hidden/sub/nested.txt\n.hidden/visible.txt\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, files)
+			if tc.cwd != "" {
+				h.cwd = filepath.Join(h.root, filepath.FromSlash(tc.cwd))
+			}
+			repochangetest.Acquire(t)
+			repochangetest.Watch(t, h.root)
+			cat := discoveryCatalog(t)
+			root := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
+			AwaitSearchIndex(t, cat, h.tc.Identity.ProjectID, root)
+
+			h.owners.Catalog = cat
+			run := func(mode PlanMode) string {
+				h.owners.PlanMode = mode
+				var out, errBuf bytes.Buffer
+				req := requestFor(h, tc.argv...)
+				_, err := invokeSearch(h.owners, t.Context(), h.tc, mustPaths(t, h), h.dispatch, req, commandprogram.Streams{
+					Input: commandprogram.NullInput(), Output: &out, Error: &errBuf,
+				})
+				testutil.FailErr(t, fmt.Sprintf("rg (%v)", mode), err)
+				return out.String()
+			}
+			ordinaryOut := run(PlanModeForceOff)
+			indexedOut := run(PlanModeAuto)
+			if ordinaryOut != tc.want {
+				t.Fatalf("ordinary output = %q, want %q", ordinaryOut, tc.want)
+			}
+			if indexedOut != ordinaryOut {
+				t.Fatalf("indexed output = %q, want ordinary %q", indexedOut, ordinaryOut)
+			}
+		})
+	}
+}

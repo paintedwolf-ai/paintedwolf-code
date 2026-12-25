@@ -647,11 +647,9 @@ func loadProjectTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLedg
 	// The declarations that are known are printed. The status says that others
 	// are missing, and each line which file they belong to.
 	for _, file := range res.Errors {
-		if file.State == declindex.DeclarationStatePartial {
-			inv.fail(false, "%s: declarations can be missing: %s", file.Path, file.Error)
-			continue
+		if kind, summary := file.GapSummary(); kind != declindex.DeclarationFileGapNone {
+			inv.fail(false, "%s", summary)
 		}
-		inv.fail(false, "%s: no declarations: %s", file.Path, file.Error)
 	}
 
 	cwdSlash := filepath.ToSlash(cwd.Abs)

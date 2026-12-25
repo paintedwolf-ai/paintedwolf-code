@@ -256,7 +256,6 @@ func (e *SymbolExecutor) searchProjectSlice(ctx context.Context, leg *search.Sym
 			Count:  deferredFiles,
 			Limit:  int(symbolRevalidateByteLimit),
 		})
-		result.Incomplete = true
 	}
 	if !symbolEpochsCurrent(entry.stamp) {
 		entry.reset("", nil)
@@ -286,7 +285,7 @@ func (e *SymbolExecutor) searchProjectSlice(ctx context.Context, leg *search.Sym
 	}
 	var completedEntry *symbolProgressEntry
 	var completedGeneration uint64
-	if !result.Incomplete || entry.state.Complete() {
+	if !result.Incomplete() || entry.state.Complete() {
 		// A finished search leaves nothing to resume, even when files are missing
 		// from its answer. The next request searches again, so that it reads live
 		// bytes and can use the declaration index.
@@ -378,7 +377,7 @@ func logSymbolSearchDone(projectID string, result symbolsearch.Result, started t
 		"symbols", len(result.Symbols),
 		"files_outlined", result.FilesOutlined,
 		"limited", result.Limited,
-		"incomplete", result.Incomplete,
+		"incomplete", result.Incomplete(),
 		"passes", strings.Join(passes, " "),
 	)
 }
@@ -454,8 +453,8 @@ func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileSco
 				return found, false, nil
 			}
 			for _, file := range res.Errors {
-				if file.State != declindex.DeclarationStatePartial {
-					unread = append(unread, file.Path+": "+file.Error)
+				if kind, summary := file.GapSummary(); kind != declindex.DeclarationFileGapNone {
+					unread = append(unread, summary)
 				}
 			}
 			for _, row := range res.Rows {

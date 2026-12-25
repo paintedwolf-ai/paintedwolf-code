@@ -91,6 +91,30 @@ type DeclarationRow struct {
 	FromDraft   bool
 }
 
+// DeclarationFileGapKind describes how a file's state leaves its declarations
+// incomplete.
+type DeclarationFileGapKind string
+
+const (
+	DeclarationFileGapNone    DeclarationFileGapKind = ""
+	DeclarationFileGapPartial DeclarationFileGapKind = "partial"
+	DeclarationFileGapMissing DeclarationFileGapKind = "missing"
+)
+
+// GapKind maps a file's declaration state to the coverage gap it causes.
+func (s DeclarationState) GapKind() DeclarationFileGapKind {
+	switch s {
+	case DeclarationStateComplete, DeclarationStateEmpty:
+		return DeclarationFileGapNone
+	case DeclarationStatePartial:
+		return DeclarationFileGapPartial
+	case DeclarationStateError, DeclarationStateOversized:
+		return DeclarationFileGapMissing
+	default:
+		return DeclarationFileGapMissing
+	}
+}
+
 // DeclarationFileError names an admitted file or directory whose declarations
 // are not all known. The message does not repeat the path.
 type DeclarationFileError struct {
@@ -99,6 +123,22 @@ type DeclarationFileError struct {
 	// rows, and otherwise says why it has none.
 	State DeclarationState
 	Error string
+}
+
+// GapSummary formats the file-level gap line shared by Den symbol search and
+// readtags.
+func (e DeclarationFileError) GapSummary() (DeclarationFileGapKind, string) {
+	kind := e.State.GapKind()
+	switch kind {
+	case DeclarationFileGapNone:
+		return kind, ""
+	case DeclarationFileGapPartial:
+		return kind, fmt.Sprintf("%s: declarations can be missing: %s", e.Path, e.Error)
+	case DeclarationFileGapMissing:
+		return kind, fmt.Sprintf("%s: no declarations: %s", e.Path, e.Error)
+	default:
+		return DeclarationFileGapMissing, fmt.Sprintf("%s: no declarations: %s", e.Path, e.Error)
+	}
 }
 
 // DeclarationResult is the output of Enumerate. A file that cannot be used takes

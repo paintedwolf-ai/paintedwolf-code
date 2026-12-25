@@ -26,7 +26,7 @@ func buildRgCandidateQuery(spec rgCandidatePlanSpec) sourcecatalog.PathCandidate
 	q := sourcecatalog.PathCandidateQuery{
 		Scope: sourcecatalog.FileScope{
 			Audience:      sourcecatalog.HumanAudience,
-			IncludeHidden: spec.hidden,
+			IncludeHidden: spec.hidden || pathHasHiddenSegment(spec.catRel),
 		},
 		SubtreePrefix:               spec.catRel,
 		Kinds:                       []sourcecatalog.EntryKind{sourcecatalog.EntryKindRegular},
@@ -198,17 +198,17 @@ func (t *indexedRgTraversal) run(dir entry) (bool, error) {
 	admitter := newIndexedRgCandidateAdmitter(t.inv, t.walker, t.selection, dir, catPath, catRel, filter)
 
 	started := false
-	highWater := ""
+	highWater := traversalCursor{}
 	var chargedIndexed int64
 	lastCharged := catRel
-	var budgetResumeAfter string
+	var budgetResumeAfter traversalCursor
 
 	onCandidate := func(cand sourcecatalog.PathCandidate) error {
 		return t.evalCandidate(admitter, cand, &started)
 	}
-	onFrontier := func(front sourcecatalog.LiveFrontierScope) error {
-		if front.ResumeAfter == "" {
-			delta, err := it.SubtreeEntryCountBetween(t.inv.ctx, lastCharged, front.Path)
+	onFrontier := func(front plannedFrontier) error {
+		if front.resume.empty() {
+			delta, err := it.SubtreeEntryCountBetween(t.inv.ctx, lastCharged, front.scope.Path)
 			if err != nil {
 				return err
 			}
@@ -218,14 +218,14 @@ func (t *indexedRgTraversal) run(dir entry) (bool, error) {
 				}
 				chargedIndexed += delta
 			}
-			lastCharged = front.Path
+			lastCharged = front.scope.Path
 		}
 		if err := t.visitFrontier(it, dir, catPath, catRel, filter, admitter.admitAncestors, front); err != nil {
 			return err
 		}
-		if front.ResumeAfter == "" && t.walker.maximum > 0 {
+		if front.resume.empty() && t.walker.maximum > 0 {
 			if remaining := logicalCount - chargedIndexed; t.walker.wouldExceedLogical(remaining) {
-				budgetResumeAfter = front.Path
+				budgetResumeAfter = traversalCursor{path: front.scope.Path, subtreeDone: true}
 				return errBudgetResume
 			}
 		}
@@ -433,26 +433,26 @@ func (t *indexedRgTraversal) visitFrontier(
 	catPath, catRel string,
 	filter func(string, bool) bool,
 	admitAncestors func(string) (bool, error),
-	front sourcecatalog.LiveFrontierScope,
+	front plannedFrontier,
 ) error {
 	if t.stopped() {
 		return nil
 	}
-	if front.Path == catRel && front.ResumeAfter != "" {
+	if front.scope.Path == catRel && !front.resume.empty() {
 		it.RecordFrontierVisit(1)
-		return t.walkResume(dir, map[[2]uint64]bool{}, front.ResumeAfter)
+		return t.walkResume(dir, map[[2]uint64]bool{}, front.resume)
 	}
-	if isRecoveryExcluded(catPath, front.Path) {
+	if isRecoveryExcluded(catPath, front.scope.Path) {
 		return nil
 	}
-	ancOK, err := admitAncestors(front.Path)
+	ancOK, err := admitAncestors(front.scope.Path)
 	if err != nil || !ancOK {
 		return err
 	}
-	if !entryMayBeRead(filter, front.Path) {
+	if !entryMayBeRead(filter, front.scope.Path) {
 		return nil
 	}
-	frontDisp := joinDisplay(dir.display, relUnderRoot(catRel, front.Path))
+	frontDisp := joinDisplay(dir.display, relUnderRoot(catRel, front.scope.Path))
 	it.RecordFrontierVisit(1)
 	fe, err := t.walker.operand(frontDisp, t.follow)
 	if err != nil {
@@ -473,13 +473,13 @@ func (t *indexedRgTraversal) visitFrontier(
 	}
 	switch {
 	case fe.dir():
-		ancestors := t.frontierAncestors(dir, catRel, front.Path)
-		if front.ResumeAfter != "" {
-			return t.walkResume(fe, ancestors, front.ResumeAfter)
+		ancestors := t.frontierAncestors(dir, catRel, front.scope.Path)
+		if !front.resume.empty() {
+			return t.walkResume(fe, ancestors, front.resume)
 		}
 		return t.walkDir(fe, ancestors)
 	case fe.file():
-		if front.ResumeAfter != "" && sourcecatalog.CompareTraversalOrder(front.Path, front.ResumeAfter) <= 0 {
+		if front.resume.alreadyVisited(front.scope.Path) {
 			return nil
 		}
 		return t.visitFile(fe)
@@ -487,10 +487,11 @@ func (t *indexedRgTraversal) visitFrontier(
 	return nil
 }
 
-// walkResume walks dir in ordinary byte order, skipping entries <= resumeAfter
-// while descending into ancestors of resumeAfter so mid-iteration invalidation
-// never duplicates already-emitted output or re-walks consumed frontiers.
-func (t *indexedRgTraversal) walkResume(dir entry, ancestors map[[2]uint64]bool, resumeAfter string) error {
+// walkResume walks dir in ordinary byte order, skipping entries already visited
+// by resumeAfter while descending into directories whose children remain
+// unvisited so mid-iteration invalidation never duplicates already-emitted
+// output or re-walks consumed frontiers.
+func (t *indexedRgTraversal) walkResume(dir entry, ancestors map[[2]uint64]bool, resumeAfter traversalCursor) error {
 	inv := t.inv
 	if id, ok := identity(dir.stat); ok {
 		if ancestors[id] {
@@ -523,9 +524,8 @@ func (t *indexedRgTraversal) walkResume(dir entry, ancestors map[[2]uint64]bool,
 			continue
 		}
 		childRel := normalizeCatalogRel(child.bound.Resolved.ScopeRel)
-		cmp := sourcecatalog.CompareTraversalOrder(childRel, resumeAfter)
-		if cmp <= 0 {
-			if child.dir() && isDescendantRel(resumeAfter, childRel) {
+		if resumeAfter.alreadyVisited(childRel) {
+			if child.dir() && resumeAfter.shouldDescend(childRel) {
 				admitted, err := t.selection.admit(child)
 				if err != nil {
 					return err

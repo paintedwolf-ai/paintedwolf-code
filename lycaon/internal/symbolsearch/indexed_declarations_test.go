@@ -98,9 +98,9 @@ func TestSymbolSearchUsesIndexedDeclarationsAndPreservesCapsAndRanking(t *testin
 	if liveCalls != 0 {
 		t.Fatalf("live discovery called %d times, want 0 when inventory is warm", liveCalls)
 	}
-	if len(got.Symbols) != MaxLimit || !got.Limited || got.Incomplete {
+	if len(got.Symbols) != MaxLimit || !got.Limited || got.Incomplete() {
 		t.Fatalf("symbols=%d limited=%v incomplete=%v, want %d limited=true incomplete=false",
-			len(got.Symbols), got.Limited, got.Incomplete, MaxLimit)
+			len(got.Symbols), got.Limited, got.Incomplete(), MaxLimit)
 	}
 	// Verify OutlineFileCap (48) bounded signature file reads.
 	sigFiles := map[string]bool{}
@@ -214,9 +214,9 @@ func TestSymbolSearchIndexedCancellationWallTruncationAndStaleFallback(t *testin
 		IndexedDeclarations: liveLookup,
 	}, testDeclarationSearch)
 	testutil.FailErr(t, "truncation run", err)
-	if !truncRes.Limited || len(truncRes.Symbols) != 1 || truncRes.Incomplete {
+	if !truncRes.Limited || len(truncRes.Symbols) != 1 || truncRes.Incomplete() {
 		t.Fatalf("truncation = limited=%v len=%d incomplete=%v, want limited=true len=1 incomplete=false",
-			truncRes.Limited, len(truncRes.Symbols), truncRes.Incomplete)
+			truncRes.Limited, len(truncRes.Symbols), truncRes.Incomplete())
 	}
 
 	// 2. Cancellation after lookup during hydration must propagate context.Canceled (never Incomplete=false).
@@ -233,7 +233,7 @@ func TestSymbolSearchIndexedCancellationWallTruncationAndStaleFallback(t *testin
 		t.Fatalf("post-lookup cancel err = %v, want context.Canceled", cancelErr)
 	}
 
-	// 3. Actual wall exhaustion during lookup must return Incomplete=true.
+	// 3. Actual wall exhaustion during lookup must return Incomplete() with DeclarationTimeBudget.
 	wallRes, err := Run(context.Background(), p, Request{
 		Query: "Foo",
 		Wall:  10 * time.Millisecond,
@@ -243,9 +243,34 @@ func TestSymbolSearchIndexedCancellationWallTruncationAndStaleFallback(t *testin
 		},
 	}, testDeclarationSearch)
 	testutil.FailErr(t, "wall exhaustion run", err)
-	if !wallRes.Incomplete || len(wallRes.Symbols) != 0 {
-		t.Fatalf("wall exhaustion = incomplete=%v len=%d, want incomplete=true len=0", wallRes.Incomplete, len(wallRes.Symbols))
+	if !wallRes.Incomplete() || len(wallRes.Symbols) != 0 || len(wallRes.Coverage.Gaps) != 1 || wallRes.Coverage.Gaps[0].Reason != projectsource.DeclarationTimeBudget {
+		t.Fatalf("wall exhaustion = incomplete=%v len=%d gaps=%+v, want incomplete=true len=0 DeclarationTimeBudget",
+			wallRes.Incomplete(), len(wallRes.Symbols), wallRes.Coverage.Gaps)
 	}
+
+	// 3b. Wall exhaustion during indexed row filtering must also report DeclarationTimeBudget.
+	synctest.Test(t, func(t *testing.T) {
+		manyRows := make([]IndexedDeclaration, 300)
+		for i := range manyRows {
+			manyRows[i] = IndexedDeclaration{RootID: root.ID, Path: "a.go", Line: i + 1, Name: "Foo", Kind: projectsource.SourceSymbolKindFunction}
+		}
+		loopWallRes, err := Run(context.Background(), p, Request{
+			Query: "Foo",
+			Wall:  10 * time.Millisecond,
+			IndexedDeclarations: func(_ context.Context, _ []projectsource.DeclarationSearchRoot, _ string, _, _ bool) (IndexedDeclarations, bool, error) {
+				return IndexedDeclarations{Rows: manyRows}, true, nil
+			},
+			Admits: func(_, _, _ string) bool {
+				time.Sleep(time.Millisecond)
+				return true
+			},
+		}, testDeclarationSearch)
+		testutil.FailErr(t, "row-loop wall exhaustion run", err)
+		if !loopWallRes.Incomplete() || len(loopWallRes.Symbols) != 0 || len(loopWallRes.Coverage.Gaps) != 1 || loopWallRes.Coverage.Gaps[0].Reason != projectsource.DeclarationTimeBudget {
+			t.Fatalf("row-loop wall exhaustion = incomplete=%v len=%d gaps=%+v, want incomplete=true len=0 DeclarationTimeBudget",
+				loopWallRes.Incomplete(), len(loopWallRes.Symbols), loopWallRes.Coverage.Gaps)
+		}
+	})
 
 	// 4. Same-line rename Foo -> FooBar before watcher delivery: whole-identifier
 	// check must reject cached "Foo" and fall back to live outline ("FooBar").
@@ -303,9 +328,10 @@ func TestSymbolSearchIndexedCancellationWallTruncationAndStaleFallback(t *testin
 			},
 		}, testDeclarationSearch)
 		testutil.FailErr(t, "outline wall exhaustion before stale second hit", err)
-		if verifyCalls != 1 || !exhaustRes.Incomplete || len(exhaustRes.Symbols) != 1 || exhaustRes.Symbols[0].Name != "WallHitOne" {
-			t.Fatalf("outline wall exhaustion = incomplete=%v syms=%+v, want incomplete=true with only WallHitOne",
-				exhaustRes.Incomplete, exhaustRes.Symbols)
+		if verifyCalls != 1 || !exhaustRes.Incomplete() || len(exhaustRes.Symbols) != 1 || exhaustRes.Symbols[0].Name != "WallHitOne" ||
+			len(exhaustRes.Coverage.Gaps) != 1 || exhaustRes.Coverage.Gaps[0].Reason != projectsource.DeclarationTimeBudget {
+			t.Fatalf("outline wall exhaustion = incomplete=%v syms=%+v gaps=%+v, want incomplete=true with only WallHitOne and DeclarationTimeBudget",
+				exhaustRes.Incomplete(), exhaustRes.Symbols, exhaustRes.Coverage.Gaps)
 		}
 
 	})

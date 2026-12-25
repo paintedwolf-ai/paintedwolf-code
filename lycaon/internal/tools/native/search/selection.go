@@ -152,12 +152,32 @@ func (s *selection) included(match func(*regexp.Regexp) bool) bool {
 	return decided
 }
 
+// isHiddenEntryName is the single hidden-entry rule shared by ordinary walks,
+// indexed candidate admission, and indexed query scope planning.
+func isHiddenEntryName(name string) bool {
+	return strings.HasPrefix(name, ".")
+}
+
+// pathHasHiddenSegment reports whether any component of a normalized catalog
+// relative path is hidden under isHiddenEntryName.
+func pathHasHiddenSegment(rel string) bool {
+	if rel == "" || rel == "." {
+		return false
+	}
+	for seg := range strings.SplitSeq(rel, "/") {
+		if isHiddenEntryName(seg) {
+			return true
+		}
+	}
+	return false
+}
+
 // admit decides one walked entry.
 func (s *selection) admit(e entry) (bool, error) {
 	if s.err != nil {
 		return false, s.err
 	}
-	if !s.hidden && strings.HasPrefix(e.name, ".") {
+	if !s.hidden && isHiddenEntryName(e.name) {
 		return false, nil
 	}
 	if e.dir() {

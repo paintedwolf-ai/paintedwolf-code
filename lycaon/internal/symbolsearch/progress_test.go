@@ -30,8 +30,8 @@ func TestSymbolProgressRetainsPendingOutlines(t *testing.T) {
 	for attempt, want := range []int{48, 96, 99} {
 		result, err := Run(t.Context(), p, req, discover)
 		testutil.FailErr(t, "advance symbols", err)
-		if len(result.Symbols) != want || result.Incomplete != (attempt < 2) {
-			t.Fatalf("attempt %d: %d symbols, incomplete=%v", attempt, len(result.Symbols), result.Incomplete)
+		if len(result.Symbols) != want || result.Incomplete() != (attempt < 2) {
+			t.Fatalf("attempt %d: %d symbols, incomplete=%v", attempt, len(result.Symbols), result.Incomplete())
 		}
 	}
 	if calls != 1 {
@@ -45,13 +45,13 @@ func TestSymbolProgressCompleteRefinementReopensAbbreviations(t *testing.T) {
 	req := Request{Query: "cfg", Limit: 2, Progress: state, Wall: testSymbolWall, OutlineWall: testSymbolWall}
 	first, err := Run(t.Context(), p, req, testDeclarationSearch)
 	testutil.FailErr(t, "interactive symbols", err)
-	if !first.Limited || first.Incomplete {
+	if !first.Limited || first.Incomplete() {
 		t.Fatalf("interactive=%+v", first)
 	}
 	req.Limit = 200
 	second, err := Run(t.Context(), p, req, testDeclarationSearch)
 	testutil.FailErr(t, "complete symbols", err)
-	if len(second.Symbols) != 3 || second.Incomplete || second.Limited {
+	if len(second.Symbols) != 3 || second.Incomplete() || second.Limited {
 		t.Fatalf("complete=%+v", second)
 	}
 }
@@ -64,7 +64,7 @@ func TestSymbolProgressPreservesCoverageReasons(t *testing.T) {
 	}
 	result, err := Run(t.Context(), p, Request{Query: "Target", Progress: state}, discover)
 	testutil.FailErr(t, "coverage search", err)
-	if !result.Incomplete {
+	if !result.Incomplete() {
 		t.Fatal("coverage gap reported complete")
 	}
 	counts := map[projectsource.DeclarationGapReason]int{}
@@ -93,7 +93,7 @@ func TestSymbolProgressCancellationKeepsNominatedFiles(t *testing.T) {
 	req := Request{Query: "Target", Exact: true, Progress: state, Wall: testSymbolWall, OutlineWall: testSymbolWall}
 	canceled, err := Run(ctx, p, req, discover)
 	testutil.FailErr(t, "canceled search", err)
-	if !canceled.Incomplete || len(canceled.Symbols) != 0 {
+	if !canceled.Incomplete() || len(canceled.Symbols) != 0 {
 		t.Fatalf("canceled=%+v", canceled)
 	}
 	resumed, err := Run(t.Context(), p, req, discover)
@@ -103,7 +103,7 @@ func TestSymbolProgressCancellationKeepsNominatedFiles(t *testing.T) {
 	}
 	done, err := Run(t.Context(), p, req, discover)
 	testutil.FailErr(t, "complete discovery", err)
-	if done.Incomplete || len(done.Symbols) != 1 {
+	if done.Incomplete() || len(done.Symbols) != 1 {
 		t.Fatalf("completion=%+v", done)
 	}
 }
@@ -143,9 +143,9 @@ func TestSymbolProgressCountsResumedOutlinesWithoutDiscovery(t *testing.T) {
 
 	second, err := Run(t.Context(), p, req, discover)
 	testutil.FailErr(t, "pending-only resumed slice", err)
-	if second.FilesOutlined != 3 || len(second.Passes) != 0 || calls != 1 || second.Incomplete {
+	if second.FilesOutlined != 3 || len(second.Passes) != 0 || calls != 1 || second.Incomplete() {
 		t.Fatalf("pending-only resumed slice miscounted outlines: filesOutlined=%d passes=%+v calls=%d incomplete=%v",
-			second.FilesOutlined, second.Passes, calls, second.Incomplete)
+			second.FilesOutlined, second.Passes, calls, second.Incomplete())
 	}
 
 	third, err := Run(t.Context(), p, req, discover)

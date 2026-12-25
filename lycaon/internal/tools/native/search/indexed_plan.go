@@ -162,36 +162,88 @@ func isRecoveryExcluded(rootPath, rel string) bool {
 	return settingsoverlay.HasRecoverySegment(abs) || settingsoverlay.IsRecoveryOnlyDir(abs)
 }
 
-func maxTraversalCursor(a, b string) string {
-	if a == "" {
+// traversalCursor marks how far an indexed traversal progressed before resuming
+// live. When subtreeDone is false, only path's own entry was visited and its
+// descendants still need to be walked; when subtreeDone is true, path and its
+// entire subtree were already visited.
+type traversalCursor struct {
+	path        string
+	subtreeDone bool
+}
+
+func (c traversalCursor) empty() bool {
+	return c.path == ""
+}
+
+func (c traversalCursor) alreadyVisited(rel string) bool {
+	if c.path == "" {
+		return false
+	}
+	cmp := sourcecatalog.CompareTraversalOrder(rel, c.path)
+	if cmp <= 0 {
+		return true
+	}
+	return c.subtreeDone && isDescendantRel(rel, c.path)
+}
+
+func (c traversalCursor) shouldDescend(rel string) bool {
+	if c.path == "" {
+		return true
+	}
+	if rel == c.path {
+		return !c.subtreeDone
+	}
+	return isDescendantRel(c.path, rel)
+}
+
+func maxTraversalCursor(a, b traversalCursor) traversalCursor {
+	if a.empty() {
 		return b
 	}
-	if b == "" {
+	if b.empty() {
 		return a
 	}
-	if sourcecatalog.CompareTraversalOrder(a, b) >= 0 {
+	if a.path == b.path {
+		return traversalCursor{path: a.path, subtreeDone: a.subtreeDone || b.subtreeDone}
+	}
+	if a.subtreeDone && isDescendantRel(b.path, a.path) {
+		return a
+	}
+	if b.subtreeDone && isDescendantRel(a.path, b.path) {
+		return b
+	}
+	if sourcecatalog.CompareTraversalOrder(a.path, b.path) >= 0 {
 		return a
 	}
 	return b
+}
+
+type plannedFrontier struct {
+	scope  sourcecatalog.LiveFrontierScope
+	resume traversalCursor
 }
 
 // mergeCandidatesAndFrontiers streams pages from it and merges disjoint live
 // frontier scopes in exact component-wise traversal order. When NextPage
 // reports ErrCoverageInvalidated, it returns errRetryOrdinary if nothing has
 // been emitted or walked yet, or adopts the full updated Frontier() with a
-// monotonic ResumeAfter cursor so already-emitted output and already-consumed
-// frontiers are never repeated.
+// monotonic traversalCursor so already-emitted output and already-consumed
+// frontiers are never repeated while unvisited children of a printed directory
+// are still descended.
 func mergeCandidatesAndFrontiers(
 	it *sourcecatalog.PathCandidateIterator,
 	w *walker,
 	catRel string,
 	initialFrontiers []sourcecatalog.LiveFrontierScope,
 	started *bool,
-	highWater *string,
+	highWater *traversalCursor,
 	onCandidate func(sourcecatalog.PathCandidate) error,
-	onFrontier func(sourcecatalog.LiveFrontierScope) error,
+	onFrontier func(plannedFrontier) error,
 ) (resumed bool, err error) {
-	frontiers := slices.Clone(initialFrontiers)
+	frontiers := make([]plannedFrontier, len(initialFrontiers))
+	for i, f := range initialFrontiers {
+		frontiers[i] = plannedFrontier{scope: f, resume: traversalCursor{path: f.ResumeAfter}}
+	}
 	fIdx := 0
 	var page []sourcecatalog.PathCandidate
 	pIdx := 0
@@ -199,38 +251,37 @@ func mergeCandidatesAndFrontiers(
 	eof := false
 
 	adoptInvalidatedFrontiers := func() {
-		cursor := maxTraversalCursor(*highWater, it.LastEmittedPath())
+		cursor := maxTraversalCursor(*highWater, traversalCursor{path: it.LastEmittedPath()})
 		latest := it.Frontier()
-		remaining := make([]sourcecatalog.LiveFrontierScope, 0, len(latest))
+		remaining := make([]plannedFrontier, 0, len(latest))
 		for _, f := range latest {
-			effResume := maxTraversalCursor(f.ResumeAfter, cursor)
-			if effResume != "" &&
-				sourcecatalog.CompareTraversalOrder(f.Path, effResume) <= 0 &&
+			effResume := maxTraversalCursor(traversalCursor{path: f.ResumeAfter}, cursor)
+			if effResume.alreadyVisited(f.Path) &&
 				f.Path != catRel &&
-				!isDescendantRel(effResume, f.Path) {
+				!effResume.shouldDescend(f.Path) {
 				continue
 			}
-			f.ResumeAfter = effResume
-			remaining = append(remaining, f)
+			f.ResumeAfter = effResume.path
+			remaining = append(remaining, plannedFrontier{scope: f, resume: effResume})
 		}
-		slices.SortFunc(remaining, func(a, b sourcecatalog.LiveFrontierScope) int {
-			if cmp := sourcecatalog.CompareTraversalOrder(a.Path, b.Path); cmp != 0 {
+		slices.SortFunc(remaining, func(a, b plannedFrontier) int {
+			if cmp := sourcecatalog.CompareTraversalOrder(a.scope.Path, b.scope.Path); cmp != 0 {
 				return cmp
 			}
-			return strings.Compare(string(a.Reason), string(b.Reason))
+			return strings.Compare(string(a.scope.Reason), string(b.scope.Reason))
 		})
 		frontiers = append(frontiers[:fIdx], remaining...)
 	}
 
 	coveredByFrontier := func(candPath string) bool {
 		if fIdx > 0 {
-			prev := frontiers[fIdx-1]
+			prev := frontiers[fIdx-1].scope
 			if candPath == prev.Path || isDescendantRel(candPath, prev.Path) {
 				return true
 			}
 		}
 		if fIdx < len(frontiers) {
-			cur := frontiers[fIdx]
+			cur := frontiers[fIdx].scope
 			if candPath == cur.Path || isDescendantRel(candPath, cur.Path) {
 				return true
 			}
@@ -281,9 +332,9 @@ func mergeCandidatesAndFrontiers(
 				pIdx++
 				continue
 			}
-			if !hasFront || sourcecatalog.CompareTraversalOrder(cand.Path, frontiers[fIdx].Path) < 0 {
+			if !hasFront || sourcecatalog.CompareTraversalOrder(cand.Path, frontiers[fIdx].scope.Path) < 0 {
 				pIdx++
-				*highWater = maxTraversalCursor(*highWater, cand.Path)
+				*highWater = maxTraversalCursor(*highWater, traversalCursor{path: cand.Path})
 				if err := onCandidate(cand); err != nil {
 					return resumed, err
 				}
@@ -293,8 +344,8 @@ func mergeCandidatesAndFrontiers(
 		front := frontiers[fIdx]
 		fIdx++
 		*started = true
-		if front.ResumeAfter == "" {
-			*highWater = maxTraversalCursor(*highWater, front.Path)
+		if front.resume.empty() {
+			*highWater = maxTraversalCursor(*highWater, traversalCursor{path: front.scope.Path, subtreeDone: true})
 		}
 		if err := onFrontier(front); err != nil {
 			return resumed, err

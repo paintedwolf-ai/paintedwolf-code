@@ -107,16 +107,18 @@ func (m Match) MatchRank() int { return int(m.tier) }
 type Result struct {
 	Symbols []Match
 	// Limited means the limit cut matches that were found.
-	Limited bool
-	// Incomplete means a line cap, clock, file budget, unreadable file, or
-	// catalog coverage gap stopped discovery, so more matches may exist.
-	Incomplete bool
-	Coverage   projectsource.DeclarationCoverage
+	Limited  bool
+	Coverage projectsource.DeclarationCoverage
 	// Passes say where discovery and outlining spent the request's time.
 	Passes []Pass
 	// FilesOutlined counts candidate files whose outlines were read during this
 	// request, including resumed pending slices that ran no new discovery pass.
 	FilesOutlined int
+}
+
+// Incomplete reports whether any coverage gap left this answer partial.
+func (r Result) Incomplete() bool {
+	return r.Coverage.Incomplete()
 }
 
 // Pass reports one discovery pass and the outlining that followed it.
@@ -216,7 +218,7 @@ func Run(
 	if matches == nil {
 		matches = []Match{}
 	}
-	return Result{Symbols: matches, Limited: limited, Incomplete: run.incomplete, Passes: run.passes, FilesOutlined: run.filesOutlined, Coverage: run.coverage}, nil
+	return Result{Symbols: matches, Limited: limited, Passes: run.passes, FilesOutlined: run.filesOutlined, Coverage: run.coverage}, nil
 }
 
 type symbolSearchRoot struct {
@@ -260,7 +262,6 @@ type symbolSearchRun struct {
 	filesOutlined int
 	matches       []Match
 	fileDigests   map[projectsource.DeclarationFileKey]string
-	incomplete    bool
 	coverage      projectsource.DeclarationCoverage
 	passes        []Pass
 }
@@ -406,8 +407,10 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(lookupErr, context.DeadlineExceeded) {
 		return Result{
-			Symbols:    []Match{},
-			Incomplete: true,
+			Symbols: []Match{},
+			Coverage: projectsource.DeclarationCoverage{
+				Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationTimeBudget}},
+			},
 			Passes: []Pass{{
 				Match:     passMatch,
 				Discovery: time.Since(started),
@@ -441,8 +444,10 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 			}
 			if wall > 0 && time.Now().After(discoveryDeadline) {
 				return Result{
-					Symbols:    []Match{},
-					Incomplete: true,
+					Symbols: []Match{},
+					Coverage: projectsource.DeclarationCoverage{
+						Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationTimeBudget}},
+					},
 					Passes: []Pass{{
 						Match:     passMatch,
 						Hits:      len(rows),
@@ -498,7 +503,7 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 		revisions[i] = candidates[i].revisionKey
 	}
 
-	verified, incomplete, fresh, hydrateErr := r.hydrateIndexedMatches(ctx, matches, revisions, outlineWall, verifyRevision)
+	verified, timedOut, fresh, hydrateErr := r.hydrateIndexedMatches(ctx, matches, revisions, outlineWall, verifyRevision)
 	if hydrateErr != nil {
 		return Result{}, false, hydrateErr
 	}
@@ -507,12 +512,14 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 	}
 	// Retain only verified hits; never publish an unverified suffix after wall/cap stop.
 	matches = matches[:verified]
-	incomplete = incomplete || found.Coverage.Incomplete()
+	if timedOut {
+		found.Coverage.Gaps = mergeDeclarationGap(found.Coverage.Gaps, projectsource.DeclarationGap{Reason: projectsource.DeclarationTimeBudget})
+	}
+	incomplete := found.Coverage.Incomplete()
 	return Result{
-		Symbols:    matches,
-		Coverage:   found.Coverage,
-		Limited:    limited && !incomplete,
-		Incomplete: incomplete,
+		Symbols:  matches,
+		Coverage: found.Coverage,
+		Limited:  limited && !incomplete,
 		Passes: []Pass{{
 			Match:     passMatch,
 			Hits:      len(rows),

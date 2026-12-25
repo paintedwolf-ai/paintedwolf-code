@@ -155,9 +155,10 @@ func TestIndexedSymbolsSurviveUnusableFiles(t *testing.T) {
 	if want := []string{"broken.go", "good.go"}; !slices.Equal(paths, want) {
 		t.Fatalf("hits = %v, want %v", paths, want)
 	}
-	if len(report.Issues) != 1 || report.Issues[0].Reason != search.IssueFilesSkipped || report.Issues[0].Count != 1 ||
-		!strings.HasPrefix(report.Issues[0].Message, "huge.go: ") {
-		t.Fatalf("issues = %+v, want huge.go only", report.Issues)
+	if len(report.Issues) != 1 || report.Issues[0].Reason != search.IssueFilesSkipped || report.Issues[0].Count != 2 ||
+		!strings.Contains(report.Issues[0].Message, "broken.go: declarations can be missing: ") ||
+		!strings.Contains(report.Issues[0].Message, "huge.go: no declarations: ") {
+		t.Fatalf("issues = %+v, want broken.go (partial) and huge.go (missing)", report.Issues)
 	}
 
 	scanned := workcount.For("catalog_declaration_files_scanned")

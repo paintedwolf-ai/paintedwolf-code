@@ -117,7 +117,7 @@ func (w *walker) inspect(e entry) (entry, error) {
 
 func (w *walker) indexedChildren(dir entry, follow bool, opened *projectpaths.BoundDir) ([]entry, bool, error) {
 	catalog := w.inv.owners.Catalog
-	if follow || dir.followed || w.resumeAfter != "" || catalog == nil || catalog.Directories == nil {
+	if follow || dir.followed || !w.resumeAfter.empty() || catalog == nil || catalog.Directories == nil {
 		return nil, false, nil
 	}
 	restricted := w.hasRestrictedReadGlobs()

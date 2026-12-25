@@ -44,7 +44,7 @@ type walker struct {
 	roots                 map[string]*fseffect.ReadRoot
 	worktrees             *worktreeIdentityMemo
 	lazy                  bool
-	resumeAfter           string
+	resumeAfter           traversalCursor
 	resumeSiblingsCharged bool
 	work                  discoveryWork
 	held                  int64
@@ -287,7 +287,7 @@ func (w *walker) readChildren(dir entry, follow bool, opened *projectpaths.Bound
 	}
 
 	maximum := 0
-	if w.maximum > 0 && w.resumeAfter == "" {
+	if w.maximum > 0 && w.resumeAfter.empty() {
 		maximum = int(max(1, w.maximum-w.logicalVisited))
 	}
 	names, err := opened.Names(projectpaths.DirectoryNames{Maximum: maximum, IncludeHidden: true})
@@ -310,10 +310,10 @@ func (w *walker) readChildren(dir entry, follow bool, opened *projectpaths.Bound
 		if err := w.inv.ctx.Err(); err != nil {
 			return nil, err
 		}
-		if w.resumeAfter != "" {
+		if !w.resumeAfter.empty() {
 			childRel := joinCatalogRel(dirRel, name)
-			if sourcecatalog.CompareTraversalOrder(childRel, w.resumeAfter) <= 0 {
-				if !isDescendantRel(w.resumeAfter, childRel) {
+			if w.resumeAfter.alreadyVisited(childRel) {
+				if !w.resumeAfter.shouldDescend(childRel) {
 					continue
 				}
 			} else if !w.resumeSiblingsCharged {

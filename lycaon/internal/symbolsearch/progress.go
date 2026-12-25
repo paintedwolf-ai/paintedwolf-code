@@ -136,7 +136,6 @@ func (r *symbolSearchRun) advance(ctx context.Context, query string, limit int, 
 					r.coverage.Gaps = mergeDeclarationGap(r.coverage.Gaps, gap)
 				}
 				r.coverage.Gaps = append(r.coverage.Gaps, state.discoveryGaps...)
-				r.incomplete = r.coverage.Incomplete()
 				return true, nil
 			}
 			match, pattern = projectsource.DeclarationMatchRegexp, hump
@@ -205,7 +204,6 @@ func (r *symbolSearchRun) advance(ctx context.Context, query string, limit int, 
 		}
 		r.coverage.Gaps = mergeDeclarationGap(r.coverage.Gaps, projectsource.DeclarationGap{Reason: reason})
 	}
-	r.incomplete = r.coverage.Incomplete()
 	return false, nil
 }
 

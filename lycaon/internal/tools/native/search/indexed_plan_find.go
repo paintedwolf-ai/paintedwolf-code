@@ -232,20 +232,20 @@ func (r *findRun) visitIndexed(rootEntry entry, plan findIndexPlan) (bool, error
 	ancestorsAllowed := newFindAncestorChecker(catPath, catRel, filter)
 
 	started := r.inv.out.written > outBefore
-	highWater := ""
+	highWater := traversalCursor{}
 	if started {
-		highWater = catRel
+		highWater = traversalCursor{path: catRel}
 	}
 	var chargedIndexed int64
 	lastCharged := catRel
-	var budgetResumeAfter string
+	var budgetResumeAfter traversalCursor
 
 	onCandidate := func(cand sourcecatalog.PathCandidate) error {
 		return r.evalIndexedFindCandidate(rootEntry, plan, catPath, catRel, filter, ancestorsAllowed, cand, &started)
 	}
-	onFrontier := func(front sourcecatalog.LiveFrontierScope) error {
-		if front.ResumeAfter == "" {
-			delta, err := it.SubtreeEntryCountBetween(r.inv.ctx, lastCharged, front.Path)
+	onFrontier := func(front plannedFrontier) error {
+		if front.resume.empty() {
+			delta, err := it.SubtreeEntryCountBetween(r.inv.ctx, lastCharged, front.scope.Path)
 			if err != nil {
 				return err
 			}
@@ -255,14 +255,14 @@ func (r *findRun) visitIndexed(rootEntry entry, plan findIndexPlan) (bool, error
 				}
 				chargedIndexed += delta
 			}
-			lastCharged = front.Path
+			lastCharged = front.scope.Path
 		}
 		if err := r.visitIndexedFindFrontier(it, rootEntry, catPath, catRel, filter, ancestorsAllowed, front); err != nil {
 			return err
 		}
-		if front.ResumeAfter == "" && r.walker.maximum > 0 {
+		if front.resume.empty() && r.walker.maximum > 0 {
 			if remaining := logicalCount - chargedIndexed; r.walker.wouldExceedLogical(remaining) {
-				budgetResumeAfter = front.Path
+				budgetResumeAfter = traversalCursor{path: front.scope.Path, subtreeDone: true}
 				return errBudgetResume
 			}
 		}
@@ -438,23 +438,23 @@ func (r *findRun) visitIndexedFindFrontier(
 	catPath, catRel string,
 	filter func(string, bool) bool,
 	ancestorsAllowed func(string) bool,
-	front sourcecatalog.LiveFrontierScope,
+	front plannedFrontier,
 ) error {
-	if front.Path == catRel && front.ResumeAfter != "" {
+	if front.scope.Path == catRel && !front.resume.empty() {
 		it.RecordFrontierVisit(1)
-		return r.visitResume(rootEntry, catRel, front.ResumeAfter)
+		return r.visitResume(rootEntry, catRel, front.resume)
 	}
-	depth := relDepth(catRel, front.Path)
+	depth := relDepth(catRel, front.scope.Path)
 	if r.maxDepth >= 0 && depth > r.maxDepth {
 		return nil
 	}
-	if isRecoveryExcluded(catPath, front.Path) || !ancestorsAllowed(front.Path) {
+	if isRecoveryExcluded(catPath, front.scope.Path) || !ancestorsAllowed(front.scope.Path) {
 		return nil
 	}
-	if !entryMayBeRead(filter, front.Path) {
+	if !entryMayBeRead(filter, front.scope.Path) {
 		return nil
 	}
-	frontDisp := joinDisplay(rootEntry.display, relUnderRoot(catRel, front.Path))
+	frontDisp := joinDisplay(rootEntry.display, relUnderRoot(catRel, front.scope.Path))
 	it.RecordFrontierVisit(1)
 	fe, err := r.walker.operand(frontDisp, false)
 	if err != nil {
@@ -468,21 +468,22 @@ func (r *findRun) visitIndexedFindFrontier(
 	}
 	fe.depth = depth
 	fe.start = rootEntry.start
-	if front.ResumeAfter != "" {
-		return r.visitResume(fe, catRel, front.ResumeAfter)
+	if !front.resume.empty() {
+		return r.visitResume(fe, catRel, front.resume)
 	}
 	return r.visit(fe)
 }
 
-// visitResume walks e in ordinary pre-order, skipping entries <= resumeAfter
-// while descending into ancestors of resumeAfter so mid-iteration invalidation
-// never duplicates already-emitted output or re-walks consumed frontiers.
-func (r *findRun) visitResume(e entry, catRel, resumeAfter string) error {
+// visitResume walks e in ordinary pre-order, skipping entries already visited
+// by resumeAfter while descending into directories whose children remain
+// unvisited (ancestors of resumeAfter, or resumeAfter itself when only its own
+// entry was done).
+func (r *findRun) visitResume(e entry, catRel string, resumeAfter traversalCursor) error {
 	if err := r.inv.ctx.Err(); err != nil {
 		return err
 	}
 	eRel := normalizeCatalogRel(e.bound.Resolved.ScopeRel)
-	if sourcecatalog.CompareTraversalOrder(eRel, resumeAfter) > 0 {
+	if !resumeAfter.alreadyVisited(eRel) {
 		return r.visit(e)
 	}
 	if e.dir() || e.link {
@@ -495,7 +496,7 @@ func (r *findRun) visitResume(e entry, catRel, resumeAfter string) error {
 			return err
 		}
 	}
-	descend := e.dir() && !e.link && (r.maxDepth < 0 || e.depth < r.maxDepth) && (eRel == catRel || isDescendantRel(resumeAfter, eRel))
+	descend := e.dir() && !e.link && (r.maxDepth < 0 || e.depth < r.maxDepth) && (eRel == catRel || resumeAfter.shouldDescend(eRel))
 	if !descend {
 		return nil
 	}
