@@ -101,6 +101,19 @@ func (sub *sqlSubmissions) GetPromptSubmission(ctx context.Context, id string) (
 	return sub.core.promptSubmissionFromRow(ctx, row)
 }
 
+// PromptStored reports whether the transcript holds the message a receipt opens
+// its turn with.
+func (sub *sqlSubmissions) PromptStored(ctx context.Context, sessionID, submissionID string) (bool, error) {
+	_, err := sub.core.queries.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{SessionID: sessionID, ID: submissionID})
+	if db.IsNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("find the message of a prompt submission: %w", err)
+	}
+	return true, nil
+}
+
 func (sub *sqlSubmissions) ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]PromptSubmission, error) {
 	rows, err := sub.core.queries.ListQueuedUserPromptSubmissionsBySession(ctx, sessionID)
 	if err != nil {

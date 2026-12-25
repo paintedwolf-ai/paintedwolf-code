@@ -210,18 +210,22 @@ func (m *Service) RunPromptSubmission(ctx context.Context, submissionID string) 
 		defer unlock()
 		return m.dispatchPromptSubmissions(ctx, row.SessionID, row.ID)
 	}
+	drafts, err := m.waitsAsDraft(ctx, row, in)
+	if err != nil {
+		return nil, err
+	}
 	held := DispatchHeld(ctx, row.SessionID)
 	var dispatch *promptstate.Lock
 	if !held {
 		dispatch = m.dispatch.Acquire(row.SessionID)
 	}
-	if in.RidesQueue() && !held && !dispatch.TryLock() {
+	if drafts && !held && !dispatch.TryLock() {
 		if err := m.RouteDraft(ctx, row, in.Text); err != nil {
 			return nil, err
 		}
 		return &promptresult.Result{}, nil
 	}
-	if !held && !in.RidesQueue() {
+	if !held && !drafts {
 		dispatch.Lock()
 	}
 	if !held {
@@ -325,6 +329,17 @@ func (m *Service) waitingPromptSubmissionResult(ctx context.Context, targetID st
 	return Result(row)
 }
 
+// waitsAsDraft reports whether a waiting receipt belongs in the editable draft.
+// Once its message is in the transcript, the prompt can no longer be edited,
+// linked, or removed: a restart runs it again as it was sent.
+func (m *Service) waitsAsDraft(ctx context.Context, row *store.PromptSubmission, in promptinput.Input) (bool, error) {
+	if !in.RidesQueue() {
+		return false, nil
+	}
+	stored, err := m.submissionStore.PromptStored(ctx, row.SessionID, row.ID)
+	return !stored, err
+}
+
 func (m *Service) routeWaitingQueueableSubmissions(ctx context.Context, rows []store.PromptSubmission) error {
 	for i := range rows {
 		row := &rows[i]
@@ -332,7 +347,14 @@ func (m *Service) routeWaitingQueueableSubmissions(ctx context.Context, rows []s
 			continue
 		}
 		var in promptinput.Input
-		if err := in.ReadJournal(row.InputJSON); err != nil || !in.RidesQueue() {
+		if err := in.ReadJournal(row.InputJSON); err != nil {
+			continue
+		}
+		drafts, err := m.waitsAsDraft(ctx, row, in)
+		if err != nil {
+			return err
+		}
+		if !drafts {
 			continue
 		}
 		if err := m.RouteDraft(ctx, row, in.Text); err != nil {
@@ -347,8 +369,12 @@ func (m *Service) runOrderedPromptSubmission(ctx context.Context, row *store.Pro
 	if err := in.ReadJournal(row.InputJSON); err != nil {
 		return nil, false, m.failUndecodableSubmission(ctx, row.ID, err)
 	}
+	drafts, err := m.waitsAsDraft(ctx, row, in)
+	if err != nil {
+		return nil, false, err
+	}
 	lock := m.promptLocks.Acquire(row.SessionID)
-	if in.RidesQueue() {
+	if drafts {
 		if !lock.TryLock() {
 			if err := m.RouteDraft(ctx, row, in.Text); err != nil {
 				return nil, false, err
