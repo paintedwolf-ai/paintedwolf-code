@@ -675,7 +675,7 @@ func TestOverlayReadWriteCloseReleasesDescriptorsAndKeepsRevision(t *testing.T) 
 	maxTexts := 0
 	for i := range fileCount {
 		guest := fmt.Sprintf("/workspace/f%02d.txt", i)
-		f, errno := overlay.Open(ctx, guest, pythonruntime.OpenRequest{Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite})
+		f, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: guest, Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite})
 		if errno != pythonruntime.ErrnoSuccess {
 			t.Fatalf("Open(%s r+): %v", guest, errno)
 		}
@@ -709,11 +709,11 @@ func TestOverlayReadWriteCloseReleasesDescriptorsAndKeepsRevision(t *testing.T) 
 	}
 
 	// 2. A reader still open beside an r+ handle keeps its content when r+ closes untouched.
-	rf, errno := overlay.Open(ctx, "/workspace/f00.txt", pythonruntime.OpenRequest{Flags: pythonruntime.OpenRead})
+	rf, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "/workspace/f00.txt", Flags: pythonruntime.OpenRead})
 	if errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("Open(f00.txt r): %v", errno)
 	}
-	wf, errno := overlay.Open(ctx, "/workspace/f00.txt", pythonruntime.OpenRequest{Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite})
+	wf, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "/workspace/f00.txt", Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite})
 	if errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("Open(f00.txt r+): %v", errno)
 	}
@@ -736,7 +736,7 @@ func TestOverlayReadWriteCloseReleasesDescriptorsAndKeepsRevision(t *testing.T) 
 	}
 
 	// 3. A changed file stays in the overlay until Settle.
-	cf, errno := overlay.Open(ctx, "/workspace/f01.txt", pythonruntime.OpenRequest{Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite})
+	cf, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "/workspace/f01.txt", Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite})
 	if errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("Open(f01.txt r+): %v", errno)
 	}
@@ -775,7 +775,7 @@ func TestOverlayZeroByteWriteBehindEOFChangesNothing(t *testing.T) {
 	})
 	defer overlay.Close()
 
-	f, errno := overlay.Open(ctx, "/workspace/small.txt", pythonruntime.OpenRequest{Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite})
+	f, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "/workspace/small.txt", Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite})
 	if errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("Open(small.txt r+): %v", errno)
 	}

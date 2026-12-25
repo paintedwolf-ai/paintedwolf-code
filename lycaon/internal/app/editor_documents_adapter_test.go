@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type adapterRoots struct{ p *project.Project }
@@ -195,6 +196,7 @@ func TestPythonStatUsesProductionEditorAdapterWithoutOpeningDocuments(t *testing
 			ToolCallID: "call-stat",
 		},
 		Source: tools.InvocationSource{
+			SourceWorkspaceKind: api.SourceWorkspaceKindProject,
 			ProjectSourceBranch: p.SourceBranch,
 			ActiveRootID:        rootID,
 			EditorDocuments:     adapter,
@@ -202,6 +204,9 @@ func TestPythonStatUsesProductionEditorAdapterWithoutOpeningDocuments(t *testing
 	}
 	roots := []pythondocuments.HostRootConfig{{ID: rootID, Branch: string(p.SourceBranch), Dir: rootDir}}
 	bridge := toolhost.NewEditorDocumentsBridge(ctx, tc, roots)
+	if bridge == nil {
+		t.Fatal("NewEditorDocumentsBridge returned nil")
+	}
 	store := pythondocuments.NewHostDocumentStore(roots, bridge, nil)
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
 		ExecutionID: "exec-stat",
