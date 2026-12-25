@@ -158,9 +158,9 @@ func (d Deps) reviewSubjectPermitted(s ReviewSubjectRecord) bool {
 	return d.ReviewAssignments[assignID]
 }
 
-// reviewPathInReach asks for a path what projectroot.WorkerPathInReach asks. A
-// path that several tasks or scans share is out of reach when one of their
-// folders is. An entry without a path has nothing to withhold.
+// reviewPathInReach reports whether a bound path is in a folder in reach. A path
+// that several tasks or scans share is out of reach when one of their folders
+// is. With no folder recorded, nothing says that it is out of reach.
 func (d Deps) reviewPathInReach(p ReviewPath) bool {
 	if p.Withheld {
 		return false
@@ -168,15 +168,7 @@ func (d Deps) reviewPathInReach(p ReviewPath) bool {
 	if p.RootID != "" {
 		return d.VisibleRoots[p.RootID]
 	}
-	if p.Path == "" {
-		return true
-	}
-	if len(p.Folders) == 0 {
-		return projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, "", p.Path)
-	}
-	return !slices.ContainsFunc(p.Folders, func(folder string) bool {
-		return !projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, folder, p.Path)
-	})
+	return !slices.ContainsFunc(p.Folders, func(folder string) bool { return !d.VisibleRoots[folder] })
 }
 
 func (d Deps) projectAuthorizedFacts(facts []ReviewSubjectFact) []ReviewSubjectFact {
