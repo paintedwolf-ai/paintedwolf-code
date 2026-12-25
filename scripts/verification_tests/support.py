@@ -159,15 +159,21 @@ def stage_fixture_gitengine(repo: Path, git_version="9.9.9", lfs_version="9.8.7"
 class GoFixture(unittest.TestCase):
     """A private queue must never maintain the enclosing verification run's caches."""
 
+    def go_fixture_environment(self):
+        return {
+            "GOCACHE": str(self.root / "go-cache"),
+            "GOMODCACHE": str(self.root / "go-mod"),
+            "GOTMPDIR": str(self.host_temp),
+            "PW_HOST_TMPDIR": str(self.host_temp),
+        }
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="verification-fixture-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.host_temp = self.root / "host-temp"
         self.host_temp.mkdir()
-        self.enterContext(unittest.mock.patch.dict(os.environ,
-            GOCACHE=str(self.root / "go-cache"), GOMODCACHE=str(self.root / "go-mod"),
-            GOTMPDIR=str(self.host_temp), PW_HOST_TMPDIR=str(self.host_temp)))
+        self.enterContext(unittest.mock.patch.dict(os.environ, self.go_fixture_environment()))
 
 
 @unittest.skipIf(os.name == "nt", "batch leases require inherited POSIX file locks")
@@ -306,10 +312,7 @@ sys.exit(code)
             base = {key: os.environ[key] for key in ("HOME", "LANG", "LC_ALL", "TMPDIR", "USER") if key in os.environ}
         return {
             **base,
-            "GOCACHE": str(self.root / "go-cache"),
-            "GOMODCACHE": str(self.root / "go-mod"),
-            "GOTMPDIR": str(self.host_temp),
-            "PW_HOST_TMPDIR": str(self.host_temp),
+            **self.go_fixture_environment(),
             "PW_TEST_EXECUTION_ROOT": str(self.queue.root),
             "PW_TEST_WORKERS": "1",
             "PW_ARTIFACT_ROOT": str(self.artifacts),
