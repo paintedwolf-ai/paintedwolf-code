@@ -464,7 +464,7 @@ func (l *indexLock) settleLeft(ctx context.Context) error {
 		return err
 	}
 	defer release()
-	effect, finish, err := gitstate.BeginMutation(ctx, l.Checkout, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, gitstate.Change{Command: "commit", Dir: l.Checkout}, nil)
 	if err != nil {
 		return err
 	}
