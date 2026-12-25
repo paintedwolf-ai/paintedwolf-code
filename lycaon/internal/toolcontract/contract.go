@@ -224,6 +224,12 @@ type Contract struct {
 	Lifecycle             Lifecycle
 	AskAllowed            bool
 	Capabilities          Capability
+	// LandsWorkerFiles marks tools that land changes reviewed where a worker made
+	// them. CapabilityFileChange covers tools whose own changes are reviewed.
+	LandsWorkerFiles bool
+	// FileChangeWhenArg names the destination argument whose presence makes a
+	// call change files. Empty on tools that never or always do.
+	FileChangeWhenArg string
 	// ChunkablePayload allows argument payloads to be split across calls.
 	ChunkablePayload bool
 	// SurveyNeutral preserves the read-only streak for bookkeeping calls.
@@ -289,6 +295,23 @@ func AdmitsSession(name string, workerChild bool) bool {
 // Supports reports whether this tool contract declares capability.
 func (c Contract) Supports(capability Capability) bool {
 	return c.Capabilities&capability != 0
+}
+
+// WritesFiles reports whether this call changes files, from the declared effect.
+func (c Contract) WritesFiles(args map[string]any) bool {
+	_, destination := c.FileDestination(args)
+	return destination || c.LandsWorkerFiles || c.Supports(CapabilityFileChange)
+}
+
+// FileDestination returns where this call puts files, when the contract declares
+// a destination argument and the call names one.
+func (c Contract) FileDestination(args map[string]any) (string, bool) {
+	if c.FileChangeWhenArg == "" {
+		return "", false
+	}
+	destination, _ := args[c.FileChangeWhenArg].(string)
+	destination = strings.TrimSpace(destination)
+	return destination, destination != ""
 }
 
 // CapabilityRequestFields returns only the request fields this execution contract supports.
@@ -396,6 +419,12 @@ func (c Contract) Digest() string {
 		string(c.Evidence()), string(c.Recovery()),
 		strconv.FormatUint(uint64(c.Capabilities), 10),
 		strconv.FormatBool(c.DetachAfterBudget),
+	}
+	if c.LandsWorkerFiles {
+		fields = append(fields, "lands_worker_files:true")
+	}
+	if c.FileChangeWhenArg != "" {
+		fields = append(fields, "file_change_when_arg:"+c.FileChangeWhenArg)
 	}
 	if c.SocketArg != "" {
 		fields = append(fields, "socket_arg:"+c.SocketArg)

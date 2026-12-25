@@ -116,7 +116,7 @@ func (inv *invocation) directoryNames(side diffSide) ([]string, bool, error) {
 	bound, err := inv.paths.Bind(inv.ctx, side.label, false)
 	if err == nil {
 		var names []string
-		if names, err = bound.ReadDir(); err == nil {
+		if names, err = bound.ReadDirFollowed(); err == nil {
 			return names, true, nil
 		}
 	}

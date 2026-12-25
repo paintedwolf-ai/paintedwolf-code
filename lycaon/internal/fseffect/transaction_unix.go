@@ -168,10 +168,13 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		}
 		targetMode := posixChmodMode(chmodMode(mode))
 		if !stagedStatOK || uint32(stagedStat.Mode)&0o7777 != targetMode {
+			var written unix.Stat_t
+			untouched := stagedStatOK && unix.Fstat(tmpFD, &written) == nil && written.Size == stagedStat.Size &&
+				written.Mtim == stagedStat.Mtim && written.Ctim == stagedStat.Ctim
 			if err := unix.Fchmod(tmpFD, targetMode); err != nil {
 				return result, fmt.Errorf("chmod replacement: %w", err)
 			}
-			stagedStatOK = false
+			stagedStatOK = untouched && unix.Fstat(tmpFD, &stagedStat) == nil
 		}
 		if err := injectAt(inject, stageModeSet); err != nil {
 			return result, err
@@ -208,14 +211,30 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 					currentStat.Ctim == stagedStat.Ctim
 			}
 		}
-		if req.ReviewStaged != nil && !stagingUnchanged {
+		if !stagingUnchanged {
 			stagedParent := *parent
 			stagedParent.name = tmpName
 			if err := verifyTarget(targetAt{parent: &stagedParent}, result, req.CopyBuffer); err != nil {
-				return result, fmt.Errorf("reviewed staging changed: %w", err)
+				return result, fmt.Errorf("staged file changed: %w", err)
 			}
 		}
-		if err := unix.Renameat(parent.fd, tmpName, parent.fd, parent.name); err != nil {
+		if req.CreateOnly {
+			err = renameNoReplace(parent.fd, tmpName, parent.fd, parent.name)
+			if exclusiveRenameUnavailable(err) {
+				result.Publication, err = createInPlace(parent, tmpName, targetMode, result, req.CopyBuffer, func(fd int) error {
+					if err := injectAt(inject, stageCopied); err != nil {
+						return err
+					}
+					return fsyncFD(fd)
+				})
+			}
+		} else {
+			err = unix.Renameat(parent.fd, tmpName, parent.fd, parent.name)
+		}
+		if result.Publication == PublicationIncomplete {
+			return result, fmt.Errorf("%s was left incomplete: %w", filepath.Join(parent.rootPath, parent.rel, parent.name), err)
+		}
+		if err != nil {
 			return result, fmt.Errorf("commit replacement: %w", err)
 		}
 		committed = true

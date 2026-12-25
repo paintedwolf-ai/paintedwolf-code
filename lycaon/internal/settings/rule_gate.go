@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -33,48 +35,67 @@ func NewRuleApprovalGate(store *ApprovalStore, sources Sources) hitl.ApprovalGat
 	}
 }
 
+// actionPolicy is the settings one action is judged by.
+type actionPolicy struct {
+	config          ApprovalConfig
+	layers          ApprovalRuleLayers
+	promptsDisabled bool
+}
+
+func (g *RuleApprovalGate) policyFor(ctx context.Context, action hitl.ProposedAction) actionPolicy {
+	scope, ref := approvalScopeRef(action)
+	cfg := g.store.EffectiveConfig(ref)
+	return actionPolicy{
+		config: cfg, layers: EffectiveApprovalRuleLayers(ctx, g.store, g.sources.ApprovalRules, scope, ref),
+		promptsDisabled: confine.BypassEnabled() || (cfg.NeverAsk != nil && *cfg.NeverAsk),
+	}
+}
+
 // Evaluate applies enforcement before discretionary approval policy.
 func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	if g.store == nil {
 		return &hitl.ApprovalResult{}, nil
 	}
+	return g.evaluate(ctx, action, g.policyFor(ctx, action)), nil
+}
 
-	scope, ref := approvalScopeRef(action)
-	cfg := g.store.EffectiveConfig(ref)
-	layers := EffectiveApprovalRuleLayers(ctx, g.store, g.sources.ApprovalRules, scope, ref)
+func (g *RuleApprovalGate) evaluate(ctx context.Context, action hitl.ProposedAction, policy actionPolicy) *hitl.ApprovalResult {
+	cfg, layers := policy.config, policy.layers
 
 	// The path resolver applies the same predicate, so no card offers what it refuses.
 	if res := controlPlaneDenyResult(ctx, action); res != nil {
-		return res, nil
+		return res
 	}
 
 	// Deny rules remain active when prompts are disabled.
 	if rule, ok := denyRuleForLayers(layers, action); ok {
 		return deniedByRules(
 			matchingDenyRules(layers, action), rule, commandTextForAction(action),
-		), nil
+		)
 	}
 
-	promptsDisabled := confine.BypassEnabled() || (cfg.NeverAsk != nil && *cfg.NeverAsk)
-	if promptsDisabled {
-		return &hitl.ApprovalResult{}, nil
+	if policy.promptsDisabled {
+		return &hitl.ApprovalResult{}
 	}
 	uncovered := withoutReviewedControlPlaneReads(ctx, action)
-	facts, citation, matchedRules := g.factsForAction(uncovered, cfg, layers)
+	facts, detections, matchedRules := g.factsForAction(uncovered, cfg, layers)
 	verdict, decision := gate.Evaluate(facts, cfg.Posture)
-	res := &hitl.ApprovalResult{DetectionCitation: citation}
+	res := &hitl.ApprovalResult{Detections: detections}
 	matches := approvalRuleMatches(matchedRules, commandTextForAction(action))
-	if verdict != gate.Ask || hitl.CurrentActionReviewCovers(action, decision, citation, matches) {
-		return res, nil
+	if verdict != gate.Ask {
+		return res
 	}
-	res.Decision = decision
+	asked := &hitl.ApprovalResult{Detections: detections, Decision: decision, MatchedRules: matches, Shown: hitl.ShowAction(uncovered)}
+	if hitl.CurrentActionReviewCovers(action, asked) {
+		return res
+	}
+	res = asked
 	res.FileAccess = g.currentActionFileAccess(uncovered)
-	res.MatchedRules = matches
 	res.HostResourceApproval = hostResourceAskPending(g, cfg, layers, action)
 	if !facts.Leased && g.grants != nil && g.grants.hasExactActionSet(action.Scope.ChatSession()) {
 		res.GrantDelta = "This action was not in the approved action set."
 	}
-	return res, nil
+	return res
 }
 
 // deniedByRules renders an enforcement block with rule citations.
@@ -343,7 +364,7 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 	switch r.Category {
 	case ApprovalCategoryTool:
 		entry := action.Invocation.EntryTool
-		return matchToolPattern(r.Pattern, action.Invocation.Tool) || entry != "" && matchToolPattern(r.Pattern, entry)
+		return matchToolPattern(r.Pattern, action.Invocation.Tool, action.Invocation.Args) || entry != "" && matchToolPattern(r.Pattern, entry, action.Invocation.Args)
 	case ApprovalCategoryMCP:
 		if !ingestion.IsMCPToolName(strings.TrimSpace(action.Invocation.Tool)) {
 			return false
@@ -353,12 +374,12 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 		}
 		return false
 	case ApprovalCategoryPath:
-		for _, f := range action.Invocation.Files {
-			if matchGlob(r.Pattern, f) || matchGlob(r.Pattern, filepath.Base(f)) {
-				return true
-			}
+		matches := func(f string) bool { return matchGlob(r.Pattern, f) }
+		if slices.ContainsFunc(action.Invocation.Files, func(f string) bool { return matches(f) || matches(filepath.Base(f)) }) {
+			return true
 		}
-		return false
+		// A pattern without a folder already met every base name.
+		return strings.Contains(r.Pattern, "/") && slices.ContainsFunc(filesInRoots(action), matches)
 	case ApprovalCategoryHostResource:
 		for _, id := range append(append([]string(nil), action.Resources.HostResources...), action.Resources.HostResourceFamilies...) {
 			if matchGlob(r.Pattern, id) {
@@ -371,7 +392,26 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 	}
 }
 
-func matchToolPattern(pattern, tool string) bool {
+// filesInRoots returns each file's path inside the folders the action works in,
+// so a rule on such a path holds however the tool spells the file.
+func filesInRoots(action hitl.ProposedAction) []string {
+	files := action.Invocation.Files
+	if len(action.Invocation.ResolvedFiles) == len(files) {
+		files = action.Invocation.ResolvedFiles
+	}
+	var inside []string
+	for _, root := range workspaceRoots(action) {
+		root = canonicalApprovalPath(root)
+		for _, file := range files {
+			if file = canonicalApprovalPath(file); file != root && pathUnder(file, root) {
+				inside = append(inside, strings.TrimPrefix(file, root+"/"))
+			}
+		}
+	}
+	return inside
+}
+
+func matchToolPattern(pattern, tool string, args map[string]any) bool {
 	pattern = strings.TrimSpace(pattern)
 	tool = strings.TrimSpace(tool)
 	if pattern == "" || tool == "" {
@@ -383,19 +423,17 @@ func matchToolPattern(pattern, tool string) bool {
 	if matchGlob(pattern, tool) {
 		return true
 	}
-	return matchToolClass(pattern, tool)
+	return pattern == ToolClassWrite && toolWritesFiles(tool, args)
 }
 
-// ToolClassWrite is the approval-rule pattern naming every tool that writes a
-// declared path. Membership is the catalog's mutates_path axis.
+// ToolClassWrite is the approval-rule pattern naming every call that writes files.
 const ToolClassWrite = "write"
 
-// matchToolClass resolves catalog-defined tool classes.
-func matchToolClass(pattern, tool string) bool {
-	if pattern == ToolClassWrite {
-		return IsPathMutatingTool(tool)
-	}
-	return false
+// toolWritesFiles reads the call's contract. A tool the catalog lists for a path
+// it writes counts too, unless its contract ties the write to an argument.
+func toolWritesFiles(tool string, args map[string]any) bool {
+	contract, _ := toolcontract.Lookup(tool)
+	return contract.WritesFiles(args) || contract.FileChangeWhenArg == "" && IsPathMutatingTool(tool)
 }
 
 // matchGlob supports recursive path patterns.

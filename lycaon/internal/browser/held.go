@@ -46,8 +46,9 @@ type OpenOpts struct {
 	Loopback     LoopbackPolicy
 	// DownloadDir is the user-chosen destination for attachments; empty denies downloads.
 	DownloadDir string
-	// RecordDownload sees each saved attachment's path before the file appears there.
-	RecordDownload func(path string)
+	// AdmitDownloads reviews the attachments at their final paths before any
+	// file appears there.
+	AdmitDownloads AdmitDownloads
 }
 
 // SnapshotOpts configures one settled screenshot of a held page.
@@ -111,7 +112,7 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 		_ = proxy.Close()
 		return nil, err
 	}
-	downloads := watchDownloads(ctx, page, staging, opts.DownloadDir, opts.RecordDownload)
+	downloads := watchDownloads(ctx, page, staging, opts.DownloadDir, opts.AdmitDownloads)
 	projector := pool.captureProjector()
 	evidence := attachPageEvidence(ctx, page, projector, opts.CaptureScope)
 	drive := newPageDrive(newRouteTable(opts.Routes))
@@ -340,32 +341,45 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 		URL: req.URL, ProjectDir: req.ProjectDir, Path: req.Path,
 		Width: req.Width, Height: req.Height, Wait: req.Wait,
 		Routes: req.Routes, CaptureScope: req.CaptureScope,
-		Loopback: req.Loopback, DownloadDir: req.DownloadDir, RecordDownload: req.RecordDownload,
+		Loopback: req.Loopback, DownloadDir: req.DownloadDir, AdmitDownloads: req.AdmitDownloads,
 	})
 	if err != nil {
 		return CaptureResult{}, err
 	}
-	defer func() { _ = held.Close(ctx) }()
-	// A failed drive still settles its attachments so no staged file outlives it.
-	defer held.downloads.finish(ctx)
+	// A person's review of the attachments can take long, and the page is closed by then.
+	out, downloads, err := held.captureAndClose(ctx, req)
+	defer downloads.close()
+	// A failure without details could not name the files, so none is saved.
+	if rejected := new(browserengine.RejectError); err == nil || errors.As(err, &rejected) {
+		out.Downloads = downloads.publish(ctx)
+	}
+	return out, err
+}
+
+// captureAndClose ends the page once its capture and its attachments are taken.
+func (h *HeldPage) captureAndClose(ctx context.Context, req CaptureRequest) (CaptureResult, *takenDownloads, error) {
+	defer func() { _ = h.Close(ctx) }()
+	out, err := h.captureDrive(ctx, req)
+	return out, h.downloads.take(), err
+}
+
+// captureDrive drives and captures the open page within the time for browser work.
+func (h *HeldPage) captureDrive(ctx context.Context, req CaptureRequest) (CaptureResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, RasterizeTimeout)
 	defer cancel()
 	if req.Preview != nil && req.Preview.Attach != nil {
-		req.Preview.Attach(held)
+		req.Preview.Attach(h)
 	}
 	if req.Preview != nil && req.Preview.Detach != nil {
 		defer req.Preview.Detach()
 	}
+	defer h.downloads.wait(ctx)
 
-	if mode == CaptureModeFilmstrip && len(req.Actions) > 0 {
-		out, err := held.Filmstrip(ctx, req.Actions, req.Selector, req.Caption)
-		out.Downloads = held.downloads.finish(ctx)
-		return out, err
+	if req.Mode == CaptureModeFilmstrip && len(req.Actions) > 0 {
+		return h.Filmstrip(ctx, req.Actions, req.Selector, req.Caption)
 	}
-	if mode == CaptureModeTimeline {
-		out, err := held.timelineCapture(ctx, req)
-		out.Downloads = held.downloads.finish(ctx)
-		return out, err
+	if req.Mode == CaptureModeTimeline {
+		return h.timelineCapture(ctx, req)
 	}
 	var onAction func(CaptureAction, json.RawMessage)
 	if req.Preview != nil && req.Preview.Action != nil && len(req.Actions) > 0 {
@@ -375,16 +389,15 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 		}
 		onAction = req.Preview.Action
 	}
-	report, err := held.Act(ctx, req.Actions, onAction)
+	report, err := h.Act(ctx, req.Actions, onAction)
 	if err != nil {
 		return CaptureResult{}, err
 	}
-	out, err := held.Snapshot(ctx, SnapshotOpts{Selector: req.Selector, Caption: req.Caption})
+	out, err := h.Snapshot(ctx, SnapshotOpts{Selector: req.Selector, Caption: req.Caption})
 	if err != nil {
 		return CaptureResult{}, err
 	}
 	out.ActionLog = report.Results
-	out.Downloads = held.downloads.finish(ctx)
 	return out, nil
 }
 

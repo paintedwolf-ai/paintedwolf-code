@@ -10,9 +10,9 @@ import (
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 )
 
-// DetectionSource supplies posture-filtered detection matches.
+// DetectionSource supplies the posture-filtered matches of an action, most severe first.
 type DetectionSource interface {
-	MatchAction(action hitl.ProposedAction, posture gate.Posture) (hitl.DetectionMatch, bool)
+	ActionMatches(action hitl.ProposedAction, posture gate.Posture) []hitl.ActionDetection
 }
 
 // MCPToolPinSource reports tool-definition drift.
@@ -50,8 +50,8 @@ func (inertPins) ToolDefinitionChanged(string) bool { return false }
 // factsForAction assembles pre-spawn facts and their citations.
 func (g *RuleApprovalGate) factsForAction(
 	action hitl.ProposedAction, cfg ApprovalConfig, layers ApprovalRuleLayers,
-) (gate.Facts, *hitl.DetectionMatch, []ApprovalRule) {
-	var citation *hitl.DetectionMatch
+) (gate.Facts, []hitl.DetectionMatch, []ApprovalRule) {
+	var citations []hitl.DetectionMatch
 	facts := gate.Facts{
 		Stage: gate.StagePreSpawn,
 		Ran: gate.ProducerContainment | gate.ProducerLease | gate.ProducerRule |
@@ -74,9 +74,13 @@ func (g *RuleApprovalGate) factsForAction(
 	}
 	if detections != nil {
 		facts.Ran |= gate.ProducerDetection
-		if m, ok := detections.MatchAction(action, cfg.Posture); ok {
-			facts.Detection = detectionFact(m)
-			citation = &m
+		for _, match := range detections.ActionMatches(action, cfg.Posture) {
+			detection := detectionFact(match.DetectionMatch)
+			detection.Files = ruleFiles(action, match.Files)
+			facts.Detections = append(facts.Detections, detection)
+			if detection.InForce(facts.Containment) {
+				citations = append(citations, match.DetectionMatch)
+			}
 		}
 	}
 	if action.Execution.PackageExecution != nil {
@@ -96,8 +100,12 @@ func (g *RuleApprovalGate) factsForAction(
 	for _, rules := range [][]ApprovalRule{layers.Device, layers.Project} {
 		matches, primary := effectiveAskRulesForLayer(rules, action, actionLeased, hostCovered)
 		matchedRules = append(matchedRules, matches...)
-		if facts.UserRule == nil && primary != nil {
+		switch {
+		case primary == nil:
+		case facts.UserRule == nil:
 			facts.UserRule = primary
+		default:
+			facts.UserRule.Others = append(append(facts.UserRule.Others, *primary), primary.Others...)
 		}
 	}
 	facts.File = g.declaredFileTarget(cfg, action)
@@ -107,7 +115,7 @@ func (g *RuleApprovalGate) factsForAction(
 			facts.Consent = &gate.Consent{Tool: tool, DefinitionChanged: true}
 		}
 	}
-	return facts, citation, matchedRules
+	return facts, citations, matchedRules
 }
 
 func packageExecutionFact(action hitl.ProposedAction) *gate.PackageExecution {
@@ -141,8 +149,20 @@ func effectiveAskRulesForLayer(
 	var primary *gate.UserRule
 	if rule, subject, ok := askPolicyRuleFor(rules, action, actionLeased, hostCovered); ok {
 		matches = append(matches, rule)
-		fact := gate.UserRule{Category: string(rule.Category), Pattern: rule.Pattern, Subject: subject}
+		fact := gate.UserRule{Category: string(rule.Category), Pattern: rule.Pattern, Subject: subject, Files: pathRuleFiles(rule, action)}
+		if rule.Category != ApprovalCategoryPath {
+			fact.Changes = changedFiles(action)
+		}
 		primary = &fact
+		// A rule about a file stands beside the winning one, so answering the
+		// winner alone never answers for the file.
+		for _, other := range rules {
+			if other.Category == ApprovalCategoryPath && other.Effect == ApprovalEffectAsk &&
+				!containsApprovalRule(matches, other) && ruleMatches(other, action) {
+				matches = append(matches, other)
+				primary.Others = append(primary.Others, gate.UserRule{Category: string(other.Category), Pattern: other.Pattern, Files: pathRuleFiles(other, action)})
+			}
+		}
 	}
 	if !hostCovered {
 		if rule, ok := matchHostResourceRules(rules, action.Resources.HostResources, action.Resources.HostResourceFamilies); ok &&
@@ -158,6 +178,47 @@ func effectiveAskRulesForLayer(
 		}
 	}
 	return matches, primary
+}
+
+// pathRuleFiles returns the files a path rule matched.
+func pathRuleFiles(rule ApprovalRule, action hitl.ProposedAction) []gate.RuleFile {
+	if rule.Category != ApprovalCategoryPath {
+		return nil
+	}
+	var matched []int
+	for i := range action.Invocation.Files {
+		if ruleMatches(rule, action.OnlyFile(i)) {
+			matched = append(matched, i)
+		}
+	}
+	return ruleFiles(action, matched)
+}
+
+func changedFiles(action hitl.ProposedAction) []gate.RuleFile {
+	var changed []int
+	for i := range action.Invocation.Files {
+		if declaredFileWrite(action, i) {
+			changed = append(changed, i)
+		}
+	}
+	return ruleFiles(action, changed)
+}
+
+// ruleFiles cites files of the action by their position.
+func ruleFiles(action hitl.ProposedAction, indexes []int) []gate.RuleFile {
+	named := action.Invocation.ActionFiles()
+	files := make([]gate.RuleFile, 0, len(indexes))
+	for _, i := range indexes {
+		if i >= len(named) {
+			continue
+		}
+		mode := gate.ModeRead
+		if declaredFileWrite(action, i) {
+			mode = gate.ModeWrite
+		}
+		files = append(files, gate.RuleFile{Path: named[i].Path, Mode: mode})
+	}
+	return files
 }
 
 func containsApprovalRule(rules []ApprovalRule, candidate ApprovalRule) bool {
@@ -201,8 +262,8 @@ func containmentFor(action hitl.ProposedAction) gate.Containment {
 	return c
 }
 
-func detectionFact(m hitl.DetectionMatch) *gate.Match {
-	return &gate.Match{
+func detectionFact(m hitl.DetectionMatch) gate.Match {
+	return gate.Match{
 		PackID:    m.PackID,
 		RuleID:    m.RuleID,
 		RuleTitle: m.RuleTitle,
@@ -241,7 +302,7 @@ func askPolicyRuleFor(rules []ApprovalRule, action hitl.ProposedAction, actionLe
 // generalRuleSubject is what a matched general rule matched: the program
 // entry when a tool rule reached a stage only through it.
 func generalRuleSubject(rule ApprovalRule, action hitl.ProposedAction) string {
-	if rule.Category == ApprovalCategoryTool && !matchToolPattern(rule.Pattern, action.Invocation.Tool) && action.Invocation.EntryTool != "" {
+	if rule.Category == ApprovalCategoryTool && !matchToolPattern(rule.Pattern, action.Invocation.Tool, action.Invocation.Args) && action.Invocation.EntryTool != "" {
 		return action.Invocation.EntryTool
 	}
 	return action.Invocation.Tool
