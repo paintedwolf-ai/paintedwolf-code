@@ -129,7 +129,7 @@ func commandUnitsForAction(action hitl.ProposedAction) []string {
 	if action.Invocation.BoundStages != nil {
 		return action.Invocation.BoundCommands()
 	}
-	if !IsCommandToolName(action.Invocation.Tool) {
+	if !IsCommandToolName(action.Invocation.RegistryTool()) {
 		return nil
 	}
 	return commandUnitsFromArgs(action.Invocation.Args)
@@ -139,7 +139,7 @@ func commandTextForAction(action hitl.ProposedAction) string {
 	if action.Invocation.BoundStages != nil {
 		return strings.Join(action.Invocation.BoundCommands(), " | ")
 	}
-	if !IsCommandToolName(action.Invocation.Tool) {
+	if !IsCommandToolName(action.Invocation.RegistryTool()) {
 		return ""
 	}
 	return CommandTextFromActionArgs(action.Invocation.Args)

@@ -4,6 +4,7 @@ import (
 	"maps"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -50,7 +51,7 @@ func (e *Boundary) preInvokePolicyContext(
 		policyEval.BoundStages = tc.Invocation.NativeStages
 		policyEval.EntryTool = tc.Invocation.EntryTool
 	}
-	if e.Metadata.registry != nil {
+	if e.Metadata.registry != nil && hitl.CatalogOperationFor(policyEval.NativeOperation) == nil {
 		if meta, ok := e.Metadata.registry.Meta(tool); ok {
 			policyEval.ApprovalCategory = meta.ApprovalCategory
 			policyEval.ApprovalSubject = meta.ApprovalSubject
