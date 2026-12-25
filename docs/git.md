@@ -70,6 +70,8 @@ flowchart LR
 
 ## Serialization and worktree state
 
+**The branch under a chat stays.** A chat that works in a worktree keeps that worktree's branch. Whether a chat works in a folder is asked by the folder's path, because the same folder has another checkout record in every project and repository that reaches it. When it cannot be read, the branch is not switched and the answer says why.
+
 `gitlease` orders Git work against one repository inside the process, because Git's own locks prevent corruption but not a reader seeing half a write. Mutations lease the common Git directory, so a linked worktree and its checkout share one lease; `init` and clone destinations lease their path; a clone from a local source leases that source first. Clone claims its destination by exclusive creation and never recursively deletes a directory another writer may have filled. Merging a session worktree back is one transaction under the common-directory lease, merging the validated commit id rather than a branch name resolved later. The lease does not cover a repository the person also has open in a terminal.
 
 Fast in-process reads of HEAD, branch and divergence respect Git's split: `HEAD` and per-worktree refs live in the worktree's Git directory, branches, tags, packed refs and config in the common one. When a `config.worktree` exists the fast path steps aside and Git answers.

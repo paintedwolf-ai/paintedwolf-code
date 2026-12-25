@@ -3,6 +3,7 @@ package gitadmin
 import (
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
@@ -69,8 +70,17 @@ func (s *Handler) HandleGitCheckout(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if target.BoundToSession || target.BoundToAny {
+	bound, err := s.Worktrees.SessionsBoundTo(r.Context(), target.Repo.Toplevel)
+	if err != nil {
+		s.gitCommandFailed(w, r, wire.ApiErrorCodeGitCheckoutFailed, "The branch was not switched, because Painted Wolf Code could not check whether a chat works in this folder.", err)
+		return
+	}
+	switch {
+	case slices.Contains(bound, target.SessionID):
 		s.responses.Fail(w, wire.ApiErrorCodeGitCheckoutFailed, "This chat stays on its worktree branch. Return to the project folder before switching branches.")
+		return
+	case len(bound) > 0:
+		s.responses.Fail(w, wire.ApiErrorCodeGitCheckoutFailed, "Another chat works in this folder and stays on its branch.")
 		return
 	}
 	if strings.TrimSpace(req.Branch) == "" {
@@ -83,7 +93,6 @@ func (s *Handler) HandleGitCheckout(w http.ResponseWriter, r *http.Request) {
 		expectedHead = &v
 	}
 	ctx := s.lockedMutationContext(r.Context(), target, expectedHead, 0)
-	var err error
 	if req.Create {
 		err = mgr.CreateBranch(ctx, target.Repo.Toplevel, req.Branch)
 	} else {

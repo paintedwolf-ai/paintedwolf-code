@@ -105,17 +105,17 @@ func deleteSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 	}
 	defer releaseRelated()
 
-	otherSessionID, err := findOtherBoundSession(r.Context(), s.Database, sessionID, checkoutIDs)
+	bound, err := s.Worktrees.SessionsBoundTo(r.Context(), b.WorktreePath)
 	if err != nil {
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	if otherSessionID != "" {
+	if others := slices.DeleteFunc(bound, func(id string) bool { return id == sessionID }); len(others) > 0 {
 		s.responses.FailDetails(w, wire.ApiErrorCodeSessionNotIdle, map[string]any{
 			"blocker":          httpio.BlockerBoundElsewhere,
 			"repo_id":          b.RepoID,
 			"worktree_id":      primaryCheckoutID,
-			"actor_session_id": otherSessionID,
+			"actor_session_id": others[0],
 		}, "Another chat is bound to this worktree.")
 		return
 	}
@@ -423,25 +423,6 @@ func queryWorktreeRemovalIDs(ctx context.Context, database db.Handle, query stri
 		return nil, err
 	}
 	return ids, nil
-}
-
-func findOtherBoundSession(ctx context.Context, database db.Handle, currentSessionID string, checkoutIDs []string) (string, error) {
-	for _, wid := range checkoutIDs {
-		var otherID string
-		err := database.QueryRowContext(ctx,
-			`SELECT session_id FROM session_worktrees WHERE worktree_id = ? AND session_id != ? LIMIT 1`,
-			wid, currentSessionID).Scan(&otherID)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return "", fmt.Errorf("look up another bound checkout session: %w", err)
-		}
-		if id := strings.TrimSpace(otherID); id != "" {
-			return id, nil
-		}
-	}
-	return "", nil
 }
 
 func writeCheckoutEditorBlocker(

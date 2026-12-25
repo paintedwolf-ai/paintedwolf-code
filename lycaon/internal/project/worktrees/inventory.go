@@ -253,19 +253,25 @@ func (inv *Inventory) VerifyLive(ctx context.Context, projectID, checkoutID stri
 	return VerifyLiveCheckout(ctx, inv.database, projectID, checkoutID)
 }
 
-// IsBoundToAnySession reports whether any session_worktrees binding targets checkoutID.
-func (inv *Inventory) IsBoundToAnySession(ctx context.Context, projectID, checkoutID string) (bool, error) {
+// SessionsBoundTo returns the chats whose worktree is folder. A folder can have
+// several checkout records, one for each project and repository that reaches it,
+// so its path answers this and no single record does.
+func (inv *Inventory) SessionsBoundTo(ctx context.Context, folder string) ([]string, error) {
 	if inv == nil || inv.database == nil {
-		return false, nil
+		return nil, nil
 	}
-	n, err := db.New(inv.database).CountSessionWorktreesByWorktreeID(ctx, db.CountSessionWorktreesByWorktreeIDParams{
-		ProjectID:  strings.TrimSpace(projectID),
-		WorktreeID: strings.TrimSpace(checkoutID),
-	})
+	rows, err := db.New(inv.database).ListSessionWorktreePaths(ctx)
 	if err != nil {
-		return false, err
+		return nil, fmt.Errorf("read which chats work in worktrees: %w", err)
 	}
-	return n > 0, nil
+	folder = canonicalPath(folder)
+	var sessions []string
+	for _, row := range rows {
+		if canonicalPath(row.WorktreePath) == folder {
+			sessions = append(sessions, row.SessionID)
+		}
+	}
+	return sessions, nil
 }
 
 // VerifyLiveCheckout loads checkoutID and verifies its live registration and incarnation continuity on disk.

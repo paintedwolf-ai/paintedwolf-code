@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/worktrees"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -184,8 +185,8 @@ func TestWorktreeRemovalRefusesUnavailableBlockerEvidence(t *testing.T) {
 		t.Fatal("expected managed checkout")
 	}
 
-	database := srv.Admin.Git.Database
-	t.Cleanup(func() { srv.Admin.Git.Database = database })
+	database, inventory := srv.Admin.Git.Database, srv.Admin.Git.Worktrees
+	t.Cleanup(func() { srv.Admin.Git.Database, srv.Admin.Git.Worktrees = database, inventory })
 	for _, query := range []string{
 		"FROM source_worktrees",
 		"WITH RECURSIVE descendants",
@@ -196,6 +197,7 @@ func TestWorktreeRemovalRefusesUnavailableBlockerEvidence(t *testing.T) {
 	} {
 		t.Run(query, func(t *testing.T) {
 			srv.Admin.Git.Database = unavailableWorktreeLookup{Handle: database, query: query}
+			srv.Admin.Git.Worktrees = worktrees.New(srv.Admin.Git.Database, worktrees.Options{Git: srv.Admin.Git.ConcreteManager()})
 			response := contractfixture.RemoveWorktree(t, srv, sess.ID)
 			if response.Code != http.StatusInternalServerError || contractfixture.DecodeErr(t, response).Code != wire.ApiErrorCodeInternalError {
 				t.Fatalf("removal status=%d body=%s", response.Code, response.Body.String())
