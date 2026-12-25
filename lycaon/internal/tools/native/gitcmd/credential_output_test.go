@@ -43,7 +43,8 @@ func TestGitOutputRecordsTheCredentialFilesItShows(t *testing.T) {
 		{"git", "log", "-p", "--format=%s"}, {"git", "show"}, {"git", "show", "HEAD~1"}, {"git", "show", "--oneline"}, {"git", "show", "-s"},
 		{"git", "show", "HEAD:.env"}, {"git", "show", "HEAD~1:gone/.env"}, {"git", "show", "HEAD:notes.txt"}, {"git", "show", "HEAD:"}, {"git", "show", ":.env"},
 		{"git", "cat-file", "-p", "HEAD:.env"}, {"git", "cat-file", "-s", "HEAD:.env"}, {"git", "cat-file", "-p", "HEAD~1:sub dir/.env.local"},
-		{"git", "blame", ".env"}, {"git", "blame", "-s", ".env"}, {"git", "blame", "--porcelain", ".env"}, {"git", "blame", "-L", "2,2", "HEAD~1", "--", ".env"}, {"git", "blame", "notes.txt"},
+		// Blame dates an uncommitted line with the current time, so only -s reads the working tree.
+		{"git", "blame", "HEAD", "--", ".env"}, {"git", "blame", "-s", ".env"}, {"git", "blame", "--porcelain", "HEAD", "--", ".env"}, {"git", "blame", "-L", "2,2", "HEAD~1", "--", ".env"}, {"git", "blame", "notes.txt"},
 		{"git", "grep", "value"}, {"git", "grep", "-l", "value"}, {"git", "grep", "value", "HEAD"}, {"git", "grep", "value", "HEAD~1", "--", "gone"}, {"git", "grep", "--cached", "value"},
 	}
 	shown := map[string]bool{}
