@@ -359,7 +359,7 @@ func (m *Manager) endLeftPrograms(ctx context.Context, trees []JobTree) []recove
 }
 
 // offerMaterializedBranchesForRecovery makes each materialized branch an earlier process left ready to
-// be reopened, unless its worker is held. Nothing is read until a worker's completion or a capture asks,
+// be reopened, unless it is held. Nothing is read until a worker's completion or a capture asks,
 // because that re-derives the worker's changes with the same stat-and-hash capture any other capture
 // uses. A branch that fails does not keep the others from being offered.
 func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context, trees []JobTree, held map[enginepaths.BranchName]struct{}) error {
