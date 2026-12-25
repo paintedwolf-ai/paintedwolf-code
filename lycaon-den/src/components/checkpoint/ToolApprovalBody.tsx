@@ -372,7 +372,7 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
                 fallback={
                   <Show keyed when={displayedTargets()[0]}>
                     {(target) => (
-                      <SubjectBlock text={target.label} testid="approval-subject" />
+                      <SubjectBlock text={target.label} added={presentation()?.command_added} testid="approval-subject" />
                     )}
                   </Show>
                 }

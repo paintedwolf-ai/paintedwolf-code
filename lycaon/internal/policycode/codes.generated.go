@@ -579,8 +579,10 @@ var (
 	TaskScopeWriteRequired                      = Code{"TASK_SCOPE_WRITE_REQUIRED", api.ToolResultUiVisibilityBenign}
 	TaskWorkerNameTaken                         = Code{"TASK_WORKER_NAME_TAKEN", api.ToolResultUiVisibilityBenign}
 	TerminalCapReached                          = Code{"TERMINAL_CAP_REACHED", api.ToolResultUiVisibilityBenign}
+	TerminalCommandTooLong                      = Code{"TERMINAL_COMMAND_TOO_LONG", api.ToolResultUiVisibilityBenign}
 	TerminalControlUnknown                      = Code{"TERMINAL_CONTROL_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	TerminalIdRequired                          = Code{"TERMINAL_ID_REQUIRED", api.ToolResultUiVisibilityBenign}
+	TerminalLineUnknown                         = Code{"TERMINAL_LINE_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	TerminalNotFound                            = Code{"TERMINAL_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	TerminalNotRunning                          = Code{"TERMINAL_NOT_RUNNING", api.ToolResultUiVisibilityBenign}
 	TerminalUnsupported                         = Code{"TERMINAL_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
