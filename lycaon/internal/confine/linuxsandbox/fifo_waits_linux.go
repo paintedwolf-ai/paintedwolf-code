@@ -162,14 +162,19 @@ func (w *fifoWaits) close() {
 	}
 }
 
-// watch abandons the wait when its caller has exited.
+// watch abandons the wait when its caller has exited. Its thread holds no
+// capability and ends with it.
 func (w *fifoWaits) watch(wait *fifoWait, caller int) {
+	runtime.LockOSThread()
 	defer func() {
 		_ = unix.Close(wait.ended)
 		if caller >= 0 {
 			_ = unix.Close(caller)
 		}
 	}()
+	if err := clearCapabilities(); err != nil {
+		return
+	}
 	fds := []unix.PollFd{{Fd: int32(caller), Events: unix.POLLIN}, {Fd: int32(wait.ended), Events: unix.POLLIN}}
 	for {
 		if _, err := unix.Poll(fds, -1); !errors.Is(err, unix.EINTR) {

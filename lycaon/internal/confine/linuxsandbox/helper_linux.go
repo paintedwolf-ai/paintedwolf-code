@@ -74,9 +74,6 @@ func Enter(plan Plan) error {
 			return err
 		}
 	}
-	if err := dropCapabilities(); err != nil {
-		return err
-	}
 	if plan.Attest.Omit != OmitSeccomp {
 		// The performer starts restricted and unfiltered, before the filter
 		// would hand its own calls back to the supervisor.
@@ -97,6 +94,9 @@ func Enter(plan Plan) error {
 		if err := awaitSetup(); err != nil {
 			return err
 		}
+	}
+	if err := dropCapabilities(); err != nil {
+		return err
 	}
 	return attest(plan, probe)
 }
