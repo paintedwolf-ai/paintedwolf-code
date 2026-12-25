@@ -373,8 +373,6 @@ func TestContradictoryLedgerIsDamage(t *testing.T) {
 		"reason without an end":   execute(`UPDATE reviews SET payload=CAST(replace(payload,'"State":"ready","Reason":""','"State":"ready","Reason":"source_changed"') AS BLOB)`),
 		"reason of another state": execute(`UPDATE reviews SET state='failed',payload=CAST(replace(payload,'"State":"ready","Reason":""','"State":"failed","Reason":"unsafe_rename"') AS BLOB)`),
 		"no content": func(t *testing.T, dir string) {
-			// Alone in its folder, an empty ledger is one that was never created.
-			testutil.FailErr(t, "database", os.WriteFile(filepath.Join(dir, "database.sqlite"), nil, 0o600))
 			testutil.FailErr(t, "empty ledger", os.Truncate(ledger(dir), 0))
 		},
 	} {

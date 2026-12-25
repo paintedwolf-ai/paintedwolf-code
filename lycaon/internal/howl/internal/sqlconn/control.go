@@ -132,6 +132,24 @@ func Change(ctx context.Context, c interface {
 	return err
 }
 
+// Serialize returns the main database of db as the bytes of its file.
+func Serialize(ctx context.Context, db *sql.DB) (content []byte, err error) {
+	c, err := db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, c.Close()) }()
+	err = c.Raw(func(raw any) (err error) {
+		s, ok := raw.(interface{ Serialize() ([]byte, error) })
+		if !ok {
+			return errors.New("managed SQLite driver unavailable")
+		}
+		content, err = s.Serialize()
+		return err
+	})
+	return content, err
+}
+
 func Lex(c *sql.Conn, sql string) (tokens []string, complete bool, err error) {
 	err = Access(c, func(raw Control) error {
 		var e error
