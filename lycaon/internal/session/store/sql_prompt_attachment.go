@@ -119,6 +119,9 @@ func (sub *sqlSubmissions) InterruptPromptSubmissionsBySession(ctx context.Conte
 	}); err != nil {
 		return fmt.Errorf("cancel queued prompt submissions for session: %w", err)
 	}
+	if err := interruptCanceledTurns(ctx, queries); err != nil {
+		return err
+	}
 	if _, err := queries.InterruptRunningPromptSubmissionsBySession(ctx, db.InterruptRunningPromptSubmissionsBySessionParams{
 		CompletedAt: now, SessionID: sessionID,
 	}); err != nil {

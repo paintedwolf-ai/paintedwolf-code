@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 // PutPromptSubmission inserts or replays one admission receipt.
@@ -367,8 +368,20 @@ func (sub *sqlSubmissions) CancelQueuedPromptSubmissions(ctx context.Context, id
 			return fmt.Errorf("cancel queued prompt submission %s: %w", id, err)
 		}
 	}
+	if err := interruptCanceledTurns(ctx, queries); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit queued prompt cancellations: %w", err)
+	}
+	return nil
+}
+
+// interruptCanceledTurns ends the interrupted turns whose prompts were canceled
+// in the same transaction, so none of them reads as work still to come.
+func interruptCanceledTurns(ctx context.Context, queries *db.Queries) error {
+	if err := queries.InterruptTurnsOfCanceledSubmissions(ctx, timelayout.Format(time.Now().UTC())); err != nil {
+		return fmt.Errorf("end the turns of canceled prompts: %w", err)
 	}
 	return nil
 }

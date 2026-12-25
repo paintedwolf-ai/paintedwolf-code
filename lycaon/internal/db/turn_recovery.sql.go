@@ -129,6 +129,24 @@ func (q *Queries) InterruptRunningTurnAttemptsForSession(ctx context.Context, ar
 	return err
 }
 
+const interruptTurnsOfCanceledSubmissions = `-- name: InterruptTurnsOfCanceledSubmissions :exec
+UPDATE turns
+SET status = 'interrupted', error = 'stopped before it ran again', revision = revision + 1,
+    updated_at = ?1, completed_at = ?1
+WHERE status = 'recovering' AND EXISTS (
+    SELECT 1
+    FROM turn_submissions
+    JOIN prompt_submissions ON prompt_submissions.id = turn_submissions.submission_id
+    WHERE turn_submissions.turn_id = turns.id AND prompt_submissions.status = 'canceled'
+)
+`
+
+// A canceled prompt never runs again, so neither does the turn it had opened.
+func (q *Queries) InterruptTurnsOfCanceledSubmissions(ctx context.Context, stamp string) error {
+	_, err := q.db.ExecContext(ctx, interruptTurnsOfCanceledSubmissions, stamp)
+	return err
+}
+
 const interruptUnpublishedAttempt = `-- name: InterruptUnpublishedAttempt :execrows
 UPDATE turn_attempts SET status = 'interrupted', error = ?1,
     updated_at = ?2, completed_at = ?2
