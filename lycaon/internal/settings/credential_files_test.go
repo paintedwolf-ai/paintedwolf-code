@@ -188,6 +188,43 @@ func TestKeyFilesAreJudgedByWhatTheyHold(t *testing.T) {
 	}
 }
 
+// A walk holds back a .pub file when it actually contains a private key, and
+// leaves a real public key readable.
+func TestReadHoldsJudgesPublicKeyFilesByContent(t *testing.T) {
+	locations, err := sensitivepath.Load(sensitivepath.Bundled())
+	testutil.FailErr(t, "load locations", err)
+	stageBundledApprovalsYAML(t, "approval_posture: "+string(gate.PostureBalanced)+"\nrules:\n")
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "open approval store", err)
+	sources := settingstest.EmptySources()
+	sources.Locations = locations
+	approvals := settings.NewRuleApprovalGate(store, sources)
+
+	project := t.TempDir()
+	pubPath := filepath.Join(project, "keys", "id_ed25519.pub")
+	holds := approvals.ReadHolds(context.Background(), hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: "grep"},
+		Scope:      hitl.ActionScope{ProjectDir: project, ProjectID: "project", SessionID: "session"},
+	})
+	if holds == nil {
+		t.Fatal("ReadHolds returned nil")
+	}
+
+	saveFile(t, pubPath, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample someone@example.test\n")
+	if held, ok := holds.Of(pubPath, "keys/id_ed25519.pub"); ok {
+		t.Fatalf("public key file was held: %+v", held)
+	}
+
+	saveFile(t, pubPath, keyBlock("OPENSSH PRIVATE KEY"))
+	held, ok := holds.Of(pubPath, "keys/id_ed25519.pub")
+	if !ok {
+		t.Fatal("private key saved under id_ed25519.pub was not held by ReadHolds")
+	}
+	if held.Location == "" {
+		t.Fatal("held id_ed25519.pub returned empty Location")
+	}
+}
+
 // A folder may carry any listed name: only files hold credentials.
 func TestFoldersWithACredentialNameAskForNothing(t *testing.T) {
 	asks := credentialFileGate(t, gate.PostureBalanced)

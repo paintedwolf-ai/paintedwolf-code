@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 )
 
@@ -36,6 +37,9 @@ func (g *RuleApprovalGate) ReadHolds(ctx context.Context, action hitl.ProposedAc
 			}
 			match, _ := g.sources.Locations.Match(path, sensitivepath.ModeRead)
 			held := hitl.HeldRead{Location: match.Title}
+			if held.Location == "" && protectedpath.IsPublicKeyFile(path) {
+				held.Location = "A private key or certificate file"
+			}
 			// A list kept past the call must not follow approvals its key does not name.
 			if g.readHoldsKey(policy, g.openedReads(policy, action)) != key {
 				return held, true
@@ -94,7 +98,7 @@ func (g *RuleApprovalGate) openedReads(policy actionPolicy, action hitl.Proposed
 func (g *RuleApprovalGate) readHoldsKey(policy actionPolicy, opened []pathgrant.Path) string {
 	var special []pathgrant.Path
 	for _, place := range opened {
-		if _, ok := g.sources.Locations.Match(place.Path, sensitivepath.ModeRead); ok {
+		if _, ok := g.sources.Locations.Match(place.Path, sensitivepath.ModeRead); ok || protectedpath.IsPublicKeyFile(place.Path) {
 			special = append(special, place)
 		}
 	}
@@ -140,7 +144,7 @@ func (f *foundFiles) special(path, named string) bool {
 		f.places[dir] = place
 		f.mu.Unlock()
 	}
-	if place.refused || place.locations.Match(path) {
+	if place.refused || place.locations.Match(path) || protectedpath.IsPublicKeyFile(path) {
 		return true
 	}
 	for _, root := range place.below {
