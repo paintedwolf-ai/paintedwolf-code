@@ -116,23 +116,10 @@ func (r *Reader) Bind(readers *recordrelations.Readers) {
 	if readers == nil {
 		return
 	}
-	readers.GitCommits = narrowable("git_commits", r.Commits, "sha")
-	readers.GitCommitFiles = narrowable("git_commit_files", r.CommitFiles, "sha", "path")
-	readers.GitRefs = narrowable("git_refs", r.Refs, "name")
-	// Status names its own filter: Git lists every changed path whatever the
-	// filter, so only the limit on rows is one that a filter avoids.
+	readers.GitCommits = r.Commits
+	readers.GitCommitFiles = r.CommitFiles
+	readers.GitRefs = r.Refs
 	readers.GitStatus = r.Status
-}
-
-// narrowable names the filters that let read finish within its work limit.
-func narrowable[R any](relation recordrelations.Name, read func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error), columns ...string) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
-	return func(ctx context.Context, req recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
-		rows, gaps, err := read(ctx, req)
-		if errors.Is(err, ErrWorkBudget) {
-			err = workLimit(relation, req, columns...)
-		}
-		return rows, gaps, err
-	}
 }
 
 func workLimit(relation recordrelations.Name, req recordrelations.Request, columns ...string) error {

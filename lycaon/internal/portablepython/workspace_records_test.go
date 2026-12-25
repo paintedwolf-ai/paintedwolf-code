@@ -511,3 +511,93 @@ except sqlite3.DatabaseError as e:
 		t.Fatalf("expected exactly 1 delivered row before revocation, got %d", resp.Workspace.Rows)
 	}
 }
+
+// TestWorkspaceRecordsWarnsForEachIncompleteReason verifies that Python warns
+// for every distinct incomplete reason code reached during one execution—both
+// row-by-row and all-at-once, and even when a later arm yields no rows—while
+// keeping cursor.incomplete as a plain boolean flag.
+func TestWorkspaceRecordsWarnsForEachIncompleteReason(t *testing.T) {
+	svc := requireRecordsGuestService(t)
+	broker := &recordsGuestBroker{
+		recordsReaders: &recordrelations.Readers{},
+		rootReaders: &recordrelations.Readers{
+			GitCommits: func(context.Context, recordrelations.Request) ([]recordrelations.GitCommitsRow, []recordrelations.Incomplete, error) {
+				return []recordrelations.GitCommitsRow{
+					{Sha: "c1", AuthorTime: "2026-12-20T00:00:00Z", CommitTime: "2026-12-20T00:00:00Z", Subject: "first", ParentCount: 0},
+				}, []recordrelations.Incomplete{{Reason: recordrelations.ReasonShallowHistory, Subject: "r1", Count: 1}}, nil
+			},
+			GitRefs: func(_ context.Context, req recordrelations.Request) ([]recordrelations.GitRefsRow, []recordrelations.Incomplete, error) {
+				if req.Equal["name"] == "missing" {
+					return nil, []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: "r1", Count: 1}}, nil
+				}
+				return []recordrelations.GitRefsRow{
+					{Name: "refs/heads/main", Kind: "branch", Sha: "c1", IsHead: 1},
+				}, []recordrelations.Incomplete{{Reason: recordrelations.ReasonLedgerUnavailable, Subject: "r1", Count: 1}}, nil
+			},
+		},
+		reach: &recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: recordrelations.Topology{SessionID: "s1"}},
+	}
+
+	rootDir := t.TempDir()
+	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
+
+	code := `import os, sqlite3, warnings
+from pathlib import Path
+db_dir = Path(os.environ["db"])
+conn = sqlite3.connect(db_dir / "root.db")
+cur = conn.cursor()
+
+cases = [
+    ("row_two_rows", "SELECT sha FROM git_commits UNION ALL SELECT name FROM git_refs", False, ("shallow_history", "ledger_unavailable"), [("c1",), ("refs/heads/main",)]),
+    ("all_two_rows", "SELECT sha FROM git_commits UNION ALL SELECT name FROM git_refs", True, ("shallow_history", "ledger_unavailable"), [("c1",), ("refs/heads/main",)]),
+    ("row_empty_second", "SELECT sha FROM git_commits UNION ALL SELECT name FROM git_refs WHERE name = 'missing'", False, ("shallow_history", "budget"), [("c1",)]),
+    ("all_empty_second", "SELECT sha FROM git_commits UNION ALL SELECT name FROM git_refs WHERE name = 'missing'", True, ("shallow_history", "budget"), [("c1",)]),
+]
+
+for label, sql, all_at_once, want_reasons, want_rows in cases:
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        cur.execute(sql)
+        if all_at_once:
+            rows = cur.fetchall()
+        else:
+            rows = []
+            while True:
+                row = cur.fetchone()
+                if row is None:
+                    break
+                rows.append(row)
+    assert type(cur.incomplete) is bool and cur.incomplete is True, f"{label}: incomplete={cur.incomplete!r}"
+    assert rows == want_rows, f"{label}: rows={rows!r}, want {want_rows!r}"
+    msgs = [str(w.message) for w in seen if w.category is sqlite3.PartialResultWarning]
+    for code in want_reasons:
+        hits = sum(1 for m in msgs if code in m)
+        assert hits == 1, f"{label}: reason {code!r} warned {hits} times in {msgs!r}"
+    print(f"OK {label} {len(msgs)}")
+`
+	resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
+		RawArgs: map[string]any{"code": code},
+		CallID:  "records-incomplete-reasons", Actor: "coordinator", View: "primary", Surface: "agent",
+		Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
+		Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
+			return Databases{
+				Namespace:   "db",
+				Order:       []string{"records.db", "root.db"},
+				Roots:       map[string]string{"records.db": "records.db", "root.db": "root.db"},
+				Broker:      broker,
+				Budget:      p,
+				Refusal:     testGuestRefusalToken,
+				RefusalCode: testGuestRefusalCode,
+			}, nil
+		}},
+	})
+	testutil.FailErr(t, "execute incomplete reasons guest", err)
+	if resp.ExitCode != 0 || !resp.CleanCompletion {
+		t.Fatalf("incomplete reasons guest: exit=%d clean=%v stdout=%q stderr=%q", resp.ExitCode, resp.CleanCompletion, resp.Stdout, resp.Stderr)
+	}
+	for _, want := range []string{"OK row_two_rows", "OK all_two_rows", "OK row_empty_second", "OK all_empty_second"} {
+		if !strings.Contains(resp.Stdout, want) {
+			t.Fatalf("missing %q in stdout=%q stderr=%q", want, resp.Stdout, resp.Stderr)
+		}
+	}
+}

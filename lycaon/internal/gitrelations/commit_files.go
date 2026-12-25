@@ -3,6 +3,7 @@ package gitrelations
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -89,7 +90,7 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 		if !reachable {
 			return nil, gaps, nil
 		}
-		diff, unreadable, err := r.diffCommitFiles(ctx, repo.Root, subPrefix, sha, pathFilter, hasPathFilter)
+		diff, unreadable, err := r.diffCommitFiles(ctx, repo.Root, subPrefix, sha, pathFilter, hasPathFilter, req)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -121,6 +122,9 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 	}
 	out, code, err := r.runBounded(ctx, repo.Root, revArgs)
 	if err != nil {
+		if errors.Is(err, ErrWorkBudget) {
+			return nil, nil, workLimit("git_commit_files", req, "sha", "path")
+		}
 		if isFatalError(ctx, err) {
 			return nil, nil, err
 		}
@@ -141,7 +145,7 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 	}
 	shas := strings.Fields(string(out))
 	if len(shas) > r.cfg.MaxCommitFilesWork {
-		return nil, nil, ErrWorkBudget
+		return nil, nil, workLimit("git_commit_files", req, "sha", "path")
 	}
 
 	var all []recordrelations.GitCommitFilesRow
@@ -159,9 +163,12 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 			continue
 		}
 		if err := r.chargeCommit(ctx); err != nil {
+			if errors.Is(err, ErrWorkBudget) {
+				return nil, nil, workLimit("git_commit_files", req, "sha", "path")
+			}
 			return nil, nil, err
 		}
-		diff, unreadable, err := r.diffCommitFiles(ctx, repo.Root, subPrefix, sha, pathFilter, hasPathFilter)
+		diff, unreadable, err := r.diffCommitFiles(ctx, repo.Root, subPrefix, sha, pathFilter, hasPathFilter, req)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -197,7 +204,7 @@ type numstatEntry struct {
 	deleted int64
 }
 
-func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, pathFilter string, hasPathFilter bool) (commitDiff, bool, error) {
+func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, pathFilter string, hasPathFilter bool, req recordrelations.Request) (commitDiff, bool, error) {
 	// Never pass a destination pathspec before -M -C rename/copy detection:
 	// excluding the source path turns renames into additions and alters
 	// old_path and line counts. Use `git log -1 --first-parent -m --format=`
@@ -274,6 +281,9 @@ func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, 
 		})
 	}
 	if err := r.chargeCommitFiles(ctx, len(diff.rows)); err != nil {
+		if errors.Is(err, ErrWorkBudget) {
+			return commitDiff{}, false, workLimit("git_commit_files", req, "sha", "path")
+		}
 		return commitDiff{}, false, err
 	}
 	return diff, false, nil

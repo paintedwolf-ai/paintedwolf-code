@@ -176,13 +176,24 @@ class _Cursor(_Resource):
         self._received = _deque()
         self.description = None
         self.incomplete = False
+        self._warned_reasons = set()
 
     def _note(self, reply):
-        if reply.get("incomplete") and not self.incomplete:
-            self.incomplete = True
-            reasons = ", ".join(reply.get("incomplete_reasons", ()))
-            _warnings.warn(f"Incomplete rows ({reasons}). A missing row does not prove absence." if reasons else
-                           "Incomplete rows. A missing row does not prove absence. Read coverage for the reason.",
+        if not reply.get("incomplete"):
+            return
+        first = not self.incomplete
+        self.incomplete = True
+        fresh = []
+        for reason in reply.get("incomplete_reasons", ()):
+            if reason not in self._warned_reasons:
+                self._warned_reasons.add(reason)
+                fresh.append(reason)
+        if fresh:
+            reasons = ", ".join(fresh)
+            _warnings.warn(f"Incomplete rows ({reasons}). A missing row does not prove absence.",
+                           PartialResultWarning, skip_file_prefixes=(__file__,))
+        elif first:
+            _warnings.warn("Incomplete rows. A missing row does not prove absence. Read coverage for the reason.",
                            PartialResultWarning, skip_file_prefixes=(__file__,))
 
     def execute(self, sql, parameters=()):
@@ -203,6 +214,7 @@ class _Cursor(_Resource):
         self._received.clear()
         self.description = None
         self.incomplete = False
+        self._warned_reasons.clear()
         result = _request("execute", connection=self.connection._id, sql=sql, **args)
         self.connection._cursor = self
         self._id = result.get("cursor")

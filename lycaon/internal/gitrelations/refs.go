@@ -3,6 +3,7 @@ package gitrelations
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -87,6 +88,9 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 
 	out, code, err := r.runBounded(ctx, repo.Root, args)
 	if err != nil {
+		if errors.Is(err, ErrWorkBudget) {
+			return nil, nil, workLimit("git_refs", req, "name")
+		}
 		if isFatalError(ctx, err) {
 			return nil, nil, err
 		}
@@ -111,7 +115,7 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 		rows = slices.DeleteFunc(rows, func(row recordrelations.GitRefsRow) bool { return row.Name != nameFilter })
 	}
 	if len(rows) > r.cfg.MaxRefs {
-		return nil, nil, ErrWorkBudget
+		return nil, nil, workLimit("git_refs", req, "name")
 	}
 	if malformed {
 		gaps = append(gaps, recordrelations.Incomplete{
@@ -123,7 +127,7 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 
 	if !hasNameFilter && view.detached && view.tipSHA != "" {
 		if len(rows) >= r.cfg.MaxRefs {
-			return nil, nil, ErrWorkBudget
+			return nil, nil, workLimit("git_refs", req, "name")
 		}
 		rows = append(rows, recordrelations.GitRefsRow{
 			RootId: r.cfg.RootID,

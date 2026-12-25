@@ -268,6 +268,231 @@ func TestBoundedAcquisitionAndBudgets(t *testing.T) {
 	})
 }
 
+// Every work limit on every Git relation either names filters that literally
+// make the query succeed when added, or suggests nothing when no filter helps.
+func TestEveryWorkLimitAdviceSucceedsWhenFollowedLiterally(t *testing.T) {
+	runSQL := func(t *testing.T, cfg gitrelations.Config, sql string) (string, error) {
+		t.Helper()
+		readers := &recordrelations.Readers{}
+		gitrelations.NewReader(cfg).Bind(readers)
+		var stdout, stderr bytes.Buffer
+		_, err := shell.Run(t.Context(), shell.Invocation{
+			Args:   []string{"-readonly", "root.db", sql},
+			Stdout: &stdout,
+			Stderr: &stderr,
+			Broker: &testRootBroker{roots: map[string]*testRootEntry{"root.db": {rootID: cfg.RootID, readers: readers}}},
+			Budget: testBudget{},
+		})
+		return strings.TrimSpace(stdout.String()), err
+	}
+
+	assertLimit := func(t *testing.T, cfg gitrelations.Config, sql string, rel recordrelations.Name, wantFilters []string, filterValues map[string]string) {
+		t.Helper()
+		_, err := runSQL(t, cfg, sql)
+		if shell.Kind(err) != shell.BudgetExceeded {
+			t.Fatalf("%s: kind=%q (%v), want %q", sql, shell.Kind(err), err, shell.BudgetExceeded)
+		}
+		limit, hasLimit := errors.AsType[*recordrelations.WorkLimitError](err)
+		if len(wantFilters) == 0 {
+			if hasLimit && len(limit.NarrowBy) > 0 {
+				t.Fatalf("%s: suggested filters %v, want none", sql, limit.NarrowBy)
+			}
+			return
+		}
+		if !hasLimit || limit.Relation != rel || !slices.Equal(limit.NarrowBy, wantFilters) {
+			t.Fatalf("%s: limit=%+v (%v), want relation=%s filters=%v", sql, limit, err, rel, wantFilters)
+		}
+		conj := " WHERE "
+		if strings.Contains(strings.ToUpper(sql), " WHERE ") {
+			conj = " AND "
+		}
+		for _, col := range limit.NarrowBy {
+			val, ok := filterValues[col]
+			if !ok {
+				t.Fatalf("missing test filter value for %s", col)
+			}
+			narrowed := sql + conj + col + " = '" + val + "'"
+			out, err := runSQL(t, cfg, narrowed)
+			if err != nil {
+				t.Fatalf("following advice %q failed: %v", narrowed, err)
+			}
+			if out == "" {
+				t.Fatalf("following advice %q returned no rows", narrowed)
+			}
+		}
+	}
+
+	t.Run("git_commits_limits_suggest_nothing", func(t *testing.T) {
+		repoDir := t.TempDir()
+		runGitFixture(t, repoDir, "init")
+		writeFixtureFile(t, filepath.Join(repoDir, "a.txt"), []byte("a\n"))
+		runGitFixture(t, repoDir, "add", "a.txt")
+		runGitFixture(t, repoDir, "commit", "-m", strings.Repeat("x", 400))
+		sha := runGitFixture(t, repoDir, "rev-parse", "HEAD")
+
+		// Output byte cap on pinned sha: no filter lowers a single commit's log.
+		assertLimit(t, gitrelations.Config{
+			RootID: "r1", RootDir: repoDir, MaxOutputBytes: 120,
+		}, "SELECT sha FROM git_commits WHERE sha = '"+sha+"'", "git_commits", nil, nil)
+
+		// Per-statement commit work cap on pinned sha in a join: no filter helps.
+		for i := range 3 {
+			writeFixtureFile(t, filepath.Join(repoDir, "a.txt"), fmt.Appendf(nil, "%d\n", i))
+			runGitFixture(t, repoDir, "add", "a.txt")
+			runGitFixture(t, repoDir, "commit", "-m", fmt.Sprintf("c%d", i))
+		}
+		assertLimit(t, gitrelations.Config{
+			RootID: "r1", RootDir: repoDir, MaxCommitFilesWork: 2,
+		}, "SELECT c2.sha FROM git_commits c1 CROSS JOIN git_commits c2 ON c2.sha = c1.sha", "git_commits", nil, nil)
+	})
+
+	t.Run("git_commit_files_limits", func(t *testing.T) {
+		repoDir := t.TempDir()
+		runGitFixture(t, repoDir, "init")
+		writeFixtureFile(t, filepath.Join(repoDir, "rare.txt"), []byte("rare\n"))
+		runGitFixture(t, repoDir, "add", "rare.txt")
+		runGitFixture(t, repoDir, "commit", "-m", "rare commit")
+		rareSHA := runGitFixture(t, repoDir, "rev-parse", "HEAD")
+
+		for i := range 8 {
+			writeFixtureFile(t, filepath.Join(repoDir, "common.txt"), fmt.Appendf(nil, "%d\n", i))
+			runGitFixture(t, repoDir, "add", "common.txt")
+			runGitFixture(t, repoDir, "commit", "-m", fmt.Sprintf("common %d", i))
+		}
+		commonSHA := runGitFixture(t, repoDir, "rev-parse", "HEAD")
+
+		// Unpinned MaxCommitFilesWork -> sha or path both succeed.
+		assertLimit(t, gitrelations.Config{
+			RootID: "r1", RootDir: repoDir, MaxCommitFilesWork: 2,
+		}, "SELECT path FROM git_commit_files", "git_commit_files", []string{"sha", "path"}, map[string]string{
+			"sha": rareSHA, "path": "rare.txt",
+		})
+
+		// Path-filtered MaxCommitFilesWork -> only sha remains and succeeds.
+		assertLimit(t, gitrelations.Config{
+			RootID: "r1", RootDir: repoDir, MaxCommitFilesWork: 2,
+		}, "SELECT path FROM git_commit_files WHERE path = 'common.txt'", "git_commit_files", []string{"sha"}, map[string]string{
+			"sha": commonSHA,
+		})
+
+		// Unpinned rev-list MaxOutputBytes -> sha or path both succeed.
+		assertLimit(t, gitrelations.Config{
+			RootID: "r1", RootDir: repoDir, MaxOutputBytes: 200,
+		}, "SELECT path FROM git_commit_files", "git_commit_files", []string{"sha", "path"}, map[string]string{
+			"sha": rareSHA, "path": "rare.txt",
+		})
+
+		// Unpinned MaxCommitFileRows -> sha or path both succeed.
+		assertLimit(t, gitrelations.Config{
+			RootID: "r1", RootDir: repoDir, MaxCommitFileRows: 3,
+		}, "SELECT path FROM git_commit_files", "git_commit_files", []string{"sha", "path"}, map[string]string{
+			"sha": rareSHA, "path": "rare.txt",
+		})
+
+		// Pinned sha in a join hitting MaxCommitFilesWork -> no filter helps.
+		assertLimit(t, gitrelations.Config{
+			RootID: "r1", RootDir: repoDir, MaxCommitFilesWork: 2,
+		}, "SELECT f.path FROM git_commits c CROSS JOIN git_commit_files f ON f.sha = c.sha", "git_commit_files", nil, nil)
+
+		// Single large commit: MaxCommitFileRows suggests path (and succeeds),
+		// while MaxOutputBytes on Git's diff output suggests nothing.
+		largeDir := t.TempDir()
+		runGitFixture(t, largeDir, "init")
+		for i := range 20 {
+			writeFixtureFile(t, filepath.Join(largeDir, fmt.Sprintf("long_filename_%02d.txt", i)), []byte("body\n"))
+		}
+		runGitFixture(t, largeDir, "add", ".")
+		runGitFixture(t, largeDir, "commit", "-m", "many files")
+		largeSHA := runGitFixture(t, largeDir, "rev-parse", "HEAD")
+
+		assertLimit(t, gitrelations.Config{
+			RootID: "r1", RootDir: largeDir, MaxCommitFileRows: 3,
+		}, "SELECT path FROM git_commit_files WHERE sha = '"+largeSHA+"'", "git_commit_files", []string{"path"}, map[string]string{
+			"path": "long_filename_01.txt",
+		})
+
+		assertLimit(t, gitrelations.Config{
+			RootID: "r1", RootDir: largeDir, MaxOutputBytes: 120,
+		}, "SELECT path FROM git_commit_files WHERE sha = '"+largeSHA+"'", "git_commit_files", nil, nil)
+
+		assertLimit(t, gitrelations.Config{
+			RootID: "r1", RootDir: largeDir, MaxOutputBytes: 120,
+		}, "SELECT path FROM git_commit_files", "git_commit_files", nil, nil)
+	})
+
+	t.Run("git_refs_limits", func(t *testing.T) {
+		repoDir := t.TempDir()
+		runGitFixture(t, repoDir, "init")
+		writeFixtureFile(t, filepath.Join(repoDir, "a.txt"), []byte("a\n"))
+		runGitFixture(t, repoDir, "add", "a.txt")
+		runGitFixture(t, repoDir, "commit", "-m", "init")
+		for i := range 6 {
+			runGitFixture(t, repoDir, "branch", fmt.Sprintf("branch-name-%02d", i))
+		}
+
+		// MaxRefs -> name succeeds.
+		assertLimit(t, gitrelations.Config{
+			RootID: "r1", RootDir: repoDir, MaxRefs: 2,
+		}, "SELECT name FROM git_refs", "git_refs", []string{"name"}, map[string]string{
+			"name": "refs/heads/branch-name-01",
+		})
+
+		// MaxOutputBytes on for-each-ref -> name succeeds.
+		assertLimit(t, gitrelations.Config{
+			RootID: "r1", RootDir: repoDir, MaxOutputBytes: 180,
+		}, "SELECT name FROM git_refs", "git_refs", []string{"name"}, map[string]string{
+			"name": "refs/heads/branch-name-01",
+		})
+
+		// Detached HEAD synthetic row hitting MaxRefs -> name = 'HEAD' succeeds.
+		sha := runGitFixture(t, repoDir, "rev-parse", "HEAD")
+		runGitFixture(t, repoDir, "checkout", "--detach", sha)
+		assertLimit(t, gitrelations.Config{
+			RootID: "r1", RootDir: repoDir, MaxRefs: 7,
+		}, "SELECT name FROM git_refs", "git_refs", []string{"name"}, map[string]string{
+			"name": "HEAD",
+		})
+	})
+
+	t.Run("git_status_limits", func(t *testing.T) {
+		repoDir := t.TempDir()
+		runGitFixture(t, repoDir, "init")
+		writeFixtureFile(t, filepath.Join(repoDir, "base.txt"), []byte("base\n"))
+		runGitFixture(t, repoDir, "add", "base.txt")
+		runGitFixture(t, repoDir, "commit", "-m", "base")
+		for i := range 15 {
+			writeFixtureFile(t, filepath.Join(repoDir, fmt.Sprintf("dirty_status_file_%02d.txt", i)), []byte("dirty\n"))
+		}
+
+		// MaxStatusEntries on working tree entries -> path succeeds.
+		assertLimit(t, gitrelations.Config{
+			RootID: "r1", RootDir: repoDir, MaxStatusEntries: 2,
+		}, "SELECT path FROM git_status", "git_status", []string{"path"}, map[string]string{
+			"path": "dirty_status_file_01.txt",
+		})
+
+		// MaxStatusEntries on editor drafts -> path succeeds.
+		draftDir := t.TempDir()
+		runGitFixture(t, draftDir, "init")
+		writeFixtureFile(t, filepath.Join(draftDir, "base.txt"), []byte("base\n"))
+		runGitFixture(t, draftDir, "add", "base.txt")
+		runGitFixture(t, draftDir, "commit", "-m", "base")
+		assertLimit(t, gitrelations.Config{
+			RootID: "r1", RootDir: draftDir, MaxStatusEntries: 2,
+			DraftPaths: func(context.Context) (map[string]bool, error) {
+				return map[string]bool{"d1.txt": true, "d2.txt": true, "d3.txt": true}, nil
+			},
+		}, "SELECT path FROM git_status", "git_status", []string{"path"}, map[string]string{
+			"path": "d1.txt",
+		})
+
+		// MaxOutputBytes on git status output -> no filter helps.
+		assertLimit(t, gitrelations.Config{
+			RootID: "r1", RootDir: repoDir, MaxOutputBytes: 120,
+		}, "SELECT path FROM git_status", "git_status", nil, nil)
+	})
+}
+
 // A join answers from one tip and spends one budget, however many reads SQLite
 // turns it into. The next statement starts again.
 func TestJoinedStatementSharesTipAndBudget(t *testing.T) {

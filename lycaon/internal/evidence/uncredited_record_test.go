@@ -44,7 +44,7 @@ func TestResolveUncreditedCitationScopingAndReach(t *testing.T) {
 	}
 
 	// Later successful credited delivery clears the earlier uncredited read.
-	RecordCreditedRecord(sess, "messages", "m1")
+	RecordCreditedRecord(sess, RecordKey{Relation: "messages", RecordID: "m1"})
 	if got, ok := ResolveUncreditedCitation(sess, 1, []string{"command#4"}, func(string, string) bool { return true }); ok {
 		t.Fatalf("credited messages should clear prior uncredited read, got %+v", got)
 	}
@@ -78,5 +78,51 @@ func TestResolveUncreditedCitationScopingAndReach(t *testing.T) {
 	got, ok = ResolveUncreditedCitation(sess, 2, []string{"record:messages/m2"}, func(string, string) bool { return true })
 	if !ok || got.Reason != "cut" || got.Relation != "messages" {
 		t.Fatalf("exact record pin: got %+v ok=%v", got, ok)
+	}
+}
+
+func TestUncreditedRecordKeyIncludesRootID(t *testing.T) {
+	const sess = "uncredited-root-key-test"
+	ClearUncreditedRecords(sess)
+	t.Cleanup(func() { ClearUncreditedRecords(sess) })
+
+	for _, tc := range []struct {
+		name  string
+		first string
+		other string
+	}{
+		{name: "r1_then_r2", first: "r1", other: "r2"},
+		{name: "r2_then_r1", first: "r2", other: "r1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ClearUncreditedRecords(sess)
+			for _, rootID := range []string{tc.first, tc.other} {
+				RecordUncreditedRecord(sess, UncreditedRecordEntry{
+					Relation:     "source_changes",
+					EvidenceKind: "source",
+					Reason:       "aggregated",
+					DirectQuery:  "query-" + rootID,
+					RootID:       rootID,
+					ProgramID:    "prog-multi",
+					Turn:         1,
+				})
+			}
+			BindUncreditedCommandHandle(sess, "prog-multi", "command#1")
+
+			if got, ok := ResolveUncreditedCitation(sess, 1, []string{"command#1"}, func(string, string) bool { return true }); ok {
+				t.Fatalf("two folders behind one handle must not offer a single query, got %+v", got)
+			}
+
+			// Crediting one folder clears only that folder's uncredited entry.
+			RecordCreditedRecord(sess, RecordKey{Relation: "source_changes", RootID: tc.first, RecordID: "e-" + tc.first + "/1"})
+			gotRoot := ""
+			got, ok := ResolveUncreditedCitation(sess, 1, []string{"command#1"}, func(_, rootID string) bool {
+				gotRoot = rootID
+				return true
+			})
+			if !ok || got.Reason != "aggregated" || gotRoot != tc.other || got.DirectQuery != "query-"+tc.other {
+				t.Fatalf("after crediting %s: got %+v root=%q ok=%v, want %s", tc.first, got, gotRoot, ok, tc.other)
+			}
+		})
 	}
 }

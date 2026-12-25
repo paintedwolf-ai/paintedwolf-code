@@ -89,6 +89,64 @@ func TestAttachedRootsRecordsAreTheirOwnRoots(t *testing.T) {
 	if got, _ := uncredited(`SELECT count(*) FROM (SELECT path FROM main.source_changes UNION ALL SELECT path FROM two.source_changes)`); got.DirectQuery != "" {
 		t.Fatalf("a read of two roots offered the query of one: %q", got.DirectQuery)
 	}
+
+	// Two statements over two folders in one command (in either order) must keep
+	// both folders distinct, offer no single query while both remain uncredited,
+	// and retain the other folder's note after a credited read in one folder.
+	for _, tc := range []struct {
+		name        string
+		twoCounts   string
+		creditOne   string
+		wantRoot    string
+		wantPin     string
+		wantCredit  string
+	}{
+		{
+			name:       "main_then_two_credit_main",
+			twoCounts:  `SELECT count(*) FROM main.source_changes; SELECT count(*) FROM two.source_changes`,
+			creditOne:  `SELECT epoch, seq, path FROM main.source_changes`,
+			wantCredit: "record:source_changes/e-r1/1",
+			wantRoot:   "r2",
+			wantPin:    "record:source_changes/e-r2/1",
+		},
+		{
+			name:       "two_then_main_credit_two",
+			twoCounts:  `SELECT count(*) FROM two.source_changes; SELECT count(*) FROM main.source_changes`,
+			creditOne:  `SELECT epoch, seq, path FROM two.source_changes`,
+			wantCredit: "record:source_changes/e-r2/1",
+			wantRoot:   "r1",
+			wantPin:    "record:source_changes/e-r1/1",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			evidence.ClearUncreditedRecords(f.Session)
+			out, delivered := runRecordsCommand(t, f, attach+tc.twoCounts+`"`)
+			if len(delivered) != 0 {
+				t.Fatalf("%s delivered %+v, want no credit", tc.twoCounts, delivered)
+			}
+			evidence.BindUncreditedCommandHandle(f.Session, out.ProgramID, "command#1")
+			if got, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string, string) bool { return true }); ok {
+				t.Fatalf("two statements over two folders must not offer a single query, got %+v", got)
+			}
+
+			_, credited := runRecordsCommand(t, f, attach+tc.creditOne+`"`)
+			if len(credited) != 1 || credited[0].SourceDelivery == nil || credited[0].SourceDelivery.Source.SourceID != tc.wantCredit {
+				t.Fatalf("credited read delivered %+v, want %s", credited, tc.wantCredit)
+			}
+
+			remainingRoot := ""
+			got, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(_, rootID string) bool {
+				remainingRoot = rootID
+				return true
+			})
+			if !ok || got.Reason != "aggregated" || remainingRoot != tc.wantRoot || got.DirectQuery == "" {
+				t.Fatalf("after crediting one folder: got %+v root=%q ok=%v, want %s", got, remainingRoot, ok, tc.wantRoot)
+			}
+			if _, delivered := runRecordsCommand(t, f, got.DirectQuery); len(delivered) != 1 || delivered[0].SourceDelivery == nil || delivered[0].SourceDelivery.Source.SourceID != tc.wantPin {
+				t.Fatalf("offered query %q delivered %+v, want %s", got.DirectQuery, delivered, tc.wantPin)
+			}
+		})
+	}
 }
 
 // Status 3 names the reason, and the table that lists the gaps when this
