@@ -117,6 +117,11 @@ func TestNoPragmaChangesTheConnection(t *testing.T) {
 		return values
 	}
 	a := Policy{Schemas: map[string]bool{"main": true, "temp": true}}
+	// The first reading opens the temporary schema, and the first schema lookup
+	// registers the table it reads.
+	state()
+	_, err = a.scope(ctx, c)
+	testutil.FailErr(t, "look up the schemas", err)
 	before := state()
 	refused := 0
 	for _, name := range names {
