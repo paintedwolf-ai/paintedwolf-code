@@ -46,6 +46,121 @@ class CachePayloadTests(unittest.TestCase):
             self.assertEqual(prefixes["ubuntu24", "20261101.1"], prefixes["ubuntu24", "20261102.1"], family)
             self.assertNotEqual(prefixes["ubuntu24", "20261101.1"], prefixes["ubuntu26", "20261101.1"], family)
 
+    def test_ocr_engine_cache_key_binds_platform_and_pin_digest(self):
+        import hashlib
+        import shutil
+        import yaml
+        root = Path(__file__).resolve().parents[3]
+        action = yaml.safe_load((root / ".github/actions/setup-ocrengine/action.yml").read_text())
+        identity = next(step for step in action["runs"]["steps"] if step.get("id") == "identity")
+        pin_rel = Path("lycaon/config/runtime/ocrengine/pin.yaml")
+
+        def run_identity(workspace, arch="X64"):
+            output = workspace / "github-output"
+            env_file = workspace / "github-env"
+            result = subprocess.run(
+                ["bash", "-e", "-c", identity["run"]],
+                cwd=workspace,
+                text=True,
+                capture_output=True,
+                check=False,
+                env={**os.environ, "RUNNER_OS": "Linux", "RUNNER_ARCH": arch,
+                     "GITHUB_WORKSPACE": str(workspace), "GITHUB_OUTPUT": str(output),
+                     "GITHUB_ENV": str(env_file), "OCRENGINE_CACHE_DIR": ""},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+            exported = dict(line.split("=", 1) for line in env_file.read_text().splitlines())
+            return outputs, exported
+
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            (workspace / "scripts").mkdir()
+            shutil.copyfile(root / "scripts/artifact_paths.py", workspace / "scripts/artifact_paths.py")
+            (workspace / pin_rel).parent.mkdir(parents=True)
+            original = (root / pin_rel).read_bytes()
+            (workspace / pin_rel).write_bytes(original)
+            first_out, first_env = run_identity(workspace)
+            expected_sha = hashlib.sha256(original).hexdigest()
+            self.assertEqual(first_out["cache-key"], f"ocrengine-Linux-X64-{expected_sha}")
+            self.assertEqual(first_env["OCRENGINE_CACHE_DIR"], first_out["cache-directory"])
+
+            arm_out, _ = run_identity(workspace, arch="ARM64")
+            self.assertNotEqual(arm_out["cache-key"], first_out["cache-key"])
+
+            (workspace / pin_rel).write_bytes(original + b"\n# changed\n")
+            mutated_out, _ = run_identity(workspace)
+            self.assertNotEqual(mutated_out["cache-key"], first_out["cache-key"])
+
+        build_caches = (root / ".github/workflows/build-caches.yml").read_text()
+        self.assertIn("steps.probe.outputs.ocrengine-cache-hit", build_caches)
+
+    def test_required_inputs_publish_before_speed_caches_with_prune_and_diagnostics(self):
+        import yaml
+        root = Path(__file__).resolve().parents[3]
+        required_actions = {
+            "setup-webkit-atspi-images", "setup-reference-userlands", "setup-opengrep", "setup-ocrengine",
+            "setup-linux-native", "cache-analysis-tools", "cache-notices-tools",
+        }
+        speed_actions = {
+            "cache-go", "cache-modules", "cache-rust", "cache-decide",
+            "cache-generation", "cache-document-core", "cache-release-build", "cache-lint-diagnostics",
+        }
+
+        # Every required action saves first, prunes after (keep=1) by stable prefix, and diagnoses misses.
+        for name in sorted(required_actions):
+            text = (root / f".github/actions/{name}/action.yml").read_text()
+            steps = yaml.safe_load(text)["runs"]["steps"]
+            save_indices = [i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/cache/save@")]
+            prune_indices = [i for i, s in enumerate(steps) if s.get("uses") == "./.github/actions/cache-prune"]
+            self.assertTrue(save_indices, name)
+            self.assertEqual(len(prune_indices), len(save_indices), name)
+            for prune_i, save_i in zip(prune_indices, save_indices):
+                self.assertGreater(prune_i, save_i, name)
+                self.assertEqual(str(steps[prune_i]["with"]["keep"]), "1", name)
+                self.assertNotIn("steps.paths.outputs.", str(steps[prune_i]["with"]["family"]), name)
+            self.assertIn("Required input cache missing:", text, name)
+
+        # No required cache save in build-caches.yml comes after any speed cache save.
+        build_caches = yaml.safe_load((root / ".github/workflows/build-caches.yml").read_text())
+        ver_steps = build_caches["jobs"]["verification"]["steps"]
+        required_save_indices = [
+            i for i, s in enumerate(ver_steps)
+            if (s.get("uses") or "").removeprefix("./.github/actions/") in required_actions
+            and str((s.get("with") or {}).get("save", "")).lower() == "true"
+        ]
+        speed_save_indices = [
+            i for i, s in enumerate(ver_steps)
+            if (s.get("uses") or "").removeprefix("./.github/actions/") in speed_actions
+            and str((s.get("with") or {}).get("save", "")).lower() == "true"
+        ]
+        self.assertTrue(required_save_indices)
+        self.assertTrue(speed_save_indices)
+        self.assertLess(max(required_save_indices), min(speed_save_indices))
+
+        # Inside setup-verification, required setup actions run before the bun speed cache save.
+        setup_ver = yaml.safe_load((root / ".github/actions/setup-verification/action.yml").read_text())["runs"]["steps"]
+        bun_save_i = next(i for i, s in enumerate(setup_ver) if str(s.get("uses", "")).startswith("actions/cache/save@"))
+        for i, s in enumerate(setup_ver):
+            if (s.get("uses") or "").removeprefix("./.github/actions/") in required_actions:
+                self.assertLess(i, bun_save_i)
+
+        # setup-bun disables its unpruned cache everywhere under .github/.
+        for path in [*sorted((root / ".github/workflows").glob("*.yml")),
+                     *sorted((root / ".github/actions").glob("*/action.yml"))]:
+            data = yaml.safe_load(path.read_text())
+            step_lists = [job.get("steps") or [] for job in (data.get("jobs") or {}).values()]
+            if "runs" in data:
+                step_lists.append(data["runs"].get("steps") or [])
+            for steps in step_lists:
+                for step in steps:
+                    if str(step.get("uses", "")).startswith("oven-sh/setup-bun@"):
+                        self.assertEqual(str((step.get("with") or {}).get("no-cache")).lower(), "true", path.name)
+
+        # native-arm64 can prune and usage waits for it.
+        self.assertEqual(set(build_caches["jobs"]["usage"]["needs"]), {"verification", "native-arm64"})
+        self.assertEqual(build_caches["jobs"]["native-arm64"]["permissions"]["actions"], "write")
+
     def test_all_exact_hits_skip_preparation_on_push(self):
         records = {name: dict(active=True, hit="true") for name in ("go", "rust", "analysis")}
         records["release"] = dict(active=False, hit="")
