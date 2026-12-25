@@ -125,7 +125,19 @@ func TestWorkflowAnswerLastsAsLongAsItsCard(t *testing.T) {
 					}
 					anchor := "later"
 					if removed {
-						anchor, want = runstate.AnnouncementMessageID(run.ID, "ask"), 0
+						msgs, err := fx.repositories.Transcript.GetMessages(fx.ctx, fx.sess.ID)
+						testutil.FailErr(t, "read messages", err)
+						var cardID string
+						for _, msg := range msgs {
+							if msg.WorkflowFeedback != nil && msg.WorkflowRunID == run.ID && msg.WorkflowFeedback.PhaseID == "ask" {
+								cardID = msg.ID
+								break
+							}
+						}
+						if cardID == "" {
+							t.Fatal("question card missing from transcript")
+						}
+						anchor, want = cardID, 0
 					}
 					storetest.Rewind(t, fx.repositories.Rewind, fx.sess.ID, anchor)
 					if restarted {

@@ -128,7 +128,11 @@ func (m *Asks) answerWaits(ctx context.Context, sessionID string, ask runstate.C
 		return false, err
 	}
 	if ask.ToolCallID == "" {
-		_, err := m.TranscriptStore.GetMessage(ctx, sessionID, runstate.AnnouncementMessageID(ask.RunID, ask.ID))
+		cardID := ask.CardMessageID
+		if cardID == "" {
+			cardID = runstate.AnnouncementMessageID(ask.RunID, ask.ID)
+		}
+		_, err := m.TranscriptStore.GetMessage(ctx, sessionID, cardID)
 		if errors.Is(err, store.ErrMessageNotFound) {
 			return false, nil
 		}

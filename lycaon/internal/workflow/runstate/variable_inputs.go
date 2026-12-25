@@ -229,7 +229,14 @@ func BuildFeedbackAnnouncement(run *api.WorkflowRun, phaseID string, fb *workflo
 	}
 	vars = CloneVars(vars)
 	vars[marker] = true
+	if messageID != "" {
+		vars[announcementMessageIDVar(phaseID)] = messageID
+	}
 	return vars, &msg
+}
+
+func announcementMessageIDVar(phaseID string) string {
+	return "feedback_announced_message_id:" + phaseID
 }
 
 func RequestPhaseActive(vars map[string]any) bool {

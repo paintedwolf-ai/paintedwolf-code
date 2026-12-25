@@ -45,6 +45,7 @@ type CoordinatorAsk struct {
 	ArtifactIDs    []string                     `json:"artifact_ids,omitempty"`
 	Purpose        string                       `json:"purpose"`
 	ToolCallID     string                       `json:"tool_call_id"`
+	CardMessageID  string                       `json:"card_message_id,omitempty"`
 	InputDigest    string                       `json:"input_digest"`
 	Secret         *workflowdef.SecretInputSpec `json:"secret,omitempty"`
 	SecretVariable string                       `json:"secret_variable,omitempty"`
@@ -84,7 +85,8 @@ func coordinatorAskFromRecord(raw map[string]any) (CoordinatorAsk, bool) {
 		Options: CleanAskOptions(StringSlice(raw["options"])), AllowOther: BoolValue(raw["allow_other"]),
 		ArtifactID: strings.TrimSpace(StringValue(raw["artifact_id"])), ArtifactIDs: CleanAskOptions(StringSlice(raw["artifact_ids"])),
 		Purpose: strings.TrimSpace(StringValue(raw["purpose"])), ToolCallID: strings.TrimSpace(StringValue(raw["tool_call_id"])),
-		InputDigest: strings.TrimSpace(StringValue(raw["input_digest"])), State: CoordinatorAskState(strings.TrimSpace(StringValue(raw["state"]))),
+		CardMessageID: strings.TrimSpace(StringValue(raw["card_message_id"])),
+		InputDigest:   strings.TrimSpace(StringValue(raw["input_digest"])), State: CoordinatorAskState(strings.TrimSpace(StringValue(raw["state"]))),
 		Response: strings.TrimSpace(StringValue(raw["response"])), SecretVariable: strings.TrimSpace(StringValue(raw["secret_variable"])), Choices: CleanAskOptions(StringSlice(raw["choices"])),
 		ResolvedBy: strings.TrimSpace(StringValue(raw["resolved_by"])), ResolvedByPersonID: strings.TrimSpace(StringValue(raw["resolved_by_person_id"])),
 		ClosedReason: strings.TrimSpace(StringValue(raw["closed_reason"])),
@@ -141,6 +143,7 @@ func AnswerWorkflowQuestion(vars map[string]any, runID, key string, answer Coord
 	now := time.Now().UTC()
 	answer.ID, answer.RunID, answer.State, answer.AnsweredAt = key, runID, CoordinatorAskAnswered, &now
 	answer.Prompt, answer.Options, answer.CreatedAt = asked.Prompt, asked.Options, asked.CreatedAt
+	answer.CardMessageID = asked.CardMessageID
 	answer.ResponseType = answer.AnswerType
 	vars = CloneVars(vars)
 	vars[answeredAsksVar] = append(answeredRecords(vars), coordinatorAskRecord(answer))
@@ -155,8 +158,10 @@ func pendingQuestion(vars map[string]any, key string) CoordinatorAsk {
 	asks, _ := vars[bucket].(map[string]any)
 	entry, _ := asks[key].(map[string]any)
 	return CoordinatorAsk{
-		Prompt: strings.TrimSpace(StringValue(entry["prompt"])), Options: StringSlice(entry["options"]),
-		CreatedAt: RequestedAt(vars, bucket, key),
+		Prompt:        strings.TrimSpace(StringValue(entry["prompt"])),
+		Options:       StringSlice(entry["options"]),
+		CardMessageID: strings.TrimSpace(StringValue(vars[announcementMessageIDVar(key)])),
+		CreatedAt:     RequestedAt(vars, bucket, key),
 	}
 }
 
@@ -174,6 +179,9 @@ func coordinatorAskRecord(ask CoordinatorAsk) map[string]any {
 		"state": string(ask.State), "response": ask.Response, "secret_variable": ask.SecretVariable, "choices": append([]string(nil), ask.Choices...),
 		"resolved_by": ask.ResolvedBy, "resolved_by_person_id": ask.ResolvedByPersonID, "closed_reason": ask.ClosedReason,
 		"created_at": ask.CreatedAt.UTC().Format(time.RFC3339Nano),
+	}
+	if ask.CardMessageID != "" {
+		record["card_message_id"] = ask.CardMessageID
 	}
 	if ask.AnswerType != "" {
 		record["answer_type"] = string(ask.AnswerType)

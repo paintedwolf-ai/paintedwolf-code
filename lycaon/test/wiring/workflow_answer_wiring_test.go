@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -52,6 +53,7 @@ func TestAnswerToAWorkflowReachesTheNextModelRequest(t *testing.T) {
 				},
 			}))
 			h := BuildForTest(t, WithLLMClient(recorder))
+			h.Start(t)
 			phase := cell.phase
 			phase.ID, phase.ActivityLabel, phase.Next, phase.AdvanceWhenGateMet = "ask", "Asking", "work", api.AdvanceWhenGateMetAuto
 			h.RegisterManifest(workflowdef.FinalizeManifest(workflowdef.Manifest{
@@ -90,9 +92,11 @@ func TestAnswerToAWorkflowReachesTheNextModelRequest(t *testing.T) {
 				t.Fatalf("answer returned %d: %s", out.Code, out.Body.String())
 			}
 
-			_, err = recorder.AwaitRequest(ctx, prior)
+			waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			_, err = recorder.AwaitRequest(waitCtx, prior)
 			testutil.FailErr(t, "await next model request", err)
-			WaitForSessionIdleGate(t, h, ctx, sess.ID)
+			WaitForSessionIdleGate(t, h, waitCtx, sess.ID)
 			parts := append([]string{cell.question, comment}, cell.answer...)
 			var read strings.Builder
 			for i, request := range recorder.AllRequests()[prior:] {
