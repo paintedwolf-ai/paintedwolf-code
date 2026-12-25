@@ -175,7 +175,7 @@ def pinned_tools(root, tool_names):
 def _resolve_go_tool(root, launcher, environment):
     launcher_path, launcher_sha = _resolved_file_sha256(launcher)
     compiler = environment.get("GOTOOLCHAIN") or analysis_tools.toolchain(root)
-    env = {**environment, "GOTOOLCHAIN": compiler, "GOPROXY": "off", "GOSUMDB": "off"}
+    env = {**environment, "GOTOOLCHAIN": compiler, "GOPROXY": "off"}
     try:
         probe = subprocess.run(
             [launcher_path, "env", "-json", "GOROOT", "GOVERSION", "GOTOOLCHAIN"],
