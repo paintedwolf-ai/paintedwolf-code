@@ -44,8 +44,7 @@ func newOrderedFixture(t *testing.T) (*db.Store, worker.SQLServices, *workerreco
 	svc := &workerops.Service{
 		Reader:           workerops.Reader{Records: records, Jobs: services.Tasks, Decisions: decisions{}},
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
-		Release:          func(context.Context, string) error { return nil },
-		Cancel:           q.Cancel,
+		Held:             q,
 		Agents:           func(string) (bool, bool) { return false, true },
 	}
 	return sqlDB, services, records, svc, coord, child, w.WorkerID
