@@ -91,15 +91,26 @@ func (e *LimitError) Error() string {
 	return fmt.Sprintf("output space of the chat exceeded: %d > %d", e.Observed, e.Maximum)
 }
 
-// ReserveRunning admits working files of a running program.
+// ReserveRunning admits working files of a running program, making room if
+// needed.
 func (s *Space) ReserveRunning(ctx context.Context, bytes int64) (func(), error) {
+	return s.reserveRunning(ctx, bytes, true)
+}
+
+// ReserveFreeRunning admits working files of a running program only from free
+// room, never releasing kept output.
+func (s *Space) ReserveFreeRunning(ctx context.Context, bytes int64) (func(), error) {
+	return s.reserveRunning(ctx, bytes, false)
+}
+
+func (s *Space) reserveRunning(ctx context.Context, bytes int64, allowEvict bool) (func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	most := max(int64(0), s.limits.Total-s.limits.Result-s.limits.Start)
 	if bytes < 0 || s.running+bytes > most {
 		return nil, &LimitError{Maximum: most, Observed: s.running + bytes}
 	}
-	return s.admit(ctx, &s.running, s.limits.Total, bytes, true)
+	return s.admit(ctx, &s.running, s.limits.Total, bytes, allowEvict)
 }
 
 // ReserveText admits text that is cut where the room ends, making room if
@@ -183,15 +194,9 @@ func (s *Space) freeRoom(ctx context.Context, ceiling, reserved int64) error {
 // makeRoom gives up the texts kept longest until the rest fits beside reserved
 // bytes. When giving up all of them would not do, it gives up none.
 func (s *Space) makeRoom(ctx context.Context, ceiling, reserved int64) error {
-	if s.database == nil || s.kept >= 0 && s.kept+reserved <= ceiling {
-		return nil
-	}
-	if err := s.database.QueryRowContext(ctx, keptSQL, s.session).Scan(&s.kept); err != nil {
-		s.kept = -1
-		return fmt.Errorf("count the chat's kept output: %w", err)
-	}
-	if s.kept+reserved <= ceiling {
-		return nil
+	var limit *LimitError
+	if err := s.freeRoom(ctx, ceiling, reserved); err == nil || !errors.As(err, &limit) {
+		return err
 	}
 	if err := s.finishUnfinished(ctx); err != nil {
 		return err

@@ -1099,6 +1099,10 @@ func (a *trackingSpillAdmission) ReserveSpill(_ context.Context, n int64) (func(
 	}, nil
 }
 
+func (a *trackingSpillAdmission) ReserveFreeSpill(ctx context.Context, n int64) (func(), error) {
+	return a.ReserveSpill(ctx, n)
+}
+
 func (a *trackingSpillAdmission) ReserveKept(_ context.Context, _ tooloutput.KeptPart, n int64) (func(), error) {
 	return a.ReserveSpill(context.Background(), n)
 }

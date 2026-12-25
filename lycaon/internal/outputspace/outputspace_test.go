@@ -295,12 +295,19 @@ func TestReserveFreeNeverDeletesKeptOutput(t *testing.T) {
 	testutil.FailErr(t, "free entry within remaining room", err)
 	relEntry()
 
+	relRunning, err := space.ReserveFreeRunning(t.Context(), 40)
+	testutil.FailErr(t, "free running within remaining room", err)
+	relRunning()
+
 	var limit *outputspace.LimitError
 	if _, err := space.ReserveFreeText(t.Context(), 31); !errors.As(err, &limit) {
 		t.Fatalf("ReserveFreeText beyond free room = %v; want *LimitError", err)
 	}
 	if _, err := space.ReserveFreeEntry(t.Context(), 41); !errors.As(err, &limit) {
 		t.Fatalf("ReserveFreeEntry beyond free room = %v; want *LimitError", err)
+	}
+	if _, err := space.ReserveFreeRunning(t.Context(), 41); !errors.As(err, &limit) {
+		t.Fatalf("ReserveFreeRunning beyond free room = %v; want *LimitError", err)
 	}
 	if len(removed) != 0 {
 		t.Fatalf("ReserveFree deleted outputs: %v", removed)

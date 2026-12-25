@@ -29,6 +29,10 @@ func (q *stagingQuota) ReserveSpill(ctx context.Context, n int64) (func(), error
 	return sync.OnceFunc(func() { q.used -= n }), nil
 }
 
+func (q *stagingQuota) ReserveFreeSpill(ctx context.Context, n int64) (func(), error) {
+	return q.ReserveSpill(ctx, n)
+}
+
 func TestRedirectSpoolReleasesAdmissionOnSettlement(t *testing.T) {
 	for _, action := range []string{"publish", "abandon", "limit", "quota", "cancel", "storage", "snapshot"} {
 		t.Run(action, func(t *testing.T) {

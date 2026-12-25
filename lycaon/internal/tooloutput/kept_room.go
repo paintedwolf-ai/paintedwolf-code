@@ -33,66 +33,79 @@ const (
 	codecBlockBytes = 256 << 10
 )
 
-// keptRoom grows with one stream. Its reservations stand for the stored text
-// and its copy until the durable record of the text counts them.
-type keptRoom struct {
-	ctx       context.Context
-	admission KeptAdmission
-	part      KeptPart
-	reserved  int64
-	releases  []func()
+// Room grows a reservation with one file or stream. Room reserved ahead of
+// present bytes comes only from free room; kept output is released only for
+// bytes that are already present.
+type Room struct {
+	ctx         context.Context
+	reserve     func(context.Context, int64) (func(), error)
+	reserveFree func(context.Context, int64) (func(), error)
+	reserved    int64
+	releases    []func()
 }
 
-func newKeptRoom(ctx context.Context, admission KeptAdmission, published bool) (*keptRoom, error) {
-	room := &keptRoom{ctx: ctx, admission: admission, part: KeptEntry}
-	if err := room.reserve(keptFrameBytes(published)); err != nil {
+// NewSpillRoom accounts for one growing working file of a running program.
+func NewSpillRoom(ctx context.Context, admission SpillAdmission) *Room {
+	return &Room{
+		ctx:         ctx,
+		reserve:     admission.ReserveSpill,
+		reserveFree: admission.ReserveFreeSpill,
+	}
+}
+
+func newKeptRoom(ctx context.Context, admission KeptAdmission, published bool) (*Room, error) {
+	part := KeptEntry
+	room := &Room{
+		ctx:         ctx,
+		reserve:     func(ctx context.Context, bytes int64) (func(), error) { return admission.ReserveKept(ctx, part, bytes) },
+		reserveFree: func(ctx context.Context, bytes int64) (func(), error) { return admission.ReserveFreeKept(ctx, part, bytes) },
+	}
+	if err := room.admit(keptFrameBytes(published), room.reserve); err != nil {
 		return nil, err
 	}
 	if published {
-		room.part = KeptText
+		part = KeptText
 	}
 	room.reserved = 0
 	return room, nil
 }
 
-// Grow makes room for text bytes beside the fixed cost of the entry.
-// Room reserved ahead of bytes comes only from free room; kept output is
-// released only for bytes that are already present.
-func (r *keptRoom) Grow(bytes int64) error {
+// Grow makes room for present bytes. Room reserved ahead of bytes comes only
+// from free room; kept output is released only for bytes that are already
+// present.
+func (r *Room) Grow(bytes int64) error {
 	if bytes <= r.reserved {
 		return nil
 	}
 	ahead := max(bytes, min(2*r.reserved, r.reserved+KeptStepBytes), keptFirstStep)
 	if ahead > bytes {
-		if err := r.reserveWith(ahead-r.reserved, r.admission.ReserveFreeKept); err == nil {
+		if err := r.admit(ahead-r.reserved, r.reserveFree); err == nil {
 			return nil
 		}
 	}
-	return r.reserve(bytes - r.reserved)
+	return r.admit(bytes-r.reserved, r.reserve)
 }
 
-func (r *keptRoom) reserve(bytes int64) error {
-	return r.reserveWith(bytes, r.admission.ReserveKept)
-}
-
-func (r *keptRoom) reserveWith(bytes int64, admit func(context.Context, KeptPart, int64) (func(), error)) error {
-	release, err := admit(r.ctx, r.part, bytes)
+func (r *Room) admit(bytes int64, fn func(context.Context, int64) (func(), error)) error {
+	release, err := fn(r.ctx, bytes)
 	if err != nil {
 		return err
 	}
 	if release == nil {
-		return fmt.Errorf("kept output admission returned no release")
+		return fmt.Errorf("output space admission returned no release")
 	}
 	r.reserved += bytes
 	r.releases = append(r.releases, release)
 	return nil
 }
 
-func (r *keptRoom) Close() {
+// Close releases every reservation held by the room.
+func (r *Room) Close() {
 	for _, release := range r.releases {
 		release()
 	}
 	r.releases = nil
+	r.reserved = 0
 }
 
 // RetainedFrameBytes covers the framing and filesystem slack of one stored file.

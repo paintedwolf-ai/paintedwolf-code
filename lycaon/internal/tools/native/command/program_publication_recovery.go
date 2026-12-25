@@ -30,7 +30,7 @@ func (r *ProgramRuntime) RecoverProgramPublications(ctx context.Context, outputD
 			after = key.ProgramID
 		}
 		if len(keys) < batchSize {
-			return recoverReleasingOutputs(ctx, r.Recorder, outputDir, r.sessionOutputs, r.sessionResources)
+			return recoverReleasingOutputs(ctx, r.Recorder, outputDir, r.sessionOutputs)
 		}
 	}
 }
@@ -40,7 +40,6 @@ func recoverReleasingOutputs(
 	recorder *invocation.SQLRecorder,
 	outputDir func(context.Context, string) (string, error),
 	connectOutputs func(context.Context, string, string) (*invocation.ProgramOutputRetention, error),
-	resources func(string) *sessionOutputResources,
 ) error {
 	if recorder == nil {
 		return nil
@@ -55,12 +54,7 @@ func recoverReleasingOutputs(
 			slog.WarnContext(ctx, "releasing command output remains pending", "session_id", sessionID, "error", err)
 			continue
 		}
-		outputs, err := connectOutputs(ctx, sessionID, dir)
-		if err != nil {
-			slog.WarnContext(ctx, "releasing command output remains pending", "session_id", sessionID, "error", err)
-			continue
-		}
-		if err := resources(sessionID).space.Connect(ctx, outputs.Remove); err != nil {
+		if _, err := connectOutputs(ctx, sessionID, dir); err != nil {
 			slog.WarnContext(ctx, "releasing command output remains pending", "session_id", sessionID, "error", err)
 		}
 	}
@@ -107,13 +101,10 @@ func (r *ProgramRuntime) materializeProgramOutputs(ctx context.Context, outputs 
 	}
 }
 
-// streamStepBytes is the room a program stream reserves at a time.
-const streamStepBytes = 1 << 20
-
 // commandStartBytes is what a command may reserve before its first byte of
 // output is kept: a step for each of its streams, and one each for its source
 // and its arguments.
-const commandStartBytes = 2*streamStepBytes + 2*tooloutput.KeptStepBytes
+const commandStartBytes = 4 * tooloutput.KeptStepBytes
 
 // sessionOutputResources is what the outputs of one session share: its space on
 // disk, and the memory that storing and reading them needs.
@@ -133,9 +124,17 @@ func (s *sessionOutputResources) ReserveProgramState(ctx context.Context, n int6
 	return release, err
 }
 
-// ReserveSpill admits the working files of a running program.
+// ReserveSpill admits the working files of a running program, making room if
+// needed.
 func (s *sessionOutputResources) ReserveSpill(ctx context.Context, n int64) (func(), error) {
 	release, err := s.space.ReserveRunning(ctx, n)
+	return release, spaceLimit(err)
+}
+
+// ReserveFreeSpill admits working files of a running program from free room
+// only.
+func (s *sessionOutputResources) ReserveFreeSpill(ctx context.Context, n int64) (func(), error) {
+	release, err := s.space.ReserveFreeRunning(ctx, n)
 	return release, spaceLimit(err)
 }
 

@@ -41,6 +41,10 @@ func (a *outputSpillAccount) ReserveSpill(_ context.Context, n int64) (func(), e
 	return func() { a.held -= n }, nil
 }
 
+func (a *outputSpillAccount) ReserveFreeSpill(ctx context.Context, n int64) (func(), error) {
+	return a.ReserveSpill(ctx, n)
+}
+
 func (a *outputSpillAccount) ReserveKept(ctx context.Context, _ tooloutput.KeptPart, n int64) (func(), error) {
 	return a.ReserveSpill(ctx, n)
 }

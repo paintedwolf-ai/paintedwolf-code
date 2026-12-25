@@ -3,6 +3,7 @@ package search
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -25,6 +26,10 @@ func (q *alignedSpillQuota) ReserveSpill(_ context.Context, n int64) (func(), er
 	q.peak = max(q.peak, q.held)
 	return func() { q.held -= n }, nil
 }
+
+func (q *alignedSpillQuota) ReserveFreeSpill(ctx context.Context, n int64) (func(), error) {
+	return q.ReserveSpill(ctx, n)
+}
 func TestGrepAlignedStdinUsesBoundedSpoolAndReleasesQuota(t *testing.T) {
 	for _, input := range []string{"yes\nno\n", "yes\nno\nx", "yes\nno\nxx"} {
 		h := newHarness(t, nil)
@@ -35,13 +40,15 @@ func TestGrepAlignedStdinUsesBoundedSpoolAndReleasesQuota(t *testing.T) {
 		testutil.FailErr(t, "toolcontract.NewProgramMemory failed", err)
 		h.owners.Revisions.Memory = memory
 		result := h.exec(input, "grep", "-T", "-n", "yes")
+		wantPeak := int64(len(input))
 		if len(input) > 8 {
 			result.refused(t, "aligned spill capacity", "COMMAND_LIMIT_EXCEEDED")
+			wantPeak = 0
 		} else {
 			result.expect(t, "aligned prefixes", "1:\tyes\n", "", 0)
 		}
-		if quota.held != 0 || quota.peak != 8 || memory.InUse() != (toolcontract.ProgramMemoryUsage{}) {
-			t.Fatalf("held spill %d peak %d memory %+v", quota.held, quota.peak, memory.InUse())
+		if quota.held != 0 || quota.peak != wantPeak || memory.InUse() != (toolcontract.ProgramMemoryUsage{}) {
+			t.Fatalf("held spill %d peak %d (want %d) memory %+v", quota.held, quota.peak, wantPeak, memory.InUse())
 		}
 	}
 }
@@ -52,5 +59,64 @@ func TestGrepAlignedStdinRefusesQuotaBeforeReading(t *testing.T) {
 	result := h.exec("yes\n", "grep", "-T", "yes")
 	if !errors.Is(result.err, failure) || result.stdout != "" {
 		t.Fatalf("quota failure escaped %q %v", result.stdout, result.err)
+	}
+}
+
+type evictingAlignedQuota struct {
+	free    int64
+	older   int64
+	held    int64
+	evicted int
+}
+
+func (q *evictingAlignedQuota) ReserveFreeSpill(_ context.Context, n int64) (func(), error) {
+	if q.held+n > q.free {
+		return nil, &toolcontract.ProgramMemoryLimitError{LimitID: "session_spill_bytes", Maximum: q.free, Observed: q.held + n}
+	}
+	q.held += n
+	return func() { q.held -= n }, nil
+}
+
+func (q *evictingAlignedQuota) ReserveSpill(_ context.Context, n int64) (func(), error) {
+	if q.held+n > q.free {
+		if q.older > 0 && q.held+n <= q.free+q.older {
+			q.free += q.older
+			q.older = 0
+			q.evicted++
+		} else {
+			return nil, &toolcontract.ProgramMemoryLimitError{LimitID: "session_spill_bytes", Maximum: q.free, Observed: q.held + n}
+		}
+	}
+	q.held += n
+	return func() { q.held -= n }, nil
+}
+
+func TestGrepAlignedShortPipePreservesOlderOutputAndLargePipeMakesRoom(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		input       string
+		wantEvicted int
+	}{
+		{name: "short_pipe_keeps_older", input: "yes\nno\n", wantEvicted: 0},
+		{name: "large_pipe_evicts_older", input: "yes\n" + strings.Repeat("no\n", 40), wantEvicted: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			quota := &evictingAlignedQuota{free: 64, older: 128 << 10}
+			h.owners.Admission = quota
+			h.owners.overrides = map[string]int64{"spill_bytes": 256 << 10}
+			memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 1 << 20, State: 1 << 20})
+			testutil.FailErr(t, "toolcontract.NewProgramMemory failed", err)
+			h.owners.Revisions.Memory = memory
+
+			result := h.exec(tc.input, "grep", "-T", "-n", "yes")
+			result.expect(t, "aligned prefixes", "1:\tyes\n", "", 0)
+			if quota.evicted != tc.wantEvicted {
+				t.Fatalf("evicted = %d, want %d", quota.evicted, tc.wantEvicted)
+			}
+			if quota.held != 0 {
+				t.Fatalf("leaked running reservation: held=%d", quota.held)
+			}
+		})
 	}
 }

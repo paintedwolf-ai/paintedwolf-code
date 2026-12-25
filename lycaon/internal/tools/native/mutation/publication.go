@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -108,7 +109,7 @@ func (p *Publication) Open(ctx context.Context, destination commandprogram.Outpu
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
 	}
 	return &fileStage{owners: p.Owners, target: target, admission: admission, operator: destination.Redirect.Operator, field: destination.Target,
-		spool: spool, ctx: ctx, maximum: maximum, releases: make([]func(), 0, int(slots)), releaseState: releaseState}, nil
+		spool: spool, ctx: ctx, maximum: maximum, room: tooloutput.NewSpillRoom(ctx, p.Owners.Admission), releaseState: releaseState}, nil
 }
 
 // OpenInput serves a < operand from its pinned published-disk capture. The
@@ -258,8 +259,7 @@ type fileStage struct {
 	ctx          context.Context
 	maximum      int64
 	size         int64
-	held         int64
-	releases     []func()
+	room         *tooloutput.Room
 	releaseState func()
 	settled      bool
 }
@@ -276,14 +276,8 @@ func (s *fileStage) Write(b []byte) (int, error) {
 	if int64(len(b)) > s.maximum-s.size {
 		return 0, tools.CommandLimitExceeded("stream_bytes", s.maximum, s.size+int64(len(b)))
 	}
-	target := min(s.maximum, ((s.size+int64(len(b))+(1<<20)-1)/(1<<20))*(1<<20))
-	if target > s.held {
-		release, err := s.owners.Admission.ReserveSpill(s.ctx, target-s.held)
-		if err != nil {
-			return 0, tools.CommandResourceRejection(err)
-		}
-		s.releases = append(s.releases, release)
-		s.held = target
+	if err := s.room.Grow(s.size + int64(len(b))); err != nil {
+		return 0, tools.CommandResourceRejection(err)
 	}
 	n, err := s.spool.Write(b)
 	s.size += int64(n)
@@ -335,11 +329,9 @@ func (s *fileStage) Abandon(ctx context.Context) error {
 
 func (s *fileStage) close() {
 	_ = s.spool.Close()
-	for _, release := range s.releases {
-		release()
+	if s.room != nil {
+		s.room.Close()
 	}
-	s.releases = nil
-	s.held = 0
 	s.releaseState()
 }
 
