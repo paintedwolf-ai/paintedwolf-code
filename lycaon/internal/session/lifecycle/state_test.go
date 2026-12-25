@@ -32,8 +32,9 @@ func TestCancellationSourcePreservesAttributionAndJoinedFailures(t *testing.T) {
 }
 
 func TestStopAdmissionIsLinearizedPerSessionTree(t *testing.T) {
-	mgr := &State{}
+	mgr := New(nil)
 	first, second := "first", "second"
+	mgr.Know(first, first)
 
 	admitted := make(chan struct{})
 	release := make(chan struct{})

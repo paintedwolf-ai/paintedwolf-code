@@ -54,6 +54,10 @@ func (m *Service) Binding(ctx context.Context, sess *api.Session) (project.Bindi
 		return project.Binding{}, false, nil
 	}
 	chatID := sessiontree.Root(sess)
+	if chatID == "" && sess.ID == "" {
+		// A chat that has not begun has no worktree.
+		return project.Binding{}, false, nil
+	}
 	if chatID == "" {
 		return project.Binding{}, false, fmt.Errorf("session %s names no chat", sess.ID)
 	}

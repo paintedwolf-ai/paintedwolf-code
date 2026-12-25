@@ -63,7 +63,7 @@ func TestCurrentProgressSnapshotUsesRootStoreIndependentlyOfHistory(t *testing.T
 	var previousLabel string
 	for _, historyErr := range []error{nil, errors.New("transcript unavailable")} {
 		sessions.historyErr = historyErr
-		current := state.ForSession(t.Context(), &api.Session{ID: "child", ParentSessionID: "root"})
+		current := state.ForSession(t.Context(), &api.Session{ID: "child", ParentSessionID: "root", RootSessionID: "root"})
 		var snapshot progress.RequestSnapshot
 		testutil.FailErr(t, "decode authoritative snapshot", json.Unmarshal([]byte(current.ProgressSnapshot), &snapshot))
 		expected, err := store.Snapshot(t.Context(), "root")
@@ -93,7 +93,7 @@ func TestEmptyProgressExplicitlyRequiresInitialization(t *testing.T) {
 		TranscriptStore: &progressSessions{},
 		Progress:        progresstest.New(t, "root", "child"),
 	})
-	current := state.ForSession(t.Context(), &api.Session{ID: "child", ParentSessionID: "root"})
+	current := state.ForSession(t.Context(), &api.Session{ID: "child", ParentSessionID: "root", RootSessionID: "root"})
 	var snapshot progress.RequestSnapshot
 	testutil.FailErr(t, "decode empty checklist", json.Unmarshal([]byte(current.ProgressSnapshot), &snapshot))
 	if snapshot.ScopeSessionID != "root" || !snapshot.InitializationRequired || !current.ProgressMissing || len(snapshot.Rows) != 0 {

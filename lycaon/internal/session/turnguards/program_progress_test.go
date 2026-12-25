@@ -19,7 +19,7 @@ type programSessions map[string]*api.Session
 func (s programSessions) Get(_ context.Context, id string) (*api.Session, error) { return s[id], nil }
 
 func TestProgramProgressUsesLiveRootStoreAndWorkerFacts(t *testing.T) {
-	store := programSessions{"parent": {ID: "parent"}, "child": {ID: "child", ParentSessionID: "parent"}}
+	store := programSessions{"parent": {ID: "parent"}, "child": {ID: "child", ParentSessionID: "parent", RootSessionID: "parent"}}
 	owner := progresstest.New(t, "parent", "child")
 	progresstest.SeedRows(t, owner, "parent", progress.RowSpec{Label: "Root task"})
 	progresstest.SeedRows(t, owner, "child", progress.RowSpec{Label: "Child-only task"})
