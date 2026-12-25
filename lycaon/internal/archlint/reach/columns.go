@@ -23,6 +23,7 @@ var (
 	sqlNoise       = regexp.MustCompile(`--[^\n]*|'(?:[^']|'')*'`)
 	sqlName        = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
 	createColumns  = regexp.MustCompile(`(?i)^\s*create\s+table\s+(?:if\s+not\s+exists\s+)?["` + "`" + `]?([a-z_][a-z0-9_]*)["` + "`" + `]?\s*\(`)
+	renameTable    = regexp.MustCompile(`(?i)^\s*alter\s+table\s+["` + "`" + `]?([a-z_][a-z0-9_]*)["` + "`" + `]?\s+rename\s+to\b`)
 	createLayout   = regexp.MustCompile(`(?i)^\s*(?:create\s+(?:virtual\s+)?table|create\s+index|alter\s+table)\b`)
 	tableRule      = regexp.MustCompile(`(?i)^(?:primary|unique|foreign|check|constraint)\b`)
 	enforcedColumn = regexp.MustCompile(`(?i)\b(?:primary\s+key|unique|references)\b`)
@@ -238,6 +239,13 @@ func writeOnlyColumns(schema Schema, unread []archlint.Finding, passes []*pass) 
 	known := map[string]bool{}
 	for _, f := range unread {
 		known[strings.ToLower(f.Key)] = true
+	}
+	for text := range texts {
+		statements(text.text, func(_ int, statement string) {
+			if m := renameTable.FindStringSubmatch(statement); m != nil {
+				known[strings.ToLower(m[1])] = true
+			}
+		})
 	}
 	var out []archlint.Finding
 	for _, c := range columns {

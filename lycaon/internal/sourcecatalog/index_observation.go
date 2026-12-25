@@ -243,7 +243,7 @@ func (w *indexWalk) readObservedIndexNodes(ctx context.Context, dir string, sequ
 	ctx, finishMetadata, err := admitMetadata(ctx, w.store.stores.broker, backgroundwork.Request{
 		Lane: w.store.root.Path, Priority: backgroundwork.PriorityProactive,
 		Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
-	}, w.store.mountedVolumes(), within)
+	}, w.store.volumes.current(w.store.stores, w.store.root.Path), within)
 	if err != nil {
 		return nil, "", err
 	}
