@@ -35,9 +35,11 @@ type fakeEditorDocuments struct {
 	// the text, the way a keystroke between read and apply does.
 	moveOnce func(doc *tools.EditorDocumentText)
 	// alwaysMoved answers every apply as moved.
-	alwaysMoved bool
-	openErr     error
-	dirtyErr    error
+	alwaysMoved      bool
+	unsaved          bool
+	publicationError error
+	openErr          error
+	dirtyErr         error
 }
 
 func (f *fakeEditorDocuments) RememberAgentRead(_ string, sessionID string, document tools.EditorDocumentText) {
@@ -204,6 +206,10 @@ func (f *fakeEditorDocuments) ApplyAgentEdit(_ context.Context, _ string, edit t
 	}
 	doc.Text = edit.Content
 	doc.Revision++
+	if f.unsaved {
+		doc.Dirty = true
+		return tools.EditorDocumentApplied{Document: *doc, Saved: false, HeldVersionID: "held-1", PublicationError: f.publicationError}, nil
+	}
 	doc.Dirty = false
 	return tools.EditorDocumentApplied{Document: *doc, Saved: true}, nil
 }

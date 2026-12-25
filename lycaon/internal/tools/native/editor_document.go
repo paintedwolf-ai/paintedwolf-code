@@ -64,31 +64,20 @@ type landing struct {
 }
 
 // note is the receipt line stating the landing when it was not a plain file
-// write. An unsaved landing says the disk still holds other bytes.
+// write.
 func (l landing) note() string {
 	return strings.TrimSpace(l.change + "\n" + l.publicationNote())
 }
 
 func (l landing) publicationNote() string {
 	switch {
-	case !l.editor:
+	case !l.editor || !l.saved:
 		return ""
-	case l.saved && l.recreated:
+	case l.recreated:
 		return "Applied in the shared editor document and saved; the file had been deleted on disk and this save recreated it."
-	case l.saved:
+	default:
 		return "Applied in the shared editor document and saved."
 	}
-	note := "Applied in the shared editor document, where the person sees it; not saved to disk"
-	if l.publicationError != nil {
-		note += ": publication failed (" + l.publicationError.Error() + ")"
-	} else {
-		note += ": the file changed outside the editor, so the edit waits for the person's merge"
-	}
-	note += ". The file on disk still holds its earlier content, which is what commands and tests read until the document is saved."
-	if l.heldVersionID != "" {
-		note += " The edit is retained as version " + l.heldVersionID + "."
-	}
-	return note
 }
 
 type editorTextProposal struct{ Authored, Reviewed string }
