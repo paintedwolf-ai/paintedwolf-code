@@ -624,6 +624,7 @@ type ApprovalGrant struct {
 	// Opaque id bound to the complete authority and security witness.
 	ID       string                `json:"id"`
 	Scope    ApprovalGrantScope    `json:"scope"`
+	Reach    ApprovalGrantReach    `json:"reach"`
 	Category ApprovalGrantCategory `json:"category"`
 	// Canonical grant subject rendered by kind (same ApprovalSubject shape as checkpoint plans). Secret fingerprints and exact-action digests stay host-only and never cross the wire.
 	Subject ApprovalSubject `json:"subject"`
@@ -636,7 +637,7 @@ type ApprovalGrant struct {
 	Coverage    string `json:"coverage"`
 	ExpiresWhen string `json:"expires_when"`
 	ReaskWhen   string `json:"reask_when"`
-	// Canonical identity of the project a project-scoped lease binds to. Grants group by this, not by folder: attaching, detaching or moving a project's folders never moves or invalidates its saved approvals.
+	// Canonical identity of the project the lease was given in. It binds the lease only when reach is project. Grants group by this, not by folder: attaching, detaching or moving a project's folders never moves or invalidates its saved approvals.
 	ProjectID string `json:"project_id,omitempty"`
 	// A folder the lease was granted from, for display only. Absent for a project with no folders attached.
 	ProjectDir string `json:"project_dir,omitempty"`

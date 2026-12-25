@@ -58,8 +58,7 @@ func (g *RuleApprovalGate) secretFingerprintsCoveredBy(
 		if grant.Category != category {
 			continue
 		}
-		// Device-scoped redactions apply across projects.
-		if grant.Scope != hitl.ApprovalGrantScopeDevice && strings.TrimSpace(grant.ProjectID) != projectID {
+		if !grant.ToDomain().HoldsIn(projectID) {
 			continue
 		}
 		if category == ApprovalCategorySecret && (!secretmatch.RecipientCovered(grant.SecretRecipients, destinationID, surface)) {

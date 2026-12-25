@@ -183,14 +183,9 @@ func trustProviderOffer(providerID, destinationID, label string) hitl.ApprovalGr
 	}
 }
 
-func secretRedactLadder(projectID, projectDir string, fingerprints []secretmatch.SecretFingerprint) []hitl.ApprovalGrantOffer {
-	projectID = strings.TrimSpace(projectID)
-	projectDir = strings.TrimSpace(projectDir)
-	if projectID == "" {
-		return nil
-	}
+func secretRedactLadder(projectID string, fingerprints []secretmatch.SecretFingerprint) []hitl.ApprovalGrantOffer {
 	set, ok := canonicalSecretFingerprintSet(fingerprints)
-	if !ok {
+	if !ok || strings.TrimSpace(projectID) == "" {
 		return nil
 	}
 	// One device-wide redaction option keeps the approval slot stable.
@@ -206,8 +201,7 @@ func secretRedactLadder(projectID, projectDir string, fingerprints []secretmatch
 	offer.Grant = hitl.ApprovalGrant{
 		ID: offer.ID, Scope: hitl.ApprovalGrantScopeDevice,
 		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySecretRedact, Pattern: set.pattern},
-		ProjectID: projectID, ProjectDir: projectDir,
-		Title: offer.Title, Coverage: offer.Coverage, GrantedAt: time.Now().UTC(),
+		Title:     offer.Title, Coverage: offer.Coverage, GrantedAt: time.Now().UTC(),
 		ExpiresWhen: offer.ExpiresWhen, ExpiresAt: &expires, ReaskWhen: offer.ReaskWhen,
 		SecretFingerprints: set.values,
 	}

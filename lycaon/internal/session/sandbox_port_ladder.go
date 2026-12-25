@@ -65,12 +65,14 @@ func portAuthorityLadder(action hitl.ProposedAction, ports []hitl.LocalPort) []h
 				Grant: &grant,
 			})
 		}
+		together := primaryGrant
+		together.Coverage = coverage
 		return hitl.ApprovalGrantOffer{
 			ID:          primaryGrant.ID,
 			Rung:        rung,
 			Scope:       scope,
 			Title:       title,
-			Coverage:    coverage,
+			Coverage:    together.CoverageWithReach(),
 			ExpiresWhen: expiresWhen,
 			ReaskWhen:   reaskWhen,
 			TTLSeconds:  ttlSeconds,

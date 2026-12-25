@@ -1,4 +1,5 @@
-import type { ApprovalGrantCategory } from "../../api/types.ts";
+import type { ApprovalGrantCategory, ApprovalGrantReach } from "../../api/types.ts";
+import { APPROVAL_GRANT_REACH } from "../../api/vocab.generated.ts";
 
 /** Shared labels for lease rows and filters. */
 export const GRANT_KIND_LABELS: Record<ApprovalGrantCategory, string> = {
@@ -36,8 +37,8 @@ export const SAVED_APPROVALS_COPY = {
   revokeElevatedPartial: "Some elevated-access approvals could not be revoked. The remaining approvals are still listed here.",
   revokedNotice: "Saved approval revoked.",
   summaryError: "Could not check all approvals for this chat. Some worker approvals may be missing from this view.",
-  scopeLabel: (scope: "chat" | "project" | "device", projectOnly: boolean) =>
-    scope === "chat" ? "This chat" : scope === "project" ? "This project" : projectOnly ? "Device · This project only" : "Device · Other chats may use this",
+  scopeLabel: (scope: "chat" | "project" | "device", reach: ApprovalGrantReach) =>
+    scope === "chat" ? "This chat" : scope === "project" ? "This project" : reach === APPROVAL_GRANT_REACH.PROJECT ? "Device · This project only" : "Device · Every project",
   chickletTip:
     "Every row here also shows Revoke on its original decision card. Revoking in either place takes effect in both.",
   searchPlaceholder: "Search by name, path, or host",
@@ -131,8 +132,8 @@ export const SAVED_APPROVALS_COPY = {
   recentCounts: (asks: number, allowed: number) =>
     `${asks === 1 ? "1 ask" : `${asks} asks`} · ${allowed} allowed`,
   recentAllAllowed: "allowed every time",
-  recentWiden: (pattern: string) => `Allow ${pattern} on this device for 30 days`,
-  recentWidenDone: (pattern: string) => `${pattern} allowed on this device`,
+  recentWiden: (pattern: string) => `Allow ${pattern} in every project on this device for 30 days`,
+  recentWidenDone: (pattern: string) => `${pattern} allowed in every project on this device`,
   recentWidenError: "Could not save that approval",
   recentSubjects: (subjects: readonly string[]) => subjects.join(" · "),
   socketRevokeTitle: "Revoke local service access?",

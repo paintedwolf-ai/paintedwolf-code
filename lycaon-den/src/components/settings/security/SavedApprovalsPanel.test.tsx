@@ -37,6 +37,7 @@ function grant(
   return {
     title: overrides.title ?? "Allow read for this project",
     scope: overrides.scope ?? "project",
+    reach: overrides.reach ?? (overrides.scope === "chat" ? "chat" : overrides.scope === "device" ? "every_project" : "project"),
     category: overrides.category ?? "tool",
     subject: overrides.subject ?? subjectOf("read"),
     coverage: overrides.coverage ?? "the read tool",

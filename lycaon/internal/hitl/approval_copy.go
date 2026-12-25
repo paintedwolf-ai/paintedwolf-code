@@ -116,9 +116,6 @@ func QuietSubjectSummary(labels []string) string {
 	}
 }
 
-// DeviceCoverageSuffix marks a duration-only device rung as project-bound.
-const DeviceCoverageSuffix = ", in this project"
-
 // Secret-specific groups follow the fixed primary and quiet slots.
 const (
 	GroupAlsoAllow     = "Also allow"

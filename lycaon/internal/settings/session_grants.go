@@ -233,7 +233,7 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 		// Typed overlays match through their own cover functions.
 		return false
 	}
-	if strings.TrimSpace(grant.ProjectID) != strings.TrimSpace(action.Scope.ProjectID) {
+	if !grant.HoldsIn(action.Scope.ProjectID) {
 		return false
 	}
 	if len(grant.ExactActionSet) > 0 {
@@ -481,13 +481,12 @@ func hostResourceGrantApplies(grant hitl.ApprovalGrant, action hitl.ProposedActi
 // GrantScopeApplies is the device / project / chat binding shared by typed overlays.
 func GrantScopeApplies(grant hitl.ApprovalGrant, action hitl.ProposedAction) bool {
 	switch grant.Scope {
-	case hitl.ApprovalGrantScopeDevice:
-		return true
-	case hitl.ApprovalGrantScopeProject:
-		return strings.TrimSpace(grant.ProjectID) != "" && strings.TrimSpace(grant.ProjectID) == strings.TrimSpace(action.Scope.ProjectID)
 	case hitl.ApprovalGrantScopeChat:
-		return strings.TrimSpace(grant.ChatSessionID) == strings.TrimSpace(action.Scope.ChatSession()) &&
-			strings.TrimSpace(grant.ProjectID) == strings.TrimSpace(action.Scope.ProjectID)
+		return strings.TrimSpace(grant.ChatSessionID) != "" &&
+			strings.TrimSpace(grant.ChatSessionID) == strings.TrimSpace(action.Scope.ChatSession()) &&
+			grant.HoldsIn(action.Scope.ProjectID)
+	case hitl.ApprovalGrantScopeProject, hitl.ApprovalGrantScopeDevice:
+		return grant.HoldsIn(action.Scope.ProjectID)
 	default:
 		return false
 	}

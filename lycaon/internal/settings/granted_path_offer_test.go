@@ -68,8 +68,12 @@ func TestFilesystemLadderInstallsTheGrantedPath(t *testing.T) {
 	_, offers := filesystemCard(t, action)
 
 	for _, offer := range offers {
-		if offer.Grant.ProjectID != "project-1" {
-			t.Fatalf("%s: project id = %q", offer.Scope, offer.Grant.ProjectID)
+		wantProjectID := "project-1"
+		if offer.Scope == hitl.ApprovalGrantScopeDevice {
+			wantProjectID = ""
+		}
+		if offer.Grant.ProjectID != wantProjectID {
+			t.Fatalf("%s: project id = %q, want %q", offer.Scope, offer.Grant.ProjectID, wantProjectID)
 		}
 		if len(offer.Authority) != 1 {
 			t.Fatalf("%s: authority deltas = %d, want 1", offer.Scope, len(offer.Authority))
@@ -89,8 +93,12 @@ func TestFilesystemLadderInstallsTheGrantedPath(t *testing.T) {
 		if p.Access != pathgrant.AccessWrite {
 			t.Fatalf("%s: a write tool must grant write", offer.Scope)
 		}
-		if delta.Grant.ChatSessionID != "chat-1" {
-			t.Fatalf("%s: chat session = %q", offer.Scope, delta.Grant.ChatSessionID)
+		wantChat := "chat-1"
+		if offer.Scope == hitl.ApprovalGrantScopeDevice {
+			wantChat = ""
+		}
+		if delta.Grant.ChatSessionID != wantChat {
+			t.Fatalf("%s: chat session = %q, want %q", offer.Scope, delta.Grant.ChatSessionID, wantChat)
 		}
 	}
 }
