@@ -77,11 +77,15 @@ func (l *toolBatch) settleToolResult(
 		// Host answers carry no subsystem evidence.
 		evidenceKind = "host_answer"
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || run.invokedUnknown || (run.failure != nil && run.failure.Class == "interrupted") {
 		status = api.InvocationStatusInterrupted
 		evidenceKind = "user_stop"
-		if run.failure == nil {
-			run.failure = statedOrOwnerFailure(run.facts, run.contract, run.captures)
+		if run.failure == nil || run.failure.Class != "interrupted" {
+			retryable := (!run.invoked && !run.invokedUnknown) || run.contract.Recovery() == toolcontract.RecoveryNone
+			run.failure = &api.InvocationFailure{
+				Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted",
+				Retryable: retryable, OwnerRef: invocationFailureOwner(run.contract, run.captures),
+			}
 		}
 	} else if program := run.captures.commandProgram; program != nil && program.State == api.CommandProgramStateRejected {
 		status = api.InvocationStatusRejected

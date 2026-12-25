@@ -1007,7 +1007,8 @@ type InvocationReceipts struct {
 	EvidencePolicy       string         `json:"evidence_policy"`
 	RecoveryPolicy       string         `json:"recovery_policy"`
 	Status               string         `json:"status"`
-	Invoked              int64          `json:"invoked"`
+	OwnerStarted         int64          `json:"owner_started"`
+	Invoked              sql.NullInt64  `json:"invoked"`
 	EvidenceKind         string         `json:"evidence_kind"`
 	EvidenceRef          string         `json:"evidence_ref"`
 	OwnerRef             string         `json:"owner_ref"`

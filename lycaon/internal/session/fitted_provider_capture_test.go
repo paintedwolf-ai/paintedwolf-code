@@ -171,7 +171,7 @@ func fittedExecutionReceipt(batch, call, tool, digest, verdict, revision, root s
 		ToolCallID:       call,
 		ArgsDigest:       digest,
 		Status:           wire.InvocationStatusCompleted,
-		Invoked:          true,
+		Invoked:          wire.InvocationInvokedPtr(true),
 		SourceVerdict:    verdict,
 		SourceRevision:   revision,
 		SourceRootDigest: root,

@@ -167,7 +167,7 @@ func checkEvidenceProjection(t *testing.T, tool string, row evidenceProjectionRo
 	var rec evidence.Record
 	if row.program {
 		status := 0
-		invocation = &wire.InvocationReceipt{ID: "invocation-1", Tool: tool, ToolCallID: "call-1", Invoked: true}
+		invocation = &wire.InvocationReceipt{ID: "invocation-1", Tool: tool, ToolCallID: "call-1", Invoked: wire.InvocationInvokedPtr(true)}
 		callID = invocation.ToolCallID
 		receipt = &wire.CommandProgramReceipt{ID: "program-1", ParentReceiptID: invocation.ID, State: "completed", StatusCode: &status}
 		if tool == "command" {

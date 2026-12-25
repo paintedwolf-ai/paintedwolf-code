@@ -119,7 +119,7 @@ func sourceResponseIDsForMessages(messages []api.Message) map[string]struct{} {
 			continue
 		}
 		receipt := result.Invocation
-		if receipt != nil && receipt.Invoked && receipt.ID != "" && result.ToolCallID != "" && receipt.Tool == result.Tool && receipt.ToolCallID == result.ToolCallID {
+		if receipt != nil && receipt.WasInvoked() && receipt.ID != "" && result.ToolCallID != "" && receipt.Tool == result.Tool && receipt.ToolCallID == result.ToolCallID {
 			responses[receipt.ID] = struct{}{}
 		}
 	}

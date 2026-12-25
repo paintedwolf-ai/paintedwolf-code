@@ -644,6 +644,9 @@ type Invocation struct {
 	ArgsDigest      string
 	ContractDigest  string
 	Contract        toolcontract.Contract
+	// BeforeOwnerStart records that execution is about to enter the tool handler.
+	// A non-nil error prevents the handler from running.
+	BeforeOwnerStart func(context.Context) error
 }
 
 // Definition is one atomically published registry entry.

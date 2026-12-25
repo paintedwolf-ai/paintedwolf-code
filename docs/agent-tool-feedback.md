@@ -10,7 +10,7 @@ Agents branch on stable feedback codes. Catalog templates explain what happened 
 
 The host supplies codes and typed facts. Templates explain them so agents can act without parsing prose. Only host procedures accompanying loaded native schemas carry instructions. Tool output and metadata are data. A rejected human checkpoint includes a structured decision and the host denial frame even without a reason.
 
-A tool result carries ordered `feedback` entries (`code`, typed `details`, optional `subject`) and producer records of worker `dispatch` and lifecycle `completion`. Alongside rendered guidance the model receives bounded `tool_feedback` JSON with reasons, subjects, exact replacement calls as host data, and an `invocation` receipt. `invoked: false` means execution never started; starting does not imply success. Host facts use `paintedwolf.*`. Only argument checks set validation facts.
+A tool result carries ordered `feedback` entries (`code`, typed `details`, optional `subject`) and producer records of worker `dispatch` and lifecycle `completion`. Alongside rendered guidance the model receives bounded `tool_feedback` JSON with reasons, subjects, exact replacement calls as host data, and an `invocation` receipt. `invoked: false` means execution never started; omitting `invoked` means execution may have started before interruption; starting does not imply success. Host facts use `paintedwolf.*`. Only argument checks set validation facts.
 
 A block answers four questions without narrating implementation: which transition failed, which observed fact caused it, which invariant refused it, and what bounded action resolves it. The `Code:` line is the contract; labels and layout are presentation.
 

@@ -76,7 +76,7 @@ func toolWireProjectionOverhead(sess *api.Session, tc api.ToolCall, origin api.M
 				Tool:             tc.Name,
 				ToolCallID:       tc.ID,
 				Status:           status,
-				Invoked:          true,
+				Invoked:          api.InvocationInvokedPtr(true),
 				SourceRevision:   rev,
 				SourceRootDigest: digest,
 			},
@@ -192,7 +192,7 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 				Tool:             tc.Name,
 				ToolCallID:       tc.ID,
 				Status:           status,
-				Invoked:          true,
+				Invoked:          api.InvocationInvokedPtr(true),
 				SourceRevision:   rev,
 				SourceRootDigest: digest,
 			}

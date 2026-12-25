@@ -341,6 +341,11 @@ func (r *DefaultRegistry) Run(ctx context.Context, name string, args map[string]
 	if tctx.Source.AskMode && !AllowedInAsk(def.Meta) {
 		return "", AskModeReject(name)
 	}
+	if tctx.Invocation.BeforeOwnerStart != nil {
+		if err := tctx.Invocation.BeforeOwnerStart(ctx); err != nil {
+			return "", err
+		}
+	}
 	if tctx.Effects.Out != nil {
 		tctx.Effects.Out.OwnerInvoked = true
 	}
