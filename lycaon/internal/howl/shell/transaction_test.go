@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -313,6 +314,54 @@ func TestEveryOperationSaysThatItsCallerLeft(t *testing.T) {
 			if left == 0 {
 				t.Fatal("no step ended the operation")
 			}
+		})
+	}
+}
+
+// brokenCommit loses the rollback journal of a write, so that SQLite changes the
+// file but cannot finish the commit, and then stops the statement.
+type brokenCommit struct {
+	*testHost
+	stop func()
+}
+
+func (b *brokenCommit) Open(ctx context.Context, path string, ro bool) (*Lease, error) {
+	l, err := b.testHost.Open(ctx, path, ro)
+	if err != nil {
+		return nil, err
+	}
+	l.Publish = func(_ context.Context, _ int64, commit func() error) error {
+		defer b.stop()
+		return errors.Join(os.Remove(l.Path+"-journal"), commit())
+	}
+	return l, nil
+}
+
+// What a failed commit left in the database is not known, and neither a limit
+// nor a caller that left hides that.
+func TestStopNeverHidesAnUncertainCommit(t *testing.T) {
+	for _, by := range []string{"nothing", "time", "caller"} {
+		t.Run(by, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := graphHost(t)
+				invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE saved(n)")
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				stop := map[string]func(){
+					"nothing": func() {},
+					"time":    func() { time.Sleep(sqlconn.StatementDeadline + time.Second) },
+					"caller":  cancel,
+				}[by]
+				in := transferOwner(h, "write", mainPath)
+				in.Broker = &brokenCommit{h, stop}
+				in.Args = append(in.Args, "INSERT INTO saved VALUES(1)")
+				r, err := Run(ctx, in)
+				var limit *Limit
+				byTime, byCaller := errors.As(err, &limit) && *limit == timeLimit, errors.Is(err, context.Canceled)
+				if Kind(err) != Uncertain || len(r.Commits) != 0 || byTime != (by == "time") || byCaller != (by == "caller") {
+					t.Fatalf("kind %q with %d commits, names the time limit: %t, the caller: %t", Kind(err), len(r.Commits), byTime, byCaller)
+				}
+			})
 		})
 	}
 }
