@@ -92,7 +92,7 @@ func TestProgramEntryLsofNamesHostListenersOnlyAfterApproval(t *testing.T) {
 	testutil.FailErr(t, "denied lsof", err)
 	outcome = decodeOutcome(t, out)
 	if outcome.Status != 1 || outcome.Stdout != "" || outcome.Refusal != nil ||
-		strings.TrimSuffix(outcome.Stderr, command.LsofWithheldNote) != fmt.Sprintf("lsof: port %d is held outside this session; host process inspection was not approved, so those holders were not inspected\n", port) {
+		strings.TrimSuffix(outcome.Stderr, command.LsofWithheldNote) != fmt.Sprintf("lsof: port %d is held by a process not known to be of this session; host process inspection was not approved, so its holders are not shown\n", port) {
 		t.Fatalf("denied lsof %s", out)
 	}
 	if review.calls != 3 {
@@ -150,7 +150,7 @@ func TestProgramEntryLsofKeepsJobIdentityAndUnknownHolders(t *testing.T) {
 	testutil.FailErr(t, "unapproved lsof", err)
 	outcome := decodeOutcome(t, out)
 	if got := normalizedRows(outcome.Stdout); outcome.Status != 0 || got != strings.Join(append([]string{"COMMAND PID USER TYPE NAME"}, jobRows...), "\n") ||
-		!strings.Contains(outcome.Stderr, "port 3000 is held outside this session") {
+		!strings.Contains(outcome.Stderr, "port 3000 is held by a process not known to be of this session") {
 		t.Fatalf("unapproved lsof %s", out)
 	}
 

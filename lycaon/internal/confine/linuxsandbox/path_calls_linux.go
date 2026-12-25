@@ -16,6 +16,9 @@ import (
 // handoffPerformer carries the performer's socket from the inner helper.
 const handoffPerformer = "performer"
 
+// handoffPerformerProcess carries a handle on the performer itself.
+const handoffPerformerProcess = "performer_process"
+
 // isPathCall reports whether nr is a notified name-creating call.
 func isPathCall(nr int32) bool {
 	n := uint32(nr)

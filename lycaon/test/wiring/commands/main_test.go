@@ -32,6 +32,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == listenerFixtureVerb {
 		os.Exit(runListenerFixture(os.Args[2]))
 	}
+	if len(os.Args) == 3 && os.Args[1] == terminateFixtureVerb {
+		os.Exit(runTerminateFixture(os.Args[2]))
+	}
 	testutil.SelectRaceTests(
 		"TestWorkflowBackgroundBuildWaitAndStatusCheck",
 	)

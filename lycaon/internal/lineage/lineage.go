@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"os"
+	"slices"
 	"sync"
 	"time"
 )
@@ -69,6 +71,7 @@ type Lineage struct {
 	mu       sync.Mutex
 	members  []int
 	scanned  time.Time
+	helpers  []ProcessIdentity
 	state    State
 	released bool
 }
@@ -348,7 +351,7 @@ func (l *Lineage) release() {
 		_ = l.read.Close()
 		l.read = nil
 	}
-	l.members = nil
+	l.members, l.helpers = nil, nil
 }
 
 // Close retires the lineage and releases it once no descendant survives.
@@ -361,6 +364,37 @@ func (l *Lineage) Close() error {
 		l.forget()
 	}
 	return nil
+}
+
+// RecordHelpers keeps the processes the host's own sandbox runs beside a
+// program of this launch. They hold nothing for the session, and the host may
+// be refused a look at them.
+func (l *Lineage) RecordHelpers(pids []int) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.helpers = slices.DeleteFunc(l.helpers, func(p ProcessIdentity) bool { return !p.Current() })
+	for _, pid := range pids {
+		if helper, ok := processIdentity(pid); ok {
+			l.helpers = append(l.helpers, helper)
+		}
+	}
+}
+
+// SessionHelpers lists the sandbox processes beside the session's programs.
+func SessionHelpers(session string) []ProcessIdentity {
+	var out []ProcessIdentity
+	for _, l := range registered() {
+		if session == "" || l.session != session {
+			continue
+		}
+		l.mu.Lock()
+		out = append(out, l.helpers...)
+		l.mu.Unlock()
+	}
+	return out
 }
 
 func (l *Lineage) forget() {
@@ -413,13 +447,7 @@ func SessionLaunches(session string) (map[int]ID, error) {
 	if err := scanAll(); err != nil {
 		return nil, err
 	}
-	registry.mu.Lock()
-	candidates := make([]*Lineage, 0, len(registry.live)+len(registry.retired))
-	for _, l := range registry.live {
-		candidates = append(candidates, l)
-	}
-	candidates = append(candidates, registry.retired...)
-	registry.mu.Unlock()
+	candidates := registered()
 	for _, l := range candidates {
 		if l.session != session {
 			continue
@@ -435,16 +463,17 @@ func SessionLaunches(session string) (map[int]ID, error) {
 	return out, nil
 }
 
+// registered lists every lineage still resolvable, the live ones first.
+func registered() []*Lineage {
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	return append(slices.Collect(maps.Values(registry.live)), registry.retired...)
+}
+
 // holderOf answers from member sets young enough to trust. An older set can name
 // a pid the kernel has since handed to an unrelated process.
 func holderOf(pid int) (*Lineage, bool) {
-	registry.mu.Lock()
-	candidates := make([]*Lineage, 0, len(registry.live)+len(registry.retired))
-	for _, l := range registry.live {
-		candidates = append(candidates, l)
-	}
-	candidates = append(candidates, registry.retired...)
-	registry.mu.Unlock()
+	candidates := registered()
 	// A live owner answers before a retired one for a shared descendant.
 	for _, l := range candidates {
 		l.mu.Lock()
@@ -495,13 +524,7 @@ func resolvePeerExternally(local, remote netip.AddrPort) (*Lineage, bool) {
 	if resolver == nil {
 		return nil, false
 	}
-	registry.mu.Lock()
-	candidates := make([]*Lineage, 0, len(registry.live)+len(registry.retired))
-	for _, l := range registry.live {
-		candidates = append(candidates, l)
-	}
-	candidates = append(candidates, registry.retired...)
-	registry.mu.Unlock()
+	candidates := registered()
 
 	handles := make([]uint64, 0, len(candidates))
 	byHandle := make(map[uint64]*Lineage, len(candidates))

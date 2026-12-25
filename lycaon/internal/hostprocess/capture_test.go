@@ -27,6 +27,8 @@ type hostFixture struct {
 	parents map[int]int
 	// hidden holds processes whose descriptors the host keeps from the walk.
 	hidden map[int]bool
+	// helpers are the processes the launch named as the sandbox's own.
+	helpers []lineage.ProcessIdentity
 	// atWalk runs as the session's descendants are counted.
 	atWalk func()
 }
@@ -44,8 +46,9 @@ func (h *hostFixture) service() *Service {
 			}
 			return process, nil
 		},
-		parent: func(pid int) (int, bool) { parent, ok := h.parents[pid]; return parent, ok },
-		hidden: func(pid int) bool { return h.hidden[pid] },
+		parent:  func(pid int) (int, bool) { parent, ok := h.parents[pid]; return parent, ok },
+		hidden:  func(pid int) bool { return h.hidden[pid] },
+		helpers: func(string) []lineage.ProcessIdentity { return h.helpers },
 		launches: func(string) (map[int]lineage.ID, error) {
 			found := maps.Clone(h.launches)
 			if h.atWalk != nil {
@@ -120,6 +123,7 @@ func TestCaptureSaysWhoseProcessesAndSocketsAreMissing(t *testing.T) {
 		return running
 	}
 	mine := map[int]lineage.ID{shell: "launch"}
+	sandbox := []lineage.ProcessIdentity{{PID: elevated, Started: 7}, {PID: below, Started: 8}}
 	type missing struct {
 		unread, own                  int
 		processes, listeners, ownSet bool
@@ -141,6 +145,14 @@ func TestCaptureSaysWhoseProcessesAndSocketsAreMissing(t *testing.T) {
 			refuses: map[int]bool{parent: true}, running: started(Process{PID: parent})}, missing{unread: 1, own: 1, processes: true, listeners: true}},
 		{"such a program that ended", &hostFixture{launches: mine, hidden: map[int]bool{elevated: true},
 			running: started(Process{PID: elevated, ParentPID: shell, Stats: ProcessStats{State: "Z"}})}, missing{processes: true, listeners: true, ownSet: true}},
+		{"the sandbox's helpers beside a command", &hostFixture{launches: mine, hidden: map[int]bool{elevated: true, below: true}, helpers: sandbox,
+			running: started(Process{PID: elevated, ParentPID: shell, StartOrder: 7}, Process{PID: below, ParentPID: elevated, StartOrder: 8})},
+			missing{processes: true, listeners: true, ownSet: true}},
+		{"a program that shut itself off below a helper", &hostFixture{launches: mine, hidden: map[int]bool{elevated: true, below: true}, helpers: sandbox[:1],
+			running: started(Process{PID: elevated, ParentPID: shell, StartOrder: 7}, Process{PID: below, ParentPID: elevated, StartOrder: 8})},
+			missing{own: 1, processes: true, listeners: true}},
+		{"a hidden program with the number of an ended helper", &hostFixture{launches: mine, hidden: map[int]bool{elevated: true}, helpers: sandbox[:1],
+			running: started(Process{PID: elevated, ParentPID: shell, StartOrder: 9})}, missing{own: 1, processes: true, listeners: true}},
 		{"another user's program below another program", &hostFixture{launches: mine, hidden: map[int]bool{below: true},
 			running: started(Process{PID: elevated, ParentPID: shell}, Process{PID: below, ParentPID: elevated})}, missing{processes: true, listeners: true, ownSet: true}},
 	} {

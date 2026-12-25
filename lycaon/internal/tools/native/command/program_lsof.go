@@ -94,7 +94,7 @@ func (o listenerInspection) inspect(ctx context.Context, review tools.ProcessRev
 		if toolrejection.AsToolReject(err) == nil {
 			return ownerFailure(err), err
 		}
-		uninspected = fmt.Sprintf("lsof: port %d is held outside this session; host process inspection was not approved, so those holders were not inspected\n", query.Port)
+		uninspected = fmt.Sprintf("lsof: port %d is held by a process not known to be of this session; host process inspection was not approved, so its holders are not shown\n", query.Port)
 	}
 	var out strings.Builder
 	if terse {

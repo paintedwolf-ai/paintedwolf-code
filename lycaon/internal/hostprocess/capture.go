@@ -58,7 +58,7 @@ func (s *Service) Capture(ctx context.Context, session string) (Capture, error) 
 	if err != nil {
 		return Capture{}, err
 	}
-	s.addHidden(&seen, pids)
+	s.addHidden(&seen, session, pids)
 	return Capture{
 		At: at, Processes: seen.sorted(), Listeners: seen.holders(table), Unread: seen.unread, OwnUnread: len(seen.undecided),
 		// The first process always runs, so a list without it is a partial one.
@@ -130,8 +130,13 @@ func (s *Service) attribute(ctx context.Context, session string, pids []int) (ob
 }
 
 // addHidden finds the processes whose descent the host hides from the walk,
-// such as one started through sudo, and whose parents lead to the session.
-func (s *Service) addHidden(seen *observed, pids []int) {
+// such as one started through sudo, and whose parents lead to the session. The
+// sandbox's own processes are such ones too, but known from their launch.
+func (s *Service) addHidden(seen *observed, session string, pids []int) {
+	helpers := map[int]uint64{}
+	for _, helper := range s.helpers(session) {
+		helpers[helper.PID] = uint64(max(helper.Started, 0))
+	}
 	hidden := map[int]bool{}
 	isHidden := func(pid int) bool {
 		if _, asked := hidden[pid]; !asked {
@@ -167,6 +172,9 @@ func (s *Service) addHidden(seen *observed, pids []int) {
 		process := seen.processes[pid]
 		// A process that ended holds nothing, and Linux refuses its descriptors.
 		if process != nil && (process.Owned || process.Stats.State == "Z") || seen.undecided[pid] || pid == os.Getpid() {
+			continue
+		}
+		if started, ok := helpers[pid]; ok && process != nil && process.StartOrder == started {
 			continue
 		}
 		if !fromSession(pid) || !isHidden(pid) {
