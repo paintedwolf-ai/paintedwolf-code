@@ -140,7 +140,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	for _, pin := range child.RecordDeliveries.Emitted {
 		o.addEmittedRecordPin(pin)
 	}
-	for _, end := range child.ShownEnds {
+	for _, end := range child.RecordDeliveries.Ends {
 		o.addShownEnd(end)
 	}
 	if child.Listener != nil {
@@ -191,7 +191,6 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.RecordDeliveries, o.RecordDeliveries = o.RecordDeliveries, RecordDeliveries{}
-	taken.ShownEnds, o.ShownEnds = o.ShownEnds, nil
 	taken.Listener, o.Listener = o.Listener, nil
 	taken.ExternalAccess, o.ExternalAccess = o.ExternalAccess, nil
 	if o.planItemCompleted.Swap(false) {
@@ -253,8 +252,8 @@ func (o *ToolInvocationOut) AddShownEnd(end api.ShownEnd) {
 }
 
 func (o *ToolInvocationOut) addShownEnd(end api.ShownEnd) {
-	if end.SourceID != "" && !slices.Contains(o.ShownEnds, end) {
-		o.ShownEnds = append(o.ShownEnds, end)
+	if end.SourceID != "" && !slices.Contains(o.RecordDeliveries.Ends, end) {
+		o.RecordDeliveries.Ends = append(o.RecordDeliveries.Ends, end)
 	}
 }
 

@@ -122,10 +122,8 @@ type ToolInvocationOut struct {
 	CommandDeliveryReject *toolrejection.ToolReject
 	// SourceDeliveries lists the source deliveries confirmed during the call.
 	SourceDeliveries []SourceDeliveryTag
-	// RecordDeliveries is what the call's record reads earned as evidence.
+	// RecordDeliveries is what the call showed of the host's records.
 	RecordDeliveries RecordDeliveries
-	// ShownEnds names the finished work whose end the result shows.
-	ShownEnds []api.ShownEnd
 	// Listener is Den UI and wire metadata for loopback listener attribution on http_request.
 	Listener *api.LoopbackListenerFact
 	// CardFacts are facts the handler states for its action card; the model never sees them.
@@ -219,13 +217,16 @@ type SourceDeliveryTag struct {
 	Handle, Coverage string
 }
 
-// RecordDeliveries is what a call's record reads earned as evidence.
+// RecordDeliveries is what a call showed of the host's records: what its reads
+// earned as evidence, and the finished work it reported.
 type RecordDeliveries struct {
 	// Uncredited lists evidence relations read without earning credit.
 	Uncredited []UncreditedRecordRead
 	// Emitted lists the record pins sqlite3 emitted, before later pipeline
 	// stages, screening or redirection.
 	Emitted []EmittedRecordPin
+	// Ends names the finished work whose end the result shows.
+	Ends []api.ShownEnd
 }
 
 // UncreditedRecordRead records an evidence relation read that did not earn

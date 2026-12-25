@@ -2,11 +2,13 @@ package promptsource
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/toolpresentation"
 	"github.com/lycaon/lycaon/internal/session/transcript"
@@ -29,25 +31,40 @@ type Projection struct {
 	Reviews         WorkflowReviews
 }
 
-func (m *Projection) Build() promptloop.ProjectionDeps {
-	appendMsgs := m.Transcript.Append
-	if m.Reviews != nil {
-		appendMsgs = func(ctx context.Context, sessionID string, msgs ...api.Message) error {
-			if err := m.Transcript.Append(ctx, sessionID, msgs...); err != nil {
-				return err
-			}
-			for _, msg := range msgs {
-				if err := m.Reviews.RecordReviewToolResult(ctx, sessionID, msg); err != nil {
-					return err
-				}
-			}
-			return nil
+func (m *Projection) append(ctx context.Context, sessionID string, msgs ...api.Message) error {
+	if err := m.Transcript.Append(ctx, sessionID, msgs...); err != nil {
+		return err
+	}
+	return m.recordReviews(ctx, sessionID, msgs)
+}
+
+func (m *Projection) appendShowingEnds(ctx context.Context, sessionID string, ends []api.ShownEnd, msgs ...api.Message) error {
+	if err := m.Transcript.AppendWith(ctx, sessionID, func(tx *sql.Tx) error {
+		return owedresults.CloseShownTx(ctx, tx, sessionID, msgs[0].ID, ends)
+	}, msgs...); err != nil {
+		return err
+	}
+	return m.recordReviews(ctx, sessionID, msgs)
+}
+
+func (m *Projection) recordReviews(ctx context.Context, sessionID string, msgs []api.Message) error {
+	if m.Reviews == nil {
+		return nil
+	}
+	for _, msg := range msgs {
+		if err := m.Reviews.RecordReviewToolResult(ctx, sessionID, msg); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+func (m *Projection) Build() promptloop.ProjectionDeps {
 	deps := promptloop.ProjectionDeps{
 		Events:                  m.Events,
 		RedactMessageForStorage: m.Transcript.Redact,
-		AppendMessages:          appendMsgs,
+		AppendMessages:          m.append,
+		AppendShowingEnds:       m.appendShowingEnds,
 		Streams:                 m.Transcript.Streams,
 	}
 	deps.OnToolReject = func(ctx context.Context, sessionID, toolCallID, code, content string, facts guidance.ToolResultFacts) {

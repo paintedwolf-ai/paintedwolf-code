@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/messageview"
-	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/visual"
@@ -142,9 +141,6 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 			if db.IsUniqueConstraint(err) {
 				return duplicateMessageID(msg.ID)
 			}
-			return err
-		}
-		if err := owedresults.CloseShownTx(ctx, tx, id, msg.ID, msg.ShownEnds); err != nil {
 			return err
 		}
 		if msg.ID == AgentEnabledMessageID(id) {

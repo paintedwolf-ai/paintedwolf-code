@@ -176,9 +176,12 @@ type CloseoutTrackingDeps struct {
 }
 
 type ProjectionDeps struct {
-	Events                      *events.Publisher
-	RedactMessageForStorage     func(ctx context.Context, msg api.Message) (api.Message, bool)
-	AppendMessages              func(ctx context.Context, sessionID string, msgs ...api.Message) error
+	Events                  *events.Publisher
+	RedactMessageForStorage func(ctx context.Context, msg api.Message) (api.Message, bool)
+	AppendMessages          func(ctx context.Context, sessionID string, msgs ...api.Message) error
+	// AppendShowingEnds appends msgs and, in the same transaction, closes what
+	// the session is owed for the finished work whose end the first one shows.
+	AppendShowingEnds           func(ctx context.Context, sessionID string, ends []api.ShownEnd, msgs ...api.Message) error
 	Streams                     MessageStreams
 	OnToolReject                func(ctx context.Context, sessionID, toolCallID, code, content string, facts guidance.ToolResultFacts)
 	AnnouncePendingToolAsk      func(ctx context.Context, sessionID string)
