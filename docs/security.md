@@ -10,7 +10,7 @@ This page owns the threat model, how the security layers compose, and confinemen
 
 ## Security usability
 
-Security is strongest when ordinary bounded work is quiet and exceptional effects are legible. Repeated low-value prompts teach people to dismiss the important one, so contained project work proceeds without a card at the balanced posture, while sensitive locations, new destinations, boundary widening and policy matches stay explicit.
+Security is strongest when bounded work is quiet and exceptional effects are legible. Repeated low-value prompts teach people to dismiss important ones, so contained project work proceeds quietly at balanced posture, while sensitive locations, new destinations, boundary widening and policy matches ask.
 
 | Principle | Consequence |
 |-----------|-------------|
@@ -38,9 +38,9 @@ Each quiet is a decision with an accepted cost; changing one means revisiting it
 
 ## Name vs place
 
-A **resolved fact** is what the operating system returns: the address a name resolved to, the file a path refers to. It is the floor, because it describes where an effect lands. A **spelling** is the string, tested only where no resolved fact exists yet. `db.localhost` proves nothing, and a public name resolving to `127.0.0.1` is not an exception.
+A **resolved fact** is what the OS returns: the resolved address or target file. It is the floor because it describes where an effect lands. A **spelling** is the string, tested only before a resolved fact exists. `db.localhost` proves nothing, and a public name resolving to `127.0.0.1` is not an exception.
 
-Each spelling question has one authority: paths in [`internal/fspath`](../lycaon/internal/fspath), basenames in [`internal/fsname`](../lycaon/internal/fsname), host names and host patterns in [`internal/hostscope`](../lycaon/internal/hostscope), loopback hosts in [`internal/egress`](../lycaon/internal/egress). Contract scans fail a second implementation.
+Each spelling question has one authority: paths in [`internal/fspath`](../lycaon/internal/fspath), basenames in [`internal/fsname`](../lycaon/internal/fsname), hosts and patterns in [`internal/hostscope`](../lycaon/internal/hostscope), loopback hosts in [`internal/egress`](../lycaon/internal/egress). Contract scans fail a second implementation.
 
 ## Isolation is an approval tripwire
 
