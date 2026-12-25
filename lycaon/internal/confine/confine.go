@@ -684,6 +684,9 @@ func addPolicyLookups(rules *FilesystemRules, lookups policyLookups, grants []Pr
 		matches = append(matches, m)
 	}
 	rules.add(fsRule{op: opCreate, matches: matches})
+	if len(lookups.folders) > 0 {
+		rules.add(fsRule{op: opUnlink, matches: literalMatches(lookups.folders, FloorAgentPolicy)})
+	}
 }
 
 func writeHostCapabilityDenials(b *strings.Builder, deny string) {

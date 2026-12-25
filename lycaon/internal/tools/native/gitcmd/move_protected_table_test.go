@@ -117,7 +117,7 @@ func TestProtectedMoveMatrix(t *testing.T) {
 				setupTree(t, root, mc)
 				tc := h.tc
 				if place.worker {
-					tc.Source.WorkerBranchRoot = root
+					tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = root, tools.BranchWorkspace(writeLegBranch{})
 					tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Path: root}}
 				}
 				tool := &native.MoveTool{Boundary: nativefixture.Boundary(t)}
@@ -158,7 +158,7 @@ func TestProtectedMoveMatrix(t *testing.T) {
 				}
 				h.git("commit", "-m", "seed protected tree")
 				if place.worker {
-					h.tc.Source.WorkerBranchRoot = root
+					h.tc.Source.WorkerBranchRoot, h.tc.Source.BranchWorkspace = root, tools.BranchWorkspace(writeLegBranch{})
 					h.tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Path: root}}
 				}
 
