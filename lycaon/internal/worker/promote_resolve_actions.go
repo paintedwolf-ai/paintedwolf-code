@@ -29,7 +29,8 @@ type promoteMutation struct {
 }
 
 // versionsOf reads a file as a result was given it and as the result left it.
-type versionsOf func(path string) (base, left checkpoint.FileVersion, err error)
+// When needBase is false, only the worker's version is read.
+type versionsOf func(path string, needBase bool) (base, left checkpoint.FileVersion, err error)
 
 func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef, paths []string, byPath map[string]api.WorkerPromoteResolution, versions versionsOf) ([]promoteMutation, error) {
 	if task == nil {
@@ -130,7 +131,7 @@ func checkpointChoices(paths []string, byPath map[string]api.WorkerPromoteResolu
 
 func resolvedPrimaryBytes(project checkpoint.FileVersion, path string, res api.WorkerPromoteResolution, versions versionsOf) ([]byte, error) {
 	if len(res.Hunks) > 0 {
-		base, left, err := versions(path)
+		base, left, err := versions(path, true)
 		if err != nil {
 			return nil, fmt.Errorf("read the result's %q: %w", path, err)
 		}
@@ -151,7 +152,7 @@ func resolvedPrimaryBytes(project checkpoint.FileVersion, path string, res api.W
 	if !project.Exists {
 		// The worker's file is the only one there is to follow.
 		var err error
-		if _, stored, err = versions(path); err != nil {
+		if _, stored, err = versions(path, false); err != nil {
 			return nil, fmt.Errorf("read the result's %q: %w", path, err)
 		}
 	}

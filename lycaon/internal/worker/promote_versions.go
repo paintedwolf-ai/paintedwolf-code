@@ -16,15 +16,15 @@ import (
 // them: from its checkpoint, or from its workspace and the baseline of that.
 func (s *MergeService) resultVersions(ctx context.Context, work promoteWork) versionsOf {
 	open := sync.OnceValues(func() (versionsOf, error) { return s.checkpointVersions(ctx, work) })
-	return func(path string) (base, left checkpoint.FileVersion, err error) {
+	return func(path string, needBase bool) (base, left checkpoint.FileVersion, err error) {
 		stored, err := open()
 		if err != nil {
 			return base, left, err
 		}
 		if stored == nil {
-			return workspaceVersions(ctx, work, path)
+			return workspaceVersions(ctx, work, path, needBase)
 		}
-		return stored(path)
+		return stored(path, needBase)
 	}
 }
 
@@ -50,26 +50,28 @@ func (s *MergeService) checkpointVersions(ctx context.Context, work promoteWork)
 	for _, conflict := range preview.Conflicts {
 		files[session.QualifyCheckpointPath(conflict.Path, work.roots)] = kept{conflict.Base, conflict.WorkerFinal.SHA256}
 	}
-	return func(path string) (base, left checkpoint.FileVersion, err error) {
+	return func(path string, needBase bool) (base, left checkpoint.FileVersion, err error) {
 		file, changed := files[path]
 		if !changed {
 			return base, left, errors.New("the result does not change it")
 		}
-		return storedVersions(store, file.base, file.final)
+		return storedVersions(store, file.base, file.final, needBase)
 	}, nil
 }
 
 // storedVersions reads what a checkpoint keeps of a file. A deleted one has no digest.
-func storedVersions(store *checkpoint.Store, from layeredfs.BaseCapture, final string) (base, left checkpoint.FileVersion, err error) {
-	switch {
-	case from.Kind == layeredfs.EntryAbsent:
-	case from.Kind == layeredfs.EntryRegular && from.SHA256 != "":
-		if base.Body, err = store.ReadBlob(from.SHA256); err != nil {
-			return base, left, err
+func storedVersions(store *checkpoint.Store, from layeredfs.BaseCapture, final string, needBase bool) (base, left checkpoint.FileVersion, err error) {
+	if needBase {
+		switch {
+		case from.Kind == layeredfs.EntryAbsent:
+		case from.Kind == layeredfs.EntryRegular && from.SHA256 != "":
+			if base.Body, err = store.ReadBlob(from.SHA256); err != nil {
+				return base, left, err
+			}
+			base.Exists = true
+		default:
+			return base, left, errors.New("the version it started from is not known")
 		}
-		base.Exists = true
-	default:
-		return base, left, errors.New("the version it started from is not known")
 	}
 	if final == "" {
 		return base, left, nil
@@ -79,19 +81,21 @@ func storedVersions(store *checkpoint.Store, from layeredfs.BaseCapture, final s
 	return base, left, err
 }
 
-func workspaceVersions(ctx context.Context, work promoteWork, path string) (base, left checkpoint.FileVersion, err error) {
-	baseline, err := workspacebaseline.Open(ctx, work.task.WorkspaceBaselinePath, workspacebaseline.ContentStore(work.task.WorkspaceBaselinePath))
-	if err != nil {
-		return base, left, err
-	}
-	defer func() { _ = baseline.Close() }()
+func workspaceVersions(ctx context.Context, work promoteWork, path string, needBase bool) (base, left checkpoint.FileVersion, err error) {
 	promote := PromoteRootsForTask(work.task, work.roots)
 	identity, err := promote.locateIdentity(work.task, path)
 	if err != nil {
 		return base, left, err
 	}
-	if base, err = baselineVersion(ctx, baseline, projectroot.BaselineDisplayPath(promote.Roots, identity.RootID, identity.ScopeRel)); err != nil {
-		return base, left, err
+	if needBase {
+		baseline, err := workspacebaseline.Open(ctx, work.task.WorkspaceBaselinePath, workspacebaseline.ContentStore(work.task.WorkspaceBaselinePath))
+		if err != nil {
+			return base, left, err
+		}
+		defer func() { _ = baseline.Close() }()
+		if base, err = baselineVersion(ctx, baseline, projectroot.BaselineDisplayPath(promote.Roots, identity.RootID, identity.ScopeRel)); err != nil {
+			return base, left, err
+		}
 	}
 	left.Body, left.Exists, err = readWorkerFile(identity.Branch)
 	return base, left, err
