@@ -360,7 +360,7 @@ type MessagesRow struct {
 	MessageId string
 	Ord       int64
 	Role      api.MessageRole
-	Kind      *string
+	Kind      *api.MessageKind
 	WorkerId  *string
 	CreatedAt string
 	SourceSeq int64
@@ -961,7 +961,7 @@ func (r WorkerPathsRow) isUntrusted() bool { return r.RowUntrusted }
 type WorkerReportsRow struct {
 	TaskId              string
 	LegStatus           string
-	DeclaredLegStatus   *string
+	DeclaredLegStatus   *api.CompletionLegStatus
 	ReportEvaluated     int64
 	HintCode            *string
 	Brief               *string

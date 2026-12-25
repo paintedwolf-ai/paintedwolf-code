@@ -61,7 +61,11 @@ CREATE TABLE retarget_requests(snapshot_id TEXT NOT NULL, site_id TEXT NOT NULL,
 -- as records. HIDDEN columns are table-valued arguments.
 CREATE TABLE git_commits(root_id TEXT NOT NULL, sha TEXT NOT NULL, author_time TEXT NOT NULL, commit_time TEXT NOT NULL, subject TEXT NOT NULL, parent_count INTEGER NOT NULL, first_parent TEXT, PRIMARY KEY(root_id,sha));
 CREATE TABLE git_commit_files(root_id TEXT NOT NULL, sha TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL, old_path TEXT, added INTEGER, deleted INTEGER, PRIMARY KEY(root_id,sha,path));
-CREATE TABLE git_refs(root_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, sha TEXT NOT NULL, is_head INTEGER NOT NULL, PRIMARY KEY(root_id,name));
+CREATE TABLE git_refs(root_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN (
+-- codegen:GitRefKind:start
+'head', 'branch', 'remote', 'tag'
+-- codegen:GitRefKind:end
+)), sha TEXT NOT NULL, is_head INTEGER NOT NULL, PRIMARY KEY(root_id,name));
 CREATE TABLE git_status(root_id TEXT NOT NULL, path TEXT NOT NULL, index_status TEXT NOT NULL, worktree_status TEXT NOT NULL, has_editor_draft INTEGER NOT NULL, PRIMARY KEY(root_id,path));
 CREATE TABLE git_worktree(branch TEXT NOT NULL, base_branch TEXT NOT NULL, ahead_of_base INTEGER NOT NULL, behind_base INTEGER NOT NULL);
 CREATE TABLE scan_passes(pass_id TEXT NOT NULL PRIMARY KEY, started_at TEXT NOT NULL, required_roots TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN (
@@ -111,7 +115,11 @@ CREATE TABLE scan_totals_for_pass(root_id TEXT NOT NULL, scan_id TEXT NOT NULL, 
 'pending', 'running', 'complete', 'failed', 'timed_out', 'canceled', 'superseded'
 -- codegen:CodeScanStatus:end
 )), finding_count INTEGER NOT NULL, scanner TEXT, pass_phase TEXT, scope_complete INTEGER NOT NULL CHECK(scope_complete IN (0,1)), withheld INTEGER NOT NULL CHECK(withheld IN (0,1)), is_subtotal INTEGER NOT NULL CHECK(is_subtotal IN (0,1)), proof_digest TEXT NOT NULL, pass_id TEXT HIDDEN);
-CREATE TABLE scan_comparison(root_id TEXT NOT NULL, change_kind TEXT NOT NULL, fingerprint TEXT NOT NULL, severity TEXT NOT NULL CHECK(severity IN (
+CREATE TABLE scan_comparison(root_id TEXT NOT NULL, change_kind TEXT NOT NULL CHECK(change_kind IN (
+-- codegen:ScanComparisonChangeKind:start
+'new', 'resolved', 'persisted'
+-- codegen:ScanComparisonChangeKind:end
+)), fingerprint TEXT NOT NULL, severity TEXT NOT NULL CHECK(severity IN (
 -- codegen:FindingLevel:start
 'critical', 'high', 'medium', 'low', 'info', 'unknown'
 -- codegen:FindingLevel:end
@@ -144,8 +152,16 @@ CREATE TABLE records.messages(message_id TEXT NOT NULL PRIMARY KEY, ord INTEGER 
 -- codegen:MessageRole:start
 'user', 'assistant', 'tool', 'system'
 -- codegen:MessageRole:end
-)), kind TEXT, worker_id TEXT, created_at TEXT NOT NULL, source_seq INTEGER NOT NULL, body TEXT NOT NULL);
-CREATE TABLE records.message_parts(message_id TEXT NOT NULL, part_ord INTEGER NOT NULL, kind TEXT NOT NULL, tool TEXT, tool_call_id TEXT, handle_id TEXT, arguments TEXT, body TEXT, source_seq INTEGER NOT NULL, PRIMARY KEY(message_id,part_ord));
+)), kind TEXT CHECK(kind IN (
+-- codegen:MessageKind:start
+'workflow_boundary', 'progress_complete', 'progress_update', 'workflow_feedback', 'workflow_explain', 'draft', 'index_warming', 'superseded', 'blueprint', 'agent_note', 'completion_report', 'iteration_cap_closeout', 'host_kick', 'coordinator_guidance', 'host_nudge', 'standing_watch_prompt', 'host_loop_wake', 'host_secret_redaction_notice', 'user_continuation', 'worker_assignment', 'worker_decision_answer', 'closeout_blocked'
+-- codegen:MessageKind:end
+)), worker_id TEXT, created_at TEXT NOT NULL, source_seq INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE TABLE records.message_parts(message_id TEXT NOT NULL, part_ord INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN (
+-- codegen:MessagePartKind:start
+'text', 'tool_result', 'handle', 'content', 'tool_call'
+-- codegen:MessagePartKind:end
+)), tool TEXT, tool_call_id TEXT, handle_id TEXT, arguments TEXT, body TEXT, source_seq INTEGER NOT NULL, PRIMARY KEY(message_id,part_ord));
 CREATE TABLE records.observations(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, message_id TEXT, worker_id TEXT, agent_type TEXT, leg_id TEXT, run_id TEXT, tool TEXT NOT NULL, kind TEXT NOT NULL, root_id TEXT, path TEXT, line INTEGER, end_line INTEGER, url TEXT, status TEXT NOT NULL, exit_code INTEGER, rejection_code TEXT, untrusted INTEGER NOT NULL, trust TEXT, verified INTEGER NOT NULL, resolution TEXT NOT NULL, is_current INTEGER, line_count INTEGER NOT NULL, complete INTEGER NOT NULL, snippet TEXT, created_at TEXT NOT NULL, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id));
 CREATE TABLE records.observation_lines(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, line_no INTEGER NOT NULL, text TEXT NOT NULL, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id,line_no));
 CREATE TABLE records.workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, agent_type TEXT, role TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN (
@@ -162,8 +178,16 @@ CREATE TABLE records.worker_rounds(worker_id TEXT NOT NULL, round INTEGER NOT NU
 'read', 'write'
 -- codegen:TaskScopeMode:end
 )), from_actor TEXT NOT NULL, text TEXT, settled INTEGER NOT NULL, changed INTEGER NOT NULL, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT, result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
-CREATE TABLE records.worker_reports(task_id TEXT NOT NULL PRIMARY KEY, leg_status TEXT NOT NULL, declared_leg_status TEXT, report_evaluated INTEGER NOT NULL, hint_code TEXT, brief TEXT, suggested_next_task TEXT, objectives_met TEXT, remaining_risk TEXT, findings TEXT, finding_dispositions TEXT, coverage_gaps TEXT, coverage_review TEXT, cited_urls TEXT, cited_results TEXT, evidence_obligations TEXT, verification TEXT, grounding TEXT, policy_feedback TEXT, workspace_dirty INTEGER, mutation_tools TEXT, survey_tools TEXT, receipt_count INTEGER, failure TEXT, error TEXT);
-CREATE TABLE records.worker_paths(task_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(task_id,root_id,path,kind));
+CREATE TABLE records.worker_reports(task_id TEXT NOT NULL PRIMARY KEY, leg_status TEXT NOT NULL, declared_leg_status TEXT CHECK(declared_leg_status IN (
+-- codegen:CompletionLegStatus:start
+'complete', 'partial', 'blocked'
+-- codegen:CompletionLegStatus:end
+)), report_evaluated INTEGER NOT NULL, hint_code TEXT, brief TEXT, suggested_next_task TEXT, objectives_met TEXT, remaining_risk TEXT, findings TEXT, finding_dispositions TEXT, coverage_gaps TEXT, coverage_review TEXT, cited_urls TEXT, cited_results TEXT, evidence_obligations TEXT, verification TEXT, grounding TEXT, policy_feedback TEXT, workspace_dirty INTEGER, mutation_tools TEXT, survey_tools TEXT, receipt_count INTEGER, failure TEXT, error TEXT);
+CREATE TABLE records.worker_paths(task_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN (
+-- codegen:WorkerPathKind:start
+'scope', 'file', 'read', 'touched', 'reported'
+-- codegen:WorkerPathKind:end
+)), PRIMARY KEY(task_id,root_id,path,kind));
 CREATE TABLE records.path_reservations(path TEXT NOT NULL, task_id TEXT NOT NULL, leg_label TEXT, PRIMARY KEY(path,task_id));
 CREATE TABLE records.overlay_paths(overlay_id TEXT NOT NULL, worker_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, change_kind TEXT NOT NULL, complete INTEGER NOT NULL, PRIMARY KEY(overlay_id,root_id,path));
 CREATE TABLE records.shared_findings(finding_id TEXT NOT NULL PRIMARY KEY, seq INTEGER NOT NULL, agent TEXT, summary TEXT NOT NULL, body TEXT, ref TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -179,9 +203,17 @@ CREATE TABLE records.scan_status(pass_id TEXT NOT NULL, started_at TEXT NOT NULL
 'critical', 'high', 'medium', 'low', 'info', 'unknown'
 -- codegen:FindingLevel:end
 )), open_count INTEGER, PRIMARY KEY(pass_id,severity));
-CREATE TABLE records.host_resources(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL, host_support TEXT NOT NULL, connection_mode TEXT NOT NULL, access_policy TEXT NOT NULL, required_grant TEXT);
+CREATE TABLE records.host_resources(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN (
+-- codegen:HostResourceStatus:start
+'available', 'unavailable', 'unknown'
+-- codegen:HostResourceStatus:end
+)), host_support TEXT NOT NULL, connection_mode TEXT NOT NULL, access_policy TEXT NOT NULL, required_grant TEXT);
 CREATE TABLE records.sandbox_roots(path TEXT NOT NULL, access TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(path,access));
-CREATE TABLE records.grants(name TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL, scope TEXT, ask_required INTEGER);
+CREATE TABLE records.grants(name TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL CHECK(state IN (
+-- codegen:CapabilityGrantState:start
+'granted', 'requestable', 'denied', 'unsupported'
+-- codegen:CapabilityGrantState:end
+)), scope TEXT, ask_required INTEGER);
 CREATE TABLE records.processes(pid INTEGER NOT NULL, incarnation TEXT NOT NULL, ppid INTEGER NOT NULL, name TEXT NOT NULL, state TEXT, owned INTEGER NOT NULL, job_id TEXT, started_at TEXT, cpu_ms INTEGER, resident_bytes INTEGER, captured_at TEXT NOT NULL, PRIMARY KEY(pid,incarnation));
 CREATE TABLE records.listening_ports(port INTEGER NOT NULL, protocol TEXT NOT NULL, address TEXT NOT NULL, pid INTEGER, incarnation TEXT, owned INTEGER, job_id TEXT, captured_at TEXT NOT NULL, PRIMARY KEY(port,protocol,address,pid));
 CREATE TABLE records.system_info(os TEXT NOT NULL, arch TEXT, os_version TEXT, cpu_count INTEGER, memory_bytes INTEGER);
@@ -206,4 +238,8 @@ CREATE TABLE records.secrets(reference TEXT NOT NULL PRIMARY KEY, name TEXT NOT 
 -- codegen:ManagedSecretFormat:start
 'base64url', 'hex', 'alphanumeric'
 -- codegen:ManagedSecretFormat:end
-)), entropy_bits INTEGER, state TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT NOT NULL, agent_use_ends_at TEXT, value_replaced_at TEXT, last_used_at TEXT, use_count INTEGER NOT NULL, last_revealed_at TEXT, reveal_count INTEGER NOT NULL);
+)), entropy_bits INTEGER, state TEXT NOT NULL CHECK(state IN (
+-- codegen:ManagedSecretState:start
+'active', 'revoked', 'agent_use_expired', 'unavailable'
+-- codegen:ManagedSecretState:end
+)), version INTEGER NOT NULL, created_at TEXT NOT NULL, agent_use_ends_at TEXT, value_replaced_at TEXT, last_used_at TEXT, use_count INTEGER NOT NULL, last_revealed_at TEXT, reveal_count INTEGER NOT NULL);

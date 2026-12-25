@@ -231,7 +231,7 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 				if cr.LegStatus != "" {
 					row.LegStatus = string(cr.LegStatus)
 				}
-				row.DeclaredLegStatus = strPtr(string(cr.DeclaredLegStatus))
+				row.DeclaredLegStatus = strPtr(cr.DeclaredLegStatus)
 				row.Brief = strPtr(cr.Brief)
 				row.SuggestedNextTask = strPtr(cr.SuggestedNextTask)
 				row.ObjectivesMet = jsonPtr(cr.ObjectivesMet)
@@ -316,13 +316,13 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 		}
 		rootID := strings.TrimSpace(task.WorkspaceRootID)
 		if task.Scope != nil {
-			add(task.ID, rootID, "scope", task.Scope.Paths)
+			add(task.ID, rootID, WorkerPathKindScope, task.Scope.Paths)
 		}
-		add(task.ID, rootID, "file", task.Files)
-		add(task.ID, rootID, "read", readPathsByJob[task.ID])
-		add(task.ID, rootID, "touched", task.TouchedPaths)
+		add(task.ID, rootID, WorkerPathKindFile, task.Files)
+		add(task.ID, rootID, WorkerPathKindRead, readPathsByJob[task.ID])
+		add(task.ID, rootID, WorkerPathKindTouched, task.TouchedPaths)
 		if task.Result != nil && task.Result.CompletionReport != nil {
-			add(task.ID, rootID, "reported", task.Result.CompletionReport.FilesModified)
+			add(task.ID, rootID, WorkerPathKindReported, task.Result.CompletionReport.FilesModified)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {

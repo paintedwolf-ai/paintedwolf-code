@@ -306,9 +306,9 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cach
 			})
 		}
 	}
-	appendBucket("new", cmpResult.NewFindings)
-	appendBucket("resolved", cmpResult.ResolvedFindings)
-	appendBucket("persisted", cmpResult.PersistedFindings)
+	appendBucket(ComparisonChangeNew, cmpResult.NewFindings)
+	appendBucket(ComparisonChangeResolved, cmpResult.ResolvedFindings)
+	appendBucket(ComparisonChangePersisted, cmpResult.PersistedFindings)
 
 	digest := scope.proofDigest(answer, Proof{
 		Operation:      "scan_comparison",

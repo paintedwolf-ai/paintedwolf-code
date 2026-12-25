@@ -288,7 +288,7 @@ CREATE TABLE git_commit_files(root_id TEXT NOT NULL, sha TEXT NOT NULL, path TEX
 ## git_refs
 
 ```sql
-CREATE TABLE git_refs(root_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, sha TEXT NOT NULL, is_head INTEGER NOT NULL, PRIMARY KEY(root_id,name));
+CREATE TABLE git_refs(root_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('head', 'branch', 'remote', 'tag')), sha TEXT NOT NULL, is_head INTEGER NOT NULL, PRIMARY KEY(root_id,name));
 ```
 
 ## git_status
@@ -348,7 +348,7 @@ CREATE TABLE scan_totals_for_pass(root_id TEXT NOT NULL, scan_id TEXT NOT NULL, 
 ## scan_comparison
 
 ```sql
-CREATE TABLE scan_comparison(root_id TEXT NOT NULL, change_kind TEXT NOT NULL, fingerprint TEXT NOT NULL, severity TEXT NOT NULL CHECK(severity IN ('critical', 'high', 'medium', 'low', 'info', 'unknown')), rule_id TEXT NOT NULL, path TEXT, line INTEGER, baseline_scan_id TEXT NOT NULL, scope_complete INTEGER NOT NULL CHECK(scope_complete IN (0,1)), withheld INTEGER NOT NULL CHECK(withheld IN (0,1)), is_subtotal INTEGER NOT NULL CHECK(is_subtotal IN (0,1)), proof_digest TEXT NOT NULL, new_scan_id TEXT HIDDEN, old_scan_id TEXT HIDDEN);
+CREATE TABLE scan_comparison(root_id TEXT NOT NULL, change_kind TEXT NOT NULL CHECK(change_kind IN ('new', 'resolved', 'persisted')), fingerprint TEXT NOT NULL, severity TEXT NOT NULL CHECK(severity IN ('critical', 'high', 'medium', 'low', 'info', 'unknown')), rule_id TEXT NOT NULL, path TEXT, line INTEGER, baseline_scan_id TEXT NOT NULL, scope_complete INTEGER NOT NULL CHECK(scope_complete IN (0,1)), withheld INTEGER NOT NULL CHECK(withheld IN (0,1)), is_subtotal INTEGER NOT NULL CHECK(is_subtotal IN (0,1)), proof_digest TEXT NOT NULL, new_scan_id TEXT HIDDEN, old_scan_id TEXT HIDDEN);
 ```
 
 ## scan_current_assessment
@@ -426,13 +426,13 @@ CREATE TABLE edit_hunks(plan_id TEXT NOT NULL, ordinal INTEGER NOT NULL, path TE
 ## records.messages
 
 ```sql
-CREATE TABLE messages(message_id TEXT NOT NULL PRIMARY KEY, ord INTEGER NOT NULL, role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'tool', 'system')), kind TEXT, worker_id TEXT, created_at TEXT NOT NULL, source_seq INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE TABLE messages(message_id TEXT NOT NULL PRIMARY KEY, ord INTEGER NOT NULL, role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'tool', 'system')), kind TEXT CHECK(kind IN ('workflow_boundary', 'progress_complete', 'progress_update', 'workflow_feedback', 'workflow_explain', 'draft', 'index_warming', 'superseded', 'blueprint', 'agent_note', 'completion_report', 'iteration_cap_closeout', 'host_kick', 'coordinator_guidance', 'host_nudge', 'standing_watch_prompt', 'host_loop_wake', 'host_secret_redaction_notice', 'user_continuation', 'worker_assignment', 'worker_decision_answer', 'closeout_blocked')), worker_id TEXT, created_at TEXT NOT NULL, source_seq INTEGER NOT NULL, body TEXT NOT NULL);
 ```
 
 ## records.message_parts
 
 ```sql
-CREATE TABLE message_parts(message_id TEXT NOT NULL, part_ord INTEGER NOT NULL, kind TEXT NOT NULL, tool TEXT, tool_call_id TEXT, handle_id TEXT, arguments TEXT, body TEXT, source_seq INTEGER NOT NULL, PRIMARY KEY(message_id,part_ord));
+CREATE TABLE message_parts(message_id TEXT NOT NULL, part_ord INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('text', 'tool_result', 'handle', 'content', 'tool_call')), tool TEXT, tool_call_id TEXT, handle_id TEXT, arguments TEXT, body TEXT, source_seq INTEGER NOT NULL, PRIMARY KEY(message_id,part_ord));
 ```
 
 ## records.observations
@@ -462,13 +462,13 @@ CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER NOT NULL, seq 
 ## records.worker_reports
 
 ```sql
-CREATE TABLE worker_reports(task_id TEXT NOT NULL PRIMARY KEY, leg_status TEXT NOT NULL, declared_leg_status TEXT, report_evaluated INTEGER NOT NULL, hint_code TEXT, brief TEXT, suggested_next_task TEXT, objectives_met TEXT, remaining_risk TEXT, findings TEXT, finding_dispositions TEXT, coverage_gaps TEXT, coverage_review TEXT, cited_urls TEXT, cited_results TEXT, evidence_obligations TEXT, verification TEXT, grounding TEXT, policy_feedback TEXT, workspace_dirty INTEGER, mutation_tools TEXT, survey_tools TEXT, receipt_count INTEGER, failure TEXT, error TEXT);
+CREATE TABLE worker_reports(task_id TEXT NOT NULL PRIMARY KEY, leg_status TEXT NOT NULL, declared_leg_status TEXT CHECK(declared_leg_status IN ('complete', 'partial', 'blocked')), report_evaluated INTEGER NOT NULL, hint_code TEXT, brief TEXT, suggested_next_task TEXT, objectives_met TEXT, remaining_risk TEXT, findings TEXT, finding_dispositions TEXT, coverage_gaps TEXT, coverage_review TEXT, cited_urls TEXT, cited_results TEXT, evidence_obligations TEXT, verification TEXT, grounding TEXT, policy_feedback TEXT, workspace_dirty INTEGER, mutation_tools TEXT, survey_tools TEXT, receipt_count INTEGER, failure TEXT, error TEXT);
 ```
 
 ## records.worker_paths
 
 ```sql
-CREATE TABLE worker_paths(task_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(task_id,root_id,path,kind));
+CREATE TABLE worker_paths(task_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('scope', 'file', 'read', 'touched', 'reported')), PRIMARY KEY(task_id,root_id,path,kind));
 ```
 
 ## records.path_reservations
@@ -516,7 +516,7 @@ CREATE TABLE scan_status(pass_id TEXT NOT NULL, started_at TEXT NOT NULL, state 
 ## records.host_resources
 
 ```sql
-CREATE TABLE host_resources(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL, host_support TEXT NOT NULL, connection_mode TEXT NOT NULL, access_policy TEXT NOT NULL, required_grant TEXT);
+CREATE TABLE host_resources(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('available', 'unavailable', 'unknown')), host_support TEXT NOT NULL, connection_mode TEXT NOT NULL, access_policy TEXT NOT NULL, required_grant TEXT);
 ```
 
 ## records.sandbox_roots
@@ -528,7 +528,7 @@ CREATE TABLE sandbox_roots(path TEXT NOT NULL, access TEXT NOT NULL, source TEXT
 ## records.grants
 
 ```sql
-CREATE TABLE grants(name TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL, scope TEXT, ask_required INTEGER);
+CREATE TABLE grants(name TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('granted', 'requestable', 'denied', 'unsupported')), scope TEXT, ask_required INTEGER);
 ```
 
 ## records.processes
@@ -606,5 +606,5 @@ CREATE TABLE workflow_phases(run_id TEXT NOT NULL, phase_id TEXT NOT NULL, ordin
 ## records.secrets
 
 ```sql
-CREATE TABLE secrets(reference TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, variable TEXT, purpose TEXT, scope TEXT NOT NULL CHECK(scope IN ('chat', 'project')), chat_title TEXT, chat_deleted INTEGER NOT NULL, origin TEXT NOT NULL CHECK(origin IN ('generated', 'ask_user_response', 'detected', 'file_marked', 'composer_marked', 'settings_entered', 'cookie_jar', 'token_jar')), custody TEXT, format TEXT CHECK(format IN ('base64url', 'hex', 'alphanumeric')), entropy_bits INTEGER, state TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT NOT NULL, agent_use_ends_at TEXT, value_replaced_at TEXT, last_used_at TEXT, use_count INTEGER NOT NULL, last_revealed_at TEXT, reveal_count INTEGER NOT NULL);
+CREATE TABLE secrets(reference TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, variable TEXT, purpose TEXT, scope TEXT NOT NULL CHECK(scope IN ('chat', 'project')), chat_title TEXT, chat_deleted INTEGER NOT NULL, origin TEXT NOT NULL CHECK(origin IN ('generated', 'ask_user_response', 'detected', 'file_marked', 'composer_marked', 'settings_entered', 'cookie_jar', 'token_jar')), custody TEXT, format TEXT CHECK(format IN ('base64url', 'hex', 'alphanumeric')), entropy_bits INTEGER, state TEXT NOT NULL CHECK(state IN ('active', 'revoked', 'agent_use_expired', 'unavailable')), version INTEGER NOT NULL, created_at TEXT NOT NULL, agent_use_ends_at TEXT, value_replaced_at TEXT, last_used_at TEXT, use_count INTEGER NOT NULL, last_revealed_at TEXT, reveal_count INTEGER NOT NULL);
 ```

@@ -91,6 +91,8 @@ func TestUnlistedValueExplainsTheEmptyAnswer(t *testing.T) {
 	readers.Messages = seededRecordReaders().Messages
 	for query, reported := range map[string]bool{
 		"SELECT body FROM messages WHERE role = 'model'":                                                     true,
+		"SELECT body FROM messages WHERE 'model' = role":                                                     true,
+		"SELECT body FROM messages WHERE role IS 'model'":                                                    true,
 		"SELECT body FROM messages WHERE role IN ('model', 'human')":                                         true,
 		"SELECT m.body FROM messages m JOIN costs c ON c.part = m.body WHERE m.role = 'model'":               true,
 		"SELECT body FROM messages WHERE role = 'assistant'":                                                 false,
@@ -102,9 +104,41 @@ func TestUnlistedValueExplainsTheEmptyAnswer(t *testing.T) {
 		"SELECT m.body FROM messages m LEFT JOIN messages n ON n.role = 'model' WHERE m.message_id = 'none'": false,
 		"SELECT part FROM costs WHERE part NOT IN (SELECT body FROM messages WHERE role = 'model')":          false,
 		"SELECT body FROM messages WHERE role = lower('MODEL')":                                              false,
+		"SELECT 'model', body FROM messages WHERE role = lower('MODEL')":                                     false,
+		"SELECT body FROM messages WHERE body = 'model' AND role = lower('MODEL')":                           false,
+		"SELECT body FROM messages WHERE role = 'mod' || 'el'":                                               false,
 	} {
 		if found := unlistedIn(t, recordsPath, query, readers); (len(found) > 0) != reported {
 			t.Errorf("%s: reported %+v, want %t", query, found, reported)
 		}
+	}
+}
+
+func TestUnlistedValueParameterMustCompareToColumn(t *testing.T) {
+	calls := 0
+	readers := countingReaders(&calls)
+	readers.Messages = seededRecordReaders().Messages
+	runWithParam := func(query string) []UnlistedValue {
+		t.Helper()
+		h := graphHost(t)
+		h.records = readers
+		result, err := Run(t.Context(), Invocation{
+			Args:        []string{recordsPath, "-cmd", ".param set :r model", query},
+			Broker:      creditRecordsHost{testHost: h, readers: readers},
+			Budget:      h,
+			OperationID: "unlisted-param",
+			Stdout:      io.Discard,
+			Stderr:      io.Discard,
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		return result.UnlistedValues
+	}
+	if found := runWithParam("SELECT body FROM messages WHERE role = :r"); len(found) != 1 || found[0].Column != "role" {
+		t.Fatalf("direct parameter comparison reported %+v, want role", found)
+	}
+	if found := runWithParam("SELECT :r, body FROM messages WHERE role = lower('MODEL')"); len(found) != 0 {
+		t.Fatalf("parameter in SELECT list reported %+v, want none", found)
 	}
 }

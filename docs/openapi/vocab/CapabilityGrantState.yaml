@@ -1,0 +1,11 @@
+# CapabilityGrantState: where a session stands on one capability_request field.
+name: CapabilityGrantState
+go_package: lycaon/internal/capabilitygrants
+go_type: State
+go_const_prefix: State
+description: Where a session stands on one capability_request field.
+values:
+  - id: granted
+  - id: requestable
+  - id: denied
+  - id: unsupported

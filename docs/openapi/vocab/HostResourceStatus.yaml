@@ -1,0 +1,10 @@
+# HostResourceStatus: live availability of one host resource.
+name: HostResourceStatus
+go_package: lycaon/internal/hostresources
+go_type: Status
+go_const_prefix: Status
+description: Live availability of one host resource.
+values:
+  - id: available
+  - id: unavailable
+  - id: unknown

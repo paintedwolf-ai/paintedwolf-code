@@ -58,7 +58,7 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 			return []recordrelations.GitRefsRow{{
 				RootId: r.cfg.RootID,
 				Name:   "HEAD",
-				Kind:   "head",
+				Kind:   RefKindHead,
 				Sha:    view.tipSHA,
 				IsHead: 1,
 			}}, gaps, nil
@@ -118,7 +118,7 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 		rows = append(rows, recordrelations.GitRefsRow{
 			RootId: r.cfg.RootID,
 			Name:   "HEAD",
-			Kind:   "head",
+			Kind:   RefKindHead,
 			Sha:    view.tipSHA,
 			IsHead: 1,
 		})
@@ -176,11 +176,11 @@ func parseForEachRefZ(rootID string, raw []byte, view actorView) ([]recordrelati
 func refKind(name string) (string, bool) {
 	switch {
 	case strings.HasPrefix(name, "refs/heads/"):
-		return "branch", true
+		return RefKindBranch, true
 	case strings.HasPrefix(name, "refs/remotes/"):
-		return "remote", true
+		return RefKindRemote, true
 	case strings.HasPrefix(name, "refs/tags/"):
-		return "tag", true
+		return RefKindTag, true
 	default:
 		return "", false
 	}

@@ -922,6 +922,14 @@
         ]
       }
     },
+    "CapabilityGrantState": {
+      "values": [
+        "granted",
+        "requestable",
+        "denied",
+        "unsupported"
+      ]
+    },
     "CaptureQuality": {
       "values": [
         "exact",
@@ -1693,6 +1701,14 @@
         "checkstyle"
       ]
     },
+    "GitRefKind": {
+      "values": [
+        "head",
+        "branch",
+        "remote",
+        "tag"
+      ]
+    },
     "GraphEdgeKind": {
       "values": [
         "value",
@@ -1798,6 +1814,13 @@
       "values": [
         "host_lookup_failed",
         "host_invariant_failed"
+      ]
+    },
+    "HostResourceStatus": {
+      "values": [
+        "available",
+        "unavailable",
+        "unknown"
       ]
     },
     "IndexWarmingSkipKind": {
@@ -2224,6 +2247,14 @@
         "project"
       ]
     },
+    "ManagedSecretState": {
+      "values": [
+        "active",
+        "revoked",
+        "agent_use_expired",
+        "unavailable"
+      ]
+    },
     "ManagedSecretUseOutcome": {
       "values": [
         "resolved",
@@ -2315,6 +2346,15 @@
           "retrieval"
         ]
       }
+    },
+    "MessagePartKind": {
+      "values": [
+        "text",
+        "tool_result",
+        "handle",
+        "content",
+        "tool_call"
+      ]
     },
     "MessageRole": {
       "values": [
@@ -2619,6 +2659,13 @@
           "secret"
         ]
       }
+    },
+    "ScanComparisonChangeKind": {
+      "values": [
+        "new",
+        "resolved",
+        "persisted"
+      ]
     },
     "ScanCoverageStatus": {
       "values": [
@@ -3634,6 +3681,15 @@
           "aborted"
         ]
       }
+    },
+    "WorkerPathKind": {
+      "values": [
+        "scope",
+        "file",
+        "read",
+        "touched",
+        "reported"
+      ]
     },
     "WorkerRosterWorkspaceState": {
       "values": [
