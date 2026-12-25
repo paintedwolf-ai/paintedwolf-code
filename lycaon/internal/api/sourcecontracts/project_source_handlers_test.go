@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -238,6 +239,7 @@ func TestSourceWorkspaceCarriesResolvedRoots(t *testing.T) {
 }
 
 func TestSourceWorkspaceReportsWatchCoverage(t *testing.T) {
+	repochangetest.Acquire(t)
 	srv := contractfixture.NewTestServer(t)
 	dir := t.TempDir()
 	p, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, dir)

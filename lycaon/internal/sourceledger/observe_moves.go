@@ -287,12 +287,20 @@ func (s *Inventory) placesIn(snapshot sourcesnapshot.Snapshot, rootIDs map[strin
 	}
 }
 
+// recordedSize is the size of the file's last recorded content. The file may
+// already be recorded as gone from where it was.
 func (s *Inventory) recordedSize(ctx context.Context, head db.SourceBranchHeads) (int64, error) {
-	if head.VersionID == "" || api.SourceVersionState(head.State).IsContentless() {
-		return -1, nil
+	for id := head.VersionID; id != ""; {
+		version, err := s.queries.GetSourceVersion(ctx, id)
+		if err != nil {
+			return 0, err
+		}
+		if !api.SourceVersionState(version.State).IsContentless() {
+			return version.ByteSize, nil
+		}
+		id = version.ParentVersionID
 	}
-	version, err := s.queries.GetSourceVersion(ctx, head.VersionID)
-	return version.ByteSize, err
+	return -1, nil
 }
 
 // observedMoves announces the recorded files that are at another place.
