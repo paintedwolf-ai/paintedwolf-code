@@ -239,6 +239,26 @@ const DefaultWorkerReleaseTimeout = 5 * time.Second
 // stoppedTurnPoll is how often a stop re-tries the prompt lock while waiting.
 const stoppedTurnPoll = 10 * time.Millisecond
 
+// cancelAskedPrompts cancels the prompts that a restart would run again. They
+// are not in the draft, so a stop is the only way to take them back.
+func (m *Service) cancelAskedPrompts(ctx context.Context, sessionID string) error {
+	waiting, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	var asked []string
+	for _, row := range waiting {
+		opened, err := m.submissionStore.OpenedReceipts(ctx, sessionID, row.ID)
+		if err != nil {
+			return err
+		}
+		if len(opened) > 0 {
+			asked = append(asked, row.ID)
+		}
+	}
+	return m.submissionStore.CancelQueuedPromptSubmissions(ctx, asked)
+}
+
 func (m *Service) StopRuntime(ctx context.Context, sess store.SessionTreeMember, preserveQueueSessionID string) error {
 	var errs []error
 	defer m.AcquireStoppedTurn(ctx, sess.ID)()
@@ -253,6 +273,8 @@ func (m *Service) StopRuntime(ctx context.Context, sess store.SessionTreeMember,
 		if preserveQueue {
 			errs = appendStopError(errs, "interrupt running prompt submissions", sess.ID,
 				m.submissionStore.InterruptRunningPromptSubmissionsBySession(ctx, sess.ID))
+			errs = appendStopError(errs, "cancel waiting prompts that were already asked", sess.ID,
+				m.cancelAskedPrompts(ctx, sess.ID))
 		} else {
 			errs = appendStopError(errs, "interrupt prompt submissions", sess.ID,
 				m.submissionStore.InterruptPromptSubmissionsBySession(ctx, sess.ID))
