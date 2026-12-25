@@ -44,9 +44,16 @@ func TestRefusalEndsTheProcessWaitWithItsReport(t *testing.T) {
 		ProjectID: testdbseed.DefaultProjectID}})
 	testutil.FailErr(t, "park process wait", err)
 
-	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "unrelated", anchor.Envelope{CommandRefusal: func(context.Context) string { return "other job" }})
+	var unrelatedRendered atomic.Bool
+	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "unrelated", anchor.Envelope{CommandRefusal: func(context.Context) string {
+		unrelatedRendered.Store(true)
+		return "other job"
+	}})
 	if !loop.Waits.IsSleeping("s1") {
 		t.Fatal("another job's refusal ended the wait")
+	}
+	if unrelatedRendered.Load() {
+		t.Fatal("unmatched wait invoked CommandRefusal before matching")
 	}
 	if ticket := loop.Nudges.NudgeProcessRefused(t.Context(), "", "command-1", anchor.Envelope{}); ticket != nil {
 		t.Fatalf("empty session refusal returned ticket %+v", ticket)

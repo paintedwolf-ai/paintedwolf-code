@@ -150,9 +150,6 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 			OverlayPromoteDue: l.OverlayPromoteDue(ctx, sessionID),
 			NeedsDecision:     env.HasWorkerDecision(),
 		})
-		if report := processWakeReport(ctx, wake, env); report != "" {
-			condition.Report = report
-		}
 		if condition.Outcome == "" {
 			condition.Outcome = awaitstore.OutcomeSatisfied
 		}
@@ -161,6 +158,9 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 			if !matched {
 				pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
 				return true, false
+			}
+			if report := processWakeReport(ctx, wake, env); report != "" {
+				condition.Report = report
 			}
 			won, settleErr := store.SettleLease(ctx, lease.ID, "resolved", condition)
 			if settleErr != nil || !won {
@@ -193,6 +193,9 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 			}
 			pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
 			return true, true
+		}
+		if report := processWakeReport(ctx, wake, env); report != "" {
+			condition.Report = report
 		}
 		var won bool
 		if hasGen && conditionDependsOnWorkerGeneration(condition) {

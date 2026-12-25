@@ -439,6 +439,56 @@ func TestQueueDeferredLatestReplacesStagedLifecycleGuidance(t *testing.T) {
 	}
 }
 
+func TestQueueDeferredReportsWhetherItemWillStillBeTold(t *testing.T) {
+	var nilEngine *KickEngine
+	if nilEngine.QueueDeferred("s1", "kick-a") {
+		t.Fatal("nil KickEngine.QueueDeferred returned true")
+	}
+	if nilEngine.QueueDeferredLatest("s1", "latest", "kick-a") {
+		t.Fatal("nil KickEngine.QueueDeferredLatest returned true")
+	}
+	k := &KickEngine{}
+	if k.QueueDeferred("", "kick-a") || k.QueueDeferred("s1", "") {
+		t.Fatal("empty session/template QueueDeferred returned true")
+	}
+	if k.QueueDeferredLatest("s1", "", "kick-a") {
+		t.Fatal("empty latestKey QueueDeferredLatest returned true")
+	}
+	// Added item -> true.
+	if !k.QueueDeferred("s1", "kick-a", WithSubject("cmd-1")) {
+		t.Fatal("first QueueDeferred returned false")
+	}
+	// Covered by unstaged item -> true (will still be told when rendered).
+	if !k.QueueDeferred("s1", "kick-a", WithSubject("cmd-1")) {
+		t.Fatal("covered-by-unstaged QueueDeferred returned false")
+	}
+	// Stage the item; now a covered item is NOT told by it -> false.
+	if got := k.TakePendingKickIDUnless("s1", nil); got != "kick-a" {
+		t.Fatalf("staged = %q, want kick-a", got)
+	}
+	if k.QueueDeferred("s1", "kick-a", WithSubject("cmd-1")) {
+		t.Fatal("covered-by-staged QueueDeferred returned true")
+	}
+	// Different subject is still added -> true.
+	if !k.QueueDeferred("s1", "kick-a", WithSubject("cmd-2")) {
+		t.Fatal("different subject QueueDeferred returned false")
+	}
+	// Higher worker attempt replaces unstaged item -> true.
+	if !k.QueueDeferred("s1", "kick-w", WithSubject("job-1"), WithWorkerAttempt(1)) {
+		t.Fatal("first worker attempt returned false")
+	}
+	if !k.QueueDeferred("s1", "kick-w", WithSubject("job-1"), WithWorkerAttempt(2)) {
+		t.Fatal("replacement worker attempt returned false")
+	}
+	// QueueDeferredLatest on unstaged and staged -> true.
+	if !k.QueueDeferredLatest("s1", "phase.entered", "phase-1") {
+		t.Fatal("first QueueDeferredLatest returned false")
+	}
+	if !k.QueueDeferredLatest("s1", "phase.entered", "phase-2") {
+		t.Fatal("replacing QueueDeferredLatest returned false")
+	}
+}
+
 func TestSessionKickQueueClearAndEmptyPeek(t *testing.T) {
 	var q sessionKickQueue
 	if _, ok := q.peek(); ok {

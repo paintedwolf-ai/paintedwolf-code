@@ -121,11 +121,9 @@ func (b *Bus) emitMatchQueued(ctx context.Context, sessionID string, id ID, part
 	}
 	opts := append(partial.KickOptions(), targetKickOption(binding, reg))
 	if id == PhaseEntered || id == ProjectRootsChanged || id == ProjectPostureChanged {
-		b.kicks.QueueDeferredLatest(sessionID, id.String(), binding.Render, opts...)
-		return true
+		return b.kicks.QueueDeferredLatest(sessionID, id.String(), binding.Render, opts...)
 	}
-	b.kicks.QueueDeferred(sessionID, binding.Render, opts...)
-	return true
+	return b.kicks.QueueDeferred(sessionID, binding.Render, opts...)
 }
 
 func targetKickOption(binding *Binding, reg *Registry) kick.KickOption {

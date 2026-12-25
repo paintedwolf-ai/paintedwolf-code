@@ -30,28 +30,28 @@ type sessionKickQueue struct {
 // MaxQueuedGuidance bounds one session's queued kicks; the oldest is evicted.
 const MaxQueuedGuidance = 32
 
-func (q *sessionKickQueue) push(item kickQueueItem) {
+func (q *sessionKickQueue) push(item kickQueueItem) bool {
 	if item.kickID == "" {
-		return
+		return false
 	}
 	if !item.deferred && item.nudge == "" {
-		return
+		return false
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.pushLocked(item)
+	return q.pushLocked(item)
 }
 
-func (q *sessionKickQueue) pushLatest(item kickQueueItem, leases *atomic.Uint64) {
+func (q *sessionKickQueue) pushLatest(item kickQueueItem, leases *atomic.Uint64) bool {
 	if item.kickID == "" || item.latestKey == "" {
-		return
+		return false
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	item.lease = leases.Add(1)
 	if q.staged != nil && q.staged.latestKey == item.latestKey {
 		q.staged = &item
-		return
+		return true
 	}
 	kept := q.items[:0]
 	for _, existing := range q.items {
@@ -60,7 +60,7 @@ func (q *sessionKickQueue) pushLatest(item kickQueueItem, leases *atomic.Uint64)
 		}
 	}
 	q.items = kept
-	q.pushLocked(item)
+	return q.pushLocked(item)
 }
 
 // Subjectless guidance covers all subjects of its kind.
@@ -69,24 +69,28 @@ func (item kickQueueItem) covers(other kickQueueItem) bool {
 		(item.subject == other.subject && item.meta.workerAttempt >= other.meta.workerAttempt))
 }
 
-func (q *sessionKickQueue) pushLocked(item kickQueueItem) {
+// pushLocked reports whether item will still be told: true if added, replaced
+// an unstaged item, or covered by one not yet rendered; false if covered by an
+// already-staged item whose text is already made.
+func (q *sessionKickQueue) pushLocked(item kickQueueItem) bool {
 	if q.staged != nil && q.staged.covers(item) {
-		return
+		return false
 	}
 	// Only unstaged guidance may be replaced. A rendered lease owns its acknowledgment.
 	for i, existing := range q.items {
 		if existing.covers(item) {
-			return
+			return true
 		}
 		if item.subject != "" && item.covers(existing) {
 			q.items[i] = item
-			return
+			return true
 		}
 	}
 	if len(q.items) >= MaxQueuedGuidance {
 		q.items = q.items[1:]
 	}
 	q.items = append(q.items, item)
+	return true
 }
 
 func (q *sessionKickQueue) peek() (kickQueueItem, bool) {

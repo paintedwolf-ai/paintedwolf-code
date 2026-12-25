@@ -2,6 +2,7 @@ package bgprocess
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -21,8 +22,10 @@ type RefusalNotice struct {
 	Mode       JobMode
 	StartedAt  time.Time
 	Stages     []hostcmd.StageResult
-	// Observation carries every refusal so far.
+	// Observation carries every refusal known when the notice was built.
 	Observation confine.Observation
+	// ShownBefore records the watermark before this notice was offered.
+	ShownBefore int
 	// Unshown counts the refusals no earlier result showed.
 	Unshown int
 }
@@ -68,7 +71,8 @@ func (r *Output) publishRefusalSnapshot(ctx context.Context, proc *Process, refu
 		Handle: proc.Handle, SessionID: proc.SessionID, ProjectID: proc.ProjectID,
 		OriginTool: proc.originTool, ToolCallID: proc.toolCallID, Mode: proc.mode,
 		StartedAt: proc.startedAt, Stages: append([]hostcmd.StageResult(nil), proc.Stages...),
-		Unshown: shown - proc.refusalsShown,
+		ShownBefore: proc.refusalsShown,
+		Unshown:     shown - proc.refusalsShown,
 	}
 	confinement, publish := proc.confinementLocked(), r.refused
 	r.jobs.mu.Unlock()
@@ -106,4 +110,29 @@ func (r *Output) UnshownRefusals(sessionID, handle string) int {
 	r.jobs.mu.Lock()
 	defer r.jobs.mu.Unlock()
 	return max(0, len(proc.confinementLocked().Refusals().Refusals)-proc.refusalsShown)
+}
+
+// RefusalObservation returns the job's current confinement refusals and total
+// refusal count for live delivery-time rendering.
+func (r *Registry) RefusalObservation(sessionID, handle string) (confine.Observation, int, bool) {
+	if r == nil {
+		return confine.Observation{}, 0, false
+	}
+	r.jobs.mu.Lock()
+	proc := r.jobs.sessions[strings.TrimSpace(sessionID)][strings.TrimSpace(handle)]
+	if proc == nil {
+		r.jobs.mu.Unlock()
+		return confine.Observation{}, 0, false
+	}
+	originTool, procSessionID, running := proc.originTool, proc.SessionID, proc.running
+	confinement := proc.confinementLocked()
+	refusals := confinement.Refusals()
+	r.jobs.mu.Unlock()
+	obs := confine.StampRefusal(originTool, procSessionID, confinement.Boundary, confine.RefusalContext{
+		MediatedNetwork:        confinement.Network(),
+		RemotePackageExecution: confinement.Report.RemotePackageExecution,
+		Running:                running,
+		Refusals:               refusals,
+	}).Observation
+	return obs, len(refusals.Refusals), true
 }

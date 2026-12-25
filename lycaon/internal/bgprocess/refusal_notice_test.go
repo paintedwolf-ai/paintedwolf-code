@@ -130,4 +130,13 @@ func TestRefusalNoticeKeepsUnshownWhenPublisherRejects(t *testing.T) {
 	if len(notices) != 2 || notices[1].Unshown != 1 || proc.refusalsShown != 1 {
 		t.Fatalf("accepted offer state: notices=%d unshown=%d shown=%d", len(notices), notices[1].Unshown, proc.refusalsShown)
 	}
+	if _, _, ok := (*Registry)(nil).RefusalObservation(proc.SessionID, proc.Handle); ok {
+		t.Fatal("nil Registry.RefusalObservation returned ok=true")
+	}
+	if _, _, ok := r.RefusalObservation(proc.SessionID, "missing"); ok {
+		t.Fatal("missing handle RefusalObservation returned ok=true")
+	}
+	if _, _, ok := r.RefusalObservation(proc.SessionID, proc.Handle); !ok {
+		t.Fatal("known handle RefusalObservation returned ok=false")
+	}
 }

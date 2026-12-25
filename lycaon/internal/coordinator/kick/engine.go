@@ -86,10 +86,11 @@ func (k *KickEngine) QueuePendingText(sessionID, text, kickID string) {
 	k.sessionKickQueue(sessionID).push(kickQueueItem{kickID: strings.TrimSpace(kickID), nudge: strings.TrimSpace(text)})
 }
 
-// QueueDeferred queues a template for prompt-time rendering.
-func (k *KickEngine) QueueDeferred(sessionID, templateID string, opts ...KickOption) {
+// QueueDeferred queues a template for prompt-time rendering and reports
+// whether the item will still be told.
+func (k *KickEngine) QueueDeferred(sessionID, templateID string, opts ...KickOption) bool {
 	if k == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(templateID) == "" {
-		return
+		return false
 	}
 	var meta kickMeta
 	for _, opt := range opts {
@@ -97,7 +98,7 @@ func (k *KickEngine) QueueDeferred(sessionID, templateID string, opts ...KickOpt
 			opt(&meta)
 		}
 	}
-	k.sessionKickQueue(sessionID).push(kickQueueItem{
+	return k.sessionKickQueue(sessionID).push(kickQueueItem{
 		kickID:   strings.TrimSpace(templateID),
 		subject:  meta.subject,
 		deferred: true,
@@ -107,10 +108,11 @@ func (k *KickEngine) QueueDeferred(sessionID, templateID string, opts ...KickOpt
 	})
 }
 
-// QueueDeferredLatest replaces older guidance in the same lifecycle.
-func (k *KickEngine) QueueDeferredLatest(sessionID, latestKey, templateID string, opts ...KickOption) {
+// QueueDeferredLatest replaces older guidance in the same lifecycle and
+// reports whether the item will still be told.
+func (k *KickEngine) QueueDeferredLatest(sessionID, latestKey, templateID string, opts ...KickOption) bool {
 	if k == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(latestKey) == "" || strings.TrimSpace(templateID) == "" {
-		return
+		return false
 	}
 	var meta kickMeta
 	for _, opt := range opts {
@@ -118,7 +120,7 @@ func (k *KickEngine) QueueDeferredLatest(sessionID, latestKey, templateID string
 			opt(&meta)
 		}
 	}
-	k.sessionKickQueue(sessionID).pushLatest(kickQueueItem{
+	return k.sessionKickQueue(sessionID).pushLatest(kickQueueItem{
 		kickID: strings.TrimSpace(templateID), subject: meta.subject, latestKey: strings.TrimSpace(latestKey),
 		deferred: true, meta: cloneKickMeta(meta), batchSeq: meta.batchSeq, hasSeq: meta.batchSeqSet,
 	}, &k.nextLease)

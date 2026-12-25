@@ -245,8 +245,15 @@ func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.Ref
 func (m *Service) renderCommandRefusal(ctx context.Context, notice bgprocess.RefusalNotice) string {
 	status, known := m.refusalJobStatus(notice.SessionID, notice.Handle)
 	obs := notice.Observation
+	unshown := notice.Unshown
+	if liveObs, liveCount, ok := m.refusalObservation(notice.SessionID, notice.Handle); ok && liveCount > 0 {
+		obs = liveObs
+		if delta := liveCount - notice.ShownBefore; delta > unshown {
+			unshown = delta
+		}
+	}
 	obs.Running = status.Running
-	digest := commandRefusalDigest(notice, status, known)
+	digest := commandRefusalDigest(notice, obs, unshown, status, known)
 	if m.store != nil && m.ToolPolicy != nil {
 		if sess, err := m.store.Get(ctx, notice.SessionID); err == nil && sess != nil {
 			digest = m.withPostToolGuidance(ctx, sess, notice.OriginTool, digest,
@@ -254,6 +261,13 @@ func (m *Service) renderCommandRefusal(ctx context.Context, notice bgprocess.Ref
 		}
 	}
 	return digest
+}
+
+func (m *Service) refusalObservation(sessionID, handle string) (confine.Observation, int, bool) {
+	if m == nil || m.Background == nil {
+		return confine.Observation{}, 0, false
+	}
+	return m.Background.RefusalObservation(sessionID, handle)
 }
 
 func (m *Service) refusalJobStatus(sessionID, handle string) (bgprocess.JobStatus, bool) {
@@ -326,7 +340,7 @@ func CommandCompletionDigest(completion bgprocess.Completion) string {
 	return digest
 }
 
-func commandRefusalDigest(notice bgprocess.RefusalNotice, status bgprocess.JobStatus, known bool) string {
+func commandRefusalDigest(notice bgprocess.RefusalNotice, obs confine.Observation, unshown int, status bgprocess.JobStatus, known bool) string {
 	const maxCommandBytes = 1024
 	stateField := "state=unknown"
 	switch {
@@ -339,11 +353,11 @@ func commandRefusalDigest(notice bgprocess.RefusalNotice, status bgprocess.JobSt
 	}
 	digest := fmt.Sprintf("handle=%s tool=%s mode=%s %s elapsed=%s unshown_refusals=%d",
 		notice.Handle, notice.OriginTool, notice.Mode, stateField,
-		time.Since(notice.StartedAt).Round(time.Millisecond), notice.Unshown)
+		time.Since(notice.StartedAt).Round(time.Millisecond), unshown)
 	if len(notice.Stages) > 0 {
 		digest += "\ncommand=" + truncateUTF8Head(notice.Stages[0].Command, maxCommandBytes)
 	}
-	return digest + sandboxRefusalLines(notice.Observation)
+	return digest + sandboxRefusalLines(obs)
 }
 
 // sandboxRefusalLines includes recovery options and reporting gaps.
