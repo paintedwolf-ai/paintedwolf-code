@@ -308,7 +308,7 @@ func fetchLargeFiles(ctx context.Context, dir string, operands []string, commit 
 	if err != nil || len(paths) == 0 {
 		return err
 	}
-	remote := ""
+	var remote string
 	if len(operands) > 0 {
 		remote = operands[0]
 	} else {
