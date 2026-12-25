@@ -406,7 +406,8 @@ func assertNilReportCarryGuards(t *testing.T, h *durableHistoryHarness, sess *ap
 	if !staged {
 		t.Fatal("expected pending without summary part to stage")
 	}
-	if _, matched, err := h.svc.matchingPendingEnrichment(t.Context(), sess.ID, baseView); err != nil || matched {
+	reader := compactionReader{transcript: h.svc.transcriptStore, compaction: h.svc.compactionStore}
+	if _, matched, err := reader.matchingPendingEnrichment(t.Context(), sess.ID, baseView); err != nil || matched {
 		t.Fatalf("pending without summary part must not match for adoption: matched=%v err=%v", matched, err)
 	}
 
