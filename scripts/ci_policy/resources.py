@@ -103,19 +103,21 @@ class Monitor:
         self.violation = None
 
     def observe(self):
-        """Returns the processes over the ceiling now."""
-        over = []
+        """Returns the processes over the ceiling. The kernel keeps each one's largest size, so growth
+        between two samples counts too."""
+        over = {}
         for pid in test_processes(self.pid):
             rss, hwm = proc_status_memory(pid)
             if rss is not None:
                 self.peak = rss if self.peak is None else max(self.peak, rss)
-                if rss > self.limit:
-                    over.append(pid)
             if hwm is not None:
                 self.hwm = hwm if self.hwm is None else max(self.hwm, hwm)
+            reached = max(rss or 0, hwm or 0)
+            if reached > self.limit:
+                over[pid] = reached
         if over and self.violation is None:
-            self.violation = {'kind': 'package_rss', 'measured_bytes': self.peak, 'limit_bytes': self.limit}
-        return over
+            self.violation = {'kind': 'package_rss', 'measured_bytes': max(over.values()), 'limit_bytes': self.limit}
+        return list(over)
 
     def sample(self):
         now = time.monotonic()

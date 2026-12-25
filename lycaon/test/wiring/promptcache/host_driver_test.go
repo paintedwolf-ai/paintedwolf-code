@@ -97,6 +97,25 @@ func writeOpenAIMultiToolOrTextResponse(w http.ResponseWriter, rawReq []byte, id
 	})
 }
 
+// submitSessionPrompt runs one prompt. Submission holds the whole turn, so a
+// failure reports how far the turn came.
+func submitSessionPrompt(t *testing.T, ctx context.Context, h *wiring.Harness, sessID, prompt string, progress func() int) {
+	t.Helper()
+	if _, err := h.Sessions.Manager.Submissions.Prompt(ctx, sessID, prompt); err != nil {
+		t.Fatalf("submit prompt to session %s: %v (%s)", sessID, err, sessionProgress(ctx, h, sessID, progress))
+	}
+}
+
+// sessionProgress describes how far a session came, also after its context ended.
+func sessionProgress(ctx context.Context, h *wiring.Harness, sessID string, progress func() int) string {
+	calls := -1
+	if progress != nil {
+		calls = progress()
+	}
+	msgs, _ := h.Store.Transcript.GetMessages(context.WithoutCancel(ctx), sessID)
+	return fmt.Sprintf("progress=%d messages=%d lastRecall={%s}", calls, len(msgs), lastRecallDiagnostic(msgs))
+}
+
 // awaitSessionSettled waits until the coordinator loop holds no running
 // prompt, active turn or pending wake for the session, then requires the
 // scripted final reply in its transcript. progress, when set, is reported if
@@ -106,12 +125,7 @@ func awaitSessionSettled(t *testing.T, ctx context.Context, h *wiring.Harness, s
 	loop := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop()
 	testutil.WaitFor(t, "session "+sessID+" settled", func() bool {
 		if err := ctx.Err(); err != nil {
-			cur := -1
-			if progress != nil {
-				cur = progress()
-			}
-			msgs, _ := h.Store.Transcript.GetMessages(context.WithoutCancel(ctx), sessID)
-			t.Fatalf("session %s did not settle: %v (progress=%d messages=%d lastRecall={%s})", sessID, err, cur, len(msgs), lastRecallDiagnostic(msgs))
+			t.Fatalf("session %s did not settle: %v (%s)", sessID, err, sessionProgress(ctx, h, sessID, progress))
 		}
 		return !loop.Admission.PromptExecutionActive(sessID) && !loop.Turns.Active(sessID) && !loop.Nudges.HasPendingLoopWakes(sessID)
 	})

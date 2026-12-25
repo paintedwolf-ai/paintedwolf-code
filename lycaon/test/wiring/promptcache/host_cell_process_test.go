@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -38,6 +39,8 @@ func runHostCellProcess(t *testing.T) HostWorkloadCellInventory {
 		// Each cell takes one of the processors the package was granted.
 		cmd.Env = append(cmd.Env, "GOMAXPROCS=1")
 	}
+	// A process the cell left behind must not hold back its report.
+	cmd.WaitDelay = time.Second
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("cell process: %v\n%s", err, out)

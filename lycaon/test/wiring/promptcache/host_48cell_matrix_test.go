@@ -1001,8 +1001,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 		promptText := host48FirstPrompt(script)
 		runCtx, runCancel := context.WithCancel(ctx)
 		defer runCancel()
-		_, submitErr := h.Sessions.Manager.Submissions.Prompt(runCtx, sess.ID, promptText)
-		testutil.FailErr(t, "submit prompt", submitErr)
+		submitSessionPrompt(t, runCtx, h, sess.ID, promptText, progressFn)
 
 		msgs := awaitSessionSettled(t, ctx, h, sess.ID, fmt.Sprintf("H48 %s/%s complete", workload, winSpec.ID), progressFn)
 		pairedRec.EndBoot1()
@@ -1359,8 +1358,12 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 		h.SeedProgress(t, ctx, sess.ID)
 		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, winSpec.WindowSource)
 		observeBoot(t, ctx, h, sess.ID, pairedRec, ledger)
-		_, submitErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, host48FirstPrompt(script))
-		testutil.FailErr(t, "submit worker fanout prompt", submitErr)
+		progressFn := func() int {
+			mu.Lock()
+			defer mu.Unlock()
+			return coordCalls
+		}
+		submitSessionPrompt(t, ctx, h, sess.ID, host48FirstPrompt(script), progressFn)
 
 		var drainWG sync.WaitGroup
 		drained := make(chan error, script.WorkerCount)
@@ -1457,7 +1460,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 			err := testutil.Receive(t, cellID+" drain pending worker jobs", drained)
 			testutil.FailErr(t, cellID+" drain pending worker jobs", err)
 		}
-		awaitSessionSettled(t, ctx, h, sess.ID, "H48 worker fanout complete", nil)
+		awaitSessionSettled(t, ctx, h, sess.ID, "H48 worker fanout complete", progressFn)
 		// After a host wake turn settles cleanly, OnTurnComplete parks in
 		// awaiting-user sleep (SleepMoverUser) and sets SessionStatusIdle.
 		// Verify the full idle-gate quiescence contract plus zero worker-wait
@@ -1723,8 +1726,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 			defer cancel()
 			verifySessionAndPlannerBinding(t, ctx, h1, sessID, c1, winSpec.WindowSource)
 			observeBoot(t, ctx, h1, sessID, pairedRec, ledger)
-			_, submitErr := h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, host48FirstPrompt(script))
-			testutil.FailErr(t, "submit boot1 prompt", submitErr)
+			submitSessionPrompt(t, ctx, h1, sessID, host48FirstPrompt(script), progressFn)
 			awaitSessionSettled(t, ctx, h1, sessID, ckptReply, progressFn)
 			bootsCompleted++
 		})
@@ -1743,8 +1745,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 		defer cancel()
 		verifySessionAndPlannerBinding(t, ctx, h2, sessID, c2, winSpec.WindowSource)
 		observeBoot(t, ctx, h2, sessID, pairedRec, ledger)
-		_, submitErr := h2.Sessions.Manager.Submissions.Prompt(ctx, sessID, boot2Prompt)
-		testutil.FailErr(t, "submit boot2 prompt", submitErr)
+		submitSessionPrompt(t, ctx, h2, sessID, boot2Prompt, progressFn)
 		msgs := awaitSessionSettled(t, ctx, h2, sessID, finalReply, progressFn)
 		pairedRec.EndBoot2()
 		bootsCompleted++

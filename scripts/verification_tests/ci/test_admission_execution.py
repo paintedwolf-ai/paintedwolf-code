@@ -240,7 +240,7 @@ class AdmissionTests(unittest.TestCase):
                 })
 
                 with tempfile.NamedTemporaryFile(dir=root) as owner, \
-                        patch.object(resources, 'proc_status_memory', return_value=(limit + 4096, limit + 4096)):
+                        patch.object(resources, 'proc_status_memory', return_value=(limit - 4096, limit + 4096)):
                     status, _, _, violation, leaked, memory = wrapper.execute(
                         str(breaching), [], env, owner, False, lambda: {}, limit)
                 self.assertEqual(os.waitstatus_to_exitcode(status), -signal.SIGKILL)
