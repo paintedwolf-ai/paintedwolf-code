@@ -50,7 +50,10 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 	defer func() {
 		out.primary = promotePrimarySnapshot{content: primaryBytes, exists: primaryExists, mode: primaryMode}
 	}()
-	branchAvailable := session.OverlayWorkspaceAvailable(task)
+	branchAvailable, err := session.OverlayWorkspaceAvailable(task)
+	if err != nil {
+		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: "unreadable merge inputs"}}
+	}
 	var branchBytes []byte
 	branchPresent := false
 	if branchAvailable {
@@ -150,11 +153,11 @@ func truncateMergeText(s string) string {
 	return runeclamp.CutBytes(s, max) + "\n" + runeclamp.Marker
 }
 
-func (s *MergeService) overlapJobsForPath(ctx context.Context, sessionID, path string, skipJobID string) []string {
+func (s *MergeService) overlapJobsForPath(ctx context.Context, chat ChatResults, path string, skipJobID string) []string {
 	if s == nil || s.Sessions == nil {
 		return nil
 	}
-	tasks, err := s.Sessions.ListPendingOverlayPromote(ctx, sessionID)
+	tasks, err := s.Sessions.ListPendingOverlayPromote(ctx, chat.SessionID)
 	if err != nil {
 		return nil
 	}
@@ -164,7 +167,11 @@ func (s *MergeService) overlapJobsForPath(ctx context.Context, sessionID, path s
 		if task.ID == skipJobID {
 			continue
 		}
-		for _, root := range s.jobPromotePaths(ctx, &task, "") {
+		roots, pErr := s.jobPromotePaths(ctx, chat, &task, "")
+		if pErr != nil {
+			continue
+		}
+		for _, root := range roots {
 			promote := PromoteRootsForTask(&task, s.taskRootRefs(ctx, &task))
 			files, err := expandOverlayPromoteFiles(promote, []string{root})
 			if err != nil {
@@ -181,7 +188,7 @@ func (s *MergeService) overlapJobsForPath(ctx context.Context, sessionID, path s
 	return ids
 }
 
-func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID string, task *api.WorkerTask, mergePaths []string) (PromoteAssessment, error) {
+func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, chat ChatResults, task *api.WorkerTask, mergePaths []string) (PromoteAssessment, error) {
 	if task == nil {
 		return PromoteAssessment{}, nil
 	}
@@ -201,7 +208,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 		if svc == nil {
 			return
 		}
-		ids := svc.overlapJobsForPath(ctx, sessionID, rel, task.ID)
+		ids := svc.overlapJobsForPath(ctx, chat, rel, task.ID)
 		out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, ids)
 	}
 	for _, rel := range mergePaths {
@@ -232,7 +239,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 		if verdict.isConflict {
 			conflict := verdict.conflict
 			if svc != nil {
-				conflict.OverlapJobIDs = svc.overlapJobsForPath(ctx, sessionID, rel, task.ID)
+				conflict.OverlapJobIDs = svc.overlapJobsForPath(ctx, chat, rel, task.ID)
 			}
 			out.Conflicts = append(out.Conflicts, conflict)
 			out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, conflict.OverlapJobIDs)
@@ -250,7 +257,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 	if err := out.refuseSharedTargets(promote, task); err != nil {
 		return PromoteAssessment{}, err
 	}
-	enrichAssessmentPromoteOrders(ctx, svc, sessionID, task, &out)
+	enrichAssessmentPromoteOrders(ctx, svc, chat, task, &out)
 	return out, nil
 }
 

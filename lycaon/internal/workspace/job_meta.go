@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
@@ -42,9 +43,11 @@ type JobMetaLineage struct {
 	JournalPath               string   `json:"journal_path,omitempty"`
 	ParentCheckpointIDs       []string `json:"parent_checkpoint_ids,omitempty"`
 	LastPublishedCheckpointID string   `json:"last_published_checkpoint_id,omitempty"`
-	CheckpointStoreDir        string   `json:"checkpoint_store_dir,omitempty"`
-	SelectedRootIDs           []string `json:"selected_root_ids,omitempty"`
-	FocusPathHints            []string `json:"focus_path_hints,omitempty"`
+	// ReplacedCheckpointIDs were published on this branch and are gone; the tree was published again.
+	ReplacedCheckpointIDs []string `json:"replaced_checkpoint_ids,omitempty"`
+	CheckpointStoreDir    string   `json:"checkpoint_store_dir,omitempty"`
+	SelectedRootIDs       []string `json:"selected_root_ids,omitempty"`
+	FocusPathHints        []string `json:"focus_path_hints,omitempty"`
 }
 
 // JobMeta is durable state for one worker branch.
@@ -125,6 +128,14 @@ func LoadJobMeta(metaDir string) (JobMeta, error) {
 	if err != nil {
 		return JobMeta{}, err
 	}
+	meta, err := parseJobMeta(raw)
+	if err != nil {
+		return JobMeta{}, fmt.Errorf("%w: worker branch: %w", recovery.ErrCorruptRecoveryMetadata, err)
+	}
+	return meta, nil
+}
+
+func parseJobMeta(raw []byte) (JobMeta, error) {
 	var meta JobMeta
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()

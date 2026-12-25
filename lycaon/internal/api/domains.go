@@ -203,6 +203,6 @@ func buildWorkerOps(deps Dependencies) *workerops.Service {
 	}
 	return &workerops.Service{Reader: workerops.NewReader(
 		workerrecords.New(deps.Core.Database), deps.Workflow.Tasks,
-		decisions.NewSQL(deps.Core.Database), deps.Approvals.Checkpoints,
+		decisions.NewSQL(deps.Core.Database), deps.Workflow.Branches, deps.Approvals.Checkpoints,
 	)}
 }

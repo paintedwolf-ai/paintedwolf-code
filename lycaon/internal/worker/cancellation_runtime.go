@@ -2,69 +2,150 @@ package worker
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// SpaceReserveReleaser frees room set aside for finishing a cancel on a full volume.
-type SpaceReserveReleaser interface {
+// SpaceReserve is room set aside for finishing a cancel on a full volume.
+type SpaceReserve interface {
+	HoldSpaceReserve() bool
 	ReleaseSpaceReserve() bool
 }
 
-var _ SpaceReserveReleaser = (*workspace.Manager)(nil)
-
-// WorkerRuntimeSettler proves a worker's view and writers are gone before cancellation commits.
-type WorkerRuntimeSettler interface {
-	SettleBranchRuntime(ctx context.Context, jobID, root string) error
+// StoppedBranchReleaser ends a stopped worker's writers, then proves that its view is gone before the
+// stop commits.
+type StoppedBranchReleaser interface {
+	EndBranchWriters(ctx context.Context, root string) error
+	ReleaseStoppedBranch(ctx context.Context, root string) (*recovery.InterruptedWorkingRecord, error)
 }
-
-// CanceledWorkRetainer keeps a canceled worker's unpromoted bytes before its tree is deleted.
-type CanceledWorkRetainer interface {
-	RetainCanceledWork(ctx context.Context, jobID, root, baselinePath string, primary projectroot.RootRef) error
-}
-
-var _ CanceledWorkRetainer = (*workspace.Manager)(nil)
 
 // retryOnFullDisk gives a cancellation write one more try with the reserve freed. A worker that
 // filled the volume the database shares must still be cancelable, or nothing can free the space.
 func (b *BranchService) retryOnFullDisk(write func() error) error {
 	err := write()
-	if !db.IsDiskFull(err) {
+	if !db.IsDiskFull(err) && !errors.Is(err, syscall.ENOSPC) {
 		return err
 	}
-	b.mu.Lock()
-	ws := b.workerWorkspace
-	b.mu.Unlock()
-	if releaser, ok := ws.(SpaceReserveReleaser); ok && releaser.ReleaseSpaceReserve() {
+	if ws := b.workspaces(); ws != nil && ws.ReleaseSpaceReserve() {
 		return write()
 	}
 	return err
 }
 
-// settleCanceledRuntime runs on every cancellation path because each one finishes here. On
-// failure the job stays cancel-requested, so maintenance retries it and its data stays put.
-func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string) error {
-	task, ok := b.store.getTask(ctx, jobID)
-	if !ok || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
+// keepStoppedChanges publishes what a stopped round changed. It runs while the view is held, because
+// a released view has nothing left to publish, and after the worker's writers ended, so nothing is
+// written behind the checkpoint.
+func (b *BranchService) keepStoppedChanges(ctx context.Context, task *api.WorkerTask) (keptChanges, error) {
+	if strings.TrimSpace(task.WorkspaceRoot) == "" {
+		return keptChanges{}, nil
+	}
+	if ws := b.workspaces(); ws != nil {
+		if err := ws.EndBranchWriters(ctx, task.WorkspaceRoot); err != nil {
+			return leaveUnderDamagedRecord(task.ID, err)
+		}
+	}
+	return b.keepChanges(ctx, task)
+}
+
+// releaseStoppedRuntime runs on every cancellation path because each one finishes here. On failure
+// the job stays cancel-requested, and maintenance retries it. Files are never such a failure: they stay
+// where they are, and the round ends. The record is of the work of a view that was lost.
+func (b *BranchService) releaseStoppedRuntime(ctx context.Context, task *api.WorkerTask) (*recovery.InterruptedWorkingRecord, error) {
+	if strings.TrimSpace(task.WorkspaceRoot) == "" {
+		return nil, nil
+	}
+	ws := b.workspaces()
+	if ws == nil {
+		return nil, workspace.RefuseMountedBranch(task.WorkspaceRoot)
+	}
+	var recovered *recovery.InterruptedWorkingRecord
+	err := b.retryOnFullDisk(func() (err error) {
+		recovered, err = ws.ReleaseStoppedBranch(ctx, task.WorkspaceRoot)
+		return err
+	})
+	return recovered, err
+}
+
+// failedChanges reports the changes of a failed round that no checkpoint holds: those that stay in its
+// workspace, or those of a lost view. The round fails whatever becomes of them.
+func (b *BranchService) failedChanges(ctx context.Context, task *api.WorkerTask, kept keptChanges) *api.WorkerChangeReport {
+	if kept.checkpointID != "" || !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return nil
 	}
-	b.mu.Lock()
-	ws := b.workerWorkspace
-	b.mu.Unlock()
-	if settler, ok := ws.(WorkerRuntimeSettler); ok {
-		if err := settler.SettleBranchRuntime(ctx, jobID, task.WorkspaceRoot); err != nil {
+	result := &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{}}
+	if kept.stay {
+		b.recordStoppedChanges(ctx, task, kept, result)
+		return result.ChangeReport
+	}
+	present, err := workspace.BranchTreePresent(task.WorkspaceRoot)
+	if err != nil || present {
+		return nil
+	}
+	recovered, err := b.releaseStoppedRuntime(ctx, task)
+	if err != nil {
+		workerWorkspaceLog.Warn("failed round's lost view is not settled", "job_id", task.ID, "error", err)
+	}
+	if recovered == nil {
+		return nil
+	}
+	b.recordRecoveredChanges(ctx, task, recovered, result)
+	return result.ChangeReport
+}
+
+// amendRecoveredChanges makes the recorded result of an ended round say that its changes went to the
+// recovery folder when its workspace was removed.
+func (b *BranchService) amendRecoveredChanges(ctx context.Context, task *api.WorkerTask, recovered *recovery.InterruptedWorkingRecord) error {
+	return b.retryOnFullDisk(func() error {
+		return b.store.amendResult(ctx, task.ID, func(result *api.WorkerResult) bool {
+			if result.ChangeReport == nil {
+				result.ChangeReport = &api.WorkerChangeReport{}
+			}
+			if result.ChangeReport.ChangesInRecoveryFolder {
+				return false
+			}
+			b.recordRecoveredChanges(ctx, task, recovered, result)
+			return true
+		})
+	})
+}
+
+// changesLeftWorkspace ends what results say about changes that only a workspace holds. The record holds
+// them now, or without one a checkpoint does.
+func (b *BranchService) changesLeftWorkspace(ctx context.Context, name string, record *recovery.InterruptedWorkingRecord) error {
+	jobs, err := b.store.queries.ListWorkerJobsWithChangesInWorkspace(ctx, name)
+	if err != nil {
+		return fmt.Errorf("find results with changes in workspace %s: %w", name, err)
+	}
+	for _, id := range jobs {
+		task, ok, err := b.store.readTask(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		if err := b.retryOnFullDisk(func() error {
+			return b.store.amendResult(ctx, id, func(result *api.WorkerResult) bool {
+				if result.ChangeReport == nil || result.ChangeReport.ChangesInWorkspace != name {
+					return false
+				}
+				result.ChangeReport.ChangesInWorkspace = ""
+				b.recordRecoveredChanges(ctx, task, record, result)
+				return true
+			})
+		}); err != nil {
 			return err
 		}
 	}
-	if err := workspace.RefuseMountedBranch(task.WorkspaceRoot); err != nil {
-		return err
-	}
-	if retainer, ok := ws.(CanceledWorkRetainer); ok {
-		primary := projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true}
-		return retainer.RetainCanceledWork(ctx, jobID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary)
-	}
 	return nil
 }
+
+func workspaceName(root string) string { return filepath.Base(filepath.Clean(root)) }

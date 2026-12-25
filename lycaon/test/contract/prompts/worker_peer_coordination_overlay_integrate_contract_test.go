@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -92,6 +93,10 @@ func (q contractMergeQueue) Get(jobID string) (*api.WorkerTask, bool) {
 	}
 	cp := *q.task
 	return &cp, true
+}
+
+func (q contractMergeQueue) Lineage(context.Context, string, string) (*resultlineage.Lineage, error) {
+	return resultlineage.New([]resultlineage.Result{{JobID: q.task.ID, Status: q.task.MergeStatus}}, nil), nil
 }
 
 func (q contractMergeQueue) EnsureWorkerBranch(ctx context.Context, jobID string) (*api.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {

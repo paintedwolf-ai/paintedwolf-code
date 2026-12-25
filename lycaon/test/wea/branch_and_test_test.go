@@ -165,9 +165,9 @@ func observeFailingSuite(t *testing.T, ctx context.Context, f *programtest.Fixtu
 	final, err := f.Runtime.ReceiptResult(ctx, f.Session, running.ProgramID)
 	testutil.FailErr(t, "read suite receipt", err)
 	var outcome command.ProgramOutcome
-	testutil.FailErr(t, "decode suite exit", json.Unmarshal([]byte(final), &outcome))
+	testutil.FailErr(t, "decode suite exit", json.Unmarshal([]byte(final.Result), &outcome))
 	if outcome.Status != 1 {
-		t.Fatalf("expected deliberate failure, got %s", final)
+		t.Fatalf("expected deliberate failure, got %s", final.Result)
 	}
 	t.Logf("running receipt %s exposed failed test before EOF, final exit %d", running.ProgramID, outcome.Status)
 }

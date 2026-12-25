@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testbaseline"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -54,6 +55,36 @@ func TestBeforeWorkerWriteRejectsReadScopedMutation(t *testing.T) {
 	}
 	if reject.Code != policycode.TaskScopeReadMutationDenied {
 		t.Fatalf("code = %q want %q", reject.Code, policycode.TaskScopeReadMutationDenied)
+	}
+}
+
+func TestAWriteIsRefusedWhileTheWorkersScopeCannotBeRead(t *testing.T) {
+	sessions := storetest.New(t)
+	testdbseed.InsertSessionWithRoot(t, sessions.DB(), "parent", testdbseed.DefaultProjectID, t.TempDir())
+	mgr := session.NewHost(sessions, session.Models{}, nil)
+	database := &testdbfixture.FailOnce{Handle: sessions.DB()}
+	q, tasks := workertest.OnDatabase(t, database, 8)
+	mgr.SetWorkerQueue(tasks, q, nil, q.Branches)
+	for _, mode := range []api.TaskScopeMode{api.TaskScopeModeRead, api.TaskScopeModeWrite} {
+		t.Run(string(mode), func(t *testing.T) {
+			id, err := q.Enqueue(t.Context(), api.WorkerTask{
+				ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(),
+				AgentType: "implementer", Prompt: "fixture", Brief: "fixture", Scope: &api.TaskScope{Mode: mode},
+			})
+			testutil.FailErr(t, "enqueue worker", err)
+			tctx := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id}}
+			write := func() error {
+				return mgr.Workers.Workspaces.BeforeWorkerWrite(t.Context(), tctx, "src/foo.go")
+			}
+			database.Arm("FROM worker_jobs", 1)
+			if err := write(); err == nil || len(mgr.Workers.Workspaces.Touches.Paths(id)) != 0 {
+				t.Fatalf("a worker of unknown scope wrote: %v", err)
+			}
+			var reject *toolrejection.ToolReject
+			if err := write(); errors.As(err, &reject) != (mode == api.TaskScopeModeRead) {
+				t.Fatalf("write with a readable scope: %v", err)
+			}
+		})
 	}
 }
 
@@ -177,7 +208,8 @@ func TestWorkspaceSnapshotDetectsFileChange(t *testing.T) {
 		t.Fatalf("baseline = %+v", baseline)
 	}
 	testutil.FailErr(t, "change file", os.WriteFile(path, []byte("v2-longer"), 0o644))
-	changed := session.DiffWorkspaceSnapshot(dir, baseline)
+	changed, err := session.DiffWorkspaceSnapshot(dir, baseline)
+	testutil.FailErr(t, "compare with the snapshot", err)
 	if len(changed) != 1 || changed[0] != "src/a.go" {
 		t.Fatalf("changed = %v", changed)
 	}
@@ -218,7 +250,8 @@ func TestWorkspaceSnapshotDetectsDeletion(t *testing.T) {
 	baseline, err := session.SnapshotWorkspace(dir)
 	testutil.FailErr(t, "snapshot workspace", err)
 	testutil.FailErr(t, "remove file", os.Remove(path))
-	changed := session.DiffWorkspaceSnapshot(dir, baseline)
+	changed, err := session.DiffWorkspaceSnapshot(dir, baseline)
+	testutil.FailErr(t, "compare with the snapshot", err)
 	if len(changed) != 1 || changed[0] != "gone.go" {
 		t.Fatalf("changed = %v", changed)
 	}

@@ -72,9 +72,9 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 	branch, _, err := mgr.CreateWorkerBranch(t.Context(), roots, rootID, "job-restore-http")
 	testutil.FailErr(t, "create worker branch", err)
 	testutil.FailErr(t, "write worker edit", os.WriteFile(filepath.Join(branch.Root, "app.go"), []byte("package worker\n"), 0o600))
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), branch.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), branch.Root)
 	testutil.FailErr(t, "publish checkpoint", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle materialized branch")
 	}
 
@@ -181,7 +181,7 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue gone worker", err)
 	workertest.BindBranch(t, database, goneJobID, goneBranch)
-	testutil.FailErr(t, "evict gone branch", workspace.EvictJobTree(t.Context(), goneBranch))
+	testutil.FailErr(t, "evict gone branch", workspace.EvictJobTree(t.Context(), goneBranch, nil))
 	goneKey := workeridentity.WorkspaceKey(p.ID, "", goneJobID)
 
 	rec = postRestore(sess.ID, goneKey)
@@ -264,7 +264,7 @@ func TestWorkerWorkspaceRestoreReportsSubstitutedAndUnavailableFiles(t *testing.
 
 	// Remove big-missing.bin from project so it has no stand-in; keep big-keep.bin so it is substituted.
 	testutil.FailErr(t, "remove big-missing.bin from project", os.Remove(filepath.Join(primary, "big-missing.bin")))
-	testutil.FailErr(t, "evict branch", workspace.EvictJobTree(t.Context(), branchRoot))
+	testutil.FailErr(t, "evict branch", workspace.EvictJobTree(t.Context(), branchRoot, nil))
 
 	workspaceKey := workeridentity.WorkspaceKey(p.ID, "", jobID)
 	rec := httptest.NewRecorder()

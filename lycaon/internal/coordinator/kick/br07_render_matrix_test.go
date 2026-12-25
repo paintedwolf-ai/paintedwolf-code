@@ -121,7 +121,6 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 					"disposition":   row.disposition,
 					"acknowledged":  row.acknowledged,
 					"changed":       row.changed,
-					"not_applied":   []string(nil),
 				},
 			})
 			testutil.FailErr(t, "RenderPendingNudgeParts", err)
@@ -220,7 +219,6 @@ func TestBR07KickExplicitNoneAndLegacyDispositionRender(t *testing.T) {
 			"disposition":   "none",
 			"acknowledged":  false,
 			"changed":       []string{"src/app.go"},
-			"not_applied":   []string(nil),
 		})
 		if strings.Contains(out, "promote_overlay") {
 			t.Fatalf("explicit disposition=none must not instruct landing:\n%s", out)
@@ -238,7 +236,6 @@ func TestBR07KickExplicitNoneAndLegacyDispositionRender(t *testing.T) {
 			"result_handle": "result-1",
 			"acknowledged":  false,
 			"changed":       []string{"src/app.go"},
-			"not_applied":   []string(nil),
 		})
 		if !strings.Contains(out, "`promote_overlay`") {
 			t.Fatalf("legacy omitted disposition with changed sample must keep landing fallback:\n%s", out)

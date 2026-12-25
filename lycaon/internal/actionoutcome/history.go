@@ -53,6 +53,13 @@ func (h *History[T]) Change(id string, apply func(T) (T, bool)) bool {
 	return true
 }
 
+func (h *History[T]) open(id string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := h.records[id]
+	return e != nil && !e.terminal
+}
+
 func (h *History[T]) rememberSettled(id string, e *entry[T]) {
 	close(e.done)
 	h.settled = append(h.settled, id)

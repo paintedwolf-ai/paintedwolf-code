@@ -2,6 +2,7 @@ package promptsource
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -11,18 +12,37 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
-	"github.com/lycaon/lycaon/internal/session/workerresults"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type Control struct {
-	Batch          *batchcontrol.Service
-	GracefulCancel *workerresults.GracefulCancel
-	Approvals      WorkflowApprovals
-	Obligations    WorkflowObligations
-	Processes      *processcontrol.Service
-	Runtime        *coordinator.Runtime
-	Workflow       WorkflowRunnable
-	WorkerCycles   WorkflowWorkerCycles
+	Batch        *batchcontrol.Service
+	Stops        WorkerStops
+	Approvals    WorkflowApprovals
+	Obligations  WorkflowObligations
+	Processes    *processcontrol.Service
+	Runtime      *coordinator.Runtime
+	Workflow     WorkflowRunnable
+	WorkerCycles WorkflowWorkerCycles
+}
+
+// WorkerStops reads the coordinator's stop that a worker child has yet to close
+// out for.
+type WorkerStops interface {
+	RequestedStop(ctx context.Context, childSessionID string) (reason string, requested bool, err error)
+}
+
+// workerStopPending reports whether a worker child should end its tool loop. A
+// failed read leaves the question to the next iteration.
+func (m *Control) workerStopPending(ctx context.Context, sess *api.Session) (string, bool) {
+	if m.Stops == nil || sess == nil || !sess.IsWorkerChild() {
+		return "", false
+	}
+	reason, requested, err := m.Stops.RequestedStop(ctx, sess.ID)
+	if err != nil {
+		slog.WarnContext(ctx, "worker stop was not read", "component", "session", "session_id", sess.ID, "error", err)
+	}
+	return reason, requested
 }
 
 func (m *Control) Build() promptloop.ControlDeps {
@@ -32,7 +52,7 @@ func (m *Control) Build() promptloop.ControlDeps {
 		},
 	}
 	deps.AssertRunnable = m.AssertRunnable
-	deps.WorkerGracefulCancelPending = m.GracefulCancel.Pending
+	deps.WorkerGracefulCancelPending = m.workerStopPending
 	deps.HumanApprovalAwaiting = func(ctx context.Context, sessionID string) bool {
 		if m == nil || m.Approvals == nil {
 			return false

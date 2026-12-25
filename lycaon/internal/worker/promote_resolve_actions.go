@@ -10,8 +10,10 @@ import (
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -29,7 +31,7 @@ type promoteMutation struct {
 	notFile bool
 }
 
-func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef, paths []string, byPath map[string]api.WorkerPromoteResolution) ([]promoteMutation, error) {
+func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, paths []string, byPath map[string]api.WorkerPromoteResolution) ([]promoteMutation, error) {
 	if task == nil {
 		return nil, nil
 	}
@@ -40,7 +42,7 @@ func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef
 		if !ok {
 			return nil, fmt.Errorf("promote resolution missing for %q", path)
 		}
-		plan, mutates, err := preparePromoteResolution(promote, task, res)
+		plan, mutates, err := preparePromoteResolution(promote, task, roots, checkpointID, res)
 		if err != nil {
 			return nil, err
 		}
@@ -51,7 +53,7 @@ func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef
 	return plans, nil
 }
 
-func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res api.WorkerPromoteResolution) (promoteMutation, bool, error) {
+func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, res api.WorkerPromoteResolution) (promoteMutation, bool, error) {
 	path := strings.TrimSpace(res.Path)
 	if path == "" {
 		return promoteMutation{}, false, nil
@@ -64,8 +66,14 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 	if err != nil {
 		return promoteMutation{}, false, err
 	}
-	if action == api.WorkerPromoteResolutionActionKeepTheirs && (notFile(identity.Primary) || notFile(identity.Branch)) {
-		return promoteMutation{path: path, rootID: identity.RootID, notFile: true}, true, nil
+	var theirs workerSide
+	if action == api.WorkerPromoteResolutionActionKeepTheirs {
+		if theirs, err = readWorkerSide(task, roots, checkpointID, path, identity.Branch); err != nil {
+			return promoteMutation{}, false, err
+		}
+		if theirs.notFile || notFile(identity.Primary) {
+			return promoteMutation{path: path, rootID: identity.RootID, notFile: true}, true, nil
+		}
 	}
 	if info, err := os.Stat(identity.Primary); err == nil && info.IsDir() {
 		return promoteMutation{}, false, fmt.Errorf("the project has a folder at %q, which merged content cannot replace; choose keep_theirs, keep_ours, or drop", path)
@@ -79,7 +87,7 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 	}
 	switch action {
 	case api.WorkerPromoteResolutionActionKeepTheirs:
-		plan.target, plan.targetExists, err = readWorkerFile(identity.Branch)
+		plan.target, plan.targetExists = theirs.body, theirs.exists
 	case "", api.WorkerPromoteResolutionActionKeepBoth:
 		plan.target, err = resolvedPrimaryBytes(original, originalExists, path, res)
 	default:
@@ -96,14 +104,68 @@ func notFile(path string) bool {
 	return err == nil && !info.Mode().IsRegular()
 }
 
-// readWorkerFile reads the worker's side of a changed path, which is absent when the worker
-// deleted it.
-func readWorkerFile(path string) ([]byte, bool, error) {
-	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return nil, false, nil
+// workerSide is what a result has at a changed path. Nothing exists there when the worker deleted it.
+type workerSide struct {
+	body    []byte
+	exists  bool
+	notFile bool
+}
+
+// readWorkerSide reads the worker's side of a changed path from the result's checkpoint, or from its
+// workspace when the result has none.
+func readWorkerSide(task *api.WorkerTask, roots []projectroot.RootRef, checkpointID, relPath, branchPath string) (workerSide, error) {
+	store, manifest, sealed, err := session.OpenTaskCheckpointStore(task, checkpointID)
+	if err != nil {
+		return workerSide{}, err
 	}
-	body, err := readPromoteFile(path)
-	return body, true, err
+	if sealed {
+		return readSealedSide(store, manifest, roots, strings.TrimSpace(relPath))
+	}
+	if notFile(branchPath) {
+		return workerSide{exists: true, notFile: true}, nil
+	}
+	if _, err := os.Lstat(branchPath); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return workerSide{}, nil
+	}
+	body, err := readPromoteFile(branchPath)
+	return workerSide{body: body, exists: true}, err
+}
+
+// readSealedSide finds a path in a checkpoint chain, newest first.
+func readSealedSide(store *checkpoint.Store, manifest checkpoint.Manifest, roots []projectroot.RootRef, want string) (workerSide, error) {
+	seen := map[string]bool{}
+	queue := []string{manifest.CheckpointID}
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		m := manifest
+		if id != manifest.CheckpointID {
+			loaded, err := store.LoadManifest(id)
+			if err != nil {
+				return workerSide{}, err
+			}
+			m = loaded
+		}
+		for _, entry := range m.Entries {
+			if session.QualifyCheckpointPath(entry.Path, roots) != want {
+				continue
+			}
+			if entry.Deleted || entry.Kind == layeredfs.EntryAbsent {
+				return workerSide{}, nil
+			}
+			if entry.Kind != layeredfs.EntryRegular {
+				return workerSide{exists: true, notFile: true}, nil
+			}
+			body, err := store.ReadBlob(entry.Final.SHA256)
+			return workerSide{body: body, exists: true}, err
+		}
+		queue = append(queue, m.ParentCheckpoints...)
+	}
+	return workerSide{}, fmt.Errorf("checkpoint %s does not contain path %q: %w", manifest.CheckpointID, want, os.ErrNotExist)
 }
 
 // checkpointChoices states resolutions as choices for the checkpoint's own changes.

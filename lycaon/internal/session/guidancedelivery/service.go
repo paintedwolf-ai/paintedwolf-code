@@ -32,6 +32,7 @@ type Transcript interface {
 }
 type CycleState interface {
 	ForSession(context.Context, *api.Session) surface.ImplementSessionState
+	WorkerRounds(context.Context, string) ([]workeroutcomes.WorkerRoundFact, bool, error)
 }
 type RoundNotices interface {
 	RoundRunning(string) bool

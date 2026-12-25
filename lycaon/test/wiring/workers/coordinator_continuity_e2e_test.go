@@ -391,7 +391,8 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 			}
 			mu.Unlock()
 			_ = req
-			status := "partial"
+			// A blocked round waits for the coordinator; a partial one carries on by itself.
+			status := "blocked"
 			if wName == "w1" || task.Round >= 2 {
 				status = "complete"
 			}
@@ -662,18 +663,18 @@ func assertFiveDistinctRound2Operations(t *testing.T, ctx context.Context, h *wi
 		t.Fatalf("round-2 follow-up workers = %d, want exact w2-w6", len(r2Jobs))
 	}
 	rows, err := h.DB.QueryContext(ctx,
-		`SELECT operation_id, receipt_json FROM worker_operations WHERE kind = 'start_round' AND session_id = ?`,
+		`SELECT operation_id, receipt_json FROM worker_operations WHERE kind = 'admit_round' AND session_id = ?`,
 		sessID,
 	)
-	testutil.FailErr(t, "query start_round operations", err)
+	testutil.FailErr(t, "query admit_round operations", err)
 	defer rows.Close()
 	matchedJobs := map[string]string{}
 	seenOps := map[string]bool{}
 	for rows.Next() {
 		var opID, raw string
 		testutil.FailErr(t, "scan worker_operation", rows.Scan(&opID, &raw))
-		var rec workerrecords.RoundStartReceipt
-		testutil.FailErr(t, "unmarshal RoundStartReceipt", json.Unmarshal([]byte(raw), &rec))
+		var rec workerrecords.RoundReceipt
+		testutil.FailErr(t, "unmarshal RoundReceipt", json.Unmarshal([]byte(raw), &rec))
 		if rec.Ordinal != 2 {
 			continue
 		}
@@ -686,7 +687,7 @@ func assertFiveDistinctRound2Operations(t *testing.T, ctx context.Context, h *wi
 	testutil.FailErr(t, "iterate worker_operations", rows.Err())
 	for name, tk := range r2Jobs {
 		if matchedJobs[tk.ID] == "" {
-			t.Fatalf("round-2 worker %s job %s has no persisted RoundStartReceipt", name, tk.ID)
+			t.Fatalf("round-2 worker %s job %s has no persisted RoundReceipt", name, tk.ID)
 		}
 	}
 }

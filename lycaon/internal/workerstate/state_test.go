@@ -35,6 +35,8 @@ func TestDeriveStatesAndAdmittedOperations(t *testing.T) {
 			[]Operation{OpInstruct, OpPreview, OpPromote, OpReject, OpHistory}},
 		{"failed keeping changes", Facts{Latest: &Round{Settled: true}, OpenChanges: true}, Failed, ReasonNoReport,
 			[]Operation{OpInstruct, OpPreview, OpPromote, OpReject, OpShelve, OpHistory}},
+		{"failed unaccounted", Facts{Latest: &Round{Settled: true, Unaccounted: true}}, Failed, ReasonNoReport,
+			[]Operation{OpInstruct, OpAccount, OpHistory}},
 		{"failed without changes", Facts{Latest: &Round{Settled: true}}, Failed, ReasonNoReport, []Operation{OpInstruct, OpHistory}},
 	}
 	for _, tc := range cases {

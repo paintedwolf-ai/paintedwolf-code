@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 	dealfinder "github.com/lycaon/lycaon/test/wiring/fixtures/synthesis_wrapup_deal_finder"
@@ -39,12 +40,13 @@ func TestCoordinatorSynthesisWrapupReplay(t *testing.T) {
 
 	for _, tc := range fix.Surface {
 		t.Run("surface/"+tc.Name, func(t *testing.T) {
-			state := wrapupStateFromSnapshot(tc.State, tc.History, tc.Progress, tc.WantVerifyPassed, tc.WantVerifyFailed)
-			if got := workeroutcomes.BatchReadyForSynthesis(state, tc.History, tc.Progress, true, tc.WantVerifyPassed); got != tc.WantBatchReady {
+			rounds := wrapupReplayRounds(tc.History, tc.State.PendingOverlayIDs)
+			state := wrapupStateFromSnapshot(tc.State, rounds, tc.Progress, tc.WantVerifyPassed, tc.WantVerifyFailed)
+			if got := workeroutcomes.BatchReadyForSynthesis(state, rounds, tc.Progress, true, tc.WantVerifyPassed); got != tc.WantBatchReady {
 				t.Fatalf("BatchReadyForSynthesis = %v want %v", got, tc.WantBatchReady)
 			}
-			if got := workeroutcomes.OpenRepairSinceUserIntent(tc.History, tc.WantVerifyFailed); got != tc.WantOpenRepair {
-				t.Fatalf("OpenRepairSinceUserIntent = %v want %v", got, tc.WantOpenRepair)
+			if got := workeroutcomes.OpenRepair(rounds, tc.WantVerifyFailed); got != tc.WantOpenRepair {
+				t.Fatalf("OpenRepair = %v want %v", got, tc.WantOpenRepair)
 			}
 
 			profile := surface.ResolveTurnProfile(
@@ -89,16 +91,66 @@ func TestCoordinatorSynthesisWrapupReplay(t *testing.T) {
 	}
 }
 
-func wrapupStateFromSnapshot(snap dealfinder.SnapshotState, history []api.Message, progressSnap progress.Snapshot, verifyPassed, verifyFailed bool) surface.ImplementSessionState {
+func wrapupStateFromSnapshot(snap dealfinder.SnapshotState, rounds []workeroutcomes.WorkerRoundFact, progressSnap progress.Snapshot, verifyPassed, verifyFailed bool) surface.ImplementSessionState {
 	state := surface.ImplementSessionState{
 		WorkersInFlight:   snap.WorkersInFlight,
 		PendingOverlayIDs: snap.PendingOverlayIDs,
 		BatchPhase:        snap.BatchPhase,
 		WrapupGatesLoaded: true,
 	}
-	state.BatchReadyForSynthesis = workeroutcomes.BatchReadyForSynthesis(state, history, progressSnap, true, verifyPassed)
-	state.OpenRepairSinceUserIntent = workeroutcomes.OpenRepairSinceUserIntent(history, verifyFailed)
+	state.BatchReadyForSynthesis = workeroutcomes.BatchReadyForSynthesis(state, rounds, progressSnap, true, verifyPassed)
+	state.OpenRepairSinceUserIntent = workeroutcomes.OpenRepair(rounds, verifyFailed)
 	return state
+}
+
+func wrapupReplayRounds(history []api.Message, pendingOverlays []string) []workeroutcomes.WorkerRoundFact {
+	pending := make(map[string]struct{}, len(pendingOverlays))
+	for _, id := range pendingOverlays {
+		pending[id] = struct{}{}
+	}
+	var rounds []workeroutcomes.WorkerRoundFact
+	for _, msg := range history {
+		ws := msg.WorkerSummary
+		if ws == nil {
+			continue
+		}
+		jobStatus := api.WorkerStatusComplete
+		settled := true
+		switch ws.Status {
+		case api.WorkerSummaryStatusFailed:
+			jobStatus = api.WorkerStatusFailed
+		case api.WorkerSummaryStatusCanceled:
+			jobStatus = api.WorkerStatusCanceled
+		case api.WorkerSummaryStatusNeedsDecision, api.WorkerSummaryStatusHeld:
+			jobStatus = api.WorkerStatusHeld
+			settled = false
+		case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusOpen:
+		}
+		var legStatus api.CompletionLegStatus
+		if env, ok := workercompletion.ParseMessageEnvelope(msg); ok {
+			legStatus = api.CompletionLegStatus(env.Report.LegStatus)
+		}
+		fact := workeroutcomes.WorkerRoundFact{
+			WorkerRecordID: ws.WorkerRecordID,
+			JobID:          ws.WorkerID,
+			Round:          ws.Round,
+			Settled:        settled,
+			JobStatus:      jobStatus,
+			NextRound:      ws.NextRound,
+			NextRefused:    ws.NextRefused,
+			Result: &api.WorkerResult{
+				Status:           string(ws.Status),
+				NextRound:        ws.NextRound,
+				NextRefused:      ws.NextRefused,
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: legStatus},
+			},
+		}
+		if _, isPending := pending[ws.WorkerID]; isPending {
+			fact.CheckpointID = "replay-checkpoint"
+		}
+		rounds = append(rounds, fact)
+	}
+	return rounds
 }
 
 func wrapupReplayRejectFormatter(t *testing.T) *guidance.StaticRejectFormatter {

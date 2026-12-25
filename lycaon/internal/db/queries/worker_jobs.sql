@@ -71,29 +71,53 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
     ), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER))
   AND NOT EXISTS (
     SELECT 1 FROM worker_prerequisites dependency
-    -- A long-lived producer is ready on its latest round, not the one named.
-    JOIN worker_jobs upstream ON upstream.id = COALESCE((SELECT latest.job_id FROM worker_rounds origin
-        JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-        WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
+    -- A long-lived producer is ready on its assignment: latest round settled,
+    -- complete or open, no open or shelved changes, and its latest result that
+    -- changed anything was landed.
+    LEFT JOIN worker_rounds origin ON origin.job_id = dependency.prerequisite_id
+    LEFT JOIN worker_assignment_state state ON state.worker_id = origin.worker_id
+    JOIN worker_jobs upstream ON upstream.id = COALESCE(NULLIF(state.latest_job_id, ''), dependency.prerequisite_id)
     WHERE dependency.worker_job_id = worker_jobs.id
       AND (upstream.status !=
           -- codegen:WorkerStatus=complete:start
           'complete'
           -- codegen:WorkerStatus=complete:end
         OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
-            -- codegen:WorkerSummaryStatus.satisfies_dependents:start
-            'complete', 'open'
-            -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+          'complete', 'open'
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:end
           )
         OR (json_extract(upstream.scope_json, '$.mode') =
           -- codegen:TaskScopeMode=write:start
           'write'
           -- codegen:TaskScopeMode=write:end
-      AND COALESCE(upstream.merge_status, '') !=
-          -- codegen:WorkerMergeStatus=merged:start
-          'merged'
-          -- codegen:WorkerMergeStatus=merged:end
-      ))
+          AND COALESCE(upstream.merge_status, '') NOT IN (
+          -- codegen:WorkerMergeStatus.available:start
+          'merged', 'aborted'
+          -- codegen:WorkerMergeStatus.available:end
+          ))
+        OR COALESCE(state.latest_round_unsettled, 0) != 0
+        OR COALESCE(state.has_unlanded_changes, 0) != 0
+        OR COALESCE(state.latest_changed_state, '') NOT IN ('',
+          -- codegen:ChangeState=landed:start
+          'landed'
+          -- codegen:ChangeState=landed:end
+          ))
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_rounds cur
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.ordinal < cur.ordinal
+    JOIN worker_jobs prev_job ON prev_job.id = prev.job_id
+    WHERE cur.job_id = worker_jobs.id
+      AND prev_job.status IN (
+          -- codegen:WorkerStatus.terminal:start
+          'complete', 'failed', 'canceled'
+          -- codegen:WorkerStatus.terminal:end
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM worker_outcome_deliveries delivery
+        WHERE delivery.worker_job_id = prev_job.id
+      )
   )
   AND worker_jobs.execution_target = sqlc.arg(execution_target)
   AND (sqlc.arg(project_id) = '' OR worker_jobs.project_id = sqlc.arg(project_id))
@@ -121,29 +145,53 @@ WHERE worker_jobs.id = sqlc.arg(id) AND status = 'pending' AND cancel_requested_
     ), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER))
   AND NOT EXISTS (
     SELECT 1 FROM worker_prerequisites dependency
-    -- A long-lived producer is ready on its latest round, not the one named.
-    JOIN worker_jobs upstream ON upstream.id = COALESCE((SELECT latest.job_id FROM worker_rounds origin
-        JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-        WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
+    -- A long-lived producer is ready on its assignment: latest round settled,
+    -- complete or open, no open or shelved changes, and its latest result that
+    -- changed anything was landed.
+    LEFT JOIN worker_rounds origin ON origin.job_id = dependency.prerequisite_id
+    LEFT JOIN worker_assignment_state state ON state.worker_id = origin.worker_id
+    JOIN worker_jobs upstream ON upstream.id = COALESCE(NULLIF(state.latest_job_id, ''), dependency.prerequisite_id)
     WHERE dependency.worker_job_id = worker_jobs.id
       AND (upstream.status !=
           -- codegen:WorkerStatus=complete:start
           'complete'
           -- codegen:WorkerStatus=complete:end
         OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
-            -- codegen:WorkerSummaryStatus.satisfies_dependents:start
-            'complete', 'open'
-            -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+          'complete', 'open'
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:end
           )
         OR (json_extract(upstream.scope_json, '$.mode') =
           -- codegen:TaskScopeMode=write:start
           'write'
           -- codegen:TaskScopeMode=write:end
-      AND COALESCE(upstream.merge_status, '') !=
-          -- codegen:WorkerMergeStatus=merged:start
-          'merged'
-          -- codegen:WorkerMergeStatus=merged:end
-      ))
+          AND COALESCE(upstream.merge_status, '') NOT IN (
+          -- codegen:WorkerMergeStatus.available:start
+          'merged', 'aborted'
+          -- codegen:WorkerMergeStatus.available:end
+          ))
+        OR COALESCE(state.latest_round_unsettled, 0) != 0
+        OR COALESCE(state.has_unlanded_changes, 0) != 0
+        OR COALESCE(state.latest_changed_state, '') NOT IN ('',
+          -- codegen:ChangeState=landed:start
+          'landed'
+          -- codegen:ChangeState=landed:end
+          ))
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_rounds cur
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.ordinal < cur.ordinal
+    JOIN worker_jobs prev_job ON prev_job.id = prev.job_id
+    WHERE cur.job_id = worker_jobs.id
+      AND prev_job.status IN (
+          -- codegen:WorkerStatus.terminal:start
+          'complete', 'failed', 'canceled'
+          -- codegen:WorkerStatus.terminal:end
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM worker_outcome_deliveries delivery
+        WHERE delivery.worker_job_id = prev_job.id
+      )
   )
   AND (CAST(sqlc.arg(max_running) AS INTEGER) <= 0 OR
        (SELECT COUNT(*) FROM worker_jobs active
@@ -159,9 +207,19 @@ WHERE id = sqlc.arg(id) AND status NOT IN (
     -- codegen:WorkerStatus.terminal:end
 );
 
+-- name: FenceIdleWorkerJob :execrows
+-- A stopped job that no executor holds has no turn left to close out.
+UPDATE worker_jobs SET cancel_requested_at = COALESCE(cancel_requested_at, sqlc.arg(requested_at))
+WHERE id = sqlc.arg(id) AND status IN (
+    -- codegen:WorkerStatus.unleased:start
+    'pending', 'waiting', 'held'
+    -- codegen:WorkerStatus.unleased:end
+);
+
 -- name: ListInterruptedWorkerCancellationIDs :many
+-- Jobs whose stop nobody is carrying out.
 SELECT id FROM worker_jobs
-WHERE cancel_requested_at IS NOT NULL
+WHERE (cancel_requested_at IS NOT NULL OR EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id))
   AND (status IN (
       -- codegen:WorkerStatus.unleased:start
       'pending', 'waiting', 'held'
@@ -230,16 +288,18 @@ SET status = 'complete', result_json = sqlc.arg(result_json), error = NULL, fail
 WHERE id = sqlc.arg(id) AND status = 'running'
   AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
 
--- Decision requests suspend the worker.
+-- Decision requests suspend the worker. A stopped worker is not left asking.
 -- name: SuspendWorkerJobForDecision :execrows
 UPDATE worker_jobs
 SET status = 'held', hold_reason = 'decision', result_json = sqlc.arg(result_json), error = NULL, failure_json = NULL,
     completed_at = COALESCE(completed_at, sqlc.arg(completed_at)),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
 WHERE id = sqlc.arg(id) AND status = 'running'
-  AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
+  AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id);
 
 -- A failed write round with changes keeps them pending on its branch.
+-- A stopped round ends as canceled, however its turn ended.
 -- name: FailWorkerJob :execrows
 UPDATE worker_jobs
 SET status = 'failed', result_json = sqlc.narg(partial_result), error = sqlc.arg(error), failure_json = sqlc.arg(failure_json),
@@ -249,15 +309,17 @@ SET status = 'failed', result_json = sqlc.narg(partial_result), error = sqlc.arg
     workspace_relpath = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
 WHERE id = sqlc.arg(id) AND status = 'running'
-  AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
+  AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id);
 
--- Retry preserves the child session and workspace.
+-- Retry preserves the child session and workspace. A stopped job is never repeated.
 -- name: RetryWorkerJob :execrows
 UPDATE worker_jobs
 SET status = 'pending', error = sqlc.arg(error), failure_json = sqlc.arg(failure_json),
     claimed_by = NULL, claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
 WHERE id = sqlc.arg(id) AND status = 'running'
-  AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
+  AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id);
 
 -- A stopped write round with changes keeps them pending on its branch.
 -- name: CancelWorkerJob :execrows
@@ -513,6 +575,12 @@ WHERE project_id = sqlc.arg(project_id)
   AND workspace_relpath != ''
 ORDER BY created_at, id;
 
+-- name: HasWorkerOutcomeDelivery :one
+SELECT EXISTS(
+    SELECT 1 FROM worker_outcome_deliveries
+    WHERE worker_job_id = ?
+);
+
 -- name: MarkWorkerOutcomeDelivered :exec
 INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at)
 VALUES (?, ?)
@@ -520,6 +588,27 @@ ON CONFLICT(worker_job_id) DO NOTHING;
 
 -- name: ClearWorkerOutcomeDelivery :exec
 DELETE FROM worker_outcome_deliveries WHERE worker_job_id = ?;
+
+-- The ended rounds whose results say that their changes are still in this workspace.
+-- name: ListWorkerJobsWithChangesInWorkspace :many
+SELECT id FROM worker_jobs
+WHERE status IN (
+    -- codegen:WorkerStatus.unsuccessful:start
+    'failed', 'canceled'
+    -- codegen:WorkerStatus.unsuccessful:end
+) AND json_extract(NULLIF(result_json, ''), '$.change_report.changes_in_workspace') = CAST(sqlc.arg(workspace) AS TEXT)
+ORDER BY created_at, id;
+
+-- name: AmendWorkerJobResult :exec
+UPDATE worker_jobs SET result_json = ?
+WHERE id = ? AND status IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+);
+
+-- name: AmendWorkerResult :exec
+UPDATE worker_results SET result_json = ? WHERE worker_job_id = ?;
 
 -- name: InsertCanceledWorkerResult :exec
 INSERT INTO worker_results (
@@ -553,11 +642,13 @@ INSERT INTO landed_changes (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- ParkWorkerJob releases a worker claim while a durable wait lease owns its wakeup.
+-- A stopped job does not wait.
 -- name: ParkWorkerJob :execrows
 UPDATE worker_jobs
 SET status = 'waiting', claimed_by = NULL, claim_token = NULL,
     heartbeat_at = NULL, lease_expires_at = NULL
-WHERE id = sqlc.arg(id) AND status = 'running' AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
+WHERE id = sqlc.arg(id) AND status = 'running' AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id);
 
 -- name: SuspendWorkerAttempt :execrows
 UPDATE worker_attempts
@@ -573,8 +664,16 @@ SET status = 'timed_out', winner_json = '{"kind":"timer"}',
 WHERE status = 'armed' AND worker_job_id IS NOT NULL
   AND deadline_at <= sqlc.arg(expired_before);
 
--- name: ListReadyWaitingWorkerJobIDs :many
-SELECT DISTINCT wl.worker_job_id
+-- name: ListParkedWorkerWaits :many
+-- The armed waits of jobs that are parked on them. A job still running is not parked yet.
+SELECT wl.id, wl.session_id, w.id AS worker_job_id, wl.conditions_json
+FROM wait_leases wl
+JOIN worker_jobs w ON w.id = wl.worker_job_id
+WHERE wl.status = 'armed' AND w.status = 'waiting'
+ORDER BY wl.id;
+
+-- name: ListReadyWaitingWorkerJobs :many
+SELECT DISTINCT w.id AS worker_job_id, wl.session_id
 FROM wait_leases wl
 JOIN worker_jobs w ON w.id = wl.worker_job_id
 WHERE wl.status IN (
@@ -584,7 +683,7 @@ WHERE wl.status IN (
 )
   AND wl.resume_delivered_at IS NULL
   AND w.status = 'waiting'
-ORDER BY wl.worker_job_id;
+ORDER BY w.id;
 
 -- name: ResumeWaitingWorkerJob :execrows
 UPDATE worker_jobs SET status = 'pending'
@@ -666,34 +765,85 @@ WHERE w.project_id = sqlc.arg(project_id)
 ORDER BY w.created_at, w.id
 LIMIT sqlc.arg(page_limit);
 
+-- The first round without an outcome that a settled round led to, passing
+-- through rounds that ended before they ran.
+-- name: GetFollowingUnfinishedRoundJob :one
+WITH RECURSIVE following(worker_id, next_round) AS (
+    SELECT origin.worker_id, origin.next_round FROM worker_rounds origin WHERE origin.job_id = sqlc.arg(job_id)
+    UNION ALL
+    SELECT r.worker_id, r.next_round
+    FROM following f
+    JOIN worker_rounds r ON r.worker_id = f.worker_id AND r.ordinal = f.next_round
+    JOIN worker_jobs j ON j.id = r.job_id
+    WHERE j.status IN (
+        -- codegen:WorkerStatus.terminal:start
+        'complete', 'failed', 'canceled'
+        -- codegen:WorkerStatus.terminal:end
+    )
+)
+SELECT r.job_id
+FROM following f
+JOIN worker_rounds r ON r.worker_id = f.worker_id AND r.ordinal = f.next_round
+JOIN worker_jobs j ON j.id = r.job_id
+WHERE j.status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+);
+
 -- name: InsertWorkerPrerequisite :exec
 INSERT INTO worker_prerequisites (worker_job_id, prerequisite_id) VALUES (?, ?);
 
 -- name: ListWorkerDependents :many
-SELECT dependency.worker_job_id FROM worker_prerequisites dependency
+SELECT DISTINCT dependency.worker_job_id FROM worker_prerequisites dependency
 JOIN worker_jobs consumer ON consumer.id = dependency.worker_job_id
-WHERE dependency.prerequisite_id = ? AND (consumer.status = 'pending' OR consumer.hold_reason = 'pause')
+WHERE (consumer.status = 'pending' OR consumer.hold_reason = 'pause')
+  AND (
+    dependency.prerequisite_id = sqlc.arg(prerequisite_id)
+    OR EXISTS (
+      SELECT 1 FROM worker_rounds target
+      JOIN worker_rounds sibling ON sibling.worker_id = target.worker_id
+      WHERE target.job_id = sqlc.arg(prerequisite_id)
+        AND sibling.job_id = dependency.prerequisite_id
+    )
+  )
 ORDER BY dependency.worker_job_id;
 
 -- name: ListBlockedWorkerPrerequisites :many
--- A job-only producer that failed, or whose changes are gone, can never be
--- met. A long-lived producer can be instructed again, so only closing it, or
--- a rejection of its latest round's changes with no round after, ends it.
+-- A job-only producer that failed, canceled, stopped partial, or whose changes
+-- were rejected/orphaned cannot supply its dependent. A long-lived producer is
+-- reported when closed while not ready, when its latest round is settled and
+-- its latest result that changed anything was rejected/orphaned, or when its
+-- latest round settled complete/open and its latest changed result is shelved.
 SELECT DISTINCT consumer.id AS consumer_id, dependency.prerequisite_id AS producer_job_id,
     CAST(CASE
         WHEN origin.job_id IS NOT NULL AND producer.closed_at IS NOT NULL THEN 'closed'
-        WHEN origin.job_id IS NULL AND upstream.status IN (
-            -- codegen:WorkerStatus.unsuccessful:start
-            'failed', 'canceled'
-            -- codegen:WorkerStatus.unsuccessful:end
+        WHEN origin.job_id IS NULL AND (
+            upstream.status IN (
+                -- codegen:WorkerStatus.unsuccessful:start
+                'failed', 'canceled'
+                -- codegen:WorkerStatus.unsuccessful:end
+            )
+            OR (upstream.status =
+                -- codegen:WorkerStatus=complete:start
+                'complete'
+                -- codegen:WorkerStatus=complete:end
+                AND COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+                -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+                'complete', 'open'
+                -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+            ))
         ) THEN 'failed'
+        WHEN origin.job_id IS NOT NULL AND state.latest_changed_state = 'rejected' THEN 'rejected'
+        WHEN origin.job_id IS NOT NULL AND state.latest_changed_state = 'shelved' THEN 'shelved'
         ELSE 'rejected'
     END AS TEXT) AS reason
 FROM worker_prerequisites dependency
 JOIN worker_jobs consumer ON consumer.id = dependency.worker_job_id
-JOIN worker_jobs upstream ON upstream.id = dependency.prerequisite_id
 LEFT JOIN worker_rounds origin ON origin.job_id = dependency.prerequisite_id
 LEFT JOIN workers producer ON producer.id = origin.worker_id
+LEFT JOIN worker_assignment_state state ON state.worker_id = origin.worker_id
+JOIN worker_jobs upstream ON upstream.id = COALESCE(NULLIF(state.latest_job_id, ''), dependency.prerequisite_id)
 WHERE consumer.status = 'pending' AND (
   (origin.job_id IS NULL AND (
     upstream.status IN (
@@ -707,35 +857,75 @@ WHERE consumer.status = 'pending' AND (
           'complete', 'open'
           -- codegen:WorkerSummaryStatus.satisfies_dependents:end
         ) OR
-      (json_extract(upstream.scope_json, '$.mode') = 'write' AND upstream.merge_status IN (
-          -- codegen:WorkerMergeStatus.unlanded:start
-          'orphaned', 'rejected', 'aborted'
-          -- codegen:WorkerMergeStatus.unlanded:end
+      (json_extract(upstream.scope_json, '$.mode') =
+          -- codegen:TaskScopeMode=write:start
+          'write'
+          -- codegen:TaskScopeMode=write:end
+        AND upstream.merge_status IN (
+          -- codegen:WorkerMergeStatus.refused:start
+          'orphaned', 'rejected'
+          -- codegen:WorkerMergeStatus.refused:end
       ))
     ))
   )) OR
   (origin.job_id IS NOT NULL AND (
-    producer.closed_at IS NOT NULL OR
-    EXISTS (
-      SELECT 1 FROM worker_rounds latest JOIN worker_jobs latest_job ON latest_job.id = latest.job_id
-      WHERE latest.worker_id = origin.worker_id AND latest.settled_at IS NOT NULL
-        AND latest.ordinal = (SELECT MAX(ordinal) FROM worker_rounds WHERE worker_id = origin.worker_id)
-        AND latest_job.merge_status IN (
-            -- codegen:WorkerMergeStatus.refused:start
-            'orphaned', 'rejected'
-            -- codegen:WorkerMergeStatus.refused:end
+    (producer.closed_at IS NOT NULL
+      AND (upstream.status !=
+          -- codegen:WorkerStatus=complete:start
+          'complete'
+          -- codegen:WorkerStatus=complete:end
+        OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+          'complete', 'open'
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+          )
+        OR (json_extract(upstream.scope_json, '$.mode') =
+          -- codegen:TaskScopeMode=write:start
+          'write'
+          -- codegen:TaskScopeMode=write:end
+          AND COALESCE(upstream.merge_status, '') NOT IN (
+          -- codegen:WorkerMergeStatus.available:start
+          'merged', 'aborted'
+          -- codegen:WorkerMergeStatus.available:end
+          ))
+        OR COALESCE(state.latest_round_unsettled, 0) != 0
+        OR COALESCE(state.has_unlanded_changes, 0) != 0
+        OR COALESCE(state.latest_changed_state, '') NOT IN ('',
+          -- codegen:ChangeState=landed:start
+          'landed'
+          -- codegen:ChangeState=landed:end
+          ))
+    ) OR
+    (state.latest_round_unsettled = 0 AND (
+      state.latest_changed_state = 'rejected'
+      OR (upstream.status =
+          -- codegen:WorkerStatus=complete:start
+          'complete'
+          -- codegen:WorkerStatus=complete:end
+        AND COALESCE(json_extract(upstream.result_json, '$.status'), '') IN (
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+          'complete', 'open'
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:end
         )
-    )
+        AND state.latest_changed_state = 'shelved')
+    ))
   ))
 )
 ORDER BY consumer.id;
 
 -- name: WorkerPrerequisiteStates :many
-SELECT dependency.prerequisite_id AS id, upstream.status, upstream.scope_json, upstream.result_json, upstream.merge_status
+SELECT dependency.prerequisite_id AS id,
+       upstream.status,
+       upstream.scope_json,
+       upstream.result_json,
+       upstream.merge_status,
+       CAST(COALESCE(state.latest_round_unsettled, 0) AS INTEGER) AS latest_round_unsettled,
+       CAST(COALESCE(state.has_unlanded_changes, 0) AS INTEGER) AS has_unlanded_changes,
+       CAST(COALESCE(state.latest_changed_state, '') AS TEXT) AS latest_changed_state
 FROM worker_prerequisites dependency
-JOIN worker_jobs upstream ON upstream.id = COALESCE((SELECT latest.job_id FROM worker_rounds origin
-    JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-    WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
+LEFT JOIN worker_rounds origin ON origin.job_id = dependency.prerequisite_id
+LEFT JOIN worker_assignment_state state ON state.worker_id = origin.worker_id
+JOIN worker_jobs upstream ON upstream.id = COALESCE(NULLIF(state.latest_job_id, ''), dependency.prerequisite_id)
 WHERE dependency.worker_job_id = ? ORDER BY dependency.prerequisite_id;
 
 -- name: ListFailedWorkerFindingNotes :many

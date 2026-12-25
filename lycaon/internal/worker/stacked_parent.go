@@ -15,10 +15,11 @@ type sealedOverlayPublisher interface {
 	PublishSealedOverlayCheckpoint(ctx context.Context, sealed workspace.SealedOverlay) (string, error)
 }
 
-// stackedParentCheckpoint names the immutable checkpoint a stacked worker starts from. A worker whose
-// base already landed, or that has no base, starts from the live project. A parent still producing
-// its result has nothing immutable to stack on: its working tree is never a source.
-func stackedParentCheckpoint(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, lookup func(context.Context, string) (*api.WorkerTask, bool), publisher sealedOverlayPublisher) (string, error) {
+// stackedParentCheckpoint names the immutable checkpoint a job outside any worker round starts from:
+// its base's result, or what remains of it once changes it carries were rejected or landed. Empty
+// means the live project. A base still producing its result has nothing immutable to stack on: its
+// working tree is never a source.
+func (b *BranchService) stackedParentCheckpoint(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, publisher sealedOverlayPublisher) (string, error) {
 	if task == nil {
 		return "", fmt.Errorf("worker task required")
 	}
@@ -26,42 +27,49 @@ func stackedParentCheckpoint(ctx context.Context, task *api.WorkerTask, roots []
 	if baseID == "" {
 		return "", nil
 	}
-	if lookup == nil {
-		return "", fmt.Errorf("base overlay %q is unavailable", baseID)
+	base, ok, err := b.store.readTask(ctx, baseID)
+	if err != nil {
+		return "", fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnread, baseID, err)
 	}
-	base, ok := lookup(ctx, baseID)
 	if !ok || base == nil {
 		return "", fmt.Errorf("base overlay %q is unavailable", baseID)
 	}
 	if base.ID == task.ID || base.ProjectID != task.ProjectID || base.ParentSessionID != task.ParentSessionID {
 		return "", fmt.Errorf("base overlay %q does not belong to this worker lineage", baseID)
 	}
-	switch base.MergeStatus {
-	case api.WorkerMergeStatusMerged:
-		return "", nil
-	case api.WorkerMergeStatusRejected, api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusAborted:
-		return "", fmt.Errorf("base overlay %q is %s", baseID, base.MergeStatus)
-	case api.WorkerMergeStatusPending, api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
-	}
 	if !base.EffectiveScope().IsWrite() {
 		return "", fmt.Errorf("base overlay %q has no complete branch", baseID)
 	}
-	if overlay := strings.TrimSpace(base.WorkspaceOverlayPath); overlay != "" {
-		if publisher == nil {
-			return "", fmt.Errorf("base overlay %q has no checkpoint store", baseID)
-		}
-		// The parent's result is its delta over its own parent, so that link joins the chain.
-		grandparent, err := stackedParentCheckpoint(ctx, base, roots, lookup, publisher)
-		if err != nil {
-			return "", err
-		}
-		return publisher.PublishSealedOverlayCheckpoint(ctx, workspace.SealedOverlay{
-			JobID: base.ID, ProjectID: base.ProjectID, BaselinePath: base.WorkspaceBaselinePath, OverlayPath: overlay, Roots: roots,
-			ParentCheckpointID: grandparent,
-		})
+	lineage, err := b.Lineage(ctx, task.ProjectID, task.ParentSessionID)
+	if err != nil {
+		return "", err
 	}
-	if _, checkpointID, published := workspace.BranchCheckpoint(base.WorkspaceRoot); published {
-		return checkpointID, nil
+	result, _ := lineage.Result(baseID)
+	if !result.Status.IsInFlight() || result.CheckpointID != "" {
+		point, _, err := lineage.BuildOn(baseID)
+		return point, err
 	}
-	return "", fmt.Errorf("base overlay %q has no published result to stack on", baseID)
+	overlay := strings.TrimSpace(base.WorkspaceOverlayPath)
+	if overlay == "" {
+		return "", fmt.Errorf("base overlay %q has no published result to stack on", baseID)
+	}
+	if publisher == nil {
+		return "", fmt.Errorf("base overlay %q has no checkpoint store", baseID)
+	}
+	if result.Unread != nil {
+		return "", fmt.Errorf("base overlay %q: %w", baseID, result.Unread)
+	}
+	sealed := workspace.SealedOverlay{
+		JobID: base.ID, ProjectID: base.ProjectID, BaselinePath: base.WorkspaceBaselinePath, OverlayPath: overlay, Roots: roots,
+	}
+	if len(result.StartsFrom) > 0 {
+		// The base's result is its delta over what it started from, so that link joins the chain.
+		sealed.ParentCheckpointID = result.StartsFrom[0]
+	}
+	published, err := publisher.PublishSealedOverlayCheckpoint(ctx, sealed)
+	if err != nil {
+		return "", err
+	}
+	point, _, err := lineage.RestartPoint(published)
+	return point, err
 }

@@ -41,7 +41,7 @@ func CopyTreeExact(ctx context.Context, source, destination string) error {
 	defer func() { _ = destinationRoot.Close() }()
 	if err := copyTreeExact(ctx, source, sourceRoot, destinationRoot); err != nil {
 		_ = destinationRoot.Close()
-		_ = os.RemoveAll(destination)
+		discardUnfinishedCopy(destination)
 		return err
 	}
 	return nil

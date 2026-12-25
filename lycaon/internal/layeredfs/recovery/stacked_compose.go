@@ -24,13 +24,24 @@ func composeEffectiveStackedManifest(
 	effectiveByPath := make(map[layeredfs.QualifiedPath]checkpoint.ManifestEntry)
 	gitObjects := make(map[string]bool)
 	mergedRefs := make(map[string]string)
+	priorLandedRefs := make(map[string]string)
 	mergedRoots := make(map[string]checkpoint.RootGitRefs)
+	priorLandedRoots := make(map[string]map[string]string)
 	var objectCheckpoints []string
 
 	for _, m := range oldestToNewest {
 		if landedSet[m.CheckpointID] {
 			for _, e := range m.Entries {
 				landedFinalByPath[e.Path] = e
+			}
+			if m.WorkerID == child.WorkerID {
+				maps.Copy(priorLandedRefs, m.PrivateGit.Refs)
+				for rootID, root := range m.PrivateGit.Roots {
+					if priorLandedRoots[rootID] == nil {
+						priorLandedRoots[rootID] = make(map[string]string, len(root.Refs))
+					}
+					maps.Copy(priorLandedRoots[rootID], root.Refs)
+				}
 			}
 			continue
 		}
@@ -83,6 +94,16 @@ func composeEffectiveStackedManifest(
 	sum := sha256.Sum256([]byte(chainKey.String()))
 	effID := "eff-" + child.CheckpointID + "-" + hex.EncodeToString(sum[:6])
 
+	for rootID, prior := range priorLandedRoots {
+		if merged, ok := mergedRoots[rootID]; ok && len(prior) > 0 {
+			merged.PriorLandedRefs = prior
+			mergedRoots[rootID] = merged
+		}
+	}
+	if len(priorLandedRefs) == 0 {
+		priorLandedRefs = nil
+	}
+
 	out := child
 	out.CheckpointID = effID
 	out.Entries = entries
@@ -92,6 +113,7 @@ func composeEffectiveStackedManifest(
 		RetainedObjects:   retainedOIDs,
 		Roots:             mergedRoots,
 		ObjectCheckpoints: objectCheckpoints,
+		PriorLandedRefs:   priorLandedRefs,
 	}
 	return out
 }

@@ -83,6 +83,8 @@ type Round struct {
 	DecisionPending bool
 	// Reported is false for a round that ended without an accepted report.
 	Reported bool
+	// Unaccounted is true when a settled round has a result not yet accounted for.
+	Unaccounted bool
 }
 
 // Facts are the host facts a worker's state is derived from.
@@ -151,7 +153,12 @@ func Derive(f Facts) View {
 	}
 	changes := changeOps(f)
 	if r := f.Latest; r != nil && !r.Reported {
-		return View{State: Failed, Reason: ReasonNoReport, Ops: append([]Operation{OpInstruct}, append(changes, OpHistory)...)}
+		ops := []Operation{OpInstruct}
+		ops = append(ops, changes...)
+		if r.Unaccounted {
+			ops = append(ops, OpAccount)
+		}
+		return View{State: Failed, Reason: ReasonNoReport, Ops: append(ops, OpHistory)}
 	}
 	if f.UnaccountedComplete || f.OpenChanges {
 		reason := ReasonChangesOpen

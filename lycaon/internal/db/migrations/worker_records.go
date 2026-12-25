@@ -253,6 +253,15 @@ func insertLegacyWorker(ctx context.Context, tx *sql.Tx, sessionID, name string,
 				job.resultID, workerID, "migration:landed:"+job.landedChangeID, job.landedChangeID, job.landedAt); err != nil {
 				return err
 			}
+		} else if settled != nil && job.resultID != "" {
+			// Upgraded settled rounds from old jobs must not appear as workers
+			// needing the coordinator after migration.
+			if _, err := tx.ExecContext(ctx, `INSERT INTO worker_result_dispositions (
+					result_id, worker_id, accounted_operation_id, accounted_at
+				) VALUES (?, ?, ?, ?)`,
+				job.resultID, workerID, "migration:accounted:"+job.resultID, settled); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

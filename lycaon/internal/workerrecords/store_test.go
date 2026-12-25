@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func wantErr(t *testing.T, label string, err, want error) {
@@ -147,7 +148,7 @@ func TestCrossSessionDenial(t *testing.T) {
 	wantErr(t, "message", err, workerrecords.ErrWorkerNotFound)
 	_, err = f.store.AccountResult(t.Context(), f.other, op("x-account"), "result-1")
 	wantErr(t, "account", err, workerrecords.ErrResultNotFound)
-	_, err = f.store.History(t.Context(), f.other, w.WorkerID, 0, 10)
+	_, err = f.store.Messages.History(t.Context(), f.other, w.WorkerID, 0, 10)
 	wantErr(t, "history", err, workerrecords.ErrWorkerNotFound)
 
 	self, err := f.store.Self(t.Context(), child)
@@ -174,12 +175,36 @@ func TestCrossSessionDenial(t *testing.T) {
 	wantErr(t, "addressing a peer", err, workerrecords.ErrWorkerNotFound)
 }
 
+// A round cannot begin on a job that already ended or is being stopped, and the worker can
+// still take another round afterwards.
+func TestNoRoundBeginsOnAnEndedJob(t *testing.T) {
+	f := newFixture(t)
+	w := f.createWorker(t, "create", workerrecords.WorkerSpec{Name: "fixer"})
+	admit := func(jobID string) error {
+		_, err := f.store.AdmitRound(t.Context(), f.coord, op("admit-"+jobID), w.WorkerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
+		return err
+	}
+	for _, status := range []api.WorkerStatus{api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled} {
+		f.insertJob(t, string(status), coordSession, "", string(status))
+		wantErr(t, "a round on a "+string(status)+" job", admit(string(status)), workerrecords.ErrJobEnded)
+	}
+	f.insertJob(t, "stopping", coordSession, "", string(api.WorkerStatusHeld))
+	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET cancel_requested_at = ? WHERE id = 'stopping'`, stamp())
+	testutil.FailErr(t, "request the stop", err)
+	wantErr(t, "a round on a job being stopped", admit("stopping"), workerrecords.ErrJobEnded)
+
+	f.insertJob(t, "next", coordSession, "", string(api.WorkerStatusHeld))
+	testutil.FailErr(t, "admit the next round", admit("next"))
+}
+
 func TestRoundsAdmitOneUnsettledRound(t *testing.T) {
 	f := newFixture(t)
 	w, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")
 	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
 	_, err := f.store.AdmitRound(t.Context(), f.coord, op("admit-2"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", ExecutionTarget: "local"})
 	wantErr(t, "second unsettled round", err, workerrecords.ErrRoundUnsettled)
+	_, err = f.store.AdmitRound(t.Context(), f.coord, op("admit-1-again"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
+	wantErr(t, "a second round for the job of the running one", err, workerrecords.ErrJobHasRound)
 	_, err = f.store.Close(t.Context(), f.coord, op("close-early"), w.WorkerID, "withdrawn")
 	wantErr(t, "close while working", err, workerrecords.ErrRoundUnsettled)
 
@@ -198,7 +223,7 @@ func TestRoundsAdmitOneUnsettledRound(t *testing.T) {
 
 	f.settle(t, "job-2", "")
 	_, err = f.store.AdmitRound(t.Context(), f.coord, op("admit-2-again"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", ExecutionTarget: "local"})
-	wantErr(t, "a job in two rounds", err, workerrecords.ErrJobBinding)
+	wantErr(t, "a job in two rounds", err, workerrecords.ErrJobHasRound)
 	insertSession(t, f.db, "foreign-child", otherSession)
 	f.insertJob(t, "job-foreign", otherSession, "foreign-child", "pending")
 	_, err = f.store.AdmitRound(t.Context(), f.coord, op("admit-foreign"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-foreign", ExecutionTarget: "local"})

@@ -135,7 +135,7 @@ export function workerDispositionPresentation(
   }
 }
 
-/** Unread worker messages awaiting coordinator turn delivery. */
+/** Unread worker messages not yet read by the coordinator. */
 export function workerUnreadPresentation(
   boardWorker?: BoardWorker,
 ): WorkerUnreadBadge | undefined {

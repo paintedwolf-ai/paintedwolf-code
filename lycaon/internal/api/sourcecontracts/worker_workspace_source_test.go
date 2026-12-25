@@ -367,7 +367,7 @@ func TestWorkerSourceErrorRowsAndReadOnlyMutations(t *testing.T) {
 
 	// 410 worker_workspace_gone after eviction with no checkpoint/overlay.
 	t.Run("evicted unrecoverable workspace returns 410 worker_workspace_gone", func(t *testing.T) {
-		testutil.FailErr(t, "evict", workspace.EvictJobTree(t.Context(), branchRoot))
+		testutil.FailErr(t, "evict", workspace.EvictJobTree(t.Context(), branchRoot, nil))
 		q := url.Values{"session_id": {sess.ID}, "workspace_key": {workspaceKey}, "root_id": {rootID}, "path": {"a.txt"}}
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/source?"+q.Encode(), nil))

@@ -87,7 +87,8 @@ func (h *recordsHandle) beforeNextTx(fn func()) {
 	h.onBegin = fn
 }
 
-// A dispatch that fails for its own reason leaves no job behind.
+// A dispatch that fails for its own reason leaves no job behind, and a unit
+// that never began has nothing to report to its coordinator.
 func TestFailedDispatchCancelsItsJob(t *testing.T) {
 	refused := errors.New("release refused")
 	for _, tc := range []struct {
@@ -116,6 +117,14 @@ func TestFailedDispatchCancelsItsJob(t *testing.T) {
 			}
 			if task, ok := f.tasks.Get(jobs[0]); !ok || task.Status != api.WorkerStatusCanceled {
 				t.Errorf("job = %+v, want canceled", task)
+			}
+			actor := workerrecords.Actor{SessionID: f.run.SessionID, Role: workerrecords.RoleCoordinator, PrincipalID: f.run.SessionID}
+			rounds, err := f.records.Rounds(t.Context(), actor, f.units[0].WorkerID)
+			testutil.FailErr(t, "read the rounds", err)
+			pending, err := f.tasks.ListPendingOutcomes(t.Context())
+			testutil.FailErr(t, "read the pending outcomes", err)
+			if len(pending) != len(rounds) {
+				t.Errorf("pending outcomes = %+v, want one for each of %d rounds", pending, len(rounds))
 			}
 		})
 	}

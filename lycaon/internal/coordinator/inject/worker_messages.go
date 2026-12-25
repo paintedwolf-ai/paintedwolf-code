@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -14,7 +15,7 @@ import (
 type WorkerMessageLine struct {
 	Worker      string
 	Seq         int64
-	ReplyToSeq  int64
+	ReplyTo     []int64
 	NeedsReply  bool
 	Body        string
 	ArtifactRef string
@@ -45,9 +46,9 @@ type WorkerMessagesBlock struct {
 
 // RenderWorkerMessagesBlock renders a page for the coordinator or for a
 // worker. An undeclared recipient renders nothing.
-func RenderWorkerMessagesBlock(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, recipient WorkerMessageRecipient, lines []WorkerMessageLine, more bool) WorkerMessagesBlock {
+func RenderWorkerMessagesBlock(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, recipient WorkerMessageRecipient, lines []WorkerMessageLine, more bool) (WorkerMessagesBlock, error) {
 	if renderer == nil || len(lines) == 0 || !recipient.Valid() {
-		return WorkerMessagesBlock{}
+		return WorkerMessagesBlock{}, nil
 	}
 	needsReply := false
 	for _, line := range lines {
@@ -56,25 +57,23 @@ func RenderWorkerMessagesBlock(ctx context.Context, renderer *prompts.InjectRend
 	header, err := anchor.RenderInform(ctx, anchor.InjectWorkerMessages, anchor.MatchContext{Surface: string(recipient), SessionID: sessionID}, renderer, map[string]any{
 		"recipient": string(recipient), "message_count": len(lines), "has_needs_reply": needsReply, "more": more,
 	})
-	if err != nil || strings.TrimSpace(header) == "" {
-		return WorkerMessagesBlock{}
+	if err != nil {
+		return WorkerMessagesBlock{}, fmt.Errorf("render worker messages: %w", err)
 	}
-	return WorkerMessagesBlock{Header: strings.TrimSpace(header), Messages: workerMessageData(lines, recipient == RecipientCoordinator)}
+	if strings.TrimSpace(header) == "" {
+		return WorkerMessagesBlock{}, nil
+	}
+	return WorkerMessagesBlock{Header: strings.TrimSpace(header), Messages: workerMessageData(lines, recipient == RecipientCoordinator)}, nil
 }
 
 func workerMessageData(lines []WorkerMessageLine, named bool) string {
 	var out []string
 	for _, line := range lines {
-		label := fmt.Sprintf("#%d", line.Seq)
-		if named && strings.TrimSpace(line.Worker) != "" {
-			label = line.Worker + " " + label
+		worker := ""
+		if named {
+			worker = line.Worker
 		}
-		if line.ReplyToSeq > 0 {
-			label += fmt.Sprintf(" (reply to #%d)", line.ReplyToSeq)
-		}
-		if line.NeedsReply {
-			label += " [needs reply]"
-		}
+		label := workerrecords.MessageLabel(worker, line.Seq, line.ReplyTo, line.NeedsReply)
 		body := strings.TrimSpace(line.Body)
 		if ref := strings.TrimSpace(line.ArtifactRef); ref != "" {
 			if body != "" {

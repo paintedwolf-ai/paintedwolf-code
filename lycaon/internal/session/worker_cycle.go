@@ -182,6 +182,14 @@ func (m *Host) SetWorkerAffordances(fn workeroutcomes.WorkerAffordances) {
 	}
 }
 
+// SetWorkerRoundFacts sets the worker-records reader for per-worker coordinator
+// need and open-change derivation.
+func (m *Host) SetWorkerRoundFacts(read workeroutcomes.WorkerRoundsReader) {
+	if m != nil && m.Workers.State != nil {
+		m.Workers.State.SetWorkerRounds(read)
+	}
+}
+
 // SetWorkerRoster sets how a coordinator's request lists its workers.
 func (m *Host) SetWorkerRoster(roster assembly.WorkerRosterSource) {
 	if m == nil || m.Coordinator.Assembly == nil {

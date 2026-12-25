@@ -94,11 +94,11 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 		t.Fatalf("expected prerequisite_worker_not_started, got %v", err)
 	}
 
-	// Round 1 completes without modifying app.go or running echo blueprint-ok.
+	// Round 1 stops blocked without modifying app.go or running echo blueprint-ok.
 	scripts.Push("implementer",
 		api.ToolCall{ID: "r1-read", Name: "command", Args: map[string]any{"command": "cat app.go"}},
 		api.ToolCall{ID: "r1-done", Name: "complete_leg", Args: map[string]any{
-			"leg_status":     "partial",
+			"leg_status":     "blocked",
 			"brief":          "Inspected app.go without editing.",
 			"objectives_met": []any{"Inspected file"},
 		}},

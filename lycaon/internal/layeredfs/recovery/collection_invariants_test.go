@@ -66,9 +66,6 @@ func publishCollectedWorker(t *testing.T, fx *recoveryFixture, w collectedWorker
 		FormatVersion: recovery.FormatVersion, WorkerID: w.name, ViewID: view.ViewID, TaskID: "task", ProjectID: "project",
 		AdapterID: fx.mountedAdp.ID(), LastPublishedCheckpointID: w.checkpointID(), ParentCheckpointIDs: parents,
 	}))
-	testutil.FailErr(t, "record landing", fx.coord.RecordCheckpointLanded(recovery.LandingReceipt{
-		CheckpointID: w.checkpointID(), WorkerID: w.name, ProjectID: "project",
-	}))
 	_, err = fx.mountedAdp.Release(t.Context(), view.ViewID)
 	testutil.FailErr(t, "release view", err)
 }
@@ -127,7 +124,6 @@ func TestCollectionLeavesExactlyWhatIsReferenced(t *testing.T) {
 			for what, listed := range map[string][]string{
 				"checkpoint folders": storedNames(t, filepath.Join(store, "checkpoints"), ""),
 				"retention records":  storedNames(t, filepath.Join(store, "retention"), ".json"),
-				"landing receipts":   storedNames(t, filepath.Join(records, "landings"), ".json"),
 				"inventory entries":  inventoriedCheckpoints(t, fx),
 			} {
 				if want := sortedKeys(wantCheckpoints); !slices.Equal(listed, want) {

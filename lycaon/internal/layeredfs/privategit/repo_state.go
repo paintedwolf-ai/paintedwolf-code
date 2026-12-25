@@ -36,6 +36,7 @@ type durableRepoRecord struct {
 	PrivateGitDir  string            `json:"private_git_dir,omitempty"`
 	LeaseID        string            `json:"lease_id,omitempty"`
 	InitialHeadOID string            `json:"initial_head_oid,omitempty"`
+	InitialRefs    map[string]string `json:"initial_refs,omitempty"`
 }
 
 func durableRepoStatePath(mgr *Manager, viewID, repoRel string) string {
@@ -106,7 +107,7 @@ func validateDurableRepoRecord(mgr *Manager, view *managedView, viewID, expected
 			return fmt.Errorf("%w: %w: established repository record missing lease_id", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord)
 		}
 	case repoStatusNoSourceRepo:
-		if rec.PrivateGitDir != "" || rec.LeaseID != "" || rec.InitialHeadOID != "" {
+		if rec.PrivateGitDir != "" || rec.LeaseID != "" || rec.InitialHeadOID != "" || len(rec.InitialRefs) != 0 {
 			return fmt.Errorf("%w: %w: no_source_repo record cannot carry private git state", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord)
 		}
 	case repoStatusFailed:
@@ -369,7 +370,7 @@ func verifyEstablishedPrivateRepo(
 		return "", "", "", fmt.Errorf("%w: %w: durable lease_id %q does not match active lease %q", layeredfs.ErrGitPending, ErrCorruptObjectStore, durable.LeaseID, repo.leaseID)
 	}
 	if !hasDurable && strings.TrimSpace(leaseID) == "" {
-		tipOIDs, _, err := collectCapturedRefAndIndexOIDs(context.Background(), gitDir)
+		tipOIDs, _, _, err := collectCapturedRefAndIndexOIDs(context.Background(), gitDir)
 		if err != nil || len(tipOIDs) == 0 {
 			return "", "", "", fmt.Errorf("%w: %w: recover private repository refs for %q: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, repoRel, err)
 		}
@@ -399,7 +400,7 @@ func verifyEstablishedPrivateRepo(
 			return "", "", "", fmt.Errorf("%w: %w: initial HEAD object %s missing from retained and private object stores", layeredfs.ErrGitPending, ErrCorruptObjectStore, headOID)
 		}
 	}
-	tipOIDs, _, rErr := collectCapturedRefAndIndexOIDs(context.Background(), gitDir)
+	tipOIDs, _, _, rErr := collectCapturedRefAndIndexOIDs(context.Background(), gitDir)
 	if rErr != nil {
 		return "", "", "", fmt.Errorf("%w: %w: inspect established private repository refs/index: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, rErr)
 	}

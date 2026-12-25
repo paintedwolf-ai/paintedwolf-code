@@ -75,9 +75,11 @@ type engineFixture struct {
 	dataRoot  string
 	project   string
 	script    *connectionScript
-	writeHook func(dir, name string, raw []byte) error
-	faults    recovery.FaultInjector
-	engine    *Runtime
+	// coordinator is the session that jobs are queued for; without one, nobody gets their results.
+	coordinator string
+	writeHook   func(dir, name string, raw []byte) error
+	faults      recovery.FaultInjector
+	engine      *Runtime
 	// bound is the selector whose adapters hold the running engine's views.
 	bound *adapter.Selector
 	// selector is the next boot's workspace selector; nil means this host's unenforced selector.
@@ -159,7 +161,7 @@ func (f *engineFixture) claimMountedWorker() *api.WorkerTask {
 	ctx := f.t.Context()
 	f.bindWorkspace(mountedSelector())
 	id, err := f.engine.Queue.Enqueue(ctx, api.WorkerTask{
-		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.project, WorkspaceRootID: "root-id",
+		ProjectID: testdbseed.DefaultProjectID, ParentSessionID: f.coordinator, WorkspacePath: f.project, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
 		AgentType: "implementer", Prompt: "Change app.txt", Brief: "Change app.txt",
 	})
@@ -202,6 +204,11 @@ func (f *engineFixture) publish(task *api.WorkerTask, view *adapter.PreparedView
 	_, err := publisher.Publish(f.t.Context(), checkpoint.PublishRequest{CheckpointID: checkpointID})
 	testutil.FailErr(f.t, "publish", err)
 	testutil.FailErr(f.t, "record publication", f.engine.Recovery.RecordTransition(task.ID, view.ViewID, recovery.PhasePublication, recovery.StateCommitted, checkpointID, "publish", nil, false))
+	metaDir := enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)
+	meta, err := workspace.LoadJobMeta(metaDir)
+	testutil.FailErr(f.t, "read the branch's record", err)
+	meta.LastPublishedCheckpointID, meta.CheckpointStoreDir = checkpointID, checkpointStore(f).RootDir()
+	testutil.FailErr(f.t, "name the checkpoint in the branch's record", workspace.WriteJobMeta(metaDir, meta))
 }
 
 func (f *engineFixture) publisher(task *api.WorkerTask, view *adapter.PreparedView) *checkpoint.Publisher {

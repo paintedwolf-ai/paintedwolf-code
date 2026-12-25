@@ -86,7 +86,7 @@ func (s *MergeService) previewWithChoices(ctx context.Context, work promoteWork,
 	if err != nil || !ok {
 		return nil, nil, err
 	}
-	preview, err := taskCheckpointPreview(ctx, s, work.task, work.roots, manifest, promoter, choices)
+	preview, err := taskCheckpointPreview(ctx, s, work.chat, work.task, work.roots, manifest, promoter, choices)
 	return store, preview, err
 }
 

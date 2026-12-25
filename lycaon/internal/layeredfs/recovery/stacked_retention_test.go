@@ -134,7 +134,7 @@ func verifyStackedPromotionOrders(t *testing.T, fx *recoveryFixture) {
 	// Order 1: Child promotes directly before parent lands (even when trunk has matching prose).
 	trunkDirect := filepath.Join(fx.baseDir, "trunk-direct")
 	copyDirForTest(t, fx.trunkDir, trunkDirect)
-	writeFile(t, filepath.Join(trunkDirect, "NOTES.md"), "Prose mentioning cp-parent-A and parent-secret without landing receipt\n")
+	writeFile(t, filepath.Join(trunkDirect, "NOTES.md"), "Prose mentioning cp-parent-A and parent-secret\n")
 
 	promoterDirect, err := checkpoint.NewPromoter(checkpoint.PromoterConfig{
 		Store:       fx.cpStore,
@@ -142,28 +142,27 @@ func verifyStackedPromotionOrders(t *testing.T, fx *recoveryFixture) {
 		PrimaryRoot: "primary",
 	})
 	testutil.FailErr(t, "checkpoint.NewPromoter failed", err)
-	planDirect, err := fx.coord.ResolveStackedPromotionPlan(ctx, recovery.StackedPromotionRequest{
+	_, err = fx.coord.ResolveStackedPromotionPlan(ctx, recovery.StackedPromotionRequest{
 		ChildCheckpointID: "cp-child-C",
 		TargetRoots:       map[string]string{"primary": trunkDirect},
 		Promoter:          promoterDirect,
+		Unlanded:          []string{"cp-parent-A"},
 	})
 	if err != nil {
 		t.Fatalf("ResolveStackedPromotionPlan (direct): %v", err)
-	}
-	if !slices.Equal(planDirect.UnlandedAncestors, []string{"cp-parent-A"}) || len(planDirect.LandedAncestors) != 0 {
-		t.Fatalf("expected cp-parent-A unlanded in direct order, got landed=%v unlanded=%v", planDirect.LandedAncestors, planDirect.UnlandedAncestors)
 	}
 	if err := promoteStackedAndCommit(t, fx.coord, recovery.StackedPromotionRequest{
 		ChildCheckpointID: "cp-child-C",
 		TargetRoots:       map[string]string{"primary": trunkDirect},
 		Promoter:          promoterDirect,
+		Unlanded:          []string{"cp-parent-A"},
 		TransactionID:     "tx-direct-child-C",
 	}); err != nil {
 		t.Fatalf("PromoteStackedCheckpoint (direct): %v", err)
 	}
 	assertExpectedStackedTrunk(t, trunkDirect)
 
-	// Order 2: Parent promotes first (recording LandingReceipt), then Child promotes.
+	// Order 2: Parent promotes first, then Child promotes.
 	trunkSeq := filepath.Join(fx.baseDir, "trunk-seq")
 	copyDirForTest(t, fx.trunkDir, trunkSeq)
 	promoterSeq, err := checkpoint.NewPromoter(checkpoint.PromoterConfig{
@@ -182,23 +181,14 @@ func verifyStackedPromotionOrders(t *testing.T, fx *recoveryFixture) {
 	if err := parentTxn.Commit(); err != nil {
 		testutil.FailErr(t, "parentTxn.Commit failed", err)
 	}
-	_ = fx.coord.RecordCheckpointLanded(recovery.LandingReceipt{
-		CheckpointID:  "cp-parent-A",
-		TransactionID: "tx-cp-parent-A",
-		WorkerID:      "worker-parent",
-		ProjectID:     "proj-stack",
-	})
 
-	planSeq, err := fx.coord.ResolveStackedPromotionPlan(ctx, recovery.StackedPromotionRequest{
+	_, err = fx.coord.ResolveStackedPromotionPlan(ctx, recovery.StackedPromotionRequest{
 		ChildCheckpointID: "cp-child-C",
 		TargetRoots:       map[string]string{"primary": trunkSeq},
 		Promoter:          promoterSeq,
 	})
 	if err != nil {
 		t.Fatalf("ResolveStackedPromotionPlan (parent-then-child): %v", err)
-	}
-	if !slices.Equal(planSeq.LandedAncestors, []string{"cp-parent-A"}) {
-		t.Fatalf("expected cp-parent-A recognized as landed, got landed=%v unlanded=%v", planSeq.LandedAncestors, planSeq.UnlandedAncestors)
 	}
 	if err := promoteStackedAndCommit(t, fx.coord, recovery.StackedPromotionRequest{
 		ChildCheckpointID: "cp-child-C",
@@ -270,7 +260,7 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 
 	// Write unsealed mutation: EvictDisposableWorkingMaterial must refuse.
 	_, _ = view.Core.WriteFile(qpApp, []byte("package main // evict-v2-unsealed\n"), 0o644)
-	if _, err := fx.coord.EvictDisposableWorkingMaterial(ctx, "worker-evict", view.ViewID, view.BackingDir); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
+	if _, err := fx.coord.EvictDisposableWorkingMaterial(ctx, "worker-evict", view.ViewID, view.BackingDir, nil); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 		t.Fatalf("expected ErrEvictUnsealedWorkRefused for unsealed mutation, got %v", err)
 	}
 
@@ -280,7 +270,7 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 	}
 	_ = fx.coord.RecordTransition("worker-evict", view.ViewID, recovery.PhasePublication, recovery.StateCommitted, "cp-evict-2", "publish", nil, false)
 
-	evRep, err := fx.coord.EvictDisposableWorkingMaterial(ctx, "worker-evict", view.ViewID, view.BackingDir)
+	evRep, err := fx.coord.EvictDisposableWorkingMaterial(ctx, "worker-evict", view.ViewID, view.BackingDir, nil)
 	if err != nil || evRep.ReclaimedBytes <= 0 {
 		t.Fatalf("expected EvictDisposableWorkingMaterial to reclaim bytes, got %+v err=%v", evRep, err)
 	}
@@ -303,6 +293,37 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 	for _, e := range pubRes.Manifest.Entries {
 		if e.Final.SHA256 != "" && !slices.Contains(gcRep.RetainedBlobs, e.Final.SHA256) {
 			t.Fatalf("expected referenced blob %s retained", e.Final.SHA256)
+		}
+	}
+}
+
+// A stacked child's tree takes its parent's content when the parent turned a
+// directory into a link and a link into a directory.
+func TestParentChainOverlayReplacesDirectoriesAndLeaves(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	tree := t.TempDir()
+	testutil.FailErr(t, "make directory", os.MkdirAll(filepath.Join(tree, "was-dir"), 0o755))
+	writeFile(t, filepath.Join(tree, "was-dir", "nested.txt"), "nested\n")
+	testutil.FailErr(t, "make link", os.Symlink("target", filepath.Join(tree, "was-link")))
+	view := &adapter.PreparedView{
+		Roots: []adapter.PreparedRoot{{RootID: "primary", WorkspacePath: tree}},
+		Facts: adapter.AdapterFacts{PreparationKind: adapter.PreparationMaterialized},
+	}
+	entry := func(rel string, kind layeredfs.EntryKind, replaced bool) checkpoint.ManifestEntry {
+		return checkpoint.ManifestEntry{
+			Path: layeredfs.QualifiedPath{RootID: "primary", Rel: rel}, Kind: kind, Deleted: kind == layeredfs.EntryAbsent,
+			DirectoryReplaced: replaced, Final: layeredfs.ChangeFinalAttr{LinkTarget: "elsewhere", Mode: 0o755},
+		}
+	}
+	testutil.FailErr(t, "overlay parent chain", fx.coord.OverlayParentChainOnMaterializedView(view, []checkpoint.Manifest{{Entries: []checkpoint.ManifestEntry{
+		entry("was-dir", layeredfs.EntrySymlink, true),
+		entry("was-dir/nested.txt", layeredfs.EntryAbsent, false),
+		entry("was-link", layeredfs.EntryDirectory, true),
+		entry("was-link/inner", layeredfs.EntrySymlink, false),
+	}}}))
+	for _, rel := range []string{"was-dir", "was-link/inner"} {
+		if got, err := os.Readlink(filepath.Join(tree, filepath.FromSlash(rel))); err != nil || got != "elsewhere" {
+			t.Fatalf("%s = %q, %v", rel, got, err)
 		}
 	}
 }

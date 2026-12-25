@@ -101,6 +101,39 @@ func (q *Queries) AllocateWorkerRoundOrdinal(ctx context.Context, arg AllocateWo
 	return column_1, err
 }
 
+const answerWorkerReplyRequest = `-- name: AnswerWorkerReplyRequest :execrows
+UPDATE worker_reply_requests
+SET state = 'answered',
+    closed_by = ?1,
+    closed_at = ?2,
+    answer_seq = ?3
+WHERE worker_id = ?4
+  AND seq = ?5
+  AND state = 'waiting'
+`
+
+type AnswerWorkerReplyRequestParams struct {
+	ClosedBy  string         `json:"closed_by"`
+	ClosedAt  sql.NullString `json:"closed_at"`
+	AnswerSeq sql.NullInt64  `json:"answer_seq"`
+	WorkerID  string         `json:"worker_id"`
+	Seq       int64          `json:"seq"`
+}
+
+func (q *Queries) AnswerWorkerReplyRequest(ctx context.Context, arg AnswerWorkerReplyRequestParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, answerWorkerReplyRequest,
+		arg.ClosedBy,
+		arg.ClosedAt,
+		arg.AnswerSeq,
+		arg.WorkerID,
+		arg.Seq,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const bindWorkerChildByJob = `-- name: BindWorkerChildByJob :execrows
 UPDATE workers SET child_session_id = ?1, updated_at = ?2
 WHERE id = (SELECT worker_id FROM worker_rounds WHERE job_id = ?3)
@@ -159,36 +192,6 @@ func (q *Queries) CloseWorker(ctx context.Context, arg CloseWorkerParams) (int64
 	return result.RowsAffected()
 }
 
-const commitWorkerMessagePage = `-- name: CommitWorkerMessagePage :execrows
-UPDATE worker_message_deliveries
-SET delivered_through_seq = page_last_seq, page_id = '', page_first_seq = NULL, page_last_seq = NULL,
-    updated_at = ?1
-WHERE worker_id = ?2 AND recipient_session_id = ?3
-  AND generation = ?4 AND page_id = ?5
-`
-
-type CommitWorkerMessagePageParams struct {
-	UpdatedAt          string `json:"updated_at"`
-	WorkerID           string `json:"worker_id"`
-	RecipientSessionID string `json:"recipient_session_id"`
-	Generation         int64  `json:"generation"`
-	PageID             string `json:"page_id"`
-}
-
-func (q *Queries) CommitWorkerMessagePage(ctx context.Context, arg CommitWorkerMessagePageParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, commitWorkerMessagePage,
-		arg.UpdatedAt,
-		arg.WorkerID,
-		arg.RecipientSessionID,
-		arg.Generation,
-		arg.PageID,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const countSessionWorkersByAgent = `-- name: CountSessionWorkersByAgent :one
 SELECT COUNT(*) FROM workers WHERE session_id = ? AND agent_type = ?
 `
@@ -208,22 +211,39 @@ func (q *Queries) CountSessionWorkersByAgent(ctx context.Context, arg CountSessi
 const countUnreadCoordinatorWorkerMessages = `-- name: CountUnreadCoordinatorWorkerMessages :one
 SELECT COUNT(*)
 FROM worker_messages m
-WHERE m.worker_id = ?1
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?1
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?1
+WHERE m.worker_id = ?2
   AND m.recipient_role = 'coordinator'
-  AND m.seq > COALESCE((
-      SELECT MAX(md.delivered_through_seq)
-      FROM worker_message_deliveries md
-      WHERE md.worker_id = m.worker_id AND md.recipient_session_id = ?2
-  ), 0)
+  AND r.seq IS NULL
+  AND b.seq IS NULL
 `
 
 type CountUnreadCoordinatorWorkerMessagesParams struct {
-	WorkerID           string `json:"worker_id"`
-	RecipientSessionID string `json:"recipient_session_id"`
+	ReaderSessionID string `json:"reader_session_id"`
+	WorkerID        string `json:"worker_id"`
 }
 
 func (q *Queries) CountUnreadCoordinatorWorkerMessages(ctx context.Context, arg CountUnreadCoordinatorWorkerMessagesParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countUnreadCoordinatorWorkerMessages, arg.WorkerID, arg.RecipientSessionID)
+	row := q.db.QueryRowContext(ctx, countUnreadCoordinatorWorkerMessages, arg.ReaderSessionID, arg.WorkerID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countWaitingCoordinatorReplyRequests = `-- name: CountWaitingCoordinatorReplyRequests :one
+SELECT COUNT(*)
+FROM worker_reply_requests r
+JOIN worker_messages m ON m.worker_id = r.worker_id AND m.seq = r.seq
+WHERE r.worker_id = ?1
+  AND r.state = 'waiting'
+  AND m.recipient_role = 'coordinator'
+`
+
+func (q *Queries) CountWaitingCoordinatorReplyRequests(ctx context.Context, workerID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countWaitingCoordinatorReplyRequests, workerID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -237,6 +257,29 @@ WHERE r.job_id = ? AND later.settled_at IS NULL
 
 func (q *Queries) CountWorkerLaterUnsettledRounds(ctx context.Context, jobID string) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countWorkerLaterUnsettledRounds, jobID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countWorkerUnhandledResults = `-- name: CountWorkerUnhandledResults :one
+SELECT COUNT(*)
+FROM worker_rounds r
+JOIN worker_results res ON res.worker_job_id = r.job_id
+LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
+WHERE r.worker_id = ?1
+  AND res.status = 'complete'
+  AND json_extract(NULLIF(res.result_json, ''), '$.provenance') = 'complete_leg'
+  AND (d.result_id IS NULL OR (d.accounted_at IS NULL AND d.change_state = ''))
+`
+
+// Results the worker itself delivered that are neither accounted for nor
+// landed, rejected, or shelved. Counts worker_results rows whose provenance
+// is complete_leg (excluding host-written results for failed, canceled, or
+// host-ended rounds) rather than disposition rows so untouched results are
+// included.
+func (q *Queries) CountWorkerUnhandledResults(ctx context.Context, workerID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countWorkerUnhandledResults, workerID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -342,6 +385,29 @@ func (q *Queries) DisposeWorkerResultsByJob(ctx context.Context, arg DisposeWork
 	return result.RowsAffected()
 }
 
+const endWorkerReplyRequests = `-- name: EndWorkerReplyRequests :execrows
+UPDATE worker_reply_requests
+SET state = 'ended',
+    closed_by = ?1,
+    closed_at = ?2
+WHERE worker_id = ?3
+  AND state = 'waiting'
+`
+
+type EndWorkerReplyRequestsParams struct {
+	ClosedBy string         `json:"closed_by"`
+	ClosedAt sql.NullString `json:"closed_at"`
+	WorkerID string         `json:"worker_id"`
+}
+
+func (q *Queries) EndWorkerReplyRequests(ctx context.Context, arg EndWorkerReplyRequestsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, endWorkerReplyRequests, arg.ClosedBy, arg.ClosedAt, arg.WorkerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getArmedWorkerWaitLease = `-- name: GetArmedWorkerWaitLease :one
 SELECT reason, CAST(COALESCE(deadline_at, '') AS TEXT) AS deadline_at
 FROM wait_leases
@@ -411,9 +477,37 @@ func (q *Queries) GetLatestSettledChangedWorkerRoundBefore(ctx context.Context, 
 	return i, err
 }
 
+const getLatestSettledWorkerResultBefore = `-- name: GetLatestSettledWorkerResultBefore :one
+SELECT res.id AS result_id,
+       CAST(COALESCE(res.result_json, '') AS TEXT) AS result_json
+FROM worker_rounds r
+JOIN worker_results res ON res.worker_job_id = r.job_id
+WHERE r.worker_id = ?1 AND r.ordinal < ?2
+  AND r.settled_at IS NOT NULL
+ORDER BY r.ordinal DESC LIMIT 1
+`
+
+type GetLatestSettledWorkerResultBeforeParams struct {
+	WorkerID      string `json:"worker_id"`
+	BeforeOrdinal int64  `json:"before_ordinal"`
+}
+
+type GetLatestSettledWorkerResultBeforeRow struct {
+	ResultID   string `json:"result_id"`
+	ResultJson string `json:"result_json"`
+}
+
+func (q *Queries) GetLatestSettledWorkerResultBefore(ctx context.Context, arg GetLatestSettledWorkerResultBeforeParams) (GetLatestSettledWorkerResultBeforeRow, error) {
+	row := q.db.QueryRowContext(ctx, getLatestSettledWorkerResultBefore, arg.WorkerID, arg.BeforeOrdinal)
+	var i GetLatestSettledWorkerResultBeforeRow
+	err := row.Scan(&i.ResultID, &i.ResultJson)
+	return i, err
+}
+
 const getLatestSettledWorkerResultRound = `-- name: GetLatestSettledWorkerResultRound :one
 SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.brief,
+       r.started_by, r.next_round, r.next_refused,
        res.id AS result_id,
        CAST(COALESCE(d.change_state, '') AS TEXT) AS change_state,
        CAST(COALESCE(d.accounted_at, '') AS TEXT) AS accounted_at
@@ -437,6 +531,9 @@ type GetLatestSettledWorkerResultRoundRow struct {
 	SettledAt           sql.NullString `json:"settled_at"`
 	CheckpointID        string         `json:"checkpoint_id"`
 	Brief               string         `json:"brief"`
+	StartedBy           string         `json:"started_by"`
+	NextRound           sql.NullInt64  `json:"next_round"`
+	NextRefused         string         `json:"next_refused"`
 	ResultID            string         `json:"result_id"`
 	ChangeState         string         `json:"change_state"`
 	AccountedAt         string         `json:"accounted_at"`
@@ -458,6 +555,9 @@ func (q *Queries) GetLatestSettledWorkerResultRound(ctx context.Context, workerI
 		&i.SettledAt,
 		&i.CheckpointID,
 		&i.Brief,
+		&i.StartedBy,
+		&i.NextRound,
+		&i.NextRefused,
 		&i.ResultID,
 		&i.ChangeState,
 		&i.AccountedAt,
@@ -467,7 +567,7 @@ func (q *Queries) GetLatestSettledWorkerResultRound(ctx context.Context, workerI
 
 const getLatestWorkerWorkspacePreparation = `-- name: GetLatestWorkerWorkspacePreparation :one
 SELECT worker_id, generation, source_result_id, preparation_ref,
-       binding_generation, operation_id, created_at
+       binding_generation, operation_id, created_at, start_left_out
 FROM worker_workspace_preparations WHERE worker_id = ? ORDER BY generation DESC LIMIT 1
 `
 
@@ -482,13 +582,30 @@ func (q *Queries) GetLatestWorkerWorkspacePreparation(ctx context.Context, worke
 		&i.BindingGeneration,
 		&i.OperationID,
 		&i.CreatedAt,
+		&i.StartLeftOut,
 	)
 	return i, err
 }
 
+const getRequestedWorkerStop = `-- name: GetRequestedWorkerStop :one
+SELECT s.reason FROM worker_stops s
+JOIN worker_jobs j ON j.id = s.worker_job_id
+WHERE j.child_session_id = ?1 AND j.status = 'running' AND s.requested_by = 'coordinator'
+ORDER BY s.message_seq DESC, s.requested_at DESC, s.id DESC LIMIT 1
+`
+
+// A running round closes out for its coordinator's stop. Any other stop fences it.
+func (q *Queries) GetRequestedWorkerStop(ctx context.Context, childSessionID sql.NullString) (string, error) {
+	row := q.db.QueryRowContext(ctx, getRequestedWorkerStop, childSessionID)
+	var reason string
+	err := row.Scan(&reason)
+	return reason, err
+}
+
 const getUnsettledWorkerRound = `-- name: GetUnsettledWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief,
+       started_by, next_round, next_refused
 FROM worker_rounds WHERE worker_id = ? AND settled_at IS NULL
 `
 
@@ -508,6 +625,9 @@ func (q *Queries) GetUnsettledWorkerRound(ctx context.Context, workerID string) 
 		&i.SettledAt,
 		&i.CheckpointID,
 		&i.Brief,
+		&i.StartedBy,
+		&i.NextRound,
+		&i.NextRefused,
 	)
 	return i, err
 }
@@ -516,7 +636,8 @@ const getWorker = `-- name: GetWorker :one
 SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq,
+       operation_id, created_at, updated_at, results_ahead
 FROM workers WHERE id = ?
 `
 
@@ -549,6 +670,7 @@ func (q *Queries) GetWorker(ctx context.Context, id string) (Workers, error) {
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ResultsAhead,
 	)
 	return i, err
 }
@@ -557,7 +679,8 @@ const getWorkerByChildSession = `-- name: GetWorkerByChildSession :one
 SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq,
+       operation_id, created_at, updated_at, results_ahead
 FROM workers WHERE child_session_id = ?
 `
 
@@ -590,6 +713,7 @@ func (q *Queries) GetWorkerByChildSession(ctx context.Context, childSessionID sq
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ResultsAhead,
 	)
 	return i, err
 }
@@ -598,7 +722,8 @@ const getWorkerByName = `-- name: GetWorkerByName :one
 SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq,
+       operation_id, created_at, updated_at, results_ahead
 FROM workers WHERE session_id = ? AND name = ?
 `
 
@@ -636,44 +761,8 @@ func (q *Queries) GetWorkerByName(ctx context.Context, arg GetWorkerByNameParams
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ResultsAhead,
 	)
-	return i, err
-}
-
-const getWorkerDeliveredThrough = `-- name: GetWorkerDeliveredThrough :one
-SELECT CAST(COALESCE(MAX(delivered_through_seq), 0) AS INTEGER) AS delivered_through_seq
-FROM worker_message_deliveries
-WHERE worker_id = ?1 AND recipient_session_id = ?2
-`
-
-type GetWorkerDeliveredThroughParams struct {
-	WorkerID           string `json:"worker_id"`
-	RecipientSessionID string `json:"recipient_session_id"`
-}
-
-func (q *Queries) GetWorkerDeliveredThrough(ctx context.Context, arg GetWorkerDeliveredThroughParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, getWorkerDeliveredThrough, arg.WorkerID, arg.RecipientSessionID)
-	var delivered_through_seq int64
-	err := row.Scan(&delivered_through_seq)
-	return delivered_through_seq, err
-}
-
-const getWorkerJobBinding = `-- name: GetWorkerJobBinding :one
-SELECT COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(child_session_id, '') AS child_session_id,
-       COALESCE(workflow_run_id, '') AS workflow_run_id
-FROM worker_jobs WHERE id = ?
-`
-
-type GetWorkerJobBindingRow struct {
-	ParentSessionID string `json:"parent_session_id"`
-	ChildSessionID  string `json:"child_session_id"`
-	WorkflowRunID   string `json:"workflow_run_id"`
-}
-
-func (q *Queries) GetWorkerJobBinding(ctx context.Context, id string) (GetWorkerJobBindingRow, error) {
-	row := q.db.QueryRowContext(ctx, getWorkerJobBinding, id)
-	var i GetWorkerJobBindingRow
-	err := row.Scan(&i.ParentSessionID, &i.ChildSessionID, &i.WorkflowRunID)
 	return i, err
 }
 
@@ -703,51 +792,58 @@ func (q *Queries) GetWorkerJobNames(ctx context.Context, jobID string) (GetWorke
 	return i, err
 }
 
-const getWorkerMessageDeliveredThrough = `-- name: GetWorkerMessageDeliveredThrough :one
-SELECT CAST(COALESCE(MAX(delivered_through_seq), 0) AS INTEGER) AS delivered_through_seq
-FROM worker_message_deliveries WHERE worker_id = ? AND recipient_session_id = ?
+const getWorkerMessageBySeq = `-- name: GetWorkerMessageBySeq :one
+SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
+       body, artifact_ref, needs_reply, operation_id, created_at
+FROM worker_messages
+WHERE worker_id = ?1 AND seq = ?2
 `
 
-type GetWorkerMessageDeliveredThroughParams struct {
-	WorkerID           string `json:"worker_id"`
-	RecipientSessionID string `json:"recipient_session_id"`
+type GetWorkerMessageBySeqParams struct {
+	WorkerID string `json:"worker_id"`
+	Seq      int64  `json:"seq"`
 }
 
-// How far any earlier generation delivered a worker's messages to a session.
-func (q *Queries) GetWorkerMessageDeliveredThrough(ctx context.Context, arg GetWorkerMessageDeliveredThroughParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, getWorkerMessageDeliveredThrough, arg.WorkerID, arg.RecipientSessionID)
-	var delivered_through_seq int64
-	err := row.Scan(&delivered_through_seq)
-	return delivered_through_seq, err
-}
-
-const getWorkerMessageDelivery = `-- name: GetWorkerMessageDelivery :one
-SELECT worker_id, recipient_session_id, generation, delivered_through_seq,
-       page_id, page_first_seq, page_last_seq, updated_at
-FROM worker_message_deliveries
-WHERE worker_id = ? AND recipient_session_id = ? AND generation = ?
-`
-
-type GetWorkerMessageDeliveryParams struct {
-	WorkerID           string `json:"worker_id"`
-	RecipientSessionID string `json:"recipient_session_id"`
-	Generation         int64  `json:"generation"`
-}
-
-func (q *Queries) GetWorkerMessageDelivery(ctx context.Context, arg GetWorkerMessageDeliveryParams) (WorkerMessageDeliveries, error) {
-	row := q.db.QueryRowContext(ctx, getWorkerMessageDelivery, arg.WorkerID, arg.RecipientSessionID, arg.Generation)
-	var i WorkerMessageDeliveries
+func (q *Queries) GetWorkerMessageBySeq(ctx context.Context, arg GetWorkerMessageBySeqParams) (WorkerMessages, error) {
+	row := q.db.QueryRowContext(ctx, getWorkerMessageBySeq, arg.WorkerID, arg.Seq)
+	var i WorkerMessages
 	err := row.Scan(
+		&i.ID,
 		&i.WorkerID,
-		&i.RecipientSessionID,
-		&i.Generation,
-		&i.DeliveredThroughSeq,
-		&i.PageID,
-		&i.PageFirstSeq,
-		&i.PageLastSeq,
-		&i.UpdatedAt,
+		&i.Seq,
+		&i.SenderRole,
+		&i.SenderID,
+		&i.RecipientRole,
+		&i.RoundOrdinal,
+		&i.Body,
+		&i.ArtifactRef,
+		&i.NeedsReply,
+		&i.OperationID,
+		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const getWorkerMessageHistoryRevision = `-- name: GetWorkerMessageHistoryRevision :one
+SELECT CAST(
+    (SELECT COUNT(*) FROM worker_messages m WHERE m.worker_id = w.id) +
+    (SELECT COUNT(*) FROM worker_message_reads r WHERE r.worker_id = w.id) +
+    (SELECT COUNT(*) FROM worker_message_blocks b WHERE b.worker_id = w.id) +
+    (SELECT COUNT(*) FROM worker_reply_requests q WHERE q.worker_id = w.id AND q.state = 'waiting') +
+    2 * (SELECT COUNT(*) FROM worker_reply_requests q WHERE q.worker_id = w.id AND q.state = 'answered') +
+    2 * (SELECT COUNT(*) FROM worker_reply_requests q WHERE q.worker_id = w.id AND q.state = 'ended') +
+    (SELECT COUNT(*) FROM worker_round_openings o WHERE o.worker_id = w.id)
+    AS INTEGER
+) AS revision
+FROM workers w
+WHERE w.id = ?1
+`
+
+func (q *Queries) GetWorkerMessageHistoryRevision(ctx context.Context, workerID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getWorkerMessageHistoryRevision, workerID)
+	var revision int64
+	err := row.Scan(&revision)
+	return revision, err
 }
 
 const getWorkerNameByJob = `-- name: GetWorkerNameByJob :one
@@ -822,40 +918,10 @@ func (q *Queries) GetWorkerResultOwner(ctx context.Context, id string) (GetWorke
 	return i, err
 }
 
-const getWorkerRound = `-- name: GetWorkerRound :one
-SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief
-FROM worker_rounds WHERE worker_id = ? AND ordinal = ?
-`
-
-type GetWorkerRoundParams struct {
-	WorkerID string `json:"worker_id"`
-	Ordinal  int64  `json:"ordinal"`
-}
-
-func (q *Queries) GetWorkerRound(ctx context.Context, arg GetWorkerRoundParams) (WorkerRounds, error) {
-	row := q.db.QueryRowContext(ctx, getWorkerRound, arg.WorkerID, arg.Ordinal)
-	var i WorkerRounds
-	err := row.Scan(
-		&i.WorkerID,
-		&i.Ordinal,
-		&i.JobID,
-		&i.InstructionFirstSeq,
-		&i.InstructionLastSeq,
-		&i.ExecutionTarget,
-		&i.ReviewSubjectJson,
-		&i.OperationID,
-		&i.CreatedAt,
-		&i.SettledAt,
-		&i.CheckpointID,
-		&i.Brief,
-	)
-	return i, err
-}
-
 const getWorkerRoundByJob = `-- name: GetWorkerRoundByJob :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief,
+       started_by, next_round, next_refused
 FROM worker_rounds WHERE job_id = ?
 `
 
@@ -875,6 +941,9 @@ func (q *Queries) GetWorkerRoundByJob(ctx context.Context, jobID string) (Worker
 		&i.SettledAt,
 		&i.CheckpointID,
 		&i.Brief,
+		&i.StartedBy,
+		&i.NextRound,
+		&i.NextRefused,
 	)
 	return i, err
 }
@@ -910,6 +979,7 @@ func (q *Queries) GetWorkerRoundProvenanceByJob(ctx context.Context, jobID strin
 
 const getWorkerRoundWireByJob = `-- name: GetWorkerRoundWireByJob :one
 SELECT w.id AS worker_record_id, w.name AS worker_name, r.ordinal,
+       r.next_round, r.next_refused,
        CAST(COALESCE(res.id, '') AS TEXT) AS result_id,
        r.checkpoint_id, r.review_subject_json,
        CAST(COALESCE(r.settled_at, '') AS TEXT) AS settled_at,
@@ -924,16 +994,18 @@ WHERE r.job_id = ?
 `
 
 type GetWorkerRoundWireByJobRow struct {
-	WorkerRecordID    string `json:"worker_record_id"`
-	WorkerName        string `json:"worker_name"`
-	Ordinal           int64  `json:"ordinal"`
-	ResultID          string `json:"result_id"`
-	CheckpointID      string `json:"checkpoint_id"`
-	ReviewSubjectJson string `json:"review_subject_json"`
-	SettledAt         string `json:"settled_at"`
-	AccountedAt       string `json:"accounted_at"`
-	ChangeState       string `json:"change_state"`
-	ShelveReason      string `json:"shelve_reason"`
+	WorkerRecordID    string        `json:"worker_record_id"`
+	WorkerName        string        `json:"worker_name"`
+	Ordinal           int64         `json:"ordinal"`
+	NextRound         sql.NullInt64 `json:"next_round"`
+	NextRefused       string        `json:"next_refused"`
+	ResultID          string        `json:"result_id"`
+	CheckpointID      string        `json:"checkpoint_id"`
+	ReviewSubjectJson string        `json:"review_subject_json"`
+	SettledAt         string        `json:"settled_at"`
+	AccountedAt       string        `json:"accounted_at"`
+	ChangeState       string        `json:"change_state"`
+	ShelveReason      string        `json:"shelve_reason"`
 }
 
 func (q *Queries) GetWorkerRoundWireByJob(ctx context.Context, jobID string) (GetWorkerRoundWireByJobRow, error) {
@@ -943,6 +1015,8 @@ func (q *Queries) GetWorkerRoundWireByJob(ctx context.Context, jobID string) (Ge
 		&i.WorkerRecordID,
 		&i.WorkerName,
 		&i.Ordinal,
+		&i.NextRound,
+		&i.NextRefused,
 		&i.ResultID,
 		&i.CheckpointID,
 		&i.ReviewSubjectJson,
@@ -968,6 +1042,23 @@ func (q *Queries) GetWorkerSessionBinding(ctx context.Context, id string) (GetWo
 	var i GetWorkerSessionBindingRow
 	err := row.Scan(&i.ProjectID, &i.ParentSessionID)
 	return i, err
+}
+
+const getWorkerStartBase = `-- name: GetWorkerStartBase :one
+SELECT CAST(json_extract(NULLIF(j.scope_json, ''), '$.base_overlay_id') AS TEXT) AS job_id
+FROM worker_rounds r
+JOIN worker_jobs j ON j.id = r.job_id
+WHERE r.worker_id = ?1
+  AND COALESCE(json_extract(NULLIF(j.scope_json, ''), '$.base_overlay_id'), '') != ''
+ORDER BY r.ordinal LIMIT 1
+`
+
+// The job whose result a worker was asked to start on.
+func (q *Queries) GetWorkerStartBase(ctx context.Context, workerID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getWorkerStartBase, workerID)
+	var job_id string
+	err := row.Scan(&job_id)
+	return job_id, err
 }
 
 const getWorkerStateSummary = `-- name: GetWorkerStateSummary :one
@@ -1024,13 +1115,38 @@ func (q *Queries) GetWorkflowRunSessionID(ctx context.Context, id string) (strin
 	return session_id, err
 }
 
+const hasUnreadRoundInstruction = `-- name: HasUnreadRoundInstruction :one
+SELECT CAST(EXISTS (
+    SELECT 1
+    FROM worker_rounds r
+    JOIN workers w ON w.id = r.worker_id
+    JOIN worker_messages m ON m.worker_id = r.worker_id AND m.recipient_role = 'worker'
+    WHERE r.job_id = ?1 AND r.settled_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM worker_round_openings o
+                      WHERE o.worker_id = r.worker_id AND o.round = r.ordinal AND o.seq = m.seq)
+      AND NOT EXISTS (SELECT 1 FROM worker_message_reads d
+                      WHERE d.worker_id = r.worker_id AND d.seq = m.seq AND d.reader_session_id = w.child_session_id)
+      AND NOT EXISTS (SELECT 1 FROM worker_message_blocks b
+                      WHERE b.worker_id = r.worker_id AND b.seq = m.seq AND b.reader_session_id = w.child_session_id)
+) AS INTEGER) AS unread
+`
+
+// Whether the round a job runs holds an instruction that came after its prompt and that no request to
+// its worker has carried.
+func (q *Queries) HasUnreadRoundInstruction(ctx context.Context, jobID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, hasUnreadRoundInstruction, jobID)
+	var unread int64
+	err := row.Scan(&unread)
+	return unread, err
+}
+
 const insertWorker = `-- name: InsertWorker :exec
 INSERT INTO workers (
     id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
     delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
     blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-    operation_id, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    results_ahead, operation_id, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkerParams struct {
@@ -1052,6 +1168,7 @@ type InsertWorkerParams struct {
 	BaseSha           string         `json:"base_sha"`
 	FilesJson         string         `json:"files_json"`
 	CriteriaJson      string         `json:"criteria_json"`
+	ResultsAhead      int64          `json:"results_ahead"`
 	OperationID       string         `json:"operation_id"`
 	CreatedAt         string         `json:"created_at"`
 	UpdatedAt         string         `json:"updated_at"`
@@ -1077,6 +1194,7 @@ func (q *Queries) InsertWorker(ctx context.Context, arg InsertWorkerParams) erro
 		arg.BaseSha,
 		arg.FilesJson,
 		arg.CriteriaJson,
+		arg.ResultsAhead,
 		arg.OperationID,
 		arg.CreatedAt,
 		arg.UpdatedAt,
@@ -1114,8 +1232,8 @@ func (q *Queries) InsertWorkerDependency(ctx context.Context, arg InsertWorkerDe
 const insertWorkerMessage = `-- name: InsertWorkerMessage :exec
 INSERT INTO worker_messages (
     id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-    body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    body, artifact_ref, needs_reply, operation_id, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkerMessageParams struct {
@@ -1128,7 +1246,6 @@ type InsertWorkerMessageParams struct {
 	RoundOrdinal  sql.NullInt64 `json:"round_ordinal"`
 	Body          string        `json:"body"`
 	ArtifactRef   string        `json:"artifact_ref"`
-	ReplyToSeq    sql.NullInt64 `json:"reply_to_seq"`
 	NeedsReply    int64         `json:"needs_reply"`
 	OperationID   string        `json:"operation_id"`
 	CreatedAt     string        `json:"created_at"`
@@ -1145,11 +1262,90 @@ func (q *Queries) InsertWorkerMessage(ctx context.Context, arg InsertWorkerMessa
 		arg.RoundOrdinal,
 		arg.Body,
 		arg.ArtifactRef,
-		arg.ReplyToSeq,
 		arg.NeedsReply,
 		arg.OperationID,
 		arg.CreatedAt,
 	)
+	return err
+}
+
+const insertWorkerMessageBlock = `-- name: InsertWorkerMessageBlock :execrows
+INSERT OR IGNORE INTO worker_message_blocks (
+    worker_id, seq, reader_session_id, reason, at
+) VALUES (
+    ?1, ?2, ?3,
+    ?4, ?5
+)
+`
+
+type InsertWorkerMessageBlockParams struct {
+	WorkerID        string `json:"worker_id"`
+	Seq             int64  `json:"seq"`
+	ReaderSessionID string `json:"reader_session_id"`
+	Reason          string `json:"reason"`
+	At              string `json:"at"`
+}
+
+func (q *Queries) InsertWorkerMessageBlock(ctx context.Context, arg InsertWorkerMessageBlockParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertWorkerMessageBlock,
+		arg.WorkerID,
+		arg.Seq,
+		arg.ReaderSessionID,
+		arg.Reason,
+		arg.At,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const insertWorkerMessageRead = `-- name: InsertWorkerMessageRead :execrows
+INSERT OR IGNORE INTO worker_message_reads (
+    worker_id, seq, reader_session_id, read_at, source, ref
+) VALUES (
+    ?1, ?2, ?3,
+    ?4, ?5, ?6
+)
+`
+
+type InsertWorkerMessageReadParams struct {
+	WorkerID        string `json:"worker_id"`
+	Seq             int64  `json:"seq"`
+	ReaderSessionID string `json:"reader_session_id"`
+	ReadAt          string `json:"read_at"`
+	Source          string `json:"source"`
+	Ref             string `json:"ref"`
+}
+
+func (q *Queries) InsertWorkerMessageRead(ctx context.Context, arg InsertWorkerMessageReadParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertWorkerMessageRead,
+		arg.WorkerID,
+		arg.Seq,
+		arg.ReaderSessionID,
+		arg.ReadAt,
+		arg.Source,
+		arg.Ref,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const insertWorkerMessageReply = `-- name: InsertWorkerMessageReply :exec
+INSERT INTO worker_message_replies (worker_id, message_seq, reply_to_seq)
+VALUES (?, ?, ?)
+`
+
+type InsertWorkerMessageReplyParams struct {
+	WorkerID   string `json:"worker_id"`
+	MessageSeq int64  `json:"message_seq"`
+	ReplyToSeq int64  `json:"reply_to_seq"`
+}
+
+func (q *Queries) InsertWorkerMessageReply(ctx context.Context, arg InsertWorkerMessageReplyParams) error {
+	_, err := q.db.ExecContext(ctx, insertWorkerMessageReply, arg.WorkerID, arg.MessageSeq, arg.ReplyToSeq)
 	return err
 }
 
@@ -1179,11 +1375,26 @@ func (q *Queries) InsertWorkerOperation(ctx context.Context, arg InsertWorkerOpe
 	return err
 }
 
+const insertWorkerReplyRequest = `-- name: InsertWorkerReplyRequest :exec
+INSERT INTO worker_reply_requests (worker_id, seq, state)
+VALUES (?, ?, 'waiting')
+`
+
+type InsertWorkerReplyRequestParams struct {
+	WorkerID string `json:"worker_id"`
+	Seq      int64  `json:"seq"`
+}
+
+func (q *Queries) InsertWorkerReplyRequest(ctx context.Context, arg InsertWorkerReplyRequestParams) error {
+	_, err := q.db.ExecContext(ctx, insertWorkerReplyRequest, arg.WorkerID, arg.Seq)
+	return err
+}
+
 const insertWorkerRound = `-- name: InsertWorkerRound :exec
 INSERT INTO worker_rounds (
     worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-    execution_target, review_subject_json, operation_id, created_at, brief
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    execution_target, review_subject_json, operation_id, created_at, brief, started_by
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkerRoundParams struct {
@@ -1197,6 +1408,7 @@ type InsertWorkerRoundParams struct {
 	OperationID         string        `json:"operation_id"`
 	CreatedAt           string        `json:"created_at"`
 	Brief               string        `json:"brief"`
+	StartedBy           string        `json:"started_by"`
 }
 
 func (q *Queries) InsertWorkerRound(ctx context.Context, arg InsertWorkerRoundParams) error {
@@ -1211,15 +1423,68 @@ func (q *Queries) InsertWorkerRound(ctx context.Context, arg InsertWorkerRoundPa
 		arg.OperationID,
 		arg.CreatedAt,
 		arg.Brief,
+		arg.StartedBy,
 	)
 	return err
+}
+
+const insertWorkerRoundOpening = `-- name: InsertWorkerRoundOpening :exec
+INSERT OR IGNORE INTO worker_round_openings (worker_id, round, seq)
+VALUES (?1, ?2, ?3)
+`
+
+type InsertWorkerRoundOpeningParams struct {
+	WorkerID string `json:"worker_id"`
+	Round    int64  `json:"round"`
+	Seq      int64  `json:"seq"`
+}
+
+func (q *Queries) InsertWorkerRoundOpening(ctx context.Context, arg InsertWorkerRoundOpeningParams) error {
+	_, err := q.db.ExecContext(ctx, insertWorkerRoundOpening, arg.WorkerID, arg.Round, arg.Seq)
+	return err
+}
+
+const insertWorkerStop = `-- name: InsertWorkerStop :execrows
+INSERT INTO worker_stops (worker_job_id, id, requested_by, reason, message_seq, requested_at)
+SELECT j.id, ?1, ?2, ?3, COALESCE((
+    SELECT w.next_message_seq - 1 FROM worker_rounds r JOIN workers w ON w.id = r.worker_id WHERE r.job_id = j.id
+), 0), ?4
+FROM worker_jobs j
+WHERE j.id = ?5 AND j.status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+)
+ON CONFLICT (worker_job_id, id) DO NOTHING
+`
+
+type InsertWorkerStopParams struct {
+	ID          string `json:"id"`
+	RequestedBy string `json:"requested_by"`
+	Reason      string `json:"reason"`
+	RequestedAt string `json:"requested_at"`
+	JobID       string `json:"job_id"`
+}
+
+func (q *Queries) InsertWorkerStop(ctx context.Context, arg InsertWorkerStopParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertWorkerStop,
+		arg.ID,
+		arg.RequestedBy,
+		arg.Reason,
+		arg.RequestedAt,
+		arg.JobID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const insertWorkerWorkspacePreparation = `-- name: InsertWorkerWorkspacePreparation :exec
 INSERT INTO worker_workspace_preparations (
     worker_id, generation, source_result_id, preparation_ref,
-    binding_generation, operation_id, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?)
+    binding_generation, operation_id, created_at, start_left_out
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkerWorkspacePreparationParams struct {
@@ -1230,6 +1495,7 @@ type InsertWorkerWorkspacePreparationParams struct {
 	BindingGeneration int64          `json:"binding_generation"`
 	OperationID       string         `json:"operation_id"`
 	CreatedAt         string         `json:"created_at"`
+	StartLeftOut      int64          `json:"start_left_out"`
 }
 
 func (q *Queries) InsertWorkerWorkspacePreparation(ctx context.Context, arg InsertWorkerWorkspacePreparationParams) error {
@@ -1241,23 +1507,56 @@ func (q *Queries) InsertWorkerWorkspacePreparation(ctx context.Context, arg Inse
 		arg.BindingGeneration,
 		arg.OperationID,
 		arg.CreatedAt,
+		arg.StartLeftOut,
 	)
 	return err
 }
 
-const latestRoundJobForJob = `-- name: LatestRoundJobForJob :one
-SELECT CAST(COALESCE((SELECT latest.job_id FROM worker_rounds origin
-    JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-    WHERE origin.job_id = ?1 ORDER BY latest.ordinal DESC LIMIT 1), ?1) AS TEXT) AS job_id
+const insertWorkflowRunStops = `-- name: InsertWorkflowRunStops :exec
+INSERT INTO worker_stops (worker_job_id, id, requested_by, reason, message_seq, requested_at)
+SELECT j.id, ?1, 'host', ?2, COALESCE((
+    SELECT w.next_message_seq - 1 FROM worker_rounds r JOIN workers w ON w.id = r.worker_id WHERE r.job_id = j.id
+), 0), ?3
+FROM worker_jobs j
+WHERE j.workflow_run_id = ?4 AND j.cancel_requested_at IS NOT NULL AND j.status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+)
+ON CONFLICT (worker_job_id, id) DO NOTHING
 `
 
-// The job of the latest round of the worker that ran this job, or the job
-// itself when it ran no worker round.
-func (q *Queries) LatestRoundJobForJob(ctx context.Context, jobID string) (string, error) {
-	row := q.db.QueryRowContext(ctx, latestRoundJobForJob, jobID)
-	var job_id string
-	err := row.Scan(&job_id)
-	return job_id, err
+type InsertWorkflowRunStopsParams struct {
+	ID            string         `json:"id"`
+	Reason        string         `json:"reason"`
+	RequestedAt   string         `json:"requested_at"`
+	WorkflowRunID sql.NullString `json:"workflow_run_id"`
+}
+
+// Records one stop for every job of a run that its transition fenced.
+func (q *Queries) InsertWorkflowRunStops(ctx context.Context, arg InsertWorkflowRunStopsParams) error {
+	_, err := q.db.ExecContext(ctx, insertWorkflowRunStops,
+		arg.ID,
+		arg.Reason,
+		arg.RequestedAt,
+		arg.WorkflowRunID,
+	)
+	return err
+}
+
+const isSettlementAdmittedRoundJob = `-- name: IsSettlementAdmittedRoundJob :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM worker_rounds cur
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.next_round = cur.ordinal
+    WHERE cur.job_id = ?
+) AS INTEGER)
+`
+
+func (q *Queries) IsSettlementAdmittedRoundJob(ctx context.Context, jobID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, isSettlementAdmittedRoundJob, jobID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const listOpenWorkerLaneRefs = `-- name: ListOpenWorkerLaneRefs :many
@@ -1293,24 +1592,98 @@ func (q *Queries) ListOpenWorkerLaneRefs(ctx context.Context) ([]string, error) 
 	return items, nil
 }
 
+const listOutstandingWorkerMessages = `-- name: ListOutstandingWorkerMessages :many
+SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
+       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
+FROM worker_messages m
+LEFT JOIN worker_round_openings o
+  ON o.worker_id = m.worker_id AND o.round = ?1 AND o.seq = m.seq
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?2
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?2
+WHERE m.worker_id = ?3
+  AND m.recipient_role = ?4
+  AND m.seq > ?5
+  AND (CAST(?6 AS INTEGER) = 0 OR o.seq IS NULL)
+  AND r.seq IS NULL
+  AND b.seq IS NULL
+ORDER BY m.seq LIMIT ?7
+`
+
+type ListOutstandingWorkerMessagesParams struct {
+	RoundOrdinal    sql.NullInt64 `json:"round_ordinal"`
+	ReaderSessionID string        `json:"reader_session_id"`
+	WorkerID        string        `json:"worker_id"`
+	RecipientRole   string        `json:"recipient_role"`
+	AfterSeq        int64         `json:"after_seq"`
+	ExcludeOpenings int64         `json:"exclude_openings"`
+	PageLimit       int64         `json:"page_limit"`
+}
+
+func (q *Queries) ListOutstandingWorkerMessages(ctx context.Context, arg ListOutstandingWorkerMessagesParams) ([]WorkerMessages, error) {
+	rows, err := q.db.QueryContext(ctx, listOutstandingWorkerMessages,
+		arg.RoundOrdinal,
+		arg.ReaderSessionID,
+		arg.WorkerID,
+		arg.RecipientRole,
+		arg.AfterSeq,
+		arg.ExcludeOpenings,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WorkerMessages
+	for rows.Next() {
+		var i WorkerMessages
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkerID,
+			&i.Seq,
+			&i.SenderRole,
+			&i.SenderID,
+			&i.RecipientRole,
+			&i.RoundOrdinal,
+			&i.Body,
+			&i.ArtifactRef,
+			&i.NeedsReply,
+			&i.OperationID,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingCoordinatorMessageWorkers = `-- name: ListPendingCoordinatorMessageWorkers :many
 SELECT w.id, w.name, CAST(COALESCE(MIN(m.created_at), '') AS TEXT) AS oldest_unread_at
 FROM workers w
 JOIN worker_messages m ON m.worker_id = w.id
-WHERE w.session_id = ?1
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?1
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?1
+WHERE w.session_id = ?2
   AND m.recipient_role = 'coordinator'
-  AND m.seq > COALESCE((
-      SELECT MAX(md.delivered_through_seq)
-      FROM worker_message_deliveries md
-      WHERE md.worker_id = w.id AND md.recipient_session_id = ?2
-  ), 0)
+  AND r.seq IS NULL
+  AND b.seq IS NULL
 GROUP BY w.id, w.name, w.created_at
 ORDER BY oldest_unread_at, w.created_at, w.id
 `
 
 type ListPendingCoordinatorMessageWorkersParams struct {
-	SessionID          string `json:"session_id"`
-	RecipientSessionID string `json:"recipient_session_id"`
+	ReaderSessionID string `json:"reader_session_id"`
+	SessionID       string `json:"session_id"`
 }
 
 type ListPendingCoordinatorMessageWorkersRow struct {
@@ -1320,7 +1693,7 @@ type ListPendingCoordinatorMessageWorkersRow struct {
 }
 
 func (q *Queries) ListPendingCoordinatorMessageWorkers(ctx context.Context, arg ListPendingCoordinatorMessageWorkersParams) ([]ListPendingCoordinatorMessageWorkersRow, error) {
-	rows, err := q.db.QueryContext(ctx, listPendingCoordinatorMessageWorkers, arg.SessionID, arg.RecipientSessionID)
+	rows, err := q.db.QueryContext(ctx, listPendingCoordinatorMessageWorkers, arg.ReaderSessionID, arg.SessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -1379,63 +1752,12 @@ func (q *Queries) ListRecentSettledWorkerResultIDsBefore(ctx context.Context, ar
 	return items, nil
 }
 
-const listRoundInstructionsAfter = `-- name: ListRoundInstructionsAfter :many
-SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
-FROM worker_messages
-WHERE worker_id = ?1 AND round_ordinal = ?2
-  AND recipient_role = 'worker' AND seq > ?3
-ORDER BY seq
-`
-
-type ListRoundInstructionsAfterParams struct {
-	WorkerID     string        `json:"worker_id"`
-	RoundOrdinal sql.NullInt64 `json:"round_ordinal"`
-	AfterSeq     int64         `json:"after_seq"`
-}
-
-func (q *Queries) ListRoundInstructionsAfter(ctx context.Context, arg ListRoundInstructionsAfterParams) ([]WorkerMessages, error) {
-	rows, err := q.db.QueryContext(ctx, listRoundInstructionsAfter, arg.WorkerID, arg.RoundOrdinal, arg.AfterSeq)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []WorkerMessages
-	for rows.Next() {
-		var i WorkerMessages
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkerID,
-			&i.Seq,
-			&i.SenderRole,
-			&i.SenderID,
-			&i.RecipientRole,
-			&i.RoundOrdinal,
-			&i.Body,
-			&i.ArtifactRef,
-			&i.ReplyToSeq,
-			&i.NeedsReply,
-			&i.OperationID,
-			&i.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listSessionBlueprintWorkers = `-- name: ListSessionBlueprintWorkers :many
 SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq,
+       operation_id, created_at, updated_at, results_ahead
 FROM workers WHERE session_id = ? AND blueprint_path = ? ORDER BY created_at, id
 `
 
@@ -1479,6 +1801,7 @@ func (q *Queries) ListSessionBlueprintWorkers(ctx context.Context, arg ListSessi
 			&i.OperationID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ResultsAhead,
 		); err != nil {
 			return nil, err
 		}
@@ -1497,7 +1820,8 @@ const listSessionWorkers = `-- name: ListSessionWorkers :many
 SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq,
+       operation_id, created_at, updated_at, results_ahead
 FROM workers WHERE session_id = ? ORDER BY created_at, id
 `
 
@@ -1536,6 +1860,70 @@ func (q *Queries) ListSessionWorkers(ctx context.Context, sessionID string) ([]W
 			&i.OperationID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ResultsAhead,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionWriteResults = `-- name: ListSessionWriteResults :many
+SELECT j.id, CAST(COALESCE(j.merge_status, '') AS TEXT) AS merge_status,
+       CAST(COALESCE(j.workspace_relpath, '') AS TEXT) AS workspace_relpath,
+       CAST(COALESCE(j.workspace_overlay_id, '') AS TEXT) AS workspace_overlay_id,
+       CAST(COALESCE(r.worker_id, '') AS TEXT) AS worker_id,
+       CAST(COALESCE(r.checkpoint_id, '') AS TEXT) AS checkpoint_id,
+       CAST(r.settled_at IS NOT NULL AS INTEGER) AS round_settled
+FROM worker_jobs j
+LEFT JOIN worker_rounds r ON r.job_id = j.id
+WHERE COALESCE(j.parent_session_id, '') = CAST(?1 AS TEXT)
+  AND j.project_id = ?2
+  AND (COALESCE(j.merge_status, '') != '' OR json_extract(NULLIF(j.scope_json, ''), '$.mode') = 'write')
+ORDER BY j.created_at, j.id
+`
+
+type ListSessionWriteResultsParams struct {
+	SessionID string `json:"session_id"`
+	ProjectID string `json:"project_id"`
+}
+
+type ListSessionWriteResultsRow struct {
+	ID                 string `json:"id"`
+	MergeStatus        string `json:"merge_status"`
+	WorkspaceRelpath   string `json:"workspace_relpath"`
+	WorkspaceOverlayID string `json:"workspace_overlay_id"`
+	WorkerID           string `json:"worker_id"`
+	CheckpointID       string `json:"checkpoint_id"`
+	RoundSettled       int64  `json:"round_settled"`
+}
+
+// The jobs of one chat that hold changes or may, with the checkpoint each
+// settled round holds.
+func (q *Queries) ListSessionWriteResults(ctx context.Context, arg ListSessionWriteResultsParams) ([]ListSessionWriteResultsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionWriteResults, arg.SessionID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSessionWriteResultsRow
+	for rows.Next() {
+		var i ListSessionWriteResultsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.MergeStatus,
+			&i.WorkspaceRelpath,
+			&i.WorkspaceOverlayID,
+			&i.WorkerID,
+			&i.CheckpointID,
+			&i.RoundSettled,
 		); err != nil {
 			return nil, err
 		}
@@ -1621,103 +2009,6 @@ func (q *Queries) ListUnaccountedWorkerResultJobs(ctx context.Context, arg ListU
 	return items, nil
 }
 
-const listUnreadRoundInstructions = `-- name: ListUnreadRoundInstructions :many
-SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
-       m.body, m.artifact_ref, m.reply_to_seq, m.needs_reply, m.operation_id, m.created_at
-FROM worker_rounds r
-JOIN workers w ON w.id = r.worker_id
-JOIN worker_messages m ON m.worker_id = r.worker_id AND m.round_ordinal = r.ordinal
-WHERE r.job_id = ?1 AND m.recipient_role = 'worker'
-  AND m.seq > COALESCE(r.instruction_last_seq, 0)
-  AND m.seq > COALESCE((
-      SELECT MAX(md.delivered_through_seq)
-      FROM worker_message_deliveries md
-      WHERE md.worker_id = w.id AND md.recipient_session_id = w.child_session_id
-  ), 0)
-ORDER BY m.seq
-`
-
-// What a job's round was sent after its prompt and no request to its worker has carried.
-func (q *Queries) ListUnreadRoundInstructions(ctx context.Context, jobID string) ([]WorkerMessages, error) {
-	rows, err := q.db.QueryContext(ctx, listUnreadRoundInstructions, jobID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []WorkerMessages
-	for rows.Next() {
-		var i WorkerMessages
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkerID,
-			&i.Seq,
-			&i.SenderRole,
-			&i.SenderID,
-			&i.RecipientRole,
-			&i.RoundOrdinal,
-			&i.Body,
-			&i.ArtifactRef,
-			&i.ReplyToSeq,
-			&i.NeedsReply,
-			&i.OperationID,
-			&i.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listWorkerAncestorPendingJobs = `-- name: ListWorkerAncestorPendingJobs :many
-SELECT prior.job_id
-FROM worker_rounds r
-JOIN worker_rounds prior ON prior.worker_id = r.worker_id AND prior.ordinal < r.ordinal
-JOIN worker_results res ON res.worker_job_id = prior.job_id
-JOIN worker_jobs j ON j.id = prior.job_id
-LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-WHERE r.job_id = ?
-  AND j.merge_status = 'pending'
-  AND COALESCE(d.change_state, '') IN (
-      -- codegen:ChangeState.unsettled:start
-      '', 'shelved'
-      -- codegen:ChangeState.unsettled:end
-  )
-ORDER BY prior.ordinal
-`
-
-// The earlier rounds of the worker that ran this job whose changes are still
-// pending. A worker's lane carries every undisposed earlier result into its
-// later rounds, so landing a later round lands these with it.
-func (q *Queries) ListWorkerAncestorPendingJobs(ctx context.Context, jobID string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listWorkerAncestorPendingJobs, jobID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var job_id string
-		if err := rows.Scan(&job_id); err != nil {
-			return nil, err
-		}
-		items = append(items, job_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listWorkerDependencies = `-- name: ListWorkerDependencies :many
 SELECT worker_id, producer_worker_id, base_result_id, operation_id, created_at
 FROM worker_dependencies WHERE worker_id = ? ORDER BY created_at, dependency_key
@@ -1760,39 +2051,31 @@ func (q *Queries) ListWorkerDependencies(ctx context.Context, workerID string) (
 	return items, nil
 }
 
-const listWorkerLaterPendingJobs = `-- name: ListWorkerLaterPendingJobs :many
-SELECT later.job_id
-FROM worker_rounds r
-JOIN worker_rounds later ON later.worker_id = r.worker_id AND later.ordinal > r.ordinal
-JOIN worker_results res ON res.worker_job_id = later.job_id
-JOIN worker_jobs j ON j.id = later.job_id
-LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-WHERE r.job_id = ?
-  AND j.merge_status = 'pending'
-  AND COALESCE(d.change_state, '') IN (
-      -- codegen:ChangeState.unsettled:start
-      '', 'shelved'
-      -- codegen:ChangeState.unsettled:end
-  )
-ORDER BY later.ordinal
+const listWorkerJobStops = `-- name: ListWorkerJobStops :many
+SELECT worker_job_id, id, requested_by, reason, message_seq, requested_at
+FROM worker_stops WHERE worker_job_id = ? ORDER BY message_seq, requested_at, id
 `
 
-// The later rounds of the worker that ran this job whose changes are still
-// pending. Their lanes carried this job's changes, so rejecting it rejects
-// these with it.
-func (q *Queries) ListWorkerLaterPendingJobs(ctx context.Context, jobID string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listWorkerLaterPendingJobs, jobID)
+func (q *Queries) ListWorkerJobStops(ctx context.Context, workerJobID string) ([]WorkerStops, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerJobStops, workerJobID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []WorkerStops
 	for rows.Next() {
-		var job_id string
-		if err := rows.Scan(&job_id); err != nil {
+		var i WorkerStops
+		if err := rows.Scan(
+			&i.WorkerJobID,
+			&i.ID,
+			&i.RequestedBy,
+			&i.Reason,
+			&i.MessageSeq,
+			&i.RequestedAt,
+		); err != nil {
 			return nil, err
 		}
-		items = append(items, job_id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1803,53 +2086,155 @@ func (q *Queries) ListWorkerLaterPendingJobs(ctx context.Context, jobID string) 
 	return items, nil
 }
 
-const listWorkerMessagesAfter = `-- name: ListWorkerMessagesAfter :many
-SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
-FROM worker_messages
-WHERE worker_id = ?1 AND seq > ?2 AND recipient_role = ?3
-  AND (?4 IS NULL OR round_ordinal = ?4)
-ORDER BY seq LIMIT ?5
+const listWorkerLatestRoundOpenings = `-- name: ListWorkerLatestRoundOpenings :many
+SELECT seq, CAST(MAX(round) AS INTEGER) AS opened_round
+FROM worker_round_openings
+WHERE worker_id = ?1
+GROUP BY seq
+ORDER BY seq
 `
 
-type ListWorkerMessagesAfterParams struct {
-	WorkerID      string      `json:"worker_id"`
-	AfterSeq      int64       `json:"after_seq"`
-	RecipientRole string      `json:"recipient_role"`
-	RoundOrdinal  interface{} `json:"round_ordinal"`
-	PageLimit     int64       `json:"page_limit"`
+type ListWorkerLatestRoundOpeningsRow struct {
+	Seq         int64 `json:"seq"`
+	OpenedRound int64 `json:"opened_round"`
 }
 
-func (q *Queries) ListWorkerMessagesAfter(ctx context.Context, arg ListWorkerMessagesAfterParams) ([]WorkerMessages, error) {
-	rows, err := q.db.QueryContext(ctx, listWorkerMessagesAfter,
-		arg.WorkerID,
-		arg.AfterSeq,
-		arg.RecipientRole,
-		arg.RoundOrdinal,
-		arg.PageLimit,
-	)
+func (q *Queries) ListWorkerLatestRoundOpenings(ctx context.Context, workerID string) ([]ListWorkerLatestRoundOpeningsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerLatestRoundOpenings, workerID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []WorkerMessages
+	var items []ListWorkerLatestRoundOpeningsRow
 	for rows.Next() {
-		var i WorkerMessages
+		var i ListWorkerLatestRoundOpeningsRow
+		if err := rows.Scan(&i.Seq, &i.OpenedRound); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkerMessageBlocksByReader = `-- name: ListWorkerMessageBlocksByReader :many
+SELECT worker_id, seq, reader_session_id, reason, at
+FROM worker_message_blocks
+WHERE worker_id = ?1 AND reader_session_id = ?2
+ORDER BY seq
+`
+
+type ListWorkerMessageBlocksByReaderParams struct {
+	WorkerID        string `json:"worker_id"`
+	ReaderSessionID string `json:"reader_session_id"`
+}
+
+func (q *Queries) ListWorkerMessageBlocksByReader(ctx context.Context, arg ListWorkerMessageBlocksByReaderParams) ([]WorkerMessageBlocks, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerMessageBlocksByReader, arg.WorkerID, arg.ReaderSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WorkerMessageBlocks
+	for rows.Next() {
+		var i WorkerMessageBlocks
 		if err := rows.Scan(
-			&i.ID,
 			&i.WorkerID,
 			&i.Seq,
-			&i.SenderRole,
-			&i.SenderID,
-			&i.RecipientRole,
-			&i.RoundOrdinal,
-			&i.Body,
-			&i.ArtifactRef,
-			&i.ReplyToSeq,
-			&i.NeedsReply,
-			&i.OperationID,
-			&i.CreatedAt,
+			&i.ReaderSessionID,
+			&i.Reason,
+			&i.At,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkerMessageReadsByReader = `-- name: ListWorkerMessageReadsByReader :many
+SELECT worker_id, seq, reader_session_id, read_at, source, ref
+FROM worker_message_reads
+WHERE worker_id = ?1 AND reader_session_id = ?2
+ORDER BY seq
+`
+
+type ListWorkerMessageReadsByReaderParams struct {
+	WorkerID        string `json:"worker_id"`
+	ReaderSessionID string `json:"reader_session_id"`
+}
+
+func (q *Queries) ListWorkerMessageReadsByReader(ctx context.Context, arg ListWorkerMessageReadsByReaderParams) ([]WorkerMessageReads, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerMessageReadsByReader, arg.WorkerID, arg.ReaderSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WorkerMessageReads
+	for rows.Next() {
+		var i WorkerMessageReads
+		if err := rows.Scan(
+			&i.WorkerID,
+			&i.Seq,
+			&i.ReaderSessionID,
+			&i.ReadAt,
+			&i.Source,
+			&i.Ref,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkerMessageRepliesRange = `-- name: ListWorkerMessageRepliesRange :many
+SELECT message_seq, reply_to_seq
+FROM worker_message_replies
+WHERE worker_id = ?1
+  AND message_seq >= ?2
+  AND message_seq <= ?3
+ORDER BY message_seq, reply_to_seq
+`
+
+type ListWorkerMessageRepliesRangeParams struct {
+	WorkerID string `json:"worker_id"`
+	MinSeq   int64  `json:"min_seq"`
+	MaxSeq   int64  `json:"max_seq"`
+}
+
+type ListWorkerMessageRepliesRangeRow struct {
+	MessageSeq int64 `json:"message_seq"`
+	ReplyToSeq int64 `json:"reply_to_seq"`
+}
+
+func (q *Queries) ListWorkerMessageRepliesRange(ctx context.Context, arg ListWorkerMessageRepliesRangeParams) ([]ListWorkerMessageRepliesRangeRow, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerMessageRepliesRange, arg.WorkerID, arg.MinSeq, arg.MaxSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListWorkerMessageRepliesRangeRow
+	for rows.Next() {
+		var i ListWorkerMessageRepliesRangeRow
+		if err := rows.Scan(&i.MessageSeq, &i.ReplyToSeq); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1865,7 +2250,7 @@ func (q *Queries) ListWorkerMessagesAfter(ctx context.Context, arg ListWorkerMes
 
 const listWorkerMessagesBefore = `-- name: ListWorkerMessagesBefore :many
 SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
+       body, artifact_ref, needs_reply, operation_id, created_at
 FROM worker_messages
 WHERE worker_id = ?1 AND seq < ?2
 ORDER BY seq DESC LIMIT ?3
@@ -1896,7 +2281,6 @@ func (q *Queries) ListWorkerMessagesBefore(ctx context.Context, arg ListWorkerMe
 			&i.RoundOrdinal,
 			&i.Body,
 			&i.ArtifactRef,
-			&i.ReplyToSeq,
 			&i.NeedsReply,
 			&i.OperationID,
 			&i.CreatedAt,
@@ -1932,6 +2316,51 @@ func (q *Queries) ListWorkerProducerIDs(ctx context.Context, workerID string) ([
 			return nil, err
 		}
 		items = append(items, producer_worker_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkerReplyRequestsRange = `-- name: ListWorkerReplyRequestsRange :many
+SELECT worker_id, seq, state, closed_by, closed_at, answer_seq
+FROM worker_reply_requests
+WHERE worker_id = ?1
+  AND seq >= ?2
+  AND seq <= ?3
+ORDER BY seq
+`
+
+type ListWorkerReplyRequestsRangeParams struct {
+	WorkerID string `json:"worker_id"`
+	MinSeq   int64  `json:"min_seq"`
+	MaxSeq   int64  `json:"max_seq"`
+}
+
+func (q *Queries) ListWorkerReplyRequestsRange(ctx context.Context, arg ListWorkerReplyRequestsRangeParams) ([]WorkerReplyRequests, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerReplyRequestsRange, arg.WorkerID, arg.MinSeq, arg.MaxSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WorkerReplyRequests
+	for rows.Next() {
+		var i WorkerReplyRequests
+		if err := rows.Scan(
+			&i.WorkerID,
+			&i.Seq,
+			&i.State,
+			&i.ClosedBy,
+			&i.ClosedAt,
+			&i.AnswerSeq,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1982,9 +2411,60 @@ func (q *Queries) ListWorkerResultDispositions(ctx context.Context, workerID str
 	return items, nil
 }
 
+const listWorkerRoundOpeningMessages = `-- name: ListWorkerRoundOpeningMessages :many
+SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
+       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
+FROM worker_round_openings o
+JOIN worker_messages m ON m.worker_id = o.worker_id AND m.seq = o.seq
+WHERE o.worker_id = ?1 AND o.round = ?2
+ORDER BY m.seq
+`
+
+type ListWorkerRoundOpeningMessagesParams struct {
+	WorkerID string `json:"worker_id"`
+	Round    int64  `json:"round"`
+}
+
+func (q *Queries) ListWorkerRoundOpeningMessages(ctx context.Context, arg ListWorkerRoundOpeningMessagesParams) ([]WorkerMessages, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerRoundOpeningMessages, arg.WorkerID, arg.Round)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WorkerMessages
+	for rows.Next() {
+		var i WorkerMessages
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkerID,
+			&i.Seq,
+			&i.SenderRole,
+			&i.SenderID,
+			&i.RecipientRole,
+			&i.RoundOrdinal,
+			&i.Body,
+			&i.ArtifactRef,
+			&i.NeedsReply,
+			&i.OperationID,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkerRounds = `-- name: ListWorkerRounds :many
 SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.brief,
+       r.started_by, r.next_round, r.next_refused,
        COALESCE(res.id, '') AS result_id
 FROM worker_rounds r LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 WHERE r.worker_id = ? ORDER BY r.ordinal
@@ -2003,6 +2483,9 @@ type ListWorkerRoundsRow struct {
 	SettledAt           sql.NullString `json:"settled_at"`
 	CheckpointID        string         `json:"checkpoint_id"`
 	Brief               string         `json:"brief"`
+	StartedBy           string         `json:"started_by"`
+	NextRound           sql.NullInt64  `json:"next_round"`
+	NextRefused         string         `json:"next_refused"`
 	ResultID            string         `json:"result_id"`
 }
 
@@ -2028,6 +2511,9 @@ func (q *Queries) ListWorkerRounds(ctx context.Context, workerID string) ([]List
 			&i.SettledAt,
 			&i.CheckpointID,
 			&i.Brief,
+			&i.StartedBy,
+			&i.NextRound,
+			&i.NextRefused,
 			&i.ResultID,
 		); err != nil {
 			return nil, err
@@ -2046,6 +2532,7 @@ func (q *Queries) ListWorkerRounds(ctx context.Context, workerID string) ([]List
 const listWorkerRoundsBefore = `-- name: ListWorkerRoundsBefore :many
 SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.brief,
+       r.started_by, r.next_round, r.next_refused,
        COALESCE(res.id, '') AS result_id
 FROM worker_rounds r LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 WHERE r.worker_id = ?1 AND r.ordinal < ?2
@@ -2071,6 +2558,9 @@ type ListWorkerRoundsBeforeRow struct {
 	SettledAt           sql.NullString `json:"settled_at"`
 	CheckpointID        string         `json:"checkpoint_id"`
 	Brief               string         `json:"brief"`
+	StartedBy           string         `json:"started_by"`
+	NextRound           sql.NullInt64  `json:"next_round"`
+	NextRefused         string         `json:"next_refused"`
 	ResultID            string         `json:"result_id"`
 }
 
@@ -2096,6 +2586,9 @@ func (q *Queries) ListWorkerRoundsBefore(ctx context.Context, arg ListWorkerRoun
 			&i.SettledAt,
 			&i.CheckpointID,
 			&i.Brief,
+			&i.StartedBy,
+			&i.NextRound,
+			&i.NextRefused,
 			&i.ResultID,
 		); err != nil {
 			return nil, err
@@ -2115,7 +2608,8 @@ const listWorkflowRunWorkers = `-- name: ListWorkflowRunWorkers :many
 SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq,
+       operation_id, created_at, updated_at, results_ahead
 FROM workers WHERE workflow_run_id = ? ORDER BY created_at, id
 `
 
@@ -2154,6 +2648,7 @@ func (q *Queries) ListWorkflowRunWorkers(ctx context.Context, workflowRunID sql.
 			&i.OperationID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ResultsAhead,
 		); err != nil {
 			return nil, err
 		}
@@ -2168,44 +2663,70 @@ func (q *Queries) ListWorkflowRunWorkers(ctx context.Context, workflowRunID sql.
 	return items, nil
 }
 
-const openWorkerMessagePage = `-- name: OpenWorkerMessagePage :execrows
-INSERT INTO worker_message_deliveries (
-    worker_id, recipient_session_id, generation, delivered_through_seq,
-    page_id, page_first_seq, page_last_seq, updated_at
-) VALUES (
-    ?1, ?2, ?3, 0,
-    ?4, ?5, ?6, ?7
+const observedWorkerRoundReach = `-- name: ObservedWorkerRoundReach :one
+WITH RECURSIVE chain(ordinal, next_round) AS (
+    SELECT r.ordinal, r.next_round FROM worker_rounds r
+    WHERE r.worker_id = ?1 AND r.ordinal = ?2
+    UNION ALL
+    SELECT r.ordinal, r.next_round FROM chain
+    JOIN worker_rounds r ON r.worker_id = ?1 AND r.ordinal = chain.next_round
+    WHERE r.ordinal > chain.ordinal
 )
-ON CONFLICT (worker_id, recipient_session_id, generation) DO UPDATE SET
-    page_id = excluded.page_id, page_first_seq = excluded.page_first_seq,
-    page_last_seq = excluded.page_last_seq, updated_at = excluded.updated_at
-WHERE worker_message_deliveries.page_id = ''
+SELECT CAST(COALESCE((SELECT MAX(live.ordinal) FROM worker_rounds live WHERE live.worker_id = ?1), 0) AS INTEGER) AS live,
+       CAST(COALESCE((SELECT MAX(chain.ordinal) FROM chain), 0) AS INTEGER) AS reached
 `
 
-type OpenWorkerMessagePageParams struct {
-	WorkerID           string        `json:"worker_id"`
-	RecipientSessionID string        `json:"recipient_session_id"`
-	Generation         int64         `json:"generation"`
-	PageID             string        `json:"page_id"`
-	PageFirstSeq       sql.NullInt64 `json:"page_first_seq"`
-	PageLastSeq        sql.NullInt64 `json:"page_last_seq"`
-	UpdatedAt          string        `json:"updated_at"`
+type ObservedWorkerRoundReachParams struct {
+	WorkerID string `json:"worker_id"`
+	Observed int64  `json:"observed"`
 }
 
-func (q *Queries) OpenWorkerMessagePage(ctx context.Context, arg OpenWorkerMessagePageParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, openWorkerMessagePage,
-		arg.WorkerID,
-		arg.RecipientSessionID,
-		arg.Generation,
-		arg.PageID,
-		arg.PageFirstSeq,
-		arg.PageLastSeq,
-		arg.UpdatedAt,
+type ObservedWorkerRoundReachRow struct {
+	Live    int64 `json:"live"`
+	Reached int64 `json:"reached"`
+}
+
+// The worker's live round, and the last round reached from an observed one by
+// following the rounds each settlement admitted.
+func (q *Queries) ObservedWorkerRoundReach(ctx context.Context, arg ObservedWorkerRoundReachParams) (ObservedWorkerRoundReachRow, error) {
+	row := q.db.QueryRowContext(ctx, observedWorkerRoundReach, arg.WorkerID, arg.Observed)
+	var i ObservedWorkerRoundReachRow
+	err := row.Scan(&i.Live, &i.Reached)
+	return i, err
+}
+
+const producerAssignmentStateForJob = `-- name: ProducerAssignmentStateForJob :one
+SELECT
+    CAST(COALESCE(NULLIF(state.latest_job_id, ''), req.job_id) AS TEXT) AS latest_job_id,
+    CAST(COALESCE(state.latest_round_unsettled, 0) AS INTEGER) AS latest_round_unsettled,
+    CAST(COALESCE(state.has_unlanded_changes, 0) AS INTEGER) AS has_unlanded_changes,
+    CAST(COALESCE(state.latest_changed_state, '') AS TEXT) AS latest_changed_state
+FROM (SELECT CAST(?1 AS TEXT) AS job_id) req
+LEFT JOIN worker_rounds origin ON origin.job_id = req.job_id
+LEFT JOIN worker_assignment_state state ON state.worker_id = origin.worker_id
+`
+
+type ProducerAssignmentStateForJobRow struct {
+	LatestJobID          string `json:"latest_job_id"`
+	LatestRoundUnsettled int64  `json:"latest_round_unsettled"`
+	HasUnlandedChanges   int64  `json:"has_unlanded_changes"`
+	LatestChangedState   string `json:"latest_changed_state"`
+}
+
+// The producer's latest round job, whether that round is unsettled, whether
+// any settled result of the producer still has open or shelved changes, and
+// the change state of its latest settled result that changed anything.
+// For a job that runs no worker round, returns the job itself with empty/0 flags.
+func (q *Queries) ProducerAssignmentStateForJob(ctx context.Context, jobID string) (ProducerAssignmentStateForJobRow, error) {
+	row := q.db.QueryRowContext(ctx, producerAssignmentStateForJob, jobID)
+	var i ProducerAssignmentStateForJobRow
+	err := row.Scan(
+		&i.LatestJobID,
+		&i.LatestRoundUnsettled,
+		&i.HasUnlandedChanges,
+		&i.LatestChangedState,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+	return i, err
 }
 
 const recordWorkerResultCriteriaOutcomes = `-- name: RecordWorkerResultCriteriaOutcomes :execrows
@@ -2300,19 +2821,52 @@ func (q *Queries) SetWorkerResultChangeState(ctx context.Context, arg SetWorkerR
 	return result.RowsAffected()
 }
 
+const setWorkerResultsAhead = `-- name: SetWorkerResultsAhead :execrows
+UPDATE workers
+SET results_ahead = ?1,
+    updated_at = ?2
+WHERE id = ?3
+`
+
+type SetWorkerResultsAheadParams struct {
+	ResultsAhead int64  `json:"results_ahead"`
+	UpdatedAt    string `json:"updated_at"`
+	ID           string `json:"id"`
+}
+
+func (q *Queries) SetWorkerResultsAhead(ctx context.Context, arg SetWorkerResultsAheadParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setWorkerResultsAhead, arg.ResultsAhead, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const settleWorkerRoundByJob = `-- name: SettleWorkerRoundByJob :execrows
-UPDATE worker_rounds SET settled_at = ?1, checkpoint_id = ?2
-WHERE job_id = ?3 AND settled_at IS NULL
+UPDATE worker_rounds
+SET settled_at = ?1,
+    checkpoint_id = ?2,
+    next_round = ?3,
+    next_refused = ?4
+WHERE job_id = ?5 AND settled_at IS NULL
 `
 
 type SettleWorkerRoundByJobParams struct {
 	SettledAt    sql.NullString `json:"settled_at"`
 	CheckpointID string         `json:"checkpoint_id"`
+	NextRound    sql.NullInt64  `json:"next_round"`
+	NextRefused  string         `json:"next_refused"`
 	JobID        string         `json:"job_id"`
 }
 
 func (q *Queries) SettleWorkerRoundByJob(ctx context.Context, arg SettleWorkerRoundByJobParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, settleWorkerRoundByJob, arg.SettledAt, arg.CheckpointID, arg.JobID)
+	result, err := q.db.ExecContext(ctx, settleWorkerRoundByJob,
+		arg.SettledAt,
+		arg.CheckpointID,
+		arg.NextRound,
+		arg.NextRefused,
+		arg.JobID,
+	)
 	if err != nil {
 		return 0, err
 	}
