@@ -168,6 +168,18 @@ type ApprovalStore struct {
 	socketLeases map[string]socketGrantLease
 	socketTimer  *time.Timer
 	closed       bool
+	folders      ProjectFolders
+}
+
+// ProjectFolders returns the attached folders of the project with that identity.
+type ProjectFolders func(projectID string) []projectroot.RootRef
+
+// SetProjectFolders lets policy hold for every folder of a project for callers
+// that know only its identity.
+func (s *ApprovalStore) SetProjectFolders(folders ProjectFolders) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.folders = folders
 }
 
 // NewApprovalStoreAt loads the global overlay at globalPath.
@@ -298,7 +310,8 @@ type ProjectRef struct {
 	ID string
 	// Dir is the active folder the committed <overlay>/approvals.yaml is read from.
 	Dir string
-	// Folders are the project's attached folders when the caller knows them.
+	// Folders are the project's attached folders as this caller sees them. When
+	// empty, the store asks for the folders of ID.
 	Folders []projectroot.RootRef
 }
 
@@ -313,7 +326,15 @@ type projectPolicy struct {
 // projectPolicies reads the committed policy that holds for ref. The primary
 // folder's holds in every folder, whichever one is active. Another folder's
 // path rules hold for its own files; the rest of it holds while it is active.
-func (ref ProjectRef) projectPolicies() []projectPolicy {
+func (s *ApprovalStore) projectPolicies(ref ProjectRef) []projectPolicy {
+	if len(ref.Folders) == 0 && ref.ID != "" {
+		s.mu.RLock()
+		folders := s.folders
+		s.mu.RUnlock()
+		if folders != nil {
+			ref.Folders = folders(ref.ID)
+		}
+	}
 	primary := ""
 	if root, err := projectroot.PrimaryRoot(ref.Folders); err == nil {
 		primary = root.ID
@@ -375,6 +396,10 @@ func (s *ApprovalStore) EffectivePosture(ref ProjectRef) gate.Posture {
 
 // Get returns effective approval policy for a scope.
 func (s *ApprovalStore) Get(scope llm.SettingsScope, ref ProjectRef) ApprovalConfig {
+	var policies []projectPolicy
+	if scope == llm.SettingsScopeProject {
+		policies = s.projectPolicies(ref)
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -385,23 +410,21 @@ func (s *ApprovalStore) Get(scope llm.SettingsScope, ref ProjectRef) ApprovalCon
 	posture := s.postureLocked()
 	enabled := s.aiRationaleEnabledLocked()
 	neverAsk := s.neverAskLocked()
-	if scope == llm.SettingsScopeProject {
-		for _, policy := range ref.projectPolicies() {
-			if !policy.whole {
-				continue
-			}
-			proj := policy.Config
-			rules = mergeProjectApprovalRules(rules, proj.Rules)
-			// Repository posture can only tighten device posture.
-			posture = gate.Stricter(posture, proj.Posture)
-			// Repository policy may suppress generated rationale.
-			if proj.AIRationale != nil {
-				enabled = enabled && *proj.AIRationale
-			}
-			// Repository policy may restore approval prompts.
-			if proj.NeverAsk != nil {
-				neverAsk = neverAsk && *proj.NeverAsk
-			}
+	for _, policy := range policies {
+		if !policy.whole {
+			continue
+		}
+		proj := policy.Config
+		rules = mergeProjectApprovalRules(rules, proj.Rules)
+		// Repository posture can only tighten device posture.
+		posture = gate.Stricter(posture, proj.Posture)
+		// Repository policy may suppress generated rationale.
+		if proj.AIRationale != nil {
+			enabled = enabled && *proj.AIRationale
+		}
+		// Repository policy may restore approval prompts.
+		if proj.NeverAsk != nil {
+			neverAsk = neverAsk && *proj.NeverAsk
 		}
 	}
 	return ApprovalConfig{
@@ -415,6 +438,10 @@ func (s *ApprovalStore) Get(scope llm.SettingsScope, ref ProjectRef) ApprovalCon
 
 // RuleLayers keeps device and repository policy in separate layers.
 func (s *ApprovalStore) RuleLayers(scope llm.SettingsScope, ref ProjectRef) ApprovalRuleLayers {
+	var policies []projectPolicy
+	if scope == llm.SettingsScopeProject {
+		policies = s.projectPolicies(ref)
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	device := append([]ApprovalRule(nil), s.bundled.Rules...)
@@ -425,17 +452,15 @@ func (s *ApprovalStore) RuleLayers(scope llm.SettingsScope, ref ProjectRef) Appr
 		device[i].Source.Scope = ApprovalRuleScopeDevice
 	}
 	var projectRules []ApprovalRule
-	if scope == llm.SettingsScopeProject {
-		for _, policy := range ref.projectPolicies() {
-			for _, rule := range policy.Config.Rules {
-				rule.Source.Scope = ApprovalRuleScopeProject
-				if rule.Category == ApprovalCategoryPath {
-					rule.Source.Folder = policy.folder
-				} else if !policy.whole {
-					continue
-				}
-				projectRules = append(projectRules, rule)
+	for _, policy := range policies {
+		for _, rule := range policy.Config.Rules {
+			rule.Source.Scope = ApprovalRuleScopeProject
+			if rule.Category == ApprovalCategoryPath {
+				rule.Source.Folder = policy.folder
+			} else if !policy.whole {
+				continue
 			}
+			projectRules = append(projectRules, rule)
 		}
 	}
 	return ApprovalRuleLayers{Device: device, Project: projectRules}

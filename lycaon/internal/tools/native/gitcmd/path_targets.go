@@ -47,6 +47,10 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcon
 		addOperand(operands[*index], true)
 	}
 	switch argv.Command {
+	case "git apply":
+		for _, patch := range operands {
+			addOperand(patch, false)
+		}
 	case "git add", "git clean", "git restore":
 		for _, path := range operands {
 			addOperand(path, argv.Command != "git add")
@@ -72,7 +76,7 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcon
 		}
 	}
 	if _, reads := readForms[argv.Command]; reads {
-		for _, path := range namedFiles(argv.Command, parsed, directory) {
+		for _, path := range namedFiles(argv, parsed, directory) {
 			add(path, false)
 		}
 	}

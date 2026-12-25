@@ -3,6 +3,7 @@ package settings
 import (
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -16,7 +17,7 @@ import (
 // `*` and `**` cover every file. A path covers itself and everything below it,
 // and a glob covers the paths it matches. Both are read from the folder unless
 // they are absolute or start with a folder's @label. A pattern without a slash
-// also covers files of that name in any folder.
+// covers every file and folder of that name, and what lies below such a folder.
 type PathRule struct {
 	// within limits the rule to the files of one folder; empty holds everywhere.
 	within  string
@@ -113,12 +114,19 @@ func (r PathRule) coversFile(place projectroot.Place) bool {
 	}
 	fold := func(s string) string {
 		if place.FoldsCase {
-			return strings.ToLower(s)
+			return fspath.FoldName(s)
 		}
 		return s
 	}
-	if r.name != "" && pathglob.Match(fold(r.name), fold(path.Base(place.Abs))) {
-		return true
+	if r.name != "" {
+		// A name holds at any depth of a folder, for what lies below it too.
+		names := []string{path.Base(place.Abs)}
+		if place.Root.ID != "" {
+			names = strings.Split(place.Rel, "/")
+		}
+		if slices.ContainsFunc(names, func(name string) bool { return pathglob.Match(fold(r.name), fold(name)) }) {
+			return true
+		}
 	}
 	for _, anchor := range r.anchors {
 		if anchor.rel != "" && anchor.rootID == place.Root.ID && pathglob.Covers(fold(anchor.rel), fold(place.Rel)) {

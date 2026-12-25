@@ -149,26 +149,30 @@ func (p Prepared) grep(ctx context.Context, tc tools.ToolContext, streams comman
 	return 1, nil
 }
 
-// operands splits patterns, revisions and paths. Before --, an operand that
-// names a tree is a revision until the first one that is not; the rest must
-// be paths in the working tree, as Git requires.
-func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
-	var patterns []string
-	for _, option := range g.p.Argv.Options("-e") {
+// grepWords splits the patterns from the operands on each side of --.
+func grepWords(argv commandprogram.BoundArgv, parsed *command) (patterns, before, after []string) {
+	for _, option := range argv.Options("-e") {
 		for _, value := range option.Values {
 			patterns = append(patterns, value.Value)
 		}
 	}
-	before, after := g.p.command.beforeDash, g.p.command.afterDash
+	before, after = parsed.beforeDash, parsed.afterDash
 	switch {
 	case len(patterns) > 0:
 	case len(before) > 0:
-		patterns, before = []string{before[0]}, before[1:]
-	default:
-		// Without -e, the first word after -- is still the pattern; the
-		// operand rule guarantees one exists.
-		patterns, after = []string{after[0]}, after[1:]
+		patterns, before = before[:1], before[1:]
+	case len(after) > 0:
+		// Without -e, the first word after -- is still the pattern.
+		patterns, after = after[:1], after[1:]
 	}
+	return patterns, before, after
+}
+
+// operands splits patterns, revisions and paths. Before --, an operand that
+// names a tree is a revision until the first one that is not; the rest must
+// be paths in the working tree, as Git requires.
+func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
+	patterns, before, after := grepWords(g.p.Argv, g.p.command)
 	var sources []grepSource
 	var paths []string
 	var repoRoot *os.Root

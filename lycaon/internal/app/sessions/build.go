@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
@@ -127,6 +128,11 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(promptEngine))
 	mgr.Profiles.SetPostureRegistry(deps.Agents.Postures)
 	mgr.SetProjectRegistry(deps.Storage.Projects)
+	if deps.Settings.Service != nil && deps.Settings.Service.Approvals != nil {
+		deps.Settings.Service.Approvals.SetProjectFolders(func(projectID string) []projectroot.RootRef {
+			return mgr.Workspace.ProjectRoots(context.Background(), projectID)
+		})
+	}
 	mgr.SetDataDir(deps.Storage.Directory)
 	folders := scratch.New(deps.Storage.Directory)
 	folders.BindNames(deps.Storage.Sessions.Sessions)

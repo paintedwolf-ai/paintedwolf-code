@@ -118,31 +118,16 @@ func (p FilePlacer) OfChange(ctx context.Context, change FileChange, end string)
 	return places
 }
 
-// Deepest returns the place, after links, in the innermost folder that holds
-// the file.
-func (p FilePlacer) Deepest(path string) projectroot.Place {
-	target := fspath.CanonicalPath(path)
-	if target == "" {
-		return projectroot.Place{}
-	}
-	return InnermostPlace(p.at(target))
-}
-
-// InnermostPlace picks the place in the innermost folder.
-func InnermostPlace(places []projectroot.Place) projectroot.Place {
-	return slices.MinFunc(places, func(a, b projectroot.Place) int { return len(a.Rel) - len(b.Rel) })
-}
-
 func (p FilePlacer) at(abs string) []projectroot.Place {
 	folds := confine.FoldsCase(abs)
 	var places []projectroot.Place
 	for _, folder := range p.folders {
-		rel, err := filepath.Rel(folder.dir, abs)
-		if err != nil || !filepath.IsLocal(rel) {
+		rel, ok := confine.RelUnder(abs, folder.dir)
+		if !ok {
 			continue
 		}
 		places = append(places, projectroot.Place{
-			Root: folder.root, Rel: filepath.ToSlash(rel), Abs: filepath.ToSlash(filepath.Join(folder.home, rel)), FoldsCase: folds,
+			Root: folder.root, Rel: rel, Abs: filepath.ToSlash(filepath.Join(folder.home, rel)), FoldsCase: folds,
 		})
 	}
 	if len(places) > 0 {

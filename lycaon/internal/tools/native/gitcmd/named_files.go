@@ -6,33 +6,42 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
 // namedFiles are the files a read form's operands name: those Git takes as
 // paths, and the PATH of a REV:PATH.
-func namedFiles(name string, parsed *command, directory string) []string {
+func namedFiles(argv commandprogram.BoundArgv, parsed *command, directory string) []string {
 	before, after := parsed.beforeDash, parsed.afterDash
-	switch name {
-	case "git status", "git ls-files":
-		before, after = nil, append(slices.Clone(before), after...)
-	case "git blame":
-		if len(after) == 0 && len(before) > 0 {
-			before, after = before[:len(before)-1], before[len(before)-1:]
-		}
-	case "git ls-tree":
-		if len(before) > 1 {
-			before, after = before[:1], append(slices.Clone(before[1:]), after...)
-		}
-	case "git diff", "git log", "git show", "git shortlog", "git grep", "git cat-file", "git rev-parse":
-	default:
-		return nil
-	}
 	at := func(path string) string {
 		if filepath.IsAbs(path) {
 			return filepath.Clean(path)
 		}
 		return filepath.Join(directory, path)
+	}
+	exists := func(path string) bool { _, err := os.Lstat(at(path)); return err == nil }
+	switch argv.Command {
+	case "git status", "git ls-files":
+		before, after = nil, append(slices.Clone(before), after...)
+	case "git blame":
+		// Without --, Git takes FILE REV as well as REV FILE.
+		if len(after) == 0 && len(before) > 0 {
+			after = before[len(before)-1:]
+			if files := slices.DeleteFunc(slices.Clone(before), func(word string) bool { return !exists(word) }); len(files) > 0 {
+				after = files
+			}
+			before = nil
+		}
+	case "git ls-tree":
+		if len(before) > 1 {
+			before, after = before[:1], append(slices.Clone(before[1:]), after...)
+		}
+	case "git grep":
+		_, before, after = grepWords(argv, parsed)
+	case "git diff", "git log", "git show", "git shortlog", "git cat-file", "git rev-parse":
+	default:
+		return nil
 	}
 	var files []string
 	for _, operand := range before {
@@ -43,7 +52,7 @@ func namedFiles(name string, parsed *command, directory string) []string {
 			continue
 		}
 		// Without --, Git takes an operand as a path when the file exists.
-		if _, err := os.Lstat(at(operand)); err == nil && len(after) == 0 {
+		if len(after) == 0 && exists(operand) {
 			files = append(files, at(operand))
 		}
 	}

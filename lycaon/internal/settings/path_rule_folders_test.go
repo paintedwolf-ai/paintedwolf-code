@@ -72,9 +72,12 @@ func TestUnreadableApprovalRulesTightenTheProject(t *testing.T) {
 		overlay := filepath.Join(folders[holder].Path, settingsoverlay.DirName())
 		testutil.FailErr(t, "create overlay", os.MkdirAll(overlay, 0o755))
 		testutil.FailErr(t, "write rules", os.WriteFile(filepath.Join(overlay, settingsoverlay.BasenameApprovals), []byte("rules: ["), 0o600))
+		store.SetProjectFolders(func(string) []projectroot.RootRef { return folders })
 		for _, open := range folders {
-			if got := store.EffectiveConfig(settings.ProjectRef{ID: "project", Dir: open.Path, Folders: folders}).Posture; got != gate.PostureStrict {
-				t.Errorf("unreadable in %s, open %s: posture = %q, want strict", folders[holder].ID, open.ID, got)
+			for _, ref := range []settings.ProjectRef{{ID: "project", Dir: open.Path, Folders: folders}, {ID: "project", Dir: open.Path}} {
+				if got := store.EffectiveConfig(ref).Posture; got != gate.PostureStrict {
+					t.Errorf("unreadable in %s, open %s, %d folders given: posture = %q, want strict", folders[holder].ID, open.ID, len(ref.Folders), got)
+				}
 			}
 		}
 	}
@@ -88,7 +91,7 @@ func TestFolderIsCoveredLikeAnyFileInIt(t *testing.T) {
 		return projectroot.Place{Root: root, Rel: rel, Abs: filepath.ToSlash(filepath.Join(root.Path, rel)), Folder: folder}
 	}
 	covered := 0
-	for _, pattern := range []string{"data/secrets", "data/secrets/**", "data/secrets/*", "data/**", "**/secrets/**", "@app/data/secrets/**",
+	for _, pattern := range []string{"secrets", "data/secrets", "data/secrets/**", "data/secrets/*", "data/**", "**/secrets/**", "@app/data/secrets/**",
 		filepath.ToSlash(root.Path) + "/data/secrets/**", "*.pem", "data/secrets/*.pem", "data/secrets/key.pem", "**"} {
 		rule := settings.PathRuleEverywhere(pattern, []projectroot.RootRef{root})
 		for _, folder := range []string{".", "data", "data/secrets", "data/secrets/below", "other"} {
