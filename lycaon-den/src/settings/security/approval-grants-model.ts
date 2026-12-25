@@ -64,6 +64,17 @@ function subjectDetailsTokens(
   return tokens;
 }
 
+/** One socket of an approval that covers several, with what became of it. */
+function socketChip(target: ApprovalGrant["subject"]["targets"][number]): string {
+  if (detailBoolean(target.details, "unavailable")) {
+    return `${target.label} · ${SAVED_APPROVALS_COPY.unavailableSocketBadge}`;
+  }
+  if (detailBoolean(target.details, "repointed")) {
+    return `${target.label} · ${SAVED_APPROVALS_COPY.repointedBadge}`;
+  }
+  return target.label;
+}
+
 /** One uniform presentation model for every Saved approvals row. */
 export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView {
   const targets = grant.subject?.targets ?? [];
@@ -107,10 +118,11 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
     const approvedPath =
       detailString(primary?.details, "approved_path") ?? grant.subject.title;
     const resolvedPath = detailString(primary?.details, "resolved_path");
+    const chips = targets.length > 1 ? targets.map(socketChip) : [];
     let allows: string;
     if (grant.unavailable) {
       allows = withDeviceScope(SAVED_APPROVALS_COPY.socketMissingHint);
-    } else if (resolvedPath && resolvedPath !== approvedPath) {
+    } else if (chips.length === 0 && resolvedPath && resolvedPath !== approvedPath) {
       allows = withDeviceScope(
         `${SAVED_APPROVALS_COPY.socketDetailPrefix} · ${SAVED_APPROVALS_COPY.socketResolvesTo} ${resolvedPath}`,
       );
@@ -118,9 +130,9 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
       allows = withDeviceScope(SAVED_APPROVALS_COPY.socketDetailPrefix);
     }
     return {
-      subject: approvedPath,
+      subject: chips.length > 0 ? grant.subject.title : approvedPath,
       secondary,
-      chips: [],
+      chips,
       allows,
       scope,
       recipients: [],

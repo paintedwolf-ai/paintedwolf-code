@@ -2,7 +2,7 @@ package hitl
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/socketref"
+	"slices"
 	"strings"
 	"time"
 
@@ -113,12 +113,8 @@ type ApprovalGrant struct {
 	// SecretRecipients is the complete reviewed set for a secret-use permission.
 	SecretRecipients []secretmatch.Recipient `json:"secret_recipients,omitempty"`
 	SecretNames      []string                `json:"secret_names,omitempty"`
-	// Socket fields retain the approved and resolved targets.
-	ApprovedPath string            `json:"approved_path,omitempty"`
-	ResolvedPath string            `json:"resolved_path,omitempty"`
-	Unavailable  bool              `json:"-"`
-	Binding      socketref.Binding `json:"socket_binding,omitempty,omitzero" yaml:"socket_binding,omitempty"`
-	Source       string            `json:"source,omitempty"`
+	Unavailable      bool                    `json:"-"`
+	Source           string                  `json:"source,omitempty"`
 	// GrantedByPersonID and GrantedByPolicy name whoever approved the grant:
 	// exactly one is set once the grant is installed.
 	GrantedByPersonID string                      `json:"granted_by_person_id,omitempty"`
@@ -131,21 +127,12 @@ type ApprovalGrant struct {
 	Permit *PermitBinding `json:"permit,omitempty,omitzero" yaml:"-"`
 }
 
-// SocketTargets returns the grant's socket targets from Predicate.Socket or legacy top-level fields.
+// SocketTargets returns the sockets the grant covers.
 func (g ApprovalGrant) SocketTargets() []ApprovalSocketTarget {
-	if g.Predicate.Socket != nil && len(g.Predicate.Socket.Targets) > 0 {
-		out := make([]ApprovalSocketTarget, len(g.Predicate.Socket.Targets))
-		copy(out, g.Predicate.Socket.Targets)
-		return out
+	if g.Predicate.Socket == nil {
+		return nil
 	}
-	if strings.TrimSpace(g.ApprovedPath) != "" && strings.TrimSpace(g.ResolvedPath) != "" {
-		return []ApprovalSocketTarget{{
-			ApprovedPath: strings.TrimSpace(g.ApprovedPath),
-			ResolvedPath: strings.TrimSpace(g.ResolvedPath),
-			Binding:      g.Binding,
-		}}
-	}
-	return nil
+	return slices.Clone(g.Predicate.Socket.Targets)
 }
 
 // Granted reports whether the grant names the person or policy that approved it.
@@ -164,9 +151,6 @@ func (g ApprovalGrant) TimeBounded() bool {
 // ValidateDurableIdentity requires project_id on a project-scoped grant.
 func (g ApprovalGrant) ValidateDurableIdentity() error {
 	if g.Predicate.Category == ApprovalGrantCategorySocketPath {
-		if err := g.Binding.ValidateShape(); err != nil {
-			return err
-		}
 		if g.Predicate.Socket != nil {
 			for _, target := range g.Predicate.Socket.Targets {
 				if err := target.Binding.ValidateShape(); err != nil {

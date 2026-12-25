@@ -69,8 +69,8 @@ func TestSocketSettingsCreationPreservesCapturedReference(t *testing.T) {
 	if created.ID == "" || created.Subject.Title != target.ApprovedPath || len(grants) != 1 || grants[0].Binding.Mode() != socketref.RetainedObject || grants[0].Binding.ID == "" || grants[0].ResolvedPath != target.ResolvedPath {
 		t.Fatalf("settings grant lost exact target: response=%+v saved=%+v", created, grants)
 	}
-	mapped := grants[0].ToDomain()
-	if mapped.Binding.Key() != grants[0].Binding.Key() || mapped.ApprovedPath != target.ApprovedPath {
+	mapped := grants[0].ToDomain().Predicate.Socket
+	if mapped == nil || len(mapped.Targets) != 1 || mapped.Targets[0].Binding.Key() != grants[0].Binding.Key() || mapped.Targets[0].ApprovedPath != target.ApprovedPath {
 		t.Fatal("inventory changed socket authority")
 	}
 }
@@ -81,7 +81,6 @@ func TestSocketRestartIntentIsVisibleButNeverExecutable(t *testing.T) {
 	subj := &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{{ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding}}}
 	savedGrant := &hitl.ApprovalGrant{
 		ID: "saved", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat", GrantedAt: now,
-		ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding,
 		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: target.ApprovedPath, Socket: subj},
 	}
 	saved := hitl.ChatGrant{ID: "saved", CheckpointID: "checkpoint-old", Delta: hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGrant, Grant: savedGrant}}
@@ -90,7 +89,7 @@ func TestSocketRestartIntentIsVisibleButNeverExecutable(t *testing.T) {
 		t.Fatal("restored intent minted live authority")
 	}
 	rows := handler.Inventory.approvalGrants("chat")
-	if len(rows) != 1 || !rows[0].Unavailable || rows[0].Binding.Key() != target.Binding.Key() {
+	if len(rows) != 1 || !rows[0].Unavailable || rows[0].Predicate.Socket == nil || len(rows[0].Predicate.Socket.Targets) != 1 || rows[0].Predicate.Socket.Targets[0].Binding.Key() != target.Binding.Key() {
 		t.Fatalf("review history lost exact unavailable target: %+v", rows)
 	}
 	otherGrant := *savedGrant
@@ -156,7 +155,6 @@ func TestSocketPermitOwnershipAndRetiredReferenceRefusal(t *testing.T) {
 		Kind: hitl.AuthorityGrant,
 		Grant: &hitl.ApprovalGrant{
 			ID: "retired-chat", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat",
-			ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: binding,
 			Predicate: hitl.ApprovalGrantPredicate{
 				Category: hitl.ApprovalGrantCategorySocketPath, Pattern: target.ApprovedPath,
 				Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{{ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: binding}}},
