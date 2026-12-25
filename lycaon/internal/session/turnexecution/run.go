@@ -2,6 +2,7 @@ package turnexecution
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	sessionexecution "github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -52,17 +54,19 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 		ctx = llm.WithThinkingPolicy(ctx, policy)
 	}
 
+	// A user prompt can only continue a turn that is already running; when the
+	// session is idle (for example after a restart), clear the mark before
+	// admission or refusal reads it.
+	if in.IsUserTurn() && sess.Status != api.SessionStatusBusy {
+		in.Continuation = false
+	}
+
 	if err := m.checkTurnAdmission(ctx, id, sess, in); err != nil {
 		return nil, err
 	}
 
 	text := in.UserInstruction()
 	hostTurn := in.IsHostTurn()
-	// A user prompt can only continue a turn that is already running; when the
-	// session is idle (for example after a restart), treat it as a new request.
-	if in.IsUserTurn() && sess.Status != api.SessionStatusBusy {
-		in.Continuation = false
-	}
 	if in.IsUserTurn() {
 		routed, handled, err := m.routeUserRequest(ctx, id, sess, in, text)
 		if handled || err != nil {
@@ -245,18 +249,40 @@ func (m *Service) checkTurnAdmission(ctx context.Context, id string, sess *api.S
 }
 
 // refuseTurn keeps a refused prompt in the chat. It opens the turn first, because
-// only a turn tells which prompts one message was sent with, and ends it. The text
-// stays when the turn cannot open.
+// only a turn tells which prompts one message was sent with, and ends it. When the
+// turn cannot open, the text and all linked receipt failures commit in one
+// transaction so a crash cannot leave part of a linked turn open.
 func (m *Service) refuseTurn(ctx context.Context, id string, sess *api.Session, in promptinput.Input, refusal error) error {
 	if in.IsHostTurn() || in.SubmissionMessageID() == "" {
 		return refusal
 	}
 	turn, err := m.Turns.Begin(ctx, sess, in)
-	refusal = errors.Join(refusal, err, m.Transcript.PreserveAcceptedPrompt(ctx, id, in))
 	if err != nil {
-		return refusal
+		ids := refusedSubmissionIDs(in)
+		var settle func(*sql.Tx) error
+		if m.submissions != nil && len(ids) > 0 {
+			failure := store.PromptSubmissionFailure{Message: refusal.Error()}
+			if code, ok := noticeerr.CodeOf(refusal); ok {
+				failure.Code = string(code)
+			}
+			settle = func(tx *sql.Tx) error {
+				return m.submissions.FailRefusedPromptsTx(ctx, tx, ids, failure)
+			}
+		}
+		return errors.Join(refusal, err, m.Transcript.PreserveAcceptedPromptWith(ctx, id, in, settle))
 	}
+	refusal = errors.Join(refusal, m.Transcript.PreserveAcceptedPrompt(ctx, id, in))
 	return errors.Join(refusal, m.Turns.Finish(ctx, turn, "", nil, refusal))
+}
+
+func refusedSubmissionIDs(in promptinput.Input) []string {
+	if len(in.SubmissionIDs) > 0 {
+		return in.SubmissionIDs
+	}
+	if id := strings.TrimSpace(in.SubmissionID); id != "" {
+		return []string{id}
+	}
+	return nil
 }
 
 func (m *Service) finishTurn(ctx context.Context, execution store.TurnExecution, outputID string, resp *promptresult.Result, runErr error, outcome *actionoutcome.Turn) (*promptresult.Result, error) {

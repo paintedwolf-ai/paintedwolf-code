@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -17,6 +18,12 @@ import (
 // PreserveAcceptedPrompt retains user input when execution stops before
 // appending a turn. It does not resolve feedback or advance workflow state.
 func (m *Service) PreserveAcceptedPrompt(ctx context.Context, sessionID string, in promptinput.Input) error {
+	return m.PreserveAcceptedPromptWith(ctx, sessionID, in, nil)
+}
+
+// PreserveAcceptedPromptWith retains user input and runs settle in the same
+// database transaction when non-nil.
+func (m *Service) PreserveAcceptedPromptWith(ctx context.Context, sessionID string, in promptinput.Input, settle func(*sql.Tx) error) error {
 	if in.IsHostTurn() || (strings.TrimSpace(in.SubmissionID) == "" && len(in.SubmissionIDs) == 0) {
 		return nil
 	}
@@ -24,7 +31,13 @@ func (m *Service) PreserveAcceptedPrompt(ctx context.Context, sessionID string, 
 	if err != nil {
 		return err
 	}
-	return m.retainPrompt(ctx, sessionID, acceptedPrompt(in, author))
+	if settle == nil {
+		return m.retainPrompt(ctx, sessionID, acceptedPrompt(in, author))
+	}
+	if err := m.AppendWith(ctx, sessionID, settle, acceptedPrompt(in, author)); err != nil && !errors.Is(err, store.ErrDuplicateMessageID) {
+		return fmt.Errorf("retain accepted prompt: %w", err)
+	}
+	return nil
 }
 
 // PreserveStoppedPrompt stores what is left of a stopped message in its place:

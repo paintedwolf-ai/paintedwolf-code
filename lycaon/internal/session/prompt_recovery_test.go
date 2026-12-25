@@ -288,8 +288,11 @@ func TestAcceptedPromptsSurviveCeilingReachedBeforeExecution(t *testing.T) {
 					}
 					_, _ = manager.Submissions.RunPromptSubmission(ctx, id)
 				}
-				// The host may die after the text was kept and before the receipts
-				// closed. Without a turn nothing links them to their message.
+				// When a turn opened, the host may die after the text was kept and
+				// before the receipts closed; recovery uses the turn to close them.
+				// When the turn could not open, the receipts already closed in the
+				// same transaction as the message, so no crash window exists between
+				// the message and its receipts.
 				if refused != turnCannotOpen {
 					_, err = sqlStore.DB().ExecContext(ctx, `UPDATE prompt_submissions SET status = 'running', completed_at = NULL`)
 					testutil.FailErr(t, "reopen the receipts", err)
@@ -1042,6 +1045,71 @@ func TestSentContinuationClearsAfterRestartAtEachStep(t *testing.T) {
 			}
 			if !found {
 				t.Fatalf("recovered prompt message %s missing from transcript: %+v", row.ID, msgs)
+			}
+		})
+	}
+}
+
+// A prompt that was sent into a running turn, restarted into an idle session,
+// and then refused at the spending limit must be stored as a normal user
+// message (not UserContinuation), both when the refused turn opens and when it
+// cannot open.
+func TestRefusedSentContinuationAfterRestartIsNotContinuation(t *testing.T) {
+	const promptText = "Finish the migration."
+	for _, turnCannotOpen := range []bool{false, true} {
+		name := "turn opens"
+		if turnCannotOpen {
+			name = "turn cannot open"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			repos := storetest.New(t, testdbseed.DefaultProjectID)
+			mgr := newTestManagerWithStore(t, repos)
+			sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, t.TempDir())
+			testutil.FailErr(t, "mark session busy", repos.Sessions.UpdateSession(ctx, sess.ID, func(current *api.Session) {
+				current.Status = api.SessionStatusBusy
+			}))
+
+			row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), promptText, promptinput.Input{TurnKind: turnkind.User, Text: promptText})
+			testutil.FailErr(t, "admit waiting prompt", err)
+			testutil.FailErr(t, "place draft", mgr.Submissions.RouteDraft(ctx, row, promptText))
+			draft := mgr.Chats.Drafts.Snapshot(sess.ID)
+			_, err = mgr.Chats.Drafts.Send(ctx, sess.ID, draft.Revision)
+			testutil.FailErr(t, "send draft into running turn", err)
+
+			// Restart into an idle session with the spending limit reached.
+			testutil.FailErr(t, "mark session idle after restart", repos.Sessions.UpdateSession(ctx, sess.ID, func(current *api.Session) {
+				current.Status = api.SessionStatusIdle
+			}))
+			tracker := costtest.NewTracker(t, stubSpendPricer{})
+			lim := settings.DefaultSessionLimits()
+			lim.SpendCeilingEnabled = true
+			lim.SessionSpendCeilingUSD = 5
+			after := NewHost(repos, Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: lim, Cost: tracker}, toolstest.NewRegistry())
+			_, err = after.Submissions.RecoverPromptSubmissions(ctx)
+			testutil.FailErr(t, "recover prompt submissions", err)
+			recordSessionSpend(t, tracker, sess.ID, 6)
+			if turnCannotOpen {
+				_, err = repos.DB().ExecContext(ctx, `CREATE TRIGGER no_turn BEFORE INSERT ON turns BEGIN SELECT RAISE(ABORT, 'no turn opens'); END`)
+				testutil.FailErr(t, "keep turns from opening", err)
+			}
+
+			testutil.FailErr(t, "drain refused prompt", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+
+			stored, err := repos.Submissions.GetPromptSubmission(ctx, row.ID)
+			testutil.FailErr(t, "read refused receipt", err)
+			if stored.Status != store.PromptSubmissionFailed {
+				t.Fatalf("refused receipt status = %s, want failed", stored.Status)
+			}
+			msgs, err := repos.Transcript.GetMessages(ctx, sess.ID)
+			testutil.FailErr(t, "read transcript", err)
+			if len(msgs) != 1 || msgs[0].ID != row.ID || msgs[0].Content != promptText {
+				t.Fatalf("refused messages = %+v, want one message with prompt text", msgs)
+			}
+			if msgs[0].Kind == api.MessageKindUserContinuation {
+				t.Fatalf("refused prompt stored as UserContinuation after restart (%s)", name)
 			}
 		})
 	}
