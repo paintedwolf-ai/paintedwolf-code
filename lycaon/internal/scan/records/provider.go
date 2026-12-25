@@ -83,6 +83,7 @@ type PassStore interface {
 	ListScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error)
 	PassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error)
 	PassScans(ctx context.Context, passID string) ([]api.CodeScan, error)
+	PassIDsForScan(ctx context.Context, scanID string) ([]string, error)
 	FullPass(ctx context.Context, passID string) (*scanbase.FullPass, error)
 }
 
@@ -99,7 +100,6 @@ type AccountingRow struct {
 // AccountingPreview is the pure read-only result of workflow scan accounting
 // for the part of the inventory one reader sees.
 type AccountingPreview struct {
-	PassID            string
 	InventoryRevision string
 	WorkflowRevision  string
 	ScopeComplete     bool
@@ -131,6 +131,8 @@ type Provider struct {
 	Coordinator scanbase.ScanCoordinator
 	Passes      PassStore
 	Accounting  AccountingPreviewer
+	// Selected names the scanners a new pass of a folder would use.
+	Selected func(ctx context.Context, canonicalPath string) ([]string, error)
 	// ScannedDigest returns the SHA-256 of one file as a scan's source revision
 	// held it, or "" when that content can no longer be identified. It is never
 	// the file's digest today: a finding joins current facts only when equal.
@@ -179,7 +181,7 @@ func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, s
 		return p.readScanLatestAttempt(ctx, scope, req)
 	}
 	readers.ScanAccounting = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanAccountingRow, []recordrelations.Incomplete, error) {
-		return p.readScanAccounting(ctx, scope, sessionID, req)
+		return p.readScanAccounting(ctx, scope, cache, sessionID, req)
 	}
 }
 

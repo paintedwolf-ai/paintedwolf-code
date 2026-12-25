@@ -2,10 +2,12 @@ package sourcerelations
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,6 +31,9 @@ func (b *rootBinder) readSourceLines(ctx context.Context, req recordrelations.Re
 	var rows []recordrelations.SourceLinesRow
 	hidden := false
 	for _, rel := range paths {
+		if lineRowsSuffice(req, len(rows)) {
+			break
+		}
 		if !readable(rel) {
 			hidden = true
 			continue
@@ -96,8 +101,27 @@ func (b *rootBinder) appendUnknownLines(rows []recordrelations.SourceLinesRow, r
 	})
 }
 
+// lineRowsSuffice reports whether the first n rows answer the statement. Files
+// are read in path order, and a file's rows are in line order.
+func lineRowsSuffice(req recordrelations.Request, n int) bool {
+	if req.First == nil || int64(n) < req.First.Count || len(req.First.By) > 2 {
+		return false
+	}
+	for column := range req.Equal {
+		if column != "path" {
+			return false
+		}
+	}
+	for i, by := range req.First.By {
+		if by.Desc || by.Column != []string{"path", "start_line"}[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // lineCount counts the lines of a version. A binary file has none; false means
-// that the version's bytes are not kept.
+// that the version's bytes are not kept or its text cannot be decoded.
 func (b *rootBinder) lineCount(ctx context.Context, versionID string) (int, bool, error) {
 	version, err := b.cfg.History.Files.ReadRestorableVersion(ctx, b.cfg.ProjectID, versionID)
 	if isHistoryMissing(err) {
@@ -106,6 +130,9 @@ func (b *rootBinder) lineCount(ctx context.Context, versionID string) (int, bool
 	if err != nil {
 		return 0, false, err
 	}
-	text, _ := version.Text()
+	text, err := version.Text()
+	if err != nil {
+		return 0, errors.Is(err, textfile.ErrBinary), nil
+	}
 	return len(diffLines(text)), true, nil
 }

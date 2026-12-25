@@ -23,8 +23,8 @@ func TestDurablePassLifecycleAndWorkflowGateProofs(t *testing.T) {
 
 	t0 := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
 	reqRoots := []scanbase.RequiredRoot{
-		{RootID: "root-a", Incarnation: "inc-a1"},
-		{RootID: "root-b", Incarnation: "inc-b1"},
+		{ProjectID: "proj-a", RootID: "root-a", Incarnation: "inc-a1"},
+		{ProjectID: "proj-a", RootID: "root-b", Incarnation: "inc-b1"},
 	}
 
 	// Pass P1: created with two frozen required roots, both complete.

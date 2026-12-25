@@ -79,8 +79,9 @@ func readReleasedPass(t *testing.T, seed string) (map[string]string, []recordrel
 	return got, gaps
 }
 
-// A pass without a known project is not summed up for any one project.
-const releasedStatusQuery = "SELECT count(DISTINCT pass_id) FROM scan_status"
+// A pass without a known project is not summed up for any one project. Its
+// folder was scanned, so the counts lack only that history.
+const releasedStatusQuery = "SELECT count(DISTINCT pass_id) FROM scan_status WHERE open_count >= 0"
 
 var releasedPassQueries = []string{
 	"SELECT pass_id FROM scan_passes",
@@ -136,20 +137,21 @@ func TestReleasedPassStaysVisible(t *testing.T) {
 }
 
 // Comparing two released scans finds what changed between them and names both
-// passes when their folder is not certain.
+// passes when their folder is not certain. The released store's folder was
+// attached at 12:46 on 20 October, before both.
 func TestReleasedScansCompare(t *testing.T) {
 	const earlier = `
 		INSERT INTO security_full_passes (id, canonical_path, scanners_json, trigger, requested_at, started_at)
-		VALUES ('pass-0', '` + releasedFolder + `', '["opengrep"]', 'manual', '2026-10-20T00:00:00Z', '2026-10-20T00:00:01Z');
+		VALUES ('pass-0', '` + releasedFolder + `', '["opengrep"]', 'manual', '2026-10-20T13:00:00Z', '2026-10-20T13:00:01Z');
 		INSERT INTO security_assessments (id, canonical_path, source_snapshot_id, required_scanners_json, is_complete, target_kind, trigger, created_at)
-		VALUES ('pass-0', '` + releasedFolder + `', 'snap-0', '["opengrep"]', 1, 'full', 'manual', '2026-10-20T00:00:01Z');
+		VALUES ('pass-0', '` + releasedFolder + `', 'snap-0', '["opengrep"]', 1, 'full', 'manual', '2026-10-20T13:00:01Z');
 		INSERT INTO code_scans (id, canonical_path, categories_json, scanner_id, status, created_at, completed_at, source_snapshot_id, reuse_key)
-		VALUES ('scan-0', '` + releasedFolder + `', '[]', 'opengrep', 'complete', '2026-10-20T00:00:01Z', '2026-10-20T00:00:09Z', 'snap-0', 'reuse-0');
-		INSERT INTO assessment_scan_bindings VALUES ('pass-0', 'scan-0', '2026-10-20T00:00:01Z');
+		VALUES ('scan-0', '` + releasedFolder + `', '[]', 'opengrep', 'complete', '2026-10-20T13:00:01Z', '2026-10-20T13:00:09Z', 'snap-0', 'reuse-0');
+		INSERT INTO assessment_scan_bindings VALUES ('pass-0', 'scan-0', '2026-10-20T13:00:01Z');
 		INSERT INTO scan_run_facts (scan_id, assessment_id, target_kind, execution_manifest_json, execution_fingerprint, fingerprint_scheme, coverage_status, finding_set_id)
 		VALUES ('scan-0', 'pass-0', 'full', '{}', 'exec-1', 'scheme-1', 'complete', 'set-0');
 		INSERT INTO scan_finding_sets (id, scan_id, canonical_path, scanner_id, source_snapshot_id, execution_fingerprint, fingerprint_scheme, coverage_status, created_at)
-		VALUES ('set-0', 'scan-0', '` + releasedFolder + `', 'opengrep', 'snap-0', 'exec-1', 'scheme-1', 'complete', '2026-10-20T00:00:09Z');
+		VALUES ('set-0', 'scan-0', '` + releasedFolder + `', 'opengrep', 'snap-0', 'exec-1', 'scheme-1', 'complete', '2026-10-20T13:00:09Z');
 		INSERT INTO scan_finding_entries VALUES ('set-0', 0, '{"rule_id":"rule.old","level":"high","message":"unsafe","fingerprints":{"primary":"fp-0"},"tool":{"driver_id":"opengrep","name":"opengrep"},"locations":[{"uri":"pkg/old.go","start_line":2}]}');`
 	for _, tc := range []struct {
 		name, seed string
@@ -191,7 +193,8 @@ func TestReleasedPassStaysInItsFolder(t *testing.T) {
 	for _, query := range releasedPassQueries[:4] {
 		out, res, err := recordtest.Query(t.Context(), readers, false, query)
 		testutil.FailErr(t, query, err)
-		if strings.TrimSpace(out) != "" || len(res.Coverage) != 0 {
+		// All that is known about that folder is that nothing scanned it.
+		if strings.TrimSpace(out) != "" || slices.ContainsFunc(res.Coverage, func(gap recordrelations.CoverageEntry) bool { return gap.Reason != recordrelations.ReasonNotStarted }) {
 			t.Fatalf("%s = %q with %+v in another folder", query, out, res.Coverage)
 		}
 	}
