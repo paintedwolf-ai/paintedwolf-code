@@ -108,9 +108,7 @@ func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Reques
 			continue
 		}
 		if !d.reviewSubjectPermitted(s) {
-			if d.IsWorker && recordrelations.MatchesRequestedWorkerRecordID(recordrelations.ReviewSubjects, req, map[string]string{
-				"assignment_id": s.AssignmentID,
-			}) {
+			if d.IsWorker && recordrelations.MatchesRequestedWorkerRecordID(recordrelations.ReviewSubjects, req, s.AssignmentID) {
 				excludedByID = true
 			}
 			continue

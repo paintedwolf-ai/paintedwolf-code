@@ -77,11 +77,7 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			continue
 		}
 		if d.IsWorker && wid != d.WorkerID {
-			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.Workers, req, map[string]string{
-				"worker_id":        wid,
-				"latest_task_id":   bw.LatestJobID,
-				"child_session_id": bw.ChildSessionID,
-			}) {
+			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.Workers, req, wid, bw.LatestJobID, bw.ChildSessionID) {
 				excludedByID = true
 			}
 			continue
@@ -160,7 +156,7 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 		}
 		if d.IsWorker && w.ID != workerID {
 			if filterOverlay == "" && filterResult == "" {
-				if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerRounds, req, map[string]string{"worker_id": w.ID}) {
+				if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerRounds, req, w.ID) {
 					excludedByID = true
 				}
 				continue
@@ -170,11 +166,7 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 				return nil, nil, err
 			}
 			for _, r := range rounds {
-				if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerRounds, req, map[string]string{
-					"worker_id":     w.ID,
-					"overlay_id":    r.ResultID,
-					"result_handle": r.ResultID,
-				}) {
+				if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerRounds, req, w.ID, r.ResultID, r.ResultID) {
 					excludedByID = true
 					break
 				}
@@ -246,7 +238,7 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 			continue
 		}
 		if d.IsWorker && strings.TrimSpace(task.WorkerRecordID) != workerID {
-			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerReports, req, map[string]string{"task_id": task.ID}) {
+			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerReports, req, task.ID) {
 				excludedByID = true
 			}
 			continue
@@ -348,7 +340,7 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 			continue
 		}
 		if d.IsWorker && strings.TrimSpace(task.WorkerRecordID) != workerID {
-			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerPaths, req, map[string]string{"task_id": task.ID}) {
+			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerPaths, req, task.ID) {
 				excludedByID = true
 			}
 			continue

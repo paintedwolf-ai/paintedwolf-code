@@ -377,15 +377,16 @@ func AsksWorkerRecordByID(rel Name, req Request) bool {
 }
 
 // MatchesRequestedWorkerRecordID reports whether req asks for rel by one or
-// more exact-id columns and every requested exact-id value matches ids.
-func MatchesRequestedWorkerRecordID(rel Name, req Request, ids map[string]string) bool {
+// more exact-id columns and every requested exact-id value matches the
+// corresponding entry in values (ordered to match WorkerNarrowedIDColumns(rel)).
+func MatchesRequestedWorkerRecordID(rel Name, req Request, values ...string) bool {
 	matched := false
-	for _, col := range workerNarrowedIDs[rel] {
+	for i, col := range workerNarrowedIDs[rel] {
 		v, ok := req.Equal[col].(string)
 		if !ok || strings.TrimSpace(v) == "" {
 			continue
 		}
-		if strings.TrimSpace(ids[col]) != v {
+		if i >= len(values) || strings.TrimSpace(values[i]) != v {
 			return false
 		}
 		matched = true

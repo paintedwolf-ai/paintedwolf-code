@@ -42,10 +42,7 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 			continue
 		}
 		if d.IsWorker && workerID != d.WorkerID {
-			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.OverlayPaths, req, map[string]string{
-				"overlay_id": overlayID,
-				"worker_id":  workerID,
-			}) {
+			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.OverlayPaths, req, overlayID, workerID) {
 				excludedByID = true
 			}
 			continue
