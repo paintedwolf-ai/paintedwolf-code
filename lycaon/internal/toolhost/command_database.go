@@ -216,7 +216,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				}
 				defer reviews.Close()
 				in.Previews = reviews
-				gate := frame.WriteGate(entry, args)
+				gate := frame.WriteGate(entry, args, budget)
 				in.AdmitWrite = func(ctx context.Context, w shell.Write) error {
 					if !allow || opts.ReadOnly || w.RootID != entry.Key || w.Digest == "" {
 						return workspace.ErrUnavailable
@@ -231,6 +231,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					command.MarkUntrustedOutput(ctx)
 				}
 				gate.Finish(ctx, result, err)
+				err = errors.Join(err, noteDamagedRequests(ctx, streams.Error, result))
 				recordDatabaseUncreditedReads(tc.Effects.Out, result.UncreditedRecordReads, databases, rootID)
 				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.EffectNone}
 				if n := len(result.Commits); n != 0 {
@@ -278,6 +279,19 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				return outcome, err
 			}}, nil
 	}}
+}
+
+// noteDamagedRequests tells the run that removed unreadable edit requests that
+// nothing comes of them, whatever became of its own statements.
+func noteDamagedRequests(ctx context.Context, w io.Writer, result shell.Result) error {
+	if result.DamagedRequests == 0 {
+		return nil
+	}
+	note, err := guidance.RenderGuidance(ctx, "enrich/sqlite3-damaged-requests", map[string]any{"damaged_requests": int64(result.DamagedRequests)})
+	if err == nil {
+		_, err = fmt.Fprintln(w, note)
+	}
+	return err
 }
 
 // incompleteMeaning renders the pack's explanation of the typed status 3

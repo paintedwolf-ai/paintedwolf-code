@@ -97,6 +97,21 @@ func (d *Directory) settleImage(ctx context.Context, key string) error {
 		// Undoing a write can change the file's size.
 		d.usage.files = nil
 	}()
+	return settleUnclaimed(ctx, path)
+}
+
+// settleUnclaimed applies settleJournal for a caller that does not write the
+// file. Undoing a write is one itself, so a copy does not overlap it.
+func settleUnclaimed(ctx context.Context, path string) error {
+	journal, err := sidecars(path)
+	if err != nil || !journal {
+		return err
+	}
+	free, err := claimWrite(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer free()
 	return settleJournal(ctx, path)
 }
 

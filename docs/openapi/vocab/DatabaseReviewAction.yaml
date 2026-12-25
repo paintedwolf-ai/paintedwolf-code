@@ -6,6 +6,7 @@ go_type: ReviewAction
 go_const_prefix: Action
 description: What a person can do with a proposal.
 groups:
+  pending: A person can do it with a request that has no proposal yet.
   ready: A person can do it with a proposal whose changes were checked.
   unsettled: A person can do it when a publication did not finish.
   awaiting_approval: A person can do it with a write that waits for approval.
@@ -16,7 +17,7 @@ values:
   - id: apply
     groups: [ready]
   - id: cancel
-    groups: [ready]
+    groups: [pending, ready]
   - id: reconcile
     comment: asks the source journal what a publication saved.
     groups: [unsettled]

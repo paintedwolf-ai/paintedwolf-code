@@ -8,9 +8,10 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-// Limits of one database's proposals. A proposal nobody decided yet is kept for
-// the person who decides it and counts until then. A settled one is history. It
-// is kept while there is room and never counts against a request.
+// Limits of one database's proposals. A proposal belongs to its database in
+// every stage and mode of the chat. One nobody decided yet is kept for the
+// person who decides it and counts until then. A settled one is history. It is
+// kept while there is room and never counts against a request.
 //
 // Nothing else reads a settled proposal: undo and file history follow the
 // source journal, which a proposal only points to, and a retried operation is
@@ -47,29 +48,40 @@ func jsonList[T any](values []T) (string, error) {
 	return string(b), err
 }
 
+// undecidedList is the states in which a person can still do something with a
+// proposal. Such a proposal keeps its room, whatever the chat may do now.
+func undecidedList() (string, error) {
+	var states []ReviewState
+	for _, state := range AllReviewStateValues() {
+		if len(state.Actions()) != 0 {
+			states = append(states, state)
+		}
+	}
+	return jsonList(states)
+}
+
 func (r *Reviews) undecided(ctx context.Context, tx *sql.Tx, except []relation.Intent) (use reviewUse, err error) {
 	ids, err := planList(except)
 	if err != nil {
 		return use, err
 	}
-	states, err := jsonList(ReviewStateUndecidedValues())
+	states, err := undecidedList()
 	if err != nil {
 		return use, err
 	}
-	err = use.scan(tx.QueryRowContext(ctx, countUse+" AND authority=? AND "+undecidedStates+" AND plan NOT IN (SELECT value FROM json_each(?))", r.entry.Key, r.entry.root.Authority, states, ids))
+	err = use.scan(tx.QueryRowContext(ctx, countUse+" AND "+undecidedStates+" AND plan NOT IN (SELECT value FROM json_each(?))", r.entry.Key, states, ids))
 	return use, err
 }
 
-// giveWay removes what the new requests need the room of: settled proposals,
-// oldest first, partly applied ones after the others. Last come undecided ones
-// of another permission, which nobody can see or decide now. A request still in
-// the database's outbox stays, because its proposal is how it is recognized.
+// giveWay removes the settled proposals that the new requests need the room
+// of, oldest first. A request still in the database's outbox stays, because its
+// proposal is how it is recognized.
 func (r *Reviews) giveWay(ctx context.Context, tx *sql.Tx, waiting []relation.Intent) error {
 	ids, err := planList(waiting)
 	if err != nil {
 		return err
 	}
-	states, err := jsonList(ReviewStateUndecidedValues())
+	states, err := undecidedList()
 	if err != nil {
 		return err
 	}
@@ -78,7 +90,7 @@ func (r *Reviews) giveWay(ctx context.Context, tx *sql.Tx, waiting []relation.In
 		if err := use.scan(tx.QueryRowContext(ctx, countUse, r.entry.Key)); err != nil || use.fits() {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, "DELETE FROM reviews WHERE rowid=(SELECT rowid FROM reviews WHERE owner=? AND (authority<>? OR NOT "+undecidedStates+") AND plan NOT IN (SELECT value FROM json_each(?)) ORDER BY "+undecidedStates+",state='partial',rowid LIMIT 1)", r.entry.Key, r.entry.root.Authority, states, ids, states)
+		res, err := tx.ExecContext(ctx, "DELETE FROM reviews WHERE rowid=(SELECT rowid FROM reviews WHERE owner=? AND NOT "+undecidedStates+" AND plan NOT IN (SELECT value FROM json_each(?)) ORDER BY rowid LIMIT 1)", r.entry.Key, states, ids)
 		if err != nil {
 			return err
 		}
@@ -121,10 +133,10 @@ func (r *Reviews) decode(b []byte, id string, state ReviewState) (Review, error)
 	}
 	if item.Digest != "" {
 		wire, err := item.proposalWire()
-		if err != nil || opaque(r.entry.Key, r.entry.root.Authority, string(wire)) != item.Digest {
+		if err != nil || r.digest(wire) != item.Digest {
 			return Review{}, corrupt("invalid saved proposal")
 		}
-	} else if len(item.Preview.Hunks) != 0 || len(item.Bases) != 0 || state != ReviewPending && state != ReviewRefused && state != ReviewFailed {
+	} else if len(item.Preview.Hunks) != 0 || len(item.Bases) != 0 || state != ReviewRefused && state != ReviewFailed {
 		return Review{}, corrupt("invalid saved proposal")
 	}
 	if len(item.Results) != 0 && len(item.Results) != len(item.Bases) {

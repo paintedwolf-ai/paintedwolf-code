@@ -51,6 +51,7 @@ export const databaseReviewReasonCopy: Record<DatabaseReviewReason, string> = {
 export function databaseReviewNextStep({ state, allowed_actions: actions }: Pick<DatabasePlan, "state" | "allowed_actions">): string {
   if (actions.includes("apply")) return "Review the changes, then apply them.";
   if (actions.includes("reconcile")) return "Check file history to see which files changed.";
+  if (state === "pending") return "The chat prepares it the next time it uses this database and may save.";
   if (state === "refused" || state === "partial" || state === "failed" || actions.includes("cancel")) return "Ask the chat for a new proposal.";
   return "";
 }

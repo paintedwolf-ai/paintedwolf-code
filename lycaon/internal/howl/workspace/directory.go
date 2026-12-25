@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -20,9 +21,9 @@ import (
 const ledgerName = "bindings.sqlite"
 
 // openLedger opens the saved ledger once no write is unfinished. A folder
-// without one answers fs.ErrNotExist.
+// without one answers fs.ErrNotExist. A caller that writes holds the claim.
 func openLedger(ctx context.Context, dir string, mode string) (*sql.DB, error) {
-	saved, err := savedLedger(ctx, dir)
+	saved, err := savedLedger(ctx, dir, mode != "ro")
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +129,7 @@ func (d *Directory) open(ctx context.Context) error {
 	}
 	saved := false
 	if info != nil {
-		if err := d.inTurn(ctx, "ro", func() (err error) { saved, err = savedLedger(ctx, d.dir); return err }); err != nil {
+		if err := d.inTurn(ctx, "ro", func() (err error) { saved, err = savedLedger(ctx, d.dir, false); return err }); err != nil {
 			return err
 		}
 	}
@@ -169,7 +170,7 @@ func (d *Directory) transfer(ctx context.Context, db *sql.DB, load bool) error {
 }
 
 func (d *Directory) copyNames(ctx context.Context, db *sql.DB, mode, to, from string) (result error) {
-	if saved, err := savedLedger(ctx, d.dir); err != nil {
+	if saved, err := savedLedger(ctx, d.dir, mode != "ro"); err != nil {
 		return err
 	} else if !saved {
 		return unreadable("missing ledger")
@@ -252,27 +253,30 @@ func (d *Directory) pin(ctx context.Context, write bool) (func(), error) {
 			if d.create == nil {
 				return nil, ErrUnavailable
 			}
-			if err := d.create(); err != nil {
-				return nil, Unreadable(err)
-			}
+			// The folder, like the ledger below, can be there although its
+			// creation reports a failure.
+			created := d.create()
 			info, err := os.Lstat(d.dir)
-			if err != nil {
-				return nil, Unreadable(err)
+			if err == nil && info.IsDir() {
+				d.info = info
 			}
-			if !info.IsDir() {
+			if created != nil || err != nil {
+				return nil, Unreadable(cmp.Or(created, err))
+			}
+			if d.info == nil {
 				return nil, unreadable("database folder is not a directory")
 			}
-			d.info = info
 		}
 		if d.stored == nil {
-			if err := d.inTurn(ctx, "rw", func() error { return createLedger(ctx, d.dir) }); err != nil {
-				return nil, Unreadable(err)
+			created := d.inTurn(ctx, "rw", func() error { return createLedger(ctx, d.dir) })
+			path := filepath.Join(d.dir, ledgerName)
+			stored, err := os.Lstat(path)
+			if err == nil && privateFile(path, stored) {
+				d.stored = stored
 			}
-			stored, err := os.Lstat(filepath.Join(d.dir, ledgerName))
-			if err != nil {
-				return nil, Unreadable(err)
+			if created != nil || err != nil {
+				return nil, Unreadable(cmp.Or(created, err))
 			}
-			d.stored = stored
 		}
 		if err := d.transfer(ctx, d.ledger.db, false); err != nil {
 			return nil, Unreadable(err)
@@ -359,8 +363,8 @@ func (d *Directory) useLedger(ctx context.Context, mode string, use func(*sql.DB
 // savedLedger reports whether a chat's folder holds a ledger, after it settled
 // a write that did not finish. The ledger is created whole before the first
 // database, so an empty one is damage, and beside a database a missing one is
-// a loss.
-func savedLedger(ctx context.Context, dir string) (bool, error) {
+// a loss. A caller that holds the ledger's claim says so.
+func savedLedger(ctx context.Context, dir string, claimed bool) (bool, error) {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
 		return false, unreadable("invalid database folder")
 	}
@@ -372,7 +376,11 @@ func savedLedger(ctx context.Context, dir string) (bool, error) {
 		return false, unreadable("database folder is not a directory")
 	}
 	path := filepath.Join(dir, ledgerName)
-	if err := settleJournal(ctx, path); err != nil {
+	settle := settleUnclaimed
+	if claimed {
+		settle = settleJournal
+	}
+	if err := settle(ctx, path); err != nil {
 		return false, err
 	}
 	info, err = os.Lstat(path)
@@ -419,7 +427,7 @@ func createLedger(ctx context.Context, dir string) error {
 		Location: fseffect.Location{Root: dir, Rel: ledgerName},
 		Source:   bytes.NewReader(content), Mode: 0o600,
 		BeforeCommit: func(fseffect.Target, fseffect.Result) error {
-			saved, err := savedLedger(ctx, dir)
+			saved, err := savedLedger(ctx, dir, true)
 			if err == nil && saved {
 				err = unreadable("database folder was replaced")
 			}

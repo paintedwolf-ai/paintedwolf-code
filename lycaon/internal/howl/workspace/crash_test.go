@@ -9,9 +9,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -117,8 +119,8 @@ func liveChat(t *testing.T, dir string) {
 	items, err := reviews.List(ctx)
 	testutil.FailErr(t, "list", err)
 	for i, item := range items {
-		_, err := reviews.Decide(ctx, item.Intent.PlanID, item.Digest, i == 0, func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, prepared func([]string) error) (int, bool, error) {
-			return 1, false, prepared([]string{"journal"})
+		_, err := reviews.Decide(ctx, item.Intent.PlanID, item.Digest, i == 0, func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, prepared func([]string) error) ([]workspace.FileResult, error) {
+			return []workspace.FileResult{workspace.FileSaved}, prepared([]string{"journal"})
 		})
 		testutil.FailErr(t, "decide", err)
 	}
@@ -131,10 +133,8 @@ func liveChat(t *testing.T, dir string) {
 	inspected, err := f.Archive(ctx, src, reviewBudget{}, export)
 	testutil.FailErr(t, "inspect archive", err)
 	export.Mode, export.Digest = "apply", inspected.Digest
-	if _, err := f.Archive(ctx, src, reviewBudget{}, export); err != nil {
-		// The first inspection chose its own seal, so only its digest is new.
-		testutil.FailErr(t, "seal archive", err)
-	}
+	_, err = f.Archive(ctx, src, reviewBudget{}, export)
+	testutil.FailErr(t, "seal archive", err)
 	capture(3)
 }
 
@@ -167,6 +167,7 @@ func TestChatSurvivesDeathAtEveryLedgerWrite(t *testing.T) {
 	for _, mode := range []string{"unsynced", "spilled"} {
 		t.Run(mode, func(t *testing.T) {
 			leftovers := 0
+			var saved map[string]workspace.ReviewState
 			for nth := 1; ; nth++ {
 				dir := t.TempDir()
 				out, err := childProcess(t, dir, mode, strconv.Itoa(nth)).CombinedOutput()
@@ -178,8 +179,17 @@ func TestChatSurvivesDeathAtEveryLedgerWrite(t *testing.T) {
 				if _, err := os.Lstat(ledger + "-journal"); err == nil {
 					leftovers++
 				}
-				verifyChat(t, dir, nth)
+				now := verifyChat(t, dir, nth)
+				for plan, was := range saved {
+					if progress(now[plan]) < progress(was) {
+						t.Fatalf("write %d: proposal %s was %q, now %q", nth, plan, was, now[plan])
+					}
+				}
+				saved = now
 				if err == nil {
+					if ends := slices.Sorted(maps.Values(saved)); !slices.Equal(ends, []workspace.ReviewState{workspace.ReviewApplied, workspace.ReviewCanceled}) {
+						t.Fatalf("proposals ended %v", ends)
+					}
 					t.Logf("%d ledger writes, %d journals left over", nth-1, leftovers)
 					break
 				}
@@ -191,8 +201,26 @@ func TestChatSurvivesDeathAtEveryLedgerWrite(t *testing.T) {
 	}
 }
 
-func verifyChat(t *testing.T, dir string, nth int) {
+// progress orders the states liveChat takes a proposal through.
+func progress(state workspace.ReviewState) int {
+	switch state {
+	case workspace.ReviewPending:
+		return 1
+	case workspace.ReviewReady:
+		return 2
+	case workspace.ReviewApplying:
+		return 3
+	case workspace.ReviewApplied, workspace.ReviewCanceled:
+		return 4
+	}
+	return 0
+}
+
+// verifyChat opens what a process left behind, uses it, and returns the
+// proposals it saved.
+func verifyChat(t *testing.T, dir string, nth int) map[string]workspace.ReviewState {
 	t.Helper()
+	saved := map[string]workspace.ReviewState{}
 	ctx := t.Context()
 	r := chatRegistry(3)
 	if _, err := workspace.RestoreDirectory(ctx, dir, r.Scope.Project, r.Scope.Session); err != nil {
@@ -223,10 +251,12 @@ func verifyChat(t *testing.T, dir string, nth int) {
 		}
 		reviews, err := f.Reviews(e.Key, reviewBudget{}, smallEdit)
 		testutil.FailErr(t, "reviews", err)
+		maps.Copy(saved, proposalStates(t, reviews))
 		if err := enqueue(ctx, reviews, renameIntent(t, e.Key, "after", "Y")); err != nil {
 			t.Fatalf("write %d: proposal: %v", nth, err)
 		}
 	}
+	return saved
 }
 
 // An unfinished write of a process that still runs is busy, and the same write

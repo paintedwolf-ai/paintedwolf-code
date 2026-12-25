@@ -402,6 +402,8 @@ func renderStructuralGuidanceVariants(
 		data map[string]any
 	}{
 		{"enrich/overlay-parent-rejected", map[string]any{"overlay_id": "ov-1", "parent_id": "ov-0"}},
+		{"enrich/sqlite3-damaged-requests", map[string]any{"damaged_requests": int64(1)}},
+		{"enrich/sqlite3-damaged-requests", map[string]any{"damaged_requests": int64(2)}},
 		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": false, "unresolved_calls": int64(0)}},
 		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": true, "unresolved_calls": int64(3)}},
 		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": false, "truncated_output": true, "unresolved_calls": int64(0)}},

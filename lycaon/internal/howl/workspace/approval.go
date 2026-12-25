@@ -206,12 +206,14 @@ func (f *Frame) DecideWrite(ctx context.Context, e Entry, generation int64, id, 
 type WriteGate struct {
 	frame   *Frame
 	entry   Entry
+	budget  relation.Budget
 	chain   string
 	claimed []WriteChallenge
 }
 
-func (f *Frame) WriteGate(e Entry, args []string) *WriteGate {
-	return &WriteGate{frame: f, entry: e, chain: opaque(args...)}
+// WriteGate reads the databases that waiting changes depend on within budget.
+func (f *Frame) WriteGate(e Entry, args []string, budget relation.Budget) *WriteGate {
+	return &WriteGate{frame: f, entry: e, budget: budget, chain: opaque(args...)}
 }
 
 func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
@@ -246,7 +248,7 @@ func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
 		impacts = append(impacts, WriteImpact{Table: strings.Clone(name), Effect: effect, Rows: w.PriorRows[name]})
 	}
 	f, e := g.frame, g.entry
-	return f.withWrites(ctx, e, w.Peers, func(q *writeQueue) error {
+	admit := func(q *writeQueue) error {
 		authority := f.writeAuthority(e)
 		digest := opaque(authority, peerAuthority, g.chain)
 		for i, c := range q.items {
@@ -268,19 +270,28 @@ func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
 			return err
 		}
 		return ErrReviewRequired
-	})
+	}
+	err := f.withWrites(ctx, e, w.Peers, admit)
+	if !errors.Is(err, ErrReviewsFull) {
+		return err
+	}
+	if err := f.forgetOutdated(ctx, e, g.budget); err != nil {
+		return err
+	}
+	return f.withWrites(ctx, e, w.Peers, admit)
 }
 
 // maxWriteChallenges bounds what one database asks a person at a time.
 const maxWriteChallenges = 32
 
 // add queues a change for review. Changes to an earlier generation can no
-// longer happen and make room. One that a person can still decide never does.
+// longer happen and make room, and an approved one waits for nobody. One that a
+// person can still decide never gives way.
 func (q *writeQueue) add(c WriteChallenge) error {
 	q.items = slices.DeleteFunc(q.items, func(old WriteChallenge) bool { return old.key == c.key && old.Generation < c.Generation })
 	waiting := 0
 	for _, old := range q.items {
-		if old.key == c.key {
+		if old.key == c.key && !old.granted {
 			waiting++
 		}
 	}
@@ -289,6 +300,34 @@ func (q *writeQueue) add(c WriteChallenge) error {
 	}
 	q.items = append(q.items, c)
 	return nil
+}
+
+// forgetOutdated drops the waiting changes whose other databases moved on. Those
+// can no longer happen. One whose databases could not be read stays.
+func (f *Frame) forgetOutdated(ctx context.Context, e Entry, budget relation.Budget) error {
+	var waiting []WriteChallenge
+	if err := f.withWrites(ctx, e, nil, func(q *writeQueue) error {
+		for _, c := range q.items {
+			if c.key == e.Key && !c.granted {
+				waiting = append(waiting, c)
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	outdated := map[string]bool{}
+	for _, c := range waiting {
+		current, err := f.currentPeers(ctx, c, budget)
+		if shell.Kind(err) == shell.Interrupted {
+			return err
+		}
+		outdated[c.ID] = err == nil && !current
+	}
+	return f.withWrites(ctx, e, nil, func(q *writeQueue) error {
+		q.items = slices.DeleteFunc(q.items, func(c WriteChallenge) bool { return outdated[c.ID] })
+		return nil
+	})
 }
 
 // Finish gives back the approvals of a run that saved nothing. An approval
@@ -306,6 +345,8 @@ func (g *WriteGate) Finish(ctx context.Context, result shell.Result, runErr erro
 	})
 }
 
+// refresh drops what the caller's present access no longer covers. While a
+// database cannot be written, its changes keep waiting and approvals end.
 func (q *writeQueue) refresh(f *Frame) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -316,10 +357,17 @@ func (q *writeQueue) refresh(f *Frame) {
 			continue
 		}
 		for _, e := range f.entries {
-			if e.Key == c.key && !e.root.ReadOnly && !e.root.Frozen && f.writeAuthority(e) == c.authority && f.peerStamp(c.peers) == c.peerAuthority {
-				keep = append(keep, c)
-				break
+			if e.Key != c.key || f.writeAuthority(e) != c.authority {
+				continue
 			}
+			if e.root.ReadOnly || e.root.Frozen {
+				if !c.granted {
+					keep = append(keep, c)
+				}
+			} else if f.peerStamp(c.peers) == c.peerAuthority {
+				keep = append(keep, c)
+			}
+			break
 		}
 	}
 	clear(q.items[len(keep):])

@@ -56,6 +56,7 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 		in.Stderr = io.Discard
 	}
 	defer func() {
+		result.DamagedRequests = s.store.damaged
 		result, err = finalizeRunResult(in.Stderr, result, err)
 	}()
 	defer func() {

@@ -87,6 +87,9 @@ type Result struct {
 	LimitedFiles    int64
 	LimitedUnscoped bool
 	Commits         []Commit
+	// DamagedRequests counts saved edit requests that could not be read back
+	// and were removed. Each is counted by the run that removed it.
+	DamagedRequests int
 	Evidence        []Source
 	// Statements records each completed statement's typed status and
 	// resource-limit attribution before stderr formatting.

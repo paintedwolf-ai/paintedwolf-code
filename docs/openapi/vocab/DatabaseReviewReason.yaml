@@ -8,7 +8,7 @@ go_type: ReviewReason
 go_const_prefix: Reason
 description: Why a source proposal came to nothing, or to less than it proposed.
 groups:
-  undecided: It does not show what the source holds, so a saved proposal stays open.
+  undecided: It does not show what the source holds, so a proposal that is ready stays open. A request that meets it before it has a proposal is refused.
 values:
   - id: stale_snapshot
     comment: is a request made from an earlier reading of the source.

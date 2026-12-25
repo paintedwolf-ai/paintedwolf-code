@@ -10,6 +10,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -117,5 +118,93 @@ func stopSaveEverywhere(t *testing.T) {
 			}
 			testutil.FailErr(t, "close", d.Close())
 		}
+	}
+}
+
+// Creating the chat's folder or file can fail after it took effect, or before.
+// The next save in the same chat then succeeds, also once the disk has room again.
+func TestFailedCreationDoesNotOutlastItsCause(t *testing.T) {
+	failure := errors.New("no space left")
+	for name, create := range map[string]func(dir string) (first error){
+		"folder not created":     func(string) error { return failure },
+		"folder created":         func(dir string) error { return errors.Join(os.Mkdir(dir, 0o700), failure) },
+		"file cannot be written": func(dir string) error { return os.Mkdir(dir, 0o500) },
+		"file is not the chat's": func(dir string) error {
+			return errors.Join(os.Mkdir(dir, 0o700), os.Mkdir(filepath.Join(dir, ledgerName), 0o700))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "private")
+			first := true
+			d := NewDirectory(dir, func() error {
+				if first {
+					first = false
+					return create(dir)
+				}
+				return os.Mkdir(dir, 0o700)
+			})
+			t.Cleanup(func() { testutil.FailErr(t, "close", d.Close()) })
+			testutil.FailErr(t, "capture", openChat(t, d))
+			if err := saveIn(t.Context(), d); !errors.Is(err, ErrUnreadable) {
+				t.Fatalf("save while the cause lasts: %v", err)
+			}
+			if _, err := os.Lstat(dir); err == nil {
+				testutil.FailErr(t, "give the folder back", os.Chmod(dir, 0o700))
+			}
+			if info, err := os.Lstat(filepath.Join(dir, ledgerName)); err == nil && info.IsDir() {
+				testutil.FailErr(t, "remove what stood there", os.Remove(filepath.Join(dir, ledgerName)))
+			}
+			testutil.FailErr(t, "next save", saveIn(t.Context(), d))
+		})
+	}
+}
+
+// A process can end at any moment while a chat's first file is created. What is
+// then on disk is no file, or the unfinished copy beside it, and the chat starts
+// anew from each. Any other ledger that holds nothing usable is refused, because
+// it had content once.
+func TestRestartAfterUnfinishedCreation(t *testing.T) {
+	whole := filepath.Join(t.TempDir(), "whole")
+	testutil.FailErr(t, "chat folder", os.Mkdir(whole, 0o700))
+	testutil.FailErr(t, "create ledger", createLedger(t.Context(), whole))
+	content, err := os.ReadFile(filepath.Join(whole, ledgerName))
+	testutil.FailErr(t, "read ledger", err)
+	unfinished := "." + ledgerName + ".0123456789abcdef.tmp"
+	for name, tc := range map[string]struct {
+		files   map[string][]byte
+		refused shell.ErrorKind
+	}{
+		"folder only":               {nil, ""},
+		"empty copy":                {map[string][]byte{unfinished: {}}, ""},
+		"part of the copy":          {map[string][]byte{unfinished: content[:len(content)/2]}, ""},
+		"whole copy, not published": {map[string][]byte{unfinished: content}, ""},
+		"published":                 {map[string][]byte{ledgerName: content}, ""},
+		"empty file":                {map[string][]byte{ledgerName: {}}, shell.Recovery},
+		"empty file and a copy":     {map[string][]byte{ledgerName: {}, unfinished: content}, shell.Recovery},
+		"empty beside a database":   {map[string][]byte{ledgerName: {}, "a.sqlite": content}, shell.Recovery},
+		"missing beside a database": {map[string][]byte{"a.sqlite": content}, shell.Unreadable},
+		"empty with a journal":      {map[string][]byte{ledgerName: {}, ledgerName + "-journal": {1}}, shell.Recovery},
+		"no database":               {map[string][]byte{ledgerName: []byte("not a database")}, shell.Recovery},
+		"cut off":                   {map[string][]byte{ledgerName: content[:len(content)/2]}, shell.Recovery},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "private")
+			testutil.FailErr(t, "chat folder", os.Mkdir(dir, 0o700))
+			for file, content := range tc.files {
+				testutil.FailErr(t, "write "+file, os.WriteFile(filepath.Join(dir, file), content, 0o600))
+			}
+			d := NewDirectory(dir, nil)
+			t.Cleanup(func() { testutil.FailErr(t, "close", d.Close()) })
+			err := openChat(t, d)
+			if tc.refused != "" {
+				if shell.Kind(err) != tc.refused {
+					t.Fatalf("%q refusal = %v, want %q", shell.Kind(err), err, tc.refused)
+				}
+				return
+			}
+			testutil.FailErr(t, "open", err)
+			testutil.FailErr(t, "save", saveIn(t.Context(), d))
+			testutil.FailErr(t, "open again", openChat(t, NewDirectory(dir, nil)))
+		})
 	}
 }
