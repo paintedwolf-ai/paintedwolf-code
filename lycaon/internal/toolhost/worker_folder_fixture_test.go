@@ -113,7 +113,7 @@ func (w *workerFolder) run(source string) string {
 	w.t.Helper()
 	outcome, _ := w.program.RunToCompletion(w.t, source)
 	if outcome.State != api.CommandProgramStateCompleted || outcome.Refusal != nil || outcome.Status != 0 {
-		w.t.Fatalf("%s: %+v refusal %+v", source, outcome, outcome.Refusal)
+		w.t.Fatalf("%s: status %d, refusal %+v, stderr %q, stdout %q: %+v", source, outcome.Status, outcome.Refusal, outcome.Stderr, outcome.Stdout, outcome)
 	}
 	return outcome.Stdout
 }
