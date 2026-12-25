@@ -224,6 +224,8 @@ def _resolve_go_tool(root, launcher, environment):
             "goversion": goversion,
             "gotoolchain": compiler,
         }
+    if shutil.which(compiler, path=environment.get("PATH", "")):
+        raise SafeProvenanceError("versioned Go executable on PATH makes toolchain selection ambiguous")
     gomodcache = local_info.get("GOMODCACHE")
     host_os = local_info.get("GOHOSTOS")
     host_arch = local_info.get("GOHOSTARCH")

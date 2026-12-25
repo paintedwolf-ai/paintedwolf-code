@@ -169,8 +169,21 @@ else:
         self.assertNotEqual(payload["current_tree"], dirty_receipt["source_tree"])
         prose.write_text(orig_prose)
 
-        # 4. Toolchain change (selected cached Go binary via GOTOOLCHAIN) invalidates reuse without network.
+        # 4. Versioned Go executable on PATH makes toolchain selection ambiguous -> unverified without executing it.
+        wrapper_marker = self.root / "versioned-go-executed"
+        versioned_wrapper = self.tools / "go1.98.0"
+        versioned_wrapper.write_text(f"#!/bin/sh\necho ran > {str(wrapper_marker)!r}\nexit 0\n")
+        versioned_wrapper.chmod(0o755)
         alt_env = {**self.env, "GOTOOLCHAIN": "go1.98.0"}
+        try:
+            code, payload, _ = self.run_compare(ref, "test:digest", "--", "./good", env=alt_env)
+            self.assertEqual(code, 2, payload)
+            self.assertIn("ambiguous", payload["reason"])
+            self.assertFalse(wrapper_marker.exists(), "versioned Go wrapper must never be executed during comparison")
+        finally:
+            versioned_wrapper.unlink(missing_ok=True)
+
+        # Without a versioned wrapper on PATH, cached Go toolchain change invalidates reuse without network.
         code, payload, _ = self.run_compare(ref, "test:digest", "--", "./good", env=alt_env)
         self.assertEqual(code, 1, payload)
         self.assertIn("actual_tools", payload["differences"])
