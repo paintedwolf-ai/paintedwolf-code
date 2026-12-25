@@ -81,7 +81,7 @@ func TestPromotionEngineRecoversInterruptedInstall(t *testing.T) {
 	engine := NewPromotionEngine(reg, nil)
 	promotion, err := engine.Create(ctx, p.ID, destination, false)
 	testutil.FailErr(t, "create promotion", err)
-	plan, rootMode, err := workspace.PlanTreeExact(ctx, promotion.SourcePath)
+	plan, rootMode, _, err := workspace.PlanTreeExact(ctx, promotion.SourcePath)
 	testutil.FailErr(t, "plan stage", err)
 	testutil.FailErr(t, "copy stage", workspace.CopyTreeExact(ctx, promotion.SourcePath, promotion.StagePath, plan, rootMode, nil))
 	digest, err := workspace.TreeSHA256(ctx, promotion.StagePath)

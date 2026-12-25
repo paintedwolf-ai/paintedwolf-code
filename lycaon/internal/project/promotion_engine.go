@@ -305,7 +305,7 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 	if err := e.restoreDestinationAfterInterruptedStage(promotion); err != nil {
 		return err
 	}
-	entries, rootMode, err := workspace.PlanTreeExact(ctx, promotion.SourcePath)
+	entries, rootMode, plannedSourceDigest, err := workspace.PlanTreeExact(ctx, promotion.SourcePath)
 	if err != nil {
 		return fmt.Errorf("plan draft workspace: %w", err)
 	}
@@ -319,25 +319,21 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 	if err := workspace.CopyTreeExact(ctx, promotion.SourcePath, promotion.StagePath, manifest.Entries, rootMode, recorder); err != nil {
 		return fmt.Errorf("stage draft workspace: %w", err)
 	}
-	sourceDigest, err := workspace.TreeSHA256(ctx, promotion.SourcePath)
-	if err != nil {
-		return fmt.Errorf("hash draft workspace: %w", err)
-	}
-	stagedSourceDigest, err := workspace.TreeSHA256(ctx, promotion.StagePath)
-	if err != nil {
-		return fmt.Errorf("hash staged workspace: %w", err)
-	}
-	if stagedSourceDigest != sourceDigest {
-		return fmt.Errorf("draft workspace changed while it was staged")
-	}
 	if promotion.InitGit {
 		if err := e.stageGitInit(ctx, promotion, state); err != nil {
 			return err
 		}
 	}
-	digest, err := workspace.TreeSHA256(ctx, promotion.StagePath)
+	digest, err := verifyRecordedPreparedCopy(ctx, promotion, state, true)
 	if err != nil {
-		return fmt.Errorf("hash staged workspace: %w", err)
+		return fmt.Errorf("verify staged workspace: %w", err)
+	}
+	sourceDigest, err := workspace.TreeSHA256(ctx, promotion.SourcePath)
+	if err != nil {
+		return fmt.Errorf("hash draft workspace: %w", err)
+	}
+	if sourceDigest != plannedSourceDigest {
+		return fmt.Errorf("draft workspace changed while it was staged")
 	}
 	if err := e.files.FlushTree(ctx, promotion.StagePath); err != nil {
 		return fmt.Errorf("flush staged workspace: %w", err)

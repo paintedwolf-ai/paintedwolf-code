@@ -25,7 +25,7 @@ func TestCopyTreeExactPreservesManifest(t *testing.T) {
 
 	wantHash, err := TreeSHA256(ctx, source)
 	testutil.FailErr(t, "hash source", err)
-	plan, rootMode, err := PlanTreeExact(ctx, source)
+	plan, rootMode, _, err := PlanTreeExact(ctx, source)
 	testutil.FailErr(t, "plan exact tree", err)
 	testutil.FailErr(t, "copy exact tree", CopyTreeExact(ctx, source, destination, plan, rootMode, nil))
 	gotHash, err := TreeSHA256(ctx, destination)
@@ -93,7 +93,7 @@ func TestCopyTreeExactErrorPreservesFilesPlacedInDestination(t *testing.T) {
 
 	errStop := errors.New("stop mid-copy")
 	theirs := filepath.Join(destination, "theirs.txt")
-	plan, rootMode, err := PlanTreeExact(t.Context(), source)
+	plan, rootMode, _, err := PlanTreeExact(t.Context(), source)
 	testutil.FailErr(t, "plan exact tree", err)
 	err = CopyTreeExact(t.Context(), source, destination, plan, rootMode, &CopyTreeRecorder{
 		AfterChunk: func(_ string, _ int64) error {
@@ -116,7 +116,7 @@ func TestCopyTreeExactEmptyPlanDoesNotRewalkSource(t *testing.T) {
 	source := filepath.Join(parent, "source")
 	destination := filepath.Join(parent, "destination")
 	testutil.FailErr(t, "create source", os.Mkdir(source, 0o700))
-	plan, rootMode, err := PlanTreeExact(t.Context(), source)
+	plan, rootMode, _, err := PlanTreeExact(t.Context(), source)
 	testutil.FailErr(t, "plan empty source", err)
 	testutil.FailErr(t, "write late file", os.WriteFile(filepath.Join(source, "late.txt"), []byte("unplanned"), 0o600))
 
@@ -132,7 +132,7 @@ func TestCopyTreeExactTempRenameNeverReplacesExistingFile(t *testing.T) {
 	destination := filepath.Join(parent, "destination")
 	testutil.FailErr(t, "create source", os.Mkdir(source, 0o700))
 	testutil.FailErr(t, "write source file", os.WriteFile(filepath.Join(source, "idea.txt"), []byte("from draft"), 0o600))
-	plan, rootMode, err := PlanTreeExact(t.Context(), source)
+	plan, rootMode, _, err := PlanTreeExact(t.Context(), source)
 	testutil.FailErr(t, "plan source", err)
 
 	occupant := filepath.Join(destination, "idea.txt")

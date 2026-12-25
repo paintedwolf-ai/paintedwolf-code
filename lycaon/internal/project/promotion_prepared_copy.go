@@ -263,8 +263,8 @@ func (e *PromotionEngine) stageGitInit(ctx context.Context, promotion *Promotion
 	if !info.IsDir() {
 		return fmt.Errorf("staged repository .git is not a directory")
 	}
-	gitEntries := []workspace.TreeEntry{{Rel: ".git", Kind: "dir"}}
-	subEntries, _, planErr := workspace.PlanTreeExact(ctx, gitDir)
+	gitEntries := []workspace.TreeEntry{{Rel: ".git", Kind: "dir", Mode: info.Mode().Perm()}}
+	subEntries, _, _, planErr := workspace.PlanTreeExact(ctx, gitDir)
 	if planErr != nil {
 		return fmt.Errorf("plan staged repository: %w", planErr)
 	}
@@ -340,7 +340,7 @@ func announceStageRemoval(ctx context.Context, promotion *Promotion, hooks *stag
 	// advance, snapshot the verified entries before setting Removing so an
 	// interrupted removal still proves every remaining entry is host-owned.
 	if _, mErr := loadStageManifest(promotion); errors.Is(mErr, os.ErrNotExist) {
-		entries, _, snapErr := workspace.PlanTreeExact(ctx, promotion.StagePath)
+		entries, _, _, snapErr := workspace.PlanTreeExact(ctx, promotion.StagePath)
 		if snapErr != nil {
 			return snapErr
 		}
@@ -386,7 +386,8 @@ func verifyPreparedCopy(ctx context.Context, promotion *Promotion) error {
 		return fmt.Errorf("read prepared workspace state: %w", stateErr)
 	}
 	if state != nil && state.Removing {
-		return verifyRecordedPreparedCopy(ctx, promotion, state)
+		_, err = verifyRecordedPreparedCopy(ctx, promotion, state, false)
+		return err
 	}
 	if promotion.ManifestSHA256 != "" {
 		digest, err := workspace.TreeSHA256(ctx, promotion.StagePath)
@@ -398,63 +399,79 @@ func verifyPreparedCopy(ctx context.Context, promotion *Promotion) error {
 		}
 		return nil
 	}
-	return verifyRecordedPreparedCopy(ctx, promotion, state)
+	_, err = verifyRecordedPreparedCopy(ctx, promotion, state, false)
+	return err
 }
 
 // verifyRecordedPreparedCopy checks StagePath against the host's own durable
 // stage manifest and state rather than the mutable draft workspace. One rule
-// holds in every phase: entries at the host-only TempName belong to the host,
-// entries at a planned name must match the plan completely, and anything else
-// is foreign.
-func verifyRecordedPreparedCopy(ctx context.Context, promotion *Promotion, state *stageState) error {
+// holds in every phase: entries at the host-only TempName belong to the host
+// (unless requireComplete is true, which demands the finished copy), entries
+// at a planned name must match the plan completely, and anything else is
+// foreign. When requireComplete is true it also verifies that every expected
+// entry is present and returns the TreeSHA256 digest computed in the same walk.
+func verifyRecordedPreparedCopy(ctx context.Context, promotion *Promotion, state *stageState, requireComplete bool) (string, error) {
 	manifest, err := loadStageManifest(promotion)
 	if errors.Is(err, os.ErrNotExist) {
-		return errPreparedCopyChanged
+		return "", errPreparedCopyChanged
 	}
 	if err != nil {
-		return fmt.Errorf("read prepared workspace plan: %w", err)
+		return "", fmt.Errorf("read prepared workspace plan: %w", err)
 	}
 	if filepath.Clean(manifest.StagePath) != filepath.Clean(promotion.StagePath) {
-		return errPreparedCopyChanged
+		return "", errPreparedCopyChanged
 	}
 	liveStageID, err := fspath.EntryIdentity(promotion.StagePath)
 	if err != nil {
-		return fmt.Errorf("identify prepared workspace: %w", err)
+		return "", fmt.Errorf("identify prepared workspace: %w", err)
 	}
 	if state != nil && state.StagePath != "" && filepath.Clean(state.StagePath) != filepath.Clean(promotion.StagePath) {
-		return errPreparedCopyChanged
+		return "", errPreparedCopyChanged
 	}
 	if state != nil && state.StageID != "" && !fspath.SameEntryAcrossRestart(state.StageID, liveStageID) {
-		return errPreparedCopyChanged
+		return "", errPreparedCopyChanged
 	}
 	stageRoot, err := os.OpenRoot(promotion.StagePath)
 	if err != nil {
-		return fmt.Errorf("open prepared workspace: %w", err)
+		return "", fmt.Errorf("open prepared workspace: %w", err)
 	}
 	defer func() { _ = stageRoot.Close() }()
 
 	// If interrupted between os.Mkdir(StagePath) and recording StageID, an
 	// announced empty StagePath holds nobody's work.
 	if state == nil || state.StageID == "" {
+		if requireComplete {
+			return "", errPreparedCopyChanged
+		}
 		empty, emptyErr := dirIsEmptyStrict(promotion.StagePath)
 		if emptyErr != nil {
-			return fmt.Errorf("read prepared workspace: %w", emptyErr)
+			return "", fmt.Errorf("read prepared workspace: %w", emptyErr)
 		}
 		if !empty {
-			return errPreparedCopyChanged
+			return "", errPreparedCopyChanged
 		}
-		return nil
+		return "", nil
+	}
+
+	var digest *workspace.TreeDigest
+	if requireComplete {
+		rootInfo, statErr := stageRoot.Stat(".")
+		if statErr != nil {
+			return "", fmt.Errorf("inspect prepared workspace root: %w", statErr)
+		}
+		digest = workspace.NewTreeDigest(rootInfo)
 	}
 
 	expected := buildExpectedStageEntries(manifest, state)
+	seen := 0
 
-	return sandbox.SurveyWalk(ctx, promotion.StagePath, sandbox.SurveyOptions{
+	err = sandbox.SurveyWalk(ctx, promotion.StagePath, sandbox.SurveyOptions{
 		IncludeHidden: true, IncludeEngineOverlay: true, IncludeVCSMetadata: true,
 	}, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
 		if err := ctx.Err(); err != nil {
 			return sandbox.SurveyStop, err
 		}
-		if isStageTempEntry(entry.Rel, state.TempName) {
+		if !requireComplete && isStageTempEntry(entry.Rel, state.TempName) {
 			return sandbox.SurveyContinue, nil
 		}
 		entryInfo, infoErr := entry.DirEntry.Info()
@@ -465,11 +482,22 @@ func verifyRecordedPreparedCopy(ctx context.Context, promotion *Promotion, state
 		if !ok {
 			return sandbox.SurveyStop, errPreparedCopyChanged
 		}
-		if err := matchRecordedStageEntry(stageRoot, filepath.FromSlash(entry.Rel), entryInfo, want); err != nil {
+		if err := matchRecordedStageEntry(stageRoot, entry.Rel, entryInfo, want, digest); err != nil {
 			return sandbox.SurveyStop, err
 		}
+		seen++
 		return sandbox.SurveyContinue, nil
 	})
+	if err != nil {
+		return "", err
+	}
+	if requireComplete {
+		if seen != len(expected) {
+			return "", errPreparedCopyChanged
+		}
+		return digest.Sum(), nil
+	}
+	return "", nil
 }
 
 func isStageTempEntry(rel, tempName string) bool {
@@ -503,11 +531,18 @@ func buildExpectedStageEntries(manifest *stageManifest, state *stageState) map[s
 	return expected
 }
 
-func matchRecordedStageEntry(stageRoot *os.Root, rel string, info os.FileInfo, want workspace.TreeEntry) error {
+func matchRecordedStageEntry(stageRoot *os.Root, slashRel string, info os.FileInfo, want workspace.TreeEntry, digest *workspace.TreeDigest) error {
+	rel := filepath.FromSlash(slashRel)
 	switch want.Kind {
 	case "dir":
 		if !info.IsDir() {
 			return errPreparedCopyChanged
+		}
+		if digest != nil {
+			if want.Mode != 0 && info.Mode().Perm() != want.Mode {
+				return errPreparedCopyChanged
+			}
+			digest.AddDir(slashRel, info)
 		}
 		return nil
 	case "symlink":
@@ -521,10 +556,34 @@ func matchRecordedStageEntry(stageRoot *os.Root, rel string, info os.FileInfo, w
 		if target != want.Target {
 			return errPreparedCopyChanged
 		}
+		if digest != nil {
+			digest.AddSymlink(slashRel, info, target)
+		}
 		return nil
 	case "file":
 		if !info.Mode().IsRegular() || info.Size() != want.Size {
 			return errPreparedCopyChanged
+		}
+		if digest != nil {
+			if want.Mode != 0 && info.Mode().Perm() != want.Mode {
+				return errPreparedCopyChanged
+			}
+			f, err := stageRoot.Open(rel)
+			if err != nil {
+				return fmt.Errorf("open prepared entry %q: %w", rel, err)
+			}
+			sum, size, err := digest.AddFile(slashRel, info, f)
+			closeErr := f.Close()
+			if err != nil {
+				return fmt.Errorf("hash prepared entry %q: %w", rel, err)
+			}
+			if closeErr != nil {
+				return fmt.Errorf("close prepared entry %q: %w", rel, closeErr)
+			}
+			if size != want.Size || sum != want.SHA256 {
+				return errPreparedCopyChanged
+			}
+			return nil
 		}
 		sum, size, err := hashRootFile(stageRoot, rel)
 		if err != nil {

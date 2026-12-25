@@ -691,7 +691,7 @@ func TestEmptyDraftUnplannedFileIsNotCopiedAndRecovers(t *testing.T) {
 			for _, entry := range entries {
 				testutil.FailErr(t, "remove draft entry", os.RemoveAll(filepath.Join(f.source, entry.Name())))
 			}
-			plan, _, err := workspace.PlanTreeExact(t.Context(), f.source)
+			plan, _, _, err := workspace.PlanTreeExact(t.Context(), f.source)
 			testutil.FailErr(t, "plan empty draft", err)
 			if len(plan) != 0 {
 				t.Fatalf("empty draft plan has %d entries, want 0", len(plan))
@@ -1043,4 +1043,60 @@ func TestPlannedNameOccupantBeforeRenameIsPreserved(t *testing.T) {
 			t.Fatalf("preserved empty .git was replaced with %d entries", len(entries))
 		}
 	})
+}
+
+func TestStageDetectsPreparedCopyCorruptionDuringGitInit(t *testing.T) {
+	for _, kind := range []string{"removes_copied_file", "modifies_copied_file"} {
+		t.Run(kind, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t)
+			_, err := reg.CancelPromotion(t.Context(), f.projectID)
+			testutil.FailErr(t, "cancel default promotion", err)
+			_, err = reg.CreatePromotion(t.Context(), f.projectID, f.destination, true)
+			testutil.FailErr(t, "create initGit promotion", err)
+
+			stage, _ := promotionPaths(f.projectID, f.destination)
+			corruptInit := func(_ context.Context, tempDir string) error {
+				testutil.FailErr(t, "create temp .git", os.MkdirAll(filepath.Join(tempDir, ".git"), 0o700))
+				testutil.FailErr(t, "write temp .git/HEAD", os.WriteFile(filepath.Join(tempDir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600))
+				copied := filepath.Join(stage, "idea.txt")
+				if kind == "removes_copied_file" {
+					return os.Remove(copied)
+				}
+				return os.WriteFile(copied, []byte("corrupted during git init"), 0o600)
+			}
+			if _, err := NewPromotionEngine(reg, corruptInit).Run(t.Context(), f.projectID); !errors.Is(err, errPreparedCopyChanged) {
+				t.Fatalf("run with %s error = %v want errPreparedCopyChanged", kind, err)
+			}
+			// Draft must remain whole and promotion must stay queued (not staged or committed).
+			draftDigest, err := workspace.TreeSHA256(t.Context(), f.source)
+			testutil.FailErr(t, "hash draft after corruption", err)
+			if draftDigest != f.digest {
+				t.Fatalf("draft digest = %q want %q", draftDigest, f.digest)
+			}
+			promo, err := f.reopen(t).GetPromotion(t.Context(), f.projectID)
+			testutil.FailErr(t, "read promotion after corruption", err)
+			if promo.Phase != PromotionQueued {
+				t.Fatalf("promotion phase = %q want queued", promo.Phase)
+			}
+
+			if kind == "modifies_copied_file" {
+				// Modified prepared copy is preserved until moved aside.
+				testutil.FailErr(t, "move modified copy aside", os.Rename(stage, filepath.Join(t.TempDir(), "aside")))
+			}
+			cleanInit := func(_ context.Context, tempDir string) error {
+				testutil.FailErr(t, "create temp .git", os.MkdirAll(filepath.Join(tempDir, ".git"), 0o700))
+				return os.WriteFile(filepath.Join(tempDir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600)
+			}
+			p, err := NewPromotionEngine(f.reopen(t), cleanInit).Run(t.Context(), f.projectID)
+			testutil.FailErr(t, "second try after "+kind, err)
+			if p.IsDraft || p.Promotion != nil {
+				t.Fatalf("saved project = %#v", p)
+			}
+			got, err := os.ReadFile(filepath.Join(f.destination, "idea.txt"))
+			testutil.FailErr(t, "read installed idea.txt", err)
+			if string(got) != "idea" {
+				t.Fatalf("installed idea.txt = %q want %q", got, "idea")
+			}
+		})
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
@@ -46,17 +47,18 @@ type CopyTreeRecorder struct {
 
 // PlanTreeExact walks source once in sorted order and captures every entry's
 // kind, permissions, symlink target, or file size and SHA-256, along with the
-// root directory permissions.
-func PlanTreeExact(ctx context.Context, source string) ([]TreeEntry, os.FileMode, error) {
+// root directory permissions and the TreeSHA256 digest of source.
+func PlanTreeExact(ctx context.Context, source string) ([]TreeEntry, os.FileMode, string, error) {
 	sourceRoot, err := os.OpenRoot(source)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
 	defer func() { _ = sourceRoot.Close() }()
 	rootInfo, err := sourceRoot.Stat(".")
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
+	digest := NewTreeDigest(rootInfo)
 	var entries []TreeEntry
 	err = sandbox.SurveyWalk(ctx, source, sandbox.SurveyOptions{
 		IncludeHidden: true, IncludeEngineOverlay: true, IncludeVCSMetadata: true,
@@ -65,7 +67,7 @@ func PlanTreeExact(ctx context.Context, source string) ([]TreeEntry, os.FileMode
 		if infoErr != nil {
 			return sandbox.SurveyContinue, infoErr
 		}
-		planned, planErr := snapshotTreeEntry(sourceRoot, entry.Rel, info)
+		planned, planErr := snapshotTreeEntry(sourceRoot, entry.Rel, info, digest)
 		if planErr != nil {
 			return sandbox.SurveyContinue, planErr
 		}
@@ -73,25 +75,32 @@ func PlanTreeExact(ctx context.Context, source string) ([]TreeEntry, os.FileMode
 		return sandbox.SurveyContinue, nil
 	})
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
-	return entries, rootInfo.Mode().Perm(), nil
+	return entries, rootInfo.Mode().Perm(), digest.Sum(), nil
 }
 
-func snapshotTreeEntry(root *os.Root, slashRel string, info os.FileInfo) (TreeEntry, error) {
+func snapshotTreeEntry(root *os.Root, slashRel string, info os.FileInfo, digest *TreeDigest) (TreeEntry, error) {
 	rel := filepath.FromSlash(slashRel)
 	perm := info.Mode().Perm()
 	switch {
 	case info.IsDir():
+		digest.AddDir(slashRel, info)
 		return TreeEntry{Rel: slashRel, Kind: "dir", Mode: perm}, nil
 	case info.Mode()&os.ModeSymlink != 0:
 		target, err := root.Readlink(rel)
 		if err != nil {
 			return TreeEntry{}, err
 		}
+		digest.AddSymlink(slashRel, info, target)
 		return TreeEntry{Rel: slashRel, Kind: "symlink", Target: target}, nil
 	case info.Mode().IsRegular():
-		sum, size, err := hashFileInRoot(root, rel)
+		f, err := root.Open(rel)
+		if err != nil {
+			return TreeEntry{}, err
+		}
+		defer func() { _ = f.Close() }()
+		sum, size, err := digest.AddFile(slashRel, info, f)
 		if err != nil {
 			return TreeEntry{}, err
 		}
@@ -99,20 +108,6 @@ func snapshotTreeEntry(root *os.Root, slashRel string, info os.FileInfo) (TreeEn
 	default:
 		return TreeEntry{}, fmt.Errorf("unsupported file type: %s", rel)
 	}
-}
-
-func hashFileInRoot(root *os.Root, rel string) (string, int64, error) {
-	f, err := root.Open(rel)
-	if err != nil {
-		return "", 0, err
-	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	n, err := io.Copy(h, f)
-	if err != nil {
-		return "", 0, err
-	}
-	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
 // CopyTreeExact copies exactly the planned entries from source into a new
@@ -384,6 +379,45 @@ func handToDrive(root *os.Root, path string) error {
 	return errors.Join(fssync.Drive(file), file.Close())
 }
 
+// TreeDigest computes the same SHA-256 digest as TreeSHA256 while a caller
+// walks a tree in SurveyWalk order, avoiding a second pass over the files.
+type TreeDigest struct {
+	h hash.Hash
+}
+
+// NewTreeDigest starts a tree digest with the root directory header.
+func NewTreeDigest(rootInfo os.FileInfo) *TreeDigest {
+	h := sha256.New()
+	writeTreeEntryHeader(h, ".", rootInfo)
+	return &TreeDigest{h: h}
+}
+
+func (d *TreeDigest) AddDir(rel string, info os.FileInfo) {
+	writeTreeEntryHeader(d.h, rel, info)
+	_, _ = d.h.Write([]byte{0})
+}
+
+func (d *TreeDigest) AddSymlink(rel string, info os.FileInfo, target string) {
+	writeTreeEntryHeader(d.h, rel, info)
+	_, _ = io.WriteString(d.h, target)
+	_, _ = d.h.Write([]byte{0})
+}
+
+func (d *TreeDigest) AddFile(rel string, info os.FileInfo, r io.Reader) (string, int64, error) {
+	writeTreeEntryHeader(d.h, rel, info)
+	fileHash := sha256.New()
+	n, err := io.Copy(io.MultiWriter(d.h, fileHash), r)
+	if err != nil {
+		return "", 0, err
+	}
+	_, _ = d.h.Write([]byte{0})
+	return hex.EncodeToString(fileHash.Sum(nil)), n, nil
+}
+
+func (d *TreeDigest) Sum() string {
+	return hex.EncodeToString(d.h.Sum(nil))
+}
+
 // TreeSHA256 hashes paths, types, permissions, symlink targets, and file bytes.
 func TreeSHA256(ctx context.Context, root string) (string, error) {
 	rootDir, err := os.OpenRoot(root)
@@ -391,12 +425,11 @@ func TreeSHA256(ctx context.Context, root string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = rootDir.Close() }()
-	h := sha256.New()
 	rootInfo, err := rootDir.Stat(".")
 	if err != nil {
 		return "", err
 	}
-	writeTreeEntryHeader(h, ".", rootInfo)
+	digest := NewTreeDigest(rootInfo)
 	err = sandbox.SurveyWalk(ctx, root, sandbox.SurveyOptions{
 		IncludeHidden: true, IncludeEngineOverlay: true, IncludeVCSMetadata: true,
 	}, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
@@ -405,20 +438,19 @@ func TreeSHA256(ctx context.Context, root string) (string, error) {
 		if err != nil {
 			return sandbox.SurveyContinue, err
 		}
-		writeTreeEntryHeader(h, rel, info)
 		switch {
 		case info.Mode()&os.ModeSymlink != 0:
 			target, err := rootDir.Readlink(rel)
 			if err != nil {
 				return sandbox.SurveyContinue, err
 			}
-			_, _ = io.WriteString(h, target)
+			digest.AddSymlink(rel, info, target)
 		case info.Mode().IsRegular():
 			file, err := rootDir.Open(rel)
 			if err != nil {
 				return sandbox.SurveyContinue, err
 			}
-			_, copyErr := io.Copy(h, file)
+			_, _, copyErr := digest.AddFile(rel, info, file)
 			closeErr := file.Close()
 			if copyErr != nil {
 				return sandbox.SurveyContinue, copyErr
@@ -426,14 +458,15 @@ func TreeSHA256(ctx context.Context, root string) (string, error) {
 			if closeErr != nil {
 				return sandbox.SurveyContinue, closeErr
 			}
+		default:
+			digest.AddDir(rel, info)
 		}
-		_, _ = h.Write([]byte{0})
 		return sandbox.SurveyContinue, nil
 	})
 	if err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return digest.Sum(), nil
 }
 
 func writeTreeEntryHeader(w io.Writer, rel string, info os.FileInfo) {
