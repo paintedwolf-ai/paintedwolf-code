@@ -1192,10 +1192,6 @@ func TestRefusedLinkedPairStaysPendingWhenMessageInsertFails(t *testing.T) {
 			if !slices.Equal(recoveredIDs, []string{row1.ID, row2.ID}) {
 				t.Fatalf("recovered IDs = %v, want [%s %s]", recoveredIDs, row1.ID, row2.ID)
 			}
-			_, err = after.Chats.Drafts.SetHold(ctx, sess.ID, 0, true)
-			testutil.FailErr(t, "hold queue to inspect recovered drafts", err)
-			testutil.FailErr(t, "load recovered queue while held", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
-
 			for i, id := range []string{row1.ID, row2.ID} {
 				stored, err := repos.Submissions.GetPromptSubmission(ctx, id)
 				testutil.FailErr(t, "read receipt after restart", err)
@@ -1203,17 +1199,31 @@ func TestRefusedLinkedPairStaysPendingWhenMessageInsertFails(t *testing.T) {
 					t.Fatalf("receipt %d status after restart = %s, want queued", i, stored.Status)
 				}
 			}
-			recovered := after.Chats.Drafts.Snapshot(sess.ID)
-			if len(recovered.QueueItems) != 2 {
-				t.Fatalf("recovered queue items = %d, want 2: %+v", len(recovered.QueueItems), recovered.QueueItems)
+			if turnCannotOpen {
+				_, err = after.Chats.Drafts.SetHold(ctx, sess.ID, 0, true)
+				testutil.FailErr(t, "hold queue to inspect recovered drafts", err)
+				testutil.FailErr(t, "load recovered queue while held", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+				recovered := after.Chats.Drafts.Snapshot(sess.ID)
+				if len(recovered.QueueItems) != 2 {
+					t.Fatalf("recovered queue items = %d, want 2: %+v", len(recovered.QueueItems), recovered.QueueItems)
+				}
+				if recovered.QueueItems[0].ID != row1.ID || recovered.QueueItems[1].ID != row2.ID {
+					t.Fatalf("recovered order = [%s, %s], want [%s, %s]",
+						recovered.QueueItems[0].ID, recovered.QueueItems[1].ID, row1.ID, row2.ID)
+				}
+				if recovered.QueueItems[0].Text != firstText || recovered.QueueItems[1].Text != secondText {
+					t.Fatalf("recovered texts = [%q, %q], want [%q, %q]",
+						recovered.QueueItems[0].Text, recovered.QueueItems[1].Text, firstText, secondText)
+				}
+				return
 			}
-			if recovered.QueueItems[0].ID != row1.ID || recovered.QueueItems[1].ID != row2.ID {
-				t.Fatalf("recovered order = [%s, %s], want [%s, %s]",
-					recovered.QueueItems[0].ID, recovered.QueueItems[1].ID, row1.ID, row2.ID)
-			}
-			if recovered.QueueItems[0].Text != firstText || recovered.QueueItems[1].Text != secondText {
-				t.Fatalf("recovered texts = [%q, %q], want [%q, %q]",
-					recovered.QueueItems[0].Text, recovered.QueueItems[1].Text, firstText, secondText)
+			// A linked pair that already opened a turn replays together on drain and keeps both texts.
+			testutil.FailErr(t, "drain recovered opened turn", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+			msgs, err = repos.Transcript.GetMessages(ctx, sess.ID)
+			testutil.FailErr(t, "read transcript after replay", err)
+			wantBody := firstText + "\n\n" + secondText
+			if len(msgs) != 1 || msgs[0].Content != wantBody {
+				t.Fatalf("messages after replay = %+v, want one message %q", msgs, wantBody)
 			}
 		})
 	}
