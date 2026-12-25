@@ -37,9 +37,8 @@ type ToolProfile struct {
 	// RecordWriteOperations lists catalog operation IDs this profile grants
 	// beside those that stand for its tools. WriteOperations has all of them.
 	RecordWriteOperations []string
-	// DenyRecordWriteOperations lists catalog operation IDs explicitly withheld
-	// from this profile (including operations translated at load from released
-	// deny_tools selectors such as handoff_*).
+	// DenyRecordWriteOperations lists the catalog operation IDs that DenyTools
+	// withholds, translated at load from released selectors such as handoff_*.
 	DenyRecordWriteOperations []string
 	CommandScope              recordrelations.CommandScope
 	RootRelations             []string
@@ -124,24 +123,23 @@ func (m *ToolMode) UnmarshalYAML(node *yaml.Node) error {
 }
 
 type toolProfileFile struct {
-	ID                        string                            `yaml:"id"`
-	Description               string                            `yaml:"description"`
-	Tools                     map[string]ToolMode               `yaml:"tools"`
-	DenyTools                 []string                          `yaml:"deny_tools"`
-	MCPDeny                   []string                          `yaml:"mcp_deny"`
-	ReadScope                 string                            `yaml:"read_scope"`
-	WriteScope                string                            `yaml:"write_scope"`
-	ReadScopes                []string                          `yaml:"read_scopes"`
-	WriteScopes               []string                          `yaml:"write_scopes"`
-	WaitConditions            []string                          `yaml:"wait_conditions"`
-	WatchConditions           []string                          `yaml:"watch_conditions"`
-	CommandEffects            []toolcontract.CommandEffectClass `yaml:"command_effects"`
-	MergeReconcileWrites      bool                              `yaml:"merge_reconcile_writes"`
-	Records                   []recordrelations.Kind            `yaml:"records"`
-	RecordWriteOperations     []string                          `yaml:"record_write_operations"`
-	DenyRecordWriteOperations []string                          `yaml:"deny_record_write_operations"`
-	CommandScope              recordrelations.CommandScope      `yaml:"command_scope"`
-	RootRelations             []string                          `yaml:"root_relations"`
+	ID                    string                            `yaml:"id"`
+	Description           string                            `yaml:"description"`
+	Tools                 map[string]ToolMode               `yaml:"tools"`
+	DenyTools             []string                          `yaml:"deny_tools"`
+	MCPDeny               []string                          `yaml:"mcp_deny"`
+	ReadScope             string                            `yaml:"read_scope"`
+	WriteScope            string                            `yaml:"write_scope"`
+	ReadScopes            []string                          `yaml:"read_scopes"`
+	WriteScopes           []string                          `yaml:"write_scopes"`
+	WaitConditions        []string                          `yaml:"wait_conditions"`
+	WatchConditions       []string                          `yaml:"watch_conditions"`
+	CommandEffects        []toolcontract.CommandEffectClass `yaml:"command_effects"`
+	MergeReconcileWrites  bool                              `yaml:"merge_reconcile_writes"`
+	Records               []recordrelations.Kind            `yaml:"records"`
+	RecordWriteOperations []string                          `yaml:"record_write_operations"`
+	CommandScope          recordrelations.CommandScope      `yaml:"command_scope"`
+	RootRelations         []string                          `yaml:"root_relations"`
 }
 
 // ParseToolProfile parses profile YAML and resolves read_scope / write_scope via scopes.
@@ -200,26 +198,24 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	// Preserve explicit empty slices ([]Kind{}) distinctly from omitted (nil).
 	records := slices.Clone(raw.Records)
 	recordWriteOps := slices.Clone(raw.RecordWriteOperations)
-	denyRecordWriteOps := slices.Clone(raw.DenyRecordWriteOperations)
 	return ToolProfile{
-		ID:                        raw.ID,
-		Description:               raw.Description,
-		Tools:                     tools,
-		StickyTools:               sticky,
-		DeferredTools:             deferred,
-		DenyTools:                 raw.DenyTools,
-		MCPDeny:                   raw.MCPDeny,
-		ReadGlobs:                 readGlobs,
-		WriteGlobs:                writeGlobs,
-		WaitConditions:            append([]string(nil), raw.WaitConditions...),
-		WatchConditions:           append([]string(nil), raw.WatchConditions...),
-		CommandEffects:            effects,
-		MergeReconcileWrites:      raw.MergeReconcileWrites,
-		Records:                   records,
-		RecordWriteOperations:     recordWriteOps,
-		DenyRecordWriteOperations: denyRecordWriteOps,
-		CommandScope:              raw.CommandScope,
-		RootRelations:             append([]string(nil), raw.RootRelations...),
+		ID:                    raw.ID,
+		Description:           raw.Description,
+		Tools:                 tools,
+		StickyTools:           sticky,
+		DeferredTools:         deferred,
+		DenyTools:             raw.DenyTools,
+		MCPDeny:               raw.MCPDeny,
+		ReadGlobs:             readGlobs,
+		WriteGlobs:            writeGlobs,
+		WaitConditions:        append([]string(nil), raw.WaitConditions...),
+		WatchConditions:       append([]string(nil), raw.WatchConditions...),
+		CommandEffects:        effects,
+		MergeReconcileWrites:  raw.MergeReconcileWrites,
+		Records:               records,
+		RecordWriteOperations: recordWriteOps,
+		CommandScope:          raw.CommandScope,
+		RootRelations:         append([]string(nil), raw.RootRelations...),
 	}, nil
 }
 

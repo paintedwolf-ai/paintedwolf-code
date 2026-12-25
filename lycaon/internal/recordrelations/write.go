@@ -347,7 +347,7 @@ func ResolveReleasedToolOperations(
 	relations []Relation,
 	inventory []string,
 	retiredLookup func(string) (toolcontract.Retirement, bool),
-) (validOps map[string]bool, toolToOps map[string][]string, err error) {
+) (map[string][]string, error) {
 	if len(inventory) == 0 {
 		inventory = toolcontract.ReleasedV102ToolInventory()
 	}
@@ -359,7 +359,7 @@ func ResolveReleasedToolOperations(
 		inInventory[name] = true
 	}
 
-	validOps = map[string]bool{}
+	validOps := map[string]bool{}
 	direct := map[string][]string{}
 	for _, rel := range relations {
 		if rel.Write == nil {
@@ -370,7 +370,7 @@ func ResolveReleasedToolOperations(
 			for _, rawTool := range op.ReleasedTools {
 				tool := strings.TrimSpace(rawTool)
 				if tool == "" || !inInventory[tool] {
-					return nil, nil, fmt.Errorf("record relation %s operation %s: released_tools entry %q is not in the frozen released tool inventory", rel.Name, op.ID, rawTool)
+					return nil, fmt.Errorf("record relation %s operation %s: released_tools entry %q is not in the frozen released tool inventory", rel.Name, op.ID, rawTool)
 				}
 				if !slices.Contains(direct[tool], op.ID) {
 					direct[tool] = append(direct[tool], op.ID)
@@ -382,7 +382,7 @@ func ResolveReleasedToolOperations(
 		sort.Strings(direct[tool])
 	}
 
-	toolToOps = make(map[string][]string, len(direct))
+	toolToOps := make(map[string][]string, len(direct))
 	for _, name := range inventory {
 		directOps := direct[name]
 		ret, retired := retiredLookup(name)
@@ -398,7 +398,7 @@ func ResolveReleasedToolOperations(
 		if hasExplicitPermOps {
 			for _, opID := range ret.PermissionOperations {
 				if !validOps[opID] {
-					return nil, nil, fmt.Errorf("released tool %q declares unknown permission operation %q", name, opID)
+					return nil, fmt.Errorf("released tool %q declares unknown permission operation %q", name, opID)
 				}
 				if !slices.Contains(retOps, opID) {
 					retOps = append(retOps, opID)
@@ -419,7 +419,7 @@ func ResolveReleasedToolOperations(
 		// Reject conflicting declarations when both ReleasedTools and retirement
 		// metadata declare operation mappings for the same released tool.
 		if len(directOps) > 0 && (hasExplicitPermOps || len(retOps) > 0) && !slices.Equal(directOps, retOps) {
-			return nil, nil, fmt.Errorf("released tool %q has conflicting operation mappings: catalog released_tools=%v vs retirement=%v", name, directOps, retOps)
+			return nil, fmt.Errorf("released tool %q has conflicting operation mappings: catalog released_tools=%v vs retirement=%v", name, directOps, retOps)
 		}
 		switch {
 		case len(retOps) > 0:
@@ -428,7 +428,7 @@ func ResolveReleasedToolOperations(
 			toolToOps[name] = slices.Clone(directOps)
 		}
 	}
-	return validOps, toolToOps, nil
+	return toolToOps, nil
 }
 
 // alwaysHostColumns are authority, identity, state, provenance and reach

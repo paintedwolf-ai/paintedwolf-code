@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -38,7 +36,6 @@ func TestAProfileGrantsTheWritesOfItsTools(t *testing.T) {
 		{"tools:\n  worker_*: sticky\n", []string{stop}},
 		{"tools:\n  task: sticky\n  worker_cancel: sticky\nrecord_write_operations: [workers.results_ahead]\n", []string{start, ahead, stop}},
 		{"tools:\n  task: sticky\n  worker_cancel: sticky\ndeny_tools: [task]\n", []string{stop}},
-		{"tools:\n  task: sticky\n  worker_cancel: sticky\ndeny_record_write_operations: [workers.stop]\n", []string{start}},
 	}
 	granted := func(live ToolProfile, frozen *ToolProfile) []string {
 		return slices.Sorted(maps.Keys(ProfileReach(live, frozen, nil, nil, recordrelations.Topology{}).WriteOperations))
@@ -60,13 +57,7 @@ func TestAProfileGrantsTheWritesOfItsTools(t *testing.T) {
 	}
 }
 
-func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("testdata", "v1.0.2", "overlay_retired_denials.yaml"))
-	testutil.FailErr(t, "read v1.0.2 overlay fixture", err)
-
-	ov, err := ParseRecordsOverlay(raw)
-	testutil.FailErr(t, "ParseRecordsOverlay", err)
-
+func TestReleasedV102SelectorExpansionAndCatalogJoin(t *testing.T) {
 	base, err := ParseToolProfile([]byte("id: worker_base\ntools:\n  command: sticky\n  record_finding: sticky\n  delegate_dispatch: sticky\n  complete_leg: sticky\n"), PathScopeRegistry{})
 	testutil.FailErr(t, "ParseToolProfile", err)
 
@@ -94,17 +85,19 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 		},
 	)
 
-	// v1.0.2 overlay expands handoff_* strictly against the frozen v1.0.2 inventory
+	// Released denials expand handoff_* strictly against the frozen v1.0.2 inventory
 	// and joins to validated catalog operation IDs: removes path_reservations.* and
 	// workers.insert while retaining deliveries.insert and shared_findings.insert.
-	narrowed, err := NarrowProfileRecordsWithCatalog(base, ov, nil, catalog, toolcontract.Retired)
-	testutil.FailErr(t, "NarrowProfileRecordsWithCatalog", err)
+	denied, _, err := TranslateReleasedSelectors([]string{"delegate_dispatch", "delegate_status", "handoff_*"}, nil, catalog, toolcontract.Retired)
+	testutil.FailErr(t, "TranslateReleasedSelectors", err)
 	wantDenied := []string{"path_reservations.release", "path_reservations.reserve", "workers.insert"}
-	if !slices.Equal(narrowed.DenyRecordWriteOperations, wantDenied) {
-		t.Fatalf("DenyRecordWriteOperations = %v, want %v", narrowed.DenyRecordWriteOperations, wantDenied)
+	if !slices.Equal(denied, wantDenied) {
+		t.Fatalf("denied operations = %v, want %v", denied, wantDenied)
 	}
+	narrowed := base
+	narrowed.DenyRecordWriteOperations = denied
 
-	// Frozen vs live reach: live profile cannot widen operations lost in frozen overlay snapshot.
+	// Frozen vs live reach: live profile cannot widen operations lost in the frozen snapshot.
 	b := NewBoundary(Config{}, []ToolProfile{narrowed})
 	ctx := WithSessionID(context.Background(), "s1")
 	frozenCtx, err := b.WithToolProfileSnapshot(ctx, "worker_base")
@@ -115,10 +108,10 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 		t.Fatal("RecordsReach returned !ok")
 	}
 	if got := slices.Collect(maps.Keys(reach.WriteOperations)); !slices.Equal(got, []string{"shared_findings.insert"}) {
-		t.Fatalf("frozen overlay leaves %v, want only shared_findings.insert", got)
+		t.Fatalf("the frozen denials leave %v, want only shared_findings.insert", got)
 	}
 	if got := narrowed.writeOperations(catalog); !got["deliveries.insert"] || got["path_reservations.reserve"] || got["workers.insert"] {
-		t.Fatalf("overlay leaves %v of the fixture catalog", got)
+		t.Fatalf("the denials leave %v of the fixture catalog", got)
 	}
 
 	// Frozen v1.0.2 inventory excludes post-v1.0.2 preview tools from wildcard expansion.
@@ -149,7 +142,7 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 		}
 		return toolcontract.Retired(name)
 	}
-	if _, _, err := recordrelations.ResolveReleasedToolOperations(catalog, nil, conflictLookup); err == nil {
+	if _, err := recordrelations.ResolveReleasedToolOperations(catalog, nil, conflictLookup); err == nil {
 		t.Fatal("ResolveReleasedToolOperations accepted conflicting released_tools vs retirement mapping")
 	}
 
@@ -164,7 +157,7 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 			}},
 		},
 	}}
-	if _, _, err := recordrelations.ResolveReleasedToolOperations(unknownToolCat, nil, toolcontract.Retired); err == nil {
+	if _, err := recordrelations.ResolveReleasedToolOperations(unknownToolCat, nil, toolcontract.Retired); err == nil {
 		t.Fatal("ResolveReleasedToolOperations accepted unknown released_tools name")
 	}
 
@@ -197,18 +190,9 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 			return toolcontract.Retirement{}, false
 		},
 	)
-	var transErr *OverlayTranslationError
-	if !errors.As(err, &transErr) || transErr.Reason != OverlayErrMissingSuccessor {
-		t.Fatalf("unmapped command successor err = %v, want *OverlayTranslationError(%s)", err, OverlayErrMissingSuccessor)
-	}
-
-	// Unknown selector and unknown operation ID must fail closed.
-	_, err = NarrowProfileRecords(base, RecordsOverlay{DenyTools: []string{"nonexistent_glob_*"}})
-	if !errors.As(err, &transErr) || transErr.Reason != OverlayErrUnknownSelector {
-		t.Fatalf("unknown glob err = %v, want *OverlayTranslationError(%s)", err, OverlayErrUnknownSelector)
-	}
-	if _, err := NarrowProfileRecords(base, RecordsOverlay{DenyRecordWriteOperations: []string{"speculative.unshipped_op"}}); err == nil {
-		t.Fatal("NarrowProfileRecords accepted speculative unshipped operation ID")
+	var transErr *ReleasedDenialError
+	if !errors.As(err, &transErr) || transErr.Reason != DenialMissingSuccessor {
+		t.Fatalf("unmapped command successor err = %v, want *ReleasedDenialError(%s)", err, DenialMissingSuccessor)
 	}
 }
 
@@ -239,34 +223,20 @@ func TestAnInstalledProfileNamesWhatItDenies(t *testing.T) {
 	}
 	for _, unknown := range []string{"no_such_tool", "no_such_*"} {
 		_, err := load("pytest, " + unknown)
-		var refused *OverlayTranslationError
-		if !errors.As(err, &refused) || refused.Selector != unknown || refused.Reason != OverlayErrUnknownSelector {
+		var refused *ReleasedDenialError
+		if !errors.As(err, &refused) || refused.Selector != unknown || refused.Reason != DenialUnknownSelector {
 			t.Errorf("deny %s = %v, want it named as unknown", unknown, err)
 		}
 	}
-	profiles, err := load("pytest, task")
-	testutil.FailErr(t, "load profiles", err)
-	if len(profiles) != 1 || !profiles[0].ToolDenied("pytest") {
-		t.Fatalf("profiles = %+v, want the installed one", profiles)
-	}
-	if got := slices.Collect(maps.Keys(profiles[0].WriteOperations())); !slices.Equal(got, []string{"workers.stop"}) {
-		t.Errorf("writes = %v, want only the stop that worker_cancel stands for", got)
-	}
-}
-
-// What an overlay lists and a profile does not have is not added, and the rest
-// of the list still holds.
-func TestRecordsOverlayOnlyNarrows(t *testing.T) {
-	base, err := ParseToolProfile([]byte("id: narrow_base\nrecords: [session, coordination]\ntools:\n  task: sticky\n  worker_cancel: sticky\n"), PathScopeRegistry{})
-	testutil.FailErr(t, "ParseToolProfile", err)
-	overlay, err := ParseRecordsOverlay([]byte("records: [coordination, root]\nrecord_write_operations: [workers.stop, shared_findings.insert]\n"))
-	testutil.FailErr(t, "ParseRecordsOverlay", err)
-	narrowed, err := NarrowProfileRecords(base, overlay)
-	testutil.FailErr(t, "NarrowProfileRecords", err)
-	if !slices.Equal(narrowed.Records, []recordrelations.Kind{recordrelations.CoordinationKind}) {
-		t.Errorf("records = %v, want what both have", narrowed.Records)
-	}
-	if got := slices.Collect(maps.Keys(narrowed.WriteOperations())); !slices.Equal(got, []string{"workers.stop"}) {
-		t.Errorf("writes = %v, want what both have", got)
+	// A retired tool's denial withholds what stands for it now.
+	for _, denied := range []string{"task", "delegate_dispatch"} {
+		profiles, err := load("pytest, " + denied)
+		testutil.FailErr(t, "load profiles", err)
+		if len(profiles) != 1 || !profiles[0].ToolDenied("pytest") {
+			t.Fatalf("profiles = %+v, want the installed one", profiles)
+		}
+		if got := slices.Collect(maps.Keys(profiles[0].WriteOperations())); !slices.Equal(got, []string{"workers.stop"}) {
+			t.Errorf("deny %s leaves %v, want only the stop that worker_cancel stands for", denied, got)
+		}
 	}
 }

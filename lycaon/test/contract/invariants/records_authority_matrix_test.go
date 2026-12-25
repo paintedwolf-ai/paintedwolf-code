@@ -2,11 +2,8 @@ package invariants_test
 
 import (
 	"context"
-	"errors"
 	"maps"
-	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -418,8 +415,8 @@ func namedOperation(rel recordrelations.Relation, form recordrelations.WriteForm
 }
 
 // TestAuthorityMatrixW1CatalogSweep sweeps every compiled relation from
-// recordrelations.All() × every bundled profile + v1.0.2 released overlay
-// profile × every topology × every write form × columns × contexts × modes
+// recordrelations.All() × every bundled profile + one with a released
+// denial × every topology × every write form × columns × contexts × modes
 // (including Ask mode and denied coordination rule) against the independent
 // oracle.
 func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
@@ -428,15 +425,14 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 	bundled, err := sandbox.LoadToolProfiles()
 	contractcheck.FailErr(t, "LoadToolProfiles", err)
 
-	ovRaw, err := os.ReadFile(filepath.Join(contractcheck.RepoRoot(t),
-		"lycaon", "internal", "sandbox", "testdata", "v1.0.2", "overlay_retired_denials.yaml"))
-	contractcheck.FailErr(t, "read v1.0.2 overlay fixture", err)
-	ov, err := sandbox.ParseRecordsOverlay(ovRaw)
-	contractcheck.FailErr(t, "ParseRecordsOverlay", err)
-	coordinator := bundled[slices.IndexFunc(bundled, func(p sandbox.ToolProfile) bool { return p.ID == "coordinator" })]
-	narrowedProfile, err := sandbox.NarrowProfileRecords(coordinator, ov)
-	contractcheck.FailErr(t, "NarrowProfileRecords", err)
-	narrowedProfile.ID = coordinator.ID + "_v102_overlay"
+	denied, unknown, err := sandbox.TranslateReleasedSelectors([]string{"delegate_dispatch"}, nil, nil, nil)
+	contractcheck.FailErr(t, "TranslateReleasedSelectors", err)
+	if len(denied) == 0 || len(unknown) != 0 {
+		t.Fatalf("a denied delegate_dispatch withholds %v, unknown %v", denied, unknown)
+	}
+	narrowedProfile := bundled[slices.IndexFunc(bundled, func(p sandbox.ToolProfile) bool { return p.ID == "coordinator" })]
+	narrowedProfile.ID += "_released_denials"
+	narrowedProfile.DenyRecordWriteOperations = denied
 
 	profiles := append(slices.Clone(bundled), narrowedProfile)
 	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
