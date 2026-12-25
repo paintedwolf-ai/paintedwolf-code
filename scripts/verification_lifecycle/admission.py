@@ -16,7 +16,7 @@ from pathlib import Path
 import time
 
 import verification_resources as resources
-from verification_lifecycle.grants import allocated, minimum
+from verification_lifecycle.grants import allocated, minimum, phase_spec
 from verification_lifecycle.thinmint import scheduler_revision
 
 MAX_REQUESTS = 32
@@ -77,6 +77,20 @@ def host_memory_mib():
 def batch_limit():
     """Return the active batch ceiling for one admission decision."""
     return DEFAULT_MAX_ACTIVE_BATCHES
+
+
+def serial_phase_admission(spec):
+    """Return a single-worker admission spec for a proven serial preparation or finalization phase."""
+    return phase_spec(spec, serial=True)
+
+
+def ran_at_full_width(entry):
+    """Return True when a reservation was not narrowed below its requested maximum width."""
+    requested = entry.get("requested_max")
+    admitted = entry.get("admitted_workers")
+    if requested is None or admitted is None:
+        return True
+    return admitted >= requested
 
 
 def effective_operation_resources(operation):

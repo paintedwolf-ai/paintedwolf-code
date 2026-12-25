@@ -9,7 +9,7 @@ import uuid
 from ci_policy.resources import race_worker_cap
 from verification_health import owner_identity
 from verification_lifecycle.go_flags import go_flags
-from verification_lifecycle.grants import allocated, minimum, useful_width
+from verification_lifecycle.grants import allocated, minimum, phase_spec
 from verification_lifecycle.terminal import UNSETTLED, retained
 from verification_history import estimate, package_durations, read_history
 from verification_plan import stage_key
@@ -156,9 +156,7 @@ def demand(spec, requested):
 
 
 def bounded_profile(spec, environment, flags):
-    if "floor" in spec and (dedicated_host() or go_flags(environment, flags).fixed_width):
-        return {k: v for k, v in spec.items() if k != "floor"}
-    return spec
+    return phase_spec(spec, fixed=dedicated_host() or go_flags(environment, flags).fixed_width)
 
 
 def stage_profile(queue, stage, catalog, requested, environment, packages=None):
@@ -169,8 +167,7 @@ def stage_profile(queue, stage, catalog, requested, environment, packages=None):
     workers = demand(spec, requested)
     env = bounded_environment(go_stage_environment(environment, workers, packages, False), workers)
     history = package_durations(queue, stage_key(stage))
-    width = useful_width(workers, packages, env, history)
-    return {**spec, "workers": min(workers, max(spec["floor"], width))}
+    return phase_spec(spec, workers, packages=packages, bounds=env, durations=history)
 
 
 def combine(specs):
