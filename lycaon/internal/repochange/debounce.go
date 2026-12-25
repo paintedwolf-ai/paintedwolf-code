@@ -3,6 +3,7 @@ package repochange
 import (
 	"cmp"
 	"context"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -466,6 +467,41 @@ func (d *debouncer) pendingChangesAfterByKey(key string, since Epoch, currentEpo
 		return live, nil, false
 	}
 	return live, out, true
+}
+
+// delivering reports whether a change of key that may touch the directory rel
+// is pending or running. Changes accepted without a burst name no paths here,
+// so they count for every directory.
+func (d *debouncer) delivering(key, rel string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var elsewhere []uint64
+	for ent := range d.active {
+		if ent.root == key && !ent.touches(rel) {
+			elsewhere = append(elsewhere, ent.firstEpoch.Value)
+		}
+	}
+	return d.bus.epochs.delivering(key, elsewhere)
+}
+
+// touches reports whether the burst may change the directory rel.
+func (ent *debounceEntry) touches(rel string) bool {
+	if rel == "." || len(ent.changes)+len(ent.after) > maxPendingInspectPaths {
+		return true
+	}
+	for _, reports := range []map[reportedPath]WorktreeChangeKind{ent.changes, ent.after} {
+		for report := range reports {
+			if report.path == "." || filepath.IsAbs(report.path) {
+				return true
+			}
+			_, below := relWithinRoot(rel, report.path)
+			_, above := relWithinRoot(report.path, rel)
+			if below || above {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // retire seals new bursts and settles every accepted delivery.
