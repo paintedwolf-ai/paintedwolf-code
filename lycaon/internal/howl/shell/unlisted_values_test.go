@@ -91,8 +91,8 @@ func TestUnlistedValueExplainsTheEmptyAnswer(t *testing.T) {
 	readers.Messages = seededRecordReaders().Messages
 	for query, reported := range map[string]bool{
 		"SELECT body FROM messages WHERE role = 'model'":                                                     true,
+		"SELECT body FROM messages WHERE role == 'model'":                                                    true,
 		"SELECT body FROM messages WHERE 'model' = role":                                                     true,
-		"SELECT body FROM messages WHERE role IS 'model'":                                                    true,
 		"SELECT body FROM messages WHERE role IN ('model', 'human')":                                         true,
 		"SELECT m.body FROM messages m JOIN costs c ON c.part = m.body WHERE m.role = 'model'":               true,
 		"SELECT body FROM messages WHERE role = 'assistant'":                                                 false,
@@ -118,27 +118,41 @@ func TestUnlistedValueParameterMustCompareToColumn(t *testing.T) {
 	calls := 0
 	readers := countingReaders(&calls)
 	readers.Messages = seededRecordReaders().Messages
-	runWithParam := func(query string) []UnlistedValue {
+	runWithParam := func(query string, params Parameters) []UnlistedValue {
 		t.Helper()
 		h := graphHost(t)
 		h.records = readers
-		result, err := Run(t.Context(), Invocation{
-			Args:        []string{recordsPath, "-cmd", ".param set :r model", query},
+		reader, err := OpenReader(t.Context(), Invocation{
+			Args:        []string{recordsPath},
 			Broker:      creditRecordsHost{testHost: h, readers: readers},
 			Budget:      h,
 			OperationID: "unlisted-param",
-			Stdout:      io.Discard,
-			Stderr:      io.Discard,
 		})
+		if err != nil {
+			t.Fatalf("open reader: %v", err)
+		}
+		defer func() { _ = reader.Close() }()
+		cur, err := reader.Execute(query, params)
 		if err != nil {
 			t.Fatalf("%s: %v", query, err)
 		}
-		return result.UnlistedValues
+		for cur.Next() {
+		}
+		if err := cur.Err(); err != nil {
+			t.Fatalf("%s cursor: %v", query, err)
+		}
+		if err := cur.Close(); err != nil {
+			t.Fatalf("%s close: %v", query, err)
+		}
+		return reader.UnlistedValues()
 	}
-	if found := runWithParam("SELECT body FROM messages WHERE role = :r"); len(found) != 1 || found[0].Column != "role" {
-		t.Fatalf("direct parameter comparison reported %+v, want role", found)
+	if found := runWithParam("SELECT body FROM messages WHERE role = ?", Parameters{Positional: []any{"model"}}); len(found) != 1 || found[0].Column != "role" {
+		t.Fatalf("direct positional parameter reported %+v, want role", found)
 	}
-	if found := runWithParam("SELECT :r, body FROM messages WHERE role = lower('MODEL')"); len(found) != 0 {
+	if found := runWithParam("SELECT body FROM messages WHERE role = :r", Parameters{Named: map[string]any{"r": "model"}}); len(found) != 1 || found[0].Column != "role" {
+		t.Fatalf("direct named parameter reported %+v, want role", found)
+	}
+	if found := runWithParam("SELECT :r, body FROM messages WHERE role = lower('MODEL')", Parameters{Named: map[string]any{"r": "model"}}); len(found) != 0 {
 		t.Fatalf("parameter in SELECT list reported %+v, want none", found)
 	}
 }
