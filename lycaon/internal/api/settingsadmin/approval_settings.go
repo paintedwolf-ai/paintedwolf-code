@@ -1,7 +1,6 @@
 package settingsadmin
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
