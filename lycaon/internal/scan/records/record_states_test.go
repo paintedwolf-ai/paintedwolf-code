@@ -277,8 +277,8 @@ func TestNoScanRelationHidesAMissingResult(t *testing.T) {
 }
 
 // Once a pass has a result from every scanner selected today, nothing that came
-// before leaves a gap, except that a run's accounting lacks what its own scan
-// failed to find.
+// before leaves a gap, except that a run's accounting lacks what the pass of
+// its own scans failed to find.
 func TestACompletePassEndsEveryEarlierGap(t *testing.T) {
 	const complete, failed = api.CodeScanStatusComplete, api.CodeScanStatusFailed
 	first := answerScan("scan-0", "pass-0", "opengrep").CreatedAt
@@ -319,10 +319,72 @@ func TestACompletePassEndsEveryEarlierGap(t *testing.T) {
 				} {
 					_, res, err := recordtest.Query(t.Context(), readers, strings.Contains(sql, "scan_status"), sql)
 					testutil.FailErr(t, sql, err)
-					// The run still lacks the findings of its own scan that failed.
-					lacks := run == ownScans && strings.Contains(sql, "scan_accounting") && len(scans) > 0 && scans[0].ScannerID == "opengrep"
+					// The pass of the run's own scans still has no result of opengrep.
+					lacks := run == ownScans && strings.Contains(sql, "scan_accounting") && len(scans) > 0
 					if res.IncompleteEvidence != lacks {
 						t.Errorf("%s, then a pass that %s, run with %s: %s lacks %v, want a gap %v", before, how, run, sql, res.Coverage, lacks)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Every relation tells the same about one history, also when a pass took a scan
+// over from an earlier one and a workflow run holds only that scan.
+func TestEveryRelationAgreesAboutOneHistory(t *testing.T) {
+	const unwanted, ok, failed, running, waiting, never = "unwanted", "ok", "failed", "running", "waiting", "never began"
+	first := answerScan("scan-0", "pass-1", "opengrep").CreatedAt
+	at := func(id, passID, scanner string, status api.CodeScanStatus, hour int) api.CodeScan {
+		s := answerScan(id, passID, scanner)
+		s.Status, s.CreatedAt = status, first.Add(time.Duration(hour)*time.Hour)
+		return s
+	}
+	only, both := []string{"opengrep"}, []string{"opengrep", "gitleaks"}
+	older := at("older", "pass-1", "opengrep", api.CodeScanStatusComplete, 1)
+	for gitleaks, want := range map[string]recordrelations.IncompleteReason{
+		unwanted: "", ok: "", failed: recordrelations.ReasonNotCompleted, never: recordrelations.ReasonNotCompleted,
+		running: recordrelations.ReasonSettling, waiting: recordrelations.ReasonSettling,
+	} {
+		for how, opengrep := range map[string]api.CodeScan{"took the scan over": older, "scanned again": at("again", "pass-2", "opengrep", api.CodeScanStatusComplete, 5)} {
+			second := answerPass{"pass-2", "settled", both, []api.CodeScan{opengrep}}
+			switch gitleaks {
+			case unwanted:
+				second.wanted = only
+			case running, waiting:
+				second.state = "running"
+			}
+			if status, scanned := map[string]api.CodeScanStatus{ok: api.CodeScanStatusComplete, failed: api.CodeScanStatusFailed, running: api.CodeScanStatusRunning}[gitleaks]; scanned {
+				second.scans = append(second.scans, at("leaks", "pass-2", "gitleaks", status, 5))
+			}
+			passes := []answerPass{second, {"pass-1", "settled", only, []api.CodeScan{older}}}
+			for _, repaired := range []bool{false, true} {
+				lacks := want
+				if repaired {
+					if second.state == "running" {
+						continue
+					}
+					lacks = ""
+					passes = slices.Insert(passes, 0, answerPass{"pass-3", "settled", both, []api.CodeScan{opengrep, at("leaks-3", "pass-3", "gitleaks", api.CodeScanStatusComplete, 9)}})
+				}
+				for run, inRun := range map[string][]api.CodeScan{"one scan": {opengrep}, "every scan": second.scans} {
+					provider := answerProvider(inRun, passes...)
+					stored := provider.Passes.(*stubPassStore).passes
+					for i := range stored {
+						stored[i].StartedAt = first.Add(time.Duration(4*(len(stored)-1-i)) * time.Hour).Format(time.RFC3339)
+					}
+					inventory, err := runAccounting{scans: inRun}.RunInventory(t.Context(), "", scanfindings.InventoryScope{RootPath: answerRoot})
+					testutil.FailErr(t, "revision", err)
+					readers := answerReaders(provider, allPaths)
+					for _, sql := range []string{
+						"SELECT count(*) FROM scan_findings", "SELECT count(*) FROM scan_groups", "SELECT count(*) FROM scan_coverage",
+						"SELECT count(finding_count) FROM scan_totals_for_pass('" + passes[0].id + "')",
+						"SELECT count(open_count) FROM scan_status WHERE pass_id = '" + passes[0].id + "'",
+						"SELECT count(*) FROM scan_accounting('', '" + inventory.Revision + "')",
+					} {
+						recordtest.CheckAnswers(t, readers, strings.Contains(sql, "scan_status"), []recordtest.Answer{{
+							State: fmt.Sprintf("a pass that %s, gitleaks %s, repaired %t, run with %s", how, gitleaks, repaired, run), SQL: sql, Rows: 1, Lacks: lacks,
+						}})
 					}
 				}
 			}

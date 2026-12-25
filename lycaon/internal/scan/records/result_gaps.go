@@ -47,16 +47,18 @@ func (p *Provider) folderGaps(ctx context.Context, scope RootScope, passes []sca
 	return gaps, nil
 }
 
-// runGaps reports what the answer about a workflow run's scans lacks. A run
-// that did not scan the folder as a whole rests on the folder's own scans.
+// runGaps reports what the answer about a workflow run's scans lacks: what the
+// passes these scans answer did not establish. A run that did not scan the
+// folder as a whole rests on the folder's own scans.
 func (p *Provider) runGaps(ctx context.Context, scope RootScope, cache *statementScopeCache, scans []api.CodeScan) ([]recordrelations.Incomplete, error) {
 	passes, _, err := p.statementPasses(ctx, scope, cache)
 	if err != nil {
 		return nil, err
 	}
-	own := slices.DeleteFunc(slices.Clone(passes), func(pass scanbase.PassRecord) bool {
-		return !slices.ContainsFunc(scans, func(s api.CodeScan) bool { return s.AssessmentID == pass.PassID })
-	})
+	own, scans, err := p.passWork(ctx, scope, passes, scans)
+	if err != nil {
+		return nil, err
+	}
 	work, err := p.owedWork(ctx, scope, own, scans)
 	if err != nil {
 		return nil, err
@@ -79,6 +81,54 @@ func (p *Provider) runGaps(ctx context.Context, scope RootScope, cache *statemen
 		}
 	}
 	return gaps, nil
+}
+
+// passWork returns the folder's passes that the scans answer, and all scans of
+// these passes. Each scan names the newest pass it answers, as in the folder's
+// listing, and none when it ran outside every pass.
+func (p *Provider) passWork(ctx context.Context, scope RootScope, passes []scanbase.PassRecord, scans []api.CodeScan) ([]scanbase.PassRecord, []api.CodeScan, error) {
+	if len(passes) == 0 {
+		return nil, scans, nil
+	}
+	answered := func(s api.CodeScan) ([]scanbase.PassRecord, error) {
+		ids, err := p.Passes.PassIDsForScan(ctx, s.ID)
+		return slices.DeleteFunc(slices.Clone(passes), func(pass scanbase.PassRecord) bool { return !slices.Contains(ids, pass.PassID) }), err
+	}
+	work := slices.Clone(scans)
+	var own []scanbase.PassRecord
+	for _, s := range scans {
+		answers, err := answered(s)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, pass := range answers {
+			if slices.ContainsFunc(own, func(known scanbase.PassRecord) bool { return known.PassID == pass.PassID }) {
+				continue
+			}
+			own = append(own, pass)
+			recorded, err := p.Passes.PassScans(ctx, pass.PassID)
+			if err != nil {
+				return nil, nil, err
+			}
+			recorded, _ = scanfindings.InventoryScope{RootPath: scope.CanonicalPath}.Scans(recorded)
+			for _, other := range recorded {
+				if !slices.ContainsFunc(work, func(known api.CodeScan) bool { return known.ID == other.ID }) {
+					work = append(work, other)
+				}
+			}
+		}
+	}
+	for i := range work {
+		answers, err := answered(work[i])
+		if err != nil {
+			return nil, nil, err
+		}
+		work[i].AssessmentID = ""
+		if len(answers) > 0 {
+			work[i].AssessmentID = answers[0].PassID
+		}
+	}
+	return own, work, nil
 }
 
 // owedWork is what today's answer about the folder rests on: its scans, dated
