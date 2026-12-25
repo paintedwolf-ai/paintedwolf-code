@@ -236,6 +236,10 @@ func writeOnlyColumns(schema Schema, unread []archlint.Finding, passes []*pass) 
 		reads.mark(slices.Compact(named), fragments[pkg])
 	}
 
+	inSchema := map[string]bool{}
+	for _, t := range schema.Tables {
+		inSchema[strings.ToLower(t.Name)] = true
+	}
 	known := map[string]bool{}
 	for _, f := range unread {
 		known[strings.ToLower(f.Key)] = true
@@ -243,7 +247,9 @@ func writeOnlyColumns(schema Schema, unread []archlint.Finding, passes []*pass) 
 	for text := range texts {
 		statements(text.text, func(_ int, statement string) {
 			if m := renameTable.FindStringSubmatch(statement); m != nil {
-				known[strings.ToLower(m[1])] = true
+				if name := strings.ToLower(m[1]); !inSchema[name] {
+					known[name] = true
+				}
 			}
 		})
 	}
