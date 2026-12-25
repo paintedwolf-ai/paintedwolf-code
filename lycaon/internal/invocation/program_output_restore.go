@@ -2,7 +2,6 @@ package invocation
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,7 +34,7 @@ func (r *ProgramOutputRetention) Restore(ctx context.Context) error {
 		return fmt.Errorf("output recovery query admission returned no lease")
 	}
 	defer scratch()
-	tx, err := beginOutputRead(ctx, r.recorder.database)
+	tx, err := db.BeginReadSnapshot(ctx, r.recorder.database)
 	if err != nil {
 		return err
 	}
@@ -81,13 +80,6 @@ func (r *ProgramOutputRetention) Restore(ctx context.Context) error {
 	}
 	r.ready = true
 	return nil
-}
-
-func beginOutputRead(ctx context.Context, database db.Handle) (*sql.Tx, error) {
-	if reader, ok := database.(db.ReadHandle); ok {
-		return reader.BeginReadTx(ctx)
-	}
-	return database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 }
 
 func (r *ProgramOutputRetention) restoreBody(ctx context.Context, claim, initiating, encoded string) error {

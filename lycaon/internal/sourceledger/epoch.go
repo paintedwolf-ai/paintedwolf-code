@@ -126,7 +126,7 @@ func (s *History) QueryRootEffects(ctx context.Context, q RootEffectsQuery) (Roo
 	if s == nil || s.sqlDB == nil {
 		return RootEffectsSnapshot{}, fmt.Errorf("ledger not configured")
 	}
-	tx, err := s.sqlDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.BeginReadSnapshot(ctx, s.sqlDB)
 	if err != nil {
 		return RootEffectsSnapshot{}, err
 	}
@@ -257,7 +257,7 @@ func (s *History) IsVersionVisibleOnBranch(
 	if s == nil || s.sqlDB == nil {
 		return false, fmt.Errorf("ledger not configured")
 	}
-	tx, err := s.sqlDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.BeginReadSnapshot(ctx, s.sqlDB)
 	if err != nil {
 		return false, err
 	}

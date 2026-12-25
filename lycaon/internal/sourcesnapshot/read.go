@@ -53,13 +53,7 @@ func (s *Store) open(ctx context.Context, id string) (*snapshotView, error) {
 }
 
 func (s *Store) load(ctx context.Context, id string) (Snapshot, []string, error) {
-	var tx *sql.Tx
-	var err error
-	if reader, ok := s.db.(db.ReadHandle); ok {
-		tx, err = reader.BeginReadTx(ctx)
-	} else {
-		tx, err = s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	}
+	tx, err := db.BeginReadSnapshot(ctx, s.db)
 	if err != nil {
 		return Snapshot{}, nil, err
 	}

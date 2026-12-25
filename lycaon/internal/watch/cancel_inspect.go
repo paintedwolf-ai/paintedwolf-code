@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"strings"
 	"time"
@@ -96,7 +97,7 @@ func (s *Store) Inspect(ctx context.Context, owner Owner, handle string) (Inspec
 	if !s.Configured() {
 		return InspectView{}, fmt.Errorf("watch store is not configured")
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.BeginReadSnapshot(ctx, s.db)
 	if err != nil {
 		return InspectView{}, err
 	}

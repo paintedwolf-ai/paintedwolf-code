@@ -18,6 +18,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/readiness"
 	"github.com/lycaon/lycaon/internal/watchkind"
 )
@@ -354,7 +355,7 @@ func readinessCursorKeys(altIdx int) (armedKey, epKey string) {
 }
 
 func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscriber, cond awaitstore.Condition, out probeOutcome) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.BeginReadSnapshot(ctx, s.db)
 	if err != nil {
 		return false, err
 	}

@@ -15,10 +15,16 @@ var queryRules = []invariants.Invariant{
 	{Name: "err-no-rows-is-matched-with-errors-is", Claim: "Code matches sql.ErrNoRows through a wrapper-aware check.", Anchors: []invariants.Anchor{noRowsDoor}, Check: errNoRowsMatchedWithErrorsIs},
 	{Name: "production-sql-uses-context-apis", Claim: "Database query and execution calls carry request context.", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: productionSQLUsesContextAPIs},
 	{Name: "no-sql-string-interpolation", Claim: "SQL parameters use placeholders instead of format interpolation.", Anchors: []invariants.Anchor{invariants.Func("internal/db", "INPlaceholders")}, Check: noSQLStringInterpolation},
+	{Name: "read-snapshots-begin-on-the-readers", Claim: "A read snapshot of the store begins through db.BeginReadSnapshot, which leaves the single writer connection free.", Anchors: []invariants.Anchor{readSnapshotDoor}, Exempt: []invariants.Exemption{
+		{Key: "internal/db/store.go:BeginReadSnapshot", Reason: "serves a handle that has no reader pool"},
+	}, Check: readSnapshotsBeginOnTheReaders},
 	{Name: "store-layer-has-no-hand-written-sql", Claim: "Store packages access SQL through generated query methods.", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: storeLayerHasNoHandWrittenSQL},
 }
 
-var noRowsDoor = invariants.Func("internal/db", "IsNoRows")
+var (
+	noRowsDoor       = invariants.Func("internal/db", "IsNoRows")
+	readSnapshotDoor = invariants.Func("internal/db", "BeginReadSnapshot")
+)
 
 // production lists the production Go of internal/ outside sqlc output.
 func production(r *invariants.Run) []*invariants.GoFile {
@@ -78,6 +84,19 @@ func isErrNoRows(r *invariants.Run, f *invariants.GoFile, expr ast.Expr, target 
 		}
 	}, target)
 	return matched
+}
+
+// Store.BeginTx takes the one writer connection, for a read-only transaction too.
+func readSnapshotsBeginOnTheReaders(r *invariants.Run) {
+	const db = "github.com/lycaon/lycaon/internal/db"
+	begin := []invariants.Identity{{Pkg: db, Recv: "Handle", Name: "BeginTx"}, {Pkg: db, Recv: "Store", Name: "BeginTx"}}
+	for _, f := range production(r) {
+		r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a method value begins no transaction"), func(call *ast.CallExpr, _ invariants.Identity) {
+			r.RefsTo(f, r.Argument(call, 1), func(ref invariants.Reference) {
+				r.ReportAt(call.Pos(), f.Site(call.Pos()), "begins a read on the store's writer; use db.BeginReadSnapshot")
+			}, invariants.Identity{Pkg: "database/sql", Name: "TxOptions"})
+		}, begin...)
+	}
 }
 
 // DB and Tx take query text. A prepared Stmt takes only bound values.

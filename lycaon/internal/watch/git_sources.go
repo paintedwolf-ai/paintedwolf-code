@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/git"
 )
 
@@ -105,7 +106,7 @@ func regMatchesRootDir(reg Registration, cleanDir string) bool {
 }
 
 func reconcileSourceWatchByID(s *Store, ctx context.Context, watchID string) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.BeginReadSnapshot(ctx, s.db)
 	if err != nil {
 		return false, err
 	}

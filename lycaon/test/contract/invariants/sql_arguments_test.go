@@ -81,6 +81,23 @@ const query = "SELECT 1"
 func probe(tx *sql.Tx, generated string) { (*sql.Tx).ExecContext(tx, nil, $) }
 `, "query", "generated", 4, stores,
 		},
+		"read snapshot": {
+			"read-snapshots-begin-on-the-readers", "internal/call/read.go",
+			`package call
+import "database/sql"
+import "github.com/lycaon/lycaon/internal/db"
+var _ sql.TxOptions
+func probe(store db.Handle) { store.BeginTx(nil, $) }
+`, "&sql.TxOptions{ReadOnly: true}", "nil", 5, map[string]string{
+				"lycaon/internal/db/store.go": `package db
+import "database/sql"
+type Handle interface { BeginTx(any, *sql.TxOptions) (*sql.Tx, error) }
+type Store struct{}
+func (Store) BeginTx(any, *sql.TxOptions) (*sql.Tx, error) { return nil, nil }
+func BeginReadSnapshot() {}
+`,
+			},
+		},
 		"store receiver": {
 			store, "internal/call/query.go",
 			`package call

@@ -2,7 +2,6 @@ package hitl
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -119,13 +118,7 @@ func (s nativeAuthorityReader) read(ctx context.Context, state toolcontract.Revi
 	if state == nil {
 		return restoredAuthority{}, nil, fmt.Errorf("%s: native authority admission is not configured", source.name)
 	}
-	var tx *sql.Tx
-	var err error
-	if reader, ok := s.db.(db.ReadHandle); ok {
-		tx, err = reader.BeginReadTx(ctx)
-	} else {
-		tx, err = s.db.BeginTx(ctx, nil)
-	}
+	tx, err := db.BeginReadSnapshot(ctx, s.db)
 	if err != nil {
 		return restoredAuthority{}, nil, err
 	}

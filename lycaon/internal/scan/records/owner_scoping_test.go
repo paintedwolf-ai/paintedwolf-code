@@ -434,7 +434,9 @@ func TestScopedScansAreReadWithoutTheWriter(t *testing.T) {
 	readAll := func(ctx context.Context, when string) {
 		t.Helper()
 		scans, _, err := sqlStore.FullPasses.ListScopedScans(ctx, "proj-r", "root-r", "inc-1", "/repo/reads", 10, false)
-		testutil.FailErr(t, "list scans "+when, err)
+		if err != nil {
+			t.Fatalf("list scans %s: %v (%v)", when, err, context.Cause(ctx))
+		}
 		listed := map[string]string{}
 		for _, scan := range scans {
 			listed[scan.ID] = scan.AssessmentID
@@ -444,7 +446,9 @@ func TestScopedScansAreReadWithoutTheWriter(t *testing.T) {
 		}
 		for scanID, passID := range want {
 			got, visible, err := sqlStore.FullPasses.ResolveScanPassForScope(ctx, "proj-r", "root-r", "inc-1", "/repo/reads", scanID)
-			testutil.FailErr(t, "look up a scan "+when, err)
+			if err != nil {
+				t.Fatalf("look up a scan %s: %v (%v)", when, err, context.Cause(ctx))
+			}
 			if !visible || got != passID {
 				t.Fatalf("pass of %s %s = (%q, %v), want (%q, true)", scanID, when, got, visible, passID)
 			}
@@ -476,6 +480,44 @@ func TestScopedScansAreReadWithoutTheWriter(t *testing.T) {
 		t.Fatalf("audit = %v, recorded failure = %v, want a recorded failure", err, store.Failure())
 	}
 	readAll(ctx, "after a store failure")
+}
+
+// joiningStore lets a scan join a pass before the second query that reads the
+// store outside a transaction.
+type joiningStore struct {
+	*db.Store
+	join    func()
+	queries int
+}
+
+func (s *joiningStore) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if s.queries++; s.queries == 2 {
+		s.join()
+	}
+	return s.Store.QueryContext(ctx, query, args...)
+}
+
+// A lookup finds a scan that joins its pass meanwhile: the scan is in no pass or in
+// that one, never absent from both.
+func TestAScanThatJoinsAPassStaysVisible(t *testing.T) {
+	ctx := t.Context()
+	store := testdbfixture.Open(t, "scan_joins.db")
+	seed := scanbase.NewSQLStore(store)
+	t0 := time.Date(2026, 12, 22, 5, 0, 0, 0, time.UTC)
+	scanID := seedCompletedScan(t, ctx, seed, "/repo/joins", "opengrep", "fp-joins", "rule.joins")
+	testutil.FailErr(t, "insert pass", seed.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID: "pass-joins", CanonicalPath: "/repo/joins", Scanners: []string{"opengrep"},
+		Trigger: api.ScanTriggerManual, RequestedAt: t0, StartOrder: 1,
+		RequiredRoots: []scanbase.RequiredRoot{{RootID: "root-j", Incarnation: "inc-1", ProjectID: "proj-j", CanonicalPath: "/repo/joins"}},
+	}))
+	passes := scanbase.NewSQLStore(&joiningStore{Store: store, join: func() {
+		bindScanToPass(t, ctx, store, "pass-joins", "/repo/joins", scanID, t0)
+	}}).FullPasses
+	passID, visible, err := passes.ResolveScanPassForScope(ctx, "proj-j", "root-j", "inc-1", "/repo/joins", scanID)
+	testutil.FailErr(t, "look up the scan", err)
+	if !visible {
+		t.Fatalf("scan %s is in pass %q and not visible", scanID, passID)
+	}
 }
 
 // TestResolveScanPassForScopeBoundedWorkStructuredMetrics proves via real

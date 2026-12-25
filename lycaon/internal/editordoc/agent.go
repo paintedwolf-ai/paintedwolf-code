@@ -2,7 +2,6 @@ package editordoc
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -96,12 +95,7 @@ func (s *Service) DirtyDraftsForRoot(ctx context.Context, projectID string, bran
 		return DirtyRootDrafts{}, err
 	}
 	targetBranch := p.BranchForRoot(rootID)
-	var tx *sql.Tx
-	if reader, ok := s.store.db.(storedb.ReadHandle); ok {
-		tx, err = reader.BeginReadTx(ctx)
-	} else {
-		tx, err = s.store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	}
+	tx, err := storedb.BeginReadSnapshot(ctx, s.store.db)
 	if err != nil {
 		return DirtyRootDrafts{}, err
 	}

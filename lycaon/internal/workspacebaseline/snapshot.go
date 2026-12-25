@@ -3,7 +3,6 @@ package workspacebaseline
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 )
@@ -51,7 +51,7 @@ func (s *Store) CaptureTrunkSnapshot(ctx context.Context, projectID string) (*So
 	if projectID == "" {
 		return nil, nil
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.BeginReadSnapshot(ctx, s.db)
 	if err != nil {
 		return nil, fmt.Errorf("begin trunk snapshot tx: %w", err)
 	}
