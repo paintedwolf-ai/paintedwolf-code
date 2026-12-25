@@ -2,6 +2,7 @@ package processcontrol
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability/watchdiag"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -107,61 +109,96 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		Code:         completion.ProgramStop.Code,
 		Report:       digest,
 	}
-	observed, err := m.recordReport(ctx, completion.SessionID, fact, completion.FinishedAt, publishedAt, completion.ExitObservation.Observed())
-	if err != nil {
-		return
-	}
-	observeProcessReportDelivery(completion.SessionID, handle, occID, completion.ToolCallID, publishedAt)
+	unread := err != nil && !errors.Is(err, store.ErrSessionNotFound)
+	published := false
+	m.recordOrHold(ctx, completion.SessionID, fact, func(ctx context.Context) error {
+		if unread {
+			var err error
+			if sess, err = m.store.Get(ctx, completion.SessionID); err != nil {
+				return err
+			}
+		}
+		observed, err := m.recordReport(ctx, completion.SessionID, fact, completion.FinishedAt, publishedAt, completion.ExitObservation.Observed())
+		if err != nil {
+			return err
+		}
+		if !published {
+			published = true
+			observePublishedReport(ctx, completion, fact, publishedAt)
+		}
+		return m.announceCompletion(ctx, completion, fact, observed, sess != nil && sess.IsWorkerChild())
+	})
+}
+
+func observePublishedReport(ctx context.Context, completion bgprocess.Completion, fact watch.ProcessCompletionFact, publishedAt time.Time) {
+	observeProcessReportDelivery(completion.SessionID, fact.Handle, fact.OccurrenceID, completion.ToolCallID, publishedAt)
 	awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
 		SessionID:  completion.SessionID,
 		ToolCallID: completion.ToolCallID,
-		Handle:     handle,
+		Handle:     fact.Handle,
 		Tool:       completion.OriginTool,
 		Phase:      "process_report_published",
 		Outcome:    string(completion.TerminationReason),
 		RecordedAt: publishedAt,
 	})
+}
+
+// announceCompletion tells the waits, watches or the session itself that a
+// command's report is stored. One of them tells it, so who does is settled
+// before anything is said; an error leaves that open.
+func (m *Service) announceCompletion(ctx context.Context, completion bgprocess.Completion, fact watch.ProcessCompletionFact, observed, isWorker bool) error {
+	handle, occID := fact.Handle, fact.OccurrenceID
 	env := anchor.Envelope{
 		Subject:                 handle,
-		CommandCompletionDigest: digest,
+		CommandCompletionDigest: fact.Report,
 	}
 	if completion.ExitObservation != nil {
 		env.CommandExitObservation = completion.ExitObservation
 	}
 
 	if m.waits != nil && m.nudges != nil && m.waits.SessionSleepingOnProcess(completion.SessionID, completion.Handle) {
-		m.claimDirectProcessWait(ctx, completion.SessionID, occID, handle, fact)
-		if m.nudgeProcessWait(ctx, completion.SessionID, completion.Handle, anchor.ProcessFinished, env) {
-			return
+		if err := m.claimDirectProcessWait(ctx, completion.SessionID, occID, handle); err != nil {
+			return err
+		}
+		_, watchErr := m.watches.RecordProcessCompletion(ctx, completion.SessionID, fact)
+		if m.nudgeProcessWait(ctx, completion.SessionID, completion.Handle, anchor.ProcessFinished, env) || watchErr != nil {
+			return watchErr
 		}
 	}
 
 	if m.watches != nil {
-		pres, _ := m.watches.RecordProcessCompletion(ctx, completion.SessionID, fact)
+		pres, err := m.watches.RecordProcessCompletion(ctx, completion.SessionID, fact)
 		if pres.TransferredKick {
 			m.dropQueuedProcessKick(completion.SessionID, handle)
+		}
+		if err != nil {
+			return err
 		}
 		if pres.Claimed {
 			completion.ExitObservation.Observe()
 			m.observe(ctx, completion.SessionID, handle)
-			return
+			return nil
 		}
 	}
 
 	// A stop reports the exit, not refusals the job met before it.
 	stoppedQuietly := completion.TerminationReason == bgprocess.TerminationStoppedByAgent && completion.UnshownRefusals == 0
 	if stoppedQuietly || observed || completion.ExitObservation.Observed() {
-		return
+		return nil
 	}
-	if sess == nil || !sess.IsWorkerChild() {
+	if !isWorker {
 		if m.watches != nil {
 			dec, err := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(completion.SessionID), occID, watch.ClaimFallbackKick, false, "")
-			if err == nil && !dec.Granted {
-				return
+			if err != nil {
+				return err
+			}
+			if !dec.Granted {
+				return nil
 			}
 		}
 		m.Guidance.Emit(ctx, completion.SessionID, anchor.ProcessFinished, env)
 	}
+	return nil
 }
 
 func observeProcessReportDelivery(sessionID, handle, occID, evidenceRef string, publishedAt time.Time) {
@@ -198,15 +235,15 @@ func observeProcessReportDelivery(sessionID, handle, occID, evidenceRef string, 
 	})
 }
 
-func (m *Service) claimDirectProcessWait(ctx context.Context, sessionID, occID, handle string, fact watch.ProcessCompletionFact) {
+func (m *Service) claimDirectProcessWait(ctx context.Context, sessionID, occID, handle string) error {
 	if m.watches == nil {
-		return
+		return nil
 	}
-	dec, _ := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(sessionID), occID, watch.ClaimDirectWait, true, "direct_wait:"+handle)
+	dec, err := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(sessionID), occID, watch.ClaimDirectWait, true, "direct_wait:"+handle)
 	if dec.TransferredKick {
 		m.dropQueuedProcessKick(sessionID, handle)
 	}
-	_, _ = m.watches.RecordProcessCompletion(ctx, sessionID, fact)
+	return err
 }
 
 func (m *Service) dropQueuedProcessKick(sessionID, handle string) {

@@ -3,6 +3,7 @@ import { LycaonApiError } from "../api/http.ts";
 import { watchTimerSchedule } from "./watch-timer-schedule.ts";
 import type {
   StandingWatch,
+  UncheckedWatchCondition,
   WatchCalendarSchedule,
   WatchCondition,
   WatchRun,
@@ -203,6 +204,16 @@ export function formatStandingStateLabel(
     case "completed":
       return "Completed";
   }
+}
+
+const UNCHECKED_REASON = {
+  git_unavailable: "Git isn't responding for this folder.",
+  worker_layout_unreadable: "The worker's record of its folders can't be read.",
+} as const satisfies Record<UncheckedWatchCondition["reason"], string>;
+
+export function formatUncheckedCondition(condition: UncheckedWatchCondition): string {
+  const what = condition.kind === WATCH_CONDITION_KIND.GIT_REF ? "branch changes" : "file changes";
+  return `Can't watch for ${what}. ${UNCHECKED_REASON[condition.reason]}`;
 }
 
 export function formatWatchRunStatus(status: WatchRun["status"], reservedAt?: string): string {

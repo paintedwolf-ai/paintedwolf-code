@@ -37,11 +37,7 @@ func replayProducerFacts(ctx context.Context, s *Store, reg Registration) error 
 		if len(extractDecisionStatusMap(reg.Cursors)) == 0 {
 			return nil
 		}
-		snap, ok, err := lookupCoordinatorState(s, ctx, reg.Owner.SessionID)
-		if err != nil || !ok {
-			return err
-		}
-		return reconcileDecisionStatus(ctx, s, reg, snap)
+		return closeAnsweredDecisions(ctx, s, reg.Owner.SessionID, reg.WatchID)
 	}
 	if expiredAgent(reg, s.clock.Now()) {
 		return expireWatch(ctx, s, reg.WatchID, s.clock.Now())
@@ -128,22 +124,7 @@ func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, sna
 			}
 		}
 	}
-	return reconcileDecisionStatus(ctx, s, reg, snap)
-}
-
-func reconcileDecisionStatus(ctx context.Context, s *Store, reg Registration, snap WorkerWatchStateSnapshot) error {
-	open := make(map[string]bool)
-	for _, decision := range snap.OpenDecisions {
-		open[nonEmptyHandle(decision.WorkerHandle, decision.JobID)] = true
-	}
-	for handle, status := range extractDecisionStatusMap(reg.Cursors) {
-		if status == decisionStatusOpen && !open[handle] {
-			if err := closeDecisionStatus(ctx, s, reg.Owner.SessionID, reg.WatchID, handle, decisionStatusClosed); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return closeAnsweredDecisions(ctx, s, reg.Owner.SessionID, reg.WatchID)
 }
 
 func readRegistrationReceipt(ctx context.Context, s *Store, watchID string) (RegisterReceipt, error) {

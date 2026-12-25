@@ -1154,6 +1154,50 @@ func (q *Queries) ListMergeApplyingWorkerJobIDs(ctx context.Context) ([]string, 
 	return items, nil
 }
 
+const listParkedWorkerWaits = `-- name: ListParkedWorkerWaits :many
+SELECT wl.id, wl.session_id, w.id AS worker_job_id, wl.conditions_json
+FROM wait_leases wl
+JOIN worker_jobs w ON w.id = wl.worker_job_id
+WHERE wl.status = 'armed' AND w.status = 'waiting'
+ORDER BY wl.id
+`
+
+type ListParkedWorkerWaitsRow struct {
+	ID             string `json:"id"`
+	SessionID      string `json:"session_id"`
+	WorkerJobID    string `json:"worker_job_id"`
+	ConditionsJson string `json:"conditions_json"`
+}
+
+// The armed waits of jobs that are parked on them. A job still running is not parked yet.
+func (q *Queries) ListParkedWorkerWaits(ctx context.Context) ([]ListParkedWorkerWaitsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listParkedWorkerWaits)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListParkedWorkerWaitsRow
+	for rows.Next() {
+		var i ListParkedWorkerWaitsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.WorkerJobID,
+			&i.ConditionsJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingOverlayWorkerJobs = `-- name: ListPendingOverlayWorkerJobs :many
 SELECT id, parent_session_id FROM worker_jobs
 WHERE status = 'complete' AND merge_status = 'pending'
@@ -1406,8 +1450,8 @@ func (q *Queries) ListProjectWorkerJobs(ctx context.Context, arg ListProjectWork
 	return items, nil
 }
 
-const listReadyWaitingWorkerJobIDs = `-- name: ListReadyWaitingWorkerJobIDs :many
-SELECT DISTINCT wl.worker_job_id
+const listReadyWaitingWorkerJobs = `-- name: ListReadyWaitingWorkerJobs :many
+SELECT DISTINCT w.id AS worker_job_id, wl.session_id
 FROM wait_leases wl
 JOIN worker_jobs w ON w.id = wl.worker_job_id
 WHERE wl.status IN (
@@ -1417,22 +1461,27 @@ WHERE wl.status IN (
 )
   AND wl.resume_delivered_at IS NULL
   AND w.status = 'waiting'
-ORDER BY wl.worker_job_id
+ORDER BY w.id
 `
 
-func (q *Queries) ListReadyWaitingWorkerJobIDs(ctx context.Context) ([]sql.NullString, error) {
-	rows, err := q.db.QueryContext(ctx, listReadyWaitingWorkerJobIDs)
+type ListReadyWaitingWorkerJobsRow struct {
+	WorkerJobID string `json:"worker_job_id"`
+	SessionID   string `json:"session_id"`
+}
+
+func (q *Queries) ListReadyWaitingWorkerJobs(ctx context.Context) ([]ListReadyWaitingWorkerJobsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listReadyWaitingWorkerJobs)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []sql.NullString
+	var items []ListReadyWaitingWorkerJobsRow
 	for rows.Next() {
-		var worker_job_id sql.NullString
-		if err := rows.Scan(&worker_job_id); err != nil {
+		var i ListReadyWaitingWorkerJobsRow
+		if err := rows.Scan(&i.WorkerJobID, &i.SessionID); err != nil {
 			return nil, err
 		}
-		items = append(items, worker_job_id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

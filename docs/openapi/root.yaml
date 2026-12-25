@@ -1763,6 +1763,8 @@ components:
       $ref: components/schemas/watches.yaml#/components/schemas/StandingWatchOrigin
     AgentStandingDraft:
       $ref: components/schemas/watches.yaml#/components/schemas/AgentStandingDraft
+    UncheckedWatchCondition:
+      $ref: components/schemas/watches.yaml#/components/schemas/UncheckedWatchCondition
     OverlappingStandingWatch:
       $ref: components/schemas/watches.yaml#/components/schemas/OverlappingStandingWatch
     AgentWatchReceipt:

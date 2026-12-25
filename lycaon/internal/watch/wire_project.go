@@ -371,7 +371,7 @@ func ReceiptToWire(reg Registration, cancelRec *CancelReceipt, latestMatch *Reco
 
 // AgentWatchToWire projects a session or job watch registration to its OpenAPI DTO.
 func AgentWatchToWire(ctx context.Context, s *Store, reg Registration) (wire.AgentWatch, error) {
-	item, err := projectAgentWatch(ctx, s.db, reg)
+	item, err := projectAgentWatch(ctx, s, s.db, reg)
 	if err != nil || reg.Standing == nil || reg.Lifecycle.State != StateLive {
 		return item, err
 	}
@@ -390,7 +390,7 @@ func AgentWatchToWire(ctx context.Context, s *Store, reg Registration) (wire.Age
 	return item, nil
 }
 
-func projectAgentWatch(ctx context.Context, q db.DBTX, reg Registration) (wire.AgentWatch, error) {
+func projectAgentWatch(ctx context.Context, s *Store, q db.DBTX, reg Registration) (wire.AgentWatch, error) {
 	conds := make([]wire.WatchCondition, len(reg.Conditions))
 	for i, c := range reg.Conditions {
 		conds[i] = ConditionToWire(c)
@@ -411,34 +411,39 @@ func projectAgentWatch(ctx context.Context, q db.DBTX, reg Registration) (wire.A
 	if err != nil {
 		return wire.AgentWatch{}, err
 	}
+	var unchecked []wire.UncheckedWatchCondition
+	for _, c := range s.unchecked.of(reg.WatchID) {
+		unchecked = append(unchecked, wire.UncheckedWatchCondition{Kind: wire.WatchConditionKind(c.Kind), Reason: string(c.Reason)})
+	}
 	finalRec := ReceiptToWire(reg, cRec, mRec, recAt)
 	rev := reg.Lifecycle.Revision
 	if rev <= 0 {
 		rev = 1
 	}
 	return wire.AgentWatch{
-		WatchID:          reg.WatchID,
-		Handle:           reg.Handle,
-		OwnerKind:        string(reg.Owner.Kind),
-		ProjectID:        reg.Owner.ProjectID,
-		SessionID:        reg.Owner.SessionID,
-		WorkerID:         reg.Owner.WorkerJobID,
-		SourceProcessID:  reg.DerivedCommandHandle,
-		Label:            "",
-		Conditions:       conds,
-		ConditionSummary: SummarizeConditions(reg.Conditions, tz),
-		Delivery:         string(reg.Lifecycle.Delivery),
-		Repeat:           reg.Lifecycle.Repeat,
-		Derived:          reg.DerivedCommandHandle != "",
-		Keepable:         IsAgentWatchKeepable(reg),
-		State:            string(reg.Lifecycle.State),
-		TerminalOutcome:  string(reg.Lifecycle.Outcome),
-		StandingDraft:    draft,
-		FinalReceipt:     finalRec,
-		Revision:         rev,
-		ExpiresAt:        reg.Lifecycle.ExpiresAt.UTC(),
-		CreatedAt:        reg.CreatedAt.UTC(),
-		UpdatedAt:        reg.UpdatedAt.UTC(),
+		WatchID:             reg.WatchID,
+		Handle:              reg.Handle,
+		OwnerKind:           string(reg.Owner.Kind),
+		ProjectID:           reg.Owner.ProjectID,
+		SessionID:           reg.Owner.SessionID,
+		WorkerID:            reg.Owner.WorkerJobID,
+		SourceProcessID:     reg.DerivedCommandHandle,
+		Label:               "",
+		Conditions:          conds,
+		ConditionSummary:    SummarizeConditions(reg.Conditions, tz),
+		UncheckedConditions: unchecked,
+		Delivery:            string(reg.Lifecycle.Delivery),
+		Repeat:              reg.Lifecycle.Repeat,
+		Derived:             reg.DerivedCommandHandle != "",
+		Keepable:            IsAgentWatchKeepable(reg),
+		State:               string(reg.Lifecycle.State),
+		TerminalOutcome:     string(reg.Lifecycle.Outcome),
+		StandingDraft:       draft,
+		FinalReceipt:        finalRec,
+		Revision:            rev,
+		ExpiresAt:           reg.Lifecycle.ExpiresAt.UTC(),
+		CreatedAt:           reg.CreatedAt.UTC(),
+		UpdatedAt:           reg.UpdatedAt.UTC(),
 	}, nil
 }
 
@@ -546,7 +551,7 @@ func BuildWatchEventTx(ctx context.Context, s *Store, tx *sql.Tx, projectID, ses
 		}, nil
 	}
 	if reg != nil {
-		aw, err := projectAgentWatch(ctx, tx, *reg)
+		aw, err := projectAgentWatch(ctx, s, tx, *reg)
 		if err != nil {
 			return wire.WatchEvent{}, err
 		}

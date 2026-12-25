@@ -220,7 +220,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	parked, err := r.Parking.ParkProgram(callCtx, e.callTC, tools.ProgramPark{
 		ProgramID: programID, Reason: reason,
 		Claim:     claim,
-		Interrupt: func(ctx context.Context) string { return r.interruptProgram(ctx, run, ending) },
+		Interrupt: func(ctx context.Context) tools.ProgramReceipt { return r.interruptProgram(ctx, run, ending) },
 	})
 	if err != nil {
 		e.park.release()
@@ -263,9 +263,9 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 }
 
 // interruptProgram stops a parked program at its waiting statement and
-// returns its result. A program that does not unwind within the grace is
+// returns how it ended. A program that does not unwind within the grace is
 // reported from its receipts.
-func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, ending *programEnding) string {
+func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, ending *programEnding) tools.ProgramReceipt {
 	r.Supervisor.Interrupt(run.root.Identity.ProgramID)
 	expired := make(chan struct{})
 	stop := r.clock().AfterFunc(interruptGrace, func() { close(expired) })
@@ -273,16 +273,20 @@ func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, 
 	select {
 	case <-ending.done:
 		if content, err := ending.content(); err == nil {
-			return content
+			return tools.ProgramReceipt{State: ending.settlement.outcome.State, Result: content}
 		}
 	case <-ctx.Done():
 	case <-expired:
 	}
-	result, err := r.ReceiptResult(context.WithoutCancel(ctx), run.tc.Identity.SessionID, run.root.Identity.ProgramID)
+	receipt, err := r.ReceiptResult(context.WithoutCancel(ctx), run.tc.Identity.SessionID, run.root.Identity.ProgramID)
 	if err != nil {
-		return ""
+		slog.WarnContext(ctx, "how an interrupted program ended cannot be read", "program_id", run.root.Identity.ProgramID, "error", err)
+		return tools.ProgramReceipt{}
 	}
-	return result
+	if receipt.State == api.CommandProgramStateRunning || receipt.State == api.CommandProgramStateWaiting {
+		receipt.State = api.CommandProgramStateInterrupted
+	}
+	return receipt
 }
 
 func (r *ProgramRuntime) recordDetachedSettlement(ctx context.Context, run *programRun, ending *programEnding) {
@@ -323,24 +327,27 @@ func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink,
 	})
 }
 
-// ReceiptResult is a program's result as its durable receipts record it, for
+// ReceiptResult is how a program ended as its durable receipts record it, for
 // a program whose live result the host no longer holds, such as one a restart
-// interrupted.
-func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID string) (string, error) {
+// interrupted. A program without receipts returns tools.ErrProgramUnreported.
+func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID string) (tools.ProgramReceipt, error) {
 	if r == nil || r.Recorder == nil {
-		return "", fmt.Errorf("command program runtime is not configured")
+		return tools.ProgramReceipt{}, fmt.Errorf("%w: command program runtime is not configured", tools.ErrProgramUnreported)
 	}
 	projection, err := r.Recorder.ProjectProgram(ctx, sessionID, programID, receiptNonzeroExecutions)
+	if errors.Is(err, invocation.ErrProgramNotFound) {
+		return tools.ProgramReceipt{}, fmt.Errorf("%w: %w", tools.ErrProgramUnreported, err)
+	}
 	if err != nil {
-		return "", err
+		return tools.ProgramReceipt{}, err
 	}
 	if projection.Program.State == api.CommandProgramStateCompleted {
 		pending, err := r.Recorder.ProgramPublicationPending(ctx, sessionID, programID)
 		if err != nil {
-			return "", err
+			return tools.ProgramReceipt{}, err
 		}
 		if pending {
-			return "", fmt.Errorf("command program %s output publication is pending", programID)
+			return tools.ProgramReceipt{State: api.CommandProgramStateCompleted}, nil
 		}
 	}
 	outcome := ProgramOutcome{
@@ -352,7 +359,7 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 	for _, child := range projection.Nonzero {
 		observed, err := projectNonzeroExecution(programID, child)
 		if err != nil {
-			return "", err
+			return tools.ProgramReceipt{}, err
 		}
 		outcome.NonzeroExecutions = append(outcome.NonzeroExecutions, observed)
 	}
@@ -375,7 +382,7 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 		outcome.StopCode = policycode.ToolOwnerInterrupted.String()
 	}
 	content, err := literaljson.Marshal(outcome)
-	return string(content), err
+	return tools.ProgramReceipt{State: outcome.State, Result: string(content)}, err
 }
 
 // finish evaluates, settles and projects the program's terminal facts.

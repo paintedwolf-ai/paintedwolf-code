@@ -66,25 +66,31 @@ func releaseWatchReservationsTx(ctx context.Context, tx *sql.Tx, reg Registratio
 }
 
 func filterFinalReceipt(ctx context.Context, s *Store, reg Registration, r *CancelReceipt) error {
-	allowed, reason, err := checkWatchAuthority(s, ctx, reg)
+	may := matchAuthority(ctx, s, reg)
+	for i, m := range r.UnclaimedMatches {
+		reason, err := may(m.SourceKind).withheld()
+		if err != nil {
+			return err
+		}
+		if reason != "" {
+			r.UnclaimedMatches[i] = redactRecordedMatch(m, reg.WatchID, reason)
+		}
+	}
+	allowed, err := everyCondition(reg, may)
 	if err != nil {
 		return err
 	}
 	if !allowed {
-		for i, m := range r.UnclaimedMatches {
-			r.UnclaimedMatches[i] = redactRecordedMatch(m, reg.WatchID, reason)
-		}
-		r.OmittedMatchRefs = nil
-		r.Overflow = nil
+		r.OmittedMatchRefs, r.Overflow = nil, nil
 	}
 	return nil
 }
 
 // A replay freezes match membership, never the right to view its contents.
 func filterDeliveryTx(ctx context.Context, s *Store, tx *sql.Tx, owner Owner, matches []RecordedMatch, status map[string]map[string]string) (bool, error) {
-	reasons := map[string]AuthorityReason{}
+	watches := map[string]func(string) authorityAnswer{}
 	for i, m := range matches {
-		reason, seen := reasons[m.WatchID]
+		may, seen := watches[m.WatchID]
 		if !seen {
 			reg, err := loadRegistrationByIDTx(ctx, tx, m.WatchID)
 			if err != nil {
@@ -93,17 +99,12 @@ func filterDeliveryTx(ctx context.Context, s *Store, tx *sql.Tx, owner Owner, ma
 			if reg.Owner.SessionID != owner.SessionID || reg.Owner.WorkerJobID != owner.WorkerJobID || reg.Owner.Kind != owner.Kind || owner.ProjectID != "" && owner.ProjectID != reg.Owner.ProjectID {
 				return false, &UnknownHandleError{Handle: m.Handle}
 			}
-			allowed, why, err := checkWatchAuthority(s, ctx, reg)
-			if err != nil {
-				return false, err
-			}
-			if !allowed {
-				reason = why
-				if reason == "" {
-					reason = AuthorityReasonSourceUnavailable
-				}
-			}
-			reasons[m.WatchID] = reason
+			may = matchAuthority(ctx, s, reg)
+			watches[m.WatchID] = may
+		}
+		reason, err := may(m.SourceKind).withheld()
+		if err != nil {
+			return false, err
 		}
 		if reason != "" || m.Restricted {
 			matches[i] = redactRecordedMatch(m, m.WatchID, reason)

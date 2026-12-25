@@ -244,24 +244,11 @@ func checkHourlyWakeBudget(rawJSON string, now time.Time) ([]string, time.Time) 
 }
 
 func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID string, now time.Time) (CollectedBatch, bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations
+	regs, err := queryRegistrations(ctx, s, tx, `SELECT `+registrationColumns+` FROM watch_registrations
 		WHERE session_id = ? AND owner_kind = 'session' ORDER BY (delivery='wake') DESC,seq ASC`, sessionID)
 	if err != nil {
 		return CollectedBatch{}, false, err
 	}
-	defer func() { _ = rows.Close() }()
-	var regs []Registration
-	for rows.Next() {
-		reg, err := scanRegistration(rows)
-		if err != nil {
-			return CollectedBatch{}, false, err
-		}
-		regs = append(regs, reg)
-	}
-	if err := rows.Err(); err != nil {
-		return CollectedBatch{}, false, err
-	}
-	_ = rows.Close()
 
 	var claimed []RecordedMatch
 	var matchIDs, watchIDs []string
@@ -280,17 +267,21 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 		if len(pending) == 0 {
 			continue
 		}
-		if allowed, _, err := checkWatchAuthority(s, ctx, reg); err != nil {
-			return CollectedBatch{}, false, err
-		} else if !allowed {
-			continue
-		}
+		may := matchAuthority(ctx, s, reg)
 		if overflow != nil && reg.Lifecycle.Overflow != nil {
 			continue
 		}
 		took := false
 		for _, m := range pending {
 			if m.Restricted {
+				continue
+			}
+			// What cannot be checked now stays pending and holds back nothing else.
+			answer := may(m.SourceKind)
+			if answer.err != nil && !errors.Is(answer.err, ErrSourceUnchecked) {
+				return CollectedBatch{}, false, answer.err
+			}
+			if !answer.allowed || answer.err != nil {
 				continue
 			}
 			hasClaim, alreadyAdmitted, existingReceipt, err := presentationClaimStateTx(ctx, tx, owner, m.OccurrenceID)
@@ -316,7 +307,11 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 		}
 		if took {
 			if reg.Lifecycle.Overflow != nil {
-				overflow = reg.Lifecycle.Overflow
+				if allowed, err := everyCondition(reg, may); err != nil {
+					return CollectedBatch{}, false, err
+				} else if allowed {
+					overflow = reg.Lifecycle.Overflow
+				}
 			}
 			watchIDs = append(watchIDs, reg.WatchID)
 		}

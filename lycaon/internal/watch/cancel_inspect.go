@@ -40,8 +40,10 @@ type InspectView struct {
 	LastDeliveryRef string            `json:"last_delivery_ref,omitempty"`
 	RetainedRefs    []string          `json:"retained_refs,omitempty"`
 	DecisionStatus  map[string]string `json:"decision_status,omitempty"`
-	FinalReceiptID  string            `json:"final_receipt_id,omitempty"`
-	Revision        int               `json:"revision"`
+	// UncheckedConditions see nothing until their folder can be checked again.
+	UncheckedConditions []UncheckedCondition `json:"unchecked_conditions,omitempty"`
+	FinalReceiptID      string               `json:"final_receipt_id,omitempty"`
+	Revision            int                  `json:"revision"`
 }
 
 // Cancel fences observations, frees capacity immediately and returns one idempotent final receipt.
@@ -118,31 +120,44 @@ func (s *Store) Inspect(ctx context.Context, owner Owner, handle string) (Inspec
 	if err != nil {
 		return InspectView{}, err
 	}
-	if allowed, reason, err := checkWatchAuthority(s, ctx, reg); err != nil {
+	may := matchAuthority(ctx, s, reg)
+	allowed, err := everyCondition(reg, may)
+	if err != nil {
 		return InspectView{}, err
-	} else if !allowed && latest != nil {
-		redacted := redactRecordedMatch(*latest, reg.WatchID, reason)
-		latest = &redacted
-		refs = []string{redacted.RetainedRef}
+	}
+	if !allowed {
+		// References and compacted matches can rest on any condition.
+		refs, reg.Lifecycle.Overflow = nil, nil
+		if latest != nil {
+			if reason, _ := may(latest.SourceKind).withheld(); reason != "" {
+				redacted := redactRecordedMatch(*latest, reg.WatchID, reason)
+				latest = &redacted
+			}
+			if latest.RetainedRef != "" {
+				refs = []string{latest.RetainedRef}
+			}
+		}
+	}
+	if !may("").allowed {
 		reg.Cursors = nil
-		reg.Lifecycle.Overflow = nil
 	}
 	return InspectView{
-		WatchID:         reg.WatchID,
-		Handle:          reg.Handle,
-		State:           reg.Lifecycle.State,
-		Outcome:         reg.Lifecycle.Outcome,
-		Delivery:        reg.Lifecycle.Delivery,
-		Destination:     reg.Owner.Destination(),
-		ExpiresAt:       reg.Lifecycle.ExpiresAt.UTC().Format(time.RFC3339),
-		PendingMatches:  pendingCount,
-		LatestMatch:     latest,
-		Overflow:        reg.Lifecycle.Overflow,
-		LastDeliveryRef: lastDelivery,
-		RetainedRefs:    refs,
-		DecisionStatus:  extractDecisionStatusMap(reg.Cursors),
-		FinalReceiptID:  reg.Lifecycle.FinalReceiptID,
-		Revision:        reg.Lifecycle.Revision,
+		WatchID:             reg.WatchID,
+		Handle:              reg.Handle,
+		State:               reg.Lifecycle.State,
+		Outcome:             reg.Lifecycle.Outcome,
+		Delivery:            reg.Lifecycle.Delivery,
+		Destination:         reg.Owner.Destination(),
+		ExpiresAt:           reg.Lifecycle.ExpiresAt.UTC().Format(time.RFC3339),
+		PendingMatches:      pendingCount,
+		LatestMatch:         latest,
+		Overflow:            reg.Lifecycle.Overflow,
+		LastDeliveryRef:     lastDelivery,
+		RetainedRefs:        refs,
+		DecisionStatus:      extractDecisionStatusMap(reg.Cursors),
+		UncheckedConditions: s.unchecked.of(reg.WatchID),
+		FinalReceiptID:      reg.Lifecycle.FinalReceiptID,
+		Revision:            reg.Lifecycle.Revision,
 	}, nil
 }
 
@@ -320,23 +335,10 @@ func recoverStoppedSessions(ctx context.Context, s *Store) error {
 
 func recoverLiveWatches(ctx context.Context, s *Store) error {
 	now := s.clock.Now()
-	rows, err := s.db.QueryContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations WHERE state='live' OR (state='terminal' AND slot_released=0 AND cursors_json LIKE '%decision_status:%') ORDER BY seq ASC`)
+	liveRegs, err := queryRegistrations(ctx, s, s.db, `SELECT `+registrationColumns+` FROM watch_registrations WHERE state='live' OR (state='terminal' AND slot_released=0 AND cursors_json LIKE '%decision_status:%') ORDER BY seq ASC`)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = rows.Close() }()
-	var liveRegs []Registration
-	for rows.Next() {
-		reg, sErr := scanRegistration(rows)
-		if sErr != nil {
-			return sErr
-		}
-		liveRegs = append(liveRegs, reg)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	_ = rows.Close()
 	for _, reg := range liveRegs {
 		if reg.Lifecycle.State == StateTerminal {
 			replayAfterSubscription(ctx, s, reg)

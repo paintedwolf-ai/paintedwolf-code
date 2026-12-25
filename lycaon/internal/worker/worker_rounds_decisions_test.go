@@ -83,10 +83,10 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 	records := workerrecords.New(database)
 	decisions := sessiondecisions.NewSQL(database)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: services.Queue, Decisions: decisions},
-		Agents:     prompts.AgentMutationCapable,
-		WakeParked: func(context.Context, string) error { return nil },
-		Release:    services.Queue.ReleaseAdmitted,
+		Reader:           workerops.Reader{Records: records, Jobs: services.Queue, Decisions: decisions},
+		Agents:           prompts.AgentMutationCapable,
+		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
+		Release:          services.Queue.ReleaseAdmitted,
 	}
 	reg := tools.NewDefaultRegistry()
 	plan := plantest.New(t, plantest.Deps(records))
@@ -961,17 +961,17 @@ func roundsNewOutcomeBridgeHarness(q *SQLQueue) *roundsOutcomeBridgeHarness {
 	}
 }
 
-func (h *roundsOutcomeBridgeHarness) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
-	task, ok := h.queue.Get(jobID)
-	if !ok || task == nil {
-		return workeroutcomes.SummaryInput{}, false
+func (h *roundsOutcomeBridgeHarness) TaskByID(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
+	task, ok, err := h.queue.ReadTask(ctx, jobID)
+	if err != nil || !ok {
+		return workeroutcomes.SummaryInput{}, false, err
 	}
 	return workeroutcomes.SummaryInput{
 		JobID:           task.ID,
 		ParentSessionID: task.ParentSessionID,
 		ProjectID:       task.ProjectID,
 		AgentType:       task.AgentType,
-	}, true
+	}, true, nil
 }
 
 func (h *roundsOutcomeBridgeHarness) ProjectResult(_ context.Context, in workeroutcomes.SummaryInput, res api.WorkerResult) (string, error) {

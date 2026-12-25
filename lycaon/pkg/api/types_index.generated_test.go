@@ -829,6 +829,7 @@ var generatedDTOs = map[string]any{
 	"TurnLoadMatch":                         api.TurnLoadMatch{},
 	"TurnLoadSkill":                         api.TurnLoadSkill{},
 	"TurnLoadTool":                          api.TurnLoadTool{},
+	"UncheckedWatchCondition":               api.UncheckedWatchCondition{},
 	"UpdateApprovalsSettingsRequest":        api.UpdateApprovalsSettingsRequest{},
 	"UpdateBlueprintRequest":                api.UpdateBlueprintRequest{},
 	"UpdateDetectionPackRequest":            api.UpdateDetectionPackRequest{},

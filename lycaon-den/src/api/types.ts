@@ -11773,6 +11773,12 @@ export interface components {
             /** Format: uuid */
             replaces?: string;
         };
+        /** @description A kind of condition that sees nothing now, because the folder it reads cannot be checked. It is listed only while that lasts. */
+        UncheckedWatchCondition: {
+            kind: components["schemas"]["WatchConditionKind"];
+            /** @enum {string} */
+            reason: "git_unavailable" | "worker_layout_unreadable";
+        };
         OverlappingStandingWatch: {
             /** Format: uuid */
             watch_id: string;
@@ -11814,6 +11820,7 @@ export interface components {
             label?: string;
             conditions: components["schemas"]["WatchCondition"][];
             condition_summary: string;
+            unchecked_conditions?: components["schemas"]["UncheckedWatchCondition"][];
             /** @enum {string} */
             delivery: "collect" | "wake";
             repeat: boolean;
@@ -35456,6 +35463,7 @@ export type WatchGate = components["schemas"]["WatchGate"];
 export type StandingWatchTarget = components["schemas"]["StandingWatchTarget"];
 export type StandingWatchOrigin = components["schemas"]["StandingWatchOrigin"];
 export type AgentStandingDraft = components["schemas"]["AgentStandingDraft"];
+export type UncheckedWatchCondition = components["schemas"]["UncheckedWatchCondition"];
 export type OverlappingStandingWatch = components["schemas"]["OverlappingStandingWatch"];
 export type AgentWatchReceipt = components["schemas"]["AgentWatchReceipt"];
 export type AgentWatch = components["schemas"]["AgentWatch"];

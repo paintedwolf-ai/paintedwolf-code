@@ -3,13 +3,13 @@ package app
 import (
 	"context"
 	"errors"
+	"io/fs"
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/project"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
-	"io/fs"
 )
 
 func checkWatchAuthority(b *serveBuilder, ctx context.Context, reg watch.Registration) (bool, watch.AuthorityReason, error) {
@@ -59,6 +59,13 @@ func checkWatchAuthority(b *serveBuilder, ctx context.Context, reg watch.Registr
 	return true, "", nil
 }
 
+func sourceUnchecked(ctx context.Context, reason watch.UncheckedReason, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return &watch.SourceUncheckedError{Reason: reason, Cause: err}
+}
+
 func currentWatchRoots(ctx context.Context, b *serveBuilder, sess *api.Session, task *api.WorkerTask) (watch.Authority, error) {
 	current, err := watch.ProjectAuthority(ctx, b.storage.Database, sess.ProjectID)
 	if err != nil {
@@ -84,7 +91,7 @@ func currentWatchRoots(ctx context.Context, b *serveBuilder, sess *api.Session, 
 			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, git.ErrWorktreeMismatch) {
 				return watch.Authority{}, nil
 			}
-			return watch.Authority{}, err
+			return watch.Authority{}, sourceUnchecked(ctx, watch.UncheckedReasonGit, err)
 		}
 		projected := project.WithWorktree(base, binding)
 		for i, r := range current.Roots {
@@ -107,7 +114,10 @@ func currentWatchRoots(ctx context.Context, b *serveBuilder, sess *api.Session, 
 			if errors.Is(err, fs.ErrNotExist) {
 				return watch.Authority{}, nil
 			}
-			return private, err
+			if err != nil {
+				return watch.Authority{}, sourceUnchecked(ctx, watch.UncheckedReasonWorkerLayout, err)
+			}
+			return private, nil
 		}
 		if task.EffectiveScope().IsWrite() {
 			return watch.Authority{}, nil

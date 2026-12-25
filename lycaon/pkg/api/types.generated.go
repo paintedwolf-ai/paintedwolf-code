@@ -468,6 +468,7 @@ type AgentWatch struct {
 	Label               string                     `json:"label,omitempty"`
 	Conditions          []WatchCondition           `json:"conditions"`
 	ConditionSummary    string                     `json:"condition_summary"`
+	UncheckedConditions []UncheckedWatchCondition  `json:"unchecked_conditions,omitempty"`
 	Delivery            string                     `json:"delivery"`
 	Repeat              bool                       `json:"repeat"`
 	Derived             bool                       `json:"derived"`
@@ -12354,6 +12355,12 @@ type TurnLoadTool struct {
 	With string `json:"with,omitempty"`
 	// True when the tool joined on an earlier turn and stayed because the provider still held the prompt prefix.
 	Carried bool `json:"carried"`
+}
+
+// UncheckedWatchCondition A kind of condition that sees nothing now, because the folder it reads cannot be checked. It is listed only while that lasts.
+type UncheckedWatchCondition struct {
+	Kind   WatchConditionKind `json:"kind"`
+	Reason string             `json:"reason"`
 }
 
 // UpdateApprovalsSettingsRequest Settings patch for approvals. Omit rules to preserve the global overlay. When rules is present, only deny/ask entries are accepted (any effect:allow → 400); overlay allow grants are kept. Durable allows mutate only via checkpoint resolve + POST …/grants/revoke.

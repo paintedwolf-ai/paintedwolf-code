@@ -48,39 +48,25 @@ func notifyWorkspaceChange(s *Store, ctx context.Context, projectID, rootDir str
 	}
 	query += ` ORDER BY seq ASC`
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	regs, err := queryRegistrations(ctx, s, s.db, query, args...)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = rows.Close() }()
-	var regs []Registration
-	for rows.Next() {
-		reg, sErr := scanRegistration(rows)
-		if sErr != nil {
-			return sErr
-		}
-		regs = append(regs, reg)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	_ = rows.Close()
-
 	cleanDir := ""
 	if strings.TrimSpace(rootDir) != "" {
 		if abs, err := filepath.Abs(rootDir); err == nil {
 			cleanDir = filepath.Clean(abs)
 		}
 	}
+	var failed []error
 	for _, reg := range regs {
 		if cleanDir != "" && !regMatchesRootDir(reg, cleanDir) {
 			continue
 		}
-		if _, err := reconcileSourceWatch(s, ctx, reg); err != nil {
-			return err
-		}
+		_, err := reconcileSourceWatch(s, ctx, reg)
+		failed = append(failed, err)
 	}
-	return nil
+	return errors.Join(failed...)
 }
 
 func regMatchesRootDir(reg Registration, cleanDir string) bool {
@@ -146,7 +132,7 @@ func markSourceWatchUnavailable(s *Store, ctx context.Context, reg Registration)
 func reconcileSourceWatch(s *Store, ctx context.Context, reg Registration) (bool, error) {
 	changed := false
 	for altIdx, cond := range reg.Conditions {
-		if ok, err := authorizeSourceRead(ctx, s, reg); !ok || err != nil {
+		if ok, err := authorizeSourceRead(ctx, s, reg.restsOn(cond.Kind)); !ok || err != nil {
 			return true, err
 		}
 
@@ -187,7 +173,7 @@ func reconcileGitRefAlternative(s *Store, ctx context.Context, reg Registration,
 	if err != nil {
 		return true, markSourceWatchUnavailable(s, ctx, reg)
 	}
-	if ok, err := authorizeSourceRead(ctx, s, reg); !ok || err != nil {
+	if ok, err := authorizeSourceRead(ctx, s, reg.restsOn(cond.Kind)); !ok || err != nil {
 		return true, err
 	}
 	curState := formatGitRefState(oid, exists)

@@ -81,7 +81,7 @@ func newAuthorshipService(t *testing.T, st *store.Repositories, wantAuthor strin
 			}
 			return &promptresult.Result{}, nil
 		}, nil, func(context.Context, string) bool { return true },
-		func(context.Context, string) bool { return false })
+		func(context.Context, string) (bool, error) { return false, nil })
 }
 
 func assertAuthorshipReceipt(t *testing.T, st *store.Repositories, id string, origin store.PromptSubmissionOrigin, sender, hostAuthor string) {

@@ -30,6 +30,9 @@ func (m *Service) SetCalls(cm call.CallManager) {
 // ErrTaskUnavailable stops a worker whose confinement could not be established.
 var ErrTaskUnavailable = errors.New("worker task unavailable")
 
+// ErrTaskUnread stops an attempt whose task or record could not be read. Another attempt reads it again.
+var ErrTaskUnread = errors.New("worker task could not be read")
+
 // Enrich binds child-session worker state.
 func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.ToolContext) (tools.ToolContext, error) {
 	if !sess.IsWorkerChild() {
@@ -51,13 +54,20 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	}
 	task, found, err := m.tasks.ReadTask(ctx, jobID)
 	if err != nil {
-		return tctx, fmt.Errorf("%w: %w", ErrTaskUnavailable, err)
+		return tctx, fmt.Errorf("%w: %w", ErrTaskUnread, err)
 	}
 	if !found || task == nil {
 		return tctx, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
 	}
 	// A write worker claims its branch; a reviewer its view of the subject.
-	if strings.TrimSpace(task.WorkspaceRoot) == "" && (task.EffectiveScope().IsWrite() || (m.branches != nil && m.branches.ReviewsWorker(ctx, task))) {
+	unclaimed := strings.TrimSpace(task.WorkspaceRoot) == ""
+	ownWorkspace := task.EffectiveScope().IsWrite()
+	if unclaimed && !ownWorkspace && m.branches != nil {
+		if ownWorkspace, err = m.branches.ReviewsWorker(ctx, task); err != nil {
+			return tctx, fmt.Errorf("%w: %w", ErrTaskUnread, err)
+		}
+	}
+	if unclaimed && ownWorkspace {
 		if m.branches == nil {
 			return tctx, fmt.Errorf("worker branch claim not available")
 		}
@@ -186,7 +196,11 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 		return nil
 	}
 	if m.tasks != nil {
-		if task, ok := m.tasks.Get(tctx.Identity.WorkerJobID); ok && task != nil {
+		task, ok, err := m.tasks.ReadTask(ctx, tctx.Identity.WorkerJobID)
+		if err != nil {
+			return fmt.Errorf("read worker job scope: %w", err)
+		}
+		if ok {
 			if scope := task.EffectiveScope(); !scope.IsWrite() {
 				return &toolrejection.ToolReject{
 					Code: policycode.TaskScopeReadMutationDenied,
