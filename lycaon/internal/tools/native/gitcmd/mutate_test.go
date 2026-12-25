@@ -378,16 +378,17 @@ func TestSymlinkedWorkspaceRootResolvesRepoRelativeOperands(t *testing.T) {
 func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		name       string
-		status     git.OperationStatus
-		stash      git.StashResult
-		diag       string
-		exitCode   int
-		wantErr    bool
-		wantStatus int
-		wantEffect toolcontract.EffectCertainty
-		wantStdout string
-		wantStderr string
+		name          string
+		status        git.OperationStatus
+		stash         git.StashResult
+		afterObserved bool
+		diag          string
+		exitCode      int
+		wantErr       bool
+		wantStatus    int
+		wantEffect    toolcontract.EffectCertainty
+		wantStdout    string
+		wantStderr    string
 	}{
 		{
 			name: "completed", status: git.OperationCompleted, diag: "Dropped stash@{0} (deadbeefcafe)",
@@ -402,8 +403,12 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 			wantStatus: 1, wantEffect: toolcontract.EffectCompleted, wantStderr: "CONFLICT in a.txt",
 		},
 		{
-			name: "failed", status: git.OperationFailed, diag: "stash failed", exitCode: 2,
+			name: "failed_without_change", status: git.OperationFailed, afterObserved: true, diag: "stash failed", exitCode: 2,
 			wantStatus: 2, wantEffect: toolcontract.EffectNone, wantStderr: "stash failed",
+		},
+		{
+			name: "failed_without_post_state", status: git.OperationFailed, diag: "stash failed", exitCode: 2,
+			wantStatus: 2, wantEffect: toolcontract.EffectUnknown, wantStderr: "stash failed",
 		},
 		{
 			name: "failed_after_the_drop", status: git.OperationFailed, stash: git.StashResult{Step: git.StashDropped}, exitCode: 2,
@@ -444,12 +449,13 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 				Backend: origGit,
 				fn: func(context.Context, string, git.OperationRequest) (git.OperationResult, error) {
 					return git.OperationResult{
-						Available:   true,
-						Status:      tc.status,
-						Attempted:   true,
-						ExitCode:    tc.exitCode,
-						Diagnostics: tc.diag,
-						Stash:       tc.stash,
+						Available:     true,
+						Status:        tc.status,
+						Attempted:     true,
+						AfterObserved: tc.afterObserved,
+						ExitCode:      tc.exitCode,
+						Diagnostics:   tc.diag,
+						Stash:         tc.stash,
 					}, nil
 				},
 			}
