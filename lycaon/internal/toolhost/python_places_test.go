@@ -154,12 +154,12 @@ func TestBuildPythonLayoutRecordsUnavailableRootsOnError(t *testing.T) {
 		t.Fatalf("expected both roots recorded in UnavailableRoots, got %+v", layoutAll.UnavailableRoots)
 	}
 
-	// Single root failing CallerRootDir (relative path) is recorded as unavailable while healthy root stays usable.
+	// Single root failing CallerRootDir (whitespace path) is recorded as unavailable while healthy root stays usable.
 	tcPartial := tools.ToolContext{
 		Source: tools.InvocationSource{
 			ActiveRootID: "r1",
 			Roots: []projectroot.RootRef{
-				{ID: "r1", Label: "r1", Path: "relative/not-resolvable"},
+				{ID: "r1", Label: "r1", Path: "   "},
 				{ID: "r2", Label: "r2", Path: dirB},
 			},
 		},
