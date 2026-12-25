@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/observability"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
@@ -33,7 +32,6 @@ type Runner struct {
 	runs     *scanbase.RunStore
 	findings *scanbase.FindingStore
 	ignores  *scanbase.IgnoreStore
-	database db.Handle
 	Registry scanbase.CodeScannerRegistry
 	Ingester scanbase.ScanResultIngester
 	Events   *events.Publisher
@@ -151,7 +149,6 @@ func NewRunner(store *scanbase.SQLStore, reg scanbase.CodeScannerRegistry, inges
 		runner.runs = store.Runs
 		runner.findings = store.Findings
 		runner.ignores = store.Ignores
-		runner.database = store.DB()
 	}
 	return runner
 }

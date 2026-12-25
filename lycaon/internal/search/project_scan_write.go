@@ -3,9 +3,7 @@ package search
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -14,58 +12,21 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// ProjectScanComplete projects ingest findings for one completed scan.
-func ProjectScanComplete(ctx context.Context, sqlDB db.Handle, scanID string) error {
-	scanID = strings.TrimSpace(scanID)
-	if scanID == "" {
-		return nil
-	}
-	var delegationID, canonicalPath, completedAt, ingestJSON sql.NullString
-	err := sqlDB.QueryRowContext(ctx, `
-		SELECT delegation_id, canonical_path, completed_at, ingest_json
-		FROM code_scans WHERE id = ?
-	`, scanID).Scan(&delegationID, &canonicalPath, &completedAt, &ingestJSON)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
+// ProjectCompletedScanTx indexes what a scan found, in the transaction that
+// completes it: a scan that ends without a result leaves nothing to find.
+func ProjectCompletedScanTx(ctx context.Context, tx *sql.Tx, scan *api.CodeScan, findings []api.SecurityFinding, completedAt time.Time) error {
+	projectID, err := resolveScanProjectID(ctx, tx, scan.DelegationID, scan.CanonicalPath)
+	if err != nil || projectID == "" {
 		return err
 	}
-	if !ingestJSON.Valid || strings.TrimSpace(ingestJSON.String) == "" {
-		return nil
-	}
-	projectID, err := resolveScanProjectID(ctx, sqlDB, delegationID.String, canonicalPath.String)
-	if err != nil {
-		return err
-	}
-	if projectID == "" {
-		return nil
-	}
-	findings, err := parseIngestFindings(ingestJSON.String)
-	if err != nil {
-		return err
-	}
-	ts := strings.TrimSpace(completedAt.String)
-	if ts == "" {
-		ts = timelayout.Format(time.Now().UTC())
-	}
-	rows := ProjectScanFindings(projectID, scanID, findings, ts)
-	tx, err := sqlDB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := defaultStore.UpsertRows(ctx, tx, rows); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return defaultStore.UpsertRows(ctx, tx, ProjectScanFindings(projectID, scan.ID, findings, timelayout.Format(completedAt)))
 }
 
-func resolveScanProjectID(ctx context.Context, sqlDB db.Handle, scopeID, canonicalPath string) (string, error) {
+func resolveScanProjectID(ctx context.Context, q db.DBTX, scopeID, canonicalPath string) (string, error) {
 	scopeID = strings.TrimSpace(scopeID)
 	if scopeID != "" {
 		var projectID string
-		err := sqlDB.QueryRowContext(ctx, `
+		err := q.QueryRowContext(ctx, `
 			SELECT project_id FROM sessions WHERE id = ?
 		`, scopeID).Scan(&projectID)
 		if err == nil {
@@ -74,7 +35,7 @@ func resolveScanProjectID(ctx context.Context, sqlDB db.Handle, scopeID, canonic
 		if !errors.Is(err, sql.ErrNoRows) {
 			return "", err
 		}
-		err = sqlDB.QueryRowContext(ctx, `
+		err = q.QueryRowContext(ctx, `
 			SELECT project_id FROM workers WHERE delegation_id = ? LIMIT 1
 		`, scopeID).Scan(&projectID)
 		if err == nil {
@@ -89,7 +50,7 @@ func resolveScanProjectID(ctx context.Context, sqlDB db.Handle, scopeID, canonic
 		return "", nil
 	}
 	var projectID string
-	err := sqlDB.QueryRowContext(ctx, `
+	err := q.QueryRowContext(ctx, `
 		SELECT project_id FROM project_roots WHERE path = ? LIMIT 1
 	`, canonicalPath).Scan(&projectID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -99,14 +60,4 @@ func resolveScanProjectID(ctx context.Context, sqlDB db.Handle, scopeID, canonic
 		return "", err
 	}
 	return strings.TrimSpace(projectID), nil
-}
-
-func parseIngestFindings(raw string) ([]api.SecurityFinding, error) {
-	var payload struct {
-		Findings []api.SecurityFinding `json:"findings"`
-	}
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-		return nil, fmt.Errorf("parse scan ingest_json: %w", err)
-	}
-	return payload.Findings, nil
 }

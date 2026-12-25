@@ -10,7 +10,6 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
-	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -181,10 +180,6 @@ func (r *Runner) ingestScanResult(ctx context.Context, job *api.CodeScan, result
 		return nil, false
 	}
 	if err := r.findings.SaveIngest(ctx, job.ID, rec); err != nil {
-		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
-		return nil, false
-	}
-	if err := search.ProjectScanComplete(ctx, r.database, job.ID); err != nil {
 		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
 		return nil, false
 	}

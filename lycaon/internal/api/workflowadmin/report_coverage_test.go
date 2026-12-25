@@ -2,6 +2,7 @@ package workflowadmin
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -119,6 +120,9 @@ func TestReportBudgetsGroupsInsteadOfOccurrences(t *testing.T) {
 	rows, rules, summary, _ := summarizeScans([]wire.CodeScan{{ID: "scan", Findings: findings, FindingsCount: 1001}, {ID: "failed", ScannerID: "other", Status: wire.CodeScanStatusFailed}})
 	if len(rules) != 2 || len(rows) != 2 || summary.Represented != 1001 || len(summary.Executions) != 2 {
 		t.Fatalf("rows %d; rules %#v; summary %#v", len(rows), rules, summary)
+	}
+	if slices.Contains(summary.Scanners, "other") {
+		t.Errorf("a failed scanner is counted among those that reported findings: %#v", summary)
 	}
 	if summary.NotListed() != 0 {
 		t.Fatalf("sampled occurrences counted as absent: %#v", summary)

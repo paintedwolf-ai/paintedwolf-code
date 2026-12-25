@@ -1,9 +1,9 @@
 package search_test
 
 import (
-	"encoding/json"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -51,17 +51,14 @@ func TestFinishedScanIndexesFindingsUnderItsScopesProject(t *testing.T) {
 		testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "insert worker with delegation_id", err)
 
-	ingestBytes, err := json.Marshal(map[string]any{
-		"findings": []api.SecurityFinding{{
-			RuleID:       "rule-1",
-			Level:        api.FindingLevelMedium,
-			Message:      "issue",
-			Locations:    []api.SecurityFindingLocation{{URI: "main.go", StartLine: 3}},
-			Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-session-1"},
-			Tool:         api.ToolDescriptor{DriverID: "semgrep", Name: "Semgrep"},
-		}},
-	})
-	testutil.FailErr(t, "marshal ingest findings", err)
+	findings := []api.SecurityFinding{{
+		RuleID:       "rule-1",
+		Level:        api.FindingLevelMedium,
+		Message:      "issue",
+		Locations:    []api.SecurityFindingLocation{{URI: "main.go", StartLine: 3}},
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-session-1"},
+		Tool:         api.ToolDescriptor{DriverID: "semgrep", Name: "Semgrep"},
+	}}
 
 	for _, tc := range []struct {
 		scanID  string
@@ -72,13 +69,11 @@ func TestFinishedScanIndexesFindingsUnderItsScopesProject(t *testing.T) {
 		{scanID: "scan-by-delegation", scopeID: "del-legacy-1", project: testdbseed.DefaultProjectID},
 		{scanID: "scan-unmatched", scopeID: "unknown-scope"},
 	} {
-		_, err = sqlDB.ExecContext(ctx, `INSERT INTO code_scans (
-			id, canonical_path, categories_json, status, delegation_id, reuse_key,
-			ingest_json, created_at, completed_at
-		) VALUES (?, '', '["sast"]', 'complete', ?, ?, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')`,
-			tc.scanID, tc.scopeID, "rk-"+tc.scanID, string(ingestBytes))
-		testutil.FailErr(t, "insert code_scan", err)
-		testutil.FailErr(t, "ProjectScanComplete", search.ProjectScanComplete(ctx, sqlDB, tc.scanID))
+		tx, err := sqlDB.BeginTx(ctx, nil)
+		testutil.FailErr(t, "begin", err)
+		testutil.FailErr(t, "index completed scan", search.ProjectCompletedScanTx(ctx, tx,
+			&api.CodeScan{ID: tc.scanID, DelegationID: tc.scopeID}, findings, time.Date(2026, 1, 1, 0, 0, 1, 0, time.UTC)))
+		testutil.FailErr(t, "commit", tx.Commit())
 
 		rows, err := sqlDB.QueryContext(ctx, `SELECT project_id, handle FROM evidence_index WHERE source_ref = ?`, tc.scanID)
 		testutil.FailErr(t, "read index", err)

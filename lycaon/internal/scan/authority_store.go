@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
+	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -371,6 +372,9 @@ func (s *RunStore) FinalizeCompleteJSON(ctx context.Context, claimed *api.CodeSc
 		}
 		setID, reduced, finalCoverage, err = commitFindingSetTx(ctx, tx, claimed, findings, warnings, coverage)
 		if err != nil {
+			return err
+		}
+		if err := search.ProjectCompletedScanTx(ctx, tx, claimed, findings, completedAt); err != nil {
 			return err
 		}
 		won = true
