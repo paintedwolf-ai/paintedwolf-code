@@ -62,7 +62,7 @@ func width(s string) int {
 func New(before, after api.SourceComparisonSide, attribution *api.SourceComparisonAttribution) (*Document, error) {
 	before.SecretScreen, after.SecretScreen = nil, nil
 	a, b := normalize(before.Content), normalize(after.Content)
-	unified, err := lineComparison(a, b)
+	unified, err := lineComparison(a, b, 0)
 	if err != nil {
 		return nil, err
 	}

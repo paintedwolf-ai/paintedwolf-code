@@ -12,7 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/viewconfine"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
@@ -32,6 +34,46 @@ func TestAWorkerCommitsInItsOwnFolder(t *testing.T) {
 			w.requireOrdinaryGitWorks()
 			w.requireOtherRepositoriesClosed()
 		})
+	}
+}
+
+// A worker on several folders of its project goes on in each of their repositories after its own
+// folder was rebuilt, as it did before.
+func TestARebuiltWorkerCommitsInEveryFolderOfItsProject(t *testing.T) {
+	for _, kind := range []string{"materialized", "mounted"} {
+		t.Run(kind, func(t *testing.T) {
+			w := newWorkerFolder(t, kind == "mounted", "first", "second")
+			folders := make([]string, 0, 2)
+			for _, id := range []string{"first", "second"} {
+				dir, err := projectroot.BranchDirForID(id)
+				testutil.FailErr(t, "name the folder of "+id, err)
+				folders = append(folders, filepath.Join(w.root, dir))
+			}
+			for _, dir := range folders {
+				w.commitIn(dir, "before")
+			}
+			w.rebuild()
+			for _, dir := range folders {
+				w.commitIn(dir, "after")
+				if got := w.run("git -C " + dir + " log --format=%s"); got != "after\nbefore\ninitial\n" {
+					t.Fatalf("history of %s: %q", dir, got)
+				}
+			}
+		})
+	}
+}
+
+// commitIn commits one new file in the repository at dir and finds nothing left over.
+func (w *workerFolder) commitIn(dir, subject string) {
+	w.t.Helper()
+	w.run("printf 'text\\n' > " + dir + "/" + subject + ".txt")
+	if got := w.run("git -C " + dir + " status --porcelain"); got != "?? "+subject+".txt\n" {
+		w.t.Fatalf("%s holds a change that Git does not show: %q", dir, got)
+	}
+	w.run("git -C " + dir + " add " + subject + ".txt")
+	w.run("git -C " + dir + " commit -q -m " + subject + " -- " + subject + ".txt")
+	if got := w.run("git -C " + dir + " status --porcelain"); got != "" {
+		w.t.Fatalf("after the commit in %s: %q", dir, got)
 	}
 }
 
@@ -59,7 +101,7 @@ func (w *workerFolder) requireOrdinaryGitWorks() {
 	if got := w.run(`git worktree list --porcelain | grep -c '^worktree '`); got != "1\n" {
 		w.t.Fatalf("work trees: %q", got)
 	}
-	w.run(`git fsck --strict`)
+	gittest.Run(w.t, w.root, "fsck", "--strict")
 }
 
 // requireOtherRepositoriesClosed probes, under the worker's sandbox, everything of the branch
@@ -102,20 +144,22 @@ func (w *workerFolder) requireOtherRepositoriesClosed() {
 }
 
 // When the host cannot take over what a worker's Git wrote, the worker learns that its command took
-// effect and what to do, and the work is kept once that is done.
+// effect and what to do, and the work is kept once a person has put the repository right.
 func TestAWorkerLearnsThatItsObjectsWereNotKept(t *testing.T) {
 	w := newWorkerFolder(t, false)
 	deep := strings.Repeat("a/", 70) + "b"
-	outcome, _ := w.program.RunToCompletion(t, "git update-ref refs/heads/"+deep+" HEAD")
+	outcome, _ := w.program.RunToCompletion(t, "git switch -q -c "+deep)
 	if outcome.Status == 0 || outcome.Refusal == nil || outcome.Refusal.Code != policycode.GitObjectsNotKept.String() {
 		t.Fatalf("a branch the host cannot read: %+v refusal %+v", outcome, outcome.Refusal)
 	}
-	head := strings.TrimSpace(w.run(`git rev-parse HEAD`))
-	if !strings.Contains(outcome.Refusal.Feedback, head) {
+	if head := strings.TrimSpace(gittest.Run(t, w.root, "rev-parse", "HEAD")); !strings.Contains(outcome.Refusal.Feedback, head) {
 		t.Fatalf("the refusal does not name commit %s: %+v", head, outcome.Refusal)
 	}
-	if got := w.run("git branch --list"); !strings.Contains(got, deep) {
-		t.Fatalf("the branch was not created: %q", got)
+	if got := strings.TrimSpace(gittest.Run(t, w.root, "symbolic-ref", "--short", "HEAD")); got != deep {
+		t.Fatalf("the worker is on branch %q, although the refusal says the command took effect", got)
 	}
-	w.run("git update-ref -d refs/heads/" + deep)
+	// Commands that only read have nothing to hand over.
+	w.run("git clean -n; git log --format=%s -1; git stash list")
+	gittest.Run(t, w.root, "branch", "-m", "short")
+	w.run("git switch -q -c next")
 }

@@ -19,7 +19,7 @@ import (
 // both after host review, returning the restored paths.
 func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts git.GitRestoreOpts) ([]string, error) {
 	hostRoot := tools.HostWriteRoot(tctx)
-	gitRoot, _, err := privategit.WorkerViewFolder(m.PrivateGit, hostRoot, tctx.Identity.WorkerJobID)
+	gitRoot, _, err := privategit.WorkerViewFolder(m.PrivateGit, hostRoot, tools.WorkerFolderName(tctx))
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +98,7 @@ type GitCommitRequest struct {
 
 // Commit admits, records and creates or amends one commit.
 func (m GitMutations) Commit(ctx context.Context, tc tools.ToolContext, request GitCommitRequest) (string, git.CommitStaging, error) {
-	cwd, _, err := privategit.WorkerViewFolder(m.PrivateGit, tools.HostWriteRoot(tc), tc.Identity.WorkerJobID)
+	cwd, _, err := privategit.WorkerViewFolder(m.PrivateGit, tools.HostWriteRoot(tc), tools.WorkerFolderName(tc))
 	if err != nil {
 		return "", git.CommitStaging{}, err
 	}

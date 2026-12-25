@@ -2,7 +2,6 @@ package privategit
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,6 +16,16 @@ type authorizedObjectDir struct {
 	path string
 	info fs.FileInfo
 }
+
+// BorrowedObjectsError refuses a repository that borrows objects from Folder, which is in none of the
+// project's folders.
+type BorrowedObjectsError struct{ Folder string }
+
+func (e *BorrowedObjectsError) Error() string {
+	return ErrUnauthorizedGitTarget.Error() + ": objects borrowed from " + e.Folder
+}
+
+func (e *BorrowedObjectsError) Unwrap() error { return ErrUnauthorizedGitTarget }
 
 type sourceRepoLayout struct {
 	worktreeDir       string
@@ -153,6 +162,13 @@ func resolveSourceRepoLayout(
 		worktreeName:      wtName,
 		submoduleRels:     subRels,
 	}, nil
+}
+
+// SourceObjectDirs names the folders holding the objects of the project's repository at repoRel below
+// projectDir. granted are the project's folders.
+func (m *Manager) SourceObjectDirs(viewID, projectDir, repoRel string, granted []string) ([]string, error) {
+	layout, err := resolveSourceRepoLayout(projectDir, repoRel, granted, forbiddenTargetDirs(m, viewID))
+	return layout.objectDirs, err
 }
 
 func parseGitdirPointer(baseDir, content string) (string, bool) {
@@ -348,7 +364,7 @@ func collectAuthorizedObjectDirs(commonDir, gitDir string, allowed, forbidden []
 			return nil, ErrUnauthorizedGitTarget
 		}
 		if !isUnderAny(cleanTarget, allowed) {
-			return nil, fmt.Errorf("%w: the repository borrows objects from %s, which is in none of the project's folders; attach the folder that holds it", ErrUnauthorizedGitTarget, cleanTarget)
+			return nil, &BorrowedObjectsError{Folder: cleanTarget}
 		}
 		altInfo, altExists, aErr := statVerifiedObjectDir(cleanTarget)
 		if aErr != nil {

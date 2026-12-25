@@ -247,7 +247,7 @@ export function ProjectChatsView(props: Props) {
   const exportRow = (row: SessionSummary, format: "md" | "json") => {
     const client = getLycaonClient();
     if (!client) return;
-    void exportSessionTranscript(client, row.id, format);
+    void exportSessionTranscript(client, row.id, format, props.projectId);
   };
 
   const openMenu = (e: MouseEvent, row: SessionSummary) => {

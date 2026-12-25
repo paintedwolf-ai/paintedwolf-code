@@ -50,7 +50,7 @@ func resolveValidatedObjectDirs(commonDir, gitDir string, allowed []string) ([]s
 		}
 		cleanTarget := canonicalGitPath(target)
 		if !isPathUnderAllowed(cleanTarget, allowed) {
-			return nil, unauthorizedGitError(fmt.Sprintf("the repository borrows objects from %s, which is in none of the project's folders; attach the folder that holds it", cleanTarget))
+			return nil, unauthorizedGit(&privategit.BorrowedObjectsError{Folder: cleanTarget})
 		}
 		dirs = append(dirs, cleanTarget)
 	}
@@ -253,4 +253,8 @@ func unauthorizedGitError(diag string) error {
 		Diagnostic: diag,
 		Cause:      privategit.ErrUnauthorizedGitTarget,
 	}
+}
+
+func unauthorizedGit(cause error) error {
+	return &AdapterError{AdapterID: AdapterEagerCopy, Op: "seed_git", ReasonCode: ReasonUnauthorizedRoot, Diagnostic: cause.Error(), Cause: cause}
 }

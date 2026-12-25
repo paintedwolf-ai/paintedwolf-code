@@ -199,16 +199,6 @@ func WorkerViewFolder(mgr *Manager, rootOrBranchDir, workerID string) (dir strin
 	return view.worktreeDir, true, nil
 }
 
-// KeepError is a command whose Git ran, while the host could not take over what it wrote.
-type KeepError struct {
-	// Head is the commit the worker's repository is at, empty when it has none that can be read.
-	Head string
-	Err  error
-}
-
-func (e *KeepError) Error() string { return "keep the worker's Git objects: " + e.Err.Error() }
-func (e *KeepError) Unwrap() error { return e.Err }
-
 func currentHead(mgr *Manager, view *managedView) string {
 	view.mu.Lock()
 	repo := view.repos["."]
@@ -260,10 +250,17 @@ func prepareManagedViewOperation(
 	}
 	// A canceled command has already written its objects, so they are kept all the same.
 	finish := func() error {
-		if err := errors.Join(syncViewGitOverlay(view), retainNewPrivateObjects(context.WithoutCancel(ctx), mgr, view, ".")); err != nil {
-			return &KeepError{Head: currentHead(mgr, view), Err: err}
+		// The overlay may hold refs and objects of this command, so without it an older repository is kept.
+		carried := syncViewGitOverlay(view)
+		objects := errors.Join(carried, retainNewPrivateObjects(context.WithoutCancel(ctx), mgr, view, "."))
+		if objects == nil {
+			return nil
 		}
-		return nil
+		head := ""
+		if carried == nil {
+			head = currentHead(mgr, view)
+		}
+		return &KeepError{Worktree: view.worktreeDir, Head: head, Objects: objects, Cause: causeOf(objects)}
 	}
 	return view.worktreeDir, finish, true, nil
 }

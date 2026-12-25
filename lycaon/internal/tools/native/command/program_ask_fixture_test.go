@@ -404,7 +404,7 @@ func (f *askComposedFixture) gitOperation() command.NativeOperation {
 		subArgs, cmdLine := req.Argv.Values()[1:], strings.Join(req.Argv.Values(), " ")
 		return command.NativePrepared{Command: spec.Name, Tool: tool, Mode: mode, Review: bound.Review(reviewID), LaunchesConfined: true, Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			if tc.Identity.WorkerJobID != "" && strings.TrimSpace(tc.Source.WorkerBranchRoot) != "" && f.privateGit != nil {
-				_, finish, _, viewErr := privategit.PrepareManagerViewOperation(ctx, f.privateGit, tools.HostWriteRoot(tc), tc.Identity.WorkerJobID)
+				_, finish, _, viewErr := privategit.PrepareManagerViewOperation(ctx, f.privateGit, tools.HostWriteRoot(tc), tools.WorkerFolderName(tc))
 				if viewErr != nil && !errors.Is(viewErr, fs.ErrNotExist) && !errors.Is(viewErr, privategit.ErrNoSourceRepository) {
 					return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, viewErr
 				}

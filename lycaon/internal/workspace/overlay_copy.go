@@ -36,7 +36,7 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 	if err := branchVolumeAvailable(root); err != nil {
 		return err
 	}
-	jobID := jobIDForBranch(root)
+	jobID := BranchName(root)
 	if err := m.releaseBranchRuntime(binding, root, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		return err
 	}
@@ -156,7 +156,7 @@ func snapshotFromJobMeta(branchRoot string, meta JobMeta) claim.WorkspaceStateSn
 		gitState = claim.GitInitLazyPending
 	}
 	return claim.WorkspaceStateSnapshot{
-		Identity:       claim.ClaimIdentity{WorkerID: jobIDForBranch(branchRoot), ViewID: meta.ViewID, SourceGeneration: uint64(max(meta.SourceGeneration, 0))},
+		Identity:       claim.ClaimIdentity{WorkerID: BranchName(branchRoot), ViewID: meta.ViewID, SourceGeneration: uint64(max(meta.SourceGeneration, 0))},
 		Readiness:      claim.StateReady,
 		Adapter:        claim.AdapterMetadataFacts{AdapterID: meta.AdapterID, PreparationKind: meta.PreparationKind, SourceVisibility: meta.VisibilityMode, CopiedEntries: meta.CopiedEntries, CopiedBytes: meta.CopiedBytes, PendingGitInit: meta.PendingGitInit},
 		SelectedRoots:  roots,

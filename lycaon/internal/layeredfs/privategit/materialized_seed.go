@@ -266,7 +266,7 @@ func (m *Manager) AdoptMaterializedView(ctx context.Context, b MaterializedViewB
 		b.RootID = projectroot.SingleRootID
 	}
 	view := &managedView{
-		viewID: b.ViewID, workerID: b.WorkerID, rootID: b.RootID, coreViewID: b.CoreViewID,
+		viewID: b.ViewID, workerID: b.WorkerID, rootID: b.RootID, coreViewID: b.CoreViewID, branchDir: strings.TrimSpace(b.BranchDir),
 		trunkDir: absTrunk, worktreeDir: absWorktree, canonWorktreeDir: canonicalCleanPath(absWorktree),
 		materialized: true, core: b.Core, syncer: b.Core,
 		accessOrigin: OriginFilesystem, repos: make(map[string]*initializedRepo, len(b.Repos)),

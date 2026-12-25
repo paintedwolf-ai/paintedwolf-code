@@ -355,7 +355,7 @@ func LookupBranchPreparedView(branchRoot string) (*adapter.PreparedView, adapter
 	}
 	viewID := strings.TrimSpace(meta.PreparedViewID)
 	if viewID == "" {
-		viewID = jobIDForBranch(clean)
+		viewID = BranchName(clean)
 	}
 	return nil, *meta.AdapterFacts, viewID, true
 }
