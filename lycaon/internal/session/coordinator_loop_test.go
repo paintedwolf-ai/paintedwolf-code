@@ -4,6 +4,7 @@ package session_test
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -29,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -176,22 +178,33 @@ func setupLoopFixture(t *testing.T, cfg settings.SessionLimits) loopFixture {
 	return loopFixture{mgr: mgr, rec: rec, wfMgr: wfMgr, store: store, sess: sess}
 }
 
-func TestShouldLoopWakeDeniesHumanApprovalAwaiting(t *testing.T) {
-	fix := setupLoopFixture(t, settings.DefaultSessionLimits())
-	ctx := context.Background()
+// awaitPlanApproval puts the fixture's run on its approval phase with a plan
+// that can be approved.
+func awaitPlanApproval(t *testing.T, fix loopFixture) {
+	t.Helper()
+	ctx := t.Context()
+	registry, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+	testutil.FailErr(t, "condition registry", err)
+	fix.wfMgr.SetConditionRegistry(registry)
 	run, err := fix.wfMgr.Store.Runs.ActiveBySession(ctx, fix.sess.ID)
 	if err != nil || run == nil {
-		t.Fatal("missing run")
+		t.Fatalf("active run: %+v, %v", run, err)
 	}
+	path := filepath.Join(fix.sess.WorkspacePath, run.BlueprintPath)
+	testutil.FailErr(t, "create the blueprint folder", os.MkdirAll(filepath.Dir(path), 0o755))
+	testutil.FailErr(t, "write a valid plan", os.WriteFile(path, []byte(conditionstest.PlanStub), 0o600))
 	run.CurrentPhase = "approve"
-	if err := fix.wfMgr.Store.State.Update(ctx, run); err != nil {
-		testutil.FailErr(t, "fix.wfMgr.Store.Update failed", err)
-	}
+	testutil.FailErr(t, "enter the approval phase", fix.wfMgr.Store.State.Update(ctx, run))
 	vars, err := fix.wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars", err)
 	vars = runstate.StampHumanApprovalPhase(vars, &workflowdef.HumanApprovalConfig{}, run.BlueprintPath)
-	vars = runstate.SetHumanApprovalReady(vars, true)
 	testutil.FailErr(t, "UpdateVars", fix.wfMgr.Store.State.UpdateVars(ctx, run, t.TempDir(), vars))
+}
+
+func TestShouldLoopWakeDeniesHumanApprovalAwaiting(t *testing.T) {
+	fix := setupLoopFixture(t, settings.DefaultSessionLimits())
+	ctx := context.Background()
+	awaitPlanApproval(t, fix)
 	allow, reason, err := fix.mgr.Coordinator.Runtime.CoordinatorLoop().Admission.ShouldLoopWake(ctx, fix.sess.ID, anchor.LegFinished)
 	testutil.FailErr(t, "fix.mgr.ShouldLoopWake failed", err)
 	if allow {

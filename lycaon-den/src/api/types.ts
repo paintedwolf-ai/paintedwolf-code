@@ -17695,6 +17695,8 @@ export interface components {
             /** @description Host-projected activity label from the active workflow manifest phase. */
             current_phase_label: string;
             human_approval_awaiting?: boolean;
+            /** @description What the current Blueprint still needs before it can be approved. Absent when nothing is missing, or when the phase asks for no approval. */
+            blueprint_missing?: string[];
             request?: components["schemas"]["WorkflowRequestSpec"];
             request_state?: components["schemas"]["WorkflowRequestState"];
             /** @description Host-authorized document download after the workflow stored its enabled report and reached a terminal state: an accepted report completes the run, and one the host did not accept fails it with `REPORT_NOT_ACCEPTED`. */

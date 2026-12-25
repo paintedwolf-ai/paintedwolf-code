@@ -44317,6 +44317,11 @@ components:
           description: Host-projected activity label from the active workflow manifest phase.
         human_approval_awaiting:
           type: boolean
+        blueprint_missing:
+          type: array
+          items:
+            type: string
+          description: What the current Blueprint still needs before it can be approved. Absent when nothing is missing, or when the phase asks for no approval.
         request:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkflowRequestSpec'

@@ -99,12 +99,12 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 			}
 			return ws.Satisfied, nil
 		},
-		ChildRunStatus: func(parentRunID string) (string, bool) {
-			child, cErr := r.Store.Runs.LatestChildByParentRunID(ctx, parentRunID)
-			if cErr != nil || child == nil {
-				return "", false
+		ChildRunStatus: func(ctx context.Context, parentRunID string) (string, error) {
+			child, err := r.Store.Runs.LatestChildByParentRunID(ctx, parentRunID)
+			if err != nil || child == nil {
+				return "", err
 			}
-			return string(child.Status), true
+			return string(child.Status), nil
 		},
 	})
 	if err != nil {

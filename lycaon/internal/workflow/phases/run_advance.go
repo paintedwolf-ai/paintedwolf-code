@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
-	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
 	"log/slog"
 	"strings"
 	"time"
@@ -16,8 +15,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Advance moves to the next manifest phase or completes the run.
+// Advance moves to the next manifest phase or completes the run for a person.
 func (m *Service) Advance(ctx context.Context, runID string) (*api.WorkflowRun, error) {
+	return m.advance(ctx, runID, workflowdef.TransitionActorHuman)
+}
+
+func (m *Service) advance(ctx context.Context, runID, actor string) (*api.WorkflowRun, error) {
 	unlockVars := m.Vars.LockOnce(runID)
 	defer unlockVars()
 	if replayed, ok, err := m.Journal.Replay(ctx, runID, runstate.AdvanceCommandKind, struct{}{}); err != nil || ok {
@@ -28,55 +31,38 @@ func (m *Service) Advance(ctx context.Context, runID string) (*api.WorkflowRun, 
 	if err != nil {
 		return nil, err
 	}
-	if err := runstate.VerifyExpectedRevision(ctx, run); err != nil {
-		return nil, err
+	evaluation := m.EvaluateTransition(ctx, run, TransitionRequest{
+		ExpectedRevision: runstate.ExpectedRevision(ctx), Actor: actor, AskRound: inAskRound(ctx),
+	})
+	if !evaluation.Met() {
+		return nil, m.refuseAdvance(ctx, run, evaluation)
 	}
-	if !run.Status.IsControllable() {
-		return nil, &runstate.NotRunnableError{RunID: runID, Status: run.Status, Reason: string(run.Status)}
-	}
-	manifest, err := m.Resolver.ForRun(ctx, run)
+	advanced, err := m.takeAdvance(ctx, run, evaluation, false, unlockVars)
 	if err != nil {
 		return nil, err
 	}
-	target, _ := manifest.ResolveAdvanceTargetForRun(run, run.CurrentPhase)
-	if err := m.checkAskPhase(ctx, run, manifest, target); err != nil {
-		return nil, err
+	return m.convergeEnteredPhases(ctx, advanced, evaluation.manifest)
+}
+
+// refuseAdvance returns the error of the first check that stopped the advance.
+// Unmet gates are also recorded on the run.
+func (m *Service) refuseAdvance(ctx context.Context, run *api.WorkflowRun, evaluation TransitionEvaluation) error {
+	check, _ := evaluation.refusal()
+	rejection := evaluation.gate
+	if rejection == nil || !errors.Is(check.refusal, rejection) {
+		return check.refusal
 	}
-	vars, err := m.Runs.GetScaffoldVars(ctx, runID)
-	if err != nil {
-		return nil, err
-	}
-	if runstate.RequestPending(vars) {
-		return nil, runstate.ErrTransitionPendingInput
-	}
-	ok, result, err := m.gateEvaluator().PhaseGateMet(ctx, manifest, run, vars)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		workflowStartLog.Info("phase gate blocked advance",
-			"session_id", run.SessionID,
-			"run_id", run.ID,
-			"workflow_id", run.WorkflowID,
-			"phase", run.CurrentPhase,
-			"failed_gate", result.FailedGate,
-			"failed_leaves", result.FailedLeaves,
-			"blueprint_path", run.BlueprintPath,
-		)
-		rejection := &runstate.PhaseGateUnmetError{
-			Phase:        run.CurrentPhase,
-			Reason:       result.Reason,
-			FailedGate:   result.FailedGate,
-			FailedLeaves: append([]string(nil), result.FailedLeaves...),
-		}
-		vars = runstate.RecordGateFailure(vars, result.FailedLeaves)
-		return nil, m.Journal.CommitRejected(ctx, run, runstate.AdvanceCommandKind, struct{}{}, vars, rejection)
-	}
-	advanced, err := m.advanceToNextPhase(ctx, run, manifest, vars, false, unlockVars)
-	if err != nil {
-		return nil, err
-	}
-	return m.convergeEnteredPhases(ctx, advanced, manifest)
+	workflowStartLog.Info("phase gate blocked advance",
+		"session_id", run.SessionID,
+		"run_id", run.ID,
+		"workflow_id", run.WorkflowID,
+		"phase", run.CurrentPhase,
+		"failed_gate", rejection.FailedGate,
+		"failed_leaves", rejection.FailedLeaves,
+		"blueprint_path", run.BlueprintPath,
+	)
+	vars := runstate.RecordGateFailure(evaluation.vars, rejection.FailedLeaves)
+	return m.Journal.CommitRejected(ctx, run, runstate.AdvanceCommandKind, struct{}{}, vars, rejection)
 }
 
 // stampPhaseGatesOnLeave records satisfied gate leaves during departure.
@@ -91,7 +77,10 @@ func stampPhaseGatesOnLeave(vars map[string]any, def workflowdef.PhaseDef) map[s
 	return vars
 }
 
-func (m *Service) advanceToNextPhase(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, vars map[string]any, auto bool, releaseVars func()) (*api.WorkflowRun, error) {
+// takeAdvance commits a met default transition: it enters the target phase or
+// completes the run.
+func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluation TransitionEvaluation, auto bool, releaseVars func()) (*api.WorkflowRun, error) {
+	manifest, vars, next := evaluation.manifest, evaluation.vars, evaluation.way.target
 	prevPhase := run.CurrentPhase
 	command := runstate.CommandFromContext(ctx, "auto_advance", struct {
 		Phase string `json:"phase"`
@@ -104,29 +93,18 @@ func (m *Service) advanceToNextPhase(ctx context.Context, run *api.WorkflowRun, 
 		// Persist gate satisfaction before leaving the phase.
 		vars = stampPhaseGatesOnLeave(vars, previousDef)
 	}
-	next, ok := manifest.ResolveAdvanceTargetForRun(run, run.CurrentPhase)
-	if !ok {
+	if evaluation.way.target == "" {
 		now := time.Now().UTC()
 		run.Status = api.WorkflowRunStatusComplete
 		run.CompletedAt = &now
 	} else {
-		if entryOK, result, err := m.phaseEntryMet(ctx, manifest, next, run, vars); err != nil {
-			return nil, err
-		} else if !entryOK {
-			return nil, &runstate.PhaseGateUnmetError{
-				Phase:        prevPhase,
-				Reason:       result.Reason,
-				FailedGate:   result.FailedGate,
-				FailedLeaves: append([]string(nil), result.FailedLeaves...),
-			}
-		}
 		run.CurrentPhase = next
 		if auto && prevPhase != run.CurrentPhase {
 			vars = stampHostAutoAdvancedFrom(vars, prevPhase)
 		}
 		vars, err := ApplyPhaseOnEnter(ctx, PhaseEnterRequest{
-			Sessions: m.Sessions, SessionID: run.SessionID, Manifest: manifest, PhaseID: next,
-			Vars: vars, BlueprintPath: run.BlueprintPath, Registry: m.Registry,
+			SessionID: run.SessionID, Manifest: manifest, PhaseID: next,
+			Vars: vars, BlueprintPath: run.BlueprintPath,
 			ReviewSpawnFilter: m.ReviewSpawnFilter,
 		})
 		if err != nil {
@@ -243,8 +221,6 @@ func (m *Service) advanceToNextPhase(ctx context.Context, run *api.WorkflowRun, 
 	return run, nil
 }
 
-// runstate.CompleteTerminalPhaseEntry commits terminal entry and completion together.
-
 // invokePhaseAutoAdvancedIfConfigured reports a configured same-phase re-entry.
 func (m *Service) invokePhaseAutoAdvancedIfConfigured(ctx context.Context, manifest workflowdef.Manifest, run *api.WorkflowRun, previousPhase string) {
 	if m == nil || m.Publication.OnPhaseAutoAdvanced == nil || run == nil {
@@ -253,21 +229,6 @@ func (m *Service) invokePhaseAutoAdvancedIfConfigured(ctx context.Context, manif
 	if _, ok := ReenterLegForAdvance(manifest, previousPhase, run.CurrentPhase, run.SessionID); ok {
 		m.Publication.OnPhaseAutoAdvanced(ctx, run.SessionID, run.ID, previousPhase, run.CurrentPhase)
 	}
-}
-
-func (m *Service) phaseEntryMet(ctx context.Context, manifest workflowdef.Manifest, nextPhase string, run *api.WorkflowRun, vars map[string]any) (bool, workflowgates.GateCheckResult, error) {
-	def, ok := manifest.PhaseByID(nextPhase)
-	if !ok {
-		return true, workflowgates.GateCheckResult{}, nil
-	}
-	ew := strings.TrimSpace(def.EntryWhen)
-	if ew == "" {
-		return true, workflowgates.GateCheckResult{}, nil
-	}
-	if rge, ok := m.Gates.(workflowgates.ExpressionEvaluator); ok {
-		return rge.ExpressionMet(ctx, ew, def, run, vars)
-	}
-	return false, workflowgates.GateCheckResult{Reason: ew, FailedGate: ew, FailedLeaves: []string{ew}}, nil
 }
 
 // TryAutoAdvanceThroughCommittedGates advances across satisfied phases up to maxHops.
@@ -341,35 +302,40 @@ func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string) (*api.Wor
 	if run.Status != api.WorkflowRunStatusRunning {
 		return run, nil
 	}
-	manifest, err := m.Resolver.ForRun(ctx, run)
-	if err != nil {
-		return nil, err
+	evaluation := m.EvaluateTransition(ctx, run, TransitionRequest{Actor: TransitionActorHost, AskRound: inAskRound(ctx), Automatic: true})
+	check, refused := evaluation.refusal()
+	if refused && check.Kind != CheckEntry {
+		return m.holdAutoAdvance(ctx, run, check)
 	}
-	target, _ := manifest.ResolveAdvanceTargetForRun(run, run.CurrentPhase)
-	if err := m.checkAskPhase(ctx, run, manifest, target); errors.Is(err, runstate.ErrAskWorkflowRequiresAgent) {
-		return run, nil
-	} else if err != nil {
-		return nil, err
-	}
-	vars, err := m.Runs.GetScaffoldVars(ctx, runID)
-	if err != nil {
-		return nil, err
-	}
-	ok, _, err := m.gateEvaluator().PhaseGateMet(ctx, manifest, run, vars)
-	if err != nil {
-		slog.WarnContext(ctx, "phase gate evaluation failed; auto-advance held",
-			"run_id", run.ID, "phase", run.CurrentPhase, "err", err)
-		return run, fmt.Errorf("evaluate phase gate for run %s phase %s: %w", run.ID, run.CurrentPhase, err)
-	}
-	if !ok {
-		return run, nil
-	}
-	if def, ok := manifest.PhaseForRun(run, run.CurrentPhase); ok {
-		if workflowdef.EffectiveAdvancePolicy(manifest, def) == api.AdvanceWhenGateMetCoordinator {
-			if !conditions.DotPathTruthy(vars, "phase_skipped."+run.CurrentPhase) {
+	if def, ok := evaluation.manifest.PhaseForRun(run, run.CurrentPhase); ok {
+		if workflowdef.EffectiveAdvancePolicy(evaluation.manifest, def) == api.AdvanceWhenGateMetCoordinator {
+			if !conditions.DotPathTruthy(evaluation.vars, "phase_skipped."+run.CurrentPhase) {
 				return run, nil
 			}
 		}
 	}
-	return m.advanceToNextPhase(ctx, run, manifest, vars, true, unlockVars)
+	if refused {
+		return nil, check.refusal
+	}
+	return m.takeAdvance(ctx, run, evaluation, true, unlockVars)
+}
+
+// holdAutoAdvance leaves the run where it is. Unsettled work is not an error;
+// a transition that could not be evaluated is.
+func (m *Service) holdAutoAdvance(ctx context.Context, run *api.WorkflowRun, check TransitionCheck) (*api.WorkflowRun, error) {
+	switch check.Reason {
+	case ReasonEvaluationFailed:
+		if !check.Kind.IsPhaseGate() {
+			return nil, check.refusal
+		}
+		slog.WarnContext(ctx, "phase gate evaluation failed; auto-advance held",
+			"run_id", run.ID, "phase", run.CurrentPhase, "err", check.refusal)
+		return run, fmt.Errorf("evaluate phase gate for run %s phase %s: %w", run.ID, run.CurrentPhase, check.refusal)
+	case ReasonManifestUnavailable, ReasonScaffoldUnavailable:
+		return nil, check.refusal
+	case ReasonNotRunnable, ReasonAskPhaseRestricted, ReasonPendingInput, ReasonGateUnmet, ReasonChildGateUnmet,
+		ReasonTargetEntryUnmet, ReasonObligationHeld, ReasonHumanApprovalPending, ReasonChildRunOpen, ReasonTargetNotFound:
+		return run, nil
+	}
+	return run, nil
 }
