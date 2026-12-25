@@ -1,18 +1,15 @@
 package forbiddencalls
 
 import (
-	"fmt"
 	"go/ast"
 	"go/token"
-	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 var writeDoor = []invariants.Invariant{{
-	// Durable writes go through internal/fseffect, which stages a whole
-	// replacement and commits it atomically.
 	Name:    "durable-writes-go-through-one-door",
+	Claim:   "Durable writes go through internal/fseffect, which stages a whole replacement and commits it atomically.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/fseffect")},
 	Exempt:  doorExemptions,
 	Check: func(r *invariants.Run) {
@@ -23,9 +20,6 @@ var writeDoor = []invariants.Invariant{{
 			{Pkg: "os", Name: "OpenFile"},
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config") {
-			if isDoorTestSupport(f) || invariants.Under(f, "internal/fseffect") {
-				continue
-			}
 			var found []token.Pos
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if ref.Object.Name == "OpenFile" {
@@ -35,11 +29,8 @@ var writeDoor = []invariants.Invariant{{
 				}
 				found = append(found, ref.Pos)
 			}, writeTargets...)
-			if len(found) == 0 || r.Exempt(f.Rel) {
-				continue
-			}
 			for _, pos := range found {
-				r.ReportAt(pos, "durable write outside internal/fseffect; route it through the door or record the property the door cannot express")
+				r.ReportAt(pos, f.Rel, "durable write outside internal/fseffect; route it through the door or record the property the door cannot express")
 			}
 		}
 	},
@@ -64,15 +55,52 @@ func openFileWrites(r *invariants.Run, f *invariants.GoFile, call *ast.CallExpr)
 	return writes
 }
 
-// isDoorTestSupport identifies fixture writers whose scratch trees are discarded.
-func isDoorTestSupport(f *invariants.GoFile) bool {
-	return strings.HasPrefix(f.Rel, "cmd/codegen-") || strings.HasSuffix(f.Rel, "_testsupport.go") ||
-		invariants.Under(f, "internal/testutil", "internal/api/contractfixture", "internal/testbaseline", "internal/testvolume")
-}
-
 // doorExemptions are writes whose lifetime lies outside a replacement transaction,
 // each with the property the door cannot express.
 var doorExemptions = []invariants.Exemption{
+	{Key: "cmd/codegen-client-notices/main.go", Reason: "generates TypeScript client notices in the checkout"},
+	{Key: "cmd/codegen-contribution-facts/main.go", Reason: "generates contribution facts in the checkout"},
+	{Key: "cmd/codegen-contribution-inventory/main.go", Reason: "generates contribution inventory in the checkout"},
+	{Key: "cmd/codegen-credential-names/main.go", Reason: "generates credential variable names in the checkout"},
+	{Key: "cmd/codegen-den-fonts/main.go", Reason: "generates bundled Den font declarations in the checkout"},
+	{Key: "cmd/codegen-dependency-inventory/main.go", Reason: "generates dependency inventory in the checkout"},
+	{Key: "cmd/codegen-dependency-inventory/nix_bun.go", Reason: "generates staged Bun input for Nix in the checkout"},
+	{Key: "cmd/codegen-detection-packs/emit.go", Reason: "generates detection pack declarations in the checkout"},
+	{Key: "cmd/codegen-guidance-registry/review_facts.go", Reason: "generates typed review facts in the checkout"},
+	{Key: "cmd/codegen-host-markers/main.go", Reason: "generates TypeScript host markers in the checkout"},
+	{Key: "cmd/codegen-native-tool-contracts/main.go", Reason: "generates native tool contracts in the checkout"},
+	{Key: "cmd/codegen-operations/main.go", Reason: "generates operation declarations in the checkout"},
+	{Key: "cmd/codegen-policy-codes/main.go", Reason: "generates policy code constants in the checkout"},
+	{Key: "cmd/codegen-reader-facts/reader_facts_gen.go", Reason: "generates typed reader facts in the checkout"},
+	{Key: "cmd/codegen-reader-facts/reader_free_gen.go", Reason: "generates the catalog of templates without reader facts in the checkout"},
+	{Key: "cmd/codegen-theme-tokens/main.go", Reason: "generates theme token definitions in the checkout"},
+	{Key: "cmd/codegen-tool-command-equivalence/paths.go", Reason: "generates command equivalence mappings in the checkout"},
+	{Key: "cmd/codegen-tool-presentation/main.go", Reason: "generates tool presentation definitions in the checkout"},
+	{Key: "cmd/codegen-toolchain-catalog/main.go", Reason: "generates the toolchain catalog in the checkout"},
+	{Key: "cmd/codegen-vocabulary-catalog/main.go", Reason: "generates vocabulary catalog in the checkout"},
+	{Key: "cmd/codegen-web-research-catalog/main.go", Reason: "generates web research catalog in the checkout"},
+	{Key: "cmd/codegen-wire-enums/main.go", Reason: "generates staged wire enum declarations in the checkout"},
+	{Key: "cmd/codegen-worker-branch-tools/main.go", Reason: "generates worker branch tool definitions in the checkout"},
+
+	{Key: "internal/fseffect/file_lock_unix.go", Reason: "opens a lock file to hold an advisory lock and writes no content"},
+
+	{Key: "internal/api/contractfixture/editor_secrets_fixtures.go", Reason: "disposable test tree: editor source with secret markers"},
+	{Key: "internal/api/contractfixture/extensions_fixtures.go", Reason: "disposable test tree: extension manifest"},
+	{Key: "internal/api/contractfixture/findings_fixtures.go", Reason: "disposable test tree: Go source for findings"},
+	{Key: "internal/api/contractfixture/git_repository_fixtures.go", Reason: "disposable test tree: repository seed files"},
+	{Key: "internal/api/contractfixture/project_trust_fixtures.go", Reason: "disposable test tree: project trust inputs"},
+	{Key: "internal/api/contractfixture/providers_fixtures.go", Reason: "disposable test tree: provider settings"},
+	{Key: "internal/api/contractfixture/search_symbols_fixtures.go", Reason: "disposable test tree: symbol search inputs"},
+	{Key: "internal/api/contractfixture/source_commit_history_fixtures.go", Reason: "disposable test tree: source revisions for history queries"},
+	{Key: "internal/api/contractfixture/source_comparisons_fixtures.go", Reason: "disposable test tree: repository contents for diff comparisons"},
+	{Key: "internal/api/contractfixture/source_content_fixtures.go", Reason: "disposable test tree: source bytes for content reads"},
+	{Key: "internal/testbaseline/baseline.go", Reason: "disposable test tree: baseline fixture files"},
+	{Key: "internal/testutil/extpackstest/fixtures.go", Reason: "disposable test tree: extension pack contents"},
+	{Key: "internal/testutil/gittest/credentials.go", Reason: "disposable test tree: Git credential helper"},
+	{Key: "internal/testutil/localdatatest/markers.go", Reason: "disposable test tree: protected local data markers"},
+	{Key: "internal/testutil/mappedfile/mappedfile.go", Reason: "disposable test tree: writable memory mapping backing file"},
+	{Key: "internal/testutil/scantest/osv_export.go", Reason: "disposable test tree: OSV archive for the scanner"},
+	{Key: "internal/testvolume/clone.go", Reason: "disposable test tree: exclusive destination of a volume clone"},
 
 	{Key: "internal/fileclone/probe.go", Reason: "O_EXCL volume-capability probe in a private temporary directory; its fsynced input and clone are removed before return, never published as durable content"},
 	{Key: "internal/scan/installed/verify.go", Reason: "ephemeral installed-scanner fixtures in an owned temporary directory removed before return"},
@@ -188,50 +216,33 @@ const runVarsHome = "internal/workflow/runstate/variables.go"
 const runVarsCallerHoldsLock = "stampLocked"
 
 var runVars = []invariants.Invariant{{
-	// Scaffold vars are written only by the primitive, which loads the run
-	// under its lock immediately before the compare-and-set.
 	Name:    "run-vars-written-by-the-primitive",
+	Claim:   "Scaffold vars are written only by the primitive, which loads the run under its lock immediately before the compare-and-set.",
 	Anchors: []invariants.Anchor{invariants.GoPath(runVarsHome), invariants.Func("internal/workflow/runstate", "Variables."+runVarsCallerHoldsLock)},
-	Exempt: []invariants.Exemption{{
-		Key:    "internal/workflow/approval_service.go",
-		Reason: "CommitBlueprintApproval commits vars and the approval record together; its writers keep the fresh-load shape",
-	}},
+	Exempt: []invariants.Exemption{
+		{Key: runVarsHome + ":Variables.stampLocked", Reason: "the vars primitive commits the freshly loaded revision"},
+		{Key: runVarsHome + ":Variables.stampLocked:caller-lock", Reason: "the caller holds the lock through the whole stamp"},
+		{Key: "internal/workflow/approval_service.go:Approvals.recordHumanApproval", Reason: "the approval transaction commits vars and the approval record together"},
+	},
 	Check: func(r *invariants.Run) {
-		home := false
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			writers := runVarsWritingFuncs(f.Syntax())
-			if len(writers) > 0 && r.Exempt(f.Rel) {
-				for _, offence := range runVarsFreshLoadOffences(f.Rel, writers) {
-					r.Report("%s", offence)
-				}
-				continue
+			for _, w := range runVarsWritingFuncs(f.Syntax()) {
+				site := f.Rel + ":" + invariants.FuncName(w.decl)
+				r.ReportAt(w.writePos, site, "writes vars outside %s", runVarsHome)
+				w.checkFreshLoad(r, site)
 			}
-			if f.Rel == runVarsHome {
-				home = len(writers) > 0
-				for _, offence := range runVarsFreshLoadOffences(f.Rel, writers) {
-					r.Report("%s", offence)
-				}
-				continue
-			}
-			for _, w := range writers {
-				r.ReportAt(w.decl.Pos(), "%s writes vars outside %s", w.name, runVarsHome)
-			}
-		}
-		if !home {
-			r.Report("%s commits no vars", runVarsHome)
 		}
 	},
 }, {
-	// A writer that accepts a run could commit against a stale revision; it
-	// takes a RunVarsMutation instead.
 	Name:    "run-vars-primitive-takes-no-run",
+	Claim:   "A writer that accepts a run could commit against a stale revision; it takes a RunVarsMutation instead.",
 	Anchors: []invariants.Anchor{invariants.GoPath(runVarsHome)},
 	Check: func(r *invariants.Run) {
 		f := r.GoFile(runVarsHome)
 		f.Funcs(func(fn *ast.FuncDecl) {
 			for _, param := range fn.Type.Params.List {
 				if star, ok := param.Type.(*ast.StarExpr); ok && invariants.TypeName(star.X) == "WorkflowRun" {
-					r.ReportAt(param.Pos(), "%s accepts a caller-supplied run", fn.Name.Name)
+					r.ReportAt(param.Pos(), f.Site(param.Pos()), "%s accepts a caller-supplied run", fn.Name.Name)
 				}
 			}
 		})
@@ -239,14 +250,12 @@ var runVars = []invariants.Invariant{{
 }}
 
 type runVarsWriter struct {
-	name      string
-	decl      *ast.FuncDecl
-	writePos  token.Pos
-	loadPos   token.Pos
-	lockPos   token.Pos
-	hasLoad   bool
-	hasLock   bool
-	readsVars bool
+	decl     *ast.FuncDecl
+	writePos token.Pos
+	loadPos  token.Pos
+	lockPos  token.Pos
+	hasLoad  bool
+	hasLock  bool
 }
 
 // runVarsWritingFuncs returns each function that commits the vars row, with the
@@ -258,7 +267,7 @@ func runVarsWritingFuncs(file *ast.File) []runVarsWriter {
 		if !ok || fn.Body == nil {
 			continue
 		}
-		w := runVarsWriter{name: fn.Name.Name, decl: fn}
+		w := runVarsWriter{decl: fn}
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
 			sel, ok := n.(*ast.SelectorExpr)
 			if !ok {
@@ -277,8 +286,6 @@ func runVarsWritingFuncs(file *ast.File) []runVarsWriter {
 				if !w.hasLock {
 					w.hasLock, w.lockPos = true, sel.Pos()
 				}
-			case "GetScaffoldVars":
-				w.readsVars = true
 			}
 			return true
 		})
@@ -289,32 +296,17 @@ func runVarsWritingFuncs(file *ast.File) []runVarsWriter {
 	return out
 }
 
-// runVarsFreshLoadOffences reports a writer whose CAS could carry a revision
-// read before its critical section began.
-func runVarsFreshLoadOffences(rel string, writers []runVarsWriter) []string {
-	var out []string
-	for _, w := range writers {
-		if !w.hasLoad {
-			out = append(out, fmt.Sprintf("%s: %s commits vars without loading the run in the same function",
-				rel, w.name))
-			continue
-		}
-		if w.loadPos > w.writePos {
-			out = append(out, fmt.Sprintf("%s: %s loads the run after committing vars", rel, w.name))
-			continue
-		}
-		if w.name == runVarsCallerHoldsLock {
-			// The caller holds the lock; this function loads the run.
-			continue
-		}
-		if !w.hasLock {
-			out = append(out, fmt.Sprintf("%s: %s commits vars without lockRunVars", rel, w.name))
-			continue
-		}
-		if w.lockPos > w.loadPos {
-			out = append(out, fmt.Sprintf("%s: %s loads the run before taking lockRunVars — "+
-				"the compare-and-set would carry a pre-lock revision", rel, w.name))
-		}
+// An approved writer still needs a fresh revision read under the lock.
+func (w runVarsWriter) checkFreshLoad(r *invariants.Run, site string) {
+	if !w.hasLock {
+		r.ReportAt(w.writePos, site+":caller-lock", "commits vars without locking the run")
 	}
-	return out
+	switch {
+	case !w.hasLoad:
+		r.ReportAt(w.writePos, site+":load", "commits vars without loading the run in the same function")
+	case w.loadPos > w.writePos:
+		r.ReportAt(w.loadPos, site+":load", "loads the run after committing vars")
+	case w.hasLock && w.lockPos > w.loadPos:
+		r.ReportAt(w.loadPos, site+":load", "loads the run before taking the lock, so the compare-and-set could carry a pre-lock revision")
+	}
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
@@ -310,7 +311,7 @@ func TestWorkspaceRuntimeInventory(t *testing.T) {
 	if (err == nil) != (platformErr == nil) {
 		t.Fatal("manifest and shipping platform disagree")
 	}
-	required := os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1"
+	required := bundledpython.Required()
 	if err != nil {
 		if required {
 			t.Fatal("native runtime requested on unsupported host")

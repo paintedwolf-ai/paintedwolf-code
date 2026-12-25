@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 )
 
 const sourcefeedDir = "internal/sourcefeed"
@@ -34,6 +35,7 @@ var emitterSites = map[sourcefeed.EmitDoor][]emitSite{
 
 var emitDoorRule = invariants.Invariant{
 	Name:    "source-feed-doors-have-emit-sites",
+	Claim:   "Each source feed door has registered emitters that call its declared emission API.",
 	Anchors: emitDoorAnchors(),
 	Check:   checkEmitDoors,
 }
@@ -56,13 +58,15 @@ func checkEmitDoors(r *invariants.Run) {
 	declared := stringEnumValues(r, sourcefeedDir, "EmitDoor")
 	feedPkg := r.TypedPackage(sourcefeedDir).Types.Path()
 	seen := map[emitSite]bool{}
-	var registered []string
+	var registered []snib.Item
 	for _, door := range sortedKeys(emitterSites) {
-		registered = append(registered, string(door))
 		sites := emitterSites[door]
 		r.Expect(len(sites), "emit sites for "+string(door))
-		for _, site := range sites {
+		for i, site := range sites {
 			decl := r.Declaration(site.dir, site.function)
+			if i == 0 {
+				registered = append(registered, snib.GoItem(string(door), decl.Pos))
+			}
 			fn := decl.Node.(*ast.FuncDecl)
 			found, checked := seen[site]
 			if !checked {
@@ -75,15 +79,15 @@ func checkEmitDoors(r *invariants.Run) {
 				seen[site] = found
 			}
 			if !found {
-				r.ReportAt(fn.Pos(), "%s (%s) must call sourcefeed.%s", site.function, door, site.call)
+				r.ReportAt(fn.Pos(), decl.File.Site(fn.Pos()), "%s (%s) must call sourcefeed.%s", site.function, door, site.call)
 			}
 		}
 	}
 	for value, name := range declared {
 		family, operation, ok := strings.Cut(value, ".")
 		if !ok || family == "" || operation == "" {
-			r.Report("%s = %q must contain a door family and operation", name, value)
+			r.ReportAt(name.Pos(), name.Name(), "%s = %q must contain a door family and operation", name.Name(), value)
 		}
 	}
-	r.Diff("declared source-feed doors vs registered emit sites", sortedKeys(declared), registered)
+	r.Agree(snib.Side{Name: "declared doors", Items: enumItems(declared)}, snib.Side{Name: "registered emit sites", Items: registered})
 }
