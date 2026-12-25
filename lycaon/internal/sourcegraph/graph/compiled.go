@@ -26,7 +26,7 @@ func (u *unit) staticExported(i int, name string) bool {
 			return u.rustMacroExported(i, name)
 		}
 		return strings.HasPrefix(strings.TrimSpace(u.raw(i)), "pub ")
-	case "typescript", "javascript":
+	case "typescript", "tsx", "javascript":
 		parent := u.nodes[i].Parent
 		return parent >= 0 && u.nodes[parent].Kind == "export_statement" && !strings.HasPrefix(u.raw(parent), "export default")
 	}

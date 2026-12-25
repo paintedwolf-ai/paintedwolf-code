@@ -103,6 +103,7 @@ var forms = []bindingCase{
 	{"r", workspace{"a.r": "f <- function() 1\nx <- quote(f())\ng <- function() f()"}, "a.r", "f()", "a.r", "f <-", 1, 3},
 	{"ruby", workspace{"a.rb": "module A\n def self.f; 1; end\nend\nA.f()\n"}, "a.rb", "A.f()", "a.rb", "def self.f", 0, 3},
 	{"scheme", workspace{"a.scm": "(letrec ((f (lambda () 1))) '(f) (f))"}, "a.scm", "(f)", "a.scm", "(f (lambda", 1, 3},
+	{"tsx", workspace{"a.tsx": "import {f as h} from './b'; export function g(){return <p>{h()}</p>}", "b.ts": "export function f(){return 1}"}, "a.tsx", "h()", "b.ts", "function f", 1, 3},
 	{"typescript", workspace{"a.ts": "import {f as h} from './b'; export function g():number{return h()}", "b.ts": "export function f(){return 1}", "c.ts": "import type {f as h} from './b'; function run(){return h()}"}, "a.ts", "h()", "b.ts", "function f", 1, 3},
 }
 

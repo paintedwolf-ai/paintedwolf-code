@@ -68,6 +68,7 @@ var scopings = map[string]scoping{
 	"scheme":     {},
 	"solidity":   {unsettled: "inheritance_specifier modifier_invocation"},
 	"swift":      {beside: "function_declaration.default_value"},
+	"tsx":        webScoping,
 	"typescript": webScoping,
 	"vue":        webScoping,
 }

@@ -69,6 +69,7 @@ its first line, and for a single file also by its text.
 | Scheme | `scheme` | — |
 | Solidity | `solidity` | `solidity`, `sol` |
 | Swift | `swift` | `swift` |
+| TSX | `tsx` | `typescript`, `ts` |
 | TypeScript | `typescript` | `typescript`, `ts` |
 | Vue | `vue` | script projection + generic template rules |
 | XML | `xml` | `xml` |
@@ -83,7 +84,6 @@ Rule selection and grammar detection may disagree: the Perl rules also scan
 
 | Language | Why |
 |----------|-----|
-| TSX (`.tsx`) | Its `tsx` grammar is not in the list. It gets highlighting, outlines, structural search, and call reach with JavaScript and TypeScript, but no mutation syntax verdict, SQL source relations or security rules; plain `.ts` has them all. |
 | Visual Basic | No security policy or editor grammar is selected. |
 
 ## Security rule scope
@@ -114,7 +114,7 @@ The call relations of the workspace database have one rule per language, tested
 over every supported language. A special form, quoted data or the head of a
 definition is not a call. Creating an object is a call; the database names its
 type but never resolves it to a function of that name, except in JavaScript,
-TypeScript and Vue, where classes and functions share their names. PromQL
+TypeScript, TSX and Vue, where classes and functions share their names. PromQL
 functions are listed as calls, though PromQL cannot declare one.
 
 ## Which files the workspace database reads

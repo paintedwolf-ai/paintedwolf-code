@@ -122,8 +122,8 @@ func TestConcurrentTagReaderAndGraphShareOneTree(t *testing.T) {
 // parses nothing.
 func TestUnsupportedLanguageIsNotParsed(t *testing.T) {
 	ctx, parses := countParses(t.Context())
-	for _, lang := range []string{"", "tsx", "unknown"} {
-		_, err := New().Parse(ctx, graph.File{Path: "app.tsx", Lang: lang}, []byte("const a = 1"))
+	for _, lang := range []string{"", "zig", "unknown"} {
+		_, err := New().Parse(ctx, graph.File{Path: "app.any", Lang: lang}, []byte("const a = 1"))
 		if err == nil || parses.Load() != 0 {
 			t.Errorf("%q: parsed with error %v", lang, err)
 		}
@@ -146,14 +146,11 @@ func TestCairoModuleBoundary(t *testing.T) {
 	}
 }
 
-func TestJSXAndUnsupportedTSXRouting(t *testing.T) {
+func TestScriptsWithMarkupKeepTheirCalls(t *testing.T) {
 	const code = "function f(){return 1} function View(){return <div>π{f()}</div>}"
 	p := New()
-	if filekind.LanguageForPath("app.tsx") != "" {
-		t.Fatal("TSX needs a registered provider and independent grammar cases")
-	}
-	for _, path := range []string{"app.jsx", "app.js"} {
-		syn, err := p.Parse(t.Context(), graph.File{Path: path, Lang: "javascript"}, []byte(code))
+	for _, path := range []string{"app.jsx", "app.js", "app.tsx"} {
+		syn, err := p.Parse(t.Context(), graph.File{Path: path, Lang: filekind.LanguageForPath(path)}, []byte(code))
 		testutil.FailErr(t, "parse JSX", err)
 		if syn.Malformed || !slices.ContainsFunc(syn.Nodes, func(n graph.Node) bool { return n.Kind == "call_expression" && code[n.Start:n.End] == "f()" }) {
 			t.Fatalf("lost JSX expression or byte coordinates for %s: %+v", path, syn)

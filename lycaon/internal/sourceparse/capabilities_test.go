@@ -47,6 +47,7 @@ var editable = map[string]struct{ path, source string }{
 	"javascript": {"a.js", "function old(){return 1} function other(){return 2} function run(){return old()}"},
 	"python":     {"a.py", "def old(): return 1\ndef other(): return 2\ndef run(): return old()\n"},
 	"rust":       {"a.rs", "fn old()->i32{1} fn other()->i32{2} fn run()->i32{old()}"},
+	"tsx":        {"a.tsx", "function old(){return <i/>} function other(){return <b/>} function run(){return <p>{old()}</p>}"},
 	"typescript": {"a.ts", "function old():number{return 1} function other():number{return 2} function run():number{return old()}"},
 	"xml":        {"a.xml", `<a xmlns:old="urn:a" xmlns:other="urn:b"><old:x/></a>`},
 	"proto":      {"a.proto", `syntax="proto3"; message old {} message other {} message Run { old item = 1; }`},
