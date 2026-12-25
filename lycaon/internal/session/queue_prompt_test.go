@@ -862,7 +862,7 @@ func TestStopKeepsPauseWhenListReadFails(t *testing.T) {
 			testutil.FailErr(t, "place the draft", mgr.Submissions.RouteDraft(ctx, row, "Read main.go."))
 
 			// Take the prompt out of the draft to start, before its turn opens.
-			_, ok, err := mgr.Queue.TakeNextTurn(sess.ID, func(items []api.QueueItem) error {
+			_, ok, err := mgr.Resources.Queue.TakeNextTurn(sess.ID, func(items []api.QueueItem) error {
 				_, claimed, claimErr := repos.Submissions.ClaimPromptSubmissions(ctx, []string{items[0].ID})
 				if claimErr != nil {
 					return claimErr
@@ -879,7 +879,7 @@ func TestStopKeepsPauseWhenListReadFails(t *testing.T) {
 
 			// Fail the list read right after ReturnStoppedPromptSubmissions stores the pause.
 			listed.broken = true
-			if err := mgr.Stopping.Abort(ctx, sess.ID, "user stopped"); err == nil {
+			if err := mgr.Stops.Abort(ctx, sess.ID, "user stopped"); err == nil {
 				t.Fatal("stop succeeded despite failing queued list read")
 			}
 			listed.broken = false
