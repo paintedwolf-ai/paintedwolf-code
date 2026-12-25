@@ -241,8 +241,9 @@ func (s *Service) Cancel(id string) error {
 }
 
 // save stores the request as the run has it now. The caller holds the run's lock.
+// A cancel does not cut it off, which could leave a change stored and unknown here.
 func (r *Run) save(ctx context.Context) error {
-	err := r.service.store.Update(ctx, r.saved, r.request)
+	err := r.service.store.Update(context.WithoutCancel(ctx), r.saved, r.request)
 	if err == nil {
 		r.saved = r.request
 	}
