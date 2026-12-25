@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -263,6 +264,24 @@ func assertNestedCoordinationRecords(t *testing.T, tree *nestedWorkerTree) {
 				out = append(out, api.BoardWorker{
 					WorkerID: n.workerID, Name: n.name, ChildSessionID: n.sessionID,
 					State: api.WorkerStateWorking, LatestJobID: n.jobID,
+				})
+			}
+			return out, nil
+		},
+		allWorkers: func(ctx context.Context, sessionID string) ([]workerroster.WorkerRecord, error) {
+			var out []workerroster.WorkerRecord
+			for _, n := range nodes {
+				if n.parentID != sessionID {
+					continue
+				}
+				out = append(out, workerroster.WorkerRecord{
+					Worker: workerrecords.Worker{
+						ID: n.workerID, SessionID: n.parentID, Name: n.name, ChildSessionID: n.sessionID,
+					},
+					Board: api.BoardWorker{
+						WorkerID: n.workerID, Name: n.name, ChildSessionID: n.sessionID,
+						State: api.WorkerStateWorking, LatestJobID: n.jobID,
+					},
 				})
 			}
 			return out, nil

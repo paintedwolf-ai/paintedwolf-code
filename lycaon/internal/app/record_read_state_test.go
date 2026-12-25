@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -131,7 +132,7 @@ func (w *readStateWorld) admit(worker *readStateWorker) {
 
 // roster is the board's worker list for sessionID, counted by the store.
 func (w *readStateWorld) roster() appWorkerRosterSource {
-	return appWorkerRosterSource{records: w.store, namedWorkers: func(ctx context.Context, sessionID string) ([]api.BoardWorker, error) {
+	named := func(ctx context.Context, sessionID string) ([]api.BoardWorker, error) {
 		coord := coordinating(sessionID)
 		var out []api.BoardWorker
 		for _, worker := range w.coordinatedBy(sessionID) {
@@ -146,7 +147,31 @@ func (w *readStateWorld) roster() appWorkerRosterSource {
 			out = append(out, api.BoardWorker{WorkerID: worker.id, Name: worker.child, State: api.WorkerStateWorking, UnreadMessageCount: unread, RepliesWaiting: waiting})
 		}
 		return out, nil
-	}}
+	}
+	return appWorkerRosterSource{
+		records:      w.store,
+		namedWorkers: named,
+		allWorkers: func(ctx context.Context, sessionID string) ([]workerroster.WorkerRecord, error) {
+			coord := coordinating(sessionID)
+			recs, err := w.store.Workers(ctx, coord)
+			if err != nil {
+				return nil, err
+			}
+			boards, err := named(ctx, sessionID)
+			if err != nil {
+				return nil, err
+			}
+			byID := map[string]api.BoardWorker{}
+			for _, bw := range boards {
+				byID[bw.WorkerID] = bw
+			}
+			out := make([]workerroster.WorkerRecord, 0, len(recs))
+			for _, rec := range recs {
+				out = append(out, workerroster.WorkerRecord{Worker: rec, Board: byID[rec.ID]})
+			}
+			return out, nil
+		},
+	}
 }
 
 // openings maps each message to the latest round that opened with it.

@@ -283,7 +283,7 @@ func TestRecordsWorkerIDsAlwaysAppearInWorkers(t *testing.T) {
 					ownerSession = tc.deps.ParentSessionID
 				}
 				actor := workerrecords.Actor{SessionID: ownerSession, Role: workerrecords.RoleCoordinator, PrincipalID: ownerSession}
-				w, err := recStore.Worker(ctx, actor, wid)
+				w, err := records.Worker(ctx, actor, wid)
 				testutil.FailErr(t, "load worker "+wid, err)
 				snap, err := roster.Reader.ReadBounded(ctx, actor, w, workerroster.MaxRoundPathScan)
 				testutil.FailErr(t, "ReadBounded "+wid, err)
@@ -353,13 +353,14 @@ func TestReadWorkersStateNeverGuessesIdle(t *testing.T) {
 		testdbseed.DefaultProjectID, ts, ts, ts)
 	testutil.FailErr(t, "insert child session", err)
 
-	recStore := workerrecords.NewStore(sqlDB, db.New(sqlDB))
+	recStore := workerrecords.New(sqlDB)
 	rootActor := workerrecords.Actor{SessionID: "root", Role: workerrecords.RoleCoordinator, PrincipalID: "root"}
-	w1, err := recStore.CreateWorker(ctx, rootActor, workerrecords.CreateWorkerParams{
+	w1, err := recStore.CreateWorker(ctx, rootActor, workerrecords.Op{ID: "create-racer"}, workerrecords.WorkerSpec{
 		Name:           "racer",
 		AgentType:      "implementer",
+		ScopeMode:      "write",
 		ChildSessionID: "sess-w1",
-		Charter:        workerrecords.Charter{Goal: "race test"},
+		Charter:        api.WorkerTaskCharter{Goal: "race test"},
 	})
 	testutil.FailErr(t, "create worker", err)
 
@@ -388,7 +389,7 @@ func TestReadWorkersStateNeverGuessesIdle(t *testing.T) {
 		t.Fatalf("before close: got %+v, want 1 idle worker", beforeRows)
 	}
 
-	_, err = recStore.CloseWorker(ctx, rootActor, workerrecords.Operation{Key: "close-racer"}, w1.WorkerID, "done")
+	_, err = recStore.CloseWorker(ctx, rootActor, workerrecords.Op{ID: "close-racer"}, w1.WorkerID, "done")
 	testutil.FailErr(t, "close worker", err)
 
 	afterRows, _, err := readers.Workers(ctx, recordrelations.Request{})
