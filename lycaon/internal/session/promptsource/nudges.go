@@ -105,7 +105,7 @@ func (m *Nudges) WorkerJob(_ context.Context, workerJobID string) (*api.WorkerTa
 }
 
 // consumptionNotice measures a worker round and tells its coordinator.
-func (m *Nudges) consumptionNotice(ctx context.Context, sess *api.Session, workerJobID string, modelCalls int) error {
+func (m *Nudges) consumptionNotice(ctx context.Context, sess *api.Session, workerJobID string, modelCalls int, threshold int64) error {
 	if m == nil || m.RoundNotice == nil || sess == nil {
 		return nil
 	}
@@ -113,7 +113,9 @@ func (m *Nudges) consumptionNotice(ctx context.Context, sess *api.Session, worke
 	if !ok || task == nil {
 		return nil
 	}
-	facts := kick.WorkerRoundNoticeFacts{JobID: task.ID, AgentType: task.AgentType, Kind: kick.RoundNoticeConsumption, ModelCalls: modelCalls}
+	facts := kick.WorkerRoundNoticeFacts{
+		JobID: task.ID, AgentType: task.AgentType, Kind: kick.RoundNoticeConsumption, ModelCalls: modelCalls, Threshold: threshold,
+	}
 	if since := roundStart(task); m.RoundUsage != nil && !since.IsZero() {
 		if usage, err := m.RoundUsage.SessionUsageSince(ctx, sess.ID, since); err == nil {
 			facts.Tokens, facts.SpendNanoUSD, facts.SpendPriced = usage.Tokens, usage.SpendNanoUSD, usage.Priced

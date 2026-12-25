@@ -284,6 +284,8 @@ type WorkerRoundNoticeFacts struct {
 	Tokens       int
 	SpendNanoUSD int64
 	SpendPriced  bool
+	// Threshold is the count of model calls that made a consumption notice due.
+	Threshold int64
 	// QuietFor and InFlight describe a quiet round; Tools and ToolsFor name
 	// its in-flight batch and how long it has run.
 	QuietFor  time.Duration

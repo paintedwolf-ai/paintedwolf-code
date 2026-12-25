@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 
@@ -111,6 +112,18 @@ func decisionStatusCursorKey(workerHandle string) string {
 	return "decision_status:" + strings.TrimSpace(workerHandle)
 }
 
+func decisionJobCursorKey(workerHandle string) string {
+	return "decision_job:" + strings.TrimSpace(workerHandle)
+}
+
+// openDecisionCursors show the question that jobID asks as the worker's open one.
+func openDecisionCursors(workerHandle, jobID string) map[string]string {
+	return map[string]string{
+		decisionStatusCursorKey(workerHandle): decisionStatusOpen,
+		decisionJobCursorKey(workerHandle):    strings.TrimSpace(jobID),
+	}
+}
+
 func levelArmedCursorKey(kind string, altIdx int) string {
 	return fmt.Sprintf("level:%s:armed:%d", kind, altIdx)
 }
@@ -170,7 +183,7 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 				}
 				occ := DecisionOccurrenceID(dec.JobID, dec.Request)
 				handle := nonEmptyHandle(dec.WorkerHandle, dec.JobID)
-				cursors[decisionStatusCursorKey(handle)] = decisionStatusOpen
+				maps.Copy(cursors, openDecisionCursors(handle, dec.JobID))
 				out = append(out, MatchInput{
 					SourceKind:   "worker_decision_needed",
 					OccurrenceID: occ,
@@ -341,7 +354,7 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 					"blocker_class":   string(req.BlockerClass),
 					"decision_status": decisionStatusOpen,
 				},
-			}, map[string]string{decisionStatusCursorKey(handle): decisionStatusOpen})
+			}, openDecisionCursors(handle, jobID))
 			if rErr != nil {
 				return claimedAny, rErr
 			}
@@ -354,8 +367,9 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 	return claimedAny, nil
 }
 
-// RecordWorkerDecisionClosed updates the observed decision status (closed or retried) on matching watches
-// so Inspect and subsequent batch deliveries report the current status.
+// RecordWorkerDecisionClosed updates the observed decision status (closed or retried) on the watches
+// that show jobID's question, so Inspect and subsequent batch deliveries report the current status.
+// The question of a later round of the same worker stays open.
 func (s *Store) RecordWorkerDecisionClosed(ctx context.Context, parentSessionID, workerHandle, jobID, status string) error {
 	return recordWorkerDecisionClosed(ctx, s, parentSessionID, workerHandle, jobID, status)
 }
@@ -367,7 +381,7 @@ func recordWorkerDecisionClosed(ctx context.Context, s *Store, parentSessionID, 
 	if strings.TrimSpace(status) == "" {
 		return fmt.Errorf("watch: worker decision close status required")
 	}
-	return closeDecisionStatus(ctx, s, strings.TrimSpace(parentSessionID), "", nonEmptyHandle(workerHandle, jobID), status)
+	return closeDecisionStatus(ctx, s, strings.TrimSpace(parentSessionID), "", nonEmptyHandle(workerHandle, jobID), strings.TrimSpace(jobID), status)
 }
 
 // RecordWorkerEvent records worker completion, failure, notice, message, idle, and overlay transitions.

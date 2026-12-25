@@ -131,9 +131,9 @@ type turnProvenanceState struct {
 	// workerProgress tracks durable rounds and the active batch.
 	workerProgress *workerprogress.Tracker
 	workerJobID    string
-	// consumptionNoticedTo is the count of model calls up to which the
-	// coordinator was told of every threshold.
-	consumptionNoticedTo int
+	// consumptionTold is the last consumption threshold this run knows the
+	// coordinator was told of.
+	consumptionTold int64
 	// secretStorageOverlays retain raw fields until their approval decision.
 	secretStorageOverlays map[string]secretStorageOverlay
 	// secretWithheldRetries bounds repeated credential approval requests.

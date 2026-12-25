@@ -136,7 +136,7 @@ func TestStatusMappingsAreTotalAndRejectUnknown(t *testing.T) {
 		{"", "", "", ""},
 		{"pending", "", questionledgers.ReqOpen, "awaiting_promotion"},
 		{"applying", "", questionledgers.ReqOpen, "promoting"},
-		{"rebasing", "", questionledgers.ReqOpen, "promoting"},
+		{"rebasing", "", questionledgers.ReqOpen, "conflict"},
 		{"merged", "", questionledgers.ReqMet, "promoted"},
 		{"rejected", "", questionledgers.ReqVoid, "rejected"},
 		{"pending", "shelved", questionledgers.ReqVoid, "shelved"},
