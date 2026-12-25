@@ -225,3 +225,73 @@ func TestCompletionOwedLightweightFactsAndDecisionReadError(t *testing.T) {
 		t.Fatal("CompletionOwed must not build full result notice when ResultFactsLookup is configured")
 	}
 }
+
+type stubJobReader struct {
+	tasks     map[string]*api.WorkerTask
+	err       error
+	readCalls int
+}
+
+func (s *stubJobReader) Get(id string) (*api.WorkerTask, bool) {
+	if s.err != nil {
+		return nil, false
+	}
+	t, ok := s.tasks[id]
+	return t, ok
+}
+
+func (s *stubJobReader) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	s.readCalls++
+	if s.err != nil {
+		return nil, false, s.err
+	}
+	t, ok := s.tasks[id]
+	return t, ok, nil
+}
+
+func TestRoundRunningAndCompletionOwedPropagateJobReadErrors(t *testing.T) {
+	readErr := errors.New("sqlite busy")
+	jobs := &stubJobReader{
+		tasks: map[string]*api.WorkerTask{
+			"job-running": {ID: "job-running", Status: api.WorkerStatusRunning},
+			"job-done":    {ID: "job-done", Status: api.WorkerStatusCompleted, ResultDisposition: api.WorkerResultDispositionPending},
+		},
+		err: readErr,
+	}
+	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: jobs})
+
+	// RoundRunning keeps notices on read error and reports actual state on good reads.
+	if running, err := results.RoundRunning(t.Context(), "job-running"); !errors.Is(err, readErr) || !running {
+		t.Fatalf("RoundRunning on read error = (%v, %v), want (true, %v)", running, err, readErr)
+	}
+	if owed, _, err := results.CompletionOwed(t.Context(), "coord", "job-done"); !errors.Is(err, readErr) || !owed {
+		t.Fatalf("CompletionOwed on task read error = (%v, %v), want (true, %v)", owed, err, readErr)
+	}
+	if _, err := results.ObserveCompletion(t.Context(), "coord", "job-done"); !errors.Is(err, readErr) {
+		t.Fatalf("ObserveCompletion on task read error = %v, want %v", err, readErr)
+	}
+
+	jobs.err = nil
+	if running, err := results.RoundRunning(t.Context(), "job-running"); err != nil || !running {
+		t.Fatalf("RoundRunning running = (%v, %v), want (true, nil)", running, err)
+	}
+	if running, err := results.RoundRunning(t.Context(), "job-done"); err != nil || running {
+		t.Fatalf("RoundRunning completed = (%v, %v), want (false, nil)", running, err)
+	}
+	if running, err := results.RoundRunning(t.Context(), "job-missing"); err != nil || running {
+		t.Fatalf("RoundRunning missing = (%v, %v), want (false, nil)", running, err)
+	}
+
+	// CompletionOwed uses ResultFacts as its single source without falling back to Tasks.
+	jobs.readCalls = 0
+	results.SetResultFacts(func(_ context.Context, _ string) (string, bool, bool, error) {
+		return "", false, false, nil
+	})
+	owed, facts, err := results.CompletionOwed(t.Context(), "coord", "job-done")
+	if err != nil || !owed || facts.Disposition != "none" {
+		t.Fatalf("CompletionOwed with ok=false ResultFacts = (owed=%v, facts=%+v, err=%v)", owed, facts, err)
+	}
+	if jobs.readCalls != 0 {
+		t.Fatalf("CompletionOwed fell back to Tasks %d times when ResultFacts was configured", jobs.readCalls)
+	}
+}

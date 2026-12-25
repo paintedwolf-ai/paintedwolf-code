@@ -80,7 +80,15 @@ func (m *Service) cleared(ctx context.Context, sessionID string) kick.KickSkip {
 			return m.workflows != nil && !m.workflows.Policy.ActiveReviewVerdictPending(ctx, sessionID)
 		}
 		if id == roundNotice {
-			return m.rounds != nil && !m.rounds.RoundRunning(subject)
+			if m.rounds == nil {
+				return false
+			}
+			running, err := m.rounds.RoundRunning(ctx, subject)
+			if err != nil {
+				slog.WarnContext(ctx, "preserve worker round notice after job read failure", "session_id", sessionID, "job_id", subject, "error", err)
+				return false
+			}
+			return !running
 		}
 		if id == workerFinished || anchor.SameInform(id, anchor.WorkerTaskFinished) {
 			if m.rounds != nil && strings.TrimSpace(subject) != "" {

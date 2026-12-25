@@ -67,24 +67,22 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 	if m == nil || jobID == "" {
 		return true, facts, nil
 	}
-	var factsLoaded bool
-	if m.resultFacts != nil {
+	switch {
+	case m.resultFacts != nil:
 		disp, ack, ok, err := m.resultFacts(ctx, jobID)
 		if err != nil {
 			return true, ResultFacts{}, fmt.Errorf("read worker result facts for %s: %w", jobID, err)
 		}
 		if ok {
-			factsLoaded = true
 			facts.Disposition = normalizeResultDisposition(disp)
 			facts.Acknowledged = ack
 		}
-	} else if m.resultNotices != nil {
+	case m.resultNotices != nil:
 		notice, _, err := m.resultNotices(ctx, jobID)
 		if err != nil {
 			return true, ResultFacts{}, fmt.Errorf("read worker result notice for %s: %w", jobID, err)
 		}
 		if notice != nil {
-			factsLoaded = true
 			if disp, ok := notice["disposition"].(string); ok && strings.TrimSpace(disp) != "" {
 				facts.Disposition = normalizeResultDisposition(disp)
 			}
@@ -92,9 +90,12 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 				facts.Acknowledged = ack
 			}
 		}
-	}
-	if !factsLoaded && m.tasks != nil {
-		if task, ok := m.tasks.Get(jobID); ok && task != nil {
+	case m.tasks != nil:
+		task, ok, err := m.tasks.ReadTask(ctx, jobID)
+		if err != nil {
+			return true, ResultFacts{}, fmt.Errorf("read worker job %s: %w", jobID, err)
+		}
+		if ok && task != nil {
 			facts.Disposition = dispositionFromTask(task)
 		}
 	}
@@ -156,7 +157,8 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 	var decision api.WorkerDecisionRequest
 	var notice map[string]any
 	var hasNotice bool
-	if m.resultNotices != nil {
+	switch {
+	case m.resultNotices != nil:
 		raw, ordinal, err := m.resultNotices(ctx, jobID)
 		if err != nil {
 			return CompletionObservation{}, fmt.Errorf("read worker result notice for %s: %w", jobID, err)
@@ -173,7 +175,7 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 				facts.Acknowledged = ack
 			}
 		}
-	} else if m.resultFacts != nil {
+	case m.resultFacts != nil:
 		disp, ack, ok, err := m.resultFacts(ctx, jobID)
 		if err != nil {
 			return CompletionObservation{}, fmt.Errorf("read worker result facts for %s: %w", jobID, err)
@@ -182,9 +184,12 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 			facts.Disposition = normalizeResultDisposition(disp)
 			facts.Acknowledged = ack
 		}
-	}
-	if !hasNotice && m.resultFacts == nil && m.tasks != nil {
-		if task, ok := m.tasks.Get(jobID); ok && task != nil {
+	case m.tasks != nil:
+		task, ok, err := m.tasks.ReadTask(ctx, jobID)
+		if err != nil {
+			return CompletionObservation{}, fmt.Errorf("read worker job %s: %w", jobID, err)
+		}
+		if ok && task != nil {
 			facts.Disposition = dispositionFromTask(task)
 		}
 	}

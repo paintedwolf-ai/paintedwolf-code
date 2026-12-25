@@ -263,17 +263,21 @@ func (m *Results) ProjectFailure(ctx context.Context, task SummaryInput, failure
 }
 
 // RoundRunning reports whether a job's round is still running, which keeps
-// its round notices actionable.
-func (m *Results) RoundRunning(jobID string) bool {
+// its round notices actionable. An error means the job could not be read;
+// callers keep the notice rather than dropping it on an unknown state.
+func (m *Results) RoundRunning(ctx context.Context, jobID string) (bool, error) {
 	jobID = strings.TrimSpace(jobID)
 	if m == nil || m.tasks == nil || jobID == "" {
-		return true
+		return true, nil
 	}
-	task, ok := m.tasks.Get(jobID)
+	task, ok, err := m.tasks.ReadTask(ctx, jobID)
+	if err != nil {
+		return true, fmt.Errorf("read worker job %s: %w", jobID, err)
+	}
 	if !ok || task == nil {
-		return false
+		return false, nil
 	}
-	return task.Status.IsExecuting()
+	return task.Status.IsExecuting(), nil
 }
 
 func (m *Results) workerName(ctx context.Context, jobID string) string {
