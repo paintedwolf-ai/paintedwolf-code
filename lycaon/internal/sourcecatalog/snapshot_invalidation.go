@@ -15,7 +15,12 @@ func (c *Catalog) InvalidateRoot(rootPath string, paths ...string) {
 }
 
 func (c *Catalog) InvalidateRootChange(rootPath string, contentPaths []string, structural repochange.StructuralPathSet) {
-	c.invalidateRootChangeResolved(c.resolveEventRoot(rootPath), contentPaths, structural)
+	rootPhys := c.invalidateRootContent(c.resolveEventRoot(rootPath), contentPaths)
+	if rootPhys == "" {
+		return
+	}
+	c.invalidateRootStructure(rootPhys, structural)
+	c.adoptEpoch(rootPhys)
 }
 
 func (c *Catalog) resolveEventRoot(rootPath string) string {

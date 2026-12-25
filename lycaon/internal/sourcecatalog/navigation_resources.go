@@ -64,19 +64,22 @@ func (n *navigationResources) closeDetachedLocked() {
 	n.closing = nil
 }
 
-// Drop detaches stale so the next Acquire opens a fresh root descriptor.
-func (n *navigationResources) Drop(stale *os.Root) {
+// Detach clears the cached root descriptor so the next Acquire opens a fresh
+// one. When no readers are active it returns the old descriptor for the caller
+// to close outside store locks; otherwise the last reader closes it on release.
+func (n *navigationResources) Detach() *os.Root {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.root != stale || stale == nil {
-		return
+	old := n.root
+	if old == nil {
+		return nil
 	}
-	if n.users == 0 {
-		n.closeLocked()
-		return
-	}
-	n.closing = append(n.closing, n.root)
 	n.root = nil
+	if n.users == 0 {
+		return old
+	}
+	n.closing = append(n.closing, old)
+	return nil
 }
 
 func (n *navigationResources) closeLocked() {

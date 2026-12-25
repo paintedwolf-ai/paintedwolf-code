@@ -221,6 +221,12 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 	if c.fenced[rootBinding{projectID, root.Path}] > 0 {
 		return nil, storeAdmission{}, pagedview.ErrExpired
 	}
+	var detachedRoot *os.Root
+	defer func() {
+		if detachedRoot != nil {
+			_ = detachedRoot.Close()
+		}
+	}()
 	workcount.LockCounted(ctx, &c.mu)
 	defer c.mu.Unlock()
 	if c.trees == nil {
@@ -231,6 +237,7 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 		found.lastUsed = time.Now()
 		if found.refreshPhysicalPlaceLocked(rootPhys, watchPhys) {
 			found.invalidateObservationsLocked(nil)
+			detachedRoot = found.navigation.Detach()
 		}
 		found.mu.Unlock()
 		return found, storeAdmission{}, nil

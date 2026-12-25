@@ -163,9 +163,7 @@ func acquireObservationRoot(ctx context.Context, store *indexStore) (*os.Root, f
 		var held os.FileInfo
 		held, err = root.Stat(".")
 		if err == nil && !os.SameFile(current, held) {
-			release()
-			store.navigation.Drop(root)
-			return nil, nil, errObservationChanged
+			err = errObservationChanged
 		}
 	}
 	if err == nil && store.root.DirectoryIdentity != "" {
