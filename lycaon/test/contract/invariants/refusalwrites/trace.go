@@ -180,8 +180,8 @@ func collectMemberStructs(reject *types.Named, modulePrefix string) map[*types.S
 			}
 			if st, ok := typ.Underlying().(*types.Struct); ok {
 				members[st] = true
-				walk(st)
 			}
+			walk(typ.Underlying())
 		case *types.Struct:
 			for i := range typ.NumFields() {
 				walk(typ.Field(i).Type())
@@ -287,6 +287,8 @@ func (t *tracer) initial(v ssa.Value, a aspect, at ssa.Instruction, seen map[vis
 		return t.trace(v.X, a, at, seen)
 	case *ssa.Slice:
 		return t.trace(v.X, a, at, seen)
+	case *ssa.IndexAddr:
+		return t.found(v.X, a, at, seen)
 	case *ssa.Extract:
 		return t.extracted(v, a, at, seen)
 	case *ssa.Lookup:

@@ -15,9 +15,17 @@ import (
 	"maps"
 )
 
+type Hop struct {
+	URL   string
+	Notes []string
+}
+
+type Hops []Hop
+
 type Redirect struct {
 	Target     string
 	References []string
+	Hops       Hops
 }
 
 type ToolReject struct {
@@ -34,6 +42,13 @@ func (e *ToolReject) Clone() *ToolReject {
 	if e.Redirect != nil {
 		cp := *e.Redirect
 		cp.References = append([]string(nil), e.Redirect.References...)
+		if e.Redirect.Hops != nil {
+			cp.Hops = make(Hops, len(e.Redirect.Hops))
+			for i, hop := range e.Redirect.Hops {
+				hop.Notes = append([]string(nil), hop.Notes...)
+				cp.Hops[i] = hop
+			}
+		}
 		clone.Redirect = &cp
 	}
 	return &clone
@@ -244,6 +259,19 @@ func facts(r *toolrejection.ToolReject) map[string]any { return r.Data }
 			source: `func f(r *toolrejection.ToolReject) { s := *r; p := *r.Redirect; s.Redirect = &p; s.Redirect.References[0] = "x" }`,
 			sites:  1,
 			line:   13,
+		},
+		"named slice of structs field write shared": {
+			source: `func f(r *toolrejection.ToolReject) { r.Redirect.Hops[0].URL = "x" }`,
+			sites:  1,
+			line:   13,
+		},
+		"named slice of structs nested slice write shared": {
+			source: `func f(r *toolrejection.ToolReject) { r.Redirect.Hops[0].Notes[0] = "x" }`,
+			sites:  1,
+			line:   13,
+		},
+		"named slice of structs copied with Clone": {
+			source: `func f(r *toolrejection.ToolReject) { r = r.Clone(); r.Redirect.Hops[0].URL = "x"; r.Redirect.Hops[0].Notes[0] = "y" }`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
