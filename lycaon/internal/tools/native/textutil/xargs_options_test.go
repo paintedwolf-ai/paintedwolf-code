@@ -114,6 +114,7 @@ func quotedWords(words []string) string {
 // output, trace and success of GNU xargs, whatever the input holds. Options
 // that ask for different batches are refused, where GNU drops one of them.
 func TestXargsOptionPairsAgainstGNU(t *testing.T) {
+	t.Parallel()
 	reference, ok := gnuref.GNUReference(t.Context(), "xargs", gnuref.GNUFindutils, "v0")
 	if !ok {
 		t.Fatal("the comparison requires xargs from GNU findutils on PATH")
