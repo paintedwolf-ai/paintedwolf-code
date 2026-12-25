@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -139,36 +140,40 @@ func TestOpenEmptyStoreWithoutRecoveryArtifactsInitializesBaseline(t *testing.T)
 }
 
 func TestOpenWithoutAStoreBesideItsJournalRoutesToRecovery(t *testing.T) {
-	for _, tc := range []struct {
-		name, suffix string
-		empty        bool
-	}{
-		{"empty store, wal", "-wal", true},
-		{"empty store, shm", "-shm", true},
-		{"missing store, wal", "-wal", false},
-		{"missing store, rollback journal", "-journal", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dbPath := filepath.Join(t.TempDir(), "store.db")
-			if tc.empty {
-				testutil.FailErr(t, "write empty store", os.WriteFile(dbPath, nil, 0o600))
-			}
-			testutil.FailErr(t, "write recovery artifact", os.WriteFile(dbPath+tc.suffix, []byte("present"), 0o600))
+	for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
+		for _, empty := range []bool{false, true} {
+			for _, content := range [][]byte{[]byte("present"), nil} {
+				state := "missing"
+				if empty {
+					state = "empty"
+				}
+				size := "non-empty"
+				if len(content) == 0 {
+					size = "zero-byte"
+				}
+				t.Run(fmt.Sprintf("%s_store/%s/%s", state, suffix, size), func(t *testing.T) {
+					dbPath := filepath.Join(t.TempDir(), "store.db")
+					if empty {
+						testutil.FailErr(t, "write empty store", os.WriteFile(dbPath, nil, 0o600))
+					}
+					testutil.FailErr(t, "write recovery artifact", os.WriteFile(dbPath+suffix, content, 0o600))
 
-			_, err := Open(dbPath)
-			var incompatible *StoreIncompatibleError
-			if !errors.As(err, &incompatible) {
-				t.Fatalf("Open error = %v; want StoreIncompatibleError", err)
+					_, err := Open(dbPath)
+					var incompatible *StoreIncompatibleError
+					if !errors.As(err, &incompatible) {
+						t.Fatalf("Open error = %v; want StoreIncompatibleError", err)
+					}
+					if incompatible.Reason != RecoveryReasonIntegrityFailed {
+						t.Fatalf("reason = %q want %q", incompatible.Reason, RecoveryReasonIntegrityFailed)
+					}
+					kept, err := os.ReadFile(dbPath + suffix)
+					testutil.FailErr(t, "read recovery artifact", err)
+					if !bytes.Equal(kept, content) {
+						t.Fatalf("recovery artifact = %q want %q", kept, content)
+					}
+				})
 			}
-			if incompatible.Reason != RecoveryReasonIntegrityFailed {
-				t.Fatalf("reason = %q want %q", incompatible.Reason, RecoveryReasonIntegrityFailed)
-			}
-			kept, err := os.ReadFile(dbPath + tc.suffix)
-			testutil.FailErr(t, "read recovery artifact", err)
-			if string(kept) != "present" {
-				t.Fatalf("recovery artifact = %q", kept)
-			}
-		})
+		}
 	}
 }
 

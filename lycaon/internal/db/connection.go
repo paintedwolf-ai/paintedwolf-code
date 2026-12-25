@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -84,7 +85,7 @@ func OpenWithOptions(ctx context.Context, dbPath string, hooks UpgradeHooks, opt
 		if !os.IsNotExist(err) {
 			return nil, fmt.Errorf("inspect database: %w", err)
 		}
-		if storeJournalRemains(dbPath) {
+		if storeSidecarRemains(dbPath) {
 			return nil, storeIncompatible(RecoveryReasonIntegrityFailed, 0, "store file is missing beside its journal")
 		}
 		created = true
@@ -179,19 +180,17 @@ const UpgradeRecoveryDirName = "upgrade-recovery"
 
 // Recovery artifacts make a zero-byte store ambiguous.
 func emptyStoreHasRecoveryArtifacts(dbPath string) bool {
-	for _, artifact := range []string{dbPath + "-wal", dbPath + "-shm", filepath.Join(filepath.Dir(dbPath), UpgradeRecoveryDirName)} {
-		if _, err := os.Stat(artifact); err == nil || !os.IsNotExist(err) { // #nosec G703
-			return true
-		}
+	if storeSidecarRemains(dbPath) {
+		return true
 	}
-	return false
+	_, err := os.Stat(filepath.Join(filepath.Dir(dbPath), UpgradeRecoveryDirName)) // #nosec G703
+	return err == nil || !os.IsNotExist(err)
 }
 
-// A journal without its store may hold commits the store never received.
-func storeJournalRemains(dbPath string) bool {
-	for _, suffix := range []string{"-wal", "-journal"} {
-		info, err := os.Stat(dbPath + suffix) // #nosec G703 -- local SQLite store path
-		if err == nil && info.Size() > 0 || err != nil && !os.IsNotExist(err) {
+// storeSidecarRemains reports whether any SQLite sidecar remains beside dbPath.
+func storeSidecarRemains(dbPath string) bool {
+	for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
+		if _, err := os.Stat(dbPath + suffix); err == nil || !os.IsNotExist(err) { // #nosec G703 -- local SQLite store path
 			return true
 		}
 	}
