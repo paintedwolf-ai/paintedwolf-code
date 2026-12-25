@@ -122,7 +122,7 @@ func scan(r *invariants.Run) (map[string]string, int) {
 					continue
 				}
 				writes++
-				if !s.refusesChanged(fn, call, run) && !s.checkedBefore(fn, call, run) {
+				if !s.refusesChanged(fn, call, run) {
 					s.checkWrite(fn, call, run)
 				}
 			}

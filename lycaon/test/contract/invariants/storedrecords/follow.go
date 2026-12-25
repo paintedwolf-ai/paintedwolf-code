@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strings"
 )
 
 // A handle names the transaction a statement runs in: the *sql.Tx value, or
@@ -61,24 +62,66 @@ func (s *scanner) callHandle(fn *function, call *ast.CallExpr) handle {
 	return nil
 }
 
-// checkedBefore reports a guarded change of the same table that the
-// transaction makes before call and whose outcome the function reads.
-func (s *scanner) checkedBefore(fn *function, call *ast.CallExpr, run executed) bool {
-	tx := s.callHandle(fn, run.call)
+// guardedBefore lists the tables in which tx has changed a row under a guard
+// when fn comes to call, by a statement of its own or of a function it calls,
+// where the outcome is read. A guard that fn may pass by does not count.
+func (s *scanner) guardedBefore(fn *function, call *ast.CallExpr, tx handle) []string {
 	if tx == nil {
-		return false
+		return nil
 	}
-	for earlier := range fn.calls {
-		if earlier.Pos() >= call.Pos() {
+	var out []string
+	for earlier, targets := range fn.calls {
+		if earlier.Pos() >= call.Pos() || s.callHandle(fn, earlier) != tx || !fn.always(earlier, call) {
 			continue
 		}
-		for _, other := range s.executes(fn, earlier) {
-			if other.table == run.table && s.callHandle(fn, other.call) == tx && s.refusesChanged(fn, earlier, other) {
-				return true
+		out = append(out, s.guardedBy(fn, earlier, tx)...)
+		if len(targets) != 1 || s.funcs[targets[0]] == nil || !s.outcomeRead(fn, earlier, false, map[*types.Func]bool{}) {
+			continue
+		}
+		in := s.funcs[targets[0]]
+		for inner := range in.calls {
+			for _, param := range in.params {
+				out = append(out, s.guardedBy(in, inner, param)...)
 			}
 		}
 	}
-	return false
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func (s *scanner) guardedBy(fn *function, call *ast.CallExpr, tx handle) []string {
+	var out []string
+	for _, run := range s.executes(fn, call) {
+		if run.table != "" && s.callHandle(fn, run.call) == tx && s.refusesChanged(fn, call, run) {
+			out = append(out, run.table)
+		}
+	}
+	return out
+}
+
+// always reports that fn makes the earlier call whenever it comes to the later:
+// every block and function literal around the earlier one holds both.
+func (fn *function) always(earlier, later *ast.CallExpr) bool {
+	if fn.decl.Body == nil {
+		return false
+	}
+	holds := func(n ast.Node, call *ast.CallExpr) bool { return n.Pos() <= call.Pos() && call.End() <= n.End() }
+	out := true
+	ast.Inspect(fn.decl.Body, func(n ast.Node) bool {
+		if n == nil || !holds(n, earlier) {
+			return false
+		}
+		switch n := n.(type) {
+		case *ast.BlockStmt, *ast.CaseClause, *ast.CommClause, *ast.FuncLit:
+			out = out && holds(n, later)
+		case *ast.BinaryExpr:
+			if n.Op == token.LAND || n.Op == token.LOR {
+				out = out && !holds(n.Y, earlier)
+			}
+		}
+		return true
+	})
+	return out
 }
 
 // refusesChanged reports a guarded rewrite whose outcome is read, so that a row
@@ -117,11 +160,14 @@ type write struct {
 	at    string
 	query string
 	st    statement
+	// guarded are the tables whose rows the transaction has checked by then.
+	guarded []string
 }
 
 func (s *scanner) checkWrite(fn *function, call *ast.CallExpr, run executed) {
 	w := write{at: s.position(fn, call), query: run.name, st: run.statement}
 	tx := s.callHandle(fn, run.call)
+	w.guarded = s.guardedBefore(fn, call, tx)
 	if run.arguments != nil {
 		for i, arg := range run.arguments {
 			// The place of a value in a slice is known only at run time.
@@ -176,13 +222,18 @@ type place struct {
 }
 
 type visit struct {
-	param types.Object
-	tx    handle
+	param   types.Object
+	tx      handle
+	guarded string
 }
 
 // follow walks a value back to the reads it comes from. tx is the
-// transaction of the write as fn names it; nil when fn cannot be in it.
+// transaction of the write as fn names it; nil when fn cannot be in it. An
+// error tells how a read went and is no part of the record.
 func (s *scanner) follow(w write, fn *function, expr ast.Expr, tx handle, seen map[place]bool, lifted map[visit]bool) {
+	if typ := fn.info.TypeOf(expr); typ != nil && types.Identical(typ, types.Universe.Lookup("error").Type()) {
+		return
+	}
 	next := func(expr ast.Expr) { s.follow(w, fn, expr, tx, seen, lifted) }
 	switch x := ast.Unparen(expr).(type) {
 	case *ast.Ident:
@@ -291,7 +342,8 @@ func (s *scanner) columnRead(fn *function, from scanned) string {
 func (s *scanner) followCall(w write, fn *function, call *ast.CallExpr, tx handle, next func(ast.Expr)) {
 	if runs := s.executes(fn, call); len(runs) > 0 {
 		for _, run := range runs {
-			if slices.Contains(run.reads, w.st.table) {
+			guarded := slices.ContainsFunc(w.guarded, func(table string) bool { return slices.Contains(run.reads, table) })
+			if slices.Contains(run.reads, w.st.table) && !guarded {
 				s.judge(w, fn, run.call, run.name, tx)
 			}
 		}
@@ -299,7 +351,9 @@ func (s *scanner) followCall(w write, fn *function, call *ast.CallExpr, tx handl
 	}
 	for _, target := range fn.calls[call] {
 		if s.loads[w.st.table][target] {
-			s.judge(w, fn, call, target.Name(), tx)
+			if !slices.ContainsFunc(w.guarded, func(table string) bool { return s.loads[table][target] }) {
+				s.judge(w, fn, call, target.Name(), tx)
+			}
 			return
 		}
 	}
@@ -363,7 +417,7 @@ func (s *scanner) report(key, message string) {
 
 // followCallers continues at every call that hands fn the record.
 func (s *scanner) followCallers(w write, fn *function, param int, tx handle, lifted map[visit]bool) {
-	at := visit{fn.params[param], tx}
+	at := visit{fn.params[param], tx, strings.Join(w.guarded, " ")}
 	if lifted[at] {
 		return
 	}
@@ -385,7 +439,11 @@ func (s *scanner) followCallers(w write, fn *function, param int, tx handle, lif
 		if txParam >= 0 && txParam < len(caller.call.Args) {
 			outer = s.handleOf(caller.in, caller.call.Args[txParam], map[types.Object]bool{})
 		}
-		s.follow(w, caller.in, caller.call.Args[param], outer, map[place]bool{}, lifted)
+		from := w
+		from.guarded = slices.Concat(w.guarded, s.guardedBefore(caller.in, caller.call, outer))
+		slices.Sort(from.guarded)
+		from.guarded = slices.Compact(from.guarded)
+		s.follow(from, caller.in, caller.call.Args[param], outer, map[place]bool{}, lifted)
 	}
 }
 

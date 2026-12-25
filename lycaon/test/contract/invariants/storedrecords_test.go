@@ -17,6 +17,10 @@ var storedRecordsFixture = map[string]string{
     name TEXT NOT NULL,
     revision INTEGER NOT NULL
 ) STRICT;
+CREATE TABLE labels (
+    widget_id TEXT PRIMARY KEY,
+    label TEXT NOT NULL
+) STRICT;
 `,
 	"lycaon/internal/db/queries/widgets.sql": `-- name: GetWidget :one
 SELECT id, name, revision FROM widgets WHERE id = ?;
@@ -249,6 +253,22 @@ var renameSQL string`
 	const listed = `var changes = []struct{ name, statement string }{
 	{"rename", "UPDATE widgets SET name = ? WHERE id = ?"},
 }`
+	const claim = `func claim(ctx context.Context, tx *sql.Tx, w widget, id string) (bool, error) {
+	result, err := tx.ExecContext(ctx, "UPDATE widgets SET revision = revision + 1 WHERE id = ? AND revision = ?", id, w.revision)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
+}
+
+func rename(ctx context.Context, tx *sql.Tx, w widget, id string) error {
+	_, err := tx.ExecContext(ctx, "UPDATE widgets SET name = ? WHERE id = ?", w.name, id)
+	return err
+}`
+	const rename = `rename(ctx, tx, w, id); err != nil {
+		return err
+	}`
 	const readFirst = `w, err := read(ctx, database, id)
 	if err != nil {
 		return err
@@ -322,6 +342,33 @@ var renameSQL string`
 		{"a column known only at run time", `if err := setColumn(ctx, tx, id, "new", id); err != nil {
 		return err
 	}`, "internal/written/written.go:setColumn statement on widgets", setColumn},
+		{"the failure of a read is stored", `_, failed := read(ctx, database, id)
+	if _, err := tx.ExecContext(ctx, "UPDATE widgets SET name = ? WHERE id = ?", failed.Error(), id); err != nil {
+		return err
+	}`, "", ""},
+		{"another function refuses a changed row first", readFirst + `if ok, err := claim(ctx, tx, w, id); err != nil || !ok {
+		return errors.Join(err, errChanged)
+	}
+	if err := ` + rename, "", claim},
+		{"a changed row is refused only sometimes", readFirst + `if w.name == "" {
+		if ok, err := claim(ctx, tx, w, id); err != nil || !ok {
+			return errors.Join(err, errChanged)
+		}
+	}
+	if err := ` + rename, change, claim},
+		{"nobody asks whether the row was refused", readFirst + `_, err = claim(ctx, tx, w, id)
+	if err := ` + rename, change, claim},
+		{"a row read together with one that is checked", `var label string
+	var revision int64
+	if err := database.QueryRowContext(ctx, "SELECT l.label, w.revision FROM labels l JOIN widgets w ON w.id = l.widget_id WHERE w.id = ?", id).Scan(&label, &revision); err != nil {
+		return err
+	}
+	if ok, err := claim(ctx, tx, widget{revision: revision}, id); err != nil || !ok {
+		return errors.Join(err, errChanged)
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE labels SET label = ? WHERE widget_id = ?", label+"!", id); err != nil {
+		return err
+	}`, "", claim},
 		{"written with an embedded file", readFirst + `if _, err := tx.ExecContext(ctx, renameSQL, w.name+"!", id); err != nil {
 		return err
 	}`, change, embedded},
