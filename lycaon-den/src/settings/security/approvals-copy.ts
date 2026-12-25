@@ -135,7 +135,7 @@ export const APPROVALS_COPY = {
       skipDay: "For 1 day",
       skipDayMeta: "this path",
       skipAlways: "Always",
-      skipAlwaysMeta: "review setting",
+      skipAlwaysMeta: "this path",
     },
     /** Coverage and expiry of the face option, under the action row. */
     faceMeta: (coverage: string, expiresWhen: string) =>

@@ -1,5 +1,7 @@
 import { GrantMenu } from "./GrantMenu.tsx";
 import { For, Show, createSignal, untrack } from "solid-js";
+import type { ContentReviewSkipDuration } from "../../api/types.ts";
+import { CONTENT_REVIEW_SKIP_DURATION } from "../../api/vocab.generated.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenCheckboxControl } from "../primitives/DenCheckbox.tsx";
@@ -24,6 +26,14 @@ export function ContentApplyBody(props: ApprovalCardProps) {
   };
   // A skip answers the review rules, not a workflow's own review.
   const canSkip = () => Boolean(props.onSkipReviewPath) && !payload()?.workflow;
+  const skipMeta: Record<ContentReviewSkipDuration, { title: string; meta: string }> = {
+    [CONTENT_REVIEW_SKIP_DURATION.DAY]: { title: copy.grantMenu.skipDay, meta: copy.grantMenu.skipDayMeta },
+    [CONTENT_REVIEW_SKIP_DURATION.ALWAYS]: { title: copy.grantMenu.skipAlways, meta: copy.grantMenu.skipAlwaysMeta },
+  };
+  const skipDurations: readonly ContentReviewSkipDuration[] = [
+    CONTENT_REVIEW_SKIP_DURATION.DAY,
+    CONTENT_REVIEW_SKIP_DURATION.ALWAYS,
+  ];
 
   const hasHunks = () => hunks().length > 0;
   const idsForSelection = (ids: ReadonlySet<string>) => hunks().filter((hunk) => ids.has(hunk.id)).map((hunk) => hunk.id);
@@ -151,24 +161,14 @@ export function ContentApplyBody(props: ApprovalCardProps) {
           <Show when={canSkip()}>
             <GrantMenu
               face={{ title: copy.grantMenu.applyAndSkip }}
-              items={[
-                {
-                  id: "day",
-                  title: copy.grantMenu.skipDay,
-                  meta: copy.grantMenu.skipDayMeta,
-                },
-                {
-                  id: "always",
-                  title: copy.grantMenu.skipAlways,
-                  meta: copy.grantMenu.skipAlwaysMeta,
-                },
-              ]}
+              items={skipDurations.map((id) => ({ id, ...skipMeta[id] }))}
               disabled={props.resolving}
               open={skipOpen()}
               onOpenChange={setSkipOpen}
-              onPick={(mode) =>
-                props.onSkipReviewPath?.(mode === "day" ? "day" : "always")
-              }
+              onPick={(mode) => {
+                const duration = skipDurations.find((d) => d === mode);
+                if (duration) props.onSkipReviewPath?.(duration);
+              }}
               testid="content-apply-skip-face"
             />
           </Show>

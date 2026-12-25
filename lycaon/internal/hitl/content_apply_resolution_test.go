@@ -62,3 +62,25 @@ func TestManagerContentApplyUnknownHunkStaysPending(t *testing.T) {
 		t.Fatalf("status = %q, want pending", loaded.Status)
 	}
 }
+
+func TestManagerContentApplyRejectsSkipOnWorkflowReview(t *testing.T) {
+	sqlDB, mgr, sessionID := newTestManager(t)
+	ctx := testdbseed.OwnerCaller(t, context.Background(), sqlDB)
+	insertSession(t, sqlDB, sessionID)
+	resp, err := mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
+		SessionID: sessionID, Kind: api.CheckpointKindContentApply,
+		ContentApply: &hitl.ContentApplyPayload{Tool: "write", Path: "notes.txt", After: "after", Workflow: "release"},
+	})
+	testutil.FailErr(t, "request workflow content_apply", err)
+	_, err = mgr.ResolveCheckpoint(ctx, sessionID, resp.CheckpointID, api.CheckpointKindContentApply, nil, &hitl.ContentApplyResolve{
+		Decision: api.ContentApplyApprove, SkipReview: api.ContentReviewSkipDay,
+	})
+	if !errors.Is(err, hitl.ErrContentApplySelectionInvalid) {
+		t.Fatalf("resolve err = %v, want ErrContentApplySelectionInvalid", err)
+	}
+	loaded, err := mgr.PollCheckpoint(ctx, resp.CheckpointID)
+	testutil.FailErr(t, "reload workflow content_apply", err)
+	if loaded.Status != hitl.DecisionStatusPending {
+		t.Fatalf("status = %q, want pending", loaded.Status)
+	}
+}

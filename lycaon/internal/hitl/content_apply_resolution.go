@@ -39,7 +39,7 @@ func (m *Checkpoints) resolveContentApply(ctx context.Context, sessionID, checkp
 		Guidance: requested.Guidance, SkipReview: requested.SkipReview,
 	}
 	now := time.Now().UTC()
-	if requested.SkipReview != "" && requested.Decision != api.ContentApplyApprove {
+	if requested.SkipReview != "" && (requested.Decision != api.ContentApplyApprove || stringField(row.Payload, contentApplyWorkflowKey) != "") {
 		return nil, ErrContentApplySelectionInvalid
 	}
 	status := DecisionStatusApproved
