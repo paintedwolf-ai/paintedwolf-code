@@ -25,7 +25,7 @@ type CatalogAdapterOptions struct {
 }
 
 // RecordRelationsCatalog adapts recordrelations into sqlshape.CatalogView
-// without duplicating SD22's relation readers.
+// without duplicating the relation readers.
 type RecordRelationsCatalog struct {
 	byName             map[string]sqlshape.RelationSpec
 	deliveryEffects    []sqlshape.DeliveryEffect

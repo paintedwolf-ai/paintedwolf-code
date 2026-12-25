@@ -13,7 +13,7 @@ import (
 )
 
 // memoryRetainedStore models the host retained-result store with screening and
-// lifetime enforcement (SD21 §13).
+// lifetime enforcement.
 type memoryRetainedStore struct {
 	mu      sync.Mutex
 	clock   func() time.Time
@@ -73,7 +73,7 @@ func (m *memoryRetainedStore) DeleteRetainedRows(_ context.Context, handle strin
 	return nil
 }
 
-// idempotentArbiter models the SD22 §5 presentation arbiter keyed by stable
+// idempotentArbiter models the presentation arbiter keyed by stable
 // PresentationID so acknowledgement loss after presentation produces exactly
 // ONE recipient-visible effect across retries and fresh-engine restarts.
 type idempotentArbiter struct {

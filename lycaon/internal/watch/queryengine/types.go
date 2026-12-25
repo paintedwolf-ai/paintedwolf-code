@@ -216,7 +216,7 @@ type EvalSnapshot struct {
 	HasMorePages        bool
 	EndOfOutput         bool
 	// Produced clock rows (including rows filtered out by other WHERE predicates)
-	// so due-time calculation covers every produced row (SD21 §8).
+	// so due-time calculation covers every produced row.
 	ClockRows []Row
 	// NextGeneratedDue is the next due instant for a generated relation (calendar).
 	NextGeneratedDue *time.Time
@@ -247,8 +247,7 @@ type RouteContext struct {
 }
 
 // SourceEvaluator is the Go interface bridging the subscription engine to
-// SQLite execution and relation readers (SD22 question/time relations, SD11
-// scan relations, SD24 root relations, etc.).
+// SQLite execution and the relation readers.
 type SourceEvaluator interface {
 	Authorize(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error)
 	// OpenWatermark opens the sources a registration watermark reads.
@@ -256,7 +255,7 @@ type SourceEvaluator interface {
 	Evaluate(ctx context.Context, route RouteContext, sub *Subscription) (EvalSnapshot, error)
 	ValidateBasis(ctx context.Context, route RouteContext, snap EvalSnapshot) (bool, error)
 	// CheckKnownKeys optionally checks whether bound unique key values exist in
-	// the preview snapshot (SD21 §5b).
+	// the preview snapshot.
 	CheckKnownKeys(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (map[string]bool, error)
 }
 
@@ -291,7 +290,7 @@ type OverflowNotice struct {
 	EligibleLost string `json:"eligible_lost"` // always "unknown"; never reconstructed
 }
 
-// MissedInstants summarizes coalesced due instants across downtime (SD21 §8).
+// MissedInstants summarizes coalesced due instants across downtime.
 type MissedInstants struct {
 	Count int       `json:"count"`
 	First time.Time `json:"first"`
@@ -300,7 +299,7 @@ type MissedInstants struct {
 
 // OccurrenceKeyRef carries durable occurrence key metadata when non-persistable
 // row content cannot be persisted across a restart, without fabricating empty
-// row shells in DeliveryEnvelope.Rows (SD21 §13).
+// row shells in DeliveryEnvelope.Rows.
 type OccurrenceKeyRef struct {
 	Epoch string `json:"epoch,omitempty"`
 	Seq   int64  `json:"seq"`
@@ -312,7 +311,7 @@ type Execer interface {
 }
 
 // RetainedBodyStore persists screened persistable row payloads through the
-// host retained-result store with explicit lifetime (SD21 §13).
+// host retained-result store with explicit lifetime.
 type RetainedBodyStore interface {
 	StoreRetainedRows(ctx context.Context, tx Execer, watchID, refID string, rows []Row, expiresAt time.Time) (handle string, err error)
 	LoadRetainedRows(ctx context.Context, handle string) ([]Row, error)
@@ -333,7 +332,7 @@ func (m DeliveryMode) Valid() bool { return m == DeliverCollect || m == DeliverW
 
 // PresentationArbiter owns recipient-visible presentation under a stable
 // reservation ID so acknowledgement loss after presentation never produces a
-// duplicate recipient-visible effect (SD22 §5).
+// duplicate recipient-visible effect.
 type PresentationArbiter interface {
 	Present(ctx context.Context, reservationID string, env DeliveryEnvelope) error
 	// TakeBack forgets an offer that is withdrawn. It returns false while a wait
@@ -343,7 +342,7 @@ type PresentationArbiter interface {
 	OnRelease(func(sessionID string))
 }
 
-// DeliveryEnvelope is the structured output of a subscription fire or notice (SD21 §13).
+// DeliveryEnvelope is the structured output of a subscription fire or notice.
 type DeliveryEnvelope struct {
 	Handle           string           `json:"handle"`
 	WatchID          string           `json:"watch_id"`

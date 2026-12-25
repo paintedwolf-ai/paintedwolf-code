@@ -136,7 +136,7 @@ func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
 	return f, nil
 }
 
-// prepareEnvelopeForPersistence enforces SD21 §13 persistence and compaction:
+// prepareEnvelopeForPersistence persists and compacts an envelope:
 //   - Persistable rows go through RetainedBodyStore (with screening and
 //     lifetime) when configured, storing only the retained-body handle in SQLite.
 //   - Non-persistable row content NEVER enters SQLite and NEVER turns into

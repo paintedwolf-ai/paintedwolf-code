@@ -9,7 +9,7 @@ import (
 
 // ComputeDueTime calculates the earliest future wall-clock instant at which
 // any recorded clock comparison changes truth for any row produced in this
-// evaluation (SD21 §8). It evaluates all recorded comparisons, including those
+// evaluation. It evaluates all recorded comparisons, including those
 // nested inside OR branches, never relying on SQLite xBestIndex.
 func ComputeDueTime(
 	comparisons []sqlshape.ClockComparison,

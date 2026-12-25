@@ -12,11 +12,11 @@ import (
 	"github.com/lycaon/lycaon/internal/sqlshape"
 )
 
-func sq97TestKey() staticKeyProvider {
+func contractKey() staticKeyProvider {
 	return staticKeyProvider{key: []byte("0123456789abcdef0123456789abcdef")}
 }
 
-func sq97TestCatalog() *mockCatalog {
+func contractCatalog() *mockCatalog {
 	return &mockCatalog{
 		rels: map[string]sqlshape.RelationSpec{
 			"scan_findings": {
@@ -57,10 +57,10 @@ func sq97TestCatalog() *mockCatalog {
 	}
 }
 
-func TestSQ97RoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringRestart(t *testing.T) {
+func TestRoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringRestart(t *testing.T) {
 	ctx := t.Context()
 	database := openQueryEngineTestDB(t)
-	cat := sq97TestCatalog()
+	cat := contractCatalog()
 
 	var mu sync.Mutex
 	rev := int64(1)
@@ -113,7 +113,7 @@ func TestSQ97RoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringResta
 		BootID:      "boot-1",
 		Catalog:     cat,
 		Evaluator:   eval,
-		KeyProvider: sq97TestKey(),
+		KeyProvider: contractKey(),
 		Store:       store,
 		Arbiter:     arbiter,
 	})
@@ -154,7 +154,7 @@ func TestSQ97RoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringResta
 		BootID:      "boot-2",
 		Catalog:     cat,
 		Evaluator:   eval,
-		KeyProvider: sq97TestKey(),
+		KeyProvider: contractKey(),
 		Store:       store,
 		Arbiter:     arbiter,
 	})
@@ -200,9 +200,9 @@ func TestSQ97RoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringResta
 	}
 }
 
-func TestSQ97SerializeInitialEvalAgainstRegistration(t *testing.T) {
+func TestSerializeInitialEvalAgainstRegistration(t *testing.T) {
 	ctx := t.Context()
-	cat := sq97TestCatalog()
+	cat := contractCatalog()
 	inEval := make(chan struct{})
 	releaseEval := make(chan struct{})
 	var activeEvals atomic.Int32
@@ -253,7 +253,7 @@ func TestSQ97SerializeInitialEvalAgainstRegistration(t *testing.T) {
 		BootID:      "boot-ser",
 		Catalog:     cat,
 		Evaluator:   eval,
-		KeyProvider: sq97TestKey(),
+		KeyProvider: contractKey(),
 		OnDelivery: func(env DeliveryEnvelope) error {
 			delivered = append(delivered, env)
 			return nil
@@ -294,9 +294,9 @@ func TestSQ97SerializeInitialEvalAgainstRegistration(t *testing.T) {
 	}
 }
 
-func TestSQ97ContinueAfterOverflowAndEpochResetWithoutSilentLoss(t *testing.T) {
+func TestContinueAfterOverflowAndEpochResetWithoutSilentLoss(t *testing.T) {
 	ctx := t.Context()
-	cat := sq97TestCatalog()
+	cat := contractCatalog()
 	var snap EvalSnapshot
 	eval := &mockEvaluator{
 		validateOK: true,
@@ -319,7 +319,7 @@ func TestSQ97ContinueAfterOverflowAndEpochResetWithoutSilentLoss(t *testing.T) {
 		BootID:      "boot-occ",
 		Catalog:     cat,
 		Evaluator:   eval,
-		KeyProvider: sq97TestKey(),
+		KeyProvider: contractKey(),
 		OnDelivery: func(env DeliveryEnvelope) error {
 			delivered = append(delivered, env)
 			return nil
@@ -382,9 +382,9 @@ func TestSQ97ContinueAfterOverflowAndEpochResetWithoutSilentLoss(t *testing.T) {
 	}
 }
 
-func TestSQ97NestedExistsDatabaseIdentityAndAttachedOnlyChanges(t *testing.T) {
+func TestNestedExistsDatabaseIdentityAndAttachedOnlyChanges(t *testing.T) {
 	ctx := t.Context()
-	cat := sq97TestCatalog()
+	cat := contractCatalog()
 	req := sqlshape.AnalyzeRequest{
 		Database: "$db/root-a.db",
 		Attached: map[string]string{"other": "$db/root-b.db"},
@@ -438,7 +438,7 @@ func TestSQ97NestedExistsDatabaseIdentityAndAttachedOnlyChanges(t *testing.T) {
 		BootID:      "boot-att",
 		Catalog:     cat,
 		Evaluator:   eval,
-		KeyProvider: sq97TestKey(),
+		KeyProvider: contractKey(),
 		OnDelivery:  func(env DeliveryEnvelope) error { delivered = append(delivered, env); return nil },
 	})
 	_, regRef, err := eng.Register(ctx, RegisterInput{
@@ -465,7 +465,7 @@ func TestSQ97NestedExistsDatabaseIdentityAndAttachedOnlyChanges(t *testing.T) {
 	}
 }
 
-func TestSQ97NonFiniteValuesAndResumeMetacharacters(t *testing.T) {
+func TestNonFiniteValuesAndResumeMetacharacters(t *testing.T) {
 	vals := []sqlshape.ParamValue{
 		sqlshape.RealParam(math.NaN()),
 		sqlshape.RealParam(math.Inf(1)),
@@ -491,7 +491,7 @@ func TestSQ97NonFiniteValuesAndResumeMetacharacters(t *testing.T) {
 
 }
 
-func TestSQ97WaitJobSpecsOptionsAndMalformedExpiry(t *testing.T) {
+func TestWaitJobSpecsOptionsAndMalformedExpiry(t *testing.T) {
 	// %1 %2 resolve as bash jobs.
 	p, ref, err := ParseWaitArgs([]string{"%1", "%2"}, true)
 	if err != nil || ref != nil || p.Kind != BuiltinBashJobWait || len(p.JobIDs) != 2 || p.JobIDs[0] != "%1" || p.JobIDs[1] != "%2" {
@@ -525,7 +525,7 @@ func TestSQ97WaitJobSpecsOptionsAndMalformedExpiry(t *testing.T) {
 func TestAnUndeliveredFireIsReauthorizedAndKeptUntilItIsTaken(t *testing.T) {
 	ctx := t.Context()
 	database := openQueryEngineTestDB(t)
-	cat := sq97TestCatalog()
+	cat := contractCatalog()
 	retained := NewSQLRetainedBodyStore(database, nil, nil)
 	store := NewSQLStoreWithRetained(database, retained)
 
@@ -574,7 +574,7 @@ func TestAnUndeliveredFireIsReauthorizedAndKeptUntilItIsTaken(t *testing.T) {
 		BootID:      "boot-drain",
 		Catalog:     cat,
 		Evaluator:   eval,
-		KeyProvider: sq97TestKey(),
+		KeyProvider: contractKey(),
 		Store:       store,
 		LiveRouteResolver: func(_ context.Context, sub *Subscription) (RouteContext, error) {
 			if liveErr != nil {

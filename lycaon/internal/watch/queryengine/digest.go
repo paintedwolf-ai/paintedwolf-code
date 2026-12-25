@@ -42,7 +42,7 @@ func DeriveWatchHMACKey(hostKey []byte, watchID string) ([]byte, error) {
 	return expandMAC.Sum(nil), nil
 }
 
-// EncodeCanonicalRow encodes values using SD21 §6 version-1 length-prefixed
+// EncodeCanonicalRow encodes values using version-1 length-prefixed
 // framing so values containing tag-like bytes can never collide.
 func EncodeCanonicalRow(values []sqlshape.ParamValue) []byte {
 	var buf bytes.Buffer

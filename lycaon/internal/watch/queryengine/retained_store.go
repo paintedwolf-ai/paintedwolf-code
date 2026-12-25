@@ -19,7 +19,7 @@ import (
 var ErrRetainedStoreRequired = errors.New("retained body store is required for persistable watch rows")
 
 // SQLRetainedBodyStore persists screened persistable watch row payloads in
-// watch_query_retained_bodies with explicit lifetime enforcement (SD21 §13).
+// watch_query_retained_bodies with explicit lifetime enforcement.
 type SQLRetainedBodyStore struct {
 	db        db.Handle
 	clock     watch.Clock

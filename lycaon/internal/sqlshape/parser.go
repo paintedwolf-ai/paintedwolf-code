@@ -153,14 +153,14 @@ type FuncCallExpr struct {
 
 func (FuncCallExpr) exprNode() {}
 
-// parser parses the strict allowlisted SQL grammar of SD21 §4.
+// parser parses the strict allowlisted SQL grammar.
 type parser struct {
 	tokens     []Token
 	pos        int
 	paramIndex int
 }
 
-// ParseStrict parses tokens under SD21's strict allowlisted grammar.
+// ParseStrict parses tokens under the strict allowlisted grammar.
 // Returns an error if the statement uses constructs outside the strict grammar
 // (CTEs, window functions, scalar subqueries, RIGHT/FULL/CROSS JOIN, non-UNION ALL
 // compounds, CASE, etc.).

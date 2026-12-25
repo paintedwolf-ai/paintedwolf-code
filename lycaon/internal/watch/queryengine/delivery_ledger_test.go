@@ -70,7 +70,7 @@ func (f *fireFixture) start(t *testing.T) {
 	}
 	f.arbiter = NewSQLDeliveryArbiter(database, retained, nil)
 	f.engine = NewEngine(Config{
-		Catalog: sq97TestCatalog(), KeyProvider: sq97TestKey(), Arbiter: f,
+		Catalog: contractCatalog(), KeyProvider: contractKey(), Arbiter: f,
 		Store: NewSQLStoreWithRetained(database, retained),
 		Evaluator: &mockEvaluator{
 			validateOK: true,

@@ -41,7 +41,7 @@ type RegisterResult struct {
 	DueAt    *time.Time
 }
 
-// PreviewResult is the structured output of --preview (SD21 §5b).
+// PreviewResult is the structured output of --preview.
 type PreviewResult struct {
 	Admitted          bool                     `json:"admitted"`
 	Refusal           *sqlshape.Refusal        `json:"refusal,omitempty"`
@@ -91,7 +91,7 @@ type Subscription struct {
 	// Full holds back evaluations while the session has too much unread.
 	Full bool
 
-	// Committed evaluation state (SD21 §8).
+	// Committed evaluation state.
 	Position             PositionVector
 	Complete             bool
 	VisibilityGeneration int64
@@ -102,7 +102,7 @@ type Subscription struct {
 	LastFiredMono        *time.Duration
 	DueAt                *time.Time
 
-	// Mode-specific committed state (SD21 §5).
+	// Mode-specific committed state.
 	Armed            bool
 	Multiset         RowMultiset
 	Keyed            KeyedMap
@@ -112,7 +112,7 @@ type Subscription struct {
 	DeliveredThrough int64
 	PendingOccRows   []Row // examined, undelivered eligible occurrences
 
-	// Contention & error tracking (SD21 §8, §9).
+	// Contention & error tracking.
 	ConsecutiveSQLFailures int
 	Contended              bool
 	ContentionRetryIdx     int
@@ -224,7 +224,7 @@ func NewEngine(cfg Config) *Engine {
 }
 
 // Preview runs admission and one evaluation without registering state or
-// earning credit (SD21 §5b).
+// earning credit.
 func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest) (PreviewResult, error) {
 	if e.evaluator == nil {
 		return PreviewResult{}, errors.New("source evaluator is nil")
@@ -333,7 +333,7 @@ func (e *Engine) Now() time.Time { return e.clock.Now() }
 
 // Register admits, takes the atomic watermark + retention pin (plus observed
 // handshake), runs the initial reconciling evaluation, and commits armed or
-// waiting_for_completeness (SD21 §7).
+// waiting_for_completeness.
 func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult, *sqlshape.Refusal, error) {
 	if e.evaluator == nil {
 		return RegisterResult{}, nil, errors.New("source evaluator is nil")
