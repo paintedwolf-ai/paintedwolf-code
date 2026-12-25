@@ -315,20 +315,13 @@ func VerifyLiveCheckout(ctx context.Context, database db.Handle, projectID, chec
 	if c.AdminDir != "" && verified.AdminDir != canonicalPath(c.AdminDir) {
 		return c, ErrCheckoutRetired
 	}
-	if c.AdminIdentity != "" && !matchesLiveIdentity(c.AdminIdentity, verified.AdminIdentity) {
+	if c.AdminIdentity != "" && !fspath.SameEntryAcrossRestart(c.AdminIdentity, verified.AdminIdentity) {
 		return c, ErrCheckoutRetired
 	}
-	if c.WorktreeIdentity != "" && !matchesLiveIdentity(c.WorktreeIdentity, verified.WorktreeIdentity) {
+	if c.WorktreeIdentity != "" && !fspath.SameEntryAcrossRestart(c.WorktreeIdentity, verified.WorktreeIdentity) {
 		return c, ErrCheckoutRetired
 	}
 	return c, nil
-}
-
-func matchesLiveIdentity(recorded, current string) bool {
-	if fspath.HasCreationDiscriminator(recorded) || fspath.HasCreationDiscriminator(current) {
-		return fspath.SameIncarnation(recorded, current)
-	}
-	return recorded == current
 }
 
 func checkoutFromRow(row db.SourceWorktrees) (Checkout, error) {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -414,7 +415,7 @@ func rowMatchesRegisteredIncarnation(row db.SourceWorktrees, reg gitrepo.Registe
 		if canonicalPath(row.AdminDir) != reg.AdminDir {
 			return false
 		}
-		if matchesLiveIdentity(row.AdminIdentity, reg.AdminIdentity) {
+		if fspath.SameEntryAcrossRestart(row.AdminIdentity, reg.AdminIdentity) {
 			return true
 		}
 		if w, ok := witnesses[row.ID]; ok && w.adminDir == reg.AdminDir && w.adminIdentity != "" && w.adminIdentity == reg.AdminIdentity {
