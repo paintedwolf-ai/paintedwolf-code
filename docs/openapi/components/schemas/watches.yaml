@@ -163,6 +163,22 @@ components:
         replaces:
           type: string
           format: uuid
+    UncheckedWatchCondition:
+      description: A kind of condition that sees nothing now, because the folder it reads cannot be checked. It is listed only while that lasts.
+      x-go-generate: true
+      type: object
+      required:
+      - kind
+      - reason
+      additionalProperties: false
+      properties:
+        kind:
+          $ref: watch-condition-kind.generated.yaml#/components/schemas/WatchConditionKind
+        reason:
+          type: string
+          enum:
+          - git_unavailable
+          - worker_layout_unreadable
     OverlappingStandingWatch:
       x-go-generate: true
       type: object
@@ -281,6 +297,10 @@ components:
             $ref: '#/components/schemas/WatchCondition'
         condition_summary:
           type: string
+        unchecked_conditions:
+          type: array
+          items:
+            $ref: '#/components/schemas/UncheckedWatchCondition'
         delivery:
           type: string
           enum:

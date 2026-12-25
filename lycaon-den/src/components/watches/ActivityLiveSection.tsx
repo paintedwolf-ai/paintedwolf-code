@@ -13,7 +13,7 @@ import { formatRelativeTime } from "../../time/time-copy.ts";
 import {
   cancelSessionWatchAction,
 } from "../../watches/watches-actions.ts";
-import { formatWatchRunStatus } from "../../watches/watch-format.ts";
+import { formatUncheckedCondition, formatWatchRunStatus } from "../../watches/watch-format.ts";
 import { createWatchProposal } from "./watch-proposal.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
@@ -116,6 +116,11 @@ export function ActivityLiveSection(props: Props) {
                 <DenButton type="button" variant="link" onClick={() => proposal?.retry()}>Retry</DenButton>
               </Show>
             </span>
+            <For each={current().unchecked_conditions ?? []} keyed={condition => condition.kind}>
+              {(condition) => (
+                <span class="text-den-caption text-den-warn">{formatUncheckedCondition(condition())}</span>
+              )}
+            </For>
           </div>
 
           <div class="flex flex-wrap items-center gap-den-2">

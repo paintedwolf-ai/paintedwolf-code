@@ -628,6 +628,46 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     });
   });
 
+  it("names the conditions of a watch that see nothing, for as long as the host says so", () => {
+    const release = retainProjectWatchesProject(PROJ_ID);
+    const actions = createActivityActions(() => stubClient({}));
+    render(() => (
+      <ActivityLiveSection actions={actions}
+        runningGroups={[]}
+        liveAgentWatches={projectWatchesFor(PROJ_ID).liveAgentWatches}
+        outstandingRuns={[]}
+        standingById={new Map()}
+        highlightedSessionId={null}
+        isDisconnected={false}
+        isStopping={() => false}
+        stopError={() => null}
+        client={() => null}
+        onStopProcess={vi.fn()}
+        onOpenSession={vi.fn()}
+        onSelectStandingWatch={vi.fn()}
+        onPrefillFromAgentWatch={vi.fn()}
+      />
+    ));
+    let sequence = 1000;
+    const hostSays = (unchecked_conditions?: AgentWatch["unchecked_conditions"]) => {
+      const watch = makeAgentWatch({ unchecked_conditions });
+      const { watch_id, owner_kind, project_id, session_id, handle, revision } = watch;
+      const entry = { watch_id, owner_kind, project_id, session_id, handle, revision };
+      flush(() => applyWatchUpdatedEvent({ ...entry, action: "updated", sequence: ++sequence, watch: { ...entry, agent_watch: watch } }));
+      return screen.getByTestId("activity-agent-watch-watch-1").textContent;
+    };
+    const quiet = hostSays();
+    const seen = new Set([quiet]);
+    for (const kind of ["file_change", "git_ref"] as const) {
+      for (const reason of ["git_unavailable", "worker_layout_unreadable"] as const) {
+        seen.add(hostSays([{ kind, reason }]));
+      }
+    }
+    expect(seen.size).toBe(5);
+    expect(hostSays()).toBe(quiet);
+    release();
+  });
+
   it("keeps collapsed transcript rows clean and exposes delivery, Cancel watch, Keep, and final receipt recovery inside expanded details alongside distinct Stop command", async () => {
     const derived = makeAgentWatch({
       handle: "watch-7",

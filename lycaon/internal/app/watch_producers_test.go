@@ -145,7 +145,8 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	checkSource(reg, "")
 	layoutFile := filepath.Join(enginepaths.MetaDirForBranchRoot(branch), "state.json")
 	testutil.FailErr(t, "damage the worker roots", os.WriteFile(layoutFile, []byte("damaged"), 0o600))
-	if ok, _, err := checkWatchAuthority(b, t.Context(), reg); ok || !errors.Is(err, watch.ErrSourceUnchecked) {
+	var unchecked *watch.SourceUncheckedError
+	if ok, _, err := checkWatchAuthority(b, t.Context(), reg); ok || !errors.As(err, &unchecked) || unchecked.Reason != watch.UncheckedReasonWorkerLayout {
 		t.Fatalf("damaged worker roots = (%v, %v), want a source that cannot be checked", ok, err)
 	}
 	commandEnds := reg

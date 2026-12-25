@@ -108,9 +108,8 @@ func matchAuthority(ctx context.Context, s *Store, reg Registration) func(kind s
 	}
 }
 
-// everyCondition reports whether all that a watch says may be shown, and names
-// the kinds of condition that see nothing now because their folder cannot be checked.
-func everyCondition(reg Registration, may func(kind string) authorityAnswer) (allowed bool, unchecked []string, err error) {
+// everyCondition reports whether all that a watch says may be shown.
+func everyCondition(reg Registration, may func(kind string) authorityAnswer) (allowed bool, err error) {
 	allowed = true
 	kinds := []string{""}
 	for _, c := range reg.Conditions {
@@ -121,14 +120,11 @@ func everyCondition(reg Registration, may func(kind string) authorityAnswer) (al
 	for _, kind := range kinds {
 		reason, err := may(kind).withheld()
 		if err != nil {
-			return false, nil, err
-		}
-		if reason == AuthorityReasonSourceUnchecked {
-			unchecked = append(unchecked, kind)
+			return false, err
 		}
 		allowed = allowed && reason == ""
 	}
-	return allowed, unchecked, nil
+	return allowed, nil
 }
 
 func authorizeSourceRead(ctx context.Context, s *Store, reg Registration) (bool, error) {

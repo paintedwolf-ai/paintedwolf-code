@@ -163,7 +163,7 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 		}
 		if tookFromWatch {
 			if reg.Lifecycle.Overflow != nil {
-				if allowed, _, err := everyCondition(reg, may); err != nil {
+				if allowed, err := everyCondition(reg, may); err != nil {
 					return CollectedBatch{}, false, err
 				} else if allowed {
 					overflow = reg.Lifecycle.Overflow

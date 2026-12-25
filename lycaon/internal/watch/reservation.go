@@ -76,7 +76,7 @@ func filterFinalReceipt(ctx context.Context, s *Store, reg Registration, r *Canc
 			r.UnclaimedMatches[i] = redactRecordedMatch(m, reg.WatchID, reason)
 		}
 	}
-	allowed, _, err := everyCondition(reg, may)
+	allowed, err := everyCondition(reg, may)
 	if err != nil {
 		return err
 	}

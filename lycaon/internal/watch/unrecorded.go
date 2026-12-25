@@ -37,12 +37,14 @@ func (s *Store) RecordOrHold(ctx context.Context, h Happening) {
 	}
 }
 
-// AskAgain records every held event the store takes now.
+// AskAgain records every held event the store takes now, and asks again for
+// the folders that could not be checked.
 func (s *Store) AskAgain(ctx context.Context) {
 	if !s.Configured() || !s.unrecorded.begin() {
 		return
 	}
 	defer s.unrecorded.end()
+	defer recheckSources(ctx, s)
 	tried, waits := map[string]*Happening{}, map[string]bool{}
 	for {
 		h := s.unrecorded.next(tried, waits)

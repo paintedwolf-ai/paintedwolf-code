@@ -53,6 +53,7 @@ type Store struct {
 	diagnostics           diagnosticObserver
 	unrecorded            unrecorded
 	unreadable            sync.Map
+	unchecked             uncheckedSources
 }
 
 // NewStore requires the authority checker that rechecks each owner's grants
@@ -143,7 +144,9 @@ func checkWatchAuthority(s *Store, ctx context.Context, reg Registration) (bool,
 	s.mu.RLock()
 	authority := s.authority
 	s.mu.RUnlock()
-	return authority(ctx, reg)
+	allowed, reason, err := authority(ctx, reg)
+	s.unchecked.note(reg, err)
+	return allowed, reason, err
 }
 
 // ProjectRootAuthority checks only that the project's current roots still

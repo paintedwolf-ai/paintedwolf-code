@@ -41,9 +41,9 @@ type InspectView struct {
 	RetainedRefs    []string          `json:"retained_refs,omitempty"`
 	DecisionStatus  map[string]string `json:"decision_status,omitempty"`
 	// UncheckedConditions see nothing until their folder can be checked again.
-	UncheckedConditions []string `json:"unchecked_conditions,omitempty"`
-	FinalReceiptID      string   `json:"final_receipt_id,omitempty"`
-	Revision            int      `json:"revision"`
+	UncheckedConditions []UncheckedCondition `json:"unchecked_conditions,omitempty"`
+	FinalReceiptID      string               `json:"final_receipt_id,omitempty"`
+	Revision            int                  `json:"revision"`
 }
 
 // Cancel fences observations, frees capacity immediately and returns one idempotent final receipt.
@@ -121,7 +121,7 @@ func (s *Store) Inspect(ctx context.Context, owner Owner, handle string) (Inspec
 		return InspectView{}, err
 	}
 	may := matchAuthority(ctx, s, reg)
-	allowed, unchecked, err := everyCondition(reg, may)
+	allowed, err := everyCondition(reg, may)
 	if err != nil {
 		return InspectView{}, err
 	}
@@ -155,7 +155,7 @@ func (s *Store) Inspect(ctx context.Context, owner Owner, handle string) (Inspec
 		LastDeliveryRef:     lastDelivery,
 		RetainedRefs:        refs,
 		DecisionStatus:      extractDecisionStatusMap(reg.Cursors),
-		UncheckedConditions: unchecked,
+		UncheckedConditions: s.unchecked.of(reg.WatchID),
 		FinalReceiptID:      reg.Lifecycle.FinalReceiptID,
 		Revision:            reg.Lifecycle.Revision,
 	}, nil

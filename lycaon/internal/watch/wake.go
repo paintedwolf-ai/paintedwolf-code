@@ -307,7 +307,7 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 		}
 		if took {
 			if reg.Lifecycle.Overflow != nil {
-				if allowed, _, err := everyCondition(reg, may); err != nil {
+				if allowed, err := everyCondition(reg, may); err != nil {
 					return CollectedBatch{}, false, err
 				} else if allowed {
 					overflow = reg.Lifecycle.Overflow

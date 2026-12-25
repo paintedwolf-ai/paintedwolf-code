@@ -2,6 +2,7 @@ package watch
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
@@ -102,7 +103,7 @@ func TestAnUncheckedFolderKeepsNothingFromTheOtherConditions(t *testing.T) {
 				if answers || !reg.NeedsRootGrant() {
 					return true, "", nil
 				}
-				return false, AuthorityReasonSourceUnavailable, fmt.Errorf("%w: git refuses", ErrSourceUnchecked)
+				return false, AuthorityReasonSourceUnavailable, &SourceUncheckedError{Reason: UncheckedReasonGit, Cause: errors.New("git refuses")}
 			})
 			collect := func(key string) CollectedBatch {
 				t.Helper()
@@ -110,6 +111,26 @@ func TestAnUncheckedFolderKeepsNothingFromTheOtherConditions(t *testing.T) {
 				testutil.FailErr(t, "collect", err)
 				return batch
 			}
+
+			var shown [][]api.UncheckedWatchCondition
+			store.standing.cb.EventPublisher = func(ctx context.Context, tx *sql.Tx, _, projectID, sessionID, watchID, _ string, revision int, _ int64) error {
+				event, err := BuildWatchEventTx(ctx, store, tx, projectID, sessionID, watchID, revision)
+				if err == nil {
+					shown = append(shown, event.Watch.AgentWatch.UncheckedConditions)
+				}
+				return err
+			}
+			// The list is told when the answer changes, and only then.
+			lists := func(want ...api.UncheckedWatchCondition) {
+				t.Helper()
+				shown = nil
+				store.AskAgain(t.Context())
+				store.AskAgain(t.Context())
+				if len(shown) != 1 || !slices.Equal(shown[0], want) {
+					t.Fatalf("the list was told %+v, want %+v once", shown, want)
+				}
+			}
+			unchecked := []UncheckedCondition{{Kind: "file_change", Reason: UncheckedReasonGit}}
 
 			answers = false
 			storeDecision(t, store, owner.SessionID, "builder", "job-asks", api.WorkerDecisionRequest{Question: "Which one?"})
@@ -121,9 +142,10 @@ func TestAnUncheckedFolderKeepsNothingFromTheOtherConditions(t *testing.T) {
 			store.AskAgain(t.Context())
 			view, err := store.Inspect(t.Context(), owner, registered.Handle)
 			testutil.FailErr(t, "inspect the watch", err)
-			if told != 1 || view.LatestMatch == nil || view.LatestMatch.SourceKind != c.condition.Kind || view.LatestMatch.Restricted || !slices.Equal(view.UncheckedConditions, []string{"file_change"}) {
+			if told != 1 || view.LatestMatch == nil || view.LatestMatch.SourceKind != c.condition.Kind || view.LatestMatch.Restricted || !slices.Equal(view.UncheckedConditions, unchecked) {
 				t.Fatalf("told %d times; the watch says %+v", told, view)
 			}
+			lists(api.UncheckedWatchCondition{Kind: "file_change", Reason: string(UncheckedReasonGit)})
 			wake, _, _, err := prepareAmbientWakeBatch(t.Context(), store, owner.SessionID, store.clock.Now())
 			testutil.FailErr(t, "prepare a wake", err)
 			testutil.FailErr(t, "give the wake back", releaseAmbientWakeBatch(t.Context(), store, owner.SessionID, wake.DeliveryID))
@@ -134,6 +156,7 @@ func TestAnUncheckedFolderKeepsNothingFromTheOtherConditions(t *testing.T) {
 			}
 
 			answers = true
+			lists()
 			held := collect("second")
 			if len(held.Matches) != 1 || held.Matches[0].SourceKind != "file_change" || held.Matches[0].Restricted {
 				t.Fatalf("the change was not kept: %+v", held.Matches)
