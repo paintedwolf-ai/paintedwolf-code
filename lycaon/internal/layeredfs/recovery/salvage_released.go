@@ -17,18 +17,22 @@ import (
 // checkpoint can share the content.
 func (c *Coordinator) PreserveReleasedCheckpoint(ctx context.Context, workerID, diag string) (*InterruptedWorkingRecord, error) {
 	j, err := c.LoadWorkerJournal(workerID)
-	if errors.Is(err, os.ErrNotExist) || (err == nil && j.LastPublishedCheckpointID == "") {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	outlives, err := c.CheckpointOutlives(ctx, j.LastPublishedCheckpointID, workerID)
+	last := j.LastPublishedCheckpointID
+	if last == "" {
+		return nil, nil
+	}
+	outlives, err := c.CheckpointOutlives(ctx, last, workerID)
 	if err != nil || outlives {
 		return nil, err
 	}
 	store := c.cfg.CheckpointStore
-	entries, err := checkpoint.ResultEntries(j.LastPublishedCheckpointID, j.ParentCheckpointIDs, func(id string) (checkpoint.Manifest, error) {
+	entries, err := checkpoint.ResultEntries(last, j.ParentCheckpointIDs, func(id string) (checkpoint.Manifest, error) {
 		manifest, err := store.LoadManifest(id)
 		if errors.Is(err, checkpoint.ErrCheckpointNotFound) {
 			// A checkpoint that is gone holds nothing that could be kept.
@@ -43,7 +47,7 @@ func (c *Coordinator) PreserveReleasedCheckpoint(ctx context.Context, workerID, 
 		return nil, nil
 	}
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
-		WorkerID: workerID, ViewID: j.ViewID, BaseCheckpointID: j.LastPublishedCheckpointID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
+		WorkerID: workerID, ViewID: j.ViewID, BaseCheckpointID: last, InterruptedPhase: PhaseRelease, Diagnostic: diag,
 	}, func() (salvagedWork, error) {
 		work := salvagedWork{op: treeRemovalOp, paths: make([]layeredfs.QualifiedPath, 0, len(entries))}
 		for path, entry := range entries {
