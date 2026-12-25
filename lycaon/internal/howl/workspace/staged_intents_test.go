@@ -192,14 +192,14 @@ func (s *intentTestSource) applyHunks(_ context.Context, _ relation.Intent, p re
 		full := filepath.Join(s.rootDir, rel)
 		raw, err := os.ReadFile(full)
 		if err != nil {
-			results[i] = FileUnchanged
+			results[i] = FileNotSaved
 			return results, err
 		}
 		hs := byFile[rel]
 		for j := len(hs) - 1; j >= 0; j-- {
 			h := hs[j]
 			if string(raw[h.Start:h.End]) != h.Original {
-				results[i] = FileUnchanged
+				results[i] = FileNotSaved
 				return results, ErrSourceChanged
 			}
 			raw = append(append(append([]byte(nil), raw[:h.Start]...), []byte(h.Replacement)...), raw[h.End:]...)
@@ -209,7 +209,7 @@ func (s *intentTestSource) applyHunks(_ context.Context, _ relation.Intent, p re
 			return results, err
 		}
 		s.files[rel] = string(raw)
-		results[i] = FilePublished
+		results[i] = FileSaved
 	}
 	return results, nil
 }
@@ -852,7 +852,8 @@ func TestStagedIntentsApplyReconcileAndReceiptSync(t *testing.T) {
 	}
 	// Simulate crash after publication wrote JournalIDs on P, before terminal save.
 	claim.target.JournalIDs = []string{"j-apply-reconcile"}
-	testutil.FailErr(t, "save applying with journal", h.reviews.save(t.Context(), claim.target, "applying"))
+	_, err = h.reviews.save(t.Context(), claim.target, ReviewApplying)
+	testutil.FailErr(t, "save applying with journal", err)
 	h.observed["j-apply-reconcile"] = true
 	h.reopen(t, true)
 	testutil.FailErr(t, "RecoverPending applyReconcile", h.reviews.RecoverPending(t.Context()))
@@ -870,7 +871,8 @@ func TestStagedIntentsApplyReconcileAndReceiptSync(t *testing.T) {
 	// 2. Failed receipt save: P reached terminal applied while winning A stayed applying.
 	// RecoverPending syncs A to applied without replaying publish.
 	gotA.State = "applying"
-	testutil.FailErr(t, "revert A to applying", h.reviews.save(t.Context(), gotA, "applied"))
+	_, err = h.reviews.save(t.Context(), gotA, ReviewApplied)
+	testutil.FailErr(t, "revert A to applying", err)
 	h.reopen(t, true)
 	testutil.FailErr(t, "RecoverPending terminal sync", h.reviews.RecoverPending(t.Context()))
 	gotA, err = h.reviews.get(t.Context(), applyIn.PlanID)
@@ -889,7 +891,8 @@ func TestStagedIntentsApplyReconcileAndReceiptSync(t *testing.T) {
 	plans2, err := h2.reviews.List(t.Context())
 	testutil.FailErr(t, "list plans2", err)
 	plans2[0].State = "applying"
-	testutil.FailErr(t, "mark applying", h2.reviews.save(t.Context(), plans2[0], "ready"))
+	_, err = h2.reviews.save(t.Context(), plans2[0], ReviewReady)
+	testutil.FailErr(t, "mark applying", err)
 	h2.reopen(t, true)
 	testutil.FailErr(t, "RecoverPending standalone applying", h2.reviews.RecoverPending(t.Context()))
 	if h2.applies != 1 {
@@ -1139,12 +1142,12 @@ func TestStagedIntentsDurableApplyOutcomesOverlapAndFailedSave(t *testing.T) {
 			}
 			gotTarget, err := h2.reviews.get(t.Context(), ps[0].Intent.PlanID)
 			testutil.FailErr(t, "get target", err)
-			if gotTarget.State != tc.wantState || gotTarget.ClaimedBy == "" {
+			if string(gotTarget.State) != tc.wantState || gotTarget.ClaimedBy == "" {
 				t.Fatalf("target final state = %+v, want state=%s with ClaimedBy", gotTarget, tc.wantState)
 			}
 			gotApply, err := h2.reviews.get(t.Context(), gotTarget.ClaimedBy)
 			testutil.FailErr(t, "get apply receipt", err)
-			if gotApply.State != tc.wantState {
+			if string(gotApply.State) != tc.wantState {
 				t.Fatalf("apply receipt final state = %s, want %s", gotApply.State, tc.wantState)
 			}
 		})

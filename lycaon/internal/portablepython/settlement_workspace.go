@@ -2,6 +2,8 @@ package portablepython
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"regexp"
 	"sync"
 
@@ -73,12 +75,12 @@ func replaySettlement(ctx context.Context, req ToolRequest, execution string, se
 	}
 	var databases []string
 	if len(record.Roots) > 0 && req.Databases.Open != nil {
-		access, err := req.Databases.Open(ctx, execution)
-		if err != nil {
-			return nil, fmt.Errorf("load database authority for settlement replay %q: %w", execution, err)
-		}
+		access := req.Databases.Open(ctx, execution)
 		if access.Close != nil {
 			defer access.Close()
+		}
+		if access.Fault != nil {
+			return nil, fmt.Errorf("load database authority for settlement replay %q: %w", execution, access.Fault)
 		}
 		databases = access.Order
 	}

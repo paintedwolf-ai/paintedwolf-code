@@ -5,10 +5,8 @@ import (
 	"context"
 	"io"
 	"io/fs"
-	"regexp"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	w "github.com/tetratelabs/wazero/experimental/sys"
 	"github.com/tetratelabs/wazero/sys"
