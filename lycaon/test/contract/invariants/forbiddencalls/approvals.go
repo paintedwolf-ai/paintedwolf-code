@@ -74,10 +74,10 @@ var approvals = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				lit, ok := n.(*ast.CompositeLit)
-				if !ok || lit.Type == nil {
+				if !ok || lit.Type == nil || invariants.TypeName(lit.Type) != "ActionScope" {
 					return true
 				}
-				if local, ok := lit.Type.(*ast.Ident); !ok || local.Name != "ActionScope" || !invariants.Under(f, "internal/hitl") {
+				if _, local := lit.Type.(*ast.Ident); !local || !invariants.Under(f, "internal/hitl") {
 					if id, ok := r.Qualified(f, lit.Type); !ok || !id.Is(hitl, "ActionScope") {
 						return true
 					}

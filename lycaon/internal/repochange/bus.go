@@ -53,17 +53,6 @@ func (s *epochSequence) current(key string) Epoch {
 	return Epoch{BootID: epochBoot, Value: s.byDir[key]}
 }
 
-// publicationAfter returns the completion channel of the publication carrying
-// the generation immediately after prior, or nil when none is in flight.
-func (s *epochSequence) publicationAfter(key string, prior Epoch) <-chan struct{} {
-	if key == "" || prior.BootID != epochBoot {
-		return nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.publishing[publicationKey{root: key, generation: prior.Value + 1}]
-}
-
 // delivery returns the end of one running delivery for key, apart from those
 // starting at one of except, or nil when none is running.
 func (s *epochSequence) delivery(key string, except []uint64) <-chan struct{} {
