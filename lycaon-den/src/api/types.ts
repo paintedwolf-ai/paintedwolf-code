@@ -22728,7 +22728,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Durably accepted operation with live progress, or its settled outcome. While the same removal already runs, the answer is that operation under its own operation_id. */
+            /** @description Durably accepted operation with live progress, or its settled outcome. While the same removal already runs, the answer is that operation under its own operation_id. One that would remove other extensions is refused as busy. */
             202: {
                 headers: {
                     [name: string]: unknown;
