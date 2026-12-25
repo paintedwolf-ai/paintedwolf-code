@@ -195,8 +195,8 @@ func TestRecordsReachPushdownNeverWidens(t *testing.T) {
 		Broker: broker,
 		Budget: unlimitedBudget{},
 	})
-	if err != nil || res.Status != 0 || strings.TrimSpace(out.String()) != "" {
-		t.Fatalf("pushed handle_id leaked row: status=%d err=%v out=%q", res.Status, err, out.String())
+	if err != nil || res.Status != 3 || !withheldIn(res.Coverage) || strings.TrimSpace(out.String()) != "" {
+		t.Fatalf("another leg's handle_id: status=%d coverage=%+v err=%v out=%q, want no row and a gap that says withheld", res.Status, res.Coverage, err, out.String())
 	}
 
 	// Worker requesting scope = 'project' must be refused with RecordsNotAvailable.
