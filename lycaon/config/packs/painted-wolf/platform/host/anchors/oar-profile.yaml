@@ -2033,6 +2033,10 @@ host_facts:
    type: list<string>
    observation: Attached folder shell variable words ($name), session folder first, then $scratch and $output.
    diagnostic: true
+ - name: paintedwolf.runs_as_written
+   type: bool
+   observation: True when the refused command's words run without expansion, as in a terminal or a capture.
+   diagnostic: true
  - name: paintedwolf.address_in_command
    type: bool
    observation: True when the refused path or variable was a word in command source; false when it came from a tool field.
@@ -2379,7 +2383,7 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.successor_word
    type: string
-   observation: Exact $scratch replacement spelling for paintedwolf.retired_word.
+   observation: Exact replacement for paintedwolf.retired_word; relative to scratch when paintedwolf.runs_as_written.
    diagnostic: true
  - name: paintedwolf.scratch_available
    type: bool
