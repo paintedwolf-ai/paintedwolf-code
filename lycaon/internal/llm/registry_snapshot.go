@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"maps"
 	"sort"
 	"time"
 
@@ -45,21 +46,27 @@ type providerRegistrySnapshot struct {
 	configured       map[string]bool
 	readiness        map[string]providerReadiness
 	observations     map[string]providerObservation
-	generations      map[string]uint64
-	rules            *providerprofile.CatalogRules
+	// generations counts rebuilds. A discovery result that started under an older
+	// one is refused.
+	generations map[string]uint64
+	// identityRevisions changes only when the provider's address or credential
+	// does. A cached prompt prefix stays valid while it holds.
+	identityRevisions map[string]uint64
+	rules             *providerprofile.CatalogRules
 }
 
 type providerRegistrySnapshotInput struct {
-	Providers        map[string]modelcall.Provider
-	Entries          map[string]CatalogEntry
-	CredentialValues map[string]string
-	CredentialStored map[string]bool
-	DefaultID        string
-	Configured       map[string]bool
-	Readiness        map[string]providerReadiness
-	Observations     map[string]providerObservation
-	Generations      map[string]uint64
-	Rules            *providerprofile.CatalogRules
+	Providers         map[string]modelcall.Provider
+	Entries           map[string]CatalogEntry
+	CredentialValues  map[string]string
+	CredentialStored  map[string]bool
+	DefaultID         string
+	Configured        map[string]bool
+	Readiness         map[string]providerReadiness
+	Observations      map[string]providerObservation
+	Generations       map[string]uint64
+	IdentityRevisions map[string]uint64
+	Rules             *providerprofile.CatalogRules
 }
 
 func newProviderRegistrySnapshot(input providerRegistrySnapshotInput) *providerRegistrySnapshot {
@@ -106,6 +113,12 @@ func newProviderRegistrySnapshot(input providerRegistrySnapshotInput) *providerR
 			generations[id] = gen
 		}
 	}
+	identityRevisions := make(map[string]uint64, len(providers))
+	for id, revision := range input.IdentityRevisions {
+		if _, exists := providers[id]; exists {
+			identityRevisions[id] = revision
+		}
+	}
 	readiness := make(map[string]providerReadiness, len(input.Readiness))
 	for id, state := range input.Readiness {
 		if _, exists := providers[id]; exists {
@@ -138,7 +151,7 @@ func newProviderRegistrySnapshot(input providerRegistrySnapshotInput) *providerR
 		credentialStored: credentialStored,
 		ids:              ids, defaultID: input.DefaultID,
 		configured: configured, readiness: readiness, observations: observations, generations: generations,
-		rules: input.Rules,
+		identityRevisions: identityRevisions, rules: input.Rules,
 	}
 }
 
@@ -196,6 +209,10 @@ func (s *providerRegistrySnapshot) cloneGenerations() map[string]uint64 {
 		out[id] = gen
 	}
 	return out
+}
+
+func (s *providerRegistrySnapshot) cloneIdentityRevisions() map[string]uint64 {
+	return maps.Clone(s.identityRevisions)
 }
 
 func (s *providerRegistrySnapshot) cloneProviders() map[string]modelcall.Provider {
