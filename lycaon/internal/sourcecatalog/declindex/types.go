@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // DeclarationState records whether a file's persisted declarations are complete.
@@ -249,7 +251,6 @@ type fileUpdate struct {
 type DiscoveredFile struct {
 	Path        string
 	RevisionKey string
-	Size        int64
 }
 
 // fileIssue records an errored or oversized file entry from decl_files_issues.
@@ -300,7 +301,7 @@ func sortRows(rows []DeclarationRow) {
 // FormatRevisionKey formats a canonical revision key (size:mtime:ctime:mode:dev:ino).
 func FormatRevisionKey(info os.FileInfo, stamp FileStamp) string {
 	if stamp.Device == 0 && stamp.Inode == 0 {
-		stamp.Device, stamp.Inode = fileIdentity(info)
+		stamp.Device, stamp.Inode, _ = fspath.StatDevIno(info)
 	}
 	return fmt.Sprintf("%d:%d:%d:%x:%d:%d", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()), stamp.Device, stamp.Inode)
 }
