@@ -195,7 +195,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 				roots[root.ID] = info
 			}
 			readonly := !writable || active.mode == api.SessionModeAsk || active.status == api.WorkerStatusComplete
-			return fmt.Sprintf("%q/%q/%q/%q", now.ID, path, active.mode, current.Posture), info != nil, readonly, unread
+			return fmt.Sprintf("%q/%q", now.ID, path), info != nil, readonly, unread
 		}, nil
 	})
 	if err := m.databaseViews.restore(ctx, r, sess.ProjectID, name, dir); err != nil {

@@ -87,7 +87,7 @@ func TestDatabaseReviewDisclosesOnlyTableEffects(t *testing.T) {
 	testutil.FailErr(t, "capture", err)
 	entry := frame.Entries()[0]
 	write := shell.Write{RootID: entry.Key, SQL: "UPDATE work SET x=:secret_binding WHERE value='secret_literal'", Digest: "opaque", Generation: 3, Objects: []string{"work"}, Parameters: map[string]any{":secret_binding": "secret_value"}, PriorRows: map[string]int64{"work": 6}, Effects: map[string]schema.WriteEffect{"work": schema.EffectUpdateFiltered}, Destructive: true}
-	if err := frame.WriteGate(entry, nil).Admit(ctx, write); err == nil {
+	if err := frame.WriteGate(entry, nil, nil).Admit(ctx, write); err == nil {
 		t.Fatal("unreviewed change")
 	}
 	requests, err := frame.PendingWrites(ctx, entry, 3, nil)
@@ -123,7 +123,7 @@ func TestDatabaseListReportsFailedRead(t *testing.T) {
 	testutil.FailErr(t, "capture", err)
 	entry := frame.Entries()[0]
 	write := shell.Write{RootID: entry.Key, Digest: "opaque", Objects: []string{"work"}, Effects: map[string]schema.WriteEffect{"work": schema.EffectDeleteAll}, Destructive: true}
-	if err := frame.WriteGate(entry, nil).Admit(ctx, write); err == nil {
+	if err := frame.WriteGate(entry, nil, nil).Admit(ctx, write); err == nil {
 		t.Fatal("unreviewed change")
 	}
 	budget, err := databaseBudget()

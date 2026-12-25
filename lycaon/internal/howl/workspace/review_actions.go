@@ -10,13 +10,15 @@ import (
 // who may do less is offered less.
 func (s ReviewState) Actions() []ReviewAction {
 	switch s {
+	case ReviewPending:
+		return ReviewActionPendingValues()
 	case ReviewReady:
 		return ReviewActionReadyValues()
 	case ReviewApplying, ReviewUnconfirmed:
 		return ReviewActionUnsettledValues()
 	case ReviewAwaitingApproval:
 		return ReviewActionAwaitingApprovalValues()
-	case ReviewPending, ReviewRefused, ReviewCanceled, ReviewApplied, ReviewPartial, ReviewFailed, ReviewAuthorized, ReviewDeclined:
+	case ReviewRefused, ReviewCanceled, ReviewApplied, ReviewPartial, ReviewFailed, ReviewAuthorized, ReviewDeclined:
 	}
 	return nil
 }

@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -230,5 +232,31 @@ func TestUnreadDestinationRefusesNoChange(t *testing.T) {
 	drafts.failed = false
 	if got := callComposedProgram(t, f, states); got.Status != 0 || got.Stdout != "0|1\n" {
 		t.Fatalf("once drafts can be read: %+v refusal=%+v", got, got.Refusal)
+	}
+}
+
+// A saved request whose text no longer matches its identity cannot be carried
+// out. The run that removes it says so once, and its own statements succeed.
+func TestDamagedRequestIsToldOnce(t *testing.T) {
+	w := newReviewWorld(t, map[string]string{"source.go": reviewedSource})
+	if got := w.run(t, "CREATE TABLE kept(i)"); got.Status != 0 {
+		t.Fatalf("seed %+v refusal=%+v", got, got.Refusal)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(filepath.Dir(w.ledger), w.entry.Key+".sqlite"))
+	testutil.FailErr(t, "open database", err)
+	_, err = db.ExecContext(t.Context(), "INSERT INTO howl_outbox VALUES('request','{}')")
+	testutil.FailErr(t, "damage a request", errors.Join(err, db.Close()))
+	told := func() string {
+		t.Helper()
+		got := w.run(t, "SELECT count(*) FROM kept")
+		if got.Status != 0 || got.Stdout != "0\n" {
+			t.Fatalf("own statement %+v refusal=%+v", got, got.Refusal)
+		}
+		return got.Stderr
+	}
+	want, err := guidance.RenderGuidance(t.Context(), "enrich/sqlite3-damaged-requests", map[string]any{"damaged_requests": int64(1)})
+	testutil.FailErr(t, "render", err)
+	if first, second := told(), told(); want == "" || strings.TrimSpace(first) != strings.TrimSpace(want) || second != "" {
+		t.Fatalf("told %q, then %q; want %q once", first, second, want)
 	}
 }

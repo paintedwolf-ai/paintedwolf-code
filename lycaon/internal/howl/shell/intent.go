@@ -171,7 +171,7 @@ func (s *workspaceStore) deliverIntents(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	done := held.invalid
+	var done []string
 	var own []error
 	if len(held.previews) != 0 {
 		current := s.leases["main"].Validate(ctx)
@@ -187,33 +187,38 @@ func (s *workspaceStore) deliverIntents(ctx context.Context) error {
 			}
 		}
 	}
-	return errors.Join(errors.Join(own...), s.clearOutbox(ctx, done))
+	_, err = s.clearOutbox(ctx, done)
+	removed, damaged := s.clearOutbox(ctx, held.invalid)
+	if removed {
+		s.damaged += len(held.invalid)
+	}
+	return errors.Join(errors.Join(own...), err, damaged)
 }
 
 // clearOutbox removes what the host took over. A row left behind is offered
 // again and recognized, so a database in use is not a failure here.
-func (s *workspaceStore) clearOutbox(ctx context.Context, ids []string) error {
+func (s *workspaceStore) clearOutbox(ctx context.Context, ids []string) (removed bool, err error) {
 	if len(ids) == 0 {
-		return nil
+		return false, nil
 	}
 	if err := s.acquireWriter(ctx); Kind(err) == Busy {
-		return nil
+		return false, nil
 	} else if err != nil {
-		return err
+		return false, err
 	}
 	defer s.releaseWriter()
 	list, err := json.Marshal(ids)
 	if err != nil {
-		return err
+		return false, err
 	}
 	err = s.in.Broker.Guard(ctx, []string{s.leases["main"].RootID}, func() error {
 		_, err := s.c.ExecContext(ctx, "DELETE FROM main.howl_outbox WHERE id IN (SELECT value FROM json_each(?))", string(list))
 		return err
 	})
 	if Kind(err) == Busy {
-		return nil
+		return false, nil
 	}
-	return err
+	return err == nil, err
 }
 
 func (s *workspaceStore) refreshEdits(ctx context.Context, capabilities, plans bool) error {

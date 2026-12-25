@@ -77,7 +77,7 @@ func (c savedChat) run(t *testing.T, script string, reviewed bool) (string, erro
 	in.Args, in.Stdout, in.OperationID = append(in.Args, script), &out, uuid.NewString()
 	in.AdmitWrite = func(context.Context, shell.Write) error { return nil }
 	if reviewed {
-		in.AdmitWrite = frame.WriteGate(entry, nil).Admit
+		in.AdmitWrite = frame.WriteGate(entry, nil, nil).Admit
 	}
 	_, err = shell.Run(ctx, in)
 	return out.String(), err

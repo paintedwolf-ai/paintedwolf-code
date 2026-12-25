@@ -109,7 +109,9 @@ How released files are kept readable is in [Compatibility](compatibility.md#chat
 
 Size is bounded for each database, for all databases of a chat, and for an exported table; time, memory and output are bounded for each statement or call. A change that does not fit is rolled back, and changes committed before it in the same call remain.
 
-Each database has room for a limited number of source proposals. Decided proposals make room for new ones; one that a person can still decide does not. When none can make room, a new request stops and says that the review list is full.
+Each database has room for a limited number of source proposals. Decided proposals make room for new ones; one that a person can still decide does not. A proposal belongs to its database: it stays in its state in every stage and mode of the chat, and whether this chat and this person may act on it is asked when it is shown and again when it is decided. When none can make room, a new request stops and says that the review list is full.
+
+A request whose source could not be read, because it was busy, unreadable or over a limit, waits and is prepared by a later command. The person can cancel it while it waits. A request whose source was read and does not allow the change is refused with the reason.
 
 A read that cannot cover everything still returns the rows it proved, and says it is incomplete: `sqlite3` exits with status 3, and Python raises `sqlite3.PartialResultError`. A missing row then proves nothing; `coverage` and `diagnostics` name the gaps, and reading one directory with `path LIKE 'dir/%'` needs less analysis. A table saved from an incomplete read stays marked partial.
 

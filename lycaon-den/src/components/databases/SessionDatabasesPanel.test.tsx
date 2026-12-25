@@ -173,7 +173,7 @@ it("words every value of a proposal", async () => {
 
 // The host offers these at most. A reader who may decide less is offered none.
 const offered: Record<DatabaseReviewState, DatabaseReviewAction[]> = {
-  pending: [], refused: [], canceled: [], applied: [], failed: [], authorized: [], declined: [],
+  pending: ["cancel"], refused: [], canceled: [], applied: [], failed: [], authorized: [], declined: [],
   ready: ["inspect", "apply", "cancel"], applying: ["reconcile"], partial: [], unconfirmed: ["reconcile"], awaiting_approval: ["authorize", "decline"],
 };
 
@@ -181,13 +181,15 @@ it("advises only what a proposal in its state still accepts, whatever the reason
   const applies = databaseReviewNextStep({ state: "ready", allowed_actions: offered.ready });
   const checks = databaseReviewNextStep({ state: "unconfirmed", allowed_actions: offered.unconfirmed });
   const asks = databaseReviewNextStep({ state: "refused", allowed_actions: [] });
-  expect(new Set([applies, checks, asks, ""]).size).toBe(4);
+  const waits = databaseReviewNextStep({ state: "pending", allowed_actions: offered.pending });
+  expect(new Set([applies, checks, asks, waits, ""]).size).toBe(5);
   for (const state of Object.values(DATABASE_REVIEW_STATE)) {
     for (const actions of [offered[state], []]) {
       const plain = databaseReviewCopy({ state, allowed_actions: actions });
       const step = databaseReviewNextStep({ state, allowed_actions: actions });
       expect(step === applies, state).toBe(actions.includes("apply"));
       expect(step === checks, state).toBe(actions.includes("reconcile"));
+      expect(step === waits, state).toBe(state === "pending");
       expect(step === asks, state).toBe(["refused", "partial", "failed"].includes(state));
       expect(plain.endsWith(step)).toBe(true);
       for (const reason of Object.values(DATABASE_REVIEW_REASON)) {

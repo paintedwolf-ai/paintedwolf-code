@@ -185,3 +185,51 @@ func TestLatePreparationDoesNotReplaceNewerProposal(t *testing.T) {
 		t.Fatal(states)
 	}
 }
+
+// A waiting request takes room, so a person can cancel it. It is then settled
+// for the database that asked, and nothing prepares it again.
+func TestWaitingRequestCanBeCanceled(t *testing.T) {
+	ctx := t.Context()
+	_, _, d, f, key := reviewFixture(t)
+	defer d.Close()
+	answer := error(workspace.ErrUnreadable)
+	reviews, err := f.Reviews(key, reviewBudget{}, func(ctx context.Context, in relation.Intent) (relation.Preview, []string, error) {
+		if answer != nil {
+			return relation.Preview{}, nil, answer
+		}
+		return smallEdit(ctx, in)
+	})
+	testutil.FailErr(t, "reviews", err)
+	var waiting []relation.Intent
+	for i := range 128 {
+		waiting = append(waiting, renameIntent(t, key, fmt.Sprint("waits-", i), "Y"))
+	}
+	if left := reviews.Enqueue(ctx, waiting); len(left) != len(waiting) {
+		t.Fatalf("%d of %d wait", len(left), len(waiting))
+	}
+	next := renameIntent(t, key, "next", "Y")
+	if err := reviews.Admit(ctx, []relation.Intent{next}); !errors.Is(err, workspace.ErrReviewsFull) {
+		t.Fatalf("admitted beside a full list: %v", err)
+	}
+	items, err := reviews.List(ctx)
+	testutil.FailErr(t, "list", err)
+	item := items[0]
+	if !item.State.Offers(workspace.ActionCancel) || item.State.Offers(workspace.ActionApply) {
+		t.Fatalf("%q offers %v", item.State, item.State.Actions())
+	}
+	if _, err := reviews.Decide(ctx, item.Intent.PlanID, item.Digest, true, nil); !errors.Is(err, workspace.ErrStale) {
+		t.Fatalf("applied without a proposal: %v", err)
+	}
+	canceled, err := reviews.Decide(ctx, item.Intent.PlanID, item.Digest, false, nil)
+	if err != nil || canceled.State != workspace.ReviewCanceled {
+		t.Fatalf("cancel: %q, %v", canceled.State, err)
+	}
+	answer = nil
+	if left := reviews.Enqueue(ctx, []relation.Intent{item.Intent}); len(left) != 0 {
+		t.Fatal(left)
+	}
+	if got := proposalStates(t, reviews)[item.Intent.PlanID]; got != workspace.ReviewCanceled {
+		t.Fatalf("the canceled request became %q", got)
+	}
+	testutil.FailErr(t, "room after the cancel", reviews.Admit(ctx, []relation.Intent{next}))
+}

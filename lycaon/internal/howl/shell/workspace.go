@@ -37,6 +37,8 @@ type workspaceStore struct {
 	tempGrowth []func()
 	// appends holds the memory for the rows an open transaction added.
 	appends func()
+	// damaged counts the unreadable requests this run removed.
+	damaged int
 }
 
 // session adds the ephemeral execution and presentation state for one invocation.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -203,6 +204,7 @@ func TestReviewedIntentDisposition(t *testing.T) {
 		}
 	}
 	defer d.Close()
+	before := proposalStates(t, reviews)
 	r.Roots[0].Authority = "new"
 	if _, err := reviews.List(ctx); err == nil {
 		t.Fatal("stale list")
@@ -210,9 +212,8 @@ func TestReviewedIntentDisposition(t *testing.T) {
 	f, err = d.Capture(ctx, r, r.Scope)
 	testutil.FailErr(t, "capture", err)
 	reviews, _ = f.Reviews(key, reviewBudget{}, proposal)
-	list, err := reviews.List(ctx)
-	if err != nil || len(list) != 0 {
-		t.Fatal("visible after authority change", list, err)
+	if after := proposalStates(t, reviews); len(before) == 0 || !maps.Equal(before, after) {
+		t.Fatalf("proposals %v became %v with the caller's authority", before, after)
 	}
 }
 
