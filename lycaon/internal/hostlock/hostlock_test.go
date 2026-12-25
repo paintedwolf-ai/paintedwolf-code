@@ -197,7 +197,7 @@ func TestOneStoreHasOneEngineByEveryPathToIt(t *testing.T) {
 				for i, claim := range claims {
 					if errs[i] == nil {
 						held++
-						defer claim.Release()
+						t.Cleanup(claim.Release)
 					} else if !errors.Is(errs[i], ErrStoreInstanceLocked) {
 						t.Errorf("claim by %s: %v", paths[i], errs[i])
 					}
