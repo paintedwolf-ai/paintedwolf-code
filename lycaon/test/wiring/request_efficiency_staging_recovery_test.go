@@ -78,9 +78,26 @@ func stageEnrichmentBehindHeldPrefix(t *testing.T, ctx context.Context, h *Harne
 	if callsAfterInitial == 0 || callsAfterInitial > passBudget {
 		t.Fatalf("initial synthesis calls = %d, want in [1..%d]", callsAfterInitial, passBudget)
 	}
+	// A second compaction pass after discretionary adoption is spent guarantees
+	// fresh unsummarized rows whose synthesis stages durably behind the held prefix.
+	viewAfterFirst, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sessID)
+	testutil.FailErr(t, "read view after initial compaction", err)
+	if !ok || viewAfterFirst.Continuation == nil {
+		t.Fatal("missing view after initial compaction")
+	}
+	if viewAfterFirst.Continuation.Reason == messageview.ContinuationReasonSummarized {
+		secondReport := forceCompactSettled(t, ctx, h, sessID)
+		if !secondReport.SessionCompacted {
+			t.Fatalf("expected second compaction slice to stage pending enrichment, got %+v", secondReport)
+		}
+	}
 	reloadedSess, err := h.Store.Sessions.Get(ownerCtx, sessID)
 	testutil.FailErr(t, "reload session", err)
 
+	var obsGen int
+	var obsReason string
+	var obsSummary, obsThrough int64
+	var obsHasPending bool
 	maxPasses := 1
 	for pass := 0; pass <= maxPasses; pass++ {
 		view, ok, gerr := h.Store.Compaction.GetCompactionView(ownerCtx, sessID)
@@ -93,6 +110,7 @@ func stageEnrichmentBehindHeldPrefix(t *testing.T, ctx context.Context, h *Harne
 		}
 		pending, hasPending, perr := h.Store.Compaction.GetPendingCompactionEnrichment(ownerCtx, sessID)
 		testutil.FailErr(t, "get pending before reopen", perr)
+		obsGen, obsReason, obsSummary, obsThrough, obsHasPending = view.Generation, view.Continuation.Reason, view.Continuation.SummaryThroughOrd, view.Continuation.ThroughOrd, hasPending
 		if hasPending && pending != nil && !pending.Corrupt && pending.Continuation != nil &&
 			pending.SourceGeneration == view.Generation &&
 			pending.CoveredThroughOrd == view.CoveredThroughOrd &&
@@ -108,7 +126,8 @@ func stageEnrichmentBehindHeldPrefix(t *testing.T, ctx context.Context, h *Harne
 		histSvc.Wait()
 		testutil.FailErr(t, fmt.Sprintf("wait pre-reopen pass %d", pass), histSvc.Runner.WaitContext(ownerCtx))
 	}
-	t.Fatal("expected durable pending enrichment to be staged before reopen")
+	t.Fatalf("expected durable pending enrichment to be staged before reopen (gen=%d reason=%q summary=%d through=%d hasPending=%v)",
+		obsGen, obsReason, obsSummary, obsThrough, obsHasPending)
 	return nil, 0, 0
 }
 
@@ -307,7 +326,13 @@ func testRequestEfficiencyStagedRecovery(t *testing.T) {
 	testutil.FailErr(t, "create staged recovery session", err)
 	ownerCtx := h.OwnerCtx(t, ctx)
 
-	seedReplayLongHistory(t, h, ownerCtx, sess.ID, "stage", 64, nil)
+	testutil.FailErr(t, "append staging opener", h.Store.Transcript.AppendMessages(ownerCtx, sess.ID, wire.Message{
+		ID:      "stage-opener-request",
+		Role:    wire.MessageRoleUser,
+		Origin:  wire.MessageOriginUser,
+		Content: "Inspect subsystem boundaries and retain verification evidence.",
+	}))
+	seedReplayLongHistory(t, h, ownerCtx, sess.ID, "stage", 100, nil)
 	stagedBeforeClose, genBeforeClose, _ := stageEnrichmentBehindHeldPrefix(t, ctx, h, ownerCtx, sess.ID, synth, passBudget)
 	testutil.FailErr(t, "close host with durable staged enrichment", h.Close())
 
