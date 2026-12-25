@@ -266,3 +266,230 @@ func TestGateReadFailureReportedRegardlessOfGateOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestMarkTopologyStageCompletePropagatesReadErrorAndRetriesViaTryAutoAdvance(t *testing.T) {
+	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID: "topo-read-err-retry", Version: "1.0.0",
+		Phases: []string{"build", "done"},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:                 "build",
+				BindTopologyStage:  "implement",
+				CompleteWhen:       "var_truthy:ready",
+				AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
+			},
+			{ID: "done", Terminal: true},
+		},
+	})
+	h := newTransitionHarness(t, manifest)
+	route := transitionRoute{manifest: manifest, phase: manifest.PhaseDefs[0], target: "done"}
+	run := h.start(t, route)
+	h.leaves.failed = map[string]error{"var_truthy:ready": errInjectedRead}
+
+	err := h.mgr.Phases.MarkTopologyStageComplete(t.Context(), run.ID, "implement", "stage-out", "")
+	if !errors.Is(err, errInjectedRead) {
+		t.Fatalf("MarkTopologyStageComplete err = %v, want %v", err, errInjectedRead)
+	}
+	afterErr, varsAfterErr := h.stored(t, run.ID)
+	if afterErr.CurrentPhase != "build" || !runstate.TopologyStageComplete(varsAfterErr, "implement") {
+		t.Fatalf("after read error: phase=%s stageComplete=%v, want build/true", afterErr.CurrentPhase, runstate.TopologyStageComplete(varsAfterErr, "implement"))
+	}
+
+	h.leaves.failed = nil
+	advanced, retryErr := h.mgr.Phases.TryAutoAdvance(t.Context(), run.ID)
+	testutil.FailErr(t, "TryAutoAdvance after read recovers", retryErr)
+	if advanced.CurrentPhase != "done" || advanced.Status != api.WorkflowRunStatusComplete {
+		t.Fatalf("after ordinary TryAutoAdvance: phase=%s status=%s, want done/complete", advanced.CurrentPhase, advanced.Status)
+	}
+}
+
+func TestMarkTopologyStageCompleteHoldsOnUnmetEntryWithoutError(t *testing.T) {
+	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID: "topo-unmet-entry", Version: "1.0.0",
+		Phases: []string{"build", "done"},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:                 "build",
+				BindTopologyStage:  "implement",
+				CompleteWhen:       "var_truthy:ready",
+				AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
+			},
+			{ID: "done", Terminal: true, EntryWhen: entryLeaf},
+		},
+	})
+	h := newTransitionHarness(t, manifest)
+	route := transitionRoute{manifest: manifest, phase: manifest.PhaseDefs[0], target: "done"}
+	run := h.start(t, route)
+	h.leaves.unmet = map[string]bool{entryLeaf: true}
+
+	if err := h.mgr.Phases.MarkTopologyStageComplete(t.Context(), run.ID, "implement", "stage-out", ""); err != nil {
+		t.Fatalf("MarkTopologyStageComplete with unmet entry_when err = %v, want nil", err)
+	}
+	held, vars := h.stored(t, run.ID)
+	if held.CurrentPhase != "build" || !runstate.TopologyStageComplete(vars, "implement") {
+		t.Fatalf("held run = phase:%s stageComplete:%v, want build/true", held.CurrentPhase, runstate.TopologyStageComplete(vars, "implement"))
+	}
+
+	h.leaves.unmet = nil
+	advanced, err := h.mgr.Phases.TryAutoAdvance(t.Context(), run.ID)
+	testutil.FailErr(t, "TryAutoAdvance once entry_when met", err)
+	if advanced.CurrentPhase != "done" || advanced.Status != api.WorkflowRunStatusComplete {
+		t.Fatalf("advanced run = phase:%s status:%s, want done/complete", advanced.CurrentPhase, advanced.Status)
+	}
+}
+
+func TestReenteringTopologyBoundPhaseClearsPriorStageMark(t *testing.T) {
+	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID: "topo-reenter-clear", Version: "1.0.0",
+		Phases: []string{"build", "review", "done"},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:                 "build",
+				BindTopologyStage:  "implement",
+				CompleteWhen:       "var_truthy:ready",
+				AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
+			},
+			{
+				ID:                 "review",
+				AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
+				Transitions: []workflowdef.PhaseTransitionDef{
+					{ID: "rework", To: "build", Actors: []string{workflowdef.TransitionActorHuman}},
+				},
+			},
+			{ID: "done", Terminal: true},
+		},
+	})
+	h := newTransitionHarness(t, manifest)
+	route := transitionRoute{manifest: manifest, phase: manifest.PhaseDefs[0], target: "review"}
+	run := h.start(t, route)
+
+	testutil.FailErr(t, "first MarkTopologyStageComplete", h.mgr.Phases.MarkTopologyStageComplete(t.Context(), run.ID, "implement", "first", ""))
+	inReview, _ := h.stored(t, run.ID)
+	if inReview.CurrentPhase != "review" {
+		t.Fatalf("phase after first stage = %s, want review", inReview.CurrentPhase)
+	}
+
+	reentered, err := h.mgr.Phases.FireTransition(t.Context(), run.ID, "rework", workflowdef.TransitionActorHuman)
+	testutil.FailErr(t, "rework choice back to build", err)
+	if reentered.CurrentPhase != "build" {
+		t.Fatalf("phase after rework = %s, want build", reentered.CurrentPhase)
+	}
+	_, vars := h.stored(t, run.ID)
+	if runstate.TopologyStageComplete(vars, "implement") {
+		t.Fatal("stale topology_stages mark survived re-entry into build")
+	}
+
+	held, err := h.mgr.Phases.TryAutoAdvance(t.Context(), run.ID)
+	testutil.FailErr(t, "TryAutoAdvance after re-entry", err)
+	if held.CurrentPhase != "build" {
+		t.Fatalf("re-entered phase auto-advanced from old stage mark to %s", held.CurrentPhase)
+	}
+}
+
+func TestChoicePresentationMatchesFireTransitionMatrix(t *testing.T) {
+	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID: "choice-ui-matrix", Version: "1.0.0",
+		Phases: []string{"work", "review", "done"},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:            "work",
+				ActivityLabel: "Work",
+				Transitions: []workflowdef.PhaseTransitionDef{
+					{ID: "to_review", Label: "Review", To: "review", When: choiceLeaf, Actors: []string{workflowdef.TransitionActorHuman}},
+				},
+			},
+			{ID: "review", ActivityLabel: "Review", EntryWhen: entryLeaf},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+	cases := []struct {
+		name      string
+		setup     func(t *testing.T, h *transitionHarness, run *api.WorkflowRun) *api.WorkflowRun
+		wantErr   error
+		wantArmed bool
+	}{
+		{
+			name:      "all_met",
+			wantArmed: true,
+		},
+		{
+			name: "edge_when_unmet",
+			setup: func(_ *testing.T, h *transitionHarness, run *api.WorkflowRun) *api.WorkflowRun {
+				h.leaves.unmet = map[string]bool{choiceLeaf: true}
+				return run
+			},
+		},
+		{
+			name: "target_entry_unmet",
+			setup: func(_ *testing.T, h *transitionHarness, run *api.WorkflowRun) *api.WorkflowRun {
+				h.leaves.unmet = map[string]bool{entryLeaf: true}
+				return run
+			},
+		},
+		{
+			name: "run_paused",
+			setup: func(t *testing.T, h *transitionHarness, run *api.WorkflowRun) *api.WorkflowRun {
+				run.Status = api.WorkflowRunStatusPaused
+				testutil.FailErr(t, "pause run", h.mgr.Store.State.Update(t.Context(), run))
+				paused, _ := h.stored(t, run.ID)
+				return paused
+			},
+		},
+		{
+			name: "pending_user_input",
+			setup: func(t *testing.T, h *transitionHarness, run *api.WorkflowRun) *api.WorkflowRun {
+				_, err := h.mgr.Phases.Vars.Stamp(t.Context(), run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+					return runstate.SetHostVar(vars, "pending_user_input", map[string]any{"question": "waiting"}), true, nil
+				})
+				testutil.FailErr(t, "stamp pending_user_input", err)
+				updated, _ := h.stored(t, run.ID)
+				return updated
+			},
+		},
+		{
+			name: "edge_when_read_error",
+			setup: func(_ *testing.T, h *transitionHarness, run *api.WorkflowRun) *api.WorkflowRun {
+				h.leaves.failed = map[string]error{choiceLeaf: errInjectedRead}
+				return run
+			},
+			wantErr: errInjectedRead,
+		},
+		{
+			name: "target_entry_read_error",
+			setup: func(_ *testing.T, h *transitionHarness, run *api.WorkflowRun) *api.WorkflowRun {
+				h.leaves.failed = map[string]error{entryLeaf: errInjectedRead}
+				return run
+			},
+			wantErr: errInjectedRead,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTransitionHarness(t, manifest)
+			route := transitionRoute{manifest: manifest, phase: manifest.PhaseDefs[0], target: "review"}
+			run := h.start(t, route)
+			if tc.setup != nil {
+				run = tc.setup(t, h, run)
+			}
+			ui, uiErr := h.mgr.Presentation.ComputeRunUI(t.Context(), run)
+			if tc.wantErr != nil {
+				if !errors.Is(uiErr, tc.wantErr) {
+					t.Fatalf("ComputeRunUI err = %v, want %v", uiErr, tc.wantErr)
+				}
+				return
+			}
+			testutil.FailErr(t, "ComputeRunUI", uiErr)
+			if len(ui.ChoiceTransitions) != 1 {
+				t.Fatalf("ChoiceTransitions = %+v, want 1 choice", ui.ChoiceTransitions)
+			}
+			armed := ui.ChoiceTransitions[0].Armed
+			if armed != tc.wantArmed {
+				t.Fatalf("ChoiceTransitions[0].Armed = %v, want %v", armed, tc.wantArmed)
+			}
+			_, fireErr := h.mgr.Phases.FireTransition(t.Context(), run.ID, "to_review", workflowdef.TransitionActorHuman)
+			if (fireErr == nil) != armed {
+				t.Fatalf("FireTransition succeeded=%v != UI Armed=%v (err=%v)", fireErr == nil, armed, fireErr)
+			}
+		})
+	}
+}

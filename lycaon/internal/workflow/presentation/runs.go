@@ -6,6 +6,7 @@ import (
 	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	"log/slog"
@@ -65,7 +66,7 @@ func (m *Runs) ComputeRunUI(ctx context.Context, run *api.WorkflowRun) (*api.Wor
 			ui.PendingFeedback = &pf
 		}
 	}
-	if err := m.attachChoiceTransitionsFromManifest(ctx, run, ui, vars, manifest); err != nil {
+	if err := m.attachChoiceTransitionsFromManifest(ctx, run, ui, manifest); err != nil {
 		return nil, err
 	}
 	ui.ReportAvailable = reportAvailable(run, manifest, vars)
@@ -96,21 +97,26 @@ func (m *Runs) topologyLegsUI(ctx context.Context, run *api.WorkflowRun, manifes
 	return legs
 }
 
-func (m *Runs) attachChoiceTransitionsFromManifest(ctx context.Context, run *api.WorkflowRun, ui *api.WorkflowRunUi, vars map[string]any, manifest workflowdef.Manifest) error {
+func (m *Runs) attachChoiceTransitionsFromManifest(ctx context.Context, run *api.WorkflowRun, ui *api.WorkflowRunUi, manifest workflowdef.Manifest) error {
 	def, ok := manifest.PhaseByID(run.CurrentPhase)
 	if !ok || len(def.Transitions) == 0 {
 		return nil
-	}
-	if vars == nil {
-		vars = map[string]any{}
 	}
 	for _, edge := range def.Transitions {
 		if !workflowdef.TransitionActorAllowed(edge, workflowdef.TransitionActorHuman) {
 			continue
 		}
-		armed, err := m.Choices.ChoiceTransitionArmed(ctx, run, manifest, edge, vars)
-		if err != nil {
-			return err
+		eval := m.Choices.EvaluateTransition(ctx, run, workflowphases.TransitionRequest{
+			EdgeID: edge.ID,
+			Actor:  workflowdef.TransitionActorHuman,
+		})
+		if check, refused := eval.Refusal(); refused {
+			switch check.Reason {
+			case workflowphases.ReasonEvaluationFailed,
+				workflowphases.ReasonManifestUnavailable,
+				workflowphases.ReasonScaffoldUnavailable:
+				return check.Refusal()
+			}
 		}
 		label := strings.TrimSpace(edge.Label)
 		if label == "" {
@@ -119,7 +125,7 @@ func (m *Runs) attachChoiceTransitionsFromManifest(ctx context.Context, run *api
 		ui.ChoiceTransitions = append(ui.ChoiceTransitions, api.ChoiceTransitionUi{
 			ID:    edge.ID,
 			Label: label,
-			Armed: armed,
+			Armed: eval.Met(),
 		})
 	}
 	return nil

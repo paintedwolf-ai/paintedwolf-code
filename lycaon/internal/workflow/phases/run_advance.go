@@ -6,7 +6,6 @@ import (
 	"fmt"
 	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -48,7 +47,7 @@ func (m *Service) advance(ctx context.Context, runID, actor string) (*api.Workfl
 // refuseAdvance returns the error of the first check that stopped the advance.
 // Unmet gates are also recorded on the run.
 func (m *Service) refuseAdvance(ctx context.Context, run *api.WorkflowRun, evaluation TransitionEvaluation) error {
-	check, _ := evaluation.refusal()
+	check, _ := evaluation.Refusal()
 	rejection := evaluation.gate
 	if rejection == nil || !errors.Is(check.refusal, rejection) {
 		return check.refusal
@@ -102,6 +101,9 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 		run.CurrentPhase = next
 		if auto && prevPhase != run.CurrentPhase {
 			vars = stampHostAutoAdvancedFrom(vars, prevPhase)
+		}
+		if def, ok := manifest.PhaseByID(next); ok && def.TopologyBound() {
+			vars = runstate.ClearTopologyStages(vars, def.BoundStages())
 		}
 		vars, err := ApplyPhaseOnEnter(ctx, PhaseEnterRequest{
 			SessionID: run.SessionID, Manifest: manifest, PhaseID: next,
@@ -246,7 +248,7 @@ func (m *Service) TryAutoAdvanceThroughCommittedGates(ctx context.Context, runID
 	}
 	for i := 0; i < maxHops; i++ {
 		prev := run.CurrentPhase
-		run, err = m.tryAutoAdvanceOne(ctx, run.ID, "")
+		run, err = m.tryAutoAdvanceOne(ctx, run.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -269,7 +271,7 @@ func (m *Service) convergeEnteredPhases(ctx context.Context, run *api.WorkflowRu
 		}
 		previousPhase := run.CurrentPhase
 		var err error
-		run, err = m.tryAutoAdvanceOne(ctx, run.ID, "")
+		run, err = m.tryAutoAdvanceOne(ctx, run.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -282,11 +284,7 @@ func (m *Service) convergeEnteredPhases(ctx context.Context, run *api.WorkflowRu
 
 // TryAutoAdvance commits Advance when all complete_when leaves for the current phase are satisfied.
 func (m *Service) TryAutoAdvance(ctx context.Context, runID string) (*api.WorkflowRun, error) {
-	return m.tryAutoAdvance(ctx, runID, "")
-}
-
-func (m *Service) tryAutoAdvance(ctx context.Context, runID, settledTopologyStage string) (*api.WorkflowRun, error) {
-	run, err := m.tryAutoAdvanceOne(ctx, runID, settledTopologyStage)
+	run, err := m.tryAutoAdvanceOne(ctx, runID)
 	if err != nil || run == nil || run.Status.IsTerminal() {
 		return run, err
 	}
@@ -297,12 +295,20 @@ func (m *Service) tryAutoAdvance(ctx context.Context, runID, settledTopologyStag
 	return m.convergeEnteredPhases(ctx, run, manifest)
 }
 
-func phaseBoundToTopologyStage(def workflowdef.PhaseDef, stage string) bool {
-	stage = strings.TrimSpace(stage)
-	return stage != "" && slices.Contains(def.BoundStages(), stage)
+func boundTopologyStagesComplete(def workflowdef.PhaseDef, vars map[string]any) bool {
+	bound := def.BoundStages()
+	if len(bound) == 0 {
+		return false
+	}
+	for _, stage := range bound {
+		if !runstate.TopologyStageComplete(vars, stage) {
+			return false
+		}
+	}
+	return true
 }
 
-func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID, settledTopologyStage string) (*api.WorkflowRun, error) {
+func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string) (*api.WorkflowRun, error) {
 	unlockVars := m.Vars.LockOnce(runID)
 	defer unlockVars()
 	run, err := m.Runs.Get(ctx, runID)
@@ -313,20 +319,20 @@ func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID, settledTopologyS
 		return run, nil
 	}
 	evaluation := m.EvaluateTransition(ctx, run, TransitionRequest{Actor: TransitionActorHost, AskRound: inAskRound(ctx), Automatic: true})
-	check, refused := evaluation.refusal()
+	check, refused := evaluation.Refusal()
 	if refused && check.Kind != CheckEntry {
 		return m.holdAutoAdvance(ctx, run, check)
 	}
 	if def, ok := evaluation.manifest.PhaseForRun(run, run.CurrentPhase); ok {
 		if workflowdef.EffectiveAdvancePolicy(evaluation.manifest, def) == api.AdvanceWhenGateMetCoordinator {
 			if !conditions.DotPathTruthy(evaluation.vars, "phase_skipped."+run.CurrentPhase) &&
-				!phaseBoundToTopologyStage(def, settledTopologyStage) {
+				!boundTopologyStagesComplete(def, evaluation.vars) {
 				return run, nil
 			}
 		}
 	}
 	if refused {
-		return nil, check.refusal
+		return m.holdAutoAdvance(ctx, run, check)
 	}
 	return m.takeAdvance(ctx, run, evaluation, true, unlockVars)
 }

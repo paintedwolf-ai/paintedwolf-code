@@ -36,6 +36,6 @@ func (m *Service) MarkTopologyStageComplete(ctx context.Context, runID, stage, o
 	if run == nil {
 		return runstate.ErrNotFound
 	}
-	_, _ = m.tryAutoAdvance(ctx, runID, stage)
-	return nil
+	_, err = m.TryAutoAdvance(ctx, runID)
+	return err
 }
