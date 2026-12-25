@@ -47,6 +47,9 @@ type HostFacts struct {
 	SpawnAllowlist []string
 	// DeniedRecordKinds holds record kinds denied by policy rules for this session.
 	DeniedRecordKinds map[recordrelations.Kind]bool
+	// RecordTopology is the session position a SQL call of this turn is judged
+	// by. The reader's own role decides whether it is a worker.
+	RecordTopology recordrelations.Topology
 	// RecordServices names the bound services that apply record writes. A
 	// relation whose service is not among them is read-only.
 	RecordServices []string
@@ -151,8 +154,9 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	if len(requestable) > 0 {
 		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), effects, host.CommandExternalHidden)
 	}
-	recordReach := sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil,
-		recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker})
+	topology := host.RecordTopology
+	topology.IsWorker = hostKind == promptunit.HostWorker
+	recordReach := sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil, topology)
 	mode := surfacecatalog.ExecutionMode(surfaceID)
 	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects, recordReach)
 	if err != nil {
