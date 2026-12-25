@@ -8,16 +8,18 @@ import (
 )
 
 func TestApplyPrefsLeavesLiveStateUntouchedWhenSaveFails(t *testing.T) {
-	store, openErr := OpenConfigStore(filepath.Join(t.TempDir(), "prefs.yaml"))
+	path := filepath.Join(t.TempDir(), "prefs.yaml")
+	store, openErr := OpenConfigStore(path)
 	testutil.FailErr(t, "open web research store", openErr)
 	initialWarming := false
 	testutil.FailErr(t, "save initial prefs", store.ApplyPrefs(&initialWarming, nil, nil, []string{"direct"}))
-	store.path = t.TempDir()
+	store.file.Path = t.TempDir()
 
 	nextWarming := true
 	if err := store.ApplyPrefs(&nextWarming, nil, nil, []string{"brave"}); err == nil {
 		t.Fatal("ApplyPrefs succeeded with a directory as its destination")
 	}
+	store.file.Path = path
 	if store.WarmingEnabled() {
 		t.Fatal("failed save changed live warming preference")
 	}
@@ -27,16 +29,18 @@ func TestApplyPrefsLeavesLiveStateUntouchedWhenSaveFails(t *testing.T) {
 }
 
 func TestSetProviderConfigLeavesLiveStateUntouchedWhenSaveFails(t *testing.T) {
-	store, openErr := OpenConfigStore(filepath.Join(t.TempDir(), "prefs.yaml"))
+	path := filepath.Join(t.TempDir(), "prefs.yaml")
+	store, openErr := OpenConfigStore(path)
 	testutil.FailErr(t, "open web research store", openErr)
 	testutil.FailErr(t, "save initial config", store.SetProviderConfig("searxng", map[string]string{
 		"endpoint": "https://one.example",
 	}))
-	store.path = t.TempDir()
+	store.file.Path = t.TempDir()
 
 	if err := store.SetProviderConfig("searxng", map[string]string{"endpoint": "https://two.example"}); err == nil {
 		t.Fatal("SetProviderConfig succeeded with a directory as its destination")
 	}
+	store.file.Path = path
 	if got := store.ProviderConfig("searxng")["endpoint"]; got != "https://one.example" {
 		t.Fatalf("failed save changed live endpoint to %q", got)
 	}
@@ -46,9 +50,10 @@ func TestWarmingCapsLoadsScheduledProbeBudget(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "prefs.yaml")
 	store, openErr := OpenConfigStore(path)
 	testutil.FailErr(t, "open web research store", openErr)
-	raw := cloneConfigFile(store.raw)
-	raw.WarmingCaps.ScheduledProbes = 7
-	testutil.FailErr(t, "save warming caps", store.save(raw))
+	testutil.FailErr(t, "save warming caps", store.file.Update(func(raw *configFile) error {
+		raw.WarmingCaps.ScheduledProbes = 7
+		return nil
+	}))
 
 	loaded, openErr := OpenConfigStore(path)
 	testutil.FailErr(t, "open web research store", openErr)
