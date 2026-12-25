@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -158,8 +157,8 @@ func (d *reconcileTestEditorDocs) RememberAgentRead(projectID, sessionID string,
 	d.service.RememberAgentRead(projectID, sessionID, doc.ID, doc.Revision)
 }
 
-func (d *reconcileTestEditorDocs) ReviewedEditStatus(ctx context.Context, projectID, rootID, id string) (bool, bool) {
-	return d.service.ReviewedEditStatus(ctx, projectID, rootID, id)
+func (d *reconcileTestEditorDocs) ReviewedEditStatus(ctx context.Context, projectID, rootID, docID, opID string) (bool, bool) {
+	return d.service.ReviewedEditStatus(ctx, projectID, rootID, docID, opID)
 }
 
 type reconcileTestJournal struct {
@@ -276,10 +275,12 @@ func TestReconcileKeepsCertainResultsAcrossDiskAndEditorOrders(t *testing.T) {
 			if len(got.JournalIDs) != 2 {
 				t.Fatalf("journal IDs = %v, want 2", got.JournalIDs)
 			}
-			if tcCase.name == "disk-then-editor" && (strings.HasPrefix(got.JournalIDs[0], "editor/") || !strings.HasPrefix(got.JournalIDs[1], "editor/")) {
+			_, firstIsEditor := native.ParseEditorReviewRef(got.JournalIDs[0])
+			_, secondIsEditor := native.ParseEditorReviewRef(got.JournalIDs[1])
+			if tcCase.name == "disk-then-editor" && (firstIsEditor || !secondIsEditor) {
 				t.Fatalf("disk-then-editor journal IDs = %v", got.JournalIDs)
 			}
-			if tcCase.name == "editor-then-disk" && (!strings.HasPrefix(got.JournalIDs[0], "editor/") || strings.HasPrefix(got.JournalIDs[1], "editor/")) {
+			if tcCase.name == "editor-then-disk" && (!firstIsEditor || secondIsEditor) {
 				t.Fatalf("editor-then-disk journal IDs = %v", got.JournalIDs)
 			}
 
@@ -308,5 +309,118 @@ func TestReconcileKeepsCertainResultsAcrossDiskAndEditorOrders(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestReconcileEditorSaveSupersededByRenameStaysUnknownAfterReopen verifies
+// that when an editor save succeeds, its confirmation is lost, and another
+// document is renamed onto that path (cascade-deleting the receipt), Reconcile
+// keeps the file FileUnknown both before and after reopening, while an
+// operation that never began on a live document still settles as FileNotSaved.
+func TestReconcileEditorSaveSupersededByRenameStaysUnknownAfterReopen(t *testing.T) {
+	w := newReviewWorld(t, map[string]string{
+		"source.go": "package src\nfunc Callee(){}\n",
+		"mover.go":  "package src\nfunc Other(){}\n",
+	})
+	ctx := sandbox.WithSessionID(t.Context(), w.f.Session)
+	proj := &project.Project{
+		ID:    testdbseed.DefaultProjectID,
+		Roots: []project.Root{{ID: "r1", ProjectID: testdbseed.DefaultProjectID, Path: w.f.Dir, IsPrimary: true}},
+	}
+	edStoreDir := t.TempDir()
+	ledgerDir := t.TempDir()
+	ledger := sourceledger.New(w.f.Database, ledgerDir, sourceledger.Timing{})
+	edService := editordoc.New(editordoc.NewStoreAt(w.f.Database, edStoreDir), ledger, ledger.History, reconcileRootSource{p: proj}, documentcore.New)
+	t.Cleanup(func() { testutil.FailErr(t, "close editordoc", edService.Close(context.Background())) })
+
+	targetDoc, err := edService.Open(ctx, proj, "source.go", "r1", "", "", nil)
+	testutil.FailErr(t, "open target", err)
+	moverDoc, err := edService.Open(ctx, proj, "mover.go", "r1", "", "", nil)
+	testutil.FailErr(t, "open mover", err)
+
+	edDocs := &reconcileTestEditorDocs{
+		workspaceDrafts:      newWorkspaceDrafts(),
+		service:              edService,
+		editorPath:           "source.go",
+		failApplyAfterCommit: true,
+	}
+	baseConfigure := w.f.Configure
+	w.f.Configure = func(tc *tools.ToolContext) {
+		tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
+		tc.Source.EditorDocuments = edDocs
+		baseConfigure(tc)
+	}
+
+	if out := w.run(t, renaming("Callee", "Next")(t, w)); out.Status != 0 {
+		t.Fatalf("request %+v refusal=%+v", out, out.Refusal)
+	}
+	tc := *w.latest
+	tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
+	tc.Source.EditorDocuments = edDocs
+	tc.Identity.UserTurn = 1
+	tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return nil }
+
+	stored, err := tc.Host.Databases.Reviews(w.entry.Key, databaseCacheBudget(t), nil)
+	testutil.FailErr(t, "stored reviews", err)
+	items, err := stored.List(ctx)
+	testutil.FailErr(t, "list", err)
+	if len(items) != 1 || items[0].State != workspace.ReviewReady {
+		t.Fatalf("proposals %+v", items)
+	}
+	item := items[0]
+
+	reviews, err := toolhost.PersonDatabaseReviews(tc, w.entry, w.revisions)
+	testutil.FailErr(t, "person reviews", err)
+	publish := w.revisions.PublishDatabaseChanges(tc, w.entry, func(string, []string) (func(), error) { return func() {}, nil })
+
+	// Save succeeds on source.go, confirmation is lost -> ReviewUnconfirmed / FileUnknown.
+	got, err := reviews.Decide(ctx, item.Intent.PlanID, item.Digest, true, publish)
+	testutil.FailErr(t, "decide", err)
+	if got.State != workspace.ReviewUnconfirmed || !slices.Equal(got.Results, []workspace.FileResult{workspace.FileUnknown}) {
+		t.Fatalf("after decide: state=%q results=%v", got.State, got.Results)
+	}
+	if ref, isEditor := native.ParseEditorReviewRef(got.JournalIDs[0]); !isEditor || !ref.Valid() || ref.DocumentID != targetDoc.ID {
+		t.Fatalf("journal ref = %q, want valid editor ref for %q", got.JournalIDs[0], targetDoc.ID)
+	}
+
+	// Supersede source.go by renaming mover.go onto it, cascade-deleting targetDoc's receipt.
+	renameOp := uuid.NewString()
+	intentID, err := edService.PrepareRetarget(ctx, proj, projectsource.SourceRenamePlan{
+		OperationID: renameOp, RootID: "r1", From: "mover.go", To: "source.go",
+	})
+	testutil.FailErr(t, "prepare retarget", err)
+	_, err = w.mutations.Rename(ctx, renameOp, proj, projectsource.SourceRenameRequest{
+		RootID: "r1", From: "mover.go", To: "source.go", Overwrite: true,
+	})
+	testutil.FailErr(t, "rename mover onto source", err)
+	testutil.FailErr(t, "reconcile retarget", edService.ReconcileRetarget(ctx, intentID))
+
+	// Check before reopening: superseded document must stay unknown, never not saved.
+	checked, err := reviews.Reconcile(ctx, item.Intent.PlanID, item.Digest, native.ObserveReviewedPublication(tc, w.entry))
+	testutil.FailErr(t, "reconcile after supersede", err)
+	if checked.State != workspace.ReviewUnconfirmed || !slices.Equal(checked.Results, []workspace.FileResult{workspace.FileUnknown}) {
+		t.Fatalf("after supersede reconcile: state=%q results=%v", checked.State, checked.Results)
+	}
+
+	// Check once more after reopening a fresh editordoc.Service on the same store.
+	reopenedLedger := sourceledger.New(w.f.Database, ledgerDir, sourceledger.Timing{})
+	reopenedEd := editordoc.New(editordoc.NewStoreAt(w.f.Database, edStoreDir), reopenedLedger, reopenedLedger.History, reconcileRootSource{p: proj}, documentcore.New)
+	t.Cleanup(func() { testutil.FailErr(t, "close reopened editordoc", reopenedEd.Close(context.Background())) })
+	tcReopened := tc
+	tcReopened.Source.EditorDocuments = &reconcileTestEditorDocs{
+		workspaceDrafts: newWorkspaceDrafts(),
+		service:         reopenedEd,
+		editorPath:      "source.go",
+	}
+	rechecked, err := reviews.Reconcile(ctx, item.Intent.PlanID, item.Digest, native.ObserveReviewedPublication(tcReopened, w.entry))
+	testutil.FailErr(t, "reconcile after reopen", err)
+	if rechecked.State != workspace.ReviewUnconfirmed || !slices.Equal(rechecked.Results, []workspace.FileResult{workspace.FileUnknown}) {
+		t.Fatalf("after reopen reconcile: state=%q results=%v", rechecked.State, rechecked.Results)
+	}
+
+	// An operation that never began on the surviving document stays not saved.
+	neverBegan := native.EditorReviewRef{DocumentID: moverDoc.ID, OperationID: uuid.NewString()}.String()
+	if applied, settled := native.ObserveReviewedPublication(tcReopened, w.entry)(ctx, neverBegan); applied || !settled {
+		t.Fatalf("never-started op on live document = (%v, %v), want (false, true)", applied, settled)
 	}
 }

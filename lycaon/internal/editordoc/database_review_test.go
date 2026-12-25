@@ -6,6 +6,9 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/documentcore"
+	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -27,7 +30,7 @@ func TestReviewedDraftRetainsPersonTextWithoutPublishing(t *testing.T) {
 		if result.Saved || !result.Document.Dirty || result.Document.Draft != edit.Content || result.HeldVersionID == "" || result.Document.Revision != typed.Revision+1 || i == 1 && result.HeldVersionID != id || f.disk(t, "a.txt") != saved {
 			t.Fatalf("lost draft or repeated effect %+v", result)
 		}
-		if yes, settled := f.service.ReviewedEditStatus(ctx, original.ProjectID, original.RootID, edit.OperationID); !yes || !settled {
+		if yes, settled := f.service.ReviewedEditStatus(ctx, original.ProjectID, original.RootID, original.ID, edit.OperationID); !yes || !settled {
 			t.Fatal("draft journal status lost")
 		}
 		id = result.HeldVersionID
@@ -52,7 +55,7 @@ func TestReviewedEditStatusAnswersForItsOwnSettledOperation(t *testing.T) {
 	if _, err := f.service.ApplyAgentEdit(ctx, retained); !errors.Is(err, ErrRevisionConflict) || f.disk(t, "a.txt") != saved {
 		t.Fatalf("retained a draft over a clean document: %v", err)
 	}
-	if yes, settled := f.service.ReviewedEditStatus(ctx, clean.ProjectID, clean.RootID, retained.OperationID); yes || !settled {
+	if yes, settled := f.service.ReviewedEditStatus(ctx, clean.ProjectID, clean.RootID, clean.ID, retained.OperationID); yes || !settled {
 		t.Fatalf("refused draft without receipt = (%v, %v), want (false, true)", yes, settled)
 	}
 	edit := agentEdit(clean, "one saved\n")
@@ -62,23 +65,78 @@ func TestReviewedEditStatusAnswersForItsOwnSettledOperation(t *testing.T) {
 		t.Fatalf("agent edit not saved: %+v", result)
 	}
 	for _, c := range []struct {
-		name              string
-		project, root, id string
-		wantYes           bool
-		wantSettled       bool
+		name                   string
+		project, root, doc, id string
+		wantYes                bool
+		wantSettled            bool
 	}{
-		{"matching saved edit", clean.ProjectID, clean.RootID, edit.OperationID, true, true},
-		{"wrong project", uuid.NewString(), clean.RootID, edit.OperationID, false, false},
-		{"wrong root", clean.ProjectID, uuid.NewString(), edit.OperationID, false, false},
-		{"missing receipt proves not saved", clean.ProjectID, clean.RootID, uuid.NewString(), false, true},
+		{"matching saved edit", clean.ProjectID, clean.RootID, clean.ID, edit.OperationID, true, true},
+		{"wrong project", uuid.NewString(), clean.RootID, clean.ID, edit.OperationID, false, false},
+		{"wrong root", clean.ProjectID, uuid.NewString(), clean.ID, edit.OperationID, false, false},
+		{"missing document stays unknown", clean.ProjectID, clean.RootID, uuid.NewString(), edit.OperationID, false, false},
+		{"missing receipt on live document proves not saved", clean.ProjectID, clean.RootID, clean.ID, uuid.NewString(), false, true},
 	} {
-		if yes, settled := f.service.ReviewedEditStatus(ctx, c.project, c.root, c.id); yes != c.wantYes || settled != c.wantSettled {
+		if yes, settled := f.service.ReviewedEditStatus(ctx, c.project, c.root, c.doc, c.id); yes != c.wantYes || settled != c.wantSettled {
 			t.Errorf("%s (%+v) = (%v, %v); want (%v, %v)", c.name, c, yes, settled, c.wantYes, c.wantSettled)
 		}
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if yes, settled := f.service.ReviewedEditStatus(canceled, clean.ProjectID, clean.RootID, uuid.NewString()); yes || settled {
+	if yes, settled := f.service.ReviewedEditStatus(canceled, clean.ProjectID, clean.RootID, clean.ID, uuid.NewString()); yes || settled {
 		t.Fatalf("unreadable status with canceled context = (%v, %v), want (false, false)", yes, settled)
+	}
+}
+
+func TestReviewedEditStatusAfterSupersedeByRename(t *testing.T) {
+	ctx := t.Context()
+	f := newAgentFixture(t, map[string]string{
+		"target.txt": "before\n",
+		"mover.txt":  "replacement\n",
+	})
+	target := f.open(t, "target.txt")
+	mover := f.open(t, "mover.txt")
+
+	edit := agentEdit(target, "after\n")
+	result, err := f.service.ApplyAgentEdit(ctx, edit)
+	testutil.FailErr(t, "save target edit", err)
+	if !result.Saved {
+		t.Fatalf("expected saved edit, got %+v", result)
+	}
+	if yes, settled := f.service.ReviewedEditStatus(ctx, target.ProjectID, target.RootID, target.ID, edit.OperationID); !yes || !settled {
+		t.Fatalf("before supersede = (%v, %v), want (true, true)", yes, settled)
+	}
+
+	// Rename mover.txt onto target.txt so supersedeDocumentAt deletes target and
+	// cascade-deletes its editor_agent_receipts row.
+	renameOp := uuid.NewString()
+	intentID, err := f.service.PrepareRetarget(ctx, f.project, projectsource.SourceRenamePlan{
+		OperationID: renameOp, RootID: f.rootID, From: "mover.txt", To: "target.txt",
+	})
+	testutil.FailErr(t, "prepare retarget", err)
+	mutations := projectsource.NewSourceMutationService(f.store.db, nil)
+	_, err = mutations.Rename(ctx, renameOp, f.project, projectsource.SourceRenameRequest{
+		RootID: f.rootID, From: "mover.txt", To: "target.txt", Overwrite: true,
+	})
+	testutil.FailErr(t, "rename mover onto target", err)
+	testutil.FailErr(t, "reconcile retarget", f.service.ReconcileRetarget(ctx, intentID))
+
+	// Superseded document's operation must report unsettled (unknown), never not saved.
+	if yes, settled := f.service.ReviewedEditStatus(ctx, target.ProjectID, target.RootID, target.ID, edit.OperationID); yes || settled {
+		t.Fatalf("after supersede = (%v, %v), want (false, false)", yes, settled)
+	}
+	// An operation that never began on the surviving document still reports not saved.
+	if yes, settled := f.service.ReviewedEditStatus(ctx, mover.ProjectID, mover.RootID, mover.ID, uuid.NewString()); yes || !settled {
+		t.Fatalf("never-started op on live document = (%v, %v), want (false, true)", yes, settled)
+	}
+
+	// Reopening a fresh Service on the same database preserves the same answers.
+	reopenedLedger := sourceledger.New(f.store.db, t.TempDir(), sourceledger.Timing{})
+	reopened := New(NewStore(f.store.db), reopenedLedger, reopenedLedger.History, fixedRoots{p: f.project}, documentcore.New)
+	closeServiceAtCleanup(t, reopened)
+	if yes, settled := reopened.ReviewedEditStatus(ctx, target.ProjectID, target.RootID, target.ID, edit.OperationID); yes || settled {
+		t.Fatalf("after reopen superseded = (%v, %v), want (false, false)", yes, settled)
+	}
+	if yes, settled := reopened.ReviewedEditStatus(ctx, mover.ProjectID, mover.RootID, mover.ID, uuid.NewString()); yes || !settled {
+		t.Fatalf("after reopen never-started = (%v, %v), want (false, true)", yes, settled)
 	}
 }
