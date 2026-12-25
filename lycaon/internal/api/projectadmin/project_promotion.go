@@ -91,6 +91,9 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id, destPath string
 	} else if !project.SamePath(before.Promotion.DestinationPath, destPath) || before.Promotion.InitGit != initGit {
 		return nil, project.ErrPromotionConflict
 	}
+	if before.Promotion != nil && before.Promotion.CancelRequested {
+		return engine.Cancel(ctx, id)
+	}
 	sourcePath := project.AttachedPrimaryPath(before)
 	if before.Promotion != nil {
 		sourcePath = before.Promotion.SourcePath

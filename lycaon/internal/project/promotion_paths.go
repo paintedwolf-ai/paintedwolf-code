@@ -63,7 +63,7 @@ func dirIsEmpty(dir string) (bool, error) {
 // draft that was not removed. The folders are the record. While a save goes on,
 // they only wait for its next step.
 func leftoverDraft(p *Project) (string, error) {
-	if p.Promotion != nil && p.Promotion.RecoveryCode == PromotionRecoveryNone {
+	if p.Promotion != nil && p.Promotion.RecoveryCode == PromotionRecoveryNone && !p.Promotion.CancelRequested {
 		return "", nil
 	}
 	if p.IsDraft {
@@ -84,17 +84,22 @@ func leftoverDraft(p *Project) (string, error) {
 	return "", nil
 }
 
-// strandedCopy returns the prepared copy of a save that stopped while the chosen
-// folder was set aside. The copy may have stood in its place, so it can hold
-// files that were saved there.
+// strandedCopy returns the prepared copy of a stopped or canceling save when it
+// may hold files the host did not write.
 func strandedCopy(promotion *Promotion) string {
 	if promotion == nil {
 		return ""
 	}
 	_, stage := os.Lstat(promotion.StagePath)
+	if errors.Is(stage, os.ErrNotExist) {
+		return ""
+	}
+	if promotion.CancelRequested {
+		return promotion.StagePath
+	}
 	_, reservation := os.Lstat(promotion.ReservationPath)
 	_, destination := os.Lstat(promotion.DestinationPath)
-	if errors.Is(stage, os.ErrNotExist) || errors.Is(reservation, os.ErrNotExist) || destination == nil {
+	if errors.Is(reservation, os.ErrNotExist) || destination == nil {
 		return ""
 	}
 	return promotion.StagePath

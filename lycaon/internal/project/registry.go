@@ -98,6 +98,7 @@ type Promotion struct {
 	ManifestSHA256  string
 	DraftIdentity   string
 	DraftMoved      bool
+	CancelRequested bool
 	RecoveryCode    PromotionRecoveryCode
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
@@ -173,6 +174,8 @@ type Registry interface {
 	GetPromotion(ctx context.Context, projectID string) (*Promotion, error)
 	ListPromotions(ctx context.Context) ([]Promotion, error)
 	AdvancePromotion(ctx context.Context, projectID string, from, to PromotionPhase, sourceSHA256, manifestSHA256 string, recoveryCode PromotionRecoveryCode) (*Promotion, error)
+	RequestPromotionCancel(ctx context.Context, projectID string) (*Promotion, error)
+	RecordPromotionStop(ctx context.Context, projectID string, phase PromotionPhase, recoveryCode PromotionRecoveryCode) (*Promotion, error)
 	RecordPromotionDraftIdentity(ctx context.Context, projectID, identity string) error
 	MarkPromotionDraftMoved(ctx context.Context, projectID string) error
 	CommitPromotion(ctx context.Context, projectID string) (*Project, error)
