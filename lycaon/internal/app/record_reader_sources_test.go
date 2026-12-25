@@ -33,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -579,6 +580,18 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 						{WorkerID: w2.WorkerID, Name: "worker-b", AgentType: "implementer", State: api.WorkerStateIdle, LatestJobID: "job-2", ChildSessionID: "sess-child-2", UpdatedAt: now},
 					}, nil
 				},
+			},
+			AllWorkerRecords: func(_ context.Context, _ string) ([]workerroster.WorkerRecord, error) {
+				return []workerroster.WorkerRecord{
+					{
+						Worker: workerrecords.Worker{ID: w1.WorkerID, SessionID: "sess-root", Name: "worker-a", AgentType: "implementer", ChildSessionID: "sess-child-1"},
+						Board:  api.BoardWorker{WorkerID: w1.WorkerID, Name: "worker-a", AgentType: "implementer", State: api.WorkerStateIdle, LatestJobID: "job-1", ChildSessionID: "sess-child-1", UpdatedAt: now},
+					},
+					{
+						Worker: workerrecords.Worker{ID: w2.WorkerID, SessionID: "sess-root", Name: "worker-b", AgentType: "implementer", ChildSessionID: "sess-child-2"},
+						Board:  api.BoardWorker{WorkerID: w2.WorkerID, Name: "worker-b", AgentType: "implementer", State: api.WorkerStateIdle, LatestJobID: "job-2", ChildSessionID: "sess-child-2", UpdatedAt: now},
+					},
+				}, nil
 			},
 		},
 		workerRuntime: &workerruntime.Runtime{

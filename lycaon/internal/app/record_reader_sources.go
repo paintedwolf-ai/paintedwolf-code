@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
@@ -22,6 +24,7 @@ import (
 type appWorkerRosterSource struct {
 	projectID    string
 	namedWorkers func(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
+	allWorkers   func(ctx context.Context, sessionID string) ([]workerroster.WorkerRecord, error)
 	tasks        *worker.TaskReads
 	records      *workerrecords.Store
 	reservations func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
@@ -29,8 +32,12 @@ type appWorkerRosterSource struct {
 
 func (r recordReaders) newWorkerRosterSource(projectID string) coordinationrecords.WorkerRosterSource {
 	var named func(context.Context, string) ([]api.BoardWorker, error)
-	if r.boards != nil && r.boards.Snapshot != nil {
-		named = r.boards.Snapshot.NamedWorkers
+	var allWorkers func(context.Context, string) ([]workerroster.WorkerRecord, error)
+	if r.boards != nil {
+		if r.boards.Snapshot != nil {
+			named = r.boards.Snapshot.NamedWorkers
+		}
+		allWorkers = r.boards.AllWorkerRecords
 	}
 	var tasks *worker.TaskReads
 	var records *workerrecords.Store
@@ -42,12 +49,13 @@ func (r recordReaders) newWorkerRosterSource(projectID string) coordinationrecor
 	if r.sessions != nil && r.sessions.Manager != nil && r.sessions.Manager.Workers != nil && r.sessions.Manager.Workers.Workspaces != nil {
 		reservations = r.sessions.Manager.Workers.Workspaces.Reservations
 	}
-	if named == nil && tasks == nil && records == nil && reservations == nil {
+	if named == nil && allWorkers == nil && tasks == nil && records == nil && reservations == nil {
 		return nil
 	}
 	return appWorkerRosterSource{
 		projectID:    projectID,
 		namedWorkers: named,
+		allWorkers:   allWorkers,
 		tasks:        tasks,
 		records:      records,
 		reservations: reservations,
@@ -59,6 +67,28 @@ func (s appWorkerRosterSource) BoardWorkers(ctx context.Context, sessionID strin
 		return nil, nil
 	}
 	return s.namedWorkers(ctx, sessionID)
+}
+
+func (s appWorkerRosterSource) WorkerStates(ctx context.Context, sessionID string) ([]coordinationrecords.WorkerStateRecord, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil, nil
+	}
+	if s.allWorkers == nil {
+		return nil, errors.New("worker state source unavailable")
+	}
+	rows, err := s.allWorkers(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]coordinationrecords.WorkerStateRecord, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, coordinationrecords.WorkerStateRecord{
+			Worker: r.Worker,
+			Board:  r.Board,
+		})
+	}
+	return out, nil
 }
 
 func (s appWorkerRosterSource) WorkerTasks(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {

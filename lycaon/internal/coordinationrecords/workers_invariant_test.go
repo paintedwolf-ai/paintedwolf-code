@@ -2,6 +2,7 @@ package coordinationrecords_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -29,6 +30,18 @@ type realRosterSource struct {
 
 func (s *realRosterSource) BoardWorkers(ctx context.Context, sessionID string) ([]api.BoardWorker, error) {
 	return s.roster.Board(ctx, sessionID)
+}
+
+func (s *realRosterSource) WorkerStates(ctx context.Context, sessionID string) ([]coordinationrecords.WorkerStateRecord, error) {
+	rows, err := s.roster.AllRecords(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]coordinationrecords.WorkerStateRecord, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, coordinationrecords.WorkerStateRecord{Worker: r.Worker, Board: r.Board})
+	}
+	return out, nil
 }
 
 func (s *realRosterSource) WorkerTasks(context.Context, string) ([]api.WorkerTask, error) {
@@ -262,6 +275,23 @@ func TestRecordsWorkerIDsAlwaysAppearInWorkers(t *testing.T) {
 				}
 			}
 
+			// Verify every worker's state in records.workers equals workerstate's
+			// answer from the roster reader.
+			for wid, row := range inWorkers {
+				ownerSession := tc.deps.SessionID
+				if tc.deps.IsWorker && wid == tc.deps.WorkerID {
+					ownerSession = tc.deps.ParentSessionID
+				}
+				actor := workerrecords.Actor{SessionID: ownerSession, Role: workerrecords.RoleCoordinator, PrincipalID: ownerSession}
+				w, err := recStore.Worker(ctx, actor, wid)
+				testutil.FailErr(t, "load worker "+wid, err)
+				snap, err := roster.Reader.ReadBounded(ctx, actor, w, workerroster.MaxRoundPathScan)
+				testutil.FailErr(t, "ReadBounded "+wid, err)
+				if row.State != string(snap.View.State) {
+					t.Errorf("worker %s state = %q, want workerstate %q", wid, row.State, snap.View.State)
+				}
+			}
+
 			for _, rel := range workerNamingRels {
 				if rel.Name == recordrelations.Workers {
 					continue
@@ -282,5 +312,111 @@ func TestRecordsWorkerIDsAlwaysAppearInWorkers(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type failingStateSource struct {
+	realRosterSource
+	err error
+}
+
+func (s *failingStateSource) WorkerStates(context.Context, string) ([]coordinationrecords.WorkerStateRecord, error) {
+	return nil, s.err
+}
+
+type emptyStateSource struct {
+	realRosterSource
+}
+
+func (s *emptyStateSource) WorkerStates(ctx context.Context, sessionID string) ([]coordinationrecords.WorkerStateRecord, error) {
+	rows, err := s.realRosterSource.WorkerStates(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		rows[i].Board.State = ""
+	}
+	return rows, nil
+}
+
+// TestReadWorkersStateNeverGuessesIdle verifies that (1) a worker closing
+// between ledger/board reads never produces an open/idle mismatch because
+// records.workers reads ledger and workerstate together, and (2) a missing or
+// failing state source returns an error instead of substituting idle.
+func TestReadWorkersStateNeverGuessesIdle(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "workers-state-race.db")
+	testdbseed.InsertSession(t, sqlDB, "root", testdbseed.DefaultProjectID)
+	ts := timelayout.Format(time.Now().UTC())
+	_, err := sqlDB.ExecContext(ctx, `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES ('sess-w1', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'root', 'implementer', ?, ?, ?, 'root', NULL)`,
+		testdbseed.DefaultProjectID, ts, ts, ts)
+	testutil.FailErr(t, "insert child session", err)
+
+	recStore := workerrecords.NewStore(sqlDB, db.New(sqlDB))
+	rootActor := workerrecords.Actor{SessionID: "root", Role: workerrecords.RoleCoordinator, PrincipalID: "root"}
+	w1, err := recStore.CreateWorker(ctx, rootActor, workerrecords.CreateWorkerParams{
+		Name:           "racer",
+		AgentType:      "implementer",
+		ChildSessionID: "sess-w1",
+		Charter:        workerrecords.Charter{Goal: "race test"},
+	})
+	testutil.FailErr(t, "create worker", err)
+
+	roster := workerroster.Source{
+		Reader: workerops.Reader{
+			Records:   recStore,
+			Jobs:      noopJobs{},
+			Decisions: noopDecisions{},
+		},
+		Touches: noopTouches{},
+	}
+	src := &realRosterSource{records: recStore, roster: roster}
+
+	// Simulate a worker closing after a prior live read: records.workers reads
+	// ledger and workerstate together via WorkerStates, so it reports closed
+	// (with ended_at) rather than open+idle.
+	readers := &recordrelations.Readers{}
+	coordinationrecords.Bind(readers, coordinationrecords.Deps{
+		SessionID:     "root",
+		RootSessionID: "root",
+		Workers:       src,
+	})
+	beforeRows, _, err := readers.Workers(ctx, recordrelations.Request{})
+	testutil.FailErr(t, "read workers before close", err)
+	if len(beforeRows) != 1 || beforeRows[0].State != string(api.WorkerStateIdle) {
+		t.Fatalf("before close: got %+v, want 1 idle worker", beforeRows)
+	}
+
+	_, err = recStore.CloseWorker(ctx, rootActor, workerrecords.Operation{Key: "close-racer"}, w1.WorkerID, "done")
+	testutil.FailErr(t, "close worker", err)
+
+	afterRows, _, err := readers.Workers(ctx, recordrelations.Request{})
+	testutil.FailErr(t, "read workers after close", err)
+	if len(afterRows) != 1 || afterRows[0].State != string(api.WorkerStateClosed) || afterRows[0].EndedAt == nil {
+		t.Fatalf("after close: got %+v, want 1 closed worker with ended_at", afterRows)
+	}
+
+	// Missing/failing state source must fail the read rather than substituting idle.
+	errBoom := errors.New("state source unavailable")
+	failReaders := &recordrelations.Readers{}
+	coordinationrecords.Bind(failReaders, coordinationrecords.Deps{
+		SessionID:     "root",
+		RootSessionID: "root",
+		Workers:       &failingStateSource{realRosterSource: *src, err: errBoom},
+	})
+	if rows, _, err := failReaders.Workers(ctx, recordrelations.Request{}); !errors.Is(err, errBoom) {
+		t.Fatalf("missing state source: rows=%+v err=%v, want %v", rows, err, errBoom)
+	}
+
+	// Empty derived state must also fail rather than substituting idle.
+	emptyReaders := &recordrelations.Readers{}
+	coordinationrecords.Bind(emptyReaders, coordinationrecords.Deps{
+		SessionID:     "root",
+		RootSessionID: "root",
+		Workers:       &emptyStateSource{realRosterSource: *src},
+	})
+	if rows, _, err := emptyReaders.Workers(ctx, recordrelations.Request{}); err == nil {
+		t.Fatalf("empty derived state: expected error, got rows=%+v", rows)
 	}
 }

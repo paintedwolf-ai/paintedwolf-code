@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -104,6 +105,23 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 						UpdatedAt: "2026-12-22T00:00:00Z",
 					}}, nil
 				},
+			},
+			AllWorkerRecords: func(_ context.Context, _ string) ([]workerroster.WorkerRecord, error) {
+				return []workerroster.WorkerRecord{{
+					Worker: workerrecords.Worker{
+						ID:        stableWorkerID,
+						SessionID: "sess-coord",
+						Name:      "alpha",
+						AgentType: "implementer",
+					},
+					Board: api.BoardWorker{
+						WorkerID:  stableWorkerID,
+						Name:      "alpha",
+						AgentType: "implementer",
+						State:     api.WorkerStateWorking,
+						UpdatedAt: "2026-12-22T00:00:00Z",
+					},
+				}}, nil
 			},
 		},
 		workerRuntime: &workerruntime.Runtime{

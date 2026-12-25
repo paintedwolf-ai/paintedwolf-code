@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workermessaging"
+	"github.com/lycaon/lycaon/internal/workerroster"
 )
 
 // ResourceTracker registers closers for lifecycle management.
@@ -24,7 +25,8 @@ type ResourceTracker interface {
 
 // Runtime holds the board snapshot, findings, progress, visual, and research runtimes.
 type Runtime struct {
-	Snapshot       *board.SnapshotBuilder
+	Snapshot         *board.SnapshotBuilder
+	AllWorkerRecords func(ctx context.Context, sessionID string) ([]workerroster.WorkerRecord, error)
 	Findings       *findings.SQLStore
 	WorkerRecords  *workerrecords.Store
 	WorkerMessages *workermessaging.Delivery

@@ -142,9 +142,19 @@ type ReviewSource interface {
 	Subjects(ctx context.Context, sessionID string) ([]ReviewSubjectRecord, error)
 }
 
+// WorkerStateRecord pairs a worker's ledger row with the board row derived from
+// workerstate at the same snapshot.
+type WorkerStateRecord struct {
+	Worker workerrecords.Worker
+	Board  api.BoardWorker
+}
+
 // WorkerRosterSource supplies the session's workers, rounds, jobs, and reservations.
 type WorkerRosterSource interface {
 	BoardWorkers(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
+	// WorkerStates returns every worker in sessionID (open and closed) paired
+	// with its board row derived from workerstate at the same snapshot.
+	WorkerStates(ctx context.Context, sessionID string) ([]WorkerStateRecord, error)
 	WorkerTasks(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
 	WorkerRecords(ctx context.Context, sessionID string) ([]workerrecords.Worker, error)
 	// WorkerRounds returns one worker's rounds, messages, and per-message read

@@ -3,6 +3,7 @@ package coordinationrecords
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -41,36 +42,54 @@ func AttentionRank(state string) *int64 {
 	}
 }
 
-func (d Deps) liveBoardByWorkerID(ctx context.Context) (map[string]api.BoardWorker, error) {
-	byID := map[string]api.BoardWorker{}
-	add := func(sessionID string) error {
-		if sessionID == "" {
-			return nil
-		}
-		rows, err := d.Workers.BoardWorkers(ctx, sessionID)
-		if err != nil {
-			return err
-		}
-		for _, bw := range rows {
-			wid := strings.TrimSpace(bw.WorkerID)
-			if wid == "" {
-				continue
-			}
-			if _, exists := byID[wid]; !exists {
-				byID[wid] = bw
-			}
-		}
-		return nil
-	}
+func (d Deps) visibleWorkerStates(ctx context.Context) ([]visibleWorkerState, error) {
+	workerID := strings.TrimSpace(d.WorkerID)
+	readerSess := d.readerSession()
+	seen := map[string]bool{}
+	var out []visibleWorkerState
 	if d.IsWorker {
-		if err := add(d.selfParentSession()); err != nil {
+		parentRecs, err := d.Workers.WorkerStates(ctx, d.selfParentSession())
+		if err != nil {
 			return nil, err
 		}
+		for _, item := range parentRecs {
+			if item.Worker.ID != workerID || seen[item.Worker.ID] {
+				continue
+			}
+			seen[item.Worker.ID] = true
+			out = append(out, visibleWorkerState{worker: item.Worker, board: item.Board, actor: d.selfActor()})
+		}
+		ownRecs, err := d.Workers.WorkerStates(ctx, readerSess)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range ownRecs {
+			if strings.TrimSpace(item.Worker.SessionID) != readerSess || seen[item.Worker.ID] {
+				continue
+			}
+			seen[item.Worker.ID] = true
+			out = append(out, visibleWorkerState{worker: item.Worker, board: item.Board, actor: d.coordinatorActor()})
+		}
+		return out, nil
 	}
-	if err := add(d.readerSession()); err != nil {
+	ownRecs, err := d.Workers.WorkerStates(ctx, readerSess)
+	if err != nil {
 		return nil, err
 	}
-	return byID, nil
+	for _, item := range ownRecs {
+		if seen[item.Worker.ID] {
+			continue
+		}
+		seen[item.Worker.ID] = true
+		out = append(out, visibleWorkerState{worker: item.Worker, board: item.Board, actor: d.coordinatorActor()})
+	}
+	return out, nil
+}
+
+type visibleWorkerState struct {
+	worker workerrecords.Worker
+	board  api.BoardWorker
+	actor  workerrecords.Actor
 }
 
 func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkersRow, error) {
@@ -78,11 +97,7 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 	if d.IsWorker && workerID == "" {
 		return nil, nil
 	}
-	visible, err := d.visibleWorkerRecords(ctx)
-	if err != nil {
-		return nil, err
-	}
-	boardByID, err := d.liveBoardByWorkerID(ctx)
+	visible, err := d.visibleWorkerStates(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -94,14 +109,10 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 		if wid == "" || (filterID != "" && wid != filterID) {
 			continue
 		}
-		bw, hasBoard := boardByID[wid]
-		state := string(bw.State)
-		if !hasBoard || state == "" {
-			if rec.ClosedAt != "" {
-				state = string(api.WorkerStateClosed)
-			} else {
-				state = string(api.WorkerStateIdle)
-			}
+		bw := item.board
+		state := strings.TrimSpace(string(bw.State))
+		if state == "" {
+			return nil, fmt.Errorf("worker %s has no derived state", wid)
 		}
 		name := bw.Name
 		if name == "" {
@@ -121,17 +132,12 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 		}
 		unread := int64(bw.UnreadMessageCount)
 		repliesWaiting := int64(bw.RepliesWaiting)
-		if item.actor.Role == workerrecords.RoleWorker || !hasBoard {
+		if item.actor.Role == workerrecords.RoleWorker {
 			counts, cErr := d.Workers.WorkerMessageCounts(ctx, item.actor, wid)
 			if cErr != nil {
 				return nil, cErr
 			}
-			if item.actor.Role == workerrecords.RoleWorker {
-				unread = int64(counts.UnreadWorkerCount)
-			} else {
-				unread = int64(counts.UnreadCoordinatorCount)
-				repliesWaiting = int64(counts.RepliesWaiting)
-			}
+			unread = int64(counts.UnreadWorkerCount)
 		}
 		startedAt := rec.CreatedAt
 		if startedAt == "" {
@@ -146,7 +152,7 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			}
 		}
 		var endedAt *string
-		if state == string(api.WorkerStateClosed) || rec.ClosedAt != "" {
+		if state == string(api.WorkerStateClosed) {
 			if rec.ClosedAt != "" {
 				endedAt = strPtr(rec.ClosedAt)
 			} else if updatedAt != "" {
@@ -158,7 +164,7 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			about = strings.TrimSpace(rec.Charter.Goal)
 		}
 		reason := string(bw.Reason)
-		if reason == "" && rec.ClosedAt != "" {
+		if reason == "" && state == string(api.WorkerStateClosed) {
 			reason = rec.ClosedReason
 		}
 		row := recordrelations.WorkersRow{

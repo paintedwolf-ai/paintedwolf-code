@@ -114,6 +114,36 @@ func (s Source) Build(ctx context.Context, sessionID string) (Roster, error) {
 	return out, nil
 }
 
+// WorkerRecord pairs a worker's ledger row with the board row derived from
+// workerstate at the same snapshot.
+type WorkerRecord struct {
+	Worker workerrecords.Worker
+	Board  api.BoardWorker
+}
+
+func boardWorkerFromRow(row Row) api.BoardWorker {
+	w := api.BoardWorker{
+		WorkerID: row.WorkerID, ChildSessionID: row.ChildSessionID,
+		LatestJobID: row.LatestJobID, Round: row.Round,
+		Name: row.Name, AgentType: row.Agent, ScopeMode: row.ScopeMode,
+		WorkspaceState: row.WorkspaceState,
+		State:          api.WorkerState(row.State), Reason: api.WorkerStateReason(row.Reason),
+		StateLabel: row.StateLabel, WorkspaceLabel: row.WorkspaceLabel, UpdatedAt: row.UpdatedAt,
+		About: row.About, Question: row.Question,
+		ParkedReason: row.ParkedReason, ParkedUntilAt: row.ParkedUntilAt,
+		ShelveReason: row.ShelveReason, UnreadMessageCount: row.UnreadMessageCount,
+		RepliesWaiting: row.RepliesWaiting, MessageHistoryRevision: row.MessageHistoryRevision,
+		ReadPaths: row.Read.Shown, ReadOmitted: row.Read.Omitted,
+		ChangedPaths: row.Changed.Shown, ChangedOmitted: row.Changed.Omitted,
+	}
+	if row.Result != nil {
+		w.ResultHandle = row.Result.Handle
+		w.ResultDisposition = api.WorkerResultDisposition(row.Result.Disposition)
+		w.DispositionLabel = row.DispositionLabel
+	}
+	return w
+}
+
 // Board returns every open worker in the session for the board, in roster
 // order.
 func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker, error) {
@@ -123,26 +153,33 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 	}
 	out := make([]api.BoardWorker, 0, len(rows))
 	for _, row := range rows {
-		w := api.BoardWorker{
-			WorkerID: row.WorkerID, ChildSessionID: row.ChildSessionID,
-			LatestJobID: row.LatestJobID, Round: row.Round,
-			Name: row.Name, AgentType: row.Agent, ScopeMode: row.ScopeMode,
-			WorkspaceState: row.WorkspaceState,
-			State:          api.WorkerState(row.State), Reason: api.WorkerStateReason(row.Reason),
-			StateLabel: row.StateLabel, WorkspaceLabel: row.WorkspaceLabel, UpdatedAt: row.UpdatedAt,
-			About: row.About, Question: row.Question,
-			ParkedReason: row.ParkedReason, ParkedUntilAt: row.ParkedUntilAt,
-			ShelveReason: row.ShelveReason, UnreadMessageCount: row.UnreadMessageCount,
-			RepliesWaiting: row.RepliesWaiting, MessageHistoryRevision: row.MessageHistoryRevision,
-			ReadPaths: row.Read.Shown, ReadOmitted: row.Read.Omitted,
-			ChangedPaths: row.Changed.Shown, ChangedOmitted: row.Changed.Omitted,
+		out = append(out, boardWorkerFromRow(row))
+	}
+	return out, nil
+}
+
+// AllRecords returns every worker in the session (open and closed) paired with
+// its board row derived from workerstate at the same snapshot.
+func (s Source) AllRecords(ctx context.Context, sessionID string) ([]WorkerRecord, error) {
+	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+	workers, err := s.Reader.Records.Workers(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]WorkerRecord, 0, len(workers))
+	for _, w := range workers {
+		snap, err := s.Reader.ReadBounded(ctx, actor, w, MaxRoundPathScan)
+		if err != nil {
+			return nil, err
 		}
-		if row.Result != nil {
-			w.ResultHandle = row.Result.Handle
-			w.ResultDisposition = api.WorkerResultDisposition(row.Result.Disposition)
-			w.DispositionLabel = row.DispositionLabel
+		row, err := s.row(ctx, actor, snap)
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, w)
+		out = append(out, WorkerRecord{
+			Worker: snap.Worker,
+			Board:  boardWorkerFromRow(row),
+		})
 	}
 	return out, nil
 }

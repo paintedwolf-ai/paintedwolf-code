@@ -19,6 +19,9 @@ type reservationScopeStub struct {
 func (s reservationScopeStub) BoardWorkers(context.Context, string) ([]api.BoardWorker, error) {
 	return nil, nil
 }
+func (s reservationScopeStub) WorkerStates(context.Context, string) ([]coordinationrecords.WorkerStateRecord, error) {
+	return nil, nil
+}
 func (s reservationScopeStub) WorkerTasks(context.Context, string) ([]api.WorkerTask, error) {
 	return nil, nil
 }

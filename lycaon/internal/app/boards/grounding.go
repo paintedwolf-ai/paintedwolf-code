@@ -280,6 +280,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	if r.Snapshot != nil {
 		r.Snapshot.NamedWorkers = roster.Board
 	}
+	r.AllWorkerRecords = roster.AllRecords
 	r.deps.Sessions.Manager.SetWorkerResultNotices(roster.ResultNotice)
 	r.deps.Sessions.Manager.SetWorkerResultFacts(roster.ResultFacts)
 	records := r.WorkerRecords
