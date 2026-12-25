@@ -1091,6 +1091,18 @@ host_facts:
  - name: paintedwolf.git_addressed_session_required
    type: bool
    diagnostic: true
+ - name: paintedwolf.git_linked_storage_missing
+   type: bool
+   observation: All linked Git storage parts point to a Git directory that is missing or not a Git directory.
+   diagnostic: true
+ - name: paintedwolf.git_marks_of_another_bisect
+   type: bool
+   observation: The checkout holds bisect marks from a bisect that was not started there.
+   diagnostic: true
+ - name: paintedwolf.git_storage_link_not_followed
+   type: bool
+   observation: The repository's Git storage contains a symbolic link that is not followed.
+   diagnostic: true
  - name: paintedwolf.git_stash_applied
    type: bool
    observation: A git stash apply or pop put all files of the stash back.
