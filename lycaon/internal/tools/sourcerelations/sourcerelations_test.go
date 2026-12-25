@@ -266,13 +266,14 @@ func TestCachedVersionStillNeedsCurrentAuthority(t *testing.T) {
 		// hidden refusals look like a missing file; the rest name the refusal.
 		hidden         bool
 		approvalNeeded bool
+		code           policycode.Code
 	}{
 		{name: "no evaluator", authority: sourcerelations.ResolveVersionAuthority(t.Context(), nil, f.tctx)},
 		{name: "unresolved profile", authority: resolve(staticBoundary{rulesOK: true})},
 		{name: "no visible root", authority: positiveAuth(), hidden: true},
 		{name: "approval rules unavailable", authority: resolve(staticBoundary{profileOK: true})},
 		{name: "no read scope", authority: sourcerelations.VersionAuthority{Reach: positiveAuth("r1").Reach}},
-		{name: "path denied in a visible root", authority: resolve(staticBoundary{profileOK: true, rulesOK: true, deniedPaths: map[string]bool{"src/server.go": true}}), hidden: true},
+		{name: "path denied in a visible root", authority: resolve(staticBoundary{profileOK: true, rulesOK: true, deniedPaths: map[string]bool{"src/server.go": true}}), code: policycode.SurveyPathEscape},
 		{name: "root records denied", authority: resolve(staticBoundary{profileOK: true, rulesOK: true, denied: rootKind})},
 		{name: "root records need approval", authority: resolve(staticBoundary{profileOK: true, rulesOK: true, asked: rootKind}), approvalNeeded: true},
 	} {
@@ -284,9 +285,13 @@ func TestCachedVersionStillNeedsCurrentAuthority(t *testing.T) {
 				}
 				return
 			}
+			want := tc.code
+			if want == (policycode.Code{}) {
+				want = policycode.CommandRecordsNotAvailable
+			}
 			var tr *toolrejection.ToolReject
-			if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
-				t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE, got %v", err)
+			if !errors.As(err, &tr) || tr.Code != want {
+				t.Fatalf("expected %s, got %v", want, err)
 			}
 			if tc.approvalNeeded && tr.Data["records_approval_required"] != true {
 				t.Errorf("refusal data = %v, want the missing approval named", tr.Data)

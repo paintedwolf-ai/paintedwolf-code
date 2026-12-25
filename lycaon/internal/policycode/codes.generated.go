@@ -379,7 +379,6 @@ var (
 	PythonMemoryLimitExceeded                   = Code{"PYTHON_MEMORY_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	PythonOutputLimitExceeded                   = Code{"PYTHON_OUTPUT_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	PythonPathOutsideFolders                    = Code{"PYTHON_PATH_OUTSIDE_FOLDERS", api.ToolResultUiVisibilityBenign}
-	PythonVersionNotRetained                    = Code{"PYTHON_VERSION_NOT_RETAINED", api.ToolResultUiVisibilityBenign}
 	PythonWorkLimitExceeded                     = Code{"PYTHON_WORK_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	ReadArgsConflict                            = Code{"READ_ARGS_CONFLICT", api.ToolResultUiVisibilityBenign}
 	ReadBinaryDenied                            = Code{"READ_BINARY_DENIED", api.ToolResultUiVisibilityBenign}
@@ -623,6 +622,7 @@ var (
 	VerifyCommandUndeclared                     = Code{"VERIFY_COMMAND_UNDECLARED", api.ToolResultUiVisibilityBenign}
 	VerifyDeclaredCommandOverride               = Code{"VERIFY_DECLARED_COMMAND_OVERRIDE", api.ToolResultUiVisibilityBenign}
 	VerifyUnverifiable                          = Code{"VERIFY_UNVERIFIABLE", api.ToolResultUiVisibilityBenign}
+	VersionFileNotRetained                      = Code{"VERSION_FILE_NOT_RETAINED", api.ToolResultUiVisibilityBenign}
 	VetPostureDelegationForbidden               = Code{"VET_POSTURE_DELEGATION_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	VideoBytesExceeded                          = Code{"VIDEO_BYTES_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	VideoFormatUnsupported                      = Code{"VIDEO_FORMAT_UNSUPPORTED", api.ToolResultUiVisibilityBenign}

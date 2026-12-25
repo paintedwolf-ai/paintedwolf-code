@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -78,6 +79,13 @@ func (e *VersionNotRetainedError) Error() string {
 
 // Is reports the version's file as absent.
 func (e *VersionNotRetainedError) Is(target error) bool { return target == fs.ErrNotExist }
+
+// Report tells the caller of tctx's call, whose program sees a missing file.
+func (e *VersionNotRetainedError) Report(tctx tools.ToolContext) {
+	tctx.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
+		o.Facts = o.Facts.WithLostVersion(&guidance.LostVersion{Path: e.SourcePath, VersionPath: e.VersionPath})
+	})
+}
 
 // ToolReject builds the structured READ_PATH_NOT_FOUND rejection carrying the
 // version_not_retained fact for host utilities.

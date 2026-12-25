@@ -140,7 +140,7 @@ Path addressing is agent-public too. Structured fields and `cwd` use `@<label>/p
 
 Python receipts add metadata-only `set_times` (zero bytes) and root-qualified preview directories; the host executes the resolved script target separately while the ledger hashes submitted `script` spelling before screening it for display. Historical receipts remain readable without remapping.
 
-`PYTHON_PATH_OUTSIDE_FOLDERS` and `PYTHON_VERSION_NOT_RETAINED` are additive `agent-public` post-invoke advisories; the [host facts](generated/host-facts.md) list what they carry. See [Agent tool feedback](agent-tool-feedback.md#portable-python-outside-path-advisory).
+`PYTHON_PATH_OUTSIDE_FOLDERS` and `VERSION_FILE_NOT_RETAINED` are additive `agent-public` post-invoke advisories; the [host facts](generated/host-facts.md) list what they carry. See [Agent tool feedback](agent-tool-feedback.md#portable-python-outside-path-advisory).
 
 - do not reuse a retired id for a different meaning;
 - mark it deprecated and name a successor;

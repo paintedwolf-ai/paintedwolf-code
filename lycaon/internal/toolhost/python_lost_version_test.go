@@ -83,14 +83,14 @@ func TestPythonOpensAStoredVersionOrLearnsWhy(t *testing.T) {
 		return "try:\n    print(open(" + strconv.Quote(path) + ").read())\nexcept PermissionError:\n    print('refused')\n"
 	}
 	raw, facts := run(open("head", "a.go"))
-	if facts.PythonLostVersion != nil || !strings.Contains(raw, "package kept") {
-		t.Fatalf("a retained version read %s, reported lost: %+v", raw, facts.PythonLostVersion)
+	if facts.LostVersion != nil || !strings.Contains(raw, "package kept") {
+		t.Fatalf("a retained version read %s, reported lost: %+v", raw, facts.LostVersion)
 	}
 	if raw, _ := run(open("head", "secret.go")); !strings.Contains(raw, "refused") || strings.Contains(raw, "package kept") {
 		t.Fatalf("a version of a file the rules withhold read %s, want a permission error", raw)
 	}
-	want := &guidance.PythonLostVersion{Path: "a.go", VersionPath: sourcerelations.VersionPath(outputDir, "gone", "app", "a.go")}
-	if _, facts := run(open("gone", "a.go")); !reflect.DeepEqual(facts.PythonLostVersion, want) {
-		t.Fatalf("lost version = %+v, want %+v", facts.PythonLostVersion, want)
+	want := &guidance.LostVersion{Path: "a.go", VersionPath: sourcerelations.VersionPath(outputDir, "gone", "app", "a.go")}
+	if _, facts := run(open("gone", "a.go")); !reflect.DeepEqual(facts.LostVersion, want) {
+		t.Fatalf("lost version = %+v, want %+v", facts.LostVersion, want)
 	}
 }

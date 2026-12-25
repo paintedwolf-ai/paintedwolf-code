@@ -174,7 +174,7 @@ func runVersioned(t *testing.T, f *programtest.Fixture, script string) command.P
 // way it gets there. The answer is the file or the reason it cannot be read.
 func TestCommandOpensTheVersionsItsQueryNames(t *testing.T) {
 	f := versionedFixture(t)
-	runVersioned(t, f, `printf 'one\ntwo\n' > a.txt; printf 'key\n' > secret.txt`)
+	runVersioned(t, f, `printf 'one\ntwo\n' > a.txt; mkdir private; printf 'key\n' > private/secret.txt`)
 	runVersioned(t, f, `printf 'one\nTWO\n' > a.txt`)
 	column := func(relation, name, where string) string {
 		return `v=$(sqlite3 "$db/root.db" "SELECT ` + name + ` FROM ` + relation + ` WHERE ` + where + ` LIMIT 1"); `
@@ -190,7 +190,7 @@ func TestCommandOpensTheVersionsItsQueryNames(t *testing.T) {
 		"redirect":          `cat < "$v"`,
 		"xargs":             `printf '%s\n' "$v" | xargs cat`,
 		"installed program": `external -- /bin/cat "$v"`,
-		"installed, xargs":  `printf '%s\n' "$v" | xargs /bin/cat`,
+		"installed, xargs":  `printf '%s\n' "$v" | xargs external -- /bin/cat`,
 	}
 	for _, row := range rows {
 		for way, open := range ways {
@@ -215,10 +215,18 @@ func TestCommandOpensTheVersionsItsQueryNames(t *testing.T) {
 		t.Errorf("restored %q, want the first version (%s)", restored, raw)
 	}
 
+	var out *tools.ToolInvocationOut
+	configure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		configure(tc)
+		out = &tools.ToolInvocationOut{}
+		tc.Effects.Out = out
+	}
 	refused := func(name, set string) {
 		t.Helper()
 		for way, open := range ways {
-			if got := callComposedProgram(t, f, set+open); got.StopCode == "" || strings.Contains(got.Stdout, "key") {
+			got := callComposedProgram(t, f, set+open)
+			if got.Status == 0 || got.StopCode == "" && out.Facts.LostVersion == nil || strings.Contains(got.Stdout, "key") {
 				t.Errorf("%s, %s: status=%d stop=%q stdout=%q stderr=%q, want the reason", name, way, got.Status, got.StopCode, got.Stdout, got.Stderr)
 			}
 		}
@@ -227,9 +235,9 @@ func TestCommandOpensTheVersionsItsQueryNames(t *testing.T) {
 	effects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec)
 	testutil.FailErr(t, "compile profile effects", err)
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
-		return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true}, ReadGlobs: []string{"a.txt"}, CommandEffects: effects}}
+		return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true}, ReadGlobs: []string{"*"}, CommandEffects: effects}}
 	})
-	refused("not readable by rule", column("source_changes", "version_path", "path = 'secret.txt'"))
+	refused("not readable by rule", column("source_changes", "version_path", "path = 'private/secret.txt'"))
 }
 
 // The programs that change a mode or replace a file with a link record the

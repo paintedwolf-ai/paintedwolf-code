@@ -377,13 +377,13 @@ func ObserveGrepStoppedFiles(gc *oar.GuardContext, raised guidance.ToolResultFac
 	gc.PutRejectData(policycode.GrepStoppedFiles.String(), raised.FeedbackFor(policycode.GrepStoppedFiles).Details)
 }
 
-// ObservePythonLostVersion publishes the retained-version file a Python
-// program could not open.
-func ObservePythonLostVersion(gc *oar.GuardContext, lost *guidance.PythonLostVersion) {
+// ObserveLostVersion publishes the version file a program could not
+// open because its bytes are not kept.
+func ObserveLostVersion(gc *oar.GuardContext, lost *guidance.LostVersion) {
 	if gc == nil || lost == nil {
 		return
 	}
-	gc.PutRejectData(policycode.PythonVersionNotRetained.String(), map[string]any{
+	gc.PutRejectData(policycode.VersionFileNotRetained.String(), map[string]any{
 		"path": lost.Path, "version_path": lost.VersionPath, "version_not_retained": true,
 	})
 }
