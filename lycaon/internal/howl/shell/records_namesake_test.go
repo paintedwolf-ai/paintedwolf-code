@@ -172,6 +172,9 @@ func TestAnUnqualifiedNameIsAdmittedAsTheOneItMeans(t *testing.T) {
 		{"folder, attached", "records.db", attachPeer, "source_changes", "path", "peer"},
 		{"coverage of a folder", "root.db", attachRecords + attachPeer, "coverage", "relation", "main"},
 		{"coverage of the records", "records.db", attachPeer, "coverage", "relation", "main"},
+		{"TEMP table over the record", "root.db", attachRecords + "CREATE TEMP TABLE messages(body TEXT); ", "messages", "body", "temp"},
+		{"TEMP view over the record", "root.db", attachRecords + "CREATE TEMP VIEW messages AS SELECT DISTINCT n AS body FROM notes; ", "messages", "body", "temp"},
+		{"record attached later", "root.db", attachPeer + "SELECT count(*) FROM messages; " + attachRecords, "messages", "body", "peer"},
 	} {
 		outcomes := map[ErrorKind]bool{}
 		for reach, allowed := range reaches {
@@ -192,7 +195,7 @@ func TestAnUnqualifiedNameIsAdmittedAsTheOneItMeans(t *testing.T) {
 				outcomes[namedKind] = true
 			}
 		}
-		if c.table != "coverage" && c.place != "peer" && len(outcomes) != 2 {
+		if c.table != "coverage" && (c.place == "main" || c.place == "records") && len(outcomes) != 2 {
 			t.Errorf("%s: outcomes %v, want a read that is refused and one that is not", c.name, outcomes)
 		}
 	}
