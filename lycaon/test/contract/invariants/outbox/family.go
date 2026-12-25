@@ -64,7 +64,7 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/session/store/sql_prompt_submission.go:claimPromptSubmissionSQL", Reason: "claims one admitted receipt for execution; the run announces through its session and message events"},
 	{Key: "internal/session/store/sql_prompt_submission.go:claimPromptSubmissionsTx", Reason: "claims queued receipts for one dispatch; the queue snapshot is published through PublishQueue"},
 	{Key: "internal/session/store/sql_prompt_submission.go:finishPromptSubmission", Reason: "finishes a claimed submission"},
-	{Key: "internal/session/store/sql_prompt_submission.go:CancelQueuedPromptSubmissions", Reason: "cancels queued receipts; the queue snapshot is published through PublishQueue"},
+	{Key: "internal/session/store/sql_prompt_submission.go:cancelQueuedSubmissions", Reason: "cancels queued receipts and releases the session queue hold when emptied; the queue snapshot is published through PublishQueue"},
 	{Key: "internal/session/store/sql_prompt_submission.go:updateQueuedInputs", Reason: "edits queued receipt inputs and releases the session queue hold for send; the queue snapshot is published through PublishQueue"},
 	{Key: "internal/session/store/sql_prompt_attachment.go:InterruptPromptSubmissionsBySession", Reason: "interrupts a stopped session's receipts; the stop path publishes the queue snapshot"},
 	{Key: "internal/session/store/sql_prompt_attachment.go:InterruptRunningPromptSubmissionsBySession", Reason: "interrupts a stopped session's running receipt; the stop path publishes the queue snapshot"},

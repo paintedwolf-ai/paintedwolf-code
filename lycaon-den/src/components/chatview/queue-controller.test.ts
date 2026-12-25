@@ -44,6 +44,7 @@ describe("createQueueController", () => {
       expect.anything(),
       "sess-1",
       true,
+      true,
     );
     flush(() => queue.endArrange());
     expect(queue.arranging()).toBe(false);
@@ -52,6 +53,7 @@ describe("createQueueController", () => {
       expect.anything(),
       "sess-1",
       false,
+      true,
     );
   });
 
@@ -78,6 +80,7 @@ describe("createQueueController", () => {
       expect.anything(),
       "sess-1",
       false,
+      true,
     );
   });
 
@@ -98,6 +101,7 @@ describe("createQueueController", () => {
       expect.anything(),
       "sess-1",
       false,
+      true,
     );
   });
 

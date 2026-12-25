@@ -49,7 +49,7 @@ func TestPendingReadDuringEveryReceiptCommit(t *testing.T) {
 			case "cancel":
 				_, err = s.CancelSend("session", d.Revision, commitTurn)
 			case "remove":
-				_, err = s.Remove("session", d.Revision, []string{"item"}, commit)
+				_, err = s.Remove("session", d.Revision, []string{"item"}, func(bool) error { return commit() })
 			case "edit":
 				_, err = s.UpdateText("session", d.Revision, "item", "updated", commit)
 			}
@@ -72,7 +72,7 @@ func TestPublishedHoldTracksAppendRemoveAndClear(t *testing.T) {
 			if !s.AwaitsPerson("session", "a") || !s.AwaitsPerson("session", "b") {
 				t.Fatal("new held items not published")
 			}
-			_, err = s.Remove("session", d.Revision, []string{"a"}, commitQueueMutation)
+			_, err = s.Remove("session", d.Revision, []string{"a"}, commitQueueRemoval)
 			testutil.FailErr(t, "remove first item", err)
 			if s.AwaitsPerson("session", "a") || !s.AwaitsPerson("session", "b") {
 				t.Fatal("removal changed wrong hold state")

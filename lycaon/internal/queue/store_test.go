@@ -12,6 +12,7 @@ import (
 )
 
 func commitQueueMutation() error            { return nil }
+func commitQueueRemoval(bool) error         { return nil }
 func commitQueueTurn([]api.QueueItem) error { return nil }
 
 func appendQueueItem(s *Store, sessionID, itemID, text string) api.QueueDraft {
@@ -132,7 +133,7 @@ func TestMutationRejectsStaleRevisionWithoutChangingDraft(t *testing.T) {
 	s := New()
 	stale := appendQueueItem(s, "sess", "", "a")
 	current := appendQueueItem(s, "sess", "", "b")
-	_, err := s.Remove("sess", stale.Revision, []string{stale.QueueItems[0].ID}, commitQueueMutation)
+	_, err := s.Remove("sess", stale.Revision, []string{stale.QueueItems[0].ID}, commitQueueRemoval)
 	if !errors.Is(err, ErrRevisionConflict) {
 		t.Fatalf("remove error = %v, want ErrRevisionConflict", err)
 	}
@@ -146,7 +147,7 @@ func TestDurableMutationFailureLeavesDraftUnpublished(t *testing.T) {
 	s := New()
 	draft := appendQueueItem(s, "sess", "", "a")
 	wantErr := errors.New("receipt store unavailable")
-	if _, err := s.Remove("sess", draft.Revision, []string{draft.QueueItems[0].ID}, func() error {
+	if _, err := s.Remove("sess", draft.Revision, []string{draft.QueueItems[0].ID}, func(bool) error {
 		return wantErr
 	}); !errors.Is(err, wantErr) {
 		t.Fatalf("Remove error = %v, want %v", err, wantErr)
@@ -309,7 +310,7 @@ func TestRemoveAndClear(t *testing.T) {
 	s := New()
 	appendQueueItem(s, "sess", "", "a")
 	d := appendQueueItem(s, "sess", "", "b")
-	if _, err := s.Remove("sess", d.Revision, []string{d.QueueItems[0].ID}, commitQueueMutation); err != nil {
+	if _, err := s.Remove("sess", d.Revision, []string{d.QueueItems[0].ID}, commitQueueRemoval); err != nil {
 		testutil.FailErr(t, "remove", err)
 	}
 	if got := s.Snapshot("sess"); len(got.QueueItems) != 1 || got.QueueItems[0].Text != "b" {
@@ -326,14 +327,14 @@ func TestRemoveMany(t *testing.T) {
 	appendQueueItem(s, "sess", "", "a")
 	appendQueueItem(s, "sess", "", "b")
 	d := appendQueueItem(s, "sess", "", "c")
-	removed, err := s.Remove("sess", d.Revision, []string{d.QueueItems[0].ID, d.QueueItems[2].ID}, commitQueueMutation)
+	removed, err := s.Remove("sess", d.Revision, []string{d.QueueItems[0].ID, d.QueueItems[2].ID}, commitQueueRemoval)
 	if err != nil {
 		testutil.FailErr(t, "remove many", err)
 	}
 	if got := s.Snapshot("sess"); len(got.QueueItems) != 1 || got.QueueItems[0].Text != "b" {
 		t.Fatalf("multi-remove left wrong state: %+v", got.QueueItems)
 	}
-	if _, err := s.Remove("sess", removed.Revision, []string{"nope"}, commitQueueMutation); err == nil {
+	if _, err := s.Remove("sess", removed.Revision, []string{"nope"}, commitQueueRemoval); err == nil {
 		t.Fatal("remove of unknown id should fail and leave the draft unchanged")
 	}
 	if got := s.Snapshot("sess"); len(got.QueueItems) != 1 {
@@ -368,7 +369,7 @@ func TestGroupNormalization(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "relink", err)
 	}
-	got, err = s.Remove("sess", relinked.Revision, []string{ids[2]}, commitQueueMutation)
+	got, err = s.Remove("sess", relinked.Revision, []string{ids[2]}, commitQueueRemoval)
 	if err != nil {
 		testutil.FailErr(t, "remove", err)
 	}
@@ -507,7 +508,7 @@ func TestCancelSendReleasesTheReservationAndReopensEditing(t *testing.T) {
 	if !draft.Sending {
 		t.Fatal("RequestSend must reserve the head group")
 	}
-	if _, err := s.Remove("s1", draft.Revision, []string{"b"}, func() error { return nil }); !errors.Is(err, ErrSendReserved) {
+	if _, err := s.Remove("s1", draft.Revision, []string{"b"}, commitQueueRemoval); !errors.Is(err, ErrSendReserved) {
 		t.Fatalf("remove while sending = %v want ErrSendReserved", err)
 	}
 
@@ -531,7 +532,7 @@ func TestCancelSendReleasesTheReservationAndReopensEditing(t *testing.T) {
 	if len(draft.QueueItems) != 2 {
 		t.Fatalf("items = %d want both returned to the queue: %+v", len(draft.QueueItems), draft.QueueItems)
 	}
-	if _, err := s.Remove("s1", draft.Revision, []string{"b"}, func() error { return nil }); err != nil {
+	if _, err := s.Remove("s1", draft.Revision, []string{"b"}, commitQueueRemoval); err != nil {
 		t.Fatalf("editing must reopen after cancel: %v", err)
 	}
 }
@@ -604,21 +605,21 @@ func TestTakeBackAppliesStoredHoldWithoutRebuiltItems(t *testing.T) {
 	s := New()
 	_, err := s.SetHold("sess", 0, false, nil)
 	testutil.FailErr(t, "read unheld", err)
-	draft, err := s.TakeBack("sess", []string{"missing"}, true, func([]api.QueueItem) error {
+	draft, err := s.TakeBack("sess", []string{"missing"}, func([]api.QueueItem) error {
 		t.Fatal("commit should not run when no draft items are present")
 		return nil
-	})
+	}, func() (bool, error) { return true, nil })
 	testutil.FailErr(t, "take back held without items", err)
 	if !draft.Hold {
 		t.Fatalf("draft after held TakeBack = %+v, want Hold=true", draft)
 	}
 	held, err := s.Held("sess", func() (bool, error) {
-		t.Fatal("Held should not re-read store after TakeBack applied committed hold")
+		t.Fatal("Held should not re-read store after TakeBack refreshed committed hold")
 		return false, nil
 	})
 	testutil.FailErr(t, "read held", err)
 	if !held {
-		t.Fatal("Held = false after TakeBack with held=true")
+		t.Fatal("Held = false after TakeBack read held=true")
 	}
 }
 

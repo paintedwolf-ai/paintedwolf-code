@@ -377,6 +377,17 @@ func (sub *sqlSubmissions) updateQueuedInputs(
 
 // CancelQueuedPromptSubmissions resolves one queue edit atomically.
 func (sub *sqlSubmissions) CancelQueuedPromptSubmissions(ctx context.Context, ids []string) error {
+	return sub.cancelQueuedSubmissions(ctx, "", false, ids)
+}
+
+// CancelQueuedPromptSubmissionsAndReleaseHold cancels queued receipts and
+// releases the session's queue hold in one transaction when the removal empties
+// the queue.
+func (sub *sqlSubmissions) CancelQueuedPromptSubmissionsAndReleaseHold(ctx context.Context, sessionID string, ids []string) error {
+	return sub.cancelQueuedSubmissions(ctx, sessionID, true, ids)
+}
+
+func (sub *sqlSubmissions) cancelQueuedSubmissions(ctx context.Context, sessionID string, releaseHold bool, ids []string) error {
 	s := sub.core
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -395,6 +406,11 @@ func (sub *sqlSubmissions) CancelQueuedPromptSubmissions(ctx context.Context, id
 	}
 	if err := interruptCanceledTurns(ctx, queries); err != nil {
 		return err
+	}
+	if releaseHold {
+		if err := queries.ReleaseSessionQueue(ctx, sessionID); err != nil {
+			return fmt.Errorf("release the queue after removing the last prompt: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit queued prompt cancellations: %w", err)

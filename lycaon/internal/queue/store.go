@@ -27,8 +27,9 @@ type draft struct {
 	items        []api.QueueItem
 	admissionSeq map[string]int64
 	// hold projects the stored hold; holdRead reports that it was read or
-	// written since the app started.
-	hold, holdRead bool
+	// written since the app started. arranging is an in-memory-only hold while
+	// the user rearranges the draft and ends with the host.
+	hold, holdRead, arranging bool
 	sending        []string
 	revision       uint64
 	// taken lists the prompts of the latest claimed turn in its order.
@@ -171,7 +172,7 @@ func (s *Store) AwaitsPerson(sessionID, itemID string) bool {
 // finishMutation publishes committed hold state for lock-free reads from SQL events.
 func (s *Store) finishMutation(sessionID string) {
 	d := s.sessions[sessionID]
-	if d == nil || !d.hold || len(d.sending) > 0 || len(d.items) == 0 {
+	if d == nil || !d.held() || len(d.sending) > 0 || len(d.items) == 0 {
 		s.awaiting.Delete(sessionID)
 	} else {
 		ids := make(map[string]struct{}, len(d.items))
@@ -269,10 +270,13 @@ func (s *Store) setGroup(sessionID string, expectedRevision uint64, ids []string
 }
 
 // Remove commits receipt changes before publishing the draft revision.
-func (s *Store) Remove(sessionID string, expectedRevision uint64, ids []string, commit func() error) (api.QueueDraft, error) {
+// When the removal empties the draft, commit receives emptied=true and the
+// pause is cleared together with the removal.
+func (s *Store) Remove(sessionID string, expectedRevision uint64, ids []string, commit func(emptied bool) error) (api.QueueDraft, error) {
 	if commit == nil {
 		return s.Snapshot(sessionID), fmt.Errorf("queue: removal commit required")
 	}
+	var emptied bool
 	return s.mutateCommitted(sessionID, expectedRevision, false, func(d *draft) error {
 		if err := d.requireEditable(); err != nil {
 			return err
@@ -298,8 +302,12 @@ func (s *Store) Remove(sessionID string, expectedRevision uint64, ids []string, 
 			delete(d.admissionSeq, id)
 		}
 		d.normalizeGroups()
+		emptied = len(d.items) == 0
+		if emptied {
+			d.hold, d.holdRead, d.arranging = false, true, false
+		}
 		return nil
-	}, commit)
+	}, func() error { return commit(emptied) })
 }
 
 // UpdateText commits receipt input before publishing the draft revision.
@@ -351,8 +359,8 @@ func (s *Store) MoveFront(sessionID string, expectedRevision uint64, ids []strin
 	})
 }
 
-// SetHold toggles the drain-hold flag, suppressing round-end draining while the user edits.
-// commit stores the change first.
+// SetHold toggles the stored drain-hold flag, suppressing round-end draining
+// across restarts. commit stores the change first.
 func (s *Store) SetHold(sessionID string, expectedRevision uint64, hold bool, commit func() error) (api.QueueDraft, error) {
 	return s.mutateCommitted(sessionID, expectedRevision, true, func(d *draft) error {
 		if err := d.requireEditable(); err != nil {
@@ -363,6 +371,18 @@ func (s *Store) SetHold(sessionID string, expectedRevision uint64, hold bool, co
 	}, commit)
 }
 
+// SetTransientHold toggles the in-memory arrange hold without touching the
+// stored pause.
+func (s *Store) SetTransientHold(sessionID string, expectedRevision uint64, hold bool) (api.QueueDraft, error) {
+	return s.mutate(sessionID, expectedRevision, true, func(d *draft) error {
+		if err := d.requireEditable(); err != nil {
+			return err
+		}
+		d.arranging = hold
+		return nil
+	})
+}
+
 // Held reports whether the queue waits for the person. The first call after the
 // app started reads the stored hold; while that fails, the queue counts as held.
 func (s *Store) Held(sessionID string, read func() (bool, error)) (bool, error) {
@@ -370,47 +390,60 @@ func (s *Store) Held(sessionID string, read func() (bool, error)) (bool, error) 
 	defer s.finishMutation(sessionID)
 	d := s.ensure(sessionID)
 	if d.holdRead {
-		return d.hold, nil
+		return d.held(), nil
 	}
+	changed, err := d.syncHold(read)
+	if changed {
+		d.revision++
+	}
+	return d.held(), err
+}
+
+func (d *draft) syncHold(read func() (bool, error)) (bool, error) {
 	hold, err := read()
 	if err != nil {
 		hold = true
 	}
-	if d.hold != hold {
-		d.hold = hold
-		d.revision++
-	}
+	changed := d.hold != hold
+	d.hold = hold
 	d.holdRead = err == nil
-	return d.hold, err
+	return changed, err
 }
 
 // TakeBack ends what a stopped session had begun with its draft. The reserved
 // prompts are editable again. Those of a turn that never opened are back at the
-// front, as one turn in the order it was taken in. held reports that the same
-// stop stored a queue hold, so the draft takes that hold over even when the
-// prompt list could not be rebuilt. commit records that none of the present
-// drafts belongs to the stopped turn any more; its error leaves the draft taken
-// back.
-func (s *Store) TakeBack(sessionID string, unopened []string, held bool, commit func([]api.QueueItem) error) (api.QueueDraft, error) {
+// front, as one turn in the order it was taken in. readHold refreshes the
+// stored pause under the same lock so TakeBack neither misses a pause stored
+// by Stop nor restores one the person ended in between; if readHold fails, the
+// queue counts as held. commit records that none of the present drafts belongs
+// to the stopped turn any more; its error leaves the draft taken back.
+func (s *Store) TakeBack(
+	sessionID string,
+	unopened []string,
+	commit func([]api.QueueItem) error,
+	readHold func() (bool, error),
+) (api.QueueDraft, error) {
 	s.mu.Lock()
 	defer s.finishMutation(sessionID)
 	d := s.ensure(sessionID)
+	var holdChanged bool
+	var holdErr error
+	if readHold != nil {
+		holdChanged, holdErr = d.syncHold(readHold)
+	}
 	begun := d.itemsByID(slices.Concat(unopened, d.sending))
-	if len(begun) == 0 && !held {
-		return d.snapshot(), nil
+	if len(begun) == 0 {
+		if holdChanged {
+			return d.bump(), holdErr
+		}
+		return d.snapshot(), holdErr
 	}
-	var err error
-	if len(begun) > 0 {
-		err = commit(begun)
-	}
+	err := commit(begun)
 	d.sending = nil
 	if len(unopened) > 0 {
 		d.returnTurn(unopened)
 	}
-	if held {
-		d.hold, d.holdRead = true, true
-	}
-	return d.bump(), err
+	return d.bump(), errors.Join(err, holdErr)
 }
 
 func (d *draft) returnTurn(ids []string) {
@@ -446,7 +479,7 @@ func (s *Store) RequestSend(
 		if len(d.items) == 0 {
 			return ErrNothingToSend
 		}
-		d.hold, d.holdRead = false, true
+		d.hold, d.holdRead, d.arranging = false, true, false
 		d.sending = d.nextRequest()
 		reserved = d.itemsByID(d.sending)
 		return nil
@@ -495,7 +528,7 @@ func (s *Store) TakeNextTurn(sessionID string, commit func([]api.QueueItem) erro
 	s.mu.Lock()
 	defer s.finishMutation(sessionID)
 	d, exists := s.sessions[sessionID]
-	if !exists || len(d.items) == 0 || (d.hold && len(d.sending) == 0) {
+	if !exists || len(d.items) == 0 || (d.held() && len(d.sending) == 0) {
 		return nil, false, nil
 	}
 	if len(d.sending) > 0 {
@@ -512,7 +545,7 @@ func (s *Store) CancelAll(sessionID string) api.QueueDraft {
 	d := s.ensure(sessionID)
 	d.items = nil
 	d.admissionSeq = make(map[string]int64)
-	d.hold, d.holdRead = false, false
+	d.hold, d.holdRead, d.arranging = false, false, false
 	d.sending = nil
 	d.revision++
 	return d.snapshot()
@@ -572,7 +605,7 @@ func (d *draft) clone() *draft {
 	}
 	return &draft{
 		items: append([]api.QueueItem(nil), d.items...), admissionSeq: admissionSeq,
-		hold: d.hold, holdRead: d.holdRead, sending: append([]string(nil), d.sending...), taken: append([]string(nil), d.taken...), revision: d.revision,
+		hold: d.hold, holdRead: d.holdRead, arranging: d.arranging, sending: append([]string(nil), d.sending...), taken: append([]string(nil), d.taken...), revision: d.revision,
 	}
 }
 
@@ -665,10 +698,12 @@ func (d *draft) normalizeGroups() {
 	}
 }
 
+func (d *draft) held() bool { return d.hold || d.arranging }
+
 func (d *draft) snapshot() api.QueueDraft {
 	items := make([]api.QueueItem, len(d.items))
 	copy(items, d.items)
-	return api.QueueDraft{QueueItems: items, Hold: d.hold, Sending: len(d.sending) > 0, Revision: d.revision}
+	return api.QueueDraft{QueueItems: items, Hold: d.held(), Sending: len(d.sending) > 0, Revision: d.revision}
 }
 
 // bump increments the revision and returns the post-mutation snapshot.

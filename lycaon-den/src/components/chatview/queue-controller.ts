@@ -68,7 +68,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     holdBeforeArrange = deps.appStore.state.queueDraft?.hold ?? false;
     setArranging(true);
     if (!holdBeforeArrange) {
-      runQueueAction((s, c, sid) => setQueueHold(s, c, sid, true));
+      runQueueAction((s, c, sid) => setQueueHold(s, c, sid, true, true));
     }
   };
 
@@ -78,7 +78,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     if (arrangeDepth > 0) return;
     setArranging(false);
     if (!holdBeforeArrange) {
-      runQueueAction((s, c, sid) => setQueueHold(s, c, sid, false));
+      runQueueAction((s, c, sid) => setQueueHold(s, c, sid, false, true));
     }
   };
 
@@ -86,7 +86,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
   onCleanup(() => {
     if (arrangeDepth > 0 && !holdBeforeArrange) {
       arrangeDepth = 0;
-      runQueueAction((s, c, sid) => setQueueHold(s, c, sid, false));
+      runQueueAction((s, c, sid) => setQueueHold(s, c, sid, false, true));
     }
   });
 

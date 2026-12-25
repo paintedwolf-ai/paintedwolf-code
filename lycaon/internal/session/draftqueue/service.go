@@ -19,8 +19,10 @@ type Sessions interface {
 
 type Submissions interface {
 	CancelQueuedPromptSubmissions(ctx context.Context, ids []string) error
+	CancelQueuedPromptSubmissionsAndReleaseHold(ctx context.Context, sessionID string, ids []string) error
 	GetPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, error)
 	OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error)
+	QueueHeld(ctx context.Context, sessionID string) (bool, error)
 	ReleaseQueueForSend(
 		ctx context.Context,
 		sessionID string,
@@ -96,13 +98,18 @@ func (m *Service) Unlink(ctx context.Context, id string, expectedRevision uint64
 	return draft, err
 }
 
-// Remove drops items and resolves their admission receipts.
+// Remove drops items and resolves their admission receipts. Removing the last
+// waiting prompt releases the stored pause in the same transaction.
 func (m *Service) Remove(ctx context.Context, id string, expectedRevision uint64, itemIDs []string) (api.QueueDraft, error) {
-	draft, err := m.queue.Remove(id, expectedRevision, itemIDs, func() error {
+	draft, err := m.queue.Remove(id, expectedRevision, itemIDs, func(emptied bool) error {
 		if m == nil || m.submissionStore == nil {
 			return nil
 		}
-		return m.submissionStore.CancelQueuedPromptSubmissions(context.WithoutCancel(ctx), itemIDs)
+		removeCtx := context.WithoutCancel(ctx)
+		if emptied {
+			return m.submissionStore.CancelQueuedPromptSubmissionsAndReleaseHold(removeCtx, id, itemIDs)
+		}
+		return m.submissionStore.CancelQueuedPromptSubmissions(removeCtx, itemIDs)
 	})
 	if err != nil {
 		return draft, err
@@ -157,11 +164,21 @@ func (m *Service) updateQueuedSubmissionText(ctx context.Context, submissionID, 
 	return nil
 }
 
-// SetHold toggles the drain-hold flag.
+// SetHold toggles the stored drain-hold flag.
 func (m *Service) SetHold(ctx context.Context, id string, expectedRevision uint64, hold bool) (api.QueueDraft, error) {
 	draft, err := m.queue.SetHold(id, expectedRevision, hold, func() error {
 		return m.submissionStore.SetQueueHold(context.WithoutCancel(ctx), id, hold)
 	})
+	if err == nil {
+		m.Publish(ctx, id, draft.Revision)
+		m.publishState(context.WithoutCancel(ctx), id)
+	}
+	return draft, err
+}
+
+// SetTransientHold toggles the in-memory arrange hold without storing a pause.
+func (m *Service) SetTransientHold(ctx context.Context, id string, expectedRevision uint64, hold bool) (api.QueueDraft, error) {
+	draft, err := m.queue.SetTransientHold(id, expectedRevision, hold)
 	if err == nil {
 		m.Publish(ctx, id, draft.Revision)
 		m.publishState(context.WithoutCancel(ctx), id)
@@ -226,9 +243,12 @@ func (m *Service) CancelSend(ctx context.Context, id string, expectedRevision ui
 
 // TakeBack makes the prompts that a stopped session had begun to send, and those
 // of a turn that never opened, ordinary drafts of the next turn.
-func (m *Service) TakeBack(ctx context.Context, id string, unopened []string, held bool) error {
-	draft, err := m.queue.TakeBack(id, unopened, held, func(begun []api.QueueItem) error {
-		return m.setContinuation(context.WithoutCancel(ctx), begun, false)
+func (m *Service) TakeBack(ctx context.Context, id string, unopened []string) error {
+	bgCtx := context.WithoutCancel(ctx)
+	draft, err := m.queue.TakeBack(id, unopened, func(begun []api.QueueItem) error {
+		return m.setContinuation(bgCtx, begun, false)
+	}, func() (bool, error) {
+		return m.submissionStore.QueueHeld(bgCtx, id)
 	})
 	m.Publish(ctx, id, draft.Revision)
 	return err

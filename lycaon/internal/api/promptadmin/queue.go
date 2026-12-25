@@ -71,7 +71,11 @@ func (s *Queue) HandleUpdateSessionQueue(w http.ResponseWriter, r *http.Request)
 			s.responses.Fail(w, api.ApiErrorCodeInvalidRequest, "hold requires hold")
 			return
 		}
-		draft, err = s.Sessions.Chats.Drafts.SetHold(ctx, id, req.ExpectedRevision, *req.Hold)
+		if req.Transient {
+			draft, err = s.Sessions.Chats.Drafts.SetTransientHold(ctx, id, req.ExpectedRevision, *req.Hold)
+		} else {
+			draft, err = s.Sessions.Chats.Drafts.SetHold(ctx, id, req.ExpectedRevision, *req.Hold)
+		}
 	case api.QueueMutateOpFireNow:
 		draft, err = s.Sessions.Chats.Drafts.FireNow(ctx, id, req.ExpectedRevision, req.ItemIDs)
 	case api.QueueMutateOpSend:
