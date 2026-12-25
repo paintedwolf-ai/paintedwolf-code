@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -251,6 +252,26 @@ func capabilities(r rows) {
 		}
 	}
 }
+
+// GitCapabilityView optionally reports whether a root resides in a Git
+// repository so capabilities can mark Git relations inapplicable on non-repo
+// roots without doing Git work when capabilities is not queried.
+type GitCapabilityView interface {
+	HasGitRepository(ctx context.Context) bool
+}
+
+var gitRelationNames = []string{"git_commits", "git_commit_files", "git_refs", "git_status"}
+
+func gitCapabilities(r rows, hasRepo bool) {
+	status, reason := "supported", ""
+	if !hasRepo {
+		status, reason = "inapplicable", "not a git repository"
+	}
+	for _, rel := range gitRelationNames {
+		r.add("capabilities", "git", rel, "repository", status, nullable(reason))
+	}
+}
+
 func (a *analysis) recordScope(file File, root Node, id string, direct, directImports bool) {
 	for _, rel := range semantic {
 		if directImports && rel == "imports" {

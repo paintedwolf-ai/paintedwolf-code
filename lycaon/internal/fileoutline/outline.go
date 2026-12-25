@@ -1,12 +1,13 @@
 package fileoutline
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
@@ -220,6 +221,12 @@ func fillFromTags(res *Result, text string, outcome repomap.FileTagOutcome) {
 	res.Diagnostics = outlineDiagnostics(res.Source, outcome.Skip)
 }
 
+func sortSymbols(symbols []Symbol) {
+	slices.SortFunc(symbols, func(a, b Symbol) int {
+		return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Name, b.Name))
+	})
+}
+
 func regexSymbols(text string) []Symbol {
 	lines := strings.Split(text, "\n")
 	seen := map[string]struct{}{}
@@ -246,11 +253,6 @@ func regexSymbols(text string) []Symbol {
 			out = append(out, Symbol{Kind: pat.kind, Name: name, Line: i + 1})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Line != out[j].Line {
-			return out[i].Line < out[j].Line
-		}
-		return out[i].Name < out[j].Name
-	})
+	sortSymbols(out)
 	return out
 }

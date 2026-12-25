@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -47,26 +48,27 @@ type ReservedPathView struct {
 
 // WorkerLegInjectData is the pongo data model for inject/worker-leg.md.
 type WorkerLegInjectData struct {
-	LegID              string
-	AgentType          string
-	WorkflowID         string
-	Phase              string
-	Topology           string
-	RequiresIsolation  bool
-	FailedLeaves       []string
-	CompletionCriteria []string
-	AllowedTools       []string
-	Checklist          []ChecklistItemView
-	ScanDigest         []string
-	HasPeerFindings    bool
-	SiblingNotesMore   bool
-	SiblingNotesAfter  int64
-	SiblingNotes       []SiblingNoteView
-	ReservedPaths      []ReservedPathView
-	LayoutTopLevel     []string
-	ReviewHandle       string
-	ReviewWorker       string
-	ViewKind           string
+	LegID               string
+	AgentType           string
+	WorkflowID          string
+	Phase               string
+	Topology            string
+	RequiresIsolation   bool
+	FailedLeaves        []string
+	CompletionCriteria  []string
+	AllowedTools        []string
+	Checklist           []ChecklistItemView
+	ScanDigest          []string
+	HasPeerFindings     bool
+	SiblingNotesMore    bool
+	SiblingNotesAfter   int64
+	SiblingNotes        []SiblingNoteView
+	ReservedPaths       []ReservedPathView
+	ReservedPathsUnread bool
+	LayoutTopLevel      []string
+	ReviewHandle        string
+	ReviewWorker        string
+	ViewKind            string
 }
 
 // BoardOrientationRootView is one root section for board-orientation inject.
@@ -90,6 +92,9 @@ type BoardInjectData struct {
 	RootOmittedCount  int
 	WorkersOmitted    int
 	Lines             []BoardLineView
+	ScanCoverageQuery string
+	// ReservedPathsUnread says that the held paths could not be read.
+	ReservedPathsUnread bool
 }
 
 const (
@@ -108,6 +113,10 @@ func BuildBoardInjectData(reader prompts.Reader, snap api.BoardSnapshot, scope p
 		lineBudget = boardMultiRootDataBudget
 	}
 	orientLines, _ := packboard.FormatInjectBodyScoped(snap, scope, omitDelegation, now, lineBudget)
+	var scanCoverageQuery string
+	if snap.Scans != nil && snap.Scans.CurrentAssessment != nil && packboard.ScanLimitationCount(snap.Scans.CurrentAssessment.WarningSummary) > 0 {
+		scanCoverageQuery = packboard.ScanCoverageQuery(scannedRootOperand(reader), snap.Scans.CurrentAssessment.AssessmentID)
+	}
 	nowLine := packboard.FormatNowLine(now)
 	lines := make([]BoardLineView, 0, len(orientLines))
 	for i, text := range orientLines {
@@ -138,18 +147,41 @@ func BuildBoardInjectData(reader prompts.Reader, snap api.BoardSnapshot, scope p
 		workersOmitted = len(named) - packboard.MaxOrientationWorkers
 	}
 	return BoardInjectData{
-		Reader:            reader,
-		PackSentinel:      packboard.InjectSentinel(scope),
-		NowLine:           nowLine,
-		OmitDelegation:    omitDelegation,
-		IncludeScanLegend: includeScanLegend,
-		RootCount:         rootCount,
-		MultiRoot:         multiRoot,
-		OrientationRoots:  orientationRoots,
-		RootOmittedCount:  rootOmittedCount,
-		WorkersOmitted:    workersOmitted,
-		Lines:             lines,
+		Reader:              reader,
+		PackSentinel:        packboard.InjectSentinel(scope),
+		NowLine:             nowLine,
+		OmitDelegation:      omitDelegation,
+		IncludeScanLegend:   includeScanLegend,
+		RootCount:           rootCount,
+		MultiRoot:           multiRoot,
+		OrientationRoots:    orientationRoots,
+		RootOmittedCount:    rootOmittedCount,
+		WorkersOmitted:      workersOmitted,
+		Lines:               lines,
+		ScanCoverageQuery:   scanCoverageQuery,
+		ReservedPathsUnread: packboard.ReservationsUnread(snap),
 	}
+}
+
+// scannedRootOperand is the reader's database operand for the active root,
+// which is the root a board reports scans of. It is empty when the reader may
+// not read that root's scan records.
+func scannedRootOperand(reader prompts.Reader) string {
+	if !reader.CanReadRecordRelation(recordrelations.ScanCoverage) {
+		return ""
+	}
+	facts, err := prompts.Vars(reader, nil)
+	if err != nil {
+		return ""
+	}
+	roots, _ := facts["workspace_roots"].([]map[string]any)
+	for _, row := range roots {
+		if row["is_active"] == true {
+			claim, _ := row["database"].(prompts.DatabaseClaim)
+			return claim.Operand
+		}
+	}
+	return ""
 }
 
 func boardRootViews(roots []api.BoardOrientationRoot) ([]BoardOrientationRootView, int) {
@@ -207,14 +239,16 @@ func BoardInjectToMap(data BoardInjectData) (map[string]any, error) {
 		}
 	}
 	occurrence := map[string]any{
-		"pack_sentinel":       data.PackSentinel,
-		"now_line":            data.NowLine,
-		"omit_delegation":     data.OmitDelegation,
-		"include_scan_legend": data.IncludeScanLegend,
-		"orientation_roots":   orientationRoots,
-		"root_omitted_count":  data.RootOmittedCount,
-		"workers_omitted":     data.WorkersOmitted,
-		"lines":               lines,
+		"pack_sentinel":         data.PackSentinel,
+		"now_line":              data.NowLine,
+		"omit_delegation":       data.OmitDelegation,
+		"include_scan_legend":   data.IncludeScanLegend,
+		"orientation_roots":     orientationRoots,
+		"root_omitted_count":    data.RootOmittedCount,
+		"workers_omitted":       data.WorkersOmitted,
+		"lines":                 lines,
+		"scan_coverage_query":   data.ScanCoverageQuery,
+		"reserved_paths_unread": data.ReservedPathsUnread,
 	}
 	return prompts.Vars(data.Reader, occurrence)
 }
@@ -256,26 +290,27 @@ func BuildWorkerLegInjectData(ctx WorkerLegContext) WorkerLegInjectData {
 		})
 	}
 	return WorkerLegInjectData{
-		LegID:              strings.TrimSpace(ctx.LegID),
-		AgentType:          strings.TrimSpace(ctx.AgentType),
-		WorkflowID:         strings.TrimSpace(ctx.WorkflowID),
-		Phase:              strings.TrimSpace(ctx.PhaseID),
-		Topology:           strings.TrimSpace(ctx.TopologyPattern),
-		RequiresIsolation:  ctx.RequiresIsolation,
-		FailedLeaves:       append([]string(nil), ctx.FailedLeaves...),
-		CompletionCriteria: append([]string(nil), ctx.CompletionCriteria...),
-		AllowedTools:       append([]string(nil), ctx.LegTools...),
-		Checklist:          checklist,
-		ScanDigest:         append([]string(nil), ctx.ScanDigest...),
-		HasPeerFindings:    ctx.HasPeerFindings || len(ctx.SiblingNotes) > 0,
-		SiblingNotes:       siblingNotes,
-		SiblingNotesMore:   ctx.SiblingNotesMore,
-		SiblingNotesAfter:  ctx.SiblingNotesAfter,
-		ReservedPaths:      reservedPaths,
-		LayoutTopLevel:     append([]string(nil), ctx.LayoutTopLevel...),
-		ReviewHandle:       strings.TrimSpace(ctx.ReviewHandle),
-		ReviewWorker:       strings.TrimSpace(ctx.ReviewWorker),
-		ViewKind:           strings.TrimSpace(ctx.ViewKind),
+		LegID:               strings.TrimSpace(ctx.LegID),
+		AgentType:           strings.TrimSpace(ctx.AgentType),
+		WorkflowID:          strings.TrimSpace(ctx.WorkflowID),
+		Phase:               strings.TrimSpace(ctx.PhaseID),
+		Topology:            strings.TrimSpace(ctx.TopologyPattern),
+		RequiresIsolation:   ctx.RequiresIsolation,
+		FailedLeaves:        append([]string(nil), ctx.FailedLeaves...),
+		CompletionCriteria:  append([]string(nil), ctx.CompletionCriteria...),
+		AllowedTools:        append([]string(nil), ctx.LegTools...),
+		Checklist:           checklist,
+		ScanDigest:          append([]string(nil), ctx.ScanDigest...),
+		HasPeerFindings:     ctx.HasPeerFindings || len(ctx.SiblingNotes) > 0,
+		SiblingNotes:        siblingNotes,
+		SiblingNotesMore:    ctx.SiblingNotesMore,
+		SiblingNotesAfter:   ctx.SiblingNotesAfter,
+		ReservedPaths:       reservedPaths,
+		ReservedPathsUnread: ctx.ReservedPathsUnread,
+		LayoutTopLevel:      append([]string(nil), ctx.LayoutTopLevel...),
+		ReviewHandle:        strings.TrimSpace(ctx.ReviewHandle),
+		ReviewWorker:        strings.TrimSpace(ctx.ReviewWorker),
+		ViewKind:            strings.TrimSpace(ctx.ViewKind),
 	}
 }
 
@@ -339,27 +374,28 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 		partial = append(partial, workerOmission("layout entries", omitted))
 	}
 	return map[string]any{
-		"review_handle":       data.ReviewHandle,
-		"review_worker":       data.ReviewWorker,
-		"view_kind":           data.ViewKind,
-		"leg_id":              data.LegID,
-		"agent_type":          data.AgentType,
-		"workflow_id":         data.WorkflowID,
-		"phase":               data.Phase,
-		"topology":            data.Topology,
-		"requires_isolation":  data.RequiresIsolation,
-		"failed_leaves":       failedLeaves,
-		"completion_criteria": completionCriteria,
-		"allowed_tools":       allowedTools,
-		"checklist":           checklist,
-		"scan_digest":         scanDigest,
-		"has_peer_findings":   data.HasPeerFindings,
-		"sibling_notes_more":  data.SiblingNotesMore,
-		"sibling_notes_after": data.SiblingNotesAfter,
-		"sibling_notes":       siblingNotes,
-		"reserved_paths":      reservedPaths,
-		"layout_top_level":    layoutTopLevel,
-		"partial_collections": partial,
+		"review_handle":         data.ReviewHandle,
+		"review_worker":         data.ReviewWorker,
+		"view_kind":             data.ViewKind,
+		"leg_id":                data.LegID,
+		"agent_type":            data.AgentType,
+		"workflow_id":           data.WorkflowID,
+		"phase":                 data.Phase,
+		"topology":              data.Topology,
+		"requires_isolation":    data.RequiresIsolation,
+		"failed_leaves":         failedLeaves,
+		"completion_criteria":   completionCriteria,
+		"allowed_tools":         allowedTools,
+		"checklist":             checklist,
+		"scan_digest":           scanDigest,
+		"has_peer_findings":     data.HasPeerFindings,
+		"sibling_notes_more":    data.SiblingNotesMore,
+		"sibling_notes_after":   data.SiblingNotesAfter,
+		"sibling_notes":         siblingNotes,
+		"reserved_paths":        reservedPaths,
+		"reserved_paths_unread": data.ReservedPathsUnread,
+		"layout_top_level":      layoutTopLevel,
+		"partial_collections":   partial,
 	}
 }
 

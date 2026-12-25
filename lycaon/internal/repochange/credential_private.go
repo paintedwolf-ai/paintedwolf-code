@@ -142,8 +142,7 @@ func credentialEntryParent(parent *os.Root, root, rel string) (*os.Root, func(),
 	return cur, func() { _ = cur.Close() }, nil
 }
 
-func privateCredentialWatch(root, rel string) bool {
-	// Uncertain metadata must still trigger credential reconciliation.
+func privateCredentialPathKnown(root, rel string) bool {
 	private, err := IsPrivateCredentialEntry(nil, root, rel)
 	return err == nil && private
 }

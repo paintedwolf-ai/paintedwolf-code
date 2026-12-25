@@ -122,13 +122,6 @@ func (r *CatalogReservation) TakeCopy(copy CatalogCopy) *CatalogReservation {
 
 const CatalogPageBytes = backingPageBytes
 
-func (r *CatalogReservation) CanResize(size, limit int64) bool {
-	s := &privateBacking
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return size <= r.bytes || size-r.bytes <= limit-s.catalogBytes-s.reserved
-}
-
 func (s *backingStore) observeLocked(limit int64) {
 	if s != &privateBacking {
 		return

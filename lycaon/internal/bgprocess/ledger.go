@@ -32,8 +32,7 @@ func (r *Registry) LedgerJobs(sessionID string) []JobSnapshot {
 			Stages: append([]hostcmd.StageResult(nil), proc.Stages...),
 		}
 		if exited {
-			refusals := proc.confinementLocked().Refusals()
-			job.Exited, job.ExitCode, job.Refusals = true, proc.exitCode, len(refusals.Refusals)+refusals.Omitted
+			job.Exited, job.ExitCode, job.Refusals = true, proc.exitCode, proc.confinementLocked().Refusals().Counted()
 		}
 		out = append(out, job)
 	}

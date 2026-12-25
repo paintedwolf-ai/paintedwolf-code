@@ -76,6 +76,11 @@ SELECT COUNT(*) FROM workers WHERE session_id = ? AND agent_type = ?;
 UPDATE workers SET closed_at = sqlc.arg(closed_at), closed_reason = sqlc.arg(closed_reason), updated_at = sqlc.arg(closed_at)
 WHERE id = sqlc.arg(id) AND closed_at IS NULL;
 
+-- name: ClosePlannedRunWorkers :exec
+UPDATE workers SET closed_at = sqlc.arg(closed_at), closed_reason = sqlc.arg(closed_reason), updated_at = sqlc.arg(closed_at)
+WHERE workflow_run_id = sqlc.arg(workflow_run_id) AND closed_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id);
+
 -- name: AllocateWorkerRoundOrdinal :one
 UPDATE workers SET next_round_ordinal = next_round_ordinal + 1, updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id)
@@ -139,6 +144,22 @@ FROM worker_messages
 WHERE worker_id = sqlc.arg(worker_id) AND round_ordinal = sqlc.arg(round_ordinal)
   AND recipient_role = 'worker' AND seq > sqlc.arg(after_seq)
 ORDER BY seq;
+
+-- name: ListUnreadRoundInstructions :many
+-- What a job's round was sent after its prompt and no request to its worker has carried.
+SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
+       m.body, m.artifact_ref, m.reply_to_seq, m.needs_reply, m.operation_id, m.created_at
+FROM worker_rounds r
+JOIN workers w ON w.id = r.worker_id
+JOIN worker_messages m ON m.worker_id = r.worker_id AND m.round_ordinal = r.ordinal
+WHERE r.job_id = sqlc.arg(job_id) AND m.recipient_role = 'worker'
+  AND m.seq > COALESCE(r.instruction_last_seq, 0)
+  AND m.seq > COALESCE((
+      SELECT MAX(md.delivered_through_seq)
+      FROM worker_message_deliveries md
+      WHERE md.worker_id = w.id AND md.recipient_session_id = w.child_session_id
+  ), 0)
+ORDER BY m.seq;
 
 -- name: GetWorkerDeliveredThrough :one
 SELECT CAST(COALESCE(MAX(delivered_through_seq), 0) AS INTEGER) AS delivered_through_seq
@@ -279,6 +300,12 @@ WHERE worker_id = sqlc.arg(worker_id)
   AND producer_worker_id IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = worker_dependencies.worker_id);
 
+-- name: DeletePlannedRunWorkerProducerDependencies :exec
+DELETE FROM worker_dependencies
+WHERE producer_worker_id IS NOT NULL
+  AND worker_id IN (SELECT id FROM workers WHERE workflow_run_id = sqlc.arg(workflow_run_id) AND closed_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = worker_dependencies.worker_id);
+
 -- name: GetWorkerOperation :one
 SELECT operation_id, session_id, kind, request_digest, receipt_json, created_at
 FROM worker_operations WHERE operation_id = ?;
@@ -294,7 +321,8 @@ SELECT project_id, COALESCE(parent_session_id, '') AS parent_session_id FROM ses
 SELECT session_id FROM workflow_runs WHERE id = ?;
 
 -- name: GetWorkerJobBinding :one
-SELECT COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(child_session_id, '') AS child_session_id
+SELECT COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(child_session_id, '') AS child_session_id,
+       COALESCE(workflow_run_id, '') AS workflow_run_id
 FROM worker_jobs WHERE id = ?;
 
 -- name: GetLandedChangeJobID :one

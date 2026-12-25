@@ -9,7 +9,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -40,35 +43,38 @@ func DeviceDatabaseOperand(paths *ProgramPaths, args []string) (string, bool) {
 	return opts.Operand, true
 }
 
-// DeviceDatabaseAllowed consults held metadata only for the decoded file
+// CheckDeviceDatabase consults held metadata only for the decoded file
 // operand. Resolution here must neither create the file nor issue a grant.
-func (p *ProgramPaths) DeviceDatabaseAllowed(ctx context.Context, argv []string) bool {
+func (p *ProgramPaths) CheckDeviceDatabase(ctx context.Context, argv []string) error {
 	if len(argv) < 2 || p.context.Host.Databases == nil {
-		return true
+		return nil
 	}
 	if !toolcontract.IsSessionDatabaseCommand(strings.TrimSuffix(strings.ToLower(filepath.Base(argv[0])), ".exe")) {
-		return true
+		return nil
 	}
 	operand, device := DeviceDatabaseOperand(p, argv[1:])
 	if !device {
-		return false
+		return toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
 	}
 	if decoded, uri := databaseURI(operand); uri {
 		operand = decoded
 	}
 	if operand == "" || operand == ":memory:" || IsNullOperand(operand) {
-		return true
+		return nil
+	}
+	if DatabasePrivate(p, operand) {
+		return DatabasePrivateRefusal(p.context, p.boundary, operand)
 	}
 	bound, err := p.Bind(ctx, operand, false)
 	if err != nil {
-		return false
+		return err
 	}
 	root, err := bound.openRoot()
 	if err != nil {
-		return false
+		return err
 	}
 	defer func() { _ = root.Close() }()
-	return bound.checkDatabaseLink(root) == nil
+	return bound.checkDatabaseLink(root)
 }
 
 // OpenSessionFile checks reached metadata through the same read root used to
@@ -109,13 +115,13 @@ func checkResolvedLink(ctx context.Context, tc tools.ToolContext, resolved Resol
 
 func checkSessionFile(ctx context.Context, tc tools.ToolContext, resolved Resolved, root *fseffect.ReadRoot) error {
 	if tc.Host.Databases.Protects(resolved.Abs) {
-		return invalidOperand(resolved.DisplayPath, "protected session database")
+		return DatabasePrivateRefusal(tc, nil, resolved.DisplayPath)
 	}
-	p := BoundPath{Resolved: resolved, exactRelative: resolved.EffectLocation().Rel, protectLink: storageProtection(ctx, tc, resolved)}
+	p := BoundPath{Resolved: resolved, exactRelative: resolved.EffectLocation().Rel, protectLink: storageProtection(ctx, tc, nil, resolved)}
 	return p.checkDatabaseLink(root)
 }
 
-func storageProtection(ctx context.Context, tc tools.ToolContext, resolved Resolved) func(func(os.FileInfo) bool) error {
+func storageProtection(ctx context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, resolved Resolved) func(func(os.FileInfo) bool) error {
 	frame := tc.Host.Databases
 	if frame == nil {
 		return nil
@@ -123,7 +129,7 @@ func storageProtection(ctx context.Context, tc tools.ToolContext, resolved Resol
 	return func(matches func(os.FileInfo) bool) error {
 		protected, err := frame.ProtectsLink(ctx, matches)
 		if err != nil || protected {
-			return invalidOperand(resolved.DisplayPath, "protected session database")
+			return DatabasePrivateRefusal(tc, boundary, resolved.DisplayPath)
 		}
 		return nil
 	}

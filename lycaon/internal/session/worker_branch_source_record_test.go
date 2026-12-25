@@ -118,7 +118,7 @@ func TestWorkerBranchEditRecordsAgainstWorkerBranch(t *testing.T) {
 			}
 			const jobID = "job-worker-edit"
 			manager := workspace.NewManager(filepath.Join(base, "branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-			binding, _, err := manager.CreateWorkerWorkspaceFromSources(ctx, roots, roots, "primary", jobID)
+			binding, _, err := manager.CreateWorkerBranch(ctx, roots, "primary", jobID)
 			testutil.FailErr(t, "create worker branch", err)
 			branch, err := newBranchWorkspace(binding.Root)
 			testutil.FailErr(t, "new branch workspace", err)
@@ -139,9 +139,7 @@ func TestWorkerBranchEditRecordsAgainstWorkerBranch(t *testing.T) {
 
 			boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true},
 				[]sandbox.ToolProfile{{ID: "implementer", Tools: map[string]bool{"write": true}}})
-			_, err = (&native.WriteTool{Boundary: boundary}).Run(ctx, map[string]any{
-				"path": tc.modelPath, "content": "package routes\n",
-			}, tctx)
+			_, err = (&native.WriteTool{Boundary: boundary}).Apply(ctx, native.WriteInput{Path: tc.modelPath, Content: "package routes\n"}, tctx)
 			testutil.FailErr(t, "worker edit", err)
 
 			wantBranch, err := sourcebranch.ForWorker(jobID)

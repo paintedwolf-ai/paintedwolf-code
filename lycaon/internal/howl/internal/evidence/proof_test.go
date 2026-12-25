@@ -57,7 +57,7 @@ func TestNarrowingRequiresBoundCallColumn(t *testing.T) {
 		if err != nil {
 			t.Fatalf("lex: %v", err)
 		}
-		p, err := a.Compile(c, test.sql, toks)
+		p, err := a.Compile(t.Context(), c, test.sql, toks)
 		if err != nil {
 			t.Fatalf("prepare %s: %v", test.sql, err)
 		}

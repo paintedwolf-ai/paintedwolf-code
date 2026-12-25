@@ -276,7 +276,8 @@ func TestSyncTaskCheckpointBindsEntriesToTheBranchLayout(t *testing.T) {
 		testutil.FailErr(t, "seed outside file", os.WriteFile(victim, []byte("outside\n"), 0o644))
 		publishCheckpointForSync(t, overlay, []layeredfs.RootSpec{{ID: "primary", TrunkPath: primary, IsPrimary: true}}, func(core *layeredfs.Core) {
 			qp := func(rel string) layeredfs.QualifiedPath { return layeredfs.QualifiedPath{RootID: "primary", Rel: rel} }
-			testutil.FailErr(t, "remove lower dir", core.RemoveAll(qp("d")))
+			testutil.FailErr(t, "remove lower child", core.Unlink(qp("d/child.txt"), false))
+			testutil.FailErr(t, "remove lower dir", core.Unlink(qp("d"), true))
 			_, err := core.Symlink(outside, qp("d"))
 			testutil.FailErr(t, "replace with symlink", err)
 		})
@@ -321,7 +322,7 @@ func commitTaskCheckpoint(t *testing.T, task *api.WorkerTask, roots []projectroo
 	t.Helper()
 	txn, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "promotion"})
 	testutil.FailErr(t, "begin transaction", err)
-	if err := session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, checkpointID); err != nil {
+	if err := session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, checkpointID, nil); err != nil {
 		return err
 	}
 	return txn.Commit()

@@ -126,6 +126,49 @@ func (r *Reader) Lookup(ctx context.Context, path string) (File, bool, error) {
 	return f, err == nil, err
 }
 
+// SourceVersionAnchor is the exact trunk ledger identity bound to one baseline
+// file when the worker baseline manifest was captured.
+type SourceVersionAnchor struct {
+	FileID    string
+	VersionID string
+	SHA256    string
+}
+
+// LookupSourceVersion returns the exact ledger version identity frozen for
+// (rootID, scopeRel) at baseline capture time. Manifests without a
+// source_versions table or entries without a validated anchor return ok=false.
+func (r *Reader) LookupSourceVersion(ctx context.Context, rootID, scopeRel string) (SourceVersionAnchor, bool, error) {
+	if r == nil || r.db == nil || r.format != 2 {
+		return SourceVersionAnchor{}, false, nil
+	}
+	if err := validateIdentity(rootID, scopeRel); err != nil {
+		return SourceVersionAnchor{}, false, err
+	}
+	var hasTable int
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM sqlite_master WHERE type = 'table' AND name = 'source_versions'`).Scan(&hasTable); err != nil {
+		return SourceVersionAnchor{}, false, err
+	}
+	if hasTable == 0 {
+		return SourceVersionAnchor{}, false, nil
+	}
+	var anchor SourceVersionAnchor
+	err := r.db.QueryRowContext(ctx, `
+		SELECT file_id, version_id, sha256
+		FROM source_versions
+		WHERE root_id = ? AND scope_rel = ?
+	`, rootID, scopeRel).Scan(&anchor.FileID, &anchor.VersionID, &anchor.SHA256)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SourceVersionAnchor{}, false, nil
+	}
+	if err != nil {
+		return SourceVersionAnchor{}, false, err
+	}
+	if anchor.FileID == "" || anchor.VersionID == "" || anchor.SHA256 == "" {
+		return SourceVersionAnchor{}, false, nil
+	}
+	return anchor, true, nil
+}
+
 // LookupIdentity fetches one entry by its structured identity. Format 1
 // manifests only recorded display spellings, so the identity is spelled back
 // out the way capture wrote it.

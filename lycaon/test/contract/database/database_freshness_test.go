@@ -284,7 +284,7 @@ func TestDatabaseFreshnessAcrossRoutesUnderWithheldDelivery(t *testing.T) {
 
 	// 1. External create adding a second-file call reference.
 	write("usage.go", useV1)
-	snap, err := sourcecatalog.Process().Observe(ctx, testdbseed.DefaultProjectID, roots)
+	snap, err := sourcecatalog.Process().Snapshot(ctx, testdbseed.DefaultProjectID, roots)
 	testutil.FailErr(t, "observe withheld catalog", err)
 	if snap.State != sourcecatalog.StateReady || snap.Moving || snap.Refreshing {
 		t.Fatalf("withheld catalog state=%v moving=%v refreshing=%v, want StateReady/false/false", snap.State, snap.Moving, snap.Refreshing)

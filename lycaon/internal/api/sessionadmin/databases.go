@@ -37,7 +37,8 @@ func databaseRefused(err error) bool {
 		return true
 	}
 	switch shell.Kind(err) {
-	case shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownObject, shell.UnknownName, shell.Missing, shell.Stale, shell.ReviewDenied, shell.Admission, shell.AlreadyPublished, shell.BudgetExceeded:
+	case shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownObject, shell.UnknownName, shell.AttachRefused, shell.Missing, shell.Stale, shell.ReviewDenied, shell.Admission, shell.AlreadyPublished, shell.BudgetExceeded,
+		shell.RecordsReadOnly, shell.RecordsFilterRequired, shell.RecordsNotAvailable, shell.RecordsCopyRefused, shell.RecordsCoded:
 		return true
 	case shell.Recovery, shell.Execution, shell.Uncertain, shell.Interrupted:
 	}

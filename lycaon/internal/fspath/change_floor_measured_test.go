@@ -3,6 +3,7 @@
 package fspath
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,26 +13,35 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// Only the table of measured file systems may allow a floor: a file that has
+// Only the table of measured file systems may allow a floor: an entry that has
 // one loses it when the table is empty.
 func TestChangeFloorNeedsAMeasuredFileSystem(t *testing.T) {
+	parent := t.TempDir()
 	if runtime.GOOS == "linux" {
-		t.Setenv("GOTMPDIR", "/dev/shm")
+		var err error
+		parent, err = os.MkdirTemp("/dev/shm", "change-floor")
+		testutil.FailErr(t, "create folder", err)
+		t.Cleanup(func() { testutil.FailErr(t, "remove folder", os.RemoveAll(parent)) })
 	}
-	path := filepath.Join(t.TempDir(), "file")
+	path := filepath.Join(parent, "file")
 	testutil.FailErr(t, "write", os.WriteFile(path, nil, 0o600))
 	file, err := os.Open(path)
 	testutil.FailErr(t, "open file", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close", file.Close()) })
+	folder, err := os.Open(filepath.Dir(path))
+	testutil.FailErr(t, "open folder", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close", errors.Join(file.Close(), folder.Close())) })
 
 	old := FileObservation{Known: true, Changed: time.Unix(1_700_000_000, 1).UnixNano()}
-	if !FileChangeFloor(file).Settles(old) {
-		t.Fatal("an old file does not settle on a measured file system")
+	settles := func() [2]bool {
+		return [2]bool{FileChangeFloor(file).Settles(old), FolderChangeFloor(folder).Settles(old)}
+	}
+	if got := settles(); got != [2]bool{true, true} {
+		t.Fatalf("file and folder settle = %v on a measured file system", got)
 	}
 	measured := measuredFileSystems
 	t.Cleanup(func() { measuredFileSystems = measured })
 	measuredFileSystems = nil
-	if FileChangeFloor(file).Settles(old) {
-		t.Fatal("a file settles on a file system that was not measured")
+	if got := settles(); got != [2]bool{} {
+		t.Fatalf("file and folder settle = %v on a file system that was not measured", got)
 	}
 }

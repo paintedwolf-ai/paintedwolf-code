@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -37,6 +38,7 @@ type DatabaseView struct {
 	Head func(ctx context.Context, path string, limit int) ([]byte, error)
 	// MaxFiles overrides graph.MaxFiles when positive.
 	MaxFiles           int
+	PinnedAt           time.Time
 	files              map[string]*databaseCapture
 	held               *heldText
 	loaded             bool
@@ -56,6 +58,7 @@ type DatabaseView struct {
 	index              []graph.File
 	indexErr           error
 	ignored            *sourcescope.Scope
+	meta               *graph.SnapshotMeta
 }
 
 type prefixListing struct {
@@ -72,6 +75,33 @@ func (v *DatabaseView) fileCap() int {
 }
 
 func (v *DatabaseView) Identity() graph.Identity { return v.IdentityValue }
+
+// SnapshotMeta reads the file index status once, without waiting for discovery.
+func (v *DatabaseView) SnapshotMeta(ctx context.Context) graph.SnapshotMeta {
+	if v.meta != nil {
+		return *v.meta
+	}
+	meta := graph.SnapshotMeta{}
+	if !v.PinnedAt.IsZero() {
+		meta.GeneratedAt = v.PinnedAt.UTC().Format(time.RFC3339)
+	}
+	if v.Catalog != nil {
+		status, err := v.Catalog.Trees.IndexStatus(ctx, v.Tools.Identity.ProjectID, sourcecatalog.Root{ID: v.Root.ID, Path: v.Root.Path})
+		if err == nil {
+			refreshing := status.Error == "" && (!status.Complete || status.Refreshing)
+			meta.Refreshing = &refreshing
+		}
+	}
+	v.meta = &meta
+	return meta
+}
+
+// HasGitRepository reports whether this root resides in a Git repository.
+func (v *DatabaseView) HasGitRepository(context.Context) bool {
+	_, ok := gitrepo.Discover(v.Root.Path)
+	return ok
+}
+
 func (v *DatabaseView) validateScope(ctx context.Context) error {
 	scope, err := v.Boundary.CompileReadScope(ctx, v.Root.Path, v.Tools.ProfileID())
 	if err != nil || scope.Key != v.Scope.Key {

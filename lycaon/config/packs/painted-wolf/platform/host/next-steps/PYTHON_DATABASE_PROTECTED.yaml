@@ -1,0 +1,11 @@
+steps:
+  - when: 'paintedwolf.database_python'
+    tool: python
+    args: {module: portablepython.help, args: ["sqlite3"]}
+    complete: true
+    say: "{% if load %}After {{ load }}, {% endif %}{{ call }} shows the sqlite3 connection for these databases."
+  - when: 'paintedwolf.database_discovery != ""'
+    program: ["sqlite3", "-readonly", "{{ paintedwolf.database_discovery }}", ".tables"]
+    operands: [2]
+    complete: true
+    say: "List the tables with {% if load %}{{ load }}, then {% endif %}{{ call }}."

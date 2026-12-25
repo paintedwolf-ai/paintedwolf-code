@@ -46,7 +46,7 @@ func TestPrepareViewGitOperationMountedBindingAndCopiedWorktreeDoubleIsolation(t
 	// and deactivating or revoking the mount binding fails closed with ErrMountedWorktreeUnavailable.
 	verifyLegitimatelyEmptyActiveMountedView(t, mgr, tmp, trunk)
 
-	// (c) Verify private Git metadata initialization and copied-worktree unit-test double / materialized seed isolation.
+	// (c) Verify private Git metadata initialization and copied-worktree unit-test double isolation.
 	// Note: newMountedViewWithManager uses populateCopiedWorktreeTestDouble (a unit-test double, not a kernel mount).
 	core := newMountedViewWithManager(t, mgr, "view-mounted", trunk)
 	wtDir, finish, managed, err := PrepareViewGitOperation(t.Context(), trunk, "worker-view-mounted")
@@ -78,17 +78,8 @@ func TestPrepareViewGitOperationMountedBindingAndCopiedWorktreeDoubleIsolation(t
 	_, err = exec.Run(t.Context(), ".", "commit", "-m", "worker mounted commit")
 	testutil.FailErr(t, "git commit", err)
 
-	// (d) Verify materialized mode (eagercopy) shares zero trunk inodes and protects trunk from in-place
-	// write/truncate/chmod.
-	matDir := filepath.Join(tmp, "materialized-wt")
-	_, err = mgr.InitializeMaterializedSeed(t.Context(), MaterializedSeedConfig{
-		ViewID: "view-mat", WorkerID: "worker-view-mat", TrunkDir: trunk, TargetDir: matDir,
-	})
-	testutil.FailErr(t, "InitializeMaterializedSeed", err)
-	assertInPlaceWriteAndChmodIsolated(t, trunk, matDir, "clean_042.txt")
-
 	trunkAfter := snapshotDirectoryTreeDigests(t, trunk)
-	assertDigestMapsEqual(t, "canonical trunk bytes and modes after copied-double and materialized in-place mutations", trunkBefore, trunkAfter)
+	assertDigestMapsEqual(t, "canonical trunk bytes and modes after copied-double in-place mutations", trunkBefore, trunkAfter)
 }
 
 func verifyAbsentAndMismatchedMountBindings(t *testing.T, mgr *Manager, tmp, trunk string) {
@@ -112,19 +103,6 @@ func verifyAbsentAndMismatchedMountBindings(t *testing.T, mgr *Manager, tmp, tru
 	otherTrunk := filepath.Join(tmp, "other-trunk")
 	testutil.FailErr(t, "mkdir otherTrunk", os.MkdirAll(otherTrunk, 0o755))
 
-	testutil.FailErr(t, "MountedClaim unbound", mgr.MountedClaim("view-unbound", "worker-unbound", "primary", trunk, unboundCore))
-	defer func() { _ = mgr.ReleaseView("view-unbound") }()
-
-	if _, _, _, uErr := PrepareViewGitOperation(t.Context(), trunk, "worker-unbound"); !errors.Is(uErr, ErrMountedWorktreeUnavailable) {
-		t.Fatalf("expected ErrMountedWorktreeUnavailable on unbound MountedClaim, got %v", uErr)
-	}
-	if bErr := mgr.BindMountedWorktree("view-unbound", candDir); !errors.Is(bErr, ErrMountedWorktreeUnavailable) {
-		t.Fatalf("expected ErrMountedWorktreeUnavailable when no MountedViewBinding is registered, got %v", bErr)
-	}
-	if cErr := mgr.MountedClaimWithWorktree("view-no-bind", "worker-no-bind", "primary", trunk, candDir, otherCore); !errors.Is(cErr, ErrMountedWorktreeUnavailable) {
-		t.Fatalf("expected ErrMountedWorktreeUnavailable on MountedClaimWithWorktree without binding, got %v", cErr)
-	}
-
 	validBase := MountedViewBinding{
 		ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary",
 		TrunkDir: trunk, MountPath: candDir, Mounted: true,
@@ -143,11 +121,9 @@ func verifyAbsentAndMismatchedMountBindings(t *testing.T, mgr *Manager, tmp, tru
 		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: candDir, Mounted: true, Core: unboundCore, MountID: "mnt-1", Active: false},
 		{ViewID: "view-unbound", WorkerID: "worker-unbound", RootID: "primary", TrunkDir: trunk, MountPath: candDir, Mounted: true, Core: unboundCore, MountID: "mnt-1", Active: true, IsActive: func() bool { return false }},
 	}
-	_ = validBase
+	testutil.FailErr(t, "claim the view", mgr.MountedClaimWithBinding(validBase))
+	defer func() { _ = mgr.ReleaseView("view-unbound") }()
 	for i, bad := range badBindings {
-		if err := mgr.BindMountedView(bad); !errors.Is(err, ErrMountedWorktreeUnavailable) {
-			t.Fatalf("case %d: expected ErrMountedWorktreeUnavailable from BindMountedView(%+v), got %v", i, bad, err)
-		}
 		if err := mgr.RegisterMountedViewBinding(bad); !errors.Is(err, ErrMountedWorktreeUnavailable) {
 			t.Fatalf("case %d: expected ErrMountedWorktreeUnavailable from RegisterMountedViewBinding(%+v), got %v", i, bad, err)
 		}
@@ -230,21 +206,12 @@ func TestTwoWorkersSharingTrunkIsolatedViewResolution(t *testing.T) {
 	fix := buildRichRepoFixture(t)
 	mgr := newTestManager(t, fix.tmpDir)
 
-	coreAlpha := newMountedViewWithManager(t, mgr, "view-alpha", fix.trunkDir)
+	_ = newMountedViewWithManager(t, mgr, "view-alpha", fix.trunkDir)
 	_ = newMountedViewWithManager(t, mgr, "view-beta", fix.trunkDir)
-
-	mountAlias := filepath.Join(fix.tmpDir, "mounted-alpha")
-	populateCopiedWorktreeTestDouble(t, fix.trunkDir, mountAlias)
-	testutil.FailErr(t, "RegisterMountedViewBinding", mgr.RegisterMountedViewBinding(MountedViewBinding{
-		ViewID: "view-alpha", WorkerID: "worker-view-alpha", RootID: "primary",
-		TrunkDir: fix.trunkDir, MountPath: mountAlias, Mounted: true,
-		Core: coreAlpha, MountID: "unit-mount-alpha-rebind", Active: true,
-	}))
-	testutil.FailErr(t, "BindMountedWorktree", mgr.BindMountedWorktree("view-alpha", mountAlias))
 
 	wtAlpha := viewWorktreeDir(mgr, "view-alpha")
 	wtBeta := viewWorktreeDir(mgr, "view-beta")
-	if wtAlpha != mountAlias || wtBeta == "" || wtAlpha == wtBeta {
+	if wtAlpha == "" || wtBeta == "" || wtAlpha == wtBeta {
 		t.Fatalf("expected distinct private worktree dirs, got alpha=%q beta=%q", wtAlpha, wtBeta)
 	}
 
@@ -256,14 +223,11 @@ func TestTwoWorkersSharingTrunkIsolatedViewResolution(t *testing.T) {
 		gotA, finA, okA, errA := PrepareViewGitOperation(t.Context(), fix.trunkDir, "worker-view-alpha")
 		testutil.FailErr(t, "PrepareViewGitOperation alpha", errA)
 		_ = finA()
-		gotM, finM, okM, errM := PrepareViewGitOperation(t.Context(), mountAlias, "worker-view-alpha")
-		testutil.FailErr(t, "PrepareViewGitOperation mountAlias", errM)
-		_ = finM()
 		gotB, finB, okB, errB := PrepareViewGitOperation(t.Context(), fix.trunkDir, "worker-view-beta")
 		testutil.FailErr(t, "PrepareViewGitOperation beta", errB)
 		_ = finB()
-		if !okA || gotA != wtAlpha || !okM || gotM != wtAlpha || !okB || gotB != wtBeta {
-			t.Fatalf("iter %d: cross-selected views: gotA=%q gotM=%q (want %q), gotB=%q (want %q)", i, gotA, gotM, wtAlpha, gotB, wtBeta)
+		if !okA || gotA != wtAlpha || !okB || gotB != wtBeta {
+			t.Fatalf("iter %d: cross-selected views: gotA=%q (want %q), gotB=%q (want %q)", i, gotA, wtAlpha, gotB, wtBeta)
 		}
 	}
 
@@ -444,7 +408,7 @@ func TestMountedDirectMutableGitCoherenceLockContentionAndStoreStockMetrics(t *t
 	// 1. Concurrent .lock (O_CREAT|O_EXCL) contention between privateGitDir and Core.
 	lockHostPath := filepath.Join(privGitDir, "index.lock")
 	testutil.FailErr(t, "host create index.lock", os.WriteFile(lockHostPath, []byte("host-lock"), 0o600))
-	if _, _, err := core.CreateFile(q(".git/index.lock"), 0o600, true); !errors.Is(err, os.ErrExist) {
+	if _, _, err := core.Open(q(".git/index.lock"), layeredfs.OpenReadWrite|layeredfs.OpenCreate|layeredfs.OpenExclusive, 0o600); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("expected os.ErrExist when host holds index.lock, got %v", err)
 	}
 	testutil.FailErr(t, "unlink index.lock via Core", core.Unlink(q(".git/index.lock"), false))
@@ -452,7 +416,7 @@ func TestMountedDirectMutableGitCoherenceLockContentionAndStoreStockMetrics(t *t
 		t.Fatalf("expected Core.Unlink to remove host index.lock immediately, got %v", sErr)
 	}
 
-	hLock, _, err := core.CreateFile(q(".git/index.lock"), 0o600, true)
+	hLock, _, err := core.Open(q(".git/index.lock"), layeredfs.OpenReadWrite|layeredfs.OpenCreate|layeredfs.OpenExclusive, 0o600)
 	testutil.FailErr(t, "Core CreateFile index.lock exclusive", err)
 	if _, oErr := os.OpenFile(lockHostPath, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600); !errors.Is(oErr, os.ErrExist) {
 		t.Fatalf("expected host O_CREAT|O_EXCL on index.lock to fail with os.ErrExist while Core holds it, got %v", oErr)
@@ -461,7 +425,7 @@ func TestMountedDirectMutableGitCoherenceLockContentionAndStoreStockMetrics(t *t
 	testutil.FailErr(t, "cleanup index.lock", core.Unlink(q(".git/index.lock"), false))
 
 	// 2. Open-handle read/write across .git rename (HEAD.lock -> HEAD).
-	hHeadLock, _, err := core.CreateFile(q(".git/HEAD.lock"), 0o644, true)
+	hHeadLock, _, err := core.Open(q(".git/HEAD.lock"), layeredfs.OpenReadWrite|layeredfs.OpenCreate|layeredfs.OpenExclusive, 0o644)
 	testutil.FailErr(t, "CreateFile HEAD.lock", err)
 	initialHeadPayload := []byte("ref: refs/heads/from-lock\n")
 	_, err = core.WriteHandle(hHeadLock, initialHeadPayload, 0)
@@ -470,7 +434,10 @@ func TestMountedDirectMutableGitCoherenceLockContentionAndStoreStockMetrics(t *t
 
 	// Write updated ref via the still-open handle after rename and read back via handle and host.
 	updatedHeadPayload := []byte("ref: refs/heads/main\n")
-	testutil.FailErr(t, "Truncate HEAD", func() error { _, e := core.Truncate(q(".git/HEAD"), 0); return e }())
+	testutil.FailErr(t, "Truncate HEAD", func() error {
+		_, e := core.SetAttr(q(".git/HEAD"), layeredfs.SetAttrRequest{Size: new(int64(0))})
+		return e
+	}())
 	_, err = core.WriteHandle(hHeadLock, updatedHeadPayload, 0)
 	testutil.FailErr(t, "WriteHandle after rename", err)
 	buf := make([]byte, len(updatedHeadPayload))

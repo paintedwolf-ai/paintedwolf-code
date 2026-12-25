@@ -77,7 +77,6 @@ type Deps struct {
 	Tasks            worker.WorkerTasks
 	WorkerWorkspaces *workerworkspace.Service
 	AttachmentStore  func(context.Context, string) (blobstore.Store, bool)
-	TryRunPromotion  func(context.Context, string)
 }
 
 type Handler struct {
@@ -278,7 +277,7 @@ func New(responses *httpio.Responder, background *taskgroup.Group, operations Op
 	// Editor publications share source path reservations.
 	deps.EditorDocuments.SetSourcePaths(deps.SourceMutations.Paths)
 
-	editor := editoradmin.New(responses, background, editoradmin.Dependencies{EditorClients: deps.EditorClients, EditorDocuments: deps.EditorDocuments, ProjectViews: deps.ProjectViews, Events: deps.Events, ManagedSecrets: deps.ManagedSecrets, MutationGate: deps.MutationGate, ProjectRegistry: deps.ProjectRegistry, SecretSpans: deps.SecretSpans, SessionStore: deps.SessionStore.Sessions, SourceLedger: deps.SourceLedger, TryRunPromotion: deps.TryRunPromotion})
+	editor := editoradmin.New(responses, background, editoradmin.Dependencies{EditorClients: deps.EditorClients, EditorDocuments: deps.EditorDocuments, ProjectViews: deps.ProjectViews, Events: deps.Events, ManagedSecrets: deps.ManagedSecrets, MutationGate: deps.MutationGate, ProjectRegistry: deps.ProjectRegistry, SecretSpans: deps.SecretSpans, SessionStore: deps.SessionStore.Sessions, SourceLedger: deps.SourceLedger})
 	sourceViews := &sourceViewService{}
 	sourceReaders := sourcecomparison.NewCache(nil)
 	warmupPolls := newWarmupClock()
@@ -320,6 +319,9 @@ func New(responses *httpio.Responder, background *taskgroup.Group, operations Op
 	h.Workspace.Watch = h.Watch
 	h.Editor.OnDocumentOpened = func(ctx context.Context, p *project.Project) {
 		h.Watch.ScheduleDegradedWatchRecovery(ctx, p)
+	}
+	if deps.ProjectViews != nil {
+		h.Editor.OnViewReplaced = newShownFiles(deps.EditorDocuments, deps.ProjectRegistry, deps.ProjectViews, background).refresh
 	}
 	h.Briefings = briefingadmin.New(responses, briefingadmin.Dependencies{EditorDocuments: deps.EditorDocuments, Briefings: deps.Briefings, ProjectRegistry: deps.ProjectRegistry, SessionStore: deps.SessionStore.Sessions, SourceLedger: deps.SourceLedger, WorkerWorkspaces: deps.WorkerWorkspaces})
 	return h

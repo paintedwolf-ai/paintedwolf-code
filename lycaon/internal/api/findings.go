@@ -29,5 +29,5 @@ func (s *Conversation) handleSessionFindings(w http.ResponseWriter, r *http.Requ
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	httpio.WriteJSON(w, http.StatusOK, findings.BuildDigestFromRows(rows, root))
+	httpio.WriteJSON(w, http.StatusOK, findings.BuildDigestFromRows(rows))
 }

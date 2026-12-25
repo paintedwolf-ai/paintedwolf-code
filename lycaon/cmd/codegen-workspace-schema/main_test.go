@@ -29,7 +29,9 @@ func TestReferenceFollowsItsSources(t *testing.T) {
 	testutil.FailErr(t, "read reference", err)
 	objects, err := schema.Objects()
 	testutil.FailErr(t, "objects", err)
-	for _, o := range objects {
+	records, err := schema.Records()
+	testutil.FailErr(t, "records", err)
+	for _, o := range append(objects, records...) {
 		if strings.Count(string(doc), "\n## "+o.Qualified()+"\n") != 1 || strings.Count(string(doc), "\n"+o.SQL+";\n") != 1 {
 			t.Errorf("missing or duplicate %s", o.Qualified())
 		}

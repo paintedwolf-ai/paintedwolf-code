@@ -62,6 +62,12 @@ WHERE id = ? RETURNING source_history_ordinal;
 -- name: LatestSourceOrdinal :one
 SELECT source_history_ordinal FROM projects WHERE id = ?;
 
+-- name: GetProjectSourceHistoryEpoch :one
+SELECT source_history_epoch FROM projects WHERE id = ?;
+
+-- name: SetProjectSourceHistoryEpoch :exec
+UPDATE projects SET source_history_epoch = ? WHERE id = ?;
+
 -- name: GetSourceOperationByKey :one
 SELECT id, project_id, branch_id, origin, cause, actor_label,
        session_id, job_id, turn, tool_call_id, tool_name, batch_id, operation_key,
@@ -186,6 +192,11 @@ SELECT project_id, branch_id, file_id, version_id, root_id,
 FROM source_branch_heads WHERE project_id = ? AND branch_id = ? AND root_id = ?
 ORDER BY path;
 
+-- name: ListSourcePresentFiles :many
+SELECT path FROM source_branch_heads
+WHERE project_id = ? AND branch_id = ? AND root_id = ? AND state = 'content'
+ORDER BY path;
+
 -- name: ListSourceBranchHeadsUnderPath :many
 WITH RECURSIVE location(id, rest) AS (
     SELECT root.id, CAST(sqlc.arg(parent_path) AS TEXT) || '/' FROM source_directories root
@@ -244,16 +255,31 @@ SELECT id, file_id, project_id, branch_id,
        capture_reason, capture_quality, created_ts, landing
 FROM source_versions WHERE id = ?;
 
+-- versions is a JSON array of version ids; one row per version whose bytes are stored.
+-- The joins keep this order, so each version is found by its id and not by its project.
+-- name: ListStoredSourceVersions :many
+WITH page AS (
+    SELECT CAST(sqlc.arg(versions) AS TEXT) AS versions
+), requested(id) AS (
+    SELECT CAST(entry.value AS TEXT) FROM page, json_each(page.versions) AS entry
+)
+SELECT v.id, v.root_id, v.path, object.storage_relpath
+FROM requested
+CROSS JOIN source_versions v ON v.id = requested.id
+CROSS JOIN source_blob_objects object ON object.sha256 = v.content_sha256
+WHERE v.project_id = sqlc.arg(project_id) AND v.state = 'content' AND v.capture_state = 'stored';
+
 -- name: InsertSourceEffect :exec
 INSERT INTO source_effects (
     id, project_id, operation_id, file_id, before_version_id, after_version_id,
-    root_id, path, from_root_id, from_path, op, entry_kind, ordinal,
-    walk_visible, created_ts
+    root_id, path, from_root_id, from_path, op, entry_kind, ordinal, epoch,
+    change_class, walk_visible, created_ts
 ) VALUES (
     sqlc.arg(id), sqlc.arg(project_id), sqlc.arg(operation_id), sqlc.arg(file_id),
     sqlc.narg(before_version_id), sqlc.arg(after_version_id), sqlc.arg(root_id),
     sqlc.arg(path), sqlc.arg(from_root_id), sqlc.arg(from_path), sqlc.arg(op),
-    sqlc.arg(entry_kind), sqlc.arg(ordinal), sqlc.arg(walk_visible), sqlc.arg(created_ts)
+    sqlc.arg(entry_kind), sqlc.arg(ordinal), sqlc.arg(epoch),
+    sqlc.arg(change_class), sqlc.arg(walk_visible), sqlc.arg(created_ts)
 );
 
 -- name: GetSourceEffect :one
@@ -1002,11 +1028,14 @@ SELECT id, project_id, kind, label, parent_id, session_id, turn,
        created_ordinal, created_ts FROM source_checkpoints
 WHERE project_id = ? AND kind = 'turn' AND session_id = ? AND turn = ?;
 
--- name: EarliestTurnCheckpointForSession :one
+-- SessionActivityStart is where a chat's own work starts: its first turn, or
+-- its creation (turn 0) when that turn's boundary was not recorded. A later turn
+-- stands in only for a chat that has neither.
+-- name: SessionActivityStart :one
 SELECT id, project_id, kind, label, parent_id, session_id, turn,
        created_ordinal, created_ts FROM source_checkpoints
-WHERE project_id = ? AND kind = 'turn' AND session_id = ?
-ORDER BY created_ordinal ASC, created_ts ASC LIMIT 1;
+WHERE project_id = ? AND session_id = ? AND session_id != ''
+ORDER BY turn != 1, turn, created_ordinal, created_ts LIMIT 1;
 
 -- name: UpdateNamedSourceCheckpointLabel :execrows
 UPDATE source_checkpoints SET label = ? WHERE id = ? AND project_id = ? AND kind = 'named';
