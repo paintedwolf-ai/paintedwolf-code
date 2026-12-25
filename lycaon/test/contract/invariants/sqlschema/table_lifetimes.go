@@ -124,13 +124,13 @@ var tableLifetimes = map[string]tableLifetime{
 
 	"invocation_program_revision_pins":         cascadeOwnedBy("invocation_program_executions"),
 	"invocation_program_revision_pin_segments": cascadeOwnedBy("invocation_program_executions"),
+	"invocation_program_publication_pages":     cascadeOwnedBy("invocation_program_publications"),
 
 	"artifact_refs":                   cascadeOwnedBy("artifacts"),
 	"artifacts":                       cascadeOwnedBy("projects"),
 	"assessment_scan_bindings":        cascadeOwnedBy("security_assessments"),
-	"invocation_programs":                  cascadeOwnedBy("invocation_receipts"),
-	"invocation_program_publications":      cascadeOwnedBy("invocation_programs"),
-	"invocation_program_publication_pages": cascadeOwnedBy("invocation_program_publications"),
+	"invocation_programs":             cascadeOwnedBy("invocation_receipts"),
+	"invocation_program_publications": cascadeOwnedBy("invocation_programs"),
 	"invocation_program_progress":     cascadeOwnedBy("invocation_programs"),
 	"invocation_program_sources":      cascadeOwnedBy("invocation_programs"),
 	"invocation_program_nodes":        cascadeOwnedBy("invocation_program_sources"),
