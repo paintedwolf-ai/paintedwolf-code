@@ -79,13 +79,8 @@ func (stubWatchKey) HostWatchKey(context.Context) ([]byte, error) {
 	return []byte("0123456789abcdef0123456789abcdef"), nil
 }
 
-func newTestWatchPort(t *testing.T, snap queryengine.EvalSnapshot) (*EngineWatchPort, *queryengine.Engine, *stubWatchEval) {
-	t.Helper()
-	database := testdbfixture.Open(t, "watches.db")
-	for _, id := range []string{"s1", "s-other"} {
-		testdbseed.InsertSession(t, database, id, testdbseed.DefaultProjectID)
-	}
-	cat := queryengine.NewRecordRelationsCatalog(queryengine.CatalogAdapterOptions{
+func testWatchCatalog() sqlshape.CatalogView {
+	return queryengine.NewRecordRelationsCatalog(queryengine.CatalogAdapterOptions{
 		Relations: []recordrelations.Relation{
 			{
 				Name:        "scan_findings",
@@ -106,13 +101,21 @@ func newTestWatchPort(t *testing.T, snap queryengine.EvalSnapshot) (*EngineWatch
 			},
 		},
 	})
+}
+
+func newTestWatchPort(t *testing.T, snap queryengine.EvalSnapshot) (*EngineWatchPort, *queryengine.Engine, *stubWatchEval) {
+	t.Helper()
+	database := testdbfixture.Open(t, "watches.db")
+	for _, id := range []string{"s1", "s-other"} {
+		testdbseed.InsertSession(t, database, id, testdbseed.DefaultProjectID)
+	}
 	eval := &stubWatchEval{snap: snap}
 	retained := queryengine.NewSQLRetainedBodyStore(database, nil, nil)
 	store := queryengine.NewSQLStoreWithRetained(database, retained)
 	arbiter := queryengine.NewSQLDeliveryArbiter(database, retained, nil)
 	eng := queryengine.NewEngine(queryengine.Config{
 		BootID:      "boot-cmd",
-		Catalog:     cat,
+		Catalog:     testWatchCatalog(),
 		Evaluator:   eval,
 		KeyProvider: stubWatchKey{},
 		Store:       store,

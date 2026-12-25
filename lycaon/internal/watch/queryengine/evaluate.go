@@ -828,6 +828,7 @@ func (e *Engine) handleSQLError(ctx context.Context, sub *Subscription) bool {
 func (e *Engine) terminateLocked(sub *Subscription, reason TerminalReason) {
 	sub.end(reason)
 	e.unscheduleLocked(sub.WatchID)
+	e.lookAgain(sub.Handle)
 }
 
 func (e *Engine) updateDueTime(sub *Subscription, snap EvalSnapshot) {

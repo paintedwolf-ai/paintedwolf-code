@@ -92,7 +92,7 @@ func (a *idempotentArbiter) OnRelease(func(string)) {}
 
 func (a *idempotentArbiter) TakeBack(string) bool { return true }
 
-func (a *idempotentArbiter) Ended(string) {}
+func (a *idempotentArbiter) LookAgain(string) {}
 
 func (a *idempotentArbiter) Present(_ context.Context, reservationID string, env DeliveryEnvelope) error {
 	a.mu.Lock()

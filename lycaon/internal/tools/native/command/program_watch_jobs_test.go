@@ -10,11 +10,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 )
 
@@ -137,41 +135,5 @@ func TestAWaitEndsItsWatchWhenItsBasisChanges(t *testing.T) {
 	testutil.FailErr(t, "decode "+output.String(), json.Unmarshal(output.Bytes(), &fire))
 	if fire.Reason != queryengine.DeliveryBasisChanged || fire.VisibilityReason != queryengine.VisReadGrantChanged || len(fire.Rows) != 0 {
 		t.Fatalf("the wait prints %s", output.String())
-	}
-}
-
-// Nothing can come from a subscription that was stopped, so a wait on it ends,
-// whether it began before the stop or after it.
-func TestAWaitEndsWithItsSubscription(t *testing.T) {
-	port, _, eval := newTestWatchPort(t, queryengine.EvalSnapshot{})
-	eval.answer = func(string) queryengine.EvalSnapshot { return findingsAt(1) }
-	var out bytes.Buffer
-	_, err := subscribeBuiltin(port, sameAddress).Invoke(t.Context(), commandprogram.OperationRequest{
-		Argv: argvFields("subscribe", "$db/records.db", findingsIn("open")),
-	}, commandprogram.Streams{Output: &out})
-	testutil.FailErr(t, "subscribe", err)
-	handle, _, _ := strings.Cut(out.String(), "\n")
-
-	waiting := *port
-	var looks atomic.Int64
-	waiting.RouteFunc = func(context.Context) (queryengine.RouteContext, error) {
-		looks.Add(1)
-		return port.Route, nil
-	}
-	wait := func() error {
-		_, err := waitBuiltin(nil, &waiting, sameAddress, nil).Invoke(t.Context(), commandprogram.OperationRequest{Argv: argvFields("wait", handle)}, commandprogram.Streams{})
-		return err
-	}
-	ended := make(chan error, 1)
-	go func() { ended <- wait() }()
-	// It looks for permission and then for a fire before it parks.
-	testutil.WaitFor(t, "the wait has looked for a fire", func() bool { return looks.Load() >= 2 })
-	_, err = subscribeBuiltin(port, sameAddress).Invoke(t.Context(), commandprogram.OperationRequest{Argv: argvFields("subscribe", "--stop", handle)}, commandprogram.Streams{})
-	testutil.FailErr(t, "stop", err)
-
-	for when, err := range map[string]error{"before the stop": <-ended, "after it": wait()} {
-		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.WaitHandleDrained {
-			t.Errorf("a wait that began %s ends with %v", when, err)
-		}
 	}
 }

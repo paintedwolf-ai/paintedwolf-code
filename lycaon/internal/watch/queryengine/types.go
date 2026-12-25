@@ -341,8 +341,10 @@ type PresentationArbiter interface {
 	// TakeBack forgets an offer that is withdrawn. It returns false while a wait
 	// holds the fire.
 	TakeBack(reservationID string) bool
-	// Ended tells the waits on handle that its subscription ended without a notice.
-	Ended(handle string)
+	// LookAgain wakes the waits on handle: its subscription ended or a fire was
+	// withdrawn, so nothing may be left to wait for. It takes no lock that is held
+	// while the engine or the store is called.
+	LookAgain(handle string)
 	// OnRelease adds what runs when a wait of a session is done with a fire.
 	OnRelease(func(sessionID string))
 }

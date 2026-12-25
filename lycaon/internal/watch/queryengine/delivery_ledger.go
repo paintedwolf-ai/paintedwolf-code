@@ -27,12 +27,14 @@ type SQLDeliveryArbiter struct {
 	// released are told which session's wait is done with a fire.
 	released []func(sessionID string)
 
-	mu        sync.Mutex
-	nextToken int64
-	waiters   map[string]map[int64]chan struct{}
-	reserved  map[string]bool
+	mu       sync.Mutex
+	reserved map[string]bool
 	// unstored holds the fires whose rows may not be written to disk.
 	unstored map[string]DeliveryEnvelope
+
+	waitersMu sync.Mutex
+	nextToken int64
+	waiters   map[string]map[int64]chan struct{}
 }
 
 var _ PresentationArbiter = (*SQLDeliveryArbiter)(nil)
@@ -86,7 +88,7 @@ func (a *SQLDeliveryArbiter) Present(ctx context.Context, reservationID string, 
 	if a.onEffect != nil {
 		a.onEffect(env)
 	}
-	a.wake(env.Handle)
+	a.LookAgain(env.Handle)
 	return nil
 }
 
@@ -198,8 +200,8 @@ func (a *SQLDeliveryArbiter) ForgetSession(sessionID string) {
 // on one handle coexist; cancel removes only this one.
 func (a *SQLDeliveryArbiter) RegisterWaiter(handle string) (<-chan struct{}, func()) {
 	ch := make(chan struct{}, 1)
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.waitersMu.Lock()
+	defer a.waitersMu.Unlock()
 	a.nextToken++
 	token := a.nextToken
 	if a.waiters[handle] == nil {
@@ -207,8 +209,8 @@ func (a *SQLDeliveryArbiter) RegisterWaiter(handle string) (<-chan struct{}, fun
 	}
 	a.waiters[handle][token] = ch
 	return ch, func() {
-		a.mu.Lock()
-		defer a.mu.Unlock()
+		a.waitersMu.Lock()
+		defer a.waitersMu.Unlock()
 		delete(a.waiters[handle], token)
 		if len(a.waiters[handle]) == 0 {
 			delete(a.waiters, handle)
@@ -216,26 +218,27 @@ func (a *SQLDeliveryArbiter) RegisterWaiter(handle string) (<-chan struct{}, fun
 	}
 }
 
-// Ended tells the waits on handle that its subscription ended without a notice.
-func (a *SQLDeliveryArbiter) Ended(handle string) { a.wake(handle) }
-
 // Drained reports whether the subscription that caller has under handle ended
 // and owes nothing more. A subscription ends in the transaction of its last
-// fire, so one read decides.
+// fire, so one read decides. ErrAuthorityUnavailable says that caller has none,
+// also once its session was deleted.
 func (a *SQLDeliveryArbiter) Drained(ctx context.Context, handle string, caller RouteContext) (drained bool, err error) {
 	err = a.db.QueryRowContext(ctx, `
-SELECT EXISTS (
-    SELECT 1 FROM watch_query_subscriptions
-    WHERE handle = ?1 AND session_id = ?2 AND owner_id = ?3 AND state = 'terminal'
-) AND NOT EXISTS (
-    SELECT 1 FROM watch_query_deliveries WHERE handle = ?1 AND session_id = ?2 AND shown_at IS NULL
-)`, handle, caller.SessionID, caller.OwnerID).Scan(&drained)
+SELECT state = 'terminal' AND NOT EXISTS (
+    SELECT 1 FROM watch_query_deliveries fire WHERE fire.watch_id = sub.watch_id AND fire.shown_at IS NULL
+)
+FROM watch_query_subscriptions sub
+WHERE handle = ?1 AND session_id = ?2 AND owner_id = ?3`, handle, caller.SessionID, caller.OwnerID).Scan(&drained)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrAuthorityUnavailable
+	}
 	return drained, err
 }
 
-func (a *SQLDeliveryArbiter) wake(handle string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+// LookAgain wakes the waits on handle.
+func (a *SQLDeliveryArbiter) LookAgain(handle string) {
+	a.waitersMu.Lock()
+	defer a.waitersMu.Unlock()
 	for _, ch := range a.waiters[handle] {
 		select {
 		case ch <- struct{}{}:
@@ -326,7 +329,7 @@ func (a *SQLDeliveryArbiter) release(ctx context.Context, id, handle, sessionID 
 	if !held {
 		return
 	}
-	a.wake(handle)
+	a.LookAgain(handle)
 	for _, released := range a.released {
 		released(sessionID)
 	}

@@ -41,6 +41,8 @@ func (f *fireFixture) OnRelease(released func(string)) { f.arbiter.OnRelease(rel
 
 func (f *fireFixture) TakeBack(id string) bool { return f.arbiter.TakeBack(id) }
 
+func (f *fireFixture) LookAgain(handle string) { f.arbiter.LookAgain(handle) }
+
 func newFireFixture(t *testing.T) *fireFixture {
 	t.Helper()
 	sessions := storetest.New(t, testdbseed.DefaultProjectID)

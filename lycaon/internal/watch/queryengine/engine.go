@@ -510,6 +510,14 @@ func (e *Engine) forgetLocked(sub *Subscription) {
 	if sub.InvocationID != "" {
 		delete(e.byInvocation, invocationKey(sub.Route.SessionID, sub.InvocationID))
 	}
+	e.lookAgain(sub.Handle)
+}
+
+// lookAgain has the waits on handle ask whether anything is left to wait for.
+func (e *Engine) lookAgain(handle string) {
+	if e.arbiter != nil {
+		e.arbiter.LookAgain(handle)
+	}
 }
 
 // ForgetSession drops the subscriptions of a deleted session.
@@ -567,9 +575,6 @@ func (e *Engine) Cancel(ctx context.Context, watchID string) error {
 	e.mu.Lock()
 	e.terminateLocked(sub, TerminalCanceled)
 	e.mu.Unlock()
-	if e.arbiter != nil {
-		e.arbiter.Ended(sub.Handle)
-	}
 	e.collectAgain(sub.Route.SessionID)
 	return nil
 }

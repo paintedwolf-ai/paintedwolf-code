@@ -275,7 +275,11 @@ func (e *Engine) withdraw(ctx context.Context, env DeliveryEnvelope) error {
 	if err := e.dropRows(ctx, env); err != nil {
 		return err
 	}
-	return e.settle(ctx, env)
+	if err := e.settle(ctx, env); err != nil {
+		return err
+	}
+	e.lookAgain(env.Handle)
+	return nil
 }
 
 // settle records that the engine is done with a fire. A fire offered to its
