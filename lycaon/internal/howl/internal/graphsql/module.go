@@ -20,12 +20,11 @@ import (
 
 // Module and its cursors run on one pinned SQLite connection.
 type Module struct {
-	declarations uint64
-	objects      map[string]schema.Object
-	aliases      map[string]*scope
-	statement    context.Context
-	scans        map[tableKey]*scan
-	work         Work
+	objects   map[string]schema.Object
+	aliases   map[string]*scope
+	statement context.Context
+	scans     map[tableKey]*scan
+	work      Work
 }
 type scope struct {
 	budget relation.Budget
@@ -164,7 +163,8 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 			return relation.Snapshot{}, err
 		}
 	}
-	if rows, ok := snapshot.Tables["snapshot"]; ok && (len(rows) != 1 || rows[0][0] != int64(relation.SchemaVersion) || rows[0][1] != snapshot.ID) {
+	metadata := m.objects["snapshot"]
+	if rows, ok := snapshot.Tables["snapshot"]; ok && (len(rows) != 1 || rows[0][metadata.Position("schema_version")] != int64(relation.SchemaVersion) || rows[0][metadata.Position("snapshot_id")] != snapshot.ID) {
 		return relation.Snapshot{}, errors.New("invalid snapshot metadata")
 	}
 	for _, name := range names {
@@ -198,12 +198,8 @@ func (m *Module) Connect(c vtab.Context, args []string) (vtab.Table, error) {
 	if err := c.Config(lib.SQLITE_VTAB_INNOCUOUS); err != nil {
 		return nil, err
 	}
-	m.declarations++
 	if err := c.Declare(o.SQL); err != nil {
 		return nil, err
 	}
 	return &table{m, tableKey{args[1], o.Name}, o}, nil
 }
-
-// Declarations counts calls into SQLite's virtual schema parser.
-func (m *Module) Declarations() uint64 { return m.declarations }

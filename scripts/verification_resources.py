@@ -105,12 +105,31 @@ def bounded_environment(environment, workers):
     return env
 
 
-EXCLUSIVE = {"locks": ["*"], "shared_locks": [], "workers": "all"}
+def allocation(locks, workers, shared_locks=()):
+    return {"locks": locks, "shared_locks": list(shared_locks), "workers": workers}
+
+
+EXCLUSIVE = allocation(["*"], "all")
+
+
+def allocated_resources(entry, *, workers=None):
+    """Project the grant without scheduling hints or custody metadata."""
+    return allocation(entry["locks"], entry["workers"] if workers is None else workers,
+                      entry.get("shared_locks", ()))
+
+
+def inherited_resources(entry):
+    """Only the parent's live grant can bound a nested execution."""
+    if (not isinstance(entry, dict) or not isinstance(entry.get("locks"), list)
+            or not isinstance(entry.get("shared_locks", []), list)
+            or type(entry.get("workers")) is not int or entry["workers"] < 1):
+        raise ValueError("missing parent custody admission metadata")
+    return allocated_resources(entry)
 
 
 def admission_identity(entry):
     """Only the resource requirements identify interchangeable admissions."""
-    identity = {key: entry[key] for key in ("locks", "shared_locks", "workers")}
+    identity = allocated_resources(entry)
     if "floor" in entry:
         identity["floor"] = entry["floor"]
     return identity
@@ -160,8 +179,8 @@ def combine(specs):
     shared = [lock for lock in locks
               if all(lock in spec.get("shared_locks", []) for spec in specs if lock in spec["locks"])]
     limit = capacity()
-    combined = {"locks": locks, "shared_locks": shared,
-                "workers": max((demand(spec, limit) for spec in specs), default=limit)}
+    workers = max((demand(spec, limit) for spec in specs), default=limit)
+    combined = allocation(locks, workers, shared)
     progress = next((spec["progress"] for spec in specs if "progress" in spec), None)
     if progress is not None:
         combined["progress"] = progress
@@ -367,9 +386,8 @@ class Reservation:
         profile_demand = demand(spec, requested)
         self.entry = {"ticket": f"{created:020d}-{uuid.uuid4().hex}",
                       "order": created if order is None else order, "batch": batch,
-                      "name": name, "locks": spec["locks"], "workers": profile_demand,
+                      "name": name, **allocated_resources(spec, workers=profile_demand),
                       "requested_max": profile_demand,
-                      "shared_locks": spec.get("shared_locks", []),
                       "estimate": None if name == "thinmint" else estimate(read_history(queue), name),
                       "state": "queued", "pid": os.getpid(), "owner_identity": owner_identity(os.getpid())}
         if flexible and "floor" in spec:

@@ -35,11 +35,6 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/workerrecords/dispositions.go:AccountResult", Reason: "marks one result accounted; the roster reads dispositions on each request and no event payload carries one"},
 	{Key: "internal/workerrecords/dispositions.go:SetChange", Reason: "records a result's change state; the roster reads dispositions on each request and no event payload carries one"},
 
-	// CancelJob stores its receipt beside the job it announces; these receipts
-	// stand alone and only answer a replay or a restart.
-	{Key: "internal/workerrecords/store.go:run", Reason: "stores the receipt a retried worker operation is answered from; no event payload carries a receipt"},
-	{Key: "internal/workerrecords/batch_abort.go:RecordBatchAbortIntent", Reason: "links each worker to the batch abort a restarted host must finish; the jobs announce their own cancellation"},
-
 	// Path reservations.
 	{Key: "internal/call/sql_store.go:InsertReservation", Reason: "records one path reservation; reservations are coordination state that worker promotion releases in its own transaction"},
 	{Key: "internal/call/sql_store.go:DeleteReservation", Reason: "releases one path reservation"},

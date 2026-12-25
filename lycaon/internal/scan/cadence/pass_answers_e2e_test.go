@@ -50,15 +50,15 @@ func newPassFixture(t *testing.T, scanners map[string][]string) *passFixture {
 	f := &passFixture{svc: svc, store: store, paths: map[string]string{},
 		registry: &projectScanners{MockRegistry: defaultTestRegistry(), byPath: map[string][]string{}}}
 	svc.Registry = f.registry
-	identity := func(path string) (scanbase.RequiredRoot, bool) {
+	svc.RootVisible = func(context.Context, string, string) (bool, error) { return true, nil }
+	svc.RootIdentity = func(_ context.Context, _, path string) (scanbase.RequiredRoot, bool, error) {
 		for rootID, cp := range f.paths {
 			if cp == path {
-				return scanbase.RequiredRoot{RootID: rootID, Incarnation: "inc-" + rootID, ProjectID: passProject}, true
+				return scanbase.RequiredRoot{RootID: rootID, Incarnation: "inc-" + rootID, ProjectID: passProject}, true, nil
 			}
 		}
-		return scanbase.RequiredRoot{}, false
+		return scanbase.RequiredRoot{}, false, nil
 	}
-	svc.RootIdentity = func(_ context.Context, _, path string) (scanbase.RequiredRoot, bool) { return identity(path) }
 	for rootID, ids := range scanners {
 		dir := t.TempDir()
 		seedNonEmptyProject(t, dir)
@@ -125,10 +125,6 @@ func (f *passFixture) gate(t *testing.T) api.WorkflowRunObligation {
 		Reads: f.store.Reads, Passes: f.store.FullPasses, ReconcileProofs: f.svc.ReconcilePassRootProofs,
 		Params: func(context.Context, string, string, string) (map[string]any, error) {
 			return map[string]any{"full": true, "gate": "complete"}, nil
-		},
-		RootForPath: func(ctx context.Context, path string) (string, bool) {
-			root, ok := f.svc.RootIdentity(ctx, "", path)
-			return root.RootID, ok
 		},
 		Runs: func(_ context.Context, runID string) (*api.WorkflowRun, error) {
 			return &api.WorkflowRun{ID: runID, SessionID: passSession}, nil

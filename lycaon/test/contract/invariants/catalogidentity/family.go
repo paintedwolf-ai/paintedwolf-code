@@ -23,6 +23,15 @@ var Family = invariants.Family{Name: "catalog-identity", Invariants: []invariant
 		},
 		Check: programSelectorIsDeclaredNotInferred,
 	},
+	{
+		Name: "session-database-command-is-declared",
+		Anchors: []invariants.Anchor{
+			invariants.Dir("lycaon/config/packs/painted-wolf/platform/tools/command-language-v1"),
+			invariants.Decl("internal/toolcontract", "LanguageCatalog.SessionDatabaseCommand"),
+			invariants.Func("internal/toolcontract", "BuildCommandReach"),
+		},
+		Check: sessionDatabaseCommandIsDeclared,
+	},
 }}
 
 // In the shipped catalog exactly one command declares
@@ -37,6 +46,47 @@ func programSelectorIsDeclaredNotInferred(r *invariants.Run) {
 	language, err := toolcontract.LanguageV1()
 	r.Must(err)
 	checkLanguage(r, language)
+}
+
+// In the shipped catalog exactly one command declares session_databases.
+// Moving the declaration to any other command moves the reach tables' answer
+// with it, and a second declaration is refused by validation and by the reach
+// tables.
+func sessionDatabaseCommandIsDeclared(r *invariants.Run) {
+	language, err := toolcontract.LanguageV1()
+	r.Must(err)
+	r.Expect(len(language.Commands), "catalog commands")
+	declared := slices.IndexFunc(language.Commands, func(spec toolcontract.CommandSpecification) bool { return spec.SessionDatabases })
+	if declared < 0 {
+		r.Report("no command declares session_databases")
+		return
+	}
+	for i, spec := range language.Commands {
+		if got := toolcontract.IsSessionDatabaseCommand(spec.Name); got != (i == declared) {
+			r.Report("%q is the session database command: %v", spec.Name, got)
+		}
+		if i == declared {
+			continue
+		}
+		changed := withCommands(language)
+		changed.Commands[i].SessionDatabases = true
+		if changed.ValidateDeclarations() == nil {
+			r.Report("a second session database command %q validates", spec.Name)
+		}
+		var refusal *toolcontract.CommandReachCatalogError
+		if _, err := toolcontract.BuildCommandReach(changed); !errors.As(err, &refusal) {
+			r.Report("a second session database command %q builds reach tables: %v", spec.Name, err)
+		}
+		changed.Commands[declared].SessionDatabases = false
+		reach, err := toolcontract.BuildCommandReach(changed)
+		if err != nil {
+			r.Report("moving session_databases to %q refuses reach: %v", spec.Name, err)
+			continue
+		}
+		if got := reach.SessionDatabaseCommand(); got != spec.Name {
+			r.Report("session_databases moved to %q but reach names %q", spec.Name, got)
+		}
+	}
 }
 
 func checkLanguage(r *invariants.Run, language toolcontract.LanguageCatalog) {

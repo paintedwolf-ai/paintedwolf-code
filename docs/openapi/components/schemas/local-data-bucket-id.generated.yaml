@@ -4,7 +4,7 @@ components:
   schemas:
     LocalDataBucketId:
       type: string
-      description: Closed set of rebuildable local-data bucket ids.
+      description: Closed set of storage groups a person can measure and clear.
       enum:
         - web_index
         - source_observations
@@ -19,3 +19,4 @@ components:
         - scan_scratch
         - worker_branches
         - session_scratch
+        - investigations

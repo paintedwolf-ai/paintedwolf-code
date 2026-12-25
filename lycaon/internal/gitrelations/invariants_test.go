@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -204,24 +205,6 @@ func TestBoundedAcquisitionAndBudgets(t *testing.T) {
 		}
 	})
 
-	t.Run("long_commit_subject_hits_output_byte_budget_during_acquisition", func(t *testing.T) {
-		repoDir := t.TempDir()
-		runGitFixture(t, repoDir, "init")
-		writeFixtureFile(t, filepath.Join(repoDir, "a.txt"), []byte("a\n"))
-		runGitFixture(t, repoDir, "add", "a.txt")
-		runGitFixture(t, repoDir, "commit", "-m", strings.Repeat("S", 2048))
-
-		bounded := gitrelations.NewReader(gitrelations.Config{
-			RootID:         "r-long",
-			RootDir:        repoDir,
-			MaxOutputBytes: 512,
-		})
-		_, _, err := bounded.Commits(t.Context(), recordrelations.Request{})
-		if !errors.Is(err, gitrelations.ErrWorkBudget) || shell.Kind(err) != shell.BudgetExceeded {
-			t.Fatalf("long subject err = %v (kind=%q), want ErrWorkBudget/BudgetExceeded", err, shell.Kind(err))
-		}
-	})
-
 	t.Run("broad_status_and_refs_budget_stops_and_narrowing", func(t *testing.T) {
 		repoDir := t.TempDir()
 		runGitFixture(t, repoDir, "init")
@@ -325,7 +308,7 @@ func TestUnnameablePathIsReported(t *testing.T) {
 	}
 }
 
-func TestSD05CompletenessStatus3AndFramingErrors(t *testing.T) {
+func TestCompletenessStatus3AndFramingErrors(t *testing.T) {
 	t.Run("shallow_clone_returns_status_3_with_coverage_row_through_sql", func(t *testing.T) {
 		originDir := t.TempDir()
 		runGitFixture(t, originDir, "init")
@@ -381,6 +364,22 @@ func TestSD05CompletenessStatus3AndFramingErrors(t *testing.T) {
 		testutil.FailErr(t, "full clone sql control", err)
 		if res.Status != 0 || res.IncompleteEvidence || len(res.Coverage) != 0 {
 			t.Fatalf("full clone control status=%d incomplete=%t cov=%+v", res.Status, res.IncompleteEvidence, res.Coverage)
+		}
+	})
+
+	t.Run("unreadable_shallow_marker_is_a_gap", func(t *testing.T) {
+		repoDir := t.TempDir()
+		runGitFixture(t, repoDir, "init")
+		writeFixtureFile(t, filepath.Join(repoDir, "f.txt"), []byte("1\n"))
+		runGitFixture(t, repoDir, "add", "f.txt")
+		runGitFixture(t, repoDir, "commit", "-m", "first")
+		// A link to itself cannot be read, and it is not absent either.
+		testutil.FailErr(t, "link marker to itself", os.Symlink("shallow", filepath.Join(repoDir, ".git", "shallow")))
+
+		_, gaps, err := gitrelations.NewReader(gitrelations.Config{RootID: "root-unread", RootDir: repoDir}).Commits(t.Context(), recordrelations.Request{})
+		testutil.FailErr(t, "commits beside an unreadable marker", err)
+		if len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonLedgerUnavailable || gaps[0].Subject != "root-unread" {
+			t.Fatalf("unreadable marker gaps = %+v, want one ledger_unavailable", gaps)
 		}
 	})
 

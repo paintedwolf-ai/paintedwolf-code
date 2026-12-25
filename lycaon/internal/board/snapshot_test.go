@@ -429,14 +429,14 @@ func TestSnapshotBuilderBuildEnrichesActiveReservations(t *testing.T) {
 	b := &SnapshotBuilder{
 		Tasks: queueReads,
 		Repo:  repotest.NewProvider(t),
-		ActiveReservations: func(sessionID string) []api.BoardReservationEntry {
+		ActiveReservations: func(_ context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
 			if sessionID != "sess-1" {
-				return nil
+				return nil, nil
 			}
 			return []api.BoardReservationEntry{{
 				Path:  "pkg/foo.go",
 				JobID: "job-a",
-			}}
+			}}, nil
 		},
 	}
 	snap, err := b.Build(ctx, testdbseed.DefaultProjectID, dir, "sess-1", api.BoardDetailLevelCompact, nil)

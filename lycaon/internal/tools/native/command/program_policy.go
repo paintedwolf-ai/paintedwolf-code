@@ -81,10 +81,14 @@ func checkPhysicalTargets(paths *projectpaths.ProgramPaths, targets []commandpro
 	return nil
 }
 
-// DeviceOperand preserves ordinary SQLite's external identity and permissions.
+// DeviceOperand preserves an ordinary database file's external identity and permissions.
 // Unsupported switches cannot turn a protected operand into an external argv.
 func (d *ProgramDispatcher) DeviceOperand(spec toolcontract.CommandSpecification, fields commandprogram.Fields) bool {
-	if spec.Name != "sqlite3" || len(fields) == 0 || missingDatabaseNamespace(fields[1:]) {
+	if !spec.SessionDatabases || len(fields) == 0 || missingDatabaseNamespace(fields[1:]) {
+		return false
+	}
+	// Help names no database, so the command's own catalog answers it.
+	if bound, err := d.binder.Bind(spec, fields); err == nil && bound.Help {
 		return false
 	}
 	_, device := projectpaths.DeviceDatabaseOperand(d.paths, fields.Values()[1:])

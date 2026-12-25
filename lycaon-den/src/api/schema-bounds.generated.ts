@@ -2,6 +2,15 @@
 
 /** Declared JSON Schema bounds of the schemas marked x-export-bounds, by schema and property. */
 export const SCHEMA_BOUNDS = {
+  InvestigationTransfer: {
+    digest: { minLength: 64, maxLength: 64 },
+    destination: { minLength: 1, maxLength: 256 },
+  },
+  DatabaseArchiveRequest: {
+    table: { maxLength: 256 },
+    digest: { maxLength: 64 },
+    image: { maxLength: 11184812 },
+  },
   WatchCalendarSchedule: {
     days: { minItems: 1, maxItems: 7 },
     times: { minItems: 1, maxItems: 8 },

@@ -417,7 +417,7 @@ func runWorkerInjectRenders(
 			{Repo: api.RepoBrief{Languages: []string{"Go"}, FileCount: 12, Layout: api.RepoLayout{Files: []string{"main.go"}}}},
 			scanLimitedBoard(),
 		} {
-			bText, err := inject.RenderWorkerBoardInject(ctx, injRenderer, scanBoardReader(wr.auth.Reader), "wsess", snap, packboard.InjectScopeFull, true, false, now)
+			bText, err := inject.RenderWorkerBoardInject(ctx, injRenderer, folderReader(wr.auth.Reader), "wsess", snap, packboard.InjectScopeFull, true, false, now)
 			if err != nil {
 				return err
 			}
@@ -434,14 +434,16 @@ func runWorkerInjectRenders(
 			if lIdx > 0 && !firstOfReader[idx] {
 				continue
 			}
-			legText, lErr := inject.RenderWorkerLegInject(ctx, injRenderer, wr.auth.Reader, "wsess", lc)
-			if lErr != nil {
-				return lErr
-			}
-			if legText != "" {
-				sum.WorkerArtifactCount++
-				viols := checkClaimsOnce(s, fmt.Sprintf("worker/leg[%d] (%s)", lIdx, wr.ws.ID), legText, wr.auth, wr.ws.ParentSessionMode, wr.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
-				sum.Violations = append(sum.Violations, viols...)
+			for folders, reader := range []prompts.Reader{wr.auth.Reader, folderReader(wr.auth.Reader)} {
+				legText, lErr := inject.RenderWorkerLegInject(ctx, injRenderer, reader, "wsess", lc)
+				if lErr != nil {
+					return lErr
+				}
+				if legText != "" {
+					sum.WorkerArtifactCount++
+					viols := checkClaimsOnce(s, fmt.Sprintf("worker/leg[%d] folders=%d (%s)", lIdx, folders, wr.ws.ID), legText, wr.auth, wr.ws.ParentSessionMode, wr.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
+					sum.Violations = append(sum.Violations, viols...)
+				}
 			}
 		}
 
@@ -483,9 +485,10 @@ func workerLegContexts(offered []string) []inject.WorkerLegContext {
 			ViewKind:       "materialized",
 		},
 		{
-			RequiresIsolation: false,
-			ReviewHandle:      "rev-2",
-			ViewKind:          "mounted",
+			RequiresIsolation:   false,
+			ReservedPathsUnread: true,
+			ReviewHandle:        "rev-2",
+			ViewKind:            "mounted",
 		},
 	}
 }

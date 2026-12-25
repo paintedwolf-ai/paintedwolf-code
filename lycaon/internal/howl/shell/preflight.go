@@ -23,13 +23,13 @@ type askGroup struct {
 	rels  []recordrelations.Name
 }
 
-func (d *askDemand) add(records *recordsql.Module, p *admit.Plan) {
+func (d *askDemand) add(records *recordsql.Module, policy admit.Policy, p *admit.Plan) {
 	for obj := range p.Reads {
 		reach := records.Reach(strings.ToLower(obj.DB))
 		if reach == nil {
 			continue
 		}
-		meta, ok := recordrelations.Lookup(obj.Name)
+		meta, ok := policy.Record(obj.DB, obj.Name)
 		if !ok || !reach.NeedsApproval(meta.Kind) {
 			continue
 		}
@@ -47,8 +47,9 @@ func (d *askDemand) add(records *recordsql.Module, p *admit.Plan) {
 	}
 }
 
-// check asks before any backing reader runs.
-func (d *askDemand) check(ctx context.Context) error {
+// request asks for every approval. The caller holds no transaction and spends no
+// statement time.
+func (d *askDemand) request(ctx context.Context) error {
 	for _, reach := range d.order {
 		if err := reach.CheckAskScope(ctx, d.groups[reach].kinds, d.groups[reach].rels); err != nil {
 			return err
@@ -59,35 +60,78 @@ func (d *askDemand) check(ctx context.Context) error {
 
 var errPreflightStop = errors.New("preflight stop")
 
-// preflight plans an invocation's statements without running them.
+// preflight plans an invocation's statements without running them, skipping
+// the ones that already ran.
 type preflight struct {
 	s       *session
+	ran     int
 	ask     askDemand
 	planned int
 }
 
-// preflightAsk asks once, before the first statement runs, for every approval
-// the reachable statements are known to need. It shares execution's statement
-// limit, lease check, meter and side-effect-free validation, so a statement
-// that would be unreachable or refused never prompts.
-func preflightAsk(ctx context.Context, s *session, scripts []string) error {
-	if !s.records.HasAnyAsk() {
+// askAhead requests every approval that the statement about to run and the
+// ones after it are known to need. A plan ends at an ATTACH and at a statement
+// that needs an object the script has yet to create, so the first statement
+// past the plan starts another. Inside a transaction nothing is asked, because
+// the wait would hold its locks.
+//
+// Planning shares execution's statement limit, lease check, meter and
+// side-effect-free validation, so a statement that would be unreachable or
+// refused never prompts.
+func (s *session) askAhead(ctx context.Context, text string, toks []string) error {
+	if s.statements <= s.askPlanned || !s.records.HasAnyAsk() || !s.store.autocommit() {
 		return nil
 	}
-	f := &preflight{s: s}
-	for _, script := range scripts {
-		err := s.scanScript(ctx, strings.NewReader(script),
+	f := &preflight{s: s, ran: s.statements - 1}
+	if s.scripts == nil {
+		f.planned = f.ran
+		if err := f.sql(ctx, text, toks); err != nil && !errors.Is(err, errPreflightStop) {
+			return err
+		}
+	} else if err := f.scripts(ctx); err != nil {
+		return err
+	}
+	s.askPlanned = max(f.planned, s.statements)
+	return f.ask.request(ctx)
+}
+
+// requireApproval refuses a read that nobody approved, without asking: the
+// statement's time is running and a transaction may be open.
+func (s *session) requireApproval(p *admit.Plan) error {
+	absent := recordrelations.ApprovalRequired
+	if !s.store.autocommit() {
+		absent = recordrelations.ApprovalInTransaction
+	}
+	var ask askDemand
+	ask.add(s.records, s.store.policy, p)
+	for _, reach := range ask.order {
+		g := ask.groups[reach]
+		if err := reach.RequireApproval(g.kinds[0], g.rels[0], absent); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *preflight) scripts(ctx context.Context) error {
+	for _, script := range f.s.scripts {
+		err := f.s.scanScript(ctx, strings.NewReader(script),
 			func(line string) error { return f.dot(ctx, line) },
 			func(text string, toks []string) error { return f.sql(ctx, text, toks) })
 		if err == nil {
 			continue
 		}
-		if !errors.Is(err, errPreflightStop) && (ctx.Err() != nil || Kind(err) == BudgetExceeded || Kind(err) == Stale) {
+		if errors.Is(err, errPreflightStop) {
+			// The statement that ended the plan is not part of it.
+			f.planned--
+			return nil
+		}
+		if ctx.Err() != nil || Kind(err) == BudgetExceeded || Kind(err) == Stale {
 			return err
 		}
-		break
+		return nil
 	}
-	return f.ask.check(ctx)
+	return nil
 }
 
 func (f *preflight) dot(ctx context.Context, line string) error {
@@ -99,6 +143,9 @@ func (f *preflight) dot(ctx context.Context, line string) error {
 		if err := f.count(ctx); err != nil {
 			return err
 		}
+	}
+	if f.planned <= f.ran {
+		return nil
 	}
 	if parseErr != nil {
 		return errPreflightStop
@@ -116,6 +163,9 @@ func (f *preflight) sql(ctx context.Context, text string, toks []string) error {
 	if err := f.count(ctx); err != nil {
 		return err
 	}
+	if f.planned <= f.ran {
+		return nil
+	}
 	d, err := f.s.classifyStatement(toks)
 	if err != nil {
 		return errPreflightStop
@@ -127,10 +177,11 @@ func (f *preflight) sql(ctx context.Context, text string, toks []string) error {
 		// A valid ATTACH or DETACH changes the attached schemas and cannot be
 		// planned without opening them; later statements ask when they run.
 		return errPreflightStop
+	case stmtSQL:
 	}
 	var p *admit.Plan
-	err = sqlconn.MeterWithClock(ctx, f.s.store.c, sqlconn.StatementDeadline, f.s.deadlineAfter, func(context.Context) (err error) {
-		p, err = f.s.compile(text, toks)
+	err = sqlconn.Meter(ctx, f.s.store.c, sqlconn.StatementDeadline, func(context.Context) (err error) {
+		p, err = f.s.store.policy.Compile(ctx, f.s.store.c, text, toks)
 		return err
 	})
 	if ctx.Err() != nil {
@@ -139,7 +190,7 @@ func (f *preflight) sql(ctx context.Context, text string, toks []string) error {
 	if err != nil {
 		return errPreflightStop
 	}
-	f.ask.add(f.s.records, p)
+	f.ask.add(f.s.records, f.s.store.policy, p)
 	return nil
 }
 

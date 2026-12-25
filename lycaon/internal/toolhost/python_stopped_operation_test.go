@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -66,13 +67,21 @@ func TestPythonTerminalAdmissionUsesRecordedOperationID(t *testing.T) {
 	}
 }
 
-func TestPythonGuestStoppedOperationAtEntries(t *testing.T) {
-	if os.Getenv(portablepython.EnvImageDir) == "" && os.Getenv(pythonruntime.EnvEngineDir) == "" && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" {
-		t.Skip("native Python qualification requires the staged image and engine")
-	}
+// bundledPythonService opens the bundled Python for a test that cannot run
+// without it.
+func bundledPythonService(t *testing.T) *portablepython.Service {
+	t.Helper()
 	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ScratchRoot: t.TempDir()})
-	testutil.FailErr(t, "open portable Python", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close portable Python", svc.Close(t.Context())) })
+	if err != nil {
+		_, lookup := portablepython.DiscoverImageDir()
+		bundledpython.Missing(t, lookup == nil, err)
+	}
+	t.Cleanup(func() { testutil.FailErr(t, "close bundled Python", svc.Close(context.WithoutCancel(t.Context()))) })
+	return svc
+}
+
+func TestPythonGuestStoppedOperationAtEntries(t *testing.T) {
+	svc := bundledPythonService(t)
 	for _, probe := range []struct {
 		name, statement, operation string
 		http                       bool
@@ -127,11 +136,10 @@ func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *tes
 			cfg.Backend = pythonruntime.BackendWazeroCompiler
 		}
 		svc, err = portablepython.NewService(ctx, cfg)
-		if err == nil {
-			t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(context.WithoutCancel(ctx))) })
-		} else if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			testutil.FailErr(t, "open portable Python service", err)
-		}
+		testutil.FailErr(t, "open portable Python service", err)
+		t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(context.WithoutCancel(ctx))) })
+	} else if bundledpython.Required() {
+		bundledpython.Missing(t, false, err)
 	}
 
 	rt, err := NewRuntime(RuntimeConfig{

@@ -13,7 +13,6 @@ import (
 )
 
 // LanguageCatalog is a fresh snapshot of the versioned contract, not execution authority.
-// P01 publishes these facts; the later parser and operation binder consume them.
 type LanguageCatalog struct {
 	Version   int                        `json:"version"`
 	Language  LanguageSpecification      `json:"language"`
@@ -78,6 +77,8 @@ type CommandSpecification struct {
 	// ProgramSelector marks the command whose operands name a program the
 	// host launches confined. External-exec effects alone do not make one.
 	ProgramSelector bool `json:"program_selector,omitempty"`
+	// SessionDatabases marks the command that operates on session databases.
+	SessionDatabases bool `json:"session_databases,omitempty"`
 	// ModeSelector names a host grammar that selects among Effects; absent,
 	// each mode's declared When conditions select it.
 	ModeSelector   string          `json:"mode_selector,omitempty"`
@@ -171,7 +172,7 @@ type ToolDisposition struct {
 }
 
 // FormFixture is a golden admission fragment, independent from native runtime proof.
-// Complete program/effect cases reside in Contracts and feed the later P02/P04 suites.
+// Complete program and effect cases reside in Contracts.
 type FormFixture struct {
 	Definition   json.RawMessage `json:"definition,omitempty"`
 	ID           string          `json:"id"`

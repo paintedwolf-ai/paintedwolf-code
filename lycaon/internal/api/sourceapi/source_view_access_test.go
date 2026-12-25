@@ -3,32 +3,23 @@ package sourceapi
 import (
 	"encoding/json"
 	"net/http"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestSourceViewWorkspaceMismatchReturnsExpired(t *testing.T) {
 	server := newSourceHandlerFixture(t)
-	root := t.TempDir()
-	testutil.FailErr(t, "create directory", os.Mkdir(filepath.Join(root, "src"), 0o700))
-	testutil.FailErr(t, "create file", os.WriteFile(filepath.Join(root, "src", "main.go"), []byte("package main\n"), 0o600))
-	proj, err := projecttest.CreateWithRoot(t.Context(), server.Workspace.ProjectRegistry, root)
-	testutil.FailErr(t, "create project", err)
-	physical, err := server.Workspace.ProjectRegistry.Get(t.Context(), proj.ID)
-	testutil.FailErr(t, "resolve workspace", err)
+	proj := sourceViewFixtureProjectIn(t, server, "src")
 
 	request := wire.SourceTreeViewCreate{
 		Kind:        "tree",
 		ClientID:    "window:main",
 		OperationID: uuid.NewString(),
-		WorkspaceID: physical.WorkspaceID(),
+		WorkspaceID: proj.WorkspaceID(),
 	}
 	created := readSourceViewResponse(t, callSourceViewHandler(t, server.Views.HandleCreateSourceView, proj.ID, "", request), http.StatusCreated).Tree
 	testutil.WaitFor(t, "the source view tree settles", func() bool {
@@ -38,12 +29,12 @@ func TestSourceViewWorkspaceMismatchReturnsExpired(t *testing.T) {
 
 	// Add a new root to change the physical workspace identity.
 	secondRoot := t.TempDir()
-	_, err = server.Workspace.ProjectRegistry.AttachRoot(t.Context(), proj.ID, project.AttachRootParams{Path: secondRoot})
+	_, err := server.Workspace.ProjectRegistry.AttachRoot(t.Context(), proj.ID, project.AttachRootParams{Path: secondRoot})
 	testutil.FailErr(t, "attach root", err)
 
 	updatedProject, err := server.Workspace.ProjectRegistry.Get(t.Context(), proj.ID)
 	testutil.FailErr(t, "get updated project", err)
-	if updatedProject.WorkspaceID() == physical.WorkspaceID() {
+	if updatedProject.WorkspaceID() == proj.WorkspaceID() {
 		t.Fatal("expected workspace ID to change after adding root")
 	}
 
