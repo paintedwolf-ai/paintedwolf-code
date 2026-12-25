@@ -31386,14 +31386,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Edit review settings without the skip */
-            200: {
+            /** @description Skip removed */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["ReviewSettingsResponse"];
-                };
+                content?: never;
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];

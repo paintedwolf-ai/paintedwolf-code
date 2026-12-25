@@ -12309,12 +12309,8 @@ paths:
             type: string
             format: uuid
       responses:
-        '200':
-          description: Edit review settings without the skip
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ReviewSettingsResponse'
+        '204':
+          description: Skip removed
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
