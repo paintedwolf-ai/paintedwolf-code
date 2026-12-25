@@ -555,11 +555,11 @@ func (f failingFamilyStore) ListSessionTreeIDs(ctx context.Context, rootSessionI
 	return f.inner.ListSessionTreeIDs(ctx, rootSessionID)
 }
 
-func (f failingFamilyStore) ListWorkerJobIDsInSessionFamily(ctx context.Context, arg db.ListWorkerJobIDsInSessionFamilyParams) ([]string, error) {
+func (f failingFamilyStore) ListWorkerJobsInSessionFamily(ctx context.Context, arg db.ListWorkerJobsInSessionFamilyParams) ([]db.ListWorkerJobsInSessionFamilyRow, error) {
 	if f.failJobs != nil {
 		return nil, f.failJobs
 	}
-	return f.inner.ListWorkerJobIDsInSessionFamily(ctx, arg)
+	return f.inner.ListWorkerJobsInSessionFamily(ctx, arg)
 }
 
 func (f failingFamilyStore) GetLatestWorkerWorkspacePreparation(ctx context.Context, workerID string) (db.WorkerWorkspacePreparations, error) {
@@ -732,7 +732,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 		assertUnavailable(t, svc)
 	})
 
-	t.Run("ListWorkerJobIDsInSessionFamily error returns FaultUnavailable", func(t *testing.T) {
+	t.Run("ListWorkerJobsInSessionFamily error returns FaultUnavailable", func(t *testing.T) {
 		svc := workerworkspace.New(workerworkspace.Dependencies{
 			FamilyStore:  failingFamilyStore{inner: realStore, failJobs: dbErr},
 			Sessions:     repos.Sessions,
