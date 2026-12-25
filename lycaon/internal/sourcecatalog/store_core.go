@@ -585,9 +585,6 @@ func (c *TreeStores) onTreePlaceMoved(rootPath string, _, _ PhysicalDir) {
 				detachedRoots = append(detachedRoots, detached)
 			}
 		}
-		if !core.building && core.status.State != "" {
-			core.startRefresh(context.Background(), s, c, repochange.CurrentEpochByKey(core.rootKey())) //nolint:contextcheck // Catalog refresh outlives event delivery.
-		}
 		core.mu.Unlock()
 	}
 	c.mu.Unlock()
