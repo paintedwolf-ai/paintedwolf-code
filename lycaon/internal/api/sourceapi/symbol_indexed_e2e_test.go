@@ -297,9 +297,10 @@ func TestIndexNamesTheGapsThatTheFilesHave(t *testing.T) {
 			}
 			check := func(form string, report search.ExecutorReport) {
 				t.Helper()
-				if len(report.Hits) != tc.hits || report.Limited != tc.limited || !slices.Equal(skippedFiles(report), tc.skipped) {
+				limited := slices.ContainsFunc(report.Issues, func(issue search.Issue) bool { return issue.Reason == search.IssueResultLimit })
+				if len(report.Hits) != tc.hits || limited != tc.limited || !slices.Equal(skippedFiles(report), tc.skipped) {
 					t.Errorf("%s: %d hits, cut %v, open files %v; want %d, %v, %v",
-						form, len(report.Hits), report.Limited, skippedFiles(report), tc.hits, tc.limited, tc.skipped)
+						form, len(report.Hits), limited, skippedFiles(report), tc.hits, tc.limited, tc.skipped)
 				}
 			}
 			live := ask()
