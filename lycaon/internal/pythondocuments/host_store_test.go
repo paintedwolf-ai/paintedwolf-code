@@ -209,7 +209,15 @@ func (d *testMutationDoor) RemovePath(_ context.Context, req PublishDeleteReques
 }
 
 func (d *testMutationDoor) RenamePath(ctx context.Context, req PublishMoveRequest) (PublishResult, error) {
-	res, err := d.ApplyFile(ctx, PublishWriteRequest{Target: req.Target, BaseRevision: req.TargetBaseRevision, Bytes: req.Bytes, Mode: req.Mode, Create: req.TargetBaseRevision.Absent})
+	body := req.Bytes
+	if !req.HasModifiedBytes {
+		var err error
+		body, err = os.ReadFile(filepath.Join(d.rootDir, filepath.FromSlash(cleanRelPath(req.Source.RelPath))))
+		if err != nil {
+			return PublishResult{}, err
+		}
+	}
+	res, err := d.ApplyFile(ctx, PublishWriteRequest{Target: req.Target, BaseRevision: req.TargetBaseRevision, Bytes: body, Mode: req.Mode, Create: req.TargetBaseRevision.Absent})
 	if err != nil {
 		return res, err
 	}
