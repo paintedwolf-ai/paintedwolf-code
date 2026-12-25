@@ -24,12 +24,15 @@ func (unreadableWorkflow) ResolvedRequest(context.Context, string) (workflowfact
 }
 
 // A host turn continues a request only when Request could name one, so the
-// two agree on every chat shape.
+// two agree on every chat that can start work: one a person opened, with words
+// or with only a file, a watch's, a workflow's, and a worker's.
 func TestHasRequestMatchesTheRequestATurnWouldDecideFor(t *testing.T) {
 	coordinator := &api.Session{ID: "chat"}
 	instruction := api.Message{ID: "opening", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Map this codebase"}
 	wake := promptinput.Input{TurnKind: turnkind.HostSignal, HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: "loop_wake"}}
 	hostNote := api.Message{ID: "note", Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Content: "Phase entered"}
+	onlyFile := api.Message{ID: "file", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "report.csv", ContentParts: []api.MessageContentPart{{Content: "report.csv", Origin: api.MessageOriginAttachment, TrustTier: api.ContentTrustTierUntrusted}}}
+	watchPrompt := api.Message{ID: "watch", Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Kind: api.MessageKindStandingWatchPrompt, Content: "Check the build"}
 	parentStart := api.Message{ID: "parent-start", Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, WorkflowRunID: "parent-run", Content: "Workflow started"}
 	for _, tc := range []struct {
 		name     string
@@ -46,6 +49,9 @@ func TestHasRequestMatchesTheRequestATurnWouldDecideFor(t *testing.T) {
 		// policy opens it at the parent's start, which carries the parent's run.
 		{name: "inherited child request", sess: coordinator, history: []api.Message{parentStart, hostNote}, resolved: workflowfacts.ResolvedWorkflowRequest{RunID: "child-run", OpeningMessageID: parentStart.ID, Text: "Plan the change"}, want: true},
 		{name: "inherited request with no opening", sess: coordinator, history: []api.Message{parentStart, hostNote}, resolved: workflowfacts.ResolvedWorkflowRequest{RunID: "child-run", Text: "Plan the change"}},
+		{name: "only a file", sess: coordinator, history: []api.Message{hostNote, onlyFile}, want: true},
+		{name: "a file after an instruction", sess: coordinator, history: []api.Message{instruction, onlyFile}, want: true},
+		{name: "standing watch", sess: coordinator, history: []api.Message{hostNote, watchPrompt}, want: true},
 		{name: "worker leg", sess: &api.Session{ID: "child", ParentSessionID: "chat"}, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,9 +66,12 @@ func TestHasRequestMatchesTheRequestATurnWouldDecideFor(t *testing.T) {
 			if err != nil {
 				t.Fatalf("resolve request: %v", err)
 			}
-			_, _, decides := s.Request(t.Context(), wake, tc.history, "", resolved)
-			if decides != tc.want {
-				t.Fatalf("Request decides = %v, HasRequest = %v", decides, tc.want)
+			opening, text, decides := s.Request(t.Context(), wake, tc.history, "", resolved)
+			if (opening != "") != tc.want {
+				t.Fatalf("Request opens at %q, HasRequest = %v", opening, tc.want)
+			}
+			if decides != (text != "") {
+				t.Fatalf("Request decides = %v for the text %q", decides, text)
 			}
 		})
 	}
