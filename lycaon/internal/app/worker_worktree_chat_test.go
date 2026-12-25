@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/app/configuration"
+	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -19,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -1284,13 +1286,21 @@ func testWorktreeChatPlannedWorkerWithBaseKeepsBase(t *testing.T) {
 	f := newWorktreeChatWorkerFixture(t, false)
 	baseHandle := f.spawnBaseResult(t, "planned")
 
+	bp, err := f.app.Workflows.Blueprints.Create(t.Context(), f.proj.ID, "stacked plan", "", "", "# Stacked plan\n")
+	testutil.FailErr(t, "create blueprint", err)
+	_, err = f.app.DB.ExecContext(t.Context(), `
+		INSERT INTO blueprint_approvals(project_id, path, content_digest, workflow_revision, status, approved_at, approved_via, approved_by_person_id, session_id)
+		VALUES (?, ?, ?, 0, 'approved', ?, 'api', (SELECT id FROM people WHERE role = 'owner'), ?)`,
+		f.proj.ID, bp.Path, blueprint.ContentDigest(bp.Content), timelayout.Format(bp.UpdatedAt), f.sess.ID)
+	testutil.FailErr(t, "approve blueprint", err)
+
 	actor := workerrecords.Actor{SessionID: f.sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: f.sess.ID}
-	_, err := f.app.Workers.Records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "plan-worker-1"}, workerrecords.WorkerSpec{
+	_, err = f.app.Workers.Records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "plan-worker-1"}, workerrecords.WorkerSpec{
 		Name:              "planned-stacked",
 		AgentType:         "implementer",
 		ScopeMode:         workerrecords.ScopeWrite,
 		WorkflowWorkID:    "plan-leg-1",
-		BlueprintPath:     ".paintedwolf/plan.md",
+		BlueprintPath:     bp.Path,
 		BlueprintRevision: "rev-1",
 		Charter:           wire.WorkerTaskCharter{Goal: "planned work on base"},
 	})
