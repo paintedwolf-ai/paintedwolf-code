@@ -1,6 +1,7 @@
 package workerruntime
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,9 +32,9 @@ type roundKind struct {
 	lane, mounted bool
 }
 
-func (k roundKind) selector() *adapter.Selector {
+func (k roundKind) selector(unmount func(context.Context, string, string) error) *adapter.Selector {
 	if k.mounted {
-		return mountedSelector()
+		return mountedSelectorReleasing(unmount)
 	}
 	return nil
 }
@@ -51,6 +52,8 @@ type roundHost struct {
 	kind     roundKind
 	coord    workerrecords.Actor
 	workerID string
+	// unmount decides whether the next engine can release a mount; nil releases it.
+	unmount func(context.Context, string, string) error
 }
 
 func newRoundHost(t *testing.T, kind roundKind) *roundHost {
@@ -74,7 +77,7 @@ func newRoundHost(t *testing.T, kind roundKind) *roundHost {
 // restart builds a fresh engine over the installation, wired to its workers' lanes.
 func (h *roundHost) restart() {
 	h.t.Helper()
-	h.selector = h.kind.selector()
+	h.selector = h.kind.selector(h.unmount)
 	engine := h.boot()
 	engine.LaneRoots = engine.Records.OpenLaneRoots
 	engine.Queue.Branches.SetWorkerLanes(&worker.WorkerLanes{

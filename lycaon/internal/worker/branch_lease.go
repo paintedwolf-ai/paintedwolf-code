@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
@@ -143,6 +144,10 @@ func ensureBranchTree(ctx context.Context, task *api.WorkerTask, ws WorkerWorksp
 			return nil, BranchEnsureReport{}, fmt.Errorf("clear checkpoint mark before rebuild %s: %w", task.ID, err)
 		}
 		rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root)
+		if errors.Is(err, recovery.ErrUnresolvedSettlement) {
+			// Whatever still holds the branch keeps its files out of reach.
+			err = fmt.Errorf("%w: %w", ErrWorkerBranchUnread, err)
+		}
 		if err != nil {
 			release()
 			return nil, BranchEnsureReport{}, fmt.Errorf("rebuild worker branch %s from recovery: %w", task.ID, err)
