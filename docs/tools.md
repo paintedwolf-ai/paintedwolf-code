@@ -14,11 +14,11 @@ How the agent's capabilities are shaped, admitted, settled and presented. The mo
 
 Structured tools exist only where a program cannot carry the host lifecycle (durable leases, a person in the loop or a live resource): workers and overlays, workflow, source history, decisions, managed secrets, browser and terminal sessions, waits, verification, Python, recall, scans, web research, `summarize`, `survey_repo` and `code_rewrite`.
 
-Prefer the highest-level capability that expresses the action: a domain tool, then a confined MCP tool, then `command`.
+Prefer the highest-level capability: domain tool, confined MCP tool, then `command`.
 
 ### Native catalog
 
-`native-tools.yaml` is the complete source for each tool's identity, schema, subsystem owner, lifecycle, batch policy, evidence kind and profile membership. Extensions, MCP providers and project configuration change the effective catalog, so this page keeps no roster; discovery, surfaces and training exports all read the one roster. Registration fails unless metadata, schema, contract and handler close over one name.
+`native-tools.yaml` is the complete source for each tool's identity, schema, subsystem owner, lifecycle, batch policy, evidence kind and profile membership. Extensions, MCP providers and project configuration change the effective catalog, so this page keeps no roster; discovery, surfaces and training exports all read the one roster. Registration requires metadata, schema, contract and handler to share one name.
 
 A tool name is agent-public vocabulary ([Compatibility](compatibility.md#agent-public-vocabulary)): a name is never reused for different behavior.
 
@@ -100,7 +100,7 @@ Calls in one response run together only as their `batch_policy` allows: `serial`
 Programs and repository walks return handles after a bounded foreground wait.
 
 - **Command jobs.** A `running` program continues in order without replay. `command_output` reads retained output. `command_stop` requests cancellation of the program and its jobs, limited to host-launched processes. Check `running` separately from `stop_requested`.
-- **Room for output.** Chat stored output shares one row-counted limit (`internal/outputspace`). When a new result needs room, the oldest results release their files while keeping rows and previews; reading one reports removal. Running programs count too, leaving room for the next command.
+- **Room for output.** Chat stored output shares one row-counted limit (`internal/outputspace`). When new output needs room, the oldest results release their files (rows and previews stay; reads report removal). Running programs count too while leaving room for the next command.
 - **Held calls.** Only read-only `detach_after_budget` tools (`summarize`, `survey_repo`) return `{"running": true, "handle": "held-1", "tool": "summarize", "waited_ms": 30000}`. Effects settle in-turn; `held_result` reads outcomes; `held_stop` or restart ends the call.
 - **Waits and watches.** `wait` parks without holding a worker slot until a handle, worker, watch match, HTTP status, port or timeout settles it. Programs blocked only on `sleep` or `wait` share this durable, idempotent lease; restart interrupts without replay. `watch` registers alternatives while work continues and delivers citable `watch_match#N` receipts. One-shot timers pick the earliest alternative; delays end before expiry. Local timers use the first repeated or valid minute after a gap. After sleep or restart, agent timers group missed ticks; standing timers record misses and catch up only on the newest instant within one period or 24 hours.
 
