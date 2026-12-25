@@ -553,7 +553,7 @@ func TestTrackSourcesRefusesBeforeStartWhenStoredOriginsUnreadable(t *testing.T)
 	}
 	_, finish, err := rt.TrackSources(t.Context(), "python", tc)
 	if err == nil || finish != nil {
-		t.Fatalf("TrackSources succeeded despite unreadable origins: finish=%v err=%v", finish, err)
+		t.Fatalf("TrackSources succeeded despite unreadable origins: hasFinish=%v err=%v", finish != nil, err)
 	}
 	var rej *toolrejection.ToolReject
 	if !errors.As(err, &rej) || rej.Code != policycode.FileOriginUnreadable || !rej.BeforeEffect {
