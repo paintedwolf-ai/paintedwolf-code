@@ -18,10 +18,13 @@ type ResourceLimit struct {
 
 // ProcessAttributes are what the helper sets in its own process immediately
 // before it becomes the target, so the target and everything it starts
-// inherit them: resource limits and an ignored SIGHUP.
+// inherit them: resource limits, an ignored SIGHUP, and its starting terminal.
 type ProcessAttributes struct {
 	Limits       []ResourceLimit
 	IgnoreHangup bool
+	// Terminal is the terminal the command is started on, empty without one.
+	// Of the terminals on macOS it may open only this one and its own.
+	Terminal string
 }
 
 const (

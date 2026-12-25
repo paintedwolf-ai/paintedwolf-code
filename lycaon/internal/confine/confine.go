@@ -208,12 +208,9 @@ type Confinement struct {
 	LoopbackConnectPorts []uint16
 	// Browser permits local listeners independently of LocalListen.
 	Browser bool
-	// Process sets resource limits and signal dispositions the target
-	// starts with; they narrow the process, never the boundary.
+	// Process sets resource limits, signal dispositions and starting terminal
+	// context for the target.
 	Process ProcessAttributes
-	// Terminal is the terminal the command is started on, empty without one.
-	// Of the terminals on macOS it may open only this one and its own.
-	Terminal string
 }
 
 type actionBinding struct {
@@ -567,7 +564,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		{regex: "^/dev/disk", layer: FloorControlPlane},
 		{regex: "^/dev/rdisk", layer: FloorControlPlane},
 	}})
-	addTerminalRules(&rules, c.Terminal)
+	addTerminalRules(&rules, c.Process.Terminal)
 	if err := addSSHKnownHostsAccess(&rules, c); err != nil {
 		return rules, err
 	}

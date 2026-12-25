@@ -8,6 +8,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -162,4 +163,54 @@ func shownUpTo(t *testing.T, main, terminal *os.File, end string) string {
 		shown.Write(buf[:n])
 	}
 	return shown.String()
+}
+
+func TestConfinedTerminalToolsUseTheirOwnTerminal(t *testing.T) {
+	testutil.RequireConfinement(t, confine.Available())
+	t.Setenv(configdir.EnvDev, "1")
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	dir := t.TempDir()
+	c := &confine.Confinement{Roots: []string{dir}, Network: confine.NetworkDeny}
+	plan := AgentLaunch(LaunchAgentCommand, "terminal tools", c).WithPathAuthority(confine.NativeLaunchPaths(dir))
+
+	runOnPTY := func(t *testing.T, prog string, args ...string) string {
+		t.Helper()
+		session, err := StartPTY(t.Context(), prog, args, PTYOpts{Launch: plan, Dir: dir, Timeout: time.Minute})
+		testutil.FailErr(t, "start "+prog, err)
+		defer func() { _ = session.Close() }()
+		shown, _ := io.ReadAll(session)
+		if err := session.Wait(); err != nil {
+			t.Fatalf("%s exited with %v: %s", prog, err, shown)
+		}
+		return string(shown)
+	}
+
+	if ttyBin, err := osexec.LookPath("tty"); err == nil {
+		t.Run("tty", func(t *testing.T) {
+			out := runOnPTY(t, ttyBin)
+			if !strings.Contains(out, "/dev/") {
+				t.Fatalf("tty output = %q, want /dev/...", out)
+			}
+		})
+	}
+	if scriptBin, err := osexec.LookPath("script"); err == nil {
+		t.Run("script", func(t *testing.T) {
+			args := []string{"-qec", "echo nested-script-ok", "/dev/null"}
+			if runtime.GOOS == "darwin" {
+				args = []string{"-q", "/dev/null", "/bin/echo", "nested-script-ok"}
+			}
+			out := runOnPTY(t, scriptBin, args...)
+			if !strings.Contains(out, "nested-script-ok") {
+				t.Fatalf("script output = %q, want nested-script-ok", out)
+			}
+		})
+	}
+	if sshBin, err := osexec.LookPath("ssh"); err == nil {
+		t.Run("ssh", func(t *testing.T) {
+			out := runOnPTY(t, sshBin, "-V")
+			if !strings.Contains(out, "OpenSSH") {
+				t.Fatalf("ssh -V output = %q, want OpenSSH", out)
+			}
+		})
+	}
 }

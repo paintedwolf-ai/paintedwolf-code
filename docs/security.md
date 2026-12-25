@@ -163,7 +163,7 @@ An exact socket may front a daemon with more power than its path suggests: appro
 
 ## Credentials the agent drives
 
-A file card names exactly the path requested, and the person may widen it to any ancestor folder. No folder is refused as too broad: inside every grant, including `/`, the control-plane, protected and agent-policy floors stay closed, and key-material and credential-store paths are granted only by exact path. Those paths come from two detection packs the boundary reads ([floor inputs](detection-packs.md#packs-that-are-floor-inputs)). A write grant allows reading, and approving a missing path creates it. A refused command reports the refused paths; nothing is derived from a containing folder or repository.
+Inside every path grant, including `/`, the control-plane, protected and agent-policy floors stay closed, and key-material and credential-store paths are granted only by exact path. Those paths come from two detection packs the boundary reads ([floor inputs](detection-packs.md#packs-that-are-floor-inputs)). Card scoping, ancestor widening and refusal reporting live in [Path grants](authorization.md#path-grants).
 
 ## Untrusted content (inbound)
 
