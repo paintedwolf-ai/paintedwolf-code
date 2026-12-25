@@ -221,11 +221,13 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 
 	select {
 	case <-turnDone:
-	case <-time.After(15 * time.Second):
+	case <-time.After(5 * time.Second):
+		cur, curErr := wfMgr.Store.Runs.Get(ctx, run.ID)
+		active, actErr := wfMgr.Store.Runs.ActiveBySession(ctx, sess.ID)
 		held, heldErr := wfMgr.Obligations.HostObligationHeld(ctx, sess.ID)
 		allow, reason, wakeErr := loop.Admission.ShouldLoopWake(ctx, sess.ID, anchor.PhaseAdvanced)
-		t.Fatalf("timed out waiting for awakened coordinator turn (dispatched=%v held=%v/%v wake=%v/%q/%v)",
-			rec.dispatched(), held, heldErr, allow, reason, wakeErr)
+		t.Fatalf("timed out waiting for awakened coordinator turn (dispatched=%v cur=%+v/%v active=%+v/%v held=%v/%v wake=%v/%q/%v)",
+			rec.dispatched(), cur, curErr, active, actErr, held, heldErr, allow, reason, wakeErr)
 	}
 
 	mu.Lock()
