@@ -41,6 +41,7 @@ type WorkerWorkspaceManager interface {
 	// RebuildRecoveredBranch reconstructs a tree from its retained checkpoint, and reports false when no
 	// checkpoint applies.
 	RebuildRecoveredBranch(ctx context.Context, root string) (bool, error)
+	ReportMovedWork(report workspace.WorkMoved)
 	StoppedBranchReleaser
 	SpaceReserve
 }
@@ -352,34 +353,32 @@ func (b *BranchService) overlayDivergesFromProject(ctx context.Context, task *ap
 	return err != nil || len(paths) > 0
 }
 
-// removeEndedWorkspace removes the workspace of a round that ended without a result to keep. If it stays
-// with changes nothing else holds, the round's result says so.
-func (b *BranchService) removeEndedWorkspace(ctx context.Context, task *api.WorkerTask, kept keptChanges) {
-	if b.destroyWorkerWorkspace(ctx, task) || !kept.stay {
+// leaveEndedWorkspace removes the workspace of a round that ended without a checkpoint to keep.
+func (b *BranchService) leaveEndedWorkspace(ctx context.Context, task *api.WorkerTask, kept keptChanges) {
+	if kept.checkpointID != "" {
+		b.roundSaved(ctx, task)
 		return
 	}
-	if err := b.amendUnsavedChanges(context.WithoutCancel(ctx), task); err != nil {
-		workerWorkspaceLog.Warn("ended round's result does not say that its changes stay in its workspace", "job_id", task.ID, "error", err)
-	}
+	b.destroyWorkerWorkspace(ctx, task)
 }
 
-func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.WorkerTask) (removed bool) {
+func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.WorkerTask) {
 	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
-		return false
+		return
 	}
 	b.mu.Lock()
 	ws := b.workerWorkspace
 	b.mu.Unlock()
 	if ws == nil {
-		return false
+		return
 	}
 	held, err := b.holdsLane(ctx, task)
 	if err != nil {
 		workerWorkspaceLog.Warn("worker workspace left in custody", "job_id", task.ID, "error", err)
-		return false
+		return
 	}
 	if held {
-		return false
+		return
 	}
 	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
 		workerWorkspaceLog.Warn("failed to clear workspace checkpoint mark before destroy", "job_id", task.ID, "error", err)
@@ -391,9 +390,7 @@ func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.Wo
 		},
 	}); err != nil {
 		workerWorkspaceLog.Warn("worker workspace left in custody", "job_id", task.ID, "error", err)
-		return false
 	}
-	return true
 }
 
 // endedRoundGrounds reads an ended round again when its workspace is about to go: another claim may

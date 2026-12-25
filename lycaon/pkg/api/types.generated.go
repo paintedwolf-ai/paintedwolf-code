@@ -13248,8 +13248,8 @@ type WorkerChangeReport struct {
 	WorkspaceDirty bool                `json:"workspace_dirty,omitempty"`
 	// A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result.
 	ChangesInRecoveryFolder bool `json:"changes_in_recovery_folder,omitempty"`
-	// A worker that was stopped or failed changed files that could not be saved with its result or moved to the recovery folder, so they are still in its workspace.
-	ChangesInWorkspace bool             `json:"changes_in_workspace,omitempty"`
+	// The workspace that alone holds the changes of a worker that was stopped or failed. Absent once a later result or the recovery folder holds them, and when the workspace is gone.
+	ChangesInWorkspace string           `json:"changes_in_workspace,omitempty"`
 	MutationTools      []string         `json:"mutation_tools,omitempty"`
 	SurveyTools        []string         `json:"survey_tools,omitempty"`
 	ReceiptCount       int              `json:"receipt_count,omitempty"`

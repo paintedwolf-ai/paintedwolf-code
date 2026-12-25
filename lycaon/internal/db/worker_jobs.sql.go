@@ -2226,6 +2226,47 @@ func (q *Queries) ListWorkerJobsForBranchRetention(ctx context.Context) ([]ListW
 	return items, nil
 }
 
+const listWorkerJobsWithChangesInWorkspace = `-- name: ListWorkerJobsWithChangesInWorkspace :many
+SELECT id FROM worker_jobs
+WHERE status IN (
+    -- codegen:WorkerStatus.unsuccessful:start
+    'failed', 'canceled'
+    -- codegen:WorkerStatus.unsuccessful:end
+) AND json_extract(NULLIF(result_json, ''), '$.change_report.changes_in_workspace') = CAST(?1 AS TEXT)
+  AND (CAST(?2 AS TEXT) = ''
+    OR created_at <= (SELECT last.created_at FROM worker_jobs last WHERE last.id = CAST(?2 AS TEXT)))
+ORDER BY created_at, id
+`
+
+type ListWorkerJobsWithChangesInWorkspaceParams struct {
+	Workspace  string `json:"workspace"`
+	ThroughJob string `json:"through_job"`
+}
+
+// The ended rounds whose results say that their changes are still in this workspace, up to one round or all.
+func (q *Queries) ListWorkerJobsWithChangesInWorkspace(ctx context.Context, arg ListWorkerJobsWithChangesInWorkspaceParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerJobsWithChangesInWorkspace, arg.Workspace, arg.ThroughJob)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkflowWorkerJobs = `-- name: ListWorkflowWorkerJobs :many
 WITH filter AS (SELECT CAST(?2 AS TEXT) AS statuses)
 SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,

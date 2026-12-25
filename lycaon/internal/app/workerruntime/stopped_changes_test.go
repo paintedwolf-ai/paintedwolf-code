@@ -323,6 +323,72 @@ func TestARetriedStopKeepsThePublishedChanges(t *testing.T) {
 	assertChangesKept(t, f, task.ID)
 }
 
+// A result names the workspace for as long as that alone holds the round's changes, and never one that
+// is gone.
+func TestAResultNamesAWorkspaceOnlyWhileItAloneHoldsTheChanges(t *testing.T) {
+	inWorkspace := func(t *testing.T, w *laneWorker, jobID string) (name string, recovered bool) {
+		t.Helper()
+		got, _ := w.engine.Tasks.Get(jobID)
+		if got.Result == nil || got.Result.ChangeReport == nil {
+			t.Fatalf("%s ended without a report: %+v", jobID, got)
+		}
+		return got.Result.ChangeReport.ChangesInWorkspace, got.Result.ChangeReport.ChangesInRecoveryFolder
+	}
+	for name, c := range map[string]struct {
+		end       func(*testing.T, *laneWorker, string)
+		stays     bool
+		recovered bool
+	}{
+		"nothing happens": {end: func(*testing.T, *laneWorker, string) {}, stays: true},
+		"next round stopped before its changes can be saved": {stays: true, end: func(t *testing.T, w *laneWorker, _ string) {
+			w.startRound("job-2", "go on")
+			w.stop("job-2")
+			if got, _ := inWorkspace(t, w, "job-2"); got == "" {
+				t.Fatal("the second round does not name the workspace")
+			}
+		}},
+		"next round delivers": {end: func(t *testing.T, w *laneWorker, root string) {
+			testutil.FailErr(t, "make the file readable", os.Chmod(filepath.Join(root, "unreadable.txt"), 0o600))
+			_, err := w.engine.Queue.Complete(t.Context(), w.startRound("job-2", "go on"), api.WorkerResult{Status: "complete", Summary: "done"})
+			testutil.FailErr(t, "finish the next round", err)
+		}},
+		"next round stopped": {end: func(t *testing.T, w *laneWorker, root string) {
+			testutil.FailErr(t, "make the file readable", os.Chmod(filepath.Join(root, "unreadable.txt"), 0o600))
+			w.startRound("job-2", "go on")
+			w.stop("job-2")
+		}},
+		"worker closed": {recovered: true, end: func(t *testing.T, w *laneWorker, root string) {
+			_, err := w.database.ExecContext(t.Context(), `UPDATE workers SET closed_at = created_at, closed_reason = 'done'`)
+			testutil.FailErr(t, "close the worker", err)
+			w.reconcile()
+			if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the workspace of the closed worker stays: %v", err)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newEngineFixture(t)
+			f.bindWorkspace(materializedSelector())
+			w := f.newLaneWorker()
+			w.engine.LaneRoots = w.records.OpenLaneRoots
+			root := w.startRound("job-1", "").WorkspaceRoot
+			writeTreeFile(t, root, "app.txt", "first round\n")
+			blockPublication(t, root)
+			w.stop("job-1")
+			if got, _ := inWorkspace(t, w, "job-1"); got != filepath.Base(root) {
+				t.Fatalf("the stopped round names %q, want %q", got, filepath.Base(root))
+			}
+
+			c.end(t, w, root)
+
+			got, recovered := inWorkspace(t, w, "job-1")
+			if (got != "") != c.stays || recovered != c.recovered {
+				t.Fatalf("the first round names workspace %q, recovery folder %v", got, recovered)
+			}
+		})
+	}
+}
+
 func assertNamesRecoveryFolder(t *testing.T, task *api.WorkerTask) {
 	t.Helper()
 	if task.Result == nil || task.Result.ChangeReport == nil || !task.Result.ChangeReport.ChangesInRecoveryFolder ||

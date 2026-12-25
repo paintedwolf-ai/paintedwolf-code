@@ -579,6 +579,18 @@ ON CONFLICT(worker_job_id) DO NOTHING;
 -- name: ClearWorkerOutcomeDelivery :exec
 DELETE FROM worker_outcome_deliveries WHERE worker_job_id = ?;
 
+-- The ended rounds whose results say that their changes are still in this workspace, up to one round or all.
+-- name: ListWorkerJobsWithChangesInWorkspace :many
+SELECT id FROM worker_jobs
+WHERE status IN (
+    -- codegen:WorkerStatus.unsuccessful:start
+    'failed', 'canceled'
+    -- codegen:WorkerStatus.unsuccessful:end
+) AND json_extract(NULLIF(result_json, ''), '$.change_report.changes_in_workspace') = CAST(sqlc.arg(workspace) AS TEXT)
+  AND (CAST(sqlc.arg(through_job) AS TEXT) = ''
+    OR created_at <= (SELECT last.created_at FROM worker_jobs last WHERE last.id = CAST(sqlc.arg(through_job) AS TEXT)))
+ORDER BY created_at, id;
+
 -- name: AmendWorkerJobResult :exec
 UPDATE worker_jobs SET result_json = ? WHERE id = ? AND status IN ('complete', 'failed', 'canceled');
 

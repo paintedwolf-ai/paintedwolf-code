@@ -179,6 +179,9 @@ func (b *BranchService) recordStoppedChanges(ctx context.Context, task *api.Work
 	}
 	// Changes that cannot be read are still there.
 	result.ChangeReport.WorkspaceDirty = result.ChangeReport.WorkspaceDirty || kept.stay || err != nil
+	if kept.stay {
+		result.ChangeReport.ChangesInWorkspace = workspaceName(task)
+	}
 }
 
 // recordRecoveredChanges makes the report say that changes went to the recovery folder. The record
@@ -199,7 +202,7 @@ func (b *BranchService) recordRecoveredChanges(ctx context.Context, task *api.Wo
 		setReportedChanges(task, result, entries)
 	}
 	result.ChangeReport.WorkspaceDirty = true
-	result.ChangeReport.ChangesInRecoveryFolder = true
+	result.ChangeReport.ChangesInRecoveryFolder, result.ChangeReport.ChangesInWorkspace = true, ""
 }
 
 // restateChanges makes the summary say what the report says now, in place of what it said before.

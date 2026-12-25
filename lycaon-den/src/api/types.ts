@@ -13960,8 +13960,8 @@ export interface components {
             workspace_dirty?: boolean;
             /** @description A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result. */
             changes_in_recovery_folder?: boolean;
-            /** @description A worker that was stopped or failed changed files that could not be saved with its result or moved to the recovery folder, so they are still in its workspace. */
-            changes_in_workspace?: boolean;
+            /** @description The workspace that alone holds the changes of a worker that was stopped or failed. Absent once a later result or the recovery folder holds them, and when the workspace is gone. */
+            changes_in_workspace?: string;
             mutation_tools?: string[];
             survey_tools?: string[];
             receipt_count?: number;

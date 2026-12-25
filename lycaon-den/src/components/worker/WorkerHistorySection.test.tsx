@@ -294,7 +294,7 @@ describe("WorkerHistorySection", () => {
         state: "delivered",
         messages: [],
         rounds: [
-          { ...failed, ordinal: 1, result: { summary: "", change_report: { changes_in_workspace: true } } },
+          { ...failed, ordinal: 1, result: { summary: "", change_report: { changes_in_workspace: "worker-1.1" } } },
           { ...failed, ordinal: 2, worker_id: "job-2", result: { summary: "", change_report: { changed_paths: ["src/a.ts"] } } },
         ],
       }),

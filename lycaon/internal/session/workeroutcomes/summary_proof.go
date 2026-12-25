@@ -44,7 +44,7 @@ func (m *Summaries) Proof(ctx context.Context, task *api.WorkerTask, messages []
 	if report := unsavedChanges(task); report != nil {
 		// The branch is gone or cannot be used, so its result says what changed.
 		proof.ChangedPaths, proof.Changed, proof.WorkspaceDirty = report.ChangedPaths, report.Changed, report.WorkspaceDirty
-		proof.ChangesInRecoveryFolder, proof.ChangesInWorkspace = report.ChangesInRecoveryFolder, report.ChangesInWorkspace
+		proof.ChangesInRecoveryFolder, proof.ChangesInWorkspace = report.ChangesInRecoveryFolder, report.ChangesInWorkspace != ""
 		return proof, workercompletion.WorkspaceChangeObservation{Paths: report.ChangedPaths}
 	}
 	command := strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, projectDir))
@@ -72,7 +72,7 @@ func unsavedChanges(task *api.WorkerTask) *api.WorkerChangeReport {
 	if task == nil || task.Result == nil || task.Result.ChangeReport == nil {
 		return nil
 	}
-	if report := task.Result.ChangeReport; report.ChangesInRecoveryFolder || report.ChangesInWorkspace {
+	if report := task.Result.ChangeReport; report.ChangesInRecoveryFolder || report.ChangesInWorkspace != "" {
 		return report
 	}
 	return nil

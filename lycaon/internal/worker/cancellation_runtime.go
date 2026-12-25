@@ -3,6 +3,8 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -115,21 +117,48 @@ func (b *BranchService) amendRecoveredChanges(ctx context.Context, task *api.Wor
 	})
 }
 
-// amendUnsavedChanges makes the recorded result of an ended round say that its changes are still in its
-// workspace.
-func (b *BranchService) amendUnsavedChanges(ctx context.Context, task *api.WorkerTask) error {
-	return b.retryOnFullDisk(func() error {
-		return b.store.amendResult(ctx, task.ID, func(result *api.WorkerResult) bool {
-			if result.ChangeReport == nil {
-				result.ChangeReport = &api.WorkerChangeReport{}
-			}
-			report := result.ChangeReport
-			if report.ChangesInRecoveryFolder || report.ChangesInWorkspace {
-				return false
-			}
-			defer restateChanges(result, cancellationChanges(*report))
-			report.WorkspaceDirty, report.ChangesInWorkspace = true, true
-			return true
-		})
-	})
+// changesLeftWorkspace ends what results say about changes that are still in a workspace. The record holds
+// them now, or without one a checkpoint does.
+func (b *BranchService) changesLeftWorkspace(ctx context.Context, name string, record *recovery.InterruptedWorkingRecord) error {
+	return b.endChangesInWorkspace(ctx, name, "", record)
+}
+
+// roundSaved ends it for the rounds up to one whose checkpoint holds everything its workspace held.
+func (b *BranchService) roundSaved(ctx context.Context, task *api.WorkerTask) {
+	if err := b.endChangesInWorkspace(context.WithoutCancel(ctx), workspaceName(task), task.ID, nil); err != nil {
+		workerWorkspaceLog.Warn("earlier results still say that their changes are only in the workspace", "job_id", task.ID, "error", err)
+	}
+}
+
+func (b *BranchService) endChangesInWorkspace(ctx context.Context, name, throughJob string, record *recovery.InterruptedWorkingRecord) error {
+	jobs, err := b.store.queries.ListWorkerJobsWithChangesInWorkspace(ctx, db.ListWorkerJobsWithChangesInWorkspaceParams{Workspace: name, ThroughJob: throughJob})
+	if err != nil {
+		return fmt.Errorf("find results with changes in workspace %s: %w", name, err)
+	}
+	for _, id := range jobs {
+		task, ok, err := b.store.readTask(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		if err := b.retryOnFullDisk(func() error {
+			return b.store.amendResult(ctx, id, func(result *api.WorkerResult) bool {
+				if result.ChangeReport == nil || result.ChangeReport.ChangesInWorkspace != name {
+					return false
+				}
+				result.ChangeReport.ChangesInWorkspace = ""
+				b.recordRecoveredChanges(ctx, task, record, result)
+				return true
+			})
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func workspaceName(task *api.WorkerTask) string {
+	return filepath.Base(filepath.Clean(task.WorkspaceRoot))
 }

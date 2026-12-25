@@ -115,7 +115,7 @@ func (m *Cancellations) Append(ctx context.Context, parentID string, in Cancella
 		Changed:                 changed,
 		WorkspaceDirty:          in.Report.WorkspaceDirty,
 		ChangesInRecoveryFolder: in.Report.ChangesInRecoveryFolder,
-		ChangesInWorkspace:      in.Report.ChangesInWorkspace,
+		ChangesInWorkspace:      in.Report.ChangesInWorkspace != "",
 		MutationTools:           append([]string(nil), in.Report.MutationTools...),
 		SurveyTools:             append([]string(nil), in.Report.SurveyTools...),
 		ReceiptCount:            in.Report.ReceiptCount,

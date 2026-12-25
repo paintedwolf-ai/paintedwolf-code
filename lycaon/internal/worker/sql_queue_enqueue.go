@@ -423,9 +423,7 @@ func commitCanceled(ctx context.Context, q *SQLQueue, task *api.WorkerTask, resu
 	if !won {
 		return nil
 	}
-	if kept.checkpointID == "" {
-		q.Branches.removeEndedWorkspace(ctx, task, kept)
-	}
+	q.Branches.leaveEndedWorkspace(ctx, task, kept)
 	q.changes.byID(ctx, task.ID)
 	if next.nextJobID != "" {
 		q.changes.byID(ctx, next.nextJobID)

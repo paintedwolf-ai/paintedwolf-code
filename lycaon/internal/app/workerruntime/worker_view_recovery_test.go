@@ -676,7 +676,7 @@ func assertChangesAccountedFor(t *testing.T, task *api.WorkerTask) {
 	if task.MergeStatus == api.WorkerMergeStatusPending {
 		return
 	}
-	if task.Result == nil || task.Result.ChangeReport == nil || !task.Result.ChangeReport.ChangesInWorkspace && !task.Result.ChangeReport.ChangesInRecoveryFolder {
+	if task.Result == nil || task.Result.ChangeReport == nil || task.Result.ChangeReport.ChangesInWorkspace == "" && !task.Result.ChangeReport.ChangesInRecoveryFolder {
 		t.Fatalf("the result does not say where the changes are: %+v", task.Result)
 	}
 }

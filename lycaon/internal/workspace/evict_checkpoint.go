@@ -42,7 +42,7 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) erro
 			return evictErr
 		}
 		m.advanceIncarnation(branchRoot)
-		return nil
+		return m.workMoved(ctx, jobID, nil)
 	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
@@ -84,7 +84,7 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) erro
 		}
 	}
 	m.advanceIncarnation(branchRoot)
-	return nil
+	return m.workMoved(ctx, jobID, nil)
 }
 
 // EvictVerifiedCheckpointBranch evicts a held worker branch tree and disposable working material only
