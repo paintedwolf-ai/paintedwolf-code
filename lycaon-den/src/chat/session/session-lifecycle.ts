@@ -334,7 +334,6 @@ export async function resumeChatSession(
   }
   const projectDir = session.workspace_path?.trim() ?? "";
   installSessionBootstrapChrome(appStore, bootstrap);
-  resumeProjectEventsAfter(bootstrap.event_cursor);
   // Registration preserves recent ordering.
   if (recents) registerRecentTitle(recents, session);
   await yieldUiThreadIfNeeded(transcript.messages);
@@ -349,6 +348,7 @@ export async function resumeChatSession(
     shouldApply,
   );
   if (!shouldApply()) return;
+  resumeProjectEventsAfter(bootstrap.event_cursor);
   applySessionBootstrapAuxiliaryChrome(appStore, bootstrap);
   if (scope) rememberSessionChatFromStore(appStore, scope);
 }
