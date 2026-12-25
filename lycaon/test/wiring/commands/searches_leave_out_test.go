@@ -49,7 +49,7 @@ func folderReads(t *testing.T) []pathTemplate {
 var mustShow = []string{
 	"ls -R '{d}'", "tree '{d}'", "du -a '{d}'", "find '{d}' -type f", "grep -r canary '{d}'", "grep -rl canary .", "rg canary '{d}'", "rg --files '{d}'",
 	"diff -r '{d}' sub", "git status --untracked-files=all", "git diff", "git diff --stat HEAD", "git log -p", "git log --name-only", "git show HEAD", "git show --stat HEAD",
-	"git show HEAD:data", "git ls-files", "git ls-files -s '{d}'", "git ls-tree -r HEAD", "git ls-tree -r HEAD:data", "git grep canary", "git grep canary HEAD",
+	"git show HEAD:data", "git ls-files", "git ls-files -s '{d}'", "git ls-tree -r HEAD", "git ls-tree -r HEAD:data", "git ls-tree -r $(git rev-parse HEAD:data)", "git show $(git rev-parse HEAD:data)", "git grep canary", "git grep canary HEAD",
 }
 
 // A search or listing that starts above a place a person's path rule covers

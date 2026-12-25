@@ -1,9 +1,14 @@
 package gitcmd
 
 import (
+	"context"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
@@ -47,7 +52,7 @@ func (o *Owners) Resolve(argv commandprogram.Fields) (string, bool) {
 // PrepareGit serves the git umbrella command: it resolves the subcommand
 // and binds it, or refuses a Git form these owners do not run. nested runs
 // git bisect run's check as a child of this request; nil disables run.
-func (o *Owners) PrepareGit(paths *projectpaths.ProgramPaths, filesystem *mutation.Owners, nested commandprogram.NestedCommand, request commandprogram.OperationRequest) (Prepared, error) {
+func (o *Owners) PrepareGit(ctx context.Context, paths *projectpaths.ProgramPaths, filesystem *mutation.Owners, nested commandprogram.NestedCommand, request commandprogram.OperationRequest) (Prepared, error) {
 	name, ok := o.Resolve(request.Argv)
 	if _, served := o.specs[name]; !ok || !served {
 		if err := ValidateGlobalConfig(request.Argv); err != nil {
@@ -57,9 +62,66 @@ func (o *Owners) PrepareGit(paths *projectpaths.ProgramPaths, filesystem *mutati
 	}
 	request.OperationID = name
 	prepared, err := o.Prepare(paths, filesystem, request)
+	if err != nil {
+		return Prepared{}, err
+	}
 	prepared.nested = nested
-	return prepared, err
+	objects, err := prepared.objectFiles(ctx)
+	if err != nil {
+		return Prepared{}, err
+	}
+	for _, file := range slices.Concat(objects...) {
+		prepared.Review.PathTargets = append(prepared.Review.PathTargets, commandprogram.PathTarget{Path: file})
+	}
+	return prepared, nil
 }
+
+// objectFiles are the places of each file or folder the command reads by naming
+// its Git object instead of a path. A repository outside the project is asked
+// about by its folder.
+func (p Prepared) objectFiles(ctx context.Context) ([][]string, error) {
+	if !readsObjects[p.command.spec.Name] {
+		return nil, nil
+	}
+	bound, err := p.paths.Bind(ctx, p.commandDir(), false)
+	if err != nil || bound.Resolved.External {
+		return nil, ctx.Err()
+	}
+	root := gitrepo.FindRoot(bound.Resolved.Abs)
+	if root == "" {
+		return nil, nil
+	}
+	var objects [][]string
+	operands := p.command.beforeDash
+	if p.command.spec.Name == "git ls-tree" {
+		operands = operands[:min(1, len(operands))]
+	}
+	for _, operand := range operands {
+		if _, named := revisionPath(operand); named {
+			continue
+		}
+		for selector := range strings.SplitSeq(operand, "..") {
+			if selector = strings.TrimPrefix(selector, "."); selector == "" {
+				continue
+			}
+			paths, err := git.ObjectPaths(ctx, root, selector)
+			if err != nil {
+				return nil, err
+			}
+			for i, path := range paths {
+				paths[i] = filepath.Join(root, filepath.FromSlash(path))
+			}
+			if len(paths) > 0 {
+				objects = append(objects, paths)
+			}
+		}
+	}
+	return objects, nil
+}
+
+// readsObjects are the read forms that show the contents of an object an operand
+// names.
+var readsObjects = map[string]bool{"git show": true, "git cat-file": true, "git diff": true, "git ls-tree": true, "git grep": true}
 
 // unsupported refuses a Git form with the forms this command language runs.
 func (o *Owners) unsupported(name string, request commandprogram.OperationRequest) error {

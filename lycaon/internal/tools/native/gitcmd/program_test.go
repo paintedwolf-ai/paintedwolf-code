@@ -67,8 +67,8 @@ func TestProgramEntryRunsGitReadFormsThroughTheUmbrella(t *testing.T) {
 	owners, err := gitcmd.NewOwners(git.NewManager())
 	testutil.FailErr(t, "git owners", err)
 	owners.Launch = gitcmd.UnconfinedLaunch
-	natives := map[string]command.NativeOperation{"git": {Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-		prepared, err := owners.PrepareGit(frame, nil, nestedCommand(dispatch), request)
+	natives := map[string]command.NativeOperation{"git": {Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+		prepared, err := owners.PrepareGit(ctx, frame, nil, nestedCommand(dispatch), request)
 		if err != nil {
 			return command.NativePrepared{}, err
 		}
@@ -118,8 +118,8 @@ func TestProgramEntryInitializesRepositoryAndCommits(t *testing.T) {
 	testutil.FailErr(t, "git owners", err)
 	owners.Launch = gitcmd.UnconfinedLaunch
 	f.runtime.Owners = func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
-		return command.ProgramOwners{Natives: map[string]command.NativeOperation{"git": {Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-			prepared, err := owners.PrepareGit(frame, nil, nestedCommand(dispatch), request)
+		return command.ProgramOwners{Natives: map[string]command.NativeOperation{"git": {Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+			prepared, err := owners.PrepareGit(ctx, frame, nil, nestedCommand(dispatch), request)
 			if err != nil {
 				return command.NativePrepared{}, err
 			}
@@ -153,8 +153,8 @@ func TestProgramEntryRunsGlobalConfigOverridesNatively(t *testing.T) {
 	testutil.FailErr(t, "git owners", err)
 	owners.Launch = gitcmd.UnconfinedLaunch
 	f.runtime.Owners = func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
-		return command.ProgramOwners{Natives: map[string]command.NativeOperation{"git": {Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-			prepared, err := owners.PrepareGit(frame, nil, nestedCommand(dispatch), request)
+		return command.ProgramOwners{Natives: map[string]command.NativeOperation{"git": {Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+			prepared, err := owners.PrepareGit(ctx, frame, nil, nestedCommand(dispatch), request)
 			if err != nil {
 				return command.NativePrepared{}, err
 			}
@@ -339,8 +339,8 @@ func (f *programFixture) bindMutationOwners(t *testing.T) {
 		program := *mutations
 		program.Revisions.Memory = memory
 		return command.ProgramOwners{Natives: map[string]command.NativeOperation{
-			"git": {Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-				prepared, err := owners.PrepareGit(frame, &program, nestedCommand(dispatch), request)
+			"git": {Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+				prepared, err := owners.PrepareGit(ctx, frame, &program, nestedCommand(dispatch), request)
 				if err != nil {
 					return command.NativePrepared{}, err
 				}

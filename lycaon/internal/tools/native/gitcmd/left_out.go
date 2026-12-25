@@ -53,7 +53,14 @@ func (p Prepared) read(ctx context.Context, dir, root string, out io.Writer) ([]
 			return fmt.Appendf(nil, "fatal: path '%s' does not exist in the revision\n", named), 128, nil
 		}
 	}
-	if lines, err := r.treeLines(ctx, out); err != nil {
+	objects, err := p.objectFiles(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	if slices.ContainsFunc(objects, r.leaveAll) {
+		return fmt.Appendf(nil, "fatal: bad object %s\n", strings.Join(p.command.beforeDash, " ")), 128, nil
+	}
+	if lines, err := r.treeLines(ctx, slices.Concat(objects...), out); err != nil {
 		return nil, 0, err
 	} else if lines != nil {
 		return run(lines)
@@ -209,16 +216,30 @@ func (r leavingRead) formArgs(listing nameListing) []string {
 	return args
 }
 
-// treeLines filters the output of a form that prints one tree's entries. It is
-// nil for any other output.
-func (r leavingRead) treeLines(ctx context.Context, out io.Writer) (io.Writer, error) {
+// leaveAll leaves files out when a rule holds every one of them. Contents that
+// also lie in an open file are open.
+func (r leavingRead) leaveAll(files []string) bool {
+	if slices.ContainsFunc(files, func(file string) bool { return !r.files.Holds(file) }) {
+		return false
+	}
+	for _, file := range files {
+		r.files.Leave(file)
+	}
+	return true
+}
+
+// treeLines filters the output of a form that prints one tree's entries, which
+// lies at trees when the command names it by object alone. It is nil for any
+// other output.
+func (r leavingRead) treeLines(ctx context.Context, trees []string, out io.Writer) (io.Writer, error) {
 	command := r.p.command
 	if len(command.beforeDash) == 0 {
 		return nil, nil
 	}
-	base := r.root
 	if named, ok := revisionPath(command.beforeDash[0]); ok {
-		base = revisionFile(r.dir, r.root, named)
+		trees = []string{revisionFile(r.dir, r.root, named)}
+	} else if len(trees) == 0 {
+		trees = []string{r.root}
 	}
 	lines := &keptLines{out: out, end: '\n'}
 	args := []string{"ls-tree", "--name-only", "-z", "--full-name"}
@@ -256,7 +277,11 @@ func (r leavingRead) treeLines(ctx context.Context, out io.Writer) (io.Writer, e
 		return nil, err
 	}
 	for name := range strings.SplitSeq(strings.TrimSuffix(names.String(), "\x00"), "\x00") {
-		lines.keep = append(lines.keep, !r.files.Leave(filepath.Join(base, filepath.FromSlash(name))))
+		entries := make([]string, len(trees))
+		for i, tree := range trees {
+			entries[i] = filepath.Join(tree, filepath.FromSlash(name))
+		}
+		lines.keep = append(lines.keep, !r.leaveAll(entries))
 	}
 	return lines, nil
 }
