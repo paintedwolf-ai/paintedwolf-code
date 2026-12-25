@@ -19,7 +19,7 @@ func loadFindingEntries(ctx context.Context, q *db.Queries, setID string) ([]api
 	for _, row := range rows {
 		var finding api.SecurityFinding
 		if err := json.Unmarshal([]byte(row), &finding); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("finding set %s: %w: %w", setID, ErrUnreadable, err)
 		}
 		findings = append(findings, finding)
 	}

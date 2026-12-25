@@ -34,25 +34,29 @@ func scanMetadata(row db.ScanMetadataRow) (api.CodeScan, error) {
 		FindingSetID: row.FindingSetID, ExecutionFingerprint: row.ExecutionFingerprint,
 		FingerprintScheme: row.FingerprintScheme, FailureCode: row.FailureCode,
 	}
-	s.CreatedAt, _ = db.ParseTime(row.CreatedAt)
+	createdAt, err := db.ParseTime(row.CreatedAt)
+	if err != nil {
+		return s, unreadable(row.ID, "creation time", err)
+	}
+	s.CreatedAt = createdAt
 	if row.StartedAt.Valid {
 		at, err := db.ParseTime(row.StartedAt.String)
 		if err != nil {
-			return s, err
+			return s, unreadable(row.ID, "start time", err)
 		}
 		s.StartedAt = &at
 	}
 	if row.CompletedAt.Valid {
 		at, err := db.ParseTime(row.CompletedAt.String)
 		if err != nil {
-			return s, err
+			return s, unreadable(row.ID, "end time", err)
 		}
 		s.CompletedAt = &at
 	}
 	if row.LongRunningAt.Valid {
 		at, err := db.ParseTime(row.LongRunningAt.String)
 		if err != nil {
-			return s, err
+			return s, unreadable(row.ID, "long-running time", err)
 		}
 		s.LongRunningAt = &at
 		s.LongRunning = true

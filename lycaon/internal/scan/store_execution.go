@@ -67,7 +67,10 @@ func (s *RunStore) ClaimNext(ctx context.Context) (*api.CodeScan, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load claimed scan: %w", err)
 	}
-	claimed := codeScanFromRow(row)
+	claimed, err := codeScanFromRow(row)
+	if err != nil {
+		return nil, err
+	}
 	if err := hydrateScanFacts(ctx, tx, claimed); err != nil {
 		return nil, err
 	}

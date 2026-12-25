@@ -207,7 +207,7 @@ func (b claimBook) finishDispatch(ctx context.Context, claimed scanbase.SeriesRo
 		return err
 	}
 
-	latest, err := b.c.reads.Get(ctx, record.ID)
+	latest, err := b.c.reads.State(ctx, record.ID)
 	if err != nil {
 		return err
 	}

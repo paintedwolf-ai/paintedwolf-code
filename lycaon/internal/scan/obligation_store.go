@@ -128,7 +128,11 @@ func (s *RunStore) CancelPendingScans(ctx context.Context, reason string) ([]api
 			if getErr != nil {
 				return getErr
 			}
-			canceled = append(canceled, *codeScanFromRow(row))
+			scan, err := codeScanFromRow(row)
+			if err != nil {
+				return err
+			}
+			canceled = append(canceled, *scan)
 			if err := s.tx.emitScanTx(ctx, tx, id); err != nil {
 				return err
 			}

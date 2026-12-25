@@ -2,7 +2,9 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -449,7 +451,12 @@ func (c *CoordinatorImpl) matchDedup(
 	reuseKey string,
 ) (*api.CodeScan, error) {
 	if delegationID == "" && scannerID != "" {
-		return c.reads.FindReusableByPathScanner(ctx, canonicalPath, queueIdentity, scannerID, reuseKey)
+		match, err := c.reads.FindReusableByPathScanner(ctx, canonicalPath, queueIdentity, scannerID, reuseKey)
+		if errors.Is(err, ErrUnreadable) {
+			slog.WarnContext(ctx, "scan again instead of reusing", "scanner_id", scannerID, "error", err)
+			return nil, nil
+		}
+		return match, err
 	}
 	if delegationID != "" {
 		return c.reads.FindInFlightForDelegationSnapshot(ctx, delegationID, queueIdentity, categories, paths)

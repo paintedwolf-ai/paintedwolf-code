@@ -13,7 +13,7 @@ func (b *serveBuilder) wireScan() error {
 	}
 	b.sessions.Manager.Coordinator.Scans.Wait = coordinatorcontrol.ScanWaitState{
 		InFlight: func(ctx context.Context, sessionID string) bool {
-			requested, qErr := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID)
+			requested, qErr := b.scanning.Store.Reads.SessionScanStates(ctx, sessionID)
 			if qErr != nil {
 				return true
 			}
@@ -26,7 +26,7 @@ func (b *serveBuilder) wireScan() error {
 			return oErr != nil || owed
 		},
 		Requested: func(ctx context.Context, sessionID, scanID string) bool {
-			requested, qErr := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID)
+			requested, qErr := b.scanning.Store.Reads.SessionScanStates(ctx, sessionID)
 			if qErr != nil {
 				return false
 			}

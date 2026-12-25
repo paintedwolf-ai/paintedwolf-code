@@ -1,25 +1,11 @@
 package scan
 
 import (
-	"encoding/json"
 	"slices"
 	"strings"
 
-	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// WarningsFromResult extracts scan warnings persisted in result_json.
-func WarningsFromResult(raw json.RawMessage) []api.ScanWarning {
-	if len(raw) == 0 {
-		return nil
-	}
-	var result scanoutput.Result
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return nil
-	}
-	return result.Warnings
-}
 
 // SummarizeWarnings groups diagnostics without losing their separate audit rows.
 func SummarizeWarnings(warnings []api.ScanWarning) []api.ScanWarningSummary {

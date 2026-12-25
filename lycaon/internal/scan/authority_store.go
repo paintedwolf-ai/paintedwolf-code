@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -283,20 +284,17 @@ func hydrateScanFacts(ctx context.Context, handle db.DBTX, scan *api.CodeScan) e
 	scan.FindingSetID = facts.FindingSetID
 	scan.TargetKind = api.ScanTargetKind(facts.TargetKind)
 	scan.CoverageStatus = api.ScanCoverageStatus(facts.CoverageStatus)
-	if err := json.Unmarshal([]byte(facts.TargetPathsJson), &scan.TargetPaths); err != nil {
+	if err := decodeStored(scan.ID, "target files", facts.TargetPathsJson, &scan.TargetPaths); err != nil {
 		return err
 	}
-	if err := json.Unmarshal([]byte(facts.DeletedPathsJson), &scan.DeletedPaths); err != nil {
+	if err := decodeStored(scan.ID, "deleted files", facts.DeletedPathsJson, &scan.DeletedPaths); err != nil {
 		return err
 	}
 	var manifest api.ScanExecutionManifest
-	if err := json.Unmarshal([]byte(facts.ExecutionManifestJson), &manifest); err != nil {
+	if err := decodeStored(scan.ID, "execution manifest", facts.ExecutionManifestJson, &manifest); err != nil {
 		return err
 	}
 	scan.ExecutionManifest = &manifest
-	if scan.Warnings == nil {
-		scan.Warnings = WarningsFromResult(scan.Result)
-	}
 	return nil
 }
 
@@ -350,8 +348,9 @@ func (s *RunStore) FinalizeCompleteJSON(ctx context.Context, claimed *api.CodeSc
 	if claimed == nil || claimed.ID == "" || claimed.ClaimToken == "" {
 		return false, fmt.Errorf("scan claim token required")
 	}
-	if !json.Valid(resultJSON) {
-		return false, fmt.Errorf("scan result must be valid JSON")
+	var result scanoutput.Result
+	if err := json.Unmarshal(resultJSON, &result); err != nil {
+		return false, fmt.Errorf("decode scan result: %w", err)
 	}
 	var (
 		setID         string
@@ -387,7 +386,7 @@ func (s *RunStore) FinalizeCompleteJSON(ctx context.Context, claimed *api.CodeSc
 	claimed.FindingSetID = setID
 	claimed.Findings = reduced
 	claimed.FindingsStored = len(reduced)
-	claimed.FindingsCount = findingsCountFromResult(resultJSON)
+	claimed.FindingsCount = result.FindingsCount
 	claimed.CoverageStatus = finalCoverage
 	return true, nil
 }

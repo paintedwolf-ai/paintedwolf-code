@@ -93,7 +93,7 @@ func (p seriesPlanner) reconcileActive(ctx context.Context) {
 		return
 	}
 	for _, row := range rows {
-		scan, getErr := p.c.reads.Get(ctx, row.ActiveScanID)
+		scan, getErr := p.c.reads.State(ctx, row.ActiveScanID)
 		if getErr != nil {
 			slog.WarnContext(ctx, "read active scan series member", "scan_id", row.ActiveScanID, "error", getErr)
 			continue

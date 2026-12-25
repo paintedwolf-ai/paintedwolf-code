@@ -2,23 +2,65 @@ package scan
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
 	"github.com/lycaon/lycaon/internal/db"
 	scanignore "github.com/lycaon/lycaon/internal/scan/ignores"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// codeScansFromRows maps generated rows onto the wire type.
-func codeScansFromRows(rows []db.CodeScans) []api.CodeScan {
-	out := make([]api.CodeScan, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, *codeScanFromRow(r))
-	}
-	return out
+// ErrUnreadable marks a stored scan that cannot be decoded. It never means
+// that the scan found nothing.
+var ErrUnreadable = errors.New("stored scan cannot be read")
+
+func unreadable(scanID, part string, err error) error {
+	return fmt.Errorf("scan %s %s: %w: %w", scanID, part, ErrUnreadable, err)
 }
 
-// codeScanFromRow maps a generated code_scans row onto the wire type.
-func codeScanFromRow(r db.CodeScans) *api.CodeScan {
+// decodeStored decodes a stored JSON value. An empty value leaves target alone.
+func decodeStored(scanID, part, raw string, target any) error {
+	if raw == "" {
+		return nil
+	}
+	if err := json.Unmarshal([]byte(raw), target); err != nil {
+		return unreadable(scanID, part, err)
+	}
+	return nil
+}
+
+// codeScansFromRows maps complete rows, including their results.
+func codeScansFromRows(rows []db.CodeScans) ([]api.CodeScan, error) {
+	out := make([]api.CodeScan, 0, len(rows))
+	for _, row := range rows {
+		scan, err := codeScanFromRow(row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *scan)
+	}
+	return out, nil
+}
+
+// codeScanFromRow maps a row's state and, once the scan is complete, its
+// result. A status change of an open scan therefore never depends on a result.
+func codeScanFromRow(row db.CodeScans) (*api.CodeScan, error) {
+	scan, err := scanStateFromRow(row)
+	if err != nil {
+		return nil, err
+	}
+	if scan.Status == api.CodeScanStatusComplete {
+		if err := decodeScanResult(row, scan); err != nil {
+			return nil, err
+		}
+	}
+	return scan, nil
+}
+
+// scanStateFromRow maps everything but the result.
+func scanStateFromRow(r db.CodeScans) (*api.CodeScan, error) {
 	scan := api.CodeScan{
 		ID:                r.ID,
 		CanonicalPath:     r.CanonicalPath,
@@ -31,92 +73,89 @@ func codeScanFromRow(r db.CodeScans) *api.CodeScan {
 		ClaimedBy:         db.StringFromNull(r.ClaimedBy),
 		ClaimToken:        db.StringFromNull(r.ClaimToken),
 		Attempt:           int(r.Attempt),
+		Trigger:           api.ScanTrigger(r.Trigger),
+		Error:             db.StringFromNull(r.Error),
+
+		SupportedQueryFilters: QueryFilterNames(),
 	}
-	if r.RuntimeJson != "" {
-		var policy api.ScanRuntimePolicy
-		if err := json.Unmarshal([]byte(r.RuntimeJson), &policy); err == nil {
-			scan.Runtime = &policy
+	for _, field := range []struct {
+		part, raw string
+		target    any
+	}{
+		{"categories", r.CategoriesJson, &scan.Categories},
+		{"runtime", r.RuntimeJson, &scan.Runtime},
+		{"progress", r.ProgressJson, &scan.Progress},
+	} {
+		if err := decodeStored(r.ID, field.part, field.raw, field.target); err != nil {
+			return nil, err
 		}
 	}
-	if r.ProgressJson != "" {
-		var progress api.ScanProgress
-		if err := json.Unmarshal([]byte(r.ProgressJson), &progress); err == nil {
-			scan.Progress = &progress
+	createdAt, err := db.ParseTime(r.CreatedAt)
+	if err != nil {
+		return nil, unreadable(r.ID, "creation time", err)
+	}
+	scan.CreatedAt = createdAt
+	for _, field := range []struct {
+		part   string
+		raw    string
+		target **time.Time
+	}{
+		{"start time", db.StringFromNull(r.StartedAt), &scan.StartedAt},
+		{"long-running time", db.StringFromNull(r.LongRunningAt), &scan.LongRunningAt},
+		{"end time", db.StringFromNull(r.CompletedAt), &scan.CompletedAt},
+		{"heartbeat time", db.StringFromNull(r.HeartbeatAt), &scan.HeartbeatAt},
+		{"lease time", db.StringFromNull(r.LeaseExpiresAt), &scan.LeaseExpiresAt},
+	} {
+		if field.raw == "" {
+			continue
 		}
-	}
-	if r.DeltaJson != "" {
-		var delta api.ScanDelta
-		if err := json.Unmarshal([]byte(r.DeltaJson), &delta); err == nil {
-			scan.Delta = &delta
+		at, err := db.ParseTime(field.raw)
+		if err != nil {
+			return nil, unreadable(r.ID, field.part, err)
 		}
+		*field.target = &at
 	}
-	if r.StartedAt.Valid {
-		if t, err := db.ParseTime(r.StartedAt.String); err == nil {
-			scan.StartedAt = &t
-		}
-	}
-	if r.LongRunningAt.Valid {
-		if t, err := db.ParseTime(r.LongRunningAt.String); err == nil {
-			scan.LongRunningAt = &t
-			scan.LongRunning = true
-		}
-	}
-	_ = json.Unmarshal([]byte(r.CategoriesJson), &scan.Categories)
-	if r.ResultJson.Valid {
-		scan.Result = json.RawMessage(r.ResultJson.String)
-		scan.FindingsCount = findingsCountFromResult(scan.Result)
-	}
-	if r.GuidanceJson.Valid && r.GuidanceJson.String != "" {
-		_ = json.Unmarshal([]byte(r.GuidanceJson.String), &scan.Guidance)
-	}
-	if r.IngestJson.Valid && r.IngestJson.String != "" {
-		var stored IngestArtifacts
-		if err := json.Unmarshal([]byte(r.IngestJson.String), &stored); err == nil {
-			scan.Findings = stored.Findings
-			scan.Ignored = scanignore.ToAPIIgnored(stored.Ignored)
-			if stored.FindingsCount > 0 {
-				scan.FindingsCount = stored.FindingsCount
-			}
-			scan.FindingsStored = stored.FindingsStored
-			if scan.FindingsStored == 0 && len(stored.Findings) > 0 {
-				scan.FindingsStored = len(stored.Findings)
-			}
-			scan.FindingsMerged = stored.FindingsMerged
-			scan.FindingsByLevel = stored.FindingsByLevel
-			scan.AgentBudget = stored.AgentBudget
-			scan.ScanScope = stored.ScanScope
-			scan.Warnings = stored.Warnings
-		}
-	}
-	scan.SupportedQueryFilters = QueryFilterNames()
-	scan.Trigger = api.ScanTrigger(r.Trigger)
-	scan.Error = db.StringFromNull(r.Error)
-	scan.CreatedAt, _ = db.ParseTime(r.CreatedAt)
-	if r.CompletedAt.Valid {
-		if t, err := db.ParseTime(r.CompletedAt.String); err == nil {
-			scan.CompletedAt = &t
-		}
-	}
-	if r.HeartbeatAt.Valid {
-		if t, err := db.ParseTime(r.HeartbeatAt.String); err == nil {
-			scan.HeartbeatAt = &t
-		}
-	}
-	if r.LeaseExpiresAt.Valid {
-		if t, err := db.ParseTime(r.LeaseExpiresAt.String); err == nil {
-			scan.LeaseExpiresAt = &t
-		}
-	}
-	return &scan
+	scan.LongRunning = scan.LongRunningAt != nil
+	return &scan, nil
 }
 
-func findingsCountFromResult(raw json.RawMessage) int {
-	if len(raw) == 0 {
-		return 0
+func decodeScanResult(r db.CodeScans, scan *api.CodeScan) error {
+	if err := decodeStored(r.ID, "delta", r.DeltaJson, &scan.Delta); err != nil {
+		return err
+	}
+	if err := decodeStored(r.ID, "guidance", db.StringFromNull(r.GuidanceJson), &scan.Guidance); err != nil {
+		return err
 	}
 	var result scanoutput.Result
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return 0
+	if raw := db.StringFromNull(r.ResultJson); raw != "" {
+		if err := decodeStored(r.ID, "result", raw, &result); err != nil {
+			return err
+		}
+		scan.Result = json.RawMessage(raw)
+		scan.FindingsCount = result.FindingsCount
 	}
-	return result.FindingsCount
+	if raw := db.StringFromNull(r.IngestJson); raw != "" {
+		var stored IngestArtifacts
+		if err := decodeStored(r.ID, "findings", raw, &stored); err != nil {
+			return err
+		}
+		scan.Findings = stored.Findings
+		scan.Ignored = scanignore.ToAPIIgnored(stored.Ignored)
+		if stored.FindingsCount > 0 {
+			scan.FindingsCount = stored.FindingsCount
+		}
+		scan.FindingsStored = stored.FindingsStored
+		if scan.FindingsStored == 0 && len(stored.Findings) > 0 {
+			scan.FindingsStored = len(stored.Findings)
+		}
+		scan.FindingsMerged = stored.FindingsMerged
+		scan.FindingsByLevel = stored.FindingsByLevel
+		scan.AgentBudget = stored.AgentBudget
+		scan.ScanScope = stored.ScanScope
+		scan.Warnings = stored.Warnings
+	}
+	if scan.Warnings == nil {
+		scan.Warnings = result.Warnings
+	}
+	return nil
 }

@@ -400,7 +400,10 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 	// Rows arrive newest first; a replacement run supersedes its predecessor.
 	newest := make(map[string]*api.CodeScan, len(scanRows))
 	for _, scanRow := range scanRows {
-		scan := codeScanFromRow(scanRow)
+		scan, err := codeScanFromRow(scanRow)
+		if err != nil {
+			return FullPass{}, err
+		}
 		if _, seen := newest[scan.ScannerID]; seen {
 			continue
 		}

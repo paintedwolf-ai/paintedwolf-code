@@ -16,16 +16,20 @@ import (
 )
 
 // A scan that reports a finding again leaves it open, also when what the scan
-// stored cannot be read back. The scan ends for everybody who waits for it.
+// stored cannot be read back. A result that is already unreadable at the commit
+// fails the scan; the scan ends for everybody who waits for it.
 func TestUnreadScanResultFixesNoFinding(t *testing.T) {
 	for name, tc := range map[string]struct {
 		during api.CodeScanStatus
 		damage string
+		end    api.CodeScanStatus
 	}{
 		"before the scan is complete": {api.CodeScanStatusRunning,
-			`UPDATE code_scans SET ingest_json = '{"findings":"damaged"}' WHERE id = ? AND ingest_json != ''`},
+			`UPDATE code_scans SET ingest_json = '{"findings":"damaged"}' WHERE id = ? AND ingest_json != ''`,
+			api.CodeScanStatusFailed},
 		"after the scan is complete": {api.CodeScanStatusComplete,
-			`UPDATE scan_run_facts SET target_paths_json = '{}' WHERE scan_id = ?`},
+			`UPDATE scan_run_facts SET target_paths_json = '{}' WHERE scan_id = ?`,
+			api.CodeScanStatusComplete},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := scanbase.NewSQLStore(testdbfixture.Open(t, "scan.db"))
@@ -67,8 +71,12 @@ func TestUnreadScanResultFixesNoFinding(t *testing.T) {
 				if !damaged {
 					t.Fatal("the stored result was never damaged")
 				}
-				if ended[id].Status != api.CodeScanStatusComplete || ended[id].CompletedAt == nil {
-					t.Errorf("%s scan ended as %+v, want it complete", id, ended[id])
+				want := api.CodeScanStatusComplete
+				if id == "again" {
+					want = tc.end
+				}
+				if ended[id].Status != want || ended[id].CompletedAt == nil {
+					t.Errorf("%s scan ended as %+v, want %s", id, ended[id], want)
 				}
 				open, err := store.Findings.OpenFindings(t.Context(), root, scanner.ID())
 				testutil.FailErr(t, "read open findings", err)

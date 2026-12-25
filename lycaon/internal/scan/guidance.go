@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"sync"
 
@@ -109,6 +110,7 @@ func (p *GuidanceProvider) renderGuidance(ctx context.Context, sessionID string,
 func (p *GuidanceProvider) pendingSession(ctx context.Context, sessionID string) []api.ScanGuidanceSummary {
 	scans, err := p.Coordinator.ListBySessionID(ctx, sessionID)
 	if err != nil {
+		slog.WarnContext(ctx, "read scan guidance", "session_id", sessionID, "error", err)
 		return nil
 	}
 	var latest *api.CodeScan
