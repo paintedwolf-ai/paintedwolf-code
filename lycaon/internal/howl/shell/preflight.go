@@ -29,7 +29,8 @@ func (d *askDemand) add(records *recordsql.Module, p *admit.Plan) {
 		if reach == nil {
 			continue
 		}
-		if !reach.NeedsApproval(meta.Kind) {
+		kinds := reach.KindsToApprove(meta)
+		if len(kinds) == 0 {
 			continue
 		}
 		g := d.groups[reach]
@@ -41,7 +42,7 @@ func (d *askDemand) add(records *recordsql.Module, p *admit.Plan) {
 			d.groups[reach] = g
 			d.order = append(d.order, reach)
 		}
-		g.kinds = append(g.kinds, meta.Kind)
+		g.kinds = append(g.kinds, kinds...)
 		g.rels = append(g.rels, meta.Name)
 	}
 }

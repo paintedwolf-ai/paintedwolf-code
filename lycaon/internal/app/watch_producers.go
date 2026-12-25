@@ -46,17 +46,11 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 
 	if b.sessions != nil && b.sessions.Decisions != nil {
 		if sqlDec, ok := b.sessions.Decisions.(*sessiondecisions.SQL); ok && sqlDec != nil {
-			sqlDec.SetWatchHooks(
+			sqlDec.SetOnPut(
 				func(ctx context.Context, dec api.WorkerDecisionRequest) {
 					parentID, workerName := resolveWorkerParentAndName(b, ctx, dec.WorkerID, dec.ChildSessionID)
 					if parentID != "" {
 						_, _ = watchStore.RecordWorkerDecisionOpened(ctx, parentID, workerName, dec.WorkerID, dec)
-					}
-				},
-				func(ctx context.Context, childSessionID string) {
-					parentID, workerName, jobID := resolveChildWorkerIdentity(b, ctx, childSessionID)
-					if parentID != "" {
-						_ = watchStore.RecordWorkerDecisionClosed(ctx, parentID, workerName, jobID, "closed")
 					}
 				},
 			)
@@ -76,6 +70,9 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 		mgr := b.sessions.Manager
 		if mgr.Coordinator.Workers != nil {
 			mgr.Coordinator.Workers.OnWatchTerminal = func(ctx context.Context, parentID, jobID string) {
+				// A question the job was still asking ended with it.
+				_, workerName := resolveWorkerParentAndName(b, ctx, jobID, "")
+				_ = watchStore.RecordWorkerDecisionClosed(ctx, parentID, workerName, jobID, "closed")
 				facts, _ := coordinatorLevelFacts(b, ctx, parentID, jobID)
 				_, _ = watchStore.RecordWorkerEvent(ctx, parentID, watch.WorkerWatchEvent{
 					Kind:                     watchkind.WorkerEventState,
@@ -388,15 +385,4 @@ func resolveWorkerParentAndName(b *serveBuilder, ctx context.Context, jobID, chi
 		}
 	}
 	return parentID, workerName
-}
-
-func resolveChildWorkerIdentity(b *serveBuilder, ctx context.Context, childSessionID string) (string, string, string) {
-	var jobID string
-	if b.storage.Database != nil && strings.TrimSpace(childSessionID) != "" {
-		_ = b.storage.Database.QueryRowContext(ctx,
-			`SELECT id FROM worker_jobs WHERE child_session_id = ? ORDER BY created_at DESC LIMIT 1`,
-			strings.TrimSpace(childSessionID)).Scan(&jobID)
-	}
-	parentID, workerName := resolveWorkerParentAndName(b, ctx, jobID, childSessionID)
-	return parentID, workerName, jobID
 }

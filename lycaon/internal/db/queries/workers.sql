@@ -103,6 +103,12 @@ SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
        started_by, next_round, next_refused
 FROM worker_rounds WHERE worker_id = ? AND settled_at IS NULL;
 
+-- name: GetLatestWorkerRound :one
+SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief,
+       started_by, next_round, next_refused
+FROM worker_rounds WHERE worker_id = ? ORDER BY ordinal DESC LIMIT 1;
+
 -- name: GetWorkerRoundByJob :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
        execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief,

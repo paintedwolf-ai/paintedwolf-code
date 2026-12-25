@@ -16,18 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
-// visibilityEpochNamespace is the fixed UUIDv5 namespace for deriving distinct
-// opaque visible_epoch IDs per (ledger_epoch, session_id, basis_key).
-var visibilityEpochNamespace = uuid.MustParse("6f4b3e5a-9c2d-4e7b-8a1f-3d5c7e9b2a4f")
-
-// DeriveVisibilityEpoch names one session's view of the event log under one set
-// of permissions. Each store has a ledgerEpoch of its own, so the ID never recurs
-// in another store.
-func DeriveVisibilityEpoch(ledgerEpoch, sessionID, basisKey string) string {
-	name := strings.TrimSpace(ledgerEpoch) + "\x00" + strings.TrimSpace(sessionID) + "\x00" + strings.TrimSpace(basisKey)
-	return uuid.NewSHA1(visibilityEpochNamespace, []byte(name)).String()
-}
-
 // EventInput describes one event. Its audience follows from eventCatalog and the
 // stored owners, not from the caller.
 type EventInput struct {
@@ -38,11 +26,7 @@ type EventInput struct {
 	SourceRecordID   string
 	TaskOutcome      string
 	RequirementState string
-	Reason           string
-	// SessionID is required only for AudienceOwnedSession kinds; ignored for
-	// topology-derived kinds.
-	SessionID string
-	CreatedAt time.Time
+	CreatedAt        time.Time
 }
 
 // ActiveEpochTx returns the active opaque ledger epoch of event_log if
@@ -110,7 +94,7 @@ func EnsureVisibilityBasisTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerE
 		return "", fmt.Errorf("lookup visibility epoch: %w", err)
 	}
 
-	visEpoch := DeriveVisibilityEpoch(ledgerEpoch, sessionID, basisKey)
+	visEpoch := uuid.NewString()
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO event_log_visibility_epochs (session_id, ledger_epoch, basis_key, visible_epoch, next_seq)
 		VALUES (?, ?, ?, ?, 1)`,
@@ -238,7 +222,7 @@ func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) error {
 		return err
 	}
 	if len(visibleSessions) == 0 {
-		return fmt.Errorf("questionledgers: no authoritative audience for %s (task=%q session=%q)", in.Kind, in.TaskID, in.SessionID)
+		return fmt.Errorf("questionledgers: no authoritative audience for %s (task=%q)", in.Kind, in.TaskID)
 	}
 
 	ts := in.CreatedAt.UTC()
@@ -250,11 +234,11 @@ func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) error {
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO event_log (
 			epoch, kind, task_id, requirement_id, round, source_record_id,
-			task_outcome, requirement_state, reason, created_at
-		) VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?)`,
+			task_outcome, requirement_state, created_at
+		) VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?)`,
 		epoch, in.Kind, in.TaskID, in.RequirementID,
 		in.Round, in.SourceRecordID,
-		in.TaskOutcome, in.RequirementState, in.Reason,
+		in.TaskOutcome, in.RequirementState,
 		createdAt,
 	)
 	if err != nil {
@@ -438,8 +422,6 @@ func validateEventInput(in *EventInput) (EventKindSpec, error) {
 	in.SourceRecordID = strings.TrimSpace(in.SourceRecordID)
 	in.TaskOutcome = strings.TrimSpace(in.TaskOutcome)
 	in.RequirementState = strings.TrimSpace(in.RequirementState)
-	in.Reason = strings.TrimSpace(in.Reason)
-	in.SessionID = strings.TrimSpace(in.SessionID)
 
 	if in.SourceRecordID == "" {
 		return EventKindSpec{}, fmt.Errorf("questionledgers: %s requires non-empty source_record_id", in.Kind)
@@ -473,9 +455,6 @@ func validateEventInput(in *EventInput) (EventKindSpec, error) {
 	} else if in.RequirementState != "" {
 		return EventKindSpec{}, fmt.Errorf("questionledgers: %s does not accept requirement_state", in.Kind)
 	}
-	if !spec.HasReason && in.Reason != "" {
-		return EventKindSpec{}, fmt.Errorf("questionledgers: %s does not accept reason", in.Kind)
-	}
 	return spec, nil
 }
 
@@ -485,18 +464,6 @@ func resolveEventAudienceTx(ctx context.Context, tx *sql.Tx, spec EventKindSpec,
 		return resolveWorkerJobAudienceTx(ctx, tx, in.TaskID, spec.Audience == AudienceWorkerJob)
 	case AudienceScanSession:
 		return resolveScanAudienceTx(ctx, tx, in.TaskID)
-	case AudienceOwnedSession:
-		if in.SessionID == "" {
-			return nil, fmt.Errorf("questionledgers: %s requires session_id", in.Kind)
-		}
-		var exists int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE id = ?`, in.SessionID).Scan(&exists); err != nil {
-			return nil, err
-		}
-		if exists != 1 {
-			return nil, fmt.Errorf("questionledgers: unknown session %q", in.SessionID)
-		}
-		return []string{in.SessionID}, nil
 	default:
 		return nil, fmt.Errorf("questionledgers: unsupported audience %q", spec.Audience)
 	}

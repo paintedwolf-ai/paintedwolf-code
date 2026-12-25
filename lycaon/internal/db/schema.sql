@@ -6808,7 +6808,6 @@ CREATE TABLE IF NOT EXISTS event_log (
     source_record_id TEXT NOT NULL DEFAULT '',
     task_outcome TEXT,
     requirement_state TEXT,
-    reason TEXT,
     created_at TEXT NOT NULL
 ) STRICT;
 

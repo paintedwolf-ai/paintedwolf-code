@@ -24,6 +24,9 @@ type BranchService struct {
 }
 
 func (b *BranchService) decorateTask(task *api.WorkerTask) {
+	if b == nil {
+		return
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	task.WorkspacePreparation = b.preparations[task.ID]

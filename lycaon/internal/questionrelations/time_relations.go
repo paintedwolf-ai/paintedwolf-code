@@ -12,39 +12,32 @@ import (
 // CalendarEpoch is the constant epoch for the generated calendar relation.
 const CalendarEpoch = "calendar-v1"
 
-// ReadElapsed returns the single subscription-scoped elapsed row. In a one-shot
-// read (rc.ElapsedSince is zero), ms is 0.
-func ReadElapsed(rc ReaderContext) []recordrelations.ElapsedRow {
-	var ms int64
-	if !rc.ElapsedSince.IsZero() {
-		ms = max(int64(0), rc.nowUTC().Sub(rc.ElapsedSince.UTC()).Milliseconds())
-	}
-	return []recordrelations.ElapsedRow{{Ms: ms}}
+// ReadElapsed returns the single row of a one-shot read, in which no time passes.
+func ReadElapsed() []recordrelations.ElapsedRow {
+	return []recordrelations.ElapsedRow{{Ms: 0}}
 }
 
-// resolveZone resolves the requested IANA zone, or the host's when none is named.
-// An unnamed or local zone is UTC.
-func resolveZone(requested, hostZone string) (string, *time.Location, error) {
-	z := strings.TrimSpace(requested)
-	if z == "" {
-		z = strings.TrimSpace(hostZone)
+// resolveZone resolves the requested IANA zone. The host's own zone answers for
+// Local and when none is named; a host that does not name it needs the reader to.
+func resolveZone(requested, hostZone string) (*time.Location, error) {
+	zone := strings.TrimSpace(requested)
+	if zone == "" || strings.EqualFold(zone, "Local") {
+		zone = strings.TrimSpace(hostZone)
 	}
-	if z == "" || strings.EqualFold(z, "Local") {
-		return "UTC", time.UTC, nil
+	if zone == "" {
+		return nil, &recordrelations.FilterRequiredError{Relation: recordrelations.Calendar, Column: "zone"}
 	}
-	loc, err := time.LoadLocation(z)
+	loc, err := time.LoadLocation(zone)
 	if err != nil {
-		return "", nil, fmt.Errorf("unknown time zone %q", z)
+		return nil, fmt.Errorf("unknown time zone %q", zone)
 	}
-	name := loc.String()
-	return name, loc, nil
+	return loc, nil
 }
 
 // ReadCalendar serves one-shot reads of the calendar relation: returns the
 // current local minute's row in the requested (or default) zone.
 func ReadCalendar(rc ReaderContext, req recordrelations.Request) ([]recordrelations.CalendarRow, error) {
-	reqZone := stringFilter(req, "zone")
-	zoneName, loc, err := resolveZone(reqZone, rc.DefaultZone)
+	loc, err := resolveZone(stringFilter(req, "zone"), rc.DefaultZone)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +46,7 @@ func ReadCalendar(rc ReaderContext, req recordrelations.Request) ([]recordrelati
 	hh, mm := nowLocal.Hour(), nowLocal.Minute()
 	dueUTC := watch.ResolveLocalWallMinute(loc, y, m, d, hh, mm)
 	return []recordrelations.CalendarRow{
-		buildCalendarRow(y, m, d, hh, mm, dueUTC, zoneName),
+		buildCalendarRow(y, m, d, hh, mm, dueUTC, loc.String()),
 	}, nil
 }
 

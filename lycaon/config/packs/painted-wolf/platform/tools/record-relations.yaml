@@ -955,6 +955,7 @@ relations:
   tasks:
     database: records
     kind: session
+    further_kinds: [coordination]
     owner: sessions
     evidence: { kind: none }
     untrusted: []
@@ -964,6 +965,7 @@ relations:
   events:
     database: records
     kind: session
+    further_kinds: [coordination]
     owner: sessions
     evidence: { kind: none }
     untrusted: []
@@ -973,6 +975,7 @@ relations:
   requirements:
     database: records
     kind: session
+    further_kinds: [coordination]
     owner: sessions
     evidence: { kind: none }
     untrusted: []

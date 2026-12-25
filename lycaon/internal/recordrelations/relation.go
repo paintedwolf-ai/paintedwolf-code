@@ -63,6 +63,7 @@ type Relation struct {
 	Name                Name
 	Database            Database
 	Kind                Kind
+	FurtherKinds        []Kind
 	Owner               string
 	ExecutionCapability ExecutionCapability
 	Evidence            Evidence
@@ -76,6 +77,11 @@ type Relation struct {
 	Arguments []string
 	// Watch carries compiled watchability metadata when declared in the catalog.
 	Watch *Watch
+}
+
+// Kinds returns every kind that a row of the relation can have, its own first.
+func (r Relation) Kinds() []Kind {
+	return append([]Kind{r.Kind}, r.FurtherKinds...)
 }
 
 // All returns a copy of every compiled relation in name order.

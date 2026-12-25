@@ -133,6 +133,39 @@ Painted Wolf Code separates holds that require a person, waits that the host own
 
 A worker returns one bounded result, never its transcript. The host commits the result and terminal job head in one transaction, publishes the job event, projects the result onto the parent's round-starting tool row, then acknowledges delivery and admits the wake. The last two steps are idempotent: if interrupted, startup resumes delivery from the committed result, and the worker is neither rerun nor marked failed. Details: [Worker result contract](worker-result-contract.md).
 
+## Tasks, events and requirements
+
+An agent reads its session's work as tables of `records.db`: `tasks` for what runs or ran, `events` for what happened, `requirements` for what is still open. `lycaon/internal/questionrelations` computes the rows from the stores that hold the facts, all in one read transaction, so the rows of one statement agree with each other. Every column is listed in the [generated schema](../lycaon/internal/howl/schema/README.md).
+
+**A task** is a worker's round or a scan. Its `state` is `queued`, `running`, `waiting` or `done`; `sub_state` keeps the host's own word for it. Only a done task has an `outcome`:
+
+| Outcome | The task |
+|---|---|
+| `succeeded` | reached what it was asked for; its changes may still await promotion |
+| `partial` | ended without finishing, or was held or undecided at its end |
+| `failed` | failed or ran out of time |
+| `canceled` | was stopped |
+| `superseded` | was replaced by another one |
+| `lost`, `not_run` | ended unobserved, or was skipped; no worker or scan ends this way |
+
+`carries_on` says whether the worker works on by itself, so nobody needs to act on the result yet.
+
+**An event** is written in the transaction of the change it reports. When a worker goes quiet, uses much of its budget or cannot start, the event is the only record of that, and the coordinator is told only once it is stored. `seq` counts the events a reader may see, from 1 and without gaps. The count belongs to an `epoch`: a session whose rights differ has another epoch with a count of its own, so a `seq` means something only together with its `epoch`. `started_seq` and `settled_seq` place a task in the same count. They are empty for a task that ended before the host kept events.
+
+**A requirement** is one thing that has to be true, computed when it is read:
+
+| State | Meaning |
+|---|---|
+| `open` | not true yet; `reason` says what it waits for |
+| `met` | true now |
+| `void` | no longer asked, such as a question whose worker has ended or changes that were rejected |
+| `blocked` | cannot become true without somebody's decision |
+| `unknown` | the host cannot tell, for example while a worker needs recovery |
+
+`workers_idle` applies the rule that wakes the coordinator. A promotion stays `open` while the changes are being applied, because that can still fail. When a job ends in any way, its open question becomes `void` in the same transaction.
+
+Rows about workers and rows about scans need different permissions. The person is asked about each kind the table can hold before anything is read. If one kind is denied, the other rows are returned and `coverage` names the missing kind with the reason `withheld_kind`. A stored record the host cannot decode is named there as `unreadable_record`, and the other rows stay complete.
+
 ## Synthesis
 
 The batch closes only when no worker is working or asking, every write result is landed, rejected or shelved, every completed result is accounted for, and grounding and other closeout gates pass. Verification must pass for a successful closeout. A blocked report may leave a failed verification row open only when a host receipt confirms that failure on the current source. A child observation never becomes the parent's first-hand read. If no valid closeout comes after bounded repair, the host may assemble a conservative result from the ledger, so a formatting failure never erases work or leaves the batch open.

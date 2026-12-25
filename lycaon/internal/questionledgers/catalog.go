@@ -145,27 +145,31 @@ func MapScanStatus(status api.CodeScanStatus) (TaskMapping, error) {
 }
 
 // MapPromotionState maps worker_jobs.merge_status and the result disposition's
-// change_state to the promotion requirement's (state, reason).
-func MapPromotionState(mergeStatus, changeState string) (RequirementState, string, bool) {
+// change_state to the promotion requirement's (state, reason). A result without
+// a merge status has nothing to promote and maps to no state. A promotion under
+// way can still fail, so it stays open until the changes are merged.
+func MapPromotionState(mergeStatus, changeState string) (RequirementState, string, error) {
 	switch strings.TrimSpace(changeState) {
 	case "shelved":
-		return ReqVoid, "shelved", true
+		return ReqVoid, "shelved", nil
 	case "rejected":
-		return ReqVoid, "rejected", true
+		return ReqVoid, "rejected", nil
 	}
-	switch strings.TrimSpace(mergeStatus) {
-	case "pending":
-		return ReqOpen, "awaiting_promotion", true
-	case "applying", "rebasing":
-		return ReqMet, "promoting", true
-	case "merged":
-		return ReqMet, "promoted", true
-	case "rejected":
-		return ReqVoid, "rejected", true
-	case "aborted", "orphaned":
-		return ReqVoid, "withdrawn", true
+	switch status := api.WorkerMergeStatus(strings.TrimSpace(mergeStatus)); status {
+	case "":
+		return "", "", nil
+	case api.WorkerMergeStatusPending:
+		return ReqOpen, "awaiting_promotion", nil
+	case api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
+		return ReqOpen, "promoting", nil
+	case api.WorkerMergeStatusMerged:
+		return ReqMet, "promoted", nil
+	case api.WorkerMergeStatusRejected:
+		return ReqVoid, "rejected", nil
+	case api.WorkerMergeStatusAborted, api.WorkerMergeStatusOrphaned:
+		return ReqVoid, "withdrawn", nil
 	default:
-		return "", "", false
+		return "", "", fmt.Errorf("questionledgers: unknown merge status %q", status)
 	}
 }
 
@@ -177,7 +181,6 @@ const (
 	AudienceWorkerJob         EventAudience = "worker_job"         // parent_session_id + child_session_id of worker_jobs(task_id)
 	AudienceWorkerCoordinator EventAudience = "worker_coordinator" // parent_session_id only of worker_jobs(task_id)
 	AudienceScanSession       EventAudience = "scan_session"       // session_id(s) in session_scan_bindings(task_id)
-	AudienceOwnedSession      EventAudience = "owned_session"      // explicit SessionID verified against sessions(id)
 )
 
 // EventKindSpec declares the closed shape, permission kind, and authoritative
@@ -190,7 +193,6 @@ type EventKindSpec struct {
 	HasRequirementID    bool
 	HasTaskOutcome      bool
 	HasRequirementState bool
-	HasReason           bool
 }
 
 // eventCatalog is the single authoritative catalog of closed event kinds,
@@ -231,12 +233,10 @@ var eventCatalog = map[string]EventKindSpec{
 		HasRequirementState: true,
 	},
 	"worker_blocked": {
-		Kind:                "worker_blocked",
-		PermissionKind:      "coordination",
-		Audience:            AudienceWorkerJob,
-		HasTaskID:           true,
-		HasRequirementID:    true,
-		HasRequirementState: true,
+		Kind:           "worker_blocked",
+		PermissionKind: "coordination",
+		Audience:       AudienceWorkerJob,
+		HasTaskID:      true,
 	},
 	"result_published": {
 		Kind:           "result_published",

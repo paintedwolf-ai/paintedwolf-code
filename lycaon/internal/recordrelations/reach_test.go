@@ -238,3 +238,35 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 		t.Fatalf("ask calls after unreviewed follow-up = %v, want still 1", seenKinds)
 	}
 }
+
+// Whatever kinds a relation's rows have, a person is asked about each one that
+// needs approval, and only a relation whose every kind is denied is refused.
+func TestEveryKindOfARelationIsAskedAboutAndDeniedByItself(t *testing.T) {
+	for _, rel := range recordrelations.All() {
+		kinds := rel.Kinds()
+		full := func() recordrelations.Reach {
+			return recordrelations.Reach{Kinds: recordrelations.AllKinds(), CommandExecution: true, LoopbackProbe: true}
+		}
+		asked := full()
+		asked.AskKinds = recordrelations.AllKinds()
+		if got := asked.KindsToApprove(rel); !slices.Equal(got, kinds) {
+			t.Errorf("%s asks about %v, want %v", rel.Name, got, kinds)
+		}
+		denied := full()
+		denied.DeniedKinds = map[recordrelations.Kind]bool{}
+		for i, kind := range kinds {
+			one := full()
+			one.AskKinds = map[recordrelations.Kind]bool{kind: true}
+			if got := one.KindsToApprove(rel); !slices.Equal(got, []recordrelations.Kind{kind}) || one.Readable(kind) {
+				t.Errorf("%s with %s to approve asks about %v and reads it: %v", rel.Name, kind, got, one.Readable(kind))
+			}
+			denied.DeniedKinds[kind] = true
+			if denied.Readable(kind) {
+				t.Errorf("%s rows of denied kind %s are readable", rel.Name, kind)
+			}
+			if ok, _ := denied.CanReadObject(string(rel.Name), rel.Database == recordrelations.RootDatabase); ok != (i < len(kinds)-1) {
+				t.Errorf("%s with %d of %d kinds denied is readable: %v", rel.Name, i+1, len(kinds), ok)
+			}
+		}
+	}
+}

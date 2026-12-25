@@ -44,27 +44,42 @@ func TestApplySpendCeilingFencesWorkerRound(t *testing.T) {
 func TestConsumptionNoticeAtThresholdAndEachDoubling(t *testing.T) {
 	const base = 5
 	var notified []int
+	var refused error
 	loop := NewPromptLoop(PromptLoopDeps{
 		Nudges: NudgesDeps{
 			WorkerRounds: spawn.RoundPolicy{ConsumptionNoticeModelCalls: base},
-			WorkerRoundConsumption: func(_ context.Context, _ *api.Session, jobID string, modelCalls int) {
+			WorkerRoundConsumption: func(_ context.Context, _ *api.Session, jobID string, modelCalls int) error {
 				if jobID != "job-1" {
 					t.Fatalf("notice for job %q", jobID)
 				}
 				notified = append(notified, modelCalls)
+				return refused
 			},
 		},
 	})
 	sess := &api.Session{ID: "child", ParentSessionID: "parent"}
+	noticedTo := 0
 	for calls := 1; calls <= base*8; calls++ {
-		loop.Nudges.maybeConsumptionNotice(context.Background(), sess, "job-1", calls)
+		noticedTo = loop.Nudges.maybeConsumptionNotice(context.Background(), sess, "job-1", noticedTo, calls)
 	}
 	if want := []int{base, base * 2, base * 4, base * 8}; !slices.Equal(notified, want) {
 		t.Fatalf("notices at %v, want %v", notified, want)
 	}
 
+	// A notice that could not be recorded is due again at the next call, once.
+	notified, noticedTo, refused = nil, 0, errors.New("store busy")
+	for calls := 1; calls <= base+3; calls++ {
+		if calls == base+2 {
+			refused = nil
+		}
+		noticedTo = loop.Nudges.maybeConsumptionNotice(context.Background(), sess, "job-1", noticedTo, calls)
+	}
+	if want := []int{base, base + 1, base + 2}; !slices.Equal(notified, want) {
+		t.Fatalf("notices around a failure at %v, want %v", notified, want)
+	}
+
 	notified = nil
-	loop.Nudges.maybeConsumptionNotice(context.Background(), sess, " ", base)
+	loop.Nudges.maybeConsumptionNotice(context.Background(), sess, " ", 0, base)
 	if len(notified) != 0 {
 		t.Fatalf("notice without a job: %v", notified)
 	}

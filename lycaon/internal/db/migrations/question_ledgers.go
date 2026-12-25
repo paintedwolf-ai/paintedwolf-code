@@ -17,9 +17,9 @@ import (
 //go:embed question_ledgers.sql
 var questionLedgersSQL []byte
 
-// QuestionLedgers adds the durable event log and decision transition log, and
-// backfills any active pre-upgrade worker_decisions rows with a durable
-// decision_id, opened transition, and decision_opened event.
+// QuestionLedgers adds the durable event log and decision transition log, closes
+// what jobs that already ended left open, and records what sessions can still
+// read: each open decision, with a durable decision_id, and each scan that ended.
 func QuestionLedgers() Part {
 	return Part{
 		Source: questionLedgersSQL,
@@ -27,7 +27,10 @@ func QuestionLedgers() Part {
 			if _, err := tx.ExecContext(ctx, string(questionLedgersSQL)); err != nil {
 				return err
 			}
-			return backfillActiveWorkerDecisionsTx(ctx, tx)
+			if err := backfillActiveWorkerDecisionsTx(ctx, tx); err != nil {
+				return err
+			}
+			return announceReleasedTx(ctx, tx)
 		},
 		Writes: func(context.Context, DBTX, uint64) (uint64, error) {
 			return 1 << 20, nil
@@ -48,16 +51,13 @@ type releasedDecision struct {
 // later change of the ledgers leaves this step as it is.
 func backfillActiveWorkerDecisionsTx(ctx context.Context, tx *sql.Tx) error {
 	decisions, err := releasedDecisionsTx(ctx, tx)
-	if err != nil || len(decisions) == 0 {
+	if err != nil {
 		return err
 	}
 	for _, decision := range decisions {
 		if err := logReleasedDecisionTx(ctx, tx, decision); err != nil {
-			return fmt.Errorf("backfill active decision of %s: %w", decision.childSessionID, err)
+			return fmt.Errorf("worker_decisions row of job %s in session %s: %w", decision.jobID, decision.childSessionID, err)
 		}
-	}
-	if err := announceReleasedDecisionsTx(ctx, tx); err != nil {
-		return fmt.Errorf("announce active decisions: %w", err)
 	}
 	return nil
 }
@@ -88,7 +88,7 @@ func releasedDecisionsTx(ctx context.Context, tx *sql.Tx) (decisions []releasedD
 func logReleasedDecisionTx(ctx context.Context, tx *sql.Tx, it releasedDecision) error {
 	payload := map[string]any{}
 	if err := json.Unmarshal([]byte(it.decisionJSON), &payload); err != nil {
-		return fmt.Errorf("decode: %w", err)
+		return fmt.Errorf("decision_json cannot be read: %w", err)
 	}
 	if payload == nil {
 		payload = map[string]any{}
@@ -139,35 +139,66 @@ func logReleasedDecisionTx(ctx context.Context, tx *sql.Tx, it releasedDecision)
 	return err
 }
 
-// announceReleasedDecisionsTx writes the event of every logged decision, for the
-// parent and the worker, into the event log. A reader's own
-// numbering exists for each set of permissions that shows such an event.
-func announceReleasedDecisionsTx(ctx context.Context, tx *sql.Tx) error {
+// announceReleasedTx writes the event of every logged decision, for the parent
+// and the worker, and of every ended scan, for the sessions bound to it, in the
+// order they happened. Written here, the end of an old scan is not announced as
+// new when the scan's row is written again. A reader's own numbering exists for
+// each set of permissions.
+func announceReleasedTx(ctx context.Context, tx *sql.Tx) error {
 	epoch, now := uuid.NewString(), timelayout.Format(time.Now())
 	for _, step := range []struct {
 		sql  string
 		args []any
 	}{
-		{`INSERT INTO event_log_state (singleton, epoch, updated_at) VALUES (1, ?, ?)`, []any{epoch, now}},
-		{`INSERT INTO event_log (epoch, kind, task_id, requirement_id, round, source_record_id, requirement_state, created_at)
+		{`INSERT INTO event_log_state (singleton, epoch, updated_at)
+			SELECT 1, ?, ?
+			WHERE EXISTS (SELECT 1 FROM worker_decision_log)
+			   OR EXISTS (SELECT 1 FROM session_scan_bindings b JOIN code_scans s ON s.id = b.scan_id WHERE s.completed_at IS NOT NULL)`, []any{epoch, now}},
+		{`INSERT INTO event_log (epoch, kind, task_id, requirement_id, round, source_record_id, task_outcome, requirement_state, created_at)
 			SELECT ?, 'decision_opened', d.job_id, d.decision_id,
 			       COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = d.job_id LIMIT 1), 0),
-			       d.decision_id, 'open', d.created_at
-			FROM worker_decision_log d ORDER BY d.created_at, d.decision_id`, []any{epoch}},
+			       d.decision_id, NULL, 'open', d.created_at AS happened_at
+			FROM worker_decision_log d
+			UNION ALL
+			SELECT ?, 'scan_finished', s.id, NULL, 0, s.id,
+			       CASE s.status WHEN 'complete' THEN 'succeeded' WHEN 'canceled' THEN 'canceled'
+			                     WHEN 'superseded' THEN 'superseded' ELSE 'failed' END,
+			       NULL, s.completed_at
+			FROM code_scans s
+			WHERE s.completed_at IS NOT NULL AND EXISTS (SELECT 1 FROM session_scan_bindings b WHERE b.scan_id = s.id)
+			ORDER BY happened_at, 6`, []any{epoch, epoch}},
 		{`INSERT INTO event_log_audience (global_seq, session_id)
 			SELECT e.global_seq, d.parent_session_id FROM event_log e JOIN worker_decision_log d ON d.decision_id = e.requirement_id
 			UNION
-			SELECT e.global_seq, d.child_session_id FROM event_log e JOIN worker_decision_log d ON d.decision_id = e.requirement_id`, nil},
-		{`INSERT INTO event_log_visibility_epochs (session_id, ledger_epoch, basis_key, visible_epoch, next_seq)
-			SELECT a.session_id, ?, b.value, lower(hex(randomblob(16))), count(*) + 1
-			FROM event_log_audience a, json_each('["coordination","coordination,session"]') b
-			GROUP BY a.session_id, b.value`, []any{epoch}},
+			SELECT e.global_seq, d.child_session_id FROM event_log e JOIN worker_decision_log d ON d.decision_id = e.requirement_id
+			UNION
+			SELECT e.global_seq, b.session_id FROM event_log e JOIN session_scan_bindings b ON b.scan_id = e.task_id
+			WHERE e.kind = 'scan_finished'`, nil},
+		{`INSERT INTO event_log_visibility_epochs (session_id, ledger_epoch, basis_key, visible_epoch)
+			SELECT a.session_id, ?, b.value, lower(hex(randomblob(16)))
+			FROM (SELECT DISTINCT session_id FROM event_log_audience) a,
+			     json_each('["coordination","coordination,session","session"]') b`, []any{epoch}},
 		{`INSERT INTO event_log_visible_seq (visible_epoch, seq, global_seq)
 			SELECT v.visible_epoch, row_number() OVER (PARTITION BY v.visible_epoch ORDER BY a.global_seq), a.global_seq
-			FROM event_log_visibility_epochs v JOIN event_log_audience a ON a.session_id = v.session_id`, nil},
+			FROM event_log_visibility_epochs v
+			JOIN event_log_audience a ON a.session_id = v.session_id
+			JOIN event_log e ON e.global_seq = a.global_seq
+			WHERE v.basis_key = 'coordination,session'
+			   OR v.basis_key = CASE e.kind WHEN 'scan_finished' THEN 'session' ELSE 'coordination' END`, nil},
+		{`UPDATE event_log_visibility_epochs SET next_seq =
+			1 + (SELECT count(*) FROM event_log_visible_seq s WHERE s.visible_epoch = event_log_visibility_epochs.visible_epoch)`, nil},
+		{`INSERT INTO task_event_watermarks (task_id, task_kind, session_id, ledger_epoch, started_global_seq, settled_global_seq)
+			SELECT e.task_id, 'scan', a.session_id, e.epoch, 0, e.global_seq
+			FROM event_log e JOIN event_log_audience a ON a.global_seq = e.global_seq
+			WHERE e.kind = 'scan_finished'`, nil},
+		{`INSERT INTO task_visible_watermarks (task_id, session_id, visible_epoch, started_seq, settled_seq)
+			SELECT w.task_id, w.session_id, v.visible_epoch, 0,
+			       (SELECT count(*) FROM event_log_visible_seq s
+			        WHERE s.visible_epoch = v.visible_epoch AND s.global_seq <= w.settled_global_seq)
+			FROM task_event_watermarks w JOIN event_log_visibility_epochs v ON v.session_id = w.session_id`, nil},
 	} {
 		if _, err := tx.ExecContext(ctx, step.sql, step.args...); err != nil {
-			return err
+			return fmt.Errorf("announce open decisions and ended scans: %w", err)
 		}
 	}
 	return nil
