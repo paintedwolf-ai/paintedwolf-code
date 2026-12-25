@@ -20,6 +20,8 @@ func TestEveryGrammarNamesAFileItReadInPart(t *testing.T) {
 		"function before() {}\nfunction lost(a, = b) {}\nfunction after() {}\n",
 		"x = ((((\n}}}} ]]]] <<<< @@@@\n",
 		"[a\n{\"b\": \n<c\n",
+		"<?php\nfunction lost($a, = ) {}\n",
+		"kept: 1\nlost: }\n  - [a\n",
 	}
 	seen := map[string]bool{}
 	for _, entry := range grammars.AllLanguages() {
