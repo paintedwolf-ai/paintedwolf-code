@@ -149,15 +149,9 @@ func (e *Boundary) reviewOutsideOutput(ctx context.Context, tc tools.ToolContext
 	action.Invocation.ActionID = executionID
 	action.Invocation.BoundStages = []toolcontract.ExecutionStage{{ExecutionID: executionID, OperationID: tool, Argv: []string{operator, path}}}
 	action.Presentation.Command = operator + " " + path
-	result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
-	if err != nil {
+	result, err := e.evaluateOutsideFile(ctx, action)
+	if err != nil || !result.Required() {
 		return nil, err
-	}
-	if result != nil && result.Denied {
-		return nil, &toolrejection.ToolReject{Code: result.DenyCode, Data: map[string]any{"path": result.DenySubject, "tool": tool}}
-	}
-	if !result.Required() {
-		return nil, nil
 	}
 	if _, err := e.Approvals.awaitActionApproval(ctx, action, args, tc, result); err != nil {
 		if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == policycode.ApprovalDenied {
