@@ -38,7 +38,7 @@ runs:
       if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
       uses: ./.github/actions/cache-prune
       with:
-        family: ${{ steps.paths.outputs.prefix }}
+        family: den-rust-v2-${{ runner.os }}-${{ runner.arch }}-
         keep: '0'
     - if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
       id: save

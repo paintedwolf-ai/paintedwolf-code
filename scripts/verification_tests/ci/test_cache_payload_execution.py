@@ -180,15 +180,18 @@ class CachePayloadTests(unittest.TestCase):
         self.assertLess(peak, cache_payload.GITHUB_CACHE_LIMIT_MIB)
 
         for bad in (
-            {"bad": {"classification": "other", "max_mib": 10, "max_uncompressed_mib": 10}},
-            {"bad": {"classification": "speed", "max_mib": 0, "max_uncompressed_mib": 10}},
-            {"bad": {"classification": "speed", "max_mib": 20, "max_uncompressed_mib": 10}},
-            {"big": {"classification": "required", "max_mib": 5000, "max_uncompressed_mib": 5000}},
+            {"bad": {"classification": "other", "prefix": "b-", "max_mib": 10, "max_uncompressed_mib": 10}},
+            {"bad": {"classification": "speed", "prefix": "no-dash", "max_mib": 10, "max_uncompressed_mib": 10}},
+            {"a": {"classification": "speed", "prefix": "dup-", "max_mib": 10, "max_uncompressed_mib": 10},
+             "b": {"classification": "speed", "prefix": "dup-", "max_mib": 10, "max_uncompressed_mib": 10}},
+            {"bad": {"classification": "speed", "prefix": "b-", "max_mib": 0, "max_uncompressed_mib": 10}},
+            {"bad": {"classification": "speed", "prefix": "b-", "max_mib": 20, "max_uncompressed_mib": 10}},
+            {"big": {"classification": "required", "prefix": "big-", "max_mib": 5000, "max_uncompressed_mib": 5000}},
         ):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 cache_payload.validate_budgets(bad)
 
-    def test_trim_gocache_removes_oldest_entries_and_preserves_newest_and_metadata(self):
+    def test_trim_gocache_removes_oldest_entries_to_uncompressed_budget(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "gocache"
             self.assertEqual(cache_payload.trim_gocache(root, "go-Linux-X64"), 0)
@@ -199,14 +202,16 @@ class CachePayloadTests(unittest.TestCase):
             new = root / "00/new"
             link = root / "00/link"
             old.write_bytes(b"a" * (2 * cache_payload.MIB))
-            new.write_bytes(b"b" * (1 * cache_payload.MIB))
+            new.write_bytes(b"b" * (2 * cache_payload.MIB))
             link.symlink_to(new)
             os.utime(old, (1000, 1000))
             os.utime(new, (2000, 2000))
-            fake_families = {"go-test": {"classification": "speed", "prefix": "go-", "max_mib": 2, "max_uncompressed_mib": 2}}
+            # max_mib=1 (compressed) vs max_uncompressed_mib=3: trim targets max_uncompressed_mib.
+            fake_families = {"go-test": {"classification": "speed", "prefix": "go-test-", "max_mib": 1, "max_uncompressed_mib": 3}}
             with patch.dict(cache_payload.FAMILIES, fake_families, clear=False):
                 remaining = cache_payload.trim_gocache(root, "go-test")
-                self.assertLessEqual(remaining, 2 * cache_payload.MIB)
+                self.assertLessEqual(remaining, 3 * cache_payload.MIB)
+                self.assertGreater(remaining, 1 * cache_payload.MIB)
                 self.assertFalse(old.exists())
                 self.assertTrue(new.exists())
                 self.assertTrue(readme.exists())
@@ -215,7 +220,7 @@ class CachePayloadTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cache_payload.trim_gocache(Path("/tmp"), "unknown-family")
 
-    def test_check_size_and_check_usage_enforce_hard_caps(self):
+    def test_check_size_and_check_usage_enforce_hard_caps_and_closed_membership(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             keep = root / "keep.bin"
@@ -233,17 +238,26 @@ class CachePayloadTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cache_payload.check_size("unknown-family", [Path("/tmp")])
 
-        # check_usage accepts compliant caches and flags oversized families and totals.
-        ok = [{"key": "go-v5-Linux-X64-abc", "size_in_bytes": 400 * cache_payload.MIB}]
+        # check_usage accepts compliant caches and flags oversized families, totals, and unregistered keys.
+        ok = [{"key": "go-v5-Linux-X64-abc", "size_in_bytes": 400 * cache_payload.MIB, "ref": "refs/heads/main"}]
         self.assertEqual(cache_payload.check_usage(ok), [])
         over = [
-            {"key": "go-v5-Linux-X64-abc", "size_in_bytes": 4362 * cache_payload.MIB},
-            {"key": "decide-v5-Linux-X64-abc", "size_in_bytes": 5000 * cache_payload.MIB},
+            {"key": "go-v5-Linux-X64-abc", "size_in_bytes": 4362 * cache_payload.MIB, "ref": "refs/heads/main"},
+            {"key": "decide-v5-Linux-X64-abc", "size_in_bytes": 5000 * cache_payload.MIB, "ref": "refs/heads/main"},
+            {"key": "bun-unregistered=", "size_in_bytes": 32 * cache_payload.MIB, "ref": "refs/heads/main"},
         ]
         violations = cache_payload.check_usage(over)
         self.assertTrue(any("repository caches total" in item for item in violations))
         self.assertTrue(any("go-Linux-X64" in item for item in violations))
         self.assertTrue(any("decide-Linux-X64" in item for item in violations))
+        self.assertTrue(any("unregistered cache key bun-unregistered=" in item for item in violations))
+        self.assertEqual(
+            cache_payload.retired_main_keys([
+                *over,
+                {"key": "bun-pr-leak=", "size_in_bytes": 32 * cache_payload.MIB, "ref": "refs/heads/topic"},
+            ]),
+            ["bun-unregistered="],
+        )
 
     def test_cli_budget_subcommands_fail_loudly_when_over_cap(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -252,15 +266,17 @@ class CachePayloadTests(unittest.TestCase):
             payload.write_bytes(b"z" * (2 * cache_payload.MIB))
             caches_json = root / "caches.json"
             caches_json.write_text(
-                json.dumps({"actions_caches": [{"key": "go-v5-Linux-X64-a", "size_in_bytes": 100 * cache_payload.MIB}]})
+                json.dumps({"actions_caches": [{"key": "go-v5-Linux-X64-a", "size_in_bytes": 100 * cache_payload.MIB, "ref": "refs/heads/main"}]})
                 + "\n"
-                + json.dumps({"actions_caches": [{"key": "ocrengine-Linux-X64-a", "size_in_bytes": 30 * cache_payload.MIB}]})
+                + json.dumps({"actions_caches": [{"key": "ocrengine-Linux-X64-a", "size_in_bytes": 30 * cache_payload.MIB, "ref": "refs/heads/main"}]})
             )
             with patch("sys.argv", ["cache_payload", "trim-gocache", str(root), "--family", "go-Linux-X64"]):
                 cache_payload.main()
             with patch("sys.argv", ["cache_payload", "check-size", str(payload), "--family", "go-Linux-X64"]):
                 cache_payload.main()
             with patch("sys.argv", ["cache_payload", "check-usage", str(caches_json)]):
+                cache_payload.main()
+            with patch("sys.argv", ["cache_payload", "retired-keys", str(caches_json)]):
                 cache_payload.main()
 
             fake_families = {"tiny": {"classification": "speed", "prefix": "tiny-", "max_mib": 1, "max_uncompressed_mib": 1}}
@@ -271,52 +287,75 @@ class CachePayloadTests(unittest.TestCase):
             self.assertEqual(exited.exception.code, 1)
 
             caches_json.write_text(json.dumps({
-                "actions_caches": [{"key": "go-v5-Linux-X64-big", "size_in_bytes": 900 * cache_payload.MIB}]
+                "actions_caches": [{"key": "go-v5-Linux-X64-big", "size_in_bytes": 1500 * cache_payload.MIB, "ref": "refs/heads/main"}]
             }))
             with patch("sys.argv", ["cache_payload", "check-usage", str(caches_json)]), \
                     self.assertRaises(SystemExit) as exited:
                 cache_payload.main()
             self.assertEqual(exited.exception.code, 1)
 
-            for bad_args in (["workspace"], ["trim-gocache", str(root)], ["check-size", str(payload)], ["check-usage"]):
+            for bad_args in (
+                ["workspace"], ["trim-gocache", str(root)], ["check-size", str(payload)],
+                ["check-usage"], ["retired-keys"],
+            ):
                 with patch("sys.argv", ["cache_payload", *bad_args]), self.assertRaises(SystemExit):
                     cache_payload.main()
 
-    def test_prune_order_and_missing_required_input_diagnostics(self):
+    def test_every_cache_save_under_github_enforces_budget_prune_order_and_diagnostics(self):
         import yaml
         root = Path(__file__).resolve().parents[3]
-        # Speed caches prune before save (keep=0); required caches save before prune (keep=1) and diagnose misses.
-        speed_actions = (
-            "cache-go", "cache-modules", "cache-rust", "cache-decide",
-            "cache-generation", "cache-document-core", "cache-release-build", "cache-lint-diagnostics",
-        )
-        for name in speed_actions:
-            steps = yaml.safe_load((root / f".github/actions/{name}/action.yml").read_text())["runs"]["steps"]
-            prune_indices = [i for i, s in enumerate(steps) if s.get("uses") == "./.github/actions/cache-prune"]
-            save_indices = [i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/cache/save@")]
-            self.assertEqual(len(prune_indices), len(save_indices), name)
-            for prune_i, save_i in zip(prune_indices, save_indices):
-                self.assertLess(prune_i, save_i, name)
-                self.assertEqual(str(steps[prune_i]["with"]["keep"]), "0", name)
-
-        required_actions = (
+        required_actions = {
             "setup-webkit-atspi-images", "setup-reference-userlands", "setup-opengrep", "setup-ocrengine",
-        )
-        for name in required_actions:
-            text = (root / f".github/actions/{name}/action.yml").read_text()
+            "setup-linux-native", "cache-analysis-tools", "cache-notices-tools",
+        }
+        discovered_saves = set()
+        for path in sorted((root / ".github/actions").glob("*/action.yml")):
+            name = path.parent.name
+            text = path.read_text()
             steps = yaml.safe_load(text)["runs"]["steps"]
-            prune_i = next(i for i, s in enumerate(steps) if s.get("uses") == "./.github/actions/cache-prune")
-            save_i = next(i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/cache/save@"))
-            self.assertGreater(prune_i, save_i, name)
-            self.assertEqual(str(steps[prune_i]["with"]["keep"]), "1", name)
-            self.assertIn("Required input cache missing:", text, name)
+            save_indices = [i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/cache/save@")]
+            if not save_indices:
+                continue
+            discovered_saves.add(name)
+            prune_indices = [i for i, s in enumerate(steps) if s.get("uses") == "./.github/actions/cache-prune"]
+            budget_indices = [i for i, s in enumerate(steps) if "cache_payload check-size" in str(s.get("run", ""))]
+            self.assertEqual(len(prune_indices), len(save_indices), name)
+            self.assertEqual(len(budget_indices), len(save_indices), name)
+            for budget_i, save_i in zip(budget_indices, save_indices):
+                self.assertLess(budget_i, save_i, name)
+            for prune_i, save_i in zip(prune_indices, save_indices):
+                family_arg = str(steps[prune_i]["with"]["family"])
+                self.assertNotIn("steps.paths.outputs.", family_arg, f"{name}: prune must use stable family prefix")
+                if name in required_actions:
+                    self.assertGreater(prune_i, save_i, name)
+                    self.assertEqual(str(steps[prune_i]["with"]["keep"]), "1", name)
+                else:
+                    self.assertLess(prune_i, save_i, name)
+                    self.assertEqual(str(steps[prune_i]["with"]["keep"]), "0", name)
+            if name in required_actions:
+                self.assertIn("Required input cache missing:", text, name)
+        self.assertTrue(required_actions <= discovered_saves)
+
+        # No workflow saves caches directly outside the audited composite actions, and setup-bun never writes caches.
+        for wf in sorted((root / ".github/workflows").glob("*.yml")):
+            data = yaml.safe_load(wf.read_text())
+            for job in (data.get("jobs") or {}).values():
+                for step in job.get("steps") or []:
+                    uses = str(step.get("uses", ""))
+                    self.assertFalse(uses.startswith("actions/cache/save@"), f"{wf.name} saves cache directly")
+                    if uses.startswith("oven-sh/setup-bun@"):
+                        self.assertEqual(str((step.get("with") or {}).get("no-cache")).lower(), "true", wf.name)
+
+        setup_ver = yaml.safe_load((root / ".github/actions/setup-verification/action.yml").read_text())
+        bun_step = next(s for s in setup_ver["runs"]["steps"] if str(s.get("uses", "")).startswith("oven-sh/setup-bun@"))
+        self.assertEqual(str(bun_step["with"]["no-cache"]).lower(), "true")
 
         # Go build cache keys on module locks + UTC day on Linux rather than every Go source file.
         cache_go = (root / ".github/actions/cache-go/action.yml").read_text()
         self.assertNotIn("lycaon/**/*.go", cache_go)
         self.assertIn("date -u +%Y-%m-%d", cache_go)
 
-        # setup-bun disables cache writes on non-main / non-save runs.
-        setup_ver = yaml.safe_load((root / ".github/actions/setup-verification/action.yml").read_text())
-        bun_step = next(s for s in setup_ver["runs"]["steps"] if str(s.get("uses", "")).startswith("oven-sh/setup-bun@"))
-        self.assertIn("no-cache", bun_step["with"])
+        # build-caches usage job waits for both verification and native-arm64; native-arm64 can prune.
+        build_caches = yaml.safe_load((root / ".github/workflows/build-caches.yml").read_text())
+        self.assertEqual(set(build_caches["jobs"]["usage"]["needs"]), {"verification", "native-arm64"})
+        self.assertEqual(build_caches["jobs"]["native-arm64"]["permissions"]["actions"], "write")

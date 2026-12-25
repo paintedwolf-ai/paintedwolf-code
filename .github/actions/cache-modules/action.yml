@@ -24,7 +24,6 @@ runs:
   using: composite
   steps:
     # Lookup runs before any toolchain exists, so the paths follow the tools' defaults and are pinned for later steps.
-    # Module and crate downloads are OS-independent source archives, shared across Linux and macOS.
     - name: Resolve dependency cache paths
       id: paths
       shell: bash
@@ -39,28 +38,32 @@ runs:
       if: inputs.go == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ steps.paths.outputs.modules }}
-        key: go-modules-v1-${{ hashFiles('lycaon/go.sum', 'scripts/commentlint/go.sum') }}
+        path: |
+          ${{ steps.paths.outputs.modules }}
+          !${{ steps.paths.outputs.modules }}/golang.org/toolchain@*
+        key: go-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lycaon/go.sum', 'scripts/commentlint/go.sum') }}
         lookup-only: ${{ inputs.lookup-only == 'true' || inputs.save == 'true' }}
-        restore-keys: ${{ inputs.save != 'true' && inputs.lookup-only != 'true' && 'go-modules-v1-' || '' }}
+        restore-keys: ${{ inputs.save != 'true' && inputs.lookup-only != 'true' && format('go-modules-v1-{0}-{1}-', runner.os, runner.arch) || '' }}
     - name: Check Go module cache budget
       if: ${{ inputs.go == 'true' && inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.go.outputs.cache-hit != 'true' }}
       shell: bash
       env:
         MODULES_DIR: ${{ steps.paths.outputs.modules }}
-      run: PYTHONPATH=scripts python3 -m ci_policy.cache_payload check-size "${MODULES_DIR}" --family go-modules
+      run: PYTHONPATH=scripts python3 -m ci_policy.cache_payload check-size "${MODULES_DIR}" --family "go-modules-${RUNNER_OS}-${RUNNER_ARCH}"
     - name: Prune previous Go module cache before saving
       if: ${{ inputs.go == 'true' && inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.go.outputs.cache-hit != 'true' }}
       uses: ./.github/actions/cache-prune
       with:
-        family: go-modules-v1-
+        family: go-modules-v1-${{ runner.os }}-${{ runner.arch }}-
         keep: '0'
     - if: ${{ inputs.go == 'true' && inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.go.outputs.cache-hit != 'true' }}
       id: save-go
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ steps.paths.outputs.modules }}
-        key: go-modules-v1-${{ hashFiles('lycaon/go.sum', 'scripts/commentlint/go.sum') }}
+        path: |
+          ${{ steps.paths.outputs.modules }}
+          !${{ steps.paths.outputs.modules }}/golang.org/toolchain@*
+        key: go-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lycaon/go.sum', 'scripts/commentlint/go.sum') }}
 
     - id: cargo
       if: inputs.cargo == 'true'
@@ -70,20 +73,20 @@ runs:
           ${{ steps.paths.outputs.cargo }}/registry/index
           ${{ steps.paths.outputs.cargo }}/registry/cache
           ${{ steps.paths.outputs.cargo }}/git/db
-        key: cargo-downloads-v1-${{ hashFiles('lycaon-den/src-tauri/Cargo.lock', 'lycaon/internal/*/native/Cargo.lock') }}
+        key: cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lycaon-den/src-tauri/Cargo.lock', 'lycaon/internal/*/native/Cargo.lock') }}
         lookup-only: ${{ inputs.lookup-only == 'true' || inputs.save == 'true' }}
-        restore-keys: ${{ inputs.save != 'true' && inputs.lookup-only != 'true' && 'cargo-downloads-v1-' || '' }}
+        restore-keys: ${{ inputs.save != 'true' && inputs.lookup-only != 'true' && format('cargo-downloads-v1-{0}-{1}-', runner.os, runner.arch) || '' }}
     - name: Check Cargo download cache budget
       if: ${{ inputs.cargo == 'true' && inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true' }}
       shell: bash
       env:
         CARGO_DIR: ${{ steps.paths.outputs.cargo }}
-      run: PYTHONPATH=scripts python3 -m ci_policy.cache_payload check-size "${CARGO_DIR}/registry/index" "${CARGO_DIR}/registry/cache" "${CARGO_DIR}/git/db" --family cargo-downloads
+      run: PYTHONPATH=scripts python3 -m ci_policy.cache_payload check-size "${CARGO_DIR}/registry/index" "${CARGO_DIR}/registry/cache" "${CARGO_DIR}/git/db" --family "cargo-downloads-${RUNNER_OS}-${RUNNER_ARCH}"
     - name: Prune previous Cargo download cache before saving
       if: ${{ inputs.cargo == 'true' && inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true' }}
       uses: ./.github/actions/cache-prune
       with:
-        family: cargo-downloads-v1-
+        family: cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-
         keep: '0'
     - if: ${{ inputs.cargo == 'true' && inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true' }}
       id: save-cargo
@@ -93,4 +96,4 @@ runs:
           ${{ steps.paths.outputs.cargo }}/registry/index
           ${{ steps.paths.outputs.cargo }}/registry/cache
           ${{ steps.paths.outputs.cargo }}/git/db
-        key: cargo-downloads-v1-${{ hashFiles('lycaon-den/src-tauri/Cargo.lock', 'lycaon/internal/*/native/Cargo.lock') }}
+        key: cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lycaon-den/src-tauri/Cargo.lock', 'lycaon/internal/*/native/Cargo.lock') }}

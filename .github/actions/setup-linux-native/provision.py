@@ -69,7 +69,9 @@ def archive_identity(plan, names, environment):
     identity = {"packages": names,
                 "archives": sorted([row["name"], str(row["size"]), "SHA256:" + row["sha256"]] for row in rows),
                 "image": runner_image(environment)}
-    return "linux-native-v1-" + hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    return f"linux-native-v1-{environment['RUNNER_ARCH']}-" + hashlib.sha256(
+        json.dumps(identity, sort_keys=True).encode()
+    ).hexdigest()
 
 
 def verified(path, row):
