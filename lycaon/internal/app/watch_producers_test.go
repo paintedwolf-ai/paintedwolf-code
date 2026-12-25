@@ -486,31 +486,6 @@ func TestWorkerWatchesClassifyEveryStatusAlikeLiveAndOnReplay(t *testing.T) {
 	}
 }
 
-type generatedWatchBridgeResults struct {
-	tasks map[string]workeroutcomes.SummaryInput
-}
-
-func (g *generatedWatchBridgeResults) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
-	task, ok := g.tasks[jobID]
-	return task, ok
-}
-
-func (*generatedWatchBridgeResults) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, result api.WorkerResult) (string, error) {
-	return result.Status, nil
-}
-
-func (*generatedWatchBridgeResults) ProjectFailure(context.Context, workeroutcomes.SummaryInput, error) error {
-	return nil
-}
-
-func (*generatedWatchBridgeResults) RecordTerminalProof(context.Context, string, string, string) error {
-	return nil
-}
-
-func (*generatedWatchBridgeResults) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
-	return anchor.Envelope{}
-}
-
 // I29: Over generated histories of parts, completions, refusals, failures, and
 // instructions, a next_worker_done watch naming the worker gives the same
 // answer whether it was armed before or after each step.
@@ -552,7 +527,7 @@ func TestNextWorkerDoneWatchMatchesBeforeOrAfterAcrossGeneratedHistories(t *test
 	}
 	wireWatchProducers(b, ws)
 
-	results := &generatedWatchBridgeResults{tasks: map[string]workeroutcomes.SummaryInput{}}
+	results := stubAppWatchResultProjection{tasks: map[string]workeroutcomes.SummaryInput{}}
 	bridge := &worker.SessionOutcomeBridge{Results: results}
 	bindWorkerOutcomeWatches(b, bridge)
 
@@ -573,7 +548,7 @@ func runGeneratedWatchHistory(
 	q *db.Queries,
 	ws *watch.Store,
 	clock *testutil.FakeClock,
-	results *generatedWatchBridgeResults,
+	results stubAppWatchResultProjection,
 	bridge *worker.SessionOutcomeBridge,
 	refusals []api.WorkerRoundNextRefused,
 	seed int64,
@@ -939,9 +914,9 @@ type stubAppWatchResultProjection struct {
 	tasks map[string]workeroutcomes.SummaryInput
 }
 
-func (s stubAppWatchResultProjection) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
+func (s stubAppWatchResultProjection) TaskByID(_ context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
 	task, ok := s.tasks[jobID]
-	return task, ok
+	return task, ok, nil
 }
 
 func (s stubAppWatchResultProjection) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, r api.WorkerResult) (string, error) {

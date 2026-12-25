@@ -294,9 +294,9 @@ type partWakeBridgeMock struct {
 	projectedJob []string
 }
 
-func (m *partWakeBridgeMock) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
+func (m *partWakeBridgeMock) TaskByID(_ context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
 	task, ok := m.tasks[jobID]
-	return task, ok
+	return task, ok, nil
 }
 func (m *partWakeBridgeMock) ProjectResult(_ context.Context, task workeroutcomes.SummaryInput, res api.WorkerResult) (string, error) {
 	m.mu.Lock()
@@ -433,8 +433,8 @@ type stubWorkerWatchResultProjection struct {
 	task workeroutcomes.SummaryInput
 }
 
-func (s stubWorkerWatchResultProjection) TaskByID(string) (workeroutcomes.SummaryInput, bool) {
-	return s.task, true
+func (s stubWorkerWatchResultProjection) TaskByID(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
+	return s.task, true, nil
 }
 
 func (s stubWorkerWatchResultProjection) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, r api.WorkerResult) (string, error) {
