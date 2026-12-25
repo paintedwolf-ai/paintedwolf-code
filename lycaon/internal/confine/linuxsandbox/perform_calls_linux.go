@@ -214,6 +214,7 @@ const maxSymlinkHops = 40
 // the name it would create. Each step resolves the rest of the path from where
 // the caller began, so the caller's limits hold for the links too.
 func followFinal(dirfd int, path string, resolve uint64) (parent, error) {
+	startedAbs := strings.HasPrefix(path, "/")
 	for hops := 0; hops <= maxSymlinkHops; hops++ {
 		p, err := resolveParent(dirfd, path, resolve)
 		if hops > 0 && errors.Is(err, errPlainName) {
@@ -235,7 +236,7 @@ func followFinal(dirfd int, path string, resolve uint64) (parent, error) {
 			return parent{fd: -1}, err
 		}
 		if strings.HasPrefix(target, "/") {
-			if resolve&unix.RESOLVE_NO_XDEV != 0 && resolve&unix.RESOLVE_IN_ROOT == 0 && !sameMount(dirfd, "/") {
+			if !startedAbs && resolve&unix.RESOLVE_NO_XDEV != 0 && resolve&unix.RESOLVE_IN_ROOT == 0 && !sameMount(dirfd, "/") {
 				return parent{fd: -1}, unix.EXDEV
 			}
 		} else {
@@ -254,7 +255,7 @@ func sameMount(dirfd int, path string) bool {
 		return a.Mnt_id == b.Mnt_id
 	}
 	var sa, sb unix.Stat_t
-	return unix.Fstat(dirfd, &sa) == nil && unix.Stat(path, &sb) == nil && sa.Dev == sb.Dev
+	return unix.Fstatat(dirfd, "", &sa, unix.AT_EMPTY_PATH) == nil && unix.Stat(path, &sb) == nil && sa.Dev == sb.Dev
 }
 
 // followable reads the link at p, unless the caller's limits forbid it.
