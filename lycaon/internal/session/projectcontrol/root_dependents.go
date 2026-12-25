@@ -25,6 +25,8 @@ type RootDependentWorker struct {
 type RootDependentOverlay struct {
 	OverlayID string `json:"overlay_id"`
 	JobID     string `json:"job_id"`
+	// WorkerStatus is how the worker ended.
+	WorkerStatus api.WorkerStatus `json:"worker_status"`
 	// SessionID is empty once the chat is deleted.
 	SessionID string `json:"session_id"`
 	// MergedFiles names what an interrupted merge changed and cannot restore.
@@ -70,6 +72,17 @@ func (d RootDependents) HasAny() bool {
 	return len(d.Workers) > 0 || len(d.Overlays) > 0 || len(d.Sessions) > 0 || len(d.Documents) > 0 || len(d.BackgroundProcesses) > 0
 }
 
+// OverlaysOf counts the open changes whose worker ended with status.
+func (d RootDependents) OverlaysOf(status api.WorkerStatus) int {
+	count := 0
+	for _, change := range d.Overlays {
+		if change.WorkerStatus == status {
+			count++
+		}
+	}
+	return count
+}
+
 // MergedFiles names the files that interrupted merges of the open changes leave
 // changed.
 func (d RootDependents) MergedFiles() []string { return mergedFiles(d.Overlays) }
@@ -96,9 +109,10 @@ func (d RootDependents) Details() map[string]any {
 	overlays := make([]map[string]any, 0, len(d.Overlays))
 	for _, o := range d.Overlays {
 		overlays = append(overlays, map[string]any{
-			"overlay_id": o.OverlayID,
-			"job_id":     o.JobID,
-			"session_id": o.SessionID,
+			"overlay_id":    o.OverlayID,
+			"job_id":        o.JobID,
+			"worker_status": string(o.WorkerStatus),
+			"session_id":    o.SessionID,
 		})
 	}
 	sessions := make([]map[string]any, 0, len(d.Sessions))
@@ -250,7 +264,7 @@ func (m *Service) addWorkerDependents(ctx context.Context, out *RootDependents, 
 			})
 			continue
 		}
-		change := RootDependentOverlay{OverlayID: strings.TrimSpace(task.OverlayID), JobID: task.ID, SessionID: task.ParentSessionID}
+		change := RootDependentOverlay{OverlayID: strings.TrimSpace(task.OverlayID), JobID: task.ID, WorkerStatus: task.Status, SessionID: task.ParentSessionID}
 		if change.OverlayID == "" {
 			change.OverlayID = task.ID
 		}

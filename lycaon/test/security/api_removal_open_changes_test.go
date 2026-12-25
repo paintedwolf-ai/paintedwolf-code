@@ -102,8 +102,10 @@ type removalAnswer struct {
 	removed bool
 	busy    bool
 	changes int
-	merged  []string
-	text    string
+	// failed and stopped say how the workers of these changes ended.
+	failed, stopped int
+	merged          []string
+	text            string
 }
 
 func newOpenChangeWorld(t *testing.T, h *wiring.Harness, base string, c openChangeCase) *openChangeWorld {
@@ -223,6 +225,7 @@ func (w *openChangeWorld) remove(force bool) removalAnswer {
 	}
 	return removalAnswer{
 		removed: removed, busy: result.FailureCode == "root_busy", changes: result.Overlays,
+		failed: result.FailedOverlays, stopped: result.CanceledOverlays,
 		merged: result.MergedFiles, text: fmt.Sprintf("%+v", result),
 	}
 }
@@ -232,11 +235,21 @@ func (w *openChangeWorld) requireStays(attempt string, got removalAnswer) {
 	if got.removed || !got.busy || got.changes != 1 {
 		w.t.Fatalf("%s: %s; want it refused with the change named", attempt, got.text)
 	}
+	if got.failed != endedAs(w.c.status, wire.WorkerStatusFailed) || got.stopped != endedAs(w.c.status, wire.WorkerStatusCanceled) {
+		w.t.Errorf("%s: %s; want it to say that the worker ended as %s", attempt, got.text, w.c.status)
+	}
 	if !w.c.chatDeleted {
 		if _, err := w.h.Store.Sessions.Get(w.t.Context(), w.chat); err != nil {
 			w.t.Errorf("%s: chat = %v; a removal that did not happen keeps the chats", attempt, err)
 		}
 	}
+}
+
+func endedAs(got, want wire.WorkerStatus) int {
+	if got == want {
+		return 1
+	}
+	return 0
 }
 
 // A folder or a project stays until the changes workers made have landed or

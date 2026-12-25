@@ -36,6 +36,8 @@ type Failure struct {
 	Code                                   wire.ApiErrorCode
 	Message                                string
 	Documents, Sessions, Workers, Overlays int
+	// FailedOverlays and CanceledOverlays say how the workers of Overlays ended.
+	FailedOverlays, CanceledOverlays int
 	// MergedFiles replaces what the removal recorded, unless it is nil.
 	MergedFiles         []string
 	BackgroundProcesses []wire.ProjectBackgroundProcess
@@ -220,6 +222,7 @@ func (o *Owner) deletionFailure(ctx context.Context, result wire.ProjectRemovalR
 	if errors.As(cause, &failure) {
 		result.FailureCode, result.Reason = string(failure.Code), failure.Message
 		result.Documents, result.Sessions, result.Workers, result.Overlays = failure.Documents, failure.Sessions, failure.Workers, failure.Overlays
+		result.FailedOverlays, result.CanceledOverlays = failure.FailedOverlays, failure.CanceledOverlays
 		if failure.MergedFiles != nil {
 			result.MergedFiles = failure.MergedFiles
 		}

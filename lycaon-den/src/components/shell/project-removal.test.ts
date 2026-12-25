@@ -99,6 +99,21 @@ describe("project removal controller",()=>{
     expect(f.client.createProjectRemoval.mock.calls.map(([,request])=>[request.force,request.operation_id])).toEqual([[false,"op-1"],[true,"op-2"],[true,"op-3"]]);
     expect(f.retire).toHaveBeenCalledOnce();
   });
+  it.each([
+    [{}, []],
+    [{failed_overlays:1}, ["1 from failed work"]],
+    [{canceled_overlays:1}, ["1 from stopped work"]],
+  ])("names the unmerged result of a worker that ended with %o and follows the answer",async(ended,named)=>{
+    for (const answer of [false,true]) {
+      const f=setup();f.confirm.mockResolvedValue(answer);
+      f.client.createProjectRemoval.mockResolvedValueOnce({...result,project_state:"retained",cleanup_state:"retained",failure_code:"root_busy",overlays:1,...ended}).mockResolvedValueOnce(result);
+      await f.remove("p");
+      expect(f.confirm).toHaveBeenCalledOnce();
+      for (const part of ["1 unmerged worker result",...named]) expect(f.confirm.mock.calls[0]?.[0].message).toContain(part);
+      expect(f.client.createProjectRemoval.mock.calls.map(([,request])=>request.force)).toEqual(answer?[false,true]:[false]);
+      expect(f.retire).toHaveBeenCalledTimes(answer?1:0);
+    }
+  });
   it("reads a recorded result after the mutation response is lost",async()=>{
     const f=setup();f.client.createProjectRemoval.mockRejectedValueOnce(new Error("offline"));await f.remove("p");
     expect(f.client.getProjectRemoval).toHaveBeenCalledWith("p","op-1");expect(f.retire).toHaveBeenCalledOnce();

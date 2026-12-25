@@ -171,6 +171,23 @@ describe("removing a folder", () => {
     expect(f.upsert).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [{}, []],
+    [{ failed_overlays: 1 }, ["1 from failed work"]],
+    [{ canceled_overlays: 1 }, ["1 from stopped work"]],
+  ])("names the unmerged result of a worker that ended with %o and follows the answer", async (ended, named) => {
+    for (const answer of [false, true]) {
+      const f = folders();
+      seams.confirm.mockReset().mockResolvedValue(answer);
+      seams.remove.mockResolvedValueOnce(busyFolder({ overlays: 1, ...ended })).mockResolvedValueOnce(folderRemoval());
+      await f.remove();
+      expect(f.questions()).toHaveLength(1);
+      for (const part of ["1 unmerged worker result", ...named]) expect(f.questions()[0]).toContain(part);
+      expect(f.requests().map(({ force }) => force)).toEqual(answer ? [false, true] : [false]);
+      expect(f.upsert).toHaveBeenCalledTimes(answer ? 1 : 0);
+    }
+  });
+
   it("reads a running removal until it settles, also after the project cannot be read", async () => {
     vi.useFakeTimers();
     onTestFinished(() => { vi.useRealTimers(); });

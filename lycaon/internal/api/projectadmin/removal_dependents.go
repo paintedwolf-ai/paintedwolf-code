@@ -129,6 +129,7 @@ func (s *Removal) stillInUse(ctx context.Context, removal projectremoval.Removal
 	return &projectremoval.Failure{
 		Code: wire.ApiErrorCodeRootBusy, Message: message,
 		Documents: len(dependents.Documents), Sessions: len(dependents.Sessions), Workers: len(dependents.Workers), Overlays: len(dependents.Overlays),
+		FailedOverlays: dependents.OverlaysOf(wire.WorkerStatusFailed), CanceledOverlays: dependents.OverlaysOf(wire.WorkerStatusCanceled),
 		MergedFiles: left.MergedFiles(), BackgroundProcesses: commands,
 	}
 }

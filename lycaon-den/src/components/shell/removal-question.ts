@@ -4,7 +4,7 @@ import { formatBackgroundCommandWithChat, type RunningCommandSummary } from "../
 import { CLIENT_NOTICES } from "../../notices/client-notices.generated.ts";
 import type { NoticeInput } from "../../notices/notice-model.ts";
 
-type RemovalWork = Pick<ProjectRemovalResult, "documents" | "sessions" | "workers" | "overlays" | "merged_files">;
+type RemovalWork = Pick<ProjectRemovalResult, "documents" | "sessions" | "workers" | "overlays" | "failed_overlays" | "canceled_overlays" | "merged_files">;
 
 const NAMED_FILES = 10;
 
@@ -31,16 +31,28 @@ export function mergedFilesNotice(files: readonly string[] | undefined, told: Re
 
 const counted = (count: number, label: string) => `${count} ${label}${count === 1 ? "" : "s"}`;
 
+/** Counts unmerged results and says how many a failed or stopped worker left. */
+function unmergedResults(work: RemovalWork): string {
+  const endings = ([
+    [work.failed_overlays, "failed"],
+    [work.canceled_overlays, "stopped"],
+  ] as const)
+    .filter(([count]) => Number(count) > 0)
+    .map(([count, ending]) => `${count} from ${ending} work`);
+  const total = counted(work.overlays, "unmerged worker result");
+  return endings.length > 0 ? `${total} (${endings.join(", ")})` : total;
+}
+
 /** Names the work a removal would end, or what an earlier attempt left. */
 function removalWorkSummary(subject: keyof typeof SUBJECTS, work: RemovalWork, commands: number, kept: boolean): string {
   const running = ([
-    [work.sessions, "active turn"],
-    [work.workers, "worker"],
-    [work.overlays, "unmerged worker result"],
-    [commands, "background command"],
+    [work.sessions, counted(work.sessions, "active turn")],
+    [work.workers, counted(work.workers, "worker")],
+    [work.overlays, unmergedResults(work)],
+    [commands, counted(commands, "background command")],
   ] as const)
-    .filter(([count]) => Number(count) > 0)
-    .map(([count, label]) => counted(count, label));
+    .filter(([count]) => count > 0)
+    .map(([, named]) => named);
   const files = work.documents > 0 ? [counted(work.documents, "open or unsaved file")] : [];
   const merged = mergedFilesSentence(work.merged_files);
   const loss = "Any edits made before removal completes may also be lost. This cannot be undone.";
