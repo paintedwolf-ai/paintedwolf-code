@@ -368,7 +368,10 @@ func ApplyEnqueueDefaults(task *api.WorkerTask, scope project.ProjectScope, cfg 
 	if strings.TrimSpace(task.WorkspacePath) == "" && strings.TrimSpace(scope.WorkspacePath) != "" {
 		task.WorkspacePath = scope.WorkspacePath
 	}
-	hasRoots := scope.HasRoots || strings.TrimSpace(scope.WorkspacePath) != "" || strings.TrimSpace(task.WorkspacePath) != ""
+	if len(task.WorkspaceRoots) == 0 && len(scope.Roots) > 0 {
+		task.WorkspaceRoots = workerWorkspaceRoots(scope.Roots)
+	}
+	hasRoots := scope.HasRoots || len(task.WorkspaceRoots) > 0 || strings.TrimSpace(scope.WorkspacePath) != "" || strings.TrimSpace(task.WorkspacePath) != ""
 	if task.EffectiveScope().IsWrite() && !hasRoots {
 		return fmt.Errorf("write scope requires project roots")
 	}

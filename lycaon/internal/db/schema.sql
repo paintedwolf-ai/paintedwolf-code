@@ -2348,7 +2348,10 @@ CREATE TABLE IF NOT EXISTS worker_jobs (
     cancel_requested_at TEXT,
     merge_claim_token TEXT,
     merge_heartbeat_at TEXT,
-    merge_lease_expires_at TEXT
+    merge_lease_expires_at TEXT,
+    workspace_roots_json TEXT NOT NULL DEFAULT '' CHECK (
+        workspace_roots_json = '' OR json_valid(workspace_roots_json)
+    )
 ) STRICT;
 
 CREATE INDEX idx_worker_jobs_cancellation ON worker_jobs(status, lease_expires_at)

@@ -38,6 +38,35 @@ var projectRoots = []invariants.Invariant{{
 			})
 		}
 	},
+}, {
+	// Worker code must not read registered project folders or re-run worktree
+	// substitution: chat jobs carry their resolved folders from tool context.
+	Name: "worker-reads-no-registered-project-roots",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/worker", "TaskRootRefs"),
+		invariants.Func("internal/project", "RootRefsFrom"),
+		invariants.Func("internal/project", "SubstituteWorktreeRoots"),
+	},
+	Check: func(r *invariants.Run) {
+		forbidden := map[string]bool{
+			"RootRefsFrom":            true,
+			"ObservationRoots":        true,
+			"SourceRoots":             true,
+			"SubstituteWorktreeRoots": true,
+		}
+		for _, f := range r.GoFiles(invariants.Production, "internal/worker") {
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || !forbidden[sel.Sel.Name] {
+					return
+				}
+				if f.Rel == "internal/worker/workspace_roots.go" && sel.Sel.Name == "RootRefsFrom" {
+					return
+				}
+				r.ReportAt(call.Pos(), "calls %s inside internal/worker; read the job's recorded roots via TaskRootRefs", sel.Sel.Name)
+			})
+		}
+	},
 }}
 
 // exprString spells an identifier, selector or method-call chain.

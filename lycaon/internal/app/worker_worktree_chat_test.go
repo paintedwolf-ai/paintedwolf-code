@@ -450,5 +450,60 @@ func TestWorktreeChatWorker_RealPath(t *testing.T) {
 			t.Errorf("after-restart.txt wrongly landed in project folder %s", f.repoDir)
 		}
 	})
+
+	t.Run("changing_chat_worktree_after_enqueue_does_not_move_job", func(t *testing.T) {
+		f := newWorktreeChatWorkerFixture(t, false)
+		_, effects, err := f.runTool(t, "task", "call-rebind-1", map[string]any{
+			"agent_type": "implementer",
+			"name":       "rebind-writer",
+			"scope":      map[string]any{"mode": "write"},
+			"brief":      worktreeBrief("write stayed-on-wt1.txt"),
+		})
+		testutil.FailErr(t, "spawn before rebind", err)
+		jobID := effects.Dispatch.WorkerID
+
+		// Rebind the chat to a second worktree before the worker is claimed or landed.
+		gm := git.NewManager()
+		base, err := gm.Branch(t.Context(), f.repoDir)
+		testutil.FailErr(t, "base branch", err)
+		wt2Parent, err := filepath.EvalSymlinks(t.TempDir())
+		testutil.FailErr(t, "eval wt2 parent", err)
+		wt2 := filepath.Join(wt2Parent, "wt2-"+f.sess.ID)
+		branch2 := "session/" + f.sess.ID + "-next"
+		testutil.FailErr(t, "AddWorktree wt2", gm.AddWorktree(t.Context(), f.repoDir, wt2, branch2, base))
+		testutil.FailErr(t, "write wt2-only.txt", os.WriteFile(filepath.Join(wt2, "wt2-only.txt"), []byte("second-wt\n"), 0o644))
+		testutil.FailErr(t, "rebind session worktree", f.app.Sessions.Store.Sessions.PutWorktreeBinding(t.Context(), store.WorktreeBinding{
+			SessionID:    f.sess.ID,
+			ProjectID:    f.proj.ID,
+			RepoID:       "r-test",
+			Toplevel:     f.repoDir,
+			WorktreePath: wt2,
+			Branch:       branch2,
+			BaseBranch:   base,
+		}))
+
+		claimed := f.claimNextAndBranch(t, jobID)
+		if !fileExists(filepath.Join(claimed.WorkspaceRoot, "wt-only.txt")) {
+			t.Errorf("worker lost original worktree file wt-only.txt after chat rebind")
+		}
+		if fileExists(filepath.Join(claimed.WorkspaceRoot, "wt2-only.txt")) {
+			t.Errorf("worker moved onto rebound worktree wt2")
+		}
+
+		testutil.FailErr(t, "write stayed-on-wt1.txt", os.WriteFile(filepath.Join(claimed.WorkspaceRoot, "stayed-on-wt1.txt"), []byte("wt1\n"), 0o644))
+		handle := f.completeAndHandle(t, claimed)
+		_, _, promErr := f.runTool(t, "promote_overlay", "call-rebind-promote", map[string]any{"overlay_id": handle})
+		testutil.FailErr(t, "promote after rebind", promErr)
+
+		if !fileExists(filepath.Join(f.wtPath, "stayed-on-wt1.txt")) {
+			t.Errorf("stayed-on-wt1.txt did NOT land in original worktree %s", f.wtPath)
+		}
+		if fileExists(filepath.Join(wt2, "stayed-on-wt1.txt")) {
+			t.Errorf("stayed-on-wt1.txt wrongly landed in rebound worktree %s", wt2)
+		}
+		if fileExists(filepath.Join(f.repoDir, "stayed-on-wt1.txt")) {
+			t.Errorf("stayed-on-wt1.txt wrongly landed in project folder %s", f.repoDir)
+		}
+	})
 }
 

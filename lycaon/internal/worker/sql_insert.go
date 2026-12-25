@@ -74,6 +74,14 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 	if err != nil {
 		return err
 	}
+	workspaceRootsJSON := ""
+	if len(task.WorkspaceRoots) > 0 {
+		rawRoots, err := db.MarshalJSON(task.WorkspaceRoots)
+		if err != nil {
+			return err
+		}
+		workspaceRootsJSON = rawRoots.String
+	}
 	err = queries.InsertWorkerJob(ctx, db.InsertWorkerJobParams{
 		ID:               task.ID,
 		ProjectID:        task.ProjectID,
@@ -109,9 +117,10 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 		CreatedAt:        timelayout.Format(task.CreatedAt),
 		StartedAt:        db.NullTimePtr(task.StartedAt),
 		CompletedAt:      db.NullTimePtr(task.CompletedAt),
-		OverlayID:        db.NullString(task.OverlayID),
-		ToolLoopsUsed:    workerJobCount(task.ToolLoopsUsed),
-		ToolCallsUsed:    workerJobCount(task.ToolCallsUsed),
+		OverlayID:          db.NullString(task.OverlayID),
+		ToolLoopsUsed:      workerJobCount(task.ToolLoopsUsed),
+		ToolCallsUsed:      workerJobCount(task.ToolCallsUsed),
+		WorkspaceRootsJson: workspaceRootsJSON,
 	})
 	if err != nil {
 		return err

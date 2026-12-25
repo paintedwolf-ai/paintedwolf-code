@@ -43,6 +43,9 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		task.SpawnReason = api.SpawnReason(r.SpawnReason.String)
 	}
 	_ = db.UnmarshalJSON(r.FilesJson, &task.Files)
+	if r.WorkspaceRootsJson != "" {
+		_ = json.Unmarshal([]byte(r.WorkspaceRootsJson), &task.WorkspaceRoots)
+	}
 	var scope api.TaskScope
 	if err := db.UnmarshalJSON(r.ScopeJson, &scope); err == nil && r.ScopeJson.Valid && r.ScopeJson.String != "" && r.ScopeJson.String != "null" {
 		n := scope.Normalized()

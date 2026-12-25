@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/invocation"
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/project"
@@ -36,7 +35,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
-	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -332,42 +330,6 @@ func TestWorktreeReach_rootBelowToplevel(t *testing.T) {
 	want := filepath.Join(wt, "packages", "web")
 	if !sameReachPath(tctx.ActiveRootPath(), want) {
 		t.Fatalf("ActiveRootPath = %q want %q", tctx.ActiveRootPath(), want)
-	}
-}
-
-func TestWorktreeReach_workerInheritance(t *testing.T) {
-	f := newReachFixture(t, initReachRepo(t))
-	f.bind(t)
-	marker := "worker-src-only.txt"
-	testutil.FailErr(t, "wt-only file", os.WriteFile(filepath.Join(f.wtPath, marker), []byte("from-wt\n"), 0o644))
-
-	tctx, err := f.mgr.ToolContext.Build(t.Context(), f.sess, "", inject.Machine{})
-	testutil.FailErr(t, "buildToolContext", err)
-	if !sameReachPath(tctx.Source.Roots[0].Path, f.wtPath) {
-		t.Fatalf("substituted root = %q want %q", tctx.Source.Roots[0].Path, f.wtPath)
-	}
-	child, err := f.sessionStore.Sessions.CreateChild(t.Context(), f.sess, api.SpawnChildRequest{AgentType: "implementer", Prompt: "edit"})
-	testutil.FailErr(t, "CreateChild", err)
-	childCtx, err := f.mgr.ToolContext.Build(t.Context(), child, "", inject.Machine{})
-	testutil.FailErr(t, "build child ToolContext", err)
-	if !sameReachPath(childCtx.Source.Roots[0].Path, f.wtPath) {
-		t.Fatalf("child root = %q want inherited worktree %q", childCtx.Source.Roots[0].Path, f.wtPath)
-	}
-
-	ws := workspace.NewManager(filepath.Join(t.TempDir(), "branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-	binding, layout, err := ws.CreateWorkerWorkspaceFromSources(t.Context(), tctx.Source.Roots, tctx.Source.Roots, tctx.Source.ActiveRootID, "job-reach")
-	testutil.FailErr(t, "CreateWorkerWorkspaceFromSources", err)
-	if !sameReachPath(layout.Roots[0].Path, f.wtPath) {
-		t.Fatalf("overlay source = %q want worktree", layout.Roots[0].Path)
-	}
-	copied := filepath.Join(binding.Root, marker)
-	data, err := os.ReadFile(copied)
-	testutil.FailErr(t, "read overlay copy", err)
-	if string(data) != "from-wt\n" {
-		t.Fatalf("overlay content = %q", data)
-	}
-	if _, err := os.Stat(filepath.Join(f.repoDir, marker)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("marker must not exist in user folder")
 	}
 }
 
