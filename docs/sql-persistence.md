@@ -32,6 +32,8 @@ Startup checks schema and recorded health without scanning history; SQLite recov
 
 Confirmed damage writes a quarantine record bound to the physical database file, so it survives restart and a replaced store does not inherit it, and the app restarts into the recovery surface. The tradeoff is deliberate: the app serves before a whole-file audit completes, relying on SQLite's crash guarantees rather than treating a full scan as crash recovery.
 
+A missing database is damage too when the work it described is still there. If `store.db` is missing or empty while a store-coupled directory holds files, or a journal remains without its store, startup refuses to create a new database and opens the same recovery surface. A new installation, or one that holds only device configuration, starts normally.
+
 ## Schema
 
 The engine embeds [the schema version lock](../lycaon/internal/db/schema_version_lock.json) as its revision. Bundle smoke tests, corpus boots and upgrade rehearsals compare that revision with a running store.
@@ -159,4 +161,5 @@ Generated query code (`./task db:sqlc`) serves static SQL that maps cleanly to d
 - Store shape, not the marker, decides whether a store is served; unknown shapes are refused without mutation.
 - Durable facts and rebuildable projections stay distinguishable; deletes follow declared lifetimes.
 - Files are deleted on the strength of database rows only while the store claim verifies.
+- A project's files and drafts are deleted only by its recorded removal. A project the database does not list proves nothing, because the database may be new or older than the files.
 - Maintenance and in-process filtering are bounded before reading user-scale data.
