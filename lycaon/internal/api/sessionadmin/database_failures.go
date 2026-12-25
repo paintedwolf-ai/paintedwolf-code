@@ -70,6 +70,21 @@ func (s *Lifecycle) accessChanged(w http.ResponseWriter) {
 	s.responses.Fail(w, wire.ApiErrorCodeDatabaseAccessChanged, "this chat's database access changed")
 }
 
+// databaseOperation names one change that a person approved.
+type databaseOperation struct{ session, id string }
+
+// beginDatabaseOperation admits one request at a time for an operation. Only
+// its commit writes a receipt, so while the operation runs, a missing receipt
+// does not mean that nothing was saved.
+func (s *Lifecycle) beginDatabaseOperation(w http.ResponseWriter, session, id string) (end func(), ok bool) {
+	key := databaseOperation{session: session, id: id}
+	if _, running := s.databaseOperations.LoadOrStore(key, struct{}{}); running {
+		s.responses.Fail(w, wire.ApiErrorCodeDatabaseCommitUnconfirmed, "the change is still being saved; check it again in a moment")
+		return nil, false
+	}
+	return func() { s.databaseOperations.Delete(key) }, true
+}
+
 // withoutDatabase reports an answer about the caller's authority: it has no
 // such database, or its assignment or permission changed.
 func withoutDatabase(err error) bool {
