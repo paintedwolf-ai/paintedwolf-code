@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/writescope"
 )
 
 // invocation is one utility run: its bound argv, streams and effects so far.
@@ -199,7 +200,7 @@ func (inv *invocation) outcome(err error) (toolcontract.ProducerResult, error) {
 	}
 	err = tools.CommandResourceRejection(err)
 	if inv.owners != nil {
-		err = native.ProgramWriteScopeReject(inv.ctx, inv.owners.Revisions.Boundary, inv.tc, inv.tc.ProfileID(), inv.name(), err)
+		err = writescope.RejectInProgram(inv.ctx, inv.owners.Revisions.Boundary, inv.tc, "", inv.tc.ProfileID(), inv.name(), "", err)
 	}
 	certainty := toolcontract.EffectNone
 	if inv.effects > 0 {

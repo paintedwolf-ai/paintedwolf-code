@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/writescope"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -167,7 +168,7 @@ func assertGitCommitPath(
 	}
 	resolved, err := projectpaths.ResolveGitStage(ctx, boundary, tctx, relPath)
 	if err == nil {
-		err = assertResolvedProfileWriteScope(ctx, boundary, tctx, resolved, relPath, "git_commit")
+		err = writescope.AssertResolved(ctx, boundary, tctx, resolved, relPath, "git_commit")
 	}
 	if err != nil {
 		return writePathReject(ctx, boundary, tctx, filepath.ToSlash(relPath), profileID, "git_commit", err, deny)

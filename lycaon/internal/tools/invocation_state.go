@@ -15,6 +15,7 @@ func (tc *ToolContext) BeginInvocation() {
 	tc.Files.PolicyWriteGrants = nil
 	tc.Execution.ProcessReview = nil
 	tc.Files.FileChangeReview = nil
+	tc.Files.WriteScope = nil
 	tc.Files.contentReviews = &contentReviews{}
 }
 

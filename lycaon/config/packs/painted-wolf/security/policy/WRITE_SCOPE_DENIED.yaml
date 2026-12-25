@@ -3,7 +3,7 @@ id: WRITE_SCOPE_DENIED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.path, paintedwolf.patterns_list, paintedwolf.redirect, paintedwolf.rejection_code, paintedwolf.tool_profile]
+requires_facts: [paintedwolf.link_path, paintedwolf.path, paintedwolf.patterns_list, paintedwolf.redirect, paintedwolf.rejection_code, paintedwolf.tool_profile]
 when: paintedwolf.rejection_code == "WRITE_SCOPE_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
@@ -11,14 +11,14 @@ x-paintedwolf-emit: guard:write_scope
 # Shown with the tools before use, so the model can avoid the refusal.
 x-paintedwolf-preventive: true
 message: path outside profile write scope
-what: '{{ tool }} path {{ paintedwolf.path }} is outside profile {{ paintedwolf.tool_profile }} write scope.'
+what: '{{ tool }} path {{ paintedwolf.path }}{% if paintedwolf.link_path %}, the file the link {{ paintedwolf.link_path }} names,{% endif %} is outside profile {{ paintedwolf.tool_profile }} write scope.'
 cause: The path must match at least one allowed write glob for this profile.
 why: All mutations and file redirects must stay within the active write contract.
 fix: 'Allowed write globs for this profile:
 
   {{ paintedwolf.patterns_list }}
 
-  {% if paintedwolf.redirect %}If saving output was optional, omit the output-file destination and inspect the bounded result tail. If a file is required, its destination must both serve the intended task and be in scope.{% else %}Use an in-scope path only when it is the intended destination. Otherwise report the scope dependency; changing mutation tools does not expand authority.{% endif %}'
+  {% if paintedwolf.redirect %}If saving output was optional, omit the output-file destination and inspect the bounded result tail. If a file is required, its destination must both serve the intended task and be in scope.{% else %}{% if paintedwolf.link_path %}To put a separate file at {{ paintedwolf.link_path }}, remove that link first. If the file it names is the intended destination, report the scope dependency; changing mutation tools does not expand authority.{% else %}Use an in-scope path only when it is the intended destination. Otherwise report the scope dependency; changing mutation tools does not expand authority.{% endif %}{% endif %}'
 instead: Preserve the intended destination and respect the active write scope
 x-paintedwolf-scenarios:
   - id: default
@@ -28,6 +28,14 @@ x-paintedwolf-scenarios:
       patterns_list: '- `${overlay_dir}/blueprints/**`'
       profile: plan_write_only
       tool: write
+  - id: through_link
+    vars:
+      detail: bad args
+      link_path: docs/entry.go
+      path: src/main.go
+      patterns_list: '- `docs/**`'
+      profile: docs_writer
+      tool: copy
   - id: command_redirect
     vars:
       detail: bad args

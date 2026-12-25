@@ -331,6 +331,7 @@ var (
 	KeyLimitID                                  = NewFactKey[string]("paintedwolf.limit_id", oarcore.TypeString)
 	KeyLimitObservationKnown                    = NewFactKey[bool]("paintedwolf.limit_observation_known", oarcore.TypeBool)
 	KeyLine                                     = NewFactKey[string]("paintedwolf.line", oarcore.TypeString)
+	KeyLinkPath                                 = NewFactKey[string]("paintedwolf.link_path", oarcore.TypeString)
 	KeyListed                                   = NewFactKey[bool]("paintedwolf.listed", oarcore.TypeBool)
 	KeyLiveCommandHandles                       = NewFactKey[[]string]("paintedwolf.live_command_handles", oarcore.TypeListString)
 	KeyLiveTerminalIds                          = NewFactKey[[]string]("paintedwolf.live_terminal_ids", oarcore.TypeListString)
