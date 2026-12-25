@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/conditions"
 	workflowblueprints "github.com/lycaon/lycaon/internal/workflow/blueprints"
 	"github.com/lycaon/lycaon/internal/workflow/catalog"
@@ -305,19 +306,17 @@ func (m *Children) RecoverTerminalChildren(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var left bootrecovery.Items
 	for i := range parents {
-		child, childErr := m.Runs.LatestChildByParentRunID(ctx, parents[i].ID)
-		if childErr != nil {
-			return childErr
+		child, settleErr := m.Runs.LatestChildByParentRunID(ctx, parents[i].ID)
+		if settleErr == nil && child != nil && child.Status.IsTerminal() {
+			settleErr = m.ReconcileTerminalRun(ctx, child)
 		}
-		if child == nil || !child.Status.IsTerminal() {
-			continue
-		}
-		if handleErr := m.ReconcileTerminalRun(ctx, child); handleErr != nil {
-			return handleErr
+		if err := left.Settled(ctx, bootrecovery.ItemWorkflow, parents[i].ID, settleErr); err != nil {
+			return err
 		}
 	}
-	return nil
+	return left.Err()
 }
 
 func (m *Children) ResumeParentAfterChildExit(ctx context.Context, child *api.WorkflowRun, childStatus string) (*api.WorkflowRun, error) {

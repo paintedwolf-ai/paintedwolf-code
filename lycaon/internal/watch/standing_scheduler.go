@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
@@ -127,9 +128,10 @@ func recoverStandingWatches(ctx context.Context, e *StandingEngine, now time.Tim
 	}
 	e.store.heap.Upsert(KindStandingRetention, "", now.Add(6*time.Hour))
 
+	var left bootrecovery.Items
 	enabledRegs, err := queryEnabledStandingRegistrations(ctx, e.store)
-	if err != nil {
-		return err
+	if err := left.Listed(err); err != nil {
+		return errors.Join(err, left.Err())
 	}
 	projects, err := queryActiveStandingRunProjects(ctx, e.store)
 	if err != nil {
@@ -159,13 +161,13 @@ func recoverStandingWatches(ctx context.Context, e *StandingEngine, now time.Tim
 		}
 	}
 
-	if err := e.recoverExecutions(ctx); err != nil {
-		return err
+	if err := left.Listed(e.recoverExecutions(ctx)); err != nil {
+		return errors.Join(err, left.Err())
 	}
 	for pid := range projects {
 		e.store.heap.Upsert(KindStandingRetry, pid, now)
 	}
-	return nil
+	return left.Err()
 }
 
 func queryEnabledStandingRegistrations(ctx context.Context, s *Store) ([]Registration, error) {
@@ -175,18 +177,21 @@ func queryEnabledStandingRegistrations(ctx context.Context, s *Store) ([]Registr
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
+	var left bootrecovery.Items
 	var enabledRegs []Registration
 	for rows.Next() {
-		reg, sErr := scanRegistration(rows)
-		if sErr != nil {
-			return nil, sErr
+		reg, readErr := scanRegistration(rows)
+		if reg.WatchID == "" {
+			return nil, readErr
 		}
-		enabledRegs = append(enabledRegs, reg)
+		if err := left.Settled(ctx, bootrecovery.ItemWatch, reg.WatchID, readErr); err != nil {
+			return nil, err
+		}
+		if readErr == nil {
+			enabledRegs = append(enabledRegs, reg)
+		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return enabledRegs, nil
+	return enabledRegs, errors.Join(rows.Err(), left.Err())
 }
 
 func queryActiveStandingRunProjects(ctx context.Context, s *Store) (map[string]bool, error) {

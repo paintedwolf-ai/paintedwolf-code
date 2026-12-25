@@ -77,6 +77,8 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	if deps.RegisterRecovery != nil {
 		if err := deps.RegisterRecovery(bootrecovery.Entry{
 			Name: "tool-invocations", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
+			// Every part takes a tool recorded as running for one that runs now.
+			Foundation: true,
 			Run: func(c context.Context) error {
 				_, err := invocations.InterruptRunning(c)
 				return err

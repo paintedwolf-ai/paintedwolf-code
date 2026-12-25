@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/projectview"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/project"
@@ -116,12 +117,17 @@ func (s *Lifecycle) RemoveUnfinishedLaunches(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var left bootrecovery.Items
 	for _, id := range ids {
-		if deleteErr := s.SessionStore.Delete(ctx, id); deleteErr != nil && !errors.Is(deleteErr, sessionstore.ErrSessionNotFound) {
-			err = errors.Join(err, deleteErr)
+		deleteErr := s.SessionStore.Delete(ctx, id)
+		if errors.Is(deleteErr, sessionstore.ErrSessionNotFound) {
+			deleteErr = nil
+		}
+		if err := left.Settled(ctx, bootrecovery.ItemChat, id, deleteErr); err != nil {
+			return err
 		}
 	}
-	return err
+	return left.Err()
 }
 
 // ResumePreparingSessions restarts preparation that an engine stop interrupted.

@@ -83,6 +83,7 @@ func Build(ctx context.Context, cfg configuration.Config) (*ServeApp, error) {
 	}
 	b := &serveBuilder{startup: startupBootstrap{ctx: ctx, cfg: cfg, resources: resources, recovery: bootrecovery.New()},
 		storage: persistence.Runtime{CommitObserver: cfg.TestStoreCommitObserver}}
+	b.startup.recovery.TestResult = cfg.TestRecoveryResult
 	for _, step := range []struct {
 		name  string
 		phase startupprotocol.Phase

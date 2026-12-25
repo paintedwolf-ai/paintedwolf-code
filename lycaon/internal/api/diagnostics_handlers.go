@@ -31,7 +31,7 @@ func (s *Activity) handleExportDiagnostics(w http.ResponseWriter, r *http.Reques
 	facts := preflightHostFacts(s.preflightEnv)
 	now := time.Now()
 	for _, res := range results {
-		probes = append(probes, s.preflightProbeWire(res, facts, now))
+		probes = append(probes, s.preflightProbeWire(res, nil, facts, now))
 	}
 
 	var trails map[string]actionoutcome.Trail

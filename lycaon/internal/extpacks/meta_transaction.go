@@ -5,11 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 )
 
 const (
@@ -170,26 +171,26 @@ func RecoverMetaPackTransactions(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var recoveryErr error
+	var left bootrecovery.Items
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
 		dir := filepath.Join(root, entry.Name())
 		if strings.HasPrefix(entry.Name(), metaRemovalPrefix) {
-			if err := os.RemoveAll(dir); err != nil {
-				recoveryErr = errors.Join(recoveryErr, fmt.Errorf("finalize %s: %w", entry.Name(), err))
+			if err := left.Settled(ctx, bootrecovery.ItemExtension, entry.Name(), os.RemoveAll(dir)); err != nil {
+				return err
 			}
 			continue
 		}
 		if !strings.HasPrefix(entry.Name(), metaTransactionPrefix) {
 			continue
 		}
-		if err := recoverMetaPackTransaction(ctx, root, dir); err != nil {
-			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("recover %s: %w", entry.Name(), err))
+		if err := left.Settled(ctx, bootrecovery.ItemExtension, entry.Name(), recoverMetaPackTransaction(ctx, root, dir)); err != nil {
+			return err
 		}
 	}
-	return recoveryErr
+	return left.Err()
 }
 
 func recoverMetaPackTransaction(ctx context.Context, root, dir string) error {

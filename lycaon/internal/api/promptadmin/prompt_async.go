@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/observability"
 	sessionexecution "github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -139,14 +140,16 @@ func (s *Execution) RecoverPromptSubmissions(ctx context.Context) error {
 	drainSessions := make([]string, 0, len(ids))
 	seen := make(map[string]struct{}, len(ids))
 	retentionsBySession := make(map[string][]promptAttachmentRetentionSet)
+	var left bootrecovery.Items
 	for _, id := range ids {
 		row, getErr := s.Sessions.Submissions.GetPromptSubmission(ctx, id)
-		if getErr != nil {
-			return getErr
-		}
 		retentions, retentionErr := s.Attachments.capturePromptAttachmentRetentions(ctx, id)
-		if retentionErr != nil {
-			return retentionErr
+		unread := errors.Join(getErr, retentionErr)
+		if err := left.Settled(ctx, bootrecovery.ItemPrompt, id, unread); err != nil {
+			return err
+		}
+		if unread != nil {
+			continue
 		}
 		retentionsBySession[row.SessionID] = append(retentionsBySession[row.SessionID], retentions)
 		if _, ok := seen[row.SessionID]; !ok {
@@ -168,5 +171,5 @@ func (s *Execution) RecoverPromptSubmissions(ctx context.Context) error {
 			}
 		})
 	}
-	return nil
+	return left.Err()
 }

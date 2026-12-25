@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -401,6 +402,7 @@ const leaseColumns = `id, session_id, root_session_id, project_id, project_dir, 
 
 type leaseRow interface{ Scan(dest ...any) error }
 
+// scanLease returns what it read of a lease it could not decode.
 func scanLease(row leaseRow) (Lease, error) {
 	var lease Lease
 	var deadline sql.NullString
@@ -412,13 +414,13 @@ func scanLease(row leaseRow) (Lease, error) {
 	}
 	var err error
 	if lease.Deadline, err = parseWaitDeadline(deadline); err != nil {
-		return Lease{}, err
+		return lease, err
 	}
 	if err := json.Unmarshal([]byte(conditions), &lease.Conditions); err != nil {
-		return Lease{}, err
+		return lease, err
 	}
 	if err := json.Unmarshal([]byte(loopbackPorts), &lease.LoopbackPorts); err != nil {
-		return Lease{}, err
+		return lease, err
 	}
 	return lease, nil
 }
@@ -432,15 +434,21 @@ func (s *Store) Active(ctx context.Context) ([]Lease, error) {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
+	var left bootrecovery.Items
 	var out []Lease
 	for rows.Next() {
-		lease, err := scanLease(rows)
-		if err != nil {
+		lease, readErr := scanLease(rows)
+		if lease.ID == "" {
+			return nil, readErr
+		}
+		if err := left.Settled(ctx, bootrecovery.ItemWait, lease.ID, readErr); err != nil {
 			return nil, err
 		}
-		out = append(out, lease)
+		if readErr == nil {
+			out = append(out, lease)
+		}
 	}
-	return out, rows.Err()
+	return out, errors.Join(rows.Err(), left.Err())
 }
 
 func (s *Store) ForSession(ctx context.Context, sessionID string) (Lease, bool, error) {
@@ -508,6 +516,7 @@ func (s *Store) PendingAgentResumes(ctx context.Context) ([]Lease, error) {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
+	var left bootrecovery.Items
 	var out []Lease
 	for rows.Next() {
 		var lease Lease
@@ -515,12 +524,15 @@ func (s *Store) PendingAgentResumes(ctx context.Context) ([]Lease, error) {
 		if err := rows.Scan(&lease.ID, &lease.SessionID, &lease.ProjectID, &winner); err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal([]byte(winner), &lease.Winner); err != nil {
+		readErr := json.Unmarshal([]byte(winner), &lease.Winner)
+		if err := left.Settled(ctx, bootrecovery.ItemWait, lease.ID, readErr); err != nil {
 			return nil, err
 		}
-		out = append(out, lease)
+		if readErr == nil {
+			out = append(out, lease)
+		}
 	}
-	return out, rows.Err()
+	return out, errors.Join(rows.Err(), left.Err())
 }
 
 // MarkResumeDelivered records durable host receipt admission.

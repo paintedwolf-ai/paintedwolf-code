@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -80,12 +81,14 @@ func (b *serveBuilder) wireRuntimeObservers() error {
 // registers the recoveries and hooks that call into its handlers.
 func (b *serveBuilder) wireServer() error {
 	extensionJournal := extensionstate.NewSQLJournal(b.storage.Database)
+	checks := readiness.New(b.providers.Service, b.decisions.Decider, b.processes.Path).Environment()
+	checks.UnsettledRecovery = readiness.NewRecovery(b.startup.recovery, b.storage.Database).Unsettled
 	deps := api.Dependencies{Core: api.CoreDependencies{
 		Database: b.storage.Database, Store: b.storage.Sessions, PersonActions: personactions.New(b.storage.Database), Projects: b.storage.Projects, Sessions: b.sessions.Manager, Settings: b.settings.Service,
 		Invocations: b.sessions.Invocations, MutationGate: project.NewMutationGate(), Watches: b.watchStore()}, Providers: api.ProvidersDependencies{LLM: b.providers.Service, CostTracker: b.providers.Costs, Rerank: b.decisions.Rerank}, Host: api.HostDependencies{
 		Events: b.events.Hub, EventPublisher: b.events.Publisher, EventOutbox: b.events.Outbox, Presence: b.events.Presence, HostIdentity: b.identity.Host,
 		HostResources: b.settings.HostResources, HostPower: b.settings.Power, Pricing: b.providers.Pricing, Preview: b.interactions.Preview,
-		PreflightEnv: readiness.New(b.providers.Service, b.decisions.Decider, b.processes.Path).Environment()}, Storage: api.StorageDependencies{
+		PreflightEnv: checks}, Storage: api.StorageDependencies{
 		DataDir: b.storage.Directory, StorePath: b.storage.Path, WorkerBranchRoot: b.workerRuntime.BranchRoot,
 		ModuleRoot: b.catalog.ModuleRoot, StoreRevision: b.storage.Revision, MinDenVersion: os.Getenv("LYCAON_MIN_DEN_VERSION")}, Approvals: api.ApprovalsDependencies{
 		SecretIgnores: b.security.Ignores, ManagedSecrets: b.security.Capabilities(), SecretSpans: b.security.Spans,
@@ -276,10 +279,7 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "extension-operations", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
 		Run: func(ctx context.Context) error {
-			if err := extpacks.RecoverMetaPackTransactions(ctx); err != nil {
-				return err
-			}
-			return extensionJournal.Recover(ctx, owner.Publisher, owner.Events)
+			return errors.Join(extpacks.RecoverMetaPackTransactions(ctx), extensionJournal.Recover(ctx, owner.Publisher, owner.Events))
 		},
 	}); err != nil {
 		return err
@@ -306,7 +306,9 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 	sourceMutations := projectsource.NewSourceMutationService(b.storage.Database, b.storage.SourceLedger)
 	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "source-mutations", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
-		Run: sourceMutations.Recover,
+		// Every file write rests on this journal.
+		Foundation: true,
+		Run:        sourceMutations.Recover,
 	}); err != nil {
 		return err
 	}

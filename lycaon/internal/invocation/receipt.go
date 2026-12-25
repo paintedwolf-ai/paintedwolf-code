@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/pagecursor"
@@ -295,15 +296,19 @@ func (r *SQLRecorder) ListSettledWithoutResult(ctx context.Context) ([]Unanswere
 	if err != nil {
 		return nil, err
 	}
+	var left bootrecovery.Items
 	out := make([]UnansweredReceipt, 0, len(rows))
 	for _, row := range rows {
 		receipt, convertErr := receiptFromRow(row)
+		if err := left.Settled(ctx, bootrecovery.ItemChat, row.SessionID, convertErr); err != nil {
+			return nil, err
+		}
 		if convertErr != nil {
-			return nil, convertErr
+			continue
 		}
 		out = append(out, UnansweredReceipt{SessionID: row.SessionID, AssistantMessageID: row.AssistantMessageID.String, Receipt: *receipt})
 	}
-	return out, nil
+	return out, left.Err()
 }
 
 // ListSettledWithoutResultForSession returns one bounded repair page for one session.
