@@ -1,12 +1,13 @@
 package mcp
 
 import (
+	"context"
 	"strings"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (r *ProviderCatalog) wireProvider(s MergedMCPProviderEntry, view projectCatalogView) api.McpProvider {
+func (r *ProviderCatalog) wireProvider(ctx context.Context, s MergedMCPProviderEntry, view projectCatalogView) api.McpProvider {
 	entry := api.McpProvider{
 		ID:               s.ID,
 		Enabled:          s.Enabled,
@@ -42,6 +43,7 @@ func (r *ProviderCatalog) wireProvider(s MergedMCPProviderEntry, view projectCat
 	r.mu.RUnlock()
 
 	entry.SignedIn = r.Credentials.oauthStore.SignedIn(s.ID)
+	entry.SignIn = r.Credentials.oauth.SignIn(ctx, s.ID)
 	if entry.Enabled {
 		entry.LastError = lastError
 		entry.FailureAddress = failureAddress

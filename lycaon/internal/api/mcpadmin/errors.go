@@ -43,6 +43,10 @@ func mcpAdminCode(code string) (wire.ApiErrorCode, bool) {
 		return wire.ApiErrorCodeMcpSignInAddressRefused, true
 	case string(wire.ApiErrorCodeMcpSignInAddressUnknown):
 		return wire.ApiErrorCodeMcpSignInAddressUnknown, true
+	case string(wire.ApiErrorCodeMcpSignInDeclined):
+		return wire.ApiErrorCodeMcpSignInDeclined, true
+	case string(wire.ApiErrorCodeMcpSignInExpired):
+		return wire.ApiErrorCodeMcpSignInExpired, true
 	case string(wire.ApiErrorCodeMcpProviderUnreachable):
 		return wire.ApiErrorCodeMcpProviderUnreachable, true
 	case string(wire.ApiErrorCodeMcpConfinementUnavailable):
@@ -109,7 +113,13 @@ func failureContext(providerID, address string) map[string]any {
 }
 
 func (s *Handler) decorateMCPProvider(row wire.McpProvider) wire.McpProvider {
-	row.Notice = s.renderedNotice(row.LastError, failureContext(row.ID, row.FailureAddress))
+	ctx := failureContext(row.ID, row.FailureAddress)
+	row.Notice = s.renderedNotice(row.LastError, ctx)
+	if row.SignIn != nil {
+		signIn := *row.SignIn
+		signIn.Notice = s.renderedNotice(signIn.Code, ctx)
+		row.SignIn = &signIn
+	}
 	return row
 }
 

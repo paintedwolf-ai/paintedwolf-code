@@ -1070,6 +1070,14 @@ values:
     comment: >-
       an MCP server named a sign-in address whose name could not be looked up
       and so not checked
+  - id: mcp_sign_in_declined
+    status: 400
+    comment: >-
+      the person refused consent for an MCP sign-in at the provider
+  - id: mcp_sign_in_expired
+    status: 400
+    comment: >-
+      an MCP sign-in got no answer from the browser in time
   - id: mcp_recipe_not_found
     status: 404
     comment: >-

@@ -3,7 +3,7 @@ import { assertNamedControl } from "../../../test/controls.ts";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { McpSettingsPanel } from "./McpSettingsPanel.tsx";
-import type { McpCheckRow, McpProvider } from "../../../api/types.ts";
+import type { McpCheckRow, McpProvider, McpSignInOutcome } from "../../../api/types.ts";
 import { LycaonApiError } from "../../../api/http.ts";
 import { MCP_SETTINGS_COPY } from "../../../settings/mcp/mcp-settings-copy.ts";
 
@@ -910,7 +910,7 @@ describe("McpSettingsPanel", () => {
       listMcpProviders: vi.fn().mockResolvedValue([
         { id: "remote", enabled: false, class: "web", transport: "http", status: "needs_auth", signed_in: false },
       ]),
-      startMcpOAuth: vi.fn().mockResolvedValue({ authorize_url: "", state: "attempt-1" }),
+      startMcpOAuth: vi.fn().mockResolvedValue({ authorize_url: "", attempt_id: "0198f3a4-0000-7000-8000-000000000001", state: "attempt-1" }),
       cancelMcpOAuth,
     });
     render(() => <McpSettingsPanel client={client as never} />);
@@ -935,7 +935,7 @@ describe("McpSettingsPanel", () => {
       listMcpProviders: vi.fn().mockResolvedValue([
         { id: "remote", enabled: false, class: "web", transport: "http", status: "needs_auth", signed_in: false },
       ]),
-      startMcpOAuth: vi.fn().mockResolvedValue({ authorize_url: "", state: "attempt-retry" }),
+      startMcpOAuth: vi.fn().mockResolvedValue({ authorize_url: "", attempt_id: "0198f3a4-0000-7000-8000-000000000001", state: "attempt-retry" }),
       cancelMcpOAuth,
     });
     render(() => <McpSettingsPanel client={client as never} />);
@@ -954,6 +954,71 @@ describe("McpSettingsPanel", () => {
     expect(cancelMcpOAuth.mock.calls).toEqual([
       ["remote", { state: "attempt-retry" }], ["remote", { state: "attempt-retry" }],
     ]);
+  });
+
+  describe("the sign-in dialog follows the outcome the host recorded", () => {
+    const attempt = "0198f3a4-0000-7000-8000-000000000001";
+    const row = (signIn?: McpProvider["sign_in"]): McpProvider => ({
+      id: "remote", enabled: true, class: "web", tool_loading: "auto",
+      transport: "http", status: "needs_auth", signed_in: false, sign_in: signIn,
+    });
+    const notice = { title: "Ended", message: "Why it ended." };
+    const outcomes: Record<McpSignInOutcome, "waits" | "closes" | "tells"> = {
+      waiting: "waits", signed_in: "closes", canceled: "closes",
+      declined: "tells", failed: "tells", not_redeemed: "tells", expired: "tells",
+    };
+    /** Opens the dialog and lets the host report `signIn` once. */
+    const report = async (signIn: McpProvider["sign_in"]) => {
+      const polls: (() => void)[] = [];
+      const setInterval = window.setInterval.bind(window);
+      const spy = vi.spyOn(window, "setInterval").mockImplementation(((run: () => void, ms?: number) => {
+        if (ms !== 1500) return setInterval(run, ms);
+        polls.push(run);
+        return 0;
+      }) as typeof window.setInterval);
+      const startMcpOAuth = vi.fn().mockResolvedValue({ authorize_url: "", state: "st", attempt_id: attempt });
+      const listMcpProviders = vi.fn().mockResolvedValue([row()]);
+      render(() => <McpSettingsPanel client={mockClient({ listMcpProviders, startMcpOAuth }) as never} />);
+      fireEvent.click(await screen.findByTestId("mcp-provider-remote"));
+      flush();
+      fireEvent.click(await screen.findByTestId("mcp-oauth-signin-remote"));
+      flush();
+      await screen.findByTestId("mcp-oauth-waiting");
+      await waitFor(() => expect(polls.length).toBeGreaterThan(0));
+      const asked = listMcpProviders.mock.calls.length;
+      listMcpProviders.mockResolvedValue([row(signIn)]);
+      polls.at(-1)?.();
+      await waitFor(() => expect(listMcpProviders.mock.calls.length).toBeGreaterThan(asked));
+      await Promise.resolve();
+      flush();
+      spy.mockRestore();
+      return startMcpOAuth;
+    };
+
+    it.each(Object.entries(outcomes))("%s: %s", async (outcome, does) => {
+      const told = does === "tells" ? { code: "mcp_oauth_failed" as const, notice } : {};
+      const startMcpOAuth = await report({ attempt_id: attempt, outcome: outcome as McpSignInOutcome, ...told });
+      if (does === "waits") {
+        expect(screen.getByTestId("mcp-oauth-waiting")).toBeTruthy();
+        return;
+      }
+      if (does === "closes") {
+        await waitFor(() => expect(screen.queryByTestId("mcp-oauth-complete-dialog")).toBeNull());
+        return;
+      }
+      expect((await screen.findByTestId("mcp-oauth-ended")).textContent).toContain(notice.message);
+      expect(screen.queryByTestId("mcp-oauth-waiting")).toBeNull();
+      expect(screen.queryByTestId("mcp-oauth-manual")).toBeNull();
+      fireEvent.click(screen.getByTestId("mcp-oauth-again"));
+      flush();
+      await screen.findByTestId("mcp-oauth-waiting");
+      expect(startMcpOAuth).toHaveBeenCalledTimes(2);
+    });
+
+    it("closes when the host no longer knows the attempt", async () => {
+      await report({ attempt_id: "0198f3a4-0000-7000-8000-000000000002", outcome: "waiting" });
+      await waitFor(() => expect(screen.queryByTestId("mcp-oauth-complete-dialog")).toBeNull());
+    });
   });
 
   it("adds a known recipe from the picker", async () => {

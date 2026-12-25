@@ -25,6 +25,8 @@ const (
 	CodeEndpointRedirected        = "endpoint_redirected"
 	CodeSignInAddressRefused      = "mcp_sign_in_address_refused"
 	CodeSignInAddressUnknown      = "mcp_sign_in_address_unknown"
+	CodeSignInDeclined            = "mcp_sign_in_declined"
+	CodeSignInExpired             = "mcp_sign_in_expired"
 	CodeProviderUnreachable       = "mcp_provider_unreachable"
 	CodeConfinementUnavailable    = "mcp_confinement_unavailable"
 	// CodeToolPinUnreadable marks a provider held at its last published
