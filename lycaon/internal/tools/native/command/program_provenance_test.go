@@ -156,20 +156,22 @@ func TestObserveProvenanceFileReadTrackers(t *testing.T) {
 	nilRun.observeProvenanceFileRead(context.Background(), "a.txt")
 
 	run := &programRun{}
+	run.provenance.origins.replace("a.txt", []string{"https://ext.example/a"}, false)
+	run.provenance.origins.replace("b.txt", []string{"https://ext.example/b"}, false)
 	ctxTracker := &opProvenanceTracker{}
 	ctx := withOpTracker(context.Background(), ctxTracker)
 	run.observeProvenanceFileRead(ctx, "a.txt")
-	if !slices.Equal(ctxTracker.readPaths, []string{"a.txt"}) {
-		t.Fatalf("ctx tracker readPaths = %v, want [a.txt]", ctxTracker.readPaths)
+	if got := ctxTracker.contentOrigins(); !slices.Equal(got, []string{"https://ext.example/a"}) {
+		t.Fatalf("ctx tracker origins = %v, want [https://ext.example/a]", got)
 	}
 
 	active := run.beginOpTracker()
 	run.observeProvenanceFileRead(ctx, "b.txt")
-	if !slices.Equal(active.readPaths, []string{"b.txt"}) {
-		t.Fatalf("active tracker readPaths = %v, want [b.txt]", active.readPaths)
+	if got := active.contentOrigins(); !slices.Equal(got, []string{"https://ext.example/b"}) {
+		t.Fatalf("active tracker origins = %v, want [https://ext.example/b]", got)
 	}
-	if !slices.Contains(ctxTracker.readPaths, "b.txt") {
-		t.Fatalf("ctx tracker missing b.txt: %v", ctxTracker.readPaths)
+	if !slices.Contains(ctxTracker.contentOrigins(), "https://ext.example/b") {
+		t.Fatalf("ctx tracker missing b origin: %v", ctxTracker.contentOrigins())
 	}
 	if len(run.provenance.activeTrackers) != 1 {
 		t.Fatalf("activeTrackers = %d, want 1", len(run.provenance.activeTrackers))
@@ -181,18 +183,20 @@ func TestNoteInputRedirectReadRoutesCustody(t *testing.T) {
 	nilRun.noteInputRedirectRead(nil, "")
 
 	run := &programRun{}
+	run.provenance.origins.replace("a.txt", []string{"https://ext.example/a"}, false)
+	run.provenance.origins.replace("b.txt", []string{"https://ext.example/b"}, false)
 	run.noteInputRedirectRead(nil, "")
 
 	tracker := &opProvenanceTracker{}
 	run.noteInputRedirectRead(tracker, "a.txt")
-	if !slices.Equal(tracker.readPaths, []string{"a.txt"}) {
-		t.Fatalf("tracker readPaths = %v, want [a.txt]", tracker.readPaths)
+	if got := tracker.contentOrigins(); !slices.Equal(got, []string{"https://ext.example/a"}) {
+		t.Fatalf("tracker origins = %v, want [https://ext.example/a]", got)
 	}
 
 	active := run.beginOpTracker()
 	run.noteInputRedirectRead(nil, "b.txt")
-	if !slices.Equal(active.readPaths, []string{"b.txt"}) {
-		t.Fatalf("active tracker readPaths = %v, want [b.txt]", active.readPaths)
+	if got := active.contentOrigins(); !slices.Equal(got, []string{"https://ext.example/b"}) {
+		t.Fatalf("active tracker origins = %v, want [https://ext.example/b]", got)
 	}
 	if run.provenance.pipedExternalOutput {
 		t.Fatal("active tracker short-circuit must not mark piped external output")
