@@ -72,7 +72,7 @@ func TestEveryEndOfASignInIsReported(t *testing.T) {
 			t.Cleanup(func() { listener.finish(t.Context()) })
 			s.redirect = redirect
 			s.client.pending["remote"] = pendingOAuth{
-				Attempt: "attempt", ProviderID: "remote", State: "issued", TokenURL: tokens.URL, CreatedAt: s.now, listener: listener,
+				Attempt: "attempt", ProviderID: "remote", State: "issued", TokenURL: tokens.URL, CreatedAt: s.now, listener: listener, route: hostRouteFor(t, tokens.URL),
 			}
 
 			want, ok := ends[outcome]

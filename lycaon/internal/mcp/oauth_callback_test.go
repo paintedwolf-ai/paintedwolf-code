@@ -140,7 +140,7 @@ func TestSignInWaitsForItsOwnAnswer(t *testing.T) {
 	testutil.FailErr(t, "wait for the answer", err)
 	t.Cleanup(func() { l.finish(t.Context()) })
 	client.mu.Lock()
-	client.pending["remote"] = pendingOAuth{ProviderID: "remote", State: state, TokenURL: tokens.URL, CreatedAt: time.Now(), listener: l}
+	client.pending["remote"] = pendingOAuth{ProviderID: "remote", State: state, TokenURL: tokens.URL, CreatedAt: time.Now(), listener: l, route: hostRouteFor(t, tokens.URL)}
 	client.mu.Unlock()
 
 	answers := map[string]url.Values{

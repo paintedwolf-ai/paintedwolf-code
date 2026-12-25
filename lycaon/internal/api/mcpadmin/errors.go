@@ -98,13 +98,15 @@ func (s *Handler) writeMCPAdminCode(w http.ResponseWriter, ae *mcp.AdminError) {
 		s.responses.Fail(w, wire.ApiErrorCodeInternalError, "internal server error")
 		return
 	}
-	switch code {
-	case wire.ApiErrorCodeEndpointRedirected:
+	switch ae.Code {
+	case string(wire.ApiErrorCodeEndpointRedirected):
 		s.responses.FailDetails(w, wire.ApiErrorCodeEndpointRedirected, failureContext(ae.ProviderID, ae.Address), "the MCP settings request was not applied")
-	case wire.ApiErrorCodeMcpSignInAddressRefused:
+	case string(wire.ApiErrorCodeMcpSignInAddressRefused):
 		s.responses.FailDetails(w, wire.ApiErrorCodeMcpSignInAddressRefused, failureContext(ae.ProviderID, ae.Address), "the MCP settings request was not applied")
-	case wire.ApiErrorCodeMcpSignInAddressUnknown:
+	case string(wire.ApiErrorCodeMcpSignInAddressUnknown):
 		s.responses.FailDetails(w, wire.ApiErrorCodeMcpSignInAddressUnknown, failureContext(ae.ProviderID, ae.Address), "the MCP settings request was not applied")
+	case string(wire.ApiErrorCodeRemoteRequiresHttps):
+		s.responses.FailDetails(w, wire.ApiErrorCodeRemoteRequiresHttps, failureContext(ae.ProviderID, ae.Address), "the MCP settings request was not applied")
 	default:
 		s.responses.FailDetails(w, code, providerContext(ae.ProviderID), "the MCP settings request was not applied")
 	}
@@ -119,7 +121,10 @@ func providerContext(providerID string) map[string]any {
 }
 
 func failureContext(providerID, address string) map[string]any {
-	ctx := providerContext(providerID)
+	ctx := map[string]any{}
+	if id := strings.TrimSpace(providerID); id != "" {
+		ctx["provider_id"] = id
+	}
 	if address != "" {
 		ctx["address"] = address
 	}

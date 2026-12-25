@@ -4,6 +4,8 @@ context_schema:
   optional:
     - reason
     - git_pull_branch
+    - git_pull_command
+    - git_pull_commands
     - git_pull_remote
     - git_pull_named_remote
     - git_pull_upstream
