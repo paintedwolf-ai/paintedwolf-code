@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -35,7 +36,8 @@ func (d *deniedKinds) RecordsReach(_ context.Context, _, _ string, denied, _ map
 }
 
 // Whatever an action of a call is asked for, the rules in the project's own
-// file judge it.
+// file judge it. A worker's branch has its own copy of that file, which counts
+// for nothing.
 func TestAProjectsOwnRulesJudgeEveryActionOfACall(t *testing.T) {
 	contract, ok := toolcontract.Lookup("command")
 	if !ok {
@@ -57,6 +59,18 @@ func TestAProjectsOwnRulesJudgeEveryActionOfACall(t *testing.T) {
 		Host:       tools.InvocationHost{RecordsApprovalGate: rules},
 		Source:     tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"},
 	}
+	branch := shortTempDir(t)
+	testutil.FailErr(t, "make the branch's settings folder", os.MkdirAll(settingsoverlay.Dir(branch), 0o700))
+	testutil.FailErr(t, "write the branch's rules", os.WriteFile(settingsoverlay.ProjectOverlayPath(branch, settingsoverlay.BasenameApprovals), []byte("rules: []\n"), 0o600))
+	worker := tc
+	worker.Identity.WorkerJobID, worker.Source.WorkerBranchRoot = "job", branch
+	for place, tc := range map[string]tools.ToolContext{"in the chat": tc, "in a worker's branch": worker} {
+		t.Run(place, func(t *testing.T) { projectRulesJudge(t, tc, root, rules) })
+	}
+}
+
+func projectRulesJudge(t *testing.T, tc tools.ToolContext, root string, rules hitl.ApprovalGate) {
+	t.Helper()
 	args := map[string]any{"command": "true"}
 	judged := func(t *testing.T, action hitl.ProposedAction) bool {
 		result, err := rules.Evaluate(t.Context(), action)
@@ -112,6 +126,48 @@ func TestAProjectsOwnRulesJudgeEveryActionOfACall(t *testing.T) {
 			e.Approvals.checkpointMgr, e.Approvals.approvalGate = cards, rules
 			if !denied(t, e, cards) {
 				t.Error("the project's rule does not count")
+			}
+		})
+	}
+}
+
+// A worker's branch holds a copy of the project's rules. The worker asks before
+// it writes, moves or removes that copy, as it would for the project's own.
+func TestAWorkerAsksBeforeItChangesRulesInItsBranch(t *testing.T) {
+	project, branch := t.TempDir(), t.TempDir()
+	rulesFile := settingsoverlay.ProjectOverlayPath(branch, settingsoverlay.BasenameApprovals)
+	elsewhere := filepath.Join(branch, "elsewhere.yaml")
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "open the device's rules", err)
+	t.Cleanup(store.Close)
+	contract, ok := toolcontract.Lookup("command")
+	if !ok {
+		t.Fatal("command contract missing")
+	}
+	tc := tools.ToolContext{
+		Invocation: tools.Invocation{Contract: contract},
+		Identity:   tools.InvocationIdentity{ProjectID: "project", SessionID: "worker", ToolCallID: "call-1", WorkerJobID: "job"},
+		Source: tools.InvocationSource{
+			Roots: []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}}, ActiveRootID: "root", WorkerBranchRoot: branch,
+		},
+	}
+	for name, change := range map[string]tools.FileChange{
+		"write":     {Path: rulesFile, Preview: api.ApprovalFileChange{Operation: string(api.SourceChangeOpWrite)}},
+		"remove":    {Path: rulesFile, Preview: api.ApprovalFileChange{Operation: string(api.SourceChangeOpDelete)}},
+		"move away": {Path: elsewhere, FromPath: rulesFile, Preview: api.ApprovalFileChange{Operation: string(api.SourceChangeOpRename)}},
+		"move into": {Path: rulesFile, FromPath: elsewhere, Preview: api.ApprovalFileChange{Operation: string(api.SourceChangeOpRename)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			registry, err := tools.NewCatalogRegistry(approvalCatalog(t))
+			testutil.FailErr(t, "registry", err)
+			e := NewExecutor(nil, registry, "implement")
+			cards := &invariantCheckpointMgr{status: hitl.DecisionStatusRejected}
+			e.Approvals.checkpointMgr, e.Approvals.approvalGate = cards, settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+			if err := e.Boundary.fileChangeReviewer("command", map[string]any{"command": "true"}, tc)(t.Context(), []tools.FileChange{change}); err == nil {
+				t.Error("a refused change went through")
+			}
+			if cards.req.Decision == nil || !slices.Contains(cards.req.Decision.Gates(), api.GateAgentPolicyChange) {
+				t.Errorf("nobody was asked about the rules: %+v", cards.req)
 			}
 		})
 	}
