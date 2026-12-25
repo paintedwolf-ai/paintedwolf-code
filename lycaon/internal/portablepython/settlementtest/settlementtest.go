@@ -17,7 +17,7 @@ import (
 // its settlements is saved.
 func Database(t testing.TB, dir string) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(dir, "sessions.db")+"?_txlock=immediate&_pragma=foreign_keys(on)&_pragma=busy_timeout(10000)&_pragma=journal_mode(wal)")
+	db, err := sql.Open("sqlite", filepath.Join(dir, "sessions.db")+"?_txlock=immediate&_pragma=foreign_keys(on)&_pragma=busy_timeout(10000)&_pragma=journal_mode(wal)&_pragma=synchronous(off)")
 	testutil.FailErr(t, "open settlement database", err)
 	t.Cleanup(func() { testutil.FailErr(t, "close settlement database", db.Close()) })
 	tx, err := db.BeginTx(t.Context(), nil)
