@@ -6,13 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // MkdirTool creates directories within write scope.
@@ -20,56 +18,11 @@ type MkdirTool struct {
 	Boundary *sandbox.Boundary
 }
 
-type mkdirResponse struct {
-	Created []string `json:"created"`
-}
-
-func (t *MkdirTool) Run(ctx context.Context, args map[string]any, tctx tools.ToolContext) (output string, runErr error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	paths, err := parseMkdirPaths(args)
-	if err != nil {
-		return "", err
-	}
-	modeSpec, _ := args["mode"].(string)
-	if strings.TrimSpace(modeSpec) == "" {
-		modeSpec = "755"
-	}
-	mode, err := parseOctalChmodMode(modeSpec)
-	if err != nil {
-		reject := &toolrejection.ToolReject{}
-		if errors.As(err, &reject) {
-			reject.Data["chmod_allowed_modes"] = allowedChmodModes()
-			return "", &toolrejection.ToolReject{
-				Code: policycode.MkdirModeDenied,
-				Data: reject.Data,
-			}
-		}
-		return "", err
-	}
-	result, err := t.Mkdir(ctx, MkdirInput{Paths: paths, Mode: mode}, tctx)
-	resp := mkdirResponse{Created: result.Created}
-	if resp.Created == nil {
-		resp.Created = []string{}
-	}
-	if err != nil {
-		if result.Effects > 0 {
-			return interruptedMutationBatch(resp, err)
-		}
-		return "", err
-	}
-	raw, err := literaljson.Marshal(resp)
-	if err != nil {
-		return "", err
-	}
-	return string(raw), nil
-}
-
 // MkdirInput is one complete mkdir operation; missing parents are created.
 type MkdirInput struct {
 	Paths []string
-	Mode  os.FileMode
+	// Mode is an octal permission mode; empty gives the ordinary 755.
+	Mode string
 }
 
 // MkdirResult retains requested directories and actual creations, including partial errors.
@@ -82,6 +35,10 @@ type MkdirResult struct {
 // It returns the directories it created, in order, also when a later one fails.
 func (t *MkdirTool) Mkdir(ctx context.Context, in MkdirInput, tctx tools.ToolContext) (MkdirResult, error) {
 	var result MkdirResult
+	mode, err := mkdirMode(in.Mode)
+	if err != nil {
+		return result, err
+	}
 	prof := tctx.ProfileID()
 	for _, relPath := range in.Paths {
 		if err := ctx.Err(); err != nil {
@@ -100,7 +57,7 @@ func (t *MkdirTool) Mkdir(ctx context.Context, in MkdirInput, tctx tools.ToolCon
 		} else if !os.IsNotExist(err) {
 			return result, fmt.Errorf("mkdir %s: %w", relPath, err)
 		}
-		count, err := mkdirAgentPath(ctx, tctx, resolvedMutationTarget(resolved), in.Mode)
+		count, err := mkdirAgentPath(ctx, tctx, resolvedMutationTarget(resolved), newEntryMode(mode))
 		result.Effects += count
 		if err == nil && info == nil && count > 0 {
 			result.Created = append(result.Created, relSlash)
@@ -111,4 +68,17 @@ func (t *MkdirTool) Mkdir(ctx context.Context, in MkdirInput, tctx tools.ToolCon
 		afterSuccessfulMutationResolved(ctx, tctx, resolved)
 	}
 	return result, nil
+}
+
+// mkdirMode reads a named mode; zero stands for none.
+func mkdirMode(spec string) (os.FileMode, error) {
+	if spec == "" {
+		return 0, nil
+	}
+	mode, err := parseOctalPermissionMode(spec)
+	var denial *permissionModeDenial
+	if errors.As(err, &denial) {
+		return 0, &toolrejection.ToolReject{Code: policycode.MkdirModeDenied, Data: map[string]any{"mode": denial.mode, "chmod_allowed_modes": allowedPermissionModeNames()}}
+	}
+	return mode, err
 }

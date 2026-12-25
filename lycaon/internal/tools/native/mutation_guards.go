@@ -26,7 +26,6 @@ const (
 	hostDeleteMaxPaths        = 20
 	hostCopyMaxPairs          = 10
 	hostMoveMaxPairs          = 10
-	hostMkdirMaxPaths         = 20
 	hostChownMaxPaths         = 20
 	defaultCopyMaxBytes int64 = 10 << 20 // 10 MiB
 )
@@ -111,15 +110,6 @@ func parseCopyPairs(args map[string]any) ([]FilePair, int64, error) {
 
 func parseMovePairs(args map[string]any) ([]FilePair, error) {
 	return parseFilePairs(args, "moves", hostMoveMaxPairs, policycode.MoveBulkDenied)
-}
-
-func parseMkdirPaths(args map[string]any) ([]string, error) {
-	return parseBoundedPaths(args, hostMkdirMaxPaths, func(max, got int) error {
-		return &toolrejection.ToolReject{
-			Code: policycode.MkdirBulkDenied,
-			Data: map[string]any{"max_paths": max, "requested": got},
-		}
-	})
 }
 
 func parseFilePairs(args map[string]any, key string, maxItems int, bulkCode policycode.Code) ([]FilePair, error) {

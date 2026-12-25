@@ -77,7 +77,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	target := d.mutationTargetFor(root, req.Target.RelPath)
 	var conflict *pythonruntime.RevisionConflict
 	stage, _, err := stageAgentStream(ctx, d.tctx, agentStreamRequest{
-		Mode:        newFileMode(req.Mode),
+		Mode:        newEntryMode(req.Mode),
 		Target:      target,
 		Source:      bytes.NewReader(req.Bytes),
 		KnownAbsent: req.Create,
@@ -267,12 +267,8 @@ func (d *PythonMutationDoor) MkdirPath(ctx context.Context, req pythondocuments.
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	mode := req.Mode
-	if mode == 0 {
-		mode = 0o755
-	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
-	if _, err := mkdirAgentPath(ctx, d.tctx, target, mode); err != nil {
+	if _, err := mkdirAgentPath(ctx, d.tctx, target, newEntryMode(req.Mode)); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 	return pythondocuments.PublishResult{
