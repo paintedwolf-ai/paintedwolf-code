@@ -49,6 +49,7 @@ type Service struct {
 	checkpointStop       CheckpointStop
 	watchStop            WatchStop
 	progress             progress.Store
+	promptNotRestored    string
 	turnReleaseTimeout   time.Duration
 	workerReleaseTimeout time.Duration
 }

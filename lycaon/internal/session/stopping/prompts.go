@@ -11,11 +11,29 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/submissionstate"
+	"github.com/lycaon/lycaon/internal/usernotice"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Transcript keeps the text of a prompt that a stop cancels.
 type Transcript interface {
-	PreserveAcceptedPrompt(ctx context.Context, sessionID string, in promptinput.Input) error
+	PreserveStoppedPrompt(ctx context.Context, sessionID, messageID string, inputs []promptinput.Input, notice *api.Message) error
+}
+
+// PromptNotRestoredCode is the notice of a canceled prompt whose text is lost.
+const PromptNotRestoredCode = "PROMPT_NOT_RESTORED"
+
+// NoticeCodes lists every notice a stop leaves in the chat.
+func NoticeCodes() []string { return []string{PromptNotRestoredCode} }
+
+// SetNotices binds the copy of the notices and refuses a catalog without them.
+func (m *Service) SetNotices(catalog *usernotice.Catalog) error {
+	rendered, ok := catalog.Render(PromptNotRestoredCode, nil)
+	if !ok {
+		return fmt.Errorf("stop notice %s has no visible user notice", PromptNotRestoredCode)
+	}
+	m.promptNotRestored = rendered.Message
+	return nil
 }
 
 // stoppedPrompts are the prompts that still wait after a stop, all of them
@@ -76,7 +94,7 @@ func (m *Service) settleWaiting(ctx context.Context, sessionID string, keepDraft
 }
 
 // keepText stores the prompts in the chat, those of one interrupted turn as the
-// one message they were sent as.
+// one message they were sent as, and says there which text it cannot restore.
 func (m *Service) keepText(ctx context.Context, sessionID string, prompts []store.PromptSubmission) error {
 	var kept []string
 	for i := range prompts {
@@ -92,6 +110,7 @@ func (m *Service) keepText(ctx context.Context, sessionID string, prompts []stor
 		}
 		kept = append(kept, turn...)
 		var inputs []promptinput.Input
+		var notice *api.Message
 		for _, id := range turn {
 			at := slices.IndexFunc(prompts, func(row store.PromptSubmission) bool { return row.ID == id })
 			if at < 0 {
@@ -101,22 +120,18 @@ func (m *Service) keepText(ctx context.Context, sessionID string, prompts []stor
 			if err := in.ReadJournal(prompts[at].InputJSON); err != nil {
 				slog.ErrorContext(ctx, "the input of a stopped prompt is unreadable, so its text is not in the chat",
 					"session_id", sessionID, "submission_id", id, "error", err)
+				notice = &api.Message{
+					Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
+					Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
+					Kind: api.MessageKindPromptNotRestored, HostSignalID: PromptNotRestoredCode,
+					Visibility: api.MessageVisibilityTranscript, Content: m.promptNotRestored,
+				}
 				continue
 			}
 			in.SubmissionID, in.AuthorPersonID = id, prompts[at].SubmittedBy
 			inputs = append(inputs, in)
 		}
-		if len(inputs) == 0 {
-			continue
-		}
-		in := inputs[0]
-		if len(inputs) > 1 {
-			in = promptinput.Coalesce(inputs)
-		}
-		if strings.TrimSpace(in.Text) == "" && len(in.ContentParts) == 0 && len(in.ArtifactIDs) == 0 {
-			continue
-		}
-		if err := m.transcript.PreserveAcceptedPrompt(ctx, sessionID, in); err != nil {
+		if err := m.transcript.PreserveStoppedPrompt(ctx, sessionID, turn[0], inputs, notice); err != nil {
 			return fmt.Errorf("keep the text of a stopped prompt: %w", err)
 		}
 	}

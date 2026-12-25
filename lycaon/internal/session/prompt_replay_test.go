@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -13,12 +14,15 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/session/promptinput"
+	"github.com/lycaon/lycaon/internal/session/stopping"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/slash"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
+	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -77,8 +81,9 @@ type restarted struct {
 	want []string
 }
 
-// restart boots a host on what a crash left, with a worker still running.
-func (c crash) restart(t *testing.T, texts []string) *restarted {
+// restart boots a host on what a crash left, with a worker still running. It
+// can no longer read the stored input of the unreadable prompts.
+func (c crash) restart(t *testing.T, texts []string, unreadable ...int) *restarted {
 	t.Helper()
 	ctx := t.Context()
 	before, repos := newTestManager(t)
@@ -119,7 +124,14 @@ func (c crash) restart(t *testing.T, texts []string) *restarted {
 			_, err = before.Runner.Instructions.Apply(ctx, sess.ID, opening)
 			testutil.FailErr(t, "store the opening message", err)
 		}
-		after.want = append(after.want, opening.Text)
+		if !c.stored {
+			opening = promptinput.Coalesce(slices.DeleteFunc(linked, func(in promptinput.Input) bool {
+				return slices.Contains(unreadable, slices.Index(after.ids, in.SubmissionID))
+			}))
+		}
+		if opening.Text != "" {
+			after.want = append(after.want, opening.Text)
+		}
 		if c.end != "" {
 			testutil.FailErr(t, "end the turn", repos.Turns.SettleTurn(ctx, turn.Turn.ID, turn.Attempt.ID, c.end, "", "", ""))
 			for _, claim := range claims[:c.closed] {
@@ -135,6 +147,10 @@ func (c crash) restart(t *testing.T, texts []string) *restarted {
 		after.want = append(after.want, in.Text)
 	}
 
+	for _, i := range unreadable {
+		_, err = repos.DB().ExecContext(ctx, `UPDATE prompt_submissions SET input_json = ? WHERE id = ?`, store.RecoveryReentryJSON, after.ids[i])
+		testutil.FailErr(t, "make the input unreadable", err)
+	}
 	_, err = repos.Turns.RecoverTurns(ctx)
 	testutil.FailErr(t, "recover the turn", err)
 	after.turns = &stopAtTurn{TurnRepository: repos.Turns}
@@ -266,19 +282,60 @@ func checkEachTextStandsOnce(t *testing.T, when string, mgr *Host, repos *store.
 }
 
 // A stop leaves nothing running that the person cannot see and remove: only
-// drafts outlive it, and no text is lost.
+// drafts outlive it, and no text is lost without the chat saying so.
 func TestAStopTakesBackEveryPromptThatIsNotADraft(t *testing.T) {
-	for _, crash := range everyCrash(len(replayTexts)) {
-		t.Run(fmt.Sprintf("%+v", crash), func(t *testing.T) {
-			after := crash.restart(t, replayTexts)
-			after.workers.jobs = nil
-			testutil.FailErr(t, "stop", after.Stops.Abort(t.Context(), after.session, "user stopped"))
-			taken := store.PromptSubmissionCanceled
-			if got, want := after.receipts(t), crash.wantReceipts(after, taken, store.PromptSubmissionQueued, taken); !slices.Equal(got, want) {
-				t.Errorf("after the stop the prompts are %v, want %v", got, want)
-			}
-			after.checkSettled(t, "after the stop", after.Host, append(slices.Clone(replayTexts), pointingText))
-		})
+	stock, err := usernotice.LoadNoticeDir(filepath.Join(testpath.ModuleRoot(), "config", "packs", "painted-wolf", "platform", "host", "user-notices"))
+	testutil.FailErr(t, "load the notices", err)
+	notices := usernotice.NewCatalog(stock)
+	texts := append(slices.Clone(replayTexts), pointingText)
+	for _, unreadable := range [][]int{nil, {0}, {1}, {2}, {3}, {0, 1, 2, 3}} {
+		for _, crash := range everyCrash(len(replayTexts)) {
+			t.Run(fmt.Sprintf("%+v/unreadable=%v", crash, unreadable), func(t *testing.T) {
+				after := crash.restart(t, replayTexts, unreadable...)
+				after.workers.jobs = nil
+				testutil.FailErr(t, "bind the notices", after.Stops.SetNotices(notices))
+				testutil.FailErr(t, "stop", after.Stops.Abort(t.Context(), after.session, "user stopped"))
+
+				taken := store.PromptSubmissionCanceled
+				receipts := crash.wantReceipts(after, taken, store.PromptSubmissionQueued, taken)
+				var standing []string
+				// Prompts sent as one message are missing as one message.
+				missing := map[int]bool{}
+				for i, text := range texts {
+					inMessage := i < crash.linked
+					if !slices.Contains(unreadable, i) || i < after.asked && (!inMessage || crash.stored) {
+						standing = append(standing, text)
+						continue
+					}
+					if receipts[i] = taken; inMessage {
+						i = 0
+					}
+					missing[i] = true
+				}
+				if got := after.receipts(t); !slices.Equal(got, receipts) {
+					t.Errorf("after the stop the prompts are %v, want %v", got, receipts)
+				}
+				after.checkSettled(t, "after the stop", after.Host, standing)
+				if after.Chats.Drafts.Snapshot(after.session).Hold {
+					t.Error("the queue waits although the stop took no prompt back into it")
+				}
+				messages, err := after.repos.Transcript.GetMessages(t.Context(), after.session)
+				testutil.FailErr(t, "read the messages", err)
+				said := 0
+				for _, message := range messages {
+					if message.HostSignalID != stopping.PromptNotRestoredCode {
+						continue
+					}
+					said++
+					if message.Content == "" || message.Visibility != api.MessageVisibilityTranscript || api.IsUserInstructionMessage(message) {
+						t.Errorf("the person does not see the notice as the host's: %+v", message)
+					}
+				}
+				if said != len(missing) {
+					t.Errorf("the chat has %d notices, want one for each of %d missing messages", said, len(missing))
+				}
+			})
+		}
 	}
 }
 
