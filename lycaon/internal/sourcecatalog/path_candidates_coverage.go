@@ -108,7 +108,7 @@ type storeCoverageSnapshot struct {
 
 func snapshotStoreCoverageState(s *indexStore) storeCoverageSnapshot {
 	// Asked first: a delivery that ends in between has left its marks below.
-	delivering := repochange.Delivering(s.root.watchRoot())
+	delivering := repochange.Delivering(s.root.watchRoot(), s.root.Path)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snap := storeCoverageSnapshot{
