@@ -24,7 +24,7 @@ function preview(over: Partial<RemovedLinesPreview> = {}): RemovedLinesPreview {
 function handlers() {
   return {
     onShowInPlace: vi.fn(),
-    onReject: vi.fn(),
+    onRestore: vi.fn(),
     onKeepOpen: vi.fn(),
     onLeave: vi.fn(),
     onDismiss: vi.fn(),
@@ -35,7 +35,7 @@ describe("RemovedLinesPopover", () => {
   afterEach(cleanup);
 
   it("names the removed line, where it was, and its text", () => {
-    render(() => <RemovedLinesPopover preview={preview()} canReject {...handlers()} />);
+    render(() => <RemovedLinesPopover preview={preview()} canRestore {...handlers()} />);
     const card = screen.getByTestId("files-removed-lines");
     expect(card.textContent).toContain("was line 4");
     expect(card.textContent).toContain("gone");
@@ -45,7 +45,7 @@ describe("RemovedLinesPopover", () => {
     render(() => (
       <RemovedLinesPopover
         preview={preview({ toLine: 6, rows: [row("a"), row("b"), row("c")] })}
-        canReject
+        canRestore
         {...handlers()}
       />
     ));
@@ -54,24 +54,23 @@ describe("RemovedLinesPopover", () => {
     expect(card.textContent).toContain("was lines 4–6");
   });
 
-  it("shows the lines in place and rejects the change", () => {
+  it("shows the lines in place and restores them", () => {
     const on = handlers();
-    render(() => <RemovedLinesPopover preview={preview()} canReject {...on} />);
+    render(() => <RemovedLinesPopover preview={preview()} canRestore {...on} />);
     fireEvent.click(screen.getByTestId("files-removed-lines-show"));
-    fireEvent.click(screen.getByTestId("files-removed-lines-reject"));
+    fireEvent.click(screen.getByTestId("files-removed-lines-restore"));
     expect(on.onShowInPlace).toHaveBeenCalledTimes(1);
-    expect(on.onReject).toHaveBeenCalledTimes(1);
+    expect(on.onRestore).toHaveBeenCalledTimes(1);
   });
 
-  it("holds Reject in a document that cannot be edited", () => {
-    render(() => <RemovedLinesPopover preview={preview()} canReject={false} {...handlers()} />);
-    const reject = screen.getByTestId("files-removed-lines-reject") as HTMLButtonElement;
-    expect(reject.disabled).toBe(true);
+  it("offers no restore in a document that cannot be edited", () => {
+    render(() => <RemovedLinesPopover preview={preview()} canRestore={false} {...handlers()} />);
+    expect(screen.queryByTestId("files-removed-lines-restore")).toBeNull();
   });
 
   it("closes when the pointer leaves, unless a selection is in the card", () => {
     const on = handlers();
-    render(() => <RemovedLinesPopover preview={preview()} canReject {...on} />);
+    render(() => <RemovedLinesPopover preview={preview()} canRestore {...on} />);
     const card = screen.getByTestId("files-removed-lines");
     fireEvent.mouseLeave(card);
     expect(on.onLeave).toHaveBeenCalledTimes(1);
@@ -84,7 +83,7 @@ describe("RemovedLinesPopover", () => {
 
   it("stays open while a drag that started in the card is held", () => {
     const on = handlers();
-    render(() => <RemovedLinesPopover preview={preview()} canReject {...on} />);
+    render(() => <RemovedLinesPopover preview={preview()} canRestore {...on} />);
     const card = screen.getByTestId("files-removed-lines");
     fireEvent.mouseDown(card);
     fireEvent.mouseLeave(card);
@@ -96,7 +95,7 @@ describe("RemovedLinesPopover", () => {
   });
 
   it("renders nothing without a preview", () => {
-    render(() => <RemovedLinesPopover preview={null} canReject {...handlers()} />);
+    render(() => <RemovedLinesPopover preview={null} canRestore {...handlers()} />);
     expect(screen.queryByTestId("files-removed-lines")).toBeNull();
   });
 });

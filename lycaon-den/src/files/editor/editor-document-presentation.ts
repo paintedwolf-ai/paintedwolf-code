@@ -16,7 +16,7 @@ import { setSecretScreen } from "../../components/source/secrets/secret-span-dec
 import { currentDisplayPrefs } from "./files-editor-display.ts";
 import { getFilesEditorView, getFilesEditorViewDoc, isFilesEditorViewDocDirty, settleFilesEditorView } from "./files-editor-host.ts";
 import { clearFilesEditorSecretScreen, filesEditorSecretScreen } from "./files-editor-secret-screen.ts";
-import type { DiffLineHunk } from "../review/line-diff.ts";
+import type { RestorableLines } from "../../components/source/diff/restore-lines.ts";
 import { clearFilesBufferReveal } from "../documents/project-files-buffers.ts";
 import type { FilesEditorScope } from "../components/files-scope.ts";
 
@@ -87,11 +87,11 @@ export function observeEditorDocumentPresentation(options: Pick<FilesEditorScope
 }
 
 export function observeEditorDocumentMarks(options: Pick<FilesEditorScope, "projectId" | "buffer" | "editorView"> & {
-  rejectHunk: () => ((hunk: DiffLineHunk) => void) | undefined;
+  restoreLines: () => ((lines: RestorableLines) => void) | undefined;
   deletedLines: () => ReturnType<typeof getDeletedLines>;
 }) {
-  createEffect(() => ({ view: options.editorView(), reject: options.rejectHunk() }), ({ view, reject }) => {
-    if (view) setLineGutterRestoreHandler(view, reject ? { onReject: reject } : null);
+  createEffect(() => ({ view: options.editorView(), restore: options.restoreLines() }), ({ view, restore }) => {
+    if (view) setLineGutterRestoreHandler(view, restore ? { onRestore: restore } : null);
   });
 
   createEffect(() => ({ view: options.editorView(), deleted: options.deletedLines() }), ({ view, deleted }) => {

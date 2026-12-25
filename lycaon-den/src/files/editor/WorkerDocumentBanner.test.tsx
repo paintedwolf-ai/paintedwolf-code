@@ -443,7 +443,7 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
         restoration={{
           runSelectedVersionRestore: vi.fn(async () => undefined),
           runListedRestore: vi.fn(async () => undefined),
-          runEditorHunkReject: vi.fn(async () => undefined),
+          runRestoreLines: vi.fn(async () => undefined),
           runFileRevert: vi.fn(async () => undefined),
           runDeletedFileRestore: vi.fn(async () => undefined),
         } as unknown as Parameters<typeof FilesPaneDeck>[0]["restoration"]}

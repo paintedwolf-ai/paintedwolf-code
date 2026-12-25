@@ -59,6 +59,7 @@ import {
   subscribeScrollActivity,
 } from "../../../platform/scrolling/scroll-activity.ts";
 import type { LineFactsInput } from "./line-facts.ts";
+import { RESTORE_LINES_LABEL, restorableNow, type RestorableLines } from "../diff/restore-lines.ts";
 
 export function editorLineFactsInput(state: EditorState): LineFactsInput {
   return { doc: state.doc, marks: agentPaint(state).marks,
@@ -70,7 +71,6 @@ const CELL = "files-line-gutter";
 /** Widest line number the cell shows beside a finding glyph. */
 const GLYPH_DIGIT_LIMIT = 3;
 
-const RESTORE_CHANGE_LABEL = "Restore these lines";
 const FOLD_BACK_LABEL = "Fold these lines";
 export type LineGutterFindingHandlers = {
   onActivate: (mark: FindingLineMark) => void;
@@ -81,7 +81,7 @@ export type LineGutterProvenanceHandlers = {
 };
 
 export type LineGutterRestoreHandler = {
-  onReject: (hunk: DiffLineHunk) => void;
+  onRestore: (lines: RestorableLines) => void;
 };
 
 export type LineGutterCutHandlers = {
@@ -89,6 +89,8 @@ export type LineGutterCutHandlers = {
   onShow: (fold: ScopeDeletionFold, anchor: DOMRect, via: "pointer" | "focus") => void;
   onHide: () => void;
   onOpen: (fold: ScopeDeletionFold) => void;
+  /** The text or the comparison changed under an open preview. */
+  onChange: () => void;
 };
 
 type LineGutterConfig = { numbers: boolean };
@@ -122,7 +124,7 @@ const setAttribution = StateEffect.define<readonly AttributionMark[]>();
 const setProvenanceHandlers =
   StateEffect.define<LineGutterProvenanceHandlers | null>();
 const setRestoreHandler = StateEffect.define<LineGutterRestoreHandler | null>();
-const setRestoreTarget = StateEffect.define<DiffLineHunk | null>();
+const setRestoreTarget = StateEffect.define<RestorableLines | null>();
 const setCutHandlers = StateEffect.define<LineGutterCutHandlers | null>();
 
 const EMPTY_FINDINGS: readonly FindingLineMark[] = [];
@@ -208,10 +210,9 @@ const cutHandlersField = StateField.define<LineGutterCutHandlers | null>({
   },
 });
 
-const restoreTargetField = StateField.define<DiffLineHunk | null>({
+const restoreTargetField = StateField.define<RestorableLines | null>({
   create: () => null,
   update(value, tr) {
-    if (tr.docChanged) return null;
     for (const e of tr.effects) {
       if (e.is(setRestoreTarget)) return e.value;
       if (e.is(setRestoreHandler)) return null;
@@ -483,21 +484,13 @@ class ProvenanceMarker extends GutterMarker implements LineGutterControl {
 class RestoreMarker extends GutterMarker implements LineGutterControl {
   readonly press = "claim";
 
-  constructor(readonly hunk: DiffLineHunk) {
+  constructor(readonly lines: RestorableLines) {
     super();
     this.elementClass = `${CELL}__cell--restorable`;
   }
 
   eq(other: RestoreMarker): boolean {
-    const a = this.hunk;
-    const b = other.hunk;
-    return (
-      a.kind === b.kind &&
-      a.afterStart === b.afterStart &&
-      a.afterEnd === b.afterEnd &&
-      a.beforeStart === b.beforeStart &&
-      a.beforeEnd === b.beforeEnd
-    );
+    return sameLines(this.lines, other.lines);
   }
 
   toDOM(): HTMLElement {
@@ -505,15 +498,15 @@ class RestoreMarker extends GutterMarker implements LineGutterControl {
     btn.type = "button";
     btn.className = `${CELL}__restore`;
     btn.dataset.testid = "files-line-gutter-restore";
-    btn.dataset.tip = RESTORE_CHANGE_LABEL;
+    btn.dataset.tip = RESTORE_LINES_LABEL;
     btn.dataset.tipPos = "end";
-    btn.setAttribute("aria-label", RESTORE_CHANGE_LABEL);
+    btn.setAttribute("aria-label", RESTORE_LINES_LABEL);
     btn.appendChild(rewindGlyph());
     return btn;
   }
 
   activate(view: EditorView): void {
-    view.state.field(restoreHandlerField, false)?.onReject(this.hunk);
+    view.state.field(restoreHandlerField, false)?.onRestore(this.lines);
   }
 }
 
@@ -621,54 +614,54 @@ function changeHunksFor(view: EditorView): readonly DiffLineHunk[] {
   return hunks;
 }
 
-export function restoreHunkForFold(
-  view: EditorView,
-  fold: ScopeDeletionFold,
-): DiffLineHunk | null {
-  return changeHunkAtAfterLine(changeHunksFor(view), fold.line - 1);
+function restorableAt(view: EditorView, line0: number): RestorableLines | null {
+  const original = editorScopeDiffOriginalDoc(view.state);
+  const hunk = changeHunkAtAfterLine(changeHunksFor(view), line0);
+  return original && hunk ? { hunk, doc: view.state.doc, original } : null;
 }
 
-export function focusedRestoreHunk(view: EditorView): DiffLineHunk | null {
-  const hunks = changeHunksFor(view);
-  if (hunks.length === 0) return null;
-  const line0 = view.state.doc.lineAt(view.state.selection.main.head).number - 1;
-  return changeHunkAtAfterLine(hunks, line0);
+export function restorableFold(view: EditorView, fold: ScopeDeletionFold): RestorableLines | null {
+  return restorableAt(view, fold.line - 1);
+}
+
+export function restorableAtCaret(view: EditorView): RestorableLines | null {
+  return restorableAt(view, view.state.doc.lineAt(view.state.selection.main.head).number - 1);
 }
 
 function restoreTarget(
   view: EditorView,
-): { hunk: DiffLineHunk; line: number } | null {
+): { lines: RestorableLines; line: number } | null {
   if (!view.state.field(restoreHandlerField, false)) return null;
-  const hunk = view.state.field(restoreTargetField, false);
-  if (!hunk) return null;
-  const line = restoreAnchorLine(view.state.doc, hunk);
-  return line == null ? null : { hunk, line };
+  const lines = view.state.field(restoreTargetField, false);
+  if (!lines || !restorableNow(view.state, lines)) return null;
+  const line = restoreAnchorLine(view.state.doc, lines.hunk);
+  return line == null ? null : { lines, line };
 }
 
-function sameHunk(a: DiffLineHunk | null, b: DiffLineHunk | null): boolean {
+function sameLines(a: RestorableLines | null, b: RestorableLines | null): boolean {
   if (!a || !b) return a === b;
   return (
-    a.kind === b.kind &&
-    a.afterStart === b.afterStart &&
-    a.afterEnd === b.afterEnd &&
-    a.beforeStart === b.beforeStart &&
-    a.beforeEnd === b.beforeEnd
+    a.doc === b.doc &&
+    a.original === b.original &&
+    a.hunk.afterStart === b.hunk.afterStart &&
+    a.hunk.afterEnd === b.hunk.afterEnd &&
+    a.hunk.beforeStart === b.hunk.beforeStart &&
+    a.hunk.beforeEnd === b.hunk.beforeEnd
   );
 }
 
-function restoreHunkUnder(
+function restorableUnder(
   view: EditorView,
   target: EventTarget | null,
-): DiffLineHunk | null {
-  const hunks = changeHunksFor(view);
-  if (!hunks.length || !(target instanceof Element) || !view.dom.contains(target)) return null;
+): RestorableLines | null {
+  if (!changeHunksFor(view).length || !(target instanceof Element) || !view.dom.contains(target)) return null;
   const row = target.closest(".cm-line, .cm-deletedChunk");
   if (row?.parentElement === view.contentDOM) {
-    return changeHunkAtAfterLine(hunks, view.state.doc.lineAt(view.posAtDOM(row)).number - 1);
+    return restorableAt(view, view.state.doc.lineAt(view.posAtDOM(row)).number - 1);
   }
   const cell = target.closest(`.${CELL} .cm-gutterElement`);
   const number = cell?.querySelector<HTMLElement>(`.${CELL}__number[data-line]`);
-  return number ? changeHunkAtAfterLine(hunks, Number(number.dataset.line) - 1) : null;
+  return number ? restorableAt(view, Number(number.dataset.line) - 1) : null;
 }
 
 function restoreAnchorLine(
@@ -722,7 +715,7 @@ function buildCells(view: EditorView): BuiltCells {
 
   for (const fold of editorScopeDiffFolds(state)) if (visible(fold.line)) push(fold.line, new CutMarker(fold));
 
-  if (restore && visible(restore.line)) push(restore.line, new RestoreMarker(restore.hunk));
+  if (restore && visible(restore.line)) push(restore.line, new RestoreMarker(restore.lines));
 
   for (const mark of findings) {
     if (mark.line < 1 || mark.line > doc.lines || !visible(mark.line)) continue;
@@ -784,23 +777,23 @@ const lineGutterPlugin = ViewPlugin.fromClass(
       this.peek = editorScopeDiffPeek(view.state);
       this.restoreLine = restoreTarget(view)?.line ?? null;
       this.built = buildCells(view);
-      const setTarget = (hunk: DiffLineHunk | null) => {
+      const setTarget = (lines: RestorableLines | null) => {
         const held = view.state.field(restoreTargetField, false) ?? null;
-        if (sameHunk(held, hunk)) return;
-        view.dispatch({ effects: setRestoreTarget.of(hunk) });
+        if (sameLines(held, lines)) return;
+        view.dispatch({ effects: setRestoreTarget.of(lines) });
       };
       this.onMouseMove = (event) => {
         if (!view.state.field(restoreHandlerField, false)) return;
         // Hunks passing under a resting pointer are not being pointed at.
         if (isScrollActive(view.scrollDOM)) return;
-        setTarget(restoreHunkUnder(view, event.target));
+        setTarget(restorableUnder(view, event.target));
       };
       this.onMouseLeave = () => setTarget(null);
       view.dom.addEventListener("mousemove", this.onMouseMove);
       view.dom.addEventListener("mouseleave", this.onMouseLeave);
       this.stopScrollActivity = subscribeScrollActivity(view.scrollDOM, (phase) => {
         if (phase !== "settle" || !view.state.field(restoreHandlerField, false)) return;
-        setTarget(restoreHunkUnder(view, elementUnderPointer()));
+        setTarget(restorableUnder(view, elementUnderPointer()));
       });
     }
 
@@ -811,6 +804,7 @@ const lineGutterPlugin = ViewPlugin.fromClass(
       const original = editorScopeDiffOriginalDoc(update.state);
       const folds = editorScopeDiffFolds(update.state);
       const peek = editorScopeDiffPeek(update.state);
+      if (update.docChanged || original !== this.original) update.state.field(cutHandlersField, false)?.onChange();
       if (peek !== this.peek) {
         this.peek = peek;
         syncCutExpanded(update.view, peek);

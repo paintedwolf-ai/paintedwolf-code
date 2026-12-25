@@ -45,7 +45,7 @@ One comparison scope, chosen from the eye picker, drives everything: tree marks,
 - **A look moves a file.** The default scope lists what landed since the person last looked at each file. Den posts the exact version it painted when the last pane showing a file lets go, and the host advances that file's mark in one transaction; historical, worker and background views never count as looking. **Mark unseen** withdraws a look.
 - **Off is not a scope.** Turning marking off drops tree marks, painted comparisons and diff tabs together, and asks the host for nothing.
 
-Restoring lines or a comparison's baseline is a user-origin write against the comparison's real saved endpoints; a concurrent change refuses it and the comparison is read again.
+Restoring lines edits the open document like typing: the other lines and the file on disk stay as they are, the editor's Undo takes the edit back, and a control acts only on the text and the comparison it was shown for. Restoring a comparison's baseline is a user-origin write against the comparison's real saved endpoints; a concurrent change refuses it and the comparison is read again.
 
 ## Walk
 
