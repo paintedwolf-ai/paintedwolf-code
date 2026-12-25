@@ -261,7 +261,10 @@ func (f *endingFixture) takeUp() {
 	f.t.Helper()
 	for range 3 {
 		if f.stop != nil {
+			// Nothing of an engine outlives it, so what it started ends first.
+			f.join()
 			f.stop()
+			f.join()
 		}
 		ctx, stop := context.WithCancel(f.t.Context())
 		f.stop = stop

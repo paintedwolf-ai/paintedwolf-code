@@ -152,8 +152,8 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 		t.Fatal("expected parked wait lease to settle on worker failure")
 	}
 
-	// Duplicate delivery of the same occurrence produces zero additional matches.
-	dupClaimed, err := store.RecordWorkerEvent(t.Context(), "session-1", WorkerWatchEvent{
+	// The same end told again is still the watch's to tell, and adds no match.
+	repeated, err := store.RecordWorkerEvent(t.Context(), "session-1", WorkerWatchEvent{
 		Kind:         "terminal",
 		WorkerHandle: "fixer",
 		JobID:        "job-1",
@@ -162,8 +162,11 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 		OccurrenceID: "worker_terminal:job-1",
 	})
 	testutil.FailErr(t, "duplicate worker failure", err)
-	if dupClaimed {
-		t.Fatal("duplicate worker occurrence should not claim again")
+	var matches int
+	testutil.FailErr(t, "count the matches", database.QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM watch_matches WHERE source_occurrence_id = 'worker_terminal:job-1'`).Scan(&matches))
+	if !repeated || matches != 1 {
+		t.Fatalf("the end told again: told by a watch = %t, matches = %d", repeated, matches)
 	}
 }
 
