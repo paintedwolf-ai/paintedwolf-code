@@ -64,6 +64,7 @@ func TestHostBindingsCoverEveryDeclaredFactWithZeroExemptions(t *testing.T) {
 		"paintedwolf.command_loader_call",
 		"paintedwolf.capability_contract_known",
 		"paintedwolf.next_steps",
+		"paintedwolf.database_resume",
 		"paintedwolf.reason_cause",
 		"paintedwolf.reason_fix",
 		"paintedwolf.credential_length",

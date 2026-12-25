@@ -44,15 +44,15 @@ func (e Entry) Unread() bool { return e.root.Unread != "" }
 
 // Visible snapshots only current active identities and the records entry.
 // Listing never opens the storage broker. Direct stat requires the
-// additional dependency check. A database whose folder could not be checked is
-// listed and stays closed.
+// additional dependency check. A database whose folder is being moved or
+// could not be checked is listed and stays closed.
 func (f *Frame) Visible(ctx context.Context) ([]Entry, error) {
 	if f == nil {
 		return nil, ErrUnavailable
 	}
 	entries := []Entry{f.records}
 	for _, entry := range f.entries {
-		if entry.root.Visible && !entry.root.Frozen {
+		if entry.root.Visible {
 			entries = append(entries, entry)
 		}
 	}
@@ -60,7 +60,7 @@ func (f *Frame) Visible(ctx context.Context) ([]Entry, error) {
 		var keys []string
 		for _, entry := range entries {
 			err := f.authorize(ctx, inv, []string{entry.Key})
-			if errors.Is(err, ErrFolderUnread) {
+			if entry.root.Frozen || errors.Is(err, ErrFolderUnread) {
 				continue
 			}
 			if err != nil {
