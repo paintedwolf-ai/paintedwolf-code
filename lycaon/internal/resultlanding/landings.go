@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/session"
@@ -233,7 +234,7 @@ func (l *landings) changes(ctx context.Context, task *api.WorkerTask, checkpoint
 		}
 	}
 	if l.ordering {
-		if files, err = l.from.sharedFiles(ctx, l.chat, files, []string{task.ID}); err != nil {
+		if files, err = l.from.sharedFiles(ctx, l.chat, task, files, []string{task.ID}); err != nil {
 			return resultChanges{}, err
 		}
 	}
@@ -379,28 +380,18 @@ func (l *landings) conflicts(ctx context.Context, on landedOn, of trialResult) (
 	return out, nil
 }
 
-// beside reports whether a path is one that the manifests change, holds one, or
-// is held by one that is more than a folder.
+// beside reports whether what the manifests change touches a path.
 func beside(manifests []checkpoint.Manifest) func(layeredfs.QualifiedPath) bool {
-	at, above := map[layeredfs.QualifiedPath]bool{}, map[layeredfs.QualifiedPath]bool{}
-	parents := func(path layeredfs.QualifiedPath, visit func(layeredfs.QualifiedPath) bool) bool {
-		for rel := filepath.Dir(path.Rel); rel != "." && rel != string(filepath.Separator); rel = filepath.Dir(rel) {
-			if visit(layeredfs.QualifiedPath{RootID: path.RootID, Rel: rel}) {
-				return true
-			}
-		}
-		return false
-	}
+	touching := overlayplan.NewTouching()
 	for _, m := range manifests {
+		var paths []overlayplan.Path
 		for _, entry := range m.Entries {
-			folder := entry.Kind == layeredfs.EntryDirectory && !entry.Deleted && !entry.DirectoryReplaced
-			at[entry.Path] = at[entry.Path] || !folder
-			parents(entry.Path, func(parent layeredfs.QualifiedPath) bool { above[parent] = true; return false })
+			paths = append(paths, session.ManifestPath(entry))
 		}
+		touching.Add("landed", paths)
 	}
 	return func(path layeredfs.QualifiedPath) bool {
-		_, same := at[path]
-		return same || above[path] || parents(path, func(parent layeredfs.QualifiedPath) bool { return at[parent] })
+		return len(touching.By(overlayplan.Path{RootID: path.RootID, Rel: filepath.ToSlash(path.Rel)})) > 0
 	}
 }
 

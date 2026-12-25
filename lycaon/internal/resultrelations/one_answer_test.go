@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/resultrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/promotionstate"
@@ -186,6 +187,42 @@ func TestAFolderAnotherResultReplacesOrdersThem(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A result that removes a folder and one that adds a file to it change no file in
+// common, and still only one order lands both.
+func TestAFolderAnotherResultRemovesOrdersThem(t *testing.T) {
+	h := newHost(t)
+	write(t, filepath.Join(h.roots["root-a"], "made", "before.txt"), "before\n")
+	adds := h.handle(t, h.stage(t, "adds", nil, map[string]string{"made/inside.txt": "inside\n"}))
+	w := h.hire(t, "removes")
+	h.start(t, w, nil)
+	testutil.FailErr(t, "remove folder", os.RemoveAll(h.edit(t, w, "root-a", "made")))
+	h.finish(t, w)
+	removes := h.handle(t, w)
+	both := idset.UnionSorted([]string{adds, removes})
+	tasks, err := h.services.Tasks.ListBySession(t.Context(), "", coordinator)
+	testutil.FailErr(t, "list tasks", err)
+	for judged, files := range map[string]promotionstate.JudgedFiles{"shared files": promotionstate.SharedFiles, "all files": promotionstate.AllFiles} {
+		plan := h.promotion.MergePlan(files)(t.Context(), coordinator, tasks)
+		if plan == nil || !slices.Equal(plan.PromoteSequence, []string{removes, adds}) {
+			t.Fatalf("with %s judged the plan is %+v, want %s before %s", judged, plan, removes, adds)
+		}
+		for _, entry := range plan.Entries {
+			if entry.OverlayID == removes && (entry.PromoteOrder != api.WorkerPromoteOrderCleanIfFirst || !slices.Equal(entry.BlockedBy, []string{adds})) {
+				t.Errorf("with %s judged, %+v does not say that it lands only first", judged, entry)
+			}
+		}
+		if len(plan.SharedPaths) != 1 || plan.SharedPaths[0].Path != "made/inside.txt" || !slices.Equal(plan.SharedPaths[0].OverlayIDs, both) {
+			t.Errorf("with %s judged, the results share %+v", judged, plan.SharedPaths)
+		}
+	}
+	for _, handle := range []string{removes, adds} {
+		testutil.FailErr(t, "land "+handle, h.land(t, handle))
+	}
+	if left, err := os.ReadDir(filepath.Join(h.roots["root-a"], "made")); err != nil || len(left) != 1 || left[0].Name() != "inside.txt" {
+		t.Errorf("the folder holds %v (%v) after both landed", left, err)
 	}
 }
 
