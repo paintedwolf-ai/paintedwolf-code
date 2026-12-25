@@ -204,10 +204,10 @@ class StageBoundaryExecutionTests(TerminalFixture):
             with resources.Reservation(self.queue, self.queue.lock_file, "other-batch", "busy",
                                        {"locks": ["go"], "shared_locks": ["go"], "workers": 5}, 6) as busy:
                 self.assertTrue(busy.try_acquire())
+                executor = Executor(self.queue, batch_dir, (b_lease.fileno(),))
                 prev_cwd = os.getcwd()
                 os.chdir(self.root)
                 try:
-                    executor = Executor(self.queue, batch_dir, (b_lease.fileno(),))
                     pkgs = executor.packages(stage, req_ticket)
                 finally:
                     os.chdir(prev_cwd)
@@ -460,10 +460,11 @@ class MixedVersionAndCrashRecoveryTests(TerminalFixture):
                 time.sleep(0.02)
             self.assertTrue(ready_file.exists())
 
-            with patch("verification_resources.capacity", return_value=6):
+            with patch("verification_resources.capacity", return_value=12), \
+                    patch("verification_resources.dedicated_host", return_value=False):
                 # While holder is alive, a waiting lint:full is blocked by the lint lock.
                 with resources.Reservation(self.queue, self.queue.lock_file, "b-wait", "lint:full",
-                                           plan.catalog()["resources"]["lint:full"], 6, flexible=True) as waiter:
+                                           plan.catalog()["resources"]["lint:full"], 12, flexible=True) as waiter:
                     self.assertFalse(waiter.try_acquire())
                     self.assertIn("lint:full", waiter.entry["blocked_on"])
 
@@ -471,7 +472,7 @@ class MixedVersionAndCrashRecoveryTests(TerminalFixture):
                     os.kill(holder.pid, signal.SIGKILL)
                     holder.wait(timeout=5)
 
-                    # Waiter immediately reclaims the crashed reservation and acquires its grant and lock.
+                    # Waiter immediately reclaims the crashed reservation and acquires its nominal grant and lock.
                     self.assertTrue(waiter.try_acquire())
                     self.assertEqual(waiter.entry["workers"], 6)
                     self.assertFalse(res_path.exists())
