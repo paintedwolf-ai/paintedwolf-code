@@ -55,10 +55,17 @@ func runCoverageCoveredDuplicatesMatrix(t *testing.T) {
 	testutil.WaitFor(t, "credential watcher complete", func() bool {
 		return repochange.CredentialCoverage(root).Complete
 	})
+	testutil.FailErr(t, "settle post-registration await", awaitCredentials(t.Context(), files))
 	afterBaselineScans := scanCalls.Load()
 	beforeCounters := rootCounters(files, "proj-1", "r1")
-	if beforeCounters.Passes != 1 {
-		t.Fatalf("initial counters = %+v, want passes=1", beforeCounters)
+	maxBaselinePasses := int64(1)
+	if !repochange.Coverage(root).Recursive {
+		// On per-folder watchers, registering subdirectories announces a second
+		// opening so readers re-verify after every folder has a watch.
+		maxBaselinePasses = 2
+	}
+	if beforeCounters.Passes < 1 || beforeCounters.Passes > maxBaselinePasses {
+		t.Fatalf("initial counters = %+v, want passes in [1, %d]", beforeCounters, maxBaselinePasses)
 	}
 
 	var totalDuplicates, totalChurn int

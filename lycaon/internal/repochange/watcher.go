@@ -90,13 +90,17 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 		physicalRoot = root
 	}
 	rootInfo, _ := os.Stat(root)
+	recursive := descriptors.RecursiveWatch
+	if rw, ok := fw.(interface{ Recursive() bool }); ok {
+		recursive = rw.Recursive()
+	}
 	w := &worktreeWatcher{
 		scope:       sourcescope.New(root, sourcescope.Options{Plane: cfg.Catalog}),
 		root:        root,
 		watcher:     fw,
 		budget:      budget,
 		maxDirs:     maxDirs,
-		recursive:   descriptors.RecursiveWatch,
+		recursive:   recursive,
 		done:        make(chan struct{}),
 		watched:     map[string]int{},
 		watchOwners: map[string]watchConsumers{},

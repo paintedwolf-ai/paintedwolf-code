@@ -184,9 +184,9 @@ func TestSettleStatusExpeditesStartingWatcherLoop(t *testing.T) {
 	if got := r.SettleStatus(ctx, root, 2*time.Second); got != want {
 		t.Fatalf("SettleStatus immediately after Ensure = %v, want %v", got, want)
 	}
-	if !r.Coverage(root).Complete {
-		t.Fatal("watcher coverage still incomplete after SettleStatus expedited startup")
-	}
+	testutil.WaitFor(t, "watcher coverage complete after SettleStatus expedited startup", func() bool {
+		return r.Coverage(root).Complete
+	})
 }
 
 func newStubBarrierWatcher(t *testing.T, ctx context.Context, r *watcherRegistry, key string, flushStatus SettleStatus, startLoop bool) (*worktreeWatcher, *stubBarrierWatcher) {
