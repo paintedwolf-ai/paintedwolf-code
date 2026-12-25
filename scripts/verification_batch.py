@@ -24,6 +24,7 @@ from verification_lifecycle.completion import Witness, recovered_outcome, sealed
 from verification_lifecycle.provenance import (
     capture_submission_provenance,
     completion_notice,
+    historical_evidence_record,
     request_selection,
 )
 
@@ -362,14 +363,13 @@ def subscribe(queue, lease_class, lock_file, root, binary, arguments, plan, envi
                         result = value
                         evidence_path = os.environ.get("PW_TEST_JOB_EVIDENCE_PATH")
                         if evidence_path:
-                            write_json(evidence_path, {
-                                "names": result.get("names") or list(plan["names"]),
-                                "selection": result.get("selection") or request_selection(arguments),
-                                "source_commit": result.get("source_commit"),
-                                "source_tree": result.get("source_tree"),
-                                "receipt": f"{result['batch_id']}/{result['request']}",
-                                "historical": True,
-                            })
+                            write_json(evidence_path, historical_evidence_record(
+                                result.get("names") or list(plan["names"]),
+                                result.get("selection") or request_selection(arguments),
+                                source_commit=result.get("source_commit"),
+                                source_tree=result.get("source_tree"),
+                                receipt=f"{result['batch_id']}/{result['request']}",
+                            ))
                         notice = completion_notice(result, receipt)
                         print(notice, file=sys.stderr, flush=True)
                         final = read_optional(directory / "finished.json") or {}

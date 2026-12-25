@@ -28,9 +28,8 @@ class ComparisonExecutionTests(support.BatchFixture):
             ],
         }
         self.save_catalog()
-        for key in ("GOTOOLCHAIN", "PW_TEST_CHECKOUT_CACHE", "CARGO_BUILD_JOBS", "OPENGREP_CACHE_DIR",
-                    "OPENGREP_STAGE_DIR", "RUST_TEST_THREADS"):
-            self.env.pop(key, None)
+        allowed = set(self.catalog["environment"]["comparable_names"]) | set(verification_plan.SCHEDULER_ENV)
+        self.env = {k: v for k, v in self.env.items() if k in allowed and k != "GOTOOLCHAIN"}
         self.go_root = self.root / "fake-goroot"
         (self.go_root / "bin").mkdir(parents=True)
         self.go_modcache = self.root / "go-mod"
