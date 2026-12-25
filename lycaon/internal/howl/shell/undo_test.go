@@ -43,6 +43,7 @@ func TestUndoReturnsCommittedState(t *testing.T) {
 		"INSERT INTO t(id,a,b) VALUES(3,'three',3); SAVEPOINT s; DELETE FROM t WHERE id=1; INSERT INTO t(id,a,b) VALUES(1,'one',x'00ff'); ROLLBACK TO s;",
 		"INSERT INTO t(id,a,b) VALUES(3,'three',3); SAVEPOINT s1; INSERT INTO t(id,a,b) VALUES(4,'four',4); SAVEPOINT s2; DELETE FROM t WHERE id=1; INSERT INTO t(id,a,b) VALUES(1,'one',x'00ff'); ROLLBACK TO s2; DELETE FROM t WHERE id=2; INSERT INTO t(id,a,b) VALUES(2,'two',NULL); ROLLBACK TO s1;",
 		"INSERT INTO t(id,a,b) VALUES(3,'three',3); SAVEPOINT s; REPLACE INTO t(id,a,b) VALUES(1,'one',x'00ff'); ROLLBACK TO s;",
+		"INSERT INTO t(id,a,b) VALUES(9223372036854775807,'max',1),(-9223372036854775808,'min',2);",
 	} {
 		for _, destroy := range []string{"DELETE FROM t", "UPDATE t SET a='changed'", "DROP TABLE t"} {
 			for shape, create := range shapes {
@@ -125,18 +126,33 @@ func TestUndoAppendsLimitSharedAcrossTables(t *testing.T) {
 // A transaction that takes nothing saved away leaves the undo of the one
 // before it, and a table it created has no earlier state to return to.
 func TestUndoIgnoresWhatWasNeverSaved(t *testing.T) {
-	for name, text := range map[string]string{
-		"created":          "BEGIN; CREATE TABLE u(n); INSERT INTO u VALUES(1); DELETE FROM u; COMMIT;",
-		"empty before":     "BEGIN; INSERT INTO e VALUES(1); DELETE FROM e; COMMIT;",
-		"created, renamed": "BEGIN; CREATE TABLE u(n); INSERT INTO u VALUES(1); ALTER TABLE u RENAME TO v; DELETE FROM v; COMMIT;",
+	for name, tc := range map[string]struct {
+		text string
+		want string
+	}{
+		"created":          {"BEGIN; CREATE TABLE u(n); INSERT INTO u VALUES(1); DELETE FROM u; COMMIT;", "1\n0\n1\n"},
+		"empty before":     {"BEGIN; INSERT INTO e VALUES(1); DELETE FROM e; COMMIT;", "1\n0\n1\n"},
+		"created, renamed": {"BEGIN; CREATE TABLE u(n); INSERT INTO u VALUES(1); ALTER TABLE u RENAME TO v; DELETE FROM v; COMMIT;", "1\n0\n1\n"},
+		"hidden rowid append": {
+			"BEGIN; INSERT INTO h VALUES(2,'two',2); COMMIT;",
+			"1\n0\n2\n",
+		},
+		"hidden rowid append after rolled-back delete": {
+			"BEGIN; SAVEPOINT s; INSERT INTO h VALUES(2,'two',2); DELETE FROM h; ROLLBACK TO s; INSERT INTO h VALUES(3,'three',3); COMMIT;",
+			"1\n0\n2\n",
+		},
+		"hidden rowid precautionary copy across rolled-back delete": {
+			"BEGIN; INSERT INTO h VALUES(2,'two',2); SAVEPOINT s; DELETE FROM h; ROLLBACK TO s; COMMIT;",
+			"1\n0\n2\n",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := graphHost(t)
-			invoke(t, h, "seed", 0, "", mainPath, "BEGIN; CREATE TABLE t(n); CREATE TABLE e(n); INSERT INTO t VALUES(1); COMMIT;")
+			invoke(t, h, "seed", 0, "", mainPath, "BEGIN; CREATE TABLE t(n); CREATE TABLE e(n); CREATE TABLE h(rowid, _rowid_, oid); INSERT INTO t VALUES(1); INSERT INTO h VALUES(1,'one',1); COMMIT;")
 			invoke(t, h, "lose", 0, "", mainPath, "DELETE FROM t")
-			invoke(t, h, "later", 0, "", mainPath, text)
+			invoke(t, h, "later", 0, "", mainPath, tc.text)
 			undo(t, h, "undo", 3)
-			invoke(t, h, "restored", 0, "1\n0\n", mainPath, "SELECT * FROM t; SELECT count(*) FROM e")
+			invoke(t, h, "restored", 0, tc.want, mainPath, "SELECT * FROM t; SELECT count(*) FROM e; SELECT count(*) FROM h")
 		})
 	}
 }
@@ -156,6 +172,20 @@ func TestUndoAfterRename(t *testing.T) {
 		invoke(t, h, "change", 0, "", mainPath, tc.text)
 		undo(t, h, "undo", tc.generation)
 		invoke(t, h, "restored", 0, "1\n0\n", mainPath, "SELECT * FROM t; SELECT count(*) FROM u")
+	}
+
+	for name, text := range map[string]string{
+		"empty renamed away": "BEGIN; ALTER TABLE e RENAME TO spare; ALTER TABLE t RENAME TO e; DELETE FROM e; COMMIT;",
+		"empty renamed away after savepoint rollback": "BEGIN; SAVEPOINT s; ALTER TABLE e RENAME TO spare; ALTER TABLE t RENAME TO e; DELETE FROM e; ROLLBACK TO s; ALTER TABLE e RENAME TO spare; ALTER TABLE t RENAME TO e; DELETE FROM e; COMMIT;",
+		"rename rolled back before delete": "BEGIN; SAVEPOINT s; ALTER TABLE e RENAME TO spare; ALTER TABLE t RENAME TO e; ROLLBACK TO s; DELETE FROM t; COMMIT;",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := graphHost(t)
+			invoke(t, h, "seed", 0, "", mainPath, "BEGIN; CREATE TABLE t(n); CREATE TABLE e(n); INSERT INTO t VALUES(1); COMMIT;")
+			invoke(t, h, "change", 0, "", mainPath, text)
+			undo(t, h, "undo", 2)
+			invoke(t, h, "restored", 0, "1\n0\n", mainPath, "SELECT * FROM t; SELECT count(*) FROM e")
+		})
 	}
 }
 

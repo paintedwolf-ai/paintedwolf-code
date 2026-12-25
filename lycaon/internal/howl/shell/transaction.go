@@ -153,6 +153,9 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		s.store.releaseWriter()
 		return nil
 	}
+	if err := s.store.dropStaged(ctx); err != nil {
+		return err
+	}
 	if err := s.store.validateSchema(ctx, "main"); err != nil {
 		return err
 	}

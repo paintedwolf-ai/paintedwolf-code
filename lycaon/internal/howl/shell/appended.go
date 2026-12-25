@@ -2,15 +2,19 @@ package shell
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
@@ -28,6 +32,10 @@ type committed struct {
 	columns int
 	// key holds key column positions for tables without an addressable rowid.
 	key []int
+	// staged is the precautionary copy table in main for a table without any
+	// reachable row identity, promoted on the first destructive change or
+	// dropped at commit.
+	staged string
 }
 
 type tableAppends struct {
@@ -71,7 +79,7 @@ func (a *appended) add(b *committed, d sqlite.SQLitePreUpdateData) {
 	ta := a.tables[b]
 	if b.RowID {
 		if ta != nil {
-			if n := len(ta.runs); n > 0 && ta.runs[n-1][1]+1 == d.NewRowID {
+			if n := len(ta.runs); n > 0 && ta.runs[n-1][1] < math.MaxInt64 && ta.runs[n-1][1]+1 == d.NewRowID {
 				ta.runs[n-1][1] = d.NewRowID
 				return
 			}
@@ -180,12 +188,10 @@ func (s *workspaceStore) remember(ctx context.Context, p *admit.Plan, w Write) e
 			return err
 		}
 		if !before.RowID && len(before.key) == 0 {
-			if err := s.checkpointOne(ctx, name, before); err != nil {
+			if err := s.stageCopy(ctx, name, before); err != nil {
 				return err
 			}
-			continue
-		}
-		if err := s.watchAppends(ctx); err != nil {
+		} else if err := s.watchAppends(ctx); err != nil {
 			return err
 		}
 		s.tx.saved = maps.Clone(s.tx.saved)
@@ -195,16 +201,35 @@ func (s *workspaceStore) remember(ctx context.Context, p *admit.Plan, w Write) e
 		s.tx.saved[name] = before
 	}
 	if from, to, ok := renamedTable(p.Tokens); ok {
-		s.tx.saved = maps.Clone(s.tx.saved)
-		if before := s.tx.saved[from]; before != nil {
-			delete(s.tx.saved, from)
-			s.tx.saved[to] = before
-		}
-		if s.tx.covered[from] {
-			s.tx.cover(to)
-		}
+		s.tx.rename(from, to)
 	}
 	return nil
+}
+
+// rename moves both saved and covered facts with the renamed table and clears
+// what either name held before.
+func (tx *transaction) rename(from, to string) {
+	if from == to {
+		return
+	}
+	if tx.saved != nil {
+		tx.saved = maps.Clone(tx.saved)
+		if before := tx.saved[from]; before != nil {
+			tx.saved[to] = before
+		} else {
+			delete(tx.saved, to)
+		}
+		delete(tx.saved, from)
+	}
+	if tx.covered != nil {
+		tx.covered = maps.Clone(tx.covered)
+		if tx.covered[from] {
+			tx.covered[to] = true
+		} else {
+			delete(tx.covered, to)
+		}
+		delete(tx.covered, from)
+	}
 }
 
 // cover says that a table needs no undo copy in this transaction any more.
@@ -249,7 +274,7 @@ func (s *workspaceStore) watchAppends(ctx context.Context) error {
 			if s.tx.covered[name] {
 				return
 			}
-			if before := s.tx.saved[name]; before != nil {
+			if before := s.tx.saved[name]; before != nil && before.staged == "" {
 				s.tx.appends.add(before, d)
 			}
 		})
@@ -355,7 +380,85 @@ func wide(conns []*sql.Conn, work func() error) (err error) {
 	return work()
 }
 
+func stagedName(name string) string {
+	return fmt.Sprintf("howl_staged_%x", sha256.Sum256([]byte(admit.Fold(name))))
+}
+
+// stageCopy saves a precautionary copy of a table with no reachable row
+// identity before its first addition. It is not an undo until a destructive
+// change promotes it, rolls back with any enclosing savepoint, and is dropped
+// at commit if never promoted.
+func (s *workspaceStore) stageCopy(ctx context.Context, name string, b *committed) (err error) {
+	current, err := storedColumns(ctx, s.c, name)
+	if err != nil {
+		return err
+	}
+	if len(current.names) < b.columns {
+		return fail(Recovery, "changed table layout")
+	}
+	columns := make([]string, b.columns)
+	for i := range columns {
+		columns[i] = backupColumn(i)
+	}
+	staged := stagedName(b.Table)
+	if err := sqlconn.Change(ctx, s.c, "SAVEPOINT howl_stage"); err != nil {
+		return err
+	}
+	released := false
+	defer func() {
+		if err != nil && !released && !s.autocommit() {
+			err = errors.Join(err,
+				sqlconn.Change(context.WithoutCancel(ctx), s.c, "ROLLBACK TO howl_stage"),
+				sqlconn.Change(context.WithoutCancel(ctx), s.c, "RELEASE howl_stage"),
+			)
+		}
+	}()
+	// #nosec G202 -- stagedName uses a fixed prefix and a hex digest; quote escapes stored names.
+	if _, err := s.c.ExecContext(ctx, "CREATE TABLE main."+staged+"("+strings.Join(columns, ",")+")"); err != nil {
+		return err
+	}
+	if err := wide([]*sql.Conn{s.c}, func() error {
+		// #nosec G202 -- stagedName uses a fixed prefix and a hex digest; quote escapes stored names.
+		_, err := s.c.ExecContext(ctx, "INSERT INTO main."+staged+"("+strings.Join(columns, ",")+") SELECT "+strings.Join(current.names[:b.columns], ",")+" FROM main."+quote(name))
+		return err
+	}); err != nil {
+		return err
+	}
+	released = true
+	if err := sqlconn.Change(ctx, s.c, "RELEASE howl_stage"); err != nil {
+		return err
+	}
+	b.staged = staged
+	return nil
+}
+
+// dropStaged removes precautionary copies that were never promoted to an undo.
+func (s *workspaceStore) dropStaged(ctx context.Context) error {
+	for _, b := range s.tx.saved {
+		if b.staged == "" {
+			continue
+		}
+		// #nosec G202 -- stagedName uses a fixed prefix and a hex digest.
+		if _, err := s.c.ExecContext(ctx, "DROP TABLE IF EXISTS main."+b.staged); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *workspaceStore) capture(ctx context.Context, name string, b *committed) (saved bool, _ error) {
+	key := admit.Fold(b.Table)
+	meta := b.preimage
+	if b.staged != "" {
+		// #nosec G202 -- stagedName and backupName use fixed prefixes and hex digests.
+		if _, err := s.c.ExecContext(ctx, "ALTER TABLE main."+b.staged+" RENAME TO "+backupName(key)); err != nil {
+			return false, err
+		}
+		err := wide([]*sql.Conn{s.c}, func() error {
+			return s.finishCapture(ctx, key, b.columns, &meta)
+		})
+		return meta.Rows != 0, err
+	}
 	current, err := storedColumns(ctx, s.c, name)
 	if err != nil {
 		return false, err
@@ -371,11 +474,9 @@ func (s *workspaceStore) capture(ctx context.Context, name string, b *committed)
 	if b.RowID {
 		target, source = "rowid,", append([]string{current.rowid}, source...)
 	}
-	key := admit.Fold(b.Table)
 	if _, err := s.c.ExecContext(ctx, "CREATE TABLE main."+strings.TrimPrefix(backupDDL(key, b.columns), "CREATE TABLE ")); err != nil {
 		return false, err
 	}
-	meta := b.preimage
 	err = wide([]*sql.Conn{s.c}, func() error {
 		// #nosec G202 -- quote escapes stored names. Backup names are hex and rowid aliases are fixed.
 		if _, err := s.c.ExecContext(ctx, "INSERT INTO main."+backupName(key)+"("+target+strings.Join(columns, ",")+") SELECT "+strings.Join(source, ",")+" FROM main."+quote(name)); err != nil {
@@ -386,23 +487,27 @@ func (s *workspaceStore) capture(ctx context.Context, name string, b *committed)
 				return err
 			}
 		}
-		if err := s.c.QueryRowContext(ctx, "SELECT count(*) FROM main."+backupName(key)).Scan(&meta.Rows); err != nil {
-			return err
-		}
-		if meta.Rows == 0 {
-			_, err := s.c.ExecContext(ctx, "DROP TABLE main."+backupName(key))
-			return err
-		}
-		descriptor, err := json.Marshal(meta)
-		if err != nil {
-			return err
-		}
-		digest, err := s.preimageDigest(ctx, key, string(descriptor), b.columns, meta.Rows)
-		if err != nil {
-			return err
-		}
-		_, err = s.c.ExecContext(ctx, "INSERT INTO main.howl_checkpoint VALUES(?,?,?,?,?)", key, meta.Generation, digest, b.columns, string(descriptor))
-		return err
+		return s.finishCapture(ctx, key, b.columns, &meta)
 	})
 	return meta.Rows != 0, err
+}
+
+func (s *workspaceStore) finishCapture(ctx context.Context, key string, columns int, meta *preimage) error {
+	if err := s.c.QueryRowContext(ctx, "SELECT count(*) FROM main."+backupName(key)).Scan(&meta.Rows); err != nil {
+		return err
+	}
+	if meta.Rows == 0 {
+		_, err := s.c.ExecContext(ctx, "DROP TABLE main."+backupName(key))
+		return err
+	}
+	descriptor, err := json.Marshal(*meta)
+	if err != nil {
+		return err
+	}
+	digest, err := s.preimageDigest(ctx, key, string(descriptor), columns, meta.Rows)
+	if err != nil {
+		return err
+	}
+	_, err = s.c.ExecContext(ctx, "INSERT INTO main.howl_checkpoint VALUES(?,?,?,?,?)", key, meta.Generation, digest, columns, string(descriptor))
+	return err
 }

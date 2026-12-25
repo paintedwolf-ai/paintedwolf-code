@@ -69,39 +69,6 @@ func (s *workspaceStore) checkpoint(ctx context.Context, w Write) (err error) {
 	return sqlconn.Change(ctx, s.c, "RELEASE howl_capture")
 }
 
-func (s *workspaceStore) checkpointOne(ctx context.Context, name string, before *committed) (err error) {
-	if err := sqlconn.Change(ctx, s.c, "SAVEPOINT howl_capture"); err != nil {
-		return err
-	}
-	released := false
-	defer func() {
-		if err != nil && !released && !s.autocommit() {
-			err = errors.Join(err,
-				sqlconn.Change(context.WithoutCancel(ctx), s.c, "ROLLBACK TO howl_capture"),
-				sqlconn.Change(context.WithoutCancel(ctx), s.c, "RELEASE howl_capture"),
-			)
-		}
-	}()
-	if err := s.clearCheckpoints(ctx, before.Generation); err != nil {
-		return err
-	}
-	saved, err := s.capture(ctx, name, before)
-	if err != nil {
-		return err
-	}
-	if !saved {
-		if err := sqlconn.Change(ctx, s.c, "ROLLBACK TO howl_capture"); err != nil {
-			return err
-		}
-	}
-	released = true
-	if err := sqlconn.Change(ctx, s.c, "RELEASE howl_capture"); err != nil {
-		return err
-	}
-	s.tx.cover(name)
-	return nil
-}
-
 // Restore is host-only. The approval binds both the current destination
 // generation and the exact preceding images, including intervening changes.
 func Restore(ctx context.Context, in Invocation, expectedGeneration int64) (Result, error) {
