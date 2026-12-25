@@ -1756,6 +1756,12 @@
       "emit": "guard:move",
       "summary": "The link at {{ paintedwolf.path }} does not resolve within the allowed move scope."
     },
+    "MOVE_UNSAVED_TEXT": {
+      "branch_instruction": "Branch on Code; pick another destination, and do not create a file at this one",
+      "category": "recoverable",
+      "emit": "guard:move",
+      "summary": "The user has unsaved text open at `{{ paintedwolf.path }}`, so nothing was moved there."
+    },
     "MUTATION_BROKE_PARSE": {
       "branch_instruction": "Correct the candidate and retry one atomic mutation",
       "category": "recoverable",
@@ -2960,6 +2966,12 @@
       "category": "recoverable",
       "emit": "guard:source_history",
       "summary": "source_history cannot answer — {{ paintedwolf.detail }}."
+    },
+    "SOURCE_OPERATION_UNFINISHED": {
+      "branch_instruction": "Branch on Code; work on files outside that path",
+      "category": "recoverable",
+      "emit": "guard:tool",
+      "summary": "An earlier move or removal of `{{ paintedwolf.path }}` stopped partway, so this call changed nothing."
     },
     "SOURCE_PARSE_FAILED": {
       "branch_instruction": "Preserve the work and report the host failure with these diagnostics",

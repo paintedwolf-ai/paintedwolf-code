@@ -308,6 +308,7 @@ var (
 	MoveNotFound                                = Code{"MOVE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	MovePathDenied                              = Code{"MOVE_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	MoveSymlinkEscape                           = Code{"MOVE_SYMLINK_ESCAPE", api.ToolResultUiVisibilityBenign}
+	MoveUnsavedText                             = Code{"MOVE_UNSAVED_TEXT", api.ToolResultUiVisibilityBenign}
 	MutationBrokeParse                          = Code{"MUTATION_BROKE_PARSE", api.ToolResultUiVisibilityBenign}
 	MutationParseFailed                         = Code{"MUTATION_PARSE_FAILED", api.ToolResultUiVisibilityBenign}
 	MutationParseIncomplete                     = Code{"MUTATION_PARSE_INCOMPLETE", api.ToolResultUiVisibilityBenign}
@@ -513,6 +514,7 @@ var (
 	SourceEvidenceUnmetBeforeCloseout           = Code{"SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	SourceHistoryModeInvalid                    = Code{"SOURCE_HISTORY_MODE_INVALID", api.ToolResultUiVisibilityBenign}
 	SourceHistoryUnavailable                    = Code{"SOURCE_HISTORY_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
+	SourceOperationUnfinished                   = Code{"SOURCE_OPERATION_UNFINISHED", api.ToolResultUiVisibilityBenign}
 	SourceParseFailed                           = Code{"SOURCE_PARSE_FAILED", api.ToolResultUiVisibilityBenign}
 	SourceParseIncomplete                       = Code{"SOURCE_PARSE_INCOMPLETE", api.ToolResultUiVisibilityBenign}
 	SourceRecoveryApprovalUnavailable           = Code{"SOURCE_RECOVERY_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
