@@ -33,6 +33,7 @@ var sessionScopeSurfaces = map[string]struct{}{
 	"http":             {},
 	"worker_failure":   {},
 	"closeout_blocked": {},
+	"transcript":       {},
 }
 
 // Resolution maps a discriminator value to placement.
