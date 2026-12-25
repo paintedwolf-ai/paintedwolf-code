@@ -31,9 +31,9 @@ type writers map[*ssa.Function]map[int]bool
 
 // Scan lists the writes into refusals of the type that their function neither
 // made nor cloned, and those it cannot follow.
-func Scan(prog *ssa.Program, reject *types.Named) []Write {
+func Scan(prog *ssa.Program, reject *types.Named, modulePrefix string) []Write {
 	t := &tracer{
-		reject: reject, summaries: map[question]origins{},
+		reject: reject, modulePrefix: modulePrefix, summaries: map[question]origins{},
 		closures: map[*ssa.Function][]*ssa.MakeClosure{}, assigned: map[*ssa.Function][]*ssa.Store{},
 		methods: map[string][]*ssa.Function{},
 	}
@@ -130,7 +130,8 @@ func (t *tracer) containerWrites(instr ssa.Instruction, written writers) []ssa.V
 			}
 			return nil
 		}
-		if isStandard(common, "maps", "Copy", "DeleteFunc", "Insert") || isStandard(common, "slices", "Sort", "SortFunc", "SortStableFunc", "Reverse") {
+		if isStandard(common, "maps", "Copy", "DeleteFunc", "Insert") ||
+			isStandard(common, "slices", "Sort", "SortFunc", "SortStableFunc", "Reverse", "Delete", "DeleteFunc", "Compact", "CompactFunc", "Replace", "Insert") {
 			return common.Args[:1]
 		}
 		var out []ssa.Value
@@ -204,6 +205,8 @@ func (t *tracer) changes(fn *ssa.Function, written writers) []change {
 					out = append(out, change{at: instr, pos: store.Pos(), target: field.X, aspect: refusal})
 				} else if t.holdsRefusal(store.Addr) {
 					out = append(out, change{at: instr, pos: store.Pos(), target: store.Addr, aspect: refusal})
+				} else if owner := t.nestedRefusalOwner(store.Addr); owner != nil {
+					out = append(out, change{at: instr, pos: store.Pos(), target: owner, aspect: refusal})
 				}
 			}
 			for _, target := range t.containerWrites(instr, written) {
@@ -215,7 +218,7 @@ func (t *tracer) changes(fn *ssa.Function, written writers) []change {
 			if !ok {
 				continue
 			}
-			if callees, _ := t.callees(call.Common()); len(callees) > 0 {
+			if callees, _ := t.callees(call.Common()); len(callees) > 0 && !t.hasUnbuiltLocalCallee(callees) {
 				continue
 			}
 			if _, builtin := call.Common().Value.(*ssa.Builtin); builtin {
@@ -229,4 +232,31 @@ func (t *tracer) changes(fn *ssa.Function, written writers) []change {
 		}
 	}
 	return out
+}
+
+func (t *tracer) hasUnbuiltLocalCallee(callees []*ssa.Function) bool {
+	if t.modulePrefix == "" {
+		return false
+	}
+	for _, callee := range callees {
+		if callee.Pkg != nil && callee.Pkg.Pkg != nil && strings.HasPrefix(callee.Pkg.Pkg.Path(), t.modulePrefix) && len(callee.Blocks) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *tracer) nestedRefusalOwner(address ssa.Value) ssa.Value {
+	if field, ok := address.(*ssa.FieldAddr); ok {
+		address = field.X
+	}
+	load, ok := address.(*ssa.UnOp)
+	if !ok || load.Op != token.MUL {
+		return nil
+	}
+	owner, _, ok := t.factField(load.X)
+	if !ok {
+		return nil
+	}
+	return owner.X
 }

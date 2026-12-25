@@ -85,8 +85,9 @@ type visit struct {
 // tracer follows values through one program. What a function returns is
 // answered from summaries that grow until none changes.
 type tracer struct {
-	reject    *types.Named
-	summaries map[question]origins
+	reject       *types.Named
+	modulePrefix string
+	summaries    map[question]origins
 	closures  map[*ssa.Function][]*ssa.MakeClosure
 	// assigned are the statements of each function that replace a refusal or
 	// the whole map of its facts.

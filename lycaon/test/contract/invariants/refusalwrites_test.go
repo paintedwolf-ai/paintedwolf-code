@@ -126,3 +126,51 @@ func (writer) note(facts map[string]any) { facts["place"] = 1 }
 		})
 	}
 }
+
+func TestRefusalsWrittenThroughExternalHelperPackage(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, refusalwrites.Family, "refusals-are-changed-only-as-copies")
+	const helperPkg = `package helper
+
+func Mutate(facts map[string]any) { facts["place"] = 1 }
+func Read(facts map[string]any) any { return facts["place"] }
+`
+	const ownerFile = "internal/owner/owner.go"
+	for name, tc := range map[string]struct {
+		body    string
+		outcome invariantstest.Outcome
+		sites   int
+	}{
+		"mutating helper in package without toolrejection import": {
+			body:    `func f(r *toolrejection.ToolReject) { helper.Mutate(r.Data) }`,
+			outcome: invariantstest.Violates,
+			sites:   1,
+		},
+		"read-only helper in package without toolrejection import": {
+			body:    `func f(r *toolrejection.ToolReject) any { return helper.Read(r.Data) }`,
+			outcome: invariantstest.Passes,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			corpus := invariantstest.Fixture(t, map[string]string{
+				"lycaon/internal/toolrejection/tool_reject.go": refusalFixture,
+				"lycaon/internal/helper/helper.go":             helperPkg,
+				"lycaon/" + ownerFile: `package owner
+
+import (
+	"github.com/lycaon/lycaon/internal/helper"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+)
+
+` + tc.body + "\n",
+			})
+			defer corpus.Close()
+			result := invariants.Evaluate(corpus, rule)
+			invariantstest.Expect(t, result, tc.outcome, tc.sites)
+			if tc.outcome == invariantstest.Violates {
+				invariantstest.ExpectSite(t, result.Violations, ownerFile, 8, "github.com/lycaon/lycaon/internal/owner.f")
+			}
+		})
+	}
+}
