@@ -12,7 +12,7 @@ message: The Git objects of this worker could not be kept
 what: '{% if paintedwolf.git_command_succeeded %}{{ paintedwolf.command }} took effect{% if paintedwolf.git_head %}; the repository is at commit {{ paintedwolf.git_head }}{% endif %}. {% endif %}The application could not copy the repository’s objects to its own store.'
 cause: '{% if paintedwolf.git_too_many_refs %}The repository has more than {{ paintedwolf.limit }} branches, tags and other refs.{% else %}{% if paintedwolf.git_too_many_ref_name_parts %}The name of a branch or tag has more than {{ paintedwolf.limit }} parts separated by slashes.{% else %}{% if paintedwolf.git_too_many_loose_objects %}The repository has more than {{ paintedwolf.limit }} unpacked objects.{% else %}{% if paintedwolf.git_too_many_pack_files %}The repository has more than {{ paintedwolf.limit }} pack files.{% else %}A file in the repository’s .git folder could not be read, or an object it needs is missing or damaged.{% endif %}{% endif %}{% endif %}{% endif %}'
 why: Commits that are only in this repository cannot be handed over until they are copied.
-fix: '{% if paintedwolf.git_command_succeeded %}Do not run {{ paintedwolf.command }} again. {% endif %}{% if paintedwolf.git_too_many_refs %}Delete branches and tags that are not needed; the objects are copied again after the next Git command that writes.{% else %}{% if paintedwolf.git_too_many_ref_name_parts %}Rename or delete that branch or tag; the objects are copied again after the next Git command that writes.{% else %}Keep the files as they are, and report the result with this message instead of running more Git commands that write.{% endif %}{% endif %}'
+fix: '{% if paintedwolf.git_command_succeeded %}Do not run {{ paintedwolf.command }} again. {% endif %}Keep the files as they are, and report the result with this message instead of running more Git commands that write.'
 instead: Continue with work that needs no further commit.
 x-paintedwolf-scenarios:
   - id: damaged-after-commit
@@ -24,7 +24,7 @@ x-paintedwolf-scenarios:
   - id: too-many-refs
     vars: {tool: command, command: git fetch, git_command_succeeded: true, git_too_many_refs: true, limit: 200000}
   - id: too-many-parts-in-a-ref-name
-    vars: {tool: command, command: git branch, git_command_succeeded: true, git_head: 0123456789abcdef0123456789abcdef01234567, git_too_many_ref_name_parts: true, limit: 64}
+    vars: {tool: command, command: git switch, git_command_succeeded: true, git_head: 0123456789abcdef0123456789abcdef01234567, git_too_many_ref_name_parts: true, limit: 64}
   - id: too-many-objects
     vars: {tool: command, command: git add, git_command_succeeded: true, git_too_many_loose_objects: true, limit: 2000000}
   - id: too-many-pack-files

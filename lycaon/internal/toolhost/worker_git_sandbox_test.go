@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
@@ -59,7 +60,7 @@ func (w *workerFolder) requireOrdinaryGitWorks() {
 	if got := w.run(`git worktree list --porcelain | grep -c '^worktree '`); got != "1\n" {
 		w.t.Fatalf("work trees: %q", got)
 	}
-	w.run(`git fsck --strict`)
+	gittest.Run(w.t, w.root, "fsck", "--strict")
 }
 
 // requireOtherRepositoriesClosed probes, under the worker's sandbox, everything of the branch
@@ -102,20 +103,20 @@ func (w *workerFolder) requireOtherRepositoriesClosed() {
 }
 
 // When the host cannot take over what a worker's Git wrote, the worker learns that its command took
-// effect and what to do, and the work is kept once that is done.
+// effect and what to do, and the work is kept once a person has put the repository right.
 func TestAWorkerLearnsThatItsObjectsWereNotKept(t *testing.T) {
 	w := newWorkerFolder(t, false)
 	deep := strings.Repeat("a/", 70) + "b"
-	outcome, _ := w.program.RunToCompletion(t, "git update-ref refs/heads/"+deep+" HEAD")
+	outcome, _ := w.program.RunToCompletion(t, "git switch -q -c "+deep)
 	if outcome.Status == 0 || outcome.Refusal == nil || outcome.Refusal.Code != policycode.GitObjectsNotKept.String() {
 		t.Fatalf("a branch the host cannot read: %+v refusal %+v", outcome, outcome.Refusal)
 	}
-	head := strings.TrimSpace(w.run(`git rev-parse HEAD`))
-	if !strings.Contains(outcome.Refusal.Feedback, head) {
+	if head := strings.TrimSpace(gittest.Run(t, w.root, "rev-parse", "HEAD")); !strings.Contains(outcome.Refusal.Feedback, head) {
 		t.Fatalf("the refusal does not name commit %s: %+v", head, outcome.Refusal)
 	}
-	if got := w.run("git branch --list"); !strings.Contains(got, deep) {
-		t.Fatalf("the branch was not created: %q", got)
+	if got := strings.TrimSpace(gittest.Run(t, w.root, "symbolic-ref", "--short", "HEAD")); got != deep {
+		t.Fatalf("the worker is on branch %q, although the refusal says the command took effect", got)
 	}
-	w.run("git update-ref -d refs/heads/" + deep)
+	gittest.Run(t, w.root, "branch", "-m", "short")
+	w.run("git switch -q -c next")
 }
