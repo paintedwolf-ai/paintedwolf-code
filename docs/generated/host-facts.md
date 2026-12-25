@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 811 |
+| OAR host facts | 819 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 96 |
 | Reader fact families | 6 |
@@ -304,9 +304,17 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.gh_credential_store_refused` | `bool` | `internal/oar.ExecutionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `SANDBOX_TRY_CREDENTIAL_STORE (copy)` |
 | `paintedwolf.git_addressed_session_required` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_OPERATION_PRECONDITION (copy)` |
 | `paintedwolf.git_changed_path_count` | `int` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_COMMIT_NO_SESSION_AUTHORSHIP (copy)` |
+| `paintedwolf.git_check_failed` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_OBJECTS_NOT_KEPT (copy)` |
+| `paintedwolf.git_check_not_confined` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_OBJECTS_NOT_KEPT (copy)` |
+| `paintedwolf.git_check_timed_out` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_OBJECTS_NOT_KEPT (copy)` |
 | `paintedwolf.git_command_succeeded` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_OBJECTS_NOT_KEPT (copy)` |
+| `paintedwolf.git_files_not_taken_over` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_OBJECTS_NOT_KEPT (copy)` |
 | `paintedwolf.git_head` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_OBJECTS_NOT_KEPT (copy)` |
 | `paintedwolf.git_no_repository_on_write_leg` | `bool` | `internal/oar.SourceFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `GIT_NO_REPOSITORY_ON_WRITE_LEG` |
+| `paintedwolf.git_objects_not_copied` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_OBJECTS_NOT_KEPT (copy)` |
+| `paintedwolf.git_repository` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_OBJECTS_NOT_KEPT (copy)` |
+| `paintedwolf.git_repository_unreadable` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_OBJECTS_NOT_KEPT (copy)` |
+| `paintedwolf.git_store_failed` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_OBJECTS_NOT_KEPT (copy)` |
 | `paintedwolf.git_too_many_loose_objects` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_OBJECTS_NOT_KEPT (copy)` |
 | `paintedwolf.git_too_many_pack_files` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_OBJECTS_NOT_KEPT (copy)` |
 | `paintedwolf.git_too_many_ref_name_parts` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_OBJECTS_NOT_KEPT (copy)` |

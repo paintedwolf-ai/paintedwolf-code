@@ -1107,7 +1107,7 @@
       "branch_instruction": "Continue with work that needs no further commit.",
       "category": "recoverable",
       "emit": "guard:git",
-      "summary": "{% if paintedwolf.git_command_succeeded %}{{ paintedwolf.command }} took effect{% if paintedwolf.git_head %}; the repository is at commit {{ paintedwolf.git_head }}{% endif %}. {% endif %}The application could not copy the repository’s objects to its own store."
+      "summary": "{% if paintedwolf.git_command_succeeded %}{{ paintedwolf.command }} took effect{% if paintedwolf.git_head %}; the repository is at commit {{ paintedwolf.git_head }}{% endif %}. {% endif %}{% if paintedwolf.git_objects_not_copied %}The application could not copy the objects of {% if paintedwolf.git_repository %}the repository in {{ paintedwolf.git_repository }}{% else %}the repository{% endif %} to its own store.{% endif %}{% if paintedwolf.git_files_not_taken_over %}{% if paintedwolf.git_objects_not_copied %} {% endif %}The application could not take over every file the command changed.{% endif %}"
     },
     "GIT_OPERATION_PRECONDITION": {
       "branch_instruction": "Keep the current repository state until the precondition is resolved.",
