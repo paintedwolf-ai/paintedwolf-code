@@ -70,7 +70,7 @@ flowchart LR
 
 ## One pull
 
-A person's **Pull** and an agent's `git pull` share one path: fetch, then join the single commit marked in `FETCH_HEAD` by id. If nothing or several branches are marked, pull refuses with that reason. Marks are read under the repository lease. **Pull** fetches LFS content before changing the checkout, and the reflog records the move as a pull.
+A person's **Pull** and an agent's `git pull` share one path: fetch, then join the commit marked in `FETCH_HEAD` by id. If nothing or several branches are marked, pull refuses. Marks are read under the repository lease. **Pull** fetches LFS content before changing the checkout; the reflog records the move as a pull.
 
 When both sides have commits, `Manager.PlanPull` follows explicit options, then `branch.<name>.rebase`, `pull.rebase`, and `pull.ff` (repo over user; no system config). If undecided or unsupported (interactive or merge-preserving rebase), it returns a typed diverged state: Den offers **Merge** and **Rebase** without writing config; the agent receives both commands. A conflicting person's pull aborts cleanly, preserving uncommitted work; an agent's stays open.
 

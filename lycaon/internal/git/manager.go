@@ -179,6 +179,7 @@ type GitManager interface {
 	Push(ctx context.Context, projectDir string) error
 	Pull(ctx context.Context, projectDir string) error
 	FetchPull(ctx context.Context, dir string, operands []string, quiet bool, stdout io.Writer) (PullSource, []byte, int, error)
+	PlanPull(ctx context.Context, dir string, source PullSource, operands []string, asked PullOptions) (OperationRequest, error)
 	Branch(ctx context.Context, projectDir string) (string, error)
 	CreateBranch(ctx context.Context, projectDir string, branch string) error
 	Checkout(ctx context.Context, projectDir string, branch string) error

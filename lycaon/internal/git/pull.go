@@ -240,6 +240,11 @@ type PullRequest struct {
 	Join        PullJoin
 }
 
+// Pull pulls into the checkout branch from its upstream.
+func (m *Manager) Pull(ctx context.Context, projectDir string) error {
+	return m.PullRef(ctx, projectDir, PullRequest{})
+}
+
 // PullRef pulls into the checkout branch from its upstream or from the named
 // remote and ref.
 func (m *Manager) PullRef(ctx context.Context, projectDir string, req PullRequest) error {

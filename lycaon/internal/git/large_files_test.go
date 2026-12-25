@@ -144,13 +144,11 @@ func TestLargeFilesArriveBeforeAnythingChanges(t *testing.T) {
 			}
 		}
 		t.Run(name+"/delivered", func(t *testing.T) {
-			t.Parallel()
 			s := newLargeFileScene(t)
 			change.prepare(t, s)
 			run(t, s)
 		})
 		t.Run(name+"/not delivered", func(t *testing.T) {
-			t.Parallel()
 			s := newLargeFileScene(t)
 			change.prepare(t, s)
 			testutil.FailErr(t, "lose the large files", os.RemoveAll(filepath.Join(s.remote(), "lfs")))
@@ -172,7 +170,6 @@ func TestLargeFilesArriveBeforeAnythingChanges(t *testing.T) {
 			continue // a pull always asks its remote
 		}
 		t.Run(name+"/already here", func(t *testing.T) {
-			t.Parallel()
 			s := newLargeFileScene(t)
 			change.prepare(t, s)
 			for _, branch := range []string{"origin/main", "origin/feature"} {
