@@ -43,3 +43,19 @@ func TestNativeRejectionPreservesActualOwnerCodeOperandAndNestedLocation(t *test
 		}
 	}
 }
+
+// A producer may hand one refusal to several operations, as the file shared by
+// the statements of a group does. Each operation shows its own place.
+func TestOperationsThatShareARefusalNameTheirOwnPlaces(t *testing.T) {
+	invocation, _ := frameFixture(t)
+	definition := nativeDefinition(t, "read")
+	shared := &toolrejection.ToolReject{Code: policycode.WritePathDenied, Data: map[string]any{"path": "out"}}
+	for line := 1; line <= 3; line++ {
+		invocation.Span = toolcontract.SourceSpan{StartByte: 10 * line, EndByte: 10*line + 5, Line: line, Column: 1}
+		bound, err := toolcontract.BindOperation(definition, invocation, "cat", definition.Facts().Commands[0].Effects[0].Mode, nil)
+		testutil.FailErr(t, "bind operation", err)
+		if got := toolrejection.AsToolReject(completeNativeRejection(bound, shared)); got.Data["source_line"] != line || got.Data["source_start_byte"] != 10*line {
+			t.Errorf("the operation on line %d shows %+v", line, got.Data)
+		}
+	}
+}

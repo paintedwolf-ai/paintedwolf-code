@@ -1,0 +1,111 @@
+package invariants_test
+
+import (
+	"testing"
+
+	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
+	"github.com/lycaon/lycaon/test/contract/invariants/refusalwrites"
+)
+
+const refusalFixture = `package toolrejection
+
+import (
+	"errors"
+	"maps"
+)
+
+type ToolReject struct {
+	Code string
+	Data map[string]any
+}
+
+func (e *ToolReject) Error() string { return e.Code }
+
+func (e *ToolReject) Clone() *ToolReject {
+	clone := *e
+	clone.Data = maps.Clone(e.Data)
+	return &clone
+}
+
+func Amend(err error) (*ToolReject, error) {
+	var reject *ToolReject
+	if !errors.As(err, &reject) {
+		return nil, err
+	}
+	clone := reject.Clone()
+	return clone, clone
+}
+`
+
+// Each kind of way a refusal reaches a function has a form that changes the
+// original and one that changes a copy.
+func TestRefusalsAreChangedOnlyAsCopies(t *testing.T) {
+	t.Parallel()
+	const head = `package owner
+
+import (
+	"errors"
+	"maps"
+
+	"github.com/lycaon/lycaon/internal/toolrejection"
+)
+
+var _, _ = errors.New, maps.Clone[map[string]any]
+
+type keeper struct{ kept *toolrejection.ToolReject }
+
+func given(reject *toolrejection.ToolReject) *toolrejection.ToolReject { return reject }
+func fresh() *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{Data: map[string]any{}}
+}
+func note(facts map[string]any) { facts["place"] = 1 }
+
+type noter interface{ note(map[string]any) }
+type writer struct{}
+
+func (writer) note(facts map[string]any) { facts["place"] = 1 }
+`
+	rule := invariantstest.Rule(t, refusalwrites.Family, "refusals-are-changed-only-as-copies")
+	for name, tc := range map[string]struct {
+		source string
+		sites  int
+	}{
+		"made here":                            {`func f() { r := fresh(); r.Data["place"] = 1 }`, 0},
+		"cloned here":                          {`func f(r *toolrejection.ToolReject) { r = r.Clone(); r.Data["place"] = 1; r.Code = "x" }`, 0},
+		"a parameter":                          {`func f(r *toolrejection.ToolReject) { r.Data["place"] = 1 }`, 1},
+		"a parameter's field":                  {`func f(r *toolrejection.ToolReject) { r.Code = "x" }`, 1},
+		"taken from an error":                  {`func f(err error) { var r *toolrejection.ToolReject; if errors.As(err, &r) { r.Data["place"] = 1 } }`, 1},
+		"amended from an error":                {`func f(err error) { if r, _ := toolrejection.Amend(err); r != nil { r.Data["place"] = 1 } }`, 0},
+		"passed on by a helper":                {`func f(r *toolrejection.ToolReject) { given(r).Data["place"] = 1 }`, 1},
+		"a copy passed on by a helper":         {`func f(r *toolrejection.ToolReject) { given(r.Clone()).Data["place"] = 1 }`, 0},
+		"kept in a field":                      {`func (k *keeper) f() { k.kept.Data["place"] = 1 }`, 1},
+		"a copy of a kept one":                 {`func (k *keeper) f() { r := k.kept.Clone(); r.Data["place"] = 1 }`, 0},
+		"a shallow copy":                       {`func f(r *toolrejection.ToolReject) { s := *r; s.Data["place"] = 1 }`, 1},
+		"a shallow copy with a map of its own": {`func f(r *toolrejection.ToolReject) { s := *r; s.Data = maps.Clone(r.Data); s.Data["place"] = 1 }`, 0},
+		"a nested map of a shallow copy": {`func f(r *toolrejection.ToolReject) {
+	s := *r
+	s.Data = maps.Clone(r.Data)
+	if inner, ok := s.Data["inner"].(map[string]any); ok {
+		inner["place"] = 1
+	}
+}`, 1},
+		"facts given to a function that writes": {`func f(r *toolrejection.ToolReject) { note(r.Data) }`, 1},
+		"facts given through an interface":      {`func f(n noter, r *toolrejection.ToolReject) { n.note(r.Data) }`, 1},
+		"a function value":                      {`func f(g func(map[string]any), r *toolrejection.ToolReject) { g(r.Data) }`, 1},
+		"returned by a function value":          {`func f(g func() *toolrejection.ToolReject) { g().Data["place"] = 1 }`, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			outcome := invariantstest.Passes
+			if tc.sites > 0 {
+				outcome = invariantstest.Violates
+			}
+			result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+				"lycaon/internal/toolrejection/tool_reject.go": refusalFixture,
+				"lycaon/internal/owner/owner.go":               head + "\n" + tc.source + "\n",
+			}), rule)
+			invariantstest.Expect(t, result, outcome, tc.sites)
+		})
+	}
+}

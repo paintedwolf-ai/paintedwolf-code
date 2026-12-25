@@ -260,15 +260,18 @@ func (e *ToolReject) Clone() *ToolReject {
 	for name, value := range e.Data {
 		clone.Data[name] = hostfact.CloneValue(value)
 	}
-	if e.ProtectedRedirect != nil {
-		redirect, _ := hostfact.CloneValue(*e.ProtectedRedirect).(ProtectedRedirect)
-		clone.ProtectedRedirect = &redirect
-	}
-	if e.CapabilityContract != nil {
-		contract := *e.CapabilityContract
-		clone.CapabilityContract = &contract
-	}
+	clone.ProtectedRedirect = cloned(e.ProtectedRedirect)
+	clone.CapabilityContract = cloned(e.CapabilityContract)
+	clone.ReviewDetails = cloned(e.ReviewDetails)
 	return &clone
+}
+
+func cloned[T any](value *T) *T {
+	if value == nil {
+		return nil
+	}
+	out, _ := hostfact.CloneValue(*value).(T)
+	return &out
 }
 
 // Amend returns a copy of the refusal the error carries, to add to, and the

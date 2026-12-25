@@ -59,6 +59,12 @@ func cloneNested(value reflect.Value) reflect.Value {
 			out.SetMapIndex(entries.Key(), cloneNested(entries.Value()))
 		}
 		return out
+	case reflect.Array:
+		out := reflect.New(value.Type()).Elem()
+		for i := range value.Len() {
+			out.Index(i).Set(cloneNested(value.Index(i)))
+		}
+		return out
 	case reflect.Struct:
 		out := reflect.New(value.Type()).Elem()
 		out.Set(value)
