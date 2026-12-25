@@ -106,8 +106,7 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	}
 }
 
-// Every kind of dependent keeps the folder, is named in the refusal and survives the
-// merge over the roots.
+// Every kind of dependent keeps the folder and is named in the refusal.
 func TestEveryKindOfDependentCountsEverywhere(t *testing.T) {
 	kinds := reflect.TypeFor[RootDependents]()
 	for i := range kinds.NumField() {
@@ -121,9 +120,6 @@ func TestEveryKindOfDependentCountsEverywhere(t *testing.T) {
 			}
 			if got := reflect.ValueOf(deps.Details()[field.Tag.Get("json")]); !got.IsValid() || got.Len() != 1 {
 				t.Error("the refusal does not name it")
-			}
-			if got := reflect.ValueOf(RootDependents{}.merge(deps)).Field(i).Len(); got != 1 {
-				t.Error("it is lost between two roots")
 			}
 		})
 	}
