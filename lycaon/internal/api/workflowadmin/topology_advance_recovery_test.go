@@ -282,6 +282,7 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 }
 
 type failingOrchestrator struct {
+	orchestration.Orchestrator
 	fail func(context.Context, string) error
 	err  error
 }
@@ -300,9 +301,10 @@ func TestNonAdvanceTopologyFailureUnparksWithoutAdvanceHeldNudge(t *testing.T) {
 	sess := f.sess
 
 	f.handler.Topology.Orchestrator = failingOrchestrator{
+		Orchestrator: f.handler.Topology.Orchestrator,
 		fail: func(failCtx context.Context, runID string) error {
-			_, err := wfMgr.Controls.Fail(failCtx, runID, wire.WorkflowRunFailure{
-				Phase: "hunt", Reason: "stage execution failed",
+			_, err := wfMgr.Controls.Fail(failCtx, runID, wire.WorkflowFailure{
+				Code: orchestration.RunFailureCodeExecution, Message: "stage execution failed", Phase: "hunt",
 			})
 			return err
 		},
