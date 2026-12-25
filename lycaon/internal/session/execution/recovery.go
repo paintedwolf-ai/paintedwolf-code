@@ -163,12 +163,18 @@ func (m *Recovery) recoverUnansweredPages(ctx context.Context, list func(context
 		bySession := make(map[string][]api.Message)
 		order := make([]string, 0)
 		for _, item := range pending {
-			if _, seen := bySession[item.SessionID]; !seen {
-				order = append(order, item.SessionID)
+			if left.Has(bootrecovery.ItemChat, item.SessionID) {
+				continue
 			}
 			msg, err := m.unansweredToolMessage(ctx, item)
 			if err != nil {
-				return err
+				if err := left.Settled(ctx, bootrecovery.ItemChat, item.SessionID, err); err != nil {
+					return err
+				}
+				continue
+			}
+			if _, seen := bySession[item.SessionID]; !seen {
+				order = append(order, item.SessionID)
 			}
 			bySession[item.SessionID] = append(bySession[item.SessionID], msg)
 		}
