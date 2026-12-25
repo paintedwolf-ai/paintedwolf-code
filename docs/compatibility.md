@@ -58,7 +58,7 @@ Deleting bytes must produce an explainable unavailable state, not make a durable
 
 ## Portable command records
 
-Command vocabulary, operation names, limit identifiers and refusal codes are `agent-public`: models and rules name them, so a meaning never changes under a surviving name. Invocation receipts and their wire additions are co-shipped `bundle` wire generated from OpenAPI. Once recorded in invocation history, program, execution and output identities are `durable-db`, and stored receipts keep their recorded values and stay readable. Interpreter state and live handles are ephemeral, so host loss settles a program as interrupted rather than resuming it. Never persist resolved secret values. The machine sources are `lycaon/internal/toolcontract`, the command fact bindings in `lycaon/internal/oar` and the command catalog.
+Command vocabulary, operation names, limit identifiers and refusal codes are `agent-public`: models and rules name them, so a meaning never changes under a surviving name. Invocation receipts and their wire additions are co-shipped `bundle` wire generated from OpenAPI. Once recorded in invocation history, program, execution and output identities are `durable-db`, and stored receipts keep their recorded values and stay readable. Interpreter state and live handles are ephemeral, so host loss settles a program as interrupted rather than resuming it. Never persist resolved secret values. The owners are `lycaon/internal/toolcontract`, `lycaon/internal/oar` and the command catalog.
 
 ## Layered worker workspaces, checkpoints, and retention
 
