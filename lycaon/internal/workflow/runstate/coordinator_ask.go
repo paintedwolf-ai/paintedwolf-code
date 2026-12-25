@@ -13,8 +13,9 @@ import (
 // CoordinatorAskVar stores the durable coordinator ask.
 const CoordinatorAskVar = "coordinator_ask"
 
-// answeredAsksVar keeps the answered asks that a later ask of the run followed.
-const answeredAsksVar = "answered_coordinator_asks"
+// answeredAsksVar keeps the answered questions of the run, except for an ask
+// that is still in CoordinatorAskVar.
+const answeredAsksVar = "answered_asks"
 
 type CoordinatorAskState string
 
@@ -25,7 +26,9 @@ const (
 	CoordinatorAskSuperseded CoordinatorAskState = "superseded"
 )
 
-// CoordinatorAsk is the durable ask record.
+// CoordinatorAsk is the durable record of a question to a person. A question
+// that the workflow itself asked has no ToolCallID; its ID is the phase or the
+// intake key.
 type CoordinatorAsk struct {
 	ID             string `json:"id"`
 	RunID          string `json:"run_id"`
@@ -61,10 +64,9 @@ func CoordinatorAskFromVars(vars map[string]any) (CoordinatorAsk, bool) {
 	return coordinatorAskFromRecord(raw)
 }
 
-// AnsweredCoordinatorAsks returns every answered ask of the run, oldest first.
-func AnsweredCoordinatorAsks(vars map[string]any) []CoordinatorAsk {
-	records, _ := vars[answeredAsksVar].([]any)
-	records = append(slices.Clone(records), vars[CoordinatorAskVar])
+// AnsweredAsks returns every answered question of the run, oldest first.
+func AnsweredAsks(vars map[string]any) []CoordinatorAsk {
+	records := append(answeredRecords(vars), vars[CoordinatorAskVar])
 	var asks []CoordinatorAsk
 	for _, record := range records {
 		raw, _ := record.(map[string]any)
@@ -126,9 +128,44 @@ func coordinatorAskFromRecord(raw map[string]any) (CoordinatorAsk, bool) {
 func SetCoordinatorAsk(vars map[string]any, ask CoordinatorAsk) map[string]any {
 	vars = CloneVars(vars)
 	if earlier, ok := CoordinatorAskFromVars(vars); ok && earlier.ID != ask.ID && earlier.State == CoordinatorAskAnswered {
-		records, _ := vars[answeredAsksVar].([]any)
-		vars[answeredAsksVar] = append(slices.Clone(records), vars[CoordinatorAskVar])
+		vars[answeredAsksVar] = append(answeredRecords(vars), vars[CoordinatorAskVar])
 	}
+	vars[CoordinatorAskVar] = coordinatorAskRecord(ask)
+	return vars
+}
+
+// AnswerWorkflowQuestion records the answer to a question that the workflow
+// itself asked, while that question is still pending under key.
+func AnswerWorkflowQuestion(vars map[string]any, runID, key string, answer CoordinatorAsk) (map[string]any, CoordinatorAsk) {
+	asked := pendingQuestion(vars, key)
+	now := time.Now().UTC()
+	answer.ID, answer.RunID, answer.State, answer.AnsweredAt = key, runID, CoordinatorAskAnswered, &now
+	answer.Prompt, answer.Options, answer.CreatedAt = asked.Prompt, asked.Options, asked.CreatedAt
+	answer.ResponseType = answer.AnswerType
+	vars = CloneVars(vars)
+	vars[answeredAsksVar] = append(answeredRecords(vars), coordinatorAskRecord(answer))
+	return vars, answer
+}
+
+func pendingQuestion(vars map[string]any, key string) CoordinatorAsk {
+	bucket := "user_decision"
+	if FeedbackPending(vars, key) {
+		bucket = "user_feedback"
+	}
+	asks, _ := vars[bucket].(map[string]any)
+	entry, _ := asks[key].(map[string]any)
+	return CoordinatorAsk{
+		Prompt: strings.TrimSpace(StringValue(entry["prompt"])), Options: StringSlice(entry["options"]),
+		CreatedAt: RequestedAt(vars, bucket, key),
+	}
+}
+
+func answeredRecords(vars map[string]any) []any {
+	records, _ := vars[answeredAsksVar].([]any)
+	return slices.Clone(records)
+}
+
+func coordinatorAskRecord(ask CoordinatorAsk) map[string]any {
 	record := map[string]any{
 		"id": ask.ID, "run_id": ask.RunID, "issued_revision": ask.IssuedRevision,
 		"prompt": ask.Prompt, "response_type": string(ask.ResponseType), "options": append([]string(nil), ask.Options...),
@@ -150,8 +187,7 @@ func SetCoordinatorAsk(vars map[string]any, ask CoordinatorAsk) map[string]any {
 	if ask.AnsweredAt != nil {
 		record["answered_at"] = ask.AnsweredAt.UTC().Format(time.RFC3339Nano)
 	}
-	vars[CoordinatorAskVar] = record
-	return vars
+	return record
 }
 
 func CoordinatorAskPendingFromVars(vars map[string]any) (CoordinatorAsk, bool) {

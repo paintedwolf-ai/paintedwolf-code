@@ -76,7 +76,7 @@ func StampHitlConsulted(vars map[string]any, currentPhase string) map[string]any
 	return vars
 }
 
-func SetDecisionChoice(vars map[string]any, phaseID, choice, comment string) map[string]any {
+func SetDecisionChoice(vars map[string]any, phaseID, choice string) map[string]any {
 	vars = CloneVars(vars)
 	bucket, _ := vars["user_decision"].(map[string]any)
 	if bucket == nil {
@@ -88,7 +88,6 @@ func SetDecisionChoice(vars map[string]any, phaseID, choice, comment string) map
 		entry = map[string]any{}
 	}
 	entry["choice"] = choice
-	entry["comment"] = strings.TrimSpace(comment)
 	entry["pending"] = false
 	bucket[phaseID] = entry
 	return vars
