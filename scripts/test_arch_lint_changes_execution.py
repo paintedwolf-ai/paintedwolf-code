@@ -263,6 +263,13 @@ Path(os.environ["TEST_BUN_INSTALL"]).write_text(json.dumps([sys.argv[1:], Path("
         self.assertNotIn("-config-fields", args)
         arch_lint_changes.checks(self.binary, self.repo, POLICY)
         self.assertNotIn("-product", json.loads((self.repo / "args-reach.json").read_text()))
+
+    def test_reach_receives_the_queried_schemas_the_policy_names(self):
+        reach = {**POLICY["reach"], "queried_schemas": ["x/query.ddl", "x/report.ddl"]}
+        arch_lint_changes.checks(self.binary, self.repo, {**POLICY, "reach": reach})
+        args = json.loads((self.repo / "args-reach.json").read_text())
+        self.assertEqual(args[args.index("-queried") + 1], "x/query.ddl,x/report.ddl")
+
     def test_vet_receives_the_identity_fields_the_policy_names(self):
         vet = {"packages": ["./..."], "identity": {"fields": ["x/p.Ref.ID", "x/q.Path.RootID"], "owner": "x/p"}}
         self.assertEqual(arch_lint_changes.identity_flags(vet),

@@ -132,7 +132,8 @@ def checks(binary, tree, policy, go=True, den=False, refs=True, env=None):
     go_env = analysis_tools.toolchain_env(tree) if go and env is None else env
     go_commands = [
         [binary, "reach", "-dir", go_dir, "-goos", ",".join(target_goos(reach)), "-report", reach["report"],
-         "-skip", support, "-schema", go_dir / reach["schema"], "-scope", ",".join(reach.get("scope", [])),
+         "-skip", support, "-schema", go_dir / reach["schema"],
+         "-queried", ",".join(reach.get("queried_schemas", [])), "-scope", ",".join(reach.get("scope", [])),
          *product_flags(policy, tree), *reach["roots"]],
         [binary, "vet", "-dir", go_dir, "-test-support", support, *identity_flags(policy["vet"]),
          *policy["vet"]["packages"]],

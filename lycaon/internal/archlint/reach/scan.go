@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/archlint"
@@ -117,6 +118,18 @@ func embeddedStrings(initial []*packages.Package) map[types.Object]string {
 			}
 		}
 	})
+	return out
+}
+
+// queriedTexts returns the texts of the variables Config.Queried names. A name
+// that matches none exempts nothing, so its columns are reported.
+func queriedTexts(names []string, embedded map[types.Object]string) map[string]bool {
+	out := map[string]bool{}
+	for object, text := range embedded {
+		if slices.Contains(names, object.Pkg().Path()+"."+object.Name()) {
+			out[text] = true
+		}
+	}
 	return out
 }
 
