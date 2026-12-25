@@ -81,8 +81,11 @@ func TestRecordWriteDeclarationLaws(t *testing.T) {
 				}
 			}
 			for _, f := range op.Forms {
-				if profileNames[string(f.Kind)] || (!recordrelations.ValidWriteFormKind(f.Kind) && isToolName(string(f.Kind))) {
-					t.Errorf("relation %s operation %s form %q names a profile or tool", rel.Name, op.ID, f.Kind)
+				if _, err := recordrelations.ParseWriteForm(f.String()); err != nil {
+					t.Errorf("relation %s operation %s form %q is invalid: %v", rel.Name, op.ID, f.Kind, err)
+				}
+				if profileNames[string(f.Kind)] {
+					t.Errorf("relation %s operation %s form %q names a profile", rel.Name, op.ID, f.Kind)
 				}
 			}
 			if strings.TrimSpace(op.Service) == "" {
