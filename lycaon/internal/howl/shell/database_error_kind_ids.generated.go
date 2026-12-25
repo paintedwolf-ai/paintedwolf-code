@@ -35,7 +35,10 @@ const (
 	// IncompleteSelection is an edit request that does not select one change from
 	// one complete reading of one database's source.
 	IncompleteSelection ErrorKind = "incomplete_selection"
-	Execution           ErrorKind = "execution"
+	// EditRequestRefused is a source edit request that could not be carried out in
+	// full.
+	EditRequestRefused ErrorKind = "edit_request_refused"
+	Execution          ErrorKind = "execution"
 	// Uncertain is a commit that may or may not have been saved.
 	Uncertain  ErrorKind = "uncertain"
 	Unreadable ErrorKind = "unreadable"
@@ -78,6 +81,7 @@ var allErrorKindValues = []ErrorKind{
 	ReviewDenied,
 	Admission,
 	IncompleteSelection,
+	EditRequestRefused,
 	Execution,
 	Uncertain,
 	Unreadable,
@@ -118,7 +122,7 @@ func ErrorKindRecoverySafeValues() []ErrorKind {
 // about the request or the caller, not about the state of the saved data.
 func (v ErrorKind) IsRequest() bool {
 	switch v {
-	case ReadOnly, Unsupported, Syntax, UnknownObject, UnknownName, AttachRefused, Missing, Stale, ReviewsFull, ReviewDenied, Admission, IncompleteSelection:
+	case ReadOnly, Unsupported, Syntax, UnknownObject, UnknownName, AttachRefused, Missing, Stale, ReviewsFull, ReviewDenied, Admission, IncompleteSelection, EditRequestRefused:
 		return true
 	}
 	return false
@@ -126,7 +130,7 @@ func (v ErrorKind) IsRequest() bool {
 
 // ErrorKindRequestValues returns the request group in vocab order.
 func ErrorKindRequestValues() []ErrorKind {
-	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, UnknownName, AttachRefused, Missing, Stale, ReviewsFull, ReviewDenied, Admission, IncompleteSelection}
+	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, UnknownName, AttachRefused, Missing, Stale, ReviewsFull, ReviewDenied, Admission, IncompleteSelection, EditRequestRefused}
 }
 
 // IsStateUnverified reports whether the value is in the state_unverified

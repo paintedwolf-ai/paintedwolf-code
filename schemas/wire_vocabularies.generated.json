@@ -1367,6 +1367,7 @@
         "review_denied",
         "admission",
         "incomplete_selection",
+        "edit_request_refused",
         "execution",
         "uncertain",
         "unreadable",
@@ -1403,7 +1404,8 @@
           "reviews_full",
           "review_denied",
           "admission",
-          "incomplete_selection"
+          "incomplete_selection",
+          "edit_request_refused"
         ],
         "state_unverified": [
           "recovery",
