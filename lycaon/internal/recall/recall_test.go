@@ -318,6 +318,42 @@ func TestTruncationIsStatedNotImplied(t *testing.T) {
 	}
 }
 
+// A search that found only removed records before it stopped does not know that
+// there are no others.
+func TestRemovedRecordsDoNotHideTheLimit(t *testing.T) {
+	f := newFixture(t)
+	for _, id := range []string{"e1", "e2", "e3"} {
+		f.seed(t, evidenceRow(id, workerSession, "read#3", "a.go", "the observation"))
+	}
+	tx, err := f.db.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "BeginTx", err)
+	_, _, delErr := db.DeleteSessionTreeOnly(t.Context(), tx, workerSession)
+	testutil.FailErr(t, "DeleteSessionTree", delErr)
+	testutil.FailErr(t, "Commit", tx.Commit())
+
+	for _, tc := range []struct {
+		limit    int
+		relation string
+	}{{2, recall.RelationAtLeast}, {5, recall.RelationExact}} {
+		res, err := f.svc.Answer(t.Context(), recall.Request{Query: "handle:read#3", Limit: tc.limit, Caller: coordinator()})
+		testutil.FailErr(t, "Answer", err)
+		if res.Resolution != recall.ResolutionRecordDeleted || res.Truncated != (tc.relation == recall.RelationAtLeast) || res.Count.Relation != tc.relation {
+			t.Errorf("limit %d over three removed records: %q, truncated %t, count %q", tc.limit, res.Resolution, res.Truncated, res.Count.Relation)
+		}
+	}
+}
+
+// An index that fails says so and claims neither rows nor a limit it reached.
+func TestFailedIndexIsNotACutAnswer(t *testing.T) {
+	f := newFixture(t)
+	_, err := f.db.ExecContext(t.Context(), `DROP TABLE evidence_index`)
+	testutil.FailErr(t, "drop index", err)
+	res := f.answer(t, coordinator(), "handle:read#3", recall.WidenDefault)
+	if res.Resolution != recall.ResolutionExecutorDegraded || len(res.Issues) == 0 || len(res.Hits) != 0 || res.Truncated || res.Count.Relation != recall.RelationAtLeast {
+		t.Fatalf("failed index reads as an answer: %+v", res)
+	}
+}
+
 // Changed files mark earlier observations stale.
 func TestChangedPathIsMarkedStale(t *testing.T) {
 	f := newFixture(t)

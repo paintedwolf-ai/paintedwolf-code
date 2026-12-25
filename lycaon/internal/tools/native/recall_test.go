@@ -1,6 +1,7 @@
 package native
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -129,39 +130,46 @@ func TestRecallRecoveryActionExplainsRecordRequests(t *testing.T) {
 	}
 }
 
-// Every way a search can leave something open has its own next action, and a
-// whole answer has none.
-func TestRecallNextActionTellsEveryOpenAnswerApart(t *testing.T) {
+// Whatever a search leaves open is said beside everything else it leaves open,
+// and a whole answer asks for nothing.
+func TestRecallNextActionSaysEverythingLeftOpen(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	seen := map[string]string{}
-	for _, tc := range []struct {
-		name   string
-		result recall.Result
-	}{
-		{"index incomplete", recall.Result{Resolution: recall.ResolutionExecutorDegraded, IndexIncomplete: true}},
-		{"body missing", recall.Result{Resolution: recall.ResolutionExecutorDegraded}},
-		{"deleted", recall.Result{Resolution: recall.ResolutionRecordDeleted, Removed: 1}},
-		{"scope empty", recall.Result{Resolution: recall.ResolutionScopeEmpty}},
-		{"no match", recall.Result{Resolution: recall.ResolutionNoMatchInScope}},
-		{"truncated", recall.Result{Resolution: recall.ResolutionMatched, Truncated: true}},
-		{"some removed", recall.Result{Resolution: recall.ResolutionMatched, Removed: 2}},
-		{"truncated and some removed", recall.Result{Resolution: recall.ResolutionMatched, Truncated: true, Removed: 2}},
-	} {
-		addRecallNextAction(t.Context(), &tc.result)
-		if other, ok := seen[tc.result.NextAction]; ok || tc.result.NextAction == "" {
-			t.Errorf("%s reads like %q: %q", tc.name, other, tc.result.NextAction)
+	hits := []recall.Hit{{Handle: "read#1"}}
+	action := func(ctx context.Context, result recall.Result) string {
+		addRecallNextAction(ctx, &result)
+		return result.NextAction
+	}
+	cut := action(t.Context(), recall.Result{Resolution: recall.ResolutionMatched, Hits: hits, Truncated: true})
+	removed := action(t.Context(), recall.Result{Resolution: recall.ResolutionMatched, Hits: hits, Removed: 2})
+	bodies := action(t.Context(), recall.Result{Resolution: recall.ResolutionExecutorDegraded, Hits: hits})
+	failed := action(t.Context(), recall.Result{Resolution: recall.ResolutionExecutorDegraded})
+	seen := map[string]bool{"": true}
+	for _, said := range []string{cut, removed, bodies, failed} {
+		if seen[said] {
+			t.Fatalf("two open states read alike, or one says nothing: %q", said)
 		}
-		seen[tc.result.NextAction] = tc.name
+		seen[said] = true
 	}
-	listed := recall.Result{Resolution: recall.ResolutionMatched, Truncated: true, Hits: []recall.Hit{{Record: &recall.HistoryRequest{MessageID: "m"}}}}
-	addRecallNextAction(t.Context(), &listed)
-	if first, rest, _ := strings.Cut(listed.NextAction, "\n"); seen[first] != "truncated" || rest == "" {
-		t.Errorf("records to open replaced what the answer leaves open: %q", listed.NextAction)
+	for _, tc := range []struct {
+		result recall.Result
+		want   []string
+	}{
+		{recall.Result{Resolution: recall.ResolutionMatched, Hits: hits}, nil},
+		{recall.Result{Resolution: recall.ResolutionMatched, Hits: hits, Truncated: true, Removed: 2}, []string{cut, removed}},
+		{recall.Result{Resolution: recall.ResolutionExecutorDegraded, Hits: hits, Truncated: true}, []string{bodies, cut}},
+		{recall.Result{Resolution: recall.ResolutionExecutorDegraded, Hits: hits, Truncated: true, Removed: 2}, []string{bodies, cut, removed}},
+	} {
+		if got := action(t.Context(), tc.result); got != strings.Join(tc.want, " ") {
+			t.Errorf("%+v says %q, want %q", tc.result.OpenFacts(), got, tc.want)
+		}
 	}
-	whole := recall.Result{Resolution: recall.ResolutionMatched}
-	addRecallNextAction(t.Context(), &whole)
-	if whole.NextAction != "" {
-		t.Errorf("a whole answer asks for more: %q", whole.NextAction)
+	dispatcher := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "recall", "task"))
+	for _, result := range []recall.Result{
+		{Resolution: recall.ResolutionExecutorDegraded}, {Resolution: recall.ResolutionScopeEmpty}, {Resolution: recall.ResolutionNoMatchInScope},
+	} {
+		if action(dispatcher, result) == action(t.Context(), result) {
+			t.Errorf("%s names the same next step to a reader who can start a worker and to one who cannot", result.Resolution)
+		}
 	}
 }
 

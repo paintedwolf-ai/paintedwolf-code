@@ -254,6 +254,12 @@ func renderReachBoundGuidance(
 		{"utility/command-output-omitted", map[string]any{"complete": true, "total_lines": "400", "total_bytes": "16 KB", "saved_path": "@output/cmd.out", "quoted_saved_path": "@output/cmd.out", "next_start": 101, "next_end": 200}},
 		{"utility/command-output-omitted", map[string]any{"complete": false, "total_lines": "400", "total_bytes": "16 KB", "saved_path": "@output/cmd.out", "quoted_saved_path": "@output/cmd.out", "next_start": 101, "next_end": 200}},
 	}
+	for _, answer := range openSearchAnswers() {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{"recall/search-answer", answer.OpenFacts()})
+	}
 	for i, tc := range cases {
 		out, err := gr.RenderWithReach(ctx, auth.Reach, tc.ref, tc.data)
 		if err != nil {
@@ -266,6 +272,25 @@ func renderReachBoundGuidance(
 		}
 	}
 	return nil
+}
+
+// openSearchAnswers are the answers a recall search can give: every resolution
+// with rows cut off and with records removed, except where one rules out the other.
+func openSearchAnswers() []recall.Result {
+	hits := []recall.Hit{{Handle: "read#1"}}
+	out := []recall.Result{{Resolution: recall.ResolutionExecutorDegraded}}
+	for _, truncated := range []bool{false, true} {
+		out = append(out,
+			recall.Result{Resolution: recall.ResolutionRecordDeleted, Truncated: truncated, Removed: 1},
+			recall.Result{Resolution: recall.ResolutionScopeEmpty, Truncated: truncated},
+			recall.Result{Resolution: recall.ResolutionNoMatchInScope, Truncated: truncated})
+		for _, removed := range []int{0, 2} {
+			out = append(out,
+				recall.Result{Resolution: recall.ResolutionMatched, Hits: hits, Truncated: truncated, Removed: removed},
+				recall.Result{Resolution: recall.ResolutionExecutorDegraded, Hits: hits, Truncated: truncated, Removed: removed})
+		}
+	}
+	return out
 }
 
 // closedEditorPromptVars mirrors editorPromptVars in
@@ -406,15 +431,6 @@ func renderStructuralGuidanceVariants(
 		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": false, "unresolved_calls": int64(0)}},
 		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": true, "unresolved_calls": int64(3)}},
 		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": false, "truncated_output": true, "unresolved_calls": int64(0)}},
-		{"recall/search-answer", map[string]any{"resolution": string(recall.ResolutionExecutorDegraded), "index_incomplete": true}},
-		{"recall/search-answer", map[string]any{"resolution": string(recall.ResolutionExecutorDegraded)}},
-		{"recall/search-answer", map[string]any{"resolution": string(recall.ResolutionRecordDeleted), "removed": 1}},
-		{"recall/search-answer", map[string]any{"resolution": string(recall.ResolutionScopeEmpty)}},
-		{"recall/search-answer", map[string]any{"resolution": string(recall.ResolutionNoMatchInScope)}},
-		{"recall/search-answer", map[string]any{"resolution": string(recall.ResolutionMatched)}},
-		{"recall/search-answer", map[string]any{"resolution": string(recall.ResolutionMatched), "truncated": true}},
-		{"recall/search-answer", map[string]any{"resolution": string(recall.ResolutionMatched), "removed": 2}},
-		{"recall/search-answer", map[string]any{"resolution": string(recall.ResolutionMatched), "truncated": true, "removed": 2}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectWarn), "code": "W1", "what": "Warn", "cause": "Cause", "why": "Why", "fix": "Adjust.", "instead": "Stop.", "execution": map[string]any{"not_started": true}}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B1", "what": "Same", "cause": "Same", "why": "Same", "fix": "", "instead": "", "execution": map[string]any{"active": true}}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B2", "what": "What", "execution": map[string]any{"observed": true}}},

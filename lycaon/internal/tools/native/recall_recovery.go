@@ -12,11 +12,12 @@ import (
 // addRecallNextAction says what a search answer leaves open and how to reach
 // the records it names.
 func addRecallNextAction(ctx context.Context, result *recall.Result) {
+	reach := toolreach.FromContext(ctx)
+	if !reach.Known() {
+		reach = toolreach.Offered(nil)
+	}
 	if result.History == nil {
-		if action, err := guidance.RenderGuidance(ctx, "recall/search-answer", map[string]any{
-			"resolution": string(result.Resolution), "index_incomplete": result.IndexIncomplete,
-			"truncated": result.Truncated, "removed": result.Removed,
-		}); err == nil {
+		if action, err := guidance.RenderGuidanceWithReach(ctx, reach, "recall/search-answer", result.OpenFacts()); err == nil {
 			result.NextAction = action
 		}
 	}
@@ -38,10 +39,6 @@ func addRecallNextAction(ctx context.Context, result *recall.Result) {
 	}
 	if ref == "" {
 		return
-	}
-	reach := toolreach.FromContext(ctx)
-	if !reach.Known() {
-		reach = toolreach.Offered(nil)
 	}
 	if action, err := guidance.RenderGuidanceWithReach(ctx, reach, ref, nil); err == nil {
 		result.NextAction = strings.TrimSpace(result.NextAction + "\n" + action)
