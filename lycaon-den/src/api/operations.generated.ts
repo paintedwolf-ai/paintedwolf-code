@@ -143,9 +143,6 @@ export const API_OPERATIONS = {
     {"name":"revision","type":"integer","required":true,"minimum":1},
   ] },
   deleteWebResearchCredential: { method: "DELETE", path: "/v1/web-research/providers/{provider_id}/credential" },
-  detachProjectRoot: { method: "DELETE", path: "/v1/projects/{id}/roots/{root_id}", query: [
-    {"name":"force","type":"boolean"},
-  ] },
   detectFolder: { method: "GET", path: "/v1/projects/detect", query: [
     {"name":"path","type":"string","required":true},
   ] },
@@ -961,7 +958,6 @@ export type OperationPathParameters = {
   deleteSession: { id: string | number; };
   deleteStandingWatch: { id: string | number; watch_id: string | number; };
   deleteWebResearchCredential: { provider_id: string | number; };
-  detachProjectRoot: { id: string | number; root_id: string | number; };
   detectFolder: Record<string, never>;
   digestSourceComparisons: { id: string | number; };
   discardEditorDocument: { id: string | number; document_id: string | number; };

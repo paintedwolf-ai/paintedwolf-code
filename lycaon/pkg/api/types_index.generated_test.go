@@ -507,7 +507,6 @@ var generatedDTOs = map[string]any{
 	"ProjectRemovalRequest":                 api.ProjectRemovalRequest{},
 	"ProjectRemovalResult":                  api.ProjectRemovalResult{},
 	"ProjectRoot":                           api.ProjectRoot{},
-	"ProjectRootRemovalResult":              api.ProjectRootRemovalResult{},
 	"ProjectSettingsRejectedRow":            api.ProjectSettingsRejectedRow{},
 	"ProjectSourceEntryCreatedResponse":     api.ProjectSourceEntryCreatedResponse{},
 	"ProjectSourceLifecycleResponse":        api.ProjectSourceLifecycleResponse{},

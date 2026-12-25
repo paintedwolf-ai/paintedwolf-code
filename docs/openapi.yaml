@@ -2597,7 +2597,7 @@ paths:
         - projects
       operationId: createProjectRemoval
       x-person-action: record
-      summary: Accept project deletion and reviewed optional extension cleanup
+      summary: Accept the deletion of a project with reviewed extension cleanup, or the removal of one of its folders
       parameters:
         - $ref: '#/components/parameters/ProjectId'
       requestBody:
@@ -3515,47 +3515,6 @@ paths:
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/roots/{root_id}:
-    delete:
-      tags:
-        - projects
-      operationId: detachProjectRoot
-      x-person-action: record
-      summary: Detach a folder root from a project
-      parameters:
-        - $ref: '#/components/parameters/ProjectId'
-        - $ref: '#/components/parameters/RootId'
-        - name: force
-          in: query
-          required: false
-          schema:
-            type: boolean
-            default: false
-          description: When true, cancel in-flight dependents then detach; otherwise bound work refuses the detach with root_busy. The folder stays when some of that work does not end.
-      responses:
-        '200':
-          description: Root detached
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProjectRootRemovalResult'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          description: Folder has in-flight dependents, or a forced removal could not end them all (root_busy)
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        default:
-          $ref: '#/components/responses/Error'
     patch:
       tags:
         - projects
@@ -37787,6 +37746,10 @@ components:
         operation_id:
           type: string
           format: uuid
+        root_id:
+          type: string
+          format: uuid
+          description: Folder to remove from the project. Without it, the whole project is deleted. A folder removal takes no extensions.
         assessment_token:
           type: string
         remove_extensions:
@@ -37797,6 +37760,7 @@ components:
             type: string
         force:
           type: boolean
+          description: Ends the work that still uses the folder or project, then removes it. Otherwise that work keeps it, with the failure code root_busy. A forced removal also keeps it when some of the work does not end.
     ProjectRemovalProgress:
       x-go-generate: true
       type: object
@@ -37861,12 +37825,23 @@ components:
         project_id:
           type: string
           format: uuid
+        root_id:
+          type: string
+          format: uuid
+          description: Folder that this operation removes. Absent when it deletes the project.
         project_state:
           type: string
           enum:
             - deleted
             - retained
             - unknown
+        root_state:
+          type: string
+          enum:
+            - removed
+            - retained
+            - unknown
+          description: Whether the project still has the folder. Present with root_id.
         cleanup_state:
           type: string
           enum:
@@ -37904,7 +37879,7 @@ components:
             type: string
         background_processes:
           type: array
-          description: Running background commands in this project that blocked an unforced removal.
+          description: Running background commands that kept the folder or project.
           items:
             $ref: '#/components/schemas/ProjectBackgroundProcess'
     AgentContextInstruction:
@@ -38247,21 +38222,6 @@ components:
         init_git:
           type: boolean
           description: Initialise a git repository in the staged workspace before installation.
-    ProjectRootRemovalResult:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      required:
-        - project
-        - merged_files
-      properties:
-        project:
-          $ref: '#/components/schemas/Project'
-        merged_files:
-          type: array
-          description: Files that an interrupted merge left changed and that cannot be restored, named by their folder. The removal leaves them as they are.
-          items:
-            type: string
     UpdateProjectRootRequest:
       x-go-generate: true
       type: object

@@ -7471,10 +7471,13 @@ type ProjectRemovalReason struct {
 
 // ProjectRemovalRequest
 type ProjectRemovalRequest struct {
-	OperationID      string   `json:"operation_id"`
+	OperationID string `json:"operation_id"`
+	// Folder to remove from the project. Without it, the whole project is deleted. A folder removal takes no extensions.
+	RootID           string   `json:"root_id,omitempty"`
 	AssessmentToken  string   `json:"assessment_token"`
 	RemoveExtensions []string `json:"remove_extensions"`
-	Force            bool     `json:"force"`
+	// Ends the work that still uses the folder or project, then removes it. Otherwise that work keeps it, with the failure code root_busy. A forced removal also keeps it when some of the work does not end.
+	Force bool `json:"force"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -7489,23 +7492,27 @@ func (v ProjectRemovalRequest) MarshalJSON() ([]byte, error) {
 
 // ProjectRemovalResult
 type ProjectRemovalResult struct {
-	Progress          *ProjectRemovalProgress   `json:"progress,omitempty"`
-	Assessment        *ProjectRemovalAssessment `json:"assessment,omitempty"`
-	OperationID       string                    `json:"operation_id"`
-	ProjectID         string                    `json:"project_id"`
-	ProjectState      string                    `json:"project_state"`
-	CleanupState      string                    `json:"cleanup_state"`
-	ManagedFilesState ManagedFilesState         `json:"managed_files_state,omitempty"`
-	Extensions        []string                  `json:"extensions"`
-	Reason            string                    `json:"reason"`
-	FailureCode       string                    `json:"failure_code"`
-	Documents         int                       `json:"documents"`
-	Sessions          int                       `json:"sessions"`
-	Workers           int                       `json:"workers"`
-	Overlays          int                       `json:"overlays"`
+	Progress    *ProjectRemovalProgress   `json:"progress,omitempty"`
+	Assessment  *ProjectRemovalAssessment `json:"assessment,omitempty"`
+	OperationID string                    `json:"operation_id"`
+	ProjectID   string                    `json:"project_id"`
+	// Folder that this operation removes. Absent when it deletes the project.
+	RootID       string `json:"root_id,omitempty"`
+	ProjectState string `json:"project_state"`
+	// Whether the project still has the folder. Present with root_id.
+	RootState         string            `json:"root_state,omitempty"`
+	CleanupState      string            `json:"cleanup_state"`
+	ManagedFilesState ManagedFilesState `json:"managed_files_state,omitempty"`
+	Extensions        []string          `json:"extensions"`
+	Reason            string            `json:"reason"`
+	FailureCode       string            `json:"failure_code"`
+	Documents         int               `json:"documents"`
+	Sessions          int               `json:"sessions"`
+	Workers           int               `json:"workers"`
+	Overlays          int               `json:"overlays"`
 	// Files that an interrupted merge left changed and that cannot be restored, named by their folder. The removal leaves them as they are.
 	MergedFiles []string `json:"merged_files,omitempty"`
-	// Running background commands in this project that blocked an unforced removal.
+	// Running background commands that kept the folder or project.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
 }
 
@@ -7532,23 +7539,6 @@ type ProjectRoot struct {
 	AddedAt                  time.Time `json:"added_at"`
 	// Engine-created draft workspace or user-attached folder.
 	Kind string `json:"kind"`
-}
-
-// ProjectRootRemovalResult
-type ProjectRootRemovalResult struct {
-	Project Project `json:"project"`
-	// Files that an interrupted merge left changed and that cannot be restored, named by their folder. The removal leaves them as they are.
-	MergedFiles []string `json:"merged_files"`
-}
-
-// MarshalJSON encodes each required array or map that is nil as empty.
-func (v ProjectRootRemovalResult) MarshalJSON() ([]byte, error) {
-	type wire ProjectRootRemovalResult
-	value := wire(v)
-	if value.MergedFiles == nil {
-		value.MergedFiles = []string{}
-	}
-	return literaljson.Marshal(value)
 }
 
 // ProjectSettingsRejectedRow
