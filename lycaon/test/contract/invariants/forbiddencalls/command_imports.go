@@ -13,6 +13,7 @@ const commandDir = nativeDir + "/command"
 
 var commandImports = []invariants.Invariant{{
 	Name:    "command-imports-only-declared-native-seams",
+	Claim:   "Command adapters import only declared native interfaces to keep the evaluator independent of host internals.",
 	Anchors: []invariants.Anchor{invariants.Package(commandDir)},
 	Check: func(r *invariants.Run) {
 		native := r.Go().Pkg(nativeDir)
@@ -22,7 +23,7 @@ var commandImports = []invariants.Invariant{{
 				importPath, err := strconv.Unquote(spec.Path.Value)
 				r.Must(err)
 				if (importPath == native || strings.HasPrefix(importPath, native+"/")) && !slices.Contains(allowed, importPath) {
-					r.ReportAt(spec.Pos(), "command imports %s outside its native seams", importPath)
+					r.ReportAt(spec.Pos(), f.Site(spec.Pos()), "command imports %s outside its native seams", importPath)
 				}
 			}
 		}

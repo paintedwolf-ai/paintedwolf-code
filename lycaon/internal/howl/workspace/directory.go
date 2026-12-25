@@ -1,15 +1,18 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -18,12 +21,13 @@ import (
 
 const ledgerName = "bindings.sqlite"
 
+// privateDB opens the ledger of a chat that has one; os.ErrNotExist means that
+// the chat has saved nothing yet.
 func privateDB(dir string, mode string) (*sql.DB, error) {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
 		return nil, ErrUnavailable
 	}
-	path := filepath.Join(dir, ledgerName)
-	uri, err := ledgerURI(path, mode)
+	uri, err := ledgerURI(filepath.Join(dir, ledgerName), mode)
 	if err != nil {
 		return nil, err
 	}
@@ -31,15 +35,12 @@ func privateDB(dir string, mode string) (*sql.DB, error) {
 	if err != nil || !info.IsDir() {
 		return nil, ErrUnavailable
 	}
-	if err := checkLedger(dir); err != nil {
+	stored, err := ledgerFile(dir)
+	if err != nil {
 		return nil, err
 	}
-	file, err := os.Lstat(path)
-	if err != nil && (mode != "rwc" || !errors.Is(err, os.ErrNotExist)) {
-		return nil, err
-	}
-	if err == nil && !file.Mode().IsRegular() {
-		return nil, ErrUnavailable
+	if stored == nil {
+		return nil, os.ErrNotExist
 	}
 	db, err := sql.Open("sqlite", uri)
 	if err == nil {
@@ -47,6 +48,7 @@ func privateDB(dir string, mode string) (*sql.DB, error) {
 	}
 	return db, err
 }
+
 func ledgerURI(path, mode string) (string, error) {
 	uri, err := sqlconn.FileURI(path)
 	if err != nil {
@@ -102,7 +104,7 @@ func (d *Directory) Capture(ctx context.Context, r Registry, scope Scope) (*Fram
 	l := d.ledger
 	d.mu.Unlock()
 	if err != nil {
-		return nil, ErrUnavailable
+		return nil, errors.Join(ErrUnavailable, err)
 	}
 	a, err := New(r, l, scope)
 	if err != nil {
@@ -123,17 +125,17 @@ func (d *Directory) open(ctx context.Context) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) || info != nil && !info.IsDir() {
 		return ErrUnavailable
 	}
+	var stored os.FileInfo
 	if info != nil {
-		if err := checkLedger(d.dir); err != nil {
+		if stored, err = ledgerFile(d.dir); err != nil {
 			return err
 		}
 	}
 	d.info = info
-	db, err := sql.Open("sqlite", ":memory:?_pragma=trusted_schema(0)&_pragma=temp_store(2)")
+	db, err := memoryDB()
 	if err != nil {
 		return err
 	}
-	db.SetMaxOpenConns(1)
 	defer func() {
 		if d.ledger == nil {
 			_ = db.Close()
@@ -143,18 +145,12 @@ func (d *Directory) open(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	stored, err := os.Lstat(filepath.Join(d.dir, ledgerName))
-	if err == nil {
-		if !stored.Mode().IsRegular() || stored.Size() == 0 {
-			return ErrUnavailable
-		}
+	if stored != nil {
 		if err := d.transfer(ctx, db, true); err != nil {
-			return err
+			return refusedLedger(filepath.Join(d.dir, ledgerName), err)
 		}
-		d.stored = stored
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
 	}
+	d.stored = stored
 	d.ledger = l
 	return nil
 }
@@ -162,7 +158,7 @@ func (d *Directory) open(ctx context.Context) error {
 // Only the spelling ledger is projected in memory. Activation records always
 // come from the authoritative backing store at the time of a managed open.
 func (d *Directory) transfer(ctx context.Context, db *sql.DB, load bool) (result error) {
-	if err := checkLedger(d.dir); err != nil {
+	if _, err := ledgerFile(d.dir); err != nil {
 		return err
 	}
 	mode, to, from := "rw", "durable", "main"
@@ -179,18 +175,20 @@ func (d *Directory) transfer(ctx context.Context, db *sql.DB, load bool) (result
 	if err != nil {
 		return err
 	}
-	if _, err := conn.ExecContext(ctx, "ATTACH DATABASE ? AS durable", uri); err != nil {
+	if err := sqlconn.Change(ctx, conn, "ATTACH DATABASE ? AS durable", uri); err != nil {
 		return err
 	}
 	defer func() {
-		if _, err := conn.ExecContext(context.WithoutCancel(ctx), "DETACH DATABASE durable"); err != nil {
+		if err := sqlconn.Change(context.WithoutCancel(ctx), conn, "DETACH DATABASE durable"); err != nil {
 			d.closed = true
 			_ = conn.Close()
 			_ = db.Close()
 			result = ErrUnavailable
 		}
 	}()
-	tx, err := conn.BeginTx(ctx, nil)
+	// database/sql takes back the transaction of an ended context at a time of
+	// its own, but the file can only be detached once that has happened.
+	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		return err
 	}
@@ -216,7 +214,7 @@ func (d *Directory) validLocked() bool {
 	}
 	for path, expected := range map[string]os.FileInfo{d.dir: d.info, filepath.Join(d.dir, ledgerName): d.stored} {
 		current, err := os.Lstat(path)
-		if expected == nil && errors.Is(err, os.ErrNotExist) {
+		if expected == nil && (errors.Is(err, os.ErrNotExist) || err == nil && path != d.dir && current.Size() == 0) {
 			continue
 		}
 		if err != nil || expected == nil || !os.SameFile(expected, current) || path != d.dir && !privateFile(path, current) {
@@ -235,14 +233,18 @@ func (d *Directory) pin(ctx context.Context, write bool) (func(), error) {
 	}
 	if write {
 		if d.info == nil {
-			if d.create == nil || d.create() != nil {
+			if d.create == nil {
 				return nil, ErrUnavailable
 			}
-			info, err := os.Lstat(d.dir)
-			if err != nil || !info.IsDir() {
-				return nil, ErrUnavailable
+			// The folder, like the ledger below, can be there although its
+			// creation reports a failure.
+			created := d.create()
+			if info, err := os.Lstat(d.dir); err == nil && info.IsDir() {
+				d.info = info
 			}
-			d.info = info
+			if created != nil || d.info == nil {
+				return nil, errors.Join(ErrUnavailable, created)
+			}
 		}
 		free, err := claimWrite(ctx, filepath.Join(d.dir, ledgerName))
 		if err != nil {
@@ -250,17 +252,13 @@ func (d *Directory) pin(ctx context.Context, write bool) (func(), error) {
 		}
 		defer free()
 		if d.stored == nil {
-			db, err := privateDB(d.dir, "rwc")
-			if err != nil {
-				return nil, ErrUnavailable
+			created := createLedger(ctx, d.dir)
+			stored, err := ledgerFile(d.dir)
+			if err == nil {
+				d.stored = stored
 			}
-			_, err = OpenLedger(ctx, db)
-			if errors.Join(err, db.Close()) != nil {
-				return nil, ErrUnavailable
-			}
-			d.stored, err = os.Lstat(filepath.Join(d.dir, ledgerName))
-			if err != nil {
-				return nil, ErrUnavailable
+			if created != nil || err != nil {
+				return nil, errors.Join(ErrUnavailable, created, err)
 			}
 		}
 		if err := d.transfer(ctx, d.ledger.db, false); err != nil {
@@ -318,27 +316,75 @@ func (d *Directory) releaseLocked() {
 	}
 }
 
-// A missing ledger is only a fresh session if the private area is empty.
-// Recovery and sidecar handling must never be implicit in a read operation.
-func checkLedger(dir string) error {
+// ledgerFile finds the ledger in a chat's folder, or nothing while the chat has
+// saved nothing yet. Earlier versions could stop between creating the file and
+// writing to it, so an empty one counts as nothing too. Beside a database, a
+// missing or empty ledger is a loss. Recovery and sidecar handling must never be
+// implicit in a read operation.
+func ledgerFile(dir string) (os.FileInfo, error) {
 	path := filepath.Join(dir, ledgerName)
-	for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
-		if _, err := os.Lstat(path + suffix); !errors.Is(err, os.ErrNotExist) {
-			return ErrUnavailable
+	for _, sidecar := range enginepaths.SQLiteFiles(path)[1:] {
+		if _, err := os.Lstat(sidecar); !errors.Is(err, os.ErrNotExist) {
+			return nil, refusedLedger(path, err)
 		}
 	}
 	info, err := os.Lstat(path)
-	if err == nil && privateFile(path, info) && info.Size() > 0 {
-		return nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) || err == nil && !privateFile(path, info) {
+		return nil, refusedLedger(path, err)
 	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return ErrUnavailable
+	if err == nil && info.Size() > 0 {
+		return info, nil
 	}
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 0 {
-		return ErrUnavailable
+	if err != nil {
+		return nil, refusedLedger(path, err)
 	}
-	return nil
+	for _, entry := range entries {
+		if entry.Name() != ledgerName && filepath.Ext(entry.Name()) == ".sqlite" {
+			return nil, refusedLedger(path, nil)
+		}
+	}
+	return nil, nil
+}
+
+func refusedLedger(path string, cause error) error {
+	return errors.Join(fmt.Errorf("%w: %s", ErrUnavailable, path), cause)
+}
+
+// createLedger publishes an empty ledger in one step, so that the file is
+// complete whenever it exists.
+func createLedger(ctx context.Context, dir string) error {
+	db, err := memoryDB()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := OpenLedger(ctx, db); err != nil {
+		return err
+	}
+	content, err := sqlconn.Serialize(ctx, db)
+	if err != nil {
+		return err
+	}
+	_, err = fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.Location{Root: dir, Rel: ledgerName},
+		Source:   bytes.NewReader(content), Mode: 0o600,
+		BeforeCommit: func(fseffect.Target, fseffect.Result) error {
+			if stored, err := ledgerFile(dir); err != nil || stored != nil {
+				return errors.Join(ErrUnavailable, err)
+			}
+			return nil
+		},
+	})
+	return err
+}
+
+func memoryDB() (*sql.DB, error) {
+	db, err := sql.Open("sqlite", ":memory:?_pragma=trusted_schema(0)&_pragma=temp_store(2)")
+	if err == nil {
+		db.SetMaxOpenConns(1)
+	}
+	return db, err
 }
 
 // SyntaxCache retains syntax by immutable file digest, actor and read scope,

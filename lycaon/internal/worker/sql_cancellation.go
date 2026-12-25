@@ -9,14 +9,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // CancelJob finalizes a job as canceled (CAS on non-terminal status). A
-// non-empty keptCheckpoint keeps the stopped round's changes pending,
-// and the receipt of a batch abort commits with the cancellation it made.
-func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerResult, keptCheckpoint string, abort *workerrecords.JobAbort) (bool, error) {
+// non-empty keptCheckpoint keeps the stopped round's changes pending.
+func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerResult, keptCheckpoint string) (bool, error) {
 	if result == nil {
 		result = &api.WorkerResult{Status: "canceled"}
 	}
@@ -47,11 +45,6 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	})
 	if err != nil || n != 1 {
 		return n == 1, err
-	}
-	if abort != nil {
-		if err := abort.Record(ctx, q, id, completedAt); err != nil {
-			return false, err
-		}
 	}
 	claimToken := db.StringFromNull(job.ClaimToken)
 	if claimToken != "" {

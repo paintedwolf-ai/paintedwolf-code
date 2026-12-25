@@ -210,7 +210,7 @@ func sentinelGlobalVar(v ssa.Value) (*types.Var, bool) {
 func (p *handlerErrorProgram) fallbackEdgeAttainable(
 	edge guardedFallbackEdge,
 	reached map[*ssa.Function]bool,
-) (attainable bool, unresolved []string) {
+) (attainable bool, unresolved []handlerIssue) {
 	prod := p.sentinels.producers[edge.emitter.sentinel]
 	seen := map[ssa.Value]bool{}
 
@@ -323,7 +323,7 @@ func (p *handlerErrorProgram) checkErrorCall(
 	reached map[*ssa.Function]bool,
 	prod map[*types.Func]bool,
 	attainable *bool,
-	unresolved *[]string,
+	unresolved *[]handlerIssue,
 	checkValue func(ssa.Value, *ssa.Function),
 ) {
 	if common.IsInvoke() {

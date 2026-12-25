@@ -9,7 +9,8 @@ import (
 )
 
 var pythonConstruction = []invariants.Invariant{{
-	Name: "portable-python-runtime-construction-verifies-the-image",
+	Name:  "portable-python-runtime-construction-verifies-the-image",
+	Claim: "Portable Python runtime construction verifies its image before use.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/pythonruntime", "NewVerifiedRuntime"),
 		invariants.Func("internal/portablepython", "NewService"),
@@ -17,9 +18,59 @@ var pythonConstruction = []invariants.Invariant{{
 	Check: checkPythonRuntimeConstruction,
 }, {
 	Name:    "portable-python-verification-result-is-construction-local",
+	Claim:   "Image verification cannot be reused outside its runtime construction.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/pythonruntime", "verifyImageInternal")},
-	Check:   checkPythonVerificationScope,
+	Exempt: []invariants.Exemption{{
+		Key:    "internal/pythonruntime/manifest.go:verifyImageInternal",
+		Reason: "The verifier returns a fresh proof to the constructor.",
+	}},
+	Check: checkPythonVerificationScope,
+}, {
+	// Whether a test may skip for a missing Python has one answer. A test that
+	// reads the requirement itself can pass a run that asked for Python.
+	Name:    "bundled-python-requirement-has-one-reader",
+	Claim:   "One function decides whether a test may skip for a missing bundled Python.",
+	Anchors: []invariants.Anchor{invariants.Func("internal/testutil/bundledpython", "Required")},
+	Exempt: append(installedPythonQualification(
+		"test/contract/portablepython/native_qual_test.go:newNativeQualService",
+		"test/contract/portablepython/py10_workflows_test.go:newPY10Service",
+		"test/contract/portablepython/py11_workflows_test.go:newPY11Service",
+		"test/contract/portablepython/py12_workflows_test.go:newPY12Service",
+		"test/contract/portablepython/py13_numeric_test.go:newPY13Service",
+	), invariants.Exemption{
+		Key:    "test/smoke/installed/database_test.go:TestInstalledSessionDatabase",
+		Reason: "runs only where a job asks for the installed app; naming an image must not start it",
+	}),
+	Check: checkBundledPythonRequirement,
 }}
+
+func installedPythonQualification(sites ...string) []invariants.Exemption {
+	out := make([]invariants.Exemption, 0, len(sites))
+	for _, site := range sites {
+		out = append(out, invariants.Exemption{Key: site, Reason: "qualifies an installed product, where naming an image or engine is the error"})
+	}
+	return out
+}
+
+func checkBundledPythonRequirement(r *invariants.Run) {
+	for _, f := range r.GoFiles(invariants.AnyGo, testDirs...) {
+		if invariants.Under(f, "internal/testutil/bundledpython") {
+			continue
+		}
+		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+			call, ok := ref.Node.(*ast.CallExpr)
+			if ref.Use != invariants.RefCall || !ok || len(call.Args) != 1 {
+				return
+			}
+			if name, _ := invariants.LiteralString(call.Args[0]); name == "PW_REQUIRE_NATIVE_QUAL" {
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "decides alone whether the bundled Python is required; use bundledpython")
+			}
+		},
+			invariants.Identity{Pkg: "os", Name: "Getenv"},
+			invariants.Identity{Pkg: "os", Name: "LookupEnv"},
+		)
+	}
+}
 
 // Classify factories by their result type so a new backend is covered without
 // registering its constructor name. Function values count as uses as well.
@@ -57,7 +108,7 @@ func checkPythonRuntimeConstruction(r *invariants.Run) {
 			results := fn.Signature().Results()
 			for i := range results.Len() {
 				if types.Implements(results.At(i).Type(), iface) {
-					r.ReportAt(id.Pos(), "use pythonruntime.NewVerifiedRuntime to obtain a runtime outside pythonruntime; %s also returns a runtime", fn.Name())
+					r.ReportAt(id.Pos(), fn.FullName(), "use pythonruntime.NewVerifiedRuntime to obtain a runtime outside pythonruntime; %s also returns a runtime", fn.Name())
 					break
 				}
 			}
@@ -98,9 +149,6 @@ func checkPythonVerificationScope(r *invariants.Run) {
 			if isFunc {
 				// Local variables and private construction helper parameters may
 				// carry the result. Only the verifier returns a fresh one.
-				if pkg.Info.Defs[fn.Name] == verify {
-					continue
-				}
 				region = fn.Type
 				if !fn.Name.IsExported() {
 					if fn.Type.Results == nil {
@@ -110,7 +158,7 @@ func checkPythonVerificationScope(r *invariants.Run) {
 				}
 			}
 			r.RefsTo(f, region, func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "keep the verified image local to runtime construction")
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "keep the verified image local to runtime construction")
 			}, proofID, verifyID)
 		}
 	}

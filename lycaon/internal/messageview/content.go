@@ -31,8 +31,19 @@ type projectedContent struct {
 	resultArgs map[string]any
 }
 
-// projectContent keeps ordinary interactions ready and references oversized bodies.
-func projectContent(msg api.Message) projectedContent {
+// contentBodies says how a projection carries bodies over the inline limit.
+type contentBodies int
+
+const (
+	// referencedBodies leaves an oversized body to a later read of its reference.
+	referencedBodies contentBodies = iota
+	// wholeBodies carries every body, for a reader that cannot follow references.
+	wholeBodies
+)
+
+// projectContent keeps ordinary interactions ready and references oversized
+// bodies unless the reader needs them whole.
+func projectContent(msg api.Message, bodies contentBodies) projectedContent {
 	out := msg
 	var callArgs []map[string]any
 	if len(out.ToolCalls) != 0 {
@@ -43,7 +54,9 @@ func projectContent(msg api.Message) projectedContent {
 			if call.ArgsRef == nil {
 				callArgs[i] = call.Args
 				call.DisplayTitle = toolpresentation.Title(call.Name, call.Args)
-				call.Args, call.ArgsRef = argumentPreview(call.Name, call.ID, call.Args, "tool_calls."+strconv.Itoa(i)+".args", out.HostSecretRedaction)
+				if bodies == referencedBodies {
+					call.Args, call.ArgsRef = argumentPreview(call.Name, call.ID, call.Args, "tool_calls."+strconv.Itoa(i)+".args", out.HostSecretRedaction)
+				}
 			}
 			call.ExtraContent = nil
 		}
@@ -59,9 +72,11 @@ func projectContent(msg api.Message) projectedContent {
 				subject = result.Visual.Caption
 			}
 			result.DisplayTitle = toolpresentation.SubjectTitle(result.Tool, result.ToolArgs, subject)
-			result.ToolArgs, result.ToolArgsRef = argumentPreview(result.Tool, result.ToolCallID, result.ToolArgs, "tool_result.tool_args", out.HostSecretRedaction)
+			if bodies == referencedBodies {
+				result.ToolArgs, result.ToolArgsRef = argumentPreview(result.Tool, result.ToolCallID, result.ToolArgs, "tool_result.tool_args", out.HostSecretRedaction)
+			}
 		}
-		if result.ContentRef == nil && len(result.Content) > InlineContentBytes && !protectedOutput(result.Tool) {
+		if bodies == referencedBodies && result.ContentRef == nil && len(result.Content) > InlineContentBytes && !protectedOutput(result.Tool) {
 			text, spans := readableContent(result.Content, contentSpans(msg, "tool_result.content"))
 			ref := prepareContentReference("tool_output", result.ToolCallID, text, spans)
 			result.ContentRef = &ref

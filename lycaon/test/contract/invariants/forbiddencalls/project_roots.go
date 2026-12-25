@@ -11,12 +11,11 @@ import (
 )
 
 var projectRoots = []invariants.Invariant{{
-	// Tools address files through the resolver hub, which joins every
-	// project root with a validated relative path.
 	Name:    "tools-join-no-single-root",
+	Claim:   "Tools address files through the resolver hub, which joins every project root with a validated relative path.",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/tools/projectpaths/projectpaths.go"), invariants.Func("internal/tools", "ToolContext.ActiveRootPath")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/tools/native/gitcmd/file_entries.go:entryAbs", Reason: "git index entries are relative to the repository resolved from the reached directory, -C included"},
+		{Key: "internal/tools/native/gitcmd/file_entries.go:entryAbs:direct-return", Reason: "git index entries are relative to the repository resolved from the reached directory, -C included"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools") {
@@ -28,12 +27,13 @@ var projectRoots = []invariants.Invariant{{
 				base := exprString(call.Args[0])
 				switch {
 				case strings.Contains(base, "projectDir") || strings.Contains(base, "ProjectDir") || base == "root":
-					if singleReturnOf(f, call, "entryAbs") && r.Exempt(f.Site(call.Pos())) {
-						return
+					key := f.Site(call.Pos())
+					if singleReturn(f, call) {
+						key += ":direct-return"
 					}
-					r.ReportAt(call.Pos(), "joins the single root %s; resolve through projectpaths", base)
+					r.ReportAt(call.Pos(), key, "joins the single root %s; resolve through projectpaths", base)
 				case strings.Contains(base, "ActiveRootPath"):
-					r.ReportAt(call.Pos(), "joins ActiveRootPath; resolve through projectpaths")
+					r.ReportAt(call.Pos(), f.Site(call.Pos()), "joins ActiveRootPath; resolve through projectpaths")
 				}
 			})
 		}
@@ -55,11 +55,11 @@ func exprString(e ast.Expr) string {
 	return ""
 }
 
-// singleReturnOf reports call as the whole body of function name in f:
+// singleReturn reports call as the whole body of its function:
 // `return call`.
-func singleReturnOf(f *invariants.GoFile, call *ast.CallExpr, name string) bool {
+func singleReturn(f *invariants.GoFile, call *ast.CallExpr) bool {
 	fn := f.EnclosingFunc(call.Pos())
-	if fn == nil || fn.Name.Name != name || len(fn.Body.List) != 1 {
+	if fn == nil || len(fn.Body.List) != 1 {
 		return false
 	}
 	ret, ok := fn.Body.List[0].(*ast.ReturnStmt)
@@ -67,18 +67,17 @@ func singleReturnOf(f *invariants.GoFile, call *ast.CallExpr, name string) bool 
 }
 
 var evidenceSubstrate = []invariants.Invariant{{
-	// Runtime evidence has one record type: rows carrying observed handles
-	// or typed gate outcomes.
 	Name:    "one-runtime-evidence-record",
+	Claim:   "Runtime evidence has one record type: rows carrying observed handles or typed gate outcomes.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/evidence", "Record"), invariants.Func("internal/evidence", "Resolve")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/evidence/record.go", Reason: "declares the shared runtime evidence record used by every producer"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			if invariants.Under(f, "internal/logoutline") || f.Rel == "internal/evidence/record.go" {
-				continue
-			}
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				if spec, ok := n.(*ast.TypeSpec); ok && RuntimeEvidenceRecord(spec) {
-					r.ReportAt(spec.Pos(), "a second runtime evidence Record; use internal/evidence")
+					r.ReportAt(spec.Pos(), f.Rel, "a second runtime evidence Record; use internal/evidence")
 				}
 				return true
 			})
@@ -114,9 +113,8 @@ var ecosystemDirectoryNames = map[string]bool{
 }
 
 var projectWalk = []invariants.Invariant{{
-	// Walk eligibility is decided by path facts: sandbox.ShouldSkipDir prunes
-	// VCS and engine metadata by path segment and budgets bound the rest.
 	Name:    "project-walk-names-no-ecosystem-directories",
+	Claim:   "Walk eligibility is decided by path facts: sandbox.ShouldSkipDir prunes VCS and engine metadata by path segment and budgets bound the rest.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/sandbox", "ShouldSkipDir")},
 	Check: func(r *invariants.Run) {
 		dirs := []string{"internal/repochange", "internal/sourcefeed", "internal/session", "internal/sandbox", "internal/workspace", "internal/project"}
@@ -129,17 +127,17 @@ var projectWalk = []invariants.Invariant{{
 				}
 				subject, compared := subjects[lit.Pos()]
 				if compared {
-					r.ReportAt(lit.Pos(), "compares %s against %s; prune with sandbox.ShouldSkipDir", lit.Value, subject)
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "compares %s against %s; prune with sandbox.ShouldSkipDir", lit.Value, subject)
 				} else {
-					r.ReportAt(lit.Pos(), "names %s; prune with sandbox.ShouldSkipDir and bound the rest by budget", lit.Value)
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "names %s; prune with sandbox.ShouldSkipDir and bound the rest by budget", lit.Value)
 				}
 				return true
 			})
 		}
 	},
 }, {
-	// Session code reaches workflow capabilities through their typed port.
-	Name: "session-has-no-workflow-type-assertions",
+	Name:  "session-has-no-workflow-type-assertions",
+	Claim: "Session code reaches workflow capabilities through their typed port.",
 	Anchors: []invariants.Anchor{invariants.AnchorFunc("a workflows field in internal/session", func(c *invariants.Corpus) error {
 		return anyProductionSelector(c, "internal/session", "workflows")
 	})},
@@ -148,7 +146,7 @@ var projectWalk = []invariants.Invariant{{
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				if assertion, ok := n.(*ast.TypeAssertExpr); ok {
 					if field, ok := assertion.X.(*ast.SelectorExpr); ok && field.Sel.Name == "workflows" {
-						r.ReportAt(assertion.Pos(), "type-asserts workflows; use the typed port")
+						r.ReportAt(assertion.Pos(), f.Site(assertion.Pos()), "type-asserts workflows; use the typed port")
 					}
 				}
 				return true

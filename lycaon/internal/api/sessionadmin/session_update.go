@@ -68,8 +68,10 @@ func (s *Lifecycle) HandleUpdateSession(w http.ResponseWriter, r *http.Request) 
 		s.writeSessionLifecycleError(w, r, err)
 		return
 	}
-	s.SessionView.HydrateSessionWorkspace(r.Context(), sess)
-	s.SessionView.EnrichSession(r.Context(), sess)
+	if err := s.SessionView.EnrichSession(r.Context(), sess); err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	httpio.WriteJSON(w, http.StatusOK, sess)
 }
 

@@ -205,12 +205,12 @@ func isStockLivePolicyCodeValidation(node *gotreesitter.Node, lang *gotreesitter
 // in a stock vocab_catalog.require_live_policy_codes call against the single
 // corpus-loaded live policy-codes vocabulary, reporting retired or undeclared
 // codes and marking valid live-code sets so they are not flagged as unvalidated copies.
-func checkPythonPolicyCodeValidations(vocabs *invariants.VocabIndex, sets []LiteralSet) []string {
+func checkPythonPolicyCodeValidations(r *invariants.Run, vocabs *invariants.VocabIndex, sets []LiteralSet) []setIssue {
 	policyCodes, ok := vocabs.ByName("policy-codes")
 	if !ok {
-		return []string{"missing policy-codes vocabulary"}
+		r.Fatalf("missing policy-codes vocabulary")
 	}
-	var issues []string
+	var issues []setIssue
 	for i := range sets {
 		s := &sets[i]
 		if !s.ValidatedPolicyCodes {
@@ -219,10 +219,10 @@ func checkPythonPolicyCodeValidations(vocabs *invariants.VocabIndex, sets []Lite
 		valid := true
 		for _, m := range s.Members {
 			if policyCodes.Retired[m] {
-				issues = append(issues, fmt.Sprintf("%s:%d: require_live_policy_codes contains retired policy code %q", s.File, s.Line, m))
+				issues = append(issues, setIssue{s.site(s.File + ":" + m), fmt.Sprintf("require_live_policy_codes contains retired policy code %q", m)})
 				valid = false
 			} else if !policyCodes.Values[m] {
-				issues = append(issues, fmt.Sprintf("%s:%d: require_live_policy_codes contains undeclared policy code %q", s.File, s.Line, m))
+				issues = append(issues, setIssue{s.site(s.File + ":" + m), fmt.Sprintf("require_live_policy_codes contains undeclared policy code %q", m)})
 				valid = false
 			}
 		}
