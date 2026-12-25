@@ -73,6 +73,8 @@ type MergeOptions struct {
 	WorkspaceRoots []string
 	// UserConfigDir resolves device mapper files.
 	UserConfigDir string
+	// Known is the bundled list that a person's copied rows follow.
+	Known *ScannerCatalog
 }
 
 // ValidateExternalArgv checks an external command vector.

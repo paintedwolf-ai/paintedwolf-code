@@ -8,13 +8,14 @@ import (
 )
 
 // A scan's coverage gaps are of two kinds. A file that changed while the scan
-// ran is retryable: scanning it again closes the gap. An engine limit (a
+// ran, or a run that ended early, is retryable: scanning again closes the gap.
+// An early end counts with the failed scans. An engine limit (a
 // construct it cannot analyze, a file it cannot parse) recurs on every run of
 // that engine over that file, so it describes the scanner, not the run.
 
 // WarningRetryable reports whether scanning again closes a warning's gap.
 func WarningRetryable(kind api.ScanWarningKind) bool {
-	return kind == api.ScanWarningSourceMoved
+	return kind == api.ScanWarningSourceMoved || kind == api.ScanWarningRunUnfinished
 }
 
 // ScanGaps is one scan's coverage gaps after later scans are credited.
@@ -41,6 +42,9 @@ func RunCoverageGaps(scans []api.CodeScan) []ScanGaps {
 		gaps := ScanGaps{ScanID: s.ID, Scanner: strings.TrimSpace(s.ScannerID)}
 		standingFiles := map[string]bool{}
 		for _, w := range s.Warnings {
+			if w.Kind == api.ScanWarningRunUnfinished {
+				continue
+			}
 			if WarningRetryable(w.Kind) {
 				if file := strings.TrimSpace(w.File); !movedFileCovered(s, file, scans) {
 					gaps.Moved = append(gaps.Moved, file)
@@ -106,12 +110,7 @@ func onlyStandingGaps(s api.CodeScan) bool {
 	if s.Status != api.CodeScanStatusComplete {
 		return false
 	}
-	for _, w := range s.Warnings {
-		if WarningRetryable(w.Kind) {
-			return false
-		}
-	}
-	return s.CoverageStatus == api.ScanCoveragePartial
+	return !hasRetryableGap(s) && s.CoverageStatus == api.ScanCoveragePartial
 }
 
 func movedAgain(s api.CodeScan, file string) bool {

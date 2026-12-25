@@ -1,6 +1,7 @@
 package external
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -137,12 +138,6 @@ func (s *Scanner) runTarget(ctx context.Context, projectDir, target string) (*sc
 	}
 
 	parserID := strings.TrimSpace(s.entry.OutputParser)
-	if !s.entry.ExitCodeAllowed(exitCode) {
-		return nil, fmt.Errorf("%s: exit %d is outside the declared success codes %v; "+
-			"the report it produced cannot be trusted to mean the project is clean: %s%s",
-			s.entry.ID, exitCode, s.entry.OkExitCodes, s.reportExcerpt(out), s.stderrSuffix(errOut))
-	}
-
 	var parsed *scanoutput.Result
 	var perr error
 	if s.mapParser != nil {
@@ -157,9 +152,37 @@ func (s *Scanner) runTarget(ctx context.Context, projectDir, target string) (*sc
 		}
 		return nil, fmt.Errorf("%s: parse: %w%s", s.entry.ID, perr, s.stderrSuffix(errOut))
 	}
+	for i := range parsed.Warnings {
+		parsed.Warnings[i].Message = scan.DiagnosticExcerpt(s.diagnosticSubject(scan.DiagnosticConsole), []byte(parsed.Warnings[i].Message))
+	}
+	if err := s.judgeEnd(parsed, projectDir, target, exitCode, errOut); err != nil {
+		return nil, fmt.Errorf("%s: %w: %s%s", s.entry.ID, err, s.reportExcerpt(out), s.stderrSuffix(errOut))
+	}
 	prefixRuleIDs(s.entry.ID, parsed)
 	classifyExternalFindings(parsed, s.Categories())
 	return parsed, nil
+}
+
+// judgeEnd records what the exit code and the error output say the report left
+// out. It fails a run that neither finished nor found anything.
+func (s *Scanner) judgeEnd(parsed *scanoutput.Result, projectDir, target string, exitCode int, errOut []byte) error {
+	gap := ""
+	if target != projectDir {
+		gap = target
+	}
+	if s.entry.ErrorsOnStderr && len(bytes.TrimSpace(errOut)) > 0 {
+		parsed.Warnings = append(parsed.Warnings, api.ScanWarning{
+			Kind: api.ScanWarningTargetUnscanned, File: gap,
+			Message: scan.DiagnosticExcerpt(s.diagnosticSubject(scan.DiagnosticConsole), errOut),
+		})
+	}
+	if !s.entry.ExitCodeAllowed(exitCode) {
+		return parsed.RetainUnfinished(gap, fmt.Sprintf("exit %d is not in this scanner's ok_exit_codes, so the run counts as unfinished", exitCode))
+	}
+	if s.entry.StatesFindings(exitCode) && len(parsed.Findings) == 0 {
+		return fmt.Errorf("exit %d states findings and the report has none", exitCode)
+	}
+	return nil
 }
 
 // newRunFiles isolates report capture from the project.

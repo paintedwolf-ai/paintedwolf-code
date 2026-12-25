@@ -169,7 +169,7 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 		}
 		updated = job
 	}
-	r.recordFindingHistory(ctx, updated)
+	r.recordFindingHistory(ctx, updated, result)
 	r.notifyTerminal(ctx, updated)
 }
 

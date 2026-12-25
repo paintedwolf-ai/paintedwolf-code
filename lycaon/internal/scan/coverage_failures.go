@@ -7,12 +7,12 @@ import "github.com/lycaon/lycaon/pkg/api"
 func UnrecoveredScans(scans []api.CodeScan) []api.CodeScan {
 	var out []api.CodeScan
 	for _, failed := range scans {
-		if failed.Status == api.CodeScanStatusComplete {
+		if !endedEarly(failed) {
 			continue
 		}
 		recovered := false
 		for _, later := range scans {
-			if later.Status != api.CodeScanStatusComplete || later.ScannerID != failed.ScannerID || !later.CreatedAt.After(failed.CreatedAt) {
+			if endedEarly(later) || later.ScannerID != failed.ScannerID || !later.CreatedAt.After(failed.CreatedAt) {
 				continue
 			}
 			if later.TargetKind != api.ScanTargetPaths {

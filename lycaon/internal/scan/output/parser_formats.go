@@ -19,21 +19,30 @@ func newSARIFParser() OutputParser { return sarifParser{} }
 func (sarifParser) ID() string { return OutputParserSARIF }
 
 func (sarifParser) Parse(raw []byte) (*Result, error) {
-	// Decode the finding surface; optional taxonomy metadata is not evidence.
 	var report struct {
-		Runs []struct {
-			Tool    sarif.Tool      `json:"tool"`
-			Results []*sarif.Result `json:"results"`
-		} `json:"runs"`
+		Runs []sarifRun `json:"runs"`
 	}
 	if err := json.Unmarshal(raw, &report); err != nil {
 		return nil, fmt.Errorf("sarif: %w", err)
 	}
+	if len(report.Runs) == 0 {
+		return nil, fmt.Errorf("sarif: report describes no run")
+	}
 	result := &Result{
 		Categories: []api.ScanCategory{api.ScanCategorySecurity},
 	}
+	failed := false
 	for _, parsed := range report.Runs {
-		run := &sarif.Run{Tool: parsed.Tool, Results: parsed.Results}
+		if parsed.Results == nil {
+			return nil, fmt.Errorf("sarif: run has no result list, so its analysis never began")
+		}
+		failed = failed || parsed.failed()
+		result.Warnings = append(result.Warnings, parsed.gaps()...)
+		results := make([]*sarif.Result, 0, len(*parsed.Results))
+		for _, res := range *parsed.Results {
+			results = append(results, res.toSARIF())
+		}
+		run := &sarif.Run{Tool: parsed.Tool, Results: results}
 		tool := sarifToolDescriptor(run)
 		for _, res := range run.Results {
 			finding, err := sarifResultToFinding(res, run, tool)
@@ -45,6 +54,11 @@ func (sarifParser) Parse(raw []byte) (*Result, error) {
 		}
 	}
 	result.FindingsCount = len(result.Findings)
+	if failed {
+		if err := result.RetainUnfinished("", "the scanner reported that its run failed"); err != nil {
+			return nil, fmt.Errorf("sarif: %w", err)
+		}
+	}
 	return result, nil
 }
 

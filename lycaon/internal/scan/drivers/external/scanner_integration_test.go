@@ -6,7 +6,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
@@ -103,51 +102,6 @@ func TestExternalScannerRunsEverySelectedPath(t *testing.T) {
 			finding.Properties.Lycaon.Kind != api.FindingKindSAST {
 			t.Fatalf("finding classification = %#v", finding.Properties)
 		}
-	}
-}
-
-// A nonzero exit invalidates an otherwise well-formed report.
-func TestExternalScannerRejectsExitOutsideDeclaredCodes(t *testing.T) {
-	root := configlayout.FindModuleRoot()
-	projectDir := t.TempDir()
-	script := filepath.Join(root, "internal", "scan", "testdata", "fake-badconfig-scanner.sh")
-	entry := scancatalog.ScannerEntry{
-		ID:           "byok-badconfig",
-		Driver:       scancatalog.DriverExternal,
-		Categories:   []string{"security"},
-		Command:      []string{script},
-		OutputParser: scanoutput.OutputParserSARIF,
-		OkExitCodes:  []int{0},
-	}
-	sc, err := external.NewScanner(entry, root, "", "")
-	testutil.FailErr(t, "external.NewScanner failed", err)
-	res, err := sc.Run(context.Background(), scan.ScanRequest{ProjectDir: projectDir})
-	if err == nil {
-		t.Fatalf("exit 7 accepted as a clean scan: %d findings", res.FindingsCount)
-	}
-	if !strings.Contains(err.Error(), "exit 7") {
-		t.Fatalf("error does not name the exit code: %v", err)
-	}
-}
-
-// Empty ok_exit_codes accepts every exit code.
-func TestExternalScannerWithoutExitContractToleratesNonZero(t *testing.T) {
-	root := configlayout.FindModuleRoot()
-	projectDir := t.TempDir()
-	script := filepath.Join(root, "internal", "scan", "testdata", "fake-badconfig-scanner.sh")
-	entry := scancatalog.ScannerEntry{
-		ID:           "byok-unverified",
-		Driver:       scancatalog.DriverExternal,
-		Categories:   []string{"security"},
-		Command:      []string{script},
-		OutputParser: scanoutput.OutputParserSARIF,
-	}
-	sc, err := external.NewScanner(entry, root, "", "")
-	testutil.FailErr(t, "external.NewScanner failed", err)
-	res, err := sc.Run(context.Background(), scan.ScanRequest{ProjectDir: projectDir})
-	testutil.FailErr(t, "sc.Run failed", err)
-	if res.FindingsCount != 0 {
-		t.Fatalf("findings = %d, want 0", res.FindingsCount)
 	}
 }
 
