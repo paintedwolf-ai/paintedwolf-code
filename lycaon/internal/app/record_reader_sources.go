@@ -174,6 +174,9 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 	if err != nil {
 		return nil, err
 	}
+	if len(tasks) == 0 {
+		return nil, nil
+	}
 	plan := s.mergePlan(ctx, sessionID, tasks)
 	if plan == nil || len(plan.Entries) == 0 {
 		return nil, nil
