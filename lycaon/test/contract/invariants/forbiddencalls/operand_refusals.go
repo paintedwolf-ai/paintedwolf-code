@@ -66,7 +66,7 @@ var operandRefusalReasons = []invariants.Invariant{{
 						}
 					}
 					if rejected && (operand || bound) || operand && !reason {
-						r.ReportAt(lit.Pos(), "refuses an operand without a declared reason; use projectpaths.RefuseOperand, RefuseArguments or RefuseArgv, or give the PathError its Reason")
+						r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "refuses an operand without a declared reason; use projectpaths.RefuseOperand, RefuseArguments or RefuseArgv, or give the PathError its Reason")
 					}
 					return true
 				})
@@ -79,7 +79,7 @@ var operandRefusalReasons = []invariants.Invariant{{
 						return
 					}
 					if operand, bound := refusal(call.Args[0]); operand || bound {
-						r.ReportAt(call.Pos(), "refuses an operand without a declared reason; use projectpaths.RefuseOperand, RefuseArguments or RefuseArgv")
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "refuses an operand without a declared reason; use projectpaths.RefuseOperand, RefuseArguments or RefuseArgv")
 					}
 				}, reject)
 			}
