@@ -63,7 +63,9 @@ func (*stubLiveEditorDocuments) FirstTextSince(context.Context, string, string, 
 	return 0, false, nil
 }
 
-func (*stubLiveEditorDocuments) RetainRevision(context.Context, string, string, int64) error { return nil }
+func (*stubLiveEditorDocuments) RetainRevision(context.Context, string, string, int64) error {
+	return nil
+}
 
 func (*stubLiveEditorDocuments) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
 	return nil
