@@ -63,7 +63,7 @@ func TestUpdateAndDeleteScannerApplySelection(t *testing.T) {
 	h := Handler{
 		responses: &httpio.Responder{},
 		Deps: Deps{
-			ModuleRoot: filepath.Join(testutil.RepoRoot(t), "lycaon"),
+			ModuleRoot: filepath.Join(testutil.CheckoutRoot(t), "lycaon"),
 			Registry:   reg,
 			Cadence:    cad,
 		},
