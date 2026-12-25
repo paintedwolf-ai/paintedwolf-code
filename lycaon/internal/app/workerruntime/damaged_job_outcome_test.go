@@ -94,7 +94,7 @@ func (*parentTranscript) SessionSecretExposure(context.Context, string) (bool, e
 func (*parentTranscript) UpsertEvidenceRecord(context.Context, string, evidence.Record) error {
 	return nil
 }
-func (*parentTranscript) WorkerSummaryMaxChars(context.Context, *api.Session) int  { return 4096 }
+func (*parentTranscript) WorkerSummaryMaxChars(context.Context, *api.Session) int { return 4096 }
 func (*parentTranscript) Revision(context.Context, string) (string, string)        { return "", "" }
 func (*parentTranscript) SourceVerifyCommand(context.Context, string) string       { return "" }
 func (*parentTranscript) DisposeRuntime(context.Context, string) error             { return nil }

@@ -32,15 +32,15 @@ func (w *laneWorker) roster() workerroster.Source {
 func TestTheOutcomeOfAStoppedDamagedWorkerIsDelivered(t *testing.T) {
 	guidancetestsetup.Install()
 	for column, c := range map[string]struct{ value, fact string }{
-		"scope_json":            {`{"mode":7}`, "scope"},
-		"files_json":            {`{"mode":7}`, "files"},
-		"result_json":           {`{"status":7}`, "result"},
-		"failure_json":          {`{"code":7}`, "failure"},
+		"scope_json":        {`{"mode":7}`, "scope"},
+		"files_json":        {`{"mode":7}`, "files"},
+		"result_json":       {`{"status":7}`, "result"},
+		"failure_json":      {`{"code":7}`, "failure"},
 		"workspace_relpath": {"/elsewhere", "workspace"},
 		"merge_status":      {"unheard-of", "landing"},
-		"created_at":            {"yesterday", "times"},
-		"started_at":            {"yesterday", "times"},
-		"prerequisite":          {"", "prerequisites"},
+		"created_at":        {"yesterday", "times"},
+		"started_at":        {"yesterday", "times"},
+		"prerequisite":      {"", "prerequisites"},
 	} {
 		t.Run(column, func(t *testing.T) {
 			w := newLaneWorker(t)
@@ -158,10 +158,10 @@ func TestAnInterruptedRoundSaysWhatMayBeMissing(t *testing.T) {
 func TestStoppedRoundOwnsSetAsideWorkAndJournalWriteFailureBlocksClaim(t *testing.T) {
 	t.Run("stopped_round_owns_set_aside_work_after_next_round_begins", func(t *testing.T) {
 		w := newLaneWorker(t)
+		w.bindWorkspace(materializedSelector())
+		w.useRecords(w.records)
 		r1 := w.startRound("job-1")
-		w.recordConnection(r1.WorkspaceRoot)
-		view := w.liveView(r1.WorkspaceRoot)
-		mutate(t, view, "stopped-edit\n")
+		writeTreeFile(t, r1.WorkspaceRoot, "app.txt", "stopped-edit\n")
 		testutil.FailErr(t, "stop round 1", w.engine.Queue.Cancel(t.Context(), "job-1", nil))
 
 		r1Before, err := w.engine.Queue.Branches.MissingWork(t.Context(), "job-1")
@@ -196,7 +196,6 @@ func TestStoppedRoundOwnsSetAsideWorkAndJournalWriteFailureBlocksClaim(t *testin
 		}
 		_, err = w.engine.Queue.Complete(t.Context(), r1, api.WorkerResult{Status: "complete", Summary: "done"})
 		testutil.FailErr(t, "complete r1", err)
-		w.settleWithoutResult("job-1", "complete")
 
 		// Enqueue and admit round 2, then block writes to the recovery journals directory.
 		w.admitRound("job-2")
