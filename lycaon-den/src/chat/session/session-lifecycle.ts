@@ -329,7 +329,6 @@ export async function resumeChatSession(
     throw new Error(`session ${sid} belongs to project ${actualProjectId}, expected ${expectedProjectId}`);
   }
   installSessionBootstrapChrome(appStore, bootstrap);
-  resumeProjectEventsAfter(bootstrap.event_cursor);
   // Registration preserves recent ordering.
   if (recents) registerRecentTitle(recents, session);
   await yieldUiThreadIfNeeded(transcript.messages);
@@ -343,6 +342,7 @@ export async function resumeChatSession(
     shouldApply,
   );
   if (!shouldApply()) return;
+  resumeProjectEventsAfter(bootstrap.event_cursor);
   applySessionBootstrapAuxiliaryChrome(appStore, bootstrap);
   completeChatHydrationAndReplay(appStore);
   if (scope) rememberSessionChatFromStore(appStore, scope);
