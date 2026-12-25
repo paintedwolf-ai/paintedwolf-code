@@ -12,9 +12,9 @@ func TestWorkerReadsNoRegisteredProjectRootsInvariant(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "worker-reads-no-registered-project-roots")
 	base := map[string]string{
-		"lycaon/internal/project/roots.go":            "package project\nfunc RootRefsFrom(any) []any { return nil }\nfunc SubstituteWorktreeRoots(any, any) []any { return nil }\n",
-		"lycaon/internal/worker/workspace_roots.go":   "package worker\nimport \"github.com/lycaon/lycaon/internal/project\"\nfunc TaskRootRefs() { _ = project.RootRefsFrom(nil) }\n",
-		"lycaon/internal/worker/workspace_claim.go":   "package worker\nfunc claim() { TaskRootRefs() }\n",
+		"lycaon/internal/project/roots.go":          "package project\nfunc RootRefsFrom(any) []any { return nil }\nfunc SubstituteWorktreeRoots(any, any) []any { return nil }\n",
+		"lycaon/internal/worker/workspace_roots.go": "package worker\nimport \"github.com/lycaon/lycaon/internal/project\"\nfunc TaskRootRefs() { _ = project.RootRefsFrom(nil) }\n",
+		"lycaon/internal/worker/workspace_claim.go": "package worker\nfunc claim() { TaskRootRefs() }\n",
 	}
 	for name, tc := range map[string]struct {
 		files map[string]string
