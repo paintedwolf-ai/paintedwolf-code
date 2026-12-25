@@ -237,7 +237,7 @@ func TestLimitsStoreProjectResetIsIdempotent(t *testing.T) {
 				testutil.FailErr(t, "reset project ceiling", store.UpdateProject(projectDir, testutil.SetTo(settings.SessionLimits{})))
 				view, err := store.View(llm.SettingsScopeProject, projectDir)
 				testutil.FailErr(t, "store.View project", err)
-				if got := view.Effective.SessionSpendCeilingUSD; got != 11 {
+				if got := view.Limits.SessionSpendCeilingUSD; got != 11 {
 					t.Fatalf("effective ceiling = %v, want device ceiling 11", got)
 				}
 				for _, layer := range view.MergedFrom {
