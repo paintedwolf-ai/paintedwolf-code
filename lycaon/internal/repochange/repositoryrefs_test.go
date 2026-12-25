@@ -744,3 +744,54 @@ func TestSettleWaitsForTheCurrentStream(t *testing.T) {
 		}
 	}
 }
+
+// When removal events are lost under a full watch budget, comparison releases
+// confirmed-gone folders before taking new ones, while unreadable folders keep
+// their registration.
+func TestLostRemovalsFreeWatchBudgetForNewFolders(t *testing.T) {
+	f := newRepositoryFixture(t)
+	main, _ := f.repository(t, 2, 0)
+	refs := f.checkout(main)
+	repository := refs.repository
+	repository.mu.Lock()
+	fullDirs := len(repository.folders)
+	repository.mu.Unlock()
+	f.watches.maxDirs = fullDirs
+
+	remotes := filepath.Join(main, ".git", "refs", "remotes", "origin")
+	gone := filepath.Join(remotes, "team-0")
+	unreadable := filepath.Join(remotes, "team-1")
+	added := filepath.Join(remotes, "team-2")
+	addedTopic := filepath.Join(added, "topic")
+
+	// Lose the removal of team-0 and creation of team-2, and make team-1 unreadable.
+	testutil.FailErr(t, "remove old remote folder", os.RemoveAll(gone))
+	testutil.FailErr(t, "create new remote folder", os.MkdirAll(added, 0o700))
+	testutil.FailErr(t, "write new remote ref", os.WriteFile(addedTopic, []byte(strings.Repeat("c", 40)+"\n"), 0o600))
+	f.failReads(func(path string) bool { return path == unreadable })
+
+	f.stream.errors <- fsnotify.ErrEventOverflow
+	repository.settle(t.Context())
+	if got := takeChange(refs); got != RefsChanged {
+		t.Fatalf("overflow comparison reported %v, want RefsChanged", got)
+	}
+	if repository.follows(gone) {
+		t.Errorf("confirmed-gone folder %s kept its registration after overflow", gone)
+	}
+	if !repository.follows(unreadable) {
+		t.Errorf("unreadable folder %s lost its registration after overflow", unreadable)
+	}
+	if !repository.follows(added) {
+		t.Fatalf("new folder %s was not followed after confirmed-gone folder was released", added)
+	}
+
+	// Clear the read failure so team-1 is readable again; a write in team-2 is
+	// noticed from its watch without any status read (Ensure).
+	f.failReads(nil)
+	testutil.FailErr(t, "update new remote ref", os.WriteFile(addedTopic, []byte(strings.Repeat("d", 40)+"\n"), 0o600))
+	f.stream.events <- fsnotify.Event{Name: addedTopic, Op: fsnotify.Write}
+	repository.settle(t.Context())
+	if got := takeChange(refs); got != RefsChanged {
+		t.Fatalf("change in new folder reported %v, want RefsChanged", got)
+	}
+}

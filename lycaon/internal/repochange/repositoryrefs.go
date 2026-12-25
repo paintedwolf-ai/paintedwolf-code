@@ -312,6 +312,7 @@ func (r *repositoryRefs) confirm(reader *refObserver) {
 }
 
 func (r *repositoryRefs) compareOwn(reader *refObserver) []refChange {
+	r.dropGoneFolders(reader.surfaces.logs())
 	paths := reader.files.known(reader.surfaces.gitDir)
 	paths[reader.surfaces.index()] = struct{}{}
 	for _, path := range reader.surfaces.logsBelow(reader.surfaces.logs(), r.follow, reader.files.list) {
@@ -329,6 +330,7 @@ func (r *repositoryRefs) compareOwn(reader *refObserver) []refChange {
 // there, and the own files of each checkout whose folder lies there. The first
 // comparison of shared files is the starting point and reports nothing.
 func (r *repositoryRefs) compare(path string) []refChange {
+	r.dropGoneFolders(path)
 	paths := r.files.known(path)
 	for _, file := range r.surfaces.below(path, r.follow, r.files.list) {
 		paths[file] = struct{}{}

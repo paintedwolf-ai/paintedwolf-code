@@ -270,6 +270,22 @@ func (r *repositoryRefs) releaseFolderLocked(folder string, cost int) {
 	r.watches.budget.Give(cost)
 }
 
+// dropGoneFolders releases registrations for folders under root that are
+// confirmed gone, before new folders are taken. Folders that cannot be read
+// stay registered.
+func (r *repositoryRefs) dropGoneFolders(root string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for folder, cost := range r.folders {
+		if pathWithin(root, folder) && !isFolder(folder) {
+			r.releaseFolderLocked(folder, cost)
+		}
+	}
+	maps.DeleteFunc(r.refused, func(folder string, _ struct{}) bool {
+		return pathWithin(root, folder) && !isFolder(folder)
+	})
+}
+
 func (r *repositoryRefs) dropGoneRefusals() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
