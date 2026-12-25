@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 from ci_policy import hosted_schedule
-from ci_policy.timings import row_key
+from ci_policy.timings import package_measure, row_key
 from ci_policy.native_admission import admission_runs
 from ci_policy.native_impact import DEPENDENCIES as NATIVE_DEPENDENCIES
 from verification_plan import (EVERY_SUITE, catalog, expand, needs_declared_input,
@@ -322,7 +322,7 @@ def matrix(profile, suite="all", scope=None, platform=False, timings=None):
                 needs = {name: used or name != "runtime_engines" and early[name] for name, used in needs.items()}
         ci_input_profile = "verification" if needs.pop("python_suites", False) else "go-tests"
         for index in range(1, count + 1):
-            result.append({"lane": name, "packages": shares[index - 1],
+            result.append({"lane": name, "packages": shares[index - 1], "package_timings": package_measure(lane),
                            "timing_row": row_key(name, f"{index}/{count}" if count > 1 else ""),
                            "shard": f"{index}/{count}" if count > 1 else "",
                            "minutes": lane["minutes"], "step_minutes": lane["minutes"] + 1, "job_minutes": lane["minutes"] + 30,

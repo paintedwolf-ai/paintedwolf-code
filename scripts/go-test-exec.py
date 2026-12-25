@@ -133,9 +133,14 @@ def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit
         if report_at is not None and time.monotonic() >= report_at:
             os.kill(pid, signal.SIGUSR1)
             report_at = None
-        if monitor and monitor.sample():
-            # The PID was forked above and has not been reaped, so it cannot have been reused.
-            os.kill(pid, signal.SIGKILL)
+        for over in monitor.sample() if monitor else ():
+            if over == pid:
+                # The PID was forked above and has not been reaped, so it cannot have been reused.
+                os.kill(pid, signal.SIGKILL)
+            else:
+                # The test that waits for this process fails and names itself.
+                held = os.fstat(owner.fileno())
+                custody.signal_holder(over, custody.birth(over), owner.name, (held.st_dev, held.st_ino), signal.SIGKILL)
         finished, code, usage = os.wait4(pid, os.WNOHANG)
         if finished:
             status, running = code, False

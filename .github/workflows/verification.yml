@@ -43,7 +43,8 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       max-parallel: ${{ steps.plan.outputs.max-parallel }}
-      package-timings: ${{ steps.plan.outputs.package-timings }}
+      packages: ${{ steps.plan.outputs.packages }}
+      race_packages: ${{ steps.plan.outputs.race_packages }}
       change-base: ${{ steps.plan.outputs.change-base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,7 +73,8 @@ jobs:
           if [[ "$PLATFORM" == true ]]; then args+=(--platform); fi
           python3 scripts/ci_verification.py timings > "$RUNNER_TEMP/timings.json"
           args+=(--timings "$RUNNER_TEMP/timings.json")
-          echo "package-timings=$(jq -c '.packages // {}' "$RUNNER_TEMP/timings.json")" >> "$GITHUB_OUTPUT"
+          jq -r 'to_entries[] | select(.key == "packages" or .key == "race_packages") | "\(.key)=\(.value | tojson)"' \
+            "$RUNNER_TEMP/timings.json" >> "$GITHUB_OUTPUT"
           if [[ "$PROFILE" == fast && "$GITHUB_EVENT_NAME" == pull_request ]]; then
             PYTHONPATH=scripts python3 -m ci_policy.admission_metadata
           fi
@@ -205,7 +207,7 @@ jobs:
           LYCAON_BROWSER_REQUIRED: ${{ matrix.managed_browser && '1' || '' }}
           # Admission runs with loopback networking only, where the runner can isolate it.
           OFFLINE: ${{ (inputs.profile == 'fast' || inputs.profile == 'integration') && runner.os == 'Linux' }}
-          PW_CI_PACKAGE_TIMINGS: ${{ needs.plan.outputs.package-timings }}
+          PW_CI_PACKAGE_TIMINGS: ${{ needs.plan.outputs[matrix.package_timings] }}
           # A lane sharded by its selection runs the packages its row names.
           PW_CI_SHARD_PACKAGES: ${{ toJSON(matrix.packages) }}
           PW_WEA_COVERAGE_STATE: ${{ runner.temp }}/wea-coverage
