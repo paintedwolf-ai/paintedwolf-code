@@ -87,6 +87,16 @@ func TestTempRowsFollowsTransactionAndDrops(t *testing.T) {
 			script:   "CREATE TEMP TABLE filled AS SELECT i FROM saved;\nBEGIN;\nDROP TABLE filled;\nROLLBACK;\nSELECT * FROM no_such_table;",
 			wantRows: true,
 		},
+		{
+			name:     "renamed filled table stays filled",
+			script:   "CREATE TEMP TABLE filled AS SELECT i FROM saved;\nALTER TABLE filled RENAME TO renamed;\nSELECT * FROM no_such_table;",
+			wantRows: true,
+		},
+		{
+			name:     "dropped renamed filled table leaves empty table clean",
+			script:   "CREATE TEMP TABLE filled AS SELECT i FROM saved;\nCREATE TEMP TABLE scratch(i INTEGER);\nALTER TABLE filled RENAME TO renamed;\nDROP TABLE renamed;\nSELECT * FROM no_such_table;",
+			wantRows: false,
+		},
 	}
 
 	for _, tc := range cases {

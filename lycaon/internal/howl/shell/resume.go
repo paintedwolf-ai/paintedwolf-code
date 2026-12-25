@@ -151,6 +151,16 @@ func (c *connected) noteTemp(ctx context.Context, store *workspaceStore, p *admi
 			}
 		}
 	}
+	if p.DDL && len(cur) > 0 {
+		if renamed := renamedTableTarget(p.Tokens); renamed != "" {
+			for _, name := range tempWrites {
+				if cur[name] {
+					clone()[renamed] = true
+					break
+				}
+			}
+		}
+	}
 	if p.DDL && (len(cur) > 0 || len(next) > 0) {
 		objects, err := store.userObjects(ctx, "temp")
 		if err != nil {
@@ -176,6 +186,33 @@ func (c *connected) noteTemp(ctx context.Context, store *workspaceStore, p *admi
 		store.tx.tempFilled = next
 	}
 	return nil
+}
+
+// renamedTableTarget returns the folded target table name for an
+// ALTER TABLE ... RENAME TO <name> statement, or "" otherwise.
+func renamedTableTarget(toks []string) string {
+	if len(toks) < 6 || !strings.EqualFold(toks[0], "alter") || !strings.EqualFold(toks[1], "table") {
+		return ""
+	}
+	for i := 2; i+2 < len(toks); i++ {
+		if strings.EqualFold(toks[i], "rename") && strings.EqualFold(toks[i+1], "to") {
+			raw := toks[i+2]
+			if len(raw) >= 2 {
+				switch raw[0] {
+				case '"', '\'', '`':
+					if raw[len(raw)-1] == raw[0] {
+						raw = strings.ReplaceAll(raw[1:len(raw)-1], string([]byte{raw[0], raw[0]}), string(raw[0]))
+					}
+				case '[':
+					if raw[len(raw)-1] == ']' {
+						raw = raw[1 : len(raw)-1]
+					}
+				}
+			}
+			return admit.Fold(raw)
+		}
+	}
+	return ""
 }
 
 // lost describes what a new connection would be without.
