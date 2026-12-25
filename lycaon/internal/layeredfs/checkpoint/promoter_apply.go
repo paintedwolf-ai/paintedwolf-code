@@ -34,7 +34,6 @@ type PromotionJournalRecord struct {
 	CheckpointID        string                    `json:"checkpoint_id"`
 	PreviewID           string                    `json:"preview_id"`
 	State               PromotionState            `json:"state"`
-	RejectionReason     string                    `json:"rejection_reason,omitempty"`
 	FilePromotionStatus EffectStatus              `json:"file_promotion_status"`
 	RefImportStatus     EffectStatus              `json:"ref_import_status"`
 	ImportedRefs        map[string]string         `json:"imported_refs,omitempty"`

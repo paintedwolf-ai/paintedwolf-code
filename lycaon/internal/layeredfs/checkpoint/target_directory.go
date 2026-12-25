@@ -143,7 +143,7 @@ type promotionTargets struct {
 	store           *Store
 	roots           map[string]string
 	recordPostimage func(layeredfs.QualifiedPath, *os.File) error
-	ops             *SourceOps
+	observe         operationObserver
 	// folding replaces the probe of how a folder's volume compares names.
 	folding func(dir string) (folding layeredfs.NameFolding, known bool)
 
