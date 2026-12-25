@@ -5839,22 +5839,6 @@ CREATE TABLE worker_round_openings (
 
 CREATE INDEX idx_worker_round_openings_message ON worker_round_openings(worker_id, seq, round);
 
--- A message that could not be shown whole to its recipient session.
-CREATE TABLE worker_message_blocks (
-    worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
-    seq INTEGER NOT NULL CHECK (seq > 0),
-    reader_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    reason TEXT NOT NULL CHECK (reason IN (
-        -- values:internal/workerrecords.BlockReason
-        'screened'
-    )),
-    at TEXT NOT NULL CHECK (at != ''),
-    PRIMARY KEY (worker_id, seq, reader_session_id),
-    FOREIGN KEY (worker_id, seq) REFERENCES worker_messages(worker_id, seq) ON DELETE CASCADE
-) STRICT, WITHOUT ROWID;
-
-CREATE INDEX idx_worker_message_blocks_reader ON worker_message_blocks(reader_session_id, worker_id, seq);
-
 -- Every stop asked for a job that had not ended. A second stop is another row;
 -- one that repeats keeps its id and its first row.
 CREATE TABLE worker_stops (

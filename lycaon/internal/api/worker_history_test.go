@@ -609,21 +609,16 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 	}
 	assertWireMatchesStore("after read seq 1")
 
-	// 3. Mid-round instruction seq 2 arrives, then is blocked by screening.
-	blockedMsg, err := env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "i13-msg2"}, created.WorkerID, workerrecords.MessageSpec{
-		Body: "Secret-bearing instruction",
+	// 3. Mid-round instruction seq 2 arrives unread.
+	_, err = env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "i13-msg2"}, created.WorkerID, workerrecords.MessageSpec{
+		Body: "Follow-up instruction",
 	})
 	testutil.FailErr(t, "append msg 2", err)
 	rev3 := boardRow().MessageHistoryRevision
 	if rev3 <= rev2 {
 		t.Fatalf("arrival msg 2 did not advance revision: %d -> %d", rev2, rev3)
 	}
-	testutil.FailErr(t, "block msg 2", env.records.Messages.RecordBlock(ctx, child, created.WorkerID, blockedMsg.Seq, workerrecords.BlockReasonScreened))
-	rev4 := boardRow().MessageHistoryRevision
-	if rev4 <= rev3 {
-		t.Fatalf("block did not advance revision: %d -> %d", rev3, rev4)
-	}
-	assertWireMatchesStore("after block msg 2")
+	assertWireMatchesStore("after arrival msg 2")
 
 	// 4. Mid-round instruction seq 3 arrives unread, round 1 settles, round 2 opens carrying seq 3.
 	carriedMsg, err := env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "i13-msg3"}, created.WorkerID, workerrecords.MessageSpec{
@@ -710,10 +705,6 @@ func assertWorkerHistoryWireMatchesStore(t *testing.T, env *workerHistoryTestEnv
 	testutil.FailErr(t, step+" coord reads", err)
 	workerReads, err := env.records.Messages.Reads(ctx, coord, workerID, env.childID)
 	testutil.FailErr(t, step+" worker reads", err)
-	coordBlocks, err := env.records.Messages.Blocks(ctx, coord, workerID, env.sessionID)
-	testutil.FailErr(t, step+" coord blocks", err)
-	workerBlocks, err := env.records.Messages.Blocks(ctx, coord, workerID, env.childID)
-	testutil.FailErr(t, step+" worker blocks", err)
 	openings, err := env.records.Messages.LatestRoundOpenings(ctx, coord, workerID)
 	testutil.FailErr(t, step+" round openings", err)
 	replyReqs, err := db.New(env.sqlDB).ListWorkerReplyRequestsRange(ctx, db.ListWorkerReplyRequestsRangeParams{WorkerID: workerID, MaxSeq: math.MaxInt64})
@@ -727,20 +718,16 @@ func assertWorkerHistoryWireMatchesStore(t *testing.T, env *workerHistoryTestEnv
 		if m.Read != (m.ReadAt != "") {
 			t.Fatalf("%s: seq %d read=%v read_at=%q must agree", step, m.Seq, m.Read, m.ReadAt)
 		}
-		reads, blocks := coordReads, coordBlocks
+		reads := coordReads
 		if m.SenderRole == wire.WorkerMessageSenderCoordinator {
-			reads, blocks = workerReads, workerBlocks
+			reads = workerReads
 		}
 		if r, ok := reads[seq]; ok {
-			if !m.Read || m.ReadState != wire.WorkerMessageReadStateRead || m.ReadAt != r.ReadAt || m.BlockedReason != "" {
+			if !m.Read || m.ReadState != wire.WorkerMessageReadStateRead || m.ReadAt != r.ReadAt {
 				t.Fatalf("%s: seq %d read mismatch: wire=%+v store=%+v", step, m.Seq, m, r)
 			}
-		} else if b, ok := blocks[seq]; ok {
-			if m.Read || m.ReadState != wire.WorkerMessageReadStateBlocked || m.ReadAt != "" || m.BlockedReason != wire.WorkerMessageBlockReason(b.Reason) {
-				t.Fatalf("%s: seq %d block mismatch: wire=%+v store=%+v", step, m.Seq, m, b)
-			}
 		} else {
-			if m.Read || m.ReadState != wire.WorkerMessageReadStateUnread || m.ReadAt != "" || m.BlockedReason != "" {
+			if m.Read || m.ReadState != wire.WorkerMessageReadStateUnread || m.ReadAt != "" {
 				t.Fatalf("%s: seq %d unread mismatch: wire=%+v", step, m.Seq, m)
 			}
 		}

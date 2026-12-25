@@ -774,12 +774,6 @@ components:
       enum:
       - read
       - unread
-      - blocked
-    WorkerMessageBlockReason:
-      type: string
-      description: Why a message could not be shown whole to its recipient.
-      enum:
-      - screened
     WorkerReplyState:
       type: string
       description: Lifecycle state of a message's reply request.
@@ -919,9 +913,6 @@ components:
           type: string
           format: date-time
           description: When the recipient's model read the complete body; absent until read.
-        blocked_reason:
-          $ref: worker.yaml#/components/schemas/WorkerMessageBlockReason
-          description: Why the message could not be shown whole when read_state is blocked.
         created_at:
           x-go-type: "string"
           type: string

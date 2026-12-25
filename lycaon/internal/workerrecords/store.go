@@ -87,7 +87,6 @@ var (
 	ErrMessageNotFound     = errors.New("message not found")
 	ErrNotRecipient        = errors.New("reader session is not the message recipient")
 	ErrInvalidRead         = errors.New("read requires a valid message identity and source")
-	ErrInvalidBlock        = errors.New("block requires a valid message identity and reason")
 	ErrNoRunningRound      = errors.New("worker has no running round to instruct")
 	ErrInvalidProfile      = errors.New("worker agent and scope mode must both be set")
 	ErrResultNotFound      = errors.New("result not found")

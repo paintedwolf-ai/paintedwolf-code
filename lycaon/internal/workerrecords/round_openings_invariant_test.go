@@ -123,7 +123,6 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 	rng := rand.New(rand.NewPCG(20261221, 9001))
 	var (
 		allSent             []int64
-		blockedSeqs         = map[int64]bool{}
 		answeredOpeningSeen = map[int64]int{}
 		nextJobNum          = 2
 		roundActive         = true
@@ -150,19 +149,13 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 		roundActive = true
 	}
 
-	// Send an initial burst that overflows MaxFrameInstructionBytes (> 16 KiB)
-	// plus one blocked instruction.
+	// Send an initial burst that overflows MaxFrameInstructionBytes (> 16 KiB).
 	for i := range 6 {
 		body := strings.Repeat(fmt.Sprintf("%d", i), 4000) // 4000 bytes each -> 4 fit in 16 KiB
 		m, err := f.store.AppendMessage(t.Context(), f.coord, nextOp("burst"), w.WorkerID, workerrecords.MessageSpec{Body: body})
 		testutil.FailErr(t, "append burst", err)
 		allSent = append(allSent, m.Seq)
 	}
-	blk, err := f.store.AppendMessage(t.Context(), f.coord, nextOp("blk"), w.WorkerID, workerrecords.MessageSpec{Body: "screened body"})
-	testutil.FailErr(t, "append blocked", err)
-	testutil.FailErr(t, "record block", f.store.Messages.RecordBlock(t.Context(), child, w.WorkerID, blk.Seq, workerrecords.BlockReasonScreened))
-	allSent = append(allSent, blk.Seq)
-	blockedSeqs[blk.Seq] = true
 
 	// Run 20 generated rounds with random cancels (no answered request) and
 	// deliveries on first request (opening set shown, overflow left for later).
@@ -181,11 +174,6 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 		testutil.FailErr(t, "frame", err)
 		if !ok {
 			t.Fatalf("step %d: missing active frame", step)
-		}
-		for _, inst := range frame.Instructions {
-			if blockedSeqs[inst.Seq] {
-				t.Fatalf("step %d: unshowable seq %d appeared in round %d opening", step, inst.Seq, frame.Ordinal)
-			}
 		}
 
 		// 1 in 3 rounds is canceled before any request is answered.
@@ -220,12 +208,6 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 			outSet[m.Seq] = true
 		}
 		for _, seq := range allSent {
-			if blockedSeqs[seq] {
-				if outSet[seq] {
-					t.Fatalf("blocked seq %d reported outstanding", seq)
-				}
-				continue
-			}
 			_, isRead := reads[seq]
 			if !isRead && !outSet[seq] {
 				t.Fatalf("I6 violated: seq %d is neither read nor outstanding", seq)

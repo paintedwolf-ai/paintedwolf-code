@@ -69,8 +69,10 @@ export function WorkerHistorySection(props: {
   const repliesWaiting = () => boardWorker()?.replies_waiting ?? 0;
   const messageHistoryRevision = () => boardWorker()?.message_history_revision ?? 0;
 
-  // The part of the history whose last request failed; what was loaded before stays.
-  const [failed, setFailed] = createSignal<"latest" | "earlier">();
+  // Each request tracks its own error independently so loading earlier pages
+  // never hides a failed newest-page refresh, and vice versa.
+  const [latestFailed, setLatestFailed] = createSignal(false);
+  const [earlierFailed, setEarlierFailed] = createSignal(false);
   const [retries, setRetries] = createSignal(0);
 
   const refreshKey = createMemo(() => {
@@ -116,6 +118,8 @@ export function WorkerHistorySection(props: {
       historyGeneration += 1;
       earlierRequestSeq += 1;
       setLoadingEarlier(false);
+      setLatestFailed(false);
+      setEarlierFailed(false);
       setRounds([]);
       props.onRoundsChange?.([]);
       props.onBriefChange?.(undefined);
@@ -125,7 +129,7 @@ export function WorkerHistorySection(props: {
       setExpandedSummaries({});
     }
     const controller = new AbortController();
-    setFailed(undefined);
+    setLatestFailed(false);
     setLoading(true);
     void client
       .getWorkerHistory(
@@ -141,6 +145,7 @@ export function WorkerHistorySection(props: {
           historyGeneration += 1;
           earlierRequestSeq += 1;
           setLoadingEarlier(false);
+          setEarlierFailed(false);
         }
         appliedRevision = revision;
         appliedRounds = true;
@@ -161,7 +166,7 @@ export function WorkerHistorySection(props: {
         }
       })
       .catch(() => {
-        if (!controller.signal.aborted && targetKey === appliedTarget) setFailed("latest");
+        if (!controller.signal.aborted && targetKey === appliedTarget) setLatestFailed(true);
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -186,7 +191,7 @@ export function WorkerHistorySection(props: {
     const reqSeq = ++earlierRequestSeq;
     const reqBefore = (before() ?? 0) > 0 ? before() : undefined;
     const reqBeforeRound = (beforeRound() ?? 0) > 0 ? beforeRound() : undefined;
-    setFailed(undefined);
+    setEarlierFailed(false);
     setLoadingEarlier(true);
     try {
       const page = await client.getWorkerHistory(pid, {
@@ -210,7 +215,7 @@ export function WorkerHistorySection(props: {
         setBefore(page.before);
       }
     } catch {
-      if (reqSeq === earlierRequestSeq) setFailed("earlier");
+      if (reqSeq === earlierRequestSeq) setEarlierFailed(true);
     } finally {
       if (reqSeq === earlierRequestSeq) setLoadingEarlier(false);
     }
@@ -246,7 +251,7 @@ export function WorkerHistorySection(props: {
   }, { schedule: true });
 
   const isEmpty = () => rounds().length === 0 && messages().length === 0 && !loading();
-  const visible = () => loading() || Boolean(failed()) || !isEmpty() || Boolean(props.focusTarget?.());
+  const visible = () => loading() || latestFailed() || earlierFailed() || !isEmpty() || Boolean(props.focusTarget?.());
 
   return (
     <Show when={visible()}>
@@ -263,7 +268,7 @@ export function WorkerHistorySection(props: {
         }}
         onSelect={props.onSelect}
       >
-      <Show when={failed() === "latest"}>
+      <Show when={latestFailed()}>
         <p class="den-worker-transcript-empty den-worker-transcript-empty--inline" role="alert" data-testid="worker-history-load-failed">
           The history could not be loaded.
         </p>
@@ -271,8 +276,8 @@ export function WorkerHistorySection(props: {
           Try again
         </button>
       </Show>
-      <Show when={failed() === "earlier"}>
-        <p class="den-worker-transcript-empty den-worker-transcript-empty--inline" role="alert" data-testid="worker-history-load-failed">
+      <Show when={earlierFailed()}>
+        <p class="den-worker-transcript-empty den-worker-transcript-empty--inline" role="alert" data-testid="worker-history-earlier-load-failed">
           Earlier history could not be loaded.
         </p>
       </Show>
@@ -290,7 +295,7 @@ export function WorkerHistorySection(props: {
       <Show
         when={!isEmpty()}
         fallback={
-          <Show when={failed() !== "latest"}>
+          <Show when={!latestFailed()}>
             <p class="den-worker-transcript-empty den-worker-transcript-empty--inline">No rounds or messages recorded yet.</p>
           </Show>
         }

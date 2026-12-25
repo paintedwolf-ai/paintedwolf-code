@@ -277,9 +277,10 @@ func fenceJobTx(ctx context.Context, queries *db.Queries, jobID, at string) (boo
 }
 
 // requestWorkerStopByJob handles a stop that raced with the settlement of
-// jobID. If jobID admitted a next round, the stop is recorded for the worker's
-// unsettled round, whose job ID it returns. Otherwise raced is false and
-// nothing is recorded.
+// jobID. Following next_round from jobID via ObservedWorkerRoundReach in the
+// same transaction as recording the stop, it stops the worker's unsettled
+// round only when jobID's settlement chain actually reaches that round.
+// Otherwise raced is false and nothing is recorded.
 func requestWorkerStopByJob(ctx context.Context, q *SQLQueue, jobID string, stop workerrecords.Stop) (unsettledJobID string, raced bool, err error) {
 	err = q.Branches.retryOnFullDisk(func() error {
 		return q.store.inTx(ctx, func(queries *db.Queries, _ *sql.Tx) error {
@@ -293,7 +294,16 @@ func requestWorkerStopByJob(ctx context.Context, q *SQLQueue, jobID string, stop
 			if !round.NextRound.Valid {
 				return nil
 			}
-			raced = true
+			reach, err := queries.ObservedWorkerRoundReach(ctx, db.ObservedWorkerRoundReachParams{
+				WorkerID: round.WorkerID,
+				Observed: round.Ordinal,
+			})
+			if err != nil {
+				return err
+			}
+			if reach.Live == 0 || reach.Reached != reach.Live {
+				return nil
+			}
 			unsettled, err := queries.GetUnsettledWorkerRound(ctx, round.WorkerID)
 			if db.IsNoRows(err) {
 				return nil
@@ -301,6 +311,10 @@ func requestWorkerStopByJob(ctx context.Context, q *SQLQueue, jobID string, stop
 			if err != nil {
 				return err
 			}
+			if unsettled.Ordinal != reach.Live {
+				return nil
+			}
+			raced = true
 			unsettledJobID = unsettled.JobID
 			_, err = workerrecords.RecordStopTx(ctx, queries, unsettled.JobID, stop, timelayout.Format(time.Now().UTC()))
 			return err

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
 type barrierWorkspaces struct {
@@ -486,4 +487,34 @@ func TestAGivenUpLaneAndTheCleanUpDoNotWaitForEachOther(t *testing.T) {
 	}
 	_, err = os.Lstat(f.siblingRoot)
 	testutil.FailErr(t, "find the sibling's branch", err)
+}
+
+// A failed SaveBranchSourceSnapshot during switchLane releases its preparation
+// hold before evicting the unused branch, so it never deadlocks waiting on
+// itself and leaves no tree behind.
+func TestSwitchLaneFailedSnapshotWriteDoesNotDeadlockAndEvicts(t *testing.T) {
+	f := newRealReconcileFixture(t)
+	createdRoot := ""
+	f.ws.onCreated = func(_ string, binding *workspace.Binding) error {
+		createdRoot = binding.Root
+		return nil
+	}
+	snapErr := errors.New("disk full writing source snapshot")
+	f.lanes.saveSnapshot = func(string, *workspacebaseline.SourceSnapshot) error {
+		return snapErr
+	}
+
+	_, err := f.lanes.Admit(t.Context(), Request{
+		Actor: f.actor, Op: workerrecords.Op{ID: "admit-snap-fail"}, WorkerID: f.workerID,
+		Facts: Facts{Write: true}, Roots: f.roots, ActiveRootID: projectroot.SingleRootID,
+	})
+	if !errors.Is(err, snapErr) {
+		t.Fatalf("admit with failing snapshot = %v, want %v", err, snapErr)
+	}
+	if createdRoot == "" {
+		t.Fatal("branch was not created before snapshot failure")
+	}
+	if _, statErr := os.Lstat(createdRoot); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("unused branch tree %s was not evicted: %v", createdRoot, statErr)
+	}
 }

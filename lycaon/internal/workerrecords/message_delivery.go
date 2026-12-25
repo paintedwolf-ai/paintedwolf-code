@@ -40,17 +40,6 @@ func (r ReadSource) valid() bool {
 	return r == ReadSourcePresented || r == ReadSourceQuery
 }
 
-// BlockReason records why a message could not be shown whole to its recipient.
-type BlockReason string
-
-const (
-	BlockReasonScreened BlockReason = "screened"
-)
-
-func (b BlockReason) valid() bool {
-	return b == BlockReasonScreened
-}
-
 // MessageRead is one recorded read fact for a message by its recipient session.
 type MessageRead struct {
 	WorkerID        string     `json:"worker_id"`
@@ -59,16 +48,6 @@ type MessageRead struct {
 	ReadAt          string     `json:"read_at"`
 	Source          ReadSource `json:"source"`
 	Ref             string     `json:"ref,omitempty"`
-}
-
-// MessageBlock is one recorded block fact for a message that could not be shown
-// whole to its recipient session.
-type MessageBlock struct {
-	WorkerID        string      `json:"worker_id"`
-	Seq             int64       `json:"seq"`
-	ReaderSessionID string      `json:"reader_session_id"`
-	Reason          BlockReason `json:"reason"`
-	At              string      `json:"at"`
 }
 
 // OutstandingPage is a bounded slice of outstanding messages for one recipient.
@@ -322,51 +301,6 @@ func (m *Messages) RecordReads(ctx context.Context, actor Actor, refs []MessageR
 	return inserted, nil
 }
 
-// RecordBlock records that a message could not be shown whole to the actor's
-// session. The message must exist and be addressed to the actor's side.
-func (m *Messages) RecordBlock(ctx context.Context, actor Actor, workerID string, seq int64, reason BlockReason) error {
-	if err := actor.check(); err != nil {
-		return err
-	}
-	if seq <= 0 || !reason.valid() {
-		return ErrInvalidBlock
-	}
-	tx, err := m.handle.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	q := m.q.WithTx(tx)
-	w, sd, err := loadWorker(ctx, q, actor, workerID)
-	if err != nil {
-		return err
-	}
-	expected := RoleWorker
-	if sd == sideCoordinator {
-		expected = RoleCoordinator
-	}
-	msg, err := q.GetWorkerMessageBySeq(ctx, db.GetWorkerMessageBySeqParams{WorkerID: w.ID, Seq: seq})
-	if db.IsNoRows(err) {
-		return ErrMessageNotFound
-	}
-	if err != nil {
-		return err
-	}
-	if msg.RecipientRole != string(expected) {
-		return ErrNotRecipient
-	}
-	if _, err := q.InsertWorkerMessageBlock(ctx, db.InsertWorkerMessageBlockParams{
-		WorkerID:        w.ID,
-		Seq:             seq,
-		ReaderSessionID: actor.SessionID,
-		Reason:          string(reason),
-		At:              m.stamp(),
-	}); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 // History reads a worker's messages before a sequence, newest first. Reading
 // history never changes what counts as delivered.
 func (m *Messages) History(ctx context.Context, actor Actor, workerID string, beforeSeq int64, limit int) ([]Message, error) {
@@ -530,39 +464,6 @@ func (m *Messages) Reads(ctx context.Context, actor Actor, workerID, readerSessi
 			ReadAt:          r.ReadAt,
 			Source:          ReadSource(r.Source),
 			Ref:             r.Ref,
-		}
-	}
-	return out, nil
-}
-
-// Blocks returns recorded blocks for a worker's messages by
-// readerSessionID, keyed by message sequence number.
-func (m *Messages) Blocks(ctx context.Context, actor Actor, workerID, readerSessionID string) (map[int64]MessageBlock, error) {
-	if err := actor.check(); err != nil {
-		return nil, err
-	}
-	w, _, err := loadWorker(ctx, m.q, actor, workerID)
-	if err != nil {
-		return nil, err
-	}
-	readerSessionID = strings.TrimSpace(readerSessionID)
-	if readerSessionID == "" {
-		return map[int64]MessageBlock{}, nil
-	}
-	rows, err := m.q.ListWorkerMessageBlocksByReader(ctx, db.ListWorkerMessageBlocksByReaderParams{
-		WorkerID: w.ID, ReaderSessionID: readerSessionID,
-	})
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[int64]MessageBlock, len(rows))
-	for _, r := range rows {
-		out[r.Seq] = MessageBlock{
-			WorkerID:        r.WorkerID,
-			Seq:             r.Seq,
-			ReaderSessionID: r.ReaderSessionID,
-			Reason:          BlockReason(r.Reason),
-			At:              r.At,
 		}
 	}
 	return out, nil

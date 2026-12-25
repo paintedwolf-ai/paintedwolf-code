@@ -98,10 +98,9 @@ describe("WorkerHistorySection", () => {
             seq: 1,
             sender_role: "coordinator",
             round_ordinal: 1,
-            body: "Screened note before start.",
+            body: "Earlier note before start.",
             read: false,
-            read_state: "blocked",
-            blocked_reason: "screened",
+            read_state: "unread",
             created_at: "2026-11-15T01:00:00Z",
           },
         ],
@@ -168,7 +167,6 @@ describe("WorkerHistorySection", () => {
       .getAllByTestId("worker-history-message")
       .map((el) => Number(el.getAttribute("data-message-seq")));
     expect(seqOrder).toEqual([1, 2, 3]);
-    expect(screen.getByText("Could not be shown")).toBeTruthy();
     expect(screen.getByText("Shelved · superseded by round 2")).toBeTruthy();
     expect(screen.queryByTestId("worker-history-load-more")).toBeNull();
   });
@@ -907,5 +905,88 @@ describe("WorkerHistorySection", () => {
       );
       view.unmount();
     }
+  });
+
+  it("keeps the latest-page error and Try again button when Load earlier runs, and keeps the earlier-page error when latest refreshes", async () => {
+    const page2: WorkerHistoryResponse = {
+      worker_id: "rec-1",
+      name: "reviewer-alpha",
+      agent_type: "reviewer",
+      state: "working",
+      before: 2,
+      messages: [
+        {
+          seq: 2,
+          sender_role: "coordinator",
+          round_ordinal: 2,
+          body: "Latest message.",
+          read: false,
+          read_state: "unread",
+          created_at: "2026-11-15T01:04:00Z",
+        },
+      ],
+      rounds: [],
+    };
+    const page1: WorkerHistoryResponse = {
+      worker_id: "rec-1",
+      name: "reviewer-alpha",
+      agent_type: "reviewer",
+      state: "working",
+      messages: [
+        {
+          seq: 1,
+          sender_role: "coordinator",
+          round_ordinal: 1,
+          body: "Earlier message.",
+          read: true,
+          read_state: "read",
+          read_at: "2026-11-15T01:01:00Z",
+          created_at: "2026-11-15T01:00:00Z",
+        },
+      ],
+      rounds: [],
+    };
+
+    // Order 1: latest refresh fails, then Load earlier succeeds -> latest error & Try again remain.
+    const getWorkerHistory1 = vi
+      .fn()
+      .mockResolvedValueOnce(page2)
+      .mockRejectedValueOnce(new Error("latest refresh failed"))
+      .mockResolvedValueOnce(page1);
+    setLycaonClientForTest({ getWorkerHistory: getWorkerHistory1 } as never);
+    const [worker1, setWorker1] = createSignal<WorkerTask>({ ...activeWorker, status: "running" });
+    const view1 = render(() => <WorkerHistorySection worker={worker1} onSelect={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(1));
+    // Trigger latest refresh failure by changing status (same revision -> keeps pagination).
+    setWorker1({ ...activeWorker, status: "complete" });
+    await waitFor(() => expect(screen.getByText("The history could not be loaded.")).toBeTruthy());
+    expect(screen.getByText("Try again")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("worker-history-load-more"));
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(2));
+    // Latest error and Try again must still be shown.
+    expect(screen.getByText("The history could not be loaded.")).toBeTruthy();
+    expect(screen.getByText("Try again")).toBeTruthy();
+    view1.unmount();
+
+    // Order 2: Load earlier fails, then latest refresh succeeds (same revision) -> earlier error remains.
+    const getWorkerHistory2 = vi
+      .fn()
+      .mockResolvedValueOnce(page2)
+      .mockRejectedValueOnce(new Error("earlier page failed"))
+      .mockResolvedValueOnce(page2);
+    setLycaonClientForTest({ getWorkerHistory: getWorkerHistory2 } as never);
+    const [worker2, setWorker2] = createSignal<WorkerTask>({ ...activeWorker, status: "running" });
+    const view2 = render(() => <WorkerHistorySection worker={worker2} onSelect={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("worker-history-load-more"));
+    await waitFor(() => expect(screen.getByText("Earlier history could not be loaded.")).toBeTruthy());
+
+    setWorker2({ ...activeWorker, status: "complete" });
+    await waitFor(() => expect(getWorkerHistory2).toHaveBeenCalledTimes(3));
+    expect(screen.getByText("Earlier history could not be loaded.")).toBeTruthy();
+    view2.unmount();
   });
 });

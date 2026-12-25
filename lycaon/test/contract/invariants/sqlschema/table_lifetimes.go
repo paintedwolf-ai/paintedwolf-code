@@ -237,7 +237,6 @@ var tableLifetimes = map[string]tableLifetime{
 	"worker_message_reads":            cascadeOwnedBy("workers"),
 	"worker_round_openings":           cascadeOwnedBy("workers"),
 	"worker_stops":                    cascadeOwnedBy("worker_jobs"),
-	"worker_message_blocks":           cascadeOwnedBy("workers"),
 	"worker_result_dispositions":      cascadeOwnedBy("workers"),
 	"worker_workspace_preparations":   cascadeOwnedBy("workers"),
 	"worker_attempts":                 cascadeOwnedBy("worker_jobs"),

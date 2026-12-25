@@ -597,7 +597,6 @@ type settlementInstructionCase struct {
 	legStatus       string
 	sendInstruction bool
 	instructionBody string
-	blockIt         bool
 	cancelRequested bool
 	refusal         api.WorkerRoundNextRefused
 	wantNextRound   int64
@@ -679,13 +678,6 @@ func TestSettlementWithOutstandingInstructionsTable(t *testing.T) {
 			wantOutstanding: true,
 		},
 		{
-			name:            "blocked message is not outstanding and starts nothing (I15)",
-			legStatus:       "complete",
-			sendInstruction: true,
-			blockIt:         true,
-			wantNextRound:   0,
-		},
-		{
 			name:            "max-size instruction fits opening and starts round (I15)",
 			legStatus:       "complete",
 			sendInstruction: true,
@@ -726,9 +718,6 @@ func runSettlementInstructionCase(t *testing.T, tc settlementInstructionCase) {
 		})
 		testutil.FailErr(t, "append instruction", err)
 		sentSeq = m.Seq
-		if tc.blockIt {
-			testutil.FailErr(t, "block instruction", f.records.Messages.RecordBlock(t.Context(), f.child, f.worker.WorkerID, sentSeq, workerrecords.BlockReasonScreened))
-		}
 	}
 	if tc.cancelRequested {
 		now := timelayout.Format(time.Now().UTC())

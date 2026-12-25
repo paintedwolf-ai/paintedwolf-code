@@ -57,6 +57,7 @@ type Service struct {
 	// afterBranchCreated is an optional test hook invoked after workspace
 	// branch creation returns and before durable preparation is recorded.
 	afterBranchCreated func(viewID, root string)
+	saveSnapshot       func(branchRoot string, snap *workspacebaseline.SourceSnapshot) error
 }
 
 // New returns a lane service.
@@ -192,11 +193,14 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	}
 	generation := previous.Generation + 1
 	viewID := laneViewID(req.WorkerID, generation)
-	releasePrep, err := workspace.AcquireBranchPreparation(ctx, viewID)
+	prep, err := workspace.BeginBranchPreparation(ctx, viewID)
 	if err != nil {
 		return Binding{}, fmt.Errorf("prepare lane generation %d: %w", generation, err)
 	}
-	defer releasePrep()
+	defer prep.Release()
+	abandon := func(root string) {
+		prep.Discard(func() { s.evict(ctx, root) })
+	}
 	var snap *workspacebaseline.SourceSnapshot
 	if sel.FromCheckpoint == "" && s.snapshotter != nil && strings.TrimSpace(req.ProjectID) != "" {
 		snap, err = s.snapshotter(ctx, req.ProjectID)
@@ -216,29 +220,31 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	if binding == nil || strings.TrimSpace(binding.Root) == "" {
 		return Binding{}, fmt.Errorf("prepare lane generation %d: no branch root", generation)
 	}
-	if err := workspacebaseline.SaveBranchSourceSnapshot(binding.Root, snap); err != nil {
-		_ = s.workspaces.EvictWorkerBranch(context.WithoutCancel(ctx), binding.Root)
+	saveSnap := s.saveSnapshot
+	if saveSnap == nil {
+		saveSnap = workspacebaseline.SaveBranchSourceSnapshot
+	}
+	if err := saveSnap(binding.Root, snap); err != nil {
+		abandon(binding.Root)
 		return Binding{}, fmt.Errorf("prepare lane generation %d persist snapshot: %w", generation, err)
 	}
 	if s.afterBranchCreated != nil {
 		s.afterBranchCreated(viewID, binding.Root)
 	}
-	// A branch is given back before it is evicted: an eviction waits for its preparation to end.
 	if closed, err := s.isClosed(ctx, req.Actor, req.WorkerID); err != nil {
-		releasePrep()
-		s.evict(ctx, binding.Root)
+		abandon(binding.Root)
 		return Binding{}, err
 	} else if closed {
-		releasePrep()
-		s.evict(ctx, binding.Root)
+		abandon(binding.Root)
 		return Binding{}, ErrClosed
 	}
 	if _, err := s.records.RecordPreparation(ctx, req.Actor, req.Op, req.WorkerID, workerrecords.Preparation{
 		SourceResultID: source, PreparationRef: binding.Root, BindingGeneration: generation,
 	}); err != nil {
+		abandon(binding.Root)
 		return Binding{}, err
 	}
-	releasePrep()
+	prep.Release()
 	if hadLane && previous.Root != "" && previous.Root != binding.Root {
 		s.evict(ctx, previous.Root)
 	}

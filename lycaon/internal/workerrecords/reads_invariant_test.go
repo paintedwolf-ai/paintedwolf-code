@@ -92,27 +92,26 @@ func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testin
 		t.Fatalf("exact byte bound returned %+v", fit)
 	}
 
-	// Block excludes from outstanding across all queries; a later read supersedes the block.
-	testutil.FailErr(t, "record block", f.store.Messages.RecordBlock(t.Context(), f.coord, w.WorkerID, m2.Seq, workerrecords.BlockReasonScreened))
-	coordOut, err := f.store.Messages.ListOutstanding(t.Context(), f.coord, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: workerrecords.MaxHistoryPageBytes})
-	testutil.FailErr(t, "coord outstanding after block", err)
-	unreadCount, err := f.store.Messages.UnreadCoordinatorCount(t.Context(), f.coord, w.WorkerID)
-	testutil.FailErr(t, "unread count after block", err)
-	pendingWorkers, err := f.store.Messages.PendingCoordinatorMessageWorkers(t.Context(), f.coord)
-	testutil.FailErr(t, "pending workers after block", err)
-	if len(coordOut.Messages) != 0 || unreadCount != 0 || len(pendingWorkers) != 0 {
-		t.Fatalf("blocked message still outstanding: list=%d count=%d pending=%d", len(coordOut.Messages), unreadCount, len(pendingWorkers))
-	}
+	// RecordReads marks coordinator message read and clears it from outstanding queries.
 	clock = clock.Add(time.Minute)
 	n, err = f.store.Messages.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m2.Seq}}, workerrecords.ReadSourceQuery, "cmd-1")
-	testutil.FailErr(t, "read supersedes block", err)
+	testutil.FailErr(t, "record coord read", err)
 	if n != 1 {
-		t.Fatalf("read after block inserted = %d, want 1", n)
+		t.Fatalf("coord read inserted = %d, want 1", n)
+	}
+	coordOut, err := f.store.Messages.ListOutstanding(t.Context(), f.coord, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: workerrecords.MaxHistoryPageBytes})
+	testutil.FailErr(t, "coord outstanding after read", err)
+	unreadCount, err := f.store.Messages.UnreadCoordinatorCount(t.Context(), f.coord, w.WorkerID)
+	testutil.FailErr(t, "unread count after read", err)
+	pendingWorkers, err := f.store.Messages.PendingCoordinatorMessageWorkers(t.Context(), f.coord)
+	testutil.FailErr(t, "pending workers after read", err)
+	if len(coordOut.Messages) != 0 || unreadCount != 0 || len(pendingWorkers) != 0 {
+		t.Fatalf("read message still outstanding: list=%d count=%d pending=%d", len(coordOut.Messages), unreadCount, len(pendingWorkers))
 	}
 	coordReads, err := f.store.Messages.Reads(t.Context(), f.coord, w.WorkerID, f.coord.SessionID)
 	testutil.FailErr(t, "coord reads", err)
 	if coordReads[m2.Seq].Ref != "cmd-1" {
-		t.Fatalf("read after block = %+v", coordReads[m2.Seq])
+		t.Fatalf("coord read = %+v", coordReads[m2.Seq])
 	}
 }
 
@@ -132,7 +131,6 @@ func TestMessageReadsGeneratedSequenceInvariant(t *testing.T) {
 		read    bool
 		readAt  string
 		readRef string
-		blocked bool
 	}
 	model := map[int64]*msgModel{}
 	var seqs []int64
@@ -178,20 +176,11 @@ func TestMessageReadsGeneratedSequenceInvariant(t *testing.T) {
 				m.readAt = timelayout.Format(clock)
 				m.readRef = ref
 			}
-		case 3: // block
-			seq := seqs[rng.IntN(len(seqs))]
-			m := model[seq]
-			reader := child
-			if m.toCoord {
-				reader = f.coord
-			}
-			testutil.FailErr(t, "record block", f.store.Messages.RecordBlock(t.Context(), reader, w.WorkerID, seq, workerrecords.BlockReasonScreened))
-			m.blocked = true
-		case 4: // verify agreement
+		case 3, 4: // verify agreement
 			wantCoordOut := 0
 			wantWorkerOut := 0
 			for _, m := range model {
-				if m.read || m.blocked {
+				if m.read {
 					continue
 				}
 				if m.toCoord {
@@ -251,18 +240,16 @@ func TestOutstandingLookupsUseIndexes(t *testing.T) {
 				SELECT m.id, m.seq FROM worker_messages m
 				WHERE m.worker_id = ? AND m.recipient_role = ?
 				  AND NOT EXISTS (SELECT 1 FROM worker_message_reads r WHERE r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?)
-				  AND NOT EXISTS (SELECT 1 FROM worker_message_blocks b WHERE b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?)
 				ORDER BY m.seq LIMIT 10`,
-			args: []any{"w1", "worker", "child-1", "child-1"},
+			args: []any{"w1", "worker", "child-1"},
 		},
 		{
 			name: "CountUnreadCoordinatorWorkerMessages",
 			sql: `EXPLAIN QUERY PLAN
 				SELECT COUNT(*) FROM worker_messages m
 				WHERE m.worker_id = ? AND m.recipient_role = 'coordinator'
-				  AND NOT EXISTS (SELECT 1 FROM worker_message_reads r WHERE r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?)
-				  AND NOT EXISTS (SELECT 1 FROM worker_message_blocks b WHERE b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?)`,
-			args: []any{"w1", "coord", "coord"},
+				  AND NOT EXISTS (SELECT 1 FROM worker_message_reads r WHERE r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?)`,
+			args: []any{"w1", "coord"},
 		},
 		{
 			name: "ListPendingCoordinatorMessageWorkers",
@@ -271,9 +258,8 @@ func TestOutstandingLookupsUseIndexes(t *testing.T) {
 				FROM workers w JOIN worker_messages m ON m.worker_id = w.id
 				WHERE w.session_id = ? AND m.recipient_role = 'coordinator'
 				  AND NOT EXISTS (SELECT 1 FROM worker_message_reads r WHERE r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?)
-				  AND NOT EXISTS (SELECT 1 FROM worker_message_blocks b WHERE b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?)
 				GROUP BY w.id, w.name, w.created_at`,
-			args: []any{"coord", "coord", "coord"},
+			args: []any{"coord", "coord"},
 		},
 	}
 	for _, tc := range queries {
