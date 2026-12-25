@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/mcp"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/projectignore"
 	"github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/scan/hints"
@@ -125,6 +126,14 @@ func overlayLoaders(moduleRoot string) map[string]overlayLoader {
 		},
 		"source-scope.yaml": func(_ *testing.T, _, file string) error {
 			_, err := sourcescope.LoadConfig(file)
+			return err
+		},
+		settingsoverlay.BasenameRuleSettings: func(_ *testing.T, _, file string) error {
+			data, err := os.ReadFile(file)
+			if err != nil {
+				return err
+			}
+			_, err = oar.ConfiguredRuleSetBytes(&oar.RuleSet{}, data)
 			return err
 		},
 		settingsoverlay.BasenamePostures: func(_ *testing.T, projectDir, _ string) error {
