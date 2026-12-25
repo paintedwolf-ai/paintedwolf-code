@@ -18,7 +18,7 @@ import (
 
 type reaperOps struct {
 	sessionOps
-	markedProcesses  func(string) ([]osprocess.Incarnation, error)
+	markedProcesses  func(sandboxmark.Launch) ([]osprocess.Incarnation, error)
 	signalSupervisor func(osprocess.Incarnation, bool) bool
 	// supervises reports that a recorded process is a command supervisor.
 	supervises func(osprocess.Incarnation) bool

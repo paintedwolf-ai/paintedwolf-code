@@ -87,7 +87,7 @@ func resolvedDaemonPID(t *testing.T, pidPath string) int {
 func launchMarkMembers(t *testing.T, cmd *exec.Cmd) []osprocess.Incarnation {
 	t.Helper()
 	value, _ := preparedLifecycles.Load(cmd)
-	members, err := sandboxmark.Processes(filepath.Dir(value.(*preparedLifecycle).launchMark.Path()))
+	members, err := sandboxmark.Processes(value.(*preparedLifecycle).launchMark)
 	testutil.FailErr(t, "search under the launch mark", err)
 	return members
 }

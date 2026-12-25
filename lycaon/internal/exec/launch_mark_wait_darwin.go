@@ -7,6 +7,7 @@ import (
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/sandboxmark"
 )
 
 // waitWithLaunchMark reaps cmd and ends what still runs under its launch mark. It
@@ -14,7 +15,7 @@ import (
 // error.
 func waitWithLaunchMark(cmd *exec.Cmd) (ended int, stopErr, waitErr error) {
 	mark := launchMark(cmd)
-	if mark == "" || cmd.Process == nil {
+	if mark == (sandboxmark.Launch{}) || cmd.Process == nil {
 		return 0, nil, cmd.Wait()
 	}
 	if !osprocess.Exited(cmd.Process.Pid) {
@@ -29,15 +30,15 @@ func waitWithLaunchMark(cmd *exec.Cmd) (ended int, stopErr, waitErr error) {
 }
 
 // launchMark is the sandbox mark that cmd was launched with, if any.
-func launchMark(cmd *exec.Cmd) string {
+func launchMark(cmd *exec.Cmd) sandboxmark.Launch {
 	if value, ok := preparedLifecycles.Load(cmd); ok {
-		return value.(*preparedLifecycle).launchMark.Path()
+		return value.(*preparedLifecycle).launchMark
 	}
-	return ""
+	return sandboxmark.Launch{}
 }
 
 // endMarked ends what runs under mark, within the time any end has.
-func (ops reaperOps) endMarked(mark string) (int, error) {
+func (ops reaperOps) endMarked(mark sandboxmark.Launch) (int, error) {
 	killed := map[osprocess.Incarnation]bool{}
 	signal := ops.signalProcess
 	ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {

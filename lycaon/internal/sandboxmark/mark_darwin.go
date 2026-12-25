@@ -273,10 +273,10 @@ func create() (string, error) {
 	return resolved, err
 }
 
-// Processes finds what runs under a profile that holds the markers in dir. Only
+// Processes finds what runs under the profile that carries mark. Only
 // an empty answer without an error proves that nothing does.
-func Processes(dir string) ([]osprocess.Incarnation, error) {
-	return processesUnderMarks([]string{dir})
+func Processes(mark Launch) ([]osprocess.Incarnation, error) {
+	return processesUnderMarks([]string{mark.dir})
 }
 
 // AuditTokenMatchesOwner reports whether the process identified by token carries

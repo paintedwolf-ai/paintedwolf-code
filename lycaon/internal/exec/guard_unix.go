@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/exec/internal/procsignal"
 	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/sandboxmark"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
@@ -248,7 +249,7 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 // askRestLocked asks the programs that a command left to exit, once the command
 // has ended by itself. They have the time that a stop gives, as under a supervisor.
 func (g *unixGuard) askRestLocked(cmd *exec.Cmd) {
-	if g.terminated || g.supervised || g.leader.PID <= 0 || launchMark(cmd) != "" {
+	if g.terminated || g.supervised || g.leader.PID <= 0 || launchMark(cmd) != (sandboxmark.Launch{}) {
 		return // the end of a sandboxed launch is found by its mark
 	}
 	if len(g.snapshot) == 0 && g.snapshotErr == nil {

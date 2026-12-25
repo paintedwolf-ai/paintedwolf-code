@@ -397,7 +397,7 @@ print $line;
 // endMarked kills what still runs under mark, until a search finds nobody.
 func endMarked(mark sandboxmark.Launch) {
 	for {
-		running, _ := sandboxmark.Processes(mark.Path())
+		running, _ := sandboxmark.Processes(mark)
 		if len(running) == 0 {
 			return
 		}

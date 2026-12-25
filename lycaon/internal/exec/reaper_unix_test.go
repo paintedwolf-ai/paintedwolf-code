@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/sandboxmark"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
 )
@@ -168,10 +169,10 @@ func TestReaperKillsWhatRunsUnderTheSandboxMarkAndRemovesIt(t *testing.T) {
 	for _, name := range []string{"own", "foreign"} {
 		testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(mark, name), nil, 0o400))
 	}
-	var asked []string
+	var asked []sandboxmark.Launch
 	ops := defaultReaperOps()
-	ops.markedProcesses = func(dir string) ([]osprocess.Incarnation, error) {
-		asked = append(asked, dir)
+	ops.markedProcesses = func(one sandboxmark.Launch) ([]osprocess.Incarnation, error) {
+		asked = append(asked, one)
 		if !marked.Phase().MayRun() {
 			return nil, nil
 		}
@@ -179,7 +180,7 @@ func TestReaperKillsWhatRunsUnderTheSandboxMarkAndRemovesIt(t *testing.T) {
 	}
 	reapWithOps(strings.NewReader("+b"+mark+"\n+b"+mark+"\n+brelative/mark\n"), ops)
 	waitForProcessGone(t, descendant)
-	if slices.ContainsFunc(asked, func(dir string) bool { return dir != mark }) {
+	if slices.ContainsFunc(asked, func(one sandboxmark.Launch) bool { return one != sandboxmark.At(mark) }) {
 		t.Fatalf("reaper asked for marked processes under %q, want only %q", asked, mark)
 	}
 	if !osprocess.Alive(leader) {

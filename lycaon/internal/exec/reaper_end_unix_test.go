@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/exec/internal/procsignal"
 	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/sandboxmark"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -60,7 +61,7 @@ func (m *mortalProcesses) companion() reaperOps {
 		return nil
 	}
 	ops.signalSupervisor = func(inc osprocess.Incarnation, _ bool) bool { return ops.signalProcess(inc, syscall.SIGKILL) == nil }
-	ops.markedProcesses = func(string) ([]osprocess.Incarnation, error) {
+	ops.markedProcesses = func(sandboxmark.Launch) ([]osprocess.Incarnation, error) {
 		var marked []osprocess.Incarnation
 		for inc, session := range m.sessions {
 			if session == markedSession {
@@ -220,7 +221,7 @@ func TestReaperKillsEveryMarkedProcessBeforeItRemovesDirectories(t *testing.T) {
 	ops.drainLimit = reaperDrainTimeout
 	search, signal := ops.markedProcesses, ops.signalProcess
 	searches := 0
-	ops.markedProcesses = func(mark string) ([]osprocess.Incarnation, error) {
+	ops.markedProcesses = func(mark sandboxmark.Launch) ([]osprocess.Incarnation, error) {
 		if searches++; searches == 1 {
 			return nil, syscall.ENOMEM
 		}
@@ -245,7 +246,7 @@ func TestReaperKeepsTheMarkOfASearchThatNeverWorks(t *testing.T) {
 		testutil.FailErr(t, "create mark", os.Mkdir(mark, 0o700))
 		ops := newMortalProcesses().companion()
 		if fails {
-			ops.markedProcesses = func(string) ([]osprocess.Incarnation, error) { return nil, syscall.ENOMEM }
+			ops.markedProcesses = func(sandboxmark.Launch) ([]osprocess.Incarnation, error) { return nil, syscall.ENOMEM }
 		}
 		removed := removesDirectory(t, "+b"+mark+"\n", ops)
 		_, err := os.Stat(mark)

@@ -9,7 +9,7 @@ import "github.com/lycaon/lycaon/internal/osprocess"
 func Enable() (string, error) { return "", nil }
 
 // Processes finds nothing without a mark.
-func Processes(string) ([]osprocess.Incarnation, error) { return nil, nil }
+func Processes(Launch) ([]osprocess.Incarnation, error) { return nil, nil }
 
 // NewLaunch needs no marker on systems with native launch ownership.
 func NewLaunch() (Launch, error) { return Launch{}, nil }

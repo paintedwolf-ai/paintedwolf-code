@@ -241,7 +241,7 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 			dirs = append(dirs, entry.path)
 		case reaperMark:
 			marks = append(marks, entry.path)
-			looks = append(looks, func() error { return ops.killMarked(entry.path) })
+			looks = append(looks, func() error { return ops.killMarked(sandboxmark.At(entry.path)) })
 		case reaperSupervisor:
 			looks = append(looks, ops.askSupervisor(entry.leader))
 		case reaperProcess:
@@ -293,13 +293,13 @@ func (ops reaperOps) askSupervisor(leader osprocess.Incarnation) func() error {
 
 // killMarked kills what runs under mark. A child can start before its parent's
 // kill arrives, so only a search that finds nobody is the end.
-func (ops reaperOps) killMarked(mark string) error {
+func (ops reaperOps) killMarked(mark sandboxmark.Launch) error {
 	marked, err := ops.markedProcesses(mark)
 	for _, inc := range marked {
 		_ = ops.signalProcess(inc, syscall.SIGKILL)
 	}
 	if len(marked) > 0 {
-		return errors.Join(fmt.Errorf("%d processes ran under sandbox mark %s", len(marked), mark), err)
+		return errors.Join(fmt.Errorf("%d processes ran under sandbox mark %s", len(marked), mark.Path()), err)
 	}
 	return err
 }

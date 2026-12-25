@@ -6,6 +6,7 @@ import (
 	"os/exec"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/sandboxmark"
 )
 
 func waitWithLaunchMark(cmd *exec.Cmd) (ended int, stopErr, waitErr error) {
@@ -14,4 +15,4 @@ func waitWithLaunchMark(cmd *exec.Cmd) (ended int, stopErr, waitErr error) {
 }
 
 // launchMark is empty: only the macOS sandbox marks a launch.
-func launchMark(*exec.Cmd) string { return "" }
+func launchMark(*exec.Cmd) sandboxmark.Launch { return sandboxmark.Launch{} }
