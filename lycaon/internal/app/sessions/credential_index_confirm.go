@@ -71,8 +71,14 @@ func (root *credentialRoot) takeUnconfirmedLocked() []string {
 		}
 	}
 	clear(root.unconfirmed)
-	// A folder comes before what it holds.
+	// A folder comes before what it holds, with "." always first.
 	slices.SortFunc(paths, func(a, b string) int {
+		if a == "." && b != "." {
+			return -1
+		}
+		if b == "." && a != "." {
+			return 1
+		}
 		return cmp.Or(cmp.Compare(len(a), len(b)), cmp.Compare(a, b))
 	})
 	return paths

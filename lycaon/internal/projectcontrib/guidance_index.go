@@ -70,23 +70,24 @@ func (x *guidanceIndex) readFolder(ctx context.Context, root, rel string) error 
 	if err != nil {
 		return err
 	}
-	kept := make(map[string]bool)
+	keptDirs := make(map[string]bool)
+	keptFiles := make(map[string]bool)
 	var folders []string
 	for _, entry := range entries {
 		child := path.Join(rel, entry.Name())
 		switch {
 		case entry.IsDir() && !omitsGuidance(child, entry.Name()):
-			kept[child] = true
+			keptDirs[child] = true
 			folders = append(folders, child)
 		case entry.Type().IsRegular() && entry.Name() == protectedpath.AgentsMDFileName:
-			kept[child] = true
+			keptFiles[child] = true
 			x.files[child] = struct{}{}
 		}
 	}
-	x.evidence.KeepChildren(rel, func(child string) bool { return kept[child] })
+	x.evidence.KeepChildren(rel, func(child string) bool { return keptDirs[child] })
 	x.dropFiles(func(file string) bool {
 		child := repochange.ChildBeneath(rel, file)
-		return child != "" && !kept[child]
+		return child != "" && !((file == child && keptFiles[child]) || (file != child && keptDirs[child]))
 	})
 	for _, child := range folders {
 		if !x.evidence.HasFolder(child) {
