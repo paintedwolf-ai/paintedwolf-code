@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/planrows"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
+	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -25,20 +27,23 @@ const (
 )
 
 type fixture struct {
-	t     *testing.T
-	bench *recordcommitstest.Bench
-	plans *progress.SQLStore
-	turn  string
-	ops   int
+	t       *testing.T
+	bench   *recordcommitstest.Bench
+	plans   *progress.SQLStore
+	session string
+	turn    string
+	surface string
+	ops     int
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t *testing.T, more ...string) *fixture {
 	t.Helper()
-	b := recordcommitstest.New(t, session, toolSession)
-	for _, id := range []string{session, toolSession} {
+	sessions := append([]string{session, toolSession}, more...)
+	b := recordcommitstest.New(t, sessions...)
+	for _, id := range sessions {
 		testdbseed.InsertWorkflowRun(t, b.DB(), "run-"+id, id, testdbseed.DefaultProjectID)
 	}
-	f := &fixture{t: t, bench: b, turn: "turn-1", plans: progress.NewSQLStore(b.DB(), sessionstore.NewSQL(b.DB()))}
+	f := &fixture{t: t, bench: b, session: session, turn: "turn-1", plans: progress.NewSQLStore(b.DB(), sessionstore.NewSQL(b.DB()))}
 	b.Services = map[string]recordcommits.Service{planService: &planrows.Service{Plans: f.plans}}
 	b.Open()
 	return f
@@ -46,7 +51,7 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) snapshot() progress.Snapshot {
 	f.t.Helper()
-	s, err := f.plans.Snapshot(f.t.Context(), session)
+	s, err := f.plans.Snapshot(f.t.Context(), f.session)
 	testutil.FailErr(f.t, "read plan", err)
 	return s
 }
@@ -59,7 +64,7 @@ func request(relation recordrelations.Name, op recordrelations.RequestOp, id int
 // item is an INSERT INTO plan. It takes its number as the statement does.
 func (f *fixture) item(label, state string, position any) recordrelations.WriteRequest {
 	f.t.Helper()
-	id, err := f.plans.MintItem(f.t.Context(), session)
+	id, err := f.plans.MintItem(f.t.Context(), f.session)
 	testutil.FailErr(f.t, "number item", err)
 	return request(recordrelations.Plan, recordrelations.RequestInsert, id, map[string]any{"label": label, "state": state, "position": position})
 }
@@ -67,7 +72,7 @@ func (f *fixture) item(label, state string, position any) recordrelations.WriteR
 // check is an INSERT INTO plan_checks.
 func (f *fixture) check(item int64, change ...func(map[string]any)) recordrelations.WriteRequest {
 	f.t.Helper()
-	id, err := f.plans.MintCheck(f.t.Context(), session)
+	id, err := f.plans.MintCheck(f.t.Context(), f.session)
 	testutil.FailErr(f.t, "number check", err)
 	values := map[string]any{
 		"plan_id": item, "kind": "suite", "artifact_kind": "source_tree", "artifact_identity": "tree", "artifact_version": "1",
@@ -100,8 +105,8 @@ func (f *fixture) propose(requests ...recordrelations.WriteRequest) (*recordcomm
 	f.t.Helper()
 	f.ops++
 	op := fmt.Sprintf("op-%d", f.ops)
-	call := f.bench.Store.Begin(session, "call-"+op, session)
-	p, err := call.Propose(f.t.Context(), op, requests, map[string]recordcommits.Preparer{planService: planrows.Preparer{TurnID: f.turn}})
+	call := f.bench.Store.Begin(f.session, "call-"+op, f.session)
+	p, err := call.Propose(f.t.Context(), op, requests, recordcommitstest.Admit(map[string]recordcommits.Preparer{planService: planrows.Preparer{TurnID: f.turn, ReportTurn: progress.OnReportTurn(f.surface)}}))
 	testutil.FailErr(f.t, "propose", err)
 	return call, p
 }
@@ -131,9 +136,13 @@ func labels(s progress.Snapshot) []string {
 	return out
 }
 
+// reason is the refusal of a row, as one that the agent gets a sentence for.
 func reason(err error) string {
 	var refused *recordrelations.RequestInvalidError
 	if errors.As(err, &refused) {
+		if _, unexplained := toolhost.DatabaseStop(shell.PlanInvalid, refused, shell.Result{}).Data["plan_reason"]; unexplained {
+			return "without an explanation: " + refused.Reason
+		}
 		return refused.Reason
 	}
 	return ""
@@ -351,7 +360,7 @@ func TestAReplacementCheckKnowsWhatItReplaces(t *testing.T) {
 	}
 	inOne, last := f.check(id), f.check(id)
 	f.must(inOne, last)
-	checks, err := f.plans.Checks(t.Context(), session)
+	_, checks, err := f.plans.Plan(t.Context(), session)
 	testutil.FailErr(t, "read checks", err)
 	var want []uint64
 	for _, r := range []recordrelations.WriteRequest{first, second, earlier, inOne, last} {

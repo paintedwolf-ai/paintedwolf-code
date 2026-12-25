@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -94,6 +95,13 @@ func ValidOwner(owner string) bool {
 		}
 	}
 	return false
+}
+
+// ValidWriteOperation reports whether a compiled relation declares the operation.
+func ValidWriteOperation(id string) bool {
+	return slices.ContainsFunc(compiled, func(r Relation) bool {
+		return r.Write != nil && slices.ContainsFunc(r.Write.Operations, func(op WriteOperation) bool { return op.ID == id })
+	})
 }
 
 // Lookup returns the compiled relation with this name.

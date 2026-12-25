@@ -94,36 +94,30 @@ func TestRemoveTreeRejectsSymlinkParentAndToleratesMissing(t *testing.T) {
 	}
 }
 
-func TestRemoveTreeCleansIndependentSafeSiblingsWhenOneEntryFails(t *testing.T) {
+func TestRemoveTreeRemovesEverythingBesideAnEntryItCannotRemove(t *testing.T) {
 	root := t.TempDir()
-	target := filepath.Join(root, "drafts", "proj-1.paintedwolf-promote-removal")
-	blocked := filepath.Join(target, "01-blocked", "locked.txt")
-	siblingFile := filepath.Join(target, "02-safe.txt")
-	siblingDirFile := filepath.Join(target, "03-safe-dir", "nested.txt")
-	for _, path := range []string{blocked, siblingFile, siblingDirFile} {
-		testutil.FailErr(t, "mkdir "+path, os.MkdirAll(filepath.Dir(path), 0o700))
-		testutil.FailErr(t, "write "+path, os.WriteFile(path, []byte("x"), 0o600))
+	target := filepath.Join(root, "drafts", "removal")
+	locked := filepath.Join(target, "locked")
+	for _, name := range []string{"a.txt", "folder/nested.txt", "locked/kept.txt", "z.txt"} {
+		path := filepath.Join(target, name)
+		testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(path), 0o700))
+		testutil.FailErr(t, "write "+name, os.WriteFile(path, []byte(name), 0o600))
 	}
-	errInjected := errors.New("entry locked")
-	err := RemoveTreeWithHook(root, target, func(path string) error {
-		switch path {
-		case blocked:
-			return errInjected
-		case siblingFile:
-			// An entry that vanishes meanwhile must not hide the failure above.
-			return os.Remove(path)
-		}
-		return nil
-	})
-	if !errors.Is(err, errInjected) {
-		t.Fatalf("RemoveTreeWithHook error = %v want %v", err, errInjected)
+	testutil.FailErr(t, "lock folder", os.Chmod(locked, 0o300))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+
+	if err := RemoveTree(root, target); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("RemoveTree error = %v want permission denied", err)
 	}
-	if _, statErr := os.Lstat(blocked); statErr != nil {
-		t.Fatalf("blocked entry should remain: %v", statErr)
+	entries, err := os.ReadDir(target)
+	testutil.FailErr(t, "read target", err)
+	if len(entries) != 1 || entries[0].Name() != "locked" {
+		t.Fatalf("remaining entries = %v want only the locked folder", entries)
 	}
-	for _, safe := range []string{siblingFile, filepath.Dir(siblingDirFile)} {
-		if _, statErr := os.Lstat(safe); !errors.Is(statErr, os.ErrNotExist) {
-			t.Fatalf("independent safe sibling %s survived: %v", safe, statErr)
-		}
+
+	testutil.FailErr(t, "unlock folder", os.Chmod(locked, 0o700))
+	testutil.FailErr(t, "remove the rest", RemoveTree(root, target))
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("target remains: %v", err)
 	}
 }

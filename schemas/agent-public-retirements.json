@@ -333,6 +333,9 @@
         "paintedwolf.found_under",
         "paintedwolf.belongs_under"
       ],
+      "paintedwolf.progress_reconcile_needed": [
+        "paintedwolf.rejection_code"
+      ],
       "paintedwolf.relocated_field": [
         "paintedwolf.misplaced_fields",
         "paintedwolf.found_under",

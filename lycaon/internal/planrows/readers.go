@@ -9,35 +9,50 @@ import (
 
 // Source reads the plan that both the readers and update_progress show.
 type Source interface {
-	Snapshot(ctx context.Context, sessionID string) (progress.Snapshot, error)
-	Checks(ctx context.Context, sessionID string) ([]progress.Check, error)
+	Plan(ctx context.Context, sessionID string) (progress.Snapshot, []progress.Check, error)
+}
+
+type planState struct {
+	snapshot progress.Snapshot
+	checks   []progress.Check
+}
+
+type planKey struct{ session string }
+
+// read gives one statement the same plan in both relations.
+func read(ctx context.Context, source Source, sessionID string) (planState, error) {
+	state, _, err := recordrelations.Shared(ctx, planKey{sessionID}, func(ctx context.Context) (planState, func(), error) {
+		snapshot, checks, err := source.Plan(ctx, sessionID)
+		return planState{snapshot, checks}, func() {}, err
+	})
+	return state, err
 }
 
 // Bind adds the readers of one session's plan.
 func Bind(target *recordrelations.Readers, source Source, sessionID string) {
 	target.Plan = recordrelations.CompleteReader(func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.PlanRow, error) {
-		snapshot, err := source.Snapshot(ctx, sessionID)
+		state, err := read(ctx, source, sessionID)
 		if err != nil {
 			return nil, err
 		}
-		out := make([]recordrelations.PlanRow, len(snapshot.Rows))
-		for i, item := range snapshot.Rows {
+		out := make([]recordrelations.PlanRow, len(state.snapshot.Rows))
+		for i, item := range state.snapshot.Rows {
 			id, err := itemNumber(item.ID)
 			if err != nil {
 				return nil, err
 			}
 			at := int64(i + 1)
-			out[i] = recordrelations.PlanRow{Id: id, Label: item.Label, State: item.State, Position: &at, RowUntrusted: true}
+			out[i] = recordrelations.PlanRow{Id: id, Label: item.Label, State: item.State, Position: &at}
 		}
 		return out, nil
 	})
 	target.PlanChecks = recordrelations.CompleteReader(func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.PlanChecksRow, error) {
-		checks, err := source.Checks(ctx, sessionID)
+		state, err := read(ctx, source, sessionID)
 		if err != nil {
 			return nil, err
 		}
-		out := make([]recordrelations.PlanChecksRow, len(checks))
-		for i, check := range checks {
+		out := make([]recordrelations.PlanChecksRow, len(state.checks))
+		for i, check := range state.checks {
 			if out[i], err = checkRow(check); err != nil {
 				return nil, err
 			}
@@ -71,7 +86,7 @@ func checkRow(check progress.Check) (recordrelations.PlanChecksRow, error) {
 		Minimum: optional(int64(predicate.Minimum)), Maximum: optional(int64(predicate.Maximum)),
 		SupersededBy: optional(int64(check.SupersededBy)), //nolint:gosec // G115 — the store counts in int64.
 		Decision:     string(record.Decision.Status), Reason: optional(record.Decision.Reason),
-		ReceiptId: optional(record.Decision.ReceiptID), RowUntrusted: true,
+		ReceiptId: optional(record.Decision.ReceiptID),
 	}, nil
 }
 

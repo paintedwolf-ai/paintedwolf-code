@@ -1,6 +1,7 @@
 package recordrelations
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -74,9 +75,9 @@ func TestAuthorizeWriteDecidesEachRowByItsValues(t *testing.T) {
 	}
 
 	reach := Reach{
-		Kinds:      AllKinds(),
-		WriteKinds: map[Kind]bool{SessionKind: true},
-		Topology:   Topology{SessionID: "sess-1"},
+		Kinds:           AllKinds(),
+		WriteOperations: map[string]bool{"user_questions.ask": true, "user_questions.ask_secret": true},
+		Topology:        Topology{SessionID: "sess-1"},
 	}
 
 	// Two rows of one statement can be two operations with different effects.
@@ -90,7 +91,7 @@ func TestAuthorizeWriteDecidesEachRowByItsValues(t *testing.T) {
 		})
 	}
 	narrowed := reach
-	narrowed.DeniedWriteOperations = map[string]bool{"user_questions.ask_secret": true}
+	narrowed.WriteOperations = map[string]bool{"user_questions.ask": true}
 	for _, tc := range []struct {
 		reach  Reach
 		kind   string
@@ -193,8 +194,8 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 	}
 
 	worker := Reach{
-		Kinds:      AllKinds(),
-		WriteKinds: map[Kind]bool{SessionKind: true, CoordinationKind: true},
+		Kinds:           AllKinds(),
+		WriteOperations: map[string]bool{"notes.write": true},
 		Topology: Topology{
 			SessionID: "sess-w1",
 			WorkerID:  "w1",
@@ -203,16 +204,16 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 		},
 	}
 
-	// Absent WriteKinds grants no write authority (no default write assumption).
+	// A profile that grants no operation writes nothing.
 	noGrant := worker
-	noGrant.WriteKinds = nil
+	noGrant.WriteOperations = nil
 	if dec := noGrant.AuthorizeWrite(rel, WriteAttempt{
 		Form:    WriteFormInsert,
 		Columns: []string{"text"},
 		Context: WriteContextForegroundSQLite,
 		Mode:    WriteModeNormal,
-	}); dec.Allowed || dec.Reason != ReasonWithheldKind {
-		t.Fatalf("nil WriteKinds = %+v, want withheld_kind", dec)
+	}); dec.Allowed || dec.Reason != ReasonOperationDenied {
+		t.Fatalf("no granted operation = %+v, want operation_denied", dec)
 	}
 
 	// A mode that the host has not stated writes nothing.
@@ -234,8 +235,8 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 		t.Fatalf("rowid alias insert = %+v, want COMMAND_DATABASE_HOST_OWNED", dec)
 	}
 
-	// Coordination deny preserves an already-admitted worker's non-new-round
-	// writes (Decision 276) while barring new-round operations.
+	// A rule against coordination bars new rounds, not the writes of a worker
+	// that already runs.
 	deniedWorker := worker
 	deniedWorker.DeniedKinds = map[Kind]bool{CoordinationKind: true}
 	if dec := deniedWorker.AuthorizeWrite(rel, WriteAttempt{
@@ -275,9 +276,9 @@ func TestAuthorizeWriteCoordinationDenyAndSessionVsWorkerOwnership(t *testing.T)
 		},
 	}
 	deniedCoord := Reach{
-		Kinds:       AllKinds(),
-		WriteKinds:  map[Kind]bool{SessionKind: true, CoordinationKind: true},
-		DeniedKinds: map[Kind]bool{CoordinationKind: true},
+		Kinds:           AllKinds(),
+		WriteOperations: map[string]bool{"workers.start": true},
+		DeniedKinds:     map[Kind]bool{CoordinationKind: true},
 		Topology: Topology{
 			SessionID:           "sess-coord",
 			ChildWorkerSessions: map[string]string{"w1": "sess-w1"},
@@ -321,8 +322,8 @@ func TestAuthorizeWriteCoordinationDenyAndSessionVsWorkerOwnership(t *testing.T)
 		},
 	}
 	coord := Reach{
-		Kinds:      AllKinds(),
-		WriteKinds: map[Kind]bool{SessionKind: true, CoordinationKind: true},
+		Kinds:           AllKinds(),
+		WriteOperations: map[string]bool{"dual_coord.insert": true},
 		Topology: Topology{
 			SessionID:           "sess-coord",
 			ChildWorkerSessions: map[string]string{"w1": "sess-w1"},
@@ -347,5 +348,57 @@ func TestAuthorizeWriteCoordinationDenyAndSessionVsWorkerOwnership(t *testing.T)
 	})
 	if !decSessionTarget.Allowed || decSessionTarget.OwnerRole != OwnerCoordinatorSession {
 		t.Fatalf("coordinator session target = %+v, want OwnerCoordinatorSession", decSessionTarget)
+	}
+}
+
+// An insert whose key the host gives says when that key is known.
+func TestAnInsertSaysWhenItsHostKeyIsKnown(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		edit  func(*WriteOperation)
+		valid bool
+	}{
+		{"before the commit", func(op *WriteOperation) { op.IDColumn = "id" }, true},
+		{"at the commit", func(op *WriteOperation) { op.KeyAtCommit = true }, true},
+		{"unsaid", func(*WriteOperation) {}, false},
+		{"both", func(op *WriteOperation) { op.IDColumn, op.KeyAtCommit = "id", true }, false},
+		{"a key of the agent", func(op *WriteOperation) { op.StableKey, op.KeyAtCommit = []string{"text"}, true }, false},
+	} {
+		op := WriteOperation{
+			ID: "notes.insert", Owner: []WriteOwnerRule{{Role: OwnerSelfSession}}, Forms: []WriteFormSpec{{Kind: WriteFormInsert}},
+			Settles: SettleCommit, Service: "github.com/lycaon/lycaon/internal/findings.(*RowService).Apply", Effect: EffectHostState,
+			Ask: AskAllowed, StableKey: []string{"id"}, PermanentRows: true, ImmutableRows: true,
+		}
+		tc.edit(&op)
+		spec := &WriteSpec{OwnRows: true, Columns: map[string]WriteColumnSpec{"id": {Authority: ColumnHost}, "text": {Authority: ColumnAgent}}, Operations: []WriteOperation{op}}
+		if err := spec.validate(); (err == nil) != tc.valid {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+}
+
+// A discriminator takes its column's closed values, and can name no other.
+func TestADiscriminatorNamesValuesOfItsColumn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ own, want []string }{
+		{nil, []string{"requested", "withdrawn"}},
+		{[]string{"withdrawn"}, []string{"withdrawn"}},
+		{[]string{"other"}, nil},
+	} {
+		spec := &WriteSpec{
+			Columns: map[string]WriteColumnSpec{"id": {Authority: ColumnHost}, "stop": {Authority: ColumnAgent, Values: []string{"requested", "withdrawn"}}},
+			Operations: []WriteOperation{{
+				ID: "rows.stop", Owner: []WriteOwnerRule{{Role: OwnerSelfSession}}, Forms: []WriteFormSpec{{Kind: WriteFormUpdate, Columns: []string{"stop"}}},
+				Discriminator: &WriteDiscriminator{Column: "stop", Values: tc.own},
+				Settles:       SettleCommit, Service: "github.com/lycaon/lycaon/internal/findings.(*RowService).Apply", Effect: EffectHostState,
+				Ask: AskAllowed, StableKey: []string{"id"}, PermanentRows: true,
+			}},
+		}
+		spec.resolve()
+		err := spec.validate()
+		if (err == nil) != (tc.want != nil) || err == nil && !slices.Equal(spec.Operations[0].Discriminator.Values, tc.want) {
+			t.Errorf("own values %v: %v, %v", tc.own, spec.Operations[0].Discriminator.Values, err)
+		}
 	}
 }

@@ -44,6 +44,8 @@ type Bench struct {
 	// Owed sees what each validation is told that earlier commits still owe.
 	Owed  func(service string, owed recordcommits.Owed)
 	Store *recordcommits.Store
+	// Untrusted marks every saved finding as text this app did not author.
+	Untrusted bool
 
 	t      testing.TB
 	path   string
@@ -113,6 +115,13 @@ func (b *Bench) Service(name string) recordcommits.Service { return service{b, n
 type service struct {
 	b    *Bench
 	name string
+}
+
+func (s service) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
+	if r.Tool == "" {
+		return recordcommits.Act{Unjudged: "the bench declares no tool"}, nil
+	}
+	return recordcommits.Act{Args: r.Values}, nil
 }
 
 func (s service) Validate(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, owed recordcommits.Owed, requests []recordrelations.WriteRequest) error {
@@ -207,15 +216,16 @@ func (b *Bench) Mint(context.Context, string, string) (any, error) {
 // Readers serve what the services applied.
 func (b *Bench) Readers() *recordrelations.Readers {
 	return &recordrelations.Readers{
-		SharedFindings: recordrelations.CompleteReader(func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.SharedFindingsRow, error) {
-			rows, err := b.plain.QueryContext(ctx, `SELECT finding_id, summary, body, ref FROM bench_findings ORDER BY rowid`)
+		SharedFindings: recordrelations.CompleteReader(func(ctx context.Context, req recordrelations.Request) ([]recordrelations.SharedFindingsRow, error) {
+			id, _ := req.Equal["finding_id"].(string)
+			rows, err := b.plain.QueryContext(ctx, `SELECT finding_id, summary, body, ref FROM bench_findings WHERE ?1 = '' OR finding_id = ?1 ORDER BY rowid`, id)
 			if err != nil {
 				return nil, err
 			}
 			defer func() { _ = rows.Close() }()
 			var out []recordrelations.SharedFindingsRow
 			for rows.Next() {
-				r := recordrelations.SharedFindingsRow{Seq: int64(len(out) + 1), CreatedAt: "2026-12-22T00:00:00Z"}
+				r := recordrelations.SharedFindingsRow{Seq: int64(len(out) + 1), CreatedAt: "2026-12-22T00:00:00Z", RowUntrusted: b.Untrusted}
 				if err := rows.Scan(&r.FindingId, &r.Summary, &r.Body, &r.Ref); err != nil {
 					return nil, err
 				}
@@ -274,12 +284,20 @@ func Relations(edit ...func(map[recordrelations.Name]*recordrelations.WriteSpec)
 	return relations
 }
 
-// Reach reads every kind and writes the kinds of the two relations.
+// Operations are the writes of Relations, and the shared resource that a test
+// adds beside them.
+var Operations = []string{"shared_findings.insert", "host_resources.insert", "host_resources.share"}
+
+// Reach reads every kind and has the Operations.
 func Reach(session string) *recordrelations.Reach {
+	granted := map[string]bool{}
+	for _, op := range Operations {
+		granted[op] = true
+	}
 	return &recordrelations.Reach{
-		Kinds:      recordrelations.AllKinds(),
-		WriteKinds: map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true, recordrelations.SandboxKind: true},
-		Topology:   recordrelations.Topology{SessionID: session},
+		Kinds:           recordrelations.AllKinds(),
+		WriteOperations: granted,
+		Topology:        recordrelations.Topology{SessionID: session},
 	}
 }
 
@@ -291,4 +309,11 @@ func Expired(time.Duration) (<-chan time.Time, func()) {
 	c := make(chan time.Time, 1)
 	c <- time.Time{}
 	return c, func() {}
+}
+
+// Admit admits every commit and prepares its rows by these.
+func Admit(preparers map[string]recordcommits.Preparer) recordcommits.Admission {
+	return func(context.Context, []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
+		return preparers, nil
+	}
 }

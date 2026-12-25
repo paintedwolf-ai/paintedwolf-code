@@ -209,8 +209,6 @@ host_facts:
    type: bool
  - name: paintedwolf.closeout_surface
    type: bool
- - name: paintedwolf.progress_reconcile_needed
-   type: bool
  - name: paintedwolf.verify_required
    type: bool
  - name: paintedwolf.verifier_pass
@@ -685,6 +683,54 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.database_resolve
    type: bool
+   diagnostic: true
+ - name: paintedwolf.change_after_stop
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_by_schema_object
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_conflict_clause
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_form_refused
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_in_ask_mode
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_in_background
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_not_permitted
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_row_unknown
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_value_refused
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_from_old_rows
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_on_report_turn
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_pending_after_optional
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_too_many_items
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_without_open_item
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_without_workflow
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_accepts
+   type: list<string>
    diagnostic: true
  - name: paintedwolf.database_roots
    type: list<string>

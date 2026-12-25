@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"modernc.org/sqlite/vtab"
 )
@@ -18,6 +19,9 @@ type stagedRow struct {
 	alias string
 	rowID int64
 	form  recordrelations.WriteFormKind
+	// fromSaved says that a statement that wrote the row had read saved rows of
+	// its relation, so its text may be theirs.
+	fromSaved bool
 	recordrelations.WriteRequest
 }
 
@@ -85,6 +89,8 @@ type StatementWrite struct {
 	// Columns are the columns it names, by relation. They tell an explicit NULL
 	// from a column the statement left out.
 	Columns map[string]map[string]bool
+	// Untrusted says that the call has already read text this app did not author.
+	Untrusted bool
 }
 
 const (
@@ -297,11 +303,15 @@ func (t *table) authorize(rel recordrelations.Relation, a recordrelations.WriteA
 	return dec.Operation, nil
 }
 
-// checkRequired enforces NOT NULL on the columns an agent writes.
+// checkRequired enforces NOT NULL on the columns an agent writes and names the
+// column that has no value.
 func (t *table) checkRequired(rel recordrelations.Relation, values map[string]any) error {
 	for _, col := range t.rel.object.Columns {
 		if !col.Hidden && col.Required && !rel.Write.IsHostColumn(col.Name) && values[col.Name] == nil {
-			return fmt.Errorf("NOT NULL constraint failed: %s.%s", t.rel.object.Name, col.Name)
+			return t.refuse(&recordrelations.RequestRefusedError{
+				Relation: rel.Name, Position: len(t.m.staging.mutations) + 1, Code: policycode.ToolArgsInvalid,
+				Data: map[string]any{"field": col.Name, "reason": "value_required"},
+			})
 		}
 	}
 	return nil
@@ -490,6 +500,8 @@ func (t *table) Update(oldRowid int64, cols []vtab.Value, newRowid *int64) error
 			return err
 		}
 		mut.Columns, mut.Values = merged, after
+		mut.Copied = mut.Copied || t.mayCopy()
+		mut.fromSaved = mut.fromSaved || t.m.ReadSavedRows(t.rel.object.Name)
 		mut.WriteRequest = t.settledBy(mut.WriteRequest, op)
 		return nil
 	}
@@ -528,15 +540,23 @@ func (t *table) Delete(oldRowid int64) error {
 	return nil
 }
 
-// settledBy names the service, the settle point and the effect of the operation
-// a row was authorized as.
+// settledBy names the service, the settle point, the effect and the tool of the
+// operation a row was authorized as.
 func (t *table) settledBy(r recordrelations.WriteRequest, op recordrelations.WriteOperation) recordrelations.WriteRequest {
-	r.Relation, r.Service, r.Settles, r.Effect = recordrelations.Name(t.rel.object.Name), op.Service, op.Settles, op.Effect
+	r.Relation, r.Service, r.Settles, r.Effect, r.Tool = recordrelations.Name(t.rel.object.Name), op.Service, op.Settles, op.Effect, op.Tool()
+	r.Operation = op.ID
 	return r
 }
 
+// mayCopy reports whether the statement can hold text that is not the agent's,
+// because this call read text that this app did not author.
+func (t *table) mayCopy() bool {
+	return t.m.untrusted || t.m.staging.statement.Untrusted
+}
+
 func (t *table) stage(rowID int64, r recordrelations.WriteRequest, form recordrelations.WriteFormKind) {
-	t.m.staging.mutations = append(t.m.staging.mutations, stagedRow{alias: t.alias, rowID: rowID, form: form, WriteRequest: r})
+	r.Copied = t.mayCopy()
+	t.m.staging.mutations = append(t.m.staging.mutations, stagedRow{alias: t.alias, rowID: rowID, form: form, fromSaved: t.m.ReadSavedRows(t.rel.object.Name), WriteRequest: r})
 }
 
 func (t *table) currentRowValues(rowID int64) (map[string]any, bool) {
@@ -601,13 +621,16 @@ func (t *table) overlayStagedRows(base []recordrelations.ReadRow) ([]recordrelat
 		if mut.alias != t.alias || string(mut.Relation) != t.rel.object.Name {
 			continue
 		}
+		if mut.fromSaved {
+			t.m.savedReadCount[strings.ToLower(t.rel.object.Name)]++
+		}
 		switch mut.Op {
 		case recordrelations.RequestInsert:
 			vals := make([]any, len(visible))
 			for i, c := range visible {
 				vals[i] = recordrelations.CloneScalar(mut.Values[c])
 			}
-			rows = append(rows, recordrelations.ReadRow{Values: vals})
+			rows = append(rows, recordrelations.ReadRow{Values: vals, Untrusted: mut.Copied})
 			rowIDs = append(rowIDs, mut.rowID)
 		case recordrelations.RequestUpdate:
 			for i, rid := range rowIDs {
@@ -616,7 +639,7 @@ func (t *table) overlayStagedRows(base []recordrelations.ReadRow) ([]recordrelat
 					for j, c := range visible {
 						vals[j] = recordrelations.CloneScalar(mut.Values[c])
 					}
-					rows[i].Values = vals
+					rows[i].Values, rows[i].Untrusted = vals, rows[i].Untrusted || mut.Copied
 					break
 				}
 			}
@@ -716,7 +739,7 @@ func copyAnySlice(in []any) []any {
 func cloneStaged(in []stagedRow) []stagedRow {
 	out := make([]stagedRow, len(in))
 	for i, r := range in {
-		out[i] = stagedRow{alias: r.alias, rowID: r.rowID, form: r.form, WriteRequest: r.Clone()}
+		out[i] = stagedRow{alias: r.alias, rowID: r.rowID, form: r.form, fromSaved: r.fromSaved, WriteRequest: r.Clone()}
 	}
 	return out
 }

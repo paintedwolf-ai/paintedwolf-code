@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"sort"
 	"strings"
@@ -144,17 +143,23 @@ func resolvedPrimaryBytes(original []byte, originalExists bool, path string, res
 	}
 	encoding := textfile.UTF8
 	if originalExists {
-		doc, _, err := textfile.Open(original, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+		doc, _, err := textfile.Open(original, resolvedTextLimits(original))
 		if err != nil {
 			return nil, err
 		}
 		encoding = doc.Encoding()
 	}
-	return textfile.EncodeBounded(res.Content, encoding, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+	return textfile.EncodeBounded(res.Content, encoding, resolvedTextLimits(original))
+}
+
+// resolvedTextLimits leaves room for the project's file, whatever its size, and
+// for what a resolution adds to it.
+func resolvedTextLimits(original []byte) textfile.Limits {
+	return textfile.LimitsForRaw(int64(len(original)) + promoteConflictMaxFileBytes)
 }
 
 func applyHunkResolutionsToBytes(data []byte, path string, hunks []api.WorkerPromoteHunkResolution) ([]byte, error) {
-	doc, _, err := textfile.Open(data, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+	doc, _, err := textfile.Open(data, resolvedTextLimits(data))
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +187,7 @@ func applyHunkResolutionsToBytes(data []byte, path string, hunks []api.WorkerPro
 		out = append(out, lines[end:]...)
 		lines = out
 	}
-	return textfile.EncodeBounded(joinMergeLines(lines), doc.Encoding(), textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+	return textfile.EncodeBounded(joinMergeLines(lines), doc.Encoding(), resolvedTextLimits(data))
 }
 
 func readOptionalPromoteFile(path string) ([]byte, bool, os.FileMode, error) {
@@ -201,15 +206,9 @@ func readOptionalPromoteFile(path string) ([]byte, bool, os.FileMode, error) {
 	if info.IsDir() {
 		return nil, false, 0, os.ErrNotExist
 	}
-	if info.Size() > promoteConflictMaxFileBytes {
-		return nil, false, 0, fs.ErrPermission
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, promoteConflictMaxFileBytes+1))
+	raw, err := io.ReadAll(f)
 	if err != nil {
 		return nil, false, 0, err
-	}
-	if len(raw) > promoteConflictMaxFileBytes {
-		return nil, false, 0, fs.ErrPermission
 	}
 	return raw, true, info.Mode().Perm(), nil
 }

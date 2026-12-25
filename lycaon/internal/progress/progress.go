@@ -9,11 +9,7 @@ import (
 )
 
 const (
-	// DefaultProgressCap bounds how many steps a digest returns.
-	DefaultProgressCap = 48
-	// MaxProgressCap is the hard ceiling on returned steps.
-	MaxProgressCap = 48
-	// MaxAuthorProgressRows bounds total rows per session plan.
+	// MaxAuthorProgressRows bounds the rows of a session plan that are not na.
 	MaxAuthorProgressRows = 48
 	// MaxAcknowledgeHandles bounds result handles acknowledged per call.
 	MaxAcknowledgeHandles = 32
@@ -31,12 +27,6 @@ type Row struct {
 	ID           string              `json:"id"`
 	State        string              `json:"state"`
 	Label        string              `json:"label"`
-}
-
-// ProgressResult is the projected step list plus an overflow count.
-type ProgressResult struct {
-	Items []api.ProgressStep
-	More  int
 }
 
 // ProgressTemplateVars returns pongo context for progress copy.
@@ -64,23 +54,6 @@ func SummarizeUpdate(steps []api.ProgressStep, changeCount int) api.ProgressUpda
 		}
 	}
 	return summary
-}
-
-// DeriveProgress projects non-optional rows into clamped ProgressStep items.
-func DeriveProgress(rows []Row, limit int) ProgressResult {
-	if limit <= 0 {
-		limit = DefaultProgressCap
-	}
-	if limit > MaxProgressCap {
-		limit = MaxProgressCap
-	}
-	items := VisibleSteps(rows)
-	more := 0
-	if len(items) > limit {
-		more = len(items) - limit
-		items = items[:limit]
-	}
-	return ProgressResult{Items: items, More: more}
 }
 
 // VisibleSteps drops optional rows and clamps labels for display.

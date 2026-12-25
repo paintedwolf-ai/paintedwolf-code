@@ -15,7 +15,6 @@ type transaction struct {
 	deps     proof
 	marks    []mark
 	outer    bool
-	requests []HostRequest
 }
 type mark struct {
 	affected int64
@@ -23,7 +22,6 @@ type mark struct {
 	name     string
 	dirty    bool
 	deps     proof
-	requests int
 }
 
 func (s *session) beginWrite(ctx context.Context, p *admit.Plan, deps proof) (bool, error) {
@@ -97,7 +95,7 @@ func (tx *transaction) savepoint(name string) int {
 func (tx *transaction) push(name string, output int) {
 	saved := proof{}
 	saved.merge(tx.deps)
-	tx.marks = append(tx.marks, mark{affected: tx.affected, name: name, dirty: tx.dirty, deps: saved, output: output, requests: len(tx.requests)})
+	tx.marks = append(tx.marks, mark{affected: tx.affected, name: name, dirty: tx.dirty, deps: saved, output: output})
 }
 
 // rollbackTo restores what the transaction held at a savepoint, which stays
@@ -107,7 +105,7 @@ func (tx *transaction) rollbackTo(index int) int {
 	tx.affected, tx.dirty = m.affected, m.dirty
 	tx.deps = proof{}
 	tx.deps.merge(m.deps)
-	tx.requests, tx.marks = tx.requests[:m.requests], tx.marks[:index+1]
+	tx.marks = tx.marks[:index+1]
 	return m.output
 }
 
@@ -132,7 +130,6 @@ func (s *session) rollbackUncommitted(ctx context.Context) error {
 	s.discard(0)
 	if s.inStep {
 		s.pendingRollback = true
-		s.store.tx.requests = nil
 		return nil
 	}
 	s.store.tx = transaction{}
@@ -170,44 +167,6 @@ func (s *session) rollbackAfter(ctx context.Context, cause error) error {
 	return cause
 }
 
-func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {
-	if s.store.in.ApplyRequests == nil {
-		return fail(Admission, "host request owner unavailable")
-	}
-	frozen, ok := freezeHostRequest(req)
-	if !ok {
-		if err := s.copyState.CheckWrite(admit.Fold(req.Table), nil); err != nil {
-			return classify(RecordsCopyRefused, err)
-		}
-		return fail(Admission, "invalid host request payload")
-	}
-	if err := s.copyState.checkFrozenHostRequest(frozen, nil); err != nil {
-		return classify(RecordsCopyRefused, err)
-	}
-	if s.store.autocommit() {
-		if s.store.in.OperationID == "" {
-			return fail(Admission, "persistent host request requires operation identity")
-		}
-		if err := s.store.acquireWriter(ctx); err != nil {
-			return err
-		}
-		if _, err := s.store.c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-			s.store.releaseWriter()
-			return err
-		}
-		if err := s.store.pin(ctx); err != nil {
-			return s.rollbackAfter(ctx, err)
-		}
-		s.store.tx.requests = append(s.store.tx.requests, frozen)
-		if err := s.finish(ctx, "COMMIT"); err != nil {
-			return s.rollbackAfter(ctx, err)
-		}
-		return nil
-	}
-	s.store.tx.requests = append(s.store.tx.requests, frozen)
-	return nil
-}
-
 func (s *session) finish(ctx context.Context, sql string) (err error) {
 	if ref, refused := s.copyState.Refused(); refused {
 		return s.rollbackAfter(ctx, classify(RecordsCopyRefused, ref))
@@ -215,23 +174,6 @@ func (s *session) finish(ctx context.Context, sql string) (err error) {
 	proposal, err := s.store.in.Records.approved(ctx, s.store.in.OperationID, s.records.StagedRequests())
 	if err != nil {
 		return s.rollbackAfter(ctx, err)
-	}
-	reqs := cloneHostRequests(s.store.tx.requests)
-	if len(reqs) > 0 {
-		if err := s.store.checkHostRequests(ctx, reqs); err != nil {
-			return err
-		}
-		if err := s.store.acquireWriter(ctx); err != nil {
-			return err
-		}
-		if !s.store.tx.dirty {
-			if len(s.result.Commits) == 0 {
-				if err := s.checkDelivery(ctx); err != nil {
-					return err
-				}
-			}
-			s.store.tx.mark(proof{})
-		}
 	}
 	if !s.store.tx.dirty {
 		if _, err := s.store.c.ExecContext(ctx, sql); err != nil {
@@ -253,7 +195,7 @@ func (s *session) finish(ctx context.Context, sql string) (err error) {
 		return err
 	}
 	commit := Commit{AffectedKnown: true, Affected: s.store.tx.affected, inputs: inputs, Ordinal: len(s.result.Commits) + 1, OperationID: s.store.in.OperationID, Generation: current + 1, Partial: s.store.tx.deps.incomplete()}
-	if err := s.store.recordCommit(ctx, commit, reqs); err != nil {
+	if err := s.store.recordCommit(ctx, commit); err != nil {
 		return err
 	}
 	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
@@ -370,23 +312,9 @@ func (s *session) checkDelivery(ctx context.Context) error {
 	return &AlreadyCommittedError{s.store.in.OperationID}
 }
 
-// checkHostRequests refuses a commit whose host requests nobody can apply.
-func (s *workspaceStore) checkHostRequests(ctx context.Context, reqs []HostRequest) error {
-	if s.in.ApplyRequests == nil {
-		return fail(Admission, "host request owner unavailable")
-	}
-	if s.in.OperationID == "" {
-		return fail(Admission, "persistent host request requires operation identity")
-	}
-	if s.in.ValidateRequests == nil {
-		return nil
-	}
-	return s.in.ValidateRequests(ctx, cloneHostRequests(reqs))
-}
-
-// recordCommit writes a commit's receipt and its host requests with it.
+// recordCommit writes a commit's receipt with it.
 // priorCommits reads the receipt back.
-func (s *workspaceStore) recordCommit(ctx context.Context, commit Commit, reqs []HostRequest) error {
+func (s *workspaceStore) recordCommit(ctx context.Context, commit Commit) error {
 	r, err := s.c.ExecContext(ctx, "UPDATE howl_owner SET generation=generation+1 WHERE generation=?", commit.Generation-1)
 	if err != nil {
 		return err
@@ -400,15 +328,6 @@ func (s *workspaceStore) recordCommit(ctx context.Context, commit Commit, reqs [
 	}
 	if _, err := s.c.ExecContext(ctx, "INSERT INTO main.howl_affected VALUES(?,?)", commit.Generation, commit.Affected); err != nil {
 		return err
-	}
-	if len(reqs) > 0 {
-		outboxID, outboxPayload, err := encodeHostRequestOutbox(s.leases["main"].RootID, commit.OperationID, commit.Ordinal, reqs)
-		if err != nil {
-			return err
-		}
-		if _, err := s.c.ExecContext(ctx, "INSERT INTO main.howl_outbox VALUES(?,?)", outboxID, string(outboxPayload)); err != nil {
-			return err
-		}
 	}
 	return nil
 }

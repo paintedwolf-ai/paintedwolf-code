@@ -48,7 +48,7 @@ func (m *Service) SpawnChild(ctx context.Context, parentID string, req api.Spawn
 		if err := m.assignWorkerModel(ctx, parent, child); err != nil {
 			return rollbackChild(err)
 		}
-		if parentUntrusted {
+		if parentUntrusted || req.Copied {
 			if err := m.evidenceStore.SeedUntrustedContent(ctx, child.ID); err != nil {
 				return rollbackChild(fmt.Errorf("inherit untrusted-content state: %w", err))
 			}

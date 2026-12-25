@@ -31,8 +31,9 @@ type RowPreparer struct {
 	// RootSession has the findings and Author records them.
 	RootSession, Author string
 	// Ground checks a note's reference against what its author has observed. It
-	// refuses the note with an InvalidError.
-	Ground func(ctx context.Context, n Note) error
+	// refuses the note with an InvalidError. again says that the same row was
+	// judged before, and waited since.
+	Ground func(ctx context.Context, n Note, again bool) error
 }
 
 type preparedRow struct {
@@ -41,32 +42,54 @@ type preparedRow struct {
 	Note        Note   `json:"note"`
 }
 
-// Prepare checks each finding once, before the commit's transaction.
+// Prepare checks each finding once, before the commit's transaction. It checks
+// all of them, because each one counts for its author, and refuses the commit
+// with the first refusal.
 func (p RowPreparer) Prepare(ctx context.Context, _ recordcommits.Commit, requests []recordrelations.WriteRequest) ([]json.RawMessage, error) {
 	if p.RootSession == "" || p.Author == "" || p.Ground == nil {
 		return nil, errors.New("shared findings need a session, an author and the evidence of the author")
 	}
 	out := make([]json.RawMessage, len(requests))
+	var refused error
 	for i, r := range requests {
 		summary, _ := r.Values["summary"].(string)
 		body, _ := r.Values["body"].(string)
 		ref, _ := r.Values["ref"].(string)
 		note, err := NewNote(summary, body, ref)
 		if err == nil {
-			err = p.Ground(ctx, note)
+			err = p.Ground(ctx, note, len(r.Prepared) > 0)
 		}
 		if err != nil {
 			var invalid *InvalidError
-			if errors.As(err, &invalid) {
-				err = &recordrelations.RequestRefusedError{Relation: r.Relation, Position: r.Position, Code: invalid.Code, Data: invalid.Data}
+			if !errors.As(err, &invalid) {
+				return nil, err
 			}
-			return nil, err
+			if refused == nil {
+				refused = &recordrelations.RequestRefusedError{Relation: r.Relation, Position: r.Position, Code: invalid.Code, Data: invalid.Data}
+			}
+			continue
 		}
 		if out[i], err = json.Marshal(preparedRow{RootSession: p.RootSession, Author: p.Author, Note: note}); err != nil {
 			return nil, err
 		}
 	}
+	if refused != nil {
+		return nil, refused
+	}
 	return out, nil
+}
+
+// Act states the record_finding call of a completed finding.
+func (s *RowService) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
+	row, err := decodeRow(r)
+	if err != nil {
+		return recordcommits.Act{}, err
+	}
+	args := map[string]any{"summary": row.Note.Summary, "ref": row.Note.Ref}
+	if row.Note.Body != "" {
+		args["body"] = row.Note.Body
+	}
+	return recordcommits.Act{Args: args}, nil
 }
 
 // Validate refuses a finding that was never completed.

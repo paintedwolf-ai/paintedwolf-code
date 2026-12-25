@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -98,42 +98,43 @@ func (f *generateSidecar) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func TestRunGenerateRecordsEveryTaskAndContinuesPastATimeout(t *testing.T) {
-	fake := &generateSidecar{t: t}
-	server := httptest.NewServer(fake)
-	defer server.Close()
-	tasks := []GenerateTask{
-		{CorpusTask: CorpusTask{ID: "t1", Prompt: "explain"}, Posture: wire.SessionPostureVet, ProviderID: "fixture", Model: "qwen", Workflow: "implement-dispatch", WorkflowVersion: "2.3.4", Meta: json.RawMessage(`{"repo":"flask"}`)},
-		{CorpusTask: CorpusTask{ID: "t2", Prompt: "fix"}},
-	}
-	var manifest bytes.Buffer
-	err := RunGenerate(t.Context(), GenerateOptions{
-		BaseURL: server.URL, Token: "fixture", ProjectDir: "/work/flask", ProjectName: "flask", Tasks: tasks,
-		Timeout: 300 * time.Millisecond, Manifest: &manifest,
-		Unattended: UnattendedPolicy{ApprovalGuidance: "Continue without it.", Answer: "Use your best judgment.", MaxInterventions: 3},
-	})
-	testutil.FailErr(t, "run generate", err)
+	synctest.Test(t, func(t *testing.T) {
+		fake := &generateSidecar{t: t}
+		client := inMemoryClient(t, fake)
+		tasks := []GenerateTask{
+			{CorpusTask: CorpusTask{ID: "t1", Prompt: "explain"}, Posture: wire.SessionPostureVet, ProviderID: "fixture", Model: "qwen", Workflow: "implement-dispatch", WorkflowVersion: "2.3.4", Meta: json.RawMessage(`{"repo":"flask"}`)},
+			{CorpusTask: CorpusTask{ID: "t2", Prompt: "fix"}},
+		}
+		var manifest bytes.Buffer
+		err := client.generate(t.Context(), GenerateOptions{
+			ProjectDir: "/work/flask", ProjectName: "flask", Tasks: tasks,
+			Timeout: 300 * time.Millisecond, Manifest: &manifest,
+			Unattended: UnattendedPolicy{ApprovalGuidance: "Continue without it.", Answer: "Use your best judgment.", MaxInterventions: 3},
+		})
+		testutil.FailErr(t, "run generate", err)
 
-	if fake.project.Name == nil || *fake.project.Name != "flask" {
-		t.Fatalf("project request = %+v, want the name flask", fake.project)
-	}
-	if len(fake.sessions) != 2 || fake.sessions[0].Posture != wire.SessionPostureVet || fake.sessions[0].Model != "qwen" || fake.sessions[1].Posture != wire.SessionPostureBuild {
-		t.Fatalf("session requests = %+v", fake.sessions)
-	}
-	if !fake.trusted || fake.activeReads == 0 || strings.Join(fake.calls, ",") != "workflow:explain" {
-		t.Fatalf("trusted = %v, active reads = %d, calls = %v, want the exact workflow start and settled active-run read", fake.trusted, fake.activeReads, fake.calls)
-	}
-	var entries []ManifestEntry
-	for _, line := range bytes.Split(bytes.TrimSpace(manifest.Bytes()), []byte("\n")) {
-		var entry ManifestEntry
-		testutil.FailErr(t, "decode manifest", json.Unmarshal(line, &entry))
-		entries = append(entries, entry)
-	}
-	if len(entries) != 2 || entries[0].Status != GenerateSettled || entries[0].RootSession != "s1" || entries[0].WorkflowID != "implement-dispatch" || entries[0].WorkflowVersion != "2.3.4" || string(entries[0].Meta) != `{"repo":"flask"}` {
-		t.Fatalf("manifest = %+v", entries)
-	}
-	if entries[1].Status != GenerateTimeout || len(fake.aborted) != 1 || fake.aborted[0] != "s2" {
-		t.Fatalf("timed-out task = %+v, aborted %v", entries[1], fake.aborted)
-	}
+		if fake.project.Name == nil || *fake.project.Name != "flask" {
+			t.Fatalf("project request = %+v, want the name flask", fake.project)
+		}
+		if len(fake.sessions) != 2 || fake.sessions[0].Posture != wire.SessionPostureVet || fake.sessions[0].Model != "qwen" || fake.sessions[1].Posture != wire.SessionPostureBuild {
+			t.Fatalf("session requests = %+v", fake.sessions)
+		}
+		if !fake.trusted || fake.activeReads == 0 || strings.Join(fake.calls, ",") != "workflow:explain" {
+			t.Fatalf("trusted = %v, active reads = %d, calls = %v, want the exact workflow start and settled active-run read", fake.trusted, fake.activeReads, fake.calls)
+		}
+		var entries []ManifestEntry
+		for _, line := range bytes.Split(bytes.TrimSpace(manifest.Bytes()), []byte("\n")) {
+			var entry ManifestEntry
+			testutil.FailErr(t, "decode manifest", json.Unmarshal(line, &entry))
+			entries = append(entries, entry)
+		}
+		if len(entries) != 2 || entries[0].Status != GenerateSettled || entries[0].RootSession != "s1" || entries[0].WorkflowID != "implement-dispatch" || entries[0].WorkflowVersion != "2.3.4" || string(entries[0].Meta) != `{"repo":"flask"}` {
+			t.Fatalf("manifest = %+v", entries)
+		}
+		if entries[1].Status != GenerateTimeout || len(fake.aborted) != 1 || fake.aborted[0] != "s2" {
+			t.Fatalf("timed-out task = %+v, aborted %v", entries[1], fake.aborted)
+		}
+	})
 }
 
 func TestRunGenerateRequiresATimeoutAndManifest(t *testing.T) {
@@ -147,43 +148,44 @@ func TestRunGenerateRequiresATimeoutAndManifest(t *testing.T) {
 }
 
 func TestGenerateRecordsPublicFailedTurnCode(t *testing.T) {
-	fake := &generateSidecar{t: t}
-	failed := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/events" {
-			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = fmt.Fprint(w, ": connected\n\n")
-			w.(http.Flusher).Flush()
-			select {
-			case <-failed:
-			case <-r.Context().Done():
+	synctest.Test(t, func(t *testing.T) {
+		fake := &generateSidecar{t: t}
+		failed := make(chan struct{})
+		client := inMemoryClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/events" {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprint(w, ": connected\n\n")
+				w.(http.Flusher).Flush()
+				select {
+				case <-failed:
+				case <-r.Context().Done():
+					return
+				}
+				_, _ = fmt.Fprint(w, `data: {"topic":"session","scope":{"session_id":"s1"},"data":{"id":"s1","host_error":{"code":"provider_request_rejected"}}}`+"\n\n")
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
 				return
 			}
-			_, _ = fmt.Fprint(w, `data: {"topic":"session","scope":{"session_id":"s1"},"data":{"id":"s1","host_error":{"code":"provider_request_rejected"}}}`+"\n\n")
-			w.(http.Flusher).Flush()
-			<-r.Context().Done()
-			return
+			if strings.HasSuffix(r.URL.Path, "/messages") {
+				_ = json.NewEncoder(w).Encode(wire.SessionTranscriptPage{})
+				return
+			}
+			fake.ServeHTTP(w, r)
+			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/prompts") {
+				close(failed)
+			}
+		}))
+		var manifest bytes.Buffer
+		err := client.generate(t.Context(), GenerateOptions{
+			ProjectDir: "/fixture", Timeout: 3 * time.Second,
+			Tasks: []GenerateTask{{CorpusTask: CorpusTask{ID: "failed", Prompt: "fail"}}}, Manifest: &manifest,
+			Unattended: UnattendedPolicy{ApprovalGuidance: "no", Answer: "yes", MaxInterventions: 1},
+		})
+		testutil.FailErr(t, "record failed generation", err)
+		var entry ManifestEntry
+		testutil.FailErr(t, "decode failed manifest", json.Unmarshal(bytes.TrimSpace(manifest.Bytes()), &entry))
+		if entry.Status != GenerateFailed || entry.Failure == nil || entry.Failure.Code != "provider_request_rejected" || len(fake.aborted) != 1 {
+			t.Fatalf("entry=%+v aborted=%v", entry, fake.aborted)
 		}
-		if strings.HasSuffix(r.URL.Path, "/messages") {
-			_ = json.NewEncoder(w).Encode(wire.SessionTranscriptPage{})
-			return
-		}
-		fake.ServeHTTP(w, r)
-		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/prompts") {
-			close(failed)
-		}
-	}))
-	defer server.Close()
-	var manifest bytes.Buffer
-	err := RunGenerate(t.Context(), GenerateOptions{
-		BaseURL: server.URL, Token: "fixture", ProjectDir: "/fixture", Timeout: 3 * time.Second,
-		Tasks: []GenerateTask{{CorpusTask: CorpusTask{ID: "failed", Prompt: "fail"}}}, Manifest: &manifest,
-		Unattended: UnattendedPolicy{ApprovalGuidance: "no", Answer: "yes", MaxInterventions: 1},
 	})
-	testutil.FailErr(t, "record failed generation", err)
-	var entry ManifestEntry
-	testutil.FailErr(t, "decode failed manifest", json.Unmarshal(bytes.TrimSpace(manifest.Bytes()), &entry))
-	if entry.Status != GenerateFailed || entry.Failure == nil || entry.Failure.Code != "provider_request_rejected" || len(fake.aborted) != 1 {
-		t.Fatalf("entry=%+v aborted=%v", entry, fake.aborted)
-	}
 }

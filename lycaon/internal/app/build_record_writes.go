@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/planrows"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
@@ -14,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/reporting"
 	"github.com/lycaon/lycaon/internal/worker"
-	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // recordWriter is what one relation's writes run on: the service of the tools
@@ -28,16 +28,21 @@ type recordWriter struct {
 // bindRecordWrites makes the record relations writable.
 func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 	plan := &planrows.Service{Plans: b.boards.Progress, Deliver: b.events.Outbox.Notify}
+	closure := b.sessions.Manager.Coordinator.ProgressClosure
 	writers := []recordWriter{
-		{relation: recordrelations.Workers, service: workers, preparer: b.workerRowPreparer(workers)},
-		{relation: recordrelations.Plan, service: plan, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
-			return planrows.Preparer{TurnID: tc.Turn.UserIntentID}
+		{relation: recordrelations.Workers, service: workers, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return worker.WorkerRowPreparer{Rows: workers, Tool: tc}
 		}},
-		{relation: recordrelations.ResultAcknowledgements, service: &progressclosure.AcknowledgementRows{Closure: b.sessions.Manager.Coordinator.ProgressClosure}},
+		{relation: recordrelations.Plan, service: plan, preparer: planRowPreparer},
+		{relation: recordrelations.ResultAcknowledgements, service: &progressclosure.AcknowledgementRows{Closure: closure}, preparer: func(tools.ToolContext) recordcommits.Preparer {
+			return progressclosure.AcknowledgementPreparer{Closure: closure, Database: b.storage.Database}
+		}},
 		{relation: recordrelations.SharedFindings, service: &findings.RowService{Store: b.boards.Findings}, preparer: b.findingRowPreparer},
 	}
 	writes := toolexecution.RecordWrites{
 		Store:     b.sessions.Records,
+		Profiles:  b.execution.Host.Boundary,
+		Current:   b.sessions.Manager.ToolContext.Current,
 		Preparers: map[string]func(tools.ToolContext) recordcommits.Preparer{},
 		Minters: map[recordrelations.Name]func(context.Context, string) (int64, error){
 			recordrelations.Plan:       b.boards.Progress.MintItem,
@@ -60,19 +65,15 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 	return nil
 }
 
-func (b *serveBuilder) workerRowPreparer(rows *worker.WorkerRows) func(tools.ToolContext) recordcommits.Preparer {
-	return func(tc tools.ToolContext) recordcommits.Preparer {
-		return worker.WorkerRowPreparer{Rows: rows, Tool: tc, Admit: func(ctx context.Context, args map[string]any, earlier []wire.WorkerTask) error {
-			return b.sessions.Manager.Coordinator.Guards.BeforeWorkerRow(ctx, tc.Identity.SessionID, args, earlier)
-		}}
-	}
+func planRowPreparer(tc tools.ToolContext) recordcommits.Preparer {
+	return planrows.Preparer{TurnID: tc.Turn.UserIntentID, ReportTurn: progress.OnReportTurn(tc.Turn.TurnSurfaceID)}
 }
 
 func (b *serveBuilder) findingRowPreparer(tc tools.ToolContext) recordcommits.Preparer {
 	return findings.RowPreparer{
 		RootSession: tc.ChatSessionID(), Author: reporting.FindingAuthor(tc),
-		Ground: func(ctx context.Context, n findings.Note) error {
-			err := b.boards.Grounding.AuditFindingRow(ctx, n.Summary, n.Ref, tc)
+		Ground: func(ctx context.Context, n findings.Note, again bool) error {
+			err := b.boards.Grounding.AuditFindingRow(ctx, n.Summary, n.Ref, again, tc)
 			var reject *toolrejection.ToolReject
 			if errors.As(err, &reject) {
 				return &findings.InvalidError{Code: reject.Code, Data: reject.Data}

@@ -333,7 +333,8 @@ func (w *messageReadWorld) query(shapes []readShape) {
 	}
 	rel, _ := recordrelations.Lookup("worker_rounds")
 	subject := readSubject{relation: "worker_rounds", content: rel.ReadColumns.Content[0], identity: rel.ReadColumns.Identity}
-	next := w.run(fmt.Sprintf(`sqlite3 -readonly "$db/records.db" "%s"%s`, shape.sql(subject, where), strings.ReplaceAll(stage.pipe, "read.txt", fmt.Sprintf("read-%d.txt", len(w.history)))), shape.category == "" && stage.rows, selected)
+	pipe := strings.ReplaceAll(stage.pipe, "read.txt", fmt.Sprintf("read-%d.txt", len(w.history)))
+	next := w.run(`sqlite3 -readonly "$db/records.db" "`+shape.sql(subject, where)+`"`+pipe, shape.category == "" && stage.rows, selected)
 	if next != "" && w.rng.IntN(2) == 0 {
 		w.run(next, true, w.sent)
 	}

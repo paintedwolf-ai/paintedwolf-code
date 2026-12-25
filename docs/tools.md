@@ -125,7 +125,7 @@ The source ledger records every project change with its actor, read through one 
 
 ### Worker scope coordination
 
-`task` starts a named worker with a bounded brief; workers reacquire source through tools rather than inheriting a transcript. Task paths are guidance and never widen or narrow a boundary. While any worker runs, the coordinator only reads and reviews ([Coordination](coordination.md#execution-modes)).
+`task`, or a row inserted into `workers`, starts a named worker with a bounded brief; workers reacquire source through tools rather than inheriting a transcript. Task paths are guidance and never widen or narrow a boundary. While any worker runs, the coordinator only reads and reviews ([Coordination](coordination.md#execution-modes)).
 
 ### Promotion
 

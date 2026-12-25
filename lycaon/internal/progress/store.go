@@ -24,7 +24,9 @@ type TxReconciler interface {
 
 // ApplyOptions carries optional host context for Store.Apply.
 type ApplyOptions struct {
-	TurnID          string
+	TurnID string
+	// ReportTurn says that OnReportTurn holds for the turn that asks.
+	ReportTurn      bool
 	Observation     *VerificationObservation
 	CurrentArtifact VerificationArtifact
 	PrincipalID     string

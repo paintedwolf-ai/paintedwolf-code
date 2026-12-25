@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -72,9 +71,9 @@ func (m *Service) ConstrainSessionProfiles(ctx context.Context, sess *api.Sessio
 		if dirs := m.workspace.SettingsRoots(ctx, sess); len(dirs) > 0 {
 			narrowed, err := ApplyProjectRecordsOverlays(output, dirs)
 			if err != nil {
-				// Fail closed on invalid, widening, or unmapped project records overlays.
+				// An overlay that cannot be read may have denied any write.
 				for index := range output {
-					output[index].RecordWrites = []recordrelations.Kind{}
+					output[index] = output[index].WithoutRecordWrites()
 				}
 			} else {
 				output = narrowed
