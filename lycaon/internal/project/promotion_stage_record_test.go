@@ -55,10 +55,17 @@ func TestRealMidFileInterruptionResumesCancelsAndPreservesUserFiles(t *testing.T
 				}
 
 				stage, _ := promotionPaths(f.projectID, f.destination)
-				info, statErr := os.Stat(filepath.Join(stage, "large.bin"))
-				testutil.FailErr(t, "stat partial file", statErr)
+				if _, statErr := os.Lstat(filepath.Join(stage, "large.bin")); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf("planned large.bin should not exist before completion: %v", statErr)
+				}
+				promoAfter, err := f.reopen(t).GetPromotion(t.Context(), f.projectID)
+				testutil.FailErr(t, "read promotion after mid-file stop", err)
+				stateAfter, err := loadStageState(promoAfter)
+				testutil.FailErr(t, "read stage state after mid-file stop", err)
+				info, statErr := os.Stat(filepath.Join(stage, stateAfter.TempName))
+				testutil.FailErr(t, "stat temp partial file", statErr)
 				if info.Size() != stoppedAt {
-					t.Fatalf("partial file size = %d want %d", info.Size(), stoppedAt)
+					t.Fatalf("partial temp file size = %d want %d", info.Size(), stoppedAt)
 				}
 
 				reg = f.reopen(t)
@@ -182,6 +189,7 @@ func TestFailedGitInitResumesCancelsAndGuardsGitDirectory(t *testing.T) {
 					return
 				}
 				userPath := filepath.Join(stage, filepath.FromSlash(userFileRel))
+				testutil.FailErr(t, "create parent for user file", os.MkdirAll(filepath.Dir(userPath), 0o700))
 				testutil.FailErr(t, "write user file", os.WriteFile(userPath, []byte("keep me"), 0o600))
 				engine := NewPromotionEngine(reg, workingInit)
 				if doCancel {
@@ -579,7 +587,7 @@ func TestQueuedCancelRecoversAfterUnreadableStageState(t *testing.T) {
 	testutil.FailErr(t, "restore stage state permissions", os.Chmod(statePath, 0o600))
 	state, err := loadStageState(promotion)
 	testutil.FailErr(t, "load intact stage state", err)
-	if state.StageID == "" || !state.CopyDone || state.RemovalRefused {
+	if state.StageID == "" || state.TempName == "" || state.RemovalRefused {
 		t.Fatalf("stage state was corrupted by failed read: %#v", state)
 	}
 
@@ -616,7 +624,7 @@ func TestQueuedCancelRecoversAfterCanceledContextDuringVerification(t *testing.T
 
 	state, err := loadStageState(promotion)
 	testutil.FailErr(t, "load stage state after canceled ctx", err)
-	if state.StageID == "" || !state.CopyDone || state.RemovalRefused {
+	if state.StageID == "" || state.TempName == "" || state.RemovalRefused {
 		t.Fatalf("stage state after canceled ctx = %#v want intact and RemovalRefused=false", state)
 	}
 
@@ -678,7 +686,16 @@ func TestEmptyDraftUnplannedFileIsNotCopiedAndRecovers(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			f, reg := newPromotionCrashFixture(t)
-			testutil.FailErr(t, "empty the draft", os.Remove(filepath.Join(f.source, "idea.txt")))
+			entries, err := os.ReadDir(f.source)
+			testutil.FailErr(t, "list draft entries", err)
+			for _, entry := range entries {
+				testutil.FailErr(t, "remove draft entry", os.RemoveAll(filepath.Join(f.source, entry.Name())))
+			}
+			plan, _, err := workspace.PlanTreeExact(t.Context(), f.source)
+			testutil.FailErr(t, "plan empty draft", err)
+			if len(plan) != 0 {
+				t.Fatalf("empty draft plan has %d entries, want 0", len(plan))
+			}
 			engine := NewPromotionEngine(reg, nil)
 			engine.stageHooks = &stageTestHooks{
 				onRootCreated: func(string) error {
@@ -692,7 +709,6 @@ func TestEmptyDraftUnplannedFileIsNotCopiedAndRecovers(t *testing.T) {
 			if _, statErr := os.Lstat(filepath.Join(stage, "appeared.txt")); !errors.Is(statErr, os.ErrNotExist) {
 				t.Fatalf("unplanned file was copied into empty draft stage: %v", statErr)
 			}
-			var err error
 			f.digest, err = workspace.TreeSHA256(t.Context(), f.source)
 			testutil.FailErr(t, "rehash updated draft", err)
 
@@ -707,5 +723,261 @@ func TestEmptyDraftUnplannedFileIsNotCopiedAndRecovers(t *testing.T) {
 				f.requireInstalled(t, p)
 			}
 		})
+	}
+}
+
+func TestMissingDraftPreservesPreparedCopyUntilRestored(t *testing.T) {
+	for _, doCancel := range []bool{false, true} {
+		name := "save_again"
+		if doCancel {
+			name = "cancel"
+		}
+		t.Run(name, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t)
+			// Stop right after the prepared copy is complete, before PromotionStaged is written.
+			failing := &promotionWrites{
+				Registry: reg,
+				around: func(write string, done bool) error {
+					if write == string(PromotionStaged) && !done {
+						return errPromotionCrash
+					}
+					return nil
+				},
+			}
+			engine := NewPromotionEngine(failing, nil)
+			if _, err := engine.Run(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
+				t.Fatalf("initial run error = %v want crash before staged", err)
+			}
+			stage, _ := promotionPaths(f.projectID, f.destination)
+			movedSource := filepath.Join(t.TempDir(), "moved-draft")
+			testutil.FailErr(t, "move draft away", os.Rename(f.source, movedSource))
+
+			next := NewPromotionEngine(f.reopen(t), nil)
+			if doCancel {
+				if _, err := next.Cancel(t.Context(), f.projectID); err == nil {
+					t.Fatal("cancel with missing draft succeeded, want error preserving prepared copy")
+				}
+			} else {
+				if _, err := next.Run(t.Context(), f.projectID); err == nil {
+					t.Fatal("save with missing draft succeeded, want error preserving prepared copy")
+				}
+			}
+			gotDigest, err := workspace.TreeSHA256(t.Context(), stage)
+			testutil.FailErr(t, "hash preserved prepared copy", err)
+			if gotDigest != f.digest {
+				t.Fatalf("preserved prepared copy digest = %q want %q", gotDigest, f.digest)
+			}
+			if _, err := f.reopen(t).GetPromotion(t.Context(), f.projectID); err != nil {
+				t.Fatalf("promotion row disappeared while draft was missing: %v", err)
+			}
+
+			// Restore the draft folder and verify both save and cancel now finish.
+			testutil.FailErr(t, "restore draft", os.Rename(movedSource, f.source))
+			after := NewPromotionEngine(f.reopen(t), nil)
+			if doCancel {
+				_, err = after.Cancel(t.Context(), f.projectID)
+				testutil.FailErr(t, "cancel after restoring draft", err)
+				assertCanceledDraft(t, f, f.reopen(t))
+			} else {
+				p, err := after.Run(t.Context(), f.projectID)
+				testutil.FailErr(t, "save after restoring draft", err)
+				f.requireInstalled(t, p)
+			}
+		})
+	}
+}
+
+func TestRequireChosenFolderRestoredWithoutIdentityRequiresEmptyDir(t *testing.T) {
+	nonEmpty := t.TempDir()
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(nonEmpty, "keep.txt"), []byte("data"), 0o600))
+	if err := requireChosenFolderRestored(&Promotion{DestinationPath: nonEmpty}); err == nil {
+		t.Fatal("non-empty folder without identity was accepted as restored")
+	}
+	missing := filepath.Join(t.TempDir(), "missing")
+	if err := requireChosenFolderRestored(&Promotion{DestinationPath: missing}); err == nil {
+		t.Fatal("missing folder without identity was accepted as restored")
+	}
+	empty := t.TempDir()
+	testutil.FailErr(t, "empty folder without identity", requireChosenFolderRestored(&Promotion{DestinationPath: empty}))
+}
+
+func TestPreparedCopyTempNameMatrixWithForeignAndDoubleStops(t *testing.T) {
+	largeBody := bytes.Repeat([]byte("z"), 64*1024)
+	for _, stopKind := range []string{"mid_file", "git_init", "removal", "double_stop"} {
+		for _, withForeign := range []bool{false, true} {
+			for _, doCancel := range []bool{false, true} {
+				name := stopKind
+				if withForeign {
+					name += "/foreign"
+				} else {
+					name += "/clean"
+				}
+				if doCancel {
+					name += "/cancel"
+				} else {
+					name += "/save_again"
+				}
+				t.Run(name, func(t *testing.T) {
+					f, reg := newPromotionCrashFixture(t)
+					testutil.FailErr(t, "write 64KiB draft file", os.WriteFile(filepath.Join(f.source, "large.bin"), largeBody, 0o600))
+					var err error
+					f.digest, err = workspace.TreeSHA256(t.Context(), f.source)
+					testutil.FailErr(t, "rehash draft", err)
+
+					initGit := stopKind == "git_init"
+					if initGit {
+						_, err = reg.CancelPromotion(t.Context(), f.projectID)
+						testutil.FailErr(t, "cancel queued promotion before recreating with initGit", err)
+						_, err = reg.CreatePromotion(t.Context(), f.projectID, f.destination, true)
+						testutil.FailErr(t, "create initGit promotion", err)
+					}
+
+					stage, _ := promotionPaths(f.projectID, f.destination)
+					var initGitFn func(context.Context, string) error
+					if initGit {
+						initGitFn = func(_ context.Context, path string) error {
+							testutil.FailErr(t, "create temp .git", os.MkdirAll(filepath.Join(path, ".git"), 0o700))
+							return errPromotionCrash
+						}
+					}
+
+					engine := NewPromotionEngine(reg, initGitFn)
+					switch stopKind {
+					case "mid_file", "double_stop":
+						engine.stageHooks = &stageTestHooks{
+							afterChunk: func(rel string, written int64) error {
+								if rel == "large.bin" && written < int64(len(largeBody)) {
+									return errPromotionCrash
+								}
+								return nil
+							},
+						}
+					case "removal":
+						// Stop before staged, then stop during removal.
+						engine = NewPromotionEngine(&promotionWrites{
+							Registry: reg,
+							around: func(write string, done bool) error {
+								if write == string(PromotionStaged) && !done {
+									return errPromotionCrash
+								}
+								return nil
+							},
+						}, nil)
+					}
+					if _, err := engine.Run(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
+						t.Fatalf("first stop error = %v want crash", err)
+					}
+
+					if stopKind == "removal" || stopKind == "double_stop" {
+						// Second stop: interrupt during removePreparedCopy after Removing=true.
+						second := NewPromotionEngine(f.reopen(t), nil)
+						second.stageHooks = &stageTestHooks{
+							removeTree: func(string) error { return errPromotionCrash },
+						}
+						if _, err := second.Cancel(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
+							t.Fatalf("removal stop error = %v want crash", err)
+						}
+					}
+
+					var foreignPath string
+					if withForeign {
+						switch stopKind {
+						case "mid_file", "double_stop":
+							// Shorter user content placed directly at the planned name must be preserved as foreign!
+							foreignPath = filepath.Join(stage, "large.bin")
+							testutil.FailErr(t, "write foreign shorter file at planned name", os.WriteFile(foreignPath, []byte("user shorter"), 0o600))
+						case "git_init":
+							// Foreign file placed under .git before git init finished must be preserved!
+							foreignPath = filepath.Join(stage, ".git", "user-note.txt")
+							testutil.FailErr(t, "mkdir .git", os.MkdirAll(filepath.Dir(foreignPath), 0o700))
+							testutil.FailErr(t, "write foreign .git file", os.WriteFile(foreignPath, []byte("user git note"), 0o600))
+						default:
+							foreignPath = filepath.Join(stage, "foreign.txt")
+							testutil.FailErr(t, "write foreign file", os.WriteFile(foreignPath, []byte("user"), 0o600))
+						}
+					}
+
+					var nextInitGit func(context.Context, string) error
+					if initGit {
+						nextInitGit = func(_ context.Context, path string) error {
+							return os.MkdirAll(filepath.Join(path, ".git"), 0o700)
+						}
+					}
+					next := NewPromotionEngine(f.reopen(t), nextInitGit)
+					if withForeign {
+						if doCancel {
+							if _, err := next.Cancel(t.Context(), f.projectID); err == nil {
+								t.Fatal("cancel deleted foreign file, want refusal")
+							}
+						} else {
+							if _, err := next.Run(t.Context(), f.projectID); err == nil {
+								t.Fatal("save deleted foreign file, want refusal")
+							}
+						}
+						if _, statErr := os.Lstat(foreignPath); statErr != nil {
+							t.Fatalf("foreign file %s was lost: %v", foreignPath, statErr)
+						}
+						return
+					}
+
+					// Clean case: everything finishes by itself!
+					if doCancel || stopKind == "removal" || stopKind == "double_stop" {
+						// Note: removal/double_stop already set CancelRequested=true, so Run also cancels.
+						if doCancel {
+							_, err = next.Cancel(t.Context(), f.projectID)
+						} else {
+							_, err = next.Run(t.Context(), f.projectID)
+						}
+						testutil.FailErr(t, "clean finish after stop", err)
+						assertCanceledDraft(t, f, f.reopen(t))
+					} else {
+						p, err := next.Run(t.Context(), f.projectID)
+						testutil.FailErr(t, "clean save after stop", err)
+						if initGit {
+							if p.IsDraft || p.Promotion != nil {
+								t.Fatalf("saved initGit project = %#v", p)
+							}
+							if _, statErr := os.Stat(filepath.Join(f.destination, ".git")); statErr != nil {
+								t.Fatalf("installed .git missing: %v", statErr)
+							}
+						} else {
+							f.requireInstalled(t, p)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestInitGitOnDraftWithExistingGitSucceedsWithoutConflict(t *testing.T) {
+	f, reg := newPromotionCrashFixture(t)
+	existingGit := filepath.Join(f.source, ".git")
+	testutil.FailErr(t, "create existing .git", os.MkdirAll(existingGit, 0o700))
+	testutil.FailErr(t, "write existing HEAD", os.WriteFile(filepath.Join(existingGit, "HEAD"), []byte("ref: refs/heads/custom\n"), 0o600))
+	var err error
+	f.digest, err = workspace.TreeSHA256(t.Context(), f.source)
+	testutil.FailErr(t, "rehash draft with .git", err)
+
+	_, err = reg.CancelPromotion(t.Context(), f.projectID)
+	testutil.FailErr(t, "cancel default promotion", err)
+	_, err = reg.CreatePromotion(t.Context(), f.projectID, f.destination, true)
+	testutil.FailErr(t, "create initGit promotion", err)
+
+	initCalled := false
+	engine := NewPromotionEngine(reg, func(context.Context, string) error {
+		initCalled = true
+		return nil
+	})
+	p, err := engine.Run(t.Context(), f.projectID)
+	testutil.FailErr(t, "save draft with existing .git", err)
+	if initCalled {
+		t.Fatal("initGit was called even though draft already had .git")
+	}
+	f.requireInstalled(t, p)
+	gotHead, err := os.ReadFile(filepath.Join(f.destination, ".git", "HEAD"))
+	testutil.FailErr(t, "read installed .git/HEAD", err)
+	if string(gotHead) != "ref: refs/heads/custom\n" {
+		t.Fatalf("installed .git/HEAD = %q want existing HEAD", gotHead)
 	}
 }

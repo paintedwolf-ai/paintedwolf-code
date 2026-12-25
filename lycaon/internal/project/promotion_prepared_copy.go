@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -52,8 +53,7 @@ type stageManifest struct {
 type stageState struct {
 	StagePath      string                `json:"stage_path"`
 	StageID        string                `json:"stage_id,omitempty"`
-	CopyDone       bool                  `json:"copy_done,omitempty"`
-	GitInitActive  bool                  `json:"git_init_active,omitempty"`
+	TempName       string                `json:"temp_name,omitempty"`
 	GitEntries     []workspace.TreeEntry `json:"git_entries,omitempty"`
 	Removing       bool                  `json:"removing,omitempty"`
 	RemovalRefused bool                  `json:"removal_refused,omitempty"`
@@ -175,23 +175,23 @@ func markStageRemovalRefused(promotion *Promotion, hooks *stageTestHooks) {
 	_ = writeStageJSON(promotion, stageStateFilename, state, hooks)
 }
 
-// planStageCopy announces StagePath and every planned entry from SourcePath
+// recordStagePlan announces StagePath and every planned entry from SourcePath
 // once before StagePath is created.
-func planStageCopy(ctx context.Context, promotion *Promotion, hooks *stageTestHooks) (*stageManifest, os.FileMode, *stageState, *workspace.CopyTreeRecorder, error) {
+func recordStagePlan(promotion *Promotion, entries []workspace.TreeEntry, hooks *stageTestHooks) (*stageManifest, *stageState, *workspace.CopyTreeRecorder, error) {
 	clearStageRecord(promotion)
-	entries, rootMode, err := workspace.PlanTreeExact(ctx, promotion.SourcePath)
-	if err != nil {
-		return nil, 0, nil, nil, fmt.Errorf("plan staged workspace: %w", err)
-	}
 	manifest := &stageManifest{
 		StagePath: filepath.Clean(promotion.StagePath),
 		Entries:   entries,
 	}
 	if err := writeStageJSON(promotion, stageManifestFilename, manifest, hooks); err != nil {
-		return nil, 0, nil, nil, fmt.Errorf("record staged workspace plan: %w", err)
+		return nil, nil, nil, fmt.Errorf("record staged workspace plan: %w", err)
 	}
-	state := &stageState{StagePath: manifest.StagePath}
+	state := &stageState{
+		StagePath: manifest.StagePath,
+		TempName:  ".paintedwolf-stage-tmp-" + uuid.NewString(),
+	}
 	rec := &workspace.CopyTreeRecorder{
+		TempName: state.TempName,
 		OnRootCreated: func(stageID string) error {
 			if hooks != nil && hooks.onRootCreated != nil {
 				if err := hooks.onRootCreated(stageID); err != nil {
@@ -226,42 +226,63 @@ func planStageCopy(ctx context.Context, promotion *Promotion, hooks *stageTestHo
 			return nil
 		},
 	}
-	return manifest, rootMode, state, rec, nil
+	return manifest, state, rec, nil
 }
 
-func recordStageCopyDone(promotion *Promotion, state *stageState, hooks *stageTestHooks) error {
-	state.CopyDone = true
-	return writeStageJSON(promotion, stageStateFilename, state, hooks)
-}
-
-func recordStageGitInitStart(promotion *Promotion, state *stageState, hooks *stageTestHooks) error {
-	state.GitInitActive = true
-	return writeStageJSON(promotion, stageStateFilename, state, hooks)
-}
-
-// recordStageGitInitDone records every entry git init created under
-// StagePath/.git in stageState and clears GitInitActive, even when git init
-// returned an error.
-func recordStageGitInitDone(ctx context.Context, promotion *Promotion, state *stageState, hooks *stageTestHooks) error {
-	gitDir := filepath.Join(promotion.StagePath, ".git")
+// stageGitInit prepares .git inside a host-only temporary directory (state.TempName),
+// records every generated entry in state.GitEntries, and atomically renames
+// <TempName>/.git to <StagePath>/.git so an interrupted git init never leaves
+// unrecorded files under .git.
+func (e *PromotionEngine) stageGitInit(ctx context.Context, promotion *Promotion, state *stageState) error {
+	if existing, err := os.Lstat(filepath.Join(promotion.StagePath, ".git")); err == nil {
+		if existing.IsDir() {
+			return nil
+		}
+		return fmt.Errorf("staged workspace already contains non-directory .git")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect staged repository: %w", err)
+	}
+	if e.initGit == nil {
+		return fmt.Errorf("git is not configured")
+	}
+	if state.TempName == "" {
+		return fmt.Errorf("stage temporary name is not recorded")
+	}
+	tempDir := filepath.Join(promotion.StagePath, state.TempName)
+	if err := os.Mkdir(tempDir, 0o700); err != nil {
+		return fmt.Errorf("create staged repository workspace: %w", err)
+	}
+	if err := e.initGit(ctx, tempDir); err != nil {
+		return fmt.Errorf("initialize staged repository: %w", err)
+	}
+	gitDir := filepath.Join(tempDir, ".git")
 	info, err := os.Lstat(gitDir)
-	var gitEntries []workspace.TreeEntry
-	if err == nil && info.IsDir() {
-		gitEntries = append(gitEntries, workspace.TreeEntry{Rel: ".git", Kind: "dir"})
-		subEntries, _, planErr := workspace.PlanTreeExact(ctx, gitDir)
-		if planErr != nil {
-			return planErr
-		}
-		for _, entry := range subEntries {
-			entry.Rel = ".git/" + entry.Rel
-			gitEntries = append(gitEntries, entry)
-		}
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	if err != nil {
+		return fmt.Errorf("inspect staged repository: %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("staged repository .git is not a directory")
+	}
+	gitEntries := []workspace.TreeEntry{{Rel: ".git", Kind: "dir"}}
+	subEntries, _, planErr := workspace.PlanTreeExact(ctx, gitDir)
+	if planErr != nil {
+		return fmt.Errorf("plan staged repository: %w", planErr)
+	}
+	for _, entry := range subEntries {
+		entry.Rel = ".git/" + entry.Rel
+		gitEntries = append(gitEntries, entry)
 	}
 	state.GitEntries = gitEntries
-	state.GitInitActive = false
-	return writeStageJSON(promotion, stageStateFilename, state, hooks)
+	if err := writeStageJSON(promotion, stageStateFilename, state, e.stageHooks); err != nil {
+		return fmt.Errorf("record staged repository: %w", err)
+	}
+	if err := os.Rename(gitDir, filepath.Join(promotion.StagePath, ".git")); err != nil {
+		return fmt.Errorf("install staged repository: %w", err)
+	}
+	if err := os.Remove(tempDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove staged repository workspace: %w", err)
+	}
+	return nil
 }
 
 func hashRootFile(root *os.Root, rel string) (string, int64, error) {
@@ -365,7 +386,7 @@ func verifyPreparedCopy(ctx context.Context, promotion *Promotion) error {
 		return fmt.Errorf("read prepared workspace state: %w", stateErr)
 	}
 	if state != nil && state.Removing {
-		return verifyRecordedPreparedCopy(ctx, promotion, state, true)
+		return verifyRecordedPreparedCopy(ctx, promotion, state)
 	}
 	if promotion.ManifestSHA256 != "" {
 		digest, err := workspace.TreeSHA256(ctx, promotion.StagePath)
@@ -377,12 +398,15 @@ func verifyPreparedCopy(ctx context.Context, promotion *Promotion) error {
 		}
 		return nil
 	}
-	return verifyRecordedPreparedCopy(ctx, promotion, state, false)
+	return verifyRecordedPreparedCopy(ctx, promotion, state)
 }
 
 // verifyRecordedPreparedCopy checks StagePath against the host's own durable
-// stage manifest and state rather than the mutable draft workspace.
-func verifyRecordedPreparedCopy(ctx context.Context, promotion *Promotion, state *stageState, removing bool) error {
+// stage manifest and state rather than the mutable draft workspace. One rule
+// holds in every phase: entries at the host-only TempName belong to the host,
+// entries at a planned name must match the plan completely, and anything else
+// is foreign.
+func verifyRecordedPreparedCopy(ctx context.Context, promotion *Promotion, state *stageState) error {
 	manifest, err := loadStageManifest(promotion)
 	if errors.Is(err, os.ErrNotExist) {
 		return errPreparedCopyChanged
@@ -422,56 +446,42 @@ func verifyRecordedPreparedCopy(ctx context.Context, promotion *Promotion, state
 		return nil
 	}
 
-	expected, orderIndex := buildExpectedStageEntries(manifest, state)
+	expected := buildExpectedStageEntries(manifest, state)
 
-	type observedEntry struct {
-		rel  string
-		info os.FileInfo
-	}
-	var observed []observedEntry
-	err = sandbox.SurveyWalk(ctx, promotion.StagePath, sandbox.SurveyOptions{
+	return sandbox.SurveyWalk(ctx, promotion.StagePath, sandbox.SurveyOptions{
 		IncludeHidden: true, IncludeEngineOverlay: true, IncludeVCSMetadata: true,
 	}, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
+		if err := ctx.Err(); err != nil {
+			return sandbox.SurveyStop, err
+		}
+		if isStageTempEntry(entry.Rel, state.TempName) {
+			return sandbox.SurveyContinue, nil
+		}
 		entryInfo, infoErr := entry.DirEntry.Info()
 		if infoErr != nil {
-			return sandbox.SurveyContinue, fmt.Errorf("inspect prepared entry %q: %w", entry.Rel, infoErr)
+			return sandbox.SurveyStop, fmt.Errorf("inspect prepared entry %q: %w", entry.Rel, infoErr)
 		}
-		observed = append(observed, observedEntry{rel: entry.Rel, info: entryInfo})
+		want, ok := expected[entry.Rel]
+		if !ok {
+			return sandbox.SurveyStop, errPreparedCopyChanged
+		}
+		if err := matchRecordedStageEntry(stageRoot, filepath.FromSlash(entry.Rel), entryInfo, want); err != nil {
+			return sandbox.SurveyStop, err
+		}
 		return sandbox.SurveyContinue, nil
 	})
-	if err != nil {
-		return err
-	}
+}
 
-	// Only in queued (not removing, not copy_done) may the single in-flight
-	// frontier file be partial.
-	maxPlannedIdx := -1
-	for _, obs := range observed {
-		if idx, ok := orderIndex[obs.rel]; ok && idx > maxPlannedIdx {
-			maxPlannedIdx = idx
+func isStageTempEntry(rel, tempName string) bool {
+	if tempName == "" {
+		return false
+	}
+	for part := range strings.SplitSeq(rel, "/") {
+		if part == tempName {
+			return true
 		}
 	}
-
-	for _, obs := range observed {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if !removing && state.GitInitActive && (obs.rel == ".git" || strings.HasPrefix(obs.rel, ".git/")) {
-			if obs.rel == ".git" && !obs.info.IsDir() {
-				return errPreparedCopyChanged
-			}
-			continue
-		}
-		want, ok := expected[obs.rel]
-		if !ok {
-			return errPreparedCopyChanged
-		}
-		allowPartial := !removing && !state.CopyDone && orderIndex[obs.rel] == maxPlannedIdx
-		if err := matchRecordedStageEntry(stageRoot, filepath.FromSlash(obs.rel), obs.info, want, allowPartial); err != nil {
-			return err
-		}
-	}
-	return nil
+	return false
 }
 
 func dirIsEmptyStrict(dir string) (bool, error) {
@@ -482,20 +492,18 @@ func dirIsEmptyStrict(dir string) (bool, error) {
 	return len(entries) == 0, nil
 }
 
-func buildExpectedStageEntries(manifest *stageManifest, state *stageState) (map[string]workspace.TreeEntry, map[string]int) {
+func buildExpectedStageEntries(manifest *stageManifest, state *stageState) map[string]workspace.TreeEntry {
 	expected := make(map[string]workspace.TreeEntry, len(manifest.Entries)+len(state.GitEntries))
-	orderIndex := make(map[string]int, len(manifest.Entries))
-	for i, entry := range manifest.Entries {
+	for _, entry := range manifest.Entries {
 		expected[entry.Rel] = entry
-		orderIndex[entry.Rel] = i
 	}
 	for _, entry := range state.GitEntries {
 		expected[entry.Rel] = entry
 	}
-	return expected, orderIndex
+	return expected
 }
 
-func matchRecordedStageEntry(stageRoot *os.Root, rel string, info os.FileInfo, want workspace.TreeEntry, allowPartial bool) error {
+func matchRecordedStageEntry(stageRoot *os.Root, rel string, info os.FileInfo, want workspace.TreeEntry) error {
 	switch want.Kind {
 	case "dir":
 		if !info.IsDir() {
@@ -515,13 +523,7 @@ func matchRecordedStageEntry(stageRoot *os.Root, rel string, info os.FileInfo, w
 		}
 		return nil
 	case "file":
-		if !info.Mode().IsRegular() {
-			return errPreparedCopyChanged
-		}
-		if allowPartial && info.Size() < want.Size {
-			return nil
-		}
-		if info.Size() != want.Size {
+		if !info.Mode().IsRegular() || info.Size() != want.Size {
 			return errPreparedCopyChanged
 		}
 		sum, size, err := hashRootFile(stageRoot, rel)

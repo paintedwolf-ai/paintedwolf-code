@@ -46,24 +46,32 @@ func (s *Promotion) TryRunPromotion(ctx context.Context, projectID string) {
 		if p, err := s.Registry.Get(ctx, projectID); err == nil && p.Promotion == nil {
 			return
 		}
-		_, _ = s.runPromotion(ctx, projectID)
+		_, _, _ = s.runPromotion(ctx, projectID)
 	})
 }
 
+type draftPromoteOutcome int
+
+const (
+	draftPromoteNone draftPromoteOutcome = iota
+	draftPromoteSaved
+	draftPromoteCanceled
+)
+
 // runPromotion runs the project's save, reports where it is then, and returns the
-// project as it is then beside the error of a save that did not finish.
-func (s *Promotion) runPromotion(ctx context.Context, projectID string) (*project.Project, error) {
-	p, err := s.executeDraftPromote(ctx, projectID)
+// project as it is then beside the typed outcome and error of a save that did not finish.
+func (s *Promotion) runPromotion(ctx context.Context, projectID string) (*project.Project, draftPromoteOutcome, error) {
+	p, outcome, err := s.executeDraftPromote(ctx, projectID)
 	if err != nil {
 		logStoppedPromotion(ctx, projectID, err)
 		var readErr error
 		if p, readErr = s.Registry.Get(context.WithoutCancel(ctx), projectID); readErr != nil {
 			slog.WarnContext(ctx, "project promotion ended without a report", "project_id", projectID, "err", readErr)
-			return nil, err
+			return nil, draftPromoteNone, err
 		}
 	}
 	s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, p)
-	return p, err
+	return p, outcome, err
 }
 
 func logStoppedPromotion(ctx context.Context, projectID string, err error) {
@@ -82,19 +90,23 @@ func logStoppedPromotion(ctx context.Context, projectID string, err error) {
 // project is in use it records what the promotion waits for; whatever ends that
 // use calls TryRunPromotion. Once cancel is requested, no wait to save exists
 // and the cancellation runs without waiting for active work.
-func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *project.Project, err error) {
+func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *project.Project, _ draftPromoteOutcome, err error) {
 	before, err := s.Registry.Get(ctx, id)
 	if err != nil {
 		if _, confined := project.ClassifyPromotionRecoveryError(err); !confined {
 			s.Registry.SetPromotionOutcome(id, project.PromotionOutcome{StoreFailed: true})
 		}
-		return nil, err
+		return nil, draftPromoteNone, err
 	}
 	if before.Promotion == nil {
-		return nil, fmt.Errorf("%w: %s", project.ErrPromotionNotFound, id)
+		return nil, draftPromoteNone, fmt.Errorf("%w: %s", project.ErrPromotionNotFound, id)
 	}
 	if before.Promotion.CancelRequested {
-		return s.cancelPromotion(ctx, id)
+		p, err := s.cancelPromotion(ctx, id)
+		if err != nil {
+			return nil, draftPromoteNone, err
+		}
+		return p, draftPromoteCanceled, nil
 	}
 	inUse, waitErr := s.Sessions.ProjectControl.PromotionWaitsFor(ctx, id)
 	if waitErr != nil || inUse == project.PromotionWaitNone {
@@ -106,7 +118,7 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *proj
 		}
 		return func() { s.TryRunPromotion(ctx, id) }
 	}); gateErr != nil {
-		return nil, gateErr
+		return nil, draftPromoteNone, gateErr
 	}
 	defer s.MutationGate.EndMutation(id)
 	var outcome project.PromotionOutcome
@@ -117,28 +129,32 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *proj
 	}()
 	before, err = s.Registry.Get(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, draftPromoteNone, err
 	}
 	if before.Promotion == nil {
-		return nil, fmt.Errorf("%w: %s", project.ErrPromotionNotFound, id)
+		return nil, draftPromoteNone, fmt.Errorf("%w: %s", project.ErrPromotionNotFound, id)
 	}
 	if before.Promotion.CancelRequested {
-		return s.cancelPromotionLocked(ctx, id)
+		p, err := s.cancelPromotionLocked(ctx, id)
+		if err != nil {
+			return nil, draftPromoteNone, err
+		}
+		return p, draftPromoteCanceled, nil
 	}
 	outcome.WaitingFor, err = s.Sessions.ProjectControl.PromotionWaitsFor(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, draftPromoteNone, err
 	}
 	if outcome.WaitingFor != project.PromotionWaitNone {
-		return nil, project.ErrProjectBusy
+		return nil, draftPromoteNone, project.ErrProjectBusy
 	}
 	s.Registry.SetPromotionOutcome(id, outcome)
 	p, err := s.PromotionEngine().Run(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, draftPromoteNone, err
 	}
 	if p.IsDraft {
-		return p, nil
+		return p, draftPromoteCanceled, nil
 	}
 	if s.sourceViews != nil {
 		s.sourceViews.InvalidateProjectSourceViews(id)
@@ -147,7 +163,7 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *proj
 	s.Roots.afterRootAttached(ctx, id, project.AttachedPrimaryPath(p))
 	s.Verification.detectVerifyAsync(ctx, id)
 	s.Sessions.Chats.ReopenOrientation(ctx, id, s.Roots.Sessions.Coordinator.Runtime.Board())
-	return p, nil
+	return p, draftPromoteSaved, nil
 }
 
 // cancelPromotion acquires a draining mutation lock (so active work does not
@@ -189,7 +205,7 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 	}
 	var recoveryErr error
 	for _, promotion := range promotions {
-		if _, runErr := s.runPromotion(ctx, promotion.ProjectID); runErr != nil {
+		if _, _, runErr := s.runPromotion(ctx, promotion.ProjectID); runErr != nil {
 			if _, confined := project.ClassifyPromotionRecoveryError(runErr); !confined {
 				recoveryErr = errors.Join(recoveryErr, fmt.Errorf("project %s: %w", promotion.ProjectID, runErr))
 			}

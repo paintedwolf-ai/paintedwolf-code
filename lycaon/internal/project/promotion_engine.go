@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -274,6 +275,9 @@ func (e *PromotionEngine) Cancel(ctx context.Context, projectID string) (*Projec
 	case PromotionQueued:
 		err = e.restoreDestinationAfterInterruptedStage(promotion)
 		if err == nil {
+			err = verifySourceFolderForPreparedCopy(promotion)
+		}
+		if err == nil {
 			err = e.removePreparedCopy(ctx, promotion)
 		}
 	case PromotionStaged, PromotionInstalled:
@@ -301,18 +305,19 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 	if err := e.restoreDestinationAfterInterruptedStage(promotion); err != nil {
 		return err
 	}
+	entries, rootMode, err := workspace.PlanTreeExact(ctx, promotion.SourcePath)
+	if err != nil {
+		return fmt.Errorf("plan draft workspace: %w", err)
+	}
 	if err := e.removePreparedCopy(ctx, promotion); err != nil {
 		return err
 	}
-	manifest, rootMode, state, recorder, err := planStageCopy(ctx, promotion, e.stageHooks)
+	manifest, state, recorder, err := recordStagePlan(promotion, entries, e.stageHooks)
 	if err != nil {
 		return err
 	}
 	if err := workspace.CopyTreeExact(ctx, promotion.SourcePath, promotion.StagePath, manifest.Entries, rootMode, recorder); err != nil {
 		return fmt.Errorf("stage draft workspace: %w", err)
-	}
-	if err := recordStageCopyDone(promotion, state, e.stageHooks); err != nil {
-		return fmt.Errorf("record staged copy completion: %w", err)
 	}
 	sourceDigest, err := workspace.TreeSHA256(ctx, promotion.SourcePath)
 	if err != nil {
@@ -326,19 +331,8 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 		return fmt.Errorf("draft workspace changed while it was staged")
 	}
 	if promotion.InitGit {
-		if e.initGit == nil {
-			return fmt.Errorf("git is not configured")
-		}
-		if err := recordStageGitInitStart(promotion, state, e.stageHooks); err != nil {
-			return fmt.Errorf("record staged repository start: %w", err)
-		}
-		initErr := e.initGit(ctx, promotion.StagePath)
-		recErr := recordStageGitInitDone(context.WithoutCancel(ctx), promotion, state, e.stageHooks)
-		if initErr != nil {
-			return fmt.Errorf("initialize staged repository: %w", initErr)
-		}
-		if recErr != nil {
-			return fmt.Errorf("record staged repository: %w", recErr)
+		if err := e.stageGitInit(ctx, promotion, state); err != nil {
+			return err
 		}
 	}
 	digest, err := workspace.TreeSHA256(ctx, promotion.StagePath)
@@ -692,7 +686,7 @@ func (e *PromotionEngine) rollbackInstall(ctx context.Context, promotion *Promot
 // stands there, the cancel stops, keeping the record and files.
 func requireChosenFolderRestored(promotion *Promotion) error {
 	if promotion.DestinationIdentity == "" {
-		return nil
+		return requireEmptyChosenFolder(promotion.DestinationPath)
 	}
 	identity, err := fspath.EntryIdentity(promotion.DestinationPath)
 	if err != nil {
@@ -700,6 +694,50 @@ func requireChosenFolderRestored(promotion *Promotion) error {
 	}
 	if !fspath.SameEntryAcrossRestart(promotion.DestinationIdentity, identity) {
 		return fmt.Errorf("chosen folder %s is not back in place; its contents were preserved", promotion.DestinationPath)
+	}
+	return nil
+}
+
+func requireEmptyChosenFolder(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("chosen folder %s is not in place: %w", path, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("chosen folder %s is not a directory; its contents were preserved", path)
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return fmt.Errorf("read chosen folder %s: %w", path, err)
+	}
+	if len(entries) > 0 {
+		return fmt.Errorf("chosen folder %s is not empty; its contents were preserved", path)
+	}
+	return nil
+}
+
+func verifySourceFolderForPreparedCopy(promotion *Promotion) error {
+	stageExists, err := promotionPathExists(promotion.StagePath)
+	if err != nil {
+		return err
+	}
+	if !stageExists {
+		return nil
+	}
+	f, err := os.Open(promotion.SourcePath)
+	if err != nil {
+		return fmt.Errorf("draft workspace %s is not readable: %w", promotion.SourcePath, err)
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("inspect draft workspace %s: %w", promotion.SourcePath, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("draft workspace %s is not a directory", promotion.SourcePath)
+	}
+	if _, err := f.ReadDir(1); err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("read draft workspace %s: %w", promotion.SourcePath, err)
 	}
 	return nil
 }
