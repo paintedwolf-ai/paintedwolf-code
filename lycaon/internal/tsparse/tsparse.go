@@ -41,7 +41,7 @@ func ParseWithin(ctx context.Context, lang *gotreesitter.Language, src []byte, t
 	failure := newFailure(lang, src, "", timeout, nil)
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			failure.Reason = "panic"
+			failure.Reason = ReasonPanic
 			failure.Cause = fmt.Errorf("parser panic: %v", recovered)
 			err = failure
 		}
@@ -81,7 +81,7 @@ func ParseWithin(ctx context.Context, lang *gotreesitter.Language, src []byte, t
 	Parses.Inc(ParseKey(workcount.OperationOf(ctx), lang))
 	tree, err = p.Parse(src)
 	if err != nil {
-		failure.Reason, failure.Cause = "parser_error", err
+		failure.Reason, failure.Cause = ReasonParserError, err
 		var stopped *gotreesitter.ParseStoppedEarlyError
 		if errors.As(err, &stopped) {
 			failure.Reason = string(stopped.Reason)

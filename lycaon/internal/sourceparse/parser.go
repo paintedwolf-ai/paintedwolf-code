@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
-	"github.com/lycaon/lycaon/internal/tsparse"
 	ts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -45,7 +44,7 @@ func (p *Parser) Parse(ctx context.Context, f graph.File, src []byte) (graph.Syn
 		return p.project(ctx, *entry, src, 0, nil)
 	}
 	var listed []repomap.EmbeddedRegion
-	r, err := p.project(ctx, *entry, src, 0, func(tree *ts.Tree) { listed = repomap.EmbeddedRegions(ctx, tree) })
+	r, err := p.project(ctx, *entry, src, 0, func(tree *ts.Tree) { listed = repomap.EmbeddedRegions(ctx, f.Lang, tree) })
 	if err != nil {
 		return graph.Syntax{}, err
 	}
@@ -71,7 +70,7 @@ func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []by
 		if inspect != nil {
 			inspect(tree)
 		}
-		return projectTree(ctx, &out, entry.Name, tree, facts, base)
+		return projectTree(ctx, &out, entry.Name, src, tree, facts, base)
 	})
 	if err != nil {
 		return graph.Syntax{}, err
@@ -79,13 +78,12 @@ func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []by
 	return out, nil
 }
 
-func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.Tree, facts repomap.TreeFacts, base int) error {
+func projectTree(ctx context.Context, out *graph.Syntax, name string, src []byte, tree *ts.Tree, facts repomap.TreeFacts, base int) error {
 	root := tree.RootNode()
 	if root == nil {
 		return graph.ErrSyntax
 	}
-	src := tree.Source()
-	health := syntaxhealth.AnalyzeWithTree(ctx, name, "", src, tsparse.Analysis, tree)
+	health := facts.Health
 	out.Malformed = health.Status != syntaxhealth.StatusClean
 	switch {
 	case health.DiagnosticsTruncated || out.Malformed && len(health.Diagnostics) == 0:
@@ -101,7 +99,7 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 	if err := graph.AdmitSyntax(ctx, base+1); err != nil {
 		return err
 	}
-	if err := walk(ctx, out, tree, name == "go" || name == "python", base); err != nil {
+	if err := walk(ctx, out, tree, len(src), name == "go" || name == "python", base); err != nil {
 		return err
 	}
 	out.Declarations = make([]graph.Declaration, 0, len(facts.Definitions))
@@ -111,8 +109,9 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 	return ctx.Err()
 }
 
-// Keep stack growth proportional to depth, even for very wide lists.
-func walk(ctx context.Context, out *graph.Syntax, tree *ts.Tree, comments bool, base int) error {
+// Keep stack growth proportional to depth, even for very wide lists. A tree of
+// corrected text can end behind the length of the file.
+func walk(ctx context.Context, out *graph.Syntax, tree *ts.Tree, length int, comments bool, base int) error {
 	root, lang, src := tree.RootNode(), tree.Language(), tree.Source()
 	// A cursor over a hidden rule has the graph node above it and its depth.
 	type cursor struct {
@@ -124,7 +123,7 @@ func walk(ctx context.Context, out *graph.Syntax, tree *ts.Tree, comments bool, 
 		pt := n.StartPoint()
 		idx := len(out.Nodes)
 		out.Nodes = append(out.Nodes, graph.Node{Kind: n.Type(lang), Field: field, Parent: parent,
-			Start: int(n.StartByte()), End: int(n.EndByte()), Line: int(pt.Row) + 1, Column: int(pt.Column) + 1})
+			Start: int(n.StartByte()), End: min(int(n.EndByte()), length), Line: int(pt.Row) + 1, Column: int(pt.Column) + 1})
 		if faulty {
 			out.Nodes[idx].Damage = repomap.DamageOf(n, lang, src)
 		}

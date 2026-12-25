@@ -3,8 +3,6 @@ package repomap
 import (
 	"slices"
 	"testing"
-
-	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // One wrong place takes away what stands in it, not the rest of the file.
@@ -64,14 +62,12 @@ func TestBrokenFileKeepsWhatWasRecognized(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			spans, _, supported, tree, err := DefinitionSpansWithTree(t.Context(), "", tc.file, []byte(tc.source))
-			testutil.FailErr(t, "read definitions", err)
-			defer tree.Release()
-			if !supported || !tree.RootNode().HasErrorOrMissing() {
-				t.Fatal("the source must have a parse error")
+			read := sourceTags(t.Context(), tc.file, []byte(tc.source))
+			if read.Failure != nil || read.FaultLine == 0 {
+				t.Fatalf("the source must be read in part: %+v", read)
 			}
 			var names []string
-			for _, span := range spans {
+			for _, span := range read.Definitions {
 				names = append(names, span.Name)
 			}
 			for _, want := range tc.keeps {

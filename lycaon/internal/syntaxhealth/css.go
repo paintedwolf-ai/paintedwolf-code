@@ -41,6 +41,7 @@ func normalizeModernCSS(src []byte) []byte {
 		braceDepth int
 		parenDepth int
 		atRule     string
+		statement  int
 	)
 	for i := 0; i < len(out); {
 		if end, ok := skipCSSCommentOrString(out, i); ok {
@@ -72,16 +73,19 @@ func normalizeModernCSS(src []byte) []byte {
 				continue
 			}
 		case '{':
+			if atRule == "" {
+				normalizeNestingSelectors(out[statement:i])
+			}
 			braceDepth++
-			atRule = ""
+			atRule, statement = "", i+1
 		case '}':
 			if braceDepth > 0 {
 				braceDepth--
 			}
-			atRule = ""
+			atRule, statement = "", i+1
 		case ';':
 			if parenDepth == 0 {
-				atRule = ""
+				atRule, statement = "", i+1
 			}
 		case '.':
 			if atRule == "layer" && parenDepth == 0 && i > 0 && i+1 < len(out) &&
@@ -89,6 +93,12 @@ func normalizeModernCSS(src []byte) []byte {
 				out[i] = '_'
 			}
 		case '(':
+			if atRule == "import" {
+				if end := blankImportFunction(out, i); end > i {
+					i = end
+					continue
+				}
+			}
 			if isRangeQueryAtRule(atRule) {
 				if closeIdx, ok := findSimpleParenClose(out, i); ok {
 					normalizeMediaRangeParen(out[i+1 : closeIdx])
@@ -105,6 +115,66 @@ func normalizeModernCSS(src []byte) []byte {
 		i++
 	}
 	return out
+}
+
+// normalizeNestingSelectors rewrites each & of a selector list. The grammar
+// reads it only at the start of a selector, and * is valid wherever & is.
+func normalizeNestingSelectors(selectors []byte) {
+	compound := false
+	for i := 0; i < len(selectors); {
+		if end, ok := skipCSSCommentOrString(selectors, i); ok {
+			i = end
+			continue
+		}
+		b := selectors[i]
+		switch {
+		case b == '&' && compound:
+			selectors[i] = ' '
+		case b == '&':
+			selectors[i] = '*'
+			compound = true
+		default:
+			compound = !isCSSSpace(b) && !strings.ContainsRune(",>+~(", rune(b))
+		}
+		i++
+	}
+}
+
+// blankImportFunction removes layer(...), supports(...) and other functions
+// behind the address of an @import, which the grammar does not read. It returns
+// the end of the function, or open where it left the text alone.
+func blankImportFunction(buf []byte, open int) int {
+	start := open
+	for start > 0 && isCSSIdentChar(buf[start-1]) {
+		start--
+	}
+	switch strings.ToLower(string(buf[start:open])) {
+	case "", "url", "src", "and", "or", "not":
+		return open
+	}
+	depth := 0
+	for i := open; i < len(buf); i++ {
+		if end, ok := skipCSSCommentOrString(buf, i); ok {
+			i = end - 1
+			continue
+		}
+		switch buf[i] {
+		case '{', '}', ';':
+			return open
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+		if depth == 0 {
+			if len(bytes.TrimSpace(buf[open+1:i])) == 0 {
+				return open
+			}
+			blankPreservingNewlines(buf[start : i+1])
+			return i + 1
+		}
+	}
+	return open
 }
 
 func isRangeQueryAtRule(atRule string) bool {

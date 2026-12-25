@@ -20,7 +20,7 @@ func (r Result) DefinitionError() error {
 	if r.Diagnostics.SkipReasons.ParseIncomplete != 0 {
 		return repomap.ErrDefinitionIncomplete
 	}
-	if r.Diagnostics.SkipReasons.ParseFailed != 0 {
+	if r.Diagnostics.SkipReasons.ParseFailed != 0 || r.Diagnostics.SkipReasons.Oversized != 0 {
 		return repomap.ErrDefinitionUnavailable
 	}
 	return nil

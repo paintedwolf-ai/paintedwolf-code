@@ -20,8 +20,8 @@ type treeWalk struct {
 	definitions map[*gotreesitter.Node]*definitionFacts
 }
 
-func newTreeWalk(ctx context.Context, name string, tree *gotreesitter.Tree) *treeWalk {
-	return &treeWalk{name: name, lang: tree.Language(), src: tree.Source(), ended: func() bool { return ctx.Err() != nil }}
+func newTreeWalk(ctx context.Context, name string, tree *gotreesitter.Tree, src []byte) *treeWalk {
+	return &treeWalk{name: name, lang: tree.Language(), src: src, ended: func() bool { return ctx.Err() != nil }}
 }
 
 // children yields each child once, and stops when the request has ended.

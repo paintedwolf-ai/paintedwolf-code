@@ -5,19 +5,22 @@ import (
 	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/odvcencio/gotreesitter"
 )
 
-// MaxEmbeddedRegions bounds the child parses of one Vue file.
+// MaxEmbeddedRegions bounds the child parses of one file.
 const MaxEmbeddedRegions = 256
 
-// EmbeddedRegion is a script or an event handler inside a Vue file.
+// EmbeddedRegion is a script or a Vue event handler inside a page or component.
 type EmbeddedRegion struct {
 	// Language is the registered grammar. It is empty when the element
 	// declares an unsupported, dynamic or conflicting one.
 	Language   string
 	Start, End int
-	Handler    bool
+	// Row and Column are where it starts, counted from zero.
+	Row, Column int
+	Handler     bool
 	// Setup marks a script whose bindings a template can use.
 	Setup bool
 	// Scoped marks a handler that reads its names from a template scope or
@@ -25,15 +28,12 @@ type EmbeddedRegion struct {
 	Scoped bool
 }
 
-// EmbeddedRegions lists the code of a Vue file in source order. Blank regions
-// and scripts that hold data are left out. It stops after one region more than
-// a reader may parse.
-func EmbeddedRegions(ctx context.Context, tree *gotreesitter.Tree) []EmbeddedRegion {
-	if tree == nil || tree.RootNode() == nil {
-		return nil
-	}
-	w := regionWalk{walk: newTreeWalk(ctx, "vue", tree)}
-	w.visit(tree.RootNode(), false)
+// EmbeddedRegions lists the scripts and the Vue event handlers in a file of the
+// host language in source order. The support catalog says which languages hold
+// scripts. Blank code and scripts that hold data are left out. It stops after
+// one region more than a reader may parse.
+func EmbeddedRegions(ctx context.Context, host string, tree *gotreesitter.Tree) []EmbeddedRegion {
+	w := listRegions(ctx, host, tree, host == "vue")
 	setup, handler := false, "javascript"
 	for _, r := range w.out {
 		if !r.Handler {
@@ -52,15 +52,35 @@ func EmbeddedRegions(ctx context.Context, tree *gotreesitter.Tree) []EmbeddedReg
 	return w.out
 }
 
+// embeddedScripts is EmbeddedRegions without the event handlers.
+func embeddedScripts(ctx context.Context, host string, tree *gotreesitter.Tree) []EmbeddedRegion {
+	return listRegions(ctx, host, tree, false).out
+}
+
+func listRegions(ctx context.Context, host string, tree *gotreesitter.Tree, handlers bool) regionWalk {
+	if !filekind.EmbedsScripts(host) || tree == nil || tree.RootNode() == nil {
+		return regionWalk{}
+	}
+	w := regionWalk{walk: newTreeWalk(ctx, host, tree, tree.Source()), undeclared: "javascript", handlers: handlers}
+	if host == "astro" { // Astro compiles every script as TypeScript.
+		w.undeclared = "typescript"
+	}
+	w.visit(tree.RootNode(), false)
+	return w
+}
+
 type regionWalk struct {
 	walk *treeWalk
-	out  []EmbeddedRegion
+	// undeclared is the language of a script that names none.
+	undeclared string
+	handlers   bool
+	out        []EmbeddedRegion
 	// parsed counts the regions a reader would parse.
 	parsed int
 }
 
 func (w *regionWalk) visit(node *gotreesitter.Node, scoped bool) {
-	if node == nil || !node.IsNamed() || node.IsError() || node.IsMissing() || w.parsed > MaxEmbeddedRegions {
+	if !node.IsNamed() || node.IsMissing() || w.parsed > MaxEmbeddedRegions {
 		return
 	}
 	switch node.Type(w.walk.lang) {
@@ -69,14 +89,20 @@ func (w *regionWalk) visit(node *gotreesitter.Node, scoped bool) {
 		return
 	case "style_element":
 		return
+	case "frontmatter_js_block":
+		w.add(EmbeddedRegion{Language: w.undeclared}, node)
+		return
 	case "directive_attribute":
+		if !w.handlers {
+			return
+		}
 		if text := node.Text(w.walk.src); strings.HasPrefix(text, "@") || strings.HasPrefix(text, "v-on:") {
 			w.add(EmbeddedRegion{Handler: true, Language: "javascript", Scoped: scoped}, w.attributeValue(node))
 		}
 		return
 	default:
 	}
-	scoped = scoped || w.opensScope(node)
+	scoped = scoped || w.handlers && w.opensScope(node)
 	for child := range w.walk.named(node) {
 		w.visit(child, scoped)
 	}
@@ -131,7 +157,7 @@ func (w *regionWalk) script(node *gotreesitter.Node) {
 		}
 	}
 	if !attrs.Data() {
-		w.add(EmbeddedRegion{Language: attrs.Language(), Setup: attrs.Setup()}, raw)
+		w.add(EmbeddedRegion{Language: attrs.Language(w.undeclared), Setup: attrs.Setup()}, raw)
 	}
 }
 
@@ -139,7 +165,8 @@ func (w *regionWalk) add(r EmbeddedRegion, code *gotreesitter.Node) {
 	if code == nil {
 		return
 	}
-	r.Start, r.End = int(code.StartByte()), int(code.EndByte())
+	at := code.StartPoint()
+	r.Start, r.End, r.Row, r.Column = int(code.StartByte()), int(code.EndByte()), int(at.Row), int(at.Column)
 	if r.End > len(w.walk.src) || len(bytes.TrimSpace(w.walk.src[r.Start:r.End])) == 0 {
 		return
 	}

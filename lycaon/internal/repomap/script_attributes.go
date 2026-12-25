@@ -61,9 +61,10 @@ func (a ScriptAttributes) Data() bool {
 	return !a.unsupported && a.language == "" && scriptDataTypes[a.mime]
 }
 
-// Language returns the registered grammar name. Empty means the script
-// has an unsupported, dynamic or conflicting language declaration.
-func (a ScriptAttributes) Language() string {
+// Language returns the registered grammar name, or undeclared for a script that
+// names none. Empty means that the declaration is unsupported, dynamic or
+// conflicting.
+func (a ScriptAttributes) Language(undeclared string) string {
 	if a.unsupported {
 		return ""
 	}
@@ -98,5 +99,5 @@ func (a ScriptAttributes) Language() string {
 	if mime != "" {
 		return mime
 	}
-	return "javascript"
+	return undeclared
 }

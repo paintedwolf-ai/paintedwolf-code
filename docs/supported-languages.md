@@ -148,6 +148,14 @@ Den uses CodeMirror grammars where they exist and keyword stream modes
 otherwise. A parsed grammar highlights embedded scripts and labelled Markdown
 fences; a stream mode has no tree, so those files fold on indentation.
 
+## Scripts inside pages and components
+
+Outlines, symbol search and the workspace map list what the scripts of HTML,
+Vue, Svelte and Astro files declare, beside what the page itself declares. Each
+script is read once with its own grammar, so it lists the same as a file of its
+own. A script that is malformed or in an unsupported language marks the file as
+read in part and leaves the rest of it.
+
 ## Package registries
 
 [`package-registries.yaml`](../lycaon/config/packs/painted-wolf/security/host/package-registries.yaml)
@@ -163,7 +171,7 @@ A language needs a gotreesitter grammar and either native engine support or
 path-filtered generic rules. Add an entry with `structural_navigation: true` to
 [`grammars.yaml`](../lycaon/config/runtime/source/grammars.yaml), which puts the
 grammar in the supported list. Add `embedded_scripts: true` when its documents
-carry inline scripts, as HTML and Vue do.
+hold scripts, as HTML and Vue do.
 
 A supported grammar makes tests require a shape row in
 [`language_matrix_test.go`](../lycaon/internal/structrewrite/language_matrix_test.go),
